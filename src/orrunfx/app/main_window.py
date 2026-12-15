@@ -16,6 +16,7 @@ from pathlib import Path
 
 from PySide6.QtCore import (
     QEvent,
+    QObject,
     QPoint,
     QSettings,
     QSize,
@@ -430,6 +431,26 @@ def _count(n: int, label: str, noun: str) -> str:
 def work_word(command: str, args: dict) -> str:
     word = WORK_WORDS.get(command, command.replace("_", " ").capitalize())
     return word.format(name=args.get("name") or args.get("node") or "it", end=args.get("end", "the end"))
+
+
+_RUNNING_ON: list = []  # worker threads still finishing a command after their window closed
+
+
+class _AfterStop(QObject):
+    """Lives on the main thread, so a closed window's ``finished`` reaches it queued, after the thread's run has
+    returned, never inside the thread that is stopping."""
+
+    def __init__(self, held, wind_down):
+        super().__init__(QApplication.instance())
+        self.held, self.wind_down = held, wind_down
+
+    @Slot()
+    def stopped(self):
+        self.held[0].wait()
+        self.wind_down()
+        if self.held in _RUNNING_ON:
+            _RUNNING_ON.remove(self.held)
+        self.deleteLater()
 
 
 class MainWindow(QMainWindow):
@@ -2939,6 +2960,7 @@ class MainWindow(QMainWindow):
 
     def _clear_cache(self) -> None:
         self.frames.clear()
+        self._keep_playhead = None  # a new scene, a reset or an edit: only an edit sets it again (_scene_changed)
         self._baked_frames = 0
         self._baked_gas = 0
         self.slider.cached_to = 0
@@ -3030,6 +3052,11 @@ class MainWindow(QMainWindow):
     def _scene_changed(self, target: int) -> None:
         """The scene was edited: rebuild, then re-cook up to target if auto-cook is on."""
         self._clear_cache()
+        here = self.slider.value()
+        # auto-cook off: the rebuilt frame 0 must not take the playhead away from the frame being worked on (judges
+        # Mira and Theo, 2026-12-14: an edit never moves the playhead; the Pose tool's dog jumped back to frame 0)
+        if not (self.auto_cook and target > 0) and here > 0:
+            self._keep_playhead = here
         self.send("build")
         if self.auto_cook and target > 0:
             self.cook_to(target)
@@ -4232,6 +4259,19 @@ class MainWindow(QMainWindow):
         self.slider.has_cache = True
         if self.play_timer.isActive() and snap.frame > 0:
             self._count_played_frame()
+        # held through every rebuild an edit (or a burst of them) sends, until a real frame arrives
+        if snap.frame != 0 or self.cooking is not None or self.play_timer.isActive():
+            self._keep_playhead = None
+        elif getattr(self, "_keep_playhead", None) is not None:
+            here = self.slider.value()
+            self.slider.update()  # the playhead stays; the simulation shows its first frame until a cook
+            self.notice(f"Frame {here} is not cooked since the edit: simulated objects show frame 0 until you cook",
+                        6000)
+            self._show(snap)
+            self.frame_label.setText(f"F {here:03d}")
+            self.time_label.setText(f"{here / (self.engine.scene.settings.fps or 24.0):.2f} s")
+            self._time_changed(here)
+            return
         self.slider.blockSignals(True)
         self.slider.setValue(snap.frame)
         self.slider.blockSignals(False)
@@ -4801,6 +4841,26 @@ class MainWindow(QMainWindow):
         grid.setColumnStretch(1, 1)
         row = 0
         for key in keys:
+            v = values[key]
+            known = (specs or {}).get(key) or self._spec(kind, owner, key)
+            plain = isinstance(v, bool | int | float | str) or (
+                isinstance(v, list) and all(isinstance(x, int | float) and not isinstance(x, bool) for x in v))
+            if v is None or (known is None and not plain):
+                # Not a value a box can hold: unset (the solver picks it: a buckle's density from its material,
+                # a snap that never lets go) or nested data (a field collider's keyframes). Number boxes got
+                # None or a dict and crashed the window (ui-stress seeds 29625, 30015, 27411).
+                lab = QLabel(known.label if known else FALLBACK_LABELS.get(key, key.replace("_", " ").capitalize()))
+                lab.setObjectName("fieldLabel")
+                lab.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                note = QLabel("auto" if v is None else f"{len(v)} item{'s' * (len(v) != 1)}"
+                              if isinstance(v, list | dict) else str(v))
+                note.setObjectName("faint")
+                note.setToolTip("Not set: the solver chooses this value" if v is None else
+                                "Change it from the agent panel or a script")
+                grid.addWidget(lab, row, 0)
+                grid.addWidget(note, row, 1)
+                row += 1
+                continue
             # No spec (an unknown key, or the node was just removed by the worker mid-refresh): show the value
             # as what it is. A text value in a number box crashed the window (ui-stress seed 7415, issue 96).
             spec = (specs or {}).get(key) or self._spec(kind, owner, key) or P.ParamSpec(
@@ -6778,17 +6838,34 @@ class MainWindow(QMainWindow):
         self.stage.set_playing(self.play_timer.isActive())
 
     def closeEvent(self, e):
+        self.rig.shutdown()  # the Pose tool's live flesh thread: no mesh may land on a closed window (issue 388)
         self.save_settings()
         self.prefs_link.closing()
         self.stop_agent_link()
         self.stop()
         self.thread.quit()
-        self.thread.wait(5000)
         self.geo_jobs.close()
-        self.worker.shutdown()  # the sim process, when sims play in their own (worker.sim_process)
-        if self.autosave_path is not None:
-            self.engine.disable_autosave(delete=True)  # a clean exit: nothing to recover next time
-            self.autosave_path = None
+        worker, engine, autosave = self.worker, self.engine, self.autosave_path
+        self.autosave_path = None
+
+        def wind_down():
+            worker.shutdown()  # the sim process, when sims play in their own (worker.sim_process)
+            if autosave is not None:
+                engine.disable_autosave(delete=True)  # a clean exit: nothing to recover next time
+
+        if self.thread.wait(5000):
+            wind_down()
+        else:
+            # A long build or step is still running and cannot be interrupted. Deleting a running QThread aborts
+            # the whole process (seen closing a window mid character build), and closing its sim process or its
+            # autosave under it breaks the command it runs. Let it finish on its own: unparent the thread, keep
+            # it alive, and wind down once it has stopped (_AfterStop, on the main thread).
+            thread = self.thread
+            thread.setParent(None)
+            held = (thread, worker)
+            _RUNNING_ON.append(held)
+
+            thread.finished.connect(_AfterStop(held, wind_down).stopped)
         super().closeEvent(e)
 
     # -- autosave and crash recovery (recovery.py) ---------------------------------------------------

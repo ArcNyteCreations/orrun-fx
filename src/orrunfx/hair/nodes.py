@@ -13,7 +13,7 @@ from collections import OrderedDict
 import numpy as np
 
 from ..core.geometry import Geometry
-from ..core.nodegraph import OBJ_OUT, GraphError, Socket, node
+from ..core.nodegraph import NODE_VERSIONS, OBJ_OUT, GraphError, Socket, node
 from ..core.params import ParamSpec
 from .field import GroomField, MeshSurface, Stroke
 from .grow import Roots, finish, grow_paths, scatter_roots
@@ -817,7 +817,7 @@ def _body_sdf(ctx, body: Geometry, voxel: float = 0.0):
                 "hair_friction": 0.0, "hair_volume": 0.0, "hair_squash": 0.25, "represents": 1.0, "dry_time": 1200.0,
                 "fur": 0, "voxel": 0.0},
       summary="Fibres ready to simulate, sub-steps {substeps}")
-def _hair_object(ctx, inputs, p):
+def _hair_object(ctx, inputs, p, rests_on_hair: bool = False):
     """A groom as an object in the shot: wire it into a Hair Solver, and couple a Gas Solver into that with a field
     wire, so smoke, blasts and wind blow it. The fibres keep out of the body wired into "body"."""
     from ..core.nodegraph import Bundle
@@ -844,5 +844,15 @@ def _hair_object(ctx, inputs, p):
         _check_follicles(ctx, st, body)
         skin = (np.asarray(body.P, np.float64), _skin(ctx, body))
     cooked.put(key, st, sdf, skin)
-    obj = HairObject(ctx.node_id, **vals, groom=key)
+    obj = HairObject(ctx.node_id, **vals, groom=key, cloth_rests_on_hair=rests_on_hair)
     return {"objects": Bundle(hair=(obj,), makers=((ctx.node_id, ctx.node_id),))}
+
+
+@node("hair_object", "Hair Object", "hair", "hair", inputs=[Socket("fibres", "geometry"), Socket("body", "geometry")],
+      outputs=[OBJ_OUT], makes="hair", version=2, upgrade=dict, params=NODE_VERSIONS["hair_object"][1].params,
+      defaults=NODE_VERSIONS["hair_object"][1].defaults)
+def _hair_object_v2(ctx, inputs, p):
+    """A groom as an object in the shot: wire it into a Hair Solver, and couple a Gas Solver into that with a field
+    wire, so smoke, blasts and wind blow it. The fibres keep out of the body wired into "body". A cloth coupled
+    two way (lagged, VBD) rests on the hair's volume (version 1: it could drape between guides onto the skin)."""
+    return _hair_object(ctx, inputs, p, rests_on_hair=True)
