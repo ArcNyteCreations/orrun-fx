@@ -2688,7 +2688,7 @@ class FieldSite:
     patch: float  # the entry's patch size, world units
 
 
-@wp.func
+@wp.func(inline=False)
 def field_site(cd: CacheData, fld: FieldTree, inst: int, b: int, j: int) -> FieldSite:
     """Sample ``j`` of a brick-facing entry (brick row ``b``) of field instance ``inst``, in world space."""
     c = fld.inst_cell[inst]

@@ -961,7 +961,7 @@ def hero_w(fld: FieldTree, h: int, x: wp.vec3) -> float:
     return a * a * (3.0 - 2.0 * a)
 
 
-@wp.func
+@wp.func(inline=False)
 def blended(fld: FieldTree, h: int, x: wp.vec3) -> wp.vec4:
     """(f, valid, w, below instance) of hero ``h`` over the plain union at world ``x``."""
     w = hero_w(fld, h, x)
@@ -1014,7 +1014,7 @@ def _segment(fh: FieldHit, fld: FieldTree, i: int, o: wp.vec3, d: wp.vec3, a: fl
     return fh
 
 
-@wp.func
+@wp.func(inline=False)
 def _plain_cut(fh: FieldHit, fld: FieldTree, i: int, o: wp.vec3, d: wp.vec3, tmin: float) -> FieldHit:
     """A plain instance's walk on the parts of the ray outside every hero's cover box."""
     sa = vec8f(1.0e30)
@@ -1098,7 +1098,7 @@ def _blend_hit(fh: FieldHit, fld: FieldTree, h: int, x: wp.vec3, t: float, d: wp
     return fh
 
 
-@wp.func
+@wp.func(inline=False)
 def _band_march(fh: FieldHit, fld: FieldTree, h: int, o: wp.vec3, d: wp.vec3, a: float, b: float) -> FieldHit:
     """First sign change of the blended distance over (a, b): bounded steps, then bisection."""
     b = wp.min(b, fh.t)
@@ -1131,7 +1131,7 @@ def _band_march(fh: FieldHit, fld: FieldTree, h: int, o: wp.vec3, d: wp.vec3, a:
     return fh
 
 
-@wp.func
+@wp.func(inline=False)
 def _hero(fh: FieldHit, fld: FieldTree, h: int, o: wp.vec3, d: wp.vec3, tmin: float) -> FieldHit:
     m = fld.inst_inv[h]
     lo = fld.inst_clo[h]
@@ -1266,7 +1266,7 @@ class ShellPoint:
     a: wp.mat33  # the blended posed -> rest map there
 
 
-@wp.func
+@wp.func(inline=False)
 def shell_point(fld: FieldTree, s: int, xr: wp.vec3) -> ShellPoint:
     """A rest-world point of shell ``s``'s instances, posed: its rest tet (BVH point query; the most inside
     holder) and the same barycentrics on the posed corners."""
@@ -1309,7 +1309,7 @@ def _unit_or(v: wp.vec3, d: wp.vec3) -> wp.vec3:
     return -wp.normalize(d)
 
 
-@wp.func
+@wp.func(inline=False)
 def _clip_inst(fh: FieldHit, fld: FieldTree, i: int, o: wp.vec3, d: wp.vec3, a: float, b: float) -> FieldHit:
     """Instance ``i`` (plain or hero) on (a, b) only."""
     if b <= a or a >= fh.t:
@@ -1337,7 +1337,7 @@ class _TetBatch:
     n: int
 
 
-@wp.func
+@wp.func(inline=False)
 def tets_after(fld: FieldTree, s: int, o: wp.vec3, d: wp.vec3, lim: float, t_done: float, k_done: int,
                tmin: float) -> _TetBatch:
     """Shell ``s``'s tets the ray enters after (t_done, k_done) and before ``lim``, nearest first: one BVH pass
@@ -1371,7 +1371,7 @@ def tets_after(fld: FieldTree, s: int, o: wp.vec3, d: wp.vec3, lim: float, t_don
     return r
 
 
-@wp.func
+@wp.func(inline=False)
 def _shell(fh: FieldHit, fld: FieldTree, s: int, o: wp.vec3, d: wp.vec3, tmin: float) -> FieldHit:
     ib = fld.sh_ib[s]
     t_done = float(-1.0e30)
@@ -1396,7 +1396,7 @@ def _shell(fh: FieldHit, fld: FieldTree, s: int, o: wp.vec3, d: wp.vec3, tmin: f
     return fh
 
 
-@wp.func
+@wp.func(inline=False)
 def _shell_tet(fh: FieldHit, fld: FieldTree, ib: wp.vec2i, tet: int, o: wp.vec3, d: wp.vec3, ta: float,
                tb: float) -> FieldHit:
     """One posed tet over (ta, tb): its instances walked on the rest-world ray, which starts at the tet's entry
