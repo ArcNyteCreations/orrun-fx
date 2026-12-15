@@ -159,8 +159,13 @@ def delta_e(a, b) -> np.ndarray:
     hs = h1 + h2
     hm = np.where(np.abs(h1 - h2) > 180, np.where(hs < 360, hs + 360, hs - 360), hs) / 2
     hm = np.where(c1p * c2p == 0, hs, hm)
-    t = (1 - 0.17 * np.cos(np.radians(hm - 30)) + 0.24 * np.cos(np.radians(2 * hm))
-         + 0.32 * np.cos(np.radians(3 * hm + 6)) - 0.20 * np.cos(np.radians(4 * hm - 63)))
+    t = (
+        1
+        - 0.17 * np.cos(np.radians(hm - 30))
+        + 0.24 * np.cos(np.radians(2 * hm))
+        + 0.32 * np.cos(np.radians(3 * hm + 6))
+        - 0.20 * np.cos(np.radians(4 * hm - 63))
+    )
     sl = 1 + 0.015 * (lm - 50) ** 2 / np.sqrt(20 + (lm - 50) ** 2)
     sc = 1 + 0.045 * cmp_
     sh = 1 + 0.015 * cmp_ * t
@@ -187,8 +192,17 @@ _EU = np.linspace(0.0, 1.0, 51)
 @cache
 def _grid(blood: float, oxygenation: float, epidermis_mm: float) -> np.ndarray:
     m, e = np.meshgrid(_MEL, _EU, indexing="ij")
-    p = np.stack([m.ravel(), e.ravel(), np.full(m.size, blood), np.full(m.size, oxygenation),
-                  np.full(m.size, epidermis_mm), np.ones(m.size)], 1)
+    p = np.stack(
+        [
+            m.ravel(),
+            e.ravel(),
+            np.full(m.size, blood),
+            np.full(m.size, oxygenation),
+            np.full(m.size, epidermis_mm),
+            np.ones(m.size),
+        ],
+        1,
+    )
     return lab(p).reshape(len(_MEL), len(_EU), 3)
 
 

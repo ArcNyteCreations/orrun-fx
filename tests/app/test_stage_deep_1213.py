@@ -242,7 +242,7 @@ def test_search_takes_plain_words(stage):
 def test_a_verb_says_which_drawers_it_closed(stage, monkeypatch):
     w = stage
     said = []
-    w._stage_verb("Model")
+    w._stage_verb("Animate")
     monkeypatch.setattr(w, "notice", lambda t, ms=0: said.append(t))
-    w._stage_verb("Render")
-    assert said and said[-1].startswith("Render:") and "closed" in said[-1]
+    w._stage_verb("Simulate")
+    assert said and said[-1].startswith("Simulate:") and "Timeline closed" in said[-1]

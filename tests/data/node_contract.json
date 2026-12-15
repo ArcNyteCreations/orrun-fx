@@ -87,6 +87,22 @@
    "type": "float"
   }
  },
+ "bake@1": {
+  "inputs": [
+   "geometry",
+   "objects"
+  ],
+  "outputs": [
+   "geometry",
+   "objects"
+  ],
+  "params": {
+   "baked": "",
+   "end": 240,
+   "folder": "",
+   "start": 1
+  }
+ },
  "blast@1": {
   "inputs": [
    "geometry"
@@ -364,6 +380,18 @@
   ],
   "params": {
    "edits": "[]"
+  }
+ },
+ "field_edit@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "ops": "[]",
+   "rollback": -1
   }
  },
  "field_erode@1": {
@@ -834,6 +862,146 @@
   ],
   "params": {}
  },
+ "force_drag@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "air": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "gas": false,
+   "group": "",
+   "rate": 0.5
+  }
+ },
+ "force_fan@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "angle": 20.0,
+   "direction": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "drag": 2.0,
+   "gas": true,
+   "group": "",
+   "position": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "reach": 5.0,
+   "speed": 5.0
+  }
+ },
+ "force_point@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "gas": true,
+   "group": "",
+   "position": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "radius": 0.0,
+   "strength": 10.0
+  }
+ },
+ "force_vortex@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "axis": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "drag": 2.0,
+   "gas": true,
+   "group": "",
+   "lift": 0.0,
+   "position": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "pull": 2.0,
+   "radius": 2.0,
+   "swirl": 4.0
+  }
+ },
+ "force_wind@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "drag": 1.0,
+   "gas": true,
+   "group": "",
+   "gust_size": 2.0,
+   "gust_speed": 1.0,
+   "seed": 0,
+   "turbulence": 0.0,
+   "velocity": [
+    3.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "foreach_begin@1": {
+  "inputs": [
+   "geometry",
+   "objects"
+  ],
+  "outputs": [
+   "piece",
+   "object",
+   "zone"
+  ],
+  "params": {
+   "attribute": "",
+   "copies": 4,
+   "over": "piece"
+  }
+ },
+ "foreach_end@1": {
+  "inputs": [
+   "zone",
+   "piece",
+   "object"
+  ],
+  "outputs": [
+   "geometry",
+   "objects"
+  ],
+  "params": {}
+ },
  "fracture@1": {
   "inputs": [
    "objects"
@@ -852,6 +1020,60 @@
    "pieces": 40,
    "seed": 0,
    "style": "auto"
+  }
+ },
+ "gas_advect@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "keep_mass": true,
+   "sharp": true
+  }
+ },
+ "gas_buoyancy@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "ambient": 293.15,
+   "gravity": [
+    0.0,
+    0.0,
+    -9.81
+   ],
+   "lift": 1.0,
+   "weight": 0.0
+  }
+ },
+ "gas_diffuse@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "channels": "density",
+   "rate": 0.01
+  }
+ },
+ "gas_dissipate@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "channels": "density",
+   "rate": 0.5
   }
  },
  "gas_domain@1": {
@@ -941,6 +1163,50 @@
    ]
   }
  },
+ "gas_emit@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "center": [
+    0.0,
+    0.0,
+    0.3
+   ],
+   "density": 1.0,
+   "mode": "max",
+   "noise": 0.0,
+   "noise_size": 0.25,
+   "seed": 0,
+   "size": [
+    0.4,
+    0.4,
+    0.4
+   ],
+   "source": "sphere",
+   "temperature": 300.0,
+   "velocity": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "gas_project@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "iterations": 200,
+   "tolerance": 0.0001
+  }
+ },
  "gas_solver@1": {
   "inputs": [
    "objects",
@@ -983,6 +1249,41 @@
     0.0,
     0.0
    ]
+  }
+ },
+ "gas_volume@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "center": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "channels": "density temperature",
+   "size": [
+    2.0,
+    2.0,
+    2.0
+   ],
+   "voxel": 0.05,
+   "walls": "floor"
+  }
+ },
+ "gas_vorticity@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "everywhere": false,
+   "strength": 0.3
   }
  },
  "glue@1": {
@@ -1117,6 +1418,34 @@
   }
  },
  "hair_object@1": {
+  "inputs": [
+   "fibres",
+   "body"
+  ],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "air": 1.0,
+   "damping": 1.0,
+   "dry_time": 1200.0,
+   "fur": 0,
+   "hair_friction": 0.0,
+   "hair_squash": 0.25,
+   "hair_volume": 0.0,
+   "hold": 1.0,
+   "represents": 1.0,
+   "stiffness": 1.0,
+   "substeps": 8,
+   "voxel": 0.0,
+   "wind": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "hair_object@2": {
   "inputs": [
    "fibres",
    "body"
@@ -1342,6 +1671,127 @@
   "outputs": [],
   "params": {}
  },
+ "particle_attract@1": {
+  "inputs": [
+   "geometry",
+   "goal"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "damping": 6.0,
+   "group": "",
+   "match": "nearest",
+   "position": [
+    0.0,
+    0.0,
+    1.0
+   ],
+   "radius": 0.0,
+   "strength": 20.0
+  }
+ },
+ "particle_collide@1": {
+  "inputs": [
+   "geometry",
+   "collider"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "bounce": 0.4,
+   "friction": 0.2,
+   "ground": true,
+   "group": "",
+   "height": 0.0,
+   "response": "bounce"
+  }
+ },
+ "particle_follow_gas@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "grip": 10.0,
+   "group": ""
+  }
+ },
+ "particle_kill@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "chance": 0.0,
+   "group": "",
+   "old": true,
+   "on_hit": false,
+   "outside": false,
+   "seed": 0,
+   "size": [
+    20.0,
+    20.0,
+    20.0
+   ]
+  }
+ },
+ "particle_source@1": {
+  "inputs": [
+   "geometry",
+   "emitter"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "center": [
+    0.0,
+    0.0,
+    0.5
+   ],
+   "life": 2.0,
+   "life_spread": 0.5,
+   "normal_speed": 0.0,
+   "radius": 0.1,
+   "rate": 200.0,
+   "seed": 0,
+   "size": 0.01,
+   "spread": 0.5,
+   "velocity": [
+    0.0,
+    0.0,
+    1.0
+   ]
+  }
+ },
+ "particle_step@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "drag": 0.0,
+   "gravity": [
+    0.0,
+    0.0,
+    -9.81
+   ]
+  }
+ },
  "pyro_preset@1": {
   "inputs": [],
   "outputs": [
@@ -1391,6 +1841,56 @@
     0.0
    ],
    "seed": 0
+  }
+ },
+ "repeat_begin@1": {
+  "inputs": [
+   "geometry",
+   "objects"
+  ],
+  "outputs": [
+   "geometry",
+   "objects",
+   "zone"
+  ],
+  "params": {
+   "iterations": 3
+  }
+ },
+ "repeat_end@1": {
+  "inputs": [
+   "zone",
+   "geometry",
+   "objects"
+  ],
+  "outputs": [
+   "geometry",
+   "objects"
+  ],
+  "params": {}
+ },
+ "rig@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "rig": "{\"bodies\": {}, \"joints\": []}"
+  }
+ },
+ "rig_pose@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "channels": "{}",
+   "mode": "kinematic",
+   "physics": "{}"
   }
  },
  "rigid_box@1": {
@@ -1465,6 +1965,33 @@
   "params": {
    "density": 1000.0
   }
+ },
+ "sim_begin@1": {
+  "inputs": [
+   "geometry",
+   "objects"
+  ],
+  "outputs": [
+   "geometry",
+   "objects",
+   "zone"
+  ],
+  "params": {
+   "start": 1,
+   "substeps": 1
+  }
+ },
+ "sim_end@1": {
+  "inputs": [
+   "zone",
+   "geometry",
+   "objects"
+  ],
+  "outputs": [
+   "geometry",
+   "objects"
+  ],
+  "params": {}
  },
  "sound_material@1": {
   "inputs": [

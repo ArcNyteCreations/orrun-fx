@@ -44,13 +44,27 @@ NODE_TOKENS = {
     # family colours: the top edge and the icon
     "family.geo": "#1d9c7e", "family.obj": "#2fb3a0", "family.mod": "#4c7fb8", "family.sol": "#8a7ff0",
     "family.out": "#c0566a", "family.fld": "#5d89ad", "family.asset": "#c9952c", "family.sub": "#9fb0bf",
-    "family.hair": "#a8743a",
+    "family.hair": "#a8743a", "family.zone": "#4fa3c7",
     # wires and sockets by data type
     "wire.geometry": "#4cb8ff", "wire.objects": "#00d6a3", "wire.solver": "#8a8aff", "wire.coupling": "#c7a363",
     "wire.field": "#e8913a", "wire.other": "#a1a1a1",
     "font.label": "Rajdhani, 'Segoe UI', sans-serif",
     "font.readout": "'JetBrains Mono', 'Cascadia Mono', Consolas, 'DejaVu Sans Mono', monospace",
 }
+
+# network boxes, sticky notes and wire dots (app/node_decor.py; node networks N2)
+DECOR_TOKENS = {
+    "box.edge": "rgba(235, 245, 255, 0.12)", "box.fill": "rgba(120, 160, 200, 0.035)",
+    "box.tab": "rgba(120, 160, 200, 0.08)", "box.title": "#b6c6cf", "box.count": "#9bb0bc",
+    "box.bar": "#0e151d",  # a folded box's body
+    "note.paper": "#e9dfb8", "note.amber": "#f2cf94", "note.cyan": "#c4e3ec", "note.grey": "#cfd5da",
+    "note.text": "#1b1f22", "note.shadow": "rgba(0, 0, 0, 0.50)",
+    "dot.edge": "rgba(0, 0, 0, 0.75)",
+    # zones (N4): the tinted region behind a zone's start, body and end, and its header line
+    "zone.fill": "rgba(76, 184, 255, 0.045)", "zone.edge": "rgba(76, 184, 255, 0.30)",
+    "zone.sim.fill": "rgba(138, 138, 255, 0.055)", "zone.sim.edge": "rgba(138, 138, 255, 0.34)",
+    "zone.title": "#a9d4ec", "zone.count": "#4cb8ff", "zone.note": "#8fa6b3", "zone.broken": "#ff7a6e",
+}  # fmt: skip
 # text on the card that must stay readable: (text, background, ratio), checked in tests/app/test_design_system.py
 NODE_CONTRAST = [
     ("nodecard.value", "nodecard.bottom", 4.5), ("nodecard.key", "nodecard.bottom", 4.5),
@@ -67,7 +81,8 @@ LODS = ("far", "mid", "near")
 # editor divides again when it reports a move): old scenes open without overlaps; the scene format is unchanged.
 SPREAD = (2.0, 2.4)
 FAMILY = {"object": "obj", "collider": "obj", "modify": "mod", "attribute": "mod", "geometry": "geo",
-          "field": "fld", "solver": "sol", "output": "out", "hair": "hair", "asset": "asset", "subnet": "sub"}
+          "field": "fld", "solver": "sol", "output": "out", "hair": "hair", "asset": "asset", "subnet": "sub",
+          "zone": "zone", "simulation": "zone", "particles": "zone", "gas": "zone"}
 UNIT_WORD = {"points": "pts", "faces": "faces", "pieces": "pieces", "objects": "objects", "solvers": "solvers"}
 UNIT_ONE = {"points": "pt", "faces": "face", "pieces": "piece", "objects": "object", "solvers": "solver"}
 
@@ -182,6 +197,13 @@ ICONS: dict[str, list] = {
     "tag": [_poly((2, 2), (9, 2), (14, 8), (8, 14), (2, 8), closed=True), ("dot", 5.5, 5.5, 1.3)],
     "smoke": [("circle", 6, 10, 3.5), ("circle", 10, 6, 3.5)],
     "mesh.field": [("rect", 3, 3, 10, 10), _poly((3, 8), (13, 8)), _poly((8, 3), (8, 13))],
+    "loop": [_poly((3, 10), (3, 5), (12, 5)), _poly((10, 3), (12, 5), (10, 7)), _poly((13, 6), (13, 11), (4, 11)),
+             _poly((6, 9), (4, 11), (6, 13))],
+    "each": [("dot", 3, 8, 1.4), ("dot", 8, 8, 1.4), ("dot", 13, 8, 1.4), _poly((2, 4), (14, 4)),
+             _poly((2, 12), (14, 12))],
+    "clock": [("circle", 8, 8, 5.5), _poly((8, 4.5), (8, 8), (10.5, 9.5)), _poly((2, 2), (4, 4))],
+    "disk": [_poly((3, 2), (11, 2), (14, 5), (14, 14), (3, 14), closed=True), ("rect", 5, 2, 6, 4),
+             ("rect", 5, 9, 7, 5)],
 }
 TYPE_ICON = {
     "grid": "grid", "box_mesh": "box", "sphere_mesh": "shape", "line": "mesh", "fracture": "crack",
@@ -192,9 +214,16 @@ TYPE_ICON = {
     "field_transform": "move", "gas_domain": "smoke", "gas_source": "smoke", "pyro_preset": "smoke",
     "output": "out", "attribute_create": "tag", "attribute_delete": "tag", "attribute_promote": "tag",
     "group_create": "tag", "field_to_mesh": "mesh.field", "sound_material": "tag",
+    "foreach_begin": "each", "foreach_end": "each", "repeat_begin": "loop", "repeat_end": "loop",
+    "sim_begin": "clock", "sim_end": "clock", "particle_step": "points", "bake": "disk",
+    **{k: "smoke" for k in ("gas_volume", "gas_emit", "gas_advect", "gas_buoyancy", "gas_vorticity", "gas_diffuse",
+                            "gas_project", "gas_dissipate")},
+    **{k: "wave" for k in ("force_wind", "force_fan", "force_point", "force_vortex", "force_drag")},
+    **{k: "points" for k in ("particle_source", "particle_attract", "particle_collide", "particle_kill",
+                             "particle_follow_gas")},
 }
 FAMILY_ICON = {"obj": "box", "mod": "move", "geo": "mesh", "fld": "shape", "sol": "solver", "out": "out",
-               "hair": "hair", "asset": "asset", "sub": "copy"}
+               "hair": "hair", "asset": "asset", "sub": "copy", "zone": "loop"}
 
 
 def icon_name(node: dict) -> str:
@@ -389,7 +418,9 @@ def layout(node: dict, status: dict, lod: str, tokens: dict, ntype: dict | None 
         if preview and room - len(lay.params) * SCRUB_H >= PREVIEW_H + 6:
             lay.preview = QRectF(PAD, y + 6, w - 2 * PAD, PREVIEW_H)
             y = lay.preview.bottom()
-    ins, outs = node.get("inputs", []), node.get("outputs", [])
+    kinds = node.get("socket_types", {})  # a zone's pairing socket is drawn as the zone, not as a row (N4)
+    ins = [n for n in node.get("inputs", []) if kinds.get(n) != "zone"]
+    outs = [n for n in node.get("outputs", []) if kinds.get(n) != "zone"]
     rows = max(len(ins), len(outs))
     lay.io_top = y + (5 if lod != "far" else 3)
     for i, n in enumerate(ins):
@@ -461,6 +492,11 @@ def paint_node(p: QPainter, node: dict, status: dict, lay: Layout, tokens: dict,
         sh = colour(t, "nodecard.shadow")
         sh.setAlphaF(a)
         p.fillPath(card_path(lay, i * 0.6).translated(0, i * 0.8), sh)
+    if node.get("subnet"):  # a subnet: a network behind the card, drawn as a second card a step back (N3)
+        back = card_path(lay).translated(5, 5)
+        p.fillPath(back, colour(t, "nodecard.bottom"))
+        p.setPen(QPen(colour(t, "nodecard.rim"), 1))
+        p.drawPath(back)
     p.setOpacity(0.55 if bypassed else 1.0)
     g = QLinearGradient(0, 0, 0, lay.h)
     g.setColorAt(0.0, colour(t, "nodecard.top"))
@@ -681,7 +717,9 @@ def _paint_io(p: QPainter, node: dict, lay: Layout, t: dict, st: State) -> None:
                 continue
             p.setPen(colour(t, "nodecard.tertiary"))
             r = QRectF(PAD + 2, c.y() - lay.row / 2, lay.w - 2 * PAD - 4, lay.row)
-            p.drawText(r, Qt.AlignmentFlag.AlignVCenter | (Qt.AlignmentFlag.AlignLeft if is_in else Qt.AlignmentFlag.AlignRight), n)
+            text = node.get("socket_labels", {}).get(n, n)  # a subnet's sockets name the inner socket (N3)
+            p.drawText(r, Qt.AlignmentFlag.AlignVCenter | (Qt.AlignmentFlag.AlignLeft if is_in else Qt.AlignmentFlag.AlignRight),
+                       QFontMetricsF(p.font()).elidedText(text, Qt.TextElideMode.ElideMiddle, r.width() * 0.62))
 
 
 def _paint_footer(p: QPainter, node: dict, status: dict, lay: Layout, t: dict, st: State) -> None:

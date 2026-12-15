@@ -140,6 +140,7 @@ SETTINGS: tuple[Setting, ...] = (
     S("interface.error_seconds", "interface", "int", 12, 3, 120, 1, "s", group="messages"),
     # -- themes ------------------------------------------------------------------------------------------------
     S("theme.preset", "themes", "choice", "classic", choices=("classic", "stage", "high_contrast")),  # classic = the layout's own
+    S("theme.appearance", "themes", "choice", "dark", choices=("dark", "light", "system")),  # Light: mid stage + pale blue glass
     S("theme.colours", "themes", "map", {}),  # token -> #rrggbb, over the preset
     # -- viewport ----------------------------------------------------------------------------------------------
     S("viewport.msaa", "viewport", "choice", 8, choices=(0, 2, 4, 8, 16), group="quality"),
@@ -181,6 +182,10 @@ SETTINGS: tuple[Setting, ...] = (
     S("nav.alt_orbit", "navigation", "bool", True, group="mouse"),
     # -- components (outside tools and models, components.toml) -----------------------------------------------
     S("components.home", "components", "path", "", restart=True),
+    # -- updates (docs/RELEASES.md): auto = the channel this build came from (a pre-release follows preview) --
+    S("updates.channel", "components", "choice", "auto", choices=("auto", "preview", "stable", "off"),
+      group="updates"),
+    S("updates.check_on_start", "components", "bool", True, group="updates"),
     # -- simulation and GPU ------------------------------------------------------------------------------------
     S("sim.frame_cache_gb", "sim", "float", 0.0, 0.0, 4096.0, 0.5, "GB", group="memory"),
     # -- file paths ("" = the default folder, shown greyed in the field) ---------------------------------------

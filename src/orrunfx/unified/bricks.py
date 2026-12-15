@@ -40,7 +40,8 @@ instances), and across ``band`` metres in from the box faces shape and channels 
 A store with no bricks of its own and only instances is an assembly (a forest, a prop of several meshes, a
 character).
 
-Nothing in the app uses this yet; ``python -m orrunfx.unified.budget`` measures it against U0's targets.
+Views (splats, quads, particles, strands) are made from it by ``views`` (U2); the Field Views node uses both.
+``python -m orrunfx.unified.budget`` measures it against U0's targets.
 """
 
 from __future__ import annotations
@@ -53,6 +54,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..core import native
 from ..core.stream import FORMAT
 from . import blocks as BC
 
@@ -342,13 +344,18 @@ class BrickStore:
     def from_distance(cls, distance, bounds, cell: float, levels: int | None = None, band: float = BAND,
                       lipschitz: float = 1.0, origin=None, dense_top: bool = True, name: str = "",
                       keep: float = KEEP, cull: bool = True, batch: int = 2_000_000,
-                      edges: float | None = EDGE_ANGLE) -> BrickStore:
+                      edges: float | None = EDGE_ANGLE, program: str | None = None, meshes=None,
+                      use_native: bool | None = None) -> BrickStore:
         """Sample a signed distance ``distance(p (m, 3)) -> (m,)`` into bricks. ``bounds`` (lo, hi) is the
         object's box. ``origin`` and ``levels`` fix the grid (an edit layer shares its object's); a sparse store
         (``dense_top`` False) keeps only bricks near the surface at every level. Below the top a brick is kept when
         a corner is within ``keep`` cells of the surface, so every cell the surface crosses has all 8 corners at
         its own level; distances further out come from coarser levels. ``edges`` (degrees, None for off) finds
-        the level-0 cells a sharp edge or corner passes through and stores planes for them (``find_edges``)."""
+        the level-0 cells a sharp edge or corner passes through and stores planes for them (``find_edges``).
+        ``program`` (``sdf_native.compile_model``) is the same distance as a field program: then the compiled
+        core builds the levels (``brick_build``: same bits as this method sampling ``program`` through
+        ``sdf_eval``, in the same batches), and ``distance`` is only used for the sharp edges. ``meshes`` are the
+        welded (points, triangles) a program's "mesh" nodes read (``meshsdf``)."""
         lo, hi = (np.asarray(x, np.float64) for x in bounds)
         ext = float((hi - lo).max())
         if levels is None:
@@ -368,6 +375,16 @@ class BrickStore:
         if dense_top:
             store.top0 = tuple(int(x) for x in b0)
             store.top = tuple(int(x) for x in b1 - b0 + 1)
+        if program is not None and native.wants("brick_build", use_native):
+            core = native._core
+            assert core is not None
+            out = core.brick_build(program, [float(x) for x in store.origin], store.cell, int(levels), store.band,
+                                   float(lipschitz), float(keep), bool(cull), bool(dense_top), [int(x) for x in b0],
+                                   [int(x) for x in b1], int(batch), meshes)
+            store.levels = [Level(c, s) for c, s in out]
+            if edges is not None and store.levels and len(store.levels[0]):
+                find_edges(store, distance, edges, batch=batch)
+            return store
         grid = np.stack(np.meshgrid(*[np.arange(b0[i], b1[i] + 1) for i in range(3)], indexing="ij"), -1)
         cand = grid.reshape(-1, 3)
         built: list[Level | None] = [None] * levels
@@ -402,8 +419,14 @@ class BrickStore:
     @classmethod
     def from_field(cls, model, cell: float, **kw) -> BrickStore:
         """A field model (``fields.model.FieldModel``: ``distance``, ``bounds``, ``lipschitz``) as bricks."""
+        from . import sdf_native
+
         kw.setdefault("lipschitz", float(model.lipschitz()))
-        return cls.from_distance(model.distance, model.bounds(), cell, **kw)
+        use = kw.get("use_native")
+        program = sdf_native.compile_model(model) if (native.wants("brick_build", use)
+                                                      or native.wants("sdf_eval", use)) else None
+        kw.setdefault("program", program)
+        return cls.from_distance(sdf_native.distance(model, program, use), model.bounds(), cell, **kw)
 
     def bounds(self) -> tuple[np.ndarray, np.ndarray]:
         """World box of the bricks (level 0) and of the instances."""
@@ -652,12 +675,23 @@ class BrickStore:
         cells += [ref._finest_cell() for ref in self.refs]
         return min(cells) if cells else 1.0
 
-    def apron(self, level: int = 0) -> np.ndarray:
+    def apron(self, level: int = 0, use_native: bool | None = None) -> np.ndarray:
         """(n, 9, 9, 9) uint8 distances [z, y, x] of level ``level``'s bricks with the +1 corners filled in (from
         the neighbour brick, else the coarser level), for a renderer that wants a trilinear read inside one
         brick. Same quantisation as ``sdf``."""
         L = self.levels[level]
         n = len(L)
+        if native.wants("brick_apron", use_native) and all(lv.sdf is not None for lv in self.levels):
+            from .layout import _top_grid
+
+            top0, dims = _top_grid(self)
+            core = native._core
+            assert core is not None
+            return core.brick_apron([np.ascontiguousarray(lv.coord, np.int32) for lv in self.levels],
+                                    [np.ascontiguousarray(lv.sdf, np.uint8) for lv in self.levels],
+                                    [float(x) for x in self.origin], float(self.cell), float(self.band),
+                                    bool(self.dense_top), [int(x) for x in top0], [int(x) for x in dims], int(level),
+                                    float(self.far()))
         out = np.empty((n, 9, 9, 9), np.uint8)
         out[:, :8, :8, :8] = np.asarray(L.sdf).reshape(n, 8, 8, 8)
         g = np.array([(x, y, z) for z in range(9) for y in range(9) for x in range(9)
@@ -1146,10 +1180,11 @@ class BrickStore:
         if priority and cover is None:
             raise ValueError("a hero instance (priority above 0) needs a cover box")
         if priority:
-            lo, hi = np.asarray(cover, np.float64).reshape(2, 3)
-            if not (lo < hi).all():
+            cov = np.asarray(cover, np.float64).reshape(2, 3)
+            side = cov[1] - cov[0]
+            if not (side > 0).all():
                 raise ValueError("a cover box needs lo < hi on every axis")
-            if not 0 <= band <= float(np.min(hi - lo)) / 2:
+            if not 0 <= band <= float(np.min(side)) / 2:
                 raise ValueError("the blend band must be 0 .. half the cover box's smallest side")
         xf = np.asarray(transforms, np.float64)
         xf = xf.reshape(-1, xf.shape[-2], 4)[:, :3, :]
@@ -1195,6 +1230,16 @@ class BrickStore:
 
 
 # -- sharp edges --------------------------------------------------------------------------------------------------
+def apron(store: BrickStore, level: int = 0, use_native: bool | None = None) -> np.ndarray:
+    """``store.apron(level)``: each brick's 9^3 corners (the compiled core when it has ``brick_apron``)."""
+    return store.apron(level, use_native)
+
+
+def build(model, cell: float, **kw) -> BrickStore:
+    """``BrickStore.from_field``: a field model as bricks, built by the compiled core when it can."""
+    return BrickStore.from_field(model, cell, **kw)
+
+
 def oct_encode(n: np.ndarray) -> np.ndarray:
     """Unit normals (m, 3) -> (m, 2) uint8 octahedral (``q = round(u * 127) + 128``, so 0 is exact)."""
     n = np.asarray(n, np.float64)
@@ -1219,20 +1264,68 @@ def edge_distance(planes: np.ndarray, rel: np.ndarray, cell: float) -> np.ndarra
     """Distance inside sharp-edge cells: ``planes`` (m, EDGE_BYTES) uint8, ``rel`` (m, 3) the points relative to
     their cell centres. Byte 0: bits 0-1 the plane count (2 or 3), bit 2 the combination (0 max: a convex edge
     or corner, 1 min: a concave one). Then per plane 3 bytes: octahedral normal (2), offset (1, ``(q - 128) / 127
-    * EDGE_RANGE`` cells). Plane ``k``: ``n_k . rel - o_k``."""
+    * EDGE_RANGE`` cells). Plane ``k``: ``d_k = n_k . rel - o_k``. On and inside the surface the distance is the max
+    (min) of the ``d_k``; off it (outside for max, inside for min), the distance to the nearest face, edge line or
+    corner point of the planes' solid whose foot lies on that solid (see the code: with ``e_k = +-d_k``, a face
+    ``k`` counts where the other planes are <= 0 at its foot; an edge ``(i, j)`` where ``a, b > 0`` for
+    ``[a, b] = G^-1 [e_i, e_j]``, ``G`` the normals' Gram matrix, and the third plane <= 0 there, distance
+    ``sqrt(a e_i + b e_j)``; with three planes, the corner point as the last resort)."""
     planes = np.asarray(planes)
     cnt = planes[:, 0] & 3
     use_min = ((planes[:, 0] >> 2) & 1).astype(bool)
     rel = np.asarray(rel, np.float32)
     d = np.zeros(len(planes), np.float32)
+    ns, ds = [], []
     for k in range(EDGE_PLANES):
         n = oct_decode(planes[:, 1 + 3 * k:3 + 3 * k])
         o = (planes[:, 3 + 3 * k].astype(np.float32) - 128) / 127 * np.float32(EDGE_RANGE * cell)
         dk = (n * rel).sum(1) - o
+        ns.append(n)
+        ds.append(dk)
         if k == 0:
             d = dk
         else:
             d = np.where(k < cnt, np.where(use_min, np.minimum(d, dk), np.maximum(d, dk)), d)
+    # off the surface, the distance to the planes' solid (their intersection for max, the complement's for min):
+    # the nearest of its faces, edge lines and corner point whose foot lies on it, so the field stays a true
+    # distance round an edge or corner instead of max/min's underestimate (0.41 cell at most a cell out of an
+    # edge, 0.73 of a corner)
+    sgn = np.where(use_min, np.float32(-1), np.float32(1))
+    used = np.arange(EDGE_PLANES)[None, :] < cnt[:, None]
+    e = np.where(used, np.stack(ds, 1) * sgn[:, None], -np.inf)  # (m, 3): convex case, outside where any > 0
+    e0 = np.where(used, e, 0)
+    Nn = np.stack(ns, 1)  # (m, 3, 3)
+    G = np.einsum("mij,mkj->mik", Nn, Nn)
+    out = e.max(1) > 0
+    best = np.full(len(planes), np.inf, np.float32)
+    tol = np.float32(1e-5 * cell)
+    for i in range(EDGE_PLANES):  # faces
+        ok = used[:, i] & (e[:, i] > 0)
+        for j in range(EDGE_PLANES):
+            if j != i:
+                ok &= ~used[:, j] | (e0[:, j] - e0[:, i] * G[:, i, j] <= tol)
+        best = np.where(ok, np.minimum(best, e[:, i]), best)
+    for i, j in ((0, 1), (0, 2), (1, 2)):  # edge lines
+        c = G[:, i, j]
+        s2 = 1 - c * c
+        good = used[:, i] & used[:, j] & (s2 > 1e-4)
+        s2 = np.maximum(s2, np.float32(1e-4))
+        ei, ej = np.where(good, e0[:, i], 0), np.where(good, e0[:, j], 0)
+        a, b = (ei - c * ej) / s2, (ej - c * ei) / s2
+        ok = good & (a > 0) & (b > 0)
+        k = 3 - i - j
+        ok &= ~used[:, k] | (e0[:, k] - a * G[:, i, k] - b * G[:, j, k] <= tol)
+        line = np.sqrt(np.maximum(a * ei + b * ej, 0))
+        best = np.where(ok, np.minimum(best, line), best)
+    three = cnt == 3
+    if three.any():  # the corner point
+        det = np.abs(np.linalg.det(Nn[three].astype(np.float64)))
+        v = np.zeros((int(three.sum()), 3))
+        inv = det > 1e-6
+        v[inv] = np.linalg.solve(Nn[three][inv].astype(np.float64), e0[three][inv][..., None].astype(np.float64))[..., 0]
+        vd = np.where(inv, np.linalg.norm(v, axis=1), np.inf).astype(np.float32)
+        best[three] = np.minimum(best[three], vd)
+    d = np.where(out & np.isfinite(best), sgn * best, d)
     return d.astype(np.float32)
 
 
@@ -1254,7 +1347,7 @@ def find_edges(store: BrickStore, distance, angle: float = EDGE_ANGLE, batch: in
         raise ValueError("edge cells need fewer than 2**23 level-0 bricks (32-bit cell ids)")
     cell = store.cell
     cos_t = float(np.cos(np.radians(angle)))
-    eye = np.eye(3) * 0.05 * cell
+    eye = np.eye(3) * 0.01 * cell
 
     def dist(p):
         return np.concatenate([np.asarray(distance(p[s:s + batch]), np.float64) for s in range(0, len(p), batch)]) \
@@ -1264,7 +1357,13 @@ def find_edges(store: BrickStore, distance, angle: float = EDGE_ANGLE, batch: in
         m = len(p)
         d = dist(np.concatenate([p + eye[0], p - eye[0], p + eye[1], p - eye[1], p + eye[2], p - eye[2]]))
         g = np.stack([d[0:m] - d[m:2 * m], d[2 * m:3 * m] - d[3 * m:4 * m], d[4 * m:5 * m] - d[5 * m:]], 1)
-        return g / np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-30)
+        mag = np.linalg.norm(g, axis=1, keepdims=True)
+        return g / np.maximum(mag, 1e-30), mag[:, 0] / (2 * eye[0, 0])
+
+    def clean(mag):
+        """Samples whose difference step did not straddle a crease (|grad| as the field's own, not blended:
+        a right angle reads about 0.71 there). Their normals and offsets make the planes."""
+        return mag >= 0.97 * (np.median(mag) if len(mag) else 1.0)
 
     def crossings(base, vals):
         """Surface points (m, 12, 3), normals and mask on each cell's 12 edges, projected onto the source."""
@@ -1275,10 +1374,12 @@ def find_edges(store: BrickStore, distance, angle: float = EDGE_ANGLE, batch: in
         loc = e0[None] + t[..., None] * (_CELL8[_EDGES12[:, 1]] - e0)[None]
         pts = store.origin + (base[:, None, :] + loc) * cell
         q = pts[mask]
-        n = grad(q)
+        n, mag = grad(q)
         P, N = np.zeros(pts.shape), np.zeros(pts.shape)
         P[mask], N[mask] = q - dist(q)[:, None] * n, n
-        return P, N, mask
+        K = np.zeros(mask.shape, bool)
+        K[mask] = clean(mag)
+        return P, N, mask, K
 
     def spread(N, M):
         """Index of a first normal, and each sample's cosine to it (2 where masked)."""
@@ -1298,7 +1399,7 @@ def find_edges(store: BrickStore, distance, angle: float = EDGE_ANGLE, batch: in
             continue
         base = L.coord[s + b].astype(np.int64) * BRICK + np.stack([x, y, z], 1)
         vals = cv[surf].astype(np.float64)
-        _, N, M = crossings(base, vals)
+        _, N, M, _K = crossings(base, vals)
         _, d0 = spread(N, M)
         bidx.append(s + b)
         bases.append(base)
@@ -1325,31 +1426,45 @@ def find_edges(store: BrickStore, distance, angle: float = EDGE_ANGLE, batch: in
         base, vals, bi = base_all[sel], val_all[sel], bi_all[sel]
         ctr = store.origin + (base + 0.5) * cell
         m = len(sel)
-        P1, N1, M1 = crossings(base, vals)
+        P1, N1, M1, K1 = crossings(base, vals)
         tp = (ctr[:, None, :] + g3[None] * cell).reshape(-1, 3)
-        tn = grad(tp)
+        tn, _mag = grad(tp)
         tp = tp - dist(tp)[:, None] * tn
         good = (np.abs((tp - np.repeat(ctr, 27, 0)) / cell) <= 0.5).all(1) & (np.abs(dist(tp)) < 0.02 * cell)
-        N = np.concatenate([N1, grad(tp).reshape(m, 27, 3)], 1)
+        tn, mag = grad(tp)
+        N = np.concatenate([N1, tn.reshape(m, 27, 3)], 1)
         P = np.concatenate([P1, tp.reshape(m, 27, 3)], 1)
-        M = np.concatenate([M1, good.reshape(m, 27)], 1)
-        n0, d0 = spread(N, M)
+        A = np.concatenate([M1, good.reshape(m, 27)], 1)  # every surface sample: what the planes are judged on
+        M = A & np.concatenate([K1, clean(mag).reshape(m, 27)], 1)  # the clean ones: what they are made from
+        # a point on an edge line reads a normal that turns round the line (outside a convex edge, inside a
+        # concave one): clean only where the normal just inside and just outside the surface agree
+        q = np.nonzero(M.reshape(-1))[0]
+        if len(q):
+            Pq, Nq = P.reshape(-1, 3)[q], N.reshape(-1, 3)[q]
+            na, _ = grad(Pq + 0.05 * cell * Nq)
+            nb, _ = grad(Pq - 0.05 * cell * Nq)
+            Mf = M.reshape(-1)
+            Mf[q] = (na * nb).sum(1) > np.cos(np.radians(10))
+            M = Mf.reshape(M.shape)
+        n0, d0 = spread(N, A)  # an edge is found from every sample (one side may only have blended ones) ...
         i1 = np.argmin(d0, 1)
         ar = np.arange(m)
         f = np.nonzero(d0[ar, i1] < cos_t)[0]
         if not len(f):
             continue
-        N, P, M, n0, d0, ctr, base, vals, bi = N[f], P[f], M[f], n0[f], d0[f], ctr[f], base[f], vals[f], bi[f]
-        gw = good.reshape(m, 27)[f].astype(np.float64)
-        tpf = tp.reshape(m, 27, 3)[f]
+        N, P, M, A, n0, d0, ctr, base, vals, bi = (N[f], P[f], M[f], A[f], n0[f], d0[f], ctr[f], base[f], vals[f],
+                                                   bi[f])
+        gw = A.astype(np.float64)
+        ns = A.shape[1]
         ar = np.arange(len(f))
         n1 = N[ar, i1[f]]
-        far2 = np.maximum(d0, np.where(M, (N * n1[:, None]).sum(-1), 2.0))
+        # ... but a third plane only from clean ones: a blended normal on a straight edge is not a corner
+        far2 = np.where(M, np.maximum(d0, (N * n1[:, None]).sum(-1)), 2.0)
         i2 = np.argmin(far2, 1)
         third = far2[ar, i2] < cos_t
         C = np.stack([n0, n1, N[ar, i2]], 1)
         for _ in range(2):  # group the normals around 2 or 3 centres
-            sims = np.einsum("kej,kcj->kec", N, C)
+            sims = np.einsum("kej,kcj->kec", N, C)  # centres from clean members where a group has them
             sims[:, :, 2] = np.where(third[:, None], sims[:, :, 2], -9)
             lab = np.argmax(sims, -1)
             for c in range(EDGE_PLANES):
@@ -1362,30 +1477,38 @@ def find_edges(store: BrickStore, distance, angle: float = EDGE_ANGLE, batch: in
         enc[:, 0] = cnt
         for c in range(EDGE_PLANES):
             w = (M & (lab == c)).astype(np.float64)
+            w = np.where(w.sum(1, keepdims=True) > 0, w, (A & (lab == c)).astype(np.float64))
             ok &= (w.sum(1) > 0) | (c >= cnt)
             o = (((P - ctr[:, None]) * C[:, c][:, None]).sum(-1) * w).sum(1) / np.maximum(w.sum(1), 1)
             enc[:, 1 + 3 * c:3 + 3 * c] = oct_encode(np.where((cnt > c)[:, None], C[:, c], [1.0, 0, 0]))
             enc[:, 3 + 3 * c] = np.clip(np.round(np.where(c < cnt, o, 0) / (EDGE_RANGE * cell) * 127) + 128, 1, 255)
         # max or min: whichever fits the surface points inside the cell; keep it only where it beats trilinear
-        rel = (tpf - ctr[:, None]).reshape(-1, 3).astype(np.float32)
+        rel = (P - ctr[:, None]).reshape(-1, 3).astype(np.float32)
         ng = np.maximum(gw.sum(1), 1)
-        errs, worst = [], []
-        for op in (0, 1):
-            e = enc.copy()
+        corner = (base[:, None, :] + _CELL8[None]).reshape(-1, 3)
+        crel = (store.origin + corner * cell - np.repeat(ctr, 8, 0)).astype(np.float32)
+        errs, worst, cds, score = [], [], [], []
+        for op in (0, 1):  # max or min: the surface points decide, the corners' signs break a tie (a sliver of
+            e = enc.copy()  # surface fits both)
             e[:, 0] |= op << 2
-            a = np.abs(edge_distance(np.repeat(e, 27, 0), rel, cell)).reshape(-1, 27)
+            a = np.abs(edge_distance(np.repeat(e, ns, 0), rel, cell)).reshape(-1, ns)
             errs.append((a * gw).sum(1) / ng)
             worst.append((a * gw).max(1))
-        use_min = errs[1] < errs[0]
+            cds.append(edge_distance(np.repeat(e, 8, 0), crel, cell).reshape(-1, 8))
+            wrong = ((cds[-1] < 0) != (vals < 0)) & (np.abs(vals) >= 0.1 * cell)
+            score.append(errs[-1] + wrong.sum(1) * cell)
+        use_min = score[1] < score[0]
         enc[:, 0] |= use_min.astype(np.uint8) << 2
         err = np.where(use_min, errs[1], errs[0])
         wst = np.where(use_min, worst[1], worst[0])
-        tri = np.abs(store._sdf_level(tpf.reshape(-1, 3), 0, store.far())).reshape(-1, 27)
+        tri = np.abs(store._sdf_level(P.reshape(-1, 3), 0, store.far())).reshape(-1, ns)
         etri = (tri * gw).sum(1) / ng
-        corner = (base[:, None, :] + _CELL8[None]).reshape(-1, 3)
-        cd = edge_distance(np.repeat(enc, 8, 0), (store.origin + corner * cell - np.repeat(ctr, 8, 0)).astype(np.float32),
-                           cell).reshape(-1, 8)
+        cd = np.where(use_min[:, None], cds[1], cds[0])
         agree = ((np.abs(vals) < 0.1 * cell) | ((cd < 0) == (vals < 0))).all(1)
+        # off the surface too, against the corners' stored distances: the planes give a true distance, which a
+        # source built with min/max (a bound, not a distance, round its own edges) may read up to sqrt 3 times low
+        ac, av = np.abs(cd), np.abs(vals)
+        agree &= ((ac > av - 0.2 * cell) & (ac < np.sqrt(3) * av + 0.2 * cell)).all(1)
         keep = ok & agree & (gw.sum(1) >= 3) & (err < 0.5 * etri) & (wst < 0.15 * cell)
         if keep.any():
             lc = base[keep] - L.coord[bi[keep]].astype(np.int64) * BRICK
@@ -1418,8 +1541,12 @@ def _write(path: Path, a: np.ndarray, dtype: str) -> None:
 
 def save(store: BrickStore, folder: str | Path) -> Path:
     """Write ``store`` as an ``orrunfx.stream/1`` folder (meta.json last). Layers go to ``layers/NN-name/``,
-    referenced stores to ``refs/NN/`` (each saved once)."""
+    referenced stores to ``refs/NN/`` (each saved once). Channel names become file names, so they may not hold
+    a path separator or start with a dot."""
     folder = Path(folder)
+    for name in (*store.tile_channels, *store.voxel_channels):
+        if not name or "/" in name or "\\" in name or name.startswith(".") or "\0" in name:
+            raise ValueError(f"channel name {name!r} can't be a file name (no '/', '\\' or leading '.')")
     target = folder.resolve()
     for src in _folders(store):  # its arrays may be memory maps of the files we would delete
         if src == target or target in src.parents:

@@ -20,6 +20,8 @@ from typing import Any
 
 import numpy as np
 
+from ..core.limits import index32
+
 HAND_JOINTS = ("wrist", "wrist_twist", "thumb", "index", "middle", "ring", "pinky")
 FINGERS = ("thumb", "index", "middle", "ring", "pinky")
 
@@ -146,7 +148,8 @@ class MeshDistance:
         self.points = np.asarray(points, np.float64)
         self.faces = np.asarray(faces, np.int64)
         self._mesh = wp.Mesh(points=wp.array(self.points.astype(np.float32), dtype=wp.vec3, device=self.device),
-                             indices=wp.array(self.faces.astype(np.int32).ravel(), dtype=int, device=self.device))
+                             indices=wp.array(index32(self.faces, "skin surface faces", ravel=True), dtype=int,
+                                                device=self.device))
         self.big = float(np.max(self.points.max(0) - self.points.min(0)) * 4 + 1.0)
 
     def query(self, p: np.ndarray, batch: int = 4_000_000):

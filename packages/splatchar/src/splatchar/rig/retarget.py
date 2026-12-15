@@ -133,15 +133,50 @@ def auto_mapping(source: list[Limb], target: list[Limb]) -> dict[str, tuple[str,
     tl = [lb for lb in target if lb.kind == "leg"]
     pairs = max((int(lb.key.split(".")[2]) for lb in tl), default=-1) + 1
     src_pairs = max((int(lb.key.split(".")[2]) for lb in source if lb.kind == "leg"), default=-1) + 1
+    arms = _arm_pairs(source, target)
     for lb in target:
         k = int(lb.key.split(".")[2])
-        if lb.key in src:
+        if lb.kind == "arm" and arms is not None:
+            pair = arms.get(k)
+            if pair is None:
+                from .follow import FOLLOW
+
+                out[lb.key] = (FOLLOW, 0.0)  # an extra pair (a dragon's wings): swings after the body
+            elif f"arm.{lb.side}.{pair}" in src:
+                out[lb.key] = (f"arm.{lb.side}.{pair}", 0.0)
+        elif lb.key in src:
             out[lb.key] = (lb.key, 0.0)
         elif lb.kind == "leg" and src_pairs:
             base = f"leg.{lb.side}.{k % src_pairs}"
             if base in src:
                 phase = 0.25 * k if pairs == 2 else 0.5 * (k % 2)
                 out[lb.key] = (base, phase)
+    return out
+
+
+def _arm_pairs(source: list[Limb], target: list[Limb]) -> dict[int, int] | None:
+    """When the target has more arm pairs than the source (a winged body under a human clip): target pair ->
+    source pair, each source pair driving the target pair most like it (arm length over leg height); the other
+    target pairs are left out (they follow through). None when the counts match (arms map by key)."""
+
+    def pairs(limbs):
+        legs = [lb.height for lb in limbs if lb.kind == "leg"]
+        h = float(np.mean(legs)) if legs else 1.0
+        out: dict[int, float] = {}
+        for lb in limbs:
+            if lb.kind == "arm":
+                out.setdefault(int(lb.key.split(".")[2]), lb.length / max(h, 1e-9))
+        return out
+
+    sp, tp = pairs(source), pairs(target)
+    if not sp or len(tp) <= len(sp):
+        return None
+    free = dict(tp)
+    out = {}
+    for k, ratio in sorted(sp.items()):
+        best = min(free, key=lambda t: abs(np.log(free[t] / ratio)))
+        out[best] = k
+        free.pop(best)
     return out
 
 
@@ -166,6 +201,40 @@ def _turn(a: np.ndarray, b: np.ndarray) -> np.ndarray:
         return 2.0 * np.outer(x, x) - np.eye(3)
     K = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
     return np.eye(3) + K + K @ K / (1.0 + c)
+
+
+def _rz_many(a: np.ndarray) -> np.ndarray:
+    """(F, 3, 3) turns about Z by F angles (radians)."""
+    a = np.asarray(a, np.float64)
+    c, s = np.cos(a), np.sin(a)
+    R = np.zeros((len(a), 3, 3))
+    R[:, 0, 0], R[:, 0, 1], R[:, 1, 0], R[:, 1, 1], R[:, 2, 2] = c, -s, s, c, 1.0
+    return R
+
+
+def _turn_many(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """(F, 3, 3): ``_turn`` of F pairs of directions."""
+    a = a / np.maximum(np.linalg.norm(a, axis=-1, keepdims=True), 1e-12)
+    b = b / np.maximum(np.linalg.norm(b, axis=-1, keepdims=True), 1e-12)
+    a = np.broadcast_to(a, b.shape)
+    v, c = np.cross(a, b), np.einsum("fa,fa->f", a, b)
+    K = np.zeros((len(b), 3, 3))
+    K[:, 0, 1], K[:, 0, 2], K[:, 1, 2] = -v[:, 2], v[:, 1], -v[:, 0]
+    K[:, 1, 0], K[:, 2, 0], K[:, 2, 1] = v[:, 2], -v[:, 1], v[:, 0]
+    opp = c < -0.999999
+    out = np.eye(3)[None] + K + (K @ K) / np.where(opp, 1.0, 1.0 + c)[:, None, None]
+    for f in np.flatnonzero(opp):  # opposite: half a turn about any axis across a (rare)
+        out[f] = _turn(a[f], b[f])
+    return out
+
+
+def _sample_many(x: np.ndarray, f: np.ndarray) -> np.ndarray:
+    """``_sample`` at many fractional frames (F,): (F, ...)."""
+    f = np.clip(np.asarray(f, np.float64), 0.0, len(x) - 1)
+    i = np.floor(f).astype(np.int64)
+    j = np.minimum(i + 1, len(x) - 1)
+    w = (f - i).reshape(-1, *([1] * (np.ndim(x) - 1)))
+    return (1.0 - w) * x[i] + w * x[j]
 
 
 def _sample(x: np.ndarray, f: float) -> np.ndarray:
@@ -230,9 +299,11 @@ class Retarget:
 
 
 def retarget(motion: Motion, lim, mapping: dict | None = None, iters: int = 6, contact_kw: dict | None = None,
-             progress=None) -> Retarget:  # fmt: skip
+             progress=None, follow: float = 0.0) -> Retarget:  # fmt: skip
     """Retarget ``motion`` onto the character of ``lim`` (``JointLimits``). ``mapping`` overrides
-    ``auto_mapping`` (target limb key -> (source limb key, phase))."""
+    ``auto_mapping`` (target limb key -> (source limb key, phase)); a limb mapped to ``follow.FOLLOW`` swings
+    after the body. ``follow``: how loosely tails and such limbs swing after the body (0: they ride along as
+    keyed, 1: loose and heavy; ``follow.follow_through``)."""
     t_start = time.perf_counter()
     src_limbs = limbs_of(motion.names, motion.parents, motion.rest)
     t_rest = lim.world(np.zeros((1, lim.D)))[1][0]
@@ -259,7 +330,7 @@ def retarget(motion: Motion, lim, mapping: dict | None = None, iters: int = 6, c
     pel_t = s_leg * pel_s + np.array([0.0, 0.0, ground_t])
     pel_t[:, 2] += t_rest[tp, 2] - ground_t - s_leg * (motion.rest[sp, 2] - ground_s)  # the target's own hip height
     yaw = yaw_s.copy()
-    root = np.stack([pel_t[f] - _rz(yaw[f]) @ t_rest[tp] for f in range(F)])
+    root = pel_t - _rz_many(yaw) @ t_rest[tp]
 
     # effector targets (world), contacts per target limb
     ckw = dict(contact_kw or {})
@@ -273,33 +344,30 @@ def retarget(motion: Motion, lim, mapping: dict | None = None, iters: int = 6, c
             continue
         a, b = S[sk_], T[tk]
         s = s_leg if b.kind == "leg" else b.length / a.length
-        eff = np.empty((F, 3))
-        tip = np.empty((F, 3))
         lag = phase * cyc
-        for f in range(F):
-            g = f - lag
-            Rs, Rt = _rz(-float(_sample(yaw_s, g))), _rz(float(yaw[f]))
-            if b.kind == "leg":  # relative to the pelvis: a planted foot stays planted
-                base_s, base_t = _sample(P[:, sp], g), pel_t[f]
-                rest_off = (t_rest[b.effector] - t_rest[tp]) - s * (motion.rest[a.effector] - motion.rest[sp])
-            else:  # an arm hangs from its shoulder: the target's own shoulder, as it was posed last frame
-                base_s = _sample(P[:, a.joints[0]], g)
-                base_t = None
-                rest_off = np.zeros(3)
-            d = Rt @ (s * (Rs @ (_sample(P[:, a.effector], g) - base_s)) + rest_off)
-            eff[f] = d if base_t is None else base_t + d
-            # the tip: the target's own foot (or hand) turned as the source's turned from its rest
-            v_now = Rs @ (_sample(P[:, a.tip], g) - _sample(P[:, a.effector], g))
-            turn = _turn(motion.rest[a.tip] - motion.rest[a.effector], v_now)
-            tip[f] = eff[f] + Rt @ (turn @ (t_rest[b.tip] - t_rest[b.effector]))
+        g = np.arange(F) - lag
+        Rs, Rt = _rz_many(-_sample_many(yaw_s, g)), _rz_many(yaw)
+        eff_s = _sample_many(P[:, a.effector], g)
+        if b.kind == "leg":  # relative to the pelvis: a planted foot stays planted
+            base_s = _sample_many(P[:, sp], g)
+            rest_off = (t_rest[b.effector] - t_rest[tp]) - s * (motion.rest[a.effector] - motion.rest[sp])
+        else:  # an arm hangs from its shoulder: the target's own shoulder, as it was posed last frame
+            base_s = _sample_many(P[:, a.joints[0]], g)
+            rest_off = np.zeros(3)
+        d = np.einsum("fab,fb->fa", Rt, s * np.einsum("fab,fb->fa", Rs, eff_s - base_s) + rest_off)
+        eff = pel_t + d if b.kind == "leg" else d
+        # the tip: the target's own foot (or hand) turned as the source's turned from its rest
+        v_now = np.einsum("fab,fb->fa", Rs, _sample_many(P[:, a.tip], g) - eff_s)
+        turn = _turn_many(motion.rest[a.tip] - motion.rest[a.effector], v_now)
+        tip = eff + np.einsum("fab,fb->fa", Rt, turn @ (t_rest[b.tip] - t_rest[b.effector]))
         if b.kind == "leg":
             # heights from the ground, not the pelvis: a foot lifts as the source's does, at the target's own
             # ankle height, whatever the legs' lengths
-            zs = np.array([float(_sample(P[:, a.effector, 2], f - lag)) for f in range(F)])
+            zs = _sample_many(P[:, a.effector, 2], g)
             lift = t_rest[b.effector, 2] + s * (zs - P[:, a.effector, 2].min()) - eff[:, 2]
             eff[:, 2] += lift
             tip[:, 2] += lift
-            c = np.array([bool(_sample(src_contact[sk_].astype(float), f - lag) >= 0.5) for f in range(F)])
+            c = _sample_many(src_contact[sk_].astype(float), g) >= 0.5
             eff, tip = _lock(eff, tip, c)
             locked[tk] = c
         targets[tk], tips[tk] = eff, tip
@@ -307,8 +375,8 @@ def retarget(motion: Motion, lim, mapping: dict | None = None, iters: int = 6, c
     # lower the body where a leg could not reach its foot (a stretched stride on shorter or bent legs)
     legs = [k for k in targets if T[k].kind == "leg"]
     if legs:
-        hips = np.stack([np.stack([pel_t[f] + _rz(yaw[f]) @ (t_rest[T[k].joints[0]] - t_rest[tp]) for k in legs])
-                         for f in range(F)])  # fmt: skip
+        Rz = _rz_many(yaw)
+        hips = np.stack([pel_t + Rz @ (t_rest[T[k].joints[0]] - t_rest[tp]) for k in legs], 1)
         reach_ = np.array([np.linalg.norm(t_rest[T[k].joints[0]] - t_rest[T[k].effector]) for k in legs])
         drop = pelvis_drop(hips, np.stack([targets[k] for k in legs], 1), reach_)
         pel_t[:, 2] -= drop
@@ -326,7 +394,7 @@ def retarget(motion: Motion, lim, mapping: dict | None = None, iters: int = 6, c
         if ct > ce:
             goals.append(control.Goal(lim.sk.joints[b.tip], (0.0, 0.0, 0.0), chain=ct, weight=0.3))
             slots.append((k, "tip"))
-    Rinv = np.stack([_rz(-float(a)) for a in yaw])  # (F, 3, 3)
+    Rinv = _rz_many(-yaw)  # (F, 3, 3)
     wgt = np.array([g.weight for g in goals])
 
     def local_targets(shoulders: np.ndarray) -> np.ndarray:
@@ -380,9 +448,17 @@ def retarget(motion: Motion, lim, mapping: dict | None = None, iters: int = 6, c
         r = control.solve(lim, fg, Q[f], iters=iters, starts=0)
         if (np.square(r.error) * w_).sum() < (np.square(err[f, lg]) * w_).sum():
             Q[f] = r.q
+    stats = {"fixed_frames": len(bad), "solve_s": round(time.perf_counter() - t_solve, 3)}
+    if follow > 0.0:
+        from .follow import FOLLOW, Chain, follow_through, tails_of
+
+        chains = tails_of(list(lim.sk.joints), lim.parents, t_rest, tgt_limbs)
+        chains += [Chain(k, list(T[k].joints)) for k, (src_, _p) in mapping.items() if src_ == FOLLOW and k in T]
+        t_follow = time.perf_counter()
+        Q, stats["follow_m"] = follow_through(lim, Q, root, np.degrees(yaw), motion.fps, chains, follow)
+        stats["follow_s"] = round(time.perf_counter() - t_follow, 3)
     if progress is not None:
         progress(F, F)
-    stats = {"fixed_frames": len(bad), "solve_s": round(time.perf_counter() - t_solve, 3)}
     return Retarget(Q, root, np.degrees(yaw), locked, mapping, s_leg, targets, time.perf_counter() - t_start, stats)
 
 

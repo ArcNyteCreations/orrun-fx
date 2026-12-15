@@ -18,6 +18,19 @@ Digital Asset. Use it to share a setup between shots and people, or to tidy a bi
   badge and an Upgrade button), so finished shots never change by surprise. Upgrading keeps promoted values
   whose names match.
 
+## Look inside and edit in place (node networks N3)
+
+- **Enter** (or a double-click) on an asset node shows the network inside it, read only, with this node's
+  promoted values in place. The path bar says `… › Rock scatter v2 · read only`; **U** goes back up.
+- **E** (or **Edit in place** in the path bar, or **Edit Asset in Place** in the Add menu) opens it to change:
+  the node becomes a subnet with the same name, wires and promoted settings, and the Graph stays inside it.
+  Edit freely; the path bar then offers **Save as v3** and **Put back**.
+- **Save as v3** packages the subnet as the asset's next version and this node uses it (also written to the
+  library). Every other node of the asset keeps its version, so other shots do not change. **Put back**
+  restores the node exactly as it was. Inputs and outputs come from the wires crossing the subnet's edge, as
+  when an asset is first made.
+- Agents: `look_inside_asset(node)`, `edit_asset(node)`, `finish_asset_edit(net, save=True, library=True)`.
+
 ## What can go inside
 
 Geometry, attribute, modify and other asset nodes. Objects (they are named per scene), solvers and the Output

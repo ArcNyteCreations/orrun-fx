@@ -1,0 +1,80 @@
+"""pytest plugin for the pull-request tier (orrunfx.cloud.pr_tier; registered in conftest.pytest_configure).
+
+* ``ORRUNFX_PR_TIER=1``: deselect what a PR leaves to main and the nightly. ``ORRUNFX_PR_SKIP`` holds the
+  measured list (newline-separated ids, ``module::`` for a whole module), from the ``where`` job.
+* ``ORRUNFX_SHARD=k/n`` with ``ORRUNFX_DURATIONS_MAP=<map>``: keep only shard ``k``'s modules.
+* ``ORRUNFX_DURATIONS_OUT=<folder>``: write each test's setup and call seconds there (one file per xdist
+  worker), for main's durations map.
+"""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import pytest
+
+from orrunfx.cloud.pr_tier import deselected, module_of, module_seconds, shards
+
+
+def _on(name: str) -> bool:
+    return os.environ.get(name, "") not in ("", "0")
+
+
+class TierPlugin:
+    def __init__(self) -> None:
+        self.left: list[str] = []
+        self.shard = ""
+        self.times: dict[str, dict[str, float]] = {}
+
+    @pytest.hookimpl(trylast=True)
+    def pytest_collection_modifyitems(self, config, items):
+        self._tier(config, items)
+        self._shard(config, items)
+
+    def _shard(self, config, items):
+        spec = os.environ.get("ORRUNFX_SHARD", "")
+        if not spec:
+            return
+        k, n = (int(x) for x in spec.split("/"))
+        try:
+            durations = json.loads(Path(os.environ.get("ORRUNFX_DURATIONS_MAP", "")).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            durations = {}
+        plan = shards(module_seconds([i.nodeid for i in items], durations), n)
+        drop = [i for i in items if plan.get(module_of(i.nodeid)) != k]
+        if drop:
+            config.hook.pytest_deselected(items=drop)
+            items[:] = [i for i in items if plan.get(module_of(i.nodeid)) == k]
+        self.shard = f"shard {k}/{n}: {len(items)} tests"
+
+    def _tier(self, config, items):
+        if not _on("ORRUNFX_PR_TIER"):
+            return
+        skip = {s.strip() for s in os.environ.get("ORRUNFX_PR_SKIP", "").splitlines() if s.strip()}
+        keep, drop = [], []
+        for item in items:
+            (drop if deselected(item.nodeid, skip) else keep).append(item)
+        if drop:
+            config.hook.pytest_deselected(items=drop)
+            items[:] = keep
+            self.left = [i.nodeid for i in drop]
+
+    def pytest_runtest_logreport(self, report):
+        if report.when in ("setup", "call") and report.outcome != "rerun":
+            self.times.setdefault(report.nodeid, {})[report.when] = round(report.duration, 3)
+
+    def pytest_sessionfinish(self, session):
+        out = os.environ.get("ORRUNFX_DURATIONS_OUT")
+        if not out or not self.times:
+            return
+        worker = getattr(session.config, "workerinput", {}).get("workerid", "main")
+        Path(out).mkdir(parents=True, exist_ok=True)
+        (Path(out) / f"{worker}-{os.getpid()}.json").write_text(json.dumps(self.times), encoding="utf-8")
+
+    def pytest_terminal_summary(self, terminalreporter):
+        if self.shard:
+            terminalreporter.write_line(self.shard)
+        if self.left:
+            terminalreporter.write_line(
+                f"PR tier: {len(self.left)} heavy tests left to main and the nightly (docs/TESTING.md)")

@@ -4,7 +4,7 @@
 
 ## Decision and scope
 
-Tora decided (12 December 2026) that character generation moves into [Orrun FX](https://github.com/ToraEch/orrun-fx), the Warp GPU sim app, and that InsideOut is frozen. Later the same day Tora went further: **the whole project moves into Orrun FX**, both as a project (threads, memory, decisions) and as code, so the two stop pulling against each other. The handoff note for the Orrun FX project is [handoff-orrun-fx.md](handoff-orrun-fx.md).
+Tora decided (12 December 2026) that character generation moves into [Orrun FX](https://github.com/ArcNyteCreations/orrun-fx), the Warp GPU sim app, and that InsideOut is frozen. Later the same day Tora went further: **the whole project moves into Orrun FX**, both as a project (threads, memory, decisions) and as code, so the two stop pulling against each other. The handoff note for the Orrun FX project is [handoff-orrun-fx.md](handoff-orrun-fx.md).
 
 What that changes in this plan:
 

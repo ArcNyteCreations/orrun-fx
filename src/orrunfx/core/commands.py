@@ -22,6 +22,7 @@ import time
 import zlib
 from dataclasses import asdict, fields
 from pathlib import Path
+from collections.abc import Callable
 from typing import Any
 
 from ..audio.commands import (
@@ -34,7 +35,10 @@ from ..audio.commands import (
 from ..audio.modal.commands import SOUND_COMMANDS, SoundCommands
 from ..cloth.commands import PATTERN_COMMANDS, PatternCommands
 from ..fields.commands import FIELD_COMMANDS, FieldCommands, FieldGestureCommands
+from ..fields.edit_commands import EDIT_COMMANDS, EDIT_READS, FieldEditCommands
+from ..rig.commands import RIG_COMMANDS, RIG_READS, RigCommands
 from ..hair.commands import HAIR_COMMANDS, HairCommands
+from .network_commands import NETWORK_EDIT_COMMANDS, NETWORK_READS, NetworkEditCommands
 from ..character.commands import CHAR_COMMANDS, CharacterCommands
 from ..scene import presets
 from ..cloth import materials
@@ -45,6 +49,7 @@ from ..scene.scene import (
     Attachment,
     Breakable,
     Character,
+    FieldCollider,
     FluidBlock,
     Garment,
     Hardware,
@@ -52,6 +57,7 @@ from ..scene.scene import (
     Scene,
     GasDomain,
     GasSource,
+    HairObject,
     Settings,
     Strap,
     MeshCollider,
@@ -75,6 +81,8 @@ from . import checkpoint as sim_checkpoint
 from .cache import CacheRecorder
 from .simulation import Simulation
 from .health import HEALTH_COMMANDS, HealthCommands
+from .net_commands import NET_COMMANDS, NET_READS, NetCommands
+from .zone_commands import ZONE_COMMANDS, ZONE_READS, ZoneCommands
 from .vision import VISION_COMMANDS, VisionCommands
 
 KINDS = {
@@ -92,6 +100,16 @@ KINDS = {
     "gas_domain": GasDomain,
     "gas_source": GasSource,
 }
+# Every kind of object a scene can hold, for naming the kind of one found by name. Field colliders and hair are
+# made by graph nodes only (field_collider command, Hair Object node), so create_object does not offer them;
+# looking them up in KINDS alone raised StopIteration (ui-stress seed 27411).
+OBJECT_KINDS = {**KINDS, "field_collider": FieldCollider, "hair": HairObject}
+
+
+def _kind_of(obj) -> str:
+    return next(k for k, cls in OBJECT_KINDS.items() if isinstance(obj, cls))
+
+
 GRAPH_SOLVER = {"rigid_box": "rigid", "fluid_block": "fluid", "gas_domain": "gas", "gas_source": "gas"}
 # kinds whose parameters hold nested objects (panels, seams, keyframes)
 SCENE_SOLVERS = ("cloth", "anim", "character", "metal")  # solvers whose coupling rules live in the scene, not the graph
@@ -107,6 +125,11 @@ UNDO_LIMIT = 200
 
 MAX_SCENE_BYTES = 64 * 1024 * 1024
 AUTOSAVE_SIM_SECONDS = 5.0
+# A recovery copy up to this size (the last one written) is written before the command returns, so every finished
+# edit is on disk, however slow the disk's flush is (Windows: tens of ms). A bigger scene's copy (thousands of
+# objects) is written on the autosave thread instead (B17), newest first, so edits never wait on its JSON and the
+# disk; the scene itself is still copied on the engine thread.
+AUTOSAVE_SYNC_BYTES = 512 * 1024
 CHECKPOINT_SECONDS = 30.0  # while recording to a file: save the whole sim state at most this often (core/checkpoint.py)
 
 
@@ -218,10 +241,14 @@ def _guarded(mutates: bool):
                 return method(self, *args, **kwargs)
             before = self._before = self._snap()
             state = (self.scene, self.sim, self.recorder, list(self._undo), list(self._redo), self._report)
+            self.last_broken = None
             try:
                 result = method(self, *args, **kwargs)
                 V.validate_scene(self.scene, self._valid)
                 self._after_change()
+                broken = getattr(self, "last_broken", None)  # set by _edit/_adopt inside the call
+                if broken and isinstance(result, dict):  # kept, but a node no longer cooks: say which
+                    result = {**result, "broken": dict(broken)}
                 return result
             except Exception as e:
                 scene, self.sim, self.recorder, self._undo, self._redo, self._report = state
@@ -332,9 +359,10 @@ def hardware_piece(hw, name: str, position=None):
                     render_triangles=tuple(map(tuple, hw.triangles.tolist())))  # fmt: skip
 
 
-class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
+class Engine(NetCommands, ZoneCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
+             FieldEditCommands, RigCommands,
              CharacterCommands, VisionCommands,
-             HealthCommands):
+             HealthCommands, NetworkEditCommands):
     """Holds one scene and, once built, its running simulation.
 
     Every command that changes the scene is undoable: the engine keeps the
@@ -342,12 +370,22 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
     """
 
     def __init__(self, scene: Scene | None = None):
+        # an edit that leaves a node unable to cook is kept (the node turns red, the result says why) instead of
+        # refused; the app turns it on, agents on their own engine keep the refusal (node networks N2)
+        self.keep_broken_edits = False
+        self.last_broken: dict | None = None
         self.scene = scene or Scene()
         self._cook_cache: dict = {}
+        self._times_lock = threading.Lock()  # guards _cook_times (the worker's _note and the UI's node_status)
         self._cook_times: dict[str, float] = {}  # content key -> seconds of its last cook (the node footer)
         self._report: dict = {"cooked": [], "reused": [], "warnings": [], "makers": {}}
         self._adopt(self.scene)
         self.sim: Simulation | None = None
+        # The frame of a sim this engine does not run itself (the app plays sims in their own process,
+        # app/worker.py): drag and pinch act at that frame, and the play process runs the change again
+        # instead of this engine. None when the sim, if any, is self.sim.
+        self.sim_elsewhere: Callable[[], int] | None = None
+        self.changes = 0  # finished edits so far (a scene replaced by load or undo also changes self.scene)
         self.recorder: CacheRecorder | None = None
         self._resume_recording = False
         self._checkpointed_at = time.monotonic()
@@ -418,8 +456,18 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
             g = G.Graph(scene.graph)
             if check:
                 g.validate()
-            cooked = g.cook(self._cook_cache, fps=scene.settings.fps, disk=_node_disk())
         except (G.GraphError, KeyError, TypeError, AttributeError, ValueError) as e:
+            raise CommandError(f"the scene's node graph does not cook: {e}") from None
+        try:
+            cooked = g.cook(self._cook_cache, fps=scene.settings.fps, disk=_node_disk())
+        except G.GraphError as e:
+            # a graph saved (or undone to) with a broken node: it opens, the node is red and says why, and the
+            # scene keeps the objects it was saved with. A graph that is not even valid is refused above.
+            self._report = {"cooked": [], "reused": [], "warnings": [], "makers": {},
+                            "broken": {"node": getattr(e, "node", None), "error": str(e)}}
+            self.last_broken = self._report["broken"]  # undo/redo onto it says so too
+            return
+        except (KeyError, TypeError, AttributeError, ValueError) as e:
             raise CommandError(f"the scene's node graph does not cook: {e}") from None
         cooked.apply(scene)
         self._note(cooked)
@@ -427,22 +475,41 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
     def _note(self, cooked: G.Cooked) -> None:
         self._report = {"cooked": cooked.cooked, "reused": cooked.reused, "warnings": cooked.warnings,
                         "makers": cooked.makers}
-        self._cook_times.update(cooked.times)
+        with self._times_lock:
+            self._cook_times.update(cooked.times)
         self._trim_times()
 
     def _trim_times(self) -> None:
         """Cook times by content key (the node editor's footer): a cap, not a cache. Status runs add to it every
         frame of playback (a time-dependent node's key changes each frame), so it is trimmed there too."""
-        times = self._cook_times
-        if len(times) > 4096:
-            for k in list(times)[: len(times) - 2048]:
-                del times[k]
+        with self._times_lock:  # the command worker (_note) and the UI (node_status) both trim
+            times = self._cook_times
+            if len(times) > 4096:
+                for k in list(times)[: len(times) - 2048]:
+                    times.pop(k, None)
+
+    def _place_new_nodes(self, before: dict | None, g: G.Graph) -> None:
+        """New nodes the artist makes land in the subnet they are looking at (``view_net``, set by the app;
+        agents name the level with move_to_subnet). A node the change placed itself keeps its level; ``net:
+        None`` means the top level on purpose."""
+        from . import nets as N
+
+        old = (before or {}).get("nodes", {})
+        view = self.view_net if not self.actor and self.view_net in N.nets(g.data) else None
+        for k in [k for k in g.nodes if k not in old]:
+            n = g.nodes[k]
+            if N.KEY not in n and view is not None:
+                g.edit_node(k)[N.KEY] = view
+            elif N.KEY in n and n[N.KEY] is None:
+                g.edit_node(k).pop(N.KEY)
 
     def _edit(self, label: str, change, verify=None) -> Any:
         """Run ``change(graph)``, recook, and keep the edit as one undo step.
 
-        If the edited graph cannot cook, nothing changes and the reason is raised. The simulation is
-        kept when the cooked scene is the same as before (for example after moving a node).
+        An edit that cannot be made, or (unless keep_broken_edits) leaves the graph unable to cook, changes
+        nothing and the reason is raised. With keep_broken_edits a cook failure is kept: the scene keeps the last
+        good cook and ``last_broken`` names the node. The simulation is kept when the cooked scene is the same as
+        before (for example after moving a node).
         """
         old = self.scene
         # a copy-on-write fork: the live scene stays untouched, and only the nodes the change touches are copied
@@ -451,11 +518,20 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         check = os.environ.get("ORRUNFX_CHECK_FORKS") == "1" and json.dumps(old.graph, sort_keys=True)
         try:
             result = change(g)
+            self._place_new_nodes(old.graph, g)
+        except G.GraphError as e:  # the edit itself cannot be made (types, sockets, loops, limits): refused
+            raise CommandError(str(e)) from None
+        try:
             cooked = g.cook(self._cook_cache, fps=self.scene.settings.fps, disk=_node_disk())
             if verify is not None:
                 verify(cooked)
+            broken = None
         except G.GraphError as e:
-            raise CommandError(str(e)) from None
+            # the edit is fine but a node no longer cooks: kept when keep_broken_edits (the node turns red with
+            # the reason, Houdini's way); otherwise refused as before
+            if not self.keep_broken_edits or verify is not None:
+                raise CommandError(str(e)) from None
+            cooked, broken = None, {"node": getattr(e, "node", None), "error": str(e)}
         finally:  # a refused edit that wrote into a shared node is reported too (the refusal is its __context__)
             if check and json.dumps(old.graph, sort_keys=True) != check:
                 raise AssertionError(f"{label!r} changed a node shared with the live graph in place; write through "
@@ -470,10 +546,16 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         # Publish a new scene object instead of changing the old one in place: the UI thread may be
         # drawing the old one right now, and must never see it half changed.
         scene = _with_graph(old, g.data)
-        cooked.apply(scene)
+        if cooked is not None:
+            cooked.apply(scene)
         self.scene = scene
         self._forked = g.data
-        self._note(cooked)
+        if cooked is not None:
+            self._note(cooked)
+        else:  # broken: the scene keeps what the last good cook made
+            self._report = {**self._report, "cooked": [], "reused": []}
+        self._report = {**self._report, "broken": broken}
+        self.last_broken = broken
         if _sim_changed(old, scene):
             self._invalidate()
         elif self.sim is not None:
@@ -771,13 +853,13 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
     @_guarded(mutates=False)
     def get_object(self, name: str) -> dict:
         obj = self._find(name)
-        kind = next(k for k, cls in KINDS.items() if isinstance(obj, cls))
+        kind = _kind_of(obj)
         return {"kind": kind, **{k: _listify(v) for k, v in asdict(obj).items()}}
 
     @_guarded(mutates=True)
     def set_param(self, name: str, param: str, value: Any) -> dict:
         obj = self._find(name)
-        kind = next(k for k, cls in KINDS.items() if isinstance(obj, cls))
+        kind = _kind_of(obj)
         settable = (P.SPECS.get(kind) if not self._in_scene(obj) else None) or {
             f.name for f in fields(obj) if f.name not in ("name", "solver")}
         if not isinstance(param, str) or param not in settable:
@@ -842,7 +924,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         obj = self._find(name)
         if not isinstance(offset, (list, tuple)) or len(offset) != 3 or not all(V.is_number(v) for v in offset):
             raise CommandError("offset needs 3 finite numbers (x, y, z)")
-        kind = next(k for k, cls in KINDS.items() if isinstance(obj, cls))
+        kind = _kind_of(obj)
         if self._in_scene(obj):
             keys = {"hardware": ("position",), "strap": ("start", "end"), "breakable": ("position",),
                     "metal_sheet": ("position",)}
@@ -855,6 +937,8 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
             self._invalidate()
             return self.get_object(name)
         keys = {"rigid_box": ("position",), "breakable": ("position",), "gas_source": ("center",)}.get(kind, ("lo", "hi"))
+        if not all(hasattr(obj, k) for k in keys):  # field colliders and hair objects follow their own inputs
+            raise CommandError(f"{kind} objects cannot be moved this way yet")
         moved = {k: tuple(a + b for a, b in zip(getattr(obj, k), offset, strict=True)) for k in keys}
         node = self._source_node(name)
         params = self.scene.graph["nodes"][node]["params"]  # move the node's own start, before any modifiers
@@ -907,7 +991,7 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         obj = self._find(object)
         if not isinstance(obj, Garment | Strap):
             raise CommandError(f"{object!r} is not a garment or strap")
-        frame = self.sim.frame if self.sim is not None else 0
+        frame = self.frame_now()
         fps = self.scene.settings.fps
         try:
             rows = [[float(c) for c in p] for p in points]
@@ -928,11 +1012,17 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         self._run_again(frame, "with the drag")  # back to where the run was, now with the drag in it
         return {"attachment": asdict(a), "frame": frame}
 
+    def frame_now(self) -> int:
+        """The frame the simulation is at, here or in the app's play process (sim_elsewhere)."""
+        if self.sim is not None:
+            return self.sim.frame
+        return int(self.sim_elsewhere()) if self.sim_elsewhere is not None else 0
+
     def _run_again(self, frame: int, why: str) -> None:
         """Simulate the run again from the start up to ``frame``, re-recording it: for something a running
         solver cannot take mid-run (a drag, a pinch's snaps). Nothing when ``frame`` is 0."""
-        if not frame:
-            return
+        if not frame or self.sim_elsewhere is not None:
+            return  # nothing ran yet, or the play process runs it again from the start on its next step
         if self.recorder:
             self.recorder.clear()
         sim = self._ensure_sim()
@@ -1465,7 +1555,10 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
     @_guarded(mutates=False)
     def graph_status(self) -> dict:
         """What the last cook did: nodes that ran, nodes reused from the cache, and warnings."""
-        return {k: list(self._report[k]) for k in ("cooked", "reused", "warnings")}
+        out: dict = {k: list(self._report[k]) for k in ("cooked", "reused", "warnings")}
+        if self._report.get("broken"):  # a node that does not cook: the scene keeps the last good cook
+            out["broken"] = dict(self._report["broken"])
+        return out
 
     @_guarded(mutates=False)
     def profile_graph(self, node: str | None = None, frame: float = 0.0, workers: int | None = None,
@@ -1493,12 +1586,15 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
     def node_cache_info(self) -> dict:
         """The disk node cache (slow geometry nodes kept across restarts): folder, files, bytes used and the
         budget, hits, misses, writes and the last error. ``enabled`` is false when ORRUNFX_NODE_CACHE=0. ``lod``
-        is the LOD cache (huge clouds' and meshes' streamed LOD for the viewport, kept across restarts too)."""
+        is the LOD cache (huge clouds' and meshes' streamed LOD for the viewport, kept across restarts too);
+        ``zones`` the memory kept for zone passes and simulation-zone frames."""
         from . import stream
+
+        from . import zones
 
         c = _node_disk()
         out = {"enabled": False} if c is None else {"enabled": True, **c.info()}
-        return {**out, "lod": stream.cache_info()}
+        return {**out, "lod": stream.cache_info(), "zones": zones.CACHE.info()}
 
     @_guarded(mutates=False)
     def clear_node_cache(self) -> dict:
@@ -1506,6 +1602,9 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         drawn right now, stay). Changes no scene: the next cook of a slow node writes it again."""
         from . import stream
 
+        from . import zones
+
+        zones.CACHE.clear()  # zone passes and simulation-zone frames in memory (core/zones.py)
         lod = {"deleted": stream.clear_cache(), **stream.cache_info()}  # LOD open in the viewport stays
         c = _node_disk()
         if c is None:
@@ -1522,7 +1621,23 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
 
     @_guarded(mutates=True)
     def delete_node(self, name: str) -> dict:
-        """Delete a node and its wires."""
+        """Delete a node and its wires. A subnet goes with everything inside it."""
+        from . import nets as N
+
+        if self.scene.graph is not None and name in N.nets(self.scene.graph):
+            held = sorted(N.inside(self.scene.graph, name))
+            subs = N.nets_inside(self.scene.graph, name) | {name}
+
+            def change(g):
+                for k in held:
+                    g.remove_node(k)
+                rec = N.editable(g)
+                for k in subs:
+                    rec.pop(k, None)
+                N.tidy(g)
+
+            self._edit(f"delete {name}", change)
+            return {"deleted": name, "nodes": held}
         self._edit(f"delete {name}", lambda g: g.remove_node(name))
         return {"deleted": name}
 
@@ -1786,7 +1901,17 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         older version keep it). ``save`` also writes it to the asset library to use in other scenes."""
         from . import assets as AS
 
+        from . import nets as N
+
         g0 = G.Graph(self.scene.graph)
+        if isinstance(nodes, list) and self.scene.graph is not None:  # a subnet in the selection brings its nodes
+            subs = N.nets(self.scene.graph)
+            level = N.level_of(self.scene.graph, nodes[0]) if nodes and isinstance(nodes[0], str) else None
+            subs_in = {k for k in nodes if k in subs} | {x for k in nodes if k in subs for x in N.nets_inside(
+                self.scene.graph, k)}
+            nodes = [x for k in nodes for x in (sorted(N.inside(self.scene.graph, k)) if k in subs else [k])]
+        else:
+            level, subs_in = None, set()
         try:
             tname = AS.type_name(name)
             version = max(G.NODE_VERSIONS.get(tname, {0: None})) + 1
@@ -1808,7 +1933,11 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
             display = g.data.get("display") in nodes
             for k in nodes:
                 g.remove_node(k)
+            for k in [k for k in N.nets(g.data) if not N.inside(g.data, k) and k in subs_in]:
+                N.editable(g).pop(k)  # subnets packed into the asset (one of them may give it its name)
+            N.tidy(g)
             nid = g.add_node(tname, g.unique_id(tname.removeprefix(AS.PREFIX)), pos=wiring["pos"])
+            g.edit_node(nid)[N.KEY] = level  # where the selection was (None: the top level)
             for key, val in (("anim", anim), ("expr", expr)):
                 if val:
                     g.edit_node(nid)[key] = val
@@ -1857,7 +1986,8 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
             cy = sum(m["pos"][1] for m in inner["nodes"].values()) / len(inner["nodes"])
             for k, m in inner["nodes"].items():
                 nid = g.unique_id(k)
-                g.nodes[nid] = {**copy.deepcopy(m), "pos": [base[0] + m["pos"][0] - cx, base[1] + m["pos"][1] - cy]}
+                g.nodes[nid] = {**copy.deepcopy(m), "pos": [base[0] + m["pos"][0] - cx, base[1] + m["pos"][1] - cy],
+                                "net": n.get("net")}  # the asset's level (None: the top, _place_new_nodes)
                 made[k] = nid
             for p in defn["params"]:
                 k, _, param = p["target"].partition(".")
@@ -1988,6 +2118,18 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         return {"node": node, "values": values, "keyed": keyed}
 
     # -- geometry (attributes, groups, spreadsheet) ------------------------------------------------
+    def _geo_evaluate(self, g: G.Graph, node: str, frame: float, graph: dict) -> dict:
+        """Cook ``node`` for inspection on a private copy of the inspection cache, holding the lock only to copy
+        and to merge back: a heavy node cooking for a preview must not stall the UI's node_status."""
+        with self._geo_lock:
+            if len(self._geo_cache) > max(256, 4 * len(graph["nodes"])):
+                self._geo_cache.clear()
+            cache = dict(self._geo_cache)
+        value = g.evaluate(node, cache, frame, self.scene.settings.fps, disk=_node_disk())
+        with self._geo_lock:
+            self._geo_cache.update(cache)
+        return value
+
     def geometry(self, node: str, output: str | None = None, frame: float = 0.0, graph: dict | None = None):
         """The Geometry a node outputs (objects wires are shown as points with attributes). For the UI and
         scripts; agents use get_geometry. Safe to call from another thread than the command worker. ``graph``
@@ -2008,13 +2150,10 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         if not outs:
             raise CommandError(f"node {node!r} ({t.label}) outputs no geometry or objects"
                                + (f" on {output!r}" if output else ""))
-        with self._geo_lock:
-            if len(self._geo_cache) > max(256, 4 * len(graph["nodes"])):
-                self._geo_cache.clear()
-            try:
-                value = g.evaluate(node, self._geo_cache, frame, self.scene.settings.fps, disk=_node_disk())[outs[0].name]
-            except G.GraphError as e:
-                raise CommandError(str(e)) from None
+        try:
+            value = self._geo_evaluate(g, node, frame, graph)[outs[0].name]
+        except G.GraphError as e:
+            raise CommandError(str(e)) from None
         if isinstance(value, Geometry):
             return value
         if isinstance(value, FieldModel):
@@ -2040,11 +2179,10 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         outs = [s for s in g.type_of(node).outputs if s.type == "field"]
         if not outs:
             return None
-        with self._geo_lock:
-            try:
-                value = g.evaluate(node, self._geo_cache, frame, self.scene.settings.fps, disk=_node_disk())[outs[0].name]
-            except G.GraphError:
-                return None
+        try:
+            value = self._geo_evaluate(g, node, frame, graph)[outs[0].name]
+        except G.GraphError:
+            return None
         return value if isinstance(value, FieldModel) else None
 
     @_guarded(mutates=False)
@@ -2075,18 +2213,25 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
 
     @_guarded(mutates=True)
     def set_node_layout(self, positions: dict) -> dict:
-        """Place nodes in the node editor: {node id: [x, y]}. Layout only; the simulation is kept."""
+        """Place nodes (and subnets) in the node editor: {id: [x, y]}. Layout only; the simulation is kept."""
+        from . import nets as N
+
         if not isinstance(positions, dict):
             raise CommandError("positions is {node id: [x, y]}")
         nodes = self.scene.graph["nodes"]
+        subs = N.nets(self.scene.graph)
         for k, v in positions.items():
-            if k not in nodes:
+            if k not in nodes and k not in subs:
                 raise CommandError(f"no node {k!r}; nodes are {sorted(nodes)}")
             _check(V.check_vec, v, "a node position [x, y]", 2)
 
         def change(g: G.Graph):
+            rec = N.editable(g) if any(k in subs for k in positions) else {}
             for k, v in positions.items():
-                g.edit_node(k)["pos"] = [float(v[0]), float(v[1])]
+                if k in rec:
+                    rec[k]["pos"] = [float(v[0]), float(v[1])]
+                else:
+                    g.edit_node(k)["pos"] = [float(v[0]), float(v[1])]
 
         self._edit("move nodes", change)
         return {k: list(n["pos"]) for k, n in self.scene.graph["nodes"].items()}
@@ -2135,6 +2280,8 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         g = G.Graph(scene.graph) if scene.graph else None
         out["outdated_nodes"] = [k for k, n in g.nodes.items()
                                  if n.get("version", 1) < G.NODE_TYPES[n["type"]].version] if g else []
+        if self._report.get("broken"):  # saved with a node that does not cook: it opens red, with the reason
+            out["broken"] = dict(self._report["broken"])
         return out
 
     # -- running -------------------------------------------------------------------
@@ -2218,7 +2365,10 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         if not self.scene.object_names():
             raise CommandError("scene is empty")
         p = _path(path) if path else (self.autosave_path.with_suffix(".orc") if self.autosave_path else
-                                      Path(tempfile.gettempdir()) / "orrunfx-bakes" / "bake.orc")
+                                      Path(tempfile.gettempdir()) / "orrunfx-bakes" / f"bake-{os.getpid()}-{id(self):x}.orc")
+        # With autosave on (the app) the bake sits beside this session's recovery file, so it resumes after a crash.
+        # Only with autosave off (tests, ORRUNFX_AUTOSAVE=0) is it a temp file, and that one is this engine's own:
+        # two windows or test workers sharing one bake.orc collided (WinError 32, ui-stress, issue 259).
         p.parent.mkdir(parents=True, exist_ok=True)
         if self.recorder is not None and self.recorder.path == p:
             self.recorder.close()  # the bake process writes this file now
@@ -2365,9 +2515,10 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
 
     def disable_autosave(self, delete: bool = True) -> None:
         """Stop autosaving (on a clean exit), deleting the recovery file by default."""
-        if self.autosave_path and delete:
-            self.autosave_path.unlink(missing_ok=True)
-        self.autosave_path = None
+        path, self.autosave_path = self.autosave_path, None
+        self.flush_autosave()  # a write still queued must not bring the file back after the delete
+        if path and delete:
+            path.unlink(missing_ok=True)
 
     @classmethod
     def recover(cls, path: str | Path) -> Engine:
@@ -2408,23 +2559,47 @@ class Engine(SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldC
         return True
 
     def _after_change(self) -> None:
+        self.changes += 1  # what the app's play process checks before reusing a built sim (app/worker.py)
         if self.autosave_path is not None:
             self._write_autosave()
 
     def _write_autosave(self) -> None:
         from .. import __version__
         from ..scene import fileformat
-        from ..scene.scene import atomic_write_text
 
         # the scene carries its format header like a saved file, so recovering it never re-runs migrations
         # meant for older files (a headerless scene reads as format 0)
-        doc = {"orrunfx_autosave": 1, "saved_at": time.time(), "frame": self.sim.frame if self.sim else 0,
+        doc = {"orrunfx_autosave": 1, "saved_at": time.time(), "frame": self.frame_now(),
                "scene": {"format": fileformat.header(__version__), **self.scene.to_dict()}}
+        self._autosaved_at = time.monotonic()
+        path = self.autosave_path
+        if path is None:
+            return
+        w = self._autosave_writer
+        if self._autosave_bytes <= AUTOSAVE_SYNC_BYTES and (w is None or w.idle()):
+            self._write_autosave_doc(path, doc)  # never under a copy still queued on the thread
+            return
+        if w is None:
+            w = self._autosave_writer = _LatestWriter(self._write_autosave_doc)
+        w.put(path, doc)
+
+    def _write_autosave_doc(self, path: Path, doc: dict) -> None:
+        from ..scene.scene import atomic_write_text
+
+        text = json.dumps(doc, separators=(",", ":"), allow_nan=False)
+        self._autosave_bytes = len(text)
         try:
-            atomic_write_text(self.autosave_path, json.dumps(doc, separators=(",", ":"), allow_nan=False))
+            atomic_write_text(path, text)
         except OSError:
             pass  # a full disk must not stop the user working; the previous autosave stays intact
-        self._autosaved_at = time.monotonic()
+
+    def flush_autosave(self, timeout: float = 30.0) -> bool:
+        """Wait until the newest recovery copy is on disk (it may be on the autosave thread). False on timeout."""
+        w = self._autosave_writer
+        return w is None or w.flush(timeout)
+
+    _autosave_bytes = 0  # the size of the last recovery copy
+    _autosave_writer: _LatestWriter | None = None
 
     # -- helpers -----------------------------------------------------------------
     def _find(self, name: str):
@@ -2519,6 +2694,42 @@ def _burns(vdb: Path) -> bool:
         return False
 
 
+class _LatestWriter:
+    """Writes on its own thread; a newer item replaces one still waiting (the autosave thread, B17)."""
+
+    def __init__(self, write):
+        self.write = write
+        self.cv = threading.Condition()
+        self.item: tuple | None = None
+        self.busy = False
+        threading.Thread(target=self._run, name="orrunfx-autosave", daemon=True).start()
+
+    def put(self, *item) -> None:
+        with self.cv:
+            self.item = item
+            self.cv.notify_all()
+
+    def idle(self) -> bool:
+        with self.cv:
+            return self.item is None and not self.busy
+
+    def flush(self, timeout: float) -> bool:
+        with self.cv:
+            return self.cv.wait_for(lambda: self.item is None and not self.busy, timeout)
+
+    def _run(self) -> None:
+        while True:
+            with self.cv:
+                self.cv.wait_for(lambda: self.item is not None)
+                item, self.item, self.busy = self.item or (), None, True
+            try:
+                self.write(*item)
+            finally:
+                with self.cv:
+                    self.busy = False
+                    self.cv.notify_all()
+
+
 def _same_scene(path: Path, scene: Scene) -> bool:
     """True when the scene saved at path is this scene (so a bake into its cache may carry on)."""
     try:
@@ -2611,11 +2822,21 @@ for _name in (*SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMM
 for _name in PATTERN_COMMANDS:
     setattr(Engine, _name, _guarded(mutates=_name not in ("describe_pattern", "arrangement_points",
                                                    "list_stitch_styles", "list_fastener_styles"))(getattr(Engine, _name)))
+for _name in NET_COMMANDS:  # subnets, assets in place, help cards (node networks N3)
+    setattr(Engine, _name, _guarded(mutates=_name not in NET_READS)(getattr(Engine, _name)))
+for _name in ZONE_COMMANDS:  # zones and Bake (node networks N4): each edit or bake is one undo step
+    setattr(Engine, _name, _guarded(mutates=_name not in ZONE_READS)(getattr(Engine, _name)))
+for _name in NETWORK_EDIT_COMMANDS:  # each network edit is one undo step; copying only reads
+    setattr(Engine, _name, _guarded(mutates=_name not in NETWORK_READS)(getattr(Engine, _name)))
 for _name in HAIR_COMMANDS:  # a stroke is one undo step, like any node edit
     setattr(Engine, _name, _guarded(mutates=True)(getattr(Engine, _name)))
 for _name in FIELD_COMMANDS:  # each edit is one undo step; the list only reads
     setattr(Engine, _name, _guarded(mutates=_name not in ("field_damage_list", "field_shapes", "field_plugs",
                                                                     "field_melt_report"))(getattr(Engine, _name)))
+for _name in EDIT_COMMANDS:  # Edit mode: each op or repair is one undo step; picks, selections and readouts only read
+    setattr(Engine, _name, _guarded(mutates=_name not in EDIT_READS)(getattr(Engine, _name)))
+for _name in RIG_COMMANDS:  # Rig mode: each change is one undo step; snapping, reports and exports only read
+    setattr(Engine, _name, _guarded(mutates=_name not in RIG_READS)(getattr(Engine, _name)))
 
 COMMANDS = [
     "new_scene", "list_presets", "describe_presets", "set_settings", "set_tank", "create_object", "delete_object",
@@ -2628,11 +2849,12 @@ COMMANDS = [
     "set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation", "get_animation",
     "evaluate_param", "sample_channel", "set_node_flag", "get_node_status", "get_handles", "move_handle", "upgrade_node",
     "create_asset", "explode_asset", "list_assets", "describe_asset", "install_asset", "save_asset",
+    *NET_COMMANDS, *ZONE_COMMANDS,
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
-    *PATTERN_COMMANDS, *HAIR_COMMANDS,
+    *PATTERN_COMMANDS, *HAIR_COMMANDS, *NETWORK_EDIT_COMMANDS,
     "list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",
     "add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
-    *FIELD_COMMANDS,
+    *FIELD_COMMANDS, *EDIT_COMMANDS, *RIG_COMMANDS,
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
     *VISION_COMMANDS, *HEALTH_COMMANDS,
 ]  # fmt: skip

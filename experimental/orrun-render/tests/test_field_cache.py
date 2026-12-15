@@ -159,12 +159,14 @@ def test_vector_pass_carries_instance_motion(device):
 
 
 def test_firefly_clamp_only_cuts_indirect_in_the_viewport(device):
-    """clamp_indirect cuts light found past the first hit in the cached frame only; 0 turns it off."""
+    """clamp_indirect cuts light found past the first hit in the cached frame only; 0 turns it off. One warmed cache
+    serves every clamp value (CUDA's atomic adds make two caches' updates differ in the last bits)."""
     s = cornell_ball(32, 32, True)
     imgs = {}
+    r = Renderer(s, device=device, cache=True, young_cnt=64)
+    r.update_cache()
     for clamp in (0.0, 1e9, 0.02):
-        r = Renderer(s, device=device, cache=True, clamp_indirect=clamp, young_cnt=64)
-        r.update_cache()
+        r.clamp_indirect = clamp
         r.reset()
         imgs[clamp] = r.render(8, seed=3)
     np.testing.assert_array_equal(imgs[0.0], imgs[1e9])

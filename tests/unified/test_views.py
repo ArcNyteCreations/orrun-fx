@@ -12,7 +12,7 @@ from orrunfx.unified import bricks as B
 from orrunfx.unified import views as V
 from orrunfx.unified.baseline import reference_field
 
-from tests.orrunfx_testing import assert_fast
+from orrunfx_testing import assert_fast
 
 
 def _store(obj, res):
@@ -263,3 +263,17 @@ def test_a_tet_shell_carries_the_view(smooth):
     moved = sh.splats(sp)
     np.testing.assert_allclose(moved.P, sp.P @ rot.T * 1.5 + [0.1, 0, 0], atol=1e-9)
     np.testing.assert_allclose(moved.N, sp.N @ rot.T, atol=1e-5)
+
+
+def test_mirrored_instances_stay_outward_and_bad_inputs_are_refused(smooth, tmp_path):
+    _m, st, _c = smooth
+    m = V.quads(st)
+    mir = V.Affine(np.diag([-1.0, 1, 1, 1])).mesh(m)
+    T = mir.triangles()
+    vol = np.einsum("ij,ij->i", mir.V[T[:, 0]], np.cross(mir.V[T[:, 1]], mir.V[T[:, 2]])).sum() / 6
+    assert vol > 0
+    bad = B.BrickStore.from_distance(lambda p: np.linalg.norm(p, axis=1) - 0.3, (np.full(3, -0.3), np.full(3, 0.3)),
+                                     0.05)
+    bad.add_channel(B.VoxelChannel("a/b", "u8", 1, 8), lambda q: np.zeros((len(q), 1)))
+    with pytest.raises(ValueError, match="file name"):
+        B.save(bad, tmp_path / "s")

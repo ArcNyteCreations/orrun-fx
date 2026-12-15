@@ -7,13 +7,14 @@ mini ruler, frame and Play on the arm; view modes on the leg), a frameless view,
 holding up over a bright, busy shot."""
 
 import pytest
+from orrunfx_testing import wait_until
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPalette, QRegion
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QToolButton
 
 from orrunfx.app import theme as T
-from orrunfx.app.main_window import MainWindow
+from orrunfx.app.main_window import SHADINGS, MainWindow
 from orrunfx.app.stage.components import StageButton
 from orrunfx.app.stage.glass import inset_polygon, l_points, luminance, paint_glass, polygon_path
 from orrunfx.app.stage.window import COMPACT_W
@@ -109,7 +110,7 @@ def test_main_l_holds_toolbar_and_verbs_and_lets_the_shot_through(wide, app):
     assert vl.geometry().right() == v.width() - 9 and vl.geometry().bottom() == v.height() - 9
     for w in (st.cam_label, st.chip, st.cook_label, st.cache_label, st.ruler, st.frame_btn, st.play_btn):
         assert w.parent() is vl.arm and w.isVisible()
-    assert list(st.view_buttons) == ["solid", "lit", "debug"]
+    assert list(st.view_buttons) == [k for k, *_ in SHADINGS]
     assert all(b.parent() is vl.leg for b in st.view_buttons.values())
     # the two Ls never close into a frame around the view: the bottom arm starts a fifth in
     assert vl.x() >= int(v.width() * 0.2) - 1
@@ -221,20 +222,36 @@ def test_layout_holds_at_200_percent_zoom_on_1366x768(app, monkeypatch, wide_fon
     try:
         st = w.stage
         st.set_selection("A long selected object name")  # the name shortens before any button is cut
-        for _ in range(3):
-            app.processEvents()
         v = w.viewport
-        assert st.compact
-        inside = QRegion(v.rect())
-        for part in (st.main_l, st.view_l):
-            assert inside.united(_region(part)) == inside, part.objectName()
-        assert not _region(st.main_l).intersects(_region(st.view_l))
-        for b in (st.menu_btn, st.add_btn, st.undo_btn, st.redo_btn, st.search_btn, *st.drawer_buttons.values()):
-            assert st.main_l.arm.rect().contains(b.geometry()), st.word(b)
-            assert b.width() >= T.MIN_TARGET
-        for b in (st.chip, st.frame_btn, st.play_btn):
-            assert b.isVisible() and st.view_l.arm.rect().contains(b.geometry()), (st.word(b), b.geometry())
-        assert st.tight and not st.undo_btn.text() and st.undo_btn.toolTip()
+
+        def check():
+            assert st.compact
+            inside = QRegion(v.rect())
+            for part in (st.main_l, st.view_l):
+                assert inside.united(_region(part)) == inside, part.objectName()
+            assert not _region(st.main_l).intersects(_region(st.view_l))
+            for b in (st.menu_btn, st.add_btn, st.undo_btn, st.redo_btn, st.search_btn,
+                      *st.drawer_buttons.values()):
+                assert st.main_l.arm.rect().contains(b.geometry()), st.word(b)
+                assert b.width() >= T.MIN_TARGET
+            for b in (st.chip, st.frame_btn, st.play_btn):
+                assert b.isVisible() and st.view_l.arm.rect().contains(b.geometry()), (st.word(b), b.geometry())
+            assert st.tight and not st.undo_btn.text() and st.undo_btn.toolTip()
+
+        def settled():
+            try:
+                check()
+                return True
+            except AssertionError:
+                return False
+
+        # the layout settles over queued events (resize, place, the name's elision); three pumps were not always
+        # enough on a busy runner (issue 357). A layout that never fits still fails, with check()'s message.
+        try:
+            wait_until(settled, 10, pump=app.processEvents)
+        except AssertionError:
+            pass
+        check()
     finally:
         w.close()
         T.use_theme("classic")

@@ -5,7 +5,7 @@ not on empty air inside a big domain, not on hair that hangs still. This page is
 (Dec 12, 2026), what each one wastes today, and how each fix is built and gated. It is written for the
 "living town" north star (a whole town, live, around 10 billion splats and polygons, see
 [NATIVE_CORE.md](NATIVE_CORE.md) on the
-[compiled core branch](https://github.com/ToraEch/orrun-fx/pull/147)): in a town nearly everything is
+[compiled core branch](https://github.com/ArcNyteCreations/orrun-fx/pull/147)): in a town nearly everything is
 still nearly all the time, so a solver whose cost follows the scene's size instead of its activity can't get
 there.
 

@@ -22,8 +22,9 @@ binding system.
 - **Twin tiers.** `native.TWINS` lists every kernel, the wrapper that runs it and its tier:
   - *same bits* (the rule above): the twin is the fallback and the reference. All kernels but one.
   - *within rounding*: the twin is a fallback that agrees to float rounding, not bit for bit, and its test
-    says what "close" means. Only `splat_levels` (sums in another order, Jacobi eigen solve; "Splat levels"
-    below). A new kernel joins this tier only when same bits would cost its speed, and says why here.
+    says what "close" means. `splat_levels` (sums in another order, Jacobi eigen solve; "Splat levels"
+    below) and `sdf_eval` (field programs: the recipe rotates with a BLAS matmul and sums with einsum, whose
+    order depends on the CPU, so no fixed order gives its bits; "Brick core" below). A new kernel joins this tier only when same bits would cost its speed, and says why here.
   A twin is never only a test oracle: the app runs it whenever the wheel is missing or lacks the kernel.
 - **Python reaches a kernel only through its wrapper**, which decides with `native.wants(name, use_native)`
   (`has(name)` by default), so an older wheel without a new kernel runs the twin, not an AttributeError.
@@ -177,8 +178,21 @@ shared-memory slots (regrown when a frame outgrows them), and the worker never o
 read. A 1M-point frame takes about 5 ms (19 ms as a pickle through the pipe). In the app, `SimWorker(engine,
 sim_process=True)` (or `ORRUNFX_SIM_PROCESS=1`) plays through it: any scene edit starts a fresh process from
 frame 0, and a crash emits `simCrashed(frame, resumed_from, log_path)` and carries on from the last checkpoint.
-It is off by default until Stage shows the crash notice. `Engine.cancel_bake()` stops a running bake from any
-thread; baking again carries on from its last checkpoint.
+It is **on by default** (`ORRUNFX_SIM_PROCESS=0` plays in the app's process, as before). The app's engine then
+never builds the sim: the UI asks `SimWorker.sim_frame` for the frame, and drag and pinch act at it through
+`Engine.sim_elsewhere` (the play process runs the change again from the start). A crash shows a toast with the
+frame and the log (one `sim-crash-*.log` per crash in the app's log folder) and drops the cooked frames past the
+checkpoint play carries on from. A baked or recovered cache of the same scene is lent to the play process, so
+play carries on from the bake's checkpoint, and handed back before `export_cache`, `bake` or recording.
+Known gap: agent tools that step on their own (`contact_sheet`, `scene_image` of a running sim, gas exports,
+`bake_hair_hull`) still build a sim in the app's process. `Engine.cancel_bake()` stops a running bake from any
+thread; baking again carries on from its last checkpoint. After a crash of the whole app, recovering the scene
+moves the bake cache to the new session (`recovery.adopt_cache`), so baking again carries on there too
+(`tests/crash/test_kill_app_mid_bake.py`, on the CPU and on CUDA in `gpu-tests`; docs/handoff/KILL_TEST.md).
+
+A frame carries at most `ORRUNFX_VIEW_POINTS` (2M) fluid particles to the viewport: past it every k-th particle
+is gathered on the solver's device with its speed (`app/snapshot.fluid_view`), so a big fluid never copies all
+positions and velocities to the host each frame. Solvers and caches keep every particle.
 
 ## Level of detail
 
@@ -470,3 +484,23 @@ for pods, render farms and agents.
 
 Not planned: a UI in Rust, rewriting Warp kernels, or porting the sims. The study found Python wasn't their
 bottleneck.
+
+## Brick core (unified field)
+
+The unified field's brick build and reads (stack judge round 2026-12-15: the brick core moves to Rust, numpy
+stays the twin). `bricks.rs`, `sdf.rs`, `mesh.rs`:
+
+- `sdf_eval`: a field recipe compiled to a program (`orrunfx.unified.sdf_native.compile_model`: shapes,
+  booleans with every blend, morph, groove, shell, offset, displace, mirror, array, radial, transforms) and
+  evaluated the way the recipe's numpy code is, batch for batch, including where it culls. Recipes with cage,
+  edge, damage, band or scatter nodes give None and use the recipe. Within rounding of the recipe (above).
+- `brick_build`: `BrickStore.from_distance` for a program (or a mesh): same bits as the numpy loop sampling
+  the same program in the same batches. Also builds from an exact triangle-mesh distance (`meshsdf`: BVH,
+  angle-weighted pseudonormal sign; same bits as the brute-force numpy twin). Without the core, meshes over
+  `meshsdf.TWIN_MAX` triangles fall back to the old sampled approximation (`materials.mesh_distance`).
+- `brick_index`, `brick_find`, `brick_apron`: the runtime index every reader shares (docs/BRICK_LAYOUT.md)
+  and the 9^3 apron built on it.
+
+Measured on a 4-CPU cloud box (no GPU): the hard reference object at 512 builds in 0.48 s instead of 3.06 s
+(303 to 143 MB over start); with sharp edges, 6.3 s instead of 12.6 s (the edge pass is still numpy). The
+SciFi helmet's bricks take 18 s instead of 505 s. The apron is 20x faster.

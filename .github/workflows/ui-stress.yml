@@ -28,7 +28,8 @@ jobs:
   stress:
     name: ${{ matrix.os }} stress
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    # the stress tests then the whole suite in random order, on GitHub's runners only; ran past 60 min on 2026-12-15
+    timeout-minutes: 120
     strategy:
       fail-fast: false
       matrix:

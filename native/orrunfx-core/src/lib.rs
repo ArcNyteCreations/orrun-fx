@@ -16,10 +16,13 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use rayon::prelude::*;
 
+mod bricks;
 mod cache;
 mod chunks;
 mod concat;
 mod lodsel;
+mod mesh;
+mod sdf;
 mod splatlod;
 mod splats;
 
@@ -419,6 +422,11 @@ fn orrunfx_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(splats::quantize_chunks, m)?)?;
     m.add_function(wrap_pyfunction!(splats::dequantize_chunks, m)?)?;
     m.add_function(wrap_pyfunction!(concat::concat_bytes, m)?)?;
+    m.add_function(wrap_pyfunction!(bricks::brick_build, m)?)?;
+    m.add_function(wrap_pyfunction!(bricks::sdf_eval, m)?)?;
+    m.add_function(wrap_pyfunction!(bricks::brick_index, m)?)?;
+    m.add_function(wrap_pyfunction!(bricks::brick_apron, m)?)?;
+    m.add_function(wrap_pyfunction!(bricks::brick_find, m)?)?;
     m.add_function(wrap_pyfunction!(concat::concat_offset_i64, m)?)?;
     m.add_class::<cache::CacheWriter>()?;
     m.add_class::<cache::CacheReader>()?;
