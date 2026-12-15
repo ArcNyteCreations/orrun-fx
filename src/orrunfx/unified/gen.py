@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import struct
+import weakref
 
 import numpy as np
 
@@ -541,6 +542,23 @@ def to_store(gen, name: str = "") -> B.BrickStore:
     if st.levels:
         st.levels[0].edge_cell, st.levels[0].edge_planes = gen.edges()
     return st
+
+
+LIVE: weakref.WeakValueDictionary = weakref.WeakValueDictionary()  # content hash -> a generation someone holds
+
+
+def remember(g) -> None:
+    """Let ``lookup`` find generation ``g`` by its content hash while anything (an engine, an undo step, a cache)
+    holds it: how a Sculpt Layer node's cook finds the generations its ``gens`` parameter names without replaying."""
+    try:
+        LIVE[g.hash()] = g
+    except TypeError:  # pragma: no cover - a build without weak references: the cook replays instead
+        pass
+
+
+def lookup(h: str):
+    """A held generation by content hash, or None."""
+    return LIVE.get(h)
 
 
 def new_gen(store: B.BrickStore, use_native: bool | None = None):

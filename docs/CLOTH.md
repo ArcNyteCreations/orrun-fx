@@ -10,7 +10,8 @@ half of phase 2) comes later.
 | --- | --- | --- |
 | `zozo` | Hero garments, stiff leather, layered outfits | ZOZO contact solver (st-tech `ppf-contact-solver`, Apache 2.0): implicit, intersection-free contact for shells, rods and solids. Holds stiff leather at its real bending rigidity: a leather cantilever lands on the elastica at 1x, 10x and 100x stiffness, at any resolution, where VBD and position-based rods droop. CUDA on Windows and Linux (native, no WSL), plus a CPU backend. Colliders must be keyframed (`AnimatedBox`): coupling is one way. |
 | `vbd` | Fast previews, cloth pushing simulated rigid bodies | Newton VBD. Two-way lagged coupling with rigid bodies. Under-converges on stiff leather (see known limits). |
-| `auto` (default) | | `zozo` when it is installed and no simulated rigid body is coupled into the cloth, else `vbd`. |
+| `nedo` | Fast previews of soft garments in the app | NeDO (NVIDIA's learned cloth optimizer, `zhojyu/nedo`, Apache-2.0) in VBD's step: 8-15x faster per frame than VBD on a 4090, no layer or self pass-through. Soft sheets only, not repeatable; VBD takes over by itself for the rest (see "NeDO" below). CUDA, its own Python environment (the `nedo` component). |
+| `auto` (default) | | In the app's live view (fast runs, CUDA, NeDO installed) `nedo` when the scene suits it; otherwise, and always for repeatable runs, bakes, gates and tests, `zozo` when it is installed and no simulated rigid body is coupled into the cloth, else `vbd`. |
 
 Pick one with `set_settings(cloth_backend=...)` over MCP, `Scene.settings.cloth_backend`, or
 `python -m orrunfx.cloth.gate --backend zozo`.
@@ -35,6 +36,39 @@ folder (and `CARGO_TARGET_DIR` to the build, for a source build). CI builds the 
 runs the ZOZO tests (`-m zozo`). A packaged release carries a `.ppf-selfcontained` marker that makes ZOZO refuse
 every write outside its own folder, for the whole Python process; Orrun FX deletes it when it installs or loads ZOZO,
 so caches and renders can go anywhere.
+
+## NeDO: fast previews of soft garments
+
+Owner decision 2026-12-15, after a head-to-head with VBD on a 4090 (project files `cloth/nedo-vs-vbd/SUMMARY.md`):
+NeDO previews soft garments, VBD takes over automatically for everything else, ZOZO stays the hero solver.
+
+- **What runs it.** `cloth_backend="nedo"`, or `auto` in a preview: the app's live view (`Engine.preview`, which the
+  app's window turns on) in fast runs on a CUDA GPU with the `nedo` component installed. A bake (`simworker`), a repeatable run,
+  a gate and `Simulation()` without `preview=True` never pick it.
+- **How it plugs in** (`solvers/cloth_nedo.py`). `NedoClothSolver` is the VBD solver with its time step handed to
+  NeDO: the scene builds into the same Newton model, dressing (sewing) runs on VBD, then NeDO takes one implicit
+  step every 4 substeps (12 a frame at 24 fps, 15 iterations). NeDO runs in its own Python environment (PyTorch,
+  Triton, the pinned NeDO tree with its weights) as a subprocess, `solvers/nedo_worker.py`; each step sends
+  positions, velocities, collider vertices and pin targets and reads positions and velocities back. Mapping is
+  exact where the energies share a form: NeDO's per-hinge bending weight is VBD's per-edge `ke` times the rest
+  length, masses are copied, a constant external force over a step (hair pushing a hood, air drag) is a velocity
+  kick of h f / m. NeDO has one material per model: the area-weighted mean.
+- **When VBD takes over** (the reason is in `stats()["cloth"]["nedo"]["fallback"]` and is a `sim_health`
+  warning): rigid hardware (buckles, rings), snaps, drags and pins that let go, springy attachments, laced seams,
+  sheets stiffer than 3e4 N/m stretch or 1e-4 N m bending (leather and webbing: erratic on the cantilever), sheets
+  more than 10x apart in stretch, moving air (gas field), field parts as colliders, cloth pushing rigid bodies
+  back, repeatable runs, a device that is not CUDA, NeDO not installed, or the NeDO process failing mid-run
+  (VBD carries on from the last good step).
+- **Known gaps.** Not repeatable run to run (a tunic differed by 40 mm between runs), erratic on stiff bending (a
+  retrain on our stiffness range is the option), no sleeping or off-screen freezing while NeDO runs (it solves
+  every piece every step), and no checkpoints of a NeDO run (as with ZOZO, a recording of one keeps its frames but
+  cannot resume mid-run). If "auto" picked NeDO and the build shows it cannot run the scene after all (a moving
+  body, a collider it cannot take), "auto" chooses again without it (ZOZO or VBD). A NeDO process that stops
+  answering for a minute is stopped and VBD carries on.
+- **Tests.** CPU: the mapping (`tests/solvers/test_cloth_nedo.py`), the fallback rules and the worker protocol.
+  GPU (`-m nedo`; gpu-tests.yml installs the component on main, nightly, by hand, and on PRs
+  labelled `gpu` and `nedo`): the hood-over-hair gates one and two way on NeDO, a
+  layered tunic and cloak with no cloth through cloth, and the speed against VBD.
 
 **How the adapter maps things** (`solvers/cloth_zozo.py`): each garment is one shell object, its seams are ZOZO
 stitches, and its bending rest shape is the flat pattern. Sewing runs without gravity, friction or momentum
@@ -63,7 +97,7 @@ separate process held between frames; Orrun FX advances it one frame at a time a
 | Character bodies | `MeshCollider`, `import_character`, `scene/usd_character.py` | Triangle-mesh bodies the cloth collides with, from USD: an InsideOut character package (its collision proxy) or a shot that animates it, skinned with UsdSkel at every time code so the body deforms through the shot. Still or moving on `zozo`, still on `vbd`. Also inline points and triangles for props. Uses `usd-core`, a core dependency. |
 | Coupling | `solvers/cloth_vbd.py` | Colliders of other solvers are mirrored as kinematic bodies that keep moving between sync points. Contact forces the cloth puts on them are averaged over the sync interval and sent back (lagged two-way), so cloth weighs on a rigid crate. A body coupled to several solvers gets the sum of their reactions. |
 | Air drag | `ClothSolver(air_drag=...)` | Per-triangle air resistance, strong against the face and weak along it. Wind fields (phase 3) plug in here. |
-| Backends | `settings.cloth_backend` | `zozo`, `vbd` and `auto` (see above). `nedo` is reserved: it reports that Newton has no `SolverNeDO` yet. |
+| Backends | `settings.cloth_backend` | `zozo`, `vbd`, `nedo` and `auto` (see above). |
 
 ## Describe an outfit
 

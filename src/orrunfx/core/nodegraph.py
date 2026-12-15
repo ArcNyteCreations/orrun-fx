@@ -46,7 +46,7 @@ _HEAT_PARAMS = ("material", "temperature", "ambient", "convection", "emissivity"
 ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity", *_HEAT_PARAMS),
                 "fluid_emitter": _HEAT_PARAMS, "hair_roots": ("even",),
                 "hair_sim": ("hair_friction", "hair_volume", "hair_squash"), "hair_object": ("represents", "dry_time", "fur"),
-                "field_melt": ("liquid_until",), "breakable": ("inside",)}  # added with a default that keeps old
+                "field_melt": ("liquid_until",), "breakable": ("inside",), "sculpt_layer": ("gens",)}  # added with a default that keeps old
 # files behaving as before (docs/SCENE_FORMAT.md); a change of behaviour needs a new node version instead
 SOLVER_KINDS = ("rigid", "fluid", "gas", "hair")
 
@@ -1788,4 +1788,5 @@ from . import zones  # noqa: E402,F401  (registers the zone node types and Bake:
 from . import gas_nodes  # noqa: E402,F401  (gas microsolver nodes: node networks N5)
 from . import particle_nodes  # noqa: E402,F401  (forces and particle operators: node networks N5)
 from . import brick_nodes  # noqa: E402,F401  (registers Field Views and Field Quad Remesh: from brick stores)
+from . import sculpt_nodes  # noqa: E402,F401  (registers Character Body and Sculpt Layer)
 from ..rig import nodes as _rig_nodes  # noqa: E402,F401  (registers the Rig and Pose node types)

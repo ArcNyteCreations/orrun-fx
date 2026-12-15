@@ -9,8 +9,8 @@ files.
 ## Modes
 
 Object, Edit, Sculpt and Rig sit as one latched row in the top arm. **Tab** toggles Edit mode on the displayed
-field, **Ctrl+Tab** opens the mode pie at the mouse. Sculpt stays clickable and says it is being built
-(M3); Rig is live (docs/RIG_MODE.md). In Edit mode the window wears an orange mode frame, the bottom arm shows the mode word and the chip
+field, **Ctrl+Tab** opens the mode pie at the mouse. Sculpt mode is docs/SCULPT_MODE.md (M3); Rig mode is
+docs/RIG_MODE.md. In Edit mode the window wears an orange mode frame, the bottom arm shows the mode word and the chip
 names the selection ("2 edges of hull"), and the edit box shows the selection, its live readouts and the op list.
 
 ## Selecting

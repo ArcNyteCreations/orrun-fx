@@ -18,6 +18,11 @@ commands, so an agent can do everything the editor can.
 from __future__ import annotations
 
 import functools
+import gc
+import itertools
+import math
+from collections import OrderedDict
+from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
@@ -28,6 +33,8 @@ from PySide6.QtGui import (
     QPainter,
     QPainterPath,
     QPen,
+    QPixmap,
+    QTransform,
 )
 from PySide6.QtWidgets import (
     QGraphicsItem,
@@ -44,7 +51,7 @@ from . import node_nets as NN
 from . import node_decor as D
 from . import node_zones as NZ
 from ..core import zones as Z
-from .theme import TOKENS
+from .theme import TOKENS, TOKENS_VERSION
 from .ui_results import UiResults
 
 NODE_W = L.W["mid"]  # the default (mid) width; far nodes are narrower, near ones the same
@@ -90,8 +97,125 @@ def scrub_value(v: float, spec: dict) -> float | int:
     return round(v, max(int(spec.get("decimals", 3)), 0) + 2)
 
 
+_TOKENS_CACHE: list = [None, None]  # (TOKENS_VERSION, merged tokens)
+
+
 def _tokens() -> dict:
-    return {**L.NODE_TOKENS, **{k: v for k, v in TOKENS.items() if k in L.NODE_TOKENS}}
+    """The node look's tokens with the theme's on top; read once per theme change (painting asks per card)."""
+    if _TOKENS_CACHE[0] != TOKENS_VERSION[0] or _TOKENS_CACHE[1] is None:
+        _TOKENS_CACHE[:] = [TOKENS_VERSION[0], {**L.NODE_TOKENS, **{k: v for k, v in TOKENS.items() if k in L.NODE_TOKENS}}]
+    return _TOKENS_CACHE[1]
+
+
+@contextmanager
+def _no_gc():
+    """No cyclic garbage collection while a graph or status update runs: comparing 50k fresh records made the
+    collector walk every object several times (half the time of an edit). Collected as usual afterwards."""
+    was = gc.isenabled()
+    gc.disable()
+    try:
+        yield
+    finally:
+        if was:
+            gc.enable()
+
+
+_SERIALS = itertools.count(1)
+OVERVIEW = 0.4  # under this zoom a card is a family-coloured block with no words (they would be 4 px)
+SETTLE_MS = 150  # the wheel stopped this long ago: draw the cards sharp at the new zoom
+BOUNDS = Qt.ItemSelectionMode.IntersectsItemBoundingRect  # scene look-ups by bounds (shapes cost a path each)
+
+
+class _CardCache:
+    """Each node card's picture, drawn at the zoom it was last shown at (device pixels) and reused while panning.
+
+    While the wheel turns (the view's ``_zooming``) a card whose picture is from another zoom draws that picture
+    scaled instead of painting itself again in Python; SETTLE_MS after the last notch the view repaints and the
+    cards are drawn sharp. The pictures live in one least-recently-used store with a byte limit, so panning
+    across 50k nodes does not keep 50k pictures."""
+
+    LIMIT = 96 * 2**20
+
+    def __init__(self) -> None:
+        self.pix: OrderedDict[int, tuple] = OrderedDict()  # serial -> (key, scale, QPixmap, bytes)
+        self.bytes = 0
+
+    def drop(self, item: NodeItem) -> None:
+        hit = self.pix.pop(item._serial, None)
+        if hit is not None:
+            self.bytes -= hit[3]
+
+    def clear(self) -> None:
+        self.pix.clear()
+        self.bytes = 0
+
+    def paint(self, item: NodeItem, p: QPainter, widget=None) -> None:
+        t = p.worldTransform()
+        s = t.m11()
+        overview = s < OVERVIEW
+        if t.isRotating() or s <= 0 or abs(t.m22() - s) > 1e-9 * s:  # a sheared or mirrored view: plain paint
+            item.paint_card(p, overview)
+            return
+        dev = p.device()
+        dpr = dev.devicePixelRatioF() if dev is not None else 1.0
+        key = (item._gen, overview, item.look.selected, dpr, TOKENS_VERSION[0])
+        br = item.boundingRect()
+        hit = self.pix.get(item._serial)
+        if hit is not None and hit[0] == key:
+            pix = hit[2]
+            if hit[1] == s:  # panning: the picture at whole device pixels, as Qt's device cache does
+                self.pix.move_to_end(item._serial)
+                at = t.map(br.topLeft())
+                p.save()
+                p.setWorldTransform(QTransform())
+                p.drawPixmap(QPointF(round(at.x() * dpr) / dpr, round(at.y() * dpr) / dpr), pix)
+                p.restore()
+                return
+            view = widget.parentWidget() if widget is not None else None
+            if getattr(view, "_zooming", False) and 0.6 < s / hit[1] < 1.7:
+                # the wheel is turning: the last picture, scaled (one from much further out or in is drawn again:
+                # scaling it would cost more than drawing, and look blurred)
+                self.pix.move_to_end(item._serial)
+                p.save()
+                p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+                p.drawPixmap(br, pix, QRectF(pix.rect()))
+                p.restore()
+                return
+        w, h = math.ceil(br.width() * s * dpr) + 1, math.ceil(br.height() * s * dpr) + 1
+        if w * h > 16_000_000:  # absurdly close: no picture
+            item.paint_card(p, overview)
+            return
+        pix = QPixmap(w, h)
+        pix.setDevicePixelRatio(dpr)
+        pix.fill(Qt.GlobalColor.transparent)
+        q = QPainter(pix)
+        q.scale(s, s)
+        q.translate(-br.left(), -br.top())
+        item.paint_card(q, overview)
+        q.end()
+        self.drop(item)
+        nbytes = w * h * 4
+        self.pix[item._serial] = (key, s, pix, nbytes)
+        self.bytes += nbytes
+        while self.bytes > self.LIMIT and len(self.pix) > 1:
+            _k, old = self.pix.popitem(last=False)
+            self.bytes -= old[3]
+        at = t.map(br.topLeft())
+        p.save()
+        p.setWorldTransform(QTransform())
+        p.drawPixmap(QPointF(round(at.x() * dpr) / dpr, round(at.y() * dpr) / dpr), pix)
+        p.restore()
+
+
+CARDS = _CardCache()
+
+
+# looked up once: enum arithmetic costs microseconds a node, and a 50k graph makes 50k items
+_NODE_FLAGS = (QGraphicsItem.GraphicsItemFlag.ItemIsMovable | QGraphicsItem.GraphicsItemFlag.ItemIsSelectable
+               | QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges)
+_POS_CHANGED = QGraphicsItem.GraphicsItemChange.ItemPositionHasChanged
+_SEL_CHANGED = QGraphicsItem.GraphicsItemChange.ItemSelectedHasChanged
+_WIRE_FLAGS = QGraphicsItem.GraphicsItemFlag.ItemIsSelectable
 
 
 class NodeItem(QGraphicsItem):
@@ -103,34 +227,55 @@ class NodeItem(QGraphicsItem):
         "bypass": "Bypass flag (Q): pass the input through unchanged, as if this node were not there",
     }
 
-    def __init__(self, node: dict, ntype: dict | None = None, lod: str = "mid"):
+    def __init__(self, node: dict, ntype: dict | None = None, lod: str = "mid", status: dict | None = None):
         super().__init__()
         self.box = None  # the network box holding this node (node_decor.BoxItem), if any
         self.node = node
         self.ntype = ntype or {}
         self.lod = lod
-        self.status: dict = {}  # from get_node_status: error, counts, cook_ms, kept, summary...
+        self.status: dict = status or {}  # from get_node_status: error, counts, cook_ms, kept, summary...
+        self._serial = next(_SERIALS)  # names its picture in the card cache
+        self._gen = 0  # bumped by update(): the cached picture is out of date
         self.edges: list[EdgeItem] = []
         self.look = L.State()
         self.preview = False  # near level: the result's thumbnail (P)
         self.room = float("inf")  # near level: how much it may grow below (the view keeps neighbours clear)
-        self.setFlags(QGraphicsItem.GraphicsItemFlag.ItemIsMovable | QGraphicsItem.GraphicsItemFlag.ItemIsSelectable
-                      | QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges)
-        # drawn once per zoom step and reused while panning: 200 nodes pan as bitmaps
-        self.setCacheMode(QGraphicsItem.CacheMode.DeviceCoordinateCache)
+        # placed before it asks for move notices: no itemChange calls for the first place (a 50k graph opens faster)
         self.setPos(to_view(node["pos"]))
-        self._base_tip = node.get("help") or node["title"]
-        self.setToolTip(self._base_tip)
+        self.setFlags(_NODE_FLAGS)
+        # the card is drawn into a picture of its own (paint, CARDS) and reused while panning, and scaled while
+        # the wheel turns: Qt's device cache would draw every card again on every zoom step
+        self._tip_stale = True  # the hover text is worked out when first needed (a 50k graph opens faster)
+        self._tip = ""
         self.setAcceptHoverEvents(True)
         self._hover = False
-        self.lay = L.layout(node, self.status, lod, _tokens(), self.ntype)
+        self.stale = False  # laid out for another level: done when first read (lay) or shown (refresh_visible)
+        self._lay = L.layout(node, self.status, lod, _tokens(), self.ntype)
+        self._br = self._bounds()
         if node.get("rail") or node.get("read_only"):  # the rails of a subnet sit where the view puts them
-            self.setFlag(QGraphicsItem.ItemIsMovable, False)
+            self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsMovable, False)
 
     # -- state -----------------------------------------------------------------------------------------
     @property
     def flags(self) -> dict:
         return self.node.get("flags", {})
+
+    @property
+    def lay(self) -> L.Layout:
+        """The card's layout for the level shown (a stale one is laid out now, see NodeView._fit_near)."""
+        if self.stale:
+            view = self._view()
+            if view is not None:
+                view._lay_out(self)
+            else:
+                self.stale = False
+                self.relayout()
+        return self._lay
+
+    @lay.setter
+    def lay(self, lay: L.Layout) -> None:
+        self._lay = lay
+        self._br = self._bounds()
 
     @property
     def h(self) -> float:
@@ -160,14 +305,28 @@ class NodeItem(QGraphicsItem):
     def relayout(self) -> None:
         """Lay the node out again (zoom level, sentence, preview changed); wires follow its sockets."""
         lay = L.layout(self.node, self.status, self.lod, _tokens(), self.ntype, preview=self.preview, room=self.room)
-        if (lay.w, lay.h) != (self.lay.w, self.lay.h):
-            self.prepareGeometryChange()
-        self.lay = lay
-        for e in self.edges:
-            e.update_path()
-        if self.box is not None:
-            self.box.refit()
+        if lay is not self._lay:  # equal cards share one layout: the same one means nothing moved
+            if (lay.w, lay.h) != (self._lay.w, self._lay.h):
+                self.prepareGeometryChange()
+                view = self._view()
+                if view is not None:
+                    view._bounds_grew(self)
+            self._lay = lay
+            self._br = self._bounds()
+            for e in self.edges:
+                e.update_path()
+            if self.box is not None:
+                self.box.refit()
         self.update()
+
+    def update(self, *args) -> None:  # noqa: D102 - every look change comes through here: the picture is redrawn
+        self._gen += 1
+        super().update(*args)
+
+    def _view(self):
+        sc = self.scene()
+        vs = sc.views() if sc is not None else ()
+        return vs[0] if vs else None
 
     def set_lod(self, lod: str) -> None:
         if lod != self.lod:
@@ -176,6 +335,25 @@ class NodeItem(QGraphicsItem):
 
     def set_status(self, status: dict) -> None:
         self.status = status or {}
+        self._tip_stale = True
+        if self._hover:
+            self.setToolTip(self._base_tip)
+        self.relayout()
+
+    @property
+    def _base_tip(self) -> str:
+        """The hover text: the node's help, after any problem and what it does now."""
+        if self._tip_stale:
+            self._tip_stale = False
+            self._tip = self._make_tip()
+        return self._tip
+
+    def toolTip(self) -> str:  # noqa: N802 - Qt's name; the text is worked out on first use
+        if self._tip_stale or not super().toolTip():
+            super().setToolTip(self._base_tip)
+        return super().toolTip()
+
+    def _make_tip(self) -> str:
         tip = self.node.get("help") or self.node["title"]
         if self.outdated:
             tip = (f"Version {self.node['version']} of this node; version {self.node['latest_version']} is "
@@ -190,9 +368,7 @@ class NodeItem(QGraphicsItem):
                 tip = f"{story}\n\n{tip}"
         if self.status.get("time_dependent"):
             tip += "\n\nChanges over time (keyframes or expressions)"
-        self._base_tip = tip
-        self.setToolTip(tip)
-        self.relayout()
+        return tip
 
     def title_layout(self) -> tuple[QRectF, str]:
         """Where the name goes and its text: long names end in "…" before the badges, type and flags (judges
@@ -230,14 +406,18 @@ class NodeItem(QGraphicsItem):
     def socket_type(self, name: str) -> str:
         return self.node.get("socket_types", {}).get(name, "objects")
 
-    def boundingRect(self) -> QRectF:
-        return QRectF(-L.SOCKET - 6, -10, self.lay.w + 2 * L.SOCKET + 12, self.lay.h + 26)  # sockets, rings, shadow
+    def boundingRect(self) -> QRectF:  # a stale card keeps its last size until it is shown (no layout here)
+        return self._br  # Qt asks many times a frame: kept, not built per call
+
+    def _bounds(self) -> QRectF:
+        return QRectF(-L.SOCKET - 6, -10, self._lay.w + 2 * L.SOCKET + 12, self._lay.h + 26)  # sockets, rings
 
     def shape(self) -> QPainterPath:
         return L.card_path(self.lay, 2.0)
 
     def socket_pos(self, name: str, is_input: bool) -> QPointF:
-        return self.pos() + (self.lay.inputs if is_input else self.lay.outputs)[name]
+        # the last layout: a wire to a stale node off screen must not lay that node out (and its wires' nodes...)
+        return self.pos() + (self._lay.inputs if is_input else self._lay.outputs)[name]
 
     def socket_at(self, scene_pt: QPointF) -> tuple[str, bool] | None:
         for is_input, socks in ((True, self.lay.inputs), (False, self.lay.outputs)):
@@ -287,6 +467,7 @@ class NodeItem(QGraphicsItem):
     def hoverEnterEvent(self, e):
         self._hover = True
         self.look.hover = True
+        self.setToolTip(self._base_tip)
         self.update()  # the flags that are off show while the pointer is on the card
 
     def hoverLeaveEvent(self, e):
@@ -308,17 +489,27 @@ class NodeItem(QGraphicsItem):
         else:
             self.setToolTip(self._base_tip)
 
-    def paint(self, p: QPainter, *_):
+    def paint(self, p: QPainter, _option=None, widget=None):
         self.look.selected = self.isSelected()
-        L.paint_node(p, self.node, self.status, self.lay, _tokens(), self.look)
+        CARDS.paint(self, p, widget)
+
+    def paint_card(self, p: QPainter, overview: bool) -> None:
+        """The card itself, in item units: full, or a family-coloured block when zoomed far out."""
+        if overview:
+            L.paint_overview(p, self.node, self.status, self.lay, _tokens(), self.look)
+        else:
+            L.paint_node(p, self.node, self.status, self.lay, _tokens(), self.look)
 
     def itemChange(self, change, value):
-        if change == QGraphicsItem.GraphicsItemChange.ItemPositionHasChanged:
+        if change == _POS_CHANGED:
             for e in self.edges:
                 e.update_path()
             if self.box is not None and not self.box._moving:
                 self.box.refit()  # a box grows to hold a node dragged to its edge
-        elif change == QGraphicsItem.GraphicsItemChange.ItemSelectedHasChanged:
+            view = self._view()
+            if view is not None:
+                view._bounds_grew(self)
+        elif change == _SEL_CHANGED:
             self.update()
         return super().itemChange(change, value)
 
@@ -338,15 +529,19 @@ class EdgeItem(QGraphicsPathItem):
         self.setZValue(-1)
         self.fixed = edge.get("fixed", False)
         self.type = a.socket_type(edge["out"])
-        self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable, not self.fixed)
+        if not self.fixed:
+            self.setFlags(_WIRE_FLAGS)
         self.setAcceptHoverEvents(True)
         self.hover = False
         self.dot: float | None = None  # 0..1 along the wire while the target cooks
         self.dots: list[D.DotItem] = []  # reroute dots (node networks N2)
+        self.update_path()  # the hover text is set on first hover (toolTip): a 50k graph opens faster
+
+    def toolTip(self) -> str:
+        edge = self.edge
         mode = f" ({edge['mode']} coupling)" if edge.get("mode") else ""
-        self.setToolTip(f"{edge['from']} → {edge['to']}{mode}. Select and press X to remove; double-click to add "
-                        "a reroute dot")
-        self.update_path()
+        return (f"{edge['from']} → {edge['to']}{mode}. Select and press X to remove; double-click to add "
+                "a reroute dot")
 
     def shape(self):  # a wider target than the line
         from PySide6.QtGui import QPainterPathStroker
@@ -356,7 +551,7 @@ class EdgeItem(QGraphicsPathItem):
         return stroker.createStroke(self.path())
 
     def boundingRect(self) -> QRectF:
-        return self.path().boundingRect().adjusted(-70, -14, 70, 14)  # thick pens and the count pill
+        return self._br  # thick pens and the count pill (update_path keeps it)
 
     def ends(self) -> tuple[QPointF, QPointF]:
         """Where the wire starts and ends: the sockets, or the bar of a folded box hiding a node."""
@@ -370,7 +565,9 @@ class EdgeItem(QGraphicsPathItem):
         self.prepareGeometryChange()
         a, b = self.ends()
         pts = [a, *(d.pos() for d in getattr(self, "dots", ())), b]
-        self.setPath(D.path_through(pts, WIRE_STYLE))
+        path = D.path_through(pts, WIRE_STYLE)
+        self._br = path.boundingRect().adjusted(-70, -14, 70, 14)
+        self.setPath(path)
         inside = self.a.box is not None and self.a.box is self.b.box and self.a.box.folded
         self.setVisible(not inside)
         for d in getattr(self, "dots", ()):
@@ -432,6 +629,7 @@ class EdgeItem(QGraphicsPathItem):
 
     def hoverEnterEvent(self, e):
         self.hover = True
+        self.setToolTip(self.toolTip())
         self.update()
 
     def hoverLeaveEvent(self, e):
@@ -441,8 +639,12 @@ class EdgeItem(QGraphicsPathItem):
     def paint(self, p, option, widget=None):
         got = self.carried()
         t = _tokens()
+        view = widget.parentWidget() if widget is not None else None
+        # far out, or while the wheel turns: one stroke, no dark edge under it (half the cost of a wire)
+        light = p.worldTransform().m11() < OVERVIEW or getattr(view, "_zooming", False)
         L.paint_wire(p, self.path(), self.type, t, count=got[0] if got else None, faint=self.faint,
-                     selected=self.isSelected() or getattr(self, "hint", False), live=self.dot is not None)
+                     selected=self.isSelected() or getattr(self, "hint", False), live=self.dot is not None,
+                     overview=light)
         if self.dot is not None:
             at = self.path().pointAtPercent(self.dot)
             p.setPen(Qt.PenStyle.NoPen)
@@ -588,40 +790,53 @@ class NodeView(QGraphicsView):
         self._insert_hint: EdgeItem | None = None  # the wire a dragged node would go onto
         self._note_ids: set[str] = set()
         self._write_new_note = False  # Shift+P: open the new note for writing once it arrives
+        # scale (node-editor-scale brief): nothing that runs per frame, per click or per edit walks every node
+        self._edge_by_key: dict[tuple, EdgeItem] = {}  # (from, out, to, in) -> wire
+        self._node_src: dict[str, dict] = {}  # id -> the record its item shows (what an edit is compared with)
+        self._edge_list: list[dict] = []
+        self._node_list: list[dict] = []
+        self._shown_by_id: dict[str, dict] = {}
+        self._order: dict[str, int] = {}  # id -> place in the graph's node list (selected_nodes keeps it)
+        self._level_built: tuple | None = None  # the level the items show: an edit there updates them in place
+        self._types_built: dict | None = None
+        self._decor_src: tuple | None = None  # the boxes and notes the decor items were made from
+        self._items_rect: QRectF | None = None  # what the nodes and decor cover (None: measure again)
+        self._index_rect: QRectF | None = None  # the scene's own rect (_keep_index_rect)
+        self._n_stale = 0  # how many nodes are not laid out for this level yet (NodeItem.stale)
+        self._grid: tuple | None = None  # (key, tiled grid brush)
+        self._model_gen = 0  # bumped by set_graph and set_status (the path bar's totals)
+        self._model_gen_graph = 0
+        self._bar_stats: tuple | None = None
+        self._zone_nodes: dict = {}
+        self._zooming = False  # the wheel turned in the last SETTLE_MS: cards draw their pictures scaled
+        self._settle = QTimer(self)
+        self._settle.setSingleShot(True)
+        self._settle.setInterval(SETTLE_MS)
+        self._settle.timeout.connect(self._zoom_settled)
 
     # -- model --------------------------------------------------------------------------------
     def set_graph(self, graph: dict) -> None:
+        """Show ``graph`` (describe_graph). On the level already shown only what changed is touched: nodes, wires,
+        boxes, notes and dots are matched by id, so an edit to one node of 50k costs about one node."""
+        with _no_gc():
+            self._set_graph(graph)
+
+    def _set_graph(self, graph: dict) -> None:
         self._graph = graph
+        self._model_gen += 1
+        self._model_gen_graph = self._model_gen
         graph = self._shown_graph(graph)
-        selected = {i.node["id"] for i in self.items_by_id.values() if i.isSelected()}
+        # a new set of node types (an asset made or loaded) makes every item again: their settings may differ
+        level = (self.current_net, id(self.asset_look) if self.asset_look is not None else None, id(self.node_types))
         had_items = bool(self.items_by_id) and self.viewport().width() > 1
         shown = self.mapToScene(self.viewport().rect()).boundingRect()
         self._syncing = True
-        self.scene().clear()
-        self.items_by_id, self.edges = {}, []
-        for n in graph["nodes"]:
-            item = NodeItem(n, self.node_types.get(n["type"]), self.lod)
-            item.look.cooking = n["id"] in self._cooking
-            item.status = (n.get("status") or {}) if n.get("kind") == "subnet" or self.asset_look is not None \
-                else self.status.get(n["id"], {})
-            item.preview = self._wants_preview(item)
-            item.set_status(item.status)
-            self.scene().addItem(item)
-            item.setSelected(n["id"] in selected)
-            item.flash = n["id"] in self._flash
-            self.items_by_id[n["id"]] = item
-        shown_nodes = {n["id"]: n for n in graph["nodes"]}
-        self.zones = NZ.find(graph)  # for-each, repeat and simulation zones (N4): drawn as regions, not wires
-        for e in graph["edges"]:
-            a, b = self.items_by_id.get(e["from"]), self.items_by_id.get(e["to"])
-            if NZ.is_zone_wire(e, shown_nodes):
-                continue
-            if a and b:
-                edge = EdgeItem(e, a, b)
-                self.scene().addItem(edge)
-                self.edges.append(edge)
-        self._insert_hint = None
-        D.build(self, graph)  # network boxes, sticky notes, reroute dots
+        if self.items_by_id and level == self._level_built and self._types_built is self.node_types:
+            self._update_items(graph)
+        else:
+            self._build_items(graph)
+        self._level_built, self._types_built = level, self.node_types
+        self._zone_nodes = {k: it.node for k, it in self.items_by_id.items()} if self.zones else {}
         new_notes = set(self.notes) - self._note_ids
         self._note_ids = set(self.notes)
         if self._write_new_note and len(new_notes) == 1:
@@ -633,13 +848,14 @@ class NodeView(QGraphicsView):
             bid = next(iter(set(self.boxes) - named))
             QTimer.singleShot(0, self, lambda: bid in self.boxes and self.rename_box(self.boxes[bid]))
         self._syncing = False
-        items = self.scene().itemsBoundingRect()
+        items = self.items_rect()
         r = items.adjusted(-400, -300, 400, 300)
         if had_items:
             # the scene rect always holds what is on screen: a scene rect smaller than the view is centred by Qt,
             # so every added node slid the others sideways (judges 12-13, Tab-add)
             r = r.united(shown)
         self.setSceneRect(r)
+        self._keep_index_rect(items)
         if had_items:
             self.centerOn(shown.center())
         now = self.mapToScene(self.viewport().rect()).boundingRect()
@@ -653,6 +869,280 @@ class NodeView(QGraphicsView):
             self._fit_near()
         self._request_previews()
         self._request_inset()
+
+    def _build_items(self, graph: dict) -> None:
+        """Every item made afresh (the first graph, or another level shown)."""
+        selected = set(self.selected_nodes())
+        CARDS.clear()
+        self.scene().clear()
+        self.items_by_id, self.edges, self._edge_by_key = {}, [], {}
+        self._n_stale, self._items_rect = 0, None
+        self._insert_hint = None
+        for i, n in enumerate(graph["nodes"]):
+            self._add_node(n, i, n["id"] in selected)
+        shown_nodes = {n["id"]: n for n in graph["nodes"]}
+        self._node_src, self._node_list = shown_nodes, graph["nodes"]
+        self._order = {k: i for i, k in enumerate(shown_nodes)}
+        self.zones = NZ.find(graph)  # for-each, repeat and simulation zones (N4): drawn as regions, not wires
+        self._edge_list = graph["edges"]
+        for e in graph["edges"]:
+            self._add_edge(e, shown_nodes)
+        self.edges = list(self._edge_by_key.values())
+        D.build(self, graph)  # network boxes, sticky notes, reroute dots
+        self._decor_src = (graph.get("boxes"), graph.get("notes"))
+
+    def _update_items(self, graph: dict) -> None:
+        """Bring the items in line with ``graph`` on the level they already show, touching only what changed:
+        each record is compared with the one its item was made from, so an edit to one node touches one item.
+        When the nodes come in the same order (most edits) they are compared in runs of CHUNK, in C."""
+        items = self.items_by_id
+        nodes = graph["nodes"]
+        new = self._shown_by_id if graph is self._graph and len(self._shown_by_id) == len(nodes) else {
+            n["id"]: n for n in nodes}
+        fresh: set[str] = set()  # made or made again: their wires are made again too
+        touched = False
+        moved_or_gone = False
+        pairs = self._changed_in_place(nodes, self._node_list)
+        if pairs is None:  # nodes came or went, or the order changed: by id
+            src = self._node_src
+            for k in [k for k in src if k not in new]:
+                moved_or_gone |= self._on_bounds_edge(items[k])
+                self._remove_node(items.pop(k))
+                touched = True
+            pairs = []
+            for k, n in new.items():
+                o = src.get(k)
+                if o is None:
+                    self._add_node(n, 0, False)
+                    fresh.add(k)
+                    touched = True
+                elif o is not n and o != n:
+                    pairs.append((n, o))
+        for n, o in pairs:
+            touched = True
+            k = n["id"]
+            it = items[k]
+            if n.get("type") != o.get("type") or bool(n.get("subnet")) != bool(o.get("subnet")):
+                sel = it.isSelected()
+                self._remove_node(items.pop(k))
+                self._add_node(n, 0, sel)
+                fresh.add(k)
+                moved_or_gone = True
+            else:
+                moved_or_gone |= self._refresh_node(it, n)
+        if fresh:  # the dict keeps graph order for those who walk it (new ones were added at the end)
+            self.items_by_id = items = {k: items[k] for k in new}
+        self._node_src, self._node_list = new, nodes
+        if touched:
+            self._order = {k: i for i, k in enumerate(new)}
+        edges_same = not fresh and graph["edges"] == self._edge_list  # compared in C
+        if not edges_same or fresh or self.zones:
+            self.zones = NZ.find(graph)
+        self._edge_list = graph["edges"]
+        if not edges_same:
+            self._update_wires(graph, new, fresh)
+            touched = True
+        if touched and (self.boxes or self.notes or graph.get("boxes") or graph.get("notes")) or (
+                graph.get("boxes"), graph.get("notes")) != self._decor_src:
+            self._rebuild_decor(graph)
+        if moved_or_gone:
+            self._items_rect = None  # measured again when next asked (a node on the edge moved in, or went)
+
+    CHUNK = 256
+
+    @classmethod
+    def _changed_in_place(cls, now: list, was: list) -> list[tuple] | None:
+        """(new, old) records that differ, when ``now`` holds the same ids in the same order as ``was``; else
+        None. Runs of CHUNK records are compared as lists (in C) and only an unequal run is looked into."""
+        if len(now) != len(was):
+            return None
+        out = []
+        c = cls.CHUNK
+        for i in range(0, len(now), c):
+            a, b = now[i:i + c], was[i:i + c]
+            if a == b:
+                continue
+            for n, o in zip(a, b):
+                if n is o:
+                    continue
+                if n.get("id") != o.get("id"):
+                    return None
+                if n != o:
+                    out.append((n, o))
+        return out
+
+    def _update_wires(self, graph: dict, new: dict, fresh: set) -> None:
+        """Wires gone, changed (dots, mode) or touching a node made again are made again; new ones added."""
+        wanted: dict[tuple, dict] = {(e["from"], e["out"], e["to"], e["in"]): e for e in graph["edges"]}
+        for key, ei in list(self._edge_by_key.items()):
+            e = wanted.get(key)
+            if e is None or key[0] in fresh or key[2] in fresh or (e is not ei.edge and e != ei.edge):
+                self._remove_edge(ei)
+                del self._edge_by_key[key]
+        for key, e in wanted.items():
+            if key not in self._edge_by_key:
+                edge = self._add_edge(e, new)
+                if edge is not None:
+                    edge.make_dots()
+        self.edges = list(self._edge_by_key.values())
+
+    def _on_bounds_edge(self, item: NodeItem) -> bool:
+        """Whether a node touches the kept bounds (moving or removing it may shrink them)."""
+        r = self._items_rect
+        return r is None or not r.adjusted(1, 1, -1, -1).contains(item.sceneBoundingRect())
+
+    def _add_node(self, n: dict, order: int, selected: bool) -> NodeItem:
+        status = ((n.get("status") or {}) if n.get("kind") == "subnet" or self.asset_look is not None
+                  else self.status.get(n["id"], {}))
+        item = NodeItem(n, self.node_types.get(n["type"]), self.lod, status)
+        item.look.cooking = n["id"] in self._cooking
+        item.look.flash = n["id"] in self._flash
+        item.preview = self._wants_preview(item)
+        if item.preview:
+            item.relayout()
+        self.scene().addItem(item)
+        if selected:
+            item.setSelected(True)
+        self.items_by_id[n["id"]] = item
+        self._bounds_grew(item)
+        return item
+
+    def _refresh_node(self, it: NodeItem, n: dict) -> bool:
+        """A node whose record changed (a setting, its name, flags, ports, place). True when it moved."""
+        it.node = n
+        it.ntype = self.node_types.get(n["type"]) or {}
+        it.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsMovable, not (n.get("rail") or n.get("read_only")))
+        if n.get("kind") == "subnet" or self.asset_look is not None:
+            it.status = n.get("status") or {}
+        it._tip_stale = True
+        if it._hover:
+            it.setToolTip(it._base_tip)
+        moved = False
+        pos = to_view(n["pos"])
+        if pos != it.pos():
+            moved = self._on_bounds_edge(it)  # it may have left an edge of the bounds: measure them again
+            it.setPos(pos)
+        it.preview = self._wants_preview(it)
+        it.relayout()
+        for e in it.edges:  # a port's type or the bypass flag changes how its wires look
+            e.type = e.a.socket_type(e.edge["out"])
+            e.update()
+        return moved
+
+    def _remove_node(self, it: NodeItem) -> None:
+        for e in list(it.edges):
+            key = (e.edge["from"], e.edge["out"], e.edge["to"], e.edge["in"])
+            if self._edge_by_key.get(key) is e:
+                del self._edge_by_key[key]
+            self._remove_edge(e)
+        if it.box is not None and it in it.box.members:
+            it.box.members.remove(it)
+        if it.stale:
+            self._n_stale -= 1
+        CARDS.drop(it)
+        self.scene().removeItem(it)
+
+    @classmethod
+    def _changed_status(cls, prev: dict, now: dict) -> list[str]:
+        """Node ids whose status differs between two get_node_status maps (also ids only in one of them)."""
+        pk, nk = list(prev), list(now)
+        if pk != nk:
+            keys = [k for k, st in now.items() if st != prev.get(k)]
+            return keys + [k for k in prev if k not in now]
+        pv, nv = list(prev.values()), list(now.values())
+        keys: list[str] = []
+        c = cls.CHUNK
+        for i in range(0, len(nv), c):
+            if nv[i:i + c] != pv[i:i + c]:
+                keys += [k for k, a, b in zip(nk[i:i + c], nv[i:i + c], pv[i:i + c]) if a is not b and a != b]
+        return keys
+
+    def _has_subnets(self) -> bool:
+        if getattr(self, "_subnets_gen", None) != self._model_gen_graph:
+            self._subnets_gen = self._model_gen_graph
+            # subnet nodes are made only by nets.view, for a graph with nets: no nets, no scan of every node
+            self._subnets = bool((self._graph or {}).get("nets")) and any(
+                n.get("kind") == "subnet" for n in self._node_src.values())
+        return self._subnets
+
+    def _add_edge(self, e: dict, shown_nodes: dict) -> EdgeItem | None:
+        a, b = self.items_by_id.get(e["from"]), self.items_by_id.get(e["to"])
+        if NZ.is_zone_wire(e, shown_nodes) or not (a and b):
+            return None
+        edge = EdgeItem(e, a, b)
+        self.scene().addItem(edge)
+        self._edge_by_key[(e["from"], e["out"], e["to"], e["in"])] = edge
+        return edge
+
+    def _remove_edge(self, e: EdgeItem) -> None:
+        for end in (e.a, e.b):
+            if e in end.edges:
+                end.edges.remove(e)
+        for d in e.dots:
+            if d.scene() is not None:
+                self.scene().removeItem(d)
+        e.dots = []
+        if self._insert_hint is e:
+            self._insert_hint = None
+        if e.scene() is not None:
+            self.scene().removeItem(e)
+
+    def _rebuild_decor(self, graph: dict) -> None:
+        """Boxes and notes made again (there are few): who holds which node, folds and sizes follow the graph."""
+        was_held = [m for b in self.boxes.values() for m in b.members]
+        for b in list(self.boxes.values()):
+            for m in b.members:
+                m.box = None
+                m.setVisible(True)
+            self.scene().removeItem(b)
+        for nt in list(self.notes.values()):
+            self.scene().removeItem(nt)
+        D.build_decor(self, graph)
+        for m in {id(m): m for m in [*was_held, *(m for b in self.boxes.values() for m in b.members)]}.values():
+            for e in m.edges:  # a wire in or out of a folded box ends at its bar, or is hidden inside it
+                e.update_path()
+        if self._decor_src != (graph.get("boxes"), graph.get("notes")):
+            self._items_rect = None
+        self._decor_src = (graph.get("boxes"), graph.get("notes"))
+
+    def items_rect(self) -> QRectF:
+        """What the nodes, boxes and notes cover, in scene units (kept, not measured every frame)."""
+        if self._items_rect is None:
+            r = QRectF()
+            if self.items_by_id:
+                x0 = y0 = math.inf
+                x1 = y1 = -math.inf
+                for it in self.items_by_id.values():
+                    x, y, lay = it.x(), it.y(), it._lay
+                    x0, y0 = min(x0, x), min(y0, y)
+                    x1, y1 = max(x1, x + lay.w), max(y1, y + lay.h)
+                pad = L.SOCKET + 6
+                r = QRectF(QPointF(x0 - pad, y0 - 10), QPointF(x1 + pad, y1 + 16))
+            dots = [d for e in self.edges if e.dots for d in e.dots]
+            for d in (*self.boxes.values(), *self.notes.values(), *dots):
+                r = r.united(d.sceneBoundingRect()) if r.isValid() else d.sceneBoundingRect()
+            self._items_rect = r
+        return self._items_rect
+
+    def _bounds_grew(self, item) -> None:
+        """A node moved, grew or arrived: the kept bounds take it in (they shrink at the next edit)."""
+        r = self._items_rect
+        if r is not None:
+            b = item.sceneBoundingRect()
+            if not r.contains(b):
+                self._items_rect = r.united(b) if r.isValid() else b
+                self._keep_index_rect(self._items_rect)
+
+    def _keep_index_rect(self, r: QRectF) -> None:
+        """The scene's own rect (its index's), set and roomy. Left unset, Qt measures every item's bounds again on
+        a scroll or a query whenever an item changed (a view that isn't on a screen never settles that: 400 ms
+        frames at 50k nodes on a runner without a desktop). Room to grow, so a drag past it rebuilds the index
+        rarely."""
+        if not r.isValid() or (self._index_rect is not None and self._index_rect.contains(r)):
+            return
+        w, h = max(r.width(), 4000.0), max(r.height(), 4000.0)
+        self._index_rect = r.adjusted(-w, -h, w, h)
+        self.scene().setSceneRect(self._index_rect)
 
     # -- levels (node networks N3) ----------------------------------------------------------------------
     def _shown_graph(self, graph: dict) -> dict:
@@ -677,6 +1167,7 @@ class NodeView(QGraphicsView):
         self._chain = N.chain(data, self.current_net)
         self._path = N.path(data, self.current_net)
         if not N.nets(data):
+            self._shown_by_id = data["nodes"]  # the shown level is the whole graph: its nodes by id are these
             return graph
         v = N.view(graph, data, self.current_net, self.status)
         return {**graph, "nodes": v["nodes"], "edges": v["edges"]}
@@ -768,9 +1259,12 @@ class NodeView(QGraphicsView):
         return out
 
     def _bar_info(self) -> list[tuple[str, bool]]:
-        items = [i for i in self.items_by_id.values() if not i.node.get("rail")]
-        ms = sum(float(i.status.get("cook_ms") or 0.0) for i in items if i.node.get("kind") != "subnet")
-        out = [("network  ", False), (str(len(items)), True), (" node" + ("s" if len(items) != 1 else ""), False)]
+        if self._bar_stats is None or self._bar_stats[0] != self._model_gen:  # painted every frame: kept per edit
+            items = [i for i in self.items_by_id.values() if not i.node.get("rail")]
+            ms = sum(float(i.status.get("cook_ms") or 0.0) for i in items if i.node.get("kind") != "subnet")
+            self._bar_stats = (self._model_gen, len(items), ms)
+        n, ms = self._bar_stats[1], self._bar_stats[2]
+        out = [("network  ", False), (str(n), True), (" node" + ("s" if n != 1 else ""), False)]
         if ms and self.asset_look is None:
             out += [("  ·  cook ", False), (L._ms(ms), True)]
         return out
@@ -852,11 +1346,13 @@ class NodeView(QGraphicsView):
     def scrollContentsBy(self, dx, dy):
         super().scrollContentsBy(dx, dy)
         self._shown = self.mapToScene(self.viewport().rect()).boundingRect()  # pans count for the re-fit rule
+        self.refresh_visible(margin=not self._zooming)
 
     def resizeEvent(self, e):
         before = getattr(self, "_shown", None)  # what the viewport showed after the last resize or paint
         super().resizeEvent(e)
-        items = self.scene().itemsBoundingRect()
+        self.refresh_visible()
+        items = self.items_rect()
         now = self.mapToScene(self.viewport().rect()).boundingRect()
         self._shown = now
         # re-fit when the view framed everything and a resize (a drawer sliding, the window) cut some off, even
@@ -866,21 +1362,42 @@ class NodeView(QGraphicsView):
 
     def set_status(self, status: dict[str, dict]) -> None:
         """What every node says (sentence, counts, cook time, lamp, problems), from get_node_status()["nodes"]."""
-        self.status = dict(status)
-        for k, item in self.items_by_id.items():
-            if self.asset_look is not None:
-                continue  # inside an asset the ids are the definition's, not the scene's
-            if item.node.get("kind") == "subnet":
+        with _no_gc():
+            self._set_status(status)
+
+    def _set_status(self, status: dict[str, dict]) -> None:
+        prev, self.status = self.status, dict(status)
+        self._model_gen += 1
+        changed: list[NodeItem] = []
+        if self.asset_look is None:  # inside an asset the ids are the definition's, not the scene's
+            items = self.items_by_id
+            # only nodes whose words, counts or lamps changed are touched: compared in runs, in C (not 50k items)
+            keys = self._changed_status(prev, self.status)
+            for k in keys:
+                item = items.get(k)
+                if item is None or item.node.get("kind") == "subnet":
+                    continue
+                st = self.status.get(k, {})
+                if st == item.status:
+                    continue
+                item.set_status(st)
+                changed.append(item)
+            for item in items.values() if self._has_subnets() else ():
                 n = item.node
+                if n.get("kind") != "subnet":
+                    continue
                 outs = {p: v for p, v in n.get("ports", {}).items() if p in n.get("outputs", [])}
-                item.set_status(N.status_of(self.status, n.get("holds", []), outs) if n.get("subnet") else {})
-                continue
-            item.set_status(self.status.get(k, {}))
-            if item.preview != self._wants_preview(item):
-                item.preview = self._wants_preview(item)
-                item.relayout()
-        for e in self.edges:
-            e.update()
+                st = N.status_of(self.status, n.get("holds", []), outs) if n.get("subnet") else {}
+                if st != item.status:
+                    item.set_status(st)
+                    changed.append(item)
+            for item in changed:
+                if item.preview != self._wants_preview(item):
+                    item.preview = self._wants_preview(item)
+                    item.relayout()
+        for item in changed:
+            for e in item.edges:
+                e.update()
         if self.zones:
             self.viewport().update()  # zone headers show the passes of the last cook
         self._request_previews()
@@ -913,28 +1430,92 @@ class NodeView(QGraphicsView):
         self._fit_near()
         self._request_previews()
 
+    LAYOUT_MARGIN = 400.0  # editor units around the view also laid out (a stale card may be 60 units narrower)
+
     def _fit_near(self) -> None:
-        """Near level: each node grows (settings, preview) only into the free space below it, so it never covers
-        a neighbour; a selected node shows everything and sits on top. Other levels lay out as they are."""
-        items = list(self.items_by_id.values())
-        if self.lod != "near":
-            for it in items:
-                it.room = float("inf")
-                it.setZValue(0)
-                it.relayout()
+        """Lay the nodes out for the level shown. Near level: each node grows (settings, preview) only into the
+        free space below it, so it never covers a neighbour; a selected node shows everything and sits on top.
+
+        Only the nodes on screen (and a margin) are laid out now; the rest when they scroll into view
+        (refresh_visible) or when anything reads their layout (NodeItem.lay), so crossing a zoom level or
+        clicking at near costs the nodes shown, not all of them. A hidden view lays everything out at once."""
+        for it in self.items_by_id.values():
+            it.stale = True
+        self._n_stale = len(self.items_by_id)
+        self._sel_last = set(self.selected_nodes())
+        self.refresh_visible()
+
+    def _near_moved(self, spots: list[QPointF]) -> None:
+        """Near level, nodes moved from and to ``spots``: only the nodes whose room below they can change (in the
+        columns above those spots, and the moved ones) lay out again, not all of them."""
+        top = self.items_rect().top()
+        pad = L.W["near"] - L.W["far"] + L.SOCKET + 30
+        for at in spots:
+            col = QRectF(QPointF(at.x() - L.W["near"] - pad, top - 1), QPointF(at.x() + L.W["near"] + pad, at.y() + 1))
+            for it in self.scene().items(col, BOUNDS):
+                if isinstance(it, NodeItem) and not it.stale:
+                    it.stale = True
+                    self._n_stale += 1
+        self.refresh_visible()
+
+    def _refit_selection(self) -> None:
+        """Near level, the selection changed: only the nodes picked or let go lay out again (a selected node
+        shows everything and sits on top; the others' room below does not depend on the selection)."""
+        now = set(self.selected_nodes())
+        for k in now ^ getattr(self, "_sel_last", set()):
+            it = self.items_by_id.get(k)
+            if it is not None:
+                self._lay_out(it)
+        self._sel_last = now
+
+    def refresh_visible(self, margin: bool = True) -> None:
+        """Lay out the stale nodes now on screen and LAYOUT_MARGIN around it (see _fit_near). While the wheel
+        turns only the screen itself: the margin waits for the wheel to rest."""
+        if self._n_stale <= 0:
             return
-        base = {it: L.layout(it.node, it.status, "near", _tokens(), it.ntype, room=0.0).h for it in items}
-        for it in items:
-            if it.isSelected():
-                it.room = float("inf")
-                it.setZValue(1)
-            else:
-                x0, x1, top = it.pos().x() - 12, it.pos().x() + it.lay.w + 12, it.pos().y() + base[it]
-                below = [o.pos().y() for o in items if o is not it and o.pos().y() >= it.pos().y() + 1
-                         and o.pos().x() < x1 and o.pos().x() + o.lay.w > x0]
-                it.room = max(0.0, min(below) - top - 16) if below else float("inf")
-                it.setZValue(0)
-            it.relayout()
+        if self.isVisible():
+            r = self.mapToScene(self.viewport().rect()).boundingRect()
+            m = self.LAYOUT_MARGIN if margin else 0.0
+            todo = [i for i in self.scene().items(r.adjusted(-m, -m, m, m), BOUNDS) if isinstance(i, NodeItem)
+                    and i.stale]
+        else:
+            todo = [i for i in self.items_by_id.values() if i.stale]
+        for it in todo:
+            if it.stale:
+                self._lay_out(it)
+
+    def _lay_out(self, it: NodeItem) -> None:
+        """One node laid out for the level shown (near: its room below, or all it needs when selected)."""
+        if it.stale:
+            it.stale = False
+            self._n_stale -= 1
+        near = self.lod == "near"
+        if near and not it.isSelected():
+            it.room = self._room_below(it)
+            it.setZValue(0)
+        else:
+            it.room = float("inf")
+            it.setZValue(1 if near else 0)
+        it.relayout()
+
+    def _room_below(self, it: NodeItem) -> float:
+        """How far a near node may grow down before it would reach the next node below it: the nodes in the
+        column under it come from the scene's index, not from every node (the same rooms as the all-pairs scan
+        this replaced, checked in tests/app/test_node_editor_scale.py)."""
+        base = L.layout(it.node, it.status, "near", _tokens(), it.ntype, room=0.0).h
+        w = L.W["near"]  # every near card is this wide (a stale neighbour may still be laid out for far)
+        x, y = it.x(), it.y()
+        x0, x1, top = x - 12, x + w + 12, y + base
+        bottom = max(self.items_rect().bottom(), y + 2)
+        best = None
+        pad = L.W["near"] - L.W["far"] + L.SOCKET + 30  # a stale neighbour's bounds may still be far-sized
+        for o in self.scene().items(QRectF(QPointF(x0 - pad, y + 1), QPointF(x1 + pad, bottom)), BOUNDS):
+            if o is it or not isinstance(o, NodeItem):
+                continue
+            oy, ox = o.y(), o.x()
+            if oy >= y + 1 and ox < x1 and ox + w > x0 and (best is None or oy < best):
+                best = oy
+        return max(0.0, best - top - 16) if best is not None else float("inf")
 
     # -- previews (near level, P) ---------------------------------------------------------------------
     def _wants_preview(self, item: NodeItem) -> bool:
@@ -1002,28 +1583,30 @@ class NodeView(QGraphicsView):
     # -- cooking ----------------------------------------------------------------------------------------
     def set_cooking(self, node_ids) -> None:
         """Nodes cooking now: amber lamps, and a dot runs along the wires into them (only while cooking)."""
-        self._cooking = set(node_ids or ())
-        for k, item in self.items_by_id.items():
-            on = k in self._cooking
-            if item.look.cooking != on:
-                item.look.cooking = on
+        was, self._cooking = self._cooking, set(node_ids or ())
+        for k in was ^ self._cooking:  # only the nodes that started or stopped
+            item = self.items_by_id.get(k)
+            if item is not None:
+                item.look.cooking = k in self._cooking
                 item.update()
+                if not item.look.cooking:
+                    for e in item.edges:
+                        if e.b is item and e.dot is not None:
+                            e.dot = None
+                            e.update()
         if self._cooking:
             self._dot_timer.start()
         else:
             self._dot_timer.stop()
-            for e in self.edges:
-                if e.dot is not None:
-                    e.dot = None
-                    e.update()
 
     def _step_dots(self) -> None:
         self._dot_t = (self._dot_t + 0.04) % 1.0
-        for e in self.edges:
-            on = e.b.node["id"] in self._cooking
-            e.dot = self._dot_t if on else None
-            if on:
-                e.update()
+        for k in self._cooking:  # the wires into cooking nodes, not every wire
+            item = self.items_by_id.get(k)
+            for e in item.edges if item is not None else ():
+                if e.b is item:
+                    e.dot = self._dot_t
+                    e.update()
 
     def downstream(self, node_id: str) -> set[str]:
         """A node and everything it feeds (the nodes an edit to it makes cook again)."""
@@ -1033,16 +1616,20 @@ class NodeView(QGraphicsView):
             if k in out:
                 continue
             out.add(k)
-            todo += [e.b.node["id"] for e in self.edges if e.a.node["id"] == k]
+            item = self.items_by_id.get(k)
+            todo += [e.b.node["id"] for e in (item.edges if item is not None else ()) if e.a is item]
         return out
 
     def select_object(self, name: str | None) -> None:
         self._syncing = True
-        for item in self.items_by_id.values():
-            item.setSelected(name is not None and item.node.get("object") == name)
+        self._deselect_nodes()
+        if name is not None:
+            for item in self.items_by_id.values():
+                if item.node.get("object") == name:
+                    item.setSelected(True)
         self._syncing = False
         if self.lod == "near":
-            self._fit_near()
+            self._refit_selection()
 
     FLASH_MS = 1000
 
@@ -1066,11 +1653,18 @@ class NodeView(QGraphicsView):
         if node_id is not None and node_id not in self.items_by_id and self._graph is not None:
             node_id = N.rep(self._data(self._graph), node_id, self.current_net)  # inside a subnet: the subnet
         self._syncing = True
-        for k, item in self.items_by_id.items():
-            item.setSelected(k == node_id)
+        self._deselect_nodes()
+        if node_id in self.items_by_id:
+            self.items_by_id[node_id].setSelected(True)
         self._syncing = False
         if self.lod == "near":
-            self._fit_near()
+            self._refit_selection()
+
+    def _deselect_nodes(self) -> None:
+        """Let go of the selected nodes (a selected wire, box, note or dot stays selected)."""
+        for i in self.scene().selectedItems():
+            if isinstance(i, NodeItem):
+                i.setSelected(False)
 
     def selected_link(self) -> dict | None:
         for e in self.edges:
@@ -1079,7 +1673,10 @@ class NodeView(QGraphicsView):
         return None
 
     def selected_nodes(self) -> list[str]:
-        return [k for k, i in self.items_by_id.items() if i.isSelected()]
+        """The selected nodes' ids in graph order (from the scene's selection: a drag reads it every move)."""
+        sel = [i.node["id"] for i in self.scene().selectedItems() if isinstance(i, NodeItem)]
+        sel.sort(key=lambda k: self._order.get(k, 0))
+        return sel
 
     # framing never zooms out past this: at 75 % node words were 7-9 px (handoff r13); a graph too big to fit
     # centres on the selected node instead, and the wheel still zooms further out. Far nodes write bigger
@@ -1088,10 +1685,10 @@ class NodeView(QGraphicsView):
     MIN_FRAME_FAR = 0.75
 
     def frame_all(self) -> None:
-        r = self.scene().itemsBoundingRect().adjusted(-40, -40, 40, 40)
+        r = self.items_rect().adjusted(-40, -40, 40, 40)
         if r.isValid():
             self._update_lod()  # the level framing will show (a drawer: far), so the frame fits its sizes
-            r = self.scene().itemsBoundingRect().adjusted(-40, -40, 40, 40)
+            r = self.items_rect().adjusted(-40, -40, 40, 40)
             self.fitInView(r, Qt.AspectRatioMode.KeepAspectRatio)
             s = self.transform().m11()
             least = self.MIN_FRAME_FAR if self.lod == "far" and (self.drawer or self.lod_lock) else self.MIN_FRAME
@@ -1127,8 +1724,8 @@ class NodeView(QGraphicsView):
         if self.asset_look is not None:  # the definition's nodes are not the scene's
             return
         if self.lod == "near":
-            self._fit_near()
-        picked = [i.node for i in self.items_by_id.values() if i.isSelected()]
+            self._refit_selection()
+        picked = [self.items_by_id[k].node for k in self.selected_nodes() if k in self.items_by_id]
         objs = [n["object"] for n in picked if "object" in n]
         self.nodeSelected.emit(picked[0]["id"] if picked else None)
         self.objectSelected.emit(objs[0] if objs else None)
@@ -1142,20 +1739,20 @@ class NodeView(QGraphicsView):
 
     # -- drawing ---------------------------------------------------------------------------------
     def drawBackground(self, p: QPainter, rect: QRectF) -> None:
-        p.fillRect(rect, _canvas_colour())
-        step = GRID
-        p.setPen(QPen(QColor(TOKENS["node.grid"]), 2))
-        x0, y0 = int(rect.left()) - int(rect.left()) % step, int(rect.top()) - int(rect.top()) % step
-        pts = [QPointF(x, y) for x in range(x0, int(rect.right()) + 1, step) for y in range(y0, int(rect.bottom()) + 1, step)]
-        if len(pts) < 40000:
-            p.drawPoints(pts)
+        """The canvas and its dot grid: one tiled picture (a dot every GRID units), not a dot per grid point."""
+        key = (_canvas_colour().rgba(), TOKENS["node.grid"])
+        if self._grid is None or self._grid[0] != key:
+            self._grid = (key, _grid_brush())
+        if self.transform().m11() < OVERVIEW:  # the dots would be under a pixel, a shimmer: plain canvas
+            p.fillRect(rect, _canvas_colour())
+        else:
+            p.fillRect(rect, self._grid[1])
         if self.zones:  # behind the nodes and wires: the zone regions and their header lines (N4)
-            nodes = {k: it.node for k, it in self.items_by_id.items()}
-            self._zone_hits = NZ.paint(p, self.zones, self.items_by_id, self.status, nodes)
+            self._zone_hits = NZ.paint(p, self.zones, self.items_by_id, self.status, self._zone_nodes)
 
     def overflow(self) -> dict[str, bool]:
         """Which edges have nodes past them (top, bottom, left, right): the view shows a cue there."""
-        items = self.scene().itemsBoundingRect()
+        items = self.items_rect()
         shown = self.mapToScene(self.viewport().rect()).boundingRect()
         if not self.items_by_id or shown.contains(items):
             return {"top": False, "bottom": False, "left": False, "right": False}
@@ -1265,10 +1862,11 @@ class NodeView(QGraphicsView):
             self.user_view = True
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
             return
+        track = False
         if e.button() == Qt.MouseButton.LeftButton and self.asset_look is None:
             sp = self.mapToScene(e.position().toPoint())
             covered = False  # a grown, selected near node on top hides the fields of the node under it
-            for item in sorted(self.items_by_id.values(), key=lambda i: -i.zValue()):
+            for item in self._nodes_at(sp):
                 prm = item.param_at(item.mapFromScene(sp)) if item.lod == "near" and not covered else None
                 covered = covered or item.sceneBoundingRect().contains(sp)
                 if prm is not None:
@@ -1293,9 +1891,19 @@ class NodeView(QGraphicsView):
                     self._wire = (item, name, tmp)
                     self._show_wire_targets(item.socket_type(name))
                     return
-            self._press_pos = {k: QPointF(i.pos()) for k, i in self.items_by_id.items()}
-            self._dot_press = {d: QPointF(d.pos()) for x in self.edges for d in x.dots}
+            track = True
         super().mousePressEvent(e)
+        if track:  # what a drag can move: the selection as the press left it (not every node and dot)
+            picked = [i for i in self.scene().selectedItems()]
+            self._press_pos = {i.node["id"]: QPointF(i.pos()) for i in picked if isinstance(i, NodeItem)}
+            self._dot_press = {d: QPointF(d.pos()) for d in picked if isinstance(d, D.DotItem)}
+
+    def _nodes_at(self, sp: QPointF, pad: float = 40.0) -> list[NodeItem]:
+        """Nodes within ``pad`` of a scene point, top first (the scene's index: not every node)."""
+        hits = [i for i in self.scene().items(QRectF(sp.x() - pad, sp.y() - pad, 2 * pad, 2 * pad), BOUNDS)
+                if isinstance(i, NodeItem)]
+        hits.sort(key=lambda i: (-i.zValue(), self._order.get(i.node["id"], 0)))
+        return hits
 
     def mouseMoveEvent(self, e):
         if self._scrub is not None:
@@ -1387,12 +1995,13 @@ class NodeView(QGraphicsView):
             self._press_pos = {}
             self.box_moved(box)
             return
+        pressed = [(k, self.items_by_id[k]) for k in self._press_pos if k in self.items_by_id]
         if self.grid_snap:
-            for k, i in self.items_by_id.items():
-                if k in self._press_pos:
-                    i.setPos(round(i.pos().x() / GRID) * GRID, round(i.pos().y() / GRID) * GRID)
-        moved = {k: to_graph(i.pos()) for k, i in self.items_by_id.items() if not i.node.get("rail")
-                 and k in self._press_pos and (i.pos() - self._press_pos[k]).manhattanLength() > 0.5}
+            for _k, i in pressed:
+                i.setPos(round(i.pos().x() / GRID) * GRID, round(i.pos().y() / GRID) * GRID)
+        moved = {k: to_graph(i.pos()) for k, i in pressed if not i.node.get("rail")
+                 and (i.pos() - self._press_pos[k]).manhattanLength() > 0.5}
+        was_at = dict(self._press_pos)
         self._press_pos = {}
         target, self._insert_hint = self._insert_hint, None
         if target is not None:
@@ -1400,8 +2009,8 @@ class NodeView(QGraphicsView):
             target.update()
         was = getattr(self, "_dot_press", {})
         self._dot_press = {}
-        dots = [[*(x.edge[k] for k in ("from", "out", "to", "in")), x.dot_points()] for x in self.edges
-                if any(d in was and (d.pos() - was[d]).manhattanLength() > 0.5 for d in x.dots)]
+        wires = {id(d.edge): d.edge for d, at in was.items() if (d.pos() - at).manhattanLength() > 0.5}
+        dots = [[*(x.edge[k] for k in ("from", "out", "to", "in")), x.dot_points()] for x in wires.values()]
         if moved and target is not None and len(moved) == 1:  # dropped on a wire: onto it, one undo step
             k = next(iter(moved))
             ed = target.edge
@@ -1409,7 +2018,7 @@ class NodeView(QGraphicsView):
                                          "input": ed["in"], "pos": moved[k]})
         elif moved:
             if self.lod == "near":
-                self._fit_near()
+                self._near_moved([*(was_at[k] for k in moved), *(self.items_by_id[k].pos() for k in moved)])
             boxes = self._box_changes(list(moved))
             if boxes or dots:  # nodes moved in or out of boxes: one undo step for the whole drag
                 self.request("move_network_items", {"positions": moved, "boxes": boxes, "dots": dots})
@@ -1452,7 +2061,7 @@ class NodeView(QGraphicsView):
 
     def _drop_at(self, sp: QPointF, source: NodeItem, kind: str) -> tuple[NodeItem, str | None, bool] | None:
         """The node a wire from ``source`` would land on at a point: (node, input, fits), or None off every node."""
-        for other in self.items_by_id.values():
+        for other in self._nodes_at(sp):
             if other is source:
                 continue
             target, fits = other.drop_target(sp, kind)
@@ -1469,7 +2078,7 @@ class NodeView(QGraphicsView):
     def mouseDoubleClickEvent(self, e):
         if e.button() == Qt.LeftButton:
             sp = self.mapToScene(e.position().toPoint())
-            for item in self.items_by_id.values():
+            for item in self._nodes_at(sp, 1.0):
                 if item.sceneBoundingRect().contains(sp) and item.shape().contains(item.mapFromScene(sp)):
                     if item.node.get("subnet") or str(item.node.get("type", "")).startswith("asset."):
                         self.dive(item.node["id"])
@@ -1484,7 +2093,7 @@ class NodeView(QGraphicsView):
                 self._bar_hits and QRectF(0, 0, self.viewport().width(), NN.BAR_H + 12).contains(at)):
             return self.current_net
         sp = self.mapToScene(at.toPoint())
-        for item in self.items_by_id.values():
+        for item in self._nodes_at(sp, 1.0):
             if item.node.get("subnet") and item.sceneBoundingRect().contains(sp):
                 return item.node["id"]
         return None
@@ -1518,8 +2127,25 @@ class NodeView(QGraphicsView):
         s = self.transform().m11() * f
         if 0.25 <= s <= 2.5:
             self.user_view = True
+            self._zooming = True  # cards draw their last picture scaled until the wheel rests (CARDS)
+            self._settle.start()
             self.scale(f, f)
             self._update_lod()
+            self.refresh_visible(margin=False)
+
+    def paintEvent(self, e):  # noqa: N802 - Qt's name
+        # nodes a transform brought into view (fitInView, scale, a resize) are laid out before the scene paints,
+        # never inside a card's paint
+        self.refresh_visible(margin=not self._zooming)
+        super().paintEvent(e)
+
+    def _zoom_settled(self) -> None:
+        """The wheel has rested SETTLE_MS: draw the cards sharp at the zoom they are shown at."""
+        self._zooming = False
+        if not self.isVisible():  # hidden (or being torn down) since: nothing to draw
+            return
+        self.refresh_visible()
+        self.viewport().update()
 
     # -- network edits (node networks N2) --------------------------------------------------------------------
     def request(self, command: str, args: dict) -> None:
@@ -1541,9 +2167,9 @@ class NodeView(QGraphicsView):
         c = item.sceneBoundingRect().center()
         ins = {item.socket_type(n) for n in item.node["inputs"]}
         outs = {item.socket_type(n) for n in item.node["outputs"]}
-        for edge in self.edges:
-            if (edge.isVisible() and edge.type in ins and edge.b.socket_type(edge.edge["in"]) in outs
-                    and edge.shape().contains(c)):
+        for edge in self.scene().items(c):  # the wires whose shape holds the point (the scene's index)
+            if (isinstance(edge, EdgeItem) and edge.isVisible() and edge.type in ins
+                    and edge.b.socket_type(edge.edge["in"]) in outs):
                 return edge
         return None
 
@@ -1799,7 +2425,7 @@ class NodeView(QGraphicsView):
 
     def _node_under_cursor(self) -> NodeItem | None:
         pt = self.mapToScene(self.mapFromGlobal(self.cursor().pos()))
-        for item in self.items_by_id.values():
+        for item in self._nodes_at(pt, 1.0):
             if item.sceneBoundingRect().contains(pt) and item.shape().contains(item.mapFromScene(pt)):
                 return item
         picked = self.selected_nodes()
@@ -1960,15 +2586,18 @@ class NodeView(QGraphicsView):
 
     def free_spot(self, at: QPointF) -> QPointF:
         """``at``, moved down past any node it would land on (judges, round 9: new nodes hid old ones)."""
-        boxes = [it.sceneBoundingRect().adjusted(-12, -12, 12, 12) for it in self.items_by_id.values()]
-        size = next(iter(boxes)).size() if boxes else None
+        first = next(iter(self.items_by_id.values()), None)
+        size = first.sceneBoundingRect().adjusted(-12, -12, 12, 12).size() if first is not None else None
         p = QPointF(at)
         for _ in range(50):
             here = QRectF(p, size) if size is not None else QRectF(p, p)
-            hit = next((b for b in boxes if b.intersects(here)), None)
-            if hit is None:
+            # the nodes there, from the scene's index (not every node), first in graph order
+            hits = [(self._order.get(it.node["id"], 0), b) for it in self.scene().items(
+                here.adjusted(-13, -13, 13, 13), BOUNDS) if isinstance(it, NodeItem)
+                for b in (it.sceneBoundingRect().adjusted(-12, -12, 12, 12),) if b.intersects(here)]
+            if not hits:
                 return p
-            p = QPointF(p.x(), hit.bottom() + 1)
+            p = QPointF(p.x(), min(hits, key=lambda h: h[0])[1].bottom() + 1)
         return p
 
     def add_menu(self, at: QPointF | None = None, *, kind: str | None = None, pick=None, place: bool = True,
@@ -2098,3 +2727,17 @@ def _canvas_colour():
     from .stage.glass import colour
 
     return colour(TOKENS["node.canvas"])
+
+
+def _grid_brush():
+    """The canvas with one grid dot per GRID units, as a tile: the view fills with it in one call."""
+    from PySide6.QtGui import QBrush
+
+    tile = QPixmap(GRID, GRID)
+    tile.fill(_canvas_colour())
+    p = QPainter(tile)
+    c = QColor(TOKENS["node.grid"])
+    for x, y in ((0, 0), (GRID, 0), (0, GRID), (GRID, GRID)):  # the 2-unit dot on the corner, cut by the tile edges
+        p.fillRect(QRectF(x - 1, y - 1, 2, 2), c)
+    p.end()
+    return QBrush(tile)

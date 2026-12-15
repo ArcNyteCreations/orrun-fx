@@ -75,6 +75,8 @@ from ..core.commands import PRESETS, CommandError, Engine
 from ..core.network_commands import NETWORK_EDIT_COMMANDS
 from ..fields.commands import FIELD_COMMANDS, FIELD_READS
 from ..fields.edit_commands import EDIT_COMMANDS, EDIT_READS
+from ..sculpt.commands import SCULPT_COMMANDS, SCULPT_READS
+from .sculpt_mode import OTHER_EDITS as SCULPT_OTHER_EDITS
 from ..rig.commands import RIG_COMMANDS, RIG_READS
 from ..fields.tools import FIELD_TOOLS as FIELD_TOOL_ROWS
 from ..gas.presets import PYRO_PRESETS
@@ -494,6 +496,8 @@ class MainWindow(QMainWindow):
         self.engine = engine or Engine()
         # an edit that breaks a node is kept: the node turns red with the reason (node networks N2, Houdini's way)
         self.engine.keep_broken_edits = True
+        # the live view is a preview: "auto" may run soft garments on the fast NeDO cloth backend (bakes never do)
+        self.engine.preview = True
         self.autosave_path: Path | None = None  # this session's crash-recovery file (start_autosave)
         self.recovered_from: str | None = None  # the recovered .orrun the open scene came from, if any
         self.end_frame = end_frame
@@ -588,6 +592,11 @@ class MainWindow(QMainWindow):
         self.rig_mode.attach()
         self.rig_panel = None  # its box, made with the Stage frame
         self.edit_panel = None  # its edit box, made with the Stage frame
+        from .sculpt_mode import SculptMode
+
+        self.sculpt_mode = SculptMode(self)  # Sculpt mode (M3): brushes, tissues, the Sculpt Layer stack
+        self.sculpt_mode.attach()
+        self.sculpt_panel = None  # its box, made with the Stage frame
         self._update_undo_buttons()
         self._show_pipeline()
         self._fill_create()
@@ -4236,14 +4245,16 @@ class MainWindow(QMainWindow):
                 self._scene_changed(self.slider.value())
             else:
                 self._clear_cache()
-        if name in EDIT_COMMANDS and name not in EDIT_READS:  # Edit mode: the op list changed the field
-            self._refresh_scene()
+        if (name in EDIT_COMMANDS and name not in EDIT_READS) or (name in SCULPT_COMMANDS and name not in SCULPT_READS):
+            self._refresh_scene()  # Edit mode's ops or Sculpt mode's strokes changed the field
             self._refresh_markers()
             self._update_undo_buttons()
             self._scene_changed(self.slider.value())
         if name in EDIT_COMMANDS or name in ("undo", "redo", "set_node_param", "set_node_flag", "delete_node",
                                              "load_scene", "new_scene", "connect", "disconnect"):
             self.edit_mode.on_done(name, result)
+        if name in SCULPT_COMMANDS or name in SCULPT_OTHER_EDITS:
+            self.sculpt_mode.on_done(name, result)
         if name in RIG_COMMANDS and name not in RIG_READS:  # Rig mode: the rig or the pose changed the field
             self._refresh_scene()
             self._refresh_markers()
@@ -4297,6 +4308,8 @@ class MainWindow(QMainWindow):
             self.edit_mode.on_failed(message)
             if origin == "UI":
                 self.notice(message.split(":", 1)[1].strip(), 8000)
+        if message.split(":", 1)[0] in SCULPT_COMMANDS:
+            self.sculpt_mode.on_failed(message)
         if message.split(":", 1)[0] in RIG_COMMANDS:  # Rig mode too
             self.rig_mode.on_failed(message)
             if origin == "UI":
@@ -6670,6 +6683,9 @@ class MainWindow(QMainWindow):
             from .edit_panel import EditPanel
 
             self.edit_panel = EditPanel(self.viewport, self.edit_mode, self.stage)
+            from .sculpt_panel import SculptPanel
+
+            self.sculpt_panel = SculptPanel(self.viewport, self.sculpt_mode, self.stage)
             from .rig_panel import RigPanel
 
             self.rig_panel = RigPanel(self.viewport, self.rig_mode, self.stage)
