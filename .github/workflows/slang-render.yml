@@ -96,7 +96,9 @@ jobs:
 
   measure:
     needs: start
-    if: always() && github.repository == 'ArcNyteCreations/orrun-fx' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (needs.start.result == 'success' || needs.start.result == 'skipped')
+    # !cancelled(), never always(): a run cancelled while this job waited for Obelisk still started it with
+    # always() and held the 4090 for 3 hours (2026-12-15). A skipped start (target obelisk) still lets it run.
+    if: "!cancelled() && github.repository == 'ArcNyteCreations/orrun-fx' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (needs.start.result == 'success' || needs.start.result == 'skipped')"
     runs-on: [self-hosted, "${{ needs.start.outputs.label || 'local-gpu' }}"]
     timeout-minutes: 240
     defaults:
@@ -157,7 +159,8 @@ jobs:
         run: '"$VPY" "$CMD"'
       - name: Measure (FLIP, samples/s, compile, Qt, host overhead, app checks)
         if: ${{ inputs.cmd == '' }}
-        timeout-minutes: 190
+        # a cold Warp compile of the reference renderer alone took 76 min on the 4090 (empty kernel cache, 2026-12-15)
+        timeout-minutes: 225
         working-directory: experimental/orrun-render/tools/slang
         env:
           ONLY: ${{ inputs.only || 'flip,speed,compile,qt,host,app' }}  # typed values reach scripts as env only
