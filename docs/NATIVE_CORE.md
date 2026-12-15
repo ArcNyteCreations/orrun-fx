@@ -112,6 +112,9 @@ cd native/orrunfx-core && cargo +nightly-2026-12-13 fuzz run cache_scan fuzz/see
 | `mesh_levels` (2M triangles, one bucket) | `meshstream.bucket_levels` vertex clustering | 0.28 vs 2.7 s (whole bucket 1.2 vs 3.4 s) |
 | `unique_pairs` (6M edges of a 2M-triangle mesh) | viewport wires (`geo_overlay.prim_edges`) | prim_edges 0.6 vs 4.7 s |
 | `splat_levels` (1M splats, all levels) | `lod.splat_levels` (SplatLOD, `stream.build_splats`) | 0.17 vs 2.8 s |
+| `brick_build` (hard object, 256 cells) | `BrickStore.from_field` / `from_distance` | 117 vs 643 ms |
+| `brick_edges` (hard object, 256 cells) | `bricks.find_edges` (twin sampling through `sdf_eval`) | 406 vs 1281 ms |
+| `tile_lsq` (1M samples, 30 CG steps) | `colour_quality.Tiles.fit` (`BrickStore.bake_tiles`) | 0.94 vs 4.0 s |
 
 Measured on a 4-core cloud machine, best of 5 runs. `python native/orrunfx-core/bench/kernels.py` prints
 this table again, with a single-thread column and the machine and its load (its first run, Dec 13: `pack_splats`
@@ -497,10 +500,16 @@ stays the twin). `bricks.rs`, `sdf.rs`, `mesh.rs`:
 - `brick_build`: `BrickStore.from_distance` for a program (or a mesh): same bits as the numpy loop sampling
   the same program in the same batches. Also builds from an exact triangle-mesh distance (`meshsdf`: BVH,
   angle-weighted pseudonormal sign; same bits as the brute-force numpy twin). Without the core, meshes over
-  `meshsdf.TWIN_MAX` triangles fall back to the old sampled approximation (`materials.mesh_distance`).
+  `meshsdf.TWIN_MAX` triangles use Warp's BVH (`materials.exact_mesh_distance`).
+- `brick_edges`: the sharp-edge pass (`find_edges`) for a program or mesh: same bits as the numpy code sampling
+  the same program through `sdf_eval`. The numpy side keeps every sum in a fixed order for this (`_dot3`,
+  `_seq_sum`, Cramer's rule in `_solve3` for the corner point), and the Rust side follows numpy's NaN and tie
+  rules for max, min, argmax, argmin and median.
 - `brick_index`, `brick_find`, `brick_apron`: the runtime index every reader shares (docs/BRICK_LAYOUT.md)
   and the 9^3 apron built on it.
 
 Measured on a 4-CPU cloud box (no GPU): the hard reference object at 512 builds in 0.48 s instead of 3.06 s
-(303 to 143 MB over start); with sharp edges, 6.3 s instead of 12.6 s (the edge pass is still numpy). The
-SciFi helmet's bricks take 18 s instead of 505 s. The apron is 20x faster.
+(303 to 143 MB over start); with sharp edges, 1.9 s instead of 12.6 s (417 MB peak RSS against 584 MB). The
+SciFi helmet's bricks take 18 s instead of 505 s, and its whole import (`materials.import_parts`: bricks, tile
+bakes, BC encoding) 198 s and 5.9 GB peak instead of 815 s and 7.3 GB; what is left there is numpy raster,
+BC encoders, dilation and the coarse tile levels. The apron is 20x faster.
