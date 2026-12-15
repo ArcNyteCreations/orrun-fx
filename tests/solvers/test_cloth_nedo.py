@@ -374,16 +374,13 @@ def test_a_dying_worker_hands_the_cloth_to_vbd(fake_worker, monkeypatch):
 
 
 def test_a_hanging_worker_is_stopped_and_vbd_carries_on(fake_worker, monkeypatch):
-    import time
-
     monkeypatch.setenv("FAKE_DIE", "hang")
     monkeypatch.setattr(N, "FIRST_TIMEOUT", 2.0)
     c = _nedo_on_cpu(_hanging())
-    t0 = time.perf_counter()
     for _ in range(SUB):
         c.step(DT)
     assert "did not answer within 2 s" in c.fallback
-    assert time.perf_counter() - t0 < 30  # one wait, then VBD
+    assert c.proc is None and c.nedo_steps == 0  # one wait, then VBD for the rest
     assert np.isfinite(c.positions()).all()
 
 
