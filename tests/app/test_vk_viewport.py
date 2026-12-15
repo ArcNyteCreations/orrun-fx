@@ -181,6 +181,24 @@ def test_view_modes_look_different(vk_app):
         vp.set_shading("teapot")
 
 
+def test_solid_cavity_and_outline(vk_app):
+    """Solid's screen-space cavity and outline change the frame where objects meet the background."""
+    from orrunfx.app.worker import Snapshot
+    from orrunfx.scene.presets import fluid_tank_gate
+
+    vp = _view(size=(320, 240))
+    vp.set_scene(fluid_tank_gate())
+    vp.set_snapshot(Snapshot(0, 0.0))
+    vp.set_shading("solid")
+    plain = _rgb(vp.render_to_image()).astype(float)
+    vp.set_solid(cavity=True, outline=True)
+    fx = _rgb(vp.render_to_image()).astype(float)
+    diff = np.abs(fx - plain).sum(-1)
+    assert (diff > 30).mean() > 0.002  # the boxes' outlines
+    assert (diff > 30).mean() < 0.2  # not the whole frame
+    vp.close()
+
+
 def test_lit_draws_a_film_frame(vk_app):
     vp, lit = _fluid_view("lit")
     assert vp.shading == "lit"

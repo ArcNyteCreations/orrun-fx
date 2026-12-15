@@ -126,6 +126,13 @@ class VkSurfaceWidget(QWidget):
     def paintEvent(self, e):  # noqa: N802
         if not self.isVisible():
             return
+        if self.present_mode == "readback" and self._readback_img is not None \
+                and not e.rect().contains(self.rect()):
+            # a child (a panel over the view) asked for part of it: the last frame, not a new one
+            p = QPainter(self)
+            p.drawImage(QRect(0, 0, self.width(), self.height()), self._readback_img)
+            p.end()
+            return
         try:
             self._show_frame()
         except Exception as exc:  # noqa: BLE001

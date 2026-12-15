@@ -334,7 +334,8 @@ class Backdrop(QObject):
         self._timer = QTimer(self)
         self._timer.setInterval(interval_ms)
         self._timer.timeout.connect(self._tick)
-        self.gpu = hasattr(source, "grabFramebuffer")  # GL viewport: it hands over each new frame itself
+        # GPU viewports (GL, Vulkan: pushes_frames) hand over each new frame themselves
+        self.gpu = hasattr(source, "grabFramebuffer") or bool(getattr(source, "pushes_frames", False))
         self._asked = False
         if self.gpu:
             source.backdrop_sink = self.take  # no second render: copies come from frames already drawn

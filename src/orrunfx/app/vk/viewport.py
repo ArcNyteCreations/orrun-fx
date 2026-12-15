@@ -133,6 +133,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 self._paint_lit(enc, px0, pw, height, what)
                 continue
             vp, eye = self._paint_opaque(pw, height, what)
+            if self.shading == "solid" and (self.cavity or self.outline):
+                self._solid_fx(enc, px0, pw, height)
             self._paint_overlays(vp, eye, pw, height)
         R.set_viewport(0, width)
         self._paint_2d(R, width, height)
@@ -156,6 +158,41 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         eye = cam.eye()
         near, far = max(cam.distance * 0.01, 1e-3), cam.distance * 50
         return eye, look_at(eye, cam.target), perspective(cam.fov, w / h, near, far), near, far
+
+    def _solid_fx(self, enc, x0: int, w: int, h: int) -> None:
+        """Solid's cavity and outline (shaders/solid_fx.slang) over this view's opaque scene: the raster pass is
+        ended, the frame run through the pass, and begun again loading what is there."""
+        import slangpy as spy
+
+        from .raster import SHADERS
+
+        R = self._raster
+        col, nrm, dep = self._targets
+        R.end()
+        tmp = getattr(self, "_fx_tmp", None)
+        if tmp is None or (tmp.width, tmp.height) != (col.width, col.height):
+            U = spy.TextureUsage
+            tmp = self._fx_tmp = self.device.create_texture(
+                format=col.format, width=col.width, height=col.height,
+                usage=U.unordered_access | U.shader_resource | U.copy_source | U.copy_destination | U.render_target)
+        if getattr(self, "_fx_kernel", None) is None:
+            prog = self.device.load_program(str(SHADERS / "solid_fx.slang"), ["solid_fx"])
+            self._fx_kernel = (self.device.create_compute_kernel(prog), prog)
+        enc.blit(tmp, col)
+        cam = self.camera
+        with enc.begin_compute_pass() as cp:
+            cur = spy.ShaderCursor(cp.bind_pipeline(self._fx_kernel[0].pipeline))
+            x = cur["X"]
+            for k, v in {"color": col, "normal": nrm, "depth": dep, "dst": tmp, "view": spy.int4(x0, 0, w, h),
+                         "outline_color": spy.float4(*_rgb("vp.outline"), 0.85),
+                         "px": float(getattr(self, "_frame_scale", 1.0)), "near": max(cam.distance * 0.01, 1e-3),
+                         "far": cam.distance * 50, "cavity": int(bool(self.cavity)), "ridge": float(self.cavity_ridge),
+                         "valley": float(self.cavity_valley), "outline": int(bool(self.outline)), "pad": 0.0}.items():
+                x[k] = v
+            cp.dispatch([w, h, 1])
+        enc.blit(col, tmp)
+        R.begin(enc, col, nrm, dep, load=True)
+        R.set_viewport(x0, w)
 
     def _lighting(self) -> int:
         mode = {"studio": 0, "matcap": 1, "flat": 2}.get(self.solid_light, 0) if self.shading == "solid" else 0
