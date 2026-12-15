@@ -53,6 +53,7 @@ Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 
 [Icons]
 Name: "{group}\orrun-fx"; Filename: "{app}\orrunfx.exe"
+Name: "{group}\Third-party notices"; Filename: "{app}\THIRD_PARTY_NOTICES.txt"
 Name: "{group}\Uninstall orrun-fx"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\orrun-fx"; Filename: "{app}\orrunfx.exe"; Tasks: desktopicon
 

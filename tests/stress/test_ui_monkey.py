@@ -577,8 +577,6 @@ def a_window(r, w):
     elif op == "field_pick":  # F4: click a field surface (or nothing) to select the node that made it
         g = w.engine.scene.graph or {"nodes": {}}
         w.pick_node(r.choice([*list(g["nodes"])[:8], "no_such_node"]))
-        if r.random() < 0.2:  # View > Shading > Live Field View
-            w.set_live_fields(r.random() < 0.7)
         if r.random() < 0.3:  # a field modeling tool (Pull, Bevel, Slot, Loop Cut), then a gesture at the centre
             kind = r.choice(list(w.FIELD_TOOLS))
             if kind == "draw":
@@ -1238,8 +1236,9 @@ def a_edit_mode(r, w):
 
 
 def a_rig_mode(r, w):
-    """Rig mode (R1): the Rig button in the mode row, then the Rig box buttons and keys (bind, joint placing,
-    key, kinematic/physical, rocks, pose keys, undo). Refusals (nothing picked, no rig yet) are expected."""
+    """Rig mode (R1, R2a): the Rig button in the mode row, then the Rig box buttons and keys (bind, joint placing,
+    key, kinematic/physical, rocks, pose keys, the Build/Pose/Weights sub-tools, bones, chains, IK/FK, mirror,
+    auto bind, undo) and drags (bone strokes, bone turns). Refusals (nothing picked, no rig yet) are expected."""
     rm = getattr(w, "rig_mode", None)
     stage = getattr(w, "stage", None)
     if rm is None or stage is None:
@@ -1257,20 +1256,32 @@ def a_rig_mode(r, w):
         return
     vp = w.viewport
     vp.setFocus()
-    step = r.choice(["button", "button", "key", "key", "click", "undo", "out"])
+    step = r.choice(["button", "button", "key", "key", "click", "drag", "undo", "out"])
     box = getattr(w, "rig_panel", None)
     if step == "button" and box is not None:
-        btn = r.choice([box.bind_btn, box.joint_btn, box.key_btn, box.kinematic_btn, box.physical_btn, box.rocks_btn])
+        btn = r.choice([box.bind_btn, box.joint_btn, box.key_btn, box.kinematic_btn, box.physical_btn, box.rocks_btn,
+                        box.bone_btn, box.ik_btn, box.mirror_btn, box.ikfk_btn, box.autobind_btn,
+                        *box.tool_buttons.values()])  # R2a: bone sub-tools
         if btn.isVisible() and btn.isEnabled():
             btn.click()
     elif step == "key":
         key, mod = r.choice([(Qt.Key_B, Qt.NoModifier), (Qt.Key_J, Qt.NoModifier), (Qt.Key_I, Qt.NoModifier),
                              (Qt.Key_P, Qt.NoModifier), (Qt.Key_R, Qt.AltModifier), (Qt.Key_G, Qt.AltModifier),
-                             (Qt.Key_L, Qt.NoModifier), (Qt.Key_Escape, Qt.NoModifier)])
+                             (Qt.Key_L, Qt.NoModifier), (Qt.Key_Escape, Qt.NoModifier), (Qt.Key_1, Qt.NoModifier),
+                             (Qt.Key_2, Qt.NoModifier), (Qt.Key_3, Qt.NoModifier), (Qt.Key_E, Qt.NoModifier),
+                             (Qt.Key_M, Qt.NoModifier), (Qt.Key_F, Qt.NoModifier), (Qt.Key_A, Qt.NoModifier),
+                             (Qt.Key_I, Qt.ShiftModifier)])
         QTest.keyClick(vp, key, mod)
     elif step == "click":
         QTest.mouseClick(vp.viewport() if hasattr(vp, "viewport") else vp, Qt.LeftButton, Qt.NoModifier,
                          QPoint(r.randrange(max(1, vp.width())), r.randrange(max(1, vp.height()))))
+    elif step == "drag":  # a bone stroke (Build, after E), a bone turned or an IK end moved (Pose)
+        tgt = vp.viewport() if hasattr(vp, "viewport") else vp
+        pts = [QPoint(r.randrange(max(1, vp.width())), r.randrange(max(1, vp.height()))) for _ in range(4)]
+        QTest.mousePress(tgt, Qt.LeftButton, Qt.NoModifier, pts[0])
+        for q in pts[1:]:
+            QTest.mouseMove(tgt, q)
+        QTest.mouseRelease(tgt, Qt.LeftButton, Qt.NoModifier, pts[-1])
     elif step == "undo":
         QTest.keyClick(vp, Qt.Key_Z, Qt.ControlModifier)
     else:
@@ -1282,7 +1293,7 @@ MENU_ACTIONS = (
     "act_undo", "act_redo", "act_play", "act_next", "act_prev", "act_start", "act_end", "act_reset", "act_cancel",
     "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_fluid", "act_add_sheet", "act_add_wall",
     "act_move", "act_delete", "act_hide", "act_show_all", "act_select_tool", "act_select_next", "act_select_prev",
-    "act_props", "act_handles", "act_handle_next", "act_handle_prev", "act_live_fields",
+    "act_props", "act_handles", "act_handle_next", "act_handle_prev",
 )
 
 

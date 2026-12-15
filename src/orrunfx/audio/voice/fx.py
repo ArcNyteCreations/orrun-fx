@@ -13,6 +13,10 @@ from pitch: a large creature is lower *and* has a longer tract. Three engines, b
 
 ``pedalboard`` (Spotify, GPL-3) adds the rest (filters, saturation, compression, chorus, a sub-octave layer for weight).
 
+pedalboard and Praat are GPL-only, and Warp's native library carries NVIDIA parts under NVIDIA's licence, so the
+two never share a process (docs/LICENSING.md): when Warp or Newton is loaded, ``apply`` runs the chain in a
+voice FX process of its own (fxworker.py), which refuses to import them.
+
 A chain is plain JSON, so a character's voice lives in the film folder, not in code::
 
     {"pitch_semitones": -7, "formant_ratio": 0.8, "breath": 0.15, "growl": 0.3, "sub_octave": 0.25,
@@ -23,6 +27,7 @@ A chain is plain JSON, so a character's voice lives in the film folder, not in c
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -100,13 +105,30 @@ def load_chain(chain: str | dict | Path) -> dict:
 
 
 def engine() -> str:
+    """The best installed engine. Looks the module up without importing it, so a process with Warp loaded can
+    ask (and pass the answer to the voice FX process) without loading Praat."""
+    from importlib.util import find_spec
+
     for name, mod in (("world", "pyworld"), ("praat", "parselmouth")):
         try:
-            __import__(mod)
-            return name
-        except ImportError:
+            if find_spec(mod) is not None:
+                return name
+        except (ImportError, ValueError):
             continue
     return "cepstral"
+
+
+NO_GPL_NEIGHBOURS = ("warp", "newton")  # never loaded beside pedalboard / Praat (docs/LICENSING.md)
+
+
+def shares_process_with_warp() -> bool:
+    return any(m in sys.modules for m in NO_GPL_NEIGHBOURS)
+
+
+def _gpl_guard() -> None:
+    if shares_process_with_warp():
+        raise RuntimeError("pedalboard and Praat must not load in a process with Warp; use fx.apply, which runs "
+                           "them in the voice FX process (docs/LICENSING.md)")
 
 
 def _shift(x: np.ndarray, sr: int, pitch: float, formant: float, breath: float, growl: float) -> np.ndarray:
@@ -140,6 +162,7 @@ def _roughen(y: np.ndarray, sr: int, breath: float, growl: float) -> np.ndarray:
 
 
 def _praat(x: np.ndarray, sr: int, pitch: float, formant: float, breath: float, growl: float) -> np.ndarray:
+    _gpl_guard()
     import parselmouth as pm
     from parselmouth.praat import call
 
@@ -173,6 +196,7 @@ def _cepstral(x: np.ndarray, sr: int, pitch: float, formant: float, breath: floa
     y = np.asarray(x, np.float32)
     ratio = 2 ** (pitch / 12.0)
     if pitch:
+        _gpl_guard()
         import pedalboard as pb
 
         y = pb.PitchShift(semitones=float(pitch))(y[None, :], sr)[0]
@@ -275,6 +299,7 @@ def _rasp(y: np.ndarray, sr: int, amount: float) -> np.ndarray:
 
 
 def _board(spec: list[dict]):
+    _gpl_guard()
     import pedalboard as pb
 
     plugins = []
@@ -293,8 +318,18 @@ def _board(spec: list[dict]):
 
 
 def apply(x: np.ndarray, sr: int, chain: str | dict | Path) -> np.ndarray:
-    """Run a mono or (channels, n) take through the chain. Returns float32 (channels, n), same length."""
+    """Run a mono or (channels, n) take through the chain. Returns float32 (channels, n), same length.
+    In a process with Warp loaded (the app, the MCP server) the work happens in the voice FX process."""
     c = load_chain(chain)
+    if shares_process_with_warp():
+        from .fxworker import run_isolated
+
+        return run_isolated(x, sr, c, engine())
+    return apply_here(x, sr, c)
+
+
+def apply_here(x: np.ndarray, sr: int, c: dict) -> np.ndarray:
+    """``apply`` in this process, for a loaded chain (the voice FX process calls this)."""
     x = np.atleast_2d(np.asarray(x, np.float64))
     n = x.shape[1]
     out = []

@@ -123,7 +123,7 @@ def test_setup_snippets(app, window):
 
 def test_which_commands_count_as_edits():
     assert changes_scene("set_param") and changes_scene("dress") and changes_scene("undo")
-    assert not any(changes_scene(n) for n in ("get_object", "describe_scene", "list_presets", "step", "save_scene"))
+    assert not any(changes_scene(n) for n in ("get_object", "describe_scene", "list_presets", "step", "save_scene", "api_info"))
 
 
 def test_agent_sees_the_artists_viewport(app, window, tmp_path):

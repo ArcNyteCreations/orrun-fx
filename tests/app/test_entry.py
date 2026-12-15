@@ -27,9 +27,16 @@ def test_self_test_passes_and_reports(tmp_path):
     report = tmp_path / "report.json"
     assert main(["--self-test", str(report)]) == 0
     r = json.loads(report.read_text(encoding="utf-8"))
-    assert r["ok"] and set(r["checks"]) == {"components", "warp", "native_core", "simulate", "simulate_gpu", "character", "window"}
+    assert r["ok"] and set(r["checks"]) == {"components", "warp", "native_core", "voice_fx", "simulate", "simulate_gpu",
+                                        "character", "window", "self_contained"}
     assert r["checks"]["simulate"]["result"] == {"frame": 2, "objects": 4}
     assert r["checks"]["window"]["result"]["nodes"] == 0  # a fresh window has an empty graph
+    pc = r["checks"]["window"]["result"]["pc_checks"]  # the start screen's lines; the clean-machine test reads them
+    assert pc and all(state in ("ok", "warn", "bad") and text for state, text in pc)
+    if not r["checks"]["warp"]["result"]["cuda"]:
+        assert any("No CUDA GPU. You can carry on" in text for _, text in pc)
+    assert r["checks"]["voice_fx"]["result"]["isolated"]  # Warp is loaded here, so voice FX ran in its own process
+    assert r["checks"]["self_contained"]["result"] == {"skipped": "not the installed app"}
 
 
 def test_self_test_reports_failures(tmp_path, monkeypatch):
@@ -75,3 +82,20 @@ def test_windowed_exe_without_streams_logs_to_a_file(tmp_path, monkeypatch):
     sys.stdout.flush()
     assert sys.stdout is sys.stderr
     assert "hello from the app" in (tmp_path / "orrun-fx" / "orrunfx.log").read_text(encoding="utf-8")
+
+
+@pytest.mark.gpu
+def test_self_test_on_the_gpu_names_it_and_simulates_there(tmp_path):
+    """The GPU half of the clean-machine test (docs/handoff/CLEAN_MACHINE_TEST.md), on the 4090 runner: the start
+    screen names the GPU, the two frames run on CUDA, and voice FX still runs in its own process."""
+    import warp as wp
+
+    report = tmp_path / "report.json"
+    assert main(["--self-test", str(report)]) == 0
+    r = json.loads(report.read_text(encoding="utf-8"))
+    assert r["checks"]["warp"]["result"]["cuda"], "no CUDA device seen"
+    name = wp.get_cuda_device(0).name
+    assert ["ok", f"GPU: {name}"] in r["checks"]["window"]["result"]["pc_checks"]
+    assert r["checks"]["simulate_gpu"]["result"]["frame"] == 2
+    assert str(r["checks"]["simulate_gpu"]["result"]["device"]).startswith("cuda")
+    assert r["checks"]["voice_fx"]["result"]["isolated"]

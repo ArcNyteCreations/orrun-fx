@@ -4,7 +4,8 @@
 ``compile_model`` turns a field (``fields.model.FieldModel`` or a ``splatchar`` recipe) into a JSON program: one
 node per recipe node, children before parents, transforms as the recipe's own rotation matrices, and the culling
 margins and cutter boxes the recipe computes. The core evaluates it as the recipe's numpy code does, batch for
-batch (the same culling), only without the temporaries. Recipes with a node the core doesn't know (cage, edge,
+batch (the same culling), only without the temporaries. A cage is passed as its subdivided triangles (a "mesh" node:
+mesh.rs, exact BVH distance with pseudonormal sign). Recipes with a node the core doesn't know (edge,
 damage, band, scatter) give None, and callers use the recipe itself.
 
 The program's distances agree with the recipe's to float rounding, not bit for bit: the recipe rotates points
@@ -21,7 +22,7 @@ from ..core import native
 
 SUPPORTED = {"box", "sphere", "cylinder", "torus", "capsule", "cone", "halfspace", "profile", "polyline", "lattice",
              "union", "intersect", "subtract", "morph", "groove", "shell", "offset", "displace", "mirror", "array",
-             "radial"}
+             "radial", "cage"}
 
 
 def _recipe(model):
@@ -38,13 +39,17 @@ def _xf(t: dict | None):
             "s": float(t.get("scale", 1.0))}
 
 
-def compile_model(model) -> str | None:
-    """The JSON program for a field, or None when it uses a node the core can't evaluate."""
+def compile_model(model, meshes: list | None = None) -> str | None:
+    """The JSON program for a field, or None when it uses a node the core can't evaluate. Cages become "mesh"
+    nodes whose (points, triangles) are appended to ``meshes``, to pass beside the program; without a list a
+    field with a cage gives None."""
     from splatchar.model import sdf
 
     r = _recipe(model)
     nodes = r.nodes
     if r.root is None or any(n["kind"] not in SUPPORTED for n in nodes.values()):
+        return None
+    if meshes is None and any(n["kind"] == "cage" for n in nodes.values()):
         return None
     out: list[dict] = []
     index: dict[str, int] = {}
@@ -55,7 +60,17 @@ def compile_model(model) -> str | None:
         n = nodes[nid]
         k = n["kind"]
         e: dict = {"kind": k}
-        if k == "box":
+        if k == "cage":
+            from splatchar.model.cage import Cage
+
+            V, T = Cage.from_dict(n["cage"]).subdivide(int(n.get("levels", 2))).triangles()
+            meshes.append((np.ascontiguousarray(V, np.float64), np.ascontiguousarray(T, np.int64)))
+            e = {"kind": "mesh", "mesh": len(meshes) - 1, "xf": None}
+            rnd = float(n.get("round", 0.0))
+            if rnd:  # the recipe's cage is its surface's distance less the round
+                out.append(e)
+                e = {"kind": "offset", "child": len(out) - 1, "amount": rnd}
+        elif k == "box":
             half = 0.5 * np.asarray(n["size"], np.float64)
             e.update(half=half.tolist(), r=min(float(n.get("round", 0.0)), float(half.min())))
         elif k == "sphere":
@@ -129,17 +144,18 @@ def compile_model(model) -> str | None:
     return json.dumps({"nodes": out, "root": root})
 
 
-def distance(model, program: str | None = None, use_native: bool | None = None):
+def distance(model, program: str | None = None, use_native: bool | None = None, meshes: list | None = None):
     """``distance(p) -> (m,)`` for a field: the compiled program when the core has ``sdf_eval`` and the field
     compiles, else the recipe (the twin, within rounding)."""
     if program is None and native.wants("sdf_eval", use_native):
-        program = compile_model(model)
+        meshes = []
+        program = compile_model(model, meshes)
     if program is not None and native.wants("sdf_eval", use_native):
         core = native._core
         assert core is not None
 
         def run(p):
-            return core.sdf_eval(program, np.ascontiguousarray(np.asarray(p, np.float64).reshape(-1, 3)))
+            return core.sdf_eval(program, np.ascontiguousarray(np.asarray(p, np.float64).reshape(-1, 3)), meshes or None)
 
         return run
     return model.distance
