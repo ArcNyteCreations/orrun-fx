@@ -13,7 +13,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QToolButton
 
 from orrunfx.app import theme as T
-from orrunfx.app.main_window import MainWindow
+from orrunfx.app.main_window import SHADINGS, MainWindow
 from orrunfx.app.stage.components import StageButton
 from orrunfx.app.stage.glass import inset_polygon, l_points, luminance, paint_glass, polygon_path
 from orrunfx.app.stage.window import COMPACT_W
@@ -109,7 +109,7 @@ def test_main_l_holds_toolbar_and_verbs_and_lets_the_shot_through(wide, app):
     assert vl.geometry().right() == v.width() - 9 and vl.geometry().bottom() == v.height() - 9
     for w in (st.cam_label, st.chip, st.cook_label, st.cache_label, st.ruler, st.frame_btn, st.play_btn):
         assert w.parent() is vl.arm and w.isVisible()
-    assert list(st.view_buttons) == ["solid", "lit", "debug"]
+    assert list(st.view_buttons) == [k for k, *_ in SHADINGS]
     assert all(b.parent() is vl.leg for b in st.view_buttons.values())
     # the two Ls never close into a frame around the view: the bottom arm starts a fifth in
     assert vl.x() >= int(v.width() * 0.2) - 1

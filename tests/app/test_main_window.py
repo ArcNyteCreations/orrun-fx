@@ -136,7 +136,7 @@ def test_workspaces_switch_panels(app, window):
     w.set_workspace("Review")
     assert w.stage_open == ["Timeline"] and not w.stage.drawers["Lens"].isVisible()  # watching: shot + time
     w.set_workspace("FX")
-    assert set(w.stage_open) >= {"Graph", "Lens"} and w.stage.drawers["Graph"].isVisible()
+    assert "Graph" in w.stage_open and w.stage.drawers["Graph"].isVisible()  # the Lens follows the selection
     w.set_workspace("Cloth")  # the pattern window beside the 3D view
     assert "Pattern" in w.stage_open and w.stage.drawers["Pattern"].isVisible()
     assert "Graph" not in w.stage.open  # slides away

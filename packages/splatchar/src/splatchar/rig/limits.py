@@ -526,6 +526,14 @@ class JointLimits:
         v = self.values(pose)
         if v.ndim != 1:
             raise ValueError("margin takes one pose")
+        return self._margin_of(v)
+
+    def margins(self, poses) -> list[dict]:
+        """``margin`` of many poses (N, D), their limits checked in one batch."""
+        V = self.values(np.asarray(poses, np.float64).reshape(-1, self.D))
+        return [self._margin_of(v) for v in V]
+
+    def _margin_of(self, v: np.ndarray) -> dict:
         names = self._names()
         k = int(np.argmax(v))
         # per joint the column with the least margin (the first such column on a tie), joints in the order
