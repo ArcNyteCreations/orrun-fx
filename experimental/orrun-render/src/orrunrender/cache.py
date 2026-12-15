@@ -543,7 +543,7 @@ class FieldCache:
         rr = r * r
         slot = np.full(6 * max(n_rows, 1), -1, np.int64)
         split_all = np.full(6 * max(n_rows, 1), np.inf, np.float32)
-        cen_all, brick_all, soff_off, sp_all, sn_all, cnt_all = [], [], [], [], [], []
+        cen_all, brick_all, sp_all, sn_all, cnt_all = [], [], [], [], []
         store_first, store_n = [], []
         total = 0
         for st, ((row, p, nrm), (f, key, layer, split, used)) in enumerate(zip(samp, lay)):
