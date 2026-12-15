@@ -20,7 +20,7 @@ import importlib.util
 
 spy_dir = os.path.dirname(importlib.util.find_spec("slangpy").origin)
 binaries += [(f, ".") for f in glob.glob(os.path.join(spy_dir, "*slang-glslang*"))]
-datas += [(os.path.join(here, f), ".") for f in ("field.slang", "principled.slang", "pt.slang")]
+datas += [(f, ".") for f in glob.glob(os.path.join(here, "*.slang"))]  # every shader module the renderer imports
 datas += [(os.path.join(root, "experimental", "orrun-render", "src", "orrunrender", "data"), "orrunrender/data")]
 hidden += collect_submodules("orrunrender") + collect_submodules("orrunfx.unified") + ["slang_render"]
 
