@@ -7,7 +7,7 @@ name: slang-render
 
 on:
   push:
-    branches: [main, claude/project-thread-arz6n6]  # TEMP: film-mode 4090 runs before its PR; drop before the PR
+    branches: [main]
     paths:
       - experimental/orrun-render/src/orrunrender/slang/**
       - experimental/orrun-render/src/orrunrender/*.py  # the Warp reference and the host helpers film.py imports
@@ -59,7 +59,9 @@ jobs:
       - name: Measure (FLIP, samples/s, compile, Qt, host overhead, app checks)
         timeout-minutes: 190
         working-directory: experimental/orrun-render/tools/slang
-        run: '"$VPY" bench.py "$GITHUB_WORKSPACE/slang-out" --apis vulkan,d3d12 --only "${{ inputs.only || ''flip,film,speed,compile,qt,host,app'' }}"'
+        env:
+          ONLY: ${{ inputs.only || 'flip,film,speed,compile,qt,host,app' }}  # typed values reach scripts as env only
+        run: '"$VPY" bench.py "$GITHUB_WORKSPACE/slang-out" --apis vulkan,d3d12 --only "$ONLY"'
       - name: D3D12 portability compile-check (diagnostics, not a gate)
         if: always()
         timeout-minutes: 10

@@ -1,0 +1,65 @@
+{
+  "format": "splatchar-family/1",
+  "name": "Old family",
+  "species": {
+    "kind": "human"
+  },
+  "signature": {
+    "skin_tone": "dad"
+  },
+  "members": [
+    {
+      "id": "mum",
+      "name": "mum",
+      "parents": [],
+      "controls": {}
+    },
+    {
+      "id": "dad",
+      "name": "dad",
+      "parents": [],
+      "controls": {}
+    },
+    {
+      "id": "kid",
+      "name": "kid",
+      "parents": [
+        "mum",
+        "dad"
+      ],
+      "weights": [
+        1.0,
+        1.0
+      ],
+      "resemblance": 0.5,
+      "variation": 0.35,
+      "seed": 5,
+      "controls": {
+        "skin_tone": {
+          "mode": "pin",
+          "parent": "mum"
+        }
+      }
+    },
+    {
+      "id": "kid2",
+      "name": "kid2",
+      "parents": [
+        "mum",
+        "dad"
+      ],
+      "weights": [
+        1.0,
+        1.0
+      ],
+      "resemblance": 0.5,
+      "variation": 0.35,
+      "seed": 6,
+      "controls": {
+        "skin_tone": {
+          "mode": "override"
+        }
+      }
+    }
+  ]
+}

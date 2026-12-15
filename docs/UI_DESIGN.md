@@ -153,6 +153,38 @@ key `text.key` #B6C6CF (the label before a value), tertiary `text.tertiary` #9BB
 - **Motion.** Nothing moves while the app is idle. Movement comes only from what the user did, such as a drawer
   opening.
 
+### The Qt reskin: one style, no stylesheet boxes
+
+The glass-look judges (2026-12-15, project files `judges/2026-12-15/stack/glass-look/SUMMARY.md`) traced the "web
+app" look to the Qt side: identical flat rounded chips with a grey 1 px border, flat fills, one font weight, prose
+in the chrome, and a node editor that read as a flow builder. Stylesheets draw that look, so in Stage:
+
+- **One painter for every stock control**: `stage/gamma_style.GammaStyle`, a `QProxyStyle` over Fusion, installed
+  by `theme.apply_app_theme`. The stylesheet keeps colours, fonts and spacing only: `theme.strip_painted` drops the
+  background/border declarations of rules about buttons, fields, menus, tabs, scroll bars and tooltips (a rule with
+  a box takes the painting away from the style). Classic and High Contrast keep the stylesheet look.
+- **Shared tokens with the GPU glass**: geometry from `app/glass_tokens.py` (owned by the Slang viewport thread:
+  change a value there with both painters in step), colours from `theme.TOKENS`, read at paint time, so Light
+  glass reaches both. Lines sit on the device pixel grid (`glass_tokens.snap`).
+- **Buttons**: obsidian with one top-left cut (`CUT_SMALL`); icon, ghost, menu and tab buttons have no face until
+  hovered. Short words are set in tracked capitals (`wants_caps`: names, paths and sentences keep their case; the
+  `caps` property overrides). On the main L, related buttons are **joined strips** (modes; Add, Undo, Redo; the
+  drawers): one outline, hairline dividers, each still a 32 px target. Search is drawn as the field it opens.
+- **Menus and tooltips**: an opaque obsidian bed, one top-left cut, a dark keyline and a lit 1 px rim; no radius, no
+  shadow. Rows are 32 px; shortcuts are right-aligned dim mono; sections are tracked capitals over a hairline.
+- **Fields**: the edit box's field bed and edge, numbers right-aligned in mono, focus the amber ring.
+- **Two-tone rows**: the edit box and the Lens put the key on the left in the key tone (unit in the tertiary tone)
+  and the value on the right in mono, one line each (`editbox.key_label`). Section headers are tracked capitals
+  over a hairline, not chips.
+- **No prose in the chrome**: the hint line and panel footers are short verb lines; the sentence moves to the
+  tooltip.
+- **Node editor**: title-only cards at the default zoom (the sentence is the first line of the hover tip; a broken
+  node still says why in red), the family colour as a 3 px left edge, no drop shadow, B T D only when on (all three
+  on hover or selection), wires neutral grey with **cyan only while data flows** (the target cooks), counts as plain
+  words with a dark halo instead of pills, footer counts white unless cooking.
+- **Review shots**: `tests/app/gamma_shots.py` opens the real window at 2x and grabs the screen (menus included);
+  the `ui-shots` workflow runs it on PRs that touch the look and uploads the pictures.
+
 ### Selection and edit boxes
 
 `stage/selection.py` (placement, marks), `stage/editbox.py` (`EditBox`, `HoverBox`, `StageSelection`).

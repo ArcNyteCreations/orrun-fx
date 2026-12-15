@@ -30,6 +30,7 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWi
 
 from ..theme import TOKENS
 from ..icons import icon
+from .gamma_style import caps_font
 from .components import GlassFrame, GlassL, HeatScale, MiniRuler, SideLabel, StageButton, state_mark, ui_font
 from .glass import Backdrop
 from .selection import centre_third
@@ -90,6 +91,15 @@ VERB_ICONS = {"Model": "mesh_cube", "Sculpt": "sculptmode_hlt", "Dress": "mod_cl
               "Light": "radiobut_on", "Render": "render_animation"}
 
 
+def _strip(lay: QHBoxLayout, buttons: list) -> None:
+    """Join buttons into one strip (glass-look judges: a bar of identical separate chips reads as a web page):
+    one outline, one top-left cut, hairline dividers; each keeps its own 32 px target and latch. The buttons go
+    straight into ``lay`` (spacing 0, gaps added by the caller), so a short arm squeezes every button alike."""
+    for i, b in enumerate(buttons):
+        b.setProperty("seg", "first" if i == 0 else ("last" if i == len(buttons) - 1 else "mid"))
+        lay.addWidget(b)
+
+
 def _divider() -> QWidget:
     """A 1 px glass tick between groups in a bar (file and edit | scene | history | search | drawers)."""
     d = QWidget()
@@ -125,9 +135,12 @@ class Drawer(GlassFrame):
         head.setContentsMargins(_n("space.2"), 0, 0, 0)
         self.title = QLabel(name)
         self.title.setObjectName("drawerTitle")
+        tf = caps_font(ui_font("size.sm", bold=True))  # a header in tracked capitals, like the leg words (v3)
+        self.title.setFont(tf)
         head.addWidget(self.title)
         head.addStretch(1)
         self.close_btn = StageButton("×", f"Close {name}")
+        self.close_btn.setProperty("bare", True)  # a quiet glyph, not a boxed web-modal "x" (glass-look judges)
         self.close_btn.clicked.connect(lambda _=False: on_close())  # clicked sends a bool: never pass it on
         head.addWidget(self.close_btn)
         self.head = head
@@ -296,6 +309,8 @@ MODE_ROW = (
 class StageChrome(QObject):
     """The frame parts, as children of the viewport, placed on every resize."""
 
+    SEARCH_W = 150  # the search field's width on the arm (it folds to an icon when the arm is tight)
+
     def __init__(
         self,
         host: QWidget,
@@ -325,24 +340,28 @@ class StageChrome(QObject):
         self.main_l.setObjectName("stageMainL")
         al = self._arm_lay = QHBoxLayout(self.main_l.arm)
         al.setContentsMargins(0, 0, 0, 0)
-        al.setSpacing(_n("space.1"))
+        al.setSpacing(0)  # joined strips touch; the gaps between groups are added below
+        gap = _n("space.1")
         self.menu_btn = StageButton("☰", "Menus", kind="slab")
         self.menu_btn.setAccessibleName("Menus")
         if menu is not None:
             self.menu_btn.setMenu(menu)
             self.menu_btn.setPopupMode(StageButton.ToolButtonPopupMode.InstantPopup)
         al.addWidget(self.menu_btn)
+        al.addSpacing(gap)
         self.scene_label = QLabel("")
         self.scene_label.setObjectName("stageScene")
         self.scene_label.setFont(ui_font("size.md", bold=True))
         self.scene_label.setContentsMargins(_n("space.2"), 0, 0, 0)
         al.addWidget(self.scene_label)
+        al.addSpacing(gap)
         self.saved_label = QLabel("")
         self.saved_label.setObjectName("stageSaved")
         self.saved_label.setFont(ui_font("size.xs"))
         al.addWidget(self.saved_label)
-        al.addSpacing(_n("space.1"))
+        al.addSpacing(gap)
         al.addWidget(_divider())
+        al.addSpacing(gap)
         # the modes (hands-on modelling): one latched segment row; Tab toggles Edit, Ctrl+Tab is the pie
         self.on_mode: Callable[[str], None] | None = None
         self.mode_buttons: dict[str, StageButton] = {}
@@ -351,8 +370,9 @@ class StageChrome(QObject):
             b.setObjectName(f"stageMode_{key}")
             b.setAccessibleName(f"{word} mode")
             b.clicked.connect(lambda _=False, k=key: self._mode(k))
-            al.addWidget(b)
             self.mode_buttons[key] = b
+        _strip(al, list(self.mode_buttons.values()))
+        al.addSpacing(gap)
         self.mode_buttons["object"].setChecked(True)
         for k in ("sculpt",):  # still being built: clickable, and it says so (never a dead control)
             self.mode_buttons[k].ready = False
@@ -360,22 +380,27 @@ class StageChrome(QObject):
         self.add_btn = StageButton("Add", "Add an object to the shot  (Shift+A: this menu at the mouse)", kind="slab")
         self.add_btn.setPopupMode(StageButton.ToolButtonPopupMode.InstantPopup)
         self.add_btn.setProperty("primary", True)  # the bar's one filled action
-        al.addWidget(self.add_btn)
         self.undo_btn = StageButton("Undo", "Undo  (Ctrl+Z)", kind="slab")
         self.redo_btn = StageButton("Redo", "Redo  (Ctrl+Shift+Z)", kind="slab")
-        al.addWidget(self.undo_btn)
-        al.addWidget(self.redo_btn)
+        al.addSpacing(gap)
+        _strip(al, [self.add_btn, self.undo_btn, self.redo_btn])
+        al.addSpacing(gap)
         self.search_btn = StageButton("Search", "Search objects and commands  (Ctrl+K)", kind="slab")
         self.search_btn.hint = "Ctrl K"
+        self.search_btn.setProperty("field", True)  # it opens the search box: drawn as the field it opens (v3)
+        self.search_btn.setProperty("caps", False)
+        self.search_btn.setMinimumWidth(self.SEARCH_W)
         self.search_btn.clicked.connect(on_search)
         al.addWidget(self.search_btn)
+        al.addSpacing(gap)
         al.addWidget(_divider())
+        al.addSpacing(gap)
         self.drawer_buttons: dict[str, StageButton] = {}
         for name, (_side, tip) in DRAWERS.items():
             b = StageButton(name, tip, checkable=True, kind="slab")
             b.clicked.connect(lambda _=False, n=name: self.on_drawer(n))
-            al.addWidget(b)
             self.drawer_buttons[name] = b
+        _strip(al, list(self.drawer_buttons.values()))
         self._arm_icons = {self.undo_btn: ("Undo", "loop_back"), self.redo_btn: ("Redo", "loop_forwards"),
                            self.search_btn: ("Search", "viewzoom")}
         ll = self._leg_lay = QVBoxLayout(self.main_l.leg)
@@ -437,6 +462,7 @@ class StageChrome(QObject):
         self.mode_label.setVisible(False)
         bl.addWidget(self.mode_label)
         self.chip = StageButton("Nothing selected", "The selection. Click to open it in the Lens")
+        self.chip.setProperty("caps", False)  # it shows names: they keep their own case
         self.chip.setObjectName("stageSelection")
         self.chip.setMaximumWidth(240)
         self._chip_full = "Nothing selected"  # the chip may show it shortened when the arm is short of room
@@ -860,6 +886,10 @@ class StageChrome(QObject):
             b.updateGeometry()
         for (_k, word, _tip), b in zip(MODE_ROW, self.mode_buttons.values(), strict=True):
             b.setText(word[0] if tight else word)  # one letter each; the name stays in the tooltip and for readers
+            b.updateGeometry()
+        self.search_btn.setMinimumWidth(0 if tight else self.SEARCH_W)  # an icon when tight, a field otherwise
+        for b in self.drawer_buttons.values():  # tight: plain case, no tracking, so every word keeps 32 px
+            b.setProperty("caps", False if tight else None)
             b.updateGeometry()
         self.scene_label.setMaximumWidth(140 if tight else 16777215)
         if not tight:

@@ -115,6 +115,7 @@ cd native/orrunfx-core && cargo +nightly-2026-12-13 fuzz run cache_scan fuzz/see
 | `brick_build` (hard object, 256 cells) | `BrickStore.from_field` / `from_distance` | 117 vs 643 ms |
 | `brick_edges` (hard object, 256 cells) | `bricks.find_edges` (twin sampling through `sdf_eval`) | 406 vs 1281 ms |
 | `tile_lsq` (1M samples, 30 CG steps) | `colour_quality.Tiles.fit` (`BrickStore.bake_tiles`) | 0.94 vs 4.0 s |
+| `BrickGen` (hard object, 256 cells: a generation + 16 sculpt dabs) | `gen.new_gen`, `BrickGen.edit` (brick objects, docs/BRICK_EDITS.md) | 18 vs 154 ms |
 
 Measured on a 4-core cloud machine, best of 5 runs. `python native/orrunfx-core/bench/kernels.py` prints
 this table again, with a single-thread column and the machine and its load (its first run, Dec 13: `pack_splats`
@@ -507,6 +508,11 @@ stays the twin). `bricks.rs`, `sdf.rs`, `mesh.rs`:
   rules for max, min, argmax, argmin and median.
 - `brick_index`, `brick_find`, `brick_apron`: the runtime index every reader shares (docs/BRICK_LAYOUT.md)
   and the 9^3 apron built on it.
+- `BrickGen` (a class, not a function): copy-on-write generations of a store's shape and the edit kernel on the
+  bricks an edit reaches (docs/BRICK_EDITS.md). Its twin `unified.gen.BrickGen` gives the same pages, dirty
+  lists, content hashes and undo byte counts; `gen.new_gen` picks one. The compiled edit finds the bricks in
+  reach chunk by chunk, so a dab costs the bricks it touches (about 1-2 ms on the hard object at 512 and 1024
+  cells), not the store.
 
 Measured on a 4-CPU cloud box (no GPU): the hard reference object at 512 builds in 0.48 s instead of 3.06 s
 (303 to 143 MB over start); with sharp edges, 1.9 s instead of 12.6 s (417 MB peak RSS against 584 MB). The

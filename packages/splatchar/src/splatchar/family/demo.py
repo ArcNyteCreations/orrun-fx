@@ -76,7 +76,14 @@ def render_sheet(
         pts = family.body(mid)
         vals = family.appearance(mid)
         key = sp.meta.get("display_colour") or ("skin_tone" if "skin_tone" in vals else "")
-        col = lab_to_srgb(vals[key]) if key in vals else np.array([0.8, 0.7, 0.6])
+        skin = family.skin_lab(mid) if not key and "melanin" in vals else None
+        col = (
+            lab_to_srgb(vals[key])
+            if key in vals
+            else lab_to_srgb(skin)
+            if skin is not None
+            else np.array([0.8, 0.7, 0.6])
+        )
         if region == "head" and "head" in sp.group_names:
             w = sp.groups[sp.group_names.index("head")]
             centre = (pts * w[:, None]).sum(0) / w.sum()

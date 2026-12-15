@@ -12,6 +12,8 @@ app comes from TOKENS so the UI can be re-themed in one place
 
 from __future__ import annotations
 
+import re
+
 TOKENS = {
     # surfaces
     "bg.app": "#161616",  # tui.editor_border: the gaps between areas
@@ -396,8 +398,41 @@ MIN_TARGET = 32
 
 
 def stylesheet(t: dict = TOKENS) -> str:
-    extra = stage_stylesheet(t) if THEME["name"] == "stage" else ""
-    return _base_stylesheet(t) + extra
+    if THEME["name"] == "stage":  # the Gamma style paints the controls; the stylesheet keeps colours and spacing
+        return strip_painted(_base_stylesheet(t) + stage_stylesheet(t))
+    return _base_stylesheet(t)
+
+
+# Controls that stage/gamma_style.GammaStyle paints in Stage (glass-look judges, 2026-12-15: stylesheets are the
+# "web app" look). A stylesheet rule that sets a background or a border takes the painting away from the style, so
+# in Stage those declarations are dropped from every rule that names one of these; colours, fonts, padding and
+# sizes stay.
+PAINTED = ("QPushButton", "QToolButton", "QMenu", "QLineEdit", "QComboBox", "QSpinBox", "QDoubleSpinBox",
+           "QScrollBar", "QTabBar", "QToolTip", "QProgressBar", "QCheckBox", "QRadioButton")
+_PAINT_PROPS = ("background", "border", "image")
+
+
+def strip_painted(qss: str) -> str:
+    """qss without the background/border declarations of rules about the PAINTED controls."""
+    out = []
+    names = re.compile(r"\b(" + "|".join(PAINTED) + r")\b")
+    for block in qss.split("}"):
+        if "{" not in block:
+            out.append(block)
+            continue
+        sel, _, body = block.partition("{")
+        if not names.search(sel):
+            out.append(block + "}")
+            continue
+        if "::" in sel and "menu-indicator" not in sel:
+            continue  # sub-controls (menu rows, tabs, scroll bar parts): any box there takes over the painting
+        if re.search(r"\b(QMenu|QToolTip)\b", sel):
+            continue  # menus and tooltips are the style's own: their padding would hand the rows back to the sheet
+        keep = [d for d in body.split(";") if d.strip() and not (d.strip().split(":")[0].strip().startswith(_PAINT_PROPS)
+                and "menu-indicator" not in sel)]
+        if keep:
+            out.append(sel + "{" + ";".join(keep) + "; }")
+    return "".join(out)
 
 
 def stage_stylesheet(t: dict = TOKENS) -> str:
@@ -630,7 +665,15 @@ def apply_app_theme(app=None) -> None:
     app = app or QApplication.instance()
     if app is None or app.property("orrunfx_theme") == THEME["name"]:
         return
-    app.setStyle("Fusion")
+    if THEME["name"] == "stage":  # Gamma: one painter for every stock control (stage/gamma_style.py)
+        from .stage.gamma_style import install
+
+        install(app)
+    else:
+        from .stage.gamma_style import uninstall
+
+        uninstall(app)
+        app.setStyle("Fusion")
     from . import fonts
 
     fonts.load()  # Rajdhani and JetBrains Mono, when their components are installed

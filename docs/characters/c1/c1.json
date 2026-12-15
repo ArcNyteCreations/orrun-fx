@@ -1,0 +1,247 @@
+{
+ "cells": {
+  "body": 0.001,
+  "hero": 0.00025,
+  "nails": 0.000125,
+  "eye": 0.0001,
+  "teeth": 0.00025,
+  "tongue": 0.0005,
+  "deep": 0.004,
+  "hand_deep": 0.001
+ },
+ "tile_r": {
+  "body": 8,
+  "hero": 8
+ },
+ "skin_codec": {
+  "body": "bc6h",
+  "hero": "f16"
+ },
+ "build": {
+  "parts": [
+   "hands",
+   "nails",
+   "face",
+   "eyes"
+  ],
+  "seconds": 247.5,
+  "bytes": {
+   "hand_l": {
+    "bricks": 22679,
+    "levels": 7,
+    "bytes": 35183204,
+    "bytes_per_brick": 1551.4,
+    "by_array": {
+     "coord": 361788,
+     "key": 241192,
+     "sdf": 15436288,
+     "facing": 30149,
+     "tile_first": 120596,
+     "tile:skin_epi": 8618880,
+     "tile:skin_derm": 8618880,
+     "tile:skin_surface": 1436480,
+     "layer:marks": 318951
+    }
+   },
+   "hand_r": {
+    "bricks": 22666,
+    "levels": 7,
+    "bytes": 35234803,
+    "bytes_per_brick": 1554.5,
+    "by_array": {
+     "coord": 361428,
+     "key": 240952,
+     "sdf": 15420928,
+     "facing": 30119,
+     "tile_first": 120476,
+     "tile:skin_epi": 8601600,
+     "tile:skin_derm": 8601600,
+     "tile:skin_surface": 1433600,
+     "layer:marks": 424100
+    }
+   },
+   "face": {
+    "bricks": 88478,
+    "levels": 7,
+    "bytes": 107325634,
+    "bytes_per_brick": 1213.0,
+    "by_array": {
+     "coord": 1415796,
+     "key": 943864,
+     "sdf": 60407296,
+     "facing": 117983,
+     "tile_first": 471932,
+     "tile:skin_epi": 17929344,
+     "tile:skin_derm": 17929344,
+     "tile:skin_surface": 2988224,
+     "layer:marks": 979167,
+     "layer:eye_opening_l": 2075332,
+     "layer:eye_opening_r": 2067352
+    }
+   },
+   "nails_l": {
+    "bricks": 4137,
+    "levels": 8,
+    "bytes": 3181360,
+    "bytes_per_brick": 769.0,
+    "by_array": {
+     "coord": 71760,
+     "key": 47840,
+     "sdf": 3061760
+    }
+   },
+   "nails_r": {
+    "bricks": 4159,
+    "levels": 8,
+    "bytes": 3195192,
+    "bytes_per_brick": 768.3,
+    "by_array": {
+     "coord": 72072,
+     "key": 48048,
+     "sdf": 3075072
+    }
+   },
+   "eye_l_sclera": {
+    "bricks": 4883,
+    "levels": 6,
+    "bytes": 3613786,
+    "bytes_per_brick": 740.1,
+    "by_array": {
+     "coord": 78648,
+     "key": 52432,
+     "sdf": 3355648,
+     "facing": 6554,
+     "tile_first": 26216,
+     "tile:colour": 94288
+    }
+   },
+   "eye_l_cornea": {
+    "bricks": 811,
+    "levels": 6,
+    "bytes": 585732,
+    "bytes_per_brick": 722.2,
+    "by_array": {
+     "coord": 13212,
+     "key": 8808,
+     "sdf": 563712
+    }
+   },
+   "eye_r_sclera": {
+    "bricks": 4883,
+    "levels": 6,
+    "bytes": 3613786,
+    "bytes_per_brick": 740.1,
+    "by_array": {
+     "coord": 78648,
+     "key": 52432,
+     "sdf": 3355648,
+     "facing": 6554,
+     "tile_first": 26216,
+     "tile:colour": 94288
+    }
+   },
+   "eye_r_cornea": {
+    "bricks": 811,
+    "levels": 6,
+    "bytes": 585732,
+    "bytes_per_brick": 722.2,
+    "by_array": {
+     "coord": 13212,
+     "key": 8808,
+     "sdf": 563712
+    }
+   }
+  },
+  "seconds_by_part": {
+   "hand_l": 53.88,
+   "hand_r": 55.68,
+   "face": 128.23,
+   "nails_l": 1.19,
+   "nails_r": 3.12,
+   "eye_l_sclera": 1.75,
+   "eye_l_cornea": 0.05,
+   "eye_r_sclera": 1.86,
+   "eye_r_cornea": 0.05
+  }
+ },
+ "rebake": {
+  "moved_vertices": 24,
+  "seconds": 1.95,
+  "parts": {
+   "hand_l": {
+    "bricks": 1405,
+    "rebaked": 152,
+    "shape": true,
+    "samples": 3149,
+    "seconds": 1.39
+   },
+   "hand_r": {
+    "bricks": 1402,
+    "rebaked": 0,
+    "shape": true,
+    "samples": 0,
+    "seconds": 0.32
+   }
+  },
+  "sdf_steps": {
+   "hand_l": 1,
+   "hand_r": 0
+  },
+  "same_bricks": {
+   "hand_l": true,
+   "hand_r": true
+  }
+ },
+ "codec_gate": [
+  {
+   "r": 4,
+   "tiles": 2220,
+   "encode_seconds": 2.94,
+   "dE": {
+    "p50": 0.0164,
+    "p90": 0.0734,
+    "p99": 0.8436,
+    "max": 8.2213
+   },
+   "over_0.5": 0.02286
+  },
+  {
+   "r": 8,
+   "tiles": 2220,
+   "encode_seconds": 6.57,
+   "dE": {
+    "p50": 0.0157,
+    "p90": 0.0459,
+    "p99": 0.4097,
+    "max": 3.8278
+   },
+   "over_0.5": 0.00745
+  }
+ ],
+ "tile_vs_generator": [
+  {
+   "r": 4,
+   "points": 20000,
+   "dE": {
+    "p50": 0.0069,
+    "p90": 0.104,
+    "p99": 0.898,
+    "max": 3.2185
+   }
+  },
+  {
+   "r": 8,
+   "points": 20000,
+   "dE": {
+    "p50": 0.0026,
+    "p90": 0.0258,
+    "p99": 0.3067,
+    "max": 4.874
+   }
+  }
+ ],
+ "finger_bytes_per_brick": {
+  "4": 789.4,
+  "8": 1014.3
+ }
+}
