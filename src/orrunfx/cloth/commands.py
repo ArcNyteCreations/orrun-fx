@@ -489,7 +489,7 @@ class PatternCommands:
         pairs = [(a, b) for a, b in zip(pts, pts[1:], strict=False) if a != b]
         if not pairs:
             raise _err("a pinch needs two different points")
-        frame = self.sim.frame if self.sim is not None else 0
+        frame = self.frame_now()
         if frame:
             from ..core.simulation import resolve_cloth_backend
 

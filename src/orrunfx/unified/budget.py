@@ -92,7 +92,10 @@ def edge_error(model, st: B.BrickStore, count: int = 2_000_000, seed: int = 0) -
 
     return {"angle_deg": st.edge_angle, "cells": int(len(cells)), "bytes_per_brick": float(cells.nbytes + planes.nbytes) / len(L),
             "points_in_edge_cells": int(inside.sum()), "planes": stats(got[inside] - want[inside]),
-            "trilinear": stats(tri[inside] - want[inside]), "elsewhere": stats(got[~inside] - want[~inside])}
+            "trilinear": stats(tri[inside] - want[inside]), "elsewhere": stats(got[~inside] - want[~inside]),
+            # on the surface itself (within 0.05 cell): where the renderer's hits land
+            "surface_planes": stats((got - want)[inside & (np.abs(want) < 0.05 * st.cell)]),
+            "surface_trilinear": stats((tri - want)[inside & (np.abs(want) < 0.05 * st.cell)])}
 
 
 def _per_brick(nbytes: dict, n: int) -> dict:

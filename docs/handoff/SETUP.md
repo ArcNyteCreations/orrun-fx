@@ -2,7 +2,7 @@
 
 ## 1. Access
 
-- GitHub: Write on `ToraEch/orrun-fx` (the owner adds you). Read on the others is optional.
+- GitHub: Write on `ArcNyteCreations/orrun-fx` (the owner adds you). Read on the others is optional.
 - Claude: your own account. Connect GitHub at claude.ai/connect-github and make sure the Claude GitHub App can
   reach the repo (the owner may need to approve it for their repos).
 - You need **no secret on your side**. CI already has `RUNPOD_API_KEY` (RunPod pods for GPU jobs) and
@@ -63,7 +63,7 @@ Gotchas seen by earlier threads:
 ## 4. CI and merging
 
 - Main is protected by required checks (no reviews); "Allow auto-merge" is on. After opening a PR **ready**,
-  turn on auto-merge: `gh api -X PUT repos/ToraEch/orrun-fx/pulls/<n>/ccr/auto_merge -f merge_method=squash`
+  turn on auto-merge: `gh api -X PUT repos/ArcNyteCreations/orrun-fx/pulls/<n>/ccr/auto_merge -f merge_method=squash`
   in Claude cloud sessions, or `gh pr merge <n> --auto --squash` locally.
 - PR CI: Linux Python 3.13 in full (only tests affected by the change, via the test-impact map), Windows 3.13
   "not slow", installer only when packaging changes. Audio, ZOZO and Blender jobs run only when their code
