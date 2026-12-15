@@ -443,3 +443,12 @@ wood burned (`write=False` only reports them).
 - A box with a half size under about the particle spacing barely interacts with the fluid; make it larger or the spacing smaller.
 - Use a fixed `seed` in settings and on Randomize nodes for repeatable shots, and `set_settings(params={"repeatable": True})` before recording a cache you need to match exactly later. Scenes run in fast mode by default, which is several times quicker on the GPU but not bit-identical run to run.
 - When something looks wrong, read `describe_graph` warnings and `graph_status` before changing numbers.
+
+## Versions and deprecation
+
+- `api_info` returns the app version, the command API version (major.minor), the scene file format and any
+  deprecated tools. Within one API major version a tool keeps its name and every argument; new tools and new
+  optional arguments come in minor versions.
+- A tool on its way out still works for at least two minor app releases. Its description starts with
+  `DEPRECATED since orrun-fx X, removed in Y: use Z instead`, and the reference lists it under "Deprecated tools".
+  Switch to the replacement when you see it; scripts that check `api_info()["deprecated"]` can do so ahead of time.

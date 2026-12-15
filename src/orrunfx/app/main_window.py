@@ -130,6 +130,7 @@ def make_viewport():
     Set ORRUNFX_VIEWPORT=software to force the fallback.
     """
     import os
+    import sys
 
     if os.environ.get("ORRUNFX_VIEWPORT", "").lower() != "software":
         try:
@@ -139,6 +140,10 @@ def make_viewport():
                 return GLViewport()
         except Exception:
             pass
+        if sys.platform == "win32":  # the driver passed the OpenGL probe once but fails now: probe at next start
+            from .soft_gl import forget
+
+            forget()
     return Viewport()
 
 
@@ -533,6 +538,9 @@ class MainWindow(QMainWindow):
         self._live_timer.timeout.connect(self._flush_live)
 
         self.geo_jobs = GeoJobs()  # node status and overlay meshes, cooked off the UI thread (B16)
+        # the full brick bake of the displayed field (sharp edges, finer cells) after the quick one is shown; its own
+        # thread, so an edit's quick bake never waits on it. App tests (sync jobs) see the quick bake only
+        self.brick_jobs = None if self.geo_jobs.sync else GeoJobs(sync=False)
         self.thread = QThread(self)
         self.worker = SimWorker(self.engine)
         self.worker.moveToThread(self.thread)
@@ -771,10 +779,6 @@ class MainWindow(QMainWindow):
         self.act_shader_check = A("Shader Check", lambda on: self.set_shader_check(on), None, "shading_texture", checkable=True,
                                   tip="Spheres of each library material in front of the scene, in Lit: check that "
                                       "materials shade as they should")
-        self.act_live_fields = A("Live Field View", lambda on: self.set_live_fields(on), None, "shading_solid",
-                                 checkable=True, checked=True,
-                                 tip="Draw the displayed field node exactly on the GPU (sphere tracing), so handle "
-                                     "drags show the true surface at once; off shows its preview mesh")
         self.act_handles = A("Show Handles", self.set_handles_visible, "Ctrl+`", "empty_arrows", checkable=True,
                              checked=True, tip="Show the selected node's handles in the viewport  (Ctrl+`)")
         self.act_handle_next = A("Next Handle", lambda: self.cycle_handle(1), "]", None,
@@ -816,7 +820,6 @@ class MainWindow(QMainWindow):
         self._fill_solid_menu(sh.addMenu(icon("shading_solid"), "Solid Options"))
         self._fill_mode_menus(sh)
         sh.addAction(self.act_shader_check)
-        sh.addAction(self.act_live_fields)
         ov = m.addMenu(icon("overlay"), "Overlays")
         for key, icon_name, label in DISPLAY:
             a = ov.addAction(icon(icon_name), label)
@@ -3245,16 +3248,6 @@ class MainWindow(QMainWindow):
         """The Shapes list's drag: the cutters wired into ``boolean``'s B input in this order (one undo step)."""
         self.send_args("field_reorder", {"boolean": boolean, "order": list(order)})
 
-    def set_live_fields(self, on: bool | None = None) -> None:
-        """Live Field View (F4): trace the displayed field node on the GPU instead of showing its mesh (None
-        flips it). Lit keeps the mesh for shadows and materials."""
-        v = self.viewport
-        v.live_fields = (not v.live_fields) if on is None else bool(on)
-        self.act_live_fields.setChecked(v.live_fields)
-        self._refresh_flags()
-        self.notice("Live field view on: field nodes traced exactly" if v.live_fields
-                    else "Live field view off: field nodes shown as their mesh", 2500)
-
     def set_shader_check(self, on: bool | None = None) -> None:
         """Shader Check: library-material spheres in front of the scene, shown in Lit, to see whether
         materials shade as they should (None flips it)."""
@@ -3874,8 +3867,6 @@ class MainWindow(QMainWindow):
                 ("proportional", "Proportional Editing", "O", "Poly cage: moves drag the points around them too"))],
             Entry("Import Cage (OBJ)…", "File", lambda: self.import_cage(),
                   hint="A low-poly mesh in as a poly cage; OBJ groups name its faces"),
-            Entry(f"Live field view {'off' if self.viewport.live_fields else 'on'}", "View",
-                  lambda: self.set_live_fields(None)),
             Entry("Delete selected", "Action", self.delete_selected, "X", enabled=self.selected is not None),
             Entry("Maximize viewport", "View", self.toggle_maximize, "Ctrl+Space"),
             Entry(f"{'Hide' if self.handles_on else 'Show'} handles", "View", self.act_handles.toggle, "Ctrl+`"),
@@ -5292,12 +5283,25 @@ class MainWindow(QMainWindow):
                 except CommandError:
                     return None
 
+            def shown(node, view):
+                """(mesh or None, LiveField or None, error): a field node is traced from its bricks, never meshed."""
+                st = status["nodes"].get(node, {})
+                if st.get("error") or st.get("upstream_error"):
+                    return None, None, None
+                live, err, is_field = self._live_field_of(engine, node, frame, None, view)
+                return (None if is_field else mesh(node)), live, err
+
             disp = status["display"]
-            display = mesh(disp) if disp else None
-            live, err = self._live_field_of(engine, disp, frame, None, *field_view) if display else (None, None)
-            templates = [m for m in (mesh(k) for k, n in g["nodes"].items()
-                                     if n.get("flags", {}).get("template") and k != disp) if m]
-            return status, display, live, err, templates
+            display, live, err = shown(disp, field_view) if disp else (None, None, None)
+            templates, template_fields = [], []
+            for k, n in g["nodes"].items():
+                if n.get("flags", {}).get("template") and k != disp:
+                    m, lf, _ = shown(k, {})
+                    if m is not None:
+                        templates.append(m)
+                    if lf is not None:
+                        template_fields.append(lf)
+            return status, display, live, err, templates, template_fields
 
         self.geo_jobs.submit("flags", work, self._apply_flags)
 
@@ -5305,15 +5309,21 @@ class MainWindow(QMainWindow):
         if isinstance(result, str):
             self._log("error", result, {})
             return
-        status, display, live, err, templates = result
+        status, display, live, err, templates, template_fields = result
         if err:
-            self._log("error", f"live field view: {err}", {})
+            self._log("error", f"field view: {err}", {})
         if self.pending == 0:
             self.node_view.set_cooking(())
         self.node_view.set_status(status["nodes"])
         self.viewport.overlay_display = display
         self.viewport.overlay_field = live
         self.viewport.overlay_templates = templates
+        self.viewport.overlay_template_fields = template_fields
+        fp_err = getattr(self.viewport, "field_pass_error", None)
+        if (live is not None or template_fields) and fp_err and not getattr(self, "_field_pass_logged", False):
+            self._field_pass_logged = True  # once: the GPU could not build the brick trace, so fields are not drawn
+            self._log("error", f"field view: the GPU could not build the brick trace ({fp_err})", {})
+        self._bake_fine(live)
         self._refresh_handles()
         self._sync_field_shelf()
         self.viewport.update()
@@ -5685,7 +5695,7 @@ class MainWindow(QMainWindow):
             b.setAutoExclusive(True)
         label, tip = self.FIELD_TOOLS[kind]
         if self.viewport.overlay_field is None:
-            tip = "Show a field node first (its display flag), with Live Field View on. " + tip
+            tip = "Show a field node first (its display flag). " + tip
         self.notice(f"{label}: {tip}", 6000)
 
     def _field_gesture_preview(self, kind, fd) -> None:
@@ -5935,12 +5945,11 @@ class MainWindow(QMainWindow):
         except (G.GraphError, ValueError):
             return
         field_view = self._field_view_args()
-        traced = getattr(self.viewport, "traced_field", lambda: None)() is not None
 
         def work():  # on the geometry thread (B16): the drag never waits on a cook's geometry lock
-            live, err = self._live_field_of(engine, disp, frame, data, *field_view)
-            if live is not None and traced:
-                return live, None, err  # traced exactly on the GPU: no mesh to make while dragging
+            live, err, is_field = self._live_field_of(engine, disp, frame, data, field_view)
+            if is_field:
+                return live, None, err  # a field: its quick bricks, traced; no mesh while dragging
             try:
                 geo = engine.geometry(disp, frame=frame, graph=data)
             except (G.GraphError, CommandError, ValueError):
@@ -5950,7 +5959,7 @@ class MainWindow(QMainWindow):
         def apply(result):
             live, mesh, err = result
             if err:
-                self._log("error", f"live field view: {err}", {})
+                self._log("error", f"field view: {err}", {})
             if not self._handle_dragging():
                 return  # the drag ended (or was cancelled) while this cooked
             self.viewport.overlay_field = live
@@ -5960,27 +5969,50 @@ class MainWindow(QMainWindow):
 
         self.geo_jobs.submit("handle", work, apply)
 
-    def _field_view_args(self) -> tuple:
-        """What the live field view needs, read on the UI thread: on or off, and the Shapes list's hide/solo."""
-        return bool(getattr(self.viewport, "live_fields", False)), dict(self.shape_view)
+    def _field_view_args(self) -> dict:
+        """What the field view needs, read on the UI thread: the Shapes list's hide/solo."""
+        return dict(self.shape_view)
 
     @staticmethod
-    def _live_field_of(engine, node, frame, graph, live_on, shape_view):
-        """(LiveField or None, error text or None): safe on the geometry thread (no widget is touched)."""
-        if not node or not live_on:
-            return None, None
+    def _live_field_of(engine, node, frame, graph, shape_view, fine: bool = False):
+        """(LiveField or None, error text or None, whether ``node`` outputs a field): its quick brick bake (or the
+        full one with ``fine``). Safe on the geometry thread (no widget is touched)."""
+        if not node:
+            return None, None, False
         from .gl_field import live_field
 
         try:
             f = engine.field(node, frame=frame, graph=graph)
+        except Exception as e:  # noqa: BLE001 - nothing to show
+            return None, str(e), False
+        if f is None:
+            return None, None, False
+        try:
             hidden, solo = shape_view.get(node, (set(), None))
-            if f is not None and (hidden or solo):  # the Shapes list's solo and hide: the view only
+            if hidden or solo:  # the Shapes list's solo and hide: the view only
                 from ..fields.shapes import view
 
                 f = view(f, hidden, solo)
-            return live_field(node, f), None
-        except Exception as e:  # noqa: BLE001 - the mesh is still shown
-            return None, str(e)
+            from .gl_field import shown_live
+
+            return (shown_live(f) if not fine else None) or live_field(node, f, fine), None, True
+        except Exception as e:  # noqa: BLE001 - shown as an error; a field is never meshed for the view
+            return None, str(e), True
+
+    def _bake_fine(self, live) -> None:
+        """After a quick bake is shown: bake the full store (sharp edges, finer cells) on its own thread and swap
+        it in if the view still shows that field."""
+        if live is None or live.fine or self.brick_jobs is None:
+            return
+        from .gl_field import live_field
+
+        def apply(fine):
+            cur = self.viewport.overlay_field
+            if fine is not None and cur is not None and cur.field is live.field and not self._handle_dragging():
+                self.viewport.overlay_field = fine
+                self.viewport.update()
+
+        self.brick_jobs.submit("fine", lambda: live_field(live.node, live.field, True), apply)
 
     # -- keyframes and expressions in the properties pane --------------------------------------------------
     def _anim_node_of(self, owner: str) -> str | None:
@@ -6999,6 +7031,8 @@ class MainWindow(QMainWindow):
         self.stop()
         self.thread.quit()
         self.geo_jobs.close()
+        if self.brick_jobs is not None:
+            self.brick_jobs.close()
         worker, engine, autosave = self.worker, self.engine, self.autosave_path
         self.autosave_path = None
 

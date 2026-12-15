@@ -198,3 +198,77 @@ def dig_cycle(name: str = "exc") -> dict:
         "bucket_ram": keys([(1, L["bucket_ram"]), (24, L["bucket_ram"] * 0.88), (48, L["bucket_ram"] * 1.2),
                             (80, L["bucket_ram"] * 1.2), (92, L["bucket_ram"] * 0.85), (96, L["bucket_ram"])]),
     }  # fmt: skip
+
+
+# -- R2a: a hard-surface robot with a segmented tentacle tail -----------------------------------------------------
+ROBOT_SEG = 6  # tail segments
+ROBOT_GAP = 0.006  # m between neighbouring parts (shoulder to arm, segment to segment): no bind may bridge it
+
+
+def _capsule(a, b, r: float) -> dict:
+    """field_capsule params from end centre a to end centre b (its local z along a -> b)."""
+    from . import solve as K
+
+    a, b = np.asarray(a, np.float64), np.asarray(b, np.float64)
+    d = b - a
+    L = float(np.linalg.norm(d))
+    R = K.min_rot(np.array([0.0, 0.0, 1.0]), d / L)
+    return {"length": round(L, 6), "radius": r, "center": [round(float(x), 6) for x in 0.5 * (a + b)],
+            "rotation": [round(float(x), 6) for x in K.to_euler(R)]}  # fmt: skip
+
+
+def robot_points() -> dict:
+    """Named points of the robot at rest (m; +x is its left, -y its front, z up)."""
+    tail = [np.array([0.0, 0.14, 0.98])]
+    for i in range(ROBOT_SEG):  # back and curling up
+        th = np.radians(10.0 + 14.0 * i)
+        tail.append(tail[-1] + 0.13 * np.array([0.0, np.cos(th), np.sin(th)]))
+    return {"shoulder": np.array([0.27, 0.0, 1.42]), "elbow": np.array([0.56, 0.0, 1.42]),
+            "wrist": np.array([0.84, 0.0, 1.42]), "hip": np.array([0.12, 0.0, 0.9]),
+            "knee": np.array([0.12, 0.0, 0.52]), "ankle": np.array([0.12, 0.0, 0.12]), "tail": tail}  # fmt: skip
+
+
+def robot(e, name: str = "bot") -> dict:
+    """Model the robot in engine ``e`` (no rig: R2a rigs it by hand). Answers the model node and its parts.
+    Arms, legs and hands come in .L/.R pairs named for mirroring (``bot_upper_arm_L``)."""
+    P = robot_points()
+    g = ROBOT_GAP
+    boxes = {f"{name}_pelvis": {"size": [0.36, 0.22, 0.2], "center": [0, 0, 0.98]},
+             f"{name}_chest": {"size": [0.44, 0.26, 0.42], "center": [0, 0, 1.3]}}  # fmt: skip
+    caps = {f"{name}_head": _capsule([0, 0, 1.6], [0, 0, 1.72], 0.11)}
+    for s, x in (("L", 1.0), ("R", -1.0)):
+        m = np.array([x, 1.0, 1.0])
+        sh, el, wr = P["shoulder"] * m, P["elbow"] * m, P["wrist"] * m
+        hp, kn, an = P["hip"] * m, P["knee"] * m, P["ankle"] * m
+        u = np.array([x, 0.0, 0.0])
+        caps[f"{name}_upper_arm_{s}"] = _capsule(sh + (0.055 + g) * u, el - (0.05 + g / 2) * u, 0.055)
+        caps[f"{name}_forearm_{s}"] = _capsule(el + (0.05 + g / 2) * u, wr - (0.045 + g / 2) * u, 0.045)
+        boxes[f"{name}_hand_{s}"] = {
+            "size": [0.14, 0.05, 0.1],
+            "center": [round(float((wr + (0.07 + g / 2) * u)[0]), 6), 0.0, float(wr[2])],
+        }
+        dn = np.array([0.0, 0.0, -1.0])
+        caps[f"{name}_thigh_{s}"] = _capsule(hp + (0.08 + g + 0.07) * dn, kn - (0.07 + g / 2) * dn, 0.07)
+        caps[f"{name}_shin_{s}"] = _capsule(kn + (0.06 + g / 2) * dn, an - (0.06 + g / 2) * dn, 0.06)
+        boxes[f"{name}_foot_{s}"] = {
+            "size": [0.12, 0.24, 0.07],
+            "center": [round(float(an[0]), 6), -0.05, float(an[2] - 0.06 - g - 0.035)],
+        }
+    t = P["tail"]
+    for i in range(ROBOT_SEG):
+        r = 0.05 - 0.004 * i
+        d = (t[i + 1] - t[i]) / np.linalg.norm(t[i + 1] - t[i])
+        a = t[i] + (r + g / 2) * d if i else t[i] + (r + 0.02) * d
+        caps[f"{name}_tail{i + 1}"] = _capsule(a, t[i + 1] - (r + g / 2) * d, r)
+    for k, p in boxes.items():
+        e.create_node("field_box", k, p)
+    for k, p in caps.items():
+        e.create_node("field_capsule", k, p)
+    model = f"{name}_model"
+    e.create_node("field_boolean", model, {"mode": "union"})
+    names = [*boxes, *caps]
+    e.connect(names[0], "field", model, "a")
+    for k in names[1:]:
+        e.connect(k, "field", model, "b")
+    e.set_node_flag(model, "display")
+    return {"model": model, "parts": names}

@@ -22,7 +22,7 @@ from .params import ParamSpec
 FIELD_IN = Socket("field", "field")
 FIELD_OUT = Socket("field", "field")
 GEO_OUT = Socket("geometry", "geometry")
-PREVIEW_RESOLUTION = 64  # cells across for the display flag's quick mesh
+PREVIEW_RESOLUTION = 96  # cells across a field's quick brick store (the viewport's first bake, node previews)
 PREVIEW_BODY = 192  # an external shape (a sculpted Character Body): organic, so finer, or its sculpt would not show
 MAX_EXTENT = 500.0  # metres; past this the bounds are endless (a half space) and must be set by hand
 
@@ -1164,15 +1164,63 @@ def field_geometry(f: FieldModel, resolution: int, *, sharp: bool = True, quads:
     return g
 
 
+def view_bricks(f: FieldModel, cells: int, edges: bool):
+    """The field as a U1 brick store for viewing (``cells`` level-0 cells along its longest side; sharp-edge planes
+    with ``edges``), made once per field and size. The viewport traces it (app/gl_field.py) and the Spreadsheet and
+    node previews read its surface: a field is never meshed for viewing; the mesher is for export (Field to Mesh)."""
+    from ..unified.bricks import EDGE_ANGLE, BrickStore
+
+    def make():
+        lo, hi = f.bounds()
+        ext = float(np.max(np.asarray(hi, np.float64) - np.asarray(lo, np.float64)))
+        if not np.isfinite(ext) or ext <= 0:
+            raise FieldError("the field has no size (empty, or endless like a half space)")
+        if ext > MAX_EXTENT:
+            raise FieldError("the field is endless (a half space?); intersect it with a box to see it")
+        return BrickStore.from_field(f, ext / cells, edges=EDGE_ANGLE if edges else None)
+
+    return f.cached(("bricks", int(cells), bool(edges)), make)
+
+
 def preview_geometry(f: FieldModel) -> Geometry:
-    """The quick mesh the display flag and Spreadsheet show for a field node (made once per field). A poly cage
-    (or a plain union of cages) shows its own subdivided surface, the exact one its field is the distance to,
-    with sharp creases; anything else is meshed from the field."""
+    """What the Spreadsheet, node previews and ``geometry`` show for a field node: one point per surface cell of
+    its quick brick store (U2 surface view), with N and the shape that made it (made once per field). Points, not
+    a mesh: meshing is an export step (Field to Mesh)."""
+
     res = PREVIEW_BODY if f.nodes[f.root].get("kind") == "external" else PREVIEW_RESOLUTION
 
     def make():
-        g = cage_surface(f)
-        return g if g is not None else _crisp(field_geometry(f, res, who=f.root))
+        g = cage_surface(f)  # a poly cage shows its own subdivided surface, the exact one its field is the distance to
+        if g is not None:
+            return g
+        from ..unified.views import surface
+
+        try:
+            sv = surface(view_bricks(f, res, False))
+        except FieldError as e:
+            raise GraphError(f"node {f.root!r}: {e}") from None
+        g = Geometry.from_points(sv.P)
+        if len(sv.P):
+            g.set_attrib("point", "N", np.asarray(sv.N, np.float64))
+            _, owner = f.evaluate(sv.P)
+            names = np.array(f.shape_names(), dtype=object)
+            g.set_attrib("point", "shape_id", owner.astype(np.int64)[:, None], type="int")
+            g.set_attrib("point", "shape", names[owner], type="string")
+            if f.tags:  # the physical parts and their materials (Field Material), as the export mesh carries them
+                tags = f.tags
+                parts = np.array(f.shape_parts(), dtype=object)
+                mats = np.array([tags[q]["material"] if q else "" for q in parts], dtype=object)
+                g.set_attrib("point", "part", parts[owner], type="string")
+                g.set_attrib("point", "material", mats[owner], type="string")
+            from ..fields.inside import point_values
+
+            ins = point_values(f, sv.P)
+            if ins is not None:  # ring or layer number (Field Inside)
+                g.set_attrib("point", "inside", ins[:, None])
+            marks = f.marks(sv.P)
+            if marks is not None:  # scorch from damage and melting
+                g.set_attrib("point", "scorch", np.asarray(marks)[:, None])
+        return g
 
     return f.cached(("preview", res), make)
 
@@ -1228,26 +1276,6 @@ def cage_surface(f: FieldModel) -> Geometry | None:
         g.set_attrib("prim", "material", np.array([tags[q]["material"] if q else "" for q in pa], dtype=object),
                      type="string")
     return g
-
-
-def _crisp(g: Geometry) -> Geometry:
-    """The preview mesh with its points split where faces fold more than SMOOTH_ANGLE: the viewport works out
-    per-point normals, and one point shared round a sharp edge shades it as a soft roll."""
-    if not g.count("prim"):
-        return g
-    tris, prim = g.triangles()
-    if len(prim) != g.count("prim"):  # not all triangles: leave it as it is
-        return g
-    V, T, src = _split_sharp(np.asarray(g.P, np.float64), np.asarray(tris, np.int64), set(), with_source=True)
-    out = Geometry.from_polys(V, T)
-    for info in g.attrib_info("point"):
-        if info.name != "P":
-            out.set_attrib("point", info.name, np.asarray(g.attrib("point", info.name))[src], type=info.type)
-    for info in g.attrib_info("prim"):
-        out.set_attrib("prim", info.name, np.asarray(g.attrib("prim", info.name))[prim], type=info.type)
-    for info in g.attrib_info("detail"):
-        out.set_attrib("detail", info.name, g.attrib("detail", info.name), type=info.type)
-    return out
 
 
 def _split_sharp(P: np.ndarray, T: np.ndarray, creases, with_source: bool = False):
