@@ -208,6 +208,14 @@ class _CardCache:
 CARDS = _CardCache()
 
 
+# looked up once: enum arithmetic costs microseconds a node, and a 50k graph makes 50k items
+_NODE_FLAGS = (QGraphicsItem.GraphicsItemFlag.ItemIsMovable | QGraphicsItem.GraphicsItemFlag.ItemIsSelectable
+               | QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges)
+_POS_CHANGED = QGraphicsItem.GraphicsItemChange.ItemPositionHasChanged
+_SEL_CHANGED = QGraphicsItem.GraphicsItemChange.ItemSelectedHasChanged
+_WIRE_FLAGS = QGraphicsItem.GraphicsItemFlag.ItemIsSelectable
+
+
 class NodeItem(QGraphicsItem):
     """One node: drawn by render/node_look.py at the view's zoom level (far, mid or near)."""
 
@@ -230,11 +238,11 @@ class NodeItem(QGraphicsItem):
         self.look = L.State()
         self.preview = False  # near level: the result's thumbnail (P)
         self.room = float("inf")  # near level: how much it may grow below (the view keeps neighbours clear)
-        self.setFlags(QGraphicsItem.GraphicsItemFlag.ItemIsMovable | QGraphicsItem.GraphicsItemFlag.ItemIsSelectable
-                      | QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges)
+        # placed before it asks for move notices: no itemChange calls for the first place (a 50k graph opens faster)
+        self.setPos(to_view(node["pos"]))
+        self.setFlags(_NODE_FLAGS)
         # the card is drawn into a picture of its own (paint, CARDS) and reused while panning, and scaled while
         # the wheel turns: Qt's device cache would draw every card again on every zoom step
-        self.setPos(to_view(node["pos"]))
         self._tip_stale = True  # the hover text is worked out when first needed (a 50k graph opens faster)
         self._tip = ""
         self.setAcceptHoverEvents(True)
@@ -491,7 +499,7 @@ class NodeItem(QGraphicsItem):
             L.paint_node(p, self.node, self.status, self.lay, _tokens(), self.look)
 
     def itemChange(self, change, value):
-        if change == QGraphicsItem.GraphicsItemChange.ItemPositionHasChanged:
+        if change == _POS_CHANGED:
             for e in self.edges:
                 e.update_path()
             if self.box is not None and not self.box._moving:
@@ -499,7 +507,7 @@ class NodeItem(QGraphicsItem):
             view = self._view()
             if view is not None:
                 view._bounds_grew(self)
-        elif change == QGraphicsItem.GraphicsItemChange.ItemSelectedHasChanged:
+        elif change == _SEL_CHANGED:
             self.update()
         return super().itemChange(change, value)
 
@@ -519,15 +527,19 @@ class EdgeItem(QGraphicsPathItem):
         self.setZValue(-1)
         self.fixed = edge.get("fixed", False)
         self.type = a.socket_type(edge["out"])
-        self.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsSelectable, not self.fixed)
+        if not self.fixed:
+            self.setFlags(_WIRE_FLAGS)
         self.setAcceptHoverEvents(True)
         self.hover = False
         self.dot: float | None = None  # 0..1 along the wire while the target cooks
         self.dots: list[D.DotItem] = []  # reroute dots (node networks N2)
+        self.update_path()  # the hover text is set on first hover (toolTip): a 50k graph opens faster
+
+    def toolTip(self) -> str:
+        edge = self.edge
         mode = f" ({edge['mode']} coupling)" if edge.get("mode") else ""
-        self.setToolTip(f"{edge['from']} → {edge['to']}{mode}. Select and press X to remove; double-click to add "
-                        "a reroute dot")
-        self.update_path()
+        return (f"{edge['from']} → {edge['to']}{mode}. Select and press X to remove; double-click to add "
+                "a reroute dot")
 
     def shape(self):  # a wider target than the line
         from PySide6.QtGui import QPainterPathStroker
@@ -615,6 +627,7 @@ class EdgeItem(QGraphicsPathItem):
 
     def hoverEnterEvent(self, e):
         self.hover = True
+        self.setToolTip(self.toolTip())
         self.update()
 
     def hoverLeaveEvent(self, e):
@@ -1055,7 +1068,9 @@ class NodeView(QGraphicsView):
     def _has_subnets(self) -> bool:
         if getattr(self, "_subnets_gen", None) != self._model_gen_graph:
             self._subnets_gen = self._model_gen_graph
-            self._subnets = any(n.get("kind") == "subnet" for n in self._node_src.values())
+            # subnet nodes are made only by nets.view, for a graph with nets: no nets, no scan of every node
+            self._subnets = bool((self._graph or {}).get("nets")) and any(
+                n.get("kind") == "subnet" for n in self._node_src.values())
         return self._subnets
 
     def _add_edge(self, e: dict, shown_nodes: dict) -> EdgeItem | None:
