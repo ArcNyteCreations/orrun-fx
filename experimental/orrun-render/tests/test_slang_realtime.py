@@ -1,4 +1,5 @@
-"""FR4 on Slang (the real-time viewport frame) against the Warp renderer's FR4 on CPU, on Mesa lavapipe: the cache
+"""FR4 on Slang (the real-time viewport frame) against the retired Warp renderer's FR4 on CPU (frozen
+once: warp_ref.py, tests/data/warp_ref/rt_*.npz), on Mesa lavapipe: the cache
 layout on brick facings is the same, the cache learns the same light, the denoised 1-spp frame is as close to the
 converged picture as Warp's, AgX matches display.py, and a moving instance gets the right motion vectors."""
 from __future__ import annotations
@@ -28,40 +29,51 @@ def _scene(size=48):
     return scene_for("hard", size, "diffuse", bricks=u0_bricks("hard"))
 
 
-@pytest.fixture(scope="module")
-def pair():
+def _warp_fr4(sc) -> dict:
+    """The retired Warp renderer's FR4 on CPU over the same frames (captured once: warp_ref.py)."""
     from orrunrender.denoise import Denoiser
     from orrunrender.render import Renderer
+
+    w = Renderer(sc, device="cpu", cache=True)
+    dn = Denoiser(w)
+    wi = None
+    for f in range(FRAMES):
+        w.update_cache()
+        w.reset()
+        w.render(1, seed=f, chunk=1, _image=False)
+        wi = dn()
+    d, fc = w.cache.data, w.cache.field
+    n = fc.n_entries
+    return {"layout": np.array([fc.res, fc.n_entries, fc.n_samples]),
+            "e": d.e.numpy()[2 * d.f_base:2 * (d.f_base + n)][0::2], "cnt": d.cnt.numpy()[2 * d.f_base:2 * (d.f_base + n)][0::2],
+            "denoised": np.asarray(wi)}
+
+
+@pytest.fixture(scope="module")
+def pair():
+    from warp_ref import warp_ref
 
     from orrunrender.slang import SlangRenderer
     from orrunrender.slang.realtime import RealtimeFrame
 
     sc = _scene()
     rf = RealtimeFrame(SlangRenderer(sc, "vulkan"))
-    w = Renderer(sc, device="cpu", cache=True)
-    dn = Denoiser(w)
-    for f in range(FRAMES):
+    for _ in range(FRAMES):
         rf.frame()
-        w.update_cache()
-        w.reset()
-        w.render(1, seed=f, chunk=1, _image=False)
-        wi = dn()
+    w = warp_ref("rt_fr4_hard48", lambda: _warp_fr4(sc))
     ref = SlangRenderer(sc, "vulkan").render(256, seed=7)
-    return rf, w, wi, ref
+    return rf, w, w["denoised"], ref
 
 
 def test_cache_layout_matches_warp(pair):
     rf, w, _, _ = pair
-    fc = w.cache.field
-    assert (rf.layout.res, rf.layout.n_entries, rf.layout.n_samples) == (fc.res, fc.n_entries, fc.n_samples)
+    assert (rf.layout.res, rf.layout.n_entries, rf.layout.n_samples) == tuple(int(v) for v in w["layout"])
 
 
 def test_cache_learns_the_same_light(pair):
     rf, w, _, _ = pair
-    d = w.cache.data
-    n = w.cache.field.n_entries
-    ew = d.e.numpy()[2 * d.f_base:2 * (d.f_base + n)][0::2]
-    cw = d.cnt.numpy()[2 * d.f_base:2 * (d.f_base + n)][0::2]
+    ew, cw = w["e"], w["cnt"]
+    n = len(ew)
     es = rf.cache_irradiance()
     m = (cw > 0) & (es[:, 3] > 0)
     assert m.sum() > 0.4 * n
