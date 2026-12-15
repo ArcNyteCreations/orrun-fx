@@ -6,7 +6,8 @@ The real app window (Stage layout) with the viewport at 1920 x 1080 device pixel
 - present: the native surface presents (``present_mode == "swapchain"``);
 - 1080p30: Rendered (Orrun Render's Slang real-time path tracing of a field) under 33.3 ms of GPU per frame;
   Solid and Lit are reported;
-- glass: the Stage's GPU glass (blur, probe, shapes, widget pictures) within ``glass_tokens.BUDGET_MS``;
+- glass: the Stage's GPU glass (blur, probe, shapes, widget pictures) within ``glass_tokens.BUDGET_MS`` in every view, measured
+  as shipped (whole frames with and without the chrome, one submission each; the split stamps are reported too);
 - clicks: a real mouse click (Windows SendInput) on a view-mode button over the native window reaches the button;
 - the screen: a grab of the screen matches the off-screen picture (reported, not gated: a flip-model swapchain may
   not show in GDI grabs);
@@ -77,6 +78,28 @@ def main(out: Path) -> int:
                 "scene_p95_ms": round(sorted(scene)[int(0.95 * (len(scene) - 1))], 3) if scene else None,
                 "glass_stages": stages[len(stages) // 2] if stages else None}
 
+    def inline(sec: float) -> float | None:
+        """The glass's cost as shipped: whole frames (one submission, no split) with and without the chrome,
+        alternating, difference of the medians."""
+        vp.timing = "inline"
+        on, off = [], []
+        end = time.perf_counter() + sec
+        i = 0
+        while time.perf_counter() < end:
+            vp.skip_glass = bool(i % 2)
+            i += 1
+            vp.request_frame()
+            pump(0.0)
+            app.processEvents()
+            g = vp.gpu_ms()
+            if g is not None and i > 2:
+                (off if vp.skip_glass else on).append(g[0])
+        vp.skip_glass = False
+        vp.timing = True
+        if len(on) < 3 or len(off) < 3:
+            return None
+        return round(statistics.median(on) - statistics.median(off), 3)
+
     def mode(k: str) -> None:  # through the leg's button, as a user does (the leg latches it)
         b = getattr(win.stage, "view_buttons", {}).get(k) if getattr(win, "stage", None) is not None else None
         if b is not None:
@@ -91,6 +114,7 @@ def main(out: Path) -> int:
     # Solid, empty stage
     mode("solid")
     rep["solid"] = frames(3.0)
+    rep["solid"]["glass_inline_ms"] = inline(3.0)
     shot("solid-stage")
     # Lit: the fluid tank
     from orrunfx.scene.presets import fluid_tank_gate
@@ -99,6 +123,7 @@ def main(out: Path) -> int:
     mode("lit")
     pump(0.5)
     rep["lit"] = frames(3.0)
+    rep["lit"]["glass_inline_ms"] = inline(3.0)
     shot("lit-tank")
     # Rendered: a field (brick store) path traced in real time
     from orrunfx.app import gl_field as GF
@@ -125,6 +150,7 @@ def main(out: Path) -> int:
             mode("rendered")
             pump(1.0)
             rep["rendered"] = frames(5.0)
+            rep["rendered"]["glass_inline_ms"] = inline(5.0)
             shot("field-rendered")
         else:
             rep["rendered"] = {"error": "Rendered not offered"}
@@ -149,7 +175,9 @@ def main(out: Path) -> int:
     gates = {
         "swapchain": rep["present_mode"] == "swapchain",
         "rendered_1080p30": isinstance(rep.get("rendered"), dict) and (rep["rendered"].get("scene_ms") or 1e9) <= 33.3,
-        "glass_budget": (rep["solid"].get("glass_ms") or 1e9) <= GT.BUDGET_MS,
+        # every view: the glass as shipped (inline difference; the split stamps idle the GPU between submissions)
+        "glass_budget": all((rep[k].get("glass_inline_ms") if rep[k].get("glass_inline_ms") is not None else 1e9)
+                            <= GT.BUDGET_MS for k in ("solid", "lit", "rendered") if "error" not in rep.get(k, {})),
         "click_reaches_widget": rep["click"].get("ok") is True,
     }
     rep["gates"] = gates

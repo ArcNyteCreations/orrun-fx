@@ -125,7 +125,9 @@ class VkSurfaceWidget(QWidget):
         self.chrome = ChromeLayer(self, skip=(self._native,))
         self._glass = None
         self._present = None
-        self.timing = False  # True: GPU timestamps per frame (gpu_ms: the 4090 gate's budgets)
+        self.timing = False  # True: GPU timestamps per frame, glass split off (gpu_ms: the 4090 gate's budgets);
+        # "inline": one stamp pair around the whole frame as shipped (no split), for with/without-glass differences
+        self.skip_glass = False  # timing runs only: the frame without its chrome (the baseline of that difference)
         self._timer = None
 
     # -- the device ----------------------------------------------------------------------------------------------
@@ -261,7 +263,7 @@ class VkSurfaceWidget(QWidget):
 
         dpr = self.devicePixelRatioF()
         layers = self.chrome.layers(self.device, dpr)
-        if not layers:
+        if not layers or self.skip_glass:
             return tex
         t0 = time.perf_counter()
         out = self._present
@@ -295,7 +297,7 @@ class VkSurfaceWidget(QWidget):
             enc.write_timestamp(self._timer, 0)
         tex = self.encode_frame(enc, w, h)
         small = self._backdrop_encode(enc, tex)  # the shot alone: no glass in the copies
-        if self.timing:  # the scene finishes first, so the glass's time is its own (timing runs only)
+        if self.timing is True:  # the scene finishes first, so the glass's time is its own (timing runs only)
             enc.write_timestamp(self._timer, 1)
             dev.submit_command_buffer(enc.finish())
             dev.wait()
@@ -303,6 +305,9 @@ class VkSurfaceWidget(QWidget):
             enc.write_timestamp(self._timer, 2)
         tex = self._compose_chrome(enc, tex)
         if self.timing:
+            if self.timing == "inline":
+                enc.write_timestamp(self._timer, 1)
+                enc.write_timestamp(self._timer, 2)
             enc.write_timestamp(self._timer, 3)
         if on_surface:
             img = self._surf.acquire_next_image()
@@ -328,7 +333,8 @@ class VkSurfaceWidget(QWidget):
         self.frame_done(self.frame_ms)
 
     def gpu_ms(self) -> tuple[float, float] | None:
-        """(scene, glass) GPU milliseconds of the last shown frame (``timing`` on; waits for the device)."""
+        """(scene, glass) GPU milliseconds of the last shown frame (``timing`` on; waits for the device). With
+        ``timing == "inline"`` the first is the whole frame and the second ~0."""
         if self._timer is None:
             return None
         self.device.wait()
