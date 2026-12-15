@@ -28,6 +28,9 @@ SHADER = Path(__file__).with_name("shaders") / "glass.slang"
 MAX_SLOTS = 512  # probe slots (glass shapes alive at once)
 SHAPE_DTYPE = np.dtype([("box", "<f4", 4), ("tint", "<f4", 4), ("first", "<i4"), ("count", "<i4"), ("slot", "<i4"),
                         ("flags", "<i4"), ("band", "<f4"), ("px", "<f4"), ("glint_run", "<f4"), ("tri_first", "<i4")])
+BLUR_CELL = 16  # the blur's footprint mask: one cell per 16x16 frame pixels
+BLUR_REACH_PX = 96  # how far the dual-Kawase chain reads past a pixel (~80 px at 4 passes), as a margin
+PICTURE_TILE = 32  # pictures are drawn as runs of inked 32 px tiles (an L's picture is mostly empty box)
 GROW_PX = 2.0  # the drawn triangles reach this far past the outline (its anti-aliased edge)
 FOCUSED, BED, FROSTED, ADAPT, NEW = 1, 2, 4, 8, 16
 FROST = {"chrome": "frost.chrome", "plate": "glass.plate", "drawer": "frost.drawer"}  # stage.glass.FROST
@@ -54,6 +57,7 @@ class GlassLayer:
     picture: object = None  # an RGBA8 premultiplied texture, or None
     rect: tuple[float, float, float, float] = (0, 0, 0, 0)  # where the picture goes (frame pixels)
     opacity: float = 1.0
+    tiles: np.ndarray | None = None  # (n, 4) inked parts of the picture, picture pixels (None: all of it)
 
 
 def grow(points: np.ndarray, by: float) -> np.ndarray:
@@ -187,9 +191,11 @@ class GlassCompositor:
                   for a, b in sizes[:-1]]
             lv = self._blur["levels"] = (down, up)
             self._blur["size"] = key
+            self._blur["clear"] = True  # tiles skip most of each level: start them at zero, not at old memory
+            self._blur["tiles"] = {}
         return lv
 
-    def _pass(self, enc, kernel: str, src, dst) -> None:
+    def _pass(self, enc, kernel: str, src, dst, tiles=None) -> None:
         spy = self.spy
         k = self._kernel(kernel)
         with enc.begin_compute_pass() as cp:
@@ -203,17 +209,96 @@ class GlassCompositor:
             b["dst_size"] = spy.int2(dst.width, dst.height)
             b["offset"] = float(GT.BLUR_OFFSET)
             b["pad"] = 0.0
-            cp.dispatch([dst.width, dst.height, 1])
+            if tiles is None:
+                tiles = self._all_tiles(dst.width, dst.height)
+            buf, n = tiles
+            b["tiles"] = buf
+            cp.dispatch([8 * n, 8, 1])
 
-    def blur(self, enc, target):
-        """The target blurred: (half-res result, the coarsest level)."""
-        down, up = self._levels(target.width, target.height)
+    def _tile_buffer(self, t: np.ndarray):
+        t = np.ascontiguousarray(t, np.int32).reshape(-1, 2)
+        if not len(t):
+            t = np.zeros((1, 2), np.int32)
+        return self.dev.create_buffer(element_count=len(t), struct_size=8, data=t,
+                                      usage=self.spy.BufferUsage.shader_resource), len(t)
+
+    def _all_tiles(self, w: int, h: int):
+        key = ("all", w, h)
+        cache = self._blur.setdefault("tiles", {})
+        if key not in cache:
+            ty, tx = np.mgrid[0:(h + 7) // 8, 0:(w + 7) // 8]
+            cache[key] = self._tile_buffer(np.stack([tx.ravel(), ty.ravel()], 1))
+        return cache[key]
+
+    @staticmethod
+    def footprint(polys: list[np.ndarray], w: int, h: int) -> np.ndarray:
+        """Which BLUR_CELL cells of a w x h frame the blur must fill: the polygons and the probe's 4x4 taps over
+        each one's box, grown by BLUR_REACH_PX."""
+        from PySide6.QtCore import QPointF, Qt
+        from PySide6.QtGui import QBrush, QImage, QPainter, QPen, QPolygonF
+
+        cw, ch = -(-w // BLUR_CELL), -(-h // BLUR_CELL)
+        img = QImage(cw, ch, QImage.Format.Format_Grayscale8)
+        img.fill(0)
+        p = QPainter(img)
+        p.setPen(QPen(Qt.GlobalColor.white, 2.0))  # partly covered cells count
+        p.setBrush(QBrush(Qt.GlobalColor.white))
+        for pts in polys:
+            p.drawPolygon(QPolygonF([QPointF(float(x) / BLUR_CELL, float(y) / BLUR_CELL) for x, y in pts]))
+            lo, hi = np.min(pts, 0), np.max(pts, 0)
+            for k in range(16):  # glass.slang probe(): lerp(box.xy, box.zw, (x, y) + 0.5) / 4)
+                t = lo + (hi - lo) * (np.array([k % 4, k // 4]) + 0.5) / 4.0
+                p.drawPoint(QPointF(float(t[0]) / BLUR_CELL, float(t[1]) / BLUR_CELL))
+        p.end()
+        m = np.frombuffer(img.constBits(), np.uint8, img.sizeInBytes()).reshape(ch, -1)[:, :cw] > 0
+        k = -(-BLUR_REACH_PX // BLUR_CELL)
+        for axis in (0, 1):  # dilate by k cells (max filter, separable)
+            g = m.copy()
+            for d in range(1, k + 1):
+                g |= np.roll(m, d, axis) | np.roll(m, -d, axis)  # rolled-in edges are frame borders: harmless
+            m = g
+        return m
+
+    def _level_tiles(self, mask: np.ndarray, w: int, h: int, dw: int, dh: int) -> np.ndarray:
+        """The 8x8 tiles of a dw x dh level (of a w x h frame) over any marked cell."""
+        sat = np.zeros((mask.shape[0] + 1, mask.shape[1] + 1), np.int64)
+        sat[1:, 1:] = mask.cumsum(0).cumsum(1)
+        tx, ty = np.arange((dw + 7) // 8), np.arange((dh + 7) // 8)
+        fx, fy = w / dw, h / dh
+        c0x = np.clip((tx * 8 * fx // BLUR_CELL).astype(int), 0, mask.shape[1])
+        c1x = np.clip(np.ceil((tx + 1) * 8 * fx / BLUR_CELL).astype(int), 0, mask.shape[1])
+        c0y = np.clip((ty * 8 * fy // BLUR_CELL).astype(int), 0, mask.shape[0])
+        c1y = np.clip(np.ceil((ty + 1) * 8 * fy / BLUR_CELL).astype(int), 0, mask.shape[0])
+        hit = (sat[c1y][:, c1x] - sat[c0y][:, c1x] - sat[c1y][:, c0x] + sat[c0y][:, c0x]) > 0
+        yy, xx = np.nonzero(hit)
+        return np.stack([xx, yy], 1)
+
+    def blur(self, enc, target, polys: list[np.ndarray] | None = None):
+        """The target blurred: (half-res result, the coarsest level). With ``polys`` (frame-pixel polygons) only
+        their footprint is filled: what the glass and its probe read."""
+        w, h = target.width, target.height
+        down, up = self._levels(w, h)
+        if self._blur.pop("clear", False):
+            for t in down + up:
+                enc.clear_texture_float(t, clear_value=[0.0, 0.0, 0.0, 0.0])
+        tiles: dict = {}
+        if polys:
+            mask = self.footprint(polys, w, h)
+            key = (w, h, mask.shape, mask.tobytes())
+            cache = self._blur.setdefault("tiles", {})
+            if cache.get("mask_key") != key:  # the glass rarely moves: tiles kept while it holds still
+                cache.clear()
+                cache["mask_key"] = key
+                cache["levels"] = {(t.width, t.height): self._tile_buffer(self._level_tiles(mask, w, h, t.width,
+                                                                                             t.height))
+                                   for t in down}
+            tiles = cache["levels"]
         src = target
         for d in down:
-            self._pass(enc, "kawase_down", src, d)
+            self._pass(enc, "kawase_down", src, d, tiles.get((d.width, d.height)))
             src = d
         for u in reversed(up):
-            self._pass(enc, "kawase_up", src, u)
+            self._pass(enc, "kawase_up", src, u, tiles.get((u.width, u.height)))
             src = u
         return src, down[-1]
 
@@ -280,7 +365,7 @@ class GlassCompositor:
         if self.stamps is not None:
             enc.write_timestamp(self.stamps, 0)
         if shapes and frost:
-            half, coarse = self.blur(enc, target)
+            half, coarse = self.blur(enc, target, [s.points for _, s in shapes])
         if self.stamps is not None:
             enc.write_timestamp(self.stamps, 1)
         if half is None:  # no frost anywhere: any texture stands in (never sampled)
@@ -310,6 +395,7 @@ class GlassCompositor:
                                              "min_depth": 0.0, "max_depth": 1.0})],
                  "scissor_rects": [spy.ScissorRect({"min_x": 0, "min_y": 0, "max_x": w, "max_y": h})]}
         si = 0
+        tile_px = 0.0
         for layer in layers:
             for _ in [s for s in layer.shapes if len(s.points) >= 3]:
                 cur = spy.ShaderCursor(rp.bind_pipeline(self._pipeline("glass", target.format)))
@@ -333,7 +419,14 @@ class GlassCompositor:
                 si += 1
             if layer.picture is not None:
                 x0, y0, x1, y1 = (float(v) for v in layer.rect)
-                if x1 > x0 and y1 > y0:
+                t = (np.asarray(layer.tiles, np.float32).reshape(-1, 4) if layer.tiles is not None
+                     else np.array([[0, 0, x1 - x0, y1 - y0]], np.float32))
+                if x1 > x0 and y1 > y0 and len(t):
+                    t = t + np.array([x0, y0, x0, y0], np.float32)
+                    tbuf = self.dev.create_buffer(element_count=len(t), struct_size=16, data=t,
+                                                  usage=spy.BufferUsage.shader_resource)
+                    self._keep.append(tbuf)
+                    tile_px += float(np.sum((t[:, 2] - t[:, 0]) * (t[:, 3] - t[:, 1])))
                     cur = spy.ShaderCursor(rp.bind_pipeline(self._pipeline("layer", target.format)))
                     lb = cur["L"]
                     lb["img"] = layer.picture
@@ -341,14 +434,14 @@ class GlassCompositor:
                     lb["frame"] = spy.float2(w, h)
                     lb["opacity"] = float(layer.opacity)
                     lb["pad"] = 0.0
+                    lb["tiles"] = tbuf
                     rp.set_render_state(state)
-                    rp.draw({"vertex_count": 6})
+                    rp.draw({"vertex_count": 6 * len(t)})
         rp.end()
         if self.stamps is not None:
             enc.write_timestamp(self.stamps, 3)
-        self.last = {"shapes": len(shapes), "layers": len(layers), "triangles": ntri,
-                     "picture_px": int(sum((lay.rect[2] - lay.rect[0]) * (lay.rect[3] - lay.rect[1])
-                                           for lay in layers if lay.picture is not None))}
+        self.last = {"shapes": len(shapes), "layers": len(layers), "triangles": ntri, "picture_px": int(tile_px),
+                     "blur_tiles": int(sum(n for k, (_b, n) in self._blur.get("tiles", {}).get("levels", {}).items()))}
 
     def stage_ms(self) -> dict | None:
         """GPU ms of the last compose's stages (``stamps`` set, after the frame was waited for)."""

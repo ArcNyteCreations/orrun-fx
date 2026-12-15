@@ -45,8 +45,27 @@ class _Hide(QGraphicsEffect):
             self.layer.mark(self.widget)
 
 
+def ink_tiles(alpha: np.ndarray) -> np.ndarray:
+    """The inked PICTURE_TILE tiles of a picture's alpha, merged into runs along each tile row: (n, 4) x0, y0,
+    x1, y1 in its pixels."""
+    from .glass import PICTURE_TILE as T
+
+    h, w = alpha.shape
+    th, tw = -(-h // T), -(-w // T)
+    pad = np.zeros((th * T, tw * T), bool)
+    pad[:h, :w] = alpha > 0
+    occ = pad.reshape(th, T, tw, T).any(axis=(1, 3))
+    runs = []
+    for j in range(th):
+        row = np.concatenate([[False], occ[j], [False]])
+        d = np.diff(row.astype(np.int8))
+        for a, b in zip(np.nonzero(d == 1)[0], np.nonzero(d == -1)[0], strict=True):
+            runs.append((a * T, j * T, min(b * T, w), min((j + 1) * T, h)))
+    return np.asarray(runs, np.float32).reshape(-1, 4)
+
+
 class _Entry:
-    __slots__ = ("dirty", "tex", "size", "shapes", "effect", "ink")
+    __slots__ = ("dirty", "tex", "size", "shapes", "effect", "ink", "tiles")
 
     def __init__(self, effect):
         self.dirty = True
@@ -55,6 +74,7 @@ class _Entry:
         self.shapes: list[dict] = []
         self.effect = effect
         self.ink = (0, 0, 0, 0)  # the picture's inked box (px in the widget's picture)
+        self.tiles = None  # (n, 4) inked runs of tiles inside that box (px from its corner)
 
 
 class ChromeLayer(QObject):
@@ -141,13 +161,14 @@ class ChromeLayer(QObject):
         a = np.frombuffer(img.constBits(), np.uint8, count=img.sizeInBytes()).reshape(ph, img.bytesPerLine())
         a = np.array(a[:, :4 * pw], np.uint8, copy=True).reshape(ph, pw, 4)
         ink_r, ink_c = np.nonzero(a[..., 3].any(axis=1)), np.nonzero(a[..., 3].any(axis=0))
-        en.tex, en.ink = None, (0, 0, 0, 0)
+        en.tex, en.ink, en.tiles = None, (0, 0, 0, 0), None
         if len(ink_r[0]):  # only the inked part goes to the GPU (an L's picture is mostly empty box)
             y0, y1, x0, x1 = ink_r[0][0], ink_r[0][-1] + 1, ink_c[0][0], ink_c[0][-1] + 1
             a = np.ascontiguousarray(a[y0:y1, x0:x1])
             en.tex = device.create_texture(format=spy.Format.rgba8_unorm, width=x1 - x0, height=y1 - y0,
                                            usage=spy.TextureUsage.shader_resource, data=a)
             en.ink = (int(x0), int(y0), int(x1), int(y1))
+            en.tiles = ink_tiles(a[..., 3])
         en.shapes = rec
         en.size = (pw, ph)
         en.dirty = False
@@ -172,7 +193,7 @@ class ChromeLayer(QObject):
             shapes = [GlassShape(np.asarray(s["points"], np.float32) + (ox, oy), s["tier"], s["focused"], s["bed"],
                                  s["adapt"], s["band"], key=(id(c), i)) for i, s in enumerate(en.shapes)]
             x0, y0, x1, y1 = en.ink
-            out.append(GlassLayer(shapes, en.tex, (ox + x0, oy + y0, ox + x1, oy + y1)))
+            out.append(GlassLayer(shapes, en.tex, (ox + x0, oy + y0, ox + x1, oy + y1), tiles=en.tiles))
         return out
 
     def drop_textures(self) -> None:

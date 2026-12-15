@@ -23,12 +23,17 @@ struct Blur {
     int2 dst_size;
     float offset;
     float pad;
+    StructuredBuffer<int2> tiles;  // 8x8 destination tiles to fill (the glass's footprint plus the blur's reach)
 };
 ParameterBlock<Blur> B;
 
+// one thread group per listed tile: the rest of the level is never read under a glass shape
+int2 blur_px(uint3 gid, uint3 gtid) { return B.tiles[gid.x] * 8 + int2(gtid.xy); }
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void kawase_down(uint3 tid : SV_DispatchThreadID) {
+void kawase_down(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID) {
+    uint3 tid = uint3(blur_px(gid, gtid), 0);
     if (any(int2(tid.xy) >= B.dst_size)) return;
     float2 uv = (float2(tid.xy) + 0.5) * B.dst_texel;
     float2 h = B.src_texel * (0.5 + B.offset);
@@ -42,7 +47,8 @@ void kawase_down(uint3 tid : SV_DispatchThreadID) {
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void kawase_up(uint3 tid : SV_DispatchThreadID) {
+void kawase_up(uint3 gid : SV_GroupID, uint3 gtid : SV_GroupThreadID) {
+    uint3 tid = uint3(blur_px(gid, gtid), 0);
     if (any(int2(tid.xy) >= B.dst_size)) return;
     float2 uv = (float2(tid.xy) + 0.5) * B.dst_texel;
     float2 h = B.src_texel * (0.5 + B.offset);
@@ -312,6 +318,7 @@ struct Layer {
     float2 frame;
     float opacity;
     float pad;
+    StructuredBuffer<float4> tiles;  // the inked parts of the picture (frame pixels): six vertices each
 };
 ParameterBlock<Layer> L;
 
@@ -322,10 +329,12 @@ struct LOut {
 
 [shader("vertex")]
 LOut layer_vs(uint vid : SV_VertexID) {
-    float2 c = float2(float(vid == 1 || vid == 2 || vid == 4), float(vid == 2 || vid == 4 || vid == 5));
-    float2 p = lerp(L.rect.xy, L.rect.zw, c);
+    uint k = vid % 6;
+    float4 t = L.tiles[vid / 6];
+    float2 c = float2(float(k == 1 || k == 2 || k == 4), float(k == 2 || k == 4 || k == 5));
+    float2 p = lerp(t.xy, t.zw, c);
     LOut o;
-    o.uv = c;
+    o.uv = (p - L.rect.xy) / max(L.rect.zw - L.rect.xy, float2(1e-6));
     float2 ndc = float2(p.x / L.frame.x * 2.0 - 1.0, 1.0 - p.y / L.frame.y * 2.0);
     o.pos = float4(ndc.x, ndc.y, 0.0, 1.0);
     return o;
