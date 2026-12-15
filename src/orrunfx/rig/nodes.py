@@ -154,6 +154,7 @@ def _pose(ctx, inputs, p):
             pose = sv.pose(K.values_at(ch, ctx.frame), ctx.frame, ctx.fps)
             out = D.posed(f, rig, pose, ctx.node_id)
             info = {
+                "soft": D.soft_info(out),
                 "mode": "kinematic",
                 "rows": pose.rows,
                 "values": pose.values,
@@ -212,6 +213,7 @@ def _physical(ctx, f: FieldModel, rig: dict, sv: K.Solver, ch: dict, p: dict):
     pose.extra = sv._piston_parts({**{b: K.IDENT for b in rig["bodies"]}, **got["T"]})
     out = D.posed(f, rig, pose, ctx.node_id, got["rocks"])
     return out, {
+        "soft": D.soft_info(out),
         "mode": "physical",
         "rows": got["rows"],
         "values": pose.values,

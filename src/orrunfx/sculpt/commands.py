@@ -1,0 +1,221 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Sculpt mode commands (M3, MCP group ``sculpt``): add a stroke to a Sculpt Layer, list and change the layer stack,
+read a body's joints, tissues and corrective angles. Stage's Sculpt mode calls the same commands, so an agent can
+sculpt and undo the same way. Each stroke is one undo step.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+
+from .brushes import Stroke, StrokeError
+from .layer import TARGETS
+
+SCULPT_COMMANDS = ("sculpt_stroke", "sculpt_layers", "sculpt_layer_add", "sculpt_layer_set", "sculpt_body")
+SCULPT_READS = ("sculpt_layers", "sculpt_body")
+LAYER_SETTINGS = ("opacity", "tissue", "driver", "cell", "name")
+
+
+def _err(msg: str):
+    from ..core.commands import CommandError
+
+    return CommandError(msg)
+
+
+class SculptCommands:
+    """Sculpt mode's commands; mixed into the Engine (core/commands.py)."""
+
+    if TYPE_CHECKING:
+        scene: Any
+
+        def field(self, node: str, frame: float = 0.0, graph: dict | None = None) -> Any: ...
+        def _edit(self, label: str, change: Callable) -> Any: ...
+
+    # -- reading ----------------------------------------------------------------------------------------------------
+    def _node(self, node: str) -> dict:
+        g = self.scene.graph
+        if node not in g["nodes"]:
+            raise _err(f"no node {node!r}")
+        return g["nodes"][node]
+
+    def _upstream(self, node: str) -> str | None:
+        for lk in self.scene.graph.get("links", []):
+            if lk["to"] == node and lk["in"] == "field":
+                return lk["from"]
+        return None
+
+    def _stack(self, node: str) -> list[str]:
+        """The Sculpt Layer nodes ending at ``node`` (the layer stack), first to last."""
+        out = []
+        cur: str | None = node
+        while cur is not None and self.scene.graph["nodes"].get(cur, {}).get("type") == "sculpt_layer":
+            out.append(cur)
+            cur = self._upstream(cur)
+        return out[::-1]
+
+    def sculpt_layers(self, node: str) -> dict:
+        """The layer stack ending at ``node``: each layer's name, tissue, opacity, driver, stroke count, keys, and
+        the field under the stack (``base``)."""
+        self._node(node)
+        stack = self._stack(node)
+        base = self._upstream(stack[0]) if stack else node
+        rows = []
+        for n in stack:
+            p = self.scene.graph["nodes"][n]["params"]
+            strokes = json.loads(p.get("strokes") or "[]")
+            keys = sorted({s["key"] for s in strokes if s.get("key") is not None})
+            rows.append({"name": n, "tissue": p.get("tissue", "surface"), "opacity": p.get("opacity", 1.0),
+                         "driver": p.get("driver", ""), "strokes": len(strokes), "keys": keys,
+                         "bypass": bool(self.scene.graph["nodes"][n].get("bypass", False))})  # fmt: skip
+        return {"base": base, "layers": rows}
+
+    def sculpt_body(self, node: str) -> dict:
+        """What Sculpt mode needs to know about the body ``node`` outputs: joints, muscles, the pose's joint angles,
+        and whether it is a body at all (a plain field sculpts on its surface only)."""
+        from ..core.sculpt_nodes import body_of
+        from .body import joint_angle
+
+        f = self.field(node)
+        if f is None:
+            raise _err(f"{node!r} does not output a field")
+        b = body_of(f)
+        if b is None:
+            return {"body": False, "tissues": ["surface"]}
+        st = b.state
+        return {"body": True, "tissues": list(TARGETS[1:]), "joints": list(st.ch.skeleton.joints),
+                "muscles": list(st.muscle_names), "angles": {j: joint_angle(st, j) for j in st.pose},
+                "lengths": st.lengths}  # fmt: skip
+
+    # -- changing ---------------------------------------------------------------------------------------------------
+    def sculpt_layer_add(self, node: str, tissue: str = "surface", name: str = "") -> dict:
+        """Start a new Sculpt Layer after ``node`` (the display moves to it). ``tissue``: where its strokes land
+        on a Character Body (surface, bone, muscle, fat, skin, detail)."""
+        if tissue not in TARGETS:
+            raise _err(f"tissue must be one of {', '.join(TARGETS)}")
+        self._node(node)
+        if self.field(node) is None:
+            raise _err(f"{node!r} does not output a field: sculpt a field node")
+        out = {}
+
+        def change(g):
+            from ..fields.commands import _insert_after
+
+            nid = g.add_node("sculpt_layer", g.unique_id(name or f"{node}_sculpt", numbered=not name), {})
+            g.set_param(nid, "tissue", tissue)
+            _insert_after(g, node, nid, "field")
+            out["layer"] = nid
+
+        self._edit(f"Sculpt layer ({tissue})", change)
+        return out
+
+    def sculpt_layer_set(self, layer: str, **settings) -> dict:
+        """Change a layer: ``opacity`` (-2..2), ``tissue``, ``driver`` (a joint whose angle blends in its keyed
+        strokes), ``cell`` (metres, 0 automatic)."""
+        n = self._node(layer)
+        if n["type"] != "sculpt_layer":
+            raise _err(f"{layer!r} is not a Sculpt Layer node")
+        extra = set(settings) - set(LAYER_SETTINGS)
+        if extra:
+            raise _err(f"unknown settings {sorted(extra)}; a layer takes {', '.join(LAYER_SETTINGS)}")
+        settings.pop("name", None)
+
+        def change(g):
+            for k, v in settings.items():
+                g.set_param(layer, k, v)
+
+        self._edit("Sculpt layer settings", change)
+        return {"layer": layer, **settings}
+
+    def sculpt_stroke(self, node: str, stroke: dict, layer: str | None = None, tissue: str | None = None,
+                      driver: str | None = None, new_layer: bool = False) -> dict:
+        """Add one stroke to a Sculpt Layer: ``stroke`` is {brush, radius, strength, dabs: [[x, y, z, pressure],
+        ...] in world space as the view shows the field now, invert, falloff, symmetry ("x"), radial, stamp, height,
+        cavity, ...} (docs/SCULPT_MODE.md). It goes into ``layer``, or into ``node`` when that is a Sculpt Layer, or
+        into a new layer after ``node`` (with ``tissue`` and ``driver``; ``new_layer`` asks for one even when ``node`` is a
+        Sculpt Layer). On a Character Body the dabs are moved back into the
+        layer's rest frames, so the stroke stays where it was made when the body is posed again; a layer with a
+        driver joint records the joint's angle now as the stroke's key (a pose corrective)."""
+        from ..core.sculpt_nodes import body_of
+        from .body import Frames, joint_angle
+
+        try:
+            st = Stroke.from_dict(stroke)
+        except StrokeError as e:
+            raise _err(str(e)) from None
+        if not len(st.dabs):
+            raise _err("a stroke needs at least one dab")
+        self._node(node)
+        is_layer = self.scene.graph["nodes"][node]["type"] == "sculpt_layer"
+        target = layer or (node if is_layer and not new_layer else None)
+        if tissue is not None and tissue not in TARGETS:
+            raise _err(f"tissue must be one of {', '.join(TARGETS)}")
+        if target is None:  # a new layer after node: made in the same undo step as its first stroke
+            p = {"tissue": tissue or "surface", "frames": "", "strokes": "[]", "driver": driver or ""}
+            under = node
+        else:
+            n = self._node(target)
+            if n["type"] != "sculpt_layer":
+                raise _err(f"{target!r} is not a Sculpt Layer node")
+            p = n["params"]
+            under = self._upstream(target)
+        f = self.field(under) if under else None
+        if f is None:
+            raise _err(f"there is no field under {target or node!r} to sculpt")
+        body = body_of(f)
+        data = st.to_dict()
+        frames_text = p.get("frames", "")
+        if body is not None:
+            state = body.state
+            tissue_now = p.get("tissue", "surface")
+            tissue_now = "skin" if tissue_now == "surface" else tissue_now
+            frames = Frames.from_dict(json.loads(frames_text)) if frames_text else Frames.capture(state, tissue_now)
+            if not frames_text:
+                frames_text = json.dumps(frames.to_dict(), separators=(",", ":"))
+            if not frames.identity(state):
+                q = frames.map(state, st.dabs[:, :3], to_rest=True)
+                data["dabs"] = [[round(float(v), 6) for v in row] + [round(float(pr), 3)]
+                                for row, pr in zip(q, st.dabs[:, 3], strict=True)]  # fmt: skip
+            drv = p.get("driver", "")
+            if drv:
+                ang = joint_angle(state, drv)
+                if ang > 1.0:
+                    data["key"] = round(ang, 2)
+        strokes = json.loads(p.get("strokes") or "[]")
+        strokes.append(data)
+        text = json.dumps(strokes, separators=(",", ":"))
+
+        out = {"layer": target}
+
+        def change(g):
+            nid = target
+            if nid is None:
+                from ..fields.commands import _insert_after
+
+                nid = g.add_node("sculpt_layer", g.unique_id(f"{node}_sculpt", numbered=True), {})
+                g.set_param(nid, "tissue", p["tissue"])
+                if p["driver"]:
+                    g.set_param(nid, "driver", p["driver"])
+                _insert_after(g, node, nid, "field")
+                out["layer"] = nid
+            g.set_param(nid, "strokes", text)
+            if frames_text != p.get("frames", ""):
+                g.set_param(nid, "frames", frames_text)
+
+        self._edit(f"Sculpt: {st.brush.replace('_', ' ')}", change)
+        return {**out, "strokes": len(strokes), "key": data.get("key")}
+
+
+def dab_positions(points: np.ndarray, radius: float, spacing: float = 0.1) -> np.ndarray:
+    """Even dabs along a stroke's path: one every ``spacing`` radii (Blender's spacing, as a fraction)."""
+    p = np.asarray(points, np.float64).reshape(-1, 3)
+    if len(p) < 2:
+        return p
+    seg = np.linalg.norm(np.diff(p, axis=0), axis=1)
+    s = np.r_[0.0, np.cumsum(seg)]
+    step = max(radius * max(spacing, 0.01), 1e-9)
+    t = np.arange(0.0, s[-1] + 1e-12, step)
+    return np.stack([np.interp(t, s, p[:, k]) for k in range(3)], 1)

@@ -3,6 +3,8 @@ CPU, same seed. Runs on a hosted Linux job (no GPU). Lavapipe is the shipped sof
 shaders must give the same pictures there."""
 from __future__ import annotations
 
+import os
+
 import numpy as np
 import pytest
 
@@ -63,6 +65,36 @@ def test_render_picture_rebuilds_after_device_drop():
     SR.drop_device("vulkan")
     b = SR.render_picture(sc, spp=4, api="vulkan")
     assert np.array_equal(a, b)
+
+
+def test_backend_prefers_hardware_then_lavapipe():
+    from orrunrender.slang.backend import MESA_VENDOR, choose
+
+    lava = ("llvmpipe (LLVM 20.1.2, 256 bits)", MESA_VENDOR, [1] * 16)
+    gpu = ("NVIDIA GeForce RTX 4090", 0x10DE, [2] * 16)
+    assert choose([lava, gpu]).kind == "vulkan" and choose([lava, gpu]).adapter.startswith("NVIDIA")
+    assert choose([lava]).kind == "lavapipe"
+    assert choose([lava, gpu], force="lavapipe").kind == "lavapipe"
+    assert choose([]).kind == "none" and not choose([]).usable
+    assert choose([gpu], force="none").kind == "none"
+
+
+def test_add_lavapipe_driver_appends_icd(tmp_path):
+    from orrunrender.slang.backend import add_lavapipe_driver
+
+    icd = tmp_path / "lvp_icd.x86_64.json"
+    icd.write_text("{}")
+    env = {"ORRUNFX_LAVAPIPE_ICD": str(icd), "VK_ADD_DRIVER_FILES": "other.json"}
+    assert add_lavapipe_driver(env) and env["VK_ADD_DRIVER_FILES"].split(os.pathsep) == ["other.json", str(icd)]
+    assert add_lavapipe_driver(env) and env["VK_ADD_DRIVER_FILES"].count(str(icd)) == 1
+    assert not add_lavapipe_driver({})
+
+
+def test_shared_device_picks_lavapipe_here():
+    from orrunrender.slang import pick_backend
+
+    b = pick_backend()
+    assert b.usable, b.reason
 
 
 # -- film mode (FilmRenderer): render.py's film path, same seed, same sample streams -----------------------------------

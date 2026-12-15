@@ -18,17 +18,15 @@ import os
 import threading
 from collections.abc import Callable
 
-from PySide6.QtCore import QObject, Qt, Signal, Slot
+from PySide6.QtCore import QObject
 
-
-class _Back(QObject):
-    done = Signal(object)
+from .ui_results import UiResults
 
 
 class GeoJobs:
     """One worker thread, latest job wins per kind."""
 
-    def __init__(self, sync: bool | None = None):
+    def __init__(self, sync: bool | None = None, parent: QObject | None = None):
         self.sync = os.environ.get("ORRUNFX_UI_GEO_SYNC") == "1" if sync is None else sync
         self._gen: dict[str, int] = {}
         self._waiting: dict[str, tuple[int, Callable, Callable]] = {}
@@ -36,8 +34,7 @@ class GeoJobs:
         self._busy = 0  # jobs submitted and not yet handed back
         self._closed = False
         self._thread: threading.Thread | None = None
-        self._back = _Back()
-        self._back.done.connect(self._deliver, Qt.ConnectionType.QueuedConnection)
+        self._back = UiResults(parent, name="geo-jobs")  # results come back queued, dropped with the window
 
     def submit(self, kind: str, work: Callable[[], object], apply: Callable[[object], None]) -> None:
         """Run ``work()`` off the UI thread, then ``apply(result)`` on the UI thread unless a newer job of this
@@ -75,11 +72,11 @@ class GeoJobs:
                 result, ok = work(), True
             except Exception:  # noqa: BLE001
                 result, ok = None, False
-            self._back.done.emit((kind, gen, apply, result, ok))
+            if not self._back.post(self._deliver, kind, gen, apply, result, ok):
+                with self._cv:
+                    self._busy = max(0, self._busy - 1)
 
-    @Slot(object)
-    def _deliver(self, item) -> None:
-        kind, gen, apply, result, ok = item
+    def _deliver(self, kind, gen, apply, result, ok) -> None:
         with self._cv:
             self._busy = max(0, self._busy - 1)
             closed = self._closed

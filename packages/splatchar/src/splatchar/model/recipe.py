@@ -7,7 +7,7 @@ Shapes (leaves), each with an optional ``transform`` {translate, rotate (degrees
     box {size, round}, sphere {radius}, cylinder {radius, height, round}, torus {major, minor},
     capsule {a, b, radius}, cone {radius1, radius2, height},
     profile {points (2D), mode: extrude {depth} | revolve, round},
-    cage {cage: Cage dict, levels}
+    cage {cage: Cage dict, levels, round}: Catmull-Clark of a poly cage; round (optional) grows it that much
     polyline {points (3D, two or more), radius, closed}: a tube along a polyline (panel lines, pipes, cables)
     lattice {pattern: gyroid|schwarz_p|cubic, cell, thickness}: an endless lattice; intersect it with a part
 Operations:
@@ -26,9 +26,15 @@ Operations:
             cheap; dents push the surface in along (dx, dy, dz) by depth with a small raised lip; marks
             (scorch, soot) change no shape and are read with ``marks()``
 
+    external {ref: id}: a shape whose distance lives outside the recipe (``EXTERNALS``), such as a sculpted
+            character body: any object with ``distance(p)``, ``bounds()`` and ``lipschitz()``; CPU only
+
     band {child, band: store id, reach, owner}: a free-form correction in thin sparse tiles (``band.BandStore``,
             melting, erosion, growth) added to the child's distance; reach is the most it moves the surface (bounds);
             owner (optional): a shape node, not in the tree, that the band's faces belong to (a coat of ice)
+    skin {child, skin: store id}: the child bent by weighted bones (``skin.SkinStore``, a rig's soft parts): the
+            child's distance at each posed point's rest point. Approximate where weights blend; ``lipschitz``
+            reports the bound
 
 Evaluating returns the distance and, per point, the index of the shape that owns the
 surface there, which is how "click the result" finds the cage or cutter behind a pixel.
@@ -38,6 +44,9 @@ from __future__ import annotations
 
 import copy
 import json
+import re
+import threading
+import weakref
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -60,10 +69,11 @@ SHAPES = {
     "edge",
     "polyline",
     "lattice",
+    "external",
 }
 BOOLEANS = {"union", "intersect", "subtract"}
 BLENDS = {"morph"}
-MODIFIERS = {"groove", "shell", "offset", "mirror", "array", "radial", "displace", "scatter", "damage", "band"}
+MODIFIERS = {"groove", "shell", "offset", "mirror", "array", "radial", "displace", "scatter", "damage", "band", "skin"}
 MAX_INSTANCES = 100_000
 MAX_DAMAGE = 200_000  # cuts, dents or marks in one damage node
 DENT_LIP = 0.15  # the raised lip around a dent, as a fraction of its depth
@@ -75,6 +85,17 @@ FORMAT = "splatchar.model/0.1"
 
 class RecipeError(ValueError):
     pass
+
+
+# objects an ``external`` shape names, under a content id (held weakly: whatever made the recipe keeps them alive)
+EXTERNALS: weakref.WeakValueDictionary = weakref.WeakValueDictionary()
+
+
+def external(ref: str):
+    try:
+        return EXTERNALS[ref]
+    except KeyError:
+        raise RecipeError(f"external shape {ref!r} is not loaded") from None
 
 
 @dataclass
@@ -368,6 +389,8 @@ class Recipe:
                     cur[2] = _to_local(p, o.get("transform"))[0]
                     cur[3] = np.broadcast_to(np.eye(3), (N, 3, 3)).copy()
             return tuple(cur)
+        if kind == "skin":
+            return self._skin(n, child, p, ids, track)
         if kind in ("shell", "offset", "displace"):
             cur = list(self._eval(child, p, ids, track))
             if kind == "shell":
@@ -639,10 +662,11 @@ class Recipe:
             key = ("cage", nid, json.dumps(n["cage"], sort_keys=True), int(n.get("levels", 2)))
             mf = self._cache.get(key)
             if mf is None:
-                sub = Cage.from_dict(n["cage"]).subdivide(int(n.get("levels", 2)))
-                mf = MeshField(*sub.triangles())
+                mf = _mesh_field(key[2], key[3])
                 self._cache[key] = mf
-            return mf(q)
+            return mf(q) - float(n.get("round", 0.0))
+        if k == "external":
+            return np.asarray(external(n["ref"]).distance(q), np.float64)
         raise RecipeError(f"unknown shape {k!r}")
 
     # ------------------------------------------------------------ edges that follow their faces
@@ -652,11 +676,16 @@ class Recipe:
         a point on it, and its two in-plane half-extent vectors (rectangle; caps give a square)."""
         n = self.nodes[ref["shape"]]
         face = ref["face"]
-        ax, sgn = "xyz".index(face[1]), (1.0 if face[0] == "+" else -1.0)
         t = n.get("transform") or {}
         R = sdf.rotation_matrix(t["rotate"]) if "rotate" in t else np.eye(3)
         s = float(t.get("scale", 1.0))
         off = np.asarray(t.get("translate", (0, 0, 0)), np.float64) + np.asarray(ref.get("offset", (0, 0, 0)))
+        if n["kind"] == "profile" and n.get("mode", "extrude") == "extrude":
+            nrm, pt, u, v = prism_face(n, face)
+            if ref.get("inside"):
+                nrm = -nrm
+            return R @ nrm, off + s * (R @ pt), s * (R @ u), s * (R @ v)
+        ax, sgn = "xyz".index(face[1]), (1.0 if face[0] == "+" else -1.0)
         if n["kind"] == "box":
             h = 0.5 * np.asarray(n["size"], np.float64)
         elif n["kind"] == "cylinder" and ax == 2:
@@ -762,6 +791,12 @@ class Recipe:
                 from . import band as B
 
                 L = max(L, 1.0 + B.get(n["band"]).slope())
+            elif k == "external":
+                L = max(L, float(external(n["ref"]).lipschitz()))
+            elif k == "skin":
+                from . import skin as SK
+
+                L = max(L, SK.get(n["skin"]).lip)
         warp = max(
             (
                 _dent_lipschitz(np.asarray(n["dents"], np.float64))
@@ -805,6 +840,45 @@ class Recipe:
             return mask
 
         return near, bound
+
+    def _skin(self, n: dict, child: str, p: np.ndarray, ids: dict[str, int], track: bool):
+        """The child at each posed point's rest point (the nearest surface where a fold gives two). Points no
+        bone reaches are outside: the distance to the posed bounds (at least half a weight cell); inside the
+        bounds, where Newton stalls within half a cell (a tight crease), the child at its best rest point."""
+        from . import skin as SK
+
+        st = SK.get(n["skin"])
+        N = len(p)
+        ii, q = st.inverse(p)
+        far = np.ones(N, bool)
+        far[ii] = False
+        cur = None
+        if far.any():  # evaluated where they are only for the owner and frame; the distance is the bounds'
+            fp = p[far]
+            sub = list(self._eval(child, fp, ids, track))
+            sub[0] = np.maximum(st.box_distance(fp), 0.5 * st.grid.cell)
+            inb = np.nonzero(sub[0] <= 0.5 * st.grid.cell)[0]  # inside the posed bounds: Newton fell short
+            if len(inb):  # (a tight crease): the best rest point is near, so read the child there
+                qb, rb = st.closest(fp[inb])
+                ok = rb <= 0.5 * st.grid.cell
+                if ok.any():
+                    sub[0][inb[ok]] = self._eval(child, qb[ok], ids, False)[0]
+            cur = [np.zeros((N, *a.shape[1:]), a.dtype) for a in sub]
+            for a, b in zip(cur, sub, strict=True):
+                a[far] = b
+        if len(ii):
+            got = list(self._eval(child, q, ids, track))
+            order = np.lexsort((got[0], ii))  # per posed point, the nearest surface first
+            first = order[np.r_[True, ii[order][1:] != ii[order][:-1]]]
+            at = ii[first]
+            if track:
+                A = st.blended(q[first])
+                got[3][first] = np.einsum("nji,njk->nik", np.linalg.inv(A[:, :, :3]), got[3][first])
+            if cur is None:
+                cur = [np.zeros((N, *a.shape[1:]), a.dtype) for a in got]
+            for a, b in zip(cur, got, strict=True):
+                a[at] = b[first]
+        return tuple(cur)
 
     def _bounds_cached(self, nid: str) -> tuple[np.ndarray, np.ndarray]:
         key = ("bounds", nid)
@@ -853,6 +927,11 @@ class Recipe:
             bs = [self._node_bounds(c) for c in n["children"]]
             a = max(float(n.get("shift", 0.0)), 0.0)
             return np.min([b[0] for b in bs], 0) - a, np.max([b[1] for b in bs], 0) + a
+        if k == "skin":
+            from . import skin as SK
+
+            st = SK.get(n["skin"])
+            return st.lo.copy(), st.hi.copy()
         lo, hi = self._node_bounds(n["child"])
         if k == "shell":
             t = 0.5 * float(n["thickness"])
@@ -914,12 +993,13 @@ def check_node(node_id: str, n: dict, existing: dict) -> None:
     req = {
         "box": ["size"], "sphere": ["radius"], "cylinder": ["radius", "height"], "torus": ["major", "minor"],
         "capsule": ["a", "b", "radius"], "cone": ["radius1", "radius2", "height"], "profile": ["points"],
-        "cage": ["cage"], "union": ["children"], "intersect": ["children"], "subtract": ["children"],
+        "cage": ["cage"], "external": ["ref"], "union": ["children"], "intersect": ["children"],
+        "subtract": ["children"],
         "groove": ["children", "depth", "width"], "shell": ["child", "thickness"], "offset": ["child", "amount"],
         "mirror": ["child"], "array": ["child", "count", "step"], "radial": ["child", "count"],
         "displace": ["child", "amplitude", "scale"], "halfspace": ["normal"], "edge": ["faces", "radius"],
         "polyline": ["points", "radius"], "lattice": ["cell", "thickness"], "scatter": ["child", "instances"],
-        "damage": ["child"], "band": ["child", "band"], "morph": ["children"],
+        "damage": ["child"], "band": ["child", "band"], "morph": ["children"], "skin": ["child", "skin"],
     }[kind]  # fmt: skip
     missing = [r for r in req if r not in n]
     if missing:
@@ -943,7 +1023,8 @@ def check_node(node_id: str, n: dict, existing: dict) -> None:
         for f in fs:
             if f.get("shape") not in existing:
                 raise RecipeError(f"{node_id}: face shape {f.get('shape')!r} does not exist")
-            if f.get("face") not in ("+x", "-x", "+y", "-y", "+z", "-z", "wall"):
+            side = existing[f["shape"]].get("kind") == "profile" and re.fullmatch(r"s\d+", str(f.get("face")))
+            if f.get("face") not in ("+x", "-x", "+y", "-y", "+z", "-z", "wall") and not side:
                 raise RecipeError(f"{node_id}: face must be one of +x -x +y -y +z -z, or wall (a cylinder's side)")
         try:
             probe = Recipe(nodes={**existing, node_id: n})
@@ -1059,6 +1140,77 @@ def _check_params(node_id: str, n: dict) -> None:
             raise RecipeError(f"{node_id}: transform.scale must be one positive number (uniform)")
 
 
+_MESH_FIELDS: dict = {}  # cage text and levels -> MeshField, most recent last: replaying a Field Edit op list
+_MESH_FIELDS_TRIS = 3_000_000  # meets every intermediate cage again, so keep them all up to this many triangles
+_MESH_LOCK = threading.Lock()
+
+
+def _mesh_field(text: str, levels: int) -> MeshField:
+    key = (text, levels)
+    with _MESH_LOCK:
+        mf = _MESH_FIELDS.pop(key, None)
+        if mf is not None:
+            _MESH_FIELDS[key] = mf
+            return mf
+    mf = MeshField(*Cage.from_dict(json.loads(text)).subdivide(levels).triangles())
+    with _MESH_LOCK:
+        _MESH_FIELDS[key] = mf
+        total = sum(len(m.T) for m in _MESH_FIELDS.values())
+        while total > _MESH_FIELDS_TRIS and len(_MESH_FIELDS) > 1:
+            total -= len(_MESH_FIELDS.pop(next(iter(_MESH_FIELDS))).T)
+    return mf
+
+
+def _inside_point(v: np.ndarray) -> np.ndarray:
+    """A point inside a simple polygon: its area centroid when that is inside, else the middle of the widest run
+    of a horizontal line through it that lies inside."""
+    x, y = v[:, 0], v[:, 1]
+    cr = x * np.roll(y, -1) - np.roll(x, -1) * y
+    a = 0.5 * float(cr.sum())
+    c = (
+        np.array([float(((x + np.roll(x, -1)) * cr).sum()), float(((y + np.roll(y, -1)) * cr).sum())]) / (6 * a)
+        if abs(a) > 1e-18
+        else v.mean(0)
+    )
+    x2, y2 = np.roll(x, -1), np.roll(y, -1)
+    ys = c[1] if np.all(np.abs(y - c[1]) > 1e-12) else c[1] + 1e-6 * float(np.ptp(y) or 1.0)
+    span = (y > ys) != (y2 > ys)
+    xs = np.sort(x[span] + (ys - y[span]) * (x2[span] - x[span]) / (y2[span] - y[span]))
+    runs = [(xs[i], xs[i + 1]) for i in range(0, len(xs) - 1, 2)]
+    if any(lo <= c[0] <= hi for lo, hi in runs) or not runs:
+        return c
+    lo, hi = max(runs, key=lambda r: r[1] - r[0])
+    return np.array([0.5 * (lo + hi), ys])
+
+
+def prism_face(n: dict, face: str) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """A face of an extruded profile in its own frame: caps ``+z``/``-z`` and sides ``s0``... (side k runs from
+    point k to point k+1). Outward normal, a point on it and two in-plane half-extent vectors (a cap gives the
+    rectangle round its polygon)."""
+    v = np.asarray(n["points"], np.float64)
+    h = 0.5 * float(n["depth"])
+    if face in ("+z", "-z"):
+        sgn = 1.0 if face[0] == "+" else -1.0
+        lo, hi = v.min(0), v.max(0)
+        c = _inside_point(v)  # the face's point is on it, even for an L or U outline
+        e = np.maximum(hi - c, c - lo)  # half extents round that point that still cover the whole outline
+        return (np.array([0.0, 0.0, sgn]), np.array([c[0], c[1], sgn * h]), np.array([e[0], 0, 0]),
+                np.array([0, e[1], 0.0]))  # fmt: skip
+    m = re.fullmatch(r"s(\d+)", face)
+    if m is None or int(m.group(1)) >= len(v):
+        raise RecipeError(f"edge: profile has no face {face!r} (caps +z -z, sides s0..s{len(v) - 1})")
+    k = int(m.group(1))
+    a, b = v[k], v[(k + 1) % len(v)]
+    x, y = v[:, 0], v[:, 1]
+    ccw = float(np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y)) > 0
+    d = b - a
+    out = np.array([d[1], -d[0]]) if ccw else np.array([-d[1], d[0]])
+    out = out / max(float(np.linalg.norm(out)), 1e-18)
+    mid = 0.5 * (a + b)
+    return (np.array([out[0], out[1], 0.0]), np.array([mid[0], mid[1], 0.0]), np.array([0.5 * d[0], 0.5 * d[1], 0.0]),
+            np.array([0.0, 0.0, h]))  # fmt: skip
+
+
 def _to_local(p: np.ndarray, t: dict | None) -> tuple[np.ndarray, float]:
     if not t:
         return p, 1.0
@@ -1104,6 +1256,9 @@ def _local_corners(n: dict) -> np.ndarray:
             lo = np.array([v[:, 0].min(), v[:, 1].min(), -0.5 * n["depth"]])
             hi = np.array([v[:, 0].max(), v[:, 1].max(), 0.5 * n["depth"]])
         return np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
+    elif k == "external":
+        lo, hi = (np.asarray(v, np.float64) for v in external(n["ref"]).bounds())
+        return np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
     elif k in ("halfspace", "lattice"):  # unbounded: only meaningful under an intersect (or as a cutter)
         h = np.full(3, 1.0e3)
     elif k == "polyline":
@@ -1112,7 +1267,8 @@ def _local_corners(n: dict) -> np.ndarray:
         return np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
     elif k == "cage":
         v = np.asarray(n["cage"]["verts"], np.float64)
-        lo, hi = v.min(0), v.max(0)
+        rnd = float(n.get("round", 0.0))
+        lo, hi = v.min(0) - rnd, v.max(0) + rnd
         return np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
     else:
         raise RecipeError(k)

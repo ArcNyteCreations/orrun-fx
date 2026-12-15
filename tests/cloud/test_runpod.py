@@ -29,7 +29,8 @@ def test_runner_spec_is_ephemeral_and_self_limiting():
     assert spec["gpu"] == {"id": "NVIDIA GeForce RTX 4090", "count": 1, "minCudaVersion": runpod.MIN_CUDA}
     assert spec["stopAt"] == "2026-12-11T10:45:00Z"
     assert spec["restarts"] == {"policy": "NEVER", "terminateOnExit": True}
-    assert spec["env"] == {"GH_REPO": "o/r", "GH_RUNNER_LABEL": "runpod-1-1", "GH_RUNNER_TOKEN": "SECRET-123"}
+    assert spec["env"] == {"GH_REPO": "o/r", "GH_RUNNER_LABEL": "runpod-1-1", "GH_RUNNER_TOKEN": "SECRET-123",
+                           "NVIDIA_DRIVER_CAPABILITIES": "all"}  # all: Vulkan for the Slang renderer checks
     script = spec["cmd"][0]
     assert "--ephemeral" in script and "unset GH_RUNNER_TOKEN" in script
     assert "SECRET-123" not in script  # token only travels as an env var
@@ -137,7 +138,7 @@ def test_pick_target_prefers_local(local, cloud, gpus, expected):
 def test_cli_pick(monkeypatch, capsys):
     monkeypatch.setenv("GH_RUNNER_PAT", "p")
     monkeypatch.delenv("RUNPOD_API_KEY", raising=False)
-    monkeypatch.setattr(runpod, "local_queue", lambda repo, label, pat: 0)
+    monkeypatch.setattr(runpod, "local_queue", lambda repo, label, pat, **kw: 0)
     monkeypatch.setattr(runpod, "local_runner_free", lambda repo, label, pat: False)
     assert runpod.main(["pick", "--repo", "o/r"]) == 0
     assert capsys.readouterr().out.strip() == "none"
@@ -246,7 +247,7 @@ def test_cli_pick_kinds(monkeypatch, capsys):
     monkeypatch.setenv("GH_RUNNER_PAT", "p")
     monkeypatch.setenv("RUNPOD_API_KEY", "k")
     monkeypatch.setattr(runpod, "local_runner_free", lambda repo, label, pat: True)
-    monkeypatch.setattr(runpod, "local_queue", lambda repo, label, pat: 1)
+    monkeypatch.setattr(runpod, "local_queue", lambda repo, label, pat, **kw: 1)
     runpod.main(["pick", "--repo", "o/r"])
     assert capsys.readouterr().out.strip() == "cloud"  # someone is already waiting for the 4090
     monkeypatch.setattr(runpod, "local_runner_free", lambda repo, label, pat: False)
@@ -344,16 +345,16 @@ def test_cli_pick_ci(monkeypatch, capsys):
 
     monkeypatch.setenv("GH_RUNNER_PAT", "p")
     monkeypatch.setattr(runpod, "local_runner_free", lambda repo, label, pat: label == "pc-ci")
-    monkeypatch.setattr(runpod, "local_queue", lambda repo, label, pat: 0)
-    monkeypatch.setattr(runpod, "hosted_backlog", lambda repo, token: 0)
+    monkeypatch.setattr(runpod, "local_queue", lambda repo, label, pat, **kw: 0)
+    monkeypatch.setattr(runpod, "hosted_backlog", lambda repo, token, **kw: 0)
     runpod.main(["pick-ci", "--repo", "o/r"])
     assert json.loads(capsys.readouterr().out) == "windows-latest"  # hosted has room: PC stays free
 
-    monkeypatch.setattr(runpod, "hosted_backlog", lambda repo, token: 4)
+    monkeypatch.setattr(runpod, "hosted_backlog", lambda repo, token, **kw: 4)
     runpod.main(["pick-ci", "--repo", "o/r"])
     assert json.loads(capsys.readouterr().out) == ["self-hosted", "pc-ci"]  # hosted full: last resort
 
-    def boom(*a):
+    def boom(*a, **kw):
         raise OSError("network down")
     monkeypatch.setattr(runpod, "hosted_backlog", boom)
     runpod.main(["pick-ci", "--repo", "o/r"])
@@ -479,3 +480,25 @@ def test_pod_runs_only_jobs_of_the_run_that_started_it(tmp_path):
     assert guard("ArcNyteCreations/orrun-fx", "12346") != 0  # a fork PR's run: same base repository, another run id
     assert guard("someone/orrun-fx", "12345") != 0
     assert guard("", "") != 0
+
+
+def test_runner_checks_stop_early_and_list_each_runs_jobs_once():
+    """#419: pick-ci read every run's jobs twice on every plan job and ran the token out of its hourly calls."""
+    runpod._JOBS_SEEN.clear()
+    runs = {"workflow_runs": [{"id": i, "created_at": f"2026-12-15T0{i}:00:00Z"} for i in range(1, 6)]}
+    old = "2026-12-15T00:00:00Z"
+    calls = []
+
+    def transport(method, url, headers, body):
+        calls.append(url)
+        if "/jobs" in url:
+            return 200, json.dumps({"jobs": [{"status": "queued", "labels": ["ubuntu-latest"], "created_at": old}]}).encode()
+        return 200, json.dumps(runs).encode()
+
+    now = runpod._dt.datetime(2026, 12, 15, 12, tzinfo=runpod._dt.timezone.utc).timestamp()
+    assert runpod.hosted_backlog("o/r", "t", transport, now=now, limit=1) == 1
+    assert sum("/jobs" in u for u in calls) == 1  # the oldest run already answers it
+    assert runpod.local_queue("o/r", "pc-ci", "t", transport, limit=1) == 0  # must look at every run
+    jobs_reads = [u for u in calls if "/jobs" in u]
+    assert len(jobs_reads) == len(set(jobs_reads)) == 5  # each run's jobs fetched once
+    runpod._JOBS_SEEN.clear()

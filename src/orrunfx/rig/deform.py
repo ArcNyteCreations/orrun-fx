@@ -4,6 +4,10 @@
 Posing moves the field itself (the design's call 2, A): every owner shape a body holds gets the body's transform
 on top of its own, so a posed excavator is still an exact field that collides, fractures and renders as one. A
 cutter rides the body it is bound to (a pin hole turns with its arm); a shape in no body stays put.
+
+Soft parts (R2b) bend: each is wrapped in a ``skin`` recipe node that reads the rig's weights (rig/weights.py) and
+the pose's bone transforms (linear blend or dual quaternion), so the posed model is still one field, exact on the
+hard parts and *approximate distance* on the soft ones (``soft_info`` says how approximate).
 """
 
 from __future__ import annotations
@@ -19,16 +23,21 @@ from . import spec as S
 
 
 def check_parts(f: FieldModel, rig: dict) -> None:
-    """Every part a body names is a shape of ``f`` that a rig can move (not under a mirror, array or turn)."""
+    """Every part a body names (and every soft part) is a shape of ``f`` that a rig can move (not under a mirror,
+    array or turn)."""
+    from .weights import soft_parts
+
     r = f.recipe()
-    for b, spec in rig["bodies"].items():
-        for s in spec["parts"]:
-            if s not in r.nodes:
-                raise S.RigError(f"body {b}: there is no part {s!r} in the field (renamed or deleted upstream?)")
-            try:
-                F.placement(r, s)
-            except F.FeatureError as e:
-                raise S.RigError(f"body {b}: {e}") from None
+    named = [(b, s) for b, spec in rig["bodies"].items() for s in spec["parts"]]
+    named += [("skin", s) for s in soft_parts(rig)]
+    for b, s in named:
+        what = "soft part" if b == "skin" else f"body {b}:"
+        if s not in r.nodes:
+            raise S.RigError(f"{what} there is no part {s!r} in the field (renamed or deleted upstream?)")
+        try:
+            F.placement(r, s)
+        except F.FeatureError as e:
+            raise S.RigError(f"{what} {e}") from None
 
 
 def posed(f: FieldModel, rig: dict, pose: K.Pose, node_id: str, extra: dict | None = None) -> FieldModel:
@@ -37,6 +46,7 @@ def posed(f: FieldModel, rig: dict, pose: K.Pose, node_id: str, extra: dict | No
     nodes = f.nodes
     r = f.recipe()
     owner = S.owner_of(rig)
+    soft = _soft(f, rig, pose, nodes)
     for s, b in owner.items():
         R_b, t_b = pose.transform(b)
         if np.allclose(R_b, np.eye(3)) and not np.any(t_b):
@@ -49,7 +59,7 @@ def posed(f: FieldModel, rig: dict, pose: K.Pose, node_id: str, extra: dict | No
         tr["translate"] = [float(v) for v in R_b @ c + t_b - off]
         tr["rotate"] = K.to_euler(R_b @ R)
         nodes[s] = n
-    kids = [f.root]
+    kids = [f"{f.root}~skin" if f"{f.root}~skin" in nodes else f.root]  # a soft root is wrapped too
     for k, n in (extra or {}).items():
         nodes[k] = n
         kids.append(k)
@@ -61,7 +71,94 @@ def posed(f: FieldModel, rig: dict, pose: K.Pose, node_id: str, extra: dict | No
     except RecipeError as e:
         raise FieldError(str(e)) from None
     nodes[node_id] = root
-    return FieldModel(nodes, node_id, f.tags)
+    out = FieldModel(nodes, node_id, f.tags)
+    del soft  # the field holds its skin stores now
+    return out
+
+
+def _soft(f: FieldModel, rig: dict, pose: K.Pose, nodes: dict) -> list:
+    """Wrap each soft part of ``nodes`` (in place) in a skin node posed by ``pose``; answers the stores (held until
+    the posed field holds them). Nothing changes at rest."""
+    from splatchar.model.skin import SkinStore
+
+    from . import weights as W
+
+    parts = W.soft_parts(rig)
+    if not parts:
+        return []
+    bones = list(S.bones(rig))
+    M = np.zeros((len(bones), 3, 4))
+    for i, b in enumerate(bones):
+        R_b, t_b = pose.transform(b)
+        M[i, :, :3], M[i, :, 3] = R_b, t_b
+    if np.allclose(M, np.eye(3, 4)[None]):
+        return []
+    wt = W.weights(f, rig)
+    if set(wt.bones) != set(bones):  # the cache key covers the bones; this is a guard
+        raise S.RigError("the weights are out of date with the bones")
+    M = M[[bones.index(b) for b in wt.bones]]  # in the weights' bone order
+    r = f.recipe()
+    mode = W.settings(rig)["deform"]
+    held = []
+    for s in parts:
+        _, off = F.placement(r, s)
+        st = SkinStore(wt.grid, M, mode, offset=off, part=wt.part_label(s))
+        held.append(st)
+        wid = f"{s}~skin"
+        for n in nodes.values():
+            if "children" in n:
+                n["children"] = [wid if c == s else c for c in n["children"]]
+            if n.get("child") == s:
+                n["child"] = wid
+        nodes[wid] = {"kind": "skin", "child": s, "skin": st.id}
+    return held
+
+
+def _skin_nodes(f: FieldModel) -> dict:
+    from splatchar.model import skin as SK
+
+    return {n["child"]: SK.get(n["skin"]) for n in f.recipe().nodes.values() if n["kind"] == "skin"}
+
+
+def rest_point(f: FieldModel, part: str, p) -> np.ndarray | None:
+    """The rest point of posed point ``p`` on soft part ``part`` of posed field ``f`` (``p`` itself at rest, or
+    for a part that isn't bent); None when the inverse map finds none."""
+    p = np.asarray(p, np.float64).reshape(3)
+    st = _skin_nodes(f).get(part)
+    if st is None:
+        return p.copy()
+    ii, q = st.inverse((p - st.offset)[None])
+    if not len(ii):
+        return None
+    r = f.recipe()
+    d = np.abs(r.evaluate(q, part)[0])  # in a fold, the rest point on the part's own surface
+    return q[int(np.argmin(d))] + st.offset
+
+
+def posed_points(f: FieldModel, wt, pts) -> np.ndarray:
+    """Rest points of the soft parts (``wt``: their Weights) moved as the posed field ``f`` bends them."""
+    stores = _skin_nodes(f)
+    pts = np.asarray(pts, np.float64).reshape(-1, 3)
+    if not stores:
+        return pts.copy()
+    st = next(iter(stores.values()))
+    from splatchar.model.skin import SkinStore
+
+    whole = SkinStore(wt.grid, st.M_grid, st.mode)  # no part mask: the whole map, in the grid's frame
+    return whole.deform(pts)
+
+
+def soft_info(f: FieldModel) -> dict:
+    """How approximate a posed field's soft parts are: ``{"parts", "lipschitz", "folded"}`` ({} with none)."""
+    from splatchar.model import skin as SK
+
+    parts, lip, folded = [], 1.0, False
+    for k, n in f.recipe().nodes.items():
+        if n["kind"] == "skin":
+            st = SK.get(n["skin"])
+            parts.append(n["child"])
+            lip, folded = max(lip, st.lip), folded or st.folded
+    return {"parts": parts, "lipschitz": round(lip, 3), "folded": folded} if parts else {}
 
 
 def radius_reader(f: FieldModel):
@@ -101,7 +198,10 @@ class Bodies:
                 pol, off = F.placement(self.r, s)
                 (out if pol > 0 else cut).append((s, off))
             self.shapes[b], self.cuts[b] = out, cut
-        owned = S.owner_of(rig)  # the world's own solid: adding shapes no body holds (a base, the ground slab)
+        from .weights import soft_parts
+
+        # the world's own solid: adding shapes no body holds (a base, the ground slab); soft parts move
+        owned = {**S.owner_of(rig), **{s: "skin" for s in soft_parts(rig)}}
         world = []
         for s in self.r.shape_ids():
             n = self.r.nodes[s]

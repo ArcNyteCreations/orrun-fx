@@ -81,7 +81,7 @@ def chunk_bench(n: int = 4_000_000, frames: int = 20, device: str | None = None,
                 for f in ("positions", "scales", "rotations", "opacities", "albedos", "subsurface",
                           "subsurface_radius", "object_index", "material", "shell"):
                     setattr(p, f, getattr(g, f)[a:a + c])
-                p.chunks, p.skin, p.hair = None, None, None
+                p.chunks, p.skin = None, None
                 parts.append(p)
             t = time.perf_counter()
             r.swap_chunks(remove=hs, add=parts)

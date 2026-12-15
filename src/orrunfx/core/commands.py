@@ -34,8 +34,9 @@ from ..audio.commands import (
 )
 from ..audio.modal.commands import SOUND_COMMANDS, SoundCommands
 from ..cloth.commands import PATTERN_COMMANDS, PatternCommands
-from ..fields.commands import FIELD_COMMANDS, FieldCommands, FieldGestureCommands
+from ..fields.commands import FIELD_COMMANDS, FIELD_READS, FieldCommands, FieldGestureCommands
 from ..fields.edit_commands import EDIT_COMMANDS, EDIT_READS, FieldEditCommands
+from ..sculpt.commands import SCULPT_COMMANDS, SCULPT_READS, SculptCommands
 from ..unified.commands import BRICK_COMMANDS, BRICK_READS, BrickCommands
 from ..rig.commands import RIG_COMMANDS, RIG_READS, RigCommands
 from ..hair.commands import HAIR_COMMANDS, HairCommands
@@ -368,7 +369,7 @@ def hardware_piece(hw, name: str, position=None):
 
 
 class Engine(BrickCommands, NetCommands, ZoneCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
-             FieldEditCommands, RigCommands,
+             FieldEditCommands, SculptCommands, RigCommands,
              CharacterCommands, VisionCommands,
              HealthCommands, NetworkEditCommands):
     """Holds one scene and, once built, its running simulation.
@@ -2976,10 +2977,11 @@ for _name in NETWORK_EDIT_COMMANDS:  # each network edit is one undo step; copyi
 for _name in HAIR_COMMANDS:  # a stroke is one undo step, like any node edit
     setattr(Engine, _name, _guarded(mutates=True)(getattr(Engine, _name)))
 for _name in FIELD_COMMANDS:  # each edit is one undo step; the list only reads
-    setattr(Engine, _name, _guarded(mutates=_name not in ("field_damage_list", "field_shapes", "field_plugs",
-                                                                    "field_melt_report"))(getattr(Engine, _name)))
+    setattr(Engine, _name, _guarded(mutates=_name not in FIELD_READS)(getattr(Engine, _name)))
 for _name in EDIT_COMMANDS:  # Edit mode: each op or repair is one undo step; picks, selections and readouts only read
     setattr(Engine, _name, _guarded(mutates=_name not in EDIT_READS)(getattr(Engine, _name)))
+for _name in SCULPT_COMMANDS:  # Sculpt mode: each stroke or layer change is one undo step
+    setattr(Engine, _name, _guarded(mutates=_name not in SCULPT_READS)(getattr(Engine, _name)))
 for _name in BRICK_COMMANDS:  # brick objects: each bake, edit or stroke is one undo step
     setattr(Engine, _name, _guarded(mutates=_name not in BRICK_READS)(getattr(Engine, _name)))
 for _name in RIG_COMMANDS:  # Rig mode: each change is one undo step; snapping, reports and exports only read
@@ -3001,7 +3003,7 @@ COMMANDS = [
     *PATTERN_COMMANDS, *HAIR_COMMANDS, *NETWORK_EDIT_COMMANDS,
     "list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",
     "add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
-    *FIELD_COMMANDS, *EDIT_COMMANDS, *RIG_COMMANDS, *BRICK_COMMANDS,
+    *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *RIG_COMMANDS, *BRICK_COMMANDS,
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
     *VISION_COMMANDS, *HEALTH_COMMANDS,
 ]  # fmt: skip

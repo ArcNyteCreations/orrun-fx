@@ -186,6 +186,18 @@
    ]
   }
  },
+ "character_body@1": {
+  "inputs": [],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "activations": "{}",
+   "lengths": "{}",
+   "pose": "{}",
+   "template": "arm"
+  }
+ },
  "copy_to_points@1": {
   "inputs": [
    "geometry"
@@ -256,6 +268,22 @@
     1.0,
     1.0
    ]
+  }
+ },
+ "field_cage@1": {
+  "inputs": [
+   "mesh",
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "cage": "",
+   "crease_angle": 30.0,
+   "fit": true,
+   "levels": 3,
+   "round": 0.0
   }
  },
  "field_capsule@1": {
@@ -1969,6 +1997,22 @@
    "count": 100,
    "group": "",
    "seed": 0
+  }
+ },
+ "sculpt_layer@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "cell": 0.0,
+   "driver": "",
+   "frames": "",
+   "opacity": 1.0,
+   "strokes": "[]",
+   "tissue": "surface"
   }
  },
  "set_density@1": {
