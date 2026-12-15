@@ -6778,7 +6778,7 @@ class MainWindow(QMainWindow):
         self.stage.set_playing(self.play_timer.isActive())
 
     def closeEvent(self, e):
-        self.rig.shutdown()  # the Pose tool's live flesh thread: no mesh may land on a closed window (#388)
+        self.rig.shutdown()  # the Pose tool's live flesh thread: no mesh may land on a closed window (issue 388)
         self.save_settings()
         self.prefs_link.closing()
         self.stop_agent_link()

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""#388: the Pose tool's live flesh must never call back into a window that is closing. A pose that finishes
+"""issue 388: the Pose tool's live flesh must never call back into a window that is closing. A pose that finishes
 after ``close`` (or whose signal was already queued) is dropped, and the window's close stops the flesh first."""
 
 import threading

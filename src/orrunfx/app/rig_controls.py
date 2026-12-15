@@ -159,7 +159,7 @@ class RigControls:
         self.blend = 1.0  # how far Apply goes toward a library pose (the Lens slider)
         self.closed = False  # the window is closing: the live flesh is gone for good
         gone = getattr(window, "destroyed", None)
-        if gone is not None:  # a window deleted without closeEvent (test teardown) stops the flesh too (#388)
+        if gone is not None:  # a window deleted without closeEvent (test teardown) stops the flesh too (issue 388)
             gone.connect(lambda *_: self.shutdown())
 
     def shutdown(self) -> None:
@@ -677,7 +677,7 @@ class LiveFlesh:
             self._cv.notify()
 
     def close(self) -> None:
-        """Stop: no mesh is delivered after this returns, not even one already queued for the UI thread (#388:
+        """Stop: no mesh is delivered after this returns, not even one already queued for the UI thread (issue 388:
         a pose that finished during teardown ran ``ready`` on a closed window and crashed the process)."""
         with self._cv:
             self._stop = True
