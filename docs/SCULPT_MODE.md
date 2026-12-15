@@ -36,8 +36,8 @@ drag; Snake Hook follows the mouse. Mirror copies a stroke across the X, Y or Z 
 ## Layers and tissues
 
 A Sculpt Layer stores its strokes as JSON (`strokes`), its tissue, opacity, cell size, driver joint and rest
-frames. On a plain field the cooked strokes become a sparse correction grid added to the field (the `band` kind,
-which the viewport traces). On a Character Body each layer has a **tissue**:
+frames. On a plain field the cooked strokes become a sparse correction added to the field (the `band` kind,
+which the viewport traces; see "On bricks" below). On a Character Body each layer has a **tissue**:
 
 - **Bone, Muscle**: strokes act where the nearest tissue under the skin is bone, or muscle. Muscle strokes ride
   on their muscle's centre line, so a bulge made with the arm straight moves with the biceps when the elbow flexes.
@@ -61,6 +61,34 @@ degrees), flexed (`activations`) and with bone lengths (`lengths`, a scale per j
 quick) and `full_body` (the Z-Anatomy body, slow on a CPU). It is an `external` recipe shape: fields hold it
 alive, and the viewport meshes it at 192 cells (`field_nodes.PREVIEW_BODY`) until the brick viewport lands.
 
+## On bricks
+
+The brushes run in the compiled core (`native/orrunfx-core/src/sculpt.rs`, `SculptStroke`) and write straight
+into brick generations ([BRICK_EDITS.md](BRICK_EDITS.md)), so Sculpt needs the compiled core (owner decision
+2026-12-15; the mode says so and does not open without it). A layer's state (`sculpt/gens.py`, `LayerGens`) is:
+
+- a **base** generation: the field under the layer, one level, sparse, filled lazily (a dab asks the field only
+  for bricks it reaches that are not there yet);
+- one **work** generation per corrective key (`None` for a plain layer): the base plus the strokes. Unchanged
+  pages are shared with the base, so a stroke costs only the pages it touched;
+- the painted mask (a grid canvas).
+
+The correction a layer adds is work - base (0 wherever they share a page). Values are 8-bit with a band of 8
+cells (a step of about 1/16 cell); a stroke keeps float scratch for the pages it touches and rounds once when
+it ends, so many dabs do not pile up rounding. A dab centre farther than half the band from the surface is first
+brought onto it (`gens._onto`), as the clamped band carries no gradient there.
+
+The node keeps the strokes (they still re-apply upstream) and, in **Stored bricks** (`gens`), the content hashes
+of the generations they made with a key of the strokes, the field under them and the cell. Undo steps, saves
+(`<scene>.bricks/`, beside the brick objects) and autosaves hold those generations, so undo, redo and opening a
+scene do not replay strokes. When anything upstream changes, the key no longer matches and the layer replays.
+
+**Live preview.** While a stroke is drawn, the view shows it every 90 ms: the layer replays only the stroke so far
+(the state before it is remembered) off the UI thread, and the field's quick bricks are drawn. The last preview
+is the same cook the finished stroke makes, so ending a stroke does not replay it again. A viewport that uploads
+bricks itself can take `sculpt_bricks(layer, generation, dirty)`, the generation and the bricks (Morton keys,
+level 0) that changed since the last preview (`Engine._sculpt_dirty`, `sculpt_changed` in the core).
+
 ## For agents
 
 Group `sculpt` (docs/AGENTS.md): `sculpt_stroke`, `sculpt_layers`, `sculpt_layer_add`, `sculpt_layer_set`,
@@ -75,7 +103,9 @@ stroke twice). The preview mesh of a posed, sculpted arm takes 5 to 14 s on the 
 
 ## Tests
 
-`tests/sculpt/test_sculpt.py` (grids, brushes, layers, the exit cases on the arm) and
+`tests/sculpt/test_sculpt.py` (brushes, layers, the exit cases on the arm), `tests/sculpt/test_sculpt_bricks.py`
+(each compiled brush against the old numpy kernel, kept as `tests/sculpt/reference_brushes.py`; sharing, dirty
+lists, undo, saves and the live preview without replays) and
 `tests/app/test_sculpt_mode.py`, which runs `tests/app/sculpt_bench.py` in the app: Muscle strokes on the
 biceps, the elbow flexed, a 120° corrective, the upper arm made 30 % longer, undo back to the start. With
 `ORRUNFX_SCULPT_SHOTS=<dir>` the bench saves a picture after each step.

@@ -23,6 +23,9 @@ from .brushes import WHOLE_STROKE, Stroke, StrokeError, mirrors
 from .canvas import Canvas, Lazy
 
 BAND = 8.0  # cells either side of the surface an 8-bit page holds (1/16 cell steps)
+# A body layer is sampled at posed points taken back to its rest frames, and at a deep bend (an elbow past its
+# corrective's key) those land up to ~2 cm under the rest skin: its pages hold twice as far (1/8 cell steps).
+BODY_BAND = 16.0
 MARGIN = 2048  # bricks of room around where a layer starts (a grab can carry the surface this far)
 PAGE = 512
 
@@ -36,12 +39,13 @@ def _core():
     return core
 
 
-def empty_gen(cell: float, near) -> object:
-    """An empty single-level generation on the lattice of ``cell`` metres, with room around world point ``near``."""
+def empty_gen(cell: float, near, band: float = BAND) -> object:
+    """An empty single-level generation on the lattice of ``cell`` metres holding distances within ``band`` cells,
+    with room around world point ``near``."""
     core = _core()
     g = np.floor(np.asarray(near, np.float64) / cell).astype(np.int64)
     org = (np.floor_divide(g, 8) - MARGIN) * 8
-    return core.BrickGen([float(v) * cell for v in org], float(cell), BAND, 1.0, False, [0, 0, 0], [0, 0, 0], -1.0,
+    return core.BrickGen([float(v) * cell for v in org], float(cell), float(band), 1.0, False, [0, 0, 0], [0, 0, 0], -1.0,
                          [np.zeros((0, 3), np.int32)], [np.zeros((0, PAGE), np.uint8)], np.zeros(0, np.uint32),
                          np.zeros((0, 10), np.uint8))  # fmt: skip
 
@@ -136,21 +140,24 @@ class GenBand:
 class LayerGens:
     """A layer's replayed state: the base generation, a work generation per corrective key, the painted mask."""
 
-    __slots__ = ("base", "cell", "mask", "works")
+    __slots__ = ("base", "cell", "mask", "mask_known", "works")
 
     def __init__(self, cell: float, base, works: dict | None = None, mask: Canvas | None = None):
         self.cell = float(cell)
         self.base = base
         self.works: dict = dict(works or {})
         self.mask = mask if mask is not None else Canvas(cell)
+        self.mask_known = True  # False for a state taken from a node's stored generations (no mask kept)
 
     @staticmethod
-    def start(cell: float, near) -> LayerGens:
-        return LayerGens(cell, empty_gen(cell, near))
+    def start(cell: float, near, band: float = BAND) -> LayerGens:
+        return LayerGens(cell, empty_gen(cell, near, band))
 
     def copy(self) -> LayerGens:
         """A copy to go on from (generations are immutable, so only the mask is copied)."""
-        return LayerGens(self.cell, self.base, self.works, self.mask.copy())
+        out = LayerGens(self.cell, self.base, self.works, self.mask.copy())
+        out.mask_known = self.mask_known
+        return out
 
     def work(self, key):
         return self.works.get(key, self.base)
@@ -158,6 +165,9 @@ class LayerGens:
     def grids(self) -> dict:
         """{key: Correction}, the layer's keyed corrections."""
         return {k: Correction(w, self.base) for k, w in self.works.items()}
+
+    def all_gens(self) -> list:
+        return [self.base, *self.works.values()]
 
     def nbytes(self) -> int:
         """Bytes this state holds beyond the base (what remembering it costs, roughly)."""
@@ -223,7 +233,7 @@ def _onto(lg: LayerGens, key, base_fn, c: np.ndarray, r: float) -> np.ndarray:
         d = np.asarray(base_fn(q), np.float64).reshape(-1)
         return d + corr.sample(q) if corr is not None else d
 
-    lim, h = 0.5 * BAND * lg.cell, lg.cell
+    lim, h = 0.5 * float(lg.base.band) * lg.cell, lg.cell
     for _ in range(3):
         d = float(f(c)[0])
         if not abs(d) >= lim:

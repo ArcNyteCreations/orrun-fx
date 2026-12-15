@@ -13,6 +13,11 @@ from pathlib import Path
 import pytest
 
 pytest.importorskip("PySide6")
+if os.environ.get("ORRUNFX_REQUIRE_NATIVE") != "1":  # Sculpt runs on the compiled core only (docs/NATIVE_CORE.md)
+    from orrunfx.core import native
+
+    if not native.has("SculptStroke"):
+        pytest.skip("Sculpt needs the compiled core (the Compiled core CI job runs this)", allow_module_level=True)
 
 HERE = Path(__file__).resolve().parent
 

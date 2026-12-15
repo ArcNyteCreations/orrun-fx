@@ -34,6 +34,7 @@ PIE_BRUSHES = ("draw", "clay_strips", "inflate", "smooth", "grab", "crease", "fl
 OTHER_EDITS = ("undo", "redo", "set_node_param", "set_node_flag", "delete_node", "connect", "disconnect",
                "load_scene", "new_scene")  # commands that can change the stack Sculpt mode works on
 SPACING = 0.1  # dabs every tenth of the radius
+PREVIEW_MS = 90  # live stroke preview: at most this often
 LAZY = 0.0  # lazy mouse: off (the stroke follows the cursor)
 SCULPT_NOTE = "Sculpt · drag on the surface · Ctrl inverts, Shift smooths · F radius, Shift+F strength · Tab: Object"
 
@@ -130,6 +131,9 @@ class SculptMode(QObject):
         self.pie = None
         self.overlay: SculptOverlay | None = None
         self._note_before: str | None = None
+        self._preview_wanted = False  # the stroke moved since the last live preview
+        self._preview_timer_on = False
+        self._preview_gen = None  # the layer's generation the last preview showed (for dirty lists)
 
     # -- hooking in ----------------------------------------------------------------------------------------
     @property
@@ -165,6 +169,12 @@ class SculptMode(QObject):
 
     # -- entering and leaving --------------------------------------------------------------------------------
     def enter(self) -> bool:
+        from ..core import native
+
+        if not native.has("SculptStroke"):  # brushes run in the compiled core only (docs/NATIVE_CORE.md)
+            self.win.notice("Sculpt mode needs Orrun FX's compiled core, which this install does not have; "
+                            "reinstall, or build it (docs/NATIVE_CORE.md)", 8000)  # fmt: skip
+            return False
         n = self.node()
         if n is None or self.engine.field(n) is None:
             self.win.notice("Sculpt mode works on a field: show a field node or a Character Body first", 6000)
@@ -324,6 +334,7 @@ class SculptMode(QObject):
         if p is None:
             return False
         brush = self.brush
+        self._preview_gen = None
         if mods & Qt.KeyboardModifier.ShiftModifier and brush != "mask":
             brush = "smooth"
         self.stroke = {"points": [p], "pressures": [pressure], "screen": [pos], "brush": brush,
@@ -344,11 +355,20 @@ class SculptMode(QObject):
         s["points"].append(p)
         s["pressures"].append(pressure)
         s["screen"].append(pos)
+        self._want_preview()
 
     def finish(self) -> None:
         s, self.stroke = self.stroke, None
+        self._preview_wanted = False
         if s is None:
             return
+        args = self._stroke_args(s)
+        self._own_strokes += 1
+        self.win.send_args("sculpt_stroke", args)
+
+    def _stroke_args(self, s: dict) -> dict:
+        """sculpt_stroke's arguments for stroke ``s`` as drawn so far (the live preview uses the same ones, so
+        its last cook is the cook the finished stroke makes)."""
         pts = np.array(s["points"])
         r = s["radius"]
         if s["brush"] in ("grab", "elastic_grab"):
@@ -376,8 +396,65 @@ class SculptMode(QObject):
             args["new_layer"] = True
             if self.driver and self.info.get("body"):
                 args["driver"] = self.driver
-        self._own_strokes += 1
-        self.win.send_args("sculpt_stroke", args)
+        return args
+
+    # -- live preview ----------------------------------------------------------------------------------------
+    def _want_preview(self) -> None:
+        """Show the stroke as it is drawn, at most every PREVIEW_MS: the layer's bricks are re-cooked off the UI
+        thread with the stroke so far (only this stroke replays) and the view takes the field's quick bricks. A
+        view that uploads bricks itself (``sculpt_bricks(layer, generation, dirty)``, the Slang viewport) also
+        gets the layer's generation and the bricks that changed since the last preview."""
+        if self.stroke is None or self.stroke["brush"] == "mask":
+            return
+        self._preview_wanted = True
+        if self._preview_timer_on:
+            return
+        self._preview_timer_on = True
+        QTimer.singleShot(PREVIEW_MS, self, self._preview)
+
+    def _preview(self) -> None:
+        self._preview_timer_on = False
+        if not self._preview_wanted or self.stroke is None:
+            return
+        self._preview_wanted = False
+        win, engine = self.win, self.engine
+        args = self._stroke_args(self.stroke)
+        frame = float(win.slider.value())
+        field_view = win._field_view_args()
+        sink = getattr(self.view, "sculpt_bricks", None)
+        before = self._preview_gen
+        drawn = self.stroke  # a result that comes back after this stroke ended is dropped
+
+        def work():  # on the geometry thread
+            try:
+                data, shown, plan = engine._sculpt_preview(**args)
+            except Exception as e:  # noqa: BLE001 - a stroke that cannot preview still finishes as a command
+                return None, str(e), None, None, None
+            live, err, _is = win._live_field_of(engine, shown, frame, data, field_view)
+            gen = dirty = None
+            if sink is not None and err is None:
+                try:
+                    gen, dirty = engine._sculpt_dirty(args["node"], plan, before)
+                except Exception:  # noqa: BLE001 - the field view still shows the stroke
+                    gen = dirty = None
+            return live, err, gen, dirty, plan.get("target") or shown
+
+        def apply(result):
+            if self.stroke is not drawn or not self.active:
+                return  # the stroke ended while this cooked: its command's cook replaces the view
+            live, err, gen, dirty, layer = result
+            if err:
+                return
+            if live is not None:
+                self.view.overlay_field = live
+            if sink is not None and gen is not None:
+                self._preview_gen = gen
+                sink(layer, gen, dirty)
+            self.view.update()
+            if self._preview_wanted:
+                self._want_preview()
+
+        win.geo_jobs.submit("sculpt", work, apply)
 
     def _base_bounds(self):
         f = self.engine.field(self.base) if self.base else self.field()

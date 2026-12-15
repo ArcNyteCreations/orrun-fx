@@ -29,8 +29,8 @@ def test_every_kernel_used_in_the_source_has_a_twin():
             for name in re.findall(r"\b_core\.([A-Za-z_]\w*)", f.read_text(encoding="utf-8")):
                 if not name.startswith("__"):
                     used.setdefault(name, str(f.relative_to(ROOT)))
-    missing = {n: f for n, f in used.items() if n not in native.TWINS}
-    assert not missing, f"kernels used without an entry in native.TWINS: {missing}"
+    missing = {n: f for n, f in used.items() if n not in native.TWINS and n not in native.COMPILED_ONLY}
+    assert not missing, f"kernels used without an entry in native.TWINS (or COMPILED_ONLY): {missing}"
 
 
 def test_every_twin_entry_names_a_real_wrapper():
@@ -45,7 +45,21 @@ def test_every_twin_entry_names_a_real_wrapper():
 @needs_native
 def test_the_wheel_has_nothing_unlisted():
     public = {n for n in dir(native._core) if not n.startswith("_") and n != "orrunfx_core"}
-    assert public == set(native.TWINS), (public ^ set(native.TWINS))
+    listed = set(native.TWINS) | set(native.COMPILED_ONLY)
+    assert public == listed, (public ^ listed)
+    assert not set(native.TWINS) & set(native.COMPILED_ONLY)
+
+
+def test_compiled_only_kernels_are_refused_readably_without_the_core(monkeypatch):
+    """A feature on a compiled-only kernel (Sculpt) says it needs the core instead of failing deep inside."""
+    import importlib
+
+    from orrunfx.sculpt.brushes import StrokeError
+
+    monkeypatch.setattr(native, "_core", None)
+    for where in set(native.COMPILED_ONLY.values()):
+        with pytest.raises(StrokeError, match="compiled core"):
+            importlib.import_module(where)._core()
 
 
 # One call per kernel, through its public wrapper. Each returns something comparable.
@@ -249,4 +263,5 @@ def test_wrapper_falls_back_when_the_wheel_lacks_one_kernel(kernel, monkeypatch,
 def test_the_type_stub_names_every_kernel():
     stub = (ROOT / "native" / "orrunfx-core" / "orrunfx_core.pyi").read_text(encoding="utf-8")
     named = set(re.findall(r"^(?:def|class) (\w+)", stub, re.MULTILINE))
-    assert named == set(native.TWINS), named ^ set(native.TWINS)
+    listed = set(native.TWINS) | set(native.COMPILED_ONLY)
+    assert named == listed, named ^ listed

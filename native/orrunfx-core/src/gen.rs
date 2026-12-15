@@ -860,7 +860,7 @@ fn edit(
 // -- the Python class -------------------------------------------------------------------------------------------
 
 /// One immutable version of a brick store's shape (numpy twin: orrunfx.unified.gen.BrickGen).
-#[pyclass(module = "orrunfx_core", frozen)]
+#[pyclass(module = "orrunfx_core", frozen, weakref)]
 pub struct BrickGen {
     pub(crate) grid: Grid,
     pub(crate) levels: Vec<Level>,

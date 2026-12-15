@@ -6,6 +6,7 @@ layer state a stroke leaves behind."""
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 from pathlib import Path
 
@@ -16,7 +17,6 @@ from orrunfx.sculpt import gens as GS
 from orrunfx.sculpt.brushes import BRUSHES, Stroke
 from orrunfx.sculpt.canvas import Canvas, Lazy
 
-pytest.importorskip("orrunfx_core")
 _spec = importlib.util.spec_from_file_location("reference_brushes", Path(__file__).with_name("reference_brushes.py"))
 RB = sys.modules.setdefault("reference_brushes", importlib.util.module_from_spec(_spec))
 _spec.loader.exec_module(RB)  # the old numpy kernel (not a test module: no test_ prefix)
@@ -123,3 +123,129 @@ def test_sculpting_needs_the_compiled_core_and_refuses_far_brushes():
                             "dabs": [[0.0, 0.0, R, 1.0], [0.0, 0.0, R + 1e6, 1.0]]})  # fmt: skip
     with pytest.raises(ValueError):
         GS.replay(lg, None, far, _ball)
+
+
+# -- undo and saves keep the generations: no replay -----------------------------------------------------------------
+@pytest.fixture
+def counted(monkeypatch):
+    """Counts stroke replays (every cook that replays goes through gens.replay)."""
+    from orrunfx.sculpt import layer as LY
+
+    calls = []
+    real = LY.replay
+
+    def spy(*a, **kw):
+        calls.append(a[2].brush)
+        return real(*a, **kw)
+
+    monkeypatch.setattr(LY, "replay", spy)
+    return calls
+
+
+def _engine():
+    from orrunfx.core.commands import Engine
+
+    e = Engine()
+    e.create_node("field_sphere", "ball", {"radius": R})
+    e.set_node_flag("ball", "display")
+    return e
+
+
+def _clear_cache():
+    from orrunfx.sculpt import layer as LY
+
+    with LY._lock:
+        LY._cache.clear()
+
+
+TOP = np.array([[0.0, 0.0, R]])
+
+
+def test_undo_and_redo_give_back_the_layer_without_replaying(counted):
+    e = _engine()
+    lay = e.sculpt_stroke("ball", {"brush": "draw", "radius": 0.03, "strength": 0.8, "dabs": _arc()})["layer"]
+    e.sculpt_stroke(lay, {"brush": "inflate", "radius": 0.02, "strength": 0.8, "dabs": _arc(5, 0.01)})
+    two = e.field(lay).distance(TOP)[0]
+    stored = json.loads(e.scene.graph["nodes"][lay]["params"]["gens"])
+    assert stored["v"] == 1 and stored["base"].startswith("sha256:") and stored["works"][0][0] is None
+    _clear_cache()  # nothing remembered: undo must come from the step's own generations
+    counted.clear()
+    e.undo()
+    one = e.field(lay).distance(TOP)[0]
+    e.redo()
+    assert e.field(lay).distance(TOP)[0] == pytest.approx(two, abs=1e-9)
+    assert one > two and counted == [], "undo and redo replayed strokes"
+    # the history pays for the pages the second stroke changed, not for the layer
+    from orrunfx.core.commands import _scene_gens
+
+    held = _scene_gens(e.scene, e._gens)
+    assert held and all(g.hash() in e._gens for g in held)
+
+
+def test_a_saved_scene_opens_its_layers_from_their_bricks(counted, tmp_path):
+    from orrunfx.core.commands import Engine
+    from orrunfx.unified import genstore
+
+    e = _engine()
+    lay = e.sculpt_stroke("ball", {"brush": "clay", "radius": 0.03, "strength": 0.8, "dabs": _arc()})["layer"]
+    want = e.field(lay).distance(TOP)[0]
+    path = tmp_path / "s.orrun"
+    e.save_scene(str(path))
+    folder = genstore.folder_for(path)
+    assert any(folder.glob("*.json")), "the layer's generations are saved beside the scene"
+    _clear_cache()
+    counted.clear()
+    e2 = Engine()
+    e2.load_scene(str(path))
+    assert e2.field(lay).distance(TOP)[0] == pytest.approx(want, abs=1e-9)
+    assert counted == [], "opening the scene replayed the strokes"
+    # without the folder the layer still opens: it replays its strokes
+    import shutil
+
+    shutil.rmtree(folder)
+    _clear_cache()
+    from orrunfx.unified import gen as GN
+
+    GN.LIVE.clear()
+    e3 = Engine()
+    e3.load_scene(str(path))
+    assert e3.field(lay).distance(TOP)[0] == pytest.approx(want, abs=Q)
+    assert counted == ["clay"]
+
+
+def test_stored_bricks_are_ignored_once_the_field_under_them_changes(counted):
+    e = _engine()
+    lay = e.sculpt_stroke("ball", {"brush": "draw", "radius": 0.03, "strength": 0.8, "dabs": _arc()})["layer"]
+    counted.clear()
+    e.set_node_param("ball", "radius", 0.12)
+    assert e.field(lay).distance(np.array([[0, 0, 0.12]]))[0] < -0.003
+    assert counted == ["draw"], "the strokes re-apply on the new field"
+
+
+def test_a_stroke_previews_while_drawn_and_its_last_preview_is_the_finished_cook(counted):
+    """Sculpt mode shows a stroke as it is drawn (engine._sculpt_preview, off the UI thread): the scene and undo
+    are untouched, the layer's generation and dirty bricks come along for a viewport that uploads bricks, and the
+    finished stroke reuses the last preview's cook (no second replay)."""
+    e = _engine()
+    lay = e.sculpt_stroke("ball", {"brush": "draw", "radius": 0.03, "strength": 0.8, "dabs": _arc()})["layer"]
+    steps, scene = len(e._undo), e.scene
+    stroke = {"brush": "inflate", "radius": 0.02, "strength": 0.8, "dabs": _arc(5, 0.01)}
+    half = {**stroke, "dabs": stroke["dabs"][:2]}
+    counted.clear()
+    data, shown, plan = e._sculpt_preview(lay, half)
+    assert shown == lay and e.scene is scene and len(e._undo) == steps
+    mid = e.field(shown, graph=data).distance(TOP)[0]
+    g1, dirty = e._sculpt_dirty(lay, plan, None)
+    assert dirty is None
+    data, shown, plan = e._sculpt_preview(lay, stroke)
+    full = e.field(shown, graph=data).distance(TOP)[0]
+    g2, dirty = e._sculpt_dirty(lay, plan, g1)
+    assert len(dirty) > 0 and g2.hash() != g1.hash()
+    assert e.field(lay).distance(TOP)[0] > mid > full - 1e-12
+    n = len(counted)
+    e.sculpt_stroke(lay, stroke)
+    assert len(counted) == n, "the finished stroke replayed again"
+    assert e.field(lay).distance(TOP)[0] == pytest.approx(full, abs=1e-9)
+    # a new layer previews too (the field shown is the new layer's)
+    data, shown, _plan = e._sculpt_preview(lay, stroke, new_layer=True)
+    assert shown not in e.scene.graph["nodes"] and data["nodes"][shown]["type"] == "sculpt_layer"

@@ -31,6 +31,7 @@ class SculptCommands:
 
     if TYPE_CHECKING:
         scene: Any
+        _gens: dict
 
         def field(self, node: str, frame: float = 0.0, graph: dict | None = None) -> Any: ...
         def _edit(self, label: str, change: Callable) -> Any: ...
@@ -126,6 +127,8 @@ class SculptCommands:
         def change(g):
             for k, v in settings.items():
                 g.set_param(layer, k, v)
+            if {"tissue", "cell"} & set(settings):  # the stored bricks were made on the old tissue or cell
+                g.set_param(layer, "gens", "")
 
         self._edit("Sculpt layer settings", change)
         return {"layer": layer, **settings}
@@ -139,6 +142,35 @@ class SculptCommands:
         Sculpt Layer). On a Character Body the dabs are moved back into the
         layer's rest frames, so the stroke stays where it was made when the body is posed again; a layer with a
         driver joint records the joint's angle now as the stroke's key (a pose corrective)."""
+        plan = self._stroke_plan(node, stroke, layer, tissue, driver, new_layer)
+        gens_text = self._stroke_gens(plan["target"] or node, plan["f"], plan["body"], plan["p"],
+                                      plan["frames_text"], plan["text"])  # fmt: skip
+        change, out = self._stroke_change(node, plan, gens_text)
+        try:
+            self._edit(f"Sculpt: {plan['brush'].replace('_', ' ')}", change)
+        except Exception:
+            self._prune_gens()  # a refused stroke: its generations are held by nothing
+            raise
+        return {**out, "strokes": plan["count"], "key": plan["data"].get("key")}
+
+    def _sculpt_preview(self, node: str, stroke: dict, layer: str | None = None, tissue: str | None = None,
+                        driver: str | None = None, new_layer: bool = False) -> tuple[dict, str, dict]:
+        """The graph as it would be with ``stroke`` added (sculpt_stroke's arguments), for the view to show a
+        stroke while it is drawn: (graph data, the node to show, the plan for _sculpt_dirty). Nothing is cooked into the scene or undo; the
+        layer replays only this stroke (the state before it is remembered, layer.cook), so the last preview of a
+        stroke is the same cook the finished stroke makes. Not a tool (the app calls it off the UI thread)."""
+        from ..core import nodegraph as G
+
+        plan = self._stroke_plan(node, stroke, layer, tissue, driver, new_layer)
+        g = G.Graph.fork(self.scene.graph)
+        change, out = self._stroke_change(node, plan, None)
+        change(g)
+        shown = g.data.get("display") or out["layer"] or node
+        return g.data, shown, plan
+
+    def _stroke_plan(self, node, stroke, layer, tissue, driver, new_layer) -> dict:
+        """sculpt_stroke's checks and data: the target layer, its params, the field under it and the new strokes
+        text (dabs moved into the layer's rest frames on a body)."""
         from ..core.sculpt_nodes import body_of
         from .body import Frames, joint_angle
 
@@ -186,8 +218,14 @@ class SculptCommands:
                     data["key"] = round(ang, 2)
         strokes = json.loads(p.get("strokes") or "[]")
         strokes.append(data)
-        text = json.dumps(strokes, separators=(",", ":"))
+        return {"target": target, "p": p, "f": f, "body": body, "data": data, "frames_text": frames_text,
+                "text": json.dumps(strokes, separators=(",", ":")), "count": len(strokes), "brush": st.brush}
 
+    @staticmethod
+    def _stroke_change(node: str, plan: dict, gens_text: str | None):
+        """The graph change that adds a planned stroke (``gens_text`` None: the stored bricks are left as they
+        are; they no longer match the strokes, so the layer replays). Returns (change, out)."""
+        target, p, text, frames_text = plan["target"], plan["p"], plan["text"], plan["frames_text"]
         out = {"layer": target}
 
         def change(g):
@@ -204,9 +242,53 @@ class SculptCommands:
             g.set_param(nid, "strokes", text)
             if frames_text != p.get("frames", ""):
                 g.set_param(nid, "frames", frames_text)
+            if gens_text is not None:
+                g.set_param(nid, "gens", gens_text)
 
-        self._edit(f"Sculpt: {st.brush.replace('_', ' ')}", change)
-        return {**out, "strokes": len(strokes), "key": data.get("key")}
+        return change, out
+
+    def _stroke_gens(self, who: str, f, body, p: dict, frames_text: str, text: str) -> str:
+        """Replay the layer with its new stroke (only the new stroke: the state before it is remembered; a live
+        stroke the view already made is remembered whole) and hold its brick generations, so the undo step and the
+        saved scene keep them. Returns the node's new ``gens`` parameter."""
+        from ..unified.gen import remember
+        from . import layer as LY
+
+        spec, key, cell, state = self._stroke_state(who, f, body, p, frames_text, text)
+        for g in state.all_gens():
+            self._gens.setdefault(g.hash(), g)
+            remember(g)
+        return LY.stored_text(spec, key, cell, state)
+
+    def _stroke_state(self, who: str, f, body, p: dict, frames_text: str, text: str):
+        """The layer's state (LayerGens) with strokes ``text``: (spec, base key, cell, state)."""
+        from ..core.sculpt_nodes import body_state, plain_state
+        from . import layer as LY
+
+        pp = {"tissue": p.get("tissue", "surface"), "cell": p.get("cell", 0.0), "frames": frames_text,
+              "gens": p.get("gens", "")}  # fmt: skip
+        try:
+            spec = LY.parse(text)
+            if body is None:
+                state, key, cell = plain_state(f, pp, spec)
+            else:
+                state, key, cell, _fr, _t = body_state(who, body, pp, spec)
+        except (StrokeError, ValueError) as e:
+            raise _err(str(e)) from None
+        return spec, key, cell, state
+
+    def _sculpt_dirty(self, node: str, plan: dict, before) -> tuple[object, Any]:
+        """After a preview cooked: the layer's brick generation for the stroke's key and the bricks (Morton keys,
+        level 0) that differ from ``before`` (a generation of the same layer, or None: all of them). This is the
+        dirty list a viewport that uploads bricks itself takes (generation + dirty keys)."""
+        from .gens import _core
+
+        *_, state = self._stroke_state(plan["target"] or node, plan["f"], plan["body"], plan["p"],
+                                       plan["frames_text"], plan["text"])  # fmt: skip
+        work = state.work(plan["data"].get("key"))
+        if before is None:
+            return work, None
+        return work, _core().sculpt_changed(work, before)
 
 
 def dab_positions(points: np.ndarray, radius: float, spacing: float = 0.1) -> np.ndarray:
