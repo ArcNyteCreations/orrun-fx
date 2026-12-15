@@ -288,7 +288,8 @@ class Drawer(GlassFrame):
 MODE_ROW = (
     ("object", "Object", "Object mode: pick, place and move whole objects  (Tab: Edit mode, Ctrl+Tab: the mode pie)"),
     ("edit", "Edit", "Edit mode: faces, edges, corners and parts of a field model  (Tab)"),
-    ("sculpt", "Sculpt", "Sculpt mode: brushes on a character's field (being built)"),
+    ("sculpt", "Sculpt", "Sculpt mode: brushes on any field, tissues on a Character Body  (F radius, Shift+F strength, "
+                         "Ctrl inverts, Shift smooths)"),
     ("rig", "Rig", "Rig mode: hinges, pistons, bones, pose and weights (being built)"),
 )
 
@@ -354,7 +355,7 @@ class StageChrome(QObject):
             al.addWidget(b)
             self.mode_buttons[key] = b
         self.mode_buttons["object"].setChecked(True)
-        for k in ("sculpt", "rig"):  # still being built: clickable, and they say so (never a dead control)
+        for k in ("rig",):  # still being built: clickable, and it says so (never a dead control)
             self.mode_buttons[k].ready = False
         al.addWidget(_divider())
         self.add_btn = StageButton("Add", "Add an object to the shot  (Shift+A: this menu at the mouse)", kind="slab")

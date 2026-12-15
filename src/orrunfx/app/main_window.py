@@ -70,6 +70,8 @@ from ..core import params as P
 from ..core.commands import PRESETS, CommandError, Engine
 from ..core.network_commands import NETWORK_EDIT_COMMANDS
 from ..fields.edit_commands import EDIT_COMMANDS, EDIT_READS
+from ..sculpt.commands import SCULPT_COMMANDS, SCULPT_READS
+from .sculpt_mode import OTHER_EDITS as SCULPT_OTHER_EDITS
 from ..fields.tools import FIELD_TOOLS as FIELD_TOOL_ROWS
 from ..gas.presets import PYRO_PRESETS
 from ..hair.nodes import BRUSHES as GROOM_BRUSHES
@@ -546,6 +548,11 @@ class MainWindow(QMainWindow):
         self.edit_mode = EditMode(self)  # Edit mode on fields (Tab): selection, tools and the Field Edit op list
         self.edit_mode.attach()
         self.edit_panel = None  # its edit box, made with the Stage frame
+        from .sculpt_mode import SculptMode
+
+        self.sculpt_mode = SculptMode(self)  # Sculpt mode (M3): brushes, tissues, the Sculpt Layer stack
+        self.sculpt_mode.attach()
+        self.sculpt_panel = None  # its box, made with the Stage frame
         self._update_undo_buttons()
         self._show_pipeline()
         self._fill_create()
@@ -4145,14 +4152,16 @@ class MainWindow(QMainWindow):
                         f"{result['limit_violations']} poses past the limits{swing}{past}", 8000)  # fmt: skip
         if name in CREATE_EDITS:
             self._on_create_done(name, result)
-        if name in EDIT_COMMANDS and name not in EDIT_READS:  # Edit mode: the op list changed the field
-            self._refresh_scene()
+        if (name in EDIT_COMMANDS and name not in EDIT_READS) or (name in SCULPT_COMMANDS and name not in SCULPT_READS):
+            self._refresh_scene()  # Edit mode's ops or Sculpt mode's strokes changed the field
             self._refresh_markers()
             self._update_undo_buttons()
             self._scene_changed(self.slider.value())
         if name in EDIT_COMMANDS or name in ("undo", "redo", "set_node_param", "set_node_flag", "delete_node",
                                              "load_scene", "new_scene", "connect", "disconnect"):
             self.edit_mode.on_done(name, result)
+        if name in SCULPT_COMMANDS or name in SCULPT_OTHER_EDITS:
+            self.sculpt_mode.on_done(name, result)
         if name == "step" and self.cooking is not None and not (result or {}).get("cancelled"):
             self._end_cook()
 
@@ -4198,6 +4207,8 @@ class MainWindow(QMainWindow):
             self.edit_mode.on_failed(message)
             if origin == "UI":
                 self.notice(message.split(":", 1)[1].strip(), 8000)
+        if message.split(":", 1)[0] in SCULPT_COMMANDS:
+            self.sculpt_mode.on_failed(message)
         q = getattr(self, "_history_queued", None)
         verb = message.split(":", 1)[0]
         if q and verb in q and origin == "UI":
@@ -6445,6 +6456,9 @@ class MainWindow(QMainWindow):
             from .edit_panel import EditPanel
 
             self.edit_panel = EditPanel(self.viewport, self.edit_mode, self.stage)
+            from .sculpt_panel import SculptPanel
+
+            self.sculpt_panel = SculptPanel(self.viewport, self.sculpt_mode, self.stage)
             self.stage.on_mode = self.edit_mode.set_mode
             self.viewport.on_hover = self._stage_hover
         # the panels move into the drawers (docked glass slots over the shot)

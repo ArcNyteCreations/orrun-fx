@@ -305,7 +305,11 @@ def dab(layer: Canvas, base: Lazy, st: Stroke, c: np.ndarray, pressure: float, c
         mask: Canvas | None = None, gate=None, delta: np.ndarray | None = None) -> None:
     """Apply one dab of ``st`` centred at world point ``c`` to ``layer`` (on top of ``base``). ``mask``: painted mask
     (1 = protected). ``gate``: optional function of world points (n, 3) -> 0..1 that limits where the dab acts
-    (tissue masks). ``delta``: the move of grab brushes (world metres)."""
+    (tissue masks). ``delta``: the move of grab brushes (world metres).
+
+    The per-voxel brush kernel: kept behind this one function (and ``Canvas.gather``/``scatter``) so it can move
+    to the Rust brick core (thread "Rust brick core", brief judges/2026-12-15/stack/BRIEF-rust-brick-core.md)
+    with the same arguments. It reads and writes the sculpt grid only, never BrickStore bricks."""
     r = st.radius * (max(pressure, 0.05) if st.pressure_radius else 1.0)
     s = st.strength * (1.0 if st.pressure_radius else pressure)
     sign = -1.0 if st.invert else 1.0
@@ -342,7 +346,10 @@ def dab(layer: Canvas, base: Lazy, st: Stroke, c: np.ndarray, pressure: float, c
         live = w > 0
         if live.any():
             gw = np.zeros_like(w)
-            gw[live] = np.asarray(gate(pt.P[live]), np.float64)
+            if isinstance(gate, Lazy):  # worked out once per block for the whole layer
+                gw[live] = np.asarray(gate.gather(pt.g0, pt.g1), np.float64)[live]
+            else:
+                gw[live] = np.asarray(gate(pt.P[live]), np.float64)
             w = w * gw
     if st.cavity:
         cav = _cavity(pt, D) * np.sign(st.cavity)
@@ -362,7 +369,7 @@ def dab(layer: Canvas, base: Lazy, st: Stroke, c: np.ndarray, pressure: float, c
     elif br == "inflate":
         Dn = D - sign * h * w
     elif br in ("clay", "clay_strips"):
-        plane = rel @ n - sign * 0.25 * r * s  # a little above (or with invert, below) the surface
+        plane = rel @ n - sign * 0.12 * r * s  # a little above (or with invert, below) the surface
         if sign > 0:
             Dn = D - w * np.clip(D - plane, 0.0, h * 2)
         else:
@@ -431,6 +438,13 @@ def dab(layer: Canvas, base: Lazy, st: Stroke, c: np.ndarray, pressure: float, c
     layer.scatter(pt.g0, pt_C, where=live)
 
 
+def _touches(base: Lazy, layer: Canvas, pts: np.ndarray, r: float) -> bool:
+    """Whether any dab centre is within a radius of the surface (the base, moved by at most what this layer has
+    already built up)."""
+    built = max((float(np.abs(b).max()) for b in layer.blocks.values()), default=0.0)
+    return bool((np.abs(np.asarray(base.fn(pts), np.float64)) < 2.0 * r + built).any())
+
+
 def replay(layer: Canvas, base: Lazy, st: Stroke, mask: Canvas | None = None, gate=None, to_canvas=None) -> None:
     """Every dab of a stroke, through its symmetry copies. ``to_canvas``: optional map of world dab centres and
     moves into the layer's own space (a body's rest pose); identity when left out."""
@@ -438,10 +452,12 @@ def replay(layer: Canvas, base: Lazy, st: Stroke, mask: Canvas | None = None, ga
         return
     maps = mirrors(st)
     o = np.asarray(st.origin, np.float64)
-    for M in maps:
+    for i, M in enumerate(maps):
         pts = (st.dabs[:, :3] - o) @ M.T + o
         if to_canvas is not None:
             pts = np.asarray(to_canvas(pts), np.float64)
+        if i and st.brush not in WHOLE_STROKE and not _touches(base, layer, pts, st.radius):
+            continue  # a mirror copy that lands on nothing (one arm, no other side): nothing to do
         ctx = DabContext(start=layer.copy() if st.brush in WHOLE_STROKE or st.brush == "layer" else None)
         if st.brush in WHOLE_STROKE:
             if len(pts) > 1:

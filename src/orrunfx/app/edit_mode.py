@@ -28,8 +28,7 @@ from .theme import TOKENS
 
 MODES = ("object", "edit", "sculpt", "rig")
 MODE_WORDS = {"object": "Object", "edit": "Edit", "sculpt": "Sculpt", "rig": "Rig"}
-NOT_READY = {"sculpt": "Sculpt mode is being built (phase M3, after the brick store)",
-             "rig": "Rig mode is being built (phase R1: mechanical rigs come next)"}  # fmt: skip
+NOT_READY = {"rig": "Rig mode is being built (phase R1: mechanical rigs come next)"}
 SELECT_KEYS = {Qt.Key.Key_1: "vertex", Qt.Key.Key_2: "edge", Qt.Key.Key_3: "face", Qt.Key.Key_4: "part"}
 DRAG_TOOLS = ("box", "lasso", "paint")
 PICK_PX = 12.0  # how near the cursor an edge or corner must be to be picked (px at 100 %; scales with the UI)
@@ -384,6 +383,16 @@ class EditMode(QObject):
         if mode == "edit" and self.field() is None:
             self.win.notice("Edit mode works on a field: show a field node first (its display flag), then Tab", 6000)
             return False
+        sculpt = getattr(self.win, "sculpt_mode", None)  # Sculpt mode (M3) keeps its own state, like Rig mode
+        if mode == "sculpt" and self.mode != "sculpt":
+            st = getattr(self.win, "stage", None)
+            if self._noted and st is not None:  # put Object mode's hint back first: Sculpt mode keeps its own
+                st.set_note(self._note_before)
+                self._noted = False
+            if sculpt is None or not sculpt.enter():
+                return False
+        elif mode != "sculpt" and self.mode == "sculpt" and sculpt is not None:
+            sculpt.leave()
         self.cancel_modal()
         self.mode = mode
         if mode == "edit":
@@ -1566,7 +1575,10 @@ class EditMode(QObject):
         w = self.win
         st = getattr(w, "stage", None)
         if st is not None:
-            st.set_mode(self.mode, self.summary() if self.mode == "edit" else None)
+            sculpt = getattr(w, "sculpt_mode", None)
+            words = (self.summary() if self.mode == "edit" else
+                     f"Sculpt · {sculpt.summary()}" if self.mode == "sculpt" and sculpt is not None else None)
+            st.set_mode(self.mode, words)
             if self.mode == "edit":  # the standing line says the mode's keys; Object mode gives the verb's back
                 if not self._noted:
                     self._note_before = st._note
@@ -1577,7 +1589,7 @@ class EditMode(QObject):
                 self._noted = False
         sel = getattr(w, "sel_layer", None)
         if sel is not None:  # the object edit box and marks step aside while Edit mode has its own
-            on = self.mode != "edit"
+            on = self.mode not in ("edit", "sculpt")
             if sel.enabled != on:
                 sel.enabled = on
                 sel.sync() if on else sel.hide()

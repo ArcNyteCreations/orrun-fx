@@ -130,11 +130,13 @@ class SculptCommands:
         self._edit("Sculpt layer settings", change)
         return {"layer": layer, **settings}
 
-    def sculpt_stroke(self, node: str, stroke: dict, layer: str | None = None, tissue: str | None = None) -> dict:
+    def sculpt_stroke(self, node: str, stroke: dict, layer: str | None = None, tissue: str | None = None,
+                      driver: str | None = None, new_layer: bool = False) -> dict:
         """Add one stroke to a Sculpt Layer: ``stroke`` is {brush, radius, strength, dabs: [[x, y, z, pressure],
         ...] in world space as the view shows the field now, invert, falloff, symmetry ("x"), radial, stamp, height,
         cavity, ...} (docs/SCULPT_MODE.md). It goes into ``layer``, or into ``node`` when that is a Sculpt Layer, or
-        into a new layer after ``node`` (with ``tissue``). On a Character Body the dabs are moved back into the
+        into a new layer after ``node`` (with ``tissue`` and ``driver``; ``new_layer`` asks for one even when ``node`` is a
+        Sculpt Layer). On a Character Body the dabs are moved back into the
         layer's rest frames, so the stroke stays where it was made when the body is posed again; a layer with a
         driver joint records the joint's angle now as the stroke's key (a pose corrective)."""
         from ..core.sculpt_nodes import body_of
@@ -147,11 +149,12 @@ class SculptCommands:
         if not len(st.dabs):
             raise _err("a stroke needs at least one dab")
         self._node(node)
-        target = layer or (node if self.scene.graph["nodes"][node]["type"] == "sculpt_layer" else None)
+        is_layer = self.scene.graph["nodes"][node]["type"] == "sculpt_layer"
+        target = layer or (node if is_layer and not new_layer else None)
         if tissue is not None and tissue not in TARGETS:
             raise _err(f"tissue must be one of {', '.join(TARGETS)}")
         if target is None:  # a new layer after node: made in the same undo step as its first stroke
-            p = {"tissue": tissue or "surface", "frames": "", "strokes": "[]", "driver": ""}
+            p = {"tissue": tissue or "surface", "frames": "", "strokes": "[]", "driver": driver or ""}
             under = node
         else:
             n = self._node(target)
@@ -194,6 +197,8 @@ class SculptCommands:
 
                 nid = g.add_node("sculpt_layer", g.unique_id(f"{node}_sculpt", numbered=True), {})
                 g.set_param(nid, "tissue", p["tissue"])
+                if p["driver"]:
+                    g.set_param(nid, "driver", p["driver"])
                 _insert_after(g, node, nid, "field")
                 out["layer"] = nid
             g.set_param(nid, "strokes", text)

@@ -66,11 +66,13 @@ class BodyShape:
     def lipschitz(self) -> float:
         return self.body.lipschitz()
 
-    def register(self) -> str:
+    def register(self) -> BodyShape:
+        """The registered shape for this content: a live twin when there is one (the ref names the content), else
+        this one. Replacing a twin would leave the fields holding it without a shape once this one's fields go, as
+        the registry holds shapes only weakly; the caller keeps the result alive until a field holds it."""
         from splatchar.model.recipe import EXTERNALS
 
-        EXTERNALS[self.ref] = self
-        return self.ref
+        return EXTERNALS.setdefault(self.ref, self)
 
 
 def body_of(f: FieldModel):
@@ -85,8 +87,8 @@ def body_of(f: FieldModel):
 
 
 def _body_field(name: str, body) -> FieldModel:
-    shape = BodyShape(body)
-    return FieldModel({name: {"kind": "external", "ref": shape.register()}}, name)  # it holds the shape alive
+    shape = BodyShape(body).register()
+    return FieldModel({name: {"kind": "external", "ref": shape.ref}}, name)  # it holds the shape alive
 
 
 @node("character_body", "Character Body", "field", "field", outputs=[FIELD_OUT],
@@ -184,7 +186,7 @@ def _summed(a, b):
 
 def _body_layer(who, body, spec, p, opacity):
     from ..sculpt import layer as LY
-    from ..sculpt.body import CELLS, BodyLayer, Frames, tissue_gate
+    from ..sculpt.body import CELLS, BodyLayer, BodyState, Frames, SculptedBody, tissue_gate
 
     tissue = p["tissue"] if p["tissue"] != "surface" else "skin"
     cell = float(p["cell"]) or CELLS[tissue]
@@ -196,10 +198,15 @@ def _body_layer(who, body, spec, p, opacity):
             raise GraphError(f"node {who!r}: Rest frames are not readable; clear them to take the body's") from None
     else:
         frames = Frames.capture(state, tissue)
-    same = frames.identity(state)
-    to_now = (lambda q: q) if same else (lambda q: frames.map(state, q, to_rest=False))
-    gate = tissue_gate(state, tissue, posed=True)
+    # Strokes are kept in the layer's rest frames, so they are replayed on the body at rest (its lengths, no pose,
+    # no flex): a new pose or flex then only moves the layer (BodyLayer.sample), it never replays it.
+    rest = SculptedBody(state if not state.pose and not state.activations else
+                        BodyState(state.template, state.lengths, {}, {}), body.layers)
+    same = frames.identity(rest.state)
+    to_now = (lambda q: q) if same else (lambda q: frames.map(rest.state, q, to_rest=False))
+    gate = tissue_gate(rest.state, tissue, posed=True)
     gate_fn = None if gate is None else (lambda q: gate(to_now(q)))
     fkey = hashlib.sha1(json.dumps(frames.to_dict(), sort_keys=True).encode()).hexdigest()
-    grids, _ = LY.cook(spec, f"{body.key()}|{tissue}|{fkey}", lambda q: body.sdf(to_now(q)), cell, gate_fn)
-    return BodyLayer(who, tissue, grids, frames, opacity, str(p["driver"]))
+    grids, _ = LY.cook(spec, f"{rest.key()}|{tissue}|{fkey}", lambda q: rest.sdf(to_now(q)), cell, gate_fn)
+    reach = max((float(np.abs(b).max()) for g in grids.values() for b in g.blocks.values()), default=0.0)
+    return BodyLayer(who, tissue, grids, frames, opacity, str(p["driver"]), LY.support(spec, cell, reach))

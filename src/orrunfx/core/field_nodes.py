@@ -23,6 +23,7 @@ FIELD_IN = Socket("field", "field")
 FIELD_OUT = Socket("field", "field")
 GEO_OUT = Socket("geometry", "geometry")
 PREVIEW_RESOLUTION = 64  # cells across for the display flag's quick mesh
+PREVIEW_BODY = 192  # an external shape (a sculpted Character Body): organic, so finer, or its sculpt would not show
 MAX_EXTENT = 500.0  # metres; past this the bounds are endless (a half space) and must be set by hand
 
 _V = dict(unit="m", soft_min=-2.0, soft_max=2.0, step=0.01, vector=True)
@@ -1167,11 +1168,13 @@ def preview_geometry(f: FieldModel) -> Geometry:
     """The quick mesh the display flag and Spreadsheet show for a field node (made once per field). A poly cage
     (or a plain union of cages) shows its own subdivided surface, the exact one its field is the distance to,
     with sharp creases; anything else is meshed from the field."""
+    res = PREVIEW_BODY if f.nodes[f.root].get("kind") == "external" else PREVIEW_RESOLUTION
+
     def make():
         g = cage_surface(f)
-        return g if g is not None else _crisp(field_geometry(f, PREVIEW_RESOLUTION, who=f.root))
+        return g if g is not None else _crisp(field_geometry(f, res, who=f.root))
 
-    return f.cached(("preview", PREVIEW_RESOLUTION), make)
+    return f.cached(("preview", res), make)
 
 
 SMOOTH_ANGLE = 40.0  # degrees: a subdivided cage's faces meeting more sharply than this shade apart (auto smooth)

@@ -9,6 +9,10 @@ already read. Values are metres added to a signed distance: negative builds mate
 
 ``Lazy`` is the same layout filled on demand from a function of world points: the field under a layer, sampled once
 per block while a layer's strokes replay.
+
+A sculpt grid is not a brick store: a layer reaches bricks only through ``BrickStore.offset``
+(``layer.to_brick_layer``). ``gather``/``scatter`` and ``brushes.dab`` are the per-voxel CPU code that moves to the
+Rust brick core with it (thread "Rust brick core"); keep their signatures.
 """
 
 from __future__ import annotations
@@ -30,14 +34,18 @@ def _range(g0, g1):
 
 
 def _overlap(key, g0, g1):
-    """Slices into the block and into the dense box [g0, g1] where they overlap."""
-    lo = np.maximum(np.asarray(key) * SPAN, g0)
-    hi = np.minimum(np.asarray(key) * SPAN + SPAN - 1, g1)
-    if (hi < lo).any():
-        return None
-    blk = tuple(slice(int(a - k * SPAN), int(b - k * SPAN + 1)) for a, b, k in zip(lo, hi, key, strict=True))
-    box = tuple(slice(int(a - o), int(b - o + 1)) for a, b, o in zip(lo, hi, g0, strict=True))
-    return blk, box
+    """Slices into the block and into the dense box [g0, g1] where they overlap (plain ints: this runs for every
+    block under every dab)."""
+    blk, box = [], []
+    for k, a0, a1 in zip(key, g0.tolist() if hasattr(g0, "tolist") else g0,
+                         g1.tolist() if hasattr(g1, "tolist") else g1, strict=True):  # fmt: skip
+        k0 = k * SPAN
+        lo, hi = max(k0, a0), min(k0 + SPAN - 1, a1)
+        if hi < lo:
+            return None
+        blk.append(slice(lo - k0, hi - k0 + 1))
+        box.append(slice(lo - a0, hi - a0 + 1))
+    return tuple(blk), tuple(box)
 
 
 class Canvas:

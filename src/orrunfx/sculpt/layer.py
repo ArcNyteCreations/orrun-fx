@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .brushes import Stroke, StrokeError, replay
+from .brushes import WHOLE_STROKE, Stroke, StrokeError, replay
 from .canvas import Canvas, Lazy
 
 TARGETS = ("surface", "bone", "muscle", "fat", "skin", "detail")
@@ -72,6 +72,7 @@ def auto_cell(lo, hi, target: str = "surface") -> float:
 
 # -- replays, remembered ---------------------------------------------------------------------------------------------
 _lock = threading.Lock()
+_cooking: dict[str, threading.Lock] = {}  # one lock per layer state being cooked
 _cache: OrderedDict[str, tuple[dict, Canvas]] = OrderedDict()
 
 
@@ -98,8 +99,34 @@ def _recall(key: str):
         return e
 
 
+def support(spec: Spec, cell: float, reach: float) -> float:
+    """How far from the surface it was made on a layer can change the field: the widest brush (its dabs sit on the
+    surface), plus how far a grab carried it, plus the layer's own reach and the grid's interpolation."""
+    far = 0.0
+    for st in spec.strokes:
+        moved = float(np.linalg.norm(st.dabs[-1, :3] - st.dabs[0, :3])) if st.brush in WHOLE_STROKE else 0.0
+        far = max(far, 1.5 * st.radius + moved)
+    return far + abs(reach) + 2.0 * cell
+
+
 def cook(spec: Spec, base_key: str, base_fn, cell: float, gate=None) -> tuple[dict, Canvas]:
-    """The layer's grids ({key: Canvas}) and mask, replayed on the field ``base_fn`` (world points -> distance)."""
+    """The layer's grids ({key: Canvas}) and mask, replayed on the field ``base_fn`` (world points -> distance).
+    One cook of the same layer at a time: the scene's cook, the viewport's mesher and a pick often ask for the same
+    layer at once, and the later ones then find the first one's result in the cache instead of replaying it."""
+    key = hashlib.sha1(f"{base_key}|{cell!r}|{json.dumps(spec.raw, sort_keys=True, default=float)}|"
+                       f"{spec.keys!r}".encode()).hexdigest()
+    with _lock:
+        lk = _cooking.setdefault(key, threading.Lock())
+    try:
+        with lk:  # the same layer: wait for the first cook and take its result from the cache
+            return _cook(spec, base_key, base_fn, cell, gate)
+    finally:
+        with _lock:
+            if not lk.locked():
+                _cooking.pop(key, None)
+
+
+def _cook(spec: Spec, base_key: str, base_fn, cell: float, gate=None) -> tuple[dict, Canvas]:
     h = hashlib.sha1(f"{base_key}|{cell!r}".encode())
     hashes = []
     for d, k in zip(spec.raw, spec.keys, strict=True):
@@ -115,6 +142,8 @@ def cook(spec: Spec, base_key: str, base_fn, cell: float, gate=None) -> tuple[di
             mask = e[1].copy()
             break
     base = Lazy(cell, base_fn)
+    if gate is not None and not isinstance(gate, Lazy):
+        gate = Lazy(cell, gate)
     for i in range(start, len(spec.strokes)):
         st, k = spec.strokes[i], spec.keys[i]
         g = grids.get(k)

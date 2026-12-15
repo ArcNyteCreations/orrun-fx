@@ -301,13 +301,13 @@ class Frames:
         return np.einsum("nk,nkd->nd", w, np.take_along_axis(C, near[..., None], 1))
 
     def identity(self, state: BodyState) -> bool:
-        """True when the body is exactly as it was when the frames were captured (no map needed)."""
+        """True when the body is as it was when the frames were captured (no map needed; frames are saved to 1 µm)."""
         if state.pose or state.activations:
             return False
         for a0, b0, _R0, _r0, a, b, _R, _r in self._bone_pairs(state):
-            if np.abs(a - a0).max() > 1e-7 or np.abs(b - b0).max() > 1e-7:
+            if np.abs(a - a0).max() > 2e-6 or np.abs(b - b0).max() > 2e-6:
                 return False
-        return all(np.abs(k - k0).max() <= 1e-7 for k0, _r0, k, _r, _R in self._muscle_pairs(state))
+        return all(np.abs(k - k0).max() <= 2e-6 for k0, _r0, k, _r, _R in self._muscle_pairs(state))
 
 
 # -- tissue gates ----------------------------------------------------------------------------------------------------
@@ -378,6 +378,7 @@ class BodyLayer:
     frames: Frames
     opacity: float = 1.0
     driver: str = ""  # the joint whose angle drives a corrective
+    support: float = float("inf")  # how far from the surface under it the layer can change anything (m)
 
     def weight_of(self, state: BodyState) -> dict:
         keys = [k for k in self.grids if k is not None]
@@ -436,9 +437,14 @@ class SculptedBody:
 
     def sdf(self, p: np.ndarray, upto: int | None = None) -> np.ndarray:
         p = np.asarray(p, np.float64).reshape(-1, 3)
-        d = self.state.posed.sdf(p)
+        d = np.array(self.state.posed.sdf(p), np.float64)
         for ly in self.layers[:upto]:
-            d = d + ly.sample(self.state, p)
+            # a layer's strokes touched the surface only within their reach: farther points skip the frame mapping
+            near = np.nonzero(np.abs(d) < 2.0 * ly.support)[0]  # twice: a pose stretches and folds the frames
+            if len(near) == len(d):
+                d = d + ly.sample(self.state, p)
+            elif len(near):
+                d[near] += ly.sample(self.state, p[near])
         return d
 
     def inner_sdf(self, p: np.ndarray) -> np.ndarray:
