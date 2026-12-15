@@ -224,7 +224,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           PYTHONPATH: src
         run: |
-          args=$(cd stills && for f in *.png *.jpg; do [ -e "$f" ] && printf -- '--asset %s ' "$f"; done)
+          args=$(cd stills && for f in *.png *.jpg; do [ -e "$f" ] && printf -- '--asset %s ' "$f"; done; true)  # a glob with no match must not fail the step (bash -e)
           python3 -m orrunfx.cloud.look_judge post --repo "${{ github.repository }}" --name pyro-look \
             --sha "${{ github.sha }}" --run "${{ github.run_id }}" --note "campfire, explosion and smoke column read as real fire and smoke: no blocky voxels, banding, NaN or black frames, flames emit light" $args
 

@@ -153,7 +153,9 @@ CI should not need a person, or a Claude thread, to nurse it. What does the nurs
   never quarantined. The watchdog's usual job times come from main's runs only.
 - **No wall-clock asserts in PR tests.** Shared runners slow a job 2-5x at random. Speed limits go through
   `check_speed` / `assert_fast` (`tests/orrunfx_testing.py`): they fail on the nightly run
-  (`ORRUNFX_STRICT_TIMING=1`, or `--nightly`) and only warn on pull requests. `tests/cloud/test_ci_health.py`
+  (`ORRUNFX_STRICT_TIMING=1`, or `--nightly`) on machines that are ours alone (the PC, a dev machine), and only
+  warn on pull requests and on GitHub's hosted runners (`RUNNER_ENVIRONMENT=github-hosted`), whose shared VMs
+  missed gates by 1.5x on speed alone. `tests/cloud/test_ci_health.py`
   rejects a raw `assert time.time() - t < N`. A loop that waits for something with a deadline is fine.
 - **CI Python is 3.12/3.13 only**, from setup-python or uv, never a machine's own Python (the PC has 3.14,
   where some dependencies have no wheels). apt installs retry three times (mirrors sometimes answer 403).
