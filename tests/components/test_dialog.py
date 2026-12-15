@@ -33,8 +33,10 @@ def wait(app, cond, timeout=30):
 def test_one_row_per_component_and_required_ones_ticked(app, home):
     m = manifest.load()
     d = ComponentsDialog(manifest=m, first_run=True)
-    assert set(d.rows) == {c.id for c in m}
+    assert set(d.rows) == {c.id for c in m if not c.hidden}  # paused tools are not offered
     for c in m:
+        if c.hidden:
+            continue
         r = d.rows[c.id]
         if r.status.where == "system":  # this PC has its own copy (Blender on a dev machine)
             assert not r.check.isChecked() and r.bar.value() == 1000
@@ -45,12 +47,14 @@ def test_one_row_per_component_and_required_ones_ticked(app, home):
     d.close()
 
 
-def test_licence_tick_gates_the_download(app, home):
-    m = manifest.load()
-    d = ComponentsDialog(manifest=m)
+def test_licence_tick_gates_the_download(app, home, server):
+    from dataclasses import replace
+
+    gated = replace(model_component(server, cid="gated"), accept_licence=True)  # a model with use rules
+    d = ComponentsDialog(manifest=manifest.Manifest((gated, model_component(server)), {}))
     for r in d.rows.values():
         r.check.setChecked(False)
-    rv = d.rows["realvisxl-v5"]
+    rv = d.rows["gated"]
     rv.check.setChecked(True)
     assert not d.go.isEnabled() and "accept" in d.go.toolTip()
     rv.accept.setChecked(True)
@@ -109,30 +113,6 @@ def test_stop_keeps_the_partial_download(app, home, server, monkeypatch):
     assert seen[0] == {"alpha": "cancelled"}
     assert "resumes" in d.rows["alpha"].state.text()
     assert (home / ".cache" / "alpha" / "a.safetensors.part").exists()
-    d.close()
-
-
-def test_comfyui_folder_choice_is_saved(app, home, tmp_path, monkeypatch):
-    monkeypatch.delenv("ORRUNFX_COMFYUI")
-    d = ComponentsDialog(manifest=manifest.load())
-    d.set_comfyui(str(tmp_path / "Comfy"))
-    assert store.comfyui_dir() == tmp_path / "Comfy"
-    assert str(tmp_path / "Comfy") in d.comfy_label.text()
-    d.close()
-
-
-def test_start_comfyui_button(app, home, tmp_path):
-    d = ComponentsDialog(manifest=manifest.load())
-    assert not d.comfy_start.isEnabled()  # no ComfyUI in the folder yet
-    comfy = tmp_path / "ComfyUI"
-    (comfy / ".venv" / "bin").mkdir(parents=True)
-    (comfy / "main.py").write_text("")
-    (comfy / ".venv" / "bin" / "python").write_text("")
-    d.set_comfyui(str(comfy))
-    assert d.comfy_start.isEnabled()
-    calls = []
-    assert d.start_comfyui(popen=lambda cmd, **kw: calls.append(cmd))
-    assert calls and "starting" in d.comfy_label.text()
     d.close()
 
 

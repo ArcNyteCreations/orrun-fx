@@ -69,7 +69,7 @@ pub struct Params {
     pub batch: usize,
 }
 
-fn eval_batched(prog: &Program, p: &[[f64; 3]], batch: usize) -> Vec<f64> {
+pub(crate) fn eval_batched(prog: &Program, p: &[[f64; 3]], batch: usize) -> Vec<f64> {
     let mut out = Vec::with_capacity(p.len());
     for s in p.chunks(batch.max(1)) {
         out.extend(prog.eval(s));
@@ -77,10 +77,11 @@ fn eval_batched(prog: &Program, p: &[[f64; 3]], batch: usize) -> Vec<f64> {
     out
 }
 
-type MeshArgs<'py> = Option<Vec<(PyReadonlyArray2<'py, f64>, PyReadonlyArray2<'py, i64>)>>;
+pub(crate) type MeshArgs<'py> =
+    Option<Vec<(PyReadonlyArray2<'py, f64>, PyReadonlyArray2<'py, i64>)>>;
 
 /// Welded meshes (points (n, 3) float64, triangles (m, 3) int64) as distance fields, BVHs built without the GIL.
-fn take_meshes(py: Python<'_>, meshes: MeshArgs<'_>) -> PyResult<Vec<Arc<Mesh>>> {
+pub(crate) fn take_meshes(py: Python<'_>, meshes: MeshArgs<'_>) -> PyResult<Vec<Arc<Mesh>>> {
     let mut out = Vec::new();
     for (v, t) in meshes.unwrap_or_default() {
         let (v, t) = (v.as_array(), t.as_array());
@@ -547,7 +548,7 @@ pub struct Shape<'a> {
 }
 
 impl Shape<'_> {
-    fn cell_at(&self, lv: usize) -> f64 {
+    pub(crate) fn cell_at(&self, lv: usize) -> f64 {
         self.cell * (1u64 << lv) as f64
     }
 
@@ -555,7 +556,7 @@ impl Shape<'_> {
         self.sdf.len() - 1
     }
 
-    fn dequantise(&self, q: u8, lv: usize) -> f32 {
+    pub(crate) fn dequantise(&self, q: u8, lv: usize) -> f32 {
         (q as f32 / 127.5f32 - 1.0) * (self.band * self.cell_at(lv)) as f32
     }
 
