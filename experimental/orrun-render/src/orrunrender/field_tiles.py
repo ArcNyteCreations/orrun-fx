@@ -43,10 +43,26 @@ DIRS = 6
 AXES = ((1, 2), (0, 2), (0, 1))  # in-tile axes (u, v) of each facing axis
 NEIGHBOURS = np.array([(x, y, z) for x in (-1, 0, 1) for y in (-1, 0, 1) for z in (-1, 0, 1) if x or y or z],
                       np.int64)
-BLOCK_BYTES = {"bc7": 16, "bc5": 16, "bc4": 8}
-CODEC_WIDTH = {"bc7": 3, "bc5": 2, "bc4": 1}
+BLOCK_BYTES = {"bc7": 16, "bc5": 16, "bc4": 8, "bc6h": 16, "f16": 96, "r32f": 64}
+CODEC_WIDTH = {"bc7": 3, "bc5": 2, "bc4": 1, "bc6h": 3, "f16": 3, "r32f": 1}
+# FR6: physical values as floats (BC6H_UF16, plain f16 in 4x4 blocks, one float32 a texel)
+FLOAT_CODECS = ("bc6h", "f16", "r32f")
 # the channels the renderer shades with, and their encoding
-SHADED = {"colour": "srgb", "roughmetal": "linear", "occlusion": "linear", "normal": "normal"}
+SHADED = {"colour": "srgb", "roughmetal": "linear", "occlusion": "linear", "normal": "normal",
+          "skin_epi": "skin", "skin_derm": "skin"}
+# FR6 biophysical skin (orrunrender.skin.SkinParams), the physical numbers, grouped by layer
+SKIN = {"skin_epi": ("melanin", "eumelanin", "epidermis_mm"), "skin_derm": ("blood", "oxygenation", "scatter")}
+# FR6 detail recipe (C2; orrunrender.recipe): channel -> (codec, scale, offset, what the physical values are).
+# physical = stored * scale + offset (BC4/BC5 stored 0..255; r32f stored as is). Format note: docs/UNIFIED_FIELD.md.
+RECIPE = {
+    "ridge_phase": ("r32f", (1.0,), (0.0,), "friction-ridge phase in cycles, continuous (no wrap)"),
+    "ridge_depth": ("bc4", (0.12 / 255,), (0.0,), "ridge furrow depth, mm (0-0.12)"),
+    "pores": ("bc5", (600 / 255, 0.2 / 255), (0.0, 0.05), "pore density per cm^2 (0-600), pore size mm (0.05-0.25)"),
+    "tension_dir": ("bc5", (2 / 255, 2 / 255), (-1.0, -1.0),
+                    "Langer's lines: doubled-angle vector (cos 2a, sin 2a) x anisotropy in the facing's in-tile axes"),
+    "relief": ("bc5", (0.1 / 255, 0.8 / 255), (0.0, 0.2), "microrelief furrow depth mm (0-0.1), cell size mm (0.2-1)"),
+}
+SHADED.update(dict.fromkeys(RECIPE, "recipe"))
 NORMALS = ("normal", "normal-axis")  # normal tile encodings: the facing frame (FR2), or the facing's axes (FR3)
 _POP = np.array([bin(i).count("1") for i in range(64)], np.int64)
 
@@ -56,19 +72,34 @@ class TileChannel:
     """One tile channel of a store (the U1 meta's ``tile_channels`` entry). Values are 0..255."""
 
     name: str
-    codec: str = "bc7"  # bc7, bc5, bc4, or raw (uint8 texels, ``width`` a texel)
+    codec: str = "bc7"  # bc7, bc5, bc4, bc6h, f16, or raw (uint8 texels, ``width`` a texel)
     r: int = 8
     encoding: str = "srgb"  # srgb, linear, normal
     default: tuple = (128.0, 128.0, 128.0)
     width: int = 3  # stored values a texel (raw codec)
+    scale: tuple | None = None  # FR6 recipe channels: physical = stored * scale + offset (per stored value)
+    offset: tuple | None = None
 
     def __post_init__(self):
+        if self.encoding == "recipe" and self.name in RECIPE:
+            spec = RECIPE[self.name]
+            self.scale = tuple(spec[1]) if self.scale is None else tuple(self.scale)
+            self.offset = tuple(spec[2]) if self.offset is None else tuple(self.offset)
         if self.codec in CODEC_WIDTH:
             self.width = CODEC_WIDTH[self.codec]
         elif self.codec == "raw" and self.encoding in NORMALS:
             self.width = 2  # facing-frame x, y; z is rebuilt
         elif self.codec != "raw":
             raise ValueError(f"tile channel {self.name}: unknown codec {self.codec!r}")
+        if self.encoding == "skin" and self.codec not in ("bc6h", "f16"):
+            raise ValueError(f"tile channel {self.name}: skin tiles are bc6h or f16, not {self.codec}")
+        if self.codec in FLOAT_CODECS and self.encoding not in ("skin", "recipe"):
+            raise ValueError(f"tile channel {self.name}: float codecs go with the skin or recipe encoding")
+        if self.encoding == "recipe" and self.name in RECIPE and RECIPE[self.name][0] == "r32f" and self.codec != "r32f":
+            # a continuous phase in cycles: 8-bit raw texels would keep whole cycles only (no ridges)
+            raise ValueError(f"tile channel {self.name}: recipe codec is r32f, not {self.codec}")
+        if self.encoding == "recipe" and self.name in RECIPE and self.codec not in (RECIPE[self.name][0], "raw"):
+            raise ValueError(f"tile channel {self.name}: recipe codec is {RECIPE[self.name][0]}, not {self.codec}")
         if self.r % 4 or self.r <= 0:
             raise ValueError(f"tile channel {self.name}: r must be a multiple of 4, not {self.r}")
         if self.name in SHADED and SHADED[self.name] != self.encoding and not (
@@ -78,11 +109,13 @@ class TileChannel:
 
 def channels_to_json(ch: dict) -> str:
     return json.dumps({k: {"codec": c.codec, "r": c.r, "encoding": c.encoding, "default": list(map(float, c.default)),
-                           "width": c.width} for k, c in ch.items()})
+                           "width": c.width, **({"scale": list(c.scale), "offset": list(c.offset)} if c.scale else {})}
+                       for k, c in ch.items()})
 
 
 def channels_from_json(s: str) -> dict:
-    return {k: TileChannel(k, v["codec"], int(v["r"]), v["encoding"], tuple(v["default"]), int(v.get("width", 3)))
+    return {k: TileChannel(k, v["codec"], int(v["r"]), v["encoding"], tuple(v["default"]), int(v.get("width", 3)),
+                           tuple(v["scale"]) if "scale" in v else None, tuple(v["offset"]) if "offset" in v else None)
             for k, v in json.loads(s).items()}
 
 
@@ -134,14 +167,60 @@ def bc5_decode(data: np.ndarray) -> np.ndarray:
     return np.stack([bc4_decode(data[:, :8]), bc4_decode(data[:, 8:])], -1)
 
 
+def f16_decode(data: np.ndarray) -> np.ndarray:
+    """(n, 96) uint8 f16 blocks (16 texels x 3 little-endian half floats) to (n, 16, 3) float32."""
+    return np.ascontiguousarray(np.asarray(data, np.uint8).reshape(-1, 96)).view("<f2").reshape(-1, 16, 3).astype(
+        np.float32)
+
+
+def r32f_decode(data: np.ndarray) -> np.ndarray:
+    """(n, 64) uint8 blocks of 16 little-endian float32 to (n, 16, 1) float32."""
+    return np.ascontiguousarray(np.asarray(data, np.uint8).reshape(-1, 64)).view("<f4").reshape(-1, 16, 1).astype(
+        np.float32)
+
+
+def f16_encode(blocks: np.ndarray) -> np.ndarray:
+    """(n, 16, 3) floats to (n, 96) uint8 f16 blocks."""
+    return np.ascontiguousarray(np.asarray(blocks, np.float32).reshape(-1, 16, 3).astype("<f2")).view(np.uint8).reshape(
+        -1, 96)
+
+
+def to_blocks(tex: np.ndarray, r: int) -> np.ndarray:
+    """Tiles (ntiles, r*r, c) row-major -> (ntiles * (r/4)^2, 16, c) blocks, row-major by block (``decode`` undoes it)."""
+    k = r // 4
+    c = tex.shape[-1]
+    return tex.reshape(-1, k, 4, k, 4, c).transpose(0, 1, 3, 2, 4, 5).reshape(-1, 16, c)
+
+
+def encode(ch: TileChannel, tex: np.ndarray) -> np.ndarray:
+    """Tiles (ntiles, r*r, width) in a float codec to the stored blocks."""
+    blk = to_blocks(np.asarray(tex, np.float32), ch.r)
+    if ch.codec == "r32f":
+        return np.ascontiguousarray(blk[..., :1].astype("<f4")).view(np.uint8).reshape(-1, 64)
+    if ch.codec == "f16":
+        return f16_encode(blk)
+    if ch.codec == "bc6h":
+        from .bc6h import bc6h_encode
+
+        return bc6h_encode(blk)
+    raise ValueError(f"tile channel {ch.name}: encode writes float codecs only, not {ch.codec}")
+
+
 def decode(ch: TileChannel, data: np.ndarray, ntiles: int) -> np.ndarray:
-    """A channel's stored tiles as (ntiles, r*r, width) float32 values 0..255, texels row-major (v, then u)."""
+    """A channel's stored tiles as (ntiles, r*r, width) float32 values 0..255 (float codecs: the physical values),
+    texels row-major (v, then u)."""
     r2 = ch.r * ch.r
     if ntiles == 0:
         return np.zeros((0, r2, ch.width), np.float32)
     if ch.codec == "raw":
         return np.asarray(data, np.float32).reshape(ntiles, r2, ch.width)
-    dec = {"bc7": bc7_decode, "bc5": bc5_decode, "bc4": lambda d: bc4_decode(d)[..., None]}[ch.codec](data)
+    if ch.codec == "bc6h":
+        from .bc6h import bc6h_decode
+
+        dec = bc6h_decode(data)
+    else:
+        dec = {"bc7": bc7_decode, "bc5": bc5_decode, "bc4": lambda d: bc4_decode(d)[..., None],
+               "f16": f16_decode, "r32f": r32f_decode}[ch.codec](data)
     k = ch.r // 4
     if len(dec) != ntiles * k * k:
         raise ValueError(f"tile channel {ch.name}: {len(dec)} blocks for {ntiles} tiles of {ch.r}x{ch.r}")
@@ -402,6 +481,11 @@ def read(bs: BrickSet, name: str, p: np.ndarray, n: np.ndarray, seam: float = 1.
         v0, v1 = srgb_to_linear(np.clip(v0 / 255.0, 0, 1)), srgb_to_linear(np.clip(v1 / 255.0, 0, 1))
     elif ch.encoding == "linear":
         v0, v1 = np.clip(v0 / 255.0, 0, 1), np.clip(v1 / 255.0, 0, 1)
+    elif ch.encoding == "skin":  # FR6: the physical numbers (cubic filters can overshoot below 0)
+        v0, v1 = np.maximum(v0, 0.0), np.maximum(v1, 0.0)
+    elif ch.encoding == "recipe":  # FR6: stored * scale + offset
+        sc, of = np.asarray(ch.scale, np.float64), np.asarray(ch.offset, np.float64)
+        v0, v1 = v0 * sc + of, v1 * sc + of
     elif ch.encoding == "normal-axis":
         v0, v1 = axis_frame(v0, f0), axis_frame(v1, f1)
     else:
@@ -475,7 +559,8 @@ def _dilate(img: np.ndarray, filled: np.ndarray) -> np.ndarray:
 
 
 def fit_tiles(keys: np.ndarray, local_uv: np.ndarray, values: np.ndarray, r: int, iters: int = 40,
-              lam_rel: float = 0.02, taps: tuple | None = None, ntiles: int | None = None) -> np.ndarray:
+              lam_rel: float = 0.02, taps: tuple | None = None, ntiles: int | None = None,
+              hi: float = 255.0, lo: float = 0.0) -> np.ndarray:
     """Texels (tiles, r*r, c) whose bilinear read best fits ``values`` (m, c) at in-tile coords ``local_uv``
     (m, 2 in [0, 1]) of tile ``keys`` (m,): least squares with a small pull toward the plain texel average,
     by Jacobi-preconditioned conjugate gradients (the U1 bake, ``colour_quality.Tiles.fit``). ``taps`` (tile,
@@ -518,19 +603,20 @@ def fit_tiles(keys: np.ndarray, local_uv: np.ndarray, values: np.ndarray, r: int
         rz_new = (res * z).sum(0)
         p = z + (rz_new / np.maximum(rz, 1e-30)) * p
         rz = rz_new
-    return np.clip(x, 0, 255).reshape(nt, r2, c)
+    return np.clip(x, lo, hi).reshape(nt, r2, c)
 
 
 def bake(bs: BrickSet, ch: TileChannel, fn, points: np.ndarray, normals: np.ndarray, overlap: float = 1.0,
          level: int = 0, fit_for: str = "clamped") -> dict:
-    """Bake channel ``ch`` (codec raw) at ``level`` from ``fn(points, normals) -> values`` on surface samples (local
-    points and unit normals, e.g. from :func:`surface_samples`). Colour/linear channels: values 0..255 as stored;
-    ``normal``: unit perturbed normals in local space (encoded into each sample's facing frame here). With
+    """Bake channel ``ch`` (codec raw; FR6 skin: f16 or bc6h) at ``level`` from ``fn(points, normals) -> values`` on
+    surface samples (local points and unit normals, e.g. from :func:`surface_samples`). Colour/linear channels:
+    values 0..255 as stored; skin: the physical numbers; ``normal``: unit perturbed normals in local space (encoded into each sample's facing frame here). With
     ``overlap`` < 1, a sample whose q (second axis over main) is above it is also baked into its second facing's
     tile. Every channel of a store shares one tile layout: the facing mask grows as channels add tiles.
     ``fit_for``: the read the texels are fitted for (U1 fits ``clamped``; FR3 measures the others)."""
-    if ch.codec != "raw":
-        raise ValueError("the stand-in bake writes raw tiles; BC encoding is the U1 writer's")
+    if ch.codec != "raw" and ch.codec not in FLOAT_CODECS:
+        raise ValueError("the stand-in bake writes raw (or FR6 float: f16, bc6h) tiles; BC encoding is the U1 writer's")
+    flt = ch.codec in FLOAT_CODECS
     lv = bs.levels[level]
     p = np.asarray(points, np.float64)
     n = np.asarray(normals, np.float64)
@@ -550,6 +636,9 @@ def bake(bs: BrickSet, ch: TileChannel, fn, points: np.ndarray, normals: np.ndar
         ax = np.array(AXES)[F // 2]
         rr = np.arange(len(F))
         V = (np.clip(np.stack([V[rr, ax[:, 0]], V[rr, ax[:, 1]]], 1), -1, 1) + 1.0) * 127.5
+    elif ch.encoding == "recipe" and not flt:  # physical values -> stored 0..255
+        V = np.clip((V.reshape(len(V), -1) - np.asarray(ch.offset)) / np.asarray(ch.scale), 0, 255)
+    V = V.reshape(len(V), -1)
     g = (P - bs.origin) / (BRICK * bs.cell_at(level))
     bc = np.floor(g).astype(np.int64)
     rows = lv.find(bc)
@@ -572,8 +661,15 @@ def bake(bs: BrickSet, ch: TileChannel, fn, points: np.ndarray, normals: np.ndar
             br, bf = np.nonzero((old_mask[:, None] >> np.arange(DIRS)) & 1)
             src = old_first[br].astype(np.int64) + _POP[old_mask[br] & ((1 << bf) - 1)]
             new[tile_index(bs, br, bf, level)] = tex[src]
+            if och.codec in FLOAT_CODECS:  # r32f stays; half floats re-laid losslessly as f16 (bc6h decodes to halves)
+                nch = TileChannel(k, "r32f" if och.codec == "r32f" else "f16", och.r, och.encoding, och.default,
+                                  och.width, scale=och.scale, offset=och.offset)
+                lv.tiles[k] = encode(nch, new)
+                bs.channels[k] = nch
+                continue
             lv.tiles[k] = np.rint(new).astype(np.uint8)
-            bs.channels[k] = TileChannel(k, "raw", och.r, och.encoding, och.default, och.width)  # re-laid decoded
+            bs.channels[k] = TileChannel(k, "raw", och.r, och.encoding, och.default, och.width,  # re-laid decoded
+                                         scale=och.scale, offset=och.offset)
     ti = tile_index(bs, rows, F, level)
     a = F // 2
     ua = np.array([u for u, _ in AXES])[a]
@@ -582,16 +678,18 @@ def bake(bs: BrickSet, ch: TileChannel, fn, points: np.ndarray, normals: np.ndar
     uv = np.stack([local[rr, ua], local[rr, va]], 1)
     tex = np.empty((lv.ntiles, ch.r * ch.r, ch.width), np.float32)
     tex[:] = np.asarray(ch.default, np.float32)[:ch.width]
+    hi = np.inf if flt else 255.0
+    lo = -np.inf if ch.codec == "r32f" else 0.0
     if fit_for == "clamped":
         uniq, inv = np.unique(ti, return_inverse=True)
-        img = fit_tiles(inv, uv, V, ch.r)
+        img = fit_tiles(inv, uv, V, ch.r, hi=hi, lo=lo)
         tex[uniq] = img[..., :ch.width]
     else:  # the taps reach neighbour tiles: one system over every tile of the level
         taps = filter_taps(bs, ti, lv.coord[rows].astype(np.int64), F, uv, ch.r, fit_for, level)
-        img = fit_tiles(ti, uv, V, ch.r, taps=taps, ntiles=lv.ntiles)
+        img = fit_tiles(ti, uv, V, ch.r, taps=taps, ntiles=lv.ntiles, hi=hi, lo=lo)
         uniq = np.unique(taps[0])
         tex[uniq] = img[uniq][..., :ch.width]
-    lv.tiles[ch.name] = np.rint(tex).astype(np.uint8)
+    lv.tiles[ch.name] = encode(ch, tex) if flt else np.rint(tex).astype(np.uint8)
     bs.channels[ch.name] = ch
     lv.__dict__.setdefault("_decoded", {}).clear()
     return {"samples": int(len(P)), "tiles": int(len(uniq)), "total_tiles": lv.ntiles}

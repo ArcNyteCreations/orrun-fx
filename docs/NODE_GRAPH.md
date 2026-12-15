@@ -32,6 +32,9 @@ Code: `orrunfx/core/nodegraph.py`. Commands: `describe_node_types`, `describe_gr
 | Geometry | Grid, Box, Sphere, Line, Objects to Points (see [GEOMETRY.md](GEOMETRY.md)) |
 | Attributes and groups | Attribute Create, Attribute Randomize, Attribute Promote, Attribute Delete, Group Create, Blast, Transform Geometry, Merge Geometry, Scatter, Copy to Points |
 | Fields (hard surface) | Field Box, Sphere, Cylinder, Cone, Torus, Capsule, Half Space, Lattice; Field Profile (extrude or revolve an outline), Field Curve (tubes along lines), Field Copy to Points, Field Material (real material per part); Field Boolean, Groove, Transform, Mirror, Array, Radial Array, Shell, Offset, Surface Pattern; Field to Mesh, Field Views (the field as bricks, shown as a mesh, splats, points or strands; [UNIFIED_FIELD.md](UNIFIED_FIELD.md) "U2") (see [FIELD_MODELING.md](FIELD_MODELING.md)) |
+| Loops and simulation | For Each, Repeat and Simulation zones (start and end), Step Particles, Bake (see [Zones](#zones-loops-and-simulation-node-networks-n4)) |
+| Particles and forces | Wind, Fan, Point Force, Vortex, Drag; Particle Source, Particle Attract, Particle Collide, Particle Kill, Particles Follow Gas (see [Building blocks](#simulation-building-blocks-node-networks-n5)) |
+| Gas | Gas Volume, Gas Emit, Gas Advect, Gas Buoyancy, Gas Vorticity, Gas Diffuse, Gas Project, Gas Dissipate |
 | Solvers | Rigid Solver, Fluid Solver |
 | Output | Output (one per graph) |
 
@@ -127,6 +130,79 @@ contexts: a subnet only groups part of it into a network of its own (`core/nets.
   `set_promoted`, `unpromote_param`, `describe_subnet(net)` (one level as the editor shows it, each subnet with
   the inner `[node, socket]` behind its sockets), `graph_image(net=...)`, `node_help`, `add_node_example`.
   `describe_graph` lists every node with its `net`.
+
+## Zones: loops and simulation (node networks N4)
+
+A **zone** is a start node and an end node paired by a zone wire, with the nodes wired between them as its
+body (`core/zones.py`). *Add › Loops and simulation* adds both at once; agents use `create_zone(kind)`. The
+Graph draws a zone as a tinted region with a header (`FOR EACH PIECE · 384 runs · 0.9 ms each`), not the
+pairing wire. The graph stays one DAG, so keys, copy/paste, subnets and undo work as for any nodes.
+
+| Zone | What one pass gets | What the end gives |
+| --- | --- | --- |
+| **For Each** | a piece (by a prim or point attribute's values, or connected parts when the attribute is empty), a point, a primitive, an object, or a copy of everything | every pass merged |
+| **Repeat** | the last pass's result (the input on the first) | the last pass's result |
+| **Simulation** | the state at the frame before (what is wired in at and before the start frame) | the state at this frame |
+
+- **`I` in an expression** is the pass (for each: the piece number; repeat: the pass; simulation: the step).
+- **For-each passes run side by side** on the evaluator's pool when every body node is pool-safe, and each
+  pass's nodes are cached on their own (`zones.CACHE`, `ORRUNFX_ZONE_CACHE_MB`, default 1024): changing a node
+  near the end of the body recooks only it and what follows, in every pass. At most 100 000 passes.
+- **Simulation zones** step `substeps` times a frame (`Ctx.step` seconds each; **Step Particles** moves points by
+  `v` under gravity and drag). States are kept per frame by the zone's identity (everything upstream of it,
+  keys and expressions included), so scrubbing back is instant and stepping on runs one frame; any upstream
+  edit starts over. Nodes outside the zone that the body reads are cooked at each step's frame.
+- A body node read from outside the zone, or shown with the display flag, gives the first pass. Zone starts and
+  ends cannot be bypassed. Zones nest.
+
+**Bake** keeps frames *From frame* to *To frame* of what is wired in on disk: *Bake Frames* in the Lens or
+`bake_node(node)`. Once baked it reads those frames back and nothing upstream cooks there (outside the range it
+is live). *Delete Bake* / `clear_node_bake` goes back to live; an undo of it brings the setting back but not the
+files, and the node then says to bake again. Files: the node cache format for geometry plus JSON for objects,
+in the node's *Folder*, else `ORRUNFX_BAKE_DIR`, else `<user cache>/orrun-fx/bakes`.
+
+Held until the unified field (U1/U2) lands: zones that loop over fields, and fields inside a simulation zone.
+
+## Simulation building blocks (node networks N5)
+
+Forces, gas microsolvers and particle operators are plain geometry nodes, made to sit in a simulation zone's
+body, so a custom effect (a spell, a portal, embers off a torch) is built from parts instead of a fixed solver.
+
+**Gas on the geometry wire** (`core/gas_nodes.py`). *Gas Volume* starts an empty sparse box; each voxel of its
+active 8³ tiles is a point in the group `gas`, with `voxel` (grid place), `vel` (flow through its low x, y, z
+faces: the solver's staggered velocity), `pressure` and one float per channel (`density`, `temperature` above the
+air, any name). Detail attributes `gas_origin`, `gas_dx`, `gas_size`, `gas_closed`, `gas_channels` say the grid.
+So zones, Bake, Merge, the spreadsheet and the viewport carry gas with no new wire type, and particles can share
+the geometry. The microsolvers run the gas solver's own Warp kernels, one step each:
+
+| Node | Does | Solver step |
+| --- | --- | --- |
+| Gas Emit | smoke, heat and a push from a sphere, a box or a ball round every particle; opens the tiles under it | emit |
+| Gas Advect | moves tiles to the gas (plus one round), carries flow and channels (MacCormack; *Keep mass*: flux form) | advect |
+| Gas Buoyancy | hot gas rises (exact ideal-gas lift), heavy smoke sinks | forces |
+| Gas Vorticity | vorticity confinement, masked to smoke and heat unless *In clear air too* | forces |
+| Gas Project | multigrid-preconditioned pressure solve; walls from *Walls* | project |
+| Gas Diffuse | spreads channels, or `vel` (viscosity); explicit, substepped to stay stable | (new: `ops.k_diffuse`) |
+| Gas Dissipate | exponential fade | decay |
+
+Emit, Advect, Buoyancy, Vorticity, Project in a zone gives the gas solver's step (checked to 1e-3 of the peak
+over four steps in `tests/core/test_n5_sim_nodes.py`). Limits: 16 M active voxels a gas; no colliders inside the
+gas yet (field and mesh colliders are field-to-solver work, held for the unified field).
+
+**Forces** (`core/particle_nodes.py`): *Wind* (grip toward an air speed, optional seeded gusts), *Fan* (a cone of
+air that fades with reach and toward its edge), *Point Force* (pull or push, smooth falloff), *Vortex* (swirl round
+an axis, pull in, lift), *Drag* (exact `exp(-rate dt)` decay). Each changes the `v` of the points in its *Group*
+and, with *Push the gas* on, the gas's face velocities at each face's own place, so one Vortex spins sparks and
+smoke together.
+
+**Particle operators** work on points outside the gas group: *Particle Source* (a rate that holds exactly at
+any steps a frame; from a ball, a wired surface (area-weighted, *Out of the surface* speed along normals) or its
+points; gives `id`, `v`, `age`, `life`, `pscale`, group `particles`), *Particle Attract* (damped spring to a place
+or the nearest, same-number or same-id point of a goal), *Particle Collide* (the step's move tested against the
+ground and a wired mesh's faces: bounce with friction, stick or kill; sets `hit`, `hitN`; put it after Step
+Particles), *Particle Kill* (when old, on a hit, outside a box, or at a random rate), *Particles Follow Gas* (drag
+toward the gas's flow, trilinear from the faces). *Step Particles* ages `age` and leaves gas voxels in place.
+Random choices are seeded by the node's seed, its id and the time, so a simulation repeats exactly.
 
 ## Limits for now
 

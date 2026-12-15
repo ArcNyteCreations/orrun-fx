@@ -54,6 +54,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..core import native
 from ..core.stream import FORMAT
 from . import blocks as BC
 
@@ -317,13 +318,18 @@ class BrickStore:
     def from_distance(cls, distance, bounds, cell: float, levels: int | None = None, band: float = BAND,
                       lipschitz: float = 1.0, origin=None, dense_top: bool = True, name: str = "",
                       keep: float = KEEP, cull: bool = True, batch: int = 2_000_000,
-                      edges: float | None = EDGE_ANGLE) -> BrickStore:
+                      edges: float | None = EDGE_ANGLE, program: str | None = None, meshes=None,
+                      use_native: bool | None = None) -> BrickStore:
         """Sample a signed distance ``distance(p (m, 3)) -> (m,)`` into bricks. ``bounds`` (lo, hi) is the
         object's box. ``origin`` and ``levels`` fix the grid (an edit layer shares its object's); a sparse store
         (``dense_top`` False) keeps only bricks near the surface at every level. Below the top a brick is kept when
         a corner is within ``keep`` cells of the surface, so every cell the surface crosses has all 8 corners at
         its own level; distances further out come from coarser levels. ``edges`` (degrees, None for off) finds
-        the level-0 cells a sharp edge or corner passes through and stores planes for them (``find_edges``)."""
+        the level-0 cells a sharp edge or corner passes through and stores planes for them (``find_edges``).
+        ``program`` (``sdf_native.compile_model``) is the same distance as a field program: then the compiled
+        core builds the levels (``brick_build``: same bits as this method sampling ``program`` through
+        ``sdf_eval``, in the same batches), and ``distance`` is only used for the sharp edges. ``meshes`` are the
+        welded (points, triangles) a program's "mesh" nodes read (``meshsdf``)."""
         lo, hi = (np.asarray(x, np.float64) for x in bounds)
         ext = float((hi - lo).max())
         if levels is None:
@@ -343,6 +349,16 @@ class BrickStore:
         if dense_top:
             store.top0 = tuple(int(x) for x in b0)
             store.top = tuple(int(x) for x in b1 - b0 + 1)
+        if program is not None and native.wants("brick_build", use_native):
+            core = native._core
+            assert core is not None
+            out = core.brick_build(program, [float(x) for x in store.origin], store.cell, int(levels), store.band,
+                                   float(lipschitz), float(keep), bool(cull), bool(dense_top), [int(x) for x in b0],
+                                   [int(x) for x in b1], int(batch), meshes)
+            store.levels = [Level(c, s) for c, s in out]
+            if edges is not None and store.levels and len(store.levels[0]):
+                find_edges(store, distance, edges, batch=batch)
+            return store
         grid = np.stack(np.meshgrid(*[np.arange(b0[i], b1[i] + 1) for i in range(3)], indexing="ij"), -1)
         cand = grid.reshape(-1, 3)
         built: list[Level | None] = [None] * levels
@@ -377,8 +393,14 @@ class BrickStore:
     @classmethod
     def from_field(cls, model, cell: float, **kw) -> BrickStore:
         """A field model (``fields.model.FieldModel``: ``distance``, ``bounds``, ``lipschitz``) as bricks."""
+        from . import sdf_native
+
         kw.setdefault("lipschitz", float(model.lipschitz()))
-        return cls.from_distance(model.distance, model.bounds(), cell, **kw)
+        use = kw.get("use_native")
+        program = sdf_native.compile_model(model) if (native.wants("brick_build", use)
+                                                      or native.wants("sdf_eval", use)) else None
+        kw.setdefault("program", program)
+        return cls.from_distance(sdf_native.distance(model, program, use), model.bounds(), cell, **kw)
 
     def bounds(self) -> tuple[np.ndarray, np.ndarray]:
         """World box of the bricks (level 0) and of the instances."""
@@ -627,12 +649,23 @@ class BrickStore:
         cells += [ref._finest_cell() for ref in self.refs]
         return min(cells) if cells else 1.0
 
-    def apron(self, level: int = 0) -> np.ndarray:
+    def apron(self, level: int = 0, use_native: bool | None = None) -> np.ndarray:
         """(n, 9, 9, 9) uint8 distances [z, y, x] of level ``level``'s bricks with the +1 corners filled in (from
         the neighbour brick, else the coarser level), for a renderer that wants a trilinear read inside one
         brick. Same quantisation as ``sdf``."""
         L = self.levels[level]
         n = len(L)
+        if native.wants("brick_apron", use_native) and all(lv.sdf is not None for lv in self.levels):
+            from .layout import _top_grid
+
+            top0, dims = _top_grid(self)
+            core = native._core
+            assert core is not None
+            return core.brick_apron([np.ascontiguousarray(lv.coord, np.int32) for lv in self.levels],
+                                    [np.ascontiguousarray(lv.sdf, np.uint8) for lv in self.levels],
+                                    [float(x) for x in self.origin], float(self.cell), float(self.band),
+                                    bool(self.dense_top), [int(x) for x in top0], [int(x) for x in dims], int(level),
+                                    float(self.far()))
         out = np.empty((n, 9, 9, 9), np.uint8)
         out[:, :8, :8, :8] = np.asarray(L.sdf).reshape(n, 8, 8, 8)
         g = np.array([(x, y, z) for z in range(9) for y in range(9) for x in range(9)
@@ -1124,6 +1157,16 @@ class BrickStore:
 
 
 # -- sharp edges --------------------------------------------------------------------------------------------------
+def apron(store: BrickStore, level: int = 0, use_native: bool | None = None) -> np.ndarray:
+    """``store.apron(level)``: each brick's 9^3 corners (the compiled core when it has ``brick_apron``)."""
+    return store.apron(level, use_native)
+
+
+def build(model, cell: float, **kw) -> BrickStore:
+    """``BrickStore.from_field``: a field model as bricks, built by the compiled core when it can."""
+    return BrickStore.from_field(model, cell, **kw)
+
+
 def oct_encode(n: np.ndarray) -> np.ndarray:
     """Unit normals (m, 3) -> (m, 2) uint8 octahedral (``q = round(u * 127) + 128``, so 0 is exact)."""
     n = np.asarray(n, np.float64)
