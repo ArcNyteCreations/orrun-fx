@@ -9,7 +9,7 @@
 - card pictures: reused while panning, scaled while the wheel turns, drawn sharp once it rests; far out
   (under 40 %) a card is a family-coloured block
 
-Speed at 50k nodes is checked in tests/huge/test_node_editor_scale.py.
+Speed at 50k nodes is checked in tests/huge/test_node_editor_50k.py.
 """
 
 from __future__ import annotations

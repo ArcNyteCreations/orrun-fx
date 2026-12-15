@@ -15,7 +15,7 @@ counts, cook times), opens them in NodeView and times, per zoom level (far_min 0
 - memory: process RSS after open and after the frames (card pictures)
 
 A frame = event handling + QGraphicsView paint, timed around the event and viewport().repaint(). GATES are the
-node-editor-scale brief's bars; tests/huge/test_node_editor_scale.py checks them (check_speed), and the
+node-editor-scale brief's bars; tests/huge/test_node_editor_50k.py checks them (check_speed), and the
 node-editor-scale workflow runs this file on hosted Windows and Linux and on the owner's PC (CPU runner).
 
     python tests/huge/node_editor_bench.py --sizes 1000,50000 --out out/   # report.json, report.md
