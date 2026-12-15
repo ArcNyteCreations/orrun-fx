@@ -223,7 +223,8 @@ class VkSurfaceWidget(QWidget):
     def _rebuild(self) -> None:
         from orrunrender.slang import drop_device
 
-        self._surf: Any = None
+        self._surf = None
+        self._last_scene = None
         self._glass = None
         self._present = None
         self._timer = None
@@ -299,7 +300,7 @@ class VkSurfaceWidget(QWidget):
             if self._timer is None:
                 self._timer = dev.create_query_pool(type=spy.QueryType.timestamp, count=4)
             enc.write_timestamp(self._timer, 0)
-        tex = self.encode_frame(enc, w, h)
+        tex = self._last_scene = self.encode_frame(enc, w, h)
         small = self._backdrop_encode(enc, tex)  # the shot alone: no glass in the copies
         if self.timing is True:  # the scene finishes first, so the glass's time is its own (timing runs only)
             enc.write_timestamp(self._timer, 1)
@@ -335,6 +336,26 @@ class VkSurfaceWidget(QWidget):
             self.backdrop_sink(image_from_rgba(small.to_numpy().reshape(sh, sw, 4)))
         self.frame_ms = (time.perf_counter() - t0) * 1e3
         self.frame_done(self.frame_ms)
+
+    def bench_glass(self, n: int = 20) -> float | None:
+        """GPU ms of the chrome composed ``n`` times back to back over the last frame in one submission (timing runs
+        only): the glass's cost with the GPU busy, as at a steady frame rate, apart from clock ramps after idle."""
+        tex = getattr(self, "_last_scene", None)
+        if tex is None:
+            return None
+        import slangpy as spy
+
+        dev = self.device
+        pool = dev.create_query_pool(type=spy.QueryType.timestamp, count=2)
+        enc = dev.create_command_encoder()
+        enc.write_timestamp(pool, 0)
+        for _ in range(n):
+            self._compose_chrome(enc, tex)
+        enc.write_timestamp(pool, 1)
+        dev.submit_command_buffer(enc.finish())
+        dev.wait()
+        t0, t1 = pool.get_timestamp_results(0, 2)
+        return (t1 - t0) * 1e3 / n
 
     def gpu_ms(self) -> tuple[float, float] | None:
         """(scene, glass) GPU milliseconds of the last shown frame (``timing`` on; waits for the device). With

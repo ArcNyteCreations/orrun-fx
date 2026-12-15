@@ -78,6 +78,9 @@ def main(out: Path) -> int:
                 "scene_p95_ms": round(sorted(scene)[int(0.95 * (len(scene) - 1))], 3) if scene else None,
                 "glass_stages": stages[len(stages) // 2] if stages else None}
 
+    def _r(v: float | None) -> float | None:
+        return None if v is None else round(v, 3)
+
     def inline(sec: float) -> float | None:
         """The glass's cost as shipped: whole frames (one submission, no split) with and without the chrome,
         alternating, difference of the medians."""
@@ -115,6 +118,7 @@ def main(out: Path) -> int:
     mode("solid")
     rep["solid"] = frames(3.0)
     rep["solid"]["glass_inline_ms"] = inline(3.0)
+    rep["solid"]["glass_warm_ms"] = _r(vp.bench_glass())
     shot("solid-stage")
     # Lit: the fluid tank
     from orrunfx.scene.presets import fluid_tank_gate
@@ -124,6 +128,7 @@ def main(out: Path) -> int:
     pump(0.5)
     rep["lit"] = frames(3.0)
     rep["lit"]["glass_inline_ms"] = inline(3.0)
+    rep["lit"]["glass_warm_ms"] = _r(vp.bench_glass())
     shot("lit-tank")
     # Rendered: a field (brick store) path traced in real time
     from orrunfx.app import gl_field as GF
@@ -151,6 +156,7 @@ def main(out: Path) -> int:
             pump(1.0)
             rep["rendered"] = frames(5.0)
             rep["rendered"]["glass_inline_ms"] = inline(5.0)
+            rep["rendered"]["glass_warm_ms"] = _r(vp.bench_glass())
             shot("field-rendered")
         else:
             rep["rendered"] = {"error": "Rendered not offered"}
