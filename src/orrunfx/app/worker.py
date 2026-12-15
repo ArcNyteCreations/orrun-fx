@@ -16,7 +16,7 @@ from PySide6.QtCore import QObject, Signal, Slot
 
 from ..cloth.commands import PATTERN_COMMANDS
 from ..core import progress
-from ..core.commands import Engine
+from ..core.commands import Engine, _same_scene
 from ..core.livesim import SimCrashed, SimError, SimProcess
 from ..core.validate import MAX_STEP_FRAMES
 from .snapshot import Snapshot, snapshot  # noqa: F401 - Snapshot is imported from here by the app and tests
@@ -30,6 +30,22 @@ PREVIEW_AFTER = {"new_scene", "load_scene", "create_object", "delete_object", "s
                  "translate_object", *PATTERN_COMMANDS}
 # commands that change what the current frame shows without a rebuild: send that frame at once
 LIVE = {"set_character_sliders": lambda a: a.get("final") is False}
+# commands that read or write the engine's frame cache: with sims in their own process, the play process hands
+# a cache it carried on (after a bake or a recovery) back to the engine before one of these runs
+RECORDER_COMMANDS = {"bake", "export_cache", "export_baked_gas", "start_recording", "run"}
+
+
+def sim_process_default() -> bool:
+    """Sims play in their own process unless ORRUNFX_SIM_PROCESS is 0/off/false (B15)."""
+    return os.environ.get("ORRUNFX_SIM_PROCESS", "1").strip().lower() not in ("0", "off", "false", "no")
+
+
+def crash_log_path() -> Path:
+    """Where a crashed sim process's last output is kept: the app's log folder, one file per crash, so it is
+    still there after the app restarts."""
+    from .errors import log_dir
+
+    return log_dir() / time.strftime("sim-crash-%Y%m%d-%H%M%S.log")
 
 
 class SimWorker(QObject):
@@ -48,14 +64,27 @@ class SimWorker(QObject):
         super().__init__()
         self.engine = engine
         # Play the sim in its own process (core/livesim.py), so a solver crash never closes the app.
-        # Off unless asked for (ORRUNFX_SIM_PROCESS=1) until the Stage side of it lands.
-        self.sim_process = os.environ.get("ORRUNFX_SIM_PROCESS") == "1" if sim_process is None else sim_process
+        # On by default; ORRUNFX_SIM_PROCESS=0 plays it in this process (as before 0.1).
+        self.sim_process = sim_process_default() if sim_process is None else sim_process
         self.live: SimProcess | None = None
-        self._live_scene: dict | None = None
+        self._live_scene: tuple | None = None  # (scene, engine.changes) the play process was built from
         self._live_dir: Path | None = None
+        self._borrowed: Path | None = None  # the engine's frame cache the play process carries on, if any
+        if self.sim_process:
+            engine.sim_elsewhere = lambda: self.sim_frame  # drag and pinch act at the play process's frame
         # Steps sent with a cook id at or below this are abandoned between frames.
         # Written from the UI thread; a plain int write is atomic in CPython.
         self.cancelled_through = 0
+
+    @property
+    def sim_frame(self) -> int:
+        """The frame the simulation is at, wherever it runs (safe from the UI thread: a plain int read).
+        In process mode the app's engine never builds the sim, so never read ``engine.sim`` for this."""
+        if self.sim_process:
+            live = self.live
+            return live.frame if live is not None else 0
+        sim = self.engine.sim
+        return sim.frame if sim is not None else 0
 
     def cancel_through(self, cook_id: int) -> None:
         """Stop every cook with an id up to cook_id after its current frame (thread-safe)."""
@@ -101,16 +130,35 @@ class SimWorker(QObject):
     # -- the sim in its own process ----------------------------------------------------------------------
     def _live(self) -> SimProcess:
         """The sim process for the scene as it is now: any edit since it started restarts it from frame 0."""
-        scene = self.engine.scene.to_dict()
-        if self.live is not None and self.live.alive and scene == self._live_scene:
-            return self.live
+        # the scene object and its count of finished edits, not a deep compare of the whole scene every step (B17)
+        key = (self.engine.scene, self.engine.changes)
+        if self.live is not None and self.live.alive and self._live_scene is not None and key[1] == self._live_scene[1]:
+            if key[0] is self._live_scene[0]:
+                return self.live
+            if self.engine.scene.to_dict() == self.live.scene_dict:  # a refused edit rolled back to a copy
+                self._live_scene = key
+                return self.live
         self.shutdown()
-        if self._live_dir is None:
-            self._live_dir = Path(tempfile.mkdtemp(prefix="orrunfx-play-"))
-        cache = self._live_dir / "play.orc"
-        cache.unlink(missing_ok=True)  # another scene's frames must not be carried on
-        self.live = SimProcess(self.engine.scene, cache=cache)
-        self._live_scene = scene
+        rec = self.engine.recorder
+        baked = getattr(rec, "path", None) if rec is not None else None
+        if (rec is not None and baked is not None and self.engine._resume_recording
+                and _same_scene(Path(baked).with_suffix(".scene.json"), self.engine.scene)):
+            # a baked (or recovered) cache of this scene: play carries on from its last checkpoint, as it does
+            # in the app's own process; the engine gets the file back in shutdown()
+            rec.close()
+            cache = self._borrowed = Path(baked)
+            self.engine.recorder = None
+        else:
+            if self._live_dir is None:
+                self._live_dir = Path(tempfile.mkdtemp(prefix="orrunfx-play-"))
+            cache = self._live_dir / "play.orc"
+            cache.unlink(missing_ok=True)  # another scene's frames must not be carried on
+        try:
+            self.live = SimProcess(self.engine.scene, cache=cache)
+        except BaseException:
+            self._give_back()
+            raise
+        self._live_scene = key
         return self.live
 
     def shutdown(self) -> None:
@@ -118,19 +166,42 @@ class SimWorker(QObject):
         if self.live is not None:
             self.live.close()
             self.live = None
+        self._give_back()
+
+    def _give_back(self) -> None:
+        """The frame cache the play process borrowed goes back to the engine (export_cache, bake, recording)."""
+        path, self._borrowed = self._borrowed, None
+        if path is None or self.engine.recorder is not None or not path.exists():
+            return
+        from ..core.cache import CacheRecorder
+
+        try:
+            self.engine.recorder = CacheRecorder(path, resume=True)
+            self.engine._resume_recording = True
+        except (OSError, ValueError):
+            self.engine.recorder = None
 
     def _crashed(self, crash: SimCrashed) -> dict:
-        log = (self._live_dir or Path(tempfile.gettempdir())) / "sim-crash.log"
+        log = crash_log_path()
         try:
-            log.write_text(crash.log, encoding="utf-8")
+            log.parent.mkdir(parents=True, exist_ok=True)
+            log.write_text(f"The simulation process stopped at frame {crash.frame} (exit code {crash.exit_code}).\n"
+                           f"Its last output:\n\n{crash.log}", encoding="utf-8")
         except OSError:
-            pass
+            log = Path(tempfile.gettempdir()) / log.name
+            try:
+                log.write_text(crash.log, encoding="utf-8")
+            except OSError:
+                pass
         try:
+            if self.live is None:  # it died while loading the scene: nothing to carry on from
+                raise SimError("no process")
             snap = self.live.restart()  # carries on from the frame cache's last checkpoint
             resumed = snap.frame
             self.frameReady.emit(snap)
         except (SimCrashed, SimError):
             self.live = None
+            self._give_back()
             resumed = -1
         self.simCrashed.emit(crash.frame, resumed, str(log))
         return {"crashed": True, "frame": crash.frame, "resumed_from": resumed, "log": str(log)}
@@ -156,6 +227,9 @@ class SimWorker(QObject):
                     return {"stopped": live.stopped, **live.call("get_scene_stats")}
                 if tell is not None:
                     tell(k + 1, frames, f"frame {live.frame}")
+                e = self.engine
+                if e.autosave_path is not None and time.monotonic() - e._autosaved_at > e.autosave_seconds:
+                    e._write_autosave()  # the recovery copy says how far play got, as in-process play does
             return live.call("get_scene_stats")
         except SimCrashed as crash:
             return self._crashed(crash)
@@ -165,6 +239,8 @@ class SimWorker(QObject):
     def _run(self, name: str, args: dict):
         if self.sim_process and name in ("step", "build", "reset"):
             return self._run_live(name, args)
+        if self.sim_process and self._borrowed is not None and name in RECORDER_COMMANDS:
+            self.shutdown()  # the cache's frames and last checkpoint go back to the engine first
         if name == "step":
             # one snapshot per frame, so every frame is cached for scrubbing (and the viewport moves live)
             cook, frames = args.get("cook", 0), args.get("frames", 1)
@@ -197,6 +273,6 @@ class SimWorker(QObject):
             self.engine.frame_hook = None
         if self.engine.sim is not None and (name in ("build", "reset") or LIVE.get(name, lambda a: False)(args)):
             self.frameReady.emit(snapshot(self.engine))
-        elif self.engine.sim is None and name in PREVIEW_AFTER:
+        elif self.engine.sim is None and (name in PREVIEW_AFTER or LIVE.get(name, lambda a: False)(args)):
             self.previewReady.emit(snapshot(self.engine))
         return result

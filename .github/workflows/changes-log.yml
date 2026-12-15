@@ -1,0 +1,35 @@
+name: changes-log
+
+# Rewrites the "Changes log" issue from merged PR titles and docs/handoff/decisions/ after every merge
+# (orrunfx.cloud.changes_log, docs/handoff/CHANGES.md). Nothing is committed, so it never conflicts with a PR.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# The newest merge wins; a waiting run is replaced, a running one finishes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  log:
+    name: changes log
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write  # the "Changes log" issue
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          fetch-depth: 0  # the log reads main's history
+          persist-credentials: false
+      - name: Write the log
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONPATH: src
+        run: python3 -m orrunfx.cloud.changes_log --ref HEAD --repo "${{ github.repository }}" --issue

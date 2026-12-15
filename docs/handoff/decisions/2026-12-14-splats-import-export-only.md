@@ -1,0 +1,1 @@
+Tora: splats are import and export only ("I don't want us wasting time on a tech we're not using anymore"). No splat viewport, weak-GPU fallback or storage path; splat LOD and streaming work dropped (U2 PR 397 updated UNIFIED_FIELD; TRACKS and ROADMAP_FULL carry it).

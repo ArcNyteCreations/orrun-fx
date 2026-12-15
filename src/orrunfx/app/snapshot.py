@@ -4,9 +4,12 @@ another process (core/livesim.py) can send it over a pipe."""
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
+import warp as wp
 
 from ..core.commands import Engine
 from . import character_view, cloth_view
@@ -16,8 +19,9 @@ from . import character_view, cloth_view
 class Snapshot:
     frame: int
     time: float
-    points: np.ndarray | None = None  # fluid particle positions (N, 3)
+    points: np.ndarray | None = None  # fluid particle positions (N, 3); every k-th of them past VIEW_POINTS
     speeds: np.ndarray | None = None  # particle speeds (N,)
+    points_total: int = 0  # how many particles the fluid has (more than len(points) when thinned for the view)
     bodies: np.ndarray | None = None  # rigid transforms (B, 7): position + quaternion (x, y, z, w)
     gas_points: np.ndarray | None = None  # smoky or hot voxel centres (G, 3)
     gas_density: np.ndarray | None = None  # their smoke density (G,)
@@ -35,15 +39,44 @@ class Snapshot:
     sheets: dict = field(default_factory=dict)  # metal sheet name -> (points (V, 3), triangles (F, 3))
 
 
+# The most fluid particles a frame carries to the viewport (B19). Past it, every k-th particle is gathered on the
+# solver's device, so a big fluid never copies all its positions and velocities to the host every frame. The
+# same particles are taken every frame (by index), so the view does not shimmer. Simulation and caches keep all.
+VIEW_POINTS = int(os.environ.get("ORRUNFX_VIEW_POINTS", 2_000_000))
+
+
+def fluid_view(x, v, cap: int = 0) -> tuple[np.ndarray, np.ndarray]:
+    """Positions and speeds of a fluid's particles for the viewport: all of them up to ``cap`` (VIEW_POINTS),
+    else every k-th. ``x``, ``v`` are the solver's Warp arrays; the speed is taken on the device, so the host
+    gets 4 floats per drawn particle, not 6 per particle."""
+    cap = cap or VIEW_POINTS
+    n = len(x)
+    step = max(1, -(-n // cap))
+    m = -(-n // step) if n else 0
+    pos = wp.empty(m, dtype=wp.vec3, device=x.device)
+    spd = wp.empty(m, dtype=wp.float32, device=x.device)
+    if m:
+        wp.launch(_gather_view, dim=m, inputs=[x, v, step], outputs=[pos, spd], device=x.device)
+    return pos.numpy().copy(), spd.numpy().copy()  # copies: on the CPU .numpy() is a view of the buffer
+
+
+@wp.kernel
+def _gather_view(x: wp.array(dtype=wp.vec3), v: wp.array(dtype=wp.vec3), step: int,
+                 pos: wp.array(dtype=wp.vec3), spd: wp.array(dtype=wp.float32)):
+    i = wp.tid()
+    pos[i] = x[i * step]
+    spd[i] = wp.length(v[i * step])
+
+
 def snapshot(engine: Engine, step_ms: float = 0.0) -> Snapshot:
     sim = engine.sim
     if sim is None:
         return Snapshot(0, 0.0, characters=character_view.gather(engine), cloth=cloth_view.gather(engine))
     s = Snapshot(sim.frame, sim.time, stats=sim.stats(), step_ms=step_ms)
     if "fluid" in sim.solvers:
-        f = sim.solvers["fluid"]
-        s.points = f.positions().copy()
-        s.speeds = np.linalg.norm(f.v.numpy(), axis=1)
+        f: Any = sim.solvers["fluid"]  # an SPHFluidSolver
+        s.points, s.speeds = fluid_view(f.x, f.v)
+        s.points_total = len(f.x)
     if "rigid" in sim.solvers:
         s.bodies = sim.solvers["rigid"].body_transforms().copy()
         s.joints = sim.solvers["rigid"].joint_points()
