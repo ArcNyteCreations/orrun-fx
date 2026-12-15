@@ -6,7 +6,6 @@ process reached 12-13 GB. Windows that existed before the test (module fixtures)
 from __future__ import annotations
 
 import gc
-import traceback
 
 import pytest
 
@@ -62,8 +61,25 @@ def pytest_runtest_makereport(item, call):
     is built by now, so the frames' locals are cleared here and everything dies in the teardown below."""
     report = yield
     if call.when == "call" and call.excinfo is not None:
-        traceback.clear_frames(call.excinfo.tb)
+        _drop_locals(call.excinfo.tb)
     return report
+
+
+def _drop_locals(tb) -> None:
+    """Clear the locals of every finished frame in ``tb``. Python 3.12 keeps a dict snapshot of a frame's locals
+    once anything has read ``f_locals`` (pytest's failure report does), and ``frame.clear()`` leaves that dict
+    and everything in it alive, so it is emptied here too. 3.13's ``f_locals`` is a live view: nothing to empty."""
+    while tb is not None:
+        frame = tb.tb_frame
+        try:
+            frame.clear()
+        except RuntimeError:  # still running: pytest's own frames
+            pass
+        else:
+            snapshot = frame.f_locals
+            if isinstance(snapshot, dict) and snapshot is not frame.f_globals:  # a module's frame: keep its globals
+                snapshot.clear()
+        tb = tb.tb_next
 
 
 def pytest_configure(config):

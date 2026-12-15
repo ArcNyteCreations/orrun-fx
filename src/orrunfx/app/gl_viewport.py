@@ -597,7 +597,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
                 self._backdrop_missed = True
                 from PySide6.QtCore import QTimer
 
-                QTimer.singleShot(int(wait * 1000) + 10, self.update)
+                QTimer.singleShot(int(wait * 1000) + 10, self, self.update)
             return
         self._backdrop_t, self._backdrop_missed = now, False
         try:
