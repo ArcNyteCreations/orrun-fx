@@ -40,6 +40,9 @@ struct Closures
     float spec_alpha, spec_eta;
     float4 spec_f0;
     float spec_es;
+    float4 col_d;  // colour passes (Cycles' surface_shader_diffuse / _glossy / _transmission): diffuse, sheen, sss
+    float4 col_g;  // coat, metal, specular, glass reflection
+    float4 col_t;  // glass refraction
 };
 
 struct BsdfEval
@@ -251,6 +254,7 @@ Closures closures_setup(PMat m, float4 base, float4 spec_tint, float4 coat_tint,
             float4 cw = w * m.sheen_w;
             c.w_sheen = cw * sheen_tint * alb_sh;
             c.s_sheen = abs(avg4(c.w_sheen));
+            c.col_d = c.col_d + c.w_sheen;
             w = clamp(w - cw * alb_sh, float4(0.0), w);
         }
     }
@@ -275,6 +279,7 @@ Closures closures_setup(PMat m, float4 base, float4 spec_tint, float4 coat_tint,
         c.coat_es = ee.x;
         c.w_coat = cw * dk;
         c.s_coat = abs(avg4(cw)) * alb_c * avg4(dk);
+        c.col_g = c.col_g + c.w_coat * alb_c;
         float4 layer = (one - tint * (1.0 - alb_c)) * cw;
         w = clamp(w - layer, float4(0.0), w);
     }
@@ -296,6 +301,7 @@ Closures closures_setup(PMat m, float4 base, float4 spec_tint, float4 coat_tint,
         c.metal_es = ee.x;
         c.w_metal = cw * dk;
         c.s_metal = abs(avg4(cw)) * avg4(alb_m) * avg4(dk);
+        c.col_g = c.col_g + c.w_metal * alb_m;
         w = w * (1.0 - metallic);
     }
     float trans = sat(m.transmission);
@@ -318,6 +324,8 @@ Closures closures_setup(PMat m, float4 base, float4 spec_tint, float4 coat_tint,
         c.glass_es = ee.x;
         c.w_glass = cw * dk;
         c.s_glass = abs(avg4(cw)) * avg4(alb_g) * avg4(dk);
+        c.col_g = c.col_g + c.w_glass * mm;
+        c.col_t = c.col_t + c.w_glass * (tt * (one - mm));
         w = w * (1.0 - trans);
     }
     float level = max(m.spec_level, 0.0);
@@ -344,6 +352,7 @@ Closures closures_setup(PMat m, float4 base, float4 spec_tint, float4 coat_tint,
         c.spec_es = ee.x;
         c.w_spec = w * dk;
         c.s_spec = abs(avg4(w)) * avg4(alb_s) * avg4(dk);
+        c.col_g = c.col_g + c.w_spec * alb_s;
         float4 layer = c.w_spec * max4(alb_s);
         w = clamp(w - layer, float4(0.0), w);
     }
@@ -355,6 +364,7 @@ Closures closures_setup(PMat m, float4 base, float4 spec_tint, float4 coat_tint,
     }
     c.w_diff = base * w * (1.0 - sw);
     c.s_diff = abs(avg4(c.w_diff));
+    c.col_d = c.col_d + c.w_diff + clamped * c.w_sss;
     return c;
 }
 

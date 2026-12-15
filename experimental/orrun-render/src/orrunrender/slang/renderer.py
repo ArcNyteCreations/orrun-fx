@@ -453,10 +453,17 @@ def render_picture(scene, spp: int = 64, seed: int = 0, api: str | None = None, 
     """Render ``scene`` off screen at its camera's size: (h, w, 3) float32 linear Rec.709, row 0 at the top.
     The single call behind thumbnails, playblasts, the glass stage and agent screenshots. A lost device (driver
     reset) is dropped and the frame rendered again on a new one, at most ``retries`` times."""
+    from .film import FilmRenderer
+
+    try:  # the FR1 core when it covers the scene (smaller kernel), else film mode
+        SlangRenderer._check(None, scene)
+        cls = SlangRenderer
+    except ValueError:
+        cls = FilmRenderer
     for attempt in range(retries + 1):
         a, dev = shared_device(api)
         try:
-            return SlangRenderer(scene, a, device=dev, **kw).render(spp, seed=seed)
+            return cls(scene, a, device=dev, **kw).render(spp, seed=seed)
         except RuntimeError:
             if attempt == retries:
                 raise

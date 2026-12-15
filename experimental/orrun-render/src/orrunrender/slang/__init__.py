@@ -2,7 +2,9 @@
 """Orrun Render on Slang: the path tracer core on hardware ray tracing (Vulkan ships; the same shaders compile
 for D3D12, and lavapipe is the software fallback). It sits beside the Warp renderer (orrunrender.render) until it
 reaches parity. ``render_picture`` is the one off-screen call for thumbnails, playblast, the glass stage and
-agent screenshots."""
+agent screenshots. ``FilmRenderer`` is the film path (meshes, lamps, emissive lights, subsurface and skin, relief,
+hero instances, volumes, light passes) for full scenes."""
+from .film import FilmRenderer
 from .renderer import BUF, SlangRenderer, drop_device, make_device, render_picture, shared_device
 
-__all__ = ["BUF", "SlangRenderer", "drop_device", "make_device", "render_picture", "shared_device"]
+__all__ = ["BUF", "FilmRenderer", "SlangRenderer", "drop_device", "make_device", "render_picture", "shared_device"]

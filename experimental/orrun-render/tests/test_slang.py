@@ -63,3 +63,138 @@ def test_render_picture_rebuilds_after_device_drop():
     SR.drop_device("vulkan")
     b = SR.render_picture(sc, spp=4, api="vulkan")
     assert np.array_equal(a, b)
+
+
+# -- film mode (FilmRenderer): render.py's film path, same seed, same sample streams -----------------------------------
+def _film(scene, spp=4, tie=0.005, **kw):
+    from orrunrender.render import Renderer
+
+    from orrunrender.slang import FilmRenderer
+
+    w = Renderer(scene, device="cpu", **kw).render(spp, seed=3)
+    s = FilmRenderer(scene, "vulkan", **kw).render(spp, seed=3)
+    assert w.shape == s.shape
+    assert abs(float(w.mean()) - float(s.mean())) < 2e-3 * max(float(w.mean()), 1e-3)
+    # all but a few tie-break pixels agree
+    assert float((np.abs(w - s).max(-1) > 1e-3).mean()) < tie
+    return w, s
+
+
+def test_film_meshes_and_emissive_light():
+    from orrunrender.bench import scenes as S
+
+    _film(S.cornell(32, 32, 4))
+
+
+def test_film_lamps_and_principled():
+    """Point, spot, rectangle, ellipse and sun over Principled balls; past 64 emitting triangles NEE walks the light
+    tree, where acos/asin rounding can send a few paths to another light (unbiased): hence the looser tie share."""
+    from orrunrender.bench import scenes as S
+
+    _film(S.lamps(48, 32, 4), tie=0.02)
+
+
+def _sky(res=24):
+    from orrunrender.scene import Camera, Scene
+
+    return Scene(camera=Camera(position=(0, -4, 0), target=(0, 0, 0), fov_deg=30, width=res, height=res),
+                 environment=(1.0, 1.0, 1.0), max_bounces=16)
+
+
+def test_film_field_subsurface_and_skin_tiles():
+    from orrunrender import field_tiles as FT
+    from orrunrender.bench import scenes as S
+    from orrunrender.skin import PRESETS
+
+    s = _sky()
+    m = s.add_material(albedo=(0.8, 0.45, 0.2), subsurface=1.0, subsurface_radius=(0.3, 0.12, 0.06))
+    s.add_field("ball", S.field_sphere((0, 0, 0), 0.7, 0.7 / 24), m)
+    _film(s)
+    # a fair-skin material under dark-skin tiles (FR6 per-surface skin, f16 tiles)
+    s = _sky()
+    s.unit_scale = 0.01
+    m = s.add_material(albedo=(0.8, 0.6, 0.5), skin=PRESETS["fair"])
+    bs = S.field_sphere((0, 0, 0), 0.7, 0.7 / 16)
+    p, n = FT.surface_samples(bs, 1)
+    t = PRESETS["dark"]
+    for name, v in (("skin_epi", (t.melanin, t.eumelanin, t.epidermis_mm)),
+                    ("skin_derm", (t.blood, t.oxygenation, t.scatter))):
+        FT.bake(bs, FT.TileChannel(name, "f16", 8, "skin", v), lambda q, _n, v=v: np.tile(v, (len(q), 1)), p, n)
+    s.add_field("ball", bs, m)
+    _film(s)
+
+
+def test_film_recipe_relief():
+    """Hit-time detail relief (ridges, pores, relief, tension) on a 4 mm ball seen up close."""
+    from orrunrender import field_tiles as FT
+    from orrunrender.bench import scenes as S
+    from orrunrender.scene import Camera, Scene
+
+    bs = S.field_sphere((0, 0, 0), 4.0, 0.25)
+    p, n = FT.surface_samples(bs, 1)
+    tip = np.array([0.0, -4.0, 1.0])
+    FT.bake(bs, FT.TileChannel("ridge_phase", "r32f", 8, "recipe", (0.0,)),
+            lambda q, _n: (np.linalg.norm(q - tip, axis=1) / 0.45)[:, None], p, n, fit_for="bilinear")
+    for name, val in (("ridge_depth", [0.08]), ("pores", [400, 0.12]), ("relief", [0.04, 0.5]),
+                      ("tension_dir", [0.6, 0.0])):
+        FT.bake(bs, FT.TileChannel(name, "raw", 8, "recipe", tuple(val), width=len(val)),
+                lambda q, _n, v=val: np.tile(v, (len(q), 1)), p, n)
+    s = Scene(camera=Camera(position=(0, -12, 1.0), target=(0, 0, 0.5), fov_deg=12, width=32, height=32),
+              environment=(0.8, 0.8, 0.8), max_bounces=3)
+    s.unit_scale = 1e-3
+    s.add_field("ball", bs, s.add_material(albedo=(0.7, 0.5, 0.4)))
+    _film(s)
+
+
+def test_film_volume():
+    from orrunrender.scene import Camera, Scene
+    from orrunrender.volume import Grid, Volume
+
+    tiles = np.array([[i, j, k] for i in range(2) for j in range(2) for k in range(2)])
+    g = Grid(tiles, np.full((8, 8, 8, 8), 0.5, np.float32), 0.0625, (-0.5 + 0.03125,) * 3)
+    s = Scene(camera=Camera(position=(0, -3, 0), target=(0, 0, 0), fov_deg=30, width=24, height=24))
+    s.materials[0].albedo = (0, 0, 0)
+    s.environment = (0.2, 0.2, 0.2)
+    s.add_volume(Volume(g, color=(0.8, 0.7, 0.6), blackbody=0.5, temperature=1200.0))
+    _film(s)
+
+
+def test_film_hero_instances():
+    """A finer hero ball over a body ball's top cap, blended across its cover box's band (bricks version 2)."""
+    from orrunrender import field_store as FS
+    from orrunrender.bench import scenes as S
+    from orrunrender.scene import Camera, Scene
+
+    asm = FS.Store("asm", None, {}, refs=[FS.Store("body", S.field_sphere((0, 0, 0), 1.0, 0.05), {}),
+                                          FS.Store("hand", S.field_sphere((0, 0, 0), 1.06, 0.02), {})],
+                   inst_ref=np.array([0, 1]), inst_xf=np.tile(np.eye(4)[:3], (2, 1, 1)), inst_priority=np.array([0, 1]),
+                   inst_cover=np.array([[0.0] * 6, [-0.6, 0.5, -0.6, 0.6, 1.3, 0.6]]), inst_band=np.array([0.0, 0.15]))
+    s = Scene(camera=Camera(position=(0, 4, 0.2), target=(0, 0, 0.2), fov_deg=35, width=32, height=32))
+    s.environment = (1.0, 1.0, 1.0)
+    asm.add_to(s)
+    w, _ = _film(s)
+    assert (w.max(-1) < 0.95).mean() > 0.2  # the ball is in view
+
+
+def test_film_render_layers_match_warp():
+    """Blender's passes (orrunrender.aov.render_layers) from the Slang film path: data passes and Cryptomatte exact,
+    light passes within the light-tree tie share, and they still add up to Combined."""
+    from orrunrender.aov import render_layers as warp_layers
+    from orrunrender.bench import scenes as S
+
+    from orrunrender.slang.aov import render_layers
+
+    sc = S.lamps(48, 32, 3)
+    a = warp_layers(sc, 4, seed=3, device="cpu")
+    b = render_layers(sc, 4, seed=3)
+    assert a.passes.keys() == b.passes.keys()
+    for k in ("Depth", "Normal", "Position", "AO", "DiffCol", "GlossCol", "TransCol", "Vector"):
+        assert np.allclose(a[k], b[k], atol=1e-4), k
+    for k in a.crypto:
+        assert np.array_equal(a.crypto[k][0], b.crypto[k][0]) and a.crypto[k][1] == b.crypto[k][1], k
+    for k in ("Combined", "DiffDir", "DiffInd", "GlossDir", "GlossInd"):
+        assert float((np.abs(a[k] - b[k]).max(-1) > 1e-3).mean()) < 0.02, k
+    lp = b
+    total = sum(lp[f"{c}Col"] * (lp[f"{c}Dir"] + lp[f"{c}Ind"]) for c in ("Diff", "Gloss", "Trans"))
+    total = total + lp["VolumeDir"] + lp["VolumeInd"] + lp["Emit"] + lp["Env"]
+    assert np.allclose(total, lp["Combined"][..., :3], atol=1e-4)

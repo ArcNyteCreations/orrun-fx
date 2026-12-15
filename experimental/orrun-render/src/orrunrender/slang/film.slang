@@ -117,24 +117,6 @@ int hit_mat(Hit h)
     return R.g_tris[h.prim].w;
 }
 
-struct FieldNormals
-{
-    float3 ng;
-    float3 n;
-};
-
-// render.py field_normals (FR3): leave on the side of the surface hit; shade with the smooth or tile normal
-FieldNormals field_normals(float3 fg, float3 normal, FieldShade fs, float3 d)
-{
-    FieldNormals r;
-    bool flip = dot(fg, d) > 0.0;
-    r.ng = flip ? -fg : fg;
-    float3 ns = fs.ok == 1 ? fs.n : normal;
-    if (flip) ns = -ns;
-    r.n = valid_shading_normal(r.ng, -d, ns);
-    return r;
-}
-
 bool roulette(inout float3 beta, inout uint rng, int bounce)
 {
     if (bounce >= 3)

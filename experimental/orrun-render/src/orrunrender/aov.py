@@ -377,6 +377,14 @@ def render_layers(scene: Scene, spp: int, seed: int = 0, device: str | None = No
         a = acc[k].numpy().astype(np.float64)
         return a.reshape(h, w, c) if c > 1 else a.reshape(h, w, 1)
 
+    return _assemble(scene, spp, space, transparent, combined, light, groups, w, h, get, crypto_obj, crypto_mat)
+
+
+def _assemble(scene: Scene, spp: int, space: str, transparent: bool, combined, light: dict, groups: dict, w: int,
+              h: int, get, crypto_obj: "_CryptoAccum", crypto_mat: "_CryptoAccum") -> Layers:
+    """Layers from a render's beauty, light passes and light groups plus its first-hit accumulators (``get(name,
+    channels)`` -> (h, w, channels) float64 sums) and Cryptomatte counts. Shared by the Warp and Slang renderers."""
+    npix = w * h
     hits = get("hits")
     cov = hits / spp
     inv = np.where(hits > 0, 1.0 / np.maximum(hits, 1), 0.0)
