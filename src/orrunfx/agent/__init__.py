@@ -37,6 +37,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
                "look_inside_asset", "edit_asset", "finish_asset_edit"),
     "subnets": ("create_subnet", "explode_subnet", "set_subnet", "move_to_subnet", "promote_param", "set_promoted",
                 "unpromote_param", "describe_subnet", "node_help", "add_node_example"),
+    "zones": ("create_zone", "describe_zone", "bake_node", "clear_node_bake"),
     "geometry": ("describe_geometry", "get_geometry"),
     "animation": ("set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation",
                   "get_animation", "evaluate_param", "sample_channel"),
