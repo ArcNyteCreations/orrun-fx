@@ -84,7 +84,7 @@ class GlassCompositor:
         self._pipes: dict = {}
         self._blur: dict = {}
         self._slots: dict = {}  # shape key -> probe slot
-        self._free = list(range(MAX_SLOTS - 1, -1, -1))
+        self._free = list(range(MAX_SLOTS - 2, -1, -1))  # the last slot is scratch: shapes past the limit
         self._probe = device.create_buffer(
             element_count=MAX_SLOTS, struct_size=16, data=np.full((MAX_SLOTS, 4), -1.0, np.float32),
             usage=spy.BufferUsage.shader_resource | spy.BufferUsage.unordered_access)
@@ -167,8 +167,9 @@ class GlassCompositor:
         s = self._slots.get(key)
         if s is not None:
             return s, False
-        s = self._free.pop() if self._free else 0
-        self._slots[key] = s
+        if not self._free:  # more glass than slots: no smoothing for this one (scratch slot, new every frame)
+            return MAX_SLOTS - 1, True
+        s = self._slots[key] = self._free.pop()
         return s, True
 
     def compose(self, enc, target, layers: list[GlassLayer], *, px: float = 1.0, light=GT.LIGHT_DIR,

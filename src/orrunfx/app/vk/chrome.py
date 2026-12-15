@@ -82,8 +82,11 @@ class ChromeLayer(QObject):
         if obj is self.host and t == QEvent.Type.ChildPolished:  # a new child, fully made
             self._adopt(e.child())
             self.host.request_frame()
-        elif obj is self.host and t == QEvent.Type.ChildRemoved:
-            self.entries.pop(e.child(), None)
+        elif obj is self.host and t == QEvent.Type.ChildRemoved:  # moved elsewhere (or going): Qt paints it again
+            c = e.child()
+            en = self.entries.pop(c, None)
+            if en is not None and isinstance(c, QWidget) and c.graphicsEffect() is en.effect:
+                c.setGraphicsEffect(None)
             self.host.request_frame()
         return False
 

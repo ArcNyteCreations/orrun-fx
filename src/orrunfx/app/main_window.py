@@ -139,6 +139,7 @@ def make_viewport():
                 from .vk.rendered import register
 
                 vp = VulkanViewport()
+                vp.render_to_image(16, 16)  # its programs build on this device, or the next viewport down is used
                 register()  # Rendered (Orrun Render's Slang path tracing) is drawn by this view
                 return vp
         except Exception:  # noqa: BLE001 - no SlangPy or no Vulkan device: the next viewport down

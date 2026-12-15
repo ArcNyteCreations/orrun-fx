@@ -116,6 +116,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self._targets = None
         self._overlay_tex = None
         self._text = None
+        self._fx_tmp = self._fx_kernel = None
 
     # -- the frame -----------------------------------------------------------------------------------------------
     def encode_frame(self, enc, width: int, height: int):

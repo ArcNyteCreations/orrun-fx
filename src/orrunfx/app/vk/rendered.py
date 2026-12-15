@@ -107,8 +107,9 @@ class RenderedView:
             self.drop()
             return None
         look = viewport.render_look()
-        key = (tuple(id(lv.store) for lv in lives), id(look))
-        if self.sv is None or key != self.key:
+        key = (*(lv.store for lv in lives), look)  # the objects themselves: a freed store's id can come back
+        same = self.key is not None and len(key) == len(self.key) and all(a is b for a, b in zip(key, self.key))
+        if self.sv is None or not same:
             from .viewport import _rgb
 
             sc, self.notes = build_scene(lives, look, _rgb("geo.display"), viewport.camera, width, height)

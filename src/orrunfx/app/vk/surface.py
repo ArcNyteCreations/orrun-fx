@@ -300,8 +300,9 @@ class VkSurfaceWidget(QWidget):
             enc.write_timestamp(self._timer, 2)
         if on_surface:
             img = self._surf.acquire_next_image()
-            if img is None:  # minimised or mid-resize: try again with the next frame
+            if img is None:  # minimised or mid-resize: try again shortly
                 dev.submit_command_buffer(enc.finish())
+                QTimer.singleShot(16, self.request_frame)
                 return
             enc.blit(img, tex)
             dev.submit_command_buffer(enc.finish())
