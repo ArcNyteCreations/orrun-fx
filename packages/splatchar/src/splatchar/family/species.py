@@ -285,8 +285,15 @@ def _human_traits() -> dict[str, TraitSpec]:
         "melanin", "scalar", 0.85, "Melanin", 0.2, mean=0.06, sigma=0.55, low=0.013, high=0.43, log=True
     )
     t["eumelanin"] = TraitSpec(
-        "eumelanin", "scalar", 0.70, "Eumelanin share (red-yellow 0 .. brown-black 1)", 0.3,
-        mean=0.7, sigma=0.12, low=0.0, high=1.0,
+        "eumelanin",
+        "scalar",
+        0.70,
+        "Eumelanin share (red-yellow 0 .. brown-black 1)",
+        0.3,
+        mean=0.7,
+        sigma=0.12,
+        low=0.0,
+        high=1.0,
     )
     # skin marks (C1 skin generator): freckling is largely MC1R-driven and highly heritable; naevus (mole)
     # count is about 60% heritable in twin studies

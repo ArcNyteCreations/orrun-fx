@@ -49,14 +49,18 @@ def _slab_monte_carlo(p: so.Skin, nm: float, n: int = 20000, seed: int = 1) -> f
 @pytest.mark.skipif(not RENDER_DATA.is_dir(), reason="renderer data not in this checkout")
 def test_tables_are_the_renderers():
     raw = resources.files("splatchar").joinpath("data/skin_optics.npz").read_bytes()
-    with np.load(BytesIO(raw)) as ours, np.load(RENDER_DATA / "cie.npz") as cie, \
-            np.load(RENDER_DATA / "haemoglobin.npz") as hb:
+    with (
+        np.load(BytesIO(raw)) as ours,
+        np.load(RENDER_DATA / "cie.npz") as cie,
+        np.load(RENDER_DATA / "haemoglobin.npz") as hb,
+    ):
         assert np.array_equal(ours["xyz"], cie["xyz"]) and np.array_equal(ours["d65"], cie["d65"])
         assert np.array_equal(ours["eps_hbo2"], hb["eps_hbo2"]) and np.array_equal(ours["eps_hb"], hb["eps_hb"])
 
 
-@pytest.mark.parametrize("skin", [so.Skin(melanin=0.04, eumelanin=0.6),
-                                  so.Skin(melanin=0.25, eumelanin=0.9, blood=0.006)])
+@pytest.mark.parametrize(
+    "skin", [so.Skin(melanin=0.04, eumelanin=0.6), so.Skin(melanin=0.25, eumelanin=0.9, blood=0.006)]
+)
 def test_closed_form_matches_the_walk(skin):
     spec = so.reflectance(skin)[0]
     for nm in (450.0, 540.0, 620.0):
