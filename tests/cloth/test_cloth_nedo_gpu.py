@@ -61,19 +61,22 @@ def test_auto_previews_soft_garments_on_nedo_and_a_buckle_on_the_rest():
     from orrunfx.core.commands import Engine
     from orrunfx.scene.presets import cloth_gate
 
-    e = Engine(cloth_gate(device=DEVICE))  # a tunic with a leather belt and a brass buckle
-    e.step(1)
+    def preview(scene):
+        e = Engine(scene)
+        e.preview = True  # the app's live view (MainWindow sets it)
+        e.step(1)
+        return e
+
+    e = preview(cloth_gate(device=DEVICE))  # a tunic with a leather belt and a brass buckle
     assert e.get_scene_stats()["cloth"]["backend"] != "nedo"
     s = cloth_gate(device=DEVICE)
     _strip_hardware(s)
-    e = Engine(s)
-    e.step(1)
+    e = preview(s)
     assert e.get_scene_stats()["cloth"]["backend"] == "nedo"
     s = cloth_gate(device=DEVICE)
     _strip_hardware(s)
     s.settings.repeatable = True  # film frames and caches never get NeDO
-    e = Engine(s)
-    e.step(1)
+    e = preview(s)
     assert e.get_scene_stats()["cloth"]["backend"] != "nedo"
 
 
