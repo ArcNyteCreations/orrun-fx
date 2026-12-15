@@ -633,7 +633,7 @@ FieldHit field_plain(float3 o, float3 d, float tmin, float tmax, uint mask, int 
     {
         if (q.CandidateType() == CANDIDATE_PROCEDURAL_PRIMITIVE)
         {
-            int inst = int(q.CandidateInstanceIndex());
+            int inst = int(q.CandidateInstanceID() & 0xFFFFF);  // instance id = field instance | (LOD level << 20)
             if (shell >= 0 && R.g_inst_shell[inst] != shell) continue;  // another shell's rest world
             int b;
             float ti = shell >= 0 ? tmin : inst_tmin(inst, tmin);
@@ -706,7 +706,7 @@ bool field_plain_occluded(float3 o, float3 d, float tmin, float tmax, uint mask,
     {
         if (q.CandidateType() == CANDIDATE_PROCEDURAL_PRIMITIVE)
         {
-            int inst = int(q.CandidateInstanceIndex());
+            int inst = int(q.CandidateInstanceID() & 0xFFFFF);  // instance id = field instance | (LOD level << 20)
             if (shell >= 0 && R.g_inst_shell[inst] != shell) continue;
             int b;
             float ti = shell >= 0 ? tmin : inst_tmin(inst, tmin);
