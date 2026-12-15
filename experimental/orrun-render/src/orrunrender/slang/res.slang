@@ -166,6 +166,11 @@ struct SceneRes
     StructuredBuffer<float2> g_b_dh;      // per level-0 brick: relief depth bound (cells), slope bound
     StructuredBuffer<int2> g_inst_sg;     // per instance: its store's singular points (first, count)
     StructuredBuffer<float4> g_sg_p;      // w: spiral sign
+    StructuredBuffer<int2> g_b_cr;        // C2 creases: per level-0 brick (first, count) into g_cr_idx
+    StructuredBuffer<int> g_cr_idx;
+    StructuredBuffer<float4> g_cr_a;      // segment ends (store-local)
+    StructuredBuffer<float4> g_cr_b;
+    StructuredBuffer<float4> g_cr_dw;     // depth at a, at b, half width at a, at b (mm)
     StructuredBuffer<float4> g_sg_n;
     float g_mm_unit;                      // scene units per millimetre
     float g_px_angle;                     // radians per pixel (relief footprint fade; 0 = off)

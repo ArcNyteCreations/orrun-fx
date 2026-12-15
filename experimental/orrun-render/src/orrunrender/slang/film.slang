@@ -668,6 +668,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                 skb = R.g_mat_skb[m].xyz;
                 if (h.kind == 3 && skb.z > 0.0)  // FR6: per-surface skin from the store's skin tiles
                 {
+                    fs.fp = h.t * R.g_px_angle / R.g_mm_unit;  // C2: by the ray's own distance, as the march
                     ska = shade_skin_a(fs, ska);
                     skb = shade_skin_b(fs, skb);
                 }

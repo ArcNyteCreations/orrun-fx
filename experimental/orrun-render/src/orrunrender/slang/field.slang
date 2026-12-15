@@ -25,6 +25,18 @@ static const float RECIPE_MIN_STEP = 0.02;
 static const float RECIPE_FD_MM = 0.004; // the relief normal's central-difference step
 static const float RIDGE_MM = 0.45;      // nominal friction-ridge period, for the footprint fade
 static const float FIELD_PI = 3.14159265358979;
+// C2 (recipe.py): singular-point cores, pore lattice, relief octaves, colour coupling
+static const float CORE_MM = 0.1;
+static const float RIDGE_MEAN = 0.4244131815783876;  // 4 / (3 pi)
+static const float PORE_CUT0 = 0.3;
+static const float PORE_CUT1 = 0.5;
+static const float PORE_DENSITY_MAX = 600.0;
+static const float PORE_LATTICE_MM = 0.408248290463863;  // 10 / sqrt(PORE_DENSITY_MAX)
+static const float PORE_KEEP_SOFT = 0.05;
+static const float RELIEF_BASE_MM = 0.2;
+static const float COUPLE_MM = 0.1;
+static const float COUPLE_MELANIN = 0.35;
+static const float COUPLE_BLOOD = 0.25;
 
 
 
@@ -729,6 +741,10 @@ struct FieldShade
     int fb; int tb; int bb; float2 ub;
     float wb;
     float3 n;
+    int b;       // C2: the hit's brick row, in-brick cell coords and local unit normal (the relief's colour coupling)
+    float3 pc;
+    float3 nl;
+    float fp;    // C2: the hit's pixel footprint (mm), so the colour coupling fades with the relief; 0 = none
 };
 
 int tile_of(int b, int f)
@@ -983,6 +999,10 @@ FieldShade field_shade(int inst, int b, float3 p, float3 nl, float3 n_world)
     fs.ok = 0;
     fs.inst = inst;
     fs.n = n_world;
+    fs.b = b;
+    fs.pc = p;
+    fs.nl = nl;
+    fs.fp = 0.0;
     fs.fa = 0; fs.ta = -1; fs.ba = -1; fs.ua = float2(0.0);
     fs.fb = 0; fs.tb = -1; fs.bb = -1; fs.ub = float2(0.0);
     fs.wb = 0.0;
@@ -1123,7 +1143,16 @@ float4 shade_skin_a(FieldShade fs, float4 ska)
 {
     float3 e = skin_at(fs, 0, float3(ska.x, ska.y, 0.0));
     float3 dm = skin_at(fs, 1, float3(ska.z, ska.w, 0.0));
-    return float4(min(e.x, 1.0), min(e.y, 1.0), min(dm.x, 1.0), min(dm.y, 1.0));
+    float mel = e.x;
+    float blood = dm.x;
+    if (fs.ok == 1 && fs.inst >= 0 && fs.b >= 0 && R.g_b_dh[fs.b].x > 0.0)  // C2: relief shifts the fine colour
+    {                                                                          // (recipe.colour_coupling), faded too
+        RecipeAt ra = recipe_at(fs.b, fs.pc, fs.nl);
+        float sc = clamp(-recipe_h_at(R.g_inst[fs.inst], fs.b, ra, fs.pc, fs.fp) / COUPLE_MM, 0.0, 1.0);
+        mel = mel * (1.0 + COUPLE_MELANIN * sc);
+        blood = blood * (1.0 - COUPLE_BLOOD * sc);
+    }
+    return float4(min(mel, 1.0), min(e.y, 1.0), min(blood, 1.0), min(dm.y, 1.0));
 }
 
 // skin vector b = (epidermis thickness in scene units, scatter multiplier, on)
@@ -1181,6 +1210,36 @@ float3 recipe_slot(InstInfo ii, int k, int tb, int t, int f, float2 uv)
 // Amplitude kept of relief of feature size s (mm) under a footprint fp (mm): 1 up to s / 2, 0 from 2 s
 float recipe_fade(float s, float fp) { return 1.0 - smoothstep_(0.5 * s, 2.0 * s, fp); }
 
+// One octave of the Worley-edge furrows (recipe._relief_octave)
+float relief_octave(float3 pm, float cs, float3 tv, float kk, float dep)
+{
+    float3 q = pm / cs;
+    float3 c0 = floor(q);
+    float f1 = 1.0e30;
+    float f2 = 1.0e30;
+    for (int ox = -1; ox < 2; ox++)
+        for (int oy = -1; oy < 2; oy++)
+            for (int oz = -1; oz < 2; oz++)
+            {
+                int cx = int(c0.x) + ox;
+                int cy = int(c0.y) + oy;
+                int cz = int(c0.z) + oz;
+                float3 v = float3(float(cx), float(cy), float(cz)) + hash3(cx, cy, cz, 0x85EBCA6Bu) - q;
+                float vt = dot(v, tv);
+                float dd = sqrt(max(dot(v, v) - kk * vt * vt, 0.0));
+                if (dd < f1)
+                {
+                    f2 = f1;
+                    f1 = dd;
+                }
+                else if (dd < f2)
+                    f2 = dd;
+            }
+    float e = 0.5 * (f2 - f1) * cs;
+    float w = max(0.06 * cs, dep);
+    return -dep * exp(-(e / w) * (e / w));
+}
+
 // Relief height h (mm, <= 0) at store-local point pl with unit local normal n, the recipe tiles read from tile t
 // (brick row tb, facing f) at in-tile uv, faded under footprint fp mm (recipe.height)
 float recipe_h(InstInfo ii, int tb, int t, int f, float2 uv, float3 pl, float3 n, float fp)
@@ -1193,6 +1252,7 @@ float recipe_h(InstInfo ii, int tb, int t, int f, float2 uv, float3 pl, float3 n
     float3 pm = pl / R.g_mm_unit;
     float phi = 2.0 * FIELD_PI * ph;
     int2 sg = R.g_inst_sg[ii.fx.x];
+    float core = 1.0;
     for (int k = 0; k < sg.y; k++)
     {
         int j = sg.x + k;
@@ -1201,12 +1261,17 @@ float recipe_h(InstInfo ii, int tb, int t, int f, float2 uv, float3 pl, float3 n
         float3 bk = cross(nk, tk);
         float3 v = pl - R.g_sg_p[j].xyz;
         phi += R.g_sg_p[j].w * atan2(dot(v, bk), dot(v, tk));
+        core = min(core, smoothstep_(0.0, CORE_MM, length(v) / R.g_mm_unit));
     }
     float h = 0.0;
     float cphi = cos(phi);
-    if (rd > 0.0) h -= rd * pow(max((1.0 - cphi) * 0.5, 0.0), 1.5) * recipe_fade(RIDGE_MM, fp);
+    if (rd > 0.0)
+    {
+        float hr = core * pow(max((1.0 - cphi) * 0.5, 0.0), 1.5) + (1.0 - core) * RIDGE_MEAN;
+        h -= rd * hr * recipe_fade(RIDGE_MM, fp);
+    }
     float crest = 1.0;
-    if (rd > 0.005) crest = smoothstep_(0.55, 0.85, 0.5 * (1.0 + cphi));
+    if (rd > 0.005) crest = core * smoothstep_(0.55, 0.85, 0.5 * (1.0 + cphi)) + (1.0 - core) * 0.5;
     float sp = 1.0;
     float fpo = 0.0;
     if (po.x > 0.5)
@@ -1217,7 +1282,9 @@ float recipe_h(InstInfo ii, int tb, int t, int f, float2 uv, float3 pl, float3 n
     if (po.x > 0.5 && crest > 0.0 && fpo > 0.0)  // pores
     {
         float rho = 0.5 * po.y;
-        float3 q = pm / sp;
+        float occ = po.x / PORE_DENSITY_MAX;
+        float lat = PORE_LATTICE_MM;
+        float3 q = pm / lat;
         float3 c0 = floor(q);
         float best = 0.0;
         for (int ox = -1; ox < 2; ox++)
@@ -1227,14 +1294,17 @@ float recipe_h(InstInfo ii, int tb, int t, int f, float2 uv, float3 pl, float3 n
                     int cx = int(c0.x) + ox;
                     int cy = int(c0.y) + oy;
                     int cz = int(c0.z) + oz;
-                    float3 pt = (float3(float(cx), float(cy), float(cz)) + hash3(cx, cy, cz, 0x9E3779B9u)) * sp;
+                    float3 pt = (float3(float(cx), float(cy), float(cz)) + hash3(cx, cy, cz, 0x9E3779B9u)) * lat;
                     float3 v = pt - pm;
                     float dn = dot(v, n);
                     float r = length(v - n * dn);
-                    if (abs(dn) < 0.5 * sp && r < rho)
+                    if (abs(dn) < PORE_CUT1 * lat && r < rho)
                     {
                         float x = r / rho;
-                        best = min(best, -rho * (1.0 - x * x) * (1.0 - x * x));
+                        float u = hash3(cx, cy, cz, 0x5BD1E995u).x;
+                        float keep = (1.0 - smoothstep_(PORE_CUT0 * lat, PORE_CUT1 * lat, abs(dn)))
+                                     * smoothstep_(u - PORE_KEEP_SOFT, u + PORE_KEEP_SOFT, occ);
+                        best = min(best, -rho * (1.0 - x * x) * (1.0 - x * x) * keep);
                     }
                 }
         h += best * crest * fpo;
@@ -1249,33 +1319,20 @@ float recipe_h(InstInfo ii, int tb, int t, int f, float2 uv, float3 pl, float3 n
         if (ax == 0) tv = float3(0.0, cos(ang), sin(ang));
         else if (ax == 1) tv = float3(cos(ang), 0.0, sin(ang));
         else tv = float3(cos(ang), sin(ang), 0.0);
+        float na = n[ax];  // lift along the facing axis into the tangent plane (recipe.tension_axis)
+        if (abs(na) < 1.0e-6) na = 1.0e-6;
+        float3 ea = float3(0.0, 0.0, 1.0);
+        if (ax == 0) ea = float3(1.0, 0.0, 0.0);
+        else if (ax == 1) ea = float3(0.0, 1.0, 0.0);
+        tv = normalize(tv - ea * (dot(tv, n) / na));
         float cs = max(rl.y, 1.0e-3);
-        float kk = 1.0 - 1.0 / ((1.0 + a) * (1.0 + a));
-        float3 q = pm / cs;
-        float3 c0 = floor(q);
-        float f1 = 1.0e30;
-        float f2 = 1.0e30;
-        for (int ox = -1; ox < 2; ox++)
-            for (int oy = -1; oy < 2; oy++)
-                for (int oz = -1; oz < 2; oz++)
-                {
-                    int cx = int(c0.x) + ox;
-                    int cy = int(c0.y) + oy;
-                    int cz = int(c0.z) + oz;
-                    float3 v = float3(float(cx), float(cy), float(cz)) + hash3(cx, cy, cz, 0x85EBCA6Bu) - q;
-                    float vt = dot(v, tv);
-                    float dd = sqrt(max(dot(v, v) - kk * vt * vt, 0.0));
-                    if (dd < f1)
-                    {
-                        f2 = f1;
-                        f1 = dd;
-                    }
-                    else if (dd < f2)
-                        f2 = dd;
-                }
-        float e = 0.5 * (f2 - f1) * cs;
-        float w = max(0.06 * cs, rl.x);
-        h -= rl.x * exp(-(e / w) * (e / w)) * frl;
+        float kk = 1.0 - 1.0 / ((1.0 + a) * (1.0 + a));  // the metric |v|^2 - kk (v.t)^2: cells stretch along t
+        float oct_l = log2(max(cs / RELIEF_BASE_MM, 1.0));
+        float oct_k = floor(oct_l);
+        float beta = oct_l - oct_k;
+        float cb = RELIEF_BASE_MM * pow(2.0, oct_k);
+        float hrl = (1.0 - beta) * relief_octave(pm, cb, tv, kk, rl.x) + beta * relief_octave(pm, 2.0 * cb, tv, kk, rl.x);
+        h += hrl * frl;
     }
     return h;
 }
@@ -1307,12 +1364,37 @@ RecipeAt recipe_at(int b, float3 pc, float3 n)
     return ra;
 }
 
-// h (mm) at in-brick cell coords pc of brick b with the cell's recipe context
+// C2 crease relief (mm, <= 0) at store-local pl in brick row b: the deepest of the brick's crease segments
+// (recipe.h_creases)
+float crease_h(int b, float3 pl, float fp)
+{
+    int2 cr = R.g_b_cr[b];
+    float h = 0.0;
+    for (int k = 0; k < cr.y; k++)
+    {
+        int s = R.g_cr_idx[cr.x + k];
+        float3 a = R.g_cr_a[s].xyz;
+        float3 ab = R.g_cr_b[s].xyz - a;
+        float t = clamp(dot(pl - a, ab) / max(dot(ab, ab), 1.0e-30), 0.0, 1.0);
+        float r = length(pl - a - ab * t) / R.g_mm_unit;
+        float4 dw = R.g_cr_dw[s];
+        float dd = dw.x + t * (dw.y - dw.x);
+        float ww = max(dw.z + t * (dw.w - dw.z), 1.0e-6);
+        if (r < ww)
+        {
+            float x = r / ww;
+            h = min(h, -dd * (1.0 - x * x) * (1.0 - x * x) * recipe_fade(2.0 * ww, fp));
+        }
+    }
+    return h;
+}
+
+// h (mm) at in-brick cell coords pc of brick b with the cell's recipe context (tiles and creases)
 float recipe_h_at(InstInfo ii, int b, RecipeAt ra, float3 pc, float fp)
 {
     float c = R.g_store[ii.store].cell;
     float3 pl = R.g_blo[b].xyz + pc * c;
-    return recipe_h(ii, ra.tb, ra.t, ra.f, uv_of(ra.f, pc * (1.0 / 8.0)) + ra.shift, pl, ra.n, fp);
+    return recipe_h(ii, ra.tb, ra.t, ra.f, uv_of(ra.f, pc * (1.0 / 8.0)) + ra.shift, pl, ra.n, fp) + crease_h(b, pl, fp);
 }
 
 // Unit local normal of the displaced surface d - h = 0 at a hit: n minus the tangential gradient of h

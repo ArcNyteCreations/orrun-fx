@@ -157,7 +157,8 @@ def test_film_field_subsurface_and_skin_tiles():
 
 
 def test_film_recipe_relief():
-    """Hit-time detail relief (ridges, pores, relief, tension) on a 4 mm ball seen up close."""
+    """Hit-time detail relief (ridges, pores, relief, tension; C2 creases and relief-coupled skin colour) on a 4 mm
+    ball seen up close."""
     from orrunrender import field_tiles as FT
     from orrunrender.bench import scenes as S
     from orrunrender.scene import Camera, Scene
@@ -175,6 +176,15 @@ def test_film_recipe_relief():
               environment=(0.8, 0.8, 0.8), max_bounces=3)
     s.unit_scale = 1e-3
     s.add_field("ball", bs, s.add_material(albedo=(0.7, 0.5, 0.4)))
+    _film(s)
+    # C2: a crease across the lit face, and skin whose colour follows the relief (recipe.colour_coupling)
+    x = np.linspace(-2.5, 2.5, 9)
+    z = 0.4 + 0.3 * x
+    bs.recipe_creases = {"points": np.stack([x, -np.sqrt(16.0 - x * x - z * z), z], 1), "start": [0],
+                         "depth_mm": np.full(9, 0.06), "width_mm": np.linspace(0.2, 0.4, 9)}
+    from orrunrender.skin import PRESETS
+
+    s.materials[-1].skin = PRESETS["fair"]
     _film(s)
 
 

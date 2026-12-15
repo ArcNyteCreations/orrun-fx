@@ -57,6 +57,8 @@ def empty_arrays() -> dict[str, np.ndarray]:
         "g_f_r": np.zeros(NF, np.int32), "g_f_t0": np.zeros(NF, np.int32), "g_tex_f3": np.zeros(3, np.float16),
         "g_tex_ph": np.zeros(1, np.float32), "g_b_dh": np.zeros((1, 2), np.float32),
         "g_inst_sg": np.zeros((1, 2), np.int32), "g_sg_p": f4, "g_sg_n": f4,
+        "g_b_cr": np.zeros((1, 2), np.int32), "g_cr_idx": np.zeros(1, np.int32), "g_cr_a": f4, "g_cr_b": f4,
+        "g_cr_dw": f4,
         "g_hero": np.zeros(1, HERO_DT), "g_heroes": np.zeros(1, np.int32), "g_store_lv": np.zeros(1, STORELV_DT),
         "g_cl_apron": np.zeros(APRON3, np.float16),
         "g_vol": np.zeros(1, VOL_DT), "g_vol_leaf": np.full(1, -1, np.int32), "g_vol_maj": np.zeros(1, np.float32),
@@ -308,6 +310,7 @@ class FilmRenderer(SlangRenderer):
         f3, ph = [], []
         n3 = nph = 0
         st_r, st_t0, dh_all, sg_all, st_sg = {}, {}, [], [], {}
+        cr_b_all, cr_idx_all, cr_seg_all, cr_n = [], [], [], [0, 0]
         for key, si in order:
             bs = by_id[key]
             lv = bs.levels[0]
@@ -340,8 +343,14 @@ class FilmRenderer(SlangRenderer):
                     n3 += len(vals)
             st_r[si] = rs + [0] * (NF - len(rs))
             st_t0[si] = t0s + [0] * (NF - len(t0s))
-            hb, lb = recipe_mod.bounds(bs)
+            hb, lb = recipe_mod.bounds(bs, mm_unit)
             dh_all.append(np.stack([hb * mm_unit / c, lb], 1).astype(np.float32))
+            cf, cc, ci, (ca, cb, cd, cw) = recipe_mod.crease_lists(bs, mm_unit)  # C2 creases, as FieldUpload
+            cr_b_all.append(np.stack([cf + cr_n[1], cc], 1).astype(np.int32))
+            cr_idx_all.append(ci + cr_n[0])
+            cr_seg_all.append(np.concatenate([ca, cb, cd, cw], 1))
+            cr_n[0] += len(ca)
+            cr_n[1] += len(ci)
             sing = getattr(bs, "recipe_singular", None)
             sing = np.zeros((0, 7)) if sing is None else np.asarray(sing, np.float64).reshape(-1, 7)
             st_sg[si] = (len(sg_all), len(sing))
@@ -363,6 +372,12 @@ class FilmRenderer(SlangRenderer):
             a["g_tex_ph"] = np.concatenate(ph).astype(np.float32)
         if dh_all:
             a["g_b_dh"] = np.concatenate(dh_all)
+            a["g_b_cr"] = np.concatenate(cr_b_all).reshape(-1, 2)
+            if cr_n[1]:
+                seg = np.concatenate(cr_seg_all)
+                a["g_cr_idx"] = np.concatenate(cr_idx_all).astype(np.int32)
+                a["g_cr_a"], a["g_cr_b"] = _f4(seg[:, 0:3]), _f4(seg[:, 3:6])
+                a["g_cr_dw"] = seg[:, 6:10].astype(np.float32)
         self.displaced = bool(dh_all and np.concatenate(dh_all)[:, 0].max() > 0)
         if sg_all:
             sg = np.array(sg_all, np.float64).reshape(-1, 7)
