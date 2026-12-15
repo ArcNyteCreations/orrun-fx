@@ -26,6 +26,38 @@ def test_setting_reaches_every_solver(repeatable):
         assert module_mode(name) == want, name
 
 
+# Modules whose atomics are exact in any order (integer counts); everything else with atomic_add/atomic_sub must
+# be in determinism.SOLVER_MODULES.
+EXACT_ATOMICS = {"orrunfx.core.simulation": "counts non-finite values (an integer sum)"}
+
+
+def test_every_module_with_order_dependent_atomics_is_listed():
+    """#365: the hair modules were missing, so repeatable runs of hair under cloth still varied on CUDA."""
+    import pathlib
+    import re
+
+    src = pathlib.Path(determinism.__file__).resolve().parents[1]
+    found = set()
+    for f in src.rglob("*.py"):
+        if re.search(r"wp\.atomic_(add|sub)\(", f.read_text(encoding="utf-8")):
+            found.add(".".join(("orrunfx",) + f.relative_to(src).with_suffix("").parts))
+    missing = found - set(determinism.SOLVER_MODULES) - set(EXACT_ATOMICS)
+    assert not missing, f"add to core/determinism.py SOLVER_MODULES: {sorted(missing)}"
+
+
+def test_hair_modules_imported_early_still_become_repeatable():
+    import orrunfx.hair.cloth_contact
+    import orrunfx.hair.contact  # noqa: F401
+
+    was = determinism.is_repeatable()
+    try:
+        determinism.use(True)
+        for name in ("orrunfx.hair.cloth_contact", "orrunfx.hair.contact"):
+            assert module_mode(name) == wp.DeterministicMode.RUN_TO_RUN, name
+    finally:
+        determinism.use(was)
+
+
 def test_new_scenes_are_fast_and_the_setting_is_checked():
     e = Engine()
     e.new_scene(preset="dam_break", spacing=0.1)

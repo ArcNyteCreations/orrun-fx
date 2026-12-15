@@ -336,7 +336,7 @@ jobs:
             gh release create look-tests -R "$REPO" --prerelease --title "Look tests" \
               --notes "Stills from the look-test workflows (not a software release). Asset names start with the workflow and run id."
           gh release upload look-tests -R "$REPO" --clobber stills/*
-          args=$(cd stills && for f in *; do printf -- '--asset %s ' "$f"; done)
+          args=$(cd stills && for f in *; do [ -e "$f" ] && printf -- '--asset %s ' "$f"; done; true)  # a glob with no match must not fail the step (bash -e)
           python3 -m orrunfx.cloud.look_judge post --repo "$REPO" --name gpu-nightly --sha "${{ github.sha }}" --run "$RUN" \
             --note "each still is named by the test that drew it; judge it against that test's docstring" $args
 

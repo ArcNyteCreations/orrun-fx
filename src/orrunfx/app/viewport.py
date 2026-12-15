@@ -727,7 +727,9 @@ class ViewportControls:
                 self.on_handle(drag.g, drag.part, args, True)
             self.update()
             return
-        if self._tool_drag is not None:
+        # A G move started while a button was held ends on the next click, not on this release: ending it here
+        # left the grab on with no drag, and that click then crashed the window (ui-stress seeds 28103, 29217)
+        if self._tool_drag is not None and not getattr(self, "_grabbing", False):
             name, _, _ = self._tool_drag
             offset = self.ghost[1] if self.ghost else None
             self._tool_drag, self.ghost = None, None

@@ -170,7 +170,7 @@ class HairCommands:
         import numpy as np
 
         from ..core.commands import _path
-        from .hull import hair_hull
+        from .hull import hair_hull, hull_centre
 
         names = [h.name for h in self.scene.hair]
         if object not in names:
@@ -192,13 +192,7 @@ class HairCommands:
         for f in range(frames):
             self.step(1)
             recs.append(((f + 1) / fps, hair.points(object)))
-        roots = fs._P0[:, 0]
-        b = fs.body
-        if b is not None:
-            centre = np.asarray(b.origin) + b.voxel * (np.asarray(b.values.shape) - 1) / 2.0
-        else:
-            centre = roots.mean(0)
-        body_r = 0.98 * float(np.linalg.norm(roots - centre, axis=1).min())
+        centre, body_r = hull_centre(fs._P0[:, 0], fs.body)
         tri, out = hair_hull(recs, centre, body_r, subdiv=int(subdiv))
         try:
             from ..scene.scene import atomic_savez

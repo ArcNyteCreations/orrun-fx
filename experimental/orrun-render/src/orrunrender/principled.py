@@ -34,6 +34,8 @@ from pathlib import Path
 import numpy as np
 import warp as wp
 
+wp.set_module_options({"enable_backward": False})  # a renderer takes no gradients: no adjoint code to compile
+
 DATA = Path(__file__).with_name("data")
 
 PI = wp.constant(3.14159265358979)
