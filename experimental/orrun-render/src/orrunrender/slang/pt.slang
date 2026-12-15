@@ -319,7 +319,7 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
             skip = -1;
             float eps = hh.eps;
             int m = R.g_inst[h.inst].mat;
-            FieldShade fs = field_shade(h.inst, h.b, h.p, h.nl, h.normal);
+            FieldShade fs = field_shade_nm(h.inst, h.b, h.p, h.nl, h.normal, h.nm);
             float3 albedo = shade_colour(fs, R.g_mat_albedo[m].xyz);
             if (bounce == fr.max_bounces + 1) break;
             // FR3: leave on the side of the surface hit; shade with the smooth or tile normal

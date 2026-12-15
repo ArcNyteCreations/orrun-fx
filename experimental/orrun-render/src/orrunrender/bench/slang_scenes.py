@@ -50,3 +50,18 @@ def vellus_macro(width: int = 192, height: int = 128, vellus: int = 3000, cell: 
             m.emission = (0.0, 0.0, 0.0)
     s.add_lamp("sun", **SUN)
     return s
+
+
+def posed_finger(width: int = 128, height: int = 128, angle: float = 50.0, cell: float = 2.5e-4,
+                 max_bounces: int = 6, glossy: bool = False):
+    """FR9's bench finger (``scenes.posed_finger``: a capsule store bent ``angle`` degrees through its shell) in
+    plain skin colour under the sun (field subsurface comes with the Slang film mode). Returns (scene, shell, rest
+    sheet vertices) as ``scenes.posed_finger``."""
+    from .field import MATERIALS  # noqa: PLC0415
+
+    s, sh, v = SC.posed_finger(width=width, height=height, angle=angle, cell=cell, max_bounces=max_bounces,
+                               skin=False)
+    if glossy:
+        s.materials[0].bsdf = MATERIALS["glossy"]
+    s.add_lamp("sun", **SUN)
+    return s, sh, v

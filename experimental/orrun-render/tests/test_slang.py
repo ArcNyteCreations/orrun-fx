@@ -103,3 +103,33 @@ def test_strands_only_scene():
     sc.strands[0].hair[:, 0] = 0.9  # dark fibres: the tuft shows against the sky
     img = SlangRenderer(sc, "vulkan").render(4, seed=1)
     assert np.isfinite(img).all() and float(img.min()) < 0.5
+
+
+# -- FR9 posed bodies through shell maps ----------------------------------------------------------------------
+@pytest.mark.parametrize("glossy", [False, True])
+def test_posed_finger_matches_warp(glossy):
+    from orrunrender.bench.slang_scenes import posed_finger
+
+    sc, _sh, _v = posed_finger(48, 48, cell=1e-3, glossy=glossy)
+    w, s = _pair(sc, 8)
+    _close(w, s, frac=0.005)
+    assert float((np.abs(w - np.asarray(sc.environment)).max(-1) > 1e-3).mean()) > 0.1  # the finger is in frame
+
+
+def test_pose_shell_follows_warp():
+    from orrunrender.bench import scenes as SC
+    from orrunrender.bench.slang_scenes import posed_finger
+    from orrunrender.render import Renderer
+    from orrunrender.slang import SlangRenderer
+
+    sc, _sh, v = posed_finger(40, 40, angle=20.0, cell=1e-3)
+    wr = Renderer(sc, device="cpu")
+    sr = SlangRenderer(sc, "vulkan")
+    a = sr.render(4, seed=3)
+    pose = SC.bend(v, 70.0, 0.01)
+    wr.pose_shell(0, pose)
+    sr.pose_shell(0, pose)
+    w = wr.render(4, seed=3)
+    s = sr.render(4, seed=3)
+    _close(w, s, frac=0.005)
+    assert float(np.abs(s - a).max()) > 0.1  # the finger moved

@@ -88,6 +88,18 @@ struct SceneRes
     StructuredBuffer<float4> g_st_hair; // per curve: absorption per unit radius (RGB), roughness
     StructuredBuffer<float4> g_st_hair2; // per curve: eumelanin, pheomelanin, cuticle tilt (degrees), 0
     StructuredBuffer<float> g_hair_e;   // hair energy table (2, 32, 32)
+    // FR9 shells (field.slang): instances carried by a posed prism-tet shell sit in g_tlas under MASK_SHELL in their
+    // shell's rest world; the posed tets are procedural AABBs, one BLAS a shell, under g_shell_tlas (instance = shell)
+    RaytracingAccelerationStructure g_shell_tlas;
+    int g_n_shells;
+    StructuredBuffer<int> g_inst_shell;  // per instance: its shell (-1 = none)
+    StructuredBuffer<int> g_sh_tet0;     // per shell: its first tet row
+    StructuredBuffer<int4> g_tet_v;      // per tet: its 4 shell-vertex rows
+    StructuredBuffer<float4> g_tet_m;    // per tet 3 rows: posed world -> rest world (A | b)
+    StructuredBuffer<float4> g_sv_x;     // per shell vertex: posed position
+    StructuredBuffer<float4> g_sv_a;     // per shell vertex 3 rows: blended posed -> rest map (shading normals)
+    StructuredBuffer<float4> g_sv_prev;  // per shell vertex: position at the previous / next frame (motion vectors)
+    StructuredBuffer<float4> g_sv_next;
     RWStructuredBuffer<float4> g_accum;
     uint g_dispatch_w;
 };

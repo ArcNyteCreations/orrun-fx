@@ -80,11 +80,16 @@ def _aabb_blas(device, lo: np.ndarray, hi: np.ndarray):
     return _build(device, d, spy.AccelerationStructureKind.bottom_level), buf
 
 
-def _tlas(device, blases, mats, mask: int = 0xFF):
+MASK_PLAIN, MASK_SHELL = 0x01, 0x02  # field.slang: instances placed by matrix / carried by a shell (FR9)
+
+
+def _tlas(device, blases, mats, mask=0xFF):
+    """``mask``: one instance mask for all, or one per instance."""
+    masks = list(mask) if hasattr(mask, "__len__") else [mask] * len(mats)
     il = device.create_acceleration_structure_instance_list(len(mats))
     for k, (m, blas) in enumerate(zip(mats, blases)):
         il.write(k, {"transform": spy.float3x4(np.asarray(m, np.float32)), "instance_id": k,
-                     "instance_mask": mask, "instance_contribution_to_hit_group_index": 0,
+                     "instance_mask": int(masks[k]), "instance_contribution_to_hit_group_index": 0,
                      "flags": spy.AccelerationStructureInstanceFlags.none, "acceleration_structure": blas.handle})
     d = spy.AccelerationStructureBuildDesc({"inputs": [il.build_input_instances()]})
     d.flags = spy.AccelerationStructureBuildFlags.prefer_fast_trace
@@ -332,6 +337,7 @@ class SlangRenderer:
                       g_sobol=np.asarray(SOBOL_DIRECTIONS, np.uint32), **tints)
         st_arr, st_lo, st_hi, self.n_pieces = strand_arrays(list(getattr(scene, "strands", [])))
         arrays.update(st_arr)
+        arrays.update(self._shell_arrays(scene))
         self.timings["pack_s"] = time.perf_counter() - t0
         self.nbytes = int(sum(a.nbytes for a in arrays.values()))
 
@@ -346,7 +352,9 @@ class SlangRenderer:
             blases.append(b)
             self.keep.append(buf)
         if scene.fields:
-            self.tlas, il = _tlas(dev, [blases[stores[id(i.bricks)]] for i in scene.fields], mats)
+            self.tlas, il = _tlas(dev, [blases[stores[id(i.bricks)]] for i in scene.fields], mats,
+                                  [MASK_SHELL if getattr(i, "shell", None) is not None else MASK_PLAIN
+                                   for i in scene.fields])
         else:  # strands only: a masked-off dummy instance keeps the binding valid
             db, dbuf = _aabb_blas(dev, np.zeros((1, 3)), np.ones((1, 3)))
             self.tlas, il = _tlas(dev, [db], [np.eye(4)[:3]], mask=0)
@@ -357,6 +365,13 @@ class SlangRenderer:
         hb, hbuf = _aabb_blas(dev, st_lo, st_hi)
         self.hair_tlas, hil = _tlas(dev, [hb], [np.eye(4)[:3]], mask=0xFF if self.n_pieces else 0)
         self.keep += [hbuf, hb, hil]
+        # FR9: posed tets, one BLAS a shell, under their own TLAS (instance k = shell k)
+        self.shell_blas: list = []
+        for k in range(len(self.shells)):
+            self.shell_blas.append(_aabb_blas(dev, *self._tet_boxes(k)))
+        if not self.shells:
+            self.shell_blas.append(_aabb_blas(dev, np.zeros((1, 3)), np.ones((1, 3))))
+        self._shell_tlas()
         self.timings["bvh_s"] = time.perf_counter() - t0
         self.flags = {"g_smooth": 1 if field_normals == "smooth" else 0,
                       "g_seam": float(G.SEAM if field_seam is None else field_seam),
@@ -377,6 +392,105 @@ class SlangRenderer:
         self._fill(spy.ShaderCursor(self.res))
         self.samples = 0
         self.seconds = 0.0
+
+    # -- FR9 shells (field_gpu.FieldUpload._shells / set_shell, render.Renderer.pose_shell) ---------------------
+    def _shell_arrays(self, scene) -> dict:
+        """Shells carrying instances (``FieldInstance.shell``, a ``shell.ShellMap``; instances sharing one ShellMap
+        are its group, placed in its rest world by their matrices), checked to hold their stores' surfaces."""
+        self.shells: list = []
+        groups: dict[int, list[int]] = {}
+        for i, inst in enumerate(scene.fields):
+            sh = getattr(inst, "shell", None)
+            if sh is None:
+                continue
+            if id(sh) not in groups:
+                groups[id(sh)] = []
+                self.shells.append(sh)
+            groups[id(sh)].append(i)
+        for sh in self.shells:  # the rest shell must hold every carried surface (no relief on Slang yet: FR6)
+            for i in groups[id(sh)]:
+                inst = scene.fields[i]
+                cov = sh.coverage(inst.bricks, inst.matrix, relief=0.0, margin=0.05 * inst.bricks.cell_at(0),
+                                  samples=200000)
+                if not cov["ok"]:
+                    raise ValueError(f"shell {sh.name} doesn't hold field {inst.name}: {cov['outside']} of "
+                                     f"{cov['samples']} surface samples outside it, {cov['overlap']} where it overlaps itself")
+        ish = np.full(max(len(scene.fields), 1), -1, np.int32)
+        tv, t0 = [], []
+        self._sh_v0, self._sh_t0 = [], []
+        nv = nt = 0
+        for k, sh in enumerate(self.shells):
+            ish[groups[id(sh)]] = k
+            tv.append(sh.tets + nv)
+            t0.append(nt)
+            self._sh_v0.append(nv)
+            self._sh_t0.append(nt)
+            nv += 2 * len(sh.rest)
+            nt += len(sh.tets)
+        self._sh_last = [None] * len(self.shells)
+        self._sh_now = [sh.posed_shell for sh in self.shells]
+        ntt, nvv = max(nt, 1), max(nv, 1)
+        self._tet_m = np.zeros((ntt, 3, 4), np.float32)
+        self._sv = {k: np.zeros((nvv, 4), np.float32) for k in ("x", "prev", "next")}
+        self._sv_a = np.zeros((nvv, 3, 4), np.float32)
+        for k in range(len(self.shells)):
+            self._pose_rows(k, self._sh_now[k])
+        return {"g_inst_shell": ish, "g_sh_tet0": np.asarray(t0 or [0], np.int32),
+                "g_tet_v": np.concatenate(tv).astype(np.int32) if tv else np.zeros((1, 4), np.int32),
+                "g_tet_m": self._tet_m, "g_sv_x": self._sv["x"], "g_sv_a": self._sv_a,
+                "g_sv_prev": self._sv["prev"], "g_sv_next": self._sv["next"]}
+
+    def _pose_rows(self, k: int, ps: np.ndarray, prev=None, next=None) -> None:
+        sh = self.shells[k]
+        A, b, det = sh.maps(ps)
+        if (det <= 0).any():
+            raise ValueError(f"shell {sh.name}: {int((det <= 0).sum())} posed tets are folded or flat; a thinner "
+                             "shell (ShellMap.build inner/outer) or a smoother pose")
+        VA = sh.vertex_maps(ps)
+        t0, v0, n = self._sh_t0[k], self._sh_v0[k], len(ps)
+        self._tet_m[t0:t0 + len(A), :, :3] = A
+        self._tet_m[t0:t0 + len(A), :, 3] = b
+        self._sv_a[v0:v0 + n, :, :3] = VA
+        self._sv["x"][v0:v0 + n, :3] = ps
+        self._sv["prev"][v0:v0 + n, :3] = ps if prev is None else np.asarray(prev, np.float64).reshape(n, 3)
+        self._sv["next"][v0:v0 + n, :3] = ps if next is None else np.asarray(next, np.float64).reshape(n, 3)
+
+    def _tet_boxes(self, k: int):
+        ps = self._sh_now[k]
+        Y = ps[self.shells[k].tets]
+        pad = 1e-6 * float(np.ptp(ps, axis=0).max() or 1.0)
+        return Y.min(1) - pad, Y.max(1) + pad
+
+    def _shell_tlas(self) -> None:
+        eye = np.eye(4)[:3]
+        blases = [b for b, _buf in self.shell_blas]
+        self.shell_tlas, self._shell_il = _tlas(self.dev, blases, [eye] * len(blases),
+                                                0xFF if self.shells else 0)
+
+    def pose_shell(self, k: int, verts, normals=None) -> None:
+        """FR9: shell ``k`` (in scene order) takes a new pose: the skin sheet's posed vertices (and normals; default
+        from the posed triangles), as ``Renderer.pose_shell``. Bricks and tiles stay glued to the rest store; the
+        tet maps, vertex maps and the shell's BLAS are rebuilt, and samples so far are dropped."""
+        if not 0 <= int(k) < len(self.shells):
+            raise IndexError(f"shell {k}: the scene has {len(self.shells)}")
+        k = int(k)
+        sh = self.shells[k]
+        was = sh.posed, sh.posed_normals
+        sh.pose(verts, normals)
+        ps = sh.posed_shell
+        try:
+            self._pose_rows(k, ps, prev=self._sh_now[k])
+        except ValueError:  # a refused (folded) pose leaves the shell as it was drawn
+            sh.posed, sh.posed_normals = was
+            raise
+        self._sh_last[k], self._sh_now[k] = self._sh_now[k], ps
+        for name, arr in (("g_tet_m", self._tet_m), ("g_sv_x", self._sv["x"]), ("g_sv_a", self._sv_a),
+                          ("g_sv_prev", self._sv["prev"]), ("g_sv_next", self._sv["next"])):
+            self.bufs[name].copy_from_numpy(np.ascontiguousarray(arr).reshape(-1).view(np.uint8))
+        self.shell_blas[k] = _aabb_blas(self.dev, *self._tet_boxes(k))
+        self._shell_tlas()
+        self._fill(spy.ShaderCursor(self.res))
+        self.clear()
 
     def clear(self) -> None:
         self.accum.copy_from_numpy(np.zeros((self.width * self.height, 4), np.float32))
@@ -405,6 +519,8 @@ class SlangRenderer:
         cur["g_tlas"] = self.tlas
         cur["g_hair_tlas"] = self.hair_tlas
         cur["g_n_pieces"] = int(self.n_pieces)
+        cur["g_shell_tlas"] = self.shell_tlas
+        cur["g_n_shells"] = len(self.shells)
         for k, v in self.bufs.items():
             cur[k] = v
         for k, v in self.flags.items():
