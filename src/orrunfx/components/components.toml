@@ -360,3 +360,33 @@ url = "https://raw.githubusercontent.com/google/fonts/97b86ff6f36da243cc5de16185
 sha256 = "b2fe5e8987594e9ffd1d2ca52a2f5d73eb8335243893c5d6254b5ad69269591d"
 size = 4399
 path = "OFL.txt"
+
+# ---------------------------------------------------------------------------------------------------
+[[component]]
+id = "mesa-llvmpipe"
+name = "Mesa software OpenGL (llvmpipe)"
+purpose = "Draws the viewport on PCs whose graphics driver has no OpenGL 3.3 (Remote Desktop, VMs, basic display)."
+group = "Interface"
+product = "orrun-fx"
+required = true
+version = "26.3.1"
+licence = "MIT"
+licence_url = "https://docs.mesa3d.org/license.html"
+homepage = "https://github.com/pal1000/mesa-dist-win"
+redistribute = true
+# inside the installer (owner's call 2026-12-14): a PC without OpenGL 3.3 still opens the same viewport offline.
+# Qt's own opengl32sw.dll is Mesa 11.2 and gives only OpenGL 3.0 on Windows (seen on the Windows CI runner)
+bundle = true
+platforms = ["windows"]
+source = "url"
+dest = "{components}/mesa/26.3.1"
+env = { ORRUNFX_MESA_GL = "{dest}" }
+modules = ["orrunfx.app.soft_gl"]
+pins = { "orrunfx.app.soft_gl:MESA_VERSION" = "26.3.1" }
+
+[[component.files]]
+url = "https://github.com/pal1000/mesa-dist-win/releases/download/26.3.1/mesa3d-26.3.1-release-msvc.7z"
+sha256 = "64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1"
+size = 66270373
+# the 64-bit desktop OpenGL only: opengl32.dll (the WGL front) and the gallium driver it loads
+extract = { strip = "x64/", keep = ["opengl32.dll", "libgallium_wgl.dll"] }
