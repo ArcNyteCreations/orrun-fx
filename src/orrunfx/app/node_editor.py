@@ -631,7 +631,7 @@ class NodeView(QGraphicsView):
         if named is not None and len(set(self.boxes) - named) == 1:  # Shift+O: type the new box's name
             self._name_new_box = None
             bid = next(iter(set(self.boxes) - named))
-            QTimer.singleShot(0, lambda: bid in self.boxes and self.rename_box(self.boxes[bid]))
+            QTimer.singleShot(0, self, lambda: bid in self.boxes and self.rename_box(self.boxes[bid]))
         self._syncing = False
         items = self.scene().itemsBoundingRect()
         r = items.adjusted(-400, -300, 400, 300)
@@ -2088,7 +2088,7 @@ class NodeView(QGraphicsView):
 
         search.textChanged.connect(filter_)
         search.returnPressed.connect(pick_first)
-        m.aboutToShow.connect(lambda: QTimer.singleShot(0, search.setFocus))
+        m.aboutToShow.connect(lambda: QTimer.singleShot(0, search, search.setFocus))
         m.setToolTipsVisible(True)
         return m
 
