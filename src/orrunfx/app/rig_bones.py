@@ -9,7 +9,14 @@
   chain between IK and FK keeping the pose; I, Alt+R, Alt+G as in R1.
 - **Weights** (3): hard bind. Click a part to bind it to the picked bone, Alt+click to unbind it, **A** binds
   every free part to the bone holding most of it. Each part's tag reads its weight on the picked bone (1 or 0)
-  in words and as a grey swatch, so the map reads in greyscale. Soft weights are R2b.
+  in words and as a grey swatch, so the map reads in greyscale.
+- **Soft weights** (R2b, in Weights): **Shift+click** a part to make it soft (it bends with weights; again makes
+  it hard). On soft parts the picked bone's weights show as a grey ramp, black 0 to white 1, with contours at
+  0.25, 0.5 and 0.75, and the numbers under the cursor follow it (the probe). **Drag** paints the picked bone up,
+  **Ctrl+drag** down, **Alt+drag** blurs; the ring is the brush (**[** and **]** size it). **K** locks the picked
+  bone, **S** smooths the whole map, **M** mirrors the picked bone's side onto the other, **D** switches the deform
+  between linear blend and dual quaternion. The model stays posable while you paint: strokes land on the rest
+  point under the cursor.
 
 Bones draw as Blender-style diamonds (head to tail) over a dark halo; the picked bone in the element selection
 orange, bones in an IK chain with a dashed line to their target cross.
@@ -28,6 +35,8 @@ from ..rig import solve as K
 from ..rig import spec as S
 
 TOOLS = ("build", "pose", "weights")
+DAB_STEP = 0.35  # a drag lays a dab each time it travels this share of the brush radius
+WEIGHT_DOTS = 1500  # surface samples drawn per soft model
 TOOL_WORDS = {"build": "Build", "pose": "Pose", "weights": "Weights"}
 BONE_PICK_PX = 10.0
 STROKE_PX = 14.0  # a press that travels further than this lays a chain
@@ -50,6 +59,9 @@ class BoneTools:
     bone_head_pos: QPointF | None = None
     stroke: dict | None = None  # {"press", "rays", "pts"}
     bone_drag: dict | None = None  # {"bone" | "ik", "press", "now", "value"}
+    wpaint: dict | None = None  # a weight drag: {"op", "dabs": [rest points], "last"}
+    brush: float | None = None  # weight brush radius (m); None = a tenth of the soft parts' size
+    probe: dict | None = None  # under the cursor: {"pos", "rest", "posed", "part", "weights"}
 
     if TYPE_CHECKING:  # RigMode's own, which these tools use
         win: Any
@@ -74,6 +86,8 @@ class BoneTools:
         def _T(self, body: str | None) -> K.Xf: ...
         def _xy(self, pts) -> list[QPointF] | None: ...
         def _pick(self, pos: QPointF, mode: str) -> str | None: ...
+        def _project(self, pts) -> tuple[np.ndarray, np.ndarray]: ...
+        def _unit_px(self, at: np.ndarray) -> float: ...
         def _tag(self, p: QPainter, text: str, at: QPointF, live: bool, swatch: str | None = None,
                  strong: bool = False) -> None: ...  # fmt: skip
         @staticmethod
@@ -134,7 +148,8 @@ class BoneTools:
                                   "Shift+I IK · M mirror",
                          "pose": "Pose · drag a bone to turn it, an IK end to move its target · F IK/FK · I key",
                          "weights": "Weights · click a part to bind it to the picked bone · Alt+click unbinds · "
-                                    "A binds every free part"}[tool], 5000)  # fmt: skip
+                                    "A binds every free part · Shift+click makes a part soft, then drag paints"}[tool],
+                        5000)  # fmt: skip
         self.refresh()
 
     # -- building ------------------------------------------------------------------------------------------------
@@ -321,6 +336,137 @@ class BoneTools:
         else:
             self.pose_value(d["bone"], d["value"])
 
+    # -- soft weights (R2b) -----------------------------------------------------------------------------------------
+    def soft(self) -> list[str]:
+        return list((self.info.get("skin") or {}).get("parts") or [])
+
+    def weight_map(self):
+        """The rig's soft weights on the rest field (cached on it), or None."""
+        if not self.rig_node or not self.soft():
+            return None
+        from ..rig import weights as W
+
+        try:
+            rig = S.parse(self.engine.scene.graph["nodes"][self.rig_node]["params"]["rig"])
+            f = self.engine.field(self.rig_node)
+            return W.weights(f, rig) if f is not None else None
+        except Exception:  # noqa: BLE001 - a rig mid-edit: no map until it cooks
+            return None
+
+    def brush_radius(self) -> float:
+        if self.brush is None:
+            wt = self.weight_map()
+            size = float(np.max(wt.shape) * wt.h) if wt is not None else 1.0
+            self.brush = 0.05 * size
+        return self.brush
+
+    def soft_hit(self, pos: QPointF) -> dict | None:
+        """The soft part under the cursor: its posed point and the rest point it came from."""
+        if not self.pose_node:
+            return None
+        f = self.engine.field(self.pose_node, frame=self.frame())
+        if f is None:
+            return None
+        from ..fields.gestures import hit
+        from ..rig.deform import rest_point
+
+        o, d = self.view._ray(pos)
+        try:
+            p, shape = hit(f, o, d)
+        except Exception:  # noqa: BLE001 - nothing under the cursor
+            return None
+        shape = shape.split("/")[0]
+        if shape not in self.soft():
+            return None
+        q = rest_point(f, shape, p)
+        return None if q is None else {"part": shape, "posed": np.asarray(p, float), "rest": q}
+
+    def toggle_soft(self, part: str) -> None:
+        soft = part not in self.soft()
+        self.win.send_args("rig_soft", {"node": self.rig_node, "parts": [part], "soft": soft})
+        self.win.notice(f"{part} is soft: it bends with weights (drag paints the picked bone)" if soft else
+                        f"{part} is hard again: click it to bind it to a bone", 4000)  # fmt: skip
+
+    def start_paint(self, e, hitp: dict) -> bool:
+        mods = e.modifiers()
+        op = ("blur" if mods & Qt.KeyboardModifier.AltModifier else
+              "subtract" if mods & Qt.KeyboardModifier.ControlModifier else "add")  # fmt: skip
+        if op != "blur" and not self.bone:
+            self.win.notice("Pick a bone first (click it), then drag on a soft part to paint its weight", 4000)
+            return True
+        self.wpaint = {"op": op, "dabs": [hitp["rest"]], "last": hitp["rest"], "part": hitp["part"]}
+        return True
+
+    def drag_paint(self, pos: QPointF) -> None:
+        h = self.soft_hit(pos)
+        self.probe = None if h is None else {**h, "pos": pos}
+        if h is None or self.wpaint is None:
+            return
+        if float(np.linalg.norm(h["rest"] - self.wpaint["last"])) >= DAB_STEP * self.brush_radius():
+            self.wpaint["dabs"].append(h["rest"])
+            self.wpaint["last"] = h["rest"]
+
+    def end_paint(self) -> None:
+        pt, self.wpaint = self.wpaint, None
+        if pt is None or not pt["dabs"]:
+            return
+        rad = self.brush_radius()
+        strokes = []
+        for q in pt["dabs"]:
+            st = {"op": pt["op"], "at": [round(float(x), 6) for x in q], "radius": round(rad, 6), "strength": 0.25}
+            if pt["op"] != "blur":
+                st["bone"] = self.bone
+            strokes.append(st)
+        self.win.send_args("rig_weight_paint", {"node": self.rig_node, "strokes": strokes})
+
+    def hover_weights(self, pos: QPointF) -> None:
+        if self.tool != "weights" or not self.soft():
+            if self.probe is not None:
+                self.probe = None
+                if self.overlay is not None:
+                    self.overlay.update()
+            return
+        h = self.soft_hit(pos)
+        wt = self.weight_map() if h is not None else None
+        self.probe = None if h is None or wt is None else {**h, "pos": pos, "weights": wt.probe(h["rest"])}
+        if self.overlay is not None:
+            self.overlay.update()
+
+    def lock_bone(self) -> None:
+        if not self.bone:
+            self.win.notice("Pick a bone first, then K locks its weights (strokes and normalising leave them)", 4000)
+            return
+        locks = list((self.info.get("skin") or {}).get("locks") or [])
+        locks = [b for b in locks if b != self.bone] if self.bone in locks else [*locks, self.bone]
+        self.win.send_args("rig_weights", {"node": self.rig_node, "locks": locks})
+
+    def smooth_weights(self) -> None:
+        if self.soft():
+            self.win.send_args("rig_weight_paint", {"node": self.rig_node, "strokes": [{"op": "smooth", "passes": 2}]})
+
+    def mirror_weights(self) -> None:
+        from ..rig import bones as BN
+
+        side = BN.side_of(self.bone or "")
+        if not self.soft() or side is None:
+            self.win.notice("Pick a bone with a side (.L or .R): M copies that side's weights to the other", 4000)
+            return
+        v = self.bones().get(self.bone) or {}
+        src = "+x" if float(np.asarray(v.get("head", [0, 0, 0]))[0]) >= 0 else "-x"
+        self.win.send_args("rig_weight_paint", {"node": self.rig_node, "strokes": [{"op": "mirror", "from": src}]})
+
+    def switch_deform(self) -> None:
+        if not self.soft():
+            return
+        mode = "dq" if (self.info.get("skin") or {}).get("deform", "lbs") == "lbs" else "lbs"
+        self.win.send_args("rig_weights", {"node": self.rig_node, "deform": mode})
+        self.win.notice("Deform: " + ("dual quaternion (keeps twists round)" if mode == "dq" else "linear blend"), 3000)
+
+    def size_brush(self, grow: bool) -> None:
+        self.brush = self.brush_radius() * (1.25 if grow else 0.8)
+        if self.overlay is not None:
+            self.overlay.update()
+
     # -- weights (hard bind) ---------------------------------------------------------------------------------------
     def bind_part(self, part: str, unbind: bool) -> None:
         if unbind:
@@ -352,6 +498,12 @@ class BoneTools:
             return True
         if self.tool == "weights":
             part = self._pick(pos, "part")
+            if part is not None and e.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+                self.toggle_soft(part)
+                return True
+            if part is not None and part in self.soft():
+                h = self.soft_hit(pos)
+                return self.start_paint(e, h) if h is not None else True
             if b is not None and part is None:
                 self.bone = b
                 self.refresh()
@@ -367,6 +519,11 @@ class BoneTools:
         return None
 
     def bone_move(self, e, pos: QPointF) -> bool:
+        if self.wpaint is not None:
+            self.drag_paint(pos)
+            if self.overlay is not None:
+                self.overlay.update()
+            return True
         if self.stroke is not None:
             st = self.stroke
             if math.hypot(pos.x() - st["press"].x(), pos.y() - st["press"].y()) > STROKE_PX:
@@ -383,6 +540,9 @@ class BoneTools:
         return False
 
     def bone_release(self, e, pos: QPointF) -> bool:
+        if self.wpaint is not None:
+            self.end_paint()
+            return True
         if self.stroke is not None:
             if self.stroke["far"]:
                 self.finish_stroke()
@@ -498,8 +658,55 @@ class BoneTools:
         p.drawEllipse(a, 3.0, 3.0)
         p.setBrush(Qt.BrushStyle.NoBrush)
 
+    def paint_soft(self, p: QPainter) -> None:
+        """Soft parts: the picked bone's weights as grey dots on the posed surface (black 0, white 1), contour dots
+        at 0.25 / 0.5 / 0.75 in the far grey, the brush ring and the probe's numbers."""
+        wt = self.weight_map()
+        if wt is None:
+            return
+        from PySide6.QtGui import QColor
+
+        from ..rig import weights as W
+        from ..rig.deform import posed_points
+
+        f = self.engine.field(self.rig_node)
+        pts, Wd = wt.surface(f, WEIGHT_DOTS) if f is not None else (np.zeros((0, 3)), None)
+        fp = self.engine.field(self.pose_node, frame=self.frame()) if self.pose_node else None
+        if fp is not None and len(pts):
+            pts = posed_points(fp, wt, pts)
+        if len(pts) and Wd is not None and self.bone in wt.bones:
+            w = Wd[:, wt.bones.index(self.bone)]
+            xy, z = self._project(pts)
+            ok = z > 0.01
+            # far dots first, so the near surface reads on top
+            order = np.argsort(-z)
+            fill, line = W.ramp(w), W.contour_ink(w)
+            on = W.contour(w)
+            rim = QPen(self._col("rig.gizmo", 0.55), 0.8)  # a light rim: a black (weight 0) dot still reads on dark
+            for i in order:
+                if not ok[i]:
+                    continue
+                c = line[i] if on[i] >= 0 else fill[i]
+                p.setPen(rim if on[i] < 0 else Qt.PenStyle.NoPen)
+                p.setBrush(QColor.fromRgbF(float(c[0]), float(c[1]), float(c[2])))
+                r = 4.0 if on[i] >= 0 else 3.4
+                p.drawEllipse(QPointF(float(xy[i, 0]), float(xy[i, 1])), r, r)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+        pr = self.probe
+        if pr is not None:
+            c = pr["pos"]
+            rad = self.brush_radius() / max(self._unit_px(pr["posed"]), 1e-9)
+            for pen in (QPen(self._col("rig.halo"), 3.0), QPen(self._col("edit.select"), 1.4)):
+                p.setPen(pen)
+                p.drawEllipse(c, rad, rad)
+            ws = pr.get("weights") or {}
+            words = " · ".join(f"{b} {v:.2f}" for b, v in list(ws.items())[:4]) or "no weight"
+            self._tag(p, words, c + QPointF(rad + 6, -rad - 6), live=True)
+
     def paint_weights(self, p: QPainter) -> None:
         """Weights: every part's tag reads its weight on the picked bone, in words and as a grey swatch."""
+        self.paint_soft(p)
+        soft = set(self.soft())
         f = self.engine.field(self.rig_node) if self.rig_node else None
         if f is None:
             return
@@ -514,6 +721,8 @@ class BoneTools:
         except Exception:  # noqa: BLE001 - a model mid-edit
             return
         for part in parts:
+            if part in soft:
+                continue
             try:
                 c = F.part(r, part).point
             except Exception:  # noqa: BLE001 - a part renamed upstream

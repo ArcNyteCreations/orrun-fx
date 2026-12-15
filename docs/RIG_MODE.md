@@ -1,4 +1,4 @@
-# Rig mode: mechanical rigs (R1), bones and hard bind (R2a) on fields
+# Rig mode: mechanical rigs (R1), bones and hard bind (R2a), soft weights (R2b) on fields
 
 Hands-on rigging without the agent: hinges, pistons, gears and the rest on the parts of a field model, posed by
 dragging, keyed on the Timeline, and dropped into physics with the same joints. Plan: the hands-on modelling
@@ -116,3 +116,51 @@ Agent commands (group `rig`): `rig_medial`, `rig_bone`, `rig_chain` (points, or 
 six-segment tentacle (`rig/examples.robot`) is the exit test: `tests/core/test_rig_bones.py` poses every joint
 alone and checks only the parts below it move (nothing bleeds across a gap); `tests/app/test_rig_bones_ui.py`
 rigs it by clicks and keys.
+
+## Soft weights (R2b)
+
+A part made **soft** bends with several bones instead of riding one. Its weights live on a grid around the soft
+parts (rig `skin`: `parts`, `deform` `lbs` or `dq`, `cells` 8-256 along the longest side, `limit` 1-4, `locks`,
+`strokes`, `transfer`). A part is either soft or bound to one bone, never both.
+
+**Starting guess.** Volume weights: each bone's distance through the inside of the model (a gap between two
+parts that don't touch or blend is never crossed), weight `1/(g + h/2)^4`, normalised, at most 4 bones per point.
+Every cell also keeps the part it belongs to, so a sub-cell gap (the creature's tentacles are 6 mm apart) can't
+leak through trilinear reads.
+
+**Strokes** are an ordered list, like the Field Edit node, re-applied when the model or bones change: `add`,
+`subtract`, `replace`, `blur`, `smooth`, `gradient` (between two points), `mirror` (`.L` <-> `.R` across x = 0),
+`normalize`. After each stroke the other unlocked bones are rescaled so the weights sum to one; locked bones keep
+theirs. `transfer` copies weights from a base mesh's points (nearest four, within three cells).
+
+**Deform.** Posing wraps each soft part in a `skin` recipe node (splatchar `model/skin.py`): a point is pulled
+back to rest by Newton steps from each nearby bone's rigid inverse, and the child is evaluated there. LBS or
+dual quaternions (DQ keeps a twisted limb round; LBS pinches it). The result is not an exact distance: the Pose
+node reports `soft.lipschitz` and `soft.folded`, and the marcher steps by the bound. `SkinStore.deform` is the
+forward map, ready for FR9 shell maps (`Renderer.pose_shell`).
+
+**In Stage**, tool **3 Weights**:
+
+| Do | Keys |
+| --- | --- |
+| Make a part soft / hard again | Shift+click |
+| Paint the picked bone onto a soft part (add) | drag |
+| Subtract / blur | Ctrl+drag / Alt+drag |
+| Brush size | [ and ] |
+| Lock the picked bone's weights | K |
+| Smooth all weights | S |
+| Mirror weights | M |
+| LBS / DQ | D |
+
+The map is a luminance ramp of the picked bone's weight (black 0 to white 1) with dots on the 0.25, 0.5 and
+0.75 contours, so it reads in greyscale; hovering shows the weights under the cursor (the probe). The model stays
+posed while painting.
+
+Agent commands (group `rig`): `rig_soft`, `rig_weights`, `rig_weight_paint`, `rig_weight_transfer`,
+`rig_weight_probe`. Exit tests (`tests/core/test_rig_weights.py`): the tentacle creature
+(`rig/examples.creature`, all soft) and the robot with soft covers (`robot(covers=True)`: boots and bellows)
+pose every joint alone; parts that don't follow it move by less than 1e-12, nothing crosses the tentacle gap, and
+the map's luminance is monotone with contours readable at 3:1. `tests/app/test_rig_weights_ui.py` paints by mouse.
+
+Limits: the GL viewport can't compile the `skin` node yet (it traces on the CPU path); weights are a dense grid,
+not bricks.
