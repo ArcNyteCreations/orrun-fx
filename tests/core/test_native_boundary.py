@@ -61,6 +61,9 @@ calls = {
                                                        [np.zeros((1, 3), np.int32)], [np.zeros((2, 512), np.uint8)],
                                                        [0.0, 0.0, 0.0], 1.0, 4.0, True, [0, 0, 0], [1, 1, 1], 4.0,
                                                        0.8, 0.98, 1000, 64),
+    "tile_lsq texel in another tile": lambda: c.tile_lsq(np.array([[0, 1, 2, 16]], np.int32),
+                                                          np.full((1, 4), 0.25, np.float32), np.zeros((1, 3), np.float32),
+                                                          np.zeros((32, 3), np.float32), 16, 5, 0.1),
 }
 for name, call in calls.items():
     try:
@@ -77,7 +80,7 @@ def test_hostile_sizes_raise_value_error_not_panic_or_abort():
     r = subprocess.run([sys.executable, "-c", HOSTILE], capture_output=True, text=True, timeout=120, check=False)
     assert r.returncode == 0, f"the core aborted or panicked (rc {r.returncode}):\n{r.stdout}\n{r.stderr[-2000:]}"
     lines = r.stdout.strip().splitlines()
-    assert len(lines) == 11, r.stdout
+    assert len(lines) == 12, r.stdout
     for line in lines:
         assert line.endswith("-> ValueError"), line
 

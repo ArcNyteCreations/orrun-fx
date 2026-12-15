@@ -71,6 +71,8 @@ def brick_edges(program: str, coords: list[NDArray[np.int32]], sdf: list[NDArray
                 cell: float, band: float, dense_top: bool, top0: list[int], dims: list[int], far: float, cos_t: float,
                 cos10: float, batch: int, per: int, meshes: list[tuple[NDArray[np.float64], I64]] | None = None
                 ) -> tuple[NDArray[np.uint32], NDArray[np.uint8]]: ...
+def tile_lsq(idx: NDArray[np.int32], w: NDArray[np.float32], c: NDArray[np.float32], x0: NDArray[np.float32], r2: int,
+             iters: int, lam: float) -> NDArray[np.float32]: ...
 
 # cache.rs: the frame cache (orrunfx.core.framecache)
 class CacheWriter:

@@ -26,6 +26,7 @@ mod mesh;
 mod sdf;
 mod splatlod;
 mod splats;
+mod tiles;
 
 /// Below this many points a parallel loop costs more than it saves.
 const PAR_MIN: usize = 16_384;
@@ -429,6 +430,7 @@ fn orrunfx_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(bricks::brick_apron, m)?)?;
     m.add_function(wrap_pyfunction!(bricks::brick_find, m)?)?;
     m.add_function(wrap_pyfunction!(edges::brick_edges, m)?)?;
+    m.add_function(wrap_pyfunction!(tiles::tile_lsq, m)?)?;
     m.add_function(wrap_pyfunction!(concat::concat_offset_i64, m)?)?;
     m.add_class::<cache::CacheWriter>()?;
     m.add_class::<cache::CacheReader>()?;
