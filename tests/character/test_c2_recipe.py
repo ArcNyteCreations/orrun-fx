@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """C2: the detail recipe (fingerprints, minutiae, pores, Langer's lines, microrelief, creases) generated from a
-family member, baked into its skin stores and read by Orrun Render."""
+family member, baked into its skin stores and read by Orrun Render (the tests that read through Orrun Render skip
+where experimental/orrun-render is not installed)."""
 
 import dataclasses
 import json
@@ -10,7 +11,6 @@ import pytest
 
 pytest.importorskip("warp")
 pytest.importorskip("splatchar")
-pytest.importorskip("orrunrender")
 
 from orrunfx.character import recipe_maps as RM  # noqa: E402
 from orrunfx.character import stores as S  # noqa: E402
@@ -107,6 +107,7 @@ def test_hand_stores_carry_the_recipe(src, tmp_path):
     back = B.open_store(tmp_path / "h")
     np.testing.assert_allclose(back.recipe["singular"], sing)
     # Orrun Render reads it: physical values, singular points and creases
+    pytest.importorskip("orrunrender")  # the renderer's reader (experimental/orrun-render; not in the main CI env)
     from orrunrender import field_store
     from orrunrender import recipe as R
 
@@ -148,6 +149,7 @@ def test_rebake_keeps_the_recipe(src):
 def test_fingertip_relief_is_continuous_and_bounded(src, rs):
     """The plan's exit test, on the real hero cell: the relief has no seams across brick faces (no jump between
     samples 0.01 mm apart beyond what its slope allows) and stays inside each brick's depth and slope bounds."""
+    pytest.importorskip("orrunrender")
     import tempfile
     from pathlib import Path
 

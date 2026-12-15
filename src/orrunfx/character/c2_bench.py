@@ -17,6 +17,7 @@ Writes ``c2.json`` (default ``docs/characters/c2/``) and pictures, for a family 
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
 import tempfile
 import time
@@ -29,6 +30,11 @@ from . import recipe_maps as RM
 from . import stores as S
 
 OUT = Path("docs/characters/c2")
+
+
+def _render(name: str):
+    """An Orrun Render module (experimental/orrun-render, installed for the renderer; not a core dependency)."""
+    return importlib.import_module(f"orrunrender.{name}")
 REF_CELL = 0.00005  # the baked reference's cell (0.05 mm)
 
 
@@ -56,7 +62,7 @@ def fingertip_store(src, rs, xf, box, cell: float = S.CELLS["hero"]) -> B.BrickS
 
 def to_render(st: B.BrickStore, folder: Path):
     """The U1 store as Orrun Render reads it (saved, then opened by its reader)."""
-    from orrunrender import field_store
+    field_store = _render("field_store")
 
     B.save(st, folder)
     return field_store.open_store(folder).bricks
@@ -66,7 +72,7 @@ def baked_reference(bs, cell: float = REF_CELL, box=None, mm_unit: float = 1e-3)
     """The procedural surface baked: a store at ``cell`` whose distance is the procedural store's own (trilinear)
     distance minus the recipe height there (``orrunrender.recipe.height``, the reference the GPU is tested
     against), so only how the relief is made differs."""
-    from orrunrender import recipe as R
+    R = _render("recipe")
 
     lo = bs.origin + bs.levels[0].coord.min(0) * 8 * bs.cell if box is None else np.asarray(box[0])
     hi = bs.origin + (bs.levels[0].coord.max(0) + 1) * 8 * bs.cell if box is None else np.asarray(box[1])
@@ -130,8 +136,8 @@ def shade(t, nrm, view, px: int) -> np.ndarray:
 
 
 def trace(bs, xf, org, d, device="cpu"):
-    from orrunrender import field_gpu as G
-    from orrunrender.scene import FieldInstance
+    G = _render("field_gpu")
+    FieldInstance = _render("scene").FieldInstance
 
     up = G.FieldUpload([FieldInstance("f", bs, np.asarray(xf, np.float64), 0)], device)
     t, _k, n = G.trace_rays(up, org, d, device=device)
@@ -151,7 +157,7 @@ def view_box(view, xf, depth: float = 0.003, pad: float = 0.0005):
 
 def procedural_vs_baked(src, rs, px: int, out: Path, ref_cell: float = REF_CELL,
                         only: tuple[str, ...] | None = None) -> tuple[dict, B.BrickStore, object]:
-    from orrunrender import metrics
+    metrics = _render("metrics")
 
     xf, box = fingertip_box(src)
     t0 = time.perf_counter()
@@ -212,9 +218,9 @@ def _without_recipe(st: B.BrickStore) -> B.BrickStore:
 
 
 def _save_png(path: Path, img: np.ndarray) -> None:
-    from PIL import Image
+    Image = importlib.import_module("PIL.Image")
 
-    from orrunrender import metrics
+    metrics = _render("metrics")
 
     path.parent.mkdir(parents=True, exist_ok=True)
     Image.fromarray(metrics.to_srgb8(img)).save(path)
@@ -232,7 +238,7 @@ def continuity(bs, box, mm_unit: float = 1e-3, n_lines: int = 200, seed: int = 0
     """Height along short lines across level-0 brick faces on the skin inside ``box``: the largest jump between
     neighbouring samples (0.01 mm apart), in mm and against the slope bound times the step (a seam would jump by
     more)."""
-    from orrunrender import recipe as R
+    R = _render("recipe")
 
     rng = np.random.default_rng(seed)
     lv = bs.levels[0]
@@ -270,8 +276,8 @@ def continuity(bs, box, mm_unit: float = 1e-3, n_lines: int = 200, seed: int = 0
 
 def bounds_check(bs, box, mm_unit: float = 1e-3, m: int = 200_000, seed: int = 1) -> dict:
     """The deepest relief and steepest slope at dense skin samples inside ``box`` against their brick's bounds."""
-    from orrunrender import field_tiles as FT
-    from orrunrender import recipe as R
+    FT = _render("field_tiles")
+    R = _render("recipe")
 
     p, n = FT.surface_samples(bs, 4)
     if len(p) > m:
