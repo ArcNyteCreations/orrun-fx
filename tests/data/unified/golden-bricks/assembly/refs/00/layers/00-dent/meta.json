@@ -84,5 +84,6 @@
  "voxel_channels": {},
  "layers": [],
  "refs": [],
- "instances": 0
+ "instances": 0,
+ "hero_instances": 0
 }

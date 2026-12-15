@@ -164,8 +164,8 @@ def _dc_mesh(store: B.BrickStore):
 
 
 def _planes(st: B.BrickStore, gc: np.ndarray):
-    """The stored sharp-edge planes of each vertex's cell: count (0 where none), normals (m, 3, 3), whether
-    they combine by min (concave)."""
+    """The stored sharp-edge planes of each vertex's cell whose crease runs through it: count (0 where none, or
+    in a face cell beside a crease, whose record only sharpens the read), normals (m, 3, 3)."""
     L = st.levels[0]
     cnt = np.zeros(len(gc), np.int64)
     nrm = np.zeros((len(gc), B.EDGE_PLANES, 3))
@@ -177,6 +177,7 @@ def _planes(st: B.BrickStore, gc: np.ndarray):
     ec = np.asarray(L.edge_cell).astype(np.int64)
     j = np.minimum(np.searchsorted(ec, cid), len(ec) - 1)
     hit = (bi >= 0) & (ec[j] == cid)
+    hit[hit] = B.crease_through(np.asarray(L.edge_planes)[j[hit]])  # a crease in the cell, not a face beside one
     pl = np.asarray(L.edge_planes)[j[hit]]
     cnt[hit] = pl[:, 0] & 3
     for k in range(B.EDGE_PLANES):
@@ -1896,8 +1897,8 @@ def _pieces(faces: np.ndarray, adj: np.ndarray, lab: np.ndarray) -> list:
 
 def unwrap(qm: QuadMesh, max_charts: int = 4096, pad: float = 0.004, crease_angle: float = CREASE_ANGLE) -> None:
     """UVs per face corner (``qm.uv``) and the chart per face (``qm.chart``). Seams on the sharp edges and the
-    boundaries between shapes; a chart that is not a disc or stretches more than ``UV_STRETCH`` over more than 2%
-    of its area is split (by facing, then in halves) and flattened again (least-squares conformal, then
+    boundaries between shapes; a chart that is not a disc, holds a seam that ends inside it, or stretches more than
+    ``UV_STRETCH`` over more than 2% of its area is split (by facing, then in halves) and flattened again (least-squares conformal, then
     as-rigid-as-possible). Edges where the faces fold more than ``crease_angle`` are seams too (where a coarse
     mesh cuts across a crease instead of following it). Charts are packed into the unit square at one texel density."""
     V, F = qm.V, qm.F
@@ -1915,11 +1916,15 @@ def unwrap(qm: QuadMesh, max_charts: int = 4096, pad: float = 0.004, crease_angl
     adj, _ = _face_adjacency(F, seam)
     comp = _components(len(F), adj)
     todo = [np.nonzero(comp == c)[0] for c in np.unique(comp)]
+    # a seam that ends inside a chart (a crease path that stops short of a corner) cuts nothing: split such a
+    # chart too, so no chart crosses a sharp edge
+    sp = np.array([fs for e, fs in ef.items() if len(fs) == 2 and e in seam], np.int64).reshape(-1, 2)
+    inner = lambda faces: bool((np.isin(sp[:, 0], faces) & np.isin(sp[:, 1], faces)).any())  # noqa: E731
     done = []
     while todo:
         faces = todo.pop()
         if len(faces) > 1 and len(done) + len(todo) < max_charts:
-            if not _disk(F, faces):
+            if not _disk(F, faces) or inner(faces):
                 parts = _split_chart(V, F, faces, adj, normals)
                 if len(parts) > 1:  # a split that makes no progress keeps the chart as it is
                     todo += parts
