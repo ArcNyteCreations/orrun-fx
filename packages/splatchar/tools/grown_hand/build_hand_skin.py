@@ -39,7 +39,7 @@ def _joint_names() -> dict:
     m = {"wrist": "joint-l-hand"}
     for d, n in DIGIT_MH.items():
         names = ("1", "2", "3", "_null")
-        for k, s in zip(names, range(1, 5)):
+        for k, s in zip(names, range(1, 5), strict=False):
             m[f"{d}{k}"] = f"joint-l-finger-{n}-{s}"
     return m
 
@@ -125,8 +125,16 @@ def build(mpfb2: Path) -> dict:
     used, inv = np.unique(tri, return_inverse=True)
     tri = inv.reshape(-1, 3)
     vv, ww = vv[used], ww[used]
-    return {"v": vv, "f": tri, "cut": _boundary_loop(tri), "joints": joints, "elbow": elbow,
-            "w": ww.astype(np.float32), "parts": np.array(PARTS), "joint_names": np.array(JOINTS)}
+    return {
+        "v": vv,
+        "f": tri,
+        "cut": _boundary_loop(tri),
+        "joints": joints,
+        "elbow": elbow,
+        "w": ww.astype(np.float32),
+        "parts": np.array(PARTS),
+        "joint_names": np.array(JOINTS),
+    }
 
 
 def main(argv: list[str]) -> None:

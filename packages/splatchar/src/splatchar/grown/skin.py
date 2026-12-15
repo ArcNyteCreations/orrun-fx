@@ -42,9 +42,15 @@ class SkinTemplate:
     def load(cls, path: str | Path = DATA) -> SkinTemplate:
         d = np.load(path)
         names = [str(n) for n in d["joint_names"]]
-        return cls(d["v"].astype(np.float64), d["f"].astype(np.int64), d["cut"].astype(np.int64),
-                   dict(zip(names, d["joints"].astype(np.float64))), d["elbow"].astype(np.float64),
-                   d["w"].astype(np.float64), [str(p) for p in d["parts"]])
+        return cls(
+            d["v"].astype(np.float64),
+            d["f"].astype(np.int64),
+            d["cut"].astype(np.int64),
+            dict(zip(names, d["joints"].astype(np.float64), strict=False)),
+            d["elbow"].astype(np.float64),
+            d["w"].astype(np.float64),
+            [str(p) for p in d["parts"]],
+        )
 
 
 def _similarity(a: np.ndarray, b: np.ndarray) -> np.ndarray:
@@ -89,8 +95,9 @@ def _segment_map(a0, b0, a1, b1) -> np.ndarray:
     return M
 
 
-def register(joints: dict, tpl: SkinTemplate | None = None, breadth: float | None = None
-             ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def register(
+    joints: dict, tpl: SkinTemplate | None = None, breadth: float | None = None
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """The template moved onto a grown hand's joints (name -> position, hand frame: x along the hand, origin at the
     wrist). ``breadth``: the hand breadth (m, across knuckles II-V, ANSUR's caliper) the palm is widened or narrowed
     to, and thickened in proportion (default: the template's own). Returns (vertices (V + 1, 3), closed
@@ -120,8 +127,10 @@ def _register(joints: dict, tpl: SkinTemplate, girth: float) -> np.ndarray:
     # stretch along (x) and across (y) the hand so the knuckles land where the bones put them
     q = _apply(P, src)
     sx = float(np.dot(q[1:5, 0], dst[1:5, 0]) / max(np.dot(q[1:5, 0], q[1:5, 0]), 1e-12))
-    sy = float(np.dot(q[1:5, 1] - q[1:5, 1].mean(), dst[1:5, 1] - dst[1:5, 1].mean())
-               / max(((q[1:5, 1] - q[1:5, 1].mean()) ** 2).sum(), 1e-12))
+    sy = float(
+        np.dot(q[1:5, 1] - q[1:5, 1].mean(), dst[1:5, 1] - dst[1:5, 1].mean())
+        / max(((q[1:5, 1] - q[1:5, 1].mean()) ** 2).sum(), 1e-12)
+    )
     sy = float(np.clip(sy, 0.8, 1.25)) * girth
     sx = float(np.clip(sx, 0.8, 1.25))
     yc = float(dst[1:5, 1].mean())
@@ -186,8 +195,18 @@ def _smooth_field(x: np.ndarray, e: np.ndarray, rounds: int) -> np.ndarray:
     return x
 
 
-def clear_bones(hand, v: np.ndarray, f: np.ndarray, world=None, least: float = CLEAR, fixed=None,
-                rounds: int = 40, spread: int = 4, skip=("radius", "ulna"), h: float = 0.0001) -> np.ndarray:
+def clear_bones(
+    hand,
+    v: np.ndarray,
+    f: np.ndarray,
+    world=None,
+    least: float = CLEAR,
+    fixed=None,
+    rounds: int = 40,
+    spread: int = 4,
+    skip=("radius", "ulna"),
+    h: float = 0.0001,
+) -> np.ndarray:
     """Skin moved out until no bone comes nearer than ``least``: each round, the push each vertex needs (along its
     nearest bone's distance gradient) is spread over its neighbours (``spread`` smoothing rounds, then scaled
     back so the deepest point gets its full push), so the skin swells smoothly over a bone instead of tenting."""
@@ -207,8 +226,13 @@ def clear_bones(hand, v: np.ndarray, f: np.ndarray, world=None, least: float = C
             sel = np.nonzero((k == i) & (need > 0))[0]
             p = x[sel]
             b = names[i]
-            g = np.stack([(hand.bone_distance(b, p + dv, X[b]) - hand.bone_distance(b, p - dv, X[b])) / (2 * h)
-                          for dv in np.eye(3) * h], 1)
+            g = np.stack(
+                [
+                    (hand.bone_distance(b, p + dv, X[b]) - hand.bone_distance(b, p - dv, X[b])) / (2 * h)
+                    for dv in np.eye(3) * h
+                ],
+                1,
+            )
             g /= np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-12)
             push[sel] = g * need[sel, None]
         sm = _smooth_field(push, e, spread)
