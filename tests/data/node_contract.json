@@ -258,6 +258,22 @@
    ]
   }
  },
+ "field_cage@1": {
+  "inputs": [
+   "mesh",
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "cage": "",
+   "crease_angle": 30.0,
+   "fit": true,
+   "levels": 3,
+   "round": 0.0
+  }
+ },
  "field_capsule@1": {
   "inputs": [],
   "outputs": [

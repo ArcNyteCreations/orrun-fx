@@ -49,7 +49,7 @@ from . import spectral as sp
 from .hair import hair_albedo, hair_frame
 from .principled import PMat, c4, closures_setup
 from .field_gpu import FieldShade, field_normals, field_shade, shade_colour, shade_roughmetal, shell_moved
-from .render import RAY_EPS, Renderer, SplatTree, gaussian_normal, hair_preview, onb_cosine, trace
+from .render import Renderer, SplatTree, gaussian_normal, hair_preview, onb_cosine, trace
 from .volume import vol_col4, vol_k4, vol_shadow
 from .scene import Camera, Scene
 

@@ -39,6 +39,12 @@ hidden += h
 if importlib.util.find_spec("splatchar") is not None:
     datas += collect_data_files("splatchar", includes=["data/*.json", "data/NOTICE.md"])
     hidden += collect_submodules("splatchar", filter=lambda n: not n.startswith("splatchar.mcp_server"))
+# Precompiled GPU kernels for the solvers (core/gpu_kernels.py, recorded nightly by sim-kernels.yml and put in
+# packaging/build/kernels by windows-app.yml): copied into Warp's cache on first start, so a first simulation
+# loads machine code instead of compiling. The sources still ship: Warp finds a binary by their hash.
+kernels = os.path.join(here, "build", "kernels")
+if os.path.isfile(os.path.join(kernels, "manifest.json")):
+    datas += [(kernels, "kernels")]
 # The compiled core (native/orrunfx-core): a small Rust extension; without it the app uses numpy twins.
 if importlib.util.find_spec("orrunfx_core") is not None:
     d, b, h = collect_all("orrunfx_core")

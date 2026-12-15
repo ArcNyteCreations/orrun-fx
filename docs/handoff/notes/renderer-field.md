@@ -199,26 +199,6 @@ doc section "Photoreal humans in extreme close-up" places the work:
   tiles in the band come from one surface (w >= 0.5) instead of the lerp. Revisit at the FR7 finger gate if the
   wrist/neck band shows.
 
-## FR8 done (strand hair, branch claude/project-thread-p9aimc on FR3's nzespc)
-- `orrunrender.strands`: `Strands` (Catmull-Rom or linear curves, widths per point, pigment per curve),
-  `read_hair_usda` (the hair tool's BasisCurves export), `tessellate` (round cones within 5% of r from the curve),
-  `StrandTree`/`StrandUpload` (one BVH, rides in `SplatTree.st`), `vellus()` on a field. Hit kind 4: prim = piece,
-  `fn` = curve tangent, `fp.x` = radius. Skip index -2 - piece for rays leaving a fibre (`render.strand_skip`).
-- Splat hair removed from the renderer (Gaussians.hair, surfel 3, capsule code, load_hair_splats).  The app's
-  "Hair as Splats" export is retired too (export_hair_splats, splats_fixture, groom_small.npz); fibre_gaussians stays
-  as the U0 size measure.
-- Scale-aware offsets (FR3 handed this to FR8): `Hit.eps`; field hits leave at min(RAY_EPS, 0.05 world cell)
-  (`field_gpu.EPS_CELLS`, `FieldTree.inst_eps`), and field_trace's tmin per instance is min(tmin, eps / 2).
-- Reference: straight fibres render bit-identical to the old capsules; groom (800 strands) mean within 0.01%.
-- Sub-pixel coverage: geometric widening (pieces widened to half a pixel for camera rays, coverage-weighted light,
-  stochastic pass-through) was built, measured and DROPPED: unbiased only on sparse fibres; bands sink under skin
-  (vellus loses coverage at the root) and overlapping bands pick the wrong fibre in dense hair; +7-18% noise on
-  bright backgrounds, -45% on dark. Patch: project files orrun-fx/renderer/fr8/coverage-trial.patch. Point
-  sampling stays; Huang's near-field coverage (footprint / radius) is the in-BSDF sub-pixel integration and its far
-  field is the far-below-pixel (fur) lobe.
-- Open: cubic intersector if memory needs it, fibre-volume LOD for dense far pelts (not needed yet),
-  vellus look (pale fibres, specular) to be tuned against the owner's macro photos in FR7.
-
 ## FR9 done (posed bodies through shell maps) - branch claude/project-thread-29w7i9 (on FR6 t30huj + U2 nbemfu)
 - `orrunrender.shell.ShellMap` (CPU reference + the shell's geometry): the skin sheet's triangles extruded into a
   prism shell (per-vertex depth under / height over), each prism cut into 3 tets by a global vertex-order rule so
@@ -263,3 +243,37 @@ doc section "Photoreal humans in extreme close-up" places the work:
 - Open: curved (non-linear) prism maps if 3 um kinks show at FR7; the denoiser compares a shell pixel's history
   normal as it is now (a fast-turning patch may restart its history); per-frame `set_shell` round-trips the arrays
   through the host (fine for one character, revisit for crowds).
+
+## FR8 done (strand hair, branch claude/project-thread-p9aimc on FR3's nzespc)
+- `orrunrender.strands`: `Strands` (Catmull-Rom or linear curves, widths per point, pigment per curve),
+  `read_hair_usda` (the hair tool's BasisCurves export), `tessellate` (round cones within 5% of r from the curve),
+  `StrandTree`/`StrandUpload` (one BVH, rides in `SplatTree.st`), `vellus()` on a field. Hit kind 4: prim = piece,
+  `fn` = curve tangent, `fp.x` = radius. Skip index -2 - piece for rays leaving a fibre (`render.strand_skip`).
+- Splat hair removed from the renderer (Gaussians.hair, surfel 3, capsule code, load_hair_splats).  The app's
+  "Hair as Splats" export is retired too (export_hair_splats, splats_fixture, groom_small.npz); fibre_gaussians stays
+  as the U0 size measure.
+- Scale-aware offsets (FR3 handed this to FR8): `Hit.eps`; field hits leave at min(RAY_EPS, 0.05 world cell)
+  (`field_gpu.EPS_CELLS`, `FieldTree.inst_eps`), and field_trace's tmin per instance is min(tmin, eps / 2).
+- Reference: straight fibres render bit-identical to the old capsules; groom (800 strands) mean within 0.01%.
+- Sub-pixel coverage: geometric widening (pieces widened to half a pixel for camera rays, coverage-weighted light,
+  stochastic pass-through) was built, measured and DROPPED: unbiased only on sparse fibres; bands sink under skin
+  (vellus loses coverage at the root) and overlapping bands pick the wrong fibre in dense hair; +7-18% noise on
+  bright backgrounds, -45% on dark. Patch: project files orrun-fx/renderer/fr8/coverage-trial.patch. Point
+  sampling stays; Huang's near-field coverage (footprint / radius) is the in-BSDF sub-pixel integration and its far
+  field is the far-below-pixel (fur) lobe.
+- Open: cubic intersector if memory needs it, fibre-volume LOD for dense far pelts (not needed yet),
+  vellus look (pale fibres, specular) to be tuned against the owner's macro photos in FR7.
+
+## FR8 + FR9 on Slang (Vulkan), branch claude/project-thread-euaily
+- Strands: `slang/strands.slang` (PR 406's ray-relative round cones as procedural AABBs under their own TLAS, inline
+  ray query; the 4090 Vulkan driver has no LSS curves) and `slang/hair.slang` (hair.py's Huang BSDF line for line, same
+  PCG streams). FR8's scale-aware offsets: `InstInfo.eps`, per-instance tmin.
+- Shells: in `slang/field.slang`. Plain instances trace under mask 0x01; shell-carried ones (0x02) are reached only
+  through their posed tets (`g_shell_tlas`, one BLAS a shell): each candidate tet walks its shell's rest-world
+  instances on the clipped rest ray (nested ray query) and commits. `FieldHit.nm/tet`, `field_shade_nm`,
+  `shell_moved`; `SlangRenderer.pose_shell`. Field instance = `CandidateInstanceID() & 0xFFFFF` (viewport LOD encoding).
+- Lavapipe vs Warp CPU, same seed (tests/test_slang.py): furnace tuft, groom on a field head, vellus at finger macro
+  under 1% of pixels apart (fibre edges); bent finger and a re-pose within 3e-7. 4090 gates: tools/slang (FLIP at
+  Warp's floor for fr8_* and fr9_*, groom >= 5x, posed finger >= 2x).
+- Not on Slang yet (Slang film mode): relief fade through shells (tet_s), hero instances inside shells, mesh lamps for
+  hair NEE (sun only today), SSS skin; scenes in `bench/slang_scenes.py` use the sun until then.

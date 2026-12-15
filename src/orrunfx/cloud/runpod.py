@@ -290,31 +290,46 @@ def local_runner_online(
                for r in _github_runners(repo, pat, transport))
 
 
-def _queued_jobs(repo: str, token: str, transport: Transport = _urllib_transport) -> list[dict]:
-    """Every job of ``repo`` that is waiting for a runner (runs queued or in progress can hold one)."""
+def _queued_jobs(repo: str, token: str, transport: Transport = _urllib_transport):
+    """Every job of ``repo`` that is waiting for a runner (runs queued or in progress can hold one), oldest runs
+    first and one run at a time, so a caller that only needs to know whether there is one stops early. Each run's
+    job list is fetched once per process (pick-ci asks twice): every call here spends the workflow token's
+    1000 API calls an hour, shared by the whole repository (#419)."""
     headers = {
         "Authorization": f"Bearer {token}",
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
     }
-    jobs: list[dict] = []
     for status in ("queued", "in_progress"):  # a run in progress can still hold a queued job
         code, raw = transport("GET", f"{GITHUB_API}/repos/{repo}/actions/runs?status={status}&per_page=100",
                               headers, None)
         if code != 200:
             raise RunPodError(f"GitHub runs API -> HTTP {code}")
-        for run in json.loads(raw).get("workflow_runs", []):
-            code, raw_jobs = transport("GET", f"{GITHUB_API}/repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100",
-                                       headers, None)
-            if code != 200:
-                raise RunPodError(f"GitHub jobs API -> HTTP {code}")
-            jobs += [j for j in json.loads(raw_jobs).get("jobs", []) if j.get("status") == "queued"]
-    return jobs
+        runs = sorted(json.loads(raw).get("workflow_runs", []), key=lambda r: r.get("created_at") or "")
+        for run in runs:
+            key = (repo, run["id"], token, transport)
+            if key not in _JOBS_SEEN:
+                code, raw_jobs = transport(
+                    "GET", f"{GITHUB_API}/repos/{repo}/actions/runs/{run['id']}/jobs?per_page=100", headers, None)
+                if code != 200:
+                    raise RunPodError(f"GitHub jobs API -> HTTP {code}")
+                _JOBS_SEEN[key] = [j for j in json.loads(raw_jobs).get("jobs", []) if j.get("status") == "queued"]
+            yield from _JOBS_SEEN[key]
 
 
-def local_queue(repo: str, label: str, pat: str, transport: Transport = _urllib_transport) -> int:
-    """How many jobs are queued waiting for a runner with ``label``."""
-    return sum(1 for j in _queued_jobs(repo, pat, transport) if label in j.get("labels", []))
+_JOBS_SEEN: dict = {}
+
+
+def local_queue(repo: str, label: str, pat: str, transport: Transport = _urllib_transport, *,
+                limit: int | None = None) -> int:
+    """How many jobs are queued waiting for a runner with ``label`` (counting stops at ``limit``)."""
+    n = 0
+    for j in _queued_jobs(repo, pat, transport):
+        if label in j.get("labels", []):
+            n += 1
+            if limit is not None and n >= limit:
+                break
+    return n
 
 
 # A hosted job still queued after this long means GitHub's hosted runners are all taken (plan limit).
@@ -322,8 +337,10 @@ HOSTED_WAIT_SECONDS = 120
 
 
 def hosted_backlog(repo: str, token: str, transport: Transport = _urllib_transport, *,
-                   now: float | None = None, wait_seconds: float = HOSTED_WAIT_SECONDS) -> int:
-    """How many jobs for GitHub's hosted runners have waited longer than ``wait_seconds`` for one."""
+                   now: float | None = None, wait_seconds: float = HOSTED_WAIT_SECONDS,
+                   limit: int | None = None) -> int:
+    """How many jobs for GitHub's hosted runners have waited longer than ``wait_seconds`` for one (counting
+    stops at ``limit``)."""
     now = time.time() if now is None else now
     count = 0
     for j in _queued_jobs(repo, token, transport):
@@ -335,6 +352,8 @@ def hosted_backlog(repo: str, token: str, transport: Transport = _urllib_transpo
         t = _dt.datetime.fromisoformat(created.replace("Z", "+00:00")).timestamp()
         if now - t > wait_seconds:
             count += 1
+            if limit is not None and count >= limit:
+                break
     return count
 
 
@@ -550,7 +569,7 @@ def main(argv: list[str] | None = None) -> int:
         if pat and free and a.kind == "short":
             # listing queued jobs needs Actions read: the workflow's own token has it, the runner PAT may not
             try:
-                queued = local_queue(a.repo, a.local_label, os.environ.get("GH_ACTIONS_TOKEN") or pat)
+                queued = local_queue(a.repo, a.local_label, os.environ.get("GH_ACTIONS_TOKEN") or pat, limit=1)
             except (RunPodError, OSError) as exc:
                 print(f"::warning::could not read the job queue ({exc}); assuming it is empty", file=sys.stderr)
         cloud_ready = bool(pat) and bool(os.environ.get("RUNPOD_API_KEY"))
@@ -566,11 +585,11 @@ def main(argv: list[str] | None = None) -> int:
         if pat:
             try:
                 token = os.environ.get("GH_ACTIONS_TOKEN") or pat
-                backlog = hosted_backlog(a.repo, token)
+                backlog = hosted_backlog(a.repo, token, limit=1)  # only "is anything waiting?" matters
                 if backlog:
                     free = local_runner_free(a.repo, a.label, pat)
                     if free:
-                        queued = local_queue(a.repo, a.label, token)
+                        queued = local_queue(a.repo, a.label, token, limit=1)
             except (RunPodError, OSError, ValueError) as exc:
                 print(f"::warning::could not check the runners ({exc}); using {a.fallback}", file=sys.stderr)
                 free = False

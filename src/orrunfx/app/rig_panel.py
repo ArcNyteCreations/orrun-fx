@@ -69,7 +69,8 @@ class RigPanel(GlassFrame):
 
         tips = {"build": "Lay bones and joints: E then click or drag along a limb (1)",
                 "pose": "Drag bones to turn them, IK ends to move their targets; F flips IK and FK (2)",
-                "weights": "Hard bind: click parts to bind them to the picked bone, A binds them all (3)"}  # fmt: skip
+                "weights": "Bind parts to the picked bone (A binds them all), or Shift+click to make them soft and "
+                           "paint their weights (3)"}  # fmt: skip
         self.tool_buttons: dict[str, StageButton] = {}
         for t in TOOLS:
             b = StageButton(TOOL_WORDS[t], tips[t], checkable=True)
@@ -145,6 +146,23 @@ class RigPanel(GlassFrame):
             bone_acts.addWidget(b)
         bone_acts.addStretch(1)
         lay.addLayout(bone_acts)
+        soft = QHBoxLayout()  # R2b: soft weights, on soft parts in Weights
+        soft.setSpacing(int(TOKENS["space.1"]))
+        self.lock_btn = StageButton("Lock", "Lock the picked bone's weights: strokes and normalising leave them (K)",
+                                    checkable=True)  # fmt: skip
+        self.lock_btn.clicked.connect(self.mode.lock_bone)
+        self.smooth_btn = StageButton("Smooth", "Even out the whole weight map, never across a gap (S)")
+        self.smooth_btn.clicked.connect(self.mode.smooth_weights)
+        self.wmirror_btn = StageButton("Mirror Weights", "Copy the picked bone's side of the map to the other (M)")
+        self.wmirror_btn.clicked.connect(self.mode.mirror_weights)
+        self.dq_btn = StageButton("Dual Quaternion", "Deform soft parts by dual quaternion (keeps twists round) "
+                                  "instead of linear blend (D)", checkable=True)  # fmt: skip
+        self.dq_btn.clicked.connect(self.mode.switch_deform)
+        self.soft_buttons = (self.lock_btn, self.smooth_btn, self.wmirror_btn, self.dq_btn)
+        for b in self.soft_buttons:
+            soft.addWidget(b)
+        soft.addStretch(1)
+        lay.addLayout(soft)
         self._key = None
         self.line = None
         self.hide()
@@ -173,6 +191,13 @@ class RigPanel(GlassFrame):
         self.mirror_btn.setVisible(m.tool == "build" and bool(m.bone))
         self.ikfk_btn.setVisible(m.tool == "pose" and m.chain_of(m.bone) is not None)
         self.autobind_btn.setVisible(m.tool == "weights")
+        sk = info.get("skin") or {}
+        on = m.tool == "weights" and bool(sk.get("parts"))
+        for b in self.soft_buttons:
+            b.setVisible(on)
+        self.lock_btn.setEnabled(bool(m.bone))
+        self.lock_btn.setChecked(bool(m.bone) and m.bone in (sk.get("locks") or []))
+        self.dq_btn.setChecked(sk.get("deform") == "dq")
         self.adjustSize()
         self.show()
         self.place()

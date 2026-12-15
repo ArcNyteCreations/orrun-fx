@@ -20,8 +20,10 @@ RIG_COMMANDS = ("rig_add", "rig_body", "rig_joint", "rig_joint_set", "rig_joint_
                 "rig_key", "rig_clear", "rig_mode", "rig_rocks", "rig_report", "rig_export",
                 # R2a: bones and hard bind
                 "rig_medial", "rig_bone", "rig_chain", "rig_bone_remove", "rig_bone_mirror", "rig_bind",
-                "rig_bind_auto", "rig_ik", "rig_ik_fk")  # fmt: skip
-RIG_READS = ("rig_snap", "rig_report", "rig_export", "rig_medial")
+                "rig_bind_auto", "rig_ik", "rig_ik_fk",
+                # R2b: soft weights
+                "rig_soft", "rig_weights", "rig_weight_paint", "rig_weight_transfer", "rig_weight_probe")  # fmt: skip
+RIG_READS = ("rig_snap", "rig_report", "rig_export", "rig_medial", "rig_weight_probe")
 CLEAR = ("rotation", "location", "all")
 
 
@@ -703,6 +705,118 @@ class RigCommands:
         self._edit(f"{chain} {mode.upper()}", lambda g: g.set_param(p, "channels", json.dumps(ch)))
         return self.rig_report(p, frame)
 
+    # -- soft weights (R2b) -------------------------------------------------------------------------------------
+    def _skin_edit(self, r: str, rig: dict, label: str) -> dict:
+        """Check the new weights compute (a bad stroke or an empty soft part is refused here), then save."""
+        from . import weights as W
+
+        try:
+            S.check(rig)
+            from .deform import check_parts
+
+            f = self._rest_field(r)
+            check_parts(f, rig)
+            wt = W.weights(f, rig) if W.soft_parts(rig) else None
+        except S.RigError as e:
+            raise _err(str(e)) from None
+        self._set_rig(r, rig, label)
+        return {"rig": r, "soft": W.soft_parts(rig), "settings": {k: v for k, v in W.settings(rig).items()
+                                                                if k not in ("strokes", "transfer")},
+                "strokes": len(W.settings(rig)["strokes"]),
+                "unweighted": wt.unweighted if wt is not None else 0}  # fmt: skip
+
+    def rig_soft(self, node: str, parts: list, soft: bool = True) -> dict:
+        """Make ``parts`` soft (they bend with weights instead of riding one bone whole) or, with ``soft`` false,
+        hard again (they stay put until bound). A soft part leaves the bone it rode."""
+        if not isinstance(parts, list) or not parts or not all(isinstance(x, str) for x in parts):
+            raise _err("parts must list part names")
+        r, _ = self._rig_nodes(node)
+        rig = self._rig(r)
+        sk = rig.setdefault("skin", {})
+        cur = list(sk.get("parts", []))
+        if soft:
+            for b in rig["bodies"].values():
+                b["parts"] = [x for x in b["parts"] if x not in parts]
+            cur = list(dict.fromkeys([*cur, *parts]))
+        else:
+            cur = [x for x in cur if x not in parts]
+        sk["parts"] = cur
+        return self._skin_edit(r, rig, f"{'soften' if soft else 'harden'} {len(parts)} part{'s' * (len(parts) > 1)}")
+
+    def rig_weights(self, node: str, deform: str | None = None, cells: int | None = None, limit: int | None = None,
+                    locks: list | None = None, clear: bool = False) -> dict:  # fmt: skip
+        """Soft weight settings: ``deform`` "lbs" (linear blend) or "dq" (dual quaternion: no candy-wrap at a twist),
+        ``cells`` (grid cells along the soft parts' longest side), ``limit`` (influences per point, 1-4),
+        ``locks`` (bones no stroke or normalising changes). ``clear`` drops every stroke (back to volume weights)."""
+        r, _ = self._rig_nodes(node)
+        rig = self._rig(r)
+        sk = rig.setdefault("skin", {})
+        for k, v in (("deform", deform), ("cells", cells), ("limit", limit), ("locks", locks)):
+            if v is not None:
+                sk[k] = v
+        if clear:
+            sk.pop("strokes", None)
+            sk.pop("transfer", None)
+        return self._skin_edit(r, rig, "weights: clear strokes" if clear else "weight settings")
+
+    def rig_weight_paint(self, node: str, strokes: list) -> dict:
+        """Add weight strokes (one undo step): each ``{"op", ...}``. Dabs ``add``, ``subtract``, ``replace``
+        (``bone``, ``at`` [x,y,z] rest point, ``radius`` m, ``strength`` 0-1, ``hardness``, ``value`` for replace);
+        ``blur`` (``at``, ``radius``, ``strength``); ``smooth`` (whole map, ``passes``, ``strength``); ``gradient``
+        (``bone``, ``from``, ``to``, ``radius``, ``value_from``, ``value_to``); ``mirror`` (``from`` "+x" or "-x");
+        ``normalize``. Weights are normalised after each stroke; locked bones never change."""
+        if not isinstance(strokes, list) or not strokes:
+            raise _err("strokes must be a list of {op, ...}")
+        r, _ = self._rig_nodes(node)
+        rig = self._rig(r)
+        sk = rig.setdefault("skin", {})
+        if not sk.get("parts"):
+            raise _err("no soft parts to paint: make parts soft first (rig_soft)")
+        sk["strokes"] = [*sk.get("strokes", []), *strokes]
+        ops = sorted({str(x.get("op")) for x in strokes if isinstance(x, dict)})
+        return self._skin_edit(r, rig, f"weight paint ({', '.join(ops)})")
+
+    def rig_weight_transfer(self, node: str, points: list | None = None, weights: dict | None = None,
+                            path: str = "") -> dict:  # fmt: skip
+        """Start the soft weights from a base mesh's instead of the volume guess: ``points`` (rest positions) and
+        ``weights`` ``{bone: [one per point]}``, or ``path`` to a .json with both. Bones the volume doesn't reach
+        from a point still get nothing there. Strokes apply on top."""
+        if path:
+            from pathlib import Path
+
+            try:
+                data = json.loads(Path(path).read_text())
+            except (OSError, ValueError) as e:
+                raise _err(f"can't read {path}: {e}") from None
+            points, weights = data.get("points"), data.get("weights")
+        if not isinstance(points, list) or not isinstance(weights, dict):
+            raise _err("give points and weights, or a path to a .json with both")
+        r, _ = self._rig_nodes(node)
+        rig = self._rig(r)
+        sk = rig.setdefault("skin", {})
+        try:
+            sk["transfer"] = {"points": [[float(x) for x in p] for p in points],
+                              "weights": {b: [float(x) for x in v] for b, v in weights.items()}}  # fmt: skip
+        except (TypeError, ValueError):
+            raise _err("transfer points are [x, y, z] lists and weights {bone: [numbers]}") from None
+        return self._skin_edit(r, rig, f"transfer weights ({len(points)} points)")
+
+    def rig_weight_probe(self, node: str, point: list) -> dict:
+        """The soft weights at a rest point: ``{bone: weight}`` strongest first (summing to 1), and the bones the
+        volume reaches there."""
+        from . import weights as W
+
+        r, _ = self._rig_nodes(node)
+        rig = self._rig(r)
+        if not W.soft_parts(rig):
+            raise _err("the rig has no soft parts")
+        try:
+            wt = W.weights(self._rest_field(r), rig)
+            got = wt.probe(S._vec(point, "point"))
+        except S.RigError as e:
+            raise _err(str(e)) from None
+        return {"rig": r, "point": point, "weights": got}
+
     # -- reading ----------------------------------------------------------------------------------------------
     def rig_report(self, node: str, frame: float = 0.0) -> dict:
         """The rig at ``frame``: its bodies, joints, each joint's value, limits, room left and state (ok, near
@@ -714,6 +828,11 @@ class RigCommands:
                "bones": {b: {**v, "parent": next((j.get("parent", S.WORLD) for j in rig["joints"]
                                                   if j["kind"] in S.TREE and j.get("child") == b), S.WORLD)}
                          for b, v in S.bones(rig).items()}}  # fmt: skip
+        if rig.get("skin"):
+            from . import weights as W
+
+            out["skin"] = {k: v for k, v in W.settings(rig).items() if k != "transfer"} | {
+                "strokes": len(W.settings(rig)["strokes"])}
         if p is not None:
             from ..core.nodegraph import GraphError
             from .nodes import pose_of
@@ -726,6 +845,8 @@ class RigCommands:
             if info is not None:
                 out.update(mode=info["mode"], rows=info["rows"], values=info["values"],
                            story=story(rig, info["rows"]))  # fmt: skip
+                if info.get("soft"):
+                    out["soft"] = info["soft"]
                 if rig["bodies"] and S.iks(rig):
                     vals = K.values_at(self._channels(p), float(frame))
                     sv = self._solver(r, frame)

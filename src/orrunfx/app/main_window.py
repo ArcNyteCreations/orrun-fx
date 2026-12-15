@@ -535,10 +535,10 @@ class MainWindow(QMainWindow):
         self._live_timer.setInterval(30)
         self._live_timer.timeout.connect(self._flush_live)
 
-        self.geo_jobs = GeoJobs()  # node status and overlay meshes, cooked off the UI thread (B16)
+        self.geo_jobs = GeoJobs(parent=self)  # node status and overlay meshes, cooked off the UI thread (B16)
         # the full brick bake of the displayed field (sharp edges, finer cells) after the quick one is shown; its own
         # thread, so an edit's quick bake never waits on it. App tests (sync jobs) see the quick bake only
-        self.brick_jobs = None if self.geo_jobs.sync else GeoJobs(sync=False)
+        self.brick_jobs = None if self.geo_jobs.sync else GeoJobs(sync=False, parent=self)
         self.thread = QThread(self)
         self.worker = SimWorker(self.engine)
         self.worker.moveToThread(self.thread)
@@ -604,7 +604,7 @@ class MainWindow(QMainWindow):
         self.prefs = prefs if prefs is not None else Preferences()
         self.prefs_link = prefs_apply.attach(self, self.prefs)  # every preference applied, and kept applied
         if getattr(sys, "frozen", False) and self.prefs.get("updates.check_on_start"):
-            QTimer.singleShot(4000, lambda: self.check_updates(manual=False))  # the installed app only, never tests
+            QTimer.singleShot(4000, self, lambda: self.check_updates(manual=False))  # the installed app only, never tests
         self.stage: StageChrome | None = None
         self.stage_open: list[str] = []  # open drawers, oldest first
         self._saved_top = self._undo_top()  # the undo step the scene file matches ("saved" in the pill)
@@ -724,7 +724,7 @@ class MainWindow(QMainWindow):
         self.add_menu = menu("Add", [self.act_add_box, self.act_add_fluid, self.act_add_sheet, self.act_add_wall,
                                      self.add_pyro_menu, None, self.add_node_menu, None,
                                      self.act_import_character, self.act_marker])
-        self.add_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, lambda: _light_first(self.add_menu)))
+        self.add_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, self.add_menu, lambda: _light_first(self.add_menu)))
         self.act_move = A("Move", lambda: self.set_tool("move"), None, "empty_arrows", tip="Move tool  (G)")
         self.act_delete = A("Delete", self.delete_selected, None, "trash", tip="Delete the selection  (X)")
         self.act_hide = A("Hide / Show", self.toggle_selected_hidden, "H", "hide_off",
@@ -1029,7 +1029,7 @@ class MainWindow(QMainWindow):
             def eventFilter(self, obj, ev):
                 if ev.type() == QEvent.MouseButtonDblClick:
                     # after the event: floating rebuilds the title bar's window under it
-                    QTimer.singleShot(0, lambda: dock.setFloating(not dock.isFloating()))
+                    QTimer.singleShot(0, dock, lambda: dock.setFloating(not dock.isFloating()))
                     return True
                 return False
 
@@ -3511,7 +3511,7 @@ class MainWindow(QMainWindow):
         self.resizeDocks([self.node_dock], [max(420, self.width() // 2)], Qt.Horizontal)  # Houdini: half and half
         self.resizeDocks([self.params_dock, self.node_dock], [280, 520], Qt.Vertical)
         self.resizeDocks([self.spreadsheet_dock], [max(200, self.height() // 4)], Qt.Vertical)
-        QTimer.singleShot(50, self.node_view.frame_all)
+        QTimer.singleShot(50, self.node_view, self.node_view.frame_all)
 
     @property
     def pipeline(self) -> str | None:
@@ -3849,6 +3849,17 @@ class MainWindow(QMainWindow):
               for name, hp in _plug_help().items()],
             *[Entry(f"{kind.title()} the displayed field", "Action", lambda k=kind: self.repeat_displayed_field(k))
               for kind in ("mirror", "array", "radial")],
+            Entry("Convert to Cage", "Action", self.displayed_field_to_cage,
+                  hint="Opt-in free-form editing: a box, cylinder or sphere becomes a clean, fully creased poly cage "
+                       "(other fields are remeshed to quads first)"),
+            *[Entry(label, "Edit", lambda k=k: self._edit_tool(k), keys, hint=hp) for k, label, keys, hp in (
+                ("knife", "Knife", "K", "Cut a face along a line or a closed loop; the cut-out region can be pushed, "
+                                         "inset, extruded or bevelled"),
+                ("bridge", "Bridge Faces", "Ctrl+E", "Poly cage: join two selected faces with a tube"),
+                ("crease", "Crease", "Shift+E", "Poly cage: how sharp the selected edges are (1 sharp, 0 smooth)"),
+                ("proportional", "Proportional Editing", "O", "Poly cage: moves drag the points around them too"))],
+            Entry("Import Cage (OBJ)…", "File", lambda: self.import_cage(),
+                  hint="A low-poly mesh in as a poly cage; OBJ groups name its faces"),
             Entry("Delete selected", "Action", self.delete_selected, "X", enabled=self.selected is not None),
             Entry("Maximize viewport", "View", self.toggle_maximize, "Ctrl+Space"),
             Entry(f"{'Hide' if self.handles_on else 'Show'} handles", "View", self.act_handles.toggle, "Ctrl+`"),
@@ -4391,7 +4402,7 @@ class MainWindow(QMainWindow):
         self.outliner.blockSignals(True)
         self.outliner.clear()
 
-        def group(title, names, solver):
+        def group(title, names, solver, art=None, tip=None):
             g = QTreeWidgetItem([title, ""])
             g.setForeground(0, QColor(TOKENS["text.dim"]))
             g.setFlags(Qt.ItemIsEnabled)
@@ -4399,8 +4410,8 @@ class MainWindow(QMainWindow):
             for n in names:
                 it = QTreeWidgetItem([n, ""])
                 it.setData(0, Qt.UserRole, n)
-                it.setIcon(0, icon(SOLVER_ICON[solver], f"solver.{solver}"))
-                it.setToolTip(0, f"simulated by the {solver} solver")
+                it.setIcon(0, icon(art or SOLVER_ICON[solver], f"solver.{solver}"))
+                it.setToolTip(0, tip or f"simulated by the {solver} solver")
                 self._set_eye(it, n not in self.viewport.hidden)
                 g.addChild(it)
                 if n == self.selected:
@@ -4447,6 +4458,11 @@ class MainWindow(QMainWindow):
                     it.addChild(out)
                 it.setExpanded(True)
             g.setExpanded(True)
+        if scene.field_colliders:  # Use Field As Collider (FS4): liquid, smoke and cloth collide with the field itself
+            group("Field Colliders", [c.name for c in scene.field_colliders], "anim", "mod_physics",
+                  "a field that liquid, smoke and cloth collide with")
+        if scene.hair:  # made by the Hair Object node (H7b)
+            group("Hair", [h.name for h in scene.hair], "cloth", "outliner_data_curve", "simulated by the hair solver")
         if scene.gas_domains or scene.gas_sources:
             group("Smoke and Fire", [g.name for g in scene.gas_domains] + [g.name for g in scene.gas_sources], "gas")
         if scene.tank:
@@ -4491,7 +4507,7 @@ class MainWindow(QMainWindow):
             self.selected = pending
             self.viewport.selected = pending
             if self.stage is not None and "Lens" not in self.stage_open:  # an add is intent: show its settings
-                QTimer.singleShot(0, lambda: self.toggle_drawer("Lens", True))
+                QTimer.singleShot(0, self, lambda: self.toggle_drawer("Lens", True))
             if getattr(self, "_frame_after", None) == pending:
                 self._frame_after = None
                 self._frame_object(pending)
@@ -5250,6 +5266,7 @@ class MainWindow(QMainWindow):
         engine = self.engine
         g = engine.scene.graph  # one snapshot: edits publish a new scene object
         field_view = self._field_view_args()
+        mesh_fields = self._fields_need_mesh()
 
         def work():
             try:
@@ -5272,7 +5289,7 @@ class MainWindow(QMainWindow):
                 if st.get("error") or st.get("upstream_error"):
                     return None, None, None
                 live, err, is_field = self._live_field_of(engine, node, frame, None, view)
-                return (None if is_field else mesh(node)), live, err
+                return (mesh(node) if mesh_fields or not is_field else None), live, err
 
             disp = status["display"]
             display, live, err = shown(disp, field_view) if disp else (None, None, None)
@@ -5304,8 +5321,11 @@ class MainWindow(QMainWindow):
         self.viewport.overlay_template_fields = template_fields
         fp_err = getattr(self.viewport, "field_pass_error", None)
         if (live is not None or template_fields) and fp_err and not getattr(self, "_field_pass_logged", False):
-            self._field_pass_logged = True  # once: the GPU could not build the brick trace, so fields are not drawn
-            self._log("error", f"field view: the GPU could not build the brick trace ({fp_err})", {})
+            self._field_pass_logged = True  # once: the GPU could not build the brick trace, so fields show meshes
+            self._log("error", f"field view: the GPU could not build the brick trace ({fp_err}); fields are shown "
+                               "as meshes", {})
+            if live is not None and display is None:  # cooked before the viewport knew: mesh it now
+                QTimer.singleShot(0, self, self._refresh_flags)
         self._bake_fine(live)
         self._refresh_handles()
         self._sync_field_shelf()
@@ -5328,7 +5348,7 @@ class MainWindow(QMainWindow):
         """A panel that lives in a drawer was asked for as a dock (Window menu): open its drawer instead."""
         if not visible or self.stage is None:
             return
-        QTimer.singleShot(0, lambda: (self._stage_dock(name).setVisible(False), self.toggle_drawer(name, True)))
+        QTimer.singleShot(0, self, lambda: (self._stage_dock(name).setVisible(False), self.toggle_drawer(name, True)))
 
     def _stage_panels(self, workspace: str) -> None:
         drawer_docks = {self._stage_dock(n) for n in STAGE_DRAWERS}
@@ -5576,6 +5596,61 @@ class MainWindow(QMainWindow):
         st = self.field_tool_settings
         st["panel_loop"] = not st["panel_loop"]
         self.set_field_tool("panel")
+
+    def _edit_tool(self, kind: str) -> None:
+        """A modelling tool from the palette: switches to Edit mode first."""
+        em = self.edit_mode
+        if em.mode != "edit":
+            em.set_mode("edit")
+        if em.mode != "edit":
+            self.notice("Edit mode first (Tab), then pick the tool", 3000)
+            return
+        if kind == "proportional":
+            em.toggle_proportional()
+        elif kind == "bridge":
+            em.one_key("bridge")
+        else:
+            em.start(kind)
+
+    def displayed_field_to_cage(self) -> None:
+        """Convert to Cage (opt-in, free-form): the displayed field's primitives (box, cylinder, sphere...) become
+        clean poly cages fitted exactly (a box: 8 corners, 6 faces, every edge creased); a field with no primitive
+        to convert is remeshed to quads (F6) and a cage fitted to it (M2)."""
+        disp = self.engine.scene.graph.get("display")
+        f = self.engine.field(disp) if disp else None
+        if f is None:
+            self.notice("Show a field node first (its display flag), then convert it to a cage", 4000)
+            return
+        if self.edit_mode.mode == "edit" and self.edit_mode.selection:
+            self.edit_mode.to_cage()
+            return
+        from ..fields.cage_ops import PROMOTABLE
+
+        from ..fields import features as F
+
+        r = f.recipe()
+        prims = []
+        for k in r.shape_ids():  # the parts that add material and can be placed (not cutters, not mirrored copies)
+            if "/" in k or r.nodes[k]["kind"] not in PROMOTABLE:
+                continue
+            try:
+                if F.placement(r, k)[0] > 0:
+                    prims.append(k)
+            except F.FeatureError:
+                continue
+        if prims:
+            self.send("field_edit_op", node=disp, op="cage", target=prims if len(prims) > 1 else prims[0])
+            return
+        self.send("field_to_cage", node=disp)
+
+    def import_cage(self, path: str | None = None) -> None:
+        """Import Cage (OBJ): a low-poly mesh in as a poly cage (its groups name the faces)."""
+        if path is None:
+            path, _ = QFileDialog.getOpenFileName(self, "Import Cage", "", "Wavefront OBJ (*.obj)")
+        if path:
+            from pathlib import Path as _P
+
+            self.send("field_cage_import", path=path, name=_P(path).stem.replace(" ", "_") or "cage")
 
     def repeat_displayed_field(self, kind: str) -> None:
         """Mirror (X), array (4 along X, a part's width apart) or radially repeat (6 round Z) the displayed field."""
@@ -5873,10 +5948,11 @@ class MainWindow(QMainWindow):
         except (G.GraphError, ValueError):
             return
         field_view = self._field_view_args()
+        mesh_fields = self._fields_need_mesh()
 
         def work():  # on the geometry thread (B16): the drag never waits on a cook's geometry lock
             live, err, is_field = self._live_field_of(engine, disp, frame, data, field_view)
-            if is_field:
+            if is_field and not mesh_fields:
                 return live, None, err  # a field: its quick bricks, traced; no mesh while dragging
             try:
                 geo = engine.geometry(disp, frame=frame, graph=data)
@@ -5896,6 +5972,11 @@ class MainWindow(QMainWindow):
             self.viewport.update()
 
         self.geo_jobs.submit("handle", work, apply)
+
+    def _fields_need_mesh(self) -> bool:
+        """True when this OpenGL viewport cannot trace bricks (its field shader failed to build): field nodes are
+        then shown as their mesh, as before the brick view, rather than as nothing. Read on the UI thread."""
+        return getattr(self.viewport, "field_pass_error", None) is not None
 
     def _field_view_args(self) -> dict:
         """What the field view needs, read on the UI thread: the Shapes list's hide/solo."""
@@ -5923,7 +6004,7 @@ class MainWindow(QMainWindow):
                 f = view(f, hidden, solo)
             from .gl_field import shown_live
 
-            return (shown_live(f) if not fine else None) or live_field(node, f, fine), None, True
+            return (shown_live(f, node) if not fine else None) or live_field(node, f, fine), None, True
         except Exception as e:  # noqa: BLE001 - shown as an error; a field is never meshed for the view
             return None, str(e), True
 
@@ -5936,7 +6017,8 @@ class MainWindow(QMainWindow):
 
         def apply(fine):
             cur = self.viewport.overlay_field
-            if fine is not None and cur is not None and cur.field is live.field and not self._handle_dragging():
+            if (fine is not None and cur is not None and cur.field is live.field and cur.node == live.node
+                    and not self._handle_dragging()):
                 self.viewport.overlay_field = fine
                 self.viewport.update()
 
@@ -6338,7 +6420,7 @@ class MainWindow(QMainWindow):
             self.resizeDocks([self.params_dock], [360], Qt.Horizontal)
             self.resizeDocks([self.outliner_dock, self.params_dock], [220, 600], Qt.Vertical)
             self.resizeDocks([self.node_dock], [290], Qt.Vertical)
-            QTimer.singleShot(0, self.node_view.frame_all)
+            QTimer.singleShot(0, self.node_view, self.node_view.frame_all)
 
     # The top bar narrows in steps so nothing ever overlaps or elides (1366 px laptops, half-screen windows).
     TOPBAR_SEARCH = ("Search actions, presets, objects…     Ctrl K", "Search…   Ctrl K", "")
@@ -6531,7 +6613,7 @@ class MainWindow(QMainWindow):
 
             VM.on_renderer_change(self._renderer_changed)  # Orrun Render coming in later still gets its button
             self.stage.set_view_modes(shadings(), self.viewport.shading)
-            self.stage_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, lambda: _light_first(self.stage_menu)))
+            self.stage_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, self.stage_menu, lambda: _light_first(self.stage_menu)))
             # a visible Frame all on the Graph (judges 12-13: Home/A/F were the only way, and nobody found them)
             self.graph_frame_btn = StageButton("Frame all", "Frame all nodes  (Home, A or H over the graph)")
             self.graph_frame_btn.clicked.connect(self._frame_graph)

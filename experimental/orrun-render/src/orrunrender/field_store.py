@@ -462,7 +462,7 @@ def _flatten(st: Store, live: list[Layer]) -> F.BrickSet:
             ec, ep = _kept_edges(st, bs, old, coord, row_old, lv)
         levels.append(F.BrickLevel(coord.astype(np.int32), sdf, facing, tile_first, tiles, ec, ep))
     return F.BrickSet(cell=bs.cell, origin=bs.origin, levels=levels, band=bs.band, channels=dict(bs.channels),
-                      top_box=top_box, recipe_singular=bs.recipe_singular)
+                      top_box=top_box, recipe_singular=bs.recipe_singular, recipe_creases=bs.recipe_creases)
 
 
 def _same_grid(a: F.BrickSet, b: F.BrickSet) -> bool:
@@ -504,6 +504,15 @@ def _inside(folder: Path, sub: str) -> Path:
     if folder.resolve() not in p.parents:
         raise ValueError(f"{folder}: sub-store path {sub!r} leaves the store's folder")
     return p
+
+
+def _creases(c: dict | None) -> dict | None:
+    """C2: the store's crease curves (meta "recipe" "creases"), or None."""
+    if not c or not c.get("points"):
+        return None
+    return {"points": np.asarray(c["points"], np.float64).reshape(-1, 3),
+            "depth_mm": np.asarray(c["depth_mm"], np.float64), "width_mm": np.asarray(c["width_mm"], np.float64),
+            "start": np.asarray(c["start"], np.int64)}
 
 
 def open_store(folder: str | Path) -> Store:
@@ -561,7 +570,8 @@ def open_store(folder: str | Path) -> Store:
         sing = (meta.get("recipe") or {}).get("singular")  # FR6: the detail recipe's singular points (C2 format)
         bricks = F.BrickSet(cell=float(meta["cell"]), origin=np.asarray(meta["origin"], np.float64), levels=levels,
                             band=float(meta["band"]), channels=channels, top_box=top_box,
-                            recipe_singular=None if not sing else np.asarray(sing, np.float64).reshape(-1, 7))
+                            recipe_singular=None if not sing else np.asarray(sing, np.float64).reshape(-1, 7),
+                            recipe_creases=_creases((meta.get("recipe") or {}).get("creases")))
     st = Store(meta.get("name", ""), bricks, meta, folder=folder)
     st.layers = [Layer(m["name"], m["op"], None if m["op"] == "paint" else open_store(_inside(folder, m["path"])),
                        m.get("blend", "hard"),

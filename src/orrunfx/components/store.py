@@ -445,7 +445,7 @@ def _unpack(archive: Path, staging: Path, rules: dict) -> list[str]:
 
 def seven_zip_program() -> str | None:
     """7-Zip's command-line program, when this machine has one (GitHub's Windows and Linux runners do)."""
-    for name in ("7z", "7za", "7zz"):
+    for name in ("7z", "7za", "7zz", "7zr"):  # 7zr: 7-Zip's small .7z-only program (CI's PC runner)
         if hit := shutil.which(name):
             return hit
     for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramW6432")):
