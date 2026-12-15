@@ -1788,5 +1788,5 @@ from . import zones  # noqa: E402,F401  (registers the zone node types and Bake:
 from . import gas_nodes  # noqa: E402,F401  (gas microsolver nodes: node networks N5)
 from . import particle_nodes  # noqa: E402,F401  (forces and particle operators: node networks N5)
 from . import brick_nodes  # noqa: E402,F401  (registers Field Views and Field Quad Remesh: from brick stores)
-from ..rig import nodes as _rig_nodes  # noqa: E402,F401  (registers the Rig and Pose node types)
 from . import sculpt_nodes  # noqa: E402,F401  (registers Character Body and Sculpt Layer)
+from ..rig import nodes as _rig_nodes  # noqa: E402,F401  (registers the Rig and Pose node types)

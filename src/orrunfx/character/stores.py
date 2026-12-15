@@ -200,6 +200,12 @@ def skin_channels(base_skin, codec: str = "f16", r: int = 4) -> dict[str, B.Tile
     }
 
 
+def _three(vals: np.ndarray) -> np.ndarray:
+    """Tile fits work on three values a sample; one- and two-value channels are padded with zeros."""
+    v = np.asarray(vals, np.float32).reshape(len(vals), -1)
+    return np.concatenate([v, np.zeros((len(v), 3 - v.shape[1]), np.float32)], 1) if v.shape[1] < 3 else v
+
+
 def _tile_values(ch: str, vals: np.ndarray) -> np.ndarray:
     return vals * 255.0 if ch == "skin_surface" else vals  # BC7 works in 0..255; skin values stay physical
 
@@ -257,10 +263,15 @@ def skin_distance(src: CharacterSource, name: str, xf: np.ndarray, nail_list=Non
 
 
 def skin_store(src: CharacterSource, name: str, cell: float, r: int, xf: np.ndarray, box, sun=None,
-               nail_list=None, vein_list=None, codec: str = "f16") -> B.BrickStore:
-    """A skin store baked from the smooth skin inside the local box ``box`` of frame ``xf``."""
+               nail_list=None, vein_list=None, codec: str = "f16", rs=None, keep=None) -> B.BrickStore:
+    """A skin store baked from the smooth skin inside the local box ``box`` of frame ``xf``, with the C2 detail
+    recipe when ``rs`` is given (``keep``: which world points' minutiae and creases this store carries)."""
     st = B.BrickStore.from_distance(skin_distance(src, name, xf, nail_list), box, cell, edges=None, name=name)
     bake_skin_tiles(src, st, xf, box, r, sun, nail_list, vein_list, codec=codec)
+    if rs is not None:
+        from .recipe_maps import bake_recipe_tiles
+
+        bake_recipe_tiles(src, rs, st, xf, box, "hero" if name != "body" else "body", keep=keep)
     return st
 
 
@@ -505,6 +516,7 @@ class CharacterStores:
     vein_list: list = field(default_factory=list)
     sun: float | None = None
     assembly: B.BrickStore | None = None
+    recipe: object | None = None  # the C2 RecipeSource (None: stores without the detail recipe)
 
     def part(self, name: str) -> Part:
         return next(p for p in self.parts if p.name == name)
@@ -558,8 +570,14 @@ class CharacterStores:
         report = {}
         extra = np.zeros((0, 3))
         rebuilt = set()
+        moved_sides: set = set()
         if shape:  # nails and veins sit on the skin: where they moved, their skin and tiles are redone too
             extra, moved_sides = self._move_marks(new_src)
+        if self.recipe is not None:  # creases, patterns and minutiae follow the new skin (and new traits)
+            from .recipe_maps import recipe_source
+
+            self.recipe = recipe_source(new_src, self.nail_list)
+        if shape:
             rebuilt = self._reframe_heroes(new_src, report)
             for side in moved_sides | {n[-1] for n in rebuilt if n.startswith("hand_")}:
                 name = f"nails_{side}"
@@ -569,6 +587,8 @@ class CharacterStores:
                     old.xf = self.part(f"hand_{side}").xf
                     old.store = nails_store(new_src, side, self.nail_list, old.xf, old.store.cell) or old.store
                     report[name] = {"rebuilt": True, "seconds": round(time.perf_counter() - t, 2)}
+        heroes = {p.name for p in self.parts if p.priority}
+        keep_body = outside_heroes({k: v for k, v in hero_regions(new_src).items() if k in heroes})
         for p in self.parts:
             if p.kind != "skin" or p.name in rebuilt:
                 continue
@@ -583,7 +603,11 @@ class CharacterStores:
                 keys, kept = np.asarray(p.store.levels[0].key), None
             box = p.cover if p.cover is not None else _store_box(p.store)
             n = retile(new_src, p.store, p.xf, box, TILE_R["hero" if p.priority else "body"], keys, self.sun,
-                       self.nail_list, self.vein_list, kept)
+                       self.nail_list, self.vein_list, kept, self.recipe, "hero" if p.priority else "body")
+            if self.recipe is not None:
+                from .recipe_maps import store_extras
+
+                p.store.recipe = store_extras(self.recipe, p.xf, box, None if p.priority else keep_body)
             p.bake_seconds = time.perf_counter() - t
             report[p.name] = {"bricks": int(len(p.store.levels[0])), "rebaked": int(len(keys)), "shape": shape,
                               "samples": n, "seconds": round(p.bake_seconds, 2)}
@@ -608,7 +632,7 @@ class CharacterStores:
                 continue
             t = time.perf_counter()
             p.store = skin_store(new_src, p.name, p.store.cell, TILE_R["hero"], xf, box, self.sun, self.nail_list,
-                                 self.vein_list, SKIN_CODEC["hero"])
+                                 self.vein_list, SKIN_CODEC["hero"], self.recipe)
             if p.name == "face":
                 _open_eyes(new_src, p.store, xf)
             p.xf, p.cover = xf, box
@@ -718,10 +742,11 @@ def _level0_tiles(store: B.BrickStore) -> dict:
 
 
 def retile(src: CharacterSource, store: B.BrickStore, xf, box, r: int, keys: np.ndarray, sun=None,
-           nail_list=None, vein_list=None, kept: dict | None = None) -> int:
-    """Re-fit the skin tiles of the level-0 bricks with Morton ``keys`` (and the marks layer there); every other
-    tile is kept as it was (``kept``: the tiles before a shape rebake, else the store's own). Returns the samples
-    used."""
+           nail_list=None, vein_list=None, kept: dict | None = None, rs=None, kind: str = "hero") -> int:
+    """Re-fit the skin tiles of the level-0 bricks with Morton ``keys`` (and the marks layer there), and re-set the
+    C2 recipe tiles there when ``rs`` (a ``recipe_maps.RecipeSource``) is given; every other tile is kept as it was
+    (``kept``: the tiles before a shape rebake, else the store's own), and so is every channel not re-fitted.
+    Returns the samples used."""
     from .skin_maps import NAMES
 
     texel = B.BRICK * store.cell / r
@@ -737,12 +762,12 @@ def retile(src: CharacterSource, store: B.BrickStore, xf, box, r: int, keys: np.
     L0 = store.levels[0]
     if kept is None:
         kept = _level0_tiles(store)
+    fits = {name: _tile_values(name, v.base[:, [NAMES.index(c) for c in cols]]) for name, cols in CHANNELS.items()}
     lay = {}
-    for name, cols in CHANNELS.items():
-        ch = store.tile_channels[name]
-        vals = _tile_values(name, v.base[:, [NAMES.index(c) for c in cols]])
-        if len(vals):
-            t = Tiles(B.BRICK * store.cell, ch.r).fit(smp.rel, smp.facing, np.asarray(vals, np.float32))
+    for name, ch in store.tile_channels.items():
+        vals = fits.get(name)
+        if vals is not None and len(vals):
+            t = Tiles(B.BRICK * store.cell, ch.r).fit(smp.rel, smp.facing, _three(vals))
             tkeys, timg = t.keys, t.img[..., :3]
         else:
             tkeys, timg = np.zeros(0, np.int64), np.zeros((0, ch.r * ch.r, 3), np.float32)
@@ -751,7 +776,10 @@ def retile(src: CharacterSource, store: B.BrickStore, xf, box, r: int, keys: np.
         bc = np.stack([bp >> 34, (bp >> 17) & ((1 << 17) - 1), bp & ((1 << 17) - 1)], 1)
         oc, of, oimg, oraw = kept.get(name, (np.zeros((0, 3), np.int64), np.zeros(0, np.int64),
                                              np.zeros((0, ch.r * ch.r, 3), np.float32), None))
-        out = ~np.isin(B.morton(oc), keys) if len(oc) else np.zeros(0, bool)
+        # a channel not re-fitted keeps every tile; a re-fitted one (the recipe is re-set below) keeps those outside
+        # the keys, so no facing the new skin lost stays in the layout
+        refit = vals is not None or (rs is not None and ch.encoding == "recipe")
+        out = (~np.isin(B.morton(oc), keys) if refit else np.ones(len(oc), bool)) if len(oc) else np.zeros(0, bool)
         nbi = L0.find(bc)
         blocks = None
         if oraw is not None:  # kept tiles keep their encoded blocks; new ones (zero rows) are encoded
@@ -775,6 +803,12 @@ def retile(src: CharacterSource, store: B.BrickStore, xf, box, r: int, keys: np.
     for name in lay:
         for lv in range(1, len(store.levels)):
             store._tiles_from_finer(store.tile_channels[name], lv)
+    if rs is not None:  # the recipe is set texel by texel over the new layout (recipe_maps.bake_recipe_tiles)
+        from . import recipe_maps as RM
+
+        extras = store.recipe
+        RM.bake_recipe_tiles(src, rs, store, xf, box, kind, keys=keys)
+        store.recipe = extras  # the caller sets the store's minutiae and creases
     # the marks layer: drop its bricks in the region and paint them again from the new samples
     marks = [ly for ly in store.layers if ly.name == "marks"]
     hit = v.marks > 0.02
@@ -833,17 +867,36 @@ def _open_eyes(src: CharacterSource, st: B.BrickStore, xf: np.ndarray) -> None:
                     name=f"eye_opening_{side}")
 
 
+def outside_heroes(regions_: dict):
+    """World points -> True where no hero region's cover box holds them (what the body store keeps of the recipe's
+    minutiae and creases)."""
+
+    def keep(w):
+        w = np.asarray(w, np.float64)
+        out = np.ones(len(w), bool)
+        for xf, box in regions_.values():
+            q = _inverse(xf, w)
+            out &= ~((q >= box[0]) & (q <= box[1])).all(1)
+        return out
+
+    return keep
+
+
 def build(src: CharacterSource, parts: tuple[str, ...] = ALL_PARTS,
           cells: dict | None = None, sun: float | None = None, neutral_points: np.ndarray | None = None,
-          log=None) -> CharacterStores:
+          log=None, detail: bool = True) -> CharacterStores:
     """Bake a character's stores. ``parts`` picks which (tests bake a hand alone); ``cells`` overrides cell sizes
     (``CELLS`` keys); ``neutral_points`` is the species' neutral mesh the anatomy body was built on (default: the
-    bundled MHR neutral body)."""
+    bundled MHR neutral body); ``detail`` adds the C2 detail recipe to the skin stores."""
     cs = {**CELLS, **(cells or {})}
     out = CharacterStores(src, sun=sun)
     out.nail_list = nails(src)
     out.vein_list = veins(src, int(src.seed))
     regions_ = hero_regions(src)
+    if detail:
+        from .recipe_maps import recipe_source
+
+        out.recipe = recipe_source(src, out.nail_list)
 
     def say(msg):
         if log:
@@ -854,11 +907,13 @@ def build(src: CharacterSource, parts: tuple[str, ...] = ALL_PARTS,
         r = fn()
         return r, time.perf_counter() - t
 
+    built = {k: v for k, v in regions_.items() if ("hands" if k.startswith("hand_") else k) in parts}
     if "body" in parts:
         lo, hi = src.surface.points.min(0) - 0.01, src.surface.points.max(0) + 0.01
         xf = frame_xf(np.zeros(3), np.eye(3))
         st, sec = timed(lambda: skin_store(src, "body", cs["body"], TILE_R["body"], xf, (lo, hi), sun,
-                                           out.nail_list, out.vein_list, SKIN_CODEC["body"]))
+                                           out.nail_list, out.vein_list, SKIN_CODEC["body"], out.recipe,
+                                           outside_heroes(built)))
         out.parts.append(Part("body", "skin", st, xf, "skin", bake_seconds=sec))
         say(f"body: {len(st.levels[0])} bricks, {sec:.1f} s")
     for name, (xf, box) in regions_.items():
@@ -867,7 +922,7 @@ def build(src: CharacterSource, parts: tuple[str, ...] = ALL_PARTS,
             continue
         st, sec = timed(lambda xf=xf, box=box, name=name: skin_store(src, name, cs["hero"], TILE_R["hero"], xf, box,
                                                                       sun, out.nail_list, out.vein_list,
-                                                                      SKIN_CODEC["hero"]))
+                                                                      SKIN_CODEC["hero"], out.recipe))
         if name == "face":
             _open_eyes(src, st, xf)
         out.parts.append(Part(name, "skin", st, xf, "skin", priority=1, cover=box, band=BLEND, bake_seconds=sec))

@@ -78,6 +78,29 @@ def test_a_refused_request_keeps_the_process(tmp_path):
         assert sim.alive and len(sim.step(1)) == 1
 
 
+def test_another_scene_loads_into_the_same_process(tmp_path, reference):
+    """An edit while playing loads the edited scene into the running process instead of starting a new one, which
+    took seconds per edit (ui-stress seeds 32200, 32217, December 2026). A refused scene leaves the process up with
+    no scene, and the frame cache is closed between scenes, so the app can open or delete it."""
+    from orrunfx.scene.scene import Scene
+
+    cache = tmp_path / "play.orc"
+    with SimProcess(_engine().scene, cache=cache, checkpoint_seconds=0) as sim:
+        pid = sim.proc.pid
+        sim.step(2)
+        with pytest.raises(SimError):
+            sim.load(Scene())  # nothing to simulate
+        assert sim.alive and sim.scene_dict is None
+        with pytest.raises(SimError, match="no scene"):
+            sim.step(1)
+        cache.unlink()  # closed, also on Windows
+        assert sim.load(_engine().scene, cache=cache).frame == 0
+        _same(sim.step(END), reference)  # bit for bit the run of a fresh process
+        sim.unload()
+        cache.unlink()
+        assert sim.load(_engine().scene).frame == 0 and sim.proc.pid == pid
+
+
 def test_the_memory_guard_stops_play_after_a_checkpoint(tmp_path):
     with SimProcess(_engine().scene, cache=tmp_path / "m.orc", rss_limit=1) as sim:  # any use is over 1 byte
         snaps = sim.step(4)

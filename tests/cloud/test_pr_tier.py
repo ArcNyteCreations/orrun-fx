@@ -91,14 +91,16 @@ def test_release_gate_needs_every_full_run_green_on_the_commit():
 def test_main_and_nightly_still_run_everything_the_pr_tier_leaves_out():
     wf = yaml.safe_load((ROOT / ".github/workflows/tests.yml").read_text(encoding="utf-8"))
     on = wf.get("on", wf.get(True))
-    assert {"push", "schedule", "workflow_dispatch"} <= set(on)
+    # merges start no tests run of their own (Tora 2026-12-15): the queue and the nightly cover main
+    assert {"schedule", "workflow_dispatch", "merge_group"} <= set(on) and "push" not in on
     for job in ("test", "test-windows"):
         env = wf["jobs"][job]["env"]
         assert "pull_request" in env["ORRUNFX_PR_TIER"], job  # the tier is on for PRs only
     for name in full_runs.REQUIRED.values():
         won = yaml.safe_load((ROOT / ".github/workflows" / name).read_text(encoding="utf-8"))
         won = won.get("on", won.get(True))
-        assert "push" in won and "workflow_dispatch" in won, name  # full runs on main, and the gate can start one
+        assert "workflow_dispatch" in won, name  # the release gate starts a missing full run on the tag itself
+        assert "push" in won or "schedule" in won, name  # and main gets full runs without a person
 
 
 def test_changes_log_from_titles_history_and_decision_files(tmp_path, monkeypatch):

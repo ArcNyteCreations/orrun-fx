@@ -511,7 +511,8 @@ stays the twin). `bricks.rs`, `sdf.rs`, `mesh.rs`:
 - `brick_edges`: the sharp-edge pass (`find_edges`) for a program or mesh: same bits as the numpy code sampling
   the same program through `sdf_eval`. The numpy side keeps every sum in a fixed order for this (`_dot3`,
   `_seq_sum`, Cramer's rule in `_solve3` for the corner point), and the Rust side follows numpy's NaN and tie
-  rules for max, min, argmax, argmin and median.
+  rules for max, min, argmax, argmin and median. The third pass (cells next to an edge cell borrowing its
+  planes, `_borrow_planes`) runs in the same chunks and picks the same neighbour on ties.
 - `brick_index`, `brick_find`, `brick_apron`: the runtime index every reader shares (docs/BRICK_LAYOUT.md)
   and the 9^3 apron built on it.
 - `BrickGen` (a class, not a function): copy-on-write generations of a store's shape and the edit kernel on the

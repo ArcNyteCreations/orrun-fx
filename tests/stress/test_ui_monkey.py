@@ -24,6 +24,7 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("ORRUNFX_NO_UPDATE_CHECK", "1")  # Help > Check for Updates answers without asking GitHub
+os.environ.setdefault("ORRUNFX_LIVESIM_STACKS", "240")  # a sim process stuck on one request logs where it is
 pytest.importorskip("PySide6")
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtGui import QMouseEvent  # noqa: E402
@@ -88,6 +89,9 @@ def settle(app, w, timeout=600):
             import sys
 
             faulthandler.dump_traceback(file=sys.stderr, all_threads=True)  # where the worker thread is stuck
+            live = getattr(w.worker, "live", None)  # and the sim process, when the worker waits on it
+            if live is not None:
+                print(f"sim process (alive {live.alive}, frame {live.frame}), last output:\n{live.log}", file=sys.stderr)
             pytest.fail(f"the window never went idle in {timeout} s: {w.pending} command(s) still unanswered; "
                         f"working on {getattr(w, '_work', None)!r}; cooking {w.cooking!r}\nactivity: {activity}")
         app.processEvents()
@@ -250,7 +254,8 @@ def a_drag_socket(r, w):
     if not view.items_by_id:
         return
     item = r.choice(list(view.items_by_id.values()))
-    names = [(n, False) for n in item.node["outputs"]] + [(n, True) for n in item.node["inputs"]]
+    # the sockets the card draws: a zone's pairing socket is drawn as the zone region, not as a socket (N4)
+    names = [(n, False) for n in item.lay.outputs] + [(n, True) for n in item.lay.inputs]
     if not names:
         return
     name, is_input = r.choice(names)
@@ -578,8 +583,6 @@ def a_window(r, w):
     elif op == "field_pick":  # F4: click a field surface (or nothing) to select the node that made it
         g = w.engine.scene.graph or {"nodes": {}}
         w.pick_node(r.choice([*list(g["nodes"])[:8], "no_such_node"]))
-        if r.random() < 0.2:  # View > Shading > Live Field View
-            w.set_live_fields(r.random() < 0.7)
         if r.random() < 0.3:  # a field modeling tool (Pull, Bevel, Slot, Loop Cut), then a gesture at the centre
             kind = r.choice(list(w.FIELD_TOOLS))
             if kind == "draw":
@@ -993,6 +996,45 @@ def a_pose(r, w):
         {"key": w.rig.key, "rest": w.rig.reset, "mirror": w.rig.mirror, "flip": w.rig.flip}[op]()
 
 
+def a_late_results(r, w):
+    """Ask a worker for something, then make the answer stale before it lands (issue 388's pattern): pose with the
+    live flesh and at once turn the tool off, move the selection or switch the flesh off; or toggle a flag and
+    scrub at once so a geometry job is overtaken. A result must land on the GUI thread or be dropped, never
+    reach what is gone (app/ui_results.py; ORRUNFX_CHECK_THREADS raises on a delivery off the GUI thread)."""
+    from PySide6.QtWidgets import QApplication
+
+    op = r.choice(["pose_off", "pose_deselect", "pose_flesh_off", "flags_scrub"])
+    if op == "flags_scrub":
+        nodes = list(w.engine.scene.graph["nodes"])
+        if nodes:
+            w.toggle_flag(r.choice(nodes), r.choice(["display", "template"]))
+            w.go_to(r.randint(0, 48))
+        QApplication.processEvents()
+        return
+    chars = [n for n in w.engine.scene.object_names() if w.engine.get_object(n).get("kind") == "character"]
+    if not chars:
+        return
+    w.selected = w.viewport.selected = r.choice(chars)
+    w._fill_props()
+    w.rig.set_on(True)
+    w.rig.set_flesh(True)
+    g = next((g for g in w.viewport.handles if getattr(g, "rig", False)), None)
+    parts = [p for p in w.rig.controls if p in w.rig.positions]
+    if g is not None and parts:
+        part = r.choice(parts)
+        g.hot = part
+        w._on_handle(g, part, {"by": [r.uniform(-0.3, 0.3) for _ in range(3)]}, True)
+    if op == "pose_off":
+        w.rig.set_on(False)
+    elif op == "pose_deselect":
+        w.selected = w.viewport.selected = None
+        w._fill_props()
+    else:
+        w.rig.set_flesh(False)
+    for _ in range(r.randint(0, 5)):  # sometimes the stale answer lands at once, sometimes later
+        QApplication.processEvents()
+
+
 def a_dope(r, w):
     """Animate a character (A7): Dope Sheet key moves, copies, mirrored pastes and deletes, several keys moved,
     stretched and deleted at once, onion skins, live flesh, the pose library (blended, and other bodies'); a limb's
@@ -1310,9 +1352,11 @@ def a_sculpt_mode(r, w):
 
 
 def a_rig_mode(r, w):
-    """Rig mode (R1, R2a): the Rig button in the mode row, then the Rig box buttons and keys (bind, joint placing,
-    key, kinematic/physical, rocks, pose keys, the Build/Pose/Weights sub-tools, bones, chains, IK/FK, mirror,
-    auto bind, undo) and drags (bone strokes, bone turns). Refusals (nothing picked, no rig yet) are expected."""
+    """Rig mode (R1, R2a, R2b): the Rig button in the mode row, then the Rig box buttons and keys (bind, joint
+    placing, key, kinematic/physical, rocks, pose keys, the Build/Pose/Weights sub-tools, bones, chains, IK/FK,
+    mirror, auto bind, soft weights: Shift+click soft, lock, smooth, mirror weights, dual quaternion, brush size,
+    undo) and drags (bone strokes, bone turns, weight strokes with Ctrl and Alt). Refusals (nothing picked, no rig
+    yet, no soft parts) are expected."""
     rm = getattr(w, "rig_mode", None)
     stage = getattr(w, "stage", None)
     if rm is None or stage is None:
@@ -1335,7 +1379,9 @@ def a_rig_mode(r, w):
     if step == "button" and box is not None:
         btn = r.choice([box.bind_btn, box.joint_btn, box.key_btn, box.kinematic_btn, box.physical_btn, box.rocks_btn,
                         box.bone_btn, box.ik_btn, box.mirror_btn, box.ikfk_btn, box.autobind_btn,
-                        *box.tool_buttons.values()])  # R2a: bone sub-tools
+                        *box.tool_buttons.values(), *box.soft_buttons])  # R2a: bone sub-tools; R2b: soft weights
+        # R2b's soft weight buttons, by name (the coverage check reads names): lock, smooth, mirror, dual quaternion
+        assert set(box.soft_buttons) == {box.lock_btn, box.smooth_btn, box.wmirror_btn, box.dq_btn}
         if btn.isVisible() and btn.isEnabled():
             btn.click()
     elif step == "key":
@@ -1344,18 +1390,22 @@ def a_rig_mode(r, w):
                              (Qt.Key_L, Qt.NoModifier), (Qt.Key_Escape, Qt.NoModifier), (Qt.Key_1, Qt.NoModifier),
                              (Qt.Key_2, Qt.NoModifier), (Qt.Key_3, Qt.NoModifier), (Qt.Key_E, Qt.NoModifier),
                              (Qt.Key_M, Qt.NoModifier), (Qt.Key_F, Qt.NoModifier), (Qt.Key_A, Qt.NoModifier),
-                             (Qt.Key_I, Qt.ShiftModifier)])
+                             (Qt.Key_I, Qt.ShiftModifier), (Qt.Key_K, Qt.NoModifier), (Qt.Key_S, Qt.NoModifier),
+                             (Qt.Key_D, Qt.NoModifier), (Qt.Key_BracketLeft, Qt.NoModifier),
+                             (Qt.Key_BracketRight, Qt.NoModifier)])
         QTest.keyClick(vp, key, mod)
-    elif step == "click":
-        QTest.mouseClick(vp.viewport() if hasattr(vp, "viewport") else vp, Qt.LeftButton, Qt.NoModifier,
-                         QPoint(r.randrange(max(1, vp.width())), r.randrange(max(1, vp.height()))))
-    elif step == "drag":  # a bone stroke (Build, after E), a bone turned or an IK end moved (Pose)
+    elif step == "click":  # Shift+click in Weights makes a part soft (R2b)
+        QTest.mouseClick(vp.viewport() if hasattr(vp, "viewport") else vp, Qt.LeftButton,
+                         r.choice([Qt.NoModifier, Qt.NoModifier, Qt.ShiftModifier]),
+                         QPoint(r.randrange(max(1, vp.width())), r.randrange(max(1, vp.height()))))  # fmt: skip
+    elif step == "drag":  # a bone stroke (Build, after E), a bone turned or an IK end moved (Pose), a weight stroke
         tgt = vp.viewport() if hasattr(vp, "viewport") else vp
+        mod = r.choice([Qt.NoModifier, Qt.NoModifier, Qt.ControlModifier, Qt.AltModifier])  # R2b: paint, down, blur
         pts = [QPoint(r.randrange(max(1, vp.width())), r.randrange(max(1, vp.height()))) for _ in range(4)]
-        QTest.mousePress(tgt, Qt.LeftButton, Qt.NoModifier, pts[0])
+        QTest.mousePress(tgt, Qt.LeftButton, mod, pts[0])
         for q in pts[1:]:
             QTest.mouseMove(tgt, q)
-        QTest.mouseRelease(tgt, Qt.LeftButton, Qt.NoModifier, pts[-1])
+        QTest.mouseRelease(tgt, Qt.LeftButton, mod, pts[-1])
     elif step == "undo":
         QTest.keyClick(vp, Qt.Key_Z, Qt.ControlModifier)
     else:
@@ -1583,6 +1633,7 @@ ACTIONS = [
     (a_pyro, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_sim_parts, 2), (a_edit_mode, 4), (a_rig_mode, 3),
     (a_sculpt_mode, 3),
 ]  # fmt: skip
+ACTIONS.append((a_late_results, 2))  # issue 388's pattern (own line: the list above changes often)
 
 
 # -- invariants -------------------------------------------------------------------------------------
@@ -1687,6 +1738,24 @@ def test_rapid_undo_redo_does_not_desync(app, window, errors):
         w.undo()
     settle(app, w)
     assert not errors.items, "\n".join(errors.items)
+    check_consistent(w)
+
+
+def test_late_worker_results_never_reach_what_is_gone(app, window, errors):
+    """Issue 388's pattern as a burst: live flesh and geometry jobs overtaken by the tool turning off, the selection
+    moving and scrubbing, again and again, with the character imported (a_late_results)."""
+    if not HAVE_USD:
+        pytest.skip("the test character is a USD package")
+    w = window
+    w.import_character(str(TEST_BODY))
+    settle(app, w)
+    r = random.Random(388)
+    for _ in range(30):
+        a_late_results(r, w)
+    settle(app, w)
+    pump(app, 0.5)
+    assert not errors.items, "\n".join(errors.items)
+    assert w.rig.results.parent() is w  # dropped with the window, whatever is still queued
     check_consistent(w)
 
 

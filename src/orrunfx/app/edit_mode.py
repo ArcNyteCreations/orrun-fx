@@ -28,7 +28,7 @@ from .theme import TOKENS
 
 MODES = ("object", "edit", "sculpt", "rig")
 MODE_WORDS = {"object": "Object", "edit": "Edit", "sculpt": "Sculpt", "rig": "Rig"}
-NOT_READY: dict[str, str] = {}
+NOT_READY: dict[str, str] = {}  # modes still being built (none now: Sculpt M3 and Rig R1 are live)
 SELECT_KEYS = {Qt.Key.Key_1: "vertex", Qt.Key.Key_2: "edge", Qt.Key.Key_3: "face", Qt.Key.Key_4: "part"}
 DRAG_TOOLS = ("box", "lasso", "paint")
 PICK_PX = 12.0  # how near the cursor an edge or corner must be to be picked (px at 100 %; scales with the UI)
@@ -860,6 +860,8 @@ class EditMode(QObject):
         return True
 
     def _knife_on_face(self, m: Modal, pos: QPointF) -> bool:
+        if m.plane is None:
+            return False
         p0, nrm = m.plane
         o, d = self.view._ray(pos)
         o, d = np.asarray(o, float), np.asarray(d, float)

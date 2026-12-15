@@ -173,6 +173,14 @@ KEYMAP: tuple[Key, ...] = (
     K("viewport.rig", "Del", "Remove the Joint", "X", "", owner="Rigging", shadow=True),
     K("viewport.rig", "L", "Show / Hide Part Tags", "", "", owner="Rigging", shadow=True),
     K("viewport.rig", "Esc", "Cancel / Pick Nothing", "=", "", owner="Rigging", shadow=True),
+    # R2b soft weights (Rig mode's Weights sub-tool, on soft parts)
+    K("viewport.rig", "Shift+Click", "Make a Part Soft or Hard (Weights)", "", "", owner="Rigging"),
+    K("viewport.rig", "Drag", "Paint the Bone's Weight (Ctrl Down, Alt Blur)", "=", "", owner="Rigging"),
+    K("viewport.rig", "K", "Lock the Bone's Weights", "", "", owner="Rigging"),
+    K("viewport.rig", "S", "Smooth the Weight Map", "", "", owner="Rigging", shadow=True),
+    K("viewport.rig", "D", "Linear Blend / Dual Quaternion", "", "", owner="Rigging", shadow=True),
+    K("viewport.rig", "[", "Smaller Weight Brush", "", "", owner="Rigging", shadow=True),
+    K("viewport.rig", "]", "Bigger Weight Brush", "", "", owner="Rigging", shadow=True),
     # Sculpt mode (M3): its keys win while Sculpt mode is on (docs/SCULPT_MODE.md)
     K("viewport.sculpt", "Tab", "Object Mode", "Ctrl+Tab (mode pie)", "", owner="Modeling", shadow=True),
     K("viewport.sculpt", "F", "Brush Radius", "=", owner="Modeling", shadow=True),

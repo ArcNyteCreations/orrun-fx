@@ -48,6 +48,9 @@ NODE_TOKENS = {
     # wires and sockets by data type
     "wire.geometry": "#4cb8ff", "wire.objects": "#00d6a3", "wire.solver": "#8a8aff", "wire.coupling": "#c7a363",
     "wire.field": "#e8913a", "wire.other": "#a1a1a1",
+    # Gamma reskin (glass-look judges, 2026-12-15): wires are neutral; cyan only while data flows (cooking); the
+    # data type stays on the socket shapes and colours at each end
+    "wire.idle": "rgba(196, 210, 222, 0.62)", "wire.live": "#38e0ff", "wire.halo": "rgba(5, 9, 13, 0.85)",
     "font.label": "Rajdhani, 'Segoe UI', sans-serif",
     "font.readout": "'JetBrains Mono', 'Cascadia Mono', Consolas, 'DejaVu Sans Mono', monospace",
 }
@@ -101,7 +104,8 @@ SOCKET = 11.0
 FLAG_W, FLAG_H, FLAG_GAP = 15.0, 18.0, 2.0
 SCRUB_H = 26.0
 PREVIEW_H = 88.0
-STORY_LINES = {"far": 0, "mid": 2, "near": 3}
+STORY_LINES = {"far": 0, "mid": 0, "near": 2}  # title only at mid; the sentence is the hover card (Gamma reskin)
+ERROR_LINES = 2  # a broken node still says why, in red, at every level but far
 SIZES = {"title": 15, "type": 12, "story": 14, "io": 13, "foot": 12, "flag": 12, "param": 13, "field": 12,
          "pill": 12, "far.title": 16, "far.foot": 14}
 
@@ -403,11 +407,13 @@ def layout(node: dict, status: dict, lod: str, tokens: dict, ntype: dict | None 
         fm = QFontMetricsF(font(tokens, SIZES["story"]))
         fmb = QFontMetricsF(font(tokens, SIZES["story"], bold=True))
         parts = story_parts(node, status)
-        lines = wrap(parts, w - 2 * PAD, fm, fmb, STORY_LINES[lod]) if parts else []
+        broken = bool(status.get("error") or status.get("upstream_error"))
+        most = max(STORY_LINES[lod], ERROR_LINES if broken else 0)
+        lines = wrap(parts, w - 2 * PAD, fm, fmb, most) if parts and most else []
         lh = fm.height() * 1.08
-        lay.story = QRectF(PAD, y + 6, w - 2 * PAD, lh * len(lines))
+        lay.story = QRectF(PAD, y + (6 if lines else 0), w - 2 * PAD, lh * len(lines))
         lay.story_lines = lines
-        y = lay.story.bottom() + 2
+        y = lay.story.bottom() + (2 if lines else 0)
     if lod == "near":
         fits = 3 if math.isinf(room) else max(0, min(3, int(room // SCRUB_H)))
         for k in key_params(node, ntype, limit=fits) if fits else ():
@@ -487,11 +493,10 @@ def paint_node(p: QPainter, node: dict, status: dict, lay: Layout, tokens: dict,
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
     body = card_path(lay)
-    # shadow: a few soft layers below and behind
-    for i, a in ((10, 0.10), (6, 0.14), (3, 0.20)):
-        sh = colour(t, "nodecard.shadow")
-        sh.setAlphaF(a)
-        p.fillPath(card_path(lay, i * 0.6).translated(0, i * 0.8), sh)
+    # no drop shadow (glass tokens: no radius, no shadow): a dark keyline holds the card off the canvas instead
+    p.setPen(QPen(colour(t, "nodecard.shadow"), 1.0))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawPath(card_path(lay, 1.0))
     if node.get("subnet"):  # a subnet: a network behind the card, drawn as a second card a step back (N3)
         back = card_path(lay).translated(5, 5)
         p.fillPath(back, colour(t, "nodecard.bottom"))
@@ -534,14 +539,15 @@ def paint_node(p: QPainter, node: dict, status: dict, lay: Layout, tokens: dict,
     p.setPen(QPen(glint, 1))
     p.drawPolyline(QPolygonF([QPointF(1.5, lay.h * 0.6), QPointF(1.5, CUT + 0.6), QPointF(CUT + 0.6, 1.5),
                               QPointF(lay.w * 0.7, 1.5)]))
-    # the family's top edge (2 px), cut with the corner
+    # the family's edge: 3 px down the left side from the cut (Gamma reskin: a type-coloured edge, the icon keeps
+    # the colour too, so colour never carries the type alone)
     edge = QPainterPath()
-    edge.addPolygon(QPolygonF([QPointF(CUT, 0), QPointF(lay.w, 0), QPointF(lay.w, 2), QPointF(CUT - 2, 2)]))
+    edge.addPolygon(QPolygonF([QPointF(0, CUT), QPointF(3, CUT - 3), QPointF(3, lay.h), QPointF(0, lay.h)]))
     edge.closeSubpath()
     fam_edge = QColor(fam)
     fam_edge.setAlphaF(0.95)
     p.fillPath(edge, fam_edge)
-    _paint_header(p, node, status, lay, t, fam)
+    _paint_header(p, node, status, lay, t, fam, show_off=st.hover or st.selected)
     if lay.story_lines:
         _paint_story(p, lay, t, error=broken or bool(status.get("upstream_error")), bypassed=bypassed)
     for name, label, r, fr in lay.params:
@@ -605,7 +611,10 @@ def header(node: dict, status: dict, lay: Layout, t: dict) -> Header:
                   type_rect, type_txt if type_rect is not None else "", version, clock)
 
 
-def _paint_header(p: QPainter, node: dict, status: dict, lay: Layout, t: dict, fam: QColor) -> None:
+def _paint_header(p: QPainter, node: dict, status: dict, lay: Layout, t: dict, fam: QColor,
+                  show_off: bool = True) -> None:
+    """show_off: draw the B T D flags that are off too (hover or selected); at rest only the flags that are on
+    show, as small latched squares (glass-look judges: chip-like B T D read as a flow builder)."""
     h = lay.head
     paint_icon(p, icon_name(node), QPointF(PAD, h.center().y() - 8 + 1), fam)
     hd = header(node, status, lay, t)
@@ -633,6 +642,8 @@ def _paint_header(p: QPainter, node: dict, status: dict, lay: Layout, t: dict, f
     ff = font(t, SIZES["flag"], bold=True)
     for f, r in lay.flags.items():
         on = bool(flags.get(f))
+        if not on and not show_off:
+            continue
         if on:
             p.fillRect(r, colour(t, "nodecard.flag.bypass" if f == "bypass" else "nodecard.flag.on"))
             p.fillRect(QRectF(r.left() + 1.5, r.top() + 1.5, 4, 4), colour(t, "nodecard.flag.mark"))
@@ -735,7 +746,7 @@ def _paint_footer(p: QPainter, node: dict, status: dict, lay: Layout, t: dict, s
     counts = [] if broken else main_counts(status, node)
     for k, v in counts[:1] if far else counts:
         p.setFont(num_f)
-        p.setPen(colour(t, "nodecard.signal"))
+        p.setPen(colour(t, "nodecard.signal" if st.cooking else "nodecard.value"))  # cyan only while it cooks
         s = short_count(v)
         p.drawText(QPointF(x, base), s)
         x += nm.horizontalAdvance(s) + 4
@@ -787,9 +798,15 @@ def _ms(ms: float) -> str:
 
 # -- wires -------------------------------------------------------------------------------------------------
 def paint_wire(p: QPainter, path: QPainterPath, kind: str, tokens: dict, *, count: int | None = None,
-               faint: bool = False, selected: bool = False) -> None:
-    col = colour(tokens, "nodecard.value") if selected else colour(
-        tokens, f"wire.{kind}" if f"wire.{kind}" in NODE_TOKENS else "wire.other")
+               faint: bool = False, selected: bool = False, live: bool = False) -> None:
+    """A wire: neutral grey at rest, signal cyan only while data flows down it (live: its target cooks), white
+    when selected. Its width says how much it carries; coupling is dashed (Gamma reskin, glass-look judges)."""
+    if selected:
+        col = colour(tokens, "nodecard.value")
+    elif live:
+        col = colour(tokens, "wire.live")
+    else:
+        col = colour(tokens, "wire.idle")
     w = wire_width(count)
     if faint and not selected:
         col.setAlphaF(0.35)
@@ -815,17 +832,16 @@ def paint_pill(p: QPainter, at: QPointF, count: int, unit: str, tokens: dict) ->
     n, u = short_count(count), unit_word(unit, count)
     w = nm.horizontalAdvance(n) + 4 + um.horizontalAdvance(u) + 12
     r = QRectF(at.x() - w / 2, at.y() - 9, w, 18)
-    p.fillRect(r, colour(tokens, "nodecard.pill"))
-    p.setPen(QPen(colour(tokens, "nodecard.pill.edge"), 1))
-    p.setBrush(Qt.BrushStyle.NoBrush)
-    p.drawRect(r.adjusted(0.5, 0.5, -0.5, -0.5))
+    # plain words on the wire, no pill (glass-look judges): a dark halo under the glyphs keeps them legible
     base = r.center().y() + nm.ascent() / 2 - 1
-    p.setFont(nf)
-    p.setPen(colour(tokens, "nodecard.signal"))
-    p.drawText(QPointF(r.left() + 6, base), n)
-    p.setFont(uf)
-    p.setPen(colour(tokens, "nodecard.key"))
-    p.drawText(QPointF(r.left() + 6 + nm.horizontalAdvance(n) + 4, base), u)
+    halo = QPen(colour(tokens, "wire.halo"), 3.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                Qt.PenJoinStyle.RoundJoin)
+    for f, x, txt, key in ((nf, r.left() + 6, n, "nodecard.value"),
+                           (uf, r.left() + 6 + nm.horizontalAdvance(n) + 4, u, "nodecard.key")):
+        glyphs = QPainterPath()
+        glyphs.addText(QPointF(x, base), f, txt)
+        p.strokePath(glyphs, halo)
+        p.fillPath(glyphs, colour(tokens, key))
     return r
 
 

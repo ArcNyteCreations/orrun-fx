@@ -17,9 +17,10 @@ commands, so an agent can do everything the editor can.
 
 from __future__ import annotations
 
+import functools
 from concurrent.futures import ThreadPoolExecutor
 
-from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
     QFontMetricsF,
@@ -44,6 +45,7 @@ from . import node_decor as D
 from . import node_zones as NZ
 from ..core import zones as Z
 from .theme import TOKENS
+from .ui_results import UiResults
 
 NODE_W = L.W["mid"]  # the default (mid) width; far nodes are narrower, near ones the same
 SOCKET_R = L.SOCKET / 2
@@ -182,6 +184,10 @@ class NodeItem(QGraphicsItem):
             tip = f"⚠ {self.status['error']}\n\n{tip}"
         elif self.status.get("upstream_error"):
             tip = f"Waiting on {self.status['upstream_error']!r}, which does not cook\n\n{tip}"
+        else:  # the card shows its title only: what it does now is the first line on hover (Gamma reskin)
+            story = "".join(str(part[0]) for part in L.story_parts(self.node, self.status) if part)
+            if story and story != tip:
+                tip = f"{story}\n\n{tip}"
         if self.status.get("time_dependent"):
             tip += "\n\nChanges over time (keyframes or expressions)"
         self._base_tip = tip
@@ -255,7 +261,9 @@ class NodeItem(QGraphicsItem):
                 continue
             for n, c in socks.items():
                 label = self.node.get("socket_labels", {}).get(n, n)
-                words = fm.horizontalAdvance(label) + L.PAD + 6  # the words, from the dot side
+                # the words, from the dot side; never past 40% of the card, so its middle always grabs the node
+                # (a mid card has no story line, and its middle is an io row; wide fonts reached it on Windows)
+                words = min(fm.horizontalAdvance(label) + L.PAD + 6, w * 0.4)
                 on_words = local.x() <= words if is_input else local.x() >= w - words
                 if abs(local.y() - c.y()) < row / 2 and on_words and -SOCKET_R * 2 <= local.x() <= w + SOCKET_R * 2:
                     return n, is_input
@@ -279,10 +287,12 @@ class NodeItem(QGraphicsItem):
     def hoverEnterEvent(self, e):
         self._hover = True
         self.look.hover = True
+        self.update()  # the flags that are off show while the pointer is on the card
 
     def hoverLeaveEvent(self, e):
         self._hover = False
         self.look.hover = False
+        self.update()
 
     def hoverMoveEvent(self, e):
         f = self.flag_at(e.pos())
@@ -432,7 +442,7 @@ class EdgeItem(QGraphicsPathItem):
         got = self.carried()
         t = _tokens()
         L.paint_wire(p, self.path(), self.type, t, count=got[0] if got else None, faint=self.faint,
-                     selected=self.isSelected() or getattr(self, "hint", False))
+                     selected=self.isSelected() or getattr(self, "hint", False), live=self.dot is not None)
         if self.dot is not None:
             at = self.path().pointAtPercent(self.dot)
             p.setPen(Qt.PenStyle.NoPen)
@@ -451,10 +461,6 @@ def wire(a: QPointF, b: QPointF) -> QPainterPath:
     return L.wire_path(a, b, WIRE_STYLE)
 
 
-class _PreviewSignal(QObject):
-    done = Signal(object, object)  # (node, content key), QImage or None
-
-
 _POOL: ThreadPoolExecutor | None = None
 
 
@@ -467,7 +473,7 @@ def _pool() -> ThreadPoolExecutor:
     return _POOL
 
 
-def _draw_preview(provider, key: tuple, scale: float, out: _PreviewSignal) -> None:
+def _draw_preview(provider, key: tuple, scale: float, deliver) -> None:
     """Draw one node's preview off the UI thread; the geometry comes from the view's preview_provider."""
     img = None
     try:
@@ -476,13 +482,10 @@ def _draw_preview(provider, key: tuple, scale: float, out: _PreviewSignal) -> No
             img = L.preview_image(geo, int(L.W["near"] - 2 * L.PAD), int(L.PREVIEW_H), scale)
     except Exception:  # noqa: BLE001 - a preview never breaks the editor; the node says "no preview"
         img = None
-    try:
-        out.done.emit(key, img)
-    except RuntimeError:  # the view closed while this was drawing
-        pass
+    deliver(key, img)  # UiResults.post: queued to the view, dropped if the view closed while this was drawing
 
 
-def _draw_inset(provider, key: tuple, scale: float, out: _PreviewSignal) -> None:
+def _draw_inset(provider, key: tuple, scale: float, deliver) -> None:
     """The full view's shot inset: the display node's result, a bigger preview drawn the same way."""
     img = None
     try:
@@ -491,10 +494,7 @@ def _draw_inset(provider, key: tuple, scale: float, out: _PreviewSignal) -> None
             img = L.preview_image(geo, int(NN.INSET_W - 16), int(NN.INSET_H - 36), scale)
     except Exception:  # noqa: BLE001 - the inset says "no view" instead
         img = None
-    try:
-        out.done.emit(key, img)
-    except RuntimeError:
-        pass
+    deliver(key, img)
 
 
 class NodeView(QGraphicsView):
@@ -555,8 +555,8 @@ class NodeView(QGraphicsView):
         self._preview_on: dict[str, bool] = {}  # P per node; unset = on unless the node is heavy
         self._previews: dict[tuple, object] = {}  # (node, content key) -> QImage
         self._preview_jobs: set[tuple] = set()
-        self._preview_done = _PreviewSignal(self)
-        self._preview_done.done.connect(self._on_preview)
+        self._previews_back = UiResults(self, name="node-previews")  # worker previews come back queued (issue 388)
+        self._preview_done = functools.partial(self._previews_back.post, self._on_preview)
         self._scrub: dict | None = None  # a scrub field being dragged
         self._typing: QLineEdit | None = None
         self._cooking: set[str] = set()
@@ -631,7 +631,7 @@ class NodeView(QGraphicsView):
         if named is not None and len(set(self.boxes) - named) == 1:  # Shift+O: type the new box's name
             self._name_new_box = None
             bid = next(iter(set(self.boxes) - named))
-            QTimer.singleShot(0, lambda: bid in self.boxes and self.rename_box(self.boxes[bid]))
+            QTimer.singleShot(0, self, lambda: bid in self.boxes and self.rename_box(self.boxes[bid]))
         self._syncing = False
         items = self.scene().itemsBoundingRect()
         r = items.adjusted(-400, -300, 400, 300)
@@ -2088,7 +2088,7 @@ class NodeView(QGraphicsView):
 
         search.textChanged.connect(filter_)
         search.returnPressed.connect(pick_first)
-        m.aboutToShow.connect(lambda: QTimer.singleShot(0, search.setFocus))
+        m.aboutToShow.connect(lambda: QTimer.singleShot(0, search, search.setFocus))
         m.setToolTipsVisible(True)
         return m
 

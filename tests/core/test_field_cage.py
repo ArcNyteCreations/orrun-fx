@@ -339,21 +339,50 @@ def test_field_cage_creases_survive_welding_split_points():
     assert len(c.verts) == 8 and len(c.creases) == 12, "welded to a box, every edge still sharp"
 
 
-def test_the_display_mesh_of_a_cage_is_its_own_surface_with_sharp_creases():
-    from orrunfx.core.field_nodes import cage_surface, preview_geometry
+def test_a_cage_is_viewed_through_bricks_like_any_field_and_keeps_its_creases_sharp():
+    """The viewport traces a cage from its brick store (a field is never meshed for viewing): the store's surface
+    lies on the cage's exact surface, and its creases get sharp-edge planes so they trace crisp, not rolled."""
+    from orrunfx.core.field_nodes import PREVIEW_RESOLUTION, preview_geometry, view_bricks
 
     e = _caged()
     n = e.field_edit_op("hull_edit", "move", "hull.+x+y+z", [0, 0, 0.01])["node"]
     e.field_edit_op(n, "extrude", "hull.+x", 0.03)
     f = e.field(n)
     g = preview_geometry(f)
-    assert g is cage_surface(f) or g.count("prim") == cage_surface(f).count("prim")
-    assert set(g.attrib("prim", "shape").reshape(-1)) == {"hull"}
-    # the points lie on the surface the field measures (no mesher error), within the field's own accuracy
-    assert np.abs(f.distance(g.P)).max() < 2e-5
-    # a box promoted to a cage keeps its creases: every face's points are its own (24 corners, not 8)
+    assert g.count("point") > 1000 and set(g.attrib("point", "shape").reshape(-1)) == {"hull"}
+    lo, hi = f.bounds()
+    cell = float(np.max(np.asarray(hi) - np.asarray(lo))) / PREVIEW_RESOLUTION
+    assert np.abs(f.distance(g.P)).max() < 0.5 * cell  # on the cage's own surface, within half a cell
+    # a box promoted to a cage keeps its 12 creases: the traced store carries sharp-edge planes along them
     e2 = _caged()
-    n2 = e2.field_edit_op("hull_edit", "move", "hull.+x+y+z", [0, 0, 0.0])["node"]
-    g2 = cage_surface(e2.field(n2))
-    N = g2.attrib("point", "N")
-    assert np.all(np.abs(N).max(axis=1) > 0.999), "flat faces shade flat right up to the crease"
+    f2 = e2.field("hull_edit")
+    st = view_bricks(f2, PREVIEW_RESOLUTION, True)
+    assert len(st.levels[0].edge_cell) > 100
+    lo, hi = (np.asarray(v, np.float64) for v in f2.bounds())
+    c, h = (lo + hi) / 2, (hi - lo) / 2
+    rng = np.random.default_rng(3)
+    q = c + h * rng.uniform(-1, 1, (20000, 3))
+    q[:, 0] = c[0] + h[0] * 0.999  # near the +x face, sweeping into its edges
+    q[:, 1] = c[1] + h[1] * rng.choice([-0.999, 0.999], len(q))
+    err = np.abs(st.sample_sdf(q) - f2.distance(q)) / (2 * h.max() / PREVIEW_RESOLUTION)
+    assert np.percentile(err, 99) < 0.1, "crease corners trace sharp"
+
+def test_the_core_builds_a_cage_from_its_subdivided_mesh_like_the_recipe():
+    """Bricks are built in the compiled core: a cage compiles to a "mesh" node (exact BVH distance, pseudonormal
+    sign) beside the program, round as an offset, and matches the recipe's own distance."""
+    from orrunfx.core import native
+    from orrunfx.unified import sdf_native
+
+    if not native.wants("sdf_eval", None):
+        pytest.skip("compiled core not built")
+    e = _caged()
+    n = e.field_edit_op("hull_edit", "extrude", "hull.+x", 0.02)["node"]
+    for f in (e.field(n), e.field("hull_edit")):
+        assert sdf_native.compile_model(f) is None, "a cage needs the mesh list"
+        meshes: list = []
+        prog = sdf_native.compile_model(f, meshes)
+        assert prog is not None and len(meshes) == 1
+        lo, hi = (np.asarray(v, np.float64) for v in f.bounds())
+        q = np.random.default_rng(2).uniform(lo - 0.02, hi + 0.02, (20000, 3))
+        got = sdf_native.distance(f, prog, None, meshes)(q)
+        np.testing.assert_allclose(got, f.distance(q), atol=1e-9)

@@ -79,7 +79,13 @@ def test_three_zoom_levels_with_a_little_slack(view):
 
 def test_node_says_what_it_does_and_what_came_out(view):
     it = view.items_by_id["g"]
-    assert "".join(t for line in it.lay.story_lines for t, _ in line).startswith("10 × 10 points")
+    # Gamma reskin (glass-look judges, 2026-12-15): the card shows its title only at mid; the sentence is the first
+    # line of the hover tip, and the near level still writes it on the card
+    assert it.toolTip().startswith("10 × 10 points")
+    near = L.layout(it.node, it.status, "near", L.NODE_TOKENS)
+    assert "".join(t for line in near.story_lines for t, _ in line).startswith("10 × 10 points")
+    if it.lod == "mid":
+        assert not it.lay.story_lines
     assert L.main_counts(it.status, it.node) == [("points", 100), ("faces", 81)]
     assert it.status["kept"] == "memory" and it.status["cook_ms"] >= 0
 

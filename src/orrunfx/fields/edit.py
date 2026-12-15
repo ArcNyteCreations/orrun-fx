@@ -372,6 +372,8 @@ def _move_face(w: _Work, feat: F.Feature, d: float) -> None:
             raise OpError(f"{feat.name} is a side of a knife cut: push its cap ({shape}.+z or .-z) instead")
         grow("depth", delta)
         shift[2] = 0.5 * delta * (1.0 if role[0] == "+" else -1.0)
+        if f"{shape}/hole" in w.r.nodes:
+            _follow_cap(w, shape, n, role, R, t, s, shift)
     elif role in F.BOX_FACES and k == "box":
         ax, sgn = "xyz".index(role[1]), (1.0 if role[0] == "+" else -1.0)
         size = [float(v) for v in n["size"]]
@@ -399,6 +401,28 @@ def _move_face(w: _Work, feat: F.Feature, d: float) -> None:
         tr = n.setdefault("transform", {})
         tr["translate"] = [float(v) for v in t + s * (R @ shift)]
     w.put(shape, n)
+
+
+def _follow_cap(w: _Work, shape: str, n: dict, role: str, R, t, s: float, shift: np.ndarray) -> None:
+    """Keep a knife region's hole starting at its cut-side cap: the hole runs from the cap out past the face, so
+    the pocket's walls and floor are one solid's surface (no flush seam inside the part under the floor or the
+    walls, which reads as specks along the edges)."""
+    h = w.node(f"{shape}/hole")
+    _, th, _ = F.frame(h)
+    z = R[:, 2]
+    sgn = 1.0 if float((th - t) @ z) > 0 else -1.0
+    if role != ("+z" if sgn > 0 else "-z"):
+        return  # the far cap: the hole stays where it is
+    tp = t + s * (R @ shift)
+    cap = tp + sgn * 0.5 * s * float(n["depth"]) * z
+    outer = th + sgn * 0.5 * s * float(h["depth"]) * z
+    length = float((outer - cap) @ (sgn * z))
+    if length <= 1e-6 * s * float(n["depth"]):  # pushed out past the hole's far end: no hole is needed there
+        length = 1e-6 * s * float(n["depth"])
+        outer = cap + sgn * length * z
+    h["depth"] = length / s
+    h.setdefault("transform", {})["translate"] = [float(v) for v in 0.5 * (cap + outer)]
+    w.put(f"{shape}/hole", h)
 
 
 def _move_part(w: _Work, shape: str, vec) -> None:
@@ -616,14 +640,13 @@ def _knife(w: _Work, feat: F.Feature, opid: str, path: list[np.ndarray]) -> None
     if s != 1.0:
         xf["scale"] = s
     pl = [[round(float(a), 9), round(float(b), 9)] for a, b in poly]
-    # the hole runs from just inside the far face out past the cut face: the far face can still grow (or the
-    # face around the cut be pushed out) without opening or closing the region
+    # the hole runs from the region's cut-side cap out past the face (pushing the cap moves its start along,
+    # _follow_cap), so a pocket's floor and walls are the surface of one solid, with no flush seam inside
     sgn = 1.0 if role[0] == "+" else -1.0
-    eps = 1e-4 * depth
-    zc = sgn * (1.5 * depth + 0.5 * eps)
+    zc = sgn * 2.0 * depth
     hx_ = copy.deepcopy(xf)
     hx_["translate"] = [float(v) for v in t + s * (R @ (L @ np.array([0.0, 0.0, zc])))]
-    w.put(f"{opid}/hole", {"kind": "profile", "mode": "extrude", "points": pl, "depth": 4.0 * depth - eps,
+    w.put(f"{opid}/hole", {"kind": "profile", "mode": "extrude", "points": pl, "depth": 3.0 * depth,
                            "transform": hx_}, True)  # fmt: skip
     w.put(opid, {"kind": "profile", "mode": "extrude", "points": pl, "depth": depth, "named": True,
                  "transform": copy.deepcopy(xf)}, True)  # fmt: skip

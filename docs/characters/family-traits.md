@@ -12,6 +12,7 @@ A **species** lists a character's traits and how heritable each is. A human (MHR
 |---|---|---|
 | Face regions | face shape, brow, eyes, inner eye corners, nose bridge, nose tip, philtrum, lips, ears, jaw and chin, cheekbones, hairline | soft regions of the body mesh; the masks add up to one on every vertex, so a body is exactly the sum of its regions |
 | Body | build (region), bone proportions (one translation per body part, blended through the skin weights), height (metres) | proportions move the face as one piece, so regions from different parents never tear apart |
+| Friction ridges | ridge breadth (mm, 0.38-0.6, h 0.9), whorl and arch tendencies (fingertip pattern odds, h 0.8) | numbers; C2's detail recipe reads them (docs/characters/C2.md) |
 | Colours | skin as melanin (volume fraction, inherited in log space) and eumelanin share; eye colour, hair colour (CIE Lab); undertone; freckling and moles (densities for the brick skin's seeded marks) | numbers |
 
 **Skin is stored as melanin, Lab is derived** (family format `splatchar-family/2`). The renderer's skin model
