@@ -175,6 +175,8 @@ class CharacterPose:
     shell: object  # orrunrender.shell.ShellMap
     last: PosedSheet | None = None
     rest_inside: np.ndarray | None = None  # sheet vertices inside other skin at rest (contact leaves them)
+    contact_reach: float = 0.02  # how far a vertex inside other skin looks for the skin it went in at
+    contact_method: str = "nearest"  # or "ray" (resolve_contact)
 
     @classmethod
     def build(
@@ -245,7 +247,8 @@ class CharacterPose:
             faces = np.asarray(self.surface.faces, np.int64)
             if self.rest_inside is None:
                 self.rest_inside = inside_other_skin(self.surface.points, faces)
-            full, push, res, it = resolve_contact(full, faces, skip=self.rest_inside)
+            full, push, res, it = resolve_contact(full, faces, skip=self.rest_inside, reach=self.contact_reach,
+                                                  method=self.contact_method)
         v = full[self.keep]
         sh = self.shell
         fine = sh.fine(v)
@@ -314,21 +317,35 @@ def inside_other_skin(verts, tris, at=None, normals=None, eps: float = CONTACT_E
     dev = "cpu"
     pts = wp.array(v.astype(np.float32), dtype=wp.vec3, device=dev)
     mesh = wp.Mesh(points=pts, indices=wp.array(np.asarray(tris, np.int32).ravel(), dtype=int, device=dev))
-    out = wp.zeros(len(p), dtype=int, device=dev)
-    wp.launch(
-        _KERNEL,
-        dim=len(p),
-        device=dev,
-        inputs=[
-            mesh.id,
-            wp.array(p.astype(np.float32), dtype=wp.vec3, device=dev),
-            wp.array(n.astype(np.float32), dtype=wp.vec3, device=dev),
-            float(eps),
-            float(reach),
-            out,
-        ],
-    )
-    return out.numpy().astype(bool)
+
+    def run(sl):
+        out = wp.zeros(sl.stop - sl.start, dtype=int, device=dev)
+        wp.launch(
+            _KERNEL,
+            dim=sl.stop - sl.start,
+            device=dev,
+            inputs=[
+                mesh.id,
+                wp.array(p[sl].astype(np.float32), dtype=wp.vec3, device=dev),
+                wp.array(n[sl].astype(np.float32), dtype=wp.vec3, device=dev),
+                float(eps),
+                float(reach),
+                out,
+            ],
+        )
+        return out.numpy().astype(bool)
+
+    # Warp's CPU launches are single-threaded and release the GIL: split the points over the cores
+    import os
+    from concurrent.futures import ThreadPoolExecutor
+
+    k = max(1, min(8, os.cpu_count() or 1)) if len(p) > 20_000 else 1
+    cuts = np.linspace(0, len(p), k + 1).astype(int)
+    parts = [slice(int(a), int(b)) for a, b in zip(cuts[:-1], cuts[1:], strict=True) if b > a]
+    if len(parts) <= 1:
+        return run(slice(0, len(p))) if len(p) else np.zeros(0, bool)
+    with ThreadPoolExecutor(len(parts)) as ex:
+        return np.concatenate(list(ex.map(run, parts)))
 
 
 def closest_on_triangles(p: np.ndarray, a: np.ndarray, b: np.ndarray, c: np.ndarray) -> np.ndarray:
@@ -362,6 +379,69 @@ def closest_on_triangles(p: np.ndarray, a: np.ndarray, b: np.ndarray, c: np.ndar
     return out
 
 
+def _ray_kernel():
+    import warp as wp
+
+    @wp.kernel
+    def back_hit(mesh: wp.uint64, p: wp.array(dtype=wp.vec3), n: wp.array(dtype=wp.vec3), reach: float,
+                 depth: wp.array(dtype=float), target: wp.array(dtype=wp.vec3)):
+        """From a vertex inside other skin, back along its own normal to the first face that faces against it:
+        where it went in."""
+        i = wp.tid()
+        d = -n[i]
+        o = p[i] + d * 0.00002
+        travelled = float(0.00002)
+        depth[i] = -1.0
+        for _k in range(8):
+            q = wp.mesh_query_ray(mesh, o, d, reach - travelled)
+            if not q.result:
+                return
+            hit = o + d * q.t
+            if wp.dot(q.normal, n[i]) < -0.2:
+                depth[i] = travelled + q.t
+                target[i] = hit
+                return
+            o = hit + d * 0.00002
+            travelled = travelled + q.t + 0.00002
+
+    return back_hit
+
+
+_RAY = None
+
+
+def penetration_ray(verts, tris, normals=None, eps: float = CONTACT_EPS, reach: float = 0.02):
+    """``penetration`` found by a ray per vertex instead of the nearest opposing face: from a vertex inside other
+    skin back along its normal to the first face that faces against it (pressed skin lies along the normals, so
+    this is the same point within the contact's tolerance; Warp BVH, linear in the vertices inside)."""
+    import warp as wp
+
+    global _RAY
+    if _RAY is None:
+        _RAY = _ray_kernel()
+    v = np.asarray(verts, np.float64)
+    tris = np.asarray(tris, np.int64)
+    n = vertex_normals(v, tris) if normals is None else normals
+    ins = np.nonzero(inside_other_skin(v, tris, normals=n, eps=eps))[0]
+    depth = np.zeros(len(v))
+    target = np.full((len(v), 3), np.nan)
+    if not len(ins):
+        return depth, target
+    dev = "cpu"
+    mesh = wp.Mesh(points=wp.array(v.astype(np.float32), dtype=wp.vec3, device=dev),
+                   indices=wp.array(tris.astype(np.int32).ravel(), dtype=int, device=dev))
+    dd = wp.zeros(len(ins), dtype=float, device=dev)
+    tt = wp.zeros(len(ins), dtype=wp.vec3, device=dev)
+    wp.launch(_RAY, dim=len(ins), device=dev,
+              inputs=[mesh.id, wp.array(v[ins].astype(np.float32), dtype=wp.vec3, device=dev),
+                      wp.array(n[ins].astype(np.float32), dtype=wp.vec3, device=dev), float(reach), dd, tt])
+    d = dd.numpy().astype(np.float64)
+    ok = d > 0
+    depth[ins[ok]] = d[ok]
+    target[ins[ok]] = tt.numpy()[ok]
+    return depth, target
+
+
 def penetration(verts, tris, normals=None, eps: float = CONTACT_EPS, reach: float = 0.02):
     """Skin inside other skin: per sheet vertex its depth (m; 0 outside) and the point it went in at (the
     closest point of the skin it is inside: the nearest face within ``reach`` facing against its own normal,
@@ -380,17 +460,38 @@ def penetration(verts, tris, normals=None, eps: float = CONTACT_EPS, reach: floa
     fn = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])
     fn /= np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-300)
     cen = T.mean(1)
-    rad = np.linalg.norm(T - cen[:, None], axis=2).max()
-    cand = cKDTree(cen).query_ball_point(v[ins], reach + rad)
-    for k, i in enumerate(ins):
-        f = np.asarray(cand[k], np.int64)
-        f = f[fn[f] @ n[i] < -0.2]
+    fr = np.linalg.norm(T - cen[:, None], axis=2).max(1)
+    # a face can hold the closest point only if its centroid is within reach + its own radius: two trees, one for
+    # the ordinary faces (search radius from their 99th percentile) and one for the few big (stretched) ones
+    cut = float(np.percentile(fr, 99))
+    tiers = []
+    for sel in (fr <= cut, fr > cut):
+        idx = np.nonzero(sel)[0]
+        if len(idx):
+            tiers.append((cKDTree(cen[idx]), idx, reach + float(fr[idx].max())))
+    # vectorised over (vertex, candidate face) pairs, in chunks of vertices
+    step = 256
+    for s0 in range(0, len(ins), step):
+        chunk = ins[s0:s0 + step]
+        vis, fs = [], []
+        for tree, idx, r in tiers:
+            cand = tree.query_ball_point(v[chunk], r)
+            cnt = np.array([len(c) for c in cand])
+            if cnt.sum():
+                vis.append(np.repeat(chunk, cnt))
+                fs.append(idx[np.concatenate([np.asarray(c, np.int64) for c in cand if len(c)])])
+        if not vis:
+            continue
+        vi, f = np.concatenate(vis), np.concatenate(fs)
+        ok = (fn[f] * n[vi]).sum(1) < -0.2  # faces facing against the vertex: the other skin
+        vi, f = vi[ok], f[ok]
         if not len(f):
             continue
-        q = closest_on_triangles(np.broadcast_to(v[i], (len(f), 3)), T[f, 0], T[f, 1], T[f, 2])
-        dd = np.linalg.norm(q - v[i], axis=1)
-        j = int(np.argmin(dd))
-        depth[i], target[i] = dd[j], q[j]
+        q = closest_on_triangles(v[vi], T[f, 0], T[f, 1], T[f, 2])
+        dd = np.linalg.norm(q - v[vi], axis=1)
+        order = np.lexsort((dd, vi))  # by vertex, nearest first
+        first = order[np.r_[True, vi[order][1:] != vi[order][:-1]]]
+        depth[vi[first]], target[vi[first]] = dd[first], q[first]
     return depth, target
 
 
@@ -412,19 +513,23 @@ def resolve_contact(
     iters: int = CONTACT_ITERS,
     smooth: int = CONTACT_SMOOTH,
     skip=None,
+    reach: float = 0.02,
+    method: str = "nearest",
 ) -> tuple[np.ndarray, np.ndarray, float, int]:
     """Skin pressed against skin: every vertex inside another part of the closed sheet moves half way to the
     point it went in at (the other side moves the other half), the pushes smoothed over ``smooth`` rings of
     neighbours (so the contact patch flattens evenly instead of crumpling), until none is more than ``tol``
     inside. ``skip``: vertices already inside other skin at rest (folds the body has at rest: eyelids, lips), never
-    pushed. Returns (vertices, push per vertex (m), the deepest left, iterations)."""
+    pushed. ``method``: ``nearest`` (the nearest opposing face, ``penetration``) or ``ray`` (``penetration_ray``,
+    for whole hands). Returns (vertices, push per vertex (m), the deepest left, iterations)."""
+    pen = penetration_ray if method == "ray" else penetration
     v = np.array(verts, np.float64)
     tris = np.asarray(tris, np.int64)
     a, deg = _neighbours(len(v), tris)
     push = np.zeros(len(v))
     res = 0.0
     for it in range(1, iters + 1):
-        d, tgt = penetration(v, tris)
+        d, tgt = pen(v, tris, reach=reach)
         if skip is not None:
             d[skip] = 0.0
         res = float(d.max(initial=0.0))
@@ -437,7 +542,7 @@ def resolve_contact(
             dv = 0.5 * dv + 0.5 * (a @ dv) / np.maximum(deg, 1)[:, None]
         v += dv
         push += np.linalg.norm(dv, axis=1)
-    d = penetration(v, tris)[0]
+    d = pen(v, tris, reach=reach)[0]
     if skip is not None:
         d[skip] = 0.0
     return v, push, float(d.max(initial=0.0)), iters
