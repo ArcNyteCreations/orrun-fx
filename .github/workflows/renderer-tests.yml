@@ -23,7 +23,7 @@ jobs:
   test:
     name: renderer tests (CPU, Cycles agreement)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 40  # lavapipe film-mode tests (tests/test_slang.py) add ~8 min
     defaults:
       run:
         working-directory: experimental/orrun-render

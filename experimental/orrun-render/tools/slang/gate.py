@@ -1,6 +1,7 @@
 """The FR1 gates on the 4090 report (bench.py's report.json): fails the job when one breaks. Vulkan only (the
 shipped target); D3D12 numbers are printed, not gated.
-- quality: Slang's FLIP against the 4096-spp Warp reference stays within Warp's own noise floor (+2%, +1e-4)
+- quality: Slang's FLIP against the 4096-spp Warp reference stays within Warp's own noise floor (+2%, +1e-4), for
+  the FR1-FR3 cases and the FR6 film cases (FilmRenderer: meshes, lamps, skin SSS + tiles, volume, spectral)
 - speed: >= 3x Warp samples/s on the 10k-instance 1080p scene
 - compile: cold compile of the whole renderer to its first frame < 60 s"""
 from __future__ import annotations
@@ -13,7 +14,14 @@ from pathlib import Path
 def main() -> int:
     rep = json.loads(Path(sys.argv[1]).read_text())
     bad = []
-    for row in rep.get("flip", []):
+    flip = rep.get("flip")
+    if not isinstance(flip, list):
+        bad.append(f"flip: no rows ({(flip or {}).get('error')})")
+        flip = []
+    film = rep.get("film") or {}
+    if "film" in rep and not film.get("flip"):
+        bad.append(f"film: no rows ({film.get('error')})")
+    for row in flip + (film.get("flip") or []):
         floor, got = row.get("warp_noise_floor"), row.get("vulkan_vs_ref")
         if floor is None or got is None:
             bad.append(f"flip {row.get('case')}: missing ({row.get('vulkan_error') or row.get('error')})")

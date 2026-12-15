@@ -59,7 +59,8 @@ struct LampInfo
     float p_sun;      // chance NEE picks the sun
     int env_lg;
     int lt_depth;     // light tree: most edges from the root to a leaf (the walks' uniform trip count)
-    int pad0, pad1, pad2;
+    int env_kind;     // spectral environment: 0 none, 1 D65-shaped (g_env_spec)
+    int pad1, pad2;
 };
 
 struct VolInfo
@@ -186,6 +187,12 @@ struct SceneRes
     // spectral tables: CIE 1931 per nm (xyz), D65 per nm
     StructuredBuffer<float4> g_cmf;
     StructuredBuffer<float> g_d65;
+    // spectral film mode (sigmoid-polynomial coefficients)
+    StructuredBuffer<float4> g_mat_refl;   // per material: reflectance coefficients xyz
+    StructuredBuffer<float4> g_mat_sss_rc; // per material: subsurface radius spectrum xyz, w = its largest RGB channel
+    StructuredBuffer<float4> g_env_spec;   // [0]: environment emitter coefficients xyz, w = scale
+    StructuredBuffer<float4> g_tex_coef;   // per colour texel: its spectrum's coefficients xyz
+    StructuredBuffer<float4> g_sp;         // rows 0-2: the uplifted primaries; 3-5: the inverse of their RGB matrix
     // render passes (render.PASS_*) and light groups
     RWStructuredBuffer<float4> g_passes;
     RWStructuredBuffer<float4> g_lg;

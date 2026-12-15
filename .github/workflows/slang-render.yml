@@ -1,5 +1,5 @@
-# The Slang renderer (experimental/orrun-render/src/orrunrender/slang) on the local RTX 4090: the FR1 gates
-# against the Warp renderer (converged FLIP within Warp's noise floor, >= 3x samples/s on 10k instances, cold
+# The Slang renderer (experimental/orrun-render/src/orrunrender/slang) on the local RTX 4090: the FR1 and FR6 film
+# gates against the Warp renderer (converged FLIP within Warp's noise floor, >= 3x samples/s on 10k instances, cold
 # compile < 60 s; tools/slang/gate.py fails the job), plus 1080p frame in a Qt native surface, SlangPy host
 # overhead, the app checks (headless render_picture, device rebuild, PyInstaller-frozen app) and the D3D12
 # portability check (printed, not gated: Vulkan ships). The lavapipe software-fallback test is in renderer-tests.
@@ -7,21 +7,23 @@ name: slang-render
 
 on:
   push:
-    branches: [main]
+    branches: [main, claude/project-thread-arz6n6]  # TEMP: film-mode 4090 runs before its PR; drop before the PR
     paths:
       - experimental/orrun-render/src/orrunrender/slang/**
+      - experimental/orrun-render/src/orrunrender/*.py  # the Warp reference and the host helpers film.py imports
       - experimental/orrun-render/tools/slang/**
       - .github/workflows/slang-render.yml
   pull_request:  # same-repo PRs only (self-hosted runner), see the job's if
     paths:
       - experimental/orrun-render/src/orrunrender/slang/**
+      - experimental/orrun-render/src/orrunrender/*.py  # the Warp reference and the host helpers film.py imports
       - experimental/orrun-render/tools/slang/**
       - .github/workflows/slang-render.yml
   workflow_dispatch:
     inputs:
       only:
         description: "bench.py sections (comma list)"
-        default: "flip,speed,compile,qt,host,app"
+        default: "flip,film,speed,compile,qt,host,app"
 
 permissions:
   contents: read
@@ -57,7 +59,7 @@ jobs:
       - name: Measure (FLIP, samples/s, compile, Qt, host overhead, app checks)
         timeout-minutes: 190
         working-directory: experimental/orrun-render/tools/slang
-        run: '"$VPY" bench.py "$GITHUB_WORKSPACE/slang-out" --apis vulkan,d3d12 --only "${{ inputs.only || ''flip,speed,compile,qt,host,app'' }}"'
+        run: '"$VPY" bench.py "$GITHUB_WORKSPACE/slang-out" --apis vulkan,d3d12 --only "${{ inputs.only || ''flip,film,speed,compile,qt,host,app'' }}"'
       - name: D3D12 portability compile-check (diagnostics, not a gate)
         if: always()
         timeout-minutes: 10
@@ -84,7 +86,7 @@ jobs:
       - name: Report
         if: always()
         run: echo "REPORT_JSON $(tr -d '\n' < "$GITHUB_WORKSPACE/slang-out/report.json")" || true
-      - name: FR1 gates (Vulkan)
+      - name: FR1 + FR6 film gates (Vulkan)
         if: ${{ !inputs.only }}
         run: '"$VPY" experimental/orrun-render/tools/slang/gate.py "$GITHUB_WORKSPACE/slang-out/report.json"'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2

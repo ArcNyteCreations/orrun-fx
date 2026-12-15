@@ -16,7 +16,7 @@ import math
 import numpy as np
 import slangpy as spy
 
-from .renderer import BUF, AS_IN, DISPATCH_W, SlangRenderer, _aabb_blas, _build, _tlas
+from .renderer import AS_IN, SlangRenderer, _aabb_blas, _build, _tlas
 
 NF = 8  # float channel slots per instance (field_gpu.NF)
 SCENE_MASK, LAMP_MASK, HERO_MASK = 0x01, 0x02, 0x04
@@ -27,7 +27,7 @@ PASS_NAMES = ("emit", "env", "diff_direct", "diff_indirect", "gloss_direct", "gl
 LAMP_DT = np.dtype([("sun_dir", "<f4", 4), ("sun_rgb", "<f4", 4), ("sun_spec", "<f4", 4), ("sun_on", "<i4"),
                     ("sun_lg", "<i4"), ("sun_kind", "<i4"), ("n_lamp_tris", "<i4"), ("lamp_base", "<i4"),
                     ("n_lights", "<i4"), ("p_sun", "<f4"), ("env_lg", "<i4"), ("lt_depth", "<i4"),
-                    ("pad", "<i4", 3)])
+                    ("env_kind", "<i4"), ("pad", "<i4", 2)])
 VOL_DT = np.dtype([(k, "<f4", 4) for k in ("org",)] + [("lo", "<i4", 4), ("dim", "<i4", 4)]
                   + [(k, "<f4", 4) for k in ("col", "kab", "col_c", "sac_c", "tint", "tint_c")])
 HERO_DT = np.dtype([(k, "<f4", 4) for k in ("clo", "chi", "org", "wlo", "whi")]
@@ -63,6 +63,7 @@ def empty_arrays() -> dict[str, np.ndarray]:
         "g_vol_dens": np.zeros(1, np.float32), "g_vol_temp": np.zeros(1, np.float32),
         "g_vol_flame": np.zeros(1, np.float32), "g_bb_tab": np.zeros((2, 4), np.float32),
         "g_cmf": np.zeros((2, 4), np.float32), "g_d65": np.zeros(2, np.float32),
+        "g_mat_refl": f4, "g_mat_sss_rc": f4, "g_env_spec": f4, "g_tex_coef": f4, "g_sp": np.zeros((6, 4), np.float32),
         "g_passes": np.zeros((1, 4), np.float32), "g_lg": np.zeros((1, 4), np.float32),
     }
 
@@ -113,9 +114,7 @@ class FilmRenderer(SlangRenderer):
     def __init__(self, scene, api: str = "vulkan", device=None, passes: bool = False, spectral: bool = False,
                  field_normals: str = "smooth", field_seam: float | None = None, field_ao: bool = False,
                  field_filter: str | None = None):
-        if spectral:
-            raise NotImplementedError("spectral film mode on Slang comes with its own kernel (not yet)")
-        self.spectral = False
+        self.spectral = bool(spectral)  # hero wavelengths, XYZ out (render_spectral_kernel)
         self.use_passes = int(bool(passes))
         self._src = scene
         geo = scene.with_lamp_geometry()
@@ -231,6 +230,8 @@ class FilmRenderer(SlangRenderer):
         self.has_mat = any(m.bsdf is not None for m in ms)
         self._fields_fr6(scene, a, stores, us)
         self._volume(scene, a, us)
+        if self.spectral:
+            self._spectral(scene, a, arrays, sss)
         # passes
         npix = self.width * self.height if hasattr(self, "width") else scene.camera.width * scene.camera.height
         self.n_groups = len(self.light_groups)
@@ -241,6 +242,57 @@ class FilmRenderer(SlangRenderer):
         cam = scene.camera
         self._px = 2.0 * math.tan(math.radians(cam.fov_deg) / 2) / max(int(cam.width), 1)
         self._flags = {"g_n_hero": self.n_hero, "g_use_passes": self.use_passes, "g_px_angle": self._px}
+
+    def _spectral(self, scene, a: dict, arrays: dict, sss: np.ndarray) -> None:
+        """render.py's spectral uploads: reflectance and emitter spectra (sigmoid-polynomial coefficients), the
+        subsurface radius spectra, tints, the sun and environment, the CIE tables and the field texels' spectra."""
+        from .. import spectral as sp
+        from ..field_gpu import uplift_texels
+        from ..render import radius_spectra
+
+        ms = scene.materials
+        a["g_mat_refl"] = _f4(sp.uplift([m.albedo for m in ms]))
+        espec = np.zeros((len(ms), 4), np.float32)
+        info = a["g_mat_info"]
+        for i, m in enumerate(ms):
+            if not m.is_emissive:
+                continue
+            if m.blackbody_k > 0:
+                info[i, 1] = 2
+                espec[i] = (m.blackbody_k, 0.0, 0.0, max(m.emission) * sp.blackbody_norm(m.blackbody_k))
+            else:
+                c, k = sp.emitter_spectrum_params(m.emission)
+                info[i, 1] = 1
+                espec[i] = (*c[0], k[0] * sp.d65_norm())
+        a["g_mat_espec"] = espec
+        rc, rk = radius_spectra(np.array([m.subsurface_radius for m in ms], np.float64))
+        a["g_mat_sss_rc"] = np.concatenate([rc, rk[:, None]], 1).astype(np.float32)
+        pms = [m.bsdf for m in ms if m.bsdf is not None]
+        for name, key in (("g_p_spec", "specular_tint"), ("g_p_coat", "coat_tint"), ("g_p_sheen", "sheen_tint")):
+            t = np.array([getattr(b, key) for b in pms] or [(1.0, 1.0, 1.0)], np.float64)
+            a[name] = _f4(sp.uplift(t))
+        lamps = a["g_lamps"]
+        rgb = np.asarray(lamps["sun_rgb"][0][:3], np.float64)
+        if lamps["sun_on"][0] and rgb.max() > 0:
+            c, k = sp.emitter_spectrum_params(rgb)
+            lamps["sun_kind"] = 1
+            lamps["sun_spec"] = (*c[0], k[0] * sp.d65_norm())
+        env = np.asarray(scene.environment, np.float64)
+        if env.max() > 0:
+            c, k = sp.emitter_spectrum_params(env)
+            lamps["env_kind"] = 1
+            a["g_env_spec"] = np.array([[*c[0], k[0] * sp.d65_norm()]], np.float32)
+        _, cmf, d65 = sp.tables()
+        a["g_cmf"] = _f4(cmf)
+        a["g_d65"] = np.asarray(d65, np.float32)
+        col = arrays["g_tex_col"].view(np.uint8).reshape(-1, 4)[:, :3]
+        a["g_tex_coef"] = _f4(uplift_texels(col)) if len(col) else np.zeros((1, 4), np.float32)
+        basis = sp.uplift(np.eye(3))
+        lam = sp.tables()[0]
+        minv = np.linalg.inv(sp.reflectance_to_srgb(sp.sigmoid_poly(basis, lam)).T)
+        g = np.zeros((6, 4), np.float32)
+        g[:3, :3], g[3:, :3] = basis, minv
+        a["g_sp"] = g
 
     def _fields_fr6(self, scene, a: dict, stores: dict, us: float) -> None:
         """FR6 field data: float tile channels (skin, recipe), relief bounds and singular points, hero instances and
@@ -452,7 +504,7 @@ class FilmRenderer(SlangRenderer):
     # -- the program and the frame ----------------------------------------------------------------------------------
     def features(self) -> dict[str, int]:
         return {"FEAT_SSS": int(self.has_sss), "FEAT_PASSES": int(bool(self.use_passes)), "FEAT_MAT": int(self.has_mat),
-                "FEAT_LAMPS": int(self.has_lamps), "FEAT_VOL": int(self.has_vol)}
+                "FEAT_LAMPS": int(self.has_lamps), "FEAT_VOL": int(self.has_vol), "FEAT_SPEC": int(self.spectral)}
 
     def _program(self):
         feats = self.features()
@@ -504,7 +556,7 @@ class FilmRenderer(SlangRenderer):
             return {k: np.zeros((h, w, 3), np.float32) for k in PASS_NAMES}
         raw = self.bufs["g_passes"].to_numpy().view(np.float32).reshape(len(PASS_NAMES), h, w, 4)[..., :3]
         raw = raw.astype(np.float64) / max(self.samples, 1)
-        return {k: self._space(raw[i], space) for i, k in enumerate(PASS_NAMES)}
+        return {k: self._space(raw[i], space, self.spectral) for i, k in enumerate(PASS_NAMES)}
 
     def light_group_images(self, space: str = "srgb") -> dict[str, np.ndarray]:
         if not self.light_groups or not self.use_passes:
@@ -512,15 +564,16 @@ class FilmRenderer(SlangRenderer):
         h, w = self.height, self.width
         raw = self.bufs["g_lg"].to_numpy().view(np.float32)[: self.n_groups * h * w * 4]
         raw = raw.reshape(self.n_groups, h, w, 4)[..., :3].astype(np.float64) / max(self.samples, 1)
-        return {g: self._space(raw[i], space) for i, g in enumerate(self.light_groups)}
+        return {g: self._space(raw[i], space, self.spectral) for i, g in enumerate(self.light_groups)}
 
     def image(self, space: str = "srgb") -> np.ndarray:
-        return self._space(super().image().astype(np.float64), space)
+        return self._space(super().image().astype(np.float64), space, self.spectral)
 
     @staticmethod
-    def _space(img: np.ndarray, space: str) -> np.ndarray:
+    def _space(img: np.ndarray, space: str, xyz: bool = False) -> np.ndarray:
+        """As Renderer.image: the RGB kernel accumulates linear Rec.709, the spectral one CIE XYZ."""
         from .. import spectral as sp
 
-        if space == "srgb":
+        if not xyz and space == "srgb":
             return img.astype(np.float32)
-        return sp.xyz_to(img @ sp.SRGB_TO_XYZ.T, space)
+        return sp.xyz_to(img if xyz else img @ sp.SRGB_TO_XYZ.T, space)

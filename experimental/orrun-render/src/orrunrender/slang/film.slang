@@ -17,6 +17,7 @@ import lights;
 import scene;
 import sss;
 import volume;
+import spectral;
 
 #ifndef FEAT_SSS
 #define FEAT_SSS 1
@@ -32,6 +33,24 @@ import volume;
 #endif
 #ifndef FEAT_VOL
 #define FEAT_VOL 1
+#endif
+#ifndef FEAT_SPEC
+#define FEAT_SPEC 0
+#endif
+
+// A path's colour: RGB (render_kernel) or four hero wavelengths (render_spectral_kernel, XYZ out)
+#if FEAT_SPEC
+typedef float4 Col;
+Col col4(float4 v) { return v; }
+float4 vol_beta(Col b) { return b; }
+float4 walk_beta(Col b) { return b; }
+float colmax(Col b) { return max(max(b.x, b.y), max(b.z, b.w)); }
+#else
+typedef float3 Col;
+Col col4(float4 v) { return v.xyz; }
+float4 vol_beta(Col b) { return float4(b, b.y); }
+float4 walk_beta(Col b) { return float4(b, 0.0); }
+float colmax(Col b) { return max(b.x, max(b.y, b.z)); }
 #endif
 
 static const float FILM_PI = 3.14159265358979;
@@ -111,17 +130,98 @@ void deposit(float3 c, int bounce, int src, int group, float3 wd, float3 wg, int
 
 float3 v3(float4 v) { return v.xyz; }
 
+// render.py deposit4: the diffuse / glossy / transmission split is per wavelength, so each part goes to XYZ on its own
+void deposit4(float4 c, float4 lam, int bounce, int src, int group, float4 wd, float4 wg, int pix, int npix)
+{
+#if FEAT_PASSES
+    if (npix == 0) return;
+    if (bounce == 0)
+        add_pass(src * npix + pix, xyz_of(c, lam));
+    else
+    {
+        int k = bounce == 1 ? 0 : 1;
+        if (wd.x < -0.5)  // the path scattered first in a volume
+        {
+            add_pass((PASS_VOL_DIR + k) * npix + pix, xyz_of(c, lam));
+            if (group >= 0) R.g_lg[group * npix + pix] = R.g_lg[group * npix + pix] + float4(xyz_of(c, lam), 0.0);
+            return;
+        }
+        // split per wavelength (rounding as split3), then to XYZ; the transmission part is what is left of the whole
+        // sample's XYZ so the three still add up to it
+        float4 a = float4(snap(wd.x), snap(wd.y), snap(wd.z), snap(wd.w));
+        float4 b = float4(snap(wg.x), snap(wg.y), snap(wg.z), snap(wg.w));
+        float4 t = float4(1.0) - wd - wg;
+        float3 xd = xyz_of(c * a, lam);
+        float3 xg = xyz_of(c * b, lam);
+        float3 xa = xyz_of(c, lam);
+        float3 xt = xa - xd - xg;
+        if (snap(t.x) + snap(t.y) + snap(t.z) + snap(t.w) == 0.0)
+        {
+            if (b.x + b.y + b.z + b.w > a.x + a.y + a.z + a.w)
+                xg = xa - xd;
+            else
+                xd = xa - xg;
+            xt = float3(0.0);
+        }
+        add_pass((PASS_DIFF_DIR + k) * npix + pix, xd);
+        add_pass((PASS_GLOSS_DIR + k) * npix + pix, xg);
+        add_pass((PASS_TRANS_DIR + k) * npix + pix, xt);
+    }
+    if (group >= 0) R.g_lg[group * npix + pix] = R.g_lg[group * npix + pix] + float4(xyz_of(c, lam), 0.0);
+#endif
+}
+
+void deposit_c(Col c, float4 lam, int bounce, int src, int group, Col wd, Col wg, int pix, int npix)
+{
+#if FEAT_SPEC
+    deposit4(c, lam, bounce, src, group, wd, wg, pix, npix);
+#else
+    deposit(c, bounce, src, group, wd, wg, pix, npix);
+#endif
+}
+
+// emitters as a path colour
+Col mat_le(int m, float4 lam)
+{
+#if FEAT_SPEC
+    return mat_emit4(m, lam);
+#else
+    return R.g_mat_emit[m].xyz;
+#endif
+}
+
+bool mat_emits(int m)
+{
+#if FEAT_SPEC
+    return R.g_mat_info[m].y != 0;
+#else
+    float3 le = R.g_mat_emit[m].xyz;
+    return dot(le, le) > 0.0;
+#endif
+}
+
+Col lamp_le_c(LampSample ls, float4 lam)
+{
+#if FEAT_SPEC
+    if (ls.m < 0) return sun_emit4(lam);
+    return mat_emit4(ls.m, lam) * ls.f;
+#else
+    return lamp_le(ls);
+#endif
+}
+
+
 int hit_mat(Hit h)
 {
     if (h.kind == 3) return R.g_inst[h.prim].mat;
     return R.g_tris[h.prim].w;
 }
 
-bool roulette(inout float3 beta, inout uint rng, int bounce)
+bool roulette(inout Col beta, inout uint rng, int bounce)
 {
     if (bounce >= 3)
     {
-        float p = min(max(beta.x, max(beta.y, beta.z)), 0.95);
+        float p = min(colmax(beta), 0.95);
         if (randf(rng) >= p) return false;
         beta = beta / p;
     }
@@ -154,7 +254,6 @@ void film_main(uint3 tid: SV_DispatchThreadID)
     int npix = width * height * R.g_use_passes;
     float aspect = float(height) / float(width);
     float tan_half = fr.cam_pos.w;
-    float3 env = fr.env.xyz;
     LampInfo la = R.g_lamps[0];
     int n_lights = la.n_lights;
     bool any_light = n_lights > 0 || la.sun_on != 0;
@@ -169,17 +268,23 @@ void film_main(uint3 tid: SV_DispatchThreadID)
         float sy = 1.0 - (float(py) + cs.y) / float(height) * 2.0;
         float3 d = normalize(fr.cam_fwd.xyz + fr.cam_right.xyz * (sx * tan_half) + fr.cam_up.xyz * (sy * tan_half * aspect));
         float3 o = fr.cam_pos.xyz;
-        float3 beta = float3(1.0);
-        float3 pw_d = float3(1.0);
-        float3 pw_g = float3(0.0);
-        float3 radiance = float3(0.0);
+        float4 lam = float4(0.0);
+#if FEAT_SPEC
+        float u0 = cs.z;
+        lam = float4(360.0 + 470.0 * u0, 360.0 + 470.0 * fmod(u0 + 0.25, 1.0), 360.0 + 470.0 * fmod(u0 + 0.5, 1.0),
+                     360.0 + 470.0 * fmod(u0 + 0.75, 1.0));
+#endif
+        Col beta = Col(1.0);
+        Col pw_d = Col(1.0);  // light-pass split of the path (per wavelength in spectral mode)
+        Col pw_g = Col(0.0);
+        Col radiance = Col(0.0);
         float pdf_bsdf = 0.0;
         float3 n_prev = float3(0.0, 0.0, 1.0);
         float4 vcol = float4(0.0);
         float4 vk = float4(0.0);
 #if FEAT_VOL
-        vcol = vol_col4(float4(0.0), 0);
-        vk = vol_k4(float4(0.0), 0);
+        vcol = vol_col4(lam, FEAT_SPEC);
+        vk = vol_k4(lam, FEAT_SPEC);
 #endif
         // what the states share
         int bounce = 0;
@@ -197,7 +302,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
         float3 x = float3(0.0);
         float3 xs = float3(0.0);
         int m = 0;
-        float3 albedo = float3(0.0);
+        Col albedo = Col(0.0);
         FieldShade fs;
         fs.ok = 0;
         fs.inst = -1;
@@ -214,13 +319,13 @@ void film_main(uint3 tid: SV_DispatchThreadID)
         // the light sample waiting on its shadow ray: c = beta * vtr * f * le * sc
         int nee_on = 0;
         int nee_next = AFTER_LAMB;
-        float3 nee_b = float3(0.0);
-        float3 nee_f = float3(0.0);
-        float3 nee_le = float3(0.0);
+        Col nee_b = Col(0.0);
+        Col nee_f = Col(0.0);
+        Col nee_le = Col(0.0);
         float nee_sc = 0.0;
         int nee_lg = -1;
-        float3 nee_pd = float3(0.0);
-        float3 nee_pg = float3(0.0);
+        Col nee_pd = Col(0.0);
+        Col nee_pg = Col(0.0);
         bool alive = true;
         for (int it = 0; alive && it < (fr.max_bounces + 2) * (SSS_MAX_STEPS + 8); it++)
         {
@@ -247,21 +352,21 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                     if (lq.ok == 1 && dot(lq.normal, d) < 0.0)
                     {
 #if FEAT_VOL
-                        vev = vol_run(o, d, 0.0, lq.t, vcol, vk, float4(0.0), 0, 0, randi(rng), float4(beta, beta.y));
+                        vev = vol_run(o, d, 0.0, lq.t, vcol, vk, lam, FEAT_SPEC, 0, randi(rng), vol_beta(beta));
                         vt = lq.t;
-                        beta = v3(vev.beta);
-                        deposit(v3(vev.le), bounce, PASS_EMIT, -1, pw_d, pw_g, pix, npix);
-                        radiance += v3(vev.le);
+                        beta = col4(vev.beta);
+                        deposit_c(col4(vev.le), lam, bounce, PASS_EMIT, -1, pw_d, pw_g, pix, npix);
+                        radiance += col4(vev.le);
 #endif
                         int lp = lq.prim;
                         int lm = R.g_tris[lp].w;
-                        float3 c = beta * R.g_mat_emit[lm].xyz * spot_factor(lm, o);
+                        Col c = beta * mat_le(lm, lam) * spot_factor(lm, o);
                         if (vev.kind != 0) c = c * 0.0;
                         float cos_l = abs(dot(lq.normal, d));
                         float pdf_l = tri_light_pdf(o, n_prev, lp, lq.t, cos_l);
                         c = c * (pdf_bsdf * pdf_bsdf / (pdf_bsdf * pdf_bsdf + pdf_l * pdf_l));
                         radiance += c;
-                        deposit(c, bounce, PASS_EMIT, R.g_mat_info[lm].x, pw_d, pw_g, pix, npix);
+                        deposit_c(c, lam, bounce, PASS_EMIT, R.g_mat_info[lm].x, pw_d, pw_g, pix, npix);
                     }
                 }
 #endif
@@ -269,10 +374,10 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                 if (vev.kind == 0)
                 {
                     float tmx = h.kind != 0 ? h.t : 1.0e30;
-                    vev = vol_run(o, d, vt, tmx, vcol, vk, float4(0.0), 0, 0, randi(rng), float4(beta, beta.y));
-                    beta = v3(vev.beta);
-                    deposit(v3(vev.le), bounce, PASS_EMIT, -1, pw_d, pw_g, pix, npix);
-                    radiance += v3(vev.le);
+                    vev = vol_run(o, d, vt, tmx, vcol, vk, lam, FEAT_SPEC, 0, randi(rng), vol_beta(beta));
+                    beta = col4(vev.beta);
+                    deposit_c(col4(vev.le), lam, bounce, PASS_EMIT, -1, pw_d, pw_g, pix, npix);
+                    radiance += col4(vev.le);
                 }
                 if (vev.kind == 2)
                 {
@@ -289,8 +394,8 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                     xs = o + vev.t * d;
                     if (bounce == 0)
                     {
-                        pw_d = float3(-1.0);
-                        pw_g = float3(0.0);
+                        pw_d = Col(-1.0);
+                        pw_g = Col(0.0);
                     }
                     nee_on = 0;
                     if (any_light)
@@ -305,8 +410,8 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                             ro = ls.o;
                             rdir = ls.wi;
                             rtmax = ls.dist * (1.0 - 1.0e-4);
-                            nee_f = float3(1.0);
-                            nee_le = lamp_le(ls);
+                            nee_f = Col(1.0);
+                            nee_le = lamp_le_c(ls, lam);
                             nee_sc = ph * tr * w / ls.pdf;
                             nee_lg = lamp_lg(ls.m);
                             nee_pd = pw_d;
@@ -319,15 +424,23 @@ void film_main(uint3 tid: SV_DispatchThreadID)
 #endif
                 if (st == ST_PATH && h.kind == 0)
                 {
-                    float3 c = beta * env;
+#if FEAT_SPEC
+                    Col c = beta * env_emit4(lam);
+#else
+                    Col c = beta * fr.env.xyz;
+#endif
                     radiance += c;
-                    deposit(c, bounce, PASS_ENV, la.env_lg, pw_d, pw_g, pix, npix);
+                    deposit_c(c, lam, bounce, PASS_ENV, la.env_lg, pw_d, pw_g, pix, npix);
 #if FEAT_LAMPS
                     if (la.sun_on != 0 && bounce > 0 && dot(d, la.sun_dir.xyz) >= la.sun_dir.w)
                     {
-                        float3 cs2 = beta * la.sun_rgb.xyz * sun_mis(bounce, pdf_bsdf);
+#if FEAT_SPEC
+                        Col cs2 = beta * sun_emit4(lam) * sun_mis(bounce, pdf_bsdf);
+#else
+                        Col cs2 = beta * la.sun_rgb.xyz * sun_mis(bounce, pdf_bsdf);
+#endif
                         radiance += cs2;
-                        deposit(cs2, bounce, PASS_EMIT, la.sun_lg, pw_d, pw_g, pix, npix);
+                        deposit_c(cs2, lam, bounce, PASS_EMIT, la.sun_lg, pw_d, pw_g, pix, npix);
                     }
 #endif
                     alive = false;
@@ -337,10 +450,9 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                 {
                     x = o + h.t * d;
                     m = hit_mat(h);
-                    float3 le = R.g_mat_emit[m].xyz;
-                    if (dot(le, le) > 0.0)
+                    if (mat_emits(m))
                     {
-                        float3 c = beta * le;
+                        Col c = beta * mat_le(m, lam);
                         if (bounce > 0)
                         {
                             float cos_l = abs(dot(h.normal, d));
@@ -348,16 +460,25 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                             c = c * (pdf_bsdf * pdf_bsdf / (pdf_bsdf * pdf_bsdf + pdf_l * pdf_l));
                         }
                         radiance += c;
-                        deposit(c, bounce, PASS_EMIT, R.g_mat_info[m].x, pw_d, pw_g, pix, npix);
+                        deposit_c(c, lam, bounce, PASS_EMIT, R.g_mat_info[m].x, pw_d, pw_g, pix, npix);
                     }
-                    albedo = R.g_mat_albedo[m].xyz;
                     fs.ok = 0;
                     fs.inst = -1;
+#if FEAT_SPEC
+                    albedo = refl4(R.g_mat_refl[m].xyz, lam);
+                    if (h.kind == 3)  // FR2: the field's tiles, a spectrum per texel blended like the RGB read
+                    {
+                        fs = field_shade(h.prim, h.fb, h.fp, h.fn, h.normal);
+                        if (fs.ok == 1 && R.g_inst[h.prim].r.x > 0) albedo = field_refl4(fs, lam);
+                    }
+#else
+                    albedo = R.g_mat_albedo[m].xyz;
                     if (h.kind == 3)  // FR2: the field's tiles
                     {
                         fs = field_shade(h.prim, h.fb, h.fp, h.fn, h.normal);
                         albedo = shade_colour(fs, albedo);
                     }
+#endif
                     if (bounce == last)
                     {
                         alive = false;
@@ -388,8 +509,13 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                             pm.metallic = rmv.y;
                         }
                         int back = dot(h.normal, d) > 0.0 ? 1 : 0;
+                        #if FEAT_SPEC
+                        cl = closures_setup(pm, albedo, refl4(R.g_p_spec[pid].xyz, lam), refl4(R.g_p_coat[pid].xyz, lam),
+                                            refl4(R.g_p_sheen[pid].xyz, lam), sssw, n, -d, back);
+#else
                         cl = closures_setup(pm, c4(albedo), R.g_p_spec[pid], R.g_p_coat[pid], R.g_p_sheen[pid], sssw, n,
                                             -d, back);
+#endif
                         n_pick = pm.transmission > 0.0 ? float3(0.0) : n;
                         nee_on = 0;
                         if (any_light)
@@ -406,16 +532,16 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                                     ro = ls.o;
                                     rdir = ls.wi;
                                     rtmax = ls.dist * (1.0 - 1.0e-4);
-                                    nee_f = ev.f.xyz;
-                                    nee_le = lamp_le(ls);
+                                    nee_f = col4(ev.f);
+                                    nee_le = lamp_le_c(ls, lam);
                                     nee_sc = tr * w / ls.pdf;
                                     nee_lg = lamp_lg(ls.m);
                                     nee_pd = pw_d;
                                     nee_pg = pw_g;
                                     if (bounce == 0)
                                     {
-                                        nee_pd = v3(safe_div4(ev.f_d, ev.f));
-                                        nee_pg = v3(safe_div4(ev.f_g, ev.f));
+                                        nee_pd = col4(safe_div4(ev.f_d, ev.f));
+                                        nee_pg = col4(safe_div4(ev.f_g, ev.f));
                                     }
                                 }
                             }
@@ -442,9 +568,9 @@ void film_main(uint3 tid: SV_DispatchThreadID)
 #if FEAT_VOL
                     vtr = vol_shadow(ro, rdir, rtmax, vcol, vk, randi(rng));
 #endif
-                    float3 c = nee_b * v3(vtr) * nee_f * nee_le * nee_sc;
+                    Col c = nee_b * col4(vtr) * nee_f * nee_le * nee_sc;
                     radiance += c;
-                    deposit(c, bounce + 1, PASS_EMIT, nee_lg, nee_pd, nee_pg, pix, npix);
+                    deposit_c(c, lam, bounce + 1, PASS_EMIT, nee_lg, nee_pd, nee_pg, pix, npix);
                 }
                 nee_on = 0;
                 if (nee_next == AFTER_VOL)
@@ -481,11 +607,11 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                         }
                         if (R.g_ao == 1) beta = beta * shade_occlusion(fs);
                     }
-                    beta = beta * bs.w.xyz;
+                    beta = beta * col4(bs.w);
                     if (bounce == 0)
                     {
-                        pw_d = bs.pd.xyz;
-                        pw_g = bs.pg.xyz;
+                        pw_d = col4(bs.pd);
+                        pw_g = col4(bs.pg);
                     }
                     if (bs.sss == 1)
                     {
@@ -536,7 +662,6 @@ void film_main(uint3 tid: SV_DispatchThreadID)
 #if FEAT_SSS
                 float4 msss = R.g_mat_sss[m];
                 float sss_w = msss.x;
-                float3 rad = R.g_mat_sss_r[m].xyz;
                 float ior = msss.y;
                 float rough = msss.z;
                 ska = R.g_mat_ska[m];
@@ -558,6 +683,24 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                         continue;
                     }
                     float3 p_in = x - ng * RAY_EPS;
+#if FEAT_SPEC
+                    float4 r4 = refl4(R.g_mat_sss_rc[m].xyz, lam) * R.g_mat_sss_rc[m].w;
+                    float4 sig = float4(1.0 / max(r4.x, 1.0e-9), 1.0 / max(r4.y, 1.0e-9), 1.0 / max(r4.z, 1.0e-9),
+                                        1.0 / max(r4.w, 1.0e-9));
+                    float4 a4 = float4(vdh_alpha(albedo.x), vdh_alpha(albedo.y), vdh_alpha(albedo.z), vdh_alpha(albedo.w));
+                    epi4 = float4(0.0);
+                    if (skb.z > 0.0)  // biophysical skin: real coefficients at each hero wavelength
+                    {
+                        float3 c0 = skin_coef(lam.x, ska, skb);
+                        float3 c1 = skin_coef(lam.y, ska, skb);
+                        float3 c2 = skin_coef(lam.z, ska, skb);
+                        float3 c3 = skin_coef(lam.w, ska, skb);
+                        sig = float4(c0.y, c1.y, c2.y, c3.y);
+                        a4 = float4(c0.z, c1.z, c2.z, c3.z);
+                        epi4 = float4(c0.x, c1.x, c2.x, c3.x) * skb.x;
+                    }
+#else
+                    float3 rad = R.g_mat_sss_r[m].xyz;
                     float4 sig = float4(1.0 / rad.x, 1.0 / rad.y, 1.0 / rad.z, 1.0 / rad.x);
                     float4 a4 = float4(vdh_alpha(albedo.x), vdh_alpha(albedo.y), vdh_alpha(albedo.z), vdh_alpha(albedo.x));
                     epi4 = float4(0.0);
@@ -570,11 +713,12 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                         a4 = float4(c0.z, c1.z, c2.z, c0.z);
                         epi4 = float4(c0.x, c1.x, c2.x, c0.x) * skb.x;
                     }
+#endif
                     float4 t_in = exp4(-epi4 / max(abs(dot(wo, n)), 0.2));
-                    beta = beta * t_in.xyz;
+                    beta = beta * col4(t_in);
                     if (h.kind == 1) p_in = x - n * min(RAY_EPS, 0.01 / maxc4(sig));
                     if (h.kind == 3) p_in = x - ng * min(RAY_EPS, 0.01 / maxc4(sig));
-                    wk = sss_begin(p_in, n, wo, sig, a4, float4(beta, 0.0), randi(rng));
+                    wk = sss_begin(p_in, n, wo, sig, a4, walk_beta(beta), randi(rng));
                     sss_prepare(wk);
                     if (wk.done != 0)
                     {
@@ -612,11 +756,11 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                     continue;
                 }
                 float4 t_out = exp4(-epi4 / max(abs(dot(wk.res.d, wk.res.n)), 0.2));
-                beta = float3(wk.res.beta.x * t_out.x, wk.res.beta.y * t_out.y, wk.res.beta.z * t_out.z);
+                beta = col4(wk.res.beta * t_out);
                 x = wk.res.x;
                 n = wk.res.n;
                 ng = n;
-                albedo = float3(1.0);
+                albedo = Col(1.0);
                 origin = x + n * RAY_EPS;
 #endif
                 st = ST_LAMB;
@@ -642,7 +786,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                         rshadow = 1;
                         nee_b = beta;
                         nee_f = albedo;
-                        nee_le = lamp_le(ls);
+                        nee_le = lamp_le_c(ls, lam);
                         nee_sc = cos_x / FILM_PI * tr * w / ls.pdf;
                         nee_lg = lamp_lg(ls.m);
                         nee_pd = pw_d;
@@ -672,7 +816,11 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                 trace = true;
             }
         }
+#if FEAT_SPEC
+        total += xyz_of(radiance, lam);
+#else
         total += radiance;
+#endif
     }
     R.g_accum[pix] = R.g_accum[pix] + float4(total, 0.0);
 }

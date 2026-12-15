@@ -198,3 +198,33 @@ def test_film_render_layers_match_warp():
     total = sum(lp[f"{c}Col"] * (lp[f"{c}Dir"] + lp[f"{c}Ind"]) for c in ("Diff", "Gloss", "Trans"))
     total = total + lp["VolumeDir"] + lp["VolumeInd"] + lp["Emit"] + lp["Env"]
     assert np.allclose(total, lp["Combined"][..., :3], atol=1e-4)
+
+
+def test_film_spectral():
+    """Hero-wavelength spectral film (the skin reference): uplifted materials, D65/blackbody emitters, skin tiles
+    with per-wavelength skin coefficients, and a blackbody volume, all on the same streams as render_spectral_kernel."""
+    from orrunrender import field_tiles as FT
+    from orrunrender.bench import scenes as S
+    from orrunrender.skin import PRESETS
+    from orrunrender.scene import Camera, Scene
+    from orrunrender.volume import Grid, Volume
+
+    _film(S.materials(48, 32, 4), spectral=True)
+    s = _sky()
+    s.unit_scale = 0.01
+    m = s.add_material(albedo=(0.8, 0.6, 0.5), skin=PRESETS["fair"])
+    bs = S.field_sphere((0, 0, 0), 0.7, 0.7 / 16)
+    p, n = FT.surface_samples(bs, 1)
+    t = PRESETS["dark"]
+    for name, v in (("skin_epi", (t.melanin, t.eumelanin, t.epidermis_mm)),
+                    ("skin_derm", (t.blood, t.oxygenation, t.scatter))):
+        FT.bake(bs, FT.TileChannel(name, "f16", 8, "skin", v), lambda q, _n, v=v: np.tile(v, (len(q), 1)), p, n)
+    s.add_field("ball", bs, m)
+    _film(s, spectral=True)
+    tiles = np.array([[i, j, k] for i in range(2) for j in range(2) for k in range(2)])
+    g = Grid(tiles, np.full((8, 8, 8, 8), 0.5, np.float32), 0.0625, (-0.5 + 0.03125,) * 3)
+    s = Scene(camera=Camera(position=(0, -3, 0), target=(0, 0, 0), fov_deg=30, width=24, height=24))
+    s.materials[0].albedo = (0, 0, 0)
+    s.environment = (0.2, 0.2, 0.2)
+    s.add_volume(Volume(g, color=(0.8, 0.7, 0.6), blackbody=0.5, temperature=1200.0))
+    _film(s, spectral=True)
