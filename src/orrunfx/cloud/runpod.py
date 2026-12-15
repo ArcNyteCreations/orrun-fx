@@ -64,6 +64,9 @@ FALLBACK_GPU = "NVIDIA L40S"
 NO_CAPACITY = ("no longer any instances", "no instances available", "not enough free gpus", "out of capacity",
                "could not find any pods with required specifications")
 DEFAULT_IMAGE = "nvidia/cuda:12.8.1-runtime-ubuntu24.04"
+# Lowest host CUDA (driver) version a CI pod may land on. warp-lang >= 1.20 (pyproject) needs a CUDA 13.0 driver;
+# without a floor the fallback chain once landed on a 12.4 host and Warp saw no GPU (#381). Raise it with Warp.
+MIN_CUDA = "13.0"
 # Built by .github/workflows/gpu-image.yml; used whenever it can be pulled without a login.
 PREBUILT_IMAGE = "ghcr.io/toraech/orrun-fx-gpu-runner:latest"
 
@@ -181,10 +184,11 @@ def runner_pod_spec(
     return {
         "name": label,
         "image": image,
-        "gpu": {"id": gpu, "count": 1},
+        "gpu": {"id": gpu, "count": 1, "minCudaVersion": MIN_CUDA},
         "cloud": cloud,
         "disk": disk_gb,
-        "env": {"GH_REPO": repo, "GH_RUNNER_LABEL": label, "GH_RUNNER_TOKEN": token},
+        # graphics as well as compute: the container gets the NVIDIA Vulkan driver (Slang renderer checks)
+        "env": {"GH_REPO": repo, "GH_RUNNER_LABEL": label, "GH_RUNNER_TOKEN": token, "NVIDIA_DRIVER_CAPABILITIES": "all"},
         "entrypoint": ["/bin/bash", "-c"],
         "cmd": [RUNNER_BOOTSTRAP],
         "stopAt": stop_at,

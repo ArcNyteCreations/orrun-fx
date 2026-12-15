@@ -355,6 +355,7 @@ def _rotated_box():
         q = np.abs((np.asarray(p) - c0) @ rot) - half
         return np.linalg.norm(np.maximum(q, 0), axis=1) + np.minimum(q.max(1), 0)
 
+    dist.faces = lambda p: np.abs((np.asarray(p) - c0) @ rot) - half  # each face's plane distance
     rng = np.random.default_rng(3)
     loc = rng.uniform(-1, 1, (60_000, 3)) * half
     ax = rng.integers(0, 3, len(loc))
@@ -371,18 +372,35 @@ def test_sharp_edge_cells_keep_a_box_crisp(tmp_path):
     L = sharp.levels[0]
     assert len(L.edge_cell) > 300 and np.all(np.diff(L.edge_cell.astype(np.int64)) > 0)
     assert set(np.unique(L.edge_planes[:, 0] & 3)) <= {2, 3} and not (L.edge_planes[:, 0] & 4).any()  # convex: max
+    three = (L.edge_planes[:, 0] & 3) == 3  # three planes at the 8 corners (and the cells next to them that a
+    cid = L.edge_cell[three].astype(np.int64)  # corner's creases run through), not along the edges
+    ctr = sharp.origin + (L.coord[cid >> 9].astype(np.int64) * B.BRICK
+                          + np.stack([cid & 7, (cid >> 3) & 7, (cid >> 6) & 7], 1) + 0.5) * 0.01
+    assert 8 <= three.sum() <= 64 and (np.linalg.norm(dist.faces(ctr), axis=1) >= 0.03).sum() <= 1  # 1 stray fit
     e_soft = np.abs(soft.sample_sdf(p[near])).mean() / 0.01
     e_sharp = np.abs(sharp.sample_sdf(p[near])).mean() / 0.01
     assert e_soft > 0.1 and e_sharp < e_soft / 4
     np.testing.assert_allclose(sharp.sample_sdf(p[~near]), soft.sample_sdf(p[~near]), atol=0.002)  # faces untouched
+    # off the surface too (a cell either side): a true distance round the edges and corners, not max's underestimate
+    rng = np.random.default_rng(5)
+    q = rng.uniform(-0.4, 0.4, (400_000, 3))
+    w = dist(q)
+    q, w = q[np.abs(w) < 0.01], w[np.abs(w) < 0.01]
+    err_soft, err_sharp = (np.abs(st.sample_sdf(q) - w) / 0.01 for st in (soft, sharp))
+    g = np.floor((q - sharp.origin) / 0.01).astype(np.int64)
+    loc = g & 7
+    cid = L.find(g >> 3) * 512 + loc[:, 2] * 64 + loc[:, 1] * 8 + loc[:, 0]
+    ine = L.edge_cell[np.minimum(np.searchsorted(L.edge_cell, cid), len(L.edge_cell) - 1)] == cid
+    assert ine.sum() > 300 and err_sharp[ine].max() < 0.05 < 0.15 < np.percentile(err_soft[ine], 99)
     assert sharp.nbytes(0)["edges"] == len(L.edge_cell) * (4 + B.EDGE_BYTES)
     # a smooth ball has none; a subtracted box (a concave rim) gets min planes after resolve
     ball = B.BrickStore.from_distance(sphere(), (np.full(3, -0.3), np.full(3, 0.3)), 0.01)
     assert len(ball.levels[0].edge_cell) == 0
-    ball.edit(lambda q: np.max(np.abs(np.asarray(q) - [0.3, 0.0, 0.0]) - 0.15, axis=1),
-              ((0.15, -0.15, -0.15), (0.45, 0.15, 0.15)), "subtract")
+    c, h = np.array([0.3037, 0.0021, 0.0013]), 0.1513  # off the grid (an edge on a grid line has no clean side)
+    ball.edit(lambda q: np.max(np.abs(np.asarray(q) - c) - h, axis=1), (c - h, c + h), "subtract")
     res = ball.resolve()
-    assert ((res.levels[0].edge_planes[:, 0] & 4) > 0).any()
+    ep = res.levels[0].edge_planes
+    assert ((ep[:, 0] & 4) > 0).sum() > 20 and ((ep[:, 0] & 4) == 0).sum() > 20  # concave walls, convex rim
     # on disk, and the octahedral normals
     back = B.open_store(B.save(sharp, tmp_path / "box"))
     assert np.array_equal(back.levels[0].edge_cell, L.edge_cell) and back.edge_angle == B.EDGE_ANGLE
@@ -461,3 +479,111 @@ def test_uv_tangents_follow_mirrored_uvs():
     np.testing.assert_allclose(n[0], [0, 0, 1], atol=1e-9)
     np.testing.assert_allclose(t[0], [1, 0, 0], atol=1e-9)
     np.testing.assert_allclose(b[0], [0, -1, 0], atol=1e-9)  # dP/dv
+
+
+# -- hero instances (format 2) ------------------------------------------------------------------------------------
+def _hero_scene():
+    box = (np.full(3, -0.6), np.full(3, 0.6))
+    body = B.BrickStore.from_distance(sphere(r=0.5), box, 0.04)
+    body.add_channel(B.VoxelChannel("v", "f16", 1, 8), lambda q: np.zeros(len(q)))
+    hero = B.BrickStore.from_distance(sphere(r=0.52), box, 0.01)
+    hero.add_channel(B.VoxelChannel("v", "f16", 1, 8), lambda q: np.ones(len(q)))
+    asm = B.BrickStore(np.zeros(3), 0.01, dense_top=False)
+    eye = np.eye(4)
+    asm.instance(body, eye[None])
+    cover = np.array([[0.2, -0.6, -0.6], [0.6, 0.6, 0.6]])  # the hero covers x > 0.2, blending over 0.1
+    asm.instance(hero, eye[None], priority=1, cover=cover, band=0.1)
+    return asm
+
+
+def test_hero_instance_replaces_and_blends(tmp_path):
+    asm = _hero_scene()
+    d = np.array([[1.0, 0, 0], [0, 0, 1.0], [0.6, 0, 0.8]])
+    d /= np.linalg.norm(d, axis=1, keepdims=True)
+    # deep in the hero's box the hero's surface wins, outside it the body's
+    q = np.array([[0.51, 0.0, 0.0], [0.0, 0.0, 0.51]])
+    got = asm.sample_sdf(q)
+    np.testing.assert_allclose(got, [0.51 - 0.52, 0.51 - 0.5], atol=0.004)
+    # across the band (x 0.2 .. 0.3) the two blend smoothly, with no step
+    x = np.linspace(0.15, 0.35, 41)
+    p = np.stack([x, np.zeros_like(x), np.sqrt(np.maximum(0.51**2 - x**2, 0))], 1)
+    s = asm.sample_sdf(p)
+    assert np.abs(np.diff(s)).max() < 0.002
+    v = asm.sample("v", p)[:, 0]
+    assert v[0] == pytest.approx(0, abs=1e-3) and v[-1] == pytest.approx(1, abs=1e-3)
+    assert np.all(np.diff(v) >= -1e-4) and 0.3 < v[20] < 0.7
+    B.save(asm, tmp_path / "asm")
+    back = B.open_store(tmp_path / "asm")
+    meta = json.loads((tmp_path / "asm" / "meta.json").read_text())
+    assert meta["hero_instances"] and meta["version"] == 2
+    B.save(_hero_scene().refs[0], tmp_path / "plain")  # nothing new in it: still version 1
+    assert json.loads((tmp_path / "plain" / "meta.json").read_text())["version"] == 1
+    np.testing.assert_array_equal(back.inst_priority, asm.inst_priority)
+    np.testing.assert_allclose(back.sample_sdf(p), s, atol=1e-6)
+
+
+def test_hero_instance_needs_a_cover():
+    st = B.BrickStore.from_distance(sphere(), (np.full(3, -0.3), np.full(3, 0.3)), 0.05)
+    asm = B.BrickStore(np.zeros(3), 0.05, dense_top=False)
+    with pytest.raises(ValueError):
+        asm.instance(st, np.eye(4)[None], priority=1)
+    with pytest.raises(ValueError):
+        asm.instance(st, np.eye(4)[None], priority=300, cover=np.zeros((2, 3)))
+
+
+# -- half-float skin codecs (bc6h, f16) ------------------------------------------------------------------------------
+def test_half_float_codecs_keep_physical_values():
+    rng = np.random.default_rng(3)
+    g = np.linspace(0, 1, 4)
+    u, v = np.meshgrid(g, g)
+    base = rng.uniform(0.02, 1.4, (300, 1, 3))
+    tex = (base * (1 + 0.05 * (u.ravel() + v.ravel())[None, :, None])).astype(np.float32)
+    f16 = BC.f16_decode(BC.f16_encode(tex))
+    np.testing.assert_allclose(f16, tex, rtol=1e-3)
+    bc6 = BC.bc6h_decode(BC.bc6h_encode(tex))
+    assert BC.bc6h_encode(tex).shape == (300, 16)
+    assert np.abs(bc6 / tex - 1).max() < 0.02
+
+
+def test_bc6h_tile_channel_round_trips_a_store(tmp_path):
+    st = B.BrickStore.from_distance(sphere(), (np.full(3, -0.3), np.full(3, 0.3)), 0.02)
+    p, n = _grid_on_sphere(st)
+    vals = np.stack([0.03 + 0.02 * p[:, 0], np.full(len(p), 0.7), 0.06 + 0.01 * p[:, 2]], 1)
+    st.bake_tiles(B.TileChannel("skin_epi", "bc6h", 4, "skin", (0.03, 0.7, 0.06)), p, B.facing_of(n), vals)
+    got = st.sample("skin_epi", p, n)
+    assert np.abs(got - vals).max() < 0.004
+    B.save(st, tmp_path / "s")
+    assert json.loads((tmp_path / "s" / "meta.json").read_text())["version"] == 2
+    np.testing.assert_array_equal(B.open_store(tmp_path / "s").sample("skin_epi", p, n), got)
+
+
+def test_mesh_import_uses_the_exact_distance():
+    """Orrun Render FR3: the nearest-sample distance (up to a quarter cell off) rippled the field's normals; the
+    import's exact BVH distance matches the box's own to float precision, sign included."""
+    pytest.importorskip("warp")
+    from orrunfx.unified import materials as M
+
+    from test_colour import _cube
+
+    p = np.random.default_rng(1).uniform(-0.9, 0.9, (5000, 3))
+    q = np.abs(p) - 0.5
+    want = np.linalg.norm(np.maximum(q, 0), axis=1) + np.minimum(q.max(1), 0)
+    got = M.exact_mesh_distance(_cube(8), "cpu")(p)
+    np.testing.assert_allclose(got, want, atol=2e-6)
+
+
+def test_normal_tiles_in_the_facing_axes():
+    """``normal-axis`` stores the true normal in the facing's own axes: no dependence on the surface normal."""
+    from orrunfx.unified import colour as C
+    from orrunfx.unified import materials as M
+
+    pts = np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]], float)
+    tris = np.array([[0, 1, 2], [0, 2, 3]])
+    part = C.Part(pts, tris, pts[:, :2].copy(), np.zeros((4, 4, 3), np.uint8))  # +z, tangent +x
+    tri, bary = np.array([0, 1]), np.full((2, 3), 1 / 3)
+    v = np.array([0.6, 0.0, 0.8])
+    enc = np.tile((v + 1) * 127.5, (2, 1))
+    got = M.facing_normals(part, tri, bary, enc, np.array([4, 4]), frame="normal-axis") / 127.5 - 1
+    np.testing.assert_allclose(got, [v, v], atol=1e-6)  # +z facing: (x, y, z)
+    got = M.facing_normals(part, tri, bary, enc, np.array([0, 0]), frame="normal-axis") / 127.5 - 1
+    np.testing.assert_allclose(got[0], [0.0, 0.8, 0.6], atol=1e-6)  # +x facing: (y, z, x)

@@ -1,0 +1,137 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Licence policy for what the Windows installer ships (PRE_RELEASE 2.5, docs/LICENSING.md).
+#
+# packaging/release/notices.py reads this file. In the windows-app job it looks at the frozen app
+# (dist/orrunfx), finds every Python distribution, Rust crate and bundled component inside it, checks each
+# licence against `allowed`, and writes THIRD_PARTY_NOTICES.txt next to orrunfx.exe. The build fails when
+# something ships under a licence that is not allowed here, or whose licence cannot be read.
+# tests/test_third_party_notices.py runs the same check on the test environment.
+#
+# Adding a dependency: if its metadata names an SPDX licence on the list, nothing to do. Otherwise add an
+# [override.<name>] with the SPDX expression you checked by hand (read the licence file, not the classifier).
+
+# Licences that may ship inside a GPL-3.0-or-later program (FSF "GPL-compatible", or data/fonts we only
+# aggregate). An SPDX expression passes when every AND part has an allowed choice in each OR.
+allowed = [
+  "GPL-3.0-or-later", "GPL-3.0-only", "GPL-2.0-or-later", "LGPL-3.0-only", "LGPL-3.0-or-later",
+  "LGPL-2.1-or-later", "MPL-2.0", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "MIT", "MIT-0", "MIT-CMU",
+  "BSD-2-Clause", "BSD-3-Clause", "0BSD", "ISC", "Zlib", "PSF-2.0", "Python-2.0", "Unicode-3.0", "Unlicense",
+  "CC0-1.0", "OFL-1.1", "CC-BY-4.0", "CC-BY-SA-4.0", "BSL-1.0",
+  # PyInstaller's bootloader (inside orrunfx.exe): GPL-2.0-or-later with an exception that lets it start
+  # programs under any licence
+  "GPL-2.0-or-later WITH Bootloader-exception",
+  # OpenUSD: Apache-2.0 with Pixar's trademark section changed; Blender ships it inside a GPL program too
+  "LicenseRef-TOST-1.0",
+]
+
+# Licences that are not free but ship today because a dependency we cannot do without carries them.
+# Each one is listed in docs/LICENSING.md with what makes it acceptable (or what is still open).
+accepted_with_note = [
+  # NVIDIA Warp's wheel links NVRTC, libmathdx and CUDA runtime parts statically (redistributable under
+  # NVIDIA's EULA, not free). Our code allows it by a GPLv3 section 7 permission (LICENSE-CUDA-EXCEPTION.txt,
+  # owner and original author, Dec 14); GPL-only libraries run in the voice FX process, away from Warp.
+  "LicenseRef-NVIDIA-CUDA-EULA",
+]
+
+# In the build environment but not in the app (build tools).
+build_only = [
+  "pyinstaller", "pyinstaller-hooks-contrib", "altgraph", "pefile", "pywin32-ctypes", "macholib", "pip",
+  "setuptools", "wheel", "maturin",
+]
+
+# Metadata that is missing, not SPDX, or incomplete. Checked by hand against each package's licence files.
+[override.scipy]
+licence = "BSD-3-Clause AND BSD-2-Clause AND MIT AND BSL-1.0"
+why = "metadata has only the copyright line; LICENSE.txt is BSD-3-Clause, bundled parts (Qhull's own, PocketFFT/ducc BSD-3, Boost BSL-1.0, DOP MIT-style) are listed in it"
+[override.pedalboard]
+licence = "GPL-3.0-only"
+why = "License field says 'GNU GENERAL PUBLIC LICENSE' v3 (it bundles JUCE under GPLv3)"
+[override.praat-parselmouth]
+licence = "GPL-3.0-or-later"
+why = "classifier GPLv3+; bundles Praat (GPL-3.0-or-later)"
+[override.PySide6-Essentials]
+licence = "LGPL-3.0-only"
+why = "triple-licensed LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only; we take LGPL-3.0 (Qt stays separate DLLs, so users can swap them)"
+[override.shiboken6]
+licence = "LGPL-3.0-only"
+why = "as PySide6"
+[override.warp-lang]
+licence = "Apache-2.0 AND LicenseRef-NVIDIA-CUDA-EULA"
+why = "Warp is Apache-2.0; its native library links NVIDIA NVRTC, libmathdx and CUDA runtime parts under NVIDIA's EULA (licenses/ in the wheel)"
+[override.usd-core]
+licence = "LicenseRef-TOST-1.0"
+why = "Tomorrow Open Source Technology License 1.0 (modified Apache-2.0)"
+[override.manifold3d]
+licence = "Apache-2.0"
+why = "classifier only; LICENSE is Apache-2.0"
+[override.ptyprocess]
+licence = "ISC"
+why = "classifier only"
+[override.pytetwild]
+licence = "MPL-2.0"
+why = "classifier only; wraps fTetWild (MPL-2.0)"
+[override.comm]
+licence = "BSD-3-Clause"
+why = "License field 'BSD 3-Clause License'"
+[override.ipywidgets]
+licence = "BSD-3-Clause"
+why = "License field 'BSD 3-Clause License'"
+[override.widgetsnbextension]
+licence = "BSD-3-Clause"
+why = "License field 'BSD 3-Clause License'"
+[override.jupyterlab-widgets]
+licence = "BSD-3-Clause"
+why = "classifier BSD; LICENSE is BSD-3-Clause"
+[override.traitlets]
+licence = "BSD-3-Clause"
+why = "License field 'BSD 3-Clause License'"
+[override.ipydatawidgets]
+licence = "BSD-3-Clause"
+why = "License field 'BSD'; LICENSE.txt is BSD-3-Clause"
+[override.traittypes]
+licence = "BSD-3-Clause"
+why = "License field 'BSD'; LICENSE is BSD-3-Clause"
+[override.prompt-toolkit]
+licence = "BSD-3-Clause"
+why = "classifier BSD; LICENSE is BSD-3-Clause"
+[override.tqdm]
+licence = "MPL-2.0 AND MIT"
+why = "License field 'MPL-2.0 AND MIT'"
+[override.asttokens]
+licence = "Apache-2.0"
+why = "License field 'Apache 2.0'"
+[override.opentimelineio]
+licence = "Apache-2.0"
+why = "License field 'Apache 2.0 License'"
+[override.colorama]
+licence = "BSD-3-Clause"
+why = "classifier only (Windows dependency of click and tqdm); LICENSE.txt is BSD-3-Clause"
+[override.pywin32]
+licence = "PSF-2.0"
+why = "License field 'PSF' (Windows dependency of mcp); its License.txt is the Python Software Foundation licence"
+[override.psutil]
+licence = "BSD-3-Clause"
+why = "License field 'BSD-3-Clause'"
+
+# Shipped inside the app but not a Python distribution, a Rust crate or a component.
+[[extra]]
+name = "CPython"
+licence = "Python-2.0"
+text = "python"   # read from the build interpreter (LICENSE.txt), which also lists OpenSSL, libffi, zlib, ...
+note = "The Python runtime inside the app folder (python3*.dll and the standard library)."
+
+[[extra]]
+name = "PyInstaller bootloader"
+licence = "GPL-2.0-or-later WITH Bootloader-exception"
+text = "dist:pyinstaller"
+note = "orrunfx.exe's start-up code. The exception lets it start programs under any licence."
+
+[[extra]]
+name = "Qt"
+licence = "LGPL-3.0-only"
+text = "file:LGPL-3.0-only.txt"
+note = """\
+The Qt 6 libraries (Qt6*.dll, plugins) come from PySide6 unchanged and stay separate DLLs in the app folder, \
+so you may replace them with your own build of the same Qt version. Qt's source: https://download.qt.io/official_releases/qt/ \
+(the version is in PySide6's entry). Qt's own third-party parts: https://doc.qt.io/qt-6/licenses-used-in-qt.html"""

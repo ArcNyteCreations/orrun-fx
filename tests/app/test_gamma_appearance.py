@@ -136,7 +136,8 @@ def test_setting_applies_live(app, monkeypatch):
         assert T.TOKENS["vp.top"] == T.LIGHT_STAGE["vp.top"] and T.THEME["appearance"] == "light"
         assert T.THEME["name"] == "stage"  # still the Stage token set and stylesheet
         assert T.TOKENS["glass.textbed"] == T.LIGHT_GLASS["glass.textbed"]  # pale blue glass
-        assert T.LIGHT_GLASS["glass.menu"] in w.styleSheet()  # menus too
+        # menus too: the Gamma style paints them from TOKENS at paint time (the stylesheet no longer draws them)
+        assert T.TOKENS["glass.menu"] == T.LIGHT_GLASS["glass.menu"] and app.property("orrunfx_gamma")
         # Follow system: the computer's switch reaches the window only while the setting follows it
         monkeypatch.setattr(T, "resolve_appearance", lambda c: "light" if c == "system" else c)
         p.set("theme.appearance", "system")

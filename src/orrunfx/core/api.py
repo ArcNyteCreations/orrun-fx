@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The command API's version and deprecations (docs/UPGRADE_PATH.md, "Promises" 3; PRE_RELEASE 2.4).
+
+The commands in ``core.commands.COMMANDS`` are the API: MCP tools, the app's agent link and scripts all call
+them. Within one API major version a command keeps its name and every argument it has (new optional arguments
+and new commands are fine: that is a minor bump). A command that is going away is listed in ``DEPRECATED`` for
+at least two minor app releases first; its MCP description and the agent skill then say what to use instead.
+
+``tests/agent/test_api_freeze.py`` holds the API to this: it compares the commands with the snapshot in
+``tests/data/api/commands.json`` and fails when a command or an argument disappears, or an argument becomes
+required, without a major bump. New commands and optional arguments are fine; at each minor bump refresh the
+snapshot with ``python tests/agent/test_api_freeze.py --update`` so they are held too.
+"""
+
+from __future__ import annotations
+
+API_VERSION = "1.0"  # major.minor; 1.0 = the command set frozen for 0.1.0-rc.1
+
+# command -> {"since": app version it was deprecated in, "use": what replaces it, "removed_in": app version}
+DEPRECATED: dict[str, dict[str, str]] = {
+    # FR8: Orrun Render renders hair as strands; .usda/.usdc paths forward to export_hair, .npz is refused
+    "export_hair_splats": {"since": "0.1.0-rc.1", "use": "export_hair", "removed_in": "0.3.0"},
+}
+
+
+def deprecation_note(name: str) -> str:
+    """The line an agent sees in front of a deprecated tool's description ("" when not deprecated)."""
+    d = DEPRECATED.get(name)
+    if not d:
+        return ""
+    return (f"DEPRECATED since orrun-fx {d['since']}, removed in {d['removed_in']}: use {d['use']} instead. ")

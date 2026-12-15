@@ -17,9 +17,10 @@ commands, so an agent can do everything the editor can.
 
 from __future__ import annotations
 
+import functools
 from concurrent.futures import ThreadPoolExecutor
 
-from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QColor,
     QFontMetricsF,
@@ -41,7 +42,10 @@ from ..core import nets as N
 from ..render import node_look as L
 from . import node_nets as NN
 from . import node_decor as D
+from . import node_zones as NZ
+from ..core import zones as Z
 from .theme import TOKENS
+from .ui_results import UiResults
 
 NODE_W = L.W["mid"]  # the default (mid) width; far nodes are narrower, near ones the same
 SOCKET_R = L.SOCKET / 2
@@ -51,6 +55,9 @@ SOCKET_COLOUR = {k: TOKENS.get(f"wire.{k}", L.NODE_TOKENS[f"wire.{k}"])
 WIRE_HELP = {"objects": "objects", "solver": "a solver's result", "coupling": "a coupling",
              "geometry": "geometry (points, faces and attributes)",
              "field": "a field (an exact solid shape, meshed by Field to Mesh)"}
+ZONE_HELP = {"foreach": "A start and an end: the nodes between run once per piece, point, primitive, object or copy",
+             "repeat": "A start and an end: the nodes between run N times, each pass on the last result",
+             "simulation": "A start and an end: the nodes between carry the state from frame to frame"}
 
 FLAG_W = L.FLAG_W  # the B T D slabs in the header; the click target is the slab plus its gap, header high
 FLAG_LETTER = {"bypass": "B", "template": "T", "display": "D"}
@@ -177,6 +184,10 @@ class NodeItem(QGraphicsItem):
             tip = f"⚠ {self.status['error']}\n\n{tip}"
         elif self.status.get("upstream_error"):
             tip = f"Waiting on {self.status['upstream_error']!r}, which does not cook\n\n{tip}"
+        else:  # the card shows its title only: what it does now is the first line on hover (Gamma reskin)
+            story = "".join(str(part[0]) for part in L.story_parts(self.node, self.status) if part)
+            if story and story != tip:
+                tip = f"{story}\n\n{tip}"
         if self.status.get("time_dependent"):
             tip += "\n\nChanges over time (keyframes or expressions)"
         self._base_tip = tip
@@ -250,7 +261,9 @@ class NodeItem(QGraphicsItem):
                 continue
             for n, c in socks.items():
                 label = self.node.get("socket_labels", {}).get(n, n)
-                words = fm.horizontalAdvance(label) + L.PAD + 6  # the words, from the dot side
+                # the words, from the dot side; never past 40% of the card, so its middle always grabs the node
+                # (a mid card has no story line, and its middle is an io row; wide fonts reached it on Windows)
+                words = min(fm.horizontalAdvance(label) + L.PAD + 6, w * 0.4)
                 on_words = local.x() <= words if is_input else local.x() >= w - words
                 if abs(local.y() - c.y()) < row / 2 and on_words and -SOCKET_R * 2 <= local.x() <= w + SOCKET_R * 2:
                     return n, is_input
@@ -274,10 +287,12 @@ class NodeItem(QGraphicsItem):
     def hoverEnterEvent(self, e):
         self._hover = True
         self.look.hover = True
+        self.update()  # the flags that are off show while the pointer is on the card
 
     def hoverLeaveEvent(self, e):
         self._hover = False
         self.look.hover = False
+        self.update()
 
     def hoverMoveEvent(self, e):
         f = self.flag_at(e.pos())
@@ -427,7 +442,7 @@ class EdgeItem(QGraphicsPathItem):
         got = self.carried()
         t = _tokens()
         L.paint_wire(p, self.path(), self.type, t, count=got[0] if got else None, faint=self.faint,
-                     selected=self.isSelected() or getattr(self, "hint", False))
+                     selected=self.isSelected() or getattr(self, "hint", False), live=self.dot is not None)
         if self.dot is not None:
             at = self.path().pointAtPercent(self.dot)
             p.setPen(Qt.PenStyle.NoPen)
@@ -446,10 +461,6 @@ def wire(a: QPointF, b: QPointF) -> QPainterPath:
     return L.wire_path(a, b, WIRE_STYLE)
 
 
-class _PreviewSignal(QObject):
-    done = Signal(object, object)  # (node, content key), QImage or None
-
-
 _POOL: ThreadPoolExecutor | None = None
 
 
@@ -462,7 +473,7 @@ def _pool() -> ThreadPoolExecutor:
     return _POOL
 
 
-def _draw_preview(provider, key: tuple, scale: float, out: _PreviewSignal) -> None:
+def _draw_preview(provider, key: tuple, scale: float, deliver) -> None:
     """Draw one node's preview off the UI thread; the geometry comes from the view's preview_provider."""
     img = None
     try:
@@ -471,13 +482,10 @@ def _draw_preview(provider, key: tuple, scale: float, out: _PreviewSignal) -> No
             img = L.preview_image(geo, int(L.W["near"] - 2 * L.PAD), int(L.PREVIEW_H), scale)
     except Exception:  # noqa: BLE001 - a preview never breaks the editor; the node says "no preview"
         img = None
-    try:
-        out.done.emit(key, img)
-    except RuntimeError:  # the view closed while this was drawing
-        pass
+    deliver(key, img)  # UiResults.post: queued to the view, dropped if the view closed while this was drawing
 
 
-def _draw_inset(provider, key: tuple, scale: float, out: _PreviewSignal) -> None:
+def _draw_inset(provider, key: tuple, scale: float, deliver) -> None:
     """The full view's shot inset: the display node's result, a bigger preview drawn the same way."""
     img = None
     try:
@@ -486,10 +494,7 @@ def _draw_inset(provider, key: tuple, scale: float, out: _PreviewSignal) -> None
             img = L.preview_image(geo, int(NN.INSET_W - 16), int(NN.INSET_H - 36), scale)
     except Exception:  # noqa: BLE001 - the inset says "no view" instead
         img = None
-    try:
-        out.done.emit(key, img)
-    except RuntimeError:
-        pass
+    deliver(key, img)
 
 
 class NodeView(QGraphicsView):
@@ -528,6 +533,8 @@ class NodeView(QGraphicsView):
         self.setViewportUpdateMode(QGraphicsView.ViewportUpdateMode.FullViewportUpdate)
         self.items_by_id: dict[str, NodeItem] = {}
         self.edges: list[EdgeItem] = []
+        self.zones: list[dict] = []  # zones of the shown level (app/node_zones.py)
+        self._zone_hits: list = []
         self._pan = None
         self._wire = None  # (node, socket name, temp path item) while drawing a wire
         self.grid_snap = False  # Preferences > Editing > Snap Nodes to Grid
@@ -548,8 +555,8 @@ class NodeView(QGraphicsView):
         self._preview_on: dict[str, bool] = {}  # P per node; unset = on unless the node is heavy
         self._previews: dict[tuple, object] = {}  # (node, content key) -> QImage
         self._preview_jobs: set[tuple] = set()
-        self._preview_done = _PreviewSignal(self)
-        self._preview_done.done.connect(self._on_preview)
+        self._previews_back = UiResults(self, name="node-previews")  # worker previews come back queued (issue 388)
+        self._preview_done = functools.partial(self._previews_back.post, self._on_preview)
         self._scrub: dict | None = None  # a scrub field being dragged
         self._typing: QLineEdit | None = None
         self._cooking: set[str] = set()
@@ -603,8 +610,12 @@ class NodeView(QGraphicsView):
             item.setSelected(n["id"] in selected)
             item.flash = n["id"] in self._flash
             self.items_by_id[n["id"]] = item
+        shown_nodes = {n["id"]: n for n in graph["nodes"]}
+        self.zones = NZ.find(graph)  # for-each, repeat and simulation zones (N4): drawn as regions, not wires
         for e in graph["edges"]:
             a, b = self.items_by_id.get(e["from"]), self.items_by_id.get(e["to"])
+            if NZ.is_zone_wire(e, shown_nodes):
+                continue
             if a and b:
                 edge = EdgeItem(e, a, b)
                 self.scene().addItem(edge)
@@ -620,7 +631,7 @@ class NodeView(QGraphicsView):
         if named is not None and len(set(self.boxes) - named) == 1:  # Shift+O: type the new box's name
             self._name_new_box = None
             bid = next(iter(set(self.boxes) - named))
-            QTimer.singleShot(0, lambda: bid in self.boxes and self.rename_box(self.boxes[bid]))
+            QTimer.singleShot(0, self, lambda: bid in self.boxes and self.rename_box(self.boxes[bid]))
         self._syncing = False
         items = self.scene().itemsBoundingRect()
         r = items.adjusted(-400, -300, 400, 300)
@@ -870,6 +881,8 @@ class NodeView(QGraphicsView):
                 item.relayout()
         for e in self.edges:
             e.update()
+        if self.zones:
+            self.viewport().update()  # zone headers show the passes of the last cook
         self._request_previews()
         self._request_inset()
 
@@ -1136,6 +1149,9 @@ class NodeView(QGraphicsView):
         pts = [QPointF(x, y) for x in range(x0, int(rect.right()) + 1, step) for y in range(y0, int(rect.bottom()) + 1, step)]
         if len(pts) < 40000:
             p.drawPoints(pts)
+        if self.zones:  # behind the nodes and wires: the zone regions and their header lines (N4)
+            nodes = {k: it.node for k, it in self.items_by_id.items()}
+            self._zone_hits = NZ.paint(p, self.zones, self.items_by_id, self.status, nodes)
 
     def overflow(self) -> dict[str, bool]:
         """Which edges have nodes past them (top, bottom, left, right): the view shows a cue there."""
@@ -2019,9 +2035,14 @@ class NodeView(QGraphicsView):
         groups, hits = [], []
         for category, cat in (("source", "Objects"), ("modify", "Modify"), ("geometry", "Geometry"),
                                 ("attribute", "Attributes and groups"), ("hair", "Hair and fur"),
-                                ("field", "Fields (hard surface)"), ("asset", "Subnets and assets"), ("solver", "Solvers"),
-                                ("output", "Output")):
+                                ("field", "Fields (hard surface)"), ("asset", "Subnets and assets"),
+                                ("simulation", "Loops and simulation"), ("particles", "Particles and forces"),
+                                ("gas", "Gas"), ("solver", "Solvers"), ("output", "Output")):
             group = [(k, t) for k, t in types.items() if t["category"] == category]
+            if category == "simulation" and kind is None and pick is None:
+                # a zone is its start and end added together (N4); the start and end alone are not listed
+                group = [(f"__zone_{z}__", {"label": f"{label} Zone", "category": "simulation", "help": ZONE_HELP[z]})
+                         for z, (_b, _e, label) in Z.KINDS.items()] + group
             if category == "asset":  # an empty subnet to build in (N3); Shift+C makes one from a selection
                 group = [("__subnet__", {"label": "Subnet", "category": "asset",
                                          "help": "An empty network of its own: Enter goes in, U comes back up"}),
@@ -2067,7 +2088,7 @@ class NodeView(QGraphicsView):
 
         search.textChanged.connect(filter_)
         search.returnPressed.connect(pick_first)
-        m.aboutToShow.connect(lambda: QTimer.singleShot(0, search.setFocus))
+        m.aboutToShow.connect(lambda: QTimer.singleShot(0, search, search.setFocus))
         m.setToolTipsVisible(True)
         return m
 

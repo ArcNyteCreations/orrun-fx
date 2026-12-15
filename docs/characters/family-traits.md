@@ -12,7 +12,19 @@ A **species** lists a character's traits and how heritable each is. A human (MHR
 |---|---|---|
 | Face regions | face shape, brow, eyes, inner eye corners, nose bridge, nose tip, philtrum, lips, ears, jaw and chin, cheekbones, hairline | soft regions of the body mesh; the masks add up to one on every vertex, so a body is exactly the sum of its regions |
 | Body | build (region), bone proportions (one translation per body part, blended through the skin weights), height (metres) | proportions move the face as one piece, so regions from different parents never tear apart |
-| Colours | skin tone, eye colour, hair colour (CIE Lab), undertone | numbers |
+| Friction ridges | ridge breadth (mm, 0.38-0.6, h 0.9), whorl and arch tendencies (fingertip pattern odds, h 0.8) | numbers; C2's detail recipe reads them (docs/characters/C2.md) |
+| Colours | skin as melanin (volume fraction, inherited in log space) and eumelanin share; eye colour, hair colour (CIE Lab); undertone; freckling and moles (densities for the brick skin's seeded marks) | numbers |
+
+**Skin is stored as melanin, Lab is derived** (family format `splatchar-family/2`). The renderer's skin model
+takes melanin, its eumelanin share, blood, oxygenation, epidermis thickness and scatter
+(`splatchar.family.skin_optics`, the same tables and two-layer model as Orrun Render's `skin.py`, closed form);
+a member's skin colour is computed from those, never stored. `skin_tone` is kept as an **eyedropper**: pass a
+Lab value where a trait is expected (`add_founder(..., skin_tone=(L, a, b))`, `set_control`, `set_signature`)
+and it is fitted to the nearest melanin pair (lightness within about 2.5; old art Lab picks can be 4 to 8 dE
+away in hue, because real skin with this optics is more yellow than many painted tones). Format 1 files load
+through `migrate_v1`, which converts every stored skin tone the same way (an old file is in
+`packages/splatchar/tests/data/family_v1/`). C1 bakes the six values per skin texel into brick stores
+(docs/characters/C1.md).
 
 Every layer is measured on the body scaled to the species' base height, so a tall parent and a short parent
 still pass on the same nose.
@@ -28,7 +40,7 @@ and mutate with probability `variation * (1 - k)`.
 **Heritability.** The face regions follow the order measured by 3D twin studies (Tsagkrasoulis et al. 2017,
 TwinsUK): nose tip, philtrum, inner eye corners and cheekbones are the most heritable, so they resemble the
 parents most. The numbers keep that order but are art-directed defaults, not measured coefficients. Height
-0.8, eye colour 0.95 and skin tone 0.85 follow the twin literature; build is about half heritable.
+0.8, eye colour 0.95 and melanin 0.85 follow the twin literature; build is about half heritable.
 
 **Variation.** With the MHR assets loaded (`family_create --lod 1`), noise is a random mix of MHR's 45
 identity shapes. With the bundled LOD 4 body it is a mix of 16 fixed synthetic region resizes. Either way it
@@ -129,7 +141,7 @@ relative size, in each member's skin tone).
 
 ```
 splatchar family-create --path fam
-splatchar family-add-founder --path fam --member mum --mesh mum.obj --traits '{"skin_tone": [70, 12, 18]}'
+splatchar family-add-founder --path fam --member mum --mesh mum.obj --traits '{"melanin": 0.04}'
 splatchar family-add-founder --path fam --member dad --mesh dad.obj --height 1.86 --modifiers '{"age": 62, "sex": 1}'
 splatchar family-add-child --path fam --member kid --parents mum,dad --seed 3
 splatchar family-set-trait --path fam --member kid --trait nose_tip --mode pin --parent mum

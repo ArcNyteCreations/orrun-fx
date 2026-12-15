@@ -207,27 +207,14 @@ Sizes, from a 3,000-hair groom (17 points each): 2.4 MB as `.usda`, 0.65 MB as `
 **Direction (Tora, 12 December 2026):** final frames come from Orrun Render, so H4's Cycles path is a test
 yardstick, not the product. H5 is the product path, built in two parts with the renderer thread.
 
-**H5a, the fibre splat contract (built).** `export_hair_splats(node, path, start=None, end=None)` (MCP group
-`hair`, `hair/splats.py`) turns every fibre segment into one Gaussian:
-
-- centre = segment middle, local x axis = strand tangent, local z = the fibre normal (which way a ribbon faces);
-- `scales` = (half segment length, fibre radius, fibre radius), so a renderer can treat a hair row as an exact
-  **capsule**, which gives the offset `h` across the fibre that a hair BSDF needs;
-- `hair` (n, 5) per Gaussian = melanin, redness (pheomelanin share, the skin pigment model), longitudinal
-  roughness, azimuthal roughness, cuticle tilt in degrees. Defaults follow Principled Hair (0.3, 0.3, 2°), with
-  smoother whiskers, quills and spines. A NaN row means "not a hair": feather vanes and scales are flat Gaussians
-  (wide along the ribbon, thin through it) with an albedo until a ribbon BSDF exists;
-- `fibre` and `segment` per Gaussian, `ids` and `kinds` per fibre, so the renderer can tell fibres apart.
-
-Files: `.npz` (one frame; the renderer's tests load it without importing the app) or `.usda`/`.usdc`: a
-`ParticleField3DGaussianSplat` prim, the schema the character packages use, with `primvars:orrun:hair`
-(float, element size 5, -1 for "not a hair" because USD text has no NaN), `orrun:fibre`, `orrun:segment` and
-`splatchar:albedo`. A simulation writes positions, orientations and scales as time samples. Memory: 82 bytes per
-Gaussian (26 MB for 20,000 hairs of 16 segments). The renderer's fixture is `tests/data/hair/groom_small.npz`
-(400 hairs plus 24 feathers), rebuilt with `python -m orrunfx.hair.splats_fixture`.
-
-Gate: capsule ends equal the fibre points within 1 µm; frames orthonormal and right-handed; pigment equals the
-node; NPZ round trip exact; USD read back by usd-core within 1 µm; time samples per frame.
+**H5a, the fibre splat contract (retired by renderer FR8, 14 December 2026).** The File > Export > Hair as Splats
+item is gone and `export_hair_splats` is deprecated (API 1.0 keeps it until 0.3.0: a .usda/.usdc path writes
+the USD curves `export_hair` writes, .npz is refused): Orrun Render now hits hair as strands (round-cone pieces of
+the groom's Catmull-Rom curves, the Huang hair BSDF, vellus on skin fields; experimental/orrun-render README
+"What FR8 adds"), and splats are import and export only. It reads the same USD `export_hair` writes. A scene
+saved with the old hair splats migrates on load (each capsule becomes a straight two-point strand).
+`hair/splats.py` keeps `fibre_gaussians` (one Gaussian per segment, 82 bytes each) only as the size measure in
+the unified-field baseline (U0).
 
 **H5b, the hair BSDF in Orrun Render (renderer thread, next renderer phase after N2).** Agreed with the renderer
 thread: hair rows stay in the same Gaussian BVH, but the hit test for a hair row is an analytic ray-capsule
@@ -382,10 +369,15 @@ After each fibre substep (`hair/cloth_contact.py`), every free fibre point near 
 
 Gates (tests/hair/test_hair_cloth.py): a sheet rising at 0.5 m/s through hanging fibres sweeps them up and
 lets no free point through until it reaches the roots. A 60 cm square dropped over a head of 25 cm hair drapes
-over it; under 5% of the fibre points hanging beside it end up through it (about a third without the contact).
+over it; under 5% of the fibre points hanging beside it end up through it (3.6% measured, about 30% without the
+contact). "Through" means the fibre, walked from its root, crosses the cloth an odd number of times. The hood is
+chaotic (a 0.1 micrometre nudge moves the result several times over, on the CPU as on CUDA), so each hood gate
+runs four fixed nudged seeds and every one must pass (#365). The earlier measure (which side of the nearest face a
+point is on) misread folds: in one run 43 of 45 "through" points were still under the cloth, and it missed real ones.
 
-Known limit (one way): the cloth presses down to the skin, where real cloth would rest on the hair. Where cloth
-and scalp leave no room, a few fibres slip out. H7c-2 makes it two-way: on the VBD cloth a lagged per-vertex
+Known limit (one way): the cloth presses down to the skin, where real cloth would rest on the hair. Between guides
+(150 guides on a head are about 3 cm apart) it reaches the skin and slides under a guide's pinned root, and that
+whole fibre is outside. H7c-2 makes it two-way: on the VBD cloth a lagged per-vertex
 force from the hair (the cloth thread adds the hook); on ZOZO, which runs whole frames, a second pass against the
 hair's volume as an animated collision mesh.
 
@@ -398,9 +390,19 @@ corners, and the mean over the handover goes back to the cloth (`HairSolver.surf
 Resting hair hands the cloth its weight, m g. A guide stands for many real hairs, so the Hair Object's
 "Hairs per guide" (`represents`, default 1) scales what it pushes: 150 guides for a head's ~90k hairs is 600. ZOZO cannot take forces mid-frame: the Coupler catches its
 `NotImplementedError`, keeps the rule one way and warns once (the two-pass ZOZO route is still to come).
+The momentum alone does not hold a hood up: guides are centimetres apart and the cloth drapes between them onto
+the skin (#365). So two way, the VBD cloth also collides with the hair's **volume**: at every handover each Hair
+Object hands over a closed shell round its fibres (`HairSolver.volume_hulls`, the `hair/hull.py` shell also used
+for ZOZO's second pass: an icosphere whose every vertex sits 2 mm outside the farthest fibre point within 12
+degrees of it, never inside the scalp) with its velocities, and the cloth keeps a static mesh shape whose points,
+bounds and BVH are moved to it (`ClothVBDSolver.set_volume_collider`). Limits: to the cloth the hair is a firm
+shell (it does not squash under a heavy hood), and the shell is star-shaped about the body's centre (heads, manes,
+bodies of fur; a strand curling back behind itself is wrapped by its outer turn). Hair Object version 2 does this
+(`cloth_rests_on_hair`); version 1 nodes in old scenes keep the momentum-only behaviour.
 Gates: fibres lying on a still sheet press on it with the weight of their free points, within 10%
 (tests/hair/test_hair_cloth_two_way.py); the hood over 150 guides x 600 hairs leaves under 1% of the fibre
-points beside it through it (0.4% measured, 1.75% one way; tests/hair/test_hair_cloth.py, slow).
+points beside it through it on every seed (0 measured on the CPU; 0.9-2.1% before the volume; slow), and no cloth
+point ends up more than 1 mm inside the shell.
 
 **H7d, singeing (built).** Couple the gas solver into the hair solver (`field`, as for wind). When the gas carries
 temperature (`GasField.temperature`, K above ambient), every fibre point is a thin keratin cylinder heated by
@@ -487,7 +489,7 @@ frame and never stored.
   on, posed or not. Its settings are Fibres, Shown fibres, Clump, Frizz, Length jitter, Density map and Seed.
   The wire carries only the shown fibres: an even pick that widens to cover the same skin. The binding is cached
   per node (the last four Fur nodes) and made again only when the skin topology, the guides' follicles or the spread settings change.
-  `export_hair_splats` on a Fur node makes every fibre, not just the shown ones, for Orrun Render. The
+  `export_hair` on a Fur node writes every fibre, not just the shown ones (Cycles and Orrun Render). The
   **Hair Object** has **Fur fibres** (`fur`, an added parameter). With it set, the hair solver makes the coat
   from the simulated guides every frame. The viewport shows up to 60,000 of those fibres, coloured, wetted and
   singed by their nearest guide. `HairSolver.fur(name, shown=None)` gives all of them.

@@ -2,7 +2,7 @@
 """Stage layout, phase S0: the frame over the shot, the drawers and the Stage tokens (design system doc)."""
 
 import pytest
-from PySide6.QtCore import QRectF, QSettings, Qt
+from PySide6.QtCore import QPropertyAnimation, QRectF, QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -119,12 +119,22 @@ def test_add_button_and_messages_in_stage(stage, app):
     assert w.stage.hint.isVisible() and "box" in w.stage.hint_label.text()
 
 
+def _settle(w, timeout_ms=5000):
+    """Wait until every drawer's slide has finished, however slow the machine."""
+    QTest.qWait(50)
+    for _ in range(timeout_ms // 20):
+        if all(dr._anim.state() != QPropertyAnimation.Running for dr in w.stage.drawers.values()):
+            return
+        QTest.qWait(20)
+    raise AssertionError("a drawer kept sliding")
+
+
 def test_drawers_are_glass_slots_on_fixed_sides_one_per_side(stage, app):
     w = stage
     d = w.stage.drawers
     w.toggle_drawer("Pattern")
     w.toggle_drawer("Find")  # the Lens card's Find page (panels round: no Find card of its own)
-    QTest.qWait(400)  # the slide-in settles
+    _settle(w)  # the slide-in finishes (a fixed wait was too short on a loaded PC runner, #379)
     vw = w.viewport.width()
     assert d["Pattern"].is_open and d["Pattern"].parent() is w.viewport  # over the shot, at its side
     leg_right = w.stage.main_l.x() + w.stage.main_l.leg_w
@@ -135,11 +145,11 @@ def test_drawers_are_glass_slots_on_fixed_sides_one_per_side(stage, app):
     assert not any(dock.isVisible() for dock in w.docks()), "Classic docks stay closed"
     before = d["Pattern"].geometry()
     w._stage_sync()
-    QTest.qWait(250)
+    _settle(w)
     assert d["Pattern"].geometry() == before, "nothing moves at rest"
     w.toggle_drawer("Timeline")
     w.toggle_drawer("Graph")  # same side as Timeline: replaces it
-    QTest.qWait(400)
+    _settle(w)
     assert (
         d["Graph"].is_open
         and not d["Timeline"].is_open
@@ -354,7 +364,7 @@ def test_round5_fixes(stage, app):
     w._stage_verb("Model")
     w.toggle_drawer("Find", False)
     w.toggle_drawer("Lens", False)
-    assert "Add puts objects in" in st._note
+    assert st._note.startswith("Empty scene") and "Add" in st._note
     w.add_object("rigid_box")
     for _ in range(200):
         if not w.busy and w.selected and "Lens" in w.stage_open:
@@ -481,8 +491,12 @@ def test_the_title_pill_keeps_its_width_while_frames_cook(stage):
 def test_lens_fields_show_focus(stage):
     from orrunfx.app.theme import TOKENS
 
-    assert "QFrame#stageDrawer QDoubleSpinBox:focus" in stage.styleSheet() + QApplication.instance().styleSheet()
-    assert TOKENS["border.focus"]
+    # the Gamma style paints fields and their focus ring (tests/app/test_gamma_reskin.py checks the pixels); the
+    # stylesheet must not take the painting back with a background or a border
+    assert QApplication.instance().property("orrunfx_gamma")
+    sheet = stage.styleSheet()
+    assert "QDoubleSpinBox:focus { background" not in sheet and "QDoubleSpinBox:focus {background" not in sheet
+    assert TOKENS["focus.ring"]
 
 
 def test_the_menu_button_lists_templates_at_the_top(stage):

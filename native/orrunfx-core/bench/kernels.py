@@ -87,6 +87,57 @@ def _cases(scale: float):
         "lod_select (152K chunks, budget 200K)": lambda u: native.lod_select(err, nodes, blo, blo + 10.0, eye, 1000.0,
                                                                              1.0, 200_000, use_native=u),
         "mesh_levels (2M triangles)": lambda u: native.mesh_levels(*mesh, use_native=u),
+        **_brick_cases(scale),
+    }
+
+
+def _brick_cases(scale: float) -> dict:
+    """The unified field's brick kernels (set up on first use: the hard reference object, 1M tile samples)."""
+    from functools import cache
+
+    from orrunfx.unified import bricks as B
+    from orrunfx.unified import colour_quality as Q
+    from orrunfx.unified import sdf_native as S
+    from orrunfx.unified.baseline import reference_field
+
+    res = max(int(256 * scale ** (1 / 3)), 16)
+
+    @cache
+    def hard():
+        m = reference_field("hard")
+        lo, hi = m.bounds()
+        cell = float((hi - lo).max()) / res
+        prog = S.compile_model(m)
+        return m, cell, prog, B.BrickStore.from_field(m, cell, edges=None)
+
+    def edges(u):
+        m, _cell, prog, st = hard()
+        return B.find_edges(st, S.distance(m, prog), B.EDGE_ANGLE, program=prog, use_native=u)
+
+    @cache
+    def samples():
+        g = np.random.default_rng(1)
+        n, r, t = max(int(1_000_000 * scale), 64), 8, max(int(20_000 * scale), 1)
+        idx, w = Q._bilerp(g.uniform(0, r, n), g.uniform(0, r, n), r)
+        idx = idx + (g.integers(0, t, n) * r * r).astype(np.int32)[:, None]
+        return idx, w, g.uniform(0, 255, (n, 3)).astype(np.float32), np.full((t * r * r, 3), 128, np.float32), r * r
+
+    def dabs(u):  # a 16-dab sculpt stroke across the object, each dab a new generation
+        from orrunfx.unified import gen as GN
+
+        st = hard()[3]
+        g = GN.new_gen(st, use_native=u)
+        lo, hi = st.bounds()
+        for t in np.linspace(0.2, 0.8, 16):
+            c = lo + (hi - lo) * np.array([t, 0.5, 1.0])
+            g, _ = g.edit({"kind": "sphere", "centre": tuple(c), "radius": 8 * st.cell}, "offset", 0.0, st.cell)
+        return g
+
+    return {
+        "brick_gen + 16 sculpt dabs (hard object, 256 cells)": dabs,
+        "brick_build (hard object, 256 cells)": lambda u: B.BrickStore.from_field(hard()[0], hard()[1], edges=None, use_native=u),
+        "brick_edges (hard object, 256 cells)": edges,
+        "tile_lsq (1M samples, 30 steps)": lambda u: Q.lsq(*samples()[:4], 30, 0.02, samples()[4], use_native=u),
     }
 
 

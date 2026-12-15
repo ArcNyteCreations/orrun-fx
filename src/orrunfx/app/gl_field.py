@@ -1,218 +1,295 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The live field view (F4): the displayed field node drawn by sphere tracing on the GPU, no mesh in between.
+"""The field view: every field object drawn from its brick store on the GPU, never from a mesh.
 
-A field recipe compiles to the flat stack program of ``splatchar.model.gpu`` (push a shape's distance, combine
-the top two, shell or offset the top, push or pop a point frame). Here that program is packed into a small
-float texture, and one fragment shader interprets it for every pixel the field's bounding box covers: march
-the ray by distance / Lipschitz, bisect the crossing, take the normal from four more samples, shade it like
-the Solid mesh shader (Studio, MatCap, Flat) and write the true depth, so the traced surface sits in the same
-depth buffer as every mesh, grid line and handle.
+A field node's result is baked into a U1 brick store (``orrunfx.unified.bricks``: 8^3 bricks of 8-bit distances,
+coarser levels above, sharp-edge planes in level-0 cells) and the store is packed into three textures:
 
-Editing a field never compiles a shader: a new recipe is a new texture (a few kilobytes), so dragging a handle
-redraws the exact surface every frame instead of re-meshing. Recipes the stack program can't express yet
-(cages, damage, displacement) return None from ``pack`` and the window shows the mesh as before.
+- ``atlas``: every brick of every level as a 9 x 9 x 9 slot of 8-bit distances, the 9th corner on each axis taken
+  from the neighbour brick or the coarser level (``BrickStore.apron``), so the hardware's trilinear filter reads a
+  cell exactly as the store's CPU read does;
+- ``index``: per level, the box of brick coords it spans, each texel the brick's slot or -1 (levels stacked in z);
+- ``edges``: per level-0 slot its range of sharp-edge records, and the records (2 or 3 planes, max or min), which
+  replace trilinear inside those cells as the store's own read does.
+
+One fragment shader marches every pixel of the store's box: the finest level that has a brick at the point gives
+the distance (coarser levels read the band's clamped distance, a safe step), a crossing is found by its sign change
+and bisected, the normal comes from a four-sample tetrahedron, and the true depth is written, so the traced surface
+sits in the same depth buffer as every mesh, grid line and handle. The same march draws Solid (and Heatmap, Color,
+Debug), Wire (brick-grid lines, sharp creases and outlines on every layer the ray crosses), X-ray (every layer, see
+through) and Lit (the film's lights, sky and shadow map, and the shadow map itself). Picking marches the same
+bricks on the CPU. The mesher (``fields.mesh``) runs only for export (Field to Mesh, Blender, USD).
+
+A first quick bake (``QUICK_CELLS`` across, no edge planes, ~0.1 s) is shown at once and while a handle drags; the
+full bake (``VIEW_CELLS`` across with sharp edges) replaces it when it lands (docs/FIELD_MODELING.md "Field view").
 """
 
 from __future__ import annotations
 
 import numpy as np
 
-TEXELS = 6  # RGBA texels per instruction: (op, a, b, scale), params 0-3, params 4-7, three rows of [R | t]
-MAX_CODE = 4096  # instructions in one field (texture height); bigger recipes fall back to the mesh
-STEPS = 192  # march steps per ray
+QUICK_CELLS = 96  # (field_nodes.PREVIEW_RESOLUTION) cells across the longest side: the first bake after an edit and every handle-drag frame
+VIEW_CELLS = 256  # the full bake, with sharp-edge planes
+STEPS = 256  # march steps per ray
+LAYERS = 4  # surfaces Wire and X-ray show along one ray
+MAX_LEVELS = 8
+MAX_INDEX = 1 << 25  # texels of the level index (4 bytes each)
+MAX_SLOTS = 1 << 21  # bricks in one atlas (729 bytes each)
+MAX_EDGE_TEX = 4096  # width of the edge textures
+GRID_LINES = 16  # Wire's brick-grid lines across the object
+TEXTURE_SETS = 6  # stores whose textures stay on the GPU at once (the displayed field, templates, the last bakes)
 
 
-def pack(recipe) -> tuple[np.ndarray, float, dict | None] | None:
-    """The recipe as an (N, TEXELS * 4) float32 table, its Lipschitz bound and its thin band (None without one;
-    see ``band_textures``), or None when the GPU stack program can't express it (or it is too big)."""
-    try:
-        from splatchar.model.gpu import compile_recipe
-    except ImportError:  # no Warp: nothing to compile with
-        return None
-    bands: list = []
-    try:
-        prog = compile_recipe(recipe, bands)
-    except (NotImplementedError, ValueError, KeyError):
-        return None
-    n = len(prog.code)
-    if not n or n > MAX_CODE or len(bands) > 1:  # one band per traced field for now
-        return None
-    band = None
-    if bands:
-        from splatchar.model.band import get
+# ---------------------------------------------------------------- baking and packing (CPU)
 
-        band = band_textures(get(bands[0]))
-        if band is None:
-            return None
-    t = np.zeros((n, TEXELS * 4), np.float32)
-    t[:, 0:3] = np.asarray(prog.code, np.float32)[:, :3]
-    t[:, 3] = prog.scale
-    t[:, 4:12] = np.asarray(prog.params, np.float32)
-    R = np.asarray(prog.rot, np.float64)
-    tr = np.asarray(prog.trans, np.float64)
-    for row in range(3):
-        t[:, 12 + 4 * row: 15 + 4 * row] = R[:, row, :]
-        t[:, 15 + 4 * row] = tr[:, row]
-    return t, float(max(recipe.lipschitz(), 1.0)), band
+def bake(field, cells: int, edges: bool):
+    """The field as a brick store, ``cells`` level-0 cells along its longest side; sharp-edge planes with
+    ``edges``. Made once per field and size, shared with the Spreadsheet's view (field_nodes.view_bricks)."""
+    from ..core.field_nodes import view_bricks
+
+    return view_bricks(field, cells, edges)
 
 
-MAX_INDEX = 128 ** 3  # tiles in the band's index box (a 3D texture of slots)
-MAX_ATLAS = 4096  # tiles in one band's atlas
+def _slot_grid(n: int) -> tuple[int, int, int]:
+    a = max(1, int(np.ceil(n ** (1.0 / 3.0) - 1e-9)))
+    return a, a, max(1, int(np.ceil(n / (a * a))))
 
 
-def band_textures(store) -> dict | None:
-    """A band store as two 3D textures: ``index`` (the box of tile keys it spans, each texel the tile's atlas
-    slot or -1) and ``atlas`` (the tiles' 8 x 8 x 8 values packed in a grid of slots), with the box origin
-    ``lo`` (tile key), the slot grid ``slots`` and the ``cell``; None when too big to trace."""
-    from splatchar.model.band import TILE
+def pack(store) -> dict:
+    """The textures and uniforms the shader reads (see the module docstring). Raises TooBig when the store is too
+    big to trace (the caller bakes coarser), NoSurface when it has no level-0 bricks."""
+    from ..unified.bricks import BRICK, CREASE_SLACK, EDGE_PLANES, EDGE_RANGE, crease_through, oct_decode
 
-    keys = sorted(store.tiles)
-    if not keys:
-        return {"index": np.full((1, 1, 1), -1.0, np.float32), "atlas": np.zeros((TILE,) * 3, np.float32),
-                "lo": (0, 0, 0), "slots": (1, 1, 1), "cell": store.cell, "store": store}
-    k = np.asarray(keys)
-    lo, hi = k.min(0), k.max(0)
-    dims = hi - lo + 1
-    if int(np.prod(dims)) > MAX_INDEX or len(keys) > MAX_ATLAS:
-        return None
-    index = np.full(tuple(dims[::-1]), -1.0, np.float32)  # z, y, x (texture order)
-    a = int(np.ceil(len(keys) ** (1.0 / 3.0) - 1e-9))
-    slots = (a, a, int(np.ceil(len(keys) / (a * a))))
-    atlas = np.zeros((slots[2] * TILE, slots[1] * TILE, slots[0] * TILE), np.float32)  # z, y, x
-    for i, key in enumerate(keys):
-        x, y, z = np.asarray(key) - lo
-        index[z, y, x] = float(i)
-        sx, sy, sz = i % a, (i // a) % a, i // (a * a)
-        atlas[sz * TILE:(sz + 1) * TILE, sy * TILE:(sy + 1) * TILE, sx * TILE:(sx + 1) * TILE] = \
-            np.transpose(store.tiles[key], (2, 1, 0))  # tile[x, y, z] -> texture [z, y, x]
-    return {"index": index, "atlas": atlas, "lo": tuple(int(v) for v in lo), "slots": slots, "cell": store.cell,
-            "store": store}
+    L = store.levels[:MAX_LEVELS]
+    if not L or not len(L[0]):
+        raise NoSurface("the field has no surface")
+    n = [len(lv) for lv in L]
+    total = int(sum(n))
+    if total > MAX_SLOTS:
+        raise TooBig(f"{total} bricks is more than the view traces ({MAX_SLOTS})")
+    los, dims, zoff, z = [], [], [], 0
+    for lv in L:
+        c = lv.coord.astype(np.int64)
+        lo, hi = c.min(0), c.max(0)
+        los.append(lo)
+        dims.append(hi - lo + 1)
+        zoff.append(z)
+        z += int(dims[-1][2])
+    dims_a = np.asarray(dims)
+    ix, iy = int(dims_a[:, 0].max()), int(dims_a[:, 1].max())
+    if ix * iy * z > MAX_INDEX:
+        raise TooBig("the field's bricks spread over too big a box to index")
+    index = np.full((z, iy, ix), -1, np.int32)  # z, y, x (texture order)
+    a = _slot_grid(total)
+    atlas = np.zeros((a[2] * 9, a[1] * 9, a[0] * 9), np.uint8)
+    slot = 0
+    for li, lv in enumerate(L):
+        c = lv.coord.astype(np.int64) - los[li]
+        s = np.arange(slot, slot + len(lv))
+        index[c[:, 2] + zoff[li], c[:, 1], c[:, 0]] = s
+        apron = store.apron(li)  # (n, 9, 9, 9) [z, y, x]
+        sx, sy, sz = s % a[0], (s // a[0]) % a[1], s // (a[0] * a[1])
+        k = np.arange(9)
+        atlas[(sz * 9)[:, None, None, None] + k[None, :, None, None],
+              (sy * 9)[:, None, None, None] + k[None, None, :, None],
+              (sx * 9)[:, None, None, None] + k[None, None, None, :]] = apron
+        slot += len(lv)
+    # sharp edges (level 0): per slot (first record, count); records as 4 RGBA texels (3 planes + header)
+    L0 = L[0]
+    ec = np.asarray(L0.edge_cell, np.int64)
+    ranges = np.zeros((n[0], 2), np.int32)
+    recs = np.zeros((0, 4, 4), np.float32)
+    if len(ec):
+        row = ec // (BRICK ** 3)
+        first = np.searchsorted(row, np.arange(n[0]))
+        last = np.searchsorted(row, np.arange(n[0]), side="right")
+        ranges[:, 0], ranges[:, 1] = first, last - first
+        pl = np.asarray(L0.edge_planes)
+        recs = np.zeros((len(ec), 4, 4), np.float32)
+        for k in range(EDGE_PLANES):
+            recs[:, k, :3] = oct_decode(pl[:, 1 + 3 * k:3 + 3 * k])
+            recs[:, k, 3] = (pl[:, 3 + 3 * k].astype(np.float32) - 128) / 127 * np.float32(EDGE_RANGE * store.cell)
+        recs[:, 3, 0] = ec % (BRICK ** 3)  # the cell in its brick (z*64 + y*8 + x)
+        recs[:, 3, 1] = pl[:, 0] & 3  # planes used
+        recs[:, 3, 2] = (pl[:, 0] >> 2) & 1  # 1: min (concave), 0: max (convex)
+        recs[:, 3, 3] = crease_through(pl, CREASE_SLACK)  # 0: a face cell beside a crease (no line for Wire)
+    return {"index": index, "atlas": atlas, "slots": a, "lo": [tuple(int(v) for v in x) for x in los],
+            "dims": [tuple(int(v) for v in x) for x in dims], "zoff": zoff, "levels": len(L),
+            "origin": tuple(float(v) for v in store.origin), "cell": float(store.cell), "band": float(store.band),
+            "lip": float(max(store.lipschitz, 1.0)), "ranges": _rows(ranges.astype(np.float32), 2),
+            "records": _rows(recs.reshape(-1, 4), 4), "edges": int(len(ec))}
 
 
-def interpret(table: np.ndarray, p: np.ndarray, band: dict | None = None) -> np.ndarray:
-    """The packed program run on the CPU, exactly as the shader reads it (for tests and as the reference)."""
-    code = np.asarray(table[:, 0:3], np.int32)
-    out = np.empty(len(p))
-    for k, x in enumerate(np.asarray(p, np.float64)):
-        st, frames, q = [], [], x.copy()
-        for i, (op, a, b) in enumerate(code):
-            s = float(table[i, 3])
-            prm = table[i, 4:12].astype(np.float64)
-            R = np.stack([table[i, 12 + 4 * r: 15 + 4 * r] for r in range(3)]).astype(np.float64)
-            t = np.array([table[i, 15 + 4 * r] for r in range(3)], np.float64)
-            if op == 0:
-                st.append(_shape_np(a, R.T @ (q - t) / s, prm) * s)
-            elif op == 1:
-                bb = st.pop()
-                st[-1] = (max(st[-1], min(st[-1] + prm[0], prm[1] - abs(bb))) if a == 3
-                          else _bool_np(a, b, st[-1], bb, prm[0]))
-            elif op == 2:
-                st[-1] = abs(st[-1]) - prm[0]
-            elif op == 3:
-                st[-1] = st[-1] - prm[0]
-            elif op == 4:
-                frames.append((q, s))
-                q = R.T @ (q - t) / s
-            elif op == 5:
-                q, s0 = frames.pop()
-                st[-1] *= s0
-            elif op == 7:
-                st += [prm[0], 1.0]
-            elif op == 8:
-                qq = np.array([np.hypot(q[0], q[1]), q[2]]) if b == 1 else q[:2]
-                e, w = prm[2:4] - prm[0:2], qq - prm[0:2]
-                bb = w - np.clip(w @ e / max(e @ e, 1e-30), 0.0, 1.0) * e
-                st[-2] = min(st[-2], bb @ bb)
-                c1, c2, c3 = qq[1] >= prm[1], qq[1] < prm[3], e[0] * w[1] > e[1] * w[0]
-                if (c1 and c2 and c3) or (not c1 and not c2 and not c3):
-                    st[-1] = -st[-1]
-            elif op == 10:
-                st[-1] += float(band["store"].sample(q[None])[0])
-            elif op == 9:
-                sg = st.pop()
-                d2 = sg * np.sqrt(st[-1])
-                if b == 0:
-                    w = np.array([d2 + prm[1], abs(q[2]) - (0.5 * prm[0] - prm[1])])
-                    d2 = min(w.max(), 0.0) + np.linalg.norm(np.maximum(w, 0.0)) - prm[1]
-                st[-1] = d2
-            else:
-                frames.append((q, 1.0))
-                q = q.copy()
-                q[a] = abs(q[a])
-        out[k] = st[0]
+def _rows(a: np.ndarray, width: int) -> np.ndarray:
+    """A (m, width) array as a 2D texture of MAX_EDGE_TEX texels per row: (rows, MAX_EDGE_TEX, width)."""
+    m = max(1, len(a))
+    rows = -(-m // MAX_EDGE_TEX)
+    out = np.zeros((rows * MAX_EDGE_TEX, width), np.float32)
+    out[:len(a)] = a
+    return out.reshape(rows, MAX_EDGE_TEX, width)
+
+
+def read_packed(packed: dict, p: np.ndarray) -> np.ndarray:
+    """The shader's ``sdf`` on the CPU, from the packed textures alone (the tests' check that the upload reads like
+    the store): finest level with a brick, trilinear in its 9^3 slot, level-0 sharp-edge cells from their planes."""
+    p = np.asarray(p, np.float64).reshape(-1, 3)
+    out = np.full(len(p), packed["band"] * packed["cell"] * (1 << (packed["levels"] - 1)))
+    done = np.zeros(len(p), bool)
+    atlas = packed["atlas"].astype(np.float64) / 255.0
+    a = packed["slots"]
+    recs = packed["records"].reshape(-1, 4)
+    rng = packed["ranges"].reshape(-1, 2)
+    for li in range(packed["levels"]):
+        c = packed["cell"] * (1 << li)
+        g = (p - np.asarray(packed["origin"])) / c
+        lo, dims = np.asarray(packed["lo"][li]), np.asarray(packed["dims"][li])
+        if li == packed["levels"] - 1:
+            g = np.clip(g, lo * 8, (lo + dims) * 8 - 1e-3)
+        b = np.floor(g / 8).astype(np.int64)
+        ib = b - lo
+        inside = (ib >= 0).all(1) & (ib < dims).all(1) & ~done
+        idx = np.nonzero(inside)[0]
+        if not len(idx):
+            continue
+        slot = packed["index"][ib[idx, 2] + packed["zoff"][li], ib[idx, 1], ib[idx, 0]]
+        idx, slot = idx[slot >= 0], slot[slot >= 0]
+        loc = np.clip(g[idx] - b[idx] * 8, 0, 8)
+        s = np.stack([slot % a[0], (slot // a[0]) % a[1], slot // (a[0] * a[1])], 1) * 9
+        i0 = np.minimum(np.floor(loc).astype(np.int64), 7)
+        f = loc - i0
+        acc = np.zeros(len(idx))
+        for dx in (0, 1):
+            for dy in (0, 1):
+                for dz in (0, 1):
+                    w = ((f[:, 0] if dx else 1 - f[:, 0]) * (f[:, 1] if dy else 1 - f[:, 1])
+                         * (f[:, 2] if dz else 1 - f[:, 2]))
+                    acc += w * atlas[s[:, 2] + i0[:, 2] + dz, s[:, 1] + i0[:, 1] + dy, s[:, 0] + i0[:, 0] + dx]
+        d = (acc * 2 - 1) * packed["band"] * c
+        if li == 0 and packed["edges"]:
+            want = i0[:, 2] * 64 + i0[:, 1] * 8 + i0[:, 0]
+            for k in range(len(idx)):
+                first, n = int(rng[slot[k], 0]), int(rng[slot[k], 1])
+                hit = [j for j in range(first, first + n) if int(recs[4 * j + 3, 0]) == want[k]]
+                if not hit:
+                    continue
+                j = hit[0]
+                cnt, use_min = int(recs[4 * j + 3, 1]), recs[4 * j + 3, 2] > 0.5
+                rel = p[idx[k]] - (np.asarray(packed["origin"]) + (b[idx[k]] * 8 + i0[k] + 0.5) * c)
+                dk = [float(recs[4 * j + q, :3] @ rel - recs[4 * j + q, 3]) for q in range(cnt)]
+                d[k] = min(dk) if use_min else max(dk)
+        out[idx] = d
+        done[idx] = True
     return out
 
 
-def _shape_np(kind, q, p):
-    """Mirror of the shader's ``shape`` (and of ``splatchar.model.gpu._shape``)."""
-    if kind == 7:
-        h0, h1 = q[1] * p[0] + q[2] * p[1], q[1] * p[2] + q[2] * p[3]
-        body = _edge_np(h0, h1, int(p[6]), p[5], p[7])
-        return max(body, _box_np(q, np.array([0.5 * p[4], 2 * p[5], 2 * p[5]])))
-    if kind == 8:
-        h0 = q[2] * p[0]
-        dr = np.hypot(q[0], q[1]) - p[1]
-        body = _edge_np(h0, dr * p[2], int(p[4]), p[3], p[5])
-        return max(body, np.hypot(h0, dr) - 2.5 * p[3])
-    if kind == 0:
-        rr = min(p[3], 0.5 * p[0], 0.5 * p[1], 0.5 * p[2])
-        return _box_np(q, 0.5 * p[:3] - rr) - rr
-    if kind == 1:
-        return np.linalg.norm(q) - p[0]
-    if kind == 2:
-        rr = min(p[2], p[0], 0.5 * p[1])
-        dx, dz = np.hypot(q[0], q[1]) - (p[0] - rr), abs(q[2]) - (0.5 * p[1] - rr)
-        return min(max(dx, dz), 0.0) + np.hypot(max(dx, 0.0), max(dz, 0.0)) - rr
-    if kind == 3:
-        return np.hypot(np.hypot(q[0], q[1]) - p[0], q[2]) - p[1]
-    if kind == 4:
-        ca, ba = p[0:3], p[3:6] - p[0:3]
-        pa = q - ca
-        h = np.clip(pa @ ba / max(ba @ ba, 1e-18), 0.0, 1.0)
-        return np.linalg.norm(pa - h * ba) - p[6]
-    if kind == 6:
-        return q @ p[:3] - p[3]
-    r1, r2, hh = p[0], p[1], 0.5 * p[2]
-    qx, qy = np.hypot(q[0], q[1]), q[2]
-    cax, cay = qx - min(qx, r1 if qy < 0 else r2), abs(qy) - hh
-    k2x, k2y = r2 - r1, 2 * hh
-    t = np.clip(((r2 - qx) * k2x + (hh - qy) * k2y) / (k2x * k2x + k2y * k2y), 0.0, 1.0)
-    cbx, cby = qx - r2 + t * k2x, qy - hh + t * k2y
-    s = -1.0 if cbx < 0 and cay < 0 else 1.0
-    return s * np.sqrt(min(cax * cax + cay * cay, cbx * cbx + cby * cby))
+class LiveField:
+    """What the viewport traces for a field node: the brick store, its packed textures and bounds, and the field
+    itself (shape names for picking, the modeling tools' exact reads)."""
+
+    __slots__ = ("field", "fine", "hi", "lip", "lo", "node", "packed", "store")
+
+    def __init__(self, node: str, field, store, packed: dict, fine: bool):
+        self.node, self.field, self.store, self.packed, self.fine = node, field, store, packed, fine
+        self.lip = packed["lip"]
+        lo, hi = store.bounds()
+        pad = 2.0 * store.cell
+        self.lo = tuple(float(v) for v in np.asarray(lo) - pad)
+        self.hi = tuple(float(v) for v in np.asarray(hi) + pad)
 
 
-def _box_np(q, h):
-    d = np.abs(q) - h
-    return np.linalg.norm(np.maximum(d, 0.0)) + min(d.max(), 0.0)
+class TooBig(ValueError):
+    """The store has more bricks, or spreads over a bigger box, than one trace holds (bake coarser)."""
 
 
-def _edge_np(h0, h1, blend, r, convex):
-    if convex > 0.5:
-        return max(h0, h1, -_bool_np(1, blend, h0, h1, r))
-    return max(_bool_np(0, blend, h0, h1, r), -min(h0, h1))
+class NoSurface(ValueError):
+    """The field has no surface to draw (everything cut away, or an empty recipe)."""
 
 
-def _bool_np(kind, blend, a, b, r):
-    if kind == 2:
-        b = -b
-    if kind == 0:
-        if blend == 1:
-            h = max(r - abs(a - b), 0.0) / r
-            return min(a, b) - h * h * r * 0.25
-        if blend == 2:
-            return max(r, min(a, b)) - np.hypot(max(r - a, 0.0), max(r - b, 0.0))
-        if blend == 3:
-            return min(a, b, (a - r + b) * 0.70710678118654752)
-        return min(a, b)
-    if blend == 1:
-        h = max(r - abs(a - b), 0.0) / r
-        return max(a, b) + h * h * r * 0.25
-    if blend == 2:
-        return min(-r, max(a, b)) + np.hypot(max(r + a, 0.0), max(r + b, 0.0))
-    if blend == 3:
-        return max(a, b, (a + r + b) * 0.70710678118654752)
-    return max(a, b)
+def live_field(node: str, field, fine: bool = True) -> LiveField | None:
+    """A LiveField for a FieldModel: the full bake with ``fine``, else the quick one. A store too big to trace
+    bakes coarser until it fits. None for no field, or one with no surface (nothing to draw)."""
+    if field is None:
+        return None
+    cells = VIEW_CELLS if fine else QUICK_CELLS
+    while True:
+        store = bake(field, cells, fine)
+        try:
+            packed = field.cached(("bricks_gl", int(cells), bool(fine)), lambda s=store: pack(s))
+        except NoSurface:
+            return None
+        except TooBig:
+            if cells <= 16:
+                raise
+            cells //= 2
+            continue
+        live = LiveField(node, field, store, packed, fine)
+        if fine:
+            field.cached(("live_fine",), lambda: live)
+        return live
+
+
+def shown_live(field) -> LiveField | None:
+    """The full bake of ``field`` if one was made already (a refresh keeps it instead of the quick one)."""
+    cache = getattr(field, "_cache", {})
+    return cache.get(("live_fine",))
+
+
+def ray_hit(live: LiveField, o, d) -> float | None:
+    """Distance along the unit ray (o, d) to where it first crosses the traced bricks (the CPU twin of the
+    shader's march: samples every half cell, then bisects the first sign change), or None."""
+    o = np.asarray(o, np.float64)
+    d = np.asarray(d, np.float64)
+    lo, hi = np.asarray(live.lo), np.asarray(live.hi)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        inv = 1.0 / np.where(d == 0, 1e-300, d)
+    a, b = (lo - o) * inv, (hi - o) * inv
+    tn, tf = max(np.minimum(a, b).max(), 0.0), np.maximum(a, b).min()
+    if tf <= tn:
+        return None
+    step = 0.5 * live.store.cell
+    ts = np.arange(tn, tf + step, step)
+    for s in range(0, len(ts), 4096):
+        t = ts[max(s - 1, 0):s + 4096]
+        f = live.store.distance(o + t[:, None] * d)
+        if f[0] < 0 and s == 0:
+            return float(t[0])  # starts inside
+        cross = np.nonzero((f[:-1] >= 0) & (f[1:] < 0))[0]
+        if len(cross):
+            ta, tb = t[cross[0]], t[cross[0] + 1]
+            for _ in range(40):
+                m = 0.5 * (ta + tb)
+                if live.store.distance((o + m * d)[None])[0] >= 0:
+                    ta = m
+                else:
+                    tb = m
+            return float(0.5 * (ta + tb))
+    return None
+
+
+def pick(live: LiveField, o, d, scene_hit: float | None = None) -> tuple[str | None, float | None]:
+    """The field node that made the surface where the ray first meets the traced bricks, and the distance;
+    (None, None) on a miss or when a scene object (``scene_hit``) is nearer."""
+    o = np.asarray(o, np.float64)
+    d = np.asarray(d, np.float64)
+    d = d / np.linalg.norm(d)
+    dist = ray_hit(live, o, d)
+    if dist is None:
+        return None, None
+    if scene_hit is not None and scene_hit < dist:
+        return None, None
+    r = live.field.recipe()
+    _, owner = r.evaluate((o + dist * d)[None])
+    ids = r.shape_ids()
+    i = int(owner[0])
+    return (ids[i] if 0 <= i < len(ids) else None), dist
+
+
+def surface_point(live: LiveField, o, d) -> np.ndarray | None:
+    """Where the ray meets the traced bricks (a skin to groom on, a face to draw on), or None."""
+    o = np.asarray(o, np.float64)
+    d = np.asarray(d, np.float64)
+    d = d / np.linalg.norm(d)
+    t = ray_hit(live, o, d)
+    return None if t is None else o + t * d
 
 
 # ---------------------------------------------------------------- the shader
@@ -222,152 +299,107 @@ layout(location = 0) in vec3 pos;
 uniform mat4 viewProj; uniform vec3 lo; uniform vec3 hi;
 out vec3 wpos;
 void main() {
-    wpos = mix(lo, hi, pos * 0.5 + 0.5);  // the unit cube [-1, 1] stretched over the field's bounds
+    wpos = mix(lo, hi, pos * 0.5 + 0.5);  // the unit cube [-1, 1] stretched over the bricks' box
     gl_Position = viewProj * vec4(wpos, 1.0);
 }"""
 
 FS_HEAD = """#version 330 core
 in vec3 wpos; layout(location = 0) out vec4 color; layout(location = 1) out vec4 gnormal;
-uniform sampler2D prog; uniform int count; uniform float lip; uniform float pixel;
-uniform sampler3D bandIndex; uniform sampler3D bandAtlas; uniform ivec3 bandLo; uniform ivec3 bandSlots;
-uniform float bandCell;
+uniform isampler3D brickIndex; uniform sampler3D atlas; uniform sampler2D edgeRanges; uniform sampler2D edgeRecs;
+uniform int nlev; uniform ivec3 levLo[MAX_LEVELS]; uniform ivec3 levDim[MAX_LEVELS]; uniform int levZ[MAX_LEVELS];
+uniform ivec3 slots; uniform vec3 origin; uniform float cell0; uniform float band; uniform int hasEdges;
+uniform float lip; uniform float pixel; uniform int mode;  // 0 solid, 1 wire, 2 x-ray, 3 lit, 4 shadow depth
 uniform mat4 viewProj; uniform vec3 eye; uniform vec3 light; uniform vec3 base; uniform vec3 lo; uniform vec3 hi;
+uniform vec3 lineCol; uniform float alpha; uniform float edgeAlpha; uniform int ortho; uniform vec3 orthoDir;
+uniform float gridStep;
 """
 
 FS_BODY = """
-vec4 T(int i, int k) { return texelFetch(prog, ivec2(k, i), 0); }
+const int ES = 4096;
+vec4 rec(int i, int k) { int j = 4 * i + k; return texelFetch(edgeRecs, ivec2(j % ES, j / ES), 0); }
 
-// the thin band (FS2): trilinear inside 8 x 8 x 8 vertex tiles of 7 cells, 0 outside every tile
-float bandAt(vec3 p) {
-    vec3 g = p / bandCell;
-    ivec3 t = ivec3(floor(g / 7.0));
-    ivec3 it = t - bandLo;
-    if (any(lessThan(it, ivec3(0))) || any(greaterThanEqual(it, textureSize(bandIndex, 0)))) return 0.0;
-    int slot = int(texelFetch(bandIndex, it, 0).r);
-    if (slot < 0) return 0.0;
-    vec3 local = g - vec3(t) * 7.0;
-    ivec3 i0 = clamp(ivec3(floor(local)), ivec3(0), ivec3(6));
-    vec3 f = local - vec3(i0);
-    ivec3 b = ivec3(slot % bandSlots.x, (slot / bandSlots.x) % bandSlots.y, slot / (bandSlots.x * bandSlots.y)) * 8 + i0;
-    float c000 = texelFetch(bandAtlas, b, 0).r, c100 = texelFetch(bandAtlas, b + ivec3(1, 0, 0), 0).r;
-    float c010 = texelFetch(bandAtlas, b + ivec3(0, 1, 0), 0).r, c110 = texelFetch(bandAtlas, b + ivec3(1, 1, 0), 0).r;
-    float c001 = texelFetch(bandAtlas, b + ivec3(0, 0, 1), 0).r, c101 = texelFetch(bandAtlas, b + ivec3(1, 0, 1), 0).r;
-    float c011 = texelFetch(bandAtlas, b + ivec3(0, 1, 1), 0).r, c111 = texelFetch(bandAtlas, b + ivec3(1, 1, 1), 0).r;
-    return mix(mix(mix(c000, c100, f.x), mix(c010, c110, f.x), f.y), mix(mix(c001, c101, f.x), mix(c011, c111, f.x), f.y), f.z);
+// distance from the sharp-edge record covering level-0 cell (slot, cell), or 1e30 when the cell has none.
+// ``gap`` gets the distance to the nearest line where two of its planes meet (a crease, for Wire; not in a face
+// cell beside a crease, whose record only sharpens the distance)
+float edgeDist(int slot, ivec3 c, vec3 rel, out float gap) {
+    gap = 1e30;
+    if (hasEdges == 0) return 1e30;
+    vec4 r = texelFetch(edgeRanges, ivec2(slot % ES, slot / ES), 0);
+    int a = int(r.x), n = int(r.y);
+    if (n == 0) return 1e30;
+    int want = c.z * 64 + c.y * 8 + c.x, b = a + n;
+    while (a < b) {  // records are sorted by cell: binary search this brick's range
+        int m = (a + b) / 2;
+        if (int(rec(m, 3).x) < want) a = m + 1; else b = m;
+    }
+    if (a >= int(r.x) + n) return 1e30;
+    vec4 h = rec(a, 3);
+    if (int(h.x) != want) return 1e30;
+    int cnt = int(h.y); bool useMin = h.z > 0.5;
+    float d = 0.0, dk[3]; vec3 nk[3];
+    for (int k = 0; k < 3; ++k) {
+        vec4 p = rec(a, k);
+        nk[k] = p.xyz; dk[k] = dot(p.xyz, rel) - p.w;
+        if (k == 0) d = dk[0];
+        else if (k < cnt) d = useMin ? min(d, dk[k]) : max(d, dk[k]);
+    }
+    for (int i = 0; i < 3; ++i)
+        for (int j = i + 1; j < 3; ++j)
+            if (j < cnt && h.w > 0.5) gap = min(gap, abs(dk[i] - dk[j]) / max(length(nk[i] - nk[j]), 1e-3));
+    return d;
 }
 
-float box_sd(vec3 q, vec3 h) {
-    vec3 d = abs(q) - h;
-    return length(max(d, 0.0)) + min(max(d.x, max(d.y, d.z)), 0.0);
-}
-
-float boolop(int kind, int blend, float a, float b, float r) {
-    if (kind == 2) b = -b;
-    if (kind == 0) {
-        if (blend == 1) { float h = max(r - abs(a - b), 0.0) / r; return min(a, b) - h * h * r * 0.25; }
-        if (blend == 2) return max(r, min(a, b)) - length(vec2(max(r - a, 0.0), max(r - b, 0.0)));
-        if (blend == 3) return min(min(a, b), (a - r + b) * 0.70710678);
-        return min(a, b);
-    }
-    if (blend == 1) { float h = max(r - abs(a - b), 0.0) / r; return max(a, b) + h * h * r * 0.25; }
-    if (blend == 2) return min(-r, max(a, b)) + length(vec2(max(r + a, 0.0), max(r + b, 0.0)));
-    if (blend == 3) return max(max(a, b), (a + r + b) * 0.70710678);
-    return max(a, b);
-}
-
-float edge_profile(float h0, float h1, int blend, float r, float convex) {
-    if (convex > 0.5) return max(max(h0, h1), -boolop(1, blend, h0, h1, r));
-    return max(boolop(0, blend, h0, h1, r), -min(h0, h1));
-}
-
-float shape(int kind, vec3 q, vec4 p0, vec4 p1) {
-    if (kind == 7) {
-        float h0 = q.y * p0.x + q.z * p0.y, h1 = q.y * p0.z + q.z * p0.w;
-        return max(edge_profile(h0, h1, int(p1.z), p1.y, p1.w), box_sd(q, vec3(0.5 * p1.x, 2.0 * p1.y, 2.0 * p1.y)));
-    }
-    if (kind == 8) {
-        float h0 = q.z * p0.x, dr = length(q.xy) - p0.y;
-        return max(edge_profile(h0, dr * p0.z, int(p1.x), p0.w, p1.y), length(vec2(h0, dr)) - 2.5 * p0.w);
-    }
-    if (kind == 0) {
-        float rr = min(p0.w, min(0.5 * p0.x, min(0.5 * p0.y, 0.5 * p0.z)));
-        return box_sd(q, 0.5 * p0.xyz - rr) - rr;
-    }
-    if (kind == 1) return length(q) - p0.x;
-    if (kind == 2) {
-        float rr = min(p0.z, min(p0.x, 0.5 * p0.y));
-        float dx = length(q.xy) - (p0.x - rr), dz = abs(q.z) - (0.5 * p0.y - rr);
-        return min(max(dx, dz), 0.0) + length(vec2(max(dx, 0.0), max(dz, 0.0))) - rr;
-    }
-    if (kind == 3) return length(vec2(length(q.xy) - p0.x, q.z)) - p0.y;
-    if (kind == 4) {
-        vec3 ca = p0.xyz, ba = vec3(p0.w, p1.x, p1.y) - ca, pa = q - ca;
-        float h = clamp(dot(pa, ba) / max(dot(ba, ba), 1e-18), 0.0, 1.0);
-        return length(pa - h * ba) - p1.z;
-    }
-    if (kind == 6) return dot(q, p0.xyz) - p0.w;
-    float r1 = p0.x, r2 = p0.y, hh = 0.5 * p0.z;  // cone, radius1 at -z, radius2 at +z
-    float qx = length(q.xy), qy = q.z;
-    float cax = qx - min(qx, qy < 0.0 ? r1 : r2), cay = abs(qy) - hh;
-    float k2x = r2 - r1, k2y = 2.0 * hh;
-    float t = clamp(((r2 - qx) * k2x + (hh - qy) * k2y) / (k2x * k2x + k2y * k2y), 0.0, 1.0);
-    float cbx = qx - r2 + t * k2x, cby = qy - hh + t * k2y;
-    float s = (cbx < 0.0 && cay < 0.0) ? -1.0 : 1.0;
-    return s * sqrt(min(cax * cax + cay * cay, cbx * cbx + cby * cby));
-}
-
-float field(vec3 x) {
-    float st[32]; int sp = 0;
-    vec3 fp[8]; float fs[8]; int fi = 0;
-    vec3 p = x;
-    for (int i = 0; i < count; ++i) {
-        vec4 c = T(i, 0);
-        int op = int(c.x);
-        if (op == 0 || op == 4) {
-            vec4 r0 = T(i, 3), r1 = T(i, 4), r2 = T(i, 5);
-            vec3 d = p - vec3(r0.w, r1.w, r2.w);
-            // q = R^T (p - t) / s, with R's rows in r0..r2
-            vec3 q = (d.x * r0.xyz + d.y * r1.xyz + d.z * r2.xyz) / c.w;
-            if (op == 0) { st[sp] = shape(int(c.y), q, T(i, 1), T(i, 2)) * c.w; sp += 1; }
-            else { fp[fi] = p; fs[fi] = c.w; fi += 1; p = q; }
-        } else if (op == 1) {
-            vec4 b0 = T(i, 1);
-            if (int(c.y) == 3) st[sp - 2] = max(st[sp - 2], min(st[sp - 2] + b0.x, b0.y - abs(st[sp - 1])));  // groove
-            else st[sp - 2] = boolop(int(c.y), int(c.z), st[sp - 2], st[sp - 1], b0.x);
-            sp -= 1;
-        } else if (op == 2) {
-            st[sp - 1] = abs(st[sp - 1]) - T(i, 1).x;
-        } else if (op == 3) {
-            st[sp - 1] = st[sp - 1] - T(i, 1).x;
-        } else if (op == 5) {
-            fi -= 1; p = fp[fi]; st[sp - 1] *= fs[fi];
-        } else if (op == 10) {  // thin band correction
-            st[sp - 1] += bandAt(p);
-        } else if (op == 7) {  // profile start: (squared distance, sign)
-            st[sp] = T(i, 1).x; st[sp + 1] = 1.0; sp += 2;
-        } else if (op == 8) {  // one profile edge a -> b, in (x, y) or, revolved, (|xy|, z)
-            vec2 q = int(c.z) == 1 ? vec2(length(p.xy), p.z) : p.xy;
-            vec4 ab = T(i, 1);
-            vec2 e = ab.zw - ab.xy, w = q - ab.xy;
-            vec2 bb = w - clamp(dot(w, e) / max(dot(e, e), 1e-30), 0.0, 1.0) * e;
-            st[sp - 2] = min(st[sp - 2], dot(bb, bb));
-            bool c1 = q.y >= ab.y, c2 = q.y < ab.w, c3 = e.x * w.y > e.y * w.x;
-            if ((c1 && c2 && c3) || (!c1 && !c2 && !c3)) st[sp - 1] = -st[sp - 1];
-        } else if (op == 9) {  // profile end: extruded along z (depth, round) or revolved as is
-            float d2 = st[sp - 1] * sqrt(st[sp - 2]);
-            if (int(c.z) == 0) {
-                vec4 e0 = T(i, 1);
-                vec2 w = vec2(d2 + e0.y, abs(p.z) - (0.5 * e0.x - e0.y));
-                d2 = min(max(w.x, w.y), 0.0) + length(max(w, 0.0)) - e0.y;
-            }
-            st[sp - 2] = d2; sp -= 1;
-        } else {  // mirror
-            fp[fi] = p; fs[fi] = 1.0; fi += 1;
-            int a = int(c.y);
-            if (a == 0) p.x = abs(p.x); else if (a == 1) p.y = abs(p.y); else p.z = abs(p.z);
+// the store's distance at p: the finest level with a brick there (trilinear in its 9^3 slot), level 0's sharp-edge
+// cells from their planes; past every brick the band's edge of the top level (outside)
+// ``exact``: blend the 8 corners in float (the hardware filter's 8-bit weights terrace normals in close-ups); the
+// march keeps the hardware filter, the hit's bisection and its normal use the float blend
+float sdfAt(vec3 p, out float gap, bool exact) {
+    gap = 1e30;
+    for (int l = 0; l < nlev; ++l) {
+        float c = cell0 * float(1 << l);
+        vec3 g = (p - origin) / c;
+        if (l == nlev - 1)  // the dense top: corners past its box read clamped into it
+            g = clamp(g, vec3(levLo[l] * 8), vec3((levLo[l] + levDim[l]) * 8) - 1e-3);
+        ivec3 b = ivec3(floor(g / 8.0));
+        ivec3 ib = b - levLo[l];
+        if (any(lessThan(ib, ivec3(0))) || any(greaterThanEqual(ib, levDim[l]))) continue;
+        int slot = texelFetch(brickIndex, ib + ivec3(0, 0, levZ[l]), 0).r;
+        if (slot < 0) continue;
+        vec3 local = clamp(g - vec3(b) * 8.0, 0.0, 8.0);
+        ivec3 s = ivec3(slot % slots.x, (slot / slots.x) % slots.y, slot / (slots.x * slots.y));
+        float q;
+        if (exact) {
+            ivec3 i0 = min(ivec3(floor(local)), ivec3(7)) + s * 9;
+            vec3 f = local - vec3(i0 - s * 9);
+            vec4 z0 = vec4(texelFetch(atlas, i0, 0).r, texelFetch(atlas, i0 + ivec3(1, 0, 0), 0).r,
+                           texelFetch(atlas, i0 + ivec3(0, 1, 0), 0).r, texelFetch(atlas, i0 + ivec3(1, 1, 0), 0).r);
+            vec4 z1 = vec4(texelFetch(atlas, i0 + ivec3(0, 0, 1), 0).r, texelFetch(atlas, i0 + ivec3(1, 0, 1), 0).r,
+                           texelFetch(atlas, i0 + ivec3(0, 1, 1), 0).r, texelFetch(atlas, i0 + ivec3(1, 1, 1), 0).r);
+            vec4 z = mix(z0, z1, f.z);
+            vec2 y = mix(z.xz, z.yw, f.x);
+            q = mix(y.x, y.y, f.y);
+        } else {
+            q = texture(atlas, (vec3(s) * 9.0 + local + 0.5) / vec3(textureSize(atlas, 0))).r;
         }
+        float d = (q * 2.0 - 1.0) * band * c;
+        if (l == 0 && hasEdges != 0) {
+            ivec3 ci = clamp(ivec3(floor(local)), ivec3(0), ivec3(7));
+            float e = edgeDist(slot, ci, p - (origin + (vec3(b * 8 + ci) + 0.5) * c), gap);
+            if (e < 1e29) d = e;
+        }
+        return d;
     }
-    return st[0];
+    return band * cell0 * float(1 << (nlev - 1));
+}
+float sdf(vec3 p, out float gap) { return sdfAt(p, gap, false); }
+float sdf(vec3 p) { float g; return sdfAt(p, g, false); }
+float sdfExact(vec3 p) { float g; return sdfAt(p, g, true); }
+
+vec3 normalAt(vec3 x, float e) {
+    return normalize(vec3(1, -1, -1) * sdfExact(x + e * vec3(1, -1, -1))
+                   + vec3(-1, -1, 1) * sdfExact(x + e * vec3(-1, -1, 1))
+                   + vec3(-1, 1, -1) * sdfExact(x + e * vec3(-1, 1, -1))
+                   + vec3(1, 1, 1) * sdfExact(x + e * vec3(1, 1, 1)));
 }
 
 vec2 slab(vec3 o, vec3 d) {
@@ -376,118 +408,228 @@ vec2 slab(vec3 o, vec3 d) {
     return vec2(max(max(n.x, n.y), max(n.z, 0.0)), min(f.x, min(f.y, f.z)));
 }
 
-void main() {
-    vec3 o = eye, d = normalize(wpos - eye);
-    vec2 span = slab(o, d);
-    float t = span.x, tp = t, far = span.y;
-    bool hit = false;
-    float best = 1e9, tbest = t;  // the ray's closest pass in pixels: a near miss is a partly covered pixel
-    for (int s = 0; s < STEPS; ++s) {
-        float f = field(o + t * d);
-        float tol = pixel * max(t, 1e-3);
-        if (f / tol < best) { best = f / tol; tbest = t; }
-        if (f < -tol) {  // stepped through: bisect back to the surface
-            float a = tp, b = t;
-            for (int k = 0; k < 20; ++k) {
-                float m = 0.5 * (a + b);
-                if (field(o + m * d) > 0.0) a = m; else b = m;
+// the next crossing of the surface along the ray from t (either way: into or out of the solid), bisected; -1 none.
+// ``closest`` / ``tclose``: the nearest pass in pixels (a near miss is a partly covered silhouette pixel)
+float crossing(vec3 o, vec3 d, float t, float far, inout int steps, out float closest, out float tclose) {
+    closest = 1e9; tclose = t;
+    float fp = sdf(o + t * d);
+    while (steps < STEPS) {
+        steps += 1;
+        float tol = pixel * max(ortho != 0 ? 1.0 : t, 1e-3);
+        float af = abs(fp);
+        if (af / tol < closest) { closest = af / tol; tclose = t; }
+        float tn = t + max(0.9 * af / lip, 0.5 * tol);
+        if (tn > far) return -1.0;
+        float f = sdf(o + tn * d);
+        if ((f < 0.0) != (fp < 0.0)) {
+            float a = t, b = tn;
+            for (int k = 0; k < 14; ++k) {
+                float m = 0.5 * (a + b), fm = sdfExact(o + m * d);
+                if ((fm < 0.0) == (fp < 0.0)) a = m; else b = m;
             }
-            t = 0.5 * (a + b); hit = true; break;
+            return 0.5 * (a + b);
         }
-        if (abs(f) < tol) { hit = true; break; }
-        tp = t;
-        t += max(max(f, 0.0) / lip, 0.25 * tol);
-        if (t > far) break;
+        t = tn; fp = f;
     }
-    float cover = 1.0;
-    if (!hit) {  // within about a pixel of the silhouette: shade the closest point, partly covered (MSAA)
-        if (best > 1.5) discard;
-        cover = clamp(1.0 - (best - 0.5), 0.0, 1.0);
-        if (cover <= 0.0) discard;
-        t = tbest;
+    return -1.0;
+}
+
+// Wire's line strength at a surface point: brick-grid lines (where the surface crosses the walls of the level whose
+// bricks are about GRID_LINES across the object, so the quick and the full bake look alike), sharp creases
+// (two edge planes meeting) and outlines (the surface turning away from the eye)
+float lines(vec3 x, vec3 N, vec3 d, float t) {
+    float w = pixel * max(ortho != 0 ? 1.0 : t, 1e-3);
+    float gap; sdf(x, gap);
+    float l = 1.0 - smoothstep(0.6 * w, 1.4 * w, gap);
+    float sil = 1.0 - smoothstep(0.12, 0.28, abs(dot(N, d)));
+    l = max(l, sil);
+    float sp = gridStep;
+    vec3 g = (x - origin) / sp;
+    for (int a = 0; a < 3; ++a) {
+        if (abs(N[a]) > 0.92) continue;  // a face lying in a grid plane has no line across it
+        float dist = abs(fract(g[a] + 0.5) - 0.5) * sp / max(sqrt(1.0 - N[a] * N[a]), 0.2);
+        l = max(l, 0.55 * (1.0 - smoothstep(0.5 * w, 1.1 * w, dist)));
     }
-    vec3 x = o + t * d;
-    float e = max(pixel * t * 0.5, 1e-6);
-    vec3 N = normalize(vec3(1, -1, -1) * field(x + e * vec3(1, -1, -1)) + vec3(-1, -1, 1) * field(x + e * vec3(-1, -1, 1))
-                     + vec3(-1, 1, -1) * field(x + e * vec3(-1, 1, -1)) + vec3(1, 1, 1) * field(x + e * vec3(1, 1, 1)));
+    return l;
+}
+
+void writeDepth(vec3 x) {
     vec4 clip = viewProj * vec4(x, 1.0);
     gl_FragDepth = clamp(0.5 * clip.z / clip.w + 0.5, 0.0, 1.0);
-    vec3 V = -d, L = normalize(light);
-    if (dot(N, V) < 0.0) N = -N;  // looking out from inside the solid (camera within it)
+}
+
+void main() {
+    vec3 o = eye, d = normalize(wpos - eye);
+    if (ortho != 0) { d = normalize(orthoDir); o = wpos - d * dot(hi - lo, vec3(1.0)) * 2.0; }
+    vec2 span = slab(o, d);
+    if (span.y <= span.x) discard;
+    int steps = 0;
+    float closest, tclose;
+    float t0 = span.x;
+    if (sdf(o + t0 * d) < 0.0 && mode != 1 && mode != 2) {  // starts inside the solid (camera within it)
+        vec3 x = o + t0 * d; writeDepth(x);
+        if (mode == 4) return;
+        gnormal = vec4(0.0, 0.0, 1.0, 1.0);
+        color = vec4(base * 0.35, 1.0);
+        return;
+    }
+    float t = crossing(o, d, t0, span.y, steps, closest, tclose);
+    float cover = 1.0, e0 = 0.0;
+    if (t < 0.0) {  // a near miss: shade the closest pass, partly covered, but only at a silhouette (a ray grazing
+        // the surface), never over an opening seen face on
+        if (closest > 1.5 || mode == 4) discard;
+        vec3 xc = o + tclose * d;
+        vec3 Nc = normalAt(xc, max(0.5 * cell0, 0.5 * pixel * tclose));
+        if (abs(dot(Nc, d)) > 0.45) discard;
+        // a real silhouette has solid just past the closest pass; a distance that only dips towards zero (a cut
+        // whose cutter barely clears the face leaves such a valley across the opening) has none: no skin over it
+        float tolc = pixel * max(ortho != 0 ? 1.0 : tclose, 1e-3);
+        if (sdf(xc - Nc * (abs(sdf(xc)) + max(tolc, 0.25 * cell0))) >= 0.0) discard;
+        cover = clamp(1.5 - closest, 0.0, 1.0);
+        if (cover <= 0.0) discard;
+        t = tclose;
+    }
+    vec3 x = o + t * d;
+    writeDepth(x);
+    if (mode == 4) return;
+    vec3 N = normalAt(x, max(0.5 * cell0, 0.5 * pixel * t));
+    vec3 V = -d;
+    if (dot(N, V) < 0.0) N = -N;
     vec3 Nv = normalize(viewRot * N);
-    gnormal = vec4(Nv, 1.0);
+    gnormal = vec4(Nv, cover > 0.99 ? 1.0 : 0.0);  // a partly covered silhouette pixel: no cavity or outline
+#ifdef LIT
+    vec3 L = normalize(light);
+    vec3 albedo = pow(base, vec3(2.2));
+    color = vec4(shadeM(albedo, rough, metallic, N, V, L, lightCol, shadowAt(x, N, L)), cover);
+#else
+    if (mode == 1 || mode == 2) {  // Wire, X-ray: every layer the ray crosses, front to back
+        vec3 acc = vec3(0.0); float accA = 0.0;
+        for (int layer = 0; layer < LAYERS; ++layer) {
+            float l = lines(x, N, d, t);
+            float shade = 0.55 + 0.45 * abs(dot(N, normalize(light)));
+            vec3 c = mode == 2 ? mix(base * shade, lineCol, l) : lineCol;
+            float a = mode == 2 ? max(alpha, l * edgeAlpha) : l * (layer == 0 ? 1.0 : edgeAlpha);
+            a *= cover;
+            acc += (1.0 - accA) * a * c; accA += (1.0 - accA) * a;
+            if (accA > 0.98) break;
+            float tn = crossing(o, d, t + 2.0 * pixel * max(t, 1e-3), span.y, steps, closest, tclose);
+            if (tn < 0.0) break;
+            t = tn; x = o + t * d; cover = 1.0;
+            N = normalAt(x, max(0.5 * cell0, 0.5 * pixel * t));
+        }
+        if (accA < 0.004) discard;
+        color = vec4(acc / accA, accA);
+        return;
+    }
+    vec3 L = normalize(light);
     if (lighting != 0) { color = vec4(solid_other(Nv, base), cover); return; }
     float diff = max(dot(N, L), 0.0), hemi = 0.5 + 0.5 * N.z;
     vec3 H = normalize(L + V);
     float spec = pow(max(dot(N, H), 0.0), 48.0) * 0.35;
     float rim = pow(1.0 - max(dot(N, V), 0.0), 3.0) * 0.25;
     color = vec4(base * (0.18 + 0.32 * hemi + 0.65 * diff) + spec + rim * vec3(0.6, 0.7, 1.0), cover);
+#endif
 }"""
 
 
+def _consts(src: str) -> str:
+    return src.replace("MAX_LEVELS", str(MAX_LEVELS)).replace("STEPS", str(STEPS)).replace("LAYERS", str(LAYERS))
+
+
 def fragment_source(solid_common: str) -> str:
-    return FS_HEAD + solid_common + FS_BODY.replace("STEPS", str(STEPS))
+    """The Solid / Wire / X-ray program (the Solid view's lighting uniforms from ``solid_common``)."""
+    return _consts(FS_HEAD) + solid_common + _consts(FS_BODY)
+
+
+def lit_fragment_source() -> str:
+    """The Lit program: the film's key light, sky and shadow map (gl_film), and the shadow-map depth pass."""
+    from .gl_film import _PBR, _SHADOW, _SKY
+
+    head = _consts(FS_HEAD).replace("#version 330 core\n", "#version 330 core\n#define LIT\n")
+    return (head + "uniform vec3 lightCol; uniform float rough; uniform float metallic; uniform mat3 viewRot;\n"
+            + _SKY + _SHADOW + _PBR + _consts(FS_BODY))
+
+
+def grid_step(live: LiveField) -> float:
+    """Wire's grid spacing: the brick side of the finest level with at most GRID_LINES bricks across the box."""
+    ext = float(np.max(np.asarray(live.hi) - np.asarray(live.lo)))
+    side = 8.0 * live.store.cell
+    while ext / side > 1.5 * GRID_LINES:
+        side *= 2.0
+    return side
 
 
 class FieldPass:
-    """GL resources for the live field view: the shader and the program texture (needs a current context)."""
+    """GL resources for the field view: the two programs and the textures of the store now uploaded."""
 
     def __init__(self, compile_fn, solid_common: str):
         from OpenGL import GL
 
         self.GL = GL
         self.prog = compile_fn(VS, fragment_source(solid_common))
-        self.tex = GL.glGenTextures(1)
-        self.band_tex = GL.glGenTextures(2)  # the thin band's index and atlas (3D)
-        self._band = None  # the band dict now in them
-        self._no_band = self._empty()
-        self._uploaded = None  # id of the table now in the texture
-        self.count = 0
+        self.lit = compile_fn(VS, lit_fragment_source())
+        # texture sets (index 3D int, atlas 3D R8, edge ranges, edge records) per store drawn lately, newest last:
+        # the displayed field and the templates each keep theirs, so a frame binds instead of re-uploading
+        self._sets: list[tuple[dict, tuple]] = []
 
-    def upload(self, table: np.ndarray) -> None:
-        if self._uploaded is not None and self._uploaded is table:
-            return
+    def upload(self, packed: dict) -> tuple:
+        """The texture set holding ``packed`` (uploaded the first time), bound to units 4-7."""
         GL = self.GL
-        GL.glActiveTexture(GL.GL_TEXTURE1)
-        GL.glBindTexture(GL.GL_TEXTURE_2D, self.tex)
-        GL.glPixelStorei(GL.GL_UNPACK_ALIGNMENT, 4)
-        data = np.ascontiguousarray(table, np.float32)
-        GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, GL.GL_RGBA32F, TEXELS, len(data), 0, GL.GL_RGBA, GL.GL_FLOAT, data)
+        hit = next((i for i, (pk, _) in enumerate(self._sets) if pk is packed), None)
+        if hit is not None:
+            tex = self._sets[hit][1]
+            self._sets.append(self._sets.pop(hit))
+        else:
+            if len(self._sets) >= TEXTURE_SETS:  # the least recently drawn store gives its textures back
+                GL.glDeleteTextures(4, list(self._sets.pop(0)[1]))
+            tex = tuple(int(t) for t in GL.glGenTextures(4))
+            self._fill(packed, tex)
+            self._sets.append((packed, tex))
+        for unit, (target, t) in enumerate(zip((GL.GL_TEXTURE_3D, GL.GL_TEXTURE_3D, GL.GL_TEXTURE_2D,
+                                                 GL.GL_TEXTURE_2D), tex, strict=True)):
+            GL.glActiveTexture(GL.GL_TEXTURE4 + unit)
+            GL.glBindTexture(target, t)
+        GL.glActiveTexture(GL.GL_TEXTURE0)
+        return tex
+
+    def _fill(self, packed: dict, tex: tuple) -> None:
+        GL = self.GL
+        GL.glPixelStorei(GL.GL_UNPACK_ALIGNMENT, 1)
+        idx = np.ascontiguousarray(packed["index"], np.int32)
+        GL.glActiveTexture(GL.GL_TEXTURE4)
+        GL.glBindTexture(GL.GL_TEXTURE_3D, tex[0])
+        GL.glTexImage3D(GL.GL_TEXTURE_3D, 0, GL.GL_R32I, idx.shape[2], idx.shape[1], idx.shape[0], 0,
+                        GL.GL_RED_INTEGER, GL.GL_INT, idx)
+        self._nearest(GL.GL_TEXTURE_3D)
+        at = np.ascontiguousarray(packed["atlas"], np.uint8)
+        GL.glActiveTexture(GL.GL_TEXTURE5)
+        GL.glBindTexture(GL.GL_TEXTURE_3D, tex[1])
+        GL.glTexImage3D(GL.GL_TEXTURE_3D, 0, GL.GL_R8, at.shape[2], at.shape[1], at.shape[0], 0, GL.GL_RED,
+                        GL.GL_UNSIGNED_BYTE, at)
         for k in (GL.GL_TEXTURE_MIN_FILTER, GL.GL_TEXTURE_MAG_FILTER):
-            GL.glTexParameteri(GL.GL_TEXTURE_2D, k, GL.GL_NEAREST)
-        GL.glActiveTexture(GL.GL_TEXTURE0)
-        self._uploaded, self.count = table, len(data)
-
-    def upload_band(self, band: dict | None) -> None:
-        if band is None:  # no band: the shader's lookups find no tile
-            band = self._no_band
-        if self._band is band:
-            return
-        GL = self.GL
-        for unit, tex, data in ((GL.GL_TEXTURE2, self.band_tex[0], band["index"]),
-                                (GL.GL_TEXTURE3, self.band_tex[1], band["atlas"])):
+            GL.glTexParameteri(GL.GL_TEXTURE_3D, k, GL.GL_LINEAR)  # trilinear inside a slot: the store's read
+        for k in (GL.GL_TEXTURE_WRAP_S, GL.GL_TEXTURE_WRAP_T, GL.GL_TEXTURE_WRAP_R):
+            GL.glTexParameteri(GL.GL_TEXTURE_3D, k, GL.GL_CLAMP_TO_EDGE)
+        GL.glPixelStorei(GL.GL_UNPACK_ALIGNMENT, 4)
+        for unit, t, key, fmt, internal in ((GL.GL_TEXTURE6, tex[2], "ranges", GL.GL_RG, GL.GL_RG32F),
+                                            (GL.GL_TEXTURE7, tex[3], "records", GL.GL_RGBA, GL.GL_RGBA32F)):
+            a = np.ascontiguousarray(packed[key], np.float32)
             GL.glActiveTexture(unit)
-            GL.glBindTexture(GL.GL_TEXTURE_3D, tex)
-            GL.glPixelStorei(GL.GL_UNPACK_ALIGNMENT, 4)
-            d = np.ascontiguousarray(data, np.float32)
-            GL.glTexImage3D(GL.GL_TEXTURE_3D, 0, GL.GL_R32F, d.shape[2], d.shape[1], d.shape[0], 0, GL.GL_RED,
-                            GL.GL_FLOAT, d)
-            for k in (GL.GL_TEXTURE_MIN_FILTER, GL.GL_TEXTURE_MAG_FILTER):
-                GL.glTexParameteri(GL.GL_TEXTURE_3D, k, GL.GL_NEAREST)
+            GL.glBindTexture(GL.GL_TEXTURE_2D, t)
+            GL.glTexImage2D(GL.GL_TEXTURE_2D, 0, internal, a.shape[1], a.shape[0], 0, fmt, GL.GL_FLOAT, a)
+            self._nearest(GL.GL_TEXTURE_2D)
         GL.glActiveTexture(GL.GL_TEXTURE0)
-        self._band = band
 
-    @staticmethod
-    def _empty() -> dict:
-        return {"index": np.full((1, 1, 1), -1.0, np.float32), "atlas": np.zeros((8, 8, 8), np.float32),
-                "lo": (0, 0, 0), "slots": (1, 1, 1), "cell": 1.0, "empty": True}
-
-    def draw(self, live, vp, eye, light, base, pixel: float, vao_cube: int, uniform) -> None:
-        """Trace ``live`` (a LiveField) over its bounding box. ``uniform(prog, name)`` finds a location;
-        the Solid lighting uniforms are set by the caller like for the mesh shader."""
+    def _nearest(self, target) -> None:
         GL = self.GL
-        self.upload(live.table)
-        p = self.prog
+        for k in (GL.GL_TEXTURE_MIN_FILTER, GL.GL_TEXTURE_MAG_FILTER):
+            GL.glTexParameteri(target, k, GL.GL_NEAREST)
+
+    def bind(self, live, p, vp, eye, light, base, pixel: float, uniform) -> None:
+        """Upload ``live``'s store (once) and set the uniforms every program reads."""
+        GL = self.GL
+        pk = live.packed
+        self.upload(pk)
         GL.glUseProgram(p)
         GL.glUniformMatrix4fv(uniform(p, "viewProj"), 1, GL.GL_TRUE, np.asarray(vp, np.float32))
         GL.glUniform3f(uniform(p, "lo"), *live.lo)
@@ -495,24 +637,39 @@ class FieldPass:
         GL.glUniform3f(uniform(p, "eye"), *eye)
         GL.glUniform3f(uniform(p, "light"), *(light if light is not None else (0.4, -0.6, 1.0)))
         GL.glUniform3f(uniform(p, "base"), *base)
-        GL.glUniform1i(uniform(p, "count"), self.count)
-        GL.glUniform1f(uniform(p, "lip"), live.lip)
+        GL.glUniform1f(uniform(p, "lip"), pk["lip"])
         GL.glUniform1f(uniform(p, "pixel"), pixel)
-        GL.glUniform1i(uniform(p, "prog"), 1)
-        GL.glActiveTexture(GL.GL_TEXTURE1)
-        GL.glBindTexture(GL.GL_TEXTURE_2D, self.tex)
-        self.upload_band(live.band)
-        b = self._band
-        GL.glUniform1i(uniform(p, "bandIndex"), 2)
-        GL.glUniform1i(uniform(p, "bandAtlas"), 3)
-        GL.glUniform3i(uniform(p, "bandLo"), *b["lo"])
-        GL.glUniform3i(uniform(p, "bandSlots"), *b["slots"])
-        GL.glUniform1f(uniform(p, "bandCell"), float(b["cell"]))
-        GL.glActiveTexture(GL.GL_TEXTURE2)
-        GL.glBindTexture(GL.GL_TEXTURE_3D, self.band_tex[0])
-        GL.glActiveTexture(GL.GL_TEXTURE3)
-        GL.glBindTexture(GL.GL_TEXTURE_3D, self.band_tex[1])
-        GL.glActiveTexture(GL.GL_TEXTURE0)
+        GL.glUniform1i(uniform(p, "nlev"), pk["levels"])
+        for i in range(pk["levels"]):
+            GL.glUniform3i(uniform(p, f"levLo[{i}]"), *pk["lo"][i])
+            GL.glUniform3i(uniform(p, f"levDim[{i}]"), *pk["dims"][i])
+            GL.glUniform1i(uniform(p, f"levZ[{i}]"), pk["zoff"][i])
+        GL.glUniform3i(uniform(p, "slots"), *pk["slots"])
+        GL.glUniform3f(uniform(p, "origin"), *pk["origin"])
+        GL.glUniform1f(uniform(p, "cell0"), pk["cell"])
+        GL.glUniform1f(uniform(p, "band"), pk["band"])
+        GL.glUniform1i(uniform(p, "hasEdges"), 1 if pk["edges"] else 0)
+        GL.glUniform1i(uniform(p, "ortho"), 0)
+        GL.glUniform1f(uniform(p, "gridStep"), grid_step(live))
+        for name, unit in (("brickIndex", 4), ("atlas", 5), ("edgeRanges", 6), ("edgeRecs", 7)):
+            GL.glUniform1i(uniform(p, name), unit)
+
+    def draw(self, live, vp, eye, light, base, pixel: float, vao_cube: int, uniform, mode: int = 0,
+             line=(1.0, 1.0, 1.0), alpha: float = 1.0, edge_alpha: float = 0.35, prog=None) -> None:
+        """Trace ``live`` (a LiveField) over its box with ``mode`` (0 Solid, 1 Wire, 2 X-ray, 3 Lit, 4 shadow depth).
+        ``uniform(prog, name)`` finds a location; the Solid lighting uniforms are set by the caller like for the
+        mesh shader, the Lit ones by the film (``prog``: the Lit program, already bound by ``film_uniforms``)."""
+        GL = self.GL
+        p = prog if prog is not None else self.prog
+        self.bind(live, p, vp, eye, light, base, pixel, uniform)
+        GL.glUniform1i(uniform(p, "mode"), mode)
+        GL.glUniform3f(uniform(p, "lineCol"), *line)
+        GL.glUniform1f(uniform(p, "alpha"), alpha)
+        GL.glUniform1f(uniform(p, "edgeAlpha"), edge_alpha)
+        self.cube(vao_cube)
+
+    def cube(self, vao_cube: int) -> None:
+        GL = self.GL
         GL.glEnable(GL.GL_CULL_FACE)
         GL.glCullFace(GL.GL_FRONT)  # the box's far faces: rays start at the eye or the near face, whichever is later
         GL.glEnable(GL.GL_SAMPLE_ALPHA_TO_COVERAGE)  # soft silhouettes in multisampled targets
@@ -521,47 +678,31 @@ class FieldPass:
         GL.glDisable(GL.GL_SAMPLE_ALPHA_TO_COVERAGE)
         GL.glDisable(GL.GL_CULL_FACE)
 
-
-class LiveField:
-    """What the viewport traces for the displayed field node: the packed program, its bounds and Lipschitz
-    bound, and the field itself (for exact picking on the CPU)."""
-
-    __slots__ = ("band", "field", "hi", "lip", "lo", "node", "table")
-
-    def __init__(self, node: str, field, table: np.ndarray, lip: float, band: dict | None = None):
-        self.node, self.field, self.table, self.lip, self.band = node, field, table, lip, band
-        lo, hi = field.bounds()
-        pad = 0.02 * float(np.max(np.asarray(hi) - np.asarray(lo))) + 1e-4
-        self.lo = tuple(float(v) for v in np.asarray(lo) - pad)
-        self.hi = tuple(float(v) for v in np.asarray(hi) + pad)
-
-
-def live_field(node: str, field) -> LiveField | None:
-    """A LiveField for a FieldModel, or None when it can't be traced on the GPU (the mesh is shown then)."""
-    if field is None:
-        return None
-    packed = field.cached(("gl_field",), lambda: pack(field.recipe()))
-    if packed is None:
-        return None
-    return LiveField(node, field, *packed)
-
-
-def pick(live: LiveField, o, d, scene_hit: float | None = None) -> tuple[str | None, float | None]:
-    """The field node that made the surface where the ray first meets the traced field, and the distance;
-    (None, None) on a miss or when a scene object (``scene_hit``) is nearer."""
-    from ..fields.damage import ray_through
-
-    o = np.asarray(o, np.float64)
-    d = np.asarray(d, np.float64)
-    d = d / np.linalg.norm(d)
-    entry, _ = ray_through(live.field, o, d)
-    if entry is None:
-        return None, None
-    dist = float(np.linalg.norm(entry - o))
-    if scene_hit is not None and scene_hit < dist:
-        return None, None
-    r = live.field.recipe()
-    _, owner = r.evaluate(np.asarray(entry, np.float64)[None])
-    ids = r.shape_ids()
-    i = int(owner[0])
-    return (ids[i] if 0 <= i < len(ids) else None), dist
+    def draw_lit(self, live, film, eye, base, pixel: float, vao_cube: int, uniform, rough: float = 0.45,
+                 metallic: float = 0.0, shadow: bool = False) -> None:
+        """Lit: the traced field shaded like the film's meshes (``film``: gl_film.Film after begin_scene), or with
+        ``shadow`` its depth into the film's shadow map (after begin_shadow)."""
+        GL = self.GL
+        p = self.lit
+        if shadow:
+            self.bind(live, p, film.light_vp, eye, None, base, 2.0 / film.shadow_n, uniform)
+            GL.glUniform1i(uniform(p, "mode"), 4)
+            GL.glUniform1i(uniform(p, "ortho"), 1)
+            L = np.asarray(film.key_dir(), float)
+            GL.glUniform3f(uniform(p, "orthoDir"), *(-L / np.linalg.norm(L)))
+            GL.glUniform1f(uniform(p, "pixel"), 2.0 * float(np.max(np.asarray(live.hi) - np.asarray(live.lo)))
+                           / film.shadow_n)
+            GL.glDisable(GL.GL_CULL_FACE)
+            GL.glBindVertexArray(vao_cube)
+            GL.glDrawArrays(GL.GL_TRIANGLES, 0, 36)
+            return
+        self.bind(live, p, film.vp, eye, film.key_dir(), base, pixel, uniform)
+        GL.glUniform1i(uniform(p, "mode"), 3)
+        film.v3(p, "lightCol", film.key_col())
+        GL.glUniform1f(uniform(p, "rough"), rough)
+        GL.glUniform1f(uniform(p, "metallic"), metallic)
+        rot = np.ascontiguousarray(np.asarray(film.view, np.float32)[:3, :3])
+        GL.glUniformMatrix3fv(uniform(p, "viewRot"), 1, GL.GL_TRUE, rot)
+        film.sky_uniforms(p)
+        film.shadow_uniforms(p)
+        self.cube(vao_cube)

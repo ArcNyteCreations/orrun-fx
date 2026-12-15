@@ -1,5 +1,5 @@
-"""Hair: capsule hits, the Huang 2022 hair BSDF (energy, sampling against evaluation), the white furnace,
-pigment, the hair splat file format, and agreement with Cycles' Principled Hair (Huang model)."""
+"""Hair: the Huang 2022 hair BSDF (energy, sampling against evaluation), the white furnace, pigment, the hair
+tool's curves, and agreement with Cycles' Principled Hair (Huang model). Strand geometry: test_strands.py."""
 
 import math
 from pathlib import Path
@@ -11,30 +11,10 @@ import warp as wp
 from orrunrender import Renderer
 from orrunrender import hair as H
 from orrunrender.bench import scenes as S
-from orrunrender.scene import Camera, Gaussians, Scene
+from orrunrender.scene import Camera, Scene
+from orrunrender.strands import read_hair_usda
 
-FIXTURE = Path(__file__).resolve().parents[3] / "tests" / "data" / "hair" / "groom_small.npz"
-
-
-@wp.kernel
-def _capsule(o: wp.array(dtype=wp.vec3), d: wp.array(dtype=wp.vec3), out: wp.array(dtype=float)):
-    i = wp.tid()
-    out[i] = H.capsule_hit(o[i], d[i], wp.vec3(0.0, 0.0, 0.0), wp.vec3(1.0, 0.0, 0.0), 2.0, 0.5)
-
-
-def test_capsule_hit_body_caps_and_inside(device):
-    o = np.array([[0, -5, 0], [3.0, -5, 0], [10, 0, 0], [0, 0, 0], [0, -5, 0.6], [0, -5, 0.49]], np.float32)
-    d = np.array([[0, 1, 0], [0, 1, 0], [-1, 0, 0], [0, 1, 0], [0, 1, 0], [0, 1, 0]], np.float32)
-    out = wp.zeros(len(o), dtype=float, device=device)
-    wp.launch(_capsule, dim=len(o), inputs=[wp.array(o, dtype=wp.vec3, device=device),
-                                            wp.array(d, dtype=wp.vec3, device=device), out], device=device)
-    t = out.numpy()
-    assert t[0] == pytest.approx(4.5, abs=1e-5)  # the side of the cylinder
-    assert t[1] < 0.0  # beyond the end cap
-    assert t[2] == pytest.approx(7.5, abs=1e-5)  # end cap, straight on
-    assert t[3] < 0.0  # starting inside: no hit (a fibre is the union of its segments)
-    assert t[4] < 0.0  # passes above
-    assert t[5] == pytest.approx(5.0 - math.sqrt(0.25 - 0.49**2), abs=1e-4)
+FIXTURE = Path(__file__).parent / "data" / "hair_small.usda"
 
 
 def test_energy_table_matches_fresh_monte_carlo():
@@ -110,11 +90,11 @@ def test_white_furnace_full_renderer(device):
 def _fibre(melanin, redness, rough=0.3, n=6):
     xs = np.linspace(-1.5, 1.5, n + 1)
     strand = np.column_stack([xs, np.zeros(n + 1), np.ones(n + 1)])
-    g = S.strand_capsules([strand], 0.25, melanin, redness, rough)
+    g = S.strand_curves([strand], 0.25, melanin, redness, rough)
     s = Scene(camera=Camera(position=(0, -3, 1), target=(0, 0, 1), fov_deg=30, width=24, height=24),
               environment=(1, 1, 1), max_bounces=8)
     s.add_material()
-    s.add_gaussians(g)
+    s.add_strands(g)
     return s
 
 
@@ -137,37 +117,18 @@ def test_spectral_hair_matches_rgb(device):
     assert np.allclose(spec, rgb, rtol=0.1), (spec, rgb)
 
 
-def test_hair_rows_round_trip(tmp_path):
-    g = S.strand_capsules([np.array([[0, 0, 0], [0, 0, 1.0], [0, 0.5, 2.0]])], 0.05, 0.4, 0.2)
-    plain = Gaussians([[5, 5, 5]], [[0.1, 0.1, 0.0]], [[1, 0, 0, 0]], [1.0], [[0.5, 0.5, 0.5]])
-    both = Gaussians.concat([g, plain])
-    assert both.is_hair.tolist() == [True, True, False] and both.is_surfel.tolist() == [False, False, True]
-    lo, hi = both.bounds()
-    assert np.all(lo[0] <= np.array([-0.05, -0.05, -0.05]) + 1e-9)
-    assert np.all(hi[0] >= np.array([0.05, 0.05, 1.05]) - 1e-9)
-    s = Scene(camera=Camera())
-    s.add_material()
-    s.add_gaussians(both)
-    s.save(tmp_path / "s")
-    back = Scene.load(tmp_path / "s").gaussians
-    assert np.allclose(back.hair[:2], both.hair[:2]) and np.isnan(back.hair[2]).all()
-    with pytest.raises(ValueError):
-        Gaussians([[0, 0, 0]], [[0.1, 0.01, 0.01]], [[1, 0, 0, 0]], [1.0], [[1, 1, 1]], hair=[[2.0, 0, 0.3, 0.3, 2]])
-
-
-@pytest.mark.skipif(not FIXTURE.exists(), reason="hair splat fixture not in this checkout")
 def test_groom_fixture_renders(device):
-    """The hair thread's file (400 hairs + 24 feathers): hair rows become capsules, feathers stay Gaussians."""
-    g = H.load_hair_splats(FIXTURE)
-    assert g.is_hair.sum() > 0 and (~g.is_hair).sum() > 0
-    c = g.positions[g.is_hair].mean(0)
-    span = np.ptp(g.positions, axis=0).max()
+    """The hair tool's own USD export (60 curly Catmull-Rom hairs, two pigments) renders as strands."""
+    st = read_hair_usda(FIXTURE)
+    lo, hi = st.bounds()
+    c = 0.5 * (lo + hi)
+    span = float((hi - lo).max())
     s = Scene(camera=Camera(position=tuple(c + [0, -2.5 * span, 0.3 * span]), target=tuple(c), fov_deg=40,
                             width=32, height=32), environment=(1, 1, 1), max_bounces=6)
     s.add_material()
-    s.add_gaussians(g)
+    s.add_strands(st)
     r = Renderer(s, device=device)
-    assert r.n_hair == int(g.is_hair.sum())
+    assert r.n_hair == r.strands.n > len(st)
     img = r.render(32)
     assert np.all(np.isfinite(img)) and img.min() < 0.9  # something is in front of the white sky
 

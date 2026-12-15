@@ -69,7 +69,9 @@ def test_the_gpu_job_honours_the_quarantine_except_nightly():
     assert "labels=flaky" in lookup and "Flaky test: " in lookup
     q = test["env"]["ORRUNFX_QUARANTINE"]
     assert "needs.start.outputs.quarantine" in q and "schedule" in q and "inputs.nightly" in q
-    assert all("--reruns 1" in s["run"] for s in test["steps"] if "pytest -q --gpu -p no:cacheprovider" in s.get("run", ""))
+    # every GPU pytest reruns a failure once, except the gpu_repeat gates, whose every run must pass
+    assert all("--reruns 1" in s["run"] for s in test["steps"]
+               if "pytest -q --gpu -p no:cacheprovider" in s.get("run", "") and "gpu_repeat" not in s["run"])
 
 
 def test_apt_installs_retry():
@@ -132,6 +134,17 @@ def test_check_speed_warns_on_prs_and_fails_when_strict(monkeypatch):
     t.assert_fast(0.5, 1.0)
 
 
+@pytest.mark.parametrize("runner, strict", [("github-hosted", False), ("self-hosted", True), (None, True)])
+def test_nightly_speed_limits_are_strict_only_off_shared_runners(runner, strict):
+    env = {k: v for k, v in os.environ.items() if k not in ("RUNNER_ENVIRONMENT", "ORRUNFX_NIGHTLY")}
+    env["ORRUNFX_STRICT_TIMING"] = "1"
+    if runner:
+        env["RUNNER_ENVIRONMENT"] = runner
+    out = subprocess.run([sys.executable, "-c", "import orrunfx_testing as t; print(t.STRICT_TIMING)"],
+                         cwd=Path(__file__).parents[1], env=env, capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == str(strict)
+
+
 def test_a_test_that_passes_on_its_rerun_is_reported_and_a_quarantined_one_skipped(tmp_path):
     pytest.importorskip("pytest_rerunfailures")
     (tmp_path / "test_x.py").write_text(textwrap.dedent(f"""
@@ -144,9 +157,10 @@ def test_a_test_that_passes_on_its_rerun_is_reported_and_a_quarantined_one_skipp
         def test_quarantined():
             assert False
     """))
-    env = {**os.environ, "GITHUB_ACTIONS": "true", "PYTHONPATH": os.pathsep.join([str(ROOT / "tests"), str(ROOT / "src")]),
+    # The CI job's own tier and shard settings (ORRUNFX_SHARD etc.) must not reach the sub-pytest (#399, as in test_pr_tier).
+    job_free = {k: v for k, v in os.environ.items() if not k.startswith("ORRUNFX_") and k != "PYTEST_ADDOPTS"}
+    env = {**job_free, "GITHUB_ACTIONS": "true", "PYTHONPATH": os.pathsep.join([str(ROOT / "tests"), str(ROOT / "src")]),
            "ORRUNFX_QUARANTINE": "test_x.py::test_quarantined\n"}
-    env.pop("ORRUNFX_NIGHTLY", None)
     out = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "conftest", "-p", "no:randomly", "--reruns", "1",
                           "-p", "no:cacheprovider", "--rootdir", str(tmp_path), str(tmp_path)],
                          capture_output=True, text=True, env=env, cwd=tmp_path, timeout=300)
@@ -322,15 +336,45 @@ def test_usual_time_comes_from_main_only():
     """SEC-25: a pull request decides how fast its own run is; it must not lower the limit for everyone."""
     runs = [_run(1, "tests", "success", 30, event="pull_request", branch="fast"),
             _run(2, "tests", "success", 40, head_repository={"full_name": "o/r"}),
-            _run(4, "tests", "success", 35, event="pull_request", head_repository={"full_name": "evil/r"})]
+            _run(4, "tests", "success", 35, event="pull_request", head_repository={"full_name": "evil/r"}),
+            {**_run(9, "tests", None, 5), "status": "in_progress"}]  # a run going now: the limit is needed
     fast = {"id": 11, "name": "j", "conclusion": "success", "started_at": _iso(31), "completed_at": _iso(30)}
     fake = FakeGitHub({"actions/runs?": {"workflow_runs": runs}, "actions/runs/1/jobs": {"jobs": [fast]},
+                       "actions/runs/9/jobs": {"jobs": []},
                        "actions/runs/2/jobs": {"jobs": []}, "actions/runs/4/jobs": {"jobs": [fast]}, "issues?": [],
                        "commits/": {"check_runs": []}})
     d.tick(d.GitHub("o/r", token="t", transport=fake), now=NOW, wait_cancel_s=0)
     read = [p.split("?")[0] for p in fake.reads]
     assert "actions/runs/2/jobs" in read  # main's own run counts
     assert "actions/runs/1/jobs" not in read and "actions/runs/4/jobs" not in read  # a fork's "main" PR does not
+
+
+def test_tick_saves_the_hourly_api_budget():
+    """2026-12-15: ticks on every merge used up the token's 1000 calls an hour and the required checks' plan
+    job failed. Low budget: skip the tick. Main's history is read only for workflows with a run going, a few each."""
+    class Budget(FakeGitHub):
+        def __init__(self, answers, left):
+            super().__init__(answers)
+            self.left = left
+
+        def __call__(self, method, url, headers, body):
+            if url.endswith("/rate_limit"):
+                return 200, json.dumps({"resources": {"core": {"remaining": self.left}}}).encode()
+            return super().__call__(method, url, headers, body)
+
+    mine = {"head_repository": {"full_name": "o/r"}}
+    runs = [_run(i, "tests", "success", 100 - i, **mine) for i in range(1, 12)] + [_run(50, "ui-stress", "success", 50, **mine)]
+    runs.append({**_run(99, "tests", None, 3), "status": "in_progress"})
+    answers = {"actions/runs?": {"workflow_runs": runs}, "actions/runs/": {"jobs": []}, "issues?": [],
+               "commits/": {"check_runs": []}}
+    low = Budget(answers, 120)
+    assert "skipped" in d.tick(d.GitHub("o/r", token="t", transport=low), now=NOW, wait_cancel_s=0)[0]
+    assert low.reads == [] and low.writes == []
+    ok = Budget(answers, 900)
+    d.tick(d.GitHub("o/r", token="t", transport=ok), now=NOW, wait_cancel_s=0)
+    hist = [p for p in ok.reads if p.startswith("actions/runs/") and "/jobs" in p and not p.startswith("actions/runs/99/")]
+    assert len(hist) == d.HISTORY_RUNS  # the newest few tests runs; ui-stress has nothing going, so none
+    assert not any(p.startswith("actions/runs/50/") for p in ok.reads)
 
 
 # ------------------------------------------------------------------------------------- red main, any workflow

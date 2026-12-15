@@ -394,15 +394,38 @@ def rerun_path(run: dict) -> str:
     return f"actions/runs/{run['id']}/" + ("rerun" if run.get("name") in RERUN_WHOLE else "rerun-failed-jobs")
 
 
+# The workflow token has 1000 API calls an hour for the whole repository (plan jobs, pod starts and the doctor
+# share it). Below this many left the doctor skips its tick so the required checks keep theirs (2026-12-15).
+RATE_FLOOR = 300
+HISTORY_RUNS = 5  # successful main runs per workflow that set the watchdog's usual times
+
+
+def api_left(gh: GitHub) -> int | None:
+    """Calls left this hour (GET /rate_limit itself is free), or None when it can't be read."""
+    try:
+        return int(gh.call("GET", f"{GITHUB_API}/rate_limit")["resources"]["core"]["remaining"])
+    except Exception:  # noqa: BLE001 - no answer: carry on as before
+        return None
+
+
 def tick(gh: GitHub, now: _dt.datetime | None = None, wait_cancel_s: float = 180) -> list[str]:
     now = now or _dt.datetime.now(_dt.timezone.utc)
+    left = api_left(gh)
+    if left is not None and left < RATE_FLOOR:
+        return [f"skipped: only {left} GitHub API calls left this hour (floor {RATE_FLOOR})"]
     notes: list[str] = []
-    runs = [r for r in gh.runs() if r["name"] in WATCHED]
-    # usual times from recent successful runs on main (latest 40): a pull request decides how long its own run
-    # takes, so PR runs (a fork's own "main" branch included) must not move the limit that cancels other runs
+    runs = [r for r in gh.runs(pages=2) if r["name"] in WATCHED]
+    # usual times from recent successful runs on main: a pull request decides how long its own run takes, so
+    # PR runs (a fork's own "main" branch included) must not move the limit that cancels other runs. Only for
+    # workflows with a run going now (nothing else needs a limit), the newest few each.
+    running = {r["name"] for r in runs if r["status"] == "in_progress"}
+    per_name: dict[str, int] = {}
     history = []
     for r in [r for r in runs if r.get("conclusion") == "success" and r.get("head_branch") == "main"
-              and r.get("event") != "pull_request" and trusted_run(r, gh.repo)][:40]:
+              and r.get("event") != "pull_request" and trusted_run(r, gh.repo) and r["name"] in running]:
+        per_name[r["name"]] = per_name.get(r["name"], 0) + 1
+        if per_name[r["name"]] > HISTORY_RUNS:
+            continue
         for j in gh.jobs(r["id"]):
             m = minutes(j.get("started_at"), j.get("completed_at"))
             if j.get("conclusion") == "success" and m is not None:

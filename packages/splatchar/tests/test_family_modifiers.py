@@ -10,6 +10,7 @@ from splatchar.commands import run
 from splatchar.family import Family, human_species
 from splatchar.family.demo import demo_body
 from splatchar.family.export import member_character
+from splatchar.family.skin_optics import Skin
 from splatchar.family.species import height_of
 
 
@@ -78,7 +79,12 @@ def test_weight_and_frailty_change_volume_and_colour(sp):
     f.set_modifiers("a", weight=1)
     assert f.body("a")[belly, 1].min() < y0 - 0.01  # belly forward by more than a centimetre
     f.set_modifiers("a", weight=0, frailty=1)
-    assert f.appearance("a")["skin_tone"][0] > 60  # paler
+    l0 = f.skin_lab("a")
+    f.set_modifiers("a", weight=0, frailty=0)
+    assert l0[0] > f.skin_lab("a")[0] + 0.5 and l0[1] < f.skin_lab("a")[1]  # paler and less red with ill health
+    f.set_modifiers("a", frailty=1)
+    assert f.skin("a").blood < 0.6 * Skin().blood  # pallor is less blood; the stored melanin is untouched
+    assert f.skin("a").melanin == pytest.approx(float(f.values["a/melanin"][0]))
     f.set_modifiers("a", frailty=0, age=80)
     assert f.summary("a")["values"]["hair_colour"][0] > 50  # grey
 

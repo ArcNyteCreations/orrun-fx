@@ -524,6 +524,10 @@ class HairObject:
     ``stiffness`` scales Young's modulus, ``substeps`` per frame. ``hair_friction``/``hair_volume``/
     ``hair_squash`` are hair touching hair (H7a). ``represents``: real hairs per guide (H7c-2).
     ``fur``: film-density fibres made from the simulated guides every frame (H8), shown in the viewport.
+    ``cloth_rests_on_hair``: under a two-way (lagged) VBD cloth, the cloth also collides with the hair's volume
+    (a shell round the outermost fibres, remade at every handover), so a hood rests on the hair instead of
+    draping between guides onto the skin (#365). Hair Object version 2 turns it on; version 1 and hair saved
+    before it keep it off.
     """
 
     name: str
@@ -539,6 +543,7 @@ class HairObject:
     represents: float = 1.0  # real hairs per simulated guide: scales what the hair pushes on other solvers
     dry_time: float = 1200.0  # s for wet hair to dry in air (H7d, fluid -> hair "field")
     fur: int = 0  # render fibres made from the guides each frame for the viewport and renders (H8); 0 = guides only
+    cloth_rests_on_hair: bool = False  # two-way VBD cloth collides with the hair's volume (Hair Object v2 sets it)
     groom: str = ""  # key of the cooked groom (fibres + body) in memory (hair/cooked.py); a regroom changes it
     solver: str = "hair"
 
@@ -742,6 +747,9 @@ class Scene:
     markers: list[dict[str, Any]] = field(default_factory=list)
     # Node editor layout: node id -> [x, y]. View-only; it never changes the simulation.
     node_layout: dict[str, list[float]] = field(default_factory=dict)
+    # Brick objects (docs/BRICK_EDITS.md): {"name", "store": "sha256:<hex>"}; the stores are saved next to the
+    # scene file by content hash (unified/genstore.py), never inline.
+    bricks: list[dict[str, str]] = field(default_factory=list)
     # The procedural node graph this scene is cooked from (see core/nodegraph.py), as plain data.
     # When present it is the source of truth: tank, objects and coupling above are its cooked result.
     graph: dict[str, Any] | None = None
@@ -838,6 +846,7 @@ class Scene:
             coupling=list(data.get("coupling", [])),
             markers=[dict(m) for m in data.get("markers", [])],
             node_layout={k: list(v) for k, v in data.get("node_layout", {}).items()},
+            bricks=[dict(b) if isinstance(b, dict) else b for b in data.get("bricks", [])],
             graph=json.loads(json.dumps(data["graph"])) if data.get("graph") else None,
         )
 

@@ -30,7 +30,9 @@ import numpy as np
 from .inherit import inherit_discrete, inherit_value, normalise_weights, trait_rng
 from .species import Species, height_of, human_species
 
-FORMAT = "splatchar-family/1"
+FORMAT = "splatchar-family/2"
+OLD_FORMATS = ("splatchar-family/1",)  # converted on load (migrate_v1)
+EYEDROPPER = "skin_tone"  # a Lab colour accepted where a species stores melanin: converted, never stored
 MODES = ("inherit", "pin", "freeze", "override")
 
 
@@ -143,7 +145,8 @@ class Family:
     def load(cls, path: str | Path, species: Species | None = None) -> Family:
         d = cls._dir(path)
         doc = json.loads((d / "family.json").read_text())
-        if doc.get("format") != FORMAT:
+        fmt = doc.get("format")
+        if fmt != FORMAT and fmt not in OLD_FORMATS:
             raise ValueError(f"{d / 'family.json'} is not a {FORMAT} file")
         fam = cls(species or _species_from_json(doc["species"], d), doc.get("name", "Family"), doc["species"])
         for m in doc["members"]:
@@ -153,7 +156,72 @@ class Family:
         if vz.is_file():
             with np.load(vz, allow_pickle=False) as z:
                 fam.values = {k.replace("|", "/"): z[k] for k in z.files}
+        if fmt == "splatchar-family/1":
+            fam.migrate_v1()
+        for mid, m in fam.members.items():  # traits the species gained since the file was written: defaults
+            if m.founder:
+                for tname, t in fam.species.traits.items():
+                    if t.kind not in ("shape", "proportions", "height"):
+                        fam.values.setdefault(f"{mid}/{tname}", fam._encode(tname, fam._default_value(tname)))
         return fam
+
+    def migrate_v1(self) -> list[str]:
+        """``splatchar-family/1`` stored human skin as a Lab ``skin_tone``; /2 stores ``melanin`` and
+        ``eumelanin``. Each stored Lab value (founders, overrides, frozen values) becomes the melanin pair whose
+        skin looks closest to it with that member's undertone (``skin_optics.melanin_from_lab``); pins, freezes
+        and a family signature on ``skin_tone`` move to both new traits. Species that define their own
+        ``skin_tone`` trait (species files) keep it. Returns the members converted."""
+        if "melanin" not in self.species.traits or "skin_tone" in self.species.traits:
+            return []
+        done = []
+        for mid, m in self.members.items():
+            lab = self.values.pop(f"{mid}/skin_tone", None)
+            if lab is not None:
+                sk = self._from_lab(mid, lab, self.values)
+                self.values[f"{mid}/melanin"] = self._encode("melanin", sk.melanin)
+                self.values[f"{mid}/eumelanin"] = self._encode("eumelanin", sk.eumelanin)
+                done.append(mid)
+            elif m.founder:  # a founder always owns every trait
+                for t in ("melanin", "eumelanin"):
+                    self.values.setdefault(f"{mid}/{t}", self._encode(t, self._default_value(t)))
+            ctrl = m.controls.pop("skin_tone", None)
+            if ctrl is not None:
+                m.controls["melanin"] = dict(ctrl)
+                m.controls["eumelanin"] = dict(ctrl)
+        src = self.signature.pop("skin_tone", None)
+        if src:
+            self.signature["melanin"] = self.signature["eumelanin"] = src
+        self._touch()
+        return done
+
+    # ------------------------------------------------------------------ skin
+    def _from_lab(self, mid: str, lab, values: dict):
+        """Eyedropper: the melanin pair that looks like Lab ``lab`` on member ``mid`` (its undertone and
+        sliders kept), as a ``skin_optics.Skin``."""
+        from .modifiers import NEUTRAL, member_skin
+        from .skin_optics import melanin_from_lab
+
+        und = values.get(f"{mid}/undertone", values.get("undertone", self._default_value("undertone")))
+        mods = {**NEUTRAL, **self.members[mid].modifiers} if mid in self.members else dict(NEUTRAL)
+        base = member_skin({"melanin": 0.06, "eumelanin": 0.7, "undertone": und}, mods)
+        sk, _ = melanin_from_lab(np.asarray(lab, np.float64).reshape(3), base)
+        # undo the undertone's eumelanin shift, so the stored trait gives back this skin
+        u = float(np.asarray(und).reshape(-1)[0])
+        return sk.with_(eumelanin=float(np.clip(sk.eumelanin + 0.12 * u, 0.0, 1.0)))
+
+    def skin(self, mid: str):
+        """The member's body-average skin as it looks (traits plus its sliders), a ``skin_optics.Skin``, or
+        None for a species that stores no melanin."""
+        from .modifiers import NEUTRAL, member_skin
+
+        return member_skin(self.resolve()[mid]["values"], {**NEUTRAL, **self.members[mid].modifiers})
+
+    def skin_lab(self, mid: str) -> np.ndarray | None:
+        """Derived Lab (D65) of the member's skin, for display; never stored."""
+        from .skin_optics import lab
+
+        sk = self.skin(mid)
+        return None if sk is None else lab(sk)
 
     # ------------------------------------------------------------------ editing
     def _touch(self):
@@ -200,6 +268,7 @@ class Family:
         stored, so children inherit the neutral adult. Keyword traits set colours, numbers, choices and
         seeds as they look on the founder; ``height`` is its standing height and rescales the body."""
         self._check_new(mid)
+        dropper = traits.pop(EYEDROPPER, None) if self._has_dropper() else None
         unknown = set(traits) - set(self.species.traits)
         if unknown:
             raise ValueError(f"unknown traits {sorted(unknown)}")
@@ -215,6 +284,10 @@ class Family:
             given = {k: self._encode(k, v) for k, v in traits.items()}
             if m.modifiers:
                 given = self.species.sliders().colours(given, m.modifiers, inverse=True)
+            if dropper is not None:
+                sk = self._from_lab(mid, dropper, given)
+                given.setdefault("melanin", self._encode("melanin", sk.melanin))
+                given.setdefault("eumelanin", self._encode("eumelanin", sk.eumelanin))
             for tname, t in self.species.traits.items():
                 if t.kind in ("shape", "proportions", "height"):
                     continue
@@ -304,6 +377,18 @@ class Family:
     def set_control(self, mid: str, trait: str, mode: str, parent: str = "", value=None) -> None:
         """inherit / pin (to ``parent``) / freeze (at its current value) / override (to ``value``)."""
         m = self.members[mid]
+        if trait == EYEDROPPER and self._has_dropper():
+            # a Lab colour picks melanin and eumelanin; other modes act on both
+            if mode == "override":
+                if value is None:
+                    raise ValueError("override needs a value")
+                sk = self._from_lab(mid, value, self.resolve()[mid]["values"])
+                self.set_control(mid, "melanin", mode, parent, sk.melanin)
+                self.set_control(mid, "eumelanin", mode, parent, sk.eumelanin)
+            else:
+                self.set_control(mid, "melanin", mode, parent, value)
+                self.set_control(mid, "eumelanin", mode, parent, value)
+            return
         if trait not in self.species.traits:
             raise ValueError(f"unknown trait {trait!r}")
         if mode not in MODES:
@@ -331,6 +416,9 @@ class Family:
                 m.controls[trait] = {"mode": "override"}
         self._touch()
 
+    def _has_dropper(self) -> bool:
+        return "melanin" in self.species.traits and EYEDROPPER not in self.species.traits
+
     def set_value(self, mid: str, trait: str, value) -> list[dict]:
         """Change a founder's trait (or an overridden one) and return the relatives that changed with it."""
         before = self.resolve()
@@ -339,6 +427,10 @@ class Family:
 
     def set_signature(self, trait: str, source: str = "") -> None:
         """Make ``trait`` of ``source`` shared by all its descendants (empty source clears it)."""
+        if trait == EYEDROPPER and self._has_dropper():
+            self.set_signature("melanin", source)
+            self.set_signature("eumelanin", source)
+            return
         if trait not in self.species.traits:
             raise ValueError(f"unknown trait {trait!r}")
         if source:
@@ -424,13 +516,14 @@ class Family:
                         vals[tname] = np.asarray(v)
                         status[tname] = {"source": "mutation" if mutated else "inherit", "picked": m.parents[pick]}
                         continue
-                    mean = 0.0 if t.kind in ("shape", "proportions") else np.asarray(t.mean, np.float64).reshape(-1)
+                    mean = 0.0 if t.kind in ("shape", "proportions") else t.space(np.asarray(t.mean).reshape(-1))
                     noise = _noise(t, det_modes, prop_modes, len(pv[0]))
+                    pv = [t.space(x) for x in pv] if t.log else pv
                     v, pick = inherit_value(
                         pv, m.weights, mean, t.heritability, m.resemblance, m.variation, t.sharpness, rng, noise
                     )
                     if t.kind in ("scalar", "height", "color"):
-                        v = np.asarray(t.clamp(v))
+                        v = np.asarray(t.clamp(t.unspace(v)))
                     vals[tname] = v
                     status[tname] = {"source": "inherit", "picked": m.parents[pick]}
             out[mid] = {"values": vals, "status": status}
@@ -518,6 +611,7 @@ class Family:
             "founder": m.founder,
             "values": small,
             "status": r["status"],
+            **({"skin_lab": [round(float(x), 2) for x in self.skin_lab(mid)]} if self._has_dropper() else {}),
             "height_m": round(height_of(self.body(mid)), 4),
             "adult_height_m": round(float(r["values"]["height"][0]), 4),
         }

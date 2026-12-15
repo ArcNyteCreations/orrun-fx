@@ -1,0 +1,1 @@
+Owner: "I'm not manually running tests." Every former hand-run gate (4090 kill run, hood-over-hair checks, pyro look) moves to CI on the 4090 runner or nightly; look checks go to a judge round from rendered images.

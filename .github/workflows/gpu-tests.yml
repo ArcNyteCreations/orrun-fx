@@ -40,8 +40,8 @@ on:
         description: RunPod GPU type (empty = choose from est_minutes)
         default: ""
       minutes:
-        description: Hard pod deadline in minutes
-        default: "60"
+        description: Hard pod deadline in minutes (empty = 120 for a nightly run, else 60)
+        default: ""
       force_cloud:
         description: Skip the local GPU and use RunPod
         type: boolean
@@ -129,7 +129,10 @@ jobs:
           GPU_INPUT: ${{ inputs.gpu || '' }}
           EST: ${{ inputs.est_minutes || '0' }}
           APPROVED: ${{ inputs.approved || false }}
-          MINUTES: ${{ inputs.minutes || (github.event_name == 'schedule' && '45') || '60' }}
+          # The pod's hard deadline (it stops itself then; billing ends when the job exits). The nightly runs the
+          # whole GPU suite, the repeated gates and the look stills: a 45/60-minute deadline cut it off mid-run
+          # ("runner lost communication", 2026-12-15), so it gets 120.
+          MINUTES: ${{ inputs.minutes || ((github.event_name == 'schedule' || inputs.nightly == true) && '120') || '60' }}
           PYTHONPATH: src
         run: |
           resp=$(curl -sS -w '\n%{http_code}' -X POST \
@@ -232,15 +235,48 @@ jobs:
       - name: Nightly extreme tests
         if: env.NIGHTLY == 'true'
         env:
-          ORRUNFX_FUZZ_SCALE: ${{ needs.start.outputs.target == 'local' && '100' || '10' }}
-          ORRUNFX_SOAK_MINUTES: ${{ needs.start.outputs.target == 'local' && '120' || '10' }}
+          # On the 4090: the soak (CPU + GPU) runs 30 min each and fuzz x25 nightly, so the nightly fits in about
+          # 2 hours and frees the PC for the day's GPU work; Sundays (UTC) run the full 2-hour soak and fuzz x100
+          # (owner 2026-12-15). Pods stay at 10 min / x10.
+          LOCAL: ${{ needs.start.outputs.target == 'local' }}
           ORRUNFX_CRASH_ROUNDS: "40"
           # keeps failing examples between nights so they are retried first (the local runner keeps this folder)
           ORRUNFX_HYPOTHESIS_DB: ${{ runner.tool_cache }}/orrunfx-hypothesis
         run: |
-          "$VPY" -m pytest -q --nightly --gpu -p no:cacheprovider --durations=25 \
+          if [ "$LOCAL" != "true" ]; then soak=10; fuzz=10
+          elif [ "$(date -u +%u)" = 7 ]; then soak=120; fuzz=100  # weekly full soak
+          else soak=30; fuzz=25; fi
+          echo "soak ${soak} min, fuzz x${fuzz}"
+          export ORRUNFX_SOAK_MINUTES=$soak ORRUNFX_FUZZ_SCALE=$fuzz
+          # -v: one line per finished test, so a cancelled or timed-out night still shows how far each suite got
+          # (with -q the cancelled 2026-12-15 night printed nothing in 2 hours)
+          "$VPY" -m pytest -v --nightly --gpu -p no:cacheprovider --durations=25 \
             tests/fuzz tests/property tests/physics tests/golden tests/huge tests/crash tests/soak \
             tests/audio/modal/test_sound_render.py::test_full_sound_gate_on_the_gpu
+      - name: Repeated GPU gates (every run must pass; CUDA results vary run to run)
+        # Tests marked `gpu_repeat` (e.g. the hood over hair, #365) run 4 more times without reruns, so a gate that
+        # passes only sometimes on CUDA fails here. Replaces the owner's hand repeats (owner 2026-12-14).
+        if: env.NIGHTLY == 'true' && always()
+        env:
+          ORRUNFX_QUARANTINE: ""
+        run: |
+          for i in 1 2 3 4; do
+            echo "::group::repeat $i"
+            rc=0; "$VPY" -m pytest -q --gpu -p no:cacheprovider -m gpu_repeat --timeout=900 -rA > "repeat-$i.log" 2>&1 || rc=$?
+            grep -E "PASSED|FAILED|ERROR|worst|passed|failed|no tests ran" "repeat-$i.log" || true
+            echo "::endgroup::"
+            [ "$rc" = 0 ] || [ "$rc" = 5 ] || { echo "::error::a gpu_repeat gate failed on repeat $i"; exit 1; }
+          done
+      - name: Look stills for the judges
+        # tests that render a look check write PNGs to ORRUNFX_LOOK_OUT (orrunfx_testing.look_still); the
+        # publish job posts them to the "Look check: gpu-nightly" issue for a judge round
+        if: env.NIGHTLY == 'true' && always()
+        env:
+          ORRUNFX_LOOK_OUT: ${{ github.workspace }}/look-stills
+        run: |
+          mkdir -p "$ORRUNFX_LOOK_OUT"
+          "$VPY" -m pytest -q --gpu -p no:cacheprovider -m look_still --reruns 1 --timeout=900 || [ $? = 5 ]
+          ls "$ORRUNFX_LOOK_OUT"
       - name: AI agent exploratory tester
         if: env.NIGHTLY == 'true' && always()
         env:
@@ -279,6 +315,42 @@ jobs:
             tests/golden/_out/
             agent-report/
             vision-report/
+            look-stills/
+
+  # Nightly look stills to the rolling "look-tests" pre-release and the look-judge issue (orrunfx.cloud.look_judge).
+  publish:
+    needs: test
+    if: always() && needs.test.result != 'skipped' && needs.test.result != 'cancelled' && (github.event_name == 'schedule' || inputs.nightly == true)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10  # download and upload a few MB
+    permissions:
+      contents: write
+      issues: write  # the look-judge issue
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: gpu-test-reports
+          path: reports
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.run_id }}
+          PYTHONPATH: src
+        run: |
+          mkdir -p stills
+          for f in reports/look-stills/*.png; do [ -e "$f" ] && cp "$f" "stills/gpu-nightly-$RUN-$(basename "$f")"; done
+          ls stills | grep -q . || { echo "no look stills tonight"; exit 0; }
+          gh release view look-tests -R "$REPO" >/dev/null 2>&1 || \
+            gh release create look-tests -R "$REPO" --prerelease --title "Look tests" \
+              --notes "Stills from the look-test workflows (not a software release). Asset names start with the workflow and run id."
+          gh release upload look-tests -R "$REPO" --clobber stills/*
+          args=$(cd stills && for f in *; do [ -e "$f" ] && printf -- '--asset %s ' "$f"; done; true)  # a glob with no match must not fail the step (bash -e)
+          python3 -m orrunfx.cloud.look_judge post --repo "$REPO" --name gpu-nightly --sha "${{ github.sha }}" --run "$RUN" \
+            --note "each still is named by the test that drew it; judge it against that test's docstring" $args
 
   cleanup:
     needs: [start, test]

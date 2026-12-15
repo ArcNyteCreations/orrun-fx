@@ -22,8 +22,7 @@ from .params import ParamSpec
 FIELD_IN = Socket("field", "field")
 FIELD_OUT = Socket("field", "field")
 GEO_OUT = Socket("geometry", "geometry")
-PREVIEW_RESOLUTION = 64  # cells across for the display flag's quick mesh
-PREVIEW_BODY = 192  # an external shape (a sculpted Character Body): organic, so finer, or its sculpt would not show
+PREVIEW_RESOLUTION = 96  # cells across a field's quick brick store (the viewport's first bake, node previews)
 MAX_EXTENT = 500.0  # metres; past this the bounds are endless (a half space) and must be set by hand
 
 _V = dict(unit="m", soft_min=-2.0, soft_max=2.0, step=0.01, vector=True)
@@ -1164,126 +1163,57 @@ def field_geometry(f: FieldModel, resolution: int, *, sharp: bool = True, quads:
     return g
 
 
-def preview_geometry(f: FieldModel) -> Geometry:
-    """The quick mesh the display flag and Spreadsheet show for a field node (made once per field). A poly cage
-    (or a plain union of cages) shows its own subdivided surface, the exact one its field is the distance to,
-    with sharp creases; anything else is meshed from the field."""
-    res = PREVIEW_BODY if f.nodes[f.root].get("kind") == "external" else PREVIEW_RESOLUTION
+def view_bricks(f: FieldModel, cells: int, edges: bool):
+    """The field as a U1 brick store for viewing (``cells`` level-0 cells along its longest side; sharp-edge planes
+    with ``edges``), made once per field and size. The viewport traces it (app/gl_field.py) and the Spreadsheet and
+    node previews read its surface: a field is never meshed for viewing; the mesher is for export (Field to Mesh)."""
+    from ..unified.bricks import EDGE_ANGLE, BrickStore
 
     def make():
-        g = cage_surface(f)
-        return g if g is not None else _crisp(field_geometry(f, res, who=f.root))
+        lo, hi = f.bounds()
+        ext = float(np.max(np.asarray(hi, np.float64) - np.asarray(lo, np.float64)))
+        if not np.isfinite(ext) or ext <= 0:
+            raise FieldError("the field has no size (empty, or endless like a half space)")
+        if ext > MAX_EXTENT:
+            raise FieldError("the field is endless (a half space?); intersect it with a box to see it")
+        return BrickStore.from_field(f, ext / cells, edges=EDGE_ANGLE if edges else None)
 
-    return f.cached(("preview", res), make)
-
-
-SMOOTH_ANGLE = 40.0  # degrees: a subdivided cage's faces meeting more sharply than this shade apart (auto smooth)
-
-
-def cage_surface(f: FieldModel) -> Geometry | None:
-    """The subdivided surface of a field that is a cage, or a sharp union of cages with no modifiers on top, as
-    Geometry (prim shape / shape_id / part / material like ``field_geometry``); None for any other field. Points
-    are split along creases and edges folding more than SMOOTH_ANGLE so the viewport shades them sharp."""
-    from splatchar.model.cage import Cage
-
-    r = f.recipe()
-    root = r.nodes[f.root]
-    if root.get("kind") == "cage":
-        ids = [f.root]
-    elif (root.get("kind") == "union" and not root.get("transform") and root.get("blend", "sharp") == "sharp"
-          and all(r.nodes[c].get("kind") == "cage" for c in root.get("children", ()))):
-        ids = list(root["children"])
-    else:
-        return None
-    if any(float(r.nodes[k].get("round", 0.0)) for k in ids):
-        return None  # a rounded cage is an offset of the surface: mesh the field
-    from splatchar.model.recipe import _to_world
-
-    shapes = f.shapes()
-    names = f.shape_names()
-    parts = f.shape_parts()
-    tags = f.tags
-    Ps, Ts, owner = [], [], []
-    base = 0
-    for k in ids:
-        n = r.nodes[k]
-        sub = Cage.from_dict(n["cage"]).subdivide(int(n.get("levels", 2)))
-        P, T = _split_sharp(*sub.triangles(), sub.creases)
-        Ps.append(_to_world(P, n.get("transform")))
-        Ts.append(T + base)
-        owner.append(np.full(len(T), shapes.index(k) if k in shapes else 0, np.int64))
-        base += len(P)
-    V, T, own = np.concatenate(Ps), np.concatenate(Ts), np.concatenate(owner)
-    g = Geometry.from_polys(V, T)
-    nrm = np.zeros_like(V)
-    fn = np.cross(V[T[:, 1]] - V[T[:, 0]], V[T[:, 2]] - V[T[:, 0]])
-    for i in range(3):
-        np.add.at(nrm, T[:, i], fn)
-    g.set_attrib("point", "N", nrm / np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-30))
-    g.set_attrib("prim", "shape_id", own[:, None], type="int")
-    g.set_attrib("prim", "shape", np.array(names, dtype=object)[own], type="string")
-    if tags:
-        pa = np.array(parts, dtype=object)[own]
-        g.set_attrib("prim", "part", pa, type="string")
-        g.set_attrib("prim", "material", np.array([tags[q]["material"] if q else "" for q in pa], dtype=object),
-                     type="string")
-    return g
+    return f.cached(("bricks", int(cells), bool(edges)), make)
 
 
-def _crisp(g: Geometry) -> Geometry:
-    """The preview mesh with its points split where faces fold more than SMOOTH_ANGLE: the viewport works out
-    per-point normals, and one point shared round a sharp edge shades it as a soft roll."""
-    if not g.count("prim"):
+def preview_geometry(f: FieldModel) -> Geometry:
+    """What the Spreadsheet, node previews and ``geometry`` show for a field node: one point per surface cell of
+    its quick brick store (U2 surface view), with N and the shape that made it (made once per field). Points, not
+    a mesh: meshing is an export step (Field to Mesh)."""
+
+    def make():
+        from ..unified.views import surface
+
+        try:
+            sv = surface(view_bricks(f, PREVIEW_RESOLUTION, False))
+        except FieldError as e:
+            raise GraphError(f"node {f.root!r}: {e}") from None
+        g = Geometry.from_points(sv.P)
+        if len(sv.P):
+            g.set_attrib("point", "N", np.asarray(sv.N, np.float64))
+            _, owner = f.evaluate(sv.P)
+            names = np.array(f.shape_names(), dtype=object)
+            g.set_attrib("point", "shape_id", owner.astype(np.int64)[:, None], type="int")
+            g.set_attrib("point", "shape", names[owner], type="string")
+            if f.tags:  # the physical parts and their materials (Field Material), as the export mesh carries them
+                tags = f.tags
+                parts = np.array(f.shape_parts(), dtype=object)
+                mats = np.array([tags[q]["material"] if q else "" for q in parts], dtype=object)
+                g.set_attrib("point", "part", parts[owner], type="string")
+                g.set_attrib("point", "material", mats[owner], type="string")
+            from ..fields.inside import point_values
+
+            ins = point_values(f, sv.P)
+            if ins is not None:  # ring or layer number (Field Inside)
+                g.set_attrib("point", "inside", ins[:, None])
+            marks = f.marks(sv.P)
+            if marks is not None:  # scorch from damage and melting
+                g.set_attrib("point", "scorch", np.asarray(marks)[:, None])
         return g
-    tris, prim = g.triangles()
-    if len(prim) != g.count("prim"):  # not all triangles: leave it as it is
-        return g
-    V, T, src = _split_sharp(np.asarray(g.P, np.float64), np.asarray(tris, np.int64), set(), with_source=True)
-    out = Geometry.from_polys(V, T)
-    for info in g.attrib_info("point"):
-        if info.name != "P":
-            out.set_attrib("point", info.name, np.asarray(g.attrib("point", info.name))[src], type=info.type)
-    for info in g.attrib_info("prim"):
-        out.set_attrib("prim", info.name, np.asarray(g.attrib("prim", info.name))[prim], type=info.type)
-    for info in g.attrib_info("detail"):
-        out.set_attrib("detail", info.name, g.attrib("detail", info.name), type=info.type)
-    return out
 
-
-def _split_sharp(P: np.ndarray, T: np.ndarray, creases, with_source: bool = False):
-    """Give each smooth fan of triangles round a point its own copy of the point: fans part at crease edges
-    and at edges folding more than SMOOTH_ANGLE, so per-point normals keep those edges sharp."""
-    fn = np.cross(P[T[:, 1]] - P[T[:, 0]], P[T[:, 2]] - P[T[:, 0]])
-    fn = fn / np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-30)
-    parent = np.arange(3 * len(T))  # one node per triangle corner
-
-    def find(a):
-        while parent[a] != a:
-            parent[a] = parent[parent[a]]
-            a = parent[a]
-        return a
-
-    edges: dict[tuple[int, int], list[tuple[int, int]]] = {}
-    for t, tri in enumerate(T):
-        for j in range(3):
-            a, b = int(tri[j]), int(tri[(j + 1) % 3])
-            edges.setdefault((min(a, b), max(a, b)), []).append((t, j))
-    cos_max = np.cos(np.radians(SMOOTH_ANGLE))
-    for (a, b), uses in edges.items():
-        if len(uses) != 2 or (a, b) in creases:
-            continue
-        (t0, j0), (t1, j1) = uses
-        if float(fn[t0] @ fn[t1]) < cos_max:
-            continue
-        for v in (a, b):  # the corner of v in t0 and in t1 share a point
-            c0 = 3 * t0 + int(np.flatnonzero(T[t0] == v)[0])
-            c1 = 3 * t1 + int(np.flatnonzero(T[t1] == v)[0])
-            r0, r1 = find(c0), find(c1)
-            if r0 != r1:
-                parent[r1] = r0
-    roots = np.array([find(c) for c in range(3 * len(T))])
-    uniq, inv = np.unique(roots, return_inverse=True)
-    src = T.reshape(-1)[uniq]
-    if with_source:
-        return P[src], inv.reshape(-1, 3).astype(np.int64), src
-    return P[src], inv.reshape(-1, 3).astype(np.int64)
+    return f.cached(("preview", PREVIEW_RESOLUTION), make)

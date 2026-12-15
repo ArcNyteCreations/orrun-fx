@@ -9,7 +9,7 @@ No dates or effort estimates appear here on purpose (owner's rule): options are 
 Times are Pacific. "Owner" = Tora (GitHub `ToraEch`).
 
 Live state always wins over this file:
-`gh api "repos/ToraEch/orrun-fx/pulls?state=open"` and `gh api "repos/ToraEch/orrun-fx/issues?state=open"`.
+`gh api "repos/ArcNyteCreations/orrun-fx/pulls?state=open"` and `gh api "repos/ArcNyteCreations/orrun-fx/issues?state=open"`.
 
 ---
 
@@ -112,12 +112,12 @@ tagged), Blender/Nuke pass names, Cryptomatte, light groups; no deep EXR.
 | FR0 | CPU reference: brick stand-in on the U1 contract, exact trilinear ray intersection, U0 test data | Done (PR 348) |
 | FR1 | Field as a primitive in the Warp path tracer (brick BVH, cell walk, normals, AOVs) | Done (PR 351). Sharp edges need edge data: U1 stores it, FR3 reads it |
 | FR2 | Colour and PBR from BC7/BC5 tiles by brick and facing | Done (PR 355). Judge round: all "on track with changes", owner took every ask |
-| FR3 | Read U1 stores (golden file `tests/data/unified/golden-bricks/`), sharp-edge cells, facing-frame normal tiles, exact mesh distance on import; judge asks: cubic magnification, 16x16 hero tiles, Cycles reference with FLIP per region, edge-speck check | Active (renderer thread) |
-| FR4 | Light caches glued to brick facings (+ skin exit cache), denoiser, motion vectors | |
+| FR3 | Read U1 stores (golden file `tests/data/unified/golden-bricks/`), sharp-edge cells, facing-frame normal tiles, exact mesh distance on import; judge asks: cubic magnification, 16x16 hero tiles, Cycles reference with FLIP per region, edge-speck check | This PR. Golden store read to 2e-8 m; edge planes on CPU and GPU (normal p99 50 -> 8 deg); edge specks fixed; the weave was the U1 import's distance and normal frame (fixed); Cycles comparison wide/mid pass (FLIP 0.020/0.030), close 0.040 on a one-cell groove (needs > 3 planes or finer cells) |
+| FR4 | Light caches glued to brick facings (incl. the N3b skin exit-light cache), denoiser, viewport firefly clamp, filmic display transform (EXR stays linear), motion vectors | This PR: cached field ball 1.04-1.06x of path trace, skin through facings 1.05x |
 | FR5 | Viewport straight from bricks (LOD by footprint, dithered); 1080p 30 fps on the 4090; no splat fallback | |
 | FR6 | Film mode: biophysical skin as per-surface channels (bake + read), fine relief from detail-recipe channels as hit-time displacement, SSS by distance sign, volumes by delta tracking, EXR passes | |
 | FR8 | Strand hair primitive (Huang near-field BSDF with melanin, vellus) | |
-| FR9 | Posed bodies through shell maps (rest store, posed prism/tet shell) | |
+| FR9 | Posed and simulated bodies: rest-space store traced through a posed prism-tet shell (shell maps), blended deformation-gradient normals, rest-space SSS and caches, shell motion vectors | This PR |
 | FR7 | = R8 hero gate + finger macro gate (photoreal finger close-up with vellus hair vs photo and Mitsuba 3), owner's blind A/B decides promotion | Last, after FR8 and FR9 |
 
 **Built before the field (still the base the FR phases reuse):** bench harness and hybrid core (R0-R1, PR 69);
@@ -248,7 +248,7 @@ pale blue glass.
 Doc `docs/FIELD_MODELING.md`. Done: F1-F4b (fields in graph, profiles/greebles, materials per part, live GPU view
 and BoxCutter-style tools) and FS1-FS6 (damage, melt/erosion/pour/acid, welds/morph/ice, field colliders, inner
 structure, growth).
-- **F6** clean quads with a measured gate: can start now on U2's quads and edge planes.
+- **F6** clean quads: built (Field Quad Remesh; gate passes on all four parts, docs/FIELD_MODELING.md "F6"). Next **F6b** regular quads (judge round 2026-12-14).
 - **Held:** F7 GPU meshing / adaptive cells (U2 views make it), new field-to-solver bridges (sim-contact welds,
   rigid or ZOZO vs fields, moulds: become U3 write-back).
 - **Dropped:** F5 splat output (U2 makes splats for export). **Replaced:** F8 sculpting -> M3.
@@ -290,8 +290,8 @@ export all sizes).
 ### 2.12 Smoke and fire, destruction, gates - Built
 
 Docs `docs/PYRO.md`, `docs/DESTRUCTION.md`, `docs/GATES.md`. Gas: sparse 8^3 tiles, MGPCG, combustion, mass kept
-(Gas Domain v2, PR 334); look approved in Cycles, to be re-judged in Orrun Render for rc.1. Destruction D1-D5. Pod crash gate 19/19; pod-heavy gates by hand
-only; the hero crash scene is parked (single-frame tests only).
+(Gas Domain v2, PR 334); look approved in Cycles, to be re-judged in Orrun Render for rc.1. Destruction D1-D5. Pod crash gate 19/19; pod-heavy gates nightly on
+the local 4090, stills judged; the hero crash scene is parked (single-frame tests only).
 - Next (safe): pyro tile bookkeeping, Leapfrog Flow Maps (MIT), shaping operators, upres; destruction leftovers
   (plate tearing, sheet contact, bond filtering, hinge limits). Solver-to-field bridges wait for U3.
 
@@ -315,7 +315,7 @@ SHA-pinned actions, Rust checks and fuzzing, SBOM/attestations, ruff + ty ratche
 ### 2.16 Review backlog (first deep review, Dec 13) - Mostly done
 
 `docs/handoff/BACKLOG.md`. Phases 1-3, 5-7 merged; phase 4 crash-safe writes merged (PR 344). B15-B17 and B19 merged
-(PR 363, sims in their own process by default, kill test in CI; the 4090 kill run is by hand). B12, B14 deferred; B43, B52 later. Declined by the owner (don't raise again): secrets Environment,
+(PR 363, sims in their own process by default, kill test in CI on the CPU and on CUDA in gpu-tests). B12, B14 deferred; B43, B52 later. Declined by the owner (don't raise again): secrets Environment,
 outside-collaborator workflow approval, separate runner account.
 
 ### 2.17 AI, agents, live link - Built
@@ -371,4 +371,4 @@ sparse solvers, renderer core, USD/VDB export, node networks, hands-on modelling
 4. Which AI painter route wins the bake-off; sound tinfoil pick; merge queue ("maybe").
 
 While the owner is away, calls that would need them go to a judge round and its advice is taken (owner, Dec 14),
-except the release tag (only when every blocker is green) and the hand-run 4090 gates.
+except the release tag (only when every blocker is green). Nobody runs gates by hand: they run in CI (owner, Dec 14).

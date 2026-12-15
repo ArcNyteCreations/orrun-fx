@@ -12,7 +12,10 @@ from PySide6.QtGui import QFont, QFontMetrics, QPainter, QPen, QPolygon, QRegion
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QToolButton, QWidget
 
 from ..theme import MIN_TARGET, TOKENS
-from .glass import chamfer_path, colour, cut_path, l_points, latch_square, paint_glass, paint_obsidian
+from .gamma_style import caps_font, field_bed, mono_font, wants_caps
+from .glass import colour, cut_path, l_points, latch_square, paint_glass, paint_obsidian
+
+SEGMENTS = ("first", "mid", "last")  # a StageButton's place in a joined strip (property "seg"); none = on its own
 
 # Every state has its own colour AND shape, so colour never carries meaning alone.
 STATES = {
@@ -145,13 +148,24 @@ class StageButton(QToolButton):
             self.updateGeometry()
             self.update()
 
+    def text_font(self) -> QFont:
+        """The type the words are drawn in: short words in tracked capitals (v3 mockup, glass-look judges), names
+        and sentences in their own case; sideways leg words already carry their own capitals."""
+        if self.vertical or not wants_caps(self.text(), self):
+            return self.font()
+        return caps_font(self.font())
+
+    def hint_font(self) -> QFont:
+        """Keys and digits beside the words: dim mono, one step down (two-tone, like key/value rows)."""
+        return mono_font(int(TOKENS["size.xs"]))
+
     def sizeHint(self) -> QSize:
-        fm = QFontMetrics(self.font())
+        fm = QFontMetrics(self.text_font())
         w = fm.horizontalAdvance(self.text()) + 2 * TOKENS["space.3" if self.kind == "slab" else "space.2"]
         if self.isCheckable() and self.text():  # room for the latch square: a button never grows when it latches
             w += TOKENS["latch.mark.size"]
         if self.hint:
-            w += fm.horizontalAdvance(self.hint) + TOKENS["space.2"]
+            w += QFontMetrics(self.hint_font()).horizontalAdvance(self.hint) + TOKENS["space.2"]
         side = max(int(TOKENS["size.row"]), MIN_TARGET)  # every click target is at least 32 px (bible "Targets")
         w = int(w)
         if self.vertical:
@@ -194,7 +208,7 @@ class StageButton(QToolButton):
 
         self._flash = True
         self.repaint()
-        QTimer.singleShot(140, self._unflash)
+        QTimer.singleShot(140, self, self._unflash)
 
     def _unflash(self) -> None:
         self._flash = False
@@ -229,10 +243,22 @@ class StageButton(QToolButton):
         on = self.isChecked()
         hover = self.underMouse() and self.isEnabled()
         slab = self.kind == "slab"
-        cut = _px("chamfer.button") if slab else 0.0
+        seg = self.property("seg")
+        cut = _px("chamfer.button") if slab and seg in (None, "first") else 0.0
         r = QRectF(self.rect()).adjusted(0.5, 0.5 + (1 if down else 0), -0.5, -0.5)  # pressed sinks one pixel
-        path = chamfer_path(r, cut)
-        if slab:
+        path = cut_path(r, cut)  # one cut, top left (owner 2026-12-14; glass_tokens: no second cut anywhere)
+        if self.property("bare"):  # a close glyph or similar: no face until the pointer is on it (not a web modal)
+            if down:
+                p.fillRect(r, _c("flat.down"))
+            elif hover:
+                p.fillRect(r, _c("flat.hover"))
+        elif self.property("field"):  # a field-like button (Search): the field bed and edge, words in the key tone
+            field_bed(p, QRectF(self.rect()).adjusted(0, 4, 0, -4), False, self.isEnabled(),
+                      self.devicePixelRatioF())
+            if hover:
+                p.fillRect(QRectF(self.rect()).adjusted(1, 5, -1, -5), _c("flat.hover"))
+            on = down = False
+        elif slab:
             p.fillPath(path, _c("slab.base"))
             fill, edge = "slab.fill", "slab.edge"
             if down:
@@ -248,20 +274,35 @@ class StageButton(QToolButton):
             p.setPen(QPen(_c(top), 2 if down else 1))  # the top edge: lit, dark when pressed
             p.drawLine(QPointF(r.left() + cut, r.top() + 1), QPointF(r.right() - 1, r.top() + 1))
             p.setPen(QPen(_c(bottom), 1))
-            p.drawLine(QPointF(r.left() + 1, r.bottom() - 1), QPointF(r.right() - cut, r.bottom() - 1))
+            p.drawLine(QPointF(r.left() + 1, r.bottom() - 1), QPointF(r.right() - 1, r.bottom() - 1))
             p.setPen(QPen(_c(edge), 1))
-            p.drawPath(path)
+            if seg in SEGMENTS:  # a joined strip: one outline round the strip, hairline dividers inside it
+                x0, y0, x1, y1 = r.left(), r.top(), r.right(), r.bottom()
+                p.drawLine(QPointF(x0 + cut, y0), QPointF(x1, y0))
+                p.drawLine(QPointF(x0, y1), QPointF(x1, y1))
+                if seg == "first":
+                    p.drawLine(QPointF(x0, y0 + cut), QPointF(x0, y1))
+                    p.drawLine(QPointF(x0, y0 + cut), QPointF(x0 + cut, y0))
+                if seg == "last":
+                    p.drawLine(QPointF(x1, y0), QPointF(x1, y1))
+                if seg != "first":
+                    p.setPen(QPen(_c("flat.rule"), 1))
+                    p.drawLine(QPointF(x0, y0 + 6), QPointF(x0, y1 - 6))
+            else:
+                p.drawPath(path)
         else:  # obsidian, a little bigger than its words; the click target round it stays 32 px (bible "Targets")
             r = self.face(r)
             cut = _px("chamfer.button")
             path = paint_obsidian(p, r, cut, down=down, hover=hover, latched=on)
         if self.hasFocus():  # focus: amber inside white, everywhere
-            shape = chamfer_path if slab else cut_path
+            shape = cut_path
             p.setPen(QPen(_c("focus.outline"), 2))
             p.drawPath(shape(r.adjusted(1, 1, -1, -1), max(0, cut - 1)))
             p.setPen(QPen(_c("focus.ring"), 2))
             p.drawPath(shape(r.adjusted(3, 3, -3, -3), max(0, cut - 2)))
-        if on or down or hover:
+        if self.property("field") or (self.property("bare") and not (hover or down)):
+            text = "text.key" if self.isEnabled() else "text.disabled"
+        elif on or down or hover:
             text = "text.value"
         elif self.isEnabled():
             text = "text" if self.ready else "text.dim"
@@ -277,14 +318,15 @@ class StageButton(QToolButton):
                 latch_square(p, QRectF(r.left() + 5, r.center().y() - m / 2, m, m))
             else:  # icon only: the square sits in the top-left corner, clear of the icon
                 latch_square(p, QRectF(r.left() + 4, r.top() + 4, m - 2, m - 2))
-        p.setFont(self.font())
         pad = _px("space.3" if slab else "space.2")
         lead = pad if not (on and self.text()) else max(pad, 5 + _px("latch.mark.size") + _px("space.1") + 2)
         body = r.adjusted(lead, 0, -pad, 0)
         A = Qt.AlignmentFlag
         if self.hint:
-            p.setPen(_c("text.faint" if self.isEnabled() else "text.disabled"))
+            p.setFont(self.hint_font())
+            p.setPen(_c("text.tertiary" if self.isEnabled() else "text.disabled"))
             p.drawText(body, A.AlignRight | A.AlignVCenter, self.hint)
+        p.setFont(self.text_font())
         p.setPen(_c(text))
         if self.text():
             lead_text = (self.hint or self.property("lead")) and not self.vertical  # sideways labels centre

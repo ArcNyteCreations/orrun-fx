@@ -23,7 +23,7 @@ DESCRIPTION = ("Drive the orrun-fx simulation engine through its MCP tools: buil
 # Tool groups for clients that want to load fewer tools at once (small context windows). This is a loading
 # option only: every group together is the full API, and the full API is the default.
 GROUPS: dict[str, tuple[str, ...]] = {
-    "scene": ("new_scene", "list_presets", "describe_presets", "describe_scene", "set_settings", "set_tank",
+    "scene": ("api_info", "new_scene", "list_presets", "describe_presets", "describe_scene", "set_settings", "set_tank",
               "create_object", "delete_object", "get_object", "set_param", "get_param", "translate_object",
               "set_coupling", "remove_coupling", "describe_params", "save_scene", "load_scene"),
     "nodes": ("describe_node_types", "describe_graph", "graph_status", "profile_graph", "node_cache_info",
@@ -37,6 +37,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
                "look_inside_asset", "edit_asset", "finish_asset_edit"),
     "subnets": ("create_subnet", "explode_subnet", "set_subnet", "move_to_subnet", "promote_param", "set_promoted",
                 "unpromote_param", "describe_subnet", "node_help", "add_node_example"),
+    "zones": ("create_zone", "describe_zone", "bake_node", "clear_node_bake"),
     "geometry": ("describe_geometry", "get_geometry"),
     "animation": ("set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation",
                   "get_animation", "evaluate_param", "sample_channel"),
@@ -57,10 +58,15 @@ GROUPS: dict[str, tuple[str, ...]] = {
                "field_plug", "field_plugs", "field_repeat", "field_bevel_edge",
                "field_panel_line", "field_torch", "field_melt_report", "field_jet", "field_acid",
                "field_pour", "field_heat_from_sim", "field_harden_from_sim", "field_collider", "field_grow"),
+    "bricks": ("bricks_from_field", "brick_edit", "brick_stroke", "brick_info", "list_bricks", "remove_bricks"),
     "edit": ("field_pick", "field_select", "field_features", "field_edit_op", "field_edit_ops", "field_edit_set",
              "field_edit_repair", "field_edit_key", "field_edit_expand", "field_edit_collapse", "field_measure",
              "field_to_cage", "field_cage_import"),
     "sculpt": ("sculpt_stroke", "sculpt_layers", "sculpt_layer_add", "sculpt_layer_set", "sculpt_body"),
+    "rig": ("rig_add", "rig_body", "rig_joint", "rig_joint_set", "rig_joint_remove", "rig_snap", "rig_pose_set",
+            "rig_key", "rig_clear", "rig_mode", "rig_rocks", "rig_report", "rig_export", "rig_medial", "rig_bone",
+            "rig_chain", "rig_bone_remove", "rig_bone_mirror", "rig_bind", "rig_bind_auto", "rig_ik", "rig_ik_fk",
+            "rig_soft", "rig_weights", "rig_weight_paint", "rig_weight_transfer", "rig_weight_probe"),
     "run": ("build", "step", "reset", "get_scene_stats", "sim_health"),
     "cache": ("start_recording", "bake", "export_cache"),
     "gas": ("list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence", "export_baked_gas"),
@@ -101,12 +107,18 @@ def reference() -> str:
     from ..core.commands import PRESETS, Engine
     from ..core.nodegraph import NODE_TYPES
 
-    out = ["# Reference", "", f"Generated from orrun-fx {__version__}.", "", "## Tools", ""]
+    from ..core.api import API_VERSION, DEPRECATED, deprecation_note
+
+    out = ["# Reference", "", f"Generated from orrun-fx {__version__}, command API {API_VERSION}.", ""]
+    if DEPRECATED:
+        out += ["## Deprecated tools", "", "Still work, but stop using them; each is removed in the version named.", ""]
+        out += [f"- `{n}`: {deprecation_note(n).strip()}" for n in sorted(DEPRECATED)] + [""]
+    out += ["## Tools", ""]
     for group, names in GROUPS.items():
         out += [f"### {group}", ""]
         for n in names:
             m = getattr(Engine, n)
-            doc = " ".join((inspect.getdoc(m) or "").split())
+            doc = deprecation_note(n) + " ".join((inspect.getdoc(m) or "").split())
             out.append(f"- `{n}({_signature(m)})`" + (f": {doc}" if doc else ""))
         out.append("")
     out += ["## Node types", ""]

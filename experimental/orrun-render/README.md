@@ -134,12 +134,10 @@ random stream with `wp.rand_init(wp.randi(rng))`; Warp's `randi` returns the cal
 `rand_init` takes one more step of the same chain, so the walk replayed the numbers the path used after
 it. Every child stream now starts off the chain (`rand_init(seed, offset)`).
 
-## What the hair phase adds: fibres as capsules with a microfacet hair BSDF
+## What the hair phase adds: a microfacet hair BSDF
 
-Hair comes in the hair thread's splat format (`orrunfx.hair.splats`, loaded with
-`orrunrender.hair.load_hair_splats`): a Gaussian whose `hair` row (melanin, redness, roughness, radial
-roughness, cuticle tilt) is not NaN is one fibre segment, intersected as an exact capsule in the same BVH
-as the splats and meshes, so every hit knows its offset `h` across the fibre. Shading is the microfacet
+(Hair first came as capsule splats; FR8 below replaced them with strands, curves the tracer hits directly.)
+Every fibre hit knows its offset `h` across the fibre and the fibre's tangent. Shading is the microfacet
 hair model of Huang, Hullin and Hanika (EGSR 2022), ported for round fibres from Cycles'
 `bsdf_principled_hair_huang.h` (Apache-2.0), with the same melanin-to-absorption mapping as Principled
 Hair and our own GGX glass albedo table for its energy correction (`scripts/hair_energy_table.py`).
@@ -161,7 +159,7 @@ Measured against Cycles' own version, four changes, each with a test:
   peaks at the fibre's edges; ours integrates over gamma with one jittered node per stratum (unbiased).
 
 Gates: a white furnace of 24 crossing fibres comes back within 0.5% (`tests/test_hair.py`, bench
-`furnace_hair_1.0`); bench scene `groom` (20,000 curly strands, 160,000 capsules on a head) against
+`furnace_hair_1.0`); bench scene `groom` (20,000 curly strands of 8 straight segments on a head) against
 Cycles' Principled Hair (Huang) on the same curves.
 
 ## What the materials phase adds: the Principled BSDF and the shared look
@@ -472,8 +470,8 @@ one row of every per-splat array, so shading is unchanged, and no BVH nears Warp
 
 The owner approved the unified material field (`docs/UNIFIED_FIELD.md`) on Dec 14: one object = a sparse tree of
 8x8x8-cell bricks holding shape, colour and material, which every tool reads. Orrun Render will read bricks
-directly in both of its modes (the real-time viewport and film-quality finals), with splats kept as the weak-GPU
-fallback and export format. The plan (phases FR0 to FR7, gates, the brick contract agreed with the U1 brick store
+directly in both of its modes (the real-time viewport and film-quality finals). Splats are import and export
+only (owner, Dec 14): there is no splat viewport fallback and no new splat-only render work. The plan (phases FR0 to FR7, gates, the brick contract agreed with the U1 brick store
 thread) is the owner's doc [Orrun Render reads the unified field](https://claude.ai/artifact/Rm9hSWeeWVJgY1HgYY4Tk7);
 the handoff note is `docs/handoff/notes/renderer-field.md`.
 
@@ -596,6 +594,66 @@ Measured (U0 hard and smooth objects, r = 8 at texel = cell, 40k probe rays, ana
 - GPU reads equal the CPU reference (`field_tiles.read`) to 0.002 in colour and 0.2 degrees in normals; a ball whose
   tiles hold one colour, roughness and metal renders like the ball whose material holds them (path traced, spectral
   and cached).
+
+## What FR8 adds: hair as strands, curves the tracer hits directly
+
+`Scene.add_strands(strands.Strands(points, counts, widths, hair))` adds round fibres along cubic Catmull-Rom curves
+(the hair tool's own export: `strands.read_hair_usda` reads its `BasisCurves`, widths per point, melanin and
+redness per curve) or straight polylines (`basis="linear"`). There is no hair-splat path any more: `Gaussians`
+has no `hair` rows, `load_splats` leaves a store's hair block out, and a scene saved with hair splats loads with
+each capsule as a straight two-point strand.
+
+- **Geometry.** Each curve span is cut into round cones (the swept sphere between two end spheres, OptiX's linear
+  swept spheres) whose ends lie on the curve with its radius there, so fibres taper and joints share their end
+  spheres. The cut count per span comes from the exact bound on a cubic's distance from its chord, so the pieces
+  stay within 5% of the fibre's own radius from the true curve (`strands.TOL`; `curve_error` checks it by dense
+  sampling). Shading uses the curve's own tangent at the hit, interpolated across the piece.
+- **Hits.** Closed-form (Quilez's round-cone intersection, side then end spheres), from a point first moved next to
+  the piece: a 10 micron fibre seen from 5 cm keeps its hit within 1% of its radius in float32. Pieces sit in their
+  own `wp.Bvh` (`StrandTree`, carried by the splat tree like the field), hit kind 4. Only entering hits count; a ray
+  that leaves a fibre starts exactly on it (no offset) and skips hits inside the piece it left, because the Huang
+  BSDF already carries light through the fibre. Shadow rays treat fibres as opaque, as Cycles does.
+- **Same hair, same picture.** On straight fibres the strands render bit-identically to the old capsules (same
+  geometry, same random numbers); the 800-strand groom matches the capsule render's mean within 0.01% and its pixels
+  within the noise (1.3% RMS at 256 spp).
+- **Ray offsets at finger scale.** `RAY_EPS` (0.1 mm) was larger than a vellus hair's height over the skin. Field hits
+  now leave their surface at 0.05 of the instance's world cell (at most `RAY_EPS`; 12.5 microns on a 0.25 mm hero
+  store) and ignore their own surface within half that, so skin sees the hairs lying on it and their shadows.
+- **Vellus.** `strands.vellus(bricks, count, ...)` grows fine hairs on a field surface: roots spread over its surface
+  cells and projected onto the zero of the field, 6 to 18 microns thick tapering to the tip, 0.6 to 1.8 mm long,
+  leaving the skin at about 22 degrees and lying down along a flow direction with a slight curl, never under the skin.
+  Bench scene `finger_macro`: the back of a finger at 0.25 mm cells in a 2 cm frame with 3,000 vellus hairs
+  (138k pieces; a scene builder for the FR7 finger gate, not a Cycles bench scene: Cycles can't read bricks); skin
+  is diffuse until FR6 brings subsurface on the field.
+- **Tests** (`tests/test_strands.py`): round-cone hits, misses, starts inside and normals against marching the
+  swept-sphere union; thin-fibre precision; the tessellation bound and joins; the hair tool's USD (fixture written
+  by `orrunfx.hair.usd`, `tests/data/make_hair_usda.py`); a straight Catmull-Rom fibre against the same polyline;
+  save/load and Cryptomatte names; vellus placement; and the finger macro shot changing where hairs lie.
+- **Fibres thinner than a pixel.** Camera rays point-sample the true fibres, and the hair BSDF covers the rest:
+  Huang's near-field model takes the pixel's footprint across the fibre (`hair_frame`'s coverage, footprint /
+  radius) and integrates over the part of the fibre's width the pixel sees, which becomes the far-field (fur) lobe
+  once the fibre is far below a pixel; later bounces always use the far field. That is the far-below-pixel
+  stand-in: there is no separate LOD primitive.
+- **Tried and dropped: geometric sub-pixel coverage.** Camera rays met pieces widened to half a pixel and took the
+  fibre's light by its coverage, passing on otherwise (patch kept in project files,
+  `orrun-fx/renderer/fr8/coverage-trial.patch`). On sparse fibres it matched point sampling in the mean and cut
+  noise 45% against a dark sky, but it was 7-18% noisier against a bright wall, and review found it biased exactly
+  where FR8 matters: a widened band sinks under the skin a vellus hair lies on (coverage lost at the root), and in
+  dense hair overlapping bands pick the wrong fibre in front. Point sampling stays: it is exact. A dense far pelt
+  as a fibre volume (one aggregate lobe per voxel) is the next step if a scene needs it.
+- **Still open for FR8:** a true cubic intersector if the piece count gets heavy (a curly 16-segment head is about
+  10 pieces a span at 5%).
+
+## What FR6 adds: film mode (skin, fine relief, smoke and fire)
+
+- **Skin and subsurface on field surfaces**: the random walk runs inside the field; skin tiles (`skin_epi`,
+  `skin_derm`, f16 or BC6H) give each texel its own melanin, blood, epidermis and scatter.
+- **Fine relief at hit time**: detail-recipe tiles (friction ridges, pores, Langer-line microrelief) displace the
+  surface where a ray meets it (`recipe.py` is the CPU reference), so a 0.25 mm cell carries 0.01 mm detail.
+  Relief finer than a pixel fades.
+- **Volumes**: `Scene.add_volume(volume.pyro_volume(read_vdb(path), ambient))` renders a gas cache with Cycles'
+  Principled Volume look (soot scatters, flame glows as a blackbody), unbiased (delta tracking, no step size),
+  in RGB and spectral renders. EXR gets `VolumeDir` / `VolumeInd`.
 
 ## Use
 

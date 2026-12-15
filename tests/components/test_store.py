@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Installing components: unpacking, markers, ComfyUI models, bundled copies, environment, GitHub releases."""
+"""Installing components: unpacking, markers, models, bundled copies, environment, GitHub releases."""
 
 import json
 import os
@@ -46,7 +46,7 @@ extract = {{ strip = "pkg/", keep = {keep} }}
 def model_component(server, data=b"weights" * 1000, cid="model", fname="m.safetensors"):
     name, sha, size = server.add(fname, data)
     return manifest.Component(id=cid, name="M", purpose="p", group="AI", product="insideout", licence="MIT",
-                              licence_url="https://example.org", source="url", dest="{comfyui}/models/checkpoints",
+                              licence_url="https://example.org", source="url", dest="{components}/models/" + cid,
                               files=(manifest.FileSpec(f"{server.url}/{name}", sha, size, path=fname),))
 
 
@@ -83,18 +83,6 @@ def test_deleted_files_mean_not_installed(server, home):
     c = archive_component(server)
     store.install(c)
     (home / "tool" / "1.0" / "NOTICE").unlink()
-    assert not store.status(c).installed
-
-
-def test_models_go_into_comfyui_and_leave_other_files_alone(server, home, tmp_path):
-    other = tmp_path / "ComfyUI" / "models" / "checkpoints" / "mine.safetensors"
-    other.parent.mkdir(parents=True)
-    other.write_bytes(b"keep me")
-    c = model_component(server)
-    st = store.install(c)
-    assert st.installed and (other.parent / "m.safetensors").read_bytes() == b"weights" * 1000
-    assert store.uninstall(c)
-    assert other.read_bytes() == b"keep me" and not (other.parent / "m.safetensors").exists()
     assert not store.status(c).installed
 
 
@@ -205,12 +193,10 @@ def test_zozo_picker_is_the_solver_one():
     assert store._picker(manifest.load().get("zozo").asset) is cloth_zozo.pick_asset
 
 
-def test_settings_remember_the_comfyui_folder(home, monkeypatch, tmp_path):
-    monkeypatch.delenv("ORRUNFX_COMFYUI")
-    store.write_settings({"comfyui": str(tmp_path / "C")})
+def test_settings_merge(home):
+    store.write_settings({"last_tab": "Tools"})
     store.write_settings({"first_run_offered": True})
-    assert store.comfyui_dir() == tmp_path / "C"
-    assert store.read_settings()["first_run_offered"] is True
+    assert store.read_settings() == {"last_tab": "Tools", "first_run_offered": True}
 
 
 def test_missing_required_lists_what_the_app_needs(home):
@@ -242,3 +228,41 @@ def test_settings_are_written_whole_and_private(home):
     assert p.stat().st_mode & 0o077 == 0
     assert store.read_settings()["hf_token"] == "hf_test_not_a_real_token"
     assert not [x for x in p.parent.iterdir() if x.name.endswith(".tmp")]
+
+
+def test_a_7z_unpacks_with_7zip(tmp_path):
+    """mesa-dist-win packs with BCJ2, which no Python library reads: 7-Zip's own program unpacks .7z (CI has it)."""
+    import subprocess
+
+    exe = store.seven_zip_program()
+    if exe is None:
+        pytest.skip("no 7-Zip program here")
+    src = tmp_path / "src"
+    for rel, data in (("x64/opengl32.dll", b"gl"), ("x64/libgallium_wgl.dll", b"gallium"), ("x86/opengl32.dll", b"o")):
+        (src / rel).parent.mkdir(parents=True, exist_ok=True)
+        (src / rel).write_bytes(data)
+    archive = tmp_path / "mesa.7z"
+    subprocess.run([exe, "a", "-mf=BCJ2", str(archive), "x64", "x86"], cwd=src, check=True, capture_output=True)
+    out = tmp_path / "out"
+    rules = {"strip": "x64/", "keep": ["opengl32.dll", "libgallium_wgl.dll"]}
+    assert sorted(store._unpack(archive, out, rules)) == ["libgallium_wgl.dll", "opengl32.dll"]
+    assert (out / "opengl32.dll").read_bytes() == b"gl" and not (out / "x86").exists()
+
+
+def test_update_keeps_preserved_folders(server, home):
+    """`preserve` (folders an update keeps, such as models the user added) on a plain zip tool."""
+    c = archive_component(server)
+    from dataclasses import replace
+
+    c = replace(c, preserve=("user",), version="1.0", dest="{components}/tool/keep")
+    store.install(c)
+    mine = home / "tool" / "keep" / "user" / "mine.bin"
+    mine.parent.mkdir(parents=True)
+    mine.write_bytes(b"mine")
+    data = make_zip({"pkg/lib/windows-x64/phonon.dll": b"win2", "pkg/lib/linux-x64/libphonon.so": b"lin2",
+                     "pkg/lib/osx/libphonon.dylib": b"mac2", "pkg/NOTICE": b"n2"})
+    name, sha, size = server.add("pkg2.zip", data)
+    c = replace(c, version="2.0", files=(replace(c.files[0], url=f"{server.url}/{name}", sha256=sha, size=size),))
+    st = store.install(c)
+    assert st.installed and (home / "tool" / "keep" / "NOTICE").read_bytes() == b"n2"
+    assert mine.read_bytes() == b"mine"

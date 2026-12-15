@@ -26,13 +26,27 @@ NOW = dt.datetime(2026, 12, 11, 10, 0, tzinfo=dt.timezone.utc)
 
 def test_runner_spec_is_ephemeral_and_self_limiting():
     spec = runpod.runner_pod_spec(repo="o/r", label="runpod-1-1", token="SECRET-123", minutes=45, now=NOW)
-    assert spec["gpu"] == {"id": "NVIDIA GeForce RTX 4090", "count": 1}
+    assert spec["gpu"] == {"id": "NVIDIA GeForce RTX 4090", "count": 1, "minCudaVersion": runpod.MIN_CUDA}
     assert spec["stopAt"] == "2026-12-11T10:45:00Z"
     assert spec["restarts"] == {"policy": "NEVER", "terminateOnExit": True}
-    assert spec["env"] == {"GH_REPO": "o/r", "GH_RUNNER_LABEL": "runpod-1-1", "GH_RUNNER_TOKEN": "SECRET-123"}
+    assert spec["env"] == {"GH_REPO": "o/r", "GH_RUNNER_LABEL": "runpod-1-1", "GH_RUNNER_TOKEN": "SECRET-123",
+                           "NVIDIA_DRIVER_CAPABILITIES": "all"}  # all: Vulkan for the Slang renderer checks
     script = spec["cmd"][0]
     assert "--ephemeral" in script and "unset GH_RUNNER_TOKEN" in script
     assert "SECRET-123" not in script  # token only travels as an env var
+
+
+def test_runner_pods_only_land_on_hosts_whose_cuda_warp_can_use():
+    """#381: a 12.4 host gave Warp >= 1.20 no CUDA device. The floor must keep up with the Warp pin."""
+    import re
+    from pathlib import Path
+
+    pin = re.search(r'"warp-lang\s*>=\s*(\d+)\.(\d+)', (Path(__file__).parents[2] / "pyproject.toml").read_text())
+    assert pin, "warp-lang pin not found in pyproject.toml"
+    warp = (int(pin[1]), int(pin[2]))
+    need = (13, 0) if warp >= (1, 20) else (12, 0)
+    assert tuple(int(x) for x in runpod.MIN_CUDA.split(".")) >= need
+    assert re.fullmatch(r"\d+\.\d+", runpod.MIN_CUDA)
 
 
 @pytest.mark.parametrize("minutes", [0, 4, 1441])
@@ -455,14 +469,14 @@ def test_pod_runs_only_jobs_of_the_run_that_started_it(tmp_path):
     b = runpod.RUNNER_BOOTSTRAP
     assert b.index("job-guard.sh") < b.index("ACTIONS_RUNNER_HOOK_JOB_STARTED") < b.index("./config.sh")
     part = b[b.index("run_id="):b.index("export ACTIONS_RUNNER_HOOK")].replace("/actions-runner/", f"{tmp_path}/")
-    env = {"PATH": "/usr/bin:/bin", "GH_RUNNER_LABEL": "runpod-12345-2", "GH_REPO": "ToraEch/orrun-fx"}
+    env = {"PATH": "/usr/bin:/bin", "GH_RUNNER_LABEL": "runpod-12345-2", "GH_REPO": "ArcNyteCreations/orrun-fx"}
     subprocess.run(["bash", "-c", part], env=env, check=True)
 
     def guard(repo, run):
         e = {"PATH": "/usr/bin:/bin", "GITHUB_REPOSITORY": repo, "GITHUB_RUN_ID": run}
         return subprocess.run(["bash", str(tmp_path / "job-guard.sh")], env=e, capture_output=True).returncode
 
-    assert guard("ToraEch/orrun-fx", "12345") == 0
-    assert guard("ToraEch/orrun-fx", "12346") != 0  # a fork PR's run: same base repository, another run id
+    assert guard("ArcNyteCreations/orrun-fx", "12345") == 0
+    assert guard("ArcNyteCreations/orrun-fx", "12346") != 0  # a fork PR's run: same base repository, another run id
     assert guard("someone/orrun-fx", "12345") != 0
     assert guard("", "") != 0

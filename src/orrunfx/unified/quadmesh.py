@@ -90,6 +90,44 @@ class Dense:
     cell: float = 1.0
 
 
+def _one_corner_each(V: np.ndarray, ce: np.ndarray, corner: np.ndarray, T: np.ndarray, reach: float):
+    """Cells next to a corner can carry three planes too, so a corner can come out as a small cluster of corner
+    vertices. Keep one per cluster (within ``reach``): the one with the most crease edges, then the one farthest
+    out from the cluster's middle (the real corner is its tip); the rest become crease vertices along their
+    crease edges."""
+    ci = np.nonzero(corner)[0]
+    if len(ci) < 2:
+        return corner, T
+    from scipy.spatial import KDTree
+
+    pairs = KDTree(V[ci]).query_pairs(reach, output_type="ndarray")
+    if not len(pairs):
+        return corner, T
+    lab = _components(len(ci), pairs)
+    deg = np.bincount(ce.ravel(), minlength=len(V))[ci]
+    keep = np.zeros(len(ci), bool)
+    for c in np.unique(lab):
+        m = np.nonzero(lab == c)[0]
+        if len(m) == 1:
+            keep[m] = True
+            continue
+        mid = V[ci[m]].mean(0)
+        score = deg[m] * 1e6 + np.linalg.norm(V[ci[m]] - mid, axis=1)
+        keep[m[np.argmax(score)]] = True
+    drop = ci[~keep]
+    corner = corner.copy()
+    corner[drop] = False
+    T = T.copy()
+    d = _unit(V[ce[:, 1]] - V[ce[:, 0]])
+    for v in drop:  # direction along its crease edges (signs lined up with the first)
+        m = (ce[:, 0] == v) | (ce[:, 1] == v)
+        if m.any():
+            dd = d[m] * np.where(ce[m, 0] == v, 1.0, -1.0)[:, None]
+            dd *= np.sign(dd @ dd[0] + 1e-30)[:, None]
+            T[v] = _unit(dd.sum(0))
+    return corner, T
+
+
 def _edges_of(Q: np.ndarray):
     """Undirected edges of quads (i < j), each quad side's edge index, and per edge its (up to) two faces."""
     side = np.stack([Q, np.roll(Q, -1, 1)], -1).reshape(-1, 2)
@@ -126,8 +164,8 @@ def _dc_mesh(store: B.BrickStore):
 
 
 def _planes(st: B.BrickStore, gc: np.ndarray):
-    """The stored sharp-edge planes of each vertex's cell: count (0 where none), normals (m, 3, 3), whether
-    they combine by min (concave)."""
+    """The stored sharp-edge planes of each vertex's cell whose crease runs through it: count (0 where none, or
+    in a face cell beside a crease, whose record only sharpens the read), normals (m, 3, 3)."""
     L = st.levels[0]
     cnt = np.zeros(len(gc), np.int64)
     nrm = np.zeros((len(gc), B.EDGE_PLANES, 3))
@@ -139,6 +177,7 @@ def _planes(st: B.BrickStore, gc: np.ndarray):
     ec = np.asarray(L.edge_cell).astype(np.int64)
     j = np.minimum(np.searchsorted(ec, cid), len(ec) - 1)
     hit = (bi >= 0) & (ec[j] == cid)
+    hit[hit] = B.crease_through(np.asarray(L.edge_planes)[j[hit]], B.CREASE_SLACK)  # not a face cell beside one
     pl = np.asarray(L.edge_planes)[j[hit]]
     cnt[hit] = pl[:, 0] & 3
     for k in range(B.EDGE_PLANES):
@@ -211,6 +250,7 @@ def dense(store: B.BrickStore, model=None, crease_angle: float = CREASE_ANGLE, s
         sg[sg == 0] = 1
         acc += _bincount3(ce[:, a], d * sg[:, None], n)
     T = np.where(dv[:, None], _unit(acc), T) * (on_crease & ~corner)[:, None]
+    corner, T = _one_corner_each(V, ce, corner, T, 2.5 * float(st.cell))
     shape = None
     boundary = np.zeros(len(E), bool)
     if model is not None and shapes and hasattr(model, "evaluate"):
@@ -265,7 +305,7 @@ def _cluster(d: Dense, h: float, keep_corners: bool) -> np.ndarray:
 
 def _level(d: Dense, lab: np.ndarray, spacing: float) -> Level:
     _, lab = np.unique(lab, return_inverse=True)
-    n = int(lab.max()) + 1
+    n = int(np.max(lab)) + 1
     a = d.area + 1e-30
     cnt_a = np.bincount(lab, a, n)
     V = _bincount3(lab, d.V * a[:, None], n) / cnt_a[:, None]
@@ -378,7 +418,7 @@ def _orient_sweep(lv: Level, g: _Graph, Q: np.ndarray) -> None:
 def _pin_orient(lv: Level, Q: np.ndarray, idx: np.ndarray | None = None) -> None:
     sel = (lv.crease & ~lv.corner) if idx is None else None
     if idx is None:
-        idx = np.nonzero(sel)[0]
+        idx = np.flatnonzero(sel)
     else:
         idx = idx[lv.crease[idx] & ~lv.corner[idx]]
     if len(idx):
@@ -521,7 +561,7 @@ def orient_global(lv: Level, curv: float = 0.1) -> np.ndarray:
 
     tgt = np.zeros(n, np.complex128)
     lam = np.zeros(n)
-    if curv and lv.Kdir is not None:
+    if curv and lv.Kdir is not None and lv.Kw is not None:
         lam = curv * lv.Kw * np.bincount(np.concatenate([i, j]), np.concatenate([w, w]), n)
         tgt = np.exp(4j * angle(lv.Kdir))
     A = coo_matrix((vals, (rows, cols)), shape=(n, n)).tocsr()
@@ -610,6 +650,15 @@ def _prolong(fine: Level, coarse: Level, X: np.ndarray) -> np.ndarray:
     return X[coarse.members[first]]
 
 
+def _warp_ok() -> bool:
+    """Warp importable (it is a dependency, but a broken install falls back to the numpy sweep: same result)."""
+    try:
+        from . import quadmesh_wp  # noqa: F401
+    except Exception:  # noqa: BLE001 - any import failure means numpy
+        return False
+    return True
+
+
 def solve(
     levels: list[Level],
     edge: float,
@@ -663,7 +712,7 @@ def solve(
             O = O - lv.N * _dot(lv.N, O - lv.V)[:, None]
             O = _round4(O, Qs[li], np.cross(lv.N, Qs[li]), lv.V, Ss[li])
             _pin_pos(lv, Qs[li], O, np.arange(len(lv.V)), Ss[li])
-        if kernel == "warp":
+        if kernel == "warp" and _warp_ok():
             from .quadmesh_wp import Sweeper
 
             O = Sweeper(lv, [c for c, *_ in graphs[li].sets]).run(Qs[li], O, Ss[li], iters)
@@ -695,7 +744,7 @@ def extract_graph(lv: Level, Q: np.ndarray, O: np.ndarray, S: np.ndarray) -> Gra
     same = (ad == 0) & (np.linalg.norm(O[i] - O[j], axis=1) < 0.3 * np.minimum(S[i], S[j]))
     lab = _components(len(lv.V), lv.E[same])
     _, lab = np.unique(lab, return_inverse=True)
-    n = int(lab.max()) + 1
+    n = int(np.max(lab)) + 1
     a = lv.area
     sa = np.bincount(lab, a, n)
     # cluster position: area-weighted mean of the lattice points (corners and creases pull it to themselves)
@@ -861,24 +910,7 @@ def _simple_loops(f: list) -> list[list]:
             continue
         i, j = cut
         todo += [g[i:j], g[j:] + g[:i]]
-    # a loop and its reverse cover nothing: drop both
-    key = {}
-    for n, g in enumerate(out):
-        r = g.index(min(g))
-        key[n] = tuple(g[r:] + g[:r])
-    canon = {}
-    for n, k in key.items():
-        canon.setdefault(k, []).append(n)
-    drop = set()
-    for n, k in key.items():
-        rev = list(reversed(k))
-        r = rev.index(min(rev))
-        rk = tuple(rev[r:] + rev[:r])
-        if rk in canon and n not in drop:
-            mate = next((m for m in canon[rk] if m != n and m not in drop), None)
-            if mate is not None:
-                drop |= {n, mate}
-    return [g for n, g in enumerate(out) if n not in drop]
+    return _drop_folds(out)
 
 
 def cleanup(P: np.ndarray, faces: list, crease_cos: float = np.cos(np.radians(CREASE_ANGLE))) -> list[list]:
@@ -936,7 +968,27 @@ def cleanup(P: np.ndarray, faces: list, crease_cos: float = np.cos(np.radians(CR
     res = []
     for f in out:
         res += _split(P, f) if len(f) > 4 else [f]
-    return res
+    return _drop_folds(res)
+
+
+def _drop_folds(faces: list) -> list:
+    """A face and the same face backwards (a fold where the lattice doubled back) cover nothing: both go."""
+    canon: dict = {}
+    for n, f in enumerate(faces):
+        r = f.index(min(f))
+        canon.setdefault(tuple(f[r:] + f[:r]), []).append(n)
+    drop = set()
+    for k, ns in canon.items():
+        rev = list(reversed(k))
+        r = rev.index(min(rev))
+        mates = [m for m in canon.get(tuple(rev[r:] + rev[:r]), []) if m not in drop]
+        for n in ns:
+            if n in drop:
+                continue
+            m = next((x for x in mates if x != n and x not in drop), None)
+            if m is not None:
+                drop |= {n, m}
+    return [f for n, f in enumerate(faces) if n not in drop] if drop else faces
 
 
 def _ekey(u: int, v: int) -> tuple:
@@ -947,7 +999,7 @@ class _Faces:
     """Polygons with an edge -> faces map kept up to date as faces change."""
 
     def __init__(self, faces: list):
-        self.f = [list(x) for x in faces]
+        self.f: list = [list(x) for x in faces]  # a face, or None once it is gone
         self.ef: dict = {}
         for i, x in enumerate(self.f):
             self._add(i, x)
@@ -1033,10 +1085,11 @@ def pair_triangles(P: np.ndarray, faces: list, sharp: set, reach: int = 12) -> l
                     q.append((j, dpt + 1))
         if goal is None:
             continue
-        path = [goal]
-        while prev[path[-1]] is not None:
-            path.append(prev[path[-1]])
+        path: list[int] = [goal]
+        while (back := prev[path[-1]]) is not None:
+            path.append(back)
         path = path[::-1]  # t0, quads..., goal
+        saved = [(i, fs.f[i]) for i in path]
         tri = t0
         ok = True
         for k in range(1, len(path) - 1):
@@ -1058,6 +1111,8 @@ def pair_triangles(P: np.ndarray, faces: list, sharp: set, reach: int = 12) -> l
                 if e2 not in es:
                     continue
                 quad = [pent[(a + 2 + r) % 5] for r in range(4)]
+                if _ekey(t[0], t[2]) in fs.ef:  # the new diagonal is an edge already: it would be doubled
+                    continue
                 c = _quad_cost(P, quad)
                 if best is None or c < best[0]:
                     best = (c, t, quad)
@@ -1067,13 +1122,11 @@ def pair_triangles(P: np.ndarray, faces: list, sharp: set, reach: int = 12) -> l
             fs.set(tri, best[2])
             fs.set(x, best[1])
             tri = x
-        if not ok:
-            continue
-        e = fs.shared(tri, goal)
-        if e is None:
-            continue
-        quad = _merge(fs.f[tri], fs.f[goal], *e)
+        e = fs.shared(tri, goal) if ok else None
+        quad = _merge(fs.f[tri], fs.f[goal], *e) if e is not None else None
         if quad is None or len(quad) != 4:
+            for i, x in saved:  # put the strip back as it was
+                fs.set(i, x)
             continue
         fs.set(tri, quad)
         fs.set(goal, None)
@@ -1139,14 +1192,14 @@ class _Creases:
     along both), for snapping points onto the nearest crease, and the corners."""
 
     def __init__(self, d: Dense):
-        from scipy.spatial import cKDTree
+        from scipy.spatial import KDTree
 
         sel = d.on_crease & ~d.corner
         self.P, self.T = d.V[sel], d.T[sel]
         self.reach = d.cell
-        self.tree = cKDTree(self.P) if len(self.P) else None
+        self.tree = KDTree(self.P) if len(self.P) else None
         self.corners = d.V[d.corner]
-        self.ctree = cKDTree(self.corners) if len(self.corners) else None
+        self.ctree = KDTree(self.corners) if len(self.corners) else None
 
     def snap(self, p: np.ndarray, k: int = 6):
         """Closest points on the crease lines (each clipped to a cell either side of its vertex), their
@@ -1297,13 +1350,13 @@ def _folded(P: np.ndarray, Fa: np.ndarray, nrm: np.ndarray) -> np.ndarray:
 def _thin_features(d: Dense, width: float) -> bool:
     """Whether two creases run side by side (parallel tangents) less than ``width`` apart somewhere: a groove's
     or a rib's two walls. Neighbours along the same crease are not counted (their offset is along it)."""
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     sel = np.nonzero(d.on_crease & ~d.corner)[0]
     if len(sel) < 2:
         return False
     P, T = d.V[sel], d.T[sel]
-    pairs = cKDTree(P).query_pairs(width, output_type="ndarray")
+    pairs = KDTree(P).query_pairs(width, output_type="ndarray")
     if not len(pairs):
         return False
     a, b = pairs[:, 0], pairs[:, 1]
@@ -1431,7 +1484,8 @@ def remesh(
     times["dense"] = time.perf_counter() - t0
     final = edge
     if subdivide == "auto":
-        subdivide = not _thin_features(d, 2 * edge)
+        # and only when the coarse layout has about 1,000 faces or more: coarser, it can miss a corner outright
+        subdivide = area / (2 * edge) ** 2 >= 1000 and not _thin_features(d, 2 * edge)
     if subdivide:
         edge = 2 * edge
     t = time.perf_counter()
@@ -1468,8 +1522,12 @@ def remesh(
     F = _as_array(polys)
     Nn = _unit(np.asarray(fn.gradient(P), np.float64))
     E = _neighbours(polys, len(P))
-    sharp = E[on[E[:, 0]] & on[E[:, 1]]]
-    if len(sharp):  # both ends on a crease and the edge's midpoint on it too
+    # sharp: both ends and the midpoint on a crease (by distance, so a short edge whose end lost its crease
+    # flag in a collapse still counts)
+    _, dv, _ = cr.snap(P)
+    near = on | cor | (dv < 0.1 * edge)
+    sharp = E[near[E[:, 0]] & near[E[:, 1]]]
+    if len(sharp):
         _, dm, _ = cr.snap(0.5 * (P[sharp[:, 0]] + P[sharp[:, 1]]))
         sharp = sharp[dm < 0.1 * edge]
     shape = None
@@ -1480,7 +1538,7 @@ def remesh(
     qm = QuadMesh(P, F, Nn.astype(np.float32), sharp, edge, shape)
     if uv:
         t = time.perf_counter()
-        unwrap(qm)
+        unwrap(qm, crease_angle=crease_angle)
         times["uv"] = time.perf_counter() - t
     times["total"] = time.perf_counter() - t0
     qm.stats = {"seconds": times, "dense_vertices": len(d.V), "levels": [len(lv.V) for lv in levels]}
@@ -1507,7 +1565,7 @@ def open_edges(polys: list) -> int:
     if not polys:
         return 0
     e = np.concatenate([np.stack([np.asarray(f), np.roll(np.asarray(f), -1)], 1) for f in polys]).astype(np.int64)
-    n = int(e.max()) + 1
+    n = int(np.max(e)) + 1
     k = e[:, 0] * n + e[:, 1]
     u, c = np.unique(k, return_counts=True)
     rev = e[:, 1] * n + e[:, 0]
@@ -1577,7 +1635,7 @@ def quality(
     pts = np.concatenate(pts)
     dist = np.abs(np.asarray(fn.distance(pts), np.float64)) if fn is not None else np.zeros(1)
     out["distance_p95"] = float(np.percentile(dist, 95) / size)
-    out["distance_max"] = float(dist.max() / size)
+    out["distance_max"] = float(np.max(dist) / size)
     # sharp edges: the true creases (dense dual contouring edges whose faces meet at more than the angle),
     # sampled every tenth of an edge; a sample counts when a mesh edge running the same way passes within a tenth
     # of the target edge length
@@ -1593,10 +1651,10 @@ def quality(
         S = (A[:, None] + (Bv - A)[:, None] * tt[None, :, None]).reshape(-1, 3)
         Sw = np.repeat(L / 4, 4)
         Sd = np.repeat(_unit(Bv - A), 4, 0)
-        from scipy.spatial import cKDTree
+        from scipy.spatial import KDTree
 
         ea, eb = V[E[:, 0]], V[E[:, 1]]
-        tree = cKDTree(0.5 * (ea + eb))
+        tree = KDTree(0.5 * (ea + eb))
         k = min(8, len(E))
         _, idx = tree.query(S, k)
         idx = idx.reshape(len(S), -1)
@@ -1828,6 +1886,34 @@ def _split_chart(V: np.ndarray, F: np.ndarray, faces: np.ndarray, adj: np.ndarra
     return _pieces(faces, a, (t > np.median(t)).astype(np.int64))
 
 
+def _split_at_seams(faces: np.ndarray, adj: np.ndarray, pairs: np.ndarray, normals: np.ndarray) -> list:
+    """A chart in two either side of the seams that end inside it (``pairs``: each seam's two faces): the seam
+    faces seed the two sides by which way they lean (the first seam's normals), every other face joins the side
+    that reaches it first over the chart's own edges."""
+    lab = np.full(len(normals), -1, np.int64)
+    ref = normals[pairs[0, 0]] - normals[pairs[0, 1]]
+    lean = normals @ ref
+    for f0, f1 in pairs:
+        a, b = (f0, f1) if lean[f0] >= lean[f1] else (f1, f0)
+        if lab[a] < 0:
+            lab[a] = 0
+        if lab[b] < 0:
+            lab[b] = 1
+    inside = np.zeros(len(normals), bool)
+    inside[faces] = True
+    a = adj[inside[adj[:, 0]] & inside[adj[:, 1]]]
+    for _ in range(len(faces)):  # grow both sides one ring at a time
+        grew = False
+        for i, j in ((a[:, 0], a[:, 1]), (a[:, 1], a[:, 0])):
+            m = (lab[i] >= 0) & (lab[j] < 0)
+            if m.any():
+                lab[j[m]] = lab[i[m]]
+                grew = True
+        if not grew:
+            break
+    return _pieces(faces, a, np.maximum(lab[faces], 0))
+
+
 def _pieces(faces: np.ndarray, adj: np.ndarray, lab: np.ndarray) -> list:
     pos = {int(f): k for k, f in enumerate(faces)}
     li = np.array([pos[int(x)] for x in adj[:, 0]], np.int64) if len(adj) else np.zeros(0, np.int64)
@@ -1837,22 +1923,41 @@ def _pieces(faces: np.ndarray, adj: np.ndarray, lab: np.ndarray) -> list:
     return [faces[comp == c] for c in np.unique(comp)]
 
 
-def unwrap(qm: QuadMesh, max_charts: int = 4096, pad: float = 0.004) -> None:
+def unwrap(qm: QuadMesh, max_charts: int = 4096, pad: float = 0.004, crease_angle: float = CREASE_ANGLE) -> None:
     """UVs per face corner (``qm.uv``) and the chart per face (``qm.chart``). Seams on the sharp edges and the
-    boundaries between shapes; a chart that is not a disc or stretches more than ``UV_STRETCH`` over more than 2%
-    of its area is split (by facing, then in halves) and flattened again (least-squares conformal, then
-    as-rigid-as-possible). Charts are packed into the unit square at one texel density."""
+    boundaries between shapes; a chart that is not a disc, holds a seam that ends inside it, or stretches more than
+    ``UV_STRETCH`` over more than 2% of its area is split (by facing, then in halves) and flattened again (least-squares conformal, then
+    as-rigid-as-possible). Edges where the faces fold more than ``crease_angle`` are seams too (where a coarse
+    mesh cuts across a crease instead of following it). Charts are packed into the unit square at one texel density."""
     V, F = qm.V, qm.F
     seam = {_ekey(int(a), int(b)) for a, b in qm.sharp}
-    if qm.shape is not None:
-        _, ef = _face_adjacency(F, set())
-        for e, fs in ef.items():
-            if len(fs) == 2 and qm.shape[fs[0]] != qm.shape[fs[1]]:
-                seam.add(e)
-    adj, _ = _face_adjacency(F, seam)
     normals = np.stack([_face_normal(V, f[f >= 0]) for f in F]) if len(F) else np.zeros((0, 3))
+    cos_c = np.cos(np.radians(crease_angle))
+    _, ef = _face_adjacency(F, set())
+    for e, fs in ef.items():
+        if len(fs) != 2:
+            continue
+        if qm.shape is not None and qm.shape[fs[0]] != qm.shape[fs[1]]:
+            seam.add(e)
+        elif float(normals[fs[0]] @ normals[fs[1]]) < cos_c:
+            seam.add(e)
+    adj, _ = _face_adjacency(F, seam)
     comp = _components(len(F), adj)
     todo = [np.nonzero(comp == c)[0] for c in np.unique(comp)]
+    # a seam that ends inside a chart (a crease path that stops short of a corner) cuts nothing: such a chart is
+    # split too, where the split takes a seam's two faces apart (so no chart crosses a sharp edge)
+    sp = np.array([fs for e, fs in ef.items() if len(fs) == 2 and e in seam], np.int64).reshape(-1, 2)
+    mark = np.zeros(len(F), bool)
+
+    def mark_pairs(pairs, faces) -> np.ndarray:
+        mark[faces] = True
+        both = mark[pairs[:, 0]] & mark[pairs[:, 1]]
+        mark[faces] = False
+        return both
+
+    def inner(faces) -> int:
+        return int(mark_pairs(sp, faces).sum())
+
     done = []
     while todo:
         faces = todo.pop()
@@ -1860,6 +1965,12 @@ def unwrap(qm: QuadMesh, max_charts: int = 4096, pad: float = 0.004) -> None:
             if not _disk(F, faces):
                 parts = _split_chart(V, F, faces, adj, normals)
                 if len(parts) > 1:  # a split that makes no progress keeps the chart as it is
+                    todo += parts
+                    continue
+            k = inner(faces) if len(sp) else 0
+            if k:
+                parts = _split_at_seams(faces, adj, sp[mark_pairs(sp, faces)], normals)
+                if len(parts) > 1 and sum(inner(q) for q in parts) < k:
                     todo += parts
                     continue
             res = _chart_uv(V, F, faces)
@@ -1918,7 +2029,7 @@ def uv_stretch(qm: QuadMesh) -> dict:
         return {}
     okA = totA = 0.0
     for c in np.unique(qm.chart):
-        faces = np.nonzero(qm.chart == c)[0]
+        faces = np.flatnonzero(qm.chart == c)
         T, own = _tris_of(qm.F, faces)
         # per-corner UVs of the triangles
         f = qm.F[faces]

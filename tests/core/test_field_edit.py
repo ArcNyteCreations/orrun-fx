@@ -16,6 +16,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from orrunfx_testing import assert_fast
 
 from orrunfx.core.commands import CommandError, Engine
 from orrunfx.fields import edit as ED
@@ -370,6 +371,9 @@ def test_field_knife_cuts_a_region_whose_cap_pushes_insets_and_bevels():
     assert e.field(n).distance(np.array([[0.0, 0.15, 0.15]]))[0] == pytest.approx(0, abs=1e-9), "flush until pushed"
     e.field_edit_op(n, "move", cap, -0.02)
     assert e.field(n).distance(np.array([[0.0, 0.13, 0.15]]))[0] == pytest.approx(0, abs=1e-9), "a 20 mm pocket"
+    # under the floor, just inside the outline, the part is solid to its real surface: 2 mm deep, not a seam of
+    # near-zero values along the hole's walls (which traces as specks along the pocket's edges)
+    assert e.field(n).distance(np.array([[0.1499, 0.128, 0.15]]))[0] == pytest.approx(-0.002, abs=1e-6)
     assert e.field_edit_op(n, "inset", cap, 0.005, thickness=0.02)["row"]["status"] == "ok"
     # an open line from edge to edge splits off the smaller side, which can stand proud
     o = e.field_edit_op(n, "knife", "crate.+z", path=[[-0.1, -0.15, 0.3], [-0.1, 0.15, 0.3]])
@@ -379,7 +383,7 @@ def test_field_knife_cuts_a_region_whose_cap_pushes_insets_and_bevels():
     e.field_edit_op(n, "move", f"{k2}.+z", 0.03)
     edge = next(x.name for x in Fe.shape_features(e.field(n).recipe(), k2) if x.kind == "edge")
     assert e.field_edit_op(n, "bevel", edge, 0.005)["row"]["status"] == "ok"
-    assert time.perf_counter() - t0 < 5.0
+    assert_fast(time.perf_counter() - t0, 5.0, "two knife cuts, a push, an inset and a bevel")
     with pytest.raises(CommandError, match="crosses itself"):
         e.field_edit_op(n, "knife", "crate.-x", path=[[-0.2, -0.1, 0.1], [-0.2, 0.1, 0.2], [-0.2, 0.1, 0.1],
                                                        [-0.2, -0.1, 0.25], [-0.2, -0.1, 0.1]])  # fmt: skip

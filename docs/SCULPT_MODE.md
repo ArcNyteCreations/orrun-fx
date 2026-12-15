@@ -59,7 +59,7 @@ first stroke (the New Layer step) or on an existing layer; the box's Bend scrub 
 A **Character Body** node outputs a field body (bones, muscles, fat and skin), posed (`pose`, joint-local XYZ
 degrees), flexed (`activations`) and with bone lengths (`lengths`, a scale per joint). Templates: `arm` (one arm,
 quick) and `full_body` (the Z-Anatomy body, slow on a CPU). It is an `external` recipe shape: fields hold it
-alive, and the viewport meshes it at 192 cells (`field_nodes.PREVIEW_BODY`) until the brick viewport lands.
+alive, and the viewport bakes it into a brick store like any field (`field_nodes.view_bricks`).
 
 ## For agents
 
@@ -70,8 +70,8 @@ Group `sculpt` (docs/AGENTS.md): `sculpt_stroke`, `sculpt_layers`, `sculpt_layer
 
 On the 4-CPU cloud box: a stroke of 40 dabs replays in about 1 s (the replay cache keeps the last two states,
 so only the new stroke is replayed; one cook at a time, so the viewport and the scene never replay the same
-stroke twice). The preview mesh of a posed, sculpted arm takes 5 to 14 s on the CPU. The 60 fps gate on a
-2M-brick character is a GPU gate (4090 nightly) and waits for the brick viewport.
+stroke twice). The 60 fps gate on a 2M-brick character is a GPU gate (4090 nightly); the sculpt kernel moves to
+the Rust brick core next (thread "Modeling: Sculpt on Rust bricks").
 
 ## Tests
 

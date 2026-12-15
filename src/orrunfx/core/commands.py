@@ -37,6 +37,8 @@ from ..cloth.commands import PATTERN_COMMANDS, PatternCommands
 from ..fields.commands import FIELD_COMMANDS, FieldCommands, FieldGestureCommands
 from ..fields.edit_commands import EDIT_COMMANDS, EDIT_READS, FieldEditCommands
 from ..sculpt.commands import SCULPT_COMMANDS, SCULPT_READS, SculptCommands
+from ..unified.commands import BRICK_COMMANDS, BRICK_READS, BrickCommands
+from ..rig.commands import RIG_COMMANDS, RIG_READS, RigCommands
 from ..hair.commands import HAIR_COMMANDS, HairCommands
 from .network_commands import NETWORK_EDIT_COMMANDS, NETWORK_READS, NetworkEditCommands
 from ..character.commands import CHAR_COMMANDS, CharacterCommands
@@ -49,6 +51,7 @@ from ..scene.scene import (
     Attachment,
     Breakable,
     Character,
+    FieldCollider,
     FluidBlock,
     Garment,
     Hardware,
@@ -56,6 +59,7 @@ from ..scene.scene import (
     Scene,
     GasDomain,
     GasSource,
+    HairObject,
     Settings,
     Strap,
     MeshCollider,
@@ -80,6 +84,7 @@ from .cache import CacheRecorder
 from .simulation import Simulation
 from .health import HEALTH_COMMANDS, HealthCommands
 from .net_commands import NET_COMMANDS, NET_READS, NetCommands
+from .zone_commands import ZONE_COMMANDS, ZONE_READS, ZoneCommands
 from .vision import VISION_COMMANDS, VisionCommands
 
 KINDS = {
@@ -97,6 +102,16 @@ KINDS = {
     "gas_domain": GasDomain,
     "gas_source": GasSource,
 }
+# Every kind of object a scene can hold, for naming the kind of one found by name. Field colliders and hair are
+# made by graph nodes only (field_collider command, Hair Object node), so create_object does not offer them;
+# looking them up in KINDS alone raised StopIteration (ui-stress seed 27411).
+OBJECT_KINDS = {**KINDS, "field_collider": FieldCollider, "hair": HairObject}
+
+
+def _kind_of(obj) -> str:
+    return next(k for k, cls in OBJECT_KINDS.items() if isinstance(obj, cls))
+
+
 GRAPH_SOLVER = {"rigid_box": "rigid", "fluid_block": "fluid", "gas_domain": "gas", "gas_source": "gas"}
 # kinds whose parameters hold nested objects (panels, seams, keyframes)
 SCENE_SOLVERS = ("cloth", "anim", "character", "metal")  # solvers whose coupling rules live in the scene, not the graph
@@ -280,26 +295,33 @@ class _Snap:
     see Graph.fork, and a restored or loaded scene gets its own copy), so steps share the nodes they did not
     change and taking one does not grow with the graph."""
 
-    __slots__ = ("check", "graph", "graph_bytes", "rest")
+    __slots__ = ("brick_bytes", "brick_open", "check", "gens", "graph", "graph_bytes", "rest")
 
-    def __init__(self, rest: bytes, graph: dict | None, check: str | None):
+    def __init__(self, rest: bytes, graph: dict | None, check: str | None, gens: tuple = ()):
         self.rest, self.graph, self.check = rest, graph, check
         self.graph_bytes = 0  # JSON size of the graph data only this step holds (Engine._snap, Engine._edit)
+        # the brick generations the scene's brick objects use (immutable, shared page by page with the other
+        # steps; docs/BRICK_EDITS.md), and the bytes of pages no neighbouring step holds (Engine._trim_undo)
+        self.gens = gens
+        self.brick_bytes = 0
+        self.brick_open = True
 
     def __len__(self) -> int:
-        """Bytes this step holds of its own, for the undo memory limit: the packed scene and the graph data no
-        other step shares."""
-        return len(self.rest) + self.graph_bytes
+        """Bytes this step holds of its own, for the undo memory limit: the packed scene, the graph data no
+        other step shares and the brick pages no neighbouring step shares."""
+        return len(self.rest) + self.graph_bytes + self.brick_bytes
 
 
-def _freeze(scene: Scene) -> _Snap:
-    """Snapshot of a scene for the undo stack (see _Snap)."""
+def _freeze(scene: Scene, gens: dict | None = None) -> _Snap:
+    """Snapshot of a scene for the undo stack (see _Snap). ``gens`` (hash -> generation) supplies the brick
+    generations its brick objects use, so the step keeps them."""
     rest = {k: v for k, v in vars(scene).items() if k != "graph"}
     # the C JSON encoder walks the dataclasses directly (vars), much faster than to_dict first
     packed = zlib.compress(json.dumps(rest, default=vars, separators=(",", ":"), allow_nan=False).encode(), 1)
     # tests (ORRUNFX_CHECK_FORKS=1) also keep the graph's text, and _thaw proves nothing changed it since
     check = json.dumps(scene.graph, sort_keys=True) if os.environ.get("ORRUNFX_CHECK_FORKS") == "1" else None
-    return _Snap(packed, scene.graph, check)
+    held = tuple(gens[b["store"]] for b in scene.bricks if b["store"] in gens) if gens else ()
+    return _Snap(packed, scene.graph, check, held)
 
 
 def _unfreeze(snap: _Snap, data: dict | None = None) -> Scene:
@@ -346,8 +368,8 @@ def hardware_piece(hw, name: str, position=None):
                     render_triangles=tuple(map(tuple, hw.triangles.tolist())))  # fmt: skip
 
 
-class Engine(NetCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
-             FieldEditCommands, SculptCommands,
+class Engine(BrickCommands, NetCommands, ZoneCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
+             FieldEditCommands, SculptCommands, RigCommands,
              CharacterCommands, VisionCommands,
              HealthCommands, NetworkEditCommands):
     """Holds one scene and, once built, its running simulation.
@@ -382,6 +404,8 @@ class Engine(NetCommands, SoundCommands, AudioCommands, PatternCommands, HairCom
         self._before: _Snap | None = None
         self._forked: dict | None = None  # the graph the last edit published (it shares nodes with undo steps)  # frozen scene at the start of the running command
         self._valid: set = set()  # objects already validated (see validate.validate_scene)
+        self._autosave_had_bricks = False
+        self._gens: dict = {}  # content hash -> brick generation the live scene or an undo step uses
         self.autosave_path: Path | None = None
         self._autosaved_at = 0.0
         self.autosave_seconds = AUTOSAVE_SIM_SECONDS  # while simulating, at most this often (Preferences)
@@ -398,7 +422,7 @@ class Engine(NetCommands, SoundCommands, AudioCommands, PatternCommands, HairCom
     def _snap(self) -> _Snap:
         """The live scene frozen for the undo stack. A graph no edit forked (a loaded or restored one) shares
         nothing with the other steps, so this step is charged all of it once; _edit charges forks what changed."""
-        snap = _freeze(self.scene)
+        snap = _freeze(self.scene, self._gens)
         if self.scene.graph is not None and self.scene.graph is not self._forked:
             snap.graph_bytes = len(json.dumps(self.scene.graph, separators=(",", ":")))
         return snap
@@ -417,10 +441,55 @@ class Engine(NetCommands, SoundCommands, AudioCommands, PatternCommands, HairCom
         """Keep the newest undo_limit steps, and no more than undo_memory bytes of them (the newest step always
         stays, however big)."""
         del self._undo[:-max(1, self.undo_limit)]
+        self._brick_bytes()
         if self.undo_memory > 0:
             total = sum(len(d) for _, d in self._undo)
             while len(self._undo) > 1 and total > self.undo_memory:
                 total -= len(self._undo.pop(0)[1])
+                if self._undo and self._undo[0][1].gens:  # the new oldest step lost a neighbour
+                    old = len(self._undo[0][1])
+                    self._brick_bytes(only_first=True)
+                    total += len(self._undo[0][1]) - old
+        self._prune_gens()
+
+    def _brick_bytes(self, only_first: bool = False) -> None:
+        """Charge each brick generation to the oldest undo step that holds it: the pages it holds that neither
+        the generation before it nor the next different one (a later step's, or the live scene's) holds; nothing
+        while the live scene holds it too. A step's
+        number is final once a later step or the live scene holds something else; until then it is worked out
+        again (``brick_open``), and the oldest step again when the one before it is dropped."""
+        steps = [d for _, d in self._undo]
+        live = tuple(self._gens[b["store"]] for b in self.scene.bricks if b["store"] in self._gens)
+        holders = [d.gens for d in steps] + [live]
+        for i, d in enumerate(steps):
+            if not d.gens or (only_first and i) or (i and not d.brick_open and not only_first):
+                continue
+            total, still_open = 0, False
+            for g in d.gens:
+                if i and any(o is g for o in holders[i - 1]):
+                    continue  # an older step pays for it
+                j = i + 1
+                while j < len(holders) and any(o is g for o in holders[j]):
+                    j += 1
+                still_open |= j >= len(holders) - 1
+                if j == len(holders):
+                    continue  # the live scene holds it: it costs the history nothing (yet)
+                others = [*(holders[i - 1] if i else ()), *(holders[j] if j < len(holders) else ()),
+                          *(o for o in d.gens if o is not g)]
+                total += g.bytes_alone([o for o in others if o is not g])
+            d.brick_bytes, d.brick_open = total, still_open
+            if only_first:
+                break
+
+    def _prune_gens(self) -> None:
+        """Drop brick generations no undo or redo step and not the live scene uses (their pages go with them)."""
+        if not self._gens:
+            return
+        keep = {b["store"] for b in self.scene.bricks}
+        for _, d in (*self._undo, *self._redo):
+            keep.update(g.hash() for g in d.gens)
+        for h in [h for h in self._gens if h not in keep]:
+            del self._gens[h]
 
     def set_undo_limits(self, steps: int | None = None, memory_mb: float | None = None) -> dict:
         """How far Undo reaches: ``steps`` (1..10000) and ``memory_mb`` (0 = no limit). Trims at once."""
@@ -600,6 +669,8 @@ class Engine(NetCommands, SoundCommands, AudioCommands, PatternCommands, HairCom
         """Make the frozen scene ``snap`` the live one; ``now`` is the live scene frozen."""
         data = _thaw(snap)
         changed = _sim_part(data) != _sim_part(_thaw(now))  # view-only edits keep the sim
+        for g in snap.gens:  # the step's brick generations are live again
+            self._gens.setdefault(g.hash(), g)
         self.scene = _unfreeze(snap, data)
         if snap.graph is None:
             self._adopt(self.scene)
@@ -649,6 +720,18 @@ class Engine(NetCommands, SoundCommands, AudioCommands, PatternCommands, HairCom
     @_guarded(mutates=False)
     def list_presets(self) -> list[str]:
         return list(PRESETS)
+
+    @_guarded(mutates=False)
+    def api_info(self) -> dict:
+        """Versions an agent or script can check: the app, the command API (major.minor; a command keeps its name
+        and arguments within a major version), the scene file format, and deprecated commands with what replaces
+        them."""
+        from .. import __version__
+        from ..scene.fileformat import FORMAT_VERSION
+        from .api import API_VERSION, DEPRECATED
+
+        return {"app": __version__, "api": API_VERSION, "scene_format": FORMAT_VERSION,
+                "commands": len(COMMANDS), "deprecated": {k: dict(v) for k, v in DEPRECATED.items()}}
 
     @_guarded(mutates=False)
     def describe_presets(self) -> list[dict]:
@@ -840,13 +923,13 @@ class Engine(NetCommands, SoundCommands, AudioCommands, PatternCommands, HairCom
     @_guarded(mutates=False)
     def get_object(self, name: str) -> dict:
         obj = self._find(name)
-        kind = next(k for k, cls in KINDS.items() if isinstance(obj, cls))
+        kind = _kind_of(obj)
         return {"kind": kind, **{k: _listify(v) for k, v in asdict(obj).items()}}
 
     @_guarded(mutates=True)
     def set_param(self, name: str, param: str, value: Any) -> dict:
         obj = self._find(name)
-        kind = next(k for k, cls in KINDS.items() if isinstance(obj, cls))
+        kind = _kind_of(obj)
         settable = (P.SPECS.get(kind) if not self._in_scene(obj) else None) or {
             f.name for f in fields(obj) if f.name not in ("name", "solver")}
         if not isinstance(param, str) or param not in settable:
@@ -911,7 +994,7 @@ class Engine(NetCommands, SoundCommands, AudioCommands, PatternCommands, HairCom
         obj = self._find(name)
         if not isinstance(offset, (list, tuple)) or len(offset) != 3 or not all(V.is_number(v) for v in offset):
             raise CommandError("offset needs 3 finite numbers (x, y, z)")
-        kind = next(k for k, cls in KINDS.items() if isinstance(obj, cls))
+        kind = _kind_of(obj)
         if self._in_scene(obj):
             keys = {"hardware": ("position",), "strap": ("start", "end"), "breakable": ("position",),
                     "metal_sheet": ("position",)}
@@ -924,6 +1007,8 @@ class Engine(NetCommands, SoundCommands, AudioCommands, PatternCommands, HairCom
             self._invalidate()
             return self.get_object(name)
         keys = {"rigid_box": ("position",), "breakable": ("position",), "gas_source": ("center",)}.get(kind, ("lo", "hi"))
+        if not all(hasattr(obj, k) for k in keys):  # field colliders and hair objects follow their own inputs
+            raise CommandError(f"{kind} objects cannot be moved this way yet")
         moved = {k: tuple(a + b for a, b in zip(getattr(obj, k), offset, strict=True)) for k in keys}
         node = self._source_node(name)
         params = self.scene.graph["nodes"][node]["params"]  # move the node's own start, before any modifiers
@@ -1571,12 +1656,15 @@ class Engine(NetCommands, SoundCommands, AudioCommands, PatternCommands, HairCom
     def node_cache_info(self) -> dict:
         """The disk node cache (slow geometry nodes kept across restarts): folder, files, bytes used and the
         budget, hits, misses, writes and the last error. ``enabled`` is false when ORRUNFX_NODE_CACHE=0. ``lod``
-        is the LOD cache (huge clouds' and meshes' streamed LOD for the viewport, kept across restarts too)."""
+        is the LOD cache (huge clouds' and meshes' streamed LOD for the viewport, kept across restarts too);
+        ``zones`` the memory kept for zone passes and simulation-zone frames."""
         from . import stream
+
+        from . import zones
 
         c = _node_disk()
         out = {"enabled": False} if c is None else {"enabled": True, **c.info()}
-        return {**out, "lod": stream.cache_info()}
+        return {**out, "lod": stream.cache_info(), "zones": zones.CACHE.info()}
 
     @_guarded(mutates=False)
     def clear_node_cache(self) -> dict:
@@ -1584,6 +1672,9 @@ class Engine(NetCommands, SoundCommands, AudioCommands, PatternCommands, HairCom
         drawn right now, stay). Changes no scene: the next cook of a slow node writes it again."""
         from . import stream
 
+        from . import zones
+
+        zones.CACHE.clear()  # zone passes and simulation-zone frames in memory (core/zones.py)
         lod = {"deleted": stream.clear_cache(), **stream.cache_info()}  # LOD open in the viewport stays
         c = _node_disk()
         if c is None:
@@ -2231,7 +2322,12 @@ class Engine(NetCommands, SoundCommands, AudioCommands, PatternCommands, HairCom
         try:
             if self.save_versions > 0 and p.exists():
                 _rotate_versions(p, self.save_versions)
+            keep = self._save_bricks(p)
             self.scene.save(p)
+            if keep is not None:  # only once the file that names the stores is on disk
+                from ..unified import genstore
+
+                genstore.prune(genstore.folder_for(p), keep)
         except OSError as e:
             raise CommandError(f"could not save {p}: {e.strerror or e}") from None
         return {"saved": str(p)}
@@ -2250,9 +2346,11 @@ class Engine(NetCommands, SoundCommands, AudioCommands, PatternCommands, HairCom
             raise CommandError(f"{p.name} is not a valid scene file: {str(e)[:200]}") from None
         notes: list[str] = []
         scene = _check(scene_from_data, data, notes)
+        gens = self._load_bricks(scene, p)
         self._adopt(scene)
         self._checkpoint(f"load {p.name}")
         self.scene = scene
+        self._gens.update(gens)
         self._invalidate()
         out = self.describe_scene()
         out["upgraded"] = notes  # format migrations run on this file ([] when it was already current)
@@ -2261,6 +2359,53 @@ class Engine(NetCommands, SoundCommands, AudioCommands, PatternCommands, HairCom
                                  if n.get("version", 1) < G.NODE_TYPES[n["type"]].version] if g else []
         if self._report.get("broken"):  # saved with a node that does not cook: it opens red, with the reason
             out["broken"] = dict(self._report["broken"])
+        return out
+
+    def _save_bricks(self, path: Path) -> set | None:
+        """Write the brick stores the scene uses next to ``path`` (only chunks not there yet). Returns the stores
+        to keep there once the file is written (this file's and its kept older versions'), None to prune
+        nothing."""
+        from ..unified import genstore
+
+        folder = genstore.folder_for(path)
+        if not self.scene.bricks and not folder.exists():
+            return None
+        keep = set()
+        for b in self.scene.bricks:
+            g = self._gens.get(b["store"])
+            if g is None:
+                raise CommandError(f"brick object {b['name']!r}: its store is not loaded")
+            genstore.save(g, folder)
+            keep.add(b["store"])
+        for name in os.listdir(path.parent):  # older versions of this file (scene.orrun1...) share the folder
+            if name.startswith(path.name) and name[len(path.name):].isdigit():
+                try:
+                    keep.update(b["store"] for b in json.loads((path.parent / name).read_text("utf-8"))["bricks"])
+                except (OSError, ValueError, AttributeError, TypeError, KeyError):
+                    return None  # an unreadable older version: prune nothing
+        return keep
+
+    def _load_bricks(self, scene: Scene, path: Path) -> dict:
+        """The brick stores ``scene`` uses, opened from beside ``path`` (refused with the reason when one is
+        missing or damaged); the caller makes them live with the scene."""
+        from ..unified import genstore
+
+        out = {}
+        for b in scene.bricks:
+            h = b["store"]
+            if h in out:
+                continue
+            if h in self._gens:
+                out[h] = self._gens[h]
+                continue
+            folder = genstore.folder_for(path)
+            base = path.name.rstrip("0123456789")
+            if not folder.exists() and base != path.name:  # an older version (scene.orrun1) uses scene.orrun's
+                folder = genstore.folder_for(path.with_name(base))
+            try:
+                out[h] = genstore.load(folder, h)
+            except ValueError as e:
+                raise CommandError(f"brick object {b['name']!r}: {e}") from None
         return out
 
     # -- running -------------------------------------------------------------------
@@ -2344,7 +2489,10 @@ class Engine(NetCommands, SoundCommands, AudioCommands, PatternCommands, HairCom
         if not self.scene.object_names():
             raise CommandError("scene is empty")
         p = _path(path) if path else (self.autosave_path.with_suffix(".orc") if self.autosave_path else
-                                      Path(tempfile.gettempdir()) / "orrunfx-bakes" / "bake.orc")
+                                      Path(tempfile.gettempdir()) / "orrunfx-bakes" / f"bake-{os.getpid()}-{id(self):x}.orc")
+        # With autosave on (the app) the bake sits beside this session's recovery file, so it resumes after a crash.
+        # Only with autosave off (tests, ORRUNFX_AUTOSAVE=0) is it a temp file, and that one is this engine's own:
+        # two windows or test workers sharing one bake.orc collided (WinError 32, ui-stress, issue 259).
         p.parent.mkdir(parents=True, exist_ok=True)
         if self.recorder is not None and self.recorder.path == p:
             self.recorder.close()  # the bake process writes this file now
@@ -2495,6 +2643,9 @@ class Engine(NetCommands, SoundCommands, AudioCommands, PatternCommands, HairCom
         self.flush_autosave()  # a write still queued must not bring the file back after the delete
         if path and delete:
             path.unlink(missing_ok=True)
+            from ..unified import genstore
+
+            shutil.rmtree(genstore.folder_for(path), ignore_errors=True)
 
     @classmethod
     def recover(cls, path: str | Path) -> Engine:
@@ -2506,7 +2657,9 @@ class Engine(NetCommands, SoundCommands, AudioCommands, PatternCommands, HairCom
             raise CommandError(f"cannot read the autosave {p}: {e}") from None
         if not isinstance(data, dict) or data.get("orrunfx_autosave") != 1:
             raise CommandError(f"{p.name} is not an orrun-fx autosave")
-        engine = cls(_check(scene_from_data, data.get("scene")))
+        scene = _check(scene_from_data, data.get("scene"))
+        engine = cls(scene)
+        engine._gens.update(engine._load_bricks(scene, p))
         frame = data.get("frame")
         engine.recovered_frame = frame if isinstance(frame, int) and not isinstance(frame, bool) and frame >= 0 else 0
         orc = p.with_suffix(".orc")
@@ -2547,12 +2700,16 @@ class Engine(NetCommands, SoundCommands, AudioCommands, PatternCommands, HairCom
         # meant for older files (a headerless scene reads as format 0)
         doc = {"orrunfx_autosave": 1, "saved_at": time.time(), "frame": self.frame_now(),
                "scene": {"format": fileformat.header(__version__), **self.scene.to_dict()}}
+        gens = tuple(self._gens[b["store"]] for b in self.scene.bricks if b["store"] in self._gens)
+        if gens or self._autosave_had_bricks:  # brick stores go beside the recovery file, on the writer thread
+            doc[_GENS_KEY] = gens
+            self._autosave_had_bricks = bool(gens)
         self._autosaved_at = time.monotonic()
         path = self.autosave_path
         if path is None:
             return
         w = self._autosave_writer
-        if self._autosave_bytes <= AUTOSAVE_SYNC_BYTES and (w is None or w.idle()):
+        if self._autosave_bytes <= AUTOSAVE_SYNC_BYTES and (w is None or w.idle()) and _GENS_KEY not in doc:
             self._write_autosave_doc(path, doc)  # never under a copy still queued on the thread
             return
         if w is None:
@@ -2561,11 +2718,21 @@ class Engine(NetCommands, SoundCommands, AudioCommands, PatternCommands, HairCom
 
     def _write_autosave_doc(self, path: Path, doc: dict) -> None:
         from ..scene.scene import atomic_write_text
+        from ..unified import genstore
 
+        gens = doc.pop(_GENS_KEY, None)
+        folder = genstore.folder_for(path)
+        try:
+            for g in gens or ():
+                genstore.save(g, folder)
+        except OSError:
+            return  # a full disk must not stop the user working; the previous autosave stays intact
         text = json.dumps(doc, separators=(",", ":"), allow_nan=False)
         self._autosave_bytes = len(text)
         try:
             atomic_write_text(path, text)
+            if gens is not None:  # the stores the previous recovery file used, once the new one is on disk
+                genstore.prune(folder, {g.hash() for g in gens})
         except OSError:
             pass  # a full disk must not stop the user working; the previous autosave stays intact
 
@@ -2634,6 +2801,9 @@ def _same(a: Any, b: Any) -> bool:
     if type(a) is list and type(b) is list:
         return len(a) == len(b) and all(x is y or _plain(x) == _plain(y) for x, y in zip(a, b, strict=True))
     return _plain(a) == _plain(b)
+
+
+_GENS_KEY = "\x00gens"  # the brick generations an autosave document carries to its writer (never written as JSON)
 
 
 def _sim_changed(a: Scene, b: Scene) -> bool:
@@ -2800,6 +2970,8 @@ for _name in PATTERN_COMMANDS:
                                                    "list_stitch_styles", "list_fastener_styles"))(getattr(Engine, _name)))
 for _name in NET_COMMANDS:  # subnets, assets in place, help cards (node networks N3)
     setattr(Engine, _name, _guarded(mutates=_name not in NET_READS)(getattr(Engine, _name)))
+for _name in ZONE_COMMANDS:  # zones and Bake (node networks N4): each edit or bake is one undo step
+    setattr(Engine, _name, _guarded(mutates=_name not in ZONE_READS)(getattr(Engine, _name)))
 for _name in NETWORK_EDIT_COMMANDS:  # each network edit is one undo step; copying only reads
     setattr(Engine, _name, _guarded(mutates=_name not in NETWORK_READS)(getattr(Engine, _name)))
 for _name in HAIR_COMMANDS:  # a stroke is one undo step, like any node edit
@@ -2811,9 +2983,13 @@ for _name in EDIT_COMMANDS:  # Edit mode: each op or repair is one undo step; pi
     setattr(Engine, _name, _guarded(mutates=_name not in EDIT_READS)(getattr(Engine, _name)))
 for _name in SCULPT_COMMANDS:  # Sculpt mode: each stroke or layer change is one undo step
     setattr(Engine, _name, _guarded(mutates=_name not in SCULPT_READS)(getattr(Engine, _name)))
+for _name in BRICK_COMMANDS:  # brick objects: each bake, edit or stroke is one undo step
+    setattr(Engine, _name, _guarded(mutates=_name not in BRICK_READS)(getattr(Engine, _name)))
+for _name in RIG_COMMANDS:  # Rig mode: each change is one undo step; snapping, reports and exports only read
+    setattr(Engine, _name, _guarded(mutates=_name not in RIG_READS)(getattr(Engine, _name)))
 
 COMMANDS = [
-    "new_scene", "list_presets", "describe_presets", "set_settings", "set_tank", "create_object", "delete_object",
+    "api_info", "new_scene", "list_presets", "describe_presets", "set_settings", "set_tank", "create_object", "delete_object",
     "get_object", "set_param", "translate_object", "get_param", "attach", "drag", "detach", "list_materials", "import_character", "plan_outfit",
     "dress", "set_coupling", "describe_scene", "save_scene",
     "load_scene", "build", "step", "reset", "get_scene_stats", "start_recording", "bake", "export_cache",
@@ -2823,12 +2999,12 @@ COMMANDS = [
     "set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation", "get_animation",
     "evaluate_param", "sample_channel", "set_node_flag", "get_node_status", "get_handles", "move_handle", "upgrade_node",
     "create_asset", "explode_asset", "list_assets", "describe_asset", "install_asset", "save_asset",
-    *NET_COMMANDS,
+    *NET_COMMANDS, *ZONE_COMMANDS,
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
     *PATTERN_COMMANDS, *HAIR_COMMANDS, *NETWORK_EDIT_COMMANDS,
     "list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",
     "add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
-    *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS,
+    *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *RIG_COMMANDS, *BRICK_COMMANDS,
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
     *VISION_COMMANDS, *HEALTH_COMMANDS,
 ]  # fmt: skip

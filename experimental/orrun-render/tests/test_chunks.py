@@ -27,20 +27,27 @@ def _split(scene: Scene, k: int, seed: int = 0) -> Scene:
     return s
 
 
-@pytest.mark.parametrize("name", ["hybrid", "skin_splat", "groom"])
+def _hybrid_hair(w: int, h: int, n: int) -> Scene:
+    """FR8: the hybrid room with strand hair on its splat sphere, so chunked splats and strands meet in one trace."""
+    s = scenes.hybrid(w, h)
+    s.add_strands(scenes.strand_curves(scenes.curly_groom(n, head=(-0.45, 0.0, 0.45), head_radius=0.42), 0.02))
+    return s
+
+
+@pytest.mark.parametrize("name", ["hybrid", "skin_splat", "hybrid_hair"])
 def test_chunks_change_no_pixel(name, device):
     scene = {"hybrid": lambda: scenes.hybrid(48, 48),
              "skin_splat": lambda: scenes.skin(48, 48, kind="surfel", surfels=3000),
-             "groom": lambda: scenes.groom(48, 48, strands=300)}[name]()
+             "hybrid_hair": lambda: _hybrid_hair(48, 48, 300)}[name]()
     one = Renderer(scene, device=device).render(8, seed=3)
     many = Renderer(_split(scene, 13), device=device).render(8, seed=3)
     assert np.abs(many - one).max() < 1e-4 * max(one.max(), 1.0)
 
 
-@pytest.mark.parametrize("name", ["hybrid", "groom"])
+@pytest.mark.parametrize("name", ["hybrid", "hybrid_hair"])
 def test_chunks_change_no_pixel_cached_frame(name, device):
     """The real-time path: splat peeling and the cache update trace through the same two levels."""
-    scene = scenes.hybrid(48, 48) if name == "hybrid" else scenes.groom(40, 40, strands=200)
+    scene = scenes.hybrid(48, 48) if name == "hybrid" else _hybrid_hair(40, 40, 200)
     ims = []
     for s in (scene, _split(scene, 9)):
         r = Renderer(s, device=device, cache=True)

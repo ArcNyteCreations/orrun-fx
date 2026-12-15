@@ -129,7 +129,8 @@ class SimWorker(QObject):
 
     # -- the sim in its own process ----------------------------------------------------------------------
     def _live(self) -> SimProcess:
-        """The sim process for the scene as it is now: any edit since it started restarts it from frame 0."""
+        """The sim process for the scene as it is now: any edit since it was loaded loads the new scene into the
+        same process, from frame 0 (a new process only after a crash, or when none is running)."""
         # the scene object and its count of finished edits, not a deep compare of the whole scene every step (B17)
         key = (self.engine.scene, self.engine.changes)
         if self.live is not None and self.live.alive and self._live_scene is not None and key[1] == self._live_scene[1]:
@@ -138,7 +139,20 @@ class SimWorker(QObject):
             if self.engine.scene.to_dict() == self.live.scene_dict:  # a refused edit rolled back to a copy
                 self._live_scene = key
                 return self.live
-        self.shutdown()
+        self._live_scene = None
+        if self.live is not None and self.live.alive and self.live.stopped:
+            self.live.close()  # the memory guard stopped play: the next scene gets a fresh process
+            self.live = None
+        if self.live is not None and self.live.alive:
+            try:
+                self.live.unload()  # last checkpoint into a borrowed cache; the file is closed
+            except (SimCrashed, SimError):
+                self.live.kill()
+                self.live = None
+        elif self.live is not None:
+            self.live.kill()
+            self.live = None
+        self._give_back()
         rec = self.engine.recorder
         baked = getattr(rec, "path", None) if rec is not None else None
         if (rec is not None and baked is not None and self.engine._resume_recording
@@ -154,8 +168,23 @@ class SimWorker(QObject):
             cache = self._live_dir / "play.orc"
             cache.unlink(missing_ok=True)  # another scene's frames must not be carried on
         try:
-            self.live = SimProcess(self.engine.scene, cache=cache)
+            if self.live is not None:
+                self.live.load(self.engine.scene, cache=cache)
+            else:
+                self.live = SimProcess(self.engine.scene, cache=cache)
+        except SimCrashed:
+            if self.live is not None:
+                self.live.kill()
+            self.live = None
+            self._give_back()
+            raise
         except BaseException:
+            if self.live is not None and self.live.alive:
+                try:
+                    self.live.unload()  # a refused scene may have opened a borrowed cache
+                except (SimCrashed, SimError):
+                    self.live.kill()
+                    self.live = None
             self._give_back()
             raise
         self._live_scene = key

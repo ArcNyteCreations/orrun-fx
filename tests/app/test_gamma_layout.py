@@ -7,6 +7,7 @@ mini ruler, frame and Play on the arm; view modes on the leg), a frameless view,
 holding up over a bright, busy shot."""
 
 import pytest
+from orrunfx_testing import wait_until
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QImage, QPainter, QPalette, QRegion
 from PySide6.QtTest import QTest
@@ -221,20 +222,36 @@ def test_layout_holds_at_200_percent_zoom_on_1366x768(app, monkeypatch, wide_fon
     try:
         st = w.stage
         st.set_selection("A long selected object name")  # the name shortens before any button is cut
-        for _ in range(3):
-            app.processEvents()
         v = w.viewport
-        assert st.compact
-        inside = QRegion(v.rect())
-        for part in (st.main_l, st.view_l):
-            assert inside.united(_region(part)) == inside, part.objectName()
-        assert not _region(st.main_l).intersects(_region(st.view_l))
-        for b in (st.menu_btn, st.add_btn, st.undo_btn, st.redo_btn, st.search_btn, *st.drawer_buttons.values()):
-            assert st.main_l.arm.rect().contains(b.geometry()), st.word(b)
-            assert b.width() >= T.MIN_TARGET
-        for b in (st.chip, st.frame_btn, st.play_btn):
-            assert b.isVisible() and st.view_l.arm.rect().contains(b.geometry()), (st.word(b), b.geometry())
-        assert st.tight and not st.undo_btn.text() and st.undo_btn.toolTip()
+
+        def check():
+            assert st.compact
+            inside = QRegion(v.rect())
+            for part in (st.main_l, st.view_l):
+                assert inside.united(_region(part)) == inside, part.objectName()
+            assert not _region(st.main_l).intersects(_region(st.view_l))
+            for b in (st.menu_btn, st.add_btn, st.undo_btn, st.redo_btn, st.search_btn,
+                      *st.drawer_buttons.values()):
+                assert st.main_l.arm.rect().contains(b.geometry()), st.word(b)
+                assert b.width() >= T.MIN_TARGET
+            for b in (st.chip, st.frame_btn, st.play_btn):
+                assert b.isVisible() and st.view_l.arm.rect().contains(b.geometry()), (st.word(b), b.geometry())
+            assert st.tight and not st.undo_btn.text() and st.undo_btn.toolTip()
+
+        def settled():
+            try:
+                check()
+                return True
+            except AssertionError:
+                return False
+
+        # the layout settles over queued events (resize, place, the name's elision); three pumps were not always
+        # enough on a busy runner (issue 357). A layout that never fits still fails, with check()'s message.
+        try:
+            wait_until(settled, 10, pump=app.processEvents)
+        except AssertionError:
+            pass
+        check()
     finally:
         w.close()
         T.use_theme("classic")
