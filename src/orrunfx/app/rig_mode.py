@@ -663,13 +663,17 @@ class RigMode(QObject, BoneTools):
 
     KEYS = {Qt.Key.Key_B, Qt.Key.Key_J, Qt.Key.Key_I, Qt.Key.Key_P, Qt.Key.Key_X, Qt.Key.Key_Delete, Qt.Key.Key_L,
             Qt.Key.Key_Escape, Qt.Key.Key_Tab, Qt.Key.Key_R, Qt.Key.Key_G, Qt.Key.Key_1, Qt.Key.Key_2, Qt.Key.Key_3,
-            Qt.Key.Key_E, Qt.Key.Key_M, Qt.Key.Key_F, Qt.Key.Key_A}  # fmt: skip
+            Qt.Key.Key_E, Qt.Key.Key_M, Qt.Key.Key_F, Qt.Key.Key_A, Qt.Key.Key_K, Qt.Key.Key_S, Qt.Key.Key_D,
+            Qt.Key.Key_BracketLeft, Qt.Key.Key_BracketRight}  # fmt: skip
+    WEIGHT_KEYS = {Qt.Key.Key_K, Qt.Key.Key_S, Qt.Key.Key_D, Qt.Key.Key_BracketLeft, Qt.Key.Key_BracketRight}
     TOOL_KEYS = {Qt.Key.Key_1: "build", Qt.Key.Key_2: "pose", Qt.Key.Key_3: "weights"}
 
     def _ours(self, e) -> bool:
         k, mods = e.key(), e.modifiers()
         if k not in self.KEYS:
             return False
+        if k in self.WEIGHT_KEYS and self.tool != "weights":
+            return False  # soft weight keys only in Weights
         alt = bool(mods & Qt.KeyboardModifier.AltModifier)
         if mods & Qt.KeyboardModifier.ShiftModifier and k == Qt.Key.Key_I and not alt:
             return not mods & Qt.KeyboardModifier.ControlModifier  # Shift+I: an IK chain
@@ -684,8 +688,8 @@ class RigMode(QObject, BoneTools):
             return False
         k = e.key()
         if k == Qt.Key.Key_Escape:
-            if self.drag is not None or self.bone_drag is not None or self.stroke is not None:
-                self.drag = self.bone_drag = self.stroke = None
+            if self.drag is not None or self.bone_drag is not None or self.stroke is not None or self.wpaint:
+                self.drag = self.bone_drag = self.stroke = self.wpaint = None
             elif self.placing or self.bone_placing:
                 self.placing = self.bone_placing = False
                 self.bone_head = None
@@ -698,8 +702,18 @@ class RigMode(QObject, BoneTools):
             self.start_bone()
         elif k == Qt.Key.Key_I and e.modifiers() & Qt.KeyboardModifier.ShiftModifier:
             self.add_ik()
+        elif k == Qt.Key.Key_M and self.tool == "weights" and self.soft():
+            self.mirror_weights()
         elif k == Qt.Key.Key_M:
             self.mirror()
+        elif k == Qt.Key.Key_K:
+            self.lock_bone()
+        elif k == Qt.Key.Key_S:
+            self.smooth_weights()
+        elif k == Qt.Key.Key_D:
+            self.switch_deform()
+        elif k in (Qt.Key.Key_BracketLeft, Qt.Key.Key_BracketRight):
+            self.size_brush(k == Qt.Key.Key_BracketRight)
         elif k == Qt.Key.Key_F:
             self.ik_fk()
         elif k == Qt.Key.Key_A:
@@ -775,6 +789,7 @@ class RigMode(QObject, BoneTools):
         if self.placing:
             self._hover_place(pos)
             return False
+        self.hover_weights(pos)
         hov = self.joint_at(pos)
         if hov != self.hover:
             self.hover = hov

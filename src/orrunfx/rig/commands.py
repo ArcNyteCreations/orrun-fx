@@ -825,6 +825,11 @@ class RigCommands:
                "bones": {b: {**v, "parent": next((j.get("parent", S.WORLD) for j in rig["joints"]
                                                   if j["kind"] in S.TREE and j.get("child") == b), S.WORLD)}
                          for b, v in S.bones(rig).items()}}  # fmt: skip
+        if rig.get("skin"):
+            from . import weights as W
+
+            out["skin"] = {k: v for k, v in W.settings(rig).items() if k != "transfer"} | {
+                "strokes": len(W.settings(rig)["strokes"])}
         if p is not None:
             from ..core.nodegraph import GraphError
             from .nodes import pose_of

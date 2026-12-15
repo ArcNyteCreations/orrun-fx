@@ -35,6 +35,7 @@ K = 4  # influences per cell (the 4-influence limit)
 MODES = ("lbs", "dq")
 NEWTON = 8  # Newton steps per candidate
 CHUNK = 32768  # points per inverse batch
+TABLE_MAX = 16_000_000  # a grid with at most this many (cell, bone) weights keeps a dense table for lookups
 LIP_CAP = 8.0  # a map squeezed past this (a fold) is reported at this bound and as folded
 STORES: weakref.WeakValueDictionary[str, SkinStore] = weakref.WeakValueDictionary()
 GRIDS: weakref.WeakValueDictionary[str, WeightGrid] = weakref.WeakValueDictionary()
@@ -90,6 +91,23 @@ class WeightGrid:
     def nbytes(self) -> int:
         return int(self.idx.nbytes + self.w.nbytes + self.band.nbytes)
 
+    def _table(self) -> np.ndarray | None:
+        """(cells, bones) float32 weights, made once when it fits in TABLE_MAX floats (lookups then gather rows
+        instead of scattering pairs); None for a grid too big for it."""
+        if not hasattr(self, "_dense"):
+            n, nb = int(np.prod(self.shape)), len(self.bones)
+            self._dense = None
+            if n * nb <= TABLE_MAX:
+                t = np.zeros((n, nb), np.float32)
+                bi = self.idx.reshape(n, -1)
+                bw = self.w.reshape(n, -1)
+                rows = np.arange(n)
+                for k in range(bi.shape[1]):
+                    ok = bi[:, k] >= 0
+                    t[rows[ok], bi[ok, k]] += bw[ok, k]
+                self._dense = t
+        return self._dense
+
     def reads(self, part: int) -> np.ndarray | None:
         """(parts + 1,) which cell labels part ``part`` reads (the last entry: blend cells, label -1); None = all."""
         if part < 0 or self.label is None or self.joined is None:
@@ -125,12 +143,17 @@ class WeightGrid:
             tot = sum(tw * m for (_, tw), m in zip(corners, mask, strict=True))
             lost = tot < 1e-9  # no corner of its own: read them all
             corners = [(ii, np.where(lost, tw, tw * m)) for (ii, tw), m in zip(corners, mask, strict=True)]
+        table = self._table()
+        sy, sz = int(self.shape[1] * self.shape[2]), int(self.shape[2])
         for ii, tw in corners:
+            if table is not None:
+                out += tw[:, None] * table[ii[:, 0] * sy + ii[:, 1] * sz + ii[:, 2]]
+                continue
             bi = self.idx[ii[:, 0], ii[:, 1], ii[:, 2]]
             bw = self.w[ii[:, 0], ii[:, 1], ii[:, 2]]
-            for k in range(bi.shape[1]):
+            for k in range(bi.shape[1]):  # each row once per (corner, k): plain fancy += is exact here
                 ok = bi[:, k] >= 0
-                np.add.at(out, (rows[ok], bi[ok, k]), tw[ok] * bw[ok, k])
+                out[rows[ok], bi[ok, k]] += tw[ok] * bw[ok, k]
         if part >= 0 and self.part_bones is not None:
             out[:, ~self.part_bones[part]] = 0.0
         s = out.sum(1, keepdims=True)
@@ -265,16 +288,21 @@ class SkinStore:
                 continue
             q = np.einsum("nij,nj->ni", self.Rinv[bb], P[ii] - self.M[bb, :, 3])
             target = P[ii]
-            for _ in range(NEWTON):
-                A = self.blended(q)
-                r = target - (np.einsum("nij,nj->ni", A[:, :, :3], q) + A[:, :, 3])
+            res = np.full(len(q), np.inf)
+            live = np.arange(len(q))
+            for _ in range(NEWTON + 1):  # Newton steps on the candidates not there yet
+                A = self.blended(q[live])
+                r = target[live] - (np.einsum("nij,nj->ni", A[:, :, :3], q[live]) + A[:, :, 3])
+                res[live] = np.linalg.norm(r, axis=1)
+                keep = res[live] >= 1e-4 * tol  # Newton is quadratic: a step more is cheap
+                live, A, r = live[keep], A[keep], r[keep]
+                if not len(live) or _ == NEWTON:
+                    break
                 try:
                     step = np.linalg.solve(A[:, :, :3], r[:, :, None])[:, :, 0]
                 except np.linalg.LinAlgError:
                     step = r
-                q = q + step
-            A = self.blended(q)
-            res = np.linalg.norm(target - (np.einsum("nij,nj->ni", A[:, :, :3], q) + A[:, :, 3]), axis=1)
+                q[live] = q[live] + step
             ok = res < tol
             # the same rest point reached from two bones counts once
             ii, q = ii[ok], q[ok]
@@ -291,7 +319,14 @@ class SkinStore:
     def _candidates(self, P: np.ndarray) -> np.ndarray:
         """(n, bones) which bones could have moved each posed point there: inside that bone's posed reach."""
         lo, hi = self._reach
-        return np.all((P[:, None, :] >= lo[None]) & (P[:, None, :] <= hi[None]), axis=2)
+        out = np.zeros((len(P), len(lo)), bool)
+        near = np.nonzero(np.all((P >= self.lo) & (P <= self.hi), axis=1))[0]  # most points: nowhere near
+        if len(near):
+            Q = P[near]
+            for b in range(len(lo)):
+                if lo[b, 0] <= hi[b, 0]:
+                    out[near, b] = np.all((Q >= lo[b]) & (Q <= hi[b]), axis=1)
+        return out
 
     # -- derived numbers ----------------------------------------------------------------------------------------
     def _band(self) -> np.ndarray:

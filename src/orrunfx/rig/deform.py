@@ -113,6 +113,40 @@ def _soft(f: FieldModel, rig: dict, pose: K.Pose, nodes: dict) -> list:
     return held
 
 
+def _skin_nodes(f: FieldModel) -> dict:
+    from splatchar.model import skin as SK
+
+    return {n["child"]: SK.get(n["skin"]) for n in f.recipe().nodes.values() if n["kind"] == "skin"}
+
+
+def rest_point(f: FieldModel, part: str, p) -> np.ndarray | None:
+    """The rest point of posed point ``p`` on soft part ``part`` of posed field ``f`` (``p`` itself at rest, or
+    for a part that isn't bent); None when the inverse map finds none."""
+    p = np.asarray(p, np.float64).reshape(3)
+    st = _skin_nodes(f).get(part)
+    if st is None:
+        return p.copy()
+    ii, q = st.inverse((p - st.offset)[None])
+    if not len(ii):
+        return None
+    r = f.recipe()
+    d = np.abs(r.evaluate(q, part)[0])  # in a fold, the rest point on the part's own surface
+    return q[int(np.argmin(d))] + st.offset
+
+
+def posed_points(f: FieldModel, wt, pts) -> np.ndarray:
+    """Rest points of the soft parts (``wt``: their Weights) moved as the posed field ``f`` bends them."""
+    stores = _skin_nodes(f)
+    pts = np.asarray(pts, np.float64).reshape(-1, 3)
+    if not stores:
+        return pts.copy()
+    st = next(iter(stores.values()))
+    from splatchar.model.skin import SkinStore
+
+    whole = SkinStore(wt.grid, st.M_grid, st.mode)  # no part mask: the whole map, in the grid's frame
+    return whole.deform(pts)
+
+
 def soft_info(f: FieldModel) -> dict:
     """How approximate a posed field's soft parts are: ``{"parts", "lipschitz", "folded"}`` ({} with none)."""
     from splatchar.model import skin as SK
