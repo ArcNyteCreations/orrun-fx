@@ -121,6 +121,11 @@ def assess(engine) -> dict:
         except Exception as e:  # noqa: BLE001
             st = {"objects": {}}
             issues.append(_issue("warning", "cloth", f"could not read cloth state: {type(e).__name__}"))
+        why = (st.get("nedo") or {}).get("fallback")
+        if why:  # the NeDO preview backend handed this cloth to VBD (solvers/cloth_nedo.py)
+            issues.append(_issue("warning", "cloth", f"VBD runs this cloth instead of NeDO: {why}",
+                                 hint="NeDO previews soft garments only; this is expected for buckles, leather, "
+                                      "drags and repeatable runs"))  # fmt: skip
         sew = {g.name: g.sew_time for g in scene.garments}
         for name, o in st.get("objects", {}).items():
             s = o.get("max_stretch", 0.0)

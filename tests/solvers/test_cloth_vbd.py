@@ -32,11 +32,12 @@ def hanging(material="leather", buckle=None, length=0.0, start=(0, 0, 1.0), end=
     return c
 
 
-def test_backends():
+def test_backends(monkeypatch):
     assert backend_available("vbd")[0]
+    monkeypatch.delenv("ORRUNFX_NEDO_PYTHON", raising=False)
     ok, why = backend_available("nedo")
     assert not ok and "NeDO" in why
-    with pytest.raises(BackendUnavailable):
+    with pytest.raises(ValueError, match="NedoClothSolver"):  # NeDO is its own solver class (cloth_nedo)
         ClothSolver(backend="nedo")
     with pytest.raises(BackendUnavailable, match="unknown"):
         ClothSolver(backend="magic")

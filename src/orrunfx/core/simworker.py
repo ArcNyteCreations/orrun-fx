@@ -58,6 +58,7 @@ def run(argv: list[str] | None = None) -> int:
     frame = 0
     try:
         e = C.Engine(Scene.load(a.scene))
+        e.preview = False  # a bake is a cache: never the preview-only NeDO cloth backend (also the default)
         e.recorder = CacheRecorder(a.cache, resume=True)
         e._resume_recording = True  # keep the frames already baked, carry on from the last checkpoint
         e.build()
