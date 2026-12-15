@@ -502,7 +502,6 @@ def import_parts(maps: dict[str, list[C.Part]], step: float = 0.75, per_texel: i
     cell = step * t * r / B.BRICK
     assembly = B.BrickStore(np.zeros(3), cell, dense_top=False, name="assembly")
     for j, part in enumerate(parts):
-        lo, hi = part.points.min(0), part.points.max(0)
         st = part_store(part, cell, name=part.name or f"part{j}", seed=j)
         origin = st.origin
         for name, codec, enc, pick in (("colour", "bc7", "srgb", None), ("roughmetal", "bc5", "linear", (1, 2)),
