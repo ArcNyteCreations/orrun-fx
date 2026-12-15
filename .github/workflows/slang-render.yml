@@ -57,7 +57,9 @@ jobs:
       - name: Measure (FLIP, samples/s, compile, Qt, host overhead, app checks)
         timeout-minutes: 190
         working-directory: experimental/orrun-render/tools/slang
-        run: '"$VPY" bench.py "$GITHUB_WORKSPACE/slang-out" --apis vulkan,d3d12 --only "${{ inputs.only || ''flip,speed,compile,qt,host,app'' }}"'
+        env:
+          ONLY: ${{ inputs.only || 'flip,speed,compile,qt,host,app' }}  # typed values reach scripts as env only
+        run: '"$VPY" bench.py "$GITHUB_WORKSPACE/slang-out" --apis vulkan,d3d12 --only "$ONLY"'
       - name: D3D12 portability compile-check (diagnostics, not a gate)
         if: always()
         timeout-minutes: 10
