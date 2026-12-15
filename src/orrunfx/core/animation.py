@@ -202,7 +202,7 @@ FUNCTIONS: dict[str, Callable] = {
     "rand": _rand, "noise": _noise,
 }  # fmt: skip
 CONSTANTS = {"pi": math.pi, "e": math.e}
-VARIABLES = ("F", "T", "FPS", "value")
+VARIABLES = ("F", "T", "FPS", "value", "I")  # I: the pass of the zone the node cooks in (0 outside)
 _BIN = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul, ast.Div: operator.truediv,
         ast.FloorDiv: operator.floordiv, ast.Mod: operator.mod, ast.Pow: operator.pow}  # fmt: skip
 _CMP = {ast.Lt: operator.lt, ast.LtE: operator.le, ast.Gt: operator.gt, ast.GtE: operator.ge,
@@ -239,7 +239,7 @@ class Expression:
             return
         if isinstance(n, ast.Name):
             if n.id not in VARIABLES and n.id not in CONSTANTS:
-                raise AnimationError(f"expression: unknown name {n.id!r}; use F (frame), T (seconds), FPS, value, "
+                raise AnimationError(f"expression: unknown name {n.id!r}; use F (frame), T (seconds), FPS, value, I (zone pass), "
                                      f"pi, e, ch(\"node.param\") or a function ({', '.join(sorted(FUNCTIONS))})")
             return
         if isinstance(n, ast.BinOp) and type(n.op) in _BIN:

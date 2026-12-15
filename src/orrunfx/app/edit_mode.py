@@ -296,7 +296,7 @@ class EditMode(QObject):
                 box = getattr(self.win, "edit_panel", None)
                 if box is not None and box.isVisible() and not self._place_queued:
                     self._place_queued = True  # never move widgets mid-paint: on the next turn of the loop
-                    QTimer.singleShot(0, self._place_box)
+                    QTimer.singleShot(0, self, self._place_box)
 
         self.view.on_painted = painted
 
