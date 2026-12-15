@@ -18,7 +18,7 @@ struct InstInfo
     int store;
     int mat;
     int nax;          // 1 = normal tiles in the facing's axes ("normal-axis")
-    int pad;
+    float eps;        // FR8: how far new rays leave its surface (world): min(1e-4, 0.05 of its smallest world cell)
     int4 r;           // tile r of colour, roughmetal, occlusion, normal (0 = none)
     int4 t0;          // first texel of its store in each channel's atlas
     float4 w2o0;      // world -> local, rows
@@ -77,6 +77,29 @@ struct SceneRes
     StructuredBuffer<float4> g_p_spec;
     StructuredBuffer<float4> g_p_coat;
     StructuredBuffer<float4> g_p_sheen;
+    // FR8 strands (strands.slang): round-cone pieces in their own TLAS (one identity instance of their BLAS)
+    RaytracingAccelerationStructure g_hair_tlas;
+    int g_n_pieces;                     // 0 = no strands (the TLAS then holds one masked-off dummy)
+    StructuredBuffer<float4> g_st_a;    // per piece: end a (xyz), radius there (w)
+    StructuredBuffer<float4> g_st_b;    // per piece: end b, radius
+    StructuredBuffer<float4> g_st_ta;   // per piece: the curve's unit tangent at a, b
+    StructuredBuffer<float4> g_st_tb;
+    StructuredBuffer<int> g_st_curve;   // per piece: its curve
+    StructuredBuffer<float4> g_st_hair; // per curve: absorption per unit radius (RGB), roughness
+    StructuredBuffer<float4> g_st_hair2; // per curve: eumelanin, pheomelanin, cuticle tilt (degrees), 0
+    StructuredBuffer<float> g_hair_e;   // hair energy table (2, 32, 32)
+    // FR9 shells (field.slang): instances carried by a posed prism-tet shell sit in g_tlas under MASK_SHELL in their
+    // shell's rest world; the posed tets are procedural AABBs, one BLAS a shell, under g_shell_tlas (instance = shell)
+    RaytracingAccelerationStructure g_shell_tlas;
+    int g_n_shells;
+    StructuredBuffer<int> g_inst_shell;  // per instance: its shell (-1 = none)
+    StructuredBuffer<int> g_sh_tet0;     // per shell: its first tet row
+    StructuredBuffer<int4> g_tet_v;      // per tet: its 4 shell-vertex rows
+    StructuredBuffer<float4> g_tet_m;    // per tet 3 rows: posed world -> rest world (A | b)
+    StructuredBuffer<float4> g_sv_x;     // per shell vertex: posed position
+    StructuredBuffer<float4> g_sv_a;     // per shell vertex 3 rows: blended posed -> rest map (shading normals)
+    StructuredBuffer<float4> g_sv_prev;  // per shell vertex: position at the previous / next frame (motion vectors)
+    StructuredBuffer<float4> g_sv_next;
     RWStructuredBuffer<float4> g_accum;
     uint g_dispatch_w;
 };
