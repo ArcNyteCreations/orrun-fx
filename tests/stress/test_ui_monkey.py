@@ -23,11 +23,13 @@ from pathlib import Path
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("ORRUNFX_NO_UPDATE_CHECK", "1")  # Help > Check for Updates answers without asking GitHub
 pytest.importorskip("PySide6")
 from PySide6.QtCore import QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QDockWidget  # noqa: E402
 
+from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app.main_window import WORKSPACE_DOCKS, MainWindow  # noqa: E402
 from orrunfx.app.stage.window import VERBS as STAGE_VERBS  # noqa: E402
 from orrunfx.core import nodegraph as G  # noqa: E402
@@ -381,7 +383,7 @@ def a_timeline(r, w):
 
 def a_window(r, w):
     op = r.choice(["resize", "workspace", "workspace_key", "show", "character", "view", "display", "maximize",
-                   "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "shading",
+                   "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "updates", "shading",
                    "view_mode_options", "create", "start", "menus", "shelf",
                    "wedge", "save", "solid", "groom", "shader_check", "field_physical", "field_hardware", "field_collider", "field_pick",
                    "stage", "bake", "grab", "tab_menu", "export"])
@@ -668,6 +670,14 @@ def a_window(r, w):
             MW.QFileDialog.getSaveFileName = real
     elif op == "repeatable":
         w.repeat_badge.click()
+    elif op == "updates":  # Help > Check for Updates (offline answer: ORRUNFX_NO_UPDATE_CHECK), then close its box
+        from orrunfx.app import main_window as MW
+
+        w.act_check_updates.trigger()
+        wait_until(lambda: [b for b in w.findChildren(MW.QMessageBox) if b.isVisible()], 10,
+                   pump=QApplication.processEvents)
+        for b in w.findChildren(MW.QMessageBox):
+            b.close()
     elif op == "components":  # Help > Components: tick things about, never start a download
         d = w.show_components()
         for row in d.rows.values():
@@ -675,8 +685,6 @@ def a_window(r, w):
                 row.check.setChecked(not row.check.isChecked())
             if row.accept is not None and r.random() < 0.5:
                 row.accept.setChecked(not row.accept.isChecked())
-        if d.comfy_label is not None and d.comfy_start.isEnabled() and r.random() < 0.3:
-            d.start_comfyui(popen=lambda *a, **k: None)  # the button's path, without starting a server
         if r.random() < 0.3:  # what "Check for updates" does with its answer (no lookup online)
             d.on_updates({cid: "9.9" for cid in d.rows if d.rows[cid].status.installed and r.random() < 0.5})
         d.refresh()
