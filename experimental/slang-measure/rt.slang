@@ -51,10 +51,19 @@ struct CapAttr
     float3 n;
 };
 
+#ifdef NEURAL_CORNER
+// Neural bricks test (experimental/neural-bricks): corners decoded from per-brick latent codes by a small MLP.
+#include "neural.slang"
+float corner(int base, int x, int y, int z)
+{
+    return neural_corner(base / APRON3, x, y, z);
+}
+#else
 float corner(int base, int x, int y, int z)
 {
     return float(g_apron[base + x + APRON * y + APRON * APRON * z]);
 }
+#endif
 
 float tri(float c000, float c100, float c010, float c110, float c001, float c101, float c011, float c111, float3 w)
 {

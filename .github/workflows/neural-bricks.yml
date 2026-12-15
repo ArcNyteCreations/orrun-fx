@@ -1,0 +1,60 @@
+# Neural bricks test (U5 "neural detail codes", 2026-12-15): neural SDF codes and neural colour tiles against the
+# U1 store (u8 bricks + zstd, BC7/BC5/BC4 tiles), decoded in Slang on Vulkan (plain loops and cooperative vectors).
+# Runs only on the test branch, on the local RTX 4090. Measurement only: nothing here ships.
+name: neural-bricks
+
+on:
+  push:
+    branches: [claude/project-thread-x8jvba]
+    paths:
+      - experimental/neural-bricks/**
+      - experimental/slang-measure/rt.slang
+      - .github/workflows/neural-bricks.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: neural-bricks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  measure:
+    if: github.repository == 'ArcNyteCreations/orrun-fx'
+    runs-on: [self-hosted, local-gpu]
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: "1"
+      NB_ASSETS: ${{ github.workspace }}/../nb-assets
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - run: nvidia-smi
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+      - name: Install (own venv)
+        timeout-minutes: 30
+        run: |
+          uv venv --seed --python 3.13 .nbenv
+          if [ -x .nbenv/Scripts/python.exe ]; then VPY=$PWD/.nbenv/Scripts/python.exe; else VPY=$PWD/.nbenv/bin/python; fi
+          "$VPY" -m pip install -q torch --index-url https://download.pytorch.org/whl/cu128
+          "$VPY" -m pip install -q -e experimental/orrun-render "warp-lang==1.20.1" "slangpy==0.43.1" flip-evaluator \
+            zstandard pillow scipy
+          "$VPY" -m pip list 2>/dev/null | grep -i -E "torch|warp|slang|numpy|zstandard|pillow|scipy"
+          "$VPY" -c "import torch; print('cuda', torch.cuda.is_available(), torch.cuda.get_device_name(0))"
+          echo "VPY=$VPY" >> "$GITHUB_ENV"
+      - name: Shape and colour tests
+        timeout-minutes: 80
+        working-directory: experimental/neural-bricks
+        run: '"$VPY" run.py --device cuda --out "$GITHUB_WORKSPACE/nb-out"'
+      - name: Report
+        if: always()
+        run: cat "$GITHUB_WORKSPACE/nb-out/report.md" >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        if: always()
+        with:
+          name: neural-bricks-${{ github.run_id }}
+          path: nb-out/
+          retention-days: 30
