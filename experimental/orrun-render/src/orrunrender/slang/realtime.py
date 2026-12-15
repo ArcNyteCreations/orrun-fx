@@ -41,7 +41,9 @@ def _buf(dev, a, struct=None):
 
 
 def _zeros(dev, n, size):
-    return dev.create_buffer(usage=BUF, element_count=max(int(n), 1), struct_size=size)
+    """A buffer of n elements of ``size`` bytes, zeroed (a new buffer holds whatever the memory held before)."""
+    n = max(int(n), 1)
+    return dev.create_buffer(usage=BUF, element_count=n, struct_size=size, data=np.zeros(n * size, np.uint8))
 
 
 def _fill_rt(cur, bufs: dict, flags: dict) -> None:
@@ -221,7 +223,6 @@ class RealtimeFrame:
         r = self.r = renderer
         dev = self.dev = r.dev
         w, h = r.width, r.height
-        npix = w * h
         t0 = time.perf_counter()
         self.layout = lay = CacheLayout(r, cells, res)
         self.cache_rays = int(cache_rays)

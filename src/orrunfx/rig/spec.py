@@ -7,6 +7,10 @@ Bodies: ``{"boom": {"parts": ["boom_plate", "boom_web"], "density": 7850}}``. A 
 field (an Edit mode Part, named by the node that made it). A shape rides one body; a shape in no body stays where
 it is (it belongs to the world).
 
+Bones (R2a) are bodies with a ``bone``: ``{"forearm.L": {"parts": [...], "bone": {"head": [x, y, z],
+"tail": [x, y, z]}}}``. The head is where the bone turns (its parent joint's anchor), the tail where its child
+starts. A bone may hold no parts yet; its parts ride it rigidly (hard bind: no weights).
+
 Joints (``id`` and ``kind`` on every one):
 
 ==========  =======================================================================================  =============
@@ -25,7 +29,8 @@ pin         a {body, point}, b {body, point}, solves [joint ids]: closes a loop 
 gear, belt  driver, driven (joint ids), ratio (or driver_shape and driven_shape: read from radii)    none
 rack        driver (a hinge), driven (a slider), radius (m, or shape)                                none
 aim         body, axis, target {body?, point}, solves [joint ids]                                    none
-ik          end {body, point}, chain [joint ids]                                                     target [x,y,z]
+ik          end {body, point}, chain [joint ids], pole {body?, point} (the knee points at it),     target [x,y,z]
+            fk (true: the chain's joints are posed one by one; a Pose channel "<id>.fk" keys it)
 driver      driven (joint id), expr (``ch("boom") * 0.5``, F, T)                                      none
 ==========  =======================================================================================  =============
 
@@ -58,6 +63,12 @@ WORDS = {"fixed": "fixed joint", "hinge": "hinge", "ball": "ball joint", "slider
 
 class RigError(ValueError):
     """A rig that can't be used as it is: the message says which joint or body and why."""
+
+
+def fk_channel(ik_id: str) -> str:
+    """The Pose channel that switches IK chain ``ik_id`` to FK (>= 0.5) or IK (< 0.5), held between keys
+    (``rig_ik_fk`` sets and keys it, snapping the pose across the switch)."""
+    return f"{ik_id}.fk"
 
 
 def empty() -> dict:
@@ -141,6 +152,14 @@ def check(rig: dict) -> None:
             owner[s] = b
         if "density" in spec and (not _num(spec["density"]) or spec["density"] <= 0):
             raise RigError(f"body {b}: density must be above 0 kg/m³")
+        if "bone" in spec:
+            bone = spec["bone"]
+            if not isinstance(bone, dict):
+                raise RigError(f"bone {b}: needs a head and a tail")
+            h = _vec(bone.get("head"), f"bone {b}: head")
+            t = _vec(bone.get("tail"), f"bone {b}: tail")
+            if float(np.linalg.norm(np.subtract(t, h))) < 1e-6:
+                raise RigError(f"bone {b}: head and tail are the same point")
     ids: dict[str, dict] = {}
     parent_of: dict[str, str] = {}
     for i, j in enumerate(joints):
@@ -196,6 +215,10 @@ def check(rig: dict) -> None:
             _end(j.get("end"), f"{what}: end", bodies)
             if not isinstance(j.get("chain"), list) or not j["chain"]:
                 raise RigError(f"{what}: chain must list the joints it turns")
+            if j.get("pole") is not None:
+                _end(j["pole"], f"{what}: pole", bodies)
+            if "fk" in j and not isinstance(j["fk"], bool):
+                raise RigError(f"{what}: fk is true or false")
         elif kind in ("gear", "belt", "rack"):
             if not isinstance(j.get("driver"), str) or not isinstance(j.get("driven"), str):
                 raise RigError(f"{what}: needs a driver and a driven joint")
@@ -282,7 +305,8 @@ def driven_by(rig: dict) -> dict[str, str]:
         if j["kind"] in ("piston", "pin", "aim"):
             out.update({s: j["id"] for s in j.get("solves") or []})
         elif j["kind"] == "ik":
-            out.update({s: j["id"] for s in j["chain"]})
+            if not j.get("fk"):
+                out.update({s: j["id"] for s in j["chain"]})
         elif j["kind"] in COUPLINGS:
             out[j["driven"]] = j["id"]
     return out
@@ -301,6 +325,8 @@ def free_channels(rig: dict) -> list[str]:
             continue
         if j["kind"] == "piston" and not j.get("solves"):
             continue  # a passive piston follows the bodies it joins
+        if j["kind"] == "ik" and j.get("fk"):
+            continue  # an IK chain switched to FK: its joints are posed one by one
         out.append(j["id"])
     return out
 
@@ -329,6 +355,15 @@ def default_limits(j: dict, rest_length: float | None = None) -> tuple[float, fl
         L = float(rest_length or 0.0)
         return 0.7 * L, 1.4 * L
     return -1.0e9, 1.0e9
+
+
+def bones(rig: dict) -> dict[str, dict]:
+    """bone name -> its ``{"head", "tail"}`` (bodies that are bones)."""
+    return {b: spec["bone"] for b, spec in rig["bodies"].items() if "bone" in spec}
+
+
+def iks(rig: dict) -> list[dict]:
+    return [j for j in rig["joints"] if j["kind"] == "ik"]
 
 
 def counts(rig: dict) -> dict[str, int]:

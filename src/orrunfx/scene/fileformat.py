@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 8
+FORMAT_VERSION = 9
 
 
 class FormatError(ValueError):
@@ -103,6 +103,13 @@ def _v7_to_v8(d: dict) -> dict:
     return d
 
 
+def _v8_to_v9(d: dict) -> dict:
+    """Format 9: ``bricks``, brick objects whose stores are saved next to the scene by content hash
+    (docs/BRICK_EDITS.md). Older files have none."""
+    d.setdefault("bricks", [])
+    return d
+
+
 MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     0: ("node type versions", _v0_to_v1),
     1: ("sleeping parts off for older shots", _v1_to_v2),
@@ -112,6 +119,7 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     5: ("gas domains keep MacCormack advection for older shots", _v5_to_v6),
     6: ("network boxes, sticky notes and wire dots (none in older files)", _v6_to_v7),
     7: ("subnets: every node of an older shot stays at the top level", _v7_to_v8),
+    8: ("brick objects (none in older files)", _v8_to_v9),
 }
 
 

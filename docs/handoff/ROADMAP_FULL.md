@@ -117,7 +117,7 @@ tagged), Blender/Nuke pass names, Cryptomatte, light groups; no deep EXR.
 | FR5 | Viewport straight from bricks (LOD by footprint, dithered); 1080p 30 fps on the 4090; no splat fallback | |
 | FR6 | Film mode: biophysical skin as per-surface channels (bake + read), fine relief from detail-recipe channels as hit-time displacement, SSS by distance sign, volumes by delta tracking, EXR passes | |
 | FR8 | Strand hair primitive (Huang near-field BSDF with melanin, vellus) | |
-| FR9 | Posed bodies through shell maps (rest store, posed prism/tet shell) | |
+| FR9 | Posed and simulated bodies: rest-space store traced through a posed prism-tet shell (shell maps), blended deformation-gradient normals, rest-space SSS and caches, shell motion vectors | This PR |
 | FR7 | = R8 hero gate + finger macro gate (photoreal finger close-up with vellus hair vs photo and Mitsuba 3), owner's blind A/B decides promotion | Last, after FR8 and FR9 |
 
 **Built before the field (still the base the FR phases reuse):** bench harness and hybrid core (R0-R1, PR 69);
@@ -248,7 +248,7 @@ pale blue glass.
 Doc `docs/FIELD_MODELING.md`. Done: F1-F4b (fields in graph, profiles/greebles, materials per part, live GPU view
 and BoxCutter-style tools) and FS1-FS6 (damage, melt/erosion/pour/acid, welds/morph/ice, field colliders, inner
 structure, growth).
-- **F6** clean quads with a measured gate: can start now on U2's quads and edge planes.
+- **F6** clean quads: built (Field Quad Remesh; gate passes on all four parts, docs/FIELD_MODELING.md "F6"). Next **F6b** regular quads (judge round 2026-12-14).
 - **Held:** F7 GPU meshing / adaptive cells (U2 views make it), new field-to-solver bridges (sim-contact welds,
   rigid or ZOZO vs fields, moulds: become U3 write-back).
 - **Dropped:** F5 splat output (U2 makes splats for export). **Replaced:** F8 sculpting -> M3.

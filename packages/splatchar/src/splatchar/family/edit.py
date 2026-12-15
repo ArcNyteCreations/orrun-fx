@@ -133,9 +133,9 @@ def add_batch(
             traits = {}
             for tname, t in sp.traits.items():
                 if t.kind in ("scalar", "color"):
-                    mean = np.asarray(t.mean, np.float64).reshape(-1)
+                    mean = t.space(np.asarray(t.mean, np.float64).reshape(-1))
                     traits[tname] = t.clamp(
-                        mean + np.asarray(t.sigma, np.float64).reshape(-1) * rng.standard_normal(len(mean))
+                        t.unspace(mean + np.asarray(t.sigma, np.float64).reshape(-1) * rng.standard_normal(len(mean)))
                     )
                 elif t.kind == "choice":
                     traits[tname] = t.options[int(rng.integers(len(t.options)))]

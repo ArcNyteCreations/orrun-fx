@@ -237,13 +237,29 @@ class ScrubField(QWidget):
         if self._edit is None:
             p.setPen(colour(str(TOKENS["text.value"])))
             p.setFont(self.font())
-            p.drawText(r.adjusted(4, 0, -4, 0), Qt.AlignmentFlag.AlignCenter, self.text())
+            # numbers sit right, in mono, so a column of them lines up (two-tone rows, v3 mockup)
+            p.drawText(r.adjusted(4, 0, -6, 0), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                       self.text())
         if self.hasFocus() or (self._edit is not None):  # focus: amber inside white, as on every control
             p.setPen(QPen(colour(str(TOKENS["focus.outline"])), 2))
             p.drawRect(r.adjusted(1, 1, -1, -1))
             p.setPen(QPen(colour(str(TOKENS["focus.ring"])), 2))
             p.drawRect(r.adjusted(3, 3, -3, -3))
         p.end()
+
+
+def key_label(text: str, unit: str = "") -> QLabel:
+    """The key half of a two-tone row: the name in the key tone, its unit after it in the tertiary tone. Never
+    wraps: a key is a word or two, not a sentence (glass-look judges: no prose in the chrome)."""
+    lab = QLabel()
+    lab.setTextFormat(Qt.TextFormat.RichText)
+    u = f"&nbsp;<span style='color:{TOKENS['text.tertiary']}'>{unit}</span>" if unit else ""
+    lab.setText(f"<span style='color:{TOKENS['text.key']}'>{text}</span>{u}")
+    lab.setFont(ui_font("size.xs"))
+    lab.setWordWrap(False)
+    lab.setMinimumHeight(MIN_TARGET)
+    lab.setAccessibleName(f"{text} {unit}".strip())
+    return lab
 
 
 class Grip(QWidget):
@@ -376,21 +392,22 @@ class EditBox(GlassFrame):
                 w.hide()
                 w.deleteLater()
         self.fields = {}
-        for row, f in enumerate(fields):
-            unit = getattr(f.spec, "unit", "")
-            lab = QLabel(f.label + (f"  {unit}" if unit else ""))
+        for row, f in enumerate(fields):  # one row each: the key left, its value(s) right (two-tone, v3 mockup)
+            lab = key_label(f.label, getattr(f.spec, "unit", ""))
             lab.setObjectName("editBoxLabel")
-            lab.setFont(ui_font("size.xs"))
             lab.setToolTip(getattr(f.spec, "help", ""))
-            self.grid.addWidget(lab, 2 * row, 0, 1, 3)
+            self.grid.addWidget(lab, row, 0)
             vals = f.value if isinstance(f.value, (list, tuple)) else [f.value]
             for col, (axis, v) in enumerate(zip(f.axes, vals, strict=False)):
                 name = f"{f.label} {axis.upper()}" if axis else f.label
                 s = ScrubField(f.spec, float(v), name, self.body)
                 s.committed.connect(lambda val, k=f.key, a=axis: self._commit(k, a, val))
                 span = 3 if len(f.axes) == 1 else 1
-                self.grid.addWidget(s, 2 * row + 1, col, 1, span)
+                self.grid.addWidget(s, row, 1 + col, 1, span)
                 self.fields[(f.key, axis)] = s
+        self.grid.setColumnStretch(0, 0)
+        for c in (1, 2, 3):
+            self.grid.setColumnStretch(c, 1)
         self.adjustSize()
 
     def showEvent(self, e) -> None:

@@ -22,6 +22,7 @@ from .. import __version__
 from ..agent import GROUPS, reference, skill_md
 from ..core import progress
 from ..agent import paths as agent_paths
+from ..core.api import deprecation_note
 from ..core.commands import COMMANDS, CommandError, Engine
 from .live import AutoEngine
 
@@ -36,7 +37,9 @@ INSTRUCTIONS = (
     "Units are metres, kilograms and seconds; Z is up. "
     "Read the resource orrunfx://skill first: it explains the node graph, the rules and ready recipes. "
     "live_status says whether you share the artist's open app (they see each change and can undo it) "
-    "or work headless; attach_live moves you onto the app's scene."
+    "or work headless; attach_live moves you onto the app's scene. "
+    "api_info gives the app, command API and scene format versions; a tool marked DEPRECATED still works but "
+    "names its replacement."
 )
 
 
@@ -56,7 +59,8 @@ def create_server(engine: Engine | None = None, groups: list[str] | None = None)
     lock = threading.Lock()  # the SDK runs tools on worker threads; the engine takes one command at a time
     for name in names:
         method = getattr(engine, name)
-        server.add_tool(_wrap(method, lock), name=name, description=inspect.getdoc(method) or name)
+        server.add_tool(_wrap(method, lock), name=name,
+                        description=deprecation_note(name) + (inspect.getdoc(method) or name))
     for name in LIVE_TOOLS:  # only an engine that can move between the app and headless has these
         method = getattr(type(engine), name, None) and getattr(engine, name)
         if method is not None:
