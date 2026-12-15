@@ -125,6 +125,8 @@ class VkSurfaceWidget(QWidget):
         self.chrome = ChromeLayer(self, skip=(self._native,))
         self._glass = None
         self._present = None
+        self.timing = False  # True: GPU timestamps per frame (gpu_ms: the 4090 gate's budgets)
+        self._timer = None
 
     # -- the device ----------------------------------------------------------------------------------------------
     @property
@@ -218,6 +220,7 @@ class VkSurfaceWidget(QWidget):
         self._surf = None
         self._glass = None
         self._present = None
+        self._timer = None
         self._backdrop_tex = None
         self.chrome.drop_textures()
         if self._api is not None:
@@ -282,9 +285,19 @@ class VkSurfaceWidget(QWidget):
         dev = self.device
         on_surface = self._ensure_surface(w, h)
         enc = dev.create_command_encoder()
+        if self.timing:
+            import slangpy as spy
+
+            if self._timer is None:
+                self._timer = dev.create_query_pool(type=spy.QueryType.timestamp, count=3)
+            enc.write_timestamp(self._timer, 0)
         tex = self.encode_frame(enc, w, h)
         small = self._backdrop_encode(enc, tex)  # the shot alone: no glass in the copies
+        if self.timing:
+            enc.write_timestamp(self._timer, 1)
         tex = self._compose_chrome(enc, tex)
+        if self.timing:
+            enc.write_timestamp(self._timer, 2)
         if on_surface:
             img = self._surf.acquire_next_image()
             if img is None:  # minimised or mid-resize: try again with the next frame
@@ -306,6 +319,14 @@ class VkSurfaceWidget(QWidget):
             self.backdrop_sink(image_from_rgba(small.to_numpy().reshape(sh, sw, 4)))
         self.frame_ms = (time.perf_counter() - t0) * 1e3
         self.frame_done(self.frame_ms)
+
+    def gpu_ms(self) -> tuple[float, float] | None:
+        """(scene, glass) GPU milliseconds of the last shown frame (``timing`` on; waits for the device)."""
+        if self._timer is None:
+            return None
+        self.device.wait()
+        t0, t1, t2 = self._timer.get_timestamp_results(0, 3)
+        return (t1 - t0) * 1e3, (t2 - t1) * 1e3
 
     def _backdrop_encode(self, enc, tex):
         """A 1/16-size copy for glass outside the canvas, at most every BACKDROP_EVERY s: one GPU blit, a tiny

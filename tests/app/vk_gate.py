@@ -1,0 +1,206 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The Vulkan viewport's gate on the local RTX 4090 (workflow vk-viewport.yml; not collected by pytest).
+
+The real app window (Stage layout) with the viewport at 1920 x 1080 device pixels, on a real swapchain:
+
+- present: the native surface presents (``present_mode == "swapchain"``);
+- 1080p30: Rendered (Orrun Render's Slang real-time path tracing of a field) under 33.3 ms of GPU per frame;
+  Solid and Lit are reported;
+- glass: the Stage's GPU glass (blur, probe, shapes, widget pictures) within ``glass_tokens.BUDGET_MS``;
+- clicks: a real mouse click (Windows SendInput) on a view-mode button over the native window reaches the button;
+- the screen: a grab of the screen matches the off-screen picture (reported, not gated: a flip-model swapchain may
+  not show in GDI grabs);
+- pictures for the owner's review: Solid, Lit, Rendered with the Stage glass, and a 2x crop of the glass.
+
+Prints ``VK_GATE {json}``; exits 1 when a gate fails.
+"""
+
+from __future__ import annotations
+
+import json
+import statistics
+import sys
+import time
+from pathlib import Path
+
+
+def main(out: Path) -> int:
+    out.mkdir(parents=True, exist_ok=True)
+    from PySide6.QtWidgets import QApplication
+
+    app = QApplication.instance() or QApplication([])
+    from orrunfx.app import glass_tokens as GT
+    from orrunfx.app.main_window import MainWindow
+
+    def pump(sec: float) -> None:
+        end = time.perf_counter() + sec
+        while time.perf_counter() < end:
+            app.processEvents()
+            time.sleep(0.001)
+
+    win = MainWindow(layout="stage")
+    win.resize(1920, 1080)
+    win.show()
+    pump(2.0)
+    vp = win.viewport
+    rep: dict = {"viewport": type(vp).__name__}
+    if not hasattr(vp, "present_mode"):
+        rep["error"] = "the Vulkan viewport did not start"
+        print("VK_GATE " + json.dumps(rep))
+        return 1
+    dpr = vp.devicePixelRatioF()
+    dw, dh = vp.device_size()
+    win.resize(win.width() + round((1920 - dw) / dpr), win.height() + round((1080 - dh) / dpr))
+    pump(1.0)
+    rep["device_size"] = list(vp.device_size())
+    rep["present_mode"] = vp.present_mode
+    rep["surface_error"] = vp.surface_error
+    vp.timing = True
+
+    def frames(sec: float) -> dict:
+        scene, glass, wall = [], [], []
+        end = time.perf_counter() + sec
+        while time.perf_counter() < end:
+            vp.request_frame()
+            pump(0.0)
+            app.processEvents()
+            g = vp.gpu_ms()
+            if g is not None:
+                scene.append(g[0])
+                glass.append(g[1])
+                wall.append(vp.frame_ms)
+        med = (lambda v: round(statistics.median(v), 3) if v else None)
+        return {"frames": len(scene), "scene_ms": med(scene), "glass_ms": med(glass), "wall_ms": med(wall),
+                "scene_p95_ms": round(sorted(scene)[int(0.95 * (len(scene) - 1))], 3) if scene else None}
+
+    def mode(k: str) -> None:  # through the leg's button, as a user does (the leg latches it)
+        b = getattr(win.stage, "view_buttons", {}).get(k) if getattr(win, "stage", None) is not None else None
+        if b is not None:
+            b.click()
+        else:
+            vp.set_shading(k)
+        pump(0.2)
+
+    def shot(name: str) -> None:
+        vp.render_to_image(chrome=True).save(str(out / f"{name}.png"))
+
+    # Solid, empty stage
+    mode("solid")
+    rep["solid"] = frames(3.0)
+    shot("solid-stage")
+    # Lit: the fluid tank
+    from orrunfx.scene.presets import fluid_tank_gate
+
+    vp.set_scene(fluid_tank_gate())
+    mode("lit")
+    pump(0.5)
+    rep["lit"] = frames(3.0)
+    shot("lit-tank")
+    # Rendered: a field (brick store) path traced in real time
+    from orrunfx.app import gl_field as GF
+    from orrunfx.core.commands import Engine
+
+    e = Engine()
+    e.create_node("field_box", "hull", {"size": [1.2, 0.6, 0.4], "corner_radius": 0.02, "center": [0, 0, 0.5],
+                                        "rotation": [0, 0, 15]})
+    e.create_node("field_cylinder", "port", {"radius": 0.12, "height": 1.0, "rotation": [90, 0, 0],
+                                             "center": [0, 0, 0.5]})
+    e.create_node("field_boolean", "cut", {"mode": "subtract", "seam": "round", "radius": 0.02})
+    e.connect("hull", "field", "cut", "a")
+    e.connect("port", "field", "cut", "b")
+    f = e.field("cut")
+    vp.set_scene(None)
+    if f is not None:
+        vp.overlay_field = GF.live_field("cut", f, fine=True)
+        vp.camera.target[:] = (0.0, 0.0, 0.5)
+        vp.camera.distance = 2.4
+        mode("solid")
+        pump(0.5)
+        shot("field-solid")
+        if "rendered" in [b for b in getattr(win.stage, "view_buttons", {})]:
+            mode("rendered")
+            pump(1.0)
+            rep["rendered"] = frames(5.0)
+            shot("field-rendered")
+        else:
+            rep["rendered"] = {"error": "Rendered not offered"}
+    else:
+        rep["rendered"] = {"error": "no field (character core missing)"}
+    # the glass, close up (2x crop of the top-left L)
+    img = vp.render_to_image(chrome=True)
+    img.copy(0, 0, 640, 360).scaled(1280, 720).save(str(out / "glass-closeup-2x.png"))
+    # a real click through the native window
+    mode("solid")
+    pump(0.3)
+    rep["click"] = click_test(app, win, pump)
+    # the screen against the off-screen picture
+    try:
+        scr = vp.screen().grabWindow(0, *_global_rect(vp)).toImage()
+        ref = vp.render_to_image(chrome=True)
+        rep["screen_vs_offscreen_mean_abs"] = _diff(scr, ref)
+        scr.save(str(out / "screen-grab.png"))
+    except Exception as exc:  # noqa: BLE001
+        rep["screen_vs_offscreen_mean_abs"] = f"{type(exc).__name__}: {exc}"
+    vp.timing = False
+    gates = {
+        "swapchain": rep["present_mode"] == "swapchain",
+        "rendered_1080p30": isinstance(rep.get("rendered"), dict) and (rep["rendered"].get("scene_ms") or 1e9) <= 33.3,
+        "glass_budget": (rep["solid"].get("glass_ms") or 1e9) <= GT.BUDGET_MS,
+        "click_reaches_widget": rep["click"].get("ok") is True,
+    }
+    rep["gates"] = gates
+    print("VK_GATE " + json.dumps(rep))
+    (out / "report.json").write_text(json.dumps(rep, indent=2))
+    win.close()
+    return 0 if all(gates.values()) else 1
+
+
+def _global_rect(w) -> tuple[int, int, int, int]:
+    from PySide6.QtCore import QPoint
+
+    g = w.mapToGlobal(QPoint(0, 0))
+    return g.x(), g.y(), w.width(), w.height()
+
+
+def _diff(a, b) -> float:
+    import numpy as np
+    from PySide6.QtGui import QImage
+
+    a = a.convertToFormat(QImage.Format_RGB888).scaled(b.width(), b.height())
+    b = b.convertToFormat(QImage.Format_RGB888)
+
+    def arr(i):
+        x = np.frombuffer(i.constBits(), np.uint8).reshape(i.height(), i.bytesPerLine())
+        return x[:, : i.width() * 3].astype(float)
+
+    return round(float(np.abs(arr(a) - arr(b)).mean()), 2)
+
+
+def click_test(app, win, pump) -> dict:
+    """Click the Wire view-mode button with the real mouse (SendInput): the viewport must switch to Wire."""
+    if sys.platform != "win32":
+        return {"ok": None, "why": "SendInput is Windows only"}
+    import ctypes
+
+    btn = win.stage.view_buttons.get("wire")
+    if btn is None:
+        return {"ok": False, "why": "no Wire button"}
+    win.raise_()
+    win.activateWindow()
+    pump(0.3)
+    c = btn.mapToGlobal(btn.rect().center())
+    dpr = btn.devicePixelRatioF()
+    x, y = round(c.x() * dpr), round(c.y() * dpr)
+    u = ctypes.windll.user32
+    u.SetProcessDPIAware()
+    u.SetCursorPos(x, y)
+    pump(0.1)
+    u.mouse_event(0x0002, 0, 0, 0, 0)  # left down
+    pump(0.05)
+    u.mouse_event(0x0004, 0, 0, 0, 0)  # left up
+    pump(0.5)
+    return {"ok": win.viewport.shading == "wire", "shading": win.viewport.shading, "at": [x, y]}
+
+
+if __name__ == "__main__":
+    sys.exit(main(Path(sys.argv[1] if len(sys.argv) > 1 else "vk-gate-out")))
