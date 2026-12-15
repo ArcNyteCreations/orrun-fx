@@ -1,88 +1,106 @@
 # Brick edits and undo (Rust brick core, phase 3)
 
 Edits, sculpt and CSG on the unified field's brick stores (`orrunfx.unified`, [BRICK_LAYOUT.md](BRICK_LAYOUT.md)),
-done on the bricks an edit dirties, with copy-on-write generations so undo, the node cache and the GPU all share
-the pages that did not change. Decided in the stack review (project files `judges/2026-12-15/stack/APP_IMPACT.md`
-row 4): undo today is a JSON snapshot with no brick data (`core/commands.py` `_Snap`), so without this a brick edit
+done on the bricks an edit reaches, with copy-on-write generations so undo, saves and the GPU all share the pages
+that did not change. Decided in the stack review (project files `judges/2026-12-15/stack/APP_IMPACT.md` row 4):
+undo used to be a JSON snapshot with no brick data (`core/commands.py` `_Snap`), so without this a brick edit
 would be silently not undoable.
 
 ## Generations
 
-A **generation** (`orrunfx_core.BrickGen`, numpy twin `orrunfx.unified.gen.BrickGen`) is one immutable version of
-a store's shape:
+A **generation** (`orrunfx_core.BrickGen`, numpy twin `orrunfx.unified.gen.BrickGen`, same bits; `gen.new_gen`
+picks one) is one immutable version of a store's shape:
 
 - the store's grid (origin, cell, band, levels, dense top `top0`/`top`, lipschitz, edge angle);
 - per level, a **page table**: the sorted list of chunks, a chunk holding the bricks whose Morton key shares
   `key >> 9` (an 8^3-brick block), as sorted keys and one **page** per brick;
-- a page is the brick's 512 u8 distances, then at level 0 its sharp-edge records (2 B local cell + 10 B planes,
-  as `L0.edge_cell` / `L0.edge_planes`).
+- a page is the brick's 512 u8 distances, then at level 0 its sharp-edge records (u16 local cell + the 10 plane
+  bytes of `L0.edge_planes`).
 
 Pages and chunks are immutable and ref-counted (`Arc` in Rust, plain references in the twin). An edit **forks
-the page table**: the new generation copies the chunk list (pointers), rebuilds only the chunks that hold a dirty
-brick, and inside them shares every page it did not change. Nothing is ever written in place, so a generation
-can be held by the undo stack, the node cache, a save in progress and the GPU uploader at once.
+the page table**: the new generation copies the chunk list (pointers), rebuilds only the chunks that hold a brick
+it changed, and inside them shares every page it did not change. Nothing is written in place, so a generation can
+be held by the undo stack, a save in progress and the GPU uploader at once.
 
 The chunking is canonical (by key, never by history), which gives a cheap **content hash**: sha256 over the grid
-header and, per level, each chunk's id and digest (the chunk digest is sha256 of its keys and pages, computed
-once when the chunk is made). Two generations with the same bricks have the same hash however they were made.
+header and, per level, each chunk's id and digest (the sha256 of the chunk's bytes, computed once). The same
+bricks give the same hash however they were made.
 
-Tile channels, custom channels, layers and instances are not part of a generation: they stay on the store an edit
-started from (phase 3 edits shape only). An edited level-0 brick drops its sharp-edge records (the edit's own
-edges are not found again yet).
+Tile channels, custom channels, layers and instances are not part of a generation (phase 3 edits shape only;
+`gen.to_store` gives a `BrickStore` with the shape and sharp edges). An edited level-0 brick drops its sharp-edge
+records; the edit's own edges are not found again yet.
 
-## Edits on dirty bricks
+## Edits
 
-`BrickGen.edit(brush, op, ...) -> (BrickGen, Dirty)`: one kernel for CSG and sculpt, on the bricks inside the
-brush's reach at every level. The old value at a corner is the store's own read (`BrickStore._corner_values`:
-the brick's u8, else the coarser level trilinearly), so a brick the edit creates starts from what the store
-already said there.
+`BrickGen.edit(brush, op, blend, strength) -> (BrickGen, dirty)`: one kernel for CSG and sculpt.
 
-- **Brushes** are analytic and evaluated in f64 the same way in Rust and numpy (same bits): sphere, box (with
-  rounding), capsule (a stroke segment). Sculpt dabs use the sphere's falloff: `strength * s(1 - r / radius)`
-  with `s` the smoothstep polynomial.
-- **Ops**: union, subtract, intersect (hard, or smooth with a radius, `_smin` as edit layers do), and offset (a
-  signed displacement added to the distance: the sculpt dab; negative builds up).
-- **Structure rules** (the layout's invariant, every brick below the top has its parent): levels are edited top
-  down; a candidate brick at level l is a child of a brick present at l + 1 after the edit, inside the reach; it
-  is kept when a corner is within `keep` cells of the surface (the build's rule); a brick whose parent was
-  dropped goes with it. A dense top level grows its box to hold the edit (new top bricks read the old grid's
-  clamped values first).
-- **Dirty list**: per level, the Morton keys of bricks changed, added and removed. This is the GPU's update: the
-  API to the renderer stays **bytes + dirty list + generation** (SlangPy owns the device; no Vulkan handles cross
-  the PyO3 line). `BrickGen.level(l)` hands the full (coords, sdf) arrays for a first upload, or for a rebuild
-  after a driver crash: the Rust generation is the source of truth the GPU rebuilds from.
+- **Brushes** are analytic and evaluated in f64 with the same arithmetic in Rust and numpy: sphere, box (with
+  rounding), capsule. A sculpt dab weighs its strength by `s(1 - r / radius)`, `s` the smoothstep polynomial,
+  `r` the distance to the sphere's centre or the capsule's segment.
+- **Ops**: union, subtract, intersect (hard, or smooth with a blend radius, `_smin` as edit layers use), offset (a
+  displacement added to the distance: the sculpt dab; positive strength builds up).
+- **Old values** are the store's own reads (`BrickStore._corner_values`: the brick's u8, else the coarser level
+  trilinearly), so a brick an edit creates starts from what the store said there.
+- **Reach**: at level l, bricks within the brush's box padded by the band (plus the blend); intersect reaches
+  everything. The compiled kernel finds them chunk by chunk, so a dab costs the bricks it touches, not the store.
+- **Structure** (the layout's invariant: every brick below the top has its parent): levels are edited top down; a
+  new brick is a child of a brick present one level up after the edit; a brick is kept when a corner is within
+  `keep` cells of the surface (the build's rule); a brick whose parent was removed goes with it. A dense top grid
+  grows to hold a union or a dab beyond it (new top bricks read the old grid's clamped values).
+- **Dirty list**: per level, the Morton keys of bricks changed, added and removed, plus the new top grid. This is
+  the renderer's update: the API stays **bytes + dirty list + generation** (SlangPy owns the device; nothing of
+  Vulkan crosses the PyO3 line). `BrickGen.level(l)` hands (coords, sdf) for a first upload or a rebuild after a
+  lost device: the generation in Rust is the brick data the GPU rebuilds from.
 
-`BrickGen.rebuild(program, boxes)` is the procedural twin: when a field changes inside known boxes (a moved CSG
-primitive's old and new boxes), it resamples the field program at the bricks inside them through the build's own
-rules and shares every other page. The result is the bits a full `brick_build` of the new program gives.
+Measured (4-CPU cloud box, compiled): a dab on the hard reference object is 1.0 ms at 512 cells (17k bricks) and
+1.9 ms at 1024 cells (63k bricks); 16 dabs at 256 cells 18 ms against the twin's 154 ms.
 
-## Undo
+## Brick objects and undo
 
-- `_Snap` keeps a reference to every generation its scene uses (`_Snap.gens`), so undoing a brick edit restores
-  the exact pages without replaying anything.
-- **Undo memory** counts, per step, the bytes of pages and chunks that step's generations hold and no other
-  step's do (`BrickGen.bytes_alone(others)`: identity of pages, not refcounts, so both twins give the same
-  number). A sculpt dab that touched 40 bricks costs about 40 x 512 B plus its rebuilt chunks, not the store.
-- When the oldest step is dropped, its pages are freed by reference counting as soon as nothing else holds them.
+A scene holds **brick objects** (`Scene.bricks`: `{"name", "store": "sha256:<hex>"}`), driven by the `bricks`
+commands (MCP group `bricks`): `bricks_from_field` bakes a field node, `brick_edit` (CSG or one dab),
+`brick_stroke` (dabs along a polyline), `brick_info`, `list_bricks`, `remove_bricks`. Each change is one undo step.
+`Engine.brick_gen(name)` is the live generation for Python callers (viewport, renderer).
 
-M3's sculpt layers store strokes and replay them (owner-approved design): that stays. A generation is the cached
-result of a replay, so undo and reopening skip the replay; the strokes remain the source of truth.
+- `_Snap.gens` keeps the generations its scene uses, so Undo gives back the exact pages without replaying.
+- **Undo memory** charges each step the pages and chunk entries its generations hold that no neighbouring step
+  (or the live scene, after the newest) holds (`BrickGen.bytes_alone`, by identity, so both twins give the same
+  number). A dab that touched 40 bricks costs about 40 x 512 B plus its chunks' entries, not the store.
+- Generations no step and not the live scene use are dropped (`Engine._prune_gens`), and their pages with them.
 
-## Scenes
+M3's sculpt layers store strokes and replay them (the owner-approved design); that stays. Moving Sculpt mode onto
+brick objects (a generation as the cached result of a replay) is the next step, with review shots.
 
-Scene format 9: `bricks` (`{hash: {"name", "bytes"}}`) lists the stores a scene references by content hash; any
-node parameter or object that holds a store holds its `sha256:<hex>`. The stores are saved next to the scene in
-`<scene>.bricks/<hex>/` (`stream/1` kind "bricks", one folder per hash, written once and shared by later saves).
-A store is never inlined in the scene JSON. Older files have no stores (migration 8 -> 9 adds an empty table);
-`tests/data/scenes/format8-*.orrun` keeps one opening.
+## On disk
+
+Scene format 9 adds `bricks`. The stores are saved beside the scene in `<scene>.bricks/`
+(`unified/genstore.py`):
+
+- `<hex>.json`: a manifest per store, named by its hash: the grid and, per level, each chunk's id and sha256;
+- `chunks/<sha256>`: each chunk's bytes, written once and shared by every store and every later save.
+
+A save after a stroke writes the chunks the stroke changed and one manifest (32 dabs on the 1024-cell object:
+25 chunks, 10 ms), then removes stores neither the file nor its kept older versions use. Loading checks every
+chunk against its name and the store against its hash: a missing or damaged store refuses the scene with the
+object's name and the reason. The autosave writes its stores beside the recovery file on its writer thread, and
+`Engine.recover` reads them back. Older files have no brick objects (migration 8 -> 9);
+`tests/data/scenes/format8-field-views.orrun` keeps one opening.
+
+## Tests
+
+`tests/unified/test_brick_gen.py` (shapes against analytic CSG, sculpt height, sharing, hashes, the chunk store,
+compiled against twin on seven edits), `tests/core/test_brick_objects.py` (undo and redo, refusals, undo memory,
+save and load, older versions, crash recovery, format 8), `tests/core/test_native_twins.py` (`BrickGen`).
 
 ## Cost (agent hours)
 
-| Step | Hours |
-|---|---|
-| Design (this page) | 0.5 |
-| Rust `BrickGen` + edit kernel + hash, numpy twin, twin tests | 5-6 |
-| `rebuild` on boxes (shared build rules) | 2 |
-| Undo (`_Snap.gens`, memory accounting) + engine commands | 2-3 |
-| Scene format 9 + sidecar save/load + old scene | 2 |
-| Bench, docs, review | 2 |
+| Step | Estimate | Spent |
+|---|---|---|
+| Design (this page) | 0.5 | 0.5 |
+| Rust `BrickGen` + edit kernel + hash, numpy twin, twin tests | 5-6 | 4 |
+| Undo (`_Snap.gens`, memory accounting) + engine commands | 2-3 | 2 |
+| Scene format 9 + chunk store + old scene | 2 | 1.5 |
+| Bench, docs, review | 2 | 1 |
+
+Next: Sculpt mode on brick objects (review shots first), brick objects in the viewport and renderer through
+`level(l)` + dirty lists, sharp edges found again for edited bricks, tiles carried through edits.
