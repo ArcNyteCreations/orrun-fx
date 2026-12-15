@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""C2 exit numbers: ``python -m orrunfx.character.c2_bench [--px 384] [--out DIR]``.
+"""C2 exit numbers: ``python -m orrunrender.bench.c2_recipe [--px 384] [--out DIR]``.
 
 Writes ``c2.json`` (default ``docs/characters/c2/``) and pictures, for a family founder's left index fingertip:
 
@@ -17,7 +17,6 @@ Writes ``c2.json`` (default ``docs/characters/c2/``) and pictures, for a family 
 from __future__ import annotations
 
 import argparse
-import importlib
 import json
 import tempfile
 import time
@@ -25,21 +24,17 @@ from pathlib import Path
 
 import numpy as np
 
-from ..unified import bricks as B
-from . import recipe_maps as RM
-from . import stores as S
+from orrunfx.character import recipe_maps as RM  # the main repo's character stores (bench only, as bench.field)
+from orrunfx.character import stores as S
+from orrunfx.unified import bricks as B
 
 OUT = Path("docs/characters/c2")
 
-
-def _render(name: str):
-    """An Orrun Render module (experimental/orrun-render, installed for the renderer; not a core dependency)."""
-    return importlib.import_module(f"orrunrender.{name}")
 REF_CELL = 0.00005  # the baked reference's cell (0.05 mm)
 
 
 def founder(seed: int = 0):
-    from .c1_bench import founder as f
+    from orrunfx.character.c1_bench import founder as f
 
     src = f()
     src.seed = seed
@@ -62,7 +57,7 @@ def fingertip_store(src, rs, xf, box, cell: float = S.CELLS["hero"]) -> B.BrickS
 
 def to_render(st: B.BrickStore, folder: Path):
     """The U1 store as Orrun Render reads it (saved, then opened by its reader)."""
-    field_store = _render("field_store")
+    from orrunrender import field_store
 
     B.save(st, folder)
     return field_store.open_store(folder).bricks
@@ -72,7 +67,7 @@ def baked_reference(bs, cell: float = REF_CELL, box=None, mm_unit: float = 1e-3)
     """The procedural surface baked: a store at ``cell`` whose distance is the procedural store's own (trilinear)
     distance minus the recipe height there (``orrunrender.recipe.height``, the reference the GPU is tested
     against), so only how the relief is made differs."""
-    R = _render("recipe")
+    from orrunrender import recipe as R
 
     lo = bs.origin + bs.levels[0].coord.min(0) * 8 * bs.cell if box is None else np.asarray(box[0])
     hi = bs.origin + (bs.levels[0].coord.max(0) + 1) * 8 * bs.cell if box is None else np.asarray(box[1])
@@ -136,8 +131,8 @@ def shade(t, nrm, view, px: int) -> np.ndarray:
 
 
 def trace(bs, xf, org, d, device="cpu"):
-    G = _render("field_gpu")
-    FieldInstance = _render("scene").FieldInstance
+    from orrunrender import field_gpu as G
+    from orrunrender.scene import FieldInstance
 
     up = G.FieldUpload([FieldInstance("f", bs, np.asarray(xf, np.float64), 0)], device)
     t, _k, n = G.trace_rays(up, org, d, device=device)
@@ -157,7 +152,7 @@ def view_box(view, xf, depth: float = 0.003, pad: float = 0.0005):
 
 def procedural_vs_baked(src, rs, px: int, out: Path, ref_cell: float = REF_CELL,
                         only: tuple[str, ...] | None = None) -> tuple[dict, B.BrickStore, object]:
-    metrics = _render("metrics")
+    from orrunrender import metrics
 
     xf, box = fingertip_box(src)
     t0 = time.perf_counter()
@@ -218,9 +213,9 @@ def _without_recipe(st: B.BrickStore) -> B.BrickStore:
 
 
 def _save_png(path: Path, img: np.ndarray) -> None:
-    Image = importlib.import_module("PIL.Image")
+    from PIL import Image
 
-    metrics = _render("metrics")
+    from orrunrender import metrics
 
     path.parent.mkdir(parents=True, exist_ok=True)
     Image.fromarray(metrics.to_srgb8(img)).save(path)
@@ -238,7 +233,7 @@ def continuity(bs, box, mm_unit: float = 1e-3, n_lines: int = 200, seed: int = 0
     """Height along short lines across level-0 brick faces on the skin inside ``box``: the largest jump between
     neighbouring samples (0.01 mm apart), in mm and against the slope bound times the step (a seam would jump by
     more)."""
-    R = _render("recipe")
+    from orrunrender import recipe as R
 
     rng = np.random.default_rng(seed)
     lv = bs.levels[0]
@@ -276,8 +271,8 @@ def continuity(bs, box, mm_unit: float = 1e-3, n_lines: int = 200, seed: int = 0
 
 def bounds_check(bs, box, mm_unit: float = 1e-3, m: int = 200_000, seed: int = 1) -> dict:
     """The deepest relief and steepest slope at dense skin samples inside ``box`` against their brick's bounds."""
-    FT = _render("field_tiles")
-    R = _render("recipe")
+    from orrunrender import field_tiles as FT
+    from orrunrender import recipe as R
 
     p, n = FT.surface_samples(bs, 4)
     if len(p) > m:

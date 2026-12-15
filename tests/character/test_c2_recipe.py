@@ -153,7 +153,7 @@ def test_fingertip_relief_is_continuous_and_bounded(src, rs):
     import tempfile
     from pathlib import Path
 
-    from orrunfx.character import c2_bench as CB
+    from orrunrender.bench import c2_recipe as CB
 
     xf, box = CB.fingertip_box(src)
     st = CB.fingertip_store(src, rs, xf, box)
