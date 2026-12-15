@@ -157,6 +157,10 @@ jobs:
             --device cuda:0 --cycles-device GPU --realtime --out bench-out $EXTRA
           cat bench-out/report.md >> "$GITHUB_STEP_SUMMARY"
           echo "BENCH_JSON $(tr -d '\n' < bench-out/report.json)"
+      - name: FR9 posed body through a shell map (cost of posing, picture for the judges)
+        run: |
+          "$VPY" -m orrunrender.bench.shell --device cuda:0 --out bench-out | tee bench-out/fr9_shell.txt
+          { echo '### FR9 shell map'; echo '```'; cat bench-out/fr9_shell.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         if: always()
         with:

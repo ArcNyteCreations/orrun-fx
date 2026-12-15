@@ -141,6 +141,26 @@ def _layout_find():
     return list(layout.lookup(st, 0, q, cells))
 
 
+def _edges():
+    from orrunfx.unified import bricks
+
+    L = bricks.BrickStore.from_field(_field(), 0.04).levels[0]
+    return [L.edge_cell, L.edge_planes]
+
+
+def _tile_lsq():
+    from orrunfx.unified import colour_quality as Q
+
+    rng = np.random.default_rng(3)
+    n, r = 4000, 4
+    t = rng.integers(0, 20, n)
+    tx, ty = rng.uniform(0, r, n), rng.uniform(0, r, n)
+    idx, w = Q._bilerp(tx, ty, r)
+    idx = idx + (t * r * r).astype(np.int32)[:, None]
+    c = rng.uniform(0, 255, (n, 3)).astype(np.float32)
+    return Q.lsq(idx, w, c, np.full((20 * r * r, 3), 128, np.float32), 30, 0.02, r * r)
+
+
 def _apron():
     from orrunfx.unified import bricks
 
@@ -176,6 +196,8 @@ CALLS = {
     "brick_index": lambda t: _layout_index(),
     "brick_find": lambda t: _layout_find(),
     "brick_apron": lambda t: _apron(),
+    "brick_edges": lambda t: _edges(),
+    "tile_lsq": lambda t: _tile_lsq(),
 }
 
 
