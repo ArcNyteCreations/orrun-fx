@@ -2604,8 +2604,10 @@ class MainWindow(QMainWindow):
         """The artist's viewport as they see it (their camera, their timeline frame), as a PNG for an agent."""
         from ..render import preview
 
+        from .view_image import view_image
+
         w, _ = preview.clamp_size(width, None)
-        img = self.viewport.grab().toImage()
+        img = view_image(self.viewport)
         if img.width() > w:
             img = img.scaledToWidth(w, Qt.SmoothTransformation)
         shown = self.slider.value()
@@ -2812,8 +2814,11 @@ class MainWindow(QMainWindow):
 
     def view_thumbnail(self):
         """A picture of the viewport as it is now (for the start screen's recent scenes)."""
-        v = self.viewport
-        return v.grabFramebuffer() if hasattr(v, "grabFramebuffer") else v.grab()
+        from PySide6.QtGui import QPixmap
+
+        from .view_image import view_image
+
+        return QPixmap.fromImage(view_image(self.viewport))
 
     # -- start screen ------------------------------------------------------------------------------
     def pc_checks(self) -> list:
@@ -2875,10 +2880,12 @@ class MainWindow(QMainWindow):
         """The window as it looks now, viewport included (a plain grab leaves a GPU viewport black)."""
         from PySide6.QtGui import QPainter
 
+        from .view_image import pushes_frames, view_image
+
         pm = self.grab()
-        if hasattr(self.viewport, "grabFramebuffer") and self.viewport.isVisible():
+        if pushes_frames(self.viewport) and self.viewport.isVisible():
             p = QPainter(pm)
-            p.drawImage(self.viewport.mapTo(self, self.viewport.rect().topLeft()), self.viewport.grabFramebuffer()
+            p.drawImage(self.viewport.mapTo(self, self.viewport.rect().topLeft()), view_image(self.viewport)
                         .scaled(self.viewport.size(), Qt.IgnoreAspectRatio, Qt.SmoothTransformation))
             p.end()
         return pm

@@ -101,7 +101,9 @@ invalid-type-form = "ignore"
 # packages/splatchar: anatomical characters (body field, skin and fat sim, splats), imported with its
 # history from ToraEch/Anatomical-splat-character. The app starts depending on it in phase M2
 # (docs/characters/orrun-fx-merge-plan.md); until then it is tested on its own by char-ci.
-members = ["packages/splatchar"]
+# experimental/orrun-render: Orrun Render (the Slang renderer, orrunrender.slang, and the Warp one), which the
+# Vulkan viewport and render_picture use; frozen into orrunfx.exe when installed (packaging/orrunfx.spec).
+members = ["packages/splatchar", "experimental/orrun-render"]
 
 [tool.coverage.report]
 # Warp kernels and device functions are compiled, never run as Python, so coverage cannot see them;

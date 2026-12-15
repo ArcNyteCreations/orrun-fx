@@ -39,6 +39,24 @@ hidden += h
 if importlib.util.find_spec("splatchar") is not None:
     datas += collect_data_files("splatchar", includes=["data/*.json", "data/NOTICE.md"])
     hidden += collect_submodules("splatchar", filter=lambda n: not n.startswith("splatchar.mcp_server"))
+# Orrun Render (experimental/orrun-render) and SlangPy: the Slang renderer and viewport. orrunrender ships as
+# .py (its Warp kernels compile from source) with its data tables and the .slang shaders next to
+# orrunrender/slang/renderer.py; slangpy brings the Slang compiler and its own Slang modules. Slang looks for
+# its glslang helper next to the app's libraries, not inside slangpy/, so that one is copied up as well.
+# (Checked by experimental/orrun-render/tools/slang/freeze_check.spec on the 4090.)
+if importlib.util.find_spec("orrunrender") is not None:
+    import glob
+
+    rr = os.path.dirname(importlib.util.find_spec("orrunrender").origin)
+    datas += [(os.path.join(rr, "data"), os.path.join("orrunrender", "data"))]
+    datas += [(f, os.path.join("orrunrender", "slang")) for f in glob.glob(os.path.join(rr, "slang", "*.slang"))]
+    hidden += collect_submodules("orrunrender", filter=lambda n: not n.startswith("orrunrender.bench"))
+    d, b, h = collect_all("slangpy")
+    datas += d
+    binaries += b
+    hidden += h
+    spy_dir = os.path.dirname(importlib.util.find_spec("slangpy").origin)
+    binaries += [(f, ".") for f in glob.glob(os.path.join(spy_dir, "*slang-glslang*"))]
 # Precompiled GPU kernels for the solvers (core/gpu_kernels.py, recorded nightly by sim-kernels.yml and put in
 # packaging/build/kernels by windows-app.yml): copied into Warp's cache on first start, so a first simulation
 # loads machine code instead of compiling. The sources still ship: Warp finds a binary by their hash.
@@ -63,7 +81,7 @@ a = Analysis(  # noqa: F821
     hiddenimports=hidden,
     excludes=["tkinter", "matplotlib", "pytest"],
     # Warp compiles kernels from their Python source, so packages that define kernels ship as .py files
-    module_collection_mode={"warp": "py", "newton": "py", "orrunfx": "py", "splatchar": "py"},
+    module_collection_mode={"warp": "py", "newton": "py", "orrunfx": "py", "splatchar": "py", "orrunrender": "py"},
 )
 pyz = PYZ(a.pure)  # noqa: F821
 exe = EXE(  # noqa: F821
