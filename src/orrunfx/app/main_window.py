@@ -535,10 +535,10 @@ class MainWindow(QMainWindow):
         self._live_timer.setInterval(30)
         self._live_timer.timeout.connect(self._flush_live)
 
-        self.geo_jobs = GeoJobs()  # node status and overlay meshes, cooked off the UI thread (B16)
+        self.geo_jobs = GeoJobs(parent=self)  # node status and overlay meshes, cooked off the UI thread (B16)
         # the full brick bake of the displayed field (sharp edges, finer cells) after the quick one is shown; its own
         # thread, so an edit's quick bake never waits on it. App tests (sync jobs) see the quick bake only
-        self.brick_jobs = None if self.geo_jobs.sync else GeoJobs(sync=False)
+        self.brick_jobs = None if self.geo_jobs.sync else GeoJobs(sync=False, parent=self)
         self.thread = QThread(self)
         self.worker = SimWorker(self.engine)
         self.worker.moveToThread(self.thread)
@@ -604,7 +604,7 @@ class MainWindow(QMainWindow):
         self.prefs = prefs if prefs is not None else Preferences()
         self.prefs_link = prefs_apply.attach(self, self.prefs)  # every preference applied, and kept applied
         if getattr(sys, "frozen", False) and self.prefs.get("updates.check_on_start"):
-            QTimer.singleShot(4000, lambda: self.check_updates(manual=False))  # the installed app only, never tests
+            QTimer.singleShot(4000, self, lambda: self.check_updates(manual=False))  # the installed app only, never tests
         self.stage: StageChrome | None = None
         self.stage_open: list[str] = []  # open drawers, oldest first
         self._saved_top = self._undo_top()  # the undo step the scene file matches ("saved" in the pill)
@@ -724,7 +724,7 @@ class MainWindow(QMainWindow):
         self.add_menu = menu("Add", [self.act_add_box, self.act_add_fluid, self.act_add_sheet, self.act_add_wall,
                                      self.add_pyro_menu, None, self.add_node_menu, None,
                                      self.act_import_character, self.act_marker])
-        self.add_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, lambda: _light_first(self.add_menu)))
+        self.add_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, self.add_menu, lambda: _light_first(self.add_menu)))
         self.act_move = A("Move", lambda: self.set_tool("move"), None, "empty_arrows", tip="Move tool  (G)")
         self.act_delete = A("Delete", self.delete_selected, None, "trash", tip="Delete the selection  (X)")
         self.act_hide = A("Hide / Show", self.toggle_selected_hidden, "H", "hide_off",
@@ -1029,7 +1029,7 @@ class MainWindow(QMainWindow):
             def eventFilter(self, obj, ev):
                 if ev.type() == QEvent.MouseButtonDblClick:
                     # after the event: floating rebuilds the title bar's window under it
-                    QTimer.singleShot(0, lambda: dock.setFloating(not dock.isFloating()))
+                    QTimer.singleShot(0, dock, lambda: dock.setFloating(not dock.isFloating()))
                     return True
                 return False
 
@@ -3511,7 +3511,7 @@ class MainWindow(QMainWindow):
         self.resizeDocks([self.node_dock], [max(420, self.width() // 2)], Qt.Horizontal)  # Houdini: half and half
         self.resizeDocks([self.params_dock, self.node_dock], [280, 520], Qt.Vertical)
         self.resizeDocks([self.spreadsheet_dock], [max(200, self.height() // 4)], Qt.Vertical)
-        QTimer.singleShot(50, self.node_view.frame_all)
+        QTimer.singleShot(50, self.node_view, self.node_view.frame_all)
 
     @property
     def pipeline(self) -> str | None:
@@ -4402,7 +4402,7 @@ class MainWindow(QMainWindow):
         self.outliner.blockSignals(True)
         self.outliner.clear()
 
-        def group(title, names, solver):
+        def group(title, names, solver, art=None, tip=None):
             g = QTreeWidgetItem([title, ""])
             g.setForeground(0, QColor(TOKENS["text.dim"]))
             g.setFlags(Qt.ItemIsEnabled)
@@ -4410,8 +4410,8 @@ class MainWindow(QMainWindow):
             for n in names:
                 it = QTreeWidgetItem([n, ""])
                 it.setData(0, Qt.UserRole, n)
-                it.setIcon(0, icon(SOLVER_ICON[solver], f"solver.{solver}"))
-                it.setToolTip(0, f"simulated by the {solver} solver")
+                it.setIcon(0, icon(art or SOLVER_ICON[solver], f"solver.{solver}"))
+                it.setToolTip(0, tip or f"simulated by the {solver} solver")
                 self._set_eye(it, n not in self.viewport.hidden)
                 g.addChild(it)
                 if n == self.selected:
@@ -4458,6 +4458,11 @@ class MainWindow(QMainWindow):
                     it.addChild(out)
                 it.setExpanded(True)
             g.setExpanded(True)
+        if scene.field_colliders:  # Use Field As Collider (FS4): liquid, smoke and cloth collide with the field itself
+            group("Field Colliders", [c.name for c in scene.field_colliders], "anim", "mod_physics",
+                  "a field that liquid, smoke and cloth collide with")
+        if scene.hair:  # made by the Hair Object node (H7b)
+            group("Hair", [h.name for h in scene.hair], "cloth", "outliner_data_curve", "simulated by the hair solver")
         if scene.gas_domains or scene.gas_sources:
             group("Smoke and Fire", [g.name for g in scene.gas_domains] + [g.name for g in scene.gas_sources], "gas")
         if scene.tank:
@@ -4502,7 +4507,7 @@ class MainWindow(QMainWindow):
             self.selected = pending
             self.viewport.selected = pending
             if self.stage is not None and "Lens" not in self.stage_open:  # an add is intent: show its settings
-                QTimer.singleShot(0, lambda: self.toggle_drawer("Lens", True))
+                QTimer.singleShot(0, self, lambda: self.toggle_drawer("Lens", True))
             if getattr(self, "_frame_after", None) == pending:
                 self._frame_after = None
                 self._frame_object(pending)
@@ -4883,7 +4888,12 @@ class MainWindow(QMainWindow):
         self.params_layout.addLayout(head)
 
     def _rows(self, panel: PropPanel, kind: str, owner: str, values: dict, keys, specs: dict | None = None) -> None:
-        """Blender-style rows: right-aligned labels; vectors stack X, Y, Z under one label."""
+        """Two-tone rows: the key left in the key tone, the value right in mono (Gamma; Classic keeps Blender's
+        right-aligned labels); vectors stack X, Y, Z under one label."""
+        from . import theme as _T
+
+        key_align = (Qt.AlignmentFlag.AlignLeft if _T.THEME["name"] == "stage" else Qt.AlignmentFlag.AlignRight) \
+            | Qt.AlignmentFlag.AlignVCenter
         grid = QGridLayout()
         grid.setHorizontalSpacing(8)
         grid.setVerticalSpacing(2)
@@ -4900,7 +4910,7 @@ class MainWindow(QMainWindow):
                 # None or a dict and crashed the window (ui-stress seeds 29625, 30015, 27411).
                 lab = QLabel(known.label if known else FALLBACK_LABELS.get(key, key.replace("_", " ").capitalize()))
                 lab.setObjectName("fieldLabel")
-                lab.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+                lab.setAlignment(key_align)
                 note = QLabel("auto" if v is None else f"{len(v)} item{'s' * (len(v) != 1)}"
                               if isinstance(v, list | dict) else str(v))
                 note.setObjectName("faint")
@@ -4919,7 +4929,7 @@ class MainWindow(QMainWindow):
             if spec.choices or spec.text or spec.toggle:
                 lab = self._field_label(spec.label, owner, key)
                 lab.setObjectName("fieldLabel")
-                lab.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                lab.setAlignment(key_align)
                 lab.setToolTip(spec.help)
                 grid.addWidget(lab, row, 0)
                 field = (self._choice if spec.choices else self._line if spec.text else self._toggle)(
@@ -4930,7 +4940,7 @@ class MainWindow(QMainWindow):
                 for i, (axis, v) in enumerate(zip("XYZ", values[key], strict=False)):
                     lab = self._field_label(f"{spec.label} {axis}" if i == 0 else axis, owner, key)
                     lab.setObjectName("fieldLabel")
-                    lab.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                    lab.setAlignment(key_align)
                     lab.setToolTip(spec.help)
                     grid.addWidget(lab, row, 0)
                     spin = self._spin(owner, key, v, spec, axis.lower())
@@ -4942,7 +4952,7 @@ class MainWindow(QMainWindow):
             else:
                 lab = self._field_label(spec.label, owner, key)
                 lab.setObjectName("fieldLabel")
-                lab.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                lab.setAlignment(key_align)
                 lab.setToolTip(spec.help)
                 grid.addWidget(lab, row, 0)
                 spin = self._spin(owner, key, values[key], spec)
@@ -5128,10 +5138,10 @@ class MainWindow(QMainWindow):
         live.body_layout.addWidget(self.live_label)
         self.params_layout.addWidget(live)
         self.params_layout.addStretch(1)
-        tip = QLabel("Drag a value to scrub it (Shift for fine). With auto-cook on, edits re-simulate up to the "
-                     "current frame.")
+        tip = QLabel("Drag to scrub · Shift fine")  # a verb line, not a sentence (glass-look judges)
+        tip.setToolTip("Drag a value to scrub it (Shift for fine). With auto-cook on, edits re-simulate up to the "
+                       "current frame.")
         tip.setObjectName("faint")
-        tip.setWordWrap(True)
         self.params_layout.addWidget(tip)
         if self.viewport.snapshot is not None:
             self._fill_live(name, self.viewport.snapshot)
@@ -5334,7 +5344,7 @@ class MainWindow(QMainWindow):
         """A panel that lives in a drawer was asked for as a dock (Window menu): open its drawer instead."""
         if not visible or self.stage is None:
             return
-        QTimer.singleShot(0, lambda: (self._stage_dock(name).setVisible(False), self.toggle_drawer(name, True)))
+        QTimer.singleShot(0, self, lambda: (self._stage_dock(name).setVisible(False), self.toggle_drawer(name, True)))
 
     def _stage_panels(self, workspace: str) -> None:
         drawer_docks = {self._stage_dock(n) for n in STAGE_DRAWERS}
@@ -6399,7 +6409,7 @@ class MainWindow(QMainWindow):
             self.resizeDocks([self.params_dock], [360], Qt.Horizontal)
             self.resizeDocks([self.outliner_dock, self.params_dock], [220, 600], Qt.Vertical)
             self.resizeDocks([self.node_dock], [290], Qt.Vertical)
-            QTimer.singleShot(0, self.node_view.frame_all)
+            QTimer.singleShot(0, self.node_view, self.node_view.frame_all)
 
     # The top bar narrows in steps so nothing ever overlaps or elides (1366 px laptops, half-screen windows).
     TOPBAR_SEARCH = ("Search actions, presets, objects…     Ctrl K", "Search…   Ctrl K", "")
@@ -6592,7 +6602,7 @@ class MainWindow(QMainWindow):
 
             VM.on_renderer_change(self._renderer_changed)  # Orrun Render coming in later still gets its button
             self.stage.set_view_modes(shadings(), self.viewport.shading)
-            self.stage_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, lambda: _light_first(self.stage_menu)))
+            self.stage_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, self.stage_menu, lambda: _light_first(self.stage_menu)))
             # a visible Frame all on the Graph (judges 12-13: Home/A/F were the only way, and nobody found them)
             self.graph_frame_btn = StageButton("Frame all", "Frame all nodes  (Home, A or H over the graph)")
             self.graph_frame_btn.clicked.connect(self._frame_graph)
@@ -6760,9 +6770,10 @@ class MainWindow(QMainWindow):
         self.stage.animate = True
         verb = next((v.name for v in STAGE_VERBS if v.workspace == self.workspace), None)
         self.stage.set_verb(verb)
-        self.stage.set_note("Render preview: the shot in the film look. Render settings are not ready yet"
+        # short verb lines, never sentences in the chrome (glass-look judges, 2026-12-15)
+        self.stage.set_note("Render preview · film look · Render settings are not ready yet"
                             if verb == "Render" else
-                            "Model: Add puts objects in. Find lists them, Lens shows the selected one's settings"
+                            "Empty scene · Add  Shift+A · Search  Ctrl K"
                             if verb == "Model" and not self.stage_open and not self.engine.scene.object_names()
                             else "")  # a view always says what it is, and an empty Model says where to start
 

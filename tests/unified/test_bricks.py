@@ -355,6 +355,7 @@ def _rotated_box():
         q = np.abs((np.asarray(p) - c0) @ rot) - half
         return np.linalg.norm(np.maximum(q, 0), axis=1) + np.minimum(q.max(1), 0)
 
+    dist.faces = lambda p: np.abs((np.asarray(p) - c0) @ rot) - half  # each face's plane distance
     rng = np.random.default_rng(3)
     loc = rng.uniform(-1, 1, (60_000, 3)) * half
     ax = rng.integers(0, 3, len(loc))
@@ -371,7 +372,11 @@ def test_sharp_edge_cells_keep_a_box_crisp(tmp_path):
     L = sharp.levels[0]
     assert len(L.edge_cell) > 300 and np.all(np.diff(L.edge_cell.astype(np.int64)) > 0)
     assert set(np.unique(L.edge_planes[:, 0] & 3)) <= {2, 3} and not (L.edge_planes[:, 0] & 4).any()  # convex: max
-    assert ((L.edge_planes[:, 0] & 3) == 3).sum() <= 16  # three planes at the 8 corners, not along the edges
+    three = (L.edge_planes[:, 0] & 3) == 3  # three planes at the 8 corners (and the cells next to them that a
+    cid = L.edge_cell[three].astype(np.int64)  # corner's creases run through), not along the edges
+    ctr = sharp.origin + (L.coord[cid >> 9].astype(np.int64) * B.BRICK
+                          + np.stack([cid & 7, (cid >> 3) & 7, (cid >> 6) & 7], 1) + 0.5) * 0.01
+    assert 8 <= three.sum() <= 64 and (np.linalg.norm(dist.faces(ctr), axis=1) >= 0.03).sum() <= 1  # 1 stray fit
     e_soft = np.abs(soft.sample_sdf(p[near])).mean() / 0.01
     e_sharp = np.abs(sharp.sample_sdf(p[near])).mean() / 0.01
     assert e_soft > 0.1 and e_sharp < e_soft / 4

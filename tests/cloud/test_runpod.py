@@ -29,7 +29,8 @@ def test_runner_spec_is_ephemeral_and_self_limiting():
     assert spec["gpu"] == {"id": "NVIDIA GeForce RTX 4090", "count": 1, "minCudaVersion": runpod.MIN_CUDA}
     assert spec["stopAt"] == "2026-12-11T10:45:00Z"
     assert spec["restarts"] == {"policy": "NEVER", "terminateOnExit": True}
-    assert spec["env"] == {"GH_REPO": "o/r", "GH_RUNNER_LABEL": "runpod-1-1", "GH_RUNNER_TOKEN": "SECRET-123"}
+    assert spec["env"] == {"GH_REPO": "o/r", "GH_RUNNER_LABEL": "runpod-1-1", "GH_RUNNER_TOKEN": "SECRET-123",
+                           "NVIDIA_DRIVER_CAPABILITIES": "all"}  # all: Vulkan for the Slang renderer checks
     script = spec["cmd"][0]
     assert "--ephemeral" in script and "unset GH_RUNNER_TOKEN" in script
     assert "SECRET-123" not in script  # token only travels as an env var

@@ -158,6 +158,13 @@ class RigControls:
         self.flesh: LiveFlesh | None = None
         self.blend = 1.0  # how far Apply goes toward a library pose (the Lens slider)
         self.closed = False  # the window is closing: the live flesh is gone for good
+        from PySide6.QtCore import QObject
+
+        from .ui_results import UiResults
+
+        # RigControls is not a QObject: this child of the window carries the live flesh's results, so Qt drops
+        # them with the window (issue 388), and each new LiveFlesh supersedes the last one's queued meshes
+        self.results = UiResults(window if isinstance(window, QObject) else None, name="pose-results")
         gone = getattr(window, "destroyed", None)
         if gone is not None:  # a window deleted without closeEvent (test teardown) stops the flesh too (issue 388)
             gone.connect(lambda *_: self.shutdown())
@@ -166,6 +173,9 @@ class RigControls:
         """The window is closing: stop the live flesh so nothing reaches a torn-down window."""
         self.closed = True
         self.flesh_on = False
+        results = getattr(self, "results", None)
+        if results is not None and _alive(results):
+            results.close()
         if self.flesh is not None:
             self.flesh.close()
             self.flesh = None
@@ -324,7 +334,7 @@ class RigControls:
         if self.flesh is None or not self.flesh.serves(self.name, obj):
             if self.flesh is not None:
                 self.flesh.close()
-            self.flesh = LiveFlesh(self.name, obj, self._flesh_ready)
+            self.flesh = LiveFlesh(self.name, obj, self._flesh_ready, self.results)
             self.w.notice(NAMES["flesh_wait"], 3000)
         import dataclasses
 
@@ -627,13 +637,10 @@ class LiveFlesh:
     Muscle activation (keyed channels, or the motion's effort) is worked out here, off the UI thread, from a
     copy of the scene character. Nothing here touches the scene or undo."""
 
-    def __init__(self, name: str, obj: dict, ready):
+    def __init__(self, name: str, obj: dict, ready, results=None):
         import threading
 
-        from PySide6.QtCore import QObject, Signal
-
-        class _Bridge(QObject):
-            done = Signal()
+        from .ui_results import UiResults
 
         self.name = name
         self.package = obj["package"]
@@ -646,9 +653,11 @@ class LiveFlesh:
         self.done = 0  # the newest of them the mesh shows
         self.done_at = 0.0  # perf_counter time that mesh came back
         self.device = _flesh_device()
-        self._bridge = _Bridge()
+        # meshes reach the UI thread through the window's UiResults (queued, dropped once the window or a newer
+        # LiveFlesh took over); a LiveFlesh made without one (tests) gets its own
+        self._results = results if results is not None else UiResults(name=f"live-flesh-{name}")
+        self._job = self._results.job("live-flesh")
         self._ready = ready
-        self._bridge.done.connect(self._deliver)
         self._want = None
         self._ghost_want: list | None = None
         self.ghosts: list[tuple[str, dict]] = []  # (token, mesh) of the onion skins asked for last
@@ -683,10 +692,6 @@ class LiveFlesh:
             self._stop = True
             self._ready = None
             self._cv.notify()
-        try:
-            self._bridge.done.disconnect()
-        except (RuntimeError, TypeError):
-            pass
 
     def _deliver(self) -> None:
         """On the UI thread: hand a finished mesh to ``ready`` unless closed meanwhile."""
@@ -695,13 +700,12 @@ class LiveFlesh:
             ready()
 
     def _emit(self) -> bool:
-        """Signal a finished mesh, unless closed (checked under the lock ``close`` takes, so no signal is sent
-        after ``close`` returns). False when closed."""
+        """Post a finished mesh to the UI thread, unless closed (checked under the lock ``close`` takes, so
+        nothing is posted after ``close`` returns). False when closed or the window's results are closed."""
         with self._cv:
             if self._stop:
                 return False
-            self._bridge.done.emit()
-        return True
+            return self._results.post(self._deliver, kind="live-flesh", job=self._job)
 
     def _pose_ghosts(self, proc, build, ghosts) -> None:
         out = []

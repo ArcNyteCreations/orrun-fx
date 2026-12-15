@@ -1,0 +1,55 @@
+{
+ "recipe_source_seconds": 2.2,
+ "pattern": {
+  "l_index": "radial_loop",
+  "l_middle": "radial_loop",
+  "l_pinky": "whorl",
+  "l_ring": "ulnar_loop",
+  "l_thumb": "ulnar_loop",
+  "r_index": "whorl",
+  "r_middle": "ulnar_loop",
+  "r_pinky": "ulnar_loop",
+  "r_ring": "ulnar_loop",
+  "r_thumb": "whorl"
+ },
+ "minutiae": 384,
+ "creases": 128,
+ "ridge_breadth_mm": 0.47,
+ "procedural_vs_baked": {
+  "store_bricks": 1989,
+  "store_seconds": 8.0,
+  "views": {
+   "nail_fold": {
+    "reference_bricks": 32341,
+    "reference_seconds": 1769.9,
+    "procedural_seconds": 12.6,
+    "baked_seconds": 6.0,
+    "plain_seconds": 0.4,
+    "compared_pixels": 65498,
+    "flip": 0.0373,
+    "flip_without_recipe": 0.0879,
+    "hit_depth_mm": {
+     "p50": 0.0004,
+     "p99": 0.0027
+    }
+   }
+  },
+  "reference_cell_mm": 0.025
+ },
+ "continuity": {
+  "lines": 200,
+  "largest_jump_mm": 0.01459,
+  "jump_over_slope_bound": 0.291
+ },
+ "bounds": {
+  "samples": 62489,
+  "deepest_over_bound": 0.8311,
+  "steepest_over_bound": 0.3837,
+  "outside_depth_bound": 0,
+  "outside_slope_bound": 0
+ },
+ "bytes_per_brick": {
+  "all": 1398.1,
+  "recipe": 195.3
+ }
+}

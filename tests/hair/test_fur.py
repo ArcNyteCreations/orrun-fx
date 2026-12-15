@@ -129,8 +129,8 @@ def test_fur_node_shows_an_even_pick_and_exports_every_fibre(tmp_path):
     assert 4000 <= len(st) <= 5400  # the shown fibres, widened
     assert st.width.max() > 2 * kind("fur").radius_root
     assert np.allclose(st.prim_extra["melanin"], 0.6)
-    res = e.export_hair_splats("coat", str(tmp_path / "coat.npz"))
-    assert res["fibres"] == 40_000
+    res = e.export_hair("coat", str(tmp_path / "coat.usda"))
+    assert res["curves"] == 40_000
 
 
 def test_fur_node_refuses_guides_from_another_skin():
