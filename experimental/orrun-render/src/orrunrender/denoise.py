@@ -60,7 +60,7 @@ def temporal_kernel(
     pos: wp.array(dtype=wp.vec3), nrm: wp.array(dtype=wp.vec3), alb: wp.array(dtype=wp.vec3),
     h_irr: wp.array(dtype=wp.vec3), h_alb: wp.array(dtype=wp.vec3), h_len: wp.array(dtype=float),
     h_pos: wp.array(dtype=wp.vec3), h_nrm: wp.array(dtype=wp.vec3),
-    ins: wp.array(dtype=int), to_prev: wp.array(dtype=wp.mat44),
+    ins: wp.array(dtype=int), to_prev: wp.array(dtype=wp.mat44), prv: wp.array(dtype=wp.vec3),
     p_cam: wp.vec3, p_right: wp.vec3, p_up: wp.vec3, p_fwd: wp.vec3, p_tan: float, has_prev: int,
     c_cam: wp.vec3, c_right: wp.vec3, c_up: wp.vec3, c_fwd: wp.vec3, c_tan: float,
     width: int, height: int, max_history: float, plane_tol: float, spike: float,
@@ -96,6 +96,8 @@ def temporal_kernel(
     np_ = n
     if has_prev != 0 and hit:
         k = ins[pix]
+        if k == -2:  # FR9 (field_gpu.SHELL_PIX): a posed body's point carries its own previous position; its
+            xp = prv[pix]  # normal then is compared as it is now (a turning patch may restart its history)
         if k >= 0:
             m = to_prev[k]
             xp = wp.transform_point(m, x)
@@ -302,6 +304,7 @@ class Denoiser:
         # FR4: which field instance each pixel shows and the instances' motion (a renderer without fields: none)
         self._no_ins = wp.full(npix, -1, dtype=int, device=dev)
         self._no_motion = wp.array(np.eye(4, dtype=np.float32)[None], dtype=wp.mat44, device=dev)
+        self._no_prv = wp.zeros(npix, dtype=wp.vec3, device=dev)
 
     def reset(self) -> None:
         self.prev = None
@@ -320,7 +323,8 @@ class Denoiser:
             pc = (*self.prev, 1)
         wp.launch(temporal_kernel, dim=npix, device=dev, inputs=[
             r.accum, 1.0 / max(r.samples, 1), g.pos, g.nrm, g.alb, self.h_irr, self.h_alb, self.h_len,
-            self.h_pos, self.h_nrm, getattr(g, "ins", self._no_ins), getattr(r, "field_prev", self._no_motion), *pc, wp.vec3(*pos), wp.vec3(*right), wp.vec3(*up), wp.vec3(*fwd), float(tan_half),
+            self.h_pos, self.h_nrm, getattr(g, "ins", self._no_ins), getattr(r, "field_prev", self._no_motion),
+            getattr(g, "prv", self._no_prv), *pc, wp.vec3(*pos), wp.vec3(*right), wp.vec3(*up), wp.vec3(*fwd), float(tan_half),
             w, h, self.max_history, self.plane_tol, self.spike, self.o_irr, self.o_alb, self.o_len, self.dem])
         cam_v = wp.vec3(*pos)
         if not self.feedback or self.passes == 0:

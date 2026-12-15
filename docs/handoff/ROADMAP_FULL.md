@@ -99,7 +99,7 @@ the 4090; Lit viewport mode stays the weak-GPU fallback.
 | S2 | Splats as chunks, BVH per chunk under a top-level BVH, swap chunks as camera moves | Done (PR 295, fixes 312, 318) |
 
 **Unified field (U4), owner's go Dec 14:** the renderer reads field bricks directly in both modes (real-time
-viewport and film-quality finals); splats are import and export only (owner's decision, Dec 14): no splat viewport, fallback or storage path. Plan doc
+viewport and film-quality finals); splats stay as the weak-GPU fallback and export format. Plan doc
 https://claude.ai/artifact/Rm9hSWeeWVJgY1HgYY4Tk7, note `docs/handoff/notes/renderer-field.md`.
 | Phase | What | State |
 |---|---|---|
@@ -111,13 +111,13 @@ https://claude.ai/artifact/Rm9hSWeeWVJgY1HgYY4Tk7, note `docs/handoff/notes/rend
 | FR5 | Viewport straight from bricks (LOD by footprint, dithered; no splat fallback: splats are import/export only, owner Dec 14); 1080p 30 fps on the 4090 | |
 | FR6 | Film mode on the field: per-surface skin (six skin parameters as 16-bit brick channels, bake, read; never uniform per material), skin detail from recipe channels as hit-time displacement (baked ~0.05 mm regions for freeze/export/reference), SSS by distance sign on the displaced field, volumes by delta tracking, EXR passes | |
 | FR8 | Strand hair primitive hit directly (curve BVH, Huang BSDF), vellus hair; no splat-hair path (owner Dec 14) | |
-| FR9 | Posed and simulated bodies: rest-space store traced through a posed prism-tet shell (shell maps), blended deformation-gradient normals, rest-space SSS and caches, shell motion vectors | |
+| FR9 | Posed and simulated bodies: rest-space store traced through a posed prism-tet shell (shell maps), blended deformation-gradient normals, rest-space SSS and caches, shell motion vectors | Built on branch 29w7i9 (on FR6): GPU = CPU reference on a bent finger; no tet facets in shading; Loop-subdivided shell (kinks ~3 um); caches and motion follow the shell |
 | FR7 | = R8 hero gate plus the finger macro gate (photoreal close-up with vellus hair, vs a photo and Mitsuba 3); runs after FR8 and FR9; owner decides promotion | |
 
 **Open work, in order:**
 1. Make `rays 1` the default (all four scenes pass the moving gate with it).
 2. **S2b:** kernels read compact 20-byte splat records; sparse hair/skin/SSS side tables; light cache on
-   swapped chunks; read the `hair/` sub-stream. (Dropped: splats are import and export only (owner's decision, Dec 14): no splat viewport, fallback or storage path. Was held by the unified-field hold list: no splat-only renderer
+   swapped chunks; read the `hair/` sub-stream. (Held by the unified-field hold list: no splat-only renderer
    features after S2: U1 is approved and the renderer moves to reading the field; S2b is core streaming, check
    with the owner.)
 3. N10 leftovers: mixed pixels (wall under sheet edge) reproject with wall depth; wall/sky edge aliasing; dark
@@ -152,20 +152,18 @@ investigating this now.
   texture re-bake at 46-60% of the texture's memory (about 40-100 B a brick). PBR maps measured in U1 (below).
 - **U1 approved by the owner Dec 14** ("I'm sold"), with renderer work to support it; each in its own thread.
   Phases U1 brick store on `orrunfx.stream/1`, U2 views from bricks, U3 solvers write back
-  (replace FS2/pyro/destruction bridges), U4 renderer reads the field (+ viewport straight from bricks at 30 fps on a
-  4090; splats are import and export only (owner's decision, Dec 14): no splat viewport, fallback or storage path), U5 neural detail codes (compression only, with a
+  (replace FS2/pyro/destruction bridges), U4 renderer reads the field (+ viewport straight from bricks, splats
+  dropped at 30 fps on a 4090 except weak-GPU fallback/export), U5 neural detail codes (compression only, with a
   no-neural setting), U6 field language (own DSL, Warp first, MLIR later).
 - U1 must support instance references (forests), user-defined custom channels (e.g. mana), edits as
   non-destructive layers. **U1 built** (`orrunfx.unified.bricks`): u8 narrow-band distance, levels, BC7/BC5/BC4
   surface tiles, custom channels, layers incl. sculpt offsets, instances (52 B), stream/1 folders (kind
   "bricks"); ~700 B a brick in memory and ~900 B on disk with colour, roughness/metal and normals on U0's
-  objects. ORM is not one BC7 tile (1-3 dB lost): roughness + metal BC5, occlusion BC4 when wanted.
-  **U2 built** (`orrunfx.unified.views`): splats (for export only), quads, particles, strands from bricks on demand; 2.4-2.7 us a
-  splat on 4 CPUs (target 6), posing as a deform view (0.3 us a splat, was 6.4), Field Views node. Nature plan: botany-rule growth (port Infinigen rules, BSD-3), PROSPECT-D leaf optics,
+  objects. ORM is not one BC7 tile (1-3 dB lost): roughness + metal BC5, occlusion BC4 when wanted. Nature plan: botany-rule growth (port Infinigen rules, BSD-3), PROSPECT-D leaf optics,
   Poly Haven CC0 scans as gate reference.
 - "Physics as compression" test (idea 2) can now run against U0 numbers.
 - **Hold list** (still in force with U1 approved; held items move into U2 views and U4 renderer): splat/mesh LOD work in Rust, field modeling
-  F5/F7/F8 (F6 can start on U2's quads), new field-solver bridges, splat-only renderer features after S2.
+  F5/F7/F8 (F6 waits for U2), new field-solver bridges, splat-only renderer features after S2.
 
 ### 2.3 Compiled core (Rust) and streaming - Active (on hold for LOD items)
 
@@ -176,8 +174,7 @@ scene format, MCP or solvers).
   (PR 216), streamed points (279), meshes (281), splats out of core + Rust select (290), splat levels in Rust
   (302), boundary hardening B46/B48-B51/B53/B54 (322).
 - Numbers: 10B-scale select 6 ms points / 14 ms mesh; `build_splats` 10M in ~5.7 s, 1.7-2.1 GB peak.
-- Splat streaming and splat LOD are not developed further: splats are import and export only (owner's decision, Dec 14): no splat viewport, fallback or storage path.
-- Open (some on the U1 hold list): `PointLOD.build` per bucket; mesh bucket prep to
+- Open (some on the U1 hold list): `PointLOD.build` per bucket (now the main splat cost); mesh bucket prep to
   Rust; per-face/point attributes on streamed meshes; GL buffer reuse; frustum aspect in compare mode;
   B52 candidates (VDB read/write, OBJ import) once golden-byte tests exist; B50 abi3 wheels for manylinux and
   macOS arm64 (until then nothing may require the core). PR 343 (fuzz target) open.
@@ -189,7 +186,7 @@ Doc `docs/FIELD_MODELING.md`.
 - Done: F1 fields in graph, F2 profiles/greebles/lattices, F3 real materials per part, F4/F4b live GPU view +
   BoxCutter-style tools in Stage; FS1 damage, FS2 melt/erosion/pour/acid, FS3 welds/morph/ice/harden, FS4 field
   colliders, FS5 inner structure (PR 289), FS6 growth: rust/ice/frost/moss/crystals (PR 294).
-- Planned: **F5** splat output, **F6** clean quads with measured gate (U2 built: starts from its quads and edge planes), **F7** GPU meshing,
+- Planned: **F5** splat output, **F6** clean quads with measured gate (waits for U2), **F7** GPU meshing,
   adaptive cells, mesh-to-field, crack fields; **F8** field sculpting (layered sparse clay, tablet pressure,
   sculpt attached relative to base shape). F5/F7/F8 on the U1 hold list.
 - Leftovers: growth reading the scene (ice from spray, frost from gas temp, shade from lights), icicles, salt

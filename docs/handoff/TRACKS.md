@@ -9,8 +9,8 @@ starting the same work (one writer per area).
 
 | Track | Work | PR / state | Next step after it lands |
 |---|---|---|---|
-| Compiled core | Out-of-core splat LOD writer (`stream.build_splats`), Rust `lod_select` chunk tree, Rust mesh clustering and edge dedupe | **PR 290** open | Dropped: splats are import and export only (owner's decision, Dec 14): no splat viewport, fallback or storage path; no more splat LOD work |
-| Compiled core | `splat_levels` in Rust (eigh/reduceat per level; numpy does ~450k splats/s on 4 CPUs) | Dropped (splats are import/export only, Dec 14) | Mesh bucket prep to Rust, per-face/point attrs on streamed meshes, GL buffer reuse |
+| Compiled core | Out-of-core splat LOD writer (`stream.build_splats`), Rust `lod_select` chunk tree, Rust mesh clustering and edge dedupe | **PR 290** open | `splat_levels` to Rust (thread "Speed up splat level building in Rust" was in flight; look for its PR) |
+| Compiled core | `splat_levels` in Rust (eigh/reduceat per level; numpy does ~450k splats/s on 4 CPUs) | In flight, no PR yet | Mesh bucket prep to Rust, per-face/point attrs on streamed meshes, GL buffer reuse |
 | Renderer | S2: trace streamed chunks directly (per-chunk BVH under a top-level BVH, compact 20-B records) | In flight ("Renderer: Trace streamed chunks directly") | Hybrid sphere red -12% (N9 open item), 4090 bench numbers for N9 |
 | Field modeling | FS5 inner structure (wood rings, layers, ribs, rebar, cores) | **PR 289** open | FS6 growth |
 | Field modeling | FS6: rust, ice and frost growing on fields | In flight ("Poly: Grow rust, ice and frost on fields") | FS leftovers (see below), then F5-F8 |
@@ -32,7 +32,7 @@ Transmission passes (288), FS4 colliders (277), drag speed (278, 280).
   node cache (`ORRUNFX_LOD_CACHE*`). Disk node cache and crash-safe checkpoints already exist (PRs 190, 265).
 - Measured: 10B-scale tables select 6 ms (points) / 14 ms (mesh) in Rust; splats 10M build 22 s, ~900 B/splat
   per bucket peak.
-- Next: mesh bucket prep in Rust (no more splat level or splat streaming work: splats are import and export only (owner's decision, Dec 14): no splat viewport, fallback or storage path); streamed mesh attributes; GL buffer reuse; frustum
+- Next: splat_levels in Rust; mesh bucket prep in Rust; streamed mesh attributes; GL buffer reuse; frustum
   aspect in compare mode.
 
 ### Orrun Render - `experimental/orrun-render/`, notes `notes/renderer-*.md`
@@ -102,7 +102,7 @@ Transmission passes (288), FS4 colliders (277), drag speed (278, 280).
 - One adaptive field per object (shape, matter, spectral light, motion) in a sparse tree of 8x8x8-cell bricks,
   read and written by the modeler, every solver and the renderer. Splats, quads, particles and strands are
   throwaway views made from bricks. U0 done (Tora's go, Dec 14); U1 approved by Tora Dec 14 after the colour
-  quality study, with renderer work to support it. U2 approved Dec 14 (built); U3 and later need their own go.
+  quality study, with renderer work to support it. U2 and later need their own go.
 - U0 measured (`python -m orrunfx.unified.baseline`): a surface brick (8x8x8 cells) holds 32 quads on hard
   surfaces, 54 on smooth ones, at any resolution. Target it set: a static surface brick with every channel at most
   1.5 KB in memory (3 B per voxel; the compact splat store costs 1.66 KB a brick on the hard object), at most
@@ -116,7 +116,7 @@ Transmission passes (288), FS4 colliders (277), drag speed (278, 280).
   tile size where memory matters. PBR maps measured in U1: roughness + metal in BC5 (not one BC7 ORM tile, which
   loses 1 to 3 dB), normals in BC5 (0.7-0.9 degrees), occlusion BC4 only when wanted (the path tracer computes it).
 - Hold list (Dec 14; still in force now that U1 is the direction: held work moves into U2 views and U4 renderer): don't start splat/mesh LOD work in Rust (splat_levels,
-  mesh bucket prep, streamed mesh attributes, GL buffer reuse), field modeling F5/F7/F8 (F6 can start on U2's quads), new
+  mesh bucket prep, streamed mesh attributes, GL buffer reuse), field modeling F5/F7/F8 (F6 waits for U2), new
   field-solver bridges (welds from sim contacts, rigid bodies or ZOZO vs fields, moulds) or splat-only renderer
   features after S2. Safe to keep building: Stage UI, CI/security backlog, cloth, hair, rig/animation, gas and
   sparse solvers, the renderer's core, USD/VDB export.
@@ -132,8 +132,8 @@ Transmission passes (288), FS4 colliders (277), drag speed (278, 280).
   `orrunfx.stream/1` folders (kind "bricks") Orrun Render reads with numpy. U0's objects at 512 cells: about
   700 B a brick in memory and 900 B on disk with colour, roughness/metal and normals (1.2 KB / 1.6 KB with
   materials twice as fine as the shape); targets 1.5 KB / 3.5 KB. Textured props import as one store per mesh.
-  **U2 built** (owner's go Dec 14; `orrunfx.unified.views`, UNIFIED_FIELD.md "U2"): splats (export only), quads, particles and strands made from a store on demand (dual contouring on the bricks' corners, sharp edges from the stored planes), 2.4-2.7 us a splat with colour on 4 CPUs (target 6; U0's chain 6.1), quads 2.4 us, posing a deform view (linear blend skin, 0.3 us a splat; was 6.4), instances and levels, regions remade bit-identically; the Field Views node hands them on as geometry.
-- U4 also draws the viewport straight from bricks (solid, x-ray, lit) at 30 fps on a 4090; splats are import and export only (owner's decision, Dec 14): no splat viewport, fallback or storage path. Seam rules and "no pop when entering the shot" rules are in the doc.
+- U4 also draws the viewport straight from bricks (solid, x-ray, lit); at 30 fps on a 4090, splats are dropped
+  except as a weak-GPU fallback and export format. Seam rules and "no pop when entering the shot" rules are in the doc.
 - Nature: plants grow from botany rules (port Infinigen's BSD-3 rules, no Blender dependency) on top of FS6 Field
   Grow; spectral leaf light from PROSPECT-D/PRO; Poly Haven CC0 scans as inputs and gate reference; erosion and an
   ecosystem node. Invented flora: growth can follow any channel, invented pigments, mana drives emission.
