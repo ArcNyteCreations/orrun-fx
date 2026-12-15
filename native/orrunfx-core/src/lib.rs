@@ -424,6 +424,9 @@ fn orrunfx_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(concat::concat_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(bricks::brick_build, m)?)?;
     m.add_function(wrap_pyfunction!(bricks::sdf_eval, m)?)?;
+    m.add_function(wrap_pyfunction!(bricks::brick_index, m)?)?;
+    m.add_function(wrap_pyfunction!(bricks::brick_apron, m)?)?;
+    m.add_function(wrap_pyfunction!(bricks::brick_find, m)?)?;
     m.add_function(wrap_pyfunction!(concat::concat_offset_i64, m)?)?;
     m.add_class::<cache::CacheWriter>()?;
     m.add_class::<cache::CacheReader>()?;

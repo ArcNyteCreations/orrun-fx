@@ -119,6 +119,34 @@ def _sdf_eval():
     return sdf_native.distance(_field())(P64 * 0.3)
 
 
+def _store():
+    from orrunfx.unified import bricks
+
+    return bricks.BrickStore.from_field(_field(), 0.04, use_native=False)
+
+
+def _layout_index():
+    from orrunfx.unified import layout
+
+    ix = layout.index(_store())
+    return [ix.top, *ix.child[1:], ix.edge_slot, ix.edge_bits, ix.edge_first]
+
+
+def _layout_find():
+    from orrunfx.unified import layout
+
+    st = _store()
+    q = np.concatenate([st.levels[0].coord, st.levels[0].coord + 1, [[0, 0, 0], [5000, 0, 0]]])
+    cells = np.stack([np.arange(600) % len(st.levels[0]), (np.arange(600) * 37) % 513], 1)
+    return list(layout.lookup(st, 0, q, cells))
+
+
+def _apron():
+    from orrunfx.unified import bricks
+
+    return bricks.apron(_store())
+
+
 CALLS = {
     "transform_points": lambda t: native.transform_points(P64, np.diag([2.0, 1.0, 0.5]), translate=(1, 2, 3)),
     "unit_rows": lambda t: native.unit_rows(P64.copy()),
@@ -145,6 +173,9 @@ CALLS = {
     "CacheReader": _cache,
     "brick_build": lambda t: _bricks(),
     "sdf_eval": lambda t: _sdf_eval(),
+    "brick_index": lambda t: _layout_index(),
+    "brick_find": lambda t: _layout_find(),
+    "brick_apron": lambda t: _apron(),
 }
 
 

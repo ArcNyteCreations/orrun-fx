@@ -602,12 +602,21 @@ class BrickStore:
         cells += [ref._finest_cell() for ref in self.refs]
         return min(cells) if cells else 1.0
 
-    def apron(self, level: int = 0) -> np.ndarray:
+    def apron(self, level: int = 0, use_native: bool | None = None) -> np.ndarray:
         """(n, 9, 9, 9) uint8 distances [z, y, x] of level ``level``'s bricks with the +1 corners filled in (from
         the neighbour brick, else the coarser level), for a renderer that wants a trilinear read inside one
         brick. Same quantisation as ``sdf``."""
         L = self.levels[level]
         n = len(L)
+        if native.wants("brick_apron", use_native) and all(lv.sdf is not None for lv in self.levels):
+            from .layout import _top_grid
+
+            top0, dims = _top_grid(self)
+            return native._core.brick_apron([np.ascontiguousarray(lv.coord, np.int32) for lv in self.levels],
+                                            [np.ascontiguousarray(lv.sdf, np.uint8) for lv in self.levels],
+                                            [float(x) for x in self.origin], float(self.cell), float(self.band),
+                                            bool(self.dense_top), [int(x) for x in top0], [int(x) for x in dims],
+                                            int(level), float(self.far()))
         out = np.empty((n, 9, 9, 9), np.uint8)
         out[:, :8, :8, :8] = np.asarray(L.sdf).reshape(n, 8, 8, 8)
         g = np.array([(x, y, z) for z in range(9) for y in range(9) for x in range(9)
@@ -1043,6 +1052,11 @@ class BrickStore:
 
 
 # -- sharp edges --------------------------------------------------------------------------------------------------
+def apron(store: BrickStore, level: int = 0, use_native: bool | None = None) -> np.ndarray:
+    """``store.apron(level)``: each brick's 9^3 corners (the compiled core when it has ``brick_apron``)."""
+    return store.apron(level, use_native)
+
+
 def build(model, cell: float, **kw) -> BrickStore:
     """``BrickStore.from_field``: a field model as bricks, built by the compiled core when it can."""
     return BrickStore.from_field(model, cell, **kw)
