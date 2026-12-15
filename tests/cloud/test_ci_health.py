@@ -27,6 +27,16 @@ def _iso(minutes_ago: float) -> str:
 
 # ------------------------------------------------------------------------------------------- workflow rules
 @pytest.mark.parametrize("path", WORKFLOWS, ids=lambda p: p.name)
+def test_jobs_on_our_own_runners_never_start_in_a_cancelled_run(path):
+    """A job on a self-hosted runner (the 4090, the PC, a pod) gated with always() still started after its run was
+    cancelled and held Obelisk for 3 hours (2026-12-15). Use !cancelled() there."""
+    jobs = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("jobs", {})
+    bad = [name for name, job in jobs.items()
+           if "self-hosted" in str(job.get("runs-on", "")) and "always()" in str(job.get("if", ""))]
+    assert not bad, f"{path.name}: self-hosted jobs gated with always(): {bad}"
+
+
+@pytest.mark.parametrize("path", WORKFLOWS, ids=lambda p: p.name)
 def test_every_job_has_a_timeout(path):
     # GitHub's default is 6 hours: a hung job held the PC's runner for 45+ minutes before anyone noticed
     jobs = yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"]
