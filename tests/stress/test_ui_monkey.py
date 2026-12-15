@@ -1243,6 +1243,8 @@ def a_rig_mode(r, w):
         btn = r.choice([box.bind_btn, box.joint_btn, box.key_btn, box.kinematic_btn, box.physical_btn, box.rocks_btn,
                         box.bone_btn, box.ik_btn, box.mirror_btn, box.ikfk_btn, box.autobind_btn,
                         *box.tool_buttons.values(), *box.soft_buttons])  # R2a: bone sub-tools; R2b: soft weights
+        # R2b's soft weight buttons, by name (the coverage check reads names): lock, smooth, mirror, dual quaternion
+        assert set(box.soft_buttons) == {box.lock_btn, box.smooth_btn, box.wmirror_btn, box.dq_btn}
         if btn.isVisible() and btn.isEnabled():
             btn.click()
     elif step == "key":
@@ -1404,6 +1406,41 @@ def a_zones(r, w):
         v.viewport().repaint()
 
 
+N5_NODES = ["gas_volume", "gas_emit", "gas_advect", "gas_buoyancy", "gas_vorticity", "gas_diffuse", "gas_project",
+            "gas_dissipate", "force_wind", "force_fan", "force_point", "force_vortex", "force_drag", "particle_source",
+            "particle_attract", "particle_collide", "particle_kill", "particle_follow_gas"]
+
+
+def a_sim_parts(r, w):
+    """Simulation building blocks (N5): add forces, gas microsolvers and particle operators from the Add menu,
+    chain them into a simulation zone's body, nudge their settings (some past their limits) and scrub, as
+    someone building a spell from parts would."""
+    graph = w.engine.scene.graph or {"nodes": {}}
+    nodes = graph["nodes"]
+    op = r.choice(["add", "add", "chain", "chain", "param", "scrub"])
+    if op == "add":
+        w.add_node(r.choice(N5_NODES + ["__zone_simulation__", "particle_step"]),
+                   [r.randint(-200, 600), r.randint(-200, 400)])
+    elif op == "chain":
+        parts = [k for k, n in nodes.items() if n["type"] in N5_NODES or n["type"] == "particle_step"]
+        ends = [k for k, n in nodes.items() if n["type"] in ("sim_begin", "sim_end", "gas_volume")]
+        if parts and ends:
+            a, b = r.choice(parts + ends), r.choice(parts + ends)
+            if a != b:
+                w.add_link(a, "geometry", b, "geometry")
+    elif op == "param":
+        parts = [k for k, n in nodes.items() if n["type"] in N5_NODES]
+        if parts:
+            k = r.choice(parts)
+            name, value = r.choice([("rate", r.choice([0.0, 50.0, 1e9])), ("voxel", r.choice([0.02, 0.2, -1.0])),
+                                    ("strength", r.choice([0.0, 3.0, -50.0])), ("channels", r.choice(["density", "", "x y"])),
+                                    ("swirl", r.choice([1.0, 20.0])), ("response", r.choice(["bounce", "kill", "nope"]))])
+            w._graph_edit("set_node_param", name=k, param=name, value=value)
+    else:
+        w.go_to(r.choice([1, 2, 5, 12]))
+        w.node_view.viewport().repaint()
+
+
 def a_network_edit(r, w):
     """Network editing (N2): copy, paste, duplicate, cut, box, note, swap, align, reroute dots and folding, by
     key and by menu, on whatever is selected, as someone tidying a network fast would."""
@@ -1456,7 +1493,7 @@ ACTIONS = [
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
     (a_pattern, 3),
     (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
-    (a_pyro, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_edit_mode, 4), (a_rig_mode, 3),
+    (a_pyro, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_sim_parts, 2), (a_edit_mode, 4), (a_rig_mode, 3),
 ]  # fmt: skip
 
 

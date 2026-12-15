@@ -336,15 +336,45 @@ def test_usual_time_comes_from_main_only():
     """SEC-25: a pull request decides how fast its own run is; it must not lower the limit for everyone."""
     runs = [_run(1, "tests", "success", 30, event="pull_request", branch="fast"),
             _run(2, "tests", "success", 40, head_repository={"full_name": "o/r"}),
-            _run(4, "tests", "success", 35, event="pull_request", head_repository={"full_name": "evil/r"})]
+            _run(4, "tests", "success", 35, event="pull_request", head_repository={"full_name": "evil/r"}),
+            {**_run(9, "tests", None, 5), "status": "in_progress"}]  # a run going now: the limit is needed
     fast = {"id": 11, "name": "j", "conclusion": "success", "started_at": _iso(31), "completed_at": _iso(30)}
     fake = FakeGitHub({"actions/runs?": {"workflow_runs": runs}, "actions/runs/1/jobs": {"jobs": [fast]},
+                       "actions/runs/9/jobs": {"jobs": []},
                        "actions/runs/2/jobs": {"jobs": []}, "actions/runs/4/jobs": {"jobs": [fast]}, "issues?": [],
                        "commits/": {"check_runs": []}})
     d.tick(d.GitHub("o/r", token="t", transport=fake), now=NOW, wait_cancel_s=0)
     read = [p.split("?")[0] for p in fake.reads]
     assert "actions/runs/2/jobs" in read  # main's own run counts
     assert "actions/runs/1/jobs" not in read and "actions/runs/4/jobs" not in read  # a fork's "main" PR does not
+
+
+def test_tick_saves_the_hourly_api_budget():
+    """2026-12-15: ticks on every merge used up the token's 1000 calls an hour and the required checks' plan
+    job failed. Low budget: skip the tick. Main's history is read only for workflows with a run going, a few each."""
+    class Budget(FakeGitHub):
+        def __init__(self, answers, left):
+            super().__init__(answers)
+            self.left = left
+
+        def __call__(self, method, url, headers, body):
+            if url.endswith("/rate_limit"):
+                return 200, json.dumps({"resources": {"core": {"remaining": self.left}}}).encode()
+            return super().__call__(method, url, headers, body)
+
+    mine = {"head_repository": {"full_name": "o/r"}}
+    runs = [_run(i, "tests", "success", 100 - i, **mine) for i in range(1, 12)] + [_run(50, "ui-stress", "success", 50, **mine)]
+    runs.append({**_run(99, "tests", None, 3), "status": "in_progress"})
+    answers = {"actions/runs?": {"workflow_runs": runs}, "actions/runs/": {"jobs": []}, "issues?": [],
+               "commits/": {"check_runs": []}}
+    low = Budget(answers, 120)
+    assert "skipped" in d.tick(d.GitHub("o/r", token="t", transport=low), now=NOW, wait_cancel_s=0)[0]
+    assert low.reads == [] and low.writes == []
+    ok = Budget(answers, 900)
+    d.tick(d.GitHub("o/r", token="t", transport=ok), now=NOW, wait_cancel_s=0)
+    hist = [p for p in ok.reads if p.startswith("actions/runs/") and "/jobs" in p and not p.startswith("actions/runs/99/")]
+    assert len(hist) == d.HISTORY_RUNS  # the newest few tests runs; ui-stress has nothing going, so none
+    assert not any(p.startswith("actions/runs/50/") for p in ok.reads)
 
 
 # ------------------------------------------------------------------------------------- red main, any workflow
