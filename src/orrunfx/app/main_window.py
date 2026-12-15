@@ -136,7 +136,11 @@ def make_viewport():
             from .vk.viewport import VulkanViewport, vulkan_available
 
             if vulkan_available():
-                return VulkanViewport()
+                from .vk.rendered import register
+
+                vp = VulkanViewport()
+                register()  # Rendered (Orrun Render's Slang path tracing) is drawn by this view
+                return vp
         except Exception:  # noqa: BLE001 - no SlangPy or no Vulkan device: the next viewport down
             pass
     if want != "software":

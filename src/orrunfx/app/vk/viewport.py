@@ -63,6 +63,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self.error: str | None = None
         self.film = True  # Lit: the film pass (film.py), made with the first Lit frame
         self._film_pass = None
+        self._rendered = None  # rendered.RenderedView while Rendered shows (Orrun Render's path tracing)
+        self._look = None
         self._film = None  # (program, roughness, metallic, linear base) while the Lit pass draws the scene
         self.field_pass = True  # the field view traces bricks on this GPU (gl_field's packing on the CPU)
         self._drag = None
@@ -109,6 +111,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
     def device_lost(self) -> None:
         self._film_pass = None
+        self._rendered = None
         self._raster = None
         self._targets = None
         self._overlay_tex = None
@@ -125,6 +128,10 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         col, nrm, dep = self._targets
         R.begin(enc, col, nrm, dep)
         self._frame_scale = width / max(1, self.width())  # device pixels per logical pixel in this frame
+        if self.shading == "rendered" and self._paint_rendered(enc, width, height):
+            self._paint_2d(R, width, height)
+            R.end()
+            return col
         for x0, w, what in self.views():  # one view, or two side by side in Compare (same camera)
             px0 = round(x0 * self._frame_scale)
             pw = max(1, round(w * self._frame_scale))
@@ -145,6 +152,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
     def frame_done(self, ms: float) -> None:
         if self._raster is not None:
             self._raster.frame_done()
+        if self._rendered is not None and self.shading == "rendered":
+            self._rendered.frame_done(ms)
         self.painted()
 
     def render_to_image(self, width=None, height=None):
@@ -720,6 +729,46 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 self._lines(outer, (key.redF(), key.greenF(), key.blueF(), key.alphaF()))
             else:
                 self._lines(outer, (r, g, b, 0.6))
+
+    # -- Rendered ----------------------------------------------------------------------------------------------
+    def render_look(self):
+        """The Look Lit and Rendered light the scene with (the studio look, as the GL view's film)."""
+        if self._film_pass is not None:
+            return self._film_pass.look
+        if self._look is None:
+            from ...look import studio_look
+
+            self._look = studio_look()
+        return self._look
+
+    def wants_frames(self) -> bool:
+        r = self._rendered
+        return self.shading == "rendered" and r is not None and r.sv is not None and r.converging()
+
+    def _paint_rendered(self, enc, width: int, height: int) -> bool:
+        """Rendered: the path-traced frame (rendered.py) under the wires and handles. False when the renderer
+        has nothing to draw (no traced field): the view falls back to Solid's look for this frame."""
+        from .rendered import RenderedView
+
+        if self._rendered is None:
+            self._rendered = RenderedView(self.device)
+        R = self._raster
+        col, nrm, dep = self._targets
+        R.end()
+        tex = self._rendered.encode(enc, self, width, height)
+        if tex is None:
+            R.begin(enc, col, nrm, dep)
+            return False
+        enc.blit(col, tex)
+        R.begin(enc, col, nrm, dep, load=True, clear=(0, 0, 0, 1))
+        eye, view, proj, _, _ = self._camera(width, height)
+        R.set_camera(view, proj, eye, LIGHT)
+        self._vp, self._view_px = R.view_proj, (width, height)
+        if self.show_bodies:
+            self._draw_selection()
+        self._draw_overlay_lines()
+        self._draw_handles()
+        return True
 
     # -- Lit ---------------------------------------------------------------------------------------------------
     def _film_material(self, name, fallback=None) -> dict:

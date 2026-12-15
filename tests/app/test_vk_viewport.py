@@ -271,6 +271,45 @@ def test_field_view_traces_bricks_in_every_mode(vk_app):
     vp.close()
 
 
+def test_rendered_path_traces_the_displayed_field(vk_app):
+    """Rendered: Orrun Render's Slang path tracer draws the displayed field (its brick store read as the
+    renderer's BrickSet); a still view keeps asking for frames while it converges."""
+    from types import SimpleNamespace
+
+    pytest.importorskip("splatchar")
+    from orrunfx.app import gl_field as GF
+    from orrunfx.app import view_modes as VM
+
+    f = _field_engine().field("cut")
+    if f is None:
+        pytest.skip("field nodes need the character core")
+    live = GF.live_field("cut", f, fine=False)
+    from orrunfx.app.vk.rendered import register
+
+    before = VM.renderer()
+    VM.register_renderer(None)
+    vp = _view(size=(160, 120))
+    assert register() and VM.renderer() is not None  # make_viewport registers Rendered for the Vulkan view
+    vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], fluids=[]))
+    vp.overlay_field = live
+    vp.camera.target = np.array([0.0, 0.0, 0.5])
+    vp.camera.distance = 2.2
+    vp.set_shading("solid")
+    solid = _rgb(vp.render_to_image(160, 120)).astype(float)
+    vp.set_shading("rendered")
+    a = _rgb(vp.render_to_image(160, 120)).astype(float)
+    assert vp.wants_frames()
+    for _ in range(4):
+        b = _rgb(vp.render_to_image(160, 120)).astype(float)
+    assert np.abs(a - solid).mean() > 3  # its own look, not Solid's
+    hit = np.abs(solid - solid[2, 2]).sum(-1) > 30
+    assert b[hit].mean() > 10  # the object is lit
+    vp.set_shading("solid")
+    assert vp._rendered.sv is None  # stop() lets the renderer go
+    VM.register_renderer(before)
+    vp.close()
+
+
 def test_a_still_mesh_keeps_its_gpu_buffers(vk_app, monkeypatch):
     """A displayed mesh keeps its normals and GPU buffers per cooked result: a repaint uploads nothing."""
     from orrunfx.app import character_view as CV
