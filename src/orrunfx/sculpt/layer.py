@@ -1,13 +1,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""A sculpt layer: its strokes, replayed into grids on whatever comes in (M3).
+"""A sculpt layer: its strokes, replayed into brick generations on whatever comes in (M3, on bricks since the Rust
+brick core).
 
-``cook`` replays a layer's strokes on a base field and returns its grids (one per corrective key; key ``None`` for
-plain strokes) and the painted mask. Replays are remembered by the strokes so far, so adding a stroke replays only
-that stroke, and undoing one goes back to a grid already made.
+``cook`` replays a layer's strokes on a base field and returns its ``gens.LayerGens``: the base generation, a work
+generation per corrective key (key ``None`` for plain strokes) and the painted mask. Replays are remembered by the
+strokes so far, so adding a stroke replays only that stroke, and undoing one goes back to generations already made
+(they share every page a stroke did not change, so remembering them is cheap). ``remember`` puts a state made
+elsewhere (a live stroke, a saved scene) where ``cook`` finds it.
 
-On a plain field the layer becomes a ``band`` node (``band_node``); on a character body it becomes a ``BodyLayer``
-(``body.SculptedBody.with_layer``). ``to_brick_layer`` writes a layer into a U1 brick store as an ``offset`` layer
-with its tissue, driver and frames in the layer's tags and bind.
+On a plain field the layer becomes a ``band`` node reading its corrections (``band_node``); on a character body it
+becomes a ``BodyLayer`` (``body.SculptedBody.with_layer``). ``to_brick_layer`` writes a layer into a U1 brick store
+as an ``offset`` layer with its tissue, driver and frames in the layer's tags and bind.
 """
 
 from __future__ import annotations
@@ -20,8 +23,9 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .brushes import WHOLE_STROKE, Stroke, StrokeError, replay
-from .canvas import Canvas, Lazy
+from .brushes import WHOLE_STROKE, Stroke, StrokeError
+from .canvas import Lazy
+from .gens import BAND, Correction, GenBand, LayerGens, replay
 
 TARGETS = ("surface", "bone", "muscle", "fat", "skin", "detail")
 CACHE_BYTES = 256 << 20  # remembered replays
@@ -73,25 +77,20 @@ def auto_cell(lo, hi, target: str = "surface") -> float:
 # -- replays, remembered ---------------------------------------------------------------------------------------------
 _lock = threading.Lock()
 _cooking: dict[str, threading.Lock] = {}  # one lock per layer state being cooked
-_cache: OrderedDict[str, tuple[dict, Canvas]] = OrderedDict()
+_cache: OrderedDict[str, LayerGens] = OrderedDict()
 
 
-def _bytes(entry) -> int:
-    grids, mask = entry
-    return sum(g.nbytes() for g in grids.values()) + mask.nbytes()
-
-
-def _remember(key: str, entry) -> None:
+def _remember(key: str, entry: LayerGens) -> None:
     with _lock:
         _cache[key] = entry
         _cache.move_to_end(key)
-        total = sum(_bytes(e) for e in _cache.values())
+        total = sum(e.nbytes() for e in _cache.values())
         while total > CACHE_BYTES and len(_cache) > 1:
             _, old = _cache.popitem(last=False)
-            total -= _bytes(old)
+            total -= old.nbytes()
 
 
-def _recall(key: str):
+def _recall(key: str) -> LayerGens | None:
     with _lock:
         e = _cache.get(key)
         if e is not None:
@@ -109,68 +108,161 @@ def support(spec: Spec, cell: float, reach: float) -> float:
     return far + abs(reach) + 2.0 * cell
 
 
-def cook(spec: Spec, base_key: str, base_fn, cell: float, gate=None) -> tuple[dict, Canvas]:
-    """The layer's grids ({key: Canvas}) and mask, replayed on the field ``base_fn`` (world points -> distance).
-    One cook of the same layer at a time: the scene's cook, the viewport's mesher and a pick often ask for the same
-    layer at once, and the later ones then find the first one's result in the cache instead of replaying it."""
+def state_keys(spec: Spec, base_key: str, cell: float) -> list[str]:
+    """The cache key of the layer after each of its strokes (a chain: each names everything before it)."""
+    h = hashlib.sha1(f"{base_key}|{cell!r}".encode())
+    out = []
+    for d, k in zip(spec.raw, spec.keys, strict=True):
+        h.update(json.dumps(d, sort_keys=True, default=float).encode())
+        h.update(repr(k).encode())
+        out.append(h.hexdigest())
+    return out
+
+
+def remember(spec: Spec, base_key: str, cell: float, state: LayerGens) -> None:
+    """Remember ``state`` as the layer after all of ``spec``'s strokes (a live stroke's result, a loaded scene's)."""
+    keys = state_keys(spec, base_key, cell)
+    if keys:
+        _remember(keys[-1], state)
+
+
+def recall(spec: Spec, base_key: str, cell: float) -> LayerGens | None:
+    """The layer after all its strokes if it is remembered (no replay), else None."""
+    keys = state_keys(spec, base_key, cell)
+    return _recall(keys[-1]) if keys else None
+
+
+def cook(spec: Spec, base_key: str, base_fn, cell: float, gate=None, near=None, stored: str = "",
+         band: float = BAND) -> LayerGens:
+    """The layer's generations and mask, replayed on the field ``base_fn`` (world points -> distance). ``near``: a
+    world point the layer's lattice is laid out around (the first dab when left out).
+    One cook of the same layer at a time: the scene's cook, the viewport and a pick often ask for the same layer at
+    once, and the later ones then find the first one's result in the cache instead of replaying it. ``stored``: the
+    node's ``gens`` parameter (``stored_text``): the state it names is used as is when it fits. ``band``: cells
+    either side of the surface the pages hold (part of ``base_key`` when not the default)."""
     key = hashlib.sha1(f"{base_key}|{cell!r}|{json.dumps(spec.raw, sort_keys=True, default=float)}|"
                        f"{spec.keys!r}".encode()).hexdigest()
     with _lock:
         lk = _cooking.setdefault(key, threading.Lock())
     try:
         with lk:  # the same layer: wait for the first cook and take its result from the cache
-            return _cook(spec, base_key, base_fn, cell, gate)
+            return _cook(spec, base_key, base_fn, cell, gate, near, stored, band)
     finally:
         with _lock:
             if not lk.locked():
                 _cooking.pop(key, None)
 
 
-def _cook(spec: Spec, base_key: str, base_fn, cell: float, gate=None) -> tuple[dict, Canvas]:
-    h = hashlib.sha1(f"{base_key}|{cell!r}".encode())
-    hashes = []
-    for d, k in zip(spec.raw, spec.keys, strict=True):
-        h.update(json.dumps(d, sort_keys=True, default=float).encode())
-        h.update(repr(k).encode())
-        hashes.append(h.hexdigest())
-    start, grids, mask = 0, {}, Canvas(cell)
+def _near(spec: Spec, near):
+    if near is not None:
+        return near
+    for st in spec.strokes:
+        if len(st.dabs):
+            return st.dabs[0, :3]
+    return (0.0, 0.0, 0.0)
+
+
+def _cook(spec: Spec, base_key: str, base_fn, cell: float, gate=None, near=None, stored: str = "",
+          band: float = BAND) -> LayerGens:
+    hashes = state_keys(spec, base_key, cell)
+    if hashes and _recall(hashes[-1]) is None:
+        kept = from_stored(stored, spec, base_key, cell)
+        if kept is not None:
+            _remember(hashes[-1], kept)
+    start, state = 0, None
     for i in range(len(hashes) - 1, -1, -1):
         e = _recall(hashes[i])
-        if e is not None:
-            start = i + 1
-            grids = {k: g.copy() for k, g in e[0].items()}
-            mask = e[1].copy()
+        if e is not None and (e.mask_known or i == len(hashes) - 1):
+            start, state = i + 1, e
             break
-    base = Lazy(cell, base_fn)
+    if start == len(hashes) and state is not None:
+        return state
+    state = state.copy() if state is not None else LayerGens.start(cell, _near(spec, near), band)
     if gate is not None and not isinstance(gate, Lazy):
         gate = Lazy(cell, gate)
     for i in range(start, len(spec.strokes)):
-        st, k = spec.strokes[i], spec.keys[i]
-        g = grids.get(k)
-        if g is None:
-            g = grids[k] = Canvas(cell)
-        replay(g, base, st, mask, gate)
+        replay(state, spec.keys[i], spec.strokes[i], base_fn, gate)
         if i >= len(hashes) - 2:  # the last two states: the next stroke, and its undo, start from them
-            _remember(hashes[i], ({kk: gg.copy() for kk, gg in grids.items()}, mask.copy()))
-    for g in grids.values():
-        g.prune()
-    return grids, mask
+            _remember(hashes[i], state.copy())
+    return state
+
+
+# -- the state a node keeps (undo, saves: no replay) ----------------------------------------------------------------
+def stored_text(spec: Spec, base_key: str, cell: float, state: LayerGens) -> str:
+    """The Sculpt Layer node's ``gens`` parameter for ``state``: the content hashes of its generations and the key
+    of the strokes and field they were made from. Undo steps and saved scenes keep those generations
+    (core/commands.py ``_store_refs``), so the layer comes back from them instead of replaying its strokes."""
+    keys = state_keys(spec, base_key, cell)
+    if not keys:
+        return ""
+    works = [[k, w.hash()] for k, w in sorted(state.works.items(), key=lambda kv: (kv[0] is not None, kv[0] or 0))]
+    return json.dumps({"v": 1, "state": keys[-1], "cell": cell, "base": state.base.hash(), "works": works},
+                      separators=(",", ":"))  # fmt: skip
+
+
+def _stored(text) -> dict | None:
+    if not text:
+        return None
+    try:
+        d = json.loads(text)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(d, dict) or d.get("v") != 1 or not isinstance(d.get("base"), str):
+        return None
+    works = d.get("works")
+    if not isinstance(works, list) or not all(isinstance(w, list) and len(w) == 2 and isinstance(w[1], str)
+                                              for w in works):  # fmt: skip
+        return None
+    return d
+
+
+def stored_hashes(text) -> list[str]:
+    """The generations a node's ``gens`` parameter names (none for an empty or unreadable one)."""
+    d = _stored(text)
+    if d is None:
+        return []
+    return [d["base"], *(w[1] for w in d["works"])]
+
+
+def from_stored(text, spec: Spec, base_key: str, cell: float) -> LayerGens | None:
+    """The layer state a node's ``gens`` parameter names, when it was made from these strokes on this field and
+    its generations are held (unified.gen.lookup), else None (the cook replays). The painted mask is not kept:
+    a later stroke on a layer with mask strokes replays it whole."""
+    from ..unified.gen import lookup
+
+    d = _stored(text)
+    keys = state_keys(spec, base_key, cell)
+    if d is None or not keys or d.get("state") != keys[-1]:
+        return None
+    base = lookup(d["base"])
+    works = {}
+    try:
+        for k, h in d["works"]:
+            if isinstance(k, bool):
+                return None
+            works[None if k is None else round(float(k), 3)] = lookup(h)
+    except (TypeError, ValueError):  # not what Sculpt mode writes: replay
+        return None
+    if base is None or any(w is None for w in works.values()):
+        return None
+    st = LayerGens(cell, base, works)
+    st.mask_known = not any(s.brush == "mask" for s in spec.strokes)
+    return st
 
 
 # -- on a plain field ------------------------------------------------------------------------------------------------
-def band_node(child: str, grid: Canvas, opacity: float = 1.0) -> tuple[dict, object]:
-    """A recipe ``band`` node adding ``opacity`` times the grid to ``child``'s distance, and the band store it names
-    (hold it until a field holds it: stores are kept only weakly)."""
-    g = grid
-    if opacity != 1.0:
-        g = Canvas(grid.cell)
-        g.add(grid, opacity)
-    st = g.to_band()
-    return {"kind": "band", "child": child, "band": st.register(), "reach": max(g.reach(), 0.0) * 1.01}, st
+def band_node(child: str, state: LayerGens, opacity: float = 1.0) -> tuple[dict, object] | None:
+    """A recipe ``band`` node adding ``opacity`` times the layer's corrections (every key: on a plain field keyed
+    strokes have no joint, so they count fully) to ``child``'s distance, and the store it names (hold it until a
+    field holds it: stores are kept only weakly). None when the layer changes nothing."""
+    st = GenBand([(c, opacity) for c in state.grids().values()])
+    if not st.parts:
+        return None
+    return {"kind": "band", "child": child, "band": st.register(), "reach": st.reach() * 1.01}, st
 
 
 # -- into a brick store ----------------------------------------------------------------------------------------------
-def to_brick_layer(store, grid: Canvas, name: str, tissue: str = "surface", opacity: float = 1.0,
+def to_brick_layer(store, grid: Correction, name: str, tissue: str = "surface", opacity: float = 1.0,
                    driver: str = "", key=None, frames: dict | None = None):
     """Write a layer's grid into a U1 ``BrickStore`` (built at rest) as an ``offset`` edit layer. The tissue,
     driver and corrective key go in the layer's tags, the rest frames in its bind."""
@@ -183,6 +275,5 @@ def to_brick_layer(store, grid: Canvas, name: str, tissue: str = "surface", opac
         tags["driver"] = driver
     if key is not None:
         tags["key"] = float(key)
-    band = grid.to_band()
-    return store.offset(lambda p: band.sample(p), (lo, hi), opacity=opacity, name=name, tags=tags,
+    return store.offset(grid.sample, (lo, hi), opacity=opacity, name=name, tags=tags,
                         bind=({"frames": frames} if frames else None))  # fmt: skip
