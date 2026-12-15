@@ -54,21 +54,35 @@ RECIPE = {
 AXES = ((1, 2), (0, 2), (0, 1))  # in-tile axes of each facing axis (the U1 layout)
 # texels across a brick face per channel, hero stores (0.25 mm cell, 2 mm brick) and the body (1 mm cell): the
 # ridge phase needs the 0.25 mm texel; the slow channels are smooth over a millimetre
-TILE_R = {"hero": {"ridge_phase": 8, "ridge_depth": 8, "pores": 4, "tension_dir": 4, "relief": 4},
-          "body": {"ridge_phase": 8, "ridge_depth": 8, "pores": 4, "tension_dir": 4, "relief": 4}}
+TILE_R = {
+    "hero": {"ridge_phase": 8, "ridge_depth": 8, "pores": 4, "tension_dir": 4, "relief": 4},
+    "body": {"ridge_phase": 8, "ridge_depth": 8, "pores": 4, "tension_dir": 4, "relief": 4},
+}
 
 RIDGE_DEPTH_MM = 0.07  # friction ridge height in a young adult (0.05-0.1 mm)
 RIDGE_BREADTH_MM = 0.47  # crest to crest, adult (Ohler and Cummins; women ~0.43, men ~0.48)
 MINUTIAE_PER_MM2 = 0.09  # about 25 on a fingertip pad
 MINUTIA_SPACING_MM = 0.9
 # finger pattern frequencies (Cummins and Midlo): whorl, ulnar loop, radial loop, arch
-PATTERN_P = {"thumb": (0.45, 0.48, 0.02, 0.05), "index": (0.32, 0.33, 0.20, 0.15), "middle": (0.20, 0.71, 0.02, 0.07),
-             "ring": (0.45, 0.50, 0.01, 0.04), "pinky": (0.15, 0.82, 0.00, 0.03)}
+PATTERN_P = {
+    "thumb": (0.45, 0.48, 0.02, 0.05),
+    "index": (0.32, 0.33, 0.20, 0.15),
+    "middle": (0.20, 0.71, 0.02, 0.07),
+    "ring": (0.45, 0.50, 0.01, 0.04),
+    "pinky": (0.15, 0.82, 0.00, 0.03),
+}
 PATTERNS = ("whorl", "ulnar_loop", "radial_loop", "arch")
 # follicle openings per cm^2 and their size in mm, by region (Otberg et al. 2004; sizes clamped to the format's
 # 0.05 mm floor); friction skin has sweat pores on the crests instead
-FOLLICLES = {"default": (20.0, 0.055), "nose": (340.0, 0.17), "tzone": (290.0, 0.10), "cheek": (200.0, 0.11),
-             "face": (180.0, 0.08), "hand": (25.0, 0.055), "upper_trunk": (30.0, 0.06)}
+FOLLICLES = {
+    "default": (20.0, 0.055),
+    "nose": (340.0, 0.17),
+    "tzone": (290.0, 0.10),
+    "cheek": (200.0, 0.11),
+    "face": (180.0, 0.08),
+    "hand": (25.0, 0.055),
+    "upper_trunk": (30.0, 0.06),
+}
 SWEAT = {"fingertip": (500.0, 0.09), "palm": (420.0, 0.085), "sole": (330.0, 0.09)}
 
 
@@ -76,8 +90,12 @@ SWEAT = {"fingertip": (500.0, 0.09), "palm": (420.0, 0.085), "sole": (330.0, 0.0
 def _hash(c: np.ndarray, seed: int) -> np.ndarray:
     """(m, 3) integer lattice points -> (m,) floats in [0, 1)."""
     c = np.asarray(c, np.int64).astype(np.uint64) & np.uint64(0xFFFFFFFF)
-    h = (c[:, 0] * np.uint64(73856093) ^ c[:, 1] * np.uint64(19349663) ^ c[:, 2] * np.uint64(83492791)
-         ^ np.uint64(seed & 0xFFFFFFFF)) & np.uint64(0xFFFFFFFF)
+    h = (
+        c[:, 0] * np.uint64(73856093)
+        ^ c[:, 1] * np.uint64(19349663)
+        ^ c[:, 2] * np.uint64(83492791)
+        ^ np.uint64(seed & 0xFFFFFFFF)
+    ) & np.uint64(0xFFFFFFFF)
     for m in (0x85EBCA6B, 0xC2B2AE35):
         h ^= h >> np.uint64(16)
         h = (h * np.uint64(m)) & np.uint64(0xFFFFFFFF)
@@ -95,7 +113,11 @@ def value_noise(p: np.ndarray, scale: float, seed: int) -> np.ndarray:
     for dx in (0, 1):
         for dy in (0, 1):
             for dz in (0, 1):
-                w = (t[:, 0] if dx else 1 - t[:, 0]) * (t[:, 1] if dy else 1 - t[:, 1]) * (t[:, 2] if dz else 1 - t[:, 2])
+                w = (
+                    (t[:, 0] if dx else 1 - t[:, 0])
+                    * (t[:, 1] if dy else 1 - t[:, 1])
+                    * (t[:, 2] if dz else 1 - t[:, 2])
+                )
                 out += w * _hash(c + np.array([dx, dy, dz]), seed)
     return out * 2 - 1
 
@@ -118,8 +140,15 @@ def _ray_kernel():
         import warp as wp
 
         @wp.kernel
-        def skin_ray_kernel(mesh: wp.uint64, o: wp.array(dtype=wp.vec3), d: wp.array(dtype=wp.vec3), tmax: float,
-                            out_t: wp.array(dtype=float), out_f: wp.array(dtype=int), out_uv: wp.array(dtype=wp.vec2)):
+        def skin_ray_kernel(
+            mesh: wp.uint64,
+            o: wp.array(dtype=wp.vec3),
+            d: wp.array(dtype=wp.vec3),
+            tmax: float,
+            out_t: wp.array(dtype=float),
+            out_f: wp.array(dtype=int),
+            out_uv: wp.array(dtype=wp.vec2),
+        ):
             i = wp.tid()
             r = wp.mesh_query_ray(mesh, o[i], d[i], tmax)
             if r.result:  # ty: ignore[missing-attribute]
@@ -148,9 +177,20 @@ def ray_skin(src: CharacterSource, origins: np.ndarray, dirs: np.ndarray, tmax: 
     ot = wp.empty(n, dtype=float, device=md.device)
     of = wp.empty(n, dtype=int, device=md.device)
     ouv = wp.empty(n, dtype=wp.vec2, device=md.device)
-    wp.launch(_ray_kernel(), dim=n, inputs=[md._mesh.id, wp.array(o.astype(np.float32), dtype=wp.vec3, device=md.device),
-                                            wp.array(d.astype(np.float32), dtype=wp.vec3, device=md.device),
-                                            float(tmax), ot, of, ouv], device=md.device)
+    wp.launch(
+        _ray_kernel(),
+        dim=n,
+        inputs=[
+            md._mesh.id,
+            wp.array(o.astype(np.float32), dtype=wp.vec3, device=md.device),
+            wp.array(d.astype(np.float32), dtype=wp.vec3, device=md.device),
+            float(tmax),
+            ot,
+            of,
+            ouv,
+        ],
+        device=md.device,
+    )
     t, face, uv = ot.numpy(), of.numpy().astype(np.int64), ouv.numpy().astype(np.float64)
     bary = np.stack([uv[:, 0], uv[:, 1], 1 - uv[:, 0] - uv[:, 1]], 1)
     pts = np.einsum("mk,mkc->mc", bary, md.points[md.faces[face]])
@@ -243,8 +283,14 @@ class RecipeSource:
             from scipy.spatial import KDTree
 
             pts = np.concatenate([resample(c.points, 5e-5) for c in self.creases])
-            w = np.concatenate([np.interp(np.linspace(0, 1, len(resample(c.points, 5e-5))),
-                                          np.linspace(0, 1, len(c.width_mm)), c.width_mm) for c in self.creases])
+            w = np.concatenate(
+                [
+                    np.interp(
+                        np.linspace(0, 1, len(resample(c.points, 5e-5))), np.linspace(0, 1, len(c.width_mm)), c.width_mm
+                    )
+                    for c in self.creases
+                ]
+            )
             self._crease_skel = (KDTree(pts), w)
         tree, w = self._crease_skel
         d, i = tree.query(np.asarray(p, np.float64), k=1)
@@ -277,8 +323,17 @@ def _fingers(src: CharacterSource, nail_list: list[Nail]) -> dict:
     return out
 
 
-def _ring(src, f: Finger, seg: int, t: float, a0: float, a1: float, bow: float = 0.0, step_deg: float = 4.0,
-          shift: float = 0.0) -> np.ndarray:
+def _ring(
+    src,
+    f: Finger,
+    seg: int,
+    t: float,
+    a0: float,
+    a1: float,
+    bow: float = 0.0,
+    step_deg: float = 4.0,
+    shift: float = 0.0,
+) -> np.ndarray:
     """Skin points around finger segment ``seg`` at fraction ``t`` (plus ``shift`` metres) along it, over angles
     a0..a1 (degrees, 0 = the volar centre line, positive toward the finger's +v side), bowed distally by ``bow``
     metres times cos^2 of the angle."""
@@ -300,8 +355,36 @@ def _taper(n: int, depth: float, ends: float = 0.25) -> np.ndarray:
     return depth * smoothstep(0.0, ends, s) * smoothstep(0.0, ends, 1 - s)
 
 
-def _crease(name, pts, depth, width) -> Crease:
-    pts = resample(np.asarray(pts, np.float64), 2e-4)
+def _facing_run(src, pts: np.ndarray, facing: np.ndarray, min_dot: float) -> np.ndarray:
+    """The longest stretch of a skin curve whose skin faces ``facing`` (normal . facing >= ``min_dot``): a ring
+    cast round a finger's base or a palm line drawn on the hand's plane can reach round to the other side of the
+    hand (the web, the thenar's edge), where a palm crease must not be drawn."""
+    pts = np.asarray(pts, np.float64).reshape(-1, 3)
+    md = src.distance
+    _cp, face, _b = md.closest(pts)
+    tri = md.points[md.faces[face]]
+    n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-300)
+    ok = n @ np.asarray(facing, np.float64) >= min_dot
+    best, run, start = (0, 0), 0, 0
+    for k, v in enumerate(ok):
+        run = run + 1 if v else 0
+        if run == 1:
+            start = k
+        if run > best[1] - best[0]:
+            best = (start, k + 1)
+    return pts[best[0] : best[1]]
+
+
+def _crease(name, pts, depth, width, src=None, facing=None, min_dot: float = 0.2) -> Crease | None:
+    """A crease along a skin curve; with ``facing``, only its longest stretch on skin facing that way (None if
+    under 2 mm is left)."""
+    pts = np.asarray(pts, np.float64)
+    if facing is not None:
+        pts = _facing_run(src, pts, facing, min_dot)
+        if len(pts) < 2 or np.linalg.norm(np.diff(pts, axis=0), axis=1).sum() < 0.002:
+            return None
+    pts = resample(pts, 2e-4)
     return Crease(name, pts, _taper(len(pts), depth), np.full(len(pts), width))
 
 
@@ -311,24 +394,30 @@ def _finger_creases(src, f: Finger) -> list[Crease]:
     out = []
     nm = f"{f.side}_{f.name}"
     span = (-80.0, 80.0)
+    volar, dorsal = -f.back, f.back
     segs = len(f.joints) - 1
     dist = segs - 1  # the distal segment's index
-    out.append(_crease(f"{nm}_flex_distal", _ring(src, f, dist, 0.0, *span), 0.30, 0.30))
+    out.append(_crease(f"{nm}_flex_distal", _ring(src, f, dist, 0.0, *span), 0.30, 0.30, src, volar))
     if segs == 3:
         for s in (-0.0007, 0.0007):
-            out.append(_crease(f"{nm}_flex_pip", _ring(src, f, 1, 0.0, *span, shift=s), 0.32, 0.28))
+            out.append(_crease(f"{nm}_flex_pip", _ring(src, f, 1, 0.0, *span, shift=s), 0.32, 0.28, src, volar))
         for s in (-0.0008, 0.0008):
-            out.append(_crease(f"{nm}_flex_base", _ring(src, f, 0, 0.38, -70, 70, shift=s), 0.30, 0.30))
+            out.append(_crease(f"{nm}_flex_base", _ring(src, f, 0, 0.38, -70, 70, shift=s), 0.30, 0.30, src, volar))
     else:  # the thumb's MCP crease pair at its proximal joint
         for s in (0.0005, 0.0017):
-            out.append(_crease(f"{nm}_flex_mcp", _ring(src, f, 0, 0.0, *span, shift=s), 0.30, 0.30))
+            out.append(_crease(f"{nm}_flex_mcp", _ring(src, f, 0, 0.0, *span, shift=s), 0.30, 0.30, src, volar))
     # dorsal knuckle wrinkles: slack skin over the extended joints, bowed toward the joint
     knuckles = ([(1, 4, 0.0009, 0.13)] if segs == 3 else []) + [(dist, 3, 0.0007, 0.08)]
     for seg, count, gap, depth in knuckles:
         for k in range(count):
             sh = (k - (count - 1) / 2) * gap
             line = _ring(src, f, seg, 0.0, 120.0, 240.0, bow=-0.0006 * (1 if k % 2 else 0.6), shift=sh)
-            out.append(_crease(f"{nm}_knuckle_{seg}_{k}", line, depth * (1 - 0.25 * abs(sh) / (gap * count)), 0.22))
+            out.append(
+                _crease(
+                    f"{nm}_knuckle_{seg}_{k}", line, depth * (1 - 0.25 * abs(sh) / (gap * count)), 0.22, src, dorsal
+                )
+            )
+    out = [c for c in out if c is not None]
     if f.nail is not None:  # the proximal nail fold: the eponychium's edge around the plate's root and sides
         nl = f.nail
         th = np.radians(np.arange(100.0, 260.1, 4.0))
@@ -350,9 +439,11 @@ def _hand_info(src, side):
 
 
 def _palm_point(src, side, X, Y):
+    """The palm skin at (X, Y): the first hit of a ray from well above the palm straight down it (a probe 3 cm up
+    could start inside the thick thenar and find the back of the hand)."""
     o, ax, palm, lp, wd = _hand_info(src, side)
     p = o + ax[0] * (X * lp) + ax[1] * (Y * wd)
-    return on_skin(src, (p + palm * 0.03)[None], p[None])[0]
+    return on_skin(src, (p + palm * 0.1)[None], p[None])[0]
 
 
 def _palm_line(src, side, ctrl):
@@ -375,7 +466,9 @@ def _palm_creases(src, side) -> list[Crease]:
     out = []
     for name, ctrl in PALM_CREASES.items():
         depth, width = (0.25, 0.30) if name.startswith("wrist") else (0.45, 0.40)
-        out.append(_crease(f"{side}_palm_{name}", _palm_line(src, side, ctrl), depth, width))
+        c = _crease(f"{side}_palm_{name}", _palm_line(src, side, ctrl), depth, width, src, _hand_info(src, side)[2])
+        if c is not None:
+            out.append(c)
     return out
 
 
@@ -414,8 +507,14 @@ def _pad_skeleton(src, f: Finger, rng) -> list[np.ndarray]:
     a, b = f.joints[dist], f.joints[dist + 1]
     if f.pattern == "whorl":  # a point, or a short bar along the finger (an elongated whorl)
         bar = float(rng.uniform(0.0, 0.0012))
-        lines.append(np.concatenate([_ring(src, f, dist, f.core_t, 0.0, 0.0, shift=-bar / 2),
-                                     _ring(src, f, dist, f.core_t, 0.0, 0.0, shift=bar / 2)]))
+        lines.append(
+            np.concatenate(
+                [
+                    _ring(src, f, dist, f.core_t, 0.0, 0.0, shift=-bar / 2),
+                    _ring(src, f, dist, f.core_t, 0.0, 0.0, shift=bar / 2),
+                ]
+            )
+        )
     else:
         _o, ax, _palm, _lp, _wd = _hand_info(src, f.side)
         u = _unit(b - a)
@@ -428,8 +527,11 @@ def _pad_skeleton(src, f: Finger, rng) -> list[np.ndarray]:
         n = 30
         angs = np.linspace(0.0, 115.0, n) * sign
         ts = f.core_t - np.linspace(0.0, 0.22, n) ** 1.3
-        lines.append(np.concatenate([_ring(src, f, dist, float(t), float(a_), float(a_))
-                                     for t, a_ in zip(ts, angs, strict=True)]))
+        lines.append(
+            np.concatenate(
+                [_ring(src, f, dist, float(t), float(a_), float(a_)) for t, a_ in zip(ts, angs, strict=True)]
+            )
+        )
     return lines
 
 
@@ -506,8 +608,16 @@ def recipe_source(src: CharacterSource, nail_list: list[Nail] | None = None) -> 
         rs.patches[f"{nm}_pad"] = Patch(f"{nm}_pad", Skeleton(_pad_skeleton(src, f, rng)))
         dist = len(f.joints) - 2
         for seg in range(dist):  # the proximal and middle segments: ridges across the finger, from the crease
-            line = _ring(src, f, seg, 0.38 if (seg == 0 and dist == 2) else 0.0, -110, 110,
-                         bow=float(rng.uniform(0.0004, 0.0012)), step_deg=2.0)
+            line = _ring(
+                src,
+                f,
+                seg,
+                0.38 if (seg == 0 and dist == 2) else 0.0,
+                -110,
+                110,
+                bow=float(rng.uniform(0.0004, 0.0012)),
+                step_deg=2.0,
+            )
             rs.patches[f"{nm}_seg{seg}"] = Patch(f"{nm}_seg{seg}", Skeleton([line]))
     for side in hands:
         lines = [c.points for c in creases if c.name.startswith(f"{side}_palm_") and "wrist" not in c.name]
@@ -525,8 +635,10 @@ def recipe_source(src: CharacterSource, nail_list: list[Nail] | None = None) -> 
             rs.patches[f"{side}_sole"] = Patch(f"{side}_sole", Skeleton([arc], step=2e-4))
     mins = []
     for (side, fg), f in sorted(fingers.items()):
+
         def exclude(p, f=f):
             return _ridge_mask(src, rs, p, src.surface_normals(p), only=f)
+
         mins.append(_minutiae(src, f, rng, exclude))
     rs.minutiae = np.concatenate(mins) if mins else np.zeros((0, 7))
     return rs
@@ -584,8 +696,9 @@ def _ridge_mask(src, rs: RecipeSource, p, n, w: dict | None = None, only: Finger
         if f.nail is not None:
             margin = f.nail.outline(p[on])  # metres outside the plate's outline (in its plane)
             near = np.linalg.norm(f.nail.local(p[on])[:, 1:2], axis=1)
-            volar = volar * np.where((n[on] @ f.back > -0.6) & (near < f.nail.half[1] * 1.4),
-                                     smoothstep(0.0004, 0.0012, margin), 1.0)
+            volar = volar * np.where(
+                (n[on] @ f.back > -0.6) & (near < f.nail.half[1] * 1.4), smoothstep(0.0004, 0.0012, margin), 1.0
+            )
         # each segment keeps its own phase, so its ridges end before the plane where the next one takes over
         m[on] = volar * smoothstep(0.0001, 0.0006, edge[on])
     if only is None:
@@ -632,8 +745,14 @@ def ridge_phase(rs: RecipeSource, p: np.ndarray, w: dict) -> np.ndarray:
 
 
 # -- the five channels -----------------------------------------------------------------------------------------------
-BONES = (("upleg", "lowleg"), ("lowleg", "foot"), ("foot", "ball"), ("uparm", "lowarm"), ("lowarm", "wrist"),
-         ("wrist", "middle1"))
+BONES = (
+    ("upleg", "lowleg"),
+    ("lowleg", "foot"),
+    ("foot", "ball"),
+    ("uparm", "lowarm"),
+    ("lowarm", "wrist"),
+    ("wrist", "middle1"),
+)
 
 
 def _limb_axes(src: CharacterSource, p: np.ndarray):
@@ -730,9 +849,13 @@ def generate(src: CharacterSource, rs: RecipeSource, p, n: np.ndarray, facing: n
     rdep = rdep * (1.0 - fr) + 0.006 * fr
     rcell = np.where(w["face"] > 0.4, 0.35, np.where(w["hand"] > 0.4, 0.55, 0.7)) * (1.0 + 0.3 * old)
     rcell = np.where(w["lips"] > 0.4, 0.5, rcell)
-    return {"ridge_phase": phase[:, None], "ridge_depth": depth[:, None],
-            "pores": np.stack([dens, size], 1), "tension_dir": tdir,
-            "relief": np.stack([np.clip(rdep, 0.0, 0.1), np.clip(rcell, 0.2, 1.0)], 1)}
+    return {
+        "ridge_phase": phase[:, None],
+        "ridge_depth": depth[:, None],
+        "pores": np.stack([dens, size], 1),
+        "tension_dir": tdir,
+        "relief": np.stack([np.clip(rdep, 0.0, 0.1), np.clip(rcell, 0.2, 1.0)], 1),
+    }
 
 
 # -- baking into a store ------------------------------------------------------------------------------------------
@@ -775,13 +898,26 @@ def store_extras(rs: RecipeSource, xf: np.ndarray, box, keep=None) -> dict:
         wid.append(c.width_mm)
         k += len(loc)
     if pts:
-        out["creases"] = {"points": np.concatenate(pts), "depth_mm": np.concatenate(dep),
-                          "width_mm": np.concatenate(wid), "start": np.asarray(start, np.int64)}
+        out["creases"] = {
+            "points": np.concatenate(pts),
+            "depth_mm": np.concatenate(dep),
+            "width_mm": np.concatenate(wid),
+            "start": np.asarray(start, np.int64),
+        }
     return out
 
 
-def bake_recipe_tiles(src: CharacterSource, rs: RecipeSource, store: B.BrickStore, xf, box, kind: str = "hero",
-                      keys: np.ndarray | None = None, keep=None, chunk: int = 4000) -> dict:
+def bake_recipe_tiles(
+    src: CharacterSource,
+    rs: RecipeSource,
+    store: B.BrickStore,
+    xf,
+    box,
+    kind: str = "hero",
+    keys: np.ndarray | None = None,
+    keep=None,
+    chunk: int = 4000,
+) -> dict:
     """Generate a skin store's five recipe channels texel by texel, and put its minutiae and creases in
     ``store.recipe``. Each texel holds the recipe at its own surface point (``_tile_lines``), over the tile layout
     the store already has (its skin bake's: a facing the recipe alone added would read as the skin channels'
@@ -797,8 +933,9 @@ def bake_recipe_tiles(src: CharacterSource, rs: RecipeSource, store: B.BrickStor
         smp = skin_samples(src, store, xf, box, B.BRICK * store.cell / max(rr.values()), keys)
         if len(smp.rel):
             ch = channel("ridge_depth", rr["ridge_depth"])
-            store.bake_tiles(ch, smp.rel.astype(np.float64) + store.origin, smp.facing,
-                             np.zeros((len(smp.rel), 1), np.float32))
+            store.bake_tiles(
+                ch, smp.rel.astype(np.float64) + store.origin, smp.facing, np.zeros((len(smp.rel), 1), np.float32)
+            )
         bi, f = store.tile_layout()
     if keys is not None:
         pick = np.isin(store.levels[0].key[bi], keys)
@@ -820,8 +957,11 @@ def bake_recipe_tiles(src: CharacterSource, rs: RecipeSource, store: B.BrickStor
         if len(bi):
             store.put_texels(channel(name, rr[name]), bi, f, out[name])
     store.recipe = store_extras(rs, xf, box, keep)
-    return {"tiles": int(len(bi)), "singular": int(len(store.recipe.get("singular", ()))),
-            "creases": int(len(store.recipe.get("creases", {}).get("start", ())))}
+    return {
+        "tiles": int(len(bi)),
+        "singular": int(len(store.recipe.get("singular", ()))),
+        "creases": int(len(store.recipe.get("creases", {}).get("start", ()))),
+    }
 
 
 def _apply_xf(xf: np.ndarray, q: np.ndarray) -> np.ndarray:
