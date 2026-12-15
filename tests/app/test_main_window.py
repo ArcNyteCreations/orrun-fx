@@ -12,6 +12,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from orrunfx.app.main_window import MainWindow  # noqa: E402
+from orrunfx.core.commands import CommandError  # noqa: E402
 from orrunfx.app.theme import TOKENS, stylesheet  # noqa: E402
 from orrunfx.app.viewport import OrbitCamera, quat_to_matrix  # noqa: E402
 
@@ -336,8 +337,9 @@ def test_a_breakable_wall_from_the_node_menu_shows_its_panels_and_pieces(app, wi
     assert window.engine.get_object(name)["material"] == "glass"
     window.step()
     wait(app, lambda: not window.busy and window.engine.sim is not None and window.engine.sim.frame >= 1)
-    app.processEvents()
-    assert "pieces" in window.status_left.text()
+    # the status line takes the frame's stats a few events after the step answers: one pump of the event loop was
+    # not always enough on a busy runner (issue 124)
+    wait(app, lambda: "pieces" in window.status_left.text(), timeout=30)
 
 
 def test_params_without_a_spec_show_text_and_toggles_not_number_boxes(window):
@@ -349,3 +351,48 @@ def test_params_without_a_spec_show_text_and_toggles_not_number_boxes(window):
     panel = PropPanel("Parameters")
     window._rows(panel, "group", NODE_OWNER + "gone", {"class": "point", "on": True, "size": 2.0},
                  ["class", "on", "size"])
+
+
+def test_objects_with_unset_or_nested_values_open_in_the_lens(app):
+    """ui-stress seeds 29625, 30015, 27411: a value left unset (a buckle's density comes from its material, a snap
+    that never lets go) or nested (a field collider's keyframes) went into a number box and crashed the window;
+    and a field collider or hair object had no kind, so get_object itself failed. They read as text instead."""
+    from PySide6.QtWidgets import QLabel
+
+    from orrunfx.scene.scene import FieldCollider, HairObject, Hardware, Keyframe, Snap, Strap
+
+    w = MainWindow(end_frame=24)
+    sc = w.engine.scene
+    sc.hardware.append(Hardware("buckle", (0.0, 0.0, 1.0), (0.02, 0.02, 0.004)))
+    sc.straps.append(Strap("strap", (0.0, 0.0, 1.0), (0.3, 0.0, 1.0)))
+    sc.snaps.append(Snap("snap", "strap", "start", "buckle"))
+    sc.field_colliders.append(FieldCollider("mould", node="field1", keys=[Keyframe(0.0, (0.0, 0.0, 0.0))]))
+    sc.hair.append(HairObject("fur"))
+    assert w.engine.get_object("mould")["kind"] == "field_collider" and w.engine.get_object("fur")["kind"] == "hair"
+    for name, text in (("buckle", "auto"), ("strap", "auto"), ("snap", "auto"), ("mould", "1 item")):
+        w.select(name)
+        assert [lab for lab in w.params.findChildren(QLabel) if lab.text() == text], f"{name}: shows {text}"
+    w.select("fur")
+    for name in ("mould", "fur"):  # moving one is a plain refusal, never an internal error
+        with pytest.raises(CommandError, match="cannot be moved"):
+            w.engine.translate_object(name, [0.0, 0.0, 1.0])
+    w.close()
+
+
+def test_closing_a_window_mid_command_waits_for_it_before_winding_down(app):
+    """A command longer than closeEvent's 5 s wait (a character build) kept running while the window deleted its
+    thread, which aborted the whole process. The thread is now kept alive until the command ends, and only then are
+    its sim process and autosave wound down, on the main thread."""
+    from orrunfx.app import main_window as M
+
+    w = MainWindow()
+    w.show()
+    calls = []
+    w.worker.shutdown = lambda: calls.append(w.thread.isRunning())
+    w.engine.slow_for_test = lambda: time.sleep(6.5) or {}
+    w.send("slow_for_test")
+    wait(app, lambda: w.busy, timeout=10)
+    w.close()
+    assert len(M._RUNNING_ON) == 1 and calls == []  # still running: held, nothing closed under it
+    wait(app, lambda: not M._RUNNING_ON and calls, timeout=30)
+    assert calls == [False]  # wound down once, after the thread stopped

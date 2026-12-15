@@ -134,6 +134,17 @@ def test_check_speed_warns_on_prs_and_fails_when_strict(monkeypatch):
     t.assert_fast(0.5, 1.0)
 
 
+@pytest.mark.parametrize("runner, strict", [("github-hosted", False), ("self-hosted", True), (None, True)])
+def test_nightly_speed_limits_are_strict_only_off_shared_runners(runner, strict):
+    env = {k: v for k, v in os.environ.items() if k not in ("RUNNER_ENVIRONMENT", "ORRUNFX_NIGHTLY")}
+    env["ORRUNFX_STRICT_TIMING"] = "1"
+    if runner:
+        env["RUNNER_ENVIRONMENT"] = runner
+    out = subprocess.run([sys.executable, "-c", "import orrunfx_testing as t; print(t.STRICT_TIMING)"],
+                         cwd=Path(__file__).parents[1], env=env, capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == str(strict)
+
+
 def test_a_test_that_passes_on_its_rerun_is_reported_and_a_quarantined_one_skipped(tmp_path):
     pytest.importorskip("pytest_rerunfailures")
     (tmp_path / "test_x.py").write_text(textwrap.dedent(f"""
@@ -146,9 +157,10 @@ def test_a_test_that_passes_on_its_rerun_is_reported_and_a_quarantined_one_skipp
         def test_quarantined():
             assert False
     """))
-    env = {**os.environ, "GITHUB_ACTIONS": "true", "PYTHONPATH": os.pathsep.join([str(ROOT / "tests"), str(ROOT / "src")]),
+    # The CI job's own tier and shard settings (ORRUNFX_SHARD etc.) must not reach the sub-pytest (#399, as in test_pr_tier).
+    job_free = {k: v for k, v in os.environ.items() if not k.startswith("ORRUNFX_") and k != "PYTEST_ADDOPTS"}
+    env = {**job_free, "GITHUB_ACTIONS": "true", "PYTHONPATH": os.pathsep.join([str(ROOT / "tests"), str(ROOT / "src")]),
            "ORRUNFX_QUARANTINE": "test_x.py::test_quarantined\n"}
-    env.pop("ORRUNFX_NIGHTLY", None)
     out = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "conftest", "-p", "no:randomly", "--reruns", "1",
                           "-p", "no:cacheprovider", "--rootdir", str(tmp_path), str(tmp_path)],
                          capture_output=True, text=True, env=env, cwd=tmp_path, timeout=300)

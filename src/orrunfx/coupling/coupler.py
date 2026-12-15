@@ -122,6 +122,11 @@ class Coupler:
             src, dst = self.solvers[r.source], self.solvers[r.target]
             if _surface_rule(r, src, dst):
                 dst.set_surface(r.source, src.surface())
+                if (r.mode is CouplingMode.LAGGED and r not in self._one_way and hasattr(dst, "volume_hulls")
+                        and hasattr(src, "set_volume_collider")):
+                    # two way: the cloth also rests on the hair's volume (a hood on hair, not between guides)
+                    for name, (pts, vel) in dst.volume_hulls().items():
+                        src.set_volume_collider(r.target, name, pts, vel)
                 continue
             cols = self.solvers[r.source].colliders()
             if cols is not None:

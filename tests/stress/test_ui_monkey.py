@@ -909,10 +909,12 @@ def a_agent(r, w):
 
 
 def a_pyro(r, w):
-    """Drop a smoke or fire preset, kept coarse so CPU cooks stay quick; a second one must be refused politely."""
+    """Drop a smoke or fire preset, kept coarse so CPU cooks stay quick; a second one must be refused politely.
+    Detail 0.25 gives each preset 8x fewer voxels than 0.5 (5k-85k): at 0.5 the Thruster cooked 5 s a frame here
+    (1.7 s at 0.25), so a 117-frame cook ran past settle()'s hang detector on a busy runner (issue 259)."""
     from orrunfx.gas.presets import PYRO_PRESETS
 
-    w.add_pyro(r.choice(list(PYRO_PRESETS)), scale=0.25, detail=0.5)
+    w.add_pyro(r.choice(list(PYRO_PRESETS)), scale=0.25, detail=0.25)
 
 
 def a_flags(r, w):
