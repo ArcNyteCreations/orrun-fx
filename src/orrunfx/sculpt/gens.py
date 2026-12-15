@@ -16,6 +16,7 @@ gate and the painted mask (a ``canvas.Canvas``, not distances), and the field ev
 from __future__ import annotations
 
 import hashlib
+from typing import Any, cast
 
 import numpy as np
 
@@ -133,7 +134,7 @@ class GenBand:
         from splatchar.model.band import STORES
 
         sid = self.digest()
-        STORES[sid] = self
+        STORES[sid] = cast("Any", self)  # duck-typed as a BandStore (sample, slope, reach)
         return sid
 
 
