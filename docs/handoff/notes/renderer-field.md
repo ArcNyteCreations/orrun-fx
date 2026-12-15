@@ -8,7 +8,31 @@ could not be read from project sessions; this plan is the field plan of record u
 ## Phases (one PR each, fresh thread per phase)
 FR0 CPU reference + U0 test data (this PR) -> FR1 field primitive in the Warp tracer -> FR2 BC7 tile materials ->
 FR3 U1 reader (waits on the U1 PR) -> FR4 brick-glued light caches, denoiser, motion vectors -> FR5 viewport straight
-from bricks -> FR6 film mode on the field -> FR7 = R8 hero gate. FR1, FR2 need nothing from U1.
+from bricks -> FR6 film mode on the field -> FR7 = R8 hero gate. Splats are import/export only (owner, Dec 14): FR5 has no
+splat fallback for weak GPUs. FR1, FR2 need nothing from U1.
+
+Owner bar for humans (Dec 14): a macro shot of a finger must look photoreal, close enough to see vellus hair. Plan
+doc section "Photoreal humans in extreme close-up" places the work:
+- FR4: the N3b skin exit-light cache on brick facings; the FR2 judges' real-time firefly clamp (viewport and
+  denoiser input only) and a filmic display transform instead of clipping (EXR stays scene-linear).
+- FR6: the six SkinParams (melanin, eumelanin, blood, oxygenation, epidermis_mm, scatter) as 16-bit surface channels
+  in bricks (not 8-bit BC tiles; dermal blood is about 0.002), a bake and a renderer read. Fine relief (ridges ~0.45
+  mm apart, 0.05-0.1 mm deep; pores; wrinkles) from low-rate detail recipe channels as a displacement at hit time
+  (per-brick amplitude/slope bound, bracketed root find, analytic gradient, d - h(p) for SSS inside tests); skin at
+  0.5-1 mm cells. Baked ~0.05 mm regions only for freeze/export and as the reference; the gate is judged both ways.
+  Exemplar data before U5 codes if the recipe looks procedural. Lifts `Scene.add_field`'s subsurface refusal.
+- FR8: strand hair primitive (curve BVH, Huang BSDF), vellus hair; the splat-hair path is dropped.
+- Character judges (Dec 14, owner asleep; SUMMARY in project files orrun-fx/judges/2026-12-14/characters-bricks/):
+  FR6 gets C2 tricubic distance + analytic normals on ~0.25 mm hero stores, an analytic sub-cell epidermis over the
+  random-walk dermis (FR6 before the character recipe is judged), sebum/sweat film, two-lobe specular, roughness from
+  relief with variance-preserving filtering, displaced shadow rays, hero/body instance priority with a blended seam
+  (format with the unified track). FR8: thin-fibre BSDF with analytic sub-pixel coverage, fur-lobe LOD. FR7 gate:
+  alignment-free texture statistics + blind A/B for micro-detail, FLIP only on aligned large regions, per component
+  (SSS, specular, relief, hair) before the composite, several skin tones and views.
+- FR9: posed/simulated bodies (agreed with the Characters thread): rest store, posed prism-tet shell from the skin
+  solver, exact per-tet affine map for hits and SSS steps, blended per-vertex deformation gradient for normals,
+  caches on rest facings, shell motion vectors.
+- FR7: the R8 hero scene plus the finger macro gate (vs a matched-light photo and Mitsuba 3), after FR8 and FR9.
 
 ## Brick contract (agreed with "Unified field: build U1 brick store", branch claude/project-thread-k341gs)
 - `orrunfx.stream/1` folder, meta kind `bricks`, raw little-endian files numpy can map; one store = one object.
@@ -75,9 +99,41 @@ from bricks -> FR6 film mode on the field -> FR7 = R8 hero gate. FR1, FR2 need n
   ray against the planes in edge cells (exact, linear per plane) and takes the active plane's normal, so edges are
   sharp in hits and normals. U1 measured edge-cell error 0.085 -> 0.009 cell mean on the hard object.
 
-## For FR3 (next thread)
-- U1 golden store: `tests/data/unified/golden-bricks/` on the U1 branch (assembly, refs/00 hard at 48 cells with edge
-  cells, four tile channels, a subtract layer, 2 instances; `expected.npz` with points, distances, normals, reads).
-- Read stream/1 folders with numpy only (no `orrunfx` import); keep `field.from_arrays` as the in-memory form.
+## FR3 done (U1 reader, sharp edges, judge fixes)
+- `orrunrender.field_store`: numpy-only reader of U1 `stream/1` "bricks" folders (version <= 1). Refuses unknown
+  layer ops and codecs, sub-store paths leaving the folder, truncated arrays, unsorted keys, flattening layers on
+  another grid. Golden store vs U1: distance 9e-9 m (object), 2.3e-8 m (layers, assembly); normals 0.026 deg;
+  tile reads within 4e-5 of 255. `flatten()` resolves layers for the GPU (p99 0.11 cell vs the layered read; the
+  dense top grows to take in layer surface past it); `field_instances()` gives the GPU instances.
+- Sharp edges: CPU and GPU read edge cells by their planes (exact piecewise-linear root). Golden object vs the true
+  model: surface p99 0.188 -> 0.043 cell, normal p99 50 -> 8 deg; GPU = CPU (t 0.0025 cell, normals 0.03 deg).
+- Edge specks: `FieldHit.ng` (hit cell's gradient or the active plane) is the geometric normal; rays leave on its
+  side and the shading normal is kept valid against it (`field_normals`, used by RGB, spectral and AOVs).
+- The FR2 close-up "weave" was the shape, not the colour tiles: U1's mesh import used the nearest random surface
+  sample as distance (up to 1/4 cell off), and normal tiles were baked in the mesh vertex-normal frame but read in
+  the field-normal frame (7.8 deg median apart on SciFi Helmet). Fixed in U1's import: exact BVH distance
+  (`materials.exact_mesh_distance`) and a "normal-axis" tile encoding (true normal in the facing's axes; the
+  reader needs no surface normal). Smooth normals now use 8 cube corners 0.5 cell out (U0 smooth p50 0.44 -> 0.28
+  deg). U1 is unmerged (PR 354), so "normal-axis" is a new value in the unshipped v1 format, not a migration.
+- Tile filters across brick borders (`field_tiles.FILTERS`): clamped, bilinear (default), bspline, catmull-rom.
+  PSNR on the hard object, tiles fitted for clamped (as U1 bakes): clamped 34.55, bilinear 35.53 dB. Fitted and
+  read with catmull-rom: 38.11 dB (+2.6 over today's best) -> for the unified track: bake for the read filter and
+  record it in the channel meta (a format addition with a version bump). Hero-prop 16x16 tiles not needed for the
+  weave (it wasn't colour).
+- Cycles comparison (`python -m orrunrender.bench.field_reference STORE PROP.gltf OUT`; same helmet from its glTF,
+  same camera and lamps, 512 px, 256 spp; FLIP mean / on creases; specks per 1000 crease px, field vs Cycles):
+  wide 0.020 / 0.027, 2.3 vs 2.4; mid 0.030 / 0.045, 3.2 vs 3.7; close 0.040 / 0.080, 4.9 vs 1.9 (fails).
+  Noise floor (two Cycles seeds): 0.010-0.014. The close-up misses on a panel groove about one cell wide: normals
+  20 deg off for a pixel either side of its creases (> 3 planes needed there). Where the smooth cube touches an
+  edge cell it shrinks to 0.15 cell (`SMOOTH_H_EDGE`): pixels next to edge cells vs the mesh faces p50 1.95 ->
+  0.92 deg, p90 18.6 -> 9.7; the groove's worst pixels stay (store resolution). A finer import to test hero-prop
+  cells (step 0.5 and 0.375 texel) ran out of memory on the 16 GB cloud box (13.7 GB at kill): run it on the PC.
+- Edge cells off the surface read U1's new true distance to the planes' solid (U1 c785811: nearest valid face,
+  edge or corner; CPU vs a constrained solve 1.3e-7, GPU = CPU 1e-4 cell); the root solve keeps max/min of planes.
+- FR2 judges' asks placed: denoiser, firefly clamp, filmic display transform -> FR4.
+
+## For FR4 (next thread)
+- Read stores with `field_store.open_store(...).field_instances(matrix)`; the golden store stays the contract test.
+- Speeds are CPU-only so far (one 512 px, 256 spp field render ~15-20 min on 4 cloud CPUs); measure on the 4090.
 - FR4 caches glue to brick facings: kind 3 in `cache_entry` returns -1 today.
 - Don't retry list (ROADMAP_FULL 2.1) applies to FR4 caches.

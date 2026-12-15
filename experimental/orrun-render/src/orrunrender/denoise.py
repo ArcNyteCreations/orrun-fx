@@ -30,6 +30,8 @@ import math
 import numpy as np
 import warp as wp
 
+wp.set_module_options({"enable_backward": False})  # a renderer takes no gradients: no adjoint code to compile
+
 ALB_EPS = 0.02  # albedo floor when dividing it out (dark surfaces keep their noise rather than blow up)
 UNLIT_TOL = 0.05  # sky/lamp pixels: history must lie within this share of the distance (sky vs lamp differ ~100%)
 

@@ -472,8 +472,8 @@ one row of every per-splat array, so shading is unchanged, and no BVH nears Warp
 
 The owner approved the unified material field (`docs/UNIFIED_FIELD.md`) on Dec 14: one object = a sparse tree of
 8x8x8-cell bricks holding shape, colour and material, which every tool reads. Orrun Render will read bricks
-directly in both of its modes (the real-time viewport and film-quality finals), with splats kept as the weak-GPU
-fallback and export format. The plan (phases FR0 to FR7, gates, the brick contract agreed with the U1 brick store
+directly in both of its modes (the real-time viewport and film-quality finals). Splats are import and export
+only (owner, Dec 14): there is no splat viewport fallback and no new splat-only render work. The plan (phases FR0 to FR7, gates, the brick contract agreed with the U1 brick store
 thread) is the owner's doc [Orrun Render reads the unified field](https://claude.ai/artifact/Rm9hSWeeWVJgY1HgYY4Tk7);
 the handoff note is `docs/handoff/notes/renderer-field.md`.
 
