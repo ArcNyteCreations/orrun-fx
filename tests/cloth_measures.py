@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Measures shared by both backends: cloth-cloth intersections (self and between layers) and how deep cloth points
-sit inside closed colliders. Both read only positions and topology, so VBD and NeDO are measured the same way."""
+"""Cloth contact measures for GPU gates (from the NeDO vs VBD head-to-head): cloth-cloth intersections, self and between
+layers, and how deep cloth points sit inside closed colliders. Both read only positions and topology, so every cloth
+backend is measured the same way."""
 
 from __future__ import annotations
 
@@ -91,3 +92,11 @@ def body_depth(x: np.ndarray, body_pts: np.ndarray, body_tris: np.ndarray, devic
         wp.launch(_depth, len(x), [mesh.id, wp.array(np.asarray(x, np.float32), dtype=wp.vec3), d])
         d = d.numpy()
     return {"max_mm": float(d.max() * 1000), "share_over_1mm": float((d > 1e-3).mean())}
+
+
+def cloth_mesh(cloth) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """All garments and straps of a cloth solver as one mesh: points, triangles and each point's object index."""
+    pts, _, tri, _ = cloth.surface()
+    obj = [np.full(o["count"], i) for i, (n, o) in enumerate(cloth.objects.items())
+           if o.get("kind") in ("garment", "strap") and not n.startswith("__")]
+    return pts, tri, np.concatenate(obj) if obj else np.zeros(0, int)

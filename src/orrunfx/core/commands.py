@@ -369,6 +369,11 @@ class Engine(NetCommands, ZoneCommands, SoundCommands, AudioCommands, PatternCom
     scene as it was before each change (scenes are small plain data).
     """
 
+    # the app's live view while working (MainWindow turns it on): "auto" may pick the fast NeDO cloth backend for
+    # soft garments. Off for agents, gates, tests and bakes, and while carrying on from a bake's frames, so film
+    # frames and caches never get NeDO (solvers/cloth_nedo.py)
+    preview = False
+
     def __init__(self, scene: Scene | None = None):
         # an edit that leaves a node unable to cook is kept (the node turns red, the result says why) instead of
         # refused; the app turns it on, agents on their own engine keep the refusal (node networks N2)
@@ -2553,7 +2558,7 @@ class Engine(NetCommands, ZoneCommands, SoundCommands, AudioCommands, PatternCom
         except (sim_checkpoint.CheckpointError, OSError, ValueError, KeyError):
             # a checkpoint from another scene or version: start the sim over (the recorded frames stay)
             self._invalidate()
-            self.sim = Simulation(self.scene)
+            self.sim = Simulation(self.scene, preview=self.preview and not self._resume_recording)
             return False
         self.resumed_from = frame
         return True
@@ -2619,7 +2624,7 @@ class Engine(NetCommands, ZoneCommands, SoundCommands, AudioCommands, PatternCom
             if not self.scene.object_names():
                 raise CommandError("scene is empty")
             try:
-                self.sim = Simulation(self.scene)
+                self.sim = Simulation(self.scene, preview=self.preview and not self._resume_recording)
             except (ValueError, TypeError, NotImplementedError) as e:  # solver refused this scene
                 raise CommandError(f"cannot build the simulation: {e}") from None
             if self.recorder:

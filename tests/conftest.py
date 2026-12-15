@@ -145,6 +145,9 @@ def pytest_collection_modifyitems(config, items):
             # ZOZO runs one simulation per machine at a time: under pytest-xdist (-n auto --dist loadgroup)
             # all ZOZO tests go to the same worker, so they never run side by side
             item.add_marker(pytest.mark.xdist_group("zozo"))
+        elif "nedo" in item.keywords:
+            # each NeDO run starts its own PyTorch process with a CUDA context: one worker runs them, one at a time
+            item.add_marker(pytest.mark.xdist_group("nedo"))
         elif item.path.name in _ONE_WORKER_MODULES:
             # these modules share one expensive module fixture (a whole gate run, 25-100 s); spread over
             # workers, every worker ran it again, so keep each module on one worker
