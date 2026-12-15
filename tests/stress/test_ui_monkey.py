@@ -26,7 +26,8 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("ORRUNFX_NO_UPDATE_CHECK", "1")  # Help > Check for Updates answers without asking GitHub
 os.environ.setdefault("ORRUNFX_LIVESIM_STACKS", "240")  # a sim process stuck on one request logs where it is
 pytest.importorskip("PySide6")
-from PySide6.QtCore import QPoint, QPointF, Qt  # noqa: E402
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt  # noqa: E402
+from PySide6.QtGui import QMouseEvent  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QDockWidget  # noqa: E402
 
@@ -1279,6 +1280,77 @@ def a_edit_mode(r, w):
         QTest.keyClick(vp, Qt.Key_Tab)
 
 
+def a_sculpt_mode(r, w):
+    """Sculpt mode (M3): show a Character Body, enter Sculpt, drag strokes across the view, the keys (tissues 1-5,
+    N, X, M, F radius, Shift+Space pie), the panel's buttons (brushes, falloff, stamp, mirror, tissues, New Layer,
+    Driver), joint handles, undo, Tab out. A stroke that misses the body orbits as usual."""
+    sm = w.sculpt_mode
+    em = w.edit_mode
+    g = w.engine.scene.graph
+    if not sm.active:
+        bodies = [k for k, n in g["nodes"].items() if n["type"] in ("character_body", "sculpt_layer")]
+        if not bodies:
+            w._graph_edit("create_node", type="character_body", name="mk_arm")
+            return
+        if g.get("display") not in bodies:
+            w._graph_edit("set_node_flag", node=r.choice(bodies), flag="display")
+            return
+        em.set_mode("sculpt")
+        return
+    vp = w.viewport
+    vp.setFocus()
+    step = r.choice(["stroke", "stroke", "key", "panel", "panel", "joint", "undo", "out"])
+    if step == "stroke":
+        pts = sm.joints()
+        if pts and r.random() < 0.8:  # along a bone, where the body is
+            _n, b, par = r.choice(pts)
+            a = dict((n, p) for n, p, _ in pts).get(par, b)
+            xy, _z = sm._project(np.array([a + (b - a) * t for t in np.linspace(0.2, 0.8, 5)]))
+            path = [QPoint(int(x), int(y)) for x, y in xy]
+        else:
+            path = [QPoint(r.randrange(max(1, vp.width())), r.randrange(max(1, vp.height()))) for _ in range(4)]
+        mod = r.choice([Qt.NoModifier, Qt.NoModifier, Qt.ControlModifier, Qt.ShiftModifier])
+        QTest.mousePress(vp, Qt.LeftButton, mod, path[0])
+        for q in path[1:]:
+            QApplication.sendEvent(vp, QMouseEvent(QEvent.MouseMove, QPointF(q), QPointF(vp.mapToGlobal(q)),
+                                                   Qt.NoButton, Qt.LeftButton, mod))  # fmt: skip
+        QTest.mouseRelease(vp, Qt.LeftButton, mod, path[-1])
+    elif step == "key":
+        key, mod = r.choice([(Qt.Key_1, Qt.NoModifier), (Qt.Key_2, Qt.NoModifier), (Qt.Key_3, Qt.NoModifier),
+                             (Qt.Key_4, Qt.NoModifier), (Qt.Key_5, Qt.NoModifier), (Qt.Key_N, Qt.NoModifier),
+                             (Qt.Key_X, Qt.NoModifier), (Qt.Key_M, Qt.NoModifier), (Qt.Key_F, Qt.NoModifier),
+                             (Qt.Key_F, Qt.ShiftModifier), (Qt.Key_Space, Qt.ShiftModifier),
+                             (Qt.Key_Escape, Qt.NoModifier)])  # fmt: skip
+        QTest.keyClick(vp, key, mod)
+        if sm.pie is not None and sm.pie.isVisible():
+            QTest.keyClick(sm.pie, r.choice([Qt.Key_1, Qt.Key_2, Qt.Key_3, Qt.Key_Escape]))
+        if sm.adjust is not None:
+            QTest.mouseClick(vp, Qt.LeftButton, Qt.NoModifier, QPoint(r.randrange(max(1, vp.width())), 10))
+    elif step == "panel":
+        box = w.sculpt_panel
+        if box is not None:
+            btns = [*box.brush_buttons.values(), box.falloff_btn, box.stamp_btn, *box.sym_buttons.values(),
+                    *box.tissue_buttons.values(), box.new_layer_btn, box.driver_btn]  # fmt: skip
+            shown = [b for b in btns if b.isVisible() and b.isEnabled()]
+            if shown:
+                r.choice(shown).click()
+    elif step == "joint":
+        pts = sm.joints()
+        if pts:
+            _n, b, _par = r.choice(pts)
+            xy, _z = sm._project(b[None])
+            q0 = QPoint(int(xy[0, 0]), int(xy[0, 1]))
+            q1 = q0 + QPoint(r.randint(-40, 40), r.randint(-40, 40))
+            QTest.mousePress(vp, Qt.LeftButton, Qt.NoModifier, q0)
+            QApplication.sendEvent(vp, QMouseEvent(QEvent.MouseMove, QPointF(q1), QPointF(vp.mapToGlobal(q1)),
+                                                   Qt.NoButton, Qt.LeftButton, Qt.NoModifier))  # fmt: skip
+            QTest.mouseRelease(vp, Qt.LeftButton, Qt.NoModifier, q1)
+    elif step == "undo":
+        QTest.keyClick(vp, Qt.Key_Z, Qt.ControlModifier)
+    else:
+        QTest.keyClick(vp, Qt.Key_Tab)
+
+
 def a_rig_mode(r, w):
     """Rig mode (R1, R2a, R2b): the Rig button in the mode row, then the Rig box buttons and keys (bind, joint
     placing, key, kinematic/physical, rocks, pose keys, the Build/Pose/Weights sub-tools, bones, chains, IK/FK,
@@ -1559,6 +1631,7 @@ ACTIONS = [
     (a_pattern, 3),
     (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
     (a_pyro, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_sim_parts, 2), (a_edit_mode, 4), (a_rig_mode, 3),
+    (a_sculpt_mode, 3),
 ]  # fmt: skip
 ACTIONS.append((a_late_results, 2))  # issue 388's pattern (own line: the list above changes often)
 

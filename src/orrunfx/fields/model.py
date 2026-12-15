@@ -32,6 +32,12 @@ def _band_store(sid: str):
     return STORES.get(sid)
 
 
+def _external(ref: str):
+    from splatchar.model.recipe import EXTERNALS
+
+    return EXTERNALS.get(ref)
+
+
 def _skin_store(sid: str):
     from splatchar.model.skin import STORES
 
@@ -52,6 +58,7 @@ class FieldModel:
         self._cache: dict = {}
         # the band and skin stores its nodes read (their STORES hold them only weakly)
         self._stores = [_band_store(n["band"]) for n in nodes.values() if n.get("kind") == "band"]
+        self._stores += [_external(n["ref"]) for n in nodes.values() if n.get("kind") == "external"]
         self._stores += [_skin_store(n["skin"]) for n in nodes.values() if n.get("kind") == "skin"]
 
     @property

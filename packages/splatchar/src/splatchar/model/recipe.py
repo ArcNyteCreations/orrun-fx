@@ -26,6 +26,9 @@ Operations:
             cheap; dents push the surface in along (dx, dy, dz) by depth with a small raised lip; marks
             (scorch, soot) change no shape and are read with ``marks()``
 
+    external {ref: id}: a shape whose distance lives outside the recipe (``EXTERNALS``), such as a sculpted
+            character body: any object with ``distance(p)``, ``bounds()`` and ``lipschitz()``; CPU only
+
     band {child, band: store id, reach, owner}: a free-form correction in thin sparse tiles (``band.BandStore``,
             melting, erosion, growth) added to the child's distance; reach is the most it moves the surface (bounds);
             owner (optional): a shape node, not in the tree, that the band's faces belong to (a coat of ice)
@@ -43,6 +46,7 @@ import copy
 import json
 import re
 import threading
+import weakref
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -65,6 +69,7 @@ SHAPES = {
     "edge",
     "polyline",
     "lattice",
+    "external",
 }
 BOOLEANS = {"union", "intersect", "subtract"}
 BLENDS = {"morph"}
@@ -80,6 +85,17 @@ FORMAT = "splatchar.model/0.1"
 
 class RecipeError(ValueError):
     pass
+
+
+# objects an ``external`` shape names, under a content id (held weakly: whatever made the recipe keeps them alive)
+EXTERNALS: weakref.WeakValueDictionary = weakref.WeakValueDictionary()
+
+
+def external(ref: str):
+    try:
+        return EXTERNALS[ref]
+    except KeyError:
+        raise RecipeError(f"external shape {ref!r} is not loaded") from None
 
 
 @dataclass
@@ -649,6 +665,8 @@ class Recipe:
                 mf = _mesh_field(key[2], key[3])
                 self._cache[key] = mf
             return mf(q) - float(n.get("round", 0.0))
+        if k == "external":
+            return np.asarray(external(n["ref"]).distance(q), np.float64)
         raise RecipeError(f"unknown shape {k!r}")
 
     # ------------------------------------------------------------ edges that follow their faces
@@ -773,6 +791,8 @@ class Recipe:
                 from . import band as B
 
                 L = max(L, 1.0 + B.get(n["band"]).slope())
+            elif k == "external":
+                L = max(L, float(external(n["ref"]).lipschitz()))
             elif k == "skin":
                 from . import skin as SK
 
@@ -973,7 +993,8 @@ def check_node(node_id: str, n: dict, existing: dict) -> None:
     req = {
         "box": ["size"], "sphere": ["radius"], "cylinder": ["radius", "height"], "torus": ["major", "minor"],
         "capsule": ["a", "b", "radius"], "cone": ["radius1", "radius2", "height"], "profile": ["points"],
-        "cage": ["cage"], "union": ["children"], "intersect": ["children"], "subtract": ["children"],
+        "cage": ["cage"], "external": ["ref"], "union": ["children"], "intersect": ["children"],
+        "subtract": ["children"],
         "groove": ["children", "depth", "width"], "shell": ["child", "thickness"], "offset": ["child", "amount"],
         "mirror": ["child"], "array": ["child", "count", "step"], "radial": ["child", "count"],
         "displace": ["child", "amplitude", "scale"], "halfspace": ["normal"], "edge": ["faces", "radius"],
@@ -1234,6 +1255,9 @@ def _local_corners(n: dict) -> np.ndarray:
         else:
             lo = np.array([v[:, 0].min(), v[:, 1].min(), -0.5 * n["depth"]])
             hi = np.array([v[:, 0].max(), v[:, 1].max(), 0.5 * n["depth"]])
+        return np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
+    elif k == "external":
+        lo, hi = (np.asarray(v, np.float64) for v in external(n["ref"]).bounds())
         return np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
     elif k in ("halfspace", "lattice"):  # unbounded: only meaningful under an intersect (or as a cutter)
         h = np.full(3, 1.0e3)
