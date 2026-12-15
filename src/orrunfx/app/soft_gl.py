@@ -3,16 +3,18 @@
 
 The viewport draws every field from its brick store with OpenGL 3.3 core shaders (gl_field). A PC whose graphics
 driver offers less (Remote Desktop, a VM, Windows' Basic Display Adapter, very old drivers) gets Mesa's software
-renderer instead of a second, CPU-only viewport. Qt already ships it on Windows: ``opengl32sw.dll`` beside the Qt
-libraries (Mesa llvmpipe, MIT licence; docs/COMPONENTS.md), so nothing extra is downloaded.
+renderer instead of a second, CPU-only viewport: the component ``mesa-llvmpipe`` (Mesa's llvmpipe for Windows,
+MIT, inside the installer; components.toml). Qt's own ``opengl32sw.dll`` is not used: it is Mesa 11.2 and gives
+only OpenGL 3.0 on Windows.
 
 How it is switched on, before Qt or PyOpenGL load any OpenGL: a child process (``--glprobe``) makes a 3.3 core
 context with the system driver and reports its version, so a broken driver can only crash the child. When it fails
-or reports less than 3.3, the app copies ``opengl32sw.dll`` to its own folder as ``opengl32.dll`` and loads it by
-full path. Windows hands that already-loaded module to every later ``LoadLibrary("opengl32")``, so Qt's context and
-PyOpenGL's calls both go to Mesa, never half to the system driver. A machine that once passed the probe skips it
-on later starts (the file ``gl-ok`` in the app's folder; Remote Desktop sessions always probe, and the file is removed
-when the probe fails or the GPU viewport cannot start, so a driver that breaks is probed again). ``ORRUNFX_GL=software`` forces it (tests, support); ``ORRUNFX_GL=hardware`` skips it.
+or reports less than 3.3, the app loads the component's ``opengl32.dll`` by full path and points Qt at that same
+file (``QT_OPENGL_DLL``). Windows hands the already-loaded module to PyOpenGL's later ``LoadLibrary("opengl32")``,
+so Qt's context and PyOpenGL's calls both go to Mesa, never half to the system driver. A machine that once passed
+the probe skips it on later starts (the file ``gl-ok`` in the app's folder; Remote Desktop sessions always probe,
+and the file is removed when the probe fails or the GPU viewport cannot start, so a driver that breaks is probed
+again). ``ORRUNFX_GL=software`` forces it (tests, support); ``ORRUNFX_GL=hardware`` skips it.
 
 Linux and macOS are left alone: Mesa (with llvmpipe) is the system OpenGL on Linux, and macOS has 4.1.
 """
@@ -20,12 +22,12 @@ Linux and macOS are left alone: Mesa (with llvmpipe) is the system OpenGL on Lin
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 MIN_VERSION = (3, 3)
+MESA_VERSION = "26.3.1"  # the mesa-llvmpipe component (components.toml pins it)
 PROBE_TIMEOUT = 20.0  # seconds; a driver that hangs counts as no OpenGL 3.3
 
 
@@ -34,14 +36,12 @@ def folder() -> Path:
     return Path(base) / "OrrunFX" / "softgl"
 
 
-def qt_software_dll() -> Path | None:
-    """Qt's own software OpenGL (Mesa llvmpipe), beside the Qt libraries; None when this Qt has none."""
-    try:
-        import PySide6
-    except ImportError:
-        return None
-    p = Path(PySide6.__file__).parent / "opengl32sw.dll"
-    return p if p.is_file() else None
+def mesa_dll() -> Path | None:
+    """The mesa-llvmpipe component's ``opengl32.dll`` (``components.activate()`` sets ORRUNFX_MESA_GL); None when
+    it is not installed."""
+    d = os.environ.get("ORRUNFX_MESA_GL")
+    p = Path(d) / "opengl32.dll" if d else None
+    return p if p is not None and p.is_file() and (p.parent / "libgallium_wgl.dll").is_file() else None
 
 
 def probe_command() -> list[str]:
@@ -94,20 +94,18 @@ def use_software(dll: Path) -> bool:
     """Load Mesa as this process's ``opengl32.dll`` (Windows only). True when it is loaded."""
     import ctypes
 
-    dest = folder() / "opengl32.dll"
     try:
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        if not dest.is_file() or dest.stat().st_size != dll.stat().st_size:
-            shutil.copyfile(dll, dest)
-        ctypes.WinDLL(str(dest))  # ty: ignore[missing-attribute]
-    except OSError:
+        os.add_dll_directory(str(dll.parent))  # ty: ignore[missing-attribute]  # its libgallium_wgl.dll
+        ctypes.WinDLL(str(dll))  # ty: ignore[missing-attribute]
+    except (OSError, AttributeError):
         return False
     os.environ["ORRUNFX_SOFTWARE_GL"] = "1"
     # Qt loads the DLL named here (LoadLibrary of this very path: the module loaded above) and, as it isn't
     # "opengl32.dll", takes pixel formats and buffer swaps from it too instead of gdi32 (which would go to
     # System32's opengl32). PyOpenGL's bare "opengl32" resolves to the loaded module of that name: the same Mesa
-    os.environ["QT_OPENGL_DLL"] = str(dest)
+    os.environ["QT_OPENGL_DLL"] = str(dll)
     os.environ.setdefault("QT_OPENGL", "desktop")
+    os.environ.setdefault("GALLIUM_DRIVER", "llvmpipe")  # not Mesa's D3D12 driver, which needs a GPU
     os.environ.setdefault("LP_NUM_THREADS", str(max(1, (os.cpu_count() or 2) - 1)))  # llvmpipe's threads
     return True
 
@@ -118,7 +116,7 @@ def choose() -> str:
     want = os.environ.get("ORRUNFX_GL", "").lower()
     if sys.platform != "win32" or want == "hardware":
         return "system"
-    dll = qt_software_dll()
+    dll = mesa_dll()
     if dll is None:
         return "system"
     ok = folder() / "gl-ok"

@@ -470,14 +470,18 @@ def _unpack(archive: Path, staging: Path, rules: dict) -> list[str]:
     elif lower.endswith(".7z"):
         import tempfile
 
-        import py7zr  # LGPL-2.1-or-later; only ComfyUI's portable build comes as .7z
+        import py7zr  # LGPL-2.1-or-later; ComfyUI's portable build and mesa-dist-win come as .7z
 
+        staging.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=staging.parent) as tmp, py7zr.SevenZipFile(archive) as z:
             names = [n for n in z.getnames() if want(n) is not None]
             for n in names:
                 if _safe_join(Path(tmp), n) is None:
                     raise fetch.DownloadError(f"{archive.name}: {n} would land outside the folder")
-            z.extract(path=tmp, targets=names)
+            try:
+                z.extract(path=tmp, targets=names)
+            except py7zr.exceptions.UnsupportedCompressionMethodError:
+                _seven_zip(archive, Path(tmp), names)  # BCJ2 (mesa-dist-win's archives): py7zr can't read it
             for n in names:
                 src = Path(tmp) / n
                 if not src.is_file():
@@ -494,6 +498,29 @@ def _unpack(archive: Path, staging: Path, rules: dict) -> list[str]:
     if not written:
         raise fetch.DownloadError(f"{archive.name}: nothing in it matched {keep}")
     return written
+
+
+def seven_zip_program() -> str | None:
+    """7-Zip's command-line program, when this machine has one (GitHub's Windows and Linux runners do)."""
+    for name in ("7z", "7za", "7zz"):
+        if hit := shutil.which(name):
+            return hit
+    for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramW6432")):
+        if base and (p := Path(base) / "7-Zip" / "7z.exe").is_file():
+            return str(p)
+    return None
+
+
+def _seven_zip(archive: Path, out: Path, names: list[str]) -> None:
+    """Extract ``names`` with 7-Zip's own program (not shipped: only for archives py7zr can't read)."""
+    import subprocess
+
+    exe = seven_zip_program()
+    if exe is None:
+        raise fetch.DownloadError(f"{archive.name}: needs 7-Zip (7z) to unpack; install 7-Zip and try again")
+    r = subprocess.run([exe, "x", "-y", f"-o{out}", str(archive), *names], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise fetch.DownloadError(f"{archive.name}: 7-Zip failed: {(r.stderr or r.stdout)[-500:]}")
 
 
 class _Meter:

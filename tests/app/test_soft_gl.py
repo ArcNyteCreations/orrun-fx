@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Software OpenGL for PCs without an OpenGL 3.3 driver (app/soft_gl.py): the brick viewport runs on Qt's own
-Mesa llvmpipe there. The Windows test draws a field with it in a child process (forced with ORRUNFX_GL=software,
+"""Software OpenGL for PCs without an OpenGL 3.3 driver (app/soft_gl.py): the brick viewport runs on the bundled
+Mesa llvmpipe there (component mesa-llvmpipe). The Windows test draws a field with it in a child process (forced with ORRUNFX_GL=software,
 so it runs on a GPU runner too)."""
 
 import os
@@ -25,9 +25,9 @@ def test_a_failed_probe_means_software(monkeypatch, tmp_path):
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.delenv("ORRUNFX_GL", raising=False)
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
-    dll = tmp_path / "opengl32sw.dll"
+    dll = tmp_path / "opengl32.dll"
     dll.write_bytes(b"x")
-    monkeypatch.setattr(soft_gl, "qt_software_dll", lambda: dll)
+    monkeypatch.setattr(soft_gl, "mesa_dll", lambda: dll)
     used = []
     monkeypatch.setattr(soft_gl, "use_software", lambda d: used.append(d) or True)
     monkeypatch.setattr(soft_gl, "probe", lambda: (2, 1))  # Windows' Basic Display Adapter: OpenGL 1.1 / 2.1
@@ -64,11 +64,8 @@ DRAW = textwrap.dedent("""
             f = ctx.functions()
             info += f" renderer={f.glGetString(0x1F01)} gl={f.glGetString(0x1F02)}"
             ctx.doneCurrent()
-    plain = QOpenGLContext()
-    info += f" | default context: created={plain.create()} version={plain.format().version()}"
-    info += f" profile={plain.format().profile()} QT_OPENGL_DLL={os.environ.get('QT_OPENGL_DLL')}"
     print(info)
-    assert gl_available(), "no OpenGL 3.3 from Mesa: " + info
+    assert gl_available() and "llvmpipe" in info, "no OpenGL 3.3 from Mesa: " + info
     from orrunfx.app import gl_field as GF
     from orrunfx.core.commands import Engine
     e = Engine()
@@ -88,28 +85,17 @@ DRAW = textwrap.dedent("""
 """)
 
 
-QT_ONLY = textwrap.dedent("""
-    from PySide6.QtGui import QGuiApplication, QOpenGLContext
-    app = QGuiApplication([])
-    from orrunfx.app.gl_viewport import gl_format
-    for fmt in (gl_format(), None):
-        c = QOpenGLContext()
-        if fmt is not None:
-            c.setFormat(fmt)
-        print("qt software:", c.create(), c.format().version(), c.format().profile())
-""")
-
-
 @pytest.mark.skipif(sys.platform != "win32", reason="software OpenGL is switched on only on Windows")
-def test_the_brick_viewport_draws_with_software_opengl():
-    if soft_gl.qt_software_dll() is None:
-        pytest.skip("this Qt has no opengl32sw.dll")
+def test_the_brick_viewport_draws_with_software_opengl(tmp_path_factory):
+    from orrunfx.components import manifest, store
+
+    c = manifest.load().get("mesa-llvmpipe")
+    home = tmp_path_factory.getbasetemp() / "components"
+    if not store.status(c, home).installed:
+        store.install(c, home=home)  # the installer's copy: 66 MB from GitHub, two files kept
+    mesa = store.dest_of(c, home)
     # the real window platform: CI runs Qt "offscreen", which has no OpenGL at all
-    env = dict(os.environ, ORRUNFX_GL="software", QT_QPA_PLATFORM="windows", QT_LOGGING_RULES="qt.qpa.gl=true",
-               QT_FORCE_STDERR_LOGGING="1")
+    env = dict(os.environ, ORRUNFX_GL="software", ORRUNFX_MESA_GL=str(mesa), QT_QPA_PLATFORM="windows",
+               QT_LOGGING_RULES="qt.qpa.gl=true", QT_FORCE_STDERR_LOGGING="1")
     r = subprocess.run([sys.executable, "-c", DRAW], capture_output=True, text=True, timeout=600, env=env)
-    if not (r.returncode == 0 and "ok" in r.stdout):
-        # for comparison: Qt's own software path (it loads opengl32sw.dll itself; PyOpenGL isn't involved here)
-        qt_env = dict(env, ORRUNFX_GL="hardware", QT_OPENGL="software")
-        q = subprocess.run([sys.executable, "-c", QT_ONLY], capture_output=True, text=True, timeout=120, env=qt_env)
-        pytest.fail(r.stdout[-2000:] + r.stderr[-5000:] + "\n--- Qt software alone ---\n" + q.stdout + q.stderr[-3000:])
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-5000:]

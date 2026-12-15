@@ -242,3 +242,24 @@ def test_settings_are_written_whole_and_private(home):
     assert p.stat().st_mode & 0o077 == 0
     assert store.read_settings()["hf_token"] == "hf_test_not_a_real_token"
     assert not [x for x in p.parent.iterdir() if x.name.endswith(".tmp")]
+
+
+def test_a_7z_that_py7zr_cannot_read_unpacks_with_7zip(tmp_path, monkeypatch):
+    """mesa-dist-win packs with BCJ2, which py7zr refuses: 7-Zip's own program unpacks it (CI runners have it)."""
+    py7zr = pytest.importorskip("py7zr")
+    if store.seven_zip_program() is None:
+        pytest.skip("no 7-Zip program here")
+    archive = tmp_path / "mesa.7z"
+    with py7zr.SevenZipFile(archive, "w") as z:
+        z.writestr(b"gl", "x64/opengl32.dll")
+        z.writestr(b"gallium", "x64/libgallium_wgl.dll")
+        z.writestr(b"other", "x86/opengl32.dll")
+
+    def refuse(self, *a, **k):
+        raise py7zr.exceptions.UnsupportedCompressionMethodError(b"\x03\x03\x01\x1b", "BCJ2 filter is not supported")
+
+    monkeypatch.setattr(py7zr.SevenZipFile, "extract", refuse)
+    out = tmp_path / "out"
+    rules = {"strip": "x64/", "keep": ["opengl32.dll", "libgallium_wgl.dll"]}
+    assert sorted(store._unpack(archive, out, rules)) == ["libgallium_wgl.dll", "opengl32.dll"]
+    assert (out / "opengl32.dll").read_bytes() == b"gl" and not (out / "x86").exists()
