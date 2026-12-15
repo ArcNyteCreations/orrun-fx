@@ -114,10 +114,44 @@ def instanced_scene(n_side=100, w=W, h=H, seed=1):
     return s
 
 
-def warp_render(scene, spp, seed, **kw):
+def _warp_source_hash() -> str:
+    """Hash of the Warp renderer's sources (orrunrender/*.py outside slang/ and bench/): a reference image is
+    reused only while the renderer that drew it is unchanged."""
+    import hashlib
+
+    import orrunrender
+
+    root = Path(orrunrender.__file__).parent
+    h = hashlib.sha256()
+    for f in sorted(root.rglob("*.py")):
+        rel = f.relative_to(root).as_posix()
+        if rel.startswith(("slang/", "bench/")):
+            continue
+        h.update(rel.encode() + b"\0" + f.read_bytes())
+    return h.hexdigest()[:16]
+
+
+def warp_render(scene, spp, seed, case=None, **kw):
+    """Warp's picture. With ``case`` and SLANG_BENCH_REF_CACHE set (the 4090 PC keeps that folder between runs),
+    the picture is reused while the Warp sources are unchanged: Warp is the frozen oracle, and its compiles plus
+    reference renders took 2.7 h of one run after FR6/FR9 grew its kernels."""
+    cache = os.environ.get("SLANG_BENCH_REF_CACHE")
+    f = None
+    if case and cache:
+        import hashlib
+        import pickle
+
+        key = hashlib.sha256(pickle.dumps((scene, spp, seed, sorted(kw.items())))).hexdigest()[:16]
+        f = Path(cache) / _warp_source_hash() / f"{case}_{key}.npy"
+        if f.exists():
+            return np.load(f)
     from orrunrender.render import Renderer
 
-    return Renderer(scene, device="cuda:0", **kw).render(spp, seed=seed)
+    img = Renderer(scene, device="cuda:0", **kw).render(spp, seed=seed)
+    if f is not None:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        np.save(f, np.asarray(img))
+    return img
 
 
 def slang_render(scene, api, spp, seed, **kw):
@@ -156,9 +190,9 @@ def bench_flip(apis, out: Path) -> list:
         row = {"case": name}
         try:
             sc = make()
-            ref = warp_render(sc, REF_SPP, 3, **kw)
-            w11 = warp_render(sc, SPP, 11, **kw)
-            w3 = warp_render(sc, SPP, 3, **kw)
+            ref = warp_render(sc, REF_SPP, 3, case=name, **kw)
+            w11 = warp_render(sc, SPP, 11, case=name, **kw)
+            w3 = warp_render(sc, SPP, 3, case=name, **kw)
             row["warp_noise_floor"] = M.flip(w11, ref)
             M.write_png(out / f"{name}_warp.png", M.to_srgb8(w11))
             for api in apis:
@@ -283,6 +317,10 @@ def bench_compile(apis) -> dict:
             res[f"{api}_cold"] = _run_child("slang", api, td, salt)
             res[f"{api}_warm"] = _run_child("slang", api, td, salt)
         log("compile", {api: [res[f"{api}_cold"], res[f"{api}_warm"]]})
+    if os.environ.get("SLANG_BENCH_WARP_COMPILE") != "1":
+        # Warp's cold compile is only a comparison number (3 s in runs 1-2; FR6/FR9 kernels can take 20 min cold
+        # on a 4090 pod), so it is opt-in rather than risked on every run of the one 4090 PC.
+        return res
     with tempfile.TemporaryDirectory() as td:
         try:
             res["warp_cold"] = _run_child("warp", "-", td, timeout=3000)

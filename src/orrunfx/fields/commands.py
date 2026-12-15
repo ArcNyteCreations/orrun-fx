@@ -17,6 +17,7 @@ FIELD_COMMANDS = ("field_shoot", "field_cut", "field_dent", "field_scorch", "fie
                   "field_bevel_edge", "field_panel_line", "field_torch", "field_melt_report", "field_jet",
                   "field_acid", "field_pour", "field_heat_from_sim", "field_harden_from_sim", "field_collider",
                   "field_grow")  # fmt: skip
+FIELD_READS = ("field_damage_list", "field_shapes", "field_plugs", "field_melt_report")  # the rest are undo steps
 HARDEN_TEXT_MAX = 5_000_000  # the Field From Liquid node's Frozen liquid text limit
 HEAT_TEXT_MAX = 1_000_000  # the Field Melt node's Heat text limit
 GESTURES = ("field_pull", "field_bevel", "field_slot", "field_loopcut")

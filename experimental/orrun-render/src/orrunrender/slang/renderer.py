@@ -36,8 +36,9 @@ PMAT_DT = np.dtype([(k, "<f4") for k in ("metallic", "roughness", "ior", "spec_l
 assert STORE_DT.itemsize == 64 and INST_DT.itemsize == 96 and PMAT_DT.itemsize == 48
 
 
-def make_device(api: str, cache: Path | None = None, salt: int | None = None) -> spy.Device:
-    """``salt``: a number compiled into the program (cold-compile measurements: no cache can serve it)."""
+def make_device(api: str, cache: Path | None = None, salt: int | None = None, luid=None) -> spy.Device:
+    """``salt``: a number compiled into the program (cold-compile measurements: no cache can serve it).
+    ``luid``: the adapter to use (backend.pick() chooses it); None: the driver's default."""
     opts = spy.SlangCompilerOptions()
     opts.include_paths = [HERE]
     if salt is not None:
@@ -50,6 +51,8 @@ def make_device(api: str, cache: Path | None = None, salt: int | None = None) ->
     kw = {}
     if cache is not None:
         kw["shader_cache_path"] = str(cache)
+    if luid:
+        kw["adapter_luid"] = list(luid)
     debug = os.environ.get("ORRUN_GPU_DEBUG") == "1"  # driver validation layers (diagnostics)
     return spy.Device(type=DEVICE_TYPES[api], enable_debug_layers=debug, enable_hot_reload=False,
                       compiler_options=opts, **kw)
@@ -568,19 +571,25 @@ _DEVICES: dict[str, spy.Device] = {}
 
 
 def shared_device(api: str | None = None) -> tuple[str, spy.Device]:
-    """The process's render device (made once; ``api`` None: Vulkan, else D3D12 on Windows). Headless: no window
+    """The process's render device, made once. ``api`` None: Vulkan on the adapter backend.pick() chooses
+    (hardware, else lavapipe); "d3d12" only when asked (a portability check, not shipped). Headless: no window
     or surface is needed to render."""
-    order = [api] if api else ["vulkan", "d3d12"]
-    err = None
-    for a in order:
-        if a in _DEVICES:
-            return a, _DEVICES[a]
-        try:
-            _DEVICES[a] = make_device(a)
-            return a, _DEVICES[a]
-        except Exception as e:  # noqa: BLE001  (no driver for this API: try the next)
-            err = e
-    raise RuntimeError(f"no GPU device for {order}: {err}")
+    from . import backend
+
+    a = api or "vulkan"
+    if a in _DEVICES:
+        return a, _DEVICES[a]
+    luid = None
+    if a == "vulkan":
+        b = backend.pick()
+        if not b.usable:
+            raise RuntimeError(f"no GPU device for the Slang renderer: {b.reason}")
+        luid = b.luid
+    try:
+        _DEVICES[a] = make_device(a, luid=luid)
+    except Exception as e:  # noqa: BLE001
+        raise RuntimeError(f"no GPU device for {a}: {e}") from e
+    return a, _DEVICES[a]
 
 
 def drop_device(api: str) -> None:

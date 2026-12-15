@@ -73,6 +73,7 @@ from ..core import nodegraph as G
 from ..core import params as P
 from ..core.commands import PRESETS, CommandError, Engine
 from ..core.network_commands import NETWORK_EDIT_COMMANDS
+from ..fields.commands import FIELD_COMMANDS, FIELD_READS
 from ..fields.edit_commands import EDIT_COMMANDS, EDIT_READS
 from ..rig.commands import RIG_COMMANDS, RIG_READS
 from ..fields.tools import FIELD_TOOLS as FIELD_TOOL_ROWS
@@ -2596,8 +2597,10 @@ class MainWindow(QMainWindow):
         """The artist's viewport as they see it (their camera, their timeline frame), as a PNG for an agent."""
         from ..render import preview
 
+        from .view_image import view_image
+
         w, _ = preview.clamp_size(width, None)
-        img = self.viewport.grab().toImage()
+        img = view_image(self.viewport)
         if img.width() > w:
             img = img.scaledToWidth(w, Qt.SmoothTransformation)
         shown = self.slider.value()
@@ -2804,8 +2807,11 @@ class MainWindow(QMainWindow):
 
     def view_thumbnail(self):
         """A picture of the viewport as it is now (for the start screen's recent scenes)."""
-        v = self.viewport
-        return v.grabFramebuffer() if hasattr(v, "grabFramebuffer") else v.grab()
+        from PySide6.QtGui import QPixmap
+
+        from .view_image import view_image
+
+        return QPixmap.fromImage(view_image(self.viewport))
 
     # -- start screen ------------------------------------------------------------------------------
     def pc_checks(self) -> list:
@@ -2867,10 +2873,12 @@ class MainWindow(QMainWindow):
         """The window as it looks now, viewport included (a plain grab leaves a GPU viewport black)."""
         from PySide6.QtGui import QPainter
 
+        from .view_image import pushes_frames, view_image
+
         pm = self.grab()
-        if hasattr(self.viewport, "grabFramebuffer") and self.viewport.isVisible():
+        if pushes_frames(self.viewport) and self.viewport.isVisible():
             p = QPainter(pm)
-            p.drawImage(self.viewport.mapTo(self, self.viewport.rect().topLeft()), self.viewport.grabFramebuffer()
+            p.drawImage(self.viewport.mapTo(self, self.viewport.rect().topLeft()), view_image(self.viewport)
                         .scaled(self.viewport.size(), Qt.IgnoreAspectRatio, Qt.SmoothTransformation))
             p.end()
         return pm
@@ -4217,6 +4225,17 @@ class MainWindow(QMainWindow):
                         f"{result['limit_violations']} poses past the limits{swing}{past}", 8000)  # fmt: skip
         if name in CREATE_EDITS:
             self._on_create_done(name, result)
+        if name in FIELD_COMMANDS and name not in FIELD_READS and name != "field_collider" and isinstance(result, dict):
+            # a field tool (plug, repeat, draw cut...) added or changed field nodes: the node editor, outliner and
+            # undo buttons follow, and the shot rebuilds with the new field (field_collider does its own above);
+            # an agent steps the scene itself, so its edits only drop the old frames (as undo does)
+            self._refresh_scene()
+            self._refresh_markers()
+            self._update_undo_buttons()
+            if origin == "UI":
+                self._scene_changed(self.slider.value())
+            else:
+                self._clear_cache()
         if name in EDIT_COMMANDS and name not in EDIT_READS:  # Edit mode: the op list changed the field
             self._refresh_scene()
             self._refresh_markers()

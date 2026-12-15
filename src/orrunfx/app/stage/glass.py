@@ -27,6 +27,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QWidget
 
 from ..theme import TOKENS
+from ..view_image import pushes_frames
 
 TIERS = ("chrome", "plate", "drawer")
 
@@ -334,7 +335,7 @@ class Backdrop(QObject):
         self._timer = QTimer(self)
         self._timer.setInterval(interval_ms)
         self._timer.timeout.connect(self._tick)
-        self.gpu = hasattr(source, "grabFramebuffer")  # GL viewport: it hands over each new frame itself
+        self.gpu = pushes_frames(source)  # GPU viewport: it hands over each new frame itself (view_image.py)
         self._asked = False
         if self.gpu:
             source.backdrop_sink = self.take  # no second render: copies come from frames already drawn
