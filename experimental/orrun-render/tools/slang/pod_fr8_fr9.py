@@ -26,7 +26,8 @@ RENDER = HERE.parents[1]  # experimental/orrun-render
 
 
 def run_tests() -> dict:
-    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "pytest", "pytest-timeout", "OpenEXR"]  # the dev extra, check=True)
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "pytest", "pytest-timeout", "OpenEXR"],  # the dev extra
+                   check=True)
     t0 = time.perf_counter()
     p = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "--timeout=900", "tests/test_slang.py",
