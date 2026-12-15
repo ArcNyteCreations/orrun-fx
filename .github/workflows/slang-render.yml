@@ -1,15 +1,21 @@
-# FR1 path tracer core ported to Slang (experimental/slang-render), measured against the Warp renderer on the
-# local RTX 4090 for both Vulkan and D3D12: converged FLIP, samples/s (1 object, 10k instances), cold/warm
-# compile of the whole Slang renderer, 1080p frame in a Qt native surface, SlangPy host overhead, and the app
-# checks (headless render_picture, device rebuild, PyInstaller-frozen app). Runs only on the port branch.
-# Measurement only: nothing here ships yet.
+# The Slang renderer (experimental/orrun-render/src/orrunrender/slang) on the local RTX 4090: the FR1 gates
+# against the Warp renderer (converged FLIP within Warp's noise floor, >= 3x samples/s on 10k instances, cold
+# compile < 60 s; tools/slang/gate.py fails the job), plus 1080p frame in a Qt native surface, SlangPy host
+# overhead, the app checks (headless render_picture, device rebuild, PyInstaller-frozen app) and the D3D12
+# portability check (printed, not gated: Vulkan ships). The lavapipe software-fallback test is in renderer-tests.
 name: slang-render
 
 on:
   push:
-    branches: [claude/project-thread-b585dd]
+    branches: [main]
     paths:
-      - experimental/slang-render/**
+      - experimental/orrun-render/src/orrunrender/slang/**
+      - experimental/orrun-render/tools/slang/**
+      - .github/workflows/slang-render.yml
+  pull_request:  # same-repo PRs only (self-hosted runner), see the job's if
+    paths:
+      - experimental/orrun-render/src/orrunrender/slang/**
+      - experimental/orrun-render/tools/slang/**
       - .github/workflows/slang-render.yml
   workflow_dispatch:
     inputs:
@@ -22,31 +28,11 @@ permissions:
 
 concurrency:
   group: slang-render-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}  # main runs finish (docs/TESTING.md)
 
 jobs:
-  lavapipe:
-    # Software fallback (Mesa lavapipe, CPU Vulkan): same shaders, same pictures as the Warp renderer on CPU
-    if: github.repository == 'ArcNyteCreations/orrun-fx'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
-      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
-      - name: Install lavapipe + Python deps
-        timeout-minutes: 10
-        run: |
-          sudo apt-get update -q && sudo apt-get install -y -q mesa-vulkan-drivers libvulkan1
-          uv venv --seed --python 3.13 .svenv
-          .svenv/bin/python -m pip install -q -e experimental/orrun-render "warp-lang==1.20.1" "slangpy==0.43.1" scipy pytest
-      - name: Slang on lavapipe vs Warp on CPU
-        timeout-minutes: 15
-        env:
-          PYTHONPATH: ${{ github.workspace }}/src
-        run: .svenv/bin/python -m pytest -q experimental/slang-render/test_lavapipe.py
-
   measure:
-    if: github.repository == 'ArcNyteCreations/orrun-fx'
+    if: github.repository == 'ArcNyteCreations/orrun-fx' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: [self-hosted, local-gpu]
     timeout-minutes: 240
     defaults:
@@ -63,19 +49,19 @@ jobs:
         run: |
           uv venv --seed --python 3.13 .svenv
           if [ -x .svenv/Scripts/python.exe ]; then VPY=$PWD/.svenv/Scripts/python.exe; else VPY=$PWD/.svenv/bin/python; fi
-          "$VPY" -m pip install -q -e experimental/orrun-render "warp-lang==1.20.1" "slangpy==0.43.1" flip-evaluator \
+          "$VPY" -m pip install -q -e experimental/orrun-render "warp-lang==1.20.1" flip-evaluator \
             scipy "PySide6-Essentials>=6.8" "pyinstaller>=6.10"
           "$VPY" -m pip list 2>/dev/null | grep -i -E "warp|slang|pyside|numpy|flip|scipy|pyinstaller"
           echo "VPY=$VPY" >> "$GITHUB_ENV"
           echo "PYTHONPATH=$(pwd -W 2>/dev/null || pwd)/src" >> "$GITHUB_ENV"
       - name: Measure (FLIP, samples/s, compile, Qt, host overhead, app checks)
         timeout-minutes: 190
-        working-directory: experimental/slang-render
+        working-directory: experimental/orrun-render/tools/slang
         run: '"$VPY" bench.py "$GITHUB_WORKSPACE/slang-out" --apis vulkan,d3d12 --only "${{ inputs.only || ''flip,speed,compile,qt,host,app'' }}"'
       - name: D3D12 portability compile-check (diagnostics, not a gate)
         if: always()
         timeout-minutes: 10
-        working-directory: experimental/slang-render
+        working-directory: experimental/orrun-render/tools/slang
         run: |
           mkdir -p "$RUNNER_TEMP/dump"
           ORRUN_GPU_DEBUG=1 ORRUN_GPU_DUMP="$RUNNER_TEMP/dump/pt" "$VPY" d3d12_check.py 2>&1 | tail -60 || true
@@ -87,17 +73,20 @@ jobs:
         timeout-minutes: 25
         run: |
           mkdir -p "$RUNNER_TEMP/frz" && cd "$RUNNER_TEMP/frz"
-          "$VPY" -m PyInstaller --noconfirm "$GITHUB_WORKSPACE/experimental/slang-render/freeze_check.spec" > build.log 2>&1 \
+          "$VPY" -m PyInstaller --noconfirm "$GITHUB_WORKSPACE/experimental/orrun-render/tools/slang/freeze_check.spec" > build.log 2>&1 \
             || { tail -40 build.log; echo 'FROZEN_RESULT {"error": "build failed"}'; exit 0; }
           EXE=$(ls dist/orrun_frozen_check/orrun_frozen_check* | head -1)
           DATA="$GITHUB_WORKSPACE/experimental/orrun-render/tests/data"
           for api in vulkan d3d12; do
             env -u PYTHONPATH "$EXE" $api "$DATA" 2>&1 | tail -15 || true
           done
-          cd "$GITHUB_WORKSPACE/experimental/slang-render" && "$VPY" freeze_entry.py vulkan 2>&1 | tail -3
+          cd "$GITHUB_WORKSPACE/experimental/orrun-render/tools/slang" && "$VPY" freeze_entry.py vulkan "$DATA" 2>&1 | tail -3
       - name: Report
         if: always()
         run: echo "REPORT_JSON $(tr -d '\n' < "$GITHUB_WORKSPACE/slang-out/report.json")" || true
+      - name: FR1 gates (Vulkan)
+        if: ${{ !inputs.only }}
+        run: '"$VPY" experimental/orrun-render/tools/slang/gate.py "$GITHUB_WORKSPACE/slang-out/report.json"'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         if: always()
         with:

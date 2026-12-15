@@ -16,7 +16,7 @@ def main() -> None:
     from orrunrender.bench import field as F
     from orrunrender.bench.field import scene_for, u0_bricks
 
-    import slang_render as SR
+    import orrunrender.slang as SR
 
     api = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] != "auto" else None
     if len(sys.argv) > 2:  # test data folder (the frozen app has no repo around it)
