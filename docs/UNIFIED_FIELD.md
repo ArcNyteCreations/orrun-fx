@@ -4,8 +4,9 @@ One adaptive field per object (shape, matter, spectral light, motion) in a spars
 read and written by the modeler, every solver and the renderer; splats, quads, particles and strands become
 throwaway views made from bricks. The design is the owner's doc "Beyond fields and splats"; the phases are in
 `docs/handoff/TRACKS.md` ("Unified material field"). U0 is built, U1's colour question
-is measured ("Colour test", "Colour quality"), and the owner approved U1 (Dec 14); nothing in the app uses the
-field yet.
+is measured ("Colour test", "Colour quality"), the owner approved U1 (Dec 14) and U2 (Dec 14): the store is
+built and its views are made from it (U2 below); the Field Views node is the only part of the app that uses them yet. Splats are import and export only
+(owner, Dec 14): the store is the only storage form and the viewport and renderer read bricks, never splats.
 
 ## U0: the baseline (built)
 
@@ -313,20 +314,32 @@ Nothing in the graph, the solvers or the viewport uses the store yet (views from
   uses the field normal for `n`.
 - **Sharp edges** (the owner's choice: edge data in each brick, from FR1's renders of the hard object, where
   trilinear 8-bit corners rounded the bore rim and chamfers off within a cell). For level-0 cells a sharp edge
-  or corner passes through, and only those, the store keeps 2 or 3 planes, and a read inside such a cell takes
-  their max (a convex edge or corner) or min (a concave one) instead of the trilinear value. 10 bytes a cell:
-  a header byte (bits 0-1 the plane count, bit 2 set for min), then per plane an octahedral normal (2 bytes,
-  `q = round(u * 127) + 128`, so axis normals are exact; within 0.9 degrees) and an offset (1 byte, `(q - 128) /
-  127 * 2` cells from the cell centre); plane `k` reads `n_k . (p - centre) - o_k`. Cells are found by
-  `find_edges` from the source (`from_distance(..., edges=30)`, the default): surface points with the source's
-  gradient at the crossings on every surface cell's 12 edges flag cells whose normals spread past 30 degrees;
-  those and their neighbours get surface points from inside the cell as well, grouped into 2 or 3 normals, and
-  the planes are kept only where they fit the surface inside the cell better than trilinear (half the error at
-  most, within 0.15 cell) and agree with the corner signs. Smooth shapes get none (the smooth reference object:
-  0 edge cells). `resolve()` finds them again on the layered shape, so a subtracted box keeps a crisp concave
-  rim. Hard object at 512: 6,195 edge cells, 6.5 B a brick on average; the distance error near the surface in
-  those cells drops from 0.085 to 0.009 cell mean (0.265 to 0.084 at the 99th percentile). Prop import leaves them off (the sampled mesh distance is too rough
-  for it).
+  or corner passes through, and only those, the store keeps 2 or 3 planes, and a read inside such a cell
+  comes from them instead of the trilinear value. 10 bytes a cell: a header byte (bits 0-1 the plane count,
+  bit 2 set for min), then per plane an octahedral normal (2 bytes, `q = round(u * 127) + 128`, so axis normals
+  are exact; within 0.9 degrees) and an offset (1 byte, `(q - 128) / 127 * 2` cells from the cell centre); plane
+  `k` reads `d_k = n_k . (p - centre) - o_k`. On and inside the surface the distance is their max (a convex edge
+  or corner) or min (a concave one); off it, the distance to the planes' solid: its nearest face, edge line or
+  corner point, so the field stays a true distance round an edge instead of max/min's underestimate (up to
+  0.41 cell a cell out of an edge, 0.73 of a corner). `bricks.edge_distance` is the reference.
+  Cells are found by `find_edges` from the source (`from_distance(..., edges=30)`, the default): surface points
+  with the source's gradient at the crossings on every surface cell's 12 edges flag cells whose normals spread
+  past 30 degrees; those and their neighbours get surface points from inside the cell as well. The planes are
+  made only from clean samples: a gradient whose difference step straddles the crease reads a blend (about
+  0.71 long on a right angle), and a point on the edge line itself reads a normal that turns round the line;
+  both would otherwise come out as a third, diagonal plane along a straight edge (F6 found that in the first
+  version: 405 of a rotated box's 980 edge cells had three planes; now 9, its corners). Max or min is chosen
+  by the surface points, with the corner signs breaking a tie, and the planes are kept only where they fit the
+  surface inside the cell better than trilinear (half the error at most, within 0.15 cell) and agree with the
+  corners' stored distances. An edge lying exactly on a grid line has no clean side and stays trilinear (where
+  trilinear is already close). Three planes a cell is the limit: a groove or rib about a cell wide needs four
+  or more (FR3 saw normals about 20 degrees off for a pixel either side of such a panel groove on SciFi Helmet).
+  Smooth shapes get none (the smooth reference object: 0 edge cells). `resolve()`
+  finds them again on the layered shape, so a subtracted box keeps crisp concave walls. Hard object at 512:
+  6,144 edge cells, 6.4 B a brick on average; the distance error within a cell of the surface in those cells
+  drops from 0.083 to 0.009 cell mean (0.265 to 0.086 at the 99th percentile, 0.30 to 0.18 at most), and on
+  the surface itself to 0.004 mean, 0.013 at most (trilinear: 0.29). Prop import leaves them off (the sampled
+  mesh distance is too rough for it).
 - **Custom channels** (`add_channel`): any name and type (u8 or u16 over a range, f16, f32), any width, at 1, 2
   or 8 cells a sample (per cell, per 2^3 block, per brick), read trilinearly inside the brick: mana density, flow,
   wetness, temperature. Motion is meant to be one of these, on moving bricks only (not built: U3).
@@ -462,7 +475,7 @@ tree over 30M surface samples) and the least-squares bakes.
 
 ### Not in U1
 
-- Views from bricks (splats, quads, particles, strands) and their 6 us a splat budget: U2. Solvers writing
+- Views from bricks (splats, quads, particles, strands) and their 6 us a splat budget: U2 (built, below). Solvers writing
   back (motion on moving bricks, damage and melt as layers): U3. Orrun Render reading the store: U4 (its thread
   builds against this format now).
 - A compiled or GPU reader and writer (the reference is numpy), a full BC7 encoder, adaptive tile size inside
@@ -470,3 +483,78 @@ tree over 30M surface samples) and the least-squares bakes.
   of dense surface samples, within about a quarter cell), and custom channels read across brick edges.
 - Edge cells for imported meshes (they need an exact mesh distance first), and edges at the coarser levels
   (a far view reads the trilinear level; an edge narrower than a coarse cell is rounded there).
+
+## U2: views from bricks (built)
+
+`src/orrunfx/unified/views.py` makes every element kind Orrun FX uses from a brick store, on demand and thrown
+away after: the store is the object, the views are how other code sees it. `python -m orrunfx.unified.views
+--object hard --resolution 512` measures them on U0's objects (raw JSON: `docs/unified/u2/*.json`). The graph's
+**Field Views** node (`core/brick_nodes.py`) samples a field into a store (once per field and resolution) and hands
+on one view as geometry.
+
+- **Surface points** (`surface`): one point per surface cell (a cell whose 8 corners change sign), by dual
+  contouring on the store's own corners. Along a cell edge the store's distance is linear, so the crossings are
+  exact for what it holds; the point fits the crossings' tangent planes (the mesher's truncated solve). In the
+  level-0 sharp-edge cells the point fits the stored planes instead, so edges and corners stay sharp. Normals are
+  the store's gradient by central differences at the cell corners, trilinear at the point (FR0 found central
+  differences 4x better than the trilinear gradient). A brick is read with its 26 neighbours as one 11^3 grid; a
+  neighbour that is not stored holds no surface (U1 keeps every brick a surface cell touches), so it has one sign
+  and only its sign is read, from the coarser level at its centre, and gradients next to it are one-sided.
+- **Quads** (`quads`): one vertex per surface point and one quad per crossing cell edge, wound outwards, each edge
+  owned by the brick of its lower corner, so a mesh is closed and every edge is found once. Same element count
+  as the field mesher on the source at the same cell; `Mesh.triangles()` splits them as Field to Mesh does.
+- **Splats** (`splats`), for export only (owner's decision, Dec 14: splats are import and export only, with no splat viewport, fallback or storage path; the viewport and renderer read bricks): one round surfel per surface point, facing its normal, with the radius (one sigma) of a
+  disc of the area the cell holds: a plane crosses `1 + (|n_a| + |n_b|) / |n_max|` cells per column, so a cell
+  holds `cell^2 / |n|_1` of it (within 2% of the mesh's area on both objects). Colour from the `colour` tiles
+  (sRGB tiles, linear splats, as FR2 shades); `Splats.store()` packs a `SplatStore`. No mesh in between.
+- **Particles** (`particles`): about one point per `spacing` cube (or `count` points), one jittered point per cube
+  of a grid at the level whose cell is about the spacing, thinned at random to the density asked for. Cells are
+  classified from the top level down by their centre distance (deeper than half a diagonal plus half a cell: wholly
+  in or out), so the inside fills without reading the distance; only points in surface cells read level 0.
+- **Strands** (`strands`): roots spread over the surface by area (times a custom channel as density, when named),
+  jittered inside each cell's disc, growing along the normal with an optional droop; a `hair.Strands`.
+- **Posing is a deform view** (agreed with the renderer and the modelling track): the store holds the rest pose,
+  and `Skin` (linear blend skinning from rest and posed bone matrices, weights per point or from a custom channel
+  of the store), `Shell` (a posed tetrahedral skin shell: each point bound once to its rest tet by
+  barycentrics, normals by the tet's deformation gradient; for characters driven by the XPBD skin sheet) or
+  `Affine` moves a view after it is made: splats, meshes, particles and strands alike. Static
+  objects never pay for it. **Instances** are the same step: an assembly's view makes each referenced store's
+  view once and places a copy per instance. **Edit layers** are resolved first, so a view never reads them half
+  applied. **Levels:** `level` makes the same view from a coarser level (a quarter of the splats each level).
+  **Regions:** each element carries its brick's Morton key, and `region=(lo, hi)` remakes only the bricks in a
+  box (bit-identical to the same elements of a full view), for remaking what an edit touched.
+
+### Measured (4 CPUs, no GPU, numpy on 4 threads; U0's objects at 512 cells)
+
+| View | Hard (643,306 cells, 6,195 edge cells) | Smooth (643,960 cells) |
+|---|---|---|
+| Splats with colour, packed as SplatStore | 1.75 s, **2.72 us a splat** | 1.52 s, **2.36 us a splat** |
+| Splats without colour | 1.98 us | 1.99 us |
+| Quads | 2.44 us a quad (+0.66 s to triangles) | 2.31 us a quad |
+| Particles (1M) | 2.12 us a particle | 1.56 us |
+| Strands (20,000 x 16 points) | 1.24 s | 1.23 s |
+| Pose (linear blend skin, 8 bones) | 0.30 us a splat | 0.25 us |
+| Splat distance to the source (cells) | 0.007 mean, 0.033 p99 | 0.005 mean, 0.015 p99 |
+| Splat normal against the source | 0.52 deg mean, 15 deg p99 (edge cells) | 0.24 deg mean, 0.76 deg p99 |
+
+- **The U0 target is met**: under 6 us a splat on these 4 CPUs (2.4 to 2.7 us). Per object the gain is larger:
+  U0's chain made one splat per triangle (1.29M) through quads, triangles and the SplatStore in 7.9 s (hard) and
+  4.0 s (smooth); the view covers the same surface with one splat per cell in 1.75 s and 1.52 s (4.5x and 2.6x
+  faster). Posing went from 6.4 us a splat (splatchar's bound pose) to 0.3 us, and a static object skips it.
+- Quads from bricks are 2.4 us against 10.9 (hard) and 4.8 us (smooth) for the field mesher on the source: the
+  store has already paid for the distance. Particles cost more than U0's rejection fill of the analytic field
+  (1.3 us): the reference reader's level-0 reads (2 to 3 us a point, numpy) are the cost, so this is where a
+  compiled reader would pay first.
+- Each level down holds a quarter of the splats (161k, 40k, 10k, 2.5k, 574 on the hard object), so a far view
+  costs a quarter as much per level.
+- The hard object's splat normals are off by up to 15 degrees (p99) in edge cells: one surfel cannot face both
+  sides of an edge. The mesh view keeps edges sharp (the vertex sits on the stored planes); splats along an edge
+  would need two per cell, which matters only for export.
+
+### Not in U2
+
+- A compiled or GPU view builder (numpy on threads is the reference; the 1.5x gate applies when one is
+  proposed), splats split along sharp edges, and particles with velocities or ages (U3: solvers write back).
+- Clean, feature-aligned quads (F6) build on these quads and the store's edge planes; they are not the dual
+  contouring mesh. Views at coarser levels round edges narrower than a coarse cell (no edge cells above level 0).
+
