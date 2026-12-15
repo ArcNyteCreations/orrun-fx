@@ -364,6 +364,18 @@ jobs:
         run: |
           uv venv --seed --python "${{ matrix.python }}" "$RUNNER_TEMP/py"
           echo "$RUNNER_TEMP/py/Scripts" >> "$GITHUB_PATH"
+      - name: 7-Zip (PC runner)
+        # the software OpenGL test unpacks Mesa's .7z (BCJ2, which only 7-Zip reads); GitHub's image has 7-Zip,
+        # the PC may not. 7zr.exe is 7-Zip's own .7z-only program from its GitHub release, checked by hash
+        if: needs.where.outputs.code == 'true' && (runner.environment == 'self-hosted')
+        shell: bash
+        run: |
+          command -v 7z >/dev/null 2>&1 && exit 0
+          [ -f "/c/Program Files/7-Zip/7z.exe" ] && exit 0
+          mkdir -p "$RUNNER_TEMP/7zip"
+          curl -sSLf --retry 3 -o "$RUNNER_TEMP/7zip/7zr.exe" https://github.com/ip7z/7zip/releases/download/25.01/7zr.exe
+          echo "27cbe3d5804ad09e90bbcaa916da0d5c3b0be9462d0e0fb6cb54be5ed9030875  $RUNNER_TEMP/7zip/7zr.exe" | sha256sum -c -
+          echo "$RUNNER_TEMP/7zip" >> "$GITHUB_PATH"
       - uses: ./.github/actions/lock-constraints  # pip installs the versions in uv.lock (B37)
         if: needs.where.outputs.code == 'true'
       - name: Install

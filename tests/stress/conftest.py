@@ -12,7 +12,8 @@ def pytest_runtest_logreport(report):
 
     if os.environ.get("PYTEST_XDIST_WORKER"):  # the controller prints it, once
         return
-    if report.failed and report.when in ("setup", "call", "teardown"):
+    # hooks of a conftest see every test's report: only the stress tests here
+    if report.failed and report.when in ("setup", "call", "teardown") and "tests/stress/" in report.nodeid:
         text = report.longreprtext
         print(f"\n=== FAILED {report.nodeid} ({report.when}) ===\n{text[-8000:]}\n=== end of {report.nodeid} ===",
               file=sys.stderr, flush=True)
