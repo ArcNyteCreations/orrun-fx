@@ -100,6 +100,73 @@ def _lod_select():
     return list(native.lod_select(err, nodes, lo, lo + 1.0, (0.0, 0.0, 0.0), 500.0, 1.0, budget=100))
 
 
+def _field():
+    from orrunfx.unified.baseline import reference_field
+
+    return reference_field("hard")
+
+
+def _bricks():
+    from orrunfx.unified import bricks
+
+    st = bricks.build(_field(), 0.05, edges=None)
+    return [x for lv in st.levels for x in (lv.coord, lv.sdf)]
+
+
+def _sdf_eval():
+    from orrunfx.unified import sdf_native
+
+    return sdf_native.distance(_field())(P64 * 0.3)
+
+
+def _store():
+    from orrunfx.unified import bricks
+
+    return bricks.BrickStore.from_field(_field(), 0.04, use_native=False)
+
+
+def _layout_index():
+    from orrunfx.unified import layout
+
+    ix = layout.index(_store())
+    return [ix.top, *ix.child[1:], ix.edge_slot, ix.edge_bits, ix.edge_first]
+
+
+def _layout_find():
+    from orrunfx.unified import layout
+
+    st = _store()
+    q = np.concatenate([st.levels[0].coord, st.levels[0].coord + 1, [[0, 0, 0], [5000, 0, 0]]])
+    cells = np.stack([np.arange(600) % len(st.levels[0]), (np.arange(600) * 37) % 513], 1)
+    return list(layout.lookup(st, 0, q, cells))
+
+
+def _edges():
+    from orrunfx.unified import bricks
+
+    L = bricks.BrickStore.from_field(_field(), 0.04).levels[0]
+    return [L.edge_cell, L.edge_planes]
+
+
+def _tile_lsq():
+    from orrunfx.unified import colour_quality as Q
+
+    rng = np.random.default_rng(3)
+    n, r = 4000, 4
+    t = rng.integers(0, 20, n)
+    tx, ty = rng.uniform(0, r, n), rng.uniform(0, r, n)
+    idx, w = Q._bilerp(tx, ty, r)
+    idx = idx + (t * r * r).astype(np.int32)[:, None]
+    c = rng.uniform(0, 255, (n, 3)).astype(np.float32)
+    return Q.lsq(idx, w, c, np.full((20 * r * r, 3), 128, np.float32), 30, 0.02, r * r)
+
+
+def _apron():
+    from orrunfx.unified import bricks
+
+    return bricks.apron(_store())
+
+
 CALLS = {
     "transform_points": lambda t: native.transform_points(P64, np.diag([2.0, 1.0, 0.5]), translate=(1, 2, 3)),
     "unit_rows": lambda t: native.unit_rows(P64.copy()),
@@ -124,6 +191,13 @@ CALLS = {
     "concat_offset_i64": lambda t: native.concat_offset([OWNER, OWNER[:9]], [0, 300]),
     "CacheWriter": _cache,
     "CacheReader": _cache,
+    "brick_build": lambda t: _bricks(),
+    "sdf_eval": lambda t: _sdf_eval(),
+    "brick_index": lambda t: _layout_index(),
+    "brick_find": lambda t: _layout_find(),
+    "brick_apron": lambda t: _apron(),
+    "brick_edges": lambda t: _edges(),
+    "tile_lsq": lambda t: _tile_lsq(),
 }
 
 

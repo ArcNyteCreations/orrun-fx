@@ -411,14 +411,20 @@ Gate (4-CPU cloud box, no GPU, 400 cells, about 5,000 faces; all pass):
 
 | Part | Quads | Valence 4 | Sharp length on edges | Distance p95 | Corners 60-120 | Flipped / degenerate / open edges | UV stretch ok | Store + remesh | Peak |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| Hull with bores (subdivided layout) | 100.0% | 96.0% | 100.0% | 0.11% | 96.4% | 0 / 0 / 0 | 100.0% | 12.5 + 6.6 s | 812 MB |
-| L bracket, chamfers | 99.7% | 94.6% | 99.5% | 0.05% | 97.1% | 0 / 0 / 0 | 100.0% | 15.8 + 10.6 s | 887 MB |
-| Pod hatch, panel lines | 99.1% | 96.4% | 98.3% | 0.13% | 98.7% | 0 / 0 / 0 | 99.9% | 16.3 + 11.8 s | 971 MB |
-| Revolved knob | 99.8% | 93.6% | 99.5% | 0.02% | 96.7% | 0 / 0 / 0 | 100.0% | 18.7 + 12.4 s | 968 MB |
+| Hull with bores | 100.0% | 96.0% | 100.0% | 0.11% | 96.4% | 0 / 0 / 0 | 100.0% | 8.5 + 4.3 s | 841 MB |
+| L bracket, chamfers | 99.7% | 95.4% | 99.9% | 0.05% | 97.4% | 0 / 0 / 0 | 99.9% | 12.4 + 7.6 s | 893 MB |
+| Pod hatch, panel lines | 99.2% | 96.2% | 98.7% | 0.14% | 98.5% | 0 / 0 / 0 | 100.0% | 14.3 + 8.7 s | 944 MB |
+| Revolved knob | 100.0% | 97.6% | 99.6% | 0.02% | 96.9% | 0 / 0 / 0 | 100.0% | 17.0 + 5.6 s | 891 MB |
+
+Measured after U2 merged with U1's fixed sharp-edge planes: the knob no longer shows false thin features, so it
+takes the subdivided layout too (valence 4 93.6% -> 97.6%). Corner cells next to a corner can carry three planes,
+so each cluster of corner vertices keeps one (the tip). The subdivided layout is used only when its coarse layout
+has about 1,000 faces or more (coarser, it missed a box corner). Faces that fold back on themselves are dropped,
+strip pairing never doubles an edge, and UV seams also run where faces fold more than the crease angle (a coarse
+mesh can cut across a crease instead of following it).
 
 Seconds vary by about 20% between runs on this shared box. The 30 s line is for the remesh from a 400-cell
-field (7-12 s); building the U1 store from the exact field first takes another 12-19 s (26-31 s together for the
-knob), which is U1's to speed up. The slow test checks the remesh with `assert_fast` (strict on nightly runs).
+field (4-9 s); building the U1 store from the exact field first takes another 8-17 s (13-23 s together), which is U1's to speed up. The slow test checks the remesh with `assert_fast` (strict on nightly runs).
 A closed surface (no open or doubled edges) is now part of the gate: the first judge sheets showed a small hole on
 the hull, from face walks that cross themselves at a lattice twist; cleanup now cuts those into simple loops.
 

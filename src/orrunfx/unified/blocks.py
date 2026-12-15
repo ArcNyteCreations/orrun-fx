@@ -7,6 +7,8 @@ Real, bit-exact encoders and decoders, so a store's tile files can be uploaded t
   plus a p-bit each, 4-bit indices). It is the encoder the colour quality study measured (``colour_quality.bc7``)
   with its output packed into bits: a full BC7 encoder that also tries the multi-line modes can only do better.
   Alpha is written opaque.
+* ``bc6h_encode`` / ``bc6h_decode`` (module ``bc6h``): BC6H_UF16, all 14 modes, for the FR6 biophysical skin tiles
+  (physical values as half floats); ``f16_*`` stores the same texels uncompressed (96 bytes a block).
 * ``bc4_encode`` / ``bc4_decode``: BC4 (8 bytes per 4x4 block of one channel: two 8-bit ends, 3-bit indices).
   ``bc5_*`` is two BC4 blocks (16 bytes), for tangent-space normals (x, y; z is rebuilt).
 
@@ -19,6 +21,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from .bc6h import bc6h_decode, bc6h_encode
 from .colour_quality import _line, _ls_ends, _q7p
 
 _BC7_W4 = np.array([0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64], np.int32)
@@ -195,8 +198,22 @@ def normal_z(xy: np.ndarray) -> np.ndarray:
     return (z + 1) * 127.5
 
 
-# codec name -> (bytes per 4x4 block, channels it keeps, encode, decode)
+def f16_encode(blocks: np.ndarray) -> np.ndarray:
+    """(n, 16, 3) floats -> (n, 96) uint8: 16 texels x 3 little-endian half floats (the BC6H gate's reference)."""
+    return np.ascontiguousarray(np.asarray(blocks, np.float32).reshape(-1, 16, 3).astype("<f2")).view(np.uint8).reshape(
+        -1, 96)
+
+
+def f16_decode(data: np.ndarray) -> np.ndarray:
+    return np.ascontiguousarray(np.asarray(data, np.uint8).reshape(-1, 96)).view("<f2").reshape(-1, 16, 3).astype(
+        np.float32)
+
+
+# codec name -> (bytes per 4x4 block, channels it keeps, encode, decode). bc6h and f16 hold physical values (FR6 skin
+# tiles), not 0..255.
 CODECS = {
+    "bc6h": (16, 3, bc6h_encode, bc6h_decode),
+    "f16": (96, 3, f16_encode, f16_decode),
     "bc7": (16, 3, bc7_encode, bc7_decode),
     "bc5": (16, 2, bc5_encode, bc5_decode),
     "bc4": (8, 1, lambda b: bc4_encode(b[..., 0]), lambda d: bc4_decode(d)[..., None]),

@@ -12,7 +12,7 @@ from orrunfx.unified import bricks as B
 from orrunfx.unified import views as V
 from orrunfx.unified.baseline import reference_field
 
-from tests.orrunfx_testing import assert_fast
+from orrunfx_testing import assert_fast
 
 
 def _store(obj, res):
@@ -248,3 +248,32 @@ def test_scaled_instances_and_regions_over_an_assembly(smooth):
                     count=10)
     still = V.Skin(np.eye(4)[None], np.eye(4)[None]).splats(one)
     np.testing.assert_array_equal(still.P, one.P)
+
+
+def test_a_tet_shell_carries_the_view(smooth):
+    from scipy.spatial import Delaunay
+
+    _m, st, _c = smooth
+    sp = V.splats(st, colour=None)
+    lo, hi = sp.P.min(0) - 0.02, sp.P.max(0) + 0.02
+    g = np.stack(np.meshgrid(*[np.linspace(lo[i], hi[i], 6) for i in range(3)], indexing="ij"), -1).reshape(-1, 3)
+    tets = Delaunay(g).simplices
+    rot = np.array([[0.0, -1, 0], [1, 0, 0], [0, 0, 1]])
+    sh = V.Shell(g, tets, g @ rot.T * 1.5 + [0.1, 0, 0])  # a rigid turn, scale and shift of the whole shell
+    moved = sh.splats(sp)
+    np.testing.assert_allclose(moved.P, sp.P @ rot.T * 1.5 + [0.1, 0, 0], atol=1e-9)
+    np.testing.assert_allclose(moved.N, sp.N @ rot.T, atol=1e-5)
+
+
+def test_mirrored_instances_stay_outward_and_bad_inputs_are_refused(smooth, tmp_path):
+    _m, st, _c = smooth
+    m = V.quads(st)
+    mir = V.Affine(np.diag([-1.0, 1, 1, 1])).mesh(m)
+    T = mir.triangles()
+    vol = np.einsum("ij,ij->i", mir.V[T[:, 0]], np.cross(mir.V[T[:, 1]], mir.V[T[:, 2]])).sum() / 6
+    assert vol > 0
+    bad = B.BrickStore.from_distance(lambda p: np.linalg.norm(p, axis=1) - 0.3, (np.full(3, -0.3), np.full(3, 0.3)),
+                                     0.05)
+    bad.add_channel(B.VoxelChannel("a/b", "u8", 1, 8), lambda q: np.zeros((len(q), 1)))
+    with pytest.raises(ValueError, match="file name"):
+        B.save(bad, tmp_path / "s")

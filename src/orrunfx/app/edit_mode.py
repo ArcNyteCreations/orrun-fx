@@ -28,7 +28,7 @@ from .theme import TOKENS
 
 MODES = ("object", "edit", "sculpt", "rig")
 MODE_WORDS = {"object": "Object", "edit": "Edit", "sculpt": "Sculpt", "rig": "Rig"}
-NOT_READY = {"rig": "Rig mode is being built (phase R1: mechanical rigs come next)"}
+NOT_READY: dict[str, str] = {}
 SELECT_KEYS = {Qt.Key.Key_1: "vertex", Qt.Key.Key_2: "edge", Qt.Key.Key_3: "face", Qt.Key.Key_4: "part"}
 DRAG_TOOLS = ("box", "lasso", "paint")
 PICK_PX = 12.0  # how near the cursor an edge or corner must be to be picked (px at 100 %; scales with the UI)
@@ -338,7 +338,7 @@ class EditMode(QObject):
                 box = getattr(self.win, "edit_panel", None)
                 if box is not None and box.isVisible() and not self._place_queued:
                     self._place_queued = True  # never move widgets mid-paint: on the next turn of the loop
-                    QTimer.singleShot(0, self._place_box)
+                    QTimer.singleShot(0, self, self._place_box)
 
         self.view.on_painted = painted
 
@@ -393,6 +393,12 @@ class EditMode(QObject):
                 return False
         elif mode != "sculpt" and self.mode == "sculpt" and sculpt is not None:
             sculpt.leave()
+        rig = getattr(self.win, "rig_mode", None)
+        if mode == "rig" and self.mode != "rig":
+            if rig is None or not rig.enter():
+                return False
+        elif mode != "rig" and self.mode == "rig" and rig is not None:
+            rig.leave()
         self.cancel_modal()
         self.mode = mode
         if mode == "edit":
@@ -1576,8 +1582,10 @@ class EditMode(QObject):
         st = getattr(w, "stage", None)
         if st is not None:
             sculpt = getattr(w, "sculpt_mode", None)
+            rig = getattr(w, "rig_mode", None)
             words = (self.summary() if self.mode == "edit" else
-                     f"Sculpt · {sculpt.summary()}" if self.mode == "sculpt" and sculpt is not None else None)
+                     f"Sculpt · {sculpt.summary()}" if self.mode == "sculpt" and sculpt is not None else
+                     f"Rig · {rig.summary()}" if self.mode == "rig" and rig is not None else None)
             st.set_mode(self.mode, words)
             if self.mode == "edit":  # the standing line says the mode's keys; Object mode gives the verb's back
                 if not self._noted:
@@ -1589,7 +1597,7 @@ class EditMode(QObject):
                 self._noted = False
         sel = getattr(w, "sel_layer", None)
         if sel is not None:  # the object edit box and marks step aside while Edit mode has its own
-            on = self.mode not in ("edit", "sculpt")
+            on = self.mode not in ("edit", "sculpt", "rig")
             if sel.enabled != on:
                 sel.enabled = on
                 sel.sync() if on else sel.hide()

@@ -1,0 +1,382 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! Exact signed distance to a triangle mesh: a bounding volume hierarchy over the triangles, the closest point
+//! by Ericson's region test, and the sign from the angle-weighted pseudonormal of the closest feature (face,
+//! edge or vertex; Baerentzen and Aanaes 2005), so open or double-sided meshes take the sign of the side they
+//! face. The mesh must be welded (one index per position: orrunfx.unified.meshsdf.weld), or seams of a UV
+//! split read as open edges. numpy twin: orrunfx.unified.meshsdf.distance_np, same operations in the same
+//! order (same bits, up to which of two equally near triangles is picked, which gives the same distance).
+
+use std::collections::HashMap;
+
+const LEAF: usize = 4;
+
+#[derive(Clone, Copy)]
+struct Node {
+    lo: [f64; 3],
+    hi: [f64; 3],
+    /// leaf: first triangle in `order`; inner: index of the right child (the left is the next node)
+    a: u32,
+    /// leaf: triangle count; inner: 0
+    n: u32,
+}
+
+pub struct Mesh {
+    v: Vec<[f64; 3]>,
+    t: Vec<[u32; 3]>,
+    /// unit face normals, edge pseudonormals per triangle edge (v0v1, v1v2, v2v0), vertex pseudonormals
+    fnrm: Vec<[f64; 3]>,
+    enrm: Vec<[[f64; 3]; 3]>,
+    vnrm: Vec<[f64; 3]>,
+    order: Vec<u32>,
+    nodes: Vec<Node>,
+}
+
+#[inline]
+fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+#[inline]
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
+    (a[0] * b[0] + a[1] * b[1]) + a[2] * b[2]
+}
+#[inline]
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+#[inline]
+fn add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+#[inline]
+fn scale(a: [f64; 3], s: f64) -> [f64; 3] {
+    [a[0] * s, a[1] * s, a[2] * s]
+}
+fn unit(a: [f64; 3]) -> [f64; 3] {
+    let l = dot(a, a).sqrt();
+    if l > 0.0 {
+        [a[0] / l, a[1] / l, a[2] / l]
+    } else {
+        [0.0; 3]
+    }
+}
+
+/// Feature of a triangle the closest point lies on: 0 face, 1..=3 edge k-1, 4..=6 vertex k-4.
+#[inline]
+pub fn closest(p: [f64; 3], a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> ([f64; 3], u8) {
+    // Ericson, Real-Time Collision Detection 5.1.5
+    let ab = sub(b, a);
+    let ac = sub(c, a);
+    let ap = sub(p, a);
+    let d1 = dot(ab, ap);
+    let d2 = dot(ac, ap);
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return (a, 4);
+    }
+    let bp = sub(p, b);
+    let d3 = dot(ab, bp);
+    let d4 = dot(ac, bp);
+    if d3 >= 0.0 && d4 <= d3 {
+        return (b, 5);
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        let v = d1 / (d1 - d3);
+        return (add(a, scale(ab, v)), 1);
+    }
+    let cp = sub(p, c);
+    let d5 = dot(ab, cp);
+    let d6 = dot(ac, cp);
+    if d6 >= 0.0 && d5 <= d6 {
+        return (c, 6);
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        let w = d2 / (d2 - d6);
+        return (add(a, scale(ac, w)), 3);
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        return (add(b, scale(sub(c, b), w)), 2);
+    }
+    let denom = 1.0 / ((va + vb) + vc);
+    let v = vb * denom;
+    let w = vc * denom;
+    (add(add(a, scale(ab, v)), scale(ac, w)), 0)
+}
+
+impl Mesh {
+    pub fn new(v: Vec<[f64; 3]>, t: Vec<[u32; 3]>) -> Result<Mesh, String> {
+        if t.is_empty() {
+            return Err("mesh distance: no triangles".into());
+        }
+        let nv = v.len() as u32;
+        if t.iter().any(|tri| tri.iter().any(|&i| i >= nv)) {
+            return Err("mesh distance: a triangle refers to a missing point".into());
+        }
+        let fnrm: Vec<[f64; 3]> = t
+            .iter()
+            .map(|x| {
+                unit(cross(
+                    sub(v[x[1] as usize], v[x[0] as usize]),
+                    sub(v[x[2] as usize], v[x[0] as usize]),
+                ))
+            })
+            .collect();
+        // edge pseudonormal: the sum of the unit normals of the faces on that edge
+        let mut esum: HashMap<(u32, u32), [f64; 3]> = HashMap::with_capacity(t.len() * 2);
+        for (i, x) in t.iter().enumerate() {
+            for k in 0..3 {
+                let (p, q) = (x[k], x[(k + 1) % 3]);
+                let key = (p.min(q), p.max(q));
+                let e = esum.entry(key).or_insert([0.0; 3]);
+                *e = add(*e, fnrm[i]);
+            }
+        }
+        let enrm = t
+            .iter()
+            .map(|x| {
+                let mut o = [[0.0; 3]; 3];
+                for (k, e) in o.iter_mut().enumerate() {
+                    let (p, q) = (x[k], x[(k + 1) % 3]);
+                    *e = esum[&(p.min(q), p.max(q))];
+                }
+                o
+            })
+            .collect();
+        // vertex pseudonormal: incident face normals weighted by the face's angle at the vertex
+        let mut vnrm = vec![[0.0; 3]; v.len()];
+        for (i, x) in t.iter().enumerate() {
+            for k in 0..3 {
+                let o = v[x[k] as usize];
+                let e1 = unit(sub(v[x[(k + 1) % 3] as usize], o));
+                let e2 = unit(sub(v[x[(k + 2) % 3] as usize], o));
+                let ang = dot(e1, e2).clamp(-1.0, 1.0).acos();
+                vnrm[x[k] as usize] = add(vnrm[x[k] as usize], scale(fnrm[i], ang));
+            }
+        }
+        let mut m = Mesh {
+            v,
+            t,
+            fnrm,
+            enrm,
+            vnrm,
+            order: Vec::new(),
+            nodes: Vec::new(),
+        };
+        m.build();
+        Ok(m)
+    }
+
+    fn tri_box(&self, i: u32) -> ([f64; 3], [f64; 3]) {
+        let x = self.t[i as usize];
+        let (a, b, c) = (
+            self.v[x[0] as usize],
+            self.v[x[1] as usize],
+            self.v[x[2] as usize],
+        );
+        let mut lo = a;
+        let mut hi = a;
+        for p in [b, c] {
+            for k in 0..3 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+        (lo, hi)
+    }
+
+    fn build(&mut self) {
+        let n = self.t.len();
+        self.order = (0..n as u32).collect();
+        let boxes: Vec<([f64; 3], [f64; 3])> = (0..n as u32).map(|i| self.tri_box(i)).collect();
+        let cent: Vec<[f64; 3]> = boxes
+            .iter()
+            .map(|(lo, hi)| {
+                [
+                    0.5 * (lo[0] + hi[0]),
+                    0.5 * (lo[1] + hi[1]),
+                    0.5 * (lo[2] + hi[2]),
+                ]
+            })
+            .collect();
+        self.nodes.reserve(2 * n / LEAF + 1);
+        let mut order = std::mem::take(&mut self.order);
+        self.split(&mut order, 0, &boxes, &cent);
+        self.order = order;
+    }
+
+    fn split(
+        &mut self,
+        order: &mut [u32],
+        first: usize,
+        boxes: &[([f64; 3], [f64; 3])],
+        cent: &[[f64; 3]],
+    ) {
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        let mut clo = [f64::INFINITY; 3];
+        let mut chi = [f64::NEG_INFINITY; 3];
+        for &i in order.iter() {
+            let (a, b) = boxes[i as usize];
+            let c = cent[i as usize];
+            for k in 0..3 {
+                lo[k] = lo[k].min(a[k]);
+                hi[k] = hi[k].max(b[k]);
+                clo[k] = clo[k].min(c[k]);
+                chi[k] = chi[k].max(c[k]);
+            }
+        }
+        let me = self.nodes.len();
+        self.nodes.push(Node {
+            lo,
+            hi,
+            a: first as u32,
+            n: order.len() as u32,
+        });
+        if order.len() <= LEAF {
+            return;
+        }
+        let ax = (0..3)
+            .max_by(|&a, &b| {
+                (chi[a] - clo[a])
+                    .partial_cmp(&(chi[b] - clo[b]))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
+            .unwrap_or(0);
+        if chi[ax] - clo[ax] <= 0.0 {
+            return; // every centroid in one place: a leaf, however many
+        }
+        let mid = order.len() / 2;
+        order.select_nth_unstable_by(mid, |&a, &b| {
+            cent[a as usize][ax]
+                .partial_cmp(&cent[b as usize][ax])
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(a.cmp(&b))
+        });
+        let (l, r) = order.split_at_mut(mid);
+        self.split(l, first, boxes, cent);
+        let right = self.nodes.len();
+        self.split(r, first + mid, boxes, cent);
+        self.nodes[me].a = right as u32;
+        self.nodes[me].n = 0;
+    }
+
+    #[inline]
+    fn box_d2(p: [f64; 3], lo: [f64; 3], hi: [f64; 3]) -> f64 {
+        let mut d = 0.0;
+        for k in 0..3 {
+            let e = (lo[k] - p[k]).max(0.0).max(p[k] - hi[k]);
+            d += e * e;
+        }
+        d
+    }
+
+    /// Signed distance at `p`, negative behind the closest feature's pseudonormal.
+    pub fn distance(&self, p: [f64; 3]) -> f64 {
+        let mut best = f64::INFINITY;
+        let mut bt = u32::MAX;
+        let mut bc = [0.0; 3];
+        let mut bf = 0u8;
+        let mut stack: [u32; 64] = [0; 64];
+        let mut sp = 1usize;
+        stack[0] = 0;
+        while sp > 0 {
+            sp -= 1;
+            let ni = stack[sp] as usize;
+            let nd = self.nodes[ni];
+            if Self::box_d2(p, nd.lo, nd.hi) > best {
+                continue;
+            }
+            if nd.n > 0 {
+                for &ti in &self.order[nd.a as usize..(nd.a + nd.n) as usize] {
+                    let x = self.t[ti as usize];
+                    let (c, f) = closest(
+                        p,
+                        self.v[x[0] as usize],
+                        self.v[x[1] as usize],
+                        self.v[x[2] as usize],
+                    );
+                    let d = sub(p, c);
+                    let d2 = dot(d, d);
+                    // ties go to the lower triangle index, as the twin's argmin does
+                    if d2 < best || (d2 == best && ti < bt) {
+                        best = d2;
+                        bt = ti;
+                        bc = c;
+                        bf = f;
+                    }
+                }
+                continue;
+            }
+            let (l, r) = (ni + 1, nd.a as usize);
+            let dl = Self::box_d2(p, self.nodes[l].lo, self.nodes[l].hi);
+            let dr = Self::box_d2(p, self.nodes[r].lo, self.nodes[r].hi);
+            // nearer child on top of the stack; the stack is deep enough for any median-split tree of < 2^60
+            if sp + 2 > stack.len() {
+                continue;
+            }
+            if dl <= dr {
+                stack[sp] = r as u32;
+                stack[sp + 1] = l as u32;
+            } else {
+                stack[sp] = l as u32;
+                stack[sp + 1] = r as u32;
+            }
+            sp += 2;
+        }
+        if bt == u32::MAX {
+            return f64::NAN; // a NaN or infinite point (or mesh): nothing compared nearer than infinity
+        }
+        let t = bt as usize;
+        let n = match bf {
+            0 => self.fnrm[t],
+            1..=3 => self.enrm[t][(bf - 1) as usize],
+            _ => self.vnrm[self.t[t][(bf - 4) as usize] as usize],
+        };
+        let s = if dot(sub(p, bc), n) < 0.0 { -1.0 } else { 1.0 };
+        s * best.sqrt()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cube() -> Mesh {
+        let v: Vec<[f64; 3]> = (0..8)
+            .map(|i| [(i & 1) as f64, ((i >> 1) & 1) as f64, ((i >> 2) & 1) as f64])
+            .collect();
+        // outward winding
+        let q = [
+            [0, 2, 3, 1],
+            [4, 5, 7, 6],
+            [0, 1, 5, 4],
+            [2, 6, 7, 3],
+            [0, 4, 6, 2],
+            [1, 3, 7, 5],
+        ];
+        let mut t = Vec::new();
+        for f in q {
+            t.push([f[0], f[1], f[2]]);
+            t.push([f[0], f[2], f[3]]);
+        }
+        Mesh::new(v, t).unwrap()
+    }
+
+    #[test]
+    fn unit_cube_distances() {
+        let m = cube();
+        assert!((m.distance([0.5, 0.5, 0.5]) + 0.5).abs() < 1e-12);
+        assert!((m.distance([2.0, 0.5, 0.5]) - 1.0).abs() < 1e-12);
+        // past a corner: the vertex pseudonormal gives the sign
+        assert!((m.distance([2.0, 2.0, 2.0]) - 3f64.sqrt()).abs() < 1e-12);
+        // past an edge
+        assert!((m.distance([-1.0, -1.0, 0.5]) - 2f64.sqrt()).abs() < 1e-12);
+        assert!(m.distance([0.9, 0.95, 0.1]) < 0.0);
+    }
+}

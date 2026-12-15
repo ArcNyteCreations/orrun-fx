@@ -658,5 +658,14 @@ TWINS: dict[str, tuple[str, str]] = {
     "concat_offset_i64": ("orrunfx.core.native.concat_offset", BIT_EXACT),
     "CacheWriter": ("orrunfx.core.framecache.open_writer", BIT_EXACT),
     "CacheReader": ("orrunfx.core.framecache.open_reader", BIT_EXACT),
+    # bricks: the twin samples the same field program through sdf_eval in the same batches (same bits)
+    "brick_build": ("orrunfx.unified.bricks.build", BIT_EXACT),
+    # field programs: the twin is the recipe itself, whose BLAS matmul and einsum order depend on the CPU
+    "sdf_eval": ("orrunfx.unified.sdf_native.distance", CLOSE),
+    "brick_index": ("orrunfx.unified.layout.index", BIT_EXACT),
+    "brick_find": ("orrunfx.unified.layout.lookup", BIT_EXACT),
+    "brick_apron": ("orrunfx.unified.bricks.apron", BIT_EXACT),
+    "brick_edges": ("orrunfx.unified.bricks.find_edges", BIT_EXACT),
+    "tile_lsq": ("orrunfx.unified.colour_quality.lsq", CLOSE),
 }
 

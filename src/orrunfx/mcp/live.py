@@ -35,6 +35,7 @@ from ..agent import paths as agent_paths
 from ..core.commands import COMMANDS, CommandError, Engine
 
 MAX_REQUEST_BYTES = 64 * 1024 * 1024
+DRAIN_TIMEOUT = 5.0  # s a refused request's body may take to arrive before the connection is just closed
 CALL_TIMEOUT = 6 * 3600.0  # a long cook is a normal call; the agent waits for it like a human would
 
 
@@ -91,9 +92,29 @@ class LiveServer:
 
             def _reply(self, code: int, body: dict) -> None:
                 data = json.dumps(body, default=_default).encode()
+                if code >= 400 and self.command == "POST":
+                    # A refusal leaves the request body unread. Kept alive, the next "request" was that body; and
+                    # Windows answers a close over unread bytes with a reset, so the caller saw a dropped
+                    # connection instead of the 401 (issue 134). Read the body (in chunks, never past the request
+                    # cap, and giving up on a caller that stalls), then close after the reply.
+                    n = self.headers.get("Content-Length") or "0"
+                    if not self._body_read and n.isdigit():
+                        left = min(int(n), MAX_REQUEST_BYTES)
+                        try:
+                            self.connection.settimeout(DRAIN_TIMEOUT)
+                            while left > 0:
+                                got = self.rfile.read(min(left, 1 << 16))
+                                if not got:
+                                    break
+                                left -= len(got)
+                        except OSError:
+                            pass
+                    self.close_connection = True
                 self.send_response(code)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(data)))
+                if self.close_connection:
+                    self.send_header("Connection", "close")
                 self.end_headers()
                 self.wfile.write(data)
 
@@ -112,6 +133,7 @@ class LiveServer:
                     self._reply(200, {"ok": True, "result": body})
 
             def do_POST(self):
+                self._body_read = False
                 if self.path != "/call":
                     self._reply(404, {"ok": False, "error": "not found"})
                     return
@@ -122,7 +144,9 @@ class LiveServer:
                     self._reply(413, {"ok": False, "error": "request too large"})
                     return
                 try:
-                    req = json.loads(self.rfile.read(n) or b"{}")
+                    raw = self.rfile.read(n)
+                    self._body_read = True
+                    req = json.loads(raw or b"{}")
                     name, args = req["name"], req.get("args") or {}
                     if not isinstance(name, str) or not isinstance(args, dict):
                         raise TypeError

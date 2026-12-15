@@ -53,6 +53,35 @@ def _free_new_windows():
     gc.collect()
 
 
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_makereport(item, call):
+    """A failed test's traceback keeps its frames, and with them its windows, models and engines, alive in
+    ``sys.last_exc`` until pytest drops it at the start of the next test. Freed there, after
+    ``_free_new_windows`` already deleted their C++ halves, Qt objects segfaulted the worker (#377). The report
+    is built by now, so the frames' locals are cleared here and everything dies in the teardown below."""
+    report = yield
+    if call.when == "call" and call.excinfo is not None:
+        _drop_locals(call.excinfo.tb)
+    return report
+
+
+def _drop_locals(tb) -> None:
+    """Clear the locals of every finished frame in ``tb``. Python 3.12 keeps a dict snapshot of a frame's locals
+    once anything has read ``f_locals`` (pytest's failure report does), and ``frame.clear()`` leaves that dict
+    and everything in it alive, so it is emptied here too. 3.13's ``f_locals`` is a live view: nothing to empty."""
+    while tb is not None:
+        frame = tb.tb_frame
+        try:
+            frame.clear()
+        except RuntimeError:  # still running: pytest's own frames
+            pass
+        else:
+            snapshot = frame.f_locals
+            if isinstance(snapshot, dict) and snapshot is not frame.f_globals:  # a module's frame: keep its globals
+                snapshot.clear()
+        tb = tb.tb_next
+
+
 def pytest_configure(config):
     config.addinivalue_line("markers", "shipped_defaults: an app test that keeps the shipped sim-process and "
                             "geometry-thread defaults (see _in_process_defaults)")
