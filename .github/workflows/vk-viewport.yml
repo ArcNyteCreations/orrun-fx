@@ -6,7 +6,7 @@ name: vk-viewport
 
 on:
   push:
-    branches: [claude/project-thread-jqic9d]
+    branches: [main]
     paths:
       - src/orrunfx/app/vk/**
       - src/orrunfx/app/stage/**
@@ -17,7 +17,9 @@ on:
   pull_request:  # same-repo PRs only (self-hosted runner), see the job's if
     paths:
       - src/orrunfx/app/vk/**
+      - src/orrunfx/app/stage/**
       - src/orrunfx/app/glass_tokens.py
+      - experimental/orrun-render/src/orrunrender/slang/**
       - tests/app/vk_gate.py
       - .github/workflows/vk-viewport.yml
   workflow_dispatch:
@@ -26,8 +28,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: vk-viewport-${{ github.sha }}  # a new push queues beside an earlier queued run (shared PC runner)
-  cancel-in-progress: true
+  group: vk-viewport-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}  # a running main check always finishes
 
 jobs:
   gate:
