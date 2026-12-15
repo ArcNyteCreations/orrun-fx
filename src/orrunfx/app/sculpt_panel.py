@@ -190,7 +190,7 @@ class SculptPanel(GlassFrame):
             self.bend.set_value(float((m.info.get("angles") or {}).get(drv, 0.0)) if drv else 0.0)
         self.show()
         self._fit()
-        QTimer.singleShot(0, self._fit)
+        QTimer.singleShot(0, self, self._fit)
 
     def _fill_rows(self) -> None:
         while self.rows_lay.count():
