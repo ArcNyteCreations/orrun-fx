@@ -230,6 +230,25 @@ def test_settings_are_written_whole_and_private(home):
     assert not [x for x in p.parent.iterdir() if x.name.endswith(".tmp")]
 
 
+def test_a_7z_unpacks_with_7zip(tmp_path):
+    """mesa-dist-win packs with BCJ2, which no Python library reads: 7-Zip's own program unpacks .7z (CI has it)."""
+    import subprocess
+
+    exe = store.seven_zip_program()
+    if exe is None:
+        pytest.skip("no 7-Zip program here")
+    src = tmp_path / "src"
+    for rel, data in (("x64/opengl32.dll", b"gl"), ("x64/libgallium_wgl.dll", b"gallium"), ("x86/opengl32.dll", b"o")):
+        (src / rel).parent.mkdir(parents=True, exist_ok=True)
+        (src / rel).write_bytes(data)
+    archive = tmp_path / "mesa.7z"
+    subprocess.run([exe, "a", "-mf=BCJ2", str(archive), "x64", "x86"], cwd=src, check=True, capture_output=True)
+    out = tmp_path / "out"
+    rules = {"strip": "x64/", "keep": ["opengl32.dll", "libgallium_wgl.dll"]}
+    assert sorted(store._unpack(archive, out, rules)) == ["libgallium_wgl.dll", "opengl32.dll"]
+    assert (out / "opengl32.dll").read_bytes() == b"gl" and not (out / "x86").exists()
+
+
 def test_update_keeps_preserved_folders(server, home):
     """`preserve` (folders an update keeps, such as models the user added) on a plain zip tool."""
     c = archive_component(server)

@@ -130,6 +130,12 @@ abi3 wheels (B50).
 - [ ] **FR4** brick-glued light caches, denoiser, motion vectors.
 - [ ] **FR5** viewport straight from bricks, 1080p 30 fps on the 4090 (no splat fallback); meshes (characters,
   cloth, sim output) drawn in the same renderer.
+- [ ] **No mesh-preview fallback:** every viewport mode (Solid, Wire, X-ray, Lit, Rendered, pick/edge overlay)
+  draws from the brick store; the mesher runs only for export. GL brick trace for Solid, Wire, X-ray, Lit (with
+  shadows), templates and picking (`app/gl_field.py`); Rendered is FR5's Warp view. PCs without OpenGL 3.3 run the
+  same viewport on bundled software OpenGL (component `mesa-llvmpipe`, Mesa 26.3.1, `app/soft_gl.py`; owner's call
+  Dec 14). Exit test
+  `tests/app/test_gl_field.py`: the mesher raises while every mode draws cage, displace, damage and scatter recipes.
 - [ ] **FR6** film mode for finals: SSS, volumes (smoke and fire), multilayer EXR with Blender pass names,
   Cryptomatte, light groups.
 - [ ] **Promotion:** Orrun Render moves out of `experimental/` into the app (the isolation rule ends at rc.1);

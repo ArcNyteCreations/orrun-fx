@@ -1272,7 +1272,7 @@ MENU_ACTIONS = (
     "act_undo", "act_redo", "act_play", "act_next", "act_prev", "act_start", "act_end", "act_reset", "act_cancel",
     "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_fluid", "act_add_sheet", "act_add_wall",
     "act_move", "act_delete", "act_hide", "act_show_all", "act_select_tool", "act_select_next", "act_select_prev",
-    "act_props", "act_handles", "act_handle_next", "act_handle_prev", "act_live_fields",
+    "act_props", "act_handles", "act_handle_next", "act_handle_prev",
 )
 
 
