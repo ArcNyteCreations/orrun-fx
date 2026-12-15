@@ -7,6 +7,10 @@ Bodies: ``{"boom": {"parts": ["boom_plate", "boom_web"], "density": 7850}}``. A 
 field (an Edit mode Part, named by the node that made it). A shape rides one body; a shape in no body stays where
 it is (it belongs to the world).
 
+Bones (R2a) are bodies with a ``bone``: ``{"forearm.L": {"parts": [...], "bone": {"head": [x, y, z],
+"tail": [x, y, z]}}}``. The head is where the bone turns (its parent joint's anchor), the tail where its child
+starts. A bone may hold no parts yet; its parts ride it rigidly (hard bind: no weights).
+
 Joints (``id`` and ``kind`` on every one):
 
 ==========  =======================================================================================  =============
@@ -25,9 +29,14 @@ pin         a {body, point}, b {body, point}, solves [joint ids]: closes a loop 
 gear, belt  driver, driven (joint ids), ratio (or driver_shape and driven_shape: read from radii)    none
 rack        driver (a hinge), driven (a slider), radius (m, or shape)                                none
 aim         body, axis, target {body?, point}, solves [joint ids]                                    none
-ik          end {body, point}, chain [joint ids]                                                     target [x,y,z]
+ik          end {body, point}, chain [joint ids], pole {body?, point} (the knee points at it),     target [x,y,z]
+            fk (true: the chain's joints are posed one by one; a Pose channel "<id>.fk" keys it)
 driver      driven (joint id), expr (``ch("boom") * 0.5``, F, T)                                      none
 ==========  =======================================================================================  =============
+
+Soft parts (R2b) bend with weights instead of riding one body: ``"skin": {"parts": [...], "deform": "lbs" | "dq",
+"cells": 48, "limit": 4, "locks": [bones], "strokes": [...], "transfer": {"points", "weights"}}`` (rig/weights.py).
+A soft part is in no body.
 
 Physics settings on any joint: ``motor`` ``{"limit": N m or N, 0 = no limit}``, ``break`` ``{"force": N,
 "torque": N m}`` (0 = never). Tree joints are each a body's one parent; pistons, pins, aims and IKs close loops
@@ -50,6 +59,10 @@ WORLD = "world"
 ANGULAR = ("hinge", "screw", "ball")  # channels in degrees
 DENSITY = 7850.0  # steel, kg/m^3
 MAX_JOINTS = 512
+SKIN_OPS = ("add", "subtract", "replace", "blur", "smooth", "gradient", "mirror", "normalize")
+SKIN_DEFORMS = ("lbs", "dq")
+MAX_STROKES = 20_000
+MAX_PASSES = 50  # smooth passes in one stroke
 MAX_BODIES = 512
 WORDS = {"fixed": "fixed joint", "hinge": "hinge", "ball": "ball joint", "slider": "slider", "spring": "spring",
          "screw": "screw", "piston": "piston", "pin": "pin", "gear": "gear pair", "belt": "belt", "rack": "rack",
@@ -58,6 +71,12 @@ WORDS = {"fixed": "fixed joint", "hinge": "hinge", "ball": "ball joint", "slider
 
 class RigError(ValueError):
     """A rig that can't be used as it is: the message says which joint or body and why."""
+
+
+def fk_channel(ik_id: str) -> str:
+    """The Pose channel that switches IK chain ``ik_id`` to FK (>= 0.5) or IK (< 0.5), held between keys
+    (``rig_ik_fk`` sets and keys it, snapping the pose across the switch)."""
+    return f"{ik_id}.fk"
 
 
 def empty() -> dict:
@@ -141,6 +160,16 @@ def check(rig: dict) -> None:
             owner[s] = b
         if "density" in spec and (not _num(spec["density"]) or spec["density"] <= 0):
             raise RigError(f"body {b}: density must be above 0 kg/m³")
+        if "bone" in spec:
+            bone = spec["bone"]
+            if not isinstance(bone, dict):
+                raise RigError(f"bone {b}: needs a head and a tail")
+            h = _vec(bone.get("head"), f"bone {b}: head")
+            t = _vec(bone.get("tail"), f"bone {b}: tail")
+            if float(np.linalg.norm(np.subtract(t, h))) < 1e-6:
+                raise RigError(f"bone {b}: head and tail are the same point")
+    if "skin" in rig:
+        _check_skin(rig["skin"], bodies, owner)
     ids: dict[str, dict] = {}
     parent_of: dict[str, str] = {}
     for i, j in enumerate(joints):
@@ -196,6 +225,10 @@ def check(rig: dict) -> None:
             _end(j.get("end"), f"{what}: end", bodies)
             if not isinstance(j.get("chain"), list) or not j["chain"]:
                 raise RigError(f"{what}: chain must list the joints it turns")
+            if j.get("pole") is not None:
+                _end(j["pole"], f"{what}: pole", bodies)
+            if "fk" in j and not isinstance(j["fk"], bool):
+                raise RigError(f"{what}: fk is true or false")
         elif kind in ("gear", "belt", "rack"):
             if not isinstance(j.get("driver"), str) or not isinstance(j.get("driven"), str):
                 raise RigError(f"{what}: needs a driver and a driven joint")
@@ -263,6 +296,72 @@ def check(rig: dict) -> None:
                 )
 
 
+def _check_skin(sk, bodies: dict, owner: dict) -> None:
+    if not isinstance(sk, dict):
+        raise RigError("skin must be an object (parts, deform, strokes, ...)")
+    unknown = set(sk) - {"parts", "deform", "cells", "limit", "locks", "strokes", "transfer"}
+    if unknown:
+        raise RigError(f"skin: unknown setting {sorted(unknown)[0]!r}")
+    parts = sk.get("parts", [])
+    if not isinstance(parts, list) or not all(isinstance(x, str) and x for x in parts):
+        raise RigError("skin parts must list part names")
+    for x in parts:
+        if x in owner:
+            raise RigError(f"{x} is soft and also rides {owner[x]}: a part is soft or bound to one bone")
+    if len(set(parts)) != len(parts):
+        raise RigError("skin parts name a part twice")
+    if sk.get("deform", "lbs") not in SKIN_DEFORMS:
+        raise RigError(f"skin deform must be one of {', '.join(SKIN_DEFORMS)}")
+    cells = sk.get("cells", 48)
+    if not isinstance(cells, int) or isinstance(cells, bool) or not 8 <= cells <= 256:
+        raise RigError("skin cells must be a whole number from 8 to 256")
+    limit = sk.get("limit", 4)
+    if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 4:
+        raise RigError("skin limit must be 1 to 4 influences")
+    bones = {b for b, v in bodies.items() if "bone" in v}
+    locks = sk.get("locks", [])
+    if not isinstance(locks, list) or any(b not in bones for b in locks):
+        raise RigError("skin locks must name bones")
+    strokes = sk.get("strokes", [])
+    if not isinstance(strokes, list) or len(strokes) > MAX_STROKES:
+        raise RigError(f"skin strokes must be a list of at most {MAX_STROKES}")
+    for i, st in enumerate(strokes):
+        what = f"weight stroke {i + 1}"
+        if not isinstance(st, dict) or st.get("op") not in SKIN_OPS:
+            raise RigError(f"{what}: op must be one of {', '.join(SKIN_OPS)}")
+        op = st["op"]
+        if op in ("add", "subtract", "replace", "gradient") and st.get("bone") not in bones:
+            raise RigError(f"{what}: {op} needs a bone (no bone {st.get('bone')!r})")
+        if op in ("add", "subtract", "replace", "blur"):
+            _vec(st.get("at"), f"{what}: at")
+            if not _num(st.get("radius")) or st["radius"] <= 0:
+                raise RigError(f"{what}: radius must be above 0")
+        if op == "gradient":
+            _vec(st.get("from"), f"{what}: from")
+            _vec(st.get("to"), f"{what}: to")
+        if op == "mirror" and st.get("from", "+x") not in ("+x", "-x"):
+            raise RigError(f"{what}: mirror from +x or -x")
+        for k in ("strength", "hardness", "value", "value_from", "value_to"):
+            if k in st and (not _num(st[k]) or not 0 <= st[k] <= 1):
+                raise RigError(f"{what}: {k} must be 0 to 1")
+        if "passes" in st and (not _num(st["passes"]) or not 1 <= st["passes"] <= MAX_PASSES):
+            raise RigError(f"{what}: passes must be 1 to {MAX_PASSES}")
+    tr = sk.get("transfer")
+    if tr is not None:
+        if not isinstance(tr, dict) or not isinstance(tr.get("points"), list) or not isinstance(tr.get("weights"), dict):
+            raise RigError("skin transfer needs points and weights {bone: [one per point]}")
+        n = len(tr["points"])
+        if n == 0 or any(not isinstance(v, list) or len(v) != n for v in tr["weights"].values()):
+            raise RigError("skin transfer: every bone needs one weight per point")
+        for p in tr["points"]:
+            _vec(p, "skin transfer: a point")
+        for b, v in tr["weights"].items():
+            if b not in bones:
+                raise RigError(f"skin transfer: no bone {b!r}")
+            if not all(_num(x) for x in v):
+                raise RigError(f"skin transfer: {b}'s weights must be numbers")
+
+
 def joint(rig: dict, jid: str) -> dict:
     for j in rig["joints"]:
         if j["id"] == jid:
@@ -282,7 +381,8 @@ def driven_by(rig: dict) -> dict[str, str]:
         if j["kind"] in ("piston", "pin", "aim"):
             out.update({s: j["id"] for s in j.get("solves") or []})
         elif j["kind"] == "ik":
-            out.update({s: j["id"] for s in j["chain"]})
+            if not j.get("fk"):
+                out.update({s: j["id"] for s in j["chain"]})
         elif j["kind"] in COUPLINGS:
             out[j["driven"]] = j["id"]
     return out
@@ -301,6 +401,8 @@ def free_channels(rig: dict) -> list[str]:
             continue
         if j["kind"] == "piston" and not j.get("solves"):
             continue  # a passive piston follows the bodies it joins
+        if j["kind"] == "ik" and j.get("fk"):
+            continue  # an IK chain switched to FK: its joints are posed one by one
         out.append(j["id"])
     return out
 
@@ -329,6 +431,15 @@ def default_limits(j: dict, rest_length: float | None = None) -> tuple[float, fl
         L = float(rest_length or 0.0)
         return 0.7 * L, 1.4 * L
     return -1.0e9, 1.0e9
+
+
+def bones(rig: dict) -> dict[str, dict]:
+    """bone name -> its ``{"head", "tail"}`` (bodies that are bones)."""
+    return {b: spec["bone"] for b, spec in rig["bodies"].items() if "bone" in spec}
+
+
+def iks(rig: dict) -> list[dict]:
+    return [j for j in rig["joints"] if j["kind"] == "ik"]
 
 
 def counts(rig: dict) -> dict[str, int]:

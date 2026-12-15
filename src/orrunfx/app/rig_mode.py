@@ -29,14 +29,15 @@ from PySide6.QtWidgets import QWidget
 from ..rig import solve as K
 from ..rig import spec as S
 from ..rig.commands import RIG_COMMANDS, RIG_READS
+from .rig_bones import TOOL_WORDS, BoneTools
 from .theme import TOKENS
 
 GIZMO_PX = 46.0  # hinge arc radius on screen
 RULER_MAX = 0.6  # m of a slider's ruler drawn when it has no limits
 PICK_PX = 18.0
 PART_TINTS = ("rig.part.0", "rig.part.1", "rig.part.2", "rig.part.3", "rig.part.4", "rig.part.5")
-RIG_NOTE = ("Rig mode · click parts, B bind · J joint at a pin · drag a needle to pose · I key · Alt+R Alt+G clear · "
-            "P physical · Tab: Object mode")  # fmt: skip
+RIG_NOTE = ("Rig mode · 1 Build 2 Pose 3 Weights · E bone (drag: chain) · click parts, B bind · J joint at a pin · "
+            "drag to pose · I key · F IK/FK · A auto bind · P physical · Tab: Object mode")  # fmt: skip
 KIND_ITEMS = (("hinge", "Hinge"), ("slider", "Slider"), ("ball", "Ball"), ("fixed", "Fixed"), ("screw", "Screw"),
               ("spring", "Spring"))  # fmt: skip
 STATE_GLYPH = {"ok": "✓", "near limit": "◔", "at limit": "⊣", "open": "○", "stalled": "⊘", "broken": "✕",
@@ -77,8 +78,9 @@ class RigOverlay(QWidget):
             p.end()
 
 
-class RigMode(QObject):
-    """Rig mode's state, keys and clicks; MainWindow owns one (``win.rig_mode``)."""
+class RigMode(QObject, BoneTools):
+    """Rig mode's state, keys and clicks; MainWindow owns one (``win.rig_mode``). The bone sub-tools (Build, Pose,
+    Weights: R2a) are in ``rig_bones.BoneTools``."""
 
     changed = Signal()
 
@@ -101,6 +103,14 @@ class RigMode(QObject):
         self.pie = None
         self.overlay: RigOverlay | None = None
         self._entering = False
+        self.tool = "build"
+        self.bone = None
+        self.bone_placing = False
+        self.bone_head = None
+        self.stroke = None
+        self.bone_drag = None
+
+    _col = staticmethod(col)
 
     # -- hooking in ----------------------------------------------------------------------------------------
     @property
@@ -183,6 +193,7 @@ class RigMode(QObject):
         self.placing = False
         self.drag = None
         self.hover = None
+        self.bone_placing, self.bone_head, self.stroke, self.bone_drag = False, None, None, None
         if self.overlay is not None:
             self.overlay.hide()
         self._note(False)
@@ -218,9 +229,11 @@ class RigMode(QObject):
                 self.info = {}
             if self.joint and self.joint not in {j["id"] for j in self.info.get("joints", [])}:
                 self.joint = None
+            if self.bone and self.bone not in (self.info.get("bones") or {}):
+                self.bone = None
         st = getattr(self.win, "stage", None)
         if st is not None and self.active:
-            st.set_mode("rig", f"Rig · {self.summary()}")
+            st.set_mode("rig", f"Rig · {TOOL_WORDS[self.tool]} · {self.summary()}")
         box = getattr(self.win, "rig_panel", None)
         if box is not None:
             box.sync()
@@ -229,6 +242,10 @@ class RigMode(QObject):
         self.changed.emit()
 
     def summary(self) -> str:
+        if self.bone and self.joint in (None, self.bone):
+            c = self.chain_of(self.bone)
+            mode = f" · {self.chains()[c]['mode'].upper()}" if c else ""
+            return f"bone {self.bone}{mode}"
         if self.joint:
             j = self.joint_spec(self.joint)
             return f"{S.WORDS.get(j['kind'], j['kind']) if j else ''} {self.joint}".strip()
@@ -442,6 +459,10 @@ class RigMode(QObject):
             self.rig_node, self.pose_node = result.get("rig"), result.get("pose")
         if name == "rig_joint" and isinstance(result, dict):
             self.joint = (result.get("joint") or {}).get("id", self.joint)
+        if name in ("rig_bone", "rig_chain") and isinstance(result, dict):
+            made = result.get("chain") or result.get("bones") or []
+            if made:
+                self.bone, self.joint = made[-1], None
         if name == "rig_body" and isinstance(result, dict):
             self.parts = []
         if not self.active:
@@ -466,10 +487,17 @@ class RigMode(QObject):
         p.setPen(QPen(col("rig.frame", 0.6), 2))
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRect(QRectF(1, 1, w - 2, h - 2))
-        if self.labels:
+        if self.tool == "weights":
+            self.paint_weights(p)
+        elif self.labels:
             self._paint_tags(p)
+        bones = self.bones()
         for j in self.joints():
+            if j.get("child") in bones and j["kind"] in S.TREE and j["id"] != self.joint:
+                continue  # a bone's own joint: the bone shows it
             self._paint_gizmo(p, j)
+        self.paint_bones(p)
+        self.paint_stroke(p)
         if self.placing and self.place_snap is not None:
             self._paint_snap(p)
         if self.drag is not None:
@@ -601,6 +629,7 @@ class RigMode(QObject):
         x = min(max(4.0, at.x() + 10), self.view.width() - tw - 4)
         y = min(max(4.0, at.y() - th - 6), self.view.height() - th - 4)
         p.fillRect(QRectF(x, y, tw, th), col("glass.textbed"))
+        p.setBrush(Qt.BrushStyle.NoBrush)  # the outline only: a brush left by the last shape would cover the text
         p.setPen(QPen(col("rig.frame") if strong else col("border.strong"), 1.5 if strong else 1))
         p.drawRect(QRectF(x, y, tw, th))
         tx = x + 6
@@ -633,13 +662,21 @@ class RigMode(QObject):
         return False
 
     KEYS = {Qt.Key.Key_B, Qt.Key.Key_J, Qt.Key.Key_I, Qt.Key.Key_P, Qt.Key.Key_X, Qt.Key.Key_Delete, Qt.Key.Key_L,
-            Qt.Key.Key_Escape, Qt.Key.Key_Tab, Qt.Key.Key_R, Qt.Key.Key_G}  # fmt: skip
+            Qt.Key.Key_Escape, Qt.Key.Key_Tab, Qt.Key.Key_R, Qt.Key.Key_G, Qt.Key.Key_1, Qt.Key.Key_2, Qt.Key.Key_3,
+            Qt.Key.Key_E, Qt.Key.Key_M, Qt.Key.Key_F, Qt.Key.Key_A, Qt.Key.Key_K, Qt.Key.Key_S, Qt.Key.Key_D,
+            Qt.Key.Key_BracketLeft, Qt.Key.Key_BracketRight}  # fmt: skip
+    WEIGHT_KEYS = {Qt.Key.Key_K, Qt.Key.Key_S, Qt.Key.Key_D, Qt.Key.Key_BracketLeft, Qt.Key.Key_BracketRight}
+    TOOL_KEYS = {Qt.Key.Key_1: "build", Qt.Key.Key_2: "pose", Qt.Key.Key_3: "weights"}
 
     def _ours(self, e) -> bool:
         k, mods = e.key(), e.modifiers()
         if k not in self.KEYS:
             return False
+        if k in self.WEIGHT_KEYS and self.tool != "weights":
+            return False  # soft weight keys only in Weights
         alt = bool(mods & Qt.KeyboardModifier.AltModifier)
+        if mods & Qt.KeyboardModifier.ShiftModifier and k == Qt.Key.Key_I and not alt:
+            return not mods & Qt.KeyboardModifier.ControlModifier  # Shift+I: an IK chain
         if mods & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier):
             return False
         if k in (Qt.Key.Key_R, Qt.Key.Key_G):
@@ -651,13 +688,36 @@ class RigMode(QObject):
             return False
         k = e.key()
         if k == Qt.Key.Key_Escape:
-            if self.drag is not None:
-                self.drag = None
-            elif self.placing:
-                self.placing = False
+            if self.drag is not None or self.bone_drag is not None or self.stroke is not None or self.wpaint:
+                self.drag = self.bone_drag = self.stroke = self.wpaint = None
+            elif self.placing or self.bone_placing:
+                self.placing = self.bone_placing = False
+                self.bone_head = None
             else:
-                self.joint, self.parts = None, []
+                self.joint, self.parts, self.bone = None, [], None
             self.refresh()
+        elif k in self.TOOL_KEYS:
+            self.set_tool(self.TOOL_KEYS[k])
+        elif k == Qt.Key.Key_E:
+            self.start_bone()
+        elif k == Qt.Key.Key_I and e.modifiers() & Qt.KeyboardModifier.ShiftModifier:
+            self.add_ik()
+        elif k == Qt.Key.Key_M and self.tool == "weights" and self.soft():
+            self.mirror_weights()
+        elif k == Qt.Key.Key_M:
+            self.mirror()
+        elif k == Qt.Key.Key_K:
+            self.lock_bone()
+        elif k == Qt.Key.Key_S:
+            self.smooth_weights()
+        elif k == Qt.Key.Key_D:
+            self.switch_deform()
+        elif k in (Qt.Key.Key_BracketLeft, Qt.Key.Key_BracketRight):
+            self.size_brush(k == Qt.Key.Key_BracketRight)
+        elif k == Qt.Key.Key_F:
+            self.ik_fk()
+        elif k == Qt.Key.Key_A:
+            self.auto_bind()
         elif k == Qt.Key.Key_Tab:
             self.win.edit_mode.set_mode("object")
         elif k == Qt.Key.Key_B:
@@ -673,7 +733,10 @@ class RigMode(QObject):
         elif k == Qt.Key.Key_P:
             self.toggle_physical()
         elif k in (Qt.Key.Key_X, Qt.Key.Key_Delete):
-            self.remove()
+            if self.bone and self.joint in (None, self.bone):
+                self.remove_bone()
+            else:
+                self.remove()
         elif k == Qt.Key.Key_L:
             self.labels = not self.labels
             if self.overlay is not None:
@@ -685,6 +748,9 @@ class RigMode(QObject):
         if self.placing:
             self.place(pos)
             return True
+        got = self.bone_press(e, pos)
+        if got is not None:
+            return got
         jid = self.joint_at(pos)
         if jid is not None:
             self.joint = jid
@@ -709,6 +775,8 @@ class RigMode(QObject):
 
     def _move(self, e) -> bool:
         pos = QPointF(e.position())
+        if self.bone_move(e, pos):
+            return True
         if self.drag is not None:
             d = self.drag
             j = self.joint_spec(d["joint"])
@@ -721,6 +789,7 @@ class RigMode(QObject):
         if self.placing:
             self._hover_place(pos)
             return False
+        self.hover_weights(pos)
         hov = self.joint_at(pos)
         if hov != self.hover:
             self.hover = hov
@@ -756,6 +825,8 @@ class RigMode(QObject):
         return ((b.x() - a.x()) * sx + (b.y() - a.y()) * sy) / n2
 
     def _release(self, e) -> bool:
+        if self.bone_release(e, QPointF(e.position())):
+            return True
         if self.drag is None:
             return False
         d, self.drag = self.drag, None
@@ -764,7 +835,12 @@ class RigMode(QObject):
         return True
 
     def selection_rect(self) -> QRectF | None:
-        """Where the picked joint or parts are on screen (the box keeps beside it)."""
+        """Where the picked joint, bone or parts are on screen (the box keeps beside it)."""
+        if self.bone and self.joint in (None, self.bone):
+            ends = self.bone_ends(self.bone)
+            pts = self._xy(np.stack(ends)) if ends else None
+            if pts:
+                return QRectF(pts[0], pts[1]).normalized().adjusted(-20, -20, 20, 20)
         if self.joint:
             j = self.joint_spec(self.joint)
             gz = self.gizmo(j) if j else None
@@ -778,4 +854,5 @@ class RigMode(QObject):
         """What Rig mode shows (tests and the UI dump)."""
         return {"active": self.active, "rig": self.rig_node, "pose": self.pose_node, "joint": self.joint,
                 "parts": list(self.parts), "placing": self.placing, "mode": self.info.get("mode"),
-                "story": self.info.get("story")}  # fmt: skip
+                "story": self.info.get("story"), "tool": self.tool, "bone": self.bone,
+                "bones": len(self.bones()), "chains": {k: v["mode"] for k, v in self.chains().items()}}  # fmt: skip

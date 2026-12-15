@@ -198,3 +198,132 @@ def dig_cycle(name: str = "exc") -> dict:
         "bucket_ram": keys([(1, L["bucket_ram"]), (24, L["bucket_ram"] * 0.88), (48, L["bucket_ram"] * 1.2),
                             (80, L["bucket_ram"] * 1.2), (92, L["bucket_ram"] * 0.85), (96, L["bucket_ram"])]),
     }  # fmt: skip
+
+
+# -- R2a: a hard-surface robot with a segmented tentacle tail -----------------------------------------------------
+ROBOT_SEG = 6  # tail segments
+ROBOT_GAP = 0.006  # m between neighbouring parts (shoulder to arm, segment to segment): no bind may bridge it
+
+
+def _capsule(a, b, r: float) -> dict:
+    """field_capsule params from end centre a to end centre b (its local z along a -> b)."""
+    from . import solve as K
+
+    a, b = np.asarray(a, np.float64), np.asarray(b, np.float64)
+    d = b - a
+    L = float(np.linalg.norm(d))
+    R = K.min_rot(np.array([0.0, 0.0, 1.0]), d / L)
+    return {"length": round(L, 6), "radius": r, "center": [round(float(x), 6) for x in 0.5 * (a + b)],
+            "rotation": [round(float(x), 6) for x in K.to_euler(R)]}  # fmt: skip
+
+
+def robot_points() -> dict:
+    """Named points of the robot at rest (m; +x is its left, -y its front, z up)."""
+    tail = [np.array([0.0, 0.14, 0.98])]
+    for i in range(ROBOT_SEG):  # back and curling up
+        th = np.radians(10.0 + 14.0 * i)
+        tail.append(tail[-1] + 0.13 * np.array([0.0, np.cos(th), np.sin(th)]))
+    return {"shoulder": np.array([0.27, 0.0, 1.42]), "elbow": np.array([0.56, 0.0, 1.42]),
+            "wrist": np.array([0.84, 0.0, 1.42]), "hip": np.array([0.12, 0.0, 0.9]),
+            "knee": np.array([0.12, 0.0, 0.52]), "ankle": np.array([0.12, 0.0, 0.12]), "tail": tail}  # fmt: skip
+
+
+def robot(e, name: str = "bot", covers: bool = False) -> dict:
+    """Model the robot in engine ``e`` (no rig: R2a rigs it by hand). Answers the model node and its parts.
+    Arms, legs and hands come in .L/.R pairs named for mirroring (``bot_upper_arm_L``). ``covers`` (R2b) adds soft
+    covers: a rubber boot over each knee and a bellows over the waist (``soft``: their names)."""
+    P = robot_points()
+    g = ROBOT_GAP
+    boxes = {f"{name}_pelvis": {"size": [0.36, 0.22, 0.2], "center": [0, 0, 0.98]},
+             f"{name}_chest": {"size": [0.44, 0.26, 0.42], "center": [0, 0, 1.3]}}  # fmt: skip
+    caps = {f"{name}_head": _capsule([0, 0, 1.6], [0, 0, 1.72], 0.11)}
+    for s, x in (("L", 1.0), ("R", -1.0)):
+        m = np.array([x, 1.0, 1.0])
+        sh, el, wr = P["shoulder"] * m, P["elbow"] * m, P["wrist"] * m
+        hp, kn, an = P["hip"] * m, P["knee"] * m, P["ankle"] * m
+        u = np.array([x, 0.0, 0.0])
+        caps[f"{name}_upper_arm_{s}"] = _capsule(sh + (0.055 + g) * u, el - (0.05 + g / 2) * u, 0.055)
+        caps[f"{name}_forearm_{s}"] = _capsule(el + (0.05 + g / 2) * u, wr - (0.045 + g / 2) * u, 0.045)
+        boxes[f"{name}_hand_{s}"] = {
+            "size": [0.14, 0.05, 0.1],
+            "center": [round(float((wr + (0.07 + g / 2) * u)[0]), 6), 0.0, float(wr[2])],
+        }
+        dn = np.array([0.0, 0.0, -1.0])
+        caps[f"{name}_thigh_{s}"] = _capsule(hp + (0.08 + g + 0.07) * dn, kn - (0.07 + g / 2) * dn, 0.07)
+        caps[f"{name}_shin_{s}"] = _capsule(kn + (0.06 + g / 2) * dn, an - (0.06 + g / 2) * dn, 0.06)
+        boxes[f"{name}_foot_{s}"] = {
+            "size": [0.12, 0.24, 0.07],
+            "center": [round(float(an[0]), 6), -0.05, float(an[2] - 0.06 - g - 0.035)],
+        }
+    t = P["tail"]
+    for i in range(ROBOT_SEG):
+        r = 0.05 - 0.004 * i
+        d = (t[i + 1] - t[i]) / np.linalg.norm(t[i + 1] - t[i])
+        a = t[i] + (r + g / 2) * d if i else t[i] + (r + 0.02) * d
+        caps[f"{name}_tail{i + 1}"] = _capsule(a, t[i + 1] - (r + g / 2) * d, r)
+    soft = []
+    if covers:
+        for s, x in (("L", 1.0), ("R", -1.0)):
+            kn = P["knee"] * np.array([x, 1.0, 1.0])
+            caps[f"{name}_boot_{s}"] = _capsule(kn + [0, 0, 0.11], kn - [0, 0, 0.11], 0.085)
+            soft.append(f"{name}_boot_{s}")
+        caps[f"{name}_bellows"] = _capsule([0, 0, 1.0], [0, 0, 1.16], 0.14)
+        soft.append(f"{name}_bellows")
+    for k, p in boxes.items():
+        e.create_node("field_box", k, p)
+    for k, p in caps.items():
+        e.create_node("field_capsule", k, p)
+    model = f"{name}_model"
+    e.create_node("field_boolean", model, {"mode": "union"})
+    names = [*boxes, *caps]
+    e.connect(names[0], "field", model, "a")
+    for k in names[1:]:
+        e.connect(k, "field", model, "b")
+    e.set_node_flag(model, "display")
+    return {"model": model, "parts": names, "soft": soft}
+
+
+# -- R2b: a soft creature with two tentacles a hair apart ----------------------------------------------------------
+CRIT_GAP = 0.006  # m between the two tentacles all the way down: no weight may cross it
+CRIT_SEG = 6
+
+
+def creature_points() -> dict:
+    """Bone points of the creature: its body's middle line and each tentacle's (m; +x is its left, z up)."""
+    r = 0.05
+    out = {"body": [np.array([0.0, 0.0, 0.25]), np.array([0.0, 0.0, 0.55])]}
+    for s, x in (("L", 1.0), ("R", -1.0)):
+        cx = x * (r + CRIT_GAP / 2)
+        out[s] = [np.array([cx, 0.0, 0.3 - 0.12 * i]) for i in range(CRIT_SEG + 1)]
+    return out
+
+
+def creature(e, name: str = "crit") -> dict:
+    """A soft creature: a round body and two tentacles hanging side by side, CRIT_GAP apart. Each tentacle is a
+    run of overlapping capsules joined smooth; the body joins them sharp. Everything is soft."""
+    P = creature_points()
+    e.create_node("field_sphere", f"{name}_body", {"radius": 0.22, "center": [0.0, 0.0, 0.4]})
+    tents = []
+    parts = [f"{name}_body"]
+    for s in ("L", "R"):
+        pts = P[s]
+        segs = []
+        for i in range(CRIT_SEG):
+            k = f"{name}_tentacle_{s}{i + 1}"
+            r = 0.05 - 0.005 * i
+            e.create_node("field_capsule", k, _capsule(pts[i], pts[i + 1], r))
+            segs.append(k)
+        t = f"{name}_tentacle_{s}"
+        e.create_node("field_boolean", t, {"mode": "union", "seam": "smooth", "radius": 0.012})
+        e.connect(segs[0], "field", t, "a")
+        for k in segs[1:]:
+            e.connect(k, "field", t, "b")
+        tents.append(t)
+        parts += segs
+    model = f"{name}_model"
+    e.create_node("field_boolean", model, {"mode": "union"})
+    e.connect(f"{name}_body", "field", model, "a")
+    for t in tents:
+        e.connect(t, "field", model, "b")
+    e.set_node_flag(model, "display")
+    return {"model": model, "parts": parts, "soft": parts}

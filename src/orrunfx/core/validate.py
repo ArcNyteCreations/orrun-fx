@@ -251,6 +251,16 @@ def validate_scene(scene, known: set | None = None) -> None:
         if m["frame"] in frames:
             raise ValueError(f"two markers at frame {m['frame']}")
         frames.add(m["frame"])
+    names = set()
+    for b in getattr(scene, "bricks", ()):
+        if not isinstance(b, dict) or set(b) != {"name", "store"}:
+            raise ValueError(f"a brick object is {{name, store}}, got {b!r}")
+        check_name(b["name"])
+        if b["name"] in names:
+            raise ValueError(f"two brick objects are called {b['name']!r}")
+        names.add(b["name"])
+        if not isinstance(b["store"], str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", b["store"]):
+            raise ValueError(f"brick object {b['name']!r}: store must be sha256:<64 hex digits>")
     for k, v in scene.node_layout.items():
         if not isinstance(k, str):
             raise ValueError("node ids are text")
