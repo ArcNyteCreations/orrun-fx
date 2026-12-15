@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """C3 exit test: a family founder's left hand clenched into a fist, posed through the FR9 shell.
 
-    python -m orrunfx.character.c3_bench [--px 256] [--out docs/characters/c3]
+    python -m orrunrender.bench.c3_posing [--px 256] [--out docs/characters/c3]
 
 Writes ``c3.json`` and pictures (the clenched index finger traced through the shell, the GPU path on the CPU
 device). Gates (plan "Photoreal humans on bricks", C3):
@@ -25,17 +25,19 @@ from pathlib import Path
 
 import numpy as np
 
-from . import posing as P
-from . import stores as S
+from orrunfx.character import posing as P
+from orrunfx.character import stores as S
 
-OUT = Path(__file__).resolve().parents[3] / "docs" / "characters" / "c3"
+from orrunrender.shell import ShellMap
+
+OUT = Path("docs/characters/c3")
 
 
 def founder():
     from splatchar.family import Family, human_species
     from splatchar.family.export import member_character
 
-    from .skin_surface import source_from_family
+    from orrunfx.character.skin_surface import source_from_family
 
     fam = Family(human_species())
     fam.add_founder("a", melanin=0.05)
@@ -72,9 +74,9 @@ def finger_store(src, rs, side: str = "l", finger: str = "index", cell: float = 
 
 
 def to_render(st, folder: Path):
-    from orrunrender import field_store  # ty: ignore[import-not-found]
+    from orrunrender import field_store
 
-    from ..unified import bricks as B
+    from orrunfx.unified import bricks as B
 
     B.save(st, folder)
     return field_store.open_store(folder).bricks
@@ -82,7 +84,7 @@ def to_render(st, folder: Path):
 
 def surface_points(bs, n: int = 4000, seed: int = 0):
     """Level-0 surface points of a render store and their unit normals (store-local)."""
-    from orrunrender import field_tiles as FT  # ty: ignore[import-not-found]
+    from orrunrender import field_tiles as FT
 
     p, nn = FT.surface_samples(bs, 1)
     if len(p) > n:
@@ -151,8 +153,8 @@ def store_crossing(cp: P.CharacterPose, bs, xf, n: int = 4000, tol: float = P.CO
 
 
 def renderer_accepts(cp: P.CharacterPose, bs, xf, device: str = "cpu"):
-    from orrunrender import field_gpu as G  # ty: ignore[import-not-found]
-    from orrunrender.scene import FieldInstance  # ty: ignore[import-not-found]
+    from orrunrender import field_gpu as G
+    from orrunrender.scene import FieldInstance
 
     try:
         up = G.FieldUpload([FieldInstance("finger", bs, np.asarray(xf, np.float64)[:3], 0, shell=cp.shell)], device)
@@ -189,7 +191,7 @@ def rays_at(cp: P.CharacterPose, pw: np.ndarray, back: float = 0.03):
 
 
 def rest_hits(cp: P.CharacterPose, up, o, d, device: str = "cpu"):
-    from orrunrender import field_gpu as G  # ty: ignore[import-not-found]
+    from orrunrender import field_gpu as G
 
     t, _k, _n = G.trace_rays(up, o, d, device=device)
     x = o + d * t[:, None]
@@ -283,7 +285,7 @@ def wrinkle_sides(src, cp, bs, xf, side="l", fingers=P.FINGERS) -> dict:
             "back_lmax": round(float(np.median(st[back, 1])), 3) if back.any() else None,
         }
     if "index" in fingers:  # the store's crease relief by the index PIP, gained, against rest
-        from orrunrender import recipe as R  # ty: ignore[import-not-found]
+        from orrunrender import recipe as R
 
         p, nn = surface_points(bs, 60000, 3)
         pw = _local_to_world(xf, p)
@@ -310,7 +312,7 @@ def ridge_continuity(
 ) -> dict:
     """Lines of rays across the posed pad, ``step`` apart: the ridge phase at each hit's rest point, and its largest
     step where consecutive hits change tet against inside one tet."""
-    from orrunrender import recipe as R  # ty: ignore[import-not-found]
+    from orrunrender import recipe as R
 
     sh = cp.shell
     _p, pw = pad_rays(src, side, finger, cp, bs, xf, n=lines, seed=5)
@@ -357,9 +359,9 @@ def ridge_continuity(
 def picture(cp, up, src, out: Path, name: str, px: int, centre, view_dir, size: float, device="cpu"):
     """A plain macro look (orrunrender.bench.c2_recipe.shade) of the posed store from ``view_dir`` at ``centre``; returns its hit
     pixels and pinholes (missed pixels inside the skin: gaps in the shell walk)."""
-    from orrunrender import field_gpu as G  # ty: ignore[import-not-found]
+    from orrunrender import field_gpu as G
 
-    from orrunrender.bench.c2_recipe import _save_png, shade  # ty: ignore[import-not-found]
+    from orrunrender.bench.c2_recipe import _save_png, shade
 
     d = view_dir / np.linalg.norm(view_dir)
     up_v = np.cross(d, [0.0, 0.0, 1.0] if abs(d[2]) < 0.9 else [1.0, 0.0, 0.0])
@@ -387,7 +389,7 @@ def main(argv=None) -> dict:
     ap.add_argument("--device", default="cpu")
     ap.add_argument("--solver", default="flesh", choices=("flesh", "lbs"))
     a = ap.parse_args(argv)
-    from . import recipe_maps as RM
+    from orrunfx.character import recipe_maps as RM
 
     res: dict = {}
     t0 = time.perf_counter()
@@ -395,7 +397,7 @@ def main(argv=None) -> dict:
     W, info = P.clench(src, ch, "l")
     res["clench"] = info
     t1 = time.perf_counter()
-    cp = P.CharacterPose.build(src, ch, region=hand_region(src))
+    cp = P.CharacterPose.build(src, ch, region=hand_region(src), shell_map=ShellMap)
     res["sheet"] = {
         "vertices": int(len(cp.shell.rest)),
         "triangles": int(len(cp.shell.tris)),

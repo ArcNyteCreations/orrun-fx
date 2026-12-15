@@ -179,6 +179,15 @@ class PosedSheet:
     closed: np.ndarray | None = None
 
 
+def _shell_class(shell_map):
+    """The FR9 shell class the caller handed in (``orrunrender.shell.ShellMap``, or anything with its ``build``)."""
+    if shell_map is None:
+        raise ValueError(
+            "pass shell_map=orrunrender.shell.ShellMap: orrunfx may not import the isolated renderer itself"
+        )
+    return shell_map
+
+
 @dataclass
 class CharacterPose:
     """A member's posing sheet and its shell. Build with :meth:`build`; pose with :meth:`pose`."""
@@ -206,12 +215,14 @@ class CharacterPose:
         outer: float = SHELL_OUT,
         subdivide: int = SHELL_SUBDIVIDE,
         name: str = "skin",
+        shell_map=None,
     ):
         """The member's skin sheet (its interpolating Loop surface ``levels`` deep) and the FR9 shell over it.
         ``region``: (lo, hi) world box; the shell keeps the triangles with a corner inside it (default: all).
-        ``character``: the member's ``splatchar`` Character (skeleton and flesh); default from ``src``."""
-        from orrunrender.shell import ShellMap  # ty: ignore[import-not-found]
-
+        ``character``: the member's ``splatchar`` Character (skeleton and flesh); default from ``src``.
+        ``shell_map``: the shell class (``orrunrender.shell.ShellMap``); the caller passes it because nothing in
+        ``orrunfx`` may import the isolated renderer (tests/test_layering.py)."""
+        ShellMap = _shell_class(shell_map)
         surf = SkinSurface.from_mesh(src.mesh_points, src.mesh_faces, levels)
         tris = np.asarray(surf.faces, np.int64)
         if region is not None:

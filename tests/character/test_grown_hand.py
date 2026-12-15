@@ -2,7 +2,7 @@
 """P1: a family member's left hand grown from anatomy (bones from CT data, sized by heritable traits; tissue
 envelope; the skin a fixed-topology sheet fitted to it) and posed by its bones. The shape gate checks the grown
 hand against ANSUR II, so a hand that is mechanically sound but the wrong shape fails. Full numbers and labelled
-pictures: python -m orrunfx.character.grown_bench (docs/characters/grown)."""
+pictures: python -m orrunrender.bench.grown_hand (docs/characters/grown)."""
 
 import time
 
@@ -11,7 +11,6 @@ import pytest
 
 pytest.importorskip("warp")
 pytest.importorskip("splatchar")
-pytest.importorskip("orrunrender")
 
 from orrunfx.character import grown_bench as B  # noqa: E402
 from orrunfx.character import grown_hand as G  # noqa: E402
@@ -61,8 +60,9 @@ def test_grown_bones_are_the_rig(member, model):
 
 @pytest.mark.slow
 def test_fist_closes_on_the_palm_without_bones_through_skin(member, model):
+    shell = pytest.importorskip("orrunrender.shell")
     gs = G.grown_source(member, model)
-    cp = G.GrownHandPose.for_model(gs, model)
+    cp = G.GrownHandPose.for_model(gs, model, shell_map=shell.ShellMap)
     W = G.fist(gs, model)
     maps = cp.hand_world(W)
     ctrl = model.to_hand(cp.member_points(W)[0])

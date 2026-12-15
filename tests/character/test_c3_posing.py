@@ -2,7 +2,7 @@
 """C3: a family member posed through the FR9 shell. The fist closes until the fingers meet the palm, skin contact
 flattens what still overlaps, the shell over the posed sheet has no inverted tets, the palm side of a clenched joint
 compresses (its creases deepen) and the back stretches (its wrinkles flatten), and skin detail stays in rest space.
-Coarse sheets and stores keep it quick; docs/characters/C3.md has the full-resolution numbers (c3_bench)."""
+Coarse sheets and stores keep it quick; docs/characters/C3.md has the full-resolution numbers (python -m orrunrender.bench.c3_posing)."""
 
 import numpy as np
 import pytest
@@ -11,7 +11,8 @@ pytest.importorskip("warp")
 pytest.importorskip("splatchar")
 pytest.importorskip("orrunrender")
 
-from orrunfx.character import c3_bench as C3  # noqa: E402
+from orrunrender.bench import c3_posing as C3  # noqa: E402
+from orrunrender.shell import ShellMap  # noqa: E402
 from orrunfx.character import posing as P  # noqa: E402
 
 
@@ -29,7 +30,7 @@ def fist(member):
 @pytest.fixture(scope="module")
 def posed(member, fist):
     src, ch = member
-    cp = P.CharacterPose.build(src, ch, region=C3.hand_region(src), levels=1)
+    cp = P.CharacterPose.build(src, ch, region=C3.hand_region(src), levels=1, shell_map=ShellMap)
     ps = cp.pose(fist[0], "lbs")
     return cp, ps
 
@@ -123,7 +124,7 @@ def test_wrinkles_deepen_on_the_compressed_side(member, posed):
 
 def test_rest_pose_is_the_rest_shell(member):
     src, ch = member
-    cp = P.CharacterPose.build(src, ch, region=C3.hand_region(src), levels=1)
+    cp = P.CharacterPose.build(src, ch, region=C3.hand_region(src), levels=1, shell_map=ShellMap)
     ps = cp.pose(ch.skeleton.bind, "lbs")
     assert np.abs(ps.verts - cp.shell.rest).max() < 1e-9
     assert np.allclose(cp.shell.wrinkle_gains(), 1.0)
@@ -152,5 +153,5 @@ def test_pores_stay_in_rest_space(member, posed, fist, tmp_path):
         assert "refused" not in r[name], r[name]
         # the 1 mm store's facets lie up to ~0.1 mm off the sheet, so a ray reaches them across the sheet into the
         # squeezed inner layer of a tight fist, where the map kinks: the coarse store's p99 is ~24 um, half a small
-        # pore; c3_bench's 0.25 mm store is the real number (docs/characters/C3.md)
+        # pore; c3_posing's 0.25 mm store is the real number (docs/characters/C3.md)
         assert r[name]["hits"] > 0.9 * r[name]["of"] and r[name]["off_ray_p99"] < 30.0, r[name]

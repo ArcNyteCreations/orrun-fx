@@ -2,7 +2,9 @@
 """P1 exit test of "grow bodies from anatomy": a family founder's left hand grown from its traits, at rest and
 clenched into a fist (docs/characters/grown/README.md).
 
-    python -m orrunfx.character.grown_bench [--out docs/characters/grown] [--no-fist]
+    python -m orrunrender.bench.grown_hand [--out docs/characters/grown] [--no-fist]
+
+(the fist is posed through the FR9 shell, so the command lives with the renderer; ``run`` takes its ShellMap)
 
 Writes ``grown.json`` and labelled whole-hand pictures. Gates:
 
@@ -21,7 +23,6 @@ Writes ``grown.json`` and labelled whole-hand pictures. Gates:
 
 from __future__ import annotations
 
-import argparse
 import json
 import time
 from pathlib import Path
@@ -39,9 +40,14 @@ TIP_TO_PALM = 0.0015
 
 
 def founder():
-    from .c3_bench import founder as c3_founder
+    """A family founder's skin source (the one C3's bench poses)."""
+    from splatchar.family import Family, human_species
 
-    return c3_founder()[0]
+    from .skin_surface import source_from_family
+
+    fam = Family(human_species())
+    fam.add_founder("a", melanin=0.05)
+    return source_from_family(fam, "a")
 
 
 def bone_clearance(model: G.GrownHandModel, skin_hand: np.ndarray, maps=None) -> dict:
@@ -211,7 +217,8 @@ def label_image(img: np.ndarray, text: str, scale: int = 3) -> np.ndarray:
     return img
 
 
-def run(out: Path = OUT, fist: bool = True) -> dict:
+def run(out: Path = OUT, fist: bool = True, shell_map=None) -> dict:
+    """The gates and pictures; ``shell_map`` (``orrunrender.shell.ShellMap``) is needed for the fist."""
     from splatchar.grown import GrownHand
 
     out.mkdir(parents=True, exist_ok=True)
@@ -234,7 +241,7 @@ def run(out: Path = OUT, fist: bool = True) -> dict:
     rep["containment"] = {"rest": bone_clearance(model, model.skin)}
     fist_world = fist_maps = None
     if fist:
-        cp = G.GrownHandPose.for_model(gs, model)
+        cp = G.GrownHandPose.for_model(gs, model, shell_map=shell_map)
         W = G.fist(gs, model)
         t = time.time()
         ps = cp.pose(W)
@@ -264,15 +271,3 @@ def run(out: Path = OUT, fist: bool = True) -> dict:
     rep["pass"] = all(gates)
     (out / "grown.json").write_text(json.dumps(rep, indent=1))
     return rep
-
-
-def main() -> None:
-    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--out", type=Path, default=OUT)
-    ap.add_argument("--no-fist", action="store_true")
-    a = ap.parse_args()
-    print(json.dumps(run(a.out, not a.no_fist), indent=1))
-
-
-if __name__ == "__main__":
-    main()

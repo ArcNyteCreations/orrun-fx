@@ -214,10 +214,12 @@ class GrownHandPose(P.CharacterPose):
 
     @classmethod
     def for_model(cls, src: CharacterSource, model: GrownHandModel, levels: int = SHEET_LEVELS,
-                  reach: float = SHELL_REACH, inner: float = P.SHELL_IN, outer: float = P.SHELL_OUT):
+                  reach: float = SHELL_REACH, inner: float = P.SHELL_IN, outer: float = P.SHELL_OUT,
+                  shell_map=None):
         """The grown hand's sheet (its skin's interpolating Loop surface ``levels`` deep) and the FR9 shell over
-        the part from ``reach`` m up the forearm on (the hero store's reach; the cap and seam stay out)."""
-        from orrunrender.shell import ShellMap  # ty: ignore[import-not-found]
+        the part from ``reach`` m up the forearm on (the hero store's reach; the cap and seam stay out).
+        ``shell_map``: ``orrunrender.shell.ShellMap`` (the caller's; orrunfx may not import the renderer)."""
+        ShellMap = P._shell_class(shell_map)
 
         surf = SkinSurface.from_mesh(src.mesh_points, src.mesh_faces, levels)
         tris = np.asarray(surf.faces, np.int64)

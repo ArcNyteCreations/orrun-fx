@@ -61,7 +61,7 @@ After the fit come three short local passes. A mesh contact pass (3 mm reach) fl
 in flexion creases. Any skin within 1.2 mm of a bone is moved out. A last contact pass runs on the whole closed
 skin after C3's relax and FR9 shell.
 
-## Gates (`python -m orrunfx.character.grown_bench`)
+## Gates (`python -m orrunrender.bench.grown_hand`)
 
 | Gate | Pass |
 |---|---|
