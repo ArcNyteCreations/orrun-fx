@@ -29,6 +29,9 @@ pub const PAGE: usize = 512;
 const EDGE_BYTES: usize = 10;
 const EDGE_REC: usize = 2 + EDGE_BYTES;
 const HASH_TAG: &[u8] = b"orrunfx-bricks-gen/1";
+/// Top-level bricks an edit may reach or grow the dense top grid to (gen.MAX_TOP).
+const MAX_TOP: f64 = (1u64 << 22) as f64;
+const TOO_FAR: &str = "the brush reaches too far for this object (over 4M top-level bricks)";
 
 type Page = Arc<[u8]>;
 
@@ -469,7 +472,7 @@ fn brush_of(d: &Bound<'_, PyDict>) -> PyResult<Brush> {
         }
         _ => return Err(bad()),
     };
-    if b.kind != Kind::Box && (b.radius.is_nan() || b.radius <= 0.0) {
+    if b.kind != Kind::Box && !(b.radius.is_finite() && b.radius > 0.0) {
         return Err(PyValueError::new_err("brush radius must be positive"));
     }
     Ok(b)
@@ -678,8 +681,8 @@ fn edit(
         let mut c0 = [0i64; 3];
         let mut c1 = [0i64; 3];
         for k in 0..3 {
-            c0[k] = (((lo[k] - pad - g.origin[k]) / side).floor() as i64).max(0);
-            c1[k] = ((hi[k] + pad - g.origin[k]) / side).floor() as i64;
+            c0[k] = (((lo[k] - pad - g.origin[k]) / side).floor() as i64).clamp(0, MAX_COORD - 1);
+            c1[k] = (((hi[k] + pad - g.origin[k]) / side).floor() as i64).clamp(-1, MAX_COORD - 1);
         }
         let dense = lv == top && g.dense_top;
         let mut todo: Vec<[i64; 3]>;
@@ -705,6 +708,9 @@ fn edit(
                 t1n[1] - t0n[1] + 1,
                 t1n[2] - t0n[2] + 1,
             ];
+            if new_top.iter().map(|x| *x as f64).product::<f64>() > MAX_TOP {
+                return Err(TOO_FAR.into());
+            }
             let was: HashSet<u64> = okeys.iter().copied().collect();
             todo = box_bricks(t0n, t1n)
                 .into_iter()
@@ -747,6 +753,11 @@ fn edit(
                 }
             }
             let new_c: Vec<[i64; 3]> = if lv == top {
+                if (0..3).all(|k| c1[k] >= c0[k])
+                    && (0..3).map(|k| (c1[k] - c0[k] + 1) as f64).product::<f64>() > MAX_TOP
+                {
+                    return Err(TOO_FAR.into());
+                }
                 box_bricks(c0, c1)
             } else {
                 let mut out = Vec::new();

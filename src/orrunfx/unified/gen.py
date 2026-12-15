@@ -28,6 +28,8 @@ EDGE_REC = 2 + B.EDGE_BYTES  # u16 local cell + planes
 HASH_TAG = b"orrunfx-bricks-gen/1"
 BRUSHES = ("sphere", "box", "capsule")
 EDIT_OPS = ("union", "subtract", "intersect", "offset")
+MAX_TOP = 1 << 22  # top-level bricks an edit may reach or grow the dense top grid to
+TOO_FAR = "the brush reaches too far for this object (over 4M top-level bricks)"
 
 
 # -- keys ---------------------------------------------------------------------------------------------------------
@@ -190,7 +192,7 @@ def check_brush(brush: dict) -> dict:
             raise ValueError("box round must be between 0 and its smallest half size")
     else:
         out["radius"] = float(brush["radius"])
-        if not out["radius"] > 0:
+        if not (out["radius"] > 0 and np.isfinite(out["radius"])):
             raise ValueError("brush radius must be positive")
     return out
 
@@ -389,9 +391,9 @@ class BrickGen:
             cl = g.cell_at(lv)
             side = B.BRICK * cl
             pad = 0.0 if op == "offset" else g.band * cl + blend
-            c0 = np.floor((lo - pad - origin) / side).astype(np.int64)
-            c1 = np.floor((hi + pad - origin) / side).astype(np.int64)
-            c0 = np.maximum(c0, 0)
+            top_c = (1 << 21) - 1  # the Morton range
+            c0 = np.clip(np.floor((lo - pad - origin) / side), 0, top_c).astype(np.int64)
+            c1 = np.clip(np.floor((hi + pad - origin) / side), -1, top_c).astype(np.int64)
             okeys = self.keys(lv)
             ocoord = unmorton(okeys)
             in_box = ((ocoord >= c0) & (ocoord <= c1)).all(1) if len(okeys) else np.zeros(0, bool)
@@ -405,6 +407,8 @@ class BrickGen:
                 else:
                     t0n, t1n = t0, t1
                 new_top0, new_top = tuple(int(x) for x in t0n), tuple(int(x) for x in t1n - t0n + 1)
+                if np.prod(np.asarray(new_top, np.float64)) > MAX_TOP:
+                    raise ValueError(TOO_FAR)
                 grid = np.stack(np.meshgrid(*[np.arange(t0n[i], t1n[i] + 1) for i in range(3)], indexing="ij"),
                                 -1).reshape(-1, 3)
                 gk = B.morton(grid)
@@ -421,6 +425,8 @@ class BrickGen:
                 removed_cascade = okeys[~parent_ok]
                 stay_keys = okeys[parent_ok & ~affect]
                 old_todo = ocoord[parent_ok & affect]
+                if lv == top and (c1 >= c0).all() and np.prod((c1 - c0 + 1).astype(np.float64)) > MAX_TOP:
+                    raise ValueError(TOO_FAR)
                 if lv == top:  # a sparse top: any brick of the box
                     new_c = (np.stack(np.meshgrid(*[np.arange(c0[i], c1[i] + 1) for i in range(3)], indexing="ij"),
                                       -1).reshape(-1, 3) if (c1 >= c0).all() else np.zeros((0, 3), np.int64))

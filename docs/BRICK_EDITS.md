@@ -63,9 +63,10 @@ commands (MCP group `bricks`): `bricks_from_field` bakes a field node, `brick_ed
 `Engine.brick_gen(name)` is the live generation for Python callers (viewport, renderer).
 
 - `_Snap.gens` keeps the generations its scene uses, so Undo gives back the exact pages without replaying.
-- **Undo memory** charges each step the pages and chunk entries its generations hold that no neighbouring step
-  (or the live scene, after the newest) holds (`BrickGen.bytes_alone`, by identity, so both twins give the same
-  number). A dab that touched 40 bricks costs about 40 x 512 B plus its chunks' entries, not the store.
+- **Undo memory** is what the history costs beyond the live scene: each generation is charged once, to the
+  oldest step holding it, for the pages it holds that neither the generation before it nor the next different
+  one holds (`BrickGen.bytes_alone`, by identity, so both twins give the same number), and nothing while the live
+  scene holds it too. A dab that touched 40 bricks costs about 40 x 512 B plus its chunks' entries, not the store.
 - Generations no step and not the live scene use are dropped (`Engine._prune_gens`), and their pages with them.
 
 M3's sculpt layers store strokes and replay them (the owner-approved design); that stays. Moving Sculpt mode onto

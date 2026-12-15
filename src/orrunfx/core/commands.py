@@ -294,7 +294,7 @@ class _Snap:
     see Graph.fork, and a restored or loaded scene gets its own copy), so steps share the nodes they did not
     change and taking one does not grow with the graph."""
 
-    __slots__ = ("brick_bytes", "check", "gens", "graph", "graph_bytes", "rest")
+    __slots__ = ("brick_bytes", "brick_open", "check", "gens", "graph", "graph_bytes", "rest")
 
     def __init__(self, rest: bytes, graph: dict | None, check: str | None, gens: tuple = ()):
         self.rest, self.graph, self.check = rest, graph, check
@@ -303,6 +303,7 @@ class _Snap:
         # steps; docs/BRICK_EDITS.md), and the bytes of pages no neighbouring step holds (Engine._trim_undo)
         self.gens = gens
         self.brick_bytes = 0
+        self.brick_open = True
 
     def __len__(self) -> int:
         """Bytes this step holds of its own, for the undo memory limit: the packed scene, the graph data no
@@ -451,16 +452,31 @@ class Engine(BrickCommands, NetCommands, ZoneCommands, SoundCommands, AudioComma
         self._prune_gens()
 
     def _brick_bytes(self, only_first: bool = False) -> None:
-        """Charge each undo step the brick pages no neighbouring step (or the live scene, after the newest) holds.
-        A step's neighbours only change at the ends of the stack (and the live scene after a brick edit, which
-        runs this again), so steps already charged keep their number."""
+        """Charge each brick generation to the oldest undo step that holds it: the pages it holds that neither
+        the generation before it nor the next different one (a later step's, or the live scene's) holds; nothing
+        while the live scene holds it too. A step's
+        number is final once a later step or the live scene holds something else; until then it is worked out
+        again (``brick_open``), and the oldest step again when the one before it is dropped."""
         steps = [d for _, d in self._undo]
         live = tuple(self._gens[b["store"]] for b in self.scene.bricks if b["store"] in self._gens)
+        holders = [d.gens for d in steps] + [live]
         for i, d in enumerate(steps):
-            if not d.gens or (only_first and i) or (not only_first and d.brick_bytes and 0 < i < len(steps) - 2):
+            if not d.gens or (only_first and i) or (i and not d.brick_open and not only_first):
                 continue
-            near = (*(steps[i - 1].gens if i else ()), *(steps[i + 1].gens if i + 1 < len(steps) else live))
-            d.brick_bytes = sum(g.bytes_alone([o for o in (*near, *d.gens) if o is not g]) for g in d.gens)
+            total, still_open = 0, False
+            for g in d.gens:
+                if i and any(o is g for o in holders[i - 1]):
+                    continue  # an older step pays for it
+                j = i + 1
+                while j < len(holders) and any(o is g for o in holders[j]):
+                    j += 1
+                still_open |= j >= len(holders) - 1
+                if j == len(holders):
+                    continue  # the live scene holds it: it costs the history nothing (yet)
+                others = [*(holders[i - 1] if i else ()), *(holders[j] if j < len(holders) else ()),
+                          *(o for o in d.gens if o is not g)]
+                total += g.bytes_alone([o for o in others if o is not g])
+            d.brick_bytes, d.brick_open = total, still_open
             if only_first:
                 break
 
@@ -2293,8 +2309,12 @@ class Engine(BrickCommands, NetCommands, ZoneCommands, SoundCommands, AudioComma
         try:
             if self.save_versions > 0 and p.exists():
                 _rotate_versions(p, self.save_versions)
-            self._save_bricks(p)
+            keep = self._save_bricks(p)
             self.scene.save(p)
+            if keep is not None:  # only once the file that names the stores is on disk
+                from ..unified import genstore
+
+                genstore.prune(genstore.folder_for(p), keep)
         except OSError as e:
             raise CommandError(f"could not save {p}: {e.strerror or e}") from None
         return {"saved": str(p)}
@@ -2328,14 +2348,15 @@ class Engine(BrickCommands, NetCommands, ZoneCommands, SoundCommands, AudioComma
             out["broken"] = dict(self._report["broken"])
         return out
 
-    def _save_bricks(self, path: Path) -> None:
-        """Write the brick stores the scene uses next to ``path`` (only chunks not there yet), and drop stores
-        neither this file nor its kept older versions (scene.orrun1...) use."""
+    def _save_bricks(self, path: Path) -> set | None:
+        """Write the brick stores the scene uses next to ``path`` (only chunks not there yet). Returns the stores
+        to keep there once the file is written (this file's and its kept older versions'), None to prune
+        nothing."""
         from ..unified import genstore
 
         folder = genstore.folder_for(path)
         if not self.scene.bricks and not folder.exists():
-            return
+            return None
         keep = set()
         for b in self.scene.bricks:
             g = self._gens.get(b["store"])
@@ -2343,13 +2364,13 @@ class Engine(BrickCommands, NetCommands, ZoneCommands, SoundCommands, AudioComma
                 raise CommandError(f"brick object {b['name']!r}: its store is not loaded")
             genstore.save(g, folder)
             keep.add(b["store"])
-        for old in path.parent.glob(path.name + "*"):  # older versions of this file share the folder
-            if old != path and old.suffix != ".bricks" and old.name[len(path.name):].isdigit():
+        for name in os.listdir(path.parent):  # older versions of this file (scene.orrun1...) share the folder
+            if name.startswith(path.name) and name[len(path.name):].isdigit():
                 try:
-                    keep.update(b["store"] for b in json.loads(old.read_text("utf-8")).get("bricks", []))
+                    keep.update(b["store"] for b in json.loads((path.parent / name).read_text("utf-8"))["bricks"])
                 except (OSError, ValueError, AttributeError, TypeError, KeyError):
-                    return  # an unreadable older version: prune nothing
-        genstore.prune(folder, keep)
+                    return None  # an unreadable older version: prune nothing
+        return keep
 
     def _load_bricks(self, scene: Scene, path: Path) -> dict:
         """The brick stores ``scene`` uses, opened from beside ``path`` (refused with the reason when one is
@@ -2364,8 +2385,12 @@ class Engine(BrickCommands, NetCommands, ZoneCommands, SoundCommands, AudioComma
             if h in self._gens:
                 out[h] = self._gens[h]
                 continue
+            folder = genstore.folder_for(path)
+            base = path.name.rstrip("0123456789")
+            if not folder.exists() and base != path.name:  # an older version (scene.orrun1) uses scene.orrun's
+                folder = genstore.folder_for(path.with_name(base))
             try:
-                out[h] = genstore.load(genstore.folder_for(path), h)
+                out[h] = genstore.load(folder, h)
             except ValueError as e:
                 raise CommandError(f"brick object {b['name']!r}: {e}") from None
         return out
@@ -2683,18 +2708,18 @@ class Engine(BrickCommands, NetCommands, ZoneCommands, SoundCommands, AudioComma
         from ..unified import genstore
 
         gens = doc.pop(_GENS_KEY, None)
-        if gens is not None:
-            try:
-                folder = genstore.folder_for(path)
-                for g in gens:
-                    genstore.save(g, folder)
-                genstore.prune(folder, {g.hash() for g in gens})
-            except OSError:
-                return  # a full disk must not stop the user working; the previous autosave stays intact
+        folder = genstore.folder_for(path)
+        try:
+            for g in gens or ():
+                genstore.save(g, folder)
+        except OSError:
+            return  # a full disk must not stop the user working; the previous autosave stays intact
         text = json.dumps(doc, separators=(",", ":"), allow_nan=False)
         self._autosave_bytes = len(text)
         try:
             atomic_write_text(path, text)
+            if gens is not None:  # the stores the previous recovery file used, once the new one is on disk
+                genstore.prune(folder, {g.hash() for g in gens})
         except OSError:
             pass  # a full disk must not stop the user working; the previous autosave stays intact
 

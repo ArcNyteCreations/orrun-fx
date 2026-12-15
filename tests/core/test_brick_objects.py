@@ -58,6 +58,9 @@ def test_a_refused_edit_changes_nothing(engine):
                  lambda: engine.brick_edit("rock", DAB, "melt"),
                  lambda: engine.brick_edit("nope", DAB),
                  lambda: engine.brick_stroke("rock", [[0, 0, 0]], radius=-1, strength=0.01),
+                 lambda: engine.brick_stroke("rock", [[0, 0, 0], [10, 0, 0]], radius=0.1, strength=0.01, spacing=1e-9),
+                 lambda: engine.brick_stroke("rock", [[0, 0, 0], [1, 0, 0]], radius=0.1, strength=0.01,
+                                             spacing=1e-310),
                  lambda: engine.bricks_from_field("box", "rock"),
                  lambda: engine.bricks_from_field("nope", "other")):
         with pytest.raises(CommandError):
@@ -67,11 +70,16 @@ def test_a_refused_edit_changes_nothing(engine):
 
 def test_undo_pays_only_for_the_pages_a_step_changed(engine):
     whole = engine.brick_gen("rock").nbytes()
+    engine.add_marker(5, "unrelated")  # the oldest step holding the baked store pays for it, once
+    engine.add_marker(6, "unrelated")
+    assert engine._undo[-2][1].brick_bytes == 0 == engine._undo[-1][1].brick_bytes  # the live scene holds it
     engine.brick_stroke("rock", [[0.0, 0.5, 0.0]], radius=0.08, strength=0.02)
     engine.brick_stroke("rock", [[0.0, -0.5, 0.0]], radius=0.08, strength=0.02)
     steps = [d for _, d in engine._undo]
-    assert steps[-1].brick_bytes > 0 and steps[-2].brick_bytes > 0
-    assert steps[-1].brick_bytes < whole / 4 and steps[-2].brick_bytes < whole / 4
+    assert 0 < steps[-1].brick_bytes < whole / 4  # the first stroke's pages
+    assert steps[-2].brick_bytes == 0  # it holds the baked store, which an older step pays for
+    # pages the live scene still holds cost the history nothing: the whole history is the two strokes' pages
+    assert sum(d.brick_bytes for d in steps) < whole / 2
     # a memory limit drops the oldest steps, never the newest, and the generations they alone held go too
     engine.set_undo_limits(memory_mb=(steps[-1].brick_bytes + 4096) / 2**20)
     assert len(engine._undo) == 1
@@ -110,6 +118,9 @@ def test_older_versions_of_a_file_keep_their_stores(engine, tmp_path):
     engine.brick_edit("rock", DAB, "subtract")
     engine.save_scene(str(p))
     assert (tmp_path / "shot.orrun.bricks" / (first[7:] + ".json")).exists()
+    old = Engine()
+    old.load_scene(str(tmp_path / "shot.orrun1"))  # an older version opens with the stores it saved
+    assert old.brick_gen("rock").hash() == first
 
 
 def test_a_crash_recovers_the_bricks(engine, tmp_path):

@@ -163,12 +163,14 @@ class BrickCommands:
         if not (np.isfinite(radius) and radius > 0) or not (np.isfinite(spacing) and spacing > 0):
             raise _err("radius and spacing must be positive")
         _, _, strength = self._edit_args("offset", 0.0, strength)
+        with np.errstate(over="ignore"):
+            steps = np.ceil(np.linalg.norm(np.diff(pts, axis=0), axis=1) / spacing) if len(pts) > 1 else np.zeros(0)
+        total = 1 + float(steps.sum())
+        if not np.isfinite(total) or total > MAX_DABS:
+            raise _err(f"the stroke needs {total:.0f} dabs (at most {MAX_DABS}); use a larger spacing")
         dabs = [pts[0]]
-        for a, b in zip(pts[:-1], pts[1:], strict=True):
-            n = int(np.ceil(np.linalg.norm(b - a) / spacing))
-            dabs += [a + (b - a) * (i / n) for i in range(1, n + 1)] if n else []
-        if len(dabs) > MAX_DABS:
-            raise _err(f"the stroke needs {len(dabs)} dabs (at most {MAX_DABS}); use a larger spacing")
+        for a, b, n in zip(pts[:-1], pts[1:], steps.astype(np.int64).tolist(), strict=True):
+            dabs += [a + (b - a) * (i / n) for i in range(1, n + 1)]
         g0 = g = self.brick_gen(name)
         touched = [set() for _ in range(g.levels)]
         d: dict = {}
@@ -192,5 +194,6 @@ class BrickCommands:
         self._brick(name)
         self._checkpoint(f"remove {name}")
         self.scene.bricks = [dict(b) for b in self.scene.bricks if b["name"] != name]
+        self._trim_undo()  # the step now holds the only copy of the object's pages
         return self.list_bricks()
 

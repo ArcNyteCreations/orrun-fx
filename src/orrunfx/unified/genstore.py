@@ -19,6 +19,7 @@ import hashlib
 import json
 import os
 import re
+import struct
 import tempfile
 from pathlib import Path
 
@@ -113,16 +114,17 @@ def load(folder: str | Path, h: str, use_native: bool | None = None):
                 None if man["edge_angle"] is None else float(man["edge_angle"]), levels)
         if len(args[0]) != 3 or len(args[5]) != 3 or len(args[6]) != 3:
             raise ValueError("bad grid")
+        if native.wants("BrickGen", use_native):
+            assert native._core is not None
+            g = native._core.BrickGen.from_chunks(*args)
+        else:
+            g = GN.BrickGen.from_chunks(*args)
+        ok = g.hash() == h
     except FileNotFoundError as e:
         raise ValueError(f"brick store {h[:19]}... is missing a chunk ({Path(e.filename).name})") from None
-    except (KeyError, TypeError, ValueError, OSError) as e:
+    except (KeyError, TypeError, ValueError, OSError, OverflowError, struct.error) as e:
         raise ValueError(f"brick store {h[:19]}... cannot be read: {e}") from None
-    if native.wants("BrickGen", use_native):
-        assert native._core is not None
-        g = native._core.BrickGen.from_chunks(*args)
-    else:
-        g = GN.BrickGen.from_chunks(*args)
-    if g.hash() != h:
+    if not ok:
         raise ValueError(f"brick store {h[:19]}... does not match its hash (damaged or edited by hand)")
     return g
 

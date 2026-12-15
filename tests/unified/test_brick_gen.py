@@ -121,9 +121,14 @@ def test_edits_refuse_bad_brushes(ball):
     g = GN.BrickGen.from_store(ball)
     for brush, op in [({"kind": "cone"}, "union"), ({"kind": "sphere", "centre": (0, 0, 0), "radius": -1}, "union"),
                       ({"kind": "box", "centre": (0, 0, 0), "half": (0.1, 0.1, 0.1), "round": 0.5}, "union"),
-                      (SPHERE, "melt"), ({"kind": "box", "centre": (0, 0, 0), "half": (0.1, 0.1, 0.1)}, "offset")]:
+                      (SPHERE, "melt"), ({"kind": "box", "centre": (0, 0, 0), "half": (0.1, 0.1, 0.1)}, "offset"),
+                      ({"kind": "sphere", "centre": (0, 0, 0), "radius": float("inf")}, "union"),
+                      ({"kind": "sphere", "centre": (0, 0, 0), "radius": 1e6}, "union")]:
         with pytest.raises(ValueError):
             g.edit(brush, op)
+    if native.has("BrickGen"):
+        with pytest.raises(ValueError, match="too far"):
+            GN.new_gen(ball, use_native=True).edit({"kind": "sphere", "centre": (0, 0, 0), "radius": 1e6}, "union")
 
 
 def test_the_chunk_store_round_trips_and_refuses_damage(cube, tmp_path):
