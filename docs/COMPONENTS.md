@@ -28,6 +28,7 @@ else reads that list:
 | `stable-audio-3-sfx` | Stable Audio 3 Small SFX, in its own environment | Orrun FX film audio (foley) | Stability AI Community License (free under US$1M revenue; you tick "I accept") | **hidden for now** (paused with film audio, B12): `orrunfx-components install stable-audio-3-sfx` still works; otherwise an optional download; gated, so it needs a Hugging Face token from an account that accepted the licence | about 8 GB with PyTorch |
 | `font-rajdhani` | Rajdhani typeface (Medium, SemiBold, Bold; Indian Type Foundry), pinned google/fonts commit | Orrun FX labels, buttons and headings (the Gamma look) | OFL-1.1 | inside the installer; without it the app falls back to a system font | 1.2 MB |
 | `font-jetbrains-mono` | JetBrains Mono variable typeface, pinned google/fonts commit | Orrun FX numbers and readouts | OFL-1.1 | inside the installer; without it the app falls back to a system monospace font | 0.2 MB |
+| `mesa-llvmpipe` | Mesa 26.3.1 llvmpipe for Windows (pal1000/mesa-dist-win): software OpenGL 4.5, `opengl32.dll` + `libgallium_wgl.dll` | Orrun FX viewport on PCs without an OpenGL 3.3 driver (`app/soft_gl.py`; Qt's own `opengl32sw.dll` is Mesa 11.2 and gives only OpenGL 3.0) | MIT | inside the installer (Windows; the release is a BCJ2 .7z, so the store unpacks it with 7-Zip's program, which CI runners have) | 66 MB download, about 62 MB installed |
 
 Already inside the app or the add-on, so not in the list: Python, NVIDIA Warp, Newton, Qt, numpy, scipy,
 manifold3d (Apache-2.0, exact mesh cuts for fracture), OpenUSD (`usd-core`, Tomorrow Open Source Technology
@@ -35,8 +36,13 @@ License 1.0, a modified Apache-2.0: writes the cache export as .usda or .usdc an
 fTetWild (`pytetwild`, MPL-2.0, fills modeled cloth hardware with tetrahedra; frozen into `orrunfx.exe`), and InsideOut's Anny body data (Apache-2.0 code, CC0 data; it is baked
 into the InsideOut extension zip).
 
+Part of Orrun Render (`experimental/orrun-render`, the renderer moving into the app for rc.1), so not in the list:
+SlangPy (`slangpy`, Apache-2.0, with the Slang compiler, Apache-2.0 WITH LLVM-exception; about 84 MB), which compiles
+and runs the Slang renderer (`orrunrender.slang`) on Vulkan; the Vulkan driver comes with the graphics driver, and
+Mesa lavapipe (MIT) is the software fallback. It goes into `orrunfx.exe` with the renderer.
+
 Compiled into Orrun FX's own core, so not in the list: the Rust crates of the compiled core
-(`native/orrunfx-core`: PyO3, rayon, crc32fast and serde_json, MIT or Apache-2.0; rust-numpy, BSD-2-Clause; zstd, MIT, with the zstd C library, BSD-3-Clause). They are built into
+(`native/orrunfx-core`: PyO3, rayon, crc32fast, serde_json and sha2, MIT or Apache-2.0; rust-numpy, BSD-2-Clause; zstd, MIT, with the zstd C library, BSD-3-Clause). They are built into
 the small `orrunfx-core` wheel and frozen into `orrunfx.exe`; nothing is downloaded at run time. Building it
 needs a Rust toolchain (rustup) and maturin; without it the app uses the numpy twins
 ([NATIVE_CORE.md](NATIVE_CORE.md)).

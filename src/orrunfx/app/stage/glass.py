@@ -569,6 +569,7 @@ class MenuChamfer(QObject):
     and bars read as one material (judges, round 11: square flat menus looked like another app)."""
 
     CUT = 8.0
+    CUT_ONE = 6  # glass_tokens.CUT_SMALL: under the Gamma style a menu has one cut, top left
 
     def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
@@ -582,12 +583,19 @@ class MenuChamfer(QObject):
 
         if not self.on or not isinstance(obj, QMenu):
             return False
-        c = int(self.CUT)
+        from PySide6.QtWidgets import QApplication
+
+        app = QApplication.instance()
+        gamma = bool(app is not None and app.property("orrunfx_gamma"))
+        c = int(self.CUT_ONE if gamma else self.CUT)
         if e.type() in (QEvent.Type.Show, QEvent.Type.Resize):
             w, h = obj.width(), obj.height()
             if w > 3 * c and h > 3 * c:
-                obj.setMask(QRegion(QPolygon([QPoint(c, 0), QPoint(w, 0), QPoint(w, h - c), QPoint(w - c, h),
-                                              QPoint(0, h), QPoint(0, c)])))
+                pts = ([QPoint(c, 0), QPoint(w, 0), QPoint(w, h), QPoint(0, h), QPoint(0, c)] if gamma else
+                       [QPoint(c, 0), QPoint(w, 0), QPoint(w, h - c), QPoint(w - c, h), QPoint(0, h), QPoint(0, c)])
+                obj.setMask(QRegion(QPolygon(pts)))
+        elif gamma:
+            return False  # the Gamma style paints the menu's bed and rim itself: one top-left cut (owner)
         elif e.type() == QEvent.Type.Paint and not self._painting:
             self._painting = True  # let the menu paint itself first, then lay the edge over it
             try:
@@ -620,7 +628,8 @@ class LatchMarks(QObject):
         from PySide6.QtWidgets import QAbstractButton, QCheckBox, QRadioButton
 
         if (not self.on or e.type() != QEvent.Type.Paint or self._painting or not isinstance(obj, QAbstractButton)
-                or hasattr(obj, "kind")):  # kind: a StageButton
+                or hasattr(obj, "kind")  # kind: a StageButton
+                or obj.objectName() == "panelHeader"):  # a section's open/shut arrow is not a latch
             return False
         own_mark = isinstance(obj, (QCheckBox, QRadioButton))  # they draw their own tick or dot
         latched = obj.isCheckable() and obj.isChecked() and not own_mark

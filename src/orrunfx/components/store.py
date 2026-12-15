@@ -412,11 +412,77 @@ def _unpack(archive: Path, staging: Path, rules: dict) -> list[str]:
                 members.append(m)
             t.extractall(staging, members=members, filter="data")
             written += [m.name for m in members if m.isfile()]
+    elif lower.endswith(".7z"):
+        # mesa-dist-win packs with BCJ2, which no Python 7z library reads: 7-Zip's own program unpacks it (the
+        # installer's components are unpacked on CI, whose runners have it; users get them already unpacked)
+        import tempfile
+
+        staging.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=staging.parent) as tmp:
+            names = [n for n in _seven_zip_names(archive) if want(n) is not None]
+            for n in names:
+                if _safe_join(Path(tmp), n) is None:
+                    raise fetch.DownloadError(f"{archive.name}: {n} would land outside the folder")
+            if names:
+                _seven_zip(archive, Path(tmp), names)
+            for n in names:
+                src = Path(tmp) / n
+                if not src.is_file():
+                    continue
+                rel = want(n)
+                out = _safe_join(staging, rel)
+                if out is None:
+                    raise fetch.DownloadError(f"{archive.name}: {n} would land outside the folder")
+                out.parent.mkdir(parents=True, exist_ok=True)
+                os.replace(src, out)
+                written.append(rel)
     else:
         raise fetch.DownloadError(f"{archive.name}: unpacking this kind of archive is not supported")
     if not written:
         raise fetch.DownloadError(f"{archive.name}: nothing in it matched {keep}")
     return written
+
+
+def seven_zip_program() -> str | None:
+    """7-Zip's command-line program, when this machine has one (GitHub's Windows and Linux runners do)."""
+    for name in ("7z", "7za", "7zz"):
+        if hit := shutil.which(name):
+            return hit
+    for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramW6432")):
+        if base and (p := Path(base) / "7-Zip" / "7z.exe").is_file():
+            return str(p)
+    return None
+
+
+def _seven_zip_run(archive: Path, *args: str) -> str:
+    """Run 7-Zip's own program (not shipped) on ``archive``; its output."""
+    import subprocess
+
+    exe = seven_zip_program()
+    if exe is None:
+        raise fetch.DownloadError(f"{archive.name}: needs 7-Zip (7z) to unpack; install 7-Zip and try again")
+    r = subprocess.run([exe, *args], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise fetch.DownloadError(f"{archive.name}: 7-Zip failed: {(r.stderr or r.stdout)[-500:]}")
+    return r.stdout
+
+
+def _seven_zip_names(archive: Path) -> list[str]:
+    """The files in a .7z (forward slashes, like zip names)."""
+    out, path = [], None
+    for line in _seven_zip_run(archive, "l", "-slt", "-ba", str(archive)).splitlines():
+        if line.startswith("Path = "):
+            path = line[len("Path = "):].replace("\\", "/")
+        elif line.startswith("Attributes = ") and path is not None:
+            if not line[len("Attributes = "):].startswith("D"):
+                out.append(path)
+            path = None
+    return out
+
+
+def _seven_zip(archive: Path, out: Path, names: list[str]) -> None:
+    """Extract ``names`` into ``out`` with 7-Zip's own program."""
+    _seven_zip_run(archive, "x", "-y", f"-o{out}", str(archive), *names)
 
 
 class _Meter:

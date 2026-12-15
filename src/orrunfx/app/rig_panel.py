@@ -63,6 +63,22 @@ class RigPanel(GlassFrame):
         head.addWidget(self.title, 1)
         head.addWidget(self.kind)
         lay.addLayout(head)
+        tools = QHBoxLayout()  # R2a: Pose and Weights live inside Rig mode as sub-tools (1, 2, 3)
+        tools.setSpacing(int(TOKENS["space.1"]))
+        from .rig_bones import TOOL_WORDS, TOOLS
+
+        tips = {"build": "Lay bones and joints: E then click or drag along a limb (1)",
+                "pose": "Drag bones to turn them, IK ends to move their targets; F flips IK and FK (2)",
+                "weights": "Hard bind: click parts to bind them to the picked bone, A binds them all (3)"}  # fmt: skip
+        self.tool_buttons: dict[str, StageButton] = {}
+        for t in TOOLS:
+            b = StageButton(TOOL_WORDS[t], tips[t], checkable=True)
+            b.setObjectName(f"rigTool_{t}")
+            b.clicked.connect(lambda _=False, t=t: self.mode.set_tool(t))
+            self.tool_buttons[t] = b
+            tools.addWidget(b)
+        tools.addStretch(1)
+        lay.addLayout(tools)
         self.readouts = QLabel("")
         self.readouts.setObjectName("rigModeReadouts")
         self.readouts.setFont(ui_font("size.sm", mono=True))
@@ -111,6 +127,24 @@ class RigPanel(GlassFrame):
             acts.addWidget(b)
         acts.addStretch(1)
         lay.addLayout(acts)
+        bone_acts = QHBoxLayout()
+        bone_acts.setSpacing(int(TOKENS["space.1"]))
+        self.bone_btn = StageButton("Bone", "Then click a limb (a bone to its middle) or drag along it (a chain) (E)")
+        self.bone_btn.clicked.connect(self.mode.start_bone)
+        self.ik_btn = StageButton(
+            "IK", "An IK chain ending at the picked bone, up to where its line branches (Shift+I)"
+        )
+        self.ik_btn.clicked.connect(self.mode.add_ik)
+        self.mirror_btn = StageButton("Mirror", "The picked bone (and its chain) on the other side (M)")
+        self.mirror_btn.clicked.connect(self.mode.mirror)
+        self.ikfk_btn = StageButton("IK/FK", "Flip the picked bone's chain between IK and FK, keeping the pose (F)")
+        self.ikfk_btn.clicked.connect(self.mode.ik_fk)
+        self.autobind_btn = StageButton("Auto bind", "Bind every free part to the bone holding most of it (A)")
+        self.autobind_btn.clicked.connect(self.mode.auto_bind)
+        for b in (self.bone_btn, self.ik_btn, self.mirror_btn, self.ikfk_btn, self.autobind_btn):
+            bone_acts.addWidget(b)
+        bone_acts.addStretch(1)
+        lay.addLayout(bone_acts)
         self._key = None
         self.line = None
         self.hide()
@@ -129,8 +163,16 @@ class RigPanel(GlassFrame):
         self.kind.setText("Rig · physical" if phys else "Rig")
         self._fill_joint()
         self._fill_rows()
-        self.bind_btn.setVisible(bool(m.parts))
+        self.bind_btn.setVisible(bool(m.parts) and m.tool == "build")
+        self.joint_btn.setVisible(m.tool == "build")
         self.rocks_btn.setVisible(phys)
+        for t, b in self.tool_buttons.items():
+            b.setChecked(t == m.tool)
+        self.bone_btn.setVisible(m.tool == "build")
+        self.ik_btn.setVisible(m.tool == "build" and bool(m.bone))
+        self.mirror_btn.setVisible(m.tool == "build" and bool(m.bone))
+        self.ikfk_btn.setVisible(m.tool == "pose" and m.chain_of(m.bone) is not None)
+        self.autobind_btn.setVisible(m.tool == "weights")
         self.adjustSize()
         self.show()
         self.place()
@@ -259,6 +301,10 @@ class RigPanel(GlassFrame):
         self.list_label.setText(m.info.get("story", "") if joints else
                                 "No joints yet: click a part, B, then J and click its pin")  # fmt: skip
         self.list_label.setWordWrap(True)
+        # bones draw themselves in the view (R2a): the list keeps the other joints, and any bone joint in trouble
+        bones = m.bones()
+        joints = [j for j in joints if not (j["kind"] in S.TREE and j.get("child") in bones)
+                  or rows.get(j["id"], {}).get("state", "ok") not in ("ok", "near limit")]  # fmt: skip
         # the list: every joint while none is picked; once one is, only the joints that need a look
         if m.joint:
             joints = [j for j in joints if rows.get(j["id"], {}).get("state", "ok") not in ("ok", "near limit")]

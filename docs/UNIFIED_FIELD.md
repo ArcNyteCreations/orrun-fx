@@ -373,6 +373,21 @@ channels, a smooth subtract layer and an assembly of two instances, plus `expect
 this reader returns there). `python -m orrunfx.unified.budget --golden <folder>` writes it again; a test checks
 the committed files still read to the committed values.
 
+**Version 2 (characters, C1).** A store is written with the oldest version that holds it, so stores without the
+following stay version 1. (1) **Hero instances**: `instances.priority.u8` (m), `instances.cover.f32` (m, 6: the
+cover box's local lo xyz then hi xyz, in the referenced store's frame) and `instances.band.f32` (m), with meta
+`hero_instances` (their count). Priority 0 is a plain instance, as before; above 0 the instance replaces what lies
+under it inside its cover box, with weight `w = smoothstep(clamp(inside / band, 0, 1))`, `inside` the distance from
+the local point to the nearest box face (`w = 0` outside the box, so a renderer bounds the blend by the box).
+Heroes apply lowest priority first over the plain result: `value = lerp(below, hero, w)` for the distance and
+every channel, tile channels included (`BrickStore.sample` is the reference). Only the pick of one surface (the
+material, `sample_sdf(nearest=True)`, and the views' cut between body and hero) goes to the hero where `w >= 0.5`.
+Plain instances never blend. Cover boxes are checked: lo < hi, band 0 .. half the smallest side.
+Characters keep the band small (1 cm) and the boxes tight: a ray in the band evaluates both stores. (2) The
+**`bc6h`** (BC6H_UF16, 16 bytes a block) and **`f16`** (three half floats a texel, 96 bytes a block) tile codecs
+hold physical values (encoding `skin`), not 0..255: Orrun Render's skin tiles `skin_epi` = (melanin, eumelanin,
+epidermis mm) and `skin_derm` = (blood, oxygenation, scatter).
+
 ### Measured against U0's targets
 
 `python -m orrunfx.unified.budget --object hard --resolution 512` builds U0's reference objects as stores at U0's
@@ -555,8 +570,8 @@ on one view as geometry.
 
 - A compiled or GPU view builder (numpy on threads is the reference; the 1.5x gate applies when one is
   proposed), splats split along sharp edges, and particles with velocities or ages (U3: solvers write back).
-- Clean, feature-aligned quads (F6) build on these quads and the store's edge planes; they are not the dual
-  contouring mesh. Views at coarser levels round edges narrower than a coarse cell (no edge cells above level 0).
+- Clean, feature-aligned quads (F6, built: `unified/quadmesh.py`, FIELD_MODELING.md "F6") build on these quads and
+  the store's edge planes; they are not the dual contouring mesh. Views at coarser levels round edges narrower than a coarse cell (no edge cells above level 0).
 
 ## Skin and detail-recipe tile channels (FR6, the C2 format note)
 
