@@ -86,6 +86,8 @@ class BoneTools:
         def _T(self, body: str | None) -> K.Xf: ...
         def _xy(self, pts) -> list[QPointF] | None: ...
         def _pick(self, pos: QPointF, mode: str) -> str | None: ...
+        def _project(self, pts) -> tuple[np.ndarray, np.ndarray]: ...
+        def _unit_px(self, at: np.ndarray) -> float: ...
         def _tag(self, p: QPainter, text: str, at: QPointF, live: bool, swatch: str | None = None,
                  strong: bool = False) -> None: ...  # fmt: skip
         @staticmethod
@@ -426,7 +428,7 @@ class BoneTools:
             return
         h = self.soft_hit(pos)
         wt = self.weight_map() if h is not None else None
-        self.probe = None if wt is None else {**h, "pos": pos, "weights": wt.probe(h["rest"])}
+        self.probe = None if h is None or wt is None else {**h, "pos": pos, "weights": wt.probe(h["rest"])}
         if self.overlay is not None:
             self.overlay.update()
 
@@ -672,7 +674,7 @@ class BoneTools:
         fp = self.engine.field(self.pose_node, frame=self.frame()) if self.pose_node else None
         if fp is not None and len(pts):
             pts = posed_points(fp, wt, pts)
-        if len(pts) and self.bone in wt.bones:
+        if len(pts) and Wd is not None and self.bone in wt.bones:
             w = Wd[:, wt.bones.index(self.bone)]
             xy, z = self._project(pts)
             ok = z > 0.01

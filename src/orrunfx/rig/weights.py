@@ -165,7 +165,7 @@ class Weights:
                 for sgn in (1, -1):
                     nb = np.roll(Wg, sgn, axis=ax)
                     same = np.roll(lab, sgn, axis=ax) == lab
-                    edge = [slice(None)] * 3
+                    edge: list[slice | int] = [slice(None)] * 3
                     edge[ax] = 0 if sgn == 1 else -1
                     same[tuple(edge)] = False  # no wrap-around
                     acc += nb * same[..., None]
@@ -424,9 +424,9 @@ class Weights:
     def _near_cell(self, flat: np.ndarray) -> np.ndarray:
         # before the grid exists (during strokes) the nearest inside cell comes from a lookup built once
         if not hasattr(self, "_lookup"):
-            from scipy.spatial import cKDTree
+            from scipy.spatial import KDTree
 
-            self._lookup = cKDTree(self.centres)
+            self._lookup = KDTree(self.centres)
         gp = self.origin + self.h * np.stack(np.unravel_index(flat, tuple(self.shape)), 1)
         return self._lookup.query(gp)[1]
 
@@ -448,11 +448,11 @@ class Weights:
         self._renorm(self.W, rows, None)
 
     def _transfer(self, W: np.ndarray, tr: dict) -> np.ndarray:
-        from scipy.spatial import cKDTree
+        from scipy.spatial import KDTree
 
         pts = np.asarray(tr["points"], np.float64).reshape(-1, 3)
         Wt = np.zeros_like(W)
-        tree = cKDTree(pts)
+        tree = KDTree(pts)
         k = min(4, len(pts))
         d, ix = tree.query(self.centres, k=k)
         d, ix = np.asarray(d).reshape(len(self.centres), k), np.asarray(ix).reshape(len(self.centres), k)
