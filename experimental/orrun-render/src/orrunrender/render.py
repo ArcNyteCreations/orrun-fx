@@ -30,6 +30,8 @@ from dataclasses import dataclass
 import numpy as np
 import warp as wp
 
+wp.set_module_options({"enable_backward": False})  # a renderer takes no gradients: no adjoint code to compile
+
 from . import hair as hair_mod
 from . import principled as principled_mod
 from .cache import ALPHA_MIN, CREASE_COS, CacheData, GluedCache, cache_entry, cache_nodes_kernel, node_weights, splat_smooth_e
@@ -37,9 +39,10 @@ from .cache import disabled as cache_disabled
 from . import skin as skin_mod
 from . import spectral as sp
 from .principled import PMat, closures_eval, closures_sample, closures_setup, safe_div4
+from .field_gpu import FILTER as FIELD_FILTER
 from .field_gpu import SEAM as FIELD_SEAM
-from .field_gpu import (FieldShade, FieldTree, FieldUpload, colour_texels, texel_linear, field_shade, field_trace, shade_colour,
-                        shade_occlusion, shade_roughmetal, valid_shading_normal)
+from .field_gpu import (FieldShade, FieldTree, FieldUpload, colour_texels, field_normals, texel_linear, field_shade, field_trace, shade_colour,
+                        shade_occlusion, shade_roughmetal)
 from .principled import c4 as rgb4
 from .hair import capsule_hit, capsule_inside, capsule_normal, hair_eval, hair_frame, hair_sample
 from .scene import CUTOFF_SIGMA, Scene
@@ -59,6 +62,7 @@ class Hit:
     fb: int  # field hits (FR2): brick row, in-brick cells and local normal, where the tiles are read
     fp: wp.vec3
     fn: wp.vec3
+    fg: wp.vec3  # FR3: field hits' geometric normal (the surface actually hit; ``normal`` is the smooth one)
 
 
 @wp.struct
@@ -197,7 +201,7 @@ def trace_chunk(h: Hit, blas: wp.uint64, base: int, o: wp.vec3, d: wp.vec3, skip
     return h
 
 
-@wp.func
+@wp.func(inline=False)
 def trace(mesh: wp.uint64, gbvh: SplatTree, o: wp.vec3, d: wp.vec3, skip_g: int, seed: int,
           g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
           g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int), tmax: float, leaving: int) -> Hit:
@@ -229,6 +233,7 @@ def trace(mesh: wp.uint64, gbvh: SplatTree, o: wp.vec3, d: wp.vec3, skip_g: int,
         h.fb = fh.b
         h.fp = fh.p
         h.fn = fh.nl
+        h.fg = fh.ng
     done = int(-1)
     more = int(1)
     while more == 1:
@@ -291,7 +296,7 @@ def peel_splats_chunk(pk: Peel, blas: wp.uint64, base: int, o: wp.vec3, d: wp.ve
     return pk
 
 
-@wp.func
+@wp.func(inline=False)
 def peel_splats(mesh: wp.uint64, gbvh: SplatTree, o: wp.vec3, d: wp.vec3, skip_g: int,
                 g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
                 g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int)) -> Peel:
@@ -341,7 +346,7 @@ def transmittance_chunk(tr: float, blas: wp.uint64, base: int, o: wp.vec3, d: wp
     return tr
 
 
-@wp.func
+@wp.func(inline=False)
 def transmittance(mesh: wp.uint64, gbvh: SplatTree, o: wp.vec3, d: wp.vec3, dist: float, skip_g: int,
                   g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
                   g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int)) -> float:
@@ -961,7 +966,7 @@ def walk_pdf(sigma_t: wp.vec4, t: float, hit: int) -> wp.vec4:
     return wp.cw_mul(sigma_t, tr)
 
 
-@wp.func
+@wp.func(inline=False)
 def sss_walk(mesh: wp.uint64, gbvh: SplatTree,
              g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
              g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int),
@@ -1341,7 +1346,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
     passes that the scene does not use is left out at compile time (wp.static), which keeps the
     kernel small enough for the GPU to keep more paths in flight."""
     SMOOTH = CACHE  # N7 smooth cache read at the camera's hit (cache.node_weights)
-    @wp.kernel(module="unique")
+    @wp.kernel(module="unique", module_options={"enable_backward": False})
     def render_kernel(
         mesh: wp.uint64, verts: wp.array(dtype=wp.vec3), tris: wp.array(dtype=int, ndim=2),
         tri_mat: wp.array(dtype=int), tri_area: wp.array(dtype=float), tri_light_pmf: wp.array(dtype=float),
@@ -1521,11 +1526,10 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
                 if wp.dot(n, d) > 0.0:
                     n = -n
                 ng = n  # the geometric normal toward the ray: new rays start on its side
-                if fs.ok == 1:  # FR2 normal tiles: shade with the perturbed normal, kept valid against ng
-                    ns = fs.n
-                    if wp.dot(h.normal, d) > 0.0:
-                        ns = -ns
-                    n = valid_shading_normal(ng, -d, ns)
+                if h.kind == 3:  # FR3: leave on the side of the surface hit; shade with the smooth or tile normal
+                    fnr = field_normals(h.fg, h.normal, fs, d)
+                    ng = fnr.ng
+                    n = fnr.n
                 if wp.static(CACHE):
                     if gb_done == 0:
                         if gb_pos == 1:
@@ -2026,7 +2030,7 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
     """render_spectral_kernel specialised for one scene's features: code for hair, subsurface and render
     passes that the scene does not use is left out at compile time (wp.static), which keeps the
     kernel small enough for the GPU to keep more paths in flight."""
-    @wp.kernel(module="unique")
+    @wp.kernel(module="unique", module_options={"enable_backward": False})
     def render_spectral_kernel(
         mesh: wp.uint64, verts: wp.array(dtype=wp.vec3), tris: wp.array(dtype=int, ndim=2),
         tri_mat: wp.array(dtype=int), tri_area: wp.array(dtype=float), tri_light_pmf: wp.array(dtype=float),
@@ -2143,11 +2147,10 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
                 if wp.dot(n, d) > 0.0:
                     n = -n
                 ng = n  # the geometric normal toward the ray: new rays start on its side
-                if fs.ok == 1:  # FR2 normal tiles: shade with the perturbed normal, kept valid against ng
-                    ns = fs.n
-                    if wp.dot(h.normal, d) > 0.0:
-                        ns = -ns
-                    n = valid_shading_normal(ng, -d, ns)
+                if h.kind == 3:  # FR3: leave on the side of the surface hit; shade with the smooth or tile normal
+                    fnr = field_normals(h.fg, h.normal, fs, d)
+                    ng = fnr.ng
+                    n = fnr.n
                 cur_skip = int(-1)
                 origin = x + ng * RAY_EPS
                 if h.kind == 2:
@@ -2856,7 +2859,8 @@ class Renderer:
     def __init__(self, scene: Scene, device: str | None = None, spectral: bool = False, passes: bool = False,
                  cache: bool = False, cache_cells: int | None = None, splat_smooth: bool = True,
                  young_cnt: int = YOUNG_CNT, view_weighted: int = 1, splat_capacity: int | None = None,
-                 field_normals: str = "smooth", field_seam: float = FIELD_SEAM, field_ao: bool = False):
+                 field_normals: str = "smooth", field_seam: float = FIELD_SEAM, field_ao: bool = False,
+                 field_filter: str = FIELD_FILTER):
         wp.init()
         if field_normals not in ("smooth", "cell"):
             raise ValueError("field_normals is 'smooth' (central difference, the default) or 'cell' (faceted)")
@@ -3008,8 +3012,9 @@ class Renderer:
         # FR1: unified-field instances (their BVHs and bricks); the splat tree carries them to every trace
         # FR2: tiles; field_seam 1 = hard facing pick (field_tiles.seam_weight), field_ao: occlusion tiles darken
         # indirect light (glTF's meaning; off by default: the path tracer finds the occlusion of the shape itself)
+        # FR3: field_filter, how tiles are read between texels (field_gpu.FILTERS)
         self.fields = FieldUpload(scene.fields, dev, smooth=field_normals == "smooth", seam=field_seam, ao=field_ao,
-                                  spectral=spectral)
+                                  spectral=spectral, filt=field_filter)
         self._build_tlas()
 
         cam = scene.camera

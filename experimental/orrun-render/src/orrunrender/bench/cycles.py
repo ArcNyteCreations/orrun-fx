@@ -327,7 +327,9 @@ def _lamp(bpy, la, name: str):
     return ob
 
 
-def build(scene: Scene, spp: int, device: str = "GPU", seed: int = 0, time_limit: float = 0.0):
+def build(scene: Scene, spp: int, device: str = "GPU", seed: int = 0, time_limit: float = 0.0, extra=None):
+    """The Cycles scene. ``extra(bpy, scene)`` adds objects of its own (the field reference imports the prop's
+    original glTF mesh and textures there)."""
     bpy = _bpy()
     bpy.ops.wm.read_factory_settings(use_empty=True)
     sc = bpy.context.scene
@@ -407,13 +409,16 @@ def build(scene: Scene, spp: int, device: str = "GPU", seed: int = 0, time_limit
     co.rotation_euler = direction.to_track_quat("-Z", "Y").to_euler()
     sc.collection.objects.link(co)
     sc.camera = co
+    if extra is not None:
+        extra(bpy, sc)
     return bpy, sc, used
 
 
-def render(scene: Scene, spp: int = 256, device: str = "GPU", seed: int = 0, time_limit: float = 0.0) -> CyclesResult:
+def render(scene: Scene, spp: int = 256, device: str = "GPU", seed: int = 0, time_limit: float = 0.0,
+           extra=None) -> CyclesResult:
     """Render in Cycles. With ``time_limit`` > 0, Cycles stops after that many seconds (equal-time runs)
     and ``spp`` is only the upper limit."""
-    bpy, sc, used = build(scene, spp, device, seed, time_limit)
+    bpy, sc, used = build(scene, spp, device, seed, time_limit, extra)
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "cycles.exr")
         sc.render.filepath = path
@@ -441,14 +446,14 @@ PASSES = {"DiffDir": ("diffuse_direct", "Diffuse Direct"), "DiffInd": ("diffuse_
 PASS_NAMES = tuple(k for k in PASSES if k != "Combined")
 
 
-def render_passes(scene: Scene, spp: int = 256, device: str = "GPU", seed: int = 0) -> dict[str, np.ndarray]:
+def render_passes(scene: Scene, spp: int = 256, device: str = "GPU", seed: int = 0, extra=None) -> dict[str, np.ndarray]:
     """Cycles' light and colour passes (Blender's names: ``PASS_NAMES`` and ``Combined``), each (h, w, 3)
     float32 with row 0 at the top: the reference for ``orrunrender.aov``. Blender 5's headless render
     writes only Combined into its own EXR, so each pass goes out through a compositor File Output node
     (one plain EXR each, read back with OpenEXR)."""
     import OpenEXR  # noqa: PLC0415
 
-    bpy, sc, _used = build(scene, spp, device, seed)
+    bpy, sc, _used = build(scene, spp, device, seed, extra=extra)
     vl = sc.view_layers[0]
     for prop, _sock in PASSES.values():
         if prop:
