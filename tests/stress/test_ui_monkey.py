@@ -253,7 +253,8 @@ def a_drag_socket(r, w):
     if not view.items_by_id:
         return
     item = r.choice(list(view.items_by_id.values()))
-    names = [(n, False) for n in item.node["outputs"]] + [(n, True) for n in item.node["inputs"]]
+    # the sockets the card draws: a zone's pairing socket is drawn as the zone region, not as a socket (N4)
+    names = [(n, False) for n in item.lay.outputs] + [(n, True) for n in item.lay.inputs]
     if not names:
         return
     name, is_input = r.choice(names)

@@ -140,6 +140,9 @@ class SimWorker(QObject):
                 self._live_scene = key
                 return self.live
         self._live_scene = None
+        if self.live is not None and self.live.alive and self.live.stopped:
+            self.live.close()  # the memory guard stopped play: the next scene gets a fresh process
+            self.live = None
         if self.live is not None and self.live.alive:
             try:
                 self.live.unload()  # last checkpoint into a borrowed cache; the file is closed

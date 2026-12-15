@@ -25,6 +25,7 @@ Any failure the worker survives comes back as ("error", message).
 
 from __future__ import annotations
 
+import gc
 import os
 import pickle
 import struct
@@ -32,6 +33,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from multiprocessing import shared_memory
 from typing import Any, BinaryIO
 
@@ -180,7 +182,7 @@ class SimProcess:
         self.env = env
         self.frame = 0
         self.proc: subprocess.Popen | None = None
-        self._log: list[bytes] = []
+        self._log: deque[bytes] = deque(maxlen=200)  # the process now lasts the session: keep only the tail
         self._frames = _Reader()
         self.snapshot = self.start()
 
@@ -191,7 +193,7 @@ class SimProcess:
         from .commands import _worker_env
 
         cmd = [sys.executable, *(["--livesim"] if getattr(sys, "frozen", False) else ["-m", "orrunfx.core.livesim"])]
-        self._log = []
+        self._log = deque(maxlen=200)
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                      env=self.env or _worker_env())
         err = self.proc.stderr
@@ -207,7 +209,7 @@ class SimProcess:
         quicker than a new process (no start-up, Warp and its kernels already loaded): an edit while playing
         sent one per edit, and a new process each time took seconds (ui-stress, December 2026). Raises
         SimError when the sim refuses the scene; the process then holds no scene until the next load."""
-        self.scene_dict = None  # until the new scene is built, no scene matches this process
+        self.scene_dict, self.frame, self.stopped = None, 0, None  # until it is built, no scene matches this process
         scene_dict = scene.to_dict() if hasattr(scene, "to_dict") else dict(scene)
         self.cache = os.fspath(cache) if cache is not None else None
         self.snapshot = self._load(scene_dict)
@@ -229,6 +231,8 @@ class SimProcess:
         """A fresh process after a crash (or to clear GPU state); with a frame cache it carries on from the
         cache's last checkpoint, otherwise from frame 0."""
         self.kill()
+        if self.scene_dict is None:  # the last scene was refused: nothing to carry on
+            raise SimError("no scene is loaded")
         self.snapshot = self.start()
         return self.snapshot
 
@@ -303,7 +307,7 @@ class SimProcess:
 
     @property
     def log(self) -> str:
-        return b"".join(self._log[-40:]).decode("utf-8", "replace")[-4000:]
+        return b"".join(list(self._log)[-40:]).decode("utf-8", "replace")[-4000:]
 
     def _request(self, msg):
         if not self.alive:
@@ -343,9 +347,6 @@ def serve(inp: BinaryIO | None = None, out: BinaryIO | None = None) -> int:
     from .memguard import MemoryGuard
 
     crash_at = int(os.environ.get("ORRUNFX_TEST_CRASH_AT", "-1"))  # tests: die hard at this frame
-    import faulthandler
-
-    faulthandler.enable()  # a hard crash leaves its stack in the log the app shows (stderr)
     e: C.Engine | None = None
     guard = None
     ring = _Ring()
@@ -374,6 +375,7 @@ def _serve(inp, out, e, guard, ring, crash_at, snapshot, C, CacheRecorder, Memor
                 _, scene, cache, rss_limit, reserve, every = msg
                 _unload(e)  # a scene before this one: its cache file is finished and closed
                 e = guard = None  # a scene the sim refuses leaves none behind
+                gc.collect()  # the old scene's arrays go before the new one takes memory
                 if every is not None:
                     C.CHECKPOINT_SECONDS = float(every)
                 elif os.environ.get("ORRUNFX_CHECKPOINT_SECONDS"):
@@ -394,6 +396,7 @@ def _serve(inp, out, e, guard, ring, crash_at, snapshot, C, CacheRecorder, Memor
             elif kind == "unload":
                 _unload(e)
                 e = guard = None
+                gc.collect()
                 _send(out, ("ok", None))
             elif kind == "step":
                 eng, stopped = _loaded(e), None
