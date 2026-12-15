@@ -221,7 +221,7 @@ def test_sharp_boolean_with_zero_radius_cooks():
     )
     e.connect("a", "field", "u", "a")
     e.connect("b", "field", "u", "b")
-    assert e.describe_geometry("u")["counts"]["prim"] > 0
+    assert e.describe_geometry("u")["counts"]["point"] > 0  # its surface points from bricks (no mesh)
 
 
 def test_profile_needs_an_outline():

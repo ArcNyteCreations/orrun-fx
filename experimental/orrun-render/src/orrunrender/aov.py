@@ -48,7 +48,7 @@ wp.set_module_options({"enable_backward": False})  # a renderer takes no gradien
 from . import spectral as sp
 from .hair import hair_albedo, hair_frame
 from .principled import PMat, c4, closures_setup
-from .field_gpu import FieldShade, field_normals, field_shade, shade_colour, shade_roughmetal
+from .field_gpu import FieldShade, field_normals, field_shade, shade_colour, shade_roughmetal, shell_moved
 from .render import Renderer, SplatTree, gaussian_normal, hair_preview, onb_cosine, trace
 from .volume import vol_col4, vol_k4, vol_shadow
 from .scene import Camera, Scene
@@ -116,7 +116,7 @@ def aov_kernel(
             sssw = mat_sss[fm]
             obj_ids[s, pix] = n_mesh_obj + h.prim
             mat_ids[s, pix] = fm
-            fs = field_shade(gbvh.fld, h.prim, h.fb, h.fp, h.fn, h.normal)  # FR2: the field's tiles
+            fs = field_shade(gbvh.fld, h.prim, h.fb, h.fp, h.fn, h.normal, h.fm)  # FR2: the field's tiles
             if fs.ok == 1:
                 alb = shade_colour(gbvh.fld, fs, alb)
         elif h.kind == 4:  # FR8: a strand set; its object id comes after the splats', its material after theirs
@@ -176,6 +176,9 @@ def aov_kernel(
         if h.kind == 3:
             xp = wp.transform_point(to_prev[h.prim], x)
             xn = wp.transform_point(to_next[h.prim], x)
+            if h.ftet >= 0:  # FR9: through a posed shell, the point follows its tet's corners
+                xp = shell_moved(gbvh.fld, h.ftet, x, 1)
+                xn = shell_moved(gbvh.fld, h.ftet, x, 0)
         pos_prev[pix] = pos_prev[pix] + xp
         pos_next[pix] = pos_next[pix] + xn
         o = x + ng * h.eps
@@ -414,13 +417,16 @@ def render_layers(scene: Scene, spp: int, seed: int = 0, device: str | None = No
     else:
         alpha = np.ones_like(cov)
     vector = np.zeros((h, w, 4))
-    moving = [f for f in scene.fields if f.matrix_prev is not None or f.matrix_next is not None]
+    moving = [f for f in scene.fields if f.matrix_prev is not None or f.matrix_next is not None
+              or getattr(f.shell, "prev", None) is not None or getattr(f.shell, "next", None) is not None]
     if scene.camera_prev is not None or scene.camera_next is not None or moving:
         # FR4: camera motion and the motion of field instances (FieldInstance.matrix_prev / matrix_next)
         centre = _raster(scene.camera, position, w, h)
-        if scene.camera_prev is not None or any(f.matrix_prev is not None for f in moving):
+        if scene.camera_prev is not None or any(f.matrix_prev is not None or getattr(f.shell, "prev", None) is not None
+                                                for f in moving):
             vector[..., 0:2] = _raster(scene.camera_prev or scene.camera, get("pos_prev", 3) * inv, w, h) - centre
-        if scene.camera_next is not None or any(f.matrix_next is not None for f in moving):
+        if scene.camera_next is not None or any(f.matrix_next is not None or getattr(f.shell, "next", None) is not None
+                                                for f in moving):
             vector[..., 2:4] = centre - _raster(scene.camera_next or scene.camera, get("pos_next", 3) * inv, w, h)
         vector *= (hits > 0)
 

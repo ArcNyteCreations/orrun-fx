@@ -174,8 +174,8 @@ def test_field_nodes_show_in_the_viewport_and_spreadsheet():
     e = _engine()
     _hull_with_port(e)
     e.set_node_flag("cut", "display", True)
-    s = e.describe_geometry("cut")
-    assert s["counts"]["prim"] > 100
+    s = e.describe_geometry("cut")  # its brick store's surface points (one per surface cell): no mesh
+    assert s["counts"]["point"] > 1000 and s["counts"]["prim"] == 0
     assert {a["name"] for a in s["attributes"]} >= {"P", "N", "shape"}
     e.set_node_flag("port", "template", True)
     assert e.node_status(0.0)["display"] == "cut"

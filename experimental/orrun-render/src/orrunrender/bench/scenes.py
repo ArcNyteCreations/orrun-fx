@@ -460,3 +460,85 @@ def town(width: int = 160, height: int = 96, lamps: int = 400, seed: int = 3, ma
 
 
 SCENES["town"] = town
+
+
+# -- FR9: a posed body through a shell map ----------------------------------------------------------------------
+def capsule_mesh(half: float, radius: float, segments: int = 32, body_rings: int = 24, cap_rings: int = 8):
+    """A closed, welded capsule along x (from -half to +half, plus round caps): vertices and triangles."""
+    rows = []  # (x, ring radius) from the -x pole to the +x pole
+    for i in range(1, cap_rings + 1):
+        a = math.pi / 2 * (1 - i / cap_rings)
+        rows.append((-half - radius * math.sin(a), radius * math.cos(a)))
+    for i in range(1, body_rings):
+        rows.append((-half + 2 * half * i / body_rings, radius))
+    for i in range(cap_rings):
+        a = math.pi / 2 * i / cap_rings
+        rows.append((half + radius * math.sin(a), radius * math.cos(a)))
+    verts = [(-half - radius, 0.0, 0.0)]
+    for x, rr in rows:
+        for j in range(segments):
+            ph = 2 * math.pi * j / segments
+            verts.append((x, rr * math.cos(ph), rr * math.sin(ph)))
+    verts.append((half + radius, 0.0, 0.0))
+    tris = [[0, 1 + (j + 1) % segments, 1 + j] for j in range(segments)]
+    for i in range(len(rows) - 1):
+        a, b = 1 + i * segments, 1 + (i + 1) * segments
+        for j in range(segments):
+            j2 = (j + 1) % segments
+            tris += [[a + j, a + j2, b + j2], [a + j, b + j2, b + j]]
+    last = len(verts) - 1
+    a = 1 + (len(rows) - 1) * segments
+    tris += [[a + j, a + (j + 1) % segments, last] for j in range(segments)]
+    return np.array(verts, np.float64), np.array(tris, np.int64)
+
+
+def field_capsule(half: float, radius: float, cell: float):
+    """The capsule of ``capsule_mesh`` as a brick store (exact distance to its axis segment, minus the radius)."""
+    from ..field import from_sdf  # noqa: PLC0415
+
+    def dist(p):
+        q = np.zeros_like(p)
+        q[:, 0] = np.clip(p[:, 0], -half, half)
+        return np.linalg.norm(p - q, axis=1) - radius
+
+    pad = np.array([half + radius, radius, radius])
+    return from_sdf(dist, -pad, pad, cell)
+
+
+def bend(verts, angle_deg: float, blend: float, axis=(0.0, 1.0, 0.0)):
+    """Linear blend skinning of a two-bone limb along x, jointed at the origin: points past x = 0 turn by
+    ``angle_deg`` about ``axis``, blended over |x| < ``blend`` (smoothstep weights)."""
+    v = np.asarray(verts, np.float64)
+    a = np.radians(angle_deg)
+    k = np.asarray(axis, np.float64) / np.linalg.norm(axis)
+    K = np.array([[0, -k[2], k[1]], [k[2], 0, -k[0]], [-k[1], k[0], 0]])
+    R = np.eye(3) + math.sin(a) * K + (1 - math.cos(a)) * K @ K
+    x = np.clip((v[:, 0] + blend) / (2 * blend), 0.0, 1.0)
+    w = x * x * (3 - 2 * x)
+    return v * (1 - w[:, None]) + (v @ R.T) * w[:, None]
+
+
+INNER_MM, OUTER_MM = 0.5, 0.5  # the finger's shell: the surface lies within tens of um of the sheet, relief 0.12 mm
+
+
+def posed_finger(width: int = 128, height: int = 128, angle: float = 50.0, cell: float = 2.5e-4,
+                 max_bounces: int = 8, skin: bool = True):
+    """FR9 bench: a finger-sized capsule (radius 8 mm, 70 mm long) whose rest store is posed through a shell map,
+    bent ``angle`` degrees at its middle joint. Returns (scene, shell, rest sheet vertices)."""
+    from ..scene import SkinParams  # noqa: PLC0415
+    from ..shell import ShellMap  # noqa: PLC0415
+
+    half, r = 0.035, 0.008
+    s = Scene(camera=Camera(position=(0.02, -0.12, 0.05), target=(0.01, 0.0, 0.01), fov_deg=40,
+                            width=width, height=height), environment=(0.4, 0.42, 0.45), max_bounces=max_bounces)
+    s.lamps = []
+    if skin:
+        mat = s.add_material((0.8, 0.6, 0.5), subsurface=1.0, subsurface_radius=(1.0, 0.35, 0.2), skin=SkinParams())
+    else:
+        mat = s.add_material((0.8, 0.6, 0.5))
+    bs = field_capsule(half, r, cell)
+    v, t = capsule_mesh(half, r, segments=48, body_rings=40, cap_rings=10)
+    sh = ShellMap.build(v, t, inner=INNER_MM * 1e-3, outer=OUTER_MM * 1e-3, name="finger")
+    sh.pose(bend(v, angle, 0.01))
+    s.add_field("finger", bs, mat, shell=sh)
+    return s, sh, v

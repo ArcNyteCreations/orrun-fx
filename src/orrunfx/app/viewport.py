@@ -223,10 +223,11 @@ class ViewportControls:
         self.shader_check = False  # a rack of library-material spheres in front of the scene (shader_check.py)
         # display and template flags: what the displayed node and template nodes look like (geo_overlay)
         self.overlay_display = None  # OverlayMesh | None
-        # the displayed field node traced live on the GPU (gl_field.LiveField), when it can be; picking uses it
+        # the displayed field node as its brick store (gl_field.LiveField): traced on the GPU in every view mode,
+        # picked on the CPU from the same bricks. Fields are never meshed for the view (the mesher is for export)
         self.overlay_field = None
-        self.live_fields = True  # View > Live Field View: off shows every field as its mesh
         self.overlay_templates: list = []
+        self.overlay_template_fields: list = []  # template-flagged field nodes (LiveField), faint lines
         self._stream_poll = None  # QTimer while a huge cloud's streamed LOD builds (repaint when it is ready)
         self.handles: list = []  # parameter handles (handles_view.Gizmo), drawn on top of everything
         self.on_handle = None  # set by the window: on_handle(gizmo, part, args, final)
@@ -504,6 +505,10 @@ class ViewportControls:
         if len(pts):  # a streamed geometry: its whole box, not just the triangles drawn now
             lo.append(np.min(pts, 0).astype(float))
             hi.append(np.max(pts, 0).astype(float))
+        live = getattr(self, "overlay_field", None)  # a displayed field: its bricks' box
+        if live is not None:
+            lo.append(np.asarray(live.lo, float))
+            hi.append(np.asarray(live.hi, float))
         if lo:
             return np.min(lo, 0), np.max(hi, 0)
         return None
@@ -924,7 +929,7 @@ class ViewportControls:
             if name is not None:
                 near = next((ray_obb(o, d, c, R, h) for n, c, R, h in object_boxes(self.scene, self.snapshot,
                                                                                     self.hidden) if n == name), None)
-            if self.overlay_field is not None and self.live_fields:  # exact: the field itself, not its mesh
+            if self.overlay_field is not None:  # the field's bricks, as drawn
                 from .gl_field import pick as pick_field
 
                 node = pick_field(self.overlay_field, o, d, near)[0]
@@ -1145,6 +1150,17 @@ class ViewportControls:
             t = ray_triangles(o, d, m.points, m.tris)
             if t is not None and (best is None or t < best):
                 best = t
+        for live in [*self.overlay_template_fields, self.overlay_field]:  # fields: their bricks, as drawn
+            if live is None:
+                continue
+            from .gl_field import ray_hit
+
+            dn = np.asarray(d, float) / np.linalg.norm(d)
+            t = ray_hit(live, o, dn)
+            if t is not None:
+                t /= np.linalg.norm(d)
+                if best is None or t < best:
+                    best = t
         return None if best is None else np.asarray(o, float) + best * np.asarray(d, float)
 
     def groom_cursor(self) -> np.ndarray:
@@ -1390,6 +1406,31 @@ class Viewport(ViewportControls, QWidget):
         p.setPen(QPen(colour, width, Qt.SolidLine, Qt.SquareCap))
         p.drawLines([QLineF(*a[i], *b[i]) for i in range(len(a))])
 
+    def _draw_field_points(self, p, w, h, live, colour: QColor) -> None:
+        """A field in the software view: one dot per surface cell of its bricks (U2's surface view), shaded by its
+        normal, nearest last. The GPU view traces the same bricks; neither meshes the field."""
+        from ..unified.views import surface
+
+        pts = live.field.cached(("soft_view", id(live.store)), lambda: surface(live.store))
+        if not len(pts.P):
+            return
+        sel = np.arange(len(pts.P))[:: max(1, len(pts.P) // 60_000)]
+        P, N = pts.P[sel], pts.N[sel].astype(float)
+        xy, z = self.camera.project(P, w, h)
+        f, _, _ = self.camera.basis()
+        front = (z > 0.01) & ((N @ np.asarray(f, float)) < 0.2)
+        order = np.argsort(-z[front])
+        xy, shade = xy[front][order], self.solid_shade(N[front][order], 0.35, 1.0)
+        r0, g0, b0 = colour.redF(), colour.greenF(), colour.blueF()
+        for k in range(8):  # eight shade bands: one pen each
+            band = (np.clip(shade, 0, 1.0) * 7.999).astype(int) == k
+            if not band.any():
+                continue
+            s = 0.35 + 0.65 * (k + 0.5) / 8
+            c = QColor.fromRgbF(min(r0 * s, 1.0), min(g0 * s, 1.0), min(b0 * s, 1.0), colour.alphaF())
+            p.setPen(QPen(c, 2.0, Qt.SolidLine, Qt.RoundCap))
+            p.drawPoints([QPointF(*q) for q in xy[band]])
+
     def _draw_overlay(self, p, w, h) -> None:
         from . import geo_overlay as O
 
@@ -1400,6 +1441,10 @@ class Viewport(ViewportControls, QWidget):
         for t in self.overlay_templates:
             for pts in (t.edges, t.boxes, O.crosses(t.crosses, cross)):
                 self._segments(p, pts, w, h, tc, 1.0)
+        for live in self.overlay_template_fields:
+            self._draw_field_points(p, w, h, live, tc)
+        if self.overlay_field is not None:
+            self._draw_field_points(p, w, h, self.overlay_field, QColor(TOKENS["geo.display"]))
         snap = self.snapshot
         for seg, rgb in (snap.hair.values() if snap is not None and getattr(snap, "hair", None) else ()):
             eye = self.camera.eye()  # simulated hair in the shot (Hair Solver), drawn like groomed hair

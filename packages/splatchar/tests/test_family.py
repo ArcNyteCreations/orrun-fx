@@ -147,7 +147,8 @@ def test_colours_and_height_inherit(sp):
     v = f.resolve()["kid0"]["values"]
     lo, hi = 1.63, 1.86
     assert lo <= v["height"][0] <= hi
-    assert 42 <= v["skin_tone"][0] <= 72
+    m = sorted(float(f.values[f"{p}/melanin"][0]) for p in ("mum", "dad"))
+    assert m[0] < m[1] and m[0] <= v["melanin"][0] <= m[1]  # the darker and lighter parent bracket the child
     assert abs(height_of(f.body("kid0")) - v["height"][0]) < 1e-9
 
 
