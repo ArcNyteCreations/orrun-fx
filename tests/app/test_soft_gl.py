@@ -64,6 +64,9 @@ DRAW = textwrap.dedent("""
             f = ctx.functions()
             info += f" renderer={f.glGetString(0x1F01)} gl={f.glGetString(0x1F02)}"
             ctx.doneCurrent()
+    plain = QOpenGLContext()
+    info += f" | default context: created={plain.create()} version={plain.format().version()}"
+    info += f" profile={plain.format().profile()} QT_OPENGL_DLL={os.environ.get('QT_OPENGL_DLL')}"
     print(info)
     assert gl_available(), "no OpenGL 3.3 from Mesa: " + info
     from orrunfx.app import gl_field as GF
@@ -89,6 +92,6 @@ DRAW = textwrap.dedent("""
 def test_the_brick_viewport_draws_with_software_opengl():
     if soft_gl.qt_software_dll() is None:
         pytest.skip("this Qt has no opengl32sw.dll")
-    env = dict(os.environ, ORRUNFX_GL="software")
+    env = dict(os.environ, ORRUNFX_GL="software", QT_LOGGING_RULES="qt.qpa.gl=true")
     r = subprocess.run([sys.executable, "-c", DRAW], capture_output=True, text=True, timeout=600, env=env)
-    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-2000:]
+    assert r.returncode == 0 and "ok" in r.stdout, r.stdout[-2000:] + r.stderr[-6000:]
