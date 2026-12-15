@@ -197,6 +197,7 @@ def _cells(store: B.BrickStore, lv: int, idx: np.ndarray, svd_tol: float = 0.1, 
         cid = idx[b].astype(np.int64) * 512 + loc[:, 2] * 64 + loc[:, 1] * 8 + loc[:, 0]
         j = np.minimum(np.searchsorted(L.edge_cell, cid), len(L.edge_cell) - 1)
         e = np.nonzero(np.asarray(L.edge_cell)[j] == cid)[0]
+        e = e[B.crease_through(np.asarray(L.edge_planes)[j[e]], B.CREASE_SLACK)]  # not a face cell beside one
         if len(e):
             pl = np.asarray(L.edge_planes)[j[e]]
             cnt_p = (pl[:, 0] & 3).astype(np.int64)

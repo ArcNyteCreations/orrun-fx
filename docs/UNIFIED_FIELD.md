@@ -331,12 +331,30 @@ Nothing in the graph, the solvers or the viewport uses the store yet (views from
   version: 405 of a rotated box's 980 edge cells had three planes; now 9, its corners). Max or min is chosen
   by the surface points, with the corner signs breaking a tie, and the planes are kept only where they fit the
   surface inside the cell better than trilinear (half the error at most, within 0.15 cell) and agree with the
-  corners' stored distances. An edge lying exactly on a grid line has no clean side and stays trilinear (where
-  trilinear is already close). Three planes a cell is the limit: a groove or rib about a cell wide needs four
+  corners' stored distances; just off the surface counts too (the 3^3 grid points within half a cell of it,
+  against the source), since a face on a grid plane reads right on the surface and bends its normals just off
+  it. Each plane needs at least one clean sample (planes fitted from blended samples alone came out several
+  degrees off on grid-aligned edges).
+  A third pass fills the cells the fit misses (M2's knife pocket at 0.5 mm: 15-20% of the rim cells, as notches
+  at close range): an edge near a cell face leaves only a sliver of one face in the cell, no sample lands on it,
+  and the cell's own fit fails. Every level-0 cell next to an edge cell borrows a neighbour's planes, moved to
+  its own centre, where the crease runs through it (`bricks.crease_through`; a corner's record keeps only the
+  crease's two planes when the corner itself is outside the cell, if those fit) or where they read it better
+  than trilinear (the face cells beside a crease, whose corners hold the distance round the edge, not to their
+  face); the planes must agree with the cell's corners and fit its surface samples within 0.15 cell, and the
+  closest fit of its neighbours wins. So an edge record means "read this cell by its planes"; code that needs a
+  crease's position (dual contouring in `views`, F6's creases) takes only the records whose crease runs through
+  their cell. Gate (`tests/unified/test_edge_coverage.py`): every cell a crease passes through has planes on box
+  edges on and off grid planes, 2 degrees off and diagonal, and on a knife pocket's rim, floor and walls (but its
+  top corners, where two convex rims meet a concave wall: no max or min of 3 planes is that shape); on the
+  surface near the creases the read is 0.006-0.016 cell off at the 99th percentile (the u8 distance step) and
+  its normal within 2 degrees, where before the cells without planes read 0.09-0.28 cell and 50-85 degrees off.
+  Three planes a cell is the limit: a groove or rib about a cell wide needs four
   or more (FR3 saw normals about 20 degrees off for a pixel either side of such a panel groove on SciFi Helmet).
   Smooth shapes get none (the smooth reference object: 0 edge cells). `resolve()`
   finds them again on the layered shape, so a subtracted box keeps crisp concave walls. Hard object at 512:
-  6,144 edge cells, 6.4 B a brick on average; the distance error within a cell of the surface in those cells
+  16,128 edge cells, 16.9 B a brick on average, edge pass 1.5 s of a 3.4 s build on 4 CPUs (before the third
+  pass: 6,144 cells, 6.4 B, 2.0 s build; those numbers below); the distance error within a cell of the surface in those cells
   drops from 0.083 to 0.009 cell mean (0.265 to 0.086 at the 99th percentile, 0.30 to 0.18 at most), and on
   the surface itself to 0.004 mean, 0.013 at most (trilinear: 0.29). Prop import leaves them off (the sampled
   mesh distance is too rough for it).
@@ -403,7 +421,7 @@ cell, bakes colour (BC7), ORM (BC7) and normals (BC5) as 8 x 8 tiles (a tile tex
 | smooth, materials 2x finer | 12,113 | 0.88 | 1,211 B | 1,647 B | 1.5 us | 3.8 us |
 | **target** | | | **1,536 B** | **3,584 B** | | |
 
-Memory per brick is 532 B of shape (512 distance, 12 coords, 8 key), 6.5 B of edge cells on the hard object,
+Memory per brick is 532 B of shape (512 distance, 12 coords, 8 key), 6.5 B of edge cells on the hard object (17 B since the third pass),
 5 B of tile table and 52 to 76 B per material channel at r = 8 (three channels), about 4x that at r = 16. Counted against U0's own brick count (its
 looser "centre within half a brick diagonal" rule found 20,126 bricks on the hard object), the hard object's store
 is 464 B per U0 brick in memory and 603 B on disk; it is 329 B per cm2 of surface against 1,181 B for the compact

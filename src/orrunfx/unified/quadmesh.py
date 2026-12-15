@@ -164,8 +164,8 @@ def _dc_mesh(store: B.BrickStore):
 
 
 def _planes(st: B.BrickStore, gc: np.ndarray):
-    """The stored sharp-edge planes of each vertex's cell: count (0 where none), normals (m, 3, 3), whether
-    they combine by min (concave)."""
+    """The stored sharp-edge planes of each vertex's cell whose crease runs through it: count (0 where none, or
+    in a face cell beside a crease, whose record only sharpens the read), normals (m, 3, 3)."""
     L = st.levels[0]
     cnt = np.zeros(len(gc), np.int64)
     nrm = np.zeros((len(gc), B.EDGE_PLANES, 3))
@@ -177,6 +177,7 @@ def _planes(st: B.BrickStore, gc: np.ndarray):
     ec = np.asarray(L.edge_cell).astype(np.int64)
     j = np.minimum(np.searchsorted(ec, cid), len(ec) - 1)
     hit = (bi >= 0) & (ec[j] == cid)
+    hit[hit] = B.crease_through(np.asarray(L.edge_planes)[j[hit]], B.CREASE_SLACK)  # not a face cell beside one
     pl = np.asarray(L.edge_planes)[j[hit]]
     cnt[hit] = pl[:, 0] & 3
     for k in range(B.EDGE_PLANES):
@@ -1885,6 +1886,34 @@ def _split_chart(V: np.ndarray, F: np.ndarray, faces: np.ndarray, adj: np.ndarra
     return _pieces(faces, a, (t > np.median(t)).astype(np.int64))
 
 
+def _split_at_seams(faces: np.ndarray, adj: np.ndarray, pairs: np.ndarray, normals: np.ndarray) -> list:
+    """A chart in two either side of the seams that end inside it (``pairs``: each seam's two faces): the seam
+    faces seed the two sides by which way they lean (the first seam's normals), every other face joins the side
+    that reaches it first over the chart's own edges."""
+    lab = np.full(len(normals), -1, np.int64)
+    ref = normals[pairs[0, 0]] - normals[pairs[0, 1]]
+    lean = normals @ ref
+    for f0, f1 in pairs:
+        a, b = (f0, f1) if lean[f0] >= lean[f1] else (f1, f0)
+        if lab[a] < 0:
+            lab[a] = 0
+        if lab[b] < 0:
+            lab[b] = 1
+    inside = np.zeros(len(normals), bool)
+    inside[faces] = True
+    a = adj[inside[adj[:, 0]] & inside[adj[:, 1]]]
+    for _ in range(len(faces)):  # grow both sides one ring at a time
+        grew = False
+        for i, j in ((a[:, 0], a[:, 1]), (a[:, 1], a[:, 0])):
+            m = (lab[i] >= 0) & (lab[j] < 0)
+            if m.any():
+                lab[j[m]] = lab[i[m]]
+                grew = True
+        if not grew:
+            break
+    return _pieces(faces, a, np.maximum(lab[faces], 0))
+
+
 def _pieces(faces: np.ndarray, adj: np.ndarray, lab: np.ndarray) -> list:
     pos = {int(f): k for k, f in enumerate(faces)}
     li = np.array([pos[int(x)] for x in adj[:, 0]], np.int64) if len(adj) else np.zeros(0, np.int64)
@@ -1896,8 +1925,8 @@ def _pieces(faces: np.ndarray, adj: np.ndarray, lab: np.ndarray) -> list:
 
 def unwrap(qm: QuadMesh, max_charts: int = 4096, pad: float = 0.004, crease_angle: float = CREASE_ANGLE) -> None:
     """UVs per face corner (``qm.uv``) and the chart per face (``qm.chart``). Seams on the sharp edges and the
-    boundaries between shapes; a chart that is not a disc or stretches more than ``UV_STRETCH`` over more than 2%
-    of its area is split (by facing, then in halves) and flattened again (least-squares conformal, then
+    boundaries between shapes; a chart that is not a disc, holds a seam that ends inside it, or stretches more than
+    ``UV_STRETCH`` over more than 2% of its area is split (by facing, then in halves) and flattened again (least-squares conformal, then
     as-rigid-as-possible). Edges where the faces fold more than ``crease_angle`` are seams too (where a coarse
     mesh cuts across a crease instead of following it). Charts are packed into the unit square at one texel density."""
     V, F = qm.V, qm.F
@@ -1915,6 +1944,20 @@ def unwrap(qm: QuadMesh, max_charts: int = 4096, pad: float = 0.004, crease_angl
     adj, _ = _face_adjacency(F, seam)
     comp = _components(len(F), adj)
     todo = [np.nonzero(comp == c)[0] for c in np.unique(comp)]
+    # a seam that ends inside a chart (a crease path that stops short of a corner) cuts nothing: such a chart is
+    # split too, where the split takes a seam's two faces apart (so no chart crosses a sharp edge)
+    sp = np.array([fs for e, fs in ef.items() if len(fs) == 2 and e in seam], np.int64).reshape(-1, 2)
+    mark = np.zeros(len(F), bool)
+
+    def mark_pairs(pairs, faces) -> np.ndarray:
+        mark[faces] = True
+        both = mark[pairs[:, 0]] & mark[pairs[:, 1]]
+        mark[faces] = False
+        return both
+
+    def inner(faces) -> int:
+        return int(mark_pairs(sp, faces).sum())
+
     done = []
     while todo:
         faces = todo.pop()
@@ -1922,6 +1965,12 @@ def unwrap(qm: QuadMesh, max_charts: int = 4096, pad: float = 0.004, crease_angl
             if not _disk(F, faces):
                 parts = _split_chart(V, F, faces, adj, normals)
                 if len(parts) > 1:  # a split that makes no progress keeps the chart as it is
+                    todo += parts
+                    continue
+            k = inner(faces) if len(sp) else 0
+            if k:
+                parts = _split_at_seams(faces, adj, sp[mark_pairs(sp, faces)], normals)
+                if len(parts) > 1 and sum(inner(q) for q in parts) < k:
                     todo += parts
                     continue
             res = _chart_uv(V, F, faces)
