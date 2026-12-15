@@ -10,10 +10,11 @@ Passes (all averaged over the pixel's samples, like Cycles):
 - ``Combined`` RGBA (A = 1, or the share of samples that hit something with ``transparent=True``,
   which also leaves the sky out, like Blender's transparent film).
 - Light: ``DiffDir``, ``DiffInd``, ``DiffCol``, ``GlossDir``, ``GlossInd``, ``GlossCol``, ``TransDir``,
-  ``TransInd``, ``TransCol``, ``Emit``, ``Env``. Light on the first surface is split by that surface's
+  ``TransInd``, ``TransCol``, ``VolumeDir``, ``VolumeInd`` (FR6: light whose path scattered first in a
+  volume; no colour pass, as Cycles), ``Emit``, ``Env``. Light on the first surface is split by that surface's
   closures as Cycles does (direct light by each closure's share, later bounces by the shares of the
   sampled direction) and divided by the matching colour pass, so
-  ``sum(Col * (Dir + Ind)) + Emit + Env = Combined``. Colours are Cycles' closure weight x albedo:
+  ``sum(Col * (Dir + Ind)) + VolumeDir + VolumeInd + Emit + Env = Combined``. Colours are Cycles' closure weight x albedo:
   diffuse = Lambert, sheen and subsurface (subsurface light is diffuse, as in Blender 4 and later);
   glossy = coat, metal, specular, glass reflection and hair (Principled Hair is glossy in Cycles);
   transmission = glass refraction.
@@ -49,6 +50,7 @@ from .hair import hair_albedo, hair_frame
 from .principled import PMat, c4, closures_setup
 from .field_gpu import FieldShade, field_normals, field_shade, shade_colour, shade_roughmetal
 from .render import Renderer, SplatTree, gaussian_normal, hair_preview, onb_cosine, trace
+from .volume import vol_col4, vol_k4, vol_shadow
 from .scene import Camera, Scene
 
 CRYPTO_RANKS = 6  # three layers (00, 01, 02) of two id/coverage pairs, Blender's default depth
@@ -71,7 +73,7 @@ def aov_kernel(
     g_sss: wp.array(dtype=float), pmats: wp.array(dtype=PMat), p_spec: wp.array(dtype=wp.vec3),
     p_coat: wp.array(dtype=wp.vec3), p_sheen: wp.array(dtype=wp.vec3), p_tab: wp.array(dtype=float),
     n_splat_obj: int,
-    gloss: wp.array(dtype=wp.vec3), trans: wp.array(dtype=wp.vec3),
+    gloss: wp.array(dtype=wp.vec3), trans: wp.array(dtype=wp.vec3), vol_a: wp.array(dtype=float),
     to_prev: wp.array(dtype=wp.mat44), to_next: wp.array(dtype=wp.mat44),
     pos_prev: wp.array(dtype=wp.vec3), pos_next: wp.array(dtype=wp.vec3),
 ):
@@ -88,6 +90,10 @@ def aov_kernel(
         obj_ids[s, pix] = -1
         mat_ids[s, pix] = -1
         if h.kind == 0:
+            if gbvh.vol.n > 0:  # FR6: smoke in front of the sky counts in alpha by its opacity (as Cycles)
+                tv = vol_shadow(gbvh.vol, cam_pos, d, 1.0e30, vol_col4(gbvh.vol, wp.vec4(0.0), 0),
+                                vol_k4(gbvh.vol, wp.vec4(0.0), 0), wp.randi(rng))
+                vol_a[pix] = vol_a[pix] + 1.0 - wp.clamp((tv[0] + tv[1] + tv[2]) / 3.0, 0.0, 1.0)
             continue
         x = cam_pos + h.t * d
         n = h.normal
@@ -343,7 +349,7 @@ def render_layers(scene: Scene, spp: int, seed: int = 0, device: str | None = No
         tri_obj = np.concatenate([tri_obj, np.zeros(r.tri_mat.shape[0] - len(tri_obj), dtype=np.int32)])
     g = scene.gaussians
     g_obj = g.object_index.astype(np.int32) if g is not None and len(g) else np.zeros(1, dtype=np.int32)
-    acc = {k: wp.zeros(npix, dtype=float, device=dev) for k in ("hits", "depth", "ao", "splat")}
+    acc = {k: wp.zeros(npix, dtype=float, device=dev) for k in ("hits", "depth", "ao", "splat", "vol_a")}
     acc.update({k: wp.zeros(npix, dtype=wp.vec3, device=dev)
                 for k in ("normal", "position", "albedo", "gloss", "trans", "pos_prev", "pos_next")})
     to_prev, to_next = field_motion(scene)
@@ -368,7 +374,7 @@ def render_layers(scene: Scene, spp: int, seed: int = 0, device: str | None = No
             w, h, done, n, int(seed), float(ao_distance),
             acc["hits"], acc["depth"], acc["normal"], acc["position"], acc["albedo"], acc["ao"], acc["splat"],
             obj_ids, mat_ids, r.mat_pidx, r.mat_sss, r.g_mat, r.g_sss, r.pmats, r.p_spec, r.p_coat, r.p_sheen,
-            r.p_tab, n_splat_obj, acc["gloss"], acc["trans"], to_prev_wp, to_next_wp,
+            r.p_tab, n_splat_obj, acc["gloss"], acc["trans"], acc["vol_a"], to_prev_wp, to_next_wp,
             acc["pos_prev"], acc["pos_next"]])
         crypto_obj.add(obj_ids.numpy()[:n])
         crypto_mat.add(mat_ids.numpy()[:n])
@@ -404,7 +410,7 @@ def render_layers(scene: Scene, spp: int, seed: int = 0, device: str | None = No
 
     if transparent:
         combined = combined - light["env"]
-        alpha = cov
+        alpha = np.minimum(cov + get("vol_a") / spp, 1.0)  # surfaces are opaque; smoke over the sky by its opacity
     else:
         alpha = np.ones_like(cov)
     vector = np.zeros((h, w, 4))
@@ -436,6 +442,8 @@ def render_layers(scene: Scene, spp: int, seed: int = 0, device: str | None = No
         "TransDir": (split["trans"][0].astype(f), "RGB"),
         "TransInd": (split["trans"][1].astype(f), "RGB"),
         "TransCol": (split["trans"][2].astype(f), "RGB"),
+        "VolumeDir": (light["volume_direct"].astype(f), "RGB"),
+        "VolumeInd": (light["volume_indirect"].astype(f), "RGB"),
         "Emit": (light["emit"].astype(f), "RGB"),
         "Env": (light["env"].astype(f), "RGB"),
     }

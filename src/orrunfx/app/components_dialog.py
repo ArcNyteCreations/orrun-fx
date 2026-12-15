@@ -346,14 +346,12 @@ class ComponentsDialog(QDialog):
         self.rows: dict[str, Row] = {}
         groups: dict[str, list[Component]] = {}
         for c in self.manifest:
-            groups.setdefault(c.group, []).append(c)
-        self.comfy_label: QLabel | None = None
+            if not c.hidden:  # paused features (components.toml `hidden`) are not offered
+                groups.setdefault(c.group, []).append(c)
         for g, comps in groups.items():
             label = QLabel(g.upper())
             label.setObjectName("group")
             self.list.addWidget(label)
-            if any(c.uses_comfyui for c in comps):
-                self.list.addLayout(self._comfy_row())
             if any(h.get("gated") for c in comps for h in c.hf):
                 self.list.addLayout(self._token_row())
             for c in comps:
@@ -446,51 +444,6 @@ class ComponentsDialog(QDialog):
             lambda: self.token_edit.text().strip() and store.write_settings({"hf_token": self.token_edit.text().strip()}))
         h.addWidget(self.token_edit)
         return h
-
-    def _comfy_row(self) -> QHBoxLayout:
-        h = QHBoxLayout()
-        h.setContentsMargins(0, 0, 0, 4)
-        self.comfy_label = QLabel()
-        self.comfy_label.setObjectName("sub")
-        self.comfy_label.setWordWrap(True)
-        h.addWidget(self.comfy_label, 1)
-        b = QPushButton("Change…")
-        b.setToolTip("The ComfyUI folder InsideOut paints with; models go into its models folder")
-        b.clicked.connect(self.pick_comfyui)
-        h.addWidget(b)
-        self.comfy_start = QPushButton("Start ComfyUI")
-        self.comfy_start.setToolTip("Opens ComfyUI in its own window; InsideOut's painting talks to it")
-        self.comfy_start.clicked.connect(self.start_comfyui)
-        h.addWidget(self.comfy_start)
-        self._show_comfy()
-        return h
-
-    def _show_comfy(self) -> None:
-        if self.comfy_label is not None:
-            d = store.comfyui_dir()
-            note = "" if d.is_dir() else " (not found yet: pick your ComfyUI folder)"
-            self.comfy_label.setText(f"ComfyUI folder: <b>{d}</b>{note}")
-            self.comfy_start.setEnabled(store.comfyui_command(d) is not None)
-
-    def start_comfyui(self, popen=None) -> bool:
-        ok = store.start_comfyui(popen=popen)
-        self.comfy_label.setText(self.comfy_label.text().split("<br>")[0]
-                                 + ("<br>ComfyUI is starting in its own window." if ok
-                                    else "<br>Could not find ComfyUI's Python in that folder."))
-        return ok
-
-    def pick_comfyui(self) -> None:
-        d = QFileDialog.getExistingDirectory(self, "Your ComfyUI folder", str(store.comfyui_dir()))
-        if d:
-            self.set_comfyui(d)
-
-    def set_comfyui(self, d: str) -> None:
-        store.write_settings({"comfyui": str(Path(d))})
-        self._show_comfy()
-        for r in self.rows.values():
-            if r.c.uses_comfyui:
-                r.show_status(store.status(r.c))
-        self.refresh()
 
     # -- state ----------------------------------------------------------------------------------------
     def selected(self) -> list[Row]:
