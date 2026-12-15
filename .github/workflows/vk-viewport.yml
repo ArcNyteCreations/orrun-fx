@@ -26,7 +26,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: vk-viewport-${{ github.ref }}
+  group: vk-viewport-${{ github.sha }}  # a new push queues beside an earlier queued run (shared PC runner)
   cancel-in-progress: true
 
 jobs:
