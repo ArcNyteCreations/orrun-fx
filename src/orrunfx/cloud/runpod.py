@@ -187,7 +187,8 @@ def runner_pod_spec(
         "gpu": {"id": gpu, "count": 1, "minCudaVersion": MIN_CUDA},
         "cloud": cloud,
         "disk": disk_gb,
-        "env": {"GH_REPO": repo, "GH_RUNNER_LABEL": label, "GH_RUNNER_TOKEN": token},
+        # graphics as well as compute: the container gets the NVIDIA Vulkan driver (Slang renderer checks)
+        "env": {"GH_REPO": repo, "GH_RUNNER_LABEL": label, "GH_RUNNER_TOKEN": token, "NVIDIA_DRIVER_CAPABILITIES": "all"},
         "entrypoint": ["/bin/bash", "-c"],
         "cmd": [RUNNER_BOOTSTRAP],
         "stopAt": stop_at,
