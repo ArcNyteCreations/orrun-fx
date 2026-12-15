@@ -41,6 +41,7 @@ from typing import Any
 
 import numpy as np
 
+from ..core.limits import index32
 from .skin_surface import CharacterSource, SkinSurface
 
 SHEET_LEVELS = 3  # Loop levels from the member mesh (LOD 4 hands ~8.8 mm edges -> ~1.1 mm; body ~2 mm)
@@ -352,7 +353,7 @@ def _warp_mesh(v, tris):
     import warp as wp
 
     return wp.Mesh(points=wp.array(np.asarray(v, np.float32), dtype=wp.vec3, device="cpu"),
-                   indices=wp.array(np.asarray(tris, np.int32).ravel(), dtype=int, device="cpu"))
+                   indices=wp.array(index32(tris, "skin triangles", ravel=True), dtype=int, device="cpu"))
 
 
 def inside_other_skin(verts, tris, at=None, normals=None, eps: float = CONTACT_EPS, reach: float = 1.0, mesh=None):
