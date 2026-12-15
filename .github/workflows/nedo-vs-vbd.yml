@@ -10,6 +10,7 @@ on:
     branches: [claude/project-thread-nc5coy]
     paths:
       - experimental/nedo-vs-vbd/**
+      - '!experimental/nedo-vs-vbd/POD_RUN'
       - .github/workflows/nedo-vs-vbd.yml
   workflow_dispatch:
     inputs:
