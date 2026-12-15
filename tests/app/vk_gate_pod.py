@@ -28,7 +28,11 @@ def main() -> int:
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
     p = subprocess.run([sys.executable, str(root / "tests/app/vk_gate.py"), str(out)], cwd=root, env=env,
                        capture_output=True, text=True)
-    sys.stdout.write(p.stdout[-20000:])
+    shots = [ln for ln in p.stdout.splitlines() if ln.startswith("VK_SHOT ")]
+    rest = "\n".join(ln for ln in p.stdout.splitlines() if not ln.startswith("VK_SHOT "))
+    sys.stdout.write(rest[-20000:] + "\n")
+    for ln in shots:  # the review pictures, whole (the tail above would cut them)
+        print(ln, flush=True)
     sys.stderr.write(p.stderr[-20000:])
     line = next((ln for ln in p.stdout.splitlines() if ln.startswith("VK_GATE ")), None)
     if line is None:
