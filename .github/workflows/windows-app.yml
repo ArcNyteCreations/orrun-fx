@@ -95,6 +95,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}  # uv is a GitHub release: the API call is authenticated
         run: python -m orrunfx.components.cli bundle --out dist/orrunfx/components
+      - name: Licence audit and third-party notices (docs/LICENSING.md; fails on a licence the policy does not allow)
+        run: python packaging/release/notices.py --frozen dist/orrunfx --cargo native/orrunfx-core/Cargo.toml
       - name: Self-test the built app (started like a double-click, with no console)
         shell: pwsh
         run: |
@@ -135,54 +137,6 @@ jobs:
         with:
           subject-path: dist/orrunfx-*-setup.exe
           sbom-path: dist/orrunfx-sbom.cdx.json
-      - name: Install silently and self-test the installed app
-        shell: pwsh
-        run: |
-          $setup = Get-ChildItem dist\orrunfx-*-setup.exe | Select-Object -First 1
-          $dir = "$env:RUNNER_TEMP\orrun-fx"
-          Start-Process -Wait -FilePath $setup.FullName -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES","/CURRENTUSER","/TASKS=desktopicon,assoc","/DIR=$dir"
-          if (-not (Test-Path "$dir\orrunfx.exe")) { throw "orrunfx.exe was not installed" }
-          $assoc = (Get-ItemProperty "HKCU:\Software\Classes\.orrun")."(default)"
-          if ($assoc -ne "orrunfx.scene") { throw ".orrun is not associated (got '$assoc')" }
-          Start-Process -Wait -FilePath "$dir\orrunfx.exe" -ArgumentList "--self-test","$env:RUNNER_TEMP\selftest-installed.json"
-          $r = Get-Content "$env:RUNNER_TEMP\selftest-installed.json" | ConvertFrom-Json
-          $r | ConvertTo-Json -Depth 5
-          if (-not $r.ok) { throw "installed app failed its self-test" }
-          if ($r.version -ne "${{ steps.v.outputs.app }}") { throw "the installed app says version $($r.version)" }
-          if ($r.checks.components.result."steam-audio".where -ne "bundled") { throw "Steam Audio was not shipped" }
-          if ($r.checks.components.result."uv".where -ne "bundled") { throw "uv was not shipped" }
-      - name: Download ZOZO through the installed app, then check the app loads it
-        timeout-minutes: 20
-        shell: pwsh
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: |
-          $dir = "$env:RUNNER_TEMP\orrun-fx"
-          $p = Start-Process -PassThru -FilePath "$dir\orrunfx.exe" -ArgumentList "--install-components","zozo","--report","$env:RUNNER_TEMP\zozo.json"
-          $p | Wait-Process -Timeout 600 -ErrorAction SilentlyContinue
-          if (-not $p.HasExited) { $p | Stop-Process -Force; Write-Host "timed out after 10 min" }
-          Get-Content "$env:RUNNER_TEMP\zozo.json" -ErrorAction SilentlyContinue
-          $z = Get-Content "$env:RUNNER_TEMP\zozo.json" | ConvertFrom-Json
-          if (-not $z.ok) {
-            Get-Content "$env:LOCALAPPDATA\orrun-fx\orrunfx.log" -Tail 200 -ErrorAction SilentlyContinue
-            throw "the components downloader could not install ZOZO"
-          }
-          $p = Start-Process -PassThru -FilePath "$dir\orrunfx.exe" -ArgumentList "--self-test","$env:RUNNER_TEMP\selftest-zozo.json"
-          $p | Wait-Process -Timeout 600 -ErrorAction SilentlyContinue
-          if (-not $p.HasExited) { $p | Stop-Process -Force; Write-Host "timed out after 10 min" }
-          $r = Get-Content "$env:RUNNER_TEMP\selftest-zozo.json" | ConvertFrom-Json
-          $r.checks.components | ConvertTo-Json -Depth 5
-          if (-not $r.ok) {
-            Get-Content "$env:LOCALAPPDATA\orrun-fx\orrunfx.log" -Tail 200 -ErrorAction SilentlyContinue
-            throw "the installed app does not load the ZOZO it downloaded"
-          }
-      - name: Uninstall and check nothing is left
-        shell: pwsh
-        run: |
-          $dir = "$env:RUNNER_TEMP\orrun-fx"
-          Start-Process -Wait -FilePath "$dir\unins000.exe" -ArgumentList "/VERYSILENT","/SUPPRESSMSGBOXES"
-          if (Test-Path "$dir\orrunfx.exe") { throw "uninstall left orrunfx.exe behind" }
-          if (Test-Path "$env:LOCALAPPDATA\orrun-fx\components\zozo") { throw "uninstall left the downloaded components behind" }
       - name: Release files (attestation bundles and checksums)
         if: github.ref_type == 'tag'
         shell: bash
@@ -209,16 +163,70 @@ jobs:
           path: release/
           retention-days: 7
 
+  clean-machine:
+    # PRE_RELEASE 2.5, docs/handoff/CLEAN_MACHINE_TEST.md: the built installer on a fresh runner with Python
+    # hidden and PATH cut to Windows' own folders, the way a user without Python, CUDA or Blender gets it.
+    # Install, self-test (60 CPU frames, window, voice FX process, self-contained, no-GPU line), notices
+    # shortcut, ZOZO through the Components downloader, uninstall. RESULT.md is an artifact.
+    name: clean-machine install test
+    needs: installer
+    runs-on: windows-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          sparse-checkout: packaging/cleanmachine
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          pattern: orrunfx-*-setup
+          path: dist
+          merge-multiple: true
+      - name: Hide every Python, CUDA and Blender the runner image has
+        shell: pwsh
+        run: |
+          foreach ($d in "C:\hostedtoolcache\windows\Python", "C:\hostedtoolcache\windows\PyPy", "C:\Program Files\NVIDIA GPU Computing Toolkit", "C:\Program Files\Blender Foundation") {
+            if (Test-Path $d) { Rename-Item $d "$d.hidden"; Write-Host "hid $d" }
+          }
+          Get-ChildItem "C:\Python*", "$env:LOCALAPPDATA\Programs\Python" -Directory -ErrorAction SilentlyContinue | ForEach-Object { Rename-Item $_.FullName "$($_.FullName).hidden" }
+          Remove-Item "$env:LOCALAPPDATA\Microsoft\WindowsApps\python*.exe" -Force -ErrorAction SilentlyContinue
+          # the Python launcher the image puts in C:\Windows (py.exe, pyw.exe)
+          foreach ($f in "py.exe", "pyw.exe") { if (Test-Path "$env:SystemRoot\$f") { Rename-Item "$env:SystemRoot\$f" "$f.hidden"; Write-Host "hid $env:SystemRoot\$f" } }
+      - name: Clean-machine test
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}  # ZOZO is a GitHub release: the API call is authenticated
+        run: |
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0;$env:SystemRoot\System32\Wbem"
+          foreach ($v in "PYTHONHOME", "PYTHONPATH", "CUDA_PATH", "pythonLocation", "Python_ROOT_DIR", "Python3_ROOT_DIR") { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
+          $setup = Get-ChildItem dist\orrunfx-*-setup.exe | Select-Object -First 1
+          & "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -ExecutionPolicy Bypass -File packaging\cleanmachine\clean-machine-test.ps1 -Installer $setup.FullName -Out "$env:RUNNER_TEMP\clean" -Frames 60
+          $code = $LASTEXITCODE
+          Get-Content "$env:RUNNER_TEMP\clean\RESULT.md" | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          if ($code -ne 0) {
+            Get-Content "$env:LOCALAPPDATA\orrun-fx\orrunfx.log" -Tail 200 -ErrorAction SilentlyContinue
+            exit 1
+          }
+      - name: Upload RESULT.md and the self-test reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: clean-machine-result
+          path: ${{ runner.temp }}/clean/
+          retention-days: 30
+
   release:
     # Only a pushed v* tag gets here, and only after the build, self-tests, silent install, ZOZO download and
     # uninstall above all passed. Pushing the tag is the decision to release (docs/RELEASES.md).
     name: publish the GitHub release
-    needs: installer
+    needs: [installer, clean-machine]
     if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: write  # create the release and upload its files
+      actions: write  # read the full runs on this commit and start the missing ones
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
         with:
@@ -227,6 +235,12 @@ jobs:
         run: |
           git fetch --quiet origin main
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$GITHUB_REF_NAME is not on main"; exit 1; }
+      - name: Full runs passed on this commit (tests, gpu-tests, ui-stress; the missing ones are started)
+        # the release gate (docs/RELEASES.md): PRs run the quick tier only, so the tagged commit needs its own green
+        # full, GPU and UI-stress runs; a missing one is dispatched on the tag and the release waits for a re-run
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: PYTHONPATH=src python -m orrunfx.cloud.full_runs check --repo "$GITHUB_REPOSITORY" --sha "$GITHUB_SHA" --dispatch "$GITHUB_REF_NAME"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
         with:
           name: release-files
