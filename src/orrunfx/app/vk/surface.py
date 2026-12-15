@@ -289,15 +289,19 @@ class VkSurfaceWidget(QWidget):
             import slangpy as spy
 
             if self._timer is None:
-                self._timer = dev.create_query_pool(type=spy.QueryType.timestamp, count=3)
+                self._timer = dev.create_query_pool(type=spy.QueryType.timestamp, count=4)
             enc.write_timestamp(self._timer, 0)
         tex = self.encode_frame(enc, w, h)
         small = self._backdrop_encode(enc, tex)  # the shot alone: no glass in the copies
-        if self.timing:
+        if self.timing:  # the scene finishes first, so the glass's time is its own (timing runs only)
             enc.write_timestamp(self._timer, 1)
+            dev.submit_command_buffer(enc.finish())
+            dev.wait()
+            enc = dev.create_command_encoder()
+            enc.write_timestamp(self._timer, 2)
         tex = self._compose_chrome(enc, tex)
         if self.timing:
-            enc.write_timestamp(self._timer, 2)
+            enc.write_timestamp(self._timer, 3)
         if on_surface:
             img = self._surf.acquire_next_image()
             if img is None:  # minimised or mid-resize: try again shortly
@@ -326,8 +330,8 @@ class VkSurfaceWidget(QWidget):
         if self._timer is None:
             return None
         self.device.wait()
-        t0, t1, t2 = self._timer.get_timestamp_results(0, 3)
-        return (t1 - t0) * 1e3, (t2 - t1) * 1e3
+        t0, t1, t2, t3 = self._timer.get_timestamp_results(0, 4)
+        return (t1 - t0) * 1e3, (t3 - t2) * 1e3
 
     def _backdrop_encode(self, enc, tex):
         """A 1/16-size copy for glass outside the canvas, at most every BACKDROP_EVERY s: one GPU blit, a tiny
