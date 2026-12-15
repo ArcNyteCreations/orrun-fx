@@ -22,8 +22,9 @@ binding system.
 - **Twin tiers.** `native.TWINS` lists every kernel, the wrapper that runs it and its tier:
   - *same bits* (the rule above): the twin is the fallback and the reference. All kernels but one.
   - *within rounding*: the twin is a fallback that agrees to float rounding, not bit for bit, and its test
-    says what "close" means. Only `splat_levels` (sums in another order, Jacobi eigen solve; "Splat levels"
-    below). A new kernel joins this tier only when same bits would cost its speed, and says why here.
+    says what "close" means. `splat_levels` (sums in another order, Jacobi eigen solve; "Splat levels"
+    below) and `sdf_eval` (field programs: the recipe rotates with a BLAS matmul and sums with einsum, whose
+    order depends on the CPU, so no fixed order gives its bits; "Brick core" below). A new kernel joins this tier only when same bits would cost its speed, and says why here.
   A twin is never only a test oracle: the app runs it whenever the wheel is missing or lacks the kernel.
 - **Python reaches a kernel only through its wrapper**, which decides with `native.wants(name, use_native)`
   (`has(name)` by default), so an older wheel without a new kernel runs the twin, not an AttributeError.
@@ -483,3 +484,23 @@ for pods, render farms and agents.
 
 Not planned: a UI in Rust, rewriting Warp kernels, or porting the sims. The study found Python wasn't their
 bottleneck.
+
+## Brick core (unified field)
+
+The unified field's brick build and reads (stack judge round 2026-12-15: the brick core moves to Rust, numpy
+stays the twin). `bricks.rs`, `sdf.rs`, `mesh.rs`:
+
+- `sdf_eval`: a field recipe compiled to a program (`orrunfx.unified.sdf_native.compile_model`: shapes,
+  booleans with every blend, morph, groove, shell, offset, displace, mirror, array, radial, transforms) and
+  evaluated the way the recipe's numpy code is, batch for batch, including where it culls. Recipes with cage,
+  edge, damage, band or scatter nodes give None and use the recipe. Within rounding of the recipe (above).
+- `brick_build`: `BrickStore.from_distance` for a program (or a mesh): same bits as the numpy loop sampling
+  the same program in the same batches. Also builds from an exact triangle-mesh distance (`meshsdf`: BVH,
+  angle-weighted pseudonormal sign; same bits as the brute-force numpy twin). Without the core, meshes over
+  `meshsdf.TWIN_MAX` triangles fall back to the old sampled approximation (`materials.mesh_distance`).
+- `brick_index`, `brick_find`, `brick_apron`: the runtime index every reader shares (docs/BRICK_LAYOUT.md)
+  and the 9^3 apron built on it.
+
+Measured on a 4-CPU cloud box (no GPU): the hard reference object at 512 builds in 0.48 s instead of 3.06 s
+(303 to 143 MB over start); with sharp edges, 6.3 s instead of 12.6 s (the edge pass is still numpy). The
+SciFi helmet's bricks take 18 s instead of 505 s. The apron is 20x faster.

@@ -41,6 +41,8 @@ from ..core import nets as N
 from ..render import node_look as L
 from . import node_nets as NN
 from . import node_decor as D
+from . import node_zones as NZ
+from ..core import zones as Z
 from .theme import TOKENS
 
 NODE_W = L.W["mid"]  # the default (mid) width; far nodes are narrower, near ones the same
@@ -51,6 +53,9 @@ SOCKET_COLOUR = {k: TOKENS.get(f"wire.{k}", L.NODE_TOKENS[f"wire.{k}"])
 WIRE_HELP = {"objects": "objects", "solver": "a solver's result", "coupling": "a coupling",
              "geometry": "geometry (points, faces and attributes)",
              "field": "a field (an exact solid shape, meshed by Field to Mesh)"}
+ZONE_HELP = {"foreach": "A start and an end: the nodes between run once per piece, point, primitive, object or copy",
+             "repeat": "A start and an end: the nodes between run N times, each pass on the last result",
+             "simulation": "A start and an end: the nodes between carry the state from frame to frame"}
 
 FLAG_W = L.FLAG_W  # the B T D slabs in the header; the click target is the slab plus its gap, header high
 FLAG_LETTER = {"bypass": "B", "template": "T", "display": "D"}
@@ -528,6 +533,8 @@ class NodeView(QGraphicsView):
         self.setViewportUpdateMode(QGraphicsView.ViewportUpdateMode.FullViewportUpdate)
         self.items_by_id: dict[str, NodeItem] = {}
         self.edges: list[EdgeItem] = []
+        self.zones: list[dict] = []  # zones of the shown level (app/node_zones.py)
+        self._zone_hits: list = []
         self._pan = None
         self._wire = None  # (node, socket name, temp path item) while drawing a wire
         self.grid_snap = False  # Preferences > Editing > Snap Nodes to Grid
@@ -603,8 +610,12 @@ class NodeView(QGraphicsView):
             item.setSelected(n["id"] in selected)
             item.flash = n["id"] in self._flash
             self.items_by_id[n["id"]] = item
+        shown_nodes = {n["id"]: n for n in graph["nodes"]}
+        self.zones = NZ.find(graph)  # for-each, repeat and simulation zones (N4): drawn as regions, not wires
         for e in graph["edges"]:
             a, b = self.items_by_id.get(e["from"]), self.items_by_id.get(e["to"])
+            if NZ.is_zone_wire(e, shown_nodes):
+                continue
             if a and b:
                 edge = EdgeItem(e, a, b)
                 self.scene().addItem(edge)
@@ -870,6 +881,8 @@ class NodeView(QGraphicsView):
                 item.relayout()
         for e in self.edges:
             e.update()
+        if self.zones:
+            self.viewport().update()  # zone headers show the passes of the last cook
         self._request_previews()
         self._request_inset()
 
@@ -1136,6 +1149,9 @@ class NodeView(QGraphicsView):
         pts = [QPointF(x, y) for x in range(x0, int(rect.right()) + 1, step) for y in range(y0, int(rect.bottom()) + 1, step)]
         if len(pts) < 40000:
             p.drawPoints(pts)
+        if self.zones:  # behind the nodes and wires: the zone regions and their header lines (N4)
+            nodes = {k: it.node for k, it in self.items_by_id.items()}
+            self._zone_hits = NZ.paint(p, self.zones, self.items_by_id, self.status, nodes)
 
     def overflow(self) -> dict[str, bool]:
         """Which edges have nodes past them (top, bottom, left, right): the view shows a cue there."""
@@ -2019,9 +2035,13 @@ class NodeView(QGraphicsView):
         groups, hits = [], []
         for category, cat in (("source", "Objects"), ("modify", "Modify"), ("geometry", "Geometry"),
                                 ("attribute", "Attributes and groups"), ("hair", "Hair and fur"),
-                                ("field", "Fields (hard surface)"), ("asset", "Subnets and assets"), ("solver", "Solvers"),
-                                ("output", "Output")):
+                                ("field", "Fields (hard surface)"), ("asset", "Subnets and assets"),
+                                ("simulation", "Loops and simulation"), ("solver", "Solvers"), ("output", "Output")):
             group = [(k, t) for k, t in types.items() if t["category"] == category]
+            if category == "simulation" and kind is None and pick is None:
+                # a zone is its start and end added together (N4); the start and end alone are not listed
+                group = [(f"__zone_{z}__", {"label": f"{label} Zone", "category": "simulation", "help": ZONE_HELP[z]})
+                         for z, (_b, _e, label) in Z.KINDS.items()] + group
             if category == "asset":  # an empty subnet to build in (N3); Shift+C makes one from a selection
                 group = [("__subnet__", {"label": "Subnet", "category": "asset",
                                          "help": "An empty network of its own: Enter goes in, U comes back up"}),

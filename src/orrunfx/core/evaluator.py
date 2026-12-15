@@ -124,9 +124,8 @@ class Evaluator:
         got = self._ups_memo.get(node_id)
         if got is not None:
             return got
-        r = self.run_
-        got = self._ups_memo[node_id] = [e["from"] for s in self.g.type_of(node_id).inputs if s.type not in G.RELATION_TYPES
-                for e in r.incoming(node_id, s.name)]
+        # wired inputs; a zone end reads what its zone reads, a baked Bake nothing (core/zones.py)
+        got = self._ups_memo[node_id] = G.deps(self.run_, node_id)
         return got
 
     def _make_keys(self, targets: list[str]) -> None:
