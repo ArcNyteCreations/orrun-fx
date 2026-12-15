@@ -215,3 +215,46 @@ def test_vellus_shows_at_finger_macro(device):
     noise = np.abs(Renderer(finger_macro(96, 64, vellus=0), device=device).render(32, seed=7) - bare).mean(-1)
     changed = diff > 4 * np.percentile(noise, 90)
     assert 0.02 < changed.mean() < 0.5, changed.mean()
+
+
+def test_hair_fibre_at_arms_length_matches_float64(device):
+    """The Slang thread's case for the old capsule code (float32 cancellation: phantom hits, about twice the hit
+    coverage for 35 um fibres at 0.4 m). The round cone starts from a point moved next to the piece, so hits
+    against a float64 reference (bisection on the exact distance, same float32 rays) agree."""
+    rng = np.random.default_rng(0)
+    n, r = 20000, 17.5e-6
+    pa = np.array([0.1, 0.2, 0.05])
+    pb = pa + np.array([2e-3, 0.5e-3, 0.3e-3])
+    cam = np.array([0.0, -0.35, 0.25])  # 0.59 m away
+    tgt = pa + (pb - pa) * rng.uniform(-0.1, 1.1, (n, 1)) + rng.normal(0, 2.5 * r, (n, 3))
+    d = tgt - cam
+    d = (d / np.linalg.norm(d, axis=1, keepdims=True)).astype(np.float32)
+    o = np.tile(cam, (n, 1)).astype(np.float32)
+    out = wp.zeros(n, dtype=wp.vec4, device=device)
+    wp.launch(_cone, n, [wp.array(o, dtype=wp.vec3, device=device), wp.array(d, dtype=wp.vec3, device=device),
+                         wp.vec3(*pa), wp.vec3(*pb), r, r, out], device=device)
+    t = out.numpy()[:, 0]
+    o, d = o.astype(np.float64), d.astype(np.float64)
+
+    def sdf(s):
+        x = o + s[:, None] * d
+        ba = pb - pa
+        h = np.clip(((x - pa) @ ba) / (ba @ ba), 0, 1)
+        return np.linalg.norm(x - pa - h[:, None] * ba, axis=1) - r
+
+    a, b = np.full(n, 0.5), np.full(n, 0.7)
+    for _ in range(120):  # closest approach (the distance along a ray is convex)
+        m1, m2 = a + (b - a) / 3, b - (b - a) / 3
+        near = sdf(m1) < sdf(m2)
+        a, b = np.where(near, a, m1), np.where(near, m2, b)
+    hit = sdf((a + b) / 2) < 0
+    e0, e1 = np.full(n, 0.5), (a + b) / 2
+    for _ in range(80):
+        m = (e0 + e1) / 2
+        inside = sdf(m) < 0
+        e0, e1 = np.where(inside, e0, m), np.where(inside, m, e1)
+    got = t > 0
+    assert 0.2 * n < hit.sum() < 0.4 * n
+    assert (got != hit).sum() <= 2e-3 * hit.sum()  # grazing rays only
+    both = got & hit
+    assert np.abs(t[both] - e1[both]).max() < 0.05 * r
