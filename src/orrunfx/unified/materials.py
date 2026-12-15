@@ -30,6 +30,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..core import native
 from . import blocks as BC
 from . import colour as C
 from .colour_quality import DIRS, Tiles, _psnr, raster
@@ -469,6 +470,25 @@ def facing_normals(part: C.Part, tri: np.ndarray, bary: np.ndarray, values: np.n
     return ((np.clip(out, -1, 1) + 1) * 127.5).astype(np.float32)
 
 
+def part_store(part: C.Part, cell: float, name: str = "", seed: int = 0, use_native: bool | None = None):
+    """One mesh as a brick store: the exact mesh distance (``meshsdf``) built by the compiled core, or without
+    it the numpy twin for small meshes and the sampled approximation (``mesh_distance``) for big ones. No sharp
+    edge cells yet (edges=None)."""
+    from . import bricks as B
+    from . import meshsdf
+
+    lo, hi = part.points.min(0), part.points.max(0)
+    if native.wants("brick_build", use_native):
+        V, T = meshsdf.weld(part.points, part.tris)
+        return B.BrickStore.from_distance(None, (lo, hi), cell, name=name, edges=None, program=meshsdf.program(0),
+                                          meshes=[(V, T)], use_native=use_native)
+    if len(part.tris) <= meshsdf.TWIN_MAX:
+        dist, _V, _T = meshsdf.distance(part.points, part.tris, use_native=use_native)
+    else:
+        dist = mesh_distance(part, cell / 2, seed=seed)
+    return B.BrickStore.from_distance(dist, (lo, hi), cell, name=name, edges=None, use_native=use_native)
+
+
 def import_parts(maps: dict[str, list[C.Part]], step: float = 0.75, per_texel: int = 2, r: int = 8,
                  log=lambda _s: None):
     """Each mesh of a prop as its own brick store (its own tiles: what kept Flight Helmet 3.4 dB better), placed
@@ -483,8 +503,7 @@ def import_parts(maps: dict[str, list[C.Part]], step: float = 0.75, per_texel: i
     assembly = B.BrickStore(np.zeros(3), cell, dense_top=False, name="assembly")
     for j, part in enumerate(parts):
         lo, hi = part.points.min(0), part.points.max(0)
-        st = B.BrickStore.from_distance(mesh_distance(part, cell / 2, seed=j), (lo, hi), cell, name=part.name or f"part{j}",
-                                      edges=None)  # the sampled mesh distance is too rough (and slow) for edge cells
+        st = part_store(part, cell, name=part.name or f"part{j}", seed=j)
         origin = st.origin
         for name, codec, enc, pick in (("colour", "bc7", "srgb", None), ("roughmetal", "bc5", "linear", (1, 2)),
                                        ("occlusion", "bc4", "linear", (0,)), ("normal", "bc5", "normal", None)):

@@ -100,6 +100,25 @@ def _lod_select():
     return list(native.lod_select(err, nodes, lo, lo + 1.0, (0.0, 0.0, 0.0), 500.0, 1.0, budget=100))
 
 
+def _field():
+    from orrunfx.unified.baseline import reference_field
+
+    return reference_field("hard")
+
+
+def _bricks():
+    from orrunfx.unified import bricks
+
+    st = bricks.build(_field(), 0.05, edges=None)
+    return [x for lv in st.levels for x in (lv.coord, lv.sdf)]
+
+
+def _sdf_eval():
+    from orrunfx.unified import sdf_native
+
+    return sdf_native.distance(_field())(P64 * 0.3)
+
+
 CALLS = {
     "transform_points": lambda t: native.transform_points(P64, np.diag([2.0, 1.0, 0.5]), translate=(1, 2, 3)),
     "unit_rows": lambda t: native.unit_rows(P64.copy()),
@@ -124,6 +143,8 @@ CALLS = {
     "concat_offset_i64": lambda t: native.concat_offset([OWNER, OWNER[:9]], [0, 300]),
     "CacheWriter": _cache,
     "CacheReader": _cache,
+    "brick_build": lambda t: _bricks(),
+    "sdf_eval": lambda t: _sdf_eval(),
 }
 
 

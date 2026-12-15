@@ -1,0 +1,144 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Field recipes as programs for the compiled core (native/orrunfx-core/src/sdf.rs).
+
+``compile_model`` turns a field (``fields.model.FieldModel`` or a ``splatchar`` recipe) into a JSON program: one
+node per recipe node, children before parents, transforms as the recipe's own rotation matrices, and the culling
+margins and cutter boxes the recipe computes. The core evaluates it as the recipe's numpy code does, batch for
+batch (the same culling), only without the temporaries. Recipes with a node the core doesn't know (cage, edge,
+damage, band, scatter) give None, and callers use the recipe itself.
+
+The program's distances agree with the recipe's to float rounding, not bit for bit: the recipe rotates points
+with a BLAS matmul and sums with einsum, whose order depends on the CPU (docs/NATIVE_CORE.md "Twin tiers").
+"""
+
+from __future__ import annotations
+
+import json
+
+import numpy as np
+
+from ..core import native
+
+SUPPORTED = {"box", "sphere", "cylinder", "torus", "capsule", "cone", "halfspace", "profile", "polyline", "lattice",
+             "union", "intersect", "subtract", "morph", "groove", "shell", "offset", "displace", "mirror", "array",
+             "radial"}
+
+
+def _recipe(model):
+    return model.recipe() if hasattr(model, "recipe") else model
+
+
+def _xf(t: dict | None):
+    if not t:
+        return None
+    from splatchar.model import sdf
+
+    return {"t": [float(x) for x in t.get("translate", (0, 0, 0))],
+            "r": sdf.rotation_matrix(t["rotate"]).tolist() if "rotate" in t else None,
+            "s": float(t.get("scale", 1.0))}
+
+
+def compile_model(model) -> str | None:
+    """The JSON program for a field, or None when it uses a node the core can't evaluate."""
+    from splatchar.model import sdf
+
+    r = _recipe(model)
+    nodes = r.nodes
+    if r.root is None or any(n["kind"] not in SUPPORTED for n in nodes.values()):
+        return None
+    out: list[dict] = []
+    index: dict[str, int] = {}
+
+    def emit(nid: str) -> int:
+        if nid in index:  # a node shared by two parents is evaluated by each, as the recipe does
+            return index[nid]
+        n = nodes[nid]
+        k = n["kind"]
+        e: dict = {"kind": k}
+        if k == "box":
+            half = 0.5 * np.asarray(n["size"], np.float64)
+            e.update(half=half.tolist(), r=min(float(n.get("round", 0.0)), float(half.min())))
+        elif k == "sphere":
+            e["radius"] = float(n["radius"])
+        elif k == "cylinder":
+            rad, h = float(n["radius"]), float(n["height"])
+            e.update(radius=rad, height=h, r=min(float(n.get("round", 0.0)), rad, 0.5 * h))
+        elif k == "torus":
+            e.update(major=float(n["major"]), minor=float(n["minor"]))
+        elif k == "capsule":
+            e.update(a=[float(x) for x in n["a"]], b=[float(x) for x in n["b"]], radius=float(n["radius"]))
+        elif k == "cone":
+            e.update(radius1=float(n["radius1"]), radius2=float(n["radius2"]), height=float(n["height"]))
+        elif k == "halfspace":
+            nn = np.asarray(n["normal"], np.float64)
+            e.update(n=(nn / np.linalg.norm(nn)).tolist(), offset=float(n.get("offset", 0.0)))
+        elif k == "profile":
+            pts = [[float(a), float(b)] for a, b in n["points"]]
+            if n.get("mode", "extrude") == "revolve":
+                e = {"kind": "revolve", "points": pts}
+            else:
+                e = {"kind": "extrude", "points": pts, "depth": float(n["depth"]), "r": float(n.get("round", 0.0))}
+        elif k == "polyline":
+            e.update(points=[[float(x) for x in v] for v in n["points"]], radius=float(n["radius"]),
+                     closed=bool(n.get("closed", False)))
+        elif k == "lattice":
+            e.update(pattern=n.get("pattern", "gyroid"), cell=float(n["cell"]), thickness=float(n["thickness"]))
+        elif k in ("union", "intersect", "subtract"):
+            ch = list(n["children"])
+            kids = [emit(c) for c in ch]
+            rad = float(n.get("radius", 0.0))
+            blo, bhi = r._bounds_cached(ch[0])
+            margin = 2.0 * rad + 0.005 * float(np.max(bhi - blo)) + 1e-5
+            e.update(children=kids, blend=n.get("blend", "sharp"), radius=rad, margin=margin)
+            if k == "subtract" and len(ch) > 2:
+                e["boxes"] = [[(np.asarray(lo) - margin).tolist(), (np.asarray(hi) + margin).tolist()]
+                              for lo, hi in (r._bounds_cached(c) for c in ch[1:])]
+        elif k in ("morph", "groove"):
+            e["children"] = [emit(c) for c in n["children"]]
+            if k == "morph":
+                e.update(amount=float(n.get("amount", 0.5)), shift=float(n.get("shift", 0.0)))
+            else:
+                e.update(depth=float(n["depth"]), width=float(n["width"]))
+        else:
+            e["child"] = emit(n["child"])
+            if k == "shell":
+                e["half"] = 0.5 * float(n["thickness"])
+            elif k == "offset":
+                e["amount"] = float(n["amount"])
+            elif k == "displace":
+                e.update(amplitude=float(n["amplitude"]), scale=float(n["scale"]), pattern=n.get("pattern", "bumps"))
+            elif k == "mirror":
+                e["axis"] = int(n.get("axis", 0))
+            elif k == "array":
+                step = np.asarray(n["step"], np.float64)
+                e["steps"] = [(i * step).tolist() for i in range(int(n["count"]))]
+            elif k == "radial":
+                cnt, ax = int(n["count"]), int(n.get("axis", 2))
+                mats = []
+                for i in range(cnt):
+                    ang = [0.0, 0.0, 0.0]
+                    ang[ax] = -360.0 * i / cnt
+                    mats.append(sdf.rotation_matrix(ang).tolist())
+                e["mats"] = mats
+        e["xf"] = _xf(n.get("transform"))
+        index[nid] = len(out)
+        out.append(e)
+        return index[nid]
+
+    root = emit(r.root)
+    return json.dumps({"nodes": out, "root": root})
+
+
+def distance(model, program: str | None = None, use_native: bool | None = None):
+    """``distance(p) -> (m,)`` for a field: the compiled program when the core has ``sdf_eval`` and the field
+    compiles, else the recipe (the twin, within rounding)."""
+    if program is None and native.wants("sdf_eval", use_native):
+        program = compile_model(model)
+    if program is not None and native.wants("sdf_eval", use_native):
+        core = native._core
+
+        def run(p):
+            return core.sdf_eval(program, np.ascontiguousarray(np.asarray(p, np.float64).reshape(-1, 3)))
+
+        return run
+    return model.distance
