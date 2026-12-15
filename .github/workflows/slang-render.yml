@@ -1,6 +1,6 @@
-# The Slang renderer (experimental/orrun-render/src/orrunrender/slang) on the local RTX 4090: the FR1 and FR6 film
-# gates against the Warp renderer (converged FLIP within Warp's noise floor, >= 3x samples/s on 10k instances, cold
-# compile < 60 s; tools/slang/gate.py fails the job), plus 1080p frame in a Qt native surface, SlangPy host
+# The Slang renderer (experimental/orrun-render/src/orrunrender/slang) on the local RTX 4090: the FR1-FR6 gates
+# (same seed as the retired Warp renderer's frozen pictures, speed budgets on 10k instances and the film skin ball,
+# cold compile < 60 s; tools/slang/gate.py fails the job), plus 1080p frame in a Qt native surface, SlangPy host
 # overhead, the app checks (headless render_picture, device rebuild, PyInstaller-frozen app) and the D3D12
 # portability check (printed, not gated: Vulkan ships). The lavapipe software-fallback test is in renderer-tests.
 name: slang-render
@@ -10,13 +10,13 @@ on:
     branches: [main]
     paths:
       - experimental/orrun-render/src/orrunrender/slang/**
-      - experimental/orrun-render/src/orrunrender/*.py  # the Warp reference and the host helpers film.py imports
+      - experimental/orrun-render/src/orrunrender/*.py  # the host helpers the Slang renderer imports
       - experimental/orrun-render/tools/slang/**
       - .github/workflows/slang-render.yml
   pull_request:  # same-repo PRs only (self-hosted runner), see the job's if
     paths:
       - experimental/orrun-render/src/orrunrender/slang/**
-      - experimental/orrun-render/src/orrunrender/*.py  # the Warp reference and the host helpers film.py imports
+      - experimental/orrun-render/src/orrunrender/*.py  # the host helpers the Slang renderer imports
       - experimental/orrun-render/tools/slang/**
       - .github/workflows/slang-render.yml
   workflow_dispatch:
@@ -137,9 +137,9 @@ jobs:
           else PY=$(command -v python3.13 || command -v python3); "$PY" -m venv .svenv; fi
           if [ -x .svenv/Scripts/python.exe ]; then VPY=$PWD/.svenv/Scripts/python.exe; else VPY=$PWD/.svenv/bin/python; fi
           "$VPY" -m pip install -q -U pip
-          "$VPY" -m pip install -q -e experimental/orrun-render "warp-lang==1.20.1" flip-evaluator scipy
+          "$VPY" -m pip install -q -e "experimental/orrun-render[dev]" flip-evaluator
           if [ "$RUNNER_OS" = "Windows" ]; then "$VPY" -m pip install -q "PySide6-Essentials>=6.8" "pyinstaller>=6.10"; fi
-          "$VPY" -m pip list 2>/dev/null | grep -i -E "warp|slang|pyside|numpy|flip|scipy|pyinstaller"
+          "$VPY" -m pip list 2>/dev/null | grep -i -E "slang|pyside|numpy|flip|scipy|pyinstaller"
           echo "VPY=$VPY" >> "$GITHUB_ENV"
           echo "PYTHONPATH=$(pwd -W 2>/dev/null || pwd)/src" >> "$GITHUB_ENV"
       - name: Hardware Vulkan adapter (not lavapipe)
@@ -165,8 +165,6 @@ jobs:
           ONLY: ${{ inputs.only || 'flip,film,speed,compile,qt,host,app' }}  # typed values reach scripts as env only
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then APIS=vulkan,d3d12; else APIS=vulkan; ONLY=$(echo "$ONLY" | sed 's/,\?qt//'); fi
-          # Warp reference pictures kept on the runner between runs, reused while the Warp sources are unchanged
-          export SLANG_BENCH_REF_CACHE="$RUNNER_TOOL_CACHE/orrun-slang-refs"
           "$VPY" bench.py "$GITHUB_WORKSPACE/slang-out" --apis "$APIS" --only "$ONLY"
       - name: D3D12 portability compile-check (diagnostics, not a gate)
         if: always() && runner.os == 'Windows' && inputs.cmd == ''

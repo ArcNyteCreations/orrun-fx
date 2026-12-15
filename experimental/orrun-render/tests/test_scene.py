@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from orrunrender.scene import Camera, Gaussians, Scene, quad, quat_to_matrix
+from orrunrender.scene import Gaussians, Scene, quad, quat_to_matrix
 from orrunrender.bench import scenes as S
 
 

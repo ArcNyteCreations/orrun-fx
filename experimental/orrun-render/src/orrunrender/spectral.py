@@ -157,3 +157,11 @@ def emission_rgb(material) -> np.ndarray:
     if material.blackbody_k > 0 and max(material.emission) > 0:
         return blackbody_srgb(material.blackbody_k, max(material.emission))
     return np.asarray(material.emission, dtype=np.float64)
+
+
+def radius_spectra(radius_rgb) -> tuple[np.ndarray, np.ndarray]:
+    """Subsurface mean free paths (n, 3 RGB) as smooth spectra: sigmoid-polynomial coefficients of the
+    radius divided by its largest channel, and that largest channel (spectral renders only)."""
+    r = np.atleast_2d(np.asarray(radius_rgb, dtype=np.float64))
+    k = r.max(axis=1)
+    return uplift(r / k[:, None]), k

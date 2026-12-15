@@ -1,5 +1,5 @@
 # Orrun Render (experimental/orrun-render) tests on GitHub's Linux runners, CPU only (the Slang renderer runs on
-# Mesa lavapipe, its software fallback, against the Warp renderer on CPU).
+# Mesa lavapipe, its software fallback, against the retired Warp renderer's frozen pictures, tests/warp_ref.py).
 # Kept apart from the main suite on purpose: they run only when the renderer's folder changes, and the
 # main tests never look inside experimental/ (see experimental/orrun-render/README.md).
 name: renderer-tests
@@ -32,11 +32,6 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: "3.13"  # bpy 5.3 wheels are for Python 3.13
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
-        with:
-          path: ${{ runner.temp }}/warp-cache
-          key: renderer-warp-${{ runner.os }}-${{ hashFiles('experimental/orrun-render/src/**/*.py') }}
-          restore-keys: renderer-warp-${{ runner.os }}-
       - name: Install
         run: |
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.*
@@ -44,10 +39,9 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 install -y -q libxi6 libxxf86vm1 libxfixes3 libxrender1 libxkbcommon0 libsm6 libgl1 libegl1 \
             mesa-vulkan-drivers libvulkan1  # lavapipe: the Slang renderer's software fallback (tests/test_slang.py)
           python -m pip install -q -U pip
-          python -m pip install -q -e ".[dev,bench]" scipy  # scipy: orrunfx.unified (tile bake) for the Slang tests
+          python -m pip install -q -e ".[dev,bench]"
       - name: Tests
         env:
-          WARP_CACHE_PATH: ${{ runner.temp }}/warp-cache
           # the Slang renderer builds the shared brick page table with orrunfx.unified.layout (docs/BRICK_LAYOUT.md)
           PYTHONPATH: ${{ github.workspace }}/src
         run: python -m pytest -q -p no:cacheprovider --durations=10 --timeout=600 --timeout-method=thread

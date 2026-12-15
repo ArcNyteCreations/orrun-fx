@@ -1,5 +1,5 @@
-"""Software fallback correctness: the Slang renderer on Mesa lavapipe (CPU Vulkan) against the Warp renderer on
-CPU, same seed. Runs on a hosted Linux job (no GPU). Lavapipe is the shipped software fallback, so the same
+"""Software fallback correctness: the Slang renderer on Mesa lavapipe (CPU Vulkan) against the retired Warp
+renderer's frozen CPU pictures (tests/warp_ref.py), same seed. Runs on a hosted Linux job (no GPU). Lavapipe is the shipped software fallback, so the same
 shaders must give the same pictures there."""
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import os
 
 import numpy as np
 import pytest
+from warp_ref import warp_ref, warp_img
 
 spy = pytest.importorskip("slangpy")
 
@@ -22,12 +23,19 @@ def _vulkan_ok() -> bool:
 pytestmark = pytest.mark.skipif(not _vulkan_ok(), reason="no Vulkan device (install mesa-vulkan-drivers)")
 
 
-def _pair(scene, spp=16, **kw):
-    from orrunrender.render import Renderer
+def _warp(scene, spp, kw):
+    """What render.py's Renderer on the CPU gave (frozen: tests/warp_ref.py)."""
+    def make():
+        from orrunrender.render import Renderer
 
+        return Renderer(scene, device="cpu", **kw).render(spp, seed=3)
+    return make
+
+
+def _pair(key, scene, spp=16, **kw):
     from orrunrender.slang import SlangRenderer
 
-    w = Renderer(scene, device="cpu", **kw).render(spp, seed=3)
+    w = warp_img(key, _warp(scene, spp, kw))
     s = SlangRenderer(scene, "vulkan", **kw).render(spp, seed=3)
     return w, s
 
@@ -40,7 +48,7 @@ def _fr1(mat):
 
 @pytest.mark.parametrize("mat", ["diffuse", "glossy"])
 def test_fr1_matches_warp(mat):
-    w, s = _pair(_fr1(mat))
+    w, s = _pair(f"fr1_{mat}", _fr1(mat))
     assert w.shape == s.shape
     assert abs(float(w.mean()) - float(s.mean())) < 1e-4
     # same sample streams: all but a few tie-break pixels agree
@@ -53,7 +61,7 @@ def test_tiles_match_warp():
 
     sc = FM.shot_scene([("hard", FM.bake_all(u0_bricks("hard")), None)], 48, (1.3, -1.1, 0.9), (0, 0, 0))
     for filt in ("bilinear", "catmull-rom"):
-        w, s = _pair(sc, 8, field_filter=filt)
+        w, s = _pair(f"fr2_tiles_{filt}", sc, 8, field_filter=filt)
         assert float((np.abs(w - s).max(-1) > 1e-3).mean()) < 0.005, filt
 
 
@@ -98,12 +106,10 @@ def test_shared_device_picks_lavapipe_here():
 
 
 # -- film mode (FilmRenderer): render.py's film path, same seed, same sample streams -----------------------------------
-def _film(scene, spp=4, tie=0.005, **kw):
-    from orrunrender.render import Renderer
-
+def _film(key, scene, spp=4, tie=0.005, **kw):
     from orrunrender.slang import FilmRenderer
 
-    w = Renderer(scene, device="cpu", **kw).render(spp, seed=3)
+    w = warp_img(key, _warp(scene, spp, kw))
     s = FilmRenderer(scene, "vulkan", **kw).render(spp, seed=3)
     assert w.shape == s.shape
     assert abs(float(w.mean()) - float(s.mean())) < 2e-3 * max(float(w.mean()), 1e-3)
@@ -115,7 +121,7 @@ def _film(scene, spp=4, tie=0.005, **kw):
 def test_film_meshes_and_emissive_light():
     from orrunrender.bench import scenes as S
 
-    _film(S.cornell(32, 32, 4))
+    _film("film_cornell", S.cornell(32, 32, 4))
 
 
 def test_film_lamps_and_principled():
@@ -123,7 +129,7 @@ def test_film_lamps_and_principled():
     tree, where acos/asin rounding can send a few paths to another light (unbiased): hence the looser tie share."""
     from orrunrender.bench import scenes as S
 
-    _film(S.lamps(48, 32, 4), tie=0.02)
+    _film("film_lamps", S.lamps(48, 32, 4), tie=0.02)
 
 
 def _sky(res=24):
@@ -141,7 +147,7 @@ def test_film_field_subsurface_and_skin_tiles():
     s = _sky()
     m = s.add_material(albedo=(0.8, 0.45, 0.2), subsurface=1.0, subsurface_radius=(0.3, 0.12, 0.06))
     s.add_field("ball", S.field_sphere((0, 0, 0), 0.7, 0.7 / 24), m)
-    _film(s)
+    _film("film_field_sss", s)
     # a fair-skin material under dark-skin tiles (FR6 per-surface skin, f16 tiles)
     s = _sky()
     s.unit_scale = 0.01
@@ -153,7 +159,7 @@ def test_film_field_subsurface_and_skin_tiles():
                     ("skin_derm", (t.blood, t.oxygenation, t.scatter))):
         FT.bake(bs, FT.TileChannel(name, "f16", 8, "skin", v), lambda q, _n, v=v: np.tile(v, (len(q), 1)), p, n)
     s.add_field("ball", bs, m)
-    _film(s)
+    _film("film_skin_tiles", s)
 
 
 def test_film_recipe_relief():
@@ -176,7 +182,7 @@ def test_film_recipe_relief():
               environment=(0.8, 0.8, 0.8), max_bounces=3)
     s.unit_scale = 1e-3
     s.add_field("ball", bs, s.add_material(albedo=(0.7, 0.5, 0.4)))
-    _film(s)
+    _film("film_relief", s)
     # C2: a crease across the lit face, and skin whose colour follows the relief (recipe.colour_coupling)
     x = np.linspace(-2.5, 2.5, 9)
     z = 0.4 + 0.3 * x
@@ -185,7 +191,7 @@ def test_film_recipe_relief():
     from orrunrender.skin import PRESETS
 
     s.materials[-1].skin = PRESETS["fair"]
-    _film(s)
+    _film("film_relief_crease_skin", s)
 
 
 def test_film_volume():
@@ -198,7 +204,7 @@ def test_film_volume():
     s.materials[0].albedo = (0, 0, 0)
     s.environment = (0.2, 0.2, 0.2)
     s.add_volume(Volume(g, color=(0.8, 0.7, 0.6), blackbody=0.5, temperature=1200.0))
-    _film(s)
+    _film("film_volume", s)
 
 
 def test_film_hero_instances():
@@ -214,28 +220,40 @@ def test_film_hero_instances():
     s = Scene(camera=Camera(position=(0, 4, 0.2), target=(0, 0, 0.2), fov_deg=35, width=32, height=32))
     s.environment = (1.0, 1.0, 1.0)
     asm.add_to(s)
-    w, _ = _film(s)
+    w, _ = _film("film_heroes", s)
     assert (w.max(-1) < 0.95).mean() > 0.2  # the ball is in view
 
 
 def test_film_render_layers_match_warp():
     """Blender's passes (orrunrender.aov.render_layers) from the Slang film path: data passes and Cryptomatte exact,
     light passes within the light-tree tie share, and they still add up to Combined."""
-    from orrunrender.aov import render_layers as warp_layers
+    import json
+
     from orrunrender.bench import scenes as S
 
     from orrunrender.slang.aov import render_layers
 
     sc = S.lamps(48, 32, 3)
-    a = warp_layers(sc, 4, seed=3, device="cpu")
+
+    def make():
+        from orrunrender.aov import render_layers as warp_layers
+
+        a = warp_layers(sc, 4, seed=3, device="cpu")
+        out = {f"p_{k}": v[0] for k, v in a.passes.items()}
+        for k, (ranks, manifest) in a.crypto.items():
+            out[f"c_{k}"] = ranks
+            out[f"m_{k}"] = np.array(json.dumps(manifest, sort_keys=True))
+        return out
+    a = warp_ref("film_render_layers", make)
     b = render_layers(sc, 4, seed=3)
-    assert a.passes.keys() == b.passes.keys()
+    assert {k[2:] for k in a if k.startswith("p_")} == set(b.passes.keys())
     for k in ("Depth", "Normal", "Position", "AO", "DiffCol", "GlossCol", "TransCol", "Vector"):
-        assert np.allclose(a[k], b[k], atol=1e-4), k
-    for k in a.crypto:
-        assert np.array_equal(a.crypto[k][0], b.crypto[k][0]) and a.crypto[k][1] == b.crypto[k][1], k
+        assert np.allclose(a[f"p_{k}"], b[k], atol=1e-4), k
+    for k in (k[2:] for k in a if k.startswith("c_")):
+        assert np.array_equal(a[f"c_{k}"], b.crypto[k][0]), k
+        assert json.loads(str(a[f"m_{k}"])) == b.crypto[k][1], k
     for k in ("Combined", "DiffDir", "DiffInd", "GlossDir", "GlossInd"):
-        assert float((np.abs(a[k] - b[k]).max(-1) > 1e-3).mean()) < 0.02, k
+        assert float((np.abs(a[f"p_{k}"] - b[k]).max(-1) > 1e-3).mean()) < 0.02, k
     lp = b
     total = sum(lp[f"{c}Col"] * (lp[f"{c}Dir"] + lp[f"{c}Ind"]) for c in ("Diff", "Gloss", "Trans"))
     total = total + lp["VolumeDir"] + lp["VolumeInd"] + lp["Emit"] + lp["Env"]
@@ -251,7 +269,7 @@ def test_film_spectral():
     from orrunrender.scene import Camera, Scene
     from orrunrender.volume import Grid, Volume
 
-    _film(S.materials(48, 32, 4), spectral=True)
+    _film("film_spectral_materials", S.materials(48, 32, 4), spectral=True)
     s = _sky()
     s.unit_scale = 0.01
     m = s.add_material(albedo=(0.8, 0.6, 0.5), skin=PRESETS["fair"])
@@ -262,11 +280,11 @@ def test_film_spectral():
                     ("skin_derm", (t.blood, t.oxygenation, t.scatter))):
         FT.bake(bs, FT.TileChannel(name, "f16", 8, "skin", v), lambda q, _n, v=v: np.tile(v, (len(q), 1)), p, n)
     s.add_field("ball", bs, m)
-    _film(s, spectral=True)
+    _film("film_spectral_skin_tiles", s, spectral=True)
     tiles = np.array([[i, j, k] for i in range(2) for j in range(2) for k in range(2)])
     g = Grid(tiles, np.full((8, 8, 8, 8), 0.5, np.float32), 0.0625, (-0.5 + 0.03125,) * 3)
     s = Scene(camera=Camera(position=(0, -3, 0), target=(0, 0, 0), fov_deg=30, width=24, height=24))
     s.materials[0].albedo = (0, 0, 0)
     s.environment = (0.2, 0.2, 0.2)
     s.add_volume(Volume(g, color=(0.8, 0.7, 0.6), blackbody=0.5, temperature=1200.0))
-    _film(s, spectral=True)
+    _film("film_spectral_volume", s, spectral=True)

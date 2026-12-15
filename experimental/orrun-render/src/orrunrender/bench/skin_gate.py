@@ -133,13 +133,13 @@ def slab_lab(params: np.ndarray, spp: int, seed: int = 7, device: str = "cpu", r
     """Lab (D65, white sky) of a flat, thick skin slab (``scenes.skin_slab``, the slab checked against Mitsuba) for
     each parameter row (n, 6; NAMES order = SkinParams order): spectral render, the frame's mean, the same seed for
     every row (common random numbers)."""
-    from .. import Renderer
+    from ..slang.film import FilmRenderer
     from .scenes import skin_slab
 
     out = []
     for row in np.atleast_2d(params):
         s = skin_slab(SkinParams(*[float(x) for x in row]), res)
-        r = Renderer(s, device=device, spectral=True)
+        r = FilmRenderer(s, spectral=True)
         r.render(spp, seed=seed)
         rgb = r.image("srgb").reshape(-1, 3).mean(0)
         out.append(M.srgb_to_lab(rgb))

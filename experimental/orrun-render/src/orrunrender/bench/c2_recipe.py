@@ -131,11 +131,10 @@ def shade(t, nrm, view, px: int) -> np.ndarray:
 
 
 def trace(bs, xf, org, d, device="cpu"):
-    from orrunrender import field_gpu as G
     from orrunrender.scene import FieldInstance
+    from orrunrender.slang.probe import trace_rays
 
-    up = G.FieldUpload([FieldInstance("f", bs, np.asarray(xf, np.float64), 0)], device)
-    t, _k, n = G.trace_rays(up, org, d, device=device)
+    t, _k, n = trace_rays([FieldInstance("f", bs, np.asarray(xf, np.float64), 0)], org, d)
     return t, n
 
 

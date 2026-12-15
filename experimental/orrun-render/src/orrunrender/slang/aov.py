@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """``render_layers`` on Slang: the beauty, light passes and light groups from ``FilmRenderer(passes=True)`` plus the
-first-hit data passes (aov.slang, render.py's aov_kernel), assembled into Blender's passes by the same code as the
-Warp path (``orrunrender.aov._assemble``), so ``write_blender_exr`` writes the same multilayer EXR."""
+first-hit data passes (aov.slang), assembled into Blender's
+passes by ``orrunrender.aov._assemble`` for ``write_blender_exr``."""
 from __future__ import annotations
 
 import math
@@ -15,7 +15,8 @@ from .renderer import BUF, DISPATCH_W
 
 def render_layers(scene, spp: int, seed: int = 0, api: str = "vulkan", device=None, space: str = "srgb",
                   ao_distance: float = 1.0, transparent: bool = False, chunk: int = 16):
-    """As ``orrunrender.aov.render_layers`` (no splats: they are import/export only)."""
+    """The beauty image and Blender's passes (``orrunrender.aov``'s pass list) as a ``Layers`` for
+    ``write_blender_exr``. No splats (import/export only); RGB only."""
     from ..aov import _assemble, _CryptoAccum, field_motion
 
     r = FilmRenderer(scene, api, device=device, passes=True)

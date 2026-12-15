@@ -121,3 +121,16 @@ def tables(unit_scale: float = 1.0) -> np.ndarray:
     cols = [mua_baseline(LAMBDA), mua_eumelanin(LAMBDA), mua_pheomelanin(LAMBDA),
             mua_blood(LAMBDA, 1.0), mua_blood(LAMBDA, 0.0), musp_dermis(LAMBDA)]
     return (np.stack(cols, axis=1) * k).astype(np.float32)
+
+
+def skin_arrays(skins, unit_scale: float) -> tuple[np.ndarray, np.ndarray]:
+    """Per-material biophysical skin parameters for the shaders (zeros = not skin): a = (melanin, eumelanin,
+    blood, oxygenation), b = (epidermis thickness in scene units, scatter multiplier, on)."""
+    a = np.zeros((max(len(skins), 1), 4), dtype=np.float32)
+    b = np.zeros((max(len(skins), 1), 3), dtype=np.float32)
+    for i, p in enumerate(skins):
+        if p is None:
+            continue
+        a[i] = (p.melanin, p.eumelanin, p.blood, p.oxygenation)
+        b[i] = (p.epidermis_mm * 1e-3 / unit_scale, p.scatter, 1.0)
+    return a, b

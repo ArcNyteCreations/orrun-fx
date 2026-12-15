@@ -14,6 +14,7 @@ from __future__ import annotations
 import math
 import os
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -116,6 +117,17 @@ def page_table(bs):
         return build_np([c0], t0, c0.max(0) - t0 + 1, ec), 1
 
 
+@dataclass
+class RenderStats:
+    samples: int
+    seconds: float
+    device: str
+
+    @property
+    def samples_per_second(self) -> float:
+        return self.samples / self.seconds if self.seconds > 0 else 0.0
+
+
 class SlangRenderer:
     """``api``: "vulkan" or "d3d12". Accepts scenes of field instances, materials (Lambert or Principled, no
     emission or subsurface), one optional sun and the constant environment."""
@@ -123,10 +135,10 @@ class SlangRenderer:
     def __init__(self, scene, api: str = "vulkan", device=None, field_normals: str = "smooth",
                  field_seam: float | None = None, field_ao: bool = False, field_filter: str | None = None):
         from orrunrender import field as F
-        from orrunrender import field_gpu as G
+        from orrunrender import field_layout as G
         from orrunrender import field_tiles as FT
         from orrunrender import principled as P
-        from orrunrender.render import SOBOL_DIRECTIONS
+        from orrunrender.lights import SOBOL_DIRECTIONS
 
         self._check(scene)
         self.api = api
@@ -414,6 +426,17 @@ class SlangRenderer:
         self.seconds += time.perf_counter() - t0
         self.samples += spp
         return self.image() if _image else None
+
+    def render_for(self, seconds: float, seed: int = 0, chunk: int = 4) -> np.ndarray:
+        """Renders until ``seconds`` of wall time have passed (equal-time comparisons)."""
+        t_end = time.perf_counter() + seconds
+        while time.perf_counter() < t_end:
+            self.render(chunk, seed=seed, chunk=chunk, _image=False)
+        return self.image()
+
+    @property
+    def stats(self) -> RenderStats:
+        return RenderStats(self.samples, self.seconds, f"{self.api}:{self.dev.info.adapter_name}")
 
     def image(self) -> np.ndarray:
         a = self.accum.to_numpy().view(np.float32).reshape(self.height, self.width, 4)[..., :3]

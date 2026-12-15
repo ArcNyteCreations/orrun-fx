@@ -137,7 +137,7 @@ class FilmRenderer(SlangRenderer):
         from .. import principled as principled_mod
         from .. import skin as skin_mod
         from .. import spectral as sp
-        from ..render import _skin_arrays, build_light_tree
+        from ..lights import build_light_tree
 
         a = empty_arrays()
         geo = self._geo
@@ -173,16 +173,16 @@ class FilmRenderer(SlangRenderer):
                 a["g_light_tri"] = light_idx.astype(np.int32)
                 lv = verts[tris[light_idx]]
                 lt = build_light_tree(lv.mean(1), lv.min(1), lv.max(1), pmf[light_idx].astype(np.float64), len(tris),
-                                      light_idx.astype(np.int64), "cpu")
-                a["g_lt_lo"] = _f4(lt.lo.numpy())
-                a["g_lt_hi"] = _f4(lt.hi.numpy())
-                a["g_lt_power"] = lt.power.numpy().astype(np.float32)
-                link = np.zeros((len(lt.child_a.numpy()), 4), np.int32)
-                link[:, 0], link[:, 1], link[:, 2] = lt.child_a.numpy(), lt.child_b.numpy(), lt.parent.numpy()
+                                      light_idx.astype(np.int64))
+                a["g_lt_lo"] = _f4(lt["lo"])
+                a["g_lt_hi"] = _f4(lt["hi"])
+                a["g_lt_power"] = lt["power"]
+                link = np.zeros((len(lt["child_a"]), 4), np.int32)
+                link[:, 0], link[:, 1], link[:, 2] = lt["child_a"], lt["child_b"], lt["parent"]
                 a["g_lt_link"] = link
                 self.lt_depth = _tree_depth(link[:, 2])
-                a["g_lt_leaf_of"] = lt.leaf_of.numpy().astype(np.int32)
-                a["g_lt_light_of_tri"] = lt.light_of_tri.numpy().astype(np.int32)
+                a["g_lt_leaf_of"] = lt["leaf_of"]
+                a["g_lt_light_of_tri"] = lt["light_of_tri"]
         else:
             self.n_lights = 0
         # materials: emission, light groups, spots, subsurface, skin
@@ -208,7 +208,7 @@ class FilmRenderer(SlangRenderer):
                 sss[i, 2] = m.bsdf.roughness ** 2
         a["g_mat_sss"] = sss
         a["g_mat_sss_r"] = _f4([m.subsurface_radius for m in ms])
-        ska, skb = _skin_arrays([m.skin for m in ms], us)
+        ska, skb = skin_mod.skin_arrays([m.skin for m in ms], us)
         a["g_mat_ska"] = ska.astype(np.float32)
         a["g_mat_skb"] = _f4(skb)
         tab = skin_mod.tables(us)
@@ -249,8 +249,7 @@ class FilmRenderer(SlangRenderer):
         """render.py's spectral uploads: reflectance and emitter spectra (sigmoid-polynomial coefficients), the
         subsurface radius spectra, tints, the sun and environment, the CIE tables and the field texels' spectra."""
         from .. import spectral as sp
-        from ..field_gpu import uplift_texels
-        from ..render import radius_spectra
+        from ..field_layout import uplift_texels
 
         ms = scene.materials
         a["g_mat_refl"] = _f4(sp.uplift([m.albedo for m in ms]))
@@ -267,7 +266,7 @@ class FilmRenderer(SlangRenderer):
                 info[i, 1] = 1
                 espec[i] = (*c[0], k[0] * sp.d65_norm())
         a["g_mat_espec"] = espec
-        rc, rk = radius_spectra(np.array([m.subsurface_radius for m in ms], np.float64))
+        rc, rk = sp.radius_spectra(np.array([m.subsurface_radius for m in ms], np.float64))
         a["g_mat_sss_rc"] = np.concatenate([rc, rk[:, None]], 1).astype(np.float32)
         pms = [m.bsdf for m in ms if m.bsdf is not None]
         for name, key in (("g_p_spec", "specular_tint"), ("g_p_coat", "coat_tint"), ("g_p_sheen", "sheen_tint")):
@@ -300,7 +299,7 @@ class FilmRenderer(SlangRenderer):
         """FR6 field data: float tile channels (skin, recipe), relief bounds and singular points, hero instances and
         the coarser levels their point reads need."""
         from .. import field as F
-        from .. import field_gpu as G
+        from .. import field_layout as G
         from .. import field_tiles as FT
         from .. import recipe as recipe_mod
 
@@ -460,7 +459,7 @@ class FilmRenderer(SlangRenderer):
         self.has_vol = bool(vols)
         if not vols:
             return
-        t = volume_mod.upload(vols[0], us, "cpu")
+        t = volume_mod.upload(vols[0], us)
         v = np.zeros(1, VOL_DT)
         if t.n:
             v["org"] = (*t.org, t.inv_vs)
@@ -472,12 +471,12 @@ class FilmRenderer(SlangRenderer):
             v["sac_c"] = (*t.sac_c, t.t_scale)
             v["tint"] = (*t.tint, t.t_off)
             v["tint_c"] = (*t.tint_c, t.escale)
-            a["g_vol_leaf"] = t.leaf.numpy().astype(np.int32)
-            a["g_vol_maj"] = t.maj.numpy().astype(np.float32)
-            a["g_vol_dens"] = t.dens.numpy().astype(np.float32)
-            a["g_vol_temp"] = t.temp.numpy().astype(np.float32)
-            a["g_vol_flame"] = t.flame.numpy().astype(np.float32)
-            a["g_bb_tab"] = np.asarray(t.bb_tab.numpy(), np.float32).reshape(-1, 4)
+            a["g_vol_leaf"] = t.leaf.astype(np.int32)
+            a["g_vol_maj"] = t.maj.astype(np.float32)
+            a["g_vol_dens"] = t.dens.astype(np.float32)
+            a["g_vol_temp"] = t.temp.astype(np.float32)
+            a["g_vol_flame"] = t.flame.astype(np.float32)
+            a["g_bb_tab"] = np.asarray(t.bb_tab, np.float32).reshape(-1, 4)
         a["g_vol"] = v
 
     # -- acceleration structures ------------------------------------------------------------------------------------

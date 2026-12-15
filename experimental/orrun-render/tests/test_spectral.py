@@ -4,9 +4,7 @@ import numpy as np
 import pytest
 
 from orrunrender import spectral as sp
-from orrunrender.bench import scenes as S
 from orrunrender.exr import write_exr
-from orrunrender.render import Renderer
 
 
 def test_uplift_round_trips_rgb():
@@ -44,19 +42,6 @@ def test_blackbody_normalised_to_luminance_and_warm():
     assert rgb[0] > rgb[1] > rgb[2]  # tungsten is orange
 
 
-def test_spectral_furnace(device):
-    img = Renderer(S.furnace("mesh", 1.0, 16, 16), device=device, spectral=True).render(1024, chunk=256)
-    assert np.allclose(img.mean(axis=(0, 1)), 1.0, atol=0.01)
-
-
-def test_spectral_matches_rgb_for_one_bounce_under_white_light(device):
-    """Under D65 light, one diffuse bounce must give the patch colour back (uplift round trip)."""
-    s = S.chart(48, 32, "d65", max_bounces=0)
-    a = Renderer(s, device=device, spectral=True).render(1024, chunk=256)
-    b = Renderer(s, device=device).render(1024, chunk=256)
-    assert abs(a.mean() / b.mean() - 1) < 0.01
-
-
 def test_exr_writer(tmp_path):
     img = np.random.default_rng(0).random((4, 6, 3)).astype(np.float32)
     path = tmp_path / "x.exr"
@@ -70,31 +55,3 @@ def test_exr_writer(tmp_path):
     assert np.array_equal(px, img)
 
 
-@pytest.mark.mitsuba
-@pytest.mark.parametrize("light", ["d65", "a"])
-def test_chart_matches_mitsuba(device, light):
-    pytest.importorskip("mitsuba")
-    from orrunrender.bench import mitsuba as MB
-    from orrunrender.bench.run import chart_delta_e
-
-    s = S.chart(72, 48, light)
-    ref = MB.render(s, spp=1024, seed=1).image
-    ours = Renderer(s, device=device, spectral=True).render(1024, chunk=256)
-    de = chart_delta_e(ours, ref, s)
-    assert de.mean() < 1.0, de
-    if light == "a":  # an RGB renderer (like Cycles) gets tungsten light visibly wrong
-        rgb = Renderer(s, device=device).render(256, chunk=256)
-        assert chart_delta_e(rgb, ref, s).mean() > 2.0
-
-
-@pytest.mark.mitsuba
-def test_cornell_matches_mitsuba(device):
-    pytest.importorskip("mitsuba")
-    from orrunrender.bench import mitsuba as MB
-
-    s = S.cornell(32, 32)
-    ref = MB.render(s, spp=1024, seed=1).image
-    ours = Renderer(s, device=device, spectral=True).render(1024, chunk=256)
-    assert abs(ours.mean() / ref.mean() - 1) < 0.02
-    blk = lambda x: x.reshape(4, 8, 4, 8, 3).mean(axis=(1, 3)).sum(-1)  # noqa: E731
-    assert np.all(np.abs(blk(ours) / blk(ref) - 1) < 0.08)

@@ -1,10 +1,9 @@
-"""The FR1 gates on the 4090 report (bench.py's report.json): fails the job when one breaks. Vulkan only (the
-shipped target); D3D12 numbers are printed, not gated.
-- quality: Slang's FLIP against the 4096-spp Warp reference stays within Warp's own noise floor (+2%, +1e-4), for
-  the FR1-FR3 cases (and the FR6 film cases when bench ran them on CUDA, SLANG_BENCH_FILM_CUDA=1)
-- film: FilmRenderer with the same seed as Warp on CPU: mean within 2e-3, tie pixels under 0.5% (2% with the
-  light tree), for meshes, lamps, skin SSS + tiles, volume and spectral
-- speed: >= 3x Warp samples/s on the 10k-instance 1080p scene
+"""The Slang renderer's gates on the 4090 report (bench.py's report.json): fails the job when one breaks. Vulkan only
+(the shipped target); D3D12 numbers are printed, not gated.
+- quality: tests/test_slang.py's FR1-FR3 and film cases pass on this GPU (same seed as the retired Warp renderer's
+  frozen pictures: mean within 2e-3, tie pixels under 0.5%, 2% with the light tree)
+- speed: the 10k-instance 1080p scene and the 1080p film skin ball stay within their budgets (the 4090 numbers when
+  Warp retired, plus headroom for a busy pod: SPEED_BUDGET_MS)
 - compile: cold compile of the whole renderer to its first frame < 60 s"""
 from __future__ import annotations
 
@@ -12,41 +11,35 @@ import json
 import sys
 from pathlib import Path
 
+# ms per sample per pixel at 1920x1080 on an RTX 4090 (runs 49488278766 and 49663426236: 8.7 and 116 ms) x 1.5
+SPEED_BUDGET_MS = {"instanced_10000_1080p": 13.0, "film_skin_ball_1080p": 175.0}
+
 
 def main() -> int:
     rep = json.loads(Path(sys.argv[1]).read_text())
     bad = []
-    flip = rep.get("flip")
-    if not isinstance(flip, list):
-        bad.append(f"flip: no rows ({(flip or {}).get('error')})")
-        flip = []
+    frozen = (rep.get("flip") or {}).get("frozen") or {}
+    if "flip" in rep and (frozen.get("returncode") != 0 or not frozen.get("passed")):
+        bad.append(f"quality: frozen-picture checks {frozen.get('summary') or frozen.get('error') or rep.get('flip')}"
+                   f" failed {frozen.get('failed')}")
+    speeds = {r.get("case"): r for r in rep.get("speed") or [] if isinstance(r, dict)}
     film = rep.get("film") or {}
-    if "film" in rep and not film.get("flip"):
-        bad.append(f"film: no rows ({film.get('error')})")
-    for row in film.get("flip") or []:  # same seed against Warp on CPU
-        mr, ties = row.get("vulkan_same_seed_mean_rel"), row.get("vulkan_same_seed_ties")
-        if mr is None or ties is None:
-            bad.append(f"film {row.get('case')}: missing ({row.get('vulkan_error') or row.get('error')})")
-        elif mr >= 2e-3 or ties >= row["same_seed_tie_max"]:
-            bad.append(f"film {row['case']}: same seed mean {mr:.2e} (< 2e-3), ties {ties:.4f} "
-                       f"(< {row['same_seed_tie_max']})")
-    film_cuda = [r for r in film.get("flip") or [] if "warp_noise_floor" in r]
-    for row in flip + film_cuda:
-        floor, got = row.get("warp_noise_floor"), row.get("vulkan_vs_ref")
-        if floor is None or got is None:
-            bad.append(f"flip {row.get('case')}: missing ({row.get('vulkan_error') or row.get('error')})")
-        elif got > floor * 1.02 + 1e-4:
-            bad.append(f"flip {row['case']}: {got:.5f} > Warp floor {floor:.5f}")
-    inst = [r for r in rep.get("speed", []) if r.get("case", "").startswith("instanced")]
-    x = inst[0].get("vulkan_x_warp") if inst else None
-    if x is None or x < 3.0:
-        bad.append(f"speed: 10k instances {x} x Warp (< 3)")
+    if "film" in rep:
+        speeds["film_skin_ball_1080p"] = film.get("speed") or {"error": film.get("error")}
+    for case, budget in SPEED_BUDGET_MS.items():
+        if ("film" if case.startswith("film") else "speed") not in rep:  # section not run (bench --only)
+            continue
+        ms = (speeds.get(case) or {}).get("vulkan_ms_per_spp")
+        if ms is None or ms > budget:
+            bad.append(f"speed: {case} {ms} ms/spp (budget {budget})")
     cold = (rep.get("compile", {}).get("vulkan_cold") or {}).get("to_first_frame_s")
-    if cold is None or cold >= 60.0:
+    if "compile" in rep and (cold is None or cold >= 60.0):
         bad.append(f"compile: cold {cold} s (>= 60)")
     for b in bad:
         print("GATE FAIL", b)
-    print("GATES", "FAIL" if bad else "PASS", f"(instanced {x and round(x, 1)}x, cold {cold and round(cold, 1)} s)")
+    inst = (speeds.get("instanced_10000_1080p") or {}).get("vulkan_ms_per_spp")
+    print("GATES", "FAIL" if bad else "PASS", f"(frozen {frozen.get('passed')} passed, 10k instances {inst and round(inst, 2)}"
+          f" ms/spp, cold {cold and round(cold, 1)} s)")
     return 1 if bad else 0
 
 
