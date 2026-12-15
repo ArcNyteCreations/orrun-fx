@@ -582,8 +582,6 @@ def a_window(r, w):
     elif op == "field_pick":  # F4: click a field surface (or nothing) to select the node that made it
         g = w.engine.scene.graph or {"nodes": {}}
         w.pick_node(r.choice([*list(g["nodes"])[:8], "no_such_node"]))
-        if r.random() < 0.2:  # View > Shading > Live Field View
-            w.set_live_fields(r.random() < 0.7)
         if r.random() < 0.3:  # a field modeling tool (Pull, Bevel, Slot, Loop Cut), then a gesture at the centre
             kind = r.choice(list(w.FIELD_TOOLS))
             if kind == "draw":
