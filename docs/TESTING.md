@@ -61,7 +61,9 @@ serial"` is the PR tier without the measured list.
 
 **Split over parallel runners** (GitHub Team, 60 concurrent jobs, Dec 14). On PRs the Linux and Windows tests
 run as 2 parts each, in the merge queue as 3 (repository variables `CI_PR_SHARDS`, `CI_QUEUE_SHARDS`; with
-Team's 60 runners set them to 4 and 6), on main and nightly as one job per Python. Each part keeps whole
+Team's 60 runners set them to 4 and 6). On main and nightly Linux is one job per Python (its 3.13 job measures
+coverage and the test times, which need the whole suite; 120-minute limit there) and Windows is 3 parts
+(`CI_MAIN_WIN_SHARDS`; Windows stays under 60 minutes so it never holds the PC runner). Each part keeps whole
 modules, balanced by their measured time (`pr_tier.shards`, `ORRUNFX_SHARD=k/n`); every part reads the same
 times map (the `where` job passes the exact cache key), so each test runs in exactly one part. The required
 checks keep their names: `ubuntu-latest / Python 3.13` and `windows-latest / Python 3.13` are small result jobs
@@ -153,7 +155,9 @@ CI should not need a person, or a Claude thread, to nurse it. What does the nurs
   never quarantined. The watchdog's usual job times come from main's runs only.
 - **No wall-clock asserts in PR tests.** Shared runners slow a job 2-5x at random. Speed limits go through
   `check_speed` / `assert_fast` (`tests/orrunfx_testing.py`): they fail on the nightly run
-  (`ORRUNFX_STRICT_TIMING=1`, or `--nightly`) and only warn on pull requests. `tests/cloud/test_ci_health.py`
+  (`ORRUNFX_STRICT_TIMING=1`, or `--nightly`) on machines that are ours alone (the PC, a dev machine), and only
+  warn on pull requests and on GitHub's hosted runners (`RUNNER_ENVIRONMENT=github-hosted`), whose shared VMs
+  missed gates by 1.5x on speed alone. `tests/cloud/test_ci_health.py`
   rejects a raw `assert time.time() - t < N`. A loop that waits for something with a deadline is fine.
 - **CI Python is 3.12/3.13 only**, from setup-python or uv, never a machine's own Python (the PC has 3.14,
   where some dependencies have no wheels). apt installs retry three times (mirrors sometimes answer 403).

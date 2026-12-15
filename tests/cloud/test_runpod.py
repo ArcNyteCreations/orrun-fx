@@ -26,13 +26,26 @@ NOW = dt.datetime(2026, 12, 11, 10, 0, tzinfo=dt.timezone.utc)
 
 def test_runner_spec_is_ephemeral_and_self_limiting():
     spec = runpod.runner_pod_spec(repo="o/r", label="runpod-1-1", token="SECRET-123", minutes=45, now=NOW)
-    assert spec["gpu"] == {"id": "NVIDIA GeForce RTX 4090", "count": 1}
+    assert spec["gpu"] == {"id": "NVIDIA GeForce RTX 4090", "count": 1, "minCudaVersion": runpod.MIN_CUDA}
     assert spec["stopAt"] == "2026-12-11T10:45:00Z"
     assert spec["restarts"] == {"policy": "NEVER", "terminateOnExit": True}
     assert spec["env"] == {"GH_REPO": "o/r", "GH_RUNNER_LABEL": "runpod-1-1", "GH_RUNNER_TOKEN": "SECRET-123"}
     script = spec["cmd"][0]
     assert "--ephemeral" in script and "unset GH_RUNNER_TOKEN" in script
     assert "SECRET-123" not in script  # token only travels as an env var
+
+
+def test_runner_pods_only_land_on_hosts_whose_cuda_warp_can_use():
+    """#381: a 12.4 host gave Warp >= 1.20 no CUDA device. The floor must keep up with the Warp pin."""
+    import re
+    from pathlib import Path
+
+    pin = re.search(r'"warp-lang\s*>=\s*(\d+)\.(\d+)', (Path(__file__).parents[2] / "pyproject.toml").read_text())
+    assert pin, "warp-lang pin not found in pyproject.toml"
+    warp = (int(pin[1]), int(pin[2]))
+    need = (13, 0) if warp >= (1, 20) else (12, 0)
+    assert tuple(int(x) for x in runpod.MIN_CUDA.split(".")) >= need
+    assert re.fullmatch(r"\d+\.\d+", runpod.MIN_CUDA)
 
 
 @pytest.mark.parametrize("minutes", [0, 4, 1441])
