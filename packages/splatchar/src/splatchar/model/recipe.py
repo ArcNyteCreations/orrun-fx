@@ -7,7 +7,7 @@ Shapes (leaves), each with an optional ``transform`` {translate, rotate (degrees
     box {size, round}, sphere {radius}, cylinder {radius, height, round}, torus {major, minor},
     capsule {a, b, radius}, cone {radius1, radius2, height},
     profile {points (2D), mode: extrude {depth} | revolve, round},
-    cage {cage: Cage dict, levels}
+    cage {cage: Cage dict, levels, round}: Catmull-Clark of a poly cage; round (optional) grows it that much
     polyline {points (3D, two or more), radius, closed}: a tube along a polyline (panel lines, pipes, cables)
     lattice {pattern: gyroid|schwarz_p|cubic, cell, thickness}: an endless lattice; intersect it with a part
 Operations:
@@ -41,6 +41,8 @@ from __future__ import annotations
 
 import copy
 import json
+import re
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -644,10 +646,9 @@ class Recipe:
             key = ("cage", nid, json.dumps(n["cage"], sort_keys=True), int(n.get("levels", 2)))
             mf = self._cache.get(key)
             if mf is None:
-                sub = Cage.from_dict(n["cage"]).subdivide(int(n.get("levels", 2)))
-                mf = MeshField(*sub.triangles())
+                mf = _mesh_field(key[2], key[3])
                 self._cache[key] = mf
-            return mf(q)
+            return mf(q) - float(n.get("round", 0.0))
         raise RecipeError(f"unknown shape {k!r}")
 
     # ------------------------------------------------------------ edges that follow their faces
@@ -657,11 +658,16 @@ class Recipe:
         a point on it, and its two in-plane half-extent vectors (rectangle; caps give a square)."""
         n = self.nodes[ref["shape"]]
         face = ref["face"]
-        ax, sgn = "xyz".index(face[1]), (1.0 if face[0] == "+" else -1.0)
         t = n.get("transform") or {}
         R = sdf.rotation_matrix(t["rotate"]) if "rotate" in t else np.eye(3)
         s = float(t.get("scale", 1.0))
         off = np.asarray(t.get("translate", (0, 0, 0)), np.float64) + np.asarray(ref.get("offset", (0, 0, 0)))
+        if n["kind"] == "profile" and n.get("mode", "extrude") == "extrude":
+            nrm, pt, u, v = prism_face(n, face)
+            if ref.get("inside"):
+                nrm = -nrm
+            return R @ nrm, off + s * (R @ pt), s * (R @ u), s * (R @ v)
+        ax, sgn = "xyz".index(face[1]), (1.0 if face[0] == "+" else -1.0)
         if n["kind"] == "box":
             h = 0.5 * np.asarray(n["size"], np.float64)
         elif n["kind"] == "cylinder" and ax == 2:
@@ -996,7 +1002,8 @@ def check_node(node_id: str, n: dict, existing: dict) -> None:
         for f in fs:
             if f.get("shape") not in existing:
                 raise RecipeError(f"{node_id}: face shape {f.get('shape')!r} does not exist")
-            if f.get("face") not in ("+x", "-x", "+y", "-y", "+z", "-z", "wall"):
+            side = existing[f["shape"]].get("kind") == "profile" and re.fullmatch(r"s\d+", str(f.get("face")))
+            if f.get("face") not in ("+x", "-x", "+y", "-y", "+z", "-z", "wall") and not side:
                 raise RecipeError(f"{node_id}: face must be one of +x -x +y -y +z -z, or wall (a cylinder's side)")
         try:
             probe = Recipe(nodes={**existing, node_id: n})
@@ -1112,6 +1119,77 @@ def _check_params(node_id: str, n: dict) -> None:
             raise RecipeError(f"{node_id}: transform.scale must be one positive number (uniform)")
 
 
+_MESH_FIELDS: dict = {}  # cage text and levels -> MeshField, most recent last: replaying a Field Edit op list
+_MESH_FIELDS_TRIS = 3_000_000  # meets every intermediate cage again, so keep them all up to this many triangles
+_MESH_LOCK = threading.Lock()
+
+
+def _mesh_field(text: str, levels: int) -> MeshField:
+    key = (text, levels)
+    with _MESH_LOCK:
+        mf = _MESH_FIELDS.pop(key, None)
+        if mf is not None:
+            _MESH_FIELDS[key] = mf
+            return mf
+    mf = MeshField(*Cage.from_dict(json.loads(text)).subdivide(levels).triangles())
+    with _MESH_LOCK:
+        _MESH_FIELDS[key] = mf
+        total = sum(len(m.T) for m in _MESH_FIELDS.values())
+        while total > _MESH_FIELDS_TRIS and len(_MESH_FIELDS) > 1:
+            total -= len(_MESH_FIELDS.pop(next(iter(_MESH_FIELDS))).T)
+    return mf
+
+
+def _inside_point(v: np.ndarray) -> np.ndarray:
+    """A point inside a simple polygon: its area centroid when that is inside, else the middle of the widest run
+    of a horizontal line through it that lies inside."""
+    x, y = v[:, 0], v[:, 1]
+    cr = x * np.roll(y, -1) - np.roll(x, -1) * y
+    a = 0.5 * float(cr.sum())
+    c = (
+        np.array([float(((x + np.roll(x, -1)) * cr).sum()), float(((y + np.roll(y, -1)) * cr).sum())]) / (6 * a)
+        if abs(a) > 1e-18
+        else v.mean(0)
+    )
+    x2, y2 = np.roll(x, -1), np.roll(y, -1)
+    ys = c[1] if np.all(np.abs(y - c[1]) > 1e-12) else c[1] + 1e-6 * float(np.ptp(y) or 1.0)
+    span = (y > ys) != (y2 > ys)
+    xs = np.sort(x[span] + (ys - y[span]) * (x2[span] - x[span]) / (y2[span] - y[span]))
+    runs = [(xs[i], xs[i + 1]) for i in range(0, len(xs) - 1, 2)]
+    if any(lo <= c[0] <= hi for lo, hi in runs) or not runs:
+        return c
+    lo, hi = max(runs, key=lambda r: r[1] - r[0])
+    return np.array([0.5 * (lo + hi), ys])
+
+
+def prism_face(n: dict, face: str) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """A face of an extruded profile in its own frame: caps ``+z``/``-z`` and sides ``s0``... (side k runs from
+    point k to point k+1). Outward normal, a point on it and two in-plane half-extent vectors (a cap gives the
+    rectangle round its polygon)."""
+    v = np.asarray(n["points"], np.float64)
+    h = 0.5 * float(n["depth"])
+    if face in ("+z", "-z"):
+        sgn = 1.0 if face[0] == "+" else -1.0
+        lo, hi = v.min(0), v.max(0)
+        c = _inside_point(v)  # the face's point is on it, even for an L or U outline
+        e = np.maximum(hi - c, c - lo)  # half extents round that point that still cover the whole outline
+        return (np.array([0.0, 0.0, sgn]), np.array([c[0], c[1], sgn * h]), np.array([e[0], 0, 0]),
+                np.array([0, e[1], 0.0]))  # fmt: skip
+    m = re.fullmatch(r"s(\d+)", face)
+    if m is None or int(m.group(1)) >= len(v):
+        raise RecipeError(f"edge: profile has no face {face!r} (caps +z -z, sides s0..s{len(v) - 1})")
+    k = int(m.group(1))
+    a, b = v[k], v[(k + 1) % len(v)]
+    x, y = v[:, 0], v[:, 1]
+    ccw = float(np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y)) > 0
+    d = b - a
+    out = np.array([d[1], -d[0]]) if ccw else np.array([-d[1], d[0]])
+    out = out / max(float(np.linalg.norm(out)), 1e-18)
+    mid = 0.5 * (a + b)
+    return (np.array([out[0], out[1], 0.0]), np.array([mid[0], mid[1], 0.0]), np.array([0.5 * d[0], 0.5 * d[1], 0.0]),
+            np.array([0.0, 0.0, h]))  # fmt: skip
+
+
 def _to_local(p: np.ndarray, t: dict | None) -> tuple[np.ndarray, float]:
     if not t:
         return p, 1.0
@@ -1165,7 +1243,8 @@ def _local_corners(n: dict) -> np.ndarray:
         return np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
     elif k == "cage":
         v = np.asarray(n["cage"]["verts"], np.float64)
-        lo, hi = v.min(0), v.max(0)
+        rnd = float(n.get("round", 0.0))
+        lo, hi = v.min(0) - rnd, v.max(0) + rnd
         return np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
     else:
         raise RecipeError(k)

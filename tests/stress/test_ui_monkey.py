@@ -1196,8 +1196,9 @@ def a_assets(r, w):
 
 
 def a_edit_mode(r, w):
-    """Edit mode on a field (M1): Tab in, pick elements, run a tool with typed numbers or cancel it, repair ops,
-    Tab out. Refusals (corners need the cage, an inset wider than its face) are expected and must not desync."""
+    """Edit mode on a field (M1, M2 cages): Tab in, pick elements, run a tool with typed numbers or cancel it,
+    knife clicks, the pies, proportional editing, repair ops, Back to Parametric, Tab out. Refusals (an inset
+    wider than its face, a bridge of one face) are expected and must not desync."""
     from orrunfx.fields.edit_commands import EDIT_COMMANDS  # noqa: F401 - the app imports it too
 
     em = w.edit_mode
@@ -1215,7 +1216,7 @@ def a_edit_mode(r, w):
         return
     vp = w.viewport
     vp.setFocus()
-    step = r.choice(["pick", "pick", "mode", "tool", "tool", "select", "repair", "panel", "out", "undo"])
+    step = r.choice(["pick", "pick", "mode", "tool", "tool", "cage", "select", "repair", "panel", "out", "undo"])
     if step == "pick":
         feats = em.pickable()
         if feats:
@@ -1225,12 +1226,34 @@ def a_edit_mode(r, w):
     elif step == "tool":
         key, mod = r.choice([(Qt.Key_G, Qt.NoModifier), (Qt.Key_E, Qt.NoModifier), (Qt.Key_I, Qt.NoModifier),
                              (Qt.Key_B, Qt.ControlModifier), (Qt.Key_R, Qt.ControlModifier), (Qt.Key_S, Qt.NoModifier),
-                             (Qt.Key_R, Qt.NoModifier), (Qt.Key_V, Qt.NoModifier), (Qt.Key_X, Qt.NoModifier)])
+                             (Qt.Key_R, Qt.NoModifier), (Qt.Key_V, Qt.NoModifier), (Qt.Key_X, Qt.NoModifier),
+                             (Qt.Key_X, Qt.ControlModifier), (Qt.Key_E, Qt.ShiftModifier), (Qt.Key_O, Qt.NoModifier),
+                             (Qt.Key_O, Qt.ShiftModifier)])
         QTest.keyClick(vp, key, mod)
         if em.modal is not None:
             for ch in r.choice(["2", "0.5", "-1", "", "12"]):
                 QTest.keyClick(vp, ch)
             QTest.keyClick(vp, r.choice([Qt.Key_Return, Qt.Key_Return, Qt.Key_Escape]))
+    elif step == "cage":  # M2: the knife, the merge / edge / extrude pies
+        what = r.choice(["knife", "pie", "pie"])
+        if what == "knife":
+            QTest.keyClick(vp, Qt.Key_K)
+            for _ in range(r.randint(0, 3)):
+                QTest.mouseClick(vp, Qt.LeftButton, Qt.NoModifier, QPoint(r.randrange(max(1, vp.width())),
+                                                                        r.randrange(max(1, vp.height()))))  # fmt: skip
+            QTest.keyClick(vp, r.choice([Qt.Key_Return, Qt.Key_Escape, Qt.Key_Backspace]))
+            if em.modal is not None:
+                QTest.keyClick(vp, Qt.Key_Escape)
+        else:
+            key, mod = r.choice([(Qt.Key_M, Qt.NoModifier), (Qt.Key_E, Qt.ControlModifier), (Qt.Key_E, Qt.AltModifier)])
+            QTest.keyClick(vp, key, mod)
+            pie = em.pie
+            if pie is not None and pie.isVisible():
+                QTest.keyClick(pie, r.choice([Qt.Key_1, Qt.Key_2, Qt.Key_3, Qt.Key_4, Qt.Key_Escape]))
+            if em.modal is not None:
+                for ch in r.choice(["0.5", "45", ""]):
+                    QTest.keyClick(vp, ch)
+                QTest.keyClick(vp, r.choice([Qt.Key_Return, Qt.Key_Escape]))
     elif step == "select":
         key, mod = r.choice([(Qt.Key_A, Qt.NoModifier), (Qt.Key_A, Qt.AltModifier), (Qt.Key_Equal, Qt.ControlModifier),
                              (Qt.Key_Minus, Qt.ControlModifier), (Qt.Key_L, Qt.ControlModifier),
@@ -1246,7 +1269,7 @@ def a_edit_mode(r, w):
     elif step == "panel":  # the Edit panel's buttons: key the op, expand/collapse the chain, insert at the end
         box = getattr(w, "edit_panel", None)
         if box is not None:
-            btns = [box.key_btn, box.expand_btn, box.collapse_btn, box.insert_btn]
+            btns = [box.key_btn, box.expand_btn, box.collapse_btn, box.insert_btn, box.param_btn]
             shown = [b for b in btns if b.isVisible() and b.isEnabled()]
             if shown:
                 r.choice(shown).click()

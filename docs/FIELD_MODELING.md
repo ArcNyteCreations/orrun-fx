@@ -131,7 +131,12 @@ changes. The contract (one spelling for every feature; `fields/features.py` writ
   turns **red** with the reason and changes nothing; ops on what a red op made are **blocked by op N**; every
   other op keeps working. Repairs: rebind to the nearest feature, disable, move, remove, roll back from here,
   insert the next op at N (`field_edit_repair`).
-- Shapes that are helpers (`:bounds`, ids holding `/`, half spaces, profiles, cages) have no features.
+- Shapes that are helpers (`:bounds`, ids holding `/`, half spaces, profiles) have no features.
+- **Poly cages (M2).** A cage's faces carry their own names in the cage (`names`): a promoted primitive keeps its
+  roles (`hull.+z`), faces an op makes are `hull.<op id>#k` and the group `hull.<op id>` names them all. Edges
+  are the two faces joined by `|` (sorted); a corner is every face meeting there joined by `|` (three or more
+  names), or the box corner name on a promoted box (`hull.+x+y+z`). Dissolves add rename entries, so later ops
+  still find what they aimed at.
 
 ## Phase plan
 
