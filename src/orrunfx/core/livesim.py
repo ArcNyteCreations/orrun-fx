@@ -320,6 +320,9 @@ def serve(inp: BinaryIO | None = None, out: BinaryIO | None = None) -> int:
     from .memguard import MemoryGuard
 
     crash_at = int(os.environ.get("ORRUNFX_TEST_CRASH_AT", "-1"))  # tests: die hard at this frame
+    import faulthandler
+
+    faulthandler.enable()  # a hard crash leaves its stack in the log the app shows (stderr)
     e: C.Engine | None = None
     guard = None
     ring = _Ring()
@@ -330,11 +333,18 @@ def serve(inp: BinaryIO | None = None, out: BinaryIO | None = None) -> int:
 
 
 def _serve(inp, out, e, guard, ring, crash_at, snapshot, C, CacheRecorder, MemoryGuard) -> int:
+    import faulthandler
+
+    # A request still running after this many seconds writes every thread's stack to stderr (the app's log of
+    # this process), so a frame that never ends says where it is stuck. 0: off.
+    stacks = float(os.environ.get("ORRUNFX_LIVESIM_STACKS", "0") or 0)
     while True:
         try:
             msg = _recv(inp)
         except EOFError:
             return 0  # the app went away
+        if stacks > 0:
+            faulthandler.dump_traceback_later(stacks, repeat=True)
         try:
             kind = msg[0]
             if kind == "load":
@@ -383,6 +393,9 @@ def _serve(inp, out, e, guard, ring, crash_at, snapshot, C, CacheRecorder, Memor
                 _send(out, ("error", f"unknown request {kind!r}"))
         except Exception as ex:  # noqa: BLE001 - reported to the app, which stays up
             _send(out, ("error", f"{type(ex).__name__}: {ex}"))
+        finally:
+            if stacks > 0:
+                faulthandler.cancel_dump_traceback_later()
 
 
 if __name__ == "__main__":
