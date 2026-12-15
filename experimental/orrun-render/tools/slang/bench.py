@@ -15,7 +15,8 @@
 - app: headless render_picture, device rebuild after close (device-lost stand-in).
 - film: FR6 film mode (slang.FilmRenderer) against render.py's film path: meshes + emissive triangles, the five
   lamp kinds over Principled, a field skin ball (SSS walk, f16 skin tiles), a blackbody volume, and spectral
-  (hero wavelengths) skin; same FLIP rule as flip, plus film samples/s on the 1080p skin ball.
+  (hero wavelengths) skin. Same seed against Warp on CPU (equal but for rounding and light-tree ties), film ms/spp
+  on the 1080p skin ball; with SLANG_BENCH_FILM_CUDA=1 also the flip rule against Warp on CUDA and speed x Warp.
 """
 
 from __future__ import annotations
@@ -249,30 +250,50 @@ def film_cases():
             ("film_spectral_cornell", lambda: S.cornell(FILM_RES, FILM_RES, 8), {"spectral": True})]
 
 
+SS_RES, SS_SPP, SS_TIE = 96, 16, {"film_lamps": 0.02}  # same-seed check: size, samples, tie-pixel share allowed
+
+
 def bench_film(apis, out: Path) -> dict:
+    """Same seed against Warp on CPU (FilmRenderer on this GPU's driver draws Warp's sample streams, so the pictures
+    agree but for float rounding and light-tree ties): every film case, cheap on any 4090. Converged FLIP against
+    Warp on CUDA (and film speed x Warp) only with SLANG_BENCH_FILM_CUDA=1: each film case is a new variant of the
+    big Warp render module, whose cold CUDA compile ran a 4090 pod (and once Obelisk's runner) out of memory."""
     from orrunrender import metrics as M
     from orrunrender.render import Renderer
 
     from orrunrender.slang import FilmRenderer
 
+    cuda = os.environ.get("SLANG_BENCH_FILM_CUDA") == "1"
     rows = []
     for name, make, kw in film_cases():
         row = {"case": name}
         try:
             sc = make()
-            ref = warp_render(sc, REF_SPP, 3, case=name, **kw)
-            w11 = warp_render(sc, SPP, 11, case=name, **kw)
-            w3 = warp_render(sc, SPP, 3, case=name, **kw)
-            row["warp_noise_floor"] = M.flip(w11, ref)
-            M.write_png(out / f"{name}_warp.png", M.to_srgb8(w11))
+            w, h = sc.camera.width, sc.camera.height
+            sc.camera.width, sc.camera.height = SS_RES * w // max(w, h), SS_RES * h // max(w, h)
+            ws = Renderer(sc, device="cpu", **kw).render(SS_SPP, seed=3)
+            row["same_seed_tie_max"] = SS_TIE.get(name, 0.005)
+            for api in apis:
+                try:
+                    ss = FilmRenderer(sc, api, **kw).render(SS_SPP, seed=3)
+                    row[f"{api}_same_seed_mean_rel"] = abs(float(ss.mean()) - float(ws.mean())) / max(float(ws.mean()), 1e-3)
+                    row[f"{api}_same_seed_ties"] = float((np.abs(ss - ws).max(-1) > 1e-3).mean())
+                    row[f"{api}_max_abs_same_seed"] = float(np.abs(ss - ws).max())
+                except Exception as e:  # noqa: BLE001
+                    row[f"{api}_error"] = f"{type(e).__name__}: {e}"
+                    traceback.print_exc()
+            sc.camera.width, sc.camera.height = w, h
+            if cuda:
+                ref = warp_render(sc, REF_SPP, 3, case=name, **kw)
+                w11 = warp_render(sc, SPP, 11, case=name, **kw)
+                row["warp_noise_floor"] = M.flip(w11, ref)
+                M.write_png(out / f"{name}_warp.png", M.to_srgb8(w11))
             for api in apis:
                 try:
                     s11 = FilmRenderer(sc, api, **kw).render(SPP, seed=11)
-                    s3 = FilmRenderer(sc, api, **kw).render(SPP, seed=3)
-                    row[f"{api}_vs_ref"] = M.flip(s11, ref)
-                    row[f"{api}_same_seed"] = M.flip(s3, w3)
-                    row[f"{api}_max_abs_same_seed"] = float(np.abs(s3 - w3).max())
                     M.write_png(out / f"{name}_{api}.png", M.to_srgb8(s11))
+                    if cuda:
+                        row[f"{api}_vs_ref"] = M.flip(s11, ref)
                 except Exception as e:  # noqa: BLE001
                     row[f"{api}_error"] = f"{type(e).__name__}: {e}"
                     traceback.print_exc()
@@ -284,18 +305,20 @@ def bench_film(apis, out: Path) -> dict:
     speed = {"case": "film_skin_ball_1080p"}
     try:
         sc = skin_ball_scene(W, H)
-        r = Renderer(sc, device="cuda:0")
-        r.render(16, seed=1, _image=False)
-        t = _best(lambda: r.render(16, seed=1, _image=False))
-        speed["warp_ms_per_spp"] = t / 16 * 1e3
-        r = None
+        if cuda:
+            r = Renderer(sc, device="cuda:0")
+            r.render(16, seed=1, _image=False)
+            t = _best(lambda: r.render(16, seed=1, _image=False))
+            speed["warp_ms_per_spp"] = t / 16 * 1e3
+            r = None
         for api in apis:
             try:
                 f = FilmRenderer(sc, api)
                 f.render(16, seed=1, _image=False)
                 t = _best(lambda: f.render(16, seed=1, _image=False))
                 speed[f"{api}_ms_per_spp"] = t / 16 * 1e3
-                speed[f"{api}_x_warp"] = speed["warp_ms_per_spp"] / speed[f"{api}_ms_per_spp"]
+                if cuda:
+                    speed[f"{api}_x_warp"] = speed["warp_ms_per_spp"] / speed[f"{api}_ms_per_spp"]
                 f = None
             except Exception as e:  # noqa: BLE001
                 speed[f"{api}_error"] = f"{type(e).__name__}: {e}"

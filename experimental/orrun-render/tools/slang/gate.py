@@ -1,7 +1,9 @@
 """The FR1 gates on the 4090 report (bench.py's report.json): fails the job when one breaks. Vulkan only (the
 shipped target); D3D12 numbers are printed, not gated.
 - quality: Slang's FLIP against the 4096-spp Warp reference stays within Warp's own noise floor (+2%, +1e-4), for
-  the FR1-FR3 cases and the FR6 film cases (FilmRenderer: meshes, lamps, skin SSS + tiles, volume, spectral)
+  the FR1-FR3 cases (and the FR6 film cases when bench ran them on CUDA, SLANG_BENCH_FILM_CUDA=1)
+- film: FilmRenderer with the same seed as Warp on CPU: mean within 2e-3, tie pixels under 0.5% (2% with the
+  light tree), for meshes, lamps, skin SSS + tiles, volume and spectral
 - speed: >= 3x Warp samples/s on the 10k-instance 1080p scene
 - compile: cold compile of the whole renderer to its first frame < 60 s"""
 from __future__ import annotations
@@ -21,7 +23,15 @@ def main() -> int:
     film = rep.get("film") or {}
     if "film" in rep and not film.get("flip"):
         bad.append(f"film: no rows ({film.get('error')})")
-    for row in flip + (film.get("flip") or []):
+    for row in film.get("flip") or []:  # same seed against Warp on CPU
+        mr, ties = row.get("vulkan_same_seed_mean_rel"), row.get("vulkan_same_seed_ties")
+        if mr is None or ties is None:
+            bad.append(f"film {row.get('case')}: missing ({row.get('vulkan_error') or row.get('error')})")
+        elif mr >= 2e-3 or ties >= row["same_seed_tie_max"]:
+            bad.append(f"film {row['case']}: same seed mean {mr:.2e} (< 2e-3), ties {ties:.4f} "
+                       f"(< {row['same_seed_tie_max']})")
+    film_cuda = [r for r in film.get("flip") or [] if "warp_noise_floor" in r]
+    for row in flip + film_cuda:
         floor, got = row.get("warp_noise_floor"), row.get("vulkan_vs_ref")
         if floor is None or got is None:
             bad.append(f"flip {row.get('case')}: missing ({row.get('vulkan_error') or row.get('error')})")
