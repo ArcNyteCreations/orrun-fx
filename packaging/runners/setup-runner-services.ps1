@@ -22,7 +22,7 @@
 # and  Unregister-ScheduledTask GitHubRunners-watchdog -Confirm:$false
 
 param(
-    [string]$Repo = "ToraEch/orrun-fx",
+    [string]$Repo = "ArcNyteCreations/orrun-fx",
     [string]$Gh = "$env:USERPROFILE\gh-cli\bin\gh.exe",
     [string]$GitBin = "C:\Program Files\Git\bin",
     [string]$TokenFile = ""

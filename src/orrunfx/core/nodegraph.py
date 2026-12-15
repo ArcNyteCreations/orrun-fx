@@ -1787,3 +1787,5 @@ from . import field_nodes  # noqa: E402,F401  (registers the field modeling node
 from . import zones  # noqa: E402,F401  (registers the zone node types and Bake: node networks N4)
 from . import gas_nodes  # noqa: E402,F401  (gas microsolver nodes: node networks N5)
 from . import particle_nodes  # noqa: E402,F401  (forces and particle operators: node networks N5)
+from . import brick_nodes  # noqa: E402,F401  (registers Field Views: views from brick stores)
+from ..rig import nodes as _rig_nodes  # noqa: E402,F401  (registers the Rig and Pose node types)

@@ -92,6 +92,29 @@ def test_wrong_token_and_wrong_paths_are_refused(served):
     assert s.calls == 0  # nothing refused at the door reached the engine
 
 
+def test_a_refused_post_is_answered_and_its_body_never_read_as_a_request(served):
+    """Issue 134: a refusal left the body unread on a kept-alive connection, so the body was parsed as the next
+    request, and on Windows the close over unread bytes reset the connection before the 401 arrived."""
+    import http.client
+
+    s, *_ = served
+    c = http.client.HTTPConnection("127.0.0.1", s.port, timeout=30)
+    body = b'{"name": "describe_scene"}' * 2000
+    c.request("POST", "/call", body=body, headers={"Authorization": "Bearer nope"})
+    r = c.getresponse()
+    assert r.status == 401 and r.getheader("Connection") == "close"
+    r.read()
+    c.close()
+    c = http.client.HTTPConnection("127.0.0.1", s.port, timeout=30)
+    c.request("POST", "/call", body=b"not json", headers={"Authorization": f"Bearer {s.token}"})
+    r = c.getresponse()
+    assert r.status == 400 and r.getheader("Connection") == "close"
+    r.read()
+    c.request("GET", "/info", headers={"Authorization": f"Bearer {s.token}"})  # a new connection still works
+    assert c.getresponse().status == 200
+    c.close()
+
+
 def test_no_app_means_headless(tmp_path):
     assert live.find_live(tmp_path / "missing.json") is None
     (tmp_path / "stale.json").write_text(json.dumps({"port": 9, "token": "x"}))  # an app that crashed

@@ -18,7 +18,7 @@ The failure message names the seed and the last actions, so it reproduces:
 ORRUNFX_STRESS_SEEDS=37 ORRUNFX_STRESS_STEPS=250 python -m pytest -q tests/stress
 ```
 
-Every PR runs three short sessions plus targeted bursts (rapid undo/redo, 60 nodes, keys hammered while cooking). `ui-stress.yml` runs 30 fresh seeds of 300 actions on Windows and Linux nightly and on every merge to main.
+The sessions and bursts in `test_ui_monkey.py` (rapid undo/redo, 60 nodes, keys hammered while cooking) run on every merge to main and nightly, not on PRs (the PR tier, below); `test_monkey_coverage.py` runs on every PR. `ui-stress.yml` runs 30 fresh seeds of 300 actions on Windows and Linux nightly and on every merge to main.
 
 Bugs it found when it was added: a property field for an object that a queued undo had removed, a stale selection after a node edit, fast repeated adds picking the same name, the viewport drawing a scene the worker was changing, and `create_object` changing the graph and then reporting failure when the solver was cut off from the Output.
 
@@ -33,13 +33,60 @@ for. `tests/test_wait_loops.py` rejects new copies.
 
 ## What runs where (CI)
 
-To keep pull requests to about 10 minutes:
+Pull requests run a **quick tier** that catches a broken change in about 10 minutes; every merge to main and the
+nightly run **everything**, and a release is tagged only on a commit whose full runs passed. Owner 2026-12-14
+(4x speed plan): "be aggressive".
 
-| | Pull request | Merge to main and nightly |
+| | Pull request (quick tier) | Merge to main, nightly, hand-started |
 | --- | --- | --- |
-| Linux tests | test files the change can affect (see below), Python 3.13 | full, Python 3.12 and 3.13 |
-| Windows tests | the same files, Python 3.13, `-m "not slow"` | full, Python 3.12 and 3.13 |
+| Linux tests | test files the change can affect (see below), Python 3.13, quick tier | full, Python 3.12 and 3.13, coverage (80% floor) |
+| Windows tests | the same files, Python 3.13, quick tier | full, Python 3.12 and 3.13 |
+| Timing tests (`serial`) | not run (their limits only warn on PRs) | run alone, limits enforced nightly |
+| Static checks (ruff, ty ratchet, lock, pins) | yes | yes |
+| Compiled core (wheel + core tests) | Linux, only if `native/` or `core` changed | Linux and Windows |
+| Rust checks and fuzz | only if `native/` changed (60 s fuzz) | always (10 min fuzz nightly) |
+| Audio | Linux, only if audio code changed | Linux and Windows |
+| ZOZO, Blender | only if code they test changed | always |
+| UI stress (`ui-stress.yml`), GPU (`gpu-tests.yml`) | GPU only with the `gpu` label | every merge and nightly |
 | Installer build, install, self-test | only if `packaging/`, `pyproject.toml`, `src/orrunfx/app/`, `src/orrunfx/components/` or the workflow changed | always |
+
+**The quick tier** (`src/orrunfx/cloud/pr_tier.py`, plugin `tests/orrunfx_tier.py`) leaves to main and the
+nightly: `slow` tests, the UI monkey sessions, `tests/soak` and `tests/huge`, every test whose call took over 8 s
+on main, and every module whose module or class fixture took over 8 s (all of it, since the fixture's cost moves
+to whichever of its tests runs first). Times come from main's Linux 3.13 run, which writes each test's setup and
+call seconds (`ORRUNFX_DURATIONS_OUT`) to the Actions cache (`test-durations-*`); the `where` job reads the
+newest and passes the list as `ORRUNFX_PR_SKIP`. A test that gets slower drops out of the PR tier by itself.
+`tests/cloud/` and `tests/components/` always run. Locally: `ORRUNFX_PR_TIER=1 pytest -m "not slow and not
+serial"` is the PR tier without the measured list.
+
+**Split over parallel runners** (GitHub Team, 60 concurrent jobs, Dec 14). On PRs the Linux and Windows tests
+run as 2 parts each, in the merge queue as 3 (repository variables `CI_PR_SHARDS`, `CI_QUEUE_SHARDS`; with
+Team's 60 runners set them to 4 and 6). On main and nightly Linux is one job per Python (its 3.13 job measures
+coverage and the test times, which need the whole suite; 120-minute limit there) and Windows is 3 parts
+(`CI_MAIN_WIN_SHARDS`; Windows stays under 60 minutes so it never holds the PC runner). Each part keeps whole
+modules, balanced by their measured time (`pr_tier.shards`, `ORRUNFX_SHARD=k/n`); every part reads the same
+times map (the `where` job passes the exact cache key), so each test runs in exactly one part. The required
+checks keep their names: `ubuntu-latest / Python 3.13` and `windows-latest / Python 3.13` are small result jobs
+that pass only when every part passed.
+
+**Merge queue** (`merge_group` in tests.yml and windows-app.yml). Once the queue is on for main, a PR with
+auto-merge joins it after its quick tier passes; the queue runs the full suite (slow and heavy tests included,
+Python 3.13, 6 parts per system) plus the installer on the merge candidate, and only a green candidate lands.
+Threads never wait for it: they stack their next phase (CLAUDE.md).
+
+**What catches what the PR left out.** Main's full run follows every merge (one at a time, newest merge
+waiting); a red main opens the `ci-broken` issue (CI doctor) and is fixed first. The release job runs
+`python -m orrunfx.cloud.full_runs check --sha <tag commit> --dispatch <tag>`: `tests`, `gpu-tests` and
+`ui-stress` must each have passed a full run (push, nightly or hand-started) on exactly that commit. A missing
+one is started on the tag, and the release job fails until it has passed (then re-run the release job).
+
+**Gates nobody runs by hand** (owner, Dec 14). Marker `gpu_repeat`: a CUDA gate whose result varies run to run;
+the GPU nightly runs these 4 more times without reruns and every run must pass. Marker `look_still`: a test that
+draws a still with `orrunfx_testing.look_still(name, image)`; the GPU nightly collects them, uploads them to
+the rolling `look-tests` pre-release and rewrites the "Look check: gpu-nightly" issue (label `look-judge`,
+`orrunfx.cloud.look_judge`). `pyro-look.yml` and `pod-crash-gate.yml` run nightly on the local 4090 and post
+their stills the same way. A judge round reads the newest `look-judge` issues before a release and logs its
+verdict as a decision file. The kill test runs on CUDA too (docs/handoff/KILL_TEST.md).
 
 On pull requests the audio, ZOZO and Blender jobs run only when code they test (or code it imports) changes,
 or shared test setup does (`where` job in tests.yml); merges to main and the nightly run them all. A skipped
@@ -108,7 +155,9 @@ CI should not need a person, or a Claude thread, to nurse it. What does the nurs
   never quarantined. The watchdog's usual job times come from main's runs only.
 - **No wall-clock asserts in PR tests.** Shared runners slow a job 2-5x at random. Speed limits go through
   `check_speed` / `assert_fast` (`tests/orrunfx_testing.py`): they fail on the nightly run
-  (`ORRUNFX_STRICT_TIMING=1`, or `--nightly`) and only warn on pull requests. `tests/cloud/test_ci_health.py`
+  (`ORRUNFX_STRICT_TIMING=1`, or `--nightly`) on machines that are ours alone (the PC, a dev machine), and only
+  warn on pull requests and on GitHub's hosted runners (`RUNNER_ENVIRONMENT=github-hosted`), whose shared VMs
+  missed gates by 1.5x on speed alone. `tests/cloud/test_ci_health.py`
   rejects a raw `assert time.time() - t < N`. A loop that waits for something with a deadline is fine.
 - **CI Python is 3.12/3.13 only**, from setup-python or uv, never a machine's own Python (the PC has 3.14,
   where some dependencies have no wheels). apt installs retry three times (mirrors sometimes answer 403).
@@ -137,7 +186,7 @@ CI should not need a person, or a Claude thread, to nurse it. What does the nurs
 - **Workflow files are checked before they land** (`tests/cloud/test_workflow_runs.py`): every workflow has a
   name, and expressions only use contexts GitHub allows at that key (for example no `runner.temp` in a job's
   `env`; set it in a step through `$GITHUB_ENV` instead).
-  Try it by hand: `GITHUB_TOKEN=... python -m orrunfx.cloud.ci_doctor tick --repo ToraEch/orrun-fx --dry-run`
+  Try it by hand: `GITHUB_TOKEN=... python -m orrunfx.cloud.ci_doctor tick --repo ArcNyteCreations/orrun-fx --dry-run`
   or `... report --hours 24`.
 
 **One owner per shared failure.** When a failure is not caused by your own change (it fails on main or on
@@ -250,7 +299,7 @@ pytest tests/golden --update-goldens
   A scene whose recovery copy is over 512 KB (`AUTOSAVE_SYNC_BYTES`, thousands of objects) is written on the autosave
   thread instead, newest first, so edits never wait on the disk (`tests/crash/test_autosave_thread.py`).
   Killing the app and its bake mid-bake, then recovering, bakes on from the last checkpoint
-  (`tests/crash/test_kill_app_mid_bake.py`; by hand on the 4090: docs/handoff/KILL_TEST.md).
+  (`tests/crash/test_kill_app_mid_bake.py`, on the CPU and on CUDA in `gpu-tests`; docs/handoff/KILL_TEST.md).
 * App tests (`tests/app`) play sims in the app's process and cook node geometry inline
   (`tests/app/conftest.py`), so they can look at the engine's sim and the overlays at once. The shipped defaults
   (a sim process, geometry on its own thread) run in tests marked `shipped_defaults`, tests/crash and the UI
