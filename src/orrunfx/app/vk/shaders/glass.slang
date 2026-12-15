@@ -69,7 +69,7 @@ struct Shape {
     float band;     // rim band (px)
     float px;       // device pixels per logical pixel
     float glint_run;
-    float pad;
+    int tri_first;  // first vertex of its triangles in R.tris (the polygon grown by 2 px, ear-clipped)
 };
 
 struct Probe {
@@ -145,6 +145,7 @@ struct Draw {
     StructuredBuffer<Shape> shapes;
     StructuredBuffer<float2> pts;
     StructuredBuffer<Probe> probe;
+    StructuredBuffer<float2> tris;
     float2 frame;
     int light_glass;
     int shape;      // the shape this draw fills
@@ -179,8 +180,7 @@ struct GOut {
 [shader("vertex")]
 GOut glass_vs(uint vid : SV_VertexID) {
     Shape s = R.shapes[R.shape];
-    float2 c = float2(float(vid == 1 || vid == 2 || vid == 4), float(vid == 2 || vid == 4 || vid == 5));
-    float2 p = lerp(s.box.xy - 2.0, s.box.zw + 2.0, c);
+    float2 p = R.tris[s.tri_first + int(vid)];
     GOut o;
     o.p = p;
     float2 ndc = float2(p.x / R.frame.x * 2.0 - 1.0, 1.0 - p.y / R.frame.y * 2.0);  // y down the frame

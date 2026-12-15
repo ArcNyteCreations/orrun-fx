@@ -27,7 +27,8 @@ from .. import glass_tokens as GT
 SHADER = Path(__file__).with_name("shaders") / "glass.slang"
 MAX_SLOTS = 512  # probe slots (glass shapes alive at once)
 SHAPE_DTYPE = np.dtype([("box", "<f4", 4), ("tint", "<f4", 4), ("first", "<i4"), ("count", "<i4"), ("slot", "<i4"),
-                        ("flags", "<i4"), ("band", "<f4"), ("px", "<f4"), ("glint_run", "<f4"), ("pad", "<f4")])
+                        ("flags", "<i4"), ("band", "<f4"), ("px", "<f4"), ("glint_run", "<f4"), ("tri_first", "<i4")])
+GROW_PX = 2.0  # the drawn triangles reach this far past the outline (its anti-aliased edge)
 FOCUSED, BED, FROSTED, ADAPT, NEW = 1, 2, 4, 8, 16
 FROST = {"chrome": "frost.chrome", "plate": "glass.plate", "drawer": "frost.drawer"}  # stage.glass.FROST
 
@@ -53,6 +54,60 @@ class GlassLayer:
     picture: object = None  # an RGBA8 premultiplied texture, or None
     rect: tuple[float, float, float, float] = (0, 0, 0, 0)  # where the picture goes (frame pixels)
     opacity: float = 1.0
+
+
+def grow(points: np.ndarray, by: float) -> np.ndarray:
+    """A clockwise polygon moved outward by ``by`` px, edge by edge (stage.glass.inset_polygon, negated)."""
+    p = np.asarray(points, np.float64)
+    n = len(p)
+    d = np.roll(p, -1, 0) - p
+    ln = np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-9)
+    nrm = np.stack([d[:, 1], -d[:, 0]], 1) / ln * by  # outward for clockwise-on-screen
+    a = p + nrm
+    out = np.empty_like(p)
+    for i in range(n):
+        p1, d1, p2, d2 = a[i - 1], d[i - 1], a[i], d[i]
+        den = d1[0] * d2[1] - d1[1] * d2[0]
+        if abs(den) < 1e-9:
+            out[i] = p2
+            continue
+        t = ((p2[0] - p1[0]) * d2[1] - (p2[1] - p1[1]) * d2[0]) / den
+        out[i] = p1 + d1 * t
+    return out
+
+
+def triangulate(points: np.ndarray) -> np.ndarray:
+    """Ear clipping of a simple polygon (a few dozen points at most): (k, 3, 2) triangles."""
+    p = [tuple(map(float, q)) for q in points]
+    area = sum(p[i][0] * p[(i + 1) % len(p)][1] - p[(i + 1) % len(p)][0] * p[i][1] for i in range(len(p)))
+    sign = 1.0 if area > 0 else -1.0
+    idx = list(range(len(p)))
+    tris = []
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    def inside(q, a, b, c):
+        return (sign * cross(a, b, q) >= 0) and (sign * cross(b, c, q) >= 0) and (sign * cross(c, a, q) >= 0)
+
+    guard = 0
+    while len(idx) > 3 and guard < 10000:
+        guard += 1
+        for k in range(len(idx)):
+            i0, i1, i2 = idx[k - 1], idx[k], idx[(k + 1) % len(idx)]
+            a, b, c = p[i0], p[i1], p[i2]
+            if sign * cross(a, b, c) <= 1e-9:
+                continue  # reflex (or flat): not an ear
+            if any(inside(p[j], a, b, c) for j in idx if j not in (i0, i1, i2)):
+                continue
+            tris.append((a, b, c))
+            idx.pop(k)
+            break
+        else:  # degenerate: fan the rest
+            break
+    for k in range(1, len(idx) - 1):
+        tris.append((p[idx[0]], p[idx[k]], p[idx[k + 1]]))
+    return np.asarray(tris, np.float32).reshape(-1, 3, 2)
 
 
 def material_colours(tokens: dict) -> dict:
@@ -184,7 +239,9 @@ class GlassCompositor:
         seen: set = set()
         recs = np.zeros(max(1, len(shapes)), SHAPE_DTYPE)
         pts = []
-        first = 0
+        tris = []
+        first = ntri = 0
+        counts = []
         for i, (li, s) in enumerate(shapes):
             slot, new = self._slot(s.key if s.key is not None else ("anon", li, i), seen)
             p = np.asarray(s.points, np.float32).reshape(-1, 2)
@@ -199,6 +256,11 @@ class GlassCompositor:
             r["px"] = px
             bw, bh = r["box"][2] - r["box"][0], r["box"][3] - r["box"][1]
             r["glint_run"] = min(180.0 * px, 0.45 * max(bw, bh))
+            t = triangulate(grow(p, GROW_PX))  # only the glass and its edge are shaded, not its whole box
+            r["tri_first"] = ntri * 3
+            tris.append(t.reshape(-1, 2))
+            counts.append(len(t) * 3)
+            ntri += len(t)
             first += len(p)
         for k in [k for k in self._slots if k not in seen]:  # shapes gone: their slots come free
             self._free.append(self._slots.pop(k))
@@ -209,7 +271,10 @@ class GlassCompositor:
                                            data=recs.view(np.uint8), usage=spy.BufferUsage.shader_resource)
         pt_buf = self.dev.create_buffer(element_count=len(pts_a), struct_size=8, data=pts_a,
                                         usage=spy.BufferUsage.shader_resource)
-        self._keep += [shape_buf, pt_buf]
+        tri_a = np.concatenate(tris).astype(np.float32) if tris else np.zeros((3, 2), np.float32)
+        tri_buf = self.dev.create_buffer(element_count=len(tri_a), struct_size=8, data=tri_a,
+                                         usage=spy.BufferUsage.shader_resource)
+        self._keep += [shape_buf, pt_buf, tri_buf]
         half = coarse = None
         if shapes and frost:
             half, coarse = self.blur(enc, target)
@@ -242,7 +307,7 @@ class GlassCompositor:
             for _ in [s for s in layer.shapes if len(s.points) >= 3]:
                 cur = spy.ShaderCursor(rp.bind_pipeline(self._pipeline("glass", target.format)))
                 r = cur["R"]
-                r["shapes"], r["pts"], r["probe"] = shape_buf, pt_buf, self._probe
+                r["shapes"], r["pts"], r["probe"], r["tris"] = shape_buf, pt_buf, self._probe, tri_buf
                 r["frame"] = spy.float2(w, h)
                 r["light_glass"] = int(light_glass)
                 r["shape"] = si
@@ -257,7 +322,7 @@ class GlassCompositor:
                 m["facet_w"] = float(tokens.get("facet.width", 5))
                 m["blur"], m["smp"] = half, self._smp
                 rp.set_render_state(state)
-                rp.draw({"vertex_count": 6})
+                rp.draw({"vertex_count": int(counts[si])})
                 si += 1
             if layer.picture is not None:
                 x0, y0, x1, y1 = (float(v) for v in layer.rect)

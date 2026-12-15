@@ -41,7 +41,7 @@ class _Hide(QGraphicsEffect):
 
 
 class _Entry:
-    __slots__ = ("dirty", "tex", "size", "shapes", "effect")
+    __slots__ = ("dirty", "tex", "size", "shapes", "effect", "ink")
 
     def __init__(self, effect):
         self.dirty = True
@@ -49,6 +49,7 @@ class _Entry:
         self.size = (0, 0)
         self.shapes: list[dict] = []
         self.effect = effect
+        self.ink = (0, 0, 0, 0)  # the picture's inked box (px in the widget's picture)
 
 
 class ChromeLayer(QObject):
@@ -133,8 +134,14 @@ class ChromeLayer(QObject):
             SG.GPU_GLASS = prev
         a = np.frombuffer(img.constBits(), np.uint8, count=img.sizeInBytes()).reshape(ph, img.bytesPerLine())
         a = np.array(a[:, :4 * pw], np.uint8, copy=True).reshape(ph, pw, 4)
-        en.tex = device.create_texture(format=spy.Format.rgba8_unorm, width=pw, height=ph,
-                                       usage=spy.TextureUsage.shader_resource, data=a) if a[..., 3].any() else None
+        ink_r, ink_c = np.nonzero(a[..., 3].any(axis=1)), np.nonzero(a[..., 3].any(axis=0))
+        en.tex, en.ink = None, (0, 0, 0, 0)
+        if len(ink_r[0]):  # only the inked part goes to the GPU (an L's picture is mostly empty box)
+            y0, y1, x0, x1 = ink_r[0][0], ink_r[0][-1] + 1, ink_c[0][0], ink_c[0][-1] + 1
+            a = np.ascontiguousarray(a[y0:y1, x0:x1])
+            en.tex = device.create_texture(format=spy.Format.rgba8_unorm, width=x1 - x0, height=y1 - y0,
+                                           usage=spy.TextureUsage.shader_resource, data=a)
+            en.ink = (int(x0), int(y0), int(x1), int(y1))
         en.shapes = rec
         en.size = (pw, ph)
         en.dirty = False
@@ -156,7 +163,8 @@ class ChromeLayer(QObject):
             ox, oy = c.x() * dpr, c.y() * dpr
             shapes = [GlassShape(np.asarray(s["points"], np.float32) + (ox, oy), s["tier"], s["focused"], s["bed"],
                                  s["adapt"], s["band"], key=(id(c), i)) for i, s in enumerate(en.shapes)]
-            out.append(GlassLayer(shapes, en.tex, (ox, oy, ox + en.size[0], oy + en.size[1])))
+            x0, y0, x1, y1 = en.ink
+            out.append(GlassLayer(shapes, en.tex, (ox + x0, oy + y0, ox + x1, oy + y1)))
         return out
 
     def drop_textures(self) -> None:
