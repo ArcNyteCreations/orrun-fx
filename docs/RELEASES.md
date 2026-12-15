@@ -62,7 +62,9 @@ Pushing the tag is the decision to release; nobody and no agent pushes a `v*` ta
 4. `.github/workflows/windows-app.yml` runs on the tag. Job **installer**: builds `orrunfx.exe`, self-tests it,
    builds the installer, attests it (build provenance and SBOM, Sigstore), installs it silently, self-tests the
    installed app, downloads ZOZO through it, uninstalls and checks nothing is left. Job **release** (only if all of
-   that passed, and only for a tag on main): checks the files against `SHA256SUMS.txt`, writes the notes and
+   that passed, and only for a tag on main): first checks that the full runs (tests, gpu-tests, ui-stress) passed
+   on the tagged commit (`python -m orrunfx.cloud.full_runs check`; a missing one is started on the tag and the job
+   fails until it is green, then re-run the job), then checks the files against `SHA256SUMS.txt`, writes the notes and
    publishes the GitHub release with:
    - `orrunfx-<version>-setup.exe`
    - `orrunfx-sbom.cdx.json` (what the app froze in, CycloneDX)
