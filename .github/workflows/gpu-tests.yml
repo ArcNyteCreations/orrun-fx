@@ -40,8 +40,8 @@ on:
         description: RunPod GPU type (empty = choose from est_minutes)
         default: ""
       minutes:
-        description: Hard pod deadline in minutes
-        default: "60"
+        description: Hard pod deadline in minutes (empty = 120 for a nightly run, else 60)
+        default: ""
       force_cloud:
         description: Skip the local GPU and use RunPod
         type: boolean
