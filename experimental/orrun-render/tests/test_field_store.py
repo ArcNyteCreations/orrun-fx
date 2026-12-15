@@ -92,7 +92,7 @@ def test_reader_refuses_what_it_cannot_read(tmp_path):
         return folder
 
     with pytest.raises(ValueError, match="newer than this reader"):
-        FS.open_store(edit(copy(), lambda m: m.update(version=2)))
+        FS.open_store(edit(copy(), lambda m: m.update(version=FS.VERSION + 1)))
     with pytest.raises(ValueError, match="newer than this reader"):
         FS.open_store(edit(copy(), lambda m: m["layers"][0].update(op="melt")))
     with pytest.raises(ValueError, match="leaves the store's folder"):

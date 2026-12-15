@@ -558,3 +558,34 @@ on one view as geometry.
 - Clean, feature-aligned quads (F6, built: `unified/quadmesh.py`, FIELD_MODELING.md "F6") build on these quads and
   the store's edge planes; they are not the dual contouring mesh. Views at coarser levels round edges narrower than a coarse cell (no edge cells above level 0).
 
+## Skin and detail-recipe tile channels (FR6, the C2 format note)
+
+Tile channels that hold physical values rather than 8-bit colour. They follow the surface-tile layout above (facing
+mask, `tile_first`, r x r texels, (r/4)^2 blocks of 4x4, bilinear read clamped to [0.5, r - 0.5]); only the codec and
+the meaning of a texel are new. A reader that doesn't know a channel's `encoding` skips it.
+
+- **Float codecs** (`unified/blocks.py`): `bc6h` (BC6H_UF16, 16 bytes a block, all 14 modes; `unified/bc6h.py`), `f16`
+  (three half floats a texel, 96 bytes a block, the lossless reference) and `r32f` (one float32 a texel, 64 bytes a
+  block). Only `encoding` "skin" and "recipe" may use them.
+- **Skin** (`encoding` "skin"; agreed with Characters C1): `skin_epi` = (melanin, eumelanin, epidermis thickness mm),
+  `skin_derm` = (blood, oxygenation, scatter), physical values, read as max(v, 0). Where a store has no tile, the
+  material's `SkinParams` stand. Hero stores (hands, face) use `f16` at r = 8 (0.25 mm texel = cell); `bc6h` is for
+  the body and LOD stores. Measured on the generated finger: BC6H against f16 is dE2000 p99 1.5 per texel
+  (0.87 rendered at 1024 spp), so it misses the dE < 0.5 gate for hero skin.
+- **Detail recipe** (`encoding` "recipe"): fine relief that the renderer adds at hit time as a displacement of the
+  surface (d - h = 0, h <= 0 mm), so skin detail finer than the 0.25 mm cell needs no finer bricks. Each channel json
+  carries `scale` and `offset` (physical = stored x scale + offset):
+
+  | channel | codec | values | scale, offset |
+  |---|---|---|---|
+  | `ridge_phase` | r32f | friction-ridge phase in cycles (baked for a bilinear read; continuous across tiles) | 1, 0 |
+  | `ridge_depth` | bc4 | ridge depth mm | 0.12/255, 0 |
+  | `pores` | bc5 | pore density per cm^2, pore size mm | 600/255, 0.2/255; 0, 0.05 |
+  | `tension_dir` | bc5 | Langer's lines as a doubled angle (cos 2a, sin 2a) x anisotropy, in the facing's in-tile axes | 2/255, -1 |
+  | `relief` | bc5 | microrelief depth mm, Worley cell size mm | 0.1/255, 0.8/255; 0, 0.2 |
+
+  Store meta `"recipe": {"singular": [[x, y, z, nx, ny, nz, s], ...]}` lists ridge singular points (cores, deltas)
+  in store-local units: the phase (radians) gets s x the angle around each point's normal. The height function is
+  `orrunrender.recipe.height` (CPU reference; `field_gpu.recipe_h` reads the same), relief finer than a pixel's
+  footprint fades (all kept below half its feature size, none from twice it). Per-brick bounds (deepest h, steepest
+  slope) let the renderer skip bricks the relief can't reach.

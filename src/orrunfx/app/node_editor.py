@@ -2036,7 +2036,8 @@ class NodeView(QGraphicsView):
         for category, cat in (("source", "Objects"), ("modify", "Modify"), ("geometry", "Geometry"),
                                 ("attribute", "Attributes and groups"), ("hair", "Hair and fur"),
                                 ("field", "Fields (hard surface)"), ("asset", "Subnets and assets"),
-                                ("simulation", "Loops and simulation"), ("solver", "Solvers"), ("output", "Output")):
+                                ("simulation", "Loops and simulation"), ("particles", "Particles and forces"),
+                                ("gas", "Gas"), ("solver", "Solvers"), ("output", "Output")):
             group = [(k, t) for k, t in types.items() if t["category"] == category]
             if category == "simulation" and kind is None and pick is None:
                 # a zone is its start and end added together (N4); the start and end alone are not listed

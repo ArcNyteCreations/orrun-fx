@@ -597,6 +597,17 @@ Measured (U0 hard and smooth objects, r = 8 at texel = cell, 40k probe rays, ana
   tiles hold one colour, roughness and metal renders like the ball whose material holds them (path traced, spectral
   and cached).
 
+## What FR6 adds: film mode (skin, fine relief, smoke and fire)
+
+- **Skin and subsurface on field surfaces**: the random walk runs inside the field; skin tiles (`skin_epi`,
+  `skin_derm`, f16 or BC6H) give each texel its own melanin, blood, epidermis and scatter.
+- **Fine relief at hit time**: detail-recipe tiles (friction ridges, pores, Langer-line microrelief) displace the
+  surface where a ray meets it (`recipe.py` is the CPU reference), so a 0.25 mm cell carries 0.01 mm detail.
+  Relief finer than a pixel fades.
+- **Volumes**: `Scene.add_volume(volume.pyro_volume(read_vdb(path), ambient))` renders a gas cache with Cycles'
+  Principled Volume look (soot scatters, flame glows as a blackbody), unbiased (delta tracking, no step size),
+  in RGB and spectral renders. EXR gets `VolumeDir` / `VolumeInd`.
+
 ## Use
 
     pip install -e "experimental/orrun-render[dev,bench]"     # bench extra: bpy 5.3 needs Python 3.13

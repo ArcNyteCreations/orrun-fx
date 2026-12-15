@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "orrunfx"
-version = "0.0.0"
+dynamic = ["version"]  # src/orrunfx/__init__.py __version__ (docs/RELEASES.md)
 description = "Node-based simulation and VFX engine built on NVIDIA Warp and Newton"
 readme = "README.md"
 license = "GPL-3.0-or-later"
@@ -21,7 +21,6 @@ dependencies = [
   "opentimelineio>=0.17",
   "pedalboard>=0.9",
   "praat-parselmouth>=0.4.4",
-  "py7zr>=0.22",  # unpacks ComfyUI's portable build (components window)
   "manifold3d>=3.0",  # exact mesh booleans for fracture (destruction; Apache-2.0)
   "usd-core>=26.3",  # OpenUSD: cache export (core/usd_out.py) and USD import; frozen into orrunfx.exe
 ]
@@ -50,6 +49,9 @@ orrunfx-graph = "orrunfx.core.graphcli:main"
 
 [project.gui-scripts]
 orrunfx = "orrunfx.app.__main__:main"
+
+[tool.hatch.version]
+path = "src/orrunfx/__init__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/orrunfx"]

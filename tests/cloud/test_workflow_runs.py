@@ -165,3 +165,12 @@ def test_gpu_tests_on_the_pc_use_python_3_13():
     assert any("setup-uv" in str(s.get("uses", "")) for s in steps)
     install = next(s for s in steps if s.get("name") == "Install")["run"]
     assert "uv venv --seed --python 3.13" in install
+
+
+def test_a_nightly_pod_gets_time_for_the_whole_nightly():
+    """A "minutes" default of 60 overrode the nightly's 120 and the pod stopped itself mid-run (2026-12-15)."""
+    data = yaml.safe_load((Path(__file__).resolve().parents[2] / ".github/workflows/gpu-tests.yml").read_text(encoding="utf-8"))
+    on = data.get("on", data.get(True))
+    assert on["workflow_dispatch"]["inputs"]["minutes"].get("default", "") == ""
+    step = next(st for st in data["jobs"]["start"]["steps"] if "MINUTES" in st.get("env", {}))
+    assert "'120'" in step["env"]["MINUTES"]
