@@ -39,6 +39,7 @@ import queue
 import subprocess
 import threading
 from pathlib import Path
+from typing import Any
 
 import newton
 import numpy as np
@@ -186,6 +187,12 @@ def outward(v: np.ndarray, t: np.ndarray) -> np.ndarray:
     return t if vol >= 0 else t[:, ::-1].copy()
 
 
+def _host(a) -> np.ndarray:
+    """A Warp array the built model holds, copied to the host."""
+    assert a is not None
+    return a.numpy()
+
+
 # -- the NeDO process -----------------------------------------------------------------------------------------------
 class NedoError(RuntimeError):
     pass
@@ -282,6 +289,15 @@ class NedoClothSolver(ClothSolver):
         self.nedo_steps = 0
         self.info: dict = {}
 
+    def _model(self) -> newton.Model:
+        assert self.model is not None
+        return self.model
+
+    def _mesh_points(self, name: str):
+        mesh = self._hair_volumes[name][1].mesh
+        assert mesh is not None
+        return mesh.points
+
     # -- build ------------------------------------------------------------------------------------------------
     def build(self, scene: Scene, device: str) -> None:
         self.close()
@@ -307,9 +323,9 @@ class NedoClothSolver(ClothSolver):
         if self._timed:
             return "drags and pins that let go need VBD"
         stiff = getattr(self.model, "attachment_particle_body_stiffness", None)
-        if stiff is not None and stiff.shape[0] and np.isfinite(stiff.numpy()).any():
+        if stiff is not None and stiff.shape[0] and np.isfinite(_host(stiff)).any():
             return "springy attachments need VBD"
-        covered = np.zeros(self.model.particle_count, bool)
+        covered = np.zeros(self._model().particle_count, bool)
         for o in self.objects.values():
             covered[o["start"]:o["start"] + o["count"]] = True
         if not covered.all():
@@ -322,14 +338,14 @@ class NedoClothSolver(ClothSolver):
 
     def _body_shapes(self) -> None:
         """Colliders as one triangle mesh: per shape local vertices (shape transform applied), body, triangles."""
-        m = self.model
+        m = self._model()
         GT = newton.GeoType
         n = m.shape_count
-        types = m.shape_type.numpy() if n else np.zeros(0, int)
-        flags = m.shape_flags.numpy() if n else np.zeros(0, int)
-        bodies = m.shape_body.numpy() if n else np.zeros(0, int)
-        xf = m.shape_transform.numpy() if n else np.zeros((0, 7))
-        scale = m.shape_scale.numpy() if n else np.zeros((0, 3))
+        types = _host(m.shape_type) if n else np.zeros(0, int)
+        flags = _host(m.shape_flags) if n else np.zeros(0, int)
+        bodies = _host(m.shape_body) if n else np.zeros(0, int)
+        xf = _host(m.shape_transform) if n else np.zeros((0, 7))
+        scale = _host(m.shape_scale) if n else np.zeros((0, 3))
         hair = {s: name for name, (s, _) in self._hair_volumes.items()}
         verts, tris, owner, dynamic, shut = [], [], [], [], []
         off = 0
@@ -344,7 +360,7 @@ class NedoClothSolver(ClothSolver):
             elif t == GT.BOX:
                 v, f = box_mesh(scale[s])
             elif t in (GT.MESH, GT.CONVEX_MESH):
-                src = m.shape_source[s]
+                src: Any = m.shape_source[s]
                 v = np.asarray(src.vertices, float) * scale[s]
                 f = np.asarray(src.indices, np.int64).reshape(-1, 3)
                 if s not in hair and closed(f):
@@ -372,10 +388,10 @@ class NedoClothSolver(ClothSolver):
         out = self._body_local.copy()
         moving = self._body_owner >= 0
         if moving.any():
-            q = self.state_0.body_q.numpy()[self._body_owner[moving]]
+            q = _host(self.state_0.body_q)[self._body_owner[moving]]
             out[moving] = quat_rotate(q[:, 3:], out[moving]) + q[:, :3]
         for name, a, n in self._body_dynamic:
-            out[a:a + n] = self._hair_volumes[name][1].mesh.points.numpy()
+            out[a:a + n] = _host(self._mesh_points(name))
         return out.astype(np.float32)
 
     def body_triangles(self) -> np.ndarray:
@@ -384,43 +400,43 @@ class NedoClothSolver(ClothSolver):
     # -- NeDO set-up --------------------------------------------------------------------------------------------
     def nedo_inputs(self, h: float) -> tuple[dict, dict]:
         """The cloth as NeDO gets it (Z up; the worker turns it): header and arrays of the ``setup`` message."""
-        m = self.model
+        m = self._model()
         N = m.particle_count
         rest = np.zeros((N, 3))
         for o in self.objects.values():
             rest[o["start"]:o["start"] + o["count"]] = o["flat"]
-        mass = m.particle_mass.numpy().astype(np.float64)
+        mass = _host(m.particle_mass).astype(np.float64)
         pinned = mass <= 0
         att = [i for i, _, _ in self.attachment_records]
         pinned[att] = True
         self._pin_ids = np.flatnonzero(pinned)
-        self._pin_static = self.state_0.particle_q.numpy()[pinned].astype(np.float64)
+        self._pin_static = _host(self.state_0.particle_q)[pinned].astype(np.float64)
         row = {int(p): k for k, p in enumerate(self._pin_ids)}
         self._att_rows = np.array([row[i] for i in att], np.int64)
         self._att_body = np.array([b for _, b, _ in self.attachment_records], np.int64)
         self._att_local = np.array([loc for _, _, loc in self.attachment_records], float).reshape(-1, 3)
         self._inv_mass = np.where(pinned, 0.0, 1.0 / np.where(mass > 0, mass, 1.0)).astype(np.float32)
-        tm = m.tri_materials.numpy()  # ke (mu), ka (lambda), kd, drag, lift
-        area = m.tri_areas.numpy()
+        tm = _host(m.tri_materials)  # ke (mu), ka (lambda), kd, drag, lift
+        area = _host(m.tri_areas)
         mu = float((tm[:, 0] * area).sum() / area.sum())
         lam = float((tm[:, 1] * area).sum() / area.sum())
         if m.edge_count:
-            edges = m.edge_indices.numpy()[:, 2:4]
-            edge_ke = m.edge_bending_properties.numpy()[:, 0]
+            edges = _host(m.edge_indices)[:, 2:4]
+            edge_ke = _host(m.edge_bending_properties)[:, 0]
         else:
             edges, edge_ke = np.zeros((0, 2), np.int32), np.zeros(0)
         stitches, stitch_k = None, 0.0
         if self._springs:
             stitches = np.asarray(self._springs, np.int64).reshape(-1, 2)
-            stitch_k = float(np.mean(m.spring_stiffness.numpy()))
+            stitch_k = float(np.mean(_host(m.spring_stiffness)))
         head = {"op": "setup", "device": str(self.device), "dt": float(h), "mu": mu, "lambda": lam,
                 "friction": float(self.friction), "gravity": float(-self.gravity[2]),
-                "contact_radius": float(np.median(m.particle_radius.numpy())),
+                "contact_radius": float(np.median(_host(m.particle_radius))),
                 "contact_stiffness": CONTACT_STIFFNESS, "iterations": self.nedo_iterations, "stitch_k": stitch_k}
-        arrays = {"rest": rest, "faces": m.tri_indices.numpy().astype(np.int64), "pinned": pinned,
+        arrays = {"rest": rest, "faces": _host(m.tri_indices).astype(np.int64), "pinned": pinned,
                   "mass": mass, "edges": edges.astype(np.int64), "edge_ke": edge_ke.astype(np.float64),
                   "stitches": stitches, "body_faces": self._body_tris.astype(np.int64), "body": self.body_points(),
-                  "x": self.state_0.particle_q.numpy(), "v": self.state_0.particle_qd.numpy()}
+                  "x": _host(self.state_0.particle_q), "v": _host(self.state_0.particle_qd)}
         self.info.update(mu=mu, **{"lambda": lam}, material_spread=float(np.ptp(tm[:, 0]) / max(mu, 1e-9)))
         return head, arrays
 
@@ -440,24 +456,24 @@ class NedoClothSolver(ClothSolver):
             return None
         p = self._pin_static.copy()
         if len(self._att_rows):
-            q = self.state_0.body_q.numpy()[self._att_body]
+            q = _host(self.state_0.body_q)[self._att_body]
             p[self._att_rows] = quat_rotate(q[:, 3:], self._att_local) + q[:, :3]
         return p.astype(np.float32)
 
     def external_forces(self) -> np.ndarray | None:
         """This step's external forces [N] per particle (hair pushes and air drag), from VBD's own kernels."""
         sf = getattr(self, "_surface_forces", {})
-        if not sf and not (self.air_drag > 0 and self.model.tri_count):
+        if not sf and not (self.air_drag > 0 and self._model().tri_count):
             return None
         st = self.state_0
         st.clear_forces()
         for f in sf.values():
             wp.launch(V._add_surface_forces, f.shape[0], [self._surface_ids, f, st.particle_f], device=self.device)
-        if self.air_drag > 0 and self.model.tri_count:
-            wp.launch(V._air_drag, self.model.tri_count,
-                      [self.model.tri_indices, st.particle_q, st.particle_qd, wp.vec3(0.0, 0.0, 0.0),
+        if self.air_drag > 0 and self._model().tri_count:
+            wp.launch(V._air_drag, self._model().tri_count,
+                      [self._model().tri_indices, st.particle_q, st.particle_qd, wp.vec3(0.0, 0.0, 0.0),
                        self.air_drag, 0.1 * self.air_drag, st.particle_f], device=self.device)  # fmt: skip
-        return st.particle_f.numpy()
+        return _host(st.particle_f)
 
     # -- step ----------------------------------------------------------------------------------------------------
     def fall_back(self, reason: str) -> None:
@@ -487,11 +503,12 @@ class NedoClothSolver(ClothSolver):
         try:
             if self._h is None or abs(h - self._h) > 1e-6 * h:
                 self._start(h)  # NeDO's step length is fixed per model: set up again for a new one
-            x = self.state_0.particle_q.numpy()
-            v = self.state_0.particle_qd.numpy()
+            x = _host(self.state_0.particle_q)
+            v = _host(self.state_0.particle_qd)
             f = self.external_forces()
             if f is not None:
                 v = kick(v, f, self._inv_mass, h)
+            assert self.proc is not None
             _, out = self.proc.request({"op": "step"}, {"x": x, "v": v, "body": self.body_points(),
                                                         "pins": self.pins_now()},
                                        timeout=STEP_TIMEOUT if self._warm else FIRST_TIMEOUT)
@@ -502,8 +519,10 @@ class NedoClothSolver(ClothSolver):
         if not (np.isfinite(out["x"]).all() and np.isfinite(out["v"]).all()):
             self.fall_back("NeDO returned NaN; VBD carries on from the step before")
             return
-        self.state_0.particle_q.assign(out["x"])
-        self.state_0.particle_qd.assign(out["v"])
+        q, qd = self.state_0.particle_q, self.state_0.particle_qd
+        assert q is not None and qd is not None
+        q.assign(out["x"])
+        qd.assign(out["v"])
         self.nedo_steps += 1
 
     # NeDO solves every piece every step: sleeping and off-screen freezing are VBD's (docs/SPARSE_SOLVERS.md)

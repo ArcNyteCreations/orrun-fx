@@ -27,6 +27,7 @@ import os
 import struct
 import sys
 import traceback
+from typing import Any
 
 import numpy as np
 
@@ -103,17 +104,17 @@ class Session:
     def __init__(self, root: str):
         if root not in sys.path:
             sys.path.insert(0, root)
-        import torch
+        import torch  # ty: ignore[import-not-found]
 
         self.root = root
         self.torch = torch
-        self.solver = None
+        self.solver: Any = None
 
     def hello(self) -> dict:
-        import torch
-        import triton
+        import torch  # ty: ignore[import-not-found]
+        import triton  # ty: ignore[import-not-found]
 
-        import nedo  # noqa: F401
+        import nedo  # noqa: F401  # ty: ignore[import-not-found]
 
         cuda = torch.cuda.is_available()
         return {"protocol": PROTOCOL, "torch": torch.__version__, "triton": triton.__version__,
@@ -121,12 +122,12 @@ class Session:
 
     def setup(self, head: dict, a: dict) -> dict:
         torch = self.torch
-        from nedo.config import Material, PhysicsConfig, SolverConfig, inference_weights, load_checkpoint
-        from nedo.energy import StitchEnergy
-        from nedo.model import ModelBuilder
-        from nedo.nn.network import LearnedOptimizer
-        from nedo.solver.solver import Solver
-        from nedo.state import State
+        from nedo.config import Material, PhysicsConfig, SolverConfig, inference_weights, load_checkpoint  # ty: ignore[import-not-found]
+        from nedo.energy import StitchEnergy  # ty: ignore[import-not-found]
+        from nedo.model import ModelBuilder  # ty: ignore[import-not-found]
+        from nedo.nn.network import LearnedOptimizer  # ty: ignore[import-not-found]
+        from nedo.solver.solver import Solver  # ty: ignore[import-not-found]
+        from nedo.state import State  # ty: ignore[import-not-found]
 
         dev = torch.device(head.get("device", "cuda:0"))
         self.dev = dev
@@ -174,7 +175,7 @@ class Session:
 
     def step(self, head: dict, a: dict) -> tuple[dict, dict]:
         torch = self.torch
-        from nedo.state import Control
+        from nedo.state import Control  # ty: ignore[import-not-found]
 
         f32 = dict(device=self.dev, dtype=torch.float32)
         s, state = self.solver, self.state
