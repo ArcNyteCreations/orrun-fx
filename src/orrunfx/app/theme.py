@@ -239,6 +239,7 @@ TOKENS = {
 from ..render.node_look import NODE_CONTRAST, NODE_TOKENS  # noqa: E402
 
 TOKENS.update({k: v for k, v in NODE_TOKENS.items() if k not in TOKENS})
+TOKENS_VERSION = [0]  # bumped by set_tokens, so caches of token-derived values know to refresh
 
 # Themes are sets of token values. use_theme() rewrites TOKENS in place, so code that reads TOKENS at paint
 # time follows the switch; stylesheet() must be applied again after a switch.
@@ -752,6 +753,8 @@ def set_tokens(t: dict) -> list[str]:
     """Change TOKENS in place (every module that imported it sees the new values); the keys that changed."""
     changed = [k for k, v in t.items() if TOKENS.get(k) != v]
     TOKENS.update(t)
+    if changed:
+        TOKENS_VERSION[0] += 1  # painters that cache what they read from TOKENS read it again
     return changed
 
 

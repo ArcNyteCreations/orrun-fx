@@ -26,6 +26,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("ORRUNFX_NO_UPDATE_CHECK", "1")  # Help > Check for Updates answers without asking GitHub
 pytest.importorskip("PySide6")
 from PySide6.QtCore import QPoint, QPointF, Qt  # noqa: E402
+from PySide6.QtGui import QWheelEvent  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QDockWidget  # noqa: E402
 
@@ -136,8 +137,15 @@ def a_wheel(r, w):
     if target is w.viewport and hasattr(w.viewport, "camera"):
         w.viewport.camera.distance *= r.choice([0.8, 1.25])
         w.viewport.update()
-    else:
+    elif r.random() < 0.5:
         w.node_view.scale(*(r.choice([0.8, 1.25]),) * 2)
+    else:  # real notches through wheelEvent: scaled card pictures, the settle timer, overview blocks far out
+        vp = w.node_view.viewport()
+        at = QPointF(r.uniform(0, vp.width()), r.uniform(0, vp.height()))
+        for _ in range(r.randint(1, 8)):
+            ev = QWheelEvent(at, vp.mapToGlobal(at), QPoint(0, 0), QPoint(0, r.choice([-240, -120, 120, 240])),
+                             Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+            QApplication.sendEvent(vp, ev)
 
 
 def a_key(r, w):

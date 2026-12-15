@@ -37,6 +37,9 @@ def _reach(links: dict[str, list[str]], start: str) -> set[str]:
 def find(graph: dict) -> list[dict]:
     """The zones of a shown level (describe_graph's nodes and edges): kind, start, end and the nodes between,
     outermost first."""
+    edges = graph.get("edges", [])
+    if not any(e.get("in") == "zone" for e in edges):  # most graphs have none: no maps of 50k nodes then
+        return []
     nodes = {n["id"]: n for n in graph.get("nodes", [])}
     succ: dict[str, list[str]] = {}
     pred: dict[str, list[str]] = {}

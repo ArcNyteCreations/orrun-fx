@@ -110,20 +110,38 @@ SIZES = {"title": 15, "type": 12, "story": 14, "io": 13, "foot": 12, "flag": 12,
          "pill": 12, "far.title": 16, "far.foot": 14}
 
 
+_COLOURS: dict[str, QColor] = {}  # token text -> parsed colour (painting asks for the same few dozen per card)
+_FONTS: dict[tuple, QFont] = {}
+
+
 def colour(tokens: dict, key: str) -> QColor:
-    """A token as a QColor (``rgba(r, g, b, a)`` or ``#rrggbb``)."""
+    """A token as a QColor (``rgba(r, g, b, a)`` or ``#rrggbb``). A copy: callers may change its alpha."""
     v = str(tokens.get(key, NODE_TOKENS.get(key, "#ff00ff")))
-    if v.startswith("rgba"):
-        r, g, b, a = (float(x) for x in v[v.index("(") + 1:v.index(")")].split(","))
-        c = QColor(int(r), int(g), int(b))
-        c.setAlphaF(a)
-        return c
-    return QColor(v)
+    c = _COLOURS.get(v)
+    if c is None:
+        if v.startswith("rgba"):
+            r, g, b, a = (float(x) for x in v[v.index("(") + 1:v.index(")")].split(","))
+            c = QColor(int(r), int(g), int(b))
+            c.setAlphaF(a)
+        else:
+            c = QColor(v)
+        if len(_COLOURS) > 4096:
+            _COLOURS.clear()
+        _COLOURS[v] = c
+    return QColor(c)
 
 
 def font(tokens: dict, size: float, *, mono: bool = False, bold: bool = False) -> QFont:
-    fams = [f.strip().strip("'\"") for f in str(tokens.get("font.readout" if mono else "font.label",
-                                                            NODE_TOKENS["font.readout" if mono else "font.label"])).split(",")]
+    spec = str(tokens.get("font.readout" if mono else "font.label", NODE_TOKENS["font.readout" if mono else "font.label"]))
+    key = (spec, max(1, int(round(size))), mono, bold)
+    f = _FONTS.get(key)
+    if f is None:
+        f = _FONTS[key] = _make_font(spec, size, mono, bold)
+    return QFont(f)  # a copy: callers may change it
+
+
+def _make_font(spec: str, size: float, mono: bool, bold: bool) -> QFont:
+    fams = [f.strip().strip("'\"") for f in spec.split(",")]
     f = QFont()
     f.setFamilies([x for x in fams if x and x not in ("sans-serif", "monospace")])
     f.setStyleHint(QFont.StyleHint.Monospace if mono else QFont.StyleHint.SansSerif)
@@ -392,11 +410,37 @@ def key_params(node: dict, ntype: dict | None, limit: int = 3) -> list[str]:
 def layout(node: dict, status: dict, lod: str, tokens: dict, ntype: dict | None = None,
            preview: bool = False, room: float = math.inf) -> Layout:
     """``room``: how much taller than its mid self a near node may grow (the editor gives each node the free
-    space below it, so settings and the preview never cover a neighbour; a selected node gets all it needs)."""
+    space below it, so settings and the preview never cover a neighbour; a selected node gets all it needs).
+
+    Far and mid cards of nodes that are not broken depend only on their ports and flags, so equal ones share one
+    Layout (a 50k-node graph opens with a few dozen layouts, not 50k). A Layout is never changed after this."""
+    specs = (ntype or {}).get("params", {})
+    kinds = node.get("socket_types", {})  # a zone's pairing socket is drawn as the zone, not as a row (N4)
+    ins = [n for n in node.get("inputs", []) if kinds.get(n) != "zone"]
+    outs = [n for n in node.get("outputs", []) if kinds.get(n) != "zone"]
+    key = None
+    if lod != "near" and not (status.get("error") or status.get("upstream_error")):
+        key = (lod, "flags" in node, tuple(ins), tuple(outs), id(specs))
+        hit = _LAYOUTS.get(key)
+        if hit is not None and hit[0] is specs:
+            return hit[1]
+    lay = _layout(node, status, lod, tokens, ntype, preview, room, specs, ins, outs)
+    if key is not None:
+        if len(_LAYOUTS) > 4096:
+            _LAYOUTS.clear()
+        _LAYOUTS[key] = (specs, lay)
+    return lay
+
+
+_LAYOUTS: dict[tuple, tuple] = {}
+
+
+def _layout(node: dict, status: dict, lod: str, tokens: dict, ntype: dict | None, preview: bool, room: float,
+            specs: dict, ins: list, outs: list) -> Layout:
     w = W[lod]
     head = QRectF(0, 0, w, HEAD[lod])
     y = head.bottom()
-    lay = Layout(lod, w, 0.0, head, None, row=ROW[lod], specs=(ntype or {}).get("params", {}))
+    lay = Layout(lod, w, 0.0, head, None, row=ROW[lod], specs=specs)
     x = w - 6.0
     if "flags" in node and lod != "far":  # far: no flags, the name gets the room (Q W R still work)
         for f in ("display", "template", "bypass"):
@@ -424,9 +468,6 @@ def layout(node: dict, status: dict, lod: str, tokens: dict, ntype: dict | None 
         if preview and room - len(lay.params) * SCRUB_H >= PREVIEW_H + 6:
             lay.preview = QRectF(PAD, y + 6, w - 2 * PAD, PREVIEW_H)
             y = lay.preview.bottom()
-    kinds = node.get("socket_types", {})  # a zone's pairing socket is drawn as the zone, not as a row (N4)
-    ins = [n for n in node.get("inputs", []) if kinds.get(n) != "zone"]
-    outs = [n for n in node.get("outputs", []) if kinds.get(n) != "zone"]
     rows = max(len(ins), len(outs))
     lay.io_top = y + (5 if lod != "far" else 3)
     for i, n in enumerate(ins):
@@ -568,6 +609,46 @@ def paint_node(p: QPainter, node: dict, status: dict, lay: Layout, tokens: dict,
     if st.flash:
         p.setPen(QPen(colour(t, "nodecard.flag.mark"), 3))
         p.drawPath(card_path(lay, 6.0))
+    p.restore()
+
+
+def paint_overview(p: QPainter, node: dict, status: dict, lay: Layout, tokens: dict, st: State | None = None) -> None:
+    """A card seen from far out (under 40 % zoom): a block with its family's colour across the header and down
+    the left edge, no words (they would be 4 px). Broken, selected, flashing and cooking still show, drawn thick
+    enough to see at that zoom."""
+    st = st or State()
+    t = tokens
+    fam = colour(t, f"family.{family(node)}")
+    body = card_path(lay)
+    p.save()
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
+    if node.get("flags", {}).get("bypass"):
+        p.setOpacity(0.55)
+    p.fillPath(body, colour(t, "nodecard.mid"))
+    p.save()
+    p.setClipPath(body)
+    band = QColor(fam)
+    band.setAlphaF(0.85)
+    p.fillRect(QRectF(0, 0, lay.w, lay.head.bottom()), band)
+    p.fillRect(QRectF(0, 0, 8, lay.h), band)
+    if node.get("flags", {}).get("display"):  # the node the shot shows: a lit block at the header's end
+        p.fillRect(QRectF(lay.w - 26, 0, 26, lay.head.bottom()), colour(t, "nodecard.flag.on"))
+    if st.cooking:
+        p.fillRect(QRectF(0, lay.h - 10, lay.w, 10), colour(t, "nodecard.cooking"))
+    p.restore()
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setPen(QPen(colour(t, "nodecard.rim"), 2))
+    p.drawPath(body)
+    p.setOpacity(1.0)
+    if status.get("error"):
+        p.setPen(QPen(colour(t, "nodecard.error"), 6))
+        p.drawPath(card_path(lay, 0.0))
+    if st.selected:
+        p.setPen(QPen(colour(t, "nodecard.select"), 6))
+        p.drawPath(card_path(lay, 5.0))  # inside the item's bounds (10 units above the card)
+    if st.flash:
+        p.setPen(QPen(colour(t, "nodecard.flag.mark"), 8))
+        p.drawPath(card_path(lay, 5.0))
     p.restore()
 
 
@@ -798,9 +879,10 @@ def _ms(ms: float) -> str:
 
 # -- wires -------------------------------------------------------------------------------------------------
 def paint_wire(p: QPainter, path: QPainterPath, kind: str, tokens: dict, *, count: int | None = None,
-               faint: bool = False, selected: bool = False, live: bool = False) -> None:
+               faint: bool = False, selected: bool = False, live: bool = False, overview: bool = False) -> None:
     """A wire: neutral grey at rest, signal cyan only while data flows down it (live: its target cooks), white
-    when selected. Its width says how much it carries; coupling is dashed (Gamma reskin, glass-look judges)."""
+    when selected. Its width says how much it carries; coupling is dashed (Gamma reskin, glass-look judges).
+    ``overview`` (zoomed far out): no dark edge under it, which would be under a pixel wide there."""
     if selected:
         col = colour(tokens, "nodecard.value")
     elif live:
@@ -815,7 +897,7 @@ def paint_wire(p: QPainter, path: QPainterPath, kind: str, tokens: dict, *, coun
     under = QColor(0, 0, 0, 110 if faint else 150)
     p.setPen(QPen(under, w + 2.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
     p.setBrush(Qt.BrushStyle.NoBrush)
-    if kind != "coupling":
+    if kind != "coupling" and not overview:
         p.drawPath(path)
     pen = QPen(col, w if kind != "coupling" else 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
     if kind == "coupling":
