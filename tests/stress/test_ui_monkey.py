@@ -24,6 +24,7 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 os.environ.setdefault("ORRUNFX_NO_UPDATE_CHECK", "1")  # Help > Check for Updates answers without asking GitHub
+os.environ.setdefault("ORRUNFX_LIVESIM_STACKS", "240")  # a sim process stuck on one request logs where it is
 pytest.importorskip("PySide6")
 from PySide6.QtCore import QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
@@ -87,6 +88,9 @@ def settle(app, w, timeout=600):
             import sys
 
             faulthandler.dump_traceback(file=sys.stderr, all_threads=True)  # where the worker thread is stuck
+            live = getattr(w.worker, "live", None)  # and the sim process, when the worker waits on it
+            if live is not None:
+                print(f"sim process (alive {live.alive}, frame {live.frame}), last output:\n{live.log}", file=sys.stderr)
             pytest.fail(f"the window never went idle in {timeout} s: {w.pending} command(s) still unanswered; "
                         f"working on {getattr(w, '_work', None)!r}; cooking {w.cooking!r}\nactivity: {activity}")
         app.processEvents()
@@ -249,7 +253,8 @@ def a_drag_socket(r, w):
     if not view.items_by_id:
         return
     item = r.choice(list(view.items_by_id.values()))
-    names = [(n, False) for n in item.node["outputs"]] + [(n, True) for n in item.node["inputs"]]
+    # the sockets the card draws: a zone's pairing socket is drawn as the zone region, not as a socket (N4)
+    names = [(n, False) for n in item.lay.outputs] + [(n, True) for n in item.lay.inputs]
     if not names:
         return
     name, is_input = r.choice(names)

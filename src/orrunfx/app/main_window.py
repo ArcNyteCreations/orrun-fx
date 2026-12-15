@@ -4391,7 +4391,7 @@ class MainWindow(QMainWindow):
         self.outliner.blockSignals(True)
         self.outliner.clear()
 
-        def group(title, names, solver):
+        def group(title, names, solver, art=None, tip=None):
             g = QTreeWidgetItem([title, ""])
             g.setForeground(0, QColor(TOKENS["text.dim"]))
             g.setFlags(Qt.ItemIsEnabled)
@@ -4399,8 +4399,8 @@ class MainWindow(QMainWindow):
             for n in names:
                 it = QTreeWidgetItem([n, ""])
                 it.setData(0, Qt.UserRole, n)
-                it.setIcon(0, icon(SOLVER_ICON[solver], f"solver.{solver}"))
-                it.setToolTip(0, f"simulated by the {solver} solver")
+                it.setIcon(0, icon(art or SOLVER_ICON[solver], f"solver.{solver}"))
+                it.setToolTip(0, tip or f"simulated by the {solver} solver")
                 self._set_eye(it, n not in self.viewport.hidden)
                 g.addChild(it)
                 if n == self.selected:
@@ -4447,6 +4447,11 @@ class MainWindow(QMainWindow):
                     it.addChild(out)
                 it.setExpanded(True)
             g.setExpanded(True)
+        if scene.field_colliders:  # Use Field As Collider (FS4): liquid, smoke and cloth collide with the field itself
+            group("Field Colliders", [c.name for c in scene.field_colliders], "anim", "mod_physics",
+                  "a field that liquid, smoke and cloth collide with")
+        if scene.hair:  # made by the Hair Object node (H7b)
+            group("Hair", [h.name for h in scene.hair], "cloth", "outliner_data_curve", "simulated by the hair solver")
         if scene.gas_domains or scene.gas_sources:
             group("Smoke and Fire", [g.name for g in scene.gas_domains] + [g.name for g in scene.gas_sources], "gas")
         if scene.tank:
