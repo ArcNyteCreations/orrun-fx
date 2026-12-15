@@ -41,6 +41,9 @@ _TOP, _BOTTOM = 0x1, 0x2000
 _MEM_RW = 0x8000 | 0x10000  # VK_ACCESS_MEMORY_READ | MEMORY_WRITE
 _SHADER_RW = 0x20 | 0x40
 _INDIRECT = 0x1
+_COMPUTE = 0x00000800  # VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
+_DRAW_INDIRECT = 0x00000002
+_SIMULTANEOUS = 0x4  # VK_COMMAND_BUFFER_USAGE_SIMULTANEOUS_USE_BIT
 _DEVICE_LOST = -4
 
 
@@ -171,7 +174,13 @@ class Kernel:
 class Replay:
     """Vulkan replay of recorded compute work on one SlangPy device (see the module docstring)."""
 
-    def __init__(self, device):
+    def __init__(self, device, barrier: str = "compute", simultaneous: bool = False):
+        """``barrier`` between dispatches: "compute" (compute writes -> compute reads/writes + indirect args),
+        "all" (every stage and access; the safe reference) or "none" (measurement floor only: unordered).
+        ``simultaneous``: record with SIMULTANEOUS_USE (a driver-cost experiment)."""
+        if barrier not in ("compute", "all", "none"):
+            raise ValueError(f"barrier {barrier!r}")
+        self.barrier_mode, self.simultaneous = barrier, simultaneous
         self.device = device
         self.api = _Api(device)
         a = self.api
@@ -243,7 +252,8 @@ class Recording:
         _ok("vkCreateFence", a.CreateFence(a.dev, C.byref(_FenceCI(8, None, 0)), None, C.byref(fence)))
         _ok("vkCreateQueryPool", a.CreateQueryPool(a.dev, C.byref(_QpCI(11, None, 0, 2, 2, 0)), None, C.byref(qp)))
         self.fence, self.qp = fence, qp.value
-        _ok("vkBeginCommandBuffer", a.BeginCommandBuffer(cb, C.byref(_CbBI(42, None, 0, None))))
+        flags = _SIMULTANEOUS if rp.simultaneous else 0
+        _ok("vkBeginCommandBuffer", a.BeginCommandBuffer(cb, C.byref(_CbBI(42, None, flags, None))))
         a.CmdResetQueryPool(cb, self.qp, 0, 2)
         self._full_barrier()
         a.CmdWriteTimestamp(cb, _TOP, self.qp, 0)
@@ -251,15 +261,21 @@ class Recording:
         self.open = True
         self.in_flight = False
         self._bound = 0
-        self._keep = []  # push-constant bytes stay alive until end()
-        self._bar = _MemBar(46, None, _SHADER_RW | _MEM_RW, _SHADER_RW | _MEM_RW | _INDIRECT)
+        if rp.barrier_mode == "all":
+            self._stages = (_ALL_COMMANDS, _ALL_COMMANDS)
+            self._bar = _MemBar(46, None, _SHADER_RW | _MEM_RW, _SHADER_RW | _MEM_RW | _INDIRECT)
+        else:
+            self._stages = (_COMPUTE, _COMPUTE | _DRAW_INDIRECT)
+            self._bar = _MemBar(46, None, 0x40, _SHADER_RW | _INDIRECT)  # shader write -> shader rw + indirect
 
     def _full_barrier(self):
         b = _MemBar(46, None, _SHADER_RW | _MEM_RW, _SHADER_RW | _MEM_RW | _INDIRECT)
         self.api.CmdPipelineBarrier(self.cb, _ALL_COMMANDS, _ALL_COMMANDS, 0, 1, C.byref(b), 0, None, 0, None)
 
     def barrier(self) -> None:
-        self.api.CmdPipelineBarrier(self.cb, _ALL_COMMANDS, _ALL_COMMANDS, 0, 1, C.byref(self._bar), 0, None, 0,
+        if self.rp.barrier_mode == "none":
+            return
+        self.api.CmdPipelineBarrier(self.cb, self._stages[0], self._stages[1], 0, 1, C.byref(self._bar), 0, None, 0,
                                     None)
 
     def _bind(self, k: Kernel, push) -> None:

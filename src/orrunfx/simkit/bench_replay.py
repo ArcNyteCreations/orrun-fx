@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Sims-off-Warp phase 0, gate 1: can a VBD cloth frame's launch storm run on Slang/Vulkan at a few ms of CPU?
 
-    python src/orrunfx/simkit/bench_replay.py [--frames 5] [--scale 1,10] [--quick] [--json out.json]
+    python src/orrunfx/simkit/bench_replay.py [--frames 5] [--scale 1] [--quick] [--json out.json]
 
 The frame is the real one: ``data/tunic_vbd_trace.npz`` is every wp.launch of one frame of the cloth gate scene
 (presets.cloth_gate, resolution 0.03, VBD, 48 substeps x 10 iterations x 7 colours: 21,024 launches) recorded
@@ -45,7 +45,7 @@ def _median(xs):
     return float(statistics.median(xs)) if xs else float("nan")
 
 
-def run_slang(wl: Workload, sched, frames: int, do_slangpy: bool, device=None):
+def run_slang(wl: Workload, sched, frames: int, do_slangpy: bool, device=None, variants=(("compute", False),)):
     import slangpy as spy
 
     from orrunfx.simkit import device as simdev
@@ -54,31 +54,17 @@ def run_slang(wl: Workload, sched, frames: int, do_slangpy: bool, device=None):
     dev = device or simdev.sim_device()
     bufs = wl.slang_buffers(dev)
     mod = dev.load_module(str(HERE / "shaders" / "vbd_shape.slang"))
-    rp = Replay(dev)
-    ks = {name: rp.kernel(mod, entry) for name, entry in (("solve", "solve"), ("pass", "pass_"), ("tiny", "tiny"))}
     out = {"adapter": dev.info.adapter_name, "launches": len(sched)}
-
-    t0 = time.perf_counter()
-    rec = rp.record()
-    for kind, n, off in sched:
-        rec.dispatch(ks[kind], n, wl.push(bufs, n, off))
-    rec.end()
-    out["replay_record_ms"] = (time.perf_counter() - t0) * 1e3
-    cpu, gpu, wall = [], [], []
-    wl.reset_slang(bufs)
-    for f in range(frames + 2):
-        t0 = time.perf_counter()
-        rec.submit(wait=False)
-        t1 = time.perf_counter()
-        rec.wait()
-        t2 = time.perf_counter()
-        if f == 0:
-            out["replay_state_after_1"] = wl.read_slang(bufs)
-        if f >= 2:
-            cpu.append((t1 - t0) * 1e3)
-            wall.append((t2 - t0) * 1e3)
-            gpu.append(rec.gpu_ms())
-    out.update(replay_cpu_ms=_median(cpu), replay_gpu_ms=_median(gpu), replay_frame_ms=_median(wall))
+    for i, (barrier, simul) in enumerate(variants):
+        rp = Replay(dev, barrier=barrier, simultaneous=simul)
+        r = _replay(rp, mod, wl, bufs, sched, frames)
+        if i == 0:
+            out.update(r)
+            out["replay_barrier"] = barrier
+        else:
+            out[f"variant_{barrier}{'_simul' if simul else ''}"] = {k: round(v, 3) for k, v in r.items()
+                                                                    if isinstance(v, float)}
+        rp.close()
 
     if do_slangpy:  # SlangPy's own encoder per frame, the cost replay removes (CPU only: a stand-in kernel)
         mb = dev.load_module(str(HERE / "shaders" / "vbd_bound.slang"))
@@ -102,7 +88,33 @@ def run_slang(wl: Workload, sched, frames: int, do_slangpy: bool, device=None):
                 cpu.append((t1 - t0) * 1e3)
                 wall.append((t2 - t0) * 1e3)
         out.update(slangpy_cpu_ms=_median(cpu), slangpy_frame_ms=_median(wall))
-    rp.close()
+    return out
+
+
+def _replay(rp, mod, wl, bufs, sched, frames) -> dict:
+    ks = {name: rp.kernel(mod, entry) for name, entry in (("solve", "solve"), ("pass", "pass_"), ("tiny", "tiny"))}
+    out = {}
+    t0 = time.perf_counter()
+    rec = rp.record()
+    for kind, n, off in sched:
+        rec.dispatch(ks[kind], n, wl.push(bufs, n, off))
+    rec.end()
+    out["replay_record_ms"] = (time.perf_counter() - t0) * 1e3
+    cpu, gpu, wall = [], [], []
+    wl.reset_slang(bufs)
+    for f in range(frames + 2):
+        t0 = time.perf_counter()
+        rec.submit(wait=False)
+        t1 = time.perf_counter()
+        rec.wait()
+        t2 = time.perf_counter()
+        if f == 0:
+            out["replay_state_after_1"] = wl.read_slang(bufs)
+        if f >= 2:
+            cpu.append((t1 - t0) * 1e3)
+            wall.append((t2 - t0) * 1e3)
+            gpu.append(rec.gpu_ms())
+    out.update(replay_cpu_ms=_median(cpu), replay_gpu_ms=_median(gpu), replay_frame_ms=_median(wall))
     return out
 
 
@@ -167,12 +179,14 @@ def run_warp(wl: Workload, sched, frames: int, graph_only: bool = False):
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--frames", type=int, default=5)
-    ap.add_argument("--scale", default="1,10", help="vertex-count multipliers, comma list")
+    ap.add_argument("--scale", default="1", help="vertex-count multipliers, comma list")
     ap.add_argument("--cases", default="tunic,storm")
     ap.add_argument("--quick", action="store_true", help="1/20 of the launches (lavapipe smoke)")
     ap.add_argument("--no-warp", action="store_true")
     ap.add_argument("--no-slangpy", action="store_true", help="skip SlangPy's per-frame encoder (slow on lavapipe)")
     ap.add_argument("--json", default="")
+    ap.add_argument("--variants", default="compute,all,none,compute+simul",
+                    help="replay barrier variants measured on the first case (first = the gated one)")
     a = ap.parse_args(argv)
     report = {"cases": []}
     from orrunfx.simkit import device as simdev
@@ -183,7 +197,9 @@ def main(argv=None) -> int:
         for case in a.cases.split(","):
             sched = frame_schedule(wl, case, quick=a.quick)
             row = {"case": case, "scale": scale, "verts": wl.nv, "colours": wl.ncol}
-            row.update(run_slang(wl, sched, a.frames, not a.no_slangpy, dev))
+            first = not report["cases"]
+            vs = [(v.split("+")[0], v.endswith("+simul")) for v in a.variants.split(",")] if first else None
+            row.update(run_slang(wl, sched, a.frames, not a.no_slangpy, dev, vs or [(a.variants.split(",")[0], False)]))
             if not a.no_warp:
                 try:
                     row.update(run_warp(wl, sched, a.frames, graph_only=case == "storm"))
