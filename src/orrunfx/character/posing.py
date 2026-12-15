@@ -49,18 +49,22 @@ SHELL_OUT = 0.002
 CONTACT_EPS = 0.0002  # a vertex is tested 0.2 mm out along its normal (its own skin is then behind it)
 CONTACT_TOL = 0.00005  # contact is resolved to 0.05 mm
 CONTACT_ITERS = 80
+CONTACT_SPREAD = 30  # rounds that spread each push over neighbours
 CONTACT_SMOOTH = 2  # neighbour passes spreading each push (skin pressed in drags its neighbours along)
 CRUMPLE_COS = 0.3  # a sheet triangle more than ~73 degrees off a corner's normal is crumpled
 RELAX_LIMIT = 0.3  # skin squeezed below 30 % of its length slides to share the squeeze
 RELAX_ITERS = 60
-# a clenched fist (degrees of flexion at each finger's MCP, PIP and DIP joint, and the thumb's)
+# a clenched fist (degrees of flexion at each finger's MCP, PIP and DIP joint): the ulnar fingers flex further at
+# the knuckle, as in a real fist (Hume et al. 1990, functional ranges); ``clench`` opens PIP and DIP until each
+# fingertip rests on the palm
 FIST = {
-    "index": (80.0, 100.0, 60.0),
-    "middle": (85.0, 100.0, 60.0),
-    "ring": (88.0, 100.0, 60.0),
-    "pinky": (90.0, 95.0, 55.0),
+    "index": (85.0, 105.0, 65.0),
+    "middle": (90.0, 105.0, 65.0),
+    "ring": (95.0, 105.0, 60.0),
+    "pinky": (100.0, 100.0, 55.0),
 }
-FIST_THUMB = 0.012  # the thumb tip lies this far out from the middle segments of the index and middle fingers
+FIST_THUMB = 0.019  # the thumb pad lies this far out from the index and middle fingers' middle segments
+FIST_PRESS = 0.004  # a fingertip presses this deep into the palm's soft tissue (contact flattens it)
 FINGERS = ("index", "middle", "ring", "pinky")
 
 
@@ -96,24 +100,31 @@ def rotate_joint(world: np.ndarray, parents, j: int, R: np.ndarray) -> np.ndarra
 
 
 def hand_pose(
-    src: CharacterSource, skeleton, side: str = "l", curl: float = 1.0, world=None, fingers=None, thumb=FIST_THUMB
+    src: CharacterSource,
+    skeleton,
+    side: str = "l",
+    curl: float = 1.0,
+    world=None,
+    fingers=None,
+    thumb=FIST_THUMB,
+    reach: float | None = None,
 ) -> np.ndarray:
     """Joint world matrices (J, 4, 4) with one hand curled into a fist: ``curl`` 0 = rest, 1 = clenched. Each
-    finger joint flexes about the axis across its bone toward the palm (bone x palm normal), from the knuckle out,
-    so each child's axis follows its parent; the thumb reaches over the curled index and middle fingers
-    (``thumb`` m out from their middle segments; None leaves it)."""
+    finger joint flexes about the rig's own hinge axis (the joint frame's local y, as MHR authors its fingers), from
+    the knuckle out, so each child follows its parent; the thumb's pad (the middle of its distal segment) reaches
+    across the curled index and middle fingers' middle segments, ``thumb`` m out from them (None leaves it), ``reach``
+    (default ``curl``) of the way from rest."""
     sk = skeleton
     fingers = FIST if fingers is None else fingers
     W = np.array(sk.bind if world is None else world, np.float64)
     pn = src.palm_normal(side)
-    _o, ax = src.hand_frame(side)
 
     def flex(W, name, child, deg):
         j, c = sk.index(name), sk.index(child)
         bone = W[c, :3, 3] - W[j, :3, 3]
-        a = np.cross(bone / np.linalg.norm(bone), pn)
-        # the palm normal turns with the finger: flexing toward it means the tip moves along pn
-        if np.dot(np.cross(a, bone), pn) < 0:
+        a = W[j, :3, 1] / np.linalg.norm(W[j, :3, 1])
+        pnj = W[j, :3, :3] @ (sk.bind[j, :3, :3].T @ pn)  # the palm normal as this joint's frame carries it
+        if np.dot(np.cross(a, bone), pnj) < 0:  # flexing moves the tip toward the palm side
             a = -a
         return rotate_joint(W, sk.parents, j, _rot(a, deg * curl))
 
@@ -123,27 +134,31 @@ def hand_pose(
         for k, deg in zip("123", fingers[f], strict=True):
             child = f"{side}_{f}{int(k) + 1}" if k != "3" else f"{side}_{f}_null"
             W = flex(W, f"{side}_{f}{k}", child, deg)
-    if thumb is not None and f"{side}_thumb1" in sk.joints and curl > 0:
-        # the thumb wraps over the index and middle fingers' middle segments, outside the curled fingers: reach
-        # there by cyclic coordinate descent over its three joints, each turn at most 60 degrees
-        mid = [
+    reach = curl if reach is None else reach
+    if thumb is not None and f"{side}_thumb1" in sk.joints and reach > 0:
+        mids = [
             0.5 * (W[sk.index(f"{side}_{f}2"), :3, 3] + W[sk.index(f"{side}_{f}3"), :3, 3]) for f in ("index", "middle")
         ]
-        rest_tip = W[sk.index(f"{side}_thumb_null"), :3, 3].copy()
-        goal = 0.5 * (mid[0] + mid[1]) + pn * thumb
-        goal = rest_tip + (goal - rest_tip) * min(curl, 1.0)
+        m = 0.5 * (mids[0] + mids[1])
+        seg = W[sk.index(f"{side}_index3"), :3, 3] - W[sk.index(f"{side}_index2"), :3, 3]
+        seg /= np.linalg.norm(seg)
+        palm = 0.5 * (W[sk.index(f"{side}_wrist"), :3, 3] + W[sk.index(f"{side}_middle1"), :3, 3])  # posed
+        out = m - palm
+        out -= seg * (out @ seg)  # outward from the fist, across the segments
+        out /= np.linalg.norm(out)
+        t3, tip = sk.index(f"{side}_thumb3"), sk.index(f"{side}_thumb_null")
+        rest_pad = 0.5 * (W[t3, :3, 3] + W[tip, :3, 3])
+        goal = rest_pad + (m + out * thumb - rest_pad) * min(reach, 1.0)
         chain = [sk.index(f"{side}_thumb{k}") for k in "123"]
-        tip = sk.index(f"{side}_thumb_null")
-        for _it in range(12):
+        for _it in range(20):  # cyclic coordinate descent, each turn at most 30 degrees
             for j in reversed(chain):
                 p = W[j, :3, 3]
-                a, b = W[tip, :3, 3] - p, goal - p
+                a, b = 0.5 * (W[t3, :3, 3] + W[tip, :3, 3]) - p, goal - p
                 ax_ = np.cross(a, b)
                 sn = np.linalg.norm(ax_)
                 if sn < 1e-12:
                     continue
-                ang = np.degrees(np.arctan2(sn, a @ b))
-                W = rotate_joint(W, sk.parents, j, _rot(ax_, min(ang, 60.0)))
+                W = rotate_joint(W, sk.parents, j, _rot(ax_, min(np.degrees(np.arctan2(sn, a @ b)), 30.0)))
     return W
 
 
@@ -177,6 +192,7 @@ class CharacterPose:
     rest_inside: np.ndarray | None = None  # sheet vertices inside other skin at rest (contact leaves them)
     contact_reach: float = 0.02  # how far a vertex inside other skin looks for the skin it went in at
     contact_method: str = "nearest"  # or "ray" (resolve_contact)
+    sheet_inside: np.ndarray | None = None  # the same for the shell's own (fine) sheet
 
     @classmethod
     def build(
@@ -253,6 +269,23 @@ class CharacterPose:
         sh = self.shell
         fine = sh.fine(v)
         fine, rel = relax_sheet(sh.rest, fine, sh.tris)
+        if contact:
+            # relaxing can lay a crumple back into the skin it pressed on: contact again on the shell's own sheet
+            # (then relax again, should that crumple it), a few rounds
+            tris = np.asarray(sh.tris, np.int64)
+            if self.sheet_inside is None:
+                self.sheet_inside = inside_other_skin(sh.rest, tris)
+            before = sh.fine(v)  # the contact-resolved sheet: only what relaxing moved can be newly inside
+            for _ in range(3):
+                moved = np.linalg.norm(fine - before, axis=1) > 1e-9
+                if not moved.any():
+                    break
+                fine, _p, res2, it2 = resolve_contact(fine, tris, skip=self.sheet_inside, only=moved)
+                res, it = max(res, res2), it + it2
+                if not crumpled(fine, tris).any():
+                    break
+                before = fine
+                fine, rel = relax_sheet(sh.rest, fine, tris)
         sh.pose(fine)
         rep.update(rel)
         pf = push[self.keep] if sh.subdiv is None else sh.subdiv @ push[self.keep]
@@ -392,17 +425,21 @@ def _ray_kernel():
         o = p[i] + d * 0.00002
         travelled = float(0.00002)
         depth[i] = -1.0
+        going = int(1)
         for _k in range(8):
-            q = wp.mesh_query_ray(mesh, o, d, reach - travelled)
-            if not q.result:
-                return
-            hit = o + d * q.t
-            if wp.dot(q.normal, n[i]) < -0.2:
-                depth[i] = travelled + q.t
-                target[i] = hit
-                return
-            o = hit + d * 0.00002
-            travelled = travelled + q.t + 0.00002
+            if going == 1:
+                q = wp.mesh_query_ray(mesh, o, d, reach - travelled)
+                if not q.result:
+                    going = 0
+                else:
+                    hit = o + d * q.t
+                    if wp.dot(q.normal, n[i]) < -0.2:
+                        depth[i] = travelled + q.t
+                        target[i] = hit
+                        going = 0
+                    else:
+                        o = hit + d * 0.00002
+                        travelled = travelled + q.t + 0.00002
 
     return back_hit
 
@@ -410,7 +447,7 @@ def _ray_kernel():
 _RAY = None
 
 
-def penetration_ray(verts, tris, normals=None, eps: float = CONTACT_EPS, reach: float = 0.02):
+def penetration_ray(verts, tris, normals=None, eps: float = CONTACT_EPS, reach: float = 0.02, only=None):
     """``penetration`` found by a ray per vertex instead of the nearest opposing face: from a vertex inside other
     skin back along its normal to the first face that faces against it (pressed skin lies along the normals, so
     this is the same point within the contact's tolerance; Warp BVH, linear in the vertices inside)."""
@@ -423,6 +460,8 @@ def penetration_ray(verts, tris, normals=None, eps: float = CONTACT_EPS, reach: 
     tris = np.asarray(tris, np.int64)
     n = vertex_normals(v, tris) if normals is None else normals
     ins = np.nonzero(inside_other_skin(v, tris, normals=n, eps=eps))[0]
+    if only is not None:
+        ins = ins[only[ins]]
     depth = np.zeros(len(v))
     target = np.full((len(v), 3), np.nan)
     if not len(ins):
@@ -442,16 +481,18 @@ def penetration_ray(verts, tris, normals=None, eps: float = CONTACT_EPS, reach: 
     return depth, target
 
 
-def penetration(verts, tris, normals=None, eps: float = CONTACT_EPS, reach: float = 0.02):
+def penetration(verts, tris, normals=None, eps: float = CONTACT_EPS, reach: float = 0.02, only=None):
     """Skin inside other skin: per sheet vertex its depth (m; 0 outside) and the point it went in at (the
     closest point of the skin it is inside: the nearest face within ``reach`` facing against its own normal,
-    since its own skin faces with it). Returns (depth (v,), target (v, 3); nan where none)."""
+    since its own skin faces with it). ``only``: a mask of the vertices to test. Returns (depth (v,), target (v, 3); nan where none)."""
     from scipy.spatial import cKDTree
 
     v = np.asarray(verts, np.float64)
     tris = np.asarray(tris, np.int64)
     n = vertex_normals(v, tris) if normals is None else normals
     ins = np.nonzero(inside_other_skin(v, tris, normals=n, eps=eps))[0]
+    if only is not None:
+        ins = ins[only[ins]]
     depth = np.zeros(len(v))
     target = np.full((len(v), 3), np.nan)
     if not len(ins):
@@ -515,21 +556,24 @@ def resolve_contact(
     skip=None,
     reach: float = 0.02,
     method: str = "nearest",
+    only=None,
 ) -> tuple[np.ndarray, np.ndarray, float, int]:
     """Skin pressed against skin: every vertex inside another part of the closed sheet moves half way to the
     point it went in at (the other side moves the other half), the pushes smoothed over ``smooth`` rings of
     neighbours (so the contact patch flattens evenly instead of crumpling), until none is more than ``tol``
     inside. ``skip``: vertices already inside other skin at rest (folds the body has at rest: eyelids, lips), never
     pushed. ``method``: ``nearest`` (the nearest opposing face, ``penetration``) or ``ray`` (``penetration_ray``,
-    for whole hands). Returns (vertices, push per vertex (m), the deepest left, iterations)."""
+    for whole hands). ``only``: test just these vertices (and those a push moves), for skin that was clear before
+    a local change. Returns (vertices, push per vertex (m), the deepest left, iterations)."""
     pen = penetration_ray if method == "ray" else penetration
     v = np.array(verts, np.float64)
+    only = None if only is None else np.array(only, bool)
     tris = np.asarray(tris, np.int64)
     a, deg = _neighbours(len(v), tris)
     push = np.zeros(len(v))
     res = 0.0
     for it in range(1, iters + 1):
-        d, tgt = pen(v, tris, reach=reach)
+        d, tgt = pen(v, tris, reach=reach, only=only)
         if skip is not None:
             d[skip] = 0.0
         res = float(d.max(initial=0.0))
@@ -538,11 +582,15 @@ def resolve_contact(
         on = d > 0
         dv = np.zeros_like(v)
         dv[on] = 0.5 * (tgt[on] - v[on]) * (1.0 + 0.5 * tol / np.maximum(d[on], 1e-12))[:, None]
-        for _ in range(smooth):  # spread each push over its neighbours (contact flattens a patch, not a point)
+        # spread each push over its neighbours (contact flattens a patch, not a point); after CONTACT_SPREAD
+        # rounds the last few vertices go straight out (spread pushes dilute on a lone vertex and stall)
+        for _ in range(smooth if it <= CONTACT_SPREAD else 0):
             dv = 0.5 * dv + 0.5 * (a @ dv) / np.maximum(deg, 1)[:, None]
         v += dv
         push += np.linalg.norm(dv, axis=1)
-    d = pen(v, tris, reach=reach)[0]
+        if only is not None:
+            only |= np.linalg.norm(dv, axis=1) > 0
+    d = pen(v, tris, reach=reach, only=only)[0]
     if skip is not None:
         d[skip] = 0.0
     return v, push, float(d.max(initial=0.0)), iters
@@ -569,6 +617,9 @@ def crumpled(verts: np.ndarray, tris: np.ndarray, cmin: float = CRUMPLE_COS) -> 
     fn = np.cross(verts[tris[:, 1]] - verts[tris[:, 0]], verts[tris[:, 2]] - verts[tris[:, 0]])
     fn /= np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-300)
     return np.einsum("tki,ti->tk", n[tris], fn).min(1) < cmin
+
+
+RELAX_MAX_RINGS = 5  # widest harmonic patch round a crumple, in rings
 
 
 def relax_sheet(
@@ -629,7 +680,9 @@ def relax_sheet(
         # fixed): a convex combination of a fixed rim can't fold (Tutte), so the patch comes out smooth
         inner = np.zeros(len(v), bool)
         inner[tris[cr].ravel()] = True
-        for _ in range(2 + j):
+        # patches stay small (a wide patch on a curved finger is not a flat disc: its harmonic layout shrinks
+        # toward the rim's chord and folds), and a round is kept only where it leaves fewer crumples
+        for _ in range(2 + min(j, RELAX_MAX_RINGS - 2)):
             grown = inner | ((a @ inner.astype(np.float64)) > 0)
             if not ((a @ (~grown).astype(np.float64)) > 0)[grown].any():
                 break  # the patch would cover its whole piece of sheet: keep a rim to hold
@@ -641,46 +694,66 @@ def relax_sheet(
         x = spla.spsolve(lap.tocsc(), rhs).reshape(len(ii), 3)
         if not np.isfinite(x).all():
             break
-        v[ii] = x
+        trial = v.copy()
+        trial[ii] = x
+        if crumpled(trial, tris).sum() < cr.sum():
+            v[:] = trial
+        else:  # a crumple the patch can't open (skin squeezed to a few % at a pressed tip): smooth it straight
+            step(cr, False)
     return v, {"slide_rounds": int(k), "smooth_rounds": int(j), "crumpled": int(crumpled(v, tris).sum())}
 
 
-def finger_penetration(src: CharacterSource, character, world: np.ndarray, side: str = "l") -> dict:
-    """Per finger (and the thumb) the deepest its skin goes into other skin at ``world``, on the member mesh
-    skinned (the quick check ``clench`` curls against)."""
+def tip_press(src: CharacterSource, character, surface: SkinSurface, world: np.ndarray, finger: str, side="l") -> float:
+    """How deep (m) a finger's last segment sinks into other skin at ``world``: the member mesh skinned, through
+    the smooth skin surface (what the stores show)."""
     from splatchar.skinning import lbs
 
     b = character.body
-    v = lbs(b.points, character.skeleton, b.joint_indices, b.joint_weights, world)
-    d, _t = penetration(v, src.mesh_faces)
-    out = {}
-    for f in (*FINGERS, "thumb"):  # src.weights' columns follow src.joint_names
-        cols = [i for i, nm in enumerate(src.joint_names) if nm.startswith(f"{side}_{f}")]
-        w = src.weights[:, cols].sum(1)
-        out[f] = float(d[w > 0.5].max(initial=0.0))
-    return out
+    sk = character.skeleton
+    v = surface.moved(lbs(b.points, sk, b.joint_indices, b.joint_weights, world))
+    d, _t = penetration(v, np.asarray(surface.faces, np.int64))
+    ends = [world[sk.index(f"{side}_{finger}3"), :3, 3], world[sk.index(f"{side}_{finger}_null"), :3, 3]]
+    near = np.min([np.linalg.norm(v - e, axis=1) for e in ends], 0) < 0.012
+    return float(d[near].max(initial=0.0))
 
 
 def clench(
-    src: CharacterSource, character, side: str = "l", curl: float = 1.0, max_depth: float = 0.003, steps: int = 12
+    src: CharacterSource, character, side: str = "l", curl: float = 1.0, press: float = FIST_PRESS, steps: int = 6
 ) -> tuple[np.ndarray, dict]:
-    """A fist that closes until the fingers meet the palm: ``FIST`` scaled by ``curl``, then each finger whose
-    skinned skin sinks more than ``max_depth`` into other skin opens 6 % and the thumb lifts 1.5 mm, until none
-    does (contact then flattens what is left). Returns (joint world matrices, the angles and lift used)."""
-    fingers = {f: np.asarray(FIST[f]) * curl for f in FINGERS}
-    lift = FIST_THUMB
-    for _ in range(steps):
-        W = hand_pose(src, character.skeleton, side, 1.0, fingers=fingers, thumb=lift)
-        pen = finger_penetration(src, character, W, side)
-        over = [f for f in FINGERS if pen[f] > max_depth]
-        if not over and pen["thumb"] <= max_depth:
-            break
-        for f in over:
-            fingers[f] = fingers[f] * 0.94
-        if pen["thumb"] > max_depth:
-            lift += 0.0015
+    """A fist: ``FIST`` scaled by ``curl`` at the knuckles; each finger's PIP and DIP close as far as they can
+    with its fingertip pressing at most ``press`` into the palm (bisection over ``steps``, thumb out of the way),
+    then the thumb pad goes across the index and middle fingers. Skin contact flattens what touches. Returns
+    (joint world matrices, the angles used and each fingertip's press)."""
+    surface = SkinSurface.from_mesh(src.mesh_points, src.mesh_faces, 2)
+    fingers = {f: np.asarray(FIST[f], np.float64) * curl for f in FINGERS}
+    pressed = {}
+    for f in FINGERS:
+        lo, hi = 0.3, 1.0
+        full = fingers[f].copy()
+        for _ in range(steps):
+            mid = 0.5 * (lo + hi)
+            trial = {**fingers, f: np.array([full[0], full[1] * mid, full[2] * mid])}
+            W = hand_pose(src, character.skeleton, side, 1.0, fingers=trial, thumb=None)
+            if tip_press(src, character, surface, W, f, side) > press:
+                hi = mid
+            else:
+                lo = mid
+        if (
+            tip_press(
+                src,
+                character,
+                surface,
+                hand_pose(src, character.skeleton, side, 1.0, fingers=fingers, thumb=None),
+                f,
+                side,
+            )
+            > press
+        ):
+            fingers[f] = np.array([full[0], full[1] * lo, full[2] * lo])
+        W = hand_pose(src, character.skeleton, side, 1.0, fingers=fingers, thumb=None)
+        pressed[f] = tip_press(src, character, surface, W, f, side)
+    W = hand_pose(src, character.skeleton, side, 1.0, fingers=fingers, thumb=FIST_THUMB, reach=curl)
     return W, {
         "fingers": {f: [round(float(x), 1) for x in fingers[f]] for f in FINGERS},
-        "thumb_lift_mm": round(lift * 1e3, 1),
-        "penetration_mm": {k: round(x * 1e3, 2) for k, x in pen.items()},
+        "tip_press_mm": {f: round(x * 1e3, 2) for f, x in pressed.items()},
     }

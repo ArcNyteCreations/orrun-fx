@@ -196,6 +196,9 @@ def rest_hits(cp: P.CharacterPose, up, o, d, device: str = "cpu"):
     return cp.shell.to_rest(x), t
 
 
+OTHER_PART = 0.002  # a pad ray's rest hit this far (m) from its point landed on other skin
+
+
 def pores_fixed(src, cp, bs, xf, poses: dict, side="l", finger="index", device="cpu", back: float = 0.001) -> dict:
     """Rays at the same rest pad points in each pose, from ``back`` over the posed skin: how far (tangentially, in
     rest space) each hit lands from its point. The relief (depth changes with the wrinkle gains) moves a hit along
@@ -214,9 +217,23 @@ def pores_fixed(src, cp, bs, xf, poses: dict, side="l", finger="index", device="
         # a ray from just over the skin; one that first meets other skin (a fist presses the pad on the palm) or
         # misses doesn't see its point
         ok = np.isfinite(rest).all(1) & np.isfinite(t) & (np.abs(t - back) < 0.3 * back)
+        # skin pressed flat on skin: the ray starts inside the palm and meets the palm's surface where the pad's
+        # is, at the same distance; that hit lands on another part of the rest body (centimetres off, where drift
+        # is microns), so it is occluded too
+        far = np.full(len(p), np.inf)
+        far[ok] = np.linalg.norm(S._inverse(xf, rest[ok]) - p[ok], axis=1)
+        ok &= far < OTHER_PART
         if gn is None:
             g = bs.gradient(p)
             gn = g / np.linalg.norm(g, axis=1, keepdims=True)
+        # off the ray: the ray aimed through the pad point's posed position, carried back to rest space, passes
+        # through the rest point; a hit off that line is drift. (The tangential offset also holds the relief depth
+        # times the turn between the carried ray and the rest normal, which a tilted ray sees but isn't drift.)
+        pp = cp.shell.to_posed(pw[ok])
+        dr = cp.shell.to_rest(pp + d[ok] * 1e-5) - pw[ok]
+        dr /= np.linalg.norm(dr, axis=1, keepdims=True)
+        rel = rest[ok] - pw[ok]
+        off = np.linalg.norm(rel - dr * (rel * dr).sum(1, keepdims=True), axis=1) * 1e6
         loc = S._inverse(xf, rest[ok]) - p[ok]
         tang = loc - gn[ok] * (loc * gn[ok]).sum(1, keepdims=True)
         e = np.linalg.norm(tang, axis=1) * 1e6
@@ -227,6 +244,8 @@ def pores_fixed(src, cp, bs, xf, poses: dict, side="l", finger="index", device="
             "hits": int(ok.sum()),
             "of": len(p),
             "occluded": int(len(p) - ok.sum()),
+            "off_ray_um_p50": round(float(np.median(off)), 3),
+            "off_ray_p99": round(float(np.percentile(off, 99)), 3),
             "tangential_um_p50": round(float(np.median(e)), 3),
             "p99": round(float(np.percentile(e, 99)), 3),
             "max": round(float(e.max()), 3),
