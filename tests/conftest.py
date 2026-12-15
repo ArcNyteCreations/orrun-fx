@@ -172,4 +172,6 @@ def _private_asset_library(tmp_path_factory):
         os.environ["ORRUNFX_SPILL_DIR"] = str(tmp_path_factory.mktemp("spill"))
     if not os.environ.get("ORRUNFX_LOD_CACHE_DIR"):  # streamed LOD kept across runs: never the user's cache
         os.environ["ORRUNFX_LOD_CACHE_DIR"] = str(tmp_path_factory.mktemp("lod-cache"))
+    if not os.environ.get("ORRUNFX_BAKE_DIR"):  # Bake nodes' frames (core/zones.py): never the user's cache
+        os.environ["ORRUNFX_BAKE_DIR"] = str(tmp_path_factory.mktemp("bakes"))
     yield
