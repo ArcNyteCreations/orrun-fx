@@ -112,8 +112,8 @@ tagged), Blender/Nuke pass names, Cryptomatte, light groups; no deep EXR.
 | FR0 | CPU reference: brick stand-in on the U1 contract, exact trilinear ray intersection, U0 test data | Done (PR 348) |
 | FR1 | Field as a primitive in the Warp path tracer (brick BVH, cell walk, normals, AOVs) | Done (PR 351). Sharp edges need edge data: U1 stores it, FR3 reads it |
 | FR2 | Colour and PBR from BC7/BC5 tiles by brick and facing | Done (PR 355). Judge round: all "on track with changes", owner took every ask |
-| FR3 | Read U1 stores (golden file `tests/data/unified/golden-bricks/`), sharp-edge cells, facing-frame normal tiles, exact mesh distance on import; judge asks: cubic magnification, 16x16 hero tiles, Cycles reference with FLIP per region, edge-speck check | Active (renderer thread) |
-| FR4 | Light caches glued to brick facings (+ skin exit cache), denoiser, motion vectors | |
+| FR3 | Read U1 stores (golden file `tests/data/unified/golden-bricks/`), sharp-edge cells, facing-frame normal tiles, exact mesh distance on import; judge asks: cubic magnification, 16x16 hero tiles, Cycles reference with FLIP per region, edge-speck check | This PR. Golden store read to 2e-8 m; edge planes on CPU and GPU (normal p99 50 -> 8 deg); edge specks fixed; the weave was the U1 import's distance and normal frame (fixed); Cycles comparison wide/mid pass (FLIP 0.020/0.030), close 0.040 on a one-cell groove (needs > 3 planes or finer cells) |
+| FR4 | Light caches glued to brick facings (incl. the N3b skin exit-light cache), denoiser, viewport firefly clamp, filmic display transform (EXR stays linear), motion vectors | This PR: cached field ball 1.04-1.06x of path trace, skin through facings 1.05x |
 | FR5 | Viewport straight from bricks (LOD by footprint, dithered); 1080p 30 fps on the 4090; no splat fallback | |
 | FR6 | Film mode: biophysical skin as per-surface channels (bake + read), fine relief from detail-recipe channels as hit-time displacement, SSS by distance sign, volumes by delta tracking, EXR passes | |
 | FR8 | Strand hair primitive (Huang near-field BSDF with melanin, vellus) | |

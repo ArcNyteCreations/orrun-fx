@@ -82,6 +82,7 @@ from .cache import CacheRecorder
 from .simulation import Simulation
 from .health import HEALTH_COMMANDS, HealthCommands
 from .net_commands import NET_COMMANDS, NET_READS, NetCommands
+from .zone_commands import ZONE_COMMANDS, ZONE_READS, ZoneCommands
 from .vision import VISION_COMMANDS, VisionCommands
 
 KINDS = {
@@ -358,7 +359,7 @@ def hardware_piece(hw, name: str, position=None):
                     render_triangles=tuple(map(tuple, hw.triangles.tolist())))  # fmt: skip
 
 
-class Engine(NetCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
+class Engine(NetCommands, ZoneCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
              FieldEditCommands, RigCommands,
              CharacterCommands, VisionCommands,
              HealthCommands, NetworkEditCommands):
@@ -1585,12 +1586,15 @@ class Engine(NetCommands, SoundCommands, AudioCommands, PatternCommands, HairCom
     def node_cache_info(self) -> dict:
         """The disk node cache (slow geometry nodes kept across restarts): folder, files, bytes used and the
         budget, hits, misses, writes and the last error. ``enabled`` is false when ORRUNFX_NODE_CACHE=0. ``lod``
-        is the LOD cache (huge clouds' and meshes' streamed LOD for the viewport, kept across restarts too)."""
+        is the LOD cache (huge clouds' and meshes' streamed LOD for the viewport, kept across restarts too);
+        ``zones`` the memory kept for zone passes and simulation-zone frames."""
         from . import stream
+
+        from . import zones
 
         c = _node_disk()
         out = {"enabled": False} if c is None else {"enabled": True, **c.info()}
-        return {**out, "lod": stream.cache_info()}
+        return {**out, "lod": stream.cache_info(), "zones": zones.CACHE.info()}
 
     @_guarded(mutates=False)
     def clear_node_cache(self) -> dict:
@@ -1598,6 +1602,9 @@ class Engine(NetCommands, SoundCommands, AudioCommands, PatternCommands, HairCom
         drawn right now, stay). Changes no scene: the next cook of a slow node writes it again."""
         from . import stream
 
+        from . import zones
+
+        zones.CACHE.clear()  # zone passes and simulation-zone frames in memory (core/zones.py)
         lod = {"deleted": stream.clear_cache(), **stream.cache_info()}  # LOD open in the viewport stays
         c = _node_disk()
         if c is None:
@@ -2817,6 +2824,8 @@ for _name in PATTERN_COMMANDS:
                                                    "list_stitch_styles", "list_fastener_styles"))(getattr(Engine, _name)))
 for _name in NET_COMMANDS:  # subnets, assets in place, help cards (node networks N3)
     setattr(Engine, _name, _guarded(mutates=_name not in NET_READS)(getattr(Engine, _name)))
+for _name in ZONE_COMMANDS:  # zones and Bake (node networks N4): each edit or bake is one undo step
+    setattr(Engine, _name, _guarded(mutates=_name not in ZONE_READS)(getattr(Engine, _name)))
 for _name in NETWORK_EDIT_COMMANDS:  # each network edit is one undo step; copying only reads
     setattr(Engine, _name, _guarded(mutates=_name not in NETWORK_READS)(getattr(Engine, _name)))
 for _name in HAIR_COMMANDS:  # a stroke is one undo step, like any node edit
@@ -2840,7 +2849,7 @@ COMMANDS = [
     "set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation", "get_animation",
     "evaluate_param", "sample_channel", "set_node_flag", "get_node_status", "get_handles", "move_handle", "upgrade_node",
     "create_asset", "explode_asset", "list_assets", "describe_asset", "install_asset", "save_asset",
-    *NET_COMMANDS,
+    *NET_COMMANDS, *ZONE_COMMANDS,
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
     *PATTERN_COMMANDS, *HAIR_COMMANDS, *NETWORK_EDIT_COMMANDS,
     "list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",

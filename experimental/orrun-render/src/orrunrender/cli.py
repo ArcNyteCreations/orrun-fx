@@ -8,6 +8,7 @@ from pathlib import Path
 import numpy as np
 
 from . import metrics as M
+from .display import to_display8
 from .bench import scenes as S
 from .exr import write_exr
 from .render import Renderer
@@ -27,6 +28,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--passes", action="store_true",
                     help="write a multilayer OpenEXR with Blender's passes and Cryptomatte for compositing")
     ap.add_argument("--transparent", action="store_true", help="with --passes: transparent film (no sky, alpha)")
+    ap.add_argument("--view", default="agx", choices=["agx", "standard"],
+                    help="display transform of the .png (FR4: AgX filmic; standard = clip at 1); .npy/.exr stay linear")
     ap.add_argument("--out", default="render")
     a = ap.parse_args(argv)
     scene = S.SCENES[a.scene]() if a.scene in S.SCENES else Scene.load(a.scene)
@@ -48,7 +51,7 @@ def main(argv: list[str] | None = None) -> int:
     np.save(out.with_suffix(".npy"), img)
     if a.exr:
         write_exr(out.with_suffix(".exr"), img, a.space)
-    M.write_png(out.with_suffix(".png"), M.to_srgb8(r.image("srgb")))
+    M.write_png(out.with_suffix(".png"), to_display8(r.image("srgb"), a.view))
     st = r.stats
     print(f"{a.spp} spp in {st.seconds:.2f} s on {st.device} ({st.samples_per_second:.1f} spp/s) -> {out}.png")
     return 0

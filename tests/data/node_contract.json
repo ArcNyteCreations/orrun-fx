@@ -87,6 +87,22 @@
    "type": "float"
   }
  },
+ "bake@1": {
+  "inputs": [
+   "geometry",
+   "objects"
+  ],
+  "outputs": [
+   "geometry",
+   "objects"
+  ],
+  "params": {
+   "baked": "",
+   "end": 240,
+   "folder": "",
+   "start": 1
+  }
+ },
  "blast@1": {
   "inputs": [
    "geometry"
@@ -862,6 +878,34 @@
   ],
   "params": {}
  },
+ "foreach_begin@1": {
+  "inputs": [
+   "geometry",
+   "objects"
+  ],
+  "outputs": [
+   "piece",
+   "object",
+   "zone"
+  ],
+  "params": {
+   "attribute": "",
+   "copies": 4,
+   "over": "piece"
+  }
+ },
+ "foreach_end@1": {
+  "inputs": [
+   "zone",
+   "piece",
+   "object"
+  ],
+  "outputs": [
+   "geometry",
+   "objects"
+  ],
+  "params": {}
+ },
  "fracture@1": {
   "inputs": [
    "objects"
@@ -1398,6 +1442,22 @@
   "outputs": [],
   "params": {}
  },
+ "particle_step@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "drag": 0.0,
+   "gravity": [
+    0.0,
+    0.0,
+    -9.81
+   ]
+  }
+ },
  "pyro_preset@1": {
   "inputs": [],
   "outputs": [
@@ -1448,6 +1508,32 @@
    ],
    "seed": 0
   }
+ },
+ "repeat_begin@1": {
+  "inputs": [
+   "geometry",
+   "objects"
+  ],
+  "outputs": [
+   "geometry",
+   "objects",
+   "zone"
+  ],
+  "params": {
+   "iterations": 3
+  }
+ },
+ "repeat_end@1": {
+  "inputs": [
+   "zone",
+   "geometry",
+   "objects"
+  ],
+  "outputs": [
+   "geometry",
+   "objects"
+  ],
+  "params": {}
  },
  "rig@1": {
   "inputs": [
@@ -1545,6 +1631,33 @@
   "params": {
    "density": 1000.0
   }
+ },
+ "sim_begin@1": {
+  "inputs": [
+   "geometry",
+   "objects"
+  ],
+  "outputs": [
+   "geometry",
+   "objects",
+   "zone"
+  ],
+  "params": {
+   "start": 1,
+   "substeps": 1
+  }
+ },
+ "sim_end@1": {
+  "inputs": [
+   "zone",
+   "geometry",
+   "objects"
+  ],
+  "outputs": [
+   "geometry",
+   "objects"
+  ],
+  "params": {}
  },
  "sound_material@1": {
   "inputs": [

@@ -544,7 +544,7 @@ class StageSelection(QObject):
         """From the viewport's paint: place on the next turn of the event loop (never move widgets mid-paint)."""
         if not self._pending:
             self._pending = True
-            QTimer.singleShot(0, self._run)
+            QTimer.singleShot(0, self, self._run)
 
     def _run(self) -> None:
         self._pending = False
