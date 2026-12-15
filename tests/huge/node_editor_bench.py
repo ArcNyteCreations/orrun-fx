@@ -148,6 +148,33 @@ def stats(ms: list[float]) -> dict:
             "max": round(s[-1], 2), "n": len(s)}
 
 
+def profile_frames(view, app, centre: QPointF, log) -> None:
+    """Where mid-level pan frames and a click spend their time (cProfile), for a machine that misses the bars."""
+    import cProfile
+    import io
+    import pstats
+
+    set_zoom(view, app, 1.0, centre)
+    vp = view.viewport()
+    mid = QPointF(vp.width() / 2, vp.height() / 2)
+    prof = cProfile.Profile()
+    prof.enable()
+    mouse(view, QEvent.Type.MouseButtonPress, mid, Qt.MouseButton.MiddleButton, Qt.MouseButton.MiddleButton)
+    pos = QPointF(mid)
+    for i in range(10):
+        pos = QPointF(pos.x() + (24 if i < 5 else -24), pos.y())
+        frame(view, lambda p=pos: mouse(view, QEvent.Type.MouseMove, p, Qt.MouseButton.NoButton,
+                                        Qt.MouseButton.MiddleButton))
+    mouse(view, QEvent.Type.MouseButtonRelease, pos, Qt.MouseButton.MiddleButton, Qt.MouseButton.NoButton)
+    mouse(view, QEvent.Type.MouseButtonPress, mid, Qt.MouseButton.LeftButton, Qt.MouseButton.LeftButton)
+    mouse(view, QEvent.Type.MouseButtonRelease, mid, Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton)
+    prof.disable()
+    for key in ("tottime", "cumulative"):
+        buf = io.StringIO()
+        pstats.Stats(prof, stream=buf).sort_stats(key).print_stats(25)
+        log(f"  profile of 10 mid pan frames + a click, by {key}:\n{buf.getvalue()}")
+
+
 def set_zoom(view, app, scale: float, centre: QPointF) -> None:
     view.resetTransform()
     view.scale(scale, scale)
@@ -252,7 +279,7 @@ def fresh_edit(graph: dict, status: dict, k: int) -> tuple[dict, dict]:
     return g, st
 
 
-def run_size(app, n: int, tpl, frames: int, w: int, h: int, near_limit: int, log) -> dict:
+def run_size(app, n: int, tpl, frames: int, w: int, h: int, near_limit: int, log, profile: bool = False) -> dict:
     from orrunfx.app.node_editor import NodeView
 
     gc.collect()
@@ -278,6 +305,12 @@ def run_size(app, n: int, tpl, frames: int, w: int, h: int, near_limit: int, log
     res["rss_open_mb"] = round(rss_mb() - base, 1)
     res["viewport"] = [view.viewport().width(), view.viewport().height()]
     log(f"  {n}: open {res['open']}  rss +{res['rss_open_mb']} MB  viewport {res['viewport']}")
+    win = view.window().windowHandle()
+    scr = view.screen()
+    res["display"] = {"visible": view.isVisible(), "exposed": bool(win and win.isExposed()),
+                      "dpr": view.devicePixelRatioF(), "screen": [scr.size().width(), scr.size().height()],
+                      "index": type(view.scene()).itemIndexMethod(view.scene()).name}
+    log(f"  {n}: display {res['display']}")
     # an edit to one node: fresh records for the whole graph, as after a command (made outside the timer)
     edits = []
     for k in range(3):
@@ -304,6 +337,8 @@ def run_size(app, n: int, tpl, frames: int, w: int, h: int, near_limit: int, log
             f"{z['pan']['p95']} zoom {z['zoom']['median']}/{z['zoom']['p95']} drag1 {z['drag1']['median']}/"
             f"{z['drag1']['p95']} drag200 {z['drag200']['median']}/{z['drag200']['p95']} press {z['press_ms']} "
             f"release {z['release_ms']} ({time.perf_counter() - t:.1f}s)")
+    if profile:
+        profile_frames(view, app, centre, log)
     # crossing a level: every node lays out again (mid -> far, mid -> near)
     res["lod_switch_ms"] = {}
     for to, scale in (("far", 0.6), ("near", 1.45)):
@@ -405,6 +440,7 @@ def main() -> int:
     ap.add_argument("--near-limit", type=int, default=100000)
     ap.add_argument("--out", default="node-editor-out")
     ap.add_argument("--label", default="")
+    ap.add_argument("--profile", action="store_true", help="cProfile mid pan frames and a click at each size")
     ap.add_argument("--report", nargs="*", help="only print the markdown of these report.json files")
     a = ap.parse_args()
     if a.report:
@@ -430,7 +466,7 @@ def main() -> int:
     tpl = template()
     for n in (int(s) for s in a.sizes.split(",") if s):
         t = time.perf_counter()
-        report["sizes"][str(n)] = run_size(app, n, tpl, a.frames, w, h, a.near_limit, log)
+        report["sizes"][str(n)] = run_size(app, n, tpl, a.frames, w, h, a.near_limit, log, a.profile)
         log(f"  {n} done in {time.perf_counter() - t:.0f}s")
         with open(os.path.join(a.out, "report.json"), "w") as f:
             json.dump(report, f, indent=1)

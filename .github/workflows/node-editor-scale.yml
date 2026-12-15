@@ -121,7 +121,7 @@ jobs:
         env:
           CUDA_VISIBLE_DEVICES: "-1"  # CPU only: the 4090 belongs to the GPU runner
         run: |
-          python tests/huge/node_editor_bench.py --sizes 10000,50000 --frames 30 --out ne-out --label "owner's PC"
+          python tests/huge/node_editor_bench.py --sizes 10000,50000 --frames 30 --out ne-out --label "owner's PC" --profile
           cat ne-out/report.md >> "$GITHUB_STEP_SUMMARY"
           python - <<'EOF'
           import json, sys
