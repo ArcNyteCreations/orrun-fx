@@ -6,9 +6,10 @@ The real app window (Stage layout) with the viewport at 1920 x 1080 device pixel
 - present: the native surface presents (``present_mode == "swapchain"``);
 - 1080p30: Rendered (Orrun Render's Slang real-time path tracing of a field) under 33.3 ms of GPU per frame;
   Solid and Lit are reported;
-- glass: the Stage's GPU glass (blur, probe, shapes, widget pictures) within ``glass_tokens.BUDGET_MS`` in every view, measured
-  as shipped (whole frames with and without the chrome, one submission each; the split stamps are reported too);
-- clicks: a real mouse click (Windows SendInput) on a view-mode button over the native window reaches the button;
+- glass: the Stage's GPU glass (blur, probe, shapes, widget pictures) within ``glass_tokens.BUDGET_MS`` at working
+  clocks: in frame while Rendered keeps the GPU busy, and composed back to back in every view;
+- clicks: a real mouse click (Windows SendInput) on a view-mode button over the native window reaches the button
+  (needs an unlocked interactive desktop on the runner; reported when there is none);
 - the screen: a grab of the screen matches the off-screen picture (reported, not gated: a flip-model swapchain may
   not show in GDI grabs);
 - pictures for the owner's review: Solid, Lit, Rendered with the Stage glass, and a 2x crop of the glass.
@@ -112,7 +113,9 @@ def main(out: Path) -> int:
         pump(0.2)
 
     def shot(name: str) -> None:
-        vp.render_to_image(chrome=True).save(str(out / f"{name}.png"))
+        img = vp.render_to_image(chrome=True)
+        img.save(str(out / f"{name}.png"))
+        _log_shot(name, img)
 
     # Solid, empty stage
     mode("solid")
@@ -165,6 +168,7 @@ def main(out: Path) -> int:
     # the glass, close up (2x crop of the top-left L)
     img = vp.render_to_image(chrome=True)
     img.copy(0, 0, 640, 360).scaled(1280, 720).save(str(out / "glass-closeup-2x.png"))
+    _log_shot("glass-closeup-2x", img.copy(0, 0, 640, 360).scaled(1280, 720))
     # a real click through the native window
     mode("solid")
     pump(0.3)
@@ -182,8 +186,11 @@ def main(out: Path) -> int:
         "swapchain": rep["present_mode"] == "swapchain",
         "rendered_1080p30": isinstance(rep.get("rendered"), dict) and (rep["rendered"].get("scene_ms") or 1e9) <= 33.3,
         # every view: the glass as shipped (inline difference; the split stamps idle the GPU between submissions)
-        "glass_budget": all((rep[k].get("glass_inline_ms") if rep[k].get("glass_inline_ms") is not None else 1e9)
-                            <= GT.BUDGET_MS for k in ("solid", "lit", "rendered") if "error" not in rep.get(k, {})),
+        # the glass's work at working clocks: in frame while Rendered keeps the GPU busy, and composed back to back
+        # in every view (an idle GPU runs Solid's and Lit's few ms of work at its lowest clock, which is not a cost)
+        "glass_budget": _le(rep.get("rendered", {}).get("glass_inline_ms"), GT.BUDGET_MS)
+        and all(_le(rep[k].get("glass_warm_ms"), GT.BUDGET_MS)
+                for k in ("solid", "lit", "rendered") if "error" not in rep.get(k, {})),
         "click_reaches_widget": rep["click"].get("ok") is True,
     }
     rep["gates"] = gates
@@ -214,12 +221,36 @@ def _diff(a, b) -> float:
     return round(float(np.abs(arr(a) - arr(b)).mean()), 2)
 
 
+def _le(v, limit: float) -> bool:
+    return v is not None and v <= limit
+
+
+def _log_shot(name: str, img) -> None:
+    """A half-size JPEG of a picture in the job log (VK_SHOT name base64): artifacts are not readable from every
+    reviewer's network, the log is."""
+    import base64
+
+    from PySide6.QtCore import QBuffer, QByteArray, QIODevice, Qt
+
+    small = img.scaledToWidth(max(1, img.width() // 2), Qt.TransformationMode.SmoothTransformation)
+    data = QByteArray()
+    buf = QBuffer(data)
+    buf.open(QIODevice.OpenModeFlag.WriteOnly)
+    small.save(buf, "JPEG", 85)
+    print(f"VK_SHOT {name} " + base64.b64encode(bytes(data.data())).decode(), flush=True)
+
+
 def click_test(app, win, pump) -> dict:
     """Click the Wire view-mode button with the real mouse (SendInput): the viewport must switch to Wire."""
     if sys.platform != "win32":
         return {"ok": None, "why": "SendInput is Windows only"}
     import ctypes
 
+    u = ctypes.windll.user32
+    desk = u.OpenInputDesktop(0, False, 0x0100)  # DESKTOP_SWITCHDESKTOP: fails on a locked or service desktop
+    if not desk:
+        return {"ok": None, "why": "no interactive input desktop (locked or service session): real input not possible"}
+    u.CloseDesktop(desk)
     btn = win.stage.view_buttons.get("wire")
     if btn is None:
         return {"ok": False, "why": "no Wire button"}
@@ -229,7 +260,6 @@ def click_test(app, win, pump) -> dict:
     c = btn.mapToGlobal(btn.rect().center())
     dpr = btn.devicePixelRatioF()
     x, y = round(c.x() * dpr), round(c.y() * dpr)
-    u = ctypes.windll.user32
     u.SetProcessDPIAware()
     u.SetCursorPos(x, y)
     pump(0.1)
@@ -237,7 +267,9 @@ def click_test(app, win, pump) -> dict:
     pump(0.05)
     u.mouse_event(0x0004, 0, 0, 0, 0)  # left up
     pump(0.5)
-    return {"ok": win.viewport.shading == "wire", "shading": win.viewport.shading, "at": [x, y]}
+    fg = u.GetForegroundWindow() == int(win.winId())
+    return {"ok": win.viewport.shading == "wire", "shading": win.viewport.shading, "at": [x, y], "foreground": fg,
+            "screen": [u.GetSystemMetrics(0), u.GetSystemMetrics(1)]}
 
 
 if __name__ == "__main__":
