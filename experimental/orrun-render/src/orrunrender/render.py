@@ -30,6 +30,8 @@ from dataclasses import dataclass
 import numpy as np
 import warp as wp
 
+wp.set_module_options({"enable_backward": False})  # a renderer takes no gradients: no adjoint code to compile
+
 from . import hair as hair_mod
 from . import principled as principled_mod
 from .cache import ALPHA_MIN, CREASE_COS, CacheData, GluedCache, cache_entry, cache_nodes_kernel, node_weights, splat_smooth_e
@@ -199,7 +201,7 @@ def trace_chunk(h: Hit, blas: wp.uint64, base: int, o: wp.vec3, d: wp.vec3, skip
     return h
 
 
-@wp.func
+@wp.func(inline=False)
 def trace(mesh: wp.uint64, gbvh: SplatTree, o: wp.vec3, d: wp.vec3, skip_g: int, seed: int,
           g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
           g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int), tmax: float, leaving: int) -> Hit:
@@ -294,7 +296,7 @@ def peel_splats_chunk(pk: Peel, blas: wp.uint64, base: int, o: wp.vec3, d: wp.ve
     return pk
 
 
-@wp.func
+@wp.func(inline=False)
 def peel_splats(mesh: wp.uint64, gbvh: SplatTree, o: wp.vec3, d: wp.vec3, skip_g: int,
                 g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
                 g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int)) -> Peel:
@@ -344,7 +346,7 @@ def transmittance_chunk(tr: float, blas: wp.uint64, base: int, o: wp.vec3, d: wp
     return tr
 
 
-@wp.func
+@wp.func(inline=False)
 def transmittance(mesh: wp.uint64, gbvh: SplatTree, o: wp.vec3, d: wp.vec3, dist: float, skip_g: int,
                   g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
                   g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int)) -> float:
@@ -964,7 +966,7 @@ def walk_pdf(sigma_t: wp.vec4, t: float, hit: int) -> wp.vec4:
     return wp.cw_mul(sigma_t, tr)
 
 
-@wp.func
+@wp.func(inline=False)
 def sss_walk(mesh: wp.uint64, gbvh: SplatTree,
              g_pos: wp.array(dtype=wp.vec3), g_rt: wp.array(dtype=wp.mat33), g_inv_s: wp.array(dtype=wp.vec3),
              g_op: wp.array(dtype=float), g_surfel: wp.array(dtype=int),
@@ -1344,7 +1346,7 @@ def _make_render_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool, CACHE: b
     passes that the scene does not use is left out at compile time (wp.static), which keeps the
     kernel small enough for the GPU to keep more paths in flight."""
     SMOOTH = CACHE  # N7 smooth cache read at the camera's hit (cache.node_weights)
-    @wp.kernel(module="unique")
+    @wp.kernel(module="unique", module_options={"enable_backward": False})
     def render_kernel(
         mesh: wp.uint64, verts: wp.array(dtype=wp.vec3), tris: wp.array(dtype=int, ndim=2),
         tri_mat: wp.array(dtype=int), tri_area: wp.array(dtype=float), tri_light_pmf: wp.array(dtype=float),
@@ -2028,7 +2030,7 @@ def _make_render_spectral_kernel(HAIR: bool, SSS: bool, PASSES: bool, MAT: bool,
     """render_spectral_kernel specialised for one scene's features: code for hair, subsurface and render
     passes that the scene does not use is left out at compile time (wp.static), which keeps the
     kernel small enough for the GPU to keep more paths in flight."""
-    @wp.kernel(module="unique")
+    @wp.kernel(module="unique", module_options={"enable_backward": False})
     def render_spectral_kernel(
         mesh: wp.uint64, verts: wp.array(dtype=wp.vec3), tris: wp.array(dtype=int, ndim=2),
         tri_mat: wp.array(dtype=int), tri_area: wp.array(dtype=float), tri_light_pmf: wp.array(dtype=float),
