@@ -182,5 +182,16 @@ doc section "Photoreal humans in extreme close-up" places the work:
   colour median within 0.01 of the CPU read); cached hall frame with levels vs level 0 within 3% mean; full paths
   bit-identical with levels on.
 - `bench.scenes.field_hall` + `--rt-scenes field_hall` (rows "+lod" and "level 0", same references).
-- 4090 numbers: see below (renderer-bench dispatch run on RunPod; the PC runners refuse the moved repo until their
-  setup is re-run).
+- CUDA compile (arch 89, NVRTC 13.4): with every big field/trace function inlined, the field module was 78k lines and
+  took >15 min / >7.7 GB. Now: `enable_backward` off everywhere and the big functions `@wp.func(inline=False)`
+  (field module 42 s, cached render kernel 73 s). Inlining walk_brick/_instance/level0_row/tile_at/tile_read again
+  costs 311 s (field) / 325 s (render kernel).
+- RUNTIME COST of that fix (4090, RunPod, 2026-12-15): cornell 1080p plain 399 ms, +cache 159 ms, +cache +denoise
+  114 ms, rays 1 96 ms: about 4x slower than N8. Cause: Warp passes structs BY VALUE, and an out-of-line function
+  copies all of SplatTree/FieldTree (~60 arrays, ~3.5 KB) per call, per ray, per bounce. The thin wrappers (trace,
+  transmittance, field_trace) are inline again (no double copy); the rest stays. A real fix passes the field by
+  index/pointer, not by value. Not done here: the owner moved the renderer to Slang/Vulkan (Dec 15), where buffers
+  are bound once. field_hall 1080p30 was not measured (the bench hit its 95 min cap compiling variants).
+- Carry over to the Slang port: the level choice (footprint at box entry, dithered, self level for rays leaving
+  a coarse hit), coarse rows after level 0 with level-0 tiles/cache via level0_row, the Viewport moving/still/budget
+  loop, tests/test_viewport.py as exit checks, bench scene field_hall.

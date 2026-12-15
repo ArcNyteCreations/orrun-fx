@@ -811,7 +811,7 @@ def _to_world(m: wp.mat44, g: wp.vec3, d: wp.vec3) -> wp.vec3:
     return -wp.normalize(d)
 
 
-@wp.func
+@wp.func  # a thin wrapper: inlined, so the struct isn't copied twice
 def field_trace(fld: FieldTree, o: wp.vec3, d: wp.vec3, tmin: float, tmax: float) -> FieldHit:
     """Nearest field crossing in (tmin, tmax) along o + t d (``inst`` = -1 if none), level 0 everywhere."""
     return field_trace_lod(fld, o, d, tmin, tmax, NO_LOD)

@@ -177,8 +177,21 @@ shared-memory slots (regrown when a frame outgrows them), and the worker never o
 read. A 1M-point frame takes about 5 ms (19 ms as a pickle through the pipe). In the app, `SimWorker(engine,
 sim_process=True)` (or `ORRUNFX_SIM_PROCESS=1`) plays through it: any scene edit starts a fresh process from
 frame 0, and a crash emits `simCrashed(frame, resumed_from, log_path)` and carries on from the last checkpoint.
-It is off by default until Stage shows the crash notice. `Engine.cancel_bake()` stops a running bake from any
-thread; baking again carries on from its last checkpoint.
+It is **on by default** (`ORRUNFX_SIM_PROCESS=0` plays in the app's process, as before). The app's engine then
+never builds the sim: the UI asks `SimWorker.sim_frame` for the frame, and drag and pinch act at it through
+`Engine.sim_elsewhere` (the play process runs the change again from the start). A crash shows a toast with the
+frame and the log (one `sim-crash-*.log` per crash in the app's log folder) and drops the cooked frames past the
+checkpoint play carries on from. A baked or recovered cache of the same scene is lent to the play process, so
+play carries on from the bake's checkpoint, and handed back before `export_cache`, `bake` or recording.
+Known gap: agent tools that step on their own (`contact_sheet`, `scene_image` of a running sim, gas exports,
+`bake_hair_hull`) still build a sim in the app's process. `Engine.cancel_bake()` stops a running bake from any
+thread; baking again carries on from its last checkpoint. After a crash of the whole app, recovering the scene
+moves the bake cache to the new session (`recovery.adopt_cache`), so baking again carries on there too
+(`tests/crash/test_kill_app_mid_bake.py`, on the CPU and on CUDA in `gpu-tests`; docs/handoff/KILL_TEST.md).
+
+A frame carries at most `ORRUNFX_VIEW_POINTS` (2M) fluid particles to the viewport: past it every k-th particle
+is gathered on the solver's device with its speed (`app/snapshot.fluid_view`), so a big fluid never copies all
+positions and velocities to the host each frame. Solvers and caches keep every particle.
 
 ## Level of detail
 
@@ -334,7 +347,9 @@ then 2 or 3 planes as an octahedral normal and an offset; UNIFIED_FIELD.md "Shar
 `instances.ref.u32`. It is not built from points, so it has no `order.npy` or chunk tables, and
 `stream.open_lod` refuses it (no `level_nodes`); read it with `bricks.open_store`. Nothing in it is Rust yet: the
 reference reader is numpy (2 to 3 us a distance read, 4 to 7 us a tile read on 4 CPUs), and a compiled or GPU
-reader belongs with the views from bricks (U2) and Orrun Render (U4), under the same 1.5x gate as every kernel.
+reader belongs with the views from bricks (U2, numpy on threads today: 2.4-2.7 us a splat, 2.1 us a particle,
+whose level-0 reads are the first place a compiled reader would pay) and Orrun Render (U4), under the same 1.5x
+gate as every kernel.
 
 ### Splat levels
 

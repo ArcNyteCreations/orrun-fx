@@ -1363,7 +1363,7 @@ class ZozoClothSolver:
 # Orrun FX ships its own ZOZO build (upstream plus packaging/zozo/*.patch: buckling), released in the
 # orrun-fx repository under tags "zozo-..." by .github/workflows/zozo-release.yml. Until one exists for
 # this machine, the upstream release is used (it lacks buckling).
-RELEASES = "https://api.github.com/repos/ToraEch/orrun-fx/releases"
+RELEASES = "https://api.github.com/repos/ArcNyteCreations/orrun-fx/releases"
 RELEASE_TAG_PREFIX = "zozo-"
 UPSTREAM_RELEASES = "https://api.github.com/repos/st-tech/ppf-contact-solver/releases"
 

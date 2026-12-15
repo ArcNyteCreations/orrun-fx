@@ -1,0 +1,2202 @@
+[
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "red",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 1,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "red",
+   "red",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   null,
+   null,
+   "E:1.+z"
+  ],
+  "red": 2,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "red",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "blocked"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   null
+  ],
+  "red": 1,
+  "blocked": 1
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "red",
+   "red",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   null,
+   null,
+   "E:1.+z"
+  ],
+  "red": 2,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "red",
+   "red",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   null,
+   null,
+   "E:1.+z"
+  ],
+  "red": 2,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "red",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "blocked"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   null
+  ],
+  "red": 1,
+  "blocked": 1
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "red",
+   "red",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   null,
+   null,
+   "E:1.+z"
+  ],
+  "red": 2,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "red",
+   "red",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   null,
+   null,
+   "E:1.+z"
+  ],
+  "red": 2,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "red",
+   "red",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   null,
+   null,
+   "E:1.+z"
+  ],
+  "red": 2,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "red",
+   "red",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   null,
+   null,
+   "E:1.+z"
+  ],
+  "red": 2,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "red",
+   "red",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   null,
+   null,
+   "E:1.+z"
+  ],
+  "red": 2,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "red",
+   "red",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   null,
+   null,
+   "E:1.+z"
+  ],
+  "red": 2,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "red",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "blocked"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   null
+  ],
+  "red": 1,
+  "blocked": 1
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "red",
+   "red",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   null,
+   null,
+   "E:1.+z"
+  ],
+  "red": 2,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "red",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "blocked"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   null
+  ],
+  "red": 1,
+  "blocked": 1
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "red",
+   "red",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   null,
+   null,
+   "E:1.+z"
+  ],
+  "red": 2,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "red",
+   "red",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   null,
+   null,
+   "E:1.+z"
+  ],
+  "red": 2,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "red",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 1,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "red",
+   "red",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   null,
+   null,
+   "E:1.+z"
+  ],
+  "red": 2,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "red",
+   "red",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   null,
+   null,
+   "E:1.+z"
+  ],
+  "red": 2,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "red",
+   "red",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   null,
+   null,
+   "E:1.+z"
+  ],
+  "red": 2,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "red",
+   "red",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   null,
+   null,
+   "E:1.+z"
+  ],
+  "red": 2,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "red",
+   "red",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   null,
+   null,
+   "E:1.+z"
+  ],
+  "red": 2,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "red",
+   "red",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   null,
+   null,
+   "E:1.+z"
+  ],
+  "red": 2,
+  "blocked": 0
+ },
+ {
+  "status": [
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok",
+   "ok"
+  ],
+  "resolved": [
+   "hull.+z",
+   "hull.+x|hull.+y",
+   "hull.+y|hull.+z",
+   "E:3-1.+x",
+   "pin.+z",
+   "pin.+z|pin.wall",
+   "E:1.+z"
+  ],
+  "red": 0,
+  "blocked": 0
+ }
+]

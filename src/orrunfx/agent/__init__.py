@@ -30,7 +30,14 @@ GROUPS: dict[str, tuple[str, ...]] = {
               "clear_node_cache", "create_node", "delete_node", "get_node",
               "set_node_param", "connect", "disconnect", "set_node_layout", "set_node_flag", "get_node_status",
               "get_handles", "move_handle", "upgrade_node"),
-    "assets": ("create_asset", "explode_asset", "list_assets", "describe_asset", "install_asset", "save_asset"),
+    "network": ("copy_nodes", "paste_nodes", "delete_nodes", "insert_node", "create_wired_node", "swap_node",
+                "set_wire_dots", "set_network_box", "delete_network_box", "set_sticky_note", "delete_sticky_note",
+                "move_network_items"),
+    "assets": ("create_asset", "explode_asset", "list_assets", "describe_asset", "install_asset", "save_asset",
+               "look_inside_asset", "edit_asset", "finish_asset_edit"),
+    "subnets": ("create_subnet", "explode_subnet", "set_subnet", "move_to_subnet", "promote_param", "set_promoted",
+                "unpromote_param", "describe_subnet", "node_help", "add_node_example"),
+    "zones": ("create_zone", "describe_zone", "bake_node", "clear_node_bake"),
     "geometry": ("describe_geometry", "get_geometry"),
     "animation": ("set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation",
                   "get_animation", "evaluate_param", "sample_channel"),
@@ -51,6 +58,10 @@ GROUPS: dict[str, tuple[str, ...]] = {
                "field_plug", "field_plugs", "field_repeat", "field_bevel_edge",
                "field_panel_line", "field_torch", "field_melt_report", "field_jet", "field_acid",
                "field_pour", "field_heat_from_sim", "field_harden_from_sim", "field_collider", "field_grow"),
+    "edit": ("field_pick", "field_select", "field_features", "field_edit_op", "field_edit_ops", "field_edit_set",
+             "field_edit_repair", "field_edit_key", "field_edit_expand", "field_edit_collapse", "field_measure"),
+    "rig": ("rig_add", "rig_body", "rig_joint", "rig_joint_set", "rig_joint_remove", "rig_snap", "rig_pose_set",
+            "rig_key", "rig_clear", "rig_mode", "rig_rocks", "rig_report", "rig_export"),
     "run": ("build", "step", "reset", "get_scene_stats", "sim_health"),
     "cache": ("start_recording", "bake", "export_cache"),
     "gas": ("list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence", "export_baked_gas"),
@@ -100,10 +111,10 @@ def reference() -> str:
             out.append(f"- `{n}({_signature(m)})`" + (f": {doc}" if doc else ""))
         out.append("")
     out += ["## Node types", ""]
+    from ..core import node_help
+
     for t in NODE_TYPES.values():
-        ins = ", ".join(f"{s.name} ({s.type}{', many' if s.multi else ''})" for s in t.inputs) or "none"
-        outs = ", ".join(f"{s.name} ({s.type})" for s in t.outputs) or "none"
-        out += [f"### {t.label} (`{t.name}`)", "", t.help, "", f"- Inputs: {ins}", f"- Outputs: {outs}"]
+        out += node_help.markdown(node_help.card(t.name))  # the editor's help card (F1), same source
         for k, spec in t.params.items():
             lim = f"{_num(spec.min)} to {_num(spec.max)}"
             unit = f" {spec.unit}" if spec.unit else ""
