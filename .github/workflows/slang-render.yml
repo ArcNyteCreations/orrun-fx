@@ -142,7 +142,13 @@ jobs:
           echo "PYTHONPATH=$(pwd -W 2>/dev/null || pwd)/src" >> "$GITHUB_ENV"
       - name: Hardware Vulkan adapter (not lavapipe)
         run: |
-          "$VPY" -c "from orrunrender.slang import pick_backend as p; b = p(); print(b); raise SystemExit(b.kind != 'vulkan')"
+          "$VPY" - <<'PY'
+          import slangpy as spy
+          names = [a.name for a in spy.Device.enumerate_adapters(spy.DeviceType.vulkan)]
+          print("Vulkan adapters:", names)
+          cpu = ("llvmpipe", "lavapipe", "swiftshader")
+          raise SystemExit(0 if any(not any(c in n.lower() for c in cpu) for n in names) else "no hardware Vulkan adapter")
+          PY
       - name: Thread check (cmd input)
         if: ${{ inputs.cmd != '' }}
         timeout-minutes: 120
