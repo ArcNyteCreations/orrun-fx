@@ -97,24 +97,22 @@ class GrownHandModel:
 
 
 def grow_member_hand(member: CharacterSource, side: str = "l", params=None, iters: int = 6) -> GrownHandModel:
-    """Grow a member's hand: its bones from its traits, the template skin carried onto them and settled on its
-    envelope, eased onto the member's own forearm skin."""
+    """Grow a member's hand: its bones from its traits, the skin template (``splatchar.grown.skin``) registered
+    onto them with every bone kept inside, eased onto the member's own forearm skin."""
     from splatchar.grown import GrownHand
-    from splatchar.grown.hand import _edges
+    from splatchar.grown.hand import SKIN, _edges
+    from splatchar.grown.skin import clear_bones, register, relax
 
     if side != "l":
         raise NotImplementedError("P1 grows the left hand (the right is its mirror, P2)")
-    h0, v0, f = neutral_template()
-    hand = GrownHand.grow(params or member_params(member))
-    # carry: each neutral bone to this member's bone by the affine map between their vertices
-    X0 = {b: np.eye(4) for b in h0.bones}
-    X = {b: _affine(h0.bones[b], hand.bones[b]) for b in hand.bones}
-    bind0 = h0.binding(v0)
-    v = h0.carry(v0, bind0, X, X0)
+    params = params or member_params(member)
+    hand = GrownHand.grow(params)
+    # the skin template (MakeHuman's hand, CC0) registered onto this member's bones at the member's hand breadth,
+    # swollen smoothly where a bone comes nearer than the thinnest real cover
+    v, f, cap = register(dict(zip(hand.joints, hand.joint_pos)), breadth=params.hand_breadth)
+    v = clear_bones(hand, relax(v, f, fixed=cap), f, fixed=cap)
+    v = np.where(cap[:, None], v, hand.keep_off_bones(relax(v, f, fixed=cap, smooth=0), least=SKIN + 0.00005))
     e = _edges(f)
-    rest_len = np.linalg.norm(v[e[:, 1]] - v[e[:, 0]], axis=1)
-    cap = v0[:, 0] < CUT + 1e-4
-    v = hand.fit_skin(v, f, rest_len, iters=iters, fixed=cap)
     o, ax = member.hand_frame(side)
     xf = np.concatenate([ax.T, o[:, None]], 1)
     # the forearm end eases onto the member's skin
@@ -126,7 +124,6 @@ def grow_member_hand(member: CharacterSource, side: str = "l", params=None, iter
         d = member.distance(v[sel] @ ax + o)
         v[sel] = v[sel] - (w[sel] * d)[:, None] * n
         # the two skins differ there by millimetres: smooth the band's kinks (plain Laplacian, band only)
-        cap = v0[:, 0] < CUT + 1e-4
         band = sel & ~cap
         for _ in range(8):
             acc = np.zeros_like(v)
@@ -257,13 +254,14 @@ class GrownHandPose(P.CharacterPose):
                       contact: bool | None = None) -> tuple:
         if solver != "anatomy":
             raise ValueError(f"a grown hand is posed by its anatomy, not {solver!r}")
+        from splatchar.grown.skin import clear_bones
+
         m = self.model
         hw = self.hand_world(world)
         X = m.hand.bone_transforms(hw)
         x = m.hand.carry(m.skin, m.bind, X)
         fixed = m.seam > 0.999
-        x = m.hand.fit_skin(x, m.faces, m.rest_len, world=hw, iters=self.iters, fixed=fixed,
-                            owner=_owner(m))
+        x = clear_bones(m.hand, x, m.faces, world=hw, fixed=fixed)
         # the seam band follows its own (unposed) forearm skin
         x = np.where(m.seam[:, None] > 0, m.skin + (x - m.skin) * (1 - m.seam[:, None]), x)
         # parts pressing on each other meet on the envelope already; what is left is skin folding into itself in
@@ -272,7 +270,6 @@ class GrownHandPose(P.CharacterPose):
             self.ctrl_inside = (m.seam > 0) | P.inside_other_skin(m.skin, m.faces)
         res, it = 0.0, 0
         if self.crease if contact is None else contact:
-            owner = _owner(m)
             x0 = x.copy()
             x, _push, res, it = P.resolve_contact(x, m.faces, skip=self.ctrl_inside, reach=CREASE_REACH)
             # the mesh pass cannot tell a crease (one part's skin folded on itself) from two parts that already
@@ -280,7 +277,6 @@ class GrownHandPose(P.CharacterPose):
             # and the crease pass runs once more on just them
             moved = (np.linalg.norm(x - x0, axis=1) > 1e-7) & (m.seam <= 0)
             if moved.any():
-                x[moved] = m.hand.project(x[moved], hw, steps=4, owner=owner[moved])
                 x, _p2, res, it2 = P.resolve_contact(x, m.faces, skip=self.ctrl_inside, reach=CREASE_REACH,
                                                      only=moved)
                 it += it2
