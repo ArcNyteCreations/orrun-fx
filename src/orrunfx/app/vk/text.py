@@ -67,15 +67,15 @@ def _raster(raw, glyph: int, pad: int) -> tuple[np.ndarray, float, float]:
     x0, y0 = int(np.floor(br.left())) - pad, int(np.floor(br.top())) - pad
     w = max(1, int(np.ceil(br.right())) + pad - x0)
     h = max(1, int(np.ceil(br.bottom())) + pad - y0)
-    img = QImage(w, h, QImage.Format_Alpha8)
+    img = QImage(w, h, QImage.Format.Format_Alpha8)
     img.fill(0)
     run = QGlyphRun()
     run.setRawFont(raw)
     run.setGlyphIndexes([glyph])
     run.setPositions([QPointF(-x0, -y0)])
     p = QPainter(img)
-    p.setRenderHint(QPainter.Antialiasing, True)
-    p.setRenderHint(QPainter.TextAntialiasing, True)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
     p.drawGlyphRun(QPointF(0, 0), run)
     p.end()
     return _alpha(img), float(x0), float(y0)
@@ -138,10 +138,10 @@ class TextPainter:
         self.font = QFont(f)
 
     def setPen(self, p) -> None:  # noqa: N802
-        self.pen = p.color() if isinstance(p, QPen) else (QColor(0, 0, 0, 0) if p == Qt.NoPen else QColor(p))
+        self.pen = p.color() if isinstance(p, QPen) else (QColor(0, 0, 0, 0) if p == Qt.PenStyle.NoPen else QColor(p))
 
     def setBrush(self, b) -> None:  # noqa: N802
-        self.brush = None if b == Qt.NoBrush else (b.color() if hasattr(b, "color") else QColor(b))
+        self.brush = None if b == Qt.BrushStyle.NoBrush else (b.color() if hasattr(b, "color") else QColor(b))
 
     def fillRect(self, r, c) -> None:  # noqa: N802
         s = self._scale
@@ -169,7 +169,7 @@ class TextPainter:
     def drawTextRotated(self, origin: QPointF, angle_deg: float, text: str) -> None:  # noqa: N802
         """Text along a direction (SDF glyphs), its baseline starting at ``origin``."""
         r = QRectF(origin.x(), origin.y(), 1e5, 1e5)
-        self.items.append(("text", r, int(Qt.AlignLeft | Qt.AlignTop), str(text), QFont(self.font), _srgb(self.pen),
+        self.items.append(("text", r, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop), str(text), QFont(self.font), _srgb(self.pen),
                            self._scale, float(angle_deg)))
 
 
@@ -221,7 +221,7 @@ class GpuText:
         f = QFont(font)
         f.setPixelSize(max(1, round(QFontInfo(font).pixelSize() * scale)))
         opt = QTextOption()
-        opt.setWrapMode(QTextOption.WordWrap if flags & Qt.TextWordWrap else QTextOption.NoWrap)
+        opt.setWrapMode(QTextOption.WrapMode.WordWrap if flags & Qt.TextFlag.TextWordWrap else QTextOption.WrapMode.NoWrap)
         lay = QTextLayout(text, f)
         lay.setTextOption(opt)
         width = rect.width() * scale
@@ -238,16 +238,16 @@ class GpuText:
             lines.append(line)
         lay.endLayout()
         x0, y0 = rect.x() * scale, rect.y() * scale
-        if flags & Qt.AlignVCenter:
+        if flags & Qt.AlignmentFlag.AlignVCenter:
             y0 += (rect.height() * scale - y) / 2
-        elif flags & Qt.AlignBottom:
+        elif flags & Qt.AlignmentFlag.AlignBottom:
             y0 += rect.height() * scale - y
         out = []
         for line in lines:
             dx = 0.0
-            if flags & Qt.AlignHCenter:
+            if flags & Qt.AlignmentFlag.AlignHCenter:
                 dx = (width - line.naturalTextWidth()) / 2
-            elif flags & Qt.AlignRight:
+            elif flags & Qt.AlignmentFlag.AlignRight:
                 dx = width - line.naturalTextWidth()
             for run in line.glyphRuns():
                 raw = run.rawFont()

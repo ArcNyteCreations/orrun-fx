@@ -16,12 +16,17 @@ A native window (the swapchain) hides every Qt widget stacked over it, so the ca
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import numpy as np
 from PySide6.QtCore import QEvent, QObject, QPoint
 from PySide6.QtGui import QImage, QPainter, QRegion
 from PySide6.QtWidgets import QGraphicsEffect, QWidget
 
 from .glass import GlassLayer, GlassShape
+
+if TYPE_CHECKING:
+    from .surface import VkSurfaceWidget
 
 
 class _Hide(QGraphicsEffect):
@@ -56,7 +61,7 @@ class ChromeLayer(QObject):
     """The Qt children of ``host`` (a ``VkSurfaceWidget``), drawn into its frames. ``skip`` widgets stay Qt's
     (the native surface itself)."""
 
-    def __init__(self, host: QWidget, skip=()):
+    def __init__(self, host: VkSurfaceWidget, skip=()):
         super().__init__(host)
         self.host = host
         self.skip = set(skip)
@@ -105,10 +110,11 @@ class ChromeLayer(QObject):
 
     def composes(self, w: QWidget) -> bool:
         """True when ``w`` is drawn by the canvas (it or one of its parents is a composed child)."""
-        while w is not None and w is not self.host:
-            if w in self.entries:
+        cur: QWidget | None = w
+        while cur is not None and cur is not self.host:
+            if cur in self.entries:
                 return True
-            w = w.parentWidget()
+            cur = cur.parentWidget()
         return False
 
     # -- pictures ------------------------------------------------------------------------------------------------
@@ -118,7 +124,7 @@ class ChromeLayer(QObject):
         from ..stage import glass as SG
 
         pw, ph = max(1, round(w.width() * dpr)), max(1, round(w.height() * dpr))
-        img = QImage(pw, ph, QImage.Format_RGBA8888_Premultiplied)
+        img = QImage(pw, ph, QImage.Format.Format_RGBA8888_Premultiplied)
         img.setDevicePixelRatio(dpr)
         img.fill(0)
         rec: list[dict] = []
@@ -151,8 +157,10 @@ class ChromeLayer(QObject):
         """The visible composed children, back to front, as glass layers in frame pixels (re-captured if marked)."""
         out = []
         for c in self.host.children():
+            if not isinstance(c, QWidget):
+                continue
             en = self.entries.get(c)
-            if en is None and isinstance(c, QWidget):
+            if en is None:
                 self._adopt(c)
                 en = self.entries.get(c)
             if en is None or not c.isVisible() or c.width() < 1 or c.height() < 1:

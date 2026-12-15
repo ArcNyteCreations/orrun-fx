@@ -24,6 +24,8 @@ from __future__ import annotations
 
 import sys
 import time
+from collections.abc import Callable
+from typing import Any
 
 from PySide6.QtCore import QRect, Qt, QTimer
 from PySide6.QtGui import QImage, QPainter
@@ -46,7 +48,7 @@ def image_from_rgba(a) -> QImage:
 
     a = np.ascontiguousarray(a)
     h, w = a.shape[:2]
-    return QImage(a.data, w, h, 4 * w, QImage.Format_RGBA8888).copy()
+    return QImage(a.data, w, h, 4 * w, QImage.Format.Format_RGBA8888).copy()
 
 
 def _window_handle(widget):
@@ -60,8 +62,10 @@ def _window_handle(widget):
 
         if QGuiApplication.platformName() != "xcb":
             raise RuntimeError(f"no Vulkan surface for the {QGuiApplication.platformName()!r} Qt platform")
-        ni = QGuiApplication.instance().nativeInterface()
-        display = int(ni.display()) if ni is not None and hasattr(ni, "display") else 0
+        app = QGuiApplication.instance()
+        ni = app.nativeInterface() if isinstance(app, QGuiApplication) else None
+        get = getattr(ni, "display", None)
+        display = int(get()) if callable(get) else 0
         if not display:
             raise RuntimeError("no X11 display handle from Qt")
         return spy.WindowHandle(xdisplay=display, xwindow=wid)
@@ -76,12 +80,12 @@ class _Native(QWidget):
         super().__init__(host)
         self.host = host
         self.setObjectName("vkNativeSurface")
-        self.setAttribute(Qt.WA_NativeWindow)
-        self.setAttribute(Qt.WA_PaintOnScreen)
-        self.setAttribute(Qt.WA_NoSystemBackground)
-        self.setAttribute(Qt.WA_OpaquePaintEvent)
-        self.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.setFocusPolicy(Qt.NoFocus)
+        self.setAttribute(Qt.WidgetAttribute.WA_NativeWindow)
+        self.setAttribute(Qt.WidgetAttribute.WA_PaintOnScreen)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setAutoFillBackground(False)
 
     def paintEngine(self):  # noqa: N802 - Qt name: the swapchain owns the window's pixels
@@ -101,17 +105,17 @@ class VkSurfaceWidget(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setAttribute(Qt.WA_NoSystemBackground)
-        self.setAttribute(Qt.WA_OpaquePaintEvent)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
         self.setAutoFillBackground(False)
-        self.backdrop_sink = None
+        self.backdrop_sink: Callable[[QImage], None] | None = None
         self.glass_backdrop = None  # stage.glass.Backdrop: its ``enabled`` (Reduce transparency) turns the frost off
         self.present_mode = "none"  # "swapchain" or "readback" once a frame was shown
         self.surface_error: str | None = None
         self.frame_ms = 0.0
         self.glass_ms = 0.0
         self._api = self._dev = None
-        self._surf = None
+        self._surf: Any = None
         self._surf_wid = None
         self._surf_size = (0, 0)
         self._backdrop_t = 0.0
@@ -219,7 +223,7 @@ class VkSurfaceWidget(QWidget):
     def _rebuild(self) -> None:
         from orrunrender.slang import drop_device
 
-        self._surf = None
+        self._surf: Any = None
         self._glass = None
         self._present = None
         self._timer = None
@@ -325,7 +329,7 @@ class VkSurfaceWidget(QWidget):
             self._readback_img = image_from_rgba(tex.to_numpy().reshape(h, w, 4))
             self._own_paint = True
             QWidget.update(self)
-        if small is not None:
+        if small is not None and self.backdrop_sink is not None:
             dev.wait()
             sw, sh = small.width, small.height
             self.backdrop_sink(image_from_rgba(small.to_numpy().reshape(sh, sw, 4)))

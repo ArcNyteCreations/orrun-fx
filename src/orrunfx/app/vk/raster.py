@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -293,7 +294,7 @@ class Raster:
                 g[k] = v
         e = self._empty_bufs()
         dd = cur["D"]
-        full = {"model": np.eye(4), "base": (1, 1, 1, 1), "tint": (1, 1, 1, 1), "foam": (0, 0, 0, 0),
+        full: dict[str, Any] = {"model": np.eye(4), "base": (1, 1, 1, 1), "tint": (1, 1, 1, 1), "foam": (0, 0, 0, 0),
                 "extra": (0, 0, 0, 0), "centre": (0, 0, 0, 0), "first": 0, "indexed": 0, "stripes": 0, "flags": 0,
                 "chunk": 1, "lighting_override": 0, "alpha": 1.0, "pad1": 0.0, "pos": e["f3"], "nrm": e["f3"],
                 "idx": e["u"], "val": e["f"], "rec": e["raw"], "boxes": e["f4"]}

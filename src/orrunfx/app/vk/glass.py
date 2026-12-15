@@ -174,7 +174,7 @@ class GlassCompositor:
         return pipe
 
     # -- the blur ------------------------------------------------------------------------------------------------
-    def _levels(self, w: int, h: int) -> list:
+    def _levels(self, w: int, h: int) -> tuple[list, list]:
         key = (w, h)
         lv = self._blur.get("levels")
         if lv is None or self._blur.get("size") != key:
