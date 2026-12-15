@@ -11,7 +11,12 @@ One spelling, everywhere (Field Edit ops, selections, the agent, the status bar)
   capsules and tori;
 - edge ``hull.+z|hull.-y``: the two faces that meet there, sorted, so one edge has one name (``boss.wall|plate.+z``
   is the seam where a boss stands on a plate);
-- corner ``hull.+x+y+z``: a box corner, its three signs in x, y, z order.
+- corner ``hull.+x+y+z``: a box corner, its three signs in x, y, z order; on a poly cage also the three or more
+  faces that meet there, sorted and joined by ``|`` (``hull.+z|hull.e:3#0|hull.e:3#1``).
+
+Poly cages (M2, ``fields.cage_features``) use the same spelling: a cage face has its own name, unique on the cage
+(a promoted box keeps ``+x`` ... ``-z`` and its corners' sign names); faces an op made are ``<op id>#k``, and the
+part before ``#`` names them as a group (a promoted cylinder's ``wall#0`` ... ``wall#15`` are ``hull.wall``).
 
 A name says what the feature is, not where it is, so it survives any upstream change that keeps the shape: the
 box gets bigger, moves, turns, gets cut. The geometric fallback is the anchor an op keeps (the point and
@@ -69,7 +74,7 @@ def kind_of(name: str) -> str:
     if not isinstance(name, str) or not name:
         raise FeatureError("a feature name is text such as hull.+z")
     if "|" in name:
-        return "edge"
+        return "edge" if name.count("|") == 1 else "corner"
     if "." not in name:
         return "part"
     role = name.rsplit(".", 1)[1]
@@ -93,8 +98,8 @@ def owners_of(name: str) -> list[str]:
     k = kind_of(name)
     if k == "part":
         return [name]
-    if k == "edge":
-        return [split(f)[0] for f in name.split("|")]
+    if "|" in name:
+        return list(dict.fromkeys(split(f)[0] for f in name.split("|")))
     return [split(name)[0]]
 
 
@@ -102,8 +107,8 @@ def rename(name: str, table: dict) -> str:
     """The name after the lineage table (old face or part name -> new) has been applied to each face in it."""
     if not table:
         return name
-    if kind_of(name) == "edge":
-        return edge_name(*(table.get(f, f) for f in name.split("|")))
+    if "|" in name:
+        return "|".join(sorted(table.get(f, f) for f in name.split("|")))
     return table.get(name, name)
 
 
@@ -152,8 +157,15 @@ def half_extents(n: dict) -> np.ndarray | None:
     return None
 
 
+def prism(n: dict) -> bool:
+    """A knife's cut-out region: an extruded profile whose faces are named (caps +z -z, sides s0...)."""
+    return n["kind"] == "profile" and bool(n.get("named")) and n.get("mode", "extrude") == "extrude"
+
+
 def roles(n: dict) -> tuple[str, ...]:
     k = n["kind"]
+    if prism(n):
+        return ("+z", "-z", *(f"s{i}" for i in range(len(n["points"]))))
     if k == "box":
         return BOX_FACES
     if k in ("cylinder", "cone"):
@@ -179,10 +191,21 @@ def face_ref(r, name: str) -> dict:
 
 
 def _flat(n: dict, role: str) -> bool:
+    if prism(n):
+        return True
     return role in BOX_FACES and (n["kind"] == "box" or (n["kind"] in ("cylinder", "cone") and role[1] == "z"))
 
 
+def _cage(r, shape: str) -> bool:
+    n = r.nodes.get(shape)
+    return n is not None and n.get("kind") == "cage"
+
+
 def face(r, name: str) -> Feature:
+    if _cage(r, split(name)[0]):
+        from . import cage_features as CF
+
+        return CF.face(r, name)
     ref = face_ref(r, name)
     n = r.nodes[ref["shape"]]
     R, t, s = frame(n)
@@ -199,7 +222,10 @@ def face(r, name: str) -> Feature:
         else:
             nrm, pt, u, v = r.face_plane(ref)
         area = 4.0 * float(np.linalg.norm(u) * np.linalg.norm(v))
-        if n["kind"] != "box":
+        if prism(n) and role in ("+z", "-z"):
+            x, y = np.asarray(n["points"], np.float64).T
+            area = 0.5 * abs(float(np.sum(x * np.roll(y, -1) - np.roll(x, -1) * y))) * s * s
+        elif n["kind"] != "box":
             area *= np.pi / 4.0
         return Feature(name, "face", ref["shape"], pt, nrm, [ref], {"u": u, "v": v, "area": area, "flat": True})
     # a curved face: its middle is the shape's centre pushed out along local +x (any point names it)
@@ -219,6 +245,10 @@ def edge(r, name: str) -> Feature:
     parts = name.split("|")
     if len(parts) != 2 or parts[0] == parts[1]:
         raise FeatureError(f"{name}: an edge is two different faces joined by | (hull.+z|hull.-y)")
+    if any(_cage(r, split(p)[0]) for p in parts):
+        from . import cage_features as CF
+
+        return CF.edge(r, name)
     refs = [face_ref(r, p) for p in parts]
     node = {"kind": "edge", "faces": refs, "radius": 0.0}
     try:
@@ -251,6 +281,10 @@ def _perp(axis: np.ndarray) -> np.ndarray:
 
 
 def corner(r, name: str) -> Feature:
+    if "|" in name or _cage(r, split(name)[0]):
+        from . import cage_features as CF
+
+        return CF.corner(r, name)
     owner, role = split(name)
     n = r.nodes.get(owner)
     if n is None:
@@ -289,6 +323,13 @@ def resolve(r, name: str) -> Feature:
 def shape_features(r, shape: str) -> list[Feature]:
     """The shape's own faces, edges and corners (not the seams it makes with other shapes)."""
     n = r.nodes[shape]
+    if n["kind"] == "cage":
+        from . import cage_features as CF
+
+        try:
+            return CF.shape_features(r, shape)
+        except FeatureError:
+            return []
     out: list[Feature] = []
     try:
         out.append(part(r, shape))
@@ -312,6 +353,13 @@ def shape_features(r, shape: str) -> list[Feature]:
             for sy in "+-":
                 for sz in "+-":
                     out.append(corner(r, f"{shape}.{sx}x{sy}y{sz}z"))
+    elif prism(n):
+        for cap in ("+z", "-z"):
+            for k in range(len(n["points"])):
+                try:
+                    out.append(edge(r, edge_name(f"{shape}.{cap}", f"{shape}.s{k}")))
+                except FeatureError:
+                    pass
     elif n["kind"] == "cylinder":
         for cap in ("+z", "-z"):
             try:
@@ -324,8 +372,9 @@ def shape_features(r, shape: str) -> list[Feature]:
 def all_features(r, kind: str | None = None) -> list[Feature]:
     out = []
     for s in r.shape_ids():
-        if s.endswith(":bounds") or "/" in s or r.nodes[s]["kind"] in ("halfspace", "edge", "profile", "polyline", "lattice",
-                                                           "cage"):  # fmt: skip
+        n = r.nodes[s]
+        if s.endswith(":bounds") or "/" in s or (n["kind"] in ("halfspace", "edge", "profile", "polyline", "lattice")
+                                                  and not prism(n)):  # fmt: skip
             continue
         try:
             placement(r, s)
@@ -341,6 +390,9 @@ def visible(r, feat: Feature, tol: float | None = None) -> bool:
     tol = tol or 2e-3 * float(np.max(hi - lo))
     if feat.kind == "part":
         return True
+    if feat.info.get("cage"):
+        pts = (feat.info["pts"][1::2] if feat.kind == "edge" else feat.point[None])
+        return bool(np.any(np.abs(r.distance(np.asarray(pts, np.float64))) < tol))
     if feat.kind == "edge" and not feat.info.get("rim"):
         E, d, s0, s1 = feat.info["E"], feat.info["d"], feat.info["s0"], feat.info["s1"]
         pts = E + np.outer(np.linspace(s0, s1, 7)[1:-1], d)

@@ -4,7 +4,9 @@
 //! The same method, order and bits as the numpy twin when it samples the same field program (through
 //! `sdf_eval`, in the same batches): pass 1 finds the surface cells whose crossing normals spread past the
 //! angle, pass 2 takes every surface cell next to one and fits 2 or 3 planes to its Hermite samples (12 edge
-//! crossings and a 3^3 grid projected onto the surface). Every sum has numpy's fixed order (`_dot3`,
+//! crossings and a 3^3 grid projected onto the surface), pass 3 gives the cells next to an edge cell that the
+//! fit missed a neighbour's planes where its crease runs through them or they read better than trilinear
+//! (`_borrow_planes`). Every sum has numpy's fixed order (`_dot3`,
 //! `_seq_sum`), max/min/argmax/argmin/median follow numpy's NaN and tie rules, and the 3x3 corner solve is
 //! Cramer's rule (`_solve3`). The GIL is released.
 
@@ -22,6 +24,8 @@ pub const PLANES: usize = 3;
 pub const BYTES: usize = 1 + 3 * PLANES;
 const RANGE: f64 = 2.0;
 const NS: usize = 39; // 12 edge crossings + 27 inner samples
+/// Cells: a crease on a cell face runs through the cells on both sides (numpy `_THROUGH`).
+const THROUGH: f64 = 0.03;
 
 const E12: [(usize, usize); 12] = [
     (0, 1),
@@ -577,90 +581,12 @@ pub fn find(
         }
         v
     };
-    let mut found: Vec<(u32, [u8; BYTES])> = Vec::new();
+    let mut found: Vec<(u32, [u8; BYTES], [i64; 3])> = Vec::new();
     for sel in cand.chunks(per * 8) {
         let m = sel.len();
         let base: Vec<[i64; 3]> = sel.iter().map(|&i| base_all[i]).collect();
         let vals: Vec<[f64; 8]> = sel.iter().map(|&i| val_all[i]).collect();
-        let ctr: Vec<V3> = base
-            .iter()
-            .map(|b| {
-                let mut c = [0.0; 3];
-                for k in 0..3 {
-                    c[k] = st.origin[k] + (b[k] as f64 + 0.5) * cell;
-                }
-                c
-            })
-            .collect();
-        let (p1, n1, m1, k1) = cx.crossings(&base, &vals, true);
-        let mut tp: Vec<V3> = Vec::with_capacity(m * 27);
-        for c in &ctr {
-            for g in &g3 {
-                tp.push([c[0] + g[0] * cell, c[1] + g[1] * cell, c[2] + g[2] * cell]);
-            }
-        }
-        let (tn, _) = cx.grad(&tp);
-        let d = cx.dist(&tp);
-        for i in 0..tp.len() {
-            tp[i] = [
-                tp[i][0] - d[i] * tn[i][0],
-                tp[i][1] - d[i] * tn[i][1],
-                tp[i][2] - d[i] * tn[i][2],
-            ];
-        }
-        let d2 = cx.dist(&tp);
-        let good: Vec<bool> = (0..tp.len())
-            .map(|i| {
-                let c = ctr[i / 27];
-                (0..3).all(|k| ((tp[i][k] - c[k]) / cell).abs() <= 0.5) && d2[i].abs() < 0.02 * cell
-            })
-            .collect();
-        let (tn, mag) = cx.grad(&tp);
-        let tclean = Ctx::clean(&mag);
-        let mut nn = vec![[0.0; 3]; m * NS];
-        let mut pp = vec![[0.0; 3]; m * NS];
-        let mut aa = vec![false; m * NS];
-        let mut mm = vec![false; m * NS];
-        for i in 0..m {
-            for e in 0..12 {
-                let (r, j) = (i * NS + e, i * 12 + e);
-                nn[r] = n1[j];
-                pp[r] = p1[j];
-                aa[r] = m1[j];
-                mm[r] = m1[j] && k1[j];
-            }
-            for e in 0..27 {
-                let (r, j) = (i * NS + 12 + e, i * 27 + e);
-                nn[r] = tn[j];
-                pp[r] = tp[j];
-                aa[r] = good[j];
-                mm[r] = good[j] && tclean[j];
-            }
-        }
-        // clean only where the normal just inside and just outside the surface agree
-        let q: Vec<usize> = (0..m * NS).filter(|&r| mm[r]).collect();
-        if !q.is_empty() {
-            let off = 0.05 * cell;
-            let pa: Vec<V3> = q
-                .iter()
-                .map(|&r| {
-                    let (p, n) = (pp[r], nn[r]);
-                    [p[0] + off * n[0], p[1] + off * n[1], p[2] + off * n[2]]
-                })
-                .collect();
-            let pb: Vec<V3> = q
-                .iter()
-                .map(|&r| {
-                    let (p, n) = (pp[r], nn[r]);
-                    [p[0] - off * n[0], p[1] - off * n[1], p[2] - off * n[2]]
-                })
-                .collect();
-            let (na, _) = cx.grad(&pa);
-            let (nb, _) = cx.grad(&pb);
-            for (t, &r) in q.iter().enumerate() {
-                mm[r] = dot3(na[t], nb[t]) > a.cos10;
-            }
-        }
+        let sm = samples(&cx, a, &g3, &base, &vals);
         let res: Vec<Option<(u32, [u8; BYTES])>> = (0..m)
             .into_par_iter()
             .map(|i| {
@@ -668,11 +594,13 @@ pub fn find(
                     st,
                     &cx,
                     a,
-                    &nn[i * NS..i * NS + NS],
-                    &pp[i * NS..i * NS + NS],
-                    &aa[i * NS..i * NS + NS],
-                    &mm[i * NS..i * NS + NS],
-                    ctr[i],
+                    &sm.n[i * NS..i * NS + NS],
+                    &sm.p[i * NS..i * NS + NS],
+                    &sm.a[i * NS..i * NS + NS],
+                    &sm.m[i * NS..i * NS + NS],
+                    sm.ctr[i],
+                    &sm.q[i * 27..i * 27 + 27],
+                    &sm.dq[i * 27..i * 27 + 27],
                     base[i],
                     &vals[i],
                     l0[bi_all[sel[i]]],
@@ -680,15 +608,539 @@ pub fn find(
                 )
             })
             .collect();
-        found.extend(res.into_iter().flatten());
+        for (i, r) in res.into_iter().enumerate() {
+            if let Some((id, enc)) = r {
+                found.push((id, enc, base[i]));
+            }
+        }
     }
     found.sort_unstable_by_key(|x| x.0);
-    let cid = found.iter().map(|x| x.0).collect();
-    let mut planes = Vec::with_capacity(found.len() * BYTES);
-    for (_, p) in &found {
+    let more = if found.is_empty() {
+        Vec::new()
+    } else {
+        borrow_planes(st, &cx, a, l0, &g3, &found, scale)
+    };
+    let mut all: Vec<(u32, [u8; BYTES])> = found.iter().map(|x| (x.0, x.1)).collect();
+    all.extend(more);
+    all.sort_unstable_by_key(|x| x.0);
+    let cid = all.iter().map(|x| x.0).collect();
+    let mut planes = Vec::with_capacity(all.len() * BYTES);
+    for (_, p) in &all {
         planes.extend_from_slice(p);
     }
     (cid, planes)
+}
+
+/// find_edges.samples: Hermite samples of cells (12 edge crossings and the 3^3 grid projected onto the
+/// surface): centres, normals, points, every surface sample (`a`) and the clean ones (`m`), NS per cell.
+struct Samples {
+    ctr: Vec<V3>,
+    n: Vec<V3>,
+    p: Vec<V3>,
+    a: Vec<bool>,
+    m: Vec<bool>,
+    /// the 3^3 grid inside each cell and the source's distance there (27 per cell)
+    q: Vec<V3>,
+    dq: Vec<f64>,
+}
+
+fn samples(cx: &Ctx<'_>, a: &EdgeArgs, g3: &[V3], base: &[[i64; 3]], vals: &[[f64; 8]]) -> Samples {
+    let cell = cx.cell;
+    let m = base.len();
+    let ctr: Vec<V3> = base
+        .iter()
+        .map(|b| {
+            let mut c = [0.0; 3];
+            for k in 0..3 {
+                c[k] = cx.origin[k] + (b[k] as f64 + 0.5) * cell;
+            }
+            c
+        })
+        .collect();
+    let (p1, n1, m1, k1) = cx.crossings(base, vals, true);
+    let mut tp: Vec<V3> = Vec::with_capacity(m * 27);
+    for c in &ctr {
+        for g in g3 {
+            tp.push([c[0] + g[0] * cell, c[1] + g[1] * cell, c[2] + g[2] * cell]);
+        }
+    }
+    let (tn, _) = cx.grad(&tp);
+    let d = cx.dist(&tp);
+    let q_raw = tp.clone();
+    for i in 0..tp.len() {
+        tp[i] = [
+            tp[i][0] - d[i] * tn[i][0],
+            tp[i][1] - d[i] * tn[i][1],
+            tp[i][2] - d[i] * tn[i][2],
+        ];
+    }
+    let d2 = cx.dist(&tp);
+    let good: Vec<bool> = (0..tp.len())
+        .map(|i| {
+            let c = ctr[i / 27];
+            (0..3).all(|k| ((tp[i][k] - c[k]) / cell).abs() <= 0.5) && d2[i].abs() < 0.02 * cell
+        })
+        .collect();
+    let (tn, mag) = cx.grad(&tp);
+    let tclean = Ctx::clean(&mag);
+    let mut nn = vec![[0.0; 3]; m * NS];
+    let mut pp = vec![[0.0; 3]; m * NS];
+    let mut aa = vec![false; m * NS];
+    let mut mm = vec![false; m * NS];
+    for i in 0..m {
+        for e in 0..12 {
+            let (r, j) = (i * NS + e, i * 12 + e);
+            nn[r] = n1[j];
+            pp[r] = p1[j];
+            aa[r] = m1[j];
+            mm[r] = m1[j] && k1[j];
+        }
+        for e in 0..27 {
+            let (r, j) = (i * NS + 12 + e, i * 27 + e);
+            nn[r] = tn[j];
+            pp[r] = tp[j];
+            aa[r] = good[j];
+            mm[r] = good[j] && tclean[j];
+        }
+    }
+    // clean only where the normal just inside and just outside the surface agree
+    let q: Vec<usize> = (0..m * NS).filter(|&r| mm[r]).collect();
+    if !q.is_empty() {
+        let off = 0.05 * cell;
+        let pa: Vec<V3> = q
+            .iter()
+            .map(|&r| {
+                let (p, n) = (pp[r], nn[r]);
+                [p[0] + off * n[0], p[1] + off * n[1], p[2] + off * n[2]]
+            })
+            .collect();
+        let pb: Vec<V3> = q
+            .iter()
+            .map(|&r| {
+                let (p, n) = (pp[r], nn[r]);
+                [p[0] - off * n[0], p[1] - off * n[1], p[2] - off * n[2]]
+            })
+            .collect();
+        let (na, _) = cx.grad(&pa);
+        let (nb, _) = cx.grad(&pb);
+        for (t, &r) in q.iter().enumerate() {
+            mm[r] = dot3(na[t], nb[t]) > a.cos10;
+        }
+    }
+    Samples {
+        ctr,
+        n: nn,
+        p: pp,
+        a: aa,
+        m: mm,
+        q: q_raw,
+        dq: d,
+    }
+}
+
+/// find_edges.crease_through for one record: whether its crease (2 planes: their line; 3: the three rays from
+/// the corner) passes through its own cell, the cube +-0.5 cell widened by `THROUGH`. Cell units.
+pub fn crease_through(pl: &[u8]) -> bool {
+    crease_rays(pl).iter().any(|&x| x)
+}
+
+/// find_edges._crease_rays: whether each plane pair's crease passes through the record's cell; entry k is the
+/// pair without plane k (2-plane records: entry 2 only).
+fn crease_rays(pl: &[u8]) -> [bool; 3] {
+    let cnt = pl[0] & 3;
+    let sg = if (pl[0] >> 2) & 1 == 1 { -1.0 } else { 1.0 };
+    let mut n = [[0f64; 3]; PLANES];
+    let mut o = [0f64; PLANES];
+    for k in 0..PLANES {
+        let d = oct_decode([pl[1 + 3 * k], pl[2 + 3 * k]]);
+        n[k] = [d[0] as f64, d[1] as f64, d[2] as f64];
+        o[k] = (pl[3 + 3 * k] as f64 - 128.0) / 127.0 * RANGE;
+    }
+    let lim = 0.5 + THROUGH;
+    let three = cnt == 3;
+    let mut out = [false; 3];
+    for (i, j, k) in [(0usize, 1usize, 2usize), (0, 2, 1), (1, 2, 0)] {
+        let c = dot3(n[i], n[j]);
+        let den0 = 1.0 - c * c;
+        let line = den0 > 1e-6;
+        let den = if line { den0 } else { 1.0 };
+        let (a, b) = ((o[i] - c * o[j]) / den, (o[j] - c * o[i]) / den);
+        let p0 = [
+            a * n[i][0] + b * n[j][0],
+            a * n[i][1] + b * n[j][1],
+            a * n[i][2] + b * n[j][2],
+        ];
+        let u = cross(n[i], n[j]);
+        let (mut lo, mut hi) = (f64::NEG_INFINITY, f64::INFINITY);
+        for ax in 0..3 {
+            let (ua, pa) = (u[ax], p0[ax]);
+            if ua.abs() < 1e-12 {
+                if pa.abs() > lim {
+                    lo = f64::INFINITY;
+                }
+            } else {
+                let (t1, t2) = ((-lim - pa) / ua, (lim - pa) / ua);
+                lo = npmax(lo, npmin(t1, t2));
+                hi = npmin(hi, npmax(t1, t2));
+            }
+        }
+        let g0 = sg * (dot3(n[k], p0) - o[k]);
+        let g1 = sg * dot3(n[k], u);
+        let par = g1.abs() < 1e-12;
+        let tb = -g0 / if par { 1.0 } else { g1 };
+        if three && par && g0 > THROUGH {
+            lo = f64::INFINITY;
+        } else if three && !par && g1 < 0.0 {
+            lo = npmax(lo, tb);
+        }
+        if three && !par && g1 > 0.0 {
+            hi = npmin(hi, tb);
+        }
+        out[k] = line && (k == 2 || three) && lo <= hi;
+    }
+    out
+}
+
+#[inline]
+fn cross(u: V3, v: V3) -> V3 {
+    [
+        u[1] * v[2] - u[2] * v[1],
+        u[2] * v[0] - u[0] * v[2],
+        u[0] * v[1] - u[1] * v[0],
+    ]
+}
+
+/// numpy's maximum/minimum (NaN wins).
+#[inline]
+fn npmax(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else if b > a {
+        b
+    } else {
+        a
+    }
+}
+
+#[inline]
+fn npmin(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else if b < a {
+        b
+    } else {
+        a
+    }
+}
+
+/// The 26 neighbour offsets in numpy's `_NEIGH26` order (z, then y, then x).
+fn neigh26() -> Vec<[i64; 3]> {
+    let mut v = Vec::with_capacity(26);
+    for z in 0..3i64 {
+        for y in 0..3i64 {
+            for x in 0..3i64 {
+                if (x, y, z) != (1, 1, 1) {
+                    v.push([x - 1, y - 1, z - 1]);
+                }
+            }
+        }
+    }
+    v
+}
+
+/// One level-0 corner of brick row `b` (local corner `c`, 0..=8 per axis) as the apron has it, dequantised.
+fn apron_value(
+    st: &Shape<'_>,
+    l0: &[[i64; 3]],
+    b: usize,
+    c: [usize; 3],
+    far: f32,
+    scale: f64,
+) -> f32 {
+    let q = if c[0] < 8 && c[1] < 8 && c[2] < 8 {
+        st.sdf[0][b * 512 + c[2] * 64 + c[1] * 8 + c[0]]
+    } else {
+        let g = [
+            l0[b][0] * BRICK + c[0] as i64,
+            l0[b][1] * BRICK + c[1] as i64,
+            l0[b][2] * BRICK + c[2] as i64,
+        ];
+        quantise(st.corner(g, 0, far) as f64, scale)
+    };
+    st.dequantise(q, 0)
+}
+
+/// find_edges pass 3 (`_borrow_planes`): every level-0 cell next to an edge cell (`found`: sorted ids, planes,
+/// base cells) that has none borrows a neighbour's planes, moved to its own centre, where the crease passes
+/// through it, the planes agree with its corners and fit its own surface samples within 0.15 cell: the closest
+/// fit of all its neighbours (ties: the lowest neighbour id, then neighbour order).
+#[allow(clippy::needless_range_loop)]
+fn borrow_planes(
+    st: &Shape<'_>,
+    cx: &Ctx<'_>,
+    a: &EdgeArgs,
+    l0: &[[i64; 3]],
+    g3: &[V3],
+    found: &[(u32, [u8; BYTES], [i64; 3])],
+    scale: f64,
+) -> Vec<(u32, [u8; BYTES])> {
+    let cell = cx.cell;
+    let nbr = neigh26();
+    let mut ekey: Vec<u64> = found.iter().map(|f| morton(f.2)).collect();
+    ekey.sort_unstable();
+    // (target id, source, neighbour, target base, target brick row)
+    let mut pairs: Vec<(u64, usize, usize, [i64; 3], usize)> = Vec::new();
+    for (si, f) in found.iter().enumerate() {
+        for (ni, o) in nbr.iter().enumerate() {
+            let t = [f.2[0] + o[0], f.2[1] + o[1], f.2[2] + o[2]];
+            let (row, _) = st
+                .ix
+                .find(st.top0, st.dims, 0, [t[0] >> 3, t[1] >> 3, t[2] >> 3]);
+            if row == crate::bricks::NONE {
+                continue;
+            }
+            if t.iter().all(|&x| x >= 0) && ekey.binary_search(&morton(t)).is_ok() {
+                continue;
+            }
+            let b = row as usize;
+            let lc = [
+                t[0] - l0[b][0] * BRICK,
+                t[1] - l0[b][1] * BRICK,
+                t[2] - l0[b][2] * BRICK,
+            ];
+            let tid = b as u64 * 512 + (lc[2] * 64 + lc[1] * 8 + lc[0]) as u64;
+            pairs.push((tid, si, ni, t, b));
+        }
+    }
+    pairs.sort_unstable_by_key(|p| (p.0, p.1, p.2));
+    // groups: one per target cell
+    let mut first: Vec<usize> = Vec::new();
+    for (i, p) in pairs.iter().enumerate() {
+        if i == 0 || p.0 != pairs[i - 1].0 {
+            first.push(i);
+        }
+    }
+    let per = a.per.max(1);
+    let mut out = Vec::new();
+    for (ci, grp) in first.chunks(per * 8).enumerate() {
+        let g0 = ci * per * 8;
+        let base: Vec<[i64; 3]> = grp.iter().map(|&i| pairs[i].3).collect();
+        let vals: Vec<[f64; 8]> = grp
+            .iter()
+            .map(|&i| {
+                let (t, b) = (pairs[i].3, pairs[i].4);
+                let lc = [
+                    (t[0] - l0[b][0] * BRICK) as usize,
+                    (t[1] - l0[b][1] * BRICK) as usize,
+                    (t[2] - l0[b][2] * BRICK) as usize,
+                ];
+                let mut v = [0f64; 8];
+                for (k, o) in v.iter_mut().enumerate() {
+                    let c = c8(k);
+                    *o = apron_value(
+                        st,
+                        l0,
+                        b,
+                        [
+                            lc[0] + c[0] as usize,
+                            lc[1] + c[1] as usize,
+                            lc[2] + c[2] as usize,
+                        ],
+                        a.far,
+                        scale,
+                    ) as f64;
+                }
+                v
+            })
+            .collect();
+        let sm = samples(cx, a, g3, &base, &vals);
+        let hi = if g0 + grp.len() < first.len() {
+            first[g0 + grp.len()]
+        } else {
+            pairs.len()
+        };
+        let res: Vec<Option<(u32, [u8; BYTES])>> = (0..grp.len())
+            .into_par_iter()
+            .map(|r| {
+                let i0 = grp[r];
+                let i1 = if r + 1 < grp.len() { grp[r + 1] } else { hi };
+                let mut best: Option<(f64, [u8; BYTES])> = None;
+                let ng = seq_sum((0..NS).map(|j| if sm.a[r * NS + j] { 1.0 } else { 0.0 }));
+                let etri = seq_sum((0..NS).map(|j| {
+                    let w = if sm.a[r * NS + j] { 1.0 } else { 0.0 };
+                    (st.level(sm.p[r * NS + j], 0, a.far).abs() as f64) * w
+                })) / maxd(ng, 1.0);
+                let tgt = Target {
+                    r,
+                    base: base[r],
+                    vals: &vals[r],
+                    ng,
+                    etri,
+                    far: a.far,
+                };
+                for pi in i0..i1 {
+                    let (_, si, ni, _, _) = pairs[pi];
+                    if let Some((err, enc)) = borrow_one(st, cell, &sm, &tgt, &found[si].1, nbr[ni])
+                    {
+                        if best.is_none_or(|(e, _)| err < e) {
+                            best = Some((err, enc));
+                        }
+                    }
+                }
+                best.map(|(_, enc)| (pairs[i0].0 as u32, enc))
+            })
+            .collect();
+        out.extend(res.into_iter().flatten());
+    }
+    out
+}
+
+/// A pass-3 target cell: its row in the samples, base cell, corners, surface sample count and trilinear error.
+struct Target<'a> {
+    r: usize,
+    base: [i64; 3],
+    vals: &'a [f64; 8],
+    ng: f64,
+    etri: f64,
+    far: f32,
+}
+
+/// One borrowed record for target row `r` of `sm`: the source planes moved by `off` cells, or None where they
+/// don't fit; with the mean distance error over the target's surface samples.
+#[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
+fn borrow_one(
+    st: &Shape<'_>,
+    cell: f64,
+    sm: &Samples,
+    t: &Target<'_>,
+    src: &[u8; BYTES],
+    off: [i64; 3],
+) -> Option<(f64, [u8; BYTES])> {
+    let mut enc = *src;
+    let offf = [off[0] as f64, off[1] as f64, off[2] as f64];
+    let cnt = (enc[0] & 3) as usize;
+    let mut qok = true;
+    for c in 0..PLANES {
+        let d = oct_decode([enc[1 + 3 * c], enc[2 + 3 * c]]);
+        let nc = [d[0] as f64, d[1] as f64, d[2] as f64];
+        let oc = (enc[3 + 3 * c] as f64 - 128.0) / 127.0 * RANGE - dot3(nc, offf);
+        let q = (oc / RANGE * 127.0).round_ties_even() + 128.0;
+        if cnt > c {
+            qok &= (1.0..=255.0).contains(&q);
+            enc[3 + 3 * c] = q.clamp(1.0, 255.0) as u8;
+        }
+    }
+    if !qok {
+        return None;
+    }
+    let full = judge(st, cell, sm, t, &enc);
+    // a corner's record where only one of its creases runs through the cell becomes that crease's two planes
+    let rays = crease_rays(&enc);
+    if cnt == 3 && rays.iter().filter(|&&x| x).count() == 1 {
+        let k = rays.iter().position(|&x| x).unwrap_or(0);
+        let keep = [if k == 0 { 1 } else { 0 }, if k == 2 { 1 } else { 2 }];
+        let mut red = [0u8; BYTES];
+        red[0] = 2 | (enc[0] & 4);
+        for (c, &kp) in keep.iter().enumerate() {
+            red[1 + 3 * c..4 + 3 * c].copy_from_slice(&enc[1 + 3 * kp..4 + 3 * kp]);
+        }
+        let un = oct_encode([1.0, 0.0, 0.0]);
+        red[7] = un[0];
+        red[8] = un[1];
+        red[9] = 128;
+        if let Some(x) = judge(st, cell, sm, t, &red) {
+            return Some(x);
+        }
+    }
+    full
+}
+
+/// A moved record judged in the target cell: its mean error on the target's surface samples where it fits.
+#[allow(clippy::needless_range_loop)]
+fn judge(
+    st: &Shape<'_>,
+    cell: f64,
+    sm: &Samples,
+    t: &Target<'_>,
+    enc: &[u8; BYTES],
+) -> Option<(f64, [u8; BYTES])> {
+    let enc = *enc;
+    let (r, base, vals) = (t.r, t.base, t.vals);
+    let ctr = sm.ctr[r];
+    let mut aw = [0f64; NS];
+    for j in 0..NS {
+        let rel = sub(sm.p[r * NS + j], ctr);
+        let e =
+            edge_distance(&enc, [rel[0] as f32, rel[1] as f32, rel[2] as f32], cell).abs() as f64;
+        aw[j] = e * if sm.a[r * NS + j] { 1.0 } else { 0.0 };
+    }
+    let ng = seq_sum((0..NS).map(|j| if sm.a[r * NS + j] { 1.0 } else { 0.0 }));
+    let err = seq_sum(aw.iter().copied()) / maxd(ng, 1.0);
+    let mut wst = aw[0];
+    for &x in &aw[1..] {
+        wst = npmax(wst, x);
+    }
+    let fits = wst < 0.15 * cell;
+    if !fits {
+        return None;
+    }
+    for i in 0..8 {
+        let o = c8(i);
+        let mut rel = [0f32; 3];
+        for k in 0..3 {
+            rel[k] = (st.origin[k] + ((base[k] + o[k]) as f64) * cell - ctr[k]) as f32;
+        }
+        let cd = edge_distance(&enc, rel, cell);
+        let v = vals[i];
+        let (ac, av) = (cd.abs() as f64, v.abs());
+        let ok = (av < 0.1 * cell || ((cd < 0.0) == (v < 0.0)))
+            && ac > av - 0.2 * cell
+            && ac < 3f64.sqrt() * av + 0.2 * cell;
+        if !ok {
+            return None;
+        }
+    }
+    // the crease runs through the cell, or (a face cell next to it) the planes read it better than trilinear by
+    // half, on its surface samples or just off the surface
+    if !crease_through(&enc)
+        && !(t.ng >= 3.0 && err < 0.5 * t.etri)
+        && !better_off_surface(
+            st,
+            t.far,
+            cell,
+            &enc,
+            &sm.q[r * 27..r * 27 + 27],
+            &sm.dq[r * 27..r * 27 + 27],
+            sm.ctr[r],
+        )
+    {
+        return None;
+    }
+    Some((err, enc))
+}
+
+/// find_edges._better_off_surface for one record: whether it reads the source better than trilinear by half on
+/// its cell's 3^3 grid `q` (source distances `dq`), counting the points within half a cell of the surface (3+).
+fn better_off_surface(
+    st: &Shape<'_>,
+    far: f32,
+    cell: f64,
+    enc: &[u8; BYTES],
+    q: &[V3],
+    dq: &[f64],
+    ctr: V3,
+) -> bool {
+    let near: Vec<f64> = dq
+        .iter()
+        .map(|d| if d.abs() < 0.5 * cell { 1.0 } else { 0.0 })
+        .collect();
+    let tri = seq_sum((0..27).map(|j| (st.level(q[j], 0, far) as f64 - dq[j]).abs() * near[j]));
+    let pl = seq_sum((0..27).map(|j| {
+        let r = sub(q[j], ctr);
+        (edge_distance(enc, [r[0] as f32, r[1] as f32, r[2] as f32], cell) as f64 - dq[j]).abs()
+            * near[j]
+    }));
+    seq_sum(near.iter().copied()) >= 3.0 && pl < 0.5 * tri
 }
 
 /// Seq sum (numpy _seq_sum over one row).
@@ -712,6 +1164,8 @@ fn fit(
     aa: &[bool],
     mm: &[bool],
     ctr: V3,
+    q: &[V3],
+    dq: &[f64],
     base: [i64; 3],
     vals: &[f64; 8],
     brick: [i64; 3],
@@ -774,7 +1228,7 @@ fn fit(
                 .collect();
         }
         let ws = seq_sum(w.iter().copied());
-        ok &= ws > 0.0 || k >= cnt;
+        ok &= s0 > 0.0 || k >= cnt; // a clean sample for each plane
         let o = seq_sum((0..NS).map(|e| dot3(sub(p[e], ctr), c[k]) * w[e])) / maxd(ws, 1.0);
         let oe = oct_encode(if cnt > k { c[k] } else { [1.0, 0.0, 0.0] });
         enc[1 + 3 * k] = oe[0];
@@ -845,8 +1299,9 @@ fn fit(
         let (ac, av) = (cd[i].abs() as f64, v.abs());
         agree &= ac > av - 0.2 * cell && ac < 3f64.sqrt() * av + 0.2 * cell;
     }
-    let keep =
-        ok && agree && seq_sum(gw.iter().copied()) >= 3.0 && err < 0.5 * etri && wst < 0.15 * cell;
+    // better than trilinear on the surface samples, or just off the surface (an edge on a grid line)
+    let better = err < 0.5 * etri || better_off_surface(st, a.far, cell, &enc, q, dq, ctr);
+    let keep = ok && agree && seq_sum(gw.iter().copied()) >= 3.0 && better && wst < 0.15 * cell;
     if !keep {
         return None;
     }

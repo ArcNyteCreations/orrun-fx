@@ -1,0 +1,177 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Brushes: what one dab of a stroke does (M3; on brick generations since the Rust brick core, ``gens.py``).
+
+A stroke is plain data (``Stroke.from_dict``): the brush, radius and strength, the falloff, symmetry, an alpha stamp
+and the dabs (world centre and pen pressure, already spaced along the stroke by the view). Replaying a stroke on a
+field is deterministic, so a layer keeps only its strokes and re-applies them on whatever field comes in.
+
+Each dab reads a dense box of the field around it (the field under the layer plus the layer so far), changes the
+distance inside the brush's reach by the brush's rule and writes it back. Distances are negative inside: building
+material up lowers them. The rules run in the compiled core (native/orrunfx-core src/sculpt.rs) on the layer's brick
+generations; this module holds the stroke data, falloffs and symmetry. The old numpy kernel is the tests' reference
+(tests/sculpt/reference_brushes.py).
+
+=================  ===================================================================================================
+brush              rule
+=================  ===================================================================================================
+draw               moves the surface along the dab's mean normal
+inflate            moves the surface along its own normals (grows everywhere at once)
+clay               builds up towards a plane a little above the surface: hollows fill first
+clay_strips        clay with a square footprint
+layer              like draw, but one stroke never rises past ``height``
+flatten            pulls the surface towards the plane through the dab
+smooth             averages the distance with its neighbours
+pinch              pulls the surface in the plane towards the dab centre (sharpens ridges)
+crease             pinch plus a carve: a sharp groove
+grab               moves the patch under the first dab with the cursor (one move per stroke)
+elastic_grab       grab with a soft, wide falloff that keeps volume (Kelvinlet profile)
+snake_hook         drags the surface along the stroke, dab by dab (horns, tentacles)
+cloth              gathers the surface along the stroke into folds
+boolean            adds (or with invert, cuts) a sphere or cube with a smooth seam: never fails
+thickness          grows thin walls outward until they reach ``height`` thick, leaves thick walls alone
+mask               paints the mask (strokes after it skip masked vertices); invert clears it
+=================  ===================================================================================================
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+import numpy as np
+
+BRUSHES = ("draw", "inflate", "clay", "clay_strips", "layer", "flatten", "smooth", "pinch", "crease", "grab",
+           "elastic_grab", "snake_hook", "cloth", "boolean", "thickness", "mask")  # fmt: skip
+BRUSH_WORDS = {"draw": "Draw", "inflate": "Inflate", "clay": "Clay", "clay_strips": "Clay Strips", "layer": "Layer",
+               "flatten": "Flatten", "smooth": "Smooth", "pinch": "Pinch", "crease": "Crease", "grab": "Grab",
+               "elastic_grab": "Elastic Grab", "snake_hook": "Snake Hook", "cloth": "Cloth", "boolean": "Boolean",
+               "thickness": "Thickness", "mask": "Mask"}  # fmt: skip
+FALLOFFS = ("smooth", "sphere", "root", "sharp", "linear", "constant", "curve")
+STAMPS = ("none", "noise", "pores", "scales", "ridges")
+WHOLE_STROKE = ("grab", "elastic_grab")  # only the stroke's first and last dab matter
+HEIGHT = 0.04  # what one dab at full strength and pressure moves the surface, as a fraction of its radius
+MAX_DABS = 20_000  # in one stroke
+
+
+class StrokeError(ValueError):
+    """A stroke that cannot be replayed; the message says what is wrong."""
+
+
+@dataclass
+class Stroke:
+    brush: str
+    radius: float
+    strength: float = 0.5
+    dabs: np.ndarray = field(default_factory=lambda: np.zeros((0, 4)))  # (n, 4): x, y, z, pressure
+    invert: bool = False
+    falloff: str = "smooth"
+    curve: list = field(default_factory=list)  # [[t, w], ...] for falloff "curve", t from 0 (centre) to 1
+    symmetry: str = ""  # any of "xyz": mirror planes through ``origin``
+    radial: int = 1  # copies around the radial axis
+    radial_axis: str = "z"
+    origin: tuple = (0.0, 0.0, 0.0)
+    stamp: str = "none"
+    stamp_scale: float = 1.0
+    height: float = 0.0  # layer: most a stroke rises; thickness: the wall it grows to (0: the radius)
+    shape: str = "sphere"  # boolean
+    cavity: float = 0.0  # auto mask: 0 off .. 1 only in cavities (or with invert_cavity, only on ridges)
+    pressure_radius: bool = False
+
+    @staticmethod
+    def from_dict(d: dict) -> Stroke:
+        try:
+            brush = str(d["brush"])
+            r = float(d["radius"])
+        except (KeyError, TypeError, ValueError):
+            raise StrokeError("a stroke needs a brush and a radius") from None
+        if brush not in BRUSHES:
+            raise StrokeError(f"unknown brush {brush!r}; one of {', '.join(BRUSHES)}")
+        if not (r > 0 and math.isfinite(r)):
+            raise StrokeError("a stroke's radius must be a positive number of metres")
+        dabs = np.asarray(d.get("dabs") or np.zeros((0, 4)), np.float64)
+        if dabs.ndim != 2 or (len(dabs) and dabs.shape[1] not in (3, 4)) or not np.isfinite(dabs).all():
+            raise StrokeError("dabs are [x, y, z] or [x, y, z, pressure] rows of numbers")
+        if len(dabs) > MAX_DABS:
+            raise StrokeError(f"a stroke holds at most {MAX_DABS} dabs")
+        if len(dabs) and dabs.shape[1] == 3:
+            dabs = np.c_[dabs, np.ones(len(dabs))]
+        fo = str(d.get("falloff", "smooth"))
+        if fo not in FALLOFFS:
+            raise StrokeError(f"unknown falloff {fo!r}; one of {', '.join(FALLOFFS)}")
+        sym = str(d.get("symmetry", ""))
+        if set(sym) - set("xyz"):
+            raise StrokeError("symmetry is any of x, y and z")
+        stamp = str(d.get("stamp", "none"))
+        if stamp not in STAMPS:
+            raise StrokeError(f"unknown stamp {stamp!r}; one of {', '.join(STAMPS)}")
+        return Stroke(brush, r, float(np.clip(float(d.get("strength", 0.5)), 0.0, 1.0)),
+                      np.c_[dabs[:, :3], np.clip(dabs[:, 3], 0.0, 1.0)] if len(dabs) else np.zeros((0, 4)),
+                      bool(d.get("invert", False)), fo, [list(map(float, c)) for c in d.get("curve") or []],
+                      sym, max(1, min(int(d.get("radial", 1)), 64)), str(d.get("radial_axis", "z")),
+                      tuple(float(v) for v in d.get("origin", (0.0, 0.0, 0.0))), stamp,
+                      float(d.get("stamp_scale", 1.0)), float(d.get("height", 0.0)), str(d.get("shape", "sphere")),
+                      float(np.clip(float(d.get("cavity", 0.0)), -1.0, 1.0)), bool(d.get("pressure_radius", False)))
+
+    def to_dict(self) -> dict:
+        out = {"brush": self.brush, "radius": round(self.radius, 7), "strength": round(self.strength, 4),
+               "dabs": [[round(float(v), 6) for v in row[:3]] + [round(float(row[3]), 3)] for row in self.dabs]}
+        defaults = Stroke(self.brush, self.radius)
+        for k in ("invert", "falloff", "curve", "symmetry", "radial", "radial_axis", "origin", "stamp", "stamp_scale",
+                  "height", "shape", "cavity", "pressure_radius"):
+            v = getattr(self, k)
+            if v != getattr(defaults, k):
+                out[k] = list(v) if isinstance(v, tuple) else v
+        return out
+
+
+# -- falloff, stamps, symmetry ---------------------------------------------------------------------------------------
+def falloff(t: np.ndarray, kind: str = "smooth", curve=None) -> np.ndarray:
+    """Weight 1 at the centre (t = 0) to 0 at the rim (t = 1), 0 outside."""
+    t = np.clip(np.asarray(t, np.float64), 0.0, 1.0)
+    if kind == "smooth":
+        w = 1 - t * t * (3 - 2 * t)
+    elif kind == "sphere":
+        w = np.sqrt(np.maximum(1 - t * t, 0.0))
+    elif kind == "root":
+        w = 1 - np.sqrt(t)
+    elif kind == "sharp":
+        w = (1 - t) ** 2
+    elif kind == "linear":
+        w = 1 - t
+    elif kind == "constant":
+        w = np.ones_like(t)
+    elif kind == "curve":
+        c = np.asarray(curve or [[0, 1], [1, 0]], np.float64)
+        c = c[np.argsort(c[:, 0])]
+        w = np.interp(t, c[:, 0], np.clip(c[:, 1], 0, 1))
+    else:
+        raise StrokeError(f"unknown falloff {kind!r}")
+    return np.where(t >= 1.0, 0.0, w)
+
+
+def _axis(name: str) -> int:
+    return "xyz".index(name) if name in ("x", "y", "z") else 2
+
+
+def mirrors(st: Stroke) -> list[np.ndarray]:
+    """The 3x3 maps (about ``st.origin``) a stroke repeats through: symmetry planes and radial copies."""
+    out = [np.eye(3)]
+    for a in st.symmetry:
+        m = np.eye(3)
+        m[_axis(a), _axis(a)] = -1.0
+        out += [m @ o for o in out]
+    if st.radial > 1:
+        ax = _axis(st.radial_axis)
+        i, j = [k for k in range(3) if k != ax]
+        rots = []
+        for n in range(st.radial):
+            a = 2 * math.pi * n / st.radial
+            R = np.eye(3)
+            R[i, i], R[i, j], R[j, i], R[j, j] = math.cos(a), -math.sin(a), math.sin(a), math.cos(a)
+            rots.append(R)
+        out = [R @ o for R in rots for o in out]
+    uniq = []
+    for m in out:
+        if not any(np.allclose(m, u) for u in uniq):
+            uniq.append(m)
+    return uniq

@@ -21,6 +21,15 @@ import pytest
 # (not on nightly runs, whose speed limits are strict: the check dumps the whole graph several times per edit)
 if not any(os.environ.get(v, "") not in ("", "0") for v in ("ORRUNFX_STRICT_TIMING", "ORRUNFX_NIGHTLY")):
     os.environ.setdefault("ORRUNFX_CHECK_FORKS", "1")
+# a worker result delivered off the GUI thread raises instead of touching widgets from a worker (app/ui_results.py)
+os.environ.setdefault("ORRUNFX_CHECK_THREADS", "1")
+
+# the nightly sim-kernels run: every Warp module the tests load is also compiled ahead of time for the installer
+# (core/gpu_kernels.py), one folder per xdist worker, merged afterwards
+if os.environ.get("ORRUNFX_RECORD_KERNELS"):
+    from orrunfx.core import gpu_kernels as _gk
+
+    _gk.record(os.path.join(os.environ["ORRUNFX_RECORD_KERNELS"], os.environ.get("PYTEST_XDIST_WORKER", "main")))
 
 try:
     from hypothesis import HealthCheck, settings
@@ -145,6 +154,9 @@ def pytest_collection_modifyitems(config, items):
             # ZOZO runs one simulation per machine at a time: under pytest-xdist (-n auto --dist loadgroup)
             # all ZOZO tests go to the same worker, so they never run side by side
             item.add_marker(pytest.mark.xdist_group("zozo"))
+        elif "nedo" in item.keywords:
+            # each NeDO run starts its own PyTorch process with a CUDA context: one worker runs them, one at a time
+            item.add_marker(pytest.mark.xdist_group("nedo"))
         elif item.path.name in _ONE_WORKER_MODULES:
             # these modules share one expensive module fixture (a whole gate run, 25-100 s); spread over
             # workers, every worker ran it again, so keep each module on one worker

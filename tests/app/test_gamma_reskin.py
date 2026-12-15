@@ -59,7 +59,7 @@ def test_strip_keeps_colours_fonts_and_spacing():
     assert "QLabel#y { background: blue; }" in out and "image: none" in out
 
 
-def test_caps_only_for_short_words():
+def test_caps_only_for_short_words(app):  # makes a QWidget: needs the app even when it runs first (#447)
     from orrunfx.app.stage.gamma_style import wants_caps
 
     assert wants_caps("Frame all", None) and wants_caps("Add", None)

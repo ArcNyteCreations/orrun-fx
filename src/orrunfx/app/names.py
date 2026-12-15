@@ -112,8 +112,6 @@ EXPORT = {  # File > Export (app/export.py)
                    "scene here is not stepped",
     "hair": "Hair (USD)…",
     "hair_tip": "The selected hair node's fibres as USD curves for Cycles; a simulated groom writes the play range",
-    "hair_splats": "Hair as Splats…",
-    "hair_splats_tip": "The selected hair node's fibres as strand-aligned splats for Orrun Render",
     "greyed": "Greyed out",
     "need_bake": "bake first",
     "need_gas": "no smoke or fire in the scene",

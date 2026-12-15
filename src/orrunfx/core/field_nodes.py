@@ -454,6 +454,94 @@ def _field_edit(ctx, inputs, p):
     return {"field": out}
 
 
+CAGE_MAX_FACES = 20_000  # past this a mesh is dense: it goes in as a mesh field (F7), not a cage
+
+
+def _cage_from_geometry(ctx, g: Geometry, crease_angle: float):
+    """A cage from closed polygons: faces named after the prim's ``shape`` (``hull#12``, so a remeshed field
+    keeps its parts as groups) or ``f#k``; creases on edges with both ends in the ``crease`` point group (F6's sharp
+    edges) that bend by more than ``crease_angle``. Other edges stay smooth, as a subdivision cage's do."""
+    from splatchar.model import cage_edit as CE
+
+    n = g.count("prim")
+    if n == 0:
+        raise GraphError(f"node {ctx.node_id!r}: the mesh has no faces")
+    if n > CAGE_MAX_FACES:
+        raise GraphError(f"node {ctx.node_id!r}: {n} faces is a dense mesh, not a cage (at most "
+                         f"{CAGE_MAX_FACES:,}); remesh it lower with Field Quad Remesh first")  # fmt: skip
+    polys = [[int(x) for x in g.prim_points(i)] for i in range(n)]
+    names = None
+    if g.has_attrib("prim", "shape"):
+        sh = g.attrib("prim", "shape")
+        names = [str(sh[i]).replace(".", "_").replace("|", "_").replace("#", "_") + f"#{i}" for i in range(n)]
+    pin = g.group("point", "crease") if "crease" in g.groups["point"] else None
+    # crease candidates in the mesh's own point numbers: welding split points renumbers them, and carries these
+    sharp = set()
+    if pin is not None:
+        for f in polys:
+            for a, b in zip(f, f[1:] + f[:1], strict=True):
+                if max(a, b) < len(pin) and pin[a] and pin[b]:
+                    sharp.add((min(a, b), max(a, b)))
+    try:
+        c = CE.from_polygons(g.P, polys, names, sharp)
+    except CE.CageError as e:
+        raise GraphError(f"node {ctx.node_id!r}: {e}") from None
+    cos_a = np.cos(np.radians(crease_angle))
+    emap = c.edges()
+    c.creases = {e for e in c.creases if len(emap.get(e, ())) == 2
+                 and float(c.face_normal(emap[e][0]) @ c.face_normal(emap[e][1])) < cos_a}  # fmt: skip
+    return c
+
+
+@node("field_cage", "Field Cage", "field", "field", inputs=[Socket("mesh", "geometry"), FIELD_IN], outputs=[FIELD_OUT],
+      params={"cage": ParamSpec("Cage", text=True, max_len=20_000_000,
+                                help="The cage as data: verts, faces, creases, crease weights and face names (Edit "
+                                     "mode writes it; empty: a 1 m box)"),
+              "levels": ParamSpec("Levels", "", 1, 5, 1, 4, 1, 0, integer=True,
+                                  help="Catmull-Clark steps: more is smoother and slower"),
+              "round": _len("Round", "Grows the whole surface this much (rounds every sharp edge by it)", 0.0,
+                            (0.0, 0.05)),
+              "crease_angle": ParamSpec("Crease angle", "°", 0.0, 180.0, 10.0, 90.0, 1.0, 1,
+                                        help="With a mesh wired in: edges in its crease point group (F6's sharp "
+                                             "edges) that bend more than this stay sharp; the rest are smooth"),
+              "fit": ParamSpec("Fit to field", toggle=True,
+                               help="With a field wired in: move the cage's points so its smooth surface lies on "
+                                    "the field (a remeshed part stays the same shape)")},
+      defaults={"cage": "", "levels": 3, "round": 0.0, "crease_angle": 30.0, "fit": True},
+      summary="A poly cage with creases, smoothed {levels} times")  # fmt: skip
+def _field_cage(ctx, inputs, p):
+    """A poly cage: low-poly n-gons with creased edges whose Catmull-Clark surface is the field (Edit mode M2).
+    Box-model it in Edit mode (Tab): extrude, inset, knife, bridge, loop cut, slide, merge, dissolve, spin, crease.
+    Wire a low-poly mesh into ``mesh`` (an import, or Field Quad Remesh's quads) to start from it, and a field into
+    ``field`` to fit the cage to that field's surface."""
+    import json
+
+    from splatchar.model import cage_edit as CE
+    from splatchar.model.cage import Cage
+
+    g = inputs.get("mesh")
+    f = inputs.get("field")
+    if g is not None:
+        c = _cage_from_geometry(ctx, g, float(p["crease_angle"]))
+    elif p["cage"].strip():
+        try:
+            c = Cage.from_dict(json.loads(p["cage"])).oriented()
+        except (ValueError, KeyError, TypeError, IndexError) as e:
+            raise GraphError(f"node {ctx.node_id!r}: the cage data doesn't read ({e})") from None
+    else:
+        c = CE.box((1.0, 1.0, 1.0))
+    levels = int(round(p["levels"]))
+    if f is not None and p["fit"]:
+        lo, hi = (np.asarray(b, np.float64) for b in f.bounds())
+        if not np.isfinite(hi - lo).all() or float(np.max(hi - lo)) > MAX_EXTENT:
+            raise GraphError(f"node {ctx.node_id!r}: the field is endless (a half space?): nothing to fit to")
+        CE.fit(c, f.distance, levels=levels, iters=6)
+    node_ = {"kind": "cage", "cage": c.to_dict(), "levels": levels}
+    if float(p["round"]) > 0:
+        node_["round"] = float(p["round"])
+    return _build(ctx, node_)
+
+
 @node("field_curve", "Field Curve", "field", "field", inputs=[GEO_IN], outputs=[FIELD_OUT],
       params={"radius": _len("Radius", "Radius of the tube along each line", 1e-5, (0.0005, 0.1)),
               "closed": ParamSpec("Closed", toggle=True, help="Join each line's last point back to its first")},

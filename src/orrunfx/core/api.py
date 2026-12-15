@@ -17,7 +17,10 @@ from __future__ import annotations
 API_VERSION = "1.0"  # major.minor; 1.0 = the command set frozen for 0.1.0-rc.1
 
 # command -> {"since": app version it was deprecated in, "use": what replaces it, "removed_in": app version}
-DEPRECATED: dict[str, dict[str, str]] = {}
+DEPRECATED: dict[str, dict[str, str]] = {
+    # FR8: Orrun Render renders hair as strands; .usda/.usdc paths forward to export_hair, .npz is refused
+    "export_hair_splats": {"since": "0.1.0-rc.1", "use": "export_hair", "removed_in": "0.3.0"},
+}
 
 
 def deprecation_note(name: str) -> str:

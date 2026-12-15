@@ -36,7 +36,13 @@ binding system.
   `Compiled core` jobs build it on Linux and Windows and set `ORRUNFX_REQUIRE_NATIVE=1`. Until wheels are
   published for every platform (B50: abi3 wheels for manylinux and macOS arm64), source and pip installs run
   the twins, 2 to 30x slower for LOD and splat work, and without stdlib zstd (Python 3.13) the frame cache
-  writes raw. So no feature may require the core; build it with `maturin develop` (below) for full speed.
+  writes raw. So no feature may require the core, except the ones under "Compiled only"; build it with
+  `maturin develop` (below) for full speed.
+- **Compiled only** (owner decision 2026-12-15): Sculpt mode's brushes (`SculptStroke`, `sculpt_correction`,
+  `sculpt_correction_stats`, `sculpt_changed`; docs/SCULPT_MODE.md "On bricks") have no numpy twin. They are
+  listed in `native.COMPILED_ONLY`; without the core the mode says so and does not open, the commands refuse
+  with a readable error, and `tests/sculpt` and `tests/app/test_sculpt_mode.py` skip (the `Compiled core` job
+  runs them).
 - **A kernel earns its place with a number.** It must be at least 1.5x faster than its numpy twin on
   1M elements (`test_phase1_gate_native_beats_numpy`; the limit fails only nightly, like every speed limit).
   If plain numpy is as fast, keep only numpy. A new kernel adds its case to `native/orrunfx-core/bench/kernels.py`
@@ -505,7 +511,8 @@ stays the twin). `bricks.rs`, `sdf.rs`, `mesh.rs`:
 - `brick_edges`: the sharp-edge pass (`find_edges`) for a program or mesh: same bits as the numpy code sampling
   the same program through `sdf_eval`. The numpy side keeps every sum in a fixed order for this (`_dot3`,
   `_seq_sum`, Cramer's rule in `_solve3` for the corner point), and the Rust side follows numpy's NaN and tie
-  rules for max, min, argmax, argmin and median.
+  rules for max, min, argmax, argmin and median. The third pass (cells next to an edge cell borrowing its
+  planes, `_borrow_planes`) runs in the same chunks and picks the same neighbour on ties.
 - `brick_index`, `brick_find`, `brick_apron`: the runtime index every reader shares (docs/BRICK_LAYOUT.md)
   and the 9^3 apron built on it.
 - `BrickGen` (a class, not a function): copy-on-write generations of a store's shape and the edit kernel on the

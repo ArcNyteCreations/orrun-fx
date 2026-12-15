@@ -33,11 +33,11 @@ const HASH_TAG: &[u8] = b"orrunfx-bricks-gen/1";
 const MAX_TOP: f64 = (1u64 << 22) as f64;
 const TOO_FAR: &str = "the brush reaches too far for this object (over 4M top-level bricks)";
 
-type Page = Arc<[u8]>;
+pub(crate) type Page = Arc<[u8]>;
 
 pub struct Chunk {
-    keys: Vec<u64>,
-    pages: Vec<Page>,
+    pub(crate) keys: Vec<u64>,
+    pub(crate) pages: Vec<Page>,
     digest: OnceLock<[u8; 32]>,
 }
 
@@ -126,18 +126,18 @@ impl Chunk {
 
 #[derive(Clone, Default)]
 pub struct Level {
-    cids: Vec<u64>,
-    chunks: Vec<Arc<Chunk>>,
+    pub(crate) cids: Vec<u64>,
+    pub(crate) chunks: Vec<Arc<Chunk>>,
 }
 
 impl Level {
-    fn find(&self, k: u64) -> Option<&Page> {
+    pub(crate) fn find(&self, k: u64) -> Option<&Page> {
         let cid = k >> CHUNK_SHIFT;
         let j = self.cids.binary_search(&cid).ok()?;
         self.chunks[j].find(k)
     }
 
-    fn count(&self) -> usize {
+    pub(crate) fn count(&self) -> usize {
         self.chunks.iter().map(|c| c.keys.len()).sum()
     }
 
@@ -211,7 +211,7 @@ impl Level {
     }
 
     /// The page table with `changes` (key -> page) written and `removed` taken out; untouched chunks shared.
-    fn fork(&self, changes: &BTreeMap<u64, Page>, removed: &HashSet<u64>) -> Level {
+    pub(crate) fn fork(&self, changes: &BTreeMap<u64, Page>, removed: &HashSet<u64>) -> Level {
         let mut touched: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
         for k in changes.keys().chain(removed.iter()) {
             touched.entry(k >> CHUNK_SHIFT).or_default().push(*k);
@@ -271,15 +271,15 @@ impl Level {
 
 #[derive(Clone)]
 pub struct Grid {
-    origin: [f64; 3],
-    cell: f64,
-    band: f64,
-    lipschitz: f64,
-    dense_top: bool,
-    top0: [i64; 3],
-    top: [i64; 3],
-    levels: usize,
-    edge_angle: f64, // -1: none
+    pub(crate) origin: [f64; 3],
+    pub(crate) cell: f64,
+    pub(crate) band: f64,
+    pub(crate) lipschitz: f64,
+    pub(crate) dense_top: bool,
+    pub(crate) top0: [i64; 3],
+    pub(crate) top: [i64; 3],
+    pub(crate) levels: usize,
+    pub(crate) edge_angle: f64, // -1: none
 }
 
 impl Grid {
@@ -860,11 +860,21 @@ fn edit(
 // -- the Python class -------------------------------------------------------------------------------------------
 
 /// One immutable version of a brick store's shape (numpy twin: orrunfx.unified.gen.BrickGen).
-#[pyclass(module = "orrunfx_core", frozen)]
+#[pyclass(module = "orrunfx_core", frozen, weakref)]
 pub struct BrickGen {
-    grid: Grid,
-    levels: Vec<Level>,
-    hash: OnceLock<String>,
+    pub(crate) grid: Grid,
+    pub(crate) levels: Vec<Level>,
+    pub(crate) hash: OnceLock<String>,
+}
+
+impl BrickGen {
+    pub(crate) fn from_parts(grid: Grid, levels: Vec<Level>) -> BrickGen {
+        BrickGen {
+            grid,
+            levels,
+            hash: OnceLock::new(),
+        }
+    }
 }
 
 impl BrickGen {

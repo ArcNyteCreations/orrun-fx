@@ -214,21 +214,24 @@ def _surfel_material(bpy, g):
     return mat
 
 
-def _hair_curves(bpy, g):
-    """Hair capsules as Cycles curves: one straight two-point curve per segment, radius = capsule radius,
-    shaded by Principled Hair with the Huang model and the same melanin, redness, roughness and tilt."""
-    hr = g.is_hair
-    rot = g.rotation_matrices()[hr]
-    ax = rot[:, :, 0] * g.scales[hr, 0:1]
-    p = g.positions[hr]
-    pts = np.stack([p - ax, p + ax], axis=1).reshape(-1, 3)
-    n = int(hr.sum())
+def _hair_curves(bpy, st):
+    """FR8 strands as Cycles curves: the same control points and radii (Catmull-Rom curves, as Cycles' own
+    hair curves; linear strands as one straight two-point curve per segment), shaded by Principled Hair with the
+    Huang model and the same melanin, redness, roughness and tilt."""
+    off = st.offsets
+    if st.basis == "linear":  # one straight curve per segment
+        a = np.concatenate([np.arange(off[s], off[s + 1] - 1) for s in range(len(st))])
+        pts = np.stack([st.points[a], st.points[a + 1]], axis=1).reshape(-1, 3)
+        rad = 0.5 * np.stack([st.widths[a], st.widths[a + 1]], axis=1).ravel()
+        rows = np.repeat(st.hair, st.counts - 1, axis=0)
+        sizes = [2] * len(a)
+    else:
+        pts, rad, rows, sizes = st.points, 0.5 * st.widths, st.hair, list(st.counts)
     cv = bpy.data.hair_curves.new("orrun_hair")
-    cv.add_curves([2] * n)
-    cv.position_data.foreach_set("vector", pts.astype(np.float32).ravel())
-    rad = cv.attributes.get("radius") or cv.attributes.new("radius", "FLOAT", "POINT")
-    rad.data.foreach_set("value", np.repeat(g.scales[hr, 1], 2).astype(np.float32))
-    rows = g.hair[hr]
+    cv.add_curves(sizes)  # Blender's hair curves are Catmull-Rom (a two-point one is straight)
+    cv.position_data.foreach_set("vector", np.asarray(pts, np.float32).ravel())
+    ra = cv.attributes.get("radius") or cv.attributes.new("radius", "FLOAT", "POINT")
+    ra.data.foreach_set("value", np.asarray(rad, np.float32))
     for i, key in enumerate(("orrun_melanin", "orrun_redness", "orrun_rough")):
         a = cv.attributes.new(key, "FLOAT", "CURVE")
         a.data.foreach_set("value", rows[:, i].astype(np.float32))
@@ -261,7 +264,7 @@ def _hair_curves(bpy, g):
 
 
 def _surfel_mesh(bpy, g):
-    if not np.all(g.is_surfel | g.is_hair):
+    if not np.all(g.is_surfel):
         raise ValueError("Cycles benchmark scenes can hold only 2D surfels (round 3D Gaussians have no Cycles equivalent)")
     if not np.any(g.is_surfel):
         return None
@@ -388,10 +391,10 @@ def build(scene: Scene, spp: int, device: str = "GPU", seed: int = 0, time_limit
         if me is not None:
             me.materials.append(_surfel_material(bpy, scene.gaussians))
             sc.collection.objects.link(bpy.data.objects.new("orrun_surfels", me))
-        if np.any(scene.gaussians.is_hair):
-            sc.collection.objects.link(bpy.data.objects.new("orrun_hair", _hair_curves(bpy, scene.gaussians)))
-            sc.cycles_curves.shape = "THICK"
-            sc.cycles_curves.subdivisions = 0
+    for i, st in enumerate(scene.strands):  # FR8
+        sc.collection.objects.link(bpy.data.objects.new(f"orrun_hair{i}", _hair_curves(bpy, st)))
+        sc.cycles_curves.shape = "THICK"
+        sc.cycles_curves.subdivisions = 0
 
     for i, la in enumerate(scene.lamps):
         sc.collection.objects.link(_lamp(bpy, la, la.name or f"lamp{i}"))
