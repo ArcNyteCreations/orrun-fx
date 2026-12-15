@@ -134,6 +134,26 @@ class FieldTree:
     cl_key: wp.array(dtype=wp.int64)
     cl_row: wp.array(dtype=int)
     cl_apr: wp.array(dtype=wp.float16)
+    # FR9 shells (orrunrender.shell): instances carried by a posed prism-tet shell are traced through it. Per
+    # instance its shell (-1 = none); per shell its posed-tet BVH (world), first tet row and its instances (first,
+    # count) in sh_inst; per tet its 4 shell-vertex rows, the map posed world -> rest world (rest = A x + b) and the
+    # relief footprint scale cbrt|det A|; per shell vertex its posed position and blended map (shading normals)
+    inst_shell: wp.array(dtype=int)
+    n_shell: int
+    sh_bvh: wp.array(dtype=wp.uint64)
+    sh_tet0: wp.array(dtype=int)
+    sh_ib: wp.array(dtype=wp.vec2i)
+    sh_inst: wp.array(dtype=int)
+    tet_v: wp.array(dtype=wp.vec4i)
+    tet_a: wp.array(dtype=wp.mat33)
+    tet_b: wp.array(dtype=wp.vec3)
+    tet_s: wp.array(dtype=float)
+    sv_x: wp.array(dtype=wp.vec3)
+    sv_a: wp.array(dtype=wp.mat33)
+    sv_prev: wp.array(dtype=wp.vec3)  # the shell vertices at the previous and next frame (motion vectors)
+    sv_next: wp.array(dtype=wp.vec3)
+    sh_rbvh: wp.array(dtype=wp.uint64)  # per shell: its rest tets' BVH (rest world), and the rest shell vertices:
+    rv_x: wp.array(dtype=wp.vec3)  # rest points (cache sites) find their tet and follow its posed corners
 
 
 @wp.struct
@@ -146,6 +166,11 @@ class FieldHit:
     nl: wp.vec3  # the local (store-space) normal, unit
     ng: wp.vec3  # FR3: unit world normal of the surface actually hit (the hit cell's trilinear gradient, or the
     # active plane of a sharp-edge cell): new rays leave on its side; ``normal`` is the shading normal
+    nm: wp.mat33  # FR9: local (store) normal -> world normal (unnormalised), for normal tiles: the transpose of the
+    # instance's world -> local, times a shell's blended map at the hit
+    tet: int  # FR9: the shell tet hit (-1: not through a shell)
+    fps: float  # FR9: relief footprint scale of the walk (rest units per world unit; 1 off shells) ...
+    t0: float  # ... and the ray distance before the walk's origin (a shell tet's walk starts at its entry)
 
 
 @wp.struct
@@ -582,7 +607,8 @@ class _BrickHit:
 
 
 @wp.func(inline=False)
-def walk_brick(fld: FieldTree, inst: int, b: int, o: wp.vec3, d: wp.vec3, tn: float, tf: float) -> _BrickHit:
+def walk_brick(fld: FieldTree, inst: int, b: int, o: wp.vec3, d: wp.vec3, tn: float, tf: float, fps: float,
+               t0: float) -> _BrickHit:
     """3D DDA over brick ``b``'s cells for the ray o + t d (brick-cell coords) between tn and tf: the first
     crossing (t = -1 if none). Sharp-edge cells (FR3) are solved against their planes, whatever their corners.
     FR6: in a brick with relief (``b_dh``) the surface is d - h = 0 (h <= 0 down to -H): cells within H inside the
@@ -658,20 +684,21 @@ def walk_brick(fld: FieldTree, inst: int, b: int, o: wp.vec3, d: wp.vec3, tn: fl
                 ra = recipe_at(fld, inst, b, cf + wp.vec3(0.5, 0.5, 0.5), wp.normalize(gc))
                 cc = fld.inst_cell[inst]
                 kh = fld.mm_unit / cc  # mm -> cells
-                fpk = fld.px_angle / fld.mm_unit  # footprint (mm) per unit of t: fade by the ray's own distance
+                # footprint (mm) per unit of t: fade by the ray's own distance (FR9: in rest units on a shell)
+                fpk = fld.px_angle / fld.mm_unit * fps
                 dl = wp.length(d)
                 # the minimum step also covers the whole chord in RECIPE_STEPS (a grazing ray never stops short)
                 mstep = wp.max(RECIPE_MIN_STEP, (t_exit - t) * dl / float(RECIPE_STEPS - 1))
                 s0 = t
                 p0 = o + d * s0
-                g0 = _tri(c000, c100, c010, c110, c001, c101, c011, c111, p0 - cf) - recipe_h_at(fld, inst, b, ra, p0, s0 * fpk) * kh
+                g0 = _tri(c000, c100, c010, c110, c001, c101, c011, c111, p0 - cf) - recipe_h_at(fld, inst, b, ra, p0, (s0 + t0) * fpk) * kh
                 found = int(0)
                 for _it in range(RECIPE_STEPS):
                     if found == 0 and s0 < t_exit:
                         s1 = wp.min(s0 + wp.max(wp.abs(g0) / (1.0 + dh[1]), mstep) / dl, t_exit)
                         p1 = o + d * s1
                         g1 = _tri(c000, c100, c010, c110, c001, c101, c011, c111, p1 - cf) - recipe_h_at(
-                            fld, inst, b, ra, p1, s1 * fpk) * kh
+                            fld, inst, b, ra, p1, (s1 + t0) * fpk) * kh
                         if (g0 < 0.0) != (g1 < 0.0):
                             lo = s0
                             hi = s1
@@ -680,7 +707,7 @@ def walk_brick(fld: FieldTree, inst: int, b: int, o: wp.vec3, d: wp.vec3, tn: fl
                                 mid = 0.5 * (lo + hi)
                                 pm = o + d * mid
                                 gm = _tri(c000, c100, c010, c110, c001, c101, c011, c111, pm - cf) - recipe_h_at(
-                                    fld, inst, b, ra, pm, mid * fpk) * kh
+                                    fld, inst, b, ra, pm, (mid + t0) * fpk) * kh
                                 if (gm < 0.0) == (glo < 0.0):
                                     lo = mid
                                     glo = gm
@@ -758,7 +785,7 @@ def _instance(fh: FieldHit, fld: FieldTree, i: int, o: wp.vec3, d: wp.vec3, tmin
             elif oc[k] < 0.0 or oc[k] > 8.0:
                 tf = -1.0
         if tn < tf:
-            bh = walk_brick(fld, i, b, oc, dc, tn, tf)
+            bh = walk_brick(fld, i, b, oc, dc, tn, tf, fh.fps, fh.t0)
             if bh.t >= 0.0 and bh.t < fh.t:
                 fh.t = bh.t
                 fh.inst = i
@@ -791,10 +818,11 @@ def _instance(fh: FieldHit, fld: FieldTree, i: int, o: wp.vec3, d: wp.vec3, tmin
                     w = w * w * (3.0 - 2.0 * w)
                     g = g / lc * (1.0 - w) + gs / ls * w
             if best_d == 1 and wp.length(g) > 0.0:  # FR6: the relief-displaced surface (shading = geometry)
-                g = recipe_normal(fld, i, best_b, best_p, wp.normalize(g), fh.t * fld.px_angle / fld.mm_unit)
+                g = recipe_normal(fld, i, best_b, best_p, wp.normalize(g), (fh.t + fh.t0) * fld.px_angle / fld.mm_unit * fh.fps)
                 geo = g
         fh.normal = _to_world(m, g, d)
         fh.ng = _to_world(m, geo, d)
+        fh.nm = _normal_matrix(m)
         fh.b = best_b
         fh.p = best_p
         lg = wp.length(g)
@@ -803,6 +831,12 @@ def _instance(fh: FieldHit, fld: FieldTree, i: int, o: wp.vec3, d: wp.vec3, tmin
         else:
             fh.nl = wp.vec3(0.0, 0.0, 1.0)
     return fh
+
+
+@wp.func
+def _normal_matrix(m: wp.mat44) -> wp.mat33:
+    """Local normals -> world for an instance with world -> local ``m``: the transpose of its linear part."""
+    return wp.mat33(m[0, 0], m[1, 0], m[2, 0], m[0, 1], m[1, 1], m[2, 1], m[0, 2], m[1, 2], m[2, 2])
 
 
 @wp.func
@@ -886,19 +920,20 @@ def coarse_dist(fld: FieldTree, i: int, pl: wp.vec3) -> float:
 
 
 @wp.func
-def below_dist(fld: FieldTree, x: wp.vec3) -> wp.vec3:
-    """The plain instances' union at world ``x``: (distance, valid, which instance or -1)."""
+def below_dist(fld: FieldTree, x: wp.vec3, sg: int) -> wp.vec3:
+    """The plain instances' union at world ``x``: (distance, valid, which instance or -1). Only instances in shell
+    group ``sg`` (-1: the world) count: a shell's rest world and the posed world are different spaces (FR9)."""
     best = wp.vec3(1.0e30, 0.0, -1.0)
     q = wp.bvh_query_aabb(fld.tlas, x, x)
     i = int(0)
     while wp.bvh_query_next(q, i):
-        if fld.inst_hero[i] == 0:
+        if fld.inst_hero[i] == 0 and fld.inst_shell[i] == sg:
             pd = point_dist(fld, i, x)
             if pd[0] < best[0]:
                 best = wp.vec3(pd[0], pd[1], float(i))
     if best[2] < 0.0:  # outside every plain box: the CPU still reads each store (clamped into its dense top)
         for j in range(fld.n):
-            if fld.inst_hero[j] == 0:
+            if fld.inst_hero[j] == 0 and fld.inst_shell[j] == sg:
                 pd = point_dist(fld, j, x)
                 if pd[0] < best[0]:
                     best = wp.vec3(pd[0], pd[1], float(j))
@@ -920,7 +955,7 @@ def hero_w(fld: FieldTree, h: int, x: wp.vec3) -> float:
 def blended(fld: FieldTree, h: int, x: wp.vec3) -> wp.vec4:
     """(f, valid, w, below instance) of hero ``h`` over the plain union at world ``x``."""
     w = hero_w(fld, h, x)
-    bd = below_dist(fld, x)
+    bd = below_dist(fld, x, fld.inst_shell[h])
     hd = point_dist(fld, h, x)
     f = bd[0] + w * (hd[0] - bd[0])
     # where the plain union has no level-0 brick it reads "far" (outside), as a hero standing out of the body needs;
@@ -979,6 +1014,8 @@ def _plain_cut(fh: FieldHit, fld: FieldTree, i: int, o: wp.vec3, d: wp.vec3, tmi
         if k < MAX_HEROES:
             h = fld.heroes[k]
             sp = _box_span(fld.inst_inv[h], fld.inst_clo[h], fld.inst_chi[h], o, d)
+            if fld.inst_shell[h] != fld.inst_shell[i]:  # FR9: a hero blends over its own space's plain instances
+                sp = wp.vec2(1.0, 0.0)
             if sp[0] < sp[1] and sp[1] > tmin and sp[0] < fh.t:
                 j = n  # insertion by entry
                 for _s in range(MAX_HEROES):
@@ -1047,6 +1084,7 @@ def _blend_hit(fh: FieldHit, fld: FieldTree, h: int, x: wp.vec3, t: float, d: wp
     a = wp.inverse(wp.mat33(m[0, 0], m[0, 1], m[0, 2], m[1, 0], m[1, 1], m[1, 2], m[2, 0], m[2, 1], m[2, 2]))
     nl = wp.transpose(a) * n
     fh.nl = wp.normalize(nl)
+    fh.nm = _normal_matrix(m)
     return fh
 
 
@@ -1115,6 +1153,9 @@ def field_trace(fld: FieldTree, o: wp.vec3, d: wp.vec3, tmin: float, tmax: float
     fh.t = tmax
     fh.inst = -1
     fh.b = -1
+    fh.tet = -1
+    fh.fps = 1.0
+    fh.t0 = 0.0
     if fld.n == 0:
         return fh
     done = int(-1)
@@ -1124,16 +1165,251 @@ def field_trace(fld: FieldTree, o: wp.vec3, d: wp.vec3, tmin: float, tmax: float
         for k in range(cb.n):  # dynamic loop, as in trace
             if k < 8:
                 i = cb.c[k]
-                if fld.n_hero == 0:
-                    fh = _instance(fh, fld, i, o, d, tmin)
-                elif fld.inst_hero[i] > 0:
-                    fh = _hero(fh, fld, i, o, d, tmin)
-                else:
-                    fh = _plain_cut(fh, fld, i, o, d, tmin)
+                if fld.inst_shell[i] < 0:  # FR9: shell-carried instances are walked through their shells below
+                    if fld.n_hero == 0:
+                        fh = _instance(fh, fld, i, o, d, tmin)
+                    elif fld.inst_hero[i] > 0:
+                        fh = _hero(fh, fld, i, o, d, tmin)
+                    else:
+                        fh = _plain_cut(fh, fld, i, o, d, tmin)
         more = 0
         if cb.n == 8:
             more = 1
             done = cb.c[7]
+    for s in range(fld.n_shell):
+        fh = _shell(fh, fld, s, o, d, tmin)
+    return fh
+
+
+# -- FR9: posed bodies through shell maps (orrunrender.shell is the CPU reference) ---------------------------------
+# A posed tet maps to its rest shape affinely, so the ray's piece inside it is a straight ray in rest world with the
+# same t: the shell's instances (plain and hero alike) are walked on it, clipped to the tet's span. Normals map by
+# the transpose of the posed -> rest map: the tet's own for ``ng`` (the surface hit), the blend of its vertices'
+# maps for the shading normal (continuous across tets, so no tet facet shows).
+SHELL_PIX = -2  # G-buffer instance of a shell-carried point: its previous position is per pixel (GBuf.prv)
+TET_EPS = 1.0e-5  # each tet's span is widened by this share of the ray's length in it (no gaps on shared faces)
+
+
+@wp.func
+def tet_span(fld: FieldTree, tet: int, o: wp.vec3, d: wp.vec3) -> wp.vec2:
+    """The ray parameter range of o + t d inside a posed shell tet (empty: x >= y)."""
+    tv = fld.tet_v[tet]
+    ta = float(-1.0e30)
+    tb = float(1.0e30)
+    c = (fld.sv_x[tv[0]] + fld.sv_x[tv[1]] + fld.sv_x[tv[2]] + fld.sv_x[tv[3]]) * 0.25
+    for k in range(4):
+        a = fld.sv_x[tv[(k + 1) % 4]]
+        b = fld.sv_x[tv[(k + 2) % 4]]
+        e = fld.sv_x[tv[(k + 3) % 4]]
+        n = wp.cross(b - a, e - a)
+        if wp.dot(n, c - a) > 0.0:
+            n = -n
+        den = wp.dot(n, d)
+        num = wp.dot(n, a - o)
+        if den == 0.0:
+            if num < 0.0:
+                tb = -1.0e30
+        elif den < 0.0:
+            ta = wp.max(ta, num / den)
+        else:
+            tb = wp.min(tb, num / den)
+    w = TET_EPS * wp.max(tb - ta, 0.0) + 1.0e-7 * wp.max(wp.abs(ta), wp.abs(tb))
+    return wp.vec2(ta - w, tb + w)
+
+
+@wp.func
+def shell_bary(fld: FieldTree, tet: int, x: wp.vec3) -> wp.vec4:
+    """Barycentrics of world ``x`` in posed shell tet ``tet``."""
+    tv = fld.tet_v[tet]
+    a = fld.sv_x[tv[0]]
+    m = wp.mat33(fld.sv_x[tv[1]][0] - a[0], fld.sv_x[tv[2]][0] - a[0], fld.sv_x[tv[3]][0] - a[0],
+                 fld.sv_x[tv[1]][1] - a[1], fld.sv_x[tv[2]][1] - a[1], fld.sv_x[tv[3]][1] - a[1],
+                 fld.sv_x[tv[1]][2] - a[2], fld.sv_x[tv[2]][2] - a[2], fld.sv_x[tv[3]][2] - a[2])
+    if wp.determinant(m) == 0.0:
+        return wp.vec4(0.25)
+    w = wp.inverse(m) * (x - a)
+    return wp.vec4(1.0 - w[0] - w[1] - w[2], w[0], w[1], w[2])
+
+
+@wp.func
+def shell_blend(fld: FieldTree, tet: int, x: wp.vec3) -> wp.mat33:
+    """The blended posed -> rest linear map at world ``x`` in tet ``tet`` (vertex maps by barycentrics)."""
+    tv = fld.tet_v[tet]
+    w = shell_bary(fld, tet, x)
+    return fld.sv_a[tv[0]] * w[0] + fld.sv_a[tv[1]] * w[1] + fld.sv_a[tv[2]] * w[2] + fld.sv_a[tv[3]] * w[3]
+
+
+@wp.func
+def shell_moved(fld: FieldTree, tet: int, x: wp.vec3, prev: int) -> wp.vec3:
+    """Where world ``x`` (in tet ``tet`` now) was at the previous frame (prev = 1) or will be at the next (0)."""
+    tv = fld.tet_v[tet]
+    w = shell_bary(fld, tet, x)
+    if prev == 1:
+        return fld.sv_prev[tv[0]] * w[0] + fld.sv_prev[tv[1]] * w[1] + fld.sv_prev[tv[2]] * w[2] + fld.sv_prev[tv[3]] * w[3]
+    return fld.sv_next[tv[0]] * w[0] + fld.sv_next[tv[1]] * w[1] + fld.sv_next[tv[2]] * w[2] + fld.sv_next[tv[3]] * w[3]
+
+
+@wp.struct
+class ShellPoint:
+    x: wp.vec3  # posed world point
+    tet: int  # its tet (-1: the rest shell doesn't hold the rest point)
+    a: wp.mat33  # the blended posed -> rest map there
+
+
+@wp.func
+def shell_point(fld: FieldTree, s: int, xr: wp.vec3) -> ShellPoint:
+    """A rest-world point of shell ``s``'s instances, posed: its rest tet (BVH point query; the most inside
+    holder) and the same barycentrics on the posed corners."""
+    r = ShellPoint()
+    r.x = xr
+    r.tet = -1
+    q = wp.bvh_query_aabb(fld.sh_rbvh[s], xr, xr)
+    k = int(0)
+    best = float(-1.0e30)
+    bw = wp.vec4(0.0)
+    while wp.bvh_query_next(q, k):
+        tet = fld.sh_tet0[s] + k
+        tv = fld.tet_v[tet]
+        a = fld.rv_x[tv[0]]
+        m = wp.mat33(fld.rv_x[tv[1]][0] - a[0], fld.rv_x[tv[2]][0] - a[0], fld.rv_x[tv[3]][0] - a[0],
+                     fld.rv_x[tv[1]][1] - a[1], fld.rv_x[tv[2]][1] - a[1], fld.rv_x[tv[3]][1] - a[1],
+                     fld.rv_x[tv[1]][2] - a[2], fld.rv_x[tv[2]][2] - a[2], fld.rv_x[tv[3]][2] - a[2])
+        if wp.determinant(m) != 0.0:
+            w3 = wp.inverse(m) * (xr - a)
+            w = wp.vec4(1.0 - w3[0] - w3[1] - w3[2], w3[0], w3[1], w3[2])
+            mn = wp.min(wp.min(w[0], w[1]), wp.min(w[2], w[3]))
+            if mn > best:
+                best = mn
+                bw = w
+                r.tet = tet
+    if r.tet >= 0:
+        if best < 0.0:  # just outside every rest tet (the upload's coverage check samples the surface): the nearest
+            bw = wp.vec4(wp.max(bw[0], 0.0), wp.max(bw[1], 0.0), wp.max(bw[2], 0.0), wp.max(bw[3], 0.0))
+            bw = bw / (bw[0] + bw[1] + bw[2] + bw[3])  # tet's closest point, so the site still moves with the body
+        tv = fld.tet_v[r.tet]
+        r.x = fld.sv_x[tv[0]] * bw[0] + fld.sv_x[tv[1]] * bw[1] + fld.sv_x[tv[2]] * bw[2] + fld.sv_x[tv[3]] * bw[3]
+        r.a = fld.sv_a[tv[0]] * bw[0] + fld.sv_a[tv[1]] * bw[1] + fld.sv_a[tv[2]] * bw[2] + fld.sv_a[tv[3]] * bw[3]
+    return r
+
+
+@wp.func
+def _unit_or(v: wp.vec3, d: wp.vec3) -> wp.vec3:
+    if wp.length(v) > 0.0:
+        return wp.normalize(v)
+    return -wp.normalize(d)
+
+
+@wp.func
+def _clip_inst(fh: FieldHit, fld: FieldTree, i: int, o: wp.vec3, d: wp.vec3, a: float, b: float) -> FieldHit:
+    """Instance ``i`` (plain or hero) on (a, b) only."""
+    if b <= a or a >= fh.t:
+        return fh
+    tmp = fh
+    tmp.t = wp.min(fh.t, b)
+    tmp.inst = -1
+    r = tmp
+    if fld.n_hero == 0:
+        r = _instance(tmp, fld, i, o, d, a)
+    elif fld.inst_hero[i] > 0:
+        r = _hero(tmp, fld, i, o, d, a)
+    else:
+        r = _plain_cut(tmp, fld, i, o, d, a)
+    if r.inst >= 0 and r.t < fh.t:
+        return r
+    return fh
+
+
+@wp.struct
+class _TetBatch:
+    ta: vec8f  # the (up to) 8 nearest tet spans the ray enters after the last batch, by entry
+    tb: vec8f
+    k: vec8i
+    n: int
+
+
+@wp.func
+def tets_after(fld: FieldTree, s: int, o: wp.vec3, d: wp.vec3, lim: float, t_done: float, k_done: int,
+               tmin: float) -> _TetBatch:
+    """Shell ``s``'s tets the ray enters after (t_done, k_done) and before ``lim``, nearest first: one BVH pass
+    keeps the 8 smallest (entry, id). The shell walk takes them in order and stops at the first hit."""
+    r = _TetBatch()
+    r.ta = vec8f(1.0e30)
+    r.tb = vec8f(1.0e30)
+    r.k = vec8i(2147483647)
+    r.n = 0
+    q = wp.bvh_query_ray(fld.sh_bvh[s], o, d)
+    k = int(0)
+    t0 = fld.sh_tet0[s]
+    while wp.bvh_query_next(q, k, lim):
+        sp = tet_span(fld, t0 + k, o, d)
+        ta = wp.max(sp[0], tmin)
+        if ta < sp[1] and ta < lim and (ta > t_done or (ta == t_done and k > k_done)):
+            if ta < r.ta[7] or (ta == r.ta[7] and k < r.k[7]):
+                j = int(7)
+                for _s in range(7):
+                    if j > 0:
+                        if r.ta[j - 1] > ta or (r.ta[j - 1] == ta and r.k[j - 1] > k):
+                            r.ta[j] = r.ta[j - 1]
+                            r.tb[j] = r.tb[j - 1]
+                            r.k[j] = r.k[j - 1]
+                            j -= 1
+                r.ta[j] = ta
+                r.tb[j] = sp[1]
+                r.k[j] = k
+                if r.n < 8:
+                    r.n += 1
+    return r
+
+
+@wp.func
+def _shell(fh: FieldHit, fld: FieldTree, s: int, o: wp.vec3, d: wp.vec3, tmin: float) -> FieldHit:
+    ib = fld.sh_ib[s]
+    t_done = float(-1.0e30)
+    k_done = int(-1)
+    more = int(1)
+    while more == 1:  # nearest tets first, 8 a BVH pass (no BVH query nested in another, see boxes_after)
+        cb = tets_after(fld, s, o, d, fh.t * TIE_SLACK, t_done, k_done, tmin)
+        more = 0
+        for kk in range(cb.n):
+            if kk < 8:
+                if cb.ta[kk] < fh.t:
+                    fh = _shell_tet(fh, fld, ib, fld.sh_tet0[s] + cb.k[kk], o, d, cb.ta[kk], wp.min(cb.tb[kk], fh.t))
+        if cb.n == 8 and cb.ta[7] < fh.t:
+            more = 1
+            t_done = cb.ta[7]
+            k_done = cb.k[7]
+    return fh
+
+
+@wp.func
+def _shell_tet(fh: FieldHit, fld: FieldTree, ib: wp.vec2i, tet: int, o: wp.vec3, d: wp.vec3, ta: float,
+               tb: float) -> FieldHit:
+    """One posed tet over (ta, tb): its instances walked on the rest-world ray, which starts at the tet's entry
+    (t measured from there, so the brick BVH sees only this piece of the ray)."""
+    if ta >= tb:
+        return fh
+    a = fld.tet_a[tet]
+    rd = a * d
+    ro = a * (o + d * ta) + fld.tet_b[tet]
+    sub = fh
+    sub.inst = -1
+    sub.t = fh.t - ta
+    sub.t0 = ta
+    sub.fps = fld.tet_s[tet]
+    for j in range(ib[1]):
+        sub = _clip_inst(sub, fld, fld.sh_inst[ib[0] + j], ro, rd, 0.0, tb - ta)
+    if sub.inst >= 0 and sub.t + ta < fh.t:
+        sub.t = sub.t + ta
+        x = o + d * sub.t
+        ab = wp.transpose(shell_blend(fld, tet, x))
+        at = wp.transpose(a)
+        sub.normal = _unit_or(ab * sub.normal, d)
+        sub.ng = _unit_or(at * sub.ng, d)
+        sub.nm = ab * sub.nm
+        sub.tet = tet
+        sub.fps = 1.0
+        sub.t0 = 0.0
+        return sub
     return fh
 
 
@@ -1663,8 +1939,9 @@ def _tile_normal(fld: FieldTree, inst: int, f: int, b: int, t: int, uv: wp.vec2,
 
 
 @wp.func(inline=False)
-def field_shade(fld: FieldTree, inst: int, b: int, p: wp.vec3, nl: wp.vec3, n_world: wp.vec3) -> FieldShade:
-    """Tiles and shading normal of a field hit (instance, brick row, in-brick cells, local unit normal)."""
+def field_shade(fld: FieldTree, inst: int, b: int, p: wp.vec3, nl: wp.vec3, n_world: wp.vec3, nm: wp.mat33) -> FieldShade:
+    """Tiles and shading normal of a field hit (instance, brick row, in-brick cells, local unit normal, world
+    shading normal, and ``FieldHit.nm``: local normals -> world, which carries a shell's map, FR9)."""
     fs = FieldShade()
     fs.ok = 0
     fs.inst = inst
@@ -1728,11 +2005,8 @@ def field_shade(fld: FieldTree, inst: int, b: int, p: wp.vec3, nl: wp.vec3, n_wo
             v += _tile_normal(fld, inst, fs.fa, fs.ba, fs.ta, fs.ua, nl) * (1.0 - fs.wb)
         if fs.wb > 0.0:
             v += _tile_normal(fld, inst, fs.fb, fs.bb, fs.tb, fs.ub, nl) * fs.wb
-        # local -> world like the geometric normal: the transpose of world-to-local
-        m = fld.inst_inv[inst]
-        gw = wp.vec3(m[0, 0] * v[0] + m[1, 0] * v[1] + m[2, 0] * v[2],
-                     m[0, 1] * v[0] + m[1, 1] * v[1] + m[2, 1] * v[2],
-                     m[0, 2] * v[0] + m[1, 2] * v[1] + m[2, 2] * v[2])
+        # local -> world like the shading normal (the transpose of world-to-local; through a shell, its map too)
+        gw = nm * v
         if wp.length(gw) > 0.0:
             fs.n = wp.normalize(gw)
     return fs
@@ -2039,6 +2313,7 @@ class FieldUpload:
             t.b_nb = wp.full(6, -1, dtype=int, device=dev)
             self._heroes(dev, [], [], [], [], [], [])
             self._coarse(dev, [])
+            self._shells(dev, [])
             self.edge_bytes = self._edges(dev, [np.zeros((1, 2), np.int32)], [], [], [])
             self._empty_tiles(dev, 1)
             self.nbytes = 0
@@ -2091,6 +2366,7 @@ class FieldUpload:
         t.inst_cell = wp.array(np.array(cell, np.float32), dtype=float, device=dev)
         self._heroes(dev, hp, hlo, hhi, hband, hsmin, horg, inv)
         self._coarse(dev, instances if t.n_hero else [])
+        self._shells(dev, instances)
         t.b_lo = wp.array(np.concatenate(lo_all), dtype=wp.vec3, device=dev)
         apr = np.concatenate(apr_all).ravel()
         t.apron = wp.array(apr, dtype=wp.float16, device=dev)
@@ -2183,6 +2459,139 @@ class FieldUpload:
         t.cl_row = wp.array(arr(rows, np.int32, (1,)), dtype=int, device=dev)
         t.cl_apr = wp.array(arr(aprs, np.float16, (APRON3,)).ravel(), dtype=wp.float16, device=dev)
         self.coarse_bytes = int(t.cl_apr.shape[0] * 2 + t.cl_key.shape[0] * 12)
+    def _shells(self, dev, instances) -> None:
+        """FR9: the shells carrying instances (``FieldInstance.shell``, a ``shell.ShellMap``; instances sharing one
+        ShellMap object form its group, placed in its rest world by their matrices)."""
+        t = self.tree
+        self.shells: list = []
+        groups: dict[int, list[int]] = {}
+        for i, inst in enumerate(instances):
+            sh = getattr(inst, "shell", None)
+            if sh is None:
+                continue
+            if id(sh) not in groups:
+                groups[id(sh)] = []
+                self.shells.append(sh)
+            groups[id(sh)].append(i)
+        for sh in self.shells:  # the rest shell must hold every carried surface, with room for its relief
+            for i in groups[id(sh)]:
+                inst = instances[i]
+                hb, _lb = recipe_mod.bounds(inst.bricks)
+                relief = float(np.max(hb, initial=0.0)) * self.tree.mm_unit
+                cov = sh.coverage(inst.bricks, inst.matrix, relief=relief, margin=0.05 * inst.bricks.cell_at(0),
+                                  samples=200000)
+                if not cov["ok"]:
+                    raise ValueError(
+                        f"shell {sh.name} doesn't hold field {inst.name}: of {cov['samples']} surface samples "
+                        f"{cov['outside']} lie outside it, {cov['overlap']} where it overlaps itself; clearance "
+                        f"{cov['min_inner']:.3g} under / {cov['min_outer']:.3g} over the surface, relief {relief:.3g}")
+        ish = np.full(max(len(instances), 1), -1, np.int32)
+        ib, members, tv, t0 = [], [], [], []
+        nv = nt = 0
+        for k, sh in enumerate(self.shells):
+            g = groups[id(sh)]
+            ish[g] = k
+            ib.append((len(members), len(g)))
+            members += g
+            tv.append(sh.tets + nv)
+            t0.append(nt)
+            nv += 2 * len(sh.rest)
+            nt += len(sh.tets)
+        self._sh_nv = nv
+        t.inst_shell = wp.array(ish, dtype=int, device=dev)
+        t.n_shell = len(self.shells)
+        t.sh_tet0 = wp.array(np.asarray(t0 or [0], np.int32), dtype=int, device=dev)
+        t.sh_ib = wp.array(np.asarray(ib or [(0, 0)], np.int32), dtype=wp.vec2i, device=dev)
+        t.sh_inst = wp.array(np.asarray(members or [0], np.int32), dtype=int, device=dev)
+        t.tet_v = wp.array(np.concatenate(tv).astype(np.int32) if tv else np.zeros((1, 4), np.int32),
+                           dtype=wp.vec4i, device=dev)
+        ntt, nvv = max(nt, 1), max(nv, 1)
+        t.tet_a = wp.zeros(ntt, dtype=wp.mat33, device=dev)
+        t.tet_b = wp.zeros(ntt, dtype=wp.vec3, device=dev)
+        t.tet_s = wp.ones(ntt, dtype=float, device=dev)
+        t.sv_x = wp.zeros(nvv, dtype=wp.vec3, device=dev)
+        t.sv_a = wp.zeros(nvv, dtype=wp.mat33, device=dev)
+        t.sv_prev = wp.zeros(nvv, dtype=wp.vec3, device=dev)
+        t.sv_next = wp.zeros(nvv, dtype=wp.vec3, device=dev)
+        rv = np.concatenate([sh.rest_shell for sh in self.shells]) if self.shells else np.zeros((1, 3))
+        t.rv_x = wp.array(rv.astype(np.float32), dtype=wp.vec3, device=dev)
+        self._sh_rest = []
+        for sh in self.shells:
+            X = sh.rest_shell[sh.tets]
+            pad = 1e-6 * float(np.ptp(sh.rest_shell, axis=0).max() or 1.0)
+            rlo = wp.array((X.min(1) - pad).astype(np.float32), dtype=wp.vec3, device=dev)
+            rhi = wp.array((X.max(1) + pad).astype(np.float32), dtype=wp.vec3, device=dev)
+            self._sh_rest.append((rlo, rhi, wp.Bvh(rlo, rhi)))
+        if not self.shells:
+            far = wp.array(np.full((1, 3), 1e30, np.float32), dtype=wp.vec3, device=dev)
+            self._sh_rest.append((far, far, wp.Bvh(far, far)))
+        t.sh_rbvh = wp.array(np.array([b[2].id for b in self._sh_rest], np.uint64), dtype=wp.uint64, device=dev)
+        self._sh_lo, self._sh_hi, self._sh_bvh = [], [], []
+        for k, sh in enumerate(self.shells):
+            n = len(sh.tets)
+            lo = wp.zeros(n, dtype=wp.vec3, device=dev)
+            hi = wp.zeros(n, dtype=wp.vec3, device=dev)
+            self._sh_lo.append(lo)
+            self._sh_hi.append(hi)
+            self._sh_bvh.append(None)
+            self.set_shell(k)
+        if not self.shells:
+            far = wp.array(np.full((1, 3), 1e30, np.float32), dtype=wp.vec3, device=dev)
+            self._sh_empty = (far, wp.Bvh(far, far))
+            t.sh_bvh = wp.array(np.array([self._sh_empty[1].id], np.uint64), dtype=wp.uint64, device=dev)
+        self.shell_bytes = int(nt * (16 + 36 + 12 + 4 + 24) + nv * (12 * 3 + 36))
+
+    def set_shell(self, k: int, posed_shell=None, prev=None, next=None) -> None:
+        """FR9: shell ``k`` now (its ShellMap's posed sheet, or ``posed_shell`` (2 v, 3) shell vertices) and, for
+        motion vectors, its shell vertices at the previous / next frame (default: as now). Recomputes the tet and
+        vertex maps and refits the shell's BVH; the bricks stay as they are."""
+        t = self.tree
+        sh = self.shells[k]
+        ps = sh.posed_shell if posed_shell is None else np.asarray(posed_shell, np.float64).reshape(-1, 3)
+        if prev is None and getattr(sh, "prev", None) is not None:
+            prev = sh.shell_at(sh.prev)
+        if next is None and getattr(sh, "next", None) is not None:
+            next = sh.shell_at(sh.next)
+        A, b, det = sh.maps(ps)
+        if (det <= 0).any():
+            raise ValueError(f"shell {sh.name}: {int((det <= 0).sum())} posed tets are folded or flat; a thinner "
+                             "shell (ShellMap.build inner/outer) or a smoother pose")
+        VA = sh.vertex_maps(ps)
+        v0 = int(sum(2 * len(s.rest) for s in self.shells[:k]))
+        t0 = int(t.sh_tet0.numpy()[k])
+        nv = len(ps)
+
+        def put(arr, rows, val):
+            a = arr.numpy()
+            a[rows:rows + len(val)] = val
+            arr.assign(a)
+
+        put(t.tet_a, t0, A.astype(np.float32))
+        put(t.tet_b, t0, b.astype(np.float32))
+        put(t.tet_s, t0, np.cbrt(np.abs(det)).astype(np.float32))
+        put(t.sv_x, v0, ps.astype(np.float32))
+        put(t.sv_a, v0, VA.astype(np.float32))
+        put(t.sv_prev, v0, (ps if prev is None else np.asarray(prev, np.float64).reshape(nv, 3)).astype(np.float32))
+        put(t.sv_next, v0, (ps if next is None else np.asarray(next, np.float64).reshape(nv, 3)).astype(np.float32))
+        Y = ps[sh.tets]
+        pad = 1e-6 * float(np.ptp(ps, axis=0).max() or 1.0)
+        self._sh_lo[k].assign((Y.min(1) - pad).astype(np.float32))
+        self._sh_hi[k].assign((Y.max(1) + pad).astype(np.float32))
+        if self._sh_bvh[k] is None:
+            self._sh_bvh[k] = wp.Bvh(self._sh_lo[k], self._sh_hi[k])
+            t.sh_bvh = wp.array(np.array([bv.id for bv in self._sh_bvh if bv is not None], np.uint64),
+                                dtype=wp.uint64, device=self._sh_lo[k].device)
+        else:
+            self._sh_bvh[k].refit()
+
+    def set_shell_prev(self, k: int, prev) -> None:
+        """FR9: shell ``k``'s shell vertices (2 v, 3) at the previous frame only (the denoiser's motion)."""
+        v0 = int(sum(2 * len(s.rest) for s in self.shells[:k]))
+        a = self.tree.sv_prev.numpy()
+        p = np.asarray(prev, np.float32).reshape(-1, 3)
+        a[v0:v0 + len(p)] = p
+        self.tree.sv_prev.assign(a)
+
     def set_matrix(self, i: int, matrix) -> None:
         """FR4: move instance ``i`` to a new 3x4 (or 4x4) local-to-world ``matrix``: its world-to-local transform and
         its box in the instance BVH (refitted). The bricks, their BVH and everything glued to them stay as they are."""
@@ -2190,6 +2599,8 @@ class FieldUpload:
         m[:3, :] = np.asarray(matrix, dtype=np.float64)[:3]
         if not 0 <= int(i) < self.tree.n:
             raise IndexError(f"field instance {i}: there are {self.tree.n}")
+        if self.tree.inst_shell.numpy()[int(i)] >= 0:
+            raise ValueError(f"field instance {i} is carried by a shell (FR9): pose the shell (set_shell) instead")
         if abs(np.linalg.det(m[:3, :3])) < 1e-12:  # as Scene.add_field
             raise ValueError(f"field instance {i}: the matrix is singular")
         t = self.tree
@@ -2382,6 +2793,36 @@ def trace_rays(up: FieldUpload, origins, dirs, tmin: float = 0.0, tmax: float = 
 
 
 @wp.kernel
+def _field_rays_full_kernel(fld: FieldTree, o: wp.array(dtype=wp.vec3), d: wp.array(dtype=wp.vec3), tmin: float,
+                            tmax: float, t_out: wp.array(dtype=float), inst_out: wp.array(dtype=int),
+                            n_out: wp.array(dtype=wp.vec3), ng_out: wp.array(dtype=wp.vec3),
+                            tet_out: wp.array(dtype=int)):
+    i = wp.tid()
+    fh = field_trace(fld, o[i], d[i], tmin, tmax)
+    t_out[i] = fh.t
+    inst_out[i] = fh.inst
+    n_out[i] = fh.normal
+    ng_out[i] = fh.ng
+    tet_out[i] = fh.tet
+
+
+def trace_full(up: FieldUpload, origins, dirs, tmin: float = 0.0, tmax: float = 1.0e30, device=None) -> dict:
+    """``trace_rays`` plus each hit's geometric normal and its shell tet (FR9; -1 off shells)."""
+    dev = wp.get_device(device)
+    o = wp.array(np.asarray(origins, np.float32).reshape(-1, 3), dtype=wp.vec3, device=dev)
+    d = wp.array(np.asarray(dirs, np.float32).reshape(-1, 3), dtype=wp.vec3, device=dev)
+    n = o.shape[0]
+    out = [wp.zeros(n, dtype=float, device=dev), wp.zeros(n, dtype=int, device=dev),
+           wp.zeros(n, dtype=wp.vec3, device=dev), wp.zeros(n, dtype=wp.vec3, device=dev),
+           wp.zeros(n, dtype=int, device=dev)]
+    wp.launch(_field_rays_full_kernel, dim=n, inputs=[up.tree, o, d, float(tmin), float(tmax), *out], device=dev)
+    t, k, nn, ng, tet = (a.numpy() for a in out)
+    t = t.astype(np.float64)
+    t[k < 0] = np.inf
+    return {"t": t, "inst": k, "n": nn.astype(np.float64), "ng": ng.astype(np.float64), "tet": tet}
+
+
+@wp.kernel
 def _field_shade_kernel(fld: FieldTree, o: wp.array(dtype=wp.vec3), d: wp.array(dtype=wp.vec3), tmax: float,
                         t_out: wp.array(dtype=float), col_out: wp.array(dtype=wp.vec3),
                         rm_out: wp.array(dtype=wp.vec3), n_out: wp.array(dtype=wp.vec3),
@@ -2391,7 +2832,7 @@ def _field_shade_kernel(fld: FieldTree, o: wp.array(dtype=wp.vec3), d: wp.array(
     t_out[i] = fh.t
     ok_out[i] = -1
     if fh.inst >= 0:
-        fs = field_shade(fld, fh.inst, fh.b, fh.p, fh.nl, fh.normal)
+        fs = field_shade(fld, fh.inst, fh.b, fh.p, fh.nl, fh.normal, fh.nm)
         ok_out[i] = fs.ok
         col_out[i] = shade_colour(fld, fs, wp.vec3(-1.0))
         rm = shade_roughmetal(fld, fs, -1.0, -1.0)
