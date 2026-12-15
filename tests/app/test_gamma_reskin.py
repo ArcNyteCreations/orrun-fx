@@ -119,7 +119,7 @@ def test_buttons_are_obsidian_not_flat_chips(gamma):
     assert w >= b2.sizeHint().width()  # capitals with tracking never clip: the size grows with them
 
 
-def test_node_card_title_only_and_neutral_wires():
+def test_node_card_title_only_and_neutral_wires(app):  # QFontMetricsF aborts without an app
     node = {"id": "g", "title": "grid", "type_label": "Grid", "category": "geometry", "inputs": [], "outputs": ["geometry"],
             "flags": {"display": True, "template": False, "bypass": False},
             "summary_parts": [["10 × 10 points", True], [" on a plane", False]]}
