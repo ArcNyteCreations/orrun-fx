@@ -34,6 +34,10 @@ ik          end {body, point}, chain [joint ids], pole {body?, point} (the knee 
 driver      driven (joint id), expr (``ch("boom") * 0.5``, F, T)                                      none
 ==========  =======================================================================================  =============
 
+Soft parts (R2b) bend with weights instead of riding one body: ``"skin": {"parts": [...], "deform": "lbs" | "dq",
+"cells": 48, "limit": 4, "locks": [bones], "strokes": [...], "transfer": {"points", "weights"}}`` (rig/weights.py).
+A soft part is in no body.
+
 Physics settings on any joint: ``motor`` ``{"limit": N m or N, 0 = no limit}``, ``break`` ``{"force": N,
 "torque": N m}`` (0 = never). Tree joints are each a body's one parent; pistons, pins, aims and IKs close loops
 or reach targets by solving the joints they name.
@@ -55,6 +59,9 @@ WORLD = "world"
 ANGULAR = ("hinge", "screw", "ball")  # channels in degrees
 DENSITY = 7850.0  # steel, kg/m^3
 MAX_JOINTS = 512
+SKIN_OPS = ("add", "subtract", "replace", "blur", "smooth", "gradient", "mirror", "normalize")
+SKIN_DEFORMS = ("lbs", "dq")
+MAX_STROKES = 20_000
 MAX_BODIES = 512
 WORDS = {"fixed": "fixed joint", "hinge": "hinge", "ball": "ball joint", "slider": "slider", "spring": "spring",
          "screw": "screw", "piston": "piston", "pin": "pin", "gear": "gear pair", "belt": "belt", "rack": "rack",
@@ -160,6 +167,8 @@ def check(rig: dict) -> None:
             t = _vec(bone.get("tail"), f"bone {b}: tail")
             if float(np.linalg.norm(np.subtract(t, h))) < 1e-6:
                 raise RigError(f"bone {b}: head and tail are the same point")
+    if "skin" in rig:
+        _check_skin(rig["skin"], bodies, owner)
     ids: dict[str, dict] = {}
     parent_of: dict[str, str] = {}
     for i, j in enumerate(joints):
@@ -284,6 +293,63 @@ def check(rig: dict) -> None:
                     f"{j['kind']} {j['id']}: {name!r} is piston {shown[name]}'s barrel or rod, which follows the ram "
                     "line; bind the part to another body to joint it"
                 )
+
+
+def _check_skin(sk, bodies: dict, owner: dict) -> None:
+    if not isinstance(sk, dict):
+        raise RigError("skin must be an object (parts, deform, strokes, ...)")
+    unknown = set(sk) - {"parts", "deform", "cells", "limit", "locks", "strokes", "transfer"}
+    if unknown:
+        raise RigError(f"skin: unknown setting {sorted(unknown)[0]!r}")
+    parts = sk.get("parts", [])
+    if not isinstance(parts, list) or not all(isinstance(x, str) and x for x in parts):
+        raise RigError("skin parts must list part names")
+    for x in parts:
+        if x in owner:
+            raise RigError(f"{x} is soft and also rides {owner[x]}: a part is soft or bound to one bone")
+    if len(set(parts)) != len(parts):
+        raise RigError("skin parts name a part twice")
+    if sk.get("deform", "lbs") not in SKIN_DEFORMS:
+        raise RigError(f"skin deform must be one of {', '.join(SKIN_DEFORMS)}")
+    cells = sk.get("cells", 48)
+    if not isinstance(cells, int) or isinstance(cells, bool) or not 8 <= cells <= 256:
+        raise RigError("skin cells must be a whole number from 8 to 256")
+    limit = sk.get("limit", 4)
+    if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 4:
+        raise RigError("skin limit must be 1 to 4 influences")
+    bones = {b for b, v in bodies.items() if "bone" in v}
+    locks = sk.get("locks", [])
+    if not isinstance(locks, list) or any(b not in bones for b in locks):
+        raise RigError("skin locks must name bones")
+    strokes = sk.get("strokes", [])
+    if not isinstance(strokes, list) or len(strokes) > MAX_STROKES:
+        raise RigError(f"skin strokes must be a list of at most {MAX_STROKES}")
+    for i, st in enumerate(strokes):
+        what = f"weight stroke {i + 1}"
+        if not isinstance(st, dict) or st.get("op") not in SKIN_OPS:
+            raise RigError(f"{what}: op must be one of {', '.join(SKIN_OPS)}")
+        op = st["op"]
+        if op in ("add", "subtract", "replace", "gradient") and st.get("bone") not in bones:
+            raise RigError(f"{what}: {op} needs a bone (no bone {st.get('bone')!r})")
+        if op in ("add", "subtract", "replace", "blur"):
+            _vec(st.get("at"), f"{what}: at")
+            if not _num(st.get("radius")) or st["radius"] <= 0:
+                raise RigError(f"{what}: radius must be above 0")
+        if op == "gradient":
+            _vec(st.get("from"), f"{what}: from")
+            _vec(st.get("to"), f"{what}: to")
+        if op == "mirror" and st.get("from", "+x") not in ("+x", "-x"):
+            raise RigError(f"{what}: mirror from +x or -x")
+        for k in ("strength", "hardness", "value", "value_from", "value_to"):
+            if k in st and (not _num(st[k]) or not 0 <= st[k] <= 1):
+                raise RigError(f"{what}: {k} must be 0 to 1")
+    tr = sk.get("transfer")
+    if tr is not None:
+        if not isinstance(tr, dict) or not isinstance(tr.get("points"), list) or not isinstance(tr.get("weights"), dict):
+            raise RigError("skin transfer needs points and weights {bone: [one per point]}")
+        n = len(tr["points"])
+        if n == 0 or any(not isinstance(v, list) or len(v) != n for v in tr["weights"].values()):
+            raise RigError("skin transfer: every bone needs one weight per point")
 
 
 def joint(rig: dict, jid: str) -> dict:

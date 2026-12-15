@@ -32,6 +32,12 @@ def _band_store(sid: str):
     return STORES.get(sid)
 
 
+def _skin_store(sid: str):
+    from splatchar.model.skin import STORES
+
+    return STORES.get(sid)
+
+
 class FieldModel:
     """An immutable field: recipe nodes (``{name: node dict}``) and the root's name."""
 
@@ -44,8 +50,9 @@ class FieldModel:
         self._recipe = None
         self._key = None
         self._cache: dict = {}
-        # the band stores its band nodes read (splatchar.model.band.STORES holds them only weakly)
+        # the band and skin stores its nodes read (their STORES hold them only weakly)
         self._stores = [_band_store(n["band"]) for n in nodes.values() if n.get("kind") == "band"]
+        self._stores += [_skin_store(n["skin"]) for n in nodes.values() if n.get("kind") == "skin"]
 
     @property
     def root(self) -> str:

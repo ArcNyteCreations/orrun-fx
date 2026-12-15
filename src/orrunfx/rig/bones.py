@@ -459,6 +459,12 @@ def remove_bone(rig: dict, name: str) -> set[str]:
     gone = _cascade(rig, gone)
     rig["joints"] = [x for x in rig["joints"] if x["id"] not in gone]
     rig["bodies"].pop(name)
+    sk = rig.get("skin")
+    if sk:  # its weight strokes and lock go with it (a transfer's column for it is ignored)
+        if "strokes" in sk:
+            sk["strokes"] = [x for x in sk["strokes"] if x.get("bone") != name]
+        if "locks" in sk:
+            sk["locks"] = [x for x in sk["locks"] if x != name]
     return gone
 
 

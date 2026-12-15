@@ -29,6 +29,9 @@ Operations:
     band {child, band: store id, reach, owner}: a free-form correction in thin sparse tiles (``band.BandStore``,
             melting, erosion, growth) added to the child's distance; reach is the most it moves the surface (bounds);
             owner (optional): a shape node, not in the tree, that the band's faces belong to (a coat of ice)
+    skin {child, skin: store id}: the child bent by weighted bones (``skin.SkinStore``, a rig's soft parts): the
+            child's distance at each posed point's rest point. Approximate where weights blend; ``lipschitz``
+            reports the bound
 
 Evaluating returns the distance and, per point, the index of the shape that owns the
 surface there, which is how "click the result" finds the cage or cutter behind a pixel.
@@ -63,7 +66,8 @@ SHAPES = {
 }
 BOOLEANS = {"union", "intersect", "subtract"}
 BLENDS = {"morph"}
-MODIFIERS = {"groove", "shell", "offset", "mirror", "array", "radial", "displace", "scatter", "damage", "band"}
+MODIFIERS = {"groove", "shell", "offset", "mirror", "array", "radial", "displace", "scatter", "damage", "band",
+             "skin"}
 MAX_INSTANCES = 100_000
 MAX_DAMAGE = 200_000  # cuts, dents or marks in one damage node
 DENT_LIP = 0.15  # the raised lip around a dent, as a fraction of its depth
@@ -368,6 +372,8 @@ class Recipe:
                     cur[2] = _to_local(p, o.get("transform"))[0]
                     cur[3] = np.broadcast_to(np.eye(3), (N, 3, 3)).copy()
             return tuple(cur)
+        if kind == "skin":
+            return self._skin(n, child, p, ids, track)
         if kind in ("shell", "offset", "displace"):
             cur = list(self._eval(child, p, ids, track))
             if kind == "shell":
@@ -762,6 +768,10 @@ class Recipe:
                 from . import band as B
 
                 L = max(L, 1.0 + B.get(n["band"]).slope())
+            elif k == "skin":
+                from . import skin as SK
+
+                L = max(L, SK.get(n["skin"]).lip)
         warp = max(
             (
                 _dent_lipschitz(np.asarray(n["dents"], np.float64))
@@ -805,6 +815,38 @@ class Recipe:
             return mask
 
         return near, bound
+
+    def _skin(self, n: dict, child: str, p: np.ndarray, ids: dict[str, int], track: bool):
+        """The child at each posed point's rest point (the nearest surface where a fold gives two). Points no
+        bone reaches are outside: the distance to the posed bounds (at least half a weight cell)."""
+        from . import skin as SK
+
+        st = SK.get(n["skin"])
+        N = len(p)
+        ii, q = st.inverse(p)
+        far = np.ones(N, bool)
+        far[ii] = False
+        cur = None
+        if far.any():  # evaluated where they are only for the owner and frame; the distance is the bounds'
+            fp = p[far]
+            sub = list(self._eval(child, fp, ids, track))
+            sub[0] = np.maximum(st.box_distance(fp), 0.5 * st.grid.cell)
+            cur = [np.zeros((N, *a.shape[1:]), a.dtype) for a in sub]
+            for a, b in zip(cur, sub, strict=True):
+                a[far] = b
+        if len(ii):
+            got = list(self._eval(child, q, ids, track))
+            order = np.lexsort((got[0], ii))  # per posed point, the nearest surface first
+            first = order[np.r_[True, ii[order][1:] != ii[order][:-1]]]
+            at = ii[first]
+            if track:
+                A = st.blended(q[first])
+                got[3][first] = np.einsum("nji,njk->nik", np.linalg.inv(A[:, :, :3]), got[3][first])
+            if cur is None:
+                cur = [np.zeros((N, *a.shape[1:]), a.dtype) for a in got]
+            for a, b in zip(cur, got, strict=True):
+                a[at] = b[first]
+        return tuple(cur)
 
     def _bounds_cached(self, nid: str) -> tuple[np.ndarray, np.ndarray]:
         key = ("bounds", nid)
@@ -853,6 +895,11 @@ class Recipe:
             bs = [self._node_bounds(c) for c in n["children"]]
             a = max(float(n.get("shift", 0.0)), 0.0)
             return np.min([b[0] for b in bs], 0) - a, np.max([b[1] for b in bs], 0) + a
+        if k == "skin":
+            from . import skin as SK
+
+            st = SK.get(n["skin"])
+            return st.lo.copy(), st.hi.copy()
         lo, hi = self._node_bounds(n["child"])
         if k == "shell":
             t = 0.5 * float(n["thickness"])
@@ -919,7 +966,7 @@ def check_node(node_id: str, n: dict, existing: dict) -> None:
         "mirror": ["child"], "array": ["child", "count", "step"], "radial": ["child", "count"],
         "displace": ["child", "amplitude", "scale"], "halfspace": ["normal"], "edge": ["faces", "radius"],
         "polyline": ["points", "radius"], "lattice": ["cell", "thickness"], "scatter": ["child", "instances"],
-        "damage": ["child"], "band": ["child", "band"], "morph": ["children"],
+        "damage": ["child"], "band": ["child", "band"], "morph": ["children"], "skin": ["child", "skin"],
     }[kind]  # fmt: skip
     missing = [r for r in req if r not in n]
     if missing:
