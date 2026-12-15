@@ -182,6 +182,10 @@ class NodeItem(QGraphicsItem):
             tip = f"⚠ {self.status['error']}\n\n{tip}"
         elif self.status.get("upstream_error"):
             tip = f"Waiting on {self.status['upstream_error']!r}, which does not cook\n\n{tip}"
+        else:  # the card shows its title only: what it does now is the first line on hover (Gamma reskin)
+            story = "".join(str(part[0]) for part in L.story_parts(self.node, self.status) if part)
+            if story and story != tip:
+                tip = f"{story}\n\n{tip}"
         if self.status.get("time_dependent"):
             tip += "\n\nChanges over time (keyframes or expressions)"
         self._base_tip = tip
@@ -279,10 +283,12 @@ class NodeItem(QGraphicsItem):
     def hoverEnterEvent(self, e):
         self._hover = True
         self.look.hover = True
+        self.update()  # the flags that are off show while the pointer is on the card
 
     def hoverLeaveEvent(self, e):
         self._hover = False
         self.look.hover = False
+        self.update()
 
     def hoverMoveEvent(self, e):
         f = self.flag_at(e.pos())
@@ -432,7 +438,7 @@ class EdgeItem(QGraphicsPathItem):
         got = self.carried()
         t = _tokens()
         L.paint_wire(p, self.path(), self.type, t, count=got[0] if got else None, faint=self.faint,
-                     selected=self.isSelected() or getattr(self, "hint", False))
+                     selected=self.isSelected() or getattr(self, "hint", False), live=self.dot is not None)
         if self.dot is not None:
             at = self.path().pointAtPercent(self.dot)
             p.setPen(Qt.PenStyle.NoPen)
