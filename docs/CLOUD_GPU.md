@@ -147,6 +147,15 @@ free local 4090. Nothing else waits for it.
   secure cloud, then a community-cloud 4090, then an L40S ($1.09/h, about 5 cents more per 30-minute run)
   only when no 4090 is free anywhere (Tora, 2026-12-12). A card chosen by hand or by `pick-gpu` is never
   swapped. If nothing starts, the CI doctor re-runs the run once (docs/TESTING.md "Self-healing CI").
+- `slang-render` follows the same rule (target `auto`, the default and every push / PR run): Obelisk when
+  idle, else its own Linux 4090 pod, which skips the Windows-only parts (Qt surface, D3D12, frozen app). Use
+  target `obelisk` for those; it waits for the PC. `vk-viewport` always runs on Obelisk (real Windows window).
+- A job queued for Obelisk while it runs nothing for 25 minutes (switched off, paused, power cut) is moved to a
+  pod by the CI doctor (docs/TESTING.md "Self-healing CI").
+- Why not cheaper or older cards (2026-12-16): the speed limits (renderer 13 ms at 1080p, sim ms/frame) were set
+  on a 4090, big-scene tests need its 24 GB, and a `gpu-tests` run takes 40-50 min on a 4090, so a card half as
+  fast runs past the 60-minute pod deadline and the 75-minute job limit. RunPod lists no 4080 or 5080; an RTX
+  A5000 ($0.27/h) or 3090 ($0.50/h) would cost about the same per run as a 4090 ($0.89/h) and finish later.
 - Routing code: `pick_target` and `pick_gpu` in `src/orrunfx/cloud/runpod.py`.
 
 ## Safety rails

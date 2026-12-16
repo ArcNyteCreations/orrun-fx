@@ -26,6 +26,7 @@ on:
 
 permissions:
   contents: read
+  statuses: write  # gpu_stamp: the GPU result on the tested commit
 
 concurrency:
   group: vk-viewport-${{ github.ref }}
@@ -62,3 +63,13 @@ jobs:
           name: vk-viewport
           path: vk-out
           if-no-files-found: warn
+      - name: Stamp the GPU result on the tested commit (card, driver; orrunfx.cloud.gpu_stamp)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 2
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONPATH: src
+          STATE: ${{ job.status }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}  # a PR run checks out its merge commit, which the PR never shows
+        run: '"${VPY:-python3}" -m orrunfx.cloud.gpu_stamp --repo "${{ github.repository }}" --sha "${PR_HEAD:-$(git rev-parse HEAD)}" --check vk-viewport --state "$STATE" --url "$RUN_URL" || true'
