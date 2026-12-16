@@ -127,14 +127,19 @@ def main(out: Path) -> int:
                     ("Shape only (before: display colour)", plain)], box)
     _save(out / "textures_review.jpg", sheet)
     rep["gates"] = {
-        "textures_show": rep["diff_full_vs_plain"] > 3.0,
-        "neural_close": rep["psnr_neural_vs_full"] >= 30.0,
+        "textures_show": bool(rep["diff_full_vs_plain"] > 3.0),
+        "neural_close": bool(rep["psnr_neural_vs_full"] >= 30.0),
         "rendered_1080p30": all(v is not None and v < 33.3 for v in (rep["full_ms"], rep["neural_ms"])),
     }
-    print("TEX_GATE " + json.dumps(rep), flush=True)
+    print("TEX_GATE " + json.dumps(rep, default=_plain), flush=True)
     _log_shot("textures_review", out / "textures_review.jpg")
     win.close()
     return 0 if all(rep["gates"].values()) else 1
+
+
+def _plain(v):
+    """numpy scalars and arrays in the report as JSON."""
+    return v.tolist() if hasattr(v, "tolist") else str(v)
 
 
 def _rgb(img) -> np.ndarray:
@@ -148,7 +153,7 @@ def _rgb(img) -> np.ndarray:
 
 def _psnr(a: np.ndarray, b: np.ndarray) -> float:
     mse = float(np.mean((a.astype(np.float64) - b.astype(np.float64)) ** 2))
-    return round(10 * np.log10(255.0**2 / max(mse, 1e-9)), 2)
+    return round(float(10 * np.log10(255.0**2 / max(mse, 1e-9))), 2)
 
 
 def _detail_box(img: np.ndarray) -> list[int]:
