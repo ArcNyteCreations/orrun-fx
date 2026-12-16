@@ -247,7 +247,7 @@ class Mesh(Bvh):
         return self.bvh_bytes(n) + struct.pack("<2Qfi", self._mesh[0].device_address, self._mesh[1].device_address,
                                                0.0, 0)
 
-    def record_build(self, rec, points, indices, num_tris: int) -> None:
+    def record_build(self, rec, points, indices, num_tris: int) -> None:  # ty: ignore[lost-keyword-for-regular-parameter]  (wp.Mesh's own arguments)
         """points: float3 packed; indices: int32, 3 per triangle."""
         self._mesh = (points, indices)
         self._set(num_tris)

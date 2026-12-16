@@ -52,7 +52,7 @@ class Workload:
             while c in used:
                 c += 1
             col[v] = c
-        self.ncol = int(col.max()) + 1
+        self.ncol = int(np.max(col)) + 1
         order = np.argsort(col, kind="stable").astype(np.int32)
         self.colour = order
         self.col_off = np.searchsorted(col[order], np.arange(self.ncol)).astype(np.int32)
@@ -163,9 +163,9 @@ def warp_kernels() -> dict:
               rest: wp.array(dtype=wp.float32), colour: wp.array(dtype=wp.int32), n: int, off: int, k: float,
               m_h2: float):
         i = wp.tid()
-        if i >= n:
+        if i >= n:  # ty: ignore[unsupported-operator]  (Warp types tid() as any arity)
             return
-        v = colour[off + i]
+        v = colour[off + i]  # ty: ignore[unsupported-operator]
         x = ld(pos, v)
         f = m_h2 * (ld(pred, v) - x)
         Hm = wp.mat33(m_h2, 0.0, 0.0, 0.0, m_h2, 0.0, 0.0, 0.0, m_h2)
@@ -174,7 +174,7 @@ def warp_kernels() -> dict:
             L = wp.max(wp.length(d), 1e-9)
             u = d / L
             f = f + k * (L - rest[e]) * u
-            Hm = Hm + k * wp.outer(u, u)
+            Hm = Hm + k * wp.outer(u, u)  # ty: ignore[unsupported-operator]
         det = wp.determinant(Hm)
         if wp.abs(det) > 1e-12:
             A = wp.mat33(Hm[1, 1] * Hm[2, 2] - Hm[1, 2] * Hm[2, 1], Hm[0, 2] * Hm[2, 1] - Hm[0, 1] * Hm[2, 2],
@@ -193,12 +193,12 @@ def warp_kernels() -> dict:
               rest: wp.array(dtype=wp.float32), colour: wp.array(dtype=wp.int32), n: int, off: int, k: float,
               m_h2: float):
         i = wp.tid()
-        if i >= n:
+        if i >= n:  # ty: ignore[unsupported-operator]
             return
-        w = ld(vel, i) * 0.999 + (ld(pos, i) - ld(pred, i)) * 1e-3
+        w = ld(vel, i) * 0.999 + (ld(pos, i) - ld(pred, i)) * 1e-3  # ty: ignore[invalid-argument-type]
         vel[3 * i] = w[0]
-        vel[3 * i + 1] = w[1]
-        vel[3 * i + 2] = w[2]
+        vel[3 * i + 1] = w[1]  # ty: ignore[unsupported-operator]
+        vel[3 * i + 2] = w[2]  # ty: ignore[unsupported-operator]
 
     @wp.kernel
     def tiny(pos: wp.array(dtype=wp.float32), pred: wp.array(dtype=wp.float32), vel: wp.array(dtype=wp.float32),
@@ -206,7 +206,7 @@ def warp_kernels() -> dict:
              rest: wp.array(dtype=wp.float32), colour: wp.array(dtype=wp.int32), n: int, off: int, k: float,
              m_h2: float):
         i = wp.tid()
-        if i >= n:
+        if i >= n:  # ty: ignore[unsupported-operator]
             return
         aux[i] = aux[i] * 0.5 + 1.0
 

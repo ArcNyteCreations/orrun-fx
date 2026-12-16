@@ -91,7 +91,9 @@ ignore = [
 [tool.ty.analysis]
 # OpenUSD's Python modules are C++ bindings without complete stubs: every `Sdf.Layer` would be a false
 # "missing-attribute". Treat them as untyped.
-replace-imports-with-any = ["pxr", "pxr.**"]
+# SlangPy (the sims' GPU kit, orrunfx.simkit) and Orrun Render are optional installs the type-check job leaves
+# out: their imports are Any there.
+replace-imports-with-any = ["pxr", "pxr.**", "slangpy", "slangpy.**", "orrunrender", "orrunrender.**"]
 
 [tool.ty.rules]
 # Type checker settings (backlog B41; ratchet in packaging/ci/ty_ratchet.py, baseline ty-baseline.json).
