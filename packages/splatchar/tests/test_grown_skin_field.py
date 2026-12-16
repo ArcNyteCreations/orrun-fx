@@ -95,3 +95,26 @@ def test_finger_thickness_matches_the_hand_survey(skin, sex, pip, girth, dip):
     assert abs(first["breadth"] * 1e3 - pip) < 0.4, first
     assert abs(second["breadth"] * 1e3 - dip) < 0.8, second
     assert abs(first["girth"] * 1e3 - girth) < 3.0, first
+
+
+def test_joint_turns_read_flexion_off_bone_transforms():
+    """A joint turned about its own hinge axis reads back as that flexion, relative to its parent; an unposed
+    hand has no features, and a field without pose data changes nothing."""
+    from scipy.spatial.transform import Rotation
+
+    from splatchar.grown.skin_field import POSE_JOINTS, joint_turns, turn_features
+
+    h = GrownHand.grow()
+    X = {b: np.eye(4) for b in h.bones}
+    assert not turn_features(h, joint_turns(h, X)).any()
+    k = h.joint_bone.index("pp_index")
+    R = np.eye(4)
+    R[:3, :3] = Rotation.from_rotvec(h.joint_axes[k, 0] * np.radians(60.0)).as_matrix()
+    for b in ("pp_index", "mp_index", "dp_index"):  # the whole finger turns at its knuckle
+        X[b] = R
+    f = turn_features(h, joint_turns(h, X)).reshape(len(POSE_JOINTS), 3)
+    i = POSE_JOINTS.index("pp_index")
+    assert np.allclose(f[i], (1 - np.cos(np.radians(60.0)), np.sin(np.radians(60.0)), 0.0), atol=1e-6)
+    assert not np.delete(f, i, axis=0).any()
+    bare = SkinField(np.zeros((4, 4, 4), np.float32), np.zeros(3), 0.001)
+    assert not bare.pose_change(h, np.zeros((5, 3)), f.ravel()).any()

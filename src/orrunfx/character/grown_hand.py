@@ -341,6 +341,9 @@ class GrownHandPose(P.CharacterPose):
         X = m.hand.bone_transforms(hw)
         x = m.hand.carry(m.skin, m.bind, X)
         fixed = m.seam > 0.999
+        # what bones alone cannot say: the skin's measured change with each joint's turn (knuckles standing out
+        # of a fist, the pads bunching in the creases), read from the skin field at each vertex's rest place
+        x = self._pose_change(x, X)
         x = clear_bones(m.hand, x, m.faces, world=hw, fixed=fixed)
         # the seam band follows its own (unposed) forearm skin
         x = np.where(m.seam[:, None] > 0, m.skin + (x - m.skin) * (1 - m.seam[:, None]), x)
@@ -370,6 +373,17 @@ class GrownHandPose(P.CharacterPose):
             "crease_left_mm": res * 1e3,
             "crease_iterations": it,
         }
+
+    def _pose_change(self, x: np.ndarray, transforms: dict) -> np.ndarray:
+        from splatchar.grown.skin_field import joint_turns, turn_features
+
+        m = self.model
+        field = _skin_field()
+        if field.pose is None:
+            return x
+        out = field.pose_change(m.hand, m.skin, turn_features(m.hand, joint_turns(m.hand, transforms)))
+        out = out * (1.0 - m.seam)
+        return x + _vertex_normals(x, m.faces) * out[:, None]
 
     def pose(self, world: np.ndarray, solver: str = "anatomy", contact: bool = True, device: str | None = None):
         if self.rest_inside is None:  # the forearm past the shell (cap and seam) takes no part in contact

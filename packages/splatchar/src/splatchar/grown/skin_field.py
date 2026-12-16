@@ -58,6 +58,41 @@ def bone_weights(hand, p: np.ndarray, sigma: float = SIGMA) -> np.ndarray:
     return w / w.sum(1, keepdims=True)
 
 
+POSE_JOINTS = tuple(f"{k}_{f}" for f in ("index", "middle", "ring", "pinky") for k in ("pp", "mp", "dp")) + (
+    "mc_thumb",
+    "pp_thumb",
+    "dp_thumb",
+)
+TWO_AXES = ("pp_", "mc_")  # joints that also turn sideways (knuckles, the thumb's base); the rest are hinges
+
+
+def joint_turns(hand, transforms: dict) -> dict:
+    """Each bending joint's turn from rest as a rotation vector in the hand's rest frame, relative to its parent
+    bone, for per-bone rest -> posed ``transforms`` (``hand.bone_transforms``)."""
+    from scipy.spatial.transform import Rotation
+
+    out = {}
+    for b in POSE_JOINTS:
+        a = hand.joint_bone[hand.parent[hand.joint_bone.index(b)]]
+        ra = transforms["capitate" if a == "palm" else a][:3, :3]
+        out[b] = Rotation.from_matrix(ra.T @ transforms[b][:3, :3]).as_rotvec()
+    return out
+
+
+def turn_features(hand, turns: dict) -> np.ndarray:
+    """What the skin's pose change is a linear function of: per joint of ``POSE_JOINTS``, (1 - cos flexion,
+    sin flexion, sideways turn in radians; the last only at knuckles and the thumb's base). Flexion is the turn
+    about the joint's own hinge axis; a hinge joint's whole turn counts as flexion."""
+    out = np.zeros(3 * len(POSE_JOINTS))
+    for i, b in enumerate(POSE_JOINTS):
+        r = np.asarray(turns.get(b, np.zeros(3)), np.float64)
+        ax = hand.joint_axes[hand.joint_bone.index(b)]
+        two = b.startswith(TWO_AXES)
+        fl = float(r @ ax[0]) if two else float(np.sign(r @ ax[0]) * np.linalg.norm(r))
+        out[3 * i : 3 * i + 3] = (1.0 - np.cos(fl), np.sin(fl), float(r @ ax[1]) if two else 0.0)
+    return out
+
+
 def carry(hand, p: np.ndarray, maps: np.ndarray, chunk: int = 400_000) -> np.ndarray:
     """Rest points carried by per-bone affine maps (bones, 3, 4), blended by :func:`bone_weights`."""
     p = np.asarray(p, np.float64)
@@ -96,6 +131,9 @@ class SkinField:
     cell: float
     coarse: np.ndarray | None = None  # the same field on a coarse grid, true distances at any range
     coarse_cell: float = 0.002
+    pose: np.ndarray | None = None  # (X, Y, Z, 3 * joints) the skin's change with pose: see pose_change
+    pose_lo: np.ndarray | None = None
+    pose_cell: float = 0.002
     girth: float | None = None  # overrides the fingers' thickness factor (calibration); None: from the hand's traits
     _ref: object = field(default=None, repr=False)
 
@@ -108,7 +146,11 @@ class SkinField:
     def from_arrays(cls, d) -> SkinField:
         coarse = d["coarse"].astype(np.float32) if "coarse" in d else None
         cc = float(d["coarse_cell"]) if "coarse_cell" in d else 0.002
-        return cls(d["sd"].astype(np.float32), np.asarray(d["lo"], np.float64), float(d["cell"]), coarse, cc)
+        out = cls(d["sd"].astype(np.float32), np.asarray(d["lo"], np.float64), float(d["cell"]), coarse, cc)
+        if "pose" in d:
+            out.pose = d["pose"].astype(np.float32) * float(d["pose_unit"])
+            out.pose_lo, out.pose_cell = np.asarray(d["pose_lo"], np.float64), float(d["pose_cell"])
+        return out
 
     @property
     def reference(self):
@@ -144,6 +186,20 @@ class SkinField:
         """Signed distance to ``hand``'s skin at its rest points ``p``: the field read through the hand's bones."""
         maps, size = frame_maps(hand, self.reference, self.girth)
         return self.sample(carry(hand, p, maps)) / size
+
+    def pose_change(self, hand, p: np.ndarray, features: np.ndarray) -> np.ndarray:
+        """How far the skin has moved out along its normal (m; negative: in) at ``hand``'s rest points ``p`` when
+        its joints are turned as ``features`` (:func:`turn_features`) say: the measured change of bent hands'
+        skin against the same people's open hands, per joint. Zero without the pose data or away from it."""
+        if self.pose is None or not np.any(features):
+            return np.zeros(len(p))
+        from scipy import ndimage as ndi
+
+        maps, size = frame_maps(hand, self.reference, self.girth)
+        q = ((carry(hand, p, maps) - self.pose_lo) / self.pose_cell).T
+        grid = np.tensordot(self.pose, np.asarray(features, np.float32), axes=([3], [0]))
+        off = ((q < 0) | (q > np.array(grid.shape)[:, None] - 1)).any(0)
+        return np.where(off, 0.0, -ndi.map_coordinates(grid, q, order=1, mode="nearest") / size)
 
     def project(self, hand, p: np.ndarray, steps: int = 6, h: float = 0.0004) -> np.ndarray:
         """Rest points moved onto ``hand``'s skin along the field's gradient (points beyond ``FAR`` stay)."""

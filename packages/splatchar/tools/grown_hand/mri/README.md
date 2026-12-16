@@ -21,6 +21,10 @@ On a CPU it takes about 50 minutes per scan.
 | 7 | `register.py` | One affine map per grown bone onto its scanned bone (shortest turn, stretch along the bone, whole-hand scale across it), blended with smooth weights; the scan's skin level set pulled back to the rest grid. Left or right hand is detected. |
 | 8a | `average.py` | Robust mean over subjects (a value counts less the further it lies from the others, smoothly, so one person's mould marks, touching fingers or lost fingertip barely mark the field and no steps appear), a 1.2 mm filter that removes the casting mould's texture (the plain mean, kept for comparison). |
 | 8b | `align.py` | The shipped field: the subjects' skins lined up skin to skin (smooth displacement fields that sum to zero over the group), robust mean, the 1.2 mm mould filter, saved on a 1 mm grid as `grown_hand_skin_field.npz`. |
+| 9a | `find_palm.py` | Bent hands (poses 2 to 12): the open hand's metacarpal block found in a bent scan of the same person (random rotations with FFT correlation, then local refinement). Two starts that agree near 0.5 mean found. |
+| 9b | `fit_bones.py` | Every bone of the open-hand scan fitted into the bent scan, joint by joint from the palm out, by correlation of a tight patch around the bone. |
+| 9c | `pull_back.py` | The bent scan's skin pulled into the rest space through its bones, against the same person's open hand, with each joint's turn. |
+| 9d | `pose_changes.py` | The skin's change with pose fitted per joint over all bent scans (robust ridge), written into the field file as `pose` (read by `SkinField.pose_change`). `--hold` leaves one scan out and prints its error. |
 
 What did not work, so nobody retries it: placing the skeleton from the skin alone (7 mm off in the palm);
 fitting bones on image brightness; 3D thresholding of marrow (leaks through thin cortex); chaining single SAM
