@@ -126,6 +126,20 @@ set them to Disabled to keep the watchdog from starting them again.
 - pull requests with the `gpu` label
 - by hand: Actions -> gpu-tests -> Run workflow (GPU type and deadline are inputs)
 
+**What a run tests, and on how many GPUs** (owner 2026-12-16; `src/orrunfx/cloud/gpu_plan.py`). A pull request
+runs only the GPU tests its change can reach, with the CPU jobs' test impact selection (`orrunfx.cloud.impact`,
+the map main's nightly writes); a change that reaches none starts no GPU at all, and shared files, unmapped files
+or the GPU job's own wiring run everything. Pushes to main, the nightly and hand-started runs run everything. A
+run is then split over parallel 4090 pods, whole test modules per pod balanced by main's measured times
+(`ORRUNFX_SHARD`): 3 pods for the whole suite or 120+ test files, 2 for 25-119, 1 below that. A full run that took
+40-50 min on one 4090 takes about a third of that per pod plus a few minutes' start-up, for about the same money
+(pods bill by the minute and each stops when its part ends). The Phase-1 gate and NeDO run on part 1, ZOZO on the
+last part (on a PR only when cloth or solver tests are selected). Each part posts its own `gpu / gpu-tests part k/n`
+status. The local 4090 is one machine, so a run there is never split; a PR run worth splitting goes to pods even
+when it is free (a thread waits on it), while pushes to main still use the free 4090 first. The nightly stays one
+job (its extreme tests, repeats and look stills run in order). The pod guard waits until all of a run's pods fit
+under RunPod's 8-GPU account limit before starting them.
+
 ## Which GPU a job gets
 
 Tora's rules (December 2026): only big renders, expected to run longer than 30 minutes, wait for the
