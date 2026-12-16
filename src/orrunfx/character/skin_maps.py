@@ -165,6 +165,9 @@ def generate(src: CharacterSource, p, n: np.ndarray, sun: float | None = None,
     blood *= lerp(1.0, 1.5, w["nose"]) * lerp(1.0, 1.3, w["knuckle"]) * lerp(1.0, 1.6, w["palm"])
     blood *= lerp(1.0, 1.3, w["sole"]) * lerp(1.0, 1.8, w["fingertip"]) * lerp(1.0, 1.4, w["eyelid"])
     blood *= lerp(1.0, 6.0, w["nail_bed"])
+    # hands carry dense capillary beds (the skin there is pinker than the forearm's): at the body's average
+    # blood the film hand read flat orange, its melanin's colour with too little of the blood's red
+    blood *= lerp(1.0, 1.6, w["hand"])
     oxy = lerp(oxy, 0.9, w["nail_bed"])
     blood *= lerp(1.0, 0.3, w.get("lunula", 0.0))  # the lunula: pale, less of the bed's blood shows through
     blood *= lerp(1.0, 0.35, w.get("cuticle", 0.0))  # the cuticle: dead skin, white
