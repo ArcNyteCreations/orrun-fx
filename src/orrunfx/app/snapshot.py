@@ -37,12 +37,22 @@ class Snapshot:
     debris_size: float = 0.0  # their mean radius (m)
     dust: np.ndarray | None = None  # live dust points (D, 3)
     sheets: dict = field(default_factory=dict)  # metal sheet name -> (points (V, 3), triangles (F, 3))
+    # MPM body name -> (positions (N, 3), speeds (N,), material colour (3,)); every k-th past VIEW_POINTS in all
+    mpm: dict = field(default_factory=dict)
+    mpm_radius: float = 0.0
+    # MPM body name -> its surface as a brick store (orrunfx.mpm.surface, built on the sims' GPU), traced like a field
+    mpm_surfaces: dict = field(default_factory=dict)
+    # MPM body name -> its render grains (sand): (positions (G, 3), shades 0..1 (G,), grain radius), drawn over the
+    # surface; every k-th past GRAIN_POINTS in all
+    mpm_grains: dict = field(default_factory=dict)
 
 
 # The most fluid particles a frame carries to the viewport (B19). Past it, every k-th particle is gathered on the
 # solver's device, so a big fluid never copies all its positions and velocities to the host every frame. The
 # same particles are taken every frame (by index), so the view does not shimmer. Simulation and caches keep all.
 VIEW_POINTS = int(os.environ.get("ORRUNFX_VIEW_POINTS", 2_000_000))
+# The most sand render grains a frame carries (16 bytes each): grains are small, so it takes millions to read as sand
+GRAIN_POINTS = int(os.environ.get("ORRUNFX_GRAIN_POINTS", 8_000_000))
 
 
 def fluid_view(x, v, cap: int = 0) -> tuple[np.ndarray, np.ndarray]:
@@ -58,6 +68,20 @@ def fluid_view(x, v, cap: int = 0) -> tuple[np.ndarray, np.ndarray]:
     if m:
         wp.launch(_gather_view, dim=m, inputs=[x, v, step], outputs=[pos, spd], device=x.device)
     return pos.numpy().copy(), spd.numpy().copy()  # copies: on the CPU .numpy() is a view of the buffer
+
+
+def mpm_view(m, cap: int = 0) -> tuple[dict, float]:
+    """Each MPM body's particles for the viewport (positions, speeds, material colour), all of them up to
+    ``cap`` in all (VIEW_POINTS), else every k-th, the same ones every frame."""
+    cap = cap or VIEW_POINTS
+    x, v = m.positions(), m.velocities()
+    step = max(1, -(-len(x) // cap))
+    out = {}
+    for b, mat in zip(m.bodies, m.materials, strict=True):
+        a, e = m.ranges[b.name]
+        out[b.name] = (x[a:e:step].copy(), np.linalg.norm(v[a:e:step], axis=1).astype(np.float32),
+                       np.asarray(mat.colour, np.float32), np.asarray(mat.colour2, np.float32), float(mat.roughness))
+    return out, float(m.particle_radius()) * (step ** (1.0 / 3.0))
 
 
 @wp.kernel
@@ -93,6 +117,10 @@ def snapshot(engine: Engine, step_ms: float = 0.0) -> Snapshot:
     if "hair" in sim.solvers:
         h = sim.solvers["hair"]
         s.hair = {name: h.segments(name) for name in h.solvers}
+    if "mpm" in sim.solvers:
+        s.mpm, s.mpm_radius = mpm_view(sim.solvers["mpm"])
+        s.mpm_surfaces = {k: st for k, st in sim.solvers["mpm"].surface_stores().items() if st is not None}
+        s.mpm_grains = sim.solvers["mpm"].grain_view(GRAIN_POINTS)
     if "gas" in sim.solvers and sim.solvers["gas"].gas is not None:
         gas = sim.solvers["gas"]
         s.gas_points, s.gas_density, s.gas_heat = gas.preview()

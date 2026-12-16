@@ -67,7 +67,7 @@ Versions checked: Houdini 22 (July 2026) and 21, Nuke 17.1 (August 2026), Blende
 | Hair and strands | Curves with bend and twist | **Building** (docs/HAIR.md): groom fields and every creature appendage kind (H1), fibre solver with a ghost rest shape (H2), groom brushes in the viewport (H3), Cycles hair over USD with Principled Hair as a yardstick (H4), splat hair for Orrun Render (H5: capsule Gaussians with pigment built; hair BSDF next in the renderer), creatures (H6a: raise/piloerection, tendril curl, vanes that turn with the rachis; H6b: overlapping scales that never pass through each other), hair-hair friction and volume (H7a), hair on the shared sim clock with real air drag and gas wind (H7b), cloth over hair one way (H7c) and two way on VBD cloth (H7c-2), singeing in hot gas and wet hair from the fluid solver (H7d) | 2, 5 |
 | Tetrahedral soft bodies | Volume-preserving jelly, flesh | **Add**: tet soft bodies via VBD | 2 |
 | Muscles and tissue (Otis, Vellum muscles; H22 sliding layers, velocity blending) | Muscle, fat and skin layers driven by a skeleton | **Built** in part: the character package's XPBD skin and fat sim over an anatomical body (docs/characters/flesh.md). **Add**: layers that slide over each other and velocity blending (H22 Otis), impact flesh for injured characters | 2 to 4 |
-| Grains | Particle sand and gravel with friction | **Covered** by MPM Lite (better for large volumes) | 4 |
+| Grains | Particle sand and gravel with friction | **Built** as MPM Lite sand (Drucker-Prager, [MPM.md](MPM.md)); gravel as separate grains: **Add** | 4 |
 | Vellum fluids | Small-scale PBD liquids | **Skip**; FLIP and MPM cover it | n/a |
 | Rest-shape blending and target animation | Blend cloth toward animated shapes | **Add**: soft targets on cloth and soft bodies | 2 |
 | ML deformer (trained on sims) | Fast learned deformation for many shots | **In progress**: Orrun Drape, our own small drape network trained on our ZOZO sims (instant garment preview, ZOZO for finals; [NEURAL_CLOTH.md](NEURAL_CLOTH.md)). Training on your own sims comes in phase N4 | 5 |
@@ -123,8 +123,8 @@ Versions checked: Houdini 22 (July 2026) and 21, Nuke 17.1 (August 2026), Blende
 
 | Feature | What it is | Orrun FX | Phase |
 | --- | --- | --- | --- |
-| MPM solver: snow, mud, sand, metal, jelly, concrete | One solver for many materials | **Covered** (MPM Lite, Mixed MPM) | 4 |
-| MPM surface tension, colliders, activation, continuous emission (H21) | Production features around MPM | **Add** each | 4 |
+| MPM solver: snow, mud, sand, metal, jelly, concrete | One solver for many materials | **Built** for sand, snow, mud and jelly (MPM Lite on the Slang/Vulkan sim kit, [MPM.md](MPM.md)); metal and concrete with Mixed MPM: **Add** | 4 |
+| MPM surface tension, colliders, activation, continuous emission (H21) | Production features around MPM | Colliders **built** (rigid two-way, animated, field, character skin, cloth); surface tension, activation, emission: **Add** | 4 |
 | MPM post fracture (transfer to textured assets) | Break the real asset using the MPM result | **Add**: needed for stone and tree destruction | 4 |
 | MPM debris source | Emit dust where material breaks | **Add** (shared with RBD debris) | 4 |
 | MPM surface (mesh or SDF with UVs) | Render-ready surfaces | **Add** | 4 |

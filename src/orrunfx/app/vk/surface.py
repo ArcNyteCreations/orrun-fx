@@ -54,12 +54,14 @@ def image_from_rgba(a) -> QImage:
 def _window_handle(widget):
     import slangpy as spy
 
+    from PySide6.QtGui import QGuiApplication
+
+    if QGuiApplication.platformName() in ("offscreen", "minimal"):  # no real window (Windows too: its HWND is
+        raise RuntimeError(f"no Vulkan surface for the {QGuiApplication.platformName()!r} Qt platform")  # fake)
     wid = int(widget.winId())
     if sys.platform == "win32":
         return spy.WindowHandle(hwnd=wid)
     if sys.platform.startswith("linux"):
-        from PySide6.QtGui import QGuiApplication
-
         if QGuiApplication.platformName() != "xcb":
             raise RuntimeError(f"no Vulkan surface for the {QGuiApplication.platformName()!r} Qt platform")
         app = QGuiApplication.instance()

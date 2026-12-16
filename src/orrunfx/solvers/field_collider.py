@@ -12,6 +12,7 @@ Driven by time (``substeps = 0``): the scheduler calls ``advance_to(t)`` at ever
 from __future__ import annotations
 
 import math
+from types import SimpleNamespace
 
 import numpy as np
 import warp as wp
@@ -65,7 +66,9 @@ class FieldColliderSolver:
         thick = max((c.thickness for c in self.items), default=0.0)
         mu = float(np.mean([c.friction for c in self.items])) if n else 0.5
         self._cols = FieldColliders(n, self._vol_ids, self._q, self._qd, self._lo, self._hi, self._band, self._temp,
-                                    thickness=thick, friction=mu, keep=[v.volume for v in vols])
+                                    thickness=thick, friction=mu, keep=[v.volume for v in vols],
+                                    bricks=self.brick_stores)
+        self._stores = SimpleNamespace(version=-1, stores=[])  # not walked by checkpoints (derived)
         self.reset()
 
     # -- the parts' fields ------------------------------------------------------------------------------
@@ -139,6 +142,17 @@ class FieldColliderSolver:
     # -- coupling -------------------------------------------------------------------------------------------
     def colliders(self) -> FieldColliders | None:
         return self._cols if self.items else None
+
+    def brick_stores(self) -> list:
+        """Each part's field as a brick store (own frame, at its volume's cell), made once per field version:
+        what the Slang sims read (simkit SimBricks) where the Warp ones read the volumes."""
+        from ..unified.bricks import BrickStore
+
+        if self._stores.version != self.version:
+            self._stores.stores = [BrickStore.from_field(v.field, v.cell, edges=None, name=c.name)
+                                   for c, v in zip(self.items, self.volumes, strict=True)]
+            self._stores.version = self.version
+        return self._stores.stores
 
     def stats(self) -> dict:
         return {"parts": len(self.items), "cells": int(sum(len(v.tiles) for v in self.volumes) * 512),

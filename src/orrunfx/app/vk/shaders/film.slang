@@ -169,6 +169,29 @@ float sphere_shadow_fs(SphereOut i) : SV_Depth {
     return clip.z / clip.w;
 }
 
+// opaque grains (sand, snow, mud: MPM particles) as lit sphere impostors in the HDR pass, with true depth and the
+// key light's shadow; D.tint is the material colour (sRGB), D.extra.z the roughness
+struct LitSphereOut { float4 color : SV_Target0; float depth : SV_Depth; };
+
+[shader("fragment")]
+LitSphereOut sphere_lit_fs(SphereOut i) {
+    float r2 = dot(i.uv, i.uv);
+    if (r2 > 1.0) discard;
+    float radius = D.extra.x;
+    float3 Nv = float3(i.uv, sqrt(1.0 - r2));
+    float3 pv = i.vcentre + Nv * radius;
+    float4 clip = mul(F.proj, float4(pv, 1.0));
+    float3 wpos = mul(G.inv_view, float4(pv, 1.0)).xyz;
+    float3 N = normalize(mul(G.inv_view, float4(Nv, 0.0)).xyz);
+    float3 V = normalize(F.eye.xyz - wpos), L = normalize(G.key_dir.xyz);
+    LitSphereOut o;
+    o.depth = clip.z / clip.w;
+    // indexed: each sphere's value picks its colour between tint and foam (sand's grains: light and dark minerals)
+    float3 albedo = pow(D.indexed != 0 ? lerp(D.tint.rgb, D.foam.rgb, i.value) : D.tint.rgb, float3(2.2));
+    o.color = float4(shade_m(albedo, D.extra.z, 0.0, N, V, L, G.key_col.rgb, shadow_at(wpos, N, L)), 1.0);
+    return o;
+}
+
 // ---------------------------------------------------------------- the liquid surface
 struct FluidDepthOut { float4 value : SV_Target0; float depth : SV_Depth; };
 

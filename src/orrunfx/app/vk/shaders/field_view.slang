@@ -28,6 +28,8 @@ struct FieldView {
     int ortho;  // 1: parallel rays along ortho_dir (the shadow map's view)
     float2 pad;
     float4 ortho_dir;
+    float4 look;  // Lit, the surface's own material: x roughness (< 0: the film's), y mottle scale (m), z amount
+    float4 look2;  // rgb: the colour the mottling goes towards (display, as base)
     Texture3D<int> index;
     Texture3D<float> atlas;
     Texture2D<float4> ranges;
@@ -160,6 +162,23 @@ float crossing(float3 o, float3 d, float t, float far, inout int steps, out floa
     return -1.0;
 }
 
+// value noise in 0..1 (trilinear over a hashed lattice): the MPM looks' mottling
+float lattice(int3 c) {
+    uint h = uint(c.x) * 73856093u ^ uint(c.y) * 19349663u ^ uint(c.z) * 83492791u;
+    h = (h ^ (h >> 13)) * 1274126177u;
+    return float(h & 0xFFFFu) / 65535.0;
+}
+float vnoise(float3 p) {
+    float3 f = floor(p), u = p - f;
+    u = u * u * (3.0 - 2.0 * u);
+    int3 c = int3(f);
+    float a = lerp(lerp(lattice(c), lattice(c + int3(1, 0, 0)), u.x),
+                   lerp(lattice(c + int3(0, 1, 0)), lattice(c + int3(1, 1, 0)), u.x), u.y);
+    float b = lerp(lerp(lattice(c + int3(0, 0, 1)), lattice(c + int3(1, 0, 1)), u.x),
+                   lerp(lattice(c + int3(0, 1, 1)), lattice(c + int3(1, 1, 1)), u.x), u.y);
+    return lerp(a, b, u.z);
+}
+
 float wire_lines(float3 x, float3 N, float3 d, float t) {
     float w = V.pixel * (V.ortho != 0 ? 1.0 : max(t, 1e-3));
     float gap;
@@ -272,7 +291,21 @@ DepthTargets field_fs(BoxOut i) {
     if (mode == 3) {  // Lit: the film's key light, sky and shadow map, in linear HDR
         float3 Lk = normalize(G.key_dir.xyz);
         float3 albedo = pow(base, float3(2.2));
-        t.color = float4(shade_m(albedo, G.rough, G.metallic, N, Vv, Lk, G.key_col.rgb, shadow_at(x, N, Lk)), cover);
+        float rough = G.rough, metallic = G.metallic;
+        if (V.look.x >= 0.0) {  // the material's own look (MPM sand, snow, mud): its roughness and mottling
+            rough = V.look.x;
+            metallic = 0.0;
+            float foot = V.pixel * max(tt, 1e-3);  // the pixel's size here: finer octaves fade out (no shimmer)
+            float m = 0.0, wsum = 0.0, s = V.look.y;
+            for (int o = 0; o < 3; ++o, s *= 0.25) {
+                float w = smoothstep(2.0 * foot, 4.0 * foot, s) / float(1 << o);
+                m += w * (vnoise(x / s) - 0.5);
+                wsum += 1.0 / float(1 << o);
+            }
+            albedo = lerp(albedo, pow(V.look2.rgb, float3(2.2)), saturate(0.5 + m / max(wsum, 1e-3)) * V.look.z);
+            rough = saturate(rough * (1.0 + 0.6 * m / max(wsum, 1e-3)));  // damp and dry, wetter and drier patches
+        }
+        t.color = float4(shade_m(albedo, rough, metallic, N, Vv, Lk, G.key_col.rgb, shadow_at(x, N, Lk)), cover);
         return t;
     }
     float3 L = normalize(F.light.xyz);

@@ -11,6 +11,7 @@ on the worker thread; the window only draws snapshots and sends commands.
 from __future__ import annotations
 
 import html
+import importlib.util
 import math
 import sys
 import threading
@@ -748,8 +749,19 @@ class MainWindow(QMainWindow):
         for key, pre in PYRO_PRESETS.items():
             a = self.add_pyro_menu.addAction(key.replace("_", " ").capitalize(), lambda k=key: self.add_pyro(k))
             a.setToolTip(pre.help)
+        self.add_mpm_menu = QMenu("Sand, Snow and Mud")
+        self.add_mpm_menu.setIcon(icon("particles"))
+        for key, tip in (("sand", "Dry sand that piles, pours and takes prints"),
+                         ("snow", "Packing snow: holds prints, breaks in clumps"),
+                         ("mud", "Mud that flows once pushed past its yield stress"),
+                         ("jelly", "A soft elastic body that springs back")):
+            a = self.add_mpm_menu.addAction(key.capitalize(), lambda k=key: self.add_mpm(k))
+            a.setToolTip(tip)
+        if importlib.util.find_spec("slangpy") is None:  # MPM runs on the sims' Vulkan kit (SlangPy)
+            self.add_mpm_menu.setEnabled(False)
+            self.add_mpm_menu.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
         self.add_menu = menu("Add", [self.act_add_box, self.act_add_fluid, self.act_add_sheet, self.act_add_wall,
-                                     self.add_pyro_menu, None, self.add_node_menu, None,
+                                     self.add_pyro_menu, self.add_mpm_menu, None, self.add_node_menu, None,
                                      self.act_import_character, self.act_import_prop, self.act_marker])
         self.add_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, self.add_menu, lambda: _light_first(self.add_menu)))
         self.act_move = A("Move", lambda: self.set_tool("move"), None, "empty_arrows", tip="Move tool  (G)")
@@ -2309,6 +2321,33 @@ class MainWindow(QMainWindow):
         self.stop()
         self.send("create_object", kind="fluid_block", name=name, lo=lo,
                   hi=[lo[0] + 0.3, lo[1] + 0.3, lo[2] + 0.3], spacing=spacing)
+        self._select_after = name
+        self._scene_changed(target)
+
+    def add_mpm(self, material: str) -> None:
+        """A body of sand, snow, mud or jelly (MPM), with an MPM Domain round the tank or the ground the first
+        time."""
+        sc = self.engine.scene
+        tank = sc.tank
+        floor = tank.lo[2] if tank is not None else 0.0
+        target = self.slider.value()
+        self.cancel_cook()
+        self.stop()
+        lo = list(tank.lo) if tank is not None else [-1.0, -1.0, 0.0]
+        hi = [*tank.hi[:2], tank.hi[2] + 1.0] if tank is not None else [1.0, 1.0, 1.5]
+        if not sc.mpm_domains:
+            self.send("create_object", kind="mpm_domain", name=self._new_name("mpm_domain"), lo=lo, hi=hi,
+                      cell=0.04)  # a quick preview; a finer cell for the shot
+        name = self._new_name(material)
+        dom = sc.mpm_domains[0] if sc.mpm_domains else None
+        dlo, dhi = (list(dom.lo), list(dom.hi)) if dom is not None else (lo, hi)
+        cx, cy = (dlo[0] + dhi[0]) / 2, (dlo[1] + dhi[1]) / 2
+        half = min(0.2, (dhi[0] - dlo[0]) / 7, 0.4 * (dhi[1] - dlo[1]))  # three side by side fit the domain
+        n = len(sc.mpm_bodies)
+        x = cx + (0, 1, -1)[n % 3] * 2.25 * half  # centre, right, left, then a row above
+        z0 = max(dlo[2], min(floor + 0.3 + (n // 3) * 2.5 * half, dhi[2] - 2 * half))
+        self.send("create_object", kind="mpm_body", name=name, material=material,
+                  lo=[x - half, cy - half, z0], hi=[x + half, cy + half, z0 + 2 * half])
         self._select_after = name
         self._scene_changed(target)
 
@@ -4538,6 +4577,9 @@ class MainWindow(QMainWindow):
             group("Hair", [h.name for h in scene.hair], "cloth", "outliner_data_curve", "simulated by the hair solver")
         if scene.gas_domains or scene.gas_sources:
             group("Smoke and Fire", [g.name for g in scene.gas_domains] + [g.name for g in scene.gas_sources], "gas")
+        if scene.mpm_domains or scene.mpm_bodies:
+            group("Sand, Snow and Mud", [d.name for d in scene.mpm_domains] + [b.name for b in scene.mpm_bodies],
+                  "anim", "particles", "simulated by the MPM solver")
         if scene.tank:
             g = QTreeWidgetItem(["Colliders", ""])
             g.setForeground(0, QColor(TOKENS["text.dim"]))

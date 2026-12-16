@@ -3,16 +3,17 @@
 # atomics there), the deterministic scatter bit-equal run to run (gate 4), and the record-once replay benchmark
 # as a smoke (gate 1 itself runs on the 4090: slang-render.yml cmd=src/orrunfx/simkit/bench_replay.py).
 # Apart from the main suite (tests/simkit skips without slangpy there) so it runs only when the kit changes.
+# MPM Lite (src/orrunfx/mpm, tests/mpm: the numpy twin and the physics gates, ~5 min on lavapipe) runs here too.
 name: simkit-tests
 
 on:
   push:
     branches: [main]
     paths: ["src/orrunfx/simkit/**", "tests/simkit/**", "experimental/orrun-render/src/orrunrender/slang/brick_read.slang",
-            ".github/workflows/simkit-tests.yml"]
+            "src/orrunfx/mpm/**", "src/orrunfx/solvers/mpm.py", "tests/mpm/**", ".github/workflows/simkit-tests.yml"]
   pull_request:
     paths: ["src/orrunfx/simkit/**", "tests/simkit/**", "experimental/orrun-render/src/orrunrender/slang/brick_read.slang",
-            ".github/workflows/simkit-tests.yml"]
+            "src/orrunfx/mpm/**", "src/orrunfx/solvers/mpm.py", "tests/mpm/**", ".github/workflows/simkit-tests.yml"]
   workflow_dispatch:
 
 permissions:
@@ -26,7 +27,7 @@ jobs:
   test:
     name: simkit on lavapipe (against Warp CPU)
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
@@ -40,6 +41,6 @@ jobs:
           python -m pip install -q -U pip
           python -m pip install -q -e ".[dev]" ./experimental/orrun-render
       - name: Tests
-        run: python -m pytest -q -p no:cacheprovider --durations=15 --timeout=600 --timeout-method=thread tests/simkit
+        run: python -m pytest -q -p no:cacheprovider --durations=15 --timeout=600 --timeout-method=thread tests/simkit tests/mpm
       - name: Replay benchmark smoke (lavapipe, 1/20 of the launches)
         run: python src/orrunfx/simkit/bench_replay.py --quick --frames 2 --no-slangpy --cases tunic

@@ -50,7 +50,7 @@ class State:
 
 
 FILM_PROGRAMS = frozenset({"sky", "ground", "lit", "depth", "glass", "sphere_shadow", "fluid_depth", "tonemap",
-                           "field"})
+                           "field", "sphere_lit"})
 OPAQUE = State()
 OVERLAY = State(blend=True, depth_write=False, normals=False)
 ON_TOP = State(blend=True, depth_test=False, depth_write=False, normals=False)
@@ -106,6 +106,7 @@ class Raster:
                 "glass": ("film.slang", "film_mesh_vs", "glass_fs"),
                 "sphere_shadow": ("film.slang", "film_sphere_vs", "sphere_shadow_fs"),
                 "fluid_depth": ("film.slang", "film_sphere_vs", "fluid_depth_fs"),
+                "sphere_lit": ("film.slang", "film_sphere_vs", "sphere_lit_fs"),
                 "tonemap": ("film.slang", "film_full_vs", "tonemap_fs"),
             }[name]
             p = self._programs[name] = self.dev.load_program(str(SHADERS / file), [vs, fs])
@@ -441,9 +442,11 @@ class Raster:
         return self.kept("field:%x" % id(packed), (packed,), make)
 
     def field(self, live, *, base, pixel: float, mode: int = 0, line=(1.0, 1.0, 1.0), alpha: float = 1.0,
-              edge_alpha: float = 0.35, grid_step: float = 1.0, state: State = OPAQUE, ortho_dir=None) -> None:
+              edge_alpha: float = 0.35, grid_step: float = 1.0, state: State = OPAQUE, ortho_dir=None,
+              look=None) -> None:
         """Trace ``live`` (gl_field.LiveField) over its box: mode 0 Solid, 1 Wire, 2 X-ray, 3 Lit (HDR, the film
-        block's light), 4 depth only (``ortho_dir``: parallel rays, the shadow map)."""
+        block's light), 4 depth only (``ortho_dir``: parallel rays, the shadow map). ``look`` (Lit): (roughness,
+        mottle scale m, mottle amount, second colour) of the surface's own material; None: the film's roughness."""
         spy = self.spy
         pk = live.packed
         t_idx, t_at, t_rg, t_rc = self._field_textures(pk)
@@ -457,7 +460,10 @@ class Raster:
              "hi": spy.float4(*live.hi, float(pk["lip"])), "line_col": spy.float4(*line[:3], float(edge_alpha)),
              "pixel": float(pixel), "mode": int(mode), "has_edges": int(bool(pk["edges"])), "alpha": float(alpha),
              "grid_step": float(grid_step), "ortho": int(ortho_dir is not None), "pad": spy.float2(0, 0),
-             "ortho_dir": spy.float4(*_f4(ortho_dir if ortho_dir is not None else (0, 0, 1))), "index": t_idx,
+             "ortho_dir": spy.float4(*_f4(ortho_dir if ortho_dir is not None else (0, 0, 1))),
+             "look": spy.float4(*((float(look[0]), float(look[1]), float(look[2]), 0.0) if look else (-1.0, 0, 0, 0))),
+             "look2": spy.float4(*((*map(float, look[3][:3]), 0.0) if look else (0.0, 0.0, 0.0, 0.0))),
+             "index": t_idx,
              "atlas": t_at,
              "ranges": t_rg, "recs": t_rc}
         st = State(blend=state.blend or mode in (1, 2, 3), depth_test=state.depth_test,
