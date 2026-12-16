@@ -52,6 +52,7 @@ OVERLAP = 0.02  # a hero store reaches this far past its region (the plan's 2 cm
 BLEND = 0.01  # across which the hero blends over the body
 NAIL_THICK = 0.0005  # nail plate thickness (about 0.5 mm in adults)
 NAIL_LIFT = 0.00015  # how far the plate's top stands above the surrounding skin
+NAIL_SEAT = 0.0006  # how far inside the bed's outline the plate's edge stays (the bed's rim slopes up 0.6 mm)
 NAIL_GAP = 0.00005  # a hairline between plate and bed, so a ray leaving one never starts inside the other
 EYE_R = 0.012  # eyeball radius
 CORNEA_R = 0.0078  # anterior corneal radius of curvature
@@ -298,10 +299,13 @@ def nail_sdf(nl: Nail, p: np.ndarray, skin: np.ndarray | None = None) -> np.ndar
     upper = -(z + rc)  # the arch's upper half only: the shell's far side would be a second plate under the pad
     if skin is not None:
         # ``skin``: the smooth skin's signed distance at ``p``. The plate then lies on the skin itself, its top
-        # NAIL_LIFT (+ NAIL_GAP) above it, so a finger whose back curves more or less than the arch above does not push the
-        # plate into the bed or lift it off; behind the outline's end the root sinks under the proximal fold.
-        sink = 2.0 * NAIL_THICK * smoothstep(-hl, -1.3 * hl, q[:, 0])
-        shell = np.abs(np.asarray(skin, np.float64) - (NAIL_LIFT + NAIL_GAP - NAIL_THICK / 2 - sink)) - NAIL_THICK / 2
+        # NAIL_LIFT (+ NAIL_GAP) above it, so a finger whose back curves more or less than the arch above does not
+        # push the plate into the bed or lift it off. Its outline stays NAIL_SEAT inside the bed's (where the bed
+        # is carved to full depth: a plate over the bed's sloping rim or under the fold would sit in the skin and
+        # show through it), and runs out past the bed's end by the free edge.
+        shell = np.abs(np.asarray(skin, np.float64) - (NAIL_LIFT + NAIL_GAP - NAIL_THICK / 2)) - NAIL_THICK / 2
+        uf = np.where(q[:, 0] > 0, np.maximum(q[:, 0] - (nl.overhang + NAIL_SEAT), 0.0), q[:, 0]) / hl
+        outline = ((np.abs(uf) ** 4 + np.abs(v) ** 4) ** 0.25 - 1.0) * min(hl, hw) + NAIL_SEAT
     return np.maximum(np.maximum(shell, outline), upper)
 
 
