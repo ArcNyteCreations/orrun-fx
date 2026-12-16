@@ -52,6 +52,7 @@ OVERLAP = 0.02  # a hero store reaches this far past its region (the plan's 2 cm
 BLEND = 0.01  # across which the hero blends over the body
 NAIL_THICK = 0.0005  # nail plate thickness (about 0.5 mm in adults)
 NAIL_LIFT = 0.00015  # how far the plate's top stands above the surrounding skin
+NAIL_GAP = 0.00005  # a hairline between plate and bed, so a ray leaving one never starts inside the other
 EYE_R = 0.012  # eyeball radius
 CORNEA_R = 0.0078  # anterior corneal radius of curvature
 CORNEA_RISE = 0.0025  # how far the corneal apex stands in front of the eyeball sphere
@@ -276,7 +277,7 @@ def skin_store(src: CharacterSource, name: str, cell: float, r: int, xf: np.ndar
 
 
 # -- nails ----------------------------------------------------------------------------------------------------------
-def nail_sdf(nl: Nail, p: np.ndarray) -> np.ndarray:
+def nail_sdf(nl: Nail, p: np.ndarray, skin: np.ndarray | None = None) -> np.ndarray:
     """The nail plate: a shell curved across the finger (about the finger's radius) and gently along it, its top
     ``NAIL_LIFT`` above the skin at the centre, ``NAIL_THICK`` thick, cut to the plate's outline; its root runs a
     third of the plate under the proximal fold, its free edge past the fingertip."""
@@ -295,7 +296,20 @@ def nail_sdf(nl: Nail, p: np.ndarray) -> np.ndarray:
     r = (np.abs(uc) ** 4 + np.abs(v) ** 4) ** 0.25
     outline = (r - 1.0) * min(ul, hw)
     upper = -(z + rc)  # the arch's upper half only: the shell's far side would be a second plate under the pad
+    if skin is not None:
+        # ``skin``: the smooth skin's signed distance at ``p``. The plate then lies on the skin itself, its top
+        # NAIL_LIFT (+ NAIL_GAP) above it, so a finger whose back curves more or less than the arch above does not push the
+        # plate into the bed or lift it off; behind the outline's end the root sinks under the proximal fold.
+        sink = 2.0 * NAIL_THICK * smoothstep(-hl, -1.3 * hl, q[:, 0])
+        shell = np.abs(np.asarray(skin, np.float64) - (NAIL_LIFT + NAIL_GAP - NAIL_THICK / 2 - sink)) - NAIL_THICK / 2
     return np.maximum(np.maximum(shell, outline), upper)
+
+
+def nail_skin(src: CharacterSource, nl: Nail, p: np.ndarray) -> np.ndarray:
+    """The skin a plate lies on, for ``nail_sdf``: the smooth skin's distance, read straight back along the finger
+    past the end of the bed, so the free edge runs on forward instead of wrapping down round the fingertip."""
+    ahead = np.maximum(nl.local(p)[:, 0] - 0.9 * nl.half[0], 0.0)
+    return src.distance(p - ahead[:, None] * nl.axes[0])
 
 
 def nail_groove(nl: Nail, p: np.ndarray) -> np.ndarray:
@@ -314,7 +328,7 @@ def nails_store(src: CharacterSource, side: str, nail_list: list[Nail], xf: np.n
 
     def dist(q):
         w = _apply(xf, q)
-        return np.min([nail_sdf(nl, w) for nl in mine], axis=0)
+        return np.min([nail_sdf(nl, w, nail_skin(src, nl, w)) for nl in mine], axis=0)
 
     loc = _inverse(xf, np.array([nl.centre for nl in mine]))
     ext = max(max(nl.half) * 1.6 + nl.overhang for nl in mine)
