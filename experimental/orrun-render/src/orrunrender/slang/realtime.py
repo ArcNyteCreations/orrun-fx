@@ -10,8 +10,9 @@ viewport's frame: per frame it records
    a-trous), and the AgX display transform into an RGBA8 image the viewport presents.
 
 All of it into one command encoder: nothing comes back to the CPU unless a picture is asked for (``image``).
-A port of orrunrender.cache.FieldCache (layout), render.cache_update_kernel (field sites), denoise.Denoiser and
-display.py; numbers match the Warp renderer within noise (tests/test_slang_realtime.py, lavapipe).
+A port of the retired Warp renderer's cache.FieldCache (layout), render.cache_update_kernel (field sites),
+denoise.Denoiser and display.py; numbers match its frozen pictures within noise (tests/test_slang_realtime.py,
+lavapipe).
 """
 
 from __future__ import annotations

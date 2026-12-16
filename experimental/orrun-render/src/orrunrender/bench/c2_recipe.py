@@ -4,7 +4,7 @@
 Writes ``c2.json`` (default ``docs/characters/c2/``) and pictures, for a family founder's left index fingertip:
 
 * ``procedural_vs_baked``: the fingertip at the hero cell (0.25 mm) with its detail recipe, traced by Orrun Render's
-  GPU march (Warp, here on the CPU) with relief made at hit time, against the same surface baked into a 0.05 mm
+  GPU march (Slang) with relief made at hit time, against the same surface baked into a 0.05 mm
   store (the plan's reference: the procedural store's distance minus the recipe height, sampled finely), both
   shaded the same way: mean FLIP, per view;
 * ``continuity``: the height along lines crossing brick faces (largest step between samples 0.01 mm apart, against
@@ -131,11 +131,10 @@ def shade(t, nrm, view, px: int) -> np.ndarray:
 
 
 def trace(bs, xf, org, d, device="cpu"):
-    from orrunrender import field_gpu as G
     from orrunrender.scene import FieldInstance
+    from orrunrender.slang.probe import trace_rays
 
-    up = G.FieldUpload([FieldInstance("f", bs, np.asarray(xf, np.float64), 0)], device)
-    t, _k, n = G.trace_rays(up, org, d, device=device)
+    t, _k, n = trace_rays([FieldInstance("f", bs, np.asarray(xf, np.float64), 0)], org, d)
     return t, n
 
 

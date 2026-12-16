@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The FR1 path tracer core of Orrun Render in Slang, driven through SlangPy: one source (pt.slang, field.slang,
-principled.slang) for Vulkan and D3D12. ``SlangRenderer(scene, api).render(spp, seed)`` mirrors
-``orrunrender.render.Renderer.render`` for scenes of field instances under a sun and a constant sky, so the two
-can be compared image for image.
+principled.slang) for Vulkan and D3D12. ``SlangRenderer(scene, api).render(spp, seed)`` renders
+scenes of field instances (and FR8 strands, FR9 posed bodies) under a sun and a constant sky, with the same sample
+streams as the retired Warp renderer, whose frozen pictures the tests compare against.
 
 Bricks: each store is one BLAS of its level-0 brick boxes (procedural AABBs), a TLAS holds the instances. Brick
 lookups by coordinate (tile neighbours, the smooth normal's diagonal stencil, sharp-edge records) use the shared
@@ -14,6 +14,7 @@ from __future__ import annotations
 import math
 import os
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
@@ -30,10 +31,10 @@ MAX_LEVELS = 9  # StoreInfo.child_lo/hi hold levels 1..8
 STORE_DT = np.dtype([("cell", "<f4"), ("base", "<i4"), ("levels", "<i4"), ("top_base", "<i4"), ("top0", "<i4", 4),
                      ("dims", "<i4", 4), ("pad", "<i4", 4)])
 INST_DT = np.dtype([("store", "<i4"), ("mat", "<i4"), ("nax", "<i4"), ("eps", "<f4"), ("r", "<i4", 4),
-                    ("t0", "<i4", 4), ("w2o", "<f4", (3, 4))])
+                    ("t0", "<i4", 4), ("w2o", "<f4", (3, 4)), ("fx", "<i4", 4)])
 PMAT_DT = np.dtype([(k, "<f4") for k in ("metallic", "roughness", "ior", "spec_level", "transmission", "coat_w",
                                          "coat_rough", "coat_ior", "sheen_w", "sheen_rough", "pad0", "pad1")])
-assert STORE_DT.itemsize == 64 and INST_DT.itemsize == 96 and PMAT_DT.itemsize == 48
+assert STORE_DT.itemsize == 64 and INST_DT.itemsize == 112 and PMAT_DT.itemsize == 48
 
 
 def make_device(api: str, cache: Path | None = None, salt: int | None = None, luid=None) -> spy.Device:
@@ -175,6 +176,17 @@ def page_table(bs):
         return build_np([c0], t0, c0.max(0) - t0 + 1, ec), 1
 
 
+@dataclass
+class RenderStats:
+    samples: int
+    seconds: float
+    device: str
+
+    @property
+    def samples_per_second(self) -> float:
+        return self.samples / self.seconds if self.seconds > 0 else 0.0
+
+
 class SlangRenderer:
     """``api``: "vulkan" or "d3d12". Accepts scenes of field instances, materials (Lambert or Principled, no
     emission or subsurface), one optional sun and the constant environment."""
@@ -183,24 +195,17 @@ class SlangRenderer:
                  field_seam: float | None = None, field_ao: bool = False, field_filter: str | None = None,
                  field_lod: bool = False, field_lod_px: float = 1.0):
         from orrunrender import field as F
-        from orrunrender import field_gpu as G
+        from orrunrender import field_layout as G
         from orrunrender import field_tiles as FT
         from orrunrender import principled as P
-        from orrunrender.render import SOBOL_DIRECTIONS
+        from orrunrender.lights import SOBOL_DIRECTIONS
 
-        if scene.meshes or (scene.gaussians is not None and len(scene.gaussians)):
-            raise ValueError("the Slang renderer draws field instances and strands only (no meshes or splats yet)")
-        if getattr(scene, "volumes", None):
-            raise ValueError("the Slang renderer has no volumes yet (FR6)")
-        if any(la.kind != "sun" for la in scene.lamps):
-            raise ValueError("the Slang FR1 core has the sun only (no point, spot or area lamps yet)")
-        for m in scene.materials:
-            if m.is_emissive or m.subsurface > 0 or m.skin is not None:
-                raise ValueError("the Slang FR1 core has no emissive or subsurface materials yet")
+        self._check(scene)
         self.api = api
         self.scene = scene
         self.timings: dict[str, float] = {}
         t_dev = time.perf_counter()
+        self._own_dev = device is None  # a device made here is closed with the renderer (close() / garbage)
         self.dev = dev = device or make_device(api)
         self.timings["device_s"] = time.perf_counter() - t_dev
         self.keep: list = []
@@ -330,7 +335,7 @@ class SlangRenderer:
         insts = np.zeros(len(scene.fields), INST_DT)
         mats = []
         for k, inst in enumerate(scene.fields):
-            # FR8: fine stores leave their surface at 0.05 of their smallest world cell (field_gpu.EPS_CELLS)
+            # FR8: fine stores leave their surface at 0.05 of their smallest world cell (field_layout.EPS_CELLS)
             wcell = inst.bricks.cell_at(0) * float(np.linalg.svd(np.asarray(inst.matrix)[:3, :3], compute_uv=False).min())
             insts[k]["eps"] = min(G.EPS_MAX, G.EPS_CELLS * wcell)
             si = stores[id(inst.bricks)]
@@ -338,6 +343,7 @@ class SlangRenderer:
             m[:3, :] = inst.matrix
             mats.append(m[:3, :])
             insts[k]["store"], insts[k]["mat"] = si, inst.material
+            insts[k]["fx"][0] = k
             insts[k]["nax"] = int(getattr(inst.bricks.channels.get("normal"), "encoding", "") == "normal-axis")
             insts[k]["r"], insts[k]["t0"] = st_r[si], st_t0[si]
             insts[k]["w2o"] = np.linalg.inv(m)[:3, :]
@@ -407,9 +413,11 @@ class SlangRenderer:
         assert len(tab) == 134176 + 3072, "principled table layout changed: update principled.slang OFF_*"
         arrays.update(g_mat_albedo=alb, g_mat_pidx=pidx, g_pmats=pm, g_ptab=tab.astype(np.float32),
                       g_sobol=np.asarray(SOBOL_DIRECTIONS, np.uint32), **tints)
+        self.stores = stores
         st_arr, st_lo, st_hi, self.n_pieces = strand_arrays(list(getattr(scene, "strands", [])))
         arrays.update(st_arr)
         arrays.update(self._shell_arrays(scene))
+        self._extra(scene, arrays, stores)
         self.timings["pack_s"] = time.perf_counter() - t0
         self.nbytes = int(sum(a.nbytes for a in arrays.values()))
         self.np_store = arrays["g_store"]
@@ -419,14 +427,101 @@ class SlangRenderer:
                      for k, v in arrays.items()}
         self.timings["upload_s"] = time.perf_counter() - t0
         t0 = time.perf_counter()
+        self._accel(scene, st_boxes, stores, mats, lv_boxes)
+        # FR8: strand pieces, one BLAS under their own TLAS (masked off when the scene has none)
+        hb, hbuf = _aabb_blas(dev, st_lo, st_hi)
+        self.hair_tlas, hil = _tlas(dev, [hb], [np.eye(4)[:3]], mask=0xFF if self.n_pieces else 0)
+        self.keep += [hbuf, hb, hil]
+        # FR9: posed tets, one BLAS a shell, under their own TLAS (instance k = shell k)
+        self.shell_blas: list = []
+        for k in range(len(self.shells)):
+            self.shell_blas.append(_aabb_blas(dev, *self._tet_boxes(k)))
+        if not self.shells:
+            self.shell_blas.append(_aabb_blas(dev, np.zeros((1, 3)), np.ones((1, 3))))
+        self._shell_tlas()
+        self.timings["bvh_s"] = time.perf_counter() - t0
+        self.flags = {"g_lod": int(bool(field_lod) and bool(lv_boxes)), "g_lod_px": float(field_lod_px),
+                      "g_smooth": 1 if field_normals == "smooth" else 0,
+                      "g_seam": float(G.SEAM if field_seam is None else field_seam),
+                      "g_ao": 1 if field_ao else 0,
+                      "g_filt": G.FILTERS[field_filter or G.FILTER],
+                      "g_mm_unit": 1.0e-3 / float(getattr(scene, "unit_scale", 1.0)), "g_px_angle": 0.0,
+                      "g_n_hero": 0, "g_n_inst": len(scene.fields), "g_use_passes": 0}
+        self.flags.update(getattr(self, "_flags", {}))
+        self.accum = dev.create_buffer(usage=BUF, element_count=self.width * self.height, struct_size=16)
+        self.clear()
+
+        # sun (Scene.with_lamp_geometry: the same parameters the Warp renderer uploads)
+        sun = scene.with_lamp_geometry().sun
+        self.sun = sun
+        t0 = time.perf_counter()
+        prog = self._program()
+        self.kernel = dev.create_compute_kernel(prog)
+        self.timings["compile_s"] = time.perf_counter() - t0
+        # the scene block R: written once here, then bound with one call a dispatch
+        self.res = dev.create_shader_object(spy.ReflectionCursor(prog)["R"])
+        self._fill(spy.ShaderCursor(self.res))
+        # FR4: the real-time block RT (light cache + G-buffer); off for still renders (realtime.RealtimeFrame sets
+        # it). Film mode's program has none.
+        self.rt_obj, self._rt_keep = None, None
+        if self._has_rt:
+            from .realtime import rt_off
+
+            self.rt_obj, self._rt_keep = rt_off(dev, prog)
+        self.prog = prog
+        self.samples = 0
+        self.seconds = 0.0
+
+    def close(self) -> None:
+        """Free the GPU device this renderer made (one passed in stays open). SlangPy keeps every device alive
+        until it is closed, so a renderer that only dropped its reference held ~0.5 GB (lavapipe: host RAM) for
+        the rest of the process."""
+        dev = self.__dict__.pop("dev", None)
+        if dev is not None and self.__dict__.pop("_own_dev", False):
+            self.__dict__.clear()
+            dev.close()
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:  # noqa: BLE001  (interpreter shutdown)
+            pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
+    def _check(self, scene) -> None:
+        """Refuse what this core can't render (FilmRenderer takes full scenes)."""
+        if scene.meshes or (scene.gaussians is not None and len(scene.gaussians)):
+            raise ValueError("the Slang FR1 core renders field instances only (meshes: orrunrender.slang.FilmRenderer)")
+        if any(la.kind != "sun" for la in scene.lamps):
+            raise ValueError("the Slang FR1 core has the sun only (lamps: orrunrender.slang.FilmRenderer)")
+        for m in scene.materials:
+            if m.is_emissive or m.subsurface > 0 or m.skin is not None:
+                raise ValueError("the Slang FR1 core has no emissive or subsurface materials (FilmRenderer has)")
+        if scene.volumes or any(int(getattr(f, "priority", 0)) > 0 for f in scene.fields):
+            raise ValueError("the Slang FR1 core has no volumes or hero instances (FilmRenderer has)")
+
+    def _extra(self, scene, arrays: dict, stores: dict) -> None:
+        """Hook: more scene arrays (FilmRenderer). The base binds the film block's empty defaults."""
+        from .film import empty_arrays
+
+        arrays.update(empty_arrays())
+
+    def _accel(self, scene, st_boxes, stores, mats, lv_boxes) -> None:
+        """BLAS per store (procedural brick boxes) and per uploaded coarse level, TLAS over the field instances.
+        FR5: a field instance is one TLAS entry per uploaded level (id = instance | level << 20, mask MASK_PLAIN
+        for level 0, 1 << (1 + level) for coarse ones: ordinary rays see level 0 only). Shell-carried instances
+        (FR9) are one MASK_SHELL entry: no coarse copies."""
+        dev = self.dev
         blases = []
         for lo, hi in st_boxes:
             b, buf = _aabb_blas(dev, lo, hi)
             blases.append(b)
             self.keep.append(buf)
-        # FR5: a field instance is one TLAS entry per uploaded level (id = instance | level << 20, mask MASK_PLAIN
-        # for level 0, 1 << (1 + level) for coarse ones: ordinary rays see level 0 only). Shell-carried instances
-        # (FR9) are one MASK_SHELL entry: no coarse copies.
         lv_blas = {}
         for (si, lvl), (lo, hi) in lv_boxes.items():
             b, buf = _aabb_blas(dev, lo, hi)
@@ -451,44 +546,11 @@ class SlangRenderer:
         self.il, self.il_entries = il, entries
         self.blases = blases
         self.keep += blases + [il]
-        # FR8: strand pieces, one BLAS under their own TLAS (masked off when the scene has none)
-        hb, hbuf = _aabb_blas(dev, st_lo, st_hi)
-        self.hair_tlas, hil = _tlas(dev, [hb], [np.eye(4)[:3]], mask=0xFF if self.n_pieces else 0)
-        self.keep += [hbuf, hb, hil]
-        # FR9: posed tets, one BLAS a shell, under their own TLAS (instance k = shell k)
-        self.shell_blas: list = []
-        for k in range(len(self.shells)):
-            self.shell_blas.append(_aabb_blas(dev, *self._tet_boxes(k)))
-        if not self.shells:
-            self.shell_blas.append(_aabb_blas(dev, np.zeros((1, 3)), np.ones((1, 3))))
-        self._shell_tlas()
-        self.timings["bvh_s"] = time.perf_counter() - t0
-        self.flags = {"g_lod": int(bool(field_lod) and bool(lv_boxes)), "g_lod_px": float(field_lod_px),
-                      "g_smooth": 1 if field_normals == "smooth" else 0,
-                      "g_seam": float(G.SEAM if field_seam is None else field_seam),
-                      "g_ao": 1 if field_ao else 0,
-                      "g_filt": G.FILTERS[field_filter or G.FILTER]}
-        self.accum = dev.create_buffer(usage=BUF, element_count=self.width * self.height, struct_size=16)
-        self.clear()
 
-        # sun (Scene.with_lamp_geometry: the same parameters the Warp renderer uploads)
-        sun = scene.with_lamp_geometry().sun
-        self.sun = sun
-        t0 = time.perf_counter()
-        prog = dev.load_program("pt.slang", ["pt_main"])
-        self.kernel = dev.create_compute_kernel(prog)
-        self.timings["compile_s"] = time.perf_counter() - t0
-        # the scene block R: written once here, then bound with one call a dispatch
-        self.res = dev.create_shader_object(spy.ReflectionCursor(prog)["R"])
-        self._fill(spy.ShaderCursor(self.res))
-        # FR4: the real-time block RT (light cache + G-buffer); off for still renders (realtime.RealtimeFrame sets it)
-        from .realtime import rt_off
-        self.rt_obj, self._rt_keep = rt_off(dev, prog)
-        self.prog = prog
-        self.samples = 0
-        self.seconds = 0.0
+    def _program(self):
+        return self.dev.load_program("pt.slang", ["pt_main"])
 
-    # -- FR9 shells (field_gpu.FieldUpload._shells / set_shell, render.Renderer.pose_shell) ---------------------
+    # -- FR9 shells (as the retired Warp renderer posed them) ---------------------
     def _shell_arrays(self, scene) -> dict:
         """Shells carrying instances (``FieldInstance.shell``, a ``shell.ShellMap``; instances sharing one ShellMap
         are its group, placed in its rest world by their matrices), checked to hold their stores' surfaces."""
@@ -623,6 +685,8 @@ class SlangRenderer:
         cur["g_accum"] = self.accum
         cur["g_dispatch_w"] = DISPATCH_W
 
+    _has_rt = True  # the program declares the FR4 block RT (pt.slang does, film.slang not)
+
     def _bind(self, cur, frame: dict) -> None:
         cur["R"] = self.res
         cur["RT"] = self.rt_obj
@@ -653,6 +717,17 @@ class SlangRenderer:
         self.seconds += time.perf_counter() - t0
         self.samples += spp
         return self.image() if _image else None
+
+    def render_for(self, seconds: float, seed: int = 0, chunk: int = 4) -> np.ndarray:
+        """Renders until ``seconds`` of wall time have passed (equal-time comparisons)."""
+        t_end = time.perf_counter() + seconds
+        while time.perf_counter() < t_end:
+            self.render(chunk, seed=seed, chunk=chunk, _image=False)
+        return self.image()
+
+    @property
+    def stats(self) -> RenderStats:
+        return RenderStats(self.samples, self.seconds, f"{self.api}:{self.dev.info.adapter_name}")
 
     def image(self) -> np.ndarray:
         a = self.accum.to_numpy().view(np.float32).reshape(self.height, self.width, 4)[..., :3]
@@ -701,10 +776,17 @@ def render_picture(scene, spp: int = 64, seed: int = 0, api: str | None = None, 
     """Render ``scene`` off screen at its camera's size: (h, w, 3) float32 linear Rec.709, row 0 at the top.
     The single call behind thumbnails, playblasts, the glass stage and agent screenshots. A lost device (driver
     reset) is dropped and the frame rendered again on a new one, at most ``retries`` times."""
+    from .film import FilmRenderer
+
+    try:  # the FR1 core when it covers the scene (smaller kernel), else film mode
+        SlangRenderer._check(None, scene)
+        cls = SlangRenderer
+    except ValueError:
+        cls = FilmRenderer
     for attempt in range(retries + 1):
         a, dev = shared_device(api)
         try:
-            return SlangRenderer(scene, a, device=dev, **kw).render(spp, seed=seed)
+            return cls(scene, a, device=dev, **kw).render(spp, seed=seed)
         except RuntimeError:
             if attempt == retries:
                 raise

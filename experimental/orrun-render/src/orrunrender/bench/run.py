@@ -1,6 +1,6 @@
 """Benchmark Orrun Render against Cycles on the same scenes.
 
-    orrunrender-bench --scenes cornell hybrid --res 256 --ref-spp 4096 --seconds 10 --device cuda --out bench/
+    orrunrender-bench --scenes cornell hybrid --res 256 --ref-spp 4096 --seconds 10 --out bench/
 
 For each scene it renders:
 1. a converged Cycles image and a converged Orrun Render image (``--ref-spp`` each), and reports how far
@@ -18,15 +18,10 @@ Spectral (R2), against Mitsuba 3's spectral renderer as ground truth (target 7):
   CIEDE2000 over the 24 patches for Orrun Render's spectral mode, its RGB mode and Cycles (both RGB);
 - the Cornell box in spectral mode: FLIP and brightness against Mitsuba.
 
-Subsurface (R3), the B4 skin scene (a head-sized sphere and a thin ear lit from behind):
-- the mesh version goes through the same Cycles comparison as above (Cycles' Random Walk subsurface);
-- the splat version (closed shells of 2D surfels) is scored against the converged Cycles mesh render by
-  mean CIEDE2000 over the skin pixels (target 4: <= 2), for Orrun Render and for Cycles rendering the
-  same surfels as disc meshes.
+Subsurface (R3): the B4 skin scene (a head-sized sphere and a thin ear lit from behind) goes through the same
+Cycles comparison as above (Cycles' Random Walk subsurface).
 
-Real time (N0, ``--realtime``): frames per second at 1080p with one path per pixel per frame while the
-camera orbits, per-frame FLIP against converged renders of the same views, and how fast a still camera's
-accumulated image reaches FLIP 0.05 (``orrunrender.realtime``).
+Scenes with splats (import/export only) are left out; hair scenes until FR8 runs on Slang.
 
 Writes ``report.json``, ``report.md``, float images (.npy) and side-by-side PNGs to ``--out``.
 """
@@ -43,8 +38,22 @@ from pathlib import Path
 import numpy as np
 
 from .. import metrics as M
-from ..render import Renderer
+from ..slang.film import FilmRenderer
 from . import scenes as S
+
+
+def Renderer(scene, device=None, spectral: bool = False) -> FilmRenderer:  # noqa: N802  (the bench's one renderer)
+    """Orrun Render (Slang film mode). ``device`` is unused: the renderer takes the process's render device."""
+    return FilmRenderer(scene, spectral=spectral)
+
+
+def _supported(scene) -> str | None:
+    """Why Slang film mode can't render ``scene`` (splats are import/export only; hair until FR8 lands), or None."""
+    if scene.gaussians is not None and len(scene.gaussians):
+        return "splats (import/export only)"
+    if getattr(scene, "strands", None):
+        return "strands (FR8 on Slang)"
+    return None
 
 # target bars from the design page
 SPECTRAL_MAX_MEAN_DE = 1.0
@@ -115,52 +124,6 @@ def compare_case(name: str, res: int, ref_spp: int, seconds: float, device: str 
     np.save(out / f"{name}_cycles.npy", ref.image)
     np.save(out / f"{name}_orrun.npy", ours)
     M.write_png(out / f"{name}_orrun_vs_cycles.png", M.to_srgb8(np.concatenate([ours, ref.image], axis=1)))
-    return row
-
-
-def skin_mask(res: int, device: str | None) -> np.ndarray:
-    """Pixels fully covered by skin in the B4 scene (edges excluded)."""
-    from ..scene import Material  # noqa: PLC0415
-
-    scene = S.skin(width=res, height=res, kind="mesh", max_bounces=0)
-    scene.materials = [Material((0, 0, 0), (1, 1, 1) if m.subsurface > 0 else (0, 0, 0)) for m in scene.materials]
-    scene.environment = (0.0, 0.0, 0.0)
-    return Renderer(scene, device=device).render(64, seed=5).mean(-1) > 0.999
-
-
-def skin_splat_case(res: int, ref_spp: int, device: str | None, with_cycles: bool, out: Path) -> dict:
-    ref_path = out / "skin_cycles.npy"
-    if not ref_path.exists():
-        raise RuntimeError("run the skin compare case first (it renders the Cycles mesh reference)")
-    ref = np.load(ref_path)
-    mask = skin_mask(res, device)
-    lab = lambda img: M.srgb_to_lab(img[mask], 1.0)  # noqa: E731  (display white = 1.0, Standard view)
-    scene = S.skin(width=res, height=res, kind="surfel")
-    r = Renderer(scene, device=device)
-    r.render(1)
-    r.reset()
-    ours = r.render(ref_spp, seed=1)
-    row = {"scene": "skin_splat", "res": res, "ref_spp": ref_spp, "surfels": len(scene.gaussians),
-           "skin_pixels": int(mask.sum()), "orrun_seconds": r.stats.seconds,
-           "orrun_spp_per_s": ref_spp / r.stats.seconds}
-    de = M.delta_e2000(lab(ours), lab(ref))
-    row["orrun_mean_de"], row["orrun_p95_de"] = float(de.mean()), float(np.percentile(de, 95))
-    mesh_path = out / "skin_orrun.npy"
-    if mesh_path.exists():
-        de_mesh = M.delta_e2000(lab(np.load(mesh_path)), lab(ref))
-        row["orrun_mesh_mean_de"] = float(de_mesh.mean())
-    if with_cycles:
-        from . import cycles  # noqa: PLC0415
-
-        cy = cycles.render(scene, spp=ref_spp, seed=1)
-        de_c = M.delta_e2000(lab(cy.image), lab(ref))
-        row["cycles_mean_de"], row["cycles_p95_de"] = float(de_c.mean()), float(np.percentile(de_c, 95))
-        row["cycles_seconds"] = cy.seconds
-        np.save(out / "skin_splat_cycles.npy", cy.image)
-        M.write_png(out / "skin_splat_orrun_vs_cycles_vs_mesh.png",
-                    M.to_srgb8(np.concatenate([ours, cy.image, ref], axis=1)))
-    row["pass"] = row["orrun_mean_de"] <= SSS_SPLAT_MAX_DE
-    np.save(out / "skin_splat_orrun.npy", ours)
     return row
 
 
@@ -243,16 +206,6 @@ def report_md(report: dict) -> str:
         nr = f"{r['noise_ratio']:.2f}" if "noise_ratio" in r else "not run"
         lines.append(f"| {r['scene']} | {flip} | {100 * r['brightness_diff']:.2f}% | {r['orrun_spp_per_s']:.1f} | "
                      f"{r['cycles_spp_per_s']:.1f} | {nr} |")
-    if report.get("subsurface"):
-        lines += ["", "Subsurface through splats (B4 skin; CIEDE2000 over skin pixels against the converged Cycles mesh "
-                  "render, mean / 95th percentile; target mean <= 2):", "",
-                  "| Renderer | Splat skin | Mesh skin (noise floor) |", "| --- | --- | --- |"]
-        for r in report["subsurface"]:
-            mesh = f"{r['orrun_mesh_mean_de']:.2f}" if "orrun_mesh_mean_de" in r else "n/a"
-            lines.append(f"| Orrun Render | {r['orrun_mean_de']:.2f} / {r['orrun_p95_de']:.2f} "
-                         f"{'pass' if r['pass'] else 'FAIL'} | {mesh} |")
-            if "cycles_mean_de" in r:
-                lines.append(f"| Cycles (surfels as disc meshes) | {r['cycles_mean_de']:.2f} / {r['cycles_p95_de']:.2f} | 0 (reference) |")
     if report.get("spectral"):
         lines += ["", "Spectral, against Mitsuba 3 (CIEDE2000 over the 24 chart patches, mean / worst; target mean <= 1):", "",
                   "| Scene | Orrun spectral | Orrun RGB | Cycles (RGB) |", "| --- | --- | --- | --- |"]
@@ -271,104 +224,59 @@ def report_md(report: dict) -> str:
         for r in report["skin"]:
             lines.append(f"| {r['scene']} | {r['de']:.2f} {'pass' if r['pass'] else 'FAIL'} | {r['rgb_preview_de']:.2f} | "
                          f"{r['orrun_seconds']:.1f} | {r['mitsuba_seconds']:.1f} |")
-    if report.get("realtime_md"):
-        lines += ["", "Real time: one path per pixel per frame; +cache = N3 glued cache, +denoise = N6 denoiser:", "",
-                  report["realtime_md"]]
-    if report.get("realtime_sweep_md"):
-        lines += ["", "N6 denoiser settings sweep (moving camera only):", "", report["realtime_sweep_md"]]
-    if report.get("chunks"):
-        from .chunks import report_md as chunks_md  # noqa: PLC0415
-
-        lines += ["", chunks_md(report["chunks"])]
+    if report.get("skipped"):
+        lines += ["", "Not run: " + "; ".join(report["skipped"])]
     lines += ["", "| Furnace | Error (target <= 0.5%) |", "| --- | --- |"]
     for f in report["furnace"]:
         lines.append(f"| {f['scene']} | {100 * f['error']:.3f}% {'pass' if f['pass'] else 'FAIL'} |")
     return "\n".join(lines) + "\n"
 
 
-# N6: denoiser settings tried beside the default on the bench (filter width grows with resolution)
-# N7: denoised rows with more cache-update rays per entry (frame time includes them), each with its cache floor
-# N8: defaults are now rays 4, history 8, no feedback, splat smooth read; the rows show what each change does
-# N9 rows: rays 1 (fps), the N8 cache (no young paths, no view-weighted entries), a view point per update ray
-RT_DENOISE_SWEEP = [(" rays 1", {}, 1, {}), (" N8 cache", {}, 4, {"young_cnt": 0, "view_weighted": False}),
-                    (" view point per ray", {}, 4, {"view_weighted": 2})]
-
-
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="orrunrender-bench", description=__doc__.split("\n")[0])
-    ap.add_argument("--scenes", nargs="*", default=["cornell", "hybrid", "skin", "town", "groom", "materials", "lamps"],
-                    choices=["cornell", "hybrid", "skin", "town", "groom", "materials", "lamps"])
+    ap.add_argument("--scenes", nargs="*", default=["cornell", "skin", "groom", "materials", "lamps"],
+                    choices=["cornell", "skin", "groom", "materials", "lamps"])
     ap.add_argument("--res", type=int, default=256)
     ap.add_argument("--ref-spp", type=int, default=16384)
     ap.add_argument("--seconds", type=float, default=1.0, help="equal-time budget per renderer (0 skips it)")
     ap.add_argument("--furnace-spp", type=int, default=256)
-    ap.add_argument("--device", default=None, help="Warp device for Orrun Render (cpu, cuda:0); default: best")
     ap.add_argument("--cycles-device", default="GPU", help="GPU (OptiX first) or CPU")
     ap.add_argument("--no-cycles", action="store_true", help="skip everything that needs Cycles")
     ap.add_argument("--no-spectral", action="store_true", help="skip the Mitsuba 3 spectral checks")
     ap.add_argument("--spectral-spp", type=int, default=4096)
     ap.add_argument("--skin-spp", type=int, default=16384, help="N1 skin slabs, ours (8x8 pixels)")
     ap.add_argument("--skin-mitsuba-spp", type=int, default=65536)
-    ap.add_argument("--realtime", action="store_true", help="run the N0 real-time harness (1080p)")
-    ap.add_argument("--rt-res", default="1920x1080")
-    ap.add_argument("--rt-frames", type=int, default=60)
-    ap.add_argument("--rt-converged-spp", type=int, default=1024)
     ap.add_argument("--out", default="bench-out")
     a = ap.parse_args(argv)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     report = {"machine": f"{platform.node()} {platform.platform()} py{sys.version.split()[0]}",
               "started": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "compare": [], "furnace": [],
-              "spectral": [], "subsurface": []}
-    for kind, alb in (("mesh", 0.8), ("mesh", 1.0), ("gaussian", 0.8), ("gaussian", 1.0), ("surfel", 1.0),
-                      ("hair", 1.0), ("metal", 1.0), ("glass", 1.0), ("plastic", 1.0), ("coat", 1.0), ("sheen", 1.0)):
-        report["furnace"].append(furnace_case(kind, alb, 64, a.furnace_spp, a.device))
+              "spectral": [], "skipped": []}
+    for kind, alb in (("mesh", 0.8), ("mesh", 1.0), ("hair", 1.0), ("metal", 1.0), ("glass", 1.0), ("plastic", 1.0),
+                      ("coat", 1.0), ("sheen", 1.0)):
+        why = _supported(S.furnace(kind, alb, 8, 8))
+        if why:
+            report["skipped"].append(f"furnace {kind}: {why}")
+            continue
+        report["furnace"].append(furnace_case(kind, alb, 64, a.furnace_spp, None))
         print(report["furnace"][-1], flush=True)
     if not a.no_cycles:
         for name in a.scenes:
-            report["compare"].append(compare_case(name, a.res, a.ref_spp, a.seconds, a.device, a.cycles_device, out))
+            why = _supported(S.SCENES[name]())
+            if why:
+                report["skipped"].append(f"{name}: {why}")
+                continue
+            report["compare"].append(compare_case(name, a.res, a.ref_spp, a.seconds, None, a.cycles_device, out))
             print(report["compare"][-1], flush=True)
-        if "skin" in a.scenes:
-            report["subsurface"].append(skin_splat_case(a.res, a.ref_spp, a.device, True, out))
-            print(report["subsurface"][-1], flush=True)
     if not a.no_spectral:
-        report["spectral"] = spectral_cases(a.res // 2, a.spectral_spp, a.device, not a.no_cycles, out)
+        report["spectral"] = spectral_cases(a.res // 2, a.spectral_spp, None, not a.no_cycles, out)
         for r in report["spectral"]:
             print(r, flush=True)
     if not a.no_spectral:
-        report["skin"] = skin_cases(a.skin_spp, a.skin_mitsuba_spp, a.device)
+        report["skin"] = skin_cases(a.skin_spp, a.skin_mitsuba_spp, None)
         for r in report["skin"]:
             print(r, flush=True)
-    if a.realtime:
-        from .. import realtime as RT  # noqa: PLC0415
-
-        w, h = (int(v) for v in a.rt_res.lower().split("x"))
-        reps, sweep = [], []
-        for name in ("skin", "hybrid", "cornell", "lamps"):
-            refs: dict = {}
-            for cache in (False, True):  # N3: the same scene with the glued radiance cache
-                reps.append(RT.measure(S.SCENES[name](), name, w, h, frames=a.rt_frames,
-                                       converged_spp=a.rt_converged_spp, device=a.device, cache=cache,
-                                       refs=refs))
-                print(reps[-1].as_dict(), flush=True)
-            # N6 denoiser: the default settings, then a small sweep (cheap: same references, no still camera)
-            for label, kw, rays, rkw in [("", {}, 4, {})] + RT_DENOISE_SWEEP:
-                if rkw.get("view_weighted") == 2 and name not in ("hybrid", "cornell"):
-                    continue  # the scenes it was tuned on
-                rep = RT.measure(S.SCENES[name](), name, w, h, frames=a.rt_frames, converged_spp=a.rt_converged_spp,
-                                 device=a.device, cache=True, refs=refs, denoise=kw or True, label=label,
-                                 still_frames=0, scored_frames=3, cache_rays=rays, floor=not label,
-                                 renderer_kw=rkw)
-                (reps if not label else sweep).append(rep)
-                print(rep.as_dict(), flush=True)
-        report["realtime"] = [r.as_dict() for r in reps]
-        report["realtime_sweep"] = [r.as_dict() for r in sweep]
-        report["realtime_md"] = RT.report_md(reps)
-        report["realtime_sweep_md"] = RT.report_md(sweep)
-        from .chunks import chunk_bench  # noqa: PLC0415  (S2: chunk cost per frame, swap vs full rebuild)
-
-        report["chunks"] = chunk_bench(device=a.device, width=w, height=h)
-        print(report["chunks"], flush=True)
     (out / "report.json").write_text(json.dumps(report, indent=1))
     (out / "report.md").write_text(report_md(report))
     print(report_md(report))

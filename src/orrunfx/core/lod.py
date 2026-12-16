@@ -23,7 +23,8 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from . import native
-from .chunks import CHUNK
+
+CHUNK = 1 << 16  # points per chunk (chunks.CHUNK; kept here so reading stores needs no Warp import)
 
 FANOUT = 8  # smallest chunk: a chunk must hold at least one octree split
 

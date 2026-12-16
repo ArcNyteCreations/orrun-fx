@@ -23,7 +23,7 @@ import numpy as np
 from .. import metrics as M
 from ..field import BrickSet, from_arrays
 from ..principled import Principled
-from ..render import Renderer
+from ..slang.film import FilmRenderer
 from ..scene import Camera, Scene, quat_from_axis_angle
 
 DATA = Path(__file__).resolve().parents[3] / "tests" / "data"
@@ -51,16 +51,14 @@ def scene_for(name: str, res: int, material: str, bricks: BrickSet | None = None
     return s
 
 
-def render_case(scene: Scene, spp: int, device: str | None, seed: int = 3, **kw) -> np.ndarray:
-    r = Renderer(scene, device=device, **kw)
+def render_case(scene: Scene, spp: int, device: str | None = None, seed: int = 3, **kw) -> np.ndarray:
+    r = FilmRenderer(scene, **kw)
     return r.render(spp, seed=seed)
 
 
 def first_hit_mask(scene: Scene, device: str | None) -> np.ndarray:
     """Which pixel centres hit the object (one ray per pixel, no jitter)."""
-    import warp as wp  # noqa: PLC0415
-
-    from .. import field_gpu as G  # noqa: PLC0415
+    from ..slang.probe import trace_rays  # noqa: PLC0415
 
     cam = scene.camera
     pos, right, up, fwd = cam.basis()
@@ -72,32 +70,8 @@ def first_hit_mask(scene: Scene, device: str | None) -> np.ndarray:
     d = fwd + gx[..., None] * right + gy[..., None] * up
     d = (d / np.linalg.norm(d, axis=-1, keepdims=True)).reshape(-1, 3)
     o = np.broadcast_to(pos, d.shape)
-    if scene.fields:
-        up_ = G.FieldUpload(scene.fields, wp.get_device(device))
-        t, _, _ = G.trace_rays(up_, o, d, device=device)
-        return np.isfinite(t).reshape(cam.height, cam.width)
-    v, tr, _ = scene.merged_triangles()
-    mesh = wp.Mesh(points=wp.array(v.astype(np.float32), dtype=wp.vec3, device=device),
-                   indices=wp.array(tr.astype(np.int32).ravel(), dtype=int, device=device))
-    return _mesh_mask(mesh, o, d, device).reshape(cam.height, cam.width)
-
-
-def _mesh_mask(mesh, o, d, device):
-    import warp as wp  # noqa: PLC0415
-
-    @wp.kernel
-    def k(m: wp.uint64, o: wp.array(dtype=wp.vec3), d: wp.array(dtype=wp.vec3), out: wp.array(dtype=int)):
-        i = wp.tid()
-        q = wp.mesh_query_ray(m, o[i], d[i], 1.0e30)
-        out[i] = 0
-        if q.result:
-            out[i] = 1
-
-    oo = wp.array(np.asarray(o, np.float32), dtype=wp.vec3, device=device)
-    dd = wp.array(np.asarray(d, np.float32), dtype=wp.vec3, device=device)
-    out = wp.zeros(len(d), dtype=int, device=device)
-    wp.launch(k, dim=len(d), inputs=[mesh.id, oo, dd, out], device=device)
-    return out.numpy() > 0
+    t, _, _ = trace_rays(scene, o, d)
+    return np.isfinite(t).reshape(cam.height, cam.width)
 
 
 def field_vs_mesh(name: str, mesh, res: int = 256, spp: int = 256, device: str | None = None,

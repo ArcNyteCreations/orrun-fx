@@ -1,11 +1,9 @@
-"""Orrun Render (experimental): one path tracer for Gaussian splats and polygon meshes.
-
-Kept apart from the rest of Orrun FX on purpose: nothing in ``orrunfx`` imports this package until it
-has proved itself (see README.md and the design page).
+"""Orrun Render: the path tracer on the unified field, written in Slang (orrunrender.slang: Vulkan ships, the same
+shaders compile for D3D12, Mesa lavapipe is the software fallback). This package also holds its scene description,
+brick-store readers, materials, spectra and the benchmark scenes. The Warp renderer it was ported from is retired.
 """
 
-from .render import Renderer, render
 from .scene import Camera, Gaussians, Material, Mesh, Scene
 
-__all__ = ["Camera", "Gaussians", "Material", "Mesh", "Renderer", "Scene", "render"]
-__version__ = "0.1.0"
+__all__ = ["Camera", "Gaussians", "Material", "Mesh", "Scene"]
+__version__ = "0.2.0"

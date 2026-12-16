@@ -1,0 +1,180 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// First-hit data passes for render_layers (orrunrender/aov.py's aov_kernel, line for line; no splats or hair):
+// coverage, depth, normal, position, the colour passes (Cycles' closure weight x albedo), AO, smoke alpha over the
+// sky, Cryptomatte ids per sample and the FR4 motion of field instances. The camera ray and the AO ray share ONE
+// trace call site (the driver inlines each call site).
+
+import res;
+import sampler;
+import field;
+import principled;
+import lights;
+import scene;
+import volume;
+
+struct AovRes
+{
+    StructuredBuffer<int> tri_obj;        // global triangle -> mesh object
+    StructuredBuffer<float4> to_prev;     // field instance i: world now -> world at the previous frame, rows 3i..3i+2
+    StructuredBuffer<float4> to_next;
+    RWStructuredBuffer<float> hits;
+    RWStructuredBuffer<float> depth;
+    RWStructuredBuffer<float> ao;
+    RWStructuredBuffer<float> vol_a;
+    RWStructuredBuffer<float4> normal;
+    RWStructuredBuffer<float4> position;
+    RWStructuredBuffer<float4> albedo;
+    RWStructuredBuffer<float4> gloss;
+    RWStructuredBuffer<float4> trans;
+    RWStructuredBuffer<float4> pos_prev;
+    RWStructuredBuffer<float4> pos_next;
+    RWStructuredBuffer<int> obj_ids;      // (chunk, npix)
+    RWStructuredBuffer<int> mat_ids;
+};
+
+struct AovFrame
+{
+    float4 cam_pos;    // w: tan(fov / 2)
+    float4 cam_right;  // w: AO distance
+    float4 cam_up;
+    float4 cam_fwd;
+    int width;
+    int height;
+    int sample0;
+    int n_samples;
+    int seed;
+    int n_mesh_obj;
+    int has_vol;
+    int pad;
+};
+
+ParameterBlock<AovRes> A;
+uniform ConstantBuffer<AovFrame> g_aov;
+
+void add3(RWStructuredBuffer<float4> b, int i, float3 v) { b[i] = b[i] + float4(v, 0.0); }
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void aov_main(uint3 tid: SV_DispatchThreadID)
+{
+    AovFrame fr = g_aov;
+    int width = fr.width;
+    int height = fr.height;
+    int npix = width * height;
+    int pix = int(tid.y * R.g_dispatch_w + tid.x);
+    if (pix >= npix) return;
+    int px = pix % width;
+    int py = pix / width;
+    float aspect = float(height) / float(width);
+    float tan_half = fr.cam_pos.w;
+    float3 cam_pos = fr.cam_pos.xyz;
+    float3 cam_fwd = fr.cam_fwd.xyz;
+    float ao_dist = fr.cam_right.w;
+    for (int s = 0; s < fr.n_samples; s++)
+    {
+        uint rng = rand_init(uint(fr.seed + 7919), uint((fr.sample0 + s) * npix + pix));
+        float sx = (float(px) + randf(rng)) / float(width) * 2.0 - 1.0;
+        float sy = 1.0 - (float(py) + randf(rng)) / float(height) * 2.0;
+        float3 d = normalize(cam_fwd + fr.cam_right.xyz * (sx * tan_half) + fr.cam_up.xyz * (sy * tan_half * aspect));
+        A.obj_ids[s * npix + pix] = -1;
+        A.mat_ids[s * npix + pix] = -1;
+        float3 ro = cam_pos;
+        float3 rd = d;
+        float tmax = 1.0e30;
+        for (int k = 0; k < 2; k++)  // k = 0 the camera ray, k = 1 the AO ray
+        {
+            rng = rand_pcg(rng);  // trace(..., wp.randi(rng), ...)
+            Hit h = scene_query(ro, rd, RAY_EPS, tmax, 0);
+            if (k == 1)
+            {
+                if (h.kind == 0) A.ao[pix] = A.ao[pix] + 1.0;
+                break;
+            }
+            if (h.kind == 0)
+            {
+                if (fr.has_vol != 0)  // FR6: smoke in front of the sky counts in alpha by its opacity (as Cycles)
+                {
+                    float4 tv = vol_shadow(cam_pos, d, 1.0e30, vol_col4(float4(0.0), 0), vol_k4(float4(0.0), 0),
+                                           randi(rng));
+                    A.vol_a[pix] = A.vol_a[pix] + 1.0 - clamp((tv.x + tv.y + tv.z) / 3.0, 0.0, 1.0);
+                }
+                break;
+            }
+            float3 x = cam_pos + h.t * d;
+            float3 n = h.normal;
+            FieldShade fs;
+            fs.ok = 0;
+            fs.inst = -1;
+            int m;
+            if (h.kind == 1)
+            {
+                m = R.g_tris[h.prim].w;
+                A.obj_ids[s * npix + pix] = A.tri_obj[h.prim];
+            }
+            else  // FR1: a field instance; its object id comes after the meshes'
+            {
+                m = R.g_inst[h.prim].mat;
+                A.obj_ids[s * npix + pix] = fr.n_mesh_obj + h.prim;
+            }
+            A.mat_ids[s * npix + pix] = m;
+            float3 alb = R.g_mat_albedo[m].xyz;
+            int pid = R.g_mat_pidx[m];
+            float sssw = R.g_mat_sss[m].x;
+            if (h.kind == 3)
+            {
+                fs = field_shade(h.prim, h.fb, h.fp, h.fn, h.normal);  // FR2: the field's tiles
+                if (fs.ok == 1) alb = shade_colour(fs, alb);
+            }
+            int back = 0;
+            if (dot(n, d) > 0.0)
+            {
+                n = -n;
+                back = 1;
+            }
+            float3 ng = n;
+            if (h.kind == 3)  // FR3: the surface actually hit (new rays leave on its side); the smooth or tile normal shades
+            {
+                FieldNormals fnr = field_normals(h.fg, h.normal, fs, d);
+                ng = fnr.ng;
+                n = fnr.n;
+            }
+            if (pid >= 0)  // colour passes, as Cycles' surface_shader_diffuse / _glossy / _transmission
+            {
+                PMat pm = R.g_pmats[pid];
+                if (fs.ok == 1)
+                {
+                    float2 rmv = shade_roughmetal(fs, pm.roughness, pm.metallic);
+                    pm.roughness = rmv.x;
+                    pm.metallic = rmv.y;
+                }
+                Closures cl = closures_setup(pm, c4(alb), R.g_p_spec[pid], R.g_p_coat[pid], R.g_p_sheen[pid], sssw, n,
+                                             -d, back);
+                add3(A.albedo, pix, cl.col_d.xyz);
+                add3(A.gloss, pix, cl.col_g.xyz);
+                add3(A.trans, pix, cl.col_t.xyz);
+            }
+            else
+                add3(A.albedo, pix, alb);
+            A.hits[pix] = A.hits[pix] + 1.0;
+            A.depth[pix] = A.depth[pix] + dot(x - cam_pos, cam_fwd);
+            add3(A.normal, pix, n);
+            add3(A.position, pix, x);
+            float3 xp = x;  // FR4: where the point is at the previous / next frame (a field instance with motion carries it)
+            float3 xn = x;
+            if (h.kind == 3)
+            {
+                float4 x1 = float4(x, 1.0);
+                int r = 3 * h.prim;
+                xp = float3(dot(A.to_prev[r], x1), dot(A.to_prev[r + 1], x1), dot(A.to_prev[r + 2], x1));
+                xn = float3(dot(A.to_next[r], x1), dot(A.to_next[r + 1], x1), dot(A.to_next[r + 2], x1));
+            }
+            add3(A.pos_prev, pix, xp);
+            add3(A.pos_next, pix, xn);
+            float u1 = randf(rng);  // render.py draws them left to right
+            float u2 = randf(rng);
+            ro = x + ng * RAY_EPS;
+            rd = onb_cosine(ng, u1, u2);
+            tmax = ao_dist;
+        }
+    }
+}

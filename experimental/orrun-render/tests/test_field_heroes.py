@@ -2,10 +2,7 @@
 inside its cover box, blended across the box's inner band (w = smoothstep(inside / band)). field_store is the CPU
 reference; the GPU walk must stop on its blended surface."""
 import numpy as np
-import pytest
 
-from orrunrender import Camera, Renderer, Scene
-from orrunrender import field_gpu as G
 from orrunrender import field_store as FS
 from orrunrender.bench import scenes as S
 
@@ -30,47 +27,3 @@ def test_cpu_blend_follows_the_spec():
     assert list(who) == [1, 0, 0]  # material pick: the hero from w >= 0.5
 
 
-@pytest.mark.parametrize("r_hero", [1.06, 1.25])  # 1.25: the hero stands out past the body's bricks
-def test_gpu_hits_lie_on_the_blended_surface(device, r_hero):
-    asm = _assembly(r_hero=r_hero)
-    sc = Scene()
-    asm.add_to(sc)
-    assert sc.fields[1].priority == 1 and sc.fields[0].priority == 0
-    xs = np.linspace(-0.93, 0.93, 160) + 0.0013  # off the brick planes (rays lying in one can slip through)
-    o = np.stack([xs, np.full_like(xs, 3.0), np.full_like(xs, 0.1)], 1)
-    d = np.tile([0.0, -1.0, 0.0], (len(xs), 1))
-    t = G.trace_rays(G.FieldUpload(sc.fields, device), o, d, device=device)[0]
-    assert np.isfinite(t).all()
-    x = o + d * t[:, None]
-    # 1/20 of the hero's cell; where a store has no level-0 brick both sides read its coarser levels (the GPU's
-    # coarse aprons are f16: 1/4 cell)
-    assert np.abs(asm.distance(x)).max() < (1e-3 if r_hero < 1.1 else 5e-3)
-    w = asm.hero_weight(x, 1)
-    assert ((w > 0) & (w < 1)).sum() > 10 and (w == 0).sum() > 10
-    if r_hero < 1.1:
-        assert (w == 1).sum() > 10  # all three regions
-    assert (x[:, 1] > 0).all()  # never the far side
-
-
-def test_heroes_must_not_overlap_and_field_instances_refuses():
-    asm = _assembly()
-    with pytest.raises(ValueError, match="add_to"):
-        asm.field_instances()
-    sc = Scene()
-    asm.add_to(sc)
-    sc.add_field("hand2", sc.fields[1].bricks, 0, None, (2, (0.0, 0.0, 0.0, 0.5, 1.2, 0.5), 0.1))
-    with pytest.raises(ValueError, match="overlap"):
-        G.FieldUpload(sc.fields, "cpu")
-
-
-def test_hero_scene_renders_and_round_trips(tmp_path):
-    asm = _assembly()
-    sc = Scene(camera=Camera(position=(0, 4, 0.2), target=(0, 0, 0.2), fov_deg=35, width=12, height=12))
-    sc.environment = (1.0, 1.0, 1.0)
-    asm.add_to(sc)
-    sc.save(tmp_path / "h")
-    back = Scene.load(tmp_path / "h")
-    assert back.fields[1].priority == 1 and back.fields[1].band == pytest.approx(0.15)
-    a = Renderer(sc, device="cpu").render(4, seed=1)
-    b = Renderer(back, device="cpu").render(4, seed=1)
-    assert np.array_equal(a, b) and 0 < a.mean() < 1

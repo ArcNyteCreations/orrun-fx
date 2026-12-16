@@ -1,17 +1,21 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""FR1 path tracer core: Slang (Vulkan and D3D12, one source) against Orrun Render's Warp renderer on the 4090.
+"""The Slang renderer (Vulkan and D3D12, one source) on the 4090. The Warp renderer it was ported from is retired;
+its pictures are frozen in tests/data/warp_ref (tests/warp_ref.py).
 
-    python bench.py OUT [--apis vulkan,d3d12] [--only flip,speed,compile,qt,host,app]
+    python bench.py OUT [--apis vulkan,d3d12] [--only flip,film,speed,compile,qt,host,app]
 
-- flip: FR1 hard/smooth x diffuse/glossy, FR2 tiles (baked U0 hard), FR3 golden store (sharp edges, 3-level page
-  tables), FR8 strands (groom on a field head, white tuft furnace, vellus at finger macro), FR9 posed finger
-  (diffuse, glossy) through its shell. Reference = Warp at REF_SPP. Noise floor = FLIP(Warp at SPP, other seed). Slang at SPP (other seed)
-  must sit within it. Same-seed FLIP (Slang vs Warp, same sample streams) shows the port is the same renderer.
+- flip: tests/test_slang.py's FR1-FR3 and film cases on this GPU (same seed against the frozen Warp pictures; the
+  hardware driver draws the same sample streams as lavapipe), plus FR1 hard/smooth x diffuse/glossy, FR2 tiles,
+  the FR3 golden store, FR8 strands and the FR9 posed finger at SPP as pictures, and D3D12 against Vulkan with
+  the same seed.
+- film: FR6 film mode (slang.FilmRenderer) pictures: meshes + emissive triangles, the five lamp kinds over
+  Principled, a field skin ball (SSS walk, f16 skin tiles), a blackbody volume, and spectral; D3D12 against Vulkan
+  with the same seed; film ms/spp on the 1080p skin ball.
 - speed: end-to-end paths per second at 1920x1080 (camera ray, shading, sun NEE + shadow ray, 3 bounces), best
   of 5 batches of 16 spp: FR1 hard glossy (1 object), 10,000 instances (mixed Lambert / metal), FR8 groom
   (20,000 Catmull-Rom strands on a field head) and FR9 posed finger (0.25 mm store bent through its shell).
 - compile: cold (fresh caches and a salted program no cache has seen) and warm, process start to first frame, in
-  subprocesses; Warp with an empty kernel cache.
+  subprocesses.
 - qt: 1080p in a native child QWidget's swapchain, 1 spp a frame (moving camera: accumulation reset each frame).
 - host: SlangPy host costs (frame recording, buffer upload/streaming, BLAS/TLAS builds, instance writes).
 - app: headless render_picture, device rebuild after close (device-lost stand-in).
@@ -23,6 +27,7 @@ import argparse
 import json
 import math
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -34,7 +39,7 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]  # repository root
-RES, SPP, REF_SPP = 512, 256, 4096
+RES, SPP = 512, 256
 W, H = 1920, 1080
 
 
@@ -114,73 +119,6 @@ def instanced_scene(n_side=100, w=W, h=H, seed=1):
     return s
 
 
-def _warp_source_hash() -> str:
-    """Hash of the Warp renderer's sources (orrunrender/*.py outside slang/ and bench/): a reference image is
-    reused only while the renderer that drew it is unchanged."""
-    import hashlib
-
-    import orrunrender
-
-    root = Path(orrunrender.__file__).parent
-    h = hashlib.sha256()
-    for f in sorted(root.rglob("*.py")):
-        rel = f.relative_to(root).as_posix()
-        if rel.startswith(("slang/", "bench/")):
-            continue
-        h.update(rel.encode() + b"\0" + f.read_bytes())
-    return h.hexdigest()[:16]
-
-
-def warp_render(scene, spp, seed, case=None, **kw):
-    """Warp's picture. With ``case`` and SLANG_BENCH_REF_CACHE set (the 4090 PC keeps that folder between runs,
-    pods restore it from the Actions cache), the picture is reused while the Warp sources are unchanged: Warp is the
-    frozen oracle, and its compiles plus reference renders took 2.7 h of one run after FR6/FR9 grew its kernels.
-
-    SLANG_BENCH_REF_OPT=N (pods) draws the picture with Warp compiled at -ON in a child process: -O1 compiles in
-    minutes where the default -O3 took 76 min on a cold 4090, and gives the same picture up to float rounding. The
-    child keeps that build away from the speed section, whose Warp timings stay at -O3."""
-    cache = os.environ.get("SLANG_BENCH_REF_CACHE")
-    opt = os.environ.get("SLANG_BENCH_REF_OPT", "")
-    f = None
-    if case and cache:
-        import hashlib
-        import pickle
-
-        key = hashlib.sha256(pickle.dumps((scene, spp, seed, sorted(kw.items())))).hexdigest()[:16]
-        f = Path(cache) / _warp_source_hash() / f"{case}_{key}{f'_O{int(opt)}' if opt else ''}.npy"
-        if f.exists():
-            return np.load(f)
-        if opt:
-            f.parent.mkdir(parents=True, exist_ok=True)
-            with tempfile.TemporaryDirectory() as td:
-                job = Path(td) / "job.pkl"
-                job.write_bytes(pickle.dumps((scene, spp, seed, kw)))
-                subprocess.run([sys.executable, __file__, "_warp_ref", str(job), str(f), str(int(opt))], check=True)
-            return np.load(f)
-    from orrunrender.render import Renderer
-
-    img = Renderer(scene, device="cuda:0", **kw).render(spp, seed=seed)
-    if f is not None:
-        f.parent.mkdir(parents=True, exist_ok=True)
-        np.save(f, np.asarray(img))
-    return img
-
-
-def warp_ref_child(job: str, out: str, opt: str) -> None:
-    """``bench.py _warp_ref JOB OUT N``: one Warp reference picture with Warp compiled at -ON (see warp_render)."""
-    import pickle
-
-    import warp as wp
-
-    wp.config.optimization_level = int(opt)
-    from orrunrender.render import Renderer
-
-    scene, spp, seed, kw = pickle.loads(Path(job).read_bytes())
-    tmp = Path(out).with_suffix(".part.npy")
-    np.save(tmp, np.asarray(Renderer(scene, device="cuda:0", **kw).render(spp, seed=seed)))
-    tmp.replace(out)  # whole pictures only: a run cut by its timeout leaves no half-written cache file
-
-
 def slang_render(scene, api, spp, seed, **kw):
     from orrunrender.slang import SlangRenderer
 
@@ -204,9 +142,41 @@ def posed_scene(glossy=False, res=RES, w=None, h=None):
 
 
 # -- flip ------------------------------------------------------------------------------------------------------
-def bench_flip(apis, out: Path) -> list:
+def frozen_checks() -> dict:
+    """tests/test_slang.py's same-seed checks against the frozen Warp pictures, on this machine's GPU."""
+    tests = HERE.parents[1] / "tests"
+    cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(tests / "test_slang.py"), "-k",
+           "warp or film"]
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=3600, env=os.environ.copy(), cwd=tests.parent)
+    tail = [ln for ln in p.stdout.splitlines() if ln.strip()][-12:]
+    last = tail[-1] if tail else ""
+    passed = re.search(r"(\d+) passed", last)
+    failed = [ln.split(" - ")[0].replace("FAILED ", "") for ln in p.stdout.splitlines() if ln.startswith("FAILED")]
+    return {"returncode": p.returncode, "summary": last, "failed": failed, "passed": int(passed.group(1)) if passed else 0,
+            "tail": tail if p.returncode else []}
+
+
+def _cross_api(row, apis, render):
+    """D3D12 (or another API) against Vulkan, same seed: one source, the same picture."""
+    base = None
+    for api in apis:
+        try:
+            img = render(api)
+            if base is None:
+                base = img
+            else:
+                row[f"{api}_vs_{apis[0]}_max_abs"] = float(np.abs(img - base).max())
+                row[f"{api}_vs_{apis[0]}_ties"] = float((np.abs(img - base).max(-1) > 1e-3).mean())
+        except Exception as e:  # noqa: BLE001
+            row[f"{api}_error"] = f"{type(e).__name__}: {e}"
+            traceback.print_exc()
+
+
+def bench_flip(apis, out: Path) -> dict:
     from orrunrender import metrics as M
 
+    res = {"frozen": frozen_checks()}
+    log("frozen", res["frozen"])
     cases = [(f"fr1_{n}_{m}", (lambda n=n, m=m: fr1_scene(n, m)), {}) for n in ("hard", "smooth")
              for m in ("diffuse", "glossy")]
     cases += [("fr2_tiles_hard", tiles_scene, {}), ("fr3_golden_edges", golden_scene, {})]
@@ -217,28 +187,115 @@ def bench_flip(apis, out: Path) -> list:
         row = {"case": name}
         try:
             sc = make()
-            ref = warp_render(sc, REF_SPP, 3, case=name, **kw)
-            w11 = warp_render(sc, SPP, 11, case=name, **kw)
-            w3 = warp_render(sc, SPP, 3, case=name, **kw)
-            row["warp_noise_floor"] = M.flip(w11, ref)
-            M.write_png(out / f"{name}_warp.png", M.to_srgb8(w11))
-            for api in apis:
-                try:
-                    s11 = slang_render(sc, api, SPP, 11, **kw)
-                    s3 = slang_render(sc, api, SPP, 3, **kw)
-                    row[f"{api}_vs_ref"] = M.flip(s11, ref)
-                    row[f"{api}_same_seed"] = M.flip(s3, w3)
-                    row[f"{api}_max_abs_same_seed"] = float(np.abs(s3 - w3).max())
-                    M.write_png(out / f"{name}_{api}.png", M.to_srgb8(s11))
-                except Exception as e:  # noqa: BLE001
-                    row[f"{api}_error"] = f"{type(e).__name__}: {e}"
-                    traceback.print_exc()
+
+            def render(api, sc=sc, kw=kw, name=name):
+                img = slang_render(sc, api, SPP, 3, **kw)
+                M.write_png(out / f"{name}_{api}.png", M.to_srgb8(img))
+                return img
+
+            _cross_api(row, apis, render)
         except Exception as e:  # noqa: BLE001
             row["error"] = f"{type(e).__name__}: {e}"
             traceback.print_exc()
         log("flip", row)
         rows.append(row)
-    return rows
+    res["rows"] = rows
+    return res
+
+
+# -- film (FR6) ------------------------------------------------------------------------------------------------
+FILM_RES = 256
+
+
+def skin_ball_scene(w=FILM_RES, h=FILM_RES):
+    """A 7 cm field ball: a fair-skin material under dark-skin f16 tiles, a sun and a soft point lamp."""
+    from orrunrender import field_tiles as FT
+    from orrunrender.bench import scenes as S
+    from orrunrender.scene import Camera, Scene, quat_from_axis_angle
+    from orrunrender.skin import PRESETS
+
+    s = Scene(camera=Camera(position=(0.05, -0.32, 0.06), target=(0, 0, 0), fov_deg=30, width=w, height=h),
+              environment=(0.05, 0.055, 0.06), max_bounces=8)
+    s.unit_scale = 1.0
+    s.add_lamp("sun", power=3.0, rotation=tuple(quat_from_axis_angle([1.0, 0.4, 0.0], math.radians(50))),
+               angle=math.radians(3.0))
+    s.add_lamp("point", power=2.0, position=(-0.25, -0.2, 0.15), radius=0.05)
+    m = s.add_material(albedo=(0.8, 0.6, 0.5), skin=PRESETS["fair"])
+    bs = S.field_sphere((0, 0, 0), 0.07, 0.07 / 24)
+    p, n = FT.surface_samples(bs, 1)
+    t = PRESETS["dark"]
+    for name, v in (("skin_epi", (t.melanin, t.eumelanin, t.epidermis_mm)),
+                    ("skin_derm", (t.blood, t.oxygenation, t.scatter))):
+        FT.bake(bs, FT.TileChannel(name, "f16", 8, "skin", v), lambda q, _n, v=v: np.tile(v, (len(q), 1)), p, n)
+    s.add_field("ball", bs, m)
+    return s
+
+
+def volume_scene(res=FILM_RES):
+    from orrunrender.scene import Camera, Scene
+    from orrunrender.volume import Grid, Volume
+
+    tiles = np.array([[i, j, k] for i in range(2) for j in range(2) for k in range(2)])
+    g = Grid(tiles, np.full((8, 8, 8, 8), 0.5, np.float32), 0.0625, (-0.5 + 0.03125,) * 3)
+    s = Scene(camera=Camera(position=(0, -3, 0), target=(0, 0, 0), fov_deg=30, width=res, height=res))
+    s.materials[0].albedo = (0, 0, 0)
+    s.environment = (0.2, 0.2, 0.2)
+    s.add_volume(Volume(g, color=(0.8, 0.7, 0.6), blackbody=0.5, temperature=1200.0))
+    return s
+
+
+def film_cases():
+    from orrunrender.bench import scenes as S
+
+    return [("film_cornell", lambda: S.cornell(FILM_RES, FILM_RES, 8), {}),
+            ("film_lamps", lambda: S.lamps(FILM_RES * 3 // 2, FILM_RES, 8), {}),
+            ("film_skin_ball", skin_ball_scene, {}),
+            ("film_volume", volume_scene, {}),
+            ("film_spectral_skin_ball", skin_ball_scene, {"spectral": True}),
+            ("film_spectral_cornell", lambda: S.cornell(FILM_RES, FILM_RES, 8), {"spectral": True})]
+
+
+def bench_film(apis, out: Path) -> dict:
+    """Film pictures at SPP, D3D12 against Vulkan with the same seed, and film ms/spp on the 1080p skin ball. (The
+    same-seed check against the frozen Warp pictures is in the flip section.)"""
+    from orrunrender import metrics as M
+    from orrunrender.slang import FilmRenderer
+
+    rows = []
+    for name, make, kw in film_cases():
+        row = {"case": name}
+        try:
+            sc = make()
+
+            def render(api, sc=sc, kw=kw, name=name):
+                img = FilmRenderer(sc, api, **kw).render(SPP, seed=3)
+                M.write_png(out / f"{name}_{api}.png", M.to_srgb8(img))
+                return img
+
+            _cross_api(row, apis, render)
+        except Exception as e:  # noqa: BLE001
+            row["error"] = f"{type(e).__name__}: {e}"
+            traceback.print_exc()
+        log("film", row)
+        rows.append(row)
+    speed = {"case": "film_skin_ball_1080p"}
+    try:
+        sc = skin_ball_scene(W, H)
+        for api in apis:
+            try:
+                f = FilmRenderer(sc, api)
+                f.render(16, seed=1, _image=False)
+                t = _best(lambda: f.render(16, seed=1, _image=False))
+                speed[f"{api}_ms_per_spp"] = t / 16 * 1e3
+                f = None
+            except Exception as e:  # noqa: BLE001
+                speed[f"{api}_error"] = f"{type(e).__name__}: {e}"
+                traceback.print_exc()
+    except Exception as e:  # noqa: BLE001
+        speed["error"] = f"{type(e).__name__}: {e}"
+        traceback.print_exc()
+    log("film_speed", speed)
+    return {"rows": rows, "speed": speed}
 
 
 def _groom_1080p():
@@ -258,7 +315,6 @@ def _best(fn, reps=5):
 
 
 def bench_speed(apis) -> list:
-    from orrunrender.render import Renderer
     from orrunrender.slang import SlangRenderer
 
     rows = []
@@ -272,12 +328,6 @@ def bench_speed(apis) -> list:
             npix = sc.camera.width * sc.camera.height
             row["instances"] = len(sc.fields)
             row["strands"] = int(sum(len(st) for st in getattr(sc, "strands", [])))
-            r = Renderer(sc, device="cuda:0")
-            r.render(16, seed=1, _image=False)
-            t = _best(lambda: r.render(16, seed=1, _image=False))
-            row["warp_mpaths_s"] = npix * 16 / t / 1e6
-            row["warp_ms_per_spp"] = t / 16 * 1e3
-            r = None  # free the Warp renderer before the Slang runs
             for api in apis:
                 try:
                     s = SlangRenderer(sc, api)
@@ -285,7 +335,6 @@ def bench_speed(apis) -> list:
                     t = _best(lambda: s.render(16, seed=1, _image=False))
                     row[f"{api}_mpaths_s"] = npix * 16 / t / 1e6
                     row[f"{api}_ms_per_spp"] = t / 16 * 1e3
-                    row[f"{api}_x_warp"] = row[f"{api}_mpaths_s"] / row["warp_mpaths_s"]
                     row[f"{api}_setup"] = s.timings
                     s = None
                 except Exception as e:  # noqa: BLE001
@@ -303,22 +352,12 @@ def bench_speed(apis) -> list:
 def compile_child(kind: str, api: str, cache: str, salt: int | None) -> None:
     t0 = time.perf_counter()
     sc = fr1_scene("hard", "glossy", res=256)
-    if kind == "warp":
-        import warp as wp
+    from orrunrender.slang import SlangRenderer, make_device
 
-        wp.config.kernel_cache_dir = cache
-        wp.init()
-        from orrunrender.render import Renderer
-
-        t1 = time.perf_counter()
-        Renderer(sc, device="cuda:0").render(1, seed=0)
-    else:
-        from orrunrender.slang import SlangRenderer, make_device
-
-        t1 = time.perf_counter()
-        dev = make_device(api, cache=Path(cache), salt=salt)
-        r = SlangRenderer(sc, api, device=dev)
-        r.render(1, seed=0)
+    t1 = time.perf_counter()
+    dev = make_device(api, cache=Path(cache), salt=salt)
+    r = SlangRenderer(sc, api, device=dev)
+    r.render(1, seed=0)
     t2 = time.perf_counter()
     print("COMPILE " + json.dumps({"to_first_frame_s": t2 - t1, "process_s": t2 - t0}), flush=True)
 
@@ -344,17 +383,6 @@ def bench_compile(apis) -> dict:
             res[f"{api}_cold"] = _run_child("slang", api, td, salt)
             res[f"{api}_warm"] = _run_child("slang", api, td, salt)
         log("compile", {api: [res[f"{api}_cold"], res[f"{api}_warm"]]})
-    if os.environ.get("SLANG_BENCH_WARP_COMPILE") != "1":
-        # Warp's cold compile is only a comparison number (3 s in runs 1-2; FR6/FR9 kernels can take 20 min cold
-        # on a 4090 pod), so it is opt-in rather than risked on every run of the one 4090 PC.
-        return res
-    with tempfile.TemporaryDirectory() as td:
-        try:
-            res["warp_cold"] = _run_child("warp", "-", td, timeout=3000)
-        except subprocess.TimeoutExpired:
-            res["warp_cold"] = {"error": "over 3000 s"}
-        res["warp_warm"] = _run_child("warp", "-", td)
-    log("compile", {"warp": [res["warp_cold"], res["warp_warm"]]})
     return res
 
 
@@ -548,13 +576,10 @@ def main(argv=None) -> None:
         kind, api, cache, salt = argv[1:5]
         compile_child(kind, api, cache, None if int(salt) < 0 else int(salt))
         return
-    if argv and argv[0] == "_warp_ref":
-        warp_ref_child(*argv[1:4])
-        return
     ap = argparse.ArgumentParser()
     ap.add_argument("out", type=Path)
     ap.add_argument("--apis", default="vulkan,d3d12")
-    ap.add_argument("--only", default="flip,speed,compile,qt,host,app")
+    ap.add_argument("--only", default="flip,film,speed,compile,qt,host,app")
     a = ap.parse_args(argv)
     a.out.mkdir(parents=True, exist_ok=True)
     apis = a.apis.split(",")
@@ -562,7 +587,7 @@ def main(argv=None) -> None:
     for part in a.only.split(","):
         t0 = time.perf_counter()
         try:
-            report[part] = globals()[f"bench_{part}"](apis, a.out) if part == "flip" else globals()[f"bench_{part}"](apis)
+            report[part] = globals()[f"bench_{part}"](apis, a.out) if part in ("flip", "film") else globals()[f"bench_{part}"](apis)
         except Exception as e:  # noqa: BLE001
             report[part] = {"error": f"{type(e).__name__}: {e}"}
             traceback.print_exc()

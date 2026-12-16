@@ -1,0 +1,288 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Lights of the film kernel, line for line as render.py: emissive triangles picked by power over squared distance
+// (up to LOCAL_LIGHTS_MAX) or down the N2b light tree, the sun (a cone of directions), point/spot/area lamps as
+// one-sided emissive meshes (Scene.with_lamp_geometry) with Cycles' spot falloff, and the MIS pdfs of all of them.
+
+import res;
+import sampler;
+
+static const int LOCAL_LIGHTS_MAX = 64;
+static const float LIGHTS_PI = 3.14159265358979;
+
+float3 tri_v(int t, int k)
+{
+    int4 tr = R.g_tris[t];
+    int i = k == 0 ? tr.x : (k == 1 ? tr.y : tr.z);
+    return R.g_verts[i].xyz;
+}
+
+// wp.mesh_query_ray's normal: the unit cross of the triangle's edges (winding side, not turned to the ray)
+float3 tri_normal(int t)
+{
+    float3 a = tri_v(t, 0);
+    return normalize(cross(tri_v(t, 1) - a, tri_v(t, 2) - a));
+}
+
+// Single exit on purpose: Slang's optimiser has miscompiled early returns in functions inlined into loops (FR1's
+// ix_find; here the light-tree walk crashed lavapipe with some lanes of the group finished)
+float light_weight(float3 x, float3 n, int li)
+{
+    float3 a = tri_v(li, 0);
+    float3 b = tri_v(li, 1);
+    float3 c3 = tri_v(li, 2);
+    float3 c = (a + b + c3) / 3.0;
+    float3 v = c - x;
+    float d2 = max(dot(v, v), R.g_tri_area[li]);
+    float hemi = dot(v, n) <= 0.0 ? 0.1 : 1.0;
+    float pmf = R.g_tri_pmf[li];
+    float w = abs(pmf) * hemi / d2;
+    if (pmf < 0.0 && dot(cross(b - a, c3 - a), v) >= 0.0) w = 0.0;  // one-sided lamp facing away
+    return w;
+}
+
+float node_importance(int k, float3 x, float3 n)
+{
+    int a = R.g_lt_link[k].x;
+    float imp = 0.0;
+    if (a < 0)
+        imp = light_weight(x, n, R.g_light_tri[-1 - a]);
+    else
+    {
+        float3 lo = R.g_lt_lo[k].xyz;
+        float3 hi = R.g_lt_hi[k].xyz;
+        float3 c = (lo + hi) * 0.5;
+        float r = length(hi - lo) * 0.5;
+        float3 v = c - x;
+        float d2 = dot(v, v);
+        if (d2 <= r * r)
+            imp = R.g_lt_power[k] / max(r * r, 1.0e-12);
+        else
+        {
+            float dist = sqrt(d2);
+            float cos_t = clamp(dot(n, v) / dist, -1.0, 1.0);
+            float theta = acos(cos_t) - asin(min(r / dist, 1.0));
+            float cos_b = 1.0;
+            if (theta > 0.0) cos_b = cos(min(theta, LIGHTS_PI));
+            imp = R.g_lt_power[k] * max(cos_b, 0.1) / d2;
+        }
+    }
+    return imp;
+}
+
+struct LightPick
+{
+    int tri;
+    float pmf;
+};
+
+LightPick pick_light(float u, float3 x, float3 n, int n_lights)
+{
+    LightPick lp;
+    if (n_lights > LOCAL_LIGHTS_MAX)
+    {
+        int k = 0;
+        float pmf = 1.0;
+        float uu = u;
+        bool walking = true;
+        // a uniform trip count, predicated (no data-dependent exit): Mesa lavapipe (25.2) crashed on the per-lane exit
+        // when only some lanes of a group walked the tree
+        int steps = R.g_lamps[0].lt_depth;
+        for (int depth = 0; depth < steps; depth++)
+        {
+            int2 ab = R.g_lt_link[k].xy;
+            walking = walking && ab.x >= 0;
+            if (walking)
+            {
+                float wa = node_importance(ab.x, x, n);
+                float wb = node_importance(ab.y, x, n);
+                float pa = 0.5;
+                if (wa + wb > 0.0) pa = wa / (wa + wb);
+                if (uu < pa)
+                {
+                    uu = uu / pa;
+                    pmf = pmf * pa;
+                    k = ab.x;
+                }
+                else
+                {
+                    uu = (uu - pa) / max(1.0 - pa, 1.0e-12);
+                    pmf = pmf * (1.0 - pa);
+                    k = ab.y;
+                }
+                uu = min(uu, 0.99999994);
+            }
+        }
+        lp.tri = R.g_light_tri[-1 - R.g_lt_link[k].x];
+        lp.pmf = pmf;
+        return lp;
+    }
+    float total = 0.0;
+    for (int k = 0; k < n_lights; k++) total += light_weight(x, n, R.g_light_tri[k]);
+    lp.tri = R.g_light_tri[n_lights - 1];
+    lp.pmf = 0.0;
+    if (total <= 0.0) return lp;
+    float target = u * total;
+    float acc = 0.0;
+    lp.pmf = light_weight(x, n, lp.tri) / total;
+    for (int k = 0; k < n_lights; k++)
+    {
+        float w = light_weight(x, n, R.g_light_tri[k]);
+        acc += w;
+        if (target < acc)
+        {
+            lp.tri = R.g_light_tri[k];
+            lp.pmf = w / total;
+            return lp;
+        }
+    }
+    return lp;
+}
+
+// The probability that pick_light at (x, n) chooses triangle li (MIS on BSDF hits)
+float light_pmf(float3 x, float3 n, int li, int n_lights)
+{
+    if (n_lights > LOCAL_LIGHTS_MAX)
+    {
+        int k = R.g_lt_leaf_of[R.g_lt_light_of_tri[li]];
+        float pmf = 1.0;
+        bool walking = true;
+        int steps = R.g_lamps[0].lt_depth;  // uniform trip count, as pick_light
+        for (int depth = 0; depth < steps; depth++)
+        {
+            int q = R.g_lt_link[k].z;
+            walking = walking && q >= 0;
+            if (walking)
+            {
+                int2 ab = R.g_lt_link[q].xy;
+                float wa = node_importance(ab.x, x, n);
+                float wb = node_importance(ab.y, x, n);
+                float pa = 0.5;
+                if (wa + wb > 0.0) pa = wa / (wa + wb);
+                pmf = k == ab.x ? pmf * pa : pmf * (1.0 - pa);
+                k = q;
+            }
+        }
+        return pmf;
+    }
+    float total = 0.0;
+    for (int k = 0; k < n_lights; k++) total += light_weight(x, n, R.g_light_tri[k]);
+    if (total <= 0.0) return 0.0;
+    return light_weight(x, n, li) / total;
+}
+
+struct LampSample
+{
+    float3 o;     // shadow ray origin
+    float3 wi;
+    float dist;
+    float pdf;    // solid-angle pdf including the pick; 0 = no sample
+    int m;        // emitting material, -1 = the sun
+    float f;      // spot falloff (1 for everything else)
+};
+
+float spot_factor(int m, float3 x)
+{
+    float4 a = R.g_spot_a[m];
+    if (a.w < -1.5) return 1.0;
+    float4 b = R.g_spot_b[m];
+    float3 v = normalize(x - b.xyz);
+    float t = (dot(v, a.xyz) - a.w) * b.w;
+    if (t <= 0.0) return 0.0;
+    if (t >= 1.0) return 1.0;
+    return t * t * (3.0 - 2.0 * t);
+}
+
+// One next-event sample: the sun (chance p_sun) or an emissive triangle picked at (origin, n_pick). The shadow ray
+// starts at ``back`` when the light lies behind ``n_side`` (pass n_side = 0 to never switch).
+LampSample sample_lamp(float4 ul, float3 origin, float3 back, float3 n_side, float3 n_pick)
+{
+    LampInfo la = R.g_lamps[0];
+    LampSample ls;
+    ls.pdf = 0.0;
+    ls.f = 1.0;
+    ls.m = -1;
+    ls.o = origin;
+    ls.wi = float3(0.0, 0.0, 1.0);
+    ls.dist = 0.0;
+    float u = ul.z;
+    float ps = 0.0;
+    bool use_sun = false;
+    if (la.sun_on != 0)
+    {
+        ps = la.p_sun;
+        if (u < ps)
+        {
+            use_sun = true;
+            u = u / ps;
+        }
+        else
+            u = min((u - ps) / (1.0 - ps), 0.99999994);
+    }
+    if (use_sun)
+    {
+        float3 wi = sample_cone(la.sun_dir.xyz, la.sun_dir.w, ul.x, ul.y);
+        if (dot(wi, n_side) < 0.0) ls.o = back;
+        ls.wi = wi;
+        ls.dist = 1.0e20;
+        ls.pdf = ps * la.sun_rgb.w;
+        return ls;
+    }
+    if (la.n_lights == 0) return ls;
+    LightPick lpick = pick_light(u, origin, n_pick, la.n_lights);
+    if (lpick.pmf <= 0.0) return ls;
+    int li = lpick.tri;
+    float3 a = tri_v(li, 0);
+    float3 b = tri_v(li, 1);
+    float3 c = tri_v(li, 2);
+    float r1 = sqrt(ul.x);
+    float r2 = ul.y;
+    float3 y = a * (1.0 - r1) + b * (r1 * (1.0 - r2)) + c * (r1 * r2);
+    if (dot(y - origin, n_side) < 0.0) ls.o = back;
+    float3 wi = y - ls.o;
+    float dist = length(wi);
+    if (dist <= 0.0) return ls;
+    wi = wi / dist;
+    float3 nl = normalize(cross(b - a, c - a));
+    float cos_l = dot(nl, wi);
+    if (R.g_tri_pmf[li] < 0.0 && cos_l >= 0.0) return ls;  // behind a one-sided lamp
+    cos_l = abs(cos_l);
+    if (cos_l <= 1.0e-8) return ls;
+    int m = R.g_tris[li].w;
+    float f = spot_factor(m, ls.o);
+    if (f <= 0.0) return ls;
+    ls.wi = wi;
+    ls.dist = dist;
+    ls.m = m;
+    ls.f = f;
+    ls.pdf = lpick.pmf * (1.0 - ps) / R.g_tri_area[li] * dist * dist / cos_l;
+    return ls;
+}
+
+float3 lamp_le(LampSample ls)
+{
+    if (ls.m < 0) return R.g_lamps[0].sun_rgb.xyz;
+    return R.g_mat_emit[ls.m].xyz * ls.f;
+}
+
+int lamp_lg(int m)
+{
+    if (m < 0) return R.g_lamps[0].sun_lg;
+    return R.g_mat_info[m].x;
+}
+
+// MIS weight of a BSDF ray that reached the sun (power heuristic against its NEE pdf)
+float sun_mis(int bounce, float pdf_bsdf)
+{
+    if (bounce == 0) return 1.0;
+    LampInfo la = R.g_lamps[0];
+    float pl = la.p_sun * la.sun_rgb.w;
+    return pdf_bsdf * pdf_bsdf / (pdf_bsdf * pdf_bsdf + pl * pl);
+}
+
+// The NEE pdf (solid angle) of reaching emissive triangle li from o with the BSDF ray (render.py's pdf_l)
+float tri_light_pdf(float3 o, float3 n_prev, int li, float t, float cos_l)
+{
+    LampInfo la = R.g_lamps[0];
+    return (1.0 - la.p_sun * float(la.sun_on)) * light_pmf(o, n_prev, li, la.n_lights) / R.g_tri_area[li] * t * t
+           / max(cos_l, 1.0e-8);
+}
