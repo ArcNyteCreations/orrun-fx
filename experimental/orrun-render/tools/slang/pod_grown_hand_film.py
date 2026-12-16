@@ -165,7 +165,7 @@ def main() -> None:
         )
 
 
-CHUNK = int(os.environ.get("GROWN_FILM_CHUNK", "4"))
+CHUNK = int(os.environ.get("GROWN_FILM_CHUNK", "1" if os.name == "nt" else "4"))  # Windows: one sample a dispatch
 
 
 def _log_picture(name: str) -> None:
