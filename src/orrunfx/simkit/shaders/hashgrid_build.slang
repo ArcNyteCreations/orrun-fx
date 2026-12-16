@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Building a hashgrid.slang grid (simkit.prims.HashGrid records: clear, keys, radix sort, ranges).
+import grid;
 import hashgrid;
 
 struct BuildArgs
@@ -28,8 +29,9 @@ HashGrid grid()
 }
 
 [shader("compute")][numthreads(256, 1, 1)]
-void hg_clear(uint3 t: SV_DispatchThreadID)
+void hg_clear(uint3 t_g: SV_GroupID, uint3 t_l: SV_GroupThreadID)
 {
+    uint3 t = uint3(thread_flat(t_g, t_l, 256), 0, 0);
     int i = int(t.x);
     if (i >= b.cells) return;
     b.cell_starts[i] = 0;
@@ -37,8 +39,9 @@ void hg_clear(uint3 t: SV_DispatchThreadID)
 }
 
 [shader("compute")][numthreads(256, 1, 1)]
-void hg_keys(uint3 t: SV_DispatchThreadID)
+void hg_keys(uint3 t_g: SV_GroupID, uint3 t_l: SV_GroupThreadID)
 {
+    uint3 t = uint3(thread_flat(t_g, t_l, 256), 0, 0);
     int i = int(t.x);
     if (i >= b.n) return;
     float3 p = float3(b.points[3 * i], b.points[3 * i + 1], b.points[3 * i + 2]);
@@ -47,8 +50,9 @@ void hg_keys(uint3 t: SV_DispatchThreadID)
 }
 
 [shader("compute")][numthreads(256, 1, 1)]
-void hg_ranges(uint3 t: SV_DispatchThreadID)
+void hg_ranges(uint3 t_g: SV_GroupID, uint3 t_l: SV_GroupThreadID)
 {
+    uint3 t = uint3(thread_flat(t_g, t_l, 256), 0, 0);
     int i = int(t.x);
     if (i >= b.n) return;
     uint c = b.keys[i];
