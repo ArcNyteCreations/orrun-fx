@@ -47,7 +47,7 @@ WN = B3 + 32
 CHANNELS = ("colour", "roughmetal", "occlusion", "normal")  # field_layout.CHANNELS
 WIDTHS = (3, 2, 1, 2)  # values each channel gives the network (colour rgb, roughness metal, occlusion, normal xy)
 TEXEL_BYTES = 14  # the texel tier in VRAM: RGBA8 + roughness, metal, occlusion, normal x, y as f16
-VERSION = 1  # of the bake (cache key)
+VERSION = 2  # of the bake (cache key); 2: trained at any in-tile point against the bilinear read
 ROW = 2097152  # ntc_train.slang ROW
 
 
@@ -234,6 +234,44 @@ def mlp(w: dict, x: np.ndarray) -> np.ndarray:
     h1 = np.maximum(x @ f["W1"].T + f["b1"], 0.0)
     h2 = np.maximum(h1 @ f["W2"].T + f["b2"], 0.0)
     return 1.0 / (1.0 + np.exp(-(h2 @ f["W3"].T + f["b3"])))
+
+
+def bilinear_read(tgt: np.ndarray, r: int, nbt: np.ndarray, t: np.ndarray, uv: np.ndarray) -> np.ndarray:
+    """(m, 8) the full tier's bilinear read of the texels (``targets`` rows) at in-tile ``uv`` of tiles ``t``, across
+    brick borders (tile_read's "bilinear" filter): what the network learns at every point."""
+    grid = [tgt.reshape(-1, r, r, OUT)]
+    t = np.asarray(t, np.int64)
+    out = np.zeros((len(t), OUT))
+    x = uv[:, 0] * r - 0.5
+    y = uv[:, 1] * r - 0.5
+    fx, fy = np.floor(x), np.floor(y)
+    tx, ty = x - fx, y - fy
+    for q in range(4):
+        ix = fx.astype(np.int64) + (q & 1)
+        iy = fy.astype(np.int64) + (q >> 1)
+        du, dv = np.floor_divide(ix, r), np.floor_divide(iy, r)
+        tt = nbt[t, (dv + 1) * 3 + du + 1].astype(np.int64)
+        lx, ly = ix - du * r, iy - dv * r
+        miss = tt < 0
+        tt = np.where(miss, t, tt)
+        lx = np.where(miss, np.clip(ix, 0, r - 1), lx)
+        ly = np.where(miss, np.clip(iy, 0, r - 1), ly)
+        w = (tx if q & 1 else 1 - tx) * (ty if q >> 1 else 1 - ty)
+        out += w[:, None] * grid[0][tt, ly, lx]
+    return out
+
+
+def score_between(model: NtcModel, tgt: np.ndarray, chw: np.ndarray, nbt: np.ndarray, n: int = 200_000,
+                  seed: int = 0) -> dict:
+    """``score`` at random points inside the tiles (not texel centres), against the full tier's bilinear read."""
+    rng = np.random.default_rng(seed)
+    t = rng.integers(0, model.ntiles, n)
+    uv = rng.random((n, 2))
+    out = {}
+    dec = np.concatenate([decode_reference(model, nbt, t[k:k + 50_000], uv[k:k + 50_000]) for k in range(0, n, 50_000)])
+    ref = bilinear_read(tgt, model.r, nbt, t, uv)
+    out.update(score(dec, ref, chw))
+    return out
 
 
 def dequantise(model: NtcModel) -> list:
@@ -475,6 +513,7 @@ def model_for(bs, dev, cfg: TrainSettings | None = None, level: int = 0, log=lam
         return NtcModel.load(p)
     model = NtcTrainer(dev).train(tgt, chw, r, nbt, cfg, log)
     model.info.update(score(decode_gpu(dev, model, nbt), tgt, chw))
+    model.info["between"] = score_between(model, tgt, chw, nbt)
     if use_cache:
         p.parent.mkdir(parents=True, exist_ok=True)
         model.save(p)

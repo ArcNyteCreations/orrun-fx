@@ -33,20 +33,22 @@ def ntc_gate(rows) -> list[str]:
         if row.get("error"):
             bad.append(f"ntc {k}: {row['error']}")
             continue
-        nq, hq = row.get("neural") or {}, row.get("half_res") or {}
-        for ch, floor in g["min_db"].items():
-            db = nq.get(f"psnr_{ch}")
-            if db is None or db < floor:
-                bad.append(f"ntc {k}: {ch} {db} dB (floor {floor})")
-        for ch, db in nq.items():
-            if ch.startswith("psnr_") and hq.get(ch) is not None and db < hq[ch] + g["over_half_res_db"]:
-                bad.append(f"ntc {k}: {ch} {db} dB, half-res tiles {hq[ch]} (+{g['over_half_res_db']} wanted)")
-        if (nq.get("normal_deg_mean") or 99) > g["normal_deg_mean"]:
-            bad.append(f"ntc {k}: normal error {nq.get('normal_deg_mean')} deg (budget {g['normal_deg_mean']})")
+        # at texel centres and between them (a bake that learned the centres alone drew a grid: run 49740552263)
+        for where in ("", "_between"):
+            nq, hq = row.get(f"neural{where}") or {}, row.get(f"half_res{where}") or {}
+            for ch, floor in g["min_db"].items():
+                db = nq.get(f"psnr_{ch}")
+                if db is None or db < floor:
+                    bad.append(f"ntc {k}{where}: {ch} {db} dB (floor {floor})")
+            for ch, db in nq.items():
+                if ch.startswith("psnr_") and hq.get(ch) is not None and db < hq[ch] + g["over_half_res_db"]:
+                    bad.append(f"ntc {k}{where}: {ch} {db} dB, half-res tiles {hq[ch]} (+{g['over_half_res_db']} wanted)")
+            if (nq.get("normal_deg_mean") or 99) > g["normal_deg_mean"]:
+                bad.append(f"ntc {k}{where}: normal error {nq.get('normal_deg_mean')} deg (budget {g['normal_deg_mean']})")
         bpt = (row.get("bytes_per_texel") or {}).get("neural")
         if bpt is None or bpt > g["bytes_per_texel"]:
             bad.append(f"ntc {k}: {bpt} bytes a texel (budget {g['bytes_per_texel']})")
-        for mode in ("fr1", "film"):
+        for mode in ("fr1", "film", "closeup"):
             f = row.get(f"{mode}_flip")
             if f is None or f > g["flip"] or row.get(f"{mode}_neural_ntc_mode", 0) == 0:
                 bad.append(f"ntc {k}: {mode} FLIP {f} against full tiles (budget {g['flip']}) "

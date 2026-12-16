@@ -10,8 +10,9 @@ Two test stores, both a rounded box with a dome (about 5,000 level-0 bricks at r
 
 For each it bakes the full schedule (ntc.TrainSettings) and measures, against the store's own texels:
 
-- quality: PSNR per channel and the normal's angle error, neural against half-resolution tiles (each tile 2 x 2
-  averaged, read back bilinear: the tier the neural one replaces, 3.5 bytes a texel in VRAM);
+- quality: PSNR per channel and the normal's angle error, at the texel centres and at random points between them
+  (against the full tier's bilinear read), neural against half-resolution tiles (each tile 2 x 2 averaged, read
+  bilinear: the tier the neural one replaces, 3.5 bytes a texel in VRAM);
 - memory: the renderer's scene bytes, full against neural;
 - speed: ms/spp at 1920 x 1080 (sun, glossy, 3 bounces), full against neural with cooperative vectors and with
   plain loops;
@@ -122,19 +123,27 @@ def make_store(kind: str, per_cell: int = 2) -> F.BrickSet:
 
 
 def half_res(tgt: np.ndarray, r: int) -> np.ndarray:
-    """Each tile's texels 2 x 2 averaged, then read back bilinear inside the tile (clamped): the half-resolution
-    texel tier at its texel centres."""
+    """Each tile's texels 2 x 2 averaged: the half-resolution texel tier ((ntiles * (r/2)^2, 8), 3.5 bytes a texel
+    in VRAM), read like any tiles (ntc.bilinear_read at r / 2)."""
     t = tgt.reshape(-1, r, r, tgt.shape[-1])
     h = r // 2
-    lo = t.reshape(-1, h, 2, h, 2, t.shape[-1]).mean((2, 4))
-    c = (np.arange(r) + 0.5) / 2 - 0.5
-    i0 = np.clip(np.floor(c).astype(int), 0, h - 1)
-    i1 = np.clip(i0 + 1, 0, h - 1)
-    f = np.clip(c - np.floor(c), 0, 1)
-    f = np.where(np.floor(c) < 0, 0.0, f)
-    rows = lo[:, i0] * (1 - f)[None, :, None, None] + lo[:, i1] * f[None, :, None, None]
-    out = rows[:, :, i0] * (1 - f)[None, None, :, None] + rows[:, :, i1] * f[None, None, :, None]
-    return out.reshape(tgt.shape)
+    return t.reshape(-1, h, 2, h, 2, t.shape[-1]).mean((2, 4)).reshape(-1, tgt.shape[-1])
+
+
+def half_res_scores(tgt: np.ndarray, chw: np.ndarray, r: int, nbt: np.ndarray, n: int = 200_000) -> tuple:
+    """The half-resolution tier at the texel centres and at random in-tile points (as ntc.score_between)."""
+    from ..slang import ntc as N
+
+    hr = half_res(tgt, r)
+    i = np.arange(len(tgt))
+    t, uv = N.texel_uv(r, i)
+    centres = N.score(np.concatenate([N.bilinear_read(hr, r // 2, nbt, t[k:k + 500_000], uv[k:k + 500_000])
+                                      for k in range(0, len(t), 500_000)]), tgt, chw)
+    rng = np.random.default_rng(0)
+    t = rng.integers(0, len(nbt), n)
+    uv = rng.random((n, 2))
+    between = N.score(N.bilinear_read(hr, r // 2, nbt, t, uv), N.bilinear_read(tgt, r, nbt, t, uv), chw)
+    return centres, between
 
 
 VIEWS = {"overview": ((1.6, -1.5, 1.2), (0.0, 0.0, 0.1), 34.0),
@@ -203,7 +212,8 @@ def run(kind: str, out: Path, settings=None, spp: int = 256, res: int = 768, log
     finally:
         dev.close()
     row["neural"] = N.score(dec, tgt, chw)
-    row["half_res"] = N.score(half_res(tgt, r), tgt, chw)
+    row["neural_between"] = model.info.get("between")
+    row["half_res"], row["half_res_between"] = half_res_scores(tgt, chw, r, nbt)
     row["bytes_per_texel"] = {"full": N.TEXEL_BYTES, "half_res": N.TEXEL_BYTES / 4,
                               "neural": round(model.nbytes() / (model.ntiles * r * r), 4)}
     row["model"] = {k: v for k, v in model.info.items() if k != "losses"}

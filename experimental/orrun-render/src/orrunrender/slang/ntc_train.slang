@@ -47,10 +47,10 @@ uint pcg(uint v)
 
 float rnd(uint a, uint b) { return float(pcg(a ^ pcg(b)) >> 8) * (1.0 / 16777216.0); }
 
-// One grid's 4 taps (latent float index of channel 0, weight): field.slang ntc_grid with the neighbour table
-void taps(int g, int nc, int t, float2 uv, out int at[4], out float aw[4])
+// A grid's 4 bilinear taps (float index of channel 0, weight) at in-tile uv: field.slang ntc_grid (and tile_read's
+// bilinear filter) with the neighbour table. Latent grid g: res g_res[g], base g_lat0[g]; the texels: res g_r, base 0.
+void taps(int res, int base, int nc, int t, float2 uv, out int at[4], out float aw[4])
 {
-    int res = g_res[g];
     float x = uv.x * float(res) - 0.5;
     float y = uv.y * float(res) - 0.5;
     float fx = floor(x);
@@ -74,7 +74,7 @@ void taps(int g, int nc, int t, float2 uv, out int at[4], out float aw[4])
             lx = clamp(ix, 0, res - 1);
             ly = clamp(iy, 0, res - 1);
         }
-        at[q] = g_lat0[g] + ((tt * res + ly) * res + lx) * nc;
+        at[q] = base + ((tt * res + ly) * res + lx) * nc;
         aw[q] = ((q & 1) == 1 ? tx : 1.0 - tx) * ((q >> 1) == 1 ? ty : 1.0 - ty);
     }
 }
@@ -95,7 +95,7 @@ void features(int t, float2 uv, uint s, out float f[NTC_IN], out int at[12], out
     {
         int a[4];
         float w[4];
-        taps(g, nc[g], t, uv, a, w);
+        taps(g_res[g], g_lat0[g], nc[g], t, uv, a, w);
         for (int q = 0; q < 4; q++)
         {
             at[g * 4 + q] = a[q];
@@ -134,8 +134,21 @@ void forward(float f[NTC_IN], out float h1[NTC_H], out float h2[NTC_H], out floa
 
 int2 texel_at(int i) { return int2(i % g_r, (i / g_r) % g_r); }
 
-// One batch sample: a random texel, forward, backward; activations and deltas out for the weight GEMMs, latent
-// gradients scattered (atomics)
+// The full tier's value at in-tile uv: the bilinear read of the texels across brick borders (tile_read, filter
+// "bilinear"); what the network learns everywhere in the tile, not only at texel centres (between them, a network
+// trained on centres alone drew a grid: 4090 run 49740552263).
+void target(int t, float2 uv, out float y[NTC_OUT])
+{
+    int a[4];
+    float w[4];
+    taps(g_r, 0, NTC_OUT, t, uv, a, w);
+    for (int c = 0; c < NTC_OUT; c++) y[c] = 0.0;
+    for (int q = 0; q < 4; q++)
+        for (int c = 0; c < NTC_OUT; c++) y[c] += w[q] * g_tgt[a[q] + c];
+}
+
+// One batch sample: a random point in a random tile, forward, backward; activations and deltas out for the weight
+// GEMMs, latent gradients scattered (atomics)
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void fwd_bwd(uint3 tid: SV_DispatchThreadID)
@@ -144,7 +157,10 @@ void fwd_bwd(uint3 tid: SV_DispatchThreadID)
     if (s >= g_batch) return;
     int i = int(min(uint(float(g_n) * rnd(uint(s), g_seed)), uint(g_n - 1)));
     int t = i / (g_r * g_r);
-    float2 uv = (float2(texel_at(i)) + 0.5) / float(g_r);
+    float2 uv = (float2(texel_at(i)) + float2(rnd(uint(s), g_seed ^ 0x9E3779B9u), rnd(uint(s), g_seed ^ 0x85EBCA6Bu)))
+                / float(g_r);
+    float y[NTC_OUT];
+    target(t, uv, y);
     float f[NTC_IN];
     int at[12];
     float aw[12];
@@ -158,7 +174,7 @@ void fwd_bwd(uint3 tid: SV_DispatchThreadID)
     float loss = 0.0;
     for (int c = 0; c < NTC_OUT; c++)
     {
-        float e = o[c] - g_tgt[i * NTC_OUT + c];
+        float e = o[c] - y[c];
         float w = g_chw[c];
         loss += w * e * e;
         d3[c] = 2.0 * w * e * o[c] * (1.0 - o[c]) / float(g_batch * NTC_OUT);
