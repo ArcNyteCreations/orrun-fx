@@ -23,12 +23,17 @@ LINE = 60_000  # base64 characters per log line
 
 
 def _install() -> None:
+    if sys.platform.startswith("linux"):  # a pod's image lacks Qt's system libraries; Windows (Obelisk) has them
+        _apt()
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-e", str(ROOT)], check=True)
+
+
+def _apt() -> None:
     sudo = [] if os.geteuid() == 0 else (["sudo", "-n"] if shutil.which("sudo") else [])
     libs = ["libegl1", "libgl1", "libxkbcommon0", "libxkbcommon-x11-0", "libfontconfig1", "libdbus-1-3",
             "libglib2.0-0"]
     subprocess.run([*sudo, "apt-get", "-o", "Acquire::Retries=3", "install", "-y", "-qq", "--no-install-recommends",
                     *libs], check=False)
-    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-e", str(ROOT)], check=True)
 
 
 def _wait(app, seconds: float, until=None) -> None:
