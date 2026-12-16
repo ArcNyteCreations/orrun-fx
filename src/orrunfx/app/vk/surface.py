@@ -338,29 +338,34 @@ class VkSurfaceWidget(QWidget):
         self.frame_ms = (time.perf_counter() - t0) * 1e3
         self.frame_done(self.frame_ms)
 
-    def bench_glass(self, n: int = 20, warm: int = 200) -> float | None:
-        """GPU ms of the chrome composed ``n`` times back to back over the last frame in one submission (timing runs
-        only): the glass's cost with the GPU busy, as at a steady frame rate. ``warm`` untimed composes go first in
-        the same submission so the GPU leaves its idle clocks (a light view alone never ramps them: on the 4090 the
-        same glass is 0.1 ms under load and ~2 ms at idle clocks)."""
+    def bench_glass(self, n: int = 20, warm: int = 200, rounds: int = 3) -> float | None:
+        """GPU ms of the chrome composed ``n`` times back to back over the last frame (timing runs only): the
+        glass's cost with the GPU busy, as at a steady frame rate. Each round submits ``warm`` untimed composes then
+        ``n`` timed ones, so the GPU leaves its idle clocks (a light view alone never ramps them: on the 4090 the
+        same glass is 0.06 ms at working clocks and 1-2 ms at idle ones); the best round is returned, since the
+        first after idle can still be ramping."""
         tex = getattr(self, "_last_scene", None)
         if tex is None:
             return None
         import slangpy as spy
 
         dev = self.device
-        pool = dev.create_query_pool(type=spy.QueryType.timestamp, count=2)
-        enc = dev.create_command_encoder()
-        for _ in range(warm):
-            self._compose_chrome(enc, tex)
-        enc.write_timestamp(pool, 0)
-        for _ in range(n):
-            self._compose_chrome(enc, tex)
-        enc.write_timestamp(pool, 1)
-        dev.submit_command_buffer(enc.finish())
-        dev.wait()
-        t0, t1 = pool.get_timestamp_results(0, 2)
-        return (t1 - t0) * 1e3 / n
+        best = None
+        for _ in range(rounds):
+            pool = dev.create_query_pool(type=spy.QueryType.timestamp, count=2)
+            enc = dev.create_command_encoder()
+            for _ in range(warm):
+                self._compose_chrome(enc, tex)
+            enc.write_timestamp(pool, 0)
+            for _ in range(n):
+                self._compose_chrome(enc, tex)
+            enc.write_timestamp(pool, 1)
+            dev.submit_command_buffer(enc.finish())
+            dev.wait()
+            t0, t1 = pool.get_timestamp_results(0, 2)
+            ms = (t1 - t0) * 1e3 / n
+            best = ms if best is None else min(best, ms)
+        return best
 
     def gpu_ms(self) -> tuple[float, float] | None:
         """(scene, glass) GPU milliseconds of the last shown frame (``timing`` on; waits for the device). With
