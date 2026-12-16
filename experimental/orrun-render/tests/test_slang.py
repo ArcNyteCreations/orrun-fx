@@ -115,6 +115,30 @@ def test_strands_only_scene():
     assert np.isfinite(img).all() and float(img.min()) < 0.5
 
 
+
+def test_renderer_frees_the_device_it_made():
+    """SlangPy keeps a device alive until it is closed: a renderer that only dropped it leaked ~0.5 GB each (the
+    lavapipe CI job ran out of memory; the 4090 bench slowed 100x as VRAM filled)."""
+    import gc
+
+    from orrunrender.bench.slang_scenes import white_tuft
+    from orrunrender.slang import SlangRenderer, make_device
+
+    sc = white_tuft(8, 8)
+    gc.collect()
+    before = len(spy.Device.get_created_devices())
+    SlangRenderer(sc, "vulkan").render(1, seed=1)
+    gc.collect()
+    with SlangRenderer(sc, "vulkan") as r:
+        r.render(1, seed=1)
+    assert len(spy.Device.get_created_devices()) == before
+    dev = make_device("vulkan")
+    try:
+        SlangRenderer(sc, "vulkan", device=dev).close()
+        assert dev in spy.Device.get_created_devices()  # a device passed in stays open
+    finally:
+        dev.close()
+
 # -- FR9 posed bodies through shell maps ----------------------------------------------------------------------
 @pytest.mark.parametrize("glossy", [False, True])
 def test_posed_finger_matches_warp(glossy):

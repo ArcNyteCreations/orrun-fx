@@ -188,6 +188,7 @@ class SlangRenderer:
         self.scene = scene
         self.timings: dict[str, float] = {}
         t_dev = time.perf_counter()
+        self._own_dev = device is None  # a device made here is closed with the renderer (close() / garbage)
         self.dev = dev = device or make_device(api)
         self.timings["device_s"] = time.perf_counter() - t_dev
         self.keep: list = []
@@ -391,6 +392,27 @@ class SlangRenderer:
         self._fill(spy.ShaderCursor(self.res))
         self.samples = 0
         self.seconds = 0.0
+
+    def close(self) -> None:
+        """Free the GPU device this renderer made (one passed in stays open). SlangPy keeps every device alive
+        until it is closed, so a renderer that only dropped its reference held ~0.5 GB (lavapipe: host RAM) for
+        the rest of the process."""
+        dev = self.__dict__.pop("dev", None)
+        if dev is not None and self.__dict__.pop("_own_dev", False):
+            self.__dict__.clear()
+            dev.close()
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:  # noqa: BLE001  (interpreter shutdown)
+            pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
 
     def _check(self, scene) -> None:
         """Refuse what this core can't render (FilmRenderer takes full scenes)."""
