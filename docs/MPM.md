@@ -41,7 +41,8 @@ them. Hencky elasticity as sand; the yield surface in Kirchhoff stress is
 - **Cohesion:** `beta` (tension as a share of p0) softens with plastic loosening and a quarter of the plastic
   shear over `soften_strain` (Wolper et al. 2019's ray softening, the share is ours: all of it shattered packed
   snow dropped 30 cm, none kept a 1 m drop whole); it heals back over `heal_time` while the snow is pressed
-  (sintering). Loosening stops 0.1 in ln Jp past the start, so blown-apart snow does not lose all hardening.
+  (sintering). The softening strain scales with the cell (crack band, Bazant and Oh 1983: a crack is about a
+  cell wide, so the energy it takes stays the same at any cell size; presets are set at 3 cm). Loosening stops 0.1 in ln Jp past the start, so blown-apart snow does not lose all hardening.
 - **Stiffening:** E follows density as Scapozza's `E = 0.1873 MPa exp(0.0149 rho)` (Reuter et al. 2019, Table 4)
   through ln Jp, capped at the preset's maximum.
 - Data checked against: Abele and Gow 1975 (compaction under 1 and 10 bar: 0.1 -> 0.3 and 0.5 g/cm3, rate has
@@ -131,7 +132,8 @@ Each material is drawn as what it is (owner, 2026-12-16: sand is grains, not a s
 
 Not met as the judges wrote them: at 1 m the packed block breaks into two big pieces and crumbs, not five or more
 clumps; the 5 cm drop's gate leaves out the crushed contact layer (two cells); the saw test was dropped (the
-brief allowed it); a half-cell drop runs on the GPU only (too slow on lavapipe).
+brief allowed it); the half-cell 1 m drop (within 0.15 of the 3 cm cell's largest piece) runs on the GPU only (too slow on
+lavapipe; `src/orrunfx/mpm/bench_gpu.py`).
 
 **Known limit (surfaces):** a layer thinner than about one particle spacing breaks into holes and streaks
 (a runny mud of 100 Pa spreads to about 6 mm; the Add menu's preview cell of 4 cm seeds every 2 cm). A finer

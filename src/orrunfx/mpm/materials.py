@@ -50,7 +50,7 @@ class Material:
     tension_ratio: float = 0.0  # beta: tensile / compressive strength (cohesion; tension holds beta p0)
     hardening_modulus: float = 0.0  # K_h [Pa]: p0 = K_h sinh(xi max(-ln Jp, 0))
     stiffening: float = 0.0  # Young's modulus grows exp(this (rho - rho0)) as it packs [m^3/kg] (Scapozza 0.0149)
-    soften_strain: float = 0.0  # volume strain of dilation that takes all cohesion (broken snow)
+    soften_strain: float = 0.0  # dilation that takes all cohesion (broken snow), at a 3 cm cell (SOFTEN_CELL)
     heal_time: float = 0.0  # [s] cohesion grows back over this while it is pressed together (0: never)
     loosen_strain: float = 0.1  # most volume strain of dilation that softens its cap (broken snow keeps the rest)
     colour: tuple = (0.8, 0.8, 0.8)  # viewport colour (linear RGB)
@@ -137,6 +137,9 @@ def wave_speed(m: Material, hardening: float = 1.0) -> float:
     return math.sqrt(hardening * (lam + 2.0 * mu) / m.density)
 
 
+SOFTEN_CELL = 0.03  # m: the cell the snow presets' soften_strain was set at (tests/mpm/test_snow.py block drops)
+
+
 def record(m: Material, particle_volume: float) -> np.ndarray:
     """The GPU's 16 floats: kind, mu, lambda, particle mass, particle volume, -, -, -, then per kind 8..12."""
     mu, lam = lame(m)
@@ -152,7 +155,11 @@ def record(m: Material, particle_volume: float) -> np.ndarray:
         r[8], r[9], r[10], r[11] = m.bulk, m.yield_stress, m.viscosity, m.flow_index
     elif m.kind == "cam_clay":
         s = math.sin(math.radians(m.friction_angle))
-        r[5] = max(m.soften_strain, 1e-6)
+        # crack band (Bazant & Oh 1983): a crack in MPM is about a cell wide, so the strain that breaks it is
+        # scaled by the cell (2 particles a side) to keep the energy a crack takes the same at any cell size; the
+        # presets' soften_strain is for SOFTEN_CELL
+        cell = 2.0 * particle_volume ** (1.0 / 3.0)
+        r[5] = max(m.soften_strain * SOFTEN_CELL / cell, 1e-6)
         r[6] = 1.0 / m.heal_time if m.heal_time > 0 else 0.0
         r[7] = m.min_hardening
         r[8], r[9], r[10], r[11] = 6.0 * s / (3.0 - s), m.tension_ratio, m.hardening, m.hardening_modulus
