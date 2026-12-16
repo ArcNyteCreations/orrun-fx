@@ -192,6 +192,7 @@ def grown_source(member: CharacterSource, model: GrownHandModel, levels: int = S
         levels=levels,
     )
     src._distance = FieldDistance(src.distance, model)
+    src.joints_in_bones = True  # nails and the like measure the finger on its skin, not from the joints
     return src
 
 

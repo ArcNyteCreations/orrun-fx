@@ -221,14 +221,49 @@ def resample(line: np.ndarray, step: float) -> np.ndarray:
 class Skeleton:
     """Distance (metres) to a set of polylines sampled densely (the nearest sample: within step / 2)."""
 
-    def __init__(self, lines: list[np.ndarray], step: float = 2e-5):
+    def __init__(self, lines: list[np.ndarray], step: float = 2e-5, unroll=None):
         from scipy.spatial import KDTree
 
         pts = np.concatenate([resample(np.asarray(ln, np.float64), step) for ln in lines if len(ln)])
-        self.tree = KDTree(pts)
+        self.unroll = unroll  # points -> a flattened copy of the skin, where straight distances run along it
+        self.tree = KDTree(pts if unroll is None else unroll(pts))
 
     def __call__(self, p: np.ndarray) -> np.ndarray:
-        return self.tree.query(np.asarray(p, np.float64), k=1)[0]
+        p = np.asarray(p, np.float64)
+        return self.tree.query(p if self.unroll is None else self.unroll(p), k=1)[0]
+
+
+def _tip_unroll(src, f: Finger):
+    """A fingertip rolled out flat: the distance to the pad's skeleton curves is taken straight through space,
+    and around the tip that is through the finger (the nail margin on the back is the same distance from the
+    whole end of the finger, so ridges there would come out many times too broad). The end of the finger, from
+    the centre of its rounded tip on, is unrolled about the axis across the finger: the pad stays as it is, the
+    tip and the back follow on in the pad's plane at their distance along the skin."""
+    a, b = f.joints[-2], f.joints[-1]
+    u = _unit(b - a)
+    w = _unit(f.back - u * (f.back @ u))
+    v = np.cross(w, u)
+    hit, _f, _b, ok = ray_skin(src, a[None], u[None], 0.06)
+    tip = hit[0] if ok[0] else b
+    c = tip - u * 0.006
+    hit, _f, _b, ok = ray_skin(src, np.stack([c, c]), np.stack([-w, w]), 0.03)
+    if not ok.all():
+        return None
+    rad = 0.5 * float(np.linalg.norm(hit[1] - hit[0]))
+    c = 0.5 * (hit[0] + hit[1])
+    c = c + u * ((tip - c) @ u - rad)
+
+    def unroll(p):
+        q = np.asarray(p, np.float64) - c
+        x, y, z = q @ u, q @ v, q @ w
+        ang = np.arctan2(np.maximum(x, 0.0), -z)  # 0 on the pad, a quarter turn at the tip, half on the back
+        rho = np.hypot(np.maximum(x, 0.0), z)
+        back = (x <= 0) & (z > 0)
+        x2 = np.where(x > 0, rad * ang, np.where(back, np.pi * rad - x, x))
+        z2 = np.where((x > 0) | back, -rho, z)
+        return c + x2[:, None] * u + y[:, None] * v + z2[:, None] * w
+
+    return unroll
 
 
 # -- per-character parts ---------------------------------------------------------------------------------------------
@@ -607,7 +642,7 @@ def recipe_source(src: CharacterSource, nail_list: list[Nail] | None = None) -> 
     rng = np.random.default_rng([seed & 0xFFFFFFFF, 0xC2])
     for (side, fg), f in sorted(fingers.items()):
         nm = f"{side}_{fg}"
-        rs.patches[f"{nm}_pad"] = Patch(f"{nm}_pad", Skeleton(_pad_skeleton(src, f, rng)))
+        rs.patches[f"{nm}_pad"] = Patch(f"{nm}_pad", Skeleton(_pad_skeleton(src, f, rng), unroll=_tip_unroll(src, f)))
         dist = len(f.joints) - 2
         for seg in range(dist):  # the proximal and middle segments: ridges across the finger, from the crease
             line = _ring(
@@ -696,11 +731,18 @@ def _ridge_mask(src, rs: RecipeSource, p, n, w: dict | None = None, only: Finger
             continue
         volar = smoothstep(-0.05, -0.35, n[on] @ f.back)
         if f.nail is not None:
+            # the ridges wrap over the fingertip up to the skin under the nail's free edge: the tip's own face
+            # (looking along the finger, below the plate) is friction skin too
+            q = f.nail.local(p[on])
+            cap = smoothstep(0.3, 0.6, n[on] @ f.nail.axes[0]) * smoothstep(-0.001, -0.002, q[:, 2])
+            volar = np.maximum(volar, cap * (q[:, 0] > 0))
             margin = f.nail.outline(p[on])  # metres outside the plate's outline (in its plane)
-            near = np.linalg.norm(f.nail.local(p[on])[:, 1:2], axis=1)
-            volar = volar * np.where(
-                (n[on] @ f.back > -0.6) & (near < f.nail.half[1] * 1.4), smoothstep(0.0004, 0.0012, margin), 1.0
-            )
+            near = np.abs(q[:, 1])
+            # the margin is the plate's outline seen from above, so it only counts just under the plate: the pad
+            # further down lies inside that outline too and keeps its ridges
+            by_plate = (n[on] @ f.back > -0.6) & (near < f.nail.half[1] * 1.4)
+            fade = 1.0 - (1.0 - smoothstep(0.0004, 0.0012, margin)) * smoothstep(-0.003, -0.0015, q[:, 2])
+            volar = volar * np.where(by_plate, fade, 1.0)
         # each segment keeps its own phase, so its ridges end before the plane where the next one takes over
         m[on] = volar * smoothstep(0.0001, 0.0006, edge[on])
     if only is None:

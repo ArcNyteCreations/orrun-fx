@@ -76,10 +76,27 @@ def nails(src: CharacterSource) -> list[Nail]:
             v = np.cross(w, u)
             mid = a + 0.62 * (b - a)
             radius = float(-src.distance(mid[None])[0])
-            cp, _f, _b = src.distance.closest((mid + w * (radius + 0.02))[None])
+            if getattr(src, "joints_in_bones", False):
+                # a grown skeleton's joints are the bones' (the last one the bone's end, under the pulp; the axis
+                # close under the back's skin), so the finger is measured on the skin itself: its tip along the
+                # axis, and its half breadth and half depth at the plate's middle
+                s = np.linspace(0.0, 0.02, 81)
+                d = src.distance((b + s[:, None] * u).reshape(-1, 3))
+                b = b + u * float(s[np.argmax(d > 0)] if (d > 0).any() else 0.0)
+                seg = float(np.linalg.norm(b - a))
+                mid = a + 0.62 * (b - a)
+
+                def reach(direction, mid=mid, s=s):
+                    d = src.distance(mid + s[:, None] * direction)
+                    return float(s[np.argmax(d > 0)] if (d > 0).any() else s[-1])
+
+                radius = 0.25 * (reach(v) + reach(-v) + reach(w) + reach(-w))
+                top = mid + w * reach(w)  # the plate sits straight above its place on the axis
+            else:
+                top = src.distance.closest((mid + w * (radius + 0.02))[None])[0][0]
             hl = 0.30 * seg
             hw = 0.72 * radius
-            out.append(Nail(side, fg, cp[0], np.stack([u, v, w]), (hl, hw), radius, b))
+            out.append(Nail(side, fg, top, np.stack([u, v, w]), (hl, hw), radius, b))
     return out
 
 
