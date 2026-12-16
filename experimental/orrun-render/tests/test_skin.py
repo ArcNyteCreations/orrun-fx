@@ -2,16 +2,14 @@
 scattering (Jacques 1998, Prahl haemoglobin, Donner & Jensen 2006 pheomelanin) instead of a picked
 albedo and radius."""
 
-from dataclasses import replace
 
 import numpy as np
 import pytest
 
-from orrunrender import Camera, Renderer, Scene
+from orrunrender import Scene
 from orrunrender import skin
 from orrunrender.bench.scenes import skin_slab as slab_scene
-from orrunrender.scene import Gaussians, box, uv_sphere
-from orrunrender.spectral import reflectance_to_srgb
+from orrunrender.scene import Gaussians
 
 FAIR = skin.PRESETS["fair"]
 
@@ -43,115 +41,8 @@ def test_tables_match_coefficients():
 
 # --- the walk against an independent Monte Carlo -----------------------------------------------------
 
-def slab_reflectance(p: skin.SkinParams, nm: float, n=60000, seed=1) -> float:
-    """Plain numpy Monte Carlo of the same model, written independently of the renderer: a light ray
-    straight into a half-space, epidermis absorption on the way in and out, isotropic scattering below."""
-    c = skin.coefficients(p, np.array([nm]))
-    st = c["mua_derm"][0] + c["musp_derm"][0]
-    a = c["musp_derm"][0] / st
-    e = c["mua_epi"][0] * c["epidermis"]
-    rng = np.random.default_rng(seed)
-    z = np.zeros(n)
-    dz = -np.ones(n)
-    w = np.full(n, np.exp(-e))
-    out = np.zeros(n)
-    alive = np.arange(n)
-    for _ in range(3000):
-        if not len(alive):
-            break
-        zn = z[alive] + rng.exponential(1 / st, len(alive)) * dz[alive]
-        ex = zn > 0
-        i = alive[ex]
-        out[i] = w[i] * np.exp(-e / np.maximum(np.abs(dz[i]), 0.2))
-        alive = alive[~ex]
-        z[alive] = zn[~ex]
-        w[alive] *= a
-        dz[alive] = rng.random(len(alive)) * 2 - 1
-    return float(out.mean())
-
-
-@pytest.mark.parametrize("name", ["fair", "dark"])
-def test_rgb_walk_matches_monte_carlo(device, name):
-    p = skin.PRESETS[name]
-    ours = Renderer(slab_scene(p), device=device).render(256).reshape(-1, 3).mean(0)
-    ref = np.array([slab_reflectance(p, nm) for nm in (625.0, 535.0, 445.0)])
-    assert np.allclose(ours, ref, rtol=0.03, atol=0.002), (ours, ref)
-
-
-def test_spectral_walk_matches_monte_carlo(device):
-    coarse = np.arange(360.0, 831.0, 20.0)
-    spec = np.interp(skin.LAMBDA, coarse, [slab_reflectance(FAIR, nm, n=15000) for nm in coarse])
-    ref = reflectance_to_srgb(spec)
-    ours = Renderer(slab_scene(FAIR), device=device, spectral=True).render(1024).reshape(-1, 3).mean(0)
-    assert np.allclose(ours, ref, rtol=0.03, atol=0.003), (ours, ref)
-
 
 # --- how real skin behaves ---------------------------------------------------------------------------
-
-def sphere_colour(p: skin.SkinParams, device, spectral=True, spp=256) -> np.ndarray:
-    s = Scene(camera=Camera(position=(0, -0.4, 0), target=(0, 0, 0), fov_deg=30, width=12, height=12),
-              environment=(1, 1, 1), max_bounces=8)
-    m = s.add_material(subsurface=1.0, skin=p)
-    s.add_mesh("s", *uv_sphere((0, 0, 0), 0.05, 16, 32), m)
-    img = Renderer(s, device=device, spectral=spectral).render(spp)
-    return img[4:8, 4:8].reshape(-1, 3).mean(0)
-
-
-def test_skin_tones_order_and_hue(device):
-    """Lighter presets are brighter, and every tone is warm (red > green > blue) like real skin."""
-    cols = [sphere_colour(skin.PRESETS[k], device, spectral=False, spp=128)
-            for k in ("very_fair", "fair", "medium", "dark", "very_dark")]
-    lum = [c @ (0.2126, 0.7152, 0.0722) for c in cols]
-    assert all(a > b for a, b in zip(lum, lum[1:])), lum
-    assert all(c[0] > c[1] > c[2] for c in cols), cols
-
-
-def test_blanching_loses_red(device):
-    """Pressing blood out of the skin (blanching) makes it paler and less red."""
-    normal = sphere_colour(FAIR, device)
-    pale = sphere_colour(replace(FAIR, blood=0.001), device)
-    assert pale[1] / pale[0] > normal[1] / normal[0] * 1.05
-
-
-def test_low_oxygen_turns_blue(device):
-    """Cyanosis: deoxygenated blood absorbs red, so blue/red rises."""
-    normal = sphere_colour(replace(FAIR, blood=0.02), device)
-    cyan = sphere_colour(replace(FAIR, blood=0.02, oxygenation=0.2), device)
-    assert cyan[2] / cyan[0] > normal[2] / normal[0] * 1.05
-
-
-def test_backlit_skin_glows_red(device):
-    """Light through a 4 mm skin flap (an ear) comes out much redder than light reflected off it."""
-    s = Scene(camera=Camera(position=(0, 0, -0.05), target=(0, 0, 0), up=(0, 1, 0), fov_deg=5, width=6, height=6),
-              environment=(0, 0, 0), max_bounces=8)
-    m = s.add_material(subsurface=1.0, skin=FAIR)
-    light = s.add_material(emission=(1, 1, 1))
-    s.add_mesh("flap", *box((-0.05, -0.05, 0.0), (0.05, 0.05, 0.004)), m)
-    s.add_mesh("lamp", *box((-0.2, -0.2, 0.05), (0.2, 0.2, 0.06)), light)
-    through = Renderer(s, device=device).render(512).reshape(-1, 3).mean(0)
-    reflected = sphere_colour(FAIR, device, spectral=False)
-    assert through[0] > 0
-    assert through[1] / through[0] < 0.5 * reflected[1] / reflected[0], (through, reflected)
-
-
-def test_splat_skin_matches_mesh_skin(device):
-    """Per-Gaussian skin on a surfel shell scatters like the same skin on a mesh. (Discs much wider than
-    a mean free path sag below the curved surface and read a few percent bright: 4000 discs of 2 mm on
-    this 5 cm ball are +4% in green, 16000 are within 3%.)"""
-    from orrunrender.bench.scenes import sphere_surfels
-
-    def scene():
-        return Scene(camera=Camera(position=(0, -0.4, 0), target=(0, 0, 0), fov_deg=30, width=12, height=12),
-                     environment=(1, 1, 1), max_bounces=8)
-
-    ref = sphere_colour(FAIR, device, spectral=False, spp=2048)
-    s = scene()
-    g = sphere_surfels((0, 0, 0), 0.05, 16000, (1, 1, 1))
-    g.subsurface[:] = 1.0
-    g.skin = np.tile(FAIR.as_array(), (len(g), 1))
-    s.add_gaussians(g)
-    ours = Renderer(s, device=device).render(1024)[4:8, 4:8].reshape(-1, 3).mean(0)
-    assert np.allclose(ours, ref, rtol=0.04), (ours, ref)
 
 
 # --- scene plumbing ----------------------------------------------------------------------------------

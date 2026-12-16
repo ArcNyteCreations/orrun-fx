@@ -24,7 +24,6 @@ rather than clipped to pure red.
 from __future__ import annotations
 
 import numpy as np
-import warp as wp
 
 MIN_EV = -12.47393
 MAX_EV = 4.026069
@@ -79,62 +78,4 @@ def to_display8(img: np.ndarray, view: str = "agx", exposure: float = 0.0) -> np
     return (to_display(img, view, exposure) * 255.0 + 0.5).astype(np.uint8)
 
 
-# -- on the device: the viewport's frame never comes back as floats ----------------------------------------------
-_INSET = wp.constant(wp.mat33(*INSET.T.ravel()))  # column-vector form: out = M v
-_OUTSET = wp.constant(wp.mat33(*OUTSET.T.ravel()))
-
-
-@wp.func
-def _srgb1(x: float) -> float:
-    c = wp.clamp(x, 0.0, 1.0)
-    if c <= 0.0031308:
-        return 12.92 * c
-    return 1.055 * wp.pow(c, 1.0 / 2.4) - 0.055
-
-
-@wp.func
-def _contrast1(x: float) -> float:
-    x2 = x * x
-    x4 = x2 * x2
-    return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232
-
-
-@wp.func
-def agx_display(c: wp.vec3) -> wp.vec3:
-    """One pixel of ``agx`` (exposure already applied): sRGB-encoded, in [0, 1]."""
-    v = _INSET * wp.vec3(wp.max(c[0], 0.0), wp.max(c[1], 0.0), wp.max(c[2], 0.0))
-    o = wp.vec3(0.0)
-    for k in range(3):
-        e = wp.log2(wp.max(v[k], 1.0e-10))
-        o[k] = _contrast1(wp.clamp((e - MIN_EV) / (MAX_EV - MIN_EV), 0.0, 1.0))
-    o = _OUTSET * o
-    return wp.vec3(_srgb1(wp.pow(wp.max(o[0], 0.0), 2.2)), _srgb1(wp.pow(wp.max(o[1], 0.0), 2.2)),
-                   _srgb1(wp.pow(wp.max(o[2], 0.0), 2.2)))
-
-
-@wp.kernel
-def display_kernel(src: wp.array(dtype=wp.vec3), gain: float, agx_on: int, out: wp.array(dtype=wp.uint8)):
-    """A frame (row 0 at the top) to RGB8 through AgX (agx_on = 1) or the plain clip."""
-    i = wp.tid()
-    c = src[i] * gain
-    d = wp.vec3(0.0)
-    if agx_on == 1:
-        d = agx_display(c)
-    else:
-        d = wp.vec3(_srgb1(c[0]), _srgb1(c[1]), _srgb1(c[2]))
-    for k in range(3):
-        out[3 * i + k] = wp.uint8(int(d[k] * 255.0 + 0.5))
-
-
-def display_device(frame: wp.array, view: str = "agx", exposure: float = 0.0, out: wp.array | None = None) -> wp.array:
-    """``to_display8`` of a device frame (wp.vec3, one per pixel) on the device; returns RGB8 bytes (3 per pixel)."""
-    if view not in VIEWS:
-        raise ValueError(f"view {view!r}: one of {', '.join(VIEWS)}")
-    n = frame.shape[0]
-    if out is None:
-        out = wp.zeros(3 * n, dtype=wp.uint8, device=frame.device)
-    wp.launch(display_kernel, dim=n, device=frame.device, inputs=[frame, float(2.0**exposure), int(view == "agx"), out])
-    return out
-
-
-__all__ = ["VIEWS", "agx", "agx_display", "display_device", "standard", "to_display", "to_display8"]
+__all__ = ["VIEWS", "agx", "standard", "to_display", "to_display8"]

@@ -5,7 +5,7 @@ microrelief furrows 0.02-0.1 mm deep around 0.2-1 mm cells) is not stored as sha
 tile channels (``field_tiles.RECIPE``) and the renderer displaces the surface where a ray meets it: the displaced
 surface is ``d(p) - h(p) = 0`` with ``d`` the field's distance and ``h <= 0`` the relief height below. Everything is a
 function of the rest position, so the detail never swims when the body is posed (FR9 maps posed rays to rest space).
-The GPU (:mod:`orrunrender.field_gpu`) computes the same ``h``; this module is the reference it is tested against and
+The GPU (``slang/field.slang``) computes the same ``h``; this module is the reference it is tested against and
 the one C2 (the character recipe generator) imports.
 
 Height, in millimetres, at a surface point p with unit normal n (all terms <= 0, added):
@@ -46,7 +46,7 @@ Bounds the renderer marches with (per brick, :func:`bounds`): H = max ridge dept
 depth + its creases' deepest (mm), and a slope bound L = pi * 1.5 * ridge_depth / 0.3 mm + 1.6 (pores) + 0.9
 (relief) + 1.54 D / W (the crease profile's steepest).
 
-Hashes are 32-bit integer (murmur3's finaliser), identical in numpy and Warp.
+Hashes are 32-bit integer (murmur3's finaliser), identical in numpy and Slang.
 """
 
 from __future__ import annotations
@@ -364,7 +364,7 @@ def read_recipe(bs, p: np.ndarray, n: np.ndarray) -> dict:
 
 def fade(s, fp):
     """Amplitude kept of relief of feature size ``s`` (mm) under a pixel footprint ``fp`` (mm): all of it up to s / 2,
-    none from 2 s (finer relief than the pixel would only alias; the renderer fades it, field_gpu.recipe_fade)."""
+    none from 2 s (finer relief than the pixel would only alias; the renderer fades it, field.slang recipe_fade)."""
     return 1.0 - smoothstep(0.5 * np.asarray(s, np.float64), 2.0 * np.asarray(s, np.float64), fp)
 
 

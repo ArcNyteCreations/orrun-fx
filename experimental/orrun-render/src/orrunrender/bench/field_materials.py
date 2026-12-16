@@ -2,7 +2,7 @@
 
 ``seams`` bakes an analytic material (colour with sharp stripes and smooth gradients, roughness/metal, an engraved
 normal map) into the U0 objects' bricks with the stand-in bake (:func:`field_tiles.bake`), traces probe rays with
-the Warp kernel, and compares what the renderer reads at each hit with the analytic value there. It measures:
+the Slang trace, and compares what the renderer reads at each hit with the analytic value there. It measures:
 
 - **Seams**: a hard facing pick against blending the second facing's tile near 45 degrees (``seam``), each with a
   bake that writes every sample into one facing or, past ``overlap``, into both;
@@ -101,19 +101,14 @@ def _enc(lin):
 
 def seams(out: Path, names=("hard", "smooth"), overlaps=(1.0, 0.85, 0.7), seam_values=(1.0, 0.9, 0.8, 0.7),
           device: str | None = None) -> dict:
-    import warp as wp
-
-    from .. import field_gpu as G
     from ..scene import FieldInstance
-
-    wp.config.quiet = True
+    from ..slang.probe import trace_rays
     rows = []
     for name in names:
         for ov in overlaps:
             bs = bake_all(u0_bricks(name), overlap=ov, channels=("colour", "normal"))
-            up = G.FieldUpload([FieldInstance(name, bs, np.eye(3, 4))], wp.get_device(device))
             o, d = probe_rays(bs)
-            t, _, _ = G.trace_rays(up, o, d, device=device)
+            t, _, _ = trace_rays([FieldInstance(name, bs, np.eye(3, 4))], o, d)
             hit = np.isfinite(t)
             x = o[hit] + d[hit] * t[hit, None]
             g = bs.gradient(x)
@@ -179,7 +174,7 @@ def shot_scene(bricks, res: int, eye, target, fov: float = 34.0, sun=(1.0, 0.6, 
 def shots(out: Path, res: int, spp: int, npz: list[str], device: str | None = None, views=None) -> dict:
     from PIL import Image
 
-    from ..render import Renderer
+    from ..slang.film import FilmRenderer
 
     out.mkdir(parents=True, exist_ok=True)
     jobs = []
@@ -198,17 +193,11 @@ def shots(out: Path, res: int, spp: int, npz: list[str], device: str | None = No
     info = {}
     for name, bs, eye, target in jobs:
         s = shot_scene([(name, bs, None)], res, eye, target)
-        for mode, kw in (("film", {}), ("spectral", {"spectral": True}), ("realtime", {"cache": True})):
-            r = Renderer(s, device=device, **kw)
-            if mode == "realtime":
-                for _ in range(8):
-                    r.update_cache()
-                img = r.render(max(spp // 16, 4), seed=1)
-            else:
-                img = r.render(spp, seed=1)
+        for mode, kw in (("film", {}), ("spectral", {"spectral": True})):
+            r = FilmRenderer(s, **kw)
+            img = r.render(spp, seed=1)
             Image.fromarray(np.clip(_enc(img), 0, 255).astype(np.uint8)).save(out / f"{name}-{mode}.png")
-            info[f"{name}-{mode}"] = {"spp": spp if mode != "realtime" else max(spp // 16, 4), "bricks": len(bs.levels[0]),
-                                      "tiles": bs.levels[0].ntiles, "tile_bytes": r.fields.tile_bytes}
+            info[f"{name}-{mode}"] = {"spp": spp, "bricks": len(bs.levels[0]), "tiles": bs.levels[0].ntiles}
             print(name, mode, info[f"{name}-{mode}"])
     (out / "shots.json").write_text(json.dumps(info, indent=1))
     return info

@@ -39,7 +39,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import numpy as np
-import warp as wp
+from scipy.spatial import cKDTree
 
 INNER = 0.002  # default shell depth under the surface, scene units (2 mm in metres); cost grows with thickness
 OUTER = 0.002  # ... and above it
@@ -331,19 +331,7 @@ class ShellMap:
         strictly inside (0 on a shared face or edge, 1 inside a tet; 2 or more only where the shell overlaps itself)."""
         P = np.asarray(P, np.float64).reshape(-1, 3)
         X = np.asarray(shell_verts, np.float64)[self.tets]
-        dev = "cpu"
-        lo = wp.array((X.min(1) - 1e-9).astype(np.float32), dtype=wp.vec3, device=dev)
-        hi = wp.array((X.max(1) + 1e-9).astype(np.float32), dtype=wp.vec3, device=dev)
-        bvh = wp.Bvh(lo, hi)
-        x64 = wp.array(X.reshape(-1, 3), dtype=wp.vec3d, device=dev)
-        tid = wp.zeros(len(P), dtype=int, device=dev)
-        bary = wp.zeros(len(P), dtype=wp.vec4d, device=dev)
-        cnt = wp.zeros(len(P), dtype=int, device=dev)
-        wp.launch(_locate_kernel, dim=len(P), device=dev, inputs=[
-            bvh.id, x64, wp.array(P, dtype=wp.vec3d, device=dev), tid, bary, cnt])
-        t = tid.numpy()
-        self.holders = cnt.numpy()
-        b = bary.numpy().astype(np.float64)
+        t, b, self.holders = _locate(P, X)
         return np.where(b.min(1) >= -1e-9, t, -1), b
 
     def to_rest(self, P):
@@ -486,17 +474,26 @@ class ShellMap:
 
     def closest_on_rest(self, P) -> tuple[np.ndarray, np.ndarray]:
         """(triangle, barycentrics (n, 3)) of each point's closest point on the rest sheet."""
-        if getattr(self, "_rest_mesh", None) is None:
-            pts = wp.array(self.rest.astype(np.float32), dtype=wp.vec3, device="cpu")
-            self._rest_mesh = (pts, wp.Mesh(points=pts, indices=wp.array(self.tris.astype(np.int32).ravel(),
-                                                                          dtype=int, device="cpu")))
         P = np.asarray(P, np.float64).reshape(-1, 3)
-        face = wp.zeros(len(P), dtype=int, device="cpu")
-        uv = wp.zeros(len(P), dtype=wp.vec2, device="cpu")
-        wp.launch(_closest_kernel, dim=len(P), device="cpu", inputs=[
-            self._rest_mesh[1].id, wp.array(P.astype(np.float32), dtype=wp.vec3, device="cpu"), face, uv])
-        u = uv.numpy().astype(np.float64)
-        return face.numpy(), np.stack([u[:, 0], u[:, 1], 1.0 - u[:, 0] - u[:, 1]], 1)
+        corners = self.rest[self.tris]
+        if getattr(self, "_rest_tree", None) is None:
+            reach = float(np.linalg.norm(corners - corners.mean(1, keepdims=True), axis=2).max())
+            self._rest_tree = (cKDTree(corners.mean(1)), reach)
+        tree, reach = self._rest_tree
+        # the nearest centroid bounds the answer: every triangle within that distance plus a triangle's reach
+        d0, _ = tree.query(P)
+        lists = tree.query_ball_point(P, d0 + reach + 1e-12)
+        cnt = np.fromiter((len(x) for x in lists), int, len(lists))
+        pi = np.repeat(np.arange(len(P)), cnt)
+        ti = np.fromiter((t for x in lists for t in x), int, int(cnt.sum()))
+        a, b, c = corners[ti, 0], corners[ti, 1], corners[ti, 2]
+        q = closest_point_triangle(P[pi], a, b, c)
+        d = np.linalg.norm(q - P[pi], axis=1)
+        order = np.lexsort((ti, d, pi))
+        first = order[np.r_[True, pi[order][1:] != pi[order][:-1]]]
+        face = ti[first]
+        w = _tri_bary(q[first], a[first], b[first], c[first])
+        return face, w
 
     # -- coverage ------------------------------------------------------------------------------------------------
     def coverage(self, bricks, matrix=None, relief: float = 0.0, margin: float = 0.0, samples: int | None = 20000,
@@ -672,7 +669,7 @@ def loop_subdivide(tris: np.ndarray, nv: int):
 def auto_thickness(rest, tris, normals, inner: float = INNER, outer: float = OUTER):
     """Per-vertex shell depth and height: at most ``inner`` / ``outer``; at most ``CURVE_SHARE`` of the radius of
     the tightest curve that would fold the layer; and at most ``FREE_SHARE`` of the clear room to any other part of
-    the sheet (fingers side by side, an arm against the body), measured in every direction (``_clear_kernel``)."""
+    the sheet (fingers side by side, an arm against the body), measured in every direction (``_clear_depth``)."""
     v = np.asarray(rest, np.float64)
     n = np.asarray(normals, np.float64)
     nv = len(v)
@@ -689,102 +686,137 @@ def auto_thickness(rest, tris, normals, inner: float = INNER, outer: float = OUT
     return h_in, h_out
 
 
-@wp.func
-def bary4(x: wp.vec3d, a: wp.vec3d, b: wp.vec3d, c: wp.vec3d, d: wp.vec3d) -> wp.vec4d:
-    """Barycentrics of ``x`` in the tet (a, b, c, d) (all four sum to 1; zeros for a flat tet)."""
-    m = wp.mat33d(b[0] - a[0], c[0] - a[0], d[0] - a[0],
-                  b[1] - a[1], c[1] - a[1], d[1] - a[1],
-                  b[2] - a[2], c[2] - a[2], d[2] - a[2])
-    det = wp.determinant(m)
-    if det == wp.float64(0.0):
-        return wp.vec4d(wp.float64(0.0), wp.float64(0.0), wp.float64(0.0), wp.float64(-1.0))
-    w = wp.inverse(m) * (x - a)
-    return wp.vec4d(wp.float64(1.0) - w[0] - w[1] - w[2], w[0], w[1], w[2])
-
-
-@wp.kernel
-def _locate_kernel(bvh: wp.uint64, X: wp.array(dtype=wp.vec3d), P: wp.array(dtype=wp.vec3d),
-                   tid: wp.array(dtype=int), bary: wp.array(dtype=wp.vec4d), cnt: wp.array(dtype=int)):
-    i = wp.tid()
-    x = P[i]
-    xf = wp.vec3(float(x[0]), float(x[1]), float(x[2]))
-    q = wp.bvh_query_aabb(bvh, xf, xf)
-    k = int(0)
-    best = int(-1)
-    best_m = wp.float64(-1.0e30)
-    n = int(0)
-    while wp.bvh_query_next(q, k):
-        w = bary4(x, X[4 * k], X[4 * k + 1], X[4 * k + 2], X[4 * k + 3])
-        m = wp.min(wp.min(w[0], w[1]), wp.min(w[2], w[3]))
-        if m > wp.float64(1.0e-7):  # strictly inside: a point on a shared face or edge counts for none
-            n += 1
-        if m > best_m or (m == best_m and k < best):
-            best_m = m
-            best = k
-            bary[i] = w
-    tid[i] = best
-    cnt[i] = n
-
-
-@wp.kernel
-def _closest_kernel(mesh: wp.uint64, P: wp.array(dtype=wp.vec3), face: wp.array(dtype=int),
-                    uv: wp.array(dtype=wp.vec2)):
-    i = wp.tid()
-    q = wp.mesh_query_point_no_sign(mesh, P[i], 1.0e30)
-    face[i] = q.face
-    uv[i] = wp.vec2(q.u, q.v)
-
-
-@wp.kernel
-def _clear_kernel(mesh: wp.uint64, v: wp.array(dtype=wp.vec3), n: wp.array(dtype=wp.vec3), sign: float,
-                  hmax: wp.array(dtype=float), share: float, cmin: wp.array(dtype=float), out: wp.array(dtype=float)):
-    """Largest h <= hmax (bisection) whose probe v + sign n h / share is as far from the sheet as from the vertex's
-    own faces (98%; ``cmin`` = the smallest cosine between the vertex normal and its faces' normals, so the probe's
-    own one-ring at a kink of a coarse sheet counts as its own): nothing else (another finger, the body, a tight
-    fold) comes nearer."""
-    i = wp.tid()
-    lo = float(0.0)
-    hi = hmax[i]
-    for _k in range(20):
-        h = hi
-        if _k > 0:
-            h = 0.5 * (lo + hi)
-        r = h / share
-        q = wp.mesh_query_point_no_sign(mesh, v[i] + n[i] * (sign * r), r * 2.0)
-        ok = True
-        if q.result:
-            c = wp.mesh_eval_position(mesh, q.face, q.u, q.v)
-            ok = wp.length(c - (v[i] + n[i] * (sign * r))) >= 0.98 * r * cmin[i]
-        if _k == 0 and ok:
-            out[i] = hi
-            return
-        if ok:
-            lo = h
-        else:
-            hi = h
-    out[i] = lo
-
-
 def _clear_depth(v, tris, n, sign: float, hmax, share: float = None) -> np.ndarray:
     """Per-vertex layer depth on the ``sign`` side (+1 out, -1 in): at most ``hmax`` and ``share`` of the clear room
-    (``_clear_kernel``), so two parts' shells never meet."""
+    (``_clear_depth``), so two parts' shells never meet."""
     share = FREE_SHARE if share is None else share
-    dev = "cpu"
-    vv = wp.array(np.asarray(v, np.float32), dtype=wp.vec3, device=dev)
-    mesh = wp.Mesh(points=vv, indices=wp.array(np.asarray(tris, np.int32).ravel(), dtype=int, device=dev))
-    nn = wp.array(np.asarray(n, np.float32), dtype=wp.vec3, device=dev)
-    hm = wp.array(np.asarray(hmax, np.float32), dtype=float, device=dev)
-    vf = np.asarray(v, np.float64)
-    t = np.asarray(tris, np.int64)
-    fn = np.cross(vf[t[:, 1]] - vf[t[:, 0]], vf[t[:, 2]] - vf[t[:, 0]])
+    v = np.asarray(v, np.float64)
+    n = np.asarray(n, np.float64)
+    tris = np.asarray(tris, np.int64)
+    hi = np.asarray(hmax, np.float64).copy()
+    lo = np.zeros(len(v))
+    corners = v[tris]
+    tree = cKDTree(corners.mean(1))
+    reach = float(np.linalg.norm(corners - corners.mean(1, keepdims=True), axis=2).max()) if len(tris) else 0.0
+    # the smallest cosine between the vertex normal and its faces' normals: at a kink of a coarse sheet the
+    # probe's own one-ring comes nearer than r, and counts as its own (a fold sharper than 120 degrees is a fold)
+    fn = np.cross(v[tris[:, 1]] - v[tris[:, 0]], v[tris[:, 2]] - v[tris[:, 0]])
     fn /= np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-300)
-    cm = np.ones(len(vf))
-    nf = np.asarray(n, np.float64)
+    cm = np.ones(len(v))
     for k in range(3):
-        np.minimum.at(cm, t[:, k], (fn * nf[t[:, k]]).sum(1))
-    cm = np.clip(cm, 0.5, 1.0)  # (a fold sharper than 120 degrees is a fold, not a kink)
-    out = wp.zeros(len(v), dtype=float, device=dev)
-    wp.launch(_clear_kernel, dim=len(v), inputs=[mesh.id, vv, nn, float(sign), hm, float(share),
-                                                 wp.array(cm.astype(np.float32), dtype=float, device=dev), out],
-              device=dev)
-    return out.numpy().astype(np.float64)
+        np.minimum.at(cm, tris[:, k], (fn * n[tris[:, k]]).sum(1))
+    cm = np.clip(cm, 0.5, 1.0)
+    out = np.empty(len(v))
+    todo = np.arange(len(v))
+    for k in range(20):
+        h = hi[todo] if k == 0 else 0.5 * (lo[todo] + hi[todo])
+        r = h / share
+        ok = _clear(v[todo] + n[todo] * (sign * r)[:, None], r, corners, tree, reach, cm[todo])
+        if k == 0:  # the full depth is clear: done
+            out[todo[ok]] = hi[todo[ok]]
+            todo = todo[~ok]
+            continue
+        lo[todo[ok]] = h[ok]
+        hi[todo[~ok]] = h[~ok]
+    out[todo] = lo[todo]
+    return out
+
+
+def _clear(q, r, corners, tree, reach, cmin=1.0) -> np.ndarray:
+    """True where no triangle comes nearer the probe ``q`` than ``0.98 r`` (searched out to ``2 r``, as the Warp
+    mesh query did)."""
+    ok = np.ones(len(q), bool)
+    if not len(corners):
+        return ok
+    lists = tree.query_ball_point(q, 2.0 * r + reach)
+    cnt = np.fromiter((len(x) for x in lists), int, len(lists))
+    if not cnt.sum():
+        return ok
+    qi = np.repeat(np.arange(len(q)), cnt)
+    ti = np.fromiter((t for x in lists for t in x), int, int(cnt.sum()))
+    a, b, c = corners[ti, 0], corners[ti, 1], corners[ti, 2]
+    d = np.linalg.norm(closest_point_triangle(q[qi], a, b, c) - q[qi], axis=1)
+    near = np.full(len(q), np.inf)
+    np.minimum.at(near, qi, d)
+    return ~((near <= 2.0 * r) & (near < 0.98 * r * cmin))
+
+
+def _locate(P, X):
+    """(tet id, barycentrics, holders) for points ``P`` in tets ``X`` (m, 4, 3): the tet whose smallest barycentric is
+    largest (lowest id on a tie) among the tets whose box holds the point; holders counts tets holding it strictly
+    inside (smallest barycentric > 1e-7)."""
+    tid = np.full(len(P), -1)
+    bary = np.zeros((len(P), 4))
+    holders = np.zeros(len(P), int)
+    if not len(P) or not len(X):
+        return tid, bary, holders
+    lo, hi = X.min(1) - 1e-9, X.max(1) + 1e-9
+    centre = 0.5 * (lo + hi)
+    tree = cKDTree(centre)
+    lists = tree.query_ball_point(P, float(np.linalg.norm(hi - centre, axis=1).max()))
+    cnt = np.fromiter((len(x) for x in lists), int, len(lists))
+    pi = np.repeat(np.arange(len(P)), cnt)
+    ki = np.fromiter((t for x in lists for t in x), int, int(cnt.sum()))
+    inbox = np.all((P[pi] >= lo[ki]) & (P[pi] <= hi[ki]), axis=1)
+    pi, ki = pi[inbox], ki[inbox]
+    w = bary4(P[pi], X[ki])
+    m = w.min(1)
+    np.add.at(holders, pi, m > 1e-7)
+    order = np.lexsort((ki, -m, pi))  # per point: largest m first, then lowest tet id
+    first = order[np.r_[True, pi[order][1:] != pi[order][:-1]]] if len(order) else order
+    tid[pi[first]] = ki[first]
+    bary[pi[first]] = w[first]
+    return tid, bary, holders
+
+
+def bary4(x, T) -> np.ndarray:
+    """Barycentrics of points ``x`` (n, 3) in tets ``T`` (n, 4, 3); (0, 0, 0, -1) for a flat tet."""
+    a = T[:, 0]
+    m = np.stack([T[:, 1] - a, T[:, 2] - a, T[:, 3] - a], axis=2)
+    det = np.linalg.det(m)
+    flat = det == 0.0
+    m[flat] = np.eye(3)
+    w = np.linalg.solve(m, (x - a)[..., None])[..., 0]
+    out = np.column_stack([1.0 - w.sum(1), w])
+    out[flat] = (0.0, 0.0, 0.0, -1.0)
+    return out
+
+
+def _tri_bary(p, a, b, c) -> np.ndarray:
+    """Barycentrics (n, 3) of points ``p`` lying on triangles abc."""
+    v0, v1, v2 = b - a, c - a, p - a
+    d00, d01, d11 = (v0 * v0).sum(1), (v0 * v1).sum(1), (v1 * v1).sum(1)
+    d20, d21 = (v2 * v0).sum(1), (v2 * v1).sum(1)
+    den = np.where(np.abs(d00 * d11 - d01 * d01) > 1e-300, d00 * d11 - d01 * d01, 1.0)
+    v = (d11 * d20 - d01 * d21) / den
+    w = (d00 * d21 - d01 * d20) / den
+    return np.stack([1.0 - v - w, v, w], 1)
+
+
+def closest_point_triangle(p, a, b, c) -> np.ndarray:
+    """Vectorised closest point on triangle abc to p (Ericson, Real-Time Collision Detection 5.1.5)."""
+    ab, ac, ap = b - a, c - a, p - a
+    d1, d2 = np.einsum("ij,ij->i", ab, ap), np.einsum("ij,ij->i", ac, ap)
+    bp = p - b
+    d3, d4 = np.einsum("ij,ij->i", ab, bp), np.einsum("ij,ij->i", ac, bp)
+    cp = p - c
+    d5, d6 = np.einsum("ij,ij->i", ab, cp), np.einsum("ij,ij->i", ac, cp)
+    va, vb, vc = d3 * d6 - d5 * d4, d5 * d2 - d1 * d6, d1 * d4 - d3 * d2
+    with np.errstate(divide="ignore", invalid="ignore"):
+        denom = va + vb + vc
+        v = np.where(denom != 0, vb / denom, 0.0)
+        w = np.where(denom != 0, vc / denom, 0.0)
+        out = a + ab * v[:, None] + ac * w[:, None]
+        t_ab = np.clip(d1 / (d1 - d3), 0, 1)
+        t_ac = np.clip(d2 / (d2 - d6), 0, 1)
+        t_bc = np.clip((d4 - d3) / ((d4 - d3) + (d5 - d6)), 0, 1)
+    on_ab = (vc <= 0) & (d1 >= 0) & (d3 <= 0)
+    on_ac = (vb <= 0) & (d2 >= 0) & (d6 <= 0)
+    on_bc = (va <= 0) & ((d4 - d3) >= 0) & ((d5 - d6) >= 0)
+    out = np.where(on_bc[:, None], b + (c - b) * np.nan_to_num(t_bc)[:, None], out)
+    out = np.where(on_ac[:, None], a + ac * np.nan_to_num(t_ac)[:, None], out)
+    out = np.where(on_ab[:, None], a + ab * np.nan_to_num(t_ab)[:, None], out)
+    out = np.where(((d6 >= 0) & (d5 <= d6))[:, None], c, out)
+    out = np.where(((d3 >= 0) & (d4 <= d3))[:, None], b, out)
+    out = np.where(((d1 <= 0) & (d2 <= 0))[:, None], a, out)
+    return out

@@ -1,6 +1,6 @@
-# The Slang renderer (experimental/orrun-render/src/orrunrender/slang) on the local RTX 4090: the FR1 gates
-# against the Warp renderer (converged FLIP within Warp's noise floor, >= 3x samples/s on 10k instances, cold
-# compile < 60 s; tools/slang/gate.py fails the job), plus 1080p frame in a Qt native surface, SlangPy host
+# The Slang renderer (experimental/orrun-render/src/orrunrender/slang) on the local RTX 4090: the FR1-FR6 gates
+# (same seed as the retired Warp renderer's frozen pictures, speed budgets on 10k instances and the film skin ball,
+# cold compile < 60 s; tools/slang/gate.py fails the job), plus 1080p frame in a Qt native surface, SlangPy host
 # overhead, the app checks (headless render_picture, device rebuild, PyInstaller-frozen app) and the D3D12
 # portability check (printed, not gated: Vulkan ships). The lavapipe software-fallback test is in renderer-tests.
 name: slang-render
@@ -10,18 +10,20 @@ on:
     branches: [main]
     paths:
       - experimental/orrun-render/src/orrunrender/slang/**
+      - experimental/orrun-render/src/orrunrender/*.py  # the host helpers the Slang renderer imports
       - experimental/orrun-render/tools/slang/**
       - .github/workflows/slang-render.yml
   pull_request:  # same-repo PRs only (self-hosted runner), see the job's if
     paths:
       - experimental/orrun-render/src/orrunrender/slang/**
+      - experimental/orrun-render/src/orrunrender/*.py  # the host helpers the Slang renderer imports
       - experimental/orrun-render/tools/slang/**
       - .github/workflows/slang-render.yml
   workflow_dispatch:
     inputs:
       only:
         description: "bench.py sections (comma list)"
-        default: "flip,speed,compile,qt,host,app"
+        default: "flip,film,speed,compile,qt,host,app"
       device_loss:
         description: "Also hang a shader past the Windows GPU timeout (driver reset; owner-approved one-offs only)"
         type: boolean
@@ -38,7 +40,7 @@ on:
         description: "Instead of bench.py: a script in that checkout to run with the job's Python (e.g. a thread's own check)"
         default: ""
       pod_minutes:
-        description: "target=runpod: pod lifetime in minutes (60 normally; up to 240 to fill an empty Warp reference cache)"
+        description: "target=runpod: pod lifetime in minutes (60 normally)"
         default: "60"
 
 permissions:
@@ -151,33 +153,11 @@ jobs:
           else PY=$(command -v python3.13 || command -v python3); "$PY" -m venv .svenv; fi
           if [ -x .svenv/Scripts/python.exe ]; then VPY=$PWD/.svenv/Scripts/python.exe; else VPY=$PWD/.svenv/bin/python; fi
           "$VPY" -m pip install -q -U pip
-          "$VPY" -m pip install -q -e experimental/orrun-render "warp-lang==1.20.1" flip-evaluator scipy
+          "$VPY" -m pip install -q -e "experimental/orrun-render[dev]" flip-evaluator
           if [ "$RUNNER_OS" = "Windows" ]; then "$VPY" -m pip install -q "PySide6-Essentials>=6.8" "pyinstaller>=6.10"; fi
-          "$VPY" -m pip list 2>/dev/null | grep -i -E "warp|slang|pyside|numpy|flip|scipy|pyinstaller"
+          "$VPY" -m pip list 2>/dev/null | grep -i -E "slang|pyside|numpy|flip|scipy|pyinstaller"
           echo "VPY=$VPY" >> "$GITHUB_ENV"
           echo "PYTHONPATH=$(pwd -W 2>/dev/null || pwd)/src" >> "$GITHUB_ENV"
-      # Pods start empty, and a cold Warp compile of the reference renderer took 76 min on the 4090: keep Warp's
-      # kernels and the Warp reference pictures in the Actions cache. Dispatches on main fill it; PR runs and
-      # dispatches for other branches read main's. Entries are keyed by Warp's source hash inside, so a rolling
-      # cache (newest wins) never mixes renderers.
-      - name: Warp reference cache (pods)
-        if: runner.os == 'Linux'
-        run: |
-          echo "SLANG_BENCH_REF_CACHE=$RUNNER_TEMP/slang-refs/pictures" >> "$GITHUB_ENV"
-          echo "WARP_CACHE_PATH=$RUNNER_TEMP/slang-refs/warp-kernels" >> "$GITHUB_ENV"
-          # reference pictures only: Warp at -O1 compiles in minutes and draws the same picture up to float
-          # rounding (bench.py keeps them apart from -O3 ones); speed timings still use Warp's default -O3
-          echo "SLANG_BENCH_REF_OPT=1" >> "$GITHUB_ENV"
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
-        if: runner.os == 'Linux'
-        id: refs
-        with:
-          path: ${{ runner.temp }}/slang-refs
-          key: slang-refs-pod-v1-${{ github.run_id }}
-          restore-keys: slang-refs-pod-v1-
-      - name: Files in the restored cache (pods)
-        if: runner.os == 'Linux'
-        run: echo "REFS_BEFORE=$(find "$RUNNER_TEMP/slang-refs" -type f 2>/dev/null | wc -l)" >> "$GITHUB_ENV"
       - name: Hardware Vulkan adapter (not lavapipe)
         run: |
           "$VPY" - <<'PY'
@@ -195,16 +175,12 @@ jobs:
         run: '"$VPY" "$CMD"'
       - name: Measure (FLIP, samples/s, compile, Qt, host overhead, app checks)
         if: ${{ inputs.cmd == '' }}
-        # a cold Warp compile of the reference renderer alone took 76 min on the 4090 (empty kernel cache, 2026-12-15)
-        timeout-minutes: 225
+        timeout-minutes: 120
         working-directory: experimental/orrun-render/tools/slang
         env:
-          ONLY: ${{ inputs.only || 'flip,speed,compile,qt,host,app' }}  # typed values reach scripts as env only
+          ONLY: ${{ inputs.only || 'flip,film,speed,compile,qt,host,app' }}  # typed values reach scripts as env only
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then APIS=vulkan,d3d12; else APIS=vulkan; ONLY=$(echo "$ONLY" | sed 's/,\?qt//'); fi
-          # Warp reference pictures kept on the runner between runs, reused while the Warp sources are unchanged
-          # (pods: restored from the Actions cache above)
-          export SLANG_BENCH_REF_CACHE="${SLANG_BENCH_REF_CACHE:-$RUNNER_TOOL_CACHE/orrun-slang-refs}"
           "$VPY" bench.py "$GITHUB_WORKSPACE/slang-out" --apis "$APIS" --only "$ONLY"
       - name: D3D12 portability compile-check (diagnostics, not a gate)
         if: always() && runner.os == 'Windows' && inputs.cmd == ''
@@ -234,24 +210,10 @@ jobs:
         timeout-minutes: 10
         working-directory: experimental/orrun-render/tools/slang
         run: '"$VPY" device_loss.py'
-      - name: Did the Warp reference cache grow? (pods)
-        id: grew
-        if: always() && runner.os == 'Linux'
-        run: |
-          n=$(find "$RUNNER_TEMP/slang-refs" -type f 2>/dev/null | wc -l)
-          echo "Warp reference cache: ${REFS_BEFORE:-0} -> $n files (restored: ${{ steps.refs.outputs.cache-matched-key || 'nothing' }})"
-          du -sh "$RUNNER_TEMP/slang-refs" 2>/dev/null || true
-          if [ "$n" -gt "${REFS_BEFORE:-0}" ]; then echo "save=1" >> "$GITHUB_OUTPUT"; fi
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
-        # saved even when the run failed or timed out, so a long compile is never paid twice
-        if: always() && steps.grew.outputs.save == '1'
-        with:
-          path: ${{ runner.temp }}/slang-refs
-          key: slang-refs-pod-v1-${{ github.run_id }}
       - name: Report
         if: always()
         run: echo "REPORT_JSON $(tr -d '\n' < "$GITHUB_WORKSPACE/slang-out/report.json")" || true
-      - name: FR1 gates (Vulkan)
+      - name: FR1 + FR6 film gates (Vulkan)
         if: ${{ !inputs.only && inputs.cmd == '' }}
         run: '"$VPY" experimental/orrun-render/tools/slang/gate.py "$GITHUB_WORKSPACE/slang-out/report.json"'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2

@@ -152,15 +152,27 @@ def store_crossing(cp: P.CharacterPose, bs, xf, n: int = 4000, tol: float = P.CO
     }
 
 
+def _probe(fields, o, d):
+    """Rays at the fields (posed through their shells as they are now) with the Slang renderer's probe; the device
+    is closed after (SlangPy keeps every device alive until it is)."""
+    from orrunrender.slang.probe import Probe
+
+    pr = Probe(fields, posed=True)  # film mode takes no posed bodies yet: the FR1 core's field walk
+    try:
+        return pr.trace(o, d)
+    finally:
+        pr.r.close()
+
+
 def renderer_accepts(cp: P.CharacterPose, bs, xf, device: str = "cpu"):
-    from orrunrender import field_gpu as G
     from orrunrender.scene import FieldInstance
 
+    fields = [FieldInstance("finger", bs, np.asarray(xf, np.float64)[:3], 0, shell=cp.shell)]
     try:
-        up = G.FieldUpload([FieldInstance("finger", bs, np.asarray(xf, np.float64)[:3], 0, shell=cp.shell)], device)
+        _probe(fields, np.zeros((1, 3)), np.array([[0.0, 0.0, 1.0]]))  # the renderer's own upload checks the shell
     except ValueError as e:
         return None, str(e)
-    return up, "ok"
+    return fields, "ok"
 
 
 def pad_rays(src, side: str, finger: str, cp: P.CharacterPose, bs, xf, n: int = 400, seed: int = 1):
@@ -191,9 +203,7 @@ def rays_at(cp: P.CharacterPose, pw: np.ndarray, back: float = 0.03):
 
 
 def rest_hits(cp: P.CharacterPose, up, o, d, device: str = "cpu"):
-    from orrunrender import field_gpu as G
-
-    t, _k, _n = G.trace_rays(up, o, d, device=device)
+    t, _k, _n = _probe(up, o, d)
     x = o + d * t[:, None]
     return cp.shell.to_rest(x), t
 
@@ -359,8 +369,6 @@ def ridge_continuity(
 def picture(cp, up, src, out: Path, name: str, px: int, centre, view_dir, size: float, device="cpu"):
     """A plain macro look (orrunrender.bench.c2_recipe.shade) of the posed store from ``view_dir`` at ``centre``; returns its hit
     pixels and pinholes (missed pixels inside the skin: gaps in the shell walk)."""
-    from orrunrender import field_gpu as G
-
     from orrunrender.bench.c2_recipe import _save_png, shade
 
     d = view_dir / np.linalg.norm(view_dir)
@@ -372,8 +380,7 @@ def picture(cp, up, src, out: Path, name: str, px: int, centre, view_dir, size: 
     X, Y = np.meshgrid(g * size, -g * size)
     o = view[0] + X.ravel()[:, None] * right + Y.ravel()[:, None] * up_v
     dd = np.tile(d, (len(o), 1))
-    up.tree.px_angle = size / px / 0.05
-    t, _k, n = G.trace_rays(up, o, dd, device=device)
+    t, _k, n = _probe(up, o, dd)
     img = shade(t, n, view, px)
     _save_png(out / f"{name}.png", img)
     from scipy.ndimage import binary_closing

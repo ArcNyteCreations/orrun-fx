@@ -17,7 +17,7 @@ Contract (agreed with the U1 thread, 2026-12-14):
 The reference intersector finds the exact first zero of the trilinear distance along a ray: bricks are visited in
 the order the ray enters them, cells by a 3D DDA, cells whose eight corners share one sign are skipped, and in a
 cell with a sign change the distance along the ray (a cubic) is split at its extrema and the first bracketed root is
-refined by bisection. It is plain Python per ray: a correctness reference for the Warp kernels of FR1, not a
+refined by bisection. It is plain Python per ray: a correctness reference for the Slang kernels of FR1, not a
 renderer.
 """
 
@@ -34,7 +34,7 @@ _OFF = 1 << 20  # brick coords are offset by this before Morton interleaving (21
 EDGE_PLANES = 3
 EDGE_BYTES = 1 + 3 * EDGE_PLANES
 EDGE_RANGE = 2.0  # plane offsets span +- this many cells from the cell centre
-SMOOTH_H = 0.5  # FR3 smooth normals: cube stencil half-width in cells (field_gpu.SMOOTH_H)
+SMOOTH_H = 0.5  # FR3 smooth normals: cube stencil half-width in cells (field.slang SMOOTH_H)
 SMOOTH_H_EDGE = 0.15  # the cube's half size where a corner lands in a sharp-edge cell
 
 

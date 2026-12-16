@@ -620,7 +620,7 @@ the meaning of a texel are new. A reader that doesn't know a channel's `encoding
   Store meta `"recipe": {"singular": [[x, y, z, nx, ny, nz, s], ...]}` lists ridge singular points in store-local
   units: the phase (radians) gets s x the angle around each point's normal. Characters (C2) use them for minutiae
   (ridge endings and forks, s = +-1); pattern cores and deltas are already in the baked phase. The height function
-  is `orrunrender.recipe.height` (CPU reference; `field_gpu.recipe_h` reads the same), relief finer than a pixel's
+  is `orrunrender.recipe.height` (CPU reference; `slang/field.slang` `recipe_h` reads the same), relief finer than a pixel's
   footprint fades (all kept below half its feature size, none from twice it). Per-brick bounds (deepest h, steepest
   slope) let the renderer skip bricks the relief can't reach. C2 made the height Lipschitz everywhere, so the bounds
   hold: within 0.1 mm of a singular point the ridge blends to its mean depth (a spiral's phase gradient grows as

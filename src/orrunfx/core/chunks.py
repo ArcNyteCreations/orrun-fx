@@ -29,8 +29,7 @@ import numpy as np
 import warp as wp
 
 from . import native
-
-CHUNK = 1 << 16
+from .lod import CHUNK  # noqa: F401  (defined beside the LOD, which needs no Warp)
 ASLEEP, AWAKE, DIRTY = 0, 1, 2
 DORMANT, INFLUENCING, IN_VIEW = 0, 1, 2
 

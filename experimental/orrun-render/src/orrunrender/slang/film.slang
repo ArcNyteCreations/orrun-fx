@@ -1,0 +1,827 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Orrun Render's film mode on Slang: render.py's render_kernel (RGB) for full scenes, line for line, so the same seed
+// gives the same sample streams as the Warp renderer (the frozen FR6 reference). Meshes and emissive triangles (NEE
+// over the light tree, MIS), point/spot/area lamps and the sun, Principled BSDF v2 or Lambert, FR2/FR3 field tiles,
+// FR6: random-walk subsurface and biophysical skin (skin tiles per surface), detail-recipe relief at hit time (field
+// walk), hero instances, volumes, light passes and light groups. Not here: splats and hair (FR8 thread), the FR4
+// light cache (viewport thread).
+//
+// Compiled per feature set (render.py's wp.static flags): the host loads this file from source behind
+// "#define FEAT_SSS 0/1" etc. (renderer.film_program), so a scene pays only for what it uses.
+
+import res;
+import sampler;
+import field;
+import principled;
+import lights;
+import scene;
+import sss;
+import volume;
+import spectral;
+
+#ifndef FEAT_SSS
+#define FEAT_SSS 1
+#endif
+#ifndef FEAT_PASSES
+#define FEAT_PASSES 1
+#endif
+#ifndef FEAT_MAT
+#define FEAT_MAT 1
+#endif
+#ifndef FEAT_LAMPS
+#define FEAT_LAMPS 1
+#endif
+#ifndef FEAT_VOL
+#define FEAT_VOL 1
+#endif
+#ifndef FEAT_SPEC
+#define FEAT_SPEC 0
+#endif
+
+// A path's colour: RGB (render_kernel) or four hero wavelengths (render_spectral_kernel, XYZ out)
+#if FEAT_SPEC
+typedef float4 Col;
+Col col4(float4 v) { return v; }
+float4 vol_beta(Col b) { return b; }
+float4 walk_beta(Col b) { return b; }
+float colmax(Col b) { return max(max(b.x, b.y), max(b.z, b.w)); }
+#else
+typedef float3 Col;
+Col col4(float4 v) { return v.xyz; }
+float4 vol_beta(Col b) { return float4(b, b.y); }
+float4 walk_beta(Col b) { return float4(b, 0.0); }
+float colmax(Col b) { return max(b.x, max(b.y, b.z)); }
+#endif
+
+static const float FILM_PI = 3.14159265358979;
+
+// render.py PASS_*
+static const int PASS_EMIT = 0;
+static const int PASS_ENV = 1;
+static const int PASS_DIFF_DIR = 2;
+static const int PASS_GLOSS_DIR = 4;
+static const int PASS_TRANS_DIR = 6;
+static const int PASS_VOL_DIR = 8;
+static const int PASS_INDIRECT = 3;
+
+struct FilmFrame
+{
+    float4 cam_pos;    // w: tan(fov / 2)
+    float4 cam_right;
+    float4 cam_up;
+    float4 cam_fwd;
+    float4 env;
+    int width;
+    int height;
+    int max_bounces;
+    int sample0;
+    int n_samples;
+    int seed;
+    int pad0;
+    int pad1;
+};
+
+uniform ConstantBuffer<FilmFrame> g_film;
+
+// --- light passes (render.py: snap, split3, deposit) -----------------------------------------------------------
+float snap(float x) { return x < 1.0e-4 ? 0.0 : x; }
+
+void add_pass(int i, float3 c)
+{
+    R.g_passes[i] = R.g_passes[i] + float4(c, 0.0);
+}
+
+void deposit(float3 c, int bounce, int src, int group, float3 wd, float3 wg, int pix, int npix)
+{
+#if FEAT_PASSES
+    if (npix == 0) return;
+    if (bounce == 0)
+        add_pass(src * npix + pix, c);
+    else
+    {
+        int k = bounce == 1 ? 0 : 1;
+        if (wd.x < -0.5)  // the path scattered first in a volume
+        {
+            add_pass((PASS_VOL_DIR + k) * npix + pix, c);
+            if (group >= 0) R.g_lg[group * npix + pix] = R.g_lg[group * npix + pix] + float4(c, 0.0);
+            return;
+        }
+        float3 a = float3(snap(wd.x), snap(wd.y), snap(wd.z));
+        float3 b = float3(snap(wg.x), snap(wg.y), snap(wg.z));
+        float3 t = float3(1.0) - wd - wg;
+        t = float3(snap(t.x), snap(t.y), snap(t.z));
+        float3 cd = c * a;
+        float3 cg = c * b;
+        float3 ct = c * t;
+        float3 r = c - cd - cg - ct;
+        float sa = a.x + a.y + a.z;
+        float sb = b.x + b.y + b.z;
+        float st = t.x + t.y + t.z;
+        if (sa >= sb && sa >= st) cd = cd + r;
+        else if (sb >= st) cg = cg + r;
+        else ct = ct + r;
+        add_pass((PASS_DIFF_DIR + k) * npix + pix, cd);
+        add_pass((PASS_GLOSS_DIR + k) * npix + pix, cg);
+        add_pass((PASS_TRANS_DIR + k) * npix + pix, ct);
+    }
+    if (group >= 0) R.g_lg[group * npix + pix] = R.g_lg[group * npix + pix] + float4(c, 0.0);
+#endif
+}
+
+float3 v3(float4 v) { return v.xyz; }
+
+// render.py deposit4: the diffuse / glossy / transmission split is per wavelength, so each part goes to XYZ on its own
+void deposit4(float4 c, float4 lam, int bounce, int src, int group, float4 wd, float4 wg, int pix, int npix)
+{
+#if FEAT_PASSES
+    if (npix == 0) return;
+    if (bounce == 0)
+        add_pass(src * npix + pix, xyz_of(c, lam));
+    else
+    {
+        int k = bounce == 1 ? 0 : 1;
+        if (wd.x < -0.5)  // the path scattered first in a volume
+        {
+            add_pass((PASS_VOL_DIR + k) * npix + pix, xyz_of(c, lam));
+            if (group >= 0) R.g_lg[group * npix + pix] = R.g_lg[group * npix + pix] + float4(xyz_of(c, lam), 0.0);
+            return;
+        }
+        // split per wavelength (rounding as split3), then to XYZ; the transmission part is what is left of the whole
+        // sample's XYZ so the three still add up to it
+        float4 a = float4(snap(wd.x), snap(wd.y), snap(wd.z), snap(wd.w));
+        float4 b = float4(snap(wg.x), snap(wg.y), snap(wg.z), snap(wg.w));
+        float4 t = float4(1.0) - wd - wg;
+        float3 xd = xyz_of(c * a, lam);
+        float3 xg = xyz_of(c * b, lam);
+        float3 xa = xyz_of(c, lam);
+        float3 xt = xa - xd - xg;
+        if (snap(t.x) + snap(t.y) + snap(t.z) + snap(t.w) == 0.0)
+        {
+            if (b.x + b.y + b.z + b.w > a.x + a.y + a.z + a.w)
+                xg = xa - xd;
+            else
+                xd = xa - xg;
+            xt = float3(0.0);
+        }
+        add_pass((PASS_DIFF_DIR + k) * npix + pix, xd);
+        add_pass((PASS_GLOSS_DIR + k) * npix + pix, xg);
+        add_pass((PASS_TRANS_DIR + k) * npix + pix, xt);
+    }
+    if (group >= 0) R.g_lg[group * npix + pix] = R.g_lg[group * npix + pix] + float4(xyz_of(c, lam), 0.0);
+#endif
+}
+
+void deposit_c(Col c, float4 lam, int bounce, int src, int group, Col wd, Col wg, int pix, int npix)
+{
+#if FEAT_SPEC
+    deposit4(c, lam, bounce, src, group, wd, wg, pix, npix);
+#else
+    deposit(c, bounce, src, group, wd, wg, pix, npix);
+#endif
+}
+
+// emitters as a path colour
+Col mat_le(int m, float4 lam)
+{
+#if FEAT_SPEC
+    return mat_emit4(m, lam);
+#else
+    return R.g_mat_emit[m].xyz;
+#endif
+}
+
+bool mat_emits(int m)
+{
+#if FEAT_SPEC
+    return R.g_mat_info[m].y != 0;
+#else
+    float3 le = R.g_mat_emit[m].xyz;
+    return dot(le, le) > 0.0;
+#endif
+}
+
+Col lamp_le_c(LampSample ls, float4 lam)
+{
+#if FEAT_SPEC
+    if (ls.m < 0) return sun_emit4(lam);
+    return mat_emit4(ls.m, lam) * ls.f;
+#else
+    return lamp_le(ls);
+#endif
+}
+
+
+int hit_mat(Hit h)
+{
+    if (h.kind == 3) return R.g_inst[h.prim].mat;
+    return R.g_tris[h.prim].w;
+}
+
+bool roulette(inout Col beta, inout uint rng, int bounce)
+{
+    if (bounce >= 3)
+    {
+        float p = min(colmax(beta), 0.95);
+        if (randf(rng) >= p) return false;
+        beta = beta / p;
+    }
+    return true;
+}
+
+// The path's states. Every scene ray (path, shadow, subsurface step) is traced at ONE call site at the top of the
+// loop: the driver inlines each call site, and the trace (brick walk, relief, hero bands) is most of the kernel. The
+// states run render.py's bounce body in its order, so the sample streams stay the Warp renderer's.
+static const int ST_PATH = 0;     // a path ray came back: lamps crossed, volume, miss, emission, shading
+static const int ST_NEE = 1;      // a shadow ray came back (or none was needed): add the light, then nee_next
+static const int ST_SSS_IN = 2;   // (no ray) maybe enter the surface: subsurface walk
+static const int ST_SSS = 3;      // a walk step came back
+static const int ST_LAMB = 4;     // (no ray) Lambert / after-walk light sample
+static const int AFTER_VOL = 0;
+static const int AFTER_PRIN = 1;
+static const int AFTER_LAMB = 2;
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void film_main(uint3 tid: SV_DispatchThreadID)
+{
+    FilmFrame fr = g_film;
+    int width = fr.width;
+    int height = fr.height;
+    int pix = int(tid.y * R.g_dispatch_w + tid.x);
+    if (pix >= width * height) return;
+    int px = pix % width;
+    int py = pix / width;
+    int npix = width * height * R.g_use_passes;
+    float aspect = float(height) / float(width);
+    float tan_half = fr.cam_pos.w;
+    LampInfo la = R.g_lamps[0];
+    int n_lights = la.n_lights;
+    bool any_light = n_lights > 0 || la.sun_on != 0;
+    int last = fr.max_bounces + 1;
+    float3 total = float3(0.0);
+    for (int s = 0; s < fr.n_samples; s++)
+    {
+        uint rng = rand_init(uint(fr.seed), uint((fr.sample0 + s) * width * height + pix));
+        int si = fr.sample0 + s;
+        float4 cs = sample4(si, stream_seed(pix, fr.seed, 0));
+        float sx = (float(px) + cs.x) / float(width) * 2.0 - 1.0;
+        float sy = 1.0 - (float(py) + cs.y) / float(height) * 2.0;
+        float3 d = normalize(fr.cam_fwd.xyz + fr.cam_right.xyz * (sx * tan_half) + fr.cam_up.xyz * (sy * tan_half * aspect));
+        float3 o = fr.cam_pos.xyz;
+        float4 lam = float4(0.0);
+#if FEAT_SPEC
+        float u0 = cs.z;
+        lam = float4(360.0 + 470.0 * u0, 360.0 + 470.0 * fmod(u0 + 0.25, 1.0), 360.0 + 470.0 * fmod(u0 + 0.5, 1.0),
+                     360.0 + 470.0 * fmod(u0 + 0.75, 1.0));
+#endif
+        Col beta = Col(1.0);
+        Col pw_d = Col(1.0);  // light-pass split of the path (per wavelength in spectral mode)
+        Col pw_g = Col(0.0);
+        Col radiance = Col(0.0);
+        float pdf_bsdf = 0.0;
+        float3 n_prev = float3(0.0, 0.0, 1.0);
+        float4 vcol = float4(0.0);
+        float4 vk = float4(0.0);
+#if FEAT_VOL
+        vcol = vol_col4(lam, FEAT_SPEC);
+        vk = vol_k4(lam, FEAT_SPEC);
+#endif
+        // what the states share
+        int bounce = 0;
+        int st = ST_PATH;
+        bool trace = true;
+        float3 ro = o;
+        float3 rdir = d;
+        float rtmin = RAY_EPS;
+        float rtmax = 1.0e30;
+        int rshadow = 0;
+        rng = rand_pcg(rng);  // trace(..., wp.randi(rng), ...)
+        Hit h = hit_none(1.0e30);
+        float4 ul = float4(0.0);
+        float4 ub = float4(0.0);
+        float3 x = float3(0.0);
+        float3 xs = float3(0.0);
+        int m = 0;
+        Col albedo = Col(0.0);
+        FieldShade fs;
+        fs.ok = 0;
+        fs.inst = -1;
+        float3 n = float3(0.0, 0.0, 1.0);
+        float3 ng = n;
+        float3 origin = float3(0.0);
+        float3 n_pick = float3(0.0);
+        int force_sss = 0;
+        Closures cl = (Closures)0;
+        float4 ska = float4(0.0);
+        float3 skb = float3(0.0);
+        float4 epi4 = float4(0.0);
+        WalkState wk = (WalkState)0;
+        // the light sample waiting on its shadow ray: c = beta * vtr * f * le * sc
+        int nee_on = 0;
+        int nee_next = AFTER_LAMB;
+        Col nee_b = Col(0.0);
+        Col nee_f = Col(0.0);
+        Col nee_le = Col(0.0);
+        float nee_sc = 0.0;
+        int nee_lg = -1;
+        Col nee_pd = Col(0.0);
+        Col nee_pg = Col(0.0);
+        bool alive = true;
+        for (int it = 0; alive && it < (fr.max_bounces + 2) * (SSS_MAX_STEPS + 8); it++)
+        {
+            Hit q = hit_none(rtmax);
+            if (trace) q = scene_query(ro, rdir, rtmin, rtmax, rshadow);
+            trace = false;
+            bool next_path = false;  // set: continue the path from (o, d) at the next bounce
+            if (st == ST_PATH)
+            {
+                h = q;
+                ul = sample4(si, stream_seed(pix, fr.seed, 1 + 2 * bounce));
+                ub = sample4(si, stream_seed(pix, fr.seed, 2 + 2 * bounce));
+                VolEvent vev;
+                vev.kind = 0;
+                vev.t = 0.0;
+                vev.beta = float4(0.0);
+                vev.le = float4(0.0);
+                float vt = 0.0;
+#if FEAT_LAMPS
+                if (la.n_lamp_tris > 0 && bounce > 0)  // lamps add their light where a ray crosses one (not camera rays)
+                {
+                    float tl = h.kind != 0 ? h.t : 1.0e30;
+                    LampHit lq = lamp_query(o, d, tl);
+                    if (lq.ok == 1 && dot(lq.normal, d) < 0.0)
+                    {
+#if FEAT_VOL
+                        vev = vol_run(o, d, 0.0, lq.t, vcol, vk, lam, FEAT_SPEC, 0, randi(rng), vol_beta(beta));
+                        vt = lq.t;
+                        beta = col4(vev.beta);
+                        deposit_c(col4(vev.le), lam, bounce, PASS_EMIT, -1, pw_d, pw_g, pix, npix);
+                        radiance += col4(vev.le);
+#endif
+                        int lp = lq.prim;
+                        int lm = R.g_tris[lp].w;
+                        Col c = beta * mat_le(lm, lam) * spot_factor(lm, o);
+                        if (vev.kind != 0) c = c * 0.0;
+                        float cos_l = abs(dot(lq.normal, d));
+                        float pdf_l = tri_light_pdf(o, n_prev, lp, lq.t, cos_l);
+                        c = c * (pdf_bsdf * pdf_bsdf / (pdf_bsdf * pdf_bsdf + pdf_l * pdf_l));
+                        radiance += c;
+                        deposit_c(c, lam, bounce, PASS_EMIT, R.g_mat_info[lm].x, pw_d, pw_g, pix, npix);
+                    }
+                }
+#endif
+#if FEAT_VOL
+                if (vev.kind == 0)
+                {
+                    float tmx = h.kind != 0 ? h.t : 1.0e30;
+                    vev = vol_run(o, d, vt, tmx, vcol, vk, lam, FEAT_SPEC, 0, randi(rng), vol_beta(beta));
+                    beta = col4(vev.beta);
+                    deposit_c(col4(vev.le), lam, bounce, PASS_EMIT, -1, pw_d, pw_g, pix, npix);
+                    radiance += col4(vev.le);
+                }
+                if (vev.kind == 2)
+                {
+                    alive = false;
+                    continue;
+                }
+                if (vev.kind == 1)  // scattered in the medium: light sampling with the phase function, then a new direction
+                {
+                    if (bounce == last)
+                    {
+                        alive = false;
+                        continue;
+                    }
+                    xs = o + vev.t * d;
+                    if (bounce == 0)
+                    {
+                        pw_d = Col(-1.0);
+                        pw_g = Col(0.0);
+                    }
+                    nee_on = 0;
+                    if (any_light)
+                    {
+                        LampSample ls = sample_lamp(ul, xs, xs, float3(0.0), float3(0.0));
+                        if (ls.pdf > 0.0)
+                        {
+                            float ph = hg_eval(vol_g(), dot(d, ls.wi));
+                            float w = ls.pdf * ls.pdf / (ls.pdf * ls.pdf + ph * ph);
+                            float tr = 1.0;
+                            nee_on = 1;
+                            ro = ls.o;
+                            rdir = ls.wi;
+                            rtmax = ls.dist * (1.0 - 1.0e-4);
+                            nee_f = Col(1.0);
+                            nee_le = lamp_le_c(ls, lam);
+                            nee_sc = ph * tr * w / ls.pdf;
+                            nee_lg = lamp_lg(ls.m);
+                            nee_pd = pw_d;
+                            nee_pg = pw_g;
+                        }
+                    }
+                    nee_next = AFTER_VOL;
+                    st = ST_NEE;
+                }
+#endif
+                if (st == ST_PATH && h.kind == 0)
+                {
+#if FEAT_SPEC
+                    Col c = beta * env_emit4(lam);
+#else
+                    Col c = beta * fr.env.xyz;
+#endif
+                    radiance += c;
+                    deposit_c(c, lam, bounce, PASS_ENV, la.env_lg, pw_d, pw_g, pix, npix);
+#if FEAT_LAMPS
+                    if (la.sun_on != 0 && bounce > 0 && dot(d, la.sun_dir.xyz) >= la.sun_dir.w)
+                    {
+#if FEAT_SPEC
+                        Col cs2 = beta * sun_emit4(lam) * sun_mis(bounce, pdf_bsdf);
+#else
+                        Col cs2 = beta * la.sun_rgb.xyz * sun_mis(bounce, pdf_bsdf);
+#endif
+                        radiance += cs2;
+                        deposit_c(cs2, lam, bounce, PASS_EMIT, la.sun_lg, pw_d, pw_g, pix, npix);
+                    }
+#endif
+                    alive = false;
+                    continue;
+                }
+                if (st == ST_PATH)
+                {
+                    x = o + h.t * d;
+                    m = hit_mat(h);
+                    if (mat_emits(m))
+                    {
+                        Col c = beta * mat_le(m, lam);
+                        if (bounce > 0)
+                        {
+                            float cos_l = abs(dot(h.normal, d));
+                            float pdf_l = tri_light_pdf(o, n_prev, h.prim, h.t, cos_l);
+                            c = c * (pdf_bsdf * pdf_bsdf / (pdf_bsdf * pdf_bsdf + pdf_l * pdf_l));
+                        }
+                        radiance += c;
+                        deposit_c(c, lam, bounce, PASS_EMIT, R.g_mat_info[m].x, pw_d, pw_g, pix, npix);
+                    }
+                    fs.ok = 0;
+                    fs.inst = -1;
+#if FEAT_SPEC
+                    albedo = refl4(R.g_mat_refl[m].xyz, lam);
+                    if (h.kind == 3)  // FR2: the field's tiles, a spectrum per texel blended like the RGB read
+                    {
+                        fs = field_shade(h.prim, h.fb, h.fp, h.fn, h.normal);
+                        if (fs.ok == 1 && R.g_inst[h.prim].r.x > 0) albedo = field_refl4(fs, lam);
+                    }
+#else
+                    albedo = R.g_mat_albedo[m].xyz;
+                    if (h.kind == 3)  // FR2: the field's tiles
+                    {
+                        fs = field_shade(h.prim, h.fb, h.fp, h.fn, h.normal);
+                        albedo = shade_colour(fs, albedo);
+                    }
+#endif
+                    if (bounce == last)
+                    {
+                        alive = false;
+                        continue;
+                    }
+                    n = h.normal;
+                    if (dot(n, d) > 0.0) n = -n;
+                    ng = n;
+                    if (h.kind == 3)
+                    {
+                        FieldNormals fnr = field_normals(h.fg, h.normal, fs, d);
+                        ng = fnr.ng;
+                        n = fnr.n;
+                    }
+                    origin = x + ng * RAY_EPS;
+                    force_sss = 0;
+                    st = ST_SSS_IN;
+#if FEAT_MAT
+                    int pid = R.g_mat_pidx[m];
+                    if (pid >= 0)
+                    {
+                        float sssw = R.g_mat_sss[m].x;
+                        PMat pm = R.g_pmats[pid];
+                        if (fs.ok == 1)
+                        {
+                            float2 rmv = shade_roughmetal(fs, pm.roughness, pm.metallic);
+                            pm.roughness = rmv.x;
+                            pm.metallic = rmv.y;
+                        }
+                        int back = dot(h.normal, d) > 0.0 ? 1 : 0;
+                        #if FEAT_SPEC
+                        cl = closures_setup(pm, albedo, refl4(R.g_p_spec[pid].xyz, lam), refl4(R.g_p_coat[pid].xyz, lam),
+                                            refl4(R.g_p_sheen[pid].xyz, lam), sssw, n, -d, back);
+#else
+                        cl = closures_setup(pm, c4(albedo), R.g_p_spec[pid], R.g_p_coat[pid], R.g_p_sheen[pid], sssw, n,
+                                            -d, back);
+#endif
+                        n_pick = pm.transmission > 0.0 ? float3(0.0) : n;
+                        nee_on = 0;
+                        if (any_light)
+                        {
+                            LampSample ls = sample_lamp(ul, origin, x - ng * RAY_EPS, ng, n_pick);
+                            if (ls.pdf > 0.0)
+                            {
+                                BsdfEval ev = closures_eval(cl, ls.wi);
+                                if (ev.f.x + ev.f.y + ev.f.z + ev.f.w > 0.0)
+                                {
+                                    float tr = 1.0;
+                                    float w = ls.pdf * ls.pdf / (ls.pdf * ls.pdf + ev.pdf * ev.pdf);
+                                    nee_on = 1;
+                                    ro = ls.o;
+                                    rdir = ls.wi;
+                                    rtmax = ls.dist * (1.0 - 1.0e-4);
+                                    nee_f = col4(ev.f);
+                                    nee_le = lamp_le_c(ls, lam);
+                                    nee_sc = tr * w / ls.pdf;
+                                    nee_lg = lamp_lg(ls.m);
+                                    nee_pd = pw_d;
+                                    nee_pg = pw_g;
+                                    if (bounce == 0)
+                                    {
+                                        nee_pd = col4(safe_div4(ev.f_d, ev.f));
+                                        nee_pg = col4(safe_div4(ev.f_g, ev.f));
+                                    }
+                                }
+                            }
+                        }
+                        nee_next = AFTER_PRIN;
+                        st = ST_NEE;
+                    }
+#endif
+                }
+                if (st == ST_NEE)
+                {
+                    nee_b = beta;
+                    rtmin = RAY_EPS;
+                    rshadow = 1;
+                    trace = nee_on == 1;
+                }
+                continue;
+            }
+            if (st == ST_NEE)
+            {
+                if (nee_on == 1 && q.kind == 0)  // unblocked: tr = 1
+                {
+                    float4 vtr = float4(1.0);
+#if FEAT_VOL
+                    vtr = vol_shadow(ro, rdir, rtmax, vcol, vk, randi(rng));
+#endif
+                    Col c = nee_b * col4(vtr) * nee_f * nee_le * nee_sc;
+                    radiance += c;
+                    deposit_c(c, lam, bounce + 1, PASS_EMIT, nee_lg, nee_pd, nee_pg, pix, npix);
+                }
+                nee_on = 0;
+                if (nee_next == AFTER_VOL)
+                {
+#if FEAT_VOL
+                    float3 nd = hg_sample(vol_g(), d, ub.x, ub.y);
+                    pdf_bsdf = hg_eval(vol_g(), dot(d, nd));
+                    if (!roulette(beta, rng, bounce))
+                    {
+                        alive = false;
+                        continue;
+                    }
+                    o = xs;
+                    d = nd;
+                    n_prev = float3(0.0);
+                    next_path = true;
+#endif
+                }
+                else if (nee_next == AFTER_PRIN)
+                {
+#if FEAT_MAT
+                    BsdfSample bs = closures_sample(cl, ub);
+                    if (bs.ok == 0)
+                    {
+                        alive = false;
+                        continue;
+                    }
+                    if (fs.ok == 1)
+                    {
+                        if (bs.refract == 0 && bs.sss == 0 && dot(bs.wo, ng) <= 0.0)
+                        {
+                            alive = false;
+                            continue;
+                        }
+                        if (R.g_ao == 1) beta = beta * shade_occlusion(fs);
+                    }
+                    beta = beta * col4(bs.w);
+                    if (bounce == 0)
+                    {
+                        pw_d = col4(bs.pd);
+                        pw_g = col4(bs.pg);
+                    }
+                    if (bs.sss == 1)
+                    {
+                        force_sss = 1;
+                        st = ST_SSS_IN;  // forced into the walk
+                    }
+                    else
+                    {
+                        pdf_bsdf = bs.pdf;
+                        if (!roulette(beta, rng, bounce))
+                        {
+                            alive = false;
+                            continue;
+                        }
+                        o = origin;
+                        if (bs.refract == 1) o = x - ng * RAY_EPS;
+                        d = bs.wo;
+                        n_prev = n_pick;
+                        next_path = true;
+                    }
+#endif
+                }
+                else
+                {
+                    float3 nd = onb_cosine(n, ub.x, ub.y);
+                    if (dot(nd, ng) <= 0.0)  // a normal tile bent the lobe under the surface: that share is lost
+                    {
+                        alive = false;
+                        continue;
+                    }
+                    pdf_bsdf = max(dot(n, nd), 1.0e-8) / FILM_PI;
+                    beta = beta * albedo;
+                    if (fs.ok == 1 && R.g_ao == 1) beta = beta * shade_occlusion(fs);
+                    if (!roulette(beta, rng, bounce))
+                    {
+                        alive = false;
+                        continue;
+                    }
+                    o = origin;
+                    d = nd;
+                    n_prev = n;
+                    next_path = true;
+                }
+            }
+            else if (st == ST_SSS_IN)
+            {
+                st = ST_LAMB;
+#if FEAT_SSS
+                float4 msss = R.g_mat_sss[m];
+                float sss_w = msss.x;
+                float ior = msss.y;
+                float rough = msss.z;
+                ska = R.g_mat_ska[m];
+                skb = R.g_mat_skb[m].xyz;
+                if (h.kind == 3 && skb.z > 0.0)  // FR6: per-surface skin from the store's skin tiles
+                {
+                    fs.fp = h.t * R.g_px_angle / R.g_mm_unit;  // C2: by the ray's own distance, as the march
+                    ska = shade_skin_a(fs, ska);
+                    skb = shade_skin_b(fs, skb);
+                }
+                if (skb.z > 0.0) sss_w = 1.0;
+                if (sss_w > 0.0 && (ub.z < sss_w || force_sss == 1))
+                {
+                    float ue1 = randf(rng);  // render.py draws them left to right
+                    float ue2 = randf(rng);
+                    float3 wo = sss_entry(n, -d, ior, rough, ue1, ue2);
+                    if (dot(wo, wo) == 0.0)
+                    {
+                        alive = false;
+                        continue;
+                    }
+                    float3 p_in = x - ng * RAY_EPS;
+#if FEAT_SPEC
+                    float4 r4 = refl4(R.g_mat_sss_rc[m].xyz, lam) * R.g_mat_sss_rc[m].w;
+                    float4 sig = float4(1.0 / max(r4.x, 1.0e-9), 1.0 / max(r4.y, 1.0e-9), 1.0 / max(r4.z, 1.0e-9),
+                                        1.0 / max(r4.w, 1.0e-9));
+                    float4 a4 = float4(vdh_alpha(albedo.x), vdh_alpha(albedo.y), vdh_alpha(albedo.z), vdh_alpha(albedo.w));
+                    epi4 = float4(0.0);
+                    if (skb.z > 0.0)  // biophysical skin: real coefficients at each hero wavelength
+                    {
+                        float3 c0 = skin_coef(lam.x, ska, skb);
+                        float3 c1 = skin_coef(lam.y, ska, skb);
+                        float3 c2 = skin_coef(lam.z, ska, skb);
+                        float3 c3 = skin_coef(lam.w, ska, skb);
+                        sig = float4(c0.y, c1.y, c2.y, c3.y);
+                        a4 = float4(c0.z, c1.z, c2.z, c3.z);
+                        epi4 = float4(c0.x, c1.x, c2.x, c3.x) * skb.x;
+                    }
+#else
+                    float3 rad = R.g_mat_sss_r[m].xyz;
+                    float4 sig = float4(1.0 / rad.x, 1.0 / rad.y, 1.0 / rad.z, 1.0 / rad.x);
+                    float4 a4 = float4(vdh_alpha(albedo.x), vdh_alpha(albedo.y), vdh_alpha(albedo.z), vdh_alpha(albedo.x));
+                    epi4 = float4(0.0);
+                    if (skb.z > 0.0)  // biophysical skin, RGB preview: one wavelength per channel
+                    {
+                        float3 c0 = skin_coef(SKIN_RGB_NM.x, ska, skb);
+                        float3 c1 = skin_coef(SKIN_RGB_NM.y, ska, skb);
+                        float3 c2 = skin_coef(SKIN_RGB_NM.z, ska, skb);
+                        sig = float4(c0.y, c1.y, c2.y, c0.y);
+                        a4 = float4(c0.z, c1.z, c2.z, c0.z);
+                        epi4 = float4(c0.x, c1.x, c2.x, c0.x) * skb.x;
+                    }
+#endif
+                    float4 t_in = exp4(-epi4 / max(abs(dot(wo, n)), 0.2));
+                    beta = beta * col4(t_in);
+                    if (h.kind == 1) p_in = x - n * min(RAY_EPS, 0.01 / maxc4(sig));
+                    if (h.kind == 3) p_in = x - ng * min(RAY_EPS, 0.01 / maxc4(sig));
+                    wk = sss_begin(p_in, n, wo, sig, a4, walk_beta(beta), randi(rng));
+                    sss_prepare(wk);
+                    if (wk.done != 0)
+                    {
+                        alive = false;
+                        continue;
+                    }
+                    st = ST_SSS;
+                    ro = wk.rp;
+                    rdir = wk.rd;
+                    rtmin = 0.0;
+                    rtmax = wk.tmax;
+                    rshadow = 0;
+                    trace = true;
+                }
+#endif
+                continue;
+            }
+            else if (st == ST_SSS)
+            {
+#if FEAT_SSS
+                sss_advance(wk, q);
+                if (wk.done == 0) sss_prepare(wk);
+                if (wk.done == 2)
+                {
+                    alive = false;
+                    continue;
+                }
+                if (wk.done == 0)
+                {
+                    ro = wk.rp;
+                    rdir = wk.rd;
+                    rtmin = 0.0;
+                    rtmax = wk.tmax;
+                    trace = true;
+                    continue;
+                }
+                float4 t_out = exp4(-epi4 / max(abs(dot(wk.res.d, wk.res.n)), 0.2));
+                beta = col4(wk.res.beta * t_out);
+                x = wk.res.x;
+                n = wk.res.n;
+                ng = n;
+                albedo = Col(1.0);
+                origin = x + n * RAY_EPS;
+#endif
+                st = ST_LAMB;
+                continue;
+            }
+            else if (st == ST_LAMB)
+            {
+                nee_on = 0;
+                if (any_light)
+                {
+                    LampSample ls = sample_lamp(ul, origin, origin, float3(0.0), n);
+                    float cos_x = dot(n, ls.wi);
+                    if (ls.pdf > 0.0 && cos_x > 0.0)
+                    {
+                        float tr = 1.0;
+                        float pdf_b = cos_x / FILM_PI;
+                        float w = ls.pdf * ls.pdf / (ls.pdf * ls.pdf + pdf_b * pdf_b);
+                        nee_on = 1;
+                        ro = ls.o;
+                        rdir = ls.wi;
+                        rtmin = RAY_EPS;
+                        rtmax = ls.dist * (1.0 - 1.0e-4);
+                        rshadow = 1;
+                        nee_b = beta;
+                        nee_f = albedo;
+                        nee_le = lamp_le_c(ls, lam);
+                        nee_sc = cos_x / FILM_PI * tr * w / ls.pdf;
+                        nee_lg = lamp_lg(ls.m);
+                        nee_pd = pw_d;
+                        nee_pg = pw_g;
+                    }
+                }
+                nee_next = AFTER_LAMB;
+                st = ST_NEE;
+                trace = nee_on == 1;
+                continue;
+            }
+            if (next_path)
+            {
+                bounce += 1;
+                if (bounce >= fr.max_bounces + 2)
+                {
+                    alive = false;
+                    continue;
+                }
+                rng = rand_pcg(rng);  // trace(..., wp.randi(rng), ...)
+                st = ST_PATH;
+                ro = o;
+                rdir = d;
+                rtmin = RAY_EPS;
+                rtmax = 1.0e30;
+                rshadow = 0;
+                trace = true;
+            }
+        }
+#if FEAT_SPEC
+        total += xyz_of(radiance, lam);
+#else
+        total += radiance;
+#endif
+    }
+    R.g_accum[pix] = R.g_accum[pix] + float4(total, 0.0);
+}
