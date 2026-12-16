@@ -230,10 +230,14 @@ def self_test(report_path: str) -> int:
 
         try:
             return smoke.run()
-        except RuntimeError as e:  # a dev checkout on a machine with no Vulkan at all; the app ships lavapipe
-            if getattr(sys, "frozen", False) or "no Vulkan device" not in str(e):
-                raise
-            return {"skipped": str(e)}
+        except RuntimeError as e:
+            from ..core.vulkan_backend import ELEVATED
+
+            # a dev checkout on a machine with no Vulkan at all (the app ships lavapipe), or an elevated process,
+            # where the loader ignores the bundled lavapipe (CI runs the check again without admin rights)
+            if "no Vulkan device" in str(e) and (not getattr(sys, "frozen", False) or ELEVATED in str(e)):
+                return {"skipped": str(e)}
+            raise
 
     def components():
         """The manifest loads, the installer shipped every bundled component, and installed ones load."""

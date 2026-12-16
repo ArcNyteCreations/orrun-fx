@@ -47,6 +47,22 @@ def add_lavapipe_driver(env=os.environ) -> bool:
     return True
 
 
+ELEVATED = "running as administrator: Vulkan ignores the bundled lavapipe then (start Orrun FX without admin rights)"
+
+
+def is_elevated() -> bool:
+    """Windows: is this process running with administrator rights? The Vulkan loader then ignores the driver
+    variables (VK_ADD_DRIVER_FILES and the rest, a security rule), so the bundled lavapipe can't be found."""
+    if os.name != "nt":
+        return False
+    import ctypes
+
+    try:
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except (AttributeError, OSError):
+        return False
+
+
 def load_vulkan_loader(env=os.environ) -> str:
     """Windows: make sure a Vulkan loader is loaded before SlangPy looks for one. Windows' own (installed by every
     GPU driver) wins; with none, the bundled vulkan-loader component's copy (``ORRUNFX_VULKAN_LOADER``) is loaded
@@ -121,5 +137,6 @@ def pick(env=os.environ) -> Backend:
     if not _PICKED.usable:
         _PICKED = Backend("none", reason=f"{_PICKED.reason}; lavapipe ICD {icd or 'not set'}"
                                          f"{'' if not icd or os.path.isfile(icd) else ' (missing)'}"
-                                         f"{'; no Vulkan loader' if os.name == 'nt' and not loader else ''}")
+                                         f"{'; no Vulkan loader' if os.name == 'nt' and not loader else ''}"
+                                         f"{'; ' + ELEVATED if icd and is_elevated() else ''}")
     return _PICKED

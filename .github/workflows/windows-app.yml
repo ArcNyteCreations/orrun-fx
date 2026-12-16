@@ -127,6 +127,21 @@ jobs:
           $r | ConvertTo-Json -Depth 5
           if (-not $r.ok) { throw "built app failed its self-test" }
           if ($r.version -ne "${{ steps.v.outputs.app }}") { throw "the built app says version $($r.version), not ${{ steps.v.outputs.app }}" }
+      - name: Self-test again without admin rights (sims' GPU kit on the bundled lavapipe)
+        # the runner is elevated, and the Vulkan loader ignores app-supplied drivers in elevated processes, so the
+        # step above skips "simkit"; users start the app without admin rights, as this run does (runas /trustlevel)
+        shell: pwsh
+        run: |
+          $rep = "$pwd\selftest-user.json"
+          runas /trustlevel:0x20000 "$pwd\dist\orrunfx\orrunfx.exe --self-test $rep"
+          $t = 0
+          while ($t -lt 600) {
+            Start-Sleep -Seconds 5; $t += 5
+            if (Test-Path $rep) { try { $r = Get-Content $rep -Raw | ConvertFrom-Json; if ($null -ne $r.ok) { break } } catch { } }
+          }
+          if (-not $r) { throw "no report from the self-test run without admin rights" }
+          $r.checks.simkit | ConvertTo-Json -Depth 5
+          if (-not $r.checks.simkit.ok -or $r.checks.simkit.result.skipped) { throw "simkit did not run on lavapipe without admin rights" }
       - name: Inno Setup
         shell: pwsh
         run: |
