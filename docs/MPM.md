@@ -44,6 +44,22 @@ materials (metal, concrete; Daviet, SIGGRAPH 2026) is the next phase.
   in the store format the Rust core, the renderers and saving read. The viewport (every view mode) and Lit trace
   these stores like any field object, with shadows; grains are drawn only for a body without a surface.
 
+## Look
+
+Each material is drawn as what it is (owner, 2026-12-16: sand is grains, not a solid skin):
+
+- **Sand**: render grains, 8 per simulated particle (`orrunfx/mpm/grains.py`, `simkit/shaders/mpm_grains.slang`),
+  Newton's method (`render_grains.py`): seeded in a ball round the particle, moved each frame by the particle's
+  motion and its APIC velocity gradient, pulled back into its ellipsoid (radius 0.6 spacing, its F). Each grain's
+  colour lies between the material's two (light and dark minerals). A skin 0.3 spacing out sits under the outer
+  grains so nothing shows through.
+- **Mud, snow, jelly**: the brick surface. Lit gives it the material's roughness (mud 0.22: wet and glossy) and
+  mottles its colour and roughness towards a second colour with 3 octaves of noise (3 cm down), faded below the
+  pixel size.
+- Mud's preset is thick mud (1 kPa yield): it heaps about 6 cm deep.
+- `orrunfx/app/mpm_shot_gpu.py` takes real-app shots on a 4090 pod (slang-render.yml target=runpod), and draws
+  Newton's own sand grains (its implicit MPM, same block and time) in our viewport beside ours.
+
 ## Gates (tests/mpm, CI: simkit-tests on lavapipe)
 
 - `test_core.py`: the GPU substep against a numpy twin (`tests/mpm/mpm_reference.py`) for all four materials with
