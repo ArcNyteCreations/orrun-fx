@@ -9,6 +9,7 @@
 // GLSL reference of that page, in Slang. Every store's arrays sit in shared buffers with per-store bases.
 
 import res;
+import ntc;
 static const int APRON = 9;
 static const int APRON3 = 729;
 static const int ROOT_STEPS = 22;
@@ -26,6 +27,10 @@ static const float RECIPE_MIN_STEP = 0.02;
 // (rt.slang) export false, and the dead relief code then never reaches the driver, which inlines every call
 // site: with it the FR1 program's first pipeline build took 13x longer (lavapipe 500 s vs 38 s; 4090 334 s).
 extern static const bool FIELD_RELIEF = true;
+// Neural texture tier (ntc.slang): 0 = off (texel tiles only), 1 = MLP in plain loops, 2 = on cooperative vectors.
+// A renderer whose scene uses the tier links a module exporting 1 or 2 (renderer.py ntc_constants); every other
+// program folds the decoder away.
+extern static const int NTC_MODE = 0;
 static const float RECIPE_FD_MM = 0.004; // the relief normal's central-difference step
 static const float RIDGE_MM = 0.45;      // nominal friction-ridge period, for the footprint fade
 static const float FIELD_PI = 3.14159265358979;
@@ -1037,8 +1042,99 @@ float3 texel(InstInfo ii, int ch, int t, int i)
     return float3(x, y, sqrt(max(1.0 - x * x - y * y, 0.0)));
 }
 
+// --- neural texture tier (ntc.slang, ntc.py) ------------------------------------------------------------------
+// One grid's features at in-tile uv: bilinear over its latent texels, across brick borders from the neighbour's tile
+// of the same facing (nbt: the 3 x 3 neighbour tiles, looked up once a read), else the own tile's edge texel: the
+// same taps as tile_read's bilinear filter (field_tiles.filter_taps).
+void ntc_grid(int res, int nc, uint lat0, int t, float2 uv, int off, int nbt[9], inout float fe[NTC_IN])
+{
+    float x = uv.x * float(res) - 0.5;
+    float y = uv.y * float(res) - 0.5;
+    float fx = floor(x);
+    float fy = floor(y);
+    float tx = x - fx;
+    float ty = y - fy;
+    int ix0 = int(fx);
+    int iy0 = int(fy);
+    for (int q = 0; q < 4; q++)
+    {
+        int ix = ix0 + (q & 1);
+        int iy = iy0 + (q >> 1);
+        int du = int(floor(float(ix) / float(res)));
+        int dv = int(floor(float(iy) / float(res)));
+        int tt = nbt[(dv + 1) * 3 + du + 1];
+        int lx = ix - du * res;
+        int ly = iy - dv * res;
+        if (tt < 0)
+        {
+            tt = t;
+            lx = clamp(ix, 0, res - 1);
+            ly = clamp(iy, 0, res - 1);
+        }
+        float w = ((q & 1) == 1 ? tx : 1.0 - tx) * ((q >> 1) == 1 ? ty : 1.0 - ty);
+        uint nib = lat0 + uint(((tt * res + ly) * res + lx) * nc);
+        for (int c = 0; c < nc; c++) fe[off + c] += w * ntc_latent(nib + uint(c));
+    }
+}
+
+// the last decode of this thread (shading reads colour, roughness, occlusion and the normal at one tile point)
+static int4 s_ntc_key = int4(-1, -1, -1, -1);
+static float s_ntc_o[NTC_OUT];
+
+void ntc_decode(int m, int b, int t, int f, float2 uv, out float o[NTC_OUT])
+{
+    int4 key = int4(m, t, asint(uv.x), asint(uv.y));
+    if (all(key == s_ntc_key))
+    {
+        o = s_ntc_o;
+        return;
+    }
+    NtcInfo mi = R.g_ntc[m];
+    int nbt[9];
+    for (int k = 0; k < 9; k++) nbt[k] = -2;
+    nbt[4] = t;
+    // the neighbour tiles the taps need (|du|, |dv| <= 1 for bilinear taps)
+    for (int g = 0; g < 3; g++)
+    {
+        int res = mi.res[g];
+        int ix0 = int(floor(uv.x * float(res) - 0.5));
+        int iy0 = int(floor(uv.y * float(res) - 0.5));
+        for (int q = 0; q < 4; q++)
+        {
+            int du = int(floor(float(ix0 + (q & 1)) / float(res)));
+            int dv = int(floor(float(iy0 + (q >> 1)) / float(res)));
+            int k = (dv + 1) * 3 + du + 1;
+            if (nbt[k] == -2) nbt[k] = nb_tile(b, f, du, dv);
+        }
+    }
+    float fe[NTC_IN];
+    for (int k = 0; k < NTC_IN; k++) fe[k] = 0.0;
+    ntc_grid(mi.res.x, NTC_C0, uint(mi.lat.x), t, uv, 0, nbt, fe);
+    ntc_grid(mi.res.y, NTC_C1, uint(mi.lat.y), t, uv, NTC_C0, nbt, fe);
+    ntc_grid(mi.res.z, NTC_C2, uint(mi.lat.z), t, uv, NTC_C0 + NTC_C1, nbt, fe);
+    ntc_positional(uv, mi.res.x, fe);
+    if (NTC_MODE == 2) ntc_mlp_coop(mi.w.x, fe, o);
+    else ntc_mlp_plain(mi.w.x, fe, o);
+    s_ntc_key = key;
+    s_ntc_o = o;
+}
+
+// A channel as tile_read gives it (colour 0..255, roughness/metal and occlusion 0..1, the normal's unit xyz)
+float3 ntc_read(int m, int ch, int b, int t, int f, float2 uv)
+{
+    float o[NTC_OUT];
+    ntc_decode(m, b, t, f, uv, o);
+    if (ch == 0) return float3(o[0], o[1], o[2]) * 255.0;
+    if (ch == 1) return float3(o[3], o[4], 0.0);
+    if (ch == 2) return float3(o[5], 0.0, 0.0);
+    float x = 2.0 * o[6] - 1.0;
+    float y = 2.0 * o[7] - 1.0;
+    return float3(x, y, sqrt(max(1.0 - x * x - y * y, 0.0)));
+}
+
 float3 tile_read(InstInfo ii, int ch, int b, int t, int f, float2 uv)
 {
+    if (NTC_MODE != 0 && ch < 4 && ii.fx.y > 0) return ntc_read(ii.fx.y - 1, ch, b, t, f, uv);
     int r = ch_r(ii, ch);
     float rf = float(r);
     if (R.g_filt == 0)

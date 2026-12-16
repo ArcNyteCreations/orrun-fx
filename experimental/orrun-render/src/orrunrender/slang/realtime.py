@@ -87,7 +87,7 @@ def surface_samples(r, row0: int, nrows: int) -> tuple[np.ndarray, np.ndarray, n
     dev = r.dev
     n = nrows * 512
     if not hasattr(r, "_samp_kernel"):
-        prog = dev.load_program("rt.slang", ["cache_samples"])
+        prog = r.load_program("rt.slang", ["cache_samples"])
         r._samp_kernel = dev.create_compute_kernel(prog)
     sp = _zeros(dev, n, 16)
     sn = _zeros(dev, n, 16)
@@ -241,7 +241,7 @@ class RealtimeFrame:
         self.setup_s = time.perf_counter() - t0
         # kernels
         t0 = time.perf_counter()
-        self.k_update = dev.create_compute_kernel(dev.load_program("rt_update.slang", ["cache_update"]))
+        self.k_update = dev.create_compute_kernel(r.load_program("rt_update.slang", ["cache_update"]))
         self.k_post = {e: dev.create_compute_kernel(dev.load_program("post.slang", [e]))
                        for e in ("temporal", "atrous", "clamp_hot", "remod", "display", "blend")}
         self.compile_s = time.perf_counter() - t0
