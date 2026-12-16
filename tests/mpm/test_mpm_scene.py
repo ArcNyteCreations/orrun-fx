@@ -48,3 +48,34 @@ def test_crate_rests_on_sand():
     assert z > top - 0.06, (z, top)  # on the sand (sunk in less than its half height), not through it
     assert sim.stats()["mpm"]["particles"] > 0 and not sim.unstable_solvers()
     sim.close()
+
+
+def test_mpm_resumes_bit_identical_from_a_checkpoint():
+    """The particles live in Vulkan buffers: before_checkpoint copies them out, after_restore writes them back
+    (with the block pool the checkpoint had), and the sim carries on bit for bit."""
+    from orrunfx.core import checkpoint as K
+    from orrunfx.core.simulation import Simulation
+    from orrunfx.scene.scene import MpmBody, MpmDomain, RigidBox, Scene
+
+    def make():
+        s = Scene()
+        s.mpm_domains.append(MpmDomain("dom", (-0.3, -0.3, 0.0), (0.3, 0.3, 0.6), cell=0.05))
+        s.mpm_bodies.append(MpmBody("snow", "snow", "box", (-0.2, -0.2, 0.0), (0.2, 0.2, 0.15)))
+        s.mpm_bodies.append(MpmBody("mud", "mud", "sphere", (-0.1, -0.1, 0.25), (0.1, 0.1, 0.45)))
+        s.rigid_boxes.append(RigidBox("crate", (0.15, 0.1, 0.35), (0.05, 0.05, 0.05), 500.0))
+        return Simulation(s)
+
+    a = make()
+    a.step(3)
+    arrays, scalars = K.snapshot(a)
+    a.step(3)
+    ref = a.solvers["mpm"].core
+    want = {n: ref.read(n) for n in ("x", "v", "F", "plast")}
+    b = make()
+    K.resume(b, arrays, scalars)
+    b.step(3)
+    got = b.solvers["mpm"].core
+    for n, w in want.items():
+        assert np.array_equal(got.read(n), w), n
+    a.close()
+    b.close()

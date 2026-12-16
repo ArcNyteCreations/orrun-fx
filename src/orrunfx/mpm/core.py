@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import math
 import struct
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -34,6 +35,9 @@ NONE = 0xFFFFFFFF
 C_OVERFLOW, C_ACTIVE, C_SPEED, C_STIFF = 1, 0, 4, 5
 MAX_TABLE = 1 << 28  # domain blocks (1 GB of table): past it the domain is refused with how to cut it
 MAX_RECORDINGS = 8
+
+
+STATE = (("x", 3), ("v", 3), ("C", 9), ("F", 9), ("plast", 2))  # per particle, float32
 
 
 def key_float(k: int) -> float:
@@ -110,6 +114,9 @@ class MpmCore:
         self._recs: dict = {}
         self._mesh_built = False
         self.cap = 0
+        self._pool = SimpleNamespace(cap=0)  # what is allocated (not walked by checkpoints, unlike cap)
+        # the particles' state in numpy for checkpoints (core/checkpoint.py): filled by before_checkpoint
+        self.ckpt = {name: np.zeros((self.n, w), np.float32) for name, w in STATE}
         self.substeps_run = 0
         self.calls = 0
         self.grows = 0
@@ -135,13 +142,20 @@ class MpmCore:
 
     def _alloc_pool(self, cap: int) -> None:
         cap = int(min(cap, int(np.prod(self.nb))))
-        if cap != self.cap:
-            self.cap = cap
+        self.cap = cap
+        if cap != self._pool.cap:
+            self._pool.cap = cap
             self.bufs["blocks"] = buffer(self.dev, 4 * cap)
             self.bufs["acc"] = buffer(self.dev, 8 * 4 * 64 * cap)
             self.bufs["gv"] = buffer(self.dev, 4 * 4 * 64 * cap)
-            self._recs.clear()
+            self._drop_recordings()
         self._write_info()
+
+    def _drop_recordings(self) -> None:
+        """Free the recorded calls (they hold the old buffers' addresses)."""
+        for rec in self._recs.values():
+            rec.free()
+        self._recs.clear()
 
     def _addr(self, b) -> int:
         return (b if b is not None else self._dummy).device_address
@@ -203,9 +217,9 @@ class MpmCore:
             self.bufs["box_lo"] = buffer(self.dev, 12 * self.box_cap)
             self.bufs["box_hi"] = buffer(self.dev, 12 * self.box_cap)
             self.box_bvh = Bvh(self.rp, self.box_cap)
-            self._recs.clear()
+            self._drop_recordings()
         if nb != self.n_box:
-            self._recs.clear()
+            self._drop_recordings()
         self.n_box = nb
         planes = np.zeros((0, 4), np.float32) if planes is None else np.ascontiguousarray(planes, np.float32)
         if len(planes) and ("planes" not in self.bufs or self.bufs["planes"].size < planes.nbytes):
@@ -256,7 +270,7 @@ class MpmCore:
         self.feel_from = nv if feel_from is None else int(feel_from)
         if not nt:
             if self.n_tris:
-                self._recs.clear()
+                self._drop_recordings()
             self.n_tris = self.n_verts = 0
             self._write_info()
             return
@@ -269,7 +283,7 @@ class MpmCore:
                                  ("tri_thick", thick.nbytes), ("mesh_imp", 2 * points.nbytes)):
                 b[name] = buffer(self.dev, max(nbytes, 1024) * 2)
         if grow or nt != self.n_tris or nv != self.n_verts:
-            self._recs.clear()
+            self._drop_recordings()
             self._mesh_built = False
         for name, arr in (("mesh_pts", points), ("mesh_vel", vel), ("mesh_tri", tris), ("tri_thick", thick)):
             b[name].copy_from_numpy(arr.view(np.uint8).ravel())
@@ -370,6 +384,19 @@ class MpmCore:
     def write(self, name: str, arr: np.ndarray) -> None:
         a = np.ascontiguousarray(arr, np.float32).reshape(self.n, -1)
         self.bufs[name].copy_from_numpy(a.view(np.uint8).ravel())
+
+    def before_checkpoint(self) -> None:
+        """Copy the particles' state into numpy arrays, which the checkpoint keeps."""
+        self.ckpt = {name: self.read(name) for name, _ in STATE}
+
+    def after_restore(self) -> None:
+        """Write the restored state back to the GPU, with the block pool the checkpoint had."""
+        for name, _ in STATE:
+            self.write(name, self.ckpt[name])
+        self._drop_recordings()
+        self._mesh_built = False  # its tree is built again on this device by the next call
+        self._alloc_pool(self.cap)
+        self._clear_table()
 
     def active_blocks(self) -> int:
         return int(min(self.bufs["counts"].to_numpy().view(np.uint32)[2], self.cap))
