@@ -61,7 +61,7 @@ def main() -> None:
     tip = C2.fingertip_store(gs, rs, xf_t, box_t)
     xf_h, box_h = S.hero_regions(gs)["hand_l"]
     nls = S.nails(gs)
-    hand = S.skin_store(gs, "hand_l", 0.0005, S.TILE_R["hero"], xf_h, box_h, nail_list=nls)
+    hand = S.skin_store(gs, "hand_l", 0.0005, S.TILE_R["hero"], xf_h, box_h, nail_list=nls, rs=rs)  # creases too
     # the nail plates (clear over the bed) and their free edges (white), each its own store and material
     index = [n for n in nls if n.side == "l" and n.finger == "index"]
     plates = tuple(S.nails_store(gs, "l", nls, xf_h, part=k) for k in ("plate", "edge"))
