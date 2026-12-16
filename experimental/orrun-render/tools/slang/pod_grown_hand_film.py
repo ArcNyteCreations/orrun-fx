@@ -113,7 +113,9 @@ def main() -> None:
                 )
                 s.add_field(name + "_nail", C2.to_render(plate[0], Path(tmp) / "nail"), pm, matrix=xf_h)
                 em = s.add_material(  # the free edge: air between the keratin layers scatters it white
-                    albedo=(0.93, 0.9, 0.84), name="nail_edge", bsdf=Principled(roughness=0.45, coat_weight=0.5)
+                    albedo=(0.95, 0.93, 0.9),
+                    name="nail_edge",
+                    bsdf=Principled(roughness=0.75),  # matte
                 )
                 s.add_field(name + "_edge", C2.to_render(plate[1], Path(tmp) / "edge"), em, matrix=xf_h)
             t = time.time()

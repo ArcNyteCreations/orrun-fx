@@ -188,7 +188,7 @@ def vein_field(vs: list[Vein], p: np.ndarray):
 
 # -- skin regions ----------------------------------------------------------------------------------------------------
 REGIONS = ("palm", "sole", "fingertip", "knuckle", "nail_bed", "lips", "eyelid", "ear", "cheek", "nose", "tzone",
-           "scalp", "face", "elbow", "knee", "heel", "sun", "upper_trunk", "hand", "foot", "lunula")
+           "scalp", "face", "elbow", "knee", "heel", "sun", "upper_trunk", "hand", "foot", "lunula", "cuticle")
 
 
 def regions(src: CharacterSource, p, n: np.ndarray, nail_list: list[Nail] | None = None) -> dict:
@@ -242,6 +242,11 @@ def regions(src: CharacterSource, p, n: np.ndarray, nail_list: list[Nail] | None
         hl, hw = nl.half
         d = q[:, 0] / hl + 0.6 - 0.3 * (q[:, 1] / hw) ** 2
         w["lunula"] = np.maximum(w["lunula"], bed * (1 - smoothstep(-0.06, 0.04, d)))
+        # the cuticle: a thin band of dead, dry skin on the plate's root edge (white, matte), about 0.4 mm wide
+        out = nl.outline(p)
+        band = smoothstep(-0.0001, 0.0001, out) * (1 - smoothstep(0.0003, 0.0005, out))
+        root = 1 - smoothstep(-0.2 * hl, 0.1 * hl, q[:, 0])
+        w["cuticle"] = np.maximum(w["cuticle"], band * root * (n @ nl.axes[2] > 0.2))
     if src.has("c_head"):
         head = src.group_weight(pr, ("c_head", "c_jaw", "c_teeth", "c_tongue", "l_eye", "r_eye"))
         front = smoothstep(0.0, 0.5, -n[:, 1])

@@ -676,7 +676,12 @@ def _ridge_mask(src, rs: RecipeSource, p, n, w: dict | None = None, only: Finger
         on = fi == k
         if not on.any():
             continue
-        volar = smoothstep(-0.05, -0.35, n[on] @ f.back)
+        # the ridges give way to the back's skin over a few millimetres, not along a line: a wide fade whose
+        # edge wanders (value noise at 2 mm), so ridges peter out unevenly round the finger's sides
+        from .skin_maps import value_noise
+
+        wander = 0.12 * value_noise(p[on], 0.002, rs.seed, 31)
+        volar = smoothstep(0.15, -0.45, n[on] @ f.back + wander)
         if f.nail is not None:
             # the ridges wrap over the fingertip up to the skin under the nail's free edge: the tip's own face
             # (looking along the finger, below the plate) is friction skin too
@@ -815,7 +820,13 @@ def generate(src: CharacterSource, rs: RecipeSource, p, n: np.ndarray, facing: n
     old = float(np.clip((age - 30.0) / 50.0, 0.0, 1.0))
     fr = _ridge_mask(src, rs, pts, n, w)
     phase = ridge_phase(rs, pts, w)
-    depth = rs.ridge_mm * fr
+    # real ridges are not one even depth: shallower and deeper patches (about 3 mm), and short breaks and dots
+    # where a ridge stops and another starts (about 0.5 mm)
+    from .skin_maps import value_noise
+
+    patch = 0.75 + 0.25 * value_noise(pts, 0.003, rs.seed, 32)
+    breaks = 1.0 - 0.7 * smoothstep(0.45, 0.75, value_noise(pts, 0.0005, rs.seed, 33))
+    depth = rs.ridge_mm * fr * patch * breaks
     # pores: sweat pores on friction skin, follicles elsewhere
     dens = np.full(len(pts), FOLLICLES["default"][0])
     size = np.full(len(pts), FOLLICLES["default"][1])

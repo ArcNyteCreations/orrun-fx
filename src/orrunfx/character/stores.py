@@ -52,7 +52,7 @@ OVERLAP = 0.02  # a hero store reaches this far past its region (the plan's 2 cm
 BLEND = 0.01  # across which the hero blends over the body
 NAIL_THICK = 0.0005  # nail plate thickness (about 0.5 mm in adults)
 NAIL_LIFT = 0.00015  # how far the plate's top stands above the surrounding skin
-NAIL_SEAT = 0.0001  # how far inside the bed's outline the plate's edge stays
+NAIL_SEAT = 0.00005  # how far inside the bed's outline the plate's edge stays
 NAIL_GAP = 0.00005  # a hairline between plate and bed, so a ray leaving one never starts inside the other
 EYE_R = 0.012  # eyeball radius
 CORNEA_R = 0.0078  # anterior corneal radius of curvature
@@ -302,7 +302,9 @@ def nail_sdf(nl: Nail, p: np.ndarray, skin: np.ndarray | None = None) -> np.ndar
         # plate is a layer NAIL_THICK thick lying NAIL_GAP over the bed, so it follows the finger's own curve and
         # fills the groove to its rim (an arch that curves differently sinks into the bed or leaves it bare), and
         # runs out past the bed's end by the free edge.
-        shell = np.abs(np.asarray(skin, np.float64) - (NAIL_GAP + NAIL_THICK / 2)) - NAIL_THICK / 2
+        # past the bed's end the free edge thins to half (its top stays flush with the plate's)
+        t = NAIL_THICK * (1.0 - 0.5 * np.clip((q[:, 0] - hl) / nl.overhang, 0.0, 1.0))
+        shell = np.abs(np.asarray(skin, np.float64) - (NAIL_GAP + NAIL_THICK - t / 2)) - t / 2
         uf = np.where(q[:, 0] > 0, np.maximum(q[:, 0] - (nl.overhang + NAIL_SEAT), 0.0), q[:, 0]) / hl
         # the free edge narrows as it runs out, as the fingertip under it does (full width it would stand off the
         # tip's falling sides as a flap)
@@ -325,7 +327,7 @@ def nail_groove(nl: Nail, p: np.ndarray) -> np.ndarray:
     """Displacement (metres, positive carves) that seats the plate in the skin: the nail bed lies a plate's
     thickness minus its lift below the surrounding skin, with a soft edge (the fold's fine shape is a C2 recipe
     curve)."""
-    return (NAIL_THICK - NAIL_LIFT) * (1 - smoothstep(-0.0006, 0.0, nl.outline(p))) * \
+    return (NAIL_THICK - NAIL_LIFT) * (1 - smoothstep(-0.00025, 0.0, nl.outline(p))) * \
         (nl.local(p)[:, 2] > -nl.radius)
 
 

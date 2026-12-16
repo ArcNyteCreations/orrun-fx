@@ -72,7 +72,9 @@ def test_generated_channels_by_region(src, rs):
     f = rs.fingers[("l", "index")]
     pr, n = _pad_points(src, f)
     v = RM.generate(src, rs, pr, n, np.zeros(len(n), np.int64))
-    assert np.median(v["ridge_depth"][:, 0]) > 0.05  # friction ridges on the pad
+    d = v["ridge_depth"][:, 0]
+    assert np.median(d) > 0.04  # friction ridges on the pad
+    assert d.std() > 0.15 * d.mean()  # not one even depth: patches and breaks, as real ridges
     assert np.median(v["pores"][:, 0]) == pytest.approx(RM.SWEAT["fingertip"][0])  # sweat pores, not follicles
     assert np.median(v["relief"][:, 0]) < 0.01  # no microrelief on friction skin
     ph = v["ridge_phase"][:, 0]
