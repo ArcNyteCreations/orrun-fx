@@ -92,11 +92,13 @@ def loaded_loader() -> str:
     import ctypes
 
     try:
-        h = ctypes.windll.kernel32.GetModuleHandleW("vulkan-1.dll")
+        k32 = ctypes.windll.kernel32
+        k32.GetModuleHandleW.restype = ctypes.c_void_p  # a 64-bit handle (the default int would cut it)
+        h = k32.GetModuleHandleW("vulkan-1.dll")
         if not h:
             return "none loaded"
         buf = ctypes.create_unicode_buffer(1024)
-        ctypes.windll.kernel32.GetModuleFileNameW(ctypes.c_void_p(h), buf, 1024)
+        k32.GetModuleFileNameW(ctypes.c_void_p(h), buf, 1024)
         return f"{buf.value} {'.'.join(map(str, dll_version(buf.value)))}"
     except (AttributeError, OSError) as e:
         return f"unknown ({e})"

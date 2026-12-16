@@ -127,35 +127,23 @@ jobs:
           $r | ConvertTo-Json -Depth 5
           if (-not $r.ok) { throw "built app failed its self-test" }
           if ($r.version -ne "${{ steps.v.outputs.app }}") { throw "the built app says version $($r.version), not ${{ steps.v.outputs.app }}" }
-      - name: Self-test again without admin rights (sims' GPU kit on the bundled lavapipe)
-        # the runner is elevated, and the Vulkan loader ignores app-supplied drivers in elevated processes, so the
-        # step above skips "simkit"; users start the app without admin rights, as this run does (runas /trustlevel)
+      - name: Self-test again with the bundled lavapipe registered (sims' GPU kit on the CPU)
+        # The runner is elevated with UAC off (runas /trustlevel can't drop it), and the Vulkan loader ignores the
+        # app's VK_ADD_DRIVER_FILES in elevated processes, so the step above skips "simkit". Here the same bundled
+        # lavapipe and Vulkan loader are named in the registry (the loader's system list, read even when elevated),
+        # and the kit must run on them. Users start the app without admin rights, where the app's own setting works.
         shell: pwsh
         run: |
-          $rep = "$pwd\selftest-user.json"
-          runas /trustlevel:0x20000 "$pwd\dist\orrunfx\orrunfx.exe --self-test $rep"
-          $t = 0
-          while ($t -lt 600) {
-            Start-Sleep -Seconds 5; $t += 5
-            if (Test-Path $rep) { try { $r = Get-Content $rep -Raw | ConvertFrom-Json; if ($null -ne $r.ok) { break } } catch { } }
-          }
-          if (-not $r) { throw "no report from the self-test run without admin rights" }
-          $r.checks.simkit | ConvertTo-Json -Depth 5
-          if (-not $r.checks.simkit.ok -or $r.checks.simkit.result.skipped) { throw "simkit did not run on lavapipe without admin rights" }
-      - name: Vulkan loader log of the run without admin rights (on failure)
-        if: failure()
-        shell: pwsh
-        run: |
-          $log = "$pwd\vkloader.log"
-          $env:VK_LOADER_DEBUG = "error,warn,info,driver"
-          $env:ORRUNFX_LAVAPIPE_ICD = "$pwd\dist\orrunfx\components\lavapipe\26.3.1\lvp_icd.x86_64.json"
-          $env:ORRUNFX_VULKAN_LOADER = "$pwd\dist\orrunfx\components\vulkan-loader\1.4.336\vulkan-1.dll"
-          $py = "import os,sys; sys.path.insert(0, 'src'); from orrunfx.core import vulkan_backend as v; print(v.pick())"
-          Set-Content probe.cmd "@python -c `"$py`" > `"$log`" 2>&1"
-          runas /trustlevel:0x20000 "cmd /c $pwd\probe.cmd"
-          Start-Sleep -Seconds 30
-          if (Test-Path $log) { Get-Content $log | Select-Object -Last 120 } else { "no log" }
-          Get-ChildItem C:\Windows\System32\vulkan-1*.dll -ErrorAction SilentlyContinue | Format-List FullName, VersionInfo
+          $icd = "$pwd\dist\orrunfx\components\lavapipe\26.3.1\lvp_icd.x86_64.json"
+          $key = "HKLM:\SOFTWARE\Khronos\Vulkan\Drivers"
+          New-Item -Path $key -Force | Out-Null
+          New-ItemProperty -Path $key -Name $icd -Value 0 -PropertyType DWord -Force | Out-Null
+          try {
+            Start-Process -Wait -FilePath dist\orrunfx\orrunfx.exe -ArgumentList "--self-test","$pwd\selftest-lavapipe.json"
+            $r = Get-Content selftest-lavapipe.json | ConvertFrom-Json
+            $r.checks.simkit | ConvertTo-Json -Depth 5
+            if (-not $r.checks.simkit.ok -or $r.checks.simkit.result.skipped) { throw "simkit did not run on the bundled lavapipe" }
+          } finally { Remove-ItemProperty -Path $key -Name $icd -ErrorAction SilentlyContinue }
       - name: Inno Setup
         shell: pwsh
         run: |
