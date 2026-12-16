@@ -7,6 +7,8 @@ never raises anything else, and a refused command changes nothing.
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from orrunfx_strategies import SIM_RUNNING, assert_scene_valid, command_call
@@ -23,7 +25,10 @@ def _fresh(preset: str | None) -> Engine:
     return e
 
 
-@settings(max_examples=examples(400))
+# deadline: one example (a scene and up to six calls) is well under a second; one that runs for minutes fails
+# here with its arguments printed, instead of the whole test hitting the 10-minute limit with no trace (the
+# Windows queue runs of 2026-12-16, "worker crashed")
+@settings(max_examples=examples(400), deadline=timedelta(seconds=60))
 @given(preset=st.sampled_from([None, "fluid_tank_gate", "heavy_splash"]), data=st.data())
 def test_any_command_with_any_arguments(preset, data):
     e = _fresh(preset)
