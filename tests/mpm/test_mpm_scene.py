@@ -9,6 +9,17 @@ import pytest
 pytest.importorskip("slangpy")
 
 
+@pytest.fixture
+def vulkan():
+    """The sims' Vulkan device, or a skip where there is none (a hosted Windows runner has no lavapipe)."""
+    from orrunfx.simkit import device
+
+    try:
+        device.make_device()
+    except Exception as e:  # no Vulkan driver at all
+        pytest.skip(f"no Vulkan device: {e}")
+
+
 def _engine_with_sand():
     from orrunfx.core.commands import Engine
 
@@ -32,7 +43,7 @@ def test_mpm_objects_are_graph_nodes_and_round_trip(tmp_path):
     assert s.mpm_bodies == e.scene.mpm_bodies and s.mpm_domains == e.scene.mpm_domains
 
 
-def test_crate_rests_on_sand():
+def test_crate_rests_on_sand(vulkan):
     from orrunfx.core.simulation import Simulation
     from orrunfx.scene.scene import MpmBody, MpmDomain, RigidBox, Scene
 
@@ -53,7 +64,7 @@ def test_crate_rests_on_sand():
     sim.close()
 
 
-def test_mpm_resumes_bit_identical_from_a_checkpoint():
+def test_mpm_resumes_bit_identical_from_a_checkpoint(vulkan):
     """The particles live in Vulkan buffers: before_checkpoint copies them out, after_restore writes them back
     (with the block pool the checkpoint had), and the sim carries on bit for bit."""
     from orrunfx.core import checkpoint as K
