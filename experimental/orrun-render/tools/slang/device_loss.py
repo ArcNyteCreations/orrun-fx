@@ -13,13 +13,18 @@ import numpy as np
 HANG = """
 RWStructuredBuffer<uint> out_buf;
 uniform uint seed;
+uniform uint count;
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void hang(uint3 tid: SV_DispatchThreadID)
 {
+    // count * count LCG steps whose result is written, so the compiler can't drop the loop (run 49729561436's
+    // "loop until x == 0" was folded away: it returned in 47 ms). count = 0xFFFFFFFF never ends in practice,
+    // so the Windows GPU timeout fires.
     uint x = seed + tid.x;
-    // never ends for seed != 0 (the driver can't prove it), so the GPU timeout fires
-    while (x != 0) { x = x * 1664525u + 1013904223u; if (x == 0xFFFFFFFFu) x = 1u; }
+    for (uint i = 0; i < count; i++)
+        for (uint j = 0; j < count; j++)
+            x = x * 1664525u + 1013904223u;
     out_buf[tid.x] = x;
 }
 """
@@ -49,6 +54,7 @@ def main() -> int:
             cur = spy.ShaderCursor(pe.bind_pipeline(k.pipeline))
             cur["out_buf"] = buf
             cur["seed"] = 12345
+            cur["count"] = 0xFFFFFFFF
             pe.dispatch([64 * 1024, 1, 1])
         dev.submit_command_buffer(enc.finish())
         dev.wait()
