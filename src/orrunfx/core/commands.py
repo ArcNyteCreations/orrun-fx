@@ -54,6 +54,8 @@ from ..scene.scene import (
     FieldCollider,
     FluidBlock,
     Garment,
+    MpmBody,
+    MpmDomain,
     Hardware,
     RigidBox,
     Scene,
@@ -101,6 +103,8 @@ KINDS = {
     "metal_sheet": MetalSheet,
     "gas_domain": GasDomain,
     "gas_source": GasSource,
+    "mpm_domain": MpmDomain,
+    "mpm_body": MpmBody,
 }
 # Every kind of object a scene can hold, for naming the kind of one found by name. Field colliders and hair are
 # made by graph nodes only (field_collider command, Hair Object node), so create_object does not offer them;
@@ -112,7 +116,8 @@ def _kind_of(obj) -> str:
     return next(k for k, cls in OBJECT_KINDS.items() if isinstance(obj, cls))
 
 
-GRAPH_SOLVER = {"rigid_box": "rigid", "fluid_block": "fluid", "gas_domain": "gas", "gas_source": "gas"}
+GRAPH_SOLVER = {"rigid_box": "rigid", "fluid_block": "fluid", "gas_domain": "gas", "gas_source": "gas", "mpm_domain": "mpm",
+                "mpm_body": "mpm"}
 # kinds whose parameters hold nested objects (panels, seams, keyframes)
 SCENE_SOLVERS = ("cloth", "anim", "character", "metal")  # solvers whose coupling rules live in the scene, not the graph
 CLOTH_KINDS = ("garment", "strap", "hardware", "animated_box", "mesh_collider", "snap", "character", "metal_sheet")  # scene objects outside the node graph (for now)
@@ -853,6 +858,9 @@ class Engine(BrickCommands, NetCommands, ZoneCommands, SoundCommands, AudioComma
         combustion: ignition, burn_rate, heat, soot, flame_lifetime, expansion, turbulence; see describe_params);
         gas_source (center, size, shape sphere|box, density, temperature in K above the air, fuel, velocity,
         mode max|add, noise, start, end, attach_to: a rigid or animated box it rides on).
+        mpm_domain (lo, hi, cell in m, ground on|off, friction): the box sand, snow and mud stay in;
+        mpm_body (material sand|snow|mud|jelly, shape box|sphere, lo, hi, velocity; 0 = the material's own:
+        density, stiffness, poisson, friction_angle, yield_stress, viscosity, flow_index, hardening; seed).
         For a ready-made fire or smoke setup use create_pyro. Materials: see list_materials. Pin parts with attach."""
         _check(V.check_choice, kind, KINDS, "kind")
         _check(V.check_name, name)
@@ -898,7 +906,8 @@ class Engine(BrickCommands, NetCommands, ZoneCommands, SoundCommands, AudioComma
 
         def verify(cooked: G.Cooked):
             if name not in [o.name for o in (*cooked.rigid_boxes, *cooked.breakables, *cooked.fluids,
-                                             *cooked.gas_domains, *cooked.gas_sources)]:
+                                             *cooked.gas_domains, *cooked.gas_sources, *cooked.mpm_domains,
+                                             *cooked.mpm_bodies)]:
                 raise G.GraphError(f"{name!r} would not reach the Output; check the solver's wiring")
 
         self._edit(f"create {name}", change, verify)
@@ -2854,7 +2863,7 @@ def _sim_changed(a: Scene, b: Scene) -> bool:
 
 _SIM_KEYS = ("settings", "tank", "rigid_boxes", "breakables", "metal_sheets", "fluids", "coupling", "garments", "straps",
              "hardware", "animated_boxes", "mesh_colliders", "snaps", "attachments", "joints", "gas_domains",
-             "gas_sources", "hair", "field_colliders")  # fmt: skip
+             "gas_sources", "hair", "field_colliders", "mpm_domains", "mpm_bodies")  # fmt: skip
 
 
 def _sim_part(d: dict) -> dict:
