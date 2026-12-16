@@ -274,6 +274,7 @@ modules = ["orrunfx.audio.foley.render"]
 [network]
 "orrunfx.cloud.runpod" = "RunPod's REST API (starts and stops cloud GPU pods); on the rented pod only, the boot script fetches the GitHub Actions runner (nothing on the user's PC)"
 "orrunfx.cloud.ci_doctor" = "CI only: GitHub's Actions and issues API (cancels stuck runs, retries, flaky issues); downloads nothing"
+"orrunfx.cloud.gpu_stamp" = "CI only: posts a GPU check's result as a GitHub commit status; downloads nothing"
 "orrunfx.audio.modal.objectfolder" = "developer tool: streams Stanford ObjectFolder recordings to tune sound materials; nothing is kept or shipped to users"
 "orrunfx.audio.modal.realimpact" = "developer tool (CI workflow sound-reference): downloads Stanford RealImpact objects into a dataset folder on the CI PC to tune sound materials; nothing is shipped to users"
 "orrunfx.cloud.render" = "installs Blender on a rented cloud GPU pod for renders, never on the user's PC"
