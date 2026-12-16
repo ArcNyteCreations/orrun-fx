@@ -22,7 +22,7 @@ nasty_floats = st.one_of(
 nasty_ints = st.one_of(st.integers(), st.sampled_from([0, -1, 2**31, 2**63, -(2**63), 10**30]))
 nasty_text = st.one_of(
     st.text(max_size=40),
-    st.sampled_from(["", " ", "\x00", "../../etc/passwd", "a" * 5000, "名前", "💧", "con", "nul", "a\nb", '"', "{}"]),
+    st.sampled_from(["", " ", "\x00", "../../etc/passwd", "a" * 5000, "名前", "💧", "con", "nul", "/dev/zero", "a\nb", '"', "{}"]),
 )
 scalars = st.one_of(st.none(), st.booleans(), nasty_ints, nasty_floats, nasty_text)
 garbage = st.recursive(

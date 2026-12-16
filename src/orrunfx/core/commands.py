@@ -204,6 +204,13 @@ def _check_types(method, args, kwargs) -> None:
         _HINTS[method] = hints
     sig = inspect.signature(method)
     try:
+        bound = sig.bind_partial(None, *args, **kwargs)
+    except TypeError:
+        bound = None
+    for name, value in (bound.arguments if bound else kwargs).items():
+        if name in FILE_ARGS and _is_device(value):
+            raise CommandError(f"{method.__name__}: {name} {value!r:.80} names a device, not a file or folder")
+    try:
         bound = sig.bind(None, *args, **kwargs)
     except TypeError as e:
         raise CommandError(f"bad arguments for {method.__name__}: {e}") from None
@@ -215,6 +222,31 @@ def _check_types(method, args, kwargs) -> None:
             t = hints[name]
             want = t.__name__ if isinstance(t, type) else str(t).replace("typing.", "")
             raise CommandError(f"{method.__name__}: {name} must be {want}, got {value!r:.80}")
+
+
+# arguments that name a file or folder: a device there (Windows "con", /dev/zero) would block or never end
+FILE_ARGS = frozenset({"path", "assembly", "blend", "folder", "frames_file", "data_dir", "save_dir", "out",
+                       "out_dir", "output"})
+_WIN_DEVICES = frozenset({"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", *(f"{d}{i}" for d in ("COM", "LPT")
+                                                                              for i in range(10))})
+
+
+def _is_device(value: Any) -> bool:
+    """Does this path name a device (a console, a pipe, /dev/zero) rather than a file or folder? Reading the
+    Windows console "con" waits for keyboard input forever (the command fuzzer hung on it, issue 463)."""
+    import stat
+
+    if isinstance(value, os.PathLike):
+        value = os.fspath(value)
+    if not isinstance(value, str) or not value or "\x00" in value:
+        return False
+    if os.name == "nt" and Path(value).name.split(".")[0].rstrip(" ").upper() in _WIN_DEVICES:
+        return True
+    try:
+        mode = os.stat(value).st_mode
+    except (OSError, ValueError):
+        return False  # missing or unreadable: the command reports that itself
+    return not (stat.S_ISREG(mode) or stat.S_ISDIR(mode))
 
 
 def _guarded(mutates: bool):
