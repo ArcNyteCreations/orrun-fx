@@ -1,6 +1,13 @@
 # Orrun Render (experimental)
 
-Our own path tracer for **Gaussian splats and polygon meshes in one scene**, written in NVIDIA Warp.
+> **2026-12-15: the renderer is Slang only.** The NVIDIA Warp renderer this page grew up with (`render.py`,
+> `field_gpu.py`, the light caches, denoiser and splat tracing) is retired; `orrunrender.slang` (`SlangRenderer`
+> for the FR1 core with hair and posed bodies, `FilmRenderer` for film mode, `render_picture` for the app) is the
+> renderer. Warp's pictures of the test scenes are frozen in `tests/data/warp_ref` (`tests/warp_ref.py`) and the
+> Slang renderer is checked against them with the same seed. Sections below that describe Warp kernels are
+> history: the Slang shaders in `src/orrunrender/slang/` follow them line for line. Simulations still use Warp.
+
+Our own path tracer for **Gaussian splats and polygon meshes in one scene**, first written in NVIDIA Warp.
 The goal is to beat Blender Cycles on the shots our film depends on: splat skin close-ups (Cycles renders
 SSS on splats black), splats and meshes lit together, and spectral skin. Design, targets and roadmap:
 [the design page](https://claude.ai/artifact/Mn8kL1bkNykU59k4HSRrd1).
@@ -654,6 +661,25 @@ each capsule as a straight two-point strand.
 - **Volumes**: `Scene.add_volume(volume.pyro_volume(read_vdb(path), ambient))` renders a gas cache with Cycles'
   Principled Volume look (soot scatters, flame glows as a blackbody), unbiased (delta tracking, no step size),
   in RGB and spectral renders. EXR gets `VolumeDir` / `VolumeInd`.
+
+## Film mode on Slang (`orrunrender.slang.FilmRenderer`)
+
+The FR6 film path on hardware ray tracing (Vulkan ships, D3D12 compile-checked, lavapipe is the software
+fallback): meshes, emissive triangles with the light tree, point/spot/area/sun lamps, Principled, the SSS walk on
+meshes and fields, skin tiles, recipe relief, hero instances, volumes, light groups and spectral (hero wavelength)
+mode. `orrunrender.slang.aov.render_layers` gives Blender's passes and Cryptomatte from it. It draws the same
+sample streams as `render.py`, so with one seed the two give the same picture (tests/test_slang.py checks it on
+lavapipe; `tools/slang/bench.py --only film` checks converged FLIP on the 4090).
+
+- **One trace call site.** Shader compilers inline every call, so each `RayQuery` call site copies the whole
+  brick walk. `scene.scene_query` runs the scene and each hero instance's bands and core as tasks of one loop
+  with one query, and the film kernel is a state machine (path, light sample, SSS entry, SSS walk, Lambert
+  probe) around it: 15 MB of SPIR-V became 1.9 MB, and lavapipe compiles it in about a minute instead of
+  running out of memory. Keep it so: add a state, not a second call.
+- **Features are compile-time variants** (`FEAT_SSS`, `FEAT_PASSES`, `FEAT_MAT`, `FEAT_LAMPS`, `FEAT_VOL`,
+  `FEAT_SPEC`), built from the scene, so a plain scene does not pay for skin or volumes.
+- **Lavapipe workarounds** (both also safe on the 4090): light-tree walks use a uniform trip count (data-dependent
+  loop exits crashed llvmpipe when lanes diverged), and triangle BLAS builds get compact vertex buffers.
 
 ## Use
 

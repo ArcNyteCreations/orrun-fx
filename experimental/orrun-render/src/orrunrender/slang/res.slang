@@ -24,6 +24,7 @@ struct InstInfo
     float4 w2o0;      // world -> local, rows
     float4 w2o1;
     float4 w2o2;
+    int4 fx;          // x = its own instance number (FR6 float channel rows in g_f_r / g_f_t0), yzw spare
 };
 
 struct PMat
@@ -40,6 +41,61 @@ struct PMat
     float sheen_rough;
     float pad0;
     float pad1;
+};
+
+
+// --- film mode (film.slang): meshes, lamps, subsurface, skin, relief, heroes, volumes, passes ----------------
+struct LampInfo
+{
+    float4 sun_dir;   // w: cos of the half angle
+    float4 sun_rgb;   // w: pdf (1 / solid angle)
+    float4 sun_spec;  // spectral sun: sigmoid coefficients xyz, w = scale (sun_kind 1)
+    int sun_on;
+    int sun_lg;
+    int sun_kind;
+    int n_lamp_tris;  // point/spot/area lamp triangles (global rows lamp_base ..)
+    int lamp_base;
+    int n_lights;     // emissive triangles NEE can pick (light tree past LOCAL_LIGHTS_MAX)
+    float p_sun;      // chance NEE picks the sun
+    int env_lg;
+    int lt_depth;     // light tree: most edges from the root to a leaf (the walks' uniform trip count)
+    int env_kind;     // spectral environment: 0 none, 1 D65-shaped (g_env_spec)
+    int pad1, pad2;
+};
+
+struct VolInfo
+{
+    float4 org;       // xyz: centre of voxel (0, 0, 0); w: 1 / voxel size
+    int4 lo;          // leaf index of the leaf grid's cell (0, 0, 0); w: 1 = there is a volume
+    int4 dim;         // w: has_t | has_f << 1
+    float4 col;       // linear RGB scattering colour; w: anisotropy g
+    float4 kab;       // max(1 - sqrt(absorption colour), 0); w: blackbody input
+    float4 col_c;     // sigmoid spectra (spectral) of colour, w: density x unit scale
+    float4 sac_c;     // ... of sqrt(absorption colour); w: temperature scale
+    float4 tint;      // blackbody tint; w: temperature offset
+    float4 tint_c;    // its spectrum; w: unit scale (emission per scene unit)
+};
+
+struct HeroInfo       // FR6 hero instances (bricks version 2): one row per field instance
+{
+    float4 clo;       // cover box (local), w = band (local units)
+    float4 chi;       // w = smallest scale of the instance matrix
+    float4 org;       // store origin (local); w = level-0 cell
+    float4 wlo;       // world box of the instance (its bricks, a hero's cover box too)
+    float4 whi;
+    int priority;     // 0 = plain
+    int pad0;
+    int pad1;
+    int pad2;
+};
+
+struct StoreLv        // per store: its coarser levels for point reads (heroes)
+{
+    int4 t0;          // dense top box, lowest corner in cells at the top level (w: 1 = dense top)
+    int4 t1;          // highest corner
+    int4 cl0;         // first global coarse apron row of levels 1..4
+    int4 cl1;         // ... levels 5..8
+    float4 info;      // x band (cells), y top level
 };
 
 struct SceneRes
@@ -77,6 +133,75 @@ struct SceneRes
     StructuredBuffer<float4> g_p_spec;
     StructuredBuffer<float4> g_p_coat;
     StructuredBuffer<float4> g_p_sheen;
+    // film mode: triangles (scene meshes first, lamp triangles from LampInfo.lamp_base), lights, lamps
+    StructuredBuffer<float4> g_verts;
+    StructuredBuffer<int4> g_tris;        // a, b, c, material
+    StructuredBuffer<float> g_tri_area;
+    StructuredBuffer<float> g_tri_pmf;    // NEE power share; negative = one-sided emitter (a lamp)
+    StructuredBuffer<int> g_light_tri;
+    StructuredBuffer<float4> g_lt_lo;     // light tree (render.LightTree)
+    StructuredBuffer<float4> g_lt_hi;
+    StructuredBuffer<float> g_lt_power;
+    StructuredBuffer<int4> g_lt_link;     // child_a, child_b, parent, -
+    StructuredBuffer<int> g_lt_leaf_of;
+    StructuredBuffer<int> g_lt_light_of_tri;
+    StructuredBuffer<float4> g_mat_emit;  // per material: emitted radiance (RGB)
+    StructuredBuffer<float4> g_mat_espec; // spectral: emitter kind / coefficients (xyz), w = scale or K
+    StructuredBuffer<int4> g_mat_info;    // light group, emitter kind, -, -
+    StructuredBuffer<float4> g_spot_a;    // per material: beam direction, cos half angle (< -1.5 none)
+    StructuredBuffer<float4> g_spot_b;    // lamp centre, spot_smooth
+    StructuredBuffer<LampInfo> g_lamps;
+    // subsurface and skin per material: (weight, ior, roughness, -), radius rgb, skin a, skin b
+    StructuredBuffer<float4> g_mat_sss;
+    StructuredBuffer<float4> g_mat_sss_r;
+    StructuredBuffer<float4> g_mat_ska;
+    StructuredBuffer<float4> g_mat_skb;
+    StructuredBuffer<float4> g_skin_ta;   // skin tables a, b per nm (orrunrender.skin.tables)
+    StructuredBuffer<float4> g_skin_tb;
+    // FR6 float tile channels (field_gpu.FCHANNELS): per instance NF tile r / first texel
+    StructuredBuffer<int> g_f_r;
+    StructuredBuffer<int> g_f_t0;
+    StructuredBuffer<half> g_tex_f3;
+    StructuredBuffer<float> g_tex_ph;
+    StructuredBuffer<float2> g_b_dh;      // per level-0 brick: relief depth bound (cells), slope bound
+    StructuredBuffer<int2> g_inst_sg;     // per instance: its store's singular points (first, count)
+    StructuredBuffer<float4> g_sg_p;      // w: spiral sign
+    StructuredBuffer<int2> g_b_cr;        // C2 creases: per level-0 brick (first, count) into g_cr_idx
+    StructuredBuffer<int> g_cr_idx;
+    StructuredBuffer<float4> g_cr_a;      // segment ends (store-local)
+    StructuredBuffer<float4> g_cr_b;
+    StructuredBuffer<float4> g_cr_dw;     // depth at a, at b, half width at a, at b (mm)
+    StructuredBuffer<float4> g_sg_n;
+    float g_mm_unit;                      // scene units per millimetre
+    float g_px_angle;                     // radians per pixel (relief footprint fade; 0 = off)
+    // FR6 hero instances
+    StructuredBuffer<HeroInfo> g_hero;
+    StructuredBuffer<int> g_heroes;
+    StructuredBuffer<StoreLv> g_store_lv;
+    StructuredBuffer<half> g_cl_apron;    // coarser levels' aprons (heroes' point reads)
+    int g_n_hero;
+    int g_n_inst;                         // field instances
+    // FR6 volume
+    StructuredBuffer<VolInfo> g_vol;
+    StructuredBuffer<int> g_vol_leaf;
+    StructuredBuffer<float> g_vol_maj;
+    StructuredBuffer<float> g_vol_dens;
+    StructuredBuffer<float> g_vol_temp;
+    StructuredBuffer<float> g_vol_flame;
+    StructuredBuffer<float4> g_bb_tab;
+    // spectral tables: CIE 1931 per nm (xyz), D65 per nm
+    StructuredBuffer<float4> g_cmf;
+    StructuredBuffer<float> g_d65;
+    // spectral film mode (sigmoid-polynomial coefficients)
+    StructuredBuffer<float4> g_mat_refl;   // per material: reflectance coefficients xyz
+    StructuredBuffer<float4> g_mat_sss_rc; // per material: subsurface radius spectrum xyz, w = its largest RGB channel
+    StructuredBuffer<float4> g_env_spec;   // [0]: environment emitter coefficients xyz, w = scale
+    StructuredBuffer<float4> g_tex_coef;   // per colour texel: its spectrum's coefficients xyz
+    StructuredBuffer<float4> g_sp;         // rows 0-2: the uplifted primaries; 3-5: the inverse of their RGB matrix
+    // render passes (render.PASS_*) and light groups
+    RWStructuredBuffer<float4> g_passes;
+    RWStructuredBuffer<float4> g_lg;
+    int g_use_passes;
     // FR8 strands (strands.slang): round-cone pieces in their own TLAS (one identity instance of their BLAS)
     RaytracingAccelerationStructure g_hair_tlas;
     int g_n_pieces;                     // 0 = no strands (the TLAS then holds one masked-off dummy)

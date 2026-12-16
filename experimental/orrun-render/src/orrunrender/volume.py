@@ -25,9 +25,9 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 
 import numpy as np
-import warp as wp
 
 from . import spectral as sp
 
@@ -102,361 +102,6 @@ def pyro_volume(grids: dict, ambient: float, density: float = 6.0, flame: float 
                   blackbody=flame if "flame" in grids else 0.0, temperature=float(ambient), name="pyro")
 
 
-@wp.struct
-class VolTree:
-    n: int  # 0: no volume
-    org: wp.vec3  # the centre of voxel (0, 0, 0)
-    inv_vs: float  # 1 / voxel size
-    lo: wp.vec3i  # leaf index of cell (0, 0, 0) of the leaf grid
-    dim: wp.vec3i
-    leaf: wp.array(dtype=int)  # per leaf-grid cell: the leaf row, -1 empty
-    maj: wp.array(dtype=float)  # per leaf-grid cell: majorant of the extinction (1 / scene unit), dilated
-    dens: wp.array(dtype=float)  # rows x 512, [x][y][z] inside a leaf
-    temp: wp.array(dtype=float)
-    flame: wp.array(dtype=float)
-    has_t: int
-    has_f: int
-    dscale: float  # density x unit_scale (per scene unit)
-    col: wp.vec3  # linear RGB
-    kab: wp.vec3  # max(1 - sqrt(absorption colour), 0)
-    col_c: wp.vec3  # sigmoid-polynomial spectra of the two
-    sac_c: wp.vec3
-    tint: wp.vec3
-    tint_c: wp.vec3
-    g: float
-    bb: float
-    t_scale: float
-    t_off: float
-    escale: float  # unit_scale (emission per scene unit)
-    bb_tab: wp.array(dtype=wp.vec4)  # per BB_STEP kelvin: RGB of luminance 1, spectral norm
-
-
-@wp.struct
-class VolEvent:
-    kind: int  # 0 passed through, 1 scattered at t, 2 absorbed
-    t: float
-    beta: wp.vec4
-    le: wp.vec4  # emission picked up (already times the path weight)
-
-
-vec8i = wp.types.vector(length=8, dtype=int)
-vec8f = wp.types.vector(length=8, dtype=float)
-
-
-@wp.struct
-class Corners:
-    i: vec8i
-    w: vec8f
-
-
-@wp.func
-def _floor8(i: int) -> int:
-    if i >= 0:
-        return i // 8
-    return -((7 - i) // 8)
-
-
-@wp.func
-def _vox(v: VolTree, i: int, j: int, k: int) -> int:
-    ti = _floor8(i)
-    tj = _floor8(j)
-    tk = _floor8(k)
-    ci = ti - v.lo[0]
-    cj = tj - v.lo[1]
-    ck = tk - v.lo[2]
-    if ci < 0 or cj < 0 or ck < 0 or ci >= v.dim[0] or cj >= v.dim[1] or ck >= v.dim[2]:
-        return -1
-    row = v.leaf[(ck * v.dim[1] + cj) * v.dim[0] + ci]
-    if row < 0:
-        return -1
-    return row * 512 + (i - ti * 8) * 64 + (j - tj * 8) * 8 + (k - tk * 8)
-
-
-@wp.func
-def corners(v: VolTree, g: wp.vec3) -> Corners:
-    """Trilinear corners around ``g`` (voxel units, voxel i spans [i, i + 1))."""
-    f = g - wp.vec3(0.5)
-    fx = wp.floor(f[0])
-    fy = wp.floor(f[1])
-    fz = wp.floor(f[2])
-    i0 = int(fx)
-    j0 = int(fy)
-    k0 = int(fz)
-    ax = f[0] - fx
-    ay = f[1] - fy
-    az = f[2] - fz
-    iv = vec8i()
-    wv = vec8f()
-    for n in range(8):
-        di = n & 1
-        dj = (n >> 1) & 1
-        dk = (n >> 2) & 1
-        wx = 1.0 - ax
-        if di == 1:
-            wx = ax
-        wy = 1.0 - ay
-        if dj == 1:
-            wy = ay
-        wz = 1.0 - az
-        if dk == 1:
-            wz = az
-        iv[n] = _vox(v, i0 + di, j0 + dj, k0 + dk)
-        wv[n] = wx * wy * wz
-    c = Corners()
-    c.i = iv
-    c.w = wv
-    return c
-
-
-@wp.func
-def _read(arr: wp.array(dtype=float), c: Corners) -> float:
-    s = float(0.0)
-    for n in range(8):
-        if c.i[n] >= 0:
-            s += arr[c.i[n]] * c.w[n]
-    return s
-
-
-@wp.func
-def planck_v(lam_nm: float, temp: float) -> float:
-    lam = lam_nm * 1.0e-9
-    return 1.19104e-16 / (lam * lam * lam * lam * lam) / (wp.exp(1.438777e-2 / (lam * temp)) - 1.0)
-
-
-@wp.func
-def _bb_row(v: VolTree, temp: float) -> wp.vec4:
-    x = wp.clamp(temp / BB_STEP, 0.0, float(BB_ROWS - 1) - 1.0e-3)
-    i = int(x)
-    f = x - float(i)
-    return v.bb_tab[i] * (1.0 - f) + v.bb_tab[i + 1] * f
-
-
-@wp.func
-def sig_poly(c: wp.vec3, lam: float) -> float:
-    if c[2] > 1.0e5:
-        return 1.0
-    if c[2] < -1.0e5:
-        return 0.0
-    t = (lam - 360.0) / 470.0
-    x = (c[0] * t + c[1]) * t + c[2]
-    return 0.5 + x / (2.0 * wp.sqrt(1.0 + x * x))
-
-
-@wp.func
-def _spec4(c: wp.vec3, lam: wp.vec4) -> wp.vec4:
-    return wp.vec4(sig_poly(c, lam[0]), sig_poly(c, lam[1]), sig_poly(c, lam[2]), sig_poly(c, lam[3]))
-
-
-@wp.func
-def vol_col4(v: VolTree, lam: wp.vec4, spec: int) -> wp.vec4:
-    """The scattering colour at the path's wavelengths (spectral) or as (r, g, b, g) (RGB)."""
-    if spec == 1:
-        return _spec4(v.col_c, lam)
-    return wp.vec4(v.col[0], v.col[1], v.col[2], v.col[1])
-
-
-@wp.func
-def vol_k4(v: VolTree, lam: wp.vec4, spec: int) -> wp.vec4:
-    """max(1 - sqrt(absorption colour), 0), as vol_col4."""
-    if spec == 1:
-        s = _spec4(v.sac_c, lam)
-        return wp.vec4(wp.max(1.0 - s[0], 0.0), wp.max(1.0 - s[1], 0.0), wp.max(1.0 - s[2], 0.0),
-                       wp.max(1.0 - s[3], 0.0))
-    return wp.vec4(v.kab[0], v.kab[1], v.kab[2], v.kab[1])
-
-
-@wp.func
-def _emit(v: VolTree, c: Corners, lam: wp.vec4, spec: int) -> wp.vec4:
-    b = v.bb
-    if v.has_f == 1:
-        b = b * _read(v.flame, c)
-    else:  # no flame grid: the grid's active voxels emit (Cycles: the domain), faded over the last half voxel
-        occ = float(0.0)
-        for q in range(8):
-            if c.i[q] >= 0:
-                occ += c.w[q]
-        b = b * occ
-    if b <= 0.0:
-        return wp.vec4(0.0)
-    temp = v.t_off
-    if v.has_t == 1:
-        temp = v.t_scale * _read(v.temp, c) + v.t_off
-    if temp <= 0.0:
-        return wp.vec4(0.0)
-    t2 = temp * temp
-    inten = SIGMA_SB * (1.0 + b * (t2 * t2 - 1.0)) * v.escale
-    if inten <= 0.0:
-        return wp.vec4(0.0)
-    if temp < BB_MIN_K:  # RGB and spectral alike
-        return wp.vec4(0.0)
-    row = _bb_row(v, temp)
-    if spec == 1:
-        tint = _spec4(v.tint_c, lam)
-        k = inten * row[3]
-        return wp.vec4(tint[0] * planck_v(lam[0], temp), tint[1] * planck_v(lam[1], temp),
-                       tint[2] * planck_v(lam[2], temp), tint[3] * planck_v(lam[3], temp)) * k
-    rgb = wp.cw_mul(v.tint, wp.vec3(row[0], row[1], row[2])) * inten
-    return wp.vec4(rgb[0], rgb[1], rgb[2], rgb[1])
-
-
-@wp.func
-def _avg4(a: wp.vec4) -> float:
-    return 0.25 * (a[0] + a[1] + a[2] + a[3])
-
-
-@wp.func
-def _max4(a: wp.vec4) -> float:
-    return wp.max(wp.max(a[0], a[1]), wp.max(a[2], a[3]))
-
-
-@wp.func
-def vol_run(v: VolTree, o: wp.vec3, d: wp.vec3, t0: float, t1: float, col4: wp.vec4, k4: wp.vec4,
-            lam: wp.vec4, spec: int, shadow: int, seed: int, beta: wp.vec4) -> VolEvent:
-    """Delta tracking (shadow = 0) or ratio tracking (shadow = 1) along o + t d over [t0, t1)."""
-    ev = VolEvent()
-    ev.kind = 0
-    ev.t = t1
-    ev.beta = beta
-    ev.le = wp.vec4(0.0)
-    if v.n == 0:
-        return ev
-    og = (o - v.org) * v.inv_vs + wp.vec3(0.5)
-    dg = d * v.inv_vs
-    ta = t0
-    tb = t1
-    for a in range(3):
-        bmin = float(v.lo[a] * 8)
-        bmax = float((v.lo[a] + v.dim[a]) * 8)
-        if wp.abs(dg[a]) < 1.0e-20:
-            if og[a] < bmin or og[a] > bmax:
-                return ev
-        else:
-            tn = (bmin - og[a]) / dg[a]
-            tf = (bmax - og[a]) / dg[a]
-            ta = wp.max(ta, wp.min(tn, tf))
-            tb = wp.min(tb, wp.max(tn, tf))
-    if ta >= tb:
-        return ev
-    # leaf-grid DDA
-    tm = 0.5 * (ta + wp.min(tb, ta + 1.0e-4 / v.inv_vs))
-    p = og + dg * tm
-    cell = wp.vec3i(0, 0, 0)
-    stp = wp.vec3i(0, 0, 0)
-    tnext = wp.vec3(1.0e30)
-    tdel = wp.vec3(1.0e30)
-    for a in range(3):
-        c = int(wp.floor(p[a] / 8.0)) - v.lo[a]
-        c = wp.clamp(c, 0, v.dim[a] - 1)
-        cell[a] = c
-        if dg[a] > 1.0e-20:
-            stp[a] = 1
-            tnext[a] = (float((v.lo[a] + c + 1) * 8) - og[a]) / dg[a]
-            tdel[a] = 8.0 / dg[a]
-        elif dg[a] < -1.0e-20:
-            stp[a] = -1
-            tnext[a] = (float((v.lo[a] + c) * 8) - og[a]) / dg[a]
-            tdel[a] = -8.0 / dg[a]
-    # rand_init(seed) is pcg(seed): with seed = randi(parent) that is the parent's own next state, so this
-    # stream would replay the caller's (the shadow ray re-drew the collision it started at): offset it
-    r = wp.rand_init(seed, 0x2545F491)
-    t = ta
-    count = int(0)
-    while t < tb:
-        te = wp.min(wp.min(tnext[0], tnext[1]), wp.min(tnext[2], tb))
-        m = v.maj[(cell[2] * v.dim[1] + cell[1]) * v.dim[0] + cell[0]]
-        if m > 0.0:
-            tt = t
-            while count < MAX_COLLISIONS:
-                count += 1
-                tt = tt - wp.log(1.0 - wp.randf(r)) / m
-                if tt >= te:
-                    break
-                c8 = corners(v, og + dg * tt)
-                rho = _read(v.dens, c8) * v.dscale
-                ss = col4 * rho
-                sa = wp.vec4(wp.max(1.0 - col4[0], 0.0) * k4[0], wp.max(1.0 - col4[1], 0.0) * k4[1],
-                             wp.max(1.0 - col4[2], 0.0) * k4[2], wp.max(1.0 - col4[3], 0.0) * k4[3]) * rho
-                sn = wp.vec4(wp.max(m - ss[0] - sa[0], 0.0), wp.max(m - ss[1] - sa[1], 0.0),
-                             wp.max(m - ss[2] - sa[2], 0.0), wp.max(m - ss[3] - sa[3], 0.0))
-                if shadow == 1:
-                    ev.beta = ev.beta * (1.0 / m)
-                    ev.beta = wp.cw_mul(ev.beta, sn)
-                    mb = _max4(ev.beta)
-                    if mb <= 0.0:
-                        ev.kind = 2
-                        return ev
-                    if mb < 0.05:  # Russian roulette on faint shadow rays
-                        if wp.randf(r) >= mb * 10.0:
-                            ev.kind = 2
-                            ev.beta = wp.vec4(0.0)
-                            return ev
-                        ev.beta = ev.beta / (mb * 10.0)
-                else:
-                    if v.bb > 0.0:
-                        ev.le = ev.le + wp.cw_mul(ev.beta, wp.cw_mul(_emit(v, c8, lam, spec), wp.vec4(1.0 / m)))
-                    pa = _avg4(sa) / m
-                    ps = _avg4(ss) / m
-                    u = wp.randf(r)
-                    if u < pa:
-                        ev.kind = 2
-                        ev.t = tt
-                        ev.beta = wp.vec4(0.0)
-                        return ev
-                    if u < pa + ps:
-                        ev.kind = 1
-                        ev.t = tt
-                        ev.beta = wp.cw_mul(ev.beta, ss) * (1.0 / (m * ps))
-                        return ev
-                    pn = 1.0 - pa - ps
-                    if pn > 0.0:
-                        ev.beta = wp.cw_mul(ev.beta, sn) * (1.0 / (m * pn))
-        t = te
-        if te >= tb:
-            break
-        ax = int(0)
-        if tnext[1] < tnext[ax]:
-            ax = 1
-        if tnext[2] < tnext[ax]:
-            ax = 2
-        cell[ax] = cell[ax] + stp[ax]
-        if cell[ax] < 0 or cell[ax] >= v.dim[ax]:
-            break
-        tnext[ax] = tnext[ax] + tdel[ax]
-    return ev
-
-
-@wp.func
-def hg_eval(g: float, cos_t: float) -> float:
-    """Henyey-Greenstein phase function; ``cos_t`` between the travel direction and the new one."""
-    den = 1.0 + g * g - 2.0 * g * cos_t
-    return (1.0 - g * g) / (4.0 * 3.14159265358979 * den * wp.sqrt(den))
-
-
-@wp.func
-def hg_sample(g: float, d: wp.vec3, u1: float, u2: float) -> wp.vec3:
-    """A direction from the HG lobe around the travel direction ``d`` (weight 1: pdf = phase)."""
-    cos_t = 1.0 - 2.0 * u1
-    if wp.abs(g) > 1.0e-3:
-        s = (1.0 - g * g) / (1.0 - g + 2.0 * g * u1)
-        cos_t = (1.0 + g * g - s * s) / (2.0 * g)
-    cos_t = wp.clamp(cos_t, -1.0, 1.0)
-    sin_t = wp.sqrt(wp.max(1.0 - cos_t * cos_t, 0.0))
-    phi = 6.28318530717959 * u2
-    a = wp.vec3(1.0, 0.0, 0.0)
-    if wp.abs(d[0]) > 0.9:
-        a = wp.vec3(0.0, 1.0, 0.0)
-    t = wp.normalize(wp.cross(a, d))
-    b = wp.cross(d, t)
-    return wp.normalize(t * (sin_t * wp.cos(phi)) + b * (sin_t * wp.sin(phi)) + d * cos_t)
-
-
-@wp.func
-def vol_shadow(v: VolTree, o: wp.vec3, d: wp.vec3, dist: float, col4: wp.vec4, k4: wp.vec4, seed: int) -> wp.vec4:
-    """Ratio-tracking transmittance at the path's four channels."""
-    ev = vol_run(v, o, d, 0.0, dist, col4, k4, wp.vec4(0.0), 0, 1, seed, wp.vec4(1.0))
-    return ev.beta
-
-
 def _bb_table() -> np.ndarray:
     tab = np.zeros((BB_ROWS, 4), np.float32)
     for i in range(1, BB_ROWS):
@@ -478,32 +123,23 @@ def _leaf_rows(g: Grid, keys: dict, rows: int) -> np.ndarray:
     return out
 
 
-def empty_tree(device) -> VolTree:
-    t = VolTree()
-    t.n = 0
-    t.dim = wp.vec3i(1, 1, 1)
-    t.lo = wp.vec3i(0, 0, 0)
-    t.inv_vs = 1.0
-    t.leaf = wp.zeros(1, dtype=int, device=device)
-    t.maj = wp.zeros(1, dtype=float, device=device)
-    z = wp.zeros(1, dtype=float, device=device)
-    t.dens, t.temp, t.flame = z, z, z
-    t.bb_tab = wp.zeros(2, dtype=wp.vec4, device=device)
-    return t
+def empty_tree():
+    return SimpleNamespace(n=0)
 
 
-def upload(vol: Volume | None, unit_scale: float, device) -> VolTree:
-    """The volume as a VolTree (an empty one when ``vol`` is None)."""
+def upload(vol: Volume | None, unit_scale: float) -> SimpleNamespace:
+    """The volume as the renderer's arrays and constants (``n`` = 0 when there is none): the leaf grid, majorants,
+    density / temperature / flame voxel rows (512 a leaf), colours and their spectra, the blackbody table."""
     global _BB
     if vol is None:
-        return empty_tree(device)
+        return empty_tree()
     grids = [vol.density] + [g for g in (vol.temperature_grid, vol.flame) if g is not None]
     keys: dict = {}
     for g in grids:
         for t in np.asarray(g.tiles, np.int64):
             keys.setdefault(tuple(t), len(keys))
     if not keys:
-        return empty_tree(device)
+        return empty_tree()
     rows = len(keys)
     dens = _leaf_rows(vol.density, keys, rows)
     temp = _leaf_rows(vol.temperature_grid, keys, rows) if vol.temperature_grid is not None else np.zeros((1, 512), np.float32)
@@ -545,31 +181,30 @@ def upload(vol: Volume | None, unit_scale: float, device) -> VolTree:
     maj = np.where(edil, np.maximum(maj, floor), maj).astype(np.float32)
     if _BB is None:
         _BB = _bb_table()
-    t = VolTree()
-    t.n = 1
-    t.org = wp.vec3(*map(float, vol.density.translation))
+    t = SimpleNamespace(n=1)
+    t.org = tuple(map(float, vol.density.translation))
     t.inv_vs = 1.0 / float(vol.density.voxel_size)
-    t.lo = wp.vec3i(*map(int, lo))
-    t.dim = wp.vec3i(*map(int, dim))
-    t.leaf = wp.array(leaf.reshape(-1), dtype=int, device=device)
-    t.maj = wp.array(maj.reshape(-1), dtype=float, device=device)
-    t.dens = wp.array(dens.reshape(-1), dtype=float, device=device)
-    t.temp = wp.array(temp.reshape(-1), dtype=float, device=device)
-    t.flame = wp.array(flame.reshape(-1), dtype=float, device=device)
+    t.lo = tuple(map(int, lo))
+    t.dim = tuple(map(int, dim))
+    t.leaf = leaf.reshape(-1)
+    t.maj = maj.reshape(-1)
+    t.dens = dens.reshape(-1)
+    t.temp = temp.reshape(-1)
+    t.flame = flame.reshape(-1)
     t.has_t = int(vol.temperature_grid is not None)
     t.has_f = int(vol.flame is not None)
     t.dscale = dscale
-    t.col = wp.vec3(*map(float, col))
-    t.kab = wp.vec3(*map(float, kab))
-    t.col_c = wp.vec3(*map(float, sp.uplift(np.minimum(col, 1.0))[0]))
-    t.sac_c = wp.vec3(*map(float, sp.uplift(np.minimum(np.sqrt(ac), 1.0))[0]))
+    t.col = tuple(map(float, col))
+    t.kab = tuple(map(float, kab))
+    t.col_c = tuple(map(float, sp.uplift(np.minimum(col, 1.0))[0]))
+    t.sac_c = tuple(map(float, sp.uplift(np.minimum(np.sqrt(ac), 1.0))[0]))
     tint = np.clip(np.asarray(vol.blackbody_tint, np.float64), 0.0, None)
-    t.tint = wp.vec3(*map(float, tint))
-    t.tint_c = wp.vec3(*map(float, sp.uplift(np.minimum(tint, 1.0))[0]))
+    t.tint = tuple(map(float, tint))
+    t.tint_c = tuple(map(float, sp.uplift(np.minimum(tint, 1.0))[0]))
     t.g = float(vol.anisotropy)
     t.bb = float(vol.blackbody)
     t.t_scale = float(vol.temperature_scale)
     t.t_off = float(vol.temperature)
     t.escale = float(unit_scale)
-    t.bb_tab = wp.array(_BB, dtype=wp.vec4, device=device)
+    t.bb_tab = _BB
     return t

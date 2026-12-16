@@ -11,16 +11,15 @@ from . import metrics as M
 from .display import to_display8
 from .bench import scenes as S
 from .exr import write_exr
-from .render import Renderer
+from .slang.film import FilmRenderer
 from .scene import Scene
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="orrunrender", description=__doc__)
-    ap.add_argument("scene", help="a benchmark scene name (cornell, hybrid, furnace) or a saved scene path")
+    ap.add_argument("scene", help="a benchmark scene name (cornell, lamps, furnace) or a saved scene path")
     ap.add_argument("--spp", type=int, default=256)
     ap.add_argument("--res", type=int, default=None, help="square resolution (overrides the scene's)")
-    ap.add_argument("--device", default=None)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--spectral", action="store_true", help="four wavelengths per path (R2) instead of RGB")
     ap.add_argument("--space", default="srgb", choices=["srgb", "acescg"], help="colour space of the .npy and .exr")
@@ -36,15 +35,18 @@ def main(argv: list[str] | None = None) -> int:
     if a.res:
         scene.camera.width = scene.camera.height = a.res
     if a.passes:
-        from .aov import render_layers, write_blender_exr  # noqa: PLC0415
+        if a.spectral:
+            ap.error("--passes renders RGB (spectral passes are not ported to Slang)")
+        from .aov import write_blender_exr  # noqa: PLC0415
+        from .slang.aov import render_layers  # noqa: PLC0415
 
-        layers = render_layers(scene, a.spp, seed=a.seed, device=a.device, spectral=a.spectral, space=a.space,
+        layers = render_layers(scene, a.spp, seed=a.seed, space=a.space,
                                transparent=a.transparent)
         out = Path(a.out)
         write_blender_exr(out.with_suffix(".exr"), layers)
         print(f"{len(layers.passes)} passes + Cryptomatte -> {out.with_suffix('.exr')}")
         return 0
-    r = Renderer(scene, device=a.device, spectral=a.spectral)
+    r = FilmRenderer(scene, spectral=a.spectral)
     r.render(a.spp, seed=a.seed)
     out = Path(a.out)
     img = r.image(a.space)

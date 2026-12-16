@@ -9,8 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from orrunrender import Renderer
-from orrunrender.scene import Camera, Scene
+from orrunrender.scene import Camera
 from orrunrender.streamed import ChunkCache, StreamedSplats, streamed_gaussians
 
 DATA = Path(__file__).parent / "data"
@@ -24,12 +23,6 @@ def folder(tmp_path_factory) -> Path:
     with zipfile.ZipFile(DATA / "stream_v1.zip") as zf:
         zf.extractall(root)
     return root / "stream_v1"
-
-
-def _scene(cam, g) -> Scene:
-    s = Scene(camera=cam, environment=(1.0, 1.0, 1.0), max_bounces=3)
-    s.add_gaussians(g)
-    return s
 
 
 def test_level0_is_the_source_splats(folder):
@@ -63,18 +56,6 @@ def test_select_respects_bound_and_budget(folder):
     assert not s.in_view(behind).any()
     sb = s.select(behind, max_error_px=2.0)
     assert (sb.level >= 0).all() and sb.count < sel.count
-
-
-def test_streamed_render_matches_full_detail(folder, device):
-    s = StreamedSplats(folder)
-    ref = Renderer(_scene(FAR, s.gather(s.select(FAR, max_error_px=1e-9))), device=device).render(128, seed=1)
-    full = Renderer(_scene(FAR, s.gather(s.select(FAR, max_error_px=1e-9))), device=device).render(128, seed=2)
-    floor = np.abs(full - ref).mean() / ref.mean()
-    sel = s.select(FAR, max_error_px=2.0)
-    assert sel.count < 0.7 * s.n
-    im = Renderer(_scene(FAR, s.gather(sel)), device=device).render(128, seed=2)
-    assert abs(im.mean() / ref.mean() - 1.0) < 0.01  # unwidened coarse nodes were +2.2% here
-    assert np.abs(im - ref).mean() / ref.mean() < 2.5 * floor
 
 
 def test_cache_reads_only_changed_chunks(folder):

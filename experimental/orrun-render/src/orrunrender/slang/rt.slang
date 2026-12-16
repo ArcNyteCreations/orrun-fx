@@ -14,6 +14,8 @@
 import res;
 import field;
 
+export static const bool FIELD_RELIEF = false;  // field.slang: no film relief in the FR1 core or the viewport
+
 static const float FIELD_PLANE_TOL = 2.0;  // cells (at least): the smooth read skips entries this far off the hit's plane
 static const int RATIO_SAMPLES = 4;        // N3c: unshadowed light samples at a camera hit that reads the cache
 static const float SETTLED = 4.0;          // the camera reads an entry after this many updates

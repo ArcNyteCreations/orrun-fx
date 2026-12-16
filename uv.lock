@@ -2030,8 +2030,9 @@ source = { editable = "experimental/orrun-render" }
 dependencies = [
     { name = "numpy", version = "1.26.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
+    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
+    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
     { name = "slangpy" },
-    { name = "warp-lang" },
 ]
 
 [package.optional-dependencies]
@@ -2056,8 +2057,8 @@ requires-dist = [
     { name = "openexr", marker = "extra == 'dev'" },
     { name = "pytest", marker = "extra == 'dev'" },
     { name = "pytest-timeout", marker = "extra == 'dev'" },
+    { name = "scipy", specifier = ">=1.11" },
     { name = "slangpy", specifier = "==0.43.1" },
-    { name = "warp-lang", specifier = ">=1.20" },
 ]
 provides-extras = ["bench", "dev"]
 

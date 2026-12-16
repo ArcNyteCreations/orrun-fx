@@ -3,7 +3,7 @@
 A field object has no UVs. Its colour and PBR inputs live in small r x r tiles per brick and *facing* (the main axis
 of the surface normal and its sign: +x, -x, +y, -y, +z, -z), as the U1 brick store writes them
 (``docs/UNIFIED_FIELD.md``, contract in ``docs/handoff/notes/renderer-field.md``). This module holds everything the
-renderer needs on the CPU side; the GPU reads the same layout in :mod:`orrunrender.field_gpu`.
+renderer needs on the CPU side; the GPU reads the same layout in ``slang/field.slang``.
 
 - **Layout.** Per brick a 6-bit ``facing`` mask and ``tile_first``; a brick's tiles follow in facing order. A tile is
   r x r texels, stored as (r/4)^2 GPU blocks row-major by block, 16 texels row-major in a block. The in-tile axes of
@@ -353,7 +353,7 @@ def texels(bs: BrickSet, name: str, level: int = 0) -> np.ndarray:
     return cache[name]
 
 
-FILTERS = ("clamped", "bilinear", "bspline", "catmull-rom")  # field_gpu.FILTERS, same numbers
+FILTERS = ("clamped", "bilinear", "bspline", "catmull-rom")  # field_layout.FILTERS, same numbers
 FILTER = "bilinear"  # the default tile filter (FR3; docs/handoff/notes/renderer-field.md "FR3")
 
 
