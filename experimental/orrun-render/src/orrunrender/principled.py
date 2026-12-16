@@ -75,6 +75,10 @@ class Principled:
     sheen_weight: float = 0.0
     sheen_roughness: float = 0.5
     sheen_tint: tuple[float, float, float] = (1.0, 1.0, 1.0)
+    # OpenPBR thin_walled: the surface is a thin shell (a nail plate, a film of water, a soap bubble). Light it
+    # transmits goes straight through, unbent, and shadow rays pass it too, weighted by transmission x (1 - Fresnel)
+    # x base colour, so what lies under it gets direct light. Film mode only.
+    thin_walled: bool = False
 
     def scalars(self) -> np.ndarray:
         """Packed for the kernel: (metallic, roughness, ior, spec level, transmission, coat w, coat rough,

@@ -39,7 +39,7 @@ struct PMat
     float coat_ior;
     float sheen_w;
     float sheen_rough;
-    float pad0;
+    float thin;      // OpenPBR thin_walled (film mode): transmission passes straight through, shadows too
     float pad1;
 };
 
@@ -202,6 +202,7 @@ struct SceneRes
     RWStructuredBuffer<float4> g_passes;
     RWStructuredBuffer<float4> g_lg;
     int g_use_passes;
+    int g_thin;                           // film: some Principled material is thin-walled and transmissive
     // FR8 strands (strands.slang): round-cone pieces in their own TLAS (one identity instance of their BLAS)
     RaytracingAccelerationStructure g_hair_tlas;
     int g_n_pieces;                     // 0 = no strands (the TLAS then holds one masked-off dummy)
