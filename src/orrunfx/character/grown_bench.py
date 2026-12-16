@@ -14,8 +14,10 @@ Writes ``grown.json`` and labelled whole-hand pictures. Gates:
 - **Containment**: no skin vertex comes nearer a bone than the skin's own thickness (1.2 mm), at rest and in the
   fist.
 - **Knuckles**: in the fist each metacarpal head lifts the skin over it: the soft tissue over the head (along the
-  metacarpal, the way a knuckle points in a fist) is 1.5-5 mm, and each knuckle stands at least 1.5 mm proud of
-  the valleys beside it.
+  metacarpal, the way a knuckle points in a fist) is 1.5-5 mm, and the valleys between neighbouring knuckles are
+  at least 0.8 mm deep on average, as in the shallowest of the four real fists in the USC hand MRI scans
+  (``packages/splatchar/tools/grown_hand/mri/knuckle_valleys.py``: their averages are 0.80-0.90 mm; no real fist
+  has every valley at 1.5 mm).
 - **Fist**: the fingertips reach the palm (pad skin within 1.5 mm of palm skin) and, after C3's contact, no skin is
   left more than 0.05 mm inside other skin.
 - **Regrowth**: the time to grow the bones (the live path) and the skin (the full path) from new traits.
@@ -35,7 +37,7 @@ from . import posing as P
 OUT = Path(__file__).resolve().parents[3] / "docs" / "characters" / "grown"
 MIN_SKIN = 0.0012
 KNUCKLE_TISSUE = (0.0015, 0.005)
-KNUCKLE_PROUD = 0.0015
+KNUCKLE_VALLEYS = 0.0008  # the mean valley depth of the shallowest real fist in the USC scans
 # the posing cage's flat triangles sit up to 0.9 mm inside the measured skin on a fingertip and on the palm's
 # pads (5th percentile of triangle centres), so two skins that touch read up to about 1.8 mm apart on the cage
 TIP_TO_PALM = 0.002
@@ -118,7 +120,10 @@ def knuckles(model: G.GrownHandModel, skin_hand: np.ndarray, maps) -> dict:
         d = [dips[p] for p in dips if f in p]
         proud = float(np.nanmin(d))
         out[f] = {"tissue_mm": round(tissue[f] * 1e3, 2), "proud_mm": round(proud * 1e3, 2),
-                  "pass": bool(KNUCKLE_TISSUE[0] <= tissue[f] <= KNUCKLE_TISSUE[1] and proud >= KNUCKLE_PROUD)}
+                  "pass": bool(KNUCKLE_TISSUE[0] <= tissue[f] <= KNUCKLE_TISSUE[1])}
+    mean = float(np.nanmean(list(dips.values())))
+    out["valleys_mm"] = {"mean": round(mean * 1e3, 2), "each": [round(float(v) * 1e3, 2) for v in dips.values()],
+                         "pass": bool(mean >= KNUCKLE_VALLEYS)}
     out["pass"] = all(bool(v["pass"]) for v in out.values() if isinstance(v, dict))
     return out
 

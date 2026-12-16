@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 SKIN_LEVELS = 2  # Loop levels over the ~1.2 mm template: ~0.3 mm triangles, as fine as the hero store's cell
 CUT = -0.045  # the grown skin's mesh ends 4.5 cm up the forearm (past the hero store's 3 cm reach)
 SHEET_LEVELS = 1  # the posing sheet: ~0.65 mm triangles (C3's hand sheet was ~1.1 mm)
+POSE_CARRY = True  # the sheet is posed by the skin field's own carry (see GrownHandPose.sheet_points)
 SHELL_REACH = -0.034  # the shell covers the skin from this far up the forearm (the hero store reaches 3 cm)
 CONTACT_REACH = 0.003  # skin contact is the anatomy's (``envelope``'s owner field): the mesh passes are local
 CREASE_REACH = 0.003  # skin folding into itself in a flexion crease (the control mesh's contact pass)
@@ -393,6 +394,14 @@ class GrownHandPose(P.CharacterPose):
         rest, fade = self._sheet_rest
         out = field.pose_change(m.hand, rest, turn_features(m.hand, joint_turns(m.hand, turns))) * fade
         faces = np.asarray(self.surface.faces, np.int64)
+        if POSE_CARRY:
+            # the change was measured against the scans' skin carried by the smooth bone weights (pull_back.py):
+            # the sheet starts from that same carry, so the change lands on what it was learned on
+            from splatchar.grown.skin_field import carry
+
+            maps = np.stack([turns[b][:3, :] for b in m.hand.bones])
+            moved = m.to_world(carry(m.hand, rest, maps))
+            full = full + (moved - full) * fade[:, None]
         return full + _vertex_normals(full, faces) * out[:, None]
 
     def pose(self, world: np.ndarray, solver: str = "anatomy", contact: bool = True, device: str | None = None):

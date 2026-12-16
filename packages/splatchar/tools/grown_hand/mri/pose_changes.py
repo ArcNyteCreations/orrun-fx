@@ -18,7 +18,7 @@ from splatchar.grown.skin_field import POSE_JOINTS, bone_weights, turn_features
 
 BAND = 0.003  # the fit runs this close to each person's open-hand skin (m)
 CLIP = 0.006  # changes beyond this are contact or a missed bone, not skin
-SMOOTH = 0.0015  # the coefficient fields are smoothed (per-voxel fits are noisy) (m)
+SMOOTH = 0.001  # the coefficient fields are smoothed, per-voxel fits being noisy (m)
 SHIP = 2  # stored every 2 mm
 UNIT = 5e-5  # stored as int8 multiples of this (m)
 
