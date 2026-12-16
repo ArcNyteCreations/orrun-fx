@@ -47,6 +47,29 @@ def add_lavapipe_driver(env=os.environ) -> bool:
     return True
 
 
+def load_vulkan_loader(env=os.environ) -> str:
+    """Windows: make sure a Vulkan loader is loaded before SlangPy looks for one. Windows' own (installed by every
+    GPU driver) wins; with none, the bundled vulkan-loader component's copy (``ORRUNFX_VULKAN_LOADER``) is loaded
+    by full path, and SlangPy's later load of "vulkan-1.dll" gets that module. Returns which one, or ""."""
+    if os.name != "nt":
+        return ""
+    import ctypes
+
+    try:
+        ctypes.WinDLL("vulkan-1")
+        return "system"
+    except OSError:
+        pass
+    path = env.get("ORRUNFX_VULKAN_LOADER", "")
+    if path and os.path.isfile(path):
+        try:
+            ctypes.WinDLL(path)
+            return path
+        except OSError:
+            return ""
+    return ""
+
+
 def choose(adapters: list, force: str = "") -> Backend:
     """Pick from ``adapters`` ((name, vendor_id, luid) tuples): hardware first, then lavapipe."""
     if force == "none":
@@ -74,6 +97,7 @@ def pick(env=os.environ) -> Backend:
         _PICKED = choose([], "none")
         return _PICKED
     add_lavapipe_driver(env)
+    loader = load_vulkan_loader(env)
     try:
         import slangpy as spy
 
@@ -96,5 +120,6 @@ def pick(env=os.environ) -> Backend:
     _PICKED = choose(adapters, force)
     if not _PICKED.usable:
         _PICKED = Backend("none", reason=f"{_PICKED.reason}; lavapipe ICD {icd or 'not set'}"
-                                         f"{'' if not icd or os.path.isfile(icd) else ' (missing)'}")
+                                         f"{'' if not icd or os.path.isfile(icd) else ' (missing)'}"
+                                         f"{'; no Vulkan loader' if os.name == 'nt' and not loader else ''}")
     return _PICKED

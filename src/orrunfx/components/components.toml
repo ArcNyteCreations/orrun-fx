@@ -451,3 +451,32 @@ sha256 = "64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1"
 size = 66270373
 # the 64-bit lavapipe driver and its loader manifest (which names the dll beside it)
 extract = { strip = "x64/", keep = ["vulkan_lvp.dll", "lvp_icd.x86_64.json"] }
+
+[[component]]
+id = "vulkan-loader"
+name = "Vulkan loader"
+purpose = "Lets lavapipe run on PCs with no graphics driver at all, which also lack Windows' Vulkan loader."
+group = "Interface"
+product = "orrun-fx"
+required = true
+version = "1.4.336"
+licence = "Apache-2.0"
+licence_url = "https://github.com/KhronosGroup/Vulkan-Loader/blob/main/LICENSE.txt"
+homepage = "https://github.com/KhronosGroup/Vulkan-Loader"
+redistribute = true
+# inside the installer: every GPU driver installs vulkan-1.dll, but a PC with none (Remote Desktop, VMs, the hosted
+# Windows CI runner) has no loader, so the bundled lavapipe could not be found. The app loads this copy only when
+# Windows has none (orrunfx.core.vulkan_backend). Khronos publishes no Windows binaries; this is the build in
+# Silk.NET's NuGet package (Apache-2.0, .NET Foundation), Vulkan-Loader 1.4.336.
+bundle = true
+platforms = ["windows"]
+source = "url"
+dest = "{components}/vulkan-loader/1.4.336"
+env = { ORRUNFX_VULKAN_LOADER = "{dest}/vulkan-1.dll" }
+modules = ["orrunfx.core.vulkan_backend"]
+
+[[component.files]]
+url = "https://api.nuget.org/v3-flatcontainer/silk.net.vulkan.loader.native/2025.9.12/silk.net.vulkan.loader.native.2025.9.12.nupkg"
+sha256 = "33811c05ab0bcba632ad38abba459b0d72d6e58859342e0782d011863dde07d1"
+size = 1354627
+extract = { strip = "runtimes/win-x64/native/", keep = ["vulkan-1.dll"] }
