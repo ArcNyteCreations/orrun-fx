@@ -419,3 +419,21 @@ def test_film_thin_walled_plate_lets_the_sun_through():
     img = {k: FilmRenderer(_plate_scene(k), "vulkan").render(16, seed=3)[mid].mean() for k in ("none", "solid", "thin")}
     assert img["solid"] < 0.3 * img["none"]
     assert 0.7 * img["none"] < img["thin"] < 1.0 * img["none"]
+
+
+def test_film_sliced_dispatches_match_one_submission():
+    """Windows (TDR) path: one sample over slices of the frame, each its own submission, or several samples a
+    dispatch once frames are quick; the picture is the same as the one-submission render, pixel for pixel."""
+    from orrunrender.slang import FilmRenderer
+
+    ref = FilmRenderer(_plate_scene("thin"), "vulkan")
+    ref.slice_s = 0.0
+    want = ref.render(6, seed=3)
+    small = FilmRenderer(_plate_scene("thin"), "vulkan", device=ref.dev)
+    small.slice_s, small._slice = 1.0e-9, (100, 1)  # slices shrink to 64 pixels
+    assert np.allclose(small.render(6, seed=3), want, rtol=1e-4, atol=1e-6)  # sums in another order
+    assert small._slice == (64, 1)
+    big = FilmRenderer(_plate_scene("thin"), "vulkan", device=ref.dev)
+    big.slice_s = 60.0  # whole frames, then up to chunk samples a dispatch
+    assert np.allclose(big.render(6, seed=3, chunk=4), want, rtol=1e-4, atol=1e-6)
+    assert big._slice == (32 * 32, 4)
