@@ -29,6 +29,10 @@ def pick(f: FieldModel, origin, direction, mode: str = "face") -> F.Feature:
     if mode == "part":
         return F.part(r, shape)
     n = r.nodes[shape]
+    if n["kind"] == "cage":
+        from . import cage_features as CF
+
+        return CF.pick(r, shape, p, mode)
     if mode == "face":
         return _face_at(r, shape, n, p)
     if mode == "vertex":
@@ -99,6 +103,11 @@ def _edge_at(r, shape: str, p: np.ndarray) -> F.Feature:
 
 
 # -- Blender's selection set ---------------------------------------------------------------------------
+def _on_cage(r, name: str) -> bool:
+    owners = F.owners_of(name)
+    return len(owners) == 1 and r.nodes.get(owners[0], {}).get("kind") == "cage"
+
+
 def _box_axis(r, name: str) -> tuple[str, int] | None:
     """(shape, local axis) of a box's own edge, or None."""
     if F.kind_of(name) != "edge":
@@ -122,6 +131,14 @@ def ring(r, name: str) -> list[str]:
     """Ctrl+Alt click: an edge's ring (the parallel edges across its faces); a face's ring of faces around the
     axis of its shape that it doesn't face."""
     k = F.kind_of(name)
+    if _on_cage(r, name):
+        from . import cage_features as CF
+
+        if k == "edge":
+            return CF.ring_names(r, name)
+        if k == "face":
+            return CF.face_ring_names(r, name)
+        return [name]
     if k == "edge":
         got = _box_axis(r, name)
         return _box_edges(*got) if got else [name]
@@ -138,6 +155,20 @@ def loop(r, name: str, face: str | None = None) -> list[str]:
     """Alt click: an edge's loop (round the face it borders on the clicked side, ``face``); a face's loop is its
     ring; a cylinder's rim is its own loop."""
     k = F.kind_of(name)
+    if _on_cage(r, name):
+        from . import cage_features as CF
+
+        if k != "edge":
+            return ring(r, name)
+        got = CF.loop_names(r, name)
+        if len(got) > 1:
+            return got
+        # no straight loop through corners of three edges (a box): round the face on the clicked side, as M1 does
+        faces = name.split("|")
+        side = face if face in faces else faces[0]
+        cv = CF.view(r, F.owners_of(name)[0])
+        fv = cv.cage.faces[cv.faces_named(F.split(side)[1])[0]]
+        return [cv.edge_name(fv[i], fv[(i + 1) % len(fv)]) for i in range(len(fv))]
     if k == "edge":
         got = _box_axis(r, name)
         if not got:
@@ -162,6 +193,10 @@ def neighbours(r, name: str) -> list[str]:
     k = F.kind_of(name)
     if k == "part":
         return touching(r, name)
+    if _on_cage(r, name):
+        from . import cage_features as CF
+
+        return CF.neighbour_names(r, name)
     shape = F.owners_of(name)[0]
     n = r.nodes.get(shape)
     if n is None or n["kind"] != "box":

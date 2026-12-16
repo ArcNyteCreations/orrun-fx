@@ -59,7 +59,7 @@ def test_strip_keeps_colours_fonts_and_spacing():
     assert "QLabel#y { background: blue; }" in out and "image: none" in out
 
 
-def test_caps_only_for_short_words():
+def test_caps_only_for_short_words(app):  # makes a QWidget: needs the app even when it runs first (#447)
     from orrunfx.app.stage.gamma_style import wants_caps
 
     assert wants_caps("Frame all", None) and wants_caps("Add", None)
@@ -119,7 +119,7 @@ def test_buttons_are_obsidian_not_flat_chips(gamma):
     assert w >= b2.sizeHint().width()  # capitals with tracking never clip: the size grows with them
 
 
-def test_node_card_title_only_and_neutral_wires(app):  # QFontMetricsF aborts without an app
+def test_node_card_title_only_and_neutral_wires(app):  # font metrics need the app
     node = {"id": "g", "title": "grid", "type_label": "Grid", "category": "geometry", "inputs": [], "outputs": ["geometry"],
             "flags": {"display": True, "template": False, "bypass": False},
             "summary_parts": [["10 × 10 points", True], [" on a plane", False]]}

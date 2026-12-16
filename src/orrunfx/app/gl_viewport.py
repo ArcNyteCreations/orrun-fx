@@ -1419,7 +1419,10 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             for pts, col in O.shade_fibres(seg, rgb, eye, light):
                 self._thick(pts, (*col, 1.0), 1.0)
         m = self.overlay_display
-        if m is None or not len(m.edges) or self.traced_field() is not None:
+        # a field's preview mesh (its triangles carry their shape) shows no wires in Solid and Lit: they are the
+        # mesher's triangles, not the model's edges (a poly cage shows its own wire in Edit mode)
+        field_mesh = m is not None and len(m.tri_shape) > 0 and self.shading not in ("wire", "xray")
+        if m is None or not len(m.edges) or self.traced_field() is not None or field_mesh:
             self._drop_cached("overlay_wires")
         if m is None:
             return
@@ -1429,7 +1432,7 @@ class GLViewport(ViewportControls, QOpenGLWidget):
             for pts, col in O.shade_fibres(m.fibres, m.fibre_rgb, eye, light):
                 self._thick(pts, (*col, 1.0), 1.0)
         r, g, b = _rgb("geo.wire")
-        if self.traced_field() is None:  # a traced field has no mesh wires (its preview mesh is coarser)
+        if self.traced_field() is None and not field_mesh:  # a traced field has no mesh wires (coarser mesh)
             self._thick(m.edges, (r, g, b, 0.9), 1.0, keep=("overlay_wires", (m.edges,)))
         r, g, b = _rgb("select")
         fp = getattr(self, "field_preview", None)

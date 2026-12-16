@@ -27,6 +27,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QWidget
 
 from ..theme import TOKENS
+from ..view_image import pushes_frames
 
 TIERS = ("chrome", "plate", "drawer")
 
@@ -334,8 +335,7 @@ class Backdrop(QObject):
         self._timer = QTimer(self)
         self._timer.setInterval(interval_ms)
         self._timer.timeout.connect(self._tick)
-        # GPU viewports (GL, Vulkan: pushes_frames) hand over each new frame themselves
-        self.gpu = hasattr(source, "grabFramebuffer") or bool(getattr(source, "pushes_frames", False))
+        self.gpu = pushes_frames(source)  # GPU viewport: it hands over each new frame itself (view_image.py)
         self._asked = False
         self.composed = bool(getattr(source, "composes_children", False))
         if self.composed:  # a Vulkan canvas draws its children's glass itself, with a live blur (vk/glass.py)
@@ -408,7 +408,7 @@ class Backdrop(QObject):
         """The part of the blurred shot behind panel, as (image, source rect in image pixels)."""
         if self.image is None and self.gpu and not self._asked:  # no frame yet: ask the viewport for one
             self._asked = True
-            QTimer.singleShot(0, self.source.update)
+            QTimer.singleShot(0, self.source, self.source.update)
         if self.image is None or not self.enabled:
             return None
         top = self.source.mapFromGlobal(panel.mapToGlobal(QPoint(0, 0)))  # any panel, child of the shot or not

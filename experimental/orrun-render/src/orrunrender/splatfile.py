@@ -12,6 +12,9 @@ contract (docs/NATIVE_CORE.md "Compact splats" in the main repo), per block ("su
 - positions: ``<block>.positions`` (n, 3) float32, or ``<block>.q`` (n, 3) uint16 steps of the chunk box
   ``<block>.lo`` / ``<block>.hi`` (k, 3) float32, chunk = ``chunk`` rows: lo + q * (hi - lo) / 65535.
 - ``<block>.hair`` (n, 5) float16: the hair contract's melanin, redness, roughness, radial roughness, tilt.
+
+Hair rows are decoded but not rendered: hair is strands (FR8, ``orrunrender.strands``), and splats are import and
+export only, so ``load_splats`` leaves the hair block out.
 """
 
 from __future__ import annotations
@@ -63,8 +66,8 @@ def decode_block(z, name: str, chunk: int) -> dict | None:
 
 
 def load_splats(path: str | Path, object_name: str = "splats", materials: bool = False):
-    """Gaussians from a compact splat store file. Hair rows (kind 3) carry their hair parameters; ``shell``
-    comes through as is. ``materials``: keep each splat's material index (it must index the Scene's
+    """Gaussians from a compact splat store file's surface splats (hair rows, kind 3, are left out: hair renders
+    as strands); ``shell`` comes through as is. ``materials``: keep each splat's material index (it must index the Scene's
     materials); off, every splat uses the R1 surface (-1)."""
     from .scene import Gaussians
 
@@ -72,16 +75,12 @@ def load_splats(path: str | Path, object_name: str = "splats", materials: bool =
         if "format" not in z.files or str(z["format"]) != FORMAT:
             raise ValueError(f"{path}: not a compact splat store (format {FORMAT})")
         chunk = int(np.asarray(z["chunk"]).ravel()[0])
-        parts = [b for b in (decode_block(z, n, chunk) for n in ("surface", "hair")) if b is not None]
-    if not parts:
-        raise ValueError(f"{path}: no splats")
-    cat = {k: np.concatenate([p[k] for p in parts]) for k in parts[0] if k != "hair"}
+        b = decode_block(z, "surface", chunk)
+    if b is None or not (keep := b["kind"] != HAIR_KIND).any():
+        raise ValueError(f"{path}: no surface splats (hair splats are not rendered: hair renders as strands, "
+                         "from the hair tool's USD curves, strands.read_hair_usda)")
+    cat = {k: v[keep] for k, v in b.items() if k != "hair"}
     n = len(cat["positions"])
-    hair = None
-    if any(p["hair"] is not None for p in parts):
-        hair = np.concatenate([p["hair"] if p["hair"] is not None else np.full((len(p["positions"]), 5), np.nan)
-                               for p in parts])
-        hair[cat["kind"] != HAIR_KIND] = np.nan
     return Gaussians(cat["positions"], cat["scales"], cat["rotations"], cat["opacities"], cat["albedos"],
-                     object_names=[object_name], hair=hair, shell=cat["shell"],
+                     object_names=[object_name], shell=cat["shell"],
                      material=cat["material"] if materials else np.full(n, -1))

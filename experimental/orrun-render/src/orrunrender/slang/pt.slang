@@ -4,13 +4,17 @@
 // Owen-scrambled Sobol sampler, sun next-event estimation with MIS, Principled BSDF v2 or Lambert, FR2/FR3 tiles,
 // Russian roulette from bounce 3, accumulation. One source for Vulkan (SPIR-V) and D3D12 (DXIL).
 //
-// Not ported (not in an FR1 scene): meshes and emissive triangles, point/spot/area lamps, splats, hair,
+// FR8: strands (strands.slang) with the Huang hair BSDF (hair.slang), hit kind 4, as render.py's HAIR path.
+//
+// Not ported (not in an FR1 scene): meshes and emissive triangles, point/spot/area lamps, splats,
 // subsurface, render passes, the FR4 light cache, spectral mode. The Python side refuses scenes that use them.
 
 import res;
 import field;
 import principled;
 import rt;
+import strands;
+import hair;
 
 static const float RAY_EPS = 1.0e-4;
 static const uint SOBOL_BLOCK = 16;
@@ -193,9 +197,38 @@ float3 onb_cosine(float3 n, float u1, float u2)
     return x * t + y * b + z * n;
 }
 
-float transmittance(float3 o, float3 d, float dist)
+// skip: the strand piece the ray leaves (-1: none); such rays start exactly on the fibre, with no offset
+float transmittance(float3 o, float3 d, float dist, int skip)
 {
-    return field_occluded(o, d, RAY_EPS, dist) ? 0.0 : 1.0;
+    if (field_occluded(o, d, skip >= 0 ? 0.0 : RAY_EPS, dist)) return 0.0;
+    return strand_blocks(o, d, dist, skip) ? 0.0 : 1.0;
+}
+
+// render.py's trace() for fields and strands: kind 0 miss, 3 field, 4 strand
+struct Hit
+{
+    int kind;
+    float t;
+    float eps;    // how far new rays leave the surface: RAY_EPS, a fine field's 0.05 cell, 0 on a strand
+    FieldHit fh;
+    StrandHit sh;
+};
+
+Hit trace(float3 o, float3 d, int skip)
+{
+    Hit h;
+    h.fh = field_trace(o, d, skip >= 0 ? 0.0 : RAY_EPS, 1.0e30);
+    h.kind = h.fh.inst >= 0 ? 3 : 0;
+    h.t = h.fh.t;
+    h.eps = h.kind == 3 ? min(RAY_EPS, R.g_inst[h.fh.inst].eps) : RAY_EPS;
+    h.sh = strand_trace(o, d, h.t, skip);
+    if (h.sh.seg >= 0)
+    {
+        h.kind = 4;
+        h.t = h.sh.t;
+        h.eps = 0.0;
+    }
+    return h;
 }
 
 // --- the path loop --------------------------------------------------------------------------------------------
@@ -230,13 +263,15 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
         float3 beta = float3(1.0);
         float3 radiance = float3(0.0);
         float pdf_bsdf = 0.0;
+        int skip = -1;
         for (int bounce = 0; bounce < fr.max_bounces + 2; bounce++)
         {
-            FieldHit h = field_trace(o, d, RAY_EPS, 1.0e30);
+            Hit hh = trace(o, d, skip);
+            FieldHit h = hh.fh;
             rng = rand_pcg(rng);  // render.py's trace() takes wp.randi(rng) (splat coverage): keep the streams aligned
             float4 ul = sample4(si, stream_seed(pix, fr.seed, 1 + 2 * bounce));
             float4 ub = sample4(si, stream_seed(pix, fr.seed, 2 + 2 * bounce));
-            if (h.inst < 0)
+            if (hh.kind == 0)
             {
                 if (bounce == 0 && s == 0) gbuffer_write(pix, o + d * 1.0e6, float3(0.0), float3(1.0), -1);
                 radiance += beta * env;
@@ -244,11 +279,54 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                     radiance += beta * sun_rgb * sun_mis(bounce, pdf_bsdf);
                 break;
             }
-            float3 x = o + h.t * d;
+            float3 x = o + hh.t * d;
+            if (hh.kind == 4)
+            {
+                // FR8 strand: Huang 2022 near-field microfacet hair, pdf 1 for MIS as Cycles (render.py HAIR)
+                if (bounce == fr.max_bounces + 1) break;
+                StrandHit sh = hh.sh;
+                float3 n = dot(sh.normal, d) > 0.0 ? -sh.normal : sh.normal;
+                int cur_skip = sh.seg;  // rays leave a fibre from exactly its surface and skip its piece
+                float cov = 1.0e9;
+                if (bounce == 0) cov = hh.t * tan_half / float(width) / sh.radius;  // a pixel's width of the fibre
+                int ci = R.g_st_curve[sh.seg];
+                float4 hp = R.g_st_hair[ci];
+                float4 hq = R.g_st_hair2[ci];
+                HairFrame hf = hair_frame(sh.tangent, n, -d, cov, float4(hp.x, hp.y, hp.z, hp.x), hp.w, hq.z);
+                LampSample ls = sample_sun(ul, x, x, float3(0.0));
+                if (ls.pdf > 0.0)
+                {
+                    float tr = transmittance(ls.o, ls.wi, ls.dist * (1.0 - 1.0e-4), cur_skip);
+                    if (tr > 0.0)
+                    {
+                        rng = rand_pcg(rng);
+                        float4 fv = hair_eval(hf, ls.wi, rng);
+                        float w = ls.pdf * ls.pdf / (ls.pdf * ls.pdf + 1.0);
+                        radiance += beta * fv.xyz * sun_rgb * (tr * w / ls.pdf);
+                    }
+                }
+                rng = rand_pcg(rng);
+                HairSample hs = hair_sample(hf, ub, rng);
+                if (hs.ok == 0) break;
+                beta = beta * hs.w.xyz;
+                pdf_bsdf = 1.0;
+                if (bounce >= 3)
+                {
+                    float p = min(max(beta.x, max(beta.y, beta.z)), 0.95);
+                    if (randf(rng) >= p) break;
+                    beta = beta / p;
+                }
+                o = x;
+                d = hs.wo;
+                skip = cur_skip;
+                continue;
+            }
+            skip = -1;
             // FR5: rays after the first hit keep its footprint, and its level for that instance
-            if (s_lod.x > 0.0 || s_lod.y > 0.0) s_lod = float4(s_lod.x + s_lod.y * h.t, 0.0, s_lod.z, float(h.inst * 64 + h.lvl));
+            if (s_lod.x > 0.0 || s_lod.y > 0.0) s_lod = float4(s_lod.x + s_lod.y * hh.t, 0.0, s_lod.z, float(h.inst * 64 + h.lvl));
+            float eps = hh.eps;
             int m = R.g_inst[h.inst].mat;
-            FieldShade fs = field_shade(h.inst, h.b, h.p, h.nl, h.normal);
+            FieldShade fs = field_shade_nm(h.inst, h.b, h.p, h.nl, h.normal, h.nm);
             float3 albedo = shade_colour(fs, R.g_mat_albedo[m].xyz);
             if (bounce == fr.max_bounces + 1) break;
             // FR3: leave on the side of the surface hit; shade with the smooth or tile normal
@@ -257,7 +335,7 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
             float3 ns = fs.ok == 1 ? fs.n : h.normal;
             if (flip) ns = -ns;
             float3 n = valid_shading_normal(ng, -d, ns);
-            float3 origin = x + ng * RAY_EPS;
+            float3 origin = x + ng * eps;
             int pid = R.g_mat_pidx[m];
             // FR4 real-time frame (RT.on): the G-buffer at the first hit; past it, a diffuse-enough surface gives
             // its cached light and the path ends (glossy, metal and glass trace on, so reflections stay exact)
@@ -292,13 +370,13 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                 int back = dot(h.normal, d) > 0.0 ? 1 : 0;
                 Closures cl = closures_setup(pm, c4(albedo), R.g_p_spec[pid], R.g_p_coat[pid], R.g_p_sheen[pid], 0.0, n, -d, back);
                 float3 n_pick = pm.transmission > 0.0 ? float3(0.0) : n;
-                LampSample ls = sample_sun(ul, origin, x - ng * RAY_EPS, ng);
+                LampSample ls = sample_sun(ul, origin, x - ng * eps, ng);
                 if (ls.pdf > 0.0)
                 {
                     BsdfEval ev = closures_eval(cl, ls.wi);
                     if (ev.f.x + ev.f.y + ev.f.z + ev.f.w > 0.0)
                     {
-                        float tr = transmittance(ls.o, ls.wi, ls.dist * (1.0 - 1.0e-4));
+                        float tr = transmittance(ls.o, ls.wi, ls.dist * (1.0 - 1.0e-4), -1);
                         if (tr > 0.0)
                         {
                             float w = ls.pdf * ls.pdf / (ls.pdf * ls.pdf + ev.pdf * ev.pdf);
@@ -322,7 +400,7 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                     if (randf(rng) >= p) break;
                     beta = beta / p;
                 }
-                o = bs.refract == 1 ? x - ng * RAY_EPS : origin;
+                o = bs.refract == 1 ? x - ng * eps : origin;
                 d = bs.wo;
                 continue;
             }
@@ -357,7 +435,7 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
             float cos_x = dot(n, ls.wi);
             if (ls.pdf > 0.0 && cos_x > 0.0)
             {
-                float tr = transmittance(ls.o, ls.wi, ls.dist * (1.0 - 1.0e-4));
+                float tr = transmittance(ls.o, ls.wi, ls.dist * (1.0 - 1.0e-4), -1);
                 if (tr > 0.0)
                 {
                     float pdf_b = cos_x / PI;

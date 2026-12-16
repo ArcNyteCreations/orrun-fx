@@ -1,10 +1,8 @@
-"""Hair: fibres as exact capsules with a near-field microfacet hair BSDF.
+"""Hair: the near-field microfacet hair BSDF that shades strands (``orrunrender.strands``, phase FR8).
 
-Geometry (the hair splat contract, ``orrunfx.hair.splats``): a Gaussian whose ``hair`` row is not NaN is one
-segment of a fibre. Its local x axis is the strand tangent (root to tip) and its scales are (half the segment
-length, radius, radius). The renderer intersects it as an exact capsule in the same BVH as the other
-Gaussians (``g_surfel`` = 3; ``g_inv_s`` then holds the half length and radius, not inverse scales), so every
-hit knows where across the fibre it landed: the offset ``h`` the near-field BSDF needs.
+Geometry lives in ``orrunrender.strands``: fibres are curves the renderer hits directly, and every hit knows
+where across the fibre it landed (the offset ``h`` the near-field BSDF needs) and the curve's tangent there.
+Hair splats (capsule Gaussians) are gone: splats are import and export only (owner, 2026-12-14).
 
 Shading is the microfacet hair model of Huang, Hullin and Hanika, "A Microfacet-based Hair Scattering
 Model" (EGSR 2022), ported for circular fibres from Cycles' ``bsdf_principled_hair_huang.h`` (Apache-2.0):
@@ -20,7 +18,7 @@ evaluated with the sampler's own path weight; every lobe is weighted by the fibr
 the tilted mesonormal's; the integral over the fibre runs over gamma with jittered strata, not fixed Simpson
 nodes in h; and both evaluation and sampling use only the part of the fibre whose scales face the light.
 
-Pigment: the ``hair`` row is (melanin, redness, roughness, radial roughness, cuticle tilt in degrees).
+Pigment: a strand's ``hair`` row is (melanin, redness, roughness, radial roughness, cuticle tilt in degrees).
 Absorption per unit fibre radius follows Cycles' Principled Hair melanin mapping (the hair thread's preview
 uses the same numbers). ``roughness`` is the microfacet roughness of the Huang model; the model has no
 separate azimuthal roughness, so the fourth column is kept but unused. The spectral renderer turns the RGB
@@ -154,62 +152,6 @@ class HairSample:
     wo: wp.vec3  # world space
     w: wp.vec4  # throughput weight (eval / pdf)
     ok: int
-
-
-@wp.func
-def capsule_hit(o: wp.vec3, d: wp.vec3, pos: wp.vec3, axis: wp.vec3, half_len: float, radius: float) -> float:
-    """Entering hit of a unit-direction ray with a capsule (segment pos +- half_len * axis, radius); negative
-    for a miss.
-    A ray starting inside does not hit: a fibre is the union of its segments, and a ray leaving one segment
-    must not stop on the inside of the next."""
-    pa = pos - half_len * axis
-    ba = (2.0 * half_len) * axis
-    oa = o - pa
-    baba = wp.dot(ba, ba)
-    bard = wp.dot(ba, d)
-    baoa = wp.dot(ba, oa)
-    rdoa = wp.dot(d, oa)
-    oaoa = wp.dot(oa, oa)
-    a = baba - bard * bard
-    b = baba * rdoa - baoa * bard
-    c = baba * oaoa - baoa * baoa - radius * radius * baba
-    y = float(0.0)
-    if a > 1.0e-12 * baba:
-        hh = b * b - a * c
-        if hh < 0.0:
-            return -1.0
-        t = (-b - wp.sqrt(hh)) / a
-        y = baoa + t * bard
-        if y > 0.0 and y < baba:
-            return t
-    else:
-        y = baoa
-    oc = oa
-    if y > 0.0:
-        oc = o - (pos + half_len * axis)
-    b2 = wp.dot(d, oc)
-    c2 = wp.dot(oc, oc) - radius * radius
-    h2 = b2 * b2 - c2
-    if h2 > 0.0 and c2 > 0.0:
-        return -b2 - wp.sqrt(h2)
-    return -1.0
-
-
-@wp.func
-def capsule_inside(x: wp.vec3, pos: wp.vec3, axis: wp.vec3, half_len: float, radius: float) -> int:
-    s = wp.clamp(wp.dot(x - pos, axis), -half_len, half_len)
-    if wp.length_sq(x - (pos + s * axis)) < radius * radius * 1.0001:
-        return 1
-    return 0
-
-
-@wp.func
-def capsule_normal(x: wp.vec3, pos: wp.vec3, axis: wp.vec3, half_len: float) -> wp.vec3:
-    s = wp.clamp(wp.dot(x - pos, axis), -half_len, half_len)
-    v = x - (pos + s * axis)
-    if wp.length_sq(v) < 1.0e-30:
-        return wp.normalize(wp.cross(axis, wp.vec3(0.0, 0.0, 1.0)))
-    return wp.normalize(v)
 
 
 @wp.func
@@ -765,14 +707,3 @@ def hair_sample(f: HairFrame, u: wp.vec4, tab: wp.array(dtype=float, ndim=3), se
     out.wo = wp.normalize(lo[0] * f.x + lo[1] * f.y + lo[2] * f.z)
     out.ok = 1
     return out
-
-
-def load_hair_splats(path: str | Path, object_name: str = "hair"):
-    """Gaussians from a hair splat file (``orrunfx.hair_splats/1`` .npz) written by the app's hair tools."""
-    from .scene import Gaussians
-
-    with np.load(path, allow_pickle=False) as z:
-        if not str(z["format"]).startswith("orrunfx.hair_splats/"):
-            raise ValueError(f"{path}: not a hair splat file ({z['format']})")
-        return Gaussians(z["positions"], z["scales"], z["rotations"], z["opacities"], z["albedos"],
-                         object_names=[object_name], hair=z["hair"])

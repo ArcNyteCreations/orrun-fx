@@ -76,7 +76,7 @@ float3 sun_nee(float4 ul, float3 o, float3 n, out float lum_un, out float lum_sh
     float cos_x = dot(n, ls.wi);
     if (!(ls.pdf > 0.0 && cos_x > 0.0)) return float3(0.0);
     float3 un = g_frame.sun_rgb.xyz * (cos_x / ls.pdf);
-    float tr = transmittance(ls.o, ls.wi, ls.dist * (1.0 - 1.0e-4));
+    float tr = transmittance(ls.o, ls.wi, ls.dist * (1.0 - 1.0e-4), -1);
     lum_un = 0.2126 * un.x + 0.7152 * un.y + 0.0722 * un.z;
     lum_sh = lum_un * tr;
     return un * tr;
@@ -114,7 +114,7 @@ void cache_update(uint3 tid: SV_DispatchThreadID)
             float3 wv = g_upd.cam_pos.xyz - origin;
             wv = wv / max(length(wv), 1.0e-30);
             if (dot(wv, n) <= 0.0) wv = n;
-            wr = max(transmittance(origin, wv, 3.0 * fsite.patch), 1.0e-3);
+            wr = max(transmittance(origin, wv, 3.0 * fsite.patch, -1), 1.0e-3);
         }
         float4 ul = float4(randf(rng), randf(rng), randf(rng), randf(rng));
         float sur, ssr;

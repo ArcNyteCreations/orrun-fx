@@ -69,6 +69,7 @@ markers = [
   "look_still: renders a still for a judge round (ORRUNFX_LOOK_OUT); the GPU nightly posts them to a look-judge issue",
   "steam: needs Steam Audio (orrunfx-audio fetch-steam-audio); skipped when it is not installed",
   "zozo: needs the ZOZO contact solver (ORRUNFX_ZOZO_ROOT); skipped when it is not installed",
+  "nedo: needs the NeDO cloth backend (the nedo component: ORRUNFX_NEDO_PYTHON, ORRUNFX_NEDO_ROOT) and CUDA",
 ]
 
 [tool.ruff]
@@ -103,7 +104,9 @@ invalid-type-form = "ignore"
 # packages/splatchar: anatomical characters (body field, skin and fat sim, splats), imported with its
 # history from ToraEch/Anatomical-splat-character. The app starts depending on it in phase M2
 # (docs/characters/orrun-fx-merge-plan.md); until then it is tested on its own by char-ci.
-members = ["packages/splatchar"]
+# experimental/orrun-render: Orrun Render (the Slang renderer, orrunrender.slang, and the Warp one), which the
+# Vulkan viewport and render_picture use; frozen into orrunfx.exe when installed (packaging/orrunfx.spec).
+members = ["packages/splatchar", "experimental/orrun-render"]
 
 [tool.coverage.report]
 # Warp kernels and device functions are compiled, never run as Python, so coverage cannot see them;

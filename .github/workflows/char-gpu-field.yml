@@ -100,7 +100,7 @@ jobs:
           GH_RUNNER_TOKEN=$(echo "$resp" | sed '$d' | python -c 'import json,sys; print(json.load(sys.stdin)["token"])')
           echo "::add-mask::$GH_RUNNER_TOKEN"
           export GH_RUNNER_TOKEN
-          IMAGE=$(python -m orrunfx.cloud.runpod pick-image --image ghcr.io/toraech/splatchar-gpu-runner:latest)
+          IMAGE=$(python -m orrunfx.cloud.runpod pick-image --image ghcr.io/arcnytecreations/splatchar-gpu-runner:latest)
           if [ -n "$GPU_INPUT" ]; then GPU="$GPU_INPUT"
           else GPU=$(python -m orrunfx.cloud.runpod pick-gpu --tier "$TIER" --est-minutes "$EST" $([ "$APPROVED" = "true" ] && echo --approved)); fi
           POD_ID=$(python -m orrunfx.cloud.runpod start-runner \

@@ -136,16 +136,33 @@ def _recipe_ball():
         FT.bake(bs, FT.TileChannel(name, "raw", 8, "recipe", tuple(val), width=len(val)),
                 lambda q, _n, v=val: np.tile(v, (len(q), 1)), p, n)
     bs.recipe_singular = np.array([[0.0, -4.0, 0.0, 0.0, -1.0, 0.0, 1.0]])  # a core on the -y pole
+    x = np.linspace(-2.0, 2.0, 21)  # C2: a crease across the pole, 0.25 mm deep, 0.3 mm half width
+    line = np.stack([x, np.full_like(x, -4.0), np.full_like(x, 0.5)], 1)
+    line *= 4.0 / np.linalg.norm(line, axis=1, keepdims=True)
+    bs.recipe_creases = {"points": line, "depth_mm": np.full(21, 0.25), "width_mm": np.full(21, 0.3),
+                         "start": np.array([0])}
     return bs, p, n
 
 
 def test_recipe_relief_is_bounded():
     bs, p, n = _recipe_ball()
     h, parts = R.height(bs, p, n, mm_unit=1.0, parts=True)
-    H, L = R.bounds(bs)
+    H, L = R.bounds(bs, mm_unit=1.0)
     assert h.max() <= 0 and h.min() >= -H.max() - 1e-9
-    assert all((v < -1e-4).mean() > 0.01 for v in parts.values())  # every term shows
-    assert H.max() == pytest.approx(0.08 + 0.06 + 0.04, abs=2e-3) and L.max() > 1
+    assert all((v < -1e-4).mean() > 0.002 for v in parts.values())  # every term shows
+    assert H.max() == pytest.approx(0.08 + 0.06 + 0.04 + 0.25, abs=2e-3) and L.max() > 1
+    # creases: as deep as stated on their line, nothing past their half width, and only bricks they reach pay
+    rows = bs.levels[0].find(np.floor((p - bs.origin) / (8 * bs.cell)).astype(np.int64))
+    first, count, idx, (a, b, dep, wid) = R.crease_lists(bs, 1.0)
+    assert count.sum() and (count > 0).mean() < 0.2
+    on = bs.recipe_creases["points"][5:16]
+    assert R.h_creases(bs, on, 1.0) == pytest.approx(-0.25, abs=1e-6)
+    assert (R.h_creases(bs, on + np.array([0.0, 0.0, 0.35]), 1.0) == 0).all()
+    assert np.all(parts["creases"][count[rows] == 0] == 0)
+    without = copy.deepcopy(bs)
+    without.recipe_creases = None
+    Hn, _ = R.bounds(without, mm_unit=1.0)
+    assert (H >= Hn).all() and (H > Hn).sum() < 0.3 * len(H)
 
 
 def test_gpu_relief_hits_lie_on_the_cpu_surface(device):

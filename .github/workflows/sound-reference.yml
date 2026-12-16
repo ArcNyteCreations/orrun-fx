@@ -120,7 +120,7 @@ jobs:
 
   fit:
     needs: extract
-    if: always() && needs.extract.result != 'skipped'
+    if: "!cancelled() && needs.extract.result != 'skipped'"  # a cancelled run must not start on the PC
     runs-on: [self-hosted, pc-ci]
     timeout-minutes: 30  # usually 2-4 minutes
     defaults:

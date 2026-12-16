@@ -379,6 +379,26 @@ def test_objects_with_unset_or_nested_values_open_in_the_lens(app):
     w.close()
 
 
+def test_field_colliders_and_hair_objects_are_listed_in_the_outliner(app):
+    """ui-stress seed 32224 on main: Use Field As Collider made rk_part_collider, an object of the scene, but the
+    Outliner listed no field colliders (nor hair objects), so it was out of step with the scene."""
+    from PySide6.QtCore import Qt
+
+    from orrunfx.scene.scene import FieldCollider, HairObject
+
+    w = MainWindow(end_frame=24)
+    sc = w.engine.scene
+    sc.field_colliders.append(FieldCollider("rk_part_collider", node="rk_part"))
+    sc.hair.append(HairObject("fur"))
+    w._refresh_scene()
+    shown = {w.outliner.topLevelItem(i).text(0): [w.outliner.topLevelItem(i).child(k).data(0, Qt.UserRole)
+                                                 for k in range(w.outliner.topLevelItem(i).childCount())]
+             for i in range(w.outliner.topLevelItemCount())}
+    assert shown["Field Colliders"] == ["rk_part_collider"] and shown["Hair"] == ["fur"]
+    assert sorted(n for names in shown.values() for n in names if n) == sorted(sc.object_names())
+    w.close()
+
+
 def test_closing_a_window_mid_command_waits_for_it_before_winding_down(app):
     """A command longer than closeEvent's 5 s wait (a character build) kept running while the window deleted its
     thread, which aborted the whole process. The thread is now kept alive until the command ends, and only then are

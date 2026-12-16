@@ -285,6 +285,22 @@ def preload_native_libraries() -> None:
         pass
 
 
+def install_kernels() -> None:
+    """Put the installer's precompiled solver kernels where Warp looks, before any kernel loads (core/gpu_kernels).
+    Every process that simulates calls it: the copy happens once, and each process picks CUBIN or PTX for itself."""
+    from ..core import gpu_kernels
+
+    if gpu_kernels.shipped_dir() is None:  # a source checkout: Warp compiles and caches as it always did
+        return
+    try:
+        rep = gpu_kernels.install()
+    except Exception as e:  # noqa: BLE001 - a broken kernel folder only costs a compile later
+        print(f"gpu kernels: not installed ({e})", file=sys.stderr)
+        return
+    if rep.get("copied") or rep.get("skipped"):
+        print(f"gpu kernels: {rep}", file=sys.stderr)
+
+
 def offer_first_run(window) -> None:
     """Open the setup window once, on the first start with a required component missing."""
     from ..components import missing_required
@@ -346,18 +362,21 @@ def main(argv: list[str] | None = None) -> int:
         from ..core import simworker
 
         activate()
+        install_kernels()
         return simworker.run(raw[1:])
     if raw[:1] == ["--livesim"]:  # ... and plays them in one too, so a solver crash never closes the app
         from ..components import activate
         from ..core import livesim
 
         activate()
+        install_kernels()
         return livesim.serve()
     if raw[:1] == ["--liveflesh"]:  # ... and the Pose tool's live flesh, so it never waits on the window
         from ..components import activate
         from ..core import liveflesh
 
         activate()
+        install_kernels()
         return liveflesh.serve()
     if raw[:1] == ["--voicefx"]:  # ... and voice FX away from Warp: pedalboard/Praat are GPL-only (docs/LICENSING.md)
         from ..audio.voice import fxworker
@@ -371,6 +390,7 @@ def main(argv: list[str] | None = None) -> int:
     from ..components import activate
 
     activate()  # point the solvers at installed and bundled components (ZOZO, Steam Audio...)
+    install_kernels()  # the installer's precompiled solver kernels, before any solver builds
     if args.zozo_check:
         return zozo_check(args.zozo_check)
     if args.install_components:
@@ -428,7 +448,7 @@ def main(argv: list[str] | None = None) -> int:
     from PySide6.QtCore import QTimer
 
     if prefs.get("save.recover_prompt"):  # Preferences > Save & Load > Offer Recovery After a Crash
-        QTimer.singleShot(400, w.offer_recovery)  # after a crash: offer the autosave back, once the window is up
+        QTimer.singleShot(400, w, w.offer_recovery)  # after a crash: offer the autosave back, once the window is up
     start = None
     if not args.scene and not args.components:
         start = w.maybe_show_start_screen()

@@ -235,13 +235,22 @@ jobs:
       - name: Nightly extreme tests
         if: env.NIGHTLY == 'true'
         env:
-          ORRUNFX_FUZZ_SCALE: ${{ needs.start.outputs.target == 'local' && '100' || '10' }}
-          ORRUNFX_SOAK_MINUTES: ${{ needs.start.outputs.target == 'local' && '120' || '10' }}
+          # On the 4090: the soak (CPU + GPU) runs 30 min each and fuzz x25 nightly, so the nightly fits in about
+          # 2 hours and frees the PC for the day's GPU work; Sundays (UTC) run the full 2-hour soak and fuzz x100
+          # (owner 2026-12-15). Pods stay at 10 min / x10.
+          LOCAL: ${{ needs.start.outputs.target == 'local' }}
           ORRUNFX_CRASH_ROUNDS: "40"
           # keeps failing examples between nights so they are retried first (the local runner keeps this folder)
           ORRUNFX_HYPOTHESIS_DB: ${{ runner.tool_cache }}/orrunfx-hypothesis
         run: |
-          "$VPY" -m pytest -q --nightly --gpu -p no:cacheprovider --durations=25 \
+          if [ "$LOCAL" != "true" ]; then soak=10; fuzz=10
+          elif [ "$(date -u +%u)" = 7 ]; then soak=120; fuzz=100  # weekly full soak
+          else soak=30; fuzz=25; fi
+          echo "soak ${soak} min, fuzz x${fuzz}"
+          export ORRUNFX_SOAK_MINUTES=$soak ORRUNFX_FUZZ_SCALE=$fuzz
+          # -v: one line per finished test, so a cancelled or timed-out night still shows how far each suite got
+          # (with -q the cancelled 2026-12-15 night printed nothing in 2 hours)
+          "$VPY" -m pytest -v --nightly --gpu -p no:cacheprovider --durations=25 \
             tests/fuzz tests/property tests/physics tests/golden tests/huge tests/crash tests/soak \
             tests/audio/modal/test_sound_render.py::test_full_sound_gate_on_the_gpu
       - name: Repeated GPU gates (every run must pass; CUDA results vary run to run)
@@ -268,6 +277,31 @@ jobs:
           mkdir -p "$ORRUNFX_LOOK_OUT"
           "$VPY" -m pytest -q --gpu -p no:cacheprovider -m look_still --reruns 1 --timeout=900 || [ $? = 5 ]
           ls "$ORRUNFX_LOOK_OUT"
+      - name: NeDO cloth previews (the nedo component in its own Python environment)
+        # Installs NeDO the way the app's setup window does (orrunfx-components: PyTorch cu128, Triton, the pinned
+        # NeDO tree) and runs its gates (-m nedo). The variables stay inside this step: exported for the whole job,
+        # "auto" in other steps' previews would switch their cloth to NeDO. On the PC the components folder (and uv's
+        # cache in it) is kept between runs, so PyTorch downloads once.
+        # after the other suites, and run whatever they did (always), so a failure here never skips them; on PRs only
+        # with the extra `nedo` label (it downloads PyTorch: about 4 GB on a fresh pod)
+        if: always() && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'nedo'))
+        env:
+          ORRUNFX_COMPONENTS_HOME: ${{ runner.tool_cache }}/orrunfx-components
+        run: |
+          "$VPY" -m pip install -q uv
+          export PATH="$(dirname "$VPY"):$PATH"
+          "$VPY" -m orrunfx.components.cli install nedo
+          while IFS='=' read -r k v; do
+            case "$k" in ORRUNFX_NEDO_*) export "$k=$v"; echo "$k=$v" ;; esac
+          done < <("$VPY" -m orrunfx.components.cli env | tr -d '\r')
+          "$VPY" -c "from orrunfx.solvers.cloth_nedo import available; ok, why = available(); print(why); assert ok"
+          "$VPY" -m pytest -q -s --gpu -p no:cacheprovider -m nedo --durations=10 --reruns 1 --timeout=900 \
+            tests/solvers tests/cloth tests/hair
+          if [ "$NIGHTLY" = "true" ]; then  # NeDO's hood gates, 4 more times each (CUDA results vary run to run)
+            for i in 1 2 3 4; do
+              "$VPY" -m pytest -q --gpu -p no:cacheprovider -m "nedo and gpu_repeat" --timeout=900 tests/hair
+            done
+          fi
       - name: AI agent exploratory tester
         if: env.NIGHTLY == 'true' && always()
         env:
