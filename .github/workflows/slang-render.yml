@@ -1,6 +1,6 @@
 # The Slang renderer (experimental/orrun-render/src/orrunrender/slang) on the local RTX 4090: the FR1-FR6 gates
 # (same seed as the retired Warp renderer's frozen pictures, speed budgets on 10k instances and the film skin ball,
-# cold compile < 60 s; tools/slang/gate.py fails the job), plus 1080p frame in a Qt native surface, SlangPy host
+# cold compile < 60 s, the neural texture tier's quality/speed/look; tools/slang/gate.py fails the job), plus 1080p frame in a Qt native surface, SlangPy host
 # overhead, the app checks (headless render_picture, device rebuild, PyInstaller-frozen app) and the D3D12
 # portability check (printed, not gated: Vulkan ships). The lavapipe software-fallback test is in renderer-tests.
 name: slang-render
@@ -12,18 +12,20 @@ on:
       - experimental/orrun-render/src/orrunrender/slang/**
       - experimental/orrun-render/src/orrunrender/*.py  # the host helpers the Slang renderer imports
       - experimental/orrun-render/tools/slang/**
+      - experimental/orrun-render/src/orrunrender/bench/ntc_bench.py  # the neural texture tier's gate store
       - .github/workflows/slang-render.yml
   pull_request:  # same-repo PRs only (self-hosted runner), see the job's if
     paths:
       - experimental/orrun-render/src/orrunrender/slang/**
       - experimental/orrun-render/src/orrunrender/*.py  # the host helpers the Slang renderer imports
       - experimental/orrun-render/tools/slang/**
+      - experimental/orrun-render/src/orrunrender/bench/ntc_bench.py  # the neural texture tier's gate store
       - .github/workflows/slang-render.yml
   workflow_dispatch:
     inputs:
       only:
         description: "bench.py sections (comma list)"
-        default: "flip,film,speed,compile,qt,host,app"
+        default: "flip,film,speed,compile,qt,host,app,ntc"
       device_loss:
         description: "Also hang a shader past the Windows GPU timeout (driver reset; owner-approved one-offs only)"
         type: boolean
@@ -189,7 +191,7 @@ jobs:
           else PY=$(command -v python3.13 || command -v python3); "$PY" -m venv .svenv; fi
           if [ -x .svenv/Scripts/python.exe ]; then VPY=$PWD/.svenv/Scripts/python.exe; else VPY=$PWD/.svenv/bin/python; fi
           "$VPY" -m pip install -q -U pip
-          "$VPY" -m pip install -q -e "experimental/orrun-render[dev]" flip-evaluator
+          "$VPY" -m pip install -q -e "experimental/orrun-render[dev]" flip-evaluator pillow  # pillow: the ntc gate reads PNG maps
           if [ "$RUNNER_OS" = "Windows" ]; then "$VPY" -m pip install -q "PySide6-Essentials>=6.8" "pyinstaller>=6.10"; fi
           "$VPY" -m pip list 2>/dev/null | grep -i -E "slang|pyside|numpy|flip|scipy|pyinstaller"
           echo "VPY=$VPY" >> "$GITHUB_ENV"
@@ -214,7 +216,7 @@ jobs:
         timeout-minutes: 120
         working-directory: experimental/orrun-render/tools/slang
         env:
-          ONLY: ${{ inputs.only || 'flip,film,speed,compile,qt,host,app' }}  # typed values reach scripts as env only
+          ONLY: ${{ inputs.only || 'flip,film,speed,compile,qt,host,app,ntc' }}  # typed values reach scripts as env only
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then APIS=vulkan,d3d12; else APIS=vulkan; ONLY=$(echo "$ONLY" | sed 's/,\?qt//'); fi
           "$VPY" bench.py "$GITHUB_WORKSPACE/slang-out" --apis "$APIS" --only "$ONLY"
@@ -249,7 +251,7 @@ jobs:
       - name: Report
         if: always()
         run: echo "REPORT_JSON $(tr -d '\n' < "$GITHUB_WORKSPACE/slang-out/report.json")" || true
-      - name: FR1 + FR6 film gates (Vulkan)
+      - name: FR1 + FR6 film + neural texture gates (Vulkan)
         if: ${{ !inputs.only && inputs.cmd == '' }}
         run: '"$VPY" experimental/orrun-render/tools/slang/gate.py "$GITHUB_WORKSPACE/slang-out/report.json"'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2

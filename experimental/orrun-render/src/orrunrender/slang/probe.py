@@ -30,7 +30,7 @@ class Probe:
             scene = s
         self.r = FilmRenderer(scene, **kw)
         self.kinds = np.zeros(0, np.int32)
-        self.kernel = self.r.dev.create_compute_kernel(self.r.dev.load_program("probe.slang", ["probe_main"]))
+        self.kernel = self.r.dev.create_compute_kernel(self.r.load_program("probe.slang", ["probe_main"]))
 
     def trace(self, origins, dirs, tmin: float = 0.0, tmax: float = 1.0e30):
         dev = self.r.dev

@@ -44,7 +44,7 @@ def render_layers(scene, spp: int, seed: int = 0, api: str = "vulkan", device=No
     a = {"tri_obj": buf(tri_obj), "to_prev": buf(to_prev[:, :3, :].astype(np.float32)),
          "to_next": buf(to_next[:, :3, :].astype(np.float32)), **acc, **ids}
 
-    prog = dev.load_program("aov.slang", ["aov_main"])
+    prog = r.load_program("aov.slang", ["aov_main"])
     kernel = dev.create_compute_kernel(prog)
     pos, right, up, fwd = (np.asarray(v, np.float64) for v in scene.camera.basis())
     tan_half = math.tan(math.radians(scene.camera.fov_deg) / 2)
