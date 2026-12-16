@@ -23,6 +23,7 @@ dependencies = [
   "praat-parselmouth>=0.4.4",
   "manifold3d>=3.0",  # exact mesh booleans for fracture (destruction; Apache-2.0)
   "usd-core>=26.3",  # OpenUSD: cache export (core/usd_out.py) and USD import; frozen into orrunfx.exe
+  "slangpy==0.43.1",  # Slang on Vulkan: the renderer, the sims' GPU kit and mesh queries (unified/meshquery.py)
 ]
 
 [project.optional-dependencies]
