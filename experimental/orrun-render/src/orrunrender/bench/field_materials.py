@@ -2,7 +2,7 @@
 
 ``seams`` bakes an analytic material (colour with sharp stripes and smooth gradients, roughness/metal, an engraved
 normal map) into the U0 objects' bricks with the stand-in bake (:func:`field_tiles.bake`), traces probe rays with
-the Warp kernel, and compares what the renderer reads at each hit with the analytic value there. It measures:
+the Slang trace, and compares what the renderer reads at each hit with the analytic value there. It measures:
 
 - **Seams**: a hard facing pick against blending the second facing's tile near 45 degrees (``seam``), each with a
   bake that writes every sample into one facing or, past ``overlap``, into both;

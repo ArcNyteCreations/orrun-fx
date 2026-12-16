@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Film mode on Slang: ``FilmRenderer(scene, api)`` renders what ``orrunrender.render.Renderer`` renders for film
+"""Film mode on Slang: ``FilmRenderer(scene, api)`` renders what the retired Warp renderer rendered for film
 (meshes, emissive triangles, point/spot/area lamps and the sun, Principled or Lambert materials, subsurface and
 biophysical skin, field stores with their FR2/FR3/FR6 tiles, detail-recipe relief and hero instances, one volume,
-light passes and light groups) with the same sample streams, so the two compare image for image. Splats and hair
-are not here (splats are import/export only; hair is the FR8 port). ``film.slang`` is the kernel.
+light passes and light groups) with the same sample streams, so they compare image for image with its frozen pictures. Splats
+are import/export only; hair and posed bodies are in the FR1 core (SlangRenderer) for now. ``film.slang`` is the kernel.
 
 Scene data goes to the one parameter block R (res.slang): ``empty_arrays`` are the defaults every Slang program
 binds (the FR1 core too), ``FilmRenderer._extra`` fills them from the scene.
@@ -18,7 +18,7 @@ import slangpy as spy
 
 from .renderer import AS_IN, SlangRenderer, _aabb_blas, _build, _tlas
 
-NF = 8  # float channel slots per instance (field_gpu.NF)
+NF = 8  # float channel slots per instance (field_layout.NF)
 SCENE_MASK, LAMP_MASK, HERO_MASK = 0x01, 0x02, 0x04
 APRON3 = 729
 PASS_NAMES = ("emit", "env", "diff_direct", "diff_indirect", "gloss_direct", "gloss_indirect", "trans_direct",
@@ -128,6 +128,8 @@ class FilmRenderer(SlangRenderer):
     def _check(self, scene) -> None:
         if scene.gaussians is not None and len(scene.gaussians):
             raise ValueError("Slang film mode renders no splats (splats are import/export only)")
+        if getattr(scene, "strands", None) or any(getattr(f, "shell", None) is not None for f in scene.fields):
+            raise ValueError("Slang film mode has no hair or posed bodies yet (the FR1 core, SlangRenderer, has both)")
         for f in scene.fields:
             if scene.materials[f.material].is_emissive:
                 raise ValueError(f"field {f.name}: field surfaces can't be lights yet; use a mesh or a lamp")

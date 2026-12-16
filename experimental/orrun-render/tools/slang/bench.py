@@ -5,13 +5,15 @@ its pictures are frozen in tests/data/warp_ref (tests/warp_ref.py).
     python bench.py OUT [--apis vulkan,d3d12] [--only flip,film,speed,compile,qt,host,app]
 
 - flip: tests/test_slang.py's FR1-FR3 and film cases on this GPU (same seed against the frozen Warp pictures; the
-  hardware driver draws the same sample streams as lavapipe), plus FR1 hard/smooth x diffuse/glossy, FR2 tiles and
-  the FR3 golden store at SPP as pictures, and D3D12 against Vulkan with the same seed.
+  hardware driver draws the same sample streams as lavapipe), plus FR1 hard/smooth x diffuse/glossy, FR2 tiles,
+  the FR3 golden store, FR8 strands and the FR9 posed finger at SPP as pictures, and D3D12 against Vulkan with
+  the same seed.
 - film: FR6 film mode (slang.FilmRenderer) pictures: meshes + emissive triangles, the five lamp kinds over
   Principled, a field skin ball (SSS walk, f16 skin tiles), a blackbody volume, and spectral; D3D12 against Vulkan
   with the same seed; film ms/spp on the 1080p skin ball.
 - speed: end-to-end paths per second at 1920x1080 (camera ray, shading, sun NEE + shadow ray, 3 bounces), best
-  of 5 batches of 16 spp: FR1 hard glossy (1 object) and 10,000 instances (mixed Lambert / metal).
+  of 5 batches of 16 spp: FR1 hard glossy (1 object), 10,000 instances (mixed Lambert / metal), FR8 groom
+  (20,000 Catmull-Rom strands on a field head) and FR9 posed finger (0.25 mm store bent through its shell).
 - compile: cold (fresh caches and a salted program no cache has seen) and warm, process start to first frame, in
   subprocesses.
 - qt: 1080p in a native child QWidget's swapchain, 1 spp a frame (moving camera: accumulation reset each frame).
@@ -123,12 +125,28 @@ def slang_render(scene, api, spp, seed, **kw):
     return SlangRenderer(scene, api, **kw).render(spp, seed=seed)
 
 
+def hair_scene(kind, res=RES):
+    from orrunrender.bench import slang_scenes as SS
+
+    if kind == "groom":
+        return SS.groom_sun(2000, res, res)
+    if kind == "tuft":
+        return SS.white_tuft(res, res)
+    return SS.vellus_macro(res, res * 2 // 3)
+
+
+def posed_scene(glossy=False, res=RES, w=None, h=None):
+    from orrunrender.bench import slang_scenes as SS
+
+    return SS.posed_finger(w or res, h or res, glossy=glossy)[0]
+
+
 # -- flip ------------------------------------------------------------------------------------------------------
 def frozen_checks() -> dict:
     """tests/test_slang.py's same-seed checks against the frozen Warp pictures, on this machine's GPU."""
     tests = HERE.parents[1] / "tests"
     cmd = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(tests / "test_slang.py"), "-k",
-           "matches_warp or film"]
+           "warp or film"]
     p = subprocess.run(cmd, capture_output=True, text=True, timeout=3600, env=os.environ.copy(), cwd=tests.parent)
     tail = [ln for ln in p.stdout.splitlines() if ln.strip()][-12:]
     last = tail[-1] if tail else ""
@@ -162,6 +180,8 @@ def bench_flip(apis, out: Path) -> dict:
     cases = [(f"fr1_{n}_{m}", (lambda n=n, m=m: fr1_scene(n, m)), {}) for n in ("hard", "smooth")
              for m in ("diffuse", "glossy")]
     cases += [("fr2_tiles_hard", tiles_scene, {}), ("fr3_golden_edges", golden_scene, {})]
+    cases += [(f"fr8_{k}", (lambda k=k: hair_scene(k)), {}) for k in ("groom", "tuft", "vellus")]
+    cases += [(f"fr9_posed_{m}", (lambda m=m: posed_scene(m == "glossy")), {}) for m in ("diffuse", "glossy")]
     rows = []
     for name, make, kw in cases:
         row = {"case": name}
@@ -278,6 +298,12 @@ def bench_film(apis, out: Path) -> dict:
     return {"rows": rows, "speed": speed}
 
 
+def _groom_1080p():
+    from orrunrender.bench import slang_scenes as SS
+
+    return SS.groom_sun(20000, W, H)
+
+
 # -- speed -----------------------------------------------------------------------------------------------------
 def _best(fn, reps=5):
     ts = []
@@ -293,12 +319,15 @@ def bench_speed(apis) -> list:
 
     rows = []
     for name, make in (("fr1_hard_glossy_1080p", lambda: fr1_scene("hard", "glossy", w=W, h=H)),
-                       ("instanced_10000_1080p", lambda: instanced_scene(100))):
+                       ("instanced_10000_1080p", lambda: instanced_scene(100)),
+                       ("fr8_groom_20000_1080p", lambda: _groom_1080p()),
+                       ("fr9_posed_finger_1080p", lambda: posed_scene(w=W, h=H))):
         row = {"case": name}
         try:
             sc = make()
             npix = sc.camera.width * sc.camera.height
             row["instances"] = len(sc.fields)
+            row["strands"] = int(sum(len(st) for st in getattr(sc, "strands", [])))
             for api in apis:
                 try:
                     s = SlangRenderer(sc, api)

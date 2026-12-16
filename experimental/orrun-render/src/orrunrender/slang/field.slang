@@ -602,7 +602,15 @@ struct FieldHit
     int b;
     float3 p;
     float3 nl;     // local unit normal
+    float3x3 nm;   // FR9: local (store) normal -> world (unnormalised), carries a shell's map
+    int tet;       // FR9: the posed shell tet the hit came through (-1: none)
 };
+
+static const uint MASK_PLAIN = 0x01;  // instances placed by their matrix
+static const uint MASK_SHELL = 0x02;  // FR9: instances carried by a shell (rest world): reached through its tets
+
+// Local normals -> world for an instance: the transpose of its world -> local linear part.
+float3x3 inst_normal_matrix(InstInfo ii) { return transpose(float3x3(ii.w2o0.xyz, ii.w2o1.xyz, ii.w2o2.xyz)); }
 
 FieldHit field_miss(float tmax)
 {
@@ -614,6 +622,8 @@ FieldHit field_miss(float tmax)
     fh.ng = float3(0.0, 0.0, 1.0);
     fh.p = float3(0.0);
     fh.nl = float3(0.0, 0.0, 1.0);
+    fh.nm = float3x3(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0);
+    fh.tet = -1;
     return fh;
 }
 
@@ -627,6 +637,15 @@ BrickHit brick_none()
     h.p = float3(0.0);
     h.cell = int3(0);
     return h;
+}
+
+static const float EPS_MAX = 1.0e-4;
+
+// FR8: within half its offset of the origin, a fine store's own surface is the one the ray left
+float inst_tmin(int inst, float tmin)
+{
+    float e = R.g_inst[inst].eps;
+    return e < EPS_MAX ? min(tmin, 0.5 * e) : tmin;
 }
 
 // The normals of a brick hit (fh.t, fh.inst set): sharp-edge plane, cell gradient blended into the smooth one, or
@@ -666,6 +685,7 @@ FieldHit field_finish(FieldHit fh, BrickHit best, int best_b, float3 d)
     }
     fh.normal = to_world(ii, g, d);
     fh.ng = to_world(ii, geo, d);
+    fh.nm = inst_normal_matrix(ii);
     fh.b = best_b;
     fh.p = best.p;
     float lg = length(g);
@@ -673,27 +693,37 @@ FieldHit field_finish(FieldHit fh, BrickHit best, int best_b, float3 d)
     return fh;
 }
 
-// Nearest field crossing in (tmin, tmax) along o + t d (the FR1 core: field instances only).
+// Nearest field crossing in (tmin, tmax) along o + t d (the FR1 core: field instances, FR9 shells).
 FieldHit field_trace(float3 o, float3 d, float tmin, float tmax)
+{
+    FieldHit fh = field_plain(o, d, tmin, tmax, MASK_PLAIN, -1);
+    if (R.g_n_shells > 0) fh = shell_trace(fh, o, d, tmin);  // FR9: posed bodies
+    return fh;
+}
+
+// Nearest crossing of the instances under mask (MASK_SHELL: only shell `shell`'s), as field_trace without shells.
+FieldHit field_plain(float3 o, float3 d, float tmin, float tmax, uint mask, int shell)
 {
     FieldHit fh = field_miss(tmax);
     RayDesc ray;
     ray.Origin = o;
     ray.Direction = d;
-    ray.TMin = tmin;
+    ray.TMin = 0.0;  // per-instance tmin below (FR8: fine stores start closer)
     ray.TMax = tmax;
     RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(R.g_tlas, RAY_FLAG_NONE, 0xff, ray);
+    q.TraceRayInline(R.g_tlas, RAY_FLAG_NONE, mask, ray);
     BrickHit best = brick_none();
     int best_b = -1;
     while (q.Proceed())
     {
         if (q.CandidateType() == CANDIDATE_PROCEDURAL_PRIMITIVE)
         {
-            int inst = int(q.CandidateInstanceIndex());
+            int inst = int(q.CandidateInstanceID() & 0xFFFFF);  // instance id = field instance | (LOD level << 20)
+            if (shell >= 0 && R.g_inst_shell[inst] != shell) continue;  // another shell's rest world
             int b;
+            float ti = shell >= 0 ? tmin : inst_tmin(inst, tmin);
             BrickHit h = brick_candidate(inst, q.CandidatePrimitiveIndex(), q.CandidateObjectRayOrigin(),
-                                         q.CandidateObjectRayDirection(), tmin, fh.t, b);
+                                         q.CandidateObjectRayDirection(), ti, fh.t, b);
             if (h.t >= 0.0 && h.t < fh.t)
             {
                 fh.t = h.t;
@@ -711,21 +741,29 @@ FieldHit field_trace(float3 o, float3 d, float tmin, float tmax)
 // Any field crossing in (tmin, tmax): shadow rays stop at the first brick with a root.
 bool field_occluded(float3 o, float3 d, float tmin, float tmax)
 {
+    if (field_plain_occluded(o, d, tmin, tmax, MASK_PLAIN, -1)) return true;
+    return R.g_n_shells > 0 && shell_occluded(o, d, tmin, tmax);
+}
+
+bool field_plain_occluded(float3 o, float3 d, float tmin, float tmax, uint mask, int shell)
+{
     RayDesc ray;
     ray.Origin = o;
     ray.Direction = d;
-    ray.TMin = tmin;
+    ray.TMin = 0.0;  // per-instance tmin below (FR8: fine stores start closer)
     ray.TMax = tmax;
     RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(R.g_tlas, RAY_FLAG_NONE, 0xff, ray);
+    q.TraceRayInline(R.g_tlas, RAY_FLAG_NONE, mask, ray);
     while (q.Proceed())
     {
         if (q.CandidateType() == CANDIDATE_PROCEDURAL_PRIMITIVE)
         {
-            int inst = int(q.CandidateInstanceIndex());
+            int inst = int(q.CandidateInstanceID() & 0xFFFFF);  // instance id = field instance | (LOD level << 20)
+            if (shell >= 0 && R.g_inst_shell[inst] != shell) continue;
             int b;
+            float ti = shell >= 0 ? tmin : inst_tmin(inst, tmin);
             BrickHit h = brick_candidate(inst, q.CandidatePrimitiveIndex(), q.CandidateObjectRayOrigin(),
-                                         q.CandidateObjectRayDirection(), tmin, tmax, b);
+                                         q.CandidateObjectRayDirection(), ti, tmax, b);
             if (h.t >= 0.0 && h.t < tmax) return true;
         }
     }
@@ -995,6 +1033,12 @@ float3 tile_normal(InstInfo ii, int f, int b, int t, float2 uv, float3 nl)
 
 FieldShade field_shade(int inst, int b, float3 p, float3 nl, float3 n_world)
 {
+    return field_shade_nm(inst, b, p, nl, n_world, inst_normal_matrix(R.g_inst[inst]));
+}
+
+// FR9: nm = FieldHit.nm, local normals -> world (a shell's blended map for posed bodies)
+FieldShade field_shade_nm(int inst, int b, float3 p, float3 nl, float3 n_world, float3x3 nm)
+{
     FieldShade fs;
     fs.ok = 0;
     fs.inst = inst;
@@ -1055,7 +1099,7 @@ FieldShade field_shade(int inst, int b, float3 p, float3 nl, float3 n_world)
         float3 v = float3(0.0);
         if (fs.wb < 1.0) v += tile_normal(ii, fs.fa, fs.ba, fs.ta, fs.ua, nl) * (1.0 - fs.wb);
         if (fs.wb > 0.0) v += tile_normal(ii, fs.fb, fs.bb, fs.tb, fs.ub, nl) * fs.wb;
-        float3 gw = ii.w2o0.xyz * v.x + ii.w2o1.xyz * v.y + ii.w2o2.xyz * v.z;
+        float3 gw = mul(nm, v);
         if (length(gw) > 0.0) fs.n = normalize(gw);
     }
     return fs;
@@ -1837,4 +1881,179 @@ BrickHit brick_candidate_cut(int inst, uint prim, float3 ol, float3 dl, float tm
         if (s0 >= tmax) break;
     }
     return brick_none();
+}
+
+// --- FR9: posed bodies through shell maps (orrunrender.shell is the CPU reference, field_gpu._shell the Warp one) ---
+// A shell is the skin sheet extruded into prisms cut into tets; a posed tet maps to its rest shape affinely, so the
+// ray's piece inside it is a straight ray in rest world with the same t. The posed tets are procedural AABBs (one
+// BLAS a shell, R.g_shell_tlas); each candidate tet walks its shell's rest-world instances (MASK_SHELL in g_tlas)
+// on the clipped rest ray. Hardware order is not nearest-first, so every tet commits its hit and later tets past
+// it are culled. Normals map by the transpose of posed -> rest: the tet's own for ng (the surface actually hit),
+// the barycentric blend of its vertices' maps for the shading normal and normal tiles (no tet facets in shading).
+static const float TET_EPS = 1.0e-5;  // each tet's span is widened by this share of the ray's length in it
+
+float3x3 tet_map(int tet, out float3 b)
+{
+    float4 r0 = R.g_tet_m[3 * tet];
+    float4 r1 = R.g_tet_m[3 * tet + 1];
+    float4 r2 = R.g_tet_m[3 * tet + 2];
+    b = float3(r0.w, r1.w, r2.w);
+    return float3x3(r0.xyz, r1.xyz, r2.xyz);
+}
+
+// The ray parameter range of o + t d inside posed tet `tet` (empty: x >= y).
+float2 tet_span(int tet, float3 o, float3 d)
+{
+    int4 tv = R.g_tet_v[tet];
+    float3 p[4] = { R.g_sv_x[tv.x].xyz, R.g_sv_x[tv.y].xyz, R.g_sv_x[tv.z].xyz, R.g_sv_x[tv.w].xyz };
+    float ta = -1.0e30;
+    float tb = 1.0e30;
+    float3 c = (p[0] + p[1] + p[2] + p[3]) * 0.25;
+    for (int k = 0; k < 4; k++)
+    {
+        float3 a = p[(k + 1) % 4];
+        float3 bb = p[(k + 2) % 4];
+        float3 e = p[(k + 3) % 4];
+        float3 n = cross(bb - a, e - a);
+        if (dot(n, c - a) > 0.0) n = -n;
+        float den = dot(n, d);
+        float num = dot(n, a - o);
+        if (den == 0.0)
+        {
+            if (num < 0.0) tb = -1.0e30;
+        }
+        else if (den < 0.0)
+            ta = max(ta, num / den);
+        else
+            tb = min(tb, num / den);
+    }
+    float w = TET_EPS * max(tb - ta, 0.0) + 1.0e-7 * max(abs(ta), abs(tb));
+    return float2(ta - w, tb + w);
+}
+
+float3x3 inverse3(float3x3 m, out float det)
+{
+    float3 c0 = cross(m[1], m[2]);
+    float3 c1 = cross(m[2], m[0]);
+    float3 c2 = cross(m[0], m[1]);
+    det = dot(m[0], c0);
+    return transpose(float3x3(c0, c1, c2)) / det;
+}
+
+// Barycentrics of world x in posed tet `tet`.
+float4 shell_bary(int tet, float3 x)
+{
+    int4 tv = R.g_tet_v[tet];
+    float3 a = R.g_sv_x[tv.x].xyz;
+    float3 e1 = R.g_sv_x[tv.y].xyz - a;
+    float3 e2 = R.g_sv_x[tv.z].xyz - a;
+    float3 e3 = R.g_sv_x[tv.w].xyz - a;
+    float3x3 m = float3x3(float3(e1.x, e2.x, e3.x), float3(e1.y, e2.y, e3.y), float3(e1.z, e2.z, e3.z));
+    float det;
+    float3x3 mi = inverse3(m, det);
+    if (det == 0.0) return float4(0.25);
+    float3 w = mul(mi, x - a);
+    return float4(1.0 - w.x - w.y - w.z, w.x, w.y, w.z);
+}
+
+float3x3 sv_map(int v) { return float3x3(R.g_sv_a[3 * v].xyz, R.g_sv_a[3 * v + 1].xyz, R.g_sv_a[3 * v + 2].xyz); }
+
+// The blended posed -> rest linear map at world x in tet `tet` (vertex maps by barycentrics).
+float3x3 shell_blend(int tet, float3 x)
+{
+    int4 tv = R.g_tet_v[tet];
+    float4 w = shell_bary(tet, x);
+    return sv_map(tv.x) * w.x + sv_map(tv.y) * w.y + sv_map(tv.z) * w.z + sv_map(tv.w) * w.w;
+}
+
+// Where world x (in tet `tet` now) was at the previous frame (prev = 1) or will be at the next (0): motion vectors.
+float3 shell_moved(int tet, float3 x, int prev)
+{
+    int4 tv = R.g_tet_v[tet];
+    float4 w = shell_bary(tet, x);
+    if (prev == 1)
+        return R.g_sv_prev[tv.x].xyz * w.x + R.g_sv_prev[tv.y].xyz * w.y + R.g_sv_prev[tv.z].xyz * w.z + R.g_sv_prev[tv.w].xyz * w.w;
+    return R.g_sv_next[tv.x].xyz * w.x + R.g_sv_next[tv.y].xyz * w.y + R.g_sv_next[tv.z].xyz * w.z + R.g_sv_next[tv.w].xyz * w.w;
+}
+
+float3 unit_or(float3 v, float3 d) { return length(v) > 0.0 ? normalize(v) : -normalize(d); }
+
+// One posed tet over (ta, tb): shell s's instances walked on the rest-world ray from the tet's entry.
+FieldHit shell_tet(int s, int tet, float3 o, float3 d, float ta, float tb)
+{
+    float3 bt;
+    float3x3 a = tet_map(tet, bt);
+    float3 rd = mul(a, d);
+    float3 ro = mul(a, o + d * ta) + bt;
+    FieldHit sub = field_plain(ro, rd, 0.0, tb - ta, MASK_SHELL, s);
+    if (sub.inst < 0) return sub;
+    sub.t = sub.t + ta;
+    float3 x = o + d * sub.t;
+    float3x3 ab = transpose(shell_blend(tet, x));
+    sub.normal = unit_or(mul(ab, sub.normal), d);
+    sub.ng = unit_or(mul(transpose(a), sub.ng), d);
+    sub.nm = mul(ab, sub.nm);
+    sub.tet = tet;
+    return sub;
+}
+
+FieldHit shell_trace(FieldHit fh, float3 o, float3 d, float tmin)
+{
+    RayDesc ray;
+    ray.Origin = o;
+    ray.Direction = d;
+    ray.TMin = 0.0;
+    ray.TMax = fh.t;
+    RayQuery<RAY_FLAG_NONE> q;
+    q.TraceRayInline(R.g_shell_tlas, RAY_FLAG_NONE, 0xff, ray);
+    while (q.Proceed())
+    {
+        if (q.CandidateType() == CANDIDATE_PROCEDURAL_PRIMITIVE)
+        {
+            int s = int(q.CandidateInstanceIndex());
+            int tet = R.g_sh_tet0[s] + int(q.CandidatePrimitiveIndex());
+            float2 sp = tet_span(tet, o, d);
+            float ta = max(sp.x, tmin);
+            float tb = min(sp.y, fh.t);
+            if (ta < tb)
+            {
+                FieldHit sub = shell_tet(s, tet, o, d, ta, tb);
+                if (sub.inst >= 0 && sub.t < fh.t)
+                {
+                    fh = sub;
+                    q.CommitProceduralPrimitiveHit(fh.t);
+                }
+            }
+        }
+    }
+    return fh;
+}
+
+bool shell_occluded(float3 o, float3 d, float tmin, float tmax)
+{
+    RayDesc ray;
+    ray.Origin = o;
+    ray.Direction = d;
+    ray.TMin = 0.0;
+    ray.TMax = tmax;
+    RayQuery<RAY_FLAG_NONE> q;
+    q.TraceRayInline(R.g_shell_tlas, RAY_FLAG_NONE, 0xff, ray);
+    while (q.Proceed())
+    {
+        if (q.CandidateType() == CANDIDATE_PROCEDURAL_PRIMITIVE)
+        {
+            int s = int(q.CandidateInstanceIndex());
+            int tet = R.g_sh_tet0[s] + int(q.CandidatePrimitiveIndex());
+            float2 sp = tet_span(tet, o, d);
+            float ta = max(sp.x, tmin);
+            float tb = min(sp.y, tmax);
+            if (ta < tb)
+            {
+                float3 bt;
+                float3x3 a = tet_map(tet, bt);
+                if (field_plain_occluded(mul(a, o + d * ta) + bt, mul(a, d), 0.0, tb - ta, MASK_SHELL, s)) return true;
+            }
+        }
+    }
+    return false;
 }

@@ -20,9 +20,9 @@ Coupling:
   to colliders are one way: the collider drives the cloth.
 
 Backends: ``vbd`` (Newton SolverVBD, this module) and ``zozo`` (the ZOZO
-contact solver, ``cloth_zozo.ZozoClothSolver``, the hero backend). ``nedo`` is reserved for the NeDO
-learned cloth optimizer once Newton ships ``SolverNeDO``; selecting it before
-then raises ``BackendUnavailable`` with the reason.
+contact solver, ``cloth_zozo.ZozoClothSolver``, the hero backend) and ``nedo`` (NeDO, the
+learned cloth optimizer: ``cloth_nedo.NedoClothSolver``, fast previews of soft garments, VBD
+taking over for anything it cannot solve).
 """
 
 from __future__ import annotations
@@ -67,9 +67,9 @@ def backend_available(backend: str) -> tuple[bool, str]:
 
         return available()
     if backend == "nedo":
-        if hasattr(newton.solvers, "SolverNeDO"):
-            return False, "SolverNeDO found in Newton; its adapter is not wired in yet"
-        return False, f"Newton {newton.__version__} has no SolverNeDO yet; use backend 'vbd'"
+        from .cloth_nedo import available
+
+        return available()
     return False, f"unknown cloth backend {backend!r}; choose from {list(BACKENDS)}"
 
 
@@ -248,6 +248,8 @@ class ClothSolver:
     ):
         if backend == "zozo":
             raise ValueError("backend 'zozo' is ZozoClothSolver (orrunfx.solvers.cloth_zozo), not ClothSolver")
+        if backend == "nedo":
+            raise ValueError("backend 'nedo' is NedoClothSolver (orrunfx.solvers.cloth_nedo), not ClothSolver")
         ok, why = backend_available(backend)
         if not ok:
             raise BackendUnavailable(why)

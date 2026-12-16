@@ -3,7 +3,7 @@
 - quality: tests/test_slang.py's FR1-FR3 and film cases pass on this GPU (same seed as the retired Warp renderer's
   frozen pictures: mean within 2e-3, tie pixels under 0.5%, 2% with the light tree)
 - speed: the 10k-instance 1080p scene and the 1080p film skin ball stay within their budgets (the 4090 numbers when
-  Warp retired, plus headroom for a busy pod: SPEED_BUDGET_MS)
+  Warp retired, plus headroom for a busy pod: SPEED_BUDGET_MS); the FR8 groom and FR9 finger are reported
 - compile: cold compile of the whole renderer to its first frame < 60 s"""
 from __future__ import annotations
 

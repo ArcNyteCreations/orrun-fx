@@ -38,7 +38,7 @@ on:
         description: Hard pod deadline in minutes
         default: "60"
       image:
-        description: Pod image to try (empty = ghcr.io/toraech/splatchar-gpu-runner:latest; a PR's gpu-image build pushes :pr-<number>)
+        description: Pod image to try (empty = ghcr.io/arcnytecreations/splatchar-gpu-runner:latest; a PR's gpu-image build pushes :pr-<number>)
         default: ""
 
 permissions:
@@ -93,7 +93,7 @@ jobs:
           TIER: ${{ inputs.tier || 'light' }}
           APPROVED: ${{ inputs.approved || false }}
           MINUTES: ${{ inputs.minutes || '60' }}
-          IMAGE_INPUT: ${{ inputs.image || 'ghcr.io/toraech/splatchar-gpu-runner:latest' }}
+          IMAGE_INPUT: ${{ inputs.image || 'ghcr.io/arcnytecreations/splatchar-gpu-runner:latest' }}
           PYTHONPATH: src
         run: |
           resp=$(curl -sS -w '\n%{http_code}' -X POST \

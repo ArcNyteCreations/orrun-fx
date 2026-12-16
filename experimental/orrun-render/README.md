@@ -1,6 +1,13 @@
 # Orrun Render (experimental)
 
-Our own path tracer for **Gaussian splats and polygon meshes in one scene**, written in NVIDIA Warp.
+> **2026-12-15: the renderer is Slang only.** The NVIDIA Warp renderer this page grew up with (`render.py`,
+> `field_gpu.py`, the light caches, denoiser and splat tracing) is retired; `orrunrender.slang` (`SlangRenderer`
+> for the FR1 core with hair and posed bodies, `FilmRenderer` for film mode, `render_picture` for the app) is the
+> renderer. Warp's pictures of the test scenes are frozen in `tests/data/warp_ref` (`tests/warp_ref.py`) and the
+> Slang renderer is checked against them with the same seed. Sections below that describe Warp kernels are
+> history: the Slang shaders in `src/orrunrender/slang/` follow them line for line. Simulations still use Warp.
+
+Our own path tracer for **Gaussian splats and polygon meshes in one scene**, first written in NVIDIA Warp.
 The goal is to beat Blender Cycles on the shots our film depends on: splat skin close-ups (Cycles renders
 SSS on splats black), splats and meshes lit together, and spectral skin. Design, targets and roadmap:
 [the design page](https://claude.ai/artifact/Mn8kL1bkNykU59k4HSRrd1).

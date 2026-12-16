@@ -69,8 +69,8 @@ commands (MCP group `bricks`): `bricks_from_field` bakes a field node, `brick_ed
   scene holds it too. A dab that touched 40 bricks costs about 40 x 512 B plus its chunks' entries, not the store.
 - Generations no step and not the live scene use are dropped (`Engine._prune_gens`), and their pages with them.
 
-M3's sculpt layers store strokes and replay them (the owner-approved design); that stays. Moving Sculpt mode onto
-brick objects (a generation as the cached result of a replay) is the next step, with review shots.
+M3's sculpt layers store strokes and replay them (the owner-approved design); that stays. Sculpt mode now writes
+into brick generations (the cached result of a replay, kept by undo and saves): docs/SCULPT_MODE.md "On bricks".
 
 ## On disk
 
@@ -103,5 +103,5 @@ save and load, older versions, crash recovery, format 8), `tests/core/test_nativ
 | Scene format 9 + chunk store + old scene | 2 | 1.5 |
 | Bench, docs, review | 2 | 1 |
 
-Next: Sculpt mode on brick objects (review shots first), brick objects in the viewport and renderer through
+Next: brick objects in the viewport and renderer through
 `level(l)` + dirty lists, sharp edges found again for edited bricks, tiles carried through edits.
