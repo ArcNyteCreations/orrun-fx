@@ -38,6 +38,11 @@ import time
 import traceback
 from pathlib import Path
 
+try:  # before anything loads the GPU stack: flip_evaluator's bundled libgomp needs static TLS, which is gone once
+    import flip_evaluator  # noqa: F401  slangpy/Vulkan are in (Linux "cannot allocate memory in static TLS block")
+except ImportError:
+    pass
+
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
