@@ -178,6 +178,13 @@ def skin_samples(src: CharacterSource, store: B.BrickStore, xf: np.ndarray, box,
     used, inv = np.unique(s.faces[tri], return_inverse=True)
     part = MeshPart(loc[used], inv.reshape(-1, 3), np.zeros((len(used), 2)), np.zeros((1, 1, 3), np.uint8))
     P, D, _C, T, W = raster([part], spacing, store.origin, where=True)
+    if getattr(src.distance, "field", None) is not None:
+        # a smooth skin field (the grown hand) lies up to millimetres off its posing cage: samples on the cage's
+        # triangles fill the wrong bricks or none, and the unfilled texels draw the cage's edges as dark hairlines
+        from .recipe_maps import _snap
+
+        wp = _snap(src, _apply(xf, P.astype(np.float64) + store.origin), iters=3)
+        P = (_inverse(xf, wp) - store.origin).astype(P.dtype)
     b = np.floor(P.astype(np.float64) / (B.BRICK * store.cell)).astype(np.int64)
     L0 = store.levels[0]
     bi = L0.find(b)
@@ -305,7 +312,9 @@ def nail_sdf(nl: Nail, p: np.ndarray, skin: np.ndarray | None = None, layer: str
         # runs out past the bed's end by the free edge.
         # past the bed's end the free edge thins to half (its top stays flush with the plate's)
         past = q[:, 0] - hl  # > 0 past the bed's end
-        t = NAIL_THICK * (1.0 - 0.5 * np.clip(past / nl.overhang, 0.0, 1.0))
+        # the free edge keeps the plate's thickness: halved, its white layer was a cell or two thin, and a sheet
+        # that thin can't be sampled (both faces in one cell: a sawtooth rim)
+        t = np.full(len(q), NAIL_THICK)
         uf = np.where(q[:, 0] > 0, np.maximum(q[:, 0] - (nl.overhang + NAIL_SEAT), 0.0), q[:, 0]) / hl
         # the free edge narrows as it runs out, as the fingertip under it does (full width it would stand off the
         # tip's falling sides as a flap)
@@ -314,7 +323,7 @@ def nail_sdf(nl: Nail, p: np.ndarray, skin: np.ndarray | None = None, layer: str
         # the plate thins to a sliver at its sides and root as it slides under the folds: a full-thickness side
         # wall there is a dark slit along the fold in film shots
         side = 0.15 + 0.85 * smoothstep(0.0, NAIL_SIDE, -outline)
-        lo = NAIL_GAP + NAIL_THICK - t  # the plate's underside (the free edge thins from below, its top stays flush)
+        lo = NAIL_GAP + NAIL_THICK - t  # the plate's underside
         hi = lo + t * side
         if layer is not None:  # past the bed's end the free edge is two layers: clear keratin over the white edge
             mid = np.where(past > 0, lo + t / 2, lo if layer == "bottom" else hi)
