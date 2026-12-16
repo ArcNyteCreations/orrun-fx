@@ -217,6 +217,10 @@ jobs:
         working-directory: experimental/orrun-render/tools/slang
         env:
           ONLY: ${{ inputs.only || 'flip,film,speed,compile,qt,host,app,ntc' }}  # typed values reach scripts as env only
+          # Linux: flip_evaluator's bundled libgomp and the NVIDIA Vulkan driver both need glibc's optional static TLS
+          # (512 B by default); whichever loads second fails ("cannot allocate memory in static TLS block" or
+          # "Failed to create Vulkan instance"). Ignored on Windows.
+          GLIBC_TUNABLES: glibc.rtld.optional_static_tls=16384
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then APIS=vulkan,d3d12; else APIS=vulkan; ONLY=$(echo "$ONLY" | sed 's/,\?qt//'); fi
           "$VPY" bench.py "$GITHUB_WORKSPACE/slang-out" --apis "$APIS" --only "$ONLY"
