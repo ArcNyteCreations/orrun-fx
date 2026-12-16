@@ -292,6 +292,19 @@ class MpmSolver:
             out[a:e] = m.colour
         return out
 
+    def surface_store(self, name: str = "mpm"):
+        """The material's surface now as a brick store (orrunfx.mpm.surface), made once per call of the solver."""
+        from ..mpm.surface import ParticleSurface
+
+        t = self._t
+        if getattr(t, "surface_maker", None) is None:
+            d = self.domain
+            t.surface_maker = ParticleSurface(self.core, d.lo, d.hi, 0.5 * self.core.dx)
+        key = (self.frame_calls, name)
+        if getattr(t, "surface_key", None) != key:
+            t.surface_store, t.surface_key = t.surface_maker.store(name), key
+        return t.surface_store
+
     def particle_radius(self) -> float:
         return 0.25 * self.core.dx
 

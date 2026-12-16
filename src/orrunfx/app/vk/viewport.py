@@ -287,6 +287,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
     def _paint_points(self, view, proj, vp, eye, light, what):
         if self.show_particles:
             self._draw_particles(view, light)
+            self._draw_mpm(view, light)
             self._draw_gas(view, light)
         if self.show_bodies:
             self._draw_debris(view, light)
@@ -825,6 +826,14 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         spacing = self.scene.fluids[0].spacing if self.scene and self.scene.fluids else 0.04
         return len(pos), 0.5 * spacing, np.asarray(pos, np.float32)
 
+    def grain_points(self) -> list:
+        """[(points, radius, colour)] of each shown MPM body (sand, snow, mud) for Lit."""
+        snap = self.snapshot
+        if not self.show_particles or snap is None or not getattr(snap, "mpm", None):
+            return []
+        return [(np.asarray(pos, np.float32), snap.mpm_radius, tuple(float(c) for c in rgb))
+                for name, (pos, _, rgb) in snap.mpm.items() if name not in self.hidden and len(pos)]
+
     def _film_draw(self, prog: str, state, what, look=None, shadow_dir=None) -> None:
         """The scene's surfaces through a film program: "depth" (the shadow map) or "lit" (HDR)."""
         plastic = look.material("plastic").roughness if look is not None else 0.5
@@ -901,6 +910,14 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         deep = (0.18, 0.56, 0.95)
         foam = (0.85, 0.95, 1.0) if self.shading == "debug" else deep
         self._sprites(pos, spd, 0.5 * spacing, deep, foam, "fluid", "particles", view, light)
+
+    def _draw_mpm(self, view, light):
+        """Sand, snow and mud grains, each body in its material's colour."""
+        snap = self.snapshot
+        if snap is None or not getattr(snap, "mpm", None):
+            return
+        for pos, radius, c in self.grain_points():
+            self._sprites(pos, None, radius, c, c, "mpm", "particles", view, light)
 
     def _draw_gas(self, view, light):
         snap = self.snapshot

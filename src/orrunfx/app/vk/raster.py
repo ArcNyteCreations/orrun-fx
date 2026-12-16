@@ -50,7 +50,7 @@ class State:
 
 
 FILM_PROGRAMS = frozenset({"sky", "ground", "lit", "depth", "glass", "sphere_shadow", "fluid_depth", "tonemap",
-                           "field"})
+                           "field", "sphere_lit"})
 OPAQUE = State()
 OVERLAY = State(blend=True, depth_write=False, normals=False)
 ON_TOP = State(blend=True, depth_test=False, depth_write=False, normals=False)
@@ -106,6 +106,7 @@ class Raster:
                 "glass": ("film.slang", "film_mesh_vs", "glass_fs"),
                 "sphere_shadow": ("film.slang", "film_sphere_vs", "sphere_shadow_fs"),
                 "fluid_depth": ("film.slang", "film_sphere_vs", "fluid_depth_fs"),
+                "sphere_lit": ("film.slang", "film_sphere_vs", "sphere_lit_fs"),
                 "tonemap": ("film.slang", "film_full_vs", "tonemap_fs"),
             }[name]
             p = self._programs[name] = self.dev.load_program(str(SHADERS / file), [vs, fs])

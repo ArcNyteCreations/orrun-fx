@@ -745,8 +745,16 @@ class MainWindow(QMainWindow):
         for key, pre in PYRO_PRESETS.items():
             a = self.add_pyro_menu.addAction(key.replace("_", " ").capitalize(), lambda k=key: self.add_pyro(k))
             a.setToolTip(pre.help)
+        self.add_mpm_menu = QMenu("Sand, Snow and Mud")
+        self.add_mpm_menu.setIcon(icon("particles"))
+        for key, tip in (("sand", "Dry sand that piles, pours and takes prints"),
+                         ("snow", "Packing snow: holds prints, breaks in clumps"),
+                         ("mud", "Mud that flows once pushed past its yield stress"),
+                         ("jelly", "A soft elastic body that springs back")):
+            a = self.add_mpm_menu.addAction(key.capitalize(), lambda k=key: self.add_mpm(k))
+            a.setToolTip(tip)
         self.add_menu = menu("Add", [self.act_add_box, self.act_add_fluid, self.act_add_sheet, self.act_add_wall,
-                                     self.add_pyro_menu, None, self.add_node_menu, None,
+                                     self.add_pyro_menu, self.add_mpm_menu, None, self.add_node_menu, None,
                                      self.act_import_character, self.act_marker])
         self.add_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, self.add_menu, lambda: _light_first(self.add_menu)))
         self.act_move = A("Move", lambda: self.set_tool("move"), None, "empty_arrows", tip="Move tool  (G)")
@@ -2306,6 +2314,28 @@ class MainWindow(QMainWindow):
         self.stop()
         self.send("create_object", kind="fluid_block", name=name, lo=lo,
                   hi=[lo[0] + 0.3, lo[1] + 0.3, lo[2] + 0.3], spacing=spacing)
+        self._select_after = name
+        self._scene_changed(target)
+
+    def add_mpm(self, material: str) -> None:
+        """A body of sand, snow, mud or jelly (MPM), with an MPM Domain round the tank or the ground the first
+        time."""
+        sc = self.engine.scene
+        tank = sc.tank
+        floor = tank.lo[2] if tank is not None else 0.0
+        c = [(a + b) / 2 for a, b in zip(tank.lo, tank.hi, strict=True)] if tank is not None else [0.0, 0.0, 0.0]
+        target = self.slider.value()
+        self.cancel_cook()
+        self.stop()
+        if not sc.mpm_domains:
+            lo = list(tank.lo) if tank is not None else [-1.0, -1.0, 0.0]
+            hi = [*tank.hi[:2], tank.hi[2] + 1.0] if tank is not None else [1.0, 1.0, 1.5]
+            self.send("create_object", kind="mpm_domain", name=self._new_name("mpm_domain"), lo=lo, hi=hi,
+                      cell=0.04)  # a quick preview; a finer cell for the shot
+        name = self._new_name(material)
+        dx = 0.45 * (len(sc.mpm_bodies) % 3 - (len(sc.mpm_bodies) % 3 == 2) * 3)  # 0, +0.45, -0.45: side by side
+        self.send("create_object", kind="mpm_body", name=name, material=material,
+                  lo=[c[0] + dx - 0.2, c[1] - 0.2, floor + 0.3], hi=[c[0] + dx + 0.2, c[1] + 0.2, floor + 0.7])
         self._select_after = name
         self._scene_changed(target)
 
