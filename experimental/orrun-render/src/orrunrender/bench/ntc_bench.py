@@ -81,7 +81,8 @@ def _triplanar(img: np.ndarray, p: np.ndarray, n: np.ndarray, cell: float) -> np
             + at(x0 + 1, y0 + 1) * fx * fy)
 
 
-def make_store(kind: str, per_cell: int = 2) -> F.BrickSet:
+def make_store(kind: str, per_cell: int = 2, r: int = 8) -> F.BrickSet:
+    """``r``: tile resolution (4 = the half-resolution texel tier, baked from the same samples)."""
     bs = F.from_sdf(shape, LO, HI, CELL)
     p, n = FT.surface_samples(bs, per_cell)
     if kind == "analytic":
@@ -118,7 +119,7 @@ def make_store(kind: str, per_cell: int = 2) -> F.BrickSet:
         }
     for name in ("colour", "roughmetal", "occlusion", "normal"):
         ch, fn = chans[name]
-        FT.bake(bs, FT.TileChannel(**ch.__dict__), fn, p, n)
+        FT.bake(bs, FT.TileChannel(**{**ch.__dict__, "r": r}), fn, p, n)
     return bs
 
 
@@ -157,6 +158,44 @@ def scene(bs, w: int, h: int, view: str = "overview"):
     s = shot_scene([("prop", bs, None)], w, eye, target, fov=fov)
     s.camera.width, s.camera.height = w, h
     return s
+
+
+def print_sheet(name: str, panels: list, crop: tuple = (0.36, 0.0, 0.26), width: int = 560) -> None:
+    """A labelled review sheet as base64 JPEG in the log (SHOT_B64 name data): each panel (label, linear image) a
+    column, the whole view on top and a nearest-neighbour zoom of ``crop`` (x0, y0, size as fractions) below, one
+    stop brighter than the renders so the dark paint's detail shows."""
+    import base64
+    import io
+
+    from PIL import Image, ImageDraw, ImageFont
+
+    from .. import metrics as M
+
+    cols = []
+    for label, img in panels:
+        a = Image.fromarray(M.to_srgb8(img, exposure=1.0)[..., :3]).resize((width, width))
+        h, w = img.shape[:2]
+        x0, y0, sz = int(crop[0] * w), int(crop[1] * h), int(crop[2] * min(w, h))
+        z = Image.fromarray(M.to_srgb8(img[y0:y0 + sz, x0:x0 + sz], exposure=1.0)[..., :3]).resize(
+            (width, width), Image.NEAREST)
+        col = Image.new("RGB", (width, 2 * width + 44), (20, 20, 24))
+        col.paste(a, (0, 44))
+        col.paste(z, (0, width + 44))
+        d = ImageDraw.Draw(col)
+        try:
+            font = ImageFont.load_default(size=26)
+        except TypeError:  # Pillow < 10.1
+            font = ImageFont.load_default()
+        d.text((10, 8), label, fill=(240, 240, 240), font=font)
+        sx, sy = x0 * width / w, y0 * width / h
+        d.rectangle([sx, 44 + sy, sx + sz * width / w, 44 + sy + sz * width / h], outline=(255, 210, 0), width=3)
+        cols.append(col)
+    sheet = Image.new("RGB", (width * len(cols) + 8 * (len(cols) - 1), cols[0].height), (0, 0, 0))
+    for k, c in enumerate(cols):
+        sheet.paste(c, (k * (width + 8), 0))
+    buf = io.BytesIO()
+    sheet.save(buf, "JPEG", quality=90)
+    print(f"SHOT_B64 {name} {base64.b64encode(buf.getvalue()).decode()}", flush=True)
 
 
 def print_shot(name: str, imgs: list, width: int = 512) -> None:
@@ -244,6 +283,17 @@ def run(kind: str, out: Path, settings=None, spp: int = 256, res: int = 768, log
                     print_shot(f"ntc_{kind}_{mode}", [a, b])
                 except Exception:  # noqa: BLE001  (no Pillow: the PNGs are in the artifact)
                     traceback.print_exc()
+    # the review sheet: full tiles, neural, and the half-resolution texel tier the neural one replaces
+    try:
+        if "closeup_full" in imgs and "closeup_neural" in imgs:
+            with FilmRenderer(scene(make_store(kind, per_cell, r=r // 2), res, res, "closeup"), "vulkan") as rr:
+                half = rr.render(spp, seed=3)
+            row["closeup_half_res_flip"] = M.flip(half, imgs["closeup_full"])
+            print_sheet(f"ntc_{kind}_review", [("Full tiles: 14 B/texel", imgs["closeup_full"]),
+                                               ("Neural: 1 B/texel", imgs["closeup_neural"]),
+                                               ("Half-res tiles: 3.5 B/texel", half)])
+    except Exception:  # noqa: BLE001
+        traceback.print_exc()
     # speed at 1080p
     big = scene(bs, *speed)
     npix = speed[0] * speed[1]
