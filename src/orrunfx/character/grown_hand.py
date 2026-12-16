@@ -61,7 +61,11 @@ def member_params(member: CharacterSource):
     from splatchar.grown import hand_params
 
     sex = float(member.modifiers.get("sex", 0.5)) if member.modifiers else 0.5
-    t = {k: float(np.asarray(v).ravel()[0]) for k, v in member.traits.items() if np.asarray(v).size == 1}
+    t = {
+        k: float(np.asarray(v).ravel()[0])
+        for k, v in member.traits.items()
+        if np.asarray(v).size == 1 and np.issubdtype(np.asarray(v).dtype, np.number)  # option traits are text
+    }
     return hand_params(sex, height_of(member.mesh_points), t)
 
 

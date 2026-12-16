@@ -3684,12 +3684,12 @@ class Renderer:
         if not 0 <= int(k) < len(self.fields.shells):
             raise IndexError(f"shell {k}: the scene has {len(self.fields.shells)}")
         sh = self.fields.shells[int(k)]
-        was = sh.posed, sh.posed_normals
+        was = sh.posed, sh.posed_normals, getattr(sh, "keep_in", None), getattr(sh, "keep_out", None)
         sh.pose(verts, normals)
         try:
             self.fields.set_shell(int(k), prev=self._sh_last[int(k)])
-        except ValueError:  # a refused (folded) pose leaves the shell as it was drawn
-            sh.posed, sh.posed_normals = was
+        except ValueError:  # a refused (folded) pose leaves the shell as it was drawn, its layers too
+            sh.posed, sh.posed_normals, sh.keep_in, sh.keep_out = was
             raise
         self.gtree.fld = self.fields.tree
         self.reset()

@@ -19,7 +19,7 @@ FAR = 0.006  # the field is stored within this distance of the skin (m)
 # the fingers' cross-scale is set against measurements: these factors (female, male) make the mean hands' index
 # finger breadth at the first knuckle meet the US Army hand survey (Greiner 1991: 19.9 mm women, 23.0 mm men).
 # Recalibrate with tools/grown_hand/mri/calibrate_girth.py whenever the field changes.
-FINGER_GIRTH = (0.86, 0.939)
+FINGER_GIRTH = (0.875, 0.954)
 GIRTH_SD = 0.056  # one standard deviation of finger breadth (Greiner 1991), moved by the hand_tissue trait
 PHALANGES = ("pp_", "mp_", "dp_")
 

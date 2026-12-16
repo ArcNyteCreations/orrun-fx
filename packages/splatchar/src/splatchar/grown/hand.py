@@ -590,6 +590,9 @@ class GrownHand:
         qs = {b: (p - X[b][:3, 3]) @ X[b][:3, :3] for b in self.bones}
         for b in self.bones:
             self.mesh(b)
+        import warp as wp
+
+        wp.load_module(_kernel().module, device=self.device)  # compiled once here, not by every thread at once
         # Warp's CPU launches release the GIL: one thread per core over the bones
         ds = dict(
             zip(self.bones, _pool().map(lambda b: self._meshes[b].distance(qs[b]), list(self.bones)), strict=True)
