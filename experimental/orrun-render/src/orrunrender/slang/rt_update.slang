@@ -8,6 +8,7 @@ import res;
 import field;
 import principled;
 import pt;
+import sampler;
 import rt;
 
 static const int YOUNG_DEPTH = 4;
