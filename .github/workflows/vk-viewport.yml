@@ -34,7 +34,9 @@ concurrency:
 jobs:
   gate:
     if: github.repository == 'ArcNyteCreations/orrun-fx' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: [self-hosted, local-gpu]
+    # obelisk-2 runs in Tora's desktop session (packaging/runners/desktop-runner.ps1): the swapchain and the real
+    # click need an interactive desktop, which a service (session 0) never has. Same PC and GPU as local-gpu.
+    runs-on: [self-hosted, pc-ci]
     timeout-minutes: 45
     defaults:
       run:

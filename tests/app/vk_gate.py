@@ -185,9 +185,8 @@ def main(out: Path) -> int:
     gates = {
         "swapchain": rep["present_mode"] == "swapchain",
         "rendered_1080p30": isinstance(rep.get("rendered"), dict) and (rep["rendered"].get("scene_ms") or 1e9) <= 33.3,
-        # every view: the glass as shipped (inline difference; the split stamps idle the GPU between submissions)
         # the glass's work at working clocks: in frame while Rendered keeps the GPU busy, and composed back to back
-        # in every view (an idle GPU runs Solid's and Lit's few ms of work at its lowest clock, which is not a cost)
+        # in every view after 200 untimed composes ramp the clocks (an idle GPU runs light views at its lowest clock)
         "glass_budget": _le(rep.get("rendered", {}).get("glass_inline_ms"), GT.BUDGET_MS)
         and all(_le(rep[k].get("glass_warm_ms"), GT.BUDGET_MS)
                 for k in ("solid", "lit", "rendered") if "error" not in rep.get(k, {})),

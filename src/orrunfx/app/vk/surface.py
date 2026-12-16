@@ -338,9 +338,11 @@ class VkSurfaceWidget(QWidget):
         self.frame_ms = (time.perf_counter() - t0) * 1e3
         self.frame_done(self.frame_ms)
 
-    def bench_glass(self, n: int = 20) -> float | None:
+    def bench_glass(self, n: int = 20, warm: int = 200) -> float | None:
         """GPU ms of the chrome composed ``n`` times back to back over the last frame in one submission (timing runs
-        only): the glass's cost with the GPU busy, as at a steady frame rate, apart from clock ramps after idle."""
+        only): the glass's cost with the GPU busy, as at a steady frame rate. ``warm`` untimed composes go first in
+        the same submission so the GPU leaves its idle clocks (a light view alone never ramps them: on the 4090 the
+        same glass is 0.1 ms under load and ~2 ms at idle clocks)."""
         tex = getattr(self, "_last_scene", None)
         if tex is None:
             return None
@@ -349,6 +351,8 @@ class VkSurfaceWidget(QWidget):
         dev = self.device
         pool = dev.create_query_pool(type=spy.QueryType.timestamp, count=2)
         enc = dev.create_command_encoder()
+        for _ in range(warm):
+            self._compose_chrome(enc, tex)
         enc.write_timestamp(pool, 0)
         for _ in range(n):
             self._compose_chrome(enc, tex)
