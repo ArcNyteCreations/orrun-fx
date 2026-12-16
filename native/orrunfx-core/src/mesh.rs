@@ -403,8 +403,9 @@ impl Mesh {
             sp -= 1;
             let ni = stack[sp] as usize;
             let nd = self.nodes[ni];
-            if Self::box_hit(o, inv, nd.lo, nd.hi, best) > best {
-                continue;
+            let tb = Self::box_hit(o, inv, nd.lo, nd.hi, best);
+            if tb == f64::INFINITY || tb > best {
+                continue; // a miss is infinite, and so is best before the first hit: test it on its own
             }
             if nd.n > 0 {
                 for &ti in &self.order[nd.a as usize..(nd.a + nd.n) as usize] {

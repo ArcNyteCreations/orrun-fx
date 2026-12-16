@@ -390,36 +390,69 @@ class _Twin:
         out_b[idx[o]] = _bary(self.a[ti], self.b[ti], self.c[ti], bcl[o])
         return out_d, out_f, out_b
 
-    def ray(self, o: np.ndarray, d: np.ndarray, tmax: np.ndarray, chunk: int = 4_000_000):
-        n, m = len(o), len(self.T)
-        t_out = np.full(n, -1.0)
-        f_out = np.full(n, -1, np.int64)
+    def ray(self, o: np.ndarray, d: np.ndarray, tmax: np.ndarray, chunk: int = 65536):
+        if len(o) <= chunk:
+            return self._ray(o, d, tmax)
+        parts = [self._ray(o[s:s + chunk], d[s:s + chunk], tmax[s:s + chunk]) for s in range(0, len(o), chunk)]
+        return tuple(np.concatenate([x[k] for x in parts]) for k in range(3))
+
+    def _ray(self, o: np.ndarray, d: np.ndarray, tmax: np.ndarray):
+        """First hits through the BVH, batched over (ray, node) pairs as the point query; Moller-Trumbore on the
+        leaves' triangles, ties to the lowest triangle index (as the core)."""
+        n = len(o)
+        best = np.where(np.isfinite(tmax), tmax, np.inf).astype(np.float64)
+        bt = np.full(n, np.iinfo(np.int64).max)
+        bu = np.zeros(n)
+        bv = np.zeros(n)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            inv_d = 1.0 / d
+        ok = np.isfinite(o).all(1) & np.isfinite(d).all(1)
+        ri = np.flatnonzero(ok)
+        nd = np.zeros(len(ri), np.int64)
+        while len(ri):
+            with np.errstate(invalid="ignore"):
+                t0 = (self.lo[nd] - o[ri]) * inv_d[ri]
+                t1 = (self.hi[nd] - o[ri]) * inv_d[ri]
+                near = np.nan_to_num(np.minimum(t0, t1), nan=-np.inf).max(1)
+                far = np.nan_to_num(np.maximum(t0, t1), nan=np.inf).min(1)
+            keep = (far >= np.maximum(near, 0.0)) & (near <= best[ri])
+            ri, nd = ri[keep], nd[keep]
+            leaf = self.kid[nd, 0] < 0
+            lr, ln = ri[leaf], nd[leaf]
+            if len(lr):
+                cnt = self.rng[ln, 1] - self.rng[ln, 0]
+                own = np.repeat(lr, cnt)
+                off = np.arange(cnt.sum()) - np.repeat(np.cumsum(cnt) - cnt, cnt)
+                tri = self.order[np.repeat(self.rng[ln, 0], cnt) + off]
+                a = self.a[tri]
+                e1, e2 = self.b[tri] - a, self.c[tri] - a
+                D = d[own]
+                pv = np.cross(D, e2)
+                det = meshsdf._dot(e1, pv)
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    inv = 1.0 / det
+                    tv = o[own] - a
+                    u = meshsdf._dot(tv, pv) * inv
+                    qv = np.cross(tv, e1)
+                    v = meshsdf._dot(D, qv) * inv
+                    t = meshsdf._dot(e2, qv) * inv
+                good = (det != 0) & (u >= 0) & (u <= 1) & (v >= 0) & (u + v <= 1) & (t >= 0) & (t <= best[own])
+                if good.any():
+                    own, tri, t, u, v = own[good], tri[good], t[good], u[good], v[good]
+                    s = np.lexsort((tri, t, own))
+                    first = s[np.r_[0, np.flatnonzero(np.diff(own[s])) + 1]]
+                    w, tw, fw = own[first], t[first], tri[first]
+                    better = (tw < best[w]) | ((tw == best[w]) & (fw < bt[w]))
+                    w, f = w[better], first[better]
+                    best[w], bt[w], bu[w], bv[w] = t[f], tri[f], u[f], v[f]
+            ir, inn = ri[~leaf], nd[~leaf]
+            ri = np.concatenate([ir, ir])
+            nd = np.concatenate([self.kid[inn, 0], self.kid[inn, 1]])
+        hit = bt != np.iinfo(np.int64).max
+        t_out = np.where(hit, best, -1.0)
+        f_out = np.where(hit, bt, -1)
         b_out = np.zeros((n, 3))
-        e1, e2 = self.b - self.a, self.c - self.a
-        per = max(1, chunk // m)
-        for s in range(0, n, per):
-            k = min(per, n - s)
-            O, D = o[s:s + k, None, :], d[s:s + k, None, :]  # (k, 1, 3) against (m, 3)
-            pv = np.cross(D, e2)
-            det = (e1 * pv).sum(-1)
-            with np.errstate(divide="ignore", invalid="ignore"):
-                inv = 1.0 / det
-                tv = O - self.a
-                u = (tv * pv).sum(-1) * inv
-                qv = np.cross(tv, e1)
-                v = (D * qv).sum(-1) * inv
-                t = (e2 * qv).sum(-1) * inv
-            good = (det != 0) & (u >= 0) & (u <= 1) & (v >= 0) & (u + v <= 1) & (t >= 0) & (t <= tmax[s:s + k, None])
-            t = np.where(good, t, np.inf)
-            j = np.argmin(t, 1)  # first minimum: the lowest triangle index on a tie
-            r = np.arange(k)
-            hit = np.isfinite(t[r, j])
-            g = s + np.flatnonzero(hit)
-            jh = j[hit]
-            t_out[g] = t[r, j][hit]
-            f_out[g] = jh
-            uu, vv = u[r, j][hit], v[r, j][hit]
-            b_out[g] = np.stack([1 - uu - vv, uu, vv], 1)
+        b_out[hit] = np.stack([1 - bu[hit] - bv[hit], bu[hit], bv[hit]], 1)
         return t_out, f_out, b_out
 
 
