@@ -21,7 +21,9 @@ public float key_float(uint k)
 public void atomic_max_f(Atomic<uint>* p, float v) { p.max(float_key(v)); }
 public void atomic_min_f(Atomic<uint>* p, float v) { p.min(float_key(v)); }
 
-public int64_t to_fixed(float v, float scale) { return int64_t(round(double(v) * double(scale))); }
+// Halves round up (floor(x + 0.5), exact in double): SPIR-V's Round leaves the 0.5 case to the device, and
+// lavapipe broke ties differently on two Windows runners (the same frame summed to different bits).
+public int64_t to_fixed(float v, float scale) { return int64_t(floor(double(v) * double(scale) + 0.5)); }
 public float from_fixed(int64_t v, float scale) { return float(double(v) / double(scale)); }
 
 public void atomic_add_fixed(Atomic<int64_t>* p, float v, float scale) { p.add(to_fixed(v, scale)); }

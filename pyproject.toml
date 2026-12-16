@@ -59,6 +59,9 @@ packages = ["src/orrunfx"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
+# A test still running after 570 s prints every thread's stack (faulthandler writes to the real stderr, so it
+# reaches the CI log even from an xdist worker, where pytest-timeout's own dump at 600 s is lost with the worker)
+faulthandler_timeout = 570
 norecursedirs = ["mutants", ".*", "build", "dist", "*.egg-info", "node_modules", "packages", "experimental"]  # packages/* and experimental/* run their own suites (char-ci, renderer-tests)
 markers = [
   "slow: runs a simulation for several seconds (deselect with -m 'not slow')",

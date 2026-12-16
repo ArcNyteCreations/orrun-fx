@@ -47,7 +47,7 @@ def run(n: int = 4096, submits: int = 3) -> dict:
             sums.append(s.to_numpy().view(np.int64)[:4].copy())
         count = int(ctr.to_numpy().view(np.uint32)[0])
         one = np.zeros(4, np.int64)
-        np.add.at(one, np.arange(n) & 3, np.round(v.astype(np.float64) * scale).astype(np.int64))
+        np.add.at(one, np.arange(n) & 3, np.floor(v.astype(np.float64) * scale + 0.5).astype(np.int64))
         if count != submits:
             raise RuntimeError(f"a recorded frame ran {count} times in {submits} submits")
         for j, got in enumerate(sums):

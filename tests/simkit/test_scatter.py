@@ -60,7 +60,7 @@ def test_fixed_point_scatter_exact_and_repeatable():
     for a, c in zip(runs[0], runs[1], strict=True):
         assert np.array_equal(a, c)  # bit-equal run to run
     want = np.zeros(BINS, np.int64)
-    np.add.at(want, b, np.round(v.astype(np.float64) * SCALE).astype(np.int64))
+    np.add.at(want, b, np.floor(v.astype(np.float64) * SCALE + 0.5).astype(np.int64))
     assert np.array_equal(runs[0][0], want)
     keys = runs[0][1]
     got_max = np.where(keys & 0x80000000, keys & 0x7FFFFFFF, ~keys).view(np.float32)
