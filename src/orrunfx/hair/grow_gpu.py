@@ -87,7 +87,11 @@ class _Skin:
         rec = self.rp.record()
         rec.dispatch(kernel, n, pk)
         rec.end()
-        rec.submit()
+        try:
+            rec.submit()
+        finally:  # one-off work: free its command buffer now, not when the Replay closes
+            rec._free()
+            self.rp._recordings.remove(rec)
 
 
 def _skin(surface) -> _Skin:

@@ -20,13 +20,14 @@ Level of detail by screen size (stochastic pruning): with a camera, each fibre k
 away is also kept closer, and kept fibres widen by ``1/f`` so the coat covers the same area. A fibre budget
 scales ``f`` down evenly. Off-screen follicles are dropped.
 
-Two engines with the same maths: numpy (in chunks, for CPUs) and one Warp kernel (CUDA; Warp's CPU device is
-single-threaded, so it is used only by tests there). ``ORRUNFX_HAIR_WARP`` picks as for growth (grow_wp).
+Two engines with the same maths: numpy (in chunks, for CPUs) and Slang kernels on the sims' Vulkan device
+(shaders/fur.slang). ``ORRUNFX_HAIR_GPU`` picks as for growth (grow_gpu).
 """
 
 from __future__ import annotations
 
 import os
+import struct
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -284,155 +285,122 @@ def _make_numpy(b: FurBinding, P: np.ndarray, vn: np.ndarray, gpts: np.ndarray, 
     return out, wid
 
 
-# -- making (Warp) ----------------------------------------------------------------------------------------------------
-_KERNELS = None
-
-
-def _kernels():
-    global _KERNELS
-    if _KERNELS is not None:
-        return _KERNELS
-    import warp as wp
-
-    @wp.func
-    def rotate(a: wp.vec3, b: wp.vec3, v: wp.vec3):
-        c = wp.dot(a, b)
-        kx = wp.cross(a, b)
-        return v * c + wp.cross(kx, v) + kx * (wp.dot(kx, v) / wp.max(1.0 + c, 1.0e-6))
-
-    @wp.func
-    def unit(v: wp.vec3):
-        ln = wp.length(v)
-        if ln > 1.0e-20:
-            return v / ln
-        return v
-
-    @wp.func
-    def weight(gi: wp.array(dtype=wp.int32, ndim=2), gw: wp.array(dtype=wp.float32, ndim=2),
-               gp: wp.array(dtype=wp.vec3, ndim=2), r: int, k: int, d0: wp.vec3, n: int):
-        """A neighbour guide's weight, or 0 when it points across a parting from the nearest one."""
-        g = gi[r, k]
-        if k == 0 or wp.dot(unit(gp[g, n - 1] - gp[g, 0]), d0) >= PARTING_COS:
-            return gw[r, k]
-        return 0.0
-
-    @wp.kernel
-    def vnormals(x: wp.array(dtype=wp.vec3), tris: wp.array(dtype=wp.int32, ndim=2), vn: wp.array(dtype=wp.vec3)):
-        t = wp.tid()
-        a, b, c = tris[t, 0], tris[t, 1], tris[t, 2]
-        fn = wp.cross(x[b] - x[a], x[c] - x[a])
-        wp.atomic_add(vn, a, fn)
-        wp.atomic_add(vn, b, fn)
-        wp.atomic_add(vn, c, fn)
-
-    @wp.kernel
-    def guide_normals(vn: wp.array(dtype=wp.vec3), tri: wp.array(dtype=wp.int32, ndim=2),
-                      uvw: wp.array(dtype=wp.vec3), out: wp.array(dtype=wp.vec3)):
-        g = wp.tid()
-        w = uvw[g]
-        out[g] = unit(w[0] * unit(vn[tri[g, 0]]) + w[1] * unit(vn[tri[g, 1]]) + w[2] * unit(vn[tri[g, 2]]))
-
-    @wp.kernel
-    def keep(x: wp.array(dtype=wp.vec3), tri: wp.array(dtype=wp.int32, ndim=2), uvw: wp.array(dtype=wp.vec3),
-             rank: wp.array(dtype=wp.float32), eye: wp.vec3, scale_px: float, use_cam: int, vp: wp.mat44,
-             use_vp: int, margin: float, budget: float, frac: wp.array(dtype=wp.float32),
-             flag: wp.array(dtype=wp.int32)):
-        r = wp.tid()
-        w = uvw[r]
-        root = w[0] * x[tri[r, 0]] + w[1] * x[tri[r, 1]] + w[2] * x[tri[r, 2]]
-        f = 1.0
-        if use_cam != 0:
-            d = wp.max(wp.length(root - eye), 1.0e-6)
-            s = scale_px / d
-            f = wp.min(1.0, s * s)
-        if use_vp != 0:
-            c = vp * wp.vec4(root[0], root[1], root[2], 1.0)
-            lim = (1.0 + margin) * wp.max(c[3], 1.0e-9)
-            if c[3] <= 0.0 or wp.abs(c[0]) > lim or wp.abs(c[1]) > lim:
-                f = 0.0
-        f = f * budget
-        frac[r] = f
-        if rank[r] < f:
-            flag[r] = 1
-        else:
-            flag[r] = 0
-
-    @wp.kernel
-    def make(x: wp.array(dtype=wp.vec3), vn: wp.array(dtype=wp.vec3), tri: wp.array(dtype=wp.int32, ndim=2),
-             uvw: wp.array(dtype=wp.vec3), gi: wp.array(dtype=wp.int32, ndim=2), gw: wp.array(dtype=wp.float32, ndim=2),
-             length: wp.array(dtype=wp.float32), frz: wp.array(dtype=wp.float32), gp: wp.array(dtype=wp.vec3, ndim=2),
-             gn: wp.array(dtype=wp.vec3), taper: wp.array(dtype=wp.float32), flag: wp.array(dtype=wp.int32),
-             slot: wp.array(dtype=wp.int32), frac: wp.array(dtype=wp.float32), clump: float, profile: float,
-             frizz: float, waves: float, gap: float, max_widen: float,
-             out: wp.array(dtype=wp.vec3, ndim=2), wid: wp.array(dtype=wp.float32, ndim=2),
-             rows: wp.array(dtype=wp.int32), near: wp.array(dtype=wp.int32)):
-        r = wp.tid()
-        if flag[r] == 0:
-            return
-        o = slot[r]
-        rows[o] = r
-        w = uvw[r]
-        a, b, c = tri[r, 0], tri[r, 1], tri[r, 2]
-        root = w[0] * x[a] + w[1] * x[b] + w[2] * x[c]
-        nr = unit(w[0] * unit(vn[a]) + w[1] * unit(vn[b]) + w[2] * unit(vn[c]))
-        widen = wp.min(1.0 / wp.max(frac[r], 1.0e-12), max_widen)
-        widen = max(widen, 1.0)
-        n = gp.shape[1]
-        g0 = gi[r, 0]
-        near[o] = g0
-        L = length[r]
-        # frizz frame from the blended tip direction
-        d0 = unit(gp[g0, n - 1] - gp[g0, 0])
-        wsum = float(0.0)  # noqa: UP018 (Warp: a variable the loop changes must be declared dynamic)
-        for k in range(4):
-            wsum += weight(gi, gw, gp, r, k, d0, n)
-        tip = wp.vec3(0.0)
-        for k in range(4):
-            g = gi[r, k]
-            tip += (weight(gi, gw, gp, r, k, d0, n) / wsum) * rotate(gn[g], nr, gp[g, n - 1] - gp[g, 0])
-        dirn = unit(tip + 1.0e-12 * nr)
-        e = x[b] - x[a]
-        e1 = unit(e - wp.dot(e, dirn) * dirn + 1.0e-9 * nr)
-        e2 = wp.cross(dirn, e1)
-        for j in range(n):
-            u = float(j) / float(n - 1)
-            q = wp.vec3(0.0)
-            for k in range(4):
-                g = gi[r, k]
-                q += (weight(gi, gw, gp, r, k, d0, n) / wsum) * rotate(gn[g], nr, gp[g, j] - gp[g, 0])
-            p = root + L * q
-            amt = clump * wp.pow(u, profile)
-            p = p + amt * (gp[g0, j] - p)
-            if frizz != 0.0:
-                amp = frizz * wp.pow(u, 1.5)
-                ph = frz[r] + 6.283185307179586 * waves * u
-                p = p + amp * wp.cos(ph) * e1 + amp * wp.sin(ph) * e2
-            rad = taper[j] * widen
-            if j > 0:
-                h = wp.dot(p - root, nr)
-                lo = gap + rad
-                if h < lo:
-                    p = p + (lo - h) * nr
-            out[o, j] = p
-            wid[o, j] = rad
-
-    _KERNELS = (vnormals, guide_normals, keep, make)
-    return _KERNELS
-
-
+# -- making (GPU: shaders/fur.slang on the sims' Vulkan device) ----------------------------------------------------
 def _device(prefer: str | None) -> str | None:
+    """"gpu" or None (numpy). ``prefer``: "numpy", "gpu" or None (decide as grow_gpu does: a hardware Vulkan
+    adapter, ``ORRUNFX_HAIR_GPU=1`` any usable one, lavapipe included, ``=0`` never)."""
     if prefer is not None:
-        return None if prefer == "numpy" else prefer
-    flag = os.environ.get("ORRUNFX_HAIR_WARP", "")
+        return None if prefer == "numpy" else "gpu"
+    flag = os.environ.get("ORRUNFX_HAIR_GPU", "")
     if flag == "0":
         return None
     try:
-        import warp as wp
-    except ImportError:
+        from ..core import vulkan_backend
+
+        kind = vulkan_backend.pick().kind
+    except Exception:  # noqa: BLE001  (no slangpy or Vulkan loader)
         return None
     if flag == "1":
-        return "cuda" if wp.get_cuda_device_count() else "cpu"
-    return "cuda" if wp.get_cuda_device_count() else None
+        return "gpu" if kind != "none" else None
+    return "gpu" if kind == "vulkan" else None
+
+
+_PTRS = ("x", "vn", "tris", "vt_start", "vt_tri", "tri", "uvw", "gi", "gw", "len", "frz", "rank", "gp", "gn",
+         "gtri", "guvw", "taper", "flag", "slot", "frac", "out", "wid", "rows", "near", "count", "count")
+
+
+class _Gpu:
+    """The binding on the device, the Fur parameter block and three reusable recordings (normals + keep + scan +
+    count; keep again for a budget; make)."""
+
+    def __init__(self, maker: FurMaker, V: int, G: int, n: int):
+        from ..simkit import device
+        from ..simkit.prims import Scan, buffer
+        from ..simkit.vkreplay import Replay
+        from .grow_gpu import SHADERS
+
+        b = maker.b
+        self.dev = dev = device.sim_device()
+        self.rp = rp = Replay(dev)
+        self.shape = (V, G, n)
+        R = len(b)
+        tris = np.asarray(maker.tris, np.int64)
+        order = np.argsort(tris.ravel(), kind="stable")
+        start = np.searchsorted(tris.ravel()[order], np.arange(V + 1)).astype(np.int32)
+
+        def up(a, dt):
+            return buffer(dev, 0, np.ascontiguousarray(a, dt))
+
+        self.buf = {
+            "tris": up(tris, np.int32), "vt_start": up(start, np.int32), "vt_tri": up(order // 3, np.int32),
+            "tri": up(b.tri, np.int32), "uvw": up(b.uvw, np.float32), "gi": up(b.guides, np.int32),
+            "gw": up(b.weights, np.float32), "len": up(b.length, np.float32), "frz": up(b.frizz, np.float32),
+            "rank": up(b.rank, np.float32), "gtri": up(b.guide_tri, np.int32), "guvw": up(b.guide_uvw, np.float32),
+            "taper": up(_taper(b.kind, n), np.float32),
+            "x": buffer(dev, 12 * V), "vn": buffer(dev, 12 * V), "gp": buffer(dev, 12 * G * n), "gn": buffer(dev, 12 * G),
+            "flag": buffer(dev, 4 * R), "slot": buffer(dev, 4 * R), "frac": buffer(dev, 4 * R), "count": buffer(dev, 16),
+        }
+        self.cap = 0
+        self._outputs(1, n)
+        self.params = buffer(dev, 16 * 4 + 8 * len(_PTRS) + 16 * 9)
+        mod = dev.load_module(str(SHADERS / "fur.slang"))
+        self.k = {e: rp.kernel(mod, e) for e in ("fur_vnormals", "fur_gnormals", "fur_keep", "fur_count", "fur_make")}
+        self.scan = Scan(rp, max(R, 1))
+        self.push = struct.pack("<2Q", self.params.device_address, 0)
+        self.r_keep = self._record(lambda rec: (rec.dispatch(self.k["fur_vnormals"], V, self.push),
+                                                rec.dispatch(self.k["fur_gnormals"], G, self.push), self._keep(rec, R)))
+        self.r_rekeep = self._record(lambda rec: self._keep(rec, R))
+        self.r_make = None
+
+    def _keep(self, rec, R):
+        rec.dispatch(self.k["fur_keep"], R, self.push)
+        if R:
+            self.scan.record(rec, self.buf["flag"], self.buf["slot"], R)
+        rec.dispatch(self.k["fur_count"], 1, self.push)
+
+    def _record(self, body):
+        rec = self.rp.record()
+        body(rec)
+        rec.end()
+        return rec
+
+    def _drop(self, rec):
+        rec._free()
+        self.rp._recordings.remove(rec)
+
+    def _outputs(self, F: int, n: int):
+        from ..simkit.prims import buffer
+
+        if self.cap >= F:
+            return False
+        self.cap = cap = max(F, int(self.cap * 1.25))
+        self.buf.update(out=buffer(self.dev, 12 * cap * n), wid=buffer(self.dev, 4 * cap * n),
+                        rows=buffer(self.dev, 4 * cap), near=buffer(self.dev, 4 * cap))
+        return True
+
+    def write_params(self, vp, eye_scale, lod, look, use, sizes):
+        head = struct.pack(f"<{len(_PTRS)}Q", *[self.buf[k].device_address for k in _PTRS])
+        tail = np.concatenate([np.asarray(vp, np.float32).reshape(16), np.asarray([*eye_scale, *lod, *look], np.float32)])
+        raw = head + tail.tobytes() + struct.pack("<8i", *use, *sizes)
+        self.params.copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
+
+    def count(self) -> int:
+        return int(self.buf["count"].to_numpy().view(np.uint32)[0])
+
+    @property
+    def nbytes(self) -> int:
+        return int(sum(x.size for x in self.buf.values()) + self.params.size)
+
+    def close(self):
+        rp = self.__dict__.pop("rp", None)
+        if rp is not None:
+            rp.close()
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:  # noqa: BLE001  (interpreter shutdown)
+            pass
 
 
 class FurMaker:
@@ -464,93 +432,54 @@ class FurMaker:
         pts, wid = _make_numpy(b, P, vn, gpts, gn, rows, widen, prm)
         return pts, wid, rows.astype(np.int64), b.guides[rows, 0].astype(np.int32), float(f.sum())
 
-    # -- warp ----------------------------------------------------------------------------------------------------
-    def _upload(self, V: int, G: int, n: int):
-        import warp as wp
-
-        b, d = self.b, self.device
-        R = len(b)
-        self._dev = {
-            "tris": wp.array(self.tris, dtype=wp.int32, device=d),
-            "tri": wp.array(b.tri, dtype=wp.int32, device=d), "uvw": wp.array(b.uvw, dtype=wp.vec3, device=d),
-            "gi": wp.array(b.guides, dtype=wp.int32, device=d), "gw": wp.array(b.weights, dtype=wp.float32, device=d),
-            "len": wp.array(b.length, dtype=wp.float32, device=d), "rank": wp.array(b.rank, dtype=wp.float32, device=d),
-            "frz": wp.array(b.frizz, dtype=wp.float32, device=d),
-            "gtri": wp.array(b.guide_tri, dtype=wp.int32, device=d), "guvw": wp.array(b.guide_uvw, dtype=wp.vec3, device=d),
-            "taper": wp.array(_taper(b.kind, n).astype(np.float32), dtype=wp.float32, device=d),
-            "x": wp.zeros(V, dtype=wp.vec3, device=d), "vn": wp.zeros(V, dtype=wp.vec3, device=d),
-            "gp": wp.zeros((G, n), dtype=wp.vec3, device=d), "gn": wp.zeros(G, dtype=wp.vec3, device=d),
-            "frac": wp.zeros(R, dtype=wp.float32, device=d), "flag": wp.zeros(R, dtype=wp.int32, device=d),
-            "slot": wp.zeros(R, dtype=wp.int32, device=d), "shape": (V, G, n), "cap": 0,
-        }
-
-    def _out(self, F: int, n: int):
-        import warp as wp
-
-        dv, d = self._dev, self.device
-        if dv["cap"] < F:
-            cap = max(F, int(dv["cap"] * 1.25))
-            dv["out"] = wp.zeros((cap, n), dtype=wp.vec3, device=d)
-            dv["wid"] = wp.zeros((cap, n), dtype=wp.float32, device=d)
-            dv["rows"] = wp.zeros(cap, dtype=wp.int32, device=d)
-            dv["near"] = wp.zeros(cap, dtype=wp.int32, device=d)
-            dv["cap"] = cap
-
+    # -- gpu -----------------------------------------------------------------------------------------------------
     def make_device(self, skin_points, guide_points, cam: Camera | None = None, shown: int | None = None):
-        """Make the fur on the Warp device and leave it there: (points (cap, n) vec3, width, rows, nearest,
-        count made). Only the count comes back to the host."""
-        import warp as wp
-
-        vnormals, guide_normals, keep, make = _kernels()
-        b, prm, d = self.b, self.params, self.device
+        """Make the fur on the GPU and leave it there: (points (cap, n, 3) float32 buffer, width, rows, nearest,
+        count made). Only the count comes back to the host (and the kept fractions' sum, with a fibre budget)."""
+        b, prm = self.b, self.params
         V = len(skin_points)
         G, n = np.shape(guide_points)[:2]
-        if self._dev is None or self._dev["shape"] != (V, G, n):
-            self._upload(V, G, n)
-        dv = self._dev
-        R = len(b)
-        if isinstance(skin_points, wp.array):
-            wp.copy(dv["x"], skin_points)
-        else:
-            dv["x"].assign(wp.array(np.asarray(skin_points, np.float32), dtype=wp.vec3, device=d))
-        if isinstance(guide_points, wp.array):
-            wp.copy(dv["gp"], guide_points)
-        else:
-            dv["gp"].assign(wp.array(np.asarray(guide_points, np.float32), dtype=wp.vec3, device=d))
-        dv["vn"].zero_()
-        wp.launch(vnormals, dim=len(self.tris), inputs=[dv["x"], dv["tris"], dv["vn"]], device=d)
-        wp.launch(guide_normals, dim=G, inputs=[dv["vn"], dv["gtri"], dv["guvw"], dv["gn"]], device=d)
+        if self._dev is None or self._dev.shape != (V, G, n):
+            if self._dev is not None:
+                self._dev.close()
+            self._dev = _Gpu(self, V, G, n)
+        gd, R = self._dev, len(b)
+        gd.buf["x"].copy_from_numpy(np.ascontiguousarray(skin_points, np.float32).ravel())
+        gd.buf["gp"].copy_from_numpy(np.ascontiguousarray(guide_points, np.float32).ravel())
         use_cam = cam is not None
-        eye = wp.vec3(*(cam.eye if use_cam else (0.0, 0.0, 0.0)))
-        scale_px = (b.spacing * cam.focal_px / cam.target_px) if use_cam else 1.0
         vp = cam.view_proj if use_cam and cam.view_proj is not None else None
-        M = wp.mat44(*np.asarray(vp if vp is not None else np.eye(4), np.float32).reshape(-1).tolist())
-        args = [dv["x"], dv["tri"], dv["uvw"], dv["rank"], eye, float(scale_px), int(use_cam), M, int(vp is not None),
-                float(cam.margin if use_cam else 0.0)]
+        eye_scale = (*(cam.eye if use_cam else (0.0, 0.0, 0.0)),
+                     (b.spacing * cam.focal_px / cam.target_px) if use_cam else 1.0)
         pick = min(1.0, shown / max(R, 1)) if cam is None and shown is not None else 1.0
-        wp.launch(keep, dim=R, inputs=[*args, float(pick), dv["frac"], dv["flag"]], device=d)
-        total = None
+        look = (prm.frizz, prm.frizz_waves, prm.gap, MAX_WIDEN)
+        use = (int(use_cam), int(vp is not None), R, n)
+
+        def params(scale):
+            gd.write_params(np.eye(4) if vp is None else vp, eye_scale,
+                            (cam.margin if use_cam else 0.0, scale, prm.clump, prm.clump_profile), look, use, (V, G, 0, 0))
+
+        scale = pick
+        params(scale)
+        gd.r_keep.submit()
         if use_cam and cam.budget:
-            total = float(dv["frac"].numpy().sum(dtype=np.float64)) if d == "cpu" else float(_sum(dv["frac"]))
-            sc = min(1.0, cam.budget / total) if total > 0 else 1.0
-            if sc < 1.0:
-                wp.launch(keep, dim=R, inputs=[*args, float(sc), dv["frac"], dv["flag"]], device=d)
-        wp.utils.array_scan(dv["flag"], dv["slot"], inclusive=False)
-        F = int(dv["slot"][R - 1:R].numpy()[0] + dv["flag"][R - 1:R].numpy()[0]) if R else 0
-        self._out(max(F, 1), n)
-        wp.launch(make, dim=R, inputs=[dv["x"], dv["vn"], dv["tri"], dv["uvw"], dv["gi"], dv["gw"], dv["len"], dv["frz"],
-                                       dv["gp"], dv["gn"], dv["taper"], dv["flag"], dv["slot"], dv["frac"],
-                                       float(prm.clump), float(prm.clump_profile), float(prm.frizz),
-                                       float(prm.frizz_waves), float(prm.gap), float(MAX_WIDEN),
-                                       dv["out"], dv["wid"], dv["rows"], dv["near"]], device=d)
-        return dv["out"], dv["wid"], dv["rows"], dv["near"], F
+            total = float(gd.buf["frac"].to_numpy().view(np.float32)[:R].sum(dtype=np.float64))
+            if total > cam.budget:
+                scale = cam.budget / total
+                params(scale)
+                gd.r_rekeep.submit()
+        F = gd.count()
+        if gd._outputs(max(F, 1), n) or gd.r_make is None:
+            if gd.r_make is not None:
+                gd._drop(gd.r_make)
+            params(scale)  # the outputs' new addresses
+            gd.r_make = gd._record(lambda rec: rec.dispatch(gd.k["fur_make"], R, gd.push))
+        gd.r_make.submit()
+        return gd.buf["out"], gd.buf["wid"], gd.buf["rows"], gd.buf["near"], F
 
     @property
     def device_bytes(self) -> int:
         """Bytes this maker keeps on its device (binding, frame inputs, outputs)."""
-        if self._dev is None:
-            return 0
-        return int(sum(a.capacity for a in self._dev.values() if hasattr(a, "capacity")))
+        return 0 if self._dev is None else self._dev.nbytes
 
     # -- either ------------------------------------------------------------------------------------------------
     def make(self, skin_points, guide_points, cam: Camera | None = None, shown: int | None = None) -> FurFrame:
@@ -567,18 +496,13 @@ class FurMaker:
             pts, wid, rows, near, _ = self._numpy(skin_points, guide_points, cam, shown)
         else:
             out, w, r, nr, F = self.make_device(skin_points, guide_points, cam, shown)
-            pts, wid = out.numpy()[:F].copy(), w.numpy()[:F].copy()  # on the CPU numpy() views the buffers
-            rows, near = r.numpy()[:F].astype(np.int64), nr.numpy()[:F].copy()
+            n = np.shape(guide_points)[1]
+            pts = out.to_numpy().view(np.float32)[:F * n * 3].reshape(F, n, 3).copy()
+            wid = w.to_numpy().view(np.float32)[:F * n].reshape(F, n).copy()
+            rows = r.to_numpy().view(np.int32)[:F].astype(np.int64)
+            near = nr.to_numpy().view(np.int32)[:F].copy()
         self.last_stats = {"made": len(rows), "of": len(self.b)}
         return FurFrame(pts, wid, rows, near, self.b.kind, self.b.ids[rows])
-
-
-def _sum(a) -> float:
-    import warp as wp
-
-    out = wp.zeros(1, dtype=wp.float32, device=a.device)
-    wp.utils.array_sum(a, out=out)
-    return float(out.numpy()[0])
 
 
 def make_fur(binding: FurBinding, skin_points, skin_tris, guide_points, params: FurParams | None = None,
