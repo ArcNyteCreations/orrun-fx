@@ -93,7 +93,7 @@ exact to the smoothed surface, box-modelled as in Blender.
   maps become surface tiles that Rendered shades with (also when the prop is moved or joined to other imports; a cut
   or blend shows the display colour for now). The first import of a file bakes it, later ones open the cache.
   An **open** mesh (edges with one triangle, as most game props have) has no inside: its shape is read as a thin
-  shell about a bake cell thick around its triangles, so the shape-only view keeps every wall and grows no sheets
+  shell about 1.25 bake cells thick on each side of its triangles, so the shape-only view keeps every wall and grows no sheets
   across the openings (a cut through it shows the hollow shell). Closed meshes stay solid.
 - The **Field Cage** node takes a cage as JSON or from mesh geometry (crease edges in the point group
   `crease`).

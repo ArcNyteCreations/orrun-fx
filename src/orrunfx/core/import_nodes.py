@@ -194,7 +194,7 @@ def load_meshes(folder: Path) -> list[tuple[np.ndarray, np.ndarray]] | None:
         return [(np.asarray(z[f"V{i}"], np.float64), np.asarray(z[f"T{i}"], np.int64)) for i in range(n)]
 
 
-SHELL_CELLS = 0.75  # an open mesh's shell half thickness, in cells of the bake (a cell's corners always see it)
+SHELL_CELLS = 1.25  # an open mesh's shell half thickness, in cells of the bake: 0.75 and 1.0 showed dashes (both walls in one cell), 1.5 swells
 SHELL_VIEW_CELLS = 256  # outside a bake: cells across the prop, as the view's full bake (gl_field.VIEW_CELLS)
 
 
@@ -228,7 +228,7 @@ class StoreShape:
     An OPEN mesh (an edge with one triangle: most game props, like the SciFi Helmet's 18 open edge loops) has no
     inside, and signing its distance by the nearest face's side made phantom sheets across the openings that
     buried detail in the shape-only view (13% of its surface 2+ cm off the mesh). It is read as a shell instead,
-    ``SHELL_CELLS`` cells of the bake thick on each side (``sdf_native.BAKE_CELL``): every surface stays, nothing
+    ``SHELL_CELLS`` (1.25) cells of the bake thick on each side (``sdf_native.BAKE_CELL``): every surface stays, nothing
     is added, at the cost of the shell's swelling and of being hollow when cut. Closed meshes keep their sign."""
 
     def __init__(self, store, key: str, meshes: list | None = None):

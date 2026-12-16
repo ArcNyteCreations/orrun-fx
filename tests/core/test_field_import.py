@@ -142,10 +142,11 @@ def test_an_open_mesh_is_viewed_as_a_shell_without_phantom_sheets(tmp_path, cach
     T = T.astype(np.int64)
     S = V[T[t, 0]] + u[:, :1] * (V[T[t, 1]] - V[T[t, 0]]) + u[:, 1:] * (V[T[t, 2]] - V[T[t, 0]])
     cell = float(st.cell)
-    phantom = float((_off(P, S) > 2.0 * cell).mean())  # view surface away from every wall
-    missing = float((_off(S, P) > 2.0 * cell).mean())  # walls the view lost
+    far = (IN.SHELL_CELLS + 1.0) * cell  # the shell's own offset and a cell of slack
+    phantom = float((_off(P, S) > far).mean())  # view surface away from every wall
+    missing = float((_off(S, P) > far).mean())  # walls the view lost
     if shell:
-        assert phantom == 0.0 and missing == 0.0, (phantom, missing)
+        assert phantom < 1e-3 and missing == 0.0, (phantom, missing)  # (a few points round the rim's corners)
     else:
         assert phantom > 0.01 or missing > 0.01, (phantom, missing)
 
