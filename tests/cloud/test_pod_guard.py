@@ -74,3 +74,33 @@ def test_pod_gates_do_not_start_on_branch_pushes(name):
     data = yaml.safe_load((Path(__file__).resolve().parents[2] / ".github" / "workflows" / name).read_text(encoding="utf-8"))
     on = data.get("on", data.get(True))
     assert on["push"]["branches"] == ["main"]
+
+
+def test_split_gpu_runs_wait_for_every_part_and_their_pods_are_reaped():
+    """gpu-tests split over N pods (orrunfx.cloud.gpu_plan) labels them runpod-<run>-<attempt>p<part>."""
+    assert g.run_id({"name": "runpod-123-1p2"}) == 123 and g.run_id({"name": "runpod-123-1"}) == 123
+    assert g.run_id({"name": "runpod-123-1-2"}) is None
+    fake = FakeRunPod([_pod(i, f"runpod-{i}-1p1") for i in range(6)])
+    client = RunPodClient("K", transport=fake)
+    t = [0.0]
+    status = {i: "in_progress" for i in range(6)}
+
+    def sleep(s):
+        t[0] += s
+        status[0] = "completed"
+    n = g.wait_for_slot(client, "o/r", status.get, cap=8, wait_minutes=20, need=3, sleep=sleep,
+                        clock=lambda: t[0], log=lambda m: None)
+    assert n == 5 and fake.terminated == ["p0"]  # 6 + 3 > 8: waited until one ended; 5 + 3 fits
+
+
+def test_the_pod_job_guard_reads_the_run_id_of_a_part_label():
+    import shutil
+    import subprocess
+    from orrunfx.cloud import runpod
+    bash = shutil.which("bash")
+    if not bash:
+        pytest.skip("no bash")
+    line = next(ln for ln in runpod.RUNNER_BOOTSTRAP.splitlines() if ln.startswith("run_id=${GH_RUNNER_LABEL#runpod-}"))
+    for label in ("runpod-4242-1", "runpod-4242-2p3"):
+        out = subprocess.run([bash, "-c", f"GH_RUNNER_LABEL={label}; {line}; echo $run_id"], capture_output=True, text=True)
+        assert out.stdout.strip() == "4242", label
