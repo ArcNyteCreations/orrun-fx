@@ -21,7 +21,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import numpy as np
-from PySide6.QtCore import QRectF, Qt, Signal
+from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QFont
 
 from .. import character_view as CV
@@ -32,6 +32,7 @@ from .. import shader_check as SC
 from .. import view_modes as VM
 from ..stage.selection import sel_colour
 from ..theme import TOKENS
+from ..ui_results import UiResults
 from ..viewport import OrbitCamera, ViewportControls, quat_to_matrix
 from .geometry import CUBE_EDGES, cube, look_at, perspective
 from .raster import OPAQUE, State, make_targets
@@ -54,12 +55,10 @@ def _rgb(token: str) -> tuple[float, float, float]:
 class VulkanViewport(ViewportControls, VkSurfaceWidget):
     """Drop-in replacement for the GL viewport, drawn with Vulkan."""
 
-    texture_baked = Signal()  # a background neural texture bake finished (emitted on the bake thread)
-
     def __init__(self, parent=None):
         super().__init__(parent)
         self.textures, self.texture_budget = "auto", 2048 << 20  # Preferences > Viewport > Surface Textures
-        self.texture_baked.connect(self.update)  # queued: the bake thread's signal lands on the GUI thread
+        self._bake_results = UiResults(self, "texture-bakes")  # background neural bakes report through it
         self.setMinimumSize(320, 240)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setMouseTracking(True)
@@ -787,7 +786,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
         if self._rendered is None:
             self._rendered = RenderedView(self.device, self.textures, self.texture_budget,
-                                          on_baked=self.texture_baked.emit)
+                                          on_baked=self.update, results=self._bake_results)
         R = self.raster
         col, nrm, dep = self.targets
         R.end()

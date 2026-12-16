@@ -131,7 +131,8 @@ def test_auto_bakes_neural_models_in_the_background(vk_app, prop, monkeypatch):
     rv.drop()
     _rendered(vp, 1)
     assert rv.baker is RD.shared_baker() and any("baking" in n for n in rv.notes), rv.notes
-    wait_until(lambda: rv.baker.baked == 1 or rv.baker.errors, 600, pump=vk_app.processEvents)
+    # the news comes back through the viewport's UiResults: wait for it to land on this (the GUI) thread
+    wait_until(lambda: (rv.baker.baked == 1 and rv._stale) or rv.baker.errors, 600, pump=vk_app.processEvents)
     assert rv.baker.errors == [] and rv.baker.baked == 1
     assert rv.baker.want([f.bricks for f in rv.sv.r.scene.fields], rv.ntc_settings) == 0  # baked once only
     img = _rendered(vp, 2)

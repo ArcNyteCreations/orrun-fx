@@ -274,7 +274,7 @@ class RenderedView:
     renderer wants neural are baked in the background (``NtcBaker``) and the view made again when one is ready."""
 
     def __init__(self, device, textures: str = "auto", texture_budget: int | None = None, ntc_settings=None,
-                 on_baked=None):
+                 on_baked=None, results=None):
         self.dev = device
         self.sv = None
         self.key = None
@@ -283,7 +283,8 @@ class RenderedView:
         self.textures = textures
         self.texture_budget = texture_budget
         self.ntc_settings = ntc_settings
-        self.on_baked = on_baked  # called on the bake thread; the viewport hops to the GUI thread and update()s
+        self.on_baked = on_baked  # called on the GUI thread (through ``results``, a UiResults) once a bake lands
+        self.results = results  # UiResults: the bake thread's news reaches the window only through it
         self.baker: NtcBaker | None = None
         self._stale = False
 
@@ -299,7 +300,15 @@ class RenderedView:
             self.drop()
 
     def model_baked(self) -> None:
-        """A background bake finished (any thread): the next frame makes the view again, picking the model up."""
+        """A background bake finished (bake thread): on the GUI thread, via UiResults, mark the view stale so
+        the next frame makes it again (picking the model up) and call ``on_baked``. Without ``results`` (tests,
+        headless), it runs inline."""
+        if self.results is not None:
+            self.results.post(self._baked)
+        else:
+            self._baked()
+
+    def _baked(self) -> None:
         self._stale = True
         if self.on_baked is not None:
             self.on_baked()

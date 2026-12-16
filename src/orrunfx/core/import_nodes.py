@@ -336,7 +336,7 @@ def has_tiles(store) -> bool:
                                   help="Tile texels per texture texel: 0.75 keeps the textures' full quality; "
                                        "lower is coarser and smaller")},
       defaults={"path": "", "scale": 1.0, "detail": 0.75},
-      summary="A textured prop from {path}")  # fmt: skip
+      summary="A textured prop (glTF or GLB) with its textures as surface tiles")  # fmt: skip
 def _field_import(ctx, inputs, p):
     """A textured prop in as a field: its shape as bricks and its textures as surface tiles, which Rendered and
     pictures shade with (also when the prop is moved or joined to other imports). The first import of a file
