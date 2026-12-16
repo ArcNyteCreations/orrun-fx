@@ -114,3 +114,42 @@ class RadixSort:
             rec.dispatch(self.k["sort_tiles"], tiles * TILE, pk)
             self.scan.record(rec, self.counts, self.counts, 16 * tiles)
             rec.dispatch(self.k["sort_scatter"], tiles * TILE, pk)
+
+
+class HashGrid:
+    """Warp's wp.HashGrid on simkit (shaders/hashgrid.slang): ``record_build(rec, points, n, cell_width)`` records
+    the build (points: float3 packed buffer); kernels take ``HashGrid* grid`` in their push constants and get
+    ``hg.info.device_address`` (push constants hold scalars and addresses only: a nested struct with addresses
+    in a push-constant block faults on lavapipe)."""
+
+    def __init__(self, rp, dim_x: int, dim_y: int, dim_z: int, capacity: int):
+        self.rp, self.dims, self.capacity = rp, (int(dim_x), int(dim_y), int(dim_z)), int(capacity)
+        dev = rp.device
+        self.cells = dim_x * dim_y * dim_z
+        self.k = Kernels.get(rp, "hashgrid_build.slang", ("hg_clear", "hg_keys", "hg_ranges"))
+        self.keys, self.ids = buffer(dev, 4 * self.capacity), buffer(dev, 4 * self.capacity)
+        self.cell_starts, self.cell_ends = buffer(dev, 4 * self.cells), buffer(dev, 4 * self.cells)
+        self.sort = RadixSort(rp, self.capacity)
+        self.info = buffer(dev, 40)
+        self.cell_width = 1.0
+
+    def _bits(self) -> int:
+        return max(1, int(self.cells - 1).bit_length())
+
+    def record_build(self, rec, points, n: int, cell_width: float) -> None:
+        if n > self.capacity:
+            raise ValueError(f"hash grid of {n} points > capacity {self.capacity}")
+        self.cell_width = float(cell_width)
+        self.info.copy_from_numpy(np.frombuffer(self.struct_bytes(), np.uint8).copy())
+        pk = struct.pack("<5Q5if", points.device_address, self.keys.device_address, self.ids.device_address,
+                         self.cell_starts.device_address, self.cell_ends.device_address, n, self.cells,
+                         *self.dims, 1.0 / self.cell_width)
+        rec.dispatch(self.k["hg_clear"], self.cells, pk)
+        rec.dispatch(self.k["hg_keys"], n, pk)
+        self.sort.record(rec, self.keys, self.ids, n, bits=self._bits())
+        rec.dispatch(self.k["hg_ranges"], n, pk)
+
+    def struct_bytes(self) -> bytes:
+        """hashgrid.slang's HashGrid (3 addresses, dims, 1/cell width): 40 bytes."""
+        return struct.pack("<3Q3if", self.cell_starts.device_address, self.cell_ends.device_address,
+                           self.ids.device_address, *self.dims, 1.0 / self.cell_width)
