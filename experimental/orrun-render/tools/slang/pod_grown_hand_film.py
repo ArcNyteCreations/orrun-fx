@@ -35,7 +35,7 @@ def main() -> None:
     px = int(sys.argv[1]) if len(sys.argv) > 1 else 1024
     spp = int(sys.argv[2]) if len(sys.argv) > 2 else 256
     overlay_main_renderer()
-    sys.path[:0] = [str(ROOT / "src"), str(ROOT / "experimental/orrun-render/src")]
+    sys.path[:0] = [str(ROOT / "src"), str(ROOT / "experimental/orrun-render/src"), str(ROOT / "packages/splatchar/src")]
     import numpy as np
     from orrunfx.character import grown_bench, recipe_maps as RM, stores as S
     from orrunfx.character import grown_hand as G
