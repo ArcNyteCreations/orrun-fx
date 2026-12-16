@@ -65,9 +65,11 @@ class ParticleSurface:
         if not m:
             return np.zeros(0)
         self._ensure(m)
-        self._pts.copy_from_numpy(p.view(np.uint8).ravel())
+        pts, out = self._pts, self._out
+        assert pts is not None and out is not None  # sized by _ensure
+        pts.copy_from_numpy(p.view(np.uint8).ravel())
         raw = struct.pack("<4Q i 5f", self.core.bufs["x"].device_address, self.grid.info.device_address,
-                          self._pts.device_address, self._out.device_address, m, self.R, self.r, self.rho0,
+                          pts.device_address, out.device_address, m, self.R, self.r, self.rho0,
                           self.deep, self.far)
         self.args.copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
         rec = self.core.rp.record()
@@ -77,7 +79,7 @@ class ParticleSurface:
         rec.submit()
         rec.free()
         self.evaluated += m
-        return self._out.to_numpy().view(np.float32)[:m].astype(np.float64)
+        return out.to_numpy().view(np.float32)[:m].astype(np.float64)
 
     def build_grid(self) -> None:
         rec = self.core.rp.record()

@@ -90,7 +90,7 @@ class MpmCore:
         self.hardens = np.zeros(len(self.wave), bool) if hardens is None else np.asarray(hardens, bool)
         x = np.ascontiguousarray(x, np.float32).reshape(-1, 3)
         self.n = len(x)
-        self.pmass = float(self.mats[:, 3].max()) if len(self.mats) else 1.0
+        self.pmass = float(np.max(self.mats[:, 3])) if len(self.mats) else 1.0
         self.mscale = float(2.0 ** 30 / max(self.pmass, 1e-30))
         self.iscale = float(2.0 ** 28 / max(self.pmass, 1e-30))
         self._x0 = (x.copy(), np.ascontiguousarray(v, np.float32).reshape(-1, 3).copy(),
@@ -138,7 +138,7 @@ class MpmCore:
                           ("C", np.zeros((self.n, 9), np.float32))):
             if len(arr):
                 self.bufs[name].copy_from_numpy(np.ascontiguousarray(arr).view(np.uint8).ravel())
-        self.max_speed = float(np.linalg.norm(v, axis=1).max()) if len(v) else 0.0
+        self.max_speed = float(np.max(np.linalg.norm(v, axis=1))) if len(v) else 0.0
         self.max_stiff = 1.0
         want = len(blocks_of(x, self.origin, self.dx))
         self._alloc_pool(max(self.cap, 2 * want + 64))
@@ -292,8 +292,8 @@ class MpmCore:
         for name, arr in (("mesh_pts", points), ("mesh_vel", vel), ("mesh_tri", tris), ("tri_thick", thick)):
             b[name].copy_from_numpy(arr.view(np.uint8).ravel())
         self.n_tris, self.n_verts = nt, nv
-        self.mesh_thick, self.mesh_mu = float(thick.max()), float(friction)
-        self._mesh_speed = float(np.linalg.norm(vel, axis=1).max()) if len(vel) else 0.0
+        self.mesh_thick, self.mesh_mu = float(np.max(thick)), float(friction)
+        self._mesh_speed = float(np.max(np.linalg.norm(vel, axis=1))) if len(vel) else 0.0
         self._write_info()
 
     def mesh_impulses(self) -> np.ndarray:
@@ -327,8 +327,10 @@ class MpmCore:
             self._recs.pop(old).free()
         rec = self.rp.record()
         if self.n_box:
+            assert self.box_bvh is not None  # made by set_boxes
             self.box_bvh.record_build(rec, self.bufs["box_lo"], self.bufs["box_hi"], self.n_box)
         if self.n_tris:
+            assert self.mesh is not None  # made by set_mesh
             if self._mesh_built:
                 self.mesh.record_refit(rec)
             else:

@@ -38,7 +38,7 @@ def seed_body(b: MpmBody, spacing: float) -> np.ndarray:
     if int(np.prod(n)) > 200_000_000:
         raise ValueError(f"MPM body {b.name!r}: {int(np.prod(n)):,} particles; use a bigger domain cell")
     g = np.stack(np.meshgrid(*[np.arange(k) for k in n], indexing="ij"), -1).reshape(-1, 3)
-    x = lo + (hi - lo - n * spacing) / 2 + (g + 0.5) * spacing
+    x = lo + (hi - lo - n * spacing) / 2 + (g.astype(np.float64) + 0.5) * spacing
     rng = np.random.default_rng(int(b.seed))
     x += rng.uniform(-0.25, 0.25, x.shape) * spacing
     if b.shape == "sphere":
@@ -87,6 +87,13 @@ class MpmSolver:
         self.substeps = 1  # handovers it is called on; Simulation matches the other solvers' count
         self.max_dt = None
         self.core = None
+
+    @property
+    def c(self):
+        """The GPU core (after build)."""
+        core = self.core
+        assert core is not None, "build() the MPM solver first"
+        return core
 
     # -- building ---------------------------------------------------------------------------------------------------
     def build(self, scene: Scene, device: str) -> None:
@@ -141,7 +148,7 @@ class MpmSolver:
         self.reset()
 
     def reset(self) -> None:
-        self.core.reset()
+        self.c.reset()
         self.time = 0.0
         self.frame_calls = 0
         self._t.dt = 0.0
@@ -186,7 +193,7 @@ class MpmSolver:
             recs.append(b)
             src += [s] * len(b)
         boxes = np.concatenate(recs) if recs else np.zeros((0, 24), np.float32)
-        self.core.set_boxes(boxes, np.concatenate(planes) if planes else None)
+        self.c.set_boxes(boxes, np.concatenate(planes) if planes else None)
         self._box_src = src
         meshes = list(t.meshes.values())
         feel = sum(len(m[0]) for m in meshes)
@@ -202,16 +209,16 @@ class MpmSolver:
                 V.append(vel)
                 H.append(np.broadcast_to(np.asarray(thick, np.float32) + SKIN_EXTRA, (len(tris),)))
                 off += len(pts)
-            self.core.set_mesh(np.concatenate(P), np.concatenate(T), np.concatenate(V), np.concatenate(H),
+            self.c.set_mesh(np.concatenate(P), np.concatenate(T), np.concatenate(V), np.concatenate(H),
                                float(np.mean([m[4] for m in meshes])), feel_from=feel)
         else:
-            self.core.set_mesh(np.zeros((0, 3)), np.zeros((0, 3)), np.zeros((0, 3)), 0.0, 0.5)
+            self.c.set_mesh(np.zeros((0, 3)), np.zeros((0, 3)), np.zeros((0, 3)), 0.0, 0.5)
         f = t.fields
         if f is not None and f.count and f.bricks is not None:
             if getattr(t, "field_version", None) != f.version or getattr(t, "simbricks", None) is None:
                 from ..simkit.bricks import SimBricks
 
-                t.simbricks = SimBricks(self.core.dev, f.bricks())
+                t.simbricks = SimBricks(self.c.dev, f.bricks())
                 t.field_version = f.version
             q, qd = f.transform.numpy(), f.velocity.numpy()
             lo, hi = f.lower.numpy(), f.upper.numpy()
@@ -219,15 +226,15 @@ class MpmSolver:
             parts[:, 0:7], parts[:, 7:13] = q, qd
             parts[:, 13] = np.arange(f.count)
             parts[:, 14], parts[:, 15] = f.thickness, f.friction
-            parts[:, 16:19], parts[:, 19:22] = lo - self.core.dx, hi + self.core.dx
-            self.core.set_parts(t.simbricks, parts)
+            parts[:, 16:19], parts[:, 19:22] = lo - self.c.dx, hi + self.c.dx
+            self.c.set_parts(t.simbricks, parts)
         t.pushed = True
 
     # -- stepping ---------------------------------------------------------------------------------------------------
     def step(self, dt: float) -> None:
         if self._t.pushed is None:
             self._push()
-        self.core.run(dt)
+        self.c.run(dt)
         self._t.dt = dt
         self._t.pushed = None  # colliders move: hand them over again next call
         self.time += dt
@@ -247,7 +254,7 @@ class MpmSolver:
         rec = self._t.boxes.get(source)
         if rec is None or self._t.dt <= 0:
             return None
-        imp = self.core.box_impulses()
+        imp = self.c.box_impulses()
         src = np.array([s == source for s in getattr(self, "_box_src", [])], bool)
         if not len(imp) or not src.any():
             return None
@@ -264,21 +271,21 @@ class MpmSolver:
         s = self._t.surface
         if s is None or s[0] != source or self._t.dt <= 0:
             return None
-        imp = self.core.mesh_impulses()
+        imp = self.c.mesh_impulses()
         if not len(imp):
             return None
-        return (imp[self.core.feel_from:] / self._t.dt).astype(np.float32)
+        return (imp[self.c.feel_from:] / self._t.dt).astype(np.float32)
 
     # -- results ----------------------------------------------------------------------------------------------------
     def positions(self, name: str | None = None) -> np.ndarray:
-        x = self.core.read("x")
+        x = self.c.read("x")
         if name is None:
             return x
         a, b = self.ranges[name]
         return x[a:b]
 
     def velocities(self, name: str | None = None) -> np.ndarray:
-        v = self.core.read("v")
+        v = self.c.read("v")
         if name is None:
             return v
         a, b = self.ranges[name]
@@ -286,7 +293,7 @@ class MpmSolver:
 
     def colours(self) -> np.ndarray:
         """(n, 3) each particle's material colour (linear RGB), for the viewport."""
-        out = np.zeros((self.core.n, 3), np.float32)
+        out = np.zeros((self.c.n, 3), np.float32)
         for b, m in zip(self.bodies, self.materials, strict=True):
             a, e = self.ranges[b.name]
             out[a:e] = m.colour
@@ -299,17 +306,17 @@ class MpmSolver:
         t = self._t
         if getattr(t, "surface_maker", None) is None:
             d = self.domain
-            t.surface_maker = ParticleSurface(self.core, d.lo, d.hi, 0.5 * self.core.dx)
+            t.surface_maker = ParticleSurface(self.c, d.lo, d.hi, 0.5 * self.c.dx)
         key = (self.frame_calls, name)
         if getattr(t, "surface_key", None) != key:
             t.surface_store, t.surface_key = t.surface_maker.store(name), key
         return t.surface_store
 
     def particle_radius(self) -> float:
-        return 0.25 * self.core.dx
+        return 0.25 * self.c.dx
 
     def stats(self) -> dict:
-        c = self.core
+        c = self.c
         return {"particles": int(c.n), "bodies": len(self.bodies), "cell": c.dx, "blocks": c.active_blocks(),
                 "pool": int(c.cap), "substeps": int(c.last_substeps), "max_speed": float(c.max_speed),
                 "pool_grows": int(c.grows)}
@@ -318,12 +325,12 @@ class MpmSolver:
         return []  # not Warp: unstable_solvers reads nonfinite() instead
 
     def nonfinite(self) -> int:
-        x = self.core.read("x")
+        x = self.c.read("x")
         return int((~np.isfinite(x)).any(1).sum())
 
     def close(self) -> None:
         if self.core is not None:
-            self.core.close()
+            self.c.close()
             self.core = None
 
 

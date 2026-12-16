@@ -256,8 +256,10 @@ class Simulation:
             arrays = s.state_arrays() if hasattr(s, "state_arrays") else []
             if arrays and nonfinite_count(arrays, self.device):
                 out.append(name)
-            elif hasattr(s, "nonfinite") and s.nonfinite():  # a solver on another GPU API counts its own
-                out.append(name)
+            else:
+                count = getattr(s, "nonfinite", None)  # a solver on another GPU API counts its own
+                if callable(count) and count():
+                    out.append(name)
         return out
 
     def stats(self) -> dict:
