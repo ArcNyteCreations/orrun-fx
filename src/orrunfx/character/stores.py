@@ -304,7 +304,12 @@ def nail_sdf(nl: Nail, p: np.ndarray, skin: np.ndarray | None = None) -> np.ndar
         # runs out past the bed's end by the free edge.
         shell = np.abs(np.asarray(skin, np.float64) - (NAIL_GAP + NAIL_THICK / 2)) - NAIL_THICK / 2
         uf = np.where(q[:, 0] > 0, np.maximum(q[:, 0] - (nl.overhang + NAIL_SEAT), 0.0), q[:, 0]) / hl
-        outline = ((np.abs(uf) ** 4 + np.abs(v) ** 4) ** 0.25 - 1.0) * min(hl, hw) + NAIL_SEAT
+        # the free edge narrows as it runs out, as the fingertip under it does (full width it would stand off the
+        # tip's falling sides as a flap)
+        vf = v * (1.0 + 0.6 * np.clip((q[:, 0] - hl) / (nl.overhang + NAIL_SEAT), 0.0, 1.0))
+        outline = ((np.abs(uf) ** 4 + np.abs(vf) ** 4) ** 0.25 - 1.0) * min(hl, hw) + NAIL_SEAT
+        # only the back's skin: past the tip, the read-back skin also has the pad's surface under the outline
+        upper = np.maximum(upper, -(q[:, 2] + 0.5 * nl.radius))
     return np.maximum(np.maximum(shell, outline), upper)
 
 
