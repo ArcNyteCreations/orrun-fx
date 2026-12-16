@@ -247,7 +247,10 @@ class FilmRenderer(SlangRenderer):
         arrays.update(a)
         cam = scene.camera
         self._px = 2.0 * math.tan(math.radians(cam.fov_deg) / 2) / max(int(cam.width), 1)
-        self._flags = {"g_n_hero": self.n_hero, "g_use_passes": self.use_passes, "g_px_angle": self._px}
+        thin = any(m.bsdf is not None and m.bsdf.thin_walled and m.bsdf.transmission_weight > 0
+                   for m in scene.materials)
+        self._flags = {"g_n_hero": self.n_hero, "g_use_passes": self.use_passes, "g_px_angle": self._px,
+                       "g_thin": int(thin)}
 
     def _spectral(self, scene, a: dict, arrays: dict, sss: np.ndarray) -> None:
         """render.py's spectral uploads: reflectance and emitter spectra (sigmoid-polynomial coefficients), the

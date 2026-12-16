@@ -149,16 +149,17 @@ right side forward, cut a fringe, puff the crown, clump the back), 4-core CPU:
 | fringe length | 0.40 of full | ≤ 0.7 |
 | stroke to new fibres (median) | ~0.5 s (0.2 to 0.6 s) | ≤ 0.8 s |
 
-The 100 ms per stroke target for 20k fibres is not met by numpy growth; on a CUDA GPU growth runs in Warp (H3b).
+The 100 ms per stroke target for 20k fibres is not met by numpy growth; on a GPU growth runs in Slang (H3b).
 
 ### H3b: growth on the GPU and brush handling
 
-Built. `hair/grow_wp.py` grows fibres in a Warp kernel, one thread per fibre. It uses the same field (flow,
-crown flow, comb and part strokes tested against a padded box, lift, volume, hang) and the same RK2 steps with
-push-out. The skin is a `wp.Mesh`: exact closest point by BVH, with the smooth vertex normal there. Pushing
-modified points back out and finding the skin normals run on the GPU too. Tips match numpy growth within
-0.08 mm median (test). It runs for mesh skins when a CUDA device is present. On the CPU, numpy stays faster,
-because Warp's CPU launches use one thread. `ORRUNFX_HAIR_WARP=1` forces Warp and `=0` turns it off. The GPU
+Built. `hair/grow_gpu.py` grows fibres in a Slang kernel (`hair/shaders/grow.slang`) on the sims' Vulkan
+device, one thread per fibre. It uses the same field (flow, crown flow, comb and part strokes tested against a
+padded box, lift, volume, hang) and the same RK2 steps with push-out. The skin is a simkit mesh BVH: exact
+closest point, with the smooth vertex normal there. Pushing modified points back out and finding the skin
+normals run on the GPU too. Tips match numpy growth within 0.08 mm median (test, on lavapipe). It runs for mesh
+skins on a hardware Vulkan GPU; without one numpy growth runs. `ORRUNFX_HAIR_GPU=1` forces the GPU path
+(lavapipe included) and `=0` turns it off. The GPU
 gate test (`gpu` marker) checks a median of ≤ 100 ms per stroke for 20k fibres.
 
 Brush handling follows the design authority's review:
@@ -481,10 +482,10 @@ frame and never stored.
   hashed rank is under `f = min(1, (projected root spacing / 0.7 px)^2)`, and a kept fibre widens by `1/f`
   (up to 64x), so the coat covers the same area. A fibre kept far away is also kept close up. A fibre
   budget scales `f` down evenly. Follicles off screen (a view-projection matrix with a margin) are dropped.
-- **Two engines, one result.** One Warp kernel runs on CUDA. It uploads the binding once and reuses its frame
-  buffers, so a frame allocates nothing, and only the made count comes back to the host. numpy works in chunks
-  on CPUs. The two agree to 1e-5 m, and the test runs the kernel on Warp's CPU device.
-  `ORRUNFX_HAIR_WARP` picks the engine as it does for growth.
+- **Two engines, one result.** Slang kernels (`hair/shaders/fur.slang`) run on the sims' Vulkan device. They
+  upload the binding once and replay recorded frame work over reused buffers, so a frame allocates nothing,
+  and only the made count comes back to the host. numpy works in chunks on CPUs. The two agree to 1e-5 m, and
+  the test runs the kernels on lavapipe. `ORRUNFX_HAIR_GPU` picks the engine as it does for growth.
 - **In the app.** The **Fur** node (`hair_fur`) takes guides (a groom or a Fibre Solver) and the skin they grew
   on, posed or not. Its settings are Fibres, Shown fibres, Clump, Frizz, Length jitter, Density map and Seed.
   The wire carries only the shown fibres: an even pick that widens to cover the same skin. The binding is cached

@@ -19,6 +19,10 @@ def include_paths() -> list:
     spec = importlib.util.find_spec("orrunrender")
     if spec is not None and spec.submodule_search_locations:
         out.append(Path(next(iter(spec.submodule_search_locations))) / "slang")
+    else:  # a source checkout without Orrun Render installed (CI test shards): the renderer's own folder
+        src = SHADERS.parents[3] / "experimental" / "orrun-render" / "src" / "orrunrender" / "slang"
+        if src.is_dir():
+            out.append(src)
     return out
 _DEVICE = None
 

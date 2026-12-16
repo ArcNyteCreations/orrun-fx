@@ -35,7 +35,7 @@ STORE_DT = np.dtype([("cell", "<f4"), ("base", "<i4"), ("levels", "<i4"), ("top_
 INST_DT = np.dtype([("store", "<i4"), ("mat", "<i4"), ("nax", "<i4"), ("eps", "<f4"), ("r", "<i4", 4),
                     ("t0", "<i4", 4), ("w2o", "<f4", (3, 4)), ("fx", "<i4", 4)])
 PMAT_DT = np.dtype([(k, "<f4") for k in ("metallic", "roughness", "ior", "spec_level", "transmission", "coat_w",
-                                         "coat_rough", "coat_ior", "sheen_w", "sheen_rough", "pad0", "pad1")])
+                                         "coat_rough", "coat_ior", "sheen_w", "sheen_rough", "thin", "pad1")])
 assert STORE_DT.itemsize == 64 and INST_DT.itemsize == 112 and PMAT_DT.itemsize == 48
 
 
@@ -430,6 +430,7 @@ class SlangRenderer:
         for i, b in enumerate(pms):
             for k, v in zip(PMAT_DT.names[:10], b.scalars()):
                 pm[i][k] = v
+            pm[i]["thin"] = float(getattr(b, "thin_walled", False))
         tints = {}
         for name, key in (("g_p_spec", "specular_tint"), ("g_p_coat", "coat_tint"), ("g_p_sheen", "sheen_tint")):
             t = np.array([getattr(b, key) for b in pms] or [(1.0, 1.0, 1.0)], np.float64)
@@ -471,7 +472,8 @@ class SlangRenderer:
                       "g_ao": 1 if field_ao else 0,
                       "g_filt": G.FILTERS[field_filter or G.FILTER],
                       "g_mm_unit": 1.0e-3 / float(getattr(scene, "unit_scale", 1.0)), "g_px_angle": 0.0,
-                      "g_n_hero": 0, "g_n_inst": len(scene.fields), "g_use_passes": 0}
+                      "g_n_hero": 0, "g_n_inst": len(scene.fields), "g_use_passes": 0,
+                      "g_thin": 0}
         self.flags.update(getattr(self, "_flags", {}))
         self.accum = dev.create_buffer(usage=BUF, element_count=self.width * self.height, struct_size=16)
         self.clear()

@@ -650,15 +650,6 @@ def _prolong(fine: Level, coarse: Level, X: np.ndarray) -> np.ndarray:
     return X[coarse.members[first]]
 
 
-def _warp_ok() -> bool:
-    """Warp importable (it is a dependency, but a broken install falls back to the numpy sweep: same result)."""
-    try:
-        from . import quadmesh_wp  # noqa: F401
-    except Exception:  # noqa: BLE001 - any import failure means numpy
-        return False
-    return True
-
-
 def solve(
     levels: list[Level],
     edge: float,
@@ -667,7 +658,6 @@ def solve(
     seed: int = 0,
     curv: float = 0.1,
     conformal: float = 1.0,
-    kernel: str = "warp",
 ):
     """Cross field Q, position field O and the quad size S per vertex on the finest level."""
     rng = np.random.default_rng(seed)
@@ -712,13 +702,8 @@ def solve(
             O = O - lv.N * _dot(lv.N, O - lv.V)[:, None]
             O = _round4(O, Qs[li], np.cross(lv.N, Qs[li]), lv.V, Ss[li])
             _pin_pos(lv, Qs[li], O, np.arange(len(lv.V)), Ss[li])
-        if kernel == "warp" and _warp_ok():
-            from .quadmesh_wp import Sweeper
-
-            O = Sweeper(lv, [c for c, *_ in graphs[li].sets]).run(Qs[li], O, Ss[li], iters)
-        else:
-            for _ in range(iters):
-                _pos_sweep(lv, graphs[li], Qs[li], O, Ss[li])
+        for _ in range(iters):
+            _pos_sweep(lv, graphs[li], Qs[li], O, Ss[li])
     return Q, O, S0
 
 
@@ -1465,7 +1450,6 @@ def remesh(
     seed: int = 0,
     uv: bool = True,
     conformal: float = 1.0,
-    kernel: str = "warp",
     subdivide: bool | str = "auto",
     log=None,
 ) -> QuadMesh:
@@ -1490,7 +1474,7 @@ def remesh(
         edge = 2 * edge
     t = time.perf_counter()
     levels = hierarchy(d, edge)
-    Q, O, S = solve(levels, edge, model, iters, seed, conformal=conformal, kernel=kernel)
+    Q, O, S = solve(levels, edge, model, iters, seed, conformal=conformal)
     times["fields"] = time.perf_counter() - t
     t = time.perf_counter()
     g = _prune(extract_graph(levels[0], Q, O, S))

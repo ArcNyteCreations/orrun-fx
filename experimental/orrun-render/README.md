@@ -191,6 +191,13 @@ Cycles' Principled Hair (Huang) on the same curves.
   since the lamps phase; gradient/HDRI worlds are not mapped yet, and `apply_look` lists them.
 - **Kernels per scene:** the path tracer is compiled per feature set (hair, subsurface, light passes,
   Principled), so a scene pays only for what it uses.
+- **Thin-walled glass** (`Principled(thin_walled=True)`, OpenPBR's `thin_walled`; film mode only): the surface
+  is a thin shell, such as a nail plate, a film of water or a cornea film. What it transmits goes straight through
+  without bending, and shadow rays pass it weighted by transmission x (1 - Fresnel) x base colour, so skin under
+  a clear nail gets direct light. A solid dielectric only gets that light as caustics, which light sampling can't
+  find. Its reflection is the glass lobe's reflection, with air on both sides (no total internal reflection).
+  `test_film_thin_walled_plate_lets_the_sun_through`: under a clear 2 cm plate the floor keeps about 89% of the
+  sun, against 25% under the same plate as solid glass.
 
 ## What the lamps phase adds: Blender's four lamp kinds
 

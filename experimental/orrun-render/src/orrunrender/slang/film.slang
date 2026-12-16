@@ -217,6 +217,28 @@ int hit_mat(Hit h)
     return R.g_tris[h.prim].w;
 }
 
+static const float THIN_STEP = 1.0e-5;  // past a thin surface before the ray goes on (scene units)
+
+// OpenPBR thin_walled: what a thin transmissive surface hit along d lets straight through (transmission x
+// (1 - Fresnel) x base colour); 0 for every other surface. Path rays pass it with this chance, shadow rays with this
+// weight, so skin under a nail plate gets direct light (a solid dielectric only gets it as caustics).
+Col thin_pass(Hit h, float3 d, float4 lam)
+{
+    if (R.g_thin == 0 || h.kind == 0) return Col(0.0);
+    int m = hit_mat(h);
+    int pid = R.g_mat_pidx[m];
+    if (pid < 0) return Col(0.0);
+    PMat pm = R.g_pmats[pid];
+    if (pm.thin == 0.0 || pm.transmission <= 0.0) return Col(0.0);
+    float f = fresnel_dielectric(abs(dot(h.normal, d)), max(pm.ior, 1.0e-5)).x;
+#if FEAT_SPEC
+    Col tint = refl4(R.g_mat_refl[m].xyz, lam);
+#else
+    Col tint = R.g_mat_albedo[m].xyz;
+#endif
+    return tint * (sat(pm.transmission) * (1.0 - f));
+}
+
 bool roulette(inout Col beta, inout uint rng, int bounce)
 {
     if (bounce >= 3)
@@ -316,6 +338,8 @@ void film_main(uint3 tid: SV_DispatchThreadID)
         float3 skb = float3(0.0);
         float4 epi4 = float4(0.0);
         WalkState wk = (WalkState)0;
+        int thin_hit = 0;  // this path hit is a thin-walled surface that did not pass the ray (reflect only)
+        float t_skip = 0.0;  // how far the ray's origin moved past thin surfaces (triangle queries start at t = 0)
         // the light sample waiting on its shadow ray: c = beta * vtr * f * le * sc
         int nee_on = 0;
         int nee_next = AFTER_LAMB;
@@ -333,9 +357,30 @@ void film_main(uint3 tid: SV_DispatchThreadID)
             if (trace) q = scene_query(ro, rdir, rtmin, rtmax, rshadow);
             trace = false;
             bool next_path = false;  // set: continue the path from (o, d) at the next bounce
+            if (st == ST_PATH) thin_hit = 0;
+            if (st == ST_PATH && R.g_thin != 0 && q.kind != 0)
+            {
+                Col tp = thin_pass(q, rdir, lam);
+                float pp = min(colmax(tp), 1.0);
+                if (pp > 0.0 && randf(rng) < pp)
+                {
+                    beta = beta * tp * (1.0 / pp);
+                    float adv = q.t + THIN_STEP;
+                    ro = ro + rdir * adv;
+                    rtmax = rtmax - adv;
+                    t_skip += adv;
+                    rtmin = 0.0;
+                    trace = true;
+                    continue;
+                }
+                if (pp > 0.0) beta = beta * (1.0 / (1.0 - pp));
+                thin_hit = pp > 0.0 ? 1 : 0;
+            }
             if (st == ST_PATH)
             {
                 h = q;
+                h.t += t_skip;  // measured from the path vertex again
+                t_skip = 0.0;
                 ul = sample4(si, stream_seed(pix, fr.seed, 1 + 2 * bounce));
                 ub = sample4(si, stream_seed(pix, fr.seed, 2 + 2 * bounce));
                 VolEvent vev;
@@ -508,7 +553,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                             pm.roughness = rmv.x;
                             pm.metallic = rmv.y;
                         }
-                        int back = dot(h.normal, d) > 0.0 ? 1 : 0;
+                        int back = thin_hit == 0 && dot(h.normal, d) > 0.0 ? 1 : 0;  // a thin wall has air on both sides
                         #if FEAT_SPEC
                         cl = closures_setup(pm, albedo, refl4(R.g_p_spec[pid].xyz, lam), refl4(R.g_p_coat[pid].xyz, lam),
                                             refl4(R.g_p_sheen[pid].xyz, lam), sssw, n, -d, back);
@@ -516,6 +561,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                         cl = closures_setup(pm, c4(albedo), R.g_p_spec[pid], R.g_p_coat[pid], R.g_p_sheen[pid], sssw, n,
                                             -d, back);
 #endif
+                        cl.thin = thin_hit;
                         n_pick = pm.transmission > 0.0 ? float3(0.0) : n;
                         nee_on = 0;
                         if (any_light)
@@ -555,24 +601,40 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                 {
                     nee_b = beta;
                     rtmin = RAY_EPS;
-                    rshadow = 1;
+                    rshadow = R.g_thin != 0 ? 0 : 1;  // through thin surfaces: nearest hits, one after another
                     trace = nee_on == 1;
                 }
                 continue;
             }
             if (st == ST_NEE)
             {
+                if (nee_on == 1 && q.kind != 0 && R.g_thin != 0)
+                {
+                    Col tp = thin_pass(q, rdir, lam);
+                    if (colmax(tp) > 0.0)
+                    {
+                        nee_b = nee_b * tp;
+                        float adv = q.t + THIN_STEP;
+                        ro = ro + rdir * adv;
+                        rtmax = rtmax - adv;
+                        t_skip += adv;
+                        rtmin = 0.0;
+                        trace = true;
+                        continue;
+                    }
+                }
                 if (nee_on == 1 && q.kind == 0)  // unblocked: tr = 1
                 {
                     float4 vtr = float4(1.0);
 #if FEAT_VOL
-                    vtr = vol_shadow(ro, rdir, rtmax, vcol, vk, randi(rng));
+                    vtr = vol_shadow(ro - rdir * t_skip, rdir, rtmax + t_skip, vcol, vk, randi(rng));
 #endif
                     Col c = nee_b * col4(vtr) * nee_f * nee_le * nee_sc;
                     radiance += c;
                     deposit_c(c, lam, bounce + 1, PASS_EMIT, nee_lg, nee_pd, nee_pg, pix, npix);
                 }
                 nee_on = 0;
+                t_skip = 0.0;
                 if (nee_next == AFTER_VOL)
                 {
 #if FEAT_VOL
@@ -784,7 +846,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                         rdir = ls.wi;
                         rtmin = RAY_EPS;
                         rtmax = ls.dist * (1.0 - 1.0e-4);
-                        rshadow = 1;
+                        rshadow = R.g_thin != 0 ? 0 : 1;
                         nee_b = beta;
                         nee_f = albedo;
                         nee_le = lamp_le_c(ls, lam);

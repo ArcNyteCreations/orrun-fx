@@ -1948,6 +1948,7 @@ dependencies = [
     { name = "pyside6-essentials" },
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
+    { name = "slangpy" },
     { name = "usd-core" },
     { name = "warp-lang" },
 ]
@@ -2014,6 +2015,7 @@ requires-dist = [
     { name = "pyyaml", marker = "extra == 'dev'" },
     { name = "pyyaml", marker = "extra == 'zozo'" },
     { name = "scipy", specifier = ">=1.11" },
+    { name = "slangpy", specifier = "==0.43.1" },
     { name = "tomli", marker = "extra == 'zozo'" },
     { name = "torch", marker = "extra == 'train'", specifier = ">=2.4" },
     { name = "tqdm", marker = "extra == 'zozo'" },

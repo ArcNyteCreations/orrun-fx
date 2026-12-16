@@ -160,7 +160,6 @@
  "src/orrunfx/hair/gate.py": 2,
  "src/orrunfx/hair/groom_gate.py": 1,
  "src/orrunfx/hair/grow.py": 20,
- "src/orrunfx/hair/grow_wp.py": 13,
  "src/orrunfx/hair/nodes.py": 28,
  "src/orrunfx/hair/scales.py": 2,
  "src/orrunfx/hair/solver.py": 34,

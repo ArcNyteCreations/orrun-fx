@@ -34,14 +34,15 @@ else reads that list:
 | `vulkan-loader` | Vulkan-Loader 1.4.336 for Windows, `vulkan-1.dll` (Silk.NET's NuGet build; Khronos publishes no Windows binaries) | `mesa-lavapipe` on PCs with no graphics driver at all, which also lack the loader every GPU driver installs; loaded only when Windows has none (`orrunfx.core.vulkan_backend`) | Apache-2.0 | inside the installer (Windows) | 1.4 MB download, 0.7 MB installed |
 
 Already inside the app or the add-on, so not in the list: Python, NVIDIA Warp, Newton, Qt, numpy, scipy,
-manifold3d (Apache-2.0, exact mesh cuts for fracture), OpenUSD (`usd-core`, Tomorrow Open Source Technology
+manifold3d (Apache-2.0, exact mesh cuts for fracture), SlangPy (`slangpy`, Apache-2.0, with the Slang compiler, Apache-2.0 WITH
+LLVM-exception; about 84 MB: Slang on Vulkan for the renderer, the sims' GPU kit and the mesh queries of
+`orrunfx.unified.meshquery`), OpenUSD (`usd-core`, Tomorrow Open Source Technology
 License 1.0, a modified Apache-2.0: writes the cache export as .usda or .usdc and reads USD files) and
 fTetWild (`pytetwild`, MPL-2.0, fills modeled cloth hardware with tetrahedra; frozen into `orrunfx.exe`), and InsideOut's Anny body data (Apache-2.0 code, CC0 data; it is baked
 into the InsideOut extension zip).
 
-Part of Orrun Render (`experimental/orrun-render`, the renderer moving into the app for rc.1), so not in the list:
-SlangPy (`slangpy`, Apache-2.0, with the Slang compiler, Apache-2.0 WITH LLVM-exception; about 84 MB), which compiles
-and runs the Slang renderer (`orrunrender.slang`) and the sims' GPU kit (`orrunfx.simkit`) on Vulkan; the Vulkan
+The Slang renderer (`orrunrender.slang`, `experimental/orrun-render`) and the sims' GPU kit (`orrunfx.simkit`) run on
+SlangPy (above) on Vulkan; the Vulkan
 driver comes with the graphics driver, and Mesa lavapipe (`mesa-lavapipe` above on Windows) is the software
 fallback. It goes into `orrunfx.exe` with the renderer.
 

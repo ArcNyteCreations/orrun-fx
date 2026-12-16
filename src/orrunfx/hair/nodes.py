@@ -268,11 +268,11 @@ def _paths(ctx, p, roots_g, skin, roots, field, k, nseg, lift, volume, strokes, 
 
 def _skin_normals(field, P: np.ndarray) -> np.ndarray:
     """The skin normal under every path point (on the GPU when fibres grow there)."""
-    from .grow_wp import push_points, wanted
+    from .grow_gpu import push_points, wanted
 
     device = wanted(field.surface)
     if device is not None:
-        return push_points(device, field.surface, P.reshape(-1, 3), -np.inf)[1].reshape(P.shape)
+        return push_points(field.surface, P.reshape(-1, 3), -np.inf)[1].reshape(P.shape)
     return field.surface.query(P.reshape(-1, 3))[1].reshape(P.shape)
 
 

@@ -2850,6 +2850,20 @@ class MainWindow(QMainWindow):
                                             "slower"))  # judges 12-13: say whether you can go on
         except Exception:
             out.append(SS.Check("warn", "Could not check the GPU"))
+        try:  # pictures, the viewport, hair and mesh queries run in Slang on Vulkan; simulations above on CUDA
+            from ..core import vulkan_backend
+
+            vk = vulkan_backend.pick()
+            if vk.kind == "vulkan":
+                out.append(SS.Check("ok", f"Graphics: {vk.adapter} (Vulkan)"))
+            elif vk.kind == "lavapipe":
+                out.append(SS.Check("warn", "No Vulkan GPU. You can carry on: pictures and the viewport are drawn on "
+                                            "the CPU, slower"))
+            else:
+                out.append(SS.Check("warn", "No Vulkan graphics. You can carry on with a simpler viewport; update the "
+                                            "graphics driver for pictures"))
+        except Exception:  # noqa: BLE001 - no SlangPy
+            out.append(SS.Check("warn", "Could not check the graphics"))
         try:
             from ..components import missing_required
 
