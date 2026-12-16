@@ -1,7 +1,9 @@
 # Turns the GitHub Actions runners on Tora's PC into Windows services.
 #
 #   * "obelisk"   (C:\actions-runner)    labels: self-hosted, Windows, X64, local-gpu   (GPU jobs)
-#   * "obelisk-2" (C:\actions-runner-2)  labels: self-hosted, Windows, X64, pc-ci       (CPU CI jobs)
+#   * "obelisk-2" (C:\actions-runner-2)  labels: self-hosted, Windows, X64, pc-ci       (CPU CI jobs, viewport gate)
+#     obelisk-2 then moves into Tora's desktop session with desktop-runner.ps1 (real screen + input); this script
+#     leaves it Disabled as a service once that task exists.
 #
 # Services start at boot without anyone signing in, Windows restarts them if they crash, and a
 # SYSTEM watchdog task starts any runner service that has stopped (checked every 5 minutes).
@@ -184,6 +186,9 @@ $password = $null; $logon = $null
 Say "Crash recovery"
 foreach ($r in $runners) {
     $svc = ServiceName $r
+    if (Get-ScheduledTask -TaskName "GitHubRunner-$($r.Name)-desktop" -ErrorAction SilentlyContinue) {
+        Write-Host "$svc : left Disabled (runs in the desktop session, desktop-runner.ps1)"; continue
+    }
     sc.exe config $svc start= delayed-auto | Out-Null
     sc.exe failure $svc reset= 3600 actions= restart/30000/restart/60000/restart/120000 | Out-Null
     sc.exe failureflag $svc 1 | Out-Null
@@ -216,7 +221,7 @@ foreach ($r in $runners) {
     $lines = @(if (Test-Path $envFile) { Get-Content $envFile | Where-Object { $_ -notmatch '^ACTIONS_RUNNER_HOOK_JOB_STARTED=' } })
     $lines += "ACTIONS_RUNNER_HOOK_JOB_STARTED=$guard"
     Set-Content -Encoding ASCII $envFile $lines
-    Restart-Service (ServiceName $r)  # the runner reads .env when it starts
+    if ((Get-Service (ServiceName $r)).StartType -ne "Disabled") { Restart-Service (ServiceName $r) }  # reads .env at start
     Write-Host "$($r.Name): job hook -> $guard"
 }
 
@@ -233,7 +238,7 @@ if (-not (Get-ScheduledTask -TaskName "GitHubRunners-watchdog" -ErrorAction Sile
 Write-Host "GitHubRunners-watchdog: every 5 minutes as SYSTEM"
 
 # 7. Old logon task is no longer needed once both services run.
-$allUp = -not ($runners | Where-Object { (Get-Service (ServiceName $_)).Status -ne "Running" })
+$allUp = -not ($runners | Where-Object { $s = Get-Service (ServiceName $_); $s.StartType -ne "Disabled" -and $s.Status -ne "Running" })
 if ($allUp) {
     Unregister-ScheduledTask -TaskName $oldTask -Confirm:$false -ErrorAction SilentlyContinue
     Say "Done. Both runners are services and restart themselves."
