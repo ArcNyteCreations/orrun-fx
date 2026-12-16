@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 SKIN_LEVELS = 2  # Loop levels over the ~1.2 mm template: ~0.3 mm triangles, as fine as the hero store's cell
 CUT = -0.045  # the grown skin's mesh ends 4.5 cm up the forearm (past the hero store's 3 cm reach)
 SHEET_LEVELS = 1  # the posing sheet: ~0.65 mm triangles (C3's hand sheet was ~1.1 mm)
+OFF_BONE_REACH = 0.02  # contact after skin is moved off a bone searches this far (the fist check's reach)
 POSE_CARRY = True  # the sheet is posed by the skin field's own carry (see GrownHandPose.sheet_points)
 SHELL_REACH = -0.034  # the shell covers the skin from this far up the forearm (the hero store reaches 3 cm)
 CONTACT_REACH = 0.003  # skin contact is the anatomy's (``envelope``'s owner field): the mesh passes are local
@@ -343,7 +344,7 @@ class GrownHandPose(P.CharacterPose):
         X = m.hand.bone_transforms(hw)
         x = m.hand.carry(m.skin, m.bind, X)
         fixed = m.seam > 0.999
-        self._turns = X  # the sheet takes the skin's measured change with pose (sheet_points)
+        self._turns, self._hw = X, hw  # the sheet takes the skin's measured change with pose (sheet_points)
         x = clear_bones(m.hand, x, m.faces, world=hw, fixed=fixed)
         # the seam band follows its own (unposed) forearm skin
         x = np.where(m.seam[:, None] > 0, m.skin + (x - m.skin) * (1 - m.seam[:, None]), x)
@@ -402,7 +403,14 @@ class GrownHandPose(P.CharacterPose):
             maps = np.stack([turns[b][:3, :] for b in m.hand.bones])
             moved = m.to_world(carry(m.hand, rest, maps))
             full = full + (moved - full) * fade[:, None]
-        return full + _vertex_normals(full, faces) * out[:, None]
+        full = full + _vertex_normals(full, faces) * out[:, None]
+        # the sheet between cage vertices, and the change, may cut into a bone: never thinner than the skin
+        from splatchar.grown.hand import SKIN
+
+        on = fade > 0
+        x = m.to_hand(full[on])
+        full[on] = m.to_world(m.hand.keep_off_bones(x, self._hw, least=SKIN + 0.00005))
+        return full
 
     def pose(self, world: np.ndarray, solver: str = "anatomy", contact: bool = True, device: str | None = None):
         if self.rest_inside is None:  # the forearm past the shell (cap and seam) takes no part in contact
@@ -421,7 +429,40 @@ class GrownHandPose(P.CharacterPose):
                 self.shell.pose(closed[self.keep])
             ps = P.PosedSheet(closed[self.keep], ps.contact, res, ps.iterations + it, ps.solver, closed)
             self.last = ps
+        if ps.closed is not None and getattr(self, "_hw", None) is not None:
+            ps = self._off_bones(ps, contact)
         return ps
+
+    def _off_bones(self, ps, contact: bool):
+        """Contact moves skin without knowing the bones under it (a thumb tip pressed on a finger is pushed into
+        that finger's bone): skin is moved back out to its own thickness over bone, and contact runs again on
+        just what moved, a few rounds."""
+        from splatchar.grown.hand import SKIN
+
+        m = self.model
+        faces = np.asarray(self.surface.faces, np.int64)
+        if getattr(self, "_posable", None) is None:
+            self._posable = m.to_hand(self.surface.points)[:, 0] > SHELL_REACH  # the seam stays as it is
+        on = self._posable
+        closed = ps.closed.copy()
+        res, it = ps.residual, ps.iterations
+        for _ in range(12):
+            x = m.to_hand(closed[on])
+            y = m.hand.keep_off_bones(x, self._hw, least=SKIN + 0.00005)
+            moved = np.zeros(len(closed), bool)
+            moved[on] = np.linalg.norm(y - x, axis=1) > 1e-7
+            if not moved.any():
+                break
+            closed[on] = m.to_world(y)
+            if not contact:
+                break
+            closed, _p, res, it2 = P.resolve_contact(
+                closed, faces, skip=self.rest_inside, reach=OFF_BONE_REACH, only=moved
+            )
+            it += it2
+        self.shell.pose(closed[self.keep])
+        self.last = P.PosedSheet(closed[self.keep], ps.contact, res, it, ps.solver, closed)
+        return self.last
 
 
 def palm_normal_world(model: GrownHandModel) -> np.ndarray:

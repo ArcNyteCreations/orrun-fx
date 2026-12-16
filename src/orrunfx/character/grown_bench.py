@@ -265,6 +265,9 @@ def run(out: Path = OUT, fist: bool = True, shell_map=None) -> dict:
         fist_maps = cp.hand_world(W)
         posed_ctrl = cp.last_ctrl
         rep["containment"]["fist"] = bone_clearance(model, posed_ctrl, fist_maps)
+        sheet = model.to_hand(ps.closed)
+        far = model.to_hand(cp.surface.points)[:, 0] > G.SHELL_REACH  # the seam to the unposed forearm aside
+        rep["containment"]["fist_sheet"] = bone_clearance(model, sheet[far], fist_maps)
         rep["knuckles"] = knuckles(model, model.to_hand(ps.closed), fist_maps)  # the sheet: finer than the cage
         # an independent check with a wide reach (the contact passes search only a few mm): skin anywhere still
         # inside other skin, on the whole closed sheet
