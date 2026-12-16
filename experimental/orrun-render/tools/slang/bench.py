@@ -2,7 +2,7 @@
 """The Slang renderer (Vulkan and D3D12, one source) on the 4090. The Warp renderer it was ported from is retired;
 its pictures are frozen in tests/data/warp_ref (tests/warp_ref.py).
 
-    python bench.py OUT [--apis vulkan,d3d12] [--only flip,film,speed,compile,qt,host,app]
+    python bench.py OUT [--apis vulkan,d3d12] [--only flip,film,speed,compile,qt,host,app,ntc]
 
 - flip: tests/test_slang.py's FR1-FR3 and film cases on this GPU (same seed against the frozen Warp pictures; the
   hardware driver draws the same sample streams as lavapipe), plus FR1 hard/smooth x diffuse/glossy, FR2 tiles,
@@ -19,6 +19,9 @@ its pictures are frozen in tests/data/warp_ref (tests/warp_ref.py).
 - qt: 1080p in a native child QWidget's swapchain, 1 spp a frame (moving camera: accumulation reset each frame).
 - host: SlangPy host costs (frame recording, buffer upload/streaming, BLAS/TLAS builds, instance writes).
 - app: headless render_picture, device rebuild after close (device-lost stand-in).
+- ntc: the neural texture tier (orrunrender.bench.ntc_bench): a full bake of a ~5,000-brick store with the SciFi
+  Helmet's maps (NTC_STORES, default helmet), its quality against half-resolution tiles, scene memory, FLIP of FR1
+  and film renders against full tiles, and 1080p ms/spp full against neural (cooperative vectors and plain loops).
 """
 
 from __future__ import annotations
@@ -570,6 +573,22 @@ def bench_app(apis) -> dict:
     return out
 
 
+def bench_ntc(apis, out: Path) -> list:
+    from orrunrender.bench import ntc_bench as NB
+
+    os.environ.setdefault("ORRUN_NTC_CACHE", str(out / "ntc-cache"))  # a fresh bake, not a cached one
+    rows = []
+    for kind in os.environ.get("NTC_STORES", "helmet").split(","):
+        try:
+            row = NB.run(kind, out, log=lambda s: print(s, flush=True))
+        except Exception as e:  # noqa: BLE001
+            row = {"store": kind, "error": f"{type(e).__name__}: {e}"}
+            traceback.print_exc()
+        log("ntc", row)
+        rows.append(row)
+    return rows
+
+
 def main(argv=None) -> None:
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] == "_compile":
@@ -579,7 +598,7 @@ def main(argv=None) -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("out", type=Path)
     ap.add_argument("--apis", default="vulkan,d3d12")
-    ap.add_argument("--only", default="flip,film,speed,compile,qt,host,app")
+    ap.add_argument("--only", default="flip,film,speed,compile,qt,host,app,ntc")
     a = ap.parse_args(argv)
     a.out.mkdir(parents=True, exist_ok=True)
     apis = a.apis.split(",")
@@ -587,7 +606,7 @@ def main(argv=None) -> None:
     for part in a.only.split(","):
         t0 = time.perf_counter()
         try:
-            report[part] = globals()[f"bench_{part}"](apis, a.out) if part in ("flip", "film") else globals()[f"bench_{part}"](apis)
+            report[part] = globals()[f"bench_{part}"](apis, a.out) if part in ("flip", "film", "ntc") else globals()[f"bench_{part}"](apis)
         except Exception as e:  # noqa: BLE001
             report[part] = {"error": f"{type(e).__name__}: {e}"}
             traceback.print_exc()

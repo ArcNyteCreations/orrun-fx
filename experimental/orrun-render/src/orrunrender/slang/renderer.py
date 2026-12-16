@@ -20,11 +20,14 @@ from pathlib import Path
 import numpy as np
 import slangpy as spy
 
+from . import ntc as NTC
+
 HERE = Path(__file__).resolve().parent
 DEVICE_TYPES = {"vulkan": spy.DeviceType.vulkan, "d3d12": spy.DeviceType.d3d12}
 BUF = spy.BufferUsage.shader_resource | spy.BufferUsage.unordered_access
 AS_IN = spy.BufferUsage.shader_resource | spy.BufferUsage.acceleration_structure_build_input
 DISPATCH_W = 4096
+DISPATCH_BUDGET_S = 0.25  # longest GPU dispatch render() records (the Windows watchdog resets the GPU at 2 s)
 NONE = np.uint32(0xFFFFFFFF)
 MAX_LEVELS = 9  # StoreInfo.child_lo/hi hold levels 1..8
 
@@ -33,7 +36,7 @@ STORE_DT = np.dtype([("cell", "<f4"), ("base", "<i4"), ("levels", "<i4"), ("top_
 INST_DT = np.dtype([("store", "<i4"), ("mat", "<i4"), ("nax", "<i4"), ("eps", "<f4"), ("r", "<i4", 4),
                     ("t0", "<i4", 4), ("w2o", "<f4", (3, 4)), ("fx", "<i4", 4)])
 PMAT_DT = np.dtype([(k, "<f4") for k in ("metallic", "roughness", "ior", "spec_level", "transmission", "coat_w",
-                                         "coat_rough", "coat_ior", "sheen_w", "sheen_rough", "pad0", "pad1")])
+                                         "coat_rough", "coat_ior", "sheen_w", "sheen_rough", "thin", "pad1")])
 assert STORE_DT.itemsize == 64 and INST_DT.itemsize == 112 and PMAT_DT.itemsize == 48
 
 
@@ -193,7 +196,14 @@ class SlangRenderer:
 
     def __init__(self, scene, api: str = "vulkan", device=None, field_normals: str = "smooth",
                  field_seam: float | None = None, field_ao: bool = False, field_filter: str | None = None,
-                 field_lod: bool = False, field_lod_px: float = 1.0):
+                 field_lod: bool = False, field_lod_px: float = 1.0, textures: str = "full",
+                 texture_budget: int | None = None, ntc_settings=None, log=lambda _s: None):
+        """``textures``: the surface tiles' memory tier. "full" (the default): texel tiles, 14 bytes a texel.
+        "neural": every store's colour, roughness/metal, occlusion and normal tiles as neural texture compression
+        (ntc.py; ~0.9 bytes a texel), baked now where the cache has no model (minutes a store). "auto": full unless
+        the texel tiles pass ``texture_budget`` bytes (default ``ORRUN_TEXTURE_BUDGET_MB``, else 2048 MB); then the
+        largest stores that have a cached neural model go neural until under it. Stores still over it without a
+        model are listed in ``ntc_wanted`` (the app bakes them in the background, ntc.model_for)."""
         from orrunrender import field as F
         from orrunrender import field_layout as G
         from orrunrender import field_tiles as FT
@@ -201,6 +211,10 @@ class SlangRenderer:
         from orrunrender.lights import SOBOL_DIRECTIONS
 
         self._check(scene)
+        if textures not in ("full", "neural", "auto"):
+            raise ValueError(f"textures={textures!r}: one of full, neural, auto")
+        if textures == "neural" and not self._ntc_allowed():
+            raise ValueError(f"{type(self).__name__}: no neural texture tier here ({self._ntc_allowed.__doc__})")
         self.api = api
         self.scene = scene
         self.timings: dict[str, float] = {}
@@ -211,6 +225,12 @@ class SlangRenderer:
         self.keep: list = []
         cam = scene.camera
         self.width, self.height = int(cam.width), int(cam.height)
+
+        # -- neural texture tier (ntc.py): which stores' tiles go neural -------------------------------------------
+        t0 = time.perf_counter()
+        self.ntc_models, self.ntc_wanted = self._ntc_pick(scene, textures, texture_budget, ntc_settings, log)
+        self.ntc_mode = NTC.mode_for(dev) if self.ntc_models else 0
+        self.timings["ntc_s"] = time.perf_counter() - t0
 
         # -- bricks, page tables, tiles (host side: numpy packing, then upload) ----------------------------------
         t0 = time.perf_counter()
@@ -288,6 +308,8 @@ class SlangRenderer:
                     continue
                 rs.append(ch.r)
                 t0s.append(tex_n[name])
+                if id(bs) in self.ntc_models:  # neural tier: no texels in VRAM (field.slang ntc_read)
+                    continue
                 tex[name].append(FT.texels(bs, name, 0))
                 tex_n[name] += lv.ntiles * ch.r * ch.r
             st_r[si], st_t0[si] = rs, t0s
@@ -333,6 +355,7 @@ class SlangRenderer:
                     rows += n
         self.n_rows = rows  # every row, coarse levels included
         insts = np.zeros(len(scene.fields), INST_DT)
+        ntc_order = list(self.ntc_models)
         mats = []
         for k, inst in enumerate(scene.fields):
             # FR8: fine stores leave their surface at 0.05 of their smallest world cell (field_layout.EPS_CELLS)
@@ -344,6 +367,8 @@ class SlangRenderer:
             mats.append(m[:3, :])
             insts[k]["store"], insts[k]["mat"] = si, inst.material
             insts[k]["fx"][0] = k
+            if id(inst.bricks) in self.ntc_models:
+                insts[k]["fx"][1] = ntc_order.index(id(inst.bricks)) + 1
             insts[k]["nax"] = int(getattr(inst.bricks.channels.get("normal"), "encoding", "") == "normal-axis")
             insts[k]["r"], insts[k]["t0"] = st_r[si], st_t0[si]
             insts[k]["w2o"] = np.linalg.inv(m)[:3, :]
@@ -390,6 +415,7 @@ class SlangRenderer:
             "g_tex_rm": np.concatenate([rm.ravel(), [0.0]]).astype(np.float16),
             "g_tex_ao": np.concatenate([ao.ravel(), [1.0]]).astype(np.float16),
             "g_tex_nrm": np.concatenate([nrm.ravel(), [0.0]]).astype(np.float16),
+            **NTC.pack([self.ntc_models[k] for k in ntc_order]),
         }
         # materials
         ms = scene.materials
@@ -405,6 +431,7 @@ class SlangRenderer:
         for i, b in enumerate(pms):
             for k, v in zip(PMAT_DT.names[:10], b.scalars()):
                 pm[i][k] = v
+            pm[i]["thin"] = float(getattr(b, "thin_walled", False))
         tints = {}
         for name, key in (("g_p_spec", "specular_tint"), ("g_p_coat", "coat_tint"), ("g_p_sheen", "sheen_tint")):
             t = np.array([getattr(b, key) for b in pms] or [(1.0, 1.0, 1.0)], np.float64)
@@ -446,7 +473,8 @@ class SlangRenderer:
                       "g_ao": 1 if field_ao else 0,
                       "g_filt": G.FILTERS[field_filter or G.FILTER],
                       "g_mm_unit": 1.0e-3 / float(getattr(scene, "unit_scale", 1.0)), "g_px_angle": 0.0,
-                      "g_n_hero": 0, "g_n_inst": len(scene.fields), "g_use_passes": 0}
+                      "g_n_hero": 0, "g_n_inst": len(scene.fields), "g_use_passes": 0,
+                      "g_thin": 0}
         self.flags.update(getattr(self, "_flags", {}))
         self.accum = dev.create_buffer(usage=BUF, element_count=self.width * self.height, struct_size=16)
         self.clear()
@@ -470,6 +498,7 @@ class SlangRenderer:
             self.rt_obj, self._rt_keep = rt_off(dev, prog)
         self.prog = prog
         self.samples = 0
+        self._chunk_cap: int | None = None  # most samples a dispatch, from the first render's timing
         self.seconds = 0.0
 
     def close(self) -> None:
@@ -548,7 +577,69 @@ class SlangRenderer:
         self.keep += blases + [il]
 
     def _program(self):
-        return self.dev.load_program("pt.slang", ["pt_main"])
+        return self.load_program("pt.slang", ["pt_main"])
+
+    # -- programs: every program that reads tiles links the neural tier's mode (field.slang NTC_MODE) ---------------
+    def ntc_constants(self):
+        """The module exporting this renderer's NTC_MODE, or None when no store is neural."""
+        if not self.ntc_mode:
+            return None
+        return self.dev.load_module_from_source(f"ntc_mode_{self.ntc_mode}",
+                                                f"export static const int NTC_MODE = {self.ntc_mode};\n")
+
+    def link(self, modules: list, entries: list):
+        """link_program over ``modules`` (entry points named in the first) with the neural tier's mode."""
+        c = self.ntc_constants()
+        mods = list(modules) + ([c] if c is not None else [])
+        return self.dev.link_program(mods, [modules[0].entry_point(e) for e in entries])
+
+    def load_program(self, file: str, entries: list):
+        if not self.ntc_mode:
+            return self.dev.load_program(file, entries)
+        return self.link([self.dev.load_module(file)], entries)
+
+    def _ntc_pick(self, scene, textures: str, budget, settings, log) -> tuple[dict, list]:
+        """{id(store): NtcModel} for the stores that go neural, and the stores auto wanted neural but found no cached
+        model for."""
+        from orrunrender import field_layout as G
+
+        if textures == "full":
+            return {}, []
+        if not self._ntc_allowed():
+            return {}, []
+        stores, seen, total = [], set(), 0  # candidates (eligible stores) and every store's texel bytes
+        for inst in scene.fields:
+            bs = inst.bricks
+            if id(bs) in seen:
+                continue
+            seen.add(id(bs))
+            lv = bs.levels[0]
+            rs = [bs.channels[n].r for n in G.CHANNELS if n in bs.channels and lv.facing is not None and n in lv.tiles]
+            nbytes = lv.ntiles * max(rs) ** 2 * NTC.TEXEL_BYTES if rs else 0
+            total += nbytes
+            if not NTC.eligible(bs):
+                stores.append((bs, nbytes))
+        if textures == "neural":
+            return {id(bs): NTC.model_for(bs, self.dev, settings, log=log) for bs, _ in stores}, []
+        if budget is None:
+            budget = int(float(os.environ.get("ORRUN_TEXTURE_BUDGET_MB", "") or 2048) * (1 << 20))
+        models, wanted = {}, []
+        for bs, b in sorted(stores, key=lambda x: -x[1]):
+            if total <= budget:
+                break
+            m = NTC.cached(bs, settings)
+            if m is None:
+                wanted.append(bs)
+                continue
+            models[id(bs)] = m
+            total -= b - m.nbytes()
+        if models or wanted:
+            log(f"textures auto: {len(models)} store(s) neural, {len(wanted)} want a bake; tiles {total / 2**20:.0f} MB")
+        return models, wanted
+
+    def _ntc_allowed(self) -> bool:
+        """The neural tier is on for every mode of this renderer."""
+        return True
 
     # -- FR9 shells (as the retired Warp renderer posed them) ---------------------
     def _shell_arrays(self, scene) -> dict:
@@ -710,6 +801,19 @@ class SlangRenderer:
     def render(self, spp: int, seed: int = 0, chunk: int = 16, _image: bool = True) -> np.ndarray | None:
         """Adds ``spp`` samples per pixel and returns the running mean (h, w, 3) float32, row 0 at the top."""
         t0 = time.perf_counter()
+        if self._chunk_cap is None and spp > 1:
+            # one sample alone first, timed: a dispatch must stay well under the OS's GPU watchdog (Windows TDR,
+            # 2 s), which otherwise resets the device and leaves a blank picture. Samples are numbered, so
+            # chunking never changes the result.
+            enc = self.dev.create_command_encoder()
+            self.encode(enc, 1, seed, 1)
+            self.dev.submit_command_buffer(enc.finish())
+            self.dev.wait()
+            t1 = time.perf_counter() - t0
+            self._chunk_cap = max(1, int(DISPATCH_BUDGET_S / max(t1, 1e-6)))
+            self.samples += 1
+            spp -= 1
+        chunk = min(chunk, self._chunk_cap or chunk)
         enc = self.dev.create_command_encoder()
         self.encode(enc, spp, seed, chunk)
         self.dev.submit_command_buffer(enc.finish())

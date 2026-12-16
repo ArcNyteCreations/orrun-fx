@@ -394,12 +394,24 @@ def a_timeline(r, w):
         w.cook_to(r.randint(0, 12))
 
 
+_PROP: list = []
+
+
+def _test_prop() -> Path:
+    """A small textured glTF (orrunfx_gltf), written once per run into a temporary folder."""
+    if not _PROP:
+        from orrunfx_gltf import write_prop
+
+        _PROP.append(write_prop(Path(tempfile.mkdtemp(prefix="monkey-prop-"))))
+    return _PROP[0]
+
+
 def a_window(r, w):
     op = r.choice(["resize", "workspace", "workspace_key", "show", "character", "view", "display", "maximize",
                    "maximize_dock", "pin", "palette", "dock", "repeatable", "components", "updates", "shading",
                    "view_mode_options", "create", "start", "menus", "shelf",
                    "wedge", "save", "solid", "groom", "shader_check", "field_physical", "field_hardware", "field_collider", "field_pick",
-                   "stage", "bake", "grab", "tab_menu", "export"])
+                   "stage", "bake", "grab", "tab_menu", "export", "prop"])
     if op == "grab":  # G: the selection follows the mouse; a click places it, Esc puts it back
         w.grab_selected()
         if w.viewport._grabbing:
@@ -613,6 +625,8 @@ def a_window(r, w):
             w.set_tool("select")
     elif op == "show":  # mesh, surfels or compare, in any workspace
         w.show_buttons[r.choice(list(w.show_buttons))].click()
+    elif op == "prop":  # File > Import Textured Prop with a small textured glTF (no dialog: the path is given)
+        w.import_prop(str(_test_prop()))
     elif op == "character":  # import the test character (once per name), or pick one in the Character area
         if r.random() < 0.5 and HAVE_USD and "TestBody" not in w.engine.scene.object_names():
             w.import_character(str(TEST_BODY))

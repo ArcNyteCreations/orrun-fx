@@ -387,3 +387,35 @@ def test_film_spectral():
     s.environment = (0.2, 0.2, 0.2)
     s.add_volume(Volume(g, color=(0.8, 0.7, 0.6), blackbody=0.5, temperature=1200.0))
     _film("film_spectral_volume", s, spectral=True)
+
+
+def _plate_scene(plate: str):
+    """A white floor under a sun, seen from above, with a 2 cm clear plate 0.3 m over it (none, solid, thin-walled)."""
+    from orrunrender.principled import Principled
+    from orrunrender.scene import Camera, Scene
+
+    s = Scene(camera=Camera(position=(0, -1.5, 3.0), target=(0, 0, 0), fov_deg=20, width=32, height=32),
+              environment=(0.0, 0.0, 0.0), max_bounces=8)
+    s.add_lamp("sun", power=3.0)
+    floor = s.add_material(albedo=(0.8, 0.8, 0.8))
+    s.add_mesh("floor", np.array([[-3, -3, 0], [3, -3, 0], [3, 3, 0], [-3, 3, 0]], float),
+               np.array([[0, 1, 2], [0, 2, 3]]), floor)
+    if plate != "none":
+        glass = s.add_material(albedo=(1.0, 1.0, 1.0), bsdf=Principled(
+            transmission_weight=1.0, roughness=0.05, ior=1.55, thin_walled=plate == "thin"))
+        c = np.array([[x, y, z] for z in (0.3, 0.32) for y in (-0.6, 0.6) for x in (-0.6, 0.6)], float)
+        q = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+        s.add_mesh("plate", c, np.array([t for a, b, cc, d in q for t in ((a, b, cc), (a, cc, d))]), glass)
+    return s
+
+
+def test_film_thin_walled_plate_lets_the_sun_through():
+    """OpenPBR thin_walled: a clear plate over a floor casts a solid dielectric's dark shadow (its light only comes as
+    caustics, which a sun's NEE can't find) unless it is thin-walled; then the floor under it gets nearly all the sun
+    (two Fresnel losses on the camera ray, two on the shadow ray: about 0.83)."""
+    from orrunrender.slang import FilmRenderer
+
+    mid = (slice(12, 20), slice(12, 20))
+    img = {k: FilmRenderer(_plate_scene(k), "vulkan").render(16, seed=3)[mid].mean() for k in ("none", "solid", "thin")}
+    assert img["solid"] < 0.3 * img["none"]
+    assert 0.7 * img["none"] < img["thin"] < 1.0 * img["none"]

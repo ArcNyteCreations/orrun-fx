@@ -1,6 +1,6 @@
 # The Slang renderer (experimental/orrun-render/src/orrunrender/slang) on the local RTX 4090: the FR1-FR6 gates
 # (same seed as the retired Warp renderer's frozen pictures, speed budgets on 10k instances and the film skin ball,
-# cold compile < 60 s; tools/slang/gate.py fails the job), plus 1080p frame in a Qt native surface, SlangPy host
+# cold compile < 60 s, the neural texture tier's quality/speed/look; tools/slang/gate.py fails the job), plus 1080p frame in a Qt native surface, SlangPy host
 # overhead, the app checks (headless render_picture, device rebuild, PyInstaller-frozen app) and the D3D12
 # portability check (printed, not gated: Vulkan ships). The lavapipe software-fallback test is in renderer-tests.
 name: slang-render
@@ -12,27 +12,29 @@ on:
       - experimental/orrun-render/src/orrunrender/slang/**
       - experimental/orrun-render/src/orrunrender/*.py  # the host helpers the Slang renderer imports
       - experimental/orrun-render/tools/slang/**
+      - experimental/orrun-render/src/orrunrender/bench/ntc_bench.py  # the neural texture tier's gate store
       - .github/workflows/slang-render.yml
   pull_request:  # same-repo PRs only (self-hosted runner), see the job's if
     paths:
       - experimental/orrun-render/src/orrunrender/slang/**
       - experimental/orrun-render/src/orrunrender/*.py  # the host helpers the Slang renderer imports
       - experimental/orrun-render/tools/slang/**
+      - experimental/orrun-render/src/orrunrender/bench/ntc_bench.py  # the neural texture tier's gate store
       - .github/workflows/slang-render.yml
   workflow_dispatch:
     inputs:
       only:
         description: "bench.py sections (comma list)"
-        default: "flip,film,speed,compile,qt,host,app"
+        default: "flip,film,speed,compile,qt,host,app,ntc"
       device_loss:
         description: "Also hang a shader past the Windows GPU timeout (driver reset; owner-approved one-offs only)"
         type: boolean
         default: false
       target:
-        description: "obelisk (Windows 4090: everything) or runpod (Linux 4090 pod: Vulkan quality/speed/host/app only)"
+        description: "auto (Obelisk when idle, else a Linux 4090 pod), obelisk (Windows 4090: everything; waits for it) or runpod (Linux 4090 pod: Vulkan quality/speed/host/app only)"
         type: choice
-        options: [obelisk, runpod]
-        default: obelisk
+        options: [auto, obelisk, runpod]
+        default: auto
       checkout_ref:
         description: "Branch or SHA to test (empty: the ref this run was started on)"
         default: ""
@@ -45,6 +47,8 @@ on:
 
 permissions:
   contents: read
+  actions: read  # pick: see which jobs are already queued for Obelisk
+  statuses: write  # gpu_stamp: the GPU result on the tested commit
 
 concurrency:
   # one group per ref and tested checkout: dispatches for different threads run side by side
@@ -55,10 +59,42 @@ env:
   RUNNER_LABEL: runpod-${{ github.run_id }}-${{ github.run_attempt }}
 
 jobs:
-  # target=runpod: this run's own Linux 4090 pod (the gpu-tests pod path, orrunfx.cloud.runpod), when Obelisk
+  # Where the run goes. target=auto (and every push / PR run): Obelisk when it is idle with nothing queued for it,
+  # otherwise (busy, held, switched off) this run's own Linux 4090 pod at once, like gpu-tests (docs/CLOUD_GPU.md).
+  # A run queued for Obelisk that never starts is moved to a pod by the CI doctor (orrunfx.cloud.ci_doctor
+  # "reroute"); target=obelisk runs (Windows-only checks: Qt surface, D3D12, frozen app) always wait for it.
+  pick:
+    if: github.repository == 'ArcNyteCreations/orrun-fx' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      target: ${{ steps.pick.outputs.target }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - id: pick
+        env:
+          TARGET: ${{ inputs.target || 'auto' }}  # typed values reach scripts as env only
+          GH_RUNNER_PAT: ${{ secrets.GH_RUNNER_PAT }}
+          RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
+          GH_ACTIONS_TOKEN: ${{ github.token }}
+          PYTHONPATH: src
+        run: |
+          case "$TARGET" in
+            obelisk|runpod) target="$TARGET" ;;
+            *) if [ -z "$GH_RUNNER_PAT" ] || [ -z "$RUNPOD_API_KEY" ]; then target=obelisk
+               else
+                 got=$(python3 -m orrunfx.cloud.runpod pick --repo "${{ github.repository }}" --local-label local-gpu --kind short || echo local)
+                 case "$got" in cloud) target=runpod ;; *) target=obelisk ;; esac
+               fi ;;
+          esac
+          echo "target=$target" >> "$GITHUB_OUTPUT"
+          echo "::notice::slang-render runs on $target (asked: $TARGET)"
+
+  # target runpod: this run's own Linux 4090 pod (the gpu-tests pod path, orrunfx.cloud.runpod), when Obelisk
   # is held by long jobs. NVIDIA_DRIVER_CAPABILITIES=all in the pod gives the container the Vulkan driver.
   start:
-    if: github.repository == 'ArcNyteCreations/orrun-fx' && inputs.target == 'runpod'
+    needs: pick
+    if: github.repository == 'ArcNyteCreations/orrun-fx' && needs.pick.outputs.target == 'runpod'
     runs-on: ubuntu-latest
     timeout-minutes: 45  # up to 20 min waiting for a pod slot, then pod start + runner wait
     outputs:
@@ -103,10 +139,12 @@ jobs:
         run: python -m orrunfx.cloud.runpod wait-runner --repo "${{ github.repository }}" --label "$RUNNER_LABEL" --timeout 900
 
   measure:
-    needs: start
+    needs: [pick, start]
+    # "(obelisk only)" in the name tells the CI doctor not to move a stuck run to a pod (ci_doctor.reroutable)
+    name: measure${{ inputs.target == 'obelisk' && ' (obelisk only)' || '' }}
     # !cancelled(), never always(): a run cancelled while this job waited for Obelisk still started it with
     # always() and held the 4090 for 3 hours (2026-12-15). A skipped start (target obelisk) still lets it run.
-    if: "!cancelled() && github.repository == 'ArcNyteCreations/orrun-fx' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && (needs.start.result == 'success' || needs.start.result == 'skipped')"
+    if: "!cancelled() && github.repository == 'ArcNyteCreations/orrun-fx' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.pick.result == 'success' && (needs.start.result == 'success' || needs.start.result == 'skipped')"
     runs-on: [self-hosted, "${{ needs.start.outputs.label || 'local-gpu' }}"]
     timeout-minutes: 240
     defaults:
@@ -153,7 +191,7 @@ jobs:
           else PY=$(command -v python3.13 || command -v python3); "$PY" -m venv .svenv; fi
           if [ -x .svenv/Scripts/python.exe ]; then VPY=$PWD/.svenv/Scripts/python.exe; else VPY=$PWD/.svenv/bin/python; fi
           "$VPY" -m pip install -q -U pip
-          "$VPY" -m pip install -q -e "experimental/orrun-render[dev]" flip-evaluator
+          "$VPY" -m pip install -q -e "experimental/orrun-render[dev]" flip-evaluator pillow  # pillow: the ntc gate reads PNG maps
           if [ "$RUNNER_OS" = "Windows" ]; then "$VPY" -m pip install -q "PySide6-Essentials>=6.8" "pyinstaller>=6.10"; fi
           "$VPY" -m pip list 2>/dev/null | grep -i -E "slang|pyside|numpy|flip|scipy|pyinstaller"
           echo "VPY=$VPY" >> "$GITHUB_ENV"
@@ -178,7 +216,11 @@ jobs:
         timeout-minutes: 120
         working-directory: experimental/orrun-render/tools/slang
         env:
-          ONLY: ${{ inputs.only || 'flip,film,speed,compile,qt,host,app' }}  # typed values reach scripts as env only
+          ONLY: ${{ inputs.only || 'flip,film,speed,compile,qt,host,app,ntc' }}  # typed values reach scripts as env only
+          # Linux: flip_evaluator's bundled libgomp and the NVIDIA Vulkan driver both need glibc's optional static TLS
+          # (512 B by default); whichever loads second fails ("cannot allocate memory in static TLS block" or
+          # "Failed to create Vulkan instance"). Ignored on Windows.
+          GLIBC_TUNABLES: glibc.rtld.optional_static_tls=16384
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then APIS=vulkan,d3d12; else APIS=vulkan; ONLY=$(echo "$ONLY" | sed 's/,\?qt//'); fi
           "$VPY" bench.py "$GITHUB_WORKSPACE/slang-out" --apis "$APIS" --only "$ONLY"
@@ -213,7 +255,7 @@ jobs:
       - name: Report
         if: always()
         run: echo "REPORT_JSON $(tr -d '\n' < "$GITHUB_WORKSPACE/slang-out/report.json")" || true
-      - name: FR1 + FR6 film gates (Vulkan)
+      - name: FR1 + FR6 film + neural texture gates (Vulkan)
         if: ${{ !inputs.only && inputs.cmd == '' }}
         run: '"$VPY" experimental/orrun-render/tools/slang/gate.py "$GITHUB_WORKSPACE/slang-out/report.json"'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
@@ -222,6 +264,21 @@ jobs:
           name: slang-render-${{ github.run_id }}
           path: slang-out/
           retention-days: 30
+      - name: Stamp the GPU result on the tested commit (card, driver; orrunfx.cloud.gpu_stamp)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 2
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONPATH: src
+          STATE: ${{ job.status }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}  # a PR run checks out its merge commit, which the PR never shows
+          # only the full gate run is "slang-render"; a thread's own script or a few sections say so
+          CHECK: ${{ inputs.cmd != '' && 'slang-render (thread check)' || inputs.only != '' && format('slang-render ({0})', inputs.only) || 'slang-render' }}
+        run: |
+          # a Linux pod skips the Windows-only parts (Qt surface, D3D12, frozen app): say so, it is not the full gate
+          if [ "$RUNNER_OS" = "Linux" ] && [ "$CHECK" = "slang-render" ]; then CHECK="slang-render (Linux pod, no Windows parts)"; fi
+          "${VPY:-python3}" -m orrunfx.cloud.gpu_stamp --repo "${{ github.repository }}" --sha "${PR_HEAD:-$(git rev-parse HEAD)}" --check "$CHECK" --state "$STATE" --url "$RUN_URL" || true
 
   cleanup:
     needs: [start, measure]

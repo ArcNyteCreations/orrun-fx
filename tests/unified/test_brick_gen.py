@@ -144,7 +144,8 @@ def test_the_chunk_store_round_trips_and_refuses_damage(cube, tmp_path):
     with pytest.raises(ValueError, match="missing"):
         S.load(tmp_path, g.hash())
     chunk = next((tmp_path / "chunks").iterdir())
-    chunk.write_bytes(chunk.read_bytes()[:-1] + b"\x00")
+    raw = chunk.read_bytes()
+    chunk.write_bytes(raw[:-1] + bytes([raw[-1] ^ 0xFF]))  # always a different byte (a chunk can end in 0)
     with pytest.raises(ValueError, match="damaged"):
         S.load(tmp_path, g2.hash())
     with pytest.raises(ValueError, match="sha256"):

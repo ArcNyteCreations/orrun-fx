@@ -14,7 +14,7 @@ Reference readers, each checked against `tests/data/unified/brick-layout/expecte
 |---|---|
 | numpy | `orrunfx.unified.layout` (`BrickIndex.find`, `edge_record`, `build_np`) |
 | Rust | `native/orrunfx-core/src/bricks.rs` (`index`, `Index::find`, `Index::edge_record`) |
-| Warp | `orrunfx.unified.layout_warp` (`ix_find`, `ix_edge_record`, out of line) |
+| Slang | `experimental/orrun-render/src/orrunrender/slang/field.slang` (`ix_find`, `ix_edge_record`) |
 | GLSL | to do in the viewport (the code below; check it against the same vectors) |
 
 ## Arrays
@@ -71,7 +71,7 @@ A corner read (`BrickStore._corner_values`): clamp to the top grid at a dense to
 each brick's 9^3 corners with them filled in (the Rust core does this 20x faster than numpy).
 
 On the GPU, pack every store's arrays into shared buffers with per-store bases (`child_base[l]` for each level's
-rows in one stacked child buffer, as `layout_warp.upload` does) and add the store's level row base to `row`.
+rows in one stacked child buffer, as the Slang renderer's `page_table` does) and add the store's level row base to `row`.
 
 **Streaming (later, on the out-of-core tripwire):** rows stay the store's rows; a resident table maps a row to a
 slot in a GPU brick pool, with NONE meaning "not resident yet, read the coarser level and ask for it".

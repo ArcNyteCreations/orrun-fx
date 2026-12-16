@@ -12,11 +12,13 @@ wp = pytest.importorskip("warp")
 
 SRC = r"""
 import bvh;
+import grid;
 struct P { Mesh* m; float* pts; float* dirs; float* out; int n; float maxd; };
 [[vk::push_constant]] ConstantBuffer<P> pc;
 [shader("compute")][numthreads(64, 1, 1)]
-void query(uint3 t: SV_DispatchThreadID)
+void query(uint3 t_g: SV_GroupID, uint3 t_l: SV_GroupThreadID)
 {
+    uint3 t = uint3(thread_flat(t_g, t_l, 64), 0, 0);
     int i = int(t.x);
     if (i >= pc.n) return;
     Mesh m = *pc.m;
@@ -34,11 +36,13 @@ void query(uint3 t: SV_DispatchThreadID)
 
 BOX_SRC = r"""
 import bvh;
+import grid;
 struct P { Bvh* b; float* pts; uint* out; int n; int pad; };
 [[vk::push_constant]] ConstantBuffer<P> pc;
 [shader("compute")][numthreads(64, 1, 1)]
-void boxes(uint3 t: SV_DispatchThreadID)
+void boxes(uint3 t_g: SV_GroupID, uint3 t_l: SV_GroupThreadID)
 {
+    uint3 t = uint3(thread_flat(t_g, t_l, 64), 0, 0);
     int i = int(t.x);
     if (i >= pc.n) return;
     float3 p = float3(pc.pts[3 * i], pc.pts[3 * i + 1], pc.pts[3 * i + 2]);

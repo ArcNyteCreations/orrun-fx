@@ -97,16 +97,24 @@ def test_level_of_detail_keeps_coverage_nests_and_respects_the_budget(ball):
     assert np.abs(inside.points[:, 0, :2]).max() <= 0.05 + 1e-6
 
 
-def test_warp_kernel_matches_numpy(ball):
-    pytest.importorskip("warp")
+def test_slang_kernels_match_numpy(ball, monkeypatch):
+    monkeypatch.setenv("ORRUNFX_HAIR_GPU", "1")
+    from orrunfx.hair.fur import _device
+
+    if _device(None) is None:
+        pytest.skip("no Vulkan device (not even lavapipe)")
     V, F, guides = ball
     b = bind_fur(V, F, guides, count=3000, seed=5)
     prm = FurParams(clump=0.3, frizz=0.002)
     cam = Camera(eye=(0, -0.6, 0), focal_px=800, budget=1500)
     a = FurMaker(b, F, prm, device="numpy").make(V, guides.grid(), cam)
-    w = FurMaker(b, F, prm, device="cpu").make(V, guides.grid(), cam)
+    mk = FurMaker(b, F, prm, device="gpu")
+    w = mk.make(V, guides.grid(), cam)
     assert np.array_equal(a.fibre, w.fibre) and np.array_equal(a.nearest, w.nearest)
     assert np.abs(a.points - w.points).max() < 1e-5 and np.allclose(a.width, w.width, rtol=1e-5)
+    w2 = mk.make(V * 1.01, guides.grid() * 1.01)  # next frame, no camera: buffers reused, outputs grow
+    a2 = FurMaker(b, F, prm, device="numpy").make(V * 1.01, guides.grid() * 1.01)
+    assert np.array_equal(a2.fibre, w2.fibre) and np.abs(a2.points - w2.points).max() < 1e-5
 
 
 # -- in the graph and the shot ---------------------------------------------------------------------------------
@@ -183,7 +191,7 @@ def test_fur_gate_two_million_on_gpu():
     from orrunfx.hair import fur_gate
 
     res = fur_gate.run(fibres=2_000_000)
-    assert res["device"].startswith("cuda")
+    assert res["device"] == "gpu"
     for name, ok in res["checks"].items():
         if name != "frame":
             assert ok, (name, res)

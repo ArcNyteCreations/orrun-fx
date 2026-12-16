@@ -43,6 +43,7 @@ struct Closures
     float4 col_d;  // colour passes (Cycles' surface_shader_diffuse / _glossy / _transmission): diffuse, sheen, sss
     float4 col_g;  // coat, metal, specular, glass reflection
     float4 col_t;  // glass refraction
+    int thin;      // film's thin-walled remainder: the glass lobe only reflects (what it transmits passed straight)
 };
 
 struct BsdfEval
@@ -562,7 +563,7 @@ BsdfEval closures_eval(Closures c, float3 wo)
         sp += c.s_metal * lb.pdf;
         out_.f_g += c.w_metal * lb.f;
     }
-    if (c.s_glass > 0.0)
+    if (c.s_glass > 0.0 && (c.thin == 0 || cos_no > 0.0))
     {
         Lobe lb = ggx_eval(3, c, c.glass_alpha, c.glass_eta, c.glass_es, wo);
         f += c.w_glass * lb.f;
@@ -645,6 +646,7 @@ BsdfSample closures_sample(Closures c, float4 u)
     else if (k == 3) { alpha = c.glass_alpha; eta = c.glass_eta; es = c.glass_es; wk = c.w_glass; sk = c.s_glass; }
     LobeSample ls = ggx_sample(k, c, alpha, eta, es, float3(u.x, u.y, u.w));
     if (ls.ok == 0) return out_;
+    if (k == 3 && c.thin == 1 && ls.refract == 1) return out_;  // thin-walled: that light already passed straight
     out_.wo = ls.wo;
     out_.refract = ls.refract;
     out_.ok = 1;

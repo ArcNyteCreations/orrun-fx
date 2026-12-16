@@ -514,6 +514,17 @@
    "thickness": 0.0
   }
  },
+ "field_import@1": {
+  "inputs": [],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "detail": 0.75,
+   "path": "",
+   "scale": 1.0
+  }
+ },
  "field_inside@1": {
   "inputs": [
    "field"

@@ -8,6 +8,7 @@
 // key goes to scanned[digit][tile] + its rank among the tile's keys of that digit.
 
 import groupscan;
+import grid;
 
 // --- radix sort ---------------------------------------------------------------------------------------------
 struct SortArgs
@@ -44,8 +45,10 @@ uint sort_n()
 void sort_tiles(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 {
     uint lid = lt.x;
+    uint tile = group_flat(gid);
+    if (tile >= so.tiles) return;  // a group past the last tile (grid.slang): the whole group leaves together
     uint n = sort_n();
-    uint i = gid.x * TILE + lid;
+    uint i = tile * TILE + lid;
     bool live = i < n;
     uint key = live ? so.keys_in[i] : 0xFFFFFFFFu;
     uint val = live ? so.vals_in[i] : 0u;
@@ -70,14 +73,14 @@ void sort_tiles(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     }
     if (dig < 16u) InterlockedAdd(g_cnt[dig], 1u);  // integer: order-independent
     GroupMemoryBarrierWithGroupSync();
-    so.keys_tmp[gid.x * TILE + lid] = key;
-    so.vals_tmp[gid.x * TILE + lid] = val;
+    so.keys_tmp[tile * TILE + lid] = key;
+    so.vals_tmp[tile * TILE + lid] = val;
     if (lid < 16)
     {
-        so.counts[lid * so.tiles + gid.x] = g_cnt[lid];
+        so.counts[lid * so.tiles + tile] = g_cnt[lid];
         uint s = 0;
         for (uint d = 0; d < lid; d++) s += g_cnt[d];
-        so.starts[gid.x * 16 + lid] = s;
+        so.starts[tile * 16 + lid] = s;
     }
 }
 
@@ -85,11 +88,12 @@ void sort_tiles(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 void sort_scatter(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 {
     uint lid = lt.x;
-    uint row = gid.x * TILE + lid;
+    uint tile = group_flat(gid);
+    uint row = tile * TILE + lid;
     if (row >= sort_n()) return;  // tiles hold their live keys first, so rows past n are exactly the dead lanes
     uint key = so.keys_tmp[row];
     uint d = (key >> so.shift) & 15u;
-    uint dst = so.counts[d * so.tiles + gid.x] + lid - so.starts[gid.x * 16 + d];
+    uint dst = so.counts[d * so.tiles + tile] + lid - so.starts[tile * 16 + d];
     so.keys_out[dst] = key;
     so.vals_out[dst] = so.vals_tmp[row];
 }

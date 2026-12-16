@@ -77,22 +77,6 @@ def test_apron_is_the_numpy_apron(store, want):
     assert np.array_equal(want["apron0"], store.apron(0, use_native=False))
 
 
-def test_warp_reader_matches_the_golden_vectors(store, want):
-    wp = pytest.importorskip("warp")
-    from orrunfx.unified import layout_warp as LW
-
-    wp.init()
-    g = LW.upload(LY.index(store, use_native=False), device="cpu")
-    for lv in range(len(store.levels)):
-        rows, at = LW.find(g, lv, want[f"q{lv}"], device="cpu")
-        w = want[f"row{lv}"].astype(np.int64)
-        assert np.array_equal(rows, np.where(w == int(LY.NONE), -1, w)), lv
-        assert np.array_equal(at, want[f"at{lv}"]), lv
-    rec = LW.edge_records(g, want["cells"], device="cpu")
-    w = want["record"].astype(np.int64)
-    assert np.array_equal(rec, np.where(w == int(LY.NONE), -1, w))
-
-
 def test_the_index_refuses_orphans():
     c0 = np.array([[0, 0, 0], [9, 9, 9]], np.int32)
     c1 = np.array([[0, 0, 0]], np.int32)

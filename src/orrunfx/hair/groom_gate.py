@@ -23,8 +23,8 @@ LIMITS = {
     "inside_mm": H1_LIMITS["inside_mm"],
     "follow_deg": H1_LIMITS["follow_deg"],
     "fringe_ratio": 0.7,  # fringe fibres' mean length vs the rest
-    # median seconds from a stroke to new fibres, 20k fibres: 4-core CPU with numpy growth, or a CUDA GPU growing
-    # with the Warp kernel (grow_wp.py)
+    # median seconds from a stroke to new fibres, 20k fibres: 4-core CPU with numpy growth, or a GPU growing
+    # with the Slang kernel (grow_gpu.py)
     "update_s_20k": 0.8,
     "update_s_20k_gpu": 0.1,
 }
@@ -82,7 +82,7 @@ def run(fibres: int = 20_000, length: float = 0.15, seed: int = 0) -> dict:
         e.geometry("groom")
         res["strokes"].append({"brush": s["brush"], "seconds": round(time.perf_counter() - t0, 4)})
     res["update_s"] = float(np.median([s["seconds"] for s in res["strokes"]]))
-    from .grow_wp import wanted
+    from .grow_gpu import wanted
 
     head = e.geometry("head")
     surf = MeshSurface(head.P, head.triangles()[0])
@@ -111,7 +111,7 @@ def run(fibres: int = 20_000, length: float = 0.15, seed: int = 0) -> dict:
         "never inside": res["inside_mm"] >= LIMITS["inside_mm"],
         "follows the field": res["follow_deg"] <= LIMITS["follow_deg"],
         "fringe cut": res["fringe_ratio"] <= LIMITS["fringe_ratio"],
-        "stroke updates fast": res["update_s"] <= LIMITS["update_s_20k_gpu" if res["device"] == "cuda"
+        "stroke updates fast": res["update_s"] <= LIMITS["update_s_20k_gpu" if res["device"] == "gpu"
                                                          else "update_s_20k"] * max(fibres / 20_000, 0.25),
     }
     res["passed"] = all(res["checks"].values())

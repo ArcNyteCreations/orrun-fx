@@ -6,7 +6,15 @@ is still; FR5 brick levels of detail by footprint and a frame-time budget).
 The scene handed to the renderer is built from what the viewport shows: the displayed field node's brick store
 (its full bake, read as the renderer's ``BrickSet`` without a copy of the distances) in the display colour, the
 scene's Look (sun and world; the renderer's Slang core has the sun only for now) and the viewport's camera.
+A field made only of textured imports (Field Import, moved or joined: ``import_nodes.textured_parts``) is drawn
+from the imported stores themselves, with their surface tiles (colour, roughness + metal, occlusion, normals).
 The renderer is made again when the store changes (a new bake), and only re-cameraed when the view moves.
+
+Textures (preference ``render.textures``): "auto" keeps texel tiles until a scene's tiles pass the texture budget,
+then the largest stores with a baked neural model go neural; stores the renderer wants neural but finds no model
+for are baked in the background (:class:`NtcBaker`, on its own device) and the view is made again when one is
+ready (one baker for the app, each bake in its own process). "full" never goes neural; "neural" bakes every
+textured store first.
 
 ``register()`` makes the Rendered button appear (``view_modes.register_renderer``); ``make_viewport`` calls it when
 the Vulkan viewport is the app's view.
@@ -21,9 +29,19 @@ import numpy as np
 STILL_FRAMES = 256  # frames a still view keeps converging before the viewport stops asking for more
 
 
-def brickset_from_store(store):
+def tile_channels(store) -> dict:
+    """The store's tile channels as the renderer's ``field_tiles.TileChannel`` (same codec, size and encoding)."""
+    from orrunrender import field_tiles as FT
+
+    return {k: FT.TileChannel(k, ch.codec, int(ch.r), ch.encoding, tuple(ch.default), width=int(ch.width),
+                              scale=ch.scale, offset=ch.offset)
+            for k, ch in store.tile_channels.items()}
+
+
+def brickset_from_store(store, tiles: bool = True):
     """A U1 BrickStore (``orrunfx.unified.bricks``) as the renderer's ``orrunrender.field.BrickSet``: the same
-    arrays (levels' coords, distances, sharp-edge records), no copies."""
+    arrays (levels' coords, distances, sharp-edge records and, with ``tiles``, level 0's surface tiles), no
+    copies. The renderer shades from level 0's tiles only (coarse levels' hits read level 0's)."""
     from orrunrender import field as F
 
     # U1 grids keep headroom below the object (top0 bricks at the top level, ~1000 level-0 bricks): moved to start
@@ -35,17 +53,24 @@ def brickset_from_store(store):
     for i, lv in enumerate(store.levels):
         if lv.sdf is None:
             continue
-        kw = {}
+        kw: dict = {}
         if i == 0:
             ec, ep = getattr(lv, "edge_cell", None), getattr(lv, "edge_planes", None)
             if ec is not None and len(ec):
                 kw = {"edge_cell": np.asarray(ec), "edge_planes": np.asarray(ep)}
+            if tiles and store.tile_channels and lv.ntiles:
+                kw.update(facing=lv.facing, tile_first=lv.tile_first,
+                          tiles={k: lv.tiles[k] for k in store.tile_channels if k in lv.tiles})
         coord = np.asarray(lv.coord, np.int64) - t0 * (1 << (top_l - i))
         levels.append(F.BrickLevel(coord=coord.astype(np.int32), sdf=lv.sdf, **kw))
     origin = np.asarray(store.origin, np.float64) + t0 * (1 << top_l) * 8 * float(store.cell)
     top = ((0, 0, 0), tuple(int(v) for v in store.top)) if getattr(store, "dense_top", False) and any(store.top) \
         else None
-    return F.BrickSet(cell=float(store.cell), origin=origin, levels=levels, band=float(store.band), top_box=top)
+    chans = tile_channels(store) if tiles and levels and levels[0].facing is not None else {}
+    bs = F.BrickSet(cell=float(store.cell), origin=origin, levels=levels, band=float(store.band), top_box=top,
+                    channels=chans)
+    bs.source_folder = getattr(store, "folder", None)  # the neural bake (NtcBaker) bakes from this saved folder
+    return bs
 
 
 def scene_camera(camera, width: int, height: int):
@@ -77,25 +102,230 @@ def build_scene(lives, look, colour, camera, width: int, height: int):
         notes.append("point, spot and area lamps: not in the Slang renderer yet (sun only)")
     sc.lamps = suns
     lin = tuple(float(c) ** 2.2 for c in colour)
-    sc.materials = [Material(albedo=lin)]
+    sc.materials = [Material(albedo=lin)]  # textured stores: their colour tiles replace it
+    sets: dict[int, object] = {}  # one BrickSet a store, shared by its instances
+    tiled = None  # the textured stores' material: Principled, whose colour, roughness and metal the tiles replace
     for i, live in enumerate(lives):
-        sc.add_field(f"field{i}", brickset_from_store(live.store), material=0)
+        parts = textured(live)
+        if parts is None:
+            sc.add_field(f"field{i}", brickset_from_store(live.store, tiles=False), material=0)
+            continue
+        for j, (st, m) in enumerate(parts):
+            if id(st) not in sets:
+                sets[id(st)] = brickset_from_store(st)
+            if tiled is None:
+                from orrunrender.principled import Principled
+
+                tiled = sc.add_material(albedo=lin, name="tiles", bsdf=Principled())
+            sc.add_field(f"field{i}.{j}", sets[id(st)], material=tiled, matrix=m)
     return sc, notes
 
 
-class RenderedView:
-    """The renderer for one viewport: made per set of stores, re-cameraed per frame."""
+def textured(live) -> list | None:
+    """The textured stores (each with its local-to-world matrix) a traced field is drawn from, or None to draw
+    its own bake. Made once per field."""
+    f = getattr(live, "field", None)
+    if f is None or not hasattr(f, "cached"):
+        return None
 
-    def __init__(self, device):
+    def make():
+        from ...core.import_nodes import store_instances, textured_parts
+
+        parts = textured_parts(f)
+        if parts is None:
+            return None
+        return [x for st, m in parts for x in store_instances(st, m)]
+
+    return f.cached(("textured_parts",), make)
+
+
+class NtcBaker:
+    """Bakes neural texture models for the stores Rendered wants neural (``ntc.model_for``: cached on disk by
+    content), one at a time, each in its own process (``ntc_bake``: SlangPy holds Python's lock while it waits on
+    the GPU, so a bake on a thread would stall the window). One baker serves the app (:func:`shared_baker`): a
+    store is baked once however many views (or rebuilt devices) want it, and leaving Rendered doesn't stop a bake
+    (the model is cached for next time); quitting does. Views keep drawing full textures meanwhile; each view's
+    ``on_baked`` runs on the baker's thread when a model it wanted is in the cache. A store is baked from its
+    saved folder (imports always have one); one only in memory is skipped."""
+
+    def __init__(self):
+        import atexit
+        import threading
+
+        self._lock = threading.Lock()
+        self._queue: list[tuple[str, dict | None, list]] = []
+        self._seen: set[tuple[str, str]] = set()
+        self._running = False  # a thread is draining the queue (set and cleared under the lock)
+        self.proc = None
+        self.baked = 0
+        self.errors: list[str] = []
+        atexit.register(self.stop)  # a bake never outlives the app
+
+    def want(self, stores, settings=None, on_baked=None) -> int:
+        """Queue the stores not queued before (with these settings); returns how many bakes are pending."""
+        import dataclasses
+        import json
+        import threading
+
+        cfg = dataclasses.asdict(settings) if settings is not None else None
+        with self._lock:
+            for bs in stores:
+                folder = getattr(bs, "source_folder", None)
+                if folder is None:
+                    self.errors.append("a store only in memory: no neural bake (save or import it)")
+                    continue
+                k = (str(folder), json.dumps(cfg, sort_keys=True))
+                if k not in self._seen:
+                    self._seen.add(k)
+                    self._queue.append((str(folder), cfg, [on_baked] if on_baked else []))
+            n = len(self._queue) + (1 if self._running else 0)
+            if self._queue and not self._running:
+                self._running = True
+                threading.Thread(target=self._run, name="ntc-bake", daemon=True).start()
+        return n
+
+    def busy(self) -> bool:
+        with self._lock:
+            return self._running
+
+    def stop(self) -> None:
+        with self._lock:
+            self._queue.clear()
+        p = self.proc
+        if p is not None and p.poll() is None:
+            p.kill()
+
+    def _run(self) -> None:
+        import subprocess
+
+        from . import ntc_bake
+
+        while True:
+            with self._lock:
+                if not self._queue:
+                    self._running = False  # under the lock: a want() after this starts a new thread
+                    return
+                folder, cfg, calls = self._queue.pop(0)
+            self.proc = subprocess.Popen(ntc_bake.command(folder, cfg), stdout=subprocess.PIPE,
+                                         stderr=subprocess.PIPE, text=True)
+            out, err = self.proc.communicate()
+            if self.proc.returncode == 0:
+                self.baked += 1
+                for call in calls:
+                    call()
+            else:
+                self.errors.append(f"{folder}: {(err or out).strip().splitlines()[-1:] or ['failed']}")
+
+
+_BAKER: list[NtcBaker] = []
+
+
+def shared_baker() -> NtcBaker:
+    """The app's one neural texture baker."""
+    if not _BAKER:
+        _BAKER.append(NtcBaker())
+    return _BAKER[0]
+
+
+def bake_main(argv: list[str]) -> int:
+    """``ntc_bake``'s body: bake the neural texture model of the store saved at ``argv[0]`` (settings JSON in
+    ``argv[1]``) on this process's own GPU device, into the cache the renderer reads."""
+    import json
+    import sys
+
+    from orrunrender.slang import backend
+    from orrunrender.slang import ntc as NTC
+    from orrunrender.slang.renderer import make_device
+
+    from ...unified.bricks import open_store
+
+    if not argv:
+        print("usage: ntc_bake <store folder> [settings json]", file=sys.stderr)
+        return 2
+    settings = NTC.TrainSettings(**json.loads(argv[1])) if len(argv) > 1 and argv[1] else None
+    bs = brickset_from_store(open_store(argv[0]))
+    b = backend.pick()
+    if not b.usable:
+        print(f"no GPU: {b.reason}", file=sys.stderr)
+        return 1
+    dev = make_device("vulkan", luid=b.luid)
+    try:
+        m = NTC.model_for(bs, dev, settings)
+    finally:
+        dev.close()
+    info = {k: v for k, v in m.info.items() if isinstance(v, (int, float, str))}
+    print("NTC_BAKED " + json.dumps(info), flush=True)
+    return 0
+
+
+def can_bake() -> bool:
+    """Background neural bakes run on hardware GPUs only (lavapipe: hours a store)."""
+    try:
+        from orrunrender.slang import backend
+
+        return backend.pick().kind == "vulkan"
+    except Exception:  # noqa: BLE001
+        return False
+
+
+class RenderedView:
+    """The renderer for one viewport: made per set of stores, re-cameraed per frame. ``textures`` and
+    ``texture_budget`` (bytes) pick the surface tiles' memory tier (the renderer's ``textures``); stores the
+    renderer wants neural are baked in the background (``NtcBaker``) and the view made again when one is ready."""
+
+    def __init__(self, device, textures: str = "auto", texture_budget: int | None = None, ntc_settings=None,
+                 on_baked=None, results=None):
         self.dev = device
         self.sv = None
         self.key = None
         self.notes: list[str] = []
         self.info = None
+        self.textures = textures
+        self.texture_budget = texture_budget
+        self.ntc_settings = ntc_settings
+        self.on_baked = on_baked  # called on the GUI thread (through ``results``, a UiResults) once a bake lands
+        self.results = results  # UiResults: the bake thread's news reaches the window only through it
+        self.baker: NtcBaker | None = None
+        self._stale = False
 
     def drop(self) -> None:
         self.sv = None
         self.key = None
+
+    def set_textures(self, textures: str, budget: int | None = None) -> None:
+        if textures not in ("auto", "full", "neural"):
+            raise ValueError(f"textures={textures!r}: one of auto, full, neural")
+        if (textures, budget) != (self.textures, self.texture_budget):
+            self.textures, self.texture_budget = textures, budget
+            self.drop()
+
+    def model_baked(self) -> None:
+        """A background bake finished (bake thread): on the GUI thread, via UiResults, mark the view stale so
+        the next frame makes it again (picking the model up) and call ``on_baked``. Without ``results`` (tests,
+        headless), it runs inline."""
+        if self.results is not None:
+            self.results.post(self._baked)
+        else:
+            self._baked()
+
+    def _baked(self) -> None:
+        self._stale = True
+        if self.on_baked is not None:
+            self.on_baked()
+
+    def _wants(self) -> None:
+        """Hand the stores the renderer wanted neural (auto, over budget, no model yet) to the baker."""
+        wanted = list(getattr(getattr(self.sv, "r", None), "ntc_wanted", ()) or ())
+        if not wanted:
+            return
+        if not can_bake():
+            self.notes.append(f"textures auto: {len(wanted)} prop(s) over the texture budget stay full (neural "
+                              "bakes need a hardware GPU)")
+            return
+        self.baker = shared_baker()
+        n = self.baker.want(wanted, self.ntc_settings, self.model_baked)
+        if n:
+            self.notes.append(f"textures auto: baking {n} neural texture model(s) in the background")
 
     def encode(self, enc, viewport, width: int, height: int):
         """Record the next path-traced frame of what ``viewport`` shows; returns its RGBA8 texture, or None when
@@ -109,12 +339,18 @@ class RenderedView:
         look = viewport.render_look()
         key = (*(lv.store for lv in lives), look)  # the objects themselves: a freed store's id can come back
         same = self.key is not None and len(key) == len(self.key) and all(a is b for a, b in zip(key, self.key))
+        if self._stale:
+            self._stale, same = False, False
         if self.sv is None or not same:
             from .viewport import _rgb
 
             sc, self.notes = build_scene(lives, look, _rgb("geo.display"), viewport.camera, width, height)
-            self.sv = SlangViewport(sc, device=self.dev, warm=4, exposure=float(getattr(look, "exposure", 0.0)))
+            kw = {"textures": self.textures, "texture_budget": self.texture_budget, "ntc_settings": self.ntc_settings}
+            self.sv = None  # the old renderer's GPU memory goes before the new one's
+            self.sv = SlangViewport(sc, device=self.dev, warm=4, exposure=float(getattr(look, "exposure", 0.0)),
+                                    renderer_kw=kw)
             self.key = key
+            self._wants()
         self.sv.set_camera(scene_camera(viewport.camera, width, height))
         self.info = self.sv.encode(enc)
         return self.sv.image_texture

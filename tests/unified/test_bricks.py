@@ -560,7 +560,6 @@ def test_bc6h_tile_channel_round_trips_a_store(tmp_path):
 def test_mesh_import_uses_the_exact_distance():
     """Orrun Render FR3: the nearest-sample distance (up to a quarter cell off) rippled the field's normals; the
     import's exact BVH distance matches the box's own to float precision, sign included."""
-    pytest.importorskip("warp")
     from orrunfx.unified import materials as M
 
     from test_colour import _cube
@@ -568,7 +567,7 @@ def test_mesh_import_uses_the_exact_distance():
     p = np.random.default_rng(1).uniform(-0.9, 0.9, (5000, 3))
     q = np.abs(p) - 0.5
     want = np.linalg.norm(np.maximum(q, 0), axis=1) + np.minimum(q.max(1), 0)
-    got = M.exact_mesh_distance(_cube(8), "cpu")(p)
+    got = M.exact_mesh_distance(_cube(8))(p)
     np.testing.assert_allclose(got, want, atol=2e-6)
 
 

@@ -17,13 +17,13 @@ is measured, not estimated:
 
 Bytes are per surface brick at brick cell = one texture texel (28 to 36 surface cells a brick, U0's objects), and
 the whole brick (shape + colour + orm + normal) is checked against U0's 1.5 KB target.
-``python -m orrunfx.unified.materials <prop.gltf>``. Nothing in the app uses this.
+``python -m orrunfx.unified.materials <prop.gltf>``. The app's Field Import node brings a prop in with
+:func:`import_parts` (core/import_nodes.py).
 """
 
 from __future__ import annotations
 
 import argparse
-import functools
 import json
 import sys
 import time
@@ -41,12 +41,51 @@ CELLS_PER_BRICK = (28, 36)  # surface cells of an 8x8x8 brick (U0: hard and smoo
 SHAPE_BYTES = 512 + 12 + 8 + 1 + 4  # u8 distance, coord, key, facing mask, first tile (bricks.Level)
 
 
+GLB_MAGIC = 0x46546C67  # "glTF"
+
+
+def _uri(path: Path, uri: str) -> Path:
+    """A glTF's relative file reference, which must stay beside the file (no data: URIs, no climbing out)."""
+    from urllib.parse import unquote
+
+    if uri.startswith("data:") or "://" in uri:
+        raise ValueError(f"{path.name}: embedded or remote resources ({uri[:24]}...) are not read; save the glTF with "
+                         "separate files or as .glb")
+    p = (path.parent / unquote(uri)).resolve()
+    if path.parent.resolve() not in p.parents:
+        raise ValueError(f"{path.name}: {uri!r} points outside the glTF's folder")
+    return p
+
+
+def read_gltf(path: str | Path) -> tuple[dict, list[bytes]]:
+    """A .gltf (JSON + files beside it) or .glb (one binary file) as its JSON and its buffers' bytes."""
+    path = Path(path)
+    raw = path.read_bytes()
+    if len(raw) >= 12 and int.from_bytes(raw[:4], "little") == GLB_MAGIC:
+        if int.from_bytes(raw[4:8], "little") != 2:
+            raise ValueError(f"{path.name}: GLB version {int.from_bytes(raw[4:8], 'little')} (this reads 2)")
+        g, bin_chunk, at = None, b"", 12
+        while at + 8 <= len(raw):
+            n, kind = int.from_bytes(raw[at:at + 4], "little"), raw[at + 4:at + 8]
+            body = raw[at + 8:at + 8 + n]
+            if kind == b"JSON":
+                g = json.loads(body.decode("utf-8"))
+            elif kind == b"BIN\0" and not bin_chunk:
+                bin_chunk = body
+            at += 8 + n + (-n % 4)
+        if g is None:
+            raise ValueError(f"{path.name}: a GLB without its JSON chunk")
+        buffers = [bin_chunk if "uri" not in b else _uri(path, b["uri"]).read_bytes() for b in g.get("buffers", [])]
+        return g, buffers
+    g = json.loads(raw.decode("utf-8"))
+    return g, [_uri(path, b["uri"]).read_bytes() for b in g.get("buffers", [])]
+
+
 def load_maps(path: str | Path) -> dict[str, list[C.Part]]:
     """The prop's triangle parts once per map: base colour, ORM (occlusion R, roughness G, metal B; occlusion
     255 where the material has none) and the normal map, each as the part's ``texture``."""
     path = Path(path)
-    g = json.loads(path.read_text())
-    buffers = [(path.parent / b["uri"]).read_bytes() for b in g["buffers"]]
+    g, buffers = read_gltf(path)
     cache: dict[int, np.ndarray] = {}
 
     def image(tex_index: int | None) -> np.ndarray | None:
@@ -54,7 +93,13 @@ def load_maps(path: str | Path) -> dict[str, list[C.Part]]:
             return None
         src = g["textures"][tex_index]["source"]
         if src not in cache:
-            cache[src] = C.read_image(path.parent / g["images"][src]["uri"])
+            im = g["images"][src]
+            if "bufferView" in im:  # a GLB (or embedded) image: its bytes are in a buffer
+                bv = g["bufferViews"][im["bufferView"]]
+                a = int(bv.get("byteOffset", 0))
+                cache[src] = C.read_image_bytes(buffers[bv["buffer"]][a:a + int(bv["byteLength"])])
+            else:
+                cache[src] = C.read_image(_uri(path, im["uri"]))
         return cache[src]
 
     combos: dict[tuple, np.ndarray] = {}
@@ -370,61 +415,16 @@ def main(argv: list[str] | None = None) -> int:
 
 
 # -- a textured prop as brick stores -------------------------------------------------------------------------------
-def exact_mesh_distance(part: C.Part, device: str | None = None):
-    """The signed distance to a triangle mesh: the closest point on its triangles through a BVH (Warp's
-    ``mesh_query_point_sign_normal``: the sign from the angle-weighted pseudo-normal there, exact for a closed
-    mesh; an open one gets the side it faces). Replaces :func:`mesh_distance`'s nearest surface sample, whose
-    error of up to a quarter cell rippled the normals (Orrun Render FR3: the close-up "weave")."""
-    import warp as wp
+def exact_mesh_distance(part: C.Part):
+    """The signed distance to a triangle mesh (welded): the closest point on its triangles through a BVH
+    (``meshquery``: the compiled core, numpy twin without it; the sign from the angle-weighted pseudo-normal there,
+    exact for a closed mesh; an open one gets the side it faces). Replaces :func:`mesh_distance`'s nearest surface
+    sample, whose error of up to a quarter cell rippled the normals (Orrun Render FR3: the close-up "weave")."""
+    from . import meshsdf
+    from .meshquery import MeshQuery
 
-    wp.init()
-    dev = wp.get_device(device)
-    pts = np.asarray(part.points, np.float64)
-    ctr = 0.5 * (pts.min(0) + pts.max(0))  # mesh and queries both centred in float64, then float32: keeps precision
-    mesh = wp.Mesh(points=wp.array((pts - ctr).astype(np.float32), dtype=wp.vec3, device=dev),
-                   indices=wp.array(np.asarray(part.tris, np.int32).ravel(), dtype=int, device=dev))
-    big = float(np.linalg.norm(pts.max(0) - pts.min(0))) * 4 + 1.0
-
-    return _MeshDistance(mesh, ctr, big, dev)
-
-
-class _MeshDistance:
-    """``exact_mesh_distance``'s callable: holds the Warp mesh (alive as long as the function is) and its centre."""
-
-    def __init__(self, mesh, ctr: np.ndarray, big: float, dev):
-        self.mesh, self.ctr, self.big, self.dev = mesh, ctr, big, dev
-
-    def __call__(self, p: np.ndarray) -> np.ndarray:
-        import warp as wp
-
-        p = np.asarray(p, np.float64)
-        out = np.empty(len(p))
-        for a in range(0, len(p), 4_000_000):
-            q = p[a:a + 4_000_000]
-            qp = wp.array((q - self.ctr).astype(np.float32), dtype=wp.vec3, device=self.dev)
-            d = wp.zeros(len(q), dtype=float, device=self.dev)
-            wp.launch(_kernels(), len(q), [self.mesh.id, qp, self.big, d], device=self.dev)
-            out[a:a + len(q)] = d.numpy()
-        return out
-
-
-@functools.cache
-def _kernels():  # built on first use, so importing this module needs no Warp
-    import warp as wp
-
-    @wp.kernel
-    def mesh_distance_kernel(mesh: wp.uint64, q: wp.array(dtype=wp.vec3), big: float, out: wp.array(dtype=float)):
-        i = wp.tid()
-        p = q[i]
-        r = wp.mesh_query_point_sign_normal(mesh, p, big)
-        # Warp's kernel language: the query result's fields exist on the device type, not in Warp's Python stubs
-        if r.result:  # ty: ignore[missing-attribute]
-            c = wp.mesh_eval_position(mesh, r.face, r.u, r.v)  # ty: ignore[missing-attribute]
-            out[i] = r.sign * wp.length(p - c)  # ty: ignore[missing-attribute]
-        else:
-            out[i] = big
-
-    return mesh_distance_kernel
+    V, T = meshsdf.weld(part.points, part.tris)
+    return MeshQuery(V, T)
 
 
 def mesh_distance(part: C.Part, spacing: float, seed: int = 0):
@@ -542,8 +542,8 @@ def facing_normals(part: C.Part, tri: np.ndarray, bary: np.ndarray, values: np.n
 def part_store(part: C.Part, cell: float, name: str = "", seed: int = 0, use_native: bool | None = None,
                edges: float | None = None):
     """One mesh as a brick store from the exact mesh distance (``meshsdf``): built by the compiled core, or
-    without it by the numpy twin (same bits) for small meshes and Warp's BVH (:func:`exact_mesh_distance`) for
-    big ones. ``edges`` as in ``BrickStore.from_distance`` (None: no sharp-edge cells)."""
+    without it by the numpy twin (same bits) for small meshes and the mesh query's twin (:func:`exact_mesh_distance`)
+    for big ones. ``edges`` as in ``BrickStore.from_distance`` (None: no sharp-edge cells)."""
     from . import bricks as B
     from . import meshsdf
 

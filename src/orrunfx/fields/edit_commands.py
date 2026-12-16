@@ -18,7 +18,7 @@ from . import features as F
 
 EDIT_COMMANDS = ("field_pick", "field_select", "field_features", "field_edit_op", "field_edit_ops", "field_edit_set",
                  "field_edit_repair", "field_edit_key", "field_edit_expand", "field_edit_collapse", "field_measure",
-                 "field_to_cage", "field_cage_import")  # fmt: skip
+                 "field_to_cage", "field_cage_import", "field_import")  # fmt: skip
 EDIT_READS = ("field_pick", "field_select", "field_features", "field_edit_ops", "field_measure")
 HOW = ("loop", "ring", "grow", "shrink", "similar", "linked", "all")
 REPAIRS = ("rebind", "disable", "enable", "move", "remove", "rollback", "clear_rollback")
@@ -36,6 +36,13 @@ def _err(msg: str):
     from ..core.commands import CommandError
 
     return CommandError(msg)
+
+
+def _parts(store) -> list:
+    """A store's own bricks and its assembly's stores (what an import made)."""
+    from ..core.import_nodes import store_instances
+
+    return store_instances(store)
 
 
 def _names(v, what="names") -> list[str]:
@@ -230,6 +237,45 @@ class FieldEditCommands:
 
         self._edit(f"import {os.path.basename(path)} as a cage", change)
         out.update(faces=len(c.faces), verts=len(c.verts))
+        return out
+
+    def field_import(self, path: str, name: str = "", scale: float = 1.0, detail: float = 0.75) -> dict:
+        """Bring a textured prop in as a Field Import node and show it: a .gltf or .glb with PBR textures (base
+        colour, metal + roughness, occlusion, normal map) or a saved brick store folder. The prop is baked into
+        bricks with surface tiles now (minutes for a big prop, then cached), which Rendered shades with.
+        ``scale`` turns the file's units into metres; ``detail`` is tile texels per texture texel. One undo step."""
+        import os
+
+        from ..core import import_nodes as IN
+
+        if not isinstance(path, str) or not path.strip():
+            raise _err("path must be a .gltf or .glb file, or a brick store folder")
+        path = os.path.abspath(os.path.expanduser(path.strip()))  # the node keeps it: a scene opens from anywhere
+        if not (os.path.isdir(path) or path.lower().endswith(IN.EXTS)):
+            raise _err("path must be a .gltf or .glb file, or a brick store folder")
+        if not (os.path.isdir(path) or os.path.isfile(path)):
+            raise _err(f"no file at {path}")
+        for k, v, lo, hi in (("scale", scale, 1e-4, 1e4), ("detail", detail, 0.1, 4.0)):
+            if not (isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi):
+                raise _err(f"{k} must be a number from {lo:g} to {hi:g}")
+        base = os.path.basename(path.rstrip("/\\"))
+        try:
+            st, _key = IN.import_store(path, float(scale), float(detail))
+        except (OSError, ValueError, KeyError, IndexError) as e:
+            raise _err(f"{base}: {e}") from None
+        stem = os.path.splitext(base)[0]
+        nid = name or stem.replace(" ", "_").replace(".", "_") or "prop"
+        out: dict = {"stores": max(1, len(st.refs)),
+                     "tiles": sum(r.levels[0].ntiles for r, _m in _parts(st) if r.levels),
+                     "bricks": sum(len(r.levels[0]) for r, _m in _parts(st) if r.levels)}
+
+        def change(gr):
+            nn = gr.add_node("field_import", gr.unique_id(nid, numbered=False),
+                             {"path": path, "scale": float(scale), "detail": float(detail)})
+            gr.data["display"] = nn
+            out.update(node=nn)
+
+        self._edit(f"import {os.path.basename(path)}", change)
         return out
 
     # -- the op list ----------------------------------------------------------------------------------------

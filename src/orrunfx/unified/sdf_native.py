@@ -15,6 +15,7 @@ with a BLAS matmul and sums with einsum, whose order depends on the CPU (docs/NA
 from __future__ import annotations
 
 import json
+from contextvars import ContextVar
 
 import numpy as np
 
@@ -22,7 +23,12 @@ from ..core import native
 
 SUPPORTED = {"box", "sphere", "cylinder", "torus", "capsule", "cone", "halfspace", "profile", "polyline", "lattice",
              "union", "intersect", "subtract", "morph", "groove", "shell", "offset", "displace", "mirror", "array",
-             "radial", "cage"}
+             "radial", "cage", "external"}
+
+
+BAKE_CELL: ContextVar[float | None] = ContextVar("bake_cell", default=None)
+"""The cell size a brick store is being baked at (set by ``BrickStore.from_field``): shapes whose look depends on
+it read it (an open imported mesh is a shell some cells thick, so every bake sees it)."""
 
 
 def _recipe(model):
@@ -39,6 +45,22 @@ def _xf(t: dict | None):
             "s": float(t.get("scale", 1.0))}
 
 
+def _external_meshes(n: dict) -> list | None:
+    """The triangles behind an ``external`` shape (an import's part meshes), or None."""
+    from splatchar.model.recipe import EXTERNALS
+
+    return getattr(EXTERNALS.get(n["ref"]), "meshes", None) or None
+
+
+def _external_halves(n: dict, count: int) -> list[float]:
+    """Per part mesh of an ``external`` shape: the half thickness it is read as a shell of (open meshes, at the
+    cell being baked: ``core/import_nodes.shell_half``), 0 for closed ones."""
+    from splatchar.model.recipe import EXTERNALS
+
+    fn = getattr(EXTERNALS.get(n["ref"]), "shell_halves", None)
+    return list(fn()) if fn is not None else [0.0] * count
+
+
 def compile_model(model, meshes: list | None = None) -> str | None:
     """The JSON program for a field, or None when it uses a node the core can't evaluate. Cages become "mesh"
     nodes whose (points, triangles) are appended to ``meshes``, to pass beside the program; without a list a
@@ -49,10 +71,23 @@ def compile_model(model, meshes: list | None = None) -> str | None:
     nodes = r.nodes
     if r.root is None or any(n["kind"] not in SUPPORTED for n in nodes.values()):
         return None
-    if meshes is None and any(n["kind"] == "cage" for n in nodes.values()):
+    if meshes is None and any(n["kind"] in ("cage", "external") for n in nodes.values()):
         return None
+    if any(n["kind"] == "external" and not _external_meshes(n) for n in nodes.values()):
+        return None  # an external shape without triangles (a sculpted body): only its own distance reads it
     out: list[dict] = []
     index: dict[str, int] = {}
+    scales: dict[str, float] = {}  # each node's scale to world (its own transform's and its parents')
+
+    def scale_down(nid: str, s: float) -> None:
+        n = nodes[nid]
+        s *= float((n.get("transform") or {}).get("scale", 1.0))
+        scales.setdefault(nid, s)
+        for c in ([n["child"]] if "child" in n else []) + list(n.get("children", ())):
+            if c in nodes:
+                scale_down(c, s)
+
+    scale_down(r.root, 1.0)
 
     def emit(nid: str) -> int:
         if nid in index:  # a node shared by two parents is evaluated by each, as the recipe does
@@ -71,6 +106,20 @@ def compile_model(model, meshes: list | None = None) -> str | None:
             if rnd:  # the recipe's cage is its surface's distance less the round
                 out.append(e)
                 e = {"kind": "offset", "child": len(out) - 1, "amount": rnd}
+        elif k == "external":  # an imported prop: the union of its parts' triangles (core/import_nodes.py)
+            ms = meshes if meshes is not None else []
+            kids = []
+            parts = _external_meshes(n) or []
+            for (V, T), half in zip(parts, _external_halves(n, len(parts)), strict=True):
+                ms.append((np.ascontiguousarray(V, np.float64), np.ascontiguousarray(T, np.int64)))
+                out.append({"kind": "mesh", "mesh": len(ms) - 1, "xf": None})
+                if half > 0:  # an open mesh has no inside: a thin shell around its triangles (half in world units)
+                    out.append({"kind": "shell", "child": len(out) - 1, "half": float(half) / scales.get(nid, 1.0)})
+                kids.append(len(out) - 1)
+            if len(kids) == 1:
+                e = out.pop()
+            else:
+                e = {"kind": "union", "children": kids, "blend": "sharp", "radius": 0.0, "margin": 1e-5}
         elif k == "box":
             half = 0.5 * np.asarray(n["size"], np.float64)
             e.update(half=half.tolist(), r=min(float(n.get("round", 0.0)), float(half.min())))

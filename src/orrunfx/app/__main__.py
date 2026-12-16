@@ -392,6 +392,12 @@ def main(argv: list[str] | None = None) -> int:
         activate()
         install_kernels()
         return livesim.serve()
+    if raw[:1] == ["--ntcbake"]:  # ... and Rendered's background neural texture bakes (vk/ntc_bake.py)
+        from ..components import activate
+        from .vk import ntc_bake
+
+        activate()
+        return ntc_bake.main(raw[1:])
     if raw[:1] == ["--liveflesh"]:  # ... and the Pose tool's live flesh, so it never waits on the window
         from ..components import activate
         from ..core import liveflesh

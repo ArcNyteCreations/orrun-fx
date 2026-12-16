@@ -26,6 +26,7 @@ on:
 
 permissions:
   contents: read
+  statuses: write  # gpu_stamp: the GPU result on the tested commit
 
 concurrency:
   group: vk-viewport-${{ github.ref }}
@@ -34,7 +35,9 @@ concurrency:
 jobs:
   gate:
     if: github.repository == 'ArcNyteCreations/orrun-fx' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: [self-hosted, local-gpu]
+    # obelisk-2 runs in Tora's desktop session (packaging/runners/desktop-runner.ps1): the swapchain and the real
+    # click need an interactive desktop, which a service (session 0) never has. Same PC and GPU as local-gpu.
+    runs-on: [self-hosted, pc-ci]
     timeout-minutes: 45
     defaults:
       run:
@@ -62,3 +65,13 @@ jobs:
           name: vk-viewport
           path: vk-out
           if-no-files-found: warn
+      - name: Stamp the GPU result on the tested commit (card, driver; orrunfx.cloud.gpu_stamp)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 2
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PYTHONPATH: src
+          STATE: ${{ job.status }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}  # a PR run checks out its merge commit, which the PR never shows
+        run: '"${VPY:-python3}" -m orrunfx.cloud.gpu_stamp --repo "${{ github.repository }}" --sha "${PR_HEAD:-$(git rev-parse HEAD)}" --check vk-viewport --state "$STATE" --url "$RUN_URL" || true'
