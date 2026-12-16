@@ -88,6 +88,10 @@ exact to the smoothed surface, box-modelled as in Blender.
 - **Convert to Cage** on a field with no primitive in it (palette or agent `field_to_cage`): F6 remeshes it to
   quads and fits a cage to it. **Import Cage (OBJ)** (`field_cage_import`) brings a low-poly mesh in as a cage; OBJ groups name
   its faces.
+- **Import Textured Prop** (File menu, palette or agent `field_import`) brings a glTF or GLB in as a **Field Import**
+  node: its shape is the exact distance to its triangles, its base colour, roughness + metal, occlusion and normal
+  maps become surface tiles that Rendered shades with (also when the prop is moved or joined to other imports; a cut
+  or blend shows the display colour for now). The first import of a file bakes it, later ones open the cache.
 - The **Field Cage** node takes a cage as JSON or from mesh geometry (crease edges in the point group
   `crease`).
 
@@ -113,7 +117,7 @@ text never drops under 12 px at any UI scale.
 
 The same ops, through the `edit` group: `field_pick`, `field_select`, `field_features`, `field_measure`,
 `field_edit_op`, `field_edit_ops`, `field_edit_set`, `field_edit_repair`, `field_edit_key`, `field_edit_expand`,
-`field_edit_collapse`, `field_to_cage`, `field_cage_import`.
+`field_edit_collapse`, `field_to_cage`, `field_cage_import`, `field_import`.
 
 ```
 field_edit_op(node="hull", op="inset", target="hull.+z", value=0.0, thickness=0.006)   # makes hull_edit
