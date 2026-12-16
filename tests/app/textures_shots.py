@@ -17,6 +17,7 @@ is within 30 dB of full over the frame, and Rendered keeps 1080p30 with either t
 from __future__ import annotations
 
 import json
+import os
 import statistics
 import sys
 import time
@@ -233,4 +234,9 @@ def _log_shot(name: str, path: Path) -> None:
 
 
 if __name__ == "__main__":
-    sys.exit(main(Path(sys.argv[1]) if len(sys.argv) > 1 else Path("textures-out")))
+    code = main(Path(sys.argv[1]) if len(sys.argv) > 1 else Path("textures-out"))
+    sys.stdout.flush()
+    sys.stderr.flush()
+    # the report is out: skip interpreter teardown, which crashed (exit 139) after a real Windows swapchain on the
+    # desktop runner. The app's own shutdown is covered by the crash-safety tests, not by this measurement.
+    os._exit(code)

@@ -84,7 +84,7 @@ jobs:
           path: vk-out
           if-no-files-found: warn
       - name: Stamp the GPU result on the tested commit (card, driver; orrunfx.cloud.gpu_stamp)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && (inputs.script || 'vk_gate') == 'vk_gate' }}  # a textures run is not the gate
         timeout-minutes: 2
         env:
           GITHUB_TOKEN: ${{ github.token }}
