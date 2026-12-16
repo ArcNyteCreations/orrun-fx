@@ -42,7 +42,7 @@ jobs:
             echo "::warning::Could not list the PR's files (GitHub API); building the installer."
             echo "installer=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          if echo "$files" | grep -qE '^(packaging/|pyproject\.toml$|src/orrunfx/app/|src/orrunfx/components/|packages/splatchar/src/|packages/splatchar/pyproject\.toml$|experimental/orrun-render/src/|experimental/orrun-render/pyproject\.toml$|src/orrunfx/__main__\.py$|native/|\.github/workflows/windows-app\.yml$)'; then
+          if echo "$files" | grep -qE '^(packaging/|pyproject\.toml$|src/orrunfx/app/|src/orrunfx/components/|src/orrunfx/simkit/|packages/splatchar/src/|packages/splatchar/pyproject\.toml$|experimental/orrun-render/src/|experimental/orrun-render/pyproject\.toml$|src/orrunfx/__main__\.py$|native/|\.github/workflows/windows-app\.yml$)'; then
             echo "installer=true" >> "$GITHUB_OUTPUT"
           else
             echo "installer=false" >> "$GITHUB_OUTPUT"
@@ -127,6 +127,23 @@ jobs:
           $r | ConvertTo-Json -Depth 5
           if (-not $r.ok) { throw "built app failed its self-test" }
           if ($r.version -ne "${{ steps.v.outputs.app }}") { throw "the built app says version $($r.version), not ${{ steps.v.outputs.app }}" }
+      - name: Self-test again with the bundled lavapipe registered (sims' GPU kit on the CPU)
+        # The runner is elevated with UAC off (runas /trustlevel can't drop it), and the Vulkan loader ignores the
+        # app's VK_ADD_DRIVER_FILES in elevated processes, so the step above skips "simkit". Here the same bundled
+        # lavapipe and Vulkan loader are named in the registry (the loader's system list, read even when elevated),
+        # and the kit must run on them. Users start the app without admin rights, where the app's own setting works.
+        shell: pwsh
+        run: |
+          $icd = "$pwd\dist\orrunfx\components\lavapipe\26.3.1\lvp_icd.x86_64.json"
+          $key = "HKLM:\SOFTWARE\Khronos\Vulkan\Drivers"
+          New-Item -Path $key -Force | Out-Null
+          New-ItemProperty -Path $key -Name $icd -Value 0 -PropertyType DWord -Force | Out-Null
+          try {
+            Start-Process -Wait -FilePath dist\orrunfx\orrunfx.exe -ArgumentList "--self-test","$pwd\selftest-lavapipe.json"
+            $r = Get-Content selftest-lavapipe.json | ConvertFrom-Json
+            $r.checks.simkit | ConvertTo-Json -Depth 5
+            if (-not $r.checks.simkit.ok -or $r.checks.simkit.result.skipped) { throw "simkit did not run on the bundled lavapipe" }
+          } finally { Remove-ItemProperty -Path $key -Name $icd -ErrorAction SilentlyContinue }
       - name: Inno Setup
         shell: pwsh
         run: |
@@ -138,6 +155,21 @@ jobs:
       - name: Build the installer
         shell: pwsh
         run: iscc /DAppVersion=${{ steps.v.outputs.version }} /DFileVersion=${{ steps.v.outputs.file_version }} /DSourceDir=..\dist\orrunfx /DOutputDir=..\dist packaging\orrunfx.iss
+      - name: Size baseline (installer, app folder, biggest parts)
+        # sims off Warp, phase 0 gate 5: the installer's size before Warp/Newton leave and SlangPy carries the sims
+        shell: pwsh
+        run: |
+          $mb = { param($p) [math]::Round(((Get-ChildItem $p -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum) / 1MB, 1) }
+          $setup = Get-ChildItem dist\*setup*.exe | Select-Object -First 1
+          $lines = @("### Installer size baseline", "", "| part | MB |", "|---|---|",
+                     "| installer ($($setup.Name)) | $([math]::Round($setup.Length / 1MB, 1)) |",
+                     "| app folder | $(& $mb 'dist\orrunfx') |")
+          foreach ($p in @("warp", "newton", "slangpy", "torch", "PySide6", "pxr", "orrunrender", "components")) {
+            $hit = Get-ChildItem dist\orrunfx -Recurse -Directory -Filter $p -ErrorAction SilentlyContinue | Select-Object -First 1
+            if ($hit) { $lines += "| $p | $(& $mb $hit.FullName) |" }
+          }
+          $lines | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+          $lines | Write-Output
       - name: SBOM of what the app froze in (CycloneDX, from the build environment)
         # backlog B40. The outside tools the installer bundles are listed in components.toml / docs/COMPONENTS.md.
         shell: bash

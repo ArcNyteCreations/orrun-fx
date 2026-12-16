@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""simkit.vkreplay: a recorded frame runs again on every submit, matches its Warp twin, and is bit-repeatable.
+Runs on lavapipe in CPU CI (renderer-tests installs it) and on any hardware Vulkan adapter."""
+
+import numpy as np
+import pytest
+
+spy = pytest.importorskip("slangpy")
+
+
+@pytest.fixture(scope="module")
+def dev():
+    from orrunfx.simkit import device
+
+    try:
+        return device.sim_device()
+    except RuntimeError as e:
+        pytest.skip(str(e))
+
+
+SRC = r"""
+struct P { uint* ctr; float* x; int n; };
+[[vk::push_constant]] ConstantBuffer<P> pc;
+[shader("compute")][numthreads(64, 1, 1)]
+void step(uint3 t: SV_DispatchThreadID)
+{
+    if (t.x == 0) InterlockedAdd(pc.ctr[0], 1u);
+    if (int(t.x) < pc.n) pc.x[t.x] = pc.x[(t.x + 1) % uint(pc.n)] + 1.0;
+}
+"""
+
+
+def test_resubmit_runs_the_recording_again(dev):
+    import struct
+
+    from orrunfx.simkit.vkreplay import Replay
+
+    use = spy.BufferUsage.shader_resource | spy.BufferUsage.unordered_access
+    ctr = dev.create_buffer(size=4, usage=use, data=np.zeros(1, np.uint32))
+    x = dev.create_buffer(size=4 * 256, usage=use, data=np.zeros(256, np.float32))
+    rp = Replay(dev)
+    k = rp.kernel(dev.load_module_from_source("vkreplay_test", SRC), "step")
+    assert k.pc_size == 20 and k.group == (64, 1, 1)
+    rec = rp.record()
+    for _ in range(50):  # each dispatch reads its neighbour's last value: needs the barrier between dispatches
+        rec.dispatch(k, 256, struct.pack("<QQi", ctr.device_address, x.device_address, 256))
+    rec.end()
+    for _ in range(3):
+        rec.submit()
+    assert int(ctr.to_numpy().view(np.uint32)[0]) == 150  # SlangPy's own command buffers would give 50
+    assert np.all(x.to_numpy().view(np.float32) >= 150.0)
+    assert rec.gpu_ms() >= 0.0
+    rp.close()
+
+
+def test_vbd_shaped_frame_matches_warp_and_repeats(dev):
+    wp = pytest.importorskip("warp")
+    from orrunfx.simkit.vbd_shape import Workload, frame_schedule, warp_kernels
+    from orrunfx.simkit.device import SHADERS
+    from orrunfx.simkit.vkreplay import Replay
+
+    wl = Workload(1)
+    sched = frame_schedule(wl, "tunic")[:600]  # a substep and a bit: every kernel kind, all colours
+    b = wl.slang_buffers(dev)
+    mod = dev.load_module(str(SHADERS / "vbd_shape.slang"))
+    rp = Replay(dev)
+    ks = {"solve": rp.kernel(mod, "solve"), "pass": rp.kernel(mod, "pass_"), "tiny": rp.kernel(mod, "tiny")}
+    assert ks["solve"].pc_size == 80
+    rec = rp.record()
+    for kind, n, off in sched:
+        rec.dispatch(ks[kind], n, wl.push(b, n, off))
+    rec.end()
+    runs = []
+    for _ in range(2):
+        wl.reset_slang(b)
+        rec.submit()
+        runs.append(wl.read_slang(b))
+    rp.close()
+    assert np.array_equal(runs[0], runs[1])  # same recording, same bits
+
+    wp.init()
+    a = wl.warp_arrays("cpu")
+    kern = warp_kernels()
+    for kind, n, off in sched:
+        wp.launch(kern[kind], dim=max(n, 1), inputs=wl.warp_inputs(a, n, off), device="cpu")
+    ref = wl.read_warp(a)
+    moved = np.abs(ref - wl.pos0).max()
+    assert moved > 1e-5  # the frame did something
+    assert np.abs(runs[0] - ref).max() <= 1e-4 * max(1.0, moved) + 1e-6

@@ -388,7 +388,7 @@ def _unpack(archive: Path, staging: Path, rules: dict) -> list[str]:
         return prefix + name if any(fnmatch.fnmatch(name, k) for k in keep) else None
 
     lower = archive.name.lower()
-    if lower.endswith(".zip"):
+    if lower.endswith((".zip", ".nupkg")):  # a NuGet package is a zip
         with zipfile.ZipFile(archive) as z:
             for info in z.infolist():
                 rel = want(info.filename)
