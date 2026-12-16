@@ -461,9 +461,13 @@ class SlangRenderer:
         # the scene block R: written once here, then bound with one call a dispatch
         self.res = dev.create_shader_object(spy.ReflectionCursor(prog)["R"])
         self._fill(spy.ShaderCursor(self.res))
-        # FR4: the real-time block RT (light cache + G-buffer); off for still renders (realtime.RealtimeFrame sets it)
-        from .realtime import rt_off
-        self.rt_obj, self._rt_keep = rt_off(dev, prog)
+        # FR4: the real-time block RT (light cache + G-buffer); off for still renders (realtime.RealtimeFrame sets
+        # it). Film mode's program has none.
+        self.rt_obj, self._rt_keep = None, None
+        if self._has_rt:
+            from .realtime import rt_off
+
+            self.rt_obj, self._rt_keep = rt_off(dev, prog)
         self.prog = prog
         self.samples = 0
         self.seconds = 0.0
@@ -680,6 +684,8 @@ class SlangRenderer:
             cur[k] = v
         cur["g_accum"] = self.accum
         cur["g_dispatch_w"] = DISPATCH_W
+
+    _has_rt = True  # the program declares the FR4 block RT (pt.slang does, film.slang not)
 
     def _bind(self, cur, frame: dict) -> None:
         cur["R"] = self.res

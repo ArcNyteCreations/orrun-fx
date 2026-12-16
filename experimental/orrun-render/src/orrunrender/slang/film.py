@@ -541,6 +541,8 @@ class FilmRenderer(SlangRenderer):
             "n_samples": int(n), "seed": int(seed), "pad0": 0, "pad1": 0,
         }
 
+    _has_rt = False  # film frames have no FR4 real-time block
+
     def _bind(self, cur, frame: dict) -> None:
         cur["R"] = self.res
         cur["g_film"] = frame
