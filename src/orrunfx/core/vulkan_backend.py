@@ -13,6 +13,7 @@ renderer off."""
 from __future__ import annotations
 
 import os
+import sys
 from dataclasses import dataclass
 
 MESA_VENDOR = 0x10005  # VK_VENDOR_ID_MESA: lavapipe / llvmpipe
@@ -53,7 +54,7 @@ ELEVATED = "running as administrator: Vulkan ignores the bundled lavapipe then (
 def is_elevated() -> bool:
     """Windows: is this process running with administrator rights? The Vulkan loader then ignores the driver
     variables (VK_ADD_DRIVER_FILES and the rest, a security rule), so the bundled lavapipe can't be found."""
-    if os.name != "nt":
+    if sys.platform != "win32":
         return False
     import ctypes
 
@@ -63,11 +64,49 @@ def is_elevated() -> bool:
         return False
 
 
+def dll_version(path: str) -> tuple:
+    """Windows: a DLL's file version (major, minor, build, private), () when it has none."""
+    if sys.platform != "win32":
+        return ()
+    import ctypes
+    from ctypes import wintypes
+
+    ver = ctypes.windll.version
+    n = ver.GetFileVersionInfoSizeW(path, None)
+    if not n:
+        return ()
+    buf = ctypes.create_string_buffer(n)
+    if not ver.GetFileVersionInfoW(path, 0, n, buf):
+        return ()
+    p, ln = ctypes.c_void_p(), wintypes.UINT()
+    if not ver.VerQueryValueW(buf, "\\", ctypes.byref(p), ctypes.byref(ln)) or not p.value:
+        return ()
+    ms, ls = ctypes.cast(p.value + 8, ctypes.POINTER(wintypes.DWORD * 2)).contents
+    return (ms >> 16, ms & 0xFFFF, ls >> 16, ls & 0xFFFF)
+
+
+def loaded_loader() -> str:
+    """Windows: path and version of the vulkan-1.dll loaded in this process, for messages."""
+    if sys.platform != "win32":
+        return ""
+    import ctypes
+
+    try:
+        h = ctypes.windll.kernel32.GetModuleHandleW("vulkan-1.dll")
+        if not h:
+            return "none loaded"
+        buf = ctypes.create_unicode_buffer(1024)
+        ctypes.windll.kernel32.GetModuleFileNameW(ctypes.c_void_p(h), buf, 1024)
+        return f"{buf.value} {'.'.join(map(str, dll_version(buf.value)))}"
+    except (AttributeError, OSError) as e:
+        return f"unknown ({e})"
+
+
 def load_vulkan_loader(env=os.environ) -> str:
     """Windows: make sure a Vulkan loader is loaded before SlangPy looks for one. Windows' own (installed by every
     GPU driver) wins; with none, the bundled vulkan-loader component's copy (``ORRUNFX_VULKAN_LOADER``) is loaded
     by full path, and SlangPy's later load of "vulkan-1.dll" gets that module. Returns which one, or ""."""
-    if os.name != "nt":
+    if sys.platform != "win32":
         return ""
     import ctypes
 
@@ -138,5 +177,6 @@ def pick(env=os.environ) -> Backend:
         _PICKED = Backend("none", reason=f"{_PICKED.reason}; lavapipe ICD {icd or 'not set'}"
                                          f"{'' if not icd or os.path.isfile(icd) else ' (missing)'}"
                                          f"{'; no Vulkan loader' if os.name == 'nt' and not loader else ''}"
-                                         f"{'; ' + ELEVATED if icd and is_elevated() else ''}")
+                                         f"{'; ' + ELEVATED if icd and is_elevated() else ''}"
+                                         f"{'; loader ' + loaded_loader() if os.name == 'nt' else ''}")
     return _PICKED

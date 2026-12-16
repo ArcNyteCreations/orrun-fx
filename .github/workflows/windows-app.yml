@@ -142,6 +142,20 @@ jobs:
           if (-not $r) { throw "no report from the self-test run without admin rights" }
           $r.checks.simkit | ConvertTo-Json -Depth 5
           if (-not $r.checks.simkit.ok -or $r.checks.simkit.result.skipped) { throw "simkit did not run on lavapipe without admin rights" }
+      - name: Vulkan loader log of the run without admin rights (on failure)
+        if: failure()
+        shell: pwsh
+        run: |
+          $log = "$pwd\vkloader.log"
+          $env:VK_LOADER_DEBUG = "error,warn,info,driver"
+          $env:ORRUNFX_LAVAPIPE_ICD = "$pwd\dist\orrunfx\components\lavapipe\26.3.1\lvp_icd.x86_64.json"
+          $env:ORRUNFX_VULKAN_LOADER = "$pwd\dist\orrunfx\components\vulkan-loader\1.4.336\vulkan-1.dll"
+          $py = "import os,sys; sys.path.insert(0, 'src'); from orrunfx.core import vulkan_backend as v; print(v.pick())"
+          Set-Content probe.cmd "@python -c `"$py`" > `"$log`" 2>&1"
+          runas /trustlevel:0x20000 "cmd /c $pwd\probe.cmd"
+          Start-Sleep -Seconds 30
+          if (Test-Path $log) { Get-Content $log | Select-Object -Last 120 } else { "no log" }
+          Get-ChildItem C:\Windows\System32\vulkan-1*.dll -ErrorAction SilentlyContinue | Format-List FullName, VersionInfo
       - name: Inno Setup
         shell: pwsh
         run: |
