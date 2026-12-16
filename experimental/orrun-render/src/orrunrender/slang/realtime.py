@@ -1,0 +1,480 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""FR4 on Slang: the real-time viewport frame. ``RealtimeFrame(renderer)`` turns a ``SlangRenderer`` into the
+viewport's frame: per frame it records
+
+1. ``cache_update`` (rt_update.slang): the light cache glued to level-0 brick facings learns a little more light,
+2. ``pt_main`` at 1 sample a pixel with the cache on (pt.slang + rt.slang): the camera's first hit is shaded with
+   the cache's shadowed/unshadowed ratio and cached indirect light, later diffuse hits end on the cache, and the
+   G-buffer (point, normal, albedo, instance) is written,
+3. the denoiser (post.slang: temporal reprojection with motion vectors for moving instances, hot-spot clamp,
+   a-trous), and the AgX display transform into an RGBA8 image the viewport presents.
+
+All of it into one command encoder: nothing comes back to the CPU unless a picture is asked for (``image``).
+A port of orrunrender.cache.FieldCache (layout), render.cache_update_kernel (field sites), denoise.Denoiser and
+display.py; numbers match the Warp renderer within noise (tests/test_slang_realtime.py, lavapipe).
+"""
+
+from __future__ import annotations
+
+import math
+import time
+
+import numpy as np
+import slangpy as spy
+
+from .renderer import BUF, DISPATCH_W
+
+# the Warp renderer's FR4 defaults (cache.py, render.py, denoise.py): one source of truth for both
+FIELD_CELLS = 1 << 18
+FIELD_RES = (8, 4, 2, 1)
+FIELD_GAP = 2.0
+ALPHA_MIN = 0.03
+YOUNG_CNT = 8
+CACHE_RAYS = 4
+STILL_CACHE_WEIGHT = 2  # still camera: the cached image counts as this many full paths per pixel
+INF = np.float32(3.0e38)
+
+
+def _buf(dev, a, struct=None):
+    a = np.ascontiguousarray(a)
+    return dev.create_buffer(usage=BUF, data=a.reshape(-1).view(np.uint8))
+
+
+def _zeros(dev, n, size):
+    """A buffer of n elements of ``size`` bytes, zeroed (a new buffer holds whatever the memory held before)."""
+    n = max(int(n), 1)
+    return dev.create_buffer(usage=BUF, element_count=n, struct_size=size, data=np.zeros(n * size, np.uint8))
+
+
+def _fill_rt(cur, bufs: dict, flags: dict) -> None:
+    for k, v in bufs.items():
+        cur[k] = v
+    for k, v in flags.items():
+        cur[k] = v
+
+
+def rt_off(dev, prog):
+    """The RT block with the cache and G-buffer off, and its buffers: what still renders bind (tiny, never read)."""
+    obj = dev.create_shader_object(spy.ReflectionCursor(prog)["RT"])
+    z4 = _zeros(dev, 1, 16)
+    zi = _buf(dev, np.array([-1, -1], np.int32))
+    bufs = {k: z4 for k in ("e", "ei", "f_cen", "f_s_p", "f_s_n", "f_o2w", "gb_pos", "gb_nrm", "gb_alb")}
+    bufs.update({k: zi for k in ("f_ibase", "f_soff", "f_slot", "f_brick", "f_s_off", "gb_ins")})
+    bufs.update(sus=_zeros(dev, 1, 8), f_split=_buf(dev, np.zeros(2, np.float32)), u_site=_zeros(dev, 1, 8))
+    _fill_rt(spy.ShaderCursor(obj), bufs, {"on": 0, "res": 0, "smooth": 1, "gb_on": 0, "n_sites": 0, "lod_spread": 0.0})
+    return obj, bufs  # keep the buffers with the block
+
+
+def _sheets(depth: np.ndarray, key: np.ndarray, n: int) -> np.ndarray:
+    """cache._sheets: per brick facing, the depth between two sheets (middle of the widest gap > FIELD_GAP)."""
+    split = np.full(n, np.inf, np.float32)
+    if not len(key):
+        return split
+    o = np.lexsort((depth, key))
+    k, dd = key[o], depth[o]
+    same = k[1:] == k[:-1]
+    gap = np.where(same, dd[1:] - dd[:-1], -1.0)
+    best = np.full(n, -1.0)
+    np.maximum.at(best, k[1:], gap)
+    hit = same & (gap == best[k[1:]]) & (gap > FIELD_GAP)
+    split[k[1:][hit]] = 0.5 * (dd[1:][hit] + dd[:-1][hit])
+    return split
+
+
+def surface_samples(r, row0: int, nrows: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """GPU: one surface sample per level-0 cell the surface crosses, in a store's bricks (rows, points, normals)."""
+    dev = r.dev
+    n = nrows * 512
+    if not hasattr(r, "_samp_kernel"):
+        prog = dev.load_program("rt.slang", ["cache_samples"])
+        r._samp_kernel = dev.create_compute_kernel(prog)
+    sp = _zeros(dev, n, 16)
+    sn = _zeros(dev, n, 16)
+    if n:
+        enc = dev.create_command_encoder()
+        with enc.begin_compute_pass() as pe:
+            so = pe.bind_pipeline(r._samp_kernel.pipeline)
+            cur = spy.ShaderCursor(so)
+            cur["R"] = r.res
+            cur["g_samp"]["row0"] = int(row0)
+            cur["g_samp"]["n"] = int(n)
+            cur["g_samp"]["sp"] = sp
+            cur["g_samp"]["sn"] = sn
+            cur["g_samp"]["dispatch_w"] = DISPATCH_W
+            pe.dispatch([DISPATCH_W, (n + DISPATCH_W - 1) // DISPATCH_W, 1])
+        dev.submit_command_buffer(enc.finish())
+        dev.wait()
+    p = sp.to_numpy().view(np.float32).reshape(-1, 4)[:n]
+    q = sn.to_numpy().view(np.float32).reshape(-1, 4)[:n]
+    keep = np.nonzero(p[:, 3] > 0.5)[0]
+    return row0 + keep // 512, p[keep, :3].astype(np.float64), q[keep, :3].astype(np.float64)
+
+
+class CacheLayout:
+    """FieldCache's layout on the Slang side: per store, the surface samples grouped into brick-facing entries."""
+
+    def __init__(self, r, cells: int = FIELD_CELLS, res: int | None = None):
+        st = r.np_store
+        inst_store = r.np_inst["store"].astype(np.int64) if len(r.np_inst) else np.zeros(0, np.int64)
+        n_rows = int(r.n_bricks)
+        nst = len(st)
+        rows0 = [int(st[s]["base"]) for s in range(nst)]
+        nrows = [(rows0[s + 1] if s + 1 < nst else n_rows) - rows0[s] for s in range(nst)]
+        t0 = time.perf_counter()
+        samp = [surface_samples(r, rows0[s], nrows[s]) for s in range(nst)]
+        self.sample_s = time.perf_counter() - t0
+        uses = np.bincount(inst_store, minlength=nst)
+        lay, n_face = [], 0
+        for s, (row, p, nrm) in enumerate(samp):
+            a0 = np.argmax(np.abs(nrm), axis=1) if len(nrm) else np.zeros(0, np.int64)
+            f = 2 * a0 + (nrm[np.arange(len(nrm)), a0] < 0)
+            depth = p[np.arange(len(p)), a0]
+            key = 6 * row + f
+            split = _sheets(depth, key, 6 * n_rows)
+            layer = (depth > split[key]).astype(np.int64)
+            used = np.zeros(6 * n_rows, np.int64)
+            np.maximum.at(used, key, layer + 1)
+            lay.append((f, key, layer, split, used))
+            n_face += int(used.sum()) * int(uses[s])
+        if res is None:
+            res = next((q for q in FIELD_RES if n_face * q * q <= cells), FIELD_RES[-1])
+        self.res = int(res) if n_face else 0
+        rr = max(self.res, 1) ** 2
+        rq = max(self.res, 1)
+        slot = np.full(6 * max(n_rows, 1), -1, np.int64)
+        split_all = np.full(6 * max(n_rows, 1), np.inf, np.float32)
+        cen_all, brick_all, sp_all, sn_all, cnt_all, store_first, store_n = [], [], [], [], [], [], []
+        total = 0
+        for s, ((row, p, nrm), (f, key, layer, split, used)) in enumerate(zip(samp, lay)):
+            keys = np.arange(6 * rows0[s], 6 * (rows0[s] + nrows[s]))
+            u = used[keys]
+            first = np.concatenate([[0], np.cumsum(u * rr)[:-1]]) if len(u) else np.zeros(0, np.int64)
+            slot[keys] = np.where(u > 0, first, -1)
+            split_all[keys] = split[keys]
+            n_ent = int(u.sum()) * rr
+            ax = f // 2
+            uv = np.where((ax == 0)[:, None], p[:, [1, 2]], np.where((ax == 1)[:, None], p[:, [0, 2]], p[:, [0, 1]]))
+            iuv = np.clip(np.floor(uv * (rq / 8.0)).astype(np.int64), 0, rq - 1)
+            ent = slot[key] + layer * rr + iuv[:, 1] * rq + iuv[:, 0]
+            o = np.argsort(ent, kind="stable")
+            cnt = np.bincount(ent, minlength=n_ent)
+            cen = np.stack([np.bincount(ent, weights=p[:, k], minlength=n_ent) for k in range(3)], 1) if n_ent else np.zeros((0, 3))
+            cen /= np.maximum(cnt, 1)[:, None]
+            cen[cnt == 0] = 1.0e30
+            brick = np.zeros(n_ent, np.int64)
+            brick[ent] = row
+            cen_all.append(cen)
+            brick_all.append(brick)
+            cnt_all.append(cnt)
+            sp_all.append(p[o])
+            sn_all.append(nrm[o])
+            store_first.append(total)
+            store_n.append(n_ent)
+            total += n_ent
+        cnt_cat = np.concatenate(cnt_all) if cnt_all else np.zeros(0, np.int64)
+        s_off = np.concatenate([[0], np.cumsum(cnt_cat)]).astype(np.int32)
+        ibase, soff, sites = [], [], []
+        acc = 0
+        for i, s in enumerate(inst_store):
+            ibase.append(acc)
+            soff.append(store_first[s])
+            e = np.nonzero(cnt_all[s] > 0)[0]
+            sites.append(np.stack([np.full(len(e), i), e], 1))
+            acc += store_n[s]
+        self.n_entries = int(acc)
+        self.sites = np.concatenate(sites).astype(np.int32) if sites else np.zeros((0, 2), np.int32)
+        self.n_samples = int(s_off[-1])
+
+        def f4(a):
+            out = np.zeros((max(len(a), 1), 4), np.float32)
+            out[:len(a), :3] = a
+            return out
+
+        self.arrays = {
+            "f_ibase": np.array(ibase or [0], np.int32), "f_soff": np.array(soff or [0], np.int32),
+            "f_slot": slot.astype(np.int32), "f_split": np.minimum(split_all, INF).astype(np.float32),
+            "f_cen": f4(np.concatenate(cen_all) if cen_all else np.zeros((0, 3))),
+            "f_brick": (np.concatenate(brick_all) if brick_all and total else np.zeros(1)).astype(np.int32),
+            "f_s_off": s_off,
+            "f_s_p": f4(np.concatenate(sp_all) if self.n_samples else np.zeros((0, 3))),
+            "f_s_n": f4(np.concatenate(sn_all) if self.n_samples else np.zeros((0, 3))),
+            "u_site": self.sites if len(self.sites) else np.zeros((1, 2), np.int32),
+        }
+
+
+def _cam(camera) -> dict:
+    pos, right, up, fwd = (np.asarray(v, np.float64) for v in camera.basis())
+    th = math.tan(math.radians(camera.fov_deg) / 2)
+    return {"pos": spy.float4(*pos, th), "right": spy.float4(*right, 0.0), "up": spy.float4(*up, 0.0),
+            "fwd": spy.float4(*fwd, 0.0)}
+
+
+class RealtimeFrame:
+    """The viewport's frame on a SlangRenderer: cache update + 1-spp cached path trace + denoise + AgX.
+
+    ``frame()`` records and submits one frame (or ``encode(enc)`` into a caller's encoder, e.g. before a present);
+    ``image()`` reads back the displayed RGBA8, ``linear()`` the denoised radiance. ``move_instance`` moves a field
+    instance (TLAS refit, cache entries travel with it, the denoiser reprojects its pixels)."""
+
+    def __init__(self, renderer, cache_rays: int = CACHE_RAYS, cells: int = FIELD_CELLS, res: int | None = None,
+                 smooth: bool = True, view_weighted: bool = True, max_history: int = 8, passes: int | None = None,
+                 sigma_n: float = 64.0, sigma_p: float = 0.004, sigma_l: float = 0.5, plane_tol: float = 0.01,
+                 hot: float = 2.0, hot_passes: int = 4, view: str = "agx", exposure: float = 0.0):
+        r = self.r = renderer
+        dev = self.dev = r.dev
+        w, h = r.width, r.height
+        t0 = time.perf_counter()
+        self.layout = lay = CacheLayout(r, cells, res)
+        self.cache_rays = int(cache_rays)
+        self.view_weighted = int(view_weighted)
+        bufs = {k: _buf(dev, v) for k, v in lay.arrays.items()}
+        ne = max(lay.n_entries, 1)
+        bufs.update(e=_zeros(dev, ne, 16), ei=_zeros(dev, ne, 16), sus=_zeros(dev, ne, 8))
+        self._o2w = np.zeros((max(len(r.inst_mats), 1) * 3, 4), np.float32)
+        for i, m in enumerate(r.inst_mats):
+            self._o2w[3 * i:3 * i + 3] = m
+        bufs["f_o2w"] = _buf(dev, self._o2w)
+        self.rt_bufs = bufs
+        self.rt = dev.create_shader_object(spy.ReflectionCursor(r.prog)["RT"])
+        self._rt_flags = {"on": 1, "res": lay.res, "smooth": int(smooth), "gb_on": 1, "n_sites": len(lay.sites)}
+        self.setup_s = time.perf_counter() - t0
+        # kernels
+        t0 = time.perf_counter()
+        self.k_update = dev.create_compute_kernel(dev.load_program("rt_update.slang", ["cache_update"]))
+        self.k_post = {e: dev.create_compute_kernel(dev.load_program("post.slang", [e]))
+                       for e in ("temporal", "atrous", "clamp_hot", "remod", "display", "blend")}
+        self.compile_s = time.perf_counter() - t0
+        # denoiser state (denoise.Denoiser defaults)
+        if passes is None:
+            passes = int(np.clip(round(1.5 * math.log2(max(h, 1) / 135.0)) + 2, 1, 7))
+        self.dn = {"max_history": float(max_history), "passes": int(passes), "sigma_n": float(sigma_n),
+                   "sigma_p": float(sigma_p), "sigma_l": float(sigma_l), "plane_tol": float(plane_tol),
+                   "hot": float(hot), "hot_passes": int(hot_passes)}
+        self._ident = np.tile(np.eye(4, dtype=np.float32)[:3], (max(len(r.inst_mats), 1), 1))
+        self._to_prev = _buf(dev, self._ident)
+        self._post_prog = dev.load_program("post.slang", ["temporal"])  # the block's layout lives in it: keep it
+        self.view, self.exposure = view, float(exposure)
+        self.frames = 0
+        self._moved = False
+        self.resize(w, h)
+
+    def resize(self, width: int, height: int) -> None:
+        """New frame size (a widget resize): the per-pixel buffers are made again, the cache and scene stay."""
+        r, dev = self.r, self.dev
+        w, h = max(int(width), 1), max(int(height), 1)
+        npix = w * h
+        r.width, r.height = w, h
+        r.scene.camera.width, r.scene.camera.height = w, h
+        r.accum = _zeros(dev, npix, 16)
+        r.u_sum = _zeros(dev, npix, 16)  # FR5 still view: full paths, kept apart from the cached samples
+        spy.ShaderCursor(r.res)["g_accum"] = r.accum
+        if not hasattr(r, "res_u"):  # the scene block once more, accumulating into u_sum
+            r.res_u = dev.create_shader_object(spy.ReflectionCursor(r.prog)["R"])
+            r._fill(spy.ShaderCursor(r.res_u))  # noqa: SLF001
+        spy.ShaderCursor(r.res_u)["g_accum"] = r.u_sum
+        r.samples = 0
+        for k in ("gb_pos", "gb_nrm", "gb_alb"):
+            self.rt_bufs[k] = _zeros(dev, npix, 16)
+        self.rt_bufs["gb_ins"] = _zeros(dev, npix, 4)
+        cam = r.scene.camera
+        spread = 2.0 * math.tan(math.radians(cam.fov_deg) / 2) / w if r.flags["g_lod"] else 0.0
+        _fill_rt(spy.ShaderCursor(self.rt), self.rt_bufs, dict(self._rt_flags, lod_spread=float(spread)))
+        pb = {k: _zeros(dev, npix, 16) for k in ("h_irr", "h_alb", "h_pos", "h_nrm", "o_irr", "o_alb", "dem", "tmp", "out")}
+        pb["o_mv"] = _zeros(dev, npix, 8)
+        pb["to_prev"] = self._to_prev
+        self.post_bufs = pb
+        self.post = dev.create_shader_object(spy.ReflectionCursor(self._post_prog)["PR"])
+        cur = spy.ShaderCursor(self.post)
+        cur["width"], cur["height"] = w, h
+        cur["accum"] = r.accum
+        cur["u_sum"] = r.u_sum
+        for k in ("gb_pos", "gb_nrm", "gb_alb", "gb_ins"):
+            cur[k] = self.rt_bufs[k]
+        for k, v in pb.items():
+            cur[k] = v
+        self.img = dev.create_texture(format=spy.Format.rgba8_unorm, width=w, height=h,
+                                      usage=spy.TextureUsage.unordered_access | spy.TextureUsage.shader_resource
+                                      | spy.TextureUsage.copy_source)
+        self.prev_cam = None
+        self.u_samples = 0
+
+    # -- scene changes ---------------------------------------------------------------------------------------------
+    def move_instance(self, i: int, matrix) -> None:
+        """Move field instance ``i`` to ``matrix`` (3x4 local -> world). Its cache entries move with it; the denoiser
+        reprojects its pixels by the motion since the last frame."""
+        r = self.r
+        m = np.eye(4)
+        m[:3, :] = np.asarray(matrix, np.float64).reshape(3, 4)
+        old = np.eye(4)
+        old[:3, :] = r.inst_mats[i]
+        # this frame's world -> last frame's world for points of instance i
+        self._ident[3 * i:3 * i + 3] = (old @ np.linalg.inv(m))[:3].astype(np.float32)
+        self._moved = True
+        r.inst_mats[i] = m[:3, :]
+        r.np_inst[i]["w2o"] = np.linalg.inv(m)[:3, :]
+        r.bufs["g_inst"].copy_from_numpy(np.ascontiguousarray(r.np_inst).view(np.uint8))
+        self._o2w[3 * i:3 * i + 3] = m[:3, :]
+        self.rt_bufs["f_o2w"].copy_from_numpy(self._o2w)
+        from .renderer import tlas_instance
+
+        for j, (k, lvl, blas, mask) in enumerate(r.il_entries):  # every level of the instance
+            if k == i:
+                r.il.write(j, tlas_instance(m[:3, :], k, lvl, blas, mask))
+        self._tlas_dirty = True
+
+    def _rebuild_tlas(self, enc) -> None:
+        r = self.r
+        d = spy.AccelerationStructureBuildDesc({"inputs": [r.il.build_input_instances()]})
+        d.flags = spy.AccelerationStructureBuildFlags.prefer_fast_trace
+        if not hasattr(self, "_tlas_scratch"):
+            sizes = self.dev.get_acceleration_structure_sizes(d)
+            self._tlas_scratch = self.dev.create_buffer(size=max(sizes.scratch_size, 256),
+                                                        usage=spy.BufferUsage.unordered_access)
+        enc.build_acceleration_structure(desc=d, dst=r.tlas, src=None, scratch_buffer=self._tlas_scratch)
+
+    def reset(self) -> None:
+        """Drop the denoiser's history (a cut)."""
+        self.prev_cam = None
+
+    # -- one frame -------------------------------------------------------------------------------------------------
+    def _bind_scene(self, cur, frame: dict) -> None:
+        cur["R"] = self.r.res
+        cur["RT"] = self.rt
+        cur["g_frame"] = frame
+
+    def encode(self, enc, seed: int | None = None, update: bool = True, clear: bool = True,
+               rays: int | None = None) -> None:
+        """Record one cached frame: cache update (``update``), 1-spp cached path trace added to the frame's samples
+        (``clear``: start them over, as every moving frame does), denoiser, display."""
+        r = self.r
+        w, h = r.width, r.height
+        seed = self.frames if seed is None else int(seed)
+        if getattr(self, "_tlas_dirty", False):
+            self._rebuild_tlas(enc)
+            self._tlas_dirty = False
+        if self._moved:
+            self._to_prev.copy_from_numpy(self._ident)
+        frame = r._frame(self.frames, 1, seed)  # noqa: SLF001
+        n_sites = len(self.layout.sites)
+        if n_sites and update:
+            with enc.begin_compute_pass() as pe:
+                cur = spy.ShaderCursor(pe.bind_pipeline(self.k_update.pipeline))
+                self._bind_scene(cur, frame)
+                cur["g_upd"]["rays"] = int(rays or self.cache_rays)
+                cur["g_upd"]["seed"] = int(seed) + 15485863
+                cur["g_upd"]["alpha_min"] = ALPHA_MIN
+                cur["g_upd"]["young_cnt"] = YOUNG_CNT
+                cur["g_upd"]["view_w"] = self.view_weighted
+                cur["g_upd"]["cam_pos"] = frame["cam_pos"]
+                cur["g_upd"]["dispatch_w"] = DISPATCH_W
+                pe.dispatch([DISPATCH_W, (n_sites + DISPATCH_W - 1) // DISPATCH_W, 1])
+        if clear:
+            enc.clear_buffer(r.accum)
+            r.samples = 0
+        frame = r._frame(r.samples, 1, seed)  # noqa: SLF001
+        with enc.begin_compute_pass() as pe:
+            cur = spy.ShaderCursor(pe.bind_pipeline(r.kernel.pipeline))
+            self._bind_scene(cur, frame)
+            pe.dispatch([DISPATCH_W, (w * h + DISPATCH_W - 1) // DISPATCH_W, 1])
+        r.samples += 1
+        self._encode_post(enc)
+        self.prev_cam = _cam(r.scene.camera)
+        if self._moved:  # the motion is used once: next frame starts from identity unless moved again
+            self._ident[:] = np.tile(np.eye(4, dtype=np.float32)[:3], (len(self._ident) // 3, 1))
+            self._moved = False
+            self._clear_motion = True
+        elif getattr(self, "_clear_motion", False):
+            self._to_prev.copy_from_numpy(self._ident)
+            self._clear_motion = False
+        self.frames += 1
+
+    def _pass(self, enc, entry: str, **args) -> None:
+        r = self.r
+        base = {"cur": _cam(r.scene.camera), "prev": self.prev_cam or _cam(r.scene.camera),
+                "has_prev": int(self.prev_cam is not None), "inv_spp": 1.0 / max(r.samples, 1), "max_history": self.dn["max_history"],
+                "plane_tol": self.dn["plane_tol"], "step": 1, "sigma_n": self.dn["sigma_n"],
+                "sigma_p": self.dn["sigma_p"], "sigma_l": self.dn["sigma_l"], "hot": self.dn["hot"],
+                "gain": float(2.0 ** self.exposure), "agx": int(self.view == "agx"), "src": 0, "dst": 1, "wide": 1,
+                "wa": 0.0, "wb": 0.0}
+        base.update(args)
+        with enc.begin_compute_pass() as pe:
+            cur = spy.ShaderCursor(pe.bind_pipeline(self.k_post[entry].pipeline))
+            cur["PR"] = self.post
+            cur["g_pass"] = base
+            if entry == "display":
+                cur["g_disp"]["img"] = self.img
+            pe.dispatch([r.width, r.height, 1])
+
+    def _encode_post(self, enc) -> None:
+        DEM, TMP, OUT = 0, 1, 2
+        dn = self.dn
+        self._pass(enc, "temporal")
+        src = DEM
+        if dn["hot"] > 0.0:  # cut hot spots against a wide, luminance-blind blur first (denoise.Denoiser)
+            a, b = DEM, TMP
+            for i in range(dn["hot_passes"]):
+                self._pass(enc, "atrous", src=a, dst=b, step=1 << i, sigma_l=1.0e9)
+                a, b = b, (OUT if i == 0 else a)
+            self._pass(enc, "clamp_hot", wide=a, dst=b)
+            src = b
+        # a-trous ping-pong between the two buffers that aren't src
+        free = [x for x in (DEM, TMP, OUT) if x != src]
+        for i in range(dn["passes"]):
+            dst = free[0] if src != free[0] else free[1]
+            self._pass(enc, "atrous", src=src, dst=dst, step=1 << i)
+            src = dst
+        self._pass(enc, "remod", src=src)
+        self._pass(enc, "display", src=OUT)
+
+    def encode_unbiased(self, enc, seed: int) -> None:
+        """FR5 still view: one full path a pixel (level 0, no cache) into u_sum, then the still blend + display:
+        the cached image counts as STILL_CACHE_WEIGHT full paths, so its bias fades as K / (K + n)."""
+        r = self.r
+        w, h = r.width, r.height
+        if self.u_samples == 0:
+            enc.clear_buffer(r.u_sum)
+        frame = r._frame(self.u_samples, 1, seed)  # noqa: SLF001
+        with enc.begin_compute_pass() as pe:
+            cur = spy.ShaderCursor(pe.bind_pipeline(r.kernel.pipeline))
+            cur["R"] = r.res_u
+            cur["RT"] = r.rt_obj
+            cur["g_frame"] = frame
+            pe.dispatch([DISPATCH_W, (w * h + DISPATCH_W - 1) // DISPATCH_W, 1])
+        self.u_samples += 1
+        k = float(STILL_CACHE_WEIGHT) if r.samples else 0.0
+        n = self.u_samples
+        wa, wb = k / ((k + n) * max(r.samples, 1)), 1.0 / (k + n)
+        self._pass(enc, "blend", wa=wa, wb=wb)
+        self._pass(enc, "display", src=2)
+        self.frames += 1
+
+    def frame(self, seed: int | None = None) -> float:
+        """Record and run one frame; returns its wall time in ms (CPU record + GPU, with a wait)."""
+        t0 = time.perf_counter()
+        enc = self.dev.create_command_encoder()
+        self.encode(enc, seed)
+        self.dev.submit_command_buffer(enc.finish())
+        self.dev.wait()
+        return (time.perf_counter() - t0) * 1e3
+
+    # -- read back -------------------------------------------------------------------------------------------------
+    def image(self) -> np.ndarray:
+        """The displayed frame, (h, w, 4) uint8 RGBA, row 0 at the top."""
+        return self.img.to_numpy().reshape(self.r.height, self.r.width, 4)
+
+    def linear(self) -> np.ndarray:
+        """The denoised radiance, (h, w, 3) float32 linear Rec.709."""
+        a = self.post_bufs["out"].to_numpy().view(np.float32).reshape(self.r.height, self.r.width, 4)
+        return a[..., :3].copy()
+
+    def noisy(self) -> np.ndarray:
+        """This frame's 1-spp cached radiance before the denoiser."""
+        return self.r.image()
+
+    def motion(self) -> np.ndarray:
+        """Per-pixel motion to the previous frame, (h, w, 2) px (the Vector pass)."""
+        return self.post_bufs["o_mv"].to_numpy().view(np.float32).reshape(self.r.height, self.r.width, 2).copy()
+
+    def cache_irradiance(self) -> np.ndarray:
+        """(n_entries, 4): irradiance and update count of every cache entry (tests)."""
+        return self.rt_bufs["e"].to_numpy().view(np.float32).reshape(-1, 4)[:self.layout.n_entries].copy()

@@ -126,14 +126,28 @@ PLAY_MIN_MS = 4  # "as fast as possible" playback: a 0 ms timer fired ~67k times
 
 
 def make_viewport():
-    """GPU viewport when OpenGL 3.3 is available, otherwise the software one.
+    """The Vulkan viewport (Slang; a GPU, or Mesa's lavapipe in software), else the OpenGL one, else the dots view.
 
-    Set ORRUNFX_VIEWPORT=software to force the fallback.
+    ORRUNFX_VIEWPORT=vulkan|gl|software picks one (falling back down the same list when it can't start).
     """
     import os
     import sys
 
-    if os.environ.get("ORRUNFX_VIEWPORT", "").lower() != "software":
+    want = os.environ.get("ORRUNFX_VIEWPORT", "").lower()
+    if want in ("", "vulkan", "vk"):
+        try:
+            from .vk.viewport import VulkanViewport, vulkan_available
+
+            if vulkan_available():
+                from .vk.rendered import register
+
+                vp = VulkanViewport()
+                vp.render_to_image(16, 16)  # its programs build on this device, or the next viewport down is used
+                register()  # Rendered (Orrun Render's Slang path tracing) is drawn by this view
+                return vp
+        except Exception:  # noqa: BLE001 - no SlangPy or no Vulkan device: the next viewport down
+            pass
+    if want != "software":
         try:
             from .gl_viewport import GLViewport, gl_available
 
@@ -581,7 +595,7 @@ class MainWindow(QMainWindow):
         lay.addWidget(self._build_viewport_area(), 1)
         lay.addWidget(self._build_timeline())
         self.setCentralWidget(central)
-        self.palette = CommandPalette(self, self.palette_entries)
+        self.palette = CommandPalette(self.overlay_parent(), self.palette_entries)
         from .edit_mode import EditMode
 
         self.edit_mode = EditMode(self)  # Edit mode on fields (Tab): selection, tools and the Field Edit op list
@@ -2689,7 +2703,7 @@ class MainWindow(QMainWindow):
         except OSError:
             details = ""
         if getattr(self, "crash_toast", None) is None:
-            self.crash_toast = Toast(self)
+            self.crash_toast = Toast(self.overlay_parent())
         self.crash_toast.show_error("Simulation crashed", f"{reason}\nLog: {log}", details)
         self.notice(f"Simulation crashed at frame {frame}; log: {log}", 12000)
         self._log("error", f"simulation crashed at frame {frame} (resumed from {resumed})", {"log": log})
@@ -2877,6 +2891,11 @@ class MainWindow(QMainWindow):
         scr.focus_first()
         self.start_screen = scr
         return scr
+
+    def overlay_parent(self):
+        """Where pop-overs that float over the window (Ctrl+K, toasts) live: inside a Vulkan viewport, which draws
+        its children itself (a native window hides Qt widgets stacked over it), else the window."""
+        return self.viewport if getattr(self.viewport, "composes_children", False) else self
 
     def _backdrop(self):
         """The window as it looks now, viewport included (a plain grab leaves a GPU viewport black)."""

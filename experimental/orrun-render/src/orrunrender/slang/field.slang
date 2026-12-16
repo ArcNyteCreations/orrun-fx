@@ -73,9 +73,11 @@ int2 ix_find(int s, int level, int3 c)
 int find_near(int b, int3 o)
 {
     int4 bc = R.g_bcoord[b];
-    int2 f = ix_find(bc.w, 0, bc.xyz + o);
+    int s = bc.w & 0xFFFF;
+    int lvl = bc.w >> 16;  // FR5: coarse rows carry their level (their neighbours are on the same level)
+    int2 f = ix_find(s, lvl, bc.xyz + o);
     if (f.x < 0) return -1;
-    return R.g_store[bc.w].base + f.x;
+    return (lvl == 0 ? R.g_store[s].base : R.g_lv_base[s * 9 + lvl]) + f.x;
 }
 
 int ix_edge_record(int b, int j)
@@ -522,11 +524,11 @@ BrickHit walk_brick(int b, float3 o, float3 d, float tn, float tf)
 }
 
 // The test of one candidate (instance's store s, brick prim of that store) for the object-space ray.
-BrickHit brick_candidate(int s, uint prim, float3 ol, float3 dl, float tmin, float tmax, out int b)
+BrickHit brick_candidate(int s, uint prim, float3 ol, float3 dl, float tmin, float tmax, out int b, int level = 0)
 {
     StoreInfo st = R.g_store[s];
-    b = st.base + int(prim);
-    float inv_c = 1.0 / st.cell;
+    b = (level == 0 ? st.base : R.g_lv_base[s * 9 + level]) + int(prim);
+    float inv_c = 1.0 / (st.cell * float(1 << level));
     float3 oc = (ol - R.g_blo[b].xyz) * inv_c;
     float3 dc = dl * inv_c;
     float tn = tmin;
@@ -563,6 +565,7 @@ float3 to_world(InstInfo ii, float3 g, float3 d)
 
 struct FieldHit
 {
+    int lvl;       // FR5: the level the ray hit (b and p are level 0's where it is)
     float t;
     int inst;     // -1 = no hit
     float3 normal; // shading (smooth) world normal, outward
@@ -574,6 +577,80 @@ struct FieldHit
     int tet;       // FR9: the posed shell tet the hit came through (-1: none)
 };
 
+// --- FR5: levels of detail for viewport camera rays --------------------------------------------------------------
+// The current ray's footprint (per thread): x + y t world units at distance t, z a dither in [0, 1), w the
+// "own" level of a coarse hit (64 instance + level; -1 none) so rays leaving it never meet a finer copy of the
+// surface they left. NO_LOD (y = x = 0, w = -1): level 0 everywhere (film frames, cache updates).
+static const float4 NO_LOD = float4(0.0, 0.0, 0.0, -1.0);
+static float4 s_lod = float4(0.0, 0.0, 0.0, -1.0);
+
+bool lod_active() { return R.g_lod == 1 && (s_lod.x > 0.0 || s_lod.y > 0.0 || s_lod.w >= 0.0); }
+
+// the level instance i is traced at for the current ray (orrunrender.field_gpu.lod_level)
+int lod_level(int i, float3 ol, float3 dl, float3 d, float tmin)
+{
+    float4 lo = R.g_inst_box[2 * i];
+    float4 hi = R.g_inst_box[2 * i + 1];
+    int nlv = int(hi.w);
+    if (nlv <= 1) return 0;
+    if (s_lod.w >= 0.0)
+    {
+        int own = int(s_lod.w);
+        if (own / 64 == i) return min(own % 64, nlv - 1);
+    }
+    if (s_lod.x <= 0.0 && s_lod.y <= 0.0) return 0;
+    float tn = tmin;
+    for (int k = 0; k < 3; k++)
+    {
+        if (dl[k] != 0.0)
+        {
+            float t0 = (lo[k] - ol[k]) / dl[k];
+            float t1 = (hi[k] - ol[k]) / dl[k];
+            tn = max(tn, min(t0, t1));
+        }
+    }
+    float w = s_lod.x + s_lod.y * max(tn, 0.0) * length(d);
+    float wc = R.g_store[R.g_inst[i].store].cell * lo.w * R.g_lod_px;
+    if (w <= wc) return 0;
+    return clamp(int(floor(log2(w / wc) + s_lod.z)), 0, nlv - 1);
+}
+
+// The level-0 global row holding local point pl of a store (b: any of its rows, for the origin), else the nearest
+// of its 26 neighbours; -1 if none.
+int level0_row(int b, float3 pl)
+{
+    int4 bc = R.g_bcoord[b];
+    int s = bc.w & 0xFFFF;
+    int lvl = bc.w >> 16;
+    float c0 = R.g_store[s].cell;
+    float3 org = R.g_blo[b].xyz - float3(bc.xyz) * (8.0 * c0 * float(1 << lvl));
+    float3 g = (pl - org) / (8.0 * c0);
+    int3 c = int3(floor(g));
+    int base = R.g_store[s].base;
+    int2 f = ix_find(s, 0, c);
+    if (f.x >= 0) return base + f.x;
+    float3 fr = g - float3(c);
+    float best = 1.0e30;
+    int j = -1;
+    for (int m = 0; m < 27; m++)
+    {
+        int3 o = int3(m % 3 - 1, (m / 3) % 3 - 1, m / 9 - 1);
+        if (o.x == 0 && o.y == 0 && o.z == 0) continue;
+        float gap = 0.0;
+        for (int k = 0; k < 3; k++)
+        {
+            if (o[k] > 0) gap += (1.0 - fr[k]) * (1.0 - fr[k]);
+            else if (o[k] < 0) gap += fr[k] * fr[k];
+        }
+        if (gap < best)
+        {
+            int2 fn = ix_find(s, 0, c + o);
+            if (fn.x >= 0) { best = gap; j = base + fn.x; }
+        }
+    }
+    return j;
+}
+
 static const uint MASK_PLAIN = 0x01;  // instances placed by their matrix
 static const uint MASK_SHELL = 0x02;  // FR9: instances carried by a shell (rest world): reached through its tets
 
@@ -583,6 +660,7 @@ float3x3 inst_normal_matrix(InstInfo ii) { return transpose(float3x3(ii.w2o0.xyz
 FieldHit field_miss(float tmax)
 {
     FieldHit fh;
+    fh.lvl = 0;
     fh.t = tmax;
     fh.inst = -1;
     fh.b = -1;
@@ -622,7 +700,9 @@ FieldHit field_plain(float3 o, float3 d, float tmin, float tmax, uint mask, int 
     ray.TMin = 0.0;  // per-instance tmin below (FR8: fine stores start closer)
     ray.TMax = tmax;
     RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(R.g_tlas, RAY_FLAG_NONE, mask, ray);
+    bool lod = shell < 0 && lod_active();  // FR5: coarse copies are plain instances' (masks 1 << (1 + l))
+    q.TraceRayInline(R.g_tlas, RAY_FLAG_NONE, lod ? (mask | 0xFCu) : mask, ray);
+    int best_lvl = 0;
     BrickHit best;
     best.e = -1;
     best.k = 0;
@@ -633,16 +713,20 @@ FieldHit field_plain(float3 o, float3 d, float tmin, float tmax, uint mask, int 
     {
         if (q.CandidateType() == CANDIDATE_PROCEDURAL_PRIMITIVE)
         {
-            int inst = int(q.CandidateInstanceID() & 0xFFFFF);  // instance id = field instance | (LOD level << 20)
+            uint id = q.CandidateInstanceID();
+            int inst = int(id & 0xFFFFFu);  // instance id = field instance | (LOD level << 20)
+            int lv = int(id >> 20u);
             if (shell >= 0 && R.g_inst_shell[inst] != shell) continue;  // another shell's rest world
+            if (lod && lv != lod_level(inst, q.CandidateObjectRayOrigin(), q.CandidateObjectRayDirection(), d, tmin)) continue;
             int b;
             float ti = shell >= 0 ? tmin : inst_tmin(inst, tmin);
             BrickHit h = brick_candidate(R.g_inst[inst].store, q.CandidatePrimitiveIndex(), q.CandidateObjectRayOrigin(),
-                                         q.CandidateObjectRayDirection(), ti, fh.t, b);
+                                         q.CandidateObjectRayDirection(), ti, fh.t, b, lv);
             if (h.t >= 0.0 && h.t < fh.t)
             {
                 fh.t = h.t;
                 fh.inst = inst;
+                best_lvl = lv;
                 best_b = b;
                 best = h;
                 q.CommitProceduralPrimitiveHit(h.t);
@@ -681,6 +765,16 @@ FieldHit field_plain(float3 o, float3 d, float tmin, float tmax, uint mask, int 
     fh.nm = inst_normal_matrix(ii);
     fh.b = best_b;
     fh.p = best.p;
+    fh.lvl = best_lvl;
+    if (best_lvl > 0)
+    {
+        // FR5: shading, tiles and the light cache read level 0 where it is
+        float cl = R.g_store[ii.store].cell * float(1 << best_lvl);
+        float3 ploc = R.g_blo[best_b].xyz + best.p * cl;
+        int b0 = level0_row(best_b, ploc);
+        fh.b = b0;  // -1: no level-0 brick near (shading falls back to the material, no cache entry)
+        if (b0 >= 0) fh.p = clamp((ploc - R.g_blo[b0].xyz) / R.g_store[ii.store].cell, 0.0, 8.0);
+    }
     float lg = length(g);
     fh.nl = lg > 0.0 ? g / lg : float3(0.0, 0.0, 1.0);
     return fh;
@@ -701,17 +795,21 @@ bool field_plain_occluded(float3 o, float3 d, float tmin, float tmax, uint mask,
     ray.TMin = 0.0;  // per-instance tmin below (FR8: fine stores start closer)
     ray.TMax = tmax;
     RayQuery<RAY_FLAG_NONE> q;
-    q.TraceRayInline(R.g_tlas, RAY_FLAG_NONE, mask, ray);
+    bool lod = shell < 0 && lod_active();  // FR5: coarse copies are plain instances' (masks 1 << (1 + l))
+    q.TraceRayInline(R.g_tlas, RAY_FLAG_NONE, lod ? (mask | 0xFCu) : mask, ray);
     while (q.Proceed())
     {
         if (q.CandidateType() == CANDIDATE_PROCEDURAL_PRIMITIVE)
         {
-            int inst = int(q.CandidateInstanceID() & 0xFFFFF);  // instance id = field instance | (LOD level << 20)
-            if (shell >= 0 && R.g_inst_shell[inst] != shell) continue;
+            uint id = q.CandidateInstanceID();
+            int inst = int(id & 0xFFFFFu);  // instance id = field instance | (LOD level << 20)
+            int lv = int(id >> 20u);
+            if (shell >= 0 && R.g_inst_shell[inst] != shell) continue;  // another shell's rest world
+            if (lod && lv != lod_level(inst, q.CandidateObjectRayOrigin(), q.CandidateObjectRayDirection(), d, tmin)) continue;
             int b;
             float ti = shell >= 0 ? tmin : inst_tmin(inst, tmin);
             BrickHit h = brick_candidate(R.g_inst[inst].store, q.CandidatePrimitiveIndex(), q.CandidateObjectRayOrigin(),
-                                         q.CandidateObjectRayDirection(), ti, tmax, b);
+                                         q.CandidateObjectRayDirection(), ti, tmax, b, lv);
             if (h.t >= 0.0 && h.t < tmax) return true;
         }
     }

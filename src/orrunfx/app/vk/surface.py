@@ -1,0 +1,415 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""A Vulkan swapchain in a Qt widget: the native child window every GPU-drawn canvas of the app sits in (the 3D
+viewport now, the node editor's canvas next).
+
+``VkSurfaceWidget`` owns no rendering: a subclass records its frame with ``encode_frame(enc, width, height)`` into
+the process's render device (``orrunrender.slang.shared_device``: one device, many swapchains) and returns the RGBA8
+texture to show. The widget then
+
+- presents it: a native child window (``_Native``, ``WA_NativeWindow``) with its own swapchain, recreated when the window id
+  changes (a dock torn off), resized with the widget, sized in device pixels (HiDPI, a move to another monitor);
+- makes pictures of it off screen: ``render_to_image(width, height)`` renders the same frame (overlays included) at
+  any size with no window at all (thumbnails, playblast, agent screenshots, the glass stage's backdrop copies);
+- rebuilds after a device loss (driver reset): the device is dropped, a new one made, and ``device_lost()`` asks the
+  subclass to upload its GPU copies again (the CPU side owns the data).
+
+Qt can't draw over a native window, so everything in the view is drawn in the Vulkan frame (overlays, glass, text):
+the native window is a child under the canvas's other children, which stay real Qt widgets (input, focus, screen
+readers) but are drawn by the GPU (``chrome.py``: their glass by ``glass.py``, their contents as pictures).
+Where no native surface can be made (the offscreen Qt platform in CI, a window system Vulkan can't present to), the
+same frame is read back and painted by Qt: identical pixels, only slower (``present_mode`` says which).
+"""
+
+from __future__ import annotations
+
+import sys
+import time
+from collections.abc import Callable
+from typing import Any
+
+from PySide6.QtCore import QRect, Qt, QTimer
+from PySide6.QtGui import QImage, QPainter
+from PySide6.QtWidgets import QWidget
+
+BACKDROP_EVERY = 0.12  # s between the copies handed to the glass stage (as the GL viewport)
+BACKDROP_SCALE = 16  # they are this many times smaller than the frame
+
+
+def render_device():
+    """The process's render device (SlangPy, Vulkan): (api, device)."""
+    from orrunrender.slang import shared_device
+
+    return shared_device("vulkan")
+
+
+def image_from_rgba(a) -> QImage:
+    """An (h, w, 4) uint8 RGBA array as a QImage that owns its pixels."""
+    import numpy as np
+
+    a = np.ascontiguousarray(a)
+    h, w = a.shape[:2]
+    return QImage(a.data, w, h, 4 * w, QImage.Format.Format_RGBA8888).copy()
+
+
+def _window_handle(widget):
+    import slangpy as spy
+
+    wid = int(widget.winId())
+    if sys.platform == "win32":
+        return spy.WindowHandle(hwnd=wid)
+    if sys.platform.startswith("linux"):
+        from PySide6.QtGui import QGuiApplication
+
+        if QGuiApplication.platformName() != "xcb":
+            raise RuntimeError(f"no Vulkan surface for the {QGuiApplication.platformName()!r} Qt platform")
+        app = QGuiApplication.instance()
+        ni = app.nativeInterface() if isinstance(app, QGuiApplication) else None
+        get = getattr(ni, "display", None)
+        display = int(get()) if callable(get) else 0
+        if not display:
+            raise RuntimeError("no X11 display handle from Qt")
+        return spy.WindowHandle(xdisplay=display, xwindow=wid)
+    raise RuntimeError(f"no Vulkan surface on {sys.platform}")
+
+
+class _Native(QWidget):
+    """The native child window the swapchain presents to. It sits under every other child of the canvas and lets
+    the mouse through to them (they are drawn into the frame: chrome.py)."""
+
+    def __init__(self, host):
+        super().__init__(host)
+        self.host = host
+        self.setObjectName("vkNativeSurface")
+        self.setAttribute(Qt.WidgetAttribute.WA_NativeWindow)
+        self.setAttribute(Qt.WidgetAttribute.WA_PaintOnScreen)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.setAutoFillBackground(False)
+
+    def paintEngine(self):  # noqa: N802 - Qt name: the swapchain owns the window's pixels
+        return None
+
+    def paintEvent(self, e):  # noqa: N802 - exposed (shown, uncovered, resized): a fresh frame
+        self.host.request_frame()
+
+
+class VkSurfaceWidget(QWidget):
+    """Base of the app's Vulkan-drawn canvases. Subclasses implement ``encode_frame`` and may implement
+    ``device_lost``; ``update()`` schedules a frame, ``wants_frames()`` True keeps frames coming (a converging
+    still view, an animation). Qt children of the canvas are drawn into its frames (``chrome.ChromeLayer``)."""
+
+    pushes_frames = True  # view_image.pushes_frames: this view hands frames to backdrop_sink itself
+    composes_children = True  # its Qt children are drawn by the GPU (chrome.py); Backdrop and the palette read it
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground)
+        self.setAttribute(Qt.WidgetAttribute.WA_OpaquePaintEvent)
+        self.setAutoFillBackground(False)
+        self.backdrop_sink: Callable[[QImage], None] | None = None
+        self.glass_backdrop = None  # stage.glass.Backdrop: its ``enabled`` (Reduce transparency) turns the frost off
+        self.present_mode = "none"  # "swapchain" or "readback" once a frame was shown
+        self.surface_error: str | None = None
+        self.frame_ms = 0.0
+        self.glass_ms = 0.0
+        self._api = self._dev = None
+        self._surf: Any = None
+        self._surf_wid = None
+        self._surf_size = (0, 0)
+        self._backdrop_t = 0.0
+        self._readback_img: QImage | None = None
+        self._pending = False
+        self._own_paint = False
+        self._native = _Native(self)
+        self._native.lower()
+        from .chrome import ChromeLayer
+
+        self.chrome = ChromeLayer(self, skip=(self._native,))
+        self._glass = None
+        self._present = None
+        self.timing = False  # True: GPU timestamps per frame, glass split off (gpu_ms: the 4090 gate's budgets);
+        # "inline": one stamp pair around the whole frame as shipped (no split), for with/without-glass differences
+        self.skip_glass = False  # timing runs only: the frame without its chrome (the baseline of that difference)
+        self._timer = None
+
+    # -- the device ----------------------------------------------------------------------------------------------
+    @property
+    def device(self):
+        if self._dev is None:
+            self._api, self._dev = render_device()
+        return self._dev
+
+    def encode_frame(self, enc, width: int, height: int):  # pragma: no cover - subclasses
+        """Record the frame at ``width`` x ``height`` device pixels into ``enc``; return its RGBA8 texture."""
+        raise NotImplementedError
+
+    def device_lost(self) -> None:
+        """The device was lost and replaced: drop every GPU object made on the old one (re-made on the next frame)."""
+
+    def wants_frames(self) -> bool:
+        return False
+
+    def frame_done(self, ms: float) -> None:
+        """Called after each shown frame with its wall time (frame budgets)."""
+
+    def glass_light(self) -> tuple[float, float]:
+        """Screen direction towards the key light, for the glass rims (a canvas with a scene light overrides it)."""
+        from ..glass_tokens import LIGHT_DIR
+
+        return LIGHT_DIR
+
+    # -- frames ----------------------------------------------------------------------------------------------------
+    def update(self, *args) -> None:  # noqa: D401 - Qt name: a new frame (the canvas itself is never Qt-painted)
+        self.request_frame()
+
+    def repaint(self, *args) -> None:
+        self.request_frame()
+
+    def request_frame(self) -> None:
+        if not self._pending:
+            self._pending = True
+            QTimer.singleShot(0, self, self._frame_tick)
+
+    def _frame_tick(self) -> None:
+        self._pending = False
+        if not self.isVisible() or self.width() < 1 or self.height() < 1:
+            return
+        try:
+            self._show_frame()
+        except Exception as exc:  # noqa: BLE001
+            if not self._lost(exc):
+                raise
+            self._rebuild()
+            self._show_frame()
+        if self.wants_frames():
+            self.request_frame()
+
+    def device_size(self) -> tuple[int, int]:
+        r = self.devicePixelRatioF()
+        return max(1, round(self.width() * r)), max(1, round(self.height() * r))
+
+    def resizeEvent(self, e):  # noqa: N802
+        super().resizeEvent(e)
+        self._native.setGeometry(0, 0, self.width(), self.height())
+        self.request_frame()
+
+    def showEvent(self, e):  # noqa: N802
+        super().showEvent(e)
+        self._native.setGeometry(0, 0, self.width(), self.height())
+        self._native.lower()
+        self.request_frame()
+
+    def paintEvent(self, e):  # noqa: N802
+        if self.present_mode == "readback" and self._readback_img is not None:  # no native window: Qt shows it
+            p = QPainter(self)
+            p.drawImage(QRect(0, 0, self.width(), self.height()), self._readback_img)
+            p.end()
+        if self._own_paint:  # the frame just read back: Qt paints the children over it in this same pass, and
+            self._own_paint = False  # nothing in them changed (chrome.quiet until the pass is over)
+            self.chrome.quiet = True
+            QTimer.singleShot(0, self, self._unquiet)
+        else:  # Qt repainted the canvas's area (shown, uncovered): a fresh frame
+            self.request_frame()
+
+    def _unquiet(self) -> None:
+        self.chrome.quiet = False
+        self.chrome.verify_quiet(self.devicePixelRatioF())
+
+    def _lost(self, exc: Exception) -> bool:
+        s = str(exc).lower()
+        return "device" in s and ("lost" in s or "removed" in s or "hung" in s or "reset" in s)
+
+    def _rebuild(self) -> None:
+        from orrunrender.slang import drop_device
+
+        self._surf = None
+        self._last_scene = None
+        self._glass = None
+        self._present = None
+        self._timer = None
+        self._backdrop_tex = None
+        self.chrome.drop_textures()
+        if self._api is not None:
+            drop_device(self._api)
+        self._api = self._dev = None
+        self.device_lost()
+
+    def _ensure_surface(self, w: int, h: int) -> bool:
+        if self.present_mode == "readback":
+            return False
+        import slangpy as spy
+
+        wid = int(self._native.winId())
+        if self._surf is None or self._surf_wid != wid:
+            try:
+                self._surf = self.device.create_surface(_window_handle(self._native))
+                self._surf_wid = wid
+                self._surf_size = (0, 0)
+            except Exception as exc:  # noqa: BLE001 - no surface here: show the frames through Qt
+                self.surface_error = f"{type(exc).__name__}: {exc}"
+                self.present_mode = "readback"
+                self._native.hide()  # the canvas paints the frames itself; its children paint in the same pass
+                return False
+        if self._surf_size != (w, h):
+            self._surf.configure(width=w, height=h, vsync=True, format=spy.Format.rgba8_unorm)
+            self._surf_size = (w, h)
+        self.present_mode = "swapchain"
+        return True
+
+    def _compose_chrome(self, enc, tex):
+        """The Qt children drawn over the frame (glass on the GPU, their pictures on top): a copy of ``tex``, so
+        the canvas's own target (an accumulating render, a cached frame) is never drawn into."""
+        import slangpy as spy
+
+        from ..glass_tokens import LIGHT_DIR  # noqa: F401 - the default light
+        from ..stage.glass import light_glass
+        from .glass import GlassCompositor
+
+        dpr = self.devicePixelRatioF()
+        layers = self.chrome.layers(self.device, dpr)
+        if not layers or self.skip_glass:
+            return tex
+        t0 = time.perf_counter()
+        out = self._present
+        if out is None or (out.width, out.height) != (tex.width, tex.height):
+            U = spy.TextureUsage
+            out = self._present = self.device.create_texture(
+                format=spy.Format.rgba8_unorm, width=tex.width, height=tex.height,
+                usage=U.render_target | U.shader_resource | U.unordered_access | U.copy_source | U.copy_destination)
+        enc.blit(out, tex)
+        if self._glass is None:
+            self._glass = GlassCompositor(self.device)
+        if self.timing and self._glass.stamps is None:
+            self._glass.stamps = self.device.create_query_pool(type=spy.QueryType.timestamp, count=4)
+        bd = self.glass_backdrop
+        self._glass.compose(enc, out, layers, px=dpr, light=self.glass_light(),
+                            frost=bd is None or bool(bd.enabled), light_glass=light_glass())
+        self.glass_ms = (time.perf_counter() - t0) * 1e3
+        return out
+
+    def _show_frame(self) -> None:
+        w, h = self.device_size()
+        t0 = time.perf_counter()
+        dev = self.device
+        on_surface = self._ensure_surface(w, h)
+        enc = dev.create_command_encoder()
+        if self.timing:
+            import slangpy as spy
+
+            if self._timer is None:
+                self._timer = dev.create_query_pool(type=spy.QueryType.timestamp, count=4)
+            enc.write_timestamp(self._timer, 0)
+        tex = self._last_scene = self.encode_frame(enc, w, h)
+        small = self._backdrop_encode(enc, tex)  # the shot alone: no glass in the copies
+        if self.timing is True:  # the scene finishes first, so the glass's time is its own (timing runs only)
+            enc.write_timestamp(self._timer, 1)
+            dev.submit_command_buffer(enc.finish())
+            dev.wait()
+            enc = dev.create_command_encoder()
+            enc.write_timestamp(self._timer, 2)
+        tex = self._compose_chrome(enc, tex)
+        if self.timing:
+            if self.timing == "inline":
+                enc.write_timestamp(self._timer, 1)
+                enc.write_timestamp(self._timer, 2)
+            enc.write_timestamp(self._timer, 3)
+        if on_surface:
+            img = self._surf.acquire_next_image()
+            if img is None:  # minimised or mid-resize: try again shortly
+                dev.submit_command_buffer(enc.finish())
+                QTimer.singleShot(16, self, self.request_frame)
+                return
+            enc.blit(img, tex)
+            dev.submit_command_buffer(enc.finish())
+            del img
+            self._surf.present()
+        else:
+            dev.submit_command_buffer(enc.finish())
+            dev.wait()
+            self._readback_img = image_from_rgba(tex.to_numpy().reshape(h, w, 4))
+            self._own_paint = True
+            QWidget.update(self)
+        if small is not None and self.backdrop_sink is not None:
+            dev.wait()
+            sw, sh = small.width, small.height
+            self.backdrop_sink(image_from_rgba(small.to_numpy().reshape(sh, sw, 4)))
+        self.frame_ms = (time.perf_counter() - t0) * 1e3
+        self.frame_done(self.frame_ms)
+
+    def bench_glass(self, n: int = 20) -> float | None:
+        """GPU ms of the chrome composed ``n`` times back to back over the last frame in one submission (timing runs
+        only): the glass's cost with the GPU busy, as at a steady frame rate, apart from clock ramps after idle."""
+        tex = getattr(self, "_last_scene", None)
+        if tex is None:
+            return None
+        import slangpy as spy
+
+        dev = self.device
+        pool = dev.create_query_pool(type=spy.QueryType.timestamp, count=2)
+        enc = dev.create_command_encoder()
+        enc.write_timestamp(pool, 0)
+        for _ in range(n):
+            self._compose_chrome(enc, tex)
+        enc.write_timestamp(pool, 1)
+        dev.submit_command_buffer(enc.finish())
+        dev.wait()
+        t0, t1 = pool.get_timestamp_results(0, 2)
+        return (t1 - t0) * 1e3 / n
+
+    def gpu_ms(self) -> tuple[float, float] | None:
+        """(scene, glass) GPU milliseconds of the last shown frame (``timing`` on; waits for the device). With
+        ``timing == "inline"`` the first is the whole frame and the second ~0."""
+        if self._timer is None:
+            return None
+        self.device.wait()
+        t0, t1, t2, t3 = self._timer.get_timestamp_results(0, 4)
+        return (t1 - t0) * 1e3, (t3 - t2) * 1e3
+
+    def _backdrop_encode(self, enc, tex):
+        """A 1/16-size copy for glass outside the canvas, at most every BACKDROP_EVERY s: one GPU blit, a tiny
+        read back."""
+        if self.backdrop_sink is None:
+            return None
+        now = time.monotonic()
+        if now - self._backdrop_t < BACKDROP_EVERY:
+            return None
+        self._backdrop_t = now
+        import slangpy as spy
+
+        sw, sh = max(2, tex.width // BACKDROP_SCALE), max(2, tex.height // BACKDROP_SCALE)
+        small = getattr(self, "_backdrop_tex", None)
+        if small is None or (small.width, small.height) != (sw, sh):
+            small = self._backdrop_tex = self.device.create_texture(
+                format=spy.Format.rgba8_unorm, width=sw, height=sh,
+                usage=spy.TextureUsage.render_target | spy.TextureUsage.shader_resource | spy.TextureUsage.copy_source
+                | spy.TextureUsage.copy_destination)
+        enc.blit(small, tex)
+        return small
+
+    # -- pictures --------------------------------------------------------------------------------------------------
+    def render_to_image(self, width: int | None = None, height: int | None = None, chrome: bool = False) -> QImage:
+        """The frame as seen (the view's overlays included), rendered off screen at the widget's device size or the
+        size asked. ``chrome`` adds the Qt children drawn over it (the Stage's glass), at the widget's own size only."""
+        if width is None or height is None:
+            width, height = self.device_size()
+        w, h = max(1, int(width)), max(1, int(height))
+        for attempt in range(2):
+            try:
+                dev = self.device
+                enc = dev.create_command_encoder()
+                tex = self.encode_frame(enc, w, h)
+                if chrome and (w, h) == self.device_size():
+                    tex = self._compose_chrome(enc, tex)
+                dev.submit_command_buffer(enc.finish())
+                dev.wait()
+                img = image_from_rgba(tex.to_numpy().reshape(h, w, 4))
+                break
+            except Exception as exc:  # noqa: BLE001
+                if attempt or not self._lost(exc):
+                    raise
+                self._rebuild()
+        if (w, h) != self.device_size():
+            self.request_frame()  # the view's own size comes back with the next frame
+        return img

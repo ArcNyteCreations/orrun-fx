@@ -424,6 +424,18 @@ class ViewportControls:
             self._compare_divider.setVisible(compare)
         if not compare:
             return
+        texts = self.compare_texts(views)
+        for lab, (x0, vw, _), (token, title, sub) in zip(self._compare_labels, views, texts, strict=True):
+            lab.setText(f"<span style='color:{TOKENS[token]}; font-weight:600'>{title}</span>"
+                        f"<br><span style='color:{TOKENS['vp.label']}'>{sub}</span>")
+            lab.adjustSize()
+            lab.move(x0 + 12, 10)
+            lab.raise_()
+        self._compare_divider.setGeometry(views[1][0] - 1, 0, 2, self.height())
+        self._compare_divider.raise_()
+
+    def compare_texts(self, views) -> list[tuple[str, str, str]]:
+        """(colour token, title, detail) over each half in Compare: which output it shows, or why it is empty."""
         chars = self.characters()
         texts = []
         for _x0, _vw, what in views:
@@ -434,14 +446,7 @@ class ViewportControls:
                 n = sum(len(c["surfels"]) for c in chars.values() if c.get("surfels"))
                 texts.append(("vp.splat", "SPLAT  ·  posed surfels",
                               f"{n:,} surfels" if n else "no surfels yet: a dim mesh stands in until the character core makes them"))
-        for lab, (x0, vw, _), (token, title, sub) in zip(self._compare_labels, views, texts, strict=True):
-            lab.setText(f"<span style='color:{TOKENS[token]}; font-weight:600'>{title}</span>"
-                        f"<br><span style='color:{TOKENS['vp.label']}'>{sub}</span>")
-            lab.adjustSize()
-            lab.move(x0 + 12, 10)
-            lab.raise_()
-        self._compare_divider.setGeometry(views[1][0] - 1, 0, 2, self.height())
-        self._compare_divider.raise_()
+        return texts
 
     def character_bounds(self):
         return CV.bounds(self.characters())

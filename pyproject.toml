@@ -91,8 +91,8 @@ ignore = [
 [tool.ty.analysis]
 # OpenUSD's Python modules are C++ bindings without complete stubs: every `Sdf.Layer` would be a false
 # "missing-attribute". Treat them as untyped.
-# SlangPy (the sims' GPU kit, orrunfx.simkit) and Orrun Render are optional installs the type-check job leaves
-# out: their imports are Any there.
+# SlangPy is the same (nanobind bindings, no stubs), and Orrun Render (experimental/orrun-render) is not installed
+# in the static-check job: the Vulkan viewport's calls into both are checked by its GPU tests instead.
 replace-imports-with-any = ["pxr", "pxr.**", "slangpy", "slangpy.**", "orrunrender", "orrunrender.**"]
 
 [tool.ty.rules]
