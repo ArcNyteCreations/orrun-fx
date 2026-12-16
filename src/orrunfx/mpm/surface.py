@@ -24,11 +24,15 @@ from .core import CHUNK
 KERNEL_RADIUS = 2.0  # spacings
 PARTICLE_RADIUS = 0.6  # spacings: the surface sits this far out from the outer particles' centres
 LIPSCHITZ = 1.5
-ENTRIES = ("surf_eval", "bb_top", "bb_cull", "bb_compact", "bb_corners", "bb_keep", "bb_gather", "bb_last",
+ENTRIES = ("surf_eval", "surf_aniso", "bb_top", "bb_cull", "bb_compact", "bb_corners", "bb_keep", "bb_gather", "bb_last",
            "bb_kids")
 BUILD_FMT = "<9Q7f8i"  # shaders/mpm_surface.slang BuildArgs
 BUILD_BYTES = 144
 BAND_CELLS = 4.0  # unified.bricks.BAND
+PARTICLE_RADIUS_ANISO = 0.7  # spacings: the smoothed centres sit inside the outer particles (Yu-Turk shrink)
+SMOOTH = 0.5  # Yu-Turk lambda: how far each centre steps towards its neighbours' mean
+STRETCH = 3.0  # most kernel stretch (largest / smallest spread); kernels reach STRETCH^(2/3) R at most
+NEIGHBOURS = 12  # fewer within R (about 33 inside): a round kernel
 FAR = 8.0  # spacings out to which the nearest particle is looked for (past R)  # the particle distance is not exactly 1-Lipschitz: tracers step this much shorter
 
 
@@ -37,7 +41,7 @@ class ParticleSurface:
     ``cell``: the store's finest cell (default half a particle spacing)."""
 
     def __init__(self, core, domain_lo, domain_hi, spacing: float, cell: float | None = None, first: int = 0,
-                 count: int | None = None):
+                 count: int | None = None, aniso: bool = True):
         from ..unified.bricks import BAND, BRICK
 
         self.core = core
@@ -47,7 +51,7 @@ class ParticleSurface:
         self.spacing = float(spacing)
         self.cell = float(cell) if cell else 0.5 * self.spacing
         self.R = KERNEL_RADIUS * self.spacing
-        self.r = PARTICLE_RADIUS * self.spacing
+        self.r = (PARTICLE_RADIUS_ANISO if aniso else PARTICLE_RADIUS) * self.spacing
         self.rho0 = 4.0 * math.pi * self.R ** 3 * 16.0 / 315.0 / self.spacing ** 3
         lo, hi = np.asarray(domain_lo, np.float64), np.asarray(domain_hi, np.float64)
         ext = float((hi - lo).max())
@@ -59,8 +63,13 @@ class ParticleSurface:
         self.far = FAR * self.spacing
         dims = np.clip(np.ceil((hi - lo) / self.R).astype(int) + 2, 1, 128)
         self.grid = HashGrid(core.rp, *[int(d) for d in dims], max(self.n, 1))
+        self.aniso = bool(aniso)
+        self.reach = self.R * (STRETCH ** (2.0 / 3.0) if self.aniso else 1.0)
+        self.xbar = buffer(core.dev, 12 * max(self.n, 1))
+        self.G = buffer(core.dev, 36 * max(self.n, 1))
+        self.aargs = buffer(core.dev, 64)
         self.k = Kernels.get(core.rp, "mpm_surface.slang", ENTRIES)
-        self.args = buffer(core.dev, 64)
+        self.args = buffer(core.dev, 80)
         self._pts = None
         self._out = None
         self.evaluated = 0
@@ -87,7 +96,7 @@ class ParticleSurface:
         self._surf_args(m, pts, out)
         rec = self.core.rp.record()
         for off in range(0, m, CHUNK):
-            rec.dispatch(self.k["surf_eval"], min(CHUNK, m - off), struct.pack("<2Q2i", self.args.device_address, self.args.device_address, off, 0))
+            rec.dispatch(self.k["surf_eval"], min(CHUNK, m - off), struct.pack("<3Q2i", *[self.args.device_address] * 3, off, 0))
         rec.end()
         rec.submit()
         rec.free()
@@ -95,15 +104,26 @@ class ParticleSurface:
         return out.to_numpy().view(np.float32)[:m].astype(np.float64)
 
     def _surf_args(self, m: int = 0, pts=None, out=None) -> None:
-        raw = struct.pack("<4Q i 5f", self.x_addr, self.grid.info.device_address,
-                          (self.core.bufs["x"] if pts is None else pts).device_address,
-                          (self._count if out is None else out).device_address, m,
-                          self.R, self.r, self.rho0, self.deep, self.far)
+        raw = struct.pack("<4Q i 5f Q i f", self.xbar.device_address if self.aniso else self.x_addr,
+                          self.grid.info.device_address, (self.core.bufs["x"] if pts is None else pts).device_address,
+                          (self._count if out is None else out).device_address, m, self.R, self.r, self.rho0,
+                          self.deep, self.far, self.G.device_address, int(self.aniso), self.reach)
         self.args.copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
 
     def build_grid(self) -> None:
+        """The hash grid over the particles; with ``aniso``, then their smoothed centres and kernels (surf_aniso)
+        and the grid again over the centres."""
         rec = self.core.rp.record()
-        self.grid.record_build(rec, SimpleNamespace(device_address=self.x_addr), max(self.n, 1), self.R)
+        n = max(self.n, 1)
+        self.grid.record_build(rec, SimpleNamespace(device_address=self.x_addr), n, self.R)
+        if self.aniso:
+            raw = struct.pack("<4Q i 3f 2i", self.x_addr, self.grid.info.device_address, self.xbar.device_address,
+                              self.G.device_address, self.n, self.R, SMOOTH, STRETCH, NEIGHBOURS, 0)
+            self.aargs.copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
+            for off in range(0, n, CHUNK):
+                rec.dispatch(self.k["surf_aniso"], min(CHUNK, n - off),
+                             struct.pack("<3Q2i", *[self.aargs.device_address] * 3, off, 0))
+            self.grid.record_build(rec, self.xbar, n, self.R)
         rec.end()
         rec.submit()
         rec.free()
@@ -111,8 +131,8 @@ class ParticleSurface:
     def _box(self, x: np.ndarray | None):
         if x is None:
             x = self.core.read("x")[self.first:self.first + self.n]
-        lo = np.maximum(x.min(0) - 2 * self.R, self.bounds[0])
-        hi = np.minimum(x.max(0) + 2 * self.R, self.bounds[1])
+        lo = np.maximum(x.min(0) - 2 * self.reach, self.bounds[0])
+        hi = np.minimum(x.max(0) + 2 * self.reach, self.bounds[1])
         return lo, hi
 
     def reference_store(self, name: str = "", x: np.ndarray | None = None):
@@ -158,7 +178,7 @@ class ParticleSurface:
                 continue
             k, threads, addr = st
             for off in range(0, max(threads, 1), CHUNK):
-                rec.dispatch(self.k[k], min(CHUNK, threads - off), struct.pack("<2Q2i", self.args.device_address, addr, off, 0))
+                rec.dispatch(self.k[k], min(CHUNK, threads - off), struct.pack("<3Q2i", self.args.device_address, addr, self.aargs.device_address, off, 0))
         rec.end()
         rec.submit()
         rec.free()

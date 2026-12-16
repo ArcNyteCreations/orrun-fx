@@ -6,7 +6,12 @@
 // towards -deep: Zhu-Bridson alone reads about -r all through
 // the inside, and a brick store keeps a brick wherever a corner reads near 0. Where no particle is within R,
 // phi = the nearest particle's distance less r (up to ``far``): a lower bound, as a ray marcher needs.
+// With ``G`` (Yu and Turk 2013, "Reconstructing surfaces of particle-based fluids using anisotropic kernels"),
+// the particles are first smoothed (surf_aniso: x_bar, a step towards their neighbours' weighted mean) and each
+// gets a kernel stretched along its neighbours' spread (G: p -> kernel space), so a thin sheet reads as a sheet,
+// not a row of beads, and the seeding lattice's ridges are smoothed away.
 import hashgrid;
+import svd3;
 
 struct SurfArgs
 {
@@ -18,12 +23,36 @@ struct SurfArgs
     float R, r, rho0;   // kernel radius, particle radius, summed weight of a full neighbourhood
     float deep;         // how far down the inside is pushed
     float far;          // how far out the nearest particle is looked for where none is within R
+    float* G;           // per particle 3x3 (row major) kernel transform, or the address of x with aniso 0
+    int aniso;          // 1: weights through G (x = the smoothed centres), 0: isotropic radius R
+    float reach;        // neighbour search radius: R, or the longest stretched kernel
+};
+
+struct AnisoArgs
+{
+    float* x;           // particles
+    HashGrid* grid;     // over x, cell width >= R
+    float* xbar;        // out: smoothed centres
+    float* G;           // out: kernel transforms
+    int n;
+    float R;            // neighbourhood radius
+    float lam;          // smoothing step towards the neighbours' mean (Yu-Turk lambda)
+    float kr;           // most stretch: largest / smallest principal spread
+    int neps;           // fewer neighbours than this: isotropic
+    int pad;
 };
 
 
+float3x3 kernel_of(SurfArgs a, int j)
+{
+    int b = 9 * j;
+    return float3x3(a.G[b], a.G[b + 1], a.G[b + 2], a.G[b + 3], a.G[b + 4], a.G[b + 5], a.G[b + 6], a.G[b + 7],
+                    a.G[b + 8]);
+}
+
 float surf_phi(SurfArgs a, float3 p)
 {
-    HashGridQuery q = hash_grid_query(*a.grid, p, a.R);
+    HashGridQuery q = hash_grid_query(*a.grid, p, a.reach);
     float ws = 0.0;
     float3 xs = float3(0.0);
     float inv = 1.0 / a.R;
@@ -31,7 +60,7 @@ float surf_phi(SurfArgs a, float3 p)
     while (q.next(j))
     {
         float3 xj = float3(a.x[3 * j], a.x[3 * j + 1], a.x[3 * j + 2]);
-        float3 d = (p - xj) * inv;
+        float3 d = a.aniso != 0 ? mul(kernel_of(a, j), p - xj) : (p - xj) * inv;
         float s2 = dot(d, d);
         if (s2 < 1.0)
         {
@@ -44,7 +73,7 @@ float surf_phi(SurfArgs a, float3 p)
     if (ws > 0.0)
     {
         phi = length(p - xs / ws) - a.r;
-        if (ws > 0.7 * a.rho0)  // maybe deep inside: ask a kernel twice as wide (far less noisy than this one)
+        if (ws > 0.5 * a.rho0)  // maybe deep inside: ask a kernel twice as wide (far less noisy than this one)
         {
             float ww = 0.0;
             float inv2 = 0.5 * inv;
@@ -55,9 +84,10 @@ float surf_phi(SurfArgs a, float3 p)
                 float s2 = dot(d, d);
                 if (s2 < 1.0) ww += (1.0 - s2) * (1.0 - s2) * (1.0 - s2);
             }
-            phi -= smoothstep(0.93, 1.0, ww / (8.0 * a.rho0)) * a.deep;
+            // (faded in over ws 0.5 .. 0.7 rho0, so phi stays continuous where the wide kernel starts being asked)
+            phi -= smoothstep(0.93, 1.0, ww / (8.0 * a.rho0)) * smoothstep(0.5, 0.7, ws / a.rho0) * a.deep;
         }
-        phi = min(phi, a.R);
+        phi = min(phi, a.reach);
     }
     else  // out of reach of every particle: the nearest one's distance (a lower bound), up to far
     {
@@ -68,7 +98,7 @@ float surf_phi(SurfArgs a, float3 p)
             float3 xj = float3(a.x[3 * j], a.x[3 * j + 1], a.x[3 * j + 2]);
             best = min(best, length(p - xj));
         }
-        phi = max(best - a.r, a.R - a.r);
+        phi = best - a.r;  // (no particle's kernel reaches p, so the nearest is at least that far: continuous)
     }
     return phi;
 }
@@ -101,11 +131,12 @@ struct BuildArgs
     int pad;
 };
 
-// one push-constant struct for the module's kernels (vkreplay): surf_eval reads a, the build kernels b
+// one push-constant struct for the module's kernels (vkreplay): surf_eval reads a, the build kernels b, surf_aniso c
 struct Push
 {
     SurfArgs* a;
     BuildArgs* b;
+    AnisoArgs* c;
     int off;
     int pad;
 };
@@ -222,4 +253,60 @@ void surf_eval(uint3 t: SV_DispatchThreadID)
     int i = int(t.x) + bp.off;
     if (i >= a.n) return;
     a.out[i] = surf_phi(a, float3(a.points[3 * i], a.points[3 * i + 1], a.points[3 * i + 2]));
+}
+
+// --- Yu-Turk smoothing and kernels, one thread per particle -----------------------------------------------------
+[shader("compute")][numthreads(64, 1, 1)]
+void surf_aniso(uint3 t: SV_DispatchThreadID)
+{
+    AnisoArgs a = *bp.c;
+    int i = int(t.x) + bp.off;
+    if (i >= a.n) return;
+    float3 xi = float3(a.x[3 * i], a.x[3 * i + 1], a.x[3 * i + 2]);
+    HashGridQuery q = hash_grid_query(*a.grid, xi, a.R);
+    float ws = 0.0;
+    float3 xw = float3(0.0);
+    int cnt = 0;
+    int j;
+    while (q.next(j))
+    {
+        float3 xj = float3(a.x[3 * j], a.x[3 * j + 1], a.x[3 * j + 2]);
+        float s = length(xj - xi) / a.R;
+        if (s < 1.0)
+        {
+            float w = 1.0 - s * s * s;
+            ws += w;
+            xw += w * xj;
+            cnt++;
+        }
+    }
+    xw /= max(ws, 1e-30);
+    float3x3 C = float3x3(0, 0, 0, 0, 0, 0, 0, 0, 0);
+    HashGridQuery q2 = hash_grid_query(*a.grid, xi, a.R);
+    while (q2.next(j))
+    {
+        float3 xj = float3(a.x[3 * j], a.x[3 * j + 1], a.x[3 * j + 2]);
+        float s = length(xj - xi) / a.R;
+        if (s < 1.0)
+        {
+            float3 e = xj - xw;
+            C += (1.0 - s * s * s) * float3x3(e.x * e, e.y * e, e.z * e);
+        }
+    }
+    C /= max(ws, 1e-30);
+    float3 xb = lerp(xi, xw, a.lam);
+    a.xbar[3 * i] = xb.x;
+    a.xbar[3 * i + 1] = xb.y;
+    a.xbar[3 * i + 2] = xb.z;
+    float3x3 G = float3x3(1, 0, 0, 0, 1, 0, 0, 0, 1) / a.R;
+    if (cnt >= a.neps)
+    {
+        Svd3 d = svd3(C);  // C symmetric: s = its eigenvalues (largest first), V = their directions
+        // spreads as standard deviations (the paper's variances stretch jittered insides into lumps)
+        float3 sg = sqrt(abs(d.s));
+        sg = max(sg, float3(max(sg.x, 1e-15) / a.kr));
+        sg /= pow(sg.x * sg.y * sg.z, 1.0 / 3.0);  // the same volume as the round kernel
+        G = mul(mul(d.V, float3x3(1.0 / sg.x, 0, 0, 0, 1.0 / sg.y, 0, 0, 0, 1.0 / sg.z)), transpose(d.V)) / a.R;
+    }
+    for (int k = 0; k < 9; k++) a.G[9 * i + k] = G[k / 3][k % 3];
 }

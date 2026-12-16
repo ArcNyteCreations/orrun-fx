@@ -36,7 +36,9 @@ materials (metal, concrete; Daviet, SIGGRAPH 2026) is the next phase.
   sampled on the GPU), character skin (one way), cloth (two-way through its surface).
 - Checkpoints: the particles are copied out before a checkpoint and written back after a restore.
 - Each body's surface is a brick store built on the GPU every frame (`src/orrunfx/mpm/surface.py`,
-  `simkit/shaders/mpm_surface.slang`): Zhu-Bridson's particle distance, then `BrickStore.from_distance`'s sparse
+  `simkit/shaders/mpm_surface.slang`): Zhu-Bridson's particle distance over Yu and Turk's (2013) smoothed centres
+  and stretched kernels (spread as standard deviations, stretch at most 3), so a sheet reads as a sheet and the
+  seeding lattice does not show as ridges; then `BrickStore.from_distance`'s sparse
   build as compute passes (cull by brick centre, sample 8^3 corners, quantise, keep bricks within 1.8 cells,
   children of kept bricks next level; compaction by simkit's prefix sum). Only kept bricks come back to the host,
   in the store format the Rust core, the renderers and saving read. The viewport (every view mode) and Lit trace
@@ -56,6 +58,10 @@ materials (metal, concrete; Daviet, SIGGRAPH 2026) is the next phase.
 | Sand column collapse, axisymmetric, a = 1 | Lube et al. 2004: runout 1.24 R0, H 0.74 H0 | runout 0.74 R0, H 0.67 H0, volume kept | H within 0.12, runout 0.55-1.3 of Lube |
 | Mud slump, tau_y / (rho g H) = 0.25 | Pashias et al. 1996 (Tresca yield = sqrt(3)/2 tau_y) | slump 0.218 | 0.205 within 0.04 |
 | Box pressed 2-3 cm and lifted | snow and sand keep the print, jelly does not | snow 2.8 / 3, sand 2.9 / 3, jelly 0 | 70 % kept / < 4 mm |
+
+**Known limit (surfaces):** a layer thinner than about one particle spacing breaks into holes and streaks
+(mud at its 100 Pa preset spreads to about 6 mm; the Add menu's preview cell of 4 cm seeds every 2 cm). A finer
+cell fixes it.
 
 **Known limit:** the sand's runout is about 60 % of Lube's experiments at the preset's 32 degree friction (75 %
 at 22 degrees; the deposit height matches). The cause is the rate-independent Drucker-Prager friction: real
