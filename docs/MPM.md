@@ -35,13 +35,19 @@ materials (metal, concrete; Daviet, SIGGRAPH 2026) is the next phase.
 - Colliders: rigid bodies two-way (impulses back to the body, lagged), animated boxes, field colliders (bricks,
   sampled on the GPU), character skin (one way), cloth (two-way through its surface).
 - Checkpoints: the particles are copied out before a checkpoint and written back after a restore.
-- The surface for rendering is built from the particles into bricks on the GPU (Zhu-Bridson,
-  `src/orrunfx/mpm/surface.py`).
+- Each body's surface is a brick store built on the GPU every frame (`src/orrunfx/mpm/surface.py`,
+  `simkit/shaders/mpm_surface.slang`): Zhu-Bridson's particle distance, then `BrickStore.from_distance`'s sparse
+  build as compute passes (cull by brick centre, sample 8^3 corners, quantise, keep bricks within 1.8 cells,
+  children of kept bricks next level; compaction by simkit's prefix sum). Only kept bricks come back to the host,
+  in the store format the Rust core, the renderers and saving read. The viewport (every view mode) and Lit trace
+  these stores like any field object, with shadows; grains are drawn only for a body without a surface.
 
 ## Gates (tests/mpm, CI: simkit-tests on lavapipe)
 
 - `test_core.py`: the GPU substep against a numpy twin (`tests/mpm/mpm_reference.py`) for all four materials with
   ground, walls and a moving box; bit-repeatable runs; the block pool growing mid-call.
+- `test_surface.py`: the GPU brick build against `from_distance` over the same distance (same bricks at every
+  level, corners within one quantisation step); a ball of particles reads as a ball.
 - `test_physics.py`, measured on lavapipe:
 
 | Check | Reference | Measured | Gate |

@@ -47,6 +47,9 @@ def test_crate_rests_on_sand():
     top = np.percentile(sim.solvers["mpm"].positions()[:, 2], 99)
     assert z > top - 0.06, (z, top)  # on the sand (sunk in less than its half height), not through it
     assert sim.stats()["mpm"]["particles"] > 0 and not sim.unstable_solvers()
+    st = sim.solvers["mpm"].surface_stores()["sand"]  # the sand's surface as bricks, under the crate
+    assert len(st.levels[0]) > 0 and st.sample_sdf(np.array([[0.0, 0.0, top + 0.2]]))[0] > 0
+    assert st.sample_sdf(np.array([[0.15, 0.15, 0.08]]))[0] < 0
     sim.close()
 
 

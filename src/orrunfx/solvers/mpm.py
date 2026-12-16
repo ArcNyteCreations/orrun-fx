@@ -299,18 +299,21 @@ class MpmSolver:
             out[a:e] = m.colour
         return out
 
-    def surface_store(self, name: str = "mpm"):
-        """The material's surface now as a brick store (orrunfx.mpm.surface), made once per call of the solver."""
+    def surface_stores(self) -> dict:
+        """Each body's surface now as a brick store built on the GPU (orrunfx.mpm.surface): name -> store, made
+        once per call of the solver (the viewport and film trace them; caches and exports read them)."""
         from ..mpm.surface import ParticleSurface
 
         t = self._t
-        if getattr(t, "surface_maker", None) is None:
+        if getattr(t, "surface_makers", None) is None:
             d = self.domain
-            t.surface_maker = ParticleSurface(self.c, d.lo, d.hi, 0.5 * self.c.dx)
-        key = (self.frame_calls, name)
-        if getattr(t, "surface_key", None) != key:
-            t.surface_store, t.surface_key = t.surface_maker.store(name), key
-        return t.surface_store
+            t.surface_makers = {b.name: ParticleSurface(self.c, d.lo, d.hi, 0.5 * self.c.dx, first=self.ranges[b.name][0],
+                                                        count=self.ranges[b.name][1] - self.ranges[b.name][0])
+                                for b in self.bodies}
+        if getattr(t, "surface_key", None) != self.frame_calls:
+            t.surface_stores = {name: mk.store(name) for name, mk in t.surface_makers.items()}
+            t.surface_key = self.frame_calls
+        return t.surface_stores
 
     def particle_radius(self) -> float:
         return 0.25 * self.c.dx

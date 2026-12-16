@@ -283,6 +283,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self._draw_cloth()
         self._draw_shader_check()
         self._draw_overlay_faces()
+        self._draw_mpm_surfaces()
 
     def _paint_points(self, view, proj, vp, eye, light, what):
         if self.show_particles:
@@ -578,13 +579,17 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         return 2.0 * np.tan(0.5 * self.camera.fov) / max(1.0, h)
 
     def _draw_field(self) -> bool:
-        from ..gl_field import grid_step
-
         live = self.traced_field()
         if live is None:
             return False
+        self._trace(live, _rgb("geo.display"), "geo")
+        return True
+
+    def _trace(self, live, display, kind: str, rough: float | None = None) -> None:
+        """Trace one brick store (gl_field.LiveField) in the current view mode, or through the film program."""
+        from ..gl_field import grid_step
+
         R, pixel, mode = self.raster, self._field_pixel(), self.shading
-        display = _rgb("geo.display")
         step = grid_step(live)
         if self._film is not None:
             prog, st = self._film[0], self._film[1]
@@ -594,19 +599,48 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                         grid_step=step, state=st, ortho_dir=self._shadow_dir)
             else:
                 R.field(live, base=display, pixel=pixel, mode=3, grid_step=step, state=State(normals=False))
-            return True
+            return
         if mode == "xray":
             if self._edges_only:
-                return True  # one pass draws every layer and its lines
-            R.field(live, base=self.mode_colour("geo") or display, pixel=pixel, mode=2, line=VM.wire_colour(),
+                return  # one pass draws every layer and its lines
+            R.field(live, base=self.mode_colour(kind) or display, pixel=pixel, mode=2, line=VM.wire_colour(),
                     alpha=VM.XRAY_ALPHA, edge_alpha=min(1.0, 2.0 * VM.XRAY_EDGE_ALPHA), grid_step=step,
                     state=State(blend=True, depth_test=False, depth_write=False))
         elif mode == "wire":
-            R.field(live, base=display, pixel=pixel, mode=1, line=self.mode_colour("geo") or VM.wire_colour(),
+            R.field(live, base=display, pixel=pixel, mode=1, line=self.mode_colour(kind) or VM.wire_colour(),
                     edge_alpha=0.3, grid_step=step)
         else:
-            R.field(live, base=self.mode_colour("geo") or display, pixel=pixel, grid_step=step)
-        return True
+            R.field(live, base=self.mode_colour(kind) or display, pixel=pixel, grid_step=step)
+
+    def mpm_lives(self) -> list:
+        """[(LiveField, colour)] of each shown MPM body's surface (sand, snow, mud as bricks), packed once per frame."""
+        from ..gl_field import LiveField, NoSurface, TooBig, pack
+
+        snap = self.snapshot
+        surf = getattr(snap, "mpm_surfaces", None) if snap is not None else None
+        if not surf:
+            return []
+        kept = getattr(self, "_mpm_lives", {})
+        out, now = [], {}
+        for name, store in surf.items():
+            if name in self.hidden:
+                continue
+            live = kept.get(name)
+            if live is None or live.store is not store:
+                try:
+                    live = LiveField(name, None, store, pack(store), True)
+                except (NoSurface, TooBig):
+                    continue
+            now[name] = live
+            out.append((live, tuple(float(c) for c in snap.mpm[name][2]) if name in snap.mpm else (0.7, 0.6, 0.45)))
+        self._mpm_lives = now
+        return out
+
+    def _draw_mpm_surfaces(self) -> None:
+        """Sand, snow and mud as their surfaces' bricks, each body in its material's colour (linear in Lit)."""
+        for live, rgb in self.mpm_lives():
+            base = rgb if self._film is not None else tuple(c ** (1 / 2.2) for c in rgb)
+            self._trace(live, base, "mpm")
 
     def _draw_template_fields(self) -> None:
         from ..gl_field import grid_step
@@ -827,12 +861,13 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         return len(pos), 0.5 * spacing, np.asarray(pos, np.float32)
 
     def grain_points(self) -> list:
-        """[(points, radius, colour)] of each shown MPM body (sand, snow, mud) for Lit."""
+        """[(points, radius, colour)] of each shown MPM body (sand, snow, mud) drawn as grains: those without a surface."""
         snap = self.snapshot
         if not self.show_particles or snap is None or not getattr(snap, "mpm", None):
             return []
+        surf = getattr(snap, "mpm_surfaces", None) or {}
         return [(np.asarray(pos, np.float32), snap.mpm_radius, tuple(float(c) for c in rgb))
-                for name, (pos, _, rgb) in snap.mpm.items() if name not in self.hidden and len(pos)]
+                for name, (pos, _, rgb) in snap.mpm.items() if name not in self.hidden and len(pos) and name not in surf]
 
     def _film_draw(self, prog: str, state, what, look=None, shadow_dir=None) -> None:
         """The scene's surfaces through a film program: "depth" (the shadow map) or "lit" (HDR)."""
@@ -849,6 +884,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             self._draw_cloth()
             self._film = (prog, state, 0.5, 0.0)
             self._draw_overlay_faces()
+            self._draw_mpm_surfaces()
             self._draw_shader_check()
         finally:
             self._film = None

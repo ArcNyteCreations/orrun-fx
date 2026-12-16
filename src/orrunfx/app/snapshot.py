@@ -40,6 +40,8 @@ class Snapshot:
     # MPM body name -> (positions (N, 3), speeds (N,), material colour (3,)); every k-th past VIEW_POINTS in all
     mpm: dict = field(default_factory=dict)
     mpm_radius: float = 0.0
+    # MPM body name -> its surface as a brick store (orrunfx.mpm.surface, built on the sims' GPU), traced like a field
+    mpm_surfaces: dict = field(default_factory=dict)
 
 
 # The most fluid particles a frame carries to the viewport (B19). Past it, every k-th particle is gathered on the
@@ -112,6 +114,7 @@ def snapshot(engine: Engine, step_ms: float = 0.0) -> Snapshot:
         s.hair = {name: h.segments(name) for name in h.solvers}
     if "mpm" in sim.solvers:
         s.mpm, s.mpm_radius = mpm_view(sim.solvers["mpm"])
+        s.mpm_surfaces = {k: st for k, st in sim.solvers["mpm"].surface_stores().items() if st is not None}
     if "gas" in sim.solvers and sim.solvers["gas"].gas is not None:
         gas = sim.solvers["gas"]
         s.gas_points, s.gas_density, s.gas_heat = gas.preview()
