@@ -110,6 +110,10 @@ branch with a track's title before starting the same work (one writer per area).
 - PR 360: version in `src/orrunfx/__init__.py`, tag `v<version>` runs the release job. The tag is pushed only when
   every PRE_RELEASE blocker is green on one commit (owner's go, Dec 14).
 
+### AI agent control (roadmap, not rc.1) - `docs/handoff/ROADMAP_FULL.md` 2.17
+- Owner, Dec 16: an AI agent should drive the app well. MCP server over the full command layer with clear docs, a
+  render-and-inspect loop so the agent sees results, safe undo. First step: assess how well an AI drives the app today.
+
 ### Paused or frozen
 - Sound (about Dec 26), Preferences window, neural cloth, Paint, AI painter (bake-off), InsideOut (frozen).
 
