@@ -260,7 +260,7 @@ def run(out: Path = OUT, fist: bool = True, shell_map=None) -> dict:
         fist_maps = cp.hand_world(W)
         posed_ctrl = cp.last_ctrl
         rep["containment"]["fist"] = bone_clearance(model, posed_ctrl, fist_maps)
-        rep["knuckles"] = knuckles(model, posed_ctrl, fist_maps)
+        rep["knuckles"] = knuckles(model, model.to_hand(ps.closed), fist_maps)  # the sheet: finer than the cage
         # an independent check with a wide reach (the contact passes search only a few mm): skin anywhere still
         # inside other skin, on the whole closed sheet
         faces = np.asarray(cp.surface.faces, np.int64)

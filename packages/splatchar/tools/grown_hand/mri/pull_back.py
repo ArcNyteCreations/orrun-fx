@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """A bent scan's skin pulled into the grown skeleton's rest space through its bones, against the same person's
 open hand, with each joint's turn from the open hand (rotation vectors in the rest frame).
-Usage: pull_back.py joints.npz reg.X.npz reg.rest_sd.npz bones.npz palm.npz skin_sd.npy out.npz
+Usage: pull_back.py joints.npz reg.X.npz reg.rest_sd.npz bones.npz palm.npz skin_sd.npy out.npz [bones_score.npz]
 (joints, reg.*: the person's open-hand scan from bone_ends.py and register.py at 0.5 mm; bones, palm: the bent
-scan's from fit_bones.py and find_palm.py; skin_sd: the bent scan's skin level set, 0.5 mm voxels, metres)"""
+scan's from fit_bones.py and find_palm.py; skin_sd: the bent scan's skin level set, 0.5 mm voxels, metres;
+bones_score: fit_bones.py's scores, so skin on a bone that was not found, or on one further out, counts as unseen)"""
 
 import sys
 
@@ -22,6 +23,8 @@ Xk = dict(np.load(sys.argv[4]))
 Mp = np.load(sys.argv[5])["M"]
 sd = np.load(sys.argv[6], mmap_mode="r")
 out = sys.argv[7]
+score = dict(np.load(sys.argv[8])) if len(sys.argv) > 8 else {}
+FOUND = 0.4  # a bone whose patch correlates less than this with the open hand's was not found
 
 h = GrownHand.grow()
 names = list(h.bones)
@@ -40,6 +43,14 @@ size = float(sv.sum() / ((A - ca) ** 2).sum())
 # grown rest -> this scan (metres): the open hand's per-bone map, then the bone's own move (carpals and forearm
 # follow the palm)
 aff = np.stack([(Xk[b] if b in Xk else Mp) @ X1[b] for b in names])
+# bones not found, and the bones further out on the same finger (they were fitted from it)
+lost = np.zeros(len(names), bool)
+for b in POSE_JOINTS:
+    chain, k = [b], h.joint_bone.index(b)
+    while h.joint_bone[h.parent[k]] != "palm":
+        k = h.parent[k]
+        chain.append(h.joint_bone[k])
+    lost[names.index(b)] = any(float(score.get(c, 1.0)) < FOUND for c in chain + ["mc_" + b.split("_")[1]])
 g = np.argwhere(np.abs(own) < 0.005)
 x = lo + g * cell
 val = np.empty(len(x), np.float32)
@@ -47,10 +58,11 @@ inside = np.empty(len(x), bool)
 vol = np.asarray(sd, np.float32)
 for i in range(0, len(x), 200_000):
     xs = x[i : i + 200_000]
-    m = np.einsum("nk,kij->nij", bone_weights(h, xs), aff[:, :3, :])
+    wk = bone_weights(h, xs)
+    m = np.einsum("nk,kij->nij", wk, aff[:, :3, :])
     q = (np.einsum("nij,nj->ni", m[:, :, :3], xs) + m[:, :, 3]) / VOX
     val[i : i + 200_000] = ndi.map_coordinates(vol, q.T, order=1, mode="nearest") / size
-    inside[i : i + 200_000] = ~((q < 1) | (q > np.array(sd.shape) - 2)).any(1)
+    inside[i : i + 200_000] = ~((q < 1) | (q > np.array(sd.shape) - 2)).any(1) & (wk[:, lost].sum(1) < 0.2)
 change = np.full(own.shape, np.nan, np.float32)
 change[tuple(g[inside].T)] = val[inside] - own[tuple(g[inside].T)]
 
@@ -79,4 +91,6 @@ print(
     round(float(np.percentile(np.abs(d[ok]), 90)) * 1e3, 2),
     "| seen",
     round(float(ok.mean()), 2),
+    "| bones lost",
+    [n for n, bad in zip(names, lost, strict=True) if bad],
 )

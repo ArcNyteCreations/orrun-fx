@@ -342,9 +342,7 @@ class GrownHandPose(P.CharacterPose):
         X = m.hand.bone_transforms(hw)
         x = m.hand.carry(m.skin, m.bind, X)
         fixed = m.seam > 0.999
-        # what bones alone cannot say: the skin's measured change with each joint's turn (knuckles standing out
-        # of a fist, the pads bunching in the creases), read from the skin field at each vertex's rest place
-        x = self._pose_change(x, X)
+        self._turns = X  # the sheet takes the skin's measured change with pose (sheet_points)
         x = clear_bones(m.hand, x, m.faces, world=hw, fixed=fixed)
         # the seam band follows its own (unposed) forearm skin
         x = np.where(m.seam[:, None] > 0, m.skin + (x - m.skin) * (1 - m.seam[:, None]), x)
@@ -375,16 +373,27 @@ class GrownHandPose(P.CharacterPose):
             "crease_iterations": it,
         }
 
-    def _pose_change(self, x: np.ndarray, transforms: dict) -> np.ndarray:
+    def sheet_points(self, member_points: np.ndarray) -> np.ndarray:
+        """The sheet through the posed cage, then what bones alone cannot say: the skin's measured change with
+        each joint's turn (knuckles standing out of a fist, the pads bunching in the creases), read from the skin
+        field at each sheet vertex's rest place and applied along the posed normal. On the sheet, not the cage:
+        the cage's ~1.2 mm triangles are too coarse for the valleys between knuckles."""
         from splatchar.grown.skin_field import joint_turns, turn_features
 
-        m = self.model
+        full = super().sheet_points(member_points)
         field = _skin_field()
-        if field.pose is None:
-            return x
-        out = field.pose_change(m.hand, m.skin, turn_features(m.hand, joint_turns(m.hand, transforms)))
-        out = out * (1.0 - m.seam)
-        return x + _vertex_normals(x, m.faces) * out[:, None]
+        turns = getattr(self, "_turns", None)
+        if field.pose is None or turns is None:
+            return full
+        m = self.model
+        if getattr(self, "_sheet_rest", None) is None:
+            rest = m.to_hand(self.surface.points)
+            fade = np.clip((rest[:, 0] - SHELL_REACH) / 0.01, 0.0, 1.0)  # nothing at the seam to the forearm
+            self._sheet_rest = (rest, fade)
+        rest, fade = self._sheet_rest
+        out = field.pose_change(m.hand, rest, turn_features(m.hand, joint_turns(m.hand, turns))) * fade
+        faces = np.asarray(self.surface.faces, np.int64)
+        return full + _vertex_normals(full, faces) * out[:, None]
 
     def pose(self, world: np.ndarray, solver: str = "anatomy", contact: bool = True, device: str | None = None):
         if self.rest_inside is None:  # the forearm past the shell (cap and seam) takes no part in contact

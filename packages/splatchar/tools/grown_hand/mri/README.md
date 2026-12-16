@@ -25,6 +25,7 @@ On a CPU it takes about 50 minutes per scan.
 | 9b | `fit_bones.py` | Every bone of the open-hand scan fitted into the bent scan, joint by joint from the palm out, by correlation of a tight patch around the bone. |
 | 9c | `pull_back.py` | The bent scan's skin pulled into the rest space through its bones, against the same person's open hand, with each joint's turn. |
 | 9d | `pose_changes.py` | The skin's change with pose fitted per joint over all bent scans (robust ridge), written into the field file as `pose` (read by `SkinField.pose_change`). `--hold` leaves one scan out and prints its error. |
+| 9e | `knuckle_valleys.py` | How far real knuckles stand out in a bent scan (tissue over each metacarpal head, valley depth between knuckle tops), measured the way the grown fist's knuckle gate measures it. Real fists: valleys 0.1 to 1.8 mm, about 0.8 mm on average per fist. |
 
 What did not work, so nobody retries it: placing the skeleton from the skin alone (7 mm off in the palm);
 fitting bones on image brightness; 3D thresholding of marrow (leaks through thin cortex); chaining single SAM
