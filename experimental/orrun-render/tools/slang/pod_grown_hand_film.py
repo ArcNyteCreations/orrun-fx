@@ -21,11 +21,12 @@ OUT = ROOT / "slang-out"
 
 
 def install_extras() -> None:
-    """The pod's venv has the renderer only: the hand and its stores need scipy."""
-    try:
-        import scipy  # noqa: F401
-    except ImportError:
-        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "scipy"], check=True)
+    """The pod's venv has the renderer only: the grown hand still needs scipy and Warp (its bone meshes)."""
+    import importlib.util
+
+    need = [p for m, p in (("scipy", "scipy"), ("warp", "warp-lang==1.20.1")) if importlib.util.find_spec(m) is None]
+    if need:
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", *need], check=True)
 
 
 def main() -> None:
