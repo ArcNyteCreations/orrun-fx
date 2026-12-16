@@ -101,6 +101,7 @@ def snapshot(sim) -> tuple[dict[str, np.ndarray], dict[str, Any]]:
             scalars[path] = v
 
     wp.synchronize_device(sim.device)
+    _hook(_roots(sim), "before_checkpoint")
     _walk(_roots(sim), visit)
     return arrays, scalars
 
@@ -221,13 +222,21 @@ def _key(container, p: str):
 def _after_restore(root) -> None:
     """Refit every Warp mesh (its BVH follows the restored points) and call ``after_restore()`` on any object
     that has one (state derived from the arrays, such as a solver's kinematic-body cache)."""
+    _hook(root, "after_restore")
+
+
+def _hook(root, name: str) -> None:
+    """Call ``name()`` on every object under root that has it: ``before_checkpoint`` lets state that lives on
+    another GPU API (the Slang sims' buffers) copy itself into numpy arrays the walk keeps; ``after_restore``
+    writes it back and rebuilds what derives from the arrays. Warp meshes are refitted after a restore."""
     seen: set[int] = set()
 
     def rec(v, depth):
         if isinstance(v, wp.Mesh):
-            v.refit()
+            if name == "after_restore":
+                v.refit()
             return
-        hook = getattr(v, "after_restore", None) if _walkable(v) else None
+        hook = getattr(v, name, None) if _walkable(v) else None
         if callable(hook):
             hook()
         if depth >= MAX_DEPTH or id(v) in seen:

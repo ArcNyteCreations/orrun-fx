@@ -175,6 +175,13 @@ class Simulation:
             # called once per coupling handover; it takes only the steps its speed needs (see solvers/gas.py)
             gas.substeps = min((s.substeps for s in solvers.values() if s.substeps > 0), default=1)
             solvers["gas"] = gas
+        if getattr(scene, "mpm_bodies", None):
+            from ..solvers.mpm import MpmSolver
+
+            mpm = MpmSolver()
+            # called once per coupling handover; it takes the substeps its explicit limit needs (solvers/mpm.py)
+            mpm.substeps = min((s.substeps for s in solvers.values() if s.substeps > 0), default=1)
+            solvers["mpm"] = mpm
         determinism.use(scene.settings.repeatable)  # after the solver modules are imported, before they build
         for name, s in list(solvers.items()):
             if name == "cloth" and auto_nedo:
@@ -196,6 +203,10 @@ class Simulation:
             for dst in ("fluid", "gas", "cloth"):
                 if dst in solvers and not (dst == "cloth" and type(solvers[dst]).__name__ == "ZozoClothSolver"):
                     rules.append(CouplingRule.from_dict({"source": "field", "target": dst, "mode": "one_way"}))
+        if "mpm" in solvers:
+            from ..solvers.mpm import default_rules
+
+            rules += [CouplingRule.from_dict(r) for r in default_rules(solvers, rules)]
         self.solvers = solvers
         self.coupler = Coupler(solvers, rules)
         # Frame graphs replay a recorded frame in one launch. Repeatable CUDA runs read counts back to the
@@ -244,6 +255,8 @@ class Simulation:
         for name, s in self.solvers.items():
             arrays = s.state_arrays() if hasattr(s, "state_arrays") else []
             if arrays and nonfinite_count(arrays, self.device):
+                out.append(name)
+            elif hasattr(s, "nonfinite") and s.nonfinite():  # a solver on another GPU API counts its own
                 out.append(name)
         return out
 

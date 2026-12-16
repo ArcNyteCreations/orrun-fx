@@ -32,6 +32,7 @@ Every `.orrun` file starts with its format:
 | 7 | `graph.boxes` (network boxes: `id`, `title`, `nodes`, `rect` [x, y, w, h], `colour`, `folded`), `graph.notes` (sticky notes: `id`, `text`, `rect`, `colour`) and `graph.links[].via` (reroute dots, [[x, y], ...]); drawing aids that never cook, so older files load unchanged ([NODE_GRAPH.md](NODE_GRAPH.md), "Editing") |
 | 8 | Subnets (node networks N3, [NODE_GRAPH.md](NODE_GRAPH.md#networks-subnets-and-help)): `graph.nets` (`{id: {label, pos, net?, params?, asset?}}`) and a node's optional `net`, the subnet it lives in. Cooking ignores both. Older files have none: every node stays at the top level |
 | 9 | `bricks`: brick objects (`[{"name", "store": "sha256:<hex>"}]`, [BRICK_EDITS.md](BRICK_EDITS.md)); their stores are saved beside the file in `<file>.bricks/` by content hash, never inline. Older files have none |
+| 10 | `mpm_domains` and `mpm_bodies`: sand, snow, mud and jelly for the MPM solver ([MPM.md](MPM.md)). Older files have none |
 
 ## Node versions
 

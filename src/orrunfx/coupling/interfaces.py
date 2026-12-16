@@ -10,6 +10,7 @@ the simulation device, so nothing is copied to the host in the hot path.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from collections.abc import Callable
 from typing import Protocol, runtime_checkable
 
 import warp as wp
@@ -88,6 +89,9 @@ class FieldColliders:
     friction: float = 0.5
     version: int = 0
     keep: list | None = None  # the wp.Volume objects (their ids are only valid while these live)
+    # Optional: the parts as brick stores (unified/bricks.py, own frame, metres), made on first call per version,
+    # for consumers that read bricks on their own GPU device (the Slang sims: MPM) instead of the volumes
+    bricks: Callable[[], list] | None = None
 
 
 @dataclass

@@ -665,6 +665,53 @@ class GasSource:
     solver: str = "gas"
 
 
+MPM_MATERIALS = ("sand", "snow", "mud", "jelly")
+MPM_SHAPES = ("box", "sphere")
+
+
+@dataclass
+class MpmDomain:
+    """The box the MPM solver (sand, snow, mud) works in (docs/MPM.md). ``cell`` is the grid's cell [m]; bodies
+    get 2 x 2 x 2 particles a cell. Its sides are walls with ``friction``; ``ground`` puts the ground (z = 0)
+    under the material when there is no tank. Only the cells material is in cost memory, so a big domain is
+    cheap until the material spreads through it."""
+
+    name: str
+    lo: Vec3 = (-1.0, -1.0, 0.0)
+    hi: Vec3 = (1.0, 1.0, 2.0)
+    cell: float = 0.02
+    ground: bool = True
+    friction: float = 0.5
+    solver: str = "mpm"
+
+
+@dataclass
+class MpmBody:
+    """A body of sand, snow, mud or jelly (MPM Lite, docs/MPM.md) filling a box or the ball inside it. The
+    material's preset gives every value; one set here (not 0) overrides it: ``density`` [kg/m^3],
+    ``stiffness`` (Young's modulus) [Pa], ``poisson``, ``friction_angle`` (sand) [degrees], ``yield_stress``
+    (mud: shear yield stress) [Pa], ``viscosity`` (mud past yield) [Pa s^n], ``flow_index`` (mud: 1 Bingham,
+    < 1 thins as it flows), ``hardening`` (snow: how much stiffer packed snow gets). ``seed`` jitters the
+    particles' places so the grains do not line up."""
+
+    name: str
+    material: str = "sand"
+    shape: str = "box"
+    lo: Vec3 = (-0.2, -0.2, 0.0)
+    hi: Vec3 = (0.2, 0.2, 0.4)
+    velocity: Vec3 = (0.0, 0.0, 0.0)
+    density: float = 0.0
+    stiffness: float = 0.0
+    poisson: float = 0.0
+    friction_angle: float = 0.0
+    yield_stress: float = 0.0
+    viscosity: float = 0.0
+    flow_index: float = 0.0
+    hardening: float = 0.0
+    seed: int = 0
+    solver: str = "mpm"
+
+
 @dataclass
 class MetalSheet:
     """A thin metal plate that dents, folds and tears out of its welds (hull plating; docs/DESTRUCTION.md, D4).
@@ -737,6 +784,8 @@ class Scene:
     snaps: list[Snap] = field(default_factory=list)
     gas_domains: list[GasDomain] = field(default_factory=list)
     gas_sources: list[GasSource] = field(default_factory=list)
+    mpm_domains: list[MpmDomain] = field(default_factory=list)
+    mpm_bodies: list[MpmBody] = field(default_factory=list)
     characters: list[Character] = field(default_factory=list)
     hair: list[HairObject] = field(default_factory=list)
     attachments: list[Attachment] = field(default_factory=list)
@@ -770,6 +819,8 @@ class Scene:
             Snap: self.snaps,
             GasDomain: self.gas_domains,
             GasSource: self.gas_sources,
+            MpmDomain: self.mpm_domains,
+            MpmBody: self.mpm_bodies,
             Character: self.characters,
             HairObject: self.hair,
         }
@@ -840,6 +891,8 @@ class Scene:
             joints=[joint_from_dict(x) for x in data.get("joints", [])],
             gas_domains=[GasDomain(**fix(x)) for x in data.get("gas_domains", [])],
             gas_sources=[GasSource(**fix(x)) for x in data.get("gas_sources", [])],
+            mpm_domains=[MpmDomain(**fix(x)) for x in data.get("mpm_domains", [])],
+            mpm_bodies=[MpmBody(**fix(x)) for x in data.get("mpm_bodies", [])],
             characters=[character_from_dict(x) for x in data.get("characters", [])],
             hair=[HairObject(**fix(x)) for x in data.get("hair", [])],
             attachments=[attachment_from_dict(x) for x in data.get("attachments", [])],

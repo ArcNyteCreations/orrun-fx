@@ -54,7 +54,9 @@ struct MpmSim
     Mesh* mesh;         // skin of characters (one mesh for all)
     float* mesh_vel;    // 3 per mesh vertex
     float* saved;       // SAVED per particle: the copy mpm_save makes
-    int n, cap, nbx, nby, nbz, n_box, n_parts, has_mesh;
+    float* tri_thick;   // per mesh triangle: its contact skin [m]
+    int64_t* mesh_imp;  // 3 per mesh vertex: impulse given to it (vertices from feel_from on: cloth)
+    int n, cap, nbx, nby, nbz, n_box, n_parts, has_mesh, feel_from, n_verts;
     float ox, oy, oz, dx, inv_dx, gx, gy, gz;
     float mscale, iscale, ground_z, ground_mu, wall_mu, mesh_thick, mesh_mu, has_ground;
 };
@@ -459,7 +461,7 @@ void mpm_grid(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
             }
         }
     }
-    // characters' skin, one way
+    // meshes: characters' skin (one way), then cloth (its vertices from feel_from on take the impulses)
     if (s.has_mesh > 0)
     {
         MeshPointHit h = mesh_query_point_sign_normal(*s.mesh, p, 2.0 * s.dx + s.mesh_thick);
@@ -470,12 +472,27 @@ void mpm_grid(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
             float w2 = 1.0 - h.u - h.v;
             float3 cp = h.u * ld3(me.points, i0) + h.v * ld3(me.points, i1) + w2 * ld3(me.points, i2);
             float3 d = p - cp;
-            float dist = length(d) * h.sign;
-            if (dist < s.mesh_thick)
+            float dl = length(d);
+            float dist = dl * h.sign;
+            if (dist < s.tri_thick[h.face])
             {
-                float3 nrm = length(d) > 1.0e-9 ? normalize(d) * h.sign : float3(0, 0, 1);
+                float3 nrm = dl > 1.0e-9 ? d / dl * h.sign : float3(0, 0, 1);
                 float3 vc = h.u * ld3(s.mesh_vel, i0) + h.v * ld3(s.mesh_vel, i1) + w2 * ld3(s.mesh_vel, i2);
-                v = collide(v, vc, nrm, s.mesh_mu);
+                float3 v1 = collide(v, vc, nrm, s.mesh_mu);
+                float3 imp = m * (v - v1);
+                v = v1;
+                if (i0 >= s.feel_from && dot(imp, imp) > 0.0)
+                {
+                    int ids[3] = { i0, i1, i2 };
+                    float ws[3] = { h.u, h.v, w2 };
+                    for (int c = 0; c < 3; c++)
+                    {
+                        Atomic<int64_t>* a = (Atomic<int64_t>*)(s.mesh_imp + 3 * ids[c]);
+                        atomic_add_fixed(a, ws[c] * imp.x, s.iscale);
+                        atomic_add_fixed(a + 1, ws[c] * imp.y, s.iscale);
+                        atomic_add_fixed(a + 2, ws[c] * imp.z, s.iscale);
+                    }
+                }
             }
         }
     }
@@ -547,6 +564,7 @@ void mpm_save(uint3 t: SV_DispatchThreadID)
     MpmSim s = *pc.s;
     int i = int(t.x) + pc.off;
     if (i < 6 * s.n_box) s.box_imp[i] = 0;
+    if (s.has_mesh > 0 && i >= s.feel_from && i < s.n_verts) { s.mesh_imp[3 * i] = 0; s.mesh_imp[3 * i + 1] = 0; s.mesh_imp[3 * i + 2] = 0; }
     if (i == 0) { s.counts[C_OVERFLOW] = 0u; s.counts[C_SPEED] = 0u; s.counts[C_STIFF] = 0u; }
     if (i >= s.n) return;
     float* b = s.saved + SAVED * i;

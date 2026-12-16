@@ -104,6 +104,8 @@ class MpmCore:
         self.mesh = None
         self.mesh_thick, self.mesh_mu = 0.0, 0.5
         self.n_tris = 0
+        self.n_verts = 0
+        self.feel_from = 0
         self.box_speed = 0.0
         self._recs: dict = {}
         self._mesh_built = False
@@ -150,10 +152,12 @@ class MpmCore:
                 b["counts"], b["acc"], b["gv"], b.get("boxes"), b.get("planes"), b.get("box_imp"),
                 self.box_bvh.info if self.box_bvh is not None else None,
                 self.bricks.info if self.bricks is not None else None, b.get("parts"),
-                self.mesh.info if self.mesh is not None else None, b.get("mesh_vel"), b["saved"]]
+                self.mesh.info if self.mesh is not None else None, b.get("mesh_vel"), b["saved"], b.get("tri_thick"),
+                b.get("mesh_imp")]
         g = self.ground
-        raw = struct.pack("<21Q8i8f8f", *[self._addr(p) for p in ptrs], self.n, self.cap, *[int(v) for v in self.nb],
-                          self.n_box, self.n_parts, 1 if self.n_tris else 0, *[float(v) for v in self.origin],
+        raw = struct.pack("<23Q10i8f8f", *[self._addr(p) for p in ptrs], self.n, self.cap,
+                          *[int(v) for v in self.nb], self.n_box, self.n_parts, 1 if self.n_tris else 0,
+                          self.feel_from, self.n_verts, *[float(v) for v in self.origin],
                           self.dx, 1.0 / self.dx, *self.gravity, self.mscale, self.iscale,
                           float(g) if g is not None else 0.0, self.ground_mu, self.wall_mu, self.mesh_thick,
                           self.mesh_mu, 1.0 if g is not None else 0.0)
@@ -240,35 +244,49 @@ class MpmCore:
         self.n_parts = len(parts) if bricks is not None else 0
         self._write_info()
 
-    def set_mesh(self, points, tris, vel, thickness: float, friction: float) -> None:
-        """One deforming mesh (characters' skin): points (V, 3), triangles (T, 3), point velocities (V, 3)."""
+    def set_mesh(self, points, tris, vel, thickness, friction: float, feel_from: int | None = None) -> None:
+        """One deforming mesh: points (V, 3), triangles (T, 3), point velocities (V, 3), contact skin per triangle
+        (T,) or one for all [m]. Vertices from ``feel_from`` on take the impulses the material gives them
+        (``mesh_impulses``: cloth, two way); the ones before only push (characters' skin)."""
         points = np.ascontiguousarray(points, np.float32).reshape(-1, 3)
         tris = np.ascontiguousarray(tris, np.int32).reshape(-1, 3)
         vel = np.ascontiguousarray(vel, np.float32).reshape(-1, 3)
-        nt = len(tris)
+        nt, nv = len(tris), len(points)
+        thick = np.ascontiguousarray(np.broadcast_to(np.asarray(thickness, np.float32), (nt,)), np.float32)
+        self.feel_from = nv if feel_from is None else int(feel_from)
         if not nt:
             if self.n_tris:
                 self._recs.clear()
-            self.n_tris = 0
+            self.n_tris = self.n_verts = 0
             self._write_info()
             return
-        if self.mesh is None or nt > self.mesh.capacity or len(points) * 12 > self.bufs["mesh_pts"].size:
-            self.mesh = Mesh(self.rp, max(nt, 64))
-            self.bufs["mesh_pts"] = buffer(self.dev, max(points.nbytes, 1024) * 2)
-            self.bufs["mesh_vel"] = buffer(self.dev, max(vel.nbytes, 1024) * 2)
-            self.bufs["mesh_tri"] = buffer(self.dev, max(tris.nbytes, 1024) * 2)
+        b = self.bufs
+        grow = self.mesh is None or nt > self.mesh.capacity or points.nbytes > b["mesh_pts"].size \
+            or tris.nbytes > b["mesh_tri"].size
+        if grow:
+            self.mesh = Mesh(self.rp, max(nt, 64) * 2)
+            for name, nbytes in (("mesh_pts", points.nbytes), ("mesh_vel", vel.nbytes), ("mesh_tri", tris.nbytes),
+                                 ("tri_thick", thick.nbytes), ("mesh_imp", 2 * points.nbytes)):
+                b[name] = buffer(self.dev, max(nbytes, 1024) * 2)
+        if grow or nt != self.n_tris or nv != self.n_verts:
             self._recs.clear()
             self._mesh_built = False
-        if nt != self.n_tris:
-            self._recs.clear()
-            self._mesh_built = False
-        self.bufs["mesh_pts"].copy_from_numpy(points.view(np.uint8).ravel())
-        self.bufs["mesh_vel"].copy_from_numpy(vel.view(np.uint8).ravel())
-        self.bufs["mesh_tri"].copy_from_numpy(tris.view(np.uint8).ravel())
-        self.n_tris = nt
-        self.mesh_thick, self.mesh_mu = float(thickness), float(friction)
+        for name, arr in (("mesh_pts", points), ("mesh_vel", vel), ("mesh_tri", tris), ("tri_thick", thick)):
+            b[name].copy_from_numpy(arr.view(np.uint8).ravel())
+        self.n_tris, self.n_verts = nt, nv
+        self.mesh_thick, self.mesh_mu = float(thick.max()), float(friction)
         self._mesh_speed = float(np.linalg.norm(vel, axis=1).max()) if len(vel) else 0.0
         self._write_info()
+
+    def mesh_impulses(self) -> np.ndarray:
+        """(V, 3) impulses [N s] the material gave each mesh vertex from ``feel_from`` on in the last call (0
+        before it)."""
+        if not self.n_tris:
+            return np.zeros((0, 3))
+        raw = self.bufs["mesh_imp"].to_numpy().view(np.int64)[: 3 * self.n_verts]
+        out = (raw.astype(np.float64) / self.iscale).reshape(-1, 3)
+        out[: self.feel_from] = 0.0
+        return out
 
     # -- stepping ---------------------------------------------------------------------------------------------------
     def substeps_for(self, dt: float) -> int:
@@ -297,7 +315,7 @@ class MpmCore:
                 self.mesh.record_refit(rec)
             else:
                 self.mesh.record_build(rec, self.bufs["mesh_pts"], self.bufs["mesh_tri"], self.n_tris)
-        self._per_particle(rec, "mpm_save", 0.0, max(self.n, 6 * self.n_box))
+        self._per_particle(rec, "mpm_save", 0.0, max(self.n, 6 * self.n_box, self.n_verts if self.n_tris else 0))
         h = dt / k
         counts = self.bufs["counts"]
         for _ in range(k):
