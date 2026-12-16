@@ -23,13 +23,24 @@ on:
       - tests/app/vk_gate.py
       - .github/workflows/vk-viewport.yml
   workflow_dispatch:
+    inputs:
+      checkout_ref:
+        description: "Commit or branch to test (default: the workflow's ref)"
+        required: false
+        default: ""
+      script:
+        description: "vk_gate (the viewport gate) or textures (tests/app/textures_shots.py: textured import, full vs neural vs shape only, frame times)"
+        required: false
+        default: vk_gate
+        type: choice
+        options: [vk_gate, textures]
 
 permissions:
   contents: read
   statuses: write  # gpu_stamp: the GPU result on the tested commit
 
 concurrency:
-  group: vk-viewport-${{ github.ref }}
+  group: vk-viewport-${{ github.ref }}-${{ inputs.checkout_ref }}-${{ inputs.script }}
   cancel-in-progress: ${{ github.event_name != 'push' }}  # a running main check always finishes
 
 jobs:
@@ -38,7 +49,7 @@ jobs:
     # obelisk-2 runs in Tora's desktop session (packaging/runners/desktop-runner.ps1): the swapchain and the real
     # click need an interactive desktop, which a service (session 0) never has. Same PC and GPU as local-gpu.
     runs-on: [self-hosted, pc-ci]
-    timeout-minutes: 45
+    timeout-minutes: 100  # textures: a Warp import of the helmet (~7 min) and a neural bake (~5 min) on top
     defaults:
       run:
         shell: bash
@@ -46,6 +57,8 @@ jobs:
       PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          ref: ${{ inputs.checkout_ref || github.sha }}
       - run: nvidia-smi
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
       - name: Install (own venv)
@@ -57,8 +70,13 @@ jobs:
           "$VPY" -m pip list 2>/dev/null | grep -i -E "slang|pyside|numpy|warp|manifold"
           echo "VPY=$VPY" >> "$GITHUB_ENV"
       - name: Gate (swapchain, Rendered 1080p30, glass budget, real click) and pictures
+        if: ${{ (inputs.script || 'vk_gate') == 'vk_gate' }}
         timeout-minutes: 15
         run: '"$VPY" tests/app/vk_gate.py "$GITHUB_WORKSPACE/vk-out"'
+      - name: Surface textures in the real window (TEX_GATE, review sheet as VK_SHOT lines)
+        if: ${{ inputs.script == 'textures' }}
+        timeout-minutes: 60
+        run: '"$VPY" tests/app/textures_shots.py "$GITHUB_WORKSPACE/vk-out"'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         if: always()
         with:
