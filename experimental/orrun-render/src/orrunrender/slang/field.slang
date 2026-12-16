@@ -1077,23 +1077,22 @@ void ntc_grid(int res, int nc, uint lat0, int t, float2 uv, int off, int nbt[9],
     }
 }
 
-// the last decode of this thread (shading reads colour, roughness, occlusion and the normal at one tile point)
-static int4 s_ntc_key = int4(-1, -1, -1, -1);
-static float s_ntc_o[NTC_OUT];
+// The decoded values of this thread's current hit, one slot per facing (FieldShade fa, fb). Decoding happens in
+// one place only, ntc_prime from field_shade_nm (and the test kernel): drivers inline every call site, and the MLP
+// copied into each tile read of the shading code made the program several times larger (4090 run 1: the plain-loop
+// variant lost the device). tile_read's neural path only reads these slots.
+static int4 s_ntc_key[2] = { int4(-1, -1, -1, -1), int4(-1, -1, -1, -1) };
+static float s_ntc_o[2][NTC_OUT];
 
-void ntc_decode(int m, int b, int t, int f, float2 uv, out float o[NTC_OUT])
+void ntc_prime(int slot, int m, int b, int t, int f, float2 uv)
 {
     int4 key = int4(m, t, asint(uv.x), asint(uv.y));
-    if (all(key == s_ntc_key))
-    {
-        o = s_ntc_o;
-        return;
-    }
     NtcInfo mi = R.g_ntc[m];
     int nbt[9];
     for (int k = 0; k < 9; k++) nbt[k] = -2;
     nbt[4] = t;
     // the neighbour tiles the taps need (|du|, |dv| <= 1 for bilinear taps)
+    [loop]
     for (int g = 0; g < 3; g++)
     {
         int res = mi.res[g];
@@ -1113,17 +1112,18 @@ void ntc_decode(int m, int b, int t, int f, float2 uv, out float o[NTC_OUT])
     ntc_grid(mi.res.y, NTC_C1, uint(mi.lat.y), t, uv, NTC_C0, nbt, fe);
     ntc_grid(mi.res.z, NTC_C2, uint(mi.lat.z), t, uv, NTC_C0 + NTC_C1, nbt, fe);
     ntc_positional(uv, mi.res.x, fe);
+    float o[NTC_OUT];
     if (NTC_MODE == 2) ntc_mlp_coop(mi.w.x, fe, o);
     else ntc_mlp_plain(mi.w.x, fe, o);
-    s_ntc_key = key;
-    s_ntc_o = o;
+    s_ntc_key[slot] = key;
+    s_ntc_o[slot] = o;
 }
 
 // A channel as tile_read gives it (colour 0..255, roughness/metal and occlusion 0..1, the normal's unit xyz)
 float3 ntc_read(int m, int ch, int b, int t, int f, float2 uv)
 {
-    float o[NTC_OUT];
-    ntc_decode(m, b, t, f, uv, o);
+    int4 key = int4(m, t, asint(uv.x), asint(uv.y));
+    float o[NTC_OUT] = s_ntc_o[all(key == s_ntc_key[1]) ? 1 : 0];
     if (ch == 0) return float3(o[0], o[1], o[2]) * 255.0;
     if (ch == 1) return float3(o[3], o[4], 0.0);
     if (ch == 2) return float3(o[5], 0.0, 0.0);
@@ -1294,6 +1294,16 @@ FieldShade field_shade_nm(int inst, int b, float3 p, float3 nl, float3 n_world, 
         fs.wb = 1.0;
     }
     fs.ok = 1;
+    if (NTC_MODE != 0 && ii.fx.y > 0)  // the neural tier: decode both facings' points here, once (ntc_prime)
+    {
+        [loop]
+        for (int k = 0; k < 2; k++)
+        {
+            bool use = k == 0 ? fs.wb < 1.0 : fs.wb > 0.0;
+            if (use) ntc_prime(k, ii.fx.y - 1, k == 0 ? fs.ba : fs.bb, k == 0 ? fs.ta : fs.tb, k == 0 ? fs.fa : fs.fb,
+                               k == 0 ? fs.ua : fs.ub);
+        }
+    }
     if (rr.w > 0)
     {
         float3 v = float3(0.0);

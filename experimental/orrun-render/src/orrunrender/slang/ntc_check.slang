@@ -18,7 +18,9 @@ void ntc_check(uint3 tid: SV_DispatchThreadID)
     int4 a = q_a[tid.x];
     float4 b = q_b[tid.x];
     int f = int(b.x);
-    q_out[tid.x] = float4(tile_read(R.g_inst[a.x], a.y, a.z, a.w, f, b.yz), 0.0);
+    InstInfo ii = R.g_inst[a.x];
+    ntc_prime(0, ii.fx.y - 1, a.z, a.w, f, b.yz);  // as field_shade_nm does for a hit
+    q_out[tid.x] = float4(tile_read(ii, a.y, a.z, a.w, f, b.yz), 0.0);
     for (int k = 0; k < 9; k++)
         q_nb[tid.x * 9 + k] = (k == 4) ? a.w : nb_tile(a.z, f, k % 3 - 1, k / 3 - 1);
 }

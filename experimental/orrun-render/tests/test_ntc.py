@@ -169,3 +169,20 @@ def test_spectral_film_refuses_neural(scene):
 
     with pytest.raises(ValueError, match="spectral"):
         FilmRenderer(scene, "vulkan", spectral=True, textures="neural")
+
+
+def test_viewport_neural(scene, baked):
+    """The real-time viewport (light cache sampling + update programs) on the neural tier: same picture as on full
+    tiles, near enough."""
+    from orrunrender.slang import ntc as N
+    from orrunrender.slang.viewport import SlangViewport
+
+    imgs = []
+    for kw in ({}, {"textures": "neural", "ntc_settings": N.TrainSettings(**SMALL)}):
+        vp = SlangViewport(scene, api="vulkan", warm=2, renderer_kw=kw)
+        assert vp.r.ntc_mode == (1 if kw else 0)
+        for _ in range(8):
+            vp.frame()
+        imgs.append(vp.linear())
+    a, b = imgs
+    assert float(np.abs(a - b).mean()) < 0.03 * float(a.mean()) + 0.005

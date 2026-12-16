@@ -681,6 +681,35 @@ lavapipe; `tools/slang/bench.py --only film` checks converged FLIP on the 4090).
 - **Lavapipe workarounds** (both also safe on the 4090): light-tree walks use a uniform trip count (data-dependent
   loop exits crashed llvmpipe when lanes diverged), and triangle BLAS builds get compact vertex buffers.
 
+## Neural texture tier (`textures="neural"`, `orrunrender.slang.ntc`)
+
+A low-memory tier for the surface tiles. Full texel tiles stay the default (14 bytes a texel in VRAM). The neural
+tier keeps colour, roughness + metal, occlusion and the normal of a store as neural texture compression, config E
+of the 2026-12-15 tuning pass (project files `judges/2026-12-15/neural-bricks/NTC-TUNING.md`): three 4-bit latent
+grids at 1/2, 1/4 and 1/8 of the tile resolution (4, 8 and 16 channels; 0.875 bytes a texel at r = 8) and one MLP
+per store (28 features + 8 positional terms -> 96 -> 96 -> 8). It is for very large scenes, distant assets and film
+scenes over the VRAM budget; it does not reach full-tile quality (on the helmet maps about 10 dB under full BC, and
+well above half-resolution tiles).
+
+- **Latents are tiles.** Each (brick, facing) tile has its own latent grids, read across brick borders from the
+  neighbour's tile of the same facing exactly as the bilinear texel filter does (`field.slang` `ntc_prime`,
+  `field_tiles.filter_taps`), so the decoded surface has no seams and there is no atlas.
+- **The bake runs in Slang on the GPU** (`ntc_train.slang`: forward + backward per sample, a split-K GEMM for the
+  weight gradients, Adam; 60k steps, cosine decay, quantisation noise, then MLP-only fine-tuning on the 4-bit
+  latents). No PyTorch. Models are cached by content (`ORRUN_NTC_CACHE`, default the user cache folder).
+- **One switch.** `SlangRenderer`/`FilmRenderer`/`SlangViewport(renderer_kw=...)`/`render_picture` take
+  `textures="full" | "neural" | "auto"`. `auto` stays full under `texture_budget` (`ORRUN_TEXTURE_BUDGET_MB`,
+  default 2048) and over it moves the largest stores with a cached model to neural; stores without one are listed
+  in `ntc_wanted` for a background bake (`ntc.model_for`). Spectral film mode stays on texel tiles (its per-texel
+  spectra are uplifted from them).
+- **No cost when off.** The decoder sits behind the link-time constant `NTC_MODE` in `field.slang` (0 off, 1 plain
+  loops, 2 cooperative vectors on tensor cores); a renderer with neural stores links a module exporting it
+  (`SlangRenderer.load_program` / `link`), every other program folds it away.
+- **Checks.** `tests/test_ntc.py` (lavapipe): the GPU decoder and the trainer against the numpy reference
+  (`ntc.decode_reference`), `nb_tile` against the neighbour table, memory freed, renders and the viewport close to
+  full tiles. `tools/slang/bench.py --only ntc` (4090): a full bake of a ~5,000-brick store carrying the SciFi
+  Helmet's maps, quality against half-resolution tiles, FLIP against full tiles (FR1 core and film), 1080p speed.
+
 ## Use
 
     pip install -e "experimental/orrun-render[dev,bench]"     # bench extra: bpy 5.3 needs Python 3.13

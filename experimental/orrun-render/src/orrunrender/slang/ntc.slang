@@ -22,32 +22,33 @@ public float ntc_latent(uint nib)
 
 float ntc_sigmoid(float a) { return 1.0 / (1.0 + exp(-a)); }
 
-// MLP with plain loops (any GPU; lavapipe)
+// MLP with plain loops (any GPU; lavapipe). Layers 2 and 3 fused (each hidden-2 unit goes straight into the
+// outputs): one hidden array live, not two.
 public void ntc_mlp_plain(int w0, float f[NTC_IN], out float o[NTC_OUT])
 {
     float h1[NTC_H];
-    float h2[NTC_H];
+    [loop]
     for (int j = 0; j < NTC_H; j++)
     {
         float a = float(R.g_ntc_w[w0 + NTC_B1 + j]);
         int row = w0 + NTC_W1 + j * NTC_IN;
+        [loop]
         for (int k = 0; k < NTC_NF + 8; k++) a += float(R.g_ntc_w[row + k]) * f[k];
         h1[j] = max(a, 0.0);
     }
+    float acc[NTC_OUT];
+    for (int c = 0; c < NTC_OUT; c++) acc[c] = float(R.g_ntc_w[w0 + NTC_B3 + c]);
+    [loop]
     for (int j = 0; j < NTC_H; j++)
     {
         float a = float(R.g_ntc_w[w0 + NTC_B2 + j]);
         int row = w0 + NTC_W2 + j * NTC_H;
+        [loop]
         for (int k = 0; k < NTC_H; k++) a += float(R.g_ntc_w[row + k]) * h1[k];
-        h2[j] = max(a, 0.0);
+        a = max(a, 0.0);
+        for (int c = 0; c < NTC_OUT; c++) acc[c] += float(R.g_ntc_w[w0 + NTC_W3 + c * NTC_H + j]) * a;
     }
-    for (int c = 0; c < NTC_OUT; c++)
-    {
-        float a = float(R.g_ntc_w[w0 + NTC_B3 + c]);
-        int row = w0 + NTC_W3 + c * NTC_H;
-        for (int k = 0; k < NTC_H; k++) a += float(R.g_ntc_w[row + k]) * h2[k];
-        o[c] = ntc_sigmoid(a);
-    }
+    for (int c = 0; c < NTC_OUT; c++) o[c] = ntc_sigmoid(acc[c]);
 }
 
 // MLP on cooperative vectors (tensor cores; the 4090 run: 0.13-0.30 ns a sample). Only linked where the device has

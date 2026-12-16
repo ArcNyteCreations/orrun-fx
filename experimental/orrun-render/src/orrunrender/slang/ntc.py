@@ -16,7 +16,7 @@ no tile seams and needs no atlas. The bake trains on the GPU in Slang (``ntc_tra
 minutes a store on a 4090, and is cached by content (:func:`model_for`).
 
 The numpy decoder here (:func:`decode_reference`) is the reference the GPU decoder (``ntc.slang``, ``field.slang``
-``ntc_read``) and the trainer are tested against.
+``ntc_prime``) and the trainer are tested against.
 """
 
 from __future__ import annotations
@@ -241,7 +241,7 @@ def dequantise(model: NtcModel) -> list:
 
 
 def decode_reference(model: NtcModel, nbt: np.ndarray, t: np.ndarray, uv: np.ndarray) -> np.ndarray:
-    """(m, 8) decoded values 0..1 at in-tile coords ``uv`` of tiles ``t`` (what the GPU's ``ntc_decode`` gives)."""
+    """(m, 8) decoded values 0..1 at in-tile coords ``uv`` of tiles ``t`` (what the GPU's ``ntc_prime`` gives)."""
     return mlp(model.w, features(dequantise(model), model.res, nbt, t, np.asarray(uv, np.float64)))
 
 
