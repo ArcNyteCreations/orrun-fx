@@ -127,7 +127,7 @@ def main(out: Path) -> int:
     y0, y1, x0, x1 = box
     rep["psnr_zoom"] = _psnr(neural[y0:y1, x0:x1], full[y0:y1, x0:x1])
     sheet = _sheet([("Full textures (texel tiles)", full), ("Neural textures (low memory)", neural),
-                    ("Shape only (before: display colour)", plain)], box)
+                    ("Shape only (open mesh read as a shell)", plain)], box)
     _save(out / "textures_review.jpg", sheet)
     rep["gates"] = {
         "textures_show": bool(rep["diff_full_vs_plain"] > 3.0),

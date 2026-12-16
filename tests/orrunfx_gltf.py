@@ -27,12 +27,15 @@ def _png(img: np.ndarray) -> bytes:
     return bytes(ba.data())
 
 
-def box_mesh(size: float = 0.2):
-    """24 vertices (4 a face, their own UVs and normals), 12 triangles, glTF's Y-up."""
+def box_mesh(size: float = 0.2, open_top: bool = False):
+    """24 vertices (4 a face, their own UVs and normals), 12 triangles, glTF's Y-up; ``open_top`` leaves out the
+    +Y face (an open box, like most game props: open edges)."""
     h = size / 2
     P, N, UV, T = [], [], [], []
     for axis in range(3):
         for sgn in (1.0, -1.0):
+            if open_top and axis == 1 and sgn > 0:
+                continue
             n = np.zeros(3)
             n[axis] = sgn
             u = np.zeros(3)
@@ -61,11 +64,11 @@ def textures(res: int = 64, cells: int = 4) -> dict[str, np.ndarray]:
     return {"base": base, "mr": mr, "normal": nrm}
 
 
-def write_prop(folder: Path, glb: bool = False, size: float = 0.2, res: int = 64) -> Path:
+def write_prop(folder: Path, glb: bool = False, size: float = 0.2, res: int = 64, open_top: bool = False) -> Path:
     """Write the prop into ``folder``; returns the .gltf or .glb path."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    P, N, UV, T = box_mesh(size)
+    P, N, UV, T = box_mesh(size, open_top)
     tex = textures(res)
     pngs = [_png(tex[k]) for k in ("base", "mr", "normal")]
     blobs = [P.tobytes(), N.tobytes(), UV.tobytes(), T.tobytes()]
