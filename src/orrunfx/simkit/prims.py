@@ -30,6 +30,8 @@ def buffer(dev, nbytes: int, data=None):
     """A sim buffer (shader read/write, device address) of at least 16 bytes."""
     if data is not None:
         raw = np.ascontiguousarray(data).view(np.uint8).ravel()
+        if not raw.flags.writeable:  # SlangPy refuses read-only arrays
+            raw = raw.copy()
         if raw.nbytes < 16:
             raw = np.concatenate([raw, np.zeros(16 - raw.nbytes, np.uint8)])
         return dev.create_buffer(size=raw.nbytes, usage=_usage(), data=raw)

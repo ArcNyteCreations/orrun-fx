@@ -9,6 +9,17 @@ import os
 from pathlib import Path
 
 SHADERS = Path(__file__).resolve().parent / "shaders"
+
+
+def include_paths() -> list:
+    """simkit's shaders, then the renderer's (brick_read.slang is shared with it, not forked)."""
+    import importlib.util
+
+    out = [SHADERS]
+    spec = importlib.util.find_spec("orrunrender")
+    if spec is not None and spec.submodule_search_locations:
+        out.append(Path(next(iter(spec.submodule_search_locations))) / "slang")
+    return out
 _DEVICE = None
 
 
@@ -16,7 +27,7 @@ def make_device(luid=None, cache: Path | None = None):
     import slangpy as spy
 
     opts = spy.SlangCompilerOptions()
-    opts.include_paths = [SHADERS]
+    opts.include_paths = include_paths()
     kw = {}
     if luid:
         kw["adapter_luid"] = list(luid)
