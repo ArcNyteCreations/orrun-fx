@@ -20,7 +20,7 @@ materials (metal, concrete; Daviet, SIGGRAPH 2026) is the next phase.
 |---|---|---|
 | sand | Hencky strain, Drucker-Prager cone (Klar et al. 2016) with Tampubolon et al. 2017's volume correction | 1600 kg/m3, E 350 kPa, friction angle 32 deg |
 | snow | fixed corotated with plastic hardening (Stomakhin et al. 2013) | 400 kg/m3, E 140 kPa, theta_c 2.5e-2, theta_s 7.5e-3, xi 10 |
-| mud | Herschel-Bulkley viscoplastic (Yue et al. 2015), yield stress tau_y in shear (von Mises) | 1700 kg/m3, tau_y 100 Pa, eta 20 Pa s, n 1 |
+| mud | Herschel-Bulkley viscoplastic (Yue et al. 2015), yield stress tau_y in shear (von Mises) | 1700 kg/m3, tau_y 1 kPa (thick mud), eta 50 Pa s, n 1 |
 | jelly | fixed corotated elastic | 1000 kg/m3, E 50 kPa |
 
 ## How it works (`src/orrunfx/simkit/shaders/mpm.slang`, `src/orrunfx/mpm/core.py`)
@@ -60,8 +60,8 @@ materials (metal, concrete; Daviet, SIGGRAPH 2026) is the next phase.
 | Box pressed 2-3 cm and lifted | snow and sand keep the print, jelly does not | snow 2.8 / 3, sand 2.9 / 3, jelly 0 | 70 % kept / < 4 mm |
 
 **Known limit (surfaces):** a layer thinner than about one particle spacing breaks into holes and streaks
-(mud at its 100 Pa preset spreads to about 6 mm; the Add menu's preview cell of 4 cm seeds every 2 cm). A finer
-cell fixes it.
+(a runny mud of 100 Pa spreads to about 6 mm; the Add menu's preview cell of 4 cm seeds every 2 cm). A finer
+cell fixes it; the preset's thick mud (1 kPa) stands about 6 cm deep.
 
 **Known limit:** the sand's runout is about 60 % of Lube's experiments at the preset's 32 degree friction (75 %
 at 22 degrees; the deposit height matches). The cause is the rate-independent Drucker-Prager friction: real

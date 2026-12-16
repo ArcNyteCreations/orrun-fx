@@ -186,7 +186,8 @@ LitSphereOut sphere_lit_fs(SphereOut i) {
     float3 V = normalize(F.eye.xyz - wpos), L = normalize(G.key_dir.xyz);
     LitSphereOut o;
     o.depth = clip.z / clip.w;
-    float3 albedo = pow(D.tint.rgb, float3(2.2));
+    // indexed: each sphere's value picks its colour between tint and foam (sand's grains: light and dark minerals)
+    float3 albedo = pow(D.indexed != 0 ? lerp(D.tint.rgb, D.foam.rgb, i.value) : D.tint.rgb, float3(2.2));
     o.color = float4(shade_m(albedo, D.extra.z, 0.0, N, V, L, G.key_col.rgb, shadow_at(wpos, N, L)), 1.0);
     return o;
 }

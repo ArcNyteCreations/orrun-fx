@@ -42,6 +42,9 @@ class Snapshot:
     mpm_radius: float = 0.0
     # MPM body name -> its surface as a brick store (orrunfx.mpm.surface, built on the sims' GPU), traced like a field
     mpm_surfaces: dict = field(default_factory=dict)
+    # MPM body name -> its render grains (sand): (positions (G, 3), shades 0..1 (G,), grain radius), drawn over the
+    # surface; every k-th past VIEW_POINTS in all
+    mpm_grains: dict = field(default_factory=dict)
 
 
 # The most fluid particles a frame carries to the viewport (B19). Past it, every k-th particle is gathered on the
@@ -75,7 +78,7 @@ def mpm_view(m, cap: int = 0) -> tuple[dict, float]:
     for b, mat in zip(m.bodies, m.materials, strict=True):
         a, e = m.ranges[b.name]
         out[b.name] = (x[a:e:step].copy(), np.linalg.norm(v[a:e:step], axis=1).astype(np.float32),
-                       np.asarray(mat.colour, np.float32))
+                       np.asarray(mat.colour, np.float32), np.asarray(mat.colour2, np.float32), float(mat.roughness))
     return out, float(m.particle_radius()) * (step ** (1.0 / 3.0))
 
 
@@ -115,6 +118,7 @@ def snapshot(engine: Engine, step_ms: float = 0.0) -> Snapshot:
     if "mpm" in sim.solvers:
         s.mpm, s.mpm_radius = mpm_view(sim.solvers["mpm"])
         s.mpm_surfaces = {k: st for k, st in sim.solvers["mpm"].surface_stores().items() if st is not None}
+        s.mpm_grains = sim.solvers["mpm"].grain_view(VIEW_POINTS)
     if "gas" in sim.solvers and sim.solvers["gas"].gas is not None:
         gas = sim.solvers["gas"]
         s.gas_points, s.gas_density, s.gas_heat = gas.preview()

@@ -35,18 +35,29 @@ class Material:
     flow_index: float = 1.0  # mud: n (1 Bingham, < 1 shear thinning)
     bulk: float = 0.0  # mud: bulk modulus [Pa]
     colour: tuple = (0.8, 0.8, 0.8)  # viewport colour (linear RGB)
+    # look (docs/MPM.md "Look"): a second colour the surface mottles towards and grains vary to, Lit roughness,
+    # render grains per particle (0: a smooth surface only)
+    colour2: tuple = (0.7, 0.7, 0.7)
+    roughness: float = 0.5
+    grains: int = 0
 
 
 PRESETS: dict[str, Material] = {
-    # dry sand: Klar et al. 2016's stiffness, a 32 degree friction angle (dry quartz sand, 30-35)
-    "sand": Material("sand", 1600.0, 3.5e5, 0.3, friction_angle=32.0, colour=(0.76, 0.62, 0.40)),
+    # dry sand: Klar et al. 2016's stiffness, a 32 degree friction angle (dry quartz sand, 30-35); dry quartz sand's
+    # albedo is about 0.3-0.45, with darker mineral grains; matte; drawn as grains
+    "sand": Material("sand", 1600.0, 3.5e5, 0.3, friction_angle=32.0, colour=(0.52, 0.41, 0.26),
+                     colour2=(0.30, 0.23, 0.15), roughness=0.95, grains=8),
     # wet packing snow: Stomakhin et al. 2013's reference values
     "snow": Material("snow", 400.0, 1.4e5, 0.2, compression=2.5e-2, stretch=7.5e-3, hardening=10.0,
-                     max_hardening=20.0, min_hardening=0.1, colour=(0.92, 0.94, 0.97)),
-    # mud: Bingham, 100 Pa yield (a thick slurry), 20 Pa s past yield, bulk stiff enough to keep volume in 1%
-    "mud": Material("mud", 1700.0, 1.2e5, 0.3, yield_stress=100.0, viscosity=20.0, flow_index=1.0, bulk=2.0e5,
-                    colour=(0.30, 0.22, 0.15)),
-    "jelly": Material("jelly", 1000.0, 5.0e4, 0.3, colour=(0.85, 0.30, 0.35)),
+                     max_hardening=20.0, min_hardening=0.1, colour=(0.90, 0.92, 0.95), colour2=(0.78, 0.83, 0.92),
+                     roughness=0.6),
+    # mud: Bingham, 1 kPa yield (thick mud: it stands in heaps about tau_y / (rho g) = 6 cm deep and slumps
+    # rather than spreading into a film), 50 Pa s past yield, bulk stiff enough to keep volume in 1%; wet: dark
+    # and glossy
+    "mud": Material("mud", 1700.0, 1.2e5, 0.3, yield_stress=1000.0, viscosity=50.0, flow_index=1.0, bulk=2.0e5,
+                    colour=(0.13, 0.085, 0.05), colour2=(0.07, 0.045, 0.03), roughness=0.22),
+    "jelly": Material("jelly", 1000.0, 5.0e4, 0.3, colour=(0.85, 0.30, 0.35), colour2=(0.75, 0.22, 0.28),
+                      roughness=0.15),
 }
 
 OVERRIDES = ("density", "stiffness", "poisson", "friction_angle", "yield_stress", "viscosity", "flow_index",

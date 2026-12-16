@@ -173,7 +173,7 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
         "friction_angle": ParamSpec("Friction angle", "°", 0.0, 60.0, 0.0, 45.0, 0.5, 1,
                                     help="Sand: how steep it piles (about its angle of repose); 0: 32°"),
         "yield_stress": ParamSpec("Yield stress", "Pa", 0.0, 1.0e6, 0.0, 1000.0, 1.0, 1,
-                                  help="Mud: the shear stress it holds before it flows; 0: 100 Pa"),
+                                  help="Mud: the shear stress it holds before it flows; 0: 1 kPa"),
         "viscosity": ParamSpec("Viscosity", "Pa·s", 0.0, 1.0e5, 0.0, 200.0, 0.5, 2,
                                help="Mud: how thick it flows once yielding; 0: 20 Pa·s"),
         "flow_index": ParamSpec("Flow index", "", 0.0, 2.0, 0.0, 1.5, 0.05, 2,

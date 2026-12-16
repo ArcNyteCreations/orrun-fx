@@ -79,6 +79,11 @@ def tank_boxes(scene: Scene, mu: float) -> np.ndarray:
     return out
 
 
+GRAIN_SPREAD = 0.6  # particle spacings: the ball round each particle its render grains stay in
+GRAIN_RADIUS = 0.3  # particle spacings: a drawn grain (8 per particle fill about 0.9 of the space)
+GRAINED_SURFACE = 0.3  # particle spacings: a grained body's surface sits this far out, under its outer grains
+
+
 class MpmSolver:
     """The scene's MPM bodies in its (first) MPM domain."""
 
@@ -235,6 +240,8 @@ class MpmSolver:
         if self._t.pushed is None:
             self._push()
         self.c.run(dt)
+        for g in (getattr(self._t, "grains", None) or {}).values():
+            g.update(dt)
         self._t.dt = dt
         self._t.pushed = None  # colliders move: hand them over again next call
         self.time += dt
@@ -307,13 +314,33 @@ class MpmSolver:
         t = self._t
         if getattr(t, "surface_makers", None) is None:
             d = self.domain
-            t.surface_makers = {b.name: ParticleSurface(self.c, d.lo, d.hi, 0.5 * self.c.dx, first=self.ranges[b.name][0],
-                                                        count=self.ranges[b.name][1] - self.ranges[b.name][0])
-                                for b in self.bodies}
+            t.surface_makers = {}
+            for b, m in zip(self.bodies, self.materials, strict=True):
+                a, e = self.ranges[b.name]
+                t.surface_makers[b.name] = ParticleSurface(self.c, d.lo, d.hi, 0.5 * self.c.dx, first=a, count=e - a,
+                                                           radius=GRAINED_SURFACE if m.grains else None)
         if getattr(t, "surface_key", None) != self.frame_calls:
             t.surface_stores = {name: mk.store(name) for name, mk in t.surface_makers.items()}
             t.surface_key = self.frame_calls
         return t.surface_stores
+
+    def grain_view(self, cap: int = 0) -> dict:
+        """Render grains of each grained body (sand): name -> (positions (m, 3), shades (m,), grain radius), every
+        k-th past ``cap`` in all. The grains start on the first call and move with every step after it."""
+        from ..mpm.grains import RenderGrains
+
+        t = self._t
+        if getattr(t, "grains", None) is None:
+            sp = 0.5 * self.c.dx
+            t.grains = {}
+            for b, m in zip(self.bodies, self.materials, strict=True):
+                a, e = self.ranges[b.name]
+                if m.grains and e > a:
+                    t.grains[b.name] = RenderGrains(self.c, a, e - a, m.grains, GRAIN_SPREAD * sp, seed=len(t.grains))
+        total = sum(g.n * g.k for g in t.grains.values())
+        step = max(1, -(-total // cap)) if cap else 1
+        sp = 0.5 * self.c.dx
+        return {name: (*g.read(step), GRAIN_RADIUS * sp * step ** (1.0 / 3.0)) for name, g in t.grains.items()}
 
     def particle_radius(self) -> float:
         return 0.25 * self.c.dx
