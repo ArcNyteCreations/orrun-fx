@@ -17,6 +17,8 @@ from orrunfx_gltf import CHECK, write_prop  # noqa: E402
 def cache(tmp_path, monkeypatch):
     d = tmp_path / "imports"
     monkeypatch.setenv("ORRUNFX_IMPORT_CACHE_DIR", str(d))
+    # stores are found by content: a checker prop another test still holds would skip this test's bake (issue 478)
+    IN._STORES.clear()
     return d
 
 
