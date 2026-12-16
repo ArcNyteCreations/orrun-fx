@@ -46,7 +46,7 @@ PRESETS: dict[str, Material] = {
     # dry sand: Klar et al. 2016's stiffness, a 32 degree friction angle (dry quartz sand, 30-35); dry quartz sand's
     # albedo is about 0.3-0.45, with darker mineral grains; matte; drawn as grains
     "sand": Material("sand", 1600.0, 3.5e5, 0.3, friction_angle=32.0, colour=(0.52, 0.41, 0.26),
-                     colour2=(0.30, 0.23, 0.15), roughness=0.95, grains=8),
+                     colour2=(0.30, 0.23, 0.15), roughness=0.95, grains=16),
     # wet packing snow: Stomakhin et al. 2013's reference values
     "snow": Material("snow", 400.0, 1.4e5, 0.2, compression=2.5e-2, stretch=7.5e-3, hardening=10.0,
                      max_hardening=20.0, min_hardening=0.1, colour=(0.90, 0.92, 0.95), colour2=(0.78, 0.83, 0.92),

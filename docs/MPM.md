@@ -48,11 +48,12 @@ materials (metal, concrete; Daviet, SIGGRAPH 2026) is the next phase.
 
 Each material is drawn as what it is (owner, 2026-12-16: sand is grains, not a solid skin):
 
-- **Sand**: render grains, 8 per simulated particle (`orrunfx/mpm/grains.py`, `simkit/shaders/mpm_grains.slang`),
+- **Sand**: render grains, 16 per simulated particle (`orrunfx/mpm/grains.py`, `simkit/shaders/mpm_grains.slang`),
   Newton's method (`render_grains.py`): seeded in a ball round the particle, moved each frame by the particle's
   motion and its APIC velocity gradient, pulled back into its ellipsoid (radius 0.6 spacing, its F). Each grain's
-  colour lies between the material's two (light and dark minerals). A skin 0.3 spacing out sits under the outer
-  grains so nothing shows through.
+  colour lies between the material's two (light and dark minerals). Grains are 0.15 spacing in radius (Newton's
+  look: fine grains read as sand, big ones as pebbles); a frame carries up to 8M (`ORRUNFX_GRAIN_POINTS`). A skin
+  0.2 spacing out sits under the outer grains so nothing shows through.
 - **Mud, snow, jelly**: the brick surface. Lit gives it the material's roughness (mud 0.22: wet and glossy) and
   mottles its colour and roughness towards a second colour with 3 octaves of noise (3 cm down), faded below the
   pixel size.

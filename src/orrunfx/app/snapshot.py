@@ -43,7 +43,7 @@ class Snapshot:
     # MPM body name -> its surface as a brick store (orrunfx.mpm.surface, built on the sims' GPU), traced like a field
     mpm_surfaces: dict = field(default_factory=dict)
     # MPM body name -> its render grains (sand): (positions (G, 3), shades 0..1 (G,), grain radius), drawn over the
-    # surface; every k-th past VIEW_POINTS in all
+    # surface; every k-th past GRAIN_POINTS in all
     mpm_grains: dict = field(default_factory=dict)
 
 
@@ -51,6 +51,8 @@ class Snapshot:
 # solver's device, so a big fluid never copies all its positions and velocities to the host every frame. The
 # same particles are taken every frame (by index), so the view does not shimmer. Simulation and caches keep all.
 VIEW_POINTS = int(os.environ.get("ORRUNFX_VIEW_POINTS", 2_000_000))
+# The most sand render grains a frame carries (16 bytes each): grains are small, so it takes millions to read as sand
+GRAIN_POINTS = int(os.environ.get("ORRUNFX_GRAIN_POINTS", 8_000_000))
 
 
 def fluid_view(x, v, cap: int = 0) -> tuple[np.ndarray, np.ndarray]:
@@ -118,7 +120,7 @@ def snapshot(engine: Engine, step_ms: float = 0.0) -> Snapshot:
     if "mpm" in sim.solvers:
         s.mpm, s.mpm_radius = mpm_view(sim.solvers["mpm"])
         s.mpm_surfaces = {k: st for k, st in sim.solvers["mpm"].surface_stores().items() if st is not None}
-        s.mpm_grains = sim.solvers["mpm"].grain_view(VIEW_POINTS)
+        s.mpm_grains = sim.solvers["mpm"].grain_view(GRAIN_POINTS)
     if "gas" in sim.solvers and sim.solvers["gas"].gas is not None:
         gas = sim.solvers["gas"]
         s.gas_points, s.gas_density, s.gas_heat = gas.preview()
