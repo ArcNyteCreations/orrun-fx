@@ -30,9 +30,7 @@ def install_extras() -> None:
 
 
 def main() -> None:
-    # Windows resets the GPU when one dispatch runs past ~2 s (TDR); a 1024 px sample of this skin takes about
-    # 2 s on a 4090, so on Windows (Obelisk) the default is 512 px
-    px = int(sys.argv[1]) if len(sys.argv) > 1 else (512 if os.name == "nt" else 1024)
+    px = int(sys.argv[1]) if len(sys.argv) > 1 else 1024
     spp = int(sys.argv[2]) if len(sys.argv) > 2 else 256
     install_extras()
     sys.path[:0] = [
@@ -165,7 +163,7 @@ def main() -> None:
         )
 
 
-CHUNK = int(os.environ.get("GROWN_FILM_CHUNK", "1" if os.name == "nt" else "4"))  # Windows: one sample a dispatch
+CHUNK = int(os.environ.get("GROWN_FILM_CHUNK", "4"))
 
 
 def _log_picture(name: str) -> None:
