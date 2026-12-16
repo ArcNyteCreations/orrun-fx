@@ -34,6 +34,7 @@ import numpy as np
 _VP = C.c_void_p
 _U32 = C.c_uint32
 _U64 = C.c_uint64
+MAX_GROUPS_X = 65535  # maxComputeWorkGroupCount[0] every Vulkan device has (the spec's minimum)
 _STAGE_ALL = 0x7FFFFFFF  # VK_SHADER_STAGE_ALL, what slang-rhi gives its push-constant range
 _BIND_COMPUTE = 1  # VK_PIPELINE_BIND_POINT_COMPUTE
 _ALL_COMMANDS = 0x00010000  # VK_PIPELINE_STAGE_ALL_COMMANDS_BIT
@@ -227,6 +228,9 @@ class Replay:
         for r in self._recordings:
             r._free()
         self._recordings.clear()
+        from .prims import Kernels
+
+        Kernels.drop(self)
         for lay in self._layouts.values():
             a.DestroyPipelineLayout(a.dev, lay, None)
         self._layouts.clear()
@@ -284,7 +288,7 @@ class Recording:
             a.CmdBindPipeline(self.cb, _BIND_COMPUTE, k.handle)
             self._bound = k.handle
         if k.pc_size:
-            data = push if isinstance(push, (bytes, bytearray)) else bytes(np.ascontiguousarray(push).data)
+            data = bytes(push) if isinstance(push, (bytes, bytearray)) else bytes(np.ascontiguousarray(push).data)
             if len(data) < k.pc_size:
                 raise ValueError(f"push constants: {len(data)} bytes, kernel needs {k.pc_size}")
             a.CmdPushConstants(self.cb, k.layout, _STAGE_ALL, 0, k.pc_size, data)
@@ -294,6 +298,8 @@ class Recording:
         assert self.open, "recording already ended"
         self._bind(k, push)
         groups = max(1, -(-int(threads) // k.group[0]))
+        if groups > MAX_GROUPS_X:  # Vulkan's guaranteed maxComputeWorkGroupCount[0]: past it the dispatch is invalid
+            raise ValueError(f"{k.name}: {threads} threads = {groups} groups along x (at most {MAX_GROUPS_X})")
         self.api.CmdDispatch(self.cb, groups, 1, 1)
         self.dispatches += 1
         if barrier:

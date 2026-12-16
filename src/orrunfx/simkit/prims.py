@@ -46,10 +46,17 @@ class Kernels:
     @classmethod
     def get(cls, rp, module: str, entries: tuple[str, ...]):
         key = (id(rp), module)
-        if key not in cls._cache:
+        hit = cls._cache.get(key)  # the entry holds its Replay, so an id is reused only after close() drops it
+        if hit is None or hit[0] is not rp:
             mod = rp.device.load_module(str(SHADERS / module))
-            cls._cache[key] = {e: rp.kernel(mod, e) for e in entries}
-        return cls._cache[key]
+            cls._cache[key] = (rp, {e: rp.kernel(mod, e) for e in entries})
+        return cls._cache[key][1]
+
+    @classmethod
+    def drop(cls, rp) -> None:
+        """Forget a Replay's kernels (Replay.close: their pipeline layouts are destroyed)."""
+        for key in [k for k, v in cls._cache.items() if v[0] is rp]:
+            del cls._cache[key]
 
 
 class Scan:

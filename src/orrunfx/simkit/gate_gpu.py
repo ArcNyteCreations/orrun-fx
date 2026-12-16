@@ -27,8 +27,15 @@ def main() -> int:
     out["storm"] = {}
     for v in ("compute", "fused", "none", "compute+simul"):
         t = time.perf_counter()
-        p = subprocess.run([py, bench, "--cases", "storm", "--frames", "3", "--no-slangpy", "--no-warp",
-                            "--variants", v], cwd=ROOT, capture_output=True, text=True, timeout=1800)
+        try:
+            p = subprocess.run([py, bench, "--cases", "storm", "--frames", "3", "--no-slangpy", "--no-warp",
+                                "--variants", v], cwd=ROOT, capture_output=True, text=True, timeout=1800)
+        except subprocess.TimeoutExpired as e:  # a hung device: note it and go on to the next variant
+            tail = ((e.stdout or b"") + (e.stderr or b"")).decode(errors="replace")[-1500:] if isinstance(
+                e.stdout, bytes) else str(e.stdout or "")[-1500:]
+            out["storm"][v] = {"exit": "timeout", "seconds": 1800, "tail": tail}
+            print(v, json.dumps(out["storm"][v]), flush=True)
+            continue
         line = next((ln for ln in p.stdout.splitlines() if ln.startswith("REPORT_JSON ")), "")
         row = json.loads(line[12:])["cases"][0] if line else None
         out["storm"][v] = {"exit": p.returncode, "seconds": round(time.perf_counter() - t, 1),
