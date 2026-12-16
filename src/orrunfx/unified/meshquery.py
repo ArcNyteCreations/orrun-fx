@@ -29,6 +29,7 @@ import os
 import struct
 
 from ..core import native
+from ..core.limits import index32
 from . import meshsdf
 
 ENGINES = ("gpu", "core", "numpy")
@@ -60,9 +61,6 @@ def _gpu_kind() -> str:
         return "none"
 
 
-GPU_MAX_TRIS = 2_000_000  # simkit's BVH build dispatches 2n - 1 node threads at once (at most 65535 * 64)
-
-
 def one_off(rp, body) -> None:
     """Record ``body(rec)``, run it once and free its command buffer now (not when the Replay closes)."""
     rec = rp.record()
@@ -85,8 +83,6 @@ class MeshQuery:
         if not len(self.tris):
             raise ValueError("mesh query: no triangles")
         self.engine = engine_ or engine(use_native)
-        if self.engine == "gpu" and engine_ is None and len(self.tris) > GPU_MAX_TRIS:
-            self.engine = engine(use_native, gpu=False)
         if self.engine == "gpu":
             try:
                 self._impl = _Gpu(self.points, self.tris)
@@ -171,7 +167,7 @@ class _Gpu:
         self.rp = Replay(dev)
         self.mesh = Mesh(self.rp, len(T))
         self._vb = buffer(dev, 0, (V - self.ctr).astype(np.float32))
-        self._ib = buffer(dev, 0, T.astype(np.int32))
+        self._ib = buffer(dev, 0, index32(T, "mesh query triangles"))
         one_off(self.rp, lambda rec: self.mesh.record_build(rec, self._vb, self._ib, len(T)))
         self.k = self.rp.kernel(dev.load_module_from_source("orrunfx_meshquery", _SRC), "mq_main")
         self._buffer = buffer

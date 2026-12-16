@@ -14,7 +14,8 @@ from pathlib import Path
 
 import numpy as np
 
-from ..unified.meshquery import GPU_MAX_TRIS, one_off
+from ..core.limits import index32
+from ..unified.meshquery import one_off
 
 SHADERS = Path(__file__).resolve().parent / "shaders"
 BATCH = 1 << 21  # items per dispatch (at most 65535 groups of 64 threads)
@@ -25,7 +26,7 @@ def wanted(surface) -> str | None:
     """"gpu" to grow on the GPU, or None for numpy growth."""
     from .field import MeshSurface
 
-    if not isinstance(surface, MeshSurface) or len(surface.tris) > GPU_MAX_TRIS:
+    if not isinstance(surface, MeshSurface):
         return None
     flag = os.environ.get("ORRUNFX_HAIR_GPU", "")
     if flag == "0":
@@ -53,7 +54,7 @@ class _Skin:
         tris = np.asarray(surface.tris, np.int64)
         self.mesh = Mesh(self.rp, len(tris))
         self.pts = buffer(dev, 0, np.asarray(surface.points, np.float32))
-        self.tri = buffer(dev, 0, tris.astype(np.int32))
+        self.tri = buffer(dev, 0, index32(tris, "hair skin triangles"))
         self.vn = buffer(dev, 0, np.asarray(surface.vertex_normal, np.float32))
         one_off(self.rp, lambda rec: self.mesh.record_build(rec, self.pts, self.tri, len(tris)))
         from ..simkit.device import include_paths  # noqa: F401  (bvh.slang's folder is on the device's path)
