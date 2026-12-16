@@ -482,7 +482,7 @@ class FilmRenderer(SlangRenderer):
         a["g_vol"] = v
 
     # -- acceleration structures ------------------------------------------------------------------------------------
-    def _accel(self, scene, st_boxes, stores, mats) -> None:
+    def _accel(self, scene, st_boxes, stores, mats, lv_boxes) -> None:  # film: level 0 only (no FR5 LOD)
         dev = self.dev
         blases, inst_blas, inst_m, masks = [], [], [], []
         for lo, hi in st_boxes:

@@ -1,0 +1,353 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The Vulkan viewport (app/vk): every frame recorded with Slang render pipelines and read back through
+``render_to_image``. Runs on any Vulkan device, Mesa's lavapipe included (the software fallback), with the
+offscreen Qt platform (frames are read back and painted instead of presented)."""
+
+import numpy as np
+import pytest
+
+pytest.importorskip("slangpy")
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+from orrunfx.app.vk.geometry import look_at, perspective  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def vk_app():
+    app = QApplication.instance() or QApplication([])
+    from orrunfx.app.vk.viewport import vulkan_available
+
+    if not vulkan_available():
+        pytest.skip("no Vulkan device (GPU or lavapipe)")
+    return app
+
+
+def _view(cls_kw=None, size=(400, 300)):
+    from orrunfx.app.vk.viewport import VulkanViewport
+
+    vp = VulkanViewport()
+    vp.resize(*size)
+    vp.show()
+    return vp
+
+
+def _rgb(img) -> np.ndarray:
+    from PySide6.QtGui import QImage
+
+    img = img.convertToFormat(QImage.Format_RGB888)
+    a = np.frombuffer(img.constBits(), np.uint8).reshape(img.height(), img.bytesPerLine())
+    return a[:, : img.width() * 3].reshape(img.height(), img.width(), 3).astype(int)
+
+
+def _quat_z_to(n):
+    n = np.asarray(n, np.float64)
+    q = np.concatenate([1.0 + n[:, 2:3], -n[:, 1:2], n[:, 0:1], np.zeros((len(n), 1))], axis=1)
+    flip = q[:, 0] < 1e-6
+    q[flip] = (0.0, 1.0, 0.0, 0.0)
+    return q / np.linalg.norm(q, axis=1, keepdims=True)
+
+
+def _store(centres, normals, radius, rgb, positions="f32", rot=None, scale=None):
+    from orrunfx.core.splatstore import SplatStore
+
+    k = len(centres)
+    scale = np.tile(np.float32([radius, radius, 0.0]), (k, 1)) if scale is None else scale
+    return SplatStore.pack(centres, scale, _quat_z_to(normals) if rot is None else rot,
+                           np.tile(np.float32(rgb), (k, 1)), np.ones(k, np.float32), positions=positions)
+
+
+def test_camera_matrices():
+    eye = np.array([1.0, -2.0, 1.5])
+    p = look_at(eye, (0.0, 0.0, 0.0)) @ np.array([0.0, 0.0, 0.0, 1.0])
+    assert p[0] == pytest.approx(0) and p[1] == pytest.approx(0) and p[2] == pytest.approx(-np.linalg.norm(eye))
+    from orrunfx.app.vk.raster import vk_proj
+
+    m = vk_proj(perspective(1.0, 1.5, 0.1, 10.0))
+    for z, ndc in ((-0.1, 0.0), (-10.0, 1.0)):  # Vulkan's depth range
+        c = m @ np.array([0, 0, z, 1.0])
+        assert c[2] / c[3] == pytest.approx(ndc)
+
+
+def test_renders_scene_and_any_size_off_screen(vk_app):
+    from orrunfx.app.worker import Snapshot
+    from orrunfx.scene.presets import fluid_tank_gate
+
+    vp = _view()
+    vp.set_scene(fluid_tank_gate())
+    vp.set_shading("solid")
+    vp.set_snapshot(Snapshot(0, 0.0, points=np.array([[0.6, 0.3, 0.2]], np.float32),
+                             speeds=np.zeros(1, np.float32)))
+    img = vp.render_to_image()
+    assert vp.error is None and img.width() == round(400 * vp.devicePixelRatioF())
+    a = _rgb(img)
+    c = a[a.shape[0] // 2, a.shape[1] // 2]  # the centre particle in the fluid colour, not the backdrop
+    assert c[2] > 120 and c[2] > c[0]
+    small = vp.render_to_image(160, 90)  # thumbnails, playblast, agents: any size, no window needed
+    assert (small.width(), small.height()) == (160, 90)
+    vk_app.processEvents()  # the widget's own frame (read back and painted on the offscreen platform)
+    assert vp.present_mode in ("readback", "swapchain", "none")
+    vp.close()
+
+
+def test_renders_character_mesh_and_surfels_side_by_side(vk_app):
+    from types import SimpleNamespace
+
+    from orrunfx.app.worker import Snapshot
+
+    c = np.array([[x, y, z] for x in (-0.2, 0.2) for y in (-0.2, 0.2) for z in (0.8, 1.2)], np.float32)
+    quads = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+    tris = np.array([t for a, b, cc, d in quads for t in ((a, b, cc), (a, cc, d))], np.int32)
+    rng = np.random.default_rng(0)
+    n = rng.normal(size=(3000, 3)).astype(np.float32)
+    n /= np.linalg.norm(n, axis=1, keepdims=True)
+    sf = _store(n * 0.2 + np.float32([0, 0, 1.0]), n, 0.03, (0.9, 0.3, 0.2))
+    vp = _view(size=(600, 300))
+    vp.set_shading("solid")
+    vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], fluids=[]))
+    vp.character_show = "compare"
+    vp.set_snapshot(Snapshot(0, 0.0, characters={"K": {"mesh": {"points": c, "triangles": tris},
+                                                        "surfels": sf, "source": "core"}}))
+    vp.frame_all()
+    a = _rgb(vp.render_to_image(600, 300))
+    left, right = a[150, 150], a[150, 450]
+    assert abs(left[0] - left[2]) < 40 and left[0] > 60  # clay
+    assert right[0] > right[1] + 40  # the surfels' red albedo
+    assert np.abs(a[8:60, 10:200] - a[8:60, 10:11]).max() > 60  # Compare's label is drawn in the frame
+    vp.close()
+
+
+@pytest.mark.parametrize("positions", ["f32", "q16"])
+def test_splat_records_decode_on_the_gpu(vk_app, positions):
+    from types import SimpleNamespace
+
+    from orrunfx.app.worker import Snapshot
+
+    q_face = _quat_z_to(np.array([[0.0, -1.0, 0.0]]))[0]
+    turn = np.array([np.cos(np.pi / 4), 0.0, 0.0, np.sin(np.pi / 4)])
+
+    def mul(a, b):
+        w1, x1, y1, z1 = a
+        w2, x2, y2, z2 = b
+        return np.array([w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2, w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2,
+                         w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2, w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2])
+
+    rot = np.array([mul(q_face, turn)])
+    extra = np.float32([[5.0, 5.0, 5.0], [-5.0, -5.0, -5.0]])
+    centres = np.concatenate([np.float32([[0.0, 0.0, 1.0]]), extra])
+    rots = np.concatenate([rot, np.tile(rot, (2, 1))])
+    scales = np.float32([[0.3, 0.05, 0.0], [0.01, 0.01, 0.0], [0.01, 0.01, 0.0]])
+    store = _store(centres, None, 0, (0.9, 0.1, 0.1), positions, rot=rots, scale=scales)
+    vp = _view(size=(300, 300))
+    vp.set_shading("solid")
+    vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], fluids=[]))
+    vp.character_show = "surfels"
+    vp.set_snapshot(Snapshot(0, 0.0, characters={"K": {"mesh": None, "surfels": store, "source": "core"}}))
+    vp.set_view("front")
+    vp.camera.target = np.array([0.0, 0.0, 1.0])
+    vp.camera.distance = 3.0
+    a = _rgb(vp.render_to_image(300, 300))
+    vp.close()
+    mask = (a[..., 0] - a[..., 2]) > 60
+    ys, xs = np.nonzero(mask)
+    assert len(ys) > 20
+    assert np.ptp(ys) > 3 * np.ptp(xs)  # sigma 0.3 up, 0.05 across
+    assert abs(ys.mean() - 150) < 15 and abs(xs.mean() - 150) < 15
+
+
+def _fluid_view(shading):
+    from orrunfx.app.worker import Snapshot
+    from orrunfx.scene.presets import fluid_tank_gate
+
+    vp = _view(size=(480, 320))
+    scene = fluid_tank_gate()
+    vp.set_scene(scene)
+    lo, hi = np.array(scene.tank.lo), np.array(scene.tank.hi)
+    g = np.stack(np.meshgrid(*[np.linspace(lo[i] + 0.05, (hi[i] - 0.05) if i < 2 else lo[2] + 0.2, 14)
+                               for i in range(3)], indexing="ij"), -1).reshape(-1, 3).astype(np.float32)
+    vp.set_snapshot(Snapshot(0, 0.0, points=g, speeds=np.linspace(0, 2, len(g)).astype(np.float32)))
+    vp.set_shading(shading)
+    return vp, _rgb(vp.render_to_image(480, 320)).astype(float)
+
+
+def test_view_modes_look_different(vk_app):
+    frames = {}
+    for mode in ("solid", "wire", "xray", "heatmap", "color", "debug"):
+        vp, frames[mode] = _fluid_view(mode)
+        assert vp.shading == mode
+        vp.close()
+    for a in ("wire", "xray", "heatmap", "debug"):
+        assert np.abs(frames[a] - frames["solid"]).mean() > 2, a
+    with pytest.raises(ValueError):
+        vp.set_shading("teapot")
+
+
+def test_solid_cavity_and_outline(vk_app):
+    """Solid's screen-space cavity and outline change the frame where objects meet the background."""
+    from orrunfx.app.worker import Snapshot
+    from orrunfx.scene.presets import fluid_tank_gate
+
+    vp = _view(size=(320, 240))
+    vp.set_scene(fluid_tank_gate())
+    vp.set_snapshot(Snapshot(0, 0.0))
+    vp.set_shading("solid")
+    plain = _rgb(vp.render_to_image()).astype(float)
+    vp.set_solid(cavity=True, outline=True)
+    fx = _rgb(vp.render_to_image()).astype(float)
+    diff = np.abs(fx - plain).sum(-1)
+    assert (diff > 30).mean() > 0.002  # the boxes' outlines
+    assert (diff > 30).mean() < 0.2  # not the whole frame
+    vp.close()
+
+
+def test_lit_draws_a_film_frame(vk_app):
+    vp, lit = _fluid_view("lit")
+    assert vp.shading == "lit"
+    lum = lit.mean(-1)  # a real picture: a range of tones, nothing blown out or black, no NaN holes
+    assert 25 < lum.mean() < 170
+    assert lum.std() > 8
+    assert (lum < 2).mean() < 0.02 and (lum > 253).mean() < 0.02
+    assert ((lit[..., 2] - lit[..., 0]) > 25).mean() > 0.01  # the water reads as water
+    _, solid = _fluid_view("solid")
+    assert np.abs(lit - solid).mean() > 3
+    vp.close()
+
+
+def test_light_fits_the_tank():
+    from orrunfx.app.vk.film import light_radius, ortho
+
+    c, r = light_radius((0, 0, 0), (1.0, 0.4, 0.5), 3.0)
+    assert np.allclose(c, (0.5, 0.2, 0.25)) and r >= np.linalg.norm((1.0, 0.4, 0.5)) / 2
+    c, r = light_radius(None, None, 3.0)
+    assert r == 3.0
+    m = ortho(-1, 1, -1, 1, 0.1, 10)
+    assert np.allclose(m @ np.array([1, 1, -10, 1.0]), (1, 1, 1, 1))
+
+
+def _field_engine():
+    from orrunfx.core.commands import Engine
+
+    e = Engine()
+    e.create_node("field_box", "hull", {"size": [1.2, 0.6, 0.4], "corner_radius": 0.02, "center": [0, 0, 0.5],
+                                        "rotation": [0, 0, 15]})
+    e.create_node("field_cylinder", "port", {"radius": 0.12, "height": 1.0, "rotation": [90, 0, 0],
+                                             "center": [0, 0, 0.5]})
+    e.create_node("field_boolean", "cut", {"mode": "subtract", "seam": "round", "radius": 0.02})
+    e.connect("hull", "field", "cut", "a")
+    e.connect("port", "field", "cut", "b")
+    return e
+
+
+def test_field_view_traces_bricks_in_every_mode(vk_app):
+    """A field node drawn from its brick store: the traced surface matches the CPU's ray read of the same
+    bricks (gl_field.ray_hit) at the centre pixel, and Wire / X-ray draw it differently."""
+    from types import SimpleNamespace
+
+    pytest.importorskip("splatchar")
+    from orrunfx.app import gl_field as GF
+
+    f = _field_engine().field("cut")
+    if f is None:
+        pytest.skip("field nodes need the character core")
+    live = GF.live_field("cut", f, fine=False)
+    vp = _view(size=(320, 240))
+    vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], fluids=[]))
+    vp.show_grid = False
+    vp.overlay_field = live
+    vp.camera.target = np.array([0.0, 0.0, 0.5])
+    vp.camera.distance = 2.2
+    shots = {}
+    for mode in ("solid", "wire", "xray"):
+        vp.set_shading(mode)
+        shots[mode] = _rgb(vp.render_to_image(320, 240)).astype(float)
+    bg = shots["solid"][2, 2]
+    hit = np.abs(shots["solid"] - bg).sum(-1) > 30
+    eye = vp.camera.eye()
+    d = np.asarray(vp.camera.target) - eye
+    t = GF.ray_hit(live, eye, d / np.linalg.norm(d))
+    assert (t is not None) == bool(hit[120, 160])
+    assert hit.mean() > 0.05
+    assert np.abs(shots["wire"] - shots["solid"]).mean() > 3
+    assert np.abs(shots["xray"] - shots["solid"]).mean() > 3
+    vp.close()
+
+
+def test_rendered_path_traces_the_displayed_field(vk_app):
+    """Rendered: Orrun Render's Slang path tracer draws the displayed field (its brick store read as the
+    renderer's BrickSet); a still view keeps asking for frames while it converges."""
+    from types import SimpleNamespace
+
+    pytest.importorskip("splatchar")
+    from orrunfx.app import gl_field as GF
+    from orrunfx.app import view_modes as VM
+
+    f = _field_engine().field("cut")
+    if f is None:
+        pytest.skip("field nodes need the character core")
+    live = GF.live_field("cut", f, fine=False)
+    from orrunfx.app.vk.rendered import register
+
+    before = VM.renderer()
+    VM.register_renderer(None)
+    vp = _view(size=(160, 120))
+    assert register() and VM.renderer() is not None  # make_viewport registers Rendered for the Vulkan view
+    vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], fluids=[]))
+    vp.overlay_field = live
+    vp.camera.target = np.array([0.0, 0.0, 0.5])
+    vp.camera.distance = 2.2
+    vp.set_shading("solid")
+    solid = _rgb(vp.render_to_image(160, 120)).astype(float)
+    vp.set_shading("rendered")
+    a = _rgb(vp.render_to_image(160, 120)).astype(float)
+    assert vp.wants_frames()
+    for _ in range(4):
+        b = _rgb(vp.render_to_image(160, 120)).astype(float)
+    assert np.abs(a - solid).mean() > 3  # its own look, not Solid's
+    hit = np.abs(solid - solid[2, 2]).sum(-1) > 30
+    assert b[hit].mean() > 10  # the object is lit
+    vp.set_shading("solid")
+    assert vp._rendered.sv is None  # stop() lets the renderer go
+    VM.register_renderer(before)
+    vp.close()
+
+
+def test_a_still_mesh_keeps_its_gpu_buffers(vk_app, monkeypatch):
+    """A displayed mesh keeps its normals and GPU buffers per cooked result: a repaint uploads nothing."""
+    from orrunfx.app import character_view as CV
+    from orrunfx.app import geo_overlay as O
+    from orrunfx.core.commands import Engine
+
+    e = Engine()
+    e.create_node("grid", "g", {"size": [1, 1, 0], "rows": 30, "columns": 30})
+    m = O.build(e.geometry("g"), "g")
+    vp = _view(size=(320, 240))
+    vp.set_shading("solid")
+    vp.overlay_display = m
+    first = _rgb(vp.render_to_image())
+    made = []
+    R = vp._raster
+    real = R.static_buffer
+    monkeypatch.setattr(R, "static_buffer", lambda *a, **k: (made.append(1), real(*a, **k))[1])
+    monkeypatch.setattr(CV, "vertex_normals", lambda *a, **k: made.append("normals"))
+    again = _rgb(vp.render_to_image())
+    assert not made
+    assert np.array_equal(first, again)
+    vp.close()
+
+
+def test_backdrop_copies_and_device_loss_rebuild(vk_app):
+    """The glass stage gets small copies of the frame (backdrop_sink); a lost device is rebuilt and the next
+    picture comes from the new one."""
+    from orrunfx.scene.presets import fluid_tank_gate
+
+    vp = _view(size=(320, 240))
+    vp.set_scene(fluid_tank_gate())
+    got = []
+    vp.backdrop_sink = got.append
+    vp.repaint()
+    vk_app.processEvents()
+    assert got and got[-1].width() == max(2, round(320 * vp.devicePixelRatioF()) // 16)
+    before = vp.render_to_image(64, 48)
+    vp._rebuild()  # what a device-lost error triggers
+    after = vp.render_to_image(64, 48)
+    assert vp._raster is not None and _rgb(after).shape == _rgb(before).shape
+    vp.close()

@@ -100,6 +100,22 @@ def _tlas(device, blases, mats, mask=0xFF):
     return _build(device, d, spy.AccelerationStructureKind.top_level), il
 
 
+def _tlas_entries(device, entries, mats):
+    """TLAS of (instance, level, blas, mask) entries; the instance id carries instance | level << 20."""
+    il = device.create_acceleration_structure_instance_list(max(len(entries), 1))
+    for j, (k, lvl, blas, mask) in enumerate(entries):
+        il.write(j, tlas_instance(mats[k], k, lvl, blas, mask))
+    d = spy.AccelerationStructureBuildDesc({"inputs": [il.build_input_instances()]})
+    d.flags = spy.AccelerationStructureBuildFlags.prefer_fast_trace
+    return _build(device, d, spy.AccelerationStructureKind.top_level), il
+
+
+def tlas_instance(m, k: int, lvl: int, blas, mask: int) -> dict:
+    return {"transform": spy.float3x4(np.asarray(m, np.float32)), "instance_id": int(k) | (int(lvl) << 20),
+            "instance_mask": int(mask), "instance_contribution_to_hit_group_index": 0,
+            "flags": spy.AccelerationStructureInstanceFlags.none, "acceleration_structure": blas.handle}
+
+
 def strand_arrays(strands_list) -> tuple[dict, np.ndarray, np.ndarray, int]:
     """FR8: the scene's strands as round-cone pieces (strands.tessellate, as StrandUpload): the shader arrays,
     the pieces' boxes (lo, hi) and the piece count (0: one dummy piece, never traced)."""
@@ -176,7 +192,8 @@ class SlangRenderer:
     emission or subsurface), one optional sun and the constant environment."""
 
     def __init__(self, scene, api: str = "vulkan", device=None, field_normals: str = "smooth",
-                 field_seam: float | None = None, field_ao: bool = False, field_filter: str | None = None):
+                 field_seam: float | None = None, field_ao: bool = False, field_filter: str | None = None,
+                 field_lod: bool = False, field_lod_px: float = 1.0):
         from orrunrender import field as F
         from orrunrender import field_layout as G
         from orrunrender import field_tiles as FT
@@ -205,6 +222,7 @@ class SlangRenderer:
         tex = {name: [] for name in G.CHANNELS}
         tex_n = dict.fromkeys(G.CHANNELS, 0)
         st_r, st_t0, st_boxes = {}, {}, []
+        st_levels: list[int] = []
         rows = top_n = child_rows = slots = n_edges = 0
         for inst in scene.fields:
             bs = inst.bricks
@@ -234,6 +252,7 @@ class SlangRenderer:
             bc[:, 3] = si
             bc_all.append(bc)
             ix, levels = page_table(bs)
+            st_levels.append(levels)
             if levels > MAX_LEVELS:
                 raise ValueError(f"a store with {levels} levels (at most {MAX_LEVELS})")
             rec = np.zeros(1, STORE_DT)[0]
@@ -273,7 +292,46 @@ class SlangRenderer:
                 tex_n[name] += lv.ntiles * ch.r * ch.r
             st_r[si], st_t0[si] = rs, t0s
             rows += n
-        self.n_bricks = rows
+        self.n_bricks = rows  # level-0 rows (the light cache and tiles index these)
+        # FR5 levels of detail: each store's coarser levels as rows after every level-0 row (no edges, no tiles:
+        # coarse hits shade from level 0), one BLAS per level; viewport camera rays pick a level by footprint
+        lv_base = np.full((max(len(st_rows), 1), 9), -1, np.int32)
+        lv_boxes: dict[tuple[int, int], tuple] = {}
+        for bs_id, si in stores.items():
+            lv_base[si, 0] = st_rows[si]["base"]
+        if field_lod:
+            by_id = {id(i.bricks): i.bricks for i in scene.fields}
+            for bs_id, si in stores.items():
+                bs = by_id[bs_id]
+                for lvl in range(1, st_levels[si]):
+                    lv = bs.levels[lvl]
+                    n = len(lv)
+                    if not n:
+                        break
+                    c = bs.cell_at(lvl)
+                    blo = bs.origin + lv.coord * (F.BRICK * c)
+                    apr_all.append((np.ascontiguousarray(bs.apron(lvl).transpose(0, 3, 2, 1)).reshape(n, -1) / c).astype(np.float16))
+                    lo4 = np.zeros((n, 4), np.float32)
+                    lo4[:, :3] = blo
+                    lo_all.append(lo4)
+                    lv_boxes[(si, lvl)] = (blo.astype(np.float32), (blo + F.BRICK * c).astype(np.float32))
+                    nbr = np.full((n, 6), -1, np.int64)
+                    for k in range(3):
+                        e = np.zeros(3, np.int64)
+                        e[k] = 1
+                        nbr[:, 2 * k] = lv.find(lv.coord + e)
+                        nbr[:, 2 * k + 1] = lv.find(lv.coord - e)
+                    nb_all.append(np.where(nbr >= 0, nbr + rows, -1).astype(np.int32))
+                    bc = np.zeros((n, 4), np.int32)
+                    bc[:, :3] = lv.coord
+                    bc[:, 3] = si | (lvl << 16)
+                    bc_all.append(bc)
+                    ix_slot.append(np.full(n, NONE, np.uint32))
+                    mask_all.append(np.zeros(n, np.int32))
+                    tf_all.append(np.zeros(n, np.int32))
+                    lv_base[si, lvl] = rows
+                    rows += n
+        self.n_rows = rows  # every row, coarse levels included
         insts = np.zeros(len(scene.fields), INST_DT)
         mats = []
         for k, inst in enumerate(scene.fields):
@@ -289,6 +347,15 @@ class SlangRenderer:
             insts[k]["nax"] = int(getattr(inst.bricks.channels.get("normal"), "encoding", "") == "normal-axis")
             insts[k]["r"], insts[k]["t0"] = st_r[si], st_t0[si]
             insts[k]["w2o"] = np.linalg.inv(m)[:3, :]
+        self.np_inst, self.inst_mats = insts, mats  # FR4 real-time: instance motion, cache layout
+        inst_box = np.zeros((max(len(scene.fields), 1) * 2, 4), np.float32)
+        for k, inst in enumerate(scene.fields):
+            si = stores[id(inst.bricks)]
+            lo, hi = st_boxes[si]
+            inst_box[2 * k, :3] = lo.min(0) if len(lo) else 0.0
+            inst_box[2 * k + 1, :3] = hi.max(0) if len(hi) else 0.0
+            inst_box[2 * k, 3] = abs(np.linalg.det(np.asarray(inst.matrix, np.float64)[:3, :3])) ** (1.0 / 3.0)
+            inst_box[2 * k + 1, 3] = int((lv_base[si] >= 0).sum())
 
         def cat(parts, dt, empty):
             parts = [np.asarray(p) for p in parts if len(p)]
@@ -302,6 +369,8 @@ class SlangRenderer:
         nrm = cat([t.reshape(-1, t.shape[-1])[:, :2] for t in tex["normal"]], np.float64, np.zeros((0, 2))) / 127.5 - 1.0
         arrays = {
             "g_store": np.array(st_rows, STORE_DT) if st_rows else np.zeros(1, STORE_DT),
+            "g_lv_base": lv_base.ravel(),
+            "g_inst_box": inst_box,
             "g_inst": insts if len(insts) else np.zeros(1, INST_DT),
             "g_apron": cat(apr_all, np.float16, [0]).ravel(),
             "g_blo": cat(lo_all, np.float32, np.zeros((1, 4))),
@@ -351,13 +420,14 @@ class SlangRenderer:
         self._extra(scene, arrays, stores)
         self.timings["pack_s"] = time.perf_counter() - t0
         self.nbytes = int(sum(a.nbytes for a in arrays.values()))
+        self.np_store = arrays["g_store"]
 
         t0 = time.perf_counter()
         self.bufs = {k: dev.create_buffer(usage=BUF, data=np.ascontiguousarray(v).reshape(-1).view(np.uint8))
                      for k, v in arrays.items()}
         self.timings["upload_s"] = time.perf_counter() - t0
         t0 = time.perf_counter()
-        self._accel(scene, st_boxes, stores, mats)
+        self._accel(scene, st_boxes, stores, mats, lv_boxes)
         # FR8: strand pieces, one BLAS under their own TLAS (masked off when the scene has none)
         hb, hbuf = _aabb_blas(dev, st_lo, st_hi)
         self.hair_tlas, hil = _tlas(dev, [hb], [np.eye(4)[:3]], mask=0xFF if self.n_pieces else 0)
@@ -370,7 +440,8 @@ class SlangRenderer:
             self.shell_blas.append(_aabb_blas(dev, np.zeros((1, 3)), np.ones((1, 3))))
         self._shell_tlas()
         self.timings["bvh_s"] = time.perf_counter() - t0
-        self.flags = {"g_smooth": 1 if field_normals == "smooth" else 0,
+        self.flags = {"g_lod": int(bool(field_lod) and bool(lv_boxes)), "g_lod_px": float(field_lod_px),
+                      "g_smooth": 1 if field_normals == "smooth" else 0,
                       "g_seam": float(G.SEAM if field_seam is None else field_seam),
                       "g_ao": 1 if field_ao else 0,
                       "g_filt": G.FILTERS[field_filter or G.FILTER],
@@ -390,6 +461,10 @@ class SlangRenderer:
         # the scene block R: written once here, then bound with one call a dispatch
         self.res = dev.create_shader_object(spy.ReflectionCursor(prog)["R"])
         self._fill(spy.ShaderCursor(self.res))
+        # FR4: the real-time block RT (light cache + G-buffer); off for still renders (realtime.RealtimeFrame sets it)
+        from .realtime import rt_off
+        self.rt_obj, self._rt_keep = rt_off(dev, prog)
+        self.prog = prog
         self.samples = 0
         self.seconds = 0.0
 
@@ -432,22 +507,39 @@ class SlangRenderer:
 
         arrays.update(empty_arrays())
 
-    def _accel(self, scene, st_boxes, stores, mats) -> None:
-        """BLAS per store (procedural brick boxes), TLAS over the field instances."""
+    def _accel(self, scene, st_boxes, stores, mats, lv_boxes) -> None:
+        """BLAS per store (procedural brick boxes) and per uploaded coarse level, TLAS over the field instances.
+        FR5: a field instance is one TLAS entry per uploaded level (id = instance | level << 20, mask MASK_PLAIN
+        for level 0, 1 << (1 + level) for coarse ones: ordinary rays see level 0 only). Shell-carried instances
+        (FR9) are one MASK_SHELL entry: no coarse copies."""
         dev = self.dev
         blases = []
         for lo, hi in st_boxes:
             b, buf = _aabb_blas(dev, lo, hi)
             blases.append(b)
             self.keep.append(buf)
-        if scene.fields:
-            self.tlas, il = _tlas(dev, [blases[stores[id(i.bricks)]] for i in scene.fields], mats,
-                                  [MASK_SHELL if getattr(i, "shell", None) is not None else MASK_PLAIN
-                                   for i in scene.fields])
+        lv_blas = {}
+        for (si, lvl), (lo, hi) in lv_boxes.items():
+            b, buf = _aabb_blas(dev, lo, hi)
+            lv_blas[(si, lvl)] = b
+            self.keep += [b, buf]
+        entries = []
+        for k, inst in enumerate(scene.fields):
+            si = stores[id(inst.bricks)]
+            if getattr(inst, "shell", None) is not None:
+                entries.append((k, 0, blases[si], MASK_SHELL))
+                continue
+            entries.append((k, 0, blases[si], MASK_PLAIN))
+            for lvl in range(1, 9):
+                if (si, lvl) in lv_blas:
+                    entries.append((k, lvl, lv_blas[(si, lvl)], 1 << min(1 + lvl, 7)))
+        if entries:
+            self.tlas, il = _tlas_entries(dev, entries, mats)
         else:  # strands only: a masked-off dummy instance keeps the binding valid
             db, dbuf = _aabb_blas(dev, np.zeros((1, 3)), np.ones((1, 3)))
             self.tlas, il = _tlas(dev, [db], [np.eye(4)[:3]], mask=0)
             self.keep += [db, dbuf]
+        self.il, self.il_entries = il, entries
         self.blases = blases
         self.keep += blases + [il]
 
@@ -591,6 +683,7 @@ class SlangRenderer:
 
     def _bind(self, cur, frame: dict) -> None:
         cur["R"] = self.res
+        cur["RT"] = self.rt_obj
         cur["g_frame"] = frame
 
     def encode(self, enc, spp: int, seed: int, chunk: int = 16, sample0: int | None = None) -> int:

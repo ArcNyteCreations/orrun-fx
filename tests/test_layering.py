@@ -12,6 +12,9 @@ from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "orrunfx"
 # module -> app modules it still imports (2026-12-13); fix by moving them out of app, then drop the line
+# Promoted (owner 2026-12-15, decision card): the Vulkan viewport draws Rendered with Orrun Render's Slang path
+# tracer and shares its device. Only these app modules may import it; the rest of src stays isolated.
+PROMOTED = {"orrunfx.app.vk.rendered", "orrunfx.app.vk.surface"}
 KNOWN = {
     "orrunfx.core.livesim": {"orrunfx.app.snapshot"},
     "orrunfx.render.preview": {"orrunfx.app.character_view", "orrunfx.app.matcap"},
@@ -69,5 +72,6 @@ def test_engine_code_never_imports_the_app():
 
 
 def test_nothing_imports_the_isolated_renderer():
-    bad = [mod for p, mod in _modules() if any(t.split(".")[0] == "orrunrender" for t in _imports(p, mod))]
+    bad = [mod for p, mod in _modules()
+           if mod not in PROMOTED and any(t.split(".")[0] == "orrunrender" for t in _imports(p, mod))]
     assert not bad, f"Orrun Render stays isolated until the owner promotes it (TRACKS.md): {bad}"

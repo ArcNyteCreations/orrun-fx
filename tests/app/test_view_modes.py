@@ -92,6 +92,15 @@ class _FakeRenderer:
         self.calls.append("stop")
 
 
+@pytest.fixture(autouse=True)
+def _no_renderer():
+    """Start each test with no renderer registered (a Vulkan main window elsewhere registers Rendered)."""
+    before = VM.renderer()
+    VM.register_renderer(None)
+    yield
+    VM.register_renderer(before)
+
+
 def test_rendered_is_offered_only_once_orrun_render_registers(app):
     from orrunfx.app.main_window import SHADINGS, shadings
     from orrunfx.app.viewport import Viewport
@@ -121,6 +130,7 @@ def test_leg_z_menu_and_heat_scale_in_the_stage_window(app):
     from orrunfx.app.main_window import SHADINGS, MainWindow
 
     win = MainWindow(layout="stage")
+    VM.register_renderer(None)  # the Vulkan view registers Rendered; this test adds it below itself
     win.show()
     app.processEvents()
     try:

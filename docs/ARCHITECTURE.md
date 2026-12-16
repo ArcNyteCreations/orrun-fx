@@ -77,7 +77,7 @@ The MCP tools mirror the command API one-to-one. Initial set:
 One standalone desktop app, `orrunfx.app`, built on Qt 6 (PySide6). It is a client of the command API like any agent, so the UI can never do something an agent can't. The UI is a first-class goal, not an afterthought: see [UI_DESIGN.md](UI_DESIGN.md).
 
 - Own node editor on Qt's graphics scene, moving to GPU drawing for large graphs.
-- Viewport: *today* OpenGL in Qt (`app/gl_viewport.py`, a QPainter fallback in `app/viewport.py`). *Target:* Slang (Vulkan / D3D12), drawing simulation buffers straight from GPU memory, embedded in a Qt window.
+- Viewport: Slang on Vulkan in a native child window of the Qt shell (`app/vk/`: SlangPy render pipelines for every view mode, the brick field traced directly, Lit, Rendered = Orrun Render's real-time path tracing). The Stage's glass and the Qt widgets over the view are drawn in the same frame (`vk/chrome.py`, `vk/glass.py`), view labels with GPU text (`vk/text.py`). No GPU: Mesa lavapipe runs the same code. The OpenGL viewport (`app/gl_viewport.py`) and the QPainter view (`app/viewport.py`) remain only as fallbacks until the Vulkan view ships everywhere (`ORRUNFX_VIEWPORT=vulkan|gl|software`). Notes: docs/handoff/notes/vulkan-viewport.md.
 - OpenColorIO 2.5 with ACES so the viewport matches final renders.
 - Blender is not a front end. It stays a render and export target, and Blender code may be borrowed piece by piece under the GPL.
 - Gaffer (BSD-3) is a reference for node-graph and pipeline design, not a host.

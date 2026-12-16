@@ -794,6 +794,9 @@ class StageChrome(QObject):
     def _play_face(self, icon_only: bool) -> None:
         """Play shows its word, or (bottom arm short of room) only its icon; its name stays for tooltips and focus."""
         word = "Pause" if self._playing else "Play"
+        if getattr(self, "_play_shown", None) == (word, icon_only):  # unchanged: no repaint (called every frame)
+            return
+        self._play_shown = (word, icon_only)
         self._play_icon_only = icon_only
         self.play_btn.setAccessibleName(word)
         if icon_only:
