@@ -106,6 +106,39 @@ modules = ["orrunfx.solvers.cloth_zozo"]
 pins = { "orrunfx.solvers.cloth_zozo:RELEASES" = "https://api.github.com/repos/ArcNyteCreations/orrun-fx/releases", "orrunfx.solvers.cloth_zozo:UPSTREAM_RELEASES" = "https://api.github.com/repos/st-tech/ppf-contact-solver/releases", "orrunfx.solvers.cloth_zozo:RELEASE_TAG_PREFIX" = "zozo-" }
 
 # ---------------------------------------------------------------------------------------------------
+# NeDO, the fast preview cloth solver for soft garments (solvers/cloth_nedo.py; owner decision 2026-12-15). It runs
+# on PyTorch and Triton, which Orrun FX does not carry, so it gets its own environment like the film-audio tools
+# below and runs as a subprocess (solvers/nedo_worker.py). Its weights are in the pinned tree. Triton on Windows is
+# the community triton-windows build.
+[[component]]
+id = "nedo"
+name = "NeDO (fast cloth previews)"
+purpose = "Previews soft garments 8-15x faster than VBD on an NVIDIA GPU; VBD takes over for buckles, leather and the rest."
+group = "Simulation"
+product = "orrun-fx"
+required = false
+version = "7fdfb8c, weights 2026-12-08"
+licence = "Apache-2.0"
+licence_url = "https://github.com/zhojyu/nedo/blob/main/LICENSE"
+homepage = "https://github.com/zhojyu/nedo"
+redistribute = true
+# PyTorch with CUDA is several GB, so setup fetches it instead of growing the installer
+bundle = false
+platforms = ["windows", "linux"]
+source = "python-tool"
+tree = { repo = "zhojyu/nedo", commit = "7fdfb8c074c44d8257089f992e37cb431ed58933" }
+python = "3.13"
+# what nedo's pyproject asks for, at the versions the 4090 head-to-head ran (torch 2.11 cu128, Triton 3.6, Warp 1.20.1)
+packages = ["torch==2.11.*", "numpy>=2.0", "scipy>=1.14", "PyYAML>=6.0", "warp-lang==1.20.1", "trimesh>=5.1",
+            "triton-windows>=3.6,<3.7; sys_platform == 'win32'"]
+torch_backend = "cu128"
+approx_size = 4_000_000_000
+dest = "{components}/nedo"
+env = { ORRUNFX_NEDO_ROOT = "{dest}/src", ORRUNFX_NEDO_PYTHON = "{venv_python}" }
+modules = ["orrunfx.solvers.cloth_nedo"]
+pins = { "orrunfx.solvers.cloth_nedo:NEDO_COMMIT" = "7fdfb8c074c44d8257089f992e37cb431ed58933" }
+
+# ---------------------------------------------------------------------------------------------------
 # Film audio tools. Each runs in its own Python environment (they pin clashing PyTorch versions), made by
 # uv; Orrun FX runs them as subprocesses through the variables in `env`. Their models are fetched ahead
 # of time into the shared Hugging Face cache, so the first use needs no network.

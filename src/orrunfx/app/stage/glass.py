@@ -27,6 +27,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QWidget
 
 from ..theme import TOKENS
+from ..view_image import pushes_frames
 
 TIERS = ("chrome", "plate", "drawer")
 
@@ -334,9 +335,13 @@ class Backdrop(QObject):
         self._timer = QTimer(self)
         self._timer.setInterval(interval_ms)
         self._timer.timeout.connect(self._tick)
-        self.gpu = hasattr(source, "grabFramebuffer")  # GL viewport: it hands over each new frame itself
+        self.gpu = pushes_frames(source)  # GPU viewport: it hands over each new frame itself (view_image.py)
         self._asked = False
-        if self.gpu:
+        self.composed = bool(getattr(source, "composes_children", False))
+        if self.composed:  # a Vulkan canvas draws its children's glass itself, with a live blur (vk/glass.py)
+            source.glass_backdrop = self
+            self._asked = True  # nothing to ask for: panels outside the canvas get the plain tint
+        elif self.gpu:
             source.backdrop_sink = self.take  # no second render: copies come from frames already drawn
         else:
             source.installEventFilter(self)
@@ -411,6 +416,10 @@ class Backdrop(QObject):
         sy = self.image.height() / max(1, self.source.height())
         return self.image, QRectF(top.x() * sx, top.y() * sy, panel.width() * sx, panel.height() * sy)
 
+
+# While a Vulkan canvas captures its Qt children (vk/chrome.py), paint_glass records each piece of glass here
+# (frame-picture pixels) instead of painting it: the GPU draws the glass under the captured picture.
+GPU_GLASS: list[dict] | None = None
 
 MUTE_SATURATION = 0.3  # how much colour the frost keeps of the shot behind it
 MUTE_CEILING = 0.3  # the brightest channel the frost lets through (0..1)
@@ -531,6 +540,15 @@ def paint_glass(
     r = QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5)  # the outer line sits on whole pixels
     path = chamfer_path(r, c) if shape is None else polygon_path(shape)
     band = rim_width(r) if band is None else band
+    if GPU_GLASS is not None:  # a Vulkan canvas draws this glass itself (vk/glass.py)
+        poly = path.toFillPolygon(p.deviceTransform())
+        pts = [(q.x(), q.y()) for q in poly]
+        if len(pts) > 1 and pts[0] == pts[-1]:
+            pts.pop()
+        GPU_GLASS.append({"points": pts, "tier": tier, "focused": bool(focused), "bed": bool(bed), "adapt": bool(adapt),
+                          "band": float(band)})
+        p.restore()
+        return path
     p.setClipPath(path)
     if behind is not None and tier != "plate":
         img, src = behind

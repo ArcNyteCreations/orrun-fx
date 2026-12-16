@@ -423,10 +423,15 @@ class BrickStore:
 
         kw.setdefault("lipschitz", float(model.lipschitz()))
         use = kw.get("use_native")
-        program = sdf_native.compile_model(model) if (native.wants("brick_build", use)
-                                                      or native.wants("sdf_eval", use)) else None
+        meshes: list = []  # a cage's subdivided surface, read by the program's "mesh" node
+        program = sdf_native.compile_model(model, meshes) if (native.wants("brick_build", use)
+                                                              or native.wants("sdf_eval", use)) else None
+        if "program" in kw:
+            meshes = kw.get("meshes") or []
         kw.setdefault("program", program)
-        return cls.from_distance(sdf_native.distance(model, program, use), model.bounds(), cell, **kw)
+        kw.setdefault("meshes", meshes or None)
+        return cls.from_distance(sdf_native.distance(model, kw["program"], use, kw["meshes"]), model.bounds(), cell,
+                                 **kw)
 
     def bounds(self) -> tuple[np.ndarray, np.ndarray]:
         """World box of the bricks (level 0) and of the instances."""

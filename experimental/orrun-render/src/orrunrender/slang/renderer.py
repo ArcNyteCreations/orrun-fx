@@ -29,15 +29,16 @@ MAX_LEVELS = 9  # StoreInfo.child_lo/hi hold levels 1..8
 
 STORE_DT = np.dtype([("cell", "<f4"), ("base", "<i4"), ("levels", "<i4"), ("top_base", "<i4"), ("top0", "<i4", 4),
                      ("dims", "<i4", 4), ("pad", "<i4", 4)])
-INST_DT = np.dtype([("store", "<i4"), ("mat", "<i4"), ("nax", "<i4"), ("pad", "<i4"), ("r", "<i4", 4),
+INST_DT = np.dtype([("store", "<i4"), ("mat", "<i4"), ("nax", "<i4"), ("eps", "<f4"), ("r", "<i4", 4),
                     ("t0", "<i4", 4), ("w2o", "<f4", (3, 4))])
 PMAT_DT = np.dtype([(k, "<f4") for k in ("metallic", "roughness", "ior", "spec_level", "transmission", "coat_w",
                                          "coat_rough", "coat_ior", "sheen_w", "sheen_rough", "pad0", "pad1")])
 assert STORE_DT.itemsize == 64 and INST_DT.itemsize == 96 and PMAT_DT.itemsize == 48
 
 
-def make_device(api: str, cache: Path | None = None, salt: int | None = None) -> spy.Device:
-    """``salt``: a number compiled into the program (cold-compile measurements: no cache can serve it)."""
+def make_device(api: str, cache: Path | None = None, salt: int | None = None, luid=None) -> spy.Device:
+    """``salt``: a number compiled into the program (cold-compile measurements: no cache can serve it).
+    ``luid``: the adapter to use (backend.pick() chooses it); None: the driver's default."""
     opts = spy.SlangCompilerOptions()
     opts.include_paths = [HERE]
     if salt is not None:
@@ -50,6 +51,8 @@ def make_device(api: str, cache: Path | None = None, salt: int | None = None) ->
     kw = {}
     if cache is not None:
         kw["shader_cache_path"] = str(cache)
+    if luid:
+        kw["adapter_luid"] = list(luid)
     debug = os.environ.get("ORRUN_GPU_DEBUG") == "1"  # driver validation layers (diagnostics)
     return spy.Device(type=DEVICE_TYPES[api], enable_debug_layers=debug, enable_hot_reload=False,
                       compiler_options=opts, **kw)
@@ -80,15 +83,77 @@ def _aabb_blas(device, lo: np.ndarray, hi: np.ndarray):
     return _build(device, d, spy.AccelerationStructureKind.bottom_level), buf
 
 
-def _tlas(device, blases, mats):
+MASK_PLAIN, MASK_SHELL = 0x01, 0x02  # field.slang: instances placed by matrix / carried by a shell (FR9)
+
+
+def _tlas(device, blases, mats, mask=0xFF):
+    """``mask``: one instance mask for all, or one per instance."""
+    masks = list(mask) if hasattr(mask, "__len__") else [mask] * len(mats)
     il = device.create_acceleration_structure_instance_list(len(mats))
     for k, (m, blas) in enumerate(zip(mats, blases)):
         il.write(k, {"transform": spy.float3x4(np.asarray(m, np.float32)), "instance_id": k,
-                     "instance_mask": 0xFF, "instance_contribution_to_hit_group_index": 0,
+                     "instance_mask": int(masks[k]), "instance_contribution_to_hit_group_index": 0,
                      "flags": spy.AccelerationStructureInstanceFlags.none, "acceleration_structure": blas.handle})
     d = spy.AccelerationStructureBuildDesc({"inputs": [il.build_input_instances()]})
     d.flags = spy.AccelerationStructureBuildFlags.prefer_fast_trace
     return _build(device, d, spy.AccelerationStructureKind.top_level), il
+
+
+def _tlas_entries(device, entries, mats):
+    """TLAS of (instance, level, blas, mask) entries; the instance id carries instance | level << 20."""
+    il = device.create_acceleration_structure_instance_list(max(len(entries), 1))
+    for j, (k, lvl, blas, mask) in enumerate(entries):
+        il.write(j, tlas_instance(mats[k], k, lvl, blas, mask))
+    d = spy.AccelerationStructureBuildDesc({"inputs": [il.build_input_instances()]})
+    d.flags = spy.AccelerationStructureBuildFlags.prefer_fast_trace
+    return _build(device, d, spy.AccelerationStructureKind.top_level), il
+
+
+def tlas_instance(m, k: int, lvl: int, blas, mask: int) -> dict:
+    return {"transform": spy.float3x4(np.asarray(m, np.float32)), "instance_id": int(k) | (int(lvl) << 20),
+            "instance_mask": int(mask), "instance_contribution_to_hit_group_index": 0,
+            "flags": spy.AccelerationStructureInstanceFlags.none, "acceleration_structure": blas.handle}
+
+
+def strand_arrays(strands_list) -> tuple[dict, np.ndarray, np.ndarray, int]:
+    """FR8: the scene's strands as round-cone pieces (strands.tessellate, as StrandUpload): the shader arrays,
+    the pieces' boxes (lo, hi) and the piece count (0: one dummy piece, never traced)."""
+    from orrunrender import hair as H
+    from orrunrender import strands as S
+
+    parts = [S.tessellate(st) for st in strands_list]
+    n = sum(len(p) for p in parts)
+    f4 = np.float32
+    if n:
+        base = np.cumsum([0] + [len(st) for st in strands_list[:-1]])
+        cat = {k: np.concatenate([getattr(p, k) for p in parts]) for k in ("pa", "pb", "ra", "rb", "ta", "tb")}
+        curve = np.concatenate([p.curve + b for p, b in zip(parts, base, strict=True)])
+        hair = np.concatenate([st.hair for st in strands_list])
+    else:
+        z = np.zeros((1, 3))
+        cat = {"pa": z, "pb": z, "ra": np.ones(1), "rb": np.ones(1), "ta": z, "tb": z}
+        curve = np.zeros(1, np.int64)
+        hair = np.asarray([S.DEFAULT_HAIR], np.float64)
+
+    def v4(a, w):
+        out = np.zeros((len(a), 4), f4)
+        out[:, :3] = a
+        out[:, 3] = w
+        return out
+
+    sig = H.sigma_rgb(hair)
+    pig = H.pigments(hair)
+    arrays = {
+        "g_st_a": v4(cat["pa"], cat["ra"]), "g_st_b": v4(cat["pb"], cat["rb"]),
+        "g_st_ta": v4(cat["ta"], 0.0), "g_st_tb": v4(cat["tb"], 0.0),
+        "g_st_curve": curve.astype(np.int32),
+        "g_st_hair": np.column_stack([sig, hair[:, 2]]).astype(f4),
+        "g_st_hair2": np.column_stack([pig, hair[:, 4], np.zeros(len(hair))]).astype(f4),
+        "g_hair_e": np.ascontiguousarray(H.energy_table(), f4).ravel(),
+    }
+    lo = np.minimum(cat["pa"] - cat["ra"][:, None], cat["pb"] - cat["rb"][:, None])
+    hi = np.maximum(cat["pa"] + cat["ra"][:, None], cat["pb"] + cat["rb"][:, None])
+    return arrays, lo, hi, n
 
 
 def page_table(bs):
@@ -115,7 +180,8 @@ class SlangRenderer:
     emission or subsurface), one optional sun and the constant environment."""
 
     def __init__(self, scene, api: str = "vulkan", device=None, field_normals: str = "smooth",
-                 field_seam: float | None = None, field_ao: bool = False, field_filter: str | None = None):
+                 field_seam: float | None = None, field_ao: bool = False, field_filter: str | None = None,
+                 field_lod: bool = False, field_lod_px: float = 1.0):
         from orrunrender import field as F
         from orrunrender import field_gpu as G
         from orrunrender import field_tiles as FT
@@ -123,7 +189,9 @@ class SlangRenderer:
         from orrunrender.render import SOBOL_DIRECTIONS
 
         if scene.meshes or (scene.gaussians is not None and len(scene.gaussians)):
-            raise ValueError("the Slang FR1 core renders field instances only (no meshes or splats yet)")
+            raise ValueError("the Slang renderer draws field instances and strands only (no meshes or splats yet)")
+        if getattr(scene, "volumes", None):
+            raise ValueError("the Slang renderer has no volumes yet (FR6)")
         if any(la.kind != "sun" for la in scene.lamps):
             raise ValueError("the Slang FR1 core has the sun only (no point, spot or area lamps yet)")
         for m in scene.materials:
@@ -149,6 +217,7 @@ class SlangRenderer:
         tex = {name: [] for name in G.CHANNELS}
         tex_n = dict.fromkeys(G.CHANNELS, 0)
         st_r, st_t0, st_boxes = {}, {}, []
+        st_levels: list[int] = []
         rows = top_n = child_rows = slots = n_edges = 0
         for inst in scene.fields:
             bs = inst.bricks
@@ -178,6 +247,7 @@ class SlangRenderer:
             bc[:, 3] = si
             bc_all.append(bc)
             ix, levels = page_table(bs)
+            st_levels.append(levels)
             if levels > MAX_LEVELS:
                 raise ValueError(f"a store with {levels} levels (at most {MAX_LEVELS})")
             rec = np.zeros(1, STORE_DT)[0]
@@ -217,10 +287,52 @@ class SlangRenderer:
                 tex_n[name] += lv.ntiles * ch.r * ch.r
             st_r[si], st_t0[si] = rs, t0s
             rows += n
-        self.n_bricks = rows
+        self.n_bricks = rows  # level-0 rows (the light cache and tiles index these)
+        # FR5 levels of detail: each store's coarser levels as rows after every level-0 row (no edges, no tiles:
+        # coarse hits shade from level 0), one BLAS per level; viewport camera rays pick a level by footprint
+        lv_base = np.full((max(len(st_rows), 1), 9), -1, np.int32)
+        lv_boxes: dict[tuple[int, int], tuple] = {}
+        for bs_id, si in stores.items():
+            lv_base[si, 0] = st_rows[si]["base"]
+        if field_lod:
+            by_id = {id(i.bricks): i.bricks for i in scene.fields}
+            for bs_id, si in stores.items():
+                bs = by_id[bs_id]
+                for lvl in range(1, st_levels[si]):
+                    lv = bs.levels[lvl]
+                    n = len(lv)
+                    if not n:
+                        break
+                    c = bs.cell_at(lvl)
+                    blo = bs.origin + lv.coord * (F.BRICK * c)
+                    apr_all.append((np.ascontiguousarray(bs.apron(lvl).transpose(0, 3, 2, 1)).reshape(n, -1) / c).astype(np.float16))
+                    lo4 = np.zeros((n, 4), np.float32)
+                    lo4[:, :3] = blo
+                    lo_all.append(lo4)
+                    lv_boxes[(si, lvl)] = (blo.astype(np.float32), (blo + F.BRICK * c).astype(np.float32))
+                    nbr = np.full((n, 6), -1, np.int64)
+                    for k in range(3):
+                        e = np.zeros(3, np.int64)
+                        e[k] = 1
+                        nbr[:, 2 * k] = lv.find(lv.coord + e)
+                        nbr[:, 2 * k + 1] = lv.find(lv.coord - e)
+                    nb_all.append(np.where(nbr >= 0, nbr + rows, -1).astype(np.int32))
+                    bc = np.zeros((n, 4), np.int32)
+                    bc[:, :3] = lv.coord
+                    bc[:, 3] = si | (lvl << 16)
+                    bc_all.append(bc)
+                    ix_slot.append(np.full(n, NONE, np.uint32))
+                    mask_all.append(np.zeros(n, np.int32))
+                    tf_all.append(np.zeros(n, np.int32))
+                    lv_base[si, lvl] = rows
+                    rows += n
+        self.n_rows = rows  # every row, coarse levels included
         insts = np.zeros(len(scene.fields), INST_DT)
         mats = []
         for k, inst in enumerate(scene.fields):
+            # FR8: fine stores leave their surface at 0.05 of their smallest world cell (field_gpu.EPS_CELLS)
+            wcell = inst.bricks.cell_at(0) * float(np.linalg.svd(np.asarray(inst.matrix)[:3, :3], compute_uv=False).min())
+            insts[k]["eps"] = min(G.EPS_MAX, G.EPS_CELLS * wcell)
             si = stores[id(inst.bricks)]
             m = np.eye(4)
             m[:3, :] = inst.matrix
@@ -229,6 +341,15 @@ class SlangRenderer:
             insts[k]["nax"] = int(getattr(inst.bricks.channels.get("normal"), "encoding", "") == "normal-axis")
             insts[k]["r"], insts[k]["t0"] = st_r[si], st_t0[si]
             insts[k]["w2o"] = np.linalg.inv(m)[:3, :]
+        self.np_inst, self.inst_mats = insts, mats  # FR4 real-time: instance motion, cache layout
+        inst_box = np.zeros((max(len(scene.fields), 1) * 2, 4), np.float32)
+        for k, inst in enumerate(scene.fields):
+            si = stores[id(inst.bricks)]
+            lo, hi = st_boxes[si]
+            inst_box[2 * k, :3] = lo.min(0) if len(lo) else 0.0
+            inst_box[2 * k + 1, :3] = hi.max(0) if len(hi) else 0.0
+            inst_box[2 * k, 3] = abs(np.linalg.det(np.asarray(inst.matrix, np.float64)[:3, :3])) ** (1.0 / 3.0)
+            inst_box[2 * k + 1, 3] = int((lv_base[si] >= 0).sum())
 
         def cat(parts, dt, empty):
             parts = [np.asarray(p) for p in parts if len(p)]
@@ -241,8 +362,10 @@ class SlangRenderer:
         ao = cat([t.reshape(-1, t.shape[-1])[:, :1] for t in tex["occlusion"]], np.float64, np.zeros((0, 1))) / 255.0
         nrm = cat([t.reshape(-1, t.shape[-1])[:, :2] for t in tex["normal"]], np.float64, np.zeros((0, 2))) / 127.5 - 1.0
         arrays = {
-            "g_store": np.array(st_rows, STORE_DT),
-            "g_inst": insts,
+            "g_store": np.array(st_rows, STORE_DT) if st_rows else np.zeros(1, STORE_DT),
+            "g_lv_base": lv_base.ravel(),
+            "g_inst_box": inst_box,
+            "g_inst": insts if len(insts) else np.zeros(1, INST_DT),
             "g_apron": cat(apr_all, np.float16, [0]).ravel(),
             "g_blo": cat(lo_all, np.float32, np.zeros((1, 4))),
             "g_nb": cat(nb_all, np.int32, [-1]).ravel(),
@@ -284,8 +407,12 @@ class SlangRenderer:
         assert len(tab) == 134176 + 3072, "principled table layout changed: update principled.slang OFF_*"
         arrays.update(g_mat_albedo=alb, g_mat_pidx=pidx, g_pmats=pm, g_ptab=tab.astype(np.float32),
                       g_sobol=np.asarray(SOBOL_DIRECTIONS, np.uint32), **tints)
+        st_arr, st_lo, st_hi, self.n_pieces = strand_arrays(list(getattr(scene, "strands", [])))
+        arrays.update(st_arr)
+        arrays.update(self._shell_arrays(scene))
         self.timings["pack_s"] = time.perf_counter() - t0
         self.nbytes = int(sum(a.nbytes for a in arrays.values()))
+        self.np_store = arrays["g_store"]
 
         t0 = time.perf_counter()
         self.bufs = {k: dev.create_buffer(usage=BUF, data=np.ascontiguousarray(v).reshape(-1).view(np.uint8))
@@ -297,11 +424,47 @@ class SlangRenderer:
             b, buf = _aabb_blas(dev, lo, hi)
             blases.append(b)
             self.keep.append(buf)
-        self.tlas, il = _tlas(dev, [blases[stores[id(i.bricks)]] for i in scene.fields], mats)
+        # FR5: a field instance is one TLAS entry per uploaded level (id = instance | level << 20, mask MASK_PLAIN
+        # for level 0, 1 << (1 + level) for coarse ones: ordinary rays see level 0 only). Shell-carried instances
+        # (FR9) are one MASK_SHELL entry: no coarse copies.
+        lv_blas = {}
+        for (si, lvl), (lo, hi) in lv_boxes.items():
+            b, buf = _aabb_blas(dev, lo, hi)
+            lv_blas[(si, lvl)] = b
+            self.keep += [b, buf]
+        entries = []
+        for k, inst in enumerate(scene.fields):
+            si = stores[id(inst.bricks)]
+            if getattr(inst, "shell", None) is not None:
+                entries.append((k, 0, blases[si], MASK_SHELL))
+                continue
+            entries.append((k, 0, blases[si], MASK_PLAIN))
+            for lvl in range(1, 9):
+                if (si, lvl) in lv_blas:
+                    entries.append((k, lvl, lv_blas[(si, lvl)], 1 << min(1 + lvl, 7)))
+        if entries:
+            self.tlas, il = _tlas_entries(dev, entries, mats)
+        else:  # strands only: a masked-off dummy instance keeps the binding valid
+            db, dbuf = _aabb_blas(dev, np.zeros((1, 3)), np.ones((1, 3)))
+            self.tlas, il = _tlas(dev, [db], [np.eye(4)[:3]], mask=0)
+            self.keep += [db, dbuf]
+        self.il, self.il_entries = il, entries
         self.blases = blases
         self.keep += blases + [il]
+        # FR8: strand pieces, one BLAS under their own TLAS (masked off when the scene has none)
+        hb, hbuf = _aabb_blas(dev, st_lo, st_hi)
+        self.hair_tlas, hil = _tlas(dev, [hb], [np.eye(4)[:3]], mask=0xFF if self.n_pieces else 0)
+        self.keep += [hbuf, hb, hil]
+        # FR9: posed tets, one BLAS a shell, under their own TLAS (instance k = shell k)
+        self.shell_blas: list = []
+        for k in range(len(self.shells)):
+            self.shell_blas.append(_aabb_blas(dev, *self._tet_boxes(k)))
+        if not self.shells:
+            self.shell_blas.append(_aabb_blas(dev, np.zeros((1, 3)), np.ones((1, 3))))
+        self._shell_tlas()
         self.timings["bvh_s"] = time.perf_counter() - t0
-        self.flags = {"g_smooth": 1 if field_normals == "smooth" else 0,
+        self.flags = {"g_lod": int(bool(field_lod) and bool(lv_boxes)), "g_lod_px": float(field_lod_px),
+                      "g_smooth": 1 if field_normals == "smooth" else 0,
                       "g_seam": float(G.SEAM if field_seam is None else field_seam),
                       "g_ao": 1 if field_ao else 0,
                       "g_filt": G.FILTERS[field_filter or G.FILTER]}
@@ -318,8 +481,111 @@ class SlangRenderer:
         # the scene block R: written once here, then bound with one call a dispatch
         self.res = dev.create_shader_object(spy.ReflectionCursor(prog)["R"])
         self._fill(spy.ShaderCursor(self.res))
+        # FR4: the real-time block RT (light cache + G-buffer); off for still renders (realtime.RealtimeFrame sets it)
+        from .realtime import rt_off
+        self.rt_obj, self._rt_keep = rt_off(dev, prog)
+        self.prog = prog
         self.samples = 0
         self.seconds = 0.0
+
+    # -- FR9 shells (field_gpu.FieldUpload._shells / set_shell, render.Renderer.pose_shell) ---------------------
+    def _shell_arrays(self, scene) -> dict:
+        """Shells carrying instances (``FieldInstance.shell``, a ``shell.ShellMap``; instances sharing one ShellMap
+        are its group, placed in its rest world by their matrices), checked to hold their stores' surfaces."""
+        self.shells: list = []
+        groups: dict[int, list[int]] = {}
+        for i, inst in enumerate(scene.fields):
+            sh = getattr(inst, "shell", None)
+            if sh is None:
+                continue
+            if id(sh) not in groups:
+                groups[id(sh)] = []
+                self.shells.append(sh)
+            groups[id(sh)].append(i)
+        for sh in self.shells:  # the rest shell must hold every carried surface (no relief on Slang yet: FR6)
+            for i in groups[id(sh)]:
+                inst = scene.fields[i]
+                cov = sh.coverage(inst.bricks, inst.matrix, relief=0.0, margin=0.05 * inst.bricks.cell_at(0),
+                                  samples=200000)
+                if not cov["ok"]:
+                    raise ValueError(f"shell {sh.name} doesn't hold field {inst.name}: {cov['outside']} of "
+                                     f"{cov['samples']} surface samples outside it, {cov['overlap']} where it overlaps itself")
+        ish = np.full(max(len(scene.fields), 1), -1, np.int32)
+        tv, t0 = [], []
+        self._sh_v0, self._sh_t0 = [], []
+        nv = nt = 0
+        for k, sh in enumerate(self.shells):
+            ish[groups[id(sh)]] = k
+            tv.append(sh.tets + nv)
+            t0.append(nt)
+            self._sh_v0.append(nv)
+            self._sh_t0.append(nt)
+            nv += 2 * len(sh.rest)
+            nt += len(sh.tets)
+        self._sh_last = [None] * len(self.shells)
+        self._sh_now = [sh.posed_shell for sh in self.shells]
+        ntt, nvv = max(nt, 1), max(nv, 1)
+        self._tet_m = np.zeros((ntt, 3, 4), np.float32)
+        self._sv = {k: np.zeros((nvv, 4), np.float32) for k in ("x", "prev", "next")}
+        self._sv_a = np.zeros((nvv, 3, 4), np.float32)
+        for k in range(len(self.shells)):
+            self._pose_rows(k, self._sh_now[k])
+        return {"g_inst_shell": ish, "g_sh_tet0": np.asarray(t0 or [0], np.int32),
+                "g_tet_v": np.concatenate(tv).astype(np.int32) if tv else np.zeros((1, 4), np.int32),
+                "g_tet_m": self._tet_m, "g_sv_x": self._sv["x"], "g_sv_a": self._sv_a,
+                "g_sv_prev": self._sv["prev"], "g_sv_next": self._sv["next"]}
+
+    def _pose_rows(self, k: int, ps: np.ndarray, prev=None, next=None) -> None:
+        sh = self.shells[k]
+        A, b, det = sh.maps(ps)
+        if (det <= 0).any():
+            raise ValueError(f"shell {sh.name}: {int((det <= 0).sum())} posed tets are folded or flat; a thinner "
+                             "shell (ShellMap.build inner/outer) or a smoother pose")
+        VA = sh.vertex_maps(ps)
+        t0, v0, n = self._sh_t0[k], self._sh_v0[k], len(ps)
+        self._tet_m[t0:t0 + len(A), :, :3] = A
+        self._tet_m[t0:t0 + len(A), :, 3] = b
+        self._sv_a[v0:v0 + n, :, :3] = VA
+        self._sv["x"][v0:v0 + n, :3] = ps
+        self._sv["prev"][v0:v0 + n, :3] = ps if prev is None else np.asarray(prev, np.float64).reshape(n, 3)
+        self._sv["next"][v0:v0 + n, :3] = ps if next is None else np.asarray(next, np.float64).reshape(n, 3)
+
+    def _tet_boxes(self, k: int):
+        ps = self._sh_now[k]
+        Y = ps[self.shells[k].tets]
+        pad = 1e-6 * float(np.ptp(ps, axis=0).max() or 1.0)
+        return Y.min(1) - pad, Y.max(1) + pad
+
+    def _shell_tlas(self) -> None:
+        eye = np.eye(4)[:3]
+        blases = [b for b, _buf in self.shell_blas]
+        self.shell_tlas, self._shell_il = _tlas(self.dev, blases, [eye] * len(blases),
+                                                0xFF if self.shells else 0)
+
+    def pose_shell(self, k: int, verts, normals=None) -> None:
+        """FR9: shell ``k`` (in scene order) takes a new pose: the skin sheet's posed vertices (and normals; default
+        from the posed triangles), as ``Renderer.pose_shell``. Bricks and tiles stay glued to the rest store; the
+        tet maps, vertex maps and the shell's BLAS are rebuilt, and samples so far are dropped."""
+        if not 0 <= int(k) < len(self.shells):
+            raise IndexError(f"shell {k}: the scene has {len(self.shells)}")
+        k = int(k)
+        sh = self.shells[k]
+        was = sh.posed, sh.posed_normals
+        sh.pose(verts, normals)
+        ps = sh.posed_shell
+        try:
+            self._pose_rows(k, ps, prev=self._sh_now[k])
+        except ValueError:  # a refused (folded) pose leaves the shell as it was drawn
+            sh.posed, sh.posed_normals = was
+            raise
+        self._sh_last[k], self._sh_now[k] = self._sh_now[k], ps
+        for name, arr in (("g_tet_m", self._tet_m), ("g_sv_x", self._sv["x"]), ("g_sv_a", self._sv_a),
+                          ("g_sv_prev", self._sv["prev"]), ("g_sv_next", self._sv["next"])):
+            self.bufs[name].copy_from_numpy(np.ascontiguousarray(arr).reshape(-1).view(np.uint8))
+        self.shell_blas[k] = _aabb_blas(self.dev, *self._tet_boxes(k))
+        self._shell_tlas()
+        self._fill(spy.ShaderCursor(self.res))
+        self.clear()
 
     def clear(self) -> None:
         self.accum.copy_from_numpy(np.zeros((self.width * self.height, 4), np.float32))
@@ -346,6 +612,10 @@ class SlangRenderer:
 
     def _fill(self, cur) -> None:
         cur["g_tlas"] = self.tlas
+        cur["g_hair_tlas"] = self.hair_tlas
+        cur["g_n_pieces"] = int(self.n_pieces)
+        cur["g_shell_tlas"] = self.shell_tlas
+        cur["g_n_shells"] = len(self.shells)
         for k, v in self.bufs.items():
             cur[k] = v
         for k, v in self.flags.items():
@@ -355,6 +625,7 @@ class SlangRenderer:
 
     def _bind(self, cur, frame: dict) -> None:
         cur["R"] = self.res
+        cur["RT"] = self.rt_obj
         cur["g_frame"] = frame
 
     def encode(self, enc, spp: int, seed: int, chunk: int = 16, sample0: int | None = None) -> int:
@@ -393,19 +664,25 @@ _DEVICES: dict[str, spy.Device] = {}
 
 
 def shared_device(api: str | None = None) -> tuple[str, spy.Device]:
-    """The process's render device (made once; ``api`` None: Vulkan, else D3D12 on Windows). Headless: no window
+    """The process's render device, made once. ``api`` None: Vulkan on the adapter backend.pick() chooses
+    (hardware, else lavapipe); "d3d12" only when asked (a portability check, not shipped). Headless: no window
     or surface is needed to render."""
-    order = [api] if api else ["vulkan", "d3d12"]
-    err = None
-    for a in order:
-        if a in _DEVICES:
-            return a, _DEVICES[a]
-        try:
-            _DEVICES[a] = make_device(a)
-            return a, _DEVICES[a]
-        except Exception as e:  # noqa: BLE001  (no driver for this API: try the next)
-            err = e
-    raise RuntimeError(f"no GPU device for {order}: {err}")
+    from . import backend
+
+    a = api or "vulkan"
+    if a in _DEVICES:
+        return a, _DEVICES[a]
+    luid = None
+    if a == "vulkan":
+        b = backend.pick()
+        if not b.usable:
+            raise RuntimeError(f"no GPU device for the Slang renderer: {b.reason}")
+        luid = b.luid
+    try:
+        _DEVICES[a] = make_device(a, luid=luid)
+    except Exception as e:  # noqa: BLE001
+        raise RuntimeError(f"no GPU device for {a}: {e}") from e
+    return a, _DEVICES[a]
 
 
 def drop_device(api: str) -> None:

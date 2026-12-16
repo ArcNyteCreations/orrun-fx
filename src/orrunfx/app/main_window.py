@@ -73,7 +73,10 @@ from ..core import nodegraph as G
 from ..core import params as P
 from ..core.commands import PRESETS, CommandError, Engine
 from ..core.network_commands import NETWORK_EDIT_COMMANDS
+from ..fields.commands import FIELD_COMMANDS, FIELD_READS
 from ..fields.edit_commands import EDIT_COMMANDS, EDIT_READS
+from ..sculpt.commands import SCULPT_COMMANDS, SCULPT_READS
+from .sculpt_mode import OTHER_EDITS as SCULPT_OTHER_EDITS
 from ..rig.commands import RIG_COMMANDS, RIG_READS
 from ..fields.tools import FIELD_TOOLS as FIELD_TOOL_ROWS
 from ..gas.presets import PYRO_PRESETS
@@ -123,14 +126,28 @@ PLAY_MIN_MS = 4  # "as fast as possible" playback: a 0 ms timer fired ~67k times
 
 
 def make_viewport():
-    """GPU viewport when OpenGL 3.3 is available, otherwise the software one.
+    """The Vulkan viewport (Slang; a GPU, or Mesa's lavapipe in software), else the OpenGL one, else the dots view.
 
-    Set ORRUNFX_VIEWPORT=software to force the fallback.
+    ORRUNFX_VIEWPORT=vulkan|gl|software picks one (falling back down the same list when it can't start).
     """
     import os
     import sys
 
-    if os.environ.get("ORRUNFX_VIEWPORT", "").lower() != "software":
+    want = os.environ.get("ORRUNFX_VIEWPORT", "").lower()
+    if want in ("", "vulkan", "vk"):
+        try:
+            from .vk.viewport import VulkanViewport, vulkan_available
+
+            if vulkan_available():
+                from .vk.rendered import register
+
+                vp = VulkanViewport()
+                vp.render_to_image(16, 16)  # its programs build on this device, or the next viewport down is used
+                register()  # Rendered (Orrun Render's Slang path tracing) is drawn by this view
+                return vp
+        except Exception:  # noqa: BLE001 - no SlangPy or no Vulkan device: the next viewport down
+            pass
+    if want != "software":
         try:
             from .gl_viewport import GLViewport, gl_available
 
@@ -493,6 +510,8 @@ class MainWindow(QMainWindow):
         self.engine = engine or Engine()
         # an edit that breaks a node is kept: the node turns red with the reason (node networks N2, Houdini's way)
         self.engine.keep_broken_edits = True
+        # the live view is a preview: "auto" may run soft garments on the fast NeDO cloth backend (bakes never do)
+        self.engine.preview = True
         self.autosave_path: Path | None = None  # this session's crash-recovery file (start_autosave)
         self.recovered_from: str | None = None  # the recovered .orrun the open scene came from, if any
         self.end_frame = end_frame
@@ -576,7 +595,7 @@ class MainWindow(QMainWindow):
         lay.addWidget(self._build_viewport_area(), 1)
         lay.addWidget(self._build_timeline())
         self.setCentralWidget(central)
-        self.palette = CommandPalette(self, self.palette_entries)
+        self.palette = CommandPalette(self.overlay_parent(), self.palette_entries)
         from .edit_mode import EditMode
 
         self.edit_mode = EditMode(self)  # Edit mode on fields (Tab): selection, tools and the Field Edit op list
@@ -587,6 +606,11 @@ class MainWindow(QMainWindow):
         self.rig_mode.attach()
         self.rig_panel = None  # its box, made with the Stage frame
         self.edit_panel = None  # its edit box, made with the Stage frame
+        from .sculpt_mode import SculptMode
+
+        self.sculpt_mode = SculptMode(self)  # Sculpt mode (M3): brushes, tissues, the Sculpt Layer stack
+        self.sculpt_mode.attach()
+        self.sculpt_panel = None  # its box, made with the Stage frame
         self._update_undo_buttons()
         self._show_pipeline()
         self._fill_create()
@@ -2596,8 +2620,10 @@ class MainWindow(QMainWindow):
         """The artist's viewport as they see it (their camera, their timeline frame), as a PNG for an agent."""
         from ..render import preview
 
+        from .view_image import view_image
+
         w, _ = preview.clamp_size(width, None)
-        img = self.viewport.grab().toImage()
+        img = view_image(self.viewport)
         if img.width() > w:
             img = img.scaledToWidth(w, Qt.SmoothTransformation)
         shown = self.slider.value()
@@ -2677,7 +2703,7 @@ class MainWindow(QMainWindow):
         except OSError:
             details = ""
         if getattr(self, "crash_toast", None) is None:
-            self.crash_toast = Toast(self)
+            self.crash_toast = Toast(self.overlay_parent())
         self.crash_toast.show_error("Simulation crashed", f"{reason}\nLog: {log}", details)
         self.notice(f"Simulation crashed at frame {frame}; log: {log}", 12000)
         self._log("error", f"simulation crashed at frame {frame} (resumed from {resumed})", {"log": log})
@@ -2804,8 +2830,11 @@ class MainWindow(QMainWindow):
 
     def view_thumbnail(self):
         """A picture of the viewport as it is now (for the start screen's recent scenes)."""
-        v = self.viewport
-        return v.grabFramebuffer() if hasattr(v, "grabFramebuffer") else v.grab()
+        from PySide6.QtGui import QPixmap
+
+        from .view_image import view_image
+
+        return QPixmap.fromImage(view_image(self.viewport))
 
     # -- start screen ------------------------------------------------------------------------------
     def pc_checks(self) -> list:
@@ -2863,14 +2892,21 @@ class MainWindow(QMainWindow):
         self.start_screen = scr
         return scr
 
+    def overlay_parent(self):
+        """Where pop-overs that float over the window (Ctrl+K, toasts) live: inside a Vulkan viewport, which draws
+        its children itself (a native window hides Qt widgets stacked over it), else the window."""
+        return self.viewport if getattr(self.viewport, "composes_children", False) else self
+
     def _backdrop(self):
         """The window as it looks now, viewport included (a plain grab leaves a GPU viewport black)."""
         from PySide6.QtGui import QPainter
 
+        from .view_image import pushes_frames, view_image
+
         pm = self.grab()
-        if hasattr(self.viewport, "grabFramebuffer") and self.viewport.isVisible():
+        if pushes_frames(self.viewport) and self.viewport.isVisible():
             p = QPainter(pm)
-            p.drawImage(self.viewport.mapTo(self, self.viewport.rect().topLeft()), self.viewport.grabFramebuffer()
+            p.drawImage(self.viewport.mapTo(self, self.viewport.rect().topLeft()), view_image(self.viewport)
                         .scaled(self.viewport.size(), Qt.IgnoreAspectRatio, Qt.SmoothTransformation))
             p.end()
         return pm
@@ -3849,6 +3885,17 @@ class MainWindow(QMainWindow):
               for name, hp in _plug_help().items()],
             *[Entry(f"{kind.title()} the displayed field", "Action", lambda k=kind: self.repeat_displayed_field(k))
               for kind in ("mirror", "array", "radial")],
+            Entry("Convert to Cage", "Action", self.displayed_field_to_cage,
+                  hint="Opt-in free-form editing: a box, cylinder or sphere becomes a clean, fully creased poly cage "
+                       "(other fields are remeshed to quads first)"),
+            *[Entry(label, "Edit", lambda k=k: self._edit_tool(k), keys, hint=hp) for k, label, keys, hp in (
+                ("knife", "Knife", "K", "Cut a face along a line or a closed loop; the cut-out region can be pushed, "
+                                         "inset, extruded or bevelled"),
+                ("bridge", "Bridge Faces", "Ctrl+E", "Poly cage: join two selected faces with a tube"),
+                ("crease", "Crease", "Shift+E", "Poly cage: how sharp the selected edges are (1 sharp, 0 smooth)"),
+                ("proportional", "Proportional Editing", "O", "Poly cage: moves drag the points around them too"))],
+            Entry("Import Cage (OBJ)…", "File", lambda: self.import_cage(),
+                  hint="A low-poly mesh in as a poly cage; OBJ groups name its faces"),
             Entry("Delete selected", "Action", self.delete_selected, "X", enabled=self.selected is not None),
             Entry("Maximize viewport", "View", self.toggle_maximize, "Ctrl+Space"),
             Entry(f"{'Hide' if self.handles_on else 'Show'} handles", "View", self.act_handles.toggle, "Ctrl+`"),
@@ -4206,14 +4253,27 @@ class MainWindow(QMainWindow):
                         f"{result['limit_violations']} poses past the limits{swing}{past}", 8000)  # fmt: skip
         if name in CREATE_EDITS:
             self._on_create_done(name, result)
-        if name in EDIT_COMMANDS and name not in EDIT_READS:  # Edit mode: the op list changed the field
+        if name in FIELD_COMMANDS and name not in FIELD_READS and name != "field_collider" and isinstance(result, dict):
+            # a field tool (plug, repeat, draw cut...) added or changed field nodes: the node editor, outliner and
+            # undo buttons follow, and the shot rebuilds with the new field (field_collider does its own above);
+            # an agent steps the scene itself, so its edits only drop the old frames (as undo does)
             self._refresh_scene()
+            self._refresh_markers()
+            self._update_undo_buttons()
+            if origin == "UI":
+                self._scene_changed(self.slider.value())
+            else:
+                self._clear_cache()
+        if (name in EDIT_COMMANDS and name not in EDIT_READS) or (name in SCULPT_COMMANDS and name not in SCULPT_READS):
+            self._refresh_scene()  # Edit mode's ops or Sculpt mode's strokes changed the field
             self._refresh_markers()
             self._update_undo_buttons()
             self._scene_changed(self.slider.value())
         if name in EDIT_COMMANDS or name in ("undo", "redo", "set_node_param", "set_node_flag", "delete_node",
                                              "load_scene", "new_scene", "connect", "disconnect"):
             self.edit_mode.on_done(name, result)
+        if name in SCULPT_COMMANDS or name in SCULPT_OTHER_EDITS:
+            self.sculpt_mode.on_done(name, result)
         if name in RIG_COMMANDS and name not in RIG_READS:  # Rig mode: the rig or the pose changed the field
             self._refresh_scene()
             self._refresh_markers()
@@ -4267,6 +4327,8 @@ class MainWindow(QMainWindow):
             self.edit_mode.on_failed(message)
             if origin == "UI":
                 self.notice(message.split(":", 1)[1].strip(), 8000)
+        if message.split(":", 1)[0] in SCULPT_COMMANDS:
+            self.sculpt_mode.on_failed(message)
         if message.split(":", 1)[0] in RIG_COMMANDS:  # Rig mode too
             self.rig_mode.on_failed(message)
             if origin == "UI":
@@ -5586,6 +5648,61 @@ class MainWindow(QMainWindow):
         st["panel_loop"] = not st["panel_loop"]
         self.set_field_tool("panel")
 
+    def _edit_tool(self, kind: str) -> None:
+        """A modelling tool from the palette: switches to Edit mode first."""
+        em = self.edit_mode
+        if em.mode != "edit":
+            em.set_mode("edit")
+        if em.mode != "edit":
+            self.notice("Edit mode first (Tab), then pick the tool", 3000)
+            return
+        if kind == "proportional":
+            em.toggle_proportional()
+        elif kind == "bridge":
+            em.one_key("bridge")
+        else:
+            em.start(kind)
+
+    def displayed_field_to_cage(self) -> None:
+        """Convert to Cage (opt-in, free-form): the displayed field's primitives (box, cylinder, sphere...) become
+        clean poly cages fitted exactly (a box: 8 corners, 6 faces, every edge creased); a field with no primitive
+        to convert is remeshed to quads (F6) and a cage fitted to it (M2)."""
+        disp = self.engine.scene.graph.get("display")
+        f = self.engine.field(disp) if disp else None
+        if f is None:
+            self.notice("Show a field node first (its display flag), then convert it to a cage", 4000)
+            return
+        if self.edit_mode.mode == "edit" and self.edit_mode.selection:
+            self.edit_mode.to_cage()
+            return
+        from ..fields.cage_ops import PROMOTABLE
+
+        from ..fields import features as F
+
+        r = f.recipe()
+        prims = []
+        for k in r.shape_ids():  # the parts that add material and can be placed (not cutters, not mirrored copies)
+            if "/" in k or r.nodes[k]["kind"] not in PROMOTABLE:
+                continue
+            try:
+                if F.placement(r, k)[0] > 0:
+                    prims.append(k)
+            except F.FeatureError:
+                continue
+        if prims:
+            self.send("field_edit_op", node=disp, op="cage", target=prims if len(prims) > 1 else prims[0])
+            return
+        self.send("field_to_cage", node=disp)
+
+    def import_cage(self, path: str | None = None) -> None:
+        """Import Cage (OBJ): a low-poly mesh in as a poly cage (its groups name the faces)."""
+        if path is None:
+            path, _ = QFileDialog.getOpenFileName(self, "Import Cage", "", "Wavefront OBJ (*.obj)")
+        if path:
+            from pathlib import Path as _P
+
+            self.send("field_cage_import", path=path, name=_P(path).stem.replace(" ", "_") or "cage")
+
     def repeat_displayed_field(self, kind: str) -> None:
         """Mirror (X), array (4 along X, a part's width apart) or radially repeat (6 round Z) the displayed field."""
         disp = self.engine.scene.graph.get("display")
@@ -6585,6 +6702,9 @@ class MainWindow(QMainWindow):
             from .edit_panel import EditPanel
 
             self.edit_panel = EditPanel(self.viewport, self.edit_mode, self.stage)
+            from .sculpt_panel import SculptPanel
+
+            self.sculpt_panel = SculptPanel(self.viewport, self.sculpt_mode, self.stage)
             from .rig_panel import RigPanel
 
             self.rig_panel = RigPanel(self.viewport, self.rig_mode, self.stage)

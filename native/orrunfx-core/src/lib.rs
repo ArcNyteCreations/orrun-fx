@@ -24,6 +24,7 @@ mod edges;
 mod gen;
 mod lodsel;
 mod mesh;
+mod sculpt;
 mod sdf;
 mod splatlod;
 mod splats;
@@ -434,6 +435,10 @@ fn orrunfx_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(tiles::tile_lsq, m)?)?;
     m.add_function(wrap_pyfunction!(concat::concat_offset_i64, m)?)?;
     m.add_class::<gen::BrickGen>()?;
+    m.add_class::<sculpt::SculptStroke>()?;
+    m.add_function(wrap_pyfunction!(sculpt::sculpt_correction, m)?)?;
+    m.add_function(wrap_pyfunction!(sculpt::sculpt_correction_stats, m)?)?;
+    m.add_function(wrap_pyfunction!(sculpt::sculpt_changed, m)?)?;
     m.add_class::<cache::CacheWriter>()?;
     m.add_class::<cache::CacheReader>()?;
     Ok(())

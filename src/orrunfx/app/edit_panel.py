@@ -7,11 +7,13 @@ size), drawn in signal cyan because they are live data; nothing else in the box 
 value scrubs like any edit box field, with a Key button for the Timeline. The op list names every op of the Field
 Edit node with its state as a word and a glyph (never colour alone): ok, moved, red, blocked, off, rolled back.
 A row's menu repairs it (rebind to the nearest feature, disable, move, remove, roll back to here, insert here).
+When an edit turned a primitive into a poly cage (M2), a badge says so and Back to Parametric turns that op off:
+the shape is its box or cylinder again, and the ops that needed the cage wait (blocked) until it is back on.
 """
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt
+from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt, QTimer
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QMenu, QVBoxLayout, QWidget
 
@@ -25,7 +27,9 @@ GLYPH = {"ok": "✓", "moved": "↷", "red": "✕", "blocked": "⊘", "off": "�
 STATE_COLOUR = {"ok": "text.dim", "moved": "state.warning", "red": "state.error", "blocked": "state.error",
                 "off": "text.faint", "rolled back": "text.faint"}  # fmt: skip
 OP_WORDS = {"move": "Move", "rotate": "Rotate", "scale": "Scale", "extrude": "Extrude", "inset": "Inset",
-            "bevel": "Bevel", "loopcut": "Loop cut", "rip": "Rip", "fill": "Grid fill", "delete": "Delete"}  # fmt: skip
+            "bevel": "Bevel", "loopcut": "Loop cut", "rip": "Rip", "fill": "Grid fill", "delete": "Delete",
+            "cage": "Cage", "knife": "Knife", "bridge": "Bridge", "slide": "Edge slide", "merge": "Merge",
+            "dissolve": "Dissolve", "spin": "Spin", "crease": "Crease"}  # fmt: skip
 # the value each op's scrub field shows: (label, unit, factor from the stored value, spec)
 VALUE = {
     "move": ("Distance", "mm", 1000.0, ParamSpec("Distance", "mm", -10000, 10000, -50, 50, 0.5, 2)),
@@ -33,12 +37,20 @@ VALUE = {
     "inset": ("Depth", "mm", 1000.0, ParamSpec("Depth", "mm", -10000, 10000, -50, 50, 0.5, 2)),
     "bevel": ("Radius", "mm", 1000.0, ParamSpec("Radius", "mm", 0, 10000, 0, 20, 0.1, 2)),
     "loopcut": ("Cuts", "", 1.0, ParamSpec("Cuts", "", 1, 64, 1, 8, 1, 0, integer=True)),
+    "slide": ("Slide", "", 1.0, ParamSpec("Slide", "", -0.99, 0.99, -0.99, 0.99, 0.01, 2)),
+    "spin": ("Angle", "°", 1.0, ParamSpec("Angle", "°", -359.0, 359.0, -180, 180, 1.0, 1)),
+    "crease": ("Weight", "", 1.0, ParamSpec("Weight", "", 0.0, 1.0, 0.0, 1.0, 0.05, 2)),
 }
 MAX_ROWS = 8  # the op list shows the last rows; the Graph's Field Edit node holds all of them
 
 
 def _rgb(key: str) -> str:
     return str(TOKENS[key])
+
+
+def _short(name: str, most: int = 22) -> str:
+    """A long feature name (a cage's op-made faces: hull.hull_edit:3#0|hull.hull_edit:6#0) cut in the middle."""
+    return name if len(name) <= most else name[: most // 2 - 1] + "…" + name[-(most // 2 - 1):]
 
 
 class EditPanel(GlassFrame):
@@ -113,7 +125,17 @@ class EditPanel(GlassFrame):
         self.collapse_btn.clicked.connect(lambda: self._send("field_edit_collapse"))
         self.insert_btn = StageButton("", "Where the next op goes in the list. Click: back to the end")
         self.insert_btn.clicked.connect(self._insert_end)
-        for b in (self.expand_btn, self.collapse_btn, self.insert_btn):
+        self.cage_badge = QLabel("")  # a promoted primitive says so in words (never colour alone)
+        self.cage_badge.setObjectName("editModeCageBadge")
+        self.cage_badge.setFont(ui_font("size.xs"))
+        self.cage_badge.setWordWrap(True)
+        lay.insertWidget(lay.count(), self.cage_badge)
+        self.param_btn = StageButton("Back to Parametric", "Turn the cage op off: the shape is its primitive again and "
+                                     "the ops that needed the cage wait until it is back on (Enable)")  # fmt: skip
+        self.param_btn.setObjectName("editModeBackToParametric")
+        self.param_btn.clicked.connect(self._back_to_parametric)
+        self._cage_op: int | None = None
+        for b in (self.expand_btn, self.collapse_btn, self.insert_btn, self.param_btn):
             acts.addWidget(b)
         acts.addStretch(1)
         lay.addLayout(acts)
@@ -184,9 +206,41 @@ class EditPanel(GlassFrame):
         at = m.insert_at
         self.insert_btn.setVisible(has and at >= 0)
         self.insert_btn.setText(f"Insert at {at + 1}" if at >= 0 else "")
-        self.adjustSize()
+        self._fill_cage(data)
         self.show()
+        self._fit()
+        QTimer.singleShot(0, self, self._fit)  # new rows lay out on the next tick: fit again then
+
+    def _fit(self) -> None:
+        """Size the box to its contents at its fixed width (wrapped readouts and the cage badge need the height
+        for that width, which adjustSize alone misses), then place it."""
+        lay = self.layout()
+        if not self.isVisible() or lay is None:
+            return
+        h = lay.totalHeightForWidth(self.width())
+        if h > 0 and h != self.height():
+            self.setFixedHeight(h)
         self.place()
+
+    def _fill_cage(self, data) -> None:
+        """The badge and Back to Parametric for the selection's shape when an op turned it into a cage."""
+        from ..fields import features as F
+
+        self._cage_op = None
+        owners = {F.owners_of(n)[0] for n in self.mode.selection[:64]}
+        if data and data["ops"]:
+            for i, op in enumerate(data["ops"]):
+                if op["op"] == "cage" and op.get("on", True) and (op["target"] in owners or not owners):
+                    self._cage_op = i
+        names = [op["target"] for op in (data or {}).get("ops", []) if op["op"] == "cage" and op.get("on", True)]
+        self.cage_badge.setText(f"Cage: {', '.join(names)} (box-modelled; Ctrl+Z or Back to Parametric undoes it)"
+                                if names else "")  # fmt: skip
+        self.cage_badge.setVisible(bool(names))
+        self.param_btn.setVisible(self._cage_op is not None)
+
+    def _back_to_parametric(self) -> None:
+        if self._cage_op is not None:
+            self._send("field_edit_repair", index=self._cage_op, action="disable")
 
     def _chain(self) -> bool:
         en = self.mode.edit_node()
@@ -206,7 +260,7 @@ class EditPanel(GlassFrame):
         if isinstance(raw, list):  # a part move: no single number
             self.op_row.setVisible(False)
             return
-        self.op_label.setText(f"Op {i + 1} · {OP_WORDS[op['op']]} {op['target']}  ·  {label}"
+        self.op_label.setText(f"Op {i + 1} · {OP_WORDS[op['op']]} {_short(op['target'])}  ·  {label}"
                               + (f"  {spec.unit}" if spec.unit else ""))
         key = (op["id"], op["op"])
         if self.scrub is None or key != self._op_key:
@@ -253,7 +307,7 @@ class EditPanel(GlassFrame):
             b = StageButton("", f"Op {i + 1}: {st}" + (f": {row['reason']}" if row.get("reason") else "")
                             + ". Click: show it; right-click: repair")  # fmt: skip
             b.setObjectName("editModeOp")
-            b.setText(f"{GLYPH[st]} {i + 1} {OP_WORDS[op['op']]} {op['target']}  ·  {st}")
+            b.setText(f"{GLYPH[st]} {i + 1} {OP_WORDS[op['op']]} {_short(op['target'])}  ·  {st}")
             b.setStyleSheet(f"color: {_rgb(STATE_COLOUR[st])}; text-align: left;")
             b.setCheckable(True)
             b.setChecked(i == self.mode.active_op)

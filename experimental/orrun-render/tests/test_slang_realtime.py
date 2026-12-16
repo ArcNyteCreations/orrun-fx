@@ -1,0 +1,211 @@
+"""FR4 on Slang (the real-time viewport frame) against the retired Warp renderer's FR4 on CPU (frozen
+once: warp_ref.py, tests/data/warp_ref/rt_*.npz), on Mesa lavapipe: the cache
+layout on brick facings is the same, the cache learns the same light, the denoised 1-spp frame is as close to the
+converged picture as Warp's, AgX matches display.py, and a moving instance gets the right motion vectors."""
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+spy = pytest.importorskip("slangpy")
+
+
+def _vulkan_ok() -> bool:
+    try:
+        spy.Device(type=spy.DeviceType.vulkan).close()
+        return True
+    except Exception:  # noqa: BLE001  (no Vulkan driver at all, not even lavapipe)
+        return False
+
+
+pytestmark = pytest.mark.skipif(not _vulkan_ok(), reason="no Vulkan device (install mesa-vulkan-drivers)")
+
+FRAMES = 30
+
+
+def _scene(size=48):
+    from orrunrender.bench.field import scene_for, u0_bricks
+
+    return scene_for("hard", size, "diffuse", bricks=u0_bricks("hard"))
+
+
+def _warp_fr4(sc) -> dict:
+    """The retired Warp renderer's FR4 on CPU over the same frames (captured once: warp_ref.py)."""
+    from orrunrender.denoise import Denoiser
+    from orrunrender.render import Renderer
+
+    w = Renderer(sc, device="cpu", cache=True)
+    dn = Denoiser(w)
+    wi = None
+    for f in range(FRAMES):
+        w.update_cache()
+        w.reset()
+        w.render(1, seed=f, chunk=1, _image=False)
+        wi = dn()
+    d, fc = w.cache.data, w.cache.field
+    n = fc.n_entries
+    return {"layout": np.array([fc.res, fc.n_entries, fc.n_samples]),
+            "e": d.e.numpy()[2 * d.f_base:2 * (d.f_base + n)][0::2], "cnt": d.cnt.numpy()[2 * d.f_base:2 * (d.f_base + n)][0::2],
+            "denoised": np.asarray(wi)}
+
+
+@pytest.fixture(scope="module")
+def pair():
+    from warp_ref import warp_ref
+
+    from orrunrender.slang import SlangRenderer
+    from orrunrender.slang.realtime import RealtimeFrame
+
+    sc = _scene()
+    rf = RealtimeFrame(SlangRenderer(sc, "vulkan"))
+    for _ in range(FRAMES):
+        rf.frame()
+    w = warp_ref("rt_fr4_hard48", lambda: _warp_fr4(sc))
+    ref = SlangRenderer(sc, "vulkan").render(256, seed=7)
+    return rf, w, w["denoised"], ref
+
+
+def test_cache_layout_matches_warp(pair):
+    rf, w, _, _ = pair
+    assert (rf.layout.res, rf.layout.n_entries, rf.layout.n_samples) == tuple(int(v) for v in w["layout"])
+
+
+def test_cache_learns_the_same_light(pair):
+    rf, w, _, _ = pair
+    ew, cw = w["e"], w["cnt"]
+    n = len(ew)
+    es = rf.cache_irradiance()
+    m = (cw > 0) & (es[:, 3] > 0)
+    assert m.sum() > 0.4 * n
+    rel = np.abs(es[m, :3].mean(0) - ew[m].mean(0)) / ew[m].mean(0)
+    assert rel.max() < 0.01, rel
+
+
+def test_denoised_frame_as_close_to_converged_as_warp(pair):
+    rf, _, wi, ref = pair
+    si = rf.linear()
+    assert abs(si.mean() - wi.mean()) / wi.mean() < 0.01
+    es = np.abs(si - ref).mean() / ref.mean()
+    ew = np.abs(wi - ref).mean() / ref.mean()
+    assert es < 1.2 * ew + 0.002, (es, ew)
+
+
+def test_agx_display_matches_numpy(pair):
+    from orrunrender.display import to_display8
+
+    rf, _, _, _ = pair
+    want = to_display8(rf.linear())
+    got = rf.image()[..., :3]
+    assert np.abs(got.astype(int) - want.astype(int)).max() <= 1
+
+
+def test_moving_instance_motion_vectors():
+    from orrunrender.slang import SlangRenderer
+    from orrunrender.slang.realtime import RealtimeFrame
+
+    sc = _scene(40)
+    rf = RealtimeFrame(SlangRenderer(sc, "vulkan"))
+    for _ in range(4):
+        rf.frame()
+    m = np.array(rf.r.inst_mats[0], np.float64)
+    shift = np.array([0.05, 0.0, 0.0])
+    m2 = m.copy()
+    m2[:, 3] += shift
+    rf.move_instance(0, m2)
+    rf.frame()
+    mv = rf.motion()
+    ins = rf.rt_bufs["gb_ins"].to_numpy().view(np.int32).reshape(mv.shape[:2])
+    pos = rf.rt_bufs["gb_pos"].to_numpy().view(np.float32).reshape(*mv.shape[:2], 4)[..., :3]
+    cam = sc.camera
+    p0, right, up, fwd = (np.asarray(v, np.float64) for v in cam.basis())
+    th = np.tan(np.radians(cam.fov_deg) / 2)
+    h, w = mv.shape[:2]
+
+    def px(x):
+        v = x - p0
+        z = v @ fwd
+        return np.stack([((v @ right) / (z * th) + 1) * 0.5 * w - 0.5,
+                         (1 - (v @ up) / (z * th * h / w)) * 0.5 * h - 0.5], -1)
+
+    on = ins == 0
+    assert on.sum() > 50
+    want = px(pos[on] - shift) - px(pos[on])
+    assert np.abs(mv[on] - want).max() < 0.05
+    # the next frame, with no new motion, has none
+    rf.frame()
+    assert np.abs(rf.motion()[rf.rt_bufs["gb_ins"].to_numpy().view(np.int32).reshape(h, w) == 0]).max() < 1e-3
+
+
+# --- FR5: levels of detail and the frame loop ---------------------------------------------------------------------
+def _far_sphere(res=64, dist=30.0, fov=4.0):
+    import math
+
+    from orrunrender.field import from_sdf
+    from orrunrender.scene import Camera, Scene
+
+    R, CELL = 0.8, 0.01  # 80 cells across the radius: 5 levels
+    c = np.zeros(3)
+    bs = from_sdf(lambda p: np.linalg.norm(p - c, axis=1) - R, c - R, c + R, CELL)
+    s = Scene(camera=Camera(position=(0.0, -dist, 0.0), target=(0, 0, 0), fov_deg=fov, width=res, height=res),
+              environment=(0.15, 0.17, 0.2), max_bounces=3)
+    s.add_lamp("sun", power=3.0, angle=math.radians(2.0))
+    s.add_field("s", bs, s.add_material((0.7, 0.55, 0.4)))
+    expect = math.log2(2 * math.tan(math.radians(fov / 2)) / res * (dist - R - 5 * CELL) / CELL)
+    return s, expect
+
+
+def test_camera_rays_pick_the_level_of_their_footprint():
+    from orrunrender.slang import SlangRenderer
+    from orrunrender.slang.realtime import RealtimeFrame
+
+    sc, expect = _far_sphere()
+    out = {}
+    for lod in (False, True):
+        rf = RealtimeFrame(SlangRenderer(sc, "vulkan", field_lod=lod))
+        for _ in range(12):
+            rf.frame()
+        ins = rf.rt_bufs["gb_ins"].to_numpy().view(np.int32).reshape(64, 64)
+        lv = rf.rt_bufs["gb_pos"].to_numpy().view(np.float32).reshape(64, 64, 4)[..., 3][ins >= 0]
+        out[lod] = (ins >= 0).sum(), lv, rf.linear()
+    n0, lv0, im0 = out[False]
+    n1, lv1, im1 = out[True]
+    assert (lv0 == 0).all()
+    # a pixel is 3.2 level-0 cells where the rays reach the store: levels 1 and 2, dithered to a mean of log2(3.2)
+    assert set(np.unique(lv1)) == {1, 2} and abs(lv1.mean() - expect) < 0.05
+    assert abs(int(n1) - int(n0)) <= 0.01 * n0  # silhouette pixels only
+    assert abs(im1.mean() - im0.mean()) / im0.mean() < 0.01  # coarse hits shade from level 0
+
+
+def test_still_view_converges_to_the_full_paths():
+    from orrunrender.slang import SlangRenderer
+    from orrunrender.slang.viewport import SlangViewport
+
+    sc = _scene(40)
+    ref = SlangRenderer(sc, "vulkan").render(256, seed=11)
+    vp = SlangViewport(sc, api="vulkan", warm=8)
+    info = vp.frame()
+    assert info.moving
+    e_moving = np.abs(vp.linear() - ref).mean() / ref.mean()
+    for _ in range(64):
+        info = vp.frame()
+    assert not info.moving and info.still_n == 64
+    e_still = np.abs(vp.linear() - ref).mean() / ref.mean()
+    assert e_still < 0.5 * e_moving and e_still < 0.03, (e_still, e_moving)
+    # a camera move is a moving frame again (and a new size resizes the frame)
+    cam = vp.scene.camera
+    cam2 = type(cam)(position=tuple(np.asarray(cam.position) * 1.01), target=cam.target, fov_deg=cam.fov_deg,
+                     width=32, height=24)
+    vp.set_camera(cam2)
+    info = vp.frame()
+    assert info.moving and vp.image8().shape == (24, 32, 3)
+
+
+def test_budget_steps_cache_rays_down():
+    from orrunrender.slang.viewport import RAYS_STEPS, SlangViewport
+
+    vp = SlangViewport(_scene(24), api="vulkan", warm=0, target_fps=1.0e6)  # every frame is over budget
+    rays = []
+    for k in range(3):
+        vp.move_field(0, np.asarray(vp.r.inst_mats[0]) + np.array([[0, 0, 0, 0.001 * (k + 1)]] * 3))
+        rays.append(vp.frame().cache_rays)
+    assert rays[-1] == RAYS_STEPS[-1]

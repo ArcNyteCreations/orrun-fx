@@ -55,8 +55,8 @@ system packages, runner, Blender):
 
 | Image | Target | Adds | Used by |
 | --- | --- | --- | --- |
-| `ghcr.io/toraech/orrun-fx-gpu-runner` | `orrunfx` | Orrun FX's runtime and dev dependencies, plus the character core's (numpy, Warp, USD) | `gpu-tests`, renders |
-| `ghcr.io/toraech/splatchar-gpu-runner` | `splatchar` | everything above, plus PyTorch (CUDA 12.8), gsplat with kernels compiled ahead of time, Meta's MHR assets, every `splatchar` extra | `char-gpu-*` |
+| `ghcr.io/arcnytecreations/orrun-fx-gpu-runner` | `orrunfx` | Orrun FX's runtime and dev dependencies, plus the character core's (numpy, Warp, USD) | `gpu-tests`, renders |
+| `ghcr.io/arcnytecreations/splatchar-gpu-runner` | `splatchar` | everything above, plus PyTorch (CUDA 12.8), gsplat with kernels compiled ahead of time, Meta's MHR assets, every `splatchar` extra | `char-gpu-*` |
 
 The character image is built `FROM` the Orrun FX one, so their layers match up to that point and a
 pod host that already has one image pulls only the difference. They stay two images (Tora, 12
@@ -69,11 +69,12 @@ CUDA devel stage; only its wheel reaches the image, so neither image carries nvc
   `:latest`.
 - A pull request that touches the recipe pushes both images as `:pr-<number>`. To try the character
   image on a pod before merging, run `char-gpu-tests` by hand on the PR branch with
-  `image: ghcr.io/toraech/splatchar-gpu-runner:pr-<number>`.
+  `image: ghcr.io/arcnytecreations/splatchar-gpu-runner:pr-<number>`.
 - Pods use an image automatically when it can be pulled without a login (`python -m orrunfx.cloud.runpod
   pick-image`); otherwise they fall back to the plain CUDA image, so nothing breaks.
-- **One-time step (done for both):** a package starts private and RunPod can't pull it.
-  Make it public once: GitHub, your profile, Packages, the package, Package settings,
+- **One-time step:** a package starts private and RunPod can't pull it. After the move to the
+  ArcNyteCreations org (2026-12-14) both images are new org packages, so this is needed again for each.
+  Make it public once: GitHub, the ArcNyteCreations org, Packages, the package, Package settings,
   Change visibility, Public. They only hold open-source third-party software (and MHR's Apache-2.0
   assets), no Orrun FX code.
 

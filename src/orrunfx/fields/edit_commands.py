@@ -17,10 +17,19 @@ from . import edit as ED
 from . import features as F
 
 EDIT_COMMANDS = ("field_pick", "field_select", "field_features", "field_edit_op", "field_edit_ops", "field_edit_set",
-                 "field_edit_repair", "field_edit_key", "field_edit_expand", "field_edit_collapse", "field_measure")  # fmt: skip
+                 "field_edit_repair", "field_edit_key", "field_edit_expand", "field_edit_collapse", "field_measure",
+                 "field_to_cage", "field_cage_import")  # fmt: skip
 EDIT_READS = ("field_pick", "field_select", "field_features", "field_edit_ops", "field_measure")
 HOW = ("loop", "ring", "grow", "shrink", "similar", "linked", "all")
 REPAIRS = ("rebind", "disable", "enable", "move", "remove", "rollback", "clear_rollback")
+# ops that take several features of one cage as ONE op (``with``): Blender's region extrude, a bridge's two faces
+REGION = ("move", "rotate", "scale", "extrude", "inset", "bridge", "merge", "dissolve", "slide", "crease")
+
+
+def _promotable() -> tuple:
+    from .cage_ops import PROMOTABLE
+
+    return PROMOTABLE
 
 
 def _err(msg: str):
@@ -145,6 +154,84 @@ class FieldEditCommands:
             rows.append(row)
         return {"readouts": rows}
 
+    # -- poly cages (M2) ------------------------------------------------------------------------------------
+    def field_to_cage(self, node: str, faces: int = 300, levels: int = 3) -> dict:
+        """Convert to Cage: a poly cage of about ``faces`` faces made from ``node``'s field and fitted to it, so the
+        shape stays the same but every face, edge and corner can be box-modelled by hand. Adds Field Quad Remesh
+        (the clean quads, sharp edges kept as creases) and Field Cage after the node; wires that left it now leave
+        the cage. One undo step."""
+        if node not in self.scene.graph["nodes"]:
+            raise _err(f"no node {node!r}")
+        if isinstance(faces, bool) or not isinstance(faces, int) or not 16 <= faces <= 20_000:
+            raise _err("faces must be a whole number from 16 to 20000")
+        if isinstance(levels, bool) or not isinstance(levels, int) or not 1 <= levels <= 5:
+            raise _err("levels must be a whole number from 1 to 5")
+        self._edit_field(node)
+        out: dict = {}
+
+        def change(gr):
+            from .commands import _insert_after
+
+            cage = gr.add_node("field_cage", gr.unique_id(f"{node}_cage", numbered=False),
+                               {"levels": levels, "fit": True})  # fmt: skip
+            quads = gr.add_node("field_quad_remesh", gr.unique_id(f"{node}_quads", numbered=False),
+                                {"faces": faces, "layout": "fine", "uvs": False})  # fmt: skip
+            _insert_after(gr, node, cage, "field")
+            gr.connect(node, "field", quads, "field")
+            gr.connect(quads, "geometry", cage, "mesh")
+            out.update(cage=cage, quads=quads)
+
+        self._edit(f"convert {node} to a cage", change)
+        f = self.field(out["cage"])
+        if f is None:
+            self.undo()
+            raise _err(f"{node} could not be made into a cage (see the Field Cage node's message)")
+        c = f.recipe().nodes[out["cage"]]["cage"]
+        out.update(faces=len(c["faces"]), creases=len(c["creases"]))
+        return out
+
+    def field_cage_import(self, path: str, name: str = "", scale: float = 1.0, levels: int = 3) -> dict:
+        """Bring a low-poly mesh (an OBJ file: Blender's box-modelling cages, game meshes) in as a Field Cage node
+        holding the cage: n-gons kept, points welded, faces named after the OBJ's groups (``g``/``o``), every edge
+        smooth (OBJ carries no creases: set them with Shift+E or the crease op). A dense mesh (over 20,000 faces) is refused: it belongs
+        in a mesh field, not a cage. ``scale`` turns the file's units into metres. One undo step."""
+        import os
+
+        from splatchar.model import cage_edit as CE
+
+        if not isinstance(path, str) or not path.lower().endswith(".obj"):
+            raise _err("path must be an .obj file")
+        if not os.path.isfile(path):
+            raise _err(f"no file at {path}")
+        if os.path.getsize(path) > 64 * 1024 * 1024:
+            raise _err("that OBJ is over 64 MB: a cage is a low-poly mesh")
+        if not (isinstance(scale, (int, float)) and not isinstance(scale, bool) and 0 < scale < 1e6):
+            raise _err("scale must be a number above 0")
+        if not (isinstance(levels, int) and not isinstance(levels, bool) and 1 <= levels <= 5):
+            raise _err("levels must be a whole number from 1 to 5")
+        try:
+            V, polys, names = read_obj(path)
+        except (ValueError, IndexError, UnicodeDecodeError) as e:
+            raise _err(f"that OBJ doesn't read: {e}") from None
+        if len(polys) > 20_000:
+            raise _err(f"{len(polys):,} faces is a dense mesh, not a cage (at most 20,000)")
+        try:
+            c = CE.from_polygons(np.asarray(V) * float(scale), polys, names)
+        except CE.CageError as e:
+            raise _err(f"{os.path.basename(path)}: {e}") from None
+        nid = name or os.path.splitext(os.path.basename(path))[0].replace(" ", "_").replace(".", "_") or "cage"
+        out: dict = {}
+
+        def change(gr):
+            nn = gr.add_node("field_cage", gr.unique_id(nid, numbered=False), {"cage": json.dumps(c.to_dict()),
+                                                                              "levels": int(levels)})  # fmt: skip
+            gr.data["display"] = nn
+            out.update(node=nn)
+
+        self._edit(f"import {os.path.basename(path)} as a cage", change)
+        out.update(faces=len(c.faces), verts=len(c.verts))
+        return out
+
     # -- the op list ----------------------------------------------------------------------------------------
     def _edit_node(self, node: str) -> str | None:
         g = self.scene.graph
@@ -166,38 +253,65 @@ class FieldEditCommands:
         return {"ops": ops, "report": rep, "rollback": int(p.get("rollback", -1)), "counts": counts,
                 "story": story(ops, rep)}  # fmt: skip
 
-    def field_edit_op(self, node: str, op: str, target: str | list, value=None, at: int = -1, frame: float = 0.0,
-                      **options) -> dict:
+    def field_edit_op(self, node: str, op: str, target: str | list, value=None, at: int | str | list = -1,
+                      frame: float = 0.0, **options) -> dict:  # fmt: skip
         """Add one Edit mode op on a named feature of ``node``'s field: move (a face along its normal by
         ``value`` m, or a part by [x, y, z]), rotate (a part by [x, y, z] degrees about its centre or
         ``pivot``), scale (a part by [x, y, z] factors), extrude (a flat face by ``value`` m; negative cuts a
         pocket), inset (``thickness`` m in from the face's border, then ``value`` m out or in), bevel (an edge,
         radius ``value``, ``profile`` round/chamfer/smooth/curve, ``segments`` 0 = exact, ``shape`` 0-1 for
         curve), loopcut (across a box edge: ``count`` cuts, ``slide`` -1..1), rip (open a blended seam), fill
-        (Grid Fill: close the hole a cutter made), delete (a part). Ops go into the Field Edit node ``node`` or
-        a new one placed after it; ``at`` inserts at that position (0 = first). Moving a face that an extrude
-        or inset made changes that op's depth instead of adding one. An op that can't apply now is refused with
-        the reason; an edit only the poly cage can express (moving a corner or an edge) says so. ``target`` may
-        be a list of names: one op each, all in one undo step (``ids`` in the result)."""
+        (Grid Fill: close the hole a cutter made), delete (a part), knife on a flat face (``path`` [[x, y, z], ...]
+        on it: back to the first point for a closed loop, else a line from edge to edge; the cut-out region becomes
+        part ``<op id>`` with caps +z/-z, its cap facing out comes back in ``selection``). Poly cage ops (M2, after
+        the op ``cage``): move, rotate and scale of faces, edges and corners (``falloff`` {radius, curve,
+        connected}: proportional editing), knife (``path`` [{at: corner or edge, t}]), bridge (two faces), slide (an edge loop, ``value`` -1..1), merge (corners,
+        ``at`` centre/first/last/[x,y,z] instead of a position; a part: by distance ``value``), dissolve (faces, edges or corners), spin
+        (a face, ``value`` degrees, ``steps``, ``axis``, ``pivot``), crease (edges, weight 0-1), cage (turn a part
+        into a clean poly cage: opt-in). An op a primitive can't express is refused ("Convert to Cage first"); the
+        cage is never made by itself (``promoted`` stays empty). Ops go into the Field Edit node ``node`` or a new one placed after it;
+        ``at`` inserts at that position (0 = first). Moving a face that an extrude or inset made changes that op's
+        depth instead of adding one. An op that can't apply now is refused with the reason. ``target`` may be a
+        list of names: one op each, all in one undo step (``ids`` in the result); on a cage the region ops (move,
+        rotate, scale, extrude, inset, bridge, merge, dissolve, slide, crease) take them as one op (``with``)."""
         from .model import FieldError
 
+        if op == "merge" and at is not None and not isinstance(at, int):  # merge's ``at`` is where, not a position
+            options["at"], at = at, -1
+        if not isinstance(at, int) or isinstance(at, bool):
+            raise _err("at is the position in the op list (a whole number); only merge takes a point there")
         targets = [target] if isinstance(target, str) else list(target) if isinstance(target, (list, tuple)) else None
         if not targets or not all(isinstance(t, str) for t in targets):
             raise _err("target must be a feature name such as hull.+z, or a list of them")
-        allowed = {"thickness", "profile", "segments", "shape", "count", "slide", "pivot"}
+        allowed = {"thickness", "profile", "segments", "shape", "count", "slide", "pivot", "with", "falloff", "path",
+                   "at", "steps", "axis"}  # fmt: skip
         extra = set(options) - allowed
         if extra:
             raise _err(f"unknown options {sorted(extra)}; ops take {sorted(allowed)}")
         g = self.scene.graph
         host = self._edit_node(node)
         f = self._edit_field(node, frame)
+        r0 = f.recipe()
         feats = []
         for t in targets:
             try:
-                feats.append(F.resolve(f.recipe(), t))
+                feats.append(F.resolve(r0, t))
             except FieldError as e:
                 raise _err(str(e)) from None
         ops = ED.parse(g["nodes"][host]["params"].get("ops", "[]")) if host else []
+        if op == "knife" and isinstance(options.get("path"), list):
+            options["path"] = _knife_ts(f, node, options["path"])
+        # turning the outer face of an extrude turns the block it made (a field can't tilt one face: rake a grip)
+        if op == "rotate" and host and all(ft.kind == "face" for ft in feats):
+            makers = {o["id"]: o for o in ops if o["op"] == "extrude"}
+            if all(ft.owner in makers and F.split(t)[1] == F.split(makers[ft.owner]["target"])[1]
+                   for t, ft in zip(targets, feats, strict=True)):  # fmt: skip
+                if len(targets) == 1 and options.get("pivot") is None:  # hinge on the face it grew from
+                    role = F.split(targets[0])[1]
+                    back = ("-" if role[0] == "+" else "+") + role[1:]
+                    options["pivot"] = [round(float(v), 9) for v in F.resolve(r0, f"{feats[0].owner}.{back}").point]
+                targets = list(dict.fromkeys(ft.owner for ft in feats))
+                feats = [F.resolve(r0, t) for t in targets]
         # moving the face an extrude or inset made: that op gets deeper instead
         if len(targets) == 1 and op == "move" and feats[0].kind == "face" and host and isinstance(value, (int, float)):
             maker = next((i for i, o in enumerate(ops) if o["id"] == feats[0].owner and o["op"] in ("extrude", "inset")),
@@ -209,8 +323,8 @@ class FieldEditCommands:
                 done = self.field_edit_set(host, maker, {"value": float(now or 0.0) + float(value)}, frame)
                 done.setdefault("ids", [ops[maker]["id"]])
                 return done
-        news = []
-        for t, feat in zip(targets, feats):
+
+        def made(t, feat):
             new = {"op": op, "target": t, **options}
             if value is not None:
                 new["value"] = value
@@ -218,7 +332,31 @@ class FieldEditCommands:
                 new["anchor"] = {"p": [round(float(v), 9) for v in feat.point]}
                 if feat.normal is not None:
                     new["anchor"]["n"] = [round(float(v), 6) for v in feat.normal]
-            news.append(new)
+            return new
+
+        # the poly cage: a dry run says which shapes an op needs as cages; those get a cage op first (one undo step)
+        owners = list(dict.fromkeys(o for ft in feats for o in [ft.owner]))
+        probe = [{**made(t, ft), "id": f"{node}:probe{k}"} for k, (t, ft) in enumerate(zip(targets, feats, strict=True))]
+        try:
+            for k, o in enumerate(probe):
+                ED.check(o, k)
+            _, rep0 = ED.apply(f, probe, f"{node}:probe")
+        except FieldError as e:
+            raise _err(str(e)) from None
+        want = [ft.owner for ft, rw in zip(feats, rep0, strict=False) if rw.get("needs_cage")]
+        if want:  # the poly cage is opt-in (free-form shapes): never made behind the user's back
+            why = next(rw.get("reason", "") for rw in rep0 if rw.get("needs_cage"))
+            how = ("Convert to Cage first (Alt+E 3, or the search palette) to edit it free-form"
+                   if r0.nodes.get(want[0], {}).get("kind") in _promotable() else "this shape can't be made into a cage")
+            raise _err(f"{why}. {how}")
+        promote: list[str] = []
+        on_cage = all(r0.nodes.get(o, {}).get("kind") == "cage" or o in promote for o in owners)
+        if on_cage and op in REGION and len(targets) > 1 and len(owners) == 1:
+            news = [made(targets[0], feats[0])]
+            news[0]["with"] = targets[1:]
+        else:
+            news = [made(t, ft) for t, ft in zip(targets, feats, strict=True)]
+        cages = [{"op": "cage", "target": o} for o in promote]
         out: dict = {}
 
         def change(gr):
@@ -230,11 +368,12 @@ class FieldEditCommands:
                 _insert_after(gr, node, host, "field")
             cur = ED.parse(gr.nodes[host]["params"].get("ops", "[]"))
             pos = len(cur) if at is None or at < 0 else min(int(at), len(cur))
+            allnew = cages + news
             bar = int(gr.nodes[host]["params"].get("rollback", -1))
             if bar >= 0:  # new ops go in just before the rollback bar (as in Fusion and Onshape): they apply now
                 pos = min(pos, bar)
-                gr.set_param(host, "rollback", bar + len(news))
-            for k, new in enumerate(news):
+                gr.set_param(host, "rollback", bar + len(allnew))
+            for k, new in enumerate(allnew):
                 new["id"] = _new_id(host, cur)
                 try:
                     ED.check(new, len(cur))
@@ -244,20 +383,35 @@ class FieldEditCommands:
                     raise GraphError(str(e)) from None
                 cur.insert(pos + k, new)
             gr.set_param(host, "ops", json.dumps(cur))
-            out.update(node=host, index=pos, id=news[0]["id"], ids=[n["id"] for n in news])
+            first = pos + len(cages)
+            out.update(node=host, index=first, id=news[0]["id"], ids=[n["id"] for n in news],
+                       promoted=list(promote))  # fmt: skip
 
         label = f"{op} {targets[0]}" if len(targets) == 1 else f"{op} {len(targets)} {feats[0].kind}s"
+        if promote:
+            label += f" ({', '.join(promote)} now a cage)"
         self._edit(label, change)
         f2 = self.field(out["node"], frame=float(frame))
         rep = (ED.report_of(f2) if f2 is not None else None) or []
-        rows = [rep[out["index"] + k] if out["index"] + k < len(rep) else None for k in range(len(news))]
-        bad = next((r for r in rows if r is None or r["status"] not in ("ok", "moved")), "none")
+        first = out["index"]
+        rows = [rep[first + k] if first + k < len(rep) else None for k in range(len(news))]
+        crow = [rep[first - len(cages) + k] if 0 <= first - len(cages) + k < len(rep) else None
+                for k in range(len(cages))]  # fmt: skip
+        bad = next((r for r in crow + rows if r is None or r["status"] not in ("ok", "moved")), "none")
         if bad != "none":
             self.undo()
             t = bad["target"] if bad else targets[0]
             raise _err(f"{op} {t}: {bad['reason'] if bad else 'the op could not be applied'}")
         out["row"] = rows[0]
         out["rows"] = rows
+        # what to select next: a cage keeps the names of faces it extrudes or insets (M1 primitives make new ones)
+        if op in ("extrude", "inset") and on_cage:
+            out["selection"] = list(targets)
+        if op == "knife" and feats[0].kind == "face" and f2 is not None:  # the cut-out region's cap, ready to push
+            r2 = f2.recipe()
+            caps = [f"{out['id']}.{c}" for c in ("+z", "-z")]
+            nn = np.asarray(feats[0].normal, float)
+            out["selection"] = [max(caps, key=lambda c: float(np.asarray(F.resolve(r2, c).normal) @ nn))]
         return out
 
     def field_edit_set(self, node: str, index: int, changes: dict, frame: float = 0.0) -> dict:
@@ -268,7 +422,8 @@ class FieldEditCommands:
             raise _err(f"{node!r} is not a Field Edit node")
         if not isinstance(changes, dict) or not changes:
             raise _err("changes must be an object such as {\"value\": 0.02}")
-        allowed = {"value", "thickness", "profile", "segments", "shape", "count", "slide", "pivot", "target"}
+        allowed = {"value", "thickness", "profile", "segments", "shape", "count", "slide", "pivot", "target", "with",
+                   "falloff", "path", "at", "steps", "axis"}  # fmt: skip
         if set(changes) - allowed:
             raise _err(f"an op's {sorted(set(changes) - allowed)} can't be set; settable: {sorted(allowed)}")
         ops = ED.parse(self.scene.graph["nodes"][node]["params"].get("ops", "[]"))
@@ -488,6 +643,34 @@ class FieldEditCommands:
         return out
 
 
+def read_obj(path: str) -> tuple[list, list, list]:
+    """Points, polygons and a name per polygon (its ``g`` or ``o`` group with a running number) from an OBJ."""
+    V, polys, names = [], [], []
+    group = "f"
+    count: dict[str, int] = {}
+    with open(path, encoding="utf-8", errors="strict") as fh:
+        for line in fh:
+            t = line.split()
+            if not t:
+                continue
+            if t[0] == "v":
+                V.append([float(x) for x in t[1:4]])
+            elif t[0] in ("g", "o") and len(t) > 1:
+                group = "_".join(t[1:]).replace(".", "_").replace("|", "_").replace("#", "_") or "f"
+            elif t[0] == "f":
+                idx = []
+                for x in t[1:]:
+                    k = int(x.split("/")[0])
+                    idx.append(k - 1 if k > 0 else len(V) + k)
+                if any(not 0 <= k < len(V) for k in idx):
+                    raise ValueError(f"a face refers to point {max(idx) + 1}, but there are {len(V)}")
+                polys.append(idx)
+                n = count.get(group, 0)
+                names.append(f"{group}#{n}")
+                count[group] = n + 1
+    return V, polys, names
+
+
 def _new_id(host: str, ops: list) -> str:
     used = {o["id"] for o in ops}
     k = len(ops) + 1
@@ -528,7 +711,9 @@ def story(ops: list[dict], report: list[dict]) -> str:
     if not ops:
         return "No edits yet: Tab into Edit mode and work on the part"
     words = {"move": "moves", "rotate": "turns", "scale": "scales", "extrude": "extrudes", "inset": "insets",
-             "bevel": "bevels", "loopcut": "loop-cuts", "rip": "rips", "fill": "fills", "delete": "deletes"}  # fmt: skip
+             "bevel": "bevels", "loopcut": "loop-cuts", "rip": "rips", "fill": "fills", "delete": "deletes",
+             "cage": "cages", "knife": "cuts", "bridge": "bridges", "slide": "slides", "merge": "merges",
+             "dissolve": "dissolves", "spin": "spins", "crease": "creases"}  # fmt: skip
     seen: list[str] = []
     for o in ops:
         w = words[o["op"]]
@@ -540,4 +725,46 @@ def story(ops: list[dict], report: list[dict]) -> str:
     tail = f"{len(ops)} edit{'s' if len(ops) != 1 else ''}"
     if red or blocked:
         tail += f", {red} red" + (f", {blocked} blocked" if blocked else "")
-    return f"{head[0].upper()}{head[1:]} named faces and edges ({tail})"
+    cages = [o["target"] for o in ops if o["op"] == "cage" and o.get("on", True)]
+    badge = f" · cage: {', '.join(cages)}" if cages else ""
+    return f"{head[0].upper()}{head[1:]} named faces and edges ({tail}){badge}"
+
+
+def _knife_ts(f, node: str, path: list) -> list:
+    """Knife points given as {at: edge, p: [x, y, z]} (a click in the viewport) become {at, t}: where along the
+    cage edge, from its first corner. A primitive's edge is measured on the cage it turns into."""
+    from .model import FieldError
+
+    if not any(isinstance(q, dict) and "p" in q for q in path):
+        return path
+    owners = []
+    for q in path:
+        if isinstance(q, dict) and isinstance(q.get("at"), str):
+            owners += [o for o in F.owners_of(q["at"]) if o not in owners]
+    r = f.recipe()
+    todo = [o for o in owners if r.nodes.get(o, {}).get("kind") in _promotable()]
+    if todo:
+        probe = [{"op": "cage", "target": o, "id": f"{node}:kn{k}"} for k, o in enumerate(todo)]
+        try:
+            f2, _ = ED.apply(f, probe, f"{node}:kn")
+        except FieldError as e:
+            raise _err(str(e)) from None
+        r = f2.recipe()
+    out = []
+    for q in path:
+        if not (isinstance(q, dict) and "p" in q):
+            out.append(q)
+            continue
+        try:
+            ft = F.resolve(r, q["at"])
+            pt = np.asarray(q["p"], np.float64).reshape(3)
+        except (FieldError, ValueError, TypeError) as e:
+            raise _err(f"knife point {q.get('at')}: {e}") from None
+        if ft.kind == "corner":
+            out.append({"at": q["at"]})
+            continue
+        if ft.kind != "edge" or "E" not in ft.info or not ft.info.get("cage"):
+            raise _err(f"{q['at']}: a cut goes through corners and single cage edges")
+        t = float((pt - ft.info["E"]) @ ft.info["d"]) / max(float(ft.info["s1"]), 1e-12)
+        out.append({"at": q["at"], "t": round(float(np.clip(t, 0.02, 0.98)), 4)})
+    return out

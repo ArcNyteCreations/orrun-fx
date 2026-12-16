@@ -443,6 +443,13 @@ class DotItem(QGraphicsItem):
 
 def build(view, graph: dict) -> None:
     """Add the boxes, notes and dots of ``graph`` (describe_graph) to the view's scene, on the level shown."""
+    build_decor(view, graph)
+    for e in view.edges:
+        e.make_dots()
+
+
+def build_decor(view, graph: dict) -> None:
+    """Add the boxes and notes of ``graph`` on the level shown (dots belong to their wires)."""
     net = getattr(view, "current_net", None)
     view.boxes, view.notes = {}, {}
     for b in visible(graph.get("boxes", ()), net):
@@ -454,5 +461,3 @@ def build(view, graph: dict) -> None:
         item = NoteItem(n, view)
         view.scene().addItem(item)
         view.notes[n["id"]] = item
-    for e in view.edges:
-        e.make_dots()

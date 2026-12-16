@@ -280,3 +280,17 @@ doc section "Photoreal humans in extreme close-up" places the work:
   `corner_gains`, `closest_on_rest`; `_clear_kernel` allows for the normal's turn at coarse kinks.
 - Brick-core Rust port (thread cmsg_01RzvKMkekWVp91W5rw6M3XHU6kx7FHzw2E1yhobrBsPo7): C3 adds no brick build or
   edit code; `recipe.gain_cap`/`gained_bounds` are read-side helpers using `Level.find` and corner keys.
+
+## FR8 + FR9 on Slang (Vulkan), branch claude/project-thread-euaily
+- Strands: `slang/strands.slang` (PR 406's ray-relative round cones as procedural AABBs under their own TLAS, inline
+  ray query; the 4090 Vulkan driver has no LSS curves) and `slang/hair.slang` (hair.py's Huang BSDF line for line, same
+  PCG streams). FR8's scale-aware offsets: `InstInfo.eps`, per-instance tmin.
+- Shells: in `slang/field.slang`. Plain instances trace under mask 0x01; shell-carried ones (0x02) are reached only
+  through their posed tets (`g_shell_tlas`, one BLAS a shell): each candidate tet walks its shell's rest-world
+  instances on the clipped rest ray (nested ray query) and commits. `FieldHit.nm/tet`, `field_shade_nm`,
+  `shell_moved`; `SlangRenderer.pose_shell`. Field instance = `CandidateInstanceID() & 0xFFFFF` (viewport LOD encoding).
+- Lavapipe vs Warp CPU, same seed (tests/test_slang.py): furnace tuft, groom on a field head, vellus at finger macro
+  under 1% of pixels apart (fibre edges); bent finger and a re-pose within 3e-7. 4090 gates: tools/slang (FLIP at
+  Warp's floor for fr8_* and fr9_*, groom >= 5x, posed finger >= 2x).
+- Not on Slang yet (Slang film mode): relief fade through shells (tet_s), hero instances inside shells, mesh lamps for
+  hair NEE (sun only today), SSS skin; scenes in `bench/slang_scenes.py` use the sun until then.
