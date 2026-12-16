@@ -96,7 +96,8 @@ class ParticleSurface:
 
     def _surf_args(self, m: int = 0, pts=None, out=None) -> None:
         raw = struct.pack("<4Q i 5f", self.x_addr, self.grid.info.device_address,
-                          (pts or self.core.bufs["x"]).device_address, (out or self._count).device_address, m,
+                          (self.core.bufs["x"] if pts is None else pts).device_address,
+                          (self._count if out is None else out).device_address, m,
                           self.R, self.r, self.rho0, self.deep, self.far)
         self.args.copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
 

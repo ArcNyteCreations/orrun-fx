@@ -865,7 +865,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         snap = self.snapshot
         if not self.show_particles or snap is None or not getattr(snap, "mpm", None):
             return []
-        surf = getattr(snap, "mpm_surfaces", None) or {}
+        surf = {live.node for live, _ in self.mpm_lives()}  # a store that cannot be traced falls back to grains
         return [(np.asarray(pos, np.float32), snap.mpm_radius, tuple(float(c) for c in rgb))
                 for name, (pos, _, rgb) in snap.mpm.items() if name not in self.hidden and len(pos) and name not in surf]
 
