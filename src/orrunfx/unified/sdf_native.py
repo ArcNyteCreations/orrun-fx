@@ -22,7 +22,7 @@ from ..core import native
 
 SUPPORTED = {"box", "sphere", "cylinder", "torus", "capsule", "cone", "halfspace", "profile", "polyline", "lattice",
              "union", "intersect", "subtract", "morph", "groove", "shell", "offset", "displace", "mirror", "array",
-             "radial", "cage"}
+             "radial", "cage", "external"}
 
 
 def _recipe(model):
@@ -39,6 +39,13 @@ def _xf(t: dict | None):
             "s": float(t.get("scale", 1.0))}
 
 
+def _external_meshes(n: dict) -> list | None:
+    """The triangles behind an ``external`` shape (an import's part meshes), or None."""
+    from splatchar.model.recipe import EXTERNALS
+
+    return getattr(EXTERNALS.get(n["ref"]), "meshes", None) or None
+
+
 def compile_model(model, meshes: list | None = None) -> str | None:
     """The JSON program for a field, or None when it uses a node the core can't evaluate. Cages become "mesh"
     nodes whose (points, triangles) are appended to ``meshes``, to pass beside the program; without a list a
@@ -49,8 +56,10 @@ def compile_model(model, meshes: list | None = None) -> str | None:
     nodes = r.nodes
     if r.root is None or any(n["kind"] not in SUPPORTED for n in nodes.values()):
         return None
-    if meshes is None and any(n["kind"] == "cage" for n in nodes.values()):
+    if meshes is None and any(n["kind"] in ("cage", "external") for n in nodes.values()):
         return None
+    if any(n["kind"] == "external" and not _external_meshes(n) for n in nodes.values()):
+        return None  # an external shape without triangles (a sculpted body): only its own distance reads it
     out: list[dict] = []
     index: dict[str, int] = {}
 
@@ -71,6 +80,17 @@ def compile_model(model, meshes: list | None = None) -> str | None:
             if rnd:  # the recipe's cage is its surface's distance less the round
                 out.append(e)
                 e = {"kind": "offset", "child": len(out) - 1, "amount": rnd}
+        elif k == "external":  # an imported prop: the union of its parts' triangles (core/import_nodes.py)
+            ms = meshes if meshes is not None else []
+            kids = []
+            for V, T in _external_meshes(n) or ():
+                ms.append((np.ascontiguousarray(V, np.float64), np.ascontiguousarray(T, np.int64)))
+                out.append({"kind": "mesh", "mesh": len(ms) - 1, "xf": None})
+                kids.append(len(out) - 1)
+            e = {"kind": "mesh", "mesh": len(ms) - 1} if len(kids) == 1 else \
+                {"kind": "union", "children": kids, "blend": "sharp", "radius": 0.0, "margin": 1e-5}
+            if len(kids) == 1:
+                out.pop()
         elif k == "box":
             half = 0.5 * np.asarray(n["size"], np.float64)
             e.update(half=half.tolist(), r=min(float(n.get("round", 0.0)), float(half.min())))

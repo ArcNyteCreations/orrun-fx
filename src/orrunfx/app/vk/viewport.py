@@ -21,7 +21,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import numpy as np
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont
 
 from .. import character_view as CV
@@ -54,8 +54,12 @@ def _rgb(token: str) -> tuple[float, float, float]:
 class VulkanViewport(ViewportControls, VkSurfaceWidget):
     """Drop-in replacement for the GL viewport, drawn with Vulkan."""
 
+    texture_baked = Signal()  # a background neural texture bake finished (emitted on the bake thread)
+
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.textures, self.texture_budget = "auto", 2048 << 20  # Preferences > Viewport > Surface Textures
+        self.texture_baked.connect(self.update)  # queued: the bake thread's signal lands on the GUI thread
         self.setMinimumSize(320, 240)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setMouseTracking(True)
@@ -108,6 +112,16 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             self.film_look["msaa"] = int(msaa)
         if shadow is not None:
             self.film_look["shadow_size"] = int(shadow)
+        self.update()
+
+    def set_textures(self, textures: str, budget: int | None = None) -> None:
+        """Preferences > Viewport: Rendered's surface texture tier ("auto", "full" or "neural") and the bytes of
+        texel tiles auto allows before it goes neural."""
+        if textures not in ("auto", "full", "neural"):
+            raise ValueError(f"textures={textures!r}: one of auto, full, neural")
+        self.textures, self.texture_budget = textures, budget
+        if self._rendered is not None:
+            self._rendered.set_textures(textures, budget)
         self.update()
 
     def update_compare_labels(self) -> None:
@@ -772,7 +786,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         from .rendered import RenderedView
 
         if self._rendered is None:
-            self._rendered = RenderedView(self.device)
+            self._rendered = RenderedView(self.device, self.textures, self.texture_budget,
+                                          on_baked=self.texture_baked.emit)
         R = self.raster
         col, nrm, dep = self.targets
         R.end()

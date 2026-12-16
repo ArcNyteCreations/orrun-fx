@@ -147,6 +147,8 @@ SETTINGS: tuple[Setting, ...] = (
     S("viewport.supersample", "viewport", "bool", True, group="quality"),
     S("viewport.shadow_size", "viewport", "choice", 4096, choices=(1024, 2048, 4096, 8192), group="quality"),
     S("viewport.vsync", "viewport", "bool", True, restart=True, group="quality"),
+    S("viewport.textures", "viewport", "choice", "auto", choices=("auto", "full", "neural"), group="quality"),
+    S("viewport.texture_budget", "viewport", "int", 2048, 64, 65536, 64, "MB", group="quality"),
     S("viewport.start_shading", "viewport", "choice", "last", choices=("last", "solid", "lit", "debug"),
       group="defaults"),
     S("viewport.fov", "viewport", "float", 40.0, 10.0, 120.0, 1.0, "°", group="defaults"),

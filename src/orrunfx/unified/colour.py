@@ -90,6 +90,22 @@ def read_image(path: str | Path) -> np.ndarray:
     im = QImage(str(path))
     if im.isNull():
         raise ValueError(f"{path}: not an image Qt can read")
+    return _rgb888(im)
+
+
+def read_image_bytes(data: bytes) -> np.ndarray:
+    """An encoded image (PNG, JPEG: a GLB's embedded textures) as (h, w, 3) uint8 RGB."""
+    from PySide6.QtGui import QImage
+
+    im = QImage.fromData(bytes(data))
+    if im.isNull():
+        raise ValueError("an embedded image Qt can't read")
+    return _rgb888(im)
+
+
+def _rgb888(im) -> np.ndarray:
+    from PySide6.QtGui import QImage
+
     im = im.convertToFormat(QImage.Format.Format_RGB888)
     h, w = im.height(), im.width()
     rows = np.frombuffer(im.constBits(), np.uint8, count=im.bytesPerLine() * h).reshape(h, im.bytesPerLine())

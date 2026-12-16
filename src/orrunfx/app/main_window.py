@@ -717,6 +717,9 @@ class MainWindow(QMainWindow):
         A("Delete", self.delete_selected, QKeySequence.Delete)
         self.act_import_character = A("Import Character…", self.import_character, "Ctrl+I", "import",
                                       tip="Import a character package: both its outputs come from the same body")
+        self.act_import_prop = A("Import Textured Prop…", lambda: self.import_prop(), None, "import",
+                                 tip="A glTF or GLB prop in as a field with its textures as surface tiles (Rendered "
+                                     "shows them)")
         self.act_new_character = A("New Character…", self.new_character, "Ctrl+Shift+N", "outliner_ob_armature",
                                    tip="Make a character from the base body: shape it, then use it as Poly or Splat")
         self.act_new_character.setEnabled(self.can_create)
@@ -747,7 +750,7 @@ class MainWindow(QMainWindow):
             a.setToolTip(pre.help)
         self.add_menu = menu("Add", [self.act_add_box, self.act_add_fluid, self.act_add_sheet, self.act_add_wall,
                                      self.add_pyro_menu, None, self.add_node_menu, None,
-                                     self.act_import_character, self.act_marker])
+                                     self.act_import_character, self.act_import_prop, self.act_marker])
         self.add_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, self.add_menu, lambda: _light_first(self.add_menu)))
         self.act_move = A("Move", lambda: self.set_tool("move"), None, "empty_arrows", tip="Move tool  (G)")
         self.act_delete = A("Delete", self.delete_selected, None, "trash", tip="Delete the selection  (X)")
@@ -903,7 +906,7 @@ class MainWindow(QMainWindow):
         self.export_menu = EX.build_menu(self, self)
         self.file_menu = menu("File", [self.act_new, self.act_open, self.act_save_quick, self.act_save, None, self.export_menu,
                                        None, self.act_new_character,
-                                       self.act_import_character, None, self.act_quit])
+                                       self.act_import_character, self.act_import_prop, None, self.act_quit])
         menu("Edit", [self.act_undo, self.act_redo, None, self.act_search])
         self._build_scene_menus(menu)
         self.preset_actions: dict[str, QAction] = {}
@@ -3896,6 +3899,8 @@ class MainWindow(QMainWindow):
                 ("proportional", "Proportional Editing", "O", "Poly cage: moves drag the points around them too"))],
             Entry("Import Cage (OBJ)…", "File", lambda: self.import_cage(),
                   hint="A low-poly mesh in as a poly cage; OBJ groups name its faces"),
+            Entry("Import Textured Prop…", "File", lambda: self.import_prop(),
+                  hint="A glTF or GLB prop in as a field with its textures; Rendered shows them"),
             Entry("Delete selected", "Action", self.delete_selected, "X", enabled=self.selected is not None),
             Entry("Maximize viewport", "View", self.toggle_maximize, "Ctrl+Space"),
             Entry(f"{'Hide' if self.handles_on else 'Show'} handles", "View", self.act_handles.toggle, "Ctrl+`"),
@@ -4232,6 +4237,9 @@ class MainWindow(QMainWindow):
         if name == "field_collider" and isinstance(result, dict) and result.get("name"):
             self._scene_changed(self.slider.value())
             self.notice(f"{result['node']} is now a collider ({result['name']}) for liquid, smoke and cloth", 8000)
+        if name == "field_import" and isinstance(result, dict) and result.get("node"):
+            self.notice(f"Imported {result['node']}: {result['bricks']:,} bricks, {result['tiles']:,} surface tiles "
+                        "(Rendered shows its textures)", 8000)
         if name == "import_character":
             self.character_info[result["name"]] = result
             self._refresh_scene()
@@ -5702,6 +5710,17 @@ class MainWindow(QMainWindow):
             from pathlib import Path as _P
 
             self.send("field_cage_import", path=path, name=_P(path).stem.replace(" ", "_") or "cage")
+
+    def import_prop(self, path: str | None = None) -> None:
+        """Import Textured Prop: a glTF or GLB (base colour, metal + roughness, occlusion and normal maps) in as a
+        Field Import node; the first import of a file bakes its surface tiles (minutes for a big prop)."""
+        if path is None:
+            path, _ = QFileDialog.getOpenFileName(self, "Import Textured Prop", "", "glTF (*.gltf *.glb)")
+        if path:
+            from pathlib import Path as _P
+
+            self.notice(f"Importing {_P(path).name}: the first import bakes its textures into tiles", 6000)
+            self.send("field_import", path=path)
 
     def repeat_displayed_field(self, kind: str) -> None:
         """Mirror (X), array (4 along X, a part's width apart) or radially repeat (6 round Z) the displayed field."""

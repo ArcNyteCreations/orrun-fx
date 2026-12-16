@@ -17,7 +17,8 @@ is measured, not estimated:
 
 Bytes are per surface brick at brick cell = one texture texel (28 to 36 surface cells a brick, U0's objects), and
 the whole brick (shape + colour + orm + normal) is checked against U0's 1.5 KB target.
-``python -m orrunfx.unified.materials <prop.gltf>``. Nothing in the app uses this.
+``python -m orrunfx.unified.materials <prop.gltf>``. The app's Field Import node brings a prop in with
+:func:`import_parts` (core/import_nodes.py).
 """
 
 from __future__ import annotations
@@ -41,12 +42,51 @@ CELLS_PER_BRICK = (28, 36)  # surface cells of an 8x8x8 brick (U0: hard and smoo
 SHAPE_BYTES = 512 + 12 + 8 + 1 + 4  # u8 distance, coord, key, facing mask, first tile (bricks.Level)
 
 
+GLB_MAGIC = 0x46546C67  # "glTF"
+
+
+def _uri(path: Path, uri: str) -> Path:
+    """A glTF's relative file reference, which must stay beside the file (no data: URIs, no climbing out)."""
+    from urllib.parse import unquote
+
+    if uri.startswith("data:") or "://" in uri:
+        raise ValueError(f"{path.name}: embedded or remote resources ({uri[:24]}...) are not read; save the glTF with "
+                         "separate files or as .glb")
+    p = (path.parent / unquote(uri)).resolve()
+    if path.parent.resolve() not in p.parents:
+        raise ValueError(f"{path.name}: {uri!r} points outside the glTF's folder")
+    return p
+
+
+def read_gltf(path: str | Path) -> tuple[dict, list[bytes]]:
+    """A .gltf (JSON + files beside it) or .glb (one binary file) as its JSON and its buffers' bytes."""
+    path = Path(path)
+    raw = path.read_bytes()
+    if len(raw) >= 12 and int.from_bytes(raw[:4], "little") == GLB_MAGIC:
+        if int.from_bytes(raw[4:8], "little") != 2:
+            raise ValueError(f"{path.name}: GLB version {int.from_bytes(raw[4:8], 'little')} (this reads 2)")
+        g, bin_chunk, at = None, b"", 12
+        while at + 8 <= len(raw):
+            n, kind = int.from_bytes(raw[at:at + 4], "little"), raw[at + 4:at + 8]
+            body = raw[at + 8:at + 8 + n]
+            if kind == b"JSON":
+                g = json.loads(body.decode("utf-8"))
+            elif kind == b"BIN\0" and not bin_chunk:
+                bin_chunk = body
+            at += 8 + n + (-n % 4)
+        if g is None:
+            raise ValueError(f"{path.name}: a GLB without its JSON chunk")
+        buffers = [bin_chunk if "uri" not in b else _uri(path, b["uri"]).read_bytes() for b in g.get("buffers", [])]
+        return g, buffers
+    g = json.loads(raw.decode("utf-8"))
+    return g, [_uri(path, b["uri"]).read_bytes() for b in g.get("buffers", [])]
+
+
 def load_maps(path: str | Path) -> dict[str, list[C.Part]]:
     """The prop's triangle parts once per map: base colour, ORM (occlusion R, roughness G, metal B; occlusion
     255 where the material has none) and the normal map, each as the part's ``texture``."""
     path = Path(path)
-    g = json.loads(path.read_text())
-    buffers = [(path.parent / b["uri"]).read_bytes() for b in g["buffers"]]
+    g, buffers = read_gltf(path)
     cache: dict[int, np.ndarray] = {}
 
     def image(tex_index: int | None) -> np.ndarray | None:
@@ -54,7 +94,13 @@ def load_maps(path: str | Path) -> dict[str, list[C.Part]]:
             return None
         src = g["textures"][tex_index]["source"]
         if src not in cache:
-            cache[src] = C.read_image(path.parent / g["images"][src]["uri"])
+            im = g["images"][src]
+            if "bufferView" in im:  # a GLB (or embedded) image: its bytes are in a buffer
+                bv = g["bufferViews"][im["bufferView"]]
+                a = int(bv.get("byteOffset", 0))
+                cache[src] = C.read_image_bytes(buffers[bv["buffer"]][a:a + int(bv["byteLength"])])
+            else:
+                cache[src] = C.read_image(_uri(path, im["uri"]))
         return cache[src]
 
     combos: dict[tuple, np.ndarray] = {}
