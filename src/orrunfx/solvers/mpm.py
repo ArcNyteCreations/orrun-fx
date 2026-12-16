@@ -31,8 +31,9 @@ SKIN_EXTRA = 0.0  # extra contact skin round meshes [m] on top of their own
 
 
 def seed_body(b: MpmBody, spacing: float) -> np.ndarray:
-    """Particle places of a body: a lattice ``spacing`` apart through its box (or the ball inside it), each
-    moved by up to a quarter spacing (``seed``), so grains never line up in rows."""
+    """Particle places of a body: one at a random place (``seed``) in each cell of a lattice ``spacing`` apart
+    through its box (or the ball inside it). Fully random within the cell: with a quarter-spacing jitter the
+    lattice's layers and rows survived a collapse as rings and grid lines in the sand (4090 shots, 2026-12-16)."""
     lo, hi = np.asarray(b.lo, np.float64), np.asarray(b.hi, np.float64)
     n = np.maximum(np.floor((hi - lo) / spacing).astype(np.int64), 1)
     if int(np.prod(n)) > 200_000_000:
@@ -40,7 +41,7 @@ def seed_body(b: MpmBody, spacing: float) -> np.ndarray:
     g = np.stack(np.meshgrid(*[np.arange(k) for k in n], indexing="ij"), -1).reshape(-1, 3)
     x = lo + (hi - lo - n * spacing) / 2 + (g.astype(np.float64) + 0.5) * spacing
     rng = np.random.default_rng(int(b.seed))
-    x += rng.uniform(-0.25, 0.25, x.shape) * spacing
+    x += rng.uniform(-0.5, 0.5, x.shape) * spacing
     if b.shape == "sphere":
         c, r = (lo + hi) / 2, np.maximum((hi - lo) / 2, 1e-9)
         x = x[(((x - c) / r) ** 2).sum(1) <= 1.0]

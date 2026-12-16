@@ -54,6 +54,8 @@ Each material is drawn as what it is (owner, 2026-12-16: sand is grains, not a s
   colour lies between the material's two (light and dark minerals). Grains are 0.15 spacing in radius (Newton's
   look: fine grains read as sand, big ones as pebbles); a frame carries up to 8M (`ORRUNFX_GRAIN_POINTS`). A skin
   0.2 spacing out sits under the outer grains so nothing shows through.
+  Particles start at a random place in each seeding cell: a lattice's rows and layers show as rings once sand
+  slumps.
 - **Mud, snow, jelly**: the brick surface. Lit gives it the material's roughness (mud 0.22: wet and glossy) and
   mottles its colour and roughness towards a second colour with 3 octaves of noise (3 cm down), faded below the
   pixel size.
