@@ -1,7 +1,7 @@
 """N2: the Owen-scrambled Sobol sampler stays stratified and decorrelated between pixels and uses."""
 
 
-from orrunrender.render import SOBOL_DIRECTIONS
+from orrunrender.lights import SOBOL_DIRECTIONS
 
 
 def test_unscrambled_sobol_matches_the_reference_sequence():
