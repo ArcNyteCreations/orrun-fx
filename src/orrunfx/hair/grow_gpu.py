@@ -14,7 +14,10 @@ from pathlib import Path
 
 import numpy as np
 
+from ..unified.meshquery import GPU_MAX_TRIS, one_off
+
 SHADERS = Path(__file__).resolve().parent / "shaders"
+BATCH = 1 << 21  # items per dispatch (at most 65535 groups of 64 threads)
 _MESHES: dict = {}  # id(MeshSurface) -> (surface, _Skin): one BVH per skin
 
 
@@ -22,7 +25,7 @@ def wanted(surface) -> str | None:
     """"gpu" to grow on the GPU, or None for numpy growth."""
     from .field import MeshSurface
 
-    if not isinstance(surface, MeshSurface):
+    if not isinstance(surface, MeshSurface) or len(surface.tris) > GPU_MAX_TRIS:
         return None
     flag = os.environ.get("ORRUNFX_HAIR_GPU", "")
     if flag == "0":
@@ -52,10 +55,7 @@ class _Skin:
         self.pts = buffer(dev, 0, np.asarray(surface.points, np.float32))
         self.tri = buffer(dev, 0, tris.astype(np.int32))
         self.vn = buffer(dev, 0, np.asarray(surface.vertex_normal, np.float32))
-        rec = self.rp.record()
-        self.mesh.record_build(rec, self.pts, self.tri, len(tris))
-        rec.end()
-        rec.submit()
+        one_off(self.rp, lambda rec: self.mesh.record_build(rec, self.pts, self.tri, len(tris)))
         from ..simkit.device import include_paths  # noqa: F401  (bvh.slang's folder is on the device's path)
 
         mod = dev.load_module(str(SHADERS / "grow.slang"))
@@ -83,15 +83,12 @@ class _Skin:
         addr = [self.mesh.info, self.vn, self.tri] + [fields.get(k, d) for k in
                                                       ("root", "step", "lift", "vol", "gap", "x_in", "out", "nrm")]
         addr.append(strokes if strokes is not None else d)
-        pk = struct.pack("<12Q4f4f4i", *[x.device_address for x in addr], *flow, *flow2, n, npts, straight, 0)
-        rec = self.rp.record()
-        rec.dispatch(kernel, n, pk)
-        rec.end()
-        try:
-            rec.submit()
-        finally:  # one-off work: free its command buffer now, not when the Replay closes
-            rec._free()
-            self.rp._recordings.remove(rec)
+        head = struct.pack("<12Q4f4f", *[x.device_address for x in addr], *flow, *flow2)
+
+        def body(rec):
+            for base in range(0, n, BATCH):
+                rec.dispatch(kernel, min(BATCH, n - base), head + struct.pack("<4i", n, npts, straight, base))
+        one_off(self.rp, body)
 
 
 def _skin(surface) -> _Skin:

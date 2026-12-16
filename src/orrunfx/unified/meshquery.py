@@ -34,15 +34,16 @@ from . import meshsdf
 ENGINES = ("gpu", "core", "numpy")
 
 
-def engine(use_native: bool | None = None) -> str:
+def engine(use_native: bool | None = None, gpu: bool = True) -> str:
     """The engine new queries use: ``ORRUNFX_MESHQUERY``, else the GPU on a hardware Vulkan adapter, else the
-    compiled core, else the numpy twin. ``use_native`` (tests) picks core (True) or numpy (False)."""
+    compiled core, else the numpy twin. ``use_native`` (tests) picks core (True) or numpy (False); ``gpu=False``
+    leaves the GPU out (the fallback when it cannot take a mesh)."""
     if use_native is not None:
         return "core" if native.wants("MeshBvh", use_native) else "numpy"
     force = os.environ.get("ORRUNFX_MESHQUERY", "")
-    if force in ENGINES:
+    if force in ENGINES and (gpu or force != "gpu"):
         return force
-    kind = _gpu_kind()
+    kind = _gpu_kind() if gpu else "none"
     if kind == "vulkan":
         return "gpu"
     if native.wants("MeshBvh"):
@@ -59,6 +60,21 @@ def _gpu_kind() -> str:
         return "none"
 
 
+GPU_MAX_TRIS = 2_000_000  # simkit's BVH build dispatches 2n - 1 node threads at once (at most 65535 * 64)
+
+
+def one_off(rp, body) -> None:
+    """Record ``body(rec)``, run it once and free its command buffer now (not when the Replay closes)."""
+    rec = rp.record()
+    try:
+        body(rec)
+        rec.end()
+        rec.submit()
+    finally:
+        rec._free()
+        rp._recordings.remove(rec)
+
+
 class MeshQuery:
     """Queries on one mesh (points (n, 3), triangles (m, 3)); the BVH is built once."""
 
@@ -69,8 +85,17 @@ class MeshQuery:
         if not len(self.tris):
             raise ValueError("mesh query: no triangles")
         self.engine = engine_ or engine(use_native)
+        if self.engine == "gpu" and engine_ is None and len(self.tris) > GPU_MAX_TRIS:
+            self.engine = engine(use_native, gpu=False)
         if self.engine == "gpu":
-            self._impl = _Gpu(self.points, self.tris)
+            try:
+                self._impl = _Gpu(self.points, self.tris)
+            except Exception:  # noqa: BLE001  (device, driver or shader trouble: picked, not forced, so fall back)
+                if engine_ is not None:
+                    raise
+                self.engine = engine(use_native, gpu=False)
+        if self.engine == "gpu":
+            pass  # built above
         elif self.engine == "core":
             assert native._core is not None
             self._impl = native._core.MeshBvh(self.points, self.tris)
@@ -87,7 +112,9 @@ class MeshQuery:
     def closest(self, p: np.ndarray):
         """Closest surface points, their triangles and barycentrics."""
         _d, face, bary = self.query(p)
-        return np.einsum("mk,mkc->mc", bary, self.points[self.tris[face]]), face, bary
+        cl = np.einsum("mk,mkc->mc", bary, self.points[self.tris[np.maximum(face, 0)]])
+        cl[face < 0] = np.nan  # points that were not finite
+        return cl, face, bary
 
     def ray(self, origins: np.ndarray, dirs: np.ndarray, tmax=np.inf):
         """First hits of rays o + t d, 0 <= t <= tmax, either side of a triangle: (t, triangle, barycentrics), with
@@ -129,7 +156,7 @@ class _Gpu:
     """simkit's GPU BVH over the mesh (float32, centred on its box), queries in batches; the triangle found is
     refined in float64 (closest point and barycentrics, ray parameter) so answers match the core's."""
 
-    BATCH = 1 << 22
+    BATCH = 1 << 21  # one dispatch: at most 65535 groups of 64 threads
 
     def __init__(self, V: np.ndarray, T: np.ndarray):
         from ..simkit import device
@@ -145,10 +172,7 @@ class _Gpu:
         self.mesh = Mesh(self.rp, len(T))
         self._vb = buffer(dev, 0, (V - self.ctr).astype(np.float32))
         self._ib = buffer(dev, 0, T.astype(np.int32))
-        rec = self.rp.record()
-        self.mesh.record_build(rec, self._vb, self._ib, len(T))
-        rec.end()
-        rec.submit()
+        one_off(self.rp, lambda rec: self.mesh.record_build(rec, self._vb, self._ib, len(T)))
         self.k = self.rp.kernel(dev.load_module_from_source("orrunfx_meshquery", _SRC), "mq_main")
         self._buffer = buffer
         self.nrm = meshsdf.pseudonormals(V, T)
@@ -175,11 +199,8 @@ class _Gpu:
             tb = self._buffer(self.dev, 0, tm[s:s + n].astype(np.float32)) if tm is not None else pb
             ob = self._buffer(self.dev, 16 * n)
             pk = struct.pack("<5Q2ifi", self.mesh.info.device_address, pb.device_address, db.device_address,
-                             tb.device_address, ob.device_address, n, mode, self.big, 0)
-            rec = self.rp.record()
-            rec.dispatch(self.k, n, pk)
-            rec.end()
-            rec.submit()
+                             tb.device_address, ob.device_address, n, mode, 3.0e38, 0)  # any distance hits
+            one_off(self.rp, lambda rec: rec.dispatch(self.k, n, pk))
             out[s:s + n] = ob.to_numpy().view(np.float32).reshape(-1, 4)[:n]
         return out
 
@@ -228,7 +249,9 @@ class _Gpu:
         t_out = np.full(n, -1.0)
         f_out = np.full(n, -1, np.int64)
         b_out = np.zeros((n, 3))
-        r = self._run(1, o, d, np.minimum(tm, self.big * 4))
+        with np.errstate(divide="ignore"):  # the GPU walks float32 t: cap it at a few mesh sizes along each ray
+            cap = 4.0 * self.big / np.linalg.norm(d, axis=1)
+        r = self._run(1, o, d, np.minimum(tm, cap))
         hit = r[:, 0] >= 0
         g, f = np.flatnonzero(hit), r[hit, 1].astype(np.int64)
         # float64 Moller-Trumbore on the triangle found (the plane parameter, then its barycentrics)

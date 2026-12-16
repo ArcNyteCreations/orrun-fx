@@ -28,7 +28,7 @@ struct Fur
     int4 sizes;                      // V, G, 0, 0
 };
 
-struct Push { Fur* f; uint64_t pad; };
+struct Push { Fur* f; int base; int pad; };  // base: first item of this dispatch (batches)
 [[vk::push_constant]] ConstantBuffer<Push> pc;
 
 float3 ld3(float* a, int i) { return float3(a[3 * i], a[3 * i + 1], a[3 * i + 2]); }
@@ -66,7 +66,7 @@ float3 root_of(Fur f, int r, out int a, out int b, out int c, out float3 w)
 void fur_vnormals(uint3 tid: SV_DispatchThreadID)
 {
     Fur f = *pc.f;
-    int v = int(tid.x);
+    int v = int(tid.x) + pc.base;
     if (v >= f.sizes.x) return;
     float3 s = float3(0.0);
     for (int i = f.vt_start[v]; i < f.vt_start[v + 1]; i++)
@@ -82,7 +82,7 @@ void fur_vnormals(uint3 tid: SV_DispatchThreadID)
 void fur_gnormals(uint3 tid: SV_DispatchThreadID)
 {
     Fur f = *pc.f;
-    int g = int(tid.x);
+    int g = int(tid.x) + pc.base;
     if (g >= f.sizes.y) return;
     float3 w = ld3(f.guvw, g);
     float3 n = w.x * unit(ld3(f.vn, f.gtri[3 * g])) + w.y * unit(ld3(f.vn, f.gtri[3 * g + 1]))
@@ -94,7 +94,7 @@ void fur_gnormals(uint3 tid: SV_DispatchThreadID)
 void fur_keep(uint3 tid: SV_DispatchThreadID)
 {
     Fur f = *pc.f;
-    int r = int(tid.x);
+    int r = int(tid.x) + pc.base;
     if (r >= f.use.z) return;
     int a, b, c; float3 w;
     float3 root = root_of(f, r, a, b, c, w);
@@ -129,7 +129,7 @@ void fur_count(uint3 tid: SV_DispatchThreadID)
 void fur_make(uint3 tid: SV_DispatchThreadID)
 {
     Fur f = *pc.f;
-    int r = int(tid.x);
+    int r = int(tid.x) + pc.base;
     if (r >= f.use.z || f.flag[r] == 0u) return;
     int n = f.use.w;
     int o = int(f.slot[r]);

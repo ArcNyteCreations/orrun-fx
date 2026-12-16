@@ -23,7 +23,7 @@ struct Grow
     Strokes* strokes;
     float4 flow;                     // xyz flow, w gravity
     float4 flow2;
-    int n; int npts; int straight; int pad;
+    int n; int npts; int straight; int base;  // base: first item of this dispatch (batches)
 };
 
 [[vk::push_constant]] ConstantBuffer<Grow> pc;
@@ -127,7 +127,7 @@ float3 push_out(float3 x, float gap, out float4 dq)
 [shader("compute")][numthreads(64, 1, 1)]
 void grow_main(uint3 tid: SV_DispatchThreadID)
 {
-    int f = int(tid.x);
+    int f = int(tid.x) + pc.base;
     if (f >= pc.n) return;
     int npts = pc.npts;
     float3 x = ld3(pc.root, f);
@@ -155,7 +155,7 @@ void grow_main(uint3 tid: SV_DispatchThreadID)
 [shader("compute")][numthreads(64, 1, 1)]
 void push_main(uint3 tid: SV_DispatchThreadID)
 {
-    int i = int(tid.x);
+    int i = int(tid.x) + pc.base;
     if (i >= pc.n) return;
     float4 dq;
     float3 y = push_out(ld3(pc.x_in, i), pc.gap[i], dq);

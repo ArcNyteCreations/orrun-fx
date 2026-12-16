@@ -42,6 +42,7 @@ K = 4  # guides blended per render fibre
 PARTING_COS = 0.5  # a neighbour guide pointing more than 60 degrees away from the nearest one is not blended
 MAX_WIDEN = 64.0  # a level-of-detail fibre never gets wider than this many times its real radius
 CHUNK = 65_536  # render fibres per numpy chunk
+GPU_BATCH = 1 << 21  # threads per GPU dispatch (at most 65535 groups of 64)
 
 
 @dataclass
@@ -346,17 +347,21 @@ class _Gpu:
         mod = dev.load_module(str(SHADERS / "fur.slang"))
         self.k = {e: rp.kernel(mod, e) for e in ("fur_vnormals", "fur_gnormals", "fur_keep", "fur_count", "fur_make")}
         self.scan = Scan(rp, max(R, 1))
-        self.push = struct.pack("<2Q", self.params.device_address, 0)
-        self.r_keep = self._record(lambda rec: (rec.dispatch(self.k["fur_vnormals"], V, self.push),
-                                                rec.dispatch(self.k["fur_gnormals"], G, self.push), self._keep(rec, R)))
+        self.r_keep = self._record(lambda rec: (self.dispatch(rec, "fur_vnormals", V),
+                                                self.dispatch(rec, "fur_gnormals", G), self._keep(rec, R)))
         self.r_rekeep = self._record(lambda rec: self._keep(rec, R))
         self.r_make = None
 
+    def dispatch(self, rec, entry: str, n: int) -> None:
+        """``n`` threads of ``entry``, in batches of at most 65535 groups of 64."""
+        for base in range(0, n, GPU_BATCH):
+            rec.dispatch(self.k[entry], min(GPU_BATCH, n - base), struct.pack("<Q2i", self.params.device_address, base, 0))
+
     def _keep(self, rec, R):
-        rec.dispatch(self.k["fur_keep"], R, self.push)
+        self.dispatch(rec, "fur_keep", R)
         if R:
             self.scan.record(rec, self.buf["flag"], self.buf["slot"], R)
-        rec.dispatch(self.k["fur_count"], 1, self.push)
+        self.dispatch(rec, "fur_count", 1)
 
     def _record(self, body):
         rec = self.rp.record()
@@ -472,7 +477,7 @@ class FurMaker:
             if gd.r_make is not None:
                 gd._drop(gd.r_make)
             params(scale)  # the outputs' new addresses
-            gd.r_make = gd._record(lambda rec: rec.dispatch(gd.k["fur_make"], R, gd.push))
+            gd.r_make = gd._record(lambda rec: gd.dispatch(rec, "fur_make", R))
         gd.r_make.submit()
         return gd.buf["out"], gd.buf["wid"], gd.buf["rows"], gd.buf["near"], F
 
