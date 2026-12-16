@@ -188,7 +188,7 @@ def vein_field(vs: list[Vein], p: np.ndarray):
 
 # -- skin regions ----------------------------------------------------------------------------------------------------
 REGIONS = ("palm", "sole", "fingertip", "knuckle", "nail_bed", "lips", "eyelid", "ear", "cheek", "nose", "tzone",
-           "scalp", "face", "elbow", "knee", "heel", "sun", "upper_trunk", "hand", "foot")
+           "scalp", "face", "elbow", "knee", "heel", "sun", "upper_trunk", "hand", "foot", "lunula")
 
 
 def regions(src: CharacterSource, p, n: np.ndarray, nail_list: list[Nail] | None = None) -> dict:
@@ -235,7 +235,13 @@ def regions(src: CharacterSource, p, n: np.ndarray, nail_list: list[Nail] | None
         q = nl.local(p)
         under = (nl.outline(p) < 0) & (np.abs(q[:, 2]) < 0.6 * nl.radius) & (n @ nl.axes[2] > 0.2)
         soft = 1 - smoothstep(-0.0008, 0.0002, nl.outline(p))
-        w["nail_bed"] = np.maximum(w["nail_bed"], np.where(under | (soft > 0), soft, 0) * (n @ nl.axes[2] > 0.2))
+        bed = np.where(under | (soft > 0), soft, 0) * (n @ nl.axes[2] > 0.2)
+        w["nail_bed"] = np.maximum(w["nail_bed"], bed)
+        # the lunula: the pale half-moon at the bed's root (the matrix's thick, less transparent epithelium), its
+        # convex edge about a fifth of the bed's length out from the fold at the middle, narrower at the sides
+        hl, hw = nl.half
+        d = q[:, 0] / hl + 0.6 - 0.3 * (q[:, 1] / hw) ** 2
+        w["lunula"] = np.maximum(w["lunula"], bed * (1 - smoothstep(-0.06, 0.04, d)))
     if src.has("c_head"):
         head = src.group_weight(pr, ("c_head", "c_jaw", "c_teeth", "c_tongue", "l_eye", "r_eye"))
         front = smoothstep(0.0, 0.5, -n[:, 1])

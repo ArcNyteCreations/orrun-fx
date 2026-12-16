@@ -325,19 +325,28 @@ def nail_groove(nl: Nail, p: np.ndarray) -> np.ndarray:
 
 
 def nails_store(src: CharacterSource, side: str, nail_list: list[Nail], xf: np.ndarray,
-                cell: float = CELLS["nails"]) -> B.BrickStore | None:
+                cell: float = CELLS["nails"], part: str | None = None) -> B.BrickStore | None:
+    """The side's nail plates. ``part``: "plate" keeps what lies over the bed, "edge" the free edge past the bed's
+    end (the white, air-filled keratin, which takes its own material); None both."""
     mine = [nl for nl in nail_list if nl.side == side]
     if not mine:
         return None
 
+    def one(nl, w):
+        d = nail_sdf(nl, w, nail_skin(src, nl, w))
+        if part is None:
+            return d
+        past = nl.local(w)[:, 0] - nl.half[0]  # > 0 past the bed's end
+        return np.maximum(d, past if part == "plate" else -past)
+
     def dist(q):
         w = _apply(xf, q)
-        return np.min([nail_sdf(nl, w, nail_skin(src, nl, w)) for nl in mine], axis=0)
+        return np.min([one(nl, w) for nl in mine], axis=0)
 
     loc = _inverse(xf, np.array([nl.centre for nl in mine]))
     ext = max(max(nl.half) * 1.6 + nl.overhang for nl in mine)
     return B.BrickStore.from_distance(dist, (loc.min(0) - ext, loc.max(0) + ext), cell, edges=None,
-                                      name=f"nails_{side}")
+                                      name=f"nail_edges_{side}" if part == "edge" else f"nails_{side}")
 
 
 # -- eyes -----------------------------------------------------------------------------------------------------------

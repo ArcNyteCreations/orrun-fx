@@ -62,8 +62,10 @@ def main() -> None:
     xf_h, box_h = S.hero_regions(gs)["hand_l"]
     nls = S.nails(gs)
     hand = S.skin_store(gs, "hand_l", 0.0005, S.TILE_R["hero"], xf_h, box_h, nail_list=nls)
-    plates = S.nails_store(gs, "l", nls, xf_h)  # the nail plates: their own store and material, as in the app
-    tip_plate = S.nails_store(gs, "l", [n for n in nls if n.side == "l" and n.finger == "index"], xf_h)
+    # the nail plates (clear over the bed) and their free edges (white), each its own store and material
+    index = [n for n in nls if n.side == "l" and n.finger == "index"]
+    plates = tuple(S.nails_store(gs, "l", nls, xf_h, part=k) for k in ("plate", "edge"))
+    tip_plate = tuple(S.nails_store(gs, "l", index, xf_h, part=k) for k in ("plate", "edge"))
     print("stores baked", round(time.time() - t0, 1), "s", flush=True)
 
     nl = next(n for n in nls if n.side == "l" and n.finger == "index")
@@ -109,7 +111,11 @@ def main() -> None:
                         coat_roughness=0.2,
                     ),
                 )
-                s.add_field(name + "_nail", C2.to_render(plate, Path(tmp) / "nail"), pm, matrix=xf_h)
+                s.add_field(name + "_nail", C2.to_render(plate[0], Path(tmp) / "nail"), pm, matrix=xf_h)
+                em = s.add_material(  # the free edge: air between the keratin layers scatters it white
+                    albedo=(0.93, 0.9, 0.84), name="nail_edge", bsdf=Principled(roughness=0.45, coat_weight=0.5)
+                )
+                s.add_field(name + "_edge", C2.to_render(plate[1], Path(tmp) / "edge"), em, matrix=xf_h)
             t = time.time()
             r = FilmRenderer(s)
             try:
