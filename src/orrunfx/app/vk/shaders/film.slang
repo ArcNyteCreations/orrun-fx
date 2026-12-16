@@ -218,8 +218,14 @@ LitSphereOut sphere_lit_fs(SphereOut i) {
     // indexed: each sphere's value picks its colour between tint and foam (sand's grains: light and dark minerals)
     float3 albedo = pow(D.indexed != 0 ? lerp(D.tint.rgb, D.foam.rgb, i.value) : D.tint.rgb, float3(2.2));
     if (D.extra.w < 0.999)  // extra.w: F0 of a translucent ice grain (snow); 1: an opaque mineral grain (sand)
-        o.color = float4(shade_snow(albedo, max(D.extra.z, 0.9), D.extra.w, float3(0.3), 1.0, N, V, L, G.key_col.rgb,
-                                    shadow_at(wpos, N, L)), 1.0);
+    {
+        // a grain is a millimetre of ice inside lit snow: light reaches its back through its neighbours (full
+        // wrap), and the snow round it lights its shadow (Sola, look round 1: grains read as beads otherwise);
+        // one grain in 50 holds a glinting facet (spark 50, mean 1)
+        float spark = frac(i.value * 977.0 + 0.37) < 0.02 ? 50.0 : 0.0;
+        o.color = float4(shade_snow(albedo, max(D.extra.z, 0.9), D.extra.w, float3(1.0), spark, N, V, L, G.key_col.rgb,
+                                    lerp(0.4, 1.0, shadow_at(wpos, N, L))), 1.0);
+    }
     else
         o.color = float4(shade_m(albedo, D.extra.z, 0.0, N, V, L, G.key_col.rgb, shadow_at(wpos, N, L)), 1.0);
     return o;

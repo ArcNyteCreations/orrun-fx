@@ -53,6 +53,8 @@ class Material:
     soften_strain: float = 0.0  # dilation that takes all cohesion (broken snow), at a 3 cm cell (SOFTEN_CELL)
     heal_time: float = 0.0  # [s] cohesion grows back over this while it is pressed together (0: never)
     loosen_strain: float = 0.1  # most volume strain of dilation that softens its cap (broken snow keeps the rest)
+    scatter: float = 0.0  # natural snow's strength varies: p0 (and so tension) x exp(scatter n - scatter^2 / 2),
+    scatter_size: float = 0.04  # n a standard normal per region of this size [m] (clods, not sand, when it breaks)
     colour: tuple = (0.8, 0.8, 0.8)  # viewport colour (linear RGB)
     # look (docs/MPM.md "Look"): a second colour the surface mottles towards and grains vary to, Lit roughness,
     # render grains per particle (0: a smooth surface only)
@@ -87,7 +89,7 @@ PRESETS: dict[str, Material] = {
                             consolidation=1.5e3, tension_ratio=0.2, hardening_modulus=1.4e3, stiffening=0.0149,
                             max_hardening=6.0, min_hardening=0.1, soften_strain=0.02, heal_time=2.0,
                             colour=(0.95, 0.95, 0.95), colour2=(0.93, 0.935, 0.94), roughness=0.85, grains=16,
-                            mottle=(0.03, 0.15), f0=0.018, micro=(0.0003, 0.003), glints=8000.0,
+                            mottle=(0.03, 0.15), f0=0.018, micro=(0.0003, 0.003), glints=40000.0, scatter=0.3,
                             wrap=(0.12, 0.16, 0.28)),
     # packed snow (snowball, groomed, wind-packed: 350-550 kg/m^3); E 5 MPa is a cost cap (Scapozza: 34 MPa at
     # 350; below yield the difference does not show); 35 degrees; p0 150 kPa (Abele & Gow: 0.1 g/cm^3 snow packs
@@ -97,7 +99,7 @@ PRESETS: dict[str, Material] = {
                             max_hardening=1.0, min_hardening=0.1, soften_strain=0.02, heal_time=2.0,
                             colour=(0.92, 0.92, 0.92), colour2=(0.90, 0.905, 0.91), roughness=0.75, grains=8,
                             grains_broken=True,
-                            mottle=(0.03, 0.15), f0=0.018, micro=(0.0003, 0.003), glints=4000.0,
+                            mottle=(0.03, 0.15), f0=0.018, micro=(0.0003, 0.003), glints=20000.0, scatter=0.3,
                             wrap=(0.15, 0.22, 0.35)),
     # mud: Bingham, 1 kPa yield (thick mud: it stands in heaps about tau_y / (rho g) = 6 cm deep and slumps
     # rather than spreading into a film), 50 Pa s past yield, bulk stiff enough to keep volume in 1%; wet: dark
@@ -177,6 +179,35 @@ def cam_clay_start(m: Material) -> float:
 def consolidation(m: Material, ln_jp) -> np.ndarray:
     """p0 [Pa] at plastic state ln J_p (Gaume 2018 eq. 4 with K_h for K)."""
     return m.hardening_modulus * np.sinh(np.minimum(m.hardening * np.maximum(-np.asarray(ln_jp, float), 0.0), 20.0))
+
+
+def _region_normals(x: np.ndarray, size: float, seed: int) -> np.ndarray:
+    """A standard normal per cube of side ``size`` the point lies in (hashed: the same at any particle count)."""
+    c = np.floor(np.asarray(x, np.float64) / size).astype(np.int64).astype(np.uint64)
+    with np.errstate(over="ignore"):
+        h = (c[:, 0] * np.uint64(0x9E3779B97F4A7C15)) ^ (c[:, 1] * np.uint64(0xC2B2AE3D27D4EB4F)) \
+            ^ (c[:, 2] * np.uint64(0x165667B19E3779F9)) ^ np.uint64(seed * 0x27D4EB2F165667C5 & 0xFFFFFFFFFFFFFFFF)
+
+        def mix(v):
+            v = (v ^ (v >> np.uint64(30))) * np.uint64(0xBF58476D1CE4E5B9)
+            v = (v ^ (v >> np.uint64(27))) * np.uint64(0x94D049BB133111EB)
+            return v ^ (v >> np.uint64(31))
+
+        a, b = mix(h), mix(h ^ np.uint64(0xD6E8FEB86659FD93))
+    u1 = ((a >> np.uint64(11)).astype(np.float64) + 0.5) / 2.0**53
+    u2 = (b >> np.uint64(11)).astype(np.float64) / 2.0**53
+    return np.sqrt(-2.0 * np.log(u1)) * np.cos(2.0 * np.pi * u2)
+
+
+def plastic_starts(m: Material, x: np.ndarray, seed: int = 0) -> np.ndarray:
+    """(n, 2) float32 plastic states at rest for particles at ``x``: ``plastic_start``, with Cam-Clay snow's
+    consolidation varied by region (``scatter``; Gus, snow look round 1: strength in natural snow varies ~30 % over
+    centimetres, which is what makes a dropped block break into clods)."""
+    st = np.tile(np.asarray(plastic_start(m), np.float32), (len(x), 1))
+    if m.kind == "cam_clay" and m.scatter > 0 and len(x):
+        f = np.exp(m.scatter * _region_normals(x, m.scatter_size, seed) - 0.5 * m.scatter**2)
+        st[:, 0] = -np.arcsinh(m.consolidation * f / m.hardening_modulus) / m.hardening
+    return st
 
 
 def plastic_start(m: Material) -> tuple[float, float]:

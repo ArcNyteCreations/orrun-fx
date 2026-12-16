@@ -115,7 +115,7 @@ def test_tension_holds_beta_p0(name):
 
 @pytest.mark.parametrize("name", ["powder_snow", "packed_snow"])
 def test_snow_at_rest_after_yielding_stays_put(name):
-    """Sheared past its strength on the loose side, then held still: the next substeps must not yield again
+    """Sheared past its strength on the loose side, then held still: after settling it must not yield again
     (the return puts the stress on the surface as softened, so cohesion does not drain away under a load that
     does not change)."""
     m, rec = _rec(name, heal_time=0.0)
@@ -123,7 +123,8 @@ def test_snow_at_rest_after_yielding_stays_put(name):
         pl = M.plastic_start(m)
         F, pl = plasticity(rec, np.diag([1 + shear, 1 / (1 + shear), 1.001]), pl, 1e-4)
         assert pl != M.plastic_start(m)  # (it yielded)
-        F, pl = plasticity(rec, F, pl, 1e-4)  # (one more: a tension tip that moved as the cohesion went settles)
+        for _ in range(3):  # (it settles in a few substeps: the tip moves as the cohesion goes, geometrically)
+            F, pl = plasticity(rec, F, pl, 1e-4)
         for _ in range(5):
             F2, pl2 = plasticity(rec, F, pl, 1e-4)
             assert pl2 == pytest.approx(pl, rel=1e-6, abs=1e-9) and np.allclose(F2, F, atol=1e-9)
@@ -158,8 +159,7 @@ def make(dev, bodies, dx, size, ground_mu=0.6, wall_mu=0.0, plast=None):
     v = np.concatenate([np.broadcast_to(np.asarray(b[2], float), b[1].shape) for b in bodies])
     mat = np.concatenate([np.full(len(b[1]), j) for j, b in enumerate(bodies)]).astype(np.uint32)
     if plast is None:
-        plast = np.concatenate([np.tile(np.asarray(M.plastic_start(b[0]), np.float32), (len(b[1]), 1))
-                                for b in bodies])
+        plast = np.concatenate([M.plastic_starts(b[0], b[1]) for b in bodies])  # (the presets' strength scatter)
     nb = np.ceil((np.asarray(size) + 6 * dx) / (4 * dx)).astype(int)
     core = MpmCore(np.full(3, -3 * dx), dx, nb, np.stack([M.record(b[0], (dx / 2) ** 3) for b in bodies]), x, v,
                    mat, plast, [M.wave_speed(b[0]) for b in bodies], [b[0].kind in M.SNOW_KINDS for b in bodies],
@@ -307,8 +307,10 @@ def _drop(dev, name, h, dx=0.03, side=0.4, T=0.3):
     n = int(keep.sum())
     _, lab = connected_components(coo_matrix((np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])), shape=(n, n)),
                                   directed=False)
-    largest = np.bincount(lab).max() / len(p)
-    return largest, 1 - keep.mean(), dust, p, keep
+    sizes = np.bincount(lab) / len(p)
+    print(f"drop {name} {h} m dx {dx}: largest {sizes.max():.3f}, pieces >= 2 % {int((sizes >= 0.02).sum())}, "
+          f"broken {1 - keep.mean():.3f}, dust {dust:.3f}")
+    return sizes.max(), 1 - keep.mean(), dust, p, keep
 
 
 def test_block_drop(dev):

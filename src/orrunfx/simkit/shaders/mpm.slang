@@ -206,7 +206,7 @@ float cc_y(float p, float q, float p0, float b, float M)
 //   ellipse's centre through the trial state meets it (Wolper 2019): it dilates and softens.
 // Dilation breaks bonds: cohesion pl.y loses dV / soften strain (shear on the friction line alone does not:
 // counting it too shattered a packed block dropped 30 cm, where real ones hold); packing heals it over the heal
-// time.
+// time, whenever it is pressed and not breaking (resting debris sinters too).
 float3 cc_return(MpmSim s, uint m, float3 e, inout float2 pl, float dt)
 {
     float h = cc_stiff(s, m, pl.x);
@@ -226,12 +226,12 @@ float3 cc_return(MpmSim s, uint m, float3 e, inout float2 pl, float dt)
     {
         // the tip as it is after the cohesion this opening breaks: kappa trn = beta p0 (c - (tr - trn) / soften)
         float kd = mat_f(s, m, 9) * p0 / mat_f(s, m, 5);
-        float trn = b * p0 / kappa;
-        if (kappa > kd) trn = min(max((mat_f(s, m, 9) * p0 * clamp(pl.y, 0.0, 1.0) - kd * tr) / (kappa - kd), 0.0), trn);
+        float trn = 0.0;  // (kappa <= kd: any opening breaks all of it)
+        if (kappa > kd) trn = min(max((mat_f(s, m, 9) * p0 * clamp(pl.y, 0.0, 1.0) - kd * tr) / (kappa - kd), 0.0), b * p0 / kappa);
         da = tr - trn;
         out = float3(trn / 3.0);
     }
-    else if (cc_y(p, q, p0, b, M) > 1.0e-8 * M * M * p0 * p0 || (p < pc && q > M * (p + b * p0)))
+    else if (cc_y(p, q, p0, b, M) > 1.0e-6 * M * M * p0 * p0 || (p < pc && q > M * (p + b * p0)))
     {
         if (p > pc)  // dense side: pack
         {
@@ -285,8 +285,10 @@ float3 cc_return(MpmSim s, uint m, float3 e, inout float2 pl, float dt)
     }
     pl.x = min(pl.x + da, mat_f(s, m, 15));  // never looser than its loosest (broken snow keeps some cap)
     if (da > 0.0 || dq > 0.0) pl.y = max(pl.y - (max(da, 0.0) + CC_SHEAR_DAMAGE * dq) / mat_f(s, m, 5), 0.0);
-    else if (da < 0.0 && p > 0.0) pl.y = min(pl.y + (1.0 - pl.y) * min(dt * mat_f(s, m, 6), 1.0), 1.0);
-    return out;
+    else if (p > 0.0) pl.y = min(pl.y + (1.0 - pl.y) * min(dt * mat_f(s, m, 6), 1.0), 1.0);  // sinters
+    // the stiffness follows ln J_p: scale the elastic strain so the stress does not jump with it (else packing
+    // snow would gain energy from nothing)
+    return out * (h / cc_stiff(s, m, pl.x));
 }
 
 // Herschel-Bulkley return: the deviatoric stress norm x in (k, sn] with x + c ((x - k) / eta)^(1/n) = sn

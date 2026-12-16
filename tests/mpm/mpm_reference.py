@@ -78,12 +78,12 @@ def cc_return(rec, e, pl, dt):
     if p < -b * p0:
         # the tip as it is after the cohesion this opening breaks: kappa trn = beta p0 (c - (tr - trn) / soften)
         kd = rec[9] * p0 / rec[5]
-        trn = b * p0 / kappa
+        trn = 0.0
         if kappa > kd:
-            trn = min(max((rec[9] * p0 * min(max(c, 0.0), 1.0) - kd * tr) / (kappa - kd), 0.0), trn)
+            trn = min(max((rec[9] * p0 * min(max(c, 0.0), 1.0) - kd * tr) / (kappa - kd), 0.0), b * p0 / kappa)
         da = tr - trn
         out = np.full(3, trn / 3)
-    elif _cc_y(p, q, p0, b, M) > 1e-8 * M * M * p0 * p0 or (p < pc and q > M * (p + b * p0)):
+    elif _cc_y(p, q, p0, b, M) > 1e-6 * M * M * p0 * p0 or (p < pc and q > M * (p + b * p0)):
         if p > pc:
             dc = brentq(lambda d: p + kappa * d - 0.5 * (1 - b) * _cc_p0(rec, a + d), -p / kappa, 0.0, xtol=1e-14)
             pn, p0n = p + kappa * dc, _cc_p0(rec, a + dc)
@@ -112,9 +112,9 @@ def cc_return(rec, e, pl, dt):
     a = min(a + da, rec[15])
     if da > 0 or dq > 0:
         c = max(c - (max(da, 0.0) + CC_SHEAR_DAMAGE * dq) / rec[5], 0.0)
-    elif da < 0 and p > 0:
+    elif p > 0:
         c = min(c + (1 - c) * min(dt * rec[6], 1.0), 1.0)
-    return out, (a, c)
+    return out * (h / cc_stiff(rec, a)), (a, c)
 
 
 def plasticity(rec, F, pl, dt):

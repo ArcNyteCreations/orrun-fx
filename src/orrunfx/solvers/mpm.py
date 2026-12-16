@@ -82,7 +82,7 @@ def tank_boxes(scene: Scene, mu: float) -> np.ndarray:
 
 GRAIN_SPREAD = 0.6  # particle spacings: the ball round each particle its render grains stay in
 GRAIN_RADIUS = 0.15  # particle spacings: a drawn grain (Newton's look: about an eighth; finer reads as sand)
-BROKEN_ON, BROKEN_OFF = 0.4, 0.6  # cohesion below which a packed body's particle shows crumbs, above which it stops
+BROKEN_ON, BROKEN_OFF = 0.15, 0.3  # cohesion below which a packed body's particle shows crumbs, above which it stops
 GRAINED_SURFACE = 0.2  # particle spacings: a grained body's surface sits this far out, under its outer grains
 
 
@@ -138,7 +138,7 @@ class MpmSolver:
             xs.append(x)
             vs.append(np.broadcast_to(np.asarray(b.velocity, np.float64), x.shape))
             slots.append(np.full(len(x), slot, np.uint32))
-            plast.append(np.broadcast_to(np.asarray(M.plastic_start(m), np.float32), (len(x), 2)))
+            plast.append(M.plastic_starts(m, x, int(b.seed)))
             self.ranges[b.name] = (n0, n0 + len(x))
             n0 += len(x)
         self.materials = mats

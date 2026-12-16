@@ -40,9 +40,13 @@ them. Hencky elasticity as sand; the yield surface in Kirchhoff stress is
   snow piles at its friction angle instead of standing as a wall (the ellipse is near vertical at low p).
 - **Cohesion:** `beta` (tension as a share of p0) softens with plastic loosening and a quarter of the plastic
   shear over `soften_strain` (Wolper et al. 2019's ray softening, the share is ours: all of it shattered packed
-  snow dropped 30 cm, none kept a 1 m drop whole); it heals back over `heal_time` while the snow is pressed
-  (sintering). The softening strain scales with the cell (crack band, Bazant and Oh 1983: a crack is about a
+  snow dropped 30 cm, none kept a 1 m drop whole); it heals back over `heal_time` whenever the snow is pressed and
+  not breaking, resting debris too (sintering). The elastic strain is rescaled when the stiffness changes with
+  ln J_p, so the stress does not jump (no energy from nothing). The softening strain scales with the cell (crack band, Bazant and Oh 1983: a crack is about a
   cell wide, so the energy it takes stays the same at any cell size; presets are set at 3 cm). Loosening stops 0.1 in ln Jp past the start, so blown-apart snow does not lose all hardening.
+- **Strength scatter:** natural snow's strength varies by about 30 % over centimetres; each 4 cm region's p0
+  (and so its tension) is scaled by `exp(0.3 n - 0.045)`, n a hashed standard normal (`plastic_starts`), so a
+  block that breaks breaks into clods, not sand (snow look round 1, Gus).
 - **Stiffening:** E follows density as Scapozza's `E = 0.1873 MPa exp(0.0149 rho)` (Reuter et al. 2019, Table 4)
   through ln Jp, capped at the preset's maximum.
 - Data checked against: Abele and Gow 1975 (compaction under 1 and 10 bar: 0.1 -> 0.3 and 0.5 g/cm3, rate has
