@@ -14,7 +14,11 @@ cache already filled for the GPUs most artists have:
   every GPU's arch was shipped; other GPUs get the PTX (the driver turns it into machine code once). A module
   the folder lacks, or whose source changed, compiles as before.
 
-``python -m orrunfx.core.gpu_kernels merge|info`` joins per-worker recordings and describes a folder.
+``python -m orrunfx.core.gpu_kernels merge|ship|info`` joins per-worker recordings, packs a folder for the
+installer and describes a folder. ``ship`` gives every module a short folder name (``m0``, ``m1``...) and drops
+the module name from its file names (manifest key ``short``): Warp's module names can run past 150 characters
+(a kernel defined in a function carries ``<locals>``), and under the app's install folder they overflow
+Windows' 260-character path limit, which aborts the installer build. ``install()`` restores the real names.
 """
 
 from __future__ import annotations
@@ -146,6 +150,26 @@ def merge(parts: Iterable[str | os.PathLike], out: str | os.PathLike) -> dict:
     return man
 
 
+def ship(src: str | os.PathLike, out: str | os.PathLike) -> dict:
+    """Copy a recorded folder for the installer with short names: module folder ``m<i>``, files without the
+    module name (``<name>.sm89.cubin`` -> ``sm89.cubin``). The manifest's ``short`` maps them back."""
+    src, out = Path(src), Path(out)
+    man = read_manifest(src)
+    if man is None:
+        raise FileNotFoundError(f"{src}: no {MANIFEST}")
+    short: dict[str, str] = {}
+    for i, name in enumerate(m for m in man["modules"] if (src / man["warp"] / m).is_dir()):
+        key = f"m{i}"
+        short[key] = name
+        (out / man["warp"] / key).mkdir(parents=True, exist_ok=True)
+        for f in (src / man["warp"] / name).iterdir():
+            rest = f.name[len(name) + 1:] if f.name.startswith(name + ".") else f.name
+            shutil.copyfile(f, out / man["warp"] / key / rest)
+    man = {**man, "short": short}
+    (out / MANIFEST).write_text(json.dumps(man, indent=1), encoding="utf-8")
+    return man
+
+
 # ---------------------------------------------------------------------------------------------- installing
 def shipped_dir() -> Path | None:
     """The folder of precompiled kernels this install carries, if any."""
@@ -198,14 +222,16 @@ def install(folder: str | os.PathLike | None = None) -> dict:
         report["skipped"] = "Warp has no kernel cache folder"
         return report
     dst = Path(cache)
-    for name in man["modules"]:
-        sd, dd = src / man["warp"] / name, dst / name
+    short = man.get("short")  # shipped by ship(): short folder and file names, real ones restored here
+    for key, name in (short.items() if short else ((m, m) for m in man["modules"])):
+        sd, dd = src / man["warp"] / key, dst / name
         if not sd.is_dir():
             continue
         for f in sd.iterdir():
-            if not (f.suffix == ".meta" or any(f.name.endswith(w) for w in want)):
+            real = f"{name}.{f.name}" if short else f.name
+            if not (real.endswith(".meta") or any(real.endswith(w) for w in want)):
                 continue
-            t = dd / f.name
+            t = dd / real
             if t.exists() and t.stat().st_size == f.stat().st_size:
                 continue
             dd.mkdir(parents=True, exist_ok=True)
@@ -227,11 +253,16 @@ def main(argv: list[str] | None = None) -> int:
     m = sub.add_parser("merge", help="join recordings into one folder")
     m.add_argument("--out", required=True)
     m.add_argument("parts", nargs="+")
+    s = sub.add_parser("ship", help="copy a folder for the installer with short path names")
+    s.add_argument("src")
+    s.add_argument("out")
     i = sub.add_parser("info", help="describe a kernel folder")
     i.add_argument("folder")
     a = ap.parse_args(argv)
     if a.cmd == "merge":
         man = merge(a.parts, a.out)
+    elif a.cmd == "ship":
+        man = ship(a.src, a.out)
     else:
         man = read_manifest(Path(a.folder))
         if man is None:

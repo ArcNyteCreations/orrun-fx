@@ -106,7 +106,9 @@ jobs:
         shell: bash
         run: |
           if [ -f sim-kernels/manifest.json ]; then
-            mkdir -p packaging/build && cp -r sim-kernels packaging/build/kernels
+            # short folder and file names: Warp's module names overflow Windows' 260-character path limit
+            # under the app's folder and abort Inno Setup (install() restores the real names)
+            mkdir -p packaging/build && python -m orrunfx.core.gpu_kernels ship sim-kernels packaging/build/kernels
             python -m orrunfx.core.gpu_kernels info packaging/build/kernels
           else
             echo "no recorded kernels yet: this installer compiles on first use"
