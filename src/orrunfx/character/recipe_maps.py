@@ -109,52 +109,17 @@ def _trait(src: CharacterSource, name: str, default: float) -> float:
     return default if v is None else float(np.asarray(v).reshape(-1)[0])
 
 
-_RAY = None
-
-
-def _ray_kernel():
-    global _RAY
-    if _RAY is None:
-        import warp as wp
-
-        @wp.kernel
-        def skin_ray_kernel(mesh: wp.uint64, o: wp.array(dtype=wp.vec3), d: wp.array(dtype=wp.vec3), tmax: float,
-                            out_t: wp.array(dtype=float), out_f: wp.array(dtype=int), out_uv: wp.array(dtype=wp.vec2)):
-            i = wp.tid()
-            r = wp.mesh_query_ray(mesh, o[i], d[i], tmax)
-            if r.result:  # ty: ignore[missing-attribute]
-                out_t[i] = r.t  # ty: ignore[missing-attribute]
-                out_f[i] = r.face  # ty: ignore[missing-attribute]
-                out_uv[i] = wp.vec2(r.u, r.v)  # ty: ignore[missing-attribute]
-            else:
-                out_t[i] = -1.0
-                out_f[i] = 0
-                out_uv[i] = wp.vec2(0.0, 0.0)
-
-        _RAY = skin_ray_kernel
-    return _RAY
-
-
 def ray_skin(src: CharacterSource, origins: np.ndarray, dirs: np.ndarray, tmax: float = 0.1):
-    """First skin hits of rays (float32 BVH, refined in float64 from the face and barycentrics): (points, face,
-    barycentrics, hit mask)."""
-    import warp as wp
-
+    """First skin hits of rays (float64 BVH: face and barycentrics): (points, face, barycentrics, hit mask)."""
     md = src.distance
     o = np.asarray(origins, np.float64).reshape(-1, 3)
     d = np.asarray(dirs, np.float64).reshape(-1, 3)
     d = d / np.linalg.norm(d, axis=1, keepdims=True)
-    n = len(o)
-    ot = wp.empty(n, dtype=float, device=md.device)
-    of = wp.empty(n, dtype=int, device=md.device)
-    ouv = wp.empty(n, dtype=wp.vec2, device=md.device)
-    wp.launch(_ray_kernel(), dim=n, inputs=[md._mesh.id, wp.array(o.astype(np.float32), dtype=wp.vec3, device=md.device),
-                                            wp.array(d.astype(np.float32), dtype=wp.vec3, device=md.device),
-                                            float(tmax), ot, of, ouv], device=md.device)
-    t, face, uv = ot.numpy(), of.numpy().astype(np.int64), ouv.numpy().astype(np.float64)
-    bary = np.stack([uv[:, 0], uv[:, 1], 1 - uv[:, 0] - uv[:, 1]], 1)
+    t, face, bary = md.ray(o, d, float(tmax))
+    ok = t >= 0
+    face = np.where(ok, face, 0)
     pts = np.einsum("mk,mkc->mc", bary, md.points[md.faces[face]])
-    return pts, face, bary, t >= 0
+    return pts, face, bary, ok
 
 
 def on_skin(src: CharacterSource, probe_pts: np.ndarray, toward: np.ndarray | None = None) -> np.ndarray:

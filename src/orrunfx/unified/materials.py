@@ -23,7 +23,6 @@ the whole brick (shape + colour + orm + normal) is checked against U0's 1.5 KB t
 from __future__ import annotations
 
 import argparse
-import functools
 import json
 import sys
 import time
@@ -370,61 +369,16 @@ def main(argv: list[str] | None = None) -> int:
 
 
 # -- a textured prop as brick stores -------------------------------------------------------------------------------
-def exact_mesh_distance(part: C.Part, device: str | None = None):
-    """The signed distance to a triangle mesh: the closest point on its triangles through a BVH (Warp's
-    ``mesh_query_point_sign_normal``: the sign from the angle-weighted pseudo-normal there, exact for a closed
-    mesh; an open one gets the side it faces). Replaces :func:`mesh_distance`'s nearest surface sample, whose
-    error of up to a quarter cell rippled the normals (Orrun Render FR3: the close-up "weave")."""
-    import warp as wp
+def exact_mesh_distance(part: C.Part):
+    """The signed distance to a triangle mesh (welded): the closest point on its triangles through a BVH
+    (``meshquery``: the compiled core, numpy twin without it; the sign from the angle-weighted pseudo-normal there,
+    exact for a closed mesh; an open one gets the side it faces). Replaces :func:`mesh_distance`'s nearest surface
+    sample, whose error of up to a quarter cell rippled the normals (Orrun Render FR3: the close-up "weave")."""
+    from . import meshsdf
+    from .meshquery import MeshQuery
 
-    wp.init()
-    dev = wp.get_device(device)
-    pts = np.asarray(part.points, np.float64)
-    ctr = 0.5 * (pts.min(0) + pts.max(0))  # mesh and queries both centred in float64, then float32: keeps precision
-    mesh = wp.Mesh(points=wp.array((pts - ctr).astype(np.float32), dtype=wp.vec3, device=dev),
-                   indices=wp.array(np.asarray(part.tris, np.int32).ravel(), dtype=int, device=dev))
-    big = float(np.linalg.norm(pts.max(0) - pts.min(0))) * 4 + 1.0
-
-    return _MeshDistance(mesh, ctr, big, dev)
-
-
-class _MeshDistance:
-    """``exact_mesh_distance``'s callable: holds the Warp mesh (alive as long as the function is) and its centre."""
-
-    def __init__(self, mesh, ctr: np.ndarray, big: float, dev):
-        self.mesh, self.ctr, self.big, self.dev = mesh, ctr, big, dev
-
-    def __call__(self, p: np.ndarray) -> np.ndarray:
-        import warp as wp
-
-        p = np.asarray(p, np.float64)
-        out = np.empty(len(p))
-        for a in range(0, len(p), 4_000_000):
-            q = p[a:a + 4_000_000]
-            qp = wp.array((q - self.ctr).astype(np.float32), dtype=wp.vec3, device=self.dev)
-            d = wp.zeros(len(q), dtype=float, device=self.dev)
-            wp.launch(_kernels(), len(q), [self.mesh.id, qp, self.big, d], device=self.dev)
-            out[a:a + len(q)] = d.numpy()
-        return out
-
-
-@functools.cache
-def _kernels():  # built on first use, so importing this module needs no Warp
-    import warp as wp
-
-    @wp.kernel
-    def mesh_distance_kernel(mesh: wp.uint64, q: wp.array(dtype=wp.vec3), big: float, out: wp.array(dtype=float)):
-        i = wp.tid()
-        p = q[i]
-        r = wp.mesh_query_point_sign_normal(mesh, p, big)
-        # Warp's kernel language: the query result's fields exist on the device type, not in Warp's Python stubs
-        if r.result:  # ty: ignore[missing-attribute]
-            c = wp.mesh_eval_position(mesh, r.face, r.u, r.v)  # ty: ignore[missing-attribute]
-            out[i] = r.sign * wp.length(p - c)  # ty: ignore[missing-attribute]
-        else:
-            out[i] = big
-
-    return mesh_distance_kernel
+    V, T = meshsdf.weld(part.points, part.tris)
+    return MeshQuery(V, T)
 
 
 def mesh_distance(part: C.Part, spacing: float, seed: int = 0):
@@ -542,8 +496,8 @@ def facing_normals(part: C.Part, tri: np.ndarray, bary: np.ndarray, values: np.n
 def part_store(part: C.Part, cell: float, name: str = "", seed: int = 0, use_native: bool | None = None,
                edges: float | None = None):
     """One mesh as a brick store from the exact mesh distance (``meshsdf``): built by the compiled core, or
-    without it by the numpy twin (same bits) for small meshes and Warp's BVH (:func:`exact_mesh_distance`) for
-    big ones. ``edges`` as in ``BrickStore.from_distance`` (None: no sharp-edge cells)."""
+    without it by the numpy twin (same bits) for small meshes and the mesh query's twin (:func:`exact_mesh_distance`)
+    for big ones. ``edges`` as in ``BrickStore.from_distance`` (None: no sharp-edge cells)."""
     from . import bricks as B
     from . import meshsdf
 

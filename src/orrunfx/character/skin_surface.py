@@ -20,7 +20,6 @@ from typing import Any
 
 import numpy as np
 
-from ..core.limits import index32
 
 HAND_JOINTS = ("wrist", "wrist_twist", "thumb", "index", "middle", "ring", "pinky")
 FINGERS = ("thumb", "index", "middle", "ring", "pinky")
@@ -138,82 +137,31 @@ class SkinSurface:
 
 # -- exact distance to the skin -------------------------------------------------------------------------------------
 class MeshDistance:
-    """Exact signed distance to a closed triangle mesh, with the closest face and barycentrics, on Warp's BVH (sign
-    from the angle-weighted pseudo-normal, exact for a closed manifold). Callable as ``distance(p) -> (m,)``."""
+    """Exact signed distance to a closed triangle mesh, with the closest face and barycentrics (the compiled core's
+    BVH, numpy twin without it: ``unified.meshquery``; sign from the angle-weighted pseudo-normal, exact for a
+    closed manifold). Callable as ``distance(p) -> (m,)``."""
 
-    def __init__(self, points: np.ndarray, faces: np.ndarray, device: str | None = None):
-        import warp as wp
+    def __init__(self, points: np.ndarray, faces: np.ndarray):
+        from ..unified.meshquery import MeshQuery
 
-        self.device = device or ("cuda" if wp.is_cuda_available() else "cpu")
         self.points = np.asarray(points, np.float64)
         self.faces = np.asarray(faces, np.int64)
-        self._mesh = wp.Mesh(points=wp.array(self.points.astype(np.float32), dtype=wp.vec3, device=self.device),
-                             indices=wp.array(index32(self.faces, "skin surface faces", ravel=True), dtype=int,
-                                                device=self.device))
-        self.big = float(np.max(self.points.max(0) - self.points.min(0)) * 4 + 1.0)
+        self._q = MeshQuery(self.points, self.faces)
 
-    def query(self, p: np.ndarray, batch: int = 4_000_000):
+    def query(self, p: np.ndarray):
         """(signed distance, face, barycentrics (m, 3)) at points ``p`` (m, 3)."""
-        import warp as wp
-
-        p = np.asarray(p, np.float64).reshape(-1, 3)
-        d = np.empty(len(p), np.float64)
-        face = np.empty(len(p), np.int64)
-        bary = np.empty((len(p), 3), np.float64)
-        k = _kernel()
-        for s in range(0, len(p), batch):
-            q = wp.array(p[s:s + batch].astype(np.float32), dtype=wp.vec3, device=self.device)
-            n = q.shape[0]
-            od = wp.empty(n, dtype=float, device=self.device)
-            of = wp.empty(n, dtype=int, device=self.device)
-            ouv = wp.empty(n, dtype=wp.vec2, device=self.device)
-            wp.launch(k, dim=n, inputs=[self._mesh.id, q, self.big, od, of, ouv], device=self.device)
-            d[s:s + n] = od.numpy()
-            face[s:s + n] = of.numpy()
-            uv = ouv.numpy().astype(np.float64)
-            bary[s:s + n] = np.stack([uv[:, 0], uv[:, 1], 1 - uv[:, 0] - uv[:, 1]], 1)
-        # float32 BVH, float64 refinement of the distance to the face it found (sub-micrometre at 2 m)
-        tri = self.points[self.faces[face]]
-        cp = np.einsum("mk,mkc->mc", bary, tri)
-        d = np.sign(d) * np.linalg.norm(p - cp, axis=1)
-        return d, face, bary
+        return self._q.query(p)
 
     def __call__(self, p: np.ndarray) -> np.ndarray:
         return self.query(p)[0]
 
     def closest(self, p: np.ndarray):
         """Closest surface points, their faces and barycentrics."""
-        _d, face, bary = self.query(p)
-        return np.einsum("mk,mkc->mc", bary, self.points[self.faces[face]]), face, bary
+        return self._q.closest(p)
 
-
-_KERNEL = None
-
-
-def _kernel():
-    global _KERNEL
-    if _KERNEL is None:
-        import warp as wp
-
-        @wp.kernel
-        def skin_distance_kernel(mesh: wp.uint64, q: wp.array(dtype=wp.vec3), big: float,
-                                 out_d: wp.array(dtype=float), out_f: wp.array(dtype=int),
-                                 out_uv: wp.array(dtype=wp.vec2)):
-            i = wp.tid()
-            p = q[i]
-            r = wp.mesh_query_point_sign_normal(mesh, p, big)
-            if r.result:  # ty: ignore[missing-attribute]
-                cp = wp.mesh_eval_position(mesh, r.face, r.u, r.v)  # ty: ignore[missing-attribute]
-                out_d[i] = r.sign * wp.length(p - cp)  # ty: ignore[missing-attribute]
-                out_f[i] = r.face  # ty: ignore[missing-attribute]
-                out_uv[i] = wp.vec2(r.u, r.v)  # ty: ignore[missing-attribute]
-            else:
-                out_d[i] = big
-                out_f[i] = 0
-                out_uv[i] = wp.vec2(0.0, 0.0)
-
-        _KERNEL = skin_distance_kernel
-    return _KERNEL
+    def ray(self, origins: np.ndarray, dirs: np.ndarray, tmax: float):
+        """First hits of rays (t or -1, face or -1, barycentrics), as ``MeshQuery.ray``."""
+        return self._q.ray(origins, dirs, tmax)
 
 
 # -- the character's rest skin and its anatomy -----------------------------------------------------------------------

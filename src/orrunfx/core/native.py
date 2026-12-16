@@ -669,6 +669,9 @@ TWINS: dict[str, tuple[str, str]] = {
     # brick generations and edits (docs/BRICK_EDITS.md): pages, dirty lists, hashes and byte counts
     "BrickGen": ("orrunfx.unified.gen.BrickGen", BIT_EXACT),
     "tile_lsq": ("orrunfx.unified.colour_quality.lsq", CLOSE),
+    # mesh closest points and rays (skin, prop baking, hair growth; replaced Warp's wp.Mesh): same answers up to
+    # which of two equally near triangles is picked and the last bits of the barycentrics
+    "MeshBvh": ("orrunfx.unified.meshquery.MeshQuery", CLOSE),
 }
 # Kernels with no numpy twin: features built on them need the compiled core and say so without it (owner rule
 # 2026-12-15: no new numpy brick code; docs/NATIVE_CORE.md "Compiled only"). Kernel -> the module that uses it,

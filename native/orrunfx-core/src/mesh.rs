@@ -278,6 +278,11 @@ impl Mesh {
 
     /// Signed distance at `p`, negative behind the closest feature's pseudonormal.
     pub fn distance(&self, p: [f64; 3]) -> f64 {
+        self.query(p).0
+    }
+
+    /// (signed distance, closest triangle, closest point) at `p`; (NaN, u32::MAX, p) for a NaN or infinite point.
+    pub fn query(&self, p: [f64; 3]) -> (f64, u32, [f64; 3]) {
         let mut best = f64::INFINITY;
         let mut bt = u32::MAX;
         let mut bc = [0.0; 3];
@@ -330,7 +335,7 @@ impl Mesh {
             sp += 2;
         }
         if bt == u32::MAX {
-            return f64::NAN; // a NaN or infinite point (or mesh): nothing compared nearer than infinity
+            return (f64::NAN, u32::MAX, p); // a NaN or infinite point (or mesh): nothing compared nearer
         }
         let t = bt as usize;
         let n = match bf {
@@ -339,7 +344,110 @@ impl Mesh {
             _ => self.vnrm[self.t[t][(bf - 4) as usize] as usize],
         };
         let s = if dot(sub(p, bc), n) < 0.0 { -1.0 } else { 1.0 };
-        s * best.sqrt()
+        (s * best.sqrt(), bt, bc)
+    }
+
+    /// Barycentric weights of point `c` (on triangle `tri`) for its three corners, in float64.
+    pub fn bary(&self, tri: u32, c: [f64; 3]) -> [f64; 3] {
+        let x = self.t[tri as usize];
+        let (a, b, cc) = (
+            self.v[x[0] as usize],
+            self.v[x[1] as usize],
+            self.v[x[2] as usize],
+        );
+        let (v0, v1, v2) = (sub(b, a), sub(cc, a), sub(c, a));
+        let (d00, d01, d11) = (dot(v0, v0), dot(v0, v1), dot(v1, v1));
+        let (d20, d21) = (dot(v2, v0), dot(v2, v1));
+        let den = d00 * d11 - d01 * d01;
+        if den == 0.0 {
+            return [1.0, 0.0, 0.0]; // a degenerate triangle: its first corner
+        }
+        let v = (d11 * d20 - d01 * d21) / den;
+        let w = (d00 * d21 - d01 * d20) / den;
+        [1.0 - v - w, v, w]
+    }
+
+    #[inline]
+    fn box_hit(o: [f64; 3], inv: [f64; 3], lo: [f64; 3], hi: [f64; 3], tmax: f64) -> f64 {
+        let mut tn = 0.0f64;
+        let mut tf = tmax;
+        for k in 0..3 {
+            let t0 = (lo[k] - o[k]) * inv[k];
+            let t1 = (hi[k] - o[k]) * inv[k];
+            let (a, b) = if t0 <= t1 { (t0, t1) } else { (t1, t0) };
+            // NaN (0 * inf: the ray lies in a slab plane) keeps the slab open
+            if a > tn {
+                tn = a;
+            }
+            if b < tf {
+                tf = b;
+            }
+        }
+        if tn <= tf {
+            tn
+        } else {
+            f64::INFINITY
+        }
+    }
+
+    /// First hit of the ray o + t d, 0 <= t <= tmax (either side of a triangle): (t, triangle, u, v) with the
+    /// hit at (1 - u - v) a + u b + v c (Moller-Trumbore), or None. Ties go to the lower triangle index.
+    pub fn ray(&self, o: [f64; 3], d: [f64; 3], tmax: f64) -> Option<(f64, u32, f64, f64)> {
+        let inv = [1.0 / d[0], 1.0 / d[1], 1.0 / d[2]];
+        let mut best = tmax;
+        let mut hit: Option<(f64, u32, f64, f64)> = None;
+        let mut stack: [u32; 64] = [0; 64];
+        let mut sp = 1usize;
+        stack[0] = 0;
+        while sp > 0 {
+            sp -= 1;
+            let ni = stack[sp] as usize;
+            let nd = self.nodes[ni];
+            if Self::box_hit(o, inv, nd.lo, nd.hi, best) > best {
+                continue;
+            }
+            if nd.n > 0 {
+                for &ti in &self.order[nd.a as usize..(nd.a + nd.n) as usize] {
+                    let x = self.t[ti as usize];
+                    let a = self.v[x[0] as usize];
+                    let e1 = sub(self.v[x[1] as usize], a);
+                    let e2 = sub(self.v[x[2] as usize], a);
+                    let pv = cross(d, e2);
+                    let det = dot(e1, pv);
+                    if det == 0.0 {
+                        continue;
+                    }
+                    let id = 1.0 / det;
+                    let tv = sub(o, a);
+                    let u = dot(tv, pv) * id;
+                    if !(0.0..=1.0).contains(&u) {
+                        continue;
+                    }
+                    let qv = cross(tv, e1);
+                    let v = dot(d, qv) * id;
+                    if v < 0.0 || u + v > 1.0 {
+                        continue;
+                    }
+                    let t = dot(e2, qv) * id;
+                    let better = match hit {
+                        None => t <= best,
+                        Some((bt, bti, _, _)) => t < bt || (t == bt && ti < bti),
+                    };
+                    if t >= 0.0 && better {
+                        best = t;
+                        hit = Some((t, ti, u, v));
+                    }
+                }
+                continue;
+            }
+            if sp + 2 > stack.len() {
+                continue;
+            }
+            stack[sp] = nd.a;
+            stack[sp + 1] = (ni + 1) as u32;
+            sp += 2;
+        }
+        hit
     }
 }
 
@@ -378,5 +486,18 @@ mod tests {
         // past an edge
         assert!((m.distance([-1.0, -1.0, 0.5]) - 2f64.sqrt()).abs() < 1e-12);
         assert!(m.distance([0.9, 0.95, 0.1]) < 0.0);
+    }
+
+    #[test]
+    fn closest_triangle_and_ray() {
+        let m = cube();
+        let (d, t, c) = m.query([0.5, 0.5, -1.0]);
+        assert!((d - 1.0).abs() < 1e-12 && t < 2 && (c[2]).abs() < 1e-12);
+        let w = m.bary(t, c);
+        assert!((w[0] + w[1] + w[2] - 1.0).abs() < 1e-12);
+        let (th, ti, u, v) = m.ray([0.25, 0.5, -1.0], [0.0, 0.0, 1.0], 10.0).unwrap();
+        assert!((th - 1.0).abs() < 1e-12 && ti < 2 && u >= 0.0 && v >= 0.0);
+        assert!(m.ray([0.25, 0.5, -1.0], [0.0, 0.0, -1.0], 10.0).is_none());
+        assert!(m.ray([0.25, 0.5, -1.0], [0.0, 0.0, 1.0], 0.5).is_none());
     }
 }
