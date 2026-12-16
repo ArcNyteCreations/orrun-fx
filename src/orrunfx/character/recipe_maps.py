@@ -367,7 +367,23 @@ def _crease(name, pts, depth, width, src=None, facing=None, min_dot: float = 0.2
         if len(pts) < 2 or np.linalg.norm(np.diff(pts, axis=0), axis=1).sum() < 0.002:
             return None
     pts = resample(pts, 2e-4)
+    if src is not None:
+        pts = _snap(src, pts)
     return Crease(name, pts, _taper(len(pts), depth), np.full(len(pts), width))
+
+
+def _snap(src, pts: np.ndarray, iters: int = 4) -> np.ndarray:
+    """Points moved onto the skin's zero set (Newton steps along the distance's gradient). Curves are cast onto
+    the cage mesh, and a smooth skin (a grown hand's field) can lie millimetres off it over the palm: a crease
+    a few tenths of a millimetre wide then shows only where the two touch, as broken, stepped pieces."""
+    p = np.asarray(pts, np.float64).copy()
+    e = 5e-5
+    for _ in range(iters):
+        d = src.distance(p)
+        g = np.stack([(src.distance(p + e * a) - src.distance(p - e * a)) / (2 * e) for a in np.eye(3)], 1)
+        g2 = np.maximum((g * g).sum(1, keepdims=True), 1e-12)
+        p -= d[:, None] * g / g2
+    return p
 
 
 def _finger_creases(src, f: Finger) -> list[Crease]:
@@ -862,6 +878,7 @@ def generate(src: CharacterSource, rs: RecipeSource, p, n: np.ndarray, facing: n
     rdep = np.where(w["face"] > 0.4, 0.012 + 0.03 * old, rdep)
     rdep = np.where(w["lips"] > 0.4, 0.03, rdep)
     rdep = rdep * (1.0 - fr) + 0.006 * fr
+    rdep = rdep * (1.0 - w["nail_bed"])  # the bed is smooth: under a clear plate its skin pebbling reads as raw flesh
     rcell = np.where(w["face"] > 0.4, 0.35, np.where(w["hand"] > 0.4, 0.55, 0.7)) * (1.0 + 0.3 * old)
     rcell = np.where(w["lips"] > 0.4, 0.5, rcell)
     return {
