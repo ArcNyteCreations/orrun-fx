@@ -38,6 +38,8 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--components", action="store_true", help="open the components setup window")
     p.add_argument("--no-agents", action="store_true",
                    help="do not let agents (orrunfx-mcp) work on this app's scene; they get a private one")
+    p.add_argument("--agent-input", action="store_true",
+                   help="also let the live link click, drag, type and take window pictures (the hands-on AI judges)")
     p.add_argument("--then-start", action="store_true", help="with --components: open the app too, setup on top")
     p.add_argument("--install-components", metavar="IDS", help='"required", "all" or ids joined by commas')
     p.add_argument("--report", metavar="PATH", help="where --install-components writes its JSON report")
@@ -421,7 +423,10 @@ def main(argv: list[str] | None = None) -> int:
 
     # layouts, shading, recent scenes and the start screen choice are kept between sessions
 
-    qs = QSettings("orrun-fx", "orrun-fx")
+    if os.environ.get("ORRUNFX_QSETTINGS"):  # a file of its own (the judge seats), not the owner's registry
+        qs = QSettings(os.environ["ORRUNFX_QSETTINGS"], QSettings.IniFormat)
+    else:
+        qs = QSettings("orrun-fx", "orrun-fx")
     if not prefs.path.exists():
         prefs.import_qsettings(qs)  # shading, Solid options and the start screen choice from before Preferences
     w = MainWindow(settings=qs, prefs=prefs)  # Stage: the only layout
@@ -437,7 +442,7 @@ def main(argv: list[str] | None = None) -> int:
         w.load_preset("fluid_tank_gate", spacing=0.05)
     if not args.no_agents:
         try:
-            w.start_agent_link()  # Claude or Hermes, through orrunfx-mcp, now edit what the artist sees
+            w.start_agent_link(ui_input=args.agent_input)  # Claude or Hermes, through orrunfx-mcp, now edit what the artist sees
         except OSError as e:  # no local socket: the app still works, agents get a headless scene
             print(f"agent link not started: {e}", file=sys.stderr)
     if args.shading:

@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QAbstractButton,
     QAbstractSlider,
     QAbstractSpinBox,
+    QGraphicsView,
     QApplication,
     QComboBox,
     QLabel,
@@ -142,6 +143,52 @@ def _menu_lines(menu: QMenu, root: QWidget | None = None) -> list[str]:
     return out
 
 
+def _graph_lines(view, root: QWidget | None, depth: int) -> list[str]:
+    """Nodes in a graph view (items with a ``node`` dict): title, type, flags, where to click them."""
+    out = ["  " * depth + f"graph {_clip(view.objectName() or type(view).__name__)!r}"]
+    vis = view.viewport().rect()
+    for item in view.items():
+        node = getattr(item, "node", None)
+        if not isinstance(node, dict) or not item.isVisible() or item.parentItem() is not None:
+            continue
+        c = view.mapFromScene(item.sceneBoundingRect().center())
+        if not vis.contains(c):
+            continue
+        flags = [k for k in ("display", "bypass", "template") if node.get(k)]
+        if item.isSelected():
+            flags.append("selected")
+        line = "  " * (depth + 1) + f"node {_clip(node.get('title') or node.get('name') or '')!r}"
+        if node.get("type"):
+            line += f" ({_clip(node['type'])})"
+        if flags:
+            line += " [" + ",".join(flags) + "]"
+        if root is not None:
+            g = view.viewport().mapToGlobal(c) - root.mapToGlobal(root.rect().topLeft())
+            line += f" @{g.x()},{g.y()}"
+        out.append(line)
+    return out if len(out) > 1 else out[:1] + ["  " * (depth + 1) + "(no nodes in view)"]
+
+
+def _list_popup_lines(popup: QWidget, root: QWidget | None) -> list[str]:
+    """An open drop-down list (a combo box's choices): its rows, the current one marked, with @x,y when asked."""
+    from PySide6.QtWidgets import QAbstractItemView
+
+    out: list[str] = []
+    for view in popup.findChildren(QAbstractItemView):
+        if not view.isVisible() or view.model() is None:
+            continue
+        model, cur = view.model(), view.currentIndex()
+        for r in range(min(model.rowCount(), 60)):
+            idx = model.index(r, view.modelColumn() if hasattr(view, "modelColumn") else 0)
+            line = f"  item {_clip(idx.data() or '')!r}" + (" [current]" if idx == cur else "")
+            rect = view.visualRect(idx)
+            if root is not None and rect.isValid() and view.viewport().rect().intersects(rect):
+                g = view.viewport().mapToGlobal(rect.center()) - root.mapToGlobal(root.rect().topLeft())
+                line += f" @{g.x()},{g.y()}"
+            out.append(line)
+    return out
+
+
 def dump(root: QWidget, max_lines: int = 400, coords: bool = False) -> dict:
     """Visible widgets under root grouped by their panel, plus open popups and the focused widget."""
     lines: list[str] = [f"window {_clip(root.windowTitle())!r} {root.width()}x{root.height()}"]
@@ -153,6 +200,10 @@ def dump(root: QWidget, max_lines: int = 400, coords: bool = False) -> dict:
             if not child.isVisible() or len(lines) >= max_lines:
                 continue
             name = child.objectName()
+            if isinstance(child, QGraphicsView):  # the node graph: its nodes are items, not widgets
+                lines.extend(_graph_lines(child, root if coords else None, depth)[: max(0, max_lines - len(lines))])
+                seen += 1
+                continue
             if isinstance(child, QTreeWidget | QListWidget):  # rows, named or not (before the panel rule)
                 lines.extend(_row_lines(child, root if coords else None, depth)[: max(0, max_lines - len(lines))])
                 seen += 1
@@ -182,6 +233,7 @@ def dump(root: QWidget, max_lines: int = 400, coords: bool = False) -> dict:
         lines += _menu_lines(popup, root if coords else None)
     elif popup is not None:
         lines.append(f"popup {popup.metaObject().className()} {_clip(popup.objectName())!r}")
+        lines += _list_popup_lines(popup, root if coords else None)
     modal = app.activeModalWidget() if app else None
     if modal is not None and modal is not root:
         lines.append(f"dialog {_clip(modal.windowTitle() or modal.objectName())!r} is open")

@@ -126,3 +126,27 @@ Hermes and Qwen: run the same job by hand through Hermes, save the scene, then g
 - an agent builds and runs the gate scene through MCP alone, and the light box ends up above the neutral one, which is above the heavy one.
 
 End-to-end runs with a real local agent (Hermes above) are done by hand on Obelisk for now.
+
+## Hands-on AI judges: mouse, keyboard and the real GPU
+
+`orrunfx-judge` lets an AI judge use the real app the way a person does, on any OS and on the real GPU
+(the owner's 4090 included). Each judge gets a seat N with its own app process, preferences, autosave, live
+link file, log and pictures under `ORRUNFX_JUDGE_DIR` (default `<temp>/orrunfx-judges/dN`), so several judges
+work side by side on one PC.
+
+```
+orrunfx-judge 3 start [--scene F] [--size 1920x1080] [--shading matcap:Clay] [--fresh]
+orrunfx-judge 3 dump                       # the visible UI as text, each widget with its @x,y click point
+orrunfx-judge 3 shot NAME [--width 1024]   # the whole window, open menus and popups drawn in
+orrunfx-judge 3 click X Y | dclick X Y | rclick X Y | hover X Y | drag X1 Y1 X2 Y2 [left|right|middle]
+orrunfx-judge 3 key ctrl+k | type some text | scroll X Y up|down [N] | resize W H | wait S
+orrunfx-judge 3 call TOOL '{"json": "args"}'   # any agent tool on the open scene, timed
+orrunfx-judge 3 stats | status | tools | stop  # app memory, GPU use and memory
+```
+
+The app starts with `--agent-input`, which adds the `ui_click`, `ui_hover`, `ui_drag`, `ui_scroll`, `ui_key`,
+`ui_type`, `ui_resize` and `ui_shot` tools to its live link (`app/ui_input.py`). Input enters through Qt's own
+input path, so menus, popups, hover, tooltips, shortcuts and drag thresholds behave as for a person. Points are
+window pixels, the ones `dump_ui` prints after `@`. Nothing moves the PC's real cursor and the window does not
+have to be in front: menus the app opens "at the cursor" (Shift+A, Z) open at the judge's own pointer. Without
+`--agent-input` none of these tools exist, so an ordinary agent never clicks around the artist's window.
