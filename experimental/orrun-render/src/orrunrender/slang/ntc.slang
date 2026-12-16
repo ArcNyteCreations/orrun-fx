@@ -26,7 +26,7 @@ float ntc_sigmoid(float a) { return 1.0 / (1.0 + exp(-a)); }
 // outputs): one hidden array live, not two.
 public void ntc_mlp_plain(int w0, float f[NTC_IN], out float o[NTC_OUT])
 {
-    float h1[NTC_H];
+    float h1[NTC_H] = {};
     [loop]
     for (int j = 0; j < NTC_H; j++)
     {
@@ -52,8 +52,21 @@ public void ntc_mlp_plain(int w0, float f[NTC_IN], out float o[NTC_OUT])
 }
 
 // MLP on cooperative vectors (tensor cores; the 4090 run: 0.13-0.30 ns a sample). Only linked where the device has
-// them (field.slang NTC_MODE 2): a program for a device without them never reaches this code.
+// them (field.slang NTC_MODE 2): a program for a device without them never reaches this code. Cooperative vectors
+// are SPIR-V only here: other targets (the D3D12 portability check) get the plain loops, as the link-time constant
+// is folded after the target's capability check.
 public void ntc_mlp_coop(int w0, float f[NTC_IN], out float o[NTC_OUT])
+{
+    __target_switch
+    {
+    case spirv:
+        ntc_mlp_coop_spirv(w0, f, o);
+    default:
+        ntc_mlp_plain(w0, f, o);
+    }
+}
+
+void ntc_mlp_coop_spirv(int w0, float f[NTC_IN], out float o[NTC_OUT])
 {
     CoopVec<half, NTC_IN> x;
     [unroll]

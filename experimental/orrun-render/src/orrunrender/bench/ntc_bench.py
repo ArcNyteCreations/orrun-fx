@@ -266,7 +266,10 @@ def run(kind: str, out: Path, settings=None, spp: int = 256, res: int = 768, log
                                  ("closeup_neural", FilmRenderer, {"textures": "neural"}, "closeup")):
         try:
             with cls(scene(bs, res, res, view), "vulkan", ntc_settings=settings, **kw) as rr:
-                imgs[label] = rr.render(spp, seed=3)
+                img = rr.render(spp, seed=3)
+                if not np.isfinite(img).all() or not img.any():
+                    raise RuntimeError("the render came back blank or not finite (GPU reset?)")
+                imgs[label] = img
                 row[f"{label}_scene_mb"] = round(rr.nbytes / 2**20, 2)
                 row[f"{label}_ntc_mode"] = rr.ntc_mode
             M.write_png(out / f"ntc_{kind}_{label}.png", M.to_srgb8(imgs[label]))
