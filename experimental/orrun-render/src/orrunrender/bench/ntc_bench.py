@@ -235,6 +235,11 @@ def run(kind: str, out: Path, settings=None, spp: int = 256, res: int = 768, log
     from ..slang.renderer import make_device
 
     row: dict = {"store": kind}
+    try:  # metrics.flip gives None without it: say why, so the gate's message names the cause
+        import flip_evaluator  # noqa: F401, PLC0415
+    except ImportError as e:
+        row["flip_missing"] = f"{type(e).__name__}: {e}"
+        log(f"FLIP unavailable: {row['flip_missing']}")
     t0 = time.perf_counter()
     bs = make_store(kind, per_cell)
     row["bricks"], row["tiles"] = len(bs.levels[0]), int(bs.levels[0].ntiles)
@@ -266,7 +271,10 @@ def run(kind: str, out: Path, settings=None, spp: int = 256, res: int = 768, log
                                  ("closeup_neural", FilmRenderer, {"textures": "neural"}, "closeup")):
         try:
             with cls(scene(bs, res, res, view), "vulkan", ntc_settings=settings, **kw) as rr:
-                imgs[label] = rr.render(spp, seed=3)
+                img = rr.render(spp, seed=3)
+                if not np.isfinite(img).all() or not img.any():
+                    raise RuntimeError("the render came back blank or not finite (GPU reset?)")
+                imgs[label] = img
                 row[f"{label}_scene_mb"] = round(rr.nbytes / 2**20, 2)
                 row[f"{label}_ntc_mode"] = rr.ntc_mode
             M.write_png(out / f"ntc_{kind}_{label}.png", M.to_srgb8(imgs[label]))
