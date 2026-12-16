@@ -3,9 +3,8 @@ hand branch): the rest hand's skin store and the index fingertip's hero store (s
 rendered by the Slang film renderer with biophysical skin under a key light, a fill and a dim sky. The look check
 for the judges; no gate.
 
-The branch predates the Slang film renderer on main, so the script first lays main's renderer
-(experimental/orrun-render) over the checkout; the hand, its skin field and the recipe stay the branch's.
-Writes PNGs to slang-out/ (the workflow uploads it). Args (optional): px spp.
+Writes PNGs to slang-out/ (the workflow uploads it) and prints each
+PNG into the log as base64 between PICTURE-BEGIN/END lines. GROWN_FILM_CHUNK: spp per dispatch (default 4). Args (optional): px spp.
 """
 
 from __future__ import annotations
@@ -21,21 +20,23 @@ ROOT = Path(__file__).resolve().parents[4]
 OUT = ROOT / "slang-out"
 
 
-def overlay_main_renderer() -> None:
-    if os.environ.get("GROWN_FILM_NO_OVERLAY"):
-        return
-    subprocess.run(["git", "fetch", "-q", "--depth", "1", "origin", "main"], cwd=ROOT, check=True)
-    subprocess.run(["git", "checkout", "FETCH_HEAD", "--", "experimental/orrun-render"], cwd=ROOT, check=True)
-    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--no-deps", "-e", str(ROOT / "packages/splatchar")],
-                   check=True)
-    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "scipy"], check=True)  # the hand and its stores
+def install_extras() -> None:
+    """The pod's venv has the renderer only: the hand and its stores need scipy."""
+    try:
+        import scipy  # noqa: F401
+    except ImportError:
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "scipy"], check=True)
 
 
 def main() -> None:
     px = int(sys.argv[1]) if len(sys.argv) > 1 else 1024
     spp = int(sys.argv[2]) if len(sys.argv) > 2 else 256
-    overlay_main_renderer()
-    sys.path[:0] = [str(ROOT / "src"), str(ROOT / "experimental/orrun-render/src"), str(ROOT / "packages/splatchar/src")]
+    install_extras()
+    sys.path[:0] = [
+        str(ROOT / "src"),
+        str(ROOT / "experimental/orrun-render/src"),
+        str(ROOT / "packages/splatchar/src"),
+    ]
     import numpy as np
     from orrunfx.character import grown_bench, recipe_maps as RM, stores as S
     from orrunfx.character import grown_hand as G
@@ -88,12 +89,28 @@ def main() -> None:
             t = time.time()
             r = FilmRenderer(s)
             try:
-                r.render(spp, seed=1)
-                img = np.clip(r.image("srgb"), 0.0, 1.0)
+                r.render(spp, seed=1, chunk=CHUNK)
+                raw = np.asarray(r.image("srgb"), np.float64)
             finally:
                 r.close()
+        bad = int((~np.isfinite(raw)).sum())
+        img = np.clip(np.nan_to_num(raw), 0.0, 1.0)
         write_png(OUT / f"{name}.png", img)
-        print(name, px, "px", spp, "spp", round(time.time() - t, 1), "s", flush=True)
+        print(
+            name,
+            px,
+            "px",
+            spp,
+            "spp",
+            round(time.time() - t, 1),
+            "s",
+            "mean",
+            round(float(img.mean()), 4),
+            "non-finite",
+            bad,
+            flush=True,
+        )
+        _log_picture(name)
 
     d = -(0.75 * w + 0.5 * v + 0.35 * u)
     d /= np.linalg.norm(d)
@@ -103,6 +120,20 @@ def main() -> None:
     for name, dd in (("grown_hand_back", ax[2] + 0.3 * ax[1]), ("grown_hand_palm", -ax[2] + 0.3 * ax[1])):
         dd = dd / np.linalg.norm(dd)
         shoot(name, hand, xf_h, c_hand - dd * 0.6, c_hand, ax[0], np.degrees(2 * np.arctan(0.55 * size / 0.6)))
+
+
+CHUNK = int(os.environ.get("GROWN_FILM_CHUNK", "4"))
+
+
+def _log_picture(name: str) -> None:
+    """Print the PNG into the job log as base64 (artifact downloads are not reachable from every agent)."""
+    import base64
+
+    data = base64.b64encode((OUT / f"{name}.png").read_bytes()).decode()
+    print(f"PICTURE-BEGIN {name}", flush=True)
+    for i in range(0, len(data), 4000):
+        print(data[i : i + 4000])
+    print(f"PICTURE-END {name}", flush=True)
 
 
 if __name__ == "__main__":
