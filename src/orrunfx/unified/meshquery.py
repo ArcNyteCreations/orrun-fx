@@ -271,12 +271,12 @@ class _Twin:
     LEAF = 8
 
     def __init__(self, V: np.ndarray, T: np.ndarray):
-        from scipy.spatial import cKDTree
+        from scipy.spatial import KDTree
 
         self.V, self.T = V, T
         self.nrm = meshsdf.pseudonormals(V, T)
         self.a, self.b, self.c = V[T[:, 0]], V[T[:, 1]], V[T[:, 2]]
-        self.vtree = cKDTree(V)
+        self.vtree = KDTree(V)
         # each corner's triangles (CSR): the nearest corner's triangles give a tight first bound
         own = T.ravel()
         o = np.argsort(own, kind="stable")
