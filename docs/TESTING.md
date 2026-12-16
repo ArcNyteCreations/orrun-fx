@@ -154,8 +154,9 @@ below 80% (measured without the ZOZO, Blender and GPU jobs, which test their cod
 CI should not need a person, or a Claude thread, to nurse it. What does the nursing instead:
 
 - **Every job has `timeout-minutes`** (about 2-3x its usual time), and every CPU/GPU test run has
-  pytest-timeout (10 minutes per test, thread method), so a hang fails with the stuck test's stack instead of
-  holding a runner for hours. On the PC the Windows CPU job hides the RTX 4090 (`CUDA_VISIBLE_DEVICES=-1`) so
+  pytest-timeout (10 minutes per test, thread method), so a hang fails instead of holding a runner for hours.
+  The stuck test's stack comes from pytest's `faulthandler_timeout` (570 s, in pyproject.toml): under xdist,
+  pytest-timeout kills the worker and its own stack dump is lost ("worker crashed", "node down"). On the PC the Windows CPU job hides the RTX 4090 (`CUDA_VISIBLE_DEVICES=-1`) so
   its workers never open CUDA contexts beside the GPU runner's job.
 - **One rerun of a failed test** (pytest-rerunfailures, `--reruns 1`). A test that fails and then passes is
   reported as a `flaky test` warning on the job.
