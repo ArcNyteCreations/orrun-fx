@@ -611,6 +611,7 @@ class FilmRenderer(SlangRenderer):
     # -- results ----------------------------------------------------------------------------------------------------
     def clear(self) -> None:
         super().clear()
+        self._guides = None  # a new camera or scene needs new denoiser guides
         if getattr(self, "use_passes", 0) and hasattr(self, "bufs"):
             for k in ("g_passes", "g_lg"):
                 b = self.bufs[k]
@@ -639,6 +640,22 @@ class FilmRenderer(SlangRenderer):
 
     def image(self, space: str = "srgb") -> np.ndarray:
         return self._space(super().image().astype(np.float64), space, self.spectral)
+
+    _guides: tuple[np.ndarray, np.ndarray] | None = None
+
+    def denoised(self, space: str = "srgb", quality: str = "high", guide_spp: int = 16,
+                 device: str = "default") -> np.ndarray:
+        """The running mean through Open Image Denoise (``orrunrender.oidn``, the ``oidn`` component), guided by
+        the first hit's albedo and normal (``guide_spp`` first-hit samples a pixel, made once per camera). Raises
+        ``oidn.DenoiseError`` when the library is missing. ``quality``: high (finals), balanced or fast."""
+        from .. import oidn
+        from .aov import denoise_features
+
+        if self._guides is None:
+            self._guides = denoise_features(self, guide_spp)
+        alb, nrm = self._guides
+        out = oidn.denoise(self.image("srgb"), alb, nrm, hdr=True, quality=quality, device=device)
+        return self._space(out.astype(np.float64), space)
 
     @staticmethod
     def _space(img: np.ndarray, space: str, xyz: bool = False) -> np.ndarray:

@@ -481,3 +481,38 @@ url = "https://api.nuget.org/v3-flatcontainer/silk.net.vulkan.loader.native/2025
 sha256 = "33811c05ab0bcba632ad38abba459b0d72d6e58859342e0782d011863dde07d1"
 size = 1354627
 extract = { strip = "runtimes/win-x64/native/", keep = ["vulkan-1.dll"] }
+
+[[component]]
+id = "oidn"
+name = "Intel Open Image Denoise"
+purpose = "Denoises film renders, so a clean picture needs a few dozen samples a pixel instead of hundreds."
+group = "Interface"
+product = "orrun-fx"
+required = true
+version = "2.5.1"
+licence = "Apache-2.0"
+licence_url = "https://github.com/RenderKit/oidn/blob/master/LICENSE.txt"
+homepage = "https://www.openimagedenoise.org"
+redistribute = true
+# inside the installer: the core, the CPU device and the CUDA (NVIDIA) and HIP (AMD) GPU devices. The SYCL device
+# (Intel GPUs) needs 30 MB of oneAPI runtime more, so Intel GPUs denoise on the CPU for now.
+bundle = true
+platforms = ["windows", "linux"]
+source = "url"
+dest = "{components}/oidn/2.5.1"
+env = { ORRUNFX_OIDN_DIR = "{dest}" }
+modules = ["orrunrender.oidn"]
+
+[[component.files]]
+url = "https://github.com/RenderKit/oidn/releases/download/v2.5.1/oidn-2.5.1.x64.windows.zip"
+sha256 = "f11f91bc072a5e3a564515724cb72ab8fcfbc445c84a84c197ff9b16cc01396f"
+size = 56619412
+platforms = ["windows"]
+extract = { strip = "oidn-2.5.1.x64.windows/bin/", keep = ["OpenImageDenoise.dll", "OpenImageDenoise_core.dll", "OpenImageDenoise_device_cpu.dll", "OpenImageDenoise_device_cuda.dll", "OpenImageDenoise_device_hip.dll", "tbb12.dll"] }
+
+[[component.files]]
+url = "https://github.com/RenderKit/oidn/releases/download/v2.5.1/oidn-2.5.1.x86_64.linux.tar.gz"
+sha256 = "743c3e2aff8c220d5d70fe6cb970fb3d36f2702d2693c61d1d148e404cf37cd6"
+size = 66613458
+platforms = ["linux"]
+extract = { strip = "oidn-2.5.1.x86_64.linux/lib/", keep = ["libOpenImageDenoise.so*", "libOpenImageDenoise_core.so*", "libOpenImageDenoise_device_cpu.so*", "libOpenImageDenoise_device_cuda.so*", "libOpenImageDenoise_device_hip.so*", "libtbb.so*"] }

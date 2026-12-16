@@ -437,3 +437,27 @@ def test_film_sliced_dispatches_match_one_submission():
     big.slice_s = 60.0  # whole frames, then up to chunk samples a dispatch
     assert np.allclose(big.render(6, seed=3, chunk=4), want, rtol=1e-4, atol=1e-6)
     assert big._slice == (32 * 32, 4)
+
+
+def test_film_denoised_with_oidn_is_nearer_the_converged_picture():
+    """Film mode's denoiser (Open Image Denoise, the ``oidn`` component; CI installs it): 4 spp denoised is much
+    nearer a 256 spp render than 4 spp raw, keeps the mean (no energy lost), and its guides are sane."""
+    from orrunrender import oidn
+    from orrunrender.bench import scenes as S
+    from orrunrender.slang import FilmRenderer
+
+    if not oidn.available():
+        if os.environ.get("CI"):
+            pytest.fail(f"CI must install the oidn component: {oidn.why_not()}")
+        pytest.skip(oidn.why_not() or "no Open Image Denoise")
+    ref = FilmRenderer(S.cornell(96, 96, 4), "vulkan")
+    want = ref.render(256, seed=1).astype(np.float64)
+    r = FilmRenderer(S.cornell(96, 96, 4), "vulkan", device=ref.dev)
+    raw = r.render(4, seed=2).astype(np.float64)
+    den = r.denoised().astype(np.float64)
+    alb, nrm = r._guides
+    assert alb.shape == nrm.shape == (96, 96, 3) and 0.0 <= alb.min() and alb.max() <= 1.0
+    assert np.abs(np.linalg.norm(nrm, axis=-1)).max() <= 1.0 + 1e-4
+    e_raw, e_den = np.abs(raw - want).mean(), np.abs(den - want).mean()
+    assert e_den < 0.6 * e_raw, (e_raw, e_den)  # measured 0.48; the 256 spp reference's own noise is ~0.2 of raw
+    assert abs(den.mean() - want.mean()) < 0.05 * want.mean()
