@@ -33,7 +33,8 @@ from typing import Any, Callable
 from orrunfx.cloud.runpod import RunPodClient, RunPodError, _urllib_transport
 
 RUNPOD_GPU_LIMIT = 8  # RunPod's own per-account concurrency limit (GPU_CONCURRENCY_EXCEEDED)
-LABEL = re.compile(r"^runpod-(\d+)-(\d+)$")
+# runpod-<run id>-<attempt>, or runpod-<run id>-<attempt>p<part> for a gpu-tests run split over pods
+LABEL = re.compile(r"^runpod-(\d+)-(\d+)(?:p\d+)?$")
 DONE_STATUSES = {"EXITED", "TERMINATED", "DEAD"}
 
 
@@ -79,17 +80,19 @@ def reap(client: RunPodClient, repo: str, run_status: Callable[[int], str | None
 
 def wait_for_slot(client: RunPodClient, repo: str, run_status: Callable[[int], str | None], cap: int,
                   wait_minutes: float, sleep=time.sleep, clock=time.monotonic,
-                  log=lambda m: print(m, file=sys.stderr)) -> int:
-    """Reap, then wait until fewer than `cap` pods are active. Returns the active count when a slot is free."""
+                  log=lambda m: print(m, file=sys.stderr), need: int = 1) -> int:
+    """Reap, then wait until `need` more pods fit under `cap` (a split gpu-tests run starts several at once).
+    Returns the active count when they do."""
+    need = max(1, min(need, cap))
     deadline = clock() + wait_minutes * 60
     while True:
         reap(client, repo, run_status, log)
         n = len(active(list_pods(client)))
-        if n < cap:
+        if n + need <= cap:
             return n
         if clock() >= deadline:
             raise RunPodError(f"all {cap} pod slots stayed busy for {wait_minutes:g} minutes")
-        log(f"{n} of {cap} pods busy; waiting for a slot")
+        log(f"{n} of {cap} pods busy; waiting for {need} free slot(s)")
         sleep(60)
 
 
@@ -98,6 +101,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--repo", required=True)
     ap.add_argument("--cap", type=int, default=int(os.environ.get("ORRUNFX_POD_CAP", RUNPOD_GPU_LIMIT)))
     ap.add_argument("--wait-minutes", type=float, default=30)
+    ap.add_argument("--need", type=int, default=1, help="pods this run is about to start (one per part)")
     ap.add_argument("--reap-only", action="store_true")
     a = ap.parse_args(argv)
     key = os.environ.get("RUNPOD_API_KEY", "")
@@ -111,7 +115,7 @@ def main(argv: list[str] | None = None) -> int:
         if a.reap_only:
             reap(client, a.repo, status)
         else:
-            n = wait_for_slot(client, a.repo, status, a.cap, a.wait_minutes)
+            n = wait_for_slot(client, a.repo, status, a.cap, a.wait_minutes, need=a.need)
             print(f"{n} of {a.cap} pod slots in use; starting", file=sys.stderr)
     except (RunPodError, urllib.error.URLError, OSError) as e:
         if "slots stayed busy" in str(e):

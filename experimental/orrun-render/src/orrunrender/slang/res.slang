@@ -24,7 +24,15 @@ struct InstInfo
     float4 w2o0;      // world -> local, rows
     float4 w2o1;
     float4 w2o2;
-    int4 fx;          // x = its own instance number (FR6 float channel rows in g_f_r / g_f_t0), yzw spare
+    int4 fx;          // x = its own instance number (FR6 float channel rows in g_f_r / g_f_t0), y = its store's neural
+                      // texture model + 1 (0 = texel tiles; ntc.slang), zw spare
+};
+
+struct NtcInfo        // neural texture tier (ntc.py): one store's model
+{
+    int4 res;         // latent grid resolution per tile, grids 0-2 (w spare)
+    int4 lat;         // first nibble of each grid's latents in g_ntc_lat
+    int4 w;           // x: first half of its MLP in g_ntc_w (ntc.slang layout); yzw spare
 };
 
 struct PMat
@@ -39,7 +47,7 @@ struct PMat
     float coat_ior;
     float sheen_w;
     float sheen_rough;
-    float pad0;
+    float thin;      // OpenPBR thin_walled (film mode): transmission passes straight through, shadows too
     float pad1;
 };
 
@@ -121,6 +129,9 @@ struct SceneRes
     StructuredBuffer<half> g_tex_rm;
     StructuredBuffer<half> g_tex_ao;
     StructuredBuffer<half> g_tex_nrm;
+    StructuredBuffer<NtcInfo> g_ntc;    // neural texture tier: per model (InstInfo.fx.y - 1)
+    StructuredBuffer<uint> g_ntc_lat;   // 4-bit latents, 8 a word
+    StructuredBuffer<half> g_ntc_w;     // MLP weights and biases
     int g_smooth;
     float g_seam;
     int g_ao;
@@ -202,6 +213,7 @@ struct SceneRes
     RWStructuredBuffer<float4> g_passes;
     RWStructuredBuffer<float4> g_lg;
     int g_use_passes;
+    int g_thin;                           // film: some Principled material is thin-walled and transmissive
     // FR8 strands (strands.slang): round-cone pieces in their own TLAS (one identity instance of their BLAS)
     RaytracingAccelerationStructure g_hair_tlas;
     int g_n_pieces;                     // 0 = no strands (the TLAS then holds one masked-off dummy)

@@ -126,6 +126,20 @@ set them to Disabled to keep the watchdog from starting them again.
 - pull requests with the `gpu` label
 - by hand: Actions -> gpu-tests -> Run workflow (GPU type and deadline are inputs)
 
+**What a run tests, and on how many GPUs** (owner 2026-12-16; `src/orrunfx/cloud/gpu_plan.py`). A pull request
+runs only the GPU tests its change can reach, with the CPU jobs' test impact selection (`orrunfx.cloud.impact`,
+the map main's nightly writes); a change that reaches none starts no GPU at all, and shared files, unmapped files
+or the GPU job's own wiring run everything. Pushes to main, the nightly and hand-started runs run everything. A
+run is then split over parallel 4090 pods, whole test modules per pod balanced by main's measured times
+(`ORRUNFX_SHARD`): 3 pods for the whole suite or 120+ test files, 2 for 25-119, 1 below that. A full run that took
+40-50 min on one 4090 takes about a third of that per pod plus a few minutes' start-up, for about the same money
+(pods bill by the minute and each stops when its part ends). The Phase-1 gate and NeDO run on part 1, ZOZO on the
+last part (on a PR only when cloth or solver tests are selected). Each part posts its own `gpu / gpu-tests part k/n`
+status. The local 4090 is one machine, so a run there is never split; a PR run worth splitting goes to pods even
+when it is free (a thread waits on it), while pushes to main still use the free 4090 first. The nightly stays one
+job (its extreme tests, repeats and look stills run in order). The pod guard waits until all of a run's pods fit
+under RunPod's 8-GPU account limit before starting them.
+
 ## Which GPU a job gets
 
 Tora's rules (December 2026): only big renders, expected to run longer than 30 minutes, wait for the
@@ -147,6 +161,15 @@ free local 4090. Nothing else waits for it.
   secure cloud, then a community-cloud 4090, then an L40S ($1.09/h, about 5 cents more per 30-minute run)
   only when no 4090 is free anywhere (Tora, 2026-12-12). A card chosen by hand or by `pick-gpu` is never
   swapped. If nothing starts, the CI doctor re-runs the run once (docs/TESTING.md "Self-healing CI").
+- `slang-render` follows the same rule (target `auto`, the default and every push / PR run): Obelisk when
+  idle, else its own Linux 4090 pod, which skips the Windows-only parts (Qt surface, D3D12, frozen app). Use
+  target `obelisk` for those; it waits for the PC. `vk-viewport` always runs on Obelisk (real Windows window).
+- A job queued for Obelisk while it runs nothing for 25 minutes (switched off, paused, power cut) is moved to a
+  pod by the CI doctor (docs/TESTING.md "Self-healing CI").
+- Why not cheaper or older cards (2026-12-16): the speed limits (renderer 13 ms at 1080p, sim ms/frame) were set
+  on a 4090, big-scene tests need its 24 GB, and a `gpu-tests` run takes 40-50 min on a 4090, so a card half as
+  fast runs past the 60-minute pod deadline and the 75-minute job limit. RunPod lists no 4080 or 5080; an RTX
+  A5000 ($0.27/h) or 3090 ($0.50/h) would cost about the same per run as a 4090 ($0.89/h) and finish later.
 - Routing code: `pick_target` and `pick_gpu` in `src/orrunfx/cloud/runpod.py`.
 
 ## Safety rails

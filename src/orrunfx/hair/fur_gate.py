@@ -56,7 +56,7 @@ def run(fibres: int | None = None, guides_n: int = 20_000, seed: int = 0, voxel:
     from .fur import _device
 
     dev = _device(device)
-    on_gpu = dev is not None and dev.startswith("cuda")
+    on_gpu = dev == "gpu"
     fibres = fibres or (2_000_000 if on_gpu else 200_000)
     res: dict = {"device": dev or "numpy", "fibres": fibres, "guides": guides_n}
     V, F = creature_mesh(voxel)
@@ -117,13 +117,9 @@ def run(fibres: int | None = None, guides_n: int = 20_000, seed: int = 0, voxel:
     for i in range(6):
         sway = 0.002 * np.sin(i) * np.linspace(0, 1, g0.shape[1])[None, :, None]
         gp = g0 + sway * np.array([1.0, 0.0, 0.0])
-        if on_gpu:
-            import warp as wp
-
-            wp.synchronize()
+        if on_gpu:  # make_device waits for the GPU (it reads back the count)
             t0 = time.perf_counter()
             maker.make_device(V, gp)
-            wp.synchronize()
         else:
             t0 = time.perf_counter()
             maker.make(V, gp)
@@ -165,7 +161,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--fibres", type=int, default=None)
     ap.add_argument("--guides", type=int, default=20_000)
-    ap.add_argument("--device", default=None, help="numpy, cpu or cuda (default: CUDA if present, else numpy)")
+    ap.add_argument("--device", default=None, help="numpy or gpu (default: a hardware Vulkan GPU if present, else numpy)")
     ap.add_argument("--json", default=None)
     a = ap.parse_args(argv)
     res = run(a.fibres, a.guides, device=a.device)

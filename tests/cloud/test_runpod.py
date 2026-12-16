@@ -10,6 +10,12 @@ from orrunfx.cloud import runpod
 from orrunfx.cloud.runpod import RunPodClient, RunPodError
 
 
+@pytest.fixture(autouse=True)
+def _first_attempt(monkeypatch):
+    """CI re-runs of this job set GITHUB_RUN_ATTEMPT > 1, which sends every short pick to a pod."""
+    monkeypatch.delenv("GITHUB_RUN_ATTEMPT", raising=False)
+
+
 class FakeTransport:
     def __init__(self, *responses):
         self.responses = list(responses)
@@ -502,3 +508,19 @@ def test_runner_checks_stop_early_and_list_each_runs_jobs_once():
     jobs_reads = [u for u in calls if "/jobs" in u]
     assert len(jobs_reads) == len(set(jobs_reads)) == 5  # each run's jobs fetched once
     runpod._JOBS_SEEN.clear()
+
+
+def test_a_re_run_never_goes_back_to_the_local_gpu(monkeypatch, capsys):
+    """The CI doctor re-runs GPU jobs stuck on an Obelisk that runs nothing; Obelisk may still say it is free."""
+    monkeypatch.setenv("GH_RUNNER_PAT", "p")
+    monkeypatch.setenv("RUNPOD_API_KEY", "k")
+    monkeypatch.setattr(runpod, "local_runner_free", lambda *a, **k: True)
+    monkeypatch.setattr(runpod, "local_queue", lambda *a, **k: 0)
+    assert runpod.main(["pick", "--repo", "o/r", "--local-label", "local-gpu", "--kind", "short"]) == 0
+    assert capsys.readouterr().out.strip() == "local"
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")
+    assert runpod.main(["pick", "--repo", "o/r", "--local-label", "local-gpu", "--kind", "short"]) == 0
+    assert capsys.readouterr().out.strip() == "cloud"
+    monkeypatch.setenv("RUNPOD_API_KEY", "")  # no pod possible: the local GPU after all
+    runpod.main(["pick", "--repo", "o/r", "--local-label", "local-gpu", "--kind", "short"])
+    assert capsys.readouterr().out.strip() == "local"

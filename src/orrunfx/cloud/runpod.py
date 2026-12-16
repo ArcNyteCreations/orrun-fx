@@ -377,6 +377,14 @@ def job_kind(render_minutes: float | None = None) -> str:
     return "short"
 
 
+def retried_run() -> bool:
+    """True in a re-run (GITHUB_RUN_ATTEMPT > 1)."""
+    try:
+        return int(os.environ.get("GITHUB_RUN_ATTEMPT", "1")) > 1
+    except ValueError:
+        return False
+
+
 def pick_target(
     *,
     local_free: bool,
@@ -573,6 +581,12 @@ def main(argv: list[str] | None = None) -> int:
             except (RunPodError, OSError) as exc:
                 print(f"::warning::could not read the job queue ({exc}); assuming it is empty", file=sys.stderr)
         cloud_ready = bool(pat) and bool(os.environ.get("RUNPOD_API_KEY"))
+        if a.kind == "short" and cloud_ready and retried_run():
+            # a re-run: the CI doctor moved it off an Obelisk that ran nothing, or Obelisk dropped it (power cut,
+            # lost runner). Don't send it back there (2026-12-16).
+            print("::notice::re-run of this workflow: using a pod, not the local GPU", file=sys.stderr)
+            print("cloud")
+            return 0
         print(pick_target(local_free=free, cloud_ready=cloud_ready, gpus_needed=a.gpus, kind=a.kind,
                           local_online=online, local_queued=queued))
         return 0

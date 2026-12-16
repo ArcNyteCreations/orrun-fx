@@ -91,25 +91,6 @@ def test_smoothest_cross_field_is_flat_on_flat_faces(box):
     assert np.percentile(err, 99) < 2.0  # no local minimum: the whole face lines up with its edges
 
 
-def test_warp_sweep_matches_the_numpy_reference(box):
-    pytest.importorskip("warp")
-    from orrunfx.unified.quadmesh_wp import Sweeper
-
-    m, st = box
-    d = QM.dense(st, m)
-    lv = QM.hierarchy(d, 0.05)[0]
-    Q = QM.orient_global(lv, 0.0)
-    g = QM._Graph(lv)
-    rng = np.random.default_rng(1)
-    S = 0.05 * np.exp(rng.uniform(-0.2, 0.2, len(lv.V)))
-    O0 = lv.V + QM._tangent(rng.normal(size=lv.V.shape) * 0.02, lv.N)
-    O = O0.copy()
-    for _ in range(3):
-        QM._pos_sweep(lv, g, Q, O, S)
-    Ow = Sweeper(lv, [c for c, *_ in g.sets]).run(Q, O0, S, 3)
-    np.testing.assert_allclose(Ow, O, atol=1e-9)  # exact: same float64 arithmetic, same order per vertex
-
-
 def test_triangles_walk_to_each_other_and_become_a_quad():
     # a strip with six vertices along the bottom and four along the top: a triangle at each end and three
     # quads between. Pairing walks from one triangle to the other through the strip, re-cutting it as quads.

@@ -56,6 +56,8 @@ def material_from_look(m, working_space: str = "Rec709") -> Material:
             kw[k] = _rgb(d[k], working_space)
     if "coat_ior" in d:
         kw["coat_ior"] = float(d["coat_ior"])
+    if "thin_walled" in d:
+        kw["thin_walled"] = bool(d["thin_walled"])
     scale = float(d.get("subsurface_scale", 0.05))
     radius = tuple(max(float(r) * scale, 1e-6) for r in d.get("subsurface_radius", (1.0, 0.2, 0.1)))
     strength = float(d.get("emission_strength", 0.0))

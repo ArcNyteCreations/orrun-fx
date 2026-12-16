@@ -6,6 +6,18 @@ import pytest
 from orrunfx.hair import groom_gate
 
 
+def _gpu_or_skip(monkeypatch):
+    """The Slang growth kernel needs a Vulkan device (lavapipe will do: ORRUNFX_HAIR_GPU=1 forces it)."""
+    from orrunfx.core import vulkan_backend
+
+    try:
+        ok = vulkan_backend.pick().usable
+    except Exception:  # noqa: BLE001
+        ok = False
+    if not ok:
+        pytest.skip("no Vulkan device (install mesa-vulkan-drivers)")
+
+
 def test_groom_session_gate_small():
     res = groom_gate.run(fibres=5000)
     assert len(res["strokes"]) == 5
@@ -14,18 +26,18 @@ def test_groom_session_gate_small():
             assert ok, (name, res)
 
 
-def test_warp_growth_matches_numpy(monkeypatch):
+def test_gpu_growth_matches_numpy(monkeypatch):
     import numpy as np
 
     from orrunfx.hair import gate, kind
     from orrunfx.hair.grow import grow_paths
 
-    pytest.importorskip("warp")
+    _gpu_or_skip(monkeypatch)
     _V, _F, field, roots = gate.head_groom(400, 0)
     hair = kind("hair")
-    monkeypatch.setenv("ORRUNFX_HAIR_WARP", "0")
+    monkeypatch.setenv("ORRUNFX_HAIR_GPU", "0")
     a = grow_paths(roots, field, hair, length=0.15, length_jitter=0.0)
-    monkeypatch.setenv("ORRUNFX_HAIR_WARP", "1")
+    monkeypatch.setenv("ORRUNFX_HAIR_GPU", "1")
     b = grow_paths(roots, field, hair, length=0.15, length_jitter=0.0)
     tip = np.linalg.norm(a[:, -1] - b[:, -1], axis=1)
     assert np.median(tip) < 0.5e-3 and np.percentile(tip, 95) < 2e-3  # same field, float32 and exact distance
@@ -37,7 +49,7 @@ def test_groom_session_twenty_thousand_on_gpu():
     from orrunfx_testing import check_speed
 
     res = groom_gate.run(fibres=20_000)
-    assert res["device"] == "cuda"
+    assert res["device"] == "gpu"
     for name, ok in res["checks"].items():
         if name != "stroke updates fast":
             assert ok, (name, res)
@@ -45,18 +57,19 @@ def test_groom_session_twenty_thousand_on_gpu():
                 f"median stroke update {res['update_s'] * 1000:.0f} ms on 20k fibres (limit 100 ms)")
 
 
-def test_warp_growth_matches_numpy_past_an_open_edge(monkeypatch):
+def test_gpu_growth_matches_numpy_past_an_open_edge(monkeypatch):
     """Scales grown toward the edge of an open patch: past the edge the Warp path measured the Euclidean
-    distance to the edge as depth and lifted the tips a centimetre off the skin (gpu-tests, scale gate)."""
+    distance to the edge as depth and lifted the tips a centimetre off the skin (gpu-tests, scale gate); the Slang
+    kernel keeps that fix."""
     import numpy as np
 
     from orrunfx.core.commands import Engine
     from orrunfx.hair import Strands
 
-    pytest.importorskip("warp")
+    _gpu_or_skip(monkeypatch)
     out = {}
     for flag in ("0", "1"):
-        monkeypatch.setenv("ORRUNFX_HAIR_WARP", flag)
+        monkeypatch.setenv("ORRUNFX_HAIR_GPU", flag)
         e = Engine()
         e.create_node("grid", "body", {"size": [0.2, 0.2, 0], "rows": 41, "columns": 41})
         e.create_node("hair_roots", "roots", {"count": 300, "seed": 1, "even": True})

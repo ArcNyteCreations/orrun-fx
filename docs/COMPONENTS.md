@@ -30,17 +30,21 @@ else reads that list:
 | `font-rajdhani` | Rajdhani typeface (Medium, SemiBold, Bold; Indian Type Foundry), pinned google/fonts commit | Orrun FX labels, buttons and headings (the Gamma look) | OFL-1.1 | inside the installer; without it the app falls back to a system font | 1.2 MB |
 | `font-jetbrains-mono` | JetBrains Mono variable typeface, pinned google/fonts commit | Orrun FX numbers and readouts | OFL-1.1 | inside the installer; without it the app falls back to a system monospace font | 0.2 MB |
 | `mesa-llvmpipe` | Mesa 26.3.1 llvmpipe for Windows (pal1000/mesa-dist-win): software OpenGL 4.5, `opengl32.dll` + `libgallium_wgl.dll` | Orrun FX viewport on PCs without an OpenGL 3.3 driver (`app/soft_gl.py`; Qt's own `opengl32sw.dll` is Mesa 11.2 and gives only OpenGL 3.0) | MIT | inside the installer (Windows; the release is a BCJ2 .7z, so the store unpacks it with 7-Zip's program, which CI runners have) | 66 MB download, about 62 MB installed |
+| `mesa-lavapipe` | Mesa 26.3.1 lavapipe for Windows (pal1000/mesa-dist-win, same archive as `mesa-llvmpipe`): software Vulkan, `vulkan_lvp.dll` + `lvp_icd.x86_64.json` | the Slang renderer and the GPU sims (`orrunfx.simkit`) on PCs without a Vulkan driver; the loader adds it after the hardware drivers (`ORRUNFX_LAVAPIPE_ICD`, `orrunrender.slang.backend`) | MIT | inside the installer (Windows) | 66 MB download (shared with `mesa-llvmpipe`), about 56 MB installed |
+| `vulkan-loader` | Vulkan-Loader 1.4.336 for Windows, `vulkan-1.dll` (Silk.NET's NuGet build; Khronos publishes no Windows binaries) | `mesa-lavapipe` on PCs with no graphics driver at all, which also lack the loader every GPU driver installs; loaded only when Windows has none (`orrunfx.core.vulkan_backend`) | Apache-2.0 | inside the installer (Windows) | 1.4 MB download, 0.7 MB installed |
 
 Already inside the app or the add-on, so not in the list: Python, NVIDIA Warp, Newton, Qt, numpy, scipy,
-manifold3d (Apache-2.0, exact mesh cuts for fracture), OpenUSD (`usd-core`, Tomorrow Open Source Technology
+manifold3d (Apache-2.0, exact mesh cuts for fracture), SlangPy (`slangpy`, Apache-2.0, with the Slang compiler, Apache-2.0 WITH
+LLVM-exception; about 84 MB: Slang on Vulkan for the renderer, the sims' GPU kit and the mesh queries of
+`orrunfx.unified.meshquery`), OpenUSD (`usd-core`, Tomorrow Open Source Technology
 License 1.0, a modified Apache-2.0: writes the cache export as .usda or .usdc and reads USD files) and
 fTetWild (`pytetwild`, MPL-2.0, fills modeled cloth hardware with tetrahedra; frozen into `orrunfx.exe`), and InsideOut's Anny body data (Apache-2.0 code, CC0 data; it is baked
 into the InsideOut extension zip).
 
-Part of Orrun Render (`experimental/orrun-render`, the renderer moving into the app for rc.1), so not in the list:
-SlangPy (`slangpy`, Apache-2.0, with the Slang compiler, Apache-2.0 WITH LLVM-exception; about 84 MB), which compiles
-and runs the Slang renderer (`orrunrender.slang`) on Vulkan; the Vulkan driver comes with the graphics driver, and
-Mesa lavapipe (MIT) is the software fallback. It goes into `orrunfx.exe` with the renderer.
+The Slang renderer (`orrunrender.slang`, `experimental/orrun-render`) and the sims' GPU kit (`orrunfx.simkit`) run on
+SlangPy (above) on Vulkan; the Vulkan
+driver comes with the graphics driver, and Mesa lavapipe (`mesa-lavapipe` above on Windows) is the software
+fallback. It goes into `orrunfx.exe` with the renderer.
 
 Compiled into Orrun FX's own core, so not in the list: the Rust crates of the compiled core
 (`native/orrunfx-core`: PyO3, rayon, crc32fast, serde_json and sha2, MIT or Apache-2.0; rust-numpy, BSD-2-Clause; zstd, MIT, with the zstd C library, BSD-3-Clause). They are built into

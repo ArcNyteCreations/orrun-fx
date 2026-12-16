@@ -185,9 +185,8 @@ def main(out: Path) -> int:
     gates = {
         "swapchain": rep["present_mode"] == "swapchain",
         "rendered_1080p30": isinstance(rep.get("rendered"), dict) and (rep["rendered"].get("scene_ms") or 1e9) <= 33.3,
-        # every view: the glass as shipped (inline difference; the split stamps idle the GPU between submissions)
         # the glass's work at working clocks: in frame while Rendered keeps the GPU busy, and composed back to back
-        # in every view (an idle GPU runs Solid's and Lit's few ms of work at its lowest clock, which is not a cost)
+        # in every view after 200 untimed composes ramp the clocks (an idle GPU runs light views at its lowest clock)
         "glass_budget": _le(rep.get("rendered", {}).get("glass_inline_ms"), GT.BUDGET_MS)
         and all(_le(rep[k].get("glass_warm_ms"), GT.BUDGET_MS)
                 for k in ("solid", "lit", "rendered") if "error" not in rep.get(k, {})),
@@ -246,6 +245,8 @@ def click_test(app, win, pump) -> dict:
         return {"ok": None, "why": "SendInput is Windows only"}
     import ctypes
 
+    from PySide6.QtWidgets import QWidget
+
     u = ctypes.windll.user32
     desk = u.OpenInputDesktop(0, False, 0x0100)  # DESKTOP_SWITCHDESKTOP: fails on a locked or service desktop
     if not desk:
@@ -268,8 +269,17 @@ def click_test(app, win, pump) -> dict:
     u.mouse_event(0x0004, 0, 0, 0, 0)  # left up
     pump(0.5)
     fg = u.GetForegroundWindow() == int(win.winId())
+    from ctypes import wintypes
+
+    u.WindowFromPoint.restype = wintypes.HWND
+    u.WindowFromPoint.argtypes = [wintypes.POINT]
+    hit = u.WindowFromPoint(wintypes.POINT(x, y)) or 0
+    native = win.viewport.findChild(QWidget, "vkNativeSurface")
+    under = app.widgetAt(c)
     return {"ok": win.viewport.shading == "wire", "shading": win.viewport.shading, "at": [x, y], "foreground": fg,
-            "screen": [u.GetSystemMetrics(0), u.GetSystemMetrics(1)]}
+            "screen": [u.GetSystemMetrics(0), u.GetSystemMetrics(1)], "dpr": dpr,
+            "hit_hwnd": "top" if hit == int(win.winId()) else "native" if native and hit == int(native.winId())
+            else hex(hit), "qt_under": type(under).__name__ + ":" + (under.objectName() if under else "")}
 
 
 if __name__ == "__main__":

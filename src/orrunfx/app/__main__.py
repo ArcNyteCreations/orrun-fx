@@ -219,6 +219,26 @@ def self_test(report_path: str) -> int:
             raise RuntimeError(f"voice FX ran beside Warp ({loaded}) or gave NaN")
         return {"engine": fx.engine(), "isolated": fx.shares_process_with_warp(), "samples": int(y.shape[1])}
 
+    def simkit():
+        """The sims' GPU kit (orrunfx.simkit, sims off Warp phase 0): its Vulkan device opens (hardware, else the
+        bundled lavapipe), a recorded frame resubmits, and the deterministic scatter is exact."""
+        import importlib.util
+
+        if importlib.util.find_spec("slangpy") is None:
+            return {"skipped": "slangpy is not installed"}
+        from ..simkit import smoke
+
+        try:
+            return smoke.run()
+        except RuntimeError as e:
+            from ..core.vulkan_backend import ELEVATED
+
+            # a dev checkout on a machine with no Vulkan at all (the app ships lavapipe), or an elevated process,
+            # where the loader ignores the bundled lavapipe (CI runs the check again without admin rights)
+            if "no Vulkan device" in str(e) and (not getattr(sys, "frozen", False) or ELEVATED in str(e)):
+                return {"skipped": str(e)}
+            raise
+
     def components():
         """The manifest loads, the installer shipped every bundled component, and installed ones load."""
         from ..components import load, status
@@ -243,6 +263,7 @@ def self_test(report_path: str) -> int:
     check("simulate", simulate)
     check("simulate_gpu", simulate_gpu)
     check("character", character)
+    check("simkit", simkit)
     check("window", window)
     check("self_contained", self_contained)  # last: after every other check has loaded what it needs
     report["ok"] = ok

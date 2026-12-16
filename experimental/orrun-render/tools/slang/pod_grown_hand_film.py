@@ -93,14 +93,17 @@ def main() -> None:
             s = scene(cam)
             m = s.add_material(albedo=(0.8, 0.6, 0.5), skin=PRESETS["fair"])
             s.add_field(name, bs, m, matrix=xf)
-            if plate is not None and not os.environ.get(
-                "GROWN_FILM_NO_PLATE"
-            ):  # keratin: clear, glossy, a little milky; the pink is the bed seen through it
+            if plate is not None:  # keratin: a thin clear shell, glossy; the pink is the bed seen through it
                 pm = s.add_material(
-                    albedo=(0.92, 0.88, 0.84),
+                    albedo=(0.97, 0.95, 0.93),
                     name="nail",
                     bsdf=Principled(
-                        roughness=0.25, ior=1.55, transmission_weight=0.7, coat_weight=1.0, coat_roughness=0.05
+                        roughness=0.15,
+                        ior=1.55,
+                        transmission_weight=0.9,
+                        thin_walled=True,
+                        coat_weight=1.0,
+                        coat_roughness=0.05,
                     ),
                 )
                 s.add_field(name + "_nail", C2.to_render(plate, Path(tmp) / "nail"), pm, matrix=xf_h)

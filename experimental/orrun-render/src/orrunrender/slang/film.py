@@ -115,14 +115,16 @@ class FilmRenderer(SlangRenderer):
 
     def __init__(self, scene, api: str = "vulkan", device=None, passes: bool = False, spectral: bool = False,
                  field_normals: str = "smooth", field_seam: float | None = None, field_ao: bool = False,
-                 field_filter: str | None = None):
+                 field_filter: str | None = None, textures: str = "full", texture_budget: int | None = None,
+                 ntc_settings=None, log=lambda _s: None):
         self.spectral = bool(spectral)  # hero wavelengths, XYZ out (render_spectral_kernel)
         self.use_passes = int(bool(passes))
         self._src = scene
         geo = scene.with_lamp_geometry()
         self._geo = geo
         super().__init__(geo.scene, api, device=device, field_normals=field_normals, field_seam=field_seam,
-                         field_ao=field_ao, field_filter=field_filter)
+                         field_ao=field_ao, field_filter=field_filter, textures=textures,
+                         texture_budget=texture_budget, ntc_settings=ntc_settings, log=log)
 
     # -- what it takes ----------------------------------------------------------------------------------------------
     def _check(self, scene) -> None:
@@ -245,7 +247,10 @@ class FilmRenderer(SlangRenderer):
         arrays.update(a)
         cam = scene.camera
         self._px = 2.0 * math.tan(math.radians(cam.fov_deg) / 2) / max(int(cam.width), 1)
-        self._flags = {"g_n_hero": self.n_hero, "g_use_passes": self.use_passes, "g_px_angle": self._px}
+        thin = any(m.bsdf is not None and m.bsdf.thin_walled and m.bsdf.transmission_weight > 0
+                   for m in scene.materials)
+        self._flags = {"g_n_hero": self.n_hero, "g_use_passes": self.use_passes, "g_px_angle": self._px,
+                       "g_thin": int(thin)}
 
     def _spectral(self, scene, a: dict, arrays: dict, sss: np.ndarray) -> None:
         """render.py's spectral uploads: reflectance and emitter spectra (sigmoid-polynomial coefficients), the
@@ -527,7 +532,11 @@ class FilmRenderer(SlangRenderer):
         name = "film_" + "".join(str(v) for v in feats.values())
         src = "".join(f"#define {k} {v}\n" for k, v in feats.items()) + '#include "film.slang"\n'
         mod = self.dev.load_module_from_source(name, src)
-        return self.dev.link_program([mod], [mod.entry_point("film_main")])
+        return self.link([mod], ["film_main"])
+
+    def _ntc_allowed(self) -> bool:
+        """not in spectral mode: its per-texel spectra are uplifted from the texel tiles"""
+        return not self.spectral
 
     def _frame(self, sample0: int, n: int, seed: int) -> dict:
         sc = self.scene

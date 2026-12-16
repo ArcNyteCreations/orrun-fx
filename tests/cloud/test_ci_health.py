@@ -319,6 +319,120 @@ def test_tick_cancels_stuck_retries_infra_and_quarantines_flaky():
     assert any(n.startswith("watchdog") for n in notes) and any(n.startswith("retry") for n in notes)
 
 
+def test_a_test_that_drops_two_prs_from_the_merge_queue_is_quarantined():
+    """2026-12-16: one Windows fuzz timeout knocked five PRs out of the queue in three hours. The second PR it
+    drops quarantines it; a test that failed for one PR only is that PR's own bug and stays."""
+    def qrun(id, pr, minutes_ago, event="merge_group"):
+        return {"id": id, "name": "tests", "status": "completed", "conclusion": "failure", "run_attempt": 1,
+                "head_branch": f"gh-readonly-queue/main/pr-{pr}-abc123", "event": event, "head_sha": f"q{id}",
+                "created_at": _iso(minutes_ago + 20), "updated_at": _iso(minutes_ago), "html_url": f"u{id}",
+                "head_repository": {"full_name": "o/r"}}
+    def part(id, name="windows-latest / Python 3.13 part 2"):
+        return _job(id=id, name=name, failed_step="Tests")
+    fuzz = "tests/fuzz/test_fuzz_commands.py::test_any_command_sequence"
+    fake = FakeGitHub({
+        "actions/runs?": {"workflow_runs": [qrun(1, 501, 30), qrun(2, 502, 90), qrun(3, 503, 100),
+                                            qrun(4, 504, 60, event="pull_request"), qrun(5, 505, 60 * 8)]},
+        "actions/runs/1/jobs": {"jobs": [part(11), _job(id=12, name="windows-latest / Python 3.13", failed_step="All parts")]},
+        "actions/runs/2/jobs": {"jobs": [part(21)]},
+        "actions/runs/3/jobs": {"jobs": [part(31, "ubuntu-latest / Python 3.13 part 1")]},
+        "actions/runs/4/jobs": {"jobs": []},
+        "commits/": {"check_runs": []},
+        "actions/runs/5/jobs": {"jobs": [part(51)]},
+        "actions/jobs/11/": f"[gw1] node down: Not properly terminated\nworker 'gw1' crashed while running '{fuzz}'\n"
+                            "FAILED tests/cloud/test_runner_security.py::test_x - boom\n",
+        "actions/jobs/21/": f"FAILED {fuzz} - Failed: Timeout >600.0s\n"
+                            "FAILED tests/cloud/test_runner_security.py::test_x - boom\n",
+        "actions/jobs/31/": "FAILED tests/core/test_own_bug.py::test_it - assert 1 == 2\n",
+        "actions/jobs/51/": "FAILED tests/core/test_own_bug.py::test_it - assert 1 == 2\n",
+        "issues?": [],
+    })
+    notes = d.tick(d.GitHub("o/r", token="t", transport=fake), now=NOW, wait_cancel_s=0)
+    filed = [b for m, p, b in fake.writes if p == "issues"]
+    assert [b["title"] for b in filed] == ["Flaky test: " + fuzz]  # not the guard test, not the one-PR failure
+    assert filed[0]["labels"] == ["flaky"] and "#501" in filed[0]["body"] and "#502" in filed[0]["body"]
+    assert any(n.startswith("queue:") for n in notes)
+
+    fake.answers["issues?"] = [{"title": "Flaky test: " + fuzz}]  # already quarantined: no second issue
+    fake.writes.clear()
+    d.tick(d.GitHub("o/r", token="t", transport=fake), now=NOW, wait_cancel_s=0)
+    assert not [b for m, p, b in fake.writes if p == "issues"]
+
+    # fixed and closed after those drops: the old failures don't quarantine it again
+    fake.answers["issues?"] = [{"title": "Flaky test: " + fuzz, "closed_at": _iso(10)}]
+    fake.answers = {"issues?state=closed": fake.answers["issues?"], **fake.answers, "issues?": []}
+    fake.writes.clear()
+    d.tick(d.GitHub("o/r", token="t", transport=fake), now=NOW, wait_cancel_s=0)
+    assert not [b for m, p, b in fake.writes if p == "issues"]
+
+
+def test_jobs_waiting_for_an_obelisk_that_runs_nothing_move_to_a_pod():
+    """2026-12-15: a power cut left GPU jobs queued for Obelisk for 7.5 h. After 25 min with nothing running there
+    the doctor re-runs them (their pick then starts a pod); Windows-only jobs keep waiting."""
+    def run(id, name, attempt=1):
+        return {"id": id, "name": name, "status": "queued", "conclusion": None, "run_attempt": attempt,
+                "head_branch": "main", "event": "push", "head_sha": f"s{id}", "created_at": _iso(60),
+                "updated_at": _iso(1), "html_url": f"u{id}", "head_repository": {"full_name": "o/r"}}
+    def job(id, name, minutes_ago, labels=("self-hosted", "local-gpu"), status="queued"):
+        return {"id": id, "name": name, "status": status, "labels": list(labels), "created_at": _iso(minutes_ago)}
+    runs = [run(1, "gpu-tests"), run(2, "slang-render"), run(3, "slang-render"), run(4, "vk-viewport"),
+            run(5, "gpu-tests"), run(6, "gpu-tests", attempt=2)]
+    answers = {
+        "actions/runs?": {"workflow_runs": runs},
+        "actions/runs/1/jobs": {"jobs": [job(11, "start", 40, labels=("ubuntu-latest",), status="completed"),
+                                         job(12, "test", 30)]},
+        "actions/runs/2/jobs": {"jobs": [job(21, "measure", 30)]},
+        "actions/runs/3/jobs": {"jobs": [job(31, "measure (obelisk only)", 30)]},
+        "actions/runs/4/jobs": {"jobs": [job(41, "gate", 30)]},
+        "actions/runs/5/jobs": {"jobs": [job(51, "test", 10)]},  # not waited long enough yet
+        "actions/runs/6/jobs": {"jobs": [job(61, "test", 30)]},  # already re-run once
+        "actions/runs/": {"status": "completed"},
+        "commits/": {"check_runs": []},
+        "issues?": [],
+    }
+    fake = FakeGitHub(answers)
+    notes = d.tick(d.GitHub("o/r", token="t", transport=fake), now=NOW, wait_cancel_s=0)
+    writes = [(m, p) for m, p, _ in fake.writes if p.startswith("actions/runs/")]
+    assert writes == [("POST", "actions/runs/1/cancel"), ("POST", "actions/runs/1/rerun"),
+                      ("POST", "actions/runs/2/cancel"), ("POST", "actions/runs/2/rerun")]
+    assert sum(n.startswith("reroute:") for n in notes) == 2
+
+    # the runners API says Obelisk is busy (a long nightly the job list doesn't show): nothing moves
+    fake = FakeGitHub(answers)
+    d.tick(d.GitHub("o/r", token="t", transport=fake), now=NOW, wait_cancel_s=0, runner_state=lambda: "busy")
+    assert not [p for m, p, _ in fake.writes if p.startswith("actions/runs/")]
+    # online but taking no jobs (wedged): moves, like offline
+    fake = FakeGitHub(answers)
+    notes = d.tick(d.GitHub("o/r", token="t", transport=fake), now=NOW, wait_cancel_s=0, runner_state=lambda: "idle")
+    assert any("online but takes no jobs" in n for n in notes)
+
+    # something is running on Obelisk: it is busy, not off, so nothing moves
+    answers["actions/runs/4/jobs"] = {"jobs": [job(41, "gate", 30, status="in_progress")]}
+    fake = FakeGitHub(answers)
+    d.tick(d.GitHub("o/r", token="t", transport=fake), now=NOW, wait_cancel_s=0)
+    assert not [p for m, p, _ in fake.writes if p.startswith("actions/runs/")]
+
+
+def test_shared_queue_failures():
+    Q = d.QueueFailure
+    def f(pr, start, end, *tests):
+        return Q(pr, f"u{pr}", f"2026-12-16T0{start}:00:00Z", f"2026-12-16T0{end}:00:00Z", frozenset(tests))
+    got = d.shared_queue_failures([f("1", 1, 2, "tests/a.py::t", "tests/b.py::t"), f("1", 3, 4, "tests/b.py::t"),
+                                   f("2", 3, 4, "tests/a.py::t"), f("3", 1, 2, "tests/components/x.py::t"),
+                                   f("4", 3, 4, "tests/components/x.py::t")])
+    assert got == {"tests/a.py::t": [("1", "u1"), ("2", "u2")]}  # b failed twice for the SAME PR only
+    # PR 6 was queued behind PR 5 (candidates side by side, 6's contains 5): 5's own bug, not shared
+    assert d.shared_queue_failures([f("5", 1, 3, "tests/c.py::t"), f("6", 2, 4, "tests/c.py::t")]) == {}
+    assert d.queue_pr({"head_branch": "gh-readonly-queue/main/pr-464-5371eeb"}) == "464"
+    assert d.queue_pr({"head_branch": "claude/x"}) is None
+    assert d.failed_or_crashed_tests("worker 'gw3' crashed while running 'tests/x.py::t[a b]'\nFAILED tests/y.py::u - e") \
+        == ["tests/x.py::t[a b]", "tests/y.py::u"]
+    assert d.obelisk_state([{"status": "online", "busy": True, "labels": [{"name": "local-gpu"}]}]) == "busy"
+    assert d.obelisk_state([{"status": "online", "busy": False, "labels": [{"name": "local-gpu"}]},
+                            {"status": "online", "busy": True, "labels": [{"name": "pc-ci"}]}]) == "idle"
+    assert d.obelisk_state([{"status": "offline", "labels": [{"name": "local-gpu"}]}]) == "offline"
+
+
 def test_fork_runs_and_guard_tests_never_quarantine_anything():
     """SEC-1 (review 2026-12-13): a fork PR prints its own `::warning title=flaky test::` lines; a test that guards
     CI itself must never be skipped, whoever files the issue."""
