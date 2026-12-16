@@ -40,7 +40,8 @@ def main() -> int:
     _, dev = SR.shared_device("vulkan")
     t0 = time.perf_counter()
     try:
-        prog = dev.load_program(dev.load_module_from_source("hang_mod", HANG), ["hang"])
+        mod = dev.load_module_from_source("hang_mod", HANG)
+        prog = dev.link_program([mod], [mod.entry_point("hang")])
         k = dev.create_compute_kernel(prog)
         buf = dev.create_buffer(element_count=64 * 1024, struct_size=4, usage=spy.BufferUsage.unordered_access)
         enc = dev.create_command_encoder()
