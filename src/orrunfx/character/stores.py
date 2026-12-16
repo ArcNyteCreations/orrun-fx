@@ -52,7 +52,7 @@ OVERLAP = 0.02  # a hero store reaches this far past its region (the plan's 2 cm
 BLEND = 0.01  # across which the hero blends over the body
 NAIL_THICK = 0.0005  # nail plate thickness (about 0.5 mm in adults)
 NAIL_LIFT = 0.00015  # how far the plate's top stands above the surrounding skin
-NAIL_SEAT = 0.0006  # how far inside the bed's outline the plate's edge stays (the bed's rim slopes up 0.6 mm)
+NAIL_SEAT = 0.0001  # how far inside the bed's outline the plate's edge stays
 NAIL_GAP = 0.00005  # a hairline between plate and bed, so a ray leaving one never starts inside the other
 EYE_R = 0.012  # eyeball radius
 CORNEA_R = 0.0078  # anterior corneal radius of curvature
@@ -298,22 +298,22 @@ def nail_sdf(nl: Nail, p: np.ndarray, skin: np.ndarray | None = None) -> np.ndar
     outline = (r - 1.0) * min(ul, hw)
     upper = -(z + rc)  # the arch's upper half only: the shell's far side would be a second plate under the pad
     if skin is not None:
-        # ``skin``: the smooth skin's signed distance at ``p``. The plate then lies on the skin itself, its top
-        # NAIL_LIFT (+ NAIL_GAP) above it, so a finger whose back curves more or less than the arch above does not
-        # push the plate into the bed or lift it off. Its outline stays NAIL_SEAT inside the bed's (where the bed
-        # is carved to full depth: a plate over the bed's sloping rim or under the fold would sit in the skin and
-        # show through it), and runs out past the bed's end by the free edge.
-        shell = np.abs(np.asarray(skin, np.float64) - (NAIL_LIFT + NAIL_GAP - NAIL_THICK / 2)) - NAIL_THICK / 2
+        # ``skin``: the bed's signed distance at ``p`` (the skin with the nail's groove carved, ``nail_skin``). The
+        # plate is a layer NAIL_THICK thick lying NAIL_GAP over the bed, so it follows the finger's own curve and
+        # fills the groove to its rim (an arch that curves differently sinks into the bed or leaves it bare), and
+        # runs out past the bed's end by the free edge.
+        shell = np.abs(np.asarray(skin, np.float64) - (NAIL_GAP + NAIL_THICK / 2)) - NAIL_THICK / 2
         uf = np.where(q[:, 0] > 0, np.maximum(q[:, 0] - (nl.overhang + NAIL_SEAT), 0.0), q[:, 0]) / hl
         outline = ((np.abs(uf) ** 4 + np.abs(v) ** 4) ** 0.25 - 1.0) * min(hl, hw) + NAIL_SEAT
     return np.maximum(np.maximum(shell, outline), upper)
 
 
 def nail_skin(src: CharacterSource, nl: Nail, p: np.ndarray) -> np.ndarray:
-    """The skin a plate lies on, for ``nail_sdf``: the smooth skin's distance, read straight back along the finger
-    past the end of the bed, so the free edge runs on forward instead of wrapping down round the fingertip."""
+    """The bed a plate lies on, for ``nail_sdf``: the skin's distance with this nail's groove carved, read straight
+    back along the finger past the bed's end, so the free edge runs on forward instead of wrapping round the tip."""
     ahead = np.maximum(nl.local(p)[:, 0] - 0.9 * nl.half[0], 0.0)
-    return src.distance(p - ahead[:, None] * nl.axes[0])
+    q = p - ahead[:, None] * nl.axes[0]
+    return src.distance(q) + nail_groove(nl, q)
 
 
 def nail_groove(nl: Nail, p: np.ndarray) -> np.ndarray:

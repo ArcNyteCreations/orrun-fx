@@ -74,14 +74,17 @@ def main() -> None:
     c_hand = np.asarray(xf_h, np.float64) @ np.r_[0.5 * (box_h[0] + box_h[1]), 1.0]
 
     def scene(cam: Camera) -> Scene:
-        s = Scene(camera=cam, environment=(0.08, 0.09, 0.1), max_bounces=12)
+        s = Scene(camera=cam, environment=(0.16, 0.17, 0.19), max_bounces=12)  # a dim grey studio
         key = cam.position - np.asarray(cam.target)
         key = key / np.linalg.norm(key)
         side = np.cross(key, np.asarray(cam.up, np.float64))
         p_key = np.asarray(cam.target) + 0.5 * (key + 0.8 * side + 0.6 * np.asarray(cam.up))
         p_fill = np.asarray(cam.target) + 0.6 * (key - 0.9 * side)
-        s.add_lamp("point", power=20.0, color=(1.0, 0.95, 0.88), position=tuple(p_key), radius=0.05, name="key")
-        s.add_lamp("point", power=5.0, color=(0.85, 0.9, 1.0), position=tuple(p_fill), radius=0.15, name="fill")
+        # A large soft key (a 50 cm softbox seen as a sphere), a soft fill, and a rim from behind for the edges.
+        p_rim = np.asarray(cam.target) + 0.5 * (-key + 0.7 * np.asarray(cam.up) - 0.4 * side)
+        s.add_lamp("point", power=40.0, color=(1.0, 0.95, 0.88), position=tuple(p_key), radius=0.25, name="key")
+        s.add_lamp("point", power=10.0, color=(0.85, 0.9, 1.0), position=tuple(p_fill), radius=0.3, name="fill")
+        s.add_lamp("point", power=15.0, color=(1.0, 0.98, 0.95), position=tuple(p_rim), radius=0.1, name="rim")
         return s
 
     def shoot(name: str, store, xf, plate, eye, target, up, fov: float) -> None:
@@ -98,12 +101,12 @@ def main() -> None:
                     albedo=(0.97, 0.95, 0.93),
                     name="nail",
                     bsdf=Principled(
-                        roughness=0.15,
+                        roughness=0.3,
                         ior=1.55,
-                        transmission_weight=0.9,
+                        transmission_weight=0.85,
                         thin_walled=True,
                         coat_weight=1.0,
-                        coat_roughness=0.05,
+                        coat_roughness=0.2,
                     ),
                 )
                 s.add_field(name + "_nail", C2.to_render(plate, Path(tmp) / "nail"), pm, matrix=xf_h)
