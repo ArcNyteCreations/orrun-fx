@@ -137,12 +137,37 @@ def half_res(tgt: np.ndarray, r: int) -> np.ndarray:
     return out.reshape(tgt.shape)
 
 
-def scene(bs, w: int, h: int):
+VIEWS = {"overview": ((1.6, -1.5, 1.2), (0.0, 0.0, 0.1), 34.0),
+         "closeup": ((0.1, -0.9, 0.85), (-0.3, -0.3, 0.35), 32.0)}  # the top face's panels, from close
+
+
+def scene(bs, w: int, h: int, view: str = "overview"):
     from .field_materials import shot_scene
 
-    s = shot_scene([("prop", bs, None)], w, (1.6, -1.5, 1.2), (0.0, 0.0, 0.1))
+    eye, target, fov = VIEWS[view]
+    s = shot_scene([("prop", bs, None)], w, eye, target, fov=fov)
     s.camera.width, s.camera.height = w, h
     return s
+
+
+def print_shot(name: str, imgs: list, width: int = 512) -> None:
+    """A side-by-side JPEG (full | neural | 8x difference) as base64 in the log (CI artifacts may be out of reach
+    for whoever reads the run): SHOT_B64 name data."""
+    import base64
+    import io
+
+    from PIL import Image
+
+    from .. import metrics as M
+
+    a, b = imgs
+    diff = np.clip(np.abs(a[..., :3] - b[..., :3]) * 8.0, 0, 1)
+    row = np.concatenate([M.to_srgb8(a), M.to_srgb8(b), (diff * 255).astype(np.uint8)], 1)
+    im = Image.fromarray(row[..., :3])
+    im = im.resize((width * 3, int(im.height * width / a.shape[1])))
+    buf = io.BytesIO()
+    im.save(buf, "JPEG", quality=88)
+    print(f"SHOT_B64 {name} {base64.b64encode(buf.getvalue()).decode()}", flush=True)
 
 
 def _best(fn, reps=3):
@@ -182,13 +207,16 @@ def run(kind: str, out: Path, settings=None, spp: int = 256, res: int = 768, log
     row["bytes_per_texel"] = {"full": N.TEXEL_BYTES, "half_res": N.TEXEL_BYTES / 4,
                               "neural": round(model.nbytes() / (model.ntiles * r * r), 4)}
     row["model"] = {k: v for k, v in model.info.items() if k != "losses"}
-    # look: FR1 core and film, full vs neural, same seed
-    sc = scene(bs, res, res)
+    # look: FR1 core and film, full vs neural, same seed; and a close-up (film)
     imgs = {}
-    for label, cls, kw in (("fr1_full", SlangRenderer, {}), ("fr1_neural", SlangRenderer, {"textures": "neural"}),
-                           ("film_full", FilmRenderer, {}), ("film_neural", FilmRenderer, {"textures": "neural"})):
+    for label, cls, kw, view in (("fr1_full", SlangRenderer, {}, "overview"),
+                                 ("fr1_neural", SlangRenderer, {"textures": "neural"}, "overview"),
+                                 ("film_full", FilmRenderer, {}, "overview"),
+                                 ("film_neural", FilmRenderer, {"textures": "neural"}, "overview"),
+                                 ("closeup_full", FilmRenderer, {}, "closeup"),
+                                 ("closeup_neural", FilmRenderer, {"textures": "neural"}, "closeup")):
         try:
-            with cls(sc, "vulkan", ntc_settings=settings, **kw) as rr:
+            with cls(scene(bs, res, res, view), "vulkan", ntc_settings=settings, **kw) as rr:
                 imgs[label] = rr.render(spp, seed=3)
                 row[f"{label}_scene_mb"] = round(rr.nbytes / 2**20, 2)
                 row[f"{label}_ntc_mode"] = rr.ntc_mode
@@ -196,11 +224,16 @@ def run(kind: str, out: Path, settings=None, spp: int = 256, res: int = 768, log
         except Exception as e:  # noqa: BLE001
             row[f"{label}_error"] = f"{type(e).__name__}: {e}"
             traceback.print_exc()
-    for mode in ("fr1", "film"):
+    for mode in ("fr1", "film", "closeup"):
         a, b = imgs.get(f"{mode}_full"), imgs.get(f"{mode}_neural")
         if a is not None and b is not None:
             row[f"{mode}_flip"] = M.flip(b, a)
             row[f"{mode}_mean_abs"] = float(np.abs(a - b).mean())
+            if mode != "fr1":
+                try:
+                    print_shot(f"ntc_{kind}_{mode}", [a, b])
+                except Exception:  # noqa: BLE001  (no Pillow: the PNGs are in the artifact)
+                    traceback.print_exc()
     # speed at 1080p
     big = scene(bs, *speed)
     npix = speed[0] * speed[1]
