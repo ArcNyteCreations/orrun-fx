@@ -84,12 +84,13 @@ jobs:
           path: vk-out
           if-no-files-found: warn
       - name: Stamp the GPU result on the tested commit (card, driver; orrunfx.cloud.gpu_stamp)
-        if: ${{ !cancelled() && (inputs.script || 'vk_gate') == 'vk_gate' }}  # a textures run is not the gate
+        if: ${{ !cancelled() }}
         timeout-minutes: 2
         env:
           GITHUB_TOKEN: ${{ github.token }}
           PYTHONPATH: src
           STATE: ${{ job.status }}
+          CHECK: ${{ inputs.script == 'textures' && 'vk-textures' || 'vk-viewport' }}  # a textures run is not the gate
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}  # a PR run checks out its merge commit, which the PR never shows
-        run: '"${VPY:-python3}" -m orrunfx.cloud.gpu_stamp --repo "${{ github.repository }}" --sha "${PR_HEAD:-$(git rev-parse HEAD)}" --check vk-viewport --state "$STATE" --url "$RUN_URL" || true'
+        run: '"${VPY:-python3}" -m orrunfx.cloud.gpu_stamp --repo "${{ github.repository }}" --sha "${PR_HEAD:-$(git rev-parse HEAD)}" --check "$CHECK" --state "$STATE" --url "$RUN_URL" || true'
