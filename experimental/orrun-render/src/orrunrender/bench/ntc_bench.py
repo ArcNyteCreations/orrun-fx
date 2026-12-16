@@ -235,6 +235,11 @@ def run(kind: str, out: Path, settings=None, spp: int = 256, res: int = 768, log
     from ..slang.renderer import make_device
 
     row: dict = {"store": kind}
+    try:  # metrics.flip gives None without it: say why, so the gate's message names the cause
+        import flip_evaluator  # noqa: F401, PLC0415
+    except ImportError as e:
+        row["flip_missing"] = f"{type(e).__name__}: {e}"
+        log(f"FLIP unavailable: {row['flip_missing']}")
     t0 = time.perf_counter()
     bs = make_store(kind, per_cell)
     row["bricks"], row["tiles"] = len(bs.levels[0]), int(bs.levels[0].ntiles)
