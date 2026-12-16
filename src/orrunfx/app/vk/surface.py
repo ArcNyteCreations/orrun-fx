@@ -91,6 +91,18 @@ class _Native(QWidget):
     def paintEngine(self):  # noqa: N802 - Qt name: the swapchain owns the window's pixels
         return None
 
+    def nativeEvent(self, event_type, message):  # noqa: N802 - Qt name
+        # WA_TransparentForMouseEvents only steers Qt's own widget lookup: Windows still sends real mouse input to
+        # this child HWND, which covers the canvas. HTTRANSPARENT hands every hit test to the window below (the
+        # top level), so real clicks reach the Qt children drawn over the frame (the view-mode strip, the HUD).
+        if sys.platform == "win32" and bytes(event_type) == b"windows_generic_MSG":
+            from ctypes import wintypes
+
+            msg = wintypes.MSG.from_address(int(message))
+            if msg.message == 0x0084:  # WM_NCHITTEST
+                return True, -1  # HTTRANSPARENT
+        return super().nativeEvent(event_type, message)
+
     def paintEvent(self, e):  # noqa: N802 - exposed (shown, uncovered, resized): a fresh frame
         self.host.request_frame()
 
