@@ -176,6 +176,9 @@ def generate(src: CharacterSource, p, n: np.ndarray, sun: float | None = None,
     epi = lerp(epi, 0.12, w.get("lunula", 0.0))
     epi = lerp(epi, 0.05, w["face"] * (1 - w["eyelid"]) * (1 - w["lips"]))
     epi *= 1.0 - 0.2 * old * (1 - np.maximum(w["palm"], w["sole"]))
+    # melanin lies in the basal layer, so a thicker horny layer (palms, soles, fingertips) adds no melanin: the
+    # renderer spreads the melanin fraction over the whole epidermis, so thin it where the epidermis thickens
+    mel *= np.minimum(1.0, sk.epidermis_mm / np.maximum(epi, 1e-6))
     scat = lerp(scat, 1.15, np.maximum(w["palm"], w["sole"]))
     scat = lerp(scat, 1.5, w.get("lunula", 0.0))
     # superficial veins: venous blood in a band the vein's width, fading over a millimetre
