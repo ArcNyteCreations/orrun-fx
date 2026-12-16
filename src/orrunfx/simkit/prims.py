@@ -153,3 +153,98 @@ class HashGrid:
         """hashgrid.slang's HashGrid (3 addresses, dims, 1/cell width): 40 bytes."""
         return struct.pack("<3Q3if", self.cell_starts.device_address, self.cell_ends.device_address,
                            self.ids.device_address, *self.dims, 1.0 / self.cell_width)
+
+
+class Bvh:
+    """A linear BVH (shaders/bvh.slang) over boxes (wp.Bvh) or a triangle mesh (``Mesh``). ``info`` holds the
+    Bvh struct kernels read through a ``Bvh*`` (a ``Mesh*`` for meshes) push-constant address."""
+
+    INFO_BYTES = 56
+    AVG_EDGE_AT = 56  # scratch past the struct (boxes have no edge length)
+
+    def __init__(self, rp, capacity: int):
+        self.rp, self.capacity = rp, max(1, int(capacity))
+        dev = rp.device
+        n = self.capacity
+        nodes = 2 * n - 1
+        self.k = Kernels.get(rp, "bvh_build.slang", ("bv_reset", "bv_prims", "bv_morton", "bv_topology",
+                                                      "bv_propagate", "bv_finalize"))
+        self.keys, self.vals = buffer(dev, 4 * n), buffer(dev, 4 * n)
+        self.prim_lo, self.prim_hi = buffer(dev, 16 * n), buffer(dev, 16 * n)
+        self.node_keys = buffer(dev, 24 * nodes)
+        self.scene, self.edge_sum = buffer(dev, 24), buffer(dev, 8)
+        self.lo, self.hi = buffer(dev, 16 * nodes), buffer(dev, 16 * nodes)
+        self.left, self.right = buffer(dev, 4 * n), buffer(dev, 4 * n)
+        self.parent, self.prim = buffer(dev, 4 * nodes), buffer(dev, 4 * n)
+        self.sort = RadixSort(rp, n)
+        self.info = buffer(dev, self.INFO_BYTES + 32)
+        self.n = 0
+        self._dummy = self.keys
+
+    def bvh_bytes(self, n: int) -> bytes:
+        return struct.pack("<6Q2i", self.lo.device_address, self.hi.device_address, self.left.device_address,
+                           self.right.device_address, self.parent.device_address, self.prim.device_address, n, 0)
+
+    def _info(self, n: int) -> bytes:
+        return self.bvh_bytes(n)
+
+    def _args(self, points, indices, uppers, n: int, is_mesh: int) -> bytes:
+        d = self._dummy.device_address
+        return struct.pack("<17Q2i", points.device_address, indices.device_address if indices is not None else d,
+                           uppers.device_address if uppers is not None else d, self.keys.device_address,
+                           self.vals.device_address, self.prim_lo.device_address, self.prim_hi.device_address,
+                           self.node_keys.device_address, self.scene.device_address, self.edge_sum.device_address,
+                           self.lo.device_address, self.hi.device_address, self.left.device_address,
+                           self.right.device_address, self.parent.device_address, self.prim.device_address,
+                           self.info.device_address + self.AVG_EDGE_AT, n, is_mesh)
+
+    def _record(self, rec, pk: bytes, n: int, rebuild: bool) -> None:
+        nodes = 2 * n - 1
+        rec.dispatch(self.k["bv_reset"], max(nodes, 1), pk)
+        rec.dispatch(self.k["bv_prims"], n, pk)
+        if rebuild:
+            rec.dispatch(self.k["bv_morton"], n, pk)
+            self.sort.record(rec, self.keys, self.vals, n, bits=30)
+            rec.dispatch(self.k["bv_topology"], n, pk)
+        rec.dispatch(self.k["bv_propagate"], n, pk)
+        rec.dispatch(self.k["bv_finalize"], max(nodes, 1), pk)
+
+    def _set(self, n: int) -> None:
+        if not 0 < n <= self.capacity:
+            raise ValueError(f"bvh of {n} primitives (capacity {self.capacity})")
+        self.n = n
+        self.info.copy_from_numpy(np.frombuffer(self._info(n), np.uint8).copy())
+
+    def record_build(self, rec, lowers, uppers, n: int) -> None:
+        """Boxes as float3 packed buffers (wp.Bvh(lowers, uppers))."""
+        self._set(n)
+        self._boxes = (lowers, uppers)
+        self._record(rec, self._args(lowers, None, uppers, n, 0), n, True)
+
+    def record_refit(self, rec) -> None:
+        """New boxes in the same buffers, same tree (wp.Bvh.refit)."""
+        lowers, uppers = self._boxes
+        self._record(rec, self._args(lowers, None, uppers, self.n, 0), self.n, False)
+
+
+class Mesh(Bvh):
+    """wp.Mesh on simkit: a BVH over triangles plus the vertex/index buffers; kernels take ``Mesh*``
+    (``info.device_address``). The average edge length (sign epsilon) is computed on the GPU at each build."""
+
+    INFO_BYTES = 80
+    AVG_EDGE_AT = 72  # Mesh.average_edge_length
+
+    def _info(self, n: int) -> bytes:
+        return self.bvh_bytes(n) + struct.pack("<2Qfi", self._mesh[0].device_address, self._mesh[1].device_address,
+                                               0.0, 0)
+
+    def record_build(self, rec, points, indices, num_tris: int) -> None:
+        """points: float3 packed; indices: int32, 3 per triangle."""
+        self._mesh = (points, indices)
+        self._set(num_tris)
+        self._record(rec, self._args(points, indices, None, num_tris, 1), num_tris, True)
+
+    def record_refit(self, rec) -> None:
+        """Moved vertices, same triangles (wp.Mesh.refit)."""
+        points, indices = self._mesh
+        self._record(rec, self._args(points, indices, None, self.n, 1), self.n, False)
