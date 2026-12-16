@@ -28,6 +28,7 @@ def overlay_main_renderer() -> None:
     subprocess.run(["git", "checkout", "FETCH_HEAD", "--", "experimental/orrun-render"], cwd=ROOT, check=True)
     subprocess.run([sys.executable, "-m", "pip", "install", "-q", "--no-deps", "-e", str(ROOT / "packages/splatchar")],
                    check=True)
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "scipy"], check=True)  # the hand and its stores
 
 
 def main() -> None:
