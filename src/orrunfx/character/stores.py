@@ -54,6 +54,7 @@ NAIL_THICK = 0.0005  # nail plate thickness (about 0.5 mm in adults)
 NAIL_LIFT = 0.00015  # how far the plate's top stands above the surrounding skin
 NAIL_SEAT = 0.00005  # how far inside the bed's outline the plate's edge stays
 NAIL_GAP = 0.00005  # a hairline between plate and bed, so a ray leaving one never starts inside the other
+NAIL_SIDE = 0.0004  # how far in from its outline the plate reaches full thickness
 EYE_R = 0.012  # eyeball radius
 CORNEA_R = 0.0078  # anterior corneal radius of curvature
 CORNEA_RISE = 0.0025  # how far the corneal apex stands in front of the eyeball sphere
@@ -278,7 +279,7 @@ def skin_store(src: CharacterSource, name: str, cell: float, r: int, xf: np.ndar
 
 
 # -- nails ----------------------------------------------------------------------------------------------------------
-def nail_sdf(nl: Nail, p: np.ndarray, skin: np.ndarray | None = None) -> np.ndarray:
+def nail_sdf(nl: Nail, p: np.ndarray, skin: np.ndarray | None = None, layer: str | None = None) -> np.ndarray:
     """The nail plate: a shell curved across the finger (about the finger's radius) and gently along it, its top
     ``NAIL_LIFT`` above the skin at the centre, ``NAIL_THICK`` thick, cut to the plate's outline; its root runs a
     third of the plate under the proximal fold, its free edge past the fingertip."""
@@ -303,13 +304,25 @@ def nail_sdf(nl: Nail, p: np.ndarray, skin: np.ndarray | None = None) -> np.ndar
         # fills the groove to its rim (an arch that curves differently sinks into the bed or leaves it bare), and
         # runs out past the bed's end by the free edge.
         # past the bed's end the free edge thins to half (its top stays flush with the plate's)
-        t = NAIL_THICK * (1.0 - 0.5 * np.clip((q[:, 0] - hl) / nl.overhang, 0.0, 1.0))
-        shell = np.abs(np.asarray(skin, np.float64) - (NAIL_GAP + NAIL_THICK - t / 2)) - t / 2
+        past = q[:, 0] - hl  # > 0 past the bed's end
+        t = NAIL_THICK * (1.0 - 0.5 * np.clip(past / nl.overhang, 0.0, 1.0))
         uf = np.where(q[:, 0] > 0, np.maximum(q[:, 0] - (nl.overhang + NAIL_SEAT), 0.0), q[:, 0]) / hl
         # the free edge narrows as it runs out, as the fingertip under it does (full width it would stand off the
         # tip's falling sides as a flap)
-        vf = v * (1.0 + 0.6 * np.clip((q[:, 0] - hl) / (nl.overhang + NAIL_SEAT), 0.0, 1.0))
+        vf = v * (1.0 + 0.6 * np.clip(past / (nl.overhang + NAIL_SEAT), 0.0, 1.0))
         outline = ((np.abs(uf) ** 4 + np.abs(vf) ** 4) ** 0.25 - 1.0) * min(hl, hw) + NAIL_SEAT
+        # the plate thins to a sliver at its sides and root as it slides under the folds: a full-thickness side
+        # wall there is a dark slit along the fold in film shots
+        side = 0.15 + 0.85 * smoothstep(0.0, NAIL_SIDE, -outline)
+        lo = NAIL_GAP + NAIL_THICK - t  # the plate's underside (the free edge thins from below, its top stays flush)
+        hi = lo + t * side
+        if layer is not None:  # past the bed's end the free edge is two layers: clear keratin over the white edge
+            mid = np.where(past > 0, lo + t / 2, lo if layer == "bottom" else hi)
+            lo, hi = (lo, np.minimum(hi, mid)) if layer == "bottom" else (np.maximum(lo, mid), hi)
+        sk = np.asarray(skin, np.float64)
+        shell = np.abs(sk - (lo + hi) / 2) - (hi - lo) / 2
+        if layer == "bottom":
+            shell = np.maximum(shell, -past)
         # only the back's skin: past the tip, the read-back skin also has the pad's surface under the outline
         upper = np.maximum(upper, -(q[:, 2] + 0.5 * nl.radius))
     return np.maximum(np.maximum(shell, outline), upper)
@@ -333,18 +346,15 @@ def nail_groove(nl: Nail, p: np.ndarray) -> np.ndarray:
 
 def nails_store(src: CharacterSource, side: str, nail_list: list[Nail], xf: np.ndarray,
                 cell: float = CELLS["nails"], part: str | None = None) -> B.BrickStore | None:
-    """The side's nail plates. ``part``: "plate" keeps what lies over the bed, "edge" the free edge past the bed's
-    end (the white, air-filled keratin, which takes its own material); None both."""
+    """The side's nail plates. ``part``: "plate" keeps the clear keratin over the bed and over the free edge, "edge"
+    the white, air-filled keratin under it past the bed's end (it takes its own material and shows through the
+    plate, so it never stands out past it); None both."""
     mine = [nl for nl in nail_list if nl.side == side]
     if not mine:
         return None
 
     def one(nl, w):
-        d = nail_sdf(nl, w, nail_skin(src, nl, w))
-        if part is None:
-            return d
-        past = nl.local(w)[:, 0] - nl.half[0]  # > 0 past the bed's end
-        return np.maximum(d, past if part == "plate" else -past)
+        return nail_sdf(nl, w, nail_skin(src, nl, w), layer={"plate": "top", "edge": "bottom"}.get(part))
 
     def dist(q):
         w = _apply(xf, q)

@@ -37,7 +37,7 @@ class Nail:
     half: tuple[float, float]
     radius: float
     tip: np.ndarray
-    overhang: float = 0.0008
+    overhang: float = 0.0005
 
     def local(self, p: np.ndarray) -> np.ndarray:
         return (np.asarray(p, np.float64) - self.centre) @ self.axes.T

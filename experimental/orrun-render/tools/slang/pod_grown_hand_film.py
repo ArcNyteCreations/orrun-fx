@@ -84,7 +84,7 @@ def main() -> None:
         p_fill = np.asarray(cam.target) + 0.6 * (key - 0.9 * side)
         # A large soft key (a 50 cm softbox seen as a sphere), a soft fill, and a rim from behind for the edges.
         p_rim = np.asarray(cam.target) + 0.5 * (-key + 0.7 * np.asarray(cam.up) - 0.4 * side)
-        s.add_lamp("point", power=40.0, color=(1.0, 0.95, 0.88), position=tuple(p_key), radius=0.25, name="key")
+        s.add_lamp("point", power=40.0, color=(1.0, 0.98, 0.95), position=tuple(p_key), radius=0.25, name="key")
         s.add_lamp("point", power=10.0, color=(0.85, 0.9, 1.0), position=tuple(p_fill), radius=0.3, name="fill")
         s.add_lamp("point", power=15.0, color=(1.0, 0.98, 0.95), position=tuple(p_rim), radius=0.1, name="rim")
         return s
@@ -103,7 +103,7 @@ def main() -> None:
                     albedo=(0.97, 0.95, 0.93),
                     name="nail",
                     bsdf=Principled(
-                        roughness=0.3,
+                        roughness=0.15,  # smooth keratin; rougher, the rays bouncing in the hairline over the bed sparkle
                         ior=1.55,
                         transmission_weight=0.85,
                         thin_walled=True,

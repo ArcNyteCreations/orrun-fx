@@ -431,10 +431,23 @@ def _palm_point(src, side, X, Y):
 
 
 def _palm_line(src, side, ctrl):
-    pts = np.array([_palm_point(src, side, x, y) for x, y in ctrl])
-    line = resample(pts, 0.001)
-    palm = _hand_info(src, side)[2]
-    return on_skin(src, line + palm * 0.01, line - palm * 0.01)
+    """A palm line through its (X, Y) control points: a smooth curve on the palm's plane (Catmull-Rom; straight runs
+    between the points read as ruled cuts), dropped onto the skin from well above like ``_palm_point`` (a probe a
+    centimetre off the plane misses the cupped palm and snaps to the cage's corners: steps in the line)."""
+    o, ax, palm, lp, wd = _hand_info(src, side)
+    c = np.asarray(ctrl, np.float64)
+    c = np.vstack([2 * c[0] - c[1], c, 2 * c[-1] - c[-2]])
+    xy = []
+    for i in range(1, len(c) - 2):
+        p0, p1, p2, p3 = c[i - 1], c[i], c[i + 1], c[i + 2]
+        n = max(2, int(np.ceil(np.hypot(*((p2 - p1) * (lp, wd))) / 0.0005)))
+        t = np.linspace(0.0, 1.0, n, endpoint=i == len(c) - 3)[:, None]
+        xy.append(
+            0.5 * (2 * p1 + (p2 - p0) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t**2 + (3 * p1 - p0 - 3 * p2 + p3) * t**3)
+        )
+    xy = np.vstack(xy)
+    plane = o + ax[0] * (xy[:, :1] * lp) + ax[1] * (xy[:, 1:] * wd)
+    return on_skin(src, plane + palm * 0.1, plane)
 
 
 PALM_CREASES = {  # (X along the palm from the wrist / palm length, Y across / palm width, thumb side +)
