@@ -28,7 +28,7 @@ import numpy as np
 HELMET = "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/SciFiHelmet/glTF/"
 FILES = ("SciFiHelmet.gltf", "SciFiHelmet.bin", "SciFiHelmet_BaseColor.png", "SciFiHelmet_MetallicRoughness.png",
          "SciFiHelmet_Normal.png", "SciFiHelmet_AmbientOcclusion.png")
-STILL = 96  # converged frames before a picture
+STILL = 256  # frames a still view converges before its picture (the viewport stops asking at 256)
 
 
 def helmet(cache: Path) -> Path:
@@ -81,7 +81,9 @@ def main(out: Path) -> int:
         return 1
     rep["view_bake_s"] = round(time.perf_counter() - t0, 1)
     lo, hi = np.asarray(live.lo), np.asarray(live.hi)
-    vp.camera.frame(lo, hi)
+    cam = vp.camera  # the app's front-left three-quarter view, the prop filling most of the frame's height
+    cam.target = 0.5 * (lo + hi)
+    cam.distance = 0.5 * float(np.linalg.norm(hi - lo)) / np.tan(0.5 * cam.fov) * 0.95
     pump(0.5)
 
     def rendered(textures: str) -> tuple[np.ndarray, float | None]:
@@ -89,12 +91,13 @@ def main(out: Path) -> int:
         vp.set_shading("rendered")
         vp.timing = True
         ms = []
-        for i in range(STILL):
+        for i in range(STILL):  # converge (and time) the still view, frame by frame as the window draws it
             vp.request_frame()
-            pump(0.0)
+            app.processEvents()
             g = vp.gpu_ms()
             if g is not None and i > 4:
                 ms.append(g[0])
+        rep.setdefault("still_frames", {})[textures] = getattr(vp._rendered.info, "still_n", None)
         img = vp.render_to_image()
         return _rgb(img), (round(statistics.median(ms), 2) if ms else None)
 
@@ -119,7 +122,7 @@ def main(out: Path) -> int:
     rep["psnr_neural_vs_full"] = _psnr(neural, full)
     rep["diff_full_vs_plain"] = round(float(np.abs(full - plain).mean()), 2)
     h, w = full.shape[:2]
-    box = _detail_box(full)
+    box = _detail_box(full, plain)
     rep["zoom_box"] = box
     y0, y1, x0, x1 = box
     rep["psnr_zoom"] = _psnr(neural[y0:y1, x0:x1], full[y0:y1, x0:x1])
@@ -156,14 +159,19 @@ def _psnr(a: np.ndarray, b: np.ndarray) -> float:
     return round(float(10 * np.log10(255.0**2 / max(mse, 1e-9))), 2)
 
 
-def _detail_box(img: np.ndarray) -> list[int]:
-    """The most detailed (highest local contrast) quarter-height square of the frame: where a zoom shows texture."""
+def _detail_box(img: np.ndarray, plain: np.ndarray) -> list[int]:
+    """The most detailed (highest contrast) quarter-height square lying on the prop (the frame's background
+    colour, read at its corner, covers under 5 % of it): where a zoom shows the texture, not the silhouette."""
     g = img.astype(np.float32).mean(-1)
+    bg = plain[2, 2].astype(np.float32)
+    on = np.abs(plain.astype(np.float32) - bg).sum(-1) > 12
     h, w = g.shape
     s = h // 4
-    best, at = -1.0, (0, 0)
-    for y in range(0, h - s, s // 4):
-        for x in range(0, w - s, s // 4):
+    best, at = -1.0, (h // 2 - s // 2, w // 2 - s // 2)
+    for y in range(0, h - s, s // 8):
+        for x in range(0, w - s, s // 8):
+            if on[y:y + s, x:x + s].mean() < 0.95:
+                continue
             v = float(g[y:y + s, x:x + s].std())
             if v > best:
                 best, at = v, (y, x)
