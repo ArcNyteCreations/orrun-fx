@@ -20,6 +20,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+import functools
+
 import numpy as np
 
 from . import posing as P
@@ -132,6 +134,14 @@ def grow_member_hand(member: CharacterSource, side: str = "l", params=None, iter
             v[band] += 0.5 * (acc[band] / cnt[band, None] - v[band])
     rest_len = np.linalg.norm(v[e[:, 1]] - v[e[:, 0]], axis=1)
     return GrownHandModel(hand, xf, side, v, f, hand.binding(v), rest_len, e, w)
+
+
+@functools.lru_cache(maxsize=1)
+def _skin_field():
+    """The measured skin field (read once)."""
+    from splatchar.grown.skin_field import SkinField
+
+    return SkinField.load()
 
 
 def _field_fade(x: np.ndarray) -> np.ndarray:
@@ -589,11 +599,36 @@ def _posed_bone_points(h, world, bones, every: int = 3) -> np.ndarray:
 
 
 def _clearance(h, maps, bones, against) -> float:
-    """How far ``against``'s tissue stays from ``bones`` (the least of their fields at the posed bone points; m,
-    negative where that tissue reaches into the bones)."""
+    """How far ``against``'s skin stays from ``bones`` in the pose ``maps`` (the least signed distance at the
+    posed bone points; m, negative where that skin reaches into the bones). The skin is the measured field
+    (``splatchar.grown.skin_field``): the palm does not move in a fist, so its skin is the rest field itself; a
+    finger's is the rest field carried by each of its segments, read where that segment is the nearest bone."""
+    from splatchar.grown.skin_field import bone_weights
+
+    field = _skin_field()
     world = maps @ h.rest_world()  # rest -> posed maps to posed joint frames
-    g, _t = h.group_fields(_posed_bone_points(h, world, bones), world)
-    return float(min(g[a].min() for a in against))
+    p = _posed_bone_points(h, world, bones)
+    names = list(h.bones)
+    least = np.inf
+    X = h.bone_transforms(world)
+    for part in against:
+        if part == "palm":  # where a palm bone is the nearest: the rest fingers and thumb are not there in a fist
+            moving = [k for k, b in enumerate(names) if b.startswith(("pp_", "mp_", "dp_", "mc_thumb"))]
+            own = ~np.isin(bone_weights(h, p).argmax(1), moving)
+            if own.any():
+                least = min(least, float(field.distance(h, p[own]).min()))
+            # the ball of the thumb goes with the thumb's metacarpal
+            q = (p - X["mc_thumb"][:3, 3]) @ X["mc_thumb"][:3, :3]
+            own = bone_weights(h, q).argmax(1) == names.index("mc_thumb")
+            if own.any():
+                least = min(least, float(field.distance(h, q[own]).min()))
+            continue
+        for seg in (f"pp_{part}", f"mp_{part}", f"dp_{part}"):
+            q = (p - X[seg][:3, 3]) @ X[seg][:3, :3]  # the points in that segment's rest space
+            own = bone_weights(h, q).argmax(1) == names.index(seg)
+            if own.any():
+                least = min(least, float(field.distance(h, q[own]).min()))
+    return least
 
 
 def fist_maps(model: GrownHandModel, curl: float = 1.0, fingers=None, thumb: bool = True) -> np.ndarray:

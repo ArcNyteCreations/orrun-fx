@@ -36,7 +36,9 @@ OUT = Path(__file__).resolve().parents[3] / "docs" / "characters" / "grown"
 MIN_SKIN = 0.0012
 KNUCKLE_TISSUE = (0.0015, 0.005)
 KNUCKLE_PROUD = 0.0015
-TIP_TO_PALM = 0.0015
+# the posing cage's flat triangles sit up to 0.9 mm inside the measured skin on a fingertip and on the palm's
+# pads (5th percentile of triangle centres), so two skins that touch read up to about 1.8 mm apart on the cage
+TIP_TO_PALM = 0.002
 
 
 def founder():
@@ -125,7 +127,9 @@ G_FINGERS = ("index", "middle", "ring", "pinky")
 
 
 def tips_reach_palm(model: G.GrownHandModel, skin_hand: np.ndarray) -> dict:
-    """Each fingertip pad's nearest palm skin (skin bound to the palm's bones), in the pose."""
+    """Each fingertip pad's nearest palm skin (skin bound to the palm's bones), in the pose. The ball of the thumb
+    counts as palm: on the measured skin the index and middle fingertips come to rest against it, as they do in
+    a real fist."""
     from scipy.spatial import KDTree
 
     h = model.hand
@@ -133,12 +137,19 @@ def tips_reach_palm(model: G.GrownHandModel, skin_hand: np.ndarray) -> dict:
     first = model.bind[0][:, 0]
     palm_ids = [names.index(b) for b in names if b.startswith(("mc_", "capitate", "hamate", "pisiform",
                                                                 "trapez", "scaphoid", "lunate", "triquetrum"))
-                and b != "mc_thumb"]
-    palm = skin_hand[np.isin(first, palm_ids) & (model.skin[:, 0] > 0.01)]
-    tree = KDTree(palm)
+                ]
+    on_palm = np.isin(first, palm_ids) & (model.skin[:, 0] > 0.01)
+    # the cage's vertices lie millimetres apart, so both skins are sampled across their triangles (a point every
+    # quarter edge): vertex to vertex would read a gap where the surfaces touch
+    k = np.array([(i, j, 4 - i - j) for i in range(5) for j in range(5 - i)], float) / 4.0
+
+    def spread(tris):
+        return (skin_hand[tris][:, None] * k[None, :, :, None]).sum(2).reshape(-1, 3)
+
+    tree = KDTree(spread(model.faces[on_palm[model.faces].all(1)]))
     out = {}
     for f in G_FINGERS:
-        pad = skin_hand[first == names.index(f"dp_{f}")]
+        pad = spread(model.faces[(first[model.faces] == names.index(f"dp_{f}")).all(1)])
         d = float(tree.query(pad)[0].min())
         out[f] = {"mm": round(d * 1e3, 2), "pass": bool(d <= TIP_TO_PALM)}
     out["pass"] = all(bool(v["pass"]) for v in out.values() if isinstance(v, dict))
