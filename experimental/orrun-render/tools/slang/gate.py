@@ -52,7 +52,7 @@ def ntc_gate(rows) -> list[str]:
             f = row.get(f"{mode}_flip")
             if f is None or f > g["flip"] or row.get(f"{mode}_neural_ntc_mode", 0) == 0:
                 bad.append(f"ntc {k}: {mode} FLIP {f} against full tiles (budget {g['flip']}) "
-                           f"{row.get(f'{mode}_neural_error', '')}")
+                           f"{row.get(f'{mode}_neural_error', '')} {row.get('flip_missing', '') if f is None else ''}")
         full, coop = row.get("speed_full_ms_per_spp"), row.get("speed_neural_coopvec_ms_per_spp")
         if full is None or coop is None or coop > g["speed_ratio"] * full:
             bad.append(f"ntc {k}: 1080p {coop} ms/spp neural against {full} full (budget {g['speed_ratio']}x)")

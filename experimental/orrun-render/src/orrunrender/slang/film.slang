@@ -77,8 +77,8 @@ struct FilmFrame
     int sample0;
     int n_samples;
     int seed;
-    int pad0;
-    int pad1;
+    int pix0;   // this dispatch's first pixel (row-major): a slice of the frame, so no dispatch runs long (Windows TDR)
+    int pix_n;  // its pixel count
 };
 
 uniform ConstantBuffer<FilmFrame> g_film;
@@ -269,8 +269,8 @@ void film_main(uint3 tid: SV_DispatchThreadID)
     FilmFrame fr = g_film;
     int width = fr.width;
     int height = fr.height;
-    int pix = int(tid.y * R.g_dispatch_w + tid.x);
-    if (pix >= width * height) return;
+    int pix = int(tid.y * R.g_dispatch_w + tid.x) + fr.pix0;
+    if (pix >= min(width * height, fr.pix0 + fr.pix_n)) return;
     int px = pix % width;
     int py = pix / width;
     int npix = width * height * R.g_use_passes;

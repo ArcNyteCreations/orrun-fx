@@ -12,11 +12,13 @@ binds (the FR1 core too), ``FilmRenderer._extra`` fills them from the scene.
 from __future__ import annotations
 
 import math
+import os
+import time
 
 import numpy as np
 import slangpy as spy
 
-from .renderer import AS_IN, SlangRenderer, _aabb_blas, _build, _tlas
+from .renderer import AS_IN, DISPATCH_W, SlangRenderer, _aabb_blas, _build, _tlas
 
 NF = 8  # float channel slots per instance (field_layout.NF)
 SCENE_MASK, LAMP_MASK, HERO_MASK = 0x01, 0x02, 0x04
@@ -547,7 +549,8 @@ class FilmRenderer(SlangRenderer):
             "cam_pos": spy.float4(*pos, th), "cam_right": spy.float4(*right, 0.0), "cam_up": spy.float4(*up, 0.0),
             "cam_fwd": spy.float4(*fwd, 0.0), "env": spy.float4(*map(float, sc.environment), 0.0),
             "width": self.width, "height": self.height, "max_bounces": int(sc.max_bounces), "sample0": int(sample0),
-            "n_samples": int(n), "seed": int(seed), "pad0": 0, "pad1": 0,
+            "n_samples": int(n), "seed": int(seed), "pix0": 0,
+            "pix_n": self.width * self.height,
         }
 
     _has_rt = False  # film frames have no FR4 real-time block
@@ -562,7 +565,48 @@ class FilmRenderer(SlangRenderer):
         if px != self.flags["g_px_angle"]:  # FR6: the relief's footprint fade follows the camera
             self.flags["g_px_angle"] = px
             spy.ShaderCursor(self.res)["g_px_angle"] = px
-        return super().render(spp, seed=seed, chunk=chunk, _image=_image)
+        if self.slice_s <= 0.0:
+            return super().render(spp, seed=seed, chunk=chunk, _image=_image)
+        t0 = time.perf_counter()
+        self._render_sliced(spp, seed, chunk)
+        self.seconds += time.perf_counter() - t0
+        self.samples += spp
+        return self.image() if _image else None
+
+    # Windows resets the GPU (TDR, "device lost") when the GPU can't finish or be preempted within ~2 s, and a
+    # slow scene's one sample at 1024 px can take that long; Windows also stops a process from making devices
+    # after a few resets. So there every dispatch is its own submission, sized to about slice_s of GPU time:
+    # a slice of the frame's pixels at one sample, or, once a whole frame is quicker than that, several samples.
+    slice_s = float(os.environ.get("ORRUNRENDER_SLICE_MS", "200" if os.name == "nt" else "0")) / 1000.0
+    _slice: tuple[int, int] | None = None  # (pixels, samples) a dispatch, learnt over the renderer's frames
+
+    def _render_sliced(self, spp: int, seed: int, chunk: int) -> None:
+        npix = self.width * self.height
+        tile, k = self._slice or (min(npix, 1 << 16), 1)  # first guess small: one sample of 64k pixels
+        done = 0
+        while done < spp:
+            n = min(k, spp - done) if tile >= npix else 1
+            p0 = 0
+            while p0 < npix:
+                m = min(tile, npix - p0)
+                frame = self._frame(self.samples + done, n, seed)
+                frame["pix0"], frame["pix_n"] = p0, m
+                enc = self.dev.create_command_encoder()
+                with enc.begin_compute_pass() as pe:
+                    so = pe.bind_pipeline(self.kernel.pipeline)
+                    self._bind(spy.ShaderCursor(so), frame)
+                    pe.dispatch([DISPATCH_W, (m + DISPATCH_W - 1) // DISPATCH_W, 1])
+                t = time.perf_counter()
+                self.dev.submit_command_buffer(enc.finish())
+                self.dev.wait()
+                f = min(max(self.slice_s / max(time.perf_counter() - t, 1.0e-4), 0.25), 2.0)  # adapt, gently
+                p0 += m
+                if tile >= npix and (f >= 1.0 or n > 1):  # whole frames: change the samples a dispatch
+                    k = min(max(chunk, 1), max(1, int(n * f)))
+                else:  # one sample: change the slice
+                    tile, k = min(npix, max(64, int(m * f))), 1  # by the slice just timed; 64: one group
+            done += n
+        self._slice = (tile, k)
 
     # -- results ----------------------------------------------------------------------------------------------------
     def clear(self) -> None:

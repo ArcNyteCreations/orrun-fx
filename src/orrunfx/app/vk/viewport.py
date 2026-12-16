@@ -32,6 +32,7 @@ from .. import shader_check as SC
 from .. import view_modes as VM
 from ..stage.selection import sel_colour
 from ..theme import TOKENS
+from ..ui_results import UiResults
 from ..viewport import OrbitCamera, ViewportControls, quat_to_matrix
 from .geometry import CUBE_EDGES, cube, look_at, perspective
 from .raster import OPAQUE, State, make_targets
@@ -56,6 +57,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.textures, self.texture_budget = "auto", 2048 << 20  # Preferences > Viewport > Surface Textures
+        self._bake_results = UiResults(self, "texture-bakes")  # background neural bakes report through it
         self.setMinimumSize(320, 240)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setMouseTracking(True)
@@ -108,6 +111,16 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             self.film_look["msaa"] = int(msaa)
         if shadow is not None:
             self.film_look["shadow_size"] = int(shadow)
+        self.update()
+
+    def set_textures(self, textures: str, budget: int | None = None) -> None:
+        """Preferences > Viewport: Rendered's surface texture tier ("auto", "full" or "neural") and the bytes of
+        texel tiles auto allows before it goes neural."""
+        if textures not in ("auto", "full", "neural"):
+            raise ValueError(f"textures={textures!r}: one of auto, full, neural")
+        self.textures, self.texture_budget = textures, budget
+        if self._rendered is not None:
+            self._rendered.set_textures(textures, budget)
         self.update()
 
     def update_compare_labels(self) -> None:
@@ -772,7 +785,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         from .rendered import RenderedView
 
         if self._rendered is None:
-            self._rendered = RenderedView(self.device)
+            self._rendered = RenderedView(self.device, self.textures, self.texture_budget,
+                                          on_baked=self.update, results=self._bake_results)
         R = self.raster
         col, nrm, dep = self.targets
         R.end()

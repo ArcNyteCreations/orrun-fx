@@ -48,3 +48,27 @@ def test_record_merge_and_install(tmp_path, monkeypatch):
     assert G.install()["skipped"] == "no CUDA GPU"
     (tmp_path / "ship" / G.MANIFEST).write_text(json.dumps({**merged, "warp": "0.0.1"}), encoding="utf-8")
     assert "Warp 0.0.1" in G.install()["skipped"]  # built for another Warp: never mixed in
+
+
+def test_ship_uses_short_paths_and_install_restores_names(tmp_path, monkeypatch):
+    long = "wp_create_accumulate_body_body_contacts_per_body__locals__accumulate_body_body_contacts_per_body_9f0861"
+    ver = wp.config.version  # the real one: wp.init() checks it against the native library
+    rec = tmp_path / "rec" / ver / long
+    rec.mkdir(parents=True)
+    for ext in ("meta", "sm89.cubin", "sm75.ptx"):
+        (rec / f"{long}.{ext}").write_bytes(ext.encode())
+    man = {"warp": ver, "archs": [89], "ptx_arch": 75, "modules": [long], "failed": {}, "seconds": 0.0}
+    (tmp_path / "rec" / G.MANIFEST).write_text(json.dumps(man), encoding="utf-8")
+    shipped = G.ship(tmp_path / "rec", tmp_path / "ship")
+    assert shipped["short"] == {"m0": long}
+    longest = max(len(str(p.relative_to(tmp_path / "ship"))) for p in (tmp_path / "ship").rglob("*"))
+    assert longest < 30  # a fixed, short tail under the app folder, whatever Warp names a module
+
+    wp.init()  # first, or install()'s own init (when this test runs alone) resets the cache dir patched below
+    monkeypatch.setenv(G.ENV_DIR, str(tmp_path / "ship"))
+    monkeypatch.setattr(wp.config, "kernel_cache_dir", str(tmp_path / "cache"))
+    monkeypatch.setattr(wp.config, "cuda_output", None)
+    monkeypatch.setattr(G, "_cuda_archs", lambda: [89])
+    assert G.install()["copied"] == 3
+    got = {f.name: f.read_bytes() for f in (tmp_path / "cache" / long).iterdir()}
+    assert got == {f"{long}.{ext}": ext.encode() for ext in ("meta", "sm89.cubin", "sm75.ptx")}

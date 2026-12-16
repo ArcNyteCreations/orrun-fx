@@ -27,6 +27,7 @@ DEVICE_TYPES = {"vulkan": spy.DeviceType.vulkan, "d3d12": spy.DeviceType.d3d12}
 BUF = spy.BufferUsage.shader_resource | spy.BufferUsage.unordered_access
 AS_IN = spy.BufferUsage.shader_resource | spy.BufferUsage.acceleration_structure_build_input
 DISPATCH_W = 4096
+DISPATCH_BUDGET_S = 0.25  # longest GPU dispatch render() records (the Windows watchdog resets the GPU at 2 s)
 NONE = np.uint32(0xFFFFFFFF)
 MAX_LEVELS = 9  # StoreInfo.child_lo/hi hold levels 1..8
 
@@ -497,6 +498,7 @@ class SlangRenderer:
             self.rt_obj, self._rt_keep = rt_off(dev, prog)
         self.prog = prog
         self.samples = 0
+        self._chunk_cap: int | None = None  # most samples a dispatch, from the first render's timing
         self.seconds = 0.0
 
     def close(self) -> None:
@@ -799,6 +801,19 @@ class SlangRenderer:
     def render(self, spp: int, seed: int = 0, chunk: int = 16, _image: bool = True) -> np.ndarray | None:
         """Adds ``spp`` samples per pixel and returns the running mean (h, w, 3) float32, row 0 at the top."""
         t0 = time.perf_counter()
+        if self._chunk_cap is None and spp > 1:
+            # one sample alone first, timed: a dispatch must stay well under the OS's GPU watchdog (Windows TDR,
+            # 2 s), which otherwise resets the device and leaves a blank picture. Samples are numbered, so
+            # chunking never changes the result.
+            enc = self.dev.create_command_encoder()
+            self.encode(enc, 1, seed, 1)
+            self.dev.submit_command_buffer(enc.finish())
+            self.dev.wait()
+            t1 = time.perf_counter() - t0
+            self._chunk_cap = max(1, int(DISPATCH_BUDGET_S / max(t1, 1e-6)))
+            self.samples += 1
+            spp -= 1
+        chunk = min(chunk, self._chunk_cap or chunk)
         enc = self.dev.create_command_encoder()
         self.encode(enc, spp, seed, chunk)
         self.dev.submit_command_buffer(enc.finish())

@@ -4,6 +4,9 @@ Two layers: the PC's own job guard (packaging/runners/job-guard.ps1, outside any
 workflows that only route same-repo work to the PC.
 """
 import json
+import time
+import sys
+import os
 import re
 import shutil
 import subprocess
@@ -108,6 +111,35 @@ def test_guard_refuses_a_missing_event_file(warm_pwsh, tmp_path):
                         "-EventName", "pull_request", "-EventPath", str(tmp_path / "none.json"),
                         "-Repository", "ArcNyteCreations/orrun-fx"], capture_output=True, text=True, timeout=60)
     assert r.returncode == 1
+
+
+@pytest.mark.skipif(PWSH is None, reason="PowerShell runs this on GitHub's Windows and Linux runners")
+def test_guard_stops_leftovers_in_the_runners_work_folder_only(warm_pwsh, tmp_path):
+    # a job cancelled while its test hung left python.exe running in _work; the next job failed at checkout
+    exe = Path(sys.executable).resolve()
+    work = tmp_path / "_work"
+    (work / "orrun-fx").mkdir(parents=True)
+    inside = work / "orrun-fx" / exe.name
+    outside = tmp_path / "elsewhere" / exe.name
+    outside.parent.mkdir()
+    for p in (inside, outside):
+        shutil.copy2(exe, p)
+    nap = ["-c", "import time; time.sleep(120)"]
+    left = subprocess.Popen([str(inside), *nap])
+    mine = subprocess.Popen([str(outside), *nap])
+    try:
+        time.sleep(0.5)
+        env = {**os.environ, "RUNNER_WORKSPACE": str(work / "orrun-fx")}
+        r = subprocess.run([PWSH, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(GUARD),
+                            "-EventName", "push", "-EventPath", str(tmp_path / "none.json"),
+                            "-Repository", "ArcNyteCreations/orrun-fx"], env=env, capture_output=True, text=True,
+                           timeout=60)
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert left.wait(timeout=10) is not None
+        assert mine.poll() is None  # outside the work folder: untouched
+    finally:
+        for p in (left, mine):
+            p.kill()
 
 
 def test_windows_tests_cannot_hold_the_pc_runner_for_hours():

@@ -14,8 +14,8 @@ import sys
 from pathlib import Path
 
 
-def main() -> int:
-    root = Path(__file__).resolve().parents[2]
+def install(root: Path) -> None:
+    """The app's system libraries and the app itself (editable) into the job's Python."""
     apt = ["apt-get", "-o", "Acquire::Retries=3"]
     if shutil.which("apt-get"):
         pre = ["sudo"] if shutil.which("sudo") and os.geteuid() != 0 else []
@@ -24,9 +24,13 @@ def main() -> int:
                                      "libdbus-1-3"])
     subprocess.check_call([sys.executable, "-m", "pip", "install", "-q", "-e", "./packages/splatchar", "-e", ".",
                            "-e", "experimental/orrun-render"], cwd=root)
+
+
+def run(root: Path, script: str) -> subprocess.CompletedProcess:
+    """``script`` off screen into $GITHUB_WORKSPACE/slang-out; its log printed with every VK_SHOT line whole."""
     out = Path(os.environ.get("GITHUB_WORKSPACE", str(root))) / "slang-out"
     env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
-    p = subprocess.run([sys.executable, str(root / "tests/app/vk_gate.py"), str(out)], cwd=root, env=env,
+    p = subprocess.run([sys.executable, str(root / script), str(out)], cwd=root, env=env,
                        capture_output=True, text=True)
     shots = [ln for ln in p.stdout.splitlines() if ln.startswith("VK_SHOT ")]
     rest = "\n".join(ln for ln in p.stdout.splitlines() if not ln.startswith("VK_SHOT "))
@@ -34,6 +38,13 @@ def main() -> int:
     for ln in shots:  # the review pictures, whole (the tail above would cut them)
         print(ln, flush=True)
     sys.stderr.write(p.stderr[-20000:])
+    return p
+
+
+def main() -> int:
+    root = Path(__file__).resolve().parents[2]
+    install(root)
+    p = run(root, "tests/app/vk_gate.py")
     line = next((ln for ln in p.stdout.splitlines() if ln.startswith("VK_GATE ")), None)
     if line is None:
         return 1
