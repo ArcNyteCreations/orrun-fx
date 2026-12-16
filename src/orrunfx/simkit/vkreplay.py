@@ -298,9 +298,12 @@ class Recording:
         assert self.open, "recording already ended"
         self._bind(k, push)
         groups = max(1, -(-int(threads) // k.group[0]))
-        if groups > MAX_GROUPS_X:  # Vulkan's guaranteed maxComputeWorkGroupCount[0]: past it the dispatch is invalid
-            raise ValueError(f"{k.name}: {threads} threads = {groups} groups along x (at most {MAX_GROUPS_X})")
-        self.api.CmdDispatch(self.cb, groups, 1, 1)
+        # Vulkan only guarantees 65535 groups along each axis: past that the groups go MAX_GROUPS_X wide in rows
+        # (y); kernels index with grid.slang's group_flat / thread_flat and bounds-check the last row's spare groups
+        x, y = min(groups, MAX_GROUPS_X), -(-groups // MAX_GROUPS_X)
+        if y > MAX_GROUPS_X:
+            raise ValueError(f"{k.name}: {threads} threads = {groups} groups (at most {MAX_GROUPS_X ** 2})")
+        self.api.CmdDispatch(self.cb, x, y, 1)
         self.dispatches += 1
         if barrier:
             self.barrier()

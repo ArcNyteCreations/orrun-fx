@@ -4,6 +4,7 @@
 //          box propagation, finalize;   refit: reset, primitive boxes, propagation, finalize.
 // Boxes are made with integer atomic min/max on order-preserving float keys, every leaf pushing its box into
 // each ancestor: exact and order-free, so builds are deterministic and need no cross-group memory ordering.
+import grid;
 import scatter;
 
 struct BuildArgs
@@ -35,8 +36,9 @@ static const float EDGE_SCALE = 1048576.0;  // 2^20: fixed-point edge lengths (t
 int nodes() { return max(2 * a.n - 1, 1); }
 
 [shader("compute")][numthreads(256, 1, 1)]
-void bv_reset(uint3 t: SV_DispatchThreadID)
+void bv_reset(uint3 t_g: SV_GroupID, uint3 t_l: SV_GroupThreadID)
 {
+    uint3 t = uint3(thread_flat(t_g, t_l, 256), 0, 0);
     int i = int(t.x);
     if (i < nodes())
     {
@@ -56,8 +58,9 @@ void bv_reset(uint3 t: SV_DispatchThreadID)
 float3 pt(int i) { return float3(a.points[3 * i], a.points[3 * i + 1], a.points[3 * i + 2]); }
 
 [shader("compute")][numthreads(256, 1, 1)]
-void bv_prims(uint3 t: SV_DispatchThreadID)
+void bv_prims(uint3 t_g: SV_GroupID, uint3 t_l: SV_GroupThreadID)
 {
+    uint3 t = uint3(thread_flat(t_g, t_l, 256), 0, 0);
     int i = int(t.x);
     if (i >= a.n) return;
     float3 lo, hi;
@@ -90,8 +93,9 @@ uint expand_bits(uint v)
 }
 
 [shader("compute")][numthreads(256, 1, 1)]
-void bv_morton(uint3 t: SV_DispatchThreadID)
+void bv_morton(uint3 t_g: SV_GroupID, uint3 t_l: SV_GroupThreadID)
 {
+    uint3 t = uint3(thread_flat(t_g, t_l, 256), 0, 0);
     int i = int(t.x);
     if (i >= a.n) return;
     float3 slo = float3(key_float(a.scene[0].load()), key_float(a.scene[1].load()), key_float(a.scene[2].load()));
@@ -113,8 +117,9 @@ int delta(int i, int j)
 }
 
 [shader("compute")][numthreads(256, 1, 1)]
-void bv_topology(uint3 t: SV_DispatchThreadID)
+void bv_topology(uint3 t_g: SV_GroupID, uint3 t_l: SV_GroupThreadID)
 {
+    uint3 t = uint3(thread_flat(t_g, t_l, 256), 0, 0);
     int i = int(t.x);
     if (i < a.n) a.prim[i] = int(a.vals[i]);
     if (i == 0) a.parent[0] = -1;
@@ -146,8 +151,9 @@ void bv_topology(uint3 t: SV_DispatchThreadID)
 }
 
 [shader("compute")][numthreads(256, 1, 1)]
-void bv_propagate(uint3 t: SV_DispatchThreadID)
+void bv_propagate(uint3 t_g: SV_GroupID, uint3 t_l: SV_GroupThreadID)
 {
+    uint3 t = uint3(thread_flat(t_g, t_l, 256), 0, 0);
     int i = int(t.x);
     if (i >= a.n) return;
     int p = a.prim[i];
@@ -167,8 +173,9 @@ void bv_propagate(uint3 t: SV_DispatchThreadID)
 }
 
 [shader("compute")][numthreads(256, 1, 1)]
-void bv_finalize(uint3 t: SV_DispatchThreadID)
+void bv_finalize(uint3 t_g: SV_GroupID, uint3 t_l: SV_GroupThreadID)
 {
+    uint3 t = uint3(thread_flat(t_g, t_l, 256), 0, 0);
     int i = int(t.x);
     if (i == 0 && a.is_mesh != 0)
         a.avg_edge[0] = float(double(a.edge_sum[0].load()) / double(EDGE_SCALE) / double(3 * max(a.n, 1)));
