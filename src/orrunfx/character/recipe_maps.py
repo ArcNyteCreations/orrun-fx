@@ -424,7 +424,7 @@ def _finger_creases(src, f: Finger) -> list[Crease]:
         sq = 1.0 / (np.abs(c) ** 4 + np.abs(s) ** 4) ** 0.25
         uu, vv = (hl + 0.0003) * c * sq, (hw + 0.0003) * s * sq
         pts = nl.centre + uu[:, None] * nl.axes[0] + vv[:, None] * nl.axes[1] + nl.axes[2][None] * 0.003
-        fold = _crease(f"{nm}_nail_fold", on_skin(src, pts, pts - nl.axes[2][None] * 0.01), 0.12, 0.14)
+        fold = _crease(f"{nm}_nail_fold", on_skin(src, pts, pts - nl.axes[2][None] * 0.01), 0.12, 0.14, src)
         if fold is not None:
             out.append(fold)
     return out

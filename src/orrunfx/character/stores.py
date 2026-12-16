@@ -325,9 +325,11 @@ def nail_sdf(nl: Nail, p: np.ndarray, skin: np.ndarray | None = None, layer: str
         side = 0.15 + 0.85 * smoothstep(0.0, NAIL_SIDE, -outline)
         lo = NAIL_GAP + NAIL_THICK - t  # the plate's underside
         hi = lo + t * side
-        if layer is not None:  # past the bed's end the free edge is two layers: clear keratin over the white edge
-            mid = np.where(past > 0, lo + t / 2, lo if layer == "bottom" else hi)
-            lo, hi = (lo, np.minimum(hi, mid)) if layer == "bottom" else (np.maximum(lo, mid), hi)
+        if layer == "bottom":
+            # past the bed's end, the white edge: a layer as thick as the plate right under it, so it shows through
+            # the clear plate and never stands out past it. (Split out of the plate's own thickness, the layers were
+            # a cell or two thin and their rims sawed: a sheet that thin can't be sampled.)
+            lo, hi = lo - NAIL_THICK, lo - NAIL_GAP
         sk = np.asarray(skin, np.float64)
         shell = np.abs(sk - (lo + hi) / 2) - (hi - lo) / 2
         if layer == "bottom":
@@ -363,7 +365,7 @@ def nails_store(src: CharacterSource, side: str, nail_list: list[Nail], xf: np.n
         return None
 
     def one(nl, w):
-        return nail_sdf(nl, w, nail_skin(src, nl, w), layer={"plate": "top", "edge": "bottom"}.get(part))
+        return nail_sdf(nl, w, nail_skin(src, nl, w), layer={"edge": "bottom"}.get(part))
 
     def dist(q):
         w = _apply(xf, q)

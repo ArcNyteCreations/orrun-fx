@@ -64,11 +64,8 @@ def main() -> None:
     hand = S.skin_store(gs, "hand_l", 0.0005, S.TILE_R["hero"], xf_h, box_h, nail_list=nls, rs=rs)  # creases too
     # the nail plates (clear over the bed) and their free edges (white), each its own store and material
     index = [n for n in nls if n.side == "l" and n.finger == "index"]
-    # the white edge is a layer a quarter millimetre thin: half the plate's cell, or its rim saws
-    cells = {"plate": S.CELLS["nails"], "edge": S.CELLS["nails"] / 2}
-    plates = tuple(S.nails_store(gs, "l", nls, xf_h, cell=cells[k], part=k) for k in ("plate", "edge"))
-    # the close-up's plate at the edge's cell too: past the bed its clear top layer is a quarter millimetre thin
-    tip_plate = tuple(S.nails_store(gs, "l", index, xf_h, cell=cells["edge"], part=k) for k in ("plate", "edge"))
+    plates = tuple(S.nails_store(gs, "l", nls, xf_h, part=k) for k in ("plate", "edge"))
+    tip_plate = tuple(S.nails_store(gs, "l", index, xf_h, part=k) for k in ("plate", "edge"))
     print("stores baked", round(time.time() - t0, 1), "s", flush=True)
 
     nl = next(n for n in nls if n.side == "l" and n.finger == "index")
