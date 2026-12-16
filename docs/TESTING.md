@@ -183,7 +183,15 @@ CI should not need a person, or a Claude thread, to nurse it. What does the nurs
   - re-runs once a run that failed for an outside reason: a lost runner, apt or download errors, a pod that did
     not start, a crash (exit 137/139/134). A test that is still red after pytest's own rerun is a real failure
     and is not retried;
-  - opens the `flaky` issues above;
+  - opens the `flaky` issues above, and one more kind: a test that knocked **two or more different pull
+    requests out of the merge queue** within 6 hours is shared breakage, not theirs (2026-12-16: one Windows
+    fuzz timeout dropped five PRs in three hours). It gets a `flaky` issue naming the dropped PRs, so later
+    candidates skip it (still run nightly); re-queue the dropped PRs and fix it under that one issue. Hangs
+    count too: a worker killed while running a test ("crashed while running 'tests/...'") names that test;
+  - moves GPU jobs off an Obelisk that runs nothing: a `gpu-tests`, `slang-render` (target `auto`), look or
+    bench job queued for the `local-gpu` runner for 25 minutes while no job runs there (PC off, runner paused,
+    power cut) is cancelled and re-run once; its pick step then starts a RunPod pod. `vk-viewport` and
+    `slang-render` runs with target `obelisk` (name ends "(obelisk only)") keep waiting: they need Windows;
   - keeps one `CI broken on main` issue (label `ci-broken`) while **any** workflow's newest finished run on
     main is red: failing tests, a failed build or install step, or a workflow file so invalid it never started
     (it then shows up under its path instead of its name). The issue lists each red workflow and why, and is
@@ -201,6 +209,12 @@ CI should not need a person, or a Claude thread, to nurse it. What does the nurs
   `env`; set it in a step through `$GITHUB_ENV` instead).
   Try it by hand: `GITHUB_TOKEN=... python -m orrunfx.cloud.ci_doctor tick --repo ArcNyteCreations/orrun-fx --dry-run`
   or `... report --hours 24`.
+
+**GPU results on the commit.** `gpu-tests`, `slang-render` and `vk-viewport` post a commit status
+`gpu / <check>` on the exact commit they tested (also a thread's branch or `checkout_ref`), saying the card,
+driver and machine ("RTX 4090, driver 591.44, Windows (obelisk)"; `orrunfx.cloud.gpu_stamp`). A pull request
+shows them beside its CPU checks, so a passed 4090 gate is seen instead of run again, and a result that differs
+between cards is visible. They are plain statuses: merging never waits for them.
 
 **One owner per shared failure.** When a failure is not caused by your own change (it fails on main or on
 other PRs too), check the open `ci-broken` and `flaky` issues first. If one exists and is assigned, do not fix

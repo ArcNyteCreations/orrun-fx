@@ -17,6 +17,14 @@ tests/cloud/test_runner_security.py). Standard library only. Each tick it:
               on its rerun, and opens one issue per test (label ``flaky``). An open ``flaky`` issue quarantines
               the test: the tests workflow passes its id to pytest, which skips it on pull requests and still
               runs it nightly. Closing the issue ends the quarantine.
+``queue``     a test that knocked two or more different pull requests out of the merge queue within
+              ``QUEUE_WINDOW_H`` hours is shared breakage, not any one PR's fault (2026-12-16: one Windows fuzz
+              timeout dropped five PRs in three hours). It gets a ``flaky`` issue (= quarantined, still run
+              nightly) naming the dropped PRs, so the next candidates pass and one owner fixes it.
+``reroute``   a GPU job queued for the local 4090 (label ``local-gpu``) for ``LOCAL_QUEUE_MAX_MIN`` minutes while
+              nothing runs there means Obelisk is off, paused or wedged (2026-12-15: a 7.5 h power cut). Its run
+              is cancelled and re-run whole once; the re-run's own pick then starts a RunPod pod. Jobs that must
+              have Windows on the 4090 (``(obelisk only)`` in the job name, vk-viewport) keep waiting.
 ``broken``    if the newest finished run of ANY workflow on main is red (failed tests, a failed build or
               install step, or a workflow file so invalid that it never started), opens or updates one
               ``ci-broken`` issue listing every red workflow, so exactly one thread owns the fix (CLAUDE.md).
@@ -47,6 +55,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from typing import Any, Callable, Iterable
 
 GITHUB_API = "https://api.github.com"
@@ -71,6 +80,17 @@ FLAKY_ISSUE = "Flaky test: "
 # the outside-tools list. A PR that could get them skipped could switch off the checks on its own changes.
 NEVER_QUARANTINE = ("tests/cloud/", "tests/components/")
 BROKEN_ISSUE = "CI broken on main"
+LOCAL_GPU_LABEL = "local-gpu"
+LOCAL_QUEUE_MAX_MIN = 25.0  # minutes a job may wait for an idle Obelisk before it moves to a pod
+# Workflows whose start job picks Obelisk or a pod again when re-run (orrunfx.cloud.runpod pick).
+# Long look renders (look-test, pyro-look, pod-crash-gate) are left out on purpose: they may be set to wait for the
+# PC, and on a pod they would bill for hours.
+REROUTABLE = ("gpu-tests", "slang-render", "renderer-bench", "neural-cloth")
+REROUTE_BUDGET_S = 240.0  # seconds a tick may spend cancelling and re-running stuck GPU runs
+OBELISK_ONLY = "(obelisk only)"
+QUEUE_WINDOW_H = 6.0  # merge-queue failures this recent count towards "shared breakage"
+QUEUE_MIN_PRS = 2  # different pull requests dropped by the same test before it is quarantined
+QUEUE_BRANCH = re.compile(r"^gh-readonly-queue/[^/]+/pr-(\d+)-")
 # Main runs that count for "is main green": merges and nightlies (hand-started runs are experiments, except
 # the nightlies the doctor itself starts).
 MAIN_EVENTS = ("push", "schedule")
@@ -195,6 +215,72 @@ def quarantine_from_issues(issues: Iterable[dict]) -> list[str]:
 
 def failed_tests(log: str) -> list[str]:
     return sorted(set(re.findall(r"FAILED (tests/\S+)", log)))
+
+
+def failed_or_crashed_tests(log: str) -> list[str]:
+    """Tests that failed, plus tests that took an xdist worker down with them (a hang killed by the timeout
+    or a crash prints no FAILED line, only "worker 'gw1' crashed while running 'tests/...'")."""
+    crashed = re.findall(r"crashed while running '(tests/[^']+)'", log)
+    return sorted(set(failed_tests(log)) | set(crashed))
+
+
+def queue_pr(run: dict) -> str | None:
+    """The pull request number a merge-queue run was testing (its gh-readonly-queue branch), or None."""
+    m = QUEUE_BRANCH.match(run.get("head_branch") or "")
+    return m.group(1) if m else None
+
+
+@dataclass(frozen=True)
+class QueueFailure:
+    pr: str
+    url: str
+    started: str  # ISO times of the queue run
+    ended: str
+    tests: frozenset[str]
+
+
+def shared_queue_failures(failures: Iterable[QueueFailure], min_prs: int = QUEUE_MIN_PRS) -> dict[str, list[tuple[str, str]]]:
+    """{test: [(pr, url), ...]} for tests that dropped at least ``min_prs`` different pull requests ONE AFTER
+    ANOTHER: a later candidate started after an earlier one had finished. Candidates queued behind a PR that
+    really broke the test run beside it and contain it, so they fail with it; once it is dropped the next
+    candidate is rebuilt without it, so a failure there is not its fault. Guard tests (NEVER_QUARANTINE) are
+    left out."""
+    by_test: dict[str, list[QueueFailure]] = defaultdict(list)
+    for f in failures:
+        for t in f.tests:
+            if not t.startswith(NEVER_QUARANTINE):
+                by_test[t].append(f)
+    out: dict[str, list[tuple[str, str]]] = {}
+    for t, fs in by_test.items():
+        fs = sorted(fs, key=lambda f: f.started)
+        prs: dict[str, str] = {}
+        for k, f in enumerate(fs):
+            # count f if some failure for another PR finished before f started (or f finished before it began)
+            if any(g.pr != f.pr and (g.ended <= f.started or f.ended <= g.started) for g in fs[:k] + fs[k + 1:]):
+                prs.setdefault(f.pr, f.url)
+        if len(prs) >= min_prs:
+            out[t] = sorted(prs.items())
+    return out
+
+
+def on_local_gpu(job: dict) -> bool:
+    return LOCAL_GPU_LABEL in (job.get("labels") or [])
+
+
+def reroutable(run: dict, job: dict, now: _dt.datetime) -> bool:
+    """A job of a re-pickable workflow, first attempt, queued for Obelisk at least LOCAL_QUEUE_MAX_MIN minutes."""
+    waited = minutes(job.get("created_at"), now.isoformat())
+    return (run.get("name") in REROUTABLE and run.get("run_attempt", 1) == 1 and job.get("status") == "queued"
+            and on_local_gpu(job) and OBELISK_ONLY not in (job.get("name") or "")
+            and waited is not None and waited >= LOCAL_QUEUE_MAX_MIN)
+
+
+def obelisk_state(runners: Iterable[dict], label: str = LOCAL_GPU_LABEL) -> str:
+    """'busy', 'idle' or 'offline' for the runners carrying ``label`` (GitHub runners API)."""
+    mine = [r for r in runners if label in {lb.get("name") for lb in r.get("labels", [])}]
+    if any(r.get("status") == "online" and r.get("busy") for r in mine):
+        return "busy"
+    return "idle" if any(r.get("status") == "online" for r in mine) else "offline"
 
 
 def red_on_main(runs: Iterable[dict], skip_ids: Iterable[int] = ()) -> list[dict]:
@@ -408,13 +494,17 @@ def api_left(gh: GitHub) -> int | None:
         return None
 
 
-def tick(gh: GitHub, now: _dt.datetime | None = None, wait_cancel_s: float = 180) -> list[str]:
+def tick(gh: GitHub, now: _dt.datetime | None = None, wait_cancel_s: float = 180,
+         runner_state: Callable[[], str | None] | None = None) -> list[str]:
+    """One pass of every duty (module doc). ``runner_state`` says whether Obelisk is 'busy', 'idle' or 'offline'
+    (None: unknown, e.g. no runner token); without it "runs nothing" is judged from the jobs alone."""
     now = now or _dt.datetime.now(_dt.timezone.utc)
     left = api_left(gh)
     if left is not None and left < RATE_FLOOR:
         return [f"skipped: only {left} GitHub API calls left this hour (floor {RATE_FLOOR})"]
     notes: list[str] = []
-    runs = [r for r in gh.runs(pages=2) if r["name"] in WATCHED]
+    recent_runs = gh.runs(pages=2)
+    runs = [r for r in recent_runs if r["name"] in WATCHED]
     # usual times from recent successful runs on main: a pull request decides how long its own run takes, so
     # PR runs (a fork's own "main" branch included) must not move the limit that cancels other runs. Only for
     # workflows with a run going now (nothing else needs a limit), the newest few each.
@@ -453,6 +543,38 @@ def tick(gh: GitHub, now: _dt.datetime | None = None, wait_cancel_s: float = 180
                 except RuntimeError as exc:  # still cancelling: say so instead of crashing the whole tick
                     notes[-1] = notes[-1].replace("cancelled and re-run", f"cancelled; re-run FAILED ({exc})")
                 break
+
+    # reroute: GPU jobs waiting for an Obelisk that runs nothing (off, paused, wedged) -> re-run on a pod
+    active = [r for st in ("in_progress", "queued") for r in gh.runs(pages=1, status=st) if trusted_run(r, gh.repo)]
+    if any(r["name"] in REROUTABLE for r in active):
+        active_jobs = [(r, j) for r in {r["id"]: r for r in active}.values() for j in gh.jobs(r["id"])]
+        state = runner_state() if runner_state else None
+        if state is None:  # no runner token: busy if any job runs there now
+            state = "busy" if any(j.get("status") == "in_progress" and on_local_gpu(j) for _, j in active_jobs) \
+                else "offline"
+        if state != "busy":
+            moved: set[int] = set()
+            end = time.time() + REROUTE_BUDGET_S
+            for r, j in active_jobs:
+                if r["id"] in moved or not reroutable(r, j, now):
+                    continue
+                if not gh.dry_run and time.time() > end:
+                    notes.append("reroute: out of time this tick; the rest move on the next one")
+                    break  # never cancel a run this tick can't re-run
+                moved.add(r["id"])
+                waited = minutes(j.get("created_at"), now.isoformat()) or 0.0
+                why = "is offline" if state == "offline" else "is online but takes no jobs"
+                notes.append(f"reroute: {r['name']} / {j['name']} waited {waited:.0f} min for Obelisk, which {why}; "
+                             f"cancelled and re-run (a re-run's pick goes to a pod): {r['html_url']}")
+                gh.call("POST", f"actions/runs/{r['id']}/cancel")
+                if not gh.dry_run:
+                    stop = min(end, time.time() + wait_cancel_s)
+                    while time.time() < stop and gh.call("GET", f"actions/runs/{r['id']}")["status"] != "completed":
+                        time.sleep(5)
+                try:
+                    gh.call("POST", f"actions/runs/{r['id']}/rerun")
+                except RuntimeError as exc:
+                    notes[-1] += f" (re-run FAILED, start it by hand: {exc})"
 
     # retry outside failures, once
     retried: list[int] = []
@@ -493,6 +615,47 @@ def tick(gh: GitHub, now: _dt.datetime | None = None, wait_cancel_s: float = 180
                         "Fix the cause (usually timing, shared state or test order), then close this issue.\n\n"
                         "One owner: assign yourself before working on it (CLAUDE.md).")})
                     open_flaky[title] = {"title": title}
+
+    # one test knocking several PRs out of the merge queue -> quarantine it (a shared break, not theirs)
+    failures = []
+    for r in [r for r in runs if r["name"] == "tests" and r.get("event") == "merge_group"
+              and r["status"] == "completed" and r.get("conclusion") == "failure" and trusted_run(r, gh.repo)
+              and (minutes(r.get("updated_at"), now.isoformat()) or 1e9) < QUEUE_WINDOW_H * 60]:
+        pr = queue_pr(r)
+        if pr is None:
+            continue
+        tests: set[str] = set()
+        bad = [j for j in gh.jobs(r["id"]) if j.get("conclusion") == "failure"]
+        for j in bad:
+            if any(o["name"].startswith(j["name"] + " part") for o in bad):
+                continue  # a result job ("... / Python 3.13") only repeats its failed parts
+            log = gh.log_tail(j["id"], 400_000)
+            if failure_cause(j, log[-4000:]) == "tests":
+                tests.update(failed_or_crashed_tests(log))
+        failures.append(QueueFailure(pr, r["html_url"], r.get("run_started_at") or r.get("created_at") or "",
+                                     r.get("updated_at") or "", frozenset(tests)))
+    shared = shared_queue_failures(failures)
+    if shared:
+        closed = {i["title"]: i.get("closed_at") or "" for i in
+                  gh.call("GET", "issues?state=closed&labels=flaky&per_page=100&sort=updated")}
+        for test, prs in sorted(shared.items()):
+            title = FLAKY_ISSUE + test
+            if title in open_flaky:
+                continue
+            if closed.get(title):  # fixed and closed since: only failures after that count
+                later = [f for f in failures if f.started >= closed[title]]
+                if test not in shared_queue_failures(later):
+                    continue
+            listed = "".join(f"\n- #{pr}: {url}" for pr, url in prs)
+            notes.append(f"queue: {test} dropped {len(prs)} pull requests from the merge queue; quarantined")
+            gh.call("POST", "issues", {"title": title, "labels": ["flaky"], "body": (
+                f"`{test}` failed in the merge queue for {len(prs)} different pull requests, one after another, "
+                f"within {QUEUE_WINDOW_H:.0f} hours, so it is shared breakage rather than any one change:{listed}\n\n"
+                "While this issue is open the test is **skipped on pull requests and in the merge queue** (still "
+                "run nightly). Re-queue the dropped pull requests (their auto-merge was switched off when they left "
+                "the queue). Fix the cause, then close this issue.\n\n"
+                "One owner: assign yourself before working on it (CLAUDE.md).")})
+            open_flaky[title] = {"title": title}
 
     # broken main -> one issue listing every red workflow (any workflow, not only tests, and files that never start)
     gh.ensure_label("ci-broken", "d73a4a", "main is red: one owner fixes it; other threads wait or rebase")
@@ -578,6 +741,22 @@ def health_report_due(gh: GitHub, hours: float, now: _dt.datetime | None = None)
     return (now - _parse(existing[0]["updated_at"])).total_seconds() / 3600 >= hours
 
 
+def _runner_state(repo: str) -> Callable[[], str | None] | None:
+    """Obelisk's state from the runners API, which needs the admin runner token (GH_RUNNER_PAT); None without it."""
+    pat = os.environ.get("GH_RUNNER_PAT", "")
+    if not pat:
+        return None
+
+    def state() -> str | None:
+        try:
+            from orrunfx.cloud.runpod import _github_runners
+            return obelisk_state(_github_runners(repo, pat, _urllib_transport))
+        except Exception as exc:  # unknown: fall back to judging from the jobs
+            print(f"runner state unknown ({exc})", file=sys.stderr)
+            return None
+    return state
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m orrunfx.cloud.ci_doctor")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -595,7 +774,7 @@ def main(argv: list[str] | None = None) -> int:
     a = ap.parse_args(argv)
     if a.cmd == "tick":
         gh = GitHub(a.repo, dry_run=a.dry_run)
-        notes = tick(gh)
+        notes = tick(gh, runner_state=_runner_state(a.repo))
         out = "\n".join(f"- {n}" for n in notes) or "- nothing to do"
         print(out)
         if a.dry_run:
