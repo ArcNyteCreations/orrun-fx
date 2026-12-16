@@ -1,0 +1,64 @@
+# The Vulkan viewport (src/orrunfx/app/vk) in the real app window on the local RTX 4090 (tests/app/vk_gate.py):
+# a real swapchain, Rendered at 1080p30 (Slang real-time path tracing), the Stage's GPU glass within its budget,
+# a real mouse click through the native window, and pictures of Solid / Lit / Rendered with the Stage glass for the
+# owner's review (artifact vk-viewport). The lavapipe correctness tests run in tests.yml like every app test.
+name: vk-viewport
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - src/orrunfx/app/vk/**
+      - src/orrunfx/app/stage/**
+      - src/orrunfx/app/glass_tokens.py
+      - experimental/orrun-render/src/orrunrender/slang/**
+      - tests/app/vk_gate.py
+      - .github/workflows/vk-viewport.yml
+  pull_request:  # same-repo PRs only (self-hosted runner), see the job's if
+    paths:
+      - src/orrunfx/app/vk/**
+      - src/orrunfx/app/stage/**
+      - src/orrunfx/app/glass_tokens.py
+      - experimental/orrun-render/src/orrunrender/slang/**
+      - tests/app/vk_gate.py
+      - .github/workflows/vk-viewport.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vk-viewport-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}  # a running main check always finishes
+
+jobs:
+  gate:
+    if: github.repository == 'ArcNyteCreations/orrun-fx' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: [self-hosted, local-gpu]
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - run: nvidia-smi
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+      - name: Install (own venv)
+        timeout-minutes: 20
+        run: |
+          uv venv --seed --python 3.13 .vkenv
+          if [ -x .vkenv/Scripts/python.exe ]; then VPY=$PWD/.vkenv/Scripts/python.exe; else VPY=$PWD/.vkenv/bin/python; fi
+          "$VPY" -m pip install -q -e ./packages/splatchar -e . -e experimental/orrun-render
+          "$VPY" -m pip list 2>/dev/null | grep -i -E "slang|pyside|numpy|warp|manifold"
+          echo "VPY=$VPY" >> "$GITHUB_ENV"
+      - name: Gate (swapchain, Rendered 1080p30, glass budget, real click) and pictures
+        timeout-minutes: 15
+        run: '"$VPY" tests/app/vk_gate.py "$GITHUB_WORKSPACE/vk-out"'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        if: always()
+        with:
+          name: vk-viewport
+          path: vk-out
+          if-no-files-found: warn

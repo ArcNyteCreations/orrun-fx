@@ -1,0 +1,201 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""FR5 on Slang: the Stage's real-time view, drawn straight from the bricks (a port of orrunrender/viewport.py).
+
+:class:`SlangViewport` is what the Vulkan viewport widget drives: one frame per redraw from the scene's brick stores,
+on the process's render device (``shared_device``), all recorded into one command encoder.
+
+- **Moving** (the camera or an object moved since the last frame): the light cache takes one update, every pixel
+  traces one camera path at the brick level of its footprint (dithered) that ends on the cache, the denoiser
+  reprojects its history with the motion vectors and filters, and AgX writes the RGBA8 image.
+- **Still**: cached frames accumulate for ``STILL_CACHE_WEIGHT`` frames, then full paths (level 0, no cache) take
+  over and the view converges to the unbiased render.
+
+The frame budget (``target_fps``, 30): moving frames that run long halve the cache's update rays (4 -> 2 -> 1);
+they come back once frames run well under the budget. The 1080p30 gate is measured on the 4090 (tools/slang).
+"""
+
+from __future__ import annotations
+
+import copy
+import time
+from dataclasses import dataclass
+
+import numpy as np
+
+from .realtime import CACHE_RAYS, STILL_CACHE_WEIGHT, RealtimeFrame
+from .renderer import SlangRenderer, shared_device
+
+TARGET_FPS = 30.0
+WARM_FRAMES = 32  # cache updates before the first frame (as the scene loads)
+RAYS_STEPS = (4, 2, 1)
+SLOW = 1.0  # a moving frame over SLOW x the budget steps the rays down ...
+FAST = 0.6  # ... one under FAST x the budget for FAST_FRAMES frames steps them back up
+FAST_FRAMES = 30
+VIEWS = ("agx", "standard")
+
+
+@dataclass
+class FrameInfo:
+    ms: float  # wall time of the frame (record + GPU, waited for)
+    moving: bool
+    still_n: int  # still frames so far (0 while moving)
+    cache_rays: int
+
+
+def _cam_key(cam) -> tuple:
+    return (tuple(np.round(np.asarray(cam.position, np.float64), 9)), tuple(np.round(np.asarray(cam.target, np.float64), 9)),
+            tuple(cam.up), float(cam.fov_deg), int(cam.width), int(cam.height))
+
+
+class SlangViewport:
+    """``scene``: a Scene whose camera size is the view's pixels (``resize`` changes it). ``lod``: brick levels of
+    detail by footprint. ``view``: "agx" or "standard". ``device``: a SlangPy device (default: the shared one)."""
+
+    def __init__(self, scene, api: str | None = None, device=None, target_fps: float = TARGET_FPS, lod: bool = True,
+                 view: str = "agx", exposure: float = 0.0, warm: int = WARM_FRAMES, renderer_kw: dict | None = None):
+        if view not in VIEWS:
+            raise ValueError(f"view {view!r}: one of {', '.join(VIEWS)}")
+        if target_fps <= 0:
+            raise ValueError("target_fps must be positive")
+        if device is None:
+            api, device = shared_device(api)
+        self.scene = copy.copy(scene)
+        self.scene.camera = copy.copy(scene.camera)
+        t0 = time.perf_counter()
+        self.r = SlangRenderer(self.scene, api or "vulkan", device=device, field_lod=lod, **(renderer_kw or {}))
+        self.rf = RealtimeFrame(self.r, view=view, exposure=exposure)
+        self.dev = device
+        self.budget_ms = 1000.0 / float(target_fps)
+        self._rays_i = RAYS_STEPS.index(CACHE_RAYS) if CACHE_RAYS in RAYS_STEPS else 0
+        self._fast = 0
+        self._cam = None
+        self._moved = True
+        self._still = 0
+        self._seed = 0
+        self.info: FrameInfo | None = None
+        if warm > 0 and len(self.rf.layout.sites):  # the cache learns the scene's light before the first frame
+            enc = device.create_command_encoder()
+            for k in range(int(warm)):
+                self._encode_update(enc, k)
+            device.submit_command_buffer(enc.finish())
+            device.wait()
+        self.load_s = time.perf_counter() - t0
+
+    def _encode_update(self, enc, seed: int) -> None:
+        import slangpy as spy
+
+        from .realtime import ALPHA_MIN, YOUNG_CNT
+        from .renderer import DISPATCH_W
+
+        rf, r = self.rf, self.r
+        frame = r._frame(0, 1, seed)  # noqa: SLF001
+        n = len(rf.layout.sites)
+        with enc.begin_compute_pass() as pe:
+            cur = spy.ShaderCursor(pe.bind_pipeline(rf.k_update.pipeline))
+            rf._bind_scene(cur, frame)  # noqa: SLF001
+            cur["g_upd"] = {"rays": self.cache_rays, "seed": int(seed) + 15485863, "alpha_min": ALPHA_MIN,
+                            "young_cnt": YOUNG_CNT, "view_w": rf.view_weighted, "cam_pos": frame["cam_pos"],
+                            "dispatch_w": DISPATCH_W}
+            pe.dispatch([DISPATCH_W, (n + DISPATCH_W - 1) // DISPATCH_W, 1])
+
+    @property
+    def cache_rays(self) -> int:
+        return RAYS_STEPS[self._rays_i]
+
+    @property
+    def width(self) -> int:
+        return self.r.width
+
+    @property
+    def height(self) -> int:
+        return self.r.height
+
+    @property
+    def image_texture(self):
+        """The last frame: an RGBA8 texture on the device (the surface copies it into the swapchain image)."""
+        return self.rf.img
+
+    def set_camera(self, camera) -> None:
+        """The view's camera; a new size resizes the frame (per-pixel buffers only)."""
+        if (int(camera.width), int(camera.height)) != (self.width, self.height):
+            self.resize(camera.width, camera.height)
+        cam = copy.copy(camera)
+        cam.width, cam.height = self.width, self.height
+        self.scene.camera = cam
+        self.r.scene = self.scene
+
+    def resize(self, width: int, height: int) -> None:
+        self.rf.resize(width, height)
+        self._moved = True
+
+    def move_field(self, i: int, matrix) -> None:
+        """Move field instance ``i`` (3x4 local -> world): the frame after it is a moving frame."""
+        self.rf.move_instance(i, matrix)
+        self._moved = True
+
+    def set_view(self, view: str, exposure: float | None = None) -> None:
+        if view not in VIEWS:
+            raise ValueError(f"view {view!r}: one of {', '.join(VIEWS)}")
+        self.rf.view = view
+        if exposure is not None:
+            self.rf.exposure = float(exposure)
+
+    def encode(self, enc) -> FrameInfo:
+        """Record the next frame into ``enc`` (moving or still); the caller submits it (with its present)."""
+        key = _cam_key(self.scene.camera)
+        moving = self._moved or key != self._cam
+        self._cam, self._moved = key, False
+        self._seed += 1
+        rf = self.rf
+        if moving:
+            self._still = 0
+            rf.u_samples = 0
+            rf.encode(enc, seed=self._seed, update=True, clear=True, rays=self.cache_rays)
+        else:
+            self._still += 1
+            if self._still <= STILL_CACHE_WEIGHT:  # still: no cache updates, the cached frames accumulate
+                rf.encode(enc, seed=self._seed, update=False, clear=False)
+            else:  # then full paths take over
+                rf.encode_unbiased(enc, seed=self._seed)
+        self.info = FrameInfo(0.0, moving, self._still, self.cache_rays)
+        return self.info
+
+    def frame(self) -> FrameInfo:
+        """Record, submit and wait for the next frame; adjusts the budget from its wall time."""
+        t0 = time.perf_counter()
+        enc = self.dev.create_command_encoder()
+        info = self.encode(enc)
+        self.dev.submit_command_buffer(enc.finish())
+        self.dev.wait()
+        info.ms = 1000.0 * (time.perf_counter() - t0)
+        self.frame_done(info.ms)
+        return info
+
+    def frame_done(self, ms: float) -> None:
+        """The frame budget: call with the frame's wall time when the caller submitted it itself."""
+        if self.info is not None:
+            self.info.ms = ms
+            if self.info.moving:
+                self._budget(ms)
+
+    def _budget(self, ms: float) -> None:
+        if ms > SLOW * self.budget_ms and self._rays_i < len(RAYS_STEPS) - 1:
+            self._rays_i += 1
+            self._fast = 0
+        elif ms < FAST * self.budget_ms and self._rays_i > 0:
+            self._fast += 1
+            if self._fast >= FAST_FRAMES:
+                self._rays_i -= 1
+                self._fast = 0
+        else:
+            self._fast = 0
+
+    def image8(self) -> np.ndarray:
+        """The last frame read back, (h, w, 3) uint8, row 0 at the top."""
+        return self.rf.image()[..., :3].copy()
+
+    def linear(self) -> np.ndarray:
+        return self.rf.linear()
+
+
+__all__ = ["FrameInfo", "RAYS_STEPS", "SlangViewport", "TARGET_FPS"]
