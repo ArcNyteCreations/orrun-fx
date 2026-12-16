@@ -324,6 +324,12 @@ In-app MCP host with shared undo, Agent panel, image tools, sim health, progress
 MCP/command API version + deprecation path (pre-release 2.4), verified clients per release, help cards shared
 with the agent skill (N3 adds node help cards).
 
+**Next: AI agent control** (owner, Dec 16, 2026; roadmap only, not rc.1 scope). An AI agent should be able to drive
+the whole app well: the MCP server exposes the full command layer with clear, generated docs; a render-and-inspect
+loop lets the agent see its results (viewport and film stills, AOVs, scene state); every agent edit is one safe undo
+step. Starts with an assessment of how well an AI can drive the app today (tasks it can and can't finish, where the
+docs or tools fall short), which sets the phases.
+
 ### 2.18 Liquids, grains and scale (roadmap phase 4) - Not started
 
 FLIP/APIC, Adaptive Phase-Field-FLIP, MPM (sand, snow, mud), CPU/tiled paths beyond 24 GB; parity "Add" items.
