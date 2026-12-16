@@ -577,13 +577,31 @@ class FilmRenderer(SlangRenderer):
     # slow scene's one sample at 1024 px can take that long; Windows also stops a process from making devices
     # after a few resets. So there every dispatch is its own submission, sized to about slice_s of GPU time:
     # a slice of the frame's pixels at one sample, or, once a whole frame is quicker than that, several samples.
-    slice_s = float(os.environ.get("ORRUNRENDER_SLICE_MS", "200" if os.name == "nt" else "0")) / 1000.0
+    # Small slices starve a big GPU (a 4090 keeps ~200k threads in flight, and a slice lasts as long as its
+    # slowest path), so a slice is never under slice_min pixels; and slice_depth submissions stay queued, so the
+    # GPU never idles while the host waits, binds and records the next one.
+    slice_s = float(os.environ.get("ORRUNRENDER_SLICE_MS", "500" if os.name == "nt" else "0")) / 1000.0
+    slice_min = int(os.environ.get("ORRUNRENDER_SLICE_MIN_PX", str(1 << 17)))
+    slice_depth = max(1, int(os.environ.get("ORRUNRENDER_SLICE_DEPTH", "2")))
     _slice: tuple[int, int] | None = None  # (pixels, samples) a dispatch, learnt over the renderer's frames
 
     def _render_sliced(self, spp: int, seed: int, chunk: int) -> None:
         npix = self.width * self.height
-        tile, k = self._slice or (min(npix, 1 << 16), 1)  # first guess small: one sample of 64k pixels
+        floor = min(npix, max(64, self.slice_min))
+        tile, k = self._slice or (min(npix, max(floor, 1 << 16)), 1)  # first guess: one sample of 128k pixels
+        queued: list[tuple[int, int, int]] = []  # (submission id, first pixel, pixels) in submission order
+        last = time.perf_counter()
         done = 0
+
+        def retire() -> tuple[int, float]:
+            nonlocal last
+            sid, _, m = queued.pop(0)
+            self.dev.wait_for_submit(sid)
+            now = time.perf_counter()
+            # with submissions queued the GPU ran this one alone since the one before finished
+            dt, last = now - last, now
+            return m, max(dt, 1.0e-4)
+
         while done < spp:
             n = min(k, spp - done) if tile >= npix else 1
             p0 = 0
@@ -592,20 +610,28 @@ class FilmRenderer(SlangRenderer):
                 frame = self._frame(self.samples + done, n, seed)
                 frame["pix0"], frame["pix_n"] = p0, m
                 enc = self.dev.create_command_encoder()
+                if any(q0 < p0 + m and p0 < q0 + qm for _, q0, qm in queued):  # pixels still being written
+                    enc.global_barrier()
                 with enc.begin_compute_pass() as pe:
                     so = pe.bind_pipeline(self.kernel.pipeline)
                     self._bind(spy.ShaderCursor(so), frame)
                     pe.dispatch([DISPATCH_W, (m + DISPATCH_W - 1) // DISPATCH_W, 1])
-                t = time.perf_counter()
-                self.dev.submit_command_buffer(enc.finish())
-                self.dev.wait()
-                f = min(max(self.slice_s / max(time.perf_counter() - t, 1.0e-4), 0.25), 2.0)  # adapt, gently
+                if not queued:
+                    last = time.perf_counter()
+                queued.append((self.dev.submit_command_buffer(enc.finish()), p0, m))
                 p0 += m
+                if len(queued) < self.slice_depth:
+                    continue
+                mt, dt = retire()
+                f = min(max(self.slice_s / dt, 0.25), 2.0)  # adapt, gently, by the slice just finished
                 if tile >= npix and (f >= 1.0 or n > 1):  # whole frames: change the samples a dispatch
                     k = min(max(chunk, 1), max(1, int(n * f)))
                 else:  # one sample: change the slice
-                    tile, k = min(npix, max(64, int(m * f))), 1  # by the slice just timed; 64: one group
+                    lo = floor if dt <= 2.0 * self.slice_s else 64  # a slow GPU may need slices under the floor
+                    tile, k = min(npix, max(lo, int(mt * f))), 1
             done += n
+        while queued:
+            retire()
         self._slice = (tile, k)
 
     # -- results ----------------------------------------------------------------------------------------------------

@@ -430,7 +430,7 @@ def test_film_sliced_dispatches_match_one_submission():
     ref.slice_s = 0.0
     want = ref.render(6, seed=3)
     small = FilmRenderer(_plate_scene("thin"), "vulkan", device=ref.dev)
-    small.slice_s, small._slice = 1.0e-9, (100, 1)  # slices shrink to 64 pixels
+    small.slice_s, small._slice, small.slice_depth = 1.0e-9, (100, 1), 3  # 64-pixel slices, 3 queued
     assert np.allclose(small.render(6, seed=3), want, rtol=1e-4, atol=1e-6)  # sums in another order
     assert small._slice == (64, 1)
     big = FilmRenderer(_plate_scene("thin"), "vulkan", device=ref.dev)
