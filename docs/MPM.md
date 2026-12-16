@@ -42,8 +42,9 @@ them. Hencky elasticity as sand; the yield surface in Kirchhoff stress is
   shear over `soften_strain` (Wolper et al. 2019's ray softening, the share is ours: all of it shattered packed
   snow dropped 30 cm, none kept a 1 m drop whole); it heals back over `heal_time` whenever the snow is pressed and
   not breaking, resting debris too (sintering). The elastic strain is rescaled when the stiffness changes with
-  ln J_p, so the stress does not jump (no energy from nothing). The softening strain scales with the cell (crack band, Bazant and Oh 1983: a crack is about a
-  cell wide, so the energy it takes stays the same at any cell size; presets are set at 3 cm). Loosening stops 0.1 in ln Jp past the start, so blown-apart snow does not lose all hardening.
+  ln J_p, so the stress does not jump (no energy from nothing). The softening strain scales with the cell, as (3 cm / cell)^0.4 (crack band, Bazant and Oh
+  1983; the power is measured on a 4090: 1 gave a half-cell block four times tougher, MPM's B-splines spread a
+  crack over more than one cell). Loosening stops 0.1 in ln Jp past the start, so blown-apart snow does not lose all hardening.
 - **Strength scatter:** natural snow's strength varies by about 30 % over centimetres; each 4 cm region's p0
   (and so its tension) is scaled by `exp(0.3 n - 0.045)`, n a hashed standard normal (`plastic_starts`), so a
   block that breaks breaks into clods, not sand (snow look round 1, Gus).

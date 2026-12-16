@@ -140,6 +140,9 @@ def wave_speed(m: Material, hardening: float = 1.0) -> float:
 
 
 SOFTEN_CELL = 0.03  # m: the cell the snow presets' soften_strain was set at (tests/mpm/test_snow.py block drops)
+# measured, not the textbook 1: on a 4090 the 1 m drop's largest piece at a 1.5 cm cell was 0.12 with no scaling
+# and 0.85 with full scaling against 0.32 at 3 cm (MPM's crack is not one cell wide: the B-spline spreads it)
+CRACK_BAND_POWER = 0.4
 
 
 def record(m: Material, particle_volume: float) -> np.ndarray:
@@ -157,11 +160,11 @@ def record(m: Material, particle_volume: float) -> np.ndarray:
         r[8], r[9], r[10], r[11] = m.bulk, m.yield_stress, m.viscosity, m.flow_index
     elif m.kind == "cam_clay":
         s = math.sin(math.radians(m.friction_angle))
-        # crack band (Bazant & Oh 1983): a crack in MPM is about a cell wide, so the strain that breaks it is
-        # scaled by the cell (2 particles a side) to keep the energy a crack takes the same at any cell size; the
-        # presets' soften_strain is for SOFTEN_CELL
+        # crack band (Bazant & Oh 1983): a crack in MPM narrows with the cell, so the strain that breaks it is
+        # scaled by the cell (2 particles a side, CRACK_BAND_POWER) to keep the energy a crack takes about the same
+        # at any cell size; the presets' soften_strain is for SOFTEN_CELL
         cell = 2.0 * particle_volume ** (1.0 / 3.0)
-        r[5] = max(m.soften_strain * SOFTEN_CELL / cell, 1e-6)
+        r[5] = max(m.soften_strain * (SOFTEN_CELL / cell) ** CRACK_BAND_POWER, 1e-6)
         r[6] = 1.0 / m.heal_time if m.heal_time > 0 else 0.0
         r[7] = m.min_hardening
         r[8], r[9], r[10], r[11] = 6.0 * s / (3.0 - s), m.tension_ratio, m.hardening, m.hardening_modulus
