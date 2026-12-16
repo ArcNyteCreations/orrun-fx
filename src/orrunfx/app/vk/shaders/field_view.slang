@@ -226,7 +226,7 @@ float spark_at(float3 X, float foot, float rate) {
     float l0 = floor(lf), fr = lf - l0;
     float out = 0.0;
     for (int j = 0; j < 2; ++j) {
-        float size = exp2(l0 + float(j));
+        float size = exp2(l0 + 1.0 + float(j));  // (cells of two pixels: a glint survives filtering)
         float lam = rate * size * size;
         uint h = hash3(int3(floor(X / size)), uint(int(l0) + j + 64));
         float u = float(h & 0xFFFFFFu) / 16777216.0;

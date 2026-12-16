@@ -89,7 +89,7 @@ PRESETS: dict[str, Material] = {
                             consolidation=1.5e3, tension_ratio=0.2, hardening_modulus=1.4e3, stiffening=0.0149,
                             max_hardening=6.0, min_hardening=0.1, soften_strain=0.02, heal_time=2.0,
                             colour=(0.95, 0.95, 0.95), colour2=(0.93, 0.935, 0.94), roughness=0.85, grains=16,
-                            mottle=(0.03, 0.15), f0=0.018, micro=(0.0003, 0.003), glints=40000.0, scatter=0.3,
+                            grains_broken=True, mottle=(0.03, 0.15), f0=0.018, micro=(0.0003, 0.003), glints=40000.0, scatter=0.3,
                             wrap=(0.12, 0.16, 0.28)),
     # packed snow (snowball, groomed, wind-packed: 350-550 kg/m^3); E 5 MPa is a cost cap (Scapozza: 34 MPa at
     # 350; below yield the difference does not show); 35 degrees; p0 150 kPa (Abele & Gow: 0.1 g/cm^3 snow packs

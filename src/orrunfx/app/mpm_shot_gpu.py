@@ -45,7 +45,7 @@ def _wait(app, seconds: float, until=None) -> None:
         time.sleep(0.02)
 
 
-DEFAULT = "powder_snow,0.01,24;packed_snow,0.01,24"
+DEFAULT = "powder_snow,0.01,72;packed_snow,0.01,24"  # (powder: 3 s, settled)
 
 
 def newton_grains(frames: int, cell: float, fps: float = 24.0):

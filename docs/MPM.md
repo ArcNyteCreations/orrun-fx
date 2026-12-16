@@ -95,8 +95,9 @@ Each material is drawn as what it is (owner, 2026-12-16: sand is grains, not a s
   plain lobe far away. Micro-normals and the colour mottle are also looked up in rest position: each particle's
   start place, mapped through an MLS affine fit of its neighbours to every surface brick
   (`mpm_surface.slang` `surf_rest`, voxel channel `rest_offset`), so the texture moves with the snow instead
-  of swimming through it (the same fix applies to mud). Powder also draws grains (as sand, in ice shading);
-  packed snow draws grains only where it has broken (cohesion below 0.4).
+  of swimming through it (the same fix applies to mud). Grains (ice shading, one in 50 glints) are drawn only
+  where snow has broken and come apart (cohesion below 0.15 and dilated 3 %): intact powder and packed snow are
+  the surface, so crumbs and clods show, not beads.
 - `orrunfx.look.snow_day_look()`: a 0.53 deg sun 35 deg up, a blue sky giving about a sixth of the sun's light on
   flat snow, snow bounce from the ground; sunlit snow sits near 0.85 on screen, shade 0.45-0.55 and blue.
   `viewport.set_look(look)` lights Lit with it; the shot script uses it for snow.

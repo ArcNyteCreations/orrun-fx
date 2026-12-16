@@ -82,6 +82,7 @@ def tank_boxes(scene: Scene, mu: float) -> np.ndarray:
 
 GRAIN_SPREAD = 0.6  # particle spacings: the ball round each particle its render grains stay in
 GRAIN_RADIUS = 0.15  # particle spacings: a drawn grain (Newton's look: about an eighth; finer reads as sand)
+OPENED = 0.03  # ln J_p a crumb's particle has dilated by: broken and come apart, not only cracked in place
 BROKEN_ON, BROKEN_OFF = 0.15, 0.3  # cohesion below which a packed body's particle shows crumbs, above which it stops
 GRAINED_SURFACE = 0.2  # particle spacings: a grained body's surface sits this far out, under its outer grains
 
@@ -146,6 +147,7 @@ class MpmSolver:
         x, v = cat(xs, 3, np.float32), cat(vs, 3, np.float32)
         ground = 0.0 if (dom.ground and scene.tank is None and lo[2] <= 0.0) else None
         mu = float(dom.friction)
+        self.start_lnjp = cat(plast, 2, np.float32).reshape(-1, 2)[:, 0].copy()  # (crumbs: where it opened up)
         self.core = MpmCore(origin, dx, nb, np.stack(recs) if recs else np.zeros((1, 16), np.float32), x, v,
                             np.concatenate(slots) if slots else np.zeros(0, np.uint32),
                             cat(plast, 2, np.float32).reshape(-1, 2), waves or [1.0], hard or [False],
@@ -349,11 +351,13 @@ class MpmSolver:
             m = self.materials[[b.name for b in self.bodies].index(name)]
             if m.grains_broken:  # crumbs: only the grains of particles that broke (hysteresis: no flicker)
                 a, e = self.ranges[name]
-                coh = self.c.read("plast")[a:e, 1]
+                pl = self.c.read("plast")[a:e]
+                coh, opened = pl[:, 1], pl[:, 0] - self.start_lnjp[a:e]  # (ln J_p up: it has dilated, opened up)
                 shown = getattr(t, "broken", {}).get(name)
                 if shown is None:
                     shown = np.zeros(e - a, bool)
-                shown = np.where(shown, coh < BROKEN_OFF, coh < BROKEN_ON)
+                shown = np.where(shown, (coh < BROKEN_OFF) & (opened > 0.5 * OPENED),
+                                 (coh < BROKEN_ON) & (opened > OPENED))
                 t.broken = {**getattr(t, "broken", {}), name: shown}
                 keep = np.repeat(shown, g.k)[::step]
                 pos, shade = pos[keep], shade[keep]
