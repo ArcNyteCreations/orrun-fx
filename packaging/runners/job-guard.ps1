@@ -8,13 +8,30 @@ param([string]$EventName = $env:GITHUB_EVENT_NAME, [string]$EventPath = $env:GIT
       [string]$Repository = $env:GITHUB_REPOSITORY)
 $AllowedRepository = "ArcNyteCreations/orrun-fx"
 
+# A job cancelled while its test hung (a GPU timeout) can leave processes behind in the runner's work folder; they
+# lock files there (python.exe in .svenv) and the next job fails at checkout. This runner runs one job at a time,
+# so at job start anything still running from its own _work folder is a leftover: stop it. Only that folder.
+function Clear-Leftovers {
+    $ws = $env:RUNNER_WORKSPACE
+    if (-not $ws) { return }
+    $sep = [IO.Path]::DirectorySeparatorChar
+    $work = [IO.Path]::GetFullPath((Split-Path -Parent $ws)).TrimEnd($sep) + $sep
+    if ((Split-Path -Leaf $work.TrimEnd($sep)) -ne "_work") { return }  # only a runner's own _work folder
+    Get-Process -ErrorAction SilentlyContinue |
+        Where-Object { $_.Id -ne $PID -and $_.Path -and $_.Path.StartsWith($work, [StringComparison]::OrdinalIgnoreCase) } |
+        ForEach-Object {
+            Write-Host "Stopping leftover process $($_.Id) $($_.Path) (started $($_.StartTime)) from an earlier job"
+            Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
+        }
+}
+
 function Refuse($why) {
     Write-Host "::error::This PC runner only runs orrun-fx's own jobs. Refused: $why"
     exit 1
 }
 
 if ($Repository -ne $AllowedRepository) { Refuse "repository '$Repository'" }
-if ($EventName -in @("push", "schedule", "workflow_dispatch")) { exit 0 }
+if ($EventName -in @("push", "schedule", "workflow_dispatch")) { Clear-Leftovers; exit 0 }
 if ($EventName -ne "pull_request") { Refuse "event '$EventName'" }
 try {
     $payload = Get-Content -Raw -LiteralPath $EventPath | ConvertFrom-Json
@@ -23,4 +40,5 @@ try {
     Refuse "unreadable event file"
 }
 if ($head -ne $AllowedRepository) { Refuse "pull request from '$head' (a fork)" }
+Clear-Leftovers
 exit 0
