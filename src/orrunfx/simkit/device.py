@@ -23,6 +23,52 @@ def include_paths() -> list:
 _DEVICE = None
 
 
+def cache_dir() -> Path:
+    """Where the sims' compiled shaders and Vulkan pipelines persist between runs (SlangPy's shader cache):
+    ``ORRUNFX_SIMKIT_CACHE``, else the user's cache folder, one folder per SlangPy version."""
+    import sys
+
+    env = os.environ.get("ORRUNFX_SIMKIT_CACHE")
+    if env:
+        return Path(env)
+    if sys.platform == "win32":
+        base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+    elif sys.platform == "darwin":
+        base = Path.home() / "Library" / "Caches"
+    else:
+        base = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
+    try:
+        from importlib.metadata import version
+
+        v = version("slangpy")
+    except Exception:  # noqa: BLE001 - a frozen app without its metadata
+        v = "unknown"
+    return base / "orrun-fx" / "simkit-shaders" / v
+
+
+MODULES = {  # every replay kernel of the kit, compiled by warm()
+    "scan.slang": ("scan_tiles", "scan_add"),
+    "sort.slang": ("sort_tiles", "sort_scatter"),
+    "hashgrid_build.slang": ("hg_clear", "hg_keys", "hg_ranges"),
+    "bvh_build.slang": ("bv_reset", "bv_prims", "bv_morton", "bv_topology", "bv_propagate", "bv_finalize"),
+}
+
+
+def warm(rp) -> dict:
+    """Compile the kit's kernels into the shader cache (the sim worker calls it once at start, so the first
+    sim frame never waits on a compile). Returns seconds per module."""
+    import time
+
+    from .prims import Kernels
+
+    out = {}
+    for mod, entries in MODULES.items():
+        t = time.perf_counter()
+        Kernels.get(rp, mod, entries)
+        out[mod] = round(time.perf_counter() - t, 3)
+    return out
+
+
 def make_device(luid=None, cache: Path | None = None):
     import slangpy as spy
 
@@ -52,5 +98,10 @@ def sim_device():
             if not b.usable:
                 raise RuntimeError(f"no Vulkan device for the sims: {b.reason}")
             luid = b.luid
-        _DEVICE = make_device(luid)
+        cache = cache_dir()
+        try:
+            cache.mkdir(parents=True, exist_ok=True)
+        except OSError:  # a read-only home: compile every run instead
+            cache = None
+        _DEVICE = make_device(luid, cache)
     return _DEVICE

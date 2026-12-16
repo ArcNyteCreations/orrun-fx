@@ -423,3 +423,31 @@ sha256 = "64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1"
 size = 66270373
 # the 64-bit desktop OpenGL only: opengl32.dll (the WGL front) and the gallium driver it loads
 extract = { strip = "x64/", keep = ["opengl32.dll", "libgallium_wgl.dll"] }
+
+[[component]]
+id = "mesa-lavapipe"
+name = "Mesa software Vulkan (lavapipe)"
+purpose = "Runs the Slang renderer and the GPU sims on the CPU on PCs with no Vulkan graphics driver."
+group = "Interface"
+product = "orrun-fx"
+required = true
+version = "26.3.1"
+licence = "MIT"
+licence_url = "https://docs.mesa3d.org/license.html"
+homepage = "https://github.com/pal1000/mesa-dist-win"
+redistribute = true
+# inside the installer, as mesa-llvmpipe (same release archive): a PC without a Vulkan driver still renders and
+# simulates offline, slower. The Vulkan loader only adds it after the hardware drivers (orrunrender.slang.backend)
+bundle = true
+platforms = ["windows"]
+source = "url"
+dest = "{components}/lavapipe/26.3.1"
+env = { ORRUNFX_LAVAPIPE_ICD = "{dest}/lvp_icd.x86_64.json" }
+modules = ["orrunfx.simkit.device"]
+
+[[component.files]]
+url = "https://github.com/pal1000/mesa-dist-win/releases/download/26.3.1/mesa3d-26.3.1-release-msvc.7z"
+sha256 = "64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1"
+size = 66270373
+# the 64-bit lavapipe driver and its loader manifest (which names the dll beside it)
+extract = { strip = "x64/", keep = ["vulkan_lvp.dll", "lvp_icd.x86_64.json"] }
