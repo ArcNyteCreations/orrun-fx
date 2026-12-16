@@ -294,7 +294,8 @@ def nail_sdf(nl: Nail, p: np.ndarray) -> np.ndarray:
     v = q[:, 1] / hw
     r = (np.abs(uc) ** 4 + np.abs(v) ** 4) ** 0.25
     outline = (r - 1.0) * min(ul, hw)
-    return np.maximum(shell, outline)
+    upper = -(z + rc)  # the arch's upper half only: the shell's far side would be a second plate under the pad
+    return np.maximum(np.maximum(shell, outline), upper)
 
 
 def nail_groove(nl: Nail, p: np.ndarray) -> np.ndarray:

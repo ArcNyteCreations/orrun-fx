@@ -43,6 +43,7 @@ def main() -> None:
     from orrunfx.character import grown_hand as G
 
     from orrunrender.bench import c2_recipe as C2
+    from orrunrender.principled import Principled
     from orrunrender.scene import Camera, Scene
     from orrunrender.skin import PRESETS
     from orrunrender.slang.film import FilmRenderer
@@ -59,10 +60,13 @@ def main() -> None:
     xf_t, box_t = C2.fingertip_box(gs)
     tip = C2.fingertip_store(gs, rs, xf_t, box_t)
     xf_h, box_h = S.hero_regions(gs)["hand_l"]
-    hand = S.skin_store(gs, "hand_l", 0.0005, S.TILE_R["hero"], xf_h, box_h)
+    nls = S.nails(gs)
+    hand = S.skin_store(gs, "hand_l", 0.0005, S.TILE_R["hero"], xf_h, box_h, nail_list=nls)
+    plates = S.nails_store(gs, "l", nls, xf_h)  # the nail plates: their own store and material, as in the app
+    tip_plate = S.nails_store(gs, "l", [n for n in nls if n.side == "l" and n.finger == "index"], xf_h)
     print("stores baked", round(time.time() - t0, 1), "s", flush=True)
 
-    nl = next(n for n in S.nails(gs) if n.side == "l" and n.finger == "index")
+    nl = next(n for n in nls if n.side == "l" and n.finger == "index")
     u, v, w = nl.axes
     j3 = gs.joint("l_index3")
     c_tip = j3 + 0.5 * (nl.tip - j3)
@@ -80,13 +84,26 @@ def main() -> None:
         s.add_lamp("point", power=5.0, color=(0.85, 0.9, 1.0), position=tuple(p_fill), radius=0.15, name="fill")
         return s
 
-    def shoot(name: str, store, xf, eye, target, up, fov: float) -> None:
+    def shoot(name: str, store, xf, plate, eye, target, up, fov: float) -> None:
+        if os.environ.get("GROWN_FILM_ONLY") and name not in os.environ["GROWN_FILM_ONLY"].split(","):
+            return
         with tempfile.TemporaryDirectory() as tmp:
             bs = C2.to_render(store, Path(tmp))
             cam = Camera(position=tuple(eye), target=tuple(target), up=tuple(up), fov_deg=fov, width=px, height=px)
             s = scene(cam)
             m = s.add_material(albedo=(0.8, 0.6, 0.5), skin=PRESETS["fair"])
             s.add_field(name, bs, m, matrix=xf)
+            if plate is not None and not os.environ.get(
+                "GROWN_FILM_NO_PLATE"
+            ):  # keratin: clear, glossy, a little milky; the pink is the bed seen through it
+                pm = s.add_material(
+                    albedo=(0.92, 0.88, 0.84),
+                    name="nail",
+                    bsdf=Principled(
+                        roughness=0.25, ior=1.55, transmission_weight=0.7, coat_weight=1.0, coat_roughness=0.05
+                    ),
+                )
+                s.add_field(name + "_nail", C2.to_render(plate, Path(tmp) / "nail"), pm, matrix=xf_h)
             t = time.time()
             r = FilmRenderer(s)
             try:
@@ -115,12 +132,21 @@ def main() -> None:
 
     d = -(0.75 * w + 0.5 * v + 0.35 * u)
     d /= np.linalg.norm(d)
-    shoot("grown_fingertip_nail_side", tip, xf_t, c_tip - d * 0.12, c_tip, u, 14.0)
-    shoot("grown_fingertip_pad", tip, xf_t, c_tip + w * 0.12 + u * 0.02, c_tip, u, 14.0)
+    shoot("grown_fingertip_nail_side", tip, xf_t, tip_plate, c_tip - d * 0.12, c_tip, u, 14.0)
+    shoot("grown_fingertip_pad", tip, xf_t, tip_plate, c_tip - w * 0.12 + u * 0.02, c_tip, u, 14.0)  # pad: -w
     size = float(np.ptp(box_h, 0)[:2].max())
     for name, dd in (("grown_hand_back", ax[2] + 0.3 * ax[1]), ("grown_hand_palm", -ax[2] + 0.3 * ax[1])):
         dd = dd / np.linalg.norm(dd)
-        shoot(name, hand, xf_h, c_hand - dd * 0.6, c_hand, ax[0], np.degrees(2 * np.arctan(0.55 * size / 0.6)))
+        shoot(
+            name,
+            hand,
+            xf_h,
+            plates if name.endswith("back") else None,
+            c_hand - dd * 0.6,
+            c_hand,
+            ax[0],
+            np.degrees(2 * np.arctan(0.55 * size / 0.6)),
+        )
 
 
 CHUNK = int(os.environ.get("GROWN_FILM_CHUNK", "4"))
