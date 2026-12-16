@@ -87,3 +87,37 @@ def test_vbd_shaped_frame_matches_warp_and_repeats(dev):
     moved = np.abs(ref - wl.pos0).max()
     assert moved > 1e-5  # the frame did something
     assert np.abs(runs[0] - ref).max() <= 1e-4 * max(1.0, moved) + 1e-6
+
+
+WIDE = r"""
+import grid;
+struct W { uint* out; uint n; };
+[[vk::push_constant]] ConstantBuffer<W> pw;
+[shader("compute")][numthreads(64, 1, 1)]
+void wide(uint3 g: SV_GroupID, uint3 l: SV_GroupThreadID)
+{
+    uint i = thread_flat(g, l, 64);
+    if (i < pw.n) pw.out[i] = i + 1u;
+}
+"""
+
+
+def test_a_dispatch_past_65535_groups_reaches_every_thread(dev):
+    """Vulkan guarantees only 65535 groups along x: Recording.dispatch lays more out in rows (grid.slang)."""
+    import struct
+
+    from orrunfx.simkit.vkreplay import MAX_GROUPS_X, Replay
+
+    n = MAX_GROUPS_X * 64 + 777  # one row and a bit: the last row's spare groups must write nothing
+    use = spy.BufferUsage.shader_resource | spy.BufferUsage.unordered_access
+    out = dev.create_buffer(size=4 * (n + 64), usage=use, data=np.zeros(n + 64, np.uint32))
+    rp = Replay(dev)
+    k = rp.kernel(dev.load_module_from_source("vkreplay_wide", WIDE), "wide")
+    rec = rp.record()
+    rec.dispatch(k, n, struct.pack("<QI", out.device_address, n))
+    rec.end()
+    rec.submit()
+    got = out.to_numpy().view(np.uint32)
+    rp.close()
+    assert np.array_equal(got[:n], np.arange(1, n + 1, dtype=np.uint32))
+    assert not got[n:].any()

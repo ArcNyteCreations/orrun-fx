@@ -11,11 +11,13 @@ wp = pytest.importorskip("warp")
 
 SRC = r"""
 import hashgrid;
+import grid;
 struct P { HashGrid* g; float* pts; uint* out; int n; float r; };
 [[vk::push_constant]] ConstantBuffer<P> pc;
 [shader("compute")][numthreads(64, 1, 1)]
-void count(uint3 t: SV_DispatchThreadID)
+void count(uint3 t_g: SV_GroupID, uint3 t_l: SV_GroupThreadID)
 {
+    uint3 t = uint3(thread_flat(t_g, t_l, 64), 0, 0);
     int i = int(t.x);
     if (i >= pc.n) return;
     float3 p = float3(pc.pts[3 * i], pc.pts[3 * i + 1], pc.pts[3 * i + 2]);
