@@ -81,5 +81,20 @@ def pick(env=os.environ) -> Backend:
     except Exception as e:  # noqa: BLE001  (no Vulkan loader, no slangpy)
         _PICKED = Backend("none", reason=f"Vulkan unavailable: {type(e).__name__}: {e}")
         return _PICKED
+    icd = env.get("ORRUNFX_LAVAPIPE_ICD", "")
+    if not adapters and icd and os.path.isfile(icd):
+        # a Vulkan loader older than 1.3.234 ignores VK_ADD_DRIVER_FILES (seen on the hosted Windows runner): name
+        # lavapipe as the only driver instead. Only when the loader found no adapter at all, so a hardware
+        # driver is never hidden.
+        for var in ("VK_DRIVER_FILES", "VK_ICD_FILENAMES"):
+            env[var] = icd
+        try:
+            adapters = [(a.name, int(a.vendor_id), list(a.luid))
+                         for a in spy.Device.enumerate_adapters(spy.DeviceType.vulkan)]
+        except Exception:  # noqa: BLE001
+            pass
     _PICKED = choose(adapters, force)
+    if not _PICKED.usable:
+        _PICKED = Backend("none", reason=f"{_PICKED.reason}; lavapipe ICD {icd or 'not set'}"
+                                         f"{'' if not icd or os.path.isfile(icd) else ' (missing)'}")
     return _PICKED
