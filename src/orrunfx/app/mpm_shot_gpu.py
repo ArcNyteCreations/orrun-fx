@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""A real-app look shot of MPM on a hardware GPU (slang-render.yml target=runpod, cmd=src/orrunfx/mpm/shot_gpu.py):
-installs the app and Qt's system libraries on the pod, opens the app offscreen, adds an MPM Domain with a fine
+"""A real-app look shot of MPM on a hardware GPU (slang-render.yml target=runpod,
+cmd=src/orrunfx/app/mpm_shot_gpu.py; app side, as it opens the main window): installs the app and Qt's system libraries on the pod, opens the app offscreen, adds an MPM Domain with a fine
 cell and a body (default: mud at 1 cm, about 500k particles), cooks it and grabs the viewport in Lit and Solid.
 The pictures go to the log as base64 JPEG lines ("MPM_SHOT <mode> <part>/<parts> <data>": artifact downloads are
 blocked where the threads read the result). ``ORRUNFX_SHOT`` = "material,cell,frames" overrides the scene."""
