@@ -155,7 +155,7 @@ void fwd_bwd(uint3 tid: SV_DispatchThreadID)
 {
     int s = int(tid.x);
     if (s >= g_batch) return;
-    int i = int(min(uint(float(g_n) * rnd(uint(s), g_seed)), uint(g_n - 1)));
+    int i = int(pcg(uint(s) ^ pcg(g_seed)) % uint(g_n));  // integer draw: every texel of a large store (> 2^24)
     int t = i / (g_r * g_r);
     float2 uv = (float2(texel_at(i)) + float2(rnd(uint(s), g_seed ^ 0x9E3779B9u), rnd(uint(s), g_seed ^ 0x85EBCA6Bu)))
                 / float(g_r);

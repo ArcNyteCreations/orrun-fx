@@ -5,7 +5,7 @@
 - speed: the 10k-instance 1080p scene and the 1080p film skin ball stay within their budgets (the 4090 numbers when
   Warp retired, plus headroom for a busy pod: SPEED_BUDGET_MS); the FR8 groom and FR9 finger are reported
 - compile: cold compile of the whole renderer to its first frame < 60 s
-- ntc: the neural texture tier on the helmet-map store (bench.py ntc; NTC_GATE, from run 49738167094 with headroom):
+- ntc: the neural texture tier on the helmet-map store (bench.py ntc; NTC_GATE, from run 49743631358 with headroom):
   quality over half-resolution tiles and absolute floors, bytes a texel, FLIP against full tiles (FR1 and film),
   1080p speed against full tiles, the plain-loop decoder renders, the bake's time"""
 from __future__ import annotations
@@ -16,11 +16,11 @@ from pathlib import Path
 
 # ms per sample per pixel at 1920x1080 on an RTX 4090 (runs 49488278766 and 49663426236: 8.7 and 116 ms) x 1.5
 SPEED_BUDGET_MS = {"instanced_10000_1080p": 13.0, "film_skin_ball_1080p": 175.0}
-# neural texture tier, helmet store (run 49738167094 on a RunPod 4090: colour 45.9 dB, normal 43.6 dB, half-res tiles
-# 35.3 / 35.2, normal error 0.65 deg, 0.99 B/texel with the MLP, FLIP 0.058, 1.27x full tiles' ms/spp with cooperative
-# vectors (1.65x plain loops), bake 144 s)
-NTC_GATE = {"min_db": {"colour": 42.0, "normal": 40.0}, "over_half_res_db": 5.0, "normal_deg_mean": 1.0,
-            "bytes_per_texel": 1.0, "flip": 0.08, "speed_ratio": 1.5, "bake_s": 450.0}
+# neural texture tier, helmet store (run 49743631358 on a RunPod 4090: colour 43.8 / 47.2 dB at texel centres / between
+# them, normal 42.1 / 45.2, half-res tiles 35.8 / 38.4 and 35.5 / 38.2; normal error 0.68 deg; 0.99 B/texel with the
+# MLP; FLIP 0.031 overview, 0.040 close-up; 1.26x full tiles' ms/spp with cooperative vectors, 1.64x plain; bake 141 s)
+NTC_GATE = {"min_db": {"colour": 41.0, "normal": 39.0}, "over_half_res_db": 5.0, "normal_deg_mean": 1.0,
+            "bytes_per_texel": 1.0, "flip": 0.06, "speed_ratio": 1.5, "bake_s": 450.0}
 
 
 def ntc_gate(rows) -> list[str]:

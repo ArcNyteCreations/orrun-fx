@@ -47,7 +47,7 @@ WN = B3 + 32
 CHANNELS = ("colour", "roughmetal", "occlusion", "normal")  # field_layout.CHANNELS
 WIDTHS = (3, 2, 1, 2)  # values each channel gives the network (colour rgb, roughness metal, occlusion, normal xy)
 TEXEL_BYTES = 14  # the texel tier in VRAM: RGBA8 + roughness, metal, occlusion, normal x, y as f16
-VERSION = 2  # of the bake (cache key); 2: trained at any in-tile point against the bilinear read
+VERSION = 3  # of the bake (cache key); 2: trained at any in-tile point against the bilinear read; 3: integer texel draw
 ROW = 2097152  # ntc_train.slang ROW
 
 

@@ -603,21 +603,22 @@ class SlangRenderer:
             return {}, []
         if not self._ntc_allowed():
             return {}, []
-        stores, seen = [], set()
+        stores, seen, total = [], set(), 0  # candidates (eligible stores) and every store's texel bytes
         for inst in scene.fields:
             bs = inst.bricks
             if id(bs) in seen:
                 continue
             seen.add(id(bs))
+            lv = bs.levels[0]
+            rs = [bs.channels[n].r for n in G.CHANNELS if n in bs.channels and lv.facing is not None and n in lv.tiles]
+            nbytes = lv.ntiles * max(rs) ** 2 * NTC.TEXEL_BYTES if rs else 0
+            total += nbytes
             if not NTC.eligible(bs):
-                lv = bs.levels[0]
-                stores.append((bs, lv.ntiles * max(bs.channels[n].r for n in G.CHANNELS if n in lv.tiles) ** 2
-                               * NTC.TEXEL_BYTES))
+                stores.append((bs, nbytes))
         if textures == "neural":
             return {id(bs): NTC.model_for(bs, self.dev, settings, log=log) for bs, _ in stores}, []
         if budget is None:
             budget = int(float(os.environ.get("ORRUN_TEXTURE_BUDGET_MB", "") or 2048) * (1 << 20))
-        total = sum(b for _, b in stores)
         models, wanted = {}, []
         for bs, b in sorted(stores, key=lambda x: -x[1]):
             if total <= budget:
