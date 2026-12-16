@@ -27,6 +27,14 @@ static const float RECIPE_MIN_STEP = 0.02;
 // (rt.slang) export false, and the dead relief code then never reaches the driver, which inlines every call
 // site: with it the FR1 program's first pipeline build took 13x longer (lavapipe 500 s vs 38 s; 4090 334 s).
 extern static const bool FIELD_RELIEF = true;
+// FR6 relief per ray, set by film.slang at its one trace call site: g_relief_on = 0 traces the plain surface d = 0
+// (some ray kinds), and the footprint (mm) the relief fades by at ray parameter t is g_fp0 + t * g_fpk (g_fpk < 0:
+// the camera ray's, R.g_px_angle / R.g_mm_unit). Relief whose footprint is past g_relief_skip mm is not marched.
+static int g_relief_on = 1;
+static float g_fp0 = 0.0;
+static float g_fpk = -1.0;
+static float g_relief_skip = 1.0e30;
+float relief_fp(float t) { return g_fp0 + t * (g_fpk < 0.0 ? R.g_px_angle / R.g_mm_unit : g_fpk); }
 // Neural texture tier (ntc.slang): 0 = off (texel tiles only), 1 = MLP in plain loops, 2 = on cooperative vectors.
 // A renderer whose scene uses the tier links a module exporting 1 or 2 (renderer.py ntc_constants); every other
 // program folds the decoder away.
@@ -535,7 +543,8 @@ BrickHit walk_brick(int inst, int b, float3 o, float3 d, float tn, float tf)
                 }
             }
         }
-        else if (FIELD_RELIEF && R.g_b_dh[b].x > 0.0 && mn < 0.0 && mx >= -R.g_b_dh[b].x && t_exit > t)
+        else if (FIELD_RELIEF && g_relief_on != 0 && R.g_b_dh[b].x > 0.0 && mn < 0.0 && mx >= -R.g_b_dh[b].x
+                 && t_exit > t && relief_fp(t) < g_relief_skip)
         {
             BrickHit rd = relief_cell(inst, b, int3(cx, cy, cz), o, d, t, t_exit, c000, c100, c010, c110, c001, c101,
                                       c011, c111);
@@ -766,7 +775,7 @@ FieldHit field_finish(FieldHit fh, BrickHit best, int best_b, float3 d)
         }
         if (best.disp == 1 && length(g) > 0.0)
         {
-            g = recipe_normal(fh.inst, best_b, best.p, normalize(g), fh.t * R.g_px_angle / R.g_mm_unit);
+            g = recipe_normal(fh.inst, best_b, best.p, normalize(g), relief_fp(fh.t));
             geo = g;
         }
     }
@@ -1684,19 +1693,19 @@ BrickHit relief_cell(int inst, int b, int3 cell, float3 o, float3 d, float t, fl
     RecipeAt ra = recipe_at(b, cf + float3(0.5, 0.5, 0.5), normalize(gc));
     float cc = R.g_store[ii.store].cell;
     float kh = R.g_mm_unit / cc;            // mm -> cells
-    float fpk = R.g_px_angle / R.g_mm_unit;  // footprint (mm) per unit of t: fade by the ray's own distance
+
     float dl = length(d);
     // the minimum step also covers the whole chord in RECIPE_STEPS (a grazing ray never stops short)
     float mstep = max(RECIPE_MIN_STEP, (t_exit - t) * dl / float(RECIPE_STEPS - 1));
     float s0 = t;
     float3 p0 = o + d * s0;
-    float g0 = tri(c000, c100, c010, c110, c001, c101, c011, c111, p0 - cf) - recipe_h_at(ii, b, ra, p0, s0 * fpk) * kh;
+    float g0 = tri(c000, c100, c010, c110, c001, c101, c011, c111, p0 - cf) - recipe_h_at(ii, b, ra, p0, relief_fp(s0)) * kh;
     for (int it = 0; it < RECIPE_STEPS; it++)
     {
         if (s0 >= t_exit) break;
         float s1 = min(s0 + max(abs(g0) / (1.0 + dh.y), mstep) / dl, t_exit);
         float3 p1 = o + d * s1;
-        float g1 = tri(c000, c100, c010, c110, c001, c101, c011, c111, p1 - cf) - recipe_h_at(ii, b, ra, p1, s1 * fpk) * kh;
+        float g1 = tri(c000, c100, c010, c110, c001, c101, c011, c111, p1 - cf) - recipe_h_at(ii, b, ra, p1, relief_fp(s1)) * kh;
         if ((g0 < 0.0) != (g1 < 0.0))
         {
             float lo = s0;
@@ -1707,7 +1716,7 @@ BrickHit relief_cell(int inst, int b, int3 cell, float3 o, float3 d, float t, fl
                 float mid = 0.5 * (lo + hi);
                 float3 pm = o + d * mid;
                 float gm = tri(c000, c100, c010, c110, c001, c101, c011, c111, pm - cf)
-                           - recipe_h_at(ii, b, ra, pm, mid * fpk) * kh;
+                           - recipe_h_at(ii, b, ra, pm, relief_fp(mid)) * kh;
                 if ((gm < 0.0) == (glo < 0.0))
                 {
                     lo = mid;

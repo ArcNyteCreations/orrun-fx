@@ -253,6 +253,15 @@ bool roulette(inout Col beta, inout uint rng, int bounce)
 // The path's states. Every scene ray (path, shadow, subsurface step) is traced at ONE call site at the top of the
 // loop: the driver inlines each call site, and the trace (brick walk, relief, hero bands) is most of the kernel. The
 // states run render.py's bounce body in its order, so the sample streams stay the Warp renderer's.
+#ifndef RELIEF_RAYS
+#define RELIEF_RAYS 15
+#endif
+#ifndef RELIEF_CONE
+#define RELIEF_CONE 0
+#endif
+#ifndef RELIEF_SKIP_MM
+#define RELIEF_SKIP_MM 1.0e30
+#endif
 static const int ST_PATH = 0;     // a path ray came back: lamps crossed, volume, miss, emission, shading
 static const int ST_NEE = 1;      // a shadow ray came back (or none was needed): add the light, then nee_next
 static const int ST_SSS_IN = 2;   // (no ray) maybe enter the surface: subsurface walk
@@ -354,7 +363,23 @@ void film_main(uint3 tid: SV_DispatchThreadID)
         for (int it = 0; alive && it < (fr.max_bounces + 2) * (SSS_MAX_STEPS + 8); it++)
         {
             Hit q = hit_none(rtmax);
-            if (trace) q = scene_query(ro, rdir, rtmin, rtmax, rshadow);
+            if (trace)
+            {
+                // the relief this ray sees (field.slang): its kind (1 camera, 2 bounce, 4 shadow, 8 subsurface step)
+                // and footprint; RELIEF_CONE 1: later rays' footprints start at the camera's at their origin (pbrt-v4
+                // Approximate_dp_dxy), 2: and widen by a radian (a diffuse lobe's cone)
+                int rk = st == ST_NEE ? 4 : (st == ST_SSS ? 8 : (bounce == 0 ? 1 : 2));
+                g_relief_on = (RELIEF_RAYS & rk) != 0 ? 1 : 0;
+                g_fp0 = 0.0;
+                g_fpk = -1.0;
+                g_relief_skip = RELIEF_SKIP_MM;
+                if (RELIEF_CONE > 0 && rk != 1)
+                {
+                    g_fp0 = length(ro - fr.cam_pos.xyz) * R.g_px_angle / R.g_mm_unit;
+                    if (RELIEF_CONE == 2) g_fpk = 1.0 / R.g_mm_unit;
+                }
+                q = scene_query(ro, rdir, rtmin, rtmax, rshadow);
+            }
             trace = false;
             bool next_path = false;  // set: continue the path from (o, d) at the next bounce
             if (st == ST_PATH) thin_hit = 0;
@@ -730,7 +755,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                 skb = R.g_mat_skb[m].xyz;
                 if (h.kind == 3 && skb.z > 0.0)  // FR6: per-surface skin from the store's skin tiles
                 {
-                    fs.fp = h.t * R.g_px_angle / R.g_mm_unit;  // C2: by the ray's own distance, as the march
+                    fs.fp = relief_fp(h.t);  // C2: the footprint the march used
                     ska = shade_skin_a(fs, ska);
                     skb = shade_skin_b(fs, skb);
                 }
