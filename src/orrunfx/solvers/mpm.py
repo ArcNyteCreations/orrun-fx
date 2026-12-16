@@ -135,7 +135,7 @@ class MpmSolver:
         self.core = MpmCore(origin, dx, nb, np.stack(recs) if recs else np.zeros((1, 16), np.float32), x, v,
                             np.concatenate(slots) if slots else np.zeros(0, np.uint32),
                             cat(plast, 2, np.float32).reshape(-1, 2), waves or [1.0], hard or [False],
-                            gravity=scene.settings.gravity, ground=ground, ground_mu=mu, wall_mu=mu)
+                            gravity=scene.settings.gravity, ground=ground, ground_mu=mu, wall_mu=mu, hi=hi)
         self.static_boxes = tank_boxes(scene, mu)
         self._t = SimpleNamespace(boxes={}, fields=None, meshes={}, surface=None, dt=0.0, pushed=None)
         self.reset()
@@ -362,6 +362,21 @@ def default_rules(solvers: dict, rules: list) -> list[dict]:
 
 
 def check_scene(scene: Scene) -> None:
+    """Refuse MPM bodies the solver could not build, before anything is allocated (validate_scene calls it)."""
+    from ..core.validate import MAX_PARTICLES
+
+    doms = {d.solver: d for d in scene.mpm_domains}
+    total: dict[str, int] = {}
+    for b in scene.mpm_bodies:
+        dom = doms.get(b.solver)
+        cell = float(dom.cell) if dom is not None else auto_domain(scene).cell
+        if not cell > 0:
+            raise ValueError(f"MPM domain of {b.name!r}: cell must be more than 0")
+        n = int(np.prod(np.maximum(np.floor((np.asarray(b.hi, float) - np.asarray(b.lo, float)) / (cell / 2)), 1)))
+        total[b.solver] = total.get(b.solver, 0) + n
+        if total[b.solver] > MAX_PARTICLES:
+            raise ValueError(f"MPM body {b.name!r} brings its solver to ~{total[b.solver]:,} particles; the limit is "
+                             f"{MAX_PARTICLES:,} (use a bigger domain cell or smaller bodies)")
     for b in scene.mpm_bodies:
         if b.material not in M.PRESETS:
             raise ValueError(f"MPM body {b.name!r}: material {b.material!r} (one of {', '.join(M.PRESETS)})")

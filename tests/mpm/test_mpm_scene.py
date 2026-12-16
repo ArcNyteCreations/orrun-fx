@@ -79,3 +79,36 @@ def test_mpm_resumes_bit_identical_from_a_checkpoint():
         assert np.array_equal(got.read(n), w), n
     a.close()
     b.close()
+
+
+def test_transform_and_array_carry_mpm_bodies():
+    """Transform moves and scales MPM domains and bodies with the rest of the wire; Array copies bodies and
+    refuses to copy a domain."""
+    from types import SimpleNamespace
+
+    from orrunfx.core import nodegraph as NG
+    from orrunfx.scene.scene import MpmBody, MpmDomain
+
+    body = MpmBody("dune", "sand", "box", (0.0, 0.0, 0.0), (0.2, 0.2, 0.1))
+    dom = MpmDomain("box", (-1.0, -1.0, 0.0), (1.0, 1.0, 1.0), cell=0.04)
+    ctx = SimpleNamespace(node_id="n")
+    out = NG._transform(ctx, {"objects": NG.Bundle(mpm_domains=(dom,), mpm_bodies=(body,))},
+                        {"translate": (0.0, 0.0, 1.0), "scale": 2.0})["objects"]
+    assert out.mpm_bodies[0].lo == (0.0, 0.0, 1.0) and out.mpm_bodies[0].hi == (0.4, 0.4, 1.2)
+    assert out.mpm_domains[0].cell == 0.08 and out.mpm_domains[0].hi == (2.0, 2.0, 3.0)
+    arr = NG._array(ctx, {"objects": NG.Bundle(mpm_bodies=(body,))}, {"count": 3, "offset": (0.5, 0.0, 0.0)})
+    assert [b.name for b in arr["objects"].mpm_bodies] == ["dune", "dune.001", "dune.002"]
+    assert arr["objects"].mpm_bodies[2].lo == (1.0, 0.0, 0.0)
+    with pytest.raises(NG.GraphError):
+        NG._array(ctx, {"objects": NG.Bundle(mpm_domains=(dom,))}, {"count": 2, "offset": (0.5, 0.0, 0.0)})
+
+
+def test_too_many_particles_is_refused_before_seeding():
+    from orrunfx.core.validate import validate_scene
+    from orrunfx.scene.scene import MpmBody, MpmDomain, Scene
+
+    s = Scene()
+    s.mpm_domains.append(MpmDomain("dom", (-1.0, -1.0, 0.0), (1.0, 1.0, 1.0), cell=0.002))
+    s.mpm_bodies.append(MpmBody("dune", "sand", "box", (-0.5, -0.5, 0.0), (0.5, 0.5, 0.5)))
+    with pytest.raises(ValueError, match="particles"):
+        validate_scene(s)

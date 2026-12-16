@@ -65,13 +65,18 @@ class MpmCore:
     """
 
     def __init__(self, origin, dx: float, nb, mats, x, v, mat, plast, wave, hardens=None, gravity=(0, 0, -9.81),
-                 ground=None, ground_mu: float = 0.5, wall_mu: float = 0.3, dev=None):
+                 ground=None, ground_mu: float = 0.5, wall_mu: float = 0.3, hi=None, dev=None):
         self.dev = dev if dev is not None else simdev.sim_device()
         self.rp = Replay(self.dev)
         self.k = Kernels.get(self.rp, "mpm.slang", ENTRIES)
         self.origin = np.asarray(origin, np.float64).reshape(3)
         self.dx = float(dx)
         self.nb = np.asarray(nb, np.int64).reshape(3)
+        # walls: nodes below origin + 3 dx, and nodes past ``hi`` (default: the last 3 nodes of the grid)
+        top = self.nb * 4 - 3
+        if hi is not None:
+            top = np.minimum(np.floor((np.asarray(hi, np.float64) - self.origin) / dx + 1e-4).astype(np.int64) + 1, top)
+        self.wall_hi = top
         if (self.nb < 1).any() or (self.nb > [2047, 2047, 1023]).any():
             raise ValueError(f"MPM domain of {tuple(self.nb * 4)} cells: at most 8188 x 8188 x 4092 (use bigger cells)")
         if int(np.prod(self.nb)) > MAX_TABLE:
@@ -101,7 +106,6 @@ class MpmCore:
         self._dummy = buffer(dev, 4096)
         # colliders (sized on first use)
         self.n_box = 0
-        self.box_cap = 0
         self.box_bvh = None
         self.n_parts = 0
         self.bricks = None
@@ -114,7 +118,7 @@ class MpmCore:
         self._recs: dict = {}
         self._mesh_built = False
         self.cap = 0
-        self._pool = SimpleNamespace(cap=0)  # what is allocated (not walked by checkpoints, unlike cap)
+        self._pool = SimpleNamespace(cap=0, box=0)  # what is allocated: not walked by checkpoints, unlike cap
         # the particles' state in numpy for checkpoints (core/checkpoint.py): filled by before_checkpoint
         self.ckpt = {name: np.zeros((self.n, w), np.float32) for name, w in STATE}
         self.substeps_run = 0
@@ -169,9 +173,9 @@ class MpmCore:
                 self.mesh.info if self.mesh is not None else None, b.get("mesh_vel"), b["saved"], b.get("tri_thick"),
                 b.get("mesh_imp")]
         g = self.ground
-        raw = struct.pack("<23Q10i8f8f", *[self._addr(p) for p in ptrs], self.n, self.cap,
+        raw = struct.pack("<23Q14i8f8f", *[self._addr(p) for p in ptrs], self.n, self.cap,
                           *[int(v) for v in self.nb], self.n_box, self.n_parts, 1 if self.n_tris else 0,
-                          self.feel_from, self.n_verts, *[float(v) for v in self.origin],
+                          self.feel_from, self.n_verts, *[int(v) for v in self.wall_hi], 0, *[float(v) for v in self.origin],
                           self.dx, 1.0 / self.dx, *self.gravity, self.mscale, self.iscale,
                           float(g) if g is not None else 0.0, self.ground_mu, self.wall_mu, self.mesh_thick,
                           self.mesh_mu, 1.0 if g is not None else 0.0)
@@ -210,13 +214,13 @@ class MpmCore:
         (P, 4): (n, d) of convex colliders in their own frame, n . p <= d inside."""
         boxes = np.ascontiguousarray(boxes, np.float32).reshape(-1, BOX)
         nb = len(boxes)
-        if nb > self.box_cap:
-            self.box_cap = max(16, 1 << int(math.ceil(math.log2(nb))))
-            self.bufs["boxes"] = buffer(self.dev, 4 * BOX * self.box_cap)
-            self.bufs["box_imp"] = buffer(self.dev, 8 * 6 * self.box_cap)
-            self.bufs["box_lo"] = buffer(self.dev, 12 * self.box_cap)
-            self.bufs["box_hi"] = buffer(self.dev, 12 * self.box_cap)
-            self.box_bvh = Bvh(self.rp, self.box_cap)
+        if nb > self._pool.box:
+            cap = self._pool.box = max(16, 1 << int(math.ceil(math.log2(nb))))
+            self.bufs["boxes"] = buffer(self.dev, 4 * BOX * cap)
+            self.bufs["box_imp"] = buffer(self.dev, 8 * 6 * cap)
+            self.bufs["box_lo"] = buffer(self.dev, 12 * cap)
+            self.bufs["box_hi"] = buffer(self.dev, 12 * cap)
+            self.box_bvh = Bvh(self.rp, cap)
             self._drop_recordings()
         if nb != self.n_box:
             self._drop_recordings()

@@ -117,8 +117,10 @@ def _box_sdf(b, p):
 class RefMpm:
     """The substep of mpm.slang on a dense grid of ``nn`` nodes from ``origin``."""
 
-    def __init__(self, origin, dx, nn, mats, x, v, mat, plast, gravity, ground, ground_mu, wall_mu, boxes=None):
+    def __init__(self, origin, dx, nn, mats, x, v, mat, plast, gravity, ground, ground_mu, wall_mu, boxes=None,
+                 wall_hi=None):
         self.o, self.dx, self.nn = np.asarray(origin, float), float(dx), np.asarray(nn)
+        self.whi = self.nn - 3 if wall_hi is None else np.asarray(wall_hi)  # first wall node above hi
         self.mats = np.asarray(mats, float)
         self.x, self.v = np.array(x, float), np.array(v, float)
         self.mat = np.asarray(mat, int)
@@ -167,7 +169,7 @@ class RefMpm:
                 e[a] = 1
                 if node[a] < 3:
                     v = _collide(v, np.zeros(3), e, self.wmu)
-                if node[a] > self.nn[a] - 4:
+                if node[a] >= self.whi[a]:
                     v = _collide(v, np.zeros(3), -e, self.wmu)
             if self.ground is not None and pos[2] < self.ground + 0.5 * dx:
                 v = _collide(v, np.zeros(3), np.array([0, 0, 1.0]), self.gmu)

@@ -57,6 +57,8 @@ struct MpmSim
     float* tri_thick;   // per mesh triangle: its contact skin [m]
     int64_t* mesh_imp;  // 3 per mesh vertex: impulse given to it (vertices from feel_from on: cloth)
     int n, cap, nbx, nby, nbz, n_box, n_parts, has_mesh, feel_from, n_verts;
+    int wx, wy, wz;     // the first wall node above the domain's hi on each axis (the lower walls: nodes < 3)
+    int pad0;
     float ox, oy, oz, dx, inv_dx, gx, gy, gz;
     float mscale, iscale, ground_z, ground_mu, wall_mu, mesh_thick, mesh_mu, has_ground;
 };
@@ -404,7 +406,7 @@ void mpm_grid(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
         float3 e = float3(0.0);
         e[ax] = 1.0;
         if (node[ax] < 3) v = collide(v, float3(0.0), e, s.wall_mu);
-        if (node[ax] > nn[ax] - 4) v = collide(v, float3(0.0), -e, s.wall_mu);
+        if (node[ax] >= (ax == 0 ? s.wx : ax == 1 ? s.wy : s.wz)) v = collide(v, float3(0.0), -e, s.wall_mu);
     }
     if (s.has_ground > 0.5 && p.z < s.ground_z + 0.5 * s.dx) v = collide(v, float3(0.0), float3(0, 0, 1), s.ground_mu);
     // boxes (rigid bodies, animated boxes, tank walls): the node's lost momentum goes to the body

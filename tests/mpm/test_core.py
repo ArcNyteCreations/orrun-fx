@@ -61,11 +61,13 @@ def test_gpu_substep_matches_numpy_twin():
     nb = (6, 6, 4)
     origin = (-0.1, -0.1, -0.1)
     core = MpmCore(origin, DX, nb, recs, x, v, mat, plast, [M.wave_speed(m) for m in mats],
-                   gravity=(0, 0, -9.81), ground=0.0, ground_mu=0.5, wall_mu=0.3, dev=dev)
+                   gravity=(0, 0, -9.81), ground=0.0, ground_mu=0.5, wall_mu=0.3, hi=(0.8, 0.8, 0.4), dev=dev)
+    assert list(core.wall_hi) == [19, 19, 11]  # walls past hi, not at the grid's padded end
     core.write("F", F.reshape(-1, 9))
     core.set_boxes(boxes)
     ref = RefMpm(origin, DX, np.asarray(nb) * 4, recs, x.astype(np.float32), v.astype(np.float32), mat,
-                 plast, (0, 0, -9.81), 0.0, 0.5, 0.3, boxes=boxes.astype(np.float32))
+                 plast, (0, 0, -9.81), 0.0, 0.5, 0.3, boxes=boxes.astype(np.float32),
+                 wall_hi=core.wall_hi)
     ref.F = F.astype(np.float32).astype(np.float64)
     dt = 2e-4
     for _ in range(3):

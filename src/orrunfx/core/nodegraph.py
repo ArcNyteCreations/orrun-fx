@@ -84,7 +84,8 @@ class Bundle:
 
     def map(self, box: Callable | None = None, fluid: Callable | None = None, tank: Callable | None = None,
             breakable: Callable | None = None, domain: Callable | None = None,
-            source: Callable | None = None) -> Bundle:
+            source: Callable | None = None, mpm_domain: Callable | None = None,
+            mpm_body: Callable | None = None) -> Bundle:
         return Bundle(
             tuple(box(b) for b in self.rigid_boxes) if box else self.rigid_boxes,
             tuple(fluid(f) for f in self.fluids) if fluid else self.fluids,
@@ -94,8 +95,8 @@ class Bundle:
             tuple(domain(d) for d in self.gas_domains) if domain else self.gas_domains,
             tuple(source(g) for g in self.gas_sources) if source else self.gas_sources,
             self.hair,
-            self.mpm_domains,
-            self.mpm_bodies,
+            tuple(mpm_domain(d) for d in self.mpm_domains) if mpm_domain else self.mpm_domains,
+            tuple(mpm_body(b) for b in self.mpm_bodies) if mpm_body else self.mpm_bodies,
         )
 
     @staticmethod
@@ -438,6 +439,8 @@ def _transform(ctx, inputs, p):
                                  turbulence_size=d.turbulence_size * s),
         source=lambda g: replace(g, center=g.center if g.attach_to else pt(g.center), size=size(g.size),
                                  noise_size=g.noise_size * s),
+        mpm_domain=lambda d: replace(d, lo=pt(d.lo), hi=pt(d.hi), cell=d.cell * s),
+        mpm_body=lambda b: replace(b, lo=pt(b.lo), hi=pt(b.hi)),
     )}  # fmt: skip
 
 
@@ -449,9 +452,10 @@ def _transform(ctx, inputs, p):
 def _array(ctx, inputs, p):
     """Copies of every object in a row. The first keeps its name; copies are name.001, name.002, …"""
     src = _need(inputs, "objects", ctx)
-    if src.tanks or src.gas_domains:
-        raise GraphError(f"node {ctx.node_id!r}: a tank or gas domain cannot be copied; wire it around the Array")
-    boxes, fluids, breakables, gas, makers = [], [], [], [], list(src.makers)
+    if src.tanks or src.gas_domains or src.mpm_domains:
+        raise GraphError(f"node {ctx.node_id!r}: a tank, gas domain or MPM domain cannot be copied; wire it around "
+                         "the Array")
+    boxes, fluids, breakables, gas, mpm, makers = [], [], [], [], [], list(src.makers)
     used = {o.name for o in src.objects()}
 
     def name(n: str, i: int) -> str:
@@ -474,8 +478,9 @@ def _array(ctx, inputs, p):
         breakables += [replace(b, name=name(b.name, i), position=_add(b.position, off),
                                impact=None if b.impact is None else _add(b.impact, off)) for b in src.breakables]
         gas += [replace(g, name=name(g.name, i), center=_add(g.center, off)) for g in src.gas_sources]
+        mpm += [replace(b, name=name(b.name, i), lo=_add(b.lo, off), hi=_add(b.hi, off)) for b in src.mpm_bodies]
     return {"objects": Bundle(tuple(boxes), tuple(fluids), (), tuple(makers), tuple(breakables),
-                              gas_sources=tuple(gas))}
+                              gas_sources=tuple(gas), mpm_bodies=tuple(mpm))}
 
 
 @node("randomize", "Randomize", "modify", "attribute", inputs=[OBJ_IN], outputs=[OBJ_OUT],

@@ -198,6 +198,10 @@ def validate_scene(scene, known: set | None = None) -> None:
         from ..solvers.metal_shell import check_sheet
 
         check_sheet(m)
+    if getattr(scene, "mpm_bodies", None):
+        from ..solvers.mpm import check_scene as check_mpm
+
+        check_mpm(scene)
     for kind, objs in (("garment", scene.garments), ("strap", scene.straps), ("hardware", scene.hardware),
                        ("animated_box", scene.animated_boxes),
                        ("mesh_collider", getattr(scene, "mesh_colliders", [])),
