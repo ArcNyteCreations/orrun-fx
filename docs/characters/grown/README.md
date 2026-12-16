@@ -19,10 +19,14 @@ presses against itself. The MHR body mesh was temporary and is being replaced, p
 | OpenHands statistical shape model (CT scans of 10 adults) | CC BY-SA 4.0 | Mean shape and modes of the finger phalanges |
 | Z-Anatomy (from BodyParts3D) | CC BY-SA 4.0 | Carpals, metacarpals, thumb, wrist end of radius and ulna |
 | ANSUR II hand measures | Public domain (US Army) | Mean and SD of hand length, breadth, circumference, palm length; stature |
+| USC Hand MRI dataset (Wang, Matcuk, Barbic 2020; 4 adults) | CC BY 4.0 | The skin field: mean skin level set of real hands in the reference skeleton's rest space |
+| MakeHuman base mesh hand (MPFB2) | CC0 | Topology of the internal posing cage only (its shape comes from the skin field) |
 | 2D:4D digit ratio | Published means (Manning; Paul et al. 2006 for heritability 0.66) | Reference values |
 
-The bones are bundled in `packages/splatchar/src/splatchar/data/grown_hand_bones.npz`, with the licence row in
-that folder's NOTICE.md. They are built by `packages/splatchar/tools/grown_hand/`.
+The bones are bundled in `packages/splatchar/src/splatchar/data/grown_hand_bones.npz` and the skin field in
+`grown_hand_skin_field.npz`, with licence rows in that folder's NOTICE.md. They are built by
+`packages/splatchar/tools/grown_hand/` (the skin field by `tools/grown_hand/mri/`, see its README). Scans are
+build-time inputs: no scan and no mesh of a scan ships.
 
 ## How a hand grows (`splatchar.grown.hand`)
 
@@ -33,13 +37,17 @@ that folder's NOTICE.md. They are built by `packages/splatchar/tools/grown_hand/
 2. **Bones.** OpenHands modes 2 to 4 shape the phalanges. Index and ring are scaled about their knuckles to the
    digit ratio. The whole hand is scaled to the hand length, then across to the breadth. Joint centres are sphere
    fits on the bone heads, and each joint has its own anatomical hinge axis.
-3. **Envelope.** Distance to each bone minus its tissue thickness (dorsal, palmar, radial, ulnar and tip
-   thicknesses per bone). These are blended with a smooth minimum within the palm and within each finger, and
-   with a hard minimum between fingers. Capsules add the thenar and hypothenar eminences, webs and interossei.
-   The skin contains every bone by construction.
-4. **Skin.** A fixed-topology sheet made once on the neutral hand, carried to each member by the bones' affine
-   maps, then projected onto that member's envelope with a tangential membrane, so the skin slides rather than
-   stretching locally.
+3. **Skin field (`splatchar.grown.skin_field`).** The skin is a measured field, not a mesh: the mean skin level
+   set of real hands (MRI), stored once on a grid in the reference skeleton's rest space. A member's skin is that
+   field read through the member's own bones. Each bone maps the space around it onto the same bone of the
+   reference (frame to frame, stretched along the bone by the length ratio and across it by the hand size), and
+   neighbouring bones hand over with smooth weights, so there are no seams. The skin bricks bake from this field
+   directly (`grown_hand.FieldDistance`).
+4. **Posing cage.** Until P4 solves tissue on the bricks themselves, posing still moves an internal sheet
+   (about 1,700 points). It takes its shape from the skin field (moved onto it in small steps and evened out in
+   between) and is kept off the bones. It is never what is rendered at rest: the shell maps rays to the rest
+   bricks. The older per-bone tissue envelope remains only for contact between fingers and for holding the
+   cage off the bones.
 
 ## Posing (`orrunfx.character.grown_hand`)
 

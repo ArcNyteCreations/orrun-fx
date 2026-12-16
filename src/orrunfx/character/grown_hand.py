@@ -17,7 +17,6 @@ becomes what the C1 stores and C3 shell already take:
 
 from __future__ import annotations
 
-import functools
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -30,12 +29,12 @@ if TYPE_CHECKING:
     from splatchar.grown import GrownHand
 
 SKIN_LEVELS = 2  # Loop levels over the ~1.2 mm template: ~0.3 mm triangles, as fine as the hero store's cell
-TEMPLATE_VOXEL = 0.0015
 CUT = -0.045  # the grown skin's mesh ends 4.5 cm up the forearm (past the hero store's 3 cm reach)
 SHEET_LEVELS = 1  # the posing sheet: ~0.65 mm triangles (C3's hand sheet was ~1.1 mm)
 SHELL_REACH = -0.034  # the shell covers the skin from this far up the forearm (the hero store reaches 3 cm)
 CONTACT_REACH = 0.003  # skin contact is the anatomy's (``envelope``'s owner field): the mesh passes are local
 CREASE_REACH = 0.003  # skin folding into itself in a flexion crease (the control mesh's contact pass)
+FIELD_FADE = (-0.028, 0.012)  # along the hand (m): the measured skin field fades in across the wrist
 SEAM = (-0.005, -0.030)  # from the wrist to 3 cm up the forearm the grown skin eases onto the member's skin
 JOINT_OF = {"pp": "1", "mp": "2", "dp": "3"}
 
@@ -51,16 +50,6 @@ def bone_joint(b: str, side: str) -> str:
     if b[:3] in ("pp_", "mp_", "dp_"):
         return f"{side}_{b[3:]}{JOINT_OF[b[:2]]}"
     return f"{side}_wrist"
-
-
-@functools.cache
-def neutral_template(voxel: float = TEMPLATE_VOXEL):
-    """The skin's material: a closed mesh on the neutral hand's rest envelope, and that hand. Cached per process."""
-    from splatchar.grown import GrownHand
-
-    h = GrownHand.grow()
-    v, f = h.template(voxel, CUT)
-    return h, v, f
 
 
 def member_params(member: CharacterSource):
@@ -102,6 +91,7 @@ def grow_member_hand(member: CharacterSource, side: str = "l", params=None, iter
     from splatchar.grown import GrownHand
     from splatchar.grown.hand import SKIN, _edges
     from splatchar.grown.skin import clear_bones, register, relax
+    from splatchar.grown.skin_field import SkinField
 
     if side != "l":
         raise NotImplementedError("P1 grows the left hand (the right is its mirror, P2)")
@@ -111,6 +101,13 @@ def grow_member_hand(member: CharacterSource, side: str = "l", params=None, iter
     # swollen smoothly where a bone comes nearer than the thinnest real cover
     v, f, cap = register(dict(zip(hand.joints, hand.joint_pos)), breadth=params.hand_breadth)
     v = clear_bones(hand, relax(v, f, fixed=cap), f, fixed=cap)
+    # the sheet is only the posing cage: its shape is the measured skin field's (splatchar.grown.skin_field),
+    # read through this member's bones; the skin bricks bake from that field itself (grown_source)
+    skin_field = SkinField.load()
+    for _ in range(8):  # onto the field a little at a time, evening the cage out in between (no bunching, no folds)
+        v = relax(v, f, fixed=cap, smooth=2)
+        t = _field_fade(v[:, 0]) * ~cap
+        v = v + t[:, None] * (skin_field.project(hand, v, steps=2) - v)
     v = np.where(cap[:, None], v, hand.keep_off_bones(relax(v, f, fixed=cap, smooth=0), least=SKIN + 0.00005))
     e = _edges(f)
     o, ax = member.hand_frame(side)
@@ -137,6 +134,12 @@ def grow_member_hand(member: CharacterSource, side: str = "l", params=None, iter
     return GrownHandModel(hand, xf, side, v, f, hand.binding(v), rest_len, e, w)
 
 
+def _field_fade(x: np.ndarray) -> np.ndarray:
+    """How much the measured skin field counts at a point ``x`` along the hand: 0 up the forearm, 1 in the hand."""
+    t = np.clip((x - FIELD_FADE[0]) / (FIELD_FADE[1] - FIELD_FADE[0]), 0.0, 1.0)
+    return t * t * (3 - 2 * t)
+
+
 def _vertex_normals(v, f):
     fn = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
     n = np.zeros_like(v)
@@ -161,9 +164,56 @@ def grown_source(member: CharacterSource, model: GrownHandModel, levels: int = S
     bone_names = list(h.bones)
     order, w = model.bind
     ji = np.vectorize(lambda i: names.index(bone_joint(bone_names[i], side)))(order)
-    return CharacterSource.from_arrays(
-        f"{member.name} grown hand", model.to_world(model.skin), model.faces, names, joints, ji, w,
-        traits=dict(member.traits), modifiers=dict(member.modifiers), seed=member.seed, levels=levels)
+    src = CharacterSource.from_arrays(
+        f"{member.name} grown hand",
+        model.to_world(model.skin),
+        model.faces,
+        names,
+        joints,
+        ji,
+        w,
+        traits=dict(member.traits),
+        modifiers=dict(member.modifiers),
+        seed=member.seed,
+        levels=levels,
+    )
+    src._distance = FieldDistance(src.distance, model)
+    return src
+
+
+class FieldDistance:
+    """The grown hand's skin distance (world points): the measured skin field read through the member's bones
+    (``splatchar.grown.skin_field``), so the skin bricks bake from the field and not from the posing cage. The
+    cage's mesh answers closest-point questions, and its distance takes over up the forearm, where the field ends
+    and the member's own skin carries on."""
+
+    def __init__(self, mesh, model: GrownHandModel):
+        from splatchar.grown.skin_field import SkinField
+
+        self.mesh, self.model, self.field = mesh, model, SkinField.load()
+        self.closest = mesh.closest
+
+    def __getattr__(self, name):  # ray casts and the rest of the mesh's interface stay the cage mesh's
+        return getattr(self.__dict__["mesh"], name)
+
+    def __call__(self, p: np.ndarray) -> np.ndarray:
+        p = np.asarray(p, np.float64)
+        q = self.model.to_hand(p)
+        t = _field_fade(q[:, 0])  # 0 up the forearm, 1 past the wrist
+        d = np.empty(len(p))
+        hand = t > 0
+        if hand.any():
+            d[hand] = self.field.distance(self.model.hand, q[hand])
+        arm = t < 1
+        if arm.any():
+            d[arm] = (1 - t[arm]) * np.asarray(self.mesh(p[arm]), np.float64) + t[arm] * np.where(
+                hand[arm], d[arm], 0.0
+            )
+        return d
+
+    def query(self, p: np.ndarray, batch: int = 4_000_000):
+        _d, face, bary = self.mesh.query(p, batch)
+        return self(p), face, bary
 
 
 class HandSkeleton:
@@ -210,9 +260,16 @@ class GrownHandPose(P.CharacterPose):
     crease: bool = True  # the control mesh's crease contact pass (``pose(contact=False)`` turns it off)
 
     @classmethod
-    def for_model(cls, src: CharacterSource, model: GrownHandModel, levels: int = SHEET_LEVELS,
-                  reach: float = SHELL_REACH, inner: float = P.SHELL_IN, outer: float = P.SHELL_OUT,
-                  shell_map=None):
+    def for_model(
+        cls,
+        src: CharacterSource,
+        model: GrownHandModel,
+        levels: int = SHEET_LEVELS,
+        reach: float = SHELL_REACH,
+        inner: float = P.SHELL_IN,
+        outer: float = P.SHELL_OUT,
+        shell_map=None,
+    ):
         """The grown hand's sheet (its skin's interpolating Loop surface ``levels`` deep) and the FR9 shell over
         the part from ``reach`` m up the forearm on (the hero store's reach; the cap and seam stay out).
         ``shell_map``: ``orrunrender.shell.ShellMap`` (the caller's; orrunfx may not import the renderer)."""
@@ -224,10 +281,18 @@ class GrownHandPose(P.CharacterPose):
         tris = tris[(local[tris][:, :, 0] > reach).all(1)]
         keep, idx = np.unique(tris, return_inverse=True)
         tris = idx.reshape(-1, 3)
-        sh = ShellMap.build(surf.points[keep], tris, inner=inner, outer=outer, subdivide=P.SHELL_SUBDIVIDE,
-                            name="skin")
-        return cls(src, HandSkeleton(src), surf, keep, tris, sh, contact_reach=CONTACT_REACH,
-                   contact_method="nearest", grown=model)
+        sh = ShellMap.build(surf.points[keep], tris, inner=inner, outer=outer, subdivide=P.SHELL_SUBDIVIDE, name="skin")
+        return cls(
+            src,
+            HandSkeleton(src),
+            surf,
+            keep,
+            tris,
+            sh,
+            contact_reach=CONTACT_REACH,
+            contact_method="nearest",
+            grown=model,
+        )
 
     @property
     def model(self) -> GrownHandModel:
@@ -250,8 +315,9 @@ class GrownHandPose(P.CharacterPose):
             out.append(M @ rest[k])
         return np.stack(out)
 
-    def member_points(self, world: np.ndarray, solver: str = "anatomy", device: str | None = None,
-                      contact: bool | None = None) -> tuple:
+    def member_points(
+        self, world: np.ndarray, solver: str = "anatomy", device: str | None = None, contact: bool | None = None
+    ) -> tuple:
         if solver != "anatomy":
             raise ValueError(f"a grown hand is posed by its anatomy, not {solver!r}")
         from splatchar.grown.skin import clear_bones
@@ -277,16 +343,19 @@ class GrownHandPose(P.CharacterPose):
             # and the crease pass runs once more on just them
             moved = (np.linalg.norm(x - x0, axis=1) > 1e-7) & (m.seam <= 0)
             if moved.any():
-                x, _p2, res, it2 = P.resolve_contact(x, m.faces, skip=self.ctrl_inside, reach=CREASE_REACH,
-                                                     only=moved)
+                x, _p2, res, it2 = P.resolve_contact(x, m.faces, skip=self.ctrl_inside, reach=CREASE_REACH, only=moved)
                 it += it2
         # skin is never thinner than itself over bone, whatever the passes above did to a vertex or two
         from splatchar.grown.hand import SKIN
 
         x = np.where((m.seam > 0)[:, None], x, m.hand.keep_off_bones(x, hw, least=SKIN + 0.00005))
         self.last_ctrl = x
-        return m.to_world(x), {"solver": "anatomy", "iterations": self.iters, "crease_left_mm": res * 1e3,
-                               "crease_iterations": it}
+        return m.to_world(x), {
+            "solver": "anatomy",
+            "iterations": self.iters,
+            "crease_left_mm": res * 1e3,
+            "crease_iterations": it,
+        }
 
     def pose(self, world: np.ndarray, solver: str = "anatomy", contact: bool = True, device: str | None = None):
         if self.rest_inside is None:  # the forearm past the shell (cap and seam) takes no part in contact
@@ -299,13 +368,11 @@ class GrownHandPose(P.CharacterPose):
             # the shell's own contact passes run on its cropped (open) sheet, which has no inside: a last pass on
             # the whole closed skin catches what relaxing left in other skin
             faces = np.asarray(self.surface.faces, np.int64)
-            closed, _p, res, it = P.resolve_contact(ps.closed, faces, skip=self.rest_inside,
-                                                    reach=self.contact_reach)
+            closed, _p, res, it = P.resolve_contact(ps.closed, faces, skip=self.rest_inside, reach=self.contact_reach)
             moved = np.linalg.norm(closed[self.keep] - ps.verts, axis=1) > 0
             if moved.any():
                 self.shell.pose(closed[self.keep])
-            ps = P.PosedSheet(closed[self.keep], ps.contact, res,
-                              ps.iterations + it, ps.solver, closed)
+            ps = P.PosedSheet(closed[self.keep], ps.contact, res, ps.iterations + it, ps.solver, closed)
             self.last = ps
         return ps
 
@@ -369,14 +436,19 @@ def measure(model: GrownHandModel) -> dict:
         return best
 
     palm = crotch("middle", "ring") - sty
-    base = {"index": crotch("index", "middle"),
-            "ring": 0.5 * (crotch("middle", "ring") + crotch("ring", "pinky"))}
+    base = {"index": crotch("index", "middle"), "ring": 0.5 * (crotch("middle", "ring") + crotch("ring", "pinky"))}
     fl = {}
     for f in ("index", "ring"):
         tv = v[np.abs(v[:, 1] - h.joint_pos[j[f"{f}_null"], 1]) < 0.006]
         fl[f] = float(tv[:, 0].max() - base[f])
-    return {"hand_length": hand_length, "hand_breadth": hand_breadth, "hand_circumference": circ,
-            "palm_length": palm, "digit_ratio": fl["index"] / fl["ring"], "neutral_y": float(mid_axis_y)}
+    return {
+        "hand_length": hand_length,
+        "hand_breadth": hand_breadth,
+        "hand_circumference": circ,
+        "palm_length": palm,
+        "digit_ratio": fl["index"] / fl["ring"],
+        "neutral_y": float(mid_axis_y),
+    }
 
 
 def shape_gate(model: GrownHandModel, sex: float) -> dict:
@@ -390,14 +462,21 @@ def shape_gate(model: GrownHandModel, sex: float) -> dict:
     for k in ("hand_length", "hand_breadth", "hand_circumference", "palm_length"):
         mu, sd = reference(sex, k)
         z = (m[k] - mu) / sd
-        out[k] = {"mm": round(m[k] * 1e3, 1), "ansur_mean_mm": round(mu * 1e3, 1), "z": round(z, 2),
-                  "pass": bool(abs(z) < 2.33)}
+        out[k] = {
+            "mm": round(m[k] * 1e3, 1),
+            "ansur_mean_mm": round(mu * 1e3, 1),
+            "z": round(z, 2),
+            "pass": bool(abs(z) < 2.33),
+        }
     pl, hl = reference(sex, "palm_length"), reference(sex, "hand_length")
     share, ref = m["palm_length"] / m["hand_length"], pl[0] / hl[0]
     out["palm_share"] = {"value": round(share, 3), "ansur": round(ref, 3), "pass": bool(abs(share - ref) < 0.03)}
     dr = reference(sex, "digit_ratio")
-    out["digit_ratio"] = {"value": round(m["digit_ratio"], 3), "population": round(dr[0], 3),
-                          "pass": bool(abs(m["digit_ratio"] - dr[0]) < 3 * dr[1])}
+    out["digit_ratio"] = {
+        "value": round(m["digit_ratio"], 3),
+        "population": round(dr[0], 3),
+        "pass": bool(abs(m["digit_ratio"] - dr[0]) < 3 * dr[1]),
+    }
     out["pass"] = all(v["pass"] for v in out.values() if isinstance(v, dict))
     return out
 
@@ -418,8 +497,9 @@ def _unit_rows(v):
     return v / max(np.linalg.norm(v), 1e-20)
 
 
-def hand_maps(model: GrownHandModel, angles: dict[str, float], thumb_goal: np.ndarray | None = None,
-              thumb_lift: float = 0.0) -> np.ndarray:
+def hand_maps(
+    model: GrownHandModel, angles: dict[str, float], thumb_goal: np.ndarray | None = None, thumb_lift: float = 0.0
+) -> np.ndarray:
     """Each grown-hand joint's rest -> posed map (J, 4, 4; hand frame) for flexion ``angles`` (degrees, by joint
     name: ``index1`` the MCP, ``index2`` the PIP...), each about its anatomical hinge axis carried by its parent.
     ``thumb_goal``: a hand-frame point the thumb tip reaches for (cyclic coordinate descent over its three joints,
@@ -487,13 +567,16 @@ def source_world(src: CharacterSource, model: GrownHandModel, maps: np.ndarray) 
     return W
 
 
-FIST_PRESS = 0.002  # in a fist the other part's tissue stops this far off a finger's bones (soft tissue gives, bone stops)
+FIST_PRESS = (
+    0.002  # in a fist the other part's tissue stops this far off a finger's bones (soft tissue gives, bone stops)
+)
 FIST_OVERCURL = 1.25  # a finger may close past C3's fist angles (times this) until its tissue meets the palm
 THUMB_LIFT = 0.012  # the thumb's knuckle raised off the fingers in a fist (it arches over them)
 
 
-def fist(src: CharacterSource, model: GrownHandModel, curl: float = 1.0, fingers=None,
-         thumb: bool = True) -> np.ndarray:
+def fist(
+    src: CharacterSource, model: GrownHandModel, curl: float = 1.0, fingers=None, thumb: bool = True
+) -> np.ndarray:
     """Source-skeleton world matrices for a clenched fist: C3's angles (MCP, PIP, DIP per finger) times ``curl``,
     each finger closing only until its tissue presses on the palm's (``fist_maps``), and the thumb's pad laid on
     the curled index and middle fingers' middle segments until it presses on their tissue."""
