@@ -22,6 +22,10 @@ static const uint NONE = 0xFFFFFFFFu;
 static const int NF = 8;                 // float channel slots an instance (g_f_r / g_f_t0 rows)
 static const int RECIPE_STEPS = 64;      // march steps per cell of a displaced brick
 static const float RECIPE_MIN_STEP = 0.02;
+// FR6 relief is compiled only where a program wants it: film mode (the default). The FR1 core and the viewport
+// (rt.slang) export false, and the dead relief code then never reaches the driver, which inlines every call
+// site: with it the FR1 program's first pipeline build took 13x longer (lavapipe 500 s vs 38 s; 4090 334 s).
+extern static const bool FIELD_RELIEF = true;
 static const float RECIPE_FD_MM = 0.004; // the relief normal's central-difference step
 static const float RIDGE_MM = 0.45;      // nominal friction-ridge period, for the footprint fade
 static const float FIELD_PI = 3.14159265358979;
@@ -526,7 +530,7 @@ BrickHit walk_brick(int inst, int b, float3 o, float3 d, float tn, float tf)
                 }
             }
         }
-        else if (R.g_b_dh[b].x > 0.0 && mn < 0.0 && mx >= -R.g_b_dh[b].x && t_exit > t)
+        else if (FIELD_RELIEF && R.g_b_dh[b].x > 0.0 && mn < 0.0 && mx >= -R.g_b_dh[b].x && t_exit > t)
         {
             BrickHit rd = relief_cell(inst, b, int3(cx, cy, cz), o, d, t, t_exit, c000, c100, c010, c110, c001, c101,
                                       c011, c111);
@@ -1536,6 +1540,7 @@ float crease_h(int b, float3 pl, float fp)
 // h (mm) at in-brick cell coords pc of brick b with the cell's recipe context (tiles and creases)
 float recipe_h_at(InstInfo ii, int b, RecipeAt ra, float3 pc, float fp)
 {
+    if (!FIELD_RELIEF) return 0.0;
     float c = R.g_store[ii.store].cell;
     float3 pl = R.g_blo[b].xyz + pc * c;
     return recipe_h(ii, ra.tb, ra.t, ra.f, uv_of(ra.f, pc * (1.0 / 8.0)) + ra.shift, pl, ra.n, fp) + crease_h(b, pl, fp);
