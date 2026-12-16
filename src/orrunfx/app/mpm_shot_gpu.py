@@ -99,6 +99,11 @@ def shot() -> int:
            cell=cell_f)
     _wait(app, 3.0)
     w.add_mpm(material)
+    look = os.environ.get("ORRUNFX_SHOT_LOOK") or ("snow_day" if "snow" in material else "studio")
+    from orrunfx.look import LOOKS
+
+    if hasattr(w.viewport, "set_look"):  # (the Vulkan viewport)
+        w.viewport.set_look(LOOKS[look]())
     _wait(app, 5.0)
     t0 = time.time()
     if newton:

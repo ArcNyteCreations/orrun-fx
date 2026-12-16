@@ -76,8 +76,13 @@ def cc_return(rec, e, pl, dt):
     out = e
     pc = 0.5 * (1 - b) * p0
     if p < -b * p0:
-        da = tr - b * p0 / kappa
-        out = np.full(3, b * p0 / kappa / 3)
+        # the tip as it is after the cohesion this opening breaks: kappa trn = beta p0 (c - (tr - trn) / soften)
+        kd = rec[9] * p0 / rec[5]
+        trn = b * p0 / kappa
+        if kappa > kd:
+            trn = min(max((rec[9] * p0 * min(max(c, 0.0), 1.0) - kd * tr) / (kappa - kd), 0.0), trn)
+        da = tr - trn
+        out = np.full(3, trn / 3)
     elif _cc_y(p, q, p0, b, M) > 1e-8 * M * M * p0 * p0 or (p < pc and q > M * (p + b * p0)):
         if p > pc:
             dc = brentq(lambda d: p + kappa * d - 0.5 * (1 - b) * _cc_p0(rec, a + d), -p / kappa, 0.0, xtol=1e-14)
@@ -97,6 +102,13 @@ def cc_return(rec, e, pl, dt):
                 dp = p - pc
                 t = M * 0.5 * (1 + b) * p0 / math.sqrt((1 + 2 * b) * q * q + M * M * dp * dp)
                 da = (pc + t * dp - p) / kappa
+            # the stress onto the surface as it is after this step's softening, so a resting state does not yield
+            # (and soften) again every substep under the same load
+            an = min(a + da, rec[15])
+            bn = rec[9] * max(c - (max(da, 0.0) + CC_SHEAR_DAMAGE * dq) / rec[5], 0.0)
+            p0n = _cc_p0(rec, an)
+            qen = math.sqrt(max(-M * M * (p + bn * p0n) * (p - p0n) / (1 + 2 * bn), 0.0))
+            out = tr / 3 + ed * (min(qn, qen, max(M * (p + bn * p0n), 0.0)) / q)
     a = min(a + da, rec[15])
     if da > 0 or dq > 0:
         c = max(c - (max(da, 0.0) + CC_SHEAR_DAMAGE * dq) / rec[5], 0.0)

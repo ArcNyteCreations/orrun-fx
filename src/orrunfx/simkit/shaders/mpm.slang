@@ -224,7 +224,10 @@ float3 cc_return(MpmSim s, uint m, float3 e, inout float2 pl, float dt)
     float pc = 0.5 * (1.0 - b) * p0;  // the ellipse's centre
     if (p < -b * p0)  // pulled past what it holds in tension
     {
+        // the tip as it is after the cohesion this opening breaks: kappa trn = beta p0 (c - (tr - trn) / soften)
+        float kd = mat_f(s, m, 9) * p0 / mat_f(s, m, 5);
         float trn = b * p0 / kappa;
+        if (kappa > kd) trn = min(max((mat_f(s, m, 9) * p0 * clamp(pl.y, 0.0, 1.0) - kd * tr) / (kappa - kd), 0.0), trn);
         da = tr - trn;
         out = float3(trn / 3.0);
     }
@@ -271,6 +274,13 @@ float3 cc_return(MpmSim s, uint m, float3 e, inout float2 pl, float dt)
                 float t = M * 0.5 * (1.0 + b) * p0 / sqrt((1.0 + 2.0 * b) * q * q + M * M * dp * dp);
                 da = (pc + t * dp - p) / kappa;
             }
+            // the stress onto the surface as it is after this step's softening, so a resting state does not
+            // yield (and soften) again every substep under the same load
+            float an = min(pl.x + da, mat_f(s, m, 15));
+            float bn = mat_f(s, m, 9) * max(clamp(pl.y, 0.0, 1.0) - (max(da, 0.0) + CC_SHEAR_DAMAGE * dq) / mat_f(s, m, 5), 0.0);
+            float p0n = cc_p0(s, m, an);
+            float qen = sqrt(max(-M * M * (p + bn * p0n) * (p - p0n) / (1.0 + 2.0 * bn), 0.0));
+            out = tr / 3.0 + ed * (min(min(qn, qen), max(M * (p + bn * p0n), 0.0)) / q);
         }
     }
     pl.x = min(pl.x + da, mat_f(s, m, 15));  // never looser than its loosest (broken snow keeps some cap)

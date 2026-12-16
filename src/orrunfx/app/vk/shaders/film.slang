@@ -101,6 +101,35 @@ float3 shade_m(float3 albedo, float rough, float metallic, float3 N, float3 V, f
     return direct + amb + env * Fr * lerp(0.6, 1.0, metallic);
 }
 
+// Snow, and translucent ice-like grains (docs/MPM.md "Look"; the snow judge round's spec, Sola): Lambert with a
+// per-channel wrap (light diffuses millimetres under snow, further in blue than in red: a soft terminator tinged
+// cyan, a cheap stand-in for subsurface diffusion; wrap / (1 + wrap)^2 keeps the energy), ice's F0 (n = 1.31:
+// 0.018) on a rough GGX lobe, and that lobe's energy handed out as sparse glints: ``spark`` is k / lambda for a
+// facet count k drawn with mean lambda, so it averages 1 and a far view reads as the plain lobe. A glint is at
+// most 6x a white Lambert surface under the same light (a 1 px point in AgX, no bloom), and only the key light
+// makes them: none in shadow, none from the sky.
+float3 shade_snow(float3 albedo, float rough, float f0, float3 wrap, float spark, float3 N, float3 V, float3 L,
+                  float3 light_col, float sh) {
+    rough = clamp(rough, 0.04, 1.0);
+    float3 H = normalize(L + V);
+    float NLs = dot(N, L);
+    float NL = max(NLs, 0.0), NV = max(dot(N, V), 1e-3), NH = max(dot(N, H), 0.0);
+    float a = rough * rough, a2 = a * a;
+    float D = a2 / (PI * pow(NH * NH * (a2 - 1.0) + 1.0, 2.0));
+    float k = (rough + 1.0) * (rough + 1.0) / 8.0;
+    float Gs = (NL / (NL * (1.0 - k) + k)) * (NV / (NV * (1.0 - k) + k));
+    float F = f0 + (1.0 - f0) * pow(1.0 - max(dot(H, V), 0.0), 5.0);
+    float spec = D * Gs * F / max(4.0 * NL * NV, 1e-3);
+    float3 NLw = max((NLs + wrap) / ((1.0 + wrap) * (1.0 + wrap)), float3(0.0));
+    float3 diff = albedo / PI * (1.0 - F) * NLw * light_col * sh;
+    float3 glint = min(spec * spark * NL, 6.0 / PI) * light_col * sh;
+    float3 amb = albedo * ambient(N);
+    float3 R = reflect(-V, N);
+    float3 env = lerp(sky(R), ambient(N), rough * rough);
+    float Fr = f0 + (max(1.0 - rough, f0) - f0) * pow(1.0 - NV, 5.0);
+    return diff + glint + amb + env * Fr * 0.6;
+}
+
 // ---------------------------------------------------------------- sky and ground
 [shader("fragment")]
 float4 sky_fs(BgOut i) : SV_Target0 {
@@ -188,7 +217,11 @@ LitSphereOut sphere_lit_fs(SphereOut i) {
     o.depth = clip.z / clip.w;
     // indexed: each sphere's value picks its colour between tint and foam (sand's grains: light and dark minerals)
     float3 albedo = pow(D.indexed != 0 ? lerp(D.tint.rgb, D.foam.rgb, i.value) : D.tint.rgb, float3(2.2));
-    o.color = float4(shade_m(albedo, D.extra.z, 0.0, N, V, L, G.key_col.rgb, shadow_at(wpos, N, L)), 1.0);
+    if (D.extra.w < 0.999)  // extra.w: F0 of a translucent ice grain (snow); 1: an opaque mineral grain (sand)
+        o.color = float4(shade_snow(albedo, max(D.extra.z, 0.9), D.extra.w, float3(0.3), 1.0, N, V, L, G.key_col.rgb,
+                                    shadow_at(wpos, N, L)), 1.0);
+    else
+        o.color = float4(shade_m(albedo, D.extra.z, 0.0, N, V, L, G.key_col.rgb, shadow_at(wpos, N, L)), 1.0);
     return o;
 }
 

@@ -113,6 +113,23 @@ def test_tension_holds_beta_p0(name):
     assert abs(-worst / want - 1) < 0.05, (-worst, want)
 
 
+@pytest.mark.parametrize("name", ["powder_snow", "packed_snow"])
+def test_snow_at_rest_after_yielding_stays_put(name):
+    """Sheared past its strength on the loose side, then held still: the next substeps must not yield again
+    (the return puts the stress on the surface as softened, so cohesion does not drain away under a load that
+    does not change)."""
+    m, rec = _rec(name, heal_time=0.0)
+    for shear in (0.01, 0.05, 0.3):
+        pl = M.plastic_start(m)
+        F, pl = plasticity(rec, np.diag([1 + shear, 1 / (1 + shear), 1.001]), pl, 1e-4)
+        assert pl != M.plastic_start(m)  # (it yielded)
+        F, pl = plasticity(rec, F, pl, 1e-4)  # (one more: a tension tip that moved as the cohesion went settles)
+        for _ in range(5):
+            F2, pl2 = plasticity(rec, F, pl, 1e-4)
+            assert pl2 == pytest.approx(pl, rel=1e-6, abs=1e-9) and np.allclose(F2, F, atol=1e-9)
+            F, pl = F2, pl2
+
+
 # -- scenes on the GPU ---------------------------------------------------------------------------------------------
 @pytest.fixture(scope="module")
 def dev():

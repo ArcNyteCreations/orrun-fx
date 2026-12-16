@@ -59,6 +59,14 @@ class Material:
     colour2: tuple = (0.7, 0.7, 0.7)
     roughness: float = 0.5
     grains: int = 0
+    grains_broken: bool = False  # grains only where it broke (cohesion lost): packed snow's crumbs
+    mottle: tuple = (0.03, 0.5)  # Lit: mottle scale [m] and how far towards colour2 (snow: barely)
+    # snow (Lit, judge round 2026-12-16, Sola): ice's F0 (0: the plain material's 0.04 lobe), micro relief (depth,
+    # scale) [m] in the rest place, glints per m^2 of surface, light wrap per channel (subsurface stand-in)
+    f0: float = 0.0
+    micro: tuple = (0.0, 0.0)
+    glints: float = 0.0
+    wrap: tuple = (0.0, 0.0, 0.0)
 
 
 PRESETS: dict[str, Material] = {
@@ -78,14 +86,19 @@ PRESETS: dict[str, Material] = {
     "powder_snow": Material("cam_clay", 100.0, 0.83e6, 0.2, friction_angle=30.0, hardening=4.5,
                             consolidation=1.5e3, tension_ratio=0.2, hardening_modulus=1.4e3, stiffening=0.0149,
                             max_hardening=6.0, min_hardening=0.1, soften_strain=0.02, heal_time=2.0,
-                            colour=(0.95, 0.95, 0.95), colour2=(0.93, 0.935, 0.94), roughness=0.85, grains=16),
+                            colour=(0.95, 0.95, 0.95), colour2=(0.93, 0.935, 0.94), roughness=0.85, grains=16,
+                            mottle=(0.03, 0.15), f0=0.018, micro=(0.0003, 0.003), glints=8000.0,
+                            wrap=(0.12, 0.16, 0.28)),
     # packed snow (snowball, groomed, wind-packed: 350-550 kg/m^3); E 5 MPa is a cost cap (Scapozza: 34 MPa at
     # 350; below yield the difference does not show); 35 degrees; p0 150 kPa (Abele & Gow: 0.1 g/cm^3 snow packs
     # to 0.3 at about 100 kPa), tension 22 kPa (Sommerfeld's envelope: 215 kPa); a skin, grains where it breaks
     "packed_snow": Material("cam_clay", 350.0, 5.0e6, 0.25, friction_angle=35.0, hardening=4.5,
                             consolidation=1.5e5, tension_ratio=0.15, hardening_modulus=1.4e3, stiffening=0.0149,
                             max_hardening=1.0, min_hardening=0.1, soften_strain=0.02, heal_time=2.0,
-                            colour=(0.92, 0.92, 0.92), colour2=(0.90, 0.905, 0.91), roughness=0.75),
+                            colour=(0.92, 0.92, 0.92), colour2=(0.90, 0.905, 0.91), roughness=0.75, grains=8,
+                            grains_broken=True,
+                            mottle=(0.03, 0.15), f0=0.018, micro=(0.0003, 0.003), glints=4000.0,
+                            wrap=(0.15, 0.22, 0.35)),
     # mud: Bingham, 1 kPa yield (thick mud: it stands in heaps about tau_y / (rho g) = 6 cm deep and slumps
     # rather than spreading into a film), 50 Pa s past yield, bulk stiff enough to keep volume in 1%; wet: dark
     # and glossy

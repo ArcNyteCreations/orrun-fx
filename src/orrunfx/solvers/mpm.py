@@ -82,6 +82,7 @@ def tank_boxes(scene: Scene, mu: float) -> np.ndarray:
 
 GRAIN_SPREAD = 0.6  # particle spacings: the ball round each particle its render grains stay in
 GRAIN_RADIUS = 0.15  # particle spacings: a drawn grain (Newton's look: about an eighth; finer reads as sand)
+BROKEN_ON, BROKEN_OFF = 0.4, 0.6  # cohesion below which a packed body's particle shows crumbs, above which it stops
 GRAINED_SURFACE = 0.2  # particle spacings: a grained body's surface sits this far out, under its outer grains
 
 
@@ -318,10 +319,11 @@ class MpmSolver:
             t.surface_makers = {}
             for b, m in zip(self.bodies, self.materials, strict=True):
                 a, e = self.ranges[b.name]
+                grained = m.grains and not m.grains_broken  # (crumbs over a whole skin: the skin keeps its place)
                 t.surface_makers[b.name] = ParticleSurface(self.c, d.lo, d.hi, 0.5 * self.c.dx, first=a, count=e - a,
-                                                           radius=GRAINED_SURFACE if m.grains else None)
+                                                           radius=GRAINED_SURFACE if grained else None)
         if getattr(t, "surface_key", None) != self.frame_calls:
-            t.surface_stores = {name: mk.store(name) for name, mk in t.surface_makers.items()}
+            t.surface_stores = {name: mk.store(name, rest=True) for name, mk in t.surface_makers.items()}
             t.surface_key = self.frame_calls
         return t.surface_stores
 
@@ -341,7 +343,22 @@ class MpmSolver:
         total = sum(g.n * g.k for g in t.grains.values())
         step = max(1, -(-total // cap)) if cap else 1
         sp = 0.5 * self.c.dx
-        return {name: (*g.read(step), GRAIN_RADIUS * sp * step ** (1.0 / 3.0)) for name, g in t.grains.items()}
+        out = {}
+        for name, g in t.grains.items():
+            pos, shade = g.read(step)
+            m = self.materials[[b.name for b in self.bodies].index(name)]
+            if m.grains_broken:  # crumbs: only the grains of particles that broke (hysteresis: no flicker)
+                a, e = self.ranges[name]
+                coh = self.c.read("plast")[a:e, 1]
+                shown = getattr(t, "broken", {}).get(name)
+                if shown is None:
+                    shown = np.zeros(e - a, bool)
+                shown = np.where(shown, coh < BROKEN_OFF, coh < BROKEN_ON)
+                t.broken = {**getattr(t, "broken", {}), name: shown}
+                keep = np.repeat(shown, g.k)[::step]
+                pos, shade = pos[keep], shade[keep]
+            out[name] = (pos, shade, GRAIN_RADIUS * sp * step ** (1.0 / 3.0))
+        return out
 
     def particle_radius(self) -> float:
         return 0.25 * self.c.dx
