@@ -47,26 +47,47 @@ def cache_dir() -> Path:
     return default_dir().parent / "imports"
 
 
+def _gltf_json(path: Path) -> dict:
+    """A .gltf's JSON, or a .glb's JSON chunk (without reading its binary chunk)."""
+    with open(path, "rb") as f:
+        head = f.read(20)
+        if len(head) >= 20 and int.from_bytes(head[:4], "little") == 0x46546C67:  # GLB: header, then JSON chunk
+            n = int.from_bytes(head[12:16], "little")
+            return json.loads(f.read(n).decode("utf-8")) if head[16:20] == b"JSON" else {}
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
 def _files(path: Path) -> list[Path]:
-    """The prop file and every file it reads (a .gltf's buffers and images), for the content key."""
+    """The prop file and every file it reads (its external buffers and images, .gltf or .glb), for the key."""
     from ..unified.materials import _uri
 
-    out = [path]
-    if path.suffix.lower() == ".gltf":
-        g = json.loads(path.read_text(encoding="utf-8"))
-        out += [_uri(path, x["uri"]) for x in (*g.get("buffers", []), *g.get("images", [])) if "uri" in x]
-    return out
+    g = _gltf_json(path)
+    return [path] + [_uri(path, x["uri"]) for x in (*g.get("buffers", []), *g.get("images", [])) if "uri" in x]
+
+
+_KEYS: dict[tuple, str] = {}  # (files' paths, sizes and change times, settings) -> content key: hashed once
 
 
 def content_key(path: str | Path, scale: float, detail: float) -> str:
-    """What an import's cache entry is named by: the bytes of the prop's files and the import settings."""
+    """What an import's cache entry is named by: the bytes of the prop's files and the import settings (hashed
+    once per version of the files: a recook with unchanged files reuses the key)."""
     path = Path(path)
+    files = _files(path)
+    stamp = (tuple((str(p.resolve()), p.stat().st_size, p.stat().st_mtime_ns) for p in files), float(scale),
+             float(detail))
+    key = _KEYS.get(stamp)
+    if key is None:
+        key = _KEYS[stamp] = _hash(files, scale, detail)
+    return key
+
+
+def _hash(files: list[Path], scale: float, detail: float) -> str:
     h = hashlib.sha256(f"v{VERSION}-s{float(scale)!r}-d{float(detail)!r}".encode())
     total = 0
-    for p in _files(path):
+    for p in files:
         total += p.stat().st_size
         if total > MAX_BYTES:
-            raise ValueError(f"{path.name}: the prop's files are over {MAX_BYTES >> 30} GB")
+            raise ValueError(f"{files[0].name}: the prop's files are over {MAX_BYTES >> 30} GB")
         with open(p, "rb") as f:
             for block in iter(lambda f=f: f.read(1 << 22), b""):
                 h.update(block)
@@ -101,7 +122,8 @@ def import_store(path: str | Path, scale: float = 1.0, detail: float = 0.75, log
     if path.is_dir():
         if not (path / "meta.json").is_file():
             raise ValueError(f"{path}: a folder without a brick store (meta.json)")
-        key = "store-" + hashlib.sha256(str(path.resolve()).encode()).hexdigest()[:24]
+        meta = (path / "meta.json").stat()  # meta.json is written last: a re-saved store gets a new key
+        key = "store-" + hashlib.sha256(f"{path.resolve()}|{meta.st_mtime_ns}|{meta.st_size}".encode()).hexdigest()[:24]
         st = _STORES.get(key)
         if st is None:
             st = B.open_store(path)

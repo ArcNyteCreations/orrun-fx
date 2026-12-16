@@ -120,18 +120,20 @@ def test_auto_bakes_neural_models_in_the_background(vk_app, prop, monkeypatch):
 
     from orrunfx.app.vk import rendered as RD
 
-    monkeypatch.setattr(RD, "can_bake", lambda: True)  # lavapipe: the app only bakes on hardware GPUs
     vp = prop.vp
     vp.set_textures("auto", 0)  # every texel is over a zero budget
-    _rendered(vp, 1)
+    monkeypatch.setattr(RD, "can_bake", lambda: False)
+    _rendered(vp, 1)  # makes the view (no bake yet), to give it a test-sized schedule
     rv = vp._rendered
     rv.ntc_settings = NTC.TrainSettings(**FAST_BAKE)
-    rv.baker = None
+    monkeypatch.setattr(RD, "_BAKER", [])  # a baker of this test's own
+    monkeypatch.setattr(RD, "can_bake", lambda: True)  # lavapipe: the app only bakes on hardware GPUs
     rv.drop()
     _rendered(vp, 1)
-    assert rv.baker is not None and any("baking" in n for n in rv.notes), rv.notes
+    assert rv.baker is RD.shared_baker() and any("baking" in n for n in rv.notes), rv.notes
     wait_until(lambda: rv.baker.baked == 1 or rv.baker.errors, 600, pump=vk_app.processEvents)
     assert rv.baker.errors == [] and rv.baker.baked == 1
+    assert rv.baker.want([f.bricks for f in rv.sv.r.scene.fields], rv.ntc_settings) == 0  # baked once only
     img = _rendered(vp, 2)
     assert rv.sv.r.ntc_models, "the rebuilt view picked the baked model"
     red, blue = _checker(img)

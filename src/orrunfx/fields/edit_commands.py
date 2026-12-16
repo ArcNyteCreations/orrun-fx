@@ -250,7 +250,7 @@ class FieldEditCommands:
 
         if not isinstance(path, str) or not path.strip():
             raise _err("path must be a .gltf or .glb file, or a brick store folder")
-        path = os.path.expanduser(path.strip())
+        path = os.path.abspath(os.path.expanduser(path.strip()))  # the node keeps it: a scene opens from anywhere
         if not (os.path.isdir(path) or path.lower().endswith(IN.EXTS)):
             raise _err("path must be a .gltf or .glb file, or a brick store folder")
         if not (os.path.isdir(path) or os.path.isfile(path)):

@@ -13,7 +13,8 @@ The renderer is made again when the store changes (a new bake), and only re-came
 Textures (preference ``render.textures``): "auto" keeps texel tiles until a scene's tiles pass the texture budget,
 then the largest stores with a baked neural model go neural; stores the renderer wants neural but finds no model
 for are baked in the background (:class:`NtcBaker`, on its own device) and the view is made again when one is
-ready. "full" never goes neural; "neural" bakes every textured store first.
+ready (one baker for the app, each bake in its own process). "full" never goes neural; "neural" bakes every
+textured store first.
 
 ``register()`` makes the Rendered button appear (``view_modes.register_renderer``); ``make_viewport`` calls it when
 the Vulkan viewport is the app's view.
@@ -139,50 +140,53 @@ def textured(live) -> list | None:
 
 
 class NtcBaker:
-    """Bakes neural texture models for the stores a Rendered view wants neural (``ntc.model_for``: cached on disk
-    by content), one at a time, each in its own process (``ntc_bake``: SlangPy holds Python's lock while it waits
-    on the GPU, so a bake on a thread would stall the window). The view keeps drawing full textures meanwhile.
-    ``on_baked`` runs on the baker's thread when a model is in the cache (the caller hops to the GUI thread).
-    A store is baked from its saved folder (imports always have one); one only in memory is skipped."""
+    """Bakes neural texture models for the stores Rendered wants neural (``ntc.model_for``: cached on disk by
+    content), one at a time, each in its own process (``ntc_bake``: SlangPy holds Python's lock while it waits on
+    the GPU, so a bake on a thread would stall the window). One baker serves the app (:func:`shared_baker`): a
+    store is baked once however many views (or rebuilt devices) want it, and leaving Rendered doesn't stop a bake
+    (the model is cached for next time); quitting does. Views keep drawing full textures meanwhile; each view's
+    ``on_baked`` runs on the baker's thread when a model it wanted is in the cache. A store is baked from its
+    saved folder (imports always have one); one only in memory is skipped."""
 
-    def __init__(self, on_baked, settings=None):
+    def __init__(self):
+        import atexit
         import threading
 
-        self.on_baked = on_baked
-        self.settings = settings
         self._lock = threading.Lock()
-        self._queue: list = []
-        self._seen: set[str] = set()
-        self._thread = None
+        self._queue: list[tuple[str, dict | None, list]] = []
+        self._seen: set[tuple[str, str]] = set()
+        self._running = False  # a thread is draining the queue (set and cleared under the lock)
         self.proc = None
         self.baked = 0
         self.errors: list[str] = []
-        import atexit
-
         atexit.register(self.stop)  # a bake never outlives the app
 
-    def want(self, stores) -> int:
-        """Queue the stores not queued before; returns how many are waiting or baking."""
+    def want(self, stores, settings=None, on_baked=None) -> int:
+        """Queue the stores not queued before (with these settings); returns how many bakes are pending."""
+        import dataclasses
+        import json
         import threading
 
+        cfg = dataclasses.asdict(settings) if settings is not None else None
         with self._lock:
             for bs in stores:
                 folder = getattr(bs, "source_folder", None)
                 if folder is None:
                     self.errors.append("a store only in memory: no neural bake (save or import it)")
                     continue
-                if str(folder) not in self._seen:
-                    self._seen.add(str(folder))
-                    self._queue.append(str(folder))
-            n = len(self._queue) + (1 if self.busy() else 0)
-            if self._queue and not self.busy():
-                self._thread = threading.Thread(target=self._run, name="ntc-bake", daemon=True)
-                self._thread.start()
+                k = (str(folder), json.dumps(cfg, sort_keys=True))
+                if k not in self._seen:
+                    self._seen.add(k)
+                    self._queue.append((str(folder), cfg, [on_baked] if on_baked else []))
+            n = len(self._queue) + (1 if self._running else 0)
+            if self._queue and not self._running:
+                self._running = True
+                threading.Thread(target=self._run, name="ntc-bake", daemon=True).start()
         return n
 
     def busy(self) -> bool:
-        t = self._thread
-        return t is not None and t.is_alive()
+        with self._lock:
+            return self._running
 
     def stop(self) -> None:
         with self._lock:
@@ -192,25 +196,35 @@ class NtcBaker:
             p.kill()
 
     def _run(self) -> None:
-        import dataclasses
         import subprocess
 
         from . import ntc_bake
 
-        cfg = dataclasses.asdict(self.settings) if self.settings is not None else None
         while True:
             with self._lock:
                 if not self._queue:
+                    self._running = False  # under the lock: a want() after this starts a new thread
                     return
-                folder = self._queue.pop(0)
+                folder, cfg, calls = self._queue.pop(0)
             self.proc = subprocess.Popen(ntc_bake.command(folder, cfg), stdout=subprocess.PIPE,
                                          stderr=subprocess.PIPE, text=True)
             out, err = self.proc.communicate()
             if self.proc.returncode == 0:
                 self.baked += 1
-                self.on_baked()
+                for call in calls:
+                    call()
             else:
                 self.errors.append(f"{folder}: {(err or out).strip().splitlines()[-1:] or ['failed']}")
+
+
+_BAKER: list[NtcBaker] = []
+
+
+def shared_baker() -> NtcBaker:
+    """The app's one neural texture baker."""
+    if not _BAKER:
+        _BAKER.append(NtcBaker())
+    return _BAKER[0]
 
 
 def bake_main(argv: list[str]) -> int:
@@ -277,12 +291,6 @@ class RenderedView:
         self.sv = None
         self.key = None
 
-    def close(self) -> None:
-        """The view goes: its background bake too."""
-        self.drop()
-        if self.baker is not None:
-            self.baker.stop()
-
     def set_textures(self, textures: str, budget: int | None = None) -> None:
         if textures not in ("auto", "full", "neural"):
             raise ValueError(f"textures={textures!r}: one of auto, full, neural")
@@ -305,9 +313,8 @@ class RenderedView:
             self.notes.append(f"textures auto: {len(wanted)} prop(s) over the texture budget stay full (neural "
                               "bakes need a hardware GPU)")
             return
-        if self.baker is None:
-            self.baker = NtcBaker(self.model_baked, self.ntc_settings)
-        n = self.baker.want(wanted)
+        self.baker = shared_baker()
+        n = self.baker.want(wanted, self.ntc_settings, self.model_baked)
         if n:
             self.notes.append(f"textures auto: baking {n} neural texture model(s) in the background")
 

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""A neural texture bake in its own process: ``python -m orrunfx.app.vk.ntc_bake <store folder> [settings json]``
-(the installed app: ``--ntcbake``). Opens the saved U1 store, reads it as the renderer's BrickSet exactly as
+"""A neural texture bake in its own process: ``python -m orrunfx.app --ntcbake <store folder> [settings json]``
+(the installed app: ``--ntcbake``; the app's entry activates the components first). Opens the saved U1 store, reads it as the renderer's BrickSet exactly as
 Rendered does (``rendered.brickset_from_store``), so the model lands in the neural texture cache under the key the
 renderer looks it up by, and bakes it on its own GPU device.
 
@@ -19,7 +19,7 @@ def command(folder: str, settings: dict | None = None) -> list[str]:
     args = [str(folder), json.dumps(settings or {})]
     if getattr(sys, "frozen", False):
         return [sys.executable, "--ntcbake", *args]
-    return [sys.executable, "-m", "orrunfx.app.vk.ntc_bake", *args]
+    return [sys.executable, "-m", "orrunfx.app", "--ntcbake", *args]  # through the app's entry: components active
 
 
 def main(argv: list[str]) -> int:
