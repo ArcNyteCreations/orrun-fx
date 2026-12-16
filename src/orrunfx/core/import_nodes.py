@@ -194,6 +194,18 @@ def load_meshes(folder: Path) -> list[tuple[np.ndarray, np.ndarray]] | None:
         return [(np.asarray(z[f"V{i}"], np.float64), np.asarray(z[f"T{i}"], np.int64)) for i in range(n)]
 
 
+SHELL_CELLS = 1.25  # an open mesh's shell half thickness, in cells of the bake: 0.75 and 1.0 showed dashes (both walls in one cell), 1.5 swells
+SHELL_VIEW_CELLS = 256  # outside a bake: cells across the prop, as the view's full bake (gl_field.VIEW_CELLS)
+
+
+def is_open(T: np.ndarray) -> bool:
+    """True when a welded mesh has an edge with only one triangle: it has no inside to sign its distance by."""
+    T = np.asarray(T, np.int64).reshape(-1, 3)
+    e = np.sort(np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), 1)
+    _, cnt = np.unique(e, axis=0, return_counts=True)
+    return bool((cnt == 1).any())
+
+
 def _mesh_distance(V: np.ndarray, T: np.ndarray):
     """The exact distance to one part's triangles, as ``materials.part_store`` reads it: the compiled core, else
     the numpy twin for small meshes and a BVH (Warp) for big ones."""
@@ -211,13 +223,30 @@ def _mesh_distance(V: np.ndarray, T: np.ndarray):
 class StoreShape:
     """An imported store as an ``external`` recipe shape: its distance, bounds and Lipschitz bound. With the
     import's ``meshes`` the distance is the exact distance to their triangles (what the store was baked from; the
-    compiled core reads them as "mesh" nodes, ``sdf_native``); without, the store's own trilinear read."""
+    compiled core reads them as "mesh" nodes, ``sdf_native``); without, the store's own trilinear read.
+
+    An OPEN mesh (an edge with one triangle: most game props, like the SciFi Helmet's 18 open edge loops) has no
+    inside, and signing its distance by the nearest face's side made phantom sheets across the openings that
+    buried detail in the shape-only view (13% of its surface 2+ cm off the mesh). It is read as a shell instead,
+    ``SHELL_CELLS`` (1.25) cells of the bake thick on each side (``sdf_native.BAKE_CELL``): every surface stays, nothing
+    is added, at the cost of the shell's swelling and of being hollow when cut. Closed meshes keep their sign."""
 
     def __init__(self, store, key: str, meshes: list | None = None):
         self.store = store
         self.ref = "import-" + key
         self.meshes = meshes
+        self.open = [is_open(T) for _V, T in meshes] if meshes else []
         self._dist = None
+
+    def shell_halves(self) -> list[float]:
+        """Per part mesh: the half thickness of its shell at the cell being baked (0 for closed meshes)."""
+        from ..unified.sdf_native import BAKE_CELL
+
+        cell = BAKE_CELL.get()
+        if cell is None:
+            lo, hi = self.store.bounds()
+            cell = float(np.max(np.asarray(hi) - np.asarray(lo))) / SHELL_VIEW_CELLS
+        return [SHELL_CELLS * cell if o else 0.0 for o in self.open]
 
     def distance(self, p):
         p = np.asarray(p, np.float64)
@@ -225,14 +254,17 @@ class StoreShape:
             return self.store.distance(p)
         if self._dist is None:
             self._dist = [_mesh_distance(V, T) for V, T in self.meshes]
-        out = self._dist[0](p)
-        for d in self._dist[1:]:
-            out = np.minimum(out, d(p))
+        out = None
+        for d, half in zip(self._dist, self.shell_halves(), strict=True):
+            e = d(p)
+            if half > 0:
+                e = np.abs(e) - half
+            out = e if out is None else np.minimum(out, e)
         return out
 
     def bounds(self):
         lo, hi = self.store.bounds()
-        pad = 2.0 * self.store.cell
+        pad = 2.0 * self.store.cell + max(self.shell_halves(), default=0.0)  # an open mesh's shell sticks out
         return np.asarray(lo, np.float64) - pad, np.asarray(hi, np.float64) + pad
 
     def lipschitz(self) -> float:

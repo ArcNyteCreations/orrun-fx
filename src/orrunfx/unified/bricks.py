@@ -423,15 +423,19 @@ class BrickStore:
 
         kw.setdefault("lipschitz", float(model.lipschitz()))
         use = kw.get("use_native")
-        meshes: list = []  # a cage's subdivided surface, read by the program's "mesh" node
-        program = sdf_native.compile_model(model, meshes) if (native.wants("brick_build", use)
-                                                              or native.wants("sdf_eval", use)) else None
-        if "program" in kw:
-            meshes = kw.get("meshes") or []
-        kw.setdefault("program", program)
-        kw.setdefault("meshes", meshes or None)
-        return cls.from_distance(sdf_native.distance(model, kw["program"], use, kw["meshes"]), model.bounds(), cell,
-                                 **kw)
+        token = sdf_native.BAKE_CELL.set(float(cell))  # open imported meshes read as shells this cell's size
+        try:
+            meshes: list = []  # a cage's subdivided surface, read by the program's "mesh" node
+            program = sdf_native.compile_model(model, meshes) if (native.wants("brick_build", use)
+                                                                  or native.wants("sdf_eval", use)) else None
+            if "program" in kw:
+                meshes = kw.get("meshes") or []
+            kw.setdefault("program", program)
+            kw.setdefault("meshes", meshes or None)
+            return cls.from_distance(sdf_native.distance(model, kw["program"], use, kw["meshes"]), model.bounds(),
+                                     cell, **kw)
+        finally:
+            sdf_native.BAKE_CELL.reset(token)
 
     def bounds(self) -> tuple[np.ndarray, np.ndarray]:
         """World box of the bricks (level 0) and of the instances."""
