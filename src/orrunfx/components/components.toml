@@ -443,7 +443,7 @@ platforms = ["windows"]
 source = "url"
 dest = "{components}/lavapipe/26.3.1"
 env = { ORRUNFX_LAVAPIPE_ICD = "{dest}/lvp_icd.x86_64.json" }
-modules = ["orrunfx.simkit.device"]
+modules = ["orrunfx.core.vulkan_backend", "orrunfx.simkit.device"]
 
 [[component.files]]
 url = "https://github.com/pal1000/mesa-dist-win/releases/download/26.3.1/mesa3d-26.3.1-release-msvc.7z"

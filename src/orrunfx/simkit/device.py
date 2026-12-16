@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The sims' Vulkan device: same adapter choice as the Slang renderer (``orrunrender.slang.backend.pick``:
+"""The sims' Vulkan device: same adapter choice as the Slang renderer (``orrunfx.core.vulkan_backend.pick``:
 hardware Vulkan first, else Mesa lavapipe, ``ORRUNFX_RENDERER`` forces), but a device of its own, made in the
 sim worker process (sims run out of process; a renderer device cannot be shared across processes)."""
 
@@ -89,15 +89,12 @@ def sim_device():
     global _DEVICE
     if _DEVICE is None:
         luid = None
-        try:
-            from orrunrender.slang import backend
-        except ImportError:  # renderer not installed: the driver's default adapter
-            backend = None
-        if backend is not None:
-            b = backend.pick()
-            if not b.usable:
-                raise RuntimeError(f"no Vulkan device for the sims: {b.reason}")
-            luid = b.luid
+        from ..core import vulkan_backend
+
+        b = vulkan_backend.pick()
+        if not b.usable:
+            raise RuntimeError(f"no Vulkan device for the sims: {b.reason}")
+        luid = b.luid
         cache = cache_dir()
         try:
             cache.mkdir(parents=True, exist_ok=True)
