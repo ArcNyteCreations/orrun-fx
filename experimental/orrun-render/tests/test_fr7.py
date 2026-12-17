@@ -57,9 +57,10 @@ def test_skin_regions_split_the_finger():
 def test_capsule_hit_is_exact():
     o = np.array([[0.0, -1.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.5]])
     d = np.array([[0.0, 1.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]])
-    hit, n = fr7.capsule_hit(o, d, 0.02, 0.008)
+    hit, n, p = fr7.capsule_hit(o, d, 0.02, 0.008)
     assert hit.tolist() == [True, True, False]
     assert np.allclose(n[0], [0, -1, 0], atol=1e-5) and np.allclose(n[1], [0, 0, 1], atol=1e-5)
+    assert np.allclose(p[0], [0, -0.008, 0], atol=1e-6)
 
 
 def test_texture_stats_tell_oriented_from_isotropic():
@@ -109,3 +110,11 @@ def test_ab_page_shuffles_sides():
 def test_ab_needs_pairs(tmp_path):
     with pytest.raises(ValueError):
         fr7_ab.build(tmp_path)
+
+
+def test_vram_without_a_reading_is_none():
+    vp = fr7.VramPeak()
+    vp.base, vp.peak = 1000.0, 1000.0  # nothing seen above the baseline
+    assert vp.gb is None
+    vp.peak = 3048.0
+    assert vp.gb == 2.0

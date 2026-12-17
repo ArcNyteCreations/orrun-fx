@@ -81,8 +81,10 @@ def _fetch(url: str, dst: Path) -> Path:
     if not dst.exists() or dst.stat().st_size == 0:
         dst.parent.mkdir(parents=True, exist_ok=True)
         req = urllib.request.Request(url, headers={"User-Agent": "orrun-bench/1.0"})
-        with urllib.request.urlopen(req, timeout=120) as r, open(dst, "wb") as f:  # noqa: S310 - fixed https hosts
+        part = dst.with_name(dst.name + ".part")  # a cut-off download never looks complete
+        with urllib.request.urlopen(req, timeout=120) as r, open(part, "wb") as f:  # noqa: S310 - fixed https hosts
             shutil.copyfileobj(r, f)
+        os.replace(part, dst)
     return dst
 
 
@@ -117,7 +119,8 @@ def prop_store(model: str, log=print) -> Path:
 
     gltf = fetch_gltf(model)
     dst = cache_dir() / "stores" / f"{model}-{_source_key()}"
-    if not (dst / "meta.json").exists() and not any(dst.glob("*")):
+    if not (dst / "meta.json").exists():  # bricks.save writes meta.json last: without it the save was cut off
+        shutil.rmtree(dst, ignore_errors=True)
         t0 = time.perf_counter()
         asm = UM.import_parts(UM.load_maps(gltf), edges=30.0, log=log)
         B.save(asm, dst)
@@ -159,12 +162,22 @@ class VramPeak:
             if u is not None:
                 self.peak = max(self.peak or 0.0, u)
 
+    def sample(self) -> None:
+        """Take a reading now (call it while the measured memory is still held: a short render can fall between
+        two polls)."""
+        u = self.used_mb()
+        if u is not None:
+            self.peak = max(self.peak or 0.0, u)
+
     def __exit__(self, *exc):
         self._stop.set()
 
     @property
     def gb(self) -> float | None:
-        return None if self.base is None else (self.peak - self.base) / 1024.0
+        """Peak over baseline in GB; None without a reading or when nothing above the baseline was seen."""
+        if self.base is None or self.peak is None or self.peak <= self.base:
+            return None
+        return (self.peak - self.base) / 1024.0
 
 
 # -- hero ---------------------------------------------------------------------------------------------------------
@@ -230,6 +243,7 @@ def hero_scene(res: int, spp: int, quick: bool, log=print) -> dict:
             t0 = time.perf_counter()
             r.render(spp, seed=1)
             secs = time.perf_counter() - t0
+            vp.sample()  # still holding the scene
             nbytes = getattr(r, "nbytes", None)
             r.close()
     except Exception as e:  # noqa: BLE001
@@ -348,8 +362,8 @@ def camera_rays(cam) -> tuple[np.ndarray, np.ndarray]:
     return np.broadcast_to(pos, d.shape), d
 
 
-def capsule_hit(o, d, half: float, r: float) -> tuple[np.ndarray, np.ndarray]:
-    """Ray-march an exact capsule SDF (along x): hit mask and unit normal per pixel."""
+def capsule_hit(o, d, half: float, r: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Ray-march an exact capsule SDF (along x): hit mask, unit normal and hit point per ray."""
     o = np.asarray(o, np.float64).reshape(-1, 3)
     d = np.asarray(d, np.float64).reshape(-1, 3)
     t = np.zeros(len(o))
@@ -370,18 +384,16 @@ def capsule_hit(o, d, half: float, r: float) -> tuple[np.ndarray, np.ndarray]:
     q[:, 1:] = 0
     n = p - q
     n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-30)
-    return hit, n
+    return hit, n, p
 
 
 def skin_regions(cam) -> dict[str, np.ndarray]:
     """Where on the finger a pixel lies: lit (key n.l > 0.35), terminator (|n.l| <= 0.35), shadow (n.l < -0.35),
     silhouette (n.v < 0.25, a 2-pixel rim of the finger)."""
     o, d = camera_rays(cam)
-    hit, n = capsule_hit(o, d, FINGER_HALF, FINGER_R)
+    hit, n, p = capsule_hit(o, d, FINGER_HALF, FINGER_R)
     kv, _ = _quad_np(KEY_QUAD)
-    key = kv.mean(0)
-    p = o.reshape(-1, 3) + 0  # light direction from the finger's axis point under each hit (close enough to n.l)
-    lvec = key[None] - p
+    lvec = kv.mean(0)[None] - p  # to the key's centre from each hit point
     lvec /= np.linalg.norm(lvec, axis=1, keepdims=True)
     nl = (n * lvec).sum(1)
     nv = -(n * d.reshape(-1, 3)).sum(1)
@@ -411,13 +423,16 @@ def finger_skin(out: Path, res: int, spp: int, ref_spp: int, quick: bool, log=pr
         t_mi = time.perf_counter() - t0
         regions = skin_regions(s.camera)
         err = _flip_map(ours, ref)
+        # colour at one adaptation: white = twice the reference finger's mean luminance (L* ~ 76 there), so dE
+        # measures colour, not where the exposure puts L* (scene-linear 1 is not white here)
+        white = 2.0 * max(float(_lum(ref)[regions["finger"]].mean()), 1e-9)
         row = {"spp": spp, "mitsuba_spp": ref_spp, "seconds_orrun": round(t_or, 1), "seconds_mitsuba": round(t_mi, 1),
                "regions": {}}
         for k, m in regions.items():
             if m.sum() < 4:
                 continue
             mo, mr = ours[m].mean(0), ref[m].mean(0)  # colour: the region's mean (per-pixel dE is sample noise)
-            de = float(M.delta_e2000(M.srgb_to_lab(mo[None]), M.srgb_to_lab(mr[None]))[0])
+            de = float(M.delta_e2000(M.srgb_to_lab(mo[None], white), M.srgb_to_lab(mr[None], white))[0])
             row["regions"][k] = {"pixels": int(m.sum()), "flip": float(err[m].mean()), "de": de,
                                  "brightness": float(ours[m].mean() / max(ref[m].mean(), 1e-12))}
         rows[name] = row
@@ -472,7 +487,7 @@ def finger_hair(out: Path, res: int, spp: int, cycles_spp: int, quick: bool, log
     ref = cycles.render(ref_s, cycles_spp, dev, seed=1).image
     noise = cycles.render(ref_s, cycles_spp, dev, seed=2).image
     t_cy = time.perf_counter() - t0
-    base = cycles.render(bare, max(16, cycles_spp // 8), dev, seed=3).image
+    base = cycles.render(bare, cycles_spp, dev, seed=1).image  # same samples as ref: the difference is the hairs
     hair = np.abs(_lum(ref) - _lum(base)) > 0.02 * max(float(_lum(base).max()), 1e-6)  # where the hairs show
     err = _flip_map(ours, ref)
     nerr = _flip_map(noise, ref)

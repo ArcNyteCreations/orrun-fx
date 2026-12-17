@@ -593,6 +593,7 @@ def bench_ntc(apis, out: Path) -> list:
 
 
 def bench_fr7(apis, out: Path) -> dict:
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # the U1 prop import reads textures with QImage
     from orrunrender.bench import fr7
 
     parts = os.environ.get("FR7_PARTS", ",".join(fr7.PARTS)).split(",")
