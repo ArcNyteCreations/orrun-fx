@@ -156,6 +156,7 @@ class Plan:
             r._arena = r.buffer(ARGS * r._arena_n)
         r._arena.copy_from_numpy(np.frombuffer(b"".join(it[3] for it in self.items), np.uint8).copy())
         base = r.addr(r._arena)
+        assert r.rp is not None
         rec = r.rp.record()
         try:
             for q, (kernel, threads, grid, _) in enumerate(self.items):

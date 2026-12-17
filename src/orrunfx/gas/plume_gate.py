@@ -68,6 +68,7 @@ def run_plume(q=6.0, dx=0.025, spin=2.0, t=6.0, subgrid="deardorff", turbulence=
                 acc_w += wc
                 acc_tw += temp * wc
         k = n - n0
+        assert acc_t is not None and acc_w is not None and acc_tw is not None
         mean_t, mean_w, mean_tw = acc_t / k, acc_w / k, acc_tw / k
         rho_cp = vk.air_density(st.ambient) * vk.CP_AIR / 1000.0  # kJ/(m^3 K)
         dstar = vk.plume_diameter(q, st.ambient)

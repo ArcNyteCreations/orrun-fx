@@ -139,7 +139,7 @@ class HostTiles:
             lin = np.flatnonzero(wanted.ravel()).astype(np.int64)
         else:
             c = wanted.reshape(-1, 3).astype(np.int64)
-            if len(c) and (c.min() < 0 or np.any(c.max(0) >= np.array(self.tiles_shape))):
+            if len(c) and (int(np.min(c)) < 0 or np.any(np.max(c, axis=0) >= np.array(self.tiles_shape))):
                 raise ValueError("wanted tile outside the grid")
             lin = np.unique(self._lin_of(c)) if len(c) else np.zeros(0, np.int64)
         cur = self._lin

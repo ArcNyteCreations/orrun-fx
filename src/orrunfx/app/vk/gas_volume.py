@@ -121,6 +121,7 @@ class GasVolumePass:
         import slangpy as spy
 
         b, i = self.buf, self.info
+        assert b is not None  # _upload ran
         col, kab, albedo = i.look
         v = cur["V"]
         vals = {

@@ -401,7 +401,7 @@ class RenderedView:
         # the objects themselves: a freed store's id can come back
         key = (*(lv.store for lv in lives), look, gas)
         same = self.key is not None and len(key) == len(self.key) and all(a is b for a, b in zip(key, self.key))
-        if not same and self.sv is not None and len(key) == len(self.key) and not self._stale \
+        if not same and self.sv is not None and self.key is not None and len(key) == len(self.key) and not self._stale \
                 and all(a is b for a, b in zip(key[:-1], self.key[:-1])):
             # only the gas moved on: while frames keep coming (playback) keep the scene (rebuilding it each frame
             # would stall playback); take the gas once it has been still for a moment

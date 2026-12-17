@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import warp as wp
@@ -43,7 +44,7 @@ class GasDomainSolver:
         self.name = name
         self.substeps = 1  # handovers it is called on; Simulation matches the other solvers' count
         self.max_dt = None
-        self.gas: GasSolver | None = None
+        self.gas: Any = None  # GasSolver (Warp) or vk.VkGasSolver (simkit): the same API
         self._colliders: dict[str, BoxColliders] = {}
         self._fields: dict[str, FieldColliders] = {}  # field parts (FS4): solid, never pushed
         self._out: dict[str, ForceBatch] = {}

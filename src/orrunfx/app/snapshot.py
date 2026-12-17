@@ -127,5 +127,5 @@ def snapshot(engine: Engine, step_ms: float = 0.0) -> Snapshot:
         gas = sim.solvers["gas"]
         s.gas_points, s.gas_density, s.gas_heat = gas.preview()
         s.gas_voxel = float(gas.gas.grid.dx)
-        s.gas_volume = gas.volume()
+        s.gas_volume = gas.volume()  # ty: ignore[missing-union-attribute]
     return s
