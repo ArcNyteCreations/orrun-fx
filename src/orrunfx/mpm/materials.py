@@ -97,7 +97,7 @@ PRESETS: dict[str, Material] = {
                             wrap=(0.12, 0.16, 0.28), skin_kernel=3.0, skin_radius=1.5),
     # (skin: at a 2-spacing kernel a settled heap's top was 8.5 % round pits; 3 spacings, 1.5 out: 1.3 %, 6 % of the
     # top particles' crumbs show through (4 and 2: 0.2 % but judged melted, round 5); tests/mpm/snow_pits_gpu.py on
-    # the 4090. Micro relief 1.5 mm deep at 15 mm, three octaves to 1.7 mm, gives
+    # the 4090. Micro relief 1.5 mm deep at 15 mm, four octaves to 1.9 mm, gives
     # back the grain the smoothing takes and breaks up the skin's 2 cm contour ripples; owner: "more grain")
     # packed snow (snowball, groomed, wind-packed: 350-550 kg/m^3); E 5 MPa is a cost cap (Scapozza: 34 MPa at
     # 350; below yield the difference does not show); 35 degrees; p0 150 kPa (Abele & Gow: 0.1 g/cm^3 snow packs

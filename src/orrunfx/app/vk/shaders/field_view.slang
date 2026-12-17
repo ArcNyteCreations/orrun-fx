@@ -254,7 +254,7 @@ float spark_at(float3 X, float foot, float rate, uint salt = 0u, float cell_mean
 // material's glints per m^2 / 10^4 scale (20000 packed: a facet in half the cells).
 static const float GLINT_CELLS = 0.25;
 static const float GLINT_COS = 0.985;  // 10 degrees (5 left 7 dots per 100k px, dust not sparkle: round 7)
-float spark_lobe(float3 X, float foot, float rate, float3 N, float3 H, float rough) {
+float spark_lobe(float3 X, float foot, float rate, float3 N, float3 H, float rough, float3 Ng) {
     if (rate <= 0.0) return 1.0;
     float a = max(rough * rough, 1e-3), a2 = a * a, NH = max(dot(N, H), 0.0);
     float D = a2 / (3.14159265 * pow(NH * NH * (a2 - 1.0) + 1.0, 2.0));
@@ -280,19 +280,20 @@ float spark_lobe(float3 X, float foot, float rate, float3 N, float3 H, float rou
         float3 at = (float3(c) + 0.25 + 0.5 * float3(float(hc & 1023u), float((hc >> 10) & 1023u),
                                                     float((hc >> 20) & 1023u)) / 1024.0) * size;
         float3 d = X - at;
-        float r = length(d - N * dot(d, N));  // across the surface
+        float r = length(d - Ng * dot(d, Ng));  // across the surface (the true one: round the micro-relief
+        // normal, deep grain tilted the dot into slivers up to 30 px, round 8)
         out += (j == 0 ? 1.0 - fr : fr) * (1.0 - smoothstep(0.75 * foot, 1.5 * foot, r)) / (q * P);
     }
     return out;
 }
 
-// micro relief of the material at rest (three octaves, faded by the pixel's footprint so it never shimmers): the
-// normal tilted by the gradient of a height ``depth`` deep at ``scale`` a third and a ninth of it
+// micro relief of the material at rest (four octaves an octave apart, faded by the pixel's footprint so it never shimmers): the
+// normal tilted by the gradient of a height ``depth`` deep at ``scale``, two thirds of it at half the size, and so on
 float3 micro_normal(float3 N, float3 X, float depth, float scale, float foot) {
     if (depth <= 0.0) return N;
     float3 g = float3(0.0);
     float s = scale, d = depth;
-    for (int o = 0; o < 3; ++o, s *= 0.33, d *= 0.4) {
+    for (int o = 0; o < 4; ++o, s *= 0.5, d *= 0.67) {  // (each octave keeps a third of the slope: round 8)
         float w = smoothstep(2.0 * foot, 4.0 * foot, s);
         if (w <= 0.0) break;
         float e = 0.25 * s;
@@ -440,7 +441,7 @@ DepthTargets field_fs(BoxOut i) {
                     occl += max(d - sdf(x + N * d), 0.0) / d * exp2(-float(k));
                 }
                 t.color = float4(shade_snow(albedo, rough, V.look3.x, V.look4.rgb,
-                                            spark_lobe(X, foot, V.look3.z, Ns, normalize(Lk + Vv), rough), Ns,
+                                            spark_lobe(X, foot, V.look3.z, Ns, normalize(Lk + Vv), rough, N), Ns,
                                             Vv, Lk, G.key_col.rgb, sh, clamp(1.0 - occl, 0.5, 1.0)), cover);
                 return t;
             }
