@@ -341,7 +341,7 @@ def serve(inp: BinaryIO | None = None, out: BinaryIO | None = None) -> int:
         sys.stdout = sys.stderr
     inp = inp or sys.stdin.buffer
 
-    from ..app.snapshot import snapshot
+    from .snapshot import snapshot
     from . import commands as C
     from .cache import CacheRecorder
     from .memguard import MemoryGuard

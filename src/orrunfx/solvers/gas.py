@@ -353,6 +353,19 @@ class GasDomainSolver:
         centres = g.origin + (g.voxel_coords()[keep] + 0.5) * g.dx
         return centres.astype(np.float32), dens[keep].astype(np.float32), heat[keep].astype(np.float32)
 
+    def render_grids(self) -> dict:
+        """This frame's density, temperature (kelvin above ambient) and flame as sparse grids in ``read_vdb``'s layout
+        (``{name: {"tiles", "blocks", "voxel_size", "translation", "metadata"}}``): what a final render reads,
+        the same grids ``write_vdb`` writes, without the file."""
+        from ..gas.vdb import grids_from_tilegrid
+
+        names = {c: c for c in self.gas.channels if c in ("density", "temperature", "flame")}
+        out = {}
+        for gr in grids_from_tilegrid(self.gas.grid, names):
+            out[gr.name] = {"tiles": gr.tiles, "blocks": gr.blocks, "voxel_size": gr.voxel_size,
+                            "translation": gr.translation, "metadata": {"orrunfx_ambient": float(self.domain.ambient)}}
+        return out
+
     def state_arrays(self) -> list:
         g = self.gas.grid
         return [g[n] for n in ("u", "v", "w", *self.gas.channels)]

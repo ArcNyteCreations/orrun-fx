@@ -87,6 +87,7 @@ from .simulation import Simulation
 from .health import HEALTH_COMMANDS, HealthCommands
 from .net_commands import NET_COMMANDS, NET_READS, NetCommands
 from .zone_commands import ZONE_COMMANDS, ZONE_READS, ZoneCommands
+from .render_commands import RENDER_COMMANDS, RenderCommands
 from .vision import VISION_COMMANDS, VisionCommands
 
 KINDS = {
@@ -431,7 +432,7 @@ def hardware_piece(hw, name: str, position=None):
 
 class Engine(BrickCommands, NetCommands, ZoneCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
              FieldEditCommands, SculptCommands, RigCommands,
-             CharacterCommands, VisionCommands,
+             CharacterCommands, VisionCommands, RenderCommands,
              HealthCommands, NetworkEditCommands):
     """Holds one scene and, once built, its running simulation.
 
@@ -2960,7 +2961,10 @@ class _LatestWriter:
 def _same_scene(path: Path, scene: Scene) -> bool:
     """True when the scene saved at path is this scene (so a bake into its cache may carry on)."""
     try:
-        return Scene.load(path).to_dict() == scene.to_dict()
+        a, b = Scene.load(path).to_dict(), scene.to_dict()
+        a.pop("render", None)  # final render settings never change the simulation
+        b.pop("render", None)
+        return a == b
     except (OSError, ValueError, KeyError, TypeError):
         return False
 
@@ -3065,6 +3069,8 @@ for _name in SCULPT_COMMANDS:  # Sculpt mode: each stroke or layer change is one
     setattr(Engine, _name, _guarded(mutates=_name not in SCULPT_READS)(getattr(Engine, _name)))
 for _name in BRICK_COMMANDS:  # brick objects: each bake, edit or stroke is one undo step
     setattr(Engine, _name, _guarded(mutates=_name not in BRICK_READS)(getattr(Engine, _name)))
+for _name in RENDER_COMMANDS:  # render settings are one undo step; renders only read (they may step the sim)
+    setattr(Engine, _name, _guarded(mutates=_name == "set_render_settings")(getattr(Engine, _name)))
 for _name in RIG_COMMANDS:  # Rig mode: each change is one undo step; snapping, reports and exports only read
     setattr(Engine, _name, _guarded(mutates=_name not in RIG_READS)(getattr(Engine, _name)))
 
@@ -3086,5 +3092,5 @@ COMMANDS = [
     "add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
     *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *RIG_COMMANDS, *BRICK_COMMANDS,
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
-    *VISION_COMMANDS, *HEALTH_COMMANDS,
+    *VISION_COMMANDS, *RENDER_COMMANDS, *HEALTH_COMMANDS,
 ]  # fmt: skip

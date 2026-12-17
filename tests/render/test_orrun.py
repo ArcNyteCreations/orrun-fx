@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""orrunfx.render.orrun: an Orrun FX shot read as an orrunrender Scene (final renders, PRE_RELEASE 2.7), and the
+render settings / render_final commands."""
+
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+pytest.importorskip("orrunrender")
+from orrunfx.core.commands import CommandError, Engine
+from orrunfx.core.render_commands import parse_frames
+from orrunfx.render import orrun as O
+
+
+@pytest.fixture
+def engine():
+    e = Engine()
+    e.new_scene()
+    e.create_object("rigid_box", "crate", position=[0.0, 0.0, 0.4], half_extents=[0.1, 0.2, 0.1])
+    e.create_object("metal_sheet", "flag", position=[0.5, 0.0, 0.8], size=[0.4, 0.3], welded="none")
+    return e
+
+
+def _by_name(sc):
+    return {m.name: m for m in sc.meshes}
+
+
+def test_boxes_sheets_floor_and_sky(engine):
+    engine.build()
+    sc, notes = O.build_scene(O.shot_from_engine(engine), 64, 48)
+    meshes = _by_name(sc)
+    crate = meshes["crate"]
+    v = np.asarray(crate.vertices)
+    assert np.allclose(v.min(0), [-0.1, -0.2, 0.3]) and np.allclose(v.max(0), [0.1, 0.2, 0.5])  # its half extents
+    assert "flag" in meshes and any("floor" in n for n in meshes)
+    assert sc.sky is not None and sc.lamps  # the studio look: a gradient world is a real sky, its lamps come along
+    shot = O.shot_from_engine(engine)
+    shot.hidden = frozenset({"crate"})
+    sc2, _ = O.build_scene(shot, 64, 48)
+    assert "crate" not in _by_name(sc2) and len(sc2.meshes) == len(sc.meshes) - 1
+    shot.ground = None
+    sc3, _ = O.build_scene(shot, 64, 48)
+    assert not any("floor" in m.name for m in sc3.meshes)
+    assert isinstance(notes, list)
+
+
+def test_camera_follows_the_shot(engine):
+    engine.build()
+    shot = O.shot_from_engine(engine, camera=O.ShotCamera((3.0, -2.0, 1.5), (0.0, 0.0, 0.4), fov=np.radians(30)))
+    sc, _ = O.build_scene(shot, 200, 100)
+    cam = sc.camera
+    assert (cam.width, cam.height) == (200, 100) and np.allclose(cam.position, (3.0, -2.0, 1.5))
+    hfov = 2 * np.degrees(np.arctan(np.tan(np.radians(15)) * 2.0))  # vertical 30 degrees at 2:1
+    assert cam.fov_deg == pytest.approx(hfov, rel=1e-6)
+
+
+def test_frames_paths_and_settings_checks(engine):
+    assert parse_frames("1-5x2 9,3") == [1, 3, 5, 9]
+    assert O.frame_path("renders/shot_####.exr", 12) == "renders/shot_0012.exr"
+    home = Path.home()
+    assert O.output_paths("r/a.exr", 3) == (str(home / "r/a.exr"), str(home / "r/a.png"))  # one frame: as named
+    assert O.output_paths("r/a.exr", 3, many=True, base="/x") == ("/x/r/a_0003.exr", "/x/r/a_0003.png")
+    assert O.output_paths("/abs/b_#.png", 7) == (None, "/abs/b_7.png")
+    n = len(engine._undo)
+    engine.set_render_settings(spp=256)  # nothing changes: no undo step
+    assert len(engine._undo) == n
+    assert engine.get_render_settings()["spp"] == 256
+    engine.set_render_settings(spp=8, camera={"eye": [2, 2, 1], "target": [0, 0, 0], "fov": 35})
+    assert engine.get_render_settings()["spp"] == 8
+    for bad in ({"spp": 0}, {"output": "a.jpg"}, {"camera": {"eye": [0, 0, 0], "target": [0, 0, 0]}},
+                {"camera": {"eye": [1, 0, 0], "target": [0, 0, 0], "fov": 200}}, {"denoise": 1}):
+        with pytest.raises(CommandError):
+            engine.set_render_settings(**bad)
+    engine.undo()
+    assert engine.get_render_settings()["spp"] == 256 and engine.get_render_settings()["camera"] is None
+
+
+def test_render_final_writes_frames(engine, tmp_path):
+    pytest.importorskip("slangpy")
+    from orrunfx.app.vk.viewport import vulkan_available
+
+    if not vulkan_available():
+        pytest.skip("no Vulkan device (GPU or lavapipe)")
+    engine.set_render_settings(width=40, height=24, spp=2, denoise=False, output=str(tmp_path / "s_##.exr"))
+    out = engine.render_final(frames="1-2")
+    assert out["frames"] == [1, 2] and (out["width"], out["height"]) == (40, 24)
+    for f in (1, 2):
+        assert (tmp_path / f"s_{f:02d}.exr").exists() and (tmp_path / f"s_{f:02d}.png").exists()
+    with pytest.raises(CommandError, match="before the current frame"):  # never clears the recorded frames
+        engine.render_final(frames="1")

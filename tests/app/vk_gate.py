@@ -155,12 +155,43 @@ def main(out: Path) -> int:
         pump(0.5)
         shot("field-solid")
         if "rendered" in [b for b in getattr(win.stage, "view_buttons", {})]:
+            vp.set_film_preview(False)  # the real-time frames are what's timed
             mode("rendered")
             pump(1.0)
             rep["rendered"] = frames(5.0)
             rep["rendered"]["glass_inline_ms"] = inline(5.0)
             rep["rendered"]["glass_warm_ms"] = _r(vp.bench_glass())
             shot("field-rendered")
+            # the film preview: the still view refines into film mode's denoised picture (its own process)
+            vp.set_film_preview(True)
+            t0 = time.perf_counter()
+
+            def refine(spp: int, budget: float) -> dict:
+                info = None
+                while time.perf_counter() - t0 < budget:
+                    vp.request_frame()
+                    pump(0.05)
+                    app.processEvents()
+                    info = getattr(getattr(vp, "_rendered", None), "info", None)
+                    if info is not None and info.film_spp >= spp:
+                        break
+                sv = getattr(getattr(vp, "_rendered", None), "sv", None)
+                film = getattr(sv, "film", None)
+                return {"spp": getattr(info, "film_spp", 0), "s": round(time.perf_counter() - t0, 1),
+                        "status": getattr(film, "status", "none"),
+                        "worker": {k: round(v, 2) for k, v in getattr(film, "timings", {}).items()}}
+
+            rep["film_preview"] = refine(8, 180.0)
+            shot("field-film")
+            # a later, cleaner step of the same preview for the owner's review (no gate on it)
+            rep["film_preview"]["later"] = refine(64, float(rep["film_preview"]["s"]) + 90.0)
+            shot("field-film-later")
+            # a second start (a new worker, its shaders now in the shader cache): how soon the first picture comes
+            vp.set_film_preview(False)
+            pump(0.5)
+            vp.set_film_preview(True)
+            t0 = time.perf_counter()
+            rep["film_preview"]["restart"] = refine(1, 120.0)
         else:
             rep["rendered"] = {"error": "Rendered not offered"}
     else:
@@ -191,6 +222,8 @@ def main(out: Path) -> int:
         and all(_le(rep[k].get("glass_warm_ms"), GT.BUDGET_MS)
                 for k in ("solid", "lit", "rendered") if "error" not in rep.get(k, {})),
         "click_reaches_widget": rep["click"].get("ok") is True,
+        "film_preview_refines": "error" in rep.get("rendered", {"error": 1})
+        or rep.get("film_preview", {}).get("spp", 0) >= 8,
     }
     rep["gates"] = gates
     print("VK_GATE " + json.dumps(rep))

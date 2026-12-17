@@ -65,6 +65,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.textures, self.texture_budget = "auto", 2048 << 20  # Preferences > Viewport > Surface Textures
+        self.film_preview = True  # Preferences > Viewport > Film Preview When Still
         self._bake_results = UiResults(self, "texture-bakes")  # background neural bakes report through it
         self.setMinimumSize(320, 240)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -128,6 +129,13 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self.textures, self.texture_budget = textures, budget
         if self._rendered is not None:
             self._rendered.set_textures(textures, budget)
+        self.update()
+
+    def set_film_preview(self, on: bool) -> None:
+        """Preferences > Viewport: a still Rendered view refines into film mode's denoised picture."""
+        self.film_preview = bool(on)
+        if self._rendered is not None:
+            self._rendered.set_film_preview(self.film_preview)
         self.update()
 
     def update_compare_labels(self) -> None:
@@ -861,7 +869,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
         if self._rendered is None:
             self._rendered = RenderedView(self.device, self.textures, self.texture_budget,
-                                          on_baked=self.update, results=self._bake_results)
+                                          on_baked=self.update, results=self._bake_results,
+                                          film_preview=self.film_preview)
         R = self.raster
         col, nrm, dep = self.targets
         R.end()

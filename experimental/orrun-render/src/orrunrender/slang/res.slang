@@ -68,7 +68,10 @@ struct LampInfo
     int env_lg;
     int lt_depth;     // light tree: most edges from the root to a leaf (the walks' uniform trip count)
     int env_kind;     // spectral environment: 0 none, 1 D65-shaped (g_env_spec)
-    int pad1, pad2;
+    float p_env;      // chance NEE picks the HDRI (env_dim.x = 1)
+    int pad2;
+    float4 env_rot;   // HDRI: x, y = cos, sin of its turn about Z; z = strength; w = spectral D65 normalisation
+    int4 env_dim;     // HDRI: x = 1 on, y = width, z = height (g_env_tex, g_env_cond rows bottom-up)
 };
 
 struct VolInfo
@@ -207,8 +210,13 @@ struct SceneRes
     // spectral film mode (sigmoid-polynomial coefficients)
     StructuredBuffer<float4> g_mat_refl;   // per material: reflectance coefficients xyz
     StructuredBuffer<float4> g_mat_sss_rc; // per material: subsurface radius spectrum xyz, w = its largest RGB channel
-    StructuredBuffer<float4> g_env_spec;   // [0]: environment emitter coefficients xyz, w = scale
+    StructuredBuffer<float4> g_env_spec;   // [0]: environment emitter coefficients xyz, w = scale; [1..3]: the sky's
+                                           // zenith, horizon and ground (g_sky kind 1)
     StructuredBuffer<float4> g_tex_coef;   // per colour texel: its spectrum's coefficients xyz
+    StructuredBuffer<float4> g_sky;        // the world: see sky_rgb
+    StructuredBuffer<float4> g_env_tex;    // HDRI texels (rgb radiance, w = sampling density, mean 1), rows bottom-up
+    StructuredBuffer<float> g_env_marg;    // its marginal CDF over rows (height + 1)
+    StructuredBuffer<float> g_env_cond;    // each row's conditional CDF (width + 1 per row)
     StructuredBuffer<float4> g_sp;         // rows 0-2: the uplifted primaries; 3-5: the inverse of their RGB matrix
     // render passes (render.PASS_*) and light groups
     RWStructuredBuffer<float4> g_passes;
@@ -248,3 +256,83 @@ struct SceneRes
 };
 
 ParameterBlock<SceneRes> R;
+
+// The world (scene.Sky): g_sky[0].x kind 0 = the constant environment (the frame's env), 1 = the ground/horizon/zenith
+// gradient of orrunfx.look.World (Cycles' world in render/blender_look.py: horizon + (zenith - horizon) max(z, 0)^0.6
+// + (ground - horizon) max(-z, 0)^0.35, z = the direction's world Z); rows 1-3 its zenith, horizon, ground radiance.
+float3 sky_weights(float z)
+{
+    if (z >= 0.0)
+    {
+        float a = pow(min(z, 1.0), 0.6);
+        return float3(a, 1.0 - a, 0.0);
+    }
+    float b = pow(min(-z, 1.0), 0.35);
+    return float3(0.0, 1.0 - b, b);
+}
+
+float3 sky_rgb(float3 d, float3 env)
+{
+    if (R.g_sky[0].x < 0.5) return env;
+    float3 w = sky_weights(d.z);
+    return w.x * R.g_sky[1].xyz + w.y * R.g_sky[2].xyz + w.z * R.g_sky[3].xyz;
+}
+
+// --- the HDRI world (scene.EnvMap, orrunrender.envmap): Cycles' equirectangular mapping, world Z up ---------------
+static const float ENV_PI = 3.14159265358979;
+
+bool env_map_on() { return R.g_lamps[0].env_dim.x != 0; }
+
+// direction -> (u, v) in [0, 1] (v = 1 straight up), the map turned env_rot about Z
+float2 env_uv(float3 d)
+{
+    float4 r = R.g_lamps[0].env_rot;
+    float x = d.x * r.x + d.y * r.y;
+    float y = -d.x * r.y + d.y * r.x;
+    return float2(atan2(y, -x) / (2.0 * ENV_PI) + 0.5, atan2(d.z, sqrt(x * x + y * y)) / ENV_PI + 0.5);
+}
+
+float3 env_dir(float2 uv)
+{
+    float4 r = R.g_lamps[0].env_rot;
+    float phi = (uv.x - 0.5) * 2.0 * ENV_PI;
+    float lat = (uv.y - 0.5) * ENV_PI;
+    float x = -cos(lat) * cos(phi);
+    float y = cos(lat) * sin(phi);
+    return float3(x * r.x - y * r.y, x * r.y + y * r.x, sin(lat));
+}
+
+// the texel's RGB radiance, bilinear (u wraps, v clamps), times the strength (envmap.bilinear)
+float3 env_map_rgb(float3 d)
+{
+    int4 dim = R.g_lamps[0].env_dim;
+    int w = dim.y;
+    int h = dim.z;
+    float2 uv = env_uv(d);
+    float x = uv.x * float(w) - 0.5;
+    float y = clamp(uv.y * float(h) - 0.5, 0.0, float(h - 1));
+    float fx0 = floor(x);
+    int x0 = int(fx0);
+    int y0 = min(int(floor(y)), h - 1);
+    float fx = x - fx0;
+    float fy = y - float(y0);
+    int x1 = (x0 + 1) % w;
+    x0 = (x0 % w + w) % w;
+    x1 = (x1 + w) % w;
+    int y1 = min(y0 + 1, h - 1);
+    float3 c = (1.0 - fx) * (1.0 - fy) * R.g_env_tex[y0 * w + x0].xyz + fx * (1.0 - fy) * R.g_env_tex[y0 * w + x1].xyz
+               + (1.0 - fx) * fy * R.g_env_tex[y1 * w + x0].xyz + fx * fy * R.g_env_tex[y1 * w + x1].xyz;
+    return c * R.g_lamps[0].env_rot.z;
+}
+
+// solid-angle pdf of sampling d from the map (without the pick chance p_env): density / (2 pi^2 cos(latitude))
+float env_map_pdf(float3 d)
+{
+    int4 dim = R.g_lamps[0].env_dim;
+    float2 uv = env_uv(d);
+    int ix = clamp(int(uv.x * float(dim.y)), 0, dim.y - 1);
+    int iy = clamp(int(uv.y * float(dim.z)), 0, dim.z - 1);
+    float c = sqrt(max(1.0 - d.z * d.z, 0.0));
+    if (c <= 1.0e-6) return 0.0;
+    return R.g_env_tex[iy * dim.y + ix].w / (2.0 * ENV_PI * ENV_PI * c);
+}

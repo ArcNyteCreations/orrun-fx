@@ -68,6 +68,7 @@ NAMES: dict[str, str] = {
     "choice.viewport.shadow_size.2048": "2048 px",
     "choice.viewport.shadow_size.4096": "4096 px",
     "choice.viewport.shadow_size.8192": "8192 px",
+    "setting.viewport.film_preview": "Film Preview When Still",
     "setting.viewport.textures": "Surface Textures",
     "choice.viewport.textures.auto": "Auto",
     "choice.viewport.textures.full": "Full",
@@ -158,6 +159,8 @@ TIPS: dict[str, str] = {
     "setting.viewport.msaa": "Smooth mesh edges in Lit shading (capped by the GPU; more costs GPU memory)",
     "setting.viewport.supersample": "Render small views at twice the size and average down (Lit, real GPUs)",
     "setting.viewport.shadow_size": "Sharper shadows in Lit shading at a higher GPU memory cost",
+    "setting.viewport.film_preview": "Rendered: once the view stops, the final film look (skin, relief, lamps) refines "
+                                     "over the real-time frame, denoised",
     "setting.viewport.textures": "Rendered: auto keeps full textures until the budget, then compresses the biggest "
                                  "props neurally (baked in the background); neural compresses every textured prop",
     "setting.viewport.texture_budget": "GPU memory surface textures may take before Auto compresses them",

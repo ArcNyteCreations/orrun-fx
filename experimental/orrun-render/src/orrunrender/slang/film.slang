@@ -68,8 +68,8 @@ struct FilmFrame
 {
     float4 cam_pos;    // w: tan(fov / 2)
     float4 cam_right;
-    float4 cam_up;
-    float4 cam_fwd;
+    float4 cam_up;     // w: thin-lens radius (0 = pinhole)
+    float4 cam_fwd;    // w: focus distance along the view axis
     float4 env;
     int width;
     int height;
@@ -203,6 +203,7 @@ bool mat_emits(int m)
 Col lamp_le_c(LampSample ls, float4 lam)
 {
 #if FEAT_SPEC
+    if (ls.m == -2) return env_emit4(lam, ls.wi);
     if (ls.m < 0) return sun_emit4(lam);
     return mat_emit4(ls.m, lam) * ls.f;
 #else
@@ -262,6 +263,9 @@ bool roulette(inout Col beta, inout uint rng, int bounce)
 #ifndef RELIEF_WALK_BISECT
 #define RELIEF_WALK_BISECT 6
 #endif
+#ifndef RELIEF_WALK_PARTS
+#define RELIEF_WALK_PARTS 3
+#endif
 #ifndef RELIEF_LOD_RAYS
 #define RELIEF_LOD_RAYS 8
 #endif
@@ -290,7 +294,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
     float tan_half = fr.cam_pos.w;
     LampInfo la = R.g_lamps[0];
     int n_lights = la.n_lights;
-    bool any_light = n_lights > 0 || la.sun_on != 0;
+    bool any_light = n_lights > 0 || la.sun_on != 0 || la.env_dim.x != 0;
     int last = fr.max_bounces + 1;
     float3 total = float3(0.0);
     for (int s = 0; s < fr.n_samples; s++)
@@ -302,6 +306,11 @@ void film_main(uint3 tid: SV_DispatchThreadID)
         float sy = 1.0 - (float(py) + cs.y) / float(height) * 2.0;
         float3 d = normalize(fr.cam_fwd.xyz + fr.cam_right.xyz * (sx * tan_half) + fr.cam_up.xyz * (sy * tan_half * aspect));
         float3 o = fr.cam_pos.xyz;
+        if (fr.cam_up.w > 0.0)  // depth of field: a point on the lens (its own sample stream)
+        {
+            float4 lu = sample4(si, stream_seed(pix, fr.seed, 977));
+            thin_lens(o, d, fr.cam_fwd.xyz, fr.cam_right.xyz, fr.cam_up.xyz, fr.cam_up.w, fr.cam_fwd.w, lu.x, lu.y);
+        }
         float4 lam = float4(0.0);
 #if FEAT_SPEC
         float u0 = cs.z;
@@ -384,6 +393,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                 g_relief_lod = (RELIEF_LOD_RAYS & rk) != 0 ? 1 : 0;
                 g_relief_steps = rk == 8 ? RELIEF_WALK_STEPS : RECIPE_STEPS;
                 g_relief_bisect = rk == 8 ? RELIEF_WALK_BISECT : 16;
+                g_relief_parts = rk == 8 ? RELIEF_WALK_PARTS : 3;
                 q = scene_query(ro, rdir, rtmin, rtmax, rshadow);
             }
             trace = false;
@@ -501,10 +511,11 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                 if (st == ST_PATH && h.kind == 0)
                 {
 #if FEAT_SPEC
-                    Col c = beta * env_emit4(lam);
+                    Col c = beta * env_emit4(lam, d);
 #else
-                    Col c = beta * fr.env.xyz;
+                    Col c = beta * (la.env_dim.x != 0 ? env_map_rgb(d) : sky_rgb(d, fr.env.xyz));
 #endif
+                    if (la.env_dim.x != 0) c = c * env_mis(bounce, pdf_bsdf, d);
                     radiance += c;
                     deposit_c(c, lam, bounce, PASS_ENV, la.env_lg, pw_d, pw_g, pix, npix);
 #if FEAT_LAMPS

@@ -48,6 +48,24 @@ class Settings:
 
 
 @dataclass
+class RenderSettings:
+    """Final renders (Render Image / Render Animation, MCP ``render_final``; docs/RENDERING.md): resolution, samples
+    a pixel, Open Image Denoise, RGB or spectral, bounces, the output path (``#`` = frame number, Blender style; an
+    ``.exr`` gets the multilayer passes and a ``.png`` the display picture beside it) and the camera (None: the
+    viewport's view in the app, a framing view headless). Never part of the simulation (format 11)."""
+
+    width: int = 1920
+    height: int = 1080
+    spp: int = 256
+    denoise: bool = True
+    spectral: bool = False
+    max_bounces: int = 8
+    seed: int = 0
+    output: str = "renders/shot_####.exr"
+    camera: dict | None = None  # {"eye": [x, y, z], "target": [x, y, z], "fov": vertical degrees}
+
+
+@dataclass
 class Tank:
     """Axis-aligned open-top container: floor plus four walls.
 
@@ -799,6 +817,8 @@ class Scene:
     # Brick objects (docs/BRICK_EDITS.md): {"name", "store": "sha256:<hex>"}; the stores are saved next to the
     # scene file by content hash (unified/genstore.py), never inline.
     bricks: list[dict[str, str]] = field(default_factory=list)
+    # Final render settings (format 11)
+    render: RenderSettings = field(default_factory=RenderSettings)
     # The procedural node graph this scene is cooked from (see core/nodegraph.py), as plain data.
     # When present it is the source of truth: tank, objects and coupling above are its cooked result.
     graph: dict[str, Any] | None = None
@@ -900,6 +920,7 @@ class Scene:
             markers=[dict(m) for m in data.get("markers", [])],
             node_layout={k: list(v) for k, v in data.get("node_layout", {}).items()},
             bricks=[dict(b) if isinstance(b, dict) else b for b in data.get("bricks", [])],
+            render=render_settings_from_dict(data.get("render") or {}),
             graph=json.loads(json.dumps(data["graph"])) if data.get("graph") else None,
         )
 
@@ -922,6 +943,14 @@ class Scene:
 
 
 _FIELDS: dict[type, tuple[str, ...]] = {}
+
+
+def render_settings_from_dict(d: dict) -> RenderSettings:
+    d = dict(d)
+    cam = d.get("camera")
+    if isinstance(cam, dict):
+        d["camera"] = {k: (list(v) if isinstance(v, (list, tuple)) else v) for k, v in cam.items()}
+    return RenderSettings(**d)
 
 
 def _plain(v):

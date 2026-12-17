@@ -209,3 +209,126 @@ def test_budget_steps_cache_rays_down():
         vp.move_field(0, np.asarray(vp.r.inst_mats[0]) + np.array([[0, 0, 0, 0.001 * (k + 1)]] * 3))
         rays.append(vp.frame().cache_rays)
     assert rays[-1] == RAYS_STEPS[-1]
+
+
+def test_still_view_hands_over_to_the_film_preview(tmp_path, monkeypatch):
+    """A still view starts film mode in a worker process (film_preview.py): its pictures (denoised when the oidn component
+    is there) replace the real-time frames, sharpen with more samples, and a camera move goes back to real time. The
+    worker warms up as the view opens (its compiled shaders kept in the shader cache) and reports where its start went."""
+    import time
+
+    monkeypatch.setenv("ORRUN_SHADER_CACHE", str(tmp_path / "shaders"))
+
+    from orrunrender.slang.viewport import FILM_AFTER, SlangViewport
+
+    vp = SlangViewport(_scene(32), api="vulkan", warm=4, film_preview={"max_spp": 4})
+    try:
+        spp, t0 = [], time.perf_counter()
+        while (not spp or spp[-1] < 4) and time.perf_counter() - t0 < 300.0:
+            info = vp.frame()
+            if info.still_n >= FILM_AFTER and info.film_spp:
+                spp.append(info.film_spp)
+            else:
+                time.sleep(0.05)
+        assert not vp.film.status.startswith("no "), vp.film.status
+        assert spp and spp[-1] == 4 and spp == sorted(spp), spp
+        shown = vp.film.latest(vp.scene.camera)
+        assert np.allclose(vp.linear(), shown.rgb, atol=1e-5)  # the frame shows the preview's picture
+        assert np.isfinite(shown.rgb).all() and shown.rgb.mean() > 0.01
+        tm = vp.film.timings
+        assert {"compile_s", "ready_s", "first_frame_s"} <= tm.keys(), tm
+        assert tm["ready_s"] <= tm["first_frame_s"], tm
+        assert any((tmp_path / "shaders").iterdir())  # the worker's device keeps its compiled shaders
+        t0 = time.perf_counter()
+        while vp.film_busy() and time.perf_counter() - t0 < 30.0:
+            time.sleep(0.05)
+        assert not vp.film_busy(), vp.film.status
+        cam = vp.scene.camera
+        vp.set_camera(type(cam)(position=tuple(np.asarray(cam.position) * 1.01), target=cam.target,
+                                fov_deg=cam.fov_deg, width=cam.width, height=cam.height))
+        info = vp.frame()
+        assert info.moving and info.film_spp == 0 and vp.film.latest(vp.scene.camera) is None
+    finally:
+        vp.close()
+
+
+def test_film_preview_follows_a_new_camera():
+    """A new camera drops the old job (FilmRenderer.abort between slices) and the next picture is of the new one."""
+    import time
+
+    from orrunrender.slang.film_preview import FilmPreview
+
+    sc = _scene(32)
+    fp = FilmPreview(sc, slice_ms=1.0e-3, max_spp=64)  # 64-pixel slices: many dispatches a sample
+    try:
+        fp.want(sc.camera)
+        t0 = time.perf_counter()
+        while fp.latest(sc.camera) is None and time.perf_counter() - t0 < 300.0:
+            time.sleep(0.05)
+        assert fp.latest(sc.camera) is not None, fp.status
+        cam2 = type(sc.camera)(position=tuple(np.asarray(sc.camera.position) * 1.02), target=sc.camera.target,
+                               fov_deg=sc.camera.fov_deg, width=sc.camera.width, height=sc.camera.height)
+        fp.want(cam2)
+        t0 = time.perf_counter()
+        while fp.latest(cam2) is None and time.perf_counter() - t0 < 300.0:
+            time.sleep(0.05)
+        f = fp.latest(cam2)
+        assert f is not None and f.spp >= 1 and fp.latest(sc.camera) is None
+    finally:
+        fp.close()
+
+
+def test_film_preview_takes_a_new_scene():
+    """set_scene: the worker draws another scene (here a mesh under a point lamp, which the real-time core can't
+    take) without a restart, and pictures of the old scene are dropped."""
+    import copy
+    import time
+
+    from orrunrender.slang.film_preview import FilmPreview
+
+    sc = _scene(32)
+    fp = FilmPreview(sc, max_spp=4, denoise=False)
+
+    def picture(cam):
+        t0 = time.perf_counter()
+        while fp.latest(cam) is None and time.perf_counter() - t0 < 300.0:
+            time.sleep(0.05)
+        f = fp.latest(cam)
+        assert f is not None, fp.status
+        return f.rgb
+
+    try:
+        fp.want(sc.camera)
+        a = picture(sc.camera)
+        sc2 = copy.copy(sc)
+        sc2.fields, sc2.materials, sc2.lamps, sc2.meshes = [], [], [], []
+        sc2.environment = (0.0, 0.0, 0.0)
+        m = sc2.add_material(albedo=(0.8, 0.2, 0.1))
+        tgt = np.asarray(sc.camera.target, float)
+        v = tgt + np.array([[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0]], float) * 4.0
+        sc2.add_mesh("floor", v, np.array([[0, 1, 2], [0, 2, 3]]), material=m)
+        sc2.add_lamp("point", position=tuple(tgt + (0.0, 0.0, 1.0)), power=200.0)
+        fp.set_scene(sc2)
+        assert fp.latest(sc.camera) is None  # the old scene's picture is gone
+        fp.want(sc.camera)
+        b = picture(sc.camera)
+        assert not np.allclose(a, b) and b[..., 0].mean() > b[..., 2].mean()  # red floor under the lamp
+    finally:
+        fp.close()
+
+
+def test_film_preview_pipe_skips_junk():
+    """Native code in the worker writes to its stdout too (Windows can't redirect that): the picture pipe skips text
+    before a message and a false start marker."""
+    import io
+
+    from orrunrender.slang import film_preview as F
+
+    b = io.BytesIO()
+    b.write(b"[WARN] Slang compiler warnings\n")
+    F._send(b, ("frame", 1, np.ones((4, 4, 3), np.float16)))
+    b.write(F.MAGIC + b"not a message")
+    F._send(b, ("status", "done"))
+    b.seek(0)
+    rd = F._Reader(io.BufferedReader(b))
+    assert rd.recv()[0] == "frame" and rd.recv() == ("status", "done")

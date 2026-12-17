@@ -78,10 +78,29 @@ float4 sun_emit4(float4 lam)
     return emit4(la.sun_kind, la.sun_spec.xyz, la.sun_spec.w, 0.0, lam);
 }
 
-float4 env_emit4(float4 lam)
+// An RGB radiance at four wavelengths: the uplifted primaries' reflectance spectra in the mix that gives this RGB
+// under D65 (g_sp, as field_refl4's difference term), times D65 normalised like the emitters (k w)
+float4 rgb_emit4(float3 rgb, float k, float4 lam)
+{
+    float3 dc = float3(dot(R.g_sp[3].xyz, rgb), dot(R.g_sp[4].xyz, rgb), dot(R.g_sp[5].xyz, rgb));
+    float4 r = refl4(R.g_sp[0].xyz, lam) * dc.x + refl4(R.g_sp[1].xyz, lam) * dc.y + refl4(R.g_sp[2].xyz, lam) * dc.z;
+    float4 d65 = float4(table_lookup(R.g_d65, lam.x), table_lookup(R.g_d65, lam.y), table_lookup(R.g_d65, lam.z),
+                        table_lookup(R.g_d65, lam.w));
+    return max(r, float4(0.0)) * d65 * k;
+}
+
+float4 env_emit4(float4 lam, float3 d)
 {
     LampInfo la = R.g_lamps[0];
-    return emit4(la.env_kind, R.g_env_spec[0].xyz, R.g_env_spec[0].w, 0.0, lam);
+    if (la.env_dim.x != 0) return rgb_emit4(env_map_rgb(d), la.env_rot.w, lam);
+    if (R.g_sky[0].x < 0.5) return emit4(la.env_kind, R.g_env_spec[0].xyz, R.g_env_spec[0].w, 0.0, lam);
+    // the gradient: its three colours' spectra in the same blend (a spectrum's RGB is linear in it)
+    float3 w = sky_weights(d.z);
+    float4 e = float4(0.0);
+    for (int k = 0; k < 3; k++)
+        if (w[k] > 0.0 && R.g_env_spec[1 + k].w > 0.0)
+            e += w[k] * emit4(1, R.g_env_spec[1 + k].xyz, R.g_env_spec[1 + k].w, 0.0, lam);
+    return e;
 }
 
 // XYZ estimate of one hero-wavelength sample: mean over the four of L * cmf / pdf (pdf = 1/470 nm)
