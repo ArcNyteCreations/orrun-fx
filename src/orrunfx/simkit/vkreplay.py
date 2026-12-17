@@ -355,6 +355,12 @@ class Recording:
         mask = (1 << self.api.ts_bits) - 1 if 0 < self.api.ts_bits < 64 else (1 << 64) - 1
         return ((out[1] - out[0]) & mask) * self.rp.timestamp_ns * 1e-6
 
+    def free(self) -> None:
+        """Release this recording now (a caller that re-records often); Replay.close frees the rest."""
+        if self in self.rp._recordings:
+            self.rp._recordings.remove(self)
+            self._free()
+
     def _free(self):
         a = self.api
         if self.in_flight:

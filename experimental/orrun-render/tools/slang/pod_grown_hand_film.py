@@ -5,6 +5,9 @@ for the judges; no gate.
 
 Writes PNGs to slang-out/ (the workflow uploads it) and prints each
 PNG into the log as base64 between PICTURE-BEGIN/END lines. GROWN_FILM_CHUNK: spp per dispatch (default 4). Args (optional): px spp.
+Each shot is also written through Open Image Denoise (`<name>_den`, the oidn component, installed here) when it loads:
+64 spp + the denoiser keeps the ridges (film-speed A/B: 16 spp denoised already beat 16 raw against 256), and four
+shots at 256 spp no longer fit Obelisk's 120 minute step.
 """
 
 from __future__ import annotations
@@ -27,11 +30,15 @@ def install_extras() -> None:
     need = [p for m, p in (("scipy", "scipy"), ("warp", "warp-lang==1.20.1")) if importlib.util.find_spec(m) is None]
     if need:
         subprocess.run([sys.executable, "-m", "pip", "install", "-q", *need], check=True)
+    # the denoiser: best effort, the raw shots still come without it
+    env = {**os.environ, "PYTHONPATH": str(ROOT / "src")}
+    r = subprocess.run([sys.executable, "-m", "orrunfx.components.cli", "install", "oidn"], env=env, check=False)
+    print("oidn install exit", r.returncode, flush=True)
 
 
 def main() -> None:
     px = int(sys.argv[1]) if len(sys.argv) > 1 else 1024
-    spp = int(sys.argv[2]) if len(sys.argv) > 2 else 256
+    spp = int(sys.argv[2]) if len(sys.argv) > 2 else 64
     install_extras()
     sys.path[:0] = [
         str(ROOT / "src"),
@@ -125,6 +132,11 @@ def main() -> None:
             try:
                 r.render(spp, seed=1, chunk=CHUNK)
                 raw = np.asarray(r.image("srgb"), np.float64)
+                try:
+                    den = np.asarray(r.denoised("srgb"), np.float64)
+                except Exception as e:  # noqa: BLE001 - a missing or failing library leaves the raw shot
+                    print("denoise failed:", type(e).__name__, e, flush=True)
+                    den = None
             finally:
                 r.close()
         bad = int((~np.isfinite(raw)).sum())
@@ -145,6 +157,9 @@ def main() -> None:
             flush=True,
         )
         _log_picture(name)
+        if den is not None:
+            write_png(OUT / f"{name}_den.png", np.clip(np.nan_to_num(den), 0.0, 1.0))
+            _log_picture(name + "_den")
 
     d = -(0.75 * w + 0.5 * v + 0.35 * u)
     d /= np.linalg.norm(d)

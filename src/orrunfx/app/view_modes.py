@@ -155,7 +155,8 @@ def away_from_signals(rgb, tokens: dict | None = None) -> np.ndarray:
 # object kind -> the solver token its colour comes from
 # (fluid: its own view colour, periwinkle, as solver.fluid sits too near signal cyan; owner 2026-12-14)
 SOLVER_TOKEN = {"rigid": "solver.rigid", "fluid": "vp.color.fluid", "gas": "solver.gas", "cloth": "solver.cloth",
-                "anim": "solver.anim", "character": "char.clay", "metal": "solver.anim", "geo": "geo.display"}
+                "anim": "solver.anim", "character": "char.clay", "metal": "solver.anim", "geo": "geo.display",
+                "mpm": "solver.anim"}
 # per-object shades: hue turns (degrees) and lightness steps, alternated so neighbours differ the most
 _SHADES = ((0, 0.0), (22, -0.12), (-22, 0.1), (40, 0.0), (-40, -0.12), (10, 0.14), (-10, -0.16), (30, 0.07))
 

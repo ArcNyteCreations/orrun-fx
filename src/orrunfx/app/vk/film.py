@@ -207,6 +207,10 @@ class FilmPass:
             if count:
                 R.spheres(pts, None, pradius, (0, 0, 0), (0, 0, 0), (0, 0, 1), prog="sphere_shadow",
                           state=State(bias=2.0))
+            grains = view_widget.grain_points()
+            for gpts, gradius, _ in grains:
+                R.spheres(gpts, None, gradius, (0, 0, 0), (0, 0, 0), (0, 0, 1), prog="sphere_shadow",
+                          state=State(bias=2.0))
             R.end()
             # 2. the opaque scene in HDR
             R.begin_targets(enc, [self.t["hdr"], self.t["nrm"]], self.t["depth"])
@@ -221,6 +225,9 @@ class FilmPass:
                 tank_model[:3, 3] = (lo + hi) / 2
                 self._glass(tank_model, "front", 0.6)
             view_widget._film_draw(prog="lit", state=State(normals=False), what=what, look=self.look)
+            for gpts, gradius, rgb in grains:  # rough (0.9) in the rng slot: sphere_lit_fs reads extra.z
+                R.spheres(gpts, None, gradius, rgb, rgb, (0, 0, 1), rng=(0.9, 1.0), prog="sphere_lit",
+                          state=State(normals=False))
             R.end()
             # 3. the liquid: sphere depths and thickness, smoothed, shaded over the scene into comp
             self._fluid(enc, pts if count else None, pradius, view, proj)

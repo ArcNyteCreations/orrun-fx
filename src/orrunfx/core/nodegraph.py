@@ -34,7 +34,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, fields, replace
 from typing import Any
 
-from ..scene.scene import Breakable, FluidBlock, GasDomain, GasSource, HairObject, RigidBox, Scene, Tank
+from ..scene.scene import (Breakable, FluidBlock, GasDomain, GasSource, HairObject, MpmBody, MpmDomain, RigidBox, Scene,
+                           Tank)
 from . import animation as A
 from . import params as P
 from .geometry import GeometryError
@@ -48,7 +49,7 @@ ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity", *_
                 "hair_sim": ("hair_friction", "hair_volume", "hair_squash"), "hair_object": ("represents", "dry_time", "fur"),
                 "field_melt": ("liquid_until",), "breakable": ("inside",), "sculpt_layer": ("gens",)}  # added with a default that keeps old
 # files behaving as before (docs/SCENE_FORMAT.md); a change of behaviour needs a new node version instead
-SOLVER_KINDS = ("rigid", "fluid", "gas", "hair")
+SOLVER_KINDS = ("rigid", "fluid", "gas", "hair", "mpm")
 
 
 class GraphError(ValueError):
@@ -74,13 +75,17 @@ class Bundle:
     gas_domains: tuple[GasDomain, ...] = ()
     gas_sources: tuple[GasSource, ...] = ()
     hair: tuple[HairObject, ...] = ()  # simulated grooms (hair solver)
+    mpm_domains: tuple[MpmDomain, ...] = ()  # sand, snow and mud (MPM solver)
+    mpm_bodies: tuple[MpmBody, ...] = ()
 
     def objects(self) -> tuple:
-        return (*self.rigid_boxes, *self.breakables, *self.fluids, *self.gas_domains, *self.gas_sources, *self.hair)
+        return (*self.rigid_boxes, *self.breakables, *self.fluids, *self.gas_domains, *self.gas_sources, *self.hair,
+                *self.mpm_domains, *self.mpm_bodies)
 
     def map(self, box: Callable | None = None, fluid: Callable | None = None, tank: Callable | None = None,
             breakable: Callable | None = None, domain: Callable | None = None,
-            source: Callable | None = None) -> Bundle:
+            source: Callable | None = None, mpm_domain: Callable | None = None,
+            mpm_body: Callable | None = None) -> Bundle:
         return Bundle(
             tuple(box(b) for b in self.rigid_boxes) if box else self.rigid_boxes,
             tuple(fluid(f) for f in self.fluids) if fluid else self.fluids,
@@ -90,6 +95,8 @@ class Bundle:
             tuple(domain(d) for d in self.gas_domains) if domain else self.gas_domains,
             tuple(source(g) for g in self.gas_sources) if source else self.gas_sources,
             self.hair,
+            tuple(mpm_domain(d) for d in self.mpm_domains) if mpm_domain else self.mpm_domains,
+            tuple(mpm_body(b) for b in self.mpm_bodies) if mpm_body else self.mpm_bodies,
         )
 
     @staticmethod
@@ -98,7 +105,8 @@ class Bundle:
         return Bundle(*(tuple(x for b in bundles for x in getattr(b, f)) for f in _BUNDLE_FIELDS))
 
 
-_BUNDLE_FIELDS = ("rigid_boxes", "fluids", "tanks", "makers", "breakables", "gas_domains", "gas_sources", "hair")
+_BUNDLE_FIELDS = ("rigid_boxes", "fluids", "tanks", "makers", "breakables", "gas_domains", "gas_sources", "hair",
+                  "mpm_domains", "mpm_bodies")
 assert _BUNDLE_FIELDS == tuple(f.name for f in fields(Bundle))
 
 
@@ -431,6 +439,8 @@ def _transform(ctx, inputs, p):
                                  turbulence_size=d.turbulence_size * s),
         source=lambda g: replace(g, center=g.center if g.attach_to else pt(g.center), size=size(g.size),
                                  noise_size=g.noise_size * s),
+        mpm_domain=lambda d: replace(d, lo=pt(d.lo), hi=pt(d.hi), cell=d.cell * s),
+        mpm_body=lambda b: replace(b, lo=pt(b.lo), hi=pt(b.hi)),
     )}  # fmt: skip
 
 
@@ -442,9 +452,10 @@ def _transform(ctx, inputs, p):
 def _array(ctx, inputs, p):
     """Copies of every object in a row. The first keeps its name; copies are name.001, name.002, …"""
     src = _need(inputs, "objects", ctx)
-    if src.tanks or src.gas_domains:
-        raise GraphError(f"node {ctx.node_id!r}: a tank or gas domain cannot be copied; wire it around the Array")
-    boxes, fluids, breakables, gas, makers = [], [], [], [], list(src.makers)
+    if src.tanks or src.gas_domains or src.mpm_domains:
+        raise GraphError(f"node {ctx.node_id!r}: a tank, gas domain or MPM domain cannot be copied; wire it around "
+                         "the Array")
+    boxes, fluids, breakables, gas, mpm, makers = [], [], [], [], [], list(src.makers)
     used = {o.name for o in src.objects()}
 
     def name(n: str, i: int) -> str:
@@ -467,8 +478,9 @@ def _array(ctx, inputs, p):
         breakables += [replace(b, name=name(b.name, i), position=_add(b.position, off),
                                impact=None if b.impact is None else _add(b.impact, off)) for b in src.breakables]
         gas += [replace(g, name=name(g.name, i), center=_add(g.center, off)) for g in src.gas_sources]
+        mpm += [replace(b, name=name(b.name, i), lo=_add(b.lo, off), hi=_add(b.hi, off)) for b in src.mpm_bodies]
     return {"objects": Bundle(tuple(boxes), tuple(fluids), (), tuple(makers), tuple(breakables),
-                              gas_sources=tuple(gas))}
+                              gas_sources=tuple(gas), mpm_bodies=tuple(mpm))}
 
 
 @node("randomize", "Randomize", "modify", "attribute", inputs=[OBJ_IN], outputs=[OBJ_OUT],
@@ -634,6 +646,32 @@ def _pyro_preset_v2(ctx, inputs, p):
     return _pyro_preset(ctx, inputs, p, advection="conservative")
 
 
+# -- MPM: sand, snow, mud (docs/MPM.md) -----------------------------------------------------------
+_MPM_DOMAIN_DEFAULTS = {f: getattr(MpmDomain("x"), f) for f in P.SPECS["mpm_domain"]}
+_MPM_BODY_DEFAULTS = {f: getattr(MpmBody("x"), f) for f in P.SPECS["mpm_body"]}
+
+
+@node("mpm_domain", "MPM Domain", "source", "geometry", outputs=[OBJ_OUT], makes="mpm_domain",
+      params=P.SPECS["mpm_domain"], defaults=_MPM_DOMAIN_DEFAULTS,
+      summary="Sand, snow and mud stay in {lo:pos} to {hi:pos}, {cell} cells")
+def _mpm_domain(ctx, inputs, p):
+    """The box the MPM solver works in and its cell size (detail). Only the cells material is in cost memory."""
+    _check_box(ctx, p["lo"], p["hi"])
+    d = MpmDomain(ctx.node_id, **p)
+    return {"objects": Bundle(mpm_domains=(d,), makers=((ctx.node_id, ctx.node_id),))}
+
+
+@node("mpm_body", "MPM Body", "source", "geometry", outputs=[OBJ_OUT], makes="mpm_body",
+      params=P.SPECS["mpm_body"], defaults=_MPM_BODY_DEFAULTS,
+      summary="A {shape} of {material}")
+def _mpm_body(ctx, inputs, p):
+    """A body of sand, snow, mud or jelly filling a box (or the ball inside it), named after the node. Every
+    value left at 0 comes from the material."""
+    _check_box(ctx, p["lo"], p["hi"])
+    b = MpmBody(ctx.node_id, **p)
+    return {"objects": Bundle(mpm_bodies=(b,), makers=((ctx.node_id, ctx.node_id),))}
+
+
 # -- solvers and output -------------------------------------------------------------------------
 _SOLVER_IN = [Socket("objects", "objects", multi=True), Socket("coupled in", "coupling", multi=True)]
 _SOLVER_OUT = [Socket("state", "solver"), Socket("coupled out", "coupling")]
@@ -660,6 +698,11 @@ node("hair_solver", "Hair Solver", "solver", "filter", inputs=_SOLVER_IN, output
      help="Simulates the Hair Objects wired into it on the shot's clock. Couple a gas solver into it with a "
           "field wire and smoke, blasts and wind blow the hair.",
      summary="Simulates the hair wired into it")(_solver("hair"))
+node("mpm_solver", "MPM Solver", "solver", "filter", inputs=_SOLVER_IN, outputs=_SOLVER_OUT, solver="mpm",
+     help="Simulates the sand, snow, mud and jelly bodies wired into it, in one MPM Domain (without one: round "
+          "the bodies, or the tank). Rigid bodies, field parts, characters and cloth push it; it pushes rigid "
+          "bodies and cloth back.",
+     summary="Simulates the sand, snow and mud wired into it")(_solver("mpm"))
 
 
 @node("output", "Output", "output", "output", inputs=[Socket("solvers", "solver", multi=True)],
@@ -683,6 +726,8 @@ class Cooked:
     gas_domains: list[GasDomain] = field(default_factory=list)
     gas_sources: list[GasSource] = field(default_factory=list)
     hair: list[HairObject] = field(default_factory=list)
+    mpm_domains: list[MpmDomain] = field(default_factory=list)
+    mpm_bodies: list[MpmBody] = field(default_factory=list)
     coupling: list[dict[str, str]] = field(default_factory=list)
     makers: dict[str, str] = field(default_factory=dict)  # object name -> node that made it
     cooked: list[str] = field(default_factory=list)  # nodes that ran this time
@@ -697,6 +742,8 @@ class Cooked:
         scene.gas_domains = list(self.gas_domains)
         scene.gas_sources = list(self.gas_sources)
         scene.hair = list(self.hair)
+        scene.mpm_domains = list(self.mpm_domains)
+        scene.mpm_bodies = list(self.mpm_bodies)
         # modeled solids from files live in the scene itself until meshes travel on the graph's wires
         mine = {b.name for b in self.breakables}
         scene.breakables = list(self.breakables) + [b for b in scene.breakables
@@ -1393,7 +1440,8 @@ class Graph:
         for kind, s in by_kind.items():
             b: Bundle = s["bundle"]
             groups = {"rigid": (*b.rigid_boxes, *b.breakables), "fluid": b.fluids,
-                      "gas": (*b.gas_domains, *b.gas_sources), "hair": b.hair}
+                      "gas": (*b.gas_domains, *b.gas_sources), "hair": b.hair,
+                      "mpm": (*b.mpm_domains, *b.mpm_bodies)}
             mine = groups[kind]
             other = [o for k, objs in groups.items() if k != kind for o in objs]
             if other:
@@ -1417,6 +1465,10 @@ class Graph:
                     res.breakables.append(o)
                 elif isinstance(o, HairObject):
                     res.hair.append(o)
+                elif isinstance(o, MpmDomain):
+                    res.mpm_domains.append(o)
+                elif isinstance(o, MpmBody):
+                    res.mpm_bodies.append(o)
                 else:
                     (res.rigid_boxes if kind == "rigid" else res.fluids).append(o)
             for t in (b.tanks if kind not in ("gas", "hair") else ()):  # the gas has no tank (its domain is its box)
@@ -1427,6 +1479,8 @@ class Graph:
         res.tank = tanks[0] if tanks else None
         if len(res.gas_domains) > 1:
             raise GraphError(f"{len(res.gas_domains)} gas domains reach the gas solver; one is supported for now")
+        if len(res.mpm_domains) > 1:
+            raise GraphError(f"{len(res.mpm_domains)} MPM domains reach the MPM solver; one is supported for now")
         if res.gas_sources and not res.gas_domains:
             res.warnings.append("gas sources reach the gas solver without a gas domain; nothing will be simulated")
         node_kind = {s["node"]: kind for kind, s in by_kind.items()}
@@ -1722,14 +1776,21 @@ def graph_from_scene(scene: Scene) -> dict:
                    [0.0, 0.0])
     for src in scene.gas_sources:
         g.add_node("gas_source", src.name, {f: getattr(src, f) for f in P.SPECS["gas_source"]}, [0.0, 0.0])
+    for d in getattr(scene, "mpm_domains", []):
+        g.add_node("mpm_domain", d.name, {f: getattr(d, f) for f in P.SPECS["mpm_domain"]}, [0.0, 0.0])
+    for b in getattr(scene, "mpm_bodies", []):
+        g.add_node("mpm_body", b.name, {f: getattr(b, f) for f in P.SPECS["mpm_body"]}, [0.0, 0.0])
     tank = g.add_node("tank", free("tank"), {"lo": scene.tank.lo, "hi": scene.tank.hi}, [0.0, 0.0]) if scene.tank else None
     gas = (*scene.gas_domains, *scene.gas_sources)
-    kinds = [k for k, objs in (("rigid", [*scene.rigid_boxes, *graph_breakables]), ("fluid", scene.fluids), ("gas", gas))
+    mpm = (*getattr(scene, "mpm_domains", []), *getattr(scene, "mpm_bodies", []))
+    kinds = [k for k, objs in (("rigid", [*scene.rigid_boxes, *graph_breakables]), ("fluid", scene.fluids), ("gas", gas),
+                               ("mpm", mpm))
              if objs or any(k in (r["source"], r["target"]) for r in scene.coupling)]
     solver = {k: g.add_node(f"{k}_solver", free(f"{k}_solver"), pos=[0.0, 0.0]) for k in kinds}
     # fresh source nodes into their solver: valid by construction, so skip connect()'s checks,
     # which scan every wire and made building a 10k-object graph quadratic
-    for objs, k in (([*scene.rigid_boxes, *graph_breakables], "rigid"), (scene.fluids, "fluid"), (gas, "gas")):
+    for objs, k in (([*scene.rigid_boxes, *graph_breakables], "rigid"), (scene.fluids, "fluid"), (gas, "gas"),
+                    (mpm, "mpm")):
         g.links.extend({"from": o.name, "out": "objects", "to": solver[k], "in": "objects"} for o in objs)
     if kinds:
         out = g.add_node("output", free("output"), pos=[0.0, 0.0])
