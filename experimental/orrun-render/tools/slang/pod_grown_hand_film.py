@@ -165,19 +165,19 @@ def main() -> None:
                 bsdf=Principled(roughness=0.5, ior=1.44, coat_weight=0.25, coat_roughness=0.3, coat_ior=1.44),
             )
             s.add_field(name, bs, m, matrix=xf)
-            if plate is not None:  # keratin: a thin clear shell, glossy; the pink is the bed seen through it
+            if plate is not None:  # keratin: a thin frosted shell, glossy on top
                 pm = s.add_material(
-                    albedo=(0.97, 0.95, 0.93),
+                    albedo=(0.93, 0.85, 0.82),  # the frost lit from below by the bed: a pale pink, not milk white
                     name="nail",
                     bsdf=Principled(
-                        # nearly smooth keratin: rough transmission (0.15-0.3) over the bed sparkled at 256 spp
-                        # without a denoiser. Round 12: a soft coat (0.3) made the plate read flat; a glossy coat
-                        # with a little falloff
-                        roughness=0.08,  # satin: natural keratin, not polish (round 14)
+                        # frosted keratin (owner, round 17: "more frosted, I shouldnt really see through it"): the
+                        # plate is a stack of flattened cells that scatter, so the bed shows only as a soft pink glow.
+                        # Rough transmission sparkled at 256 spp before OIDN; 64 spp + denoise handles it now.
+                        roughness=0.3,
                         ior=1.55,
-                        transmission_weight=0.85,
+                        transmission_weight=0.35,
                         thin_walled=True,
-                        coat_weight=1.0,
+                        coat_weight=1.0,  # the oily surface film keeps a gloss over the frost
                         coat_roughness=0.12,
                     ),
                 )
@@ -236,7 +236,9 @@ def main() -> None:
     shoot("grown_fingertip_nail_side", tip, xf_t, tip_plate, c_tip - d * 0.18, c_tip, u, fov_m, n_m)
     shoot("grown_fingertip_pad", tip, xf_t, tip_plate, c_tip - w * 0.18 + u * 0.02, c_tip, u, fov_m, n_m)  # pad: -w
     size = float(np.ptp(box_h, 0)[:2].max())
-    for name, dd in (("grown_hand_back", ax[2] + 0.3 * ax[1]), ("grown_hand_palm", -ax[2] + 0.3 * ax[1])):
+    # whole-hand shots only on request: on Windows their denoise guides lose the device (rounds 16-17)
+    hands = (("grown_hand_back", ax[2] + 0.3 * ax[1]), ("grown_hand_palm", -ax[2] + 0.3 * ax[1]))
+    for name, dd in hands if os.environ.get("GROWN_FILM_HANDS") else ():
         dd = dd / np.linalg.norm(dd)
         shoot(
             name,
