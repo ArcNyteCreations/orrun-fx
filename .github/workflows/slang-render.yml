@@ -243,6 +243,9 @@ jobs:
           # (512 B by default); whichever loads second fails ("cannot allocate memory in static TLS block" or
           # "Failed to create Vulkan instance"). Ignored on Windows.
           GLIBC_TUNABLES: glibc.rtld.optional_static_tls=16384
+          # FR7's Cycles and Mitsuba references, rendered once and read back while their scene, settings, renderer
+          # version and adapter code stay the same (orrunrender.bench.ref_cache; one 4090, owner 2026-12-17)
+          ORRUN_REF_CACHE: ${{ runner.tool_cache }}/orrun-fr7-refs
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then APIS=vulkan,d3d12; else APIS=vulkan; ONLY=$(echo "$ONLY" | sed 's/,\?qt//'); fi
           "$VPY" bench.py "$GITHUB_WORKSPACE/slang-out" --apis "$APIS" --only "$ONLY"
