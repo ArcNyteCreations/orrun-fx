@@ -109,7 +109,7 @@ float3 shade_m(float3 albedo, float rough, float metallic, float3 N, float3 V, f
 // most 6x a white Lambert surface under the same light (a 1 px point in AgX, no bloom), and only the key light
 // makes them: none in shadow, none from the sky.
 float3 shade_snow(float3 albedo, float rough, float f0, float3 wrap, float spark, float3 N, float3 V, float3 L,
-                  float3 light_col, float sh) {
+                  float3 light_col, float sh, float ao = 1.0) {
     rough = clamp(rough, 0.04, 1.0);
     float3 H = normalize(L + V);
     float NLs = dot(N, L);
@@ -123,11 +123,15 @@ float3 shade_snow(float3 albedo, float rough, float f0, float3 wrap, float spark
     float3 NLw = max((NLs + wrap) / ((1.0 + wrap) * (1.0 + wrap)), float3(0.0));
     float3 diff = albedo / PI * (1.0 - F) * NLw * light_col * sh;
     float3 glint = min(spec * spark * NL, 6.0 / PI) * light_col * sh;
-    float3 amb = albedo * ambient(N);
+    // ao: how open the point is to the sky; snow's bright bounces fill most of a crease back (Jimenez et al.
+    // 2016's multi-bounce fit, per channel with the albedo)
+    float3 aa = 2.0404 * albedo - 0.3324, ab = -4.7951 * albedo + 0.6417, ac = 2.7552 * albedo + 0.6903;
+    float3 occ = max(float3(ao), ((aa * ao + ab) * ao + ac) * ao);
+    float3 amb = albedo * ambient(N) * occ;
     float3 R = reflect(-V, N);
     float3 env = lerp(sky(R), ambient(N), rough * rough);
     float Fr = f0 + (max(1.0 - rough, f0) - f0) * pow(1.0 - NV, 5.0);
-    return diff + glint + amb + env * Fr * 0.6;
+    return diff + glint + amb + env * Fr * 0.6 * occ;
 }
 
 // ---------------------------------------------------------------- sky and ground

@@ -328,6 +328,28 @@ def test_block_drop(dev):
     assert max(dust, *(out[h][2] for h in out)) <= 0.15
 
 
+def test_powder_drop_settles_to_a_snow_heap(dev):
+    """Powder dropped 30 cm settles to a heap at or above its friction angle, not a sand-like skirt (Gus, snow look
+    round 3: flank >= 30 degrees, footprint <= 2.2x the block)."""
+    dx, side, h = 0.04, 0.4, 0.3
+    W = 4 * side
+    x = lattice((W / 2 - side / 2, W / 2 - side / 2, 0.5 * dx), (W / 2 + side / 2, W / 2 + side / 2, side + 0.5 * dx),
+                dx / 2)
+    core, _ = make(dev, [(M.resolve("powder_snow"), x, (0, 0, -math.sqrt(2 * G * h)))], dx, (W, W, side + 0.3))
+    run(core, 2.5, dt=1 / 60, still=0.01, t_min=1.0)
+    p = core.read("x")
+    core.close()
+    r = np.hypot(p[:, 0] - W / 2, p[:, 1] - W / 2)
+    R = np.percentile(r, 97)
+    edges = np.linspace(0, R, 20)
+    c = 0.5 * (edges[:-1] + edges[1:])
+    top = np.array([np.percentile(p[(r >= a) & (r < b), 2], 98) if ((r >= a) & (r < b)).sum() > 20 else np.nan
+                    for a, b in zip(edges[:-1], edges[1:])])
+    k = (c > 0.3 * R) & (c < 0.8 * R) & ~np.isnan(top)
+    flank = math.degrees(math.atan(-np.polyfit(c[k], top[k], 1)[0]))
+    assert flank >= 30 and 2 * R / side <= 2.2, (flank, 2 * R / side)
+
+
 def test_block_drop_same_at_half_the_cell(dev):
     """Fracture in MPM depends on the cell size; the presets must not (judges: within 0.15). 8x the particles,
     so on a hardware GPU only (the 4090 runs of src/orrunfx/mpm/bench_gpu.py)."""

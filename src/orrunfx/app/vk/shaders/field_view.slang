@@ -220,19 +220,19 @@ uint hash3(int3 c, uint salt) {
 // ``rate`` per m^2 of the rest surface; a pixel sees a cell of its own size there (rest space, a power of two:
 // the facets move with the snow, stand still for a still camera) holding k of them, k Poisson with mean lambda.
 // Returns k / lambda (mean 1, so the lobe's energy is only handed out unevenly), blended over two cell sizes.
-float spark_at(float3 X, float foot, float rate) {
-    if (rate <= 0.0) return 1.0;
+float spark_at(float3 X, float foot, float rate, uint salt = 0u, float cell_mean = 0.0) {
+    if (rate <= 0.0 && cell_mean <= 0.0) return 1.0;
     float lf = log2(max(foot, 1e-6));
     float l0 = floor(lf), fr = lf - l0;
     float out = 0.0;
     for (int j = 0; j < 2; ++j) {
-        float size = exp2(l0 + 1.0 + float(j));  // (cells of two pixels: a glint survives filtering)
-        float lam = rate * size * size;
-        uint h = hash3(int3(floor(X / size)), uint(int(l0) + j + 64));
+        float size = exp2(l0 + 2.0 + float(j));  // (cells of 4 pixels: a glint survives supersampling and JPEG)
+        float lam = cell_mean > 0.0 ? cell_mean : rate * size * size;  // (cell_mean: a count per cell given)
+        uint h = hash3(int3(floor(X / size)), uint(int(l0) + j + 64) ^ salt);
         float u = float(h & 0xFFFFFFu) / 16777216.0;
         float k;
         if (lam > 8.0) {  // many: about normal
-            float u2 = float(hash3(int3(floor(X / size)), uint(int(l0) + j + 977)) & 0xFFFFFFu) / 16777216.0;
+            float u2 = float(hash3(int3(floor(X / size)), uint(int(l0) + j + 977) ^ salt) & 0xFFFFFFu) / 16777216.0;
             k = max(lam + sqrt(lam) * sqrt(-2.0 * log(max(u, 1e-6))) * cos(6.2831853 * u2), 0.0);
         } else {  // Poisson by its CDF
             float p = exp(-lam), c = p;
@@ -242,6 +242,22 @@ float spark_at(float3 X, float foot, float rate) {
         out += (j == 0 ? 1.0 - fr : fr) * k / lam;
     }
     return out;
+}
+
+// A narrow lobe per glint (snow look round 3: k / lambda over the broad lobe never made a point of light). Each
+// glint is an ice facet mirroring the sun: tiny and far brighter than the snow round it. So a pixel-sized cell
+// holds a flashing facet with mean count GLINT_CELLS * (rate / 10^4) * D(H) (N.H) / D(N) (more where the lobe
+// peaks, none in the lobe's tail), and k / mean (mean 1: the lobe's energy, handed out as rare bright points) is
+// enough to reach the 6x cap; which facets flash is hashed with H's direction too, so glints come and go as the
+// eye or the sun moves. ``rate`` is the material's glints per m^2 / 10^4 scale (20000 packed: 0.4 % of cells).
+static const float GLINT_CELLS = 0.002;
+float spark_lobe(float3 X, float foot, float rate, float3 N, float3 H, float rough) {
+    if (rate <= 0.0) return 1.0;
+    float a = max(rough * rough, 1e-3), a2 = a * a, NH = max(dot(N, H), 0.0);
+    float lobe = NH / pow(NH * NH * (a2 - 1.0) + 1.0, 2.0);  // D(H) (N.H) / D(N)
+    float mean = clamp(GLINT_CELLS * rate * 1e-4 * lobe, 1e-6, 1.0);
+    int3 hb = int3(floor(H * 12.0)) + 12;  // H's direction in bins of about 5 degrees
+    return spark_at(X, foot, 0.0, 1u + uint(hb.x + 25 * (hb.y + 25 * hb.z)) * 2246822519u, mean);
 }
 
 // micro relief of the material at rest (two octaves, faded by the pixel's footprint so it never shimmers): the
@@ -390,8 +406,15 @@ DepthTargets field_fs(BoxOut i) {
             if (V.look3.x > 0.0) {  // snow: micro relief, ice's F0, wrap, glints
                 float3 Ns = micro_normal(N, X, V.look3.y, V.look3.w, foot);
                 float sh = shadow_at(x, N, Lk);
-                t.color = float4(shade_snow(albedo, rough, V.look3.x, V.look4.rgb, spark_at(X, foot, V.look3.z), Ns,
-                                            Vv, Lk, G.key_col.rgb, sh), cover);
+                // sky occlusion from the field: how far the surface along N falls short of open space, 1-4 cm out
+                float occl = 0.0;
+                for (int k = 1; k <= 4; ++k) {
+                    float d = 0.01 * float(k);
+                    occl += max(d - sdf(x + N * d), 0.0) / d * exp2(-float(k));
+                }
+                t.color = float4(shade_snow(albedo, rough, V.look3.x, V.look4.rgb,
+                                            spark_lobe(X, foot, V.look3.z, Ns, normalize(Lk + Vv), rough), Ns,
+                                            Vv, Lk, G.key_col.rgb, sh, saturate(1.0 - 1.5 * occl)), cover);
                 return t;
             }
         }

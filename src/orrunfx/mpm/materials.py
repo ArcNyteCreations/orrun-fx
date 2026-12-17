@@ -82,14 +82,16 @@ PRESETS: dict[str, Material] = {
                      max_hardening=20.0, min_hardening=0.1, colour=(0.90, 0.92, 0.95), colour2=(0.78, 0.83, 0.92),
                      roughness=0.6),
     # fresh cold powder (docs/MPM.md "Snow"): 100 kg/m^3 (new snow 50-120); E from Scapozza 2004 at 100 kg/m^3;
-    # 30 degrees (loose snow 25-30); p0 1.5 kPa and K_h, xi fitted to Abele & Gow 1975; tension beta p0 = 0.3 kPa
-    # (under Sommerfeld 1971's maximum-strength envelope, 5 kPa at 100 kg/m^3). Look: albedo 0.95, neutral (blue
-    # comes from the sky), ice F0 0.018 rough 0.85 (judge round: not over-reflective), drawn as grains
-    "powder_snow": Material("cam_clay", 100.0, 0.83e6, 0.2, friction_angle=30.0, hardening=4.5,
-                            consolidation=1.5e3, tension_ratio=0.2, hardening_modulus=1.4e3, stiffening=0.0149,
+    # 33 degrees and tension beta p0 = 0.45 kPa with 7 cm strength patches (snow look round 3, Gus: at 30 degrees
+    # and 0.3 kPa a dropped block settled into a 17 degree sand-like heap; now 37 degrees, footprint 1.9x; still
+    # under Sommerfeld 1971's maximum-strength envelope, 5 kPa at 100 kg/m^3); p0 1.5 kPa and K_h, xi fitted to
+    # Abele & Gow 1975. Look: albedo 0.95, neutral (blue comes from the sky), ice F0 0.018 rough 0.85 (judge
+    # round: not over-reflective), grains where it broke apart
+    "powder_snow": Material("cam_clay", 100.0, 0.83e6, 0.2, friction_angle=33.0, hardening=4.5,
+                            consolidation=1.5e3, tension_ratio=0.3, hardening_modulus=1.4e3, stiffening=0.0149,
                             max_hardening=6.0, min_hardening=0.1, soften_strain=0.02, heal_time=2.0,
                             colour=(0.95, 0.95, 0.95), colour2=(0.93, 0.935, 0.94), roughness=0.85, grains=16,
-                            grains_broken=True, mottle=(0.03, 0.15), f0=0.018, micro=(0.0003, 0.003), glints=40000.0, scatter=0.3,
+                            grains_broken=True, mottle=(0.03, 0.15), f0=0.018, micro=(0.0003, 0.003), glints=40000.0, scatter=0.3, scatter_size=0.07,
                             wrap=(0.12, 0.16, 0.28)),
     # packed snow (snowball, groomed, wind-packed: 350-550 kg/m^3); E 5 MPa is a cost cap (Scapozza: 34 MPa at
     # 350; below yield the difference does not show); 35 degrees; p0 150 kPa (Abele & Gow: 0.1 g/cm^3 snow packs
