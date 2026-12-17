@@ -33,6 +33,7 @@ Every `.orrun` file starts with its format:
 | 8 | Subnets (node networks N3, [NODE_GRAPH.md](NODE_GRAPH.md#networks-subnets-and-help)): `graph.nets` (`{id: {label, pos, net?, params?, asset?}}`) and a node's optional `net`, the subnet it lives in. Cooking ignores both. Older files have none: every node stays at the top level |
 | 9 | `bricks`: brick objects (`[{"name", "store": "sha256:<hex>"}]`, [BRICK_EDITS.md](BRICK_EDITS.md)); their stores are saved beside the file in `<file>.bricks/` by content hash, never inline. Older files have none |
 | 10 | `mpm_domains` and `mpm_bodies`: sand, snow, mud and jelly for the MPM solver ([MPM.md](MPM.md)). Older files have none |
+| 11 | `render`: final render settings (`width`, `height`, `spp`, `denoise`, `spectral`, `max_bounces`, `seed`, `output`, `camera`; [RENDERING.md](RENDERING.md)). Never part of the simulation. Older files get the defaults |
 
 ## Node versions
 

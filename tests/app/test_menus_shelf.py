@@ -55,7 +55,7 @@ def test_menu_bar_has_every_blender_menu_and_they_tear_off(app):
         assert "Jump to Start" in menu_texts(top(w, "Simulate"))  # not shadowed by the Start Screen action
         assert w.act_start.text() == "Jump to Start" and w.act_start_screen.text() == "Start Screen"
         assert "Start Screen" in menu_texts(top(w, "Help"))
-        assert {"Save Viewport Image…", "Render Flipbook…"} <= set(menu_texts(top(w, "Render")))
+        assert {"Render Image", "Render Animation", "Render Settings…", "Stop Render", "Save Viewport Image…", "Render Flipbook…"} <= set(menu_texts(top(w, "Render")))
         view = top(w, "View")
         view.aboutToShow.emit()
         assert {"Frame All", "Shelf", "Start Screen"} <= set(menu_texts(view))

@@ -139,6 +139,10 @@ class SimWorker(QObject):
             if self.engine.scene.to_dict() == self.live.scene_dict:  # a refused edit rolled back to a copy
                 self._live_scene = key
                 return self.live
+        elif self.live is not None and self.live.alive and self._live_scene is not None \
+                and _sans_render(self.engine.scene.to_dict()) == _sans_render(self.live.scene_dict):
+            self._live_scene = key  # only render settings changed: the sim and its frames stay
+            return self.live
         self._live_scene = None
         if self.live is not None and self.live.alive and self.live.stopped:
             self.live.close()  # the memory guard stopped play: the next scene gets a fresh process
@@ -305,3 +309,8 @@ class SimWorker(QObject):
         elif self.engine.sim is None and (name in PREVIEW_AFTER or LIVE.get(name, lambda a: False)(args)):
             self.previewReady.emit(snapshot(self.engine))
         return result
+
+
+def _sans_render(d: dict) -> dict:
+    """A scene dict without its final render settings (they never change the simulation)."""
+    return {k: v for k, v in d.items() if k != "render"}

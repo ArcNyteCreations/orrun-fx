@@ -24,54 +24,14 @@ from __future__ import annotations
 
 import math
 import sys
+import time
 
 import numpy as np
 
+from ...render.orrun import brickset_from_store, tile_channels  # noqa: F401 - Rendered's and the bakes' reader
+
+FILM_SETTLE_S = 0.3  # a changed shot (frame, visibility, Look) waits this long before the film preview's rebuild
 STILL_FRAMES = 256  # frames a still view keeps converging before the viewport stops asking for more
-
-
-def tile_channels(store) -> dict:
-    """The store's tile channels as the renderer's ``field_tiles.TileChannel`` (same codec, size and encoding)."""
-    from orrunrender import field_tiles as FT
-
-    return {k: FT.TileChannel(k, ch.codec, int(ch.r), ch.encoding, tuple(ch.default), width=int(ch.width),
-                              scale=ch.scale, offset=ch.offset)
-            for k, ch in store.tile_channels.items()}
-
-
-def brickset_from_store(store, tiles: bool = True):
-    """A U1 BrickStore (``orrunfx.unified.bricks``) as the renderer's ``orrunrender.field.BrickSet``: the same
-    arrays (levels' coords, distances, sharp-edge records and, with ``tiles``, level 0's surface tiles), no
-    copies. The renderer shades from level 0's tiles only (coarse levels' hits read level 0's)."""
-    from orrunrender import field as F
-
-    # U1 grids keep headroom below the object (top0 bricks at the top level, ~1000 level-0 bricks): moved to start
-    # at 0, as the renderer packs brick coords in 10 bits a side. The shift is whole top-level bricks, so every
-    # level's parent relation (level l + 1 brick i over 2i, 2i + 1) holds.
-    top_l = len(store.levels) - 1
-    t0 = np.asarray(store.top0 if getattr(store, "dense_top", False) else (0, 0, 0), np.int64)
-    levels = []
-    for i, lv in enumerate(store.levels):
-        if lv.sdf is None:
-            continue
-        kw: dict = {}
-        if i == 0:
-            ec, ep = getattr(lv, "edge_cell", None), getattr(lv, "edge_planes", None)
-            if ec is not None and len(ec):
-                kw = {"edge_cell": np.asarray(ec), "edge_planes": np.asarray(ep)}
-            if tiles and store.tile_channels and lv.ntiles:
-                kw.update(facing=lv.facing, tile_first=lv.tile_first,
-                          tiles={k: lv.tiles[k] for k in store.tile_channels if k in lv.tiles})
-        coord = np.asarray(lv.coord, np.int64) - t0 * (1 << (top_l - i))
-        levels.append(F.BrickLevel(coord=coord.astype(np.int32), sdf=lv.sdf, **kw))
-    origin = np.asarray(store.origin, np.float64) + t0 * (1 << top_l) * 8 * float(store.cell)
-    top = ((0, 0, 0), tuple(int(v) for v in store.top)) if getattr(store, "dense_top", False) and any(store.top) \
-        else None
-    chans = tile_channels(store) if tiles and levels and levels[0].facing is not None else {}
-    bs = F.BrickSet(cell=float(store.cell), origin=origin, levels=levels, band=float(store.band), top_box=top,
-                    channels=chans)
-    bs.source_folder = getattr(store, "folder", None)  # the neural bake (NtcBaker) bakes from this saved folder
-    return bs
 
 
 def scene_camera(camera, width: int, height: int):
@@ -303,6 +263,9 @@ class RenderedView:
         self.results = results  # UiResults: the bake thread's news reaches the window only through it
         self.baker: NtcBaker | None = None
         self._stale = False
+        self._film_key = None  # what the film preview's whole-shot scene was made from (``_film_whole``)
+        self._film_wait: tuple | None = None  # (key, since): a changed shot waiting to settle
+        self.film_notes: list[str] = []
 
     def drop(self) -> None:
         if self.sv is not None:
@@ -356,7 +319,8 @@ class RenderedView:
         from orrunrender.slang.viewport import SlangViewport
 
         lives = [lv for lv in (viewport.traced_field(),) if lv is not None]
-        if not lives:
+        whole = self.film_preview and can_bake()  # the still view's film preview draws the whole shot
+        if not lives and not (whole and getattr(viewport, "snapshot", None) is not None):
             self.drop()
             return None
         look = viewport.render_look()
@@ -373,19 +337,58 @@ class RenderedView:
                 self.sv.close()
             self.sv = None  # the old renderer's GPU memory goes before the new one's
             # film mode on lavapipe takes minutes a sample: hardware GPUs only
-            film = {"command": film_command()} if self.film_preview and can_bake() else False
+            film = {"command": film_command()} if whole else False
             self.sv = SlangViewport(sc, device=self.dev, warm=4, exposure=float(getattr(look, "exposure", 0.0)),
                                     renderer_kw=kw, film_preview=film)
             self.key = key
+            self._film_key = None
             self._wants()
         self.sv.set_camera(scene_camera(viewport.camera, width, height))
+        if self.sv.film is not None and self.info is not None and not self.info.moving:
+            self._film_whole(viewport, width, height)
         self.info = self.sv.encode(enc)
         return self.sv.image_texture
 
+    def _film_whole(self, viewport, width: int, height: int) -> None:
+        """A still view's film preview draws the whole shot (``orrunfx.render.orrun``: characters, cloth, boxes,
+        sim output, smoke, every lamp, the gradient sky), as Render Image would, made again when the frame, what is
+        shown or the Look changes. The moving view keeps the real-time core's frames (fields under the sun)."""
+        from .. import final_render as FR
+        from ...render import orrun as O
+
+        snap = getattr(viewport, "snapshot", None)
+        key = (snap, getattr(viewport, "overlay_field", None), getattr(viewport, "overlay_display", None),
+               FR.render_look(viewport), frozenset(getattr(viewport, "hidden", ()) or ()), self.sv)
+        if _same_key(self._film_key, key):
+            self._film_wait = None
+            return
+        # the frame, what is shown or the Look changed: build once it has held FILM_SETTLE_S (playback, a drag in
+        # the outliner or a scrub never build a scene a frame on the window's thread)
+        now = time.monotonic()
+        if not _same_key(self._film_wait[0] if self._film_wait else None, key):
+            self._film_wait = (key, now)
+            return
+        if now - self._film_wait[1] < FILM_SETTLE_S:
+            return
+        self._film_wait = None
+        self._film_key = key
+        try:
+            win = viewport.window() if callable(getattr(viewport, "window", None)) else None
+            shot = FR.shot_from_view(viewport, getattr(win, "engine", None))  # the engine: baked smoke frames
+            sc, notes = O.build_scene(shot, width, height)
+        except Exception as e:  # noqa: BLE001 - the real-time frames stay; the notes say why
+            self.film_notes = [f"film preview of the whole shot: {type(e).__name__}: {e}"]
+            return
+        self.film_notes = notes
+        self.sv.set_film_scene(sc)
+
     def converging(self) -> bool:
-        """More frames to draw: the still view is still converging, or the film preview is still refining."""
+        """More frames to draw: the still view is still converging, the film preview is still refining or waits
+        for the shown frame to settle."""
         if self.info is None:
             return False
+        if self._film_wait is not None:
+            return True
         return self.info.still_n < STILL_FRAMES or (not self.info.moving and self.sv is not None
                                                     and self.sv.film_busy())
 
@@ -423,3 +426,8 @@ def register() -> bool:
         return False
     VM.register_renderer(_REGISTERED)
     return True
+
+
+def _same_key(old, key) -> bool:
+    """The film key's objects themselves (a freed one's id can come back); what is hidden (index 4) by value."""
+    return old is not None and old[4] == key[4] and all(a is b for i, (a, b) in enumerate(zip(old, key)) if i != 4)

@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import math
 
-import numpy as np
 
 from ..scene import Camera, Scene, quat_from_axis_angle
 from . import scenes as SC
