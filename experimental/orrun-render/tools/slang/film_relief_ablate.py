@@ -24,11 +24,11 @@ orig_render = F.FilmRenderer.render
 orig_program = F.FilmRenderer._program
 VARIANTS = [
     ("default", {}),
+    ("old_reads", {"RELIEF_READ_ALL": 1}),
+    ("walk_no_sg", {"RELIEF_NO_SG": 1}),
     ("walk_tiles_only", {"RELIEF_WALK_PARTS": 1}),
-    ("walk_creases_only", {"RELIEF_WALK_PARTS": 2}),
+    ("walk_4steps", {"RELIEF_WALK_STEPS": 4, "RELIEF_WALK_BISECT": 4}),
     ("walk_no_h", {"RELIEF_WALK_PARTS": 0}),
-    ("walk_2steps", {"RELIEF_WALK_STEPS": 2, "RELIEF_WALK_BISECT": 1}),
-    ("walk_off", {"RELIEF_RAYS": 7}),
 ]
 SPP = int(os.environ.get("RELIEF_SPP", "16"))
 DEFS: dict = {}

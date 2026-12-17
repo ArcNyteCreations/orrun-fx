@@ -262,6 +262,12 @@ bool roulette(inout Col beta, inout uint rng, int bounce)
 #ifndef RELIEF_WALK_BISECT
 #define RELIEF_WALK_BISECT 6
 #endif
+#ifndef RELIEF_NO_SG
+#define RELIEF_NO_SG 0
+#endif
+#ifndef RELIEF_READ_ALL
+#define RELIEF_READ_ALL 0
+#endif
 #ifndef RELIEF_WALK_PARTS
 #define RELIEF_WALK_PARTS 3
 #endif
@@ -388,6 +394,8 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                 g_relief_steps = rk == 8 ? RELIEF_WALK_STEPS : RECIPE_STEPS;
                 g_relief_bisect = rk == 8 ? RELIEF_WALK_BISECT : 16;
                 g_relief_parts = rk == 8 ? RELIEF_WALK_PARTS : 3;
+                g_relief_nosg = RELIEF_NO_SG;
+                g_relief_readall = RELIEF_READ_ALL;
                 q = scene_query(ro, rdir, rtmin, rtmax, rshadow);
             }
             trace = false;

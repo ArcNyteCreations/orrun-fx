@@ -34,6 +34,8 @@ static int g_relief_on = 1;
 static int g_relief_steps = RECIPE_STEPS;
 static int g_relief_bisect = 16;
 static int g_relief_lod = 0;
+static int g_relief_nosg = 0;
+static int g_relief_readall = 0;
 static int g_relief_parts = 3;  // 1: the recipe tiles (ridges, pores, relief), 2: creases (profiling switch)
 float relief_fp(float t) { return t * R.g_px_angle / R.g_mm_unit; }
 // Neural texture tier (ntc.slang): 0 = off (texel tiles only), 1 = MLP in plain loops, 2 = on cooperative vectors.
@@ -1514,7 +1516,8 @@ float recipe_h(InstInfo ii, int tb, int t, int f, float2 uv, float3 pl, float3 n
     float phi = 2.0 * FIELD_PI * ph;
     int2 sg = R.g_inst_sg[ii.fx.x];
     float core = 1.0;
-    for (int k = 0; k < sg.y; k++)
+    int nsg = (g_relief_nosg != 0 && g_relief_lod != 0) ? 0 : sg.y;
+    for (int k = 0; k < nsg; k++)
     {
         int j = sg.x + k;
         float3 nk = R.g_sg_n[j].xyz;
@@ -1534,7 +1537,10 @@ float recipe_h(InstInfo ii, int tb, int t, int f, float2 uv, float3 pl, float3 n
     float crest = 1.0;
     if (rd > 0.005) crest = core * smoothstep_(0.55, 0.85, 0.5 * (1.0 + cphi)) + (1.0 - core) * 0.5;
     // ridges only (g_relief_lod 1, the walk's rays): the pore and microrelief tiles are never read
-    if (g_relief_lod != 0) return h;
+    if (g_relief_lod != 0) {
+        if (g_relief_readall != 0) h += 1.0e-30 * (recipe_slot(ii, 4, tb, t, f, uv).x + recipe_slot(ii, 5, tb, t, f, uv).x + recipe_slot(ii, 6, tb, t, f, uv).x);
+        return h;
+    }
     float3 po = recipe_slot(ii, 4, tb, t, f, uv);
     float3 td = recipe_slot(ii, 5, tb, t, f, uv);
     float3 rl = recipe_slot(ii, 6, tb, t, f, uv);
