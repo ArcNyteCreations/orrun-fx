@@ -14,7 +14,8 @@ on:
       - experimental/orrun-render/src/orrunrender/slang/**
       - tests/app/vk_gate.py
       - .github/workflows/vk-viewport.yml
-  pull_request:  # same-repo PRs only (self-hosted runner), see the job's if
+  pull_request:  # same-repo PRs with the gpu label only (self-hosted runner, one 4090), see the job's if
+    types: [labeled, synchronize, opened, reopened]
     paths:
       - src/orrunfx/app/vk/**
       - src/orrunfx/app/stage/**
@@ -45,7 +46,7 @@ concurrency:
 
 jobs:
   gate:
-    if: github.repository == 'ArcNyteCreations/orrun-fx' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.repository == 'ArcNyteCreations/orrun-fx' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'gpu') && (github.event.action != 'labeled' || github.event.label.name == 'gpu'))
     # obelisk-2 runs in Tora's desktop session (packaging/runners/desktop-runner.ps1): the swapchain and the real
     # click need an interactive desktop, which a service (session 0) never has. Same PC and GPU as local-gpu.
     runs-on: [self-hosted, pc-ci]

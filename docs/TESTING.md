@@ -59,7 +59,7 @@ whole suite on each candidate, the nightly runs **everything**, and a release is
 | Rust checks and fuzz | only if `native/` changed (60 s fuzz) | always (10 min fuzz nightly) |
 | Audio | Linux, only if audio code changed | Linux and Windows |
 | ZOZO, Blender | only if code they test changed | always |
-| UI stress (`ui-stress.yml`), GPU (`gpu-tests.yml`) | GPU only with the `gpu` label: the GPU tests the change can reach, split over up to 3 pods (docs/CLOUD_GPU.md) | every merge (split over pods) and nightly |
+| UI stress (`ui-stress.yml`), GPU (`gpu-tests.yml`, `slang-render.yml`, `vk-viewport.yml`) | GPU only with the `gpu` label: the GPU tests the change can reach, split over up to 3 pods (docs/CLOUD_GPU.md) | every merge: the GPU tests the merge can reach (none for docs or other workflows); slang-render and vk-viewport when their paths change; nightly everything |
 | Installer build, install, self-test | only if `packaging/`, `pyproject.toml`, `src/orrunfx/app/`, `src/orrunfx/components/` or the workflow changed | always |
 
 **The quick tier** (`src/orrunfx/cloud/pr_tier.py`, plugin `tests/orrunfx_tier.py`) leaves to main and the

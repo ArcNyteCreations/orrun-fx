@@ -161,6 +161,9 @@ free local 4090. Nothing else waits for it.
   secure cloud, then a community-cloud 4090, then an L40S ($1.09/h, about 5 cents more per 30-minute run)
   only when no 4090 is free anywhere (Tora, 2026-12-12). A card chosen by hand or by `pick-gpu` is never
   swapped. If nothing starts, the CI doctor re-runs the run once (docs/TESTING.md "Self-healing CI").
+- One 4090 (owner 2026-12-17: "anything that honestly doesn't need it should not need a gpu run"): pull requests
+  get `gpu-tests`, `slang-render` and `vk-viewport` runs only with the `gpu` label, and a merge to main runs only
+  the GPU tests its change reaches (`orrunfx.cloud.impact`, as on PRs). The nightly runs everything.
 - `slang-render` follows the same rule (target `auto`, the default and every push / PR run): Obelisk when
   idle, else its own Linux 4090 pod, which skips the Windows-only parts (Qt surface, D3D12, frozen app). Use
   target `obelisk` for those; it waits for the PC. `vk-viewport` always runs on Obelisk (real Windows window).
