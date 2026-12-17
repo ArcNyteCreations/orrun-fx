@@ -640,6 +640,9 @@ class GasDomain:
     # viscosity as FDS, NIST SP 1018; Gas Domain version 3's default); "none" = the grid's own mixing only (older
     # scenes: hot columns rise without spreading). Simkit engine only.
     subgrid: str = "none"
+    # how the smoke is drawn: "soot" (dark, albedo 0.5: the look before Gas Domain version 3) or "smoke" (wood
+    # smoke and steam, albedo ~0.9; version 3's default). orrunrender.volume.GAS_LOOKS
+    look: str = "soot"
     solver: str = "gas"
 
 

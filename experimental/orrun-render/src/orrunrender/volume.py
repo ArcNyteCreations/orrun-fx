@@ -94,11 +94,19 @@ class Volume:
             raise ValueError("anisotropy must be in (-1, 1)")
 
 
-def pyro_volume(grids: dict, ambient: float, density: float = 6.0, flame: float = 6.0) -> Volume:
-    """The pyro look of ``orrunfx.render.blender_pyro`` (soot scatters a warm grey, fire is a blackbody at
-    temperature + ambient, brightness from flame) over a gas cache's grids (``read_vdb`` output)."""
+# Principled Volume colours of the gas looks: (scattering colour, absorption colour). "soot" is the look of
+# orrunfx.render.blender_pyro (single-scatter albedo 0.5, oil or wreckage smoke); "smoke" is pale wood smoke or
+# steam, albedo ~0.92, with Houdini Pyro's suggested warm absorption tint (sidefx.com/docs/houdini/pyro/shading).
+GAS_LOOKS = {"soot": ((0.46, 0.43, 0.40), (0.02, 0.02, 0.02)),
+             "smoke": ((0.86, 0.85, 0.83), (0.425, 0.36, 0.30))}
+
+
+def pyro_volume(grids: dict, ambient: float, density: float = 6.0, flame: float = 6.0, look: str = "soot") -> Volume:
+    """The pyro look (``GAS_LOOKS[look]`` scatters, fire is a blackbody at temperature + ambient, brightness from
+    flame) over a gas cache's grids (``read_vdb`` output)."""
+    color, absorption = GAS_LOOKS[look]
     return Volume(grids["density"], grids.get("temperature"), grids.get("flame"), density_scale=density,
-                  color=(0.46, 0.43, 0.40), absorption_color=(0.02, 0.02, 0.02), anisotropy=0.3,
+                  color=color, absorption_color=absorption, anisotropy=0.3,
                   blackbody=flame if "flame" in grids else 0.0, temperature=float(ambient), name="pyro")
 
 

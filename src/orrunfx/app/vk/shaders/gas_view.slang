@@ -7,11 +7,13 @@
 //
 // - gas_light: per voxel, the transmittance towards the key light and straight up (the sky), marched through the
 //   leaves once per gas frame or light change (the real-time "transmittance grid" of Smolder, IOI 2026, and of
-//   Hillaire's and Wrenninge's cloud renderers);
+//   Hillaire's and Wrenninge's cloud renderers), also straight down (the ground's bounce light) and the fire's
+//   glow each voxel sees (the real-time form of Houdini Pyro's scatter field: nearby emission, attenuated);
 // - gas_march: per pixel, a ray march from the eye through the leaf grid to the scene depth, empty leaves skipped,
 //   jittered start; in-scattering from the key light uses Wrenninge's multiple-scattering octaves (Oz 2013:
 //   extinction, phase anisotropy and contribution each scaled by 1/2 per octave), plus the sky through the up
-//   transmittance, plus blackbody emission. Composited over the frame in place:
+//   transmittance, plus the ground below, plus the fire's glow, plus blackbody emission. The scene behind gets the
+//   gas's shadow (its transmittance towards the key light takes that share of the light off). Composited in place:
 //   mode 0 linear HDR (Lit, before AgX), mode 1 sRGB-encoded RGBA8 (the flat views: Solid, Wire, X-ray, Color).
 
 static const float PI = 3.14159265;
@@ -28,7 +30,8 @@ struct GasView {
     StructuredBuffer<float> dens;   // rows x 512
     StructuredBuffer<float> temp;   // rows x 512 (or one row of zeros)
     StructuredBuffer<float> flame;  // rows x 512 (or one row of zeros)
-    RWStructuredBuffer<float2> light;  // rows x 512: transmittance to the key light, to the sky
+    RWStructuredBuffer<float4> light;  // rows x 512: transmittance to the key light, to the sky, to the ground
+    RWStructuredBuffer<float4> glow;   // rows x 512: radiance from the fire's nearby emission
     StructuredBuffer<float4> bb;    // blackbody table: rgb of luminance 1, w: norm
     Texture2D<float> depth;         // the frame's depth (Vulkan, 0..1)
     RWTexture2D<float4> dst;        // composited in place
@@ -40,6 +43,8 @@ struct GasView {
     float4 key_dir;   // towards the light
     float4 key_col;   // its radiance
     float4 sky;       // ambient radiance from above
+    float4 ground;    // radiance from below (the lit floor); w: the key light's share of the scene's light (shadow)
+    float4 oct;       // x: octave contribution a = min(albedo, 1/2), y: octaves, z: 1 = fire glow on
     float4 col;       // scattering colour; w: anisotropy g
     float4 kab;       // absorption factor max(1 - sqrt(absorption colour), 0); w: blackbody input
     float4 misc;      // x: density scale (per metre), y: temperature offset (ambient K), z: step (voxels), w: jitter seed
@@ -97,15 +102,15 @@ float read(Corners c, int which) {
     return s;
 }
 
-float2 read_light(Corners c) {
-    float2 s = float2(0.0);
+float4 read4(Corners c, bool fire) {
+    float4 s = float4(0.0);
     float wsum = 0.0;
     for (int n = 0; n < 8; n++) {
         if (c.i[n] < 0) continue;
-        s += V.light[c.i[n]] * c.w[n];
+        s += (fire ? V.glow[c.i[n]] : V.light[c.i[n]]) * c.w[n];
         wsum += c.w[n];
     }
-    return wsum > 0.0 ? s / wsum : float2(1.0);
+    return wsum > 0.0 ? s / wsum : (fire ? float4(0.0) : float4(1.0));
 }
 
 float dens_nearest(float3 q) {
@@ -119,20 +124,26 @@ float ext_grey() {
     return (e.x + e.y + e.z) / 3.0;
 }
 
-// optical depth along +dir from voxel coordinates q (nearest reads, one voxel a step, empty leaves skipped)
-float optical_depth(float3 q, float3 dir) {
+// optical depth along +dir from voxel coordinates q: trilinear reads one voxel apart from a jittered start (nearest
+// reads on a fixed lattice printed stripes on the smoke)
+float optical_depth(float3 q, float3 dir, float jit) {
     float tau = 0.0;
-    float3 p = q;
+    float3 p = q + dir * (jit - 1.0);
     for (int s = 0; s < LIGHT_STEPS; s++) {
         p += dir;
-        int3 v = int3(floor(p + 0.5));
-        int3 t = floor_div8(v);
-        int3 i = t - V.lo.xyz;
+        int3 i = floor_div8(int3(floor(p + 0.5))) - V.lo.xyz;
         if (any(i < 0) || any(i >= V.dim.xyz)) break;  // left the leaf grid: nothing more to cross
-        tau += dens_nearest(p);
+        tau += read(corners(p), 0);
     }
     return tau * V.misc.x * ext_grey() * V.org.w;
 }
+
+uint hash(uint x) {
+    x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16;
+    return x;
+}
+
+float jitter(uint a, uint b) { return float(hash(a * 1973u + b * 9277u) & 0xffffu) / 65536.0; }
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -143,7 +154,38 @@ void gas_light(uint3 tid : SV_DispatchThreadID) {
     int3 l = int3(k / 64, (k / 8) % 8, k % 8);
     float3 q = float3(V.tiles[r].xyz * 8 + l);
     float3 L = normalize(V.key_dir.xyz);
-    V.light[n] = float2(exp(-optical_depth(q, L)), exp(-optical_depth(q, float3(0.0, 0.0, 1.0))));
+    float j = jitter(uint(n), 7u);
+    V.light[n] = float4(exp(-optical_depth(q, L, j)), exp(-optical_depth(q, float3(0.0, 0.0, 1.0), j)),
+                        exp(-optical_depth(q, float3(0.0, 0.0, -1.0), j)), 0.0);
+    if (V.oct.z <= 0.0) return;
+    // the fire's glow: emission along the 6 axes and 8 diagonals, attenuated by the smoke between, averaged over
+    // the sphere (radiance from up to 16 voxels away, as a ray through the flame would see it)
+    float3 sum = float3(0.0);
+    float kod = V.misc.x * ext_grey() * V.org.w;  // optical depth per voxel per unit density
+    for (int d = 0; d < 14; d++) {
+        float3 dir = d < 6 ? float3(d == 0 ? 1 : (d == 1 ? -1 : 0), d == 2 ? 1 : (d == 3 ? -1 : 0),
+                                    d == 4 ? 1 : (d == 5 ? -1 : 0))
+                           : normalize(float3((d & 1) != 0 ? 1 : -1, (d & 2) != 0 ? 1 : -1, (d & 4) != 0 ? 1 : -1));
+        float tau = 0.0;
+        float3 acc = float3(0.0);
+        for (int s = 1; s <= 8; s++) {
+            float3 p = q + dir * (2.0 * float(s) - 1.0 + j);
+            int3 i = floor_div8(int3(floor(p + 0.5))) - V.lo.xyz;
+            if (any(i < 0) || any(i >= V.dim.xyz)) break;
+            Corners c = corners(p);
+            float3 em = emission(c);
+            float rho = read(c, 0);
+            // radiance the 2-voxel segment sends this way (its emission integrated with its own falloff, as the
+            // march does), seen through the smoke before it
+            float od = rho * kod * 2.0;
+            float len = 2.0 * V.org.w;
+            acc += exp(-tau) * (od > 1e-4 ? em * len * (1.0 - exp(-od)) / od : em * len);
+            tau += od;
+            if (tau > 6.0) break;
+        }
+        sum += acc;
+    }
+    V.glow[n] = float4(max(sum / 14.0, 0.0), 0.0);  // (deep red blackbody rows dip below 0 in blue)
 }
 
 float hg(float c, float g) {
@@ -175,9 +217,15 @@ float3 to_srgb(float3 c) {
     return select(c <= 0.0031308, c * 12.92, 1.055 * pow(c, 1.0 / 2.4) - 0.055);
 }
 
-uint hash(uint x) {
-    x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; x ^= x >> 16;
-    return x;
+// the flat views have no tone mapper: roll bright fire off above 0.8 instead of clipping it flat
+float3 soft_clip(float3 c) {
+    return select(c < 0.8, c, 0.8 + 0.2 * (1.0 - exp(-(c - 0.8) / 0.2)));
+}
+
+// interleaved gradient noise (Jimenez 2014): an even, blue-ish march start per pixel, moved each frame
+float ign(int2 p, float frame) {
+    float2 q = float2(p) + 5.588238 * frame;
+    return frac(52.9829189 * frac(0.06711056 * q.x + 0.00583715 * q.y));
 }
 
 // ray (o + t d, t in voxel units of length) against the leaf grid's box; returns (t0, t1)
@@ -220,13 +268,26 @@ void gas_march(uint3 tid : SV_DispatchThreadID) {
         t_scene = length(s4.xyz / s4.w - eye) / vs;
     }
     float t1 = min(tt.y, t_scene);
-    if (tt.x >= t1) return;
+    float jit = ign(p, V.misc.w);
+    float3 L = normalize(V.key_dir.xyz);
+    // the gas's shadow on the scene behind: its optical depth from the surface towards the key light
+    float shade = 1.0;
+    if (d01 < 1.0 && V.ground.w > 0.0) {
+        float3 qs = o + dir * t_scene;
+        float2 th = grid_hits(qs, L);
+        if (th.x < th.y) shade = 1.0 - V.ground.w * (1.0 - exp(-optical_depth(qs + L * th.x, L, jit)));
+    }
+    if (tt.x >= t1) {
+        if (shade < 1.0) {
+            float4 b0 = V.dst[p];
+            V.dst[p] = float4(V.mode == 0 ? b0.rgb * shade : to_srgb(to_linear(b0.rgb) * shade), b0.a);
+        }
+        return;
+    }
     float step = V.misc.z;
-    float jit = float(hash(uint(p.x) * 1973u + uint(p.y) * 9277u + asuint(V.misc.w)) & 0xffffu) / 65536.0;
     float t = tt.x + jit * step;
     float3 T = float3(1.0);
     float3 Ls = float3(0.0);
-    float3 L = normalize(V.key_dir.xyz);
     // cosine between the view ray and the direction to the light: looking into the light is forward scattering
     float cosv = dot(dir, L);
     float g = V.col.w;
@@ -246,11 +307,19 @@ void gas_march(uint3 tid : SV_DispatchThreadID) {
         if (rho > 1e-5 || any(em > 0.0)) {
             float3 st = rho * ext;
             float3 tr = exp(-st * ds);
-            float2 lt2 = read_light(c);
-            // the light's transmittance in octaves (extinction halved each time), each with its own phase lobe
-            float key = hg(cosv, g) * lt2.x + 0.5 * hg(cosv, 0.5 * g) * sqrt(lt2.x)
-                        + 0.25 * hg(cosv, 0.25 * g) * pow(lt2.x, 0.25);
-            float3 src = rho * V.col.rgb * (V.key_col.rgb * key + V.sky.rgb * lt2.y) + em;
+            float4 lt4 = read4(c, false);
+            // the light's transmittance in octaves (extinction and anisotropy halved each time, contribution
+            // a = min(albedo, 1/2) each time; Wrenninge 2013)
+            float key = 0.0, a = 1.0, b = 1.0;
+            for (int o8 = 0; o8 < int(V.oct.y); o8++) {
+                key += a * hg(cosv, b * g) * pow(lt4.x, b);
+                a *= V.oct.x;
+                b *= 0.5;
+            }
+            // the whole sphere's ambient: sky from above, the lit floor from below, octave-softened
+            float3 amb = 0.5 * V.sky.rgb * sqrt(lt4.y) + 0.5 * V.ground.rgb * sqrt(lt4.z);
+            float3 fire = V.oct.z > 0.0 ? read4(c, true).rgb : float3(0.0);
+            float3 src = rho * V.col.rgb * (V.key_col.rgb * key + amb + fire) + em;
             // integrate the source over the step with the step's own falloff (Hillaire 2016)
             float3 integ = select(st > 1e-6, src * (1.0 - tr) / max(st, 1e-6), src * ds);
             Ls += T * integ;
@@ -261,9 +330,9 @@ void gas_march(uint3 tid : SV_DispatchThreadID) {
     }
     float4 base = V.dst[p];
     if (V.mode == 0) {
-        V.dst[p] = float4(base.rgb * T + Ls, base.a);
+        V.dst[p] = float4(base.rgb * shade * T + Ls, base.a);
     } else {
-        float3 lin = to_linear(base.rgb) * T + Ls;
+        float3 lin = to_linear(base.rgb) * shade * T + soft_clip(Ls);
         V.dst[p] = float4(to_srgb(lin), base.a);
     }
 }

@@ -31,6 +31,20 @@ matches the film path tracer's mean colour within 3% (smoke) and its fire's peak
 and Color composite it over the sRGB frame; Lit over its linear HDR before AgX; Heatmap keeps per-voxel dots
 coloured by value. Rendered hands the gas to the film preview (the real-time core has no volumes).
 
+Two looks (`GasDomain.look`, `orrunrender.volume.GAS_LOOKS`): **smoke** (scattering colour 0.86, Houdini's warm
+absorption tint, single-scatter albedo ~0.92; the Gas Domain v3 and Pyro Preset v3 default) and **soot** (albedo
+0.5, the look before; Pyro's wreckage fire, thruster and explosion keep it). From the look judge's findings
+(judges/2026-12-17/smoke-volume/sola-look.md) the viewport lights the smoke from the whole sphere: the sky from
+above and the lit floor's bounce from below (floor albedo x (E_key cos + pi L_sky) / pi), each through its own
+transmittance; octave contribution `a = min(albedo, 1/2)` (4 octaves for bright smoke); a trilinear, jittered
+light march (nearest reads printed stripes); the fire's glow on the smoke round it (nearby emission along 14
+directions, attenuated, as Houdini's scatter field); the gas's shadow on the scene behind (the key light's share
+of the light, times one minus the gas's transmittance towards it); interleaved gradient noise for the march start
+and a soft roll-off of bright fire in the flat views. Against the film path tracer (48 px, 128 spp, sun + uniform
+sky): soot 5% brighter, smoke 4% brighter. Gates in `tests/app/test_vk_gas_volume.py`: smoke at least half the
+floor's radiance and 1.5x soot, the shadow takes the key's share off behind thick smoke, fire lights smoke it
+cannot be seen through. The Blender export (`blender_pyro.py`) still draws soot only.
+
 ### Turbulence and plume gates
 
 A grid-resolved hot column never mixes into the air: without a model only numerical diffusion spreads it, and

@@ -226,6 +226,9 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                                      help="Size of the turbulent swirls"),
         "drag": ParamSpec("Drag on bodies", "", 0.0, 100.0, 0.0, 3.0, 0.05, 2,
                           help="How hard the gas pushes bodies coupled two-way to it (1 = real air)"),
+        "look": ParamSpec("Look", choices=("smoke", "soot"),
+                          help="smoke: pale wood smoke or steam that light passes through (albedo 0.9); "
+                               "soot: dark smoke from oil or wreckage fires (albedo 0.5)"),
         "subgrid": ParamSpec("Subgrid turbulence", choices=("deardorff", "none"),
                              help="deardorff: heat and smoke mix into the air as in real turbulent plumes; "
                                   "none: only the grid mixes (hot columns rise without spreading)"),

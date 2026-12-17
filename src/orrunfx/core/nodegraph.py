@@ -556,8 +556,9 @@ def _sound_material(ctx, inputs, p):
 # -- smoke and fire ------------------------------------------------------------------------------
 _SIDES = {"ground": ("-z",), "open": (), "walls": ("-x", "+x", "-y", "+y", "-z")}
 # Measured flame temperatures of fires are 1300-1500 K (McCaffrey 1979; the 2200 K before is a premixed flame's)
+SOOT_PRESETS = {"wreckage_fire": "soot", "thruster": "soot", "explosion": "soot"}  # fuel-rich: black smoke
 FLAME_RISE = 1200.0  # K above ambient, new nodes from Gas Domain v3 / Pyro Preset v3
-_DOMAIN_PARAMS = {**{k: v for k, v in P.SPECS["gas_domain"].items() if k not in ("advection", "subgrid")},  # v1
+_DOMAIN_PARAMS = {**{k: v for k, v in P.SPECS["gas_domain"].items() if k not in ("advection", "subgrid", "look")},  # v1
                   "sides": ParamSpec("Closed sides", choices=tuple(_SIDES),
                                      help="ground: solid floor, open elsewhere; open: gas leaves on every side; "
                                           "walls: floor and four walls, open top")}
@@ -591,11 +592,11 @@ def _gas_domain_v2(ctx, inputs, p):
 
 
 @node("gas_domain", "Gas Domain", "source", "geometry", outputs=[OBJ_OUT], makes="gas_domain", version=3,
-      upgrade=lambda p: {**p, "subgrid": "deardorff"},
+      upgrade=lambda p: {**p, "subgrid": "deardorff", "look": "soot"},
       params={**_DOMAIN_PARAMS, "advection": P.SPECS["gas_domain"]["advection"],
-              "subgrid": P.SPECS["gas_domain"]["subgrid"]},
+              "subgrid": P.SPECS["gas_domain"]["subgrid"], "look": P.SPECS["gas_domain"]["look"]},
       defaults={**_DOMAIN_DEFAULTS, "sides": "ground", "advection": "conservative", "subgrid": "deardorff",
-                "max_temperature": FLAME_RISE})
+                "max_temperature": FLAME_RISE, "look": "smoke"})
 def _gas_domain_v3(ctx, inputs, p):
     """A box of air the gas solver fills with smoke, heat and fire (only busy parts cost memory). Runs on the
     sims' Vulkan device, any GPU (version 2 ran on Warp, NVIDIA or CPU), with Deardorff subgrid turbulence, so
@@ -638,7 +639,7 @@ _PYRO_DEFAULTS = {"preset": "campfire", "position": (0.0, 0.0, 0.0), "scale": 1.
       defaults=_PYRO_DEFAULTS,
       summary="A {preset} at {position:pos}, {scale}× size")
 def _pyro_preset(ctx, inputs, p, advection: str = "maccormack", engine: str = "warp", subgrid: str = "none",
-                 max_temperature: float | None = None):
+                 max_temperature: float | None = None, look: str = "soot"):
     """A ready-made smoke or fire setup: a gas domain named after the node and its sources (node.fire...).
     Wire it into a Gas Solver; tweak it by changing the preset's values or replacing it with Gas Domain and
     Gas Source nodes."""
@@ -646,7 +647,8 @@ def _pyro_preset(ctx, inputs, p, advection: str = "maccormack", engine: str = "w
 
     dom, sources = build(p["preset"], ctx.node_id, p["position"], p["scale"], p["detail"])
     dom = replace(dom, advection=advection, engine=engine, subgrid=subgrid,
-                  max_temperature=dom.max_temperature if max_temperature is None else max_temperature)
+                  max_temperature=dom.max_temperature if max_temperature is None else max_temperature,
+                  look=SOOT_PRESETS.get(p["preset"], look))
     if p["attach_to"]:
         sources = [replace(s, attach_to=p["attach_to"], center=tuple(c - o for c, o in zip(s.center, p["position"],
                                                                                             strict=True)))
@@ -672,7 +674,7 @@ def _pyro_preset_v3(ctx, inputs, p):
     Gas Source nodes. Runs on the sims' Vulkan device, any GPU (version 2 ran on Warp), with Deardorff subgrid
     turbulence so smoke mixes into the air as it rises."""
     return _pyro_preset(ctx, inputs, p, advection="conservative", engine="simkit", subgrid="deardorff",
-                        max_temperature=FLAME_RISE)
+                        max_temperature=FLAME_RISE, look="smoke")
 
 
 # -- MPM: sand, snow, mud (docs/MPM.md) -----------------------------------------------------------

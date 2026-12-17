@@ -236,7 +236,8 @@ class FilmPass:
             if vol is not None:
                 view_widget._gas_pass().draw(
                     enc, vol, self.t["comp"], self.t["depth"], (0, 0, W, H), np.linalg.inv(vk_p @ view), eye, L,
-                    self.key_col(), tuple((a + b) / 2 for a, b in zip(zen, hor, strict=True)), linear=True)
+                    self.key_col(), tuple((a + b) / 2 for a, b in zip(zen, hor, strict=True)), linear=True,
+                    floor=tuple(floor.base_color))
             # 4. the near glass over comp, then AgX into the widget's target
             if tank_model is not None:
                 R.begin_targets(enc, [self.t["comp"], self.t["nrm"]], self.t["depth"], load=True)
