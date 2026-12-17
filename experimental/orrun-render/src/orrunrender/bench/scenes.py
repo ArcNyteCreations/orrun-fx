@@ -107,6 +107,13 @@ PRINCIPLED_FURNACE = {
     "plastic": Principled(roughness=0.4),
     "coat": Principled(roughness=0.5, coat_weight=1.0, coat_roughness=0.2),
     "sheen": Principled(roughness=0.7, sheen_weight=1.0, sheen_roughness=0.5),
+    # OpenPBR additions: each keeps the sky's energy on a white sphere
+    "aniso_metal": Principled(metallic=1.0, roughness=0.6, anisotropy=0.8, anisotropy_axis=(0.0, 0.0, 1.0)),
+    "aniso_glass": Principled(transmission_weight=1.0, roughness=0.4, anisotropy=0.6, anisotropy_axis=(1.0, 0.0, 1.0)),
+    "eon": Principled(specular_ior_level=0.0, diffuse_roughness=1.0),
+    "film_metal": Principled(metallic=1.0, roughness=0.3, thin_film_weight=1.0, thin_film_thickness=0.4,
+                             thin_film_ior=1.5),
+    "coat_dark": Principled(roughness=0.5, coat_weight=1.0, coat_roughness=0.3, coat_darkening=1.0, openpbr=True),
 }
 
 
