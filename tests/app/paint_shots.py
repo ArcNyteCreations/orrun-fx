@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Paint on bricks P1 in the real app on a PC GPU (not collected by pytest; slang-render.yml gpu=any,
-cmd=tests/app/paint_shots.py).
+"""Paint on bricks P1 in the real app on a PC GPU (not collected by pytest; vk-viewport.yml
+script=paint, which installs the whole app).
 
 The real app window (Stage layout, 1920 x 1080) builds two scenes through the same commands an agent sends
 (``paint_*``, MCP group paint) and shows each in Rendered, then renders it with the final render (film mode):

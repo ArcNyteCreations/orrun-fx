@@ -34,4 +34,4 @@ material's anisotropy (0 included).
 
 - Fill layers only; UDIM and part-name masks of the package format are refused (use feature masks).
 - `paint` masks with stored values must match the sample count; on bricks paint with strokes instead.
-- Tests: `tests/paint` (lavapipe). Real-app shots: `tests/app/paint_shots.py` on the slang-render workflow.
+- Tests: `tests/paint` (lavapipe). Real-app shots: `tests/app/paint_shots.py` (vk-viewport workflow, script `paint`).
