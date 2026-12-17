@@ -54,6 +54,7 @@ def main() -> None:
     from orrunrender.scene import Camera, Scene
     from orrunrender.skin import PRESETS
     from orrunrender.slang.film import FilmRenderer
+    from orrunrender.display import to_display
     from splatchar.preview import write_png
 
     OUT.mkdir(exist_ok=True)
@@ -141,7 +142,9 @@ def main() -> None:
                 r.close()
         bad = int((~np.isfinite(raw)).sum())
         img = np.clip(np.nan_to_num(raw), 0.0, 1.0)
-        write_png(OUT / f"{name}.png", img)
+        # the renderer gives scene-linear light: show it through the app's view (AgX), as the viewport does. Rounds
+        # 1-10 wrote linear values straight into the PNG, which read dark and orange (sRGB gamma missing)
+        write_png(OUT / f"{name}.png", to_display(np.maximum(np.nan_to_num(raw), 0.0)))
         print(
             name,
             px,
@@ -158,7 +161,7 @@ def main() -> None:
         )
         _log_picture(name)
         if den is not None:
-            write_png(OUT / f"{name}_den.png", np.clip(np.nan_to_num(den), 0.0, 1.0))
+            write_png(OUT / f"{name}_den.png", to_display(np.maximum(np.nan_to_num(den), 0.0)))
             _log_picture(name + "_den")
 
     d = -(0.75 * w + 0.5 * v + 0.35 * u)
