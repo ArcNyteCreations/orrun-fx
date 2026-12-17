@@ -14,7 +14,8 @@ on:
       - experimental/orrun-render/src/orrunrender/slang/**
       - tests/app/vk_gate.py
       - .github/workflows/vk-viewport.yml
-  pull_request:  # same-repo PRs only (self-hosted runner), see the job's if
+  pull_request:  # same-repo PRs with the gpu label only (self-hosted runner, one 4090), see the job's if
+    types: [labeled, synchronize, opened, reopened]
     paths:
       - src/orrunfx/app/vk/**
       - src/orrunfx/app/stage/**
@@ -29,11 +30,11 @@ on:
         required: false
         default: ""
       script:
-        description: "vk_gate (the viewport gate) or textures (tests/app/textures_shots.py: textured import, full vs neural vs shape only, frame times)"
+        description: "vk_gate (the viewport gate), textures (tests/app/textures_shots.py: textured import, full vs neural vs shape only, frame times) or finals (tests/app/finals_shots.py: Render Image / Animation and Rendered's whole shot)"
         required: false
         default: vk_gate
         type: choice
-        options: [vk_gate, textures]
+        options: [vk_gate, textures, finals]
 
 permissions:
   contents: read
@@ -45,11 +46,11 @@ concurrency:
 
 jobs:
   gate:
-    if: github.repository == 'ArcNyteCreations/orrun-fx' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.repository == 'ArcNyteCreations/orrun-fx' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository && contains(github.event.pull_request.labels.*.name, 'gpu') && (github.event.action != 'labeled' || github.event.label.name == 'gpu'))
     # obelisk-2 runs in Tora's desktop session (packaging/runners/desktop-runner.ps1): the swapchain and the real
     # click need an interactive desktop, which a service (session 0) never has. Same PC and GPU as local-gpu.
     runs-on: [self-hosted, pc-ci]
-    timeout-minutes: 100  # textures: a Warp import of the helmet (~7 min) and a neural bake (~5 min) on top
+    timeout-minutes: 190  # up to 90 min waiting for the PC's GPU lock; textures: a Warp import of the helmet (~7 min) and a neural bake (~5 min) on top
     defaults:
       run:
         shell: bash
@@ -69,6 +70,13 @@ jobs:
           "$VPY" -m pip install -q -e ./packages/splatchar -e . -e experimental/orrun-render
           "$VPY" -m pip list 2>/dev/null | grep -i -E "slang|pyside|numpy|warp|manifold"
           echo "VPY=$VPY" >> "$GITHUB_ENV"
+      - name: Open Image Denoise (the oidn component; the film preview's denoiser, as in the installed app)
+        timeout-minutes: 10
+        run: for i in 1 2 3; do "$VPY" -m orrunfx.components.cli install oidn && break; [ "$i" = 3 ] && exit 1; sleep 20; done
+      - name: GPU lock (one GPU job at a time on the PC; its two runners share one 4090)
+        if: runner.os == 'Windows'
+        timeout-minutes: 95
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File packaging/runners/gpu-lock.ps1 -Acquire -TimeoutMin 90
       - name: Gate (swapchain, Rendered 1080p30, glass budget, real click) and pictures
         if: ${{ (inputs.script || 'vk_gate') == 'vk_gate' }}
         timeout-minutes: 15
@@ -77,6 +85,10 @@ jobs:
         if: ${{ inputs.script == 'textures' }}
         timeout-minutes: 60
         run: '"$VPY" tests/app/textures_shots.py "$GITHUB_WORKSPACE/vk-out"'
+      - name: Final renders in the real window (FINALS, review pictures as VK_SHOT lines)
+        if: ${{ inputs.script == 'finals' }}
+        timeout-minutes: 60
+        run: '"$VPY" tests/app/finals_shots.py "$GITHUB_WORKSPACE/vk-out"'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         if: always()
         with:
@@ -90,7 +102,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           PYTHONPATH: src
           STATE: ${{ job.status }}
-          CHECK: ${{ inputs.script == 'textures' && 'vk-textures' || 'vk-viewport' }}  # a textures run is not the gate
+          CHECK: ${{ inputs.script == 'textures' && 'vk-textures' || inputs.script == 'finals' && 'vk-finals' || 'vk-viewport' }}  # a textures run is not the gate
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}  # a PR run checks out its merge commit, which the PR never shows
         run: '"${VPY:-python3}" -m orrunfx.cloud.gpu_stamp --repo "${{ github.repository }}" --sha "${PR_HEAD:-$(git rev-parse HEAD)}" --check "$CHECK" --state "$STATE" --url "$RUN_URL" || true'

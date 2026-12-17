@@ -449,6 +449,23 @@ class RealtimeFrame:
         self._pass(enc, "display", src=2)
         self.frames += 1
 
+    def show_linear(self, enc, rgb: np.ndarray | None) -> None:
+        """Display a picture made elsewhere (the film preview's): (h, w, 3) linear Rec.709 at this frame's size,
+        through the same exposure and view transform. Recorded into ``enc`` (the upload is ordered with the frame).
+        None shows the one uploaded last again (no upload)."""
+        if rgb is None:
+            self._pass(enc, "display", src=2)
+            self.frames += 1
+            return
+        h, w = self.r.height, self.r.width
+        if rgb.shape[:2] != (h, w):
+            raise ValueError(f"picture {rgb.shape[:2]} is not the frame's {(h, w)}")
+        a = np.ones((h, w, 4), np.float32)
+        a[..., :3] = rgb
+        enc.upload_buffer_data(self.post_bufs["out"], 0, a.reshape(-1))
+        self._pass(enc, "display", src=2)
+        self.frames += 1
+
     def frame(self, seed: int | None = None) -> float:
         """Record and run one frame; returns its wall time in ms (CPU record + GPU, with a wait)."""
         t0 = time.perf_counter()

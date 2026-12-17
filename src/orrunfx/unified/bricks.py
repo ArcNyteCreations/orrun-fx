@@ -218,9 +218,16 @@ class Level:
     def ntiles(self) -> int:
         return int(_POP[self.facing].sum()) if len(self.facing) else 0
 
-    def find(self, b: np.ndarray) -> np.ndarray:
-        """Index of each brick coord (m, 3), -1 where the level has no such brick."""
+    def find(self, b: np.ndarray, use_native: bool | None = None) -> np.ndarray:
+        """Index of each brick coord (m, 3), -1 where the level has no such brick (the compiled core's
+        ``brick_rows`` gives the same answers)."""
         b = np.asarray(b, np.int64)
+        if native.wants("brick_rows", use_native) and b.ndim == 2 and b.shape[1] == 3:
+            core = native._core
+            assert core is not None
+            rows = core.brick_rows(np.ascontiguousarray(self.key, np.uint64), np.ascontiguousarray(b))
+            if rows is not None:  # None: keys not sorted (a level built by hand); numpy's answer then
+                return rows
         ok = ((b >= 0) & (b < 1 << 21)).all(1)
         k = morton(np.where(ok[:, None], b, 0))
         i = np.searchsorted(self.key, k)

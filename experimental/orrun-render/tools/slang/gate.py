@@ -7,7 +7,8 @@
 - compile: cold compile of the whole renderer to its first frame < 60 s
 - ntc: the neural texture tier on the helmet-map store (bench.py ntc; NTC_GATE, from run 49743631358 with headroom):
   quality over half-resolution tiles and absolute floors, bytes a texel, FLIP against full tiles (FR1 and film),
-  1080p speed against full tiles, the plain-loop decoder renders, the bake's time"""
+  1080p speed against full tiles, the plain-loop decoder renders, the bake's time
+- fr7 (when the report has it): orrunrender.bench.fr7.gate, the FR7 hero and finger macro bars"""
 from __future__ import annotations
 
 import json
@@ -85,6 +86,12 @@ def main() -> int:
         bad.append(f"compile: cold {cold} s (>= 60)")
     if "ntc" in rep:
         bad += ntc_gate(rep["ntc"])
+    if "fr7" in rep:  # orrunrender.bench.fr7: hero props + scene memory, finger skin and vellus (PRE_RELEASE 2.7)
+        from orrunrender.bench.fr7 import gate as fr7_gate
+
+        fr7 = rep["fr7"]
+        bad += [f"fr7: {b}" for b in (fr7_gate(fr7) if isinstance(fr7, dict) and "error" not in fr7
+                                      else [str(fr7.get("error") if isinstance(fr7, dict) else fr7)])]
     for b in bad:
         print("GATE FAIL", b)
     inst = (speeds.get("instanced_10000_1080p") or {}).get("vulkan_ms_per_spp")

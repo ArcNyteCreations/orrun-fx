@@ -7,8 +7,8 @@ Render never imports the app (it stays separate until it is promoted).
 
 What maps today: every material input Orrun Render's Principled BSDF has (``orrunrender.principled``),
 subsurface (weight, Radius x Scale), emission (colour x strength), the working space (ACEScg colours are
-converted to linear Rec.709, the renderer's space), a constant world and the lamps (sun, point, spot,
-area, as ``orrunrender.scene.Lamp``: Blender's units). Not yet: gradient/HDRI worlds; ``apply_look``
+converted to linear Rec.709, the renderer's space), a constant or gradient world and the lamps (sun, point, spot,
+area, as ``orrunrender.scene.Lamp``: Blender's units). Not yet: HDRI worlds; ``apply_look``
 lists what it skipped.
 """
 
@@ -20,7 +20,7 @@ from dataclasses import asdict, is_dataclass
 import numpy as np
 
 from .principled import Principled
-from .scene import Gaussians, Lamp, Material, Scene, quat_shining
+from .scene import Gaussians, Lamp, Material, Scene, Sky, quat_shining
 
 # orrunfx.look.REC709_TO_ACESCG (Bradford D65 -> D60), inverted here to bring ACEScg colours back
 _REC709_TO_ACESCG = np.array([[0.613097, 0.339523, 0.047379],
@@ -112,11 +112,16 @@ def apply_look(scene: Scene, look, names: list[str] | None = None) -> tuple[dict
         scene.materials.append(material_from_look({**src, "name": name}, space))
         index[name] = len(scene.materials) - 1
     w = d.get("world") or {}
-    if w.get("kind", "const") == "const":
-        scene.environment = tuple(c * float(w.get("strength", 1.0))
-                                  for c in _rgb(w.get("color", (0.05, 0.05, 0.05)), space))
+    kind = w.get("kind", "const")
+    strength = float(w.get("strength", 1.0))
+    if kind == "const":
+        scene.environment = tuple(c * strength for c in _rgb(w.get("color", (0.05, 0.05, 0.05)), space))
+    elif kind == "gradient":
+        scene.sky = Sky(*(tuple(c * strength for c in _rgb(w.get(k, (0.2, 0.2, 0.2)), space))
+                          for k in ("zenith", "horizon", "ground")))
+        scene.environment = scene.sky.average()  # what reads only a constant world (none in the Slang renderer)
     else:
-        notes.append(f"world {w.get('kind')!r}: not supported yet; environment left unchanged")
+        notes.append(f"world {kind!r}: not supported yet; environment left unchanged")
     for li in d.get("lights", []) or []:
         scene.lamps.append(lamp_from_look(li, space))
     if float(d.get("exposure", 0.0)) != 0.0:

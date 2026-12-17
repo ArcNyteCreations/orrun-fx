@@ -7,7 +7,7 @@ The real app window (Stage layout) with the viewport at 1920 x 1080 device pixel
 - 1080p30: Rendered (Orrun Render's Slang real-time path tracing of a field) under 33.3 ms of GPU per frame;
   Solid and Lit are reported;
 - glass: the Stage's GPU glass (blur, probe, shapes, widget pictures) within ``glass_tokens.BUDGET_MS`` at working
-  clocks: in frame while Rendered keeps the GPU busy, and composed back to back in every view;
+  clocks, composed back to back in every view (the in-frame cost under Rendered is reported, not gated: issue 514);
 - clicks: a real mouse click (Windows SendInput) on a view-mode button over the native window reaches the button
   (needs an unlocked interactive desktop on the runner; reported when there is none);
 - the screen: a grab of the screen matches the off-screen picture (reported, not gated: a flip-model swapchain may
@@ -155,12 +155,43 @@ def main(out: Path) -> int:
         pump(0.5)
         shot("field-solid")
         if "rendered" in [b for b in getattr(win.stage, "view_buttons", {})]:
+            vp.set_film_preview(False)  # the real-time frames are what's timed
             mode("rendered")
             pump(1.0)
             rep["rendered"] = frames(5.0)
             rep["rendered"]["glass_inline_ms"] = inline(5.0)
             rep["rendered"]["glass_warm_ms"] = _r(vp.bench_glass())
             shot("field-rendered")
+            # the film preview: the still view refines into film mode's denoised picture (its own process)
+            vp.set_film_preview(True)
+            t0 = time.perf_counter()
+
+            def refine(spp: int, budget: float) -> dict:
+                info = None
+                while time.perf_counter() - t0 < budget:
+                    vp.request_frame()
+                    pump(0.05)
+                    app.processEvents()
+                    info = getattr(getattr(vp, "_rendered", None), "info", None)
+                    if info is not None and info.film_spp >= spp:
+                        break
+                sv = getattr(getattr(vp, "_rendered", None), "sv", None)
+                film = getattr(sv, "film", None)
+                return {"spp": getattr(info, "film_spp", 0), "s": round(time.perf_counter() - t0, 1),
+                        "status": getattr(film, "status", "none"),
+                        "worker": {k: round(v, 2) for k, v in getattr(film, "timings", {}).items()}}
+
+            rep["film_preview"] = refine(8, 180.0)
+            shot("field-film")
+            # a later, cleaner step of the same preview for the owner's review (no gate on it)
+            rep["film_preview"]["later"] = refine(64, float(rep["film_preview"]["s"]) + 90.0)
+            shot("field-film-later")
+            # a second start (a new worker, its shaders now in the shader cache): how soon the first picture comes
+            vp.set_film_preview(False)
+            pump(0.5)
+            vp.set_film_preview(True)
+            t0 = time.perf_counter()
+            rep["film_preview"]["restart"] = refine(1, 120.0)
         else:
             rep["rendered"] = {"error": "Rendered not offered"}
     else:
@@ -182,16 +213,7 @@ def main(out: Path) -> int:
     except Exception as exc:  # noqa: BLE001
         rep["screen_vs_offscreen_mean_abs"] = f"{type(exc).__name__}: {exc}"
     vp.timing = False
-    gates = {
-        "swapchain": rep["present_mode"] == "swapchain",
-        "rendered_1080p30": isinstance(rep.get("rendered"), dict) and (rep["rendered"].get("scene_ms") or 1e9) <= 33.3,
-        # the glass's work at working clocks: in frame while Rendered keeps the GPU busy, and composed back to back
-        # in every view after 200 untimed composes ramp the clocks (an idle GPU runs light views at its lowest clock)
-        "glass_budget": _le(rep.get("rendered", {}).get("glass_inline_ms"), GT.BUDGET_MS)
-        and all(_le(rep[k].get("glass_warm_ms"), GT.BUDGET_MS)
-                for k in ("solid", "lit", "rendered") if "error" not in rep.get(k, {})),
-        "click_reaches_widget": rep["click"].get("ok") is True,
-    }
+    gates = _gates(rep, GT.BUDGET_MS)
     rep["gates"] = gates
     print("VK_GATE " + json.dumps(rep))
     (out / "report.json").write_text(json.dumps(rep, indent=2))
@@ -218,6 +240,27 @@ def _diff(a, b) -> float:
         return x[:, : i.width() * 3].astype(float)
 
     return round(float(np.abs(arr(a) - arr(b)).mean()), 2)
+
+
+def _gates(rep: dict, budget_ms: float) -> dict:
+    """The gate verdicts from a report. The glass budget is judged on the warm, back-to-back composes (best of 3
+    after 200 untimed ones, in every view): the glass's own GPU work. The in-frame number (Rendered frames with and
+    without the glass, difference of medians) stays in the report, with a warning when over budget, but doesn't
+    gate: the PC's one 4090 also serves other jobs and the owner's own renders, and another process's work on the
+    GPU lands in whole-frame times (1.2-2.4 ms seen while warm stayed 0.06 ms; issue 514)."""
+    inline = rep.get("rendered", {}).get("glass_inline_ms")
+    if inline is not None and inline > budget_ms:
+        print(f"::warning::vk-viewport: glass in frame {inline} ms > {budget_ms} ms (whole-frame difference; "
+              "another GPU job running alongside inflates it; warm composes gate the budget)")
+    return {
+        "swapchain": rep["present_mode"] == "swapchain",
+        "rendered_1080p30": isinstance(rep.get("rendered"), dict) and (rep["rendered"].get("scene_ms") or 1e9) <= 33.3,
+        "glass_budget": all(_le(rep[k].get("glass_warm_ms"), budget_ms)
+                            for k in ("solid", "lit", "rendered") if "error" not in rep.get(k, {})),
+        "click_reaches_widget": rep["click"].get("ok") is True,
+        "film_preview_refines": "error" in rep.get("rendered", {"error": 1})
+        or rep.get("film_preview", {}).get("spp", 0) >= 8,
+    }
 
 
 def _le(v, limit: float) -> bool:

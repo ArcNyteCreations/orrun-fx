@@ -48,6 +48,24 @@ class Settings:
 
 
 @dataclass
+class RenderSettings:
+    """Final renders (Render Image / Render Animation, MCP ``render_final``; docs/RENDERING.md): resolution, samples
+    a pixel, Open Image Denoise, RGB or spectral, bounces, the output path (``#`` = frame number, Blender style; an
+    ``.exr`` gets the multilayer passes and a ``.png`` the display picture beside it) and the camera (None: the
+    viewport's view in the app, a framing view headless). Never part of the simulation (format 12)."""
+
+    width: int = 1920
+    height: int = 1080
+    spp: int = 256
+    denoise: bool = True
+    spectral: bool = False
+    max_bounces: int = 8
+    seed: int = 0
+    output: str = "renders/shot_####.exr"
+    camera: dict | None = None  # {"eye": [x, y, z], "target": [x, y, z], "fov": vertical degrees}
+
+
+@dataclass
 class Tank:
     """Axis-aligned open-top container: floor plus four walls.
 
@@ -633,6 +651,16 @@ class GasDomain:
     # how smoke, heat and fuel are carried: "conservative" keeps their mass exactly (finite volume);
     # "maccormack" is the backtrace scenes before format 6 used (it loses mass where gas speeds up or piles up)
     advection: str = "conservative"
+    # which GPU engine runs it: "simkit" (Slang on Vulkan, any GPU) or "warp" (the Warp engine scenes before
+    # format 11 used; kept so they bake as saved, until the off-Warp plan retires it)
+    engine: str = "simkit"
+    # subgrid turbulence: "deardorff" mixes heat and smoke into the air the way real turbulent plumes do (eddy
+    # viscosity as FDS, NIST SP 1018; Gas Domain version 3's default); "none" = the grid's own mixing only (older
+    # scenes: hot columns rise without spreading). Simkit engine only.
+    subgrid: str = "none"
+    # how the smoke is drawn: "soot" (dark, albedo 0.5: the look before Gas Domain version 3) or "smoke" (wood
+    # smoke and steam, albedo ~0.9; version 3's default). orrunrender.volume.GAS_LOOKS
+    look: str = "soot"
     solver: str = "gas"
 
 
@@ -662,6 +690,11 @@ class GasSource:
     start: int = 0
     end: int = -1
     attach_to: str = ""
+    # heat poured in evenly over the shape [kW] (a fire's or heater's heat release rate), on top of ``temperature``
+    heat_release: float = 0.0
+    # horizontal swirl at the source, as a fraction of its speed (push, else sqrt(g D*) of its heat release):
+    # breaks the column into a turbulent plume (0.1-0.2 is typical of real fires)
+    inflow_turbulence: float = 0.0
     solver: str = "gas"
 
 
@@ -800,6 +833,8 @@ class Scene:
     # Brick objects (docs/BRICK_EDITS.md): {"name", "store": "sha256:<hex>"}; the stores are saved next to the
     # scene file by content hash (unified/genstore.py), never inline.
     bricks: list[dict[str, str]] = field(default_factory=list)
+    # Final render settings (format 12)
+    render: RenderSettings = field(default_factory=RenderSettings)
     # The procedural node graph this scene is cooked from (see core/nodegraph.py), as plain data.
     # When present it is the source of truth: tank, objects and coupling above are its cooked result.
     graph: dict[str, Any] | None = None
@@ -901,6 +936,7 @@ class Scene:
             markers=[dict(m) for m in data.get("markers", [])],
             node_layout={k: list(v) for k, v in data.get("node_layout", {}).items()},
             bricks=[dict(b) if isinstance(b, dict) else b for b in data.get("bricks", [])],
+            render=render_settings_from_dict(data.get("render") or {}),
             graph=json.loads(json.dumps(data["graph"])) if data.get("graph") else None,
         )
 
@@ -923,6 +959,14 @@ class Scene:
 
 
 _FIELDS: dict[type, tuple[str, ...]] = {}
+
+
+def render_settings_from_dict(d: dict) -> RenderSettings:
+    d = dict(d)
+    cam = d.get("camera")
+    if isinstance(cam, dict):
+        d["camera"] = {k: (list(v) if isinstance(v, (list, tuple)) else v) for k, v in cam.items()}
+    return RenderSettings(**d)
 
 
 def _plain(v):

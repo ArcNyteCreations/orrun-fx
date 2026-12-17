@@ -68,8 +68,8 @@ struct FilmFrame
 {
     float4 cam_pos;    // w: tan(fov / 2)
     float4 cam_right;
-    float4 cam_up;
-    float4 cam_fwd;
+    float4 cam_up;     // w: thin-lens radius (0 = pinhole)
+    float4 cam_fwd;    // w: focus distance along the view axis
     float4 env;
     int width;
     int height;
@@ -203,6 +203,7 @@ bool mat_emits(int m)
 Col lamp_le_c(LampSample ls, float4 lam)
 {
 #if FEAT_SPEC
+    if (ls.m == -2) return env_emit4(lam, ls.wi);
     if (ls.m < 0) return sun_emit4(lam);
     return mat_emit4(ls.m, lam) * ls.f;
 #else
@@ -253,6 +254,21 @@ bool roulette(inout Col beta, inout uint rng, int bounce)
 // The path's states. Every scene ray (path, shadow, subsurface step) is traced at ONE call site at the top of the
 // loop: the driver inlines each call site, and the trace (brick walk, relief, hero bands) is most of the kernel. The
 // states run render.py's bounce body in its order, so the sample streams stay the Warp renderer's.
+#ifndef RELIEF_RAYS
+#define RELIEF_RAYS 15
+#endif
+#ifndef RELIEF_WALK_STEPS
+#define RELIEF_WALK_STEPS 8
+#endif
+#ifndef RELIEF_WALK_BISECT
+#define RELIEF_WALK_BISECT 6
+#endif
+#ifndef RELIEF_WALK_PARTS
+#define RELIEF_WALK_PARTS 3
+#endif
+#ifndef RELIEF_LOD_RAYS
+#define RELIEF_LOD_RAYS 8
+#endif
 static const int ST_PATH = 0;     // a path ray came back: lamps crossed, volume, miss, emission, shading
 static const int ST_NEE = 1;      // a shadow ray came back (or none was needed): add the light, then nee_next
 static const int ST_SSS_IN = 2;   // (no ray) maybe enter the surface: subsurface walk
@@ -274,11 +290,12 @@ void film_main(uint3 tid: SV_DispatchThreadID)
     int px = pix % width;
     int py = pix / width;
     int npix = width * height * R.g_use_passes;
+    int gpix = width * height;  // the guides' normal half (R.g_guide)
     float aspect = float(height) / float(width);
     float tan_half = fr.cam_pos.w;
     LampInfo la = R.g_lamps[0];
     int n_lights = la.n_lights;
-    bool any_light = n_lights > 0 || la.sun_on != 0;
+    bool any_light = n_lights > 0 || la.sun_on != 0 || la.env_dim.x != 0;
     int last = fr.max_bounces + 1;
     float3 total = float3(0.0);
     for (int s = 0; s < fr.n_samples; s++)
@@ -290,6 +307,11 @@ void film_main(uint3 tid: SV_DispatchThreadID)
         float sy = 1.0 - (float(py) + cs.y) / float(height) * 2.0;
         float3 d = normalize(fr.cam_fwd.xyz + fr.cam_right.xyz * (sx * tan_half) + fr.cam_up.xyz * (sy * tan_half * aspect));
         float3 o = fr.cam_pos.xyz;
+        if (fr.cam_up.w > 0.0)  // depth of field: a point on the lens (its own sample stream)
+        {
+            float4 lu = sample4(si, stream_seed(pix, fr.seed, 977));
+            thin_lens(o, d, fr.cam_fwd.xyz, fr.cam_right.xyz, fr.cam_up.xyz, fr.cam_up.w, fr.cam_fwd.w, lu.x, lu.y);
+        }
         float4 lam = float4(0.0);
 #if FEAT_SPEC
         float u0 = cs.z;
@@ -354,7 +376,19 @@ void film_main(uint3 tid: SV_DispatchThreadID)
         for (int it = 0; alive && it < (fr.max_bounces + 2) * (SSS_MAX_STEPS + 8); it++)
         {
             Hit q = hit_none(rtmax);
-            if (trace) q = scene_query(ro, rdir, rtmin, rtmax, rshadow);
+            if (trace)
+            {
+                // the relief this ray sees (field.slang), by its kind (1 camera, 2 bounce, 4 shadow, 8 subsurface step):
+                // subsurface steps march only ridges and creases, coarser (grown fingertip on a 4090: 0.73 -> 0.53
+                // s/spp, furrow contrast and picture unchanged at 256 spp; without relief there the furrows lose 21%)
+                int rk = st == ST_NEE ? 4 : (st == ST_SSS ? 8 : (bounce == 0 ? 1 : 2));
+                g_relief_on = (RELIEF_RAYS & rk) != 0 ? 1 : 0;
+                g_relief_lod = (RELIEF_LOD_RAYS & rk) != 0 ? 1 : 0;
+                g_relief_steps = rk == 8 ? RELIEF_WALK_STEPS : RECIPE_STEPS;
+                g_relief_bisect = rk == 8 ? RELIEF_WALK_BISECT : 16;
+                g_relief_parts = rk == 8 ? RELIEF_WALK_PARTS : 3;
+                q = scene_query(ro, rdir, rtmin, rtmax, rshadow);
+            }
             trace = false;
             bool next_path = false;  // set: continue the path from (o, d) at the next bounce
             if (st == ST_PATH) thin_hit = 0;
@@ -470,10 +504,11 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                 if (st == ST_PATH && h.kind == 0)
                 {
 #if FEAT_SPEC
-                    Col c = beta * env_emit4(lam);
+                    Col c = beta * env_emit4(lam, d);
 #else
-                    Col c = beta * fr.env.xyz;
+                    Col c = beta * (la.env_dim.x != 0 ? env_map_rgb(d) : sky_rgb(d, fr.env.xyz));
 #endif
+                    if (la.env_dim.x != 0) c = c * env_mis(bounce, pdf_bsdf, d);
                     radiance += c;
                     deposit_c(c, lam, bounce, PASS_ENV, la.env_lg, pw_d, pw_g, pix, npix);
 #if FEAT_LAMPS
@@ -541,6 +576,19 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                     origin = x + ng * RAY_EPS;
                     force_sss = 0;
                     st = ST_SSS_IN;
+#if !FEAT_SPEC
+                    int guide = bounce == 0 ? R.g_use_guides : 0;  // the denoiser's guides (film.py guides=True)
+#if FEAT_MAT
+                    if (guide != 0 && R.g_mat_pidx[m] < 0) guide = 2;
+#else
+                    if (guide != 0) guide = 2;
+#endif
+                    if (guide == 2)
+                    {
+                        R.g_guide[pix] = R.g_guide[pix] + float4(albedo, 1.0);
+                        R.g_guide[gpix + pix] = R.g_guide[gpix + pix] + float4(n, 0.0);
+                    }
+#endif
 #if FEAT_MAT
                     int pid = R.g_mat_pidx[m];
                     if (pid >= 0)
@@ -560,6 +608,13 @@ void film_main(uint3 tid: SV_DispatchThreadID)
 #else
                         cl = closures_setup(pm, c4(albedo), R.g_p_spec[pid], R.g_p_coat[pid], R.g_p_sheen[pid], sssw, n,
                                             -d, back);
+#endif
+#if !FEAT_SPEC
+                        if (guide != 0)
+                        {
+                            R.g_guide[pix] = R.g_guide[pix] + float4(cl.col_d.xyz + cl.col_g.xyz + cl.col_t.xyz, 1.0);
+                            R.g_guide[gpix + pix] = R.g_guide[gpix + pix] + float4(n, 0.0);
+                        }
 #endif
                         cl.thin = thin_hit;
                         n_pick = pm.transmission > 0.0 ? float3(0.0) : n;
@@ -730,7 +785,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                 skb = R.g_mat_skb[m].xyz;
                 if (h.kind == 3 && skb.z > 0.0)  // FR6: per-surface skin from the store's skin tiles
                 {
-                    fs.fp = h.t * R.g_px_angle / R.g_mm_unit;  // C2: by the ray's own distance, as the march
+                    fs.fp = relief_fp(h.t);  // C2: the footprint the march used
                     ska = shade_skin_a(fs, ska);
                     skb = shade_skin_b(fs, skb);
                 }

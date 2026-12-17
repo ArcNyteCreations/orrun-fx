@@ -226,7 +226,7 @@ def _hair_curves(bpy, st):
         rows = np.repeat(st.hair, st.counts - 1, axis=0)
         sizes = [2] * len(a)
     else:
-        pts, rad, rows, sizes = st.points, 0.5 * st.widths, st.hair, list(st.counts)
+        pts, rad, rows, sizes = st.points, 0.5 * st.widths, st.hair, [int(c) for c in st.counts]
     cv = bpy.data.hair_curves.new("orrun_hair")
     cv.add_curves(sizes)  # Blender's hair curves are Catmull-Rom (a two-point one is straight)
     cv.position_data.foreach_set("vector", np.asarray(pts, np.float32).ravel())

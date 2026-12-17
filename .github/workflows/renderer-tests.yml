@@ -50,8 +50,13 @@ jobs:
             mesa-vulkan-drivers libvulkan1  # lavapipe: the Slang renderer's software fallback (tests/test_slang.py)
           python -m pip install -q -U pip
           python -m pip install -q -e ".[dev,bench]"
+      - name: Open Image Denoise (the oidn component; film mode's denoiser test)
+        env:
+          PYTHONPATH: ${{ github.workspace }}/src
+        run: for i in 1 2 3; do python -m orrunfx.components.cli install oidn && break; [ "$i" = 3 ] && exit 1; sleep 20; done
       - name: Tests
         env:
           # the Slang renderer builds the shared brick page table with orrunfx.unified.layout (docs/BRICK_LAYOUT.md)
           PYTHONPATH: ${{ github.workspace }}/src
+          ORRUNFX_REQUIRE_OIDN: "1"  # the step above installed it: film mode's denoiser test must not skip
         run: python -m pytest -q -p no:cacheprovider --durations=10 --timeout=600 --timeout-method=thread ${{ matrix.select }}

@@ -106,6 +106,7 @@ class Link:
             "viewport.msaa": lambda v: self._film(msaa=v), "viewport.shadow_size": lambda v: self._film(shadow=v),
             "viewport.supersample": self._supersample,
             "viewport.textures": self._textures, "viewport.texture_budget": self._textures,
+            "viewport.film_preview": self._film_preview,
             "viewport.vsync": lambda v: None,  # before_app: needs a new GL context
             "viewport.start_shading": self._start_shading, "viewport.fov": self._fov,
             "viewport.grid": lambda v: window.viewport.set_display("grid", v),
@@ -251,6 +252,11 @@ class Link:
         set_t = getattr(self.w.viewport, "set_textures", None)
         if set_t is not None:  # the Vulkan view's Rendered mode (Orrun Render's surface tiles)
             set_t(self.prefs.get("viewport.textures"), int(self.prefs.get("viewport.texture_budget")) << 20)
+
+    def _film_preview(self, on: bool) -> None:
+        set_f = getattr(self.w.viewport, "set_film_preview", None)
+        if set_f is not None:  # the Vulkan view's Rendered mode
+            set_f(bool(on))
 
     def _supersample(self, on: bool) -> None:
         look = getattr(self.w.viewport, "film_look", None)  # the Vulkan view keeps its own

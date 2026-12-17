@@ -29,13 +29,14 @@ PASS_NAMES = ("emit", "env", "diff_direct", "diff_indirect", "gloss_direct", "gl
 LAMP_DT = np.dtype([("sun_dir", "<f4", 4), ("sun_rgb", "<f4", 4), ("sun_spec", "<f4", 4), ("sun_on", "<i4"),
                     ("sun_lg", "<i4"), ("sun_kind", "<i4"), ("n_lamp_tris", "<i4"), ("lamp_base", "<i4"),
                     ("n_lights", "<i4"), ("p_sun", "<f4"), ("env_lg", "<i4"), ("lt_depth", "<i4"),
-                    ("env_kind", "<i4"), ("pad", "<i4", 2)])
+                    ("env_kind", "<i4"), ("p_env", "<f4"), ("pad", "<i4"), ("env_rot", "<f4", 4),
+                    ("env_dim", "<i4", 4)])
 VOL_DT = np.dtype([(k, "<f4", 4) for k in ("org",)] + [("lo", "<i4", 4), ("dim", "<i4", 4)]
                   + [(k, "<f4", 4) for k in ("col", "kab", "col_c", "sac_c", "tint", "tint_c")])
 HERO_DT = np.dtype([(k, "<f4", 4) for k in ("clo", "chi", "org", "wlo", "whi")]
                    + [("priority", "<i4"), ("pad0", "<i4"), ("pad1", "<i4"), ("pad2", "<i4")])
 STORELV_DT = np.dtype([("t0", "<i4", 4), ("t1", "<i4", 4), ("cl0", "<i4", 4), ("cl1", "<i4", 4), ("info", "<f4", 4)])
-assert LAMP_DT.itemsize == 96 and VOL_DT.itemsize == 144 and HERO_DT.itemsize == 96 and STORELV_DT.itemsize == 80
+assert LAMP_DT.itemsize == 128 and VOL_DT.itemsize == 144 and HERO_DT.itemsize == 96 and STORELV_DT.itemsize == 80
 
 
 def empty_arrays() -> dict[str, np.ndarray]:
@@ -67,8 +68,11 @@ def empty_arrays() -> dict[str, np.ndarray]:
         "g_vol_dens": np.zeros(1, np.float32), "g_vol_temp": np.zeros(1, np.float32),
         "g_vol_flame": np.zeros(1, np.float32), "g_bb_tab": np.zeros((2, 4), np.float32),
         "g_cmf": np.zeros((2, 4), np.float32), "g_d65": np.zeros(2, np.float32),
-        "g_mat_refl": f4, "g_mat_sss_rc": f4, "g_env_spec": f4, "g_tex_coef": f4, "g_sp": np.zeros((6, 4), np.float32),
-        "g_passes": np.zeros((1, 4), np.float32), "g_lg": np.zeros((1, 4), np.float32),
+        "g_mat_refl": f4, "g_mat_sss_rc": f4, "g_env_spec": np.zeros((4, 4), np.float32), "g_tex_coef": f4,
+        "g_sp": np.zeros((6, 4), np.float32),
+        "g_passes": np.zeros((1, 4), np.float32), "g_lg": np.zeros((1, 4), np.float32), "g_guide": np.zeros((1, 4), np.float32),
+        "g_sky": np.zeros((4, 4), np.float32),
+        "g_env_tex": f4, "g_env_marg": np.zeros(2, np.float32), "g_env_cond": np.zeros(2, np.float32),
     }
 
 
@@ -111,16 +115,24 @@ def _tri_blas(device, verts: np.ndarray, tris: np.ndarray):
     return _build(device, d, spy.AccelerationStructureKind.bottom_level), [vb, ib]
 
 
+class RenderAborted(RuntimeError):
+    """FilmRenderer.abort said stop during a sliced render."""
+
+
 class FilmRenderer(SlangRenderer):
     """``Renderer``'s film path on Slang. ``passes``: light passes and light groups (``light_passes``,
     ``light_group_images``), as ``Renderer(passes=True)``."""
 
     def __init__(self, scene, api: str = "vulkan", device=None, passes: bool = False, spectral: bool = False,
+                 guides: bool = False,
                  field_normals: str = "smooth", field_seam: float | None = None, field_ao: bool = False,
                  field_filter: str | None = None, textures: str = "full", texture_budget: int | None = None,
                  ntc_settings=None, log=lambda _s: None):
         self.spectral = bool(spectral)  # hero wavelengths, XYZ out (render_spectral_kernel)
         self.use_passes = int(bool(passes))
+        # the denoiser's guides from the film samples' own first hits (no separate first-hit program to compile, as the
+        # progressive preview wants); off for spectral renders
+        self.use_guides = int(bool(guides) and not spectral)
         self._src = scene
         geo = scene.with_lamp_geometry()
         self._geo = geo
@@ -233,6 +245,7 @@ class FilmRenderer(SlangRenderer):
         lamps["lt_depth"] = getattr(self, "lt_depth", 0)
         lamps["p_sun"] = 0.5 if self.n_lights > 0 else 1.0
         lamps["env_lg"] = int(gidx.get(scene.environment_lightgroup, -1))
+        self._env_map(scene, a, lamps)
         self.has_lamps = bool(geo.one_sided or geo.sun is not None)
         self.has_sss = bool((sss[:, 0] > 0).any() or (skb[:, 2] > 0).any())
         self.has_mat = any(m.bsdf is not None for m in ms)
@@ -246,13 +259,42 @@ class FilmRenderer(SlangRenderer):
         if self.use_passes:
             a["g_passes"] = np.zeros((len(PASS_NAMES) * npix, 4), np.float32)
             a["g_lg"] = np.zeros((max(self.n_groups, 1) * npix, 4), np.float32)
+        if self.use_guides:
+            a["g_guide"] = np.zeros((2 * npix, 4), np.float32)
         arrays.update(a)
         cam = scene.camera
         self._px = 2.0 * math.tan(math.radians(cam.fov_deg) / 2) / max(int(cam.width), 1)
         thin = any(m.bsdf is not None and m.bsdf.thin_walled and m.bsdf.transmission_weight > 0
                    for m in scene.materials)
-        self._flags = {"g_n_hero": self.n_hero, "g_use_passes": self.use_passes, "g_px_angle": self._px,
+        self._flags = {"g_n_hero": self.n_hero, "g_use_passes": self.use_passes, "g_use_guides": self.use_guides,
+                       "g_px_angle": self._px,
                        "g_thin": int(thin)}
+
+    def _env_map(self, scene, a: dict, lamps) -> None:
+        """The HDRI world (scene.EnvMap): texels bottom-up with their sampling density, the marginal and conditional
+        CDFs (orrunrender.envmap.distribution), and NEE's chance of picking it: all of it without other lights, half
+        with them (pbrt-v4's uniform light sampler between the map and the rest)."""
+        em = getattr(scene, "env_map", None)
+        if em is None:
+            return
+        from .. import envmap
+
+        rows = np.ascontiguousarray(em.image[::-1], np.float32)
+        h, w = rows.shape[:2]
+        dens, marg, cond = envmap.distribution(em.image)
+        tex = np.empty((h * w, 4), np.float32)
+        tex[:, :3] = rows.reshape(-1, 3)
+        tex[:, 3] = dens.reshape(-1)
+        a["g_env_tex"], a["g_env_marg"], a["g_env_cond"] = tex, marg, cond.reshape(-1)
+        rot = math.radians(em.rotation_deg)
+        lamps["env_rot"] = (math.cos(rot), math.sin(rot), float(em.strength), 0.0)
+        lamps["env_dim"] = (1, w, h, 0)
+        others = self.n_lights > 0 or bool(lamps["sun_on"][0])
+        lamps["p_env"] = (0.5 if others else 1.0) if self.env_nee else 0.0
+        self.has_env_map = True
+
+    has_env_map = False
+    env_nee = True  # False: the HDRI is reached only by BSDF rays (a test reference for its light sampling)
 
     def _spectral(self, scene, a: dict, arrays: dict, sss: np.ndarray) -> None:
         """render.py's spectral uploads: reflectance and emitter spectra (sigmoid-polynomial coefficients), the
@@ -291,7 +333,16 @@ class FilmRenderer(SlangRenderer):
         if env.max() > 0:
             c, k = sp.emitter_spectrum_params(env)
             lamps["env_kind"] = 1
-            a["g_env_spec"] = np.array([[*c[0], k[0] * sp.d65_norm()]], np.float32)
+            a["g_env_spec"][0] = (*c[0], k[0] * sp.d65_norm())
+        if lamps["env_dim"][0][0]:  # the HDRI: its RGB through the uplifted primaries times normalised D65
+            lamps["env_rot"][0][3] = sp.d65_norm()
+        sky = getattr(scene, "sky", None)
+        if sky is not None:  # the gradient's three colours as emitter spectra (spectral.slang env_emit4)
+            for row, rgb in enumerate((sky.zenith, sky.horizon, sky.ground), 1):
+                if max(rgb) > 0:
+                    c, k = sp.emitter_spectrum_params(np.asarray(rgb, np.float64))
+                    a["g_env_spec"][row] = (*c[0], k[0] * sp.d65_norm())
+            lamps["env_kind"] = 1
         _, cmf, d65 = sp.tables()
         a["g_cmf"] = _f4(cmf)
         a["g_d65"] = np.asarray(d65, np.float32)
@@ -529,8 +580,14 @@ class FilmRenderer(SlangRenderer):
         return {"FEAT_SSS": int(self.has_sss), "FEAT_PASSES": int(bool(self.use_passes)), "FEAT_MAT": int(self.has_mat),
                 "FEAT_LAMPS": int(self.has_lamps), "FEAT_VOL": int(self.has_vol), "FEAT_SPEC": int(self.spectral)}
 
+    # Subsurface walk steps march the skin relief's ridges and creases only, coarser (film.slang); "exact" marches all
+    # of it as camera rays do (the Warp reference's way, 1.4x slower on the grown fingertip).
+    walk_relief = os.environ.get("ORRUNRENDER_WALK_RELIEF", "fast")
+
     def _program(self):
         feats = self.features()
+        if self.walk_relief == "exact":
+            feats.update(RELIEF_LOD_RAYS=0, RELIEF_WALK_STEPS=64, RELIEF_WALK_BISECT=16)
         name = "film_" + "".join(str(v) for v in feats.values())
         src = "".join(f"#define {k} {v}\n" for k, v in feats.items()) + '#include "film.slang"\n'
         mod = self.dev.load_module_from_source(name, src)
@@ -545,9 +602,10 @@ class FilmRenderer(SlangRenderer):
         cam = sc.camera
         pos, right, up, fwd = (np.asarray(v, np.float64) for v in cam.basis())
         th = math.tan(math.radians(cam.fov_deg) / 2)
+        lens_r, focus = cam.lens(sc.unit_scale) if hasattr(cam, "lens") else (0.0, 0.0)
         return {
-            "cam_pos": spy.float4(*pos, th), "cam_right": spy.float4(*right, 0.0), "cam_up": spy.float4(*up, 0.0),
-            "cam_fwd": spy.float4(*fwd, 0.0), "env": spy.float4(*map(float, sc.environment), 0.0),
+            "cam_pos": spy.float4(*pos, th), "cam_right": spy.float4(*right, 0.0),
+            "cam_up": spy.float4(*up, float(lens_r)), "cam_fwd": spy.float4(*fwd, float(focus)), "env": spy.float4(*map(float, sc.environment), 0.0),
             "width": self.width, "height": self.height, "max_bounces": int(sc.max_bounces), "sample0": int(sample0),
             "n_samples": int(n), "seed": int(seed), "pix0": 0,
             "pix_n": self.width * self.height,
@@ -577,13 +635,34 @@ class FilmRenderer(SlangRenderer):
     # slow scene's one sample at 1024 px can take that long; Windows also stops a process from making devices
     # after a few resets. So there every dispatch is its own submission, sized to about slice_s of GPU time:
     # a slice of the frame's pixels at one sample, or, once a whole frame is quicker than that, several samples.
-    slice_s = float(os.environ.get("ORRUNRENDER_SLICE_MS", "200" if os.name == "nt" else "0")) / 1000.0
+    # Small slices starve a big GPU (a 4090 keeps ~200k threads in flight, and a slice lasts as long as its
+    # slowest path), so a slice is never under slice_min pixels; and slice_depth submissions stay queued, so the
+    # GPU never idles while the host waits, binds and records the next one.
+    slice_s = float(os.environ.get("ORRUNRENDER_SLICE_MS", "500" if os.name == "nt" else "0")) / 1000.0
+    slice_min = int(os.environ.get("ORRUNRENDER_SLICE_MIN_PX", str(1 << 17)))
+    slice_depth = max(1, int(os.environ.get("ORRUNRENDER_SLICE_DEPTH", "2")))
     _slice: tuple[int, int] | None = None  # (pixels, samples) a dispatch, learnt over the renderer's frames
+    # Checked between sliced dispatches: True stops the render (RenderAborted, the frame's sample count unchanged
+    # and its running sum part-way: clear() before the next one). The progressive preview (film_preview.py) uses it.
+    abort = None
 
     def _render_sliced(self, spp: int, seed: int, chunk: int) -> None:
         npix = self.width * self.height
-        tile, k = self._slice or (min(npix, 1 << 16), 1)  # first guess small: one sample of 64k pixels
+        floor = min(npix, max(64, self.slice_min))
+        tile, k = self._slice or (min(npix, max(floor, 1 << 16)), 1)  # first guess: one sample of 128k pixels
+        queued: list[tuple[int, int, int]] = []  # (submission id, first pixel, pixels) in submission order
+        last = time.perf_counter()
         done = 0
+
+        def retire() -> tuple[int, float]:
+            nonlocal last
+            sid, _, m = queued.pop(0)
+            self.dev.wait_for_submit(sid)
+            now = time.perf_counter()
+            # with submissions queued the GPU ran this one alone since the one before finished
+            dt, last = now - last, now
+            return m, max(dt, 1.0e-4)
+
         while done < spp:
             n = min(k, spp - done) if tile >= npix else 1
             p0 = 0
@@ -592,29 +671,45 @@ class FilmRenderer(SlangRenderer):
                 frame = self._frame(self.samples + done, n, seed)
                 frame["pix0"], frame["pix_n"] = p0, m
                 enc = self.dev.create_command_encoder()
+                if any(q0 < p0 + m and p0 < q0 + qm for _, q0, qm in queued):  # pixels still being written
+                    enc.global_barrier()
                 with enc.begin_compute_pass() as pe:
                     so = pe.bind_pipeline(self.kernel.pipeline)
                     self._bind(spy.ShaderCursor(so), frame)
                     pe.dispatch([DISPATCH_W, (m + DISPATCH_W - 1) // DISPATCH_W, 1])
-                t = time.perf_counter()
-                self.dev.submit_command_buffer(enc.finish())
-                self.dev.wait()
-                f = min(max(self.slice_s / max(time.perf_counter() - t, 1.0e-4), 0.25), 2.0)  # adapt, gently
+                if not queued:
+                    last = time.perf_counter()
+                queued.append((self.dev.submit_command_buffer(enc.finish()), p0, m))
                 p0 += m
+                if self.abort is not None and self.abort():
+                    while queued:
+                        retire()
+                    raise RenderAborted("film render stopped part-way")
+                if len(queued) < self.slice_depth:
+                    continue
+                mt, dt = retire()
+                f = min(max(self.slice_s / dt, 0.25), 2.0)  # adapt, gently, by the slice just finished
                 if tile >= npix and (f >= 1.0 or n > 1):  # whole frames: change the samples a dispatch
                     k = min(max(chunk, 1), max(1, int(n * f)))
                 else:  # one sample: change the slice
-                    tile, k = min(npix, max(64, int(m * f))), 1  # by the slice just timed; 64: one group
+                    lo = floor if dt <= 2.0 * self.slice_s else 64  # a slow GPU may need slices under the floor
+                    tile, k = min(npix, max(lo, int(mt * f))), 1
             done += n
+        while queued:
+            retire()
         self._slice = (tile, k)
 
     # -- results ----------------------------------------------------------------------------------------------------
     def clear(self) -> None:
         super().clear()
+        self._guides = None  # a new camera or scene needs new denoiser guides
         if getattr(self, "use_passes", 0) and hasattr(self, "bufs"):
             for k in ("g_passes", "g_lg"):
                 b = self.bufs[k]
                 b.copy_from_numpy(np.zeros(b.size // 4, np.float32))
+        if getattr(self, "use_guides", 0) and hasattr(self, "bufs"):
+            b = self.bufs["g_guide"]
+            b.copy_from_numpy(np.zeros(b.size // 4, np.float32))
 
     def reset(self) -> None:
         self.clear()
@@ -639,6 +734,37 @@ class FilmRenderer(SlangRenderer):
 
     def image(self, space: str = "srgb") -> np.ndarray:
         return self._space(super().image().astype(np.float64), space, self.spectral)
+
+    _guides: tuple[np.ndarray, np.ndarray] | None = None
+
+    def denoised(self, space: str = "srgb", quality: str = "high", guide_spp: int = 16,
+                 device: str = "default") -> np.ndarray:
+        """The running mean through Open Image Denoise (``orrunrender.oidn``, the ``oidn`` component), guided by
+        the first hit's albedo and normal (``guide_spp`` first-hit samples a pixel, made once per camera). Raises
+        ``oidn.DenoiseError`` when the library is missing. ``quality``: high (finals), balanced or fast."""
+        from .. import oidn
+        from .aov import denoise_features
+
+        if self.use_guides and self.samples > 0:
+            alb, nrm = self.guides()
+        else:
+            if self._guides is None:
+                self._guides = denoise_features(self, guide_spp)
+            alb, nrm = self._guides
+        out = oidn.denoise(self.image("srgb"), alb, nrm, hdr=True, quality=quality, device=device)
+        return self._space(out.astype(np.float64), space)
+
+    def guides(self) -> tuple[np.ndarray, np.ndarray]:
+        """(albedo, normal), each (h, w, 3) float32: the means over the samples so far of their first hits
+        (``guides=True``), made as ``aov.denoise_features`` makes them (sky: its colour in albedo, 0 in normal)."""
+        h, w = self.height, self.width
+        g = self.bufs["g_guide"].to_numpy().view(np.float32).reshape(2, h * w, 4).astype(np.float64)
+        n = max(self.samples, 1)
+        cov = g[0, :, 3:4] / n
+        env = np.clip(np.asarray(self.scene.environment, np.float64)[:3], 0.0, 1.0)
+        alb = np.clip(g[0, :, :3] / n + (1.0 - cov) * env, 0.0, 1.0)
+        nrm = g[1, :, :3] / n
+        return alb.astype(np.float32).reshape(h, w, 3), nrm.astype(np.float32).reshape(h, w, 3)
 
     @staticmethod
     def _space(img: np.ndarray, space: str, xyz: bool = False) -> np.ndarray:

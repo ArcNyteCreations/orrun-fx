@@ -16,7 +16,8 @@ CORPUS = sorted((Path(__file__).parent.parent / "data" / "scenes").glob("*.orrun
 # corpus files saved on purpose with an older node version (that node keeps cooking with its old code)
 OUTDATED = {"format2-hair-sim-v1.orrun": ["sim"], "format2-hair-sim-v2.orrun": ["sim"],
             "format2-scatter-v1.orrun": ["pebbles"], "format5-gas-maccormack.orrun": ["box", "torch"],
-            "format6-hair-object-v1.orrun": ["mane"], "format10-mpm-snow-v1.orrun": ["snowball"]}
+            "format6-hair-object-v1.orrun": ["mane"], "format10-gas-domain-v2.orrun": ["box", "torch"],
+            "format10-mpm-snow-v1.orrun": ["snowball"]}
 
 
 # -- the scene file format ---------------------------------------------------------------------------

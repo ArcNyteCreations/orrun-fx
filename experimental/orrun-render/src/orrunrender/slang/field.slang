@@ -27,6 +27,15 @@ static const float RECIPE_MIN_STEP = 0.02;
 // (rt.slang) export false, and the dead relief code then never reaches the driver, which inlines every call
 // site: with it the FR1 program's first pipeline build took 13x longer (lavapipe 500 s vs 38 s; 4090 334 s).
 extern static const bool FIELD_RELIEF = true;
+// FR6 relief per ray, set by film.slang at its one trace call site: g_relief_on = 0 traces the plain surface d = 0,
+// g_relief_lod = 1 keeps ridges and creases only (no pores, no microrelief), and the march takes g_relief_steps steps
+// and g_relief_bisect bisections a cell. The footprint the relief fades by is the ray's own distance (relief_fp).
+static int g_relief_on = 1;
+static int g_relief_steps = RECIPE_STEPS;
+static int g_relief_bisect = 16;
+static int g_relief_lod = 0;
+static int g_relief_parts = 3;  // 1: the recipe tiles (ridges, pores, relief), 2: creases (profiling switch)
+float relief_fp(float t) { return t * R.g_px_angle / R.g_mm_unit; }
 // Neural texture tier (ntc.slang): 0 = off (texel tiles only), 1 = MLP in plain loops, 2 = on cooperative vectors.
 // A renderer whose scene uses the tier links a module exporting 1 or 2 (renderer.py ntc_constants); every other
 // program folds the decoder away.
@@ -535,7 +544,8 @@ BrickHit walk_brick(int inst, int b, float3 o, float3 d, float tn, float tf)
                 }
             }
         }
-        else if (FIELD_RELIEF && R.g_b_dh[b].x > 0.0 && mn < 0.0 && mx >= -R.g_b_dh[b].x && t_exit > t)
+        else if (FIELD_RELIEF && g_relief_on != 0 && R.g_b_dh[b].x > 0.0 && mn < 0.0 && mx >= -R.g_b_dh[b].x
+                 && t_exit > t)
         {
             BrickHit rd = relief_cell(inst, b, int3(cx, cy, cz), o, d, t, t_exit, c000, c100, c010, c110, c001, c101,
                                       c011, c111);
@@ -766,7 +776,7 @@ FieldHit field_finish(FieldHit fh, BrickHit best, int best_b, float3 d)
         }
         if (best.disp == 1 && length(g) > 0.0)
         {
-            g = recipe_normal(fh.inst, best_b, best.p, normalize(g), fh.t * R.g_px_angle / R.g_mm_unit);
+            g = recipe_normal(fh.inst, best_b, best.p, normalize(g), relief_fp(fh.t));
             geo = g;
         }
     }
@@ -1500,9 +1510,6 @@ float recipe_h(InstInfo ii, int tb, int t, int f, float2 uv, float3 pl, float3 n
 {
     float ph = recipe_slot(ii, 2, tb, t, f, uv).x;
     float rd = recipe_slot(ii, 3, tb, t, f, uv).x;
-    float3 po = recipe_slot(ii, 4, tb, t, f, uv);
-    float3 td = recipe_slot(ii, 5, tb, t, f, uv);
-    float3 rl = recipe_slot(ii, 6, tb, t, f, uv);
     float3 pm = pl / R.g_mm_unit;
     float phi = 2.0 * FIELD_PI * ph;
     int2 sg = R.g_inst_sg[ii.fx.x];
@@ -1526,6 +1533,11 @@ float recipe_h(InstInfo ii, int tb, int t, int f, float2 uv, float3 pl, float3 n
     }
     float crest = 1.0;
     if (rd > 0.005) crest = core * smoothstep_(0.55, 0.85, 0.5 * (1.0 + cphi)) + (1.0 - core) * 0.5;
+    // ridges only (g_relief_lod 1, the walk's rays): the pore and microrelief tiles are never read
+    if (g_relief_lod != 0) return h;
+    float3 po = recipe_slot(ii, 4, tb, t, f, uv);
+    float3 td = recipe_slot(ii, 5, tb, t, f, uv);
+    float3 rl = recipe_slot(ii, 6, tb, t, f, uv);
     float sp = 1.0;
     float fpo = 0.0;
     if (po.x > 0.5)
@@ -1649,7 +1661,10 @@ float recipe_h_at(InstInfo ii, int b, RecipeAt ra, float3 pc, float fp)
     if (!FIELD_RELIEF) return 0.0;
     float c = R.g_store[ii.store].cell;
     float3 pl = R.g_blo[b].xyz + pc * c;
-    return recipe_h(ii, ra.tb, ra.t, ra.f, uv_of(ra.f, pc * (1.0 / 8.0)) + ra.shift, pl, ra.n, fp) + crease_h(b, pl, fp);
+    float h = 0.0;
+    if ((g_relief_parts & 1) != 0) h += recipe_h(ii, ra.tb, ra.t, ra.f, uv_of(ra.f, pc * (1.0 / 8.0)) + ra.shift, pl, ra.n, fp);
+    if ((g_relief_parts & 2) != 0) h += crease_h(b, pl, fp);
+    return h;
 }
 
 // Unit local normal of the displaced surface d - h = 0 at a hit: n minus the tangential gradient of h
@@ -1684,30 +1699,30 @@ BrickHit relief_cell(int inst, int b, int3 cell, float3 o, float3 d, float t, fl
     RecipeAt ra = recipe_at(b, cf + float3(0.5, 0.5, 0.5), normalize(gc));
     float cc = R.g_store[ii.store].cell;
     float kh = R.g_mm_unit / cc;            // mm -> cells
-    float fpk = R.g_px_angle / R.g_mm_unit;  // footprint (mm) per unit of t: fade by the ray's own distance
+
     float dl = length(d);
     // the minimum step also covers the whole chord in RECIPE_STEPS (a grazing ray never stops short)
-    float mstep = max(RECIPE_MIN_STEP, (t_exit - t) * dl / float(RECIPE_STEPS - 1));
+    float mstep = max(RECIPE_MIN_STEP, (t_exit - t) * dl / float(g_relief_steps - 1));
     float s0 = t;
     float3 p0 = o + d * s0;
-    float g0 = tri(c000, c100, c010, c110, c001, c101, c011, c111, p0 - cf) - recipe_h_at(ii, b, ra, p0, s0 * fpk) * kh;
-    for (int it = 0; it < RECIPE_STEPS; it++)
+    float g0 = tri(c000, c100, c010, c110, c001, c101, c011, c111, p0 - cf) - recipe_h_at(ii, b, ra, p0, relief_fp(s0)) * kh;
+    for (int it = 0; it < g_relief_steps; it++)
     {
         if (s0 >= t_exit) break;
         float s1 = min(s0 + max(abs(g0) / (1.0 + dh.y), mstep) / dl, t_exit);
         float3 p1 = o + d * s1;
-        float g1 = tri(c000, c100, c010, c110, c001, c101, c011, c111, p1 - cf) - recipe_h_at(ii, b, ra, p1, s1 * fpk) * kh;
+        float g1 = tri(c000, c100, c010, c110, c001, c101, c011, c111, p1 - cf) - recipe_h_at(ii, b, ra, p1, relief_fp(s1)) * kh;
         if ((g0 < 0.0) != (g1 < 0.0))
         {
             float lo = s0;
             float hi = s1;
             float glo = g0;
-            for (int k = 0; k < 16; k++)
+            for (int k = 0; k < g_relief_bisect; k++)
             {
                 float mid = 0.5 * (lo + hi);
                 float3 pm = o + d * mid;
                 float gm = tri(c000, c100, c010, c110, c001, c101, c011, c111, pm - cf)
-                           - recipe_h_at(ii, b, ra, pm, mid * fpk) * kh;
+                           - recipe_h_at(ii, b, ra, pm, relief_fp(mid)) * kh;
                 if ((gm < 0.0) == (glo < 0.0))
                 {
                     lo = mid;
