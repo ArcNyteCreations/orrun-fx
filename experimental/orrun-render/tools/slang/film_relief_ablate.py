@@ -24,10 +24,8 @@ orig_render = F.FilmRenderer.render
 orig_program = F.FilmRenderer._program
 VARIANTS = [
     ("default", {}),
-    ("old_reads", {"RELIEF_READ_ALL": 1}),
-    ("walk_no_sg", {"RELIEF_NO_SG": 1}),
-    ("walk_tiles_only", {"RELIEF_WALK_PARTS": 1}),
-    ("walk_4steps", {"RELIEF_WALK_STEPS": 4, "RELIEF_WALK_BISECT": 4}),
+    ("no_bake", {"RELIEF_WALK_BAKED": 0}),
+    ("default_seed2", {}),
     ("walk_no_h", {"RELIEF_WALK_PARTS": 0}),
 ]
 SPP = int(os.environ.get("RELIEF_SPP", "16"))
@@ -39,6 +37,7 @@ def program(self):
     src = "".join(f"#define {k} {v}\n" for k, v in feats.items()) + '#include "film.slang"\n'
     name = "film_abl_" + "_".join(f"{k}{v}" for k, v in feats.items()).replace(".", "p")
     mod = self.dev.load_module_from_source(name, src)
+    self._mod = mod
     return self.link([mod], ["film_main"])
 
 
@@ -62,7 +61,7 @@ def patched(self, spp, seed=0, chunk=16, _image=True):
         DEFS.clear()
         DEFS.update(defs)
         F.FilmRenderer._program = program
-        r = F.FilmRenderer(self.scene, device=self.dev)
+        r = F.FilmRenderer(self.scene, device=self.dev, log=print)
         F.FilmRenderer._program = orig_program
         try:
             orig_render(r, 1, seed=9, chunk=1)
