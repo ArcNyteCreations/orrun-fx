@@ -283,12 +283,13 @@ def read_hair_usda(path: str | Path, default_hair=DEFAULT_HAIR) -> Strands:
 
 
 def vellus(bricks, count: int, seed: int = 0, matrix=None, length=(0.6e-3, 1.8e-3), radius_root: float = 9.0e-6,
-           radius_tip: float = 3.0e-6, lift_deg: float = 22.0, flow=(1.0, 0.0, 0.0), melanin: float = 0.12,
+           radius_tip: float = 3.0e-6, lift_deg: float = 22.0, flow=(1.0, 0.0, 0.0), melanin: float = 0.03,
            redness: float = 0.35, roughness: float = 0.25, points: int = 6, region=None) -> Strands:
     """Fine body hair (vellus) grown on a field surface (``field.BrickSet``, placed by ``matrix``): ``count`` hairs
     10 to 20 microns thick (``radius_root`` tapering to ``radius_tip``) and ``length`` long, leaving the skin at
-    ``lift_deg`` and lying down along ``flow`` (projected onto the skin) with a slight random curl, lightly
-    pigmented. Roots are spread evenly over the surface (one per random surface cell, then projected onto the
+    ``lift_deg`` and lying down along ``flow`` (projected onto the skin) with a slight random curl, almost
+    unpigmented (vellus carries little or no melanin; 0.12, the old default, drew dark brown lines on the skin).
+    Roots are spread evenly over the surface (one per random surface cell, then projected onto the
     zero of the field). ``region(p) -> bool`` (world points) limits where roots may sit."""
     import warnings
 

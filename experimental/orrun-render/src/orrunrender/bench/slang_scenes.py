@@ -42,7 +42,8 @@ def white_tuft(width: int = 64, height: int = 64) -> Scene:
 
 
 def vellus_macro(width: int = 192, height: int = 128, vellus: int = 3000, cell: float = 0.25e-3) -> Scene:
-    s = SC.finger_macro(width=width, height=height, vellus=vellus, cell=cell)
+    # melanin 0.12: the frozen fr8_vellus pictures were rendered with vellus's old, darker default
+    s = SC.finger_macro(width=width, height=height, vellus=vellus, cell=cell, melanin=0.12)
     s.meshes.clear()  # the key quad: the sun stands in for it until mesh lamps run on Slang
     for m in s.materials:
         if m.is_emissive:
