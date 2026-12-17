@@ -114,7 +114,7 @@ def main() -> None:
                         # nearly smooth keratin: rough transmission (0.15-0.3) over the bed sparkled at 256 spp
                         # without a denoiser. Round 12: a soft coat (0.3) made the plate read flat; a glossy coat
                         # with a little falloff
-                        roughness=0.03,
+                        roughness=0.08,  # satin: natural keratin, not polish (round 14)
                         ior=1.55,
                         transmission_weight=0.85,
                         thin_walled=True,

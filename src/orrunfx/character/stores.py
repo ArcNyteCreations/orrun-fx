@@ -256,7 +256,7 @@ def bake_skin_tiles(src: CharacterSource, store: B.BrickStore, xf, box, r: int, 
     return out
 
 
-NAIL_FOLD_R = 0.00022  # the fold's lip: a rounded rim this thick along the plate's root and sides
+NAIL_FOLD_R = 0.0003  # the fold lip: a rounded rim this thick along the plate root and sides (0.22 mm read thin)
 NAIL_FOLD_IN = 0.0001  # how far inside the bed's outline the lip's centre lies (it laps over the plate's rim)
 
 
@@ -334,7 +334,8 @@ def skin_store(src: CharacterSource, name: str, cell: float, r: int, xf: np.ndar
 
 
 # -- nails ----------------------------------------------------------------------------------------------------------
-NAIL_RIDGE = 6e-6  # longitudinal ridge height: Ra about 4 um, mid-range of 2-10 um measured (Oresajo 2016)
+NAIL_RIDGE = 12e-6  # longitudinal ridge height: Ra about 7 um, in the upper half of 2-10 um measured (Oresajo 2016);
+# at 6 um (Ra 4) the judges could not see them (round 14)
 
 
 def nail_ridges(nl: Nail, q: np.ndarray) -> np.ndarray:

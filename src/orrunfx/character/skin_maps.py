@@ -162,7 +162,7 @@ def generate(src: CharacterSource, p, n: np.ndarray, sun: float | None = None,
     mel *= lerp(1.0, 1.25, w["knuckle"])
     mel *= 1.0 + 0.35 * sun * w["sun"]  # tan
     blood *= lerp(1.0, 5.0, w["lips"]) * lerp(1.0, 1.6, w["cheek"]) * lerp(1.0, 1.6, w["ear"])
-    blood *= lerp(1.0, 1.5, w["nose"]) * lerp(1.0, 1.6, w["knuckle"]) * lerp(1.0, 1.6, w["palm"])
+    blood *= lerp(1.0, 1.5, w["nose"]) * lerp(1.0, 2.0, w["knuckle"]) * lerp(1.0, 1.6, w["palm"])
     blood *= lerp(1.0, 1.3, w["sole"]) * lerp(1.0, 1.8, w["fingertip"]) * lerp(1.0, 1.4, w["eyelid"])
     blood *= lerp(1.0, 6.0, w["nail_bed"])
     # hands carry dense capillary beds (the skin there is pinker than the forearm's): at the body's average
@@ -171,7 +171,7 @@ def generate(src: CharacterSource, p, n: np.ndarray, sun: float | None = None,
     oxy = lerp(oxy, 0.9, w["nail_bed"])
     blood *= lerp(1.0, 0.15, w.get("lunula", 0.0))  # the lunula: pale, less of the bed's blood shows through
     blood *= lerp(1.0, 0.35, w.get("cuticle", 0.0))  # the cuticle: dead skin, white
-    blood *= lerp(1.0, 1.5, w.get("nail_fold", 0.0))  # the nail folds: thin, flushed skin round the plate
+    blood *= lerp(1.0, 2.5, w.get("nail_fold", 0.0))  # the nail folds: thin, flushed skin round the plate
     epi = lerp(epi, 0.45, w["palm"])
     epi = lerp(epi, 0.5, w["fingertip"] * w["palm"])
     epi = lerp(epi, 0.6, w["sole"])
