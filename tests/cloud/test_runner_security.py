@@ -70,6 +70,9 @@ def test_a_refused_job_ends_whole():
     refuse = g[g.index("function Refuse"):]
     assert "Find-Worker" in refuse and "Stop-Process -Id $worker" in refuse
     assert refuse.index("Stop-Process -Id $worker") < refuse.index("exit 1")
+    # only as the hook itself (no arguments): the guard tests below call it with arguments under their own CI
+    # job's Runner.Worker, and stopping that ended the Windows test job (PR 518's first runs)
+    assert "$AsHook = $PSBoundParameters.Count -eq 0" in g and "if ($script:AsHook) { Find-Worker }" in refuse
 
 
 def test_guard_allows_only_orrun_fx_and_known_events():

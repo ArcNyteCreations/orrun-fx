@@ -7,6 +7,7 @@
 param([string]$EventName = $env:GITHUB_EVENT_NAME, [string]$EventPath = $env:GITHUB_EVENT_PATH,
       [string]$Repository = $env:GITHUB_REPOSITORY)
 $AllowedRepository = "ArcNyteCreations/orrun-fx"
+$AsHook = $PSBoundParameters.Count -eq 0
 
 # A job cancelled while its test hung (a GPU timeout) can leave processes behind in the runner's work folder; they
 # lock files there (python.exe in .svenv) and the next job fails at checkout. This runner runs one job at a time,
@@ -41,7 +42,9 @@ function Refuse($why) {
     Write-Host "::error::This PC runner only runs orrun-fx's own jobs. Refused: $why"
     # A failed hook only skips the normal steps: steps marked always() (which a fork's workflow can add) would
     # still run here. End the whole job by stopping its worker; the runner itself keeps listening.
-    $worker = Find-Worker
+    # Only as the real hook (the runner passes no arguments): a test that calls this with -EventName etc. runs
+    # under its own CI job's Runner.Worker and must not end that job.
+    $worker = if ($script:AsHook) { Find-Worker } else { 0 }
     if ($worker) { Stop-Process -Id $worker -Force -ErrorAction SilentlyContinue }
     exit 1
 }
