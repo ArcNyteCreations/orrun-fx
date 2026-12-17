@@ -208,7 +208,15 @@ class FilmPreview:
                         self._latest = PreviewFrame(key, np.asarray(rgb, np.float32), spp, den, secs)
         except (EOFError, OSError):
             if not self.status.startswith("no ") and self.status != "done":
-                self.status = "no film preview: the worker stopped"
+                code = None
+                p = self.__dict__.get("_proc")
+                if p is not None:
+                    try:
+                        code = p.wait(timeout=5.0)
+                    except subprocess.TimeoutExpired:
+                        pass
+                # the exit code tells a crash (Windows 0xC0000005 = 3221225477) from a clean stop
+                self.status = "no film preview: the worker stopped" + (f" (exit code {code})" if code else "")
 
 
 # -- the worker process ---------------------------------------------------------------------------------------------
