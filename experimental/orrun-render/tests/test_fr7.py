@@ -75,7 +75,7 @@ def test_texture_stats_tell_oriented_from_isotropic():
 
 
 def _fake_run(tmp_path, shots=3):
-    from PIL import Image
+    Image = pytest.importorskip("PIL.Image")  # pillow: the bench extra (the 4090 job and the slang part have it)
 
     for i in range(shots):
         d = tmp_path / "ab" / f"shot{i}"
