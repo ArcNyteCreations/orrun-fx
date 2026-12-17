@@ -54,6 +54,7 @@ NAIL_THICK = 0.0005  # nail plate thickness (about 0.5 mm in adults)
 NAIL_LIFT = 0.00015  # how far the plate's top stands above the surrounding skin
 NAIL_SEAT = 0.00005  # how far inside the bed's outline the plate's edge stays
 NAIL_GAP = 0.00005  # a hairline between plate and bed, so a ray leaving one never starts inside the other
+NAIL_BAND = 2.0  # cells of stored distance each side of a nail plate (see nails_store)
 NAIL_SIDE = 0.0004  # how far in from its outline the plate reaches full thickness
 EYE_R = 0.012  # eyeball radius
 CORNEA_R = 0.0078  # anterior corneal radius of curvature
@@ -411,7 +412,9 @@ def nails_store(src: CharacterSource, side: str, nail_list: list[Nail], xf: np.n
 
     loc = _inverse(xf, np.array([nl.centre for nl in mine]))
     ext = max(max(nl.half) * 1.6 + nl.overhang for nl in mine)
-    return B.BrickStore.from_distance(dist, (loc.min(0) - ext, loc.max(0) + ext), cell, edges=None,
+    # a narrow band: the distance is stored in 8 bits over +-band cells, and at the default 4 cells its 4 um steps
+    # tilt a glossy plate's normals 0.5 degrees (1.1 at p95, measured against nail_sdf); 2 cells halve that
+    return B.BrickStore.from_distance(dist, (loc.min(0) - ext, loc.max(0) + ext), cell, edges=None, band=NAIL_BAND,
                                       name=f"nail_edges_{side}" if part == "edge" else f"nails_{side}")
 
 
