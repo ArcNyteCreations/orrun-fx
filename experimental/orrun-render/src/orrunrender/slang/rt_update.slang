@@ -131,7 +131,7 @@ void cache_update(uint3 tid: SV_DispatchThreadID)
             FieldHit h = field_trace(po, dd, RAY_EPS, 1.0e30);
             if (h.inst < 0)
             {
-                eir += thr * env * PI;
+                eir += thr * sky_rgb(dd, env) * PI;
                 break;
             }
             float3 xh = po + h.t * dd;

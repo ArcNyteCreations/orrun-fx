@@ -327,6 +327,45 @@ class LampGeometry:
 
 
 @dataclass
+class Sky:
+    """The app's gradient world (``orrunfx.look.World`` kind "gradient", as render/blender_look.py builds it in
+    Cycles): radiance horizon + (zenith - horizon) max(z, 0)^0.6 + (ground - horizon) max(-z, 0)^0.35 for a
+    direction with world Z ``z``. Colours are linear Rec.709 radiance (strength applied)."""
+
+    zenith: tuple[float, float, float]
+    horizon: tuple[float, float, float]
+    ground: tuple[float, float, float]
+
+    def __post_init__(self):
+        for k in ("zenith", "horizon", "ground"):
+            v = tuple(float(c) for c in getattr(self, k))
+            if len(v) != 3 or min(v) < 0:
+                raise ValueError(f"sky {k} must be three non-negative radiances")
+            setattr(self, k, v)
+
+    def radiance(self, d) -> np.ndarray:
+        """Radiance towards unit directions ``d`` (n, 3) (the shaders' sky_rgb)."""
+        z = np.clip(np.asarray(d, np.float64).reshape(-1, 3)[:, 2], -1.0, 1.0)
+        a = np.where(z >= 0, np.abs(z) ** 0.6, 0.0)
+        b = np.where(z < 0, np.abs(z) ** 0.35, 0.0)
+        zen, hor, gnd = (np.asarray(getattr(self, k)) for k in ("zenith", "horizon", "ground"))
+        return a[:, None] * zen + (1.0 - a - b)[:, None] * hor + b[:, None] * gnd
+
+    def average(self) -> tuple[float, float, float]:
+        """The mean radiance over the sphere (what a constant world of the same power would be)."""
+        # mean of z^p over the upper hemisphere's uniform z = 1 / (p + 1)
+        a, b = 1.0 / 1.6, 1.0 / 1.35
+        zen, hor, gnd = (np.asarray(getattr(self, k)) for k in ("zenith", "horizon", "ground"))
+        up = a * zen + (1 - a) * hor
+        dn = b * gnd + (1 - b) * hor
+        return tuple(float(c) for c in 0.5 * (up + dn))
+
+    def rows(self) -> np.ndarray:
+        """The shaders' g_sky (kind 1, then zenith, horizon, ground)."""
+        return np.array([[1.0, 0, 0, 0], [*self.zenith, 0], [*self.horizon, 0], [*self.ground, 0]], np.float32)
+
+
+@dataclass
 class Scene:
     camera: Camera = field(default_factory=Camera)
     materials: list[Material] = field(default_factory=lambda: [Material()])
@@ -343,6 +382,7 @@ class Scene:
     fields: list[FieldInstance] = field(default_factory=list)
     strands: list[Strands] = field(default_factory=list)  # FR8: hair as curves
     volumes: list = field(default_factory=list)  # FR6: volume.Volume (smoke, fire); one per scene for now
+    sky: Sky | None = None  # a ground/horizon/zenith gradient world in place of the constant ``environment``
 
     def light_groups(self) -> list[str]:
         """Light group names in use, sorted."""
@@ -368,7 +408,7 @@ class Scene:
         sc = Scene(self.camera, list(self.materials), list(self.meshes), self.gaussians, self.environment,
                    self.max_bounces, self.unit_scale, self.environment_lightgroup, self.camera_prev,
                    self.camera_next, [la for la in self.lamps if la.kind == "sun"], list(self.fields),
-                   list(self.strands), list(self.volumes))
+                   list(self.strands), list(self.volumes), self.sky)
         one_sided: set[int] = set()
         spot: dict[int, tuple] = {}
         sun = None
@@ -532,6 +572,7 @@ class Scene:
             "environment_lightgroup": self.environment_lightgroup,
             "meshes": [],
             "environment": list(self.environment),
+            "sky": None if self.sky is None else self.sky.__dict__,
             "max_bounces": self.max_bounces,
             "gaussians": self.gaussians is not None,
             "lamps": [{k: list(v) if isinstance(v, tuple) else v for k, v in la.__dict__.items()}
@@ -615,6 +656,7 @@ class Scene:
             unit_scale=float(meta.get("unit_scale", 1.0)),
             environment=tuple(meta["environment"]),
             max_bounces=int(meta["max_bounces"]),
+            sky=Sky(**meta["sky"]) if meta.get("sky") else None,
         )
         scene.lamps = [Lamp(**{k: tuple(v) if isinstance(v, list) else v for k, v in la.items()})
                        for la in meta.get("lamps", [])]

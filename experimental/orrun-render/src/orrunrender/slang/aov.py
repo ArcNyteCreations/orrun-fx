@@ -17,17 +17,29 @@ def render_layers(scene, spp: int, seed: int = 0, api: str = "vulkan", device=No
                   ao_distance: float = 1.0, transparent: bool = False, chunk: int = 16):
     """The beauty image and Blender's passes (``orrunrender.aov``'s pass list) as a ``Layers`` for
     ``write_blender_exr``. No splats (import/export only); RGB only."""
+    r = FilmRenderer(scene, api, device=device, passes=True)
+    try:
+        r.render(spp, seed=seed, _image=False)
+        return layers_of(r, spp, seed, space, ao_distance, transparent, chunk)
+    finally:
+        r.close()  # (closes only a device it made itself)
+
+
+def layers_of(r: FilmRenderer, spp: int, seed: int = 0, space: str = "srgb", ao_distance: float = 1.0,
+              transparent: bool = False, chunk: int = 16, combined=None):
+    """``render_layers`` from a film renderer made with ``passes=True`` that has rendered ``spp`` samples (so a final
+    render can show its progress and denoise the same samples). ``combined``: the beauty to write (e.g. the
+    denoised one; default the running mean)."""
     from ..aov import _assemble
 
-    r = FilmRenderer(scene, api, device=device, passes=True)
-    combined = r.render(spp, seed=seed).astype(np.float64)
-    if space != "srgb":
-        combined = r.image(space).astype(np.float64)
+    if combined is None:
+        combined = r.image(space)
+    combined = np.asarray(combined, np.float64)
     light = {k: v.astype(np.float64) for k, v in r.light_passes(space).items()}
     groups = r.light_group_images(space)
     w, h = r.width, r.height
     get, crypto_obj, crypto_mat = _first_hit(r, spp, seed, ao_distance, chunk)
-    return _assemble(scene, spp, space, transparent, combined, light, groups, w, h, get, crypto_obj, crypto_mat)
+    return _assemble(getattr(r, "_src", r.scene), spp, space, transparent, combined, light, groups, w, h, get, crypto_obj, crypto_mat)
 
 
 def denoise_features(r: FilmRenderer, spp: int = 16, seed: int = 0) -> tuple[np.ndarray, np.ndarray]:

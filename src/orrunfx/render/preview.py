@@ -197,7 +197,7 @@ def gather(engine) -> dict:
                                      _euler(h.rotation), HARDWARE))  # fmt: skip
     posed = set()
     try:  # characters, posed at this frame (the shared core's skin, or an imported package's body)
-        from ..app.character_view import gather as characters
+        from ..core.character_view import gather as characters
 
         for name, c in characters(engine).items():
             if c.get("mesh") is not None and len(c["mesh"]["triangles"]):

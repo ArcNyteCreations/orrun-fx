@@ -55,7 +55,7 @@ class SlangViewport:
 
     def __init__(self, scene, api: str | None = None, device=None, target_fps: float = TARGET_FPS, lod: bool = True,
                  view: str = "agx", exposure: float = 0.0, warm: int = WARM_FRAMES, renderer_kw: dict | None = None,
-                 film_preview: bool | dict = False):
+                 film_preview: bool | dict = False, film_scene=None):
         if view not in VIEWS:
             raise ValueError(f"view {view!r}: one of {', '.join(VIEWS)}")
         if target_fps <= 0:
@@ -99,7 +99,8 @@ class SlangViewport:
 
             kw = {k: v for k, v in (renderer_kw or {}).items() if k in ("textures", "texture_budget", "ntc_settings")}
             opts = dict(film_preview) if isinstance(film_preview, dict) else {}
-            self.film = FilmPreview(self.scene, api or "vulkan", renderer_kw=kw, **opts)
+            self.film = FilmPreview(film_scene if film_scene is not None else self.scene, api or "vulkan",
+                                    renderer_kw=kw, **opts)
 
     def _encode_update(self, enc, seed: int) -> None:
         import slangpy as spy
@@ -194,6 +195,13 @@ class SlangViewport:
                     rf.encode_unbiased(enc, seed=self._seed)
         self.info = FrameInfo(0.0, moving, self._still, self.cache_rays, film_spp)
         return self.info
+
+    def set_film_scene(self, scene) -> None:
+        """The film preview draws ``scene`` from now on (the whole shot: meshes, lamps, skin, volumes), while the
+        real-time frames keep drawing what this core can. No film preview: nothing happens."""
+        if self.film is not None:
+            self.film.set_scene(scene)
+            self._film_shown = None
 
     def film_busy(self) -> bool:
         """The film preview is still refining the still view (keep asking for frames to show its pictures)."""

@@ -206,8 +206,10 @@ struct SceneRes
     // spectral film mode (sigmoid-polynomial coefficients)
     StructuredBuffer<float4> g_mat_refl;   // per material: reflectance coefficients xyz
     StructuredBuffer<float4> g_mat_sss_rc; // per material: subsurface radius spectrum xyz, w = its largest RGB channel
-    StructuredBuffer<float4> g_env_spec;   // [0]: environment emitter coefficients xyz, w = scale
+    StructuredBuffer<float4> g_env_spec;   // [0]: environment emitter coefficients xyz, w = scale; [1..3]: the sky's
+                                           // zenith, horizon and ground (g_sky kind 1)
     StructuredBuffer<float4> g_tex_coef;   // per colour texel: its spectrum's coefficients xyz
+    StructuredBuffer<float4> g_sky;        // the world: see sky_rgb
     StructuredBuffer<float4> g_sp;         // rows 0-2: the uplifted primaries; 3-5: the inverse of their RGB matrix
     // render passes (render.PASS_*) and light groups
     RWStructuredBuffer<float4> g_passes;
@@ -251,3 +253,24 @@ struct SceneRes
 };
 
 ParameterBlock<SceneRes> R;
+
+// The world (scene.Sky): g_sky[0].x kind 0 = the constant environment (the frame's env), 1 = the ground/horizon/zenith
+// gradient of orrunfx.look.World (Cycles' world in render/blender_look.py: horizon + (zenith - horizon) max(z, 0)^0.6
+// + (ground - horizon) max(-z, 0)^0.35, z = the direction's world Z); rows 1-3 its zenith, horizon, ground radiance.
+float3 sky_weights(float z)
+{
+    if (z >= 0.0)
+    {
+        float a = pow(min(z, 1.0), 0.6);
+        return float3(a, 1.0 - a, 0.0);
+    }
+    float b = pow(min(-z, 1.0), 0.35);
+    return float3(0.0, 1.0 - b, b);
+}
+
+float3 sky_rgb(float3 d, float3 env)
+{
+    if (R.g_sky[0].x < 0.5) return env;
+    float3 w = sky_weights(d.z);
+    return w.x * R.g_sky[1].xyz + w.y * R.g_sky[2].xyz + w.z * R.g_sky[3].xyz;
+}
