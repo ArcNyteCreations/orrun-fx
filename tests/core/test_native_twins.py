@@ -188,6 +188,71 @@ def _tile_lsq():
     return Q.lsq(idx, w, c, np.full((20 * r * r, 3), 128, np.float32), 30, 0.02, r * r)
 
 
+def _tile_part():
+    from orrunfx.unified import colour as C
+
+    rng = np.random.default_rng(4)
+    u, v = np.meshgrid(np.linspace(0, 1, 9), np.linspace(0, 1, 9))
+    pts = np.stack([u.ravel(), v.ravel(), 0.2 * np.sin(5 * u.ravel()) * v.ravel()], 1)
+    i = (np.arange(8)[:, None] * 9 + np.arange(8)[None, :]).ravel()
+    tris = np.concatenate([np.stack([i, i + 1, i + 10], 1), np.stack([i, i + 10, i + 9], 1)])
+    uv = np.stack([u.ravel() * 1.7 - 0.3, v.ravel()], 1).astype(np.float32)  # wraps around the texture
+    return C.Part(pts, tris, uv, rng.integers(0, 256, (13, 11, 3), np.uint8))
+
+
+def _tile_raster():
+    from orrunfx.unified import colour_quality as Q
+
+    return list(Q.raster([_tile_part(), _tile_part()], 0.013, np.array([-0.1, -0.1, -0.3]), where=True))
+
+
+def _tile_fit_prep():
+    from orrunfx.unified import colour_quality as Q
+
+    p, d, c = Q.raster([_tile_part()], 0.013, np.array([-0.1, -0.1, -0.3]))
+    t = Q.Tiles(0.1, 4).fit(p, d.astype(np.int64), c, iters=0)
+    return [t.keys, t.img]
+
+
+def _tile_dilate():
+    from orrunfx.unified import colour as C
+
+    rng = np.random.default_rng(5)
+    img = rng.uniform(0, 255, (40, 4, 4, 3)).astype(np.float32)
+    filled = rng.random((40, 4, 4)) < 0.15
+    filled[0] = False  # a tile with nothing: the caller's fallback
+    return C._dilate(img, filled)
+
+
+def _bc_blocks():
+    rng = np.random.default_rng(6)
+    b = rng.uniform(0, 255, (300, 16, 3)).astype(np.float32)
+    b[:20] = 40.0  # flat blocks (equal ends)
+    b[20:40] = np.linspace(0, 255, 16, dtype=np.float32)[None, :, None]  # one line
+    b[40:50] = 255.0
+    return b
+
+
+def _bc7():
+    from orrunfx.unified import blocks as BC
+
+    e = BC.bc7_encode(_bc_blocks())
+    return [e, BC.bc7_decode(e)]
+
+
+def _bc4():
+    from orrunfx.unified import blocks as BC
+
+    e = BC.bc4_encode(_bc_blocks()[..., 1])
+    return [e, BC.bc4_decode(e)]
+
+
+def _brick_rows():
+    L = _store().levels[0]
+    q = np.concatenate([L.coord.astype(np.int64), L.coord.astype(np.int64) + 1, [[-1, 0, 0], [1 << 21, 0, 0]]])
+    return L.find(q)
+
+
 def _apron():
     from orrunfx.unified import bricks
 
@@ -245,6 +310,14 @@ CALLS = {
     "brick_apron": lambda t: _apron(),
     "brick_edges": lambda t: _edges(),
     "tile_lsq": lambda t: _tile_lsq(),
+    "tile_raster": lambda t: _tile_raster(),
+    "tile_fit_prep": lambda t: _tile_fit_prep(),
+    "tile_dilate": lambda t: _tile_dilate(),
+    "brick_rows": lambda t: _brick_rows(),
+    "bc7_encode": lambda t: _bc7(),
+    "bc7_decode": lambda t: _bc7(),
+    "bc4_encode": lambda t: _bc4(),
+    "bc4_decode": lambda t: _bc4(),
     "BrickGen": lambda t: _brick_gen(),
     "MeshBvh": lambda t: _mesh_query(),
 }
