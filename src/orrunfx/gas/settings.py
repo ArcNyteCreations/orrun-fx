@@ -42,6 +42,8 @@ class Source:
     active: bool = True
     seed: int = 0
     attach: str = ""  # body it rides on (the adapter moves it)
+    heat_release: float = 0.0  # kW of heat poured in evenly over the shape (simkit engine), on top of ``values``
+    inflow_turbulence: float = 0.0  # intensity: horizontal velocity noise as a fraction of the source's own speed
 
     def bounds(self) -> tuple[np.ndarray, np.ndarray]:
         p = np.array(self.transform[:3], dtype=np.float64)
@@ -72,3 +74,7 @@ class GasSettings:
     scalar_advection: str = "maccormack"
     courant: float = 0.9
     seed: int = 0
+    # subgrid turbulence (simkit engine): "none" or "deardorff" (eddy viscosity as FDS, NIST SP 1018)
+    subgrid: str = "none"
+    subgrid_cv: float = 0.1
+    prandtl_t: float = 0.5  # turbulent Prandtl / Schmidt number for heat, smoke and fuel

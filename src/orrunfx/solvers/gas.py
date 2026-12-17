@@ -70,13 +70,17 @@ class GasDomainSolver:
         st = GasSettings(lo=tuple(dom.lo), hi=tuple(dom.hi), dx=dom.voxel_size, closed=closed,
                          gravity=tuple(scene.settings.gravity), ambient=dom.ambient, buoyancy=dom.buoyancy,
                          smoke_weight=dom.smoke_weight, vorticity=dom.vorticity, wind=tuple(dom.wind),
-                         scalar_advection=dom.advection, seed=scene.settings.seed)
+                         scalar_advection=dom.advection, seed=scene.settings.seed, subgrid=dom.subgrid)
         channels = [Channel("density", decay=dom.dissipation), Channel("temperature", decay=dom.cooling, threshold=0.5)]
         self.scene_sources: list[GasSource] = [s for s in scene.gas_sources if s.solver == self.name]
         self.burns = any(s.fuel > 0.0 for s in self.scene_sources)
         if dom.engine not in ENGINES:
             raise ValueError(f"gas domain {dom.name!r}: engine must be one of {', '.join(ENGINES)}")
         self.vk = dom.engine == "simkit"
+        if not self.vk and (dom.subgrid != "none" or any(x.heat_release > 0.0 or x.inflow_turbulence > 0.0
+                                                          for x in self.scene_sources)):
+            raise ValueError(f"gas domain {dom.name!r}: subgrid turbulence, heat release and inflow turbulence need "
+                             "the simkit engine (upgrade the Gas Domain node to version 3)")
         if self.vk:
             from ..gas import vk
         # solids that burn (wood breakables) light from the gas and feed it fuel (gas/burning.py)
@@ -119,7 +123,8 @@ class GasDomainSolver:
                               transform=(*s.center, 0.0, 0.0, 0.0, 1.0), size=size, attach=s.attach_to,
                               values={"density": s.density, "temperature": s.temperature, "fuel": s.fuel},
                               velocity=tuple(s.velocity), mode=0 if s.mode == "max" else 1, noise=s.noise,
-                              noise_size=s.noise_size, active=active, seed=self.gas.s.seed * 7919 + i))
+                              noise_size=s.noise_size, active=active, seed=self.gas.s.seed * 7919 + i,
+                              heat_release=s.heat_release, inflow_turbulence=s.inflow_turbulence))
         return out
 
     def reset(self) -> None:

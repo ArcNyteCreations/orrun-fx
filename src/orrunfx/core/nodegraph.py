@@ -47,7 +47,8 @@ _HEAT_PARAMS = ("material", "temperature", "ambient", "convection", "emissivity"
 ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity", *_HEAT_PARAMS),
                 "fluid_emitter": _HEAT_PARAMS, "hair_roots": ("even",),
                 "hair_sim": ("hair_friction", "hair_volume", "hair_squash"), "hair_object": ("represents", "dry_time", "fur"),
-                "field_melt": ("liquid_until",), "breakable": ("inside",), "sculpt_layer": ("gens",)}  # added with a default that keeps old
+                "field_melt": ("liquid_until",), "breakable": ("inside",), "sculpt_layer": ("gens",),
+                "gas_source": ("heat_release", "inflow_turbulence")}  # added with a default that keeps old
 # files behaving as before (docs/SCENE_FORMAT.md); a change of behaviour needs a new node version instead
 SOLVER_KINDS = ("rigid", "fluid", "gas", "hair", "mpm")
 
@@ -554,7 +555,9 @@ def _sound_material(ctx, inputs, p):
 
 # -- smoke and fire ------------------------------------------------------------------------------
 _SIDES = {"ground": ("-z",), "open": (), "walls": ("-x", "+x", "-y", "+y", "-z")}
-_DOMAIN_PARAMS = {**{k: v for k, v in P.SPECS["gas_domain"].items() if k != "advection"},  # version 1
+# Measured flame temperatures of fires are 1300-1500 K (McCaffrey 1979; the 2200 K before is a premixed flame's)
+FLAME_RISE = 1200.0  # K above ambient, new nodes from Gas Domain v3 / Pyro Preset v3
+_DOMAIN_PARAMS = {**{k: v for k, v in P.SPECS["gas_domain"].items() if k not in ("advection", "subgrid")},  # v1
                   "sides": ParamSpec("Closed sides", choices=tuple(_SIDES),
                                      help="ground: solid floor, open elsewhere; open: gas leaves on every side; "
                                           "walls: floor and four walls, open top")}
@@ -588,11 +591,15 @@ def _gas_domain_v2(ctx, inputs, p):
 
 
 @node("gas_domain", "Gas Domain", "source", "geometry", outputs=[OBJ_OUT], makes="gas_domain", version=3,
-      upgrade=dict, params={**_DOMAIN_PARAMS, "advection": P.SPECS["gas_domain"]["advection"]},
-      defaults={**_DOMAIN_DEFAULTS, "sides": "ground", "advection": "conservative"})
+      upgrade=lambda p: {**p, "subgrid": "deardorff"},
+      params={**_DOMAIN_PARAMS, "advection": P.SPECS["gas_domain"]["advection"],
+              "subgrid": P.SPECS["gas_domain"]["subgrid"]},
+      defaults={**_DOMAIN_DEFAULTS, "sides": "ground", "advection": "conservative", "subgrid": "deardorff",
+                "max_temperature": FLAME_RISE})
 def _gas_domain_v3(ctx, inputs, p):
     """A box of air the gas solver fills with smoke, heat and fire (only busy parts cost memory). Runs on the
-    sims' Vulkan device, any GPU (version 2 ran on Warp, NVIDIA or CPU)."""
+    sims' Vulkan device, any GPU (version 2 ran on Warp, NVIDIA or CPU), with Deardorff subgrid turbulence, so
+    hot plumes mix and spread as measured ones do (version 2's rose as unmixed columns)."""
     return _gas_domain(ctx, inputs, p, engine="simkit")
 
 
@@ -630,14 +637,16 @@ _PYRO_DEFAULTS = {"preset": "campfire", "position": (0.0, 0.0, 0.0), "scale": 1.
 @node("pyro_preset", "Pyro Preset", "source", "geometry", outputs=[OBJ_OUT], params=_PYRO_PARAMS,
       defaults=_PYRO_DEFAULTS,
       summary="A {preset} at {position:pos}, {scale}× size")
-def _pyro_preset(ctx, inputs, p, advection: str = "maccormack", engine: str = "warp"):
+def _pyro_preset(ctx, inputs, p, advection: str = "maccormack", engine: str = "warp", subgrid: str = "none",
+                 max_temperature: float | None = None):
     """A ready-made smoke or fire setup: a gas domain named after the node and its sources (node.fire...).
     Wire it into a Gas Solver; tweak it by changing the preset's values or replacing it with Gas Domain and
     Gas Source nodes."""
     from ..gas.presets import build
 
     dom, sources = build(p["preset"], ctx.node_id, p["position"], p["scale"], p["detail"])
-    dom = replace(dom, advection=advection, engine=engine)
+    dom = replace(dom, advection=advection, engine=engine, subgrid=subgrid,
+                  max_temperature=dom.max_temperature if max_temperature is None else max_temperature)
     if p["attach_to"]:
         sources = [replace(s, attach_to=p["attach_to"], center=tuple(c - o for c, o in zip(s.center, p["position"],
                                                                                             strict=True)))
@@ -660,8 +669,10 @@ def _pyro_preset_v2(ctx, inputs, p):
 def _pyro_preset_v3(ctx, inputs, p):
     """A ready-made smoke or fire setup: a gas domain named after the node and its sources (node.fire...).
     Wire it into a Gas Solver; tweak it by changing the preset's values or replacing it with Gas Domain and
-    Gas Source nodes. Runs on the sims' Vulkan device, any GPU (version 2 ran on Warp)."""
-    return _pyro_preset(ctx, inputs, p, advection="conservative", engine="simkit")
+    Gas Source nodes. Runs on the sims' Vulkan device, any GPU (version 2 ran on Warp), with Deardorff subgrid
+    turbulence so smoke mixes into the air as it rises."""
+    return _pyro_preset(ctx, inputs, p, advection="conservative", engine="simkit", subgrid="deardorff",
+                        max_temperature=FLAME_RISE)
 
 
 # -- MPM: sand, snow, mud (docs/MPM.md) -----------------------------------------------------------

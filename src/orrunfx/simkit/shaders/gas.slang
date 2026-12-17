@@ -318,6 +318,94 @@ ENTRY void gas_diffuse(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// subgrid turbulence: Deardorff's eddy viscosity as FDS uses it (FDS Technical Reference, NIST SP 1018: Deardorff
+// 1980): nu_t = C_v Delta sqrt(k_sgs), k_sgs = 1/2 |u_c - u_hat|^2, u_hat a 3x3x3 box test filter of the cell-centred
+// velocity, Delta = dx. Heat, smoke and fuel diffuse with nu_t / Pr_t. Diffusion is conservative face fluxes, so a
+// scalar's total is kept; a neighbour outside the active tiles adds no flux.
+ENTRY void gas_centre_velocity(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0..2 u v w (faces), p3..5 out cx cy cz (cell centres, relative to the wind)
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    float* u = A.p[0]; float* v = A.p[1]; float* w = A.p[2];
+    A.p[3][n] = 0.5 * (u[n] + neighbour_or(g, u, i + 1, j, k, u[n]));
+    A.p[4][n] = 0.5 * (v[n] + neighbour_or(g, v, i, j + 1, k, v[n]));
+    A.p[5][n] = 0.5 * (w[n] + neighbour_or(g, w, i, j, k + 1, w[n]));
+}
+
+ENTRY void gas_sgs_viscosity(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0..2 cx cy cz, p3 out nu_t; s0 C_v, s1 largest nu_t (the explicit diffusion's limit)
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    if (index(g, i, j, k) < 0) { A.p[3][n] = 0.0; return; }
+    float3 own = float3(A.p[0][n], A.p[1][n], A.p[2][n]);
+    float3 sum = float3(0.0);
+    for (int a = -1; a <= 1; a++)
+        for (int b = -1; b <= 1; b++)
+            for (int cc = -1; cc <= 1; cc++)
+                sum += float3(neighbour_or(g, A.p[0], i + a, j + b, k + cc, own.x),
+                              neighbour_or(g, A.p[1], i + a, j + b, k + cc, own.y),
+                              neighbour_or(g, A.p[2], i + a, j + b, k + cc, own.z));
+    float3 d = own - sum / 27.0;
+    float ksgs = 0.5 * dot(d, d);
+    A.p[3][n] = min(A.s[0] * g.dx * sqrt(ksgs), A.s[1]);
+}
+
+// nu_t where a field of this location lives: a cell (axis 3) or the face below the cell along axis
+float nu_at(Grid* g, float* nu, int axis, int i, int j, int k)
+{
+    float c0 = value(g, nu, i, j, k);
+    if (axis == 3) return c0;
+    int3 o = int3(axis == 0 ? 1 : 0, axis == 1 ? 1 : 0, axis == 2 ? 1 : 0);
+    return 0.5 * (c0 + value(g, nu, i - o.x, j - o.y, k - o.z));
+}
+
+ENTRY void gas_diffuse_var(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0 f, p1 nu_t (cells), p2 out; s0 dt / dx^2, s1 1 / Prandtl (1 for velocity); i0 location (0..2 face, 3 cell)
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    float* f = A.p[0]; float* nu = A.p[1];
+    int axis = A.i[0];
+    float f0 = f[n];
+    if (index(g, i, j, k) < 0) { A.p[2][n] = f0; return; }  // tile padding past the domain: not part of the flow
+    float n0 = nu_at(g, nu, axis, i, j, k);
+    float acc = 0.0;
+    for (int q = 0; q < 6; q++)
+    {
+        int3 o = int3(0);
+        o[q >> 1] = (q & 1) == 0 ? -1 : 1;
+        int m = index(g, i + o.x, j + o.y, k + o.z);
+        if (m < 0) continue;
+        float coef = 0.5 * (n0 + nu_at(g, nu, axis, i + o.x, j + o.y, k + o.z));
+        acc += coef * (f[m] - f0);
+    }
+    A.p[2][n] = f0 + A.s[0] * A.s[1] * acc;
+}
+
+// inflow turbulence on an emitter: the horizontal air velocity in the source and a shell round it is pulled
+// toward divergence-free curl noise of a stated intensity and integral length (the source size), changing on the
+// eddy turnover time; real plumes and jets are never laminar symmetric columns (judges 2026-12-17: Mara, Ilse)
+ENTRY void gas_inflow_turbulence(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0..2 u v w; s0..9 transform + size, s10 amplitude [m/s], s11 1/length, s12 time / turnover, s13 shell [m];
+    // i0 shape, i1 seed
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    uint state = rand_init(A.i[1]);
+    for (int axis = 0; axis < 2; axis++)
+    {
+        float3 p = face_centre(g, axis, i, j, k);
+        float cv = clamp(0.5 - (shape_sdf(A.i[0], pose_arr(A.s), p) - A.s[13]) * g.inv_dx, 0.0, 1.0);
+        if (cv <= 0.0) continue;
+        float3 cn = curlnoise(state, float4(p * A.s[11], A.s[12]), 2u, 2.0, 0.5);
+        float target = A.s[10] * cn[axis] - wind(g)[axis];
+        A.p[axis][n] = wlerp(A.p[axis][n], target, 0.5 * cv);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // forces (ops.py, combustion.py)
 ENTRY void gas_buoyancy(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 {

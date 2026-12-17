@@ -24,7 +24,8 @@ from .tiles import TILE, TILE_VOXELS, HostTiles, sealed_pockets
 
 ENTRIES = ("gas_zero_slots", "gas_copy", "gas_fill", "gas_scale", "gas_advect", "gas_maccormack", "gas_advect_flux",
            "gas_diffuse", "gas_buoyancy", "gas_add_velocity", "gas_curl", "gas_confine", "gas_mask", "gas_combust",
-           "gas_turbulence", "gas_emit_scalar", "gas_emit_velocity", "gas_kinds", "gas_enforce_solid",
+           "gas_turbulence", "gas_emit_scalar", "gas_emit_velocity", "gas_centre_velocity", "gas_sgs_viscosity",
+           "gas_diffuse_var", "gas_inflow_turbulence", "gas_kinds", "gas_enforce_solid",
            "gas_divergence", "gas_subtract_gradient", "gas_centre_component", "gas_tile_reduce", "gas_reduce",
            "pg_apply", "pg_residual", "pg_jacobi", "pg_coarsen_kind", "pg_restrict", "pg_prolong_add", "pg_axpy",
            "pg_xpay", "pg_scalar", "gas_rasterize_boxes", "gas_rasterize_fields", "gas_box_drag",
@@ -36,6 +37,56 @@ PARTF = 24
 # scalar slots of a solve (Args.sc)
 RZ, PAP, ALPHA, BETA, RZ_NEW, RES, BNORM, TARGET = range(8)
 CG_BLOCK = 4  # conjugate-gradient iterations per submit
+
+
+SUBGRID = ("none", "deardorff")
+CP_AIR = 1005.0  # J/(kg K)
+R_AIR = 287.05  # J/(kg K)
+
+
+def air_density(ambient: float) -> float:
+    """Air at one atmosphere and ``ambient`` kelvin [kg/m^3]."""
+    return 101325.0 / (R_AIR * max(float(ambient), 1.0))
+
+
+def source_volume(src, origin, dx: float) -> float:
+    """The emitter's volume [m^3] as the emission kernel covers it: the sum over voxels of its coverage
+    clamp(0.5 - sdf / dx, 0, 1) times dx^3 (gas.slang gas_emit_scalar), so the heat poured in is exactly the
+    asked-for kW whatever the voxel size."""
+    c = np.asarray(src.transform[:3], np.float64)
+    q = np.asarray(src.transform[3:7], np.float64)
+    h = np.asarray(src.size, np.float64)
+    r = float(h[0]) if src.shape == 0 else float(np.linalg.norm(h))
+    org = np.asarray(origin, np.float64)
+    lo = np.floor((c - r - dx - org) / dx).astype(int)
+    hi = np.ceil((c + r + dx - org) / dx).astype(int)
+    ax = [org[a] + (np.arange(lo[a], hi[a]) + 0.5) * dx for a in range(3)]
+    p = np.stack(np.meshgrid(*ax, indexing="ij"), -1) - c
+    u, w = -q[:3], q[3]  # rotate into the source's frame (qrot with the conjugate)
+    t = 2.0 * np.cross(u, p)
+    p = p + w * t + np.cross(u, t)
+    if src.shape == 0:
+        d = np.linalg.norm(p, axis=-1) - h[0]
+    else:
+        e = np.abs(p) - h
+        d = np.linalg.norm(np.maximum(e, 0.0), axis=-1) + np.minimum(e.max(-1), 0.0)
+    return float(np.clip(0.5 - d / dx, 0.0, 1.0).sum() * dx**3)
+
+
+def plume_diameter(q_kw: float, ambient: float) -> float:
+    """D* = (Q / (rho cp T sqrt g))^(2/5), the plume's own length scale [m] (FDS validation guide)."""
+    return (q_kw * 1000.0 / (air_density(ambient) * CP_AIR * ambient * math.sqrt(9.81))) ** 0.4
+
+
+def inflow_speed(src, settings) -> float:
+    """The speed the inflow turbulence intensity is a fraction of: the source's push, else a heat source's
+    sqrt(g D*), else the free-fall speed over the source's size."""
+    v = float(np.linalg.norm(src.velocity))
+    if v > 0.0:
+        return v
+    if src.heat_release > 0.0:
+        return math.sqrt(9.81 * plume_diameter(src.heat_release, settings.ambient))
+    return math.sqrt(9.81 * float(max(src.size)))
 
 
 class Runner:
@@ -418,6 +469,10 @@ class VkGasSolver:
         for name in ("u", "v", "w", "u2", "v2", "w2", "solid", "su", "sv", "sw", "pressure", "rhs", "expansion",
                      "tmp_a", "tmp_b", "tmp_c", "cx", "cy", "cz", "cmag", "conf_mask"):
             g.add_field(name)
+        if settings.subgrid not in SUBGRID:
+            raise ValueError(f"subgrid must be one of {', '.join(SUBGRID)}")
+        if settings.subgrid != "none":
+            g.add_field("nu_t")
         g.add_field("kind", np.int32)
         for c in channels or [Channel("density"), Channel("temperature", threshold=0.5)]:
             self.add_channel(c)
@@ -591,6 +646,18 @@ class VkGasSolver:
             if any(src.velocity) or any(src.spin):
                 pl.add("gas_emit_velocity", g.threads, g.addr, p=(g["u"], g["v"], g["w"]),
                        s=(*pose, *src.velocity, *src.spin), i=(src.shape,))
+            if src.heat_release > 0.0 and "temperature" in self.channels:
+                # kelvin a second that pours heat_release in over the shape's volume, as the solver keeps heat:
+                # rho_ambient cp dT per unit volume (the flux a plane sees is rho_a cp int dT w dA)
+                rate = src.heat_release * 1000.0 / (air_density(self.s.ambient) * CP_AIR * source_volume(src, g.origin, g.dx))
+                pl.add("gas_emit_scalar", g.threads, g.addr, p=(g["temperature"],),
+                       s=(*pose, rate, dt, 0.0, 1.0, self.time), i=(src.shape, 1, src.seed))
+            if src.inflow_turbulence > 0.0:
+                speed = inflow_speed(src, self.s)
+                length = 2.0 * float(max(src.size))
+                pl.add("gas_inflow_turbulence", g.threads, g.addr, p=(g["u"], g["v"], g["w"]),
+                       s=(*pose, src.inflow_turbulence * speed, 1.0 / length, self.time * speed / length,
+                          0.5 * float(max(src.size))), i=(src.shape, src.seed))
 
     def _advect_field(self, pl: Plan, name: str, axis: int, dt: float, nonneg: bool, out) -> None:
         g = self.grid
@@ -644,6 +711,24 @@ class VkGasSolver:
                                                 g["w"]), s=(s.vorticity, dt))
         for f in self.forces:
             f(self, pl, dt)
+        if s.subgrid == "deardorff":
+            self._subgrid(pl, dt)
+
+    def _subgrid(self, pl: Plan, dt: float) -> None:
+        """Deardorff eddy viscosity (gas.slang): velocity diffuses with nu_t, heat, smoke and fuel with
+        nu_t / Pr_t. Explicit, so nu_t is capped where one step would overshoot (6 nu dt / dx^2 < 1)."""
+        g, s, n = self.grid, self.s, self.grid.threads
+        inv_pr = 1.0 / max(s.prandtl_t, 1e-3)
+        nu_max = 0.95 * g.dx * g.dx / (6.0 * dt * max(1.0, inv_pr))
+        pl.add("gas_centre_velocity", n, g.addr, p=(g["u"], g["v"], g["w"], g["cx"], g["cy"], g["cz"]))
+        pl.add("gas_sgs_viscosity", n, g.addr, p=(g["cx"], g["cy"], g["cz"], g["nu_t"]), s=(s.subgrid_cv, nu_max))
+        k = dt / (g.dx * g.dx)
+        for axis, name in enumerate(("u", "v", "w")):
+            pl.add("gas_diffuse_var", n, g.addr, p=(g[name], g["nu_t"], g["tmp_a"]), s=(k, 1.0), i=(axis,))
+            pl.add("gas_copy", n, g.addr, p=(g["tmp_a"], g[name]))
+        for c in self.channels.values():
+            pl.add("gas_diffuse_var", n, g.addr, p=(g[c.name], g["nu_t"], g["tmp_a"]), s=(k, inv_pr), i=(3,))
+            pl.add("gas_copy", n, g.addr, p=(g["tmp_a"], g[c.name]))
 
     def _walls(self, pl: Plan) -> None:
         g, n = self.grid, self.grid.threads

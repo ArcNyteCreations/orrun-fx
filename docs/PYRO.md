@@ -31,6 +31,29 @@ matches the film path tracer's mean colour within 3% (smoke) and its fire's peak
 and Color composite it over the sRGB frame; Lit over its linear HDR before AgX; Heatmap keeps per-voxel dots
 coloured by value. Rendered hands the gas to the film preview (the real-time core has no volumes).
 
+### Turbulence and plume gates
+
+A grid-resolved hot column never mixes into the air: without a model only numerical diffusion spreads it, and
+finer grids make it worse. The simkit engine adds Deardorff's subgrid model as FDS uses it (`subgrid:
+deardorff`, the Gas Domain v3 default): `nu_t = C_v dx sqrt(k_sgs)`, `k_sgs = |u - u_hat|^2 / 2` with `u_hat` a
+3x3x3 box filter, `C_v = 0.1`, turbulent Prandtl 0.5, explicit conservative face fluxes capped at the stable
+`dx^2 / 6 dt`. A Gas Source's `heat_release` (kW) pours in exactly that power (`rho_a cp dT V = Q dt` over the
+voxels it covers) and its `inflow_turbulence` stirs the air round it with curl noise of that fraction of its speed
+(`sqrt(g D*)` for a heat source, D* = (Q / (rho cp T sqrt g))^0.4).
+
+Gates (`gas/plume_gate.py`), heat flux measured as `rho_a cp int dT w dA`, time-averaged:
+
+| Run | D*/dx | Heat flux vs Q | db_T/dz (0.12) | dT_c constant (S&G 25.7) | w_c constant (S&G 1.03) |
+|---|---|---|---|---|---|
+| no model, no inflow turbulence | 5 | flat | 0.031 | 160-240 | - |
+| Deardorff, inflow 0.3 | 5 | within 1% | 0.120 | 23-30, slope -1.62 (-5/3) | 0.67-0.84, slope -0.20 (-1/3) |
+| Deardorff, inflow 0.5 | 5 | within 1% | 0.145 | 19-23 | 0.61-0.76 |
+
+CI (`tests/gas/test_plume_gate.py`, lavapipe, D*/dx 2.5): heat flux within 10% at every station and the model
+widens the plume by over 1.3x. The 4090 gate (`python -m orrunfx.gas.plume_gate --full`, D*/dx 10) asks for
+Shabbir & George's constants and the spread within 25%, slopes -5/3 +-0.25 and -1/3 +-0.15. New Gas Domain and
+Pyro Preset nodes (v3) cap flames at 1200 K above the air (measured 1300-1500 K; 2200 K was a premixed flame's).
+
 ## How it works
 
 | Part | What it does | File |

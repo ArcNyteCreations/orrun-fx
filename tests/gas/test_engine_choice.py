@@ -37,7 +37,8 @@ def test_new_domains_run_on_simkit():
 
 
 def test_old_file_bakes_the_same_on_either_engine():
-    """The same scene stepped on Warp (as saved) and on simkit (upgraded) keeps the same smoke to float rounding."""
+    """The same scene stepped on Warp (as saved) and on simkit (upgraded, subgrid model off: Warp has none) keeps
+    the same smoke to float rounding."""
     _vulkan_or_skip()
     totals = {}
     for upgrade in (False, True):
@@ -45,6 +46,7 @@ def test_old_file_bakes_the_same_on_either_engine():
         e.load_scene(str(OLD))
         if upgrade:
             e.upgrade_node("box")
+            e.set_node_param("box", "subgrid", "none")
         e.step(frames=4)
         solver = e.sim.solvers["gas"]
         assert solver.vk == upgrade
