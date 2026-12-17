@@ -207,6 +207,12 @@ class RenderStats:
         return self.samples / self.seconds if self.seconds > 0 else 0.0
 
 
+def _thin(m) -> bool:
+    """A thin-walled transmissive Principled material (OpenPBR thin_walled: a glass pane)."""
+    b = m.bsdf
+    return b is not None and bool(b.thin_walled) and b.transmission_weight > 0
+
+
 def core_scene(scene):
     """``scene`` cut to what the real-time core draws, for the moving view of a whole shot: volumes and splats
     left out, hero instances drawn as plain ones, field surfaces that glow drawn unlit. Returns (scene, notes):
@@ -525,7 +531,7 @@ class SlangRenderer:
                       "g_filt": G.FILTERS[field_filter or G.FILTER],
                       "g_mm_unit": 1.0e-3 / float(getattr(scene, "unit_scale", 1.0)), "g_px_angle": 0.0,
                       "g_n_hero": 0, "g_n_inst": len(scene.fields), "g_use_passes": 0, "g_use_guides": 0,
-                      "g_thin": 0}
+                      "g_thin": int(any(_thin(scene.materials[me.material]) for me in scene.meshes))}  # glass panes
         self.flags.update(getattr(self, "_flags", {}))
         self.accum = dev.create_buffer(usage=BUF, element_count=self.width * self.height, struct_size=16)
         self.clear()

@@ -143,13 +143,33 @@ void cache_update(uint3 tid: SV_DispatchThreadID)
         for (int depth = 0; depth <= YOUNG_DEPTH; depth++)
         {
             float3 dd = onb_cosine(pn, randf(rng), randf(rng));
-            FieldHit h = field_trace(po, dd, RAY_EPS, 1.0e30);
+            // thin glass panes: straight through, tinted (pt.slang thin_pass), up to THIN_MAX of them (one
+            // field_trace call site: drivers inline each one)
+            FieldHit h;
+            float3 pr = po;
+            float tmin_r = RAY_EPS;
+            bool go = true;
+            for (int k = 0; k <= THIN_MAX; k++)
+            {
+                if (go)
+                {
+                    h = field_trace(pr, dd, tmin_r, 1.0e30);
+                    float3 tp = thin_pass(h.tri, dd);
+                    if (k < THIN_MAX && tp.x + tp.y + tp.z > 0.0)
+                    {
+                        thr *= tp;
+                        pr = pr + dd * (h.t + THIN_STEP);  // triangles ignore tmin: move the origin
+                        tmin_r = 0.0;
+                    }
+                    else go = false;
+                }
+            }
             if (h.inst < 0 && h.tri < 0)
             {
                 eir += thr * sky_rgb(dd, env) * PI;
                 break;
             }
-            float3 xh = po + h.t * dd;
+            float3 xh = pr + h.t * dd;
             int ce = -1;
             float3 dif;
             float3 nh;

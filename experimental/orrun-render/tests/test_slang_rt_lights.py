@@ -178,3 +178,34 @@ def test_viewport_takes_a_new_shot():
         assert abs(after.mean() - before.mean()) > 0.02  # another scene, not the old frames
     finally:
         v.close()
+
+
+def test_thin_glass_panes_match_film_mode():
+    """A tank of thin glass panes (OpenPBR thin_walled, the app's fluid tank) around the object: light passes the
+    panes straight, tinted, on path and shadow rays alike, as in film mode; no solid glass block."""
+    from orrunrender.bench.scenes import box, live_lights
+    from orrunrender.principled import Principled
+    from orrunrender.slang import FilmRenderer, SlangRenderer
+
+    sc = live_lights(32)
+    pane = sc.add_material((0.85, 0.95, 0.9), name="tank",
+                           bsdf=Principled(roughness=0.02, transmission_weight=1.0, thin_walled=True))
+    sc.add_mesh("tank", *box((-0.6, -0.6, -0.49), (0.6, 0.6, 0.7)), pane)
+    with SlangRenderer(sc, "vulkan") as r:
+        assert r.flags["g_thin"] == 1
+        s = r.render(128, seed=3)
+        from orrunrender.slang.realtime import RealtimeFrame
+
+        rf = RealtimeFrame(r)
+        live = []
+        for i in range(FRAMES):  # the moving frame: light cache rays pass the panes too
+            rf.frame()
+            if i >= 10:
+                live.append(rf.linear().mean())
+    with FilmRenderer(sc, "vulkan") as f:
+        a = f.render(128, seed=5)
+    with FilmRenderer(sc, "vulkan") as f:
+        b = f.render(128, seed=9)
+    assert abs(s.mean() - a.mean()) / a.mean() < 0.02, (s.mean(), a.mean())
+    assert _err(s, a) < 1.2 * _err(b, a), (_err(s, a), _err(b, a))
+    assert abs(float(np.mean(live)) - a.mean()) / a.mean() < 0.05, (float(np.mean(live)), a.mean())

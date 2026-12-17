@@ -107,10 +107,56 @@ float tri_mis(float3 o, float3 n_prev, int li, float t, float cos_l, float pdf_b
 }
 
 // skip: the strand piece the ray leaves (-1: none); such rays start exactly on the fibre, with no offset
+static const float THIN_STEP = 1.0e-5;  // past a thin surface before the ray goes on (scene units), as film mode
+static const int THIN_MAX = 4;          // thin walls a shadow ray passes (a tank: two panes and a lid)
+static const int THIN_PATH_MAX = 8;     // thin walls a path passes without spending a bounce
+
+// OpenPBR thin_walled (film.slang thin_pass): what a thin transmissive mesh triangle hit along d lets straight
+// through (transmission x (1 - Fresnel) x base colour); 0 for every other surface.
+float3 thin_pass(int tri, float3 d)
+{
+    if (R.g_thin == 0 || tri < 0) return float3(0.0);
+    int m = R.g_tris[tri].w;
+    int pid = R.g_mat_pidx[m];
+    if (pid < 0) return float3(0.0);
+    PMat pm = R.g_pmats[pid];
+    if (pm.thin == 0.0 || pm.transmission <= 0.0) return float3(0.0);
+    float f = fresnel_dielectric(abs(dot(tri_normal(tri), d)), max(pm.ior, 1.0e-5)).x;
+    return R.g_mat_albedo[m].xyz * (sat(pm.transmission) * (1.0 - f));
+}
+
 float transmittance(float3 o, float3 d, float dist, int skip)
 {
-    if (field_occluded(o, d, skip >= 0 ? 0.0 : RAY_EPS, dist)) return 0.0;
-    return strand_blocks(o, d, dist, skip) ? 0.0 : 1.0;
+    float tmin = skip >= 0 ? 0.0 : RAY_EPS;
+    if (R.g_thin == 0)
+    {
+        if (field_occluded(o, d, tmin, dist)) return 0.0;
+        return strand_blocks(o, d, dist, skip) ? 0.0 : 1.0;
+    }
+    // thin walls let light through, tinted (as film mode's shadow rays): nearest hits, one after another. A fixed
+    // trip count (lavapipe: no data-dependent loop exits with diverged lanes)
+    float tr = 1.0;
+    bool open = true;
+    for (int i = 0; i < THIN_MAX; i++)
+    {
+        if (open)
+        {
+            FieldHit fh = field_trace(o, d, tmin, dist);
+            if (fh.inst < 0 && fh.tri < 0) open = false;
+            else
+            {
+                float3 tp = fh.tri >= 0 && fh.t < dist ? thin_pass(fh.tri, d) : float3(0.0);
+                tr *= (tp.x + tp.y + tp.z) / 3.0;
+                // past it by moving the origin: triangles ignore tmin (field_plain's RayDesc.TMin is 0)
+                o = o + d * (fh.t + THIN_STEP);
+                dist -= fh.t + THIN_STEP;
+                tmin = 0.0;
+                if (tr <= 0.0) open = false;
+            }
+        }
+    }
+    if (open || tr <= 0.0) return 0.0;  // more walls than THIN_MAX: blocked
+    return strand_blocks(o, d, dist, skip) ? 0.0 : tr;
 }
 
 // render.py's trace() for fields, mesh triangles and strands: kind 0 miss, 1 triangle, 3 field, 4 strand.
@@ -375,13 +421,23 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
             RT.gb_mat[pix] = float4(-1.0);
             RT.rs_cur[pix] = rs_none();
         }
+        int thin_n = 0;  // thin walls passed straight (no bounce spent)
+        bool passed = false;  // this ray goes on past a thin wall: MIS still from the vertex before it
+        float3 o_v = o;  // that vertex, and how far the ray has come from it
+        float t_v = 0.0;
         for (int bounce = 0; bounce < fr.max_bounces + 2; bounce++)
         {
+            if (!passed)
+            {
+                o_v = o;
+                t_v = 0.0;
+            }
+            passed = false;
             Hit hh = trace(o, d, skip, bounce > 0 && R.g_lamps[0].n_lamp_tris > 0 ? 1 : 0);
             FieldHit h = hh.fh;
             rng = rand_pcg(rng);  // render.py's trace() takes wp.randi(rng) (splat coverage): keep the streams aligned
-            float4 ul = sample4(si, stream_seed(pix, fr.seed, 1 + 2 * bounce));
-            float4 ub = sample4(si, stream_seed(pix, fr.seed, 2 + 2 * bounce));
+            float4 ul = sample4(si, stream_seed(pix, fr.seed, 1 + 2 * bounce + 64 * thin_n));
+            float4 ub = sample4(si, stream_seed(pix, fr.seed, 2 + 2 * bounce + 64 * thin_n));
             if (hh.lamp >= 0)  // a point/spot/area lamp crossed on the way (not by camera rays, as film mode)
             {
                 float3 ln = tri_normal(hh.lamp);
@@ -389,8 +445,8 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                 {
                     int lm = R.g_tris[hh.lamp].w;
                     if (!tri_off)
-                        radiance += beta * R.g_mat_emit[lm].xyz * spot_factor(lm, o)
-                                    * tri_mis(o, n_prev, hh.lamp, hh.lamp_t, abs(dot(ln, d)), pdf_bsdf);
+                        radiance += beta * R.g_mat_emit[lm].xyz * spot_factor(lm, o_v)
+                                    * tri_mis(o_v, n_prev, hh.lamp, t_v + hh.lamp_t, abs(dot(ln, d)), pdf_bsdf);
                 }
             }
             if (hh.kind == 0)
@@ -464,7 +520,7 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                 if (le.x + le.y + le.z > 0.0)
                 {
                     float w = 1.0;
-                    if (bounce > 0) w = tri_off ? 0.0 : tri_mis(o, n_prev, h.tri, hh.t, abs(dot(ng_hit, d)), pdf_bsdf);
+                    if (bounce > 0) w = tri_off ? 0.0 : tri_mis(o_v, n_prev, h.tri, t_v + hh.t, abs(dot(ng_hit, d)), pdf_bsdf);
                     radiance += beta * le * w;
                 }
             }
@@ -476,6 +532,27 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                 fs = field_shade_nm(h.inst, h.b, h.p, h.nl, h.normal, h.nm);
                 ng_hit = h.ng;
                 nsm = h.normal;
+            }
+            // a thin wall (film mode's thin_pass): straight through with its pass chance, no bounce spent;
+            // otherwise it reflects only (cl.thin below)
+            bool thin = false;
+            if (tri && R.g_thin != 0)
+            {
+                float3 tp = thin_pass(h.tri, d);
+                float pp = min(max(tp.x, max(tp.y, tp.z)), 1.0);
+                thin = pp > 0.0;
+                if (thin && thin_n < THIN_PATH_MAX && randf(rng) < pp)
+                {
+                    beta = beta * tp * (1.0 / pp);
+                    thin_n++;
+                    passed = true;
+                    t_v += hh.t + THIN_STEP;
+                    o = x + d * THIN_STEP;
+                    skip = -1;
+                    bounce--;
+                    continue;
+                }
+                if (thin && pp < 1.0) beta = beta * (1.0 / (1.0 - pp));  // the reflecting share (film mode)
             }
             float eps = hh.eps;
             float3 albedo = shade_colour(fs, R.g_mat_albedo[m].xyz);
@@ -542,8 +619,9 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                     pm.roughness = rmv.x;
                     pm.metallic = rmv.y;
                 }
-                int back = dot(nsm, d) > 0.0 ? 1 : 0;
+                int back = !thin && dot(nsm, d) > 0.0 ? 1 : 0;  // a thin wall has air on both sides
                 Closures cl = closures_setup(pm, c4(albedo), R.g_p_spec[pid], R.g_p_coat[pid], R.g_p_sheen[pid], sss_w, n, -d, back);
+                cl.thin = thin ? 1 : 0;
                 float3 n_pick = pm.transmission > 0.0 ? float3(0.0) : n;
                 bool rs = sss_w <= 0.0 && restir_on(bounce, s, pid, pm.roughness, pm.transmission);
                 if (rs)
