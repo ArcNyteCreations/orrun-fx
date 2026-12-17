@@ -433,6 +433,12 @@ class VkGasSolver:
         self.steps = 0
         self.last: dict = {}
         self._tb = SimpleNamespace(buf=None, n=0)
+        self._ckpt_slots()
+
+    def _ckpt_slots(self) -> None:
+        """Empty checkpoint arrays, one per field: a fresh solver must hold every path a checkpoint has, so a
+        restore finds them (it swaps in the saved arrays, whatever their size)."""
+        self.ckpt = {name: np.zeros(0, np.int32 if name == "kind" else np.float32) for name in self.grid.fields}
 
     def close(self) -> None:
         self.r.close()
@@ -458,6 +464,8 @@ class VkGasSolver:
     def add_channel(self, c: Channel) -> None:
         self.channels[c.name] = c
         self.grid.add_field(c.name)
+        if hasattr(self, "ckpt"):
+            self._ckpt_slots()
 
     def __getitem__(self, name: str):
         return self.grid[name]
