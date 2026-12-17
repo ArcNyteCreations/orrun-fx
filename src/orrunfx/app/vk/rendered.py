@@ -28,6 +28,7 @@ import sys
 import numpy as np
 
 STILL_FRAMES = 256  # frames a still view keeps converging before the viewport stops asking for more
+GAS_SETTLE_S = 0.4  # new gas frames this close together (playback) keep the traced scene; it takes the gas once still
 
 
 def tile_channels(store) -> dict:
@@ -82,6 +83,22 @@ def scene_camera(camera, width: int, height: int):
     hfov = 2.0 * math.atan(math.tan(0.5 * camera.fov) * width / max(1, height))
     return Camera(position=tuple(eye), target=tuple(float(v) for v in camera.target), up=(0.0, 0.0, 1.0),
                   fov_deg=math.degrees(hfov), width=int(width), height=int(height))
+
+
+def gas_looks() -> dict:
+    """orrunrender.volume.GAS_LOOKS (the viewport's gas pass reads Orrun Render through this promoted module)."""
+    from orrunrender.volume import GAS_LOOKS
+
+    return GAS_LOOKS
+
+
+def blackbody_table() -> np.ndarray:
+    """Orrun Render's blackbody table (rgb of luminance 1, norm per 20 K), built once."""
+    from orrunrender import volume as RV
+
+    if RV._BB is None:
+        RV._BB = RV._bb_table()
+    return RV._BB
 
 
 def gas_grids(vol: dict) -> dict:
@@ -322,6 +339,7 @@ class RenderedView:
         self.results = results  # UiResults: the bake thread's news reaches the window only through it
         self.baker: NtcBaker | None = None
         self._stale = False
+        self._gas_seen, self._gas_t = None, 0.0  # the newest gas frame and when it came (playback detection)
 
     def drop(self) -> None:
         if self.sv is not None:
@@ -383,6 +401,16 @@ class RenderedView:
         # the objects themselves: a freed store's id can come back
         key = (*(lv.store for lv in lives), look, gas)
         same = self.key is not None and len(key) == len(self.key) and all(a is b for a, b in zip(key, self.key))
+        if not same and self.sv is not None and len(key) == len(self.key) and not self._stale \
+                and all(a is b for a, b in zip(key[:-1], self.key[:-1])):
+            # only the gas moved on: while frames keep coming (playback) keep the scene (rebuilding it each frame
+            # would stall playback); take the gas once it has been still for a moment
+            import time
+
+            now = time.monotonic()
+            if gas is not self._gas_seen:
+                self._gas_seen, self._gas_t = gas, now
+            same = now - self._gas_t < GAS_SETTLE_S
         if self._stale:
             self._stale, same = False, False
         if self.sv is None or not same:
@@ -407,6 +435,8 @@ class RenderedView:
         """More frames to draw: the still view is still converging, or the film preview is still refining."""
         if self.info is None:
             return False
+        if self.key is not None and self._gas_seen is not None and self._gas_seen is not self.key[-1]:
+            return True  # a new gas frame waits to settle (encode takes it)
         return self.info.still_n < STILL_FRAMES or (not self.info.moving and self.sv is not None
                                                     and self.sv.film_busy())
 

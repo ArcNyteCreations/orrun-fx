@@ -52,3 +52,18 @@ def test_old_file_bakes_the_same_on_either_engine():
         assert solver.vk == upgrade
         totals[upgrade] = solver.gas.total("density")
     assert totals[True] == pytest.approx(totals[False], rel=1e-4)
+
+
+def test_a_scene_without_a_graph_keeps_its_warp_domain():
+    """Old files with no node graph get one built from their objects: a Warp domain becomes a version 2 node."""
+    from orrunfx.core.nodegraph import Graph, graph_from_scene
+    from orrunfx.scene.scene import GasDomain, Scene
+
+    for engine, version, advection in (("warp", 2, "maccormack"), ("simkit", 3, "conservative")):
+        sc = Scene()
+        sc.add(GasDomain("air", lo=(0, 0, 0), hi=(1, 1, 1), engine=engine, advection=advection))
+        data = graph_from_scene(sc)
+        assert data["nodes"]["air"]["version"] == version
+        out = Scene()
+        Graph(data).cook().apply(out)
+        assert [(d.engine, d.advection) for d in out.gas_domains] == [(engine, advection)]

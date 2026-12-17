@@ -191,6 +191,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             vp, eye = self._paint_opaque(pw, height, what)
             if self.shading == "solid" and (self.cavity or self.outline):
                 self._solid_fx(enc, px0, pw, height)
+            self._paint_grid()  # under the smoke: the gas composites over the floor's grid
             self._gas_flat(enc, px0, pw, height)
             self._paint_overlays(vp, eye, pw, height)
         R.set_viewport(0, width)
@@ -365,12 +366,16 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             self._normals[key] = got
         return got[1]
 
-    def _paint_overlays(self, vp, eye, w, h):
-        """Grid, tank, selection, wires and handles: blended on top, depth-tested against the opaque scene."""
+    def _paint_grid(self):
+        """The floor grid: blended over the opaque scene, depth-tested against it."""
         R, cam = self.raster, self.camera
         if self.show_grid:
             R.grid(cam.target, max(4.0, cam.distance * 4), _rgb("vp.grid"), _rgb("vp.grid.major"),
                    max(1.5, cam.distance * 1.2))
+
+    def _paint_overlays(self, vp, eye, w, h):
+        """Tank, selection, wires and handles: blended on top, depth-tested against the opaque scene (the grid is
+        drawn before the smoke: _paint_grid)."""
         if self.show_tank:
             self._draw_tank()
         if self.show_bodies:

@@ -1803,8 +1803,12 @@ def graph_from_scene(scene: Scene) -> dict:
                                            "viscosity": f.viscosity, "velocity": f.velocity}, [0.0, 0.0])
     for d in scene.gas_domains:
         sides = next((k for k, v in _SIDES.items() if set(v) == set(d.closed)), "ground")
-        g.add_node("gas_domain", d.name, {**{f: getattr(d, f) for f in P.SPECS["gas_domain"]}, "sides": sides},
-                   [0.0, 0.0])
+        nid = g.add_node("gas_domain", d.name, {**{f: getattr(d, f) for f in P.SPECS["gas_domain"]}, "sides": sides},
+                         [0.0, 0.0])
+        if d.engine == "warp":  # a scene from before format 11 keeps its engine: the version 2 node (Warp)
+            keep = node_type("gas_domain", 2).defaults
+            n = g.nodes[nid]
+            n["version"], n["params"] = 2, {k: v for k, v in n["params"].items() if k in keep}
     for src in scene.gas_sources:
         g.add_node("gas_source", src.name, {f: getattr(src, f) for f in P.SPECS["gas_source"]}, [0.0, 0.0])
     for d in getattr(scene, "mpm_domains", []):

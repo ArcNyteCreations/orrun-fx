@@ -49,10 +49,11 @@ def air_density(ambient: float) -> float:
     return 101325.0 / (R_AIR * max(float(ambient), 1.0))
 
 
-def source_volume(src, origin, dx: float) -> float:
-    """The emitter's volume [m^3] as the emission kernel covers it: the sum over voxels of its coverage
-    clamp(0.5 - sdf / dx, 0, 1) times dx^3 (gas.slang gas_emit_scalar), so the heat poured in is exactly the
-    asked-for kW whatever the voxel size."""
+def source_volume(src, origin, dx: float, shape=None) -> float:
+    """The emitter's volume [m^3] as the emission kernel covers it: the sum over the domain's voxels (``shape``,
+    voxel counts; None = unbounded) of its coverage clamp(0.5 - sdf / dx, 0, 1) times dx^3 (gas.slang
+    gas_emit_scalar), so the heat poured in is exactly the asked-for kW whatever the voxel size, also when the
+    source pokes out of the domain (the part outside pours nothing)."""
     c = np.asarray(src.transform[:3], np.float64)
     q = np.asarray(src.transform[3:7], np.float64)
     h = np.asarray(src.size, np.float64)
@@ -60,6 +61,10 @@ def source_volume(src, origin, dx: float) -> float:
     org = np.asarray(origin, np.float64)
     lo = np.floor((c - r - dx - org) / dx).astype(int)
     hi = np.ceil((c + r + dx - org) / dx).astype(int)
+    if shape is not None:
+        lo, hi = np.maximum(lo, 0), np.minimum(hi, np.asarray(shape, int))
+        if np.any(hi <= lo):
+            return 0.0
     ax = [org[a] + (np.arange(lo[a], hi[a]) + 0.5) * dx for a in range(3)]
     p = np.stack(np.meshgrid(*ax, indexing="ij"), -1) - c
     u, w = -q[:3], q[3]  # rotate into the source's frame (qrot with the conjugate)
@@ -234,11 +239,14 @@ class VkGrid(HostTiles):
 
     def centre_component(self, name: str, axis: int) -> np.ndarray:
         """A staggered velocity component averaged to voxel centres, wind included, as (n, 8, 8, 8) blocks."""
-        out = self.add_field("_export")
+        # into the solver's scratch field: a field of its own would join the checkpoints, which a fresh solver
+        # (resume in a new process) has no slot for
+        scratch = "tmp_a" if "tmp_a" in self.fields else "_export"
+        out = self.fields[scratch] if scratch in self.fields else self.add_field(scratch)
         pl = self.r.plan()
         pl.add("gas_centre_component", self.threads, self.addr, p=(self.fields[name], out), i=(axis,))
         pl.run()
-        return self.tile_values("_export")
+        return self.tile_values(scratch)
 
     # -- host access ---------------------------------------------------------
     def field_numpy(self, name: str) -> np.ndarray:
@@ -646,10 +654,12 @@ class VkGasSolver:
             if any(src.velocity) or any(src.spin):
                 pl.add("gas_emit_velocity", g.threads, g.addr, p=(g["u"], g["v"], g["w"]),
                        s=(*pose, *src.velocity, *src.spin), i=(src.shape,))
-            if src.heat_release > 0.0 and "temperature" in self.channels:
+            vol = (source_volume(src, g.origin, g.dx, g.shape)
+                   if src.heat_release > 0.0 and "temperature" in self.channels else 0.0)
+            if vol > 0.0:  # (a source smaller than a voxel between voxel centres, or outside the domain, pours nothing)
                 # kelvin a second that pours heat_release in over the shape's volume, as the solver keeps heat:
                 # rho_ambient cp dT per unit volume (the flux a plane sees is rho_a cp int dT w dA)
-                rate = src.heat_release * 1000.0 / (air_density(self.s.ambient) * CP_AIR * source_volume(src, g.origin, g.dx))
+                rate = src.heat_release * 1000.0 / (air_density(self.s.ambient) * CP_AIR * vol)
                 pl.add("gas_emit_scalar", g.threads, g.addr, p=(g["temperature"],),
                        s=(*pose, rate, dt, 0.0, 1.0, self.time), i=(src.shape, 1, src.seed))
             if src.inflow_turbulence > 0.0:
@@ -840,3 +850,8 @@ class VkBurning:
     def alight(self, source: str) -> np.ndarray:
         s = self.sets.get(source)
         return np.zeros(0, bool) if s is None else s.alight > 0
+
+    def char(self, source: str) -> np.ndarray:
+        """Char depth (m) of each solid of ``source``."""
+        s = self.sets.get(source)
+        return np.zeros(0, np.float32) if s is None else s.char.copy()

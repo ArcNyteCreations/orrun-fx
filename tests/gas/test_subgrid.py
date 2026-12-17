@@ -27,13 +27,15 @@ def _solver(**kw):
     return vk.VkGasSolver(st, [Channel("density"), Channel("temperature", threshold=0.05)])
 
 
-@pytest.mark.parametrize("shape,size,rot", [(SPHERE, (0.07,) * 3, (0, 0, 0, 1)),
-                                            (BOX, (0.1, 0.05, 0.03), (0, 0, 0.3826834, 0.9238795))])
-def test_heat_release_pours_in_the_asked_for_power(shape, size, rot):
-    """One step from still air: rho_a cp sum(dT) dV = Q dt (the source's voxel coverage, not its exact volume)."""
+@pytest.mark.parametrize("shape,size,rot,z", [(SPHERE, (0.07,) * 3, (0, 0, 0, 1), 0.3),
+                                              (BOX, (0.1, 0.05, 0.03), (0, 0, 0.3826834, 0.9238795), 0.3),
+                                              (SPHERE, (0.07,) * 3, (0, 0, 0, 1), 0.0)])  # half below the floor
+def test_heat_release_pours_in_the_asked_for_power(shape, size, rot, z):
+    """One step from still air: rho_a cp sum(dT) dV = Q dt (the source's voxel coverage inside the domain, not its
+    exact volume)."""
     s = _solver()
     try:
-        s.sources = [Source(shape=shape, transform=(0.013, -0.02, 0.3, *rot), size=size, values={},
+        s.sources = [Source(shape=shape, transform=(0.013, -0.02, z, *rot), size=size, values={},
                             heat_release=5.0)]
         dt = 1 / 240
         s.step(dt)
@@ -113,3 +115,15 @@ def test_warp_engine_refuses_the_simkit_only_features():
     sc.add(GasSource("heater", heat_release=5.0))
     with pytest.raises(ValueError, match="simkit"):
         Simulation(sc)
+
+
+def test_a_source_too_small_to_cover_a_voxel_pours_nothing():
+    """A 2 mm sphere at the corner of 8 voxels (4 cm): no voxel's coverage is above 0."""
+    s = _solver()
+    try:
+        s.sources = [Source(shape=SPHERE, transform=(0.0, 0.0, 0.28, 0, 0, 0, 1), size=(0.002,) * 3, values={},
+                            heat_release=5.0)]
+        s.step(1 / 240)  # no division by a zero volume
+        assert s.total("temperature") == 0.0
+    finally:
+        s.close()

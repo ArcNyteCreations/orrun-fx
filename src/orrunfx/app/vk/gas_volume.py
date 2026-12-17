@@ -28,9 +28,10 @@ FLOOR_ALBEDO = 0.5  # the flat views' floor, for the light it bounces up into th
 def look_colours(name: str):
     """(scattering colour, absorption factor max(1 - sqrt(absorption colour), 0) per channel, single-scatter
     albedo) of ``orrunrender.volume.GAS_LOOKS[name]``."""
-    from orrunrender.volume import GAS_LOOKS
+    from .rendered import gas_looks
 
-    col, absorption = GAS_LOOKS.get(name, GAS_LOOKS["soot"])
+    looks = gas_looks()
+    col, absorption = looks.get(name, looks["soot"])
     kab = tuple(max(1.0 - a ** 0.5, 0.0) for a in absorption)
     ext = [c + max(1.0 - c, 0.0) * k for c, k in zip(col, kab, strict=True)]
     return tuple(col), kab, float(np.mean([c / e for c, e in zip(col, ext, strict=True)]))
@@ -49,11 +50,9 @@ def ground_radiance(floor_rgb, key_col, key_dir, sky):
 
 
 def _bb_table() -> np.ndarray:
-    from orrunrender import volume as RV
+    from .rendered import blackbody_table
 
-    if RV._BB is None:
-        RV._BB = RV._bb_table()
-    return RV._BB
+    return blackbody_table()
 
 
 def leaf_table(tiles: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
