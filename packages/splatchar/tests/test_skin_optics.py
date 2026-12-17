@@ -72,8 +72,11 @@ def test_tables_are_the_renderers():
 
 @pytest.mark.parametrize(
     "skin",
-    [so.Skin(), so.Skin(melanin=0.25, eumelanin=0.9, blood=0.006),
-     so.Skin(melanin=0.012, eumelanin=0.8, blood=0.01, epidermis_mm=0.45, scatter=1.15)],  # fair, dark, palm
+    [
+        so.Skin(),
+        so.Skin(melanin=0.25, eumelanin=0.9, blood=0.006),
+        so.Skin(melanin=0.012, eumelanin=0.8, blood=0.01, epidermis_mm=0.45, scatter=1.15),
+    ],  # fair, dark, palm
 )
 def test_tables_match_the_layered_walk(skin):
     spec = so.reflectance(skin)[0]
