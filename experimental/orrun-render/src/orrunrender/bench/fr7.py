@@ -38,6 +38,7 @@ import math
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -54,6 +55,13 @@ SKIN_FLIP = 0.03  # finger skin vs Mitsuba, each region's mean FLIP
 SKIN_DE = 1.0  # finger skin vs Mitsuba, each region's mean CIEDE2000
 HAIR_FLIP_OVER_NOISE = 0.03  # vellus vs Cycles Huang, over the hair mask, above Cycles' noise floor
 HERO_VRAM_GB = 16.0  # 24 GB card with 8 GB spare
+# The importer picks its cell from the texture texel (1000-3000 cells an axis for these props: the first 4090 run
+# spent its whole 200 min importing one). The gate caps a prop's longest axis at this many cells.
+PROP_CELLS = int(os.environ.get("FR7_PROP_CELLS", "512"))
+# Each part runs in its own process and is killed (traceback dumped first) past its budget, so a slow part costs
+# its budget and the rest still report. Seconds; hero is per prop, plus the side-by-side scene.
+BUDGET_S = {"hero_prop": 15 * 60, "hero_scene": 10 * 60, "finger_skin": 25 * 60, "finger_hair": 15 * 60,
+            "photo": 5 * 60}
 
 ASSETS = "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/{m}/glTF/"
 # Khronos glTF sample props with base colour, metal-roughness, normal (and mostly occlusion) maps and no emission
@@ -118,14 +126,28 @@ def prop_store(model: str, log=print) -> Path:
     from orrunfx.unified import materials as UM  # noqa: PLC0415
 
     gltf = fetch_gltf(model)
-    dst = cache_dir() / "stores" / f"{model}-{_source_key()}"
+    dst = cache_dir() / "stores" / f"{model}-{_source_key()}-c{PROP_CELLS}"
     if not (dst / "meta.json").exists():  # bricks.save writes meta.json last: without it the save was cut off
         shutil.rmtree(dst, ignore_errors=True)
         t0 = time.perf_counter()
-        asm = UM.import_parts(UM.load_maps(gltf), edges=30.0, log=log)
+        maps = UM.load_maps(gltf)
+        step = import_step(maps["colour"])
+        log(f"{model}: importing at step {step:.2f} texels (cap {PROP_CELLS} cells an axis)")
+        asm = UM.import_parts(maps, step=step, edges=30.0, log=log)
         B.save(asm, dst)
         log(f"{model}: imported in {time.perf_counter() - t0:.0f} s")
     return dst
+
+
+def import_step(parts, cells: int | None = None, r: int = 8) -> float:
+    """``import_parts``' step (texture texels a tile texel, 0.75 by default) raised until the prop's longest axis
+    is at most ``cells`` brick cells."""
+    from orrunfx.unified import bricks as B  # noqa: PLC0415
+    from orrunfx.unified import materials as UM  # noqa: PLC0415
+
+    t = UM.C.texel_size(parts)
+    ext = float(max(np.ptp(np.concatenate([np.asarray(p.points).reshape(-1, 3) for p in parts]), axis=0)))
+    return max(0.75, ext * B.BRICK / ((cells or PROP_CELLS) * t * r))
 
 
 # -- GPU memory ---------------------------------------------------------------------------------------------------
@@ -181,11 +203,16 @@ class VramPeak:
 
 
 # -- hero ---------------------------------------------------------------------------------------------------------
-def hero(out: Path, res: int, spp: int, cycles_spp: int, quick: bool, log=print) -> dict:
+def hero_models(quick: bool) -> list[str]:
+    return ["SciFiHelmet"] if quick else list(PROPS)
+
+
+def hero(out: Path, res: int, spp: int, cycles_spp: int, quick: bool, log=print, models=None,
+         scene: bool = True) -> dict:
     from . import field_reference as FR  # noqa: PLC0415
 
     rows = {}
-    for model in (["SciFiHelmet"] if quick else list(PROPS)):
+    for model in (hero_models(quick) if models is None else models):
         try:
             store = prop_store(model, log)
             views = ("wide",) if quick else PROP_VIEWS.get(model, ("wide", "close"))
@@ -197,7 +224,7 @@ def hero(out: Path, res: int, spp: int, cycles_spp: int, quick: bool, log=print)
         except Exception as e:  # noqa: BLE001 - one prop's failure is reported, the rest still run
             rows[model] = {"error": f"{type(e).__name__}: {e}"}
             log(f"hero {model}: {rows[model]['error']}")
-    return {"props": rows, "scene": hero_scene(res, 4 if quick else 16, quick, log)}
+    return {"props": rows, "scene": hero_scene(res, 4 if quick else 16, quick, log) if scene else None}
 
 
 def hero_scene(res: int, spp: int, quick: bool, log=print) -> dict:
@@ -652,32 +679,104 @@ def gate(report: dict) -> list[str]:
 PARTS = ("hero", "finger_skin", "finger_hair", "photo")
 
 
-def run(out: Path, parts=PARTS, quick: bool = False, log=print) -> dict:
-    out.mkdir(parents=True, exist_ok=True)
-    report: dict = {"quick": quick}
-    res, spp, ref_spp = (48, 4, 16) if quick else (512, 256, 1024)
-    for part in parts:
-        t0 = time.perf_counter()
-        try:
-            if part == "hero":
-                report[part] = hero(out, res, spp, ref_spp, quick, log)
-            elif part == "finger_skin":
-                report[part] = finger_skin(out, res, spp, ref_spp * 4, quick, log)
-            elif part == "finger_hair":
-                report[part] = finger_hair(out, res, spp, ref_spp, quick, log)
-            elif part == "photo":
-                report[part] = photo(out, quick, log)
-            else:
-                raise ValueError(f"unknown part {part}")
-        except Exception as e:  # noqa: BLE001 - a part's failure is its row
-            import traceback  # noqa: PLC0415
+def _settings(quick: bool):
+    return (48, 4, 16) if quick else (512, 256, 1024)
 
-            traceback.print_exc()
-            report[part] = {"error": f"{type(e).__name__}: {e}"}
+
+def run_part(out: Path, part: str, quick: bool, log=print):
+    """One part in this process. ``hero:<model>`` is one prop's row, ``hero:scene`` the side-by-side scene."""
+    res, spp, ref_spp = _settings(quick)
+    if part.startswith("hero:"):
+        what = part.split(":", 1)[1]
+        if what == "scene":
+            return hero_scene(res, 4 if quick else 16, quick, log)
+        return hero(out, res, spp, ref_spp, quick, log, models=[what], scene=False)["props"][what]
+    if part == "hero":
+        return hero(out, res, spp, ref_spp, quick, log)
+    if part == "finger_skin":
+        return finger_skin(out, res, spp, ref_spp * 4, quick, log)
+    if part == "finger_hair":
+        return finger_hair(out, res, spp, ref_spp, quick, log)
+    if part == "photo":
+        return photo(out, quick, log)
+    raise ValueError(f"unknown part {part}")
+
+
+def _budget(part: str) -> int:
+    key = "hero_scene" if part == "hero:scene" else "hero_prop" if part.startswith("hero:") else part
+    return int(os.environ.get(f"FR7_BUDGET_{key.upper()}", BUDGET_S[key]))
+
+
+def run_child(out: Path, part: str, quick: bool, budget: float, log=print) -> dict:
+    """``part`` in a child process, killed after ``budget`` seconds; the child dumps every thread's stack 30 s
+    before that, so a timed-out row says where it was."""
+    cmd = [sys.executable, "-u", "-m", "orrunrender.bench.fr7", str(out), "--parts", part, "--child", str(budget)]
+    if quick:
+        cmd.append("--quick")
+    res_file = out / "parts" / (part.replace(":", "-") + ".json")
+    res_file.unlink(missing_ok=True)
+    tail: list[str] = []
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+
+    def pump():
+        for line in p.stdout:
+            line = line.rstrip()
+            log(line)
+            tail.append(line)
+            del tail[:-40]
+
+    th = threading.Thread(target=pump, daemon=True)
+    th.start()
+    try:
+        p.wait(timeout=budget)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait()
+        th.join(5)
+        return {"error": f"timeout: over its {budget:.0f} s budget", "tail": tail[-25:]}
+    th.join(5)
+    if res_file.exists():
+        return json.loads(res_file.read_text())
+    return {"error": f"child exited {p.returncode} without a result", "tail": tail[-25:]}
+
+
+def run(out: Path, parts=PARTS, quick: bool = False, log=print, isolate: bool | None = None) -> dict:
+    """Every part, each one's row in ``report.json`` as soon as it ends. ``isolate`` (default: off for ``quick``)
+    runs each part, and each hero prop, in its own process under its time budget (:data:`BUDGET_S`)."""
+    out.mkdir(parents=True, exist_ok=True)
+    isolate = (not quick) if isolate is None else isolate
+    report: dict = {"quick": quick}
+
+    def one(part):
+        t0 = time.perf_counter()
+        if isolate:
+            row = run_child(out, part, quick, _budget(part), log)
+        else:
+            try:
+                row = run_part(out, part, quick, log)
+            except Exception as e:  # noqa: BLE001 - a part's failure is its row
+                import traceback  # noqa: PLC0415
+
+                traceback.print_exc()
+                row = {"error": f"{type(e).__name__}: {e}"}
         log(f"-- fr7 {part} done in {time.perf_counter() - t0:.0f} s")
+        return row
+
+    def save():
         (out / "report.json").write_text(json.dumps(report, indent=1, default=str))
+
+    for part in parts:
+        if part == "hero" and isolate:
+            report["hero"] = {"props": {}, "scene": None}
+            for model in hero_models(quick):
+                report["hero"]["props"][model] = one(f"hero:{model}")
+                save()
+            report["hero"]["scene"] = one("hero:scene")
+        else:
+            report[part] = one(part)
+        save()
     report["gate"] = gate(report)
-    (out / "report.json").write_text(json.dumps(report, indent=1, default=str))
+    save()
     return report
 
 
@@ -686,8 +785,19 @@ def main(argv=None) -> int:
     ap.add_argument("out", type=Path)
     ap.add_argument("--parts", default=",".join(PARTS))
     ap.add_argument("--quick", action="store_true", help="tiny frames, few samples: a smoke test")
+    ap.add_argument("--child", type=float, default=None, help=argparse.SUPPRESS)  # internal: one part, budget s
+    ap.add_argument("--isolate", action="store_true", help="each part in its own process under its time budget")
     a = ap.parse_args(argv)
-    rep = run(a.out, a.parts.split(","), a.quick)
+    if a.child is not None:
+        import faulthandler  # noqa: PLC0415
+
+        faulthandler.dump_traceback_later(max(1.0, a.child - 30), exit=False)
+        row = run_part(a.out, a.parts, a.quick)
+        dst = a.out / "parts" / (a.parts.replace(":", "-") + ".json")
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        dst.write_text(json.dumps(row, indent=1, default=str))
+        return 0
+    rep = run(a.out, a.parts.split(","), a.quick, isolate=True if a.isolate else None)
     print("FR7_JSON " + json.dumps({k: v for k, v in rep.items() if k != "photo"}, default=str), flush=True)
     for line in rep["gate"]:
         print("FR7 FAIL:", line)

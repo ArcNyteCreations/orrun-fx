@@ -83,7 +83,9 @@ class Shot:
     fields: list[FieldItem] = field(default_factory=list)
     meshes: list[MeshItem] = field(default_factory=list)
     gas_vdb: str | None = None  # the frame's baked smoke and fire
-    gas_grids: dict | None = None  # or the same grids in memory (read_vdb's layout), headless from the solver
+    gas_grids: dict | None = None  # or the same grids in memory (read_vdb's layout)
+    # or the solver's gas as it is now (solvers.gas.GasDomainSolver.volume, also Snapshot.gas_volume)
+    gas_volume: dict | None = None
     ground: float | None = 0.0  # the floor's height (None: no floor even when the Look has one)
     frame: int = 0
     strands: list = field(default_factory=list)  # orrunrender Strands of displayed hair (a groom node)
@@ -410,8 +412,26 @@ def _liquid(b: _Builder) -> None:
         b.field(fluids[0].name, store, b.material(WATER))
 
 
+def volume_grids(vol: dict) -> dict:
+    """The solver's gas volume (solvers.gas.GasDomainSolver.volume) as orrunrender.volume grids."""
+    from orrunrender.volume import Grid
+
+    out = {}
+    for name in ("density", "temperature", "flame"):
+        if vol.get(name) is not None:
+            blocks = np.asarray(vol[name], np.float32).reshape(-1, 8, 8, 8)
+            out[name] = Grid(np.asarray(vol["tiles"], np.int64), blocks, float(vol["voxel_size"]),
+                             tuple(vol["translation"]))
+    return out
+
+
 def _gas(b: _Builder) -> None:
     grids = b.shot.gas_grids
+    vol = b.shot.gas_volume
+    look = "soot"
+    if grids is None and vol is not None:
+        grids = volume_grids(vol)
+        look = str(vol.get("look", look))
     if grids is None and b.shot.gas_vdb:
         from ..gas.vdb import read_vdb
 
@@ -427,9 +447,10 @@ def _gas(b: _Builder) -> None:
     from orrunrender.volume import pyro_volume
 
     meta = grids["density"].get("metadata", {}) if isinstance(grids["density"], dict) else {}
-    ambient = float(meta.get("orrunfx_ambient", domains[0].ambient))
+    ambient = float(meta.get("orrunfx_ambient", vol.get("ambient", domains[0].ambient) if vol else domains[0].ambient))
+    look = getattr(domains[0], "look", look) or look
     g = {k: v for k, v in grids.items() if k in ("density", "temperature", "flame")}
-    b.sc.add_volume(pyro_volume(g, ambient))
+    b.sc.add_volume(pyro_volume(g, ambient, look=look))
     for d in domains:
         b._grow([d.lo, d.hi])
 
@@ -485,7 +506,7 @@ def has_content(scene) -> bool:
 # -- rendering ------------------------------------------------------------------------------------------------------
 @dataclass
 class Settings:
-    """Render settings (``scene.render``, format 11): resolution, samples, denoise, colour mode, bounces, seed."""
+    """Render settings (``scene.render``, format 12): resolution, samples, denoise, colour mode, bounces, seed."""
 
     width: int = 1920
     height: int = 1080
@@ -643,7 +664,7 @@ def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_
                 frame=int(getattr(sim, "frame", 0) or 0))
     gas = sim.solvers.get("gas") if sim is not None else None
     if gas is not None and getattr(gas, "gas", None) is not None:
-        shot.gas_grids = gas.render_grids()
+        shot.gas_volume = gas.volume()
     try:
         disp = engine.node_status(shot.frame).get("display")
     except Exception:  # noqa: BLE001 - no graph: nothing displayed

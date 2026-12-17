@@ -1631,7 +1631,8 @@ class Engine(BrickCommands, NetCommands, ZoneCommands, SoundCommands, AudioComma
                     files.append({"frame": sim.frame, "file": p.name})
             d = self.scene.gas_domains[0]
             manifest = {"format": "orrunfx-pyro-1", "domain": d.name, "lo": list(d.lo), "hi": list(d.hi),
-                        "voxel_size": d.voxel_size, "ambient": d.ambient, "fps": self.scene.settings.fps,
+                        "voxel_size": d.voxel_size, "ambient": d.ambient, "look": d.look,
+                        "fps": self.scene.settings.fps,
                         "burns": "flame" in sim.solvers["gas"].gas.channels, "frames": files}
             (out / "pyro.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
         except OSError as e:
@@ -2676,7 +2677,8 @@ class Engine(BrickCommands, NetCommands, ZoneCommands, SoundCommands, AudioComma
                 files.append({"frame": f, "file": dst.name})
             d = self.scene.gas_domains[0]
             manifest = {"format": "orrunfx-pyro-1", "domain": d.name, "lo": list(d.lo), "hi": list(d.hi),
-                        "voxel_size": d.voxel_size, "ambient": d.ambient, "fps": self.scene.settings.fps,
+                        "voxel_size": d.voxel_size, "ambient": d.ambient, "look": d.look,
+                        "fps": self.scene.settings.fps,
                         "burns": _burns(baked[picked[-1]]), "frames": files}
             (out / "pyro.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
         except OSError as e:

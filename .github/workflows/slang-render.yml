@@ -224,7 +224,7 @@ jobs:
         run: '"$VPY" "$CMD"'
       - name: Measure (FLIP, samples/s, compile, Qt, host overhead, app checks)
         if: ${{ inputs.cmd == '' }}
-        timeout-minutes: ${{ env.FR7 == 'true' && 200 || 120 }}  # FR7: prop imports + Cycles/Mitsuba references
+        timeout-minutes: ${{ env.FR7 == 'true' && 135 || 120 }}  # FR7: parts run under their own budgets (fr7.BUDGET_S, ~115 min in all)
         working-directory: experimental/orrun-render/tools/slang
         env:
           ONLY: ${{ github.event_name == 'schedule' && 'fr7' || inputs.only || 'flip,film,speed,compile,qt,host,app,ntc' }}  # typed values reach scripts as env only

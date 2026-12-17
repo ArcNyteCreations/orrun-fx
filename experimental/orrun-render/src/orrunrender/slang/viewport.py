@@ -23,7 +23,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .realtime import CACHE_RAYS, STILL_CACHE_WEIGHT, RealtimeFrame
-from .renderer import SlangRenderer, shared_device
+from .renderer import SlangRenderer, core_scene, shared_device
 
 TARGET_FPS = 30.0
 WARM_FRAMES = 32  # cache updates before the first frame (as the scene loads)
@@ -88,7 +88,9 @@ class SlangViewport:
         self.scene.camera = copy.copy(scene.camera)
         t0 = time.perf_counter()
         self.r = self.rf = None  # the old core's GPU memory goes before the new one's
-        self.r = SlangRenderer(self.scene, self._api, device=self.dev, field_lod=self._lod, **self._kw)
+        # the real-time core draws what it can (no smoke or fire: those go to the film preview only)
+        self._rt_scene, self.cut = core_scene(self.scene)
+        self.r = SlangRenderer(self._rt_scene, self._api, device=self.dev, field_lod=self._lod, **self._kw)
         self.rf = RealtimeFrame(self.r, view=view, exposure=exposure)
         self._cam = None
         self._moved = True
@@ -151,7 +153,8 @@ class SlangViewport:
         cam = copy.copy(camera)
         cam.width, cam.height = self.width, self.height
         self.scene.camera = cam
-        self.r.scene = self.scene
+        self._rt_scene.camera = cam
+        self.r.scene = self._rt_scene
 
     def resize(self, width: int, height: int) -> None:
         self.rf.resize(width, height)
