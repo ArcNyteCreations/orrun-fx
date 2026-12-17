@@ -211,10 +211,13 @@ def test_budget_steps_cache_rays_down():
     assert rays[-1] == RAYS_STEPS[-1]
 
 
-def test_still_view_hands_over_to_the_film_preview():
+def test_still_view_hands_over_to_the_film_preview(tmp_path, monkeypatch):
     """A still view starts film mode in a worker process (film_preview.py): its pictures (denoised when the oidn component
-    is there) replace the real-time frames, sharpen with more samples, and a camera move goes back to real time."""
+    is there) replace the real-time frames, sharpen with more samples, and a camera move goes back to real time. The
+    worker warms up as the view opens (its compiled shaders kept in the shader cache) and reports where its start went."""
     import time
+
+    monkeypatch.setenv("ORRUN_SHADER_CACHE", str(tmp_path / "shaders"))
 
     from orrunrender.slang.viewport import FILM_AFTER, SlangViewport
 
@@ -232,6 +235,10 @@ def test_still_view_hands_over_to_the_film_preview():
         shown = vp.film.latest(vp.scene.camera)
         assert np.allclose(vp.linear(), shown.rgb, atol=1e-5)  # the frame shows the preview's picture
         assert np.isfinite(shown.rgb).all() and shown.rgb.mean() > 0.01
+        tm = vp.film.timings
+        assert {"compile_s", "ready_s", "first_frame_s"} <= tm.keys(), tm
+        assert tm["ready_s"] <= tm["first_frame_s"], tm
+        assert any((tmp_path / "shaders").iterdir())  # the worker's device keeps its compiled shaders
         t0 = time.perf_counter()
         while vp.film_busy() and time.perf_counter() - t0 < 30.0:
             time.sleep(0.05)

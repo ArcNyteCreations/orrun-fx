@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import math
 import os
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,6 +39,21 @@ INST_DT = np.dtype([("store", "<i4"), ("mat", "<i4"), ("nax", "<i4"), ("eps", "<
 PMAT_DT = np.dtype([(k, "<f4") for k in ("metallic", "roughness", "ior", "spec_level", "transmission", "coat_w",
                                          "coat_rough", "coat_ior", "sheen_w", "sheen_rough", "thin", "pad1")])
 assert STORE_DT.itemsize == 64 and INST_DT.itemsize == 112 and PMAT_DT.itemsize == 48
+
+
+def shader_cache_dir() -> Path | None:
+    """Where compiled shaders are kept between runs (SlangPy's shader cache): ORRUN_SHADER_CACHE (a folder, or 0 for
+    none), else the user's cache folder. A changed shader compiles anew (the cache is keyed by its code)."""
+    env = os.environ.get("ORRUN_SHADER_CACHE")
+    if env == "0":
+        return None
+    if env:
+        return Path(env)
+    if sys.platform == "win32":
+        base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+    else:
+        base = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
+    return base / "orrunrender" / "shaders"
 
 
 def make_device(api: str, cache: Path | None = None, salt: int | None = None, luid=None) -> spy.Device:
