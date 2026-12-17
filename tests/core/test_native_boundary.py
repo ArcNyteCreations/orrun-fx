@@ -64,6 +64,23 @@ calls = {
     "tile_lsq texel in another tile": lambda: c.tile_lsq(np.array([[0, 1, 2, 16]], np.int32),
                                                           np.full((1, 4), 0.25, np.float32), np.zeros((1, 3), np.float32),
                                                           np.zeros((32, 3), np.float32), 16, 5, 0.1),
+    "tile_raster vertex out of range": lambda: c.tile_raster(np.zeros((1, 3)), np.zeros((1, 3)),
+                                                              np.array([[0, 0, 1, 1]], np.int64), np.zeros(1, np.int64),
+                                                              np.zeros((3, 3)), np.zeros((3, 2)),
+                                                              np.array([[0, 1, 9]], np.int64), [0.0, 0.0, 0.0],
+                                                              np.zeros((2, 2, 3), np.uint8)),
+    "tile_raster huge box": lambda: c.tile_raster(np.zeros((2, 3)), np.zeros((2, 3)),
+                                                  np.array([[0, 0, 2**40, 2**40]] * 2, np.int64),
+                                                  np.zeros(2, np.int64), np.zeros((3, 3)), np.zeros((3, 2)),
+                                                  np.array([[0, 1, 2]], np.int64), [0.0, 0.0, 0.0],
+                                                  np.zeros((2, 2, 3), np.uint8)),
+    "tile_fit_prep outside the grid": lambda: c.tile_fit_prep(np.full((2, 3), -5, np.float32), np.zeros(2, np.int64),
+                                                              np.zeros((2, 3), np.float32), 1.0, 4),
+    "tile_fit_prep r 0": lambda: c.tile_fit_prep(np.zeros((2, 3), np.float32), np.zeros(2, np.int64),
+                                                 np.zeros((2, 3), np.float32), 1.0, 0),
+    "tile_dilate shapes": lambda: c.tile_dilate(np.zeros((2, 4, 4, 3), np.float32), np.zeros((2, 4, 3), bool)),
+    "bc7_decode other mode": lambda: c.bc7_decode(np.zeros((1, 16), np.uint8)),
+    "bc4_encode shape": lambda: c.bc4_encode(np.zeros((2, 15), np.float32)),
 }
 for name, call in calls.items():
     try:
@@ -80,7 +97,7 @@ def test_hostile_sizes_raise_value_error_not_panic_or_abort():
     r = subprocess.run([sys.executable, "-c", HOSTILE], capture_output=True, text=True, timeout=120, check=False)
     assert r.returncode == 0, f"the core aborted or panicked (rc {r.returncode}):\n{r.stdout}\n{r.stderr[-2000:]}"
     lines = r.stdout.strip().splitlines()
-    assert len(lines) == 12, r.stdout
+    assert len(lines) == 19, r.stdout
     for line in lines:
         assert line.endswith("-> ValueError"), line
 

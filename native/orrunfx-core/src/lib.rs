@@ -16,6 +16,8 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use rayon::prelude::*;
 
+mod bake;
+mod bc;
 mod bricks;
 mod cache;
 mod chunks;
@@ -434,6 +436,14 @@ fn orrunfx_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(bricks::brick_find, m)?)?;
     m.add_function(wrap_pyfunction!(edges::brick_edges, m)?)?;
     m.add_function(wrap_pyfunction!(tiles::tile_lsq, m)?)?;
+    m.add_function(wrap_pyfunction!(bake::tile_raster, m)?)?;
+    m.add_function(wrap_pyfunction!(bake::tile_fit_prep, m)?)?;
+    m.add_function(wrap_pyfunction!(bake::tile_dilate, m)?)?;
+    m.add_function(wrap_pyfunction!(bake::brick_rows, m)?)?;
+    m.add_function(wrap_pyfunction!(bc::bc7_encode, m)?)?;
+    m.add_function(wrap_pyfunction!(bc::bc7_decode, m)?)?;
+    m.add_function(wrap_pyfunction!(bc::bc4_encode, m)?)?;
+    m.add_function(wrap_pyfunction!(bc::bc4_decode, m)?)?;
     m.add_function(wrap_pyfunction!(concat::concat_offset_i64, m)?)?;
     m.add_class::<gen::BrickGen>()?;
     m.add_class::<meshq::MeshBvh>()?;
