@@ -290,7 +290,17 @@ def test_film_recipe_relief():
     from orrunrender.skin import PRESETS
 
     s.materials[-1].skin = PRESETS["fair"]
-    _film("film_relief_crease_skin", s)
+    from orrunrender.slang import FilmRenderer
+
+    FilmRenderer.walk_relief = "exact"  # the Warp reference marches all of the relief in the subsurface walk
+    try:
+        _w, exact = _film("film_relief_crease_skin", s)
+    finally:
+        FilmRenderer.walk_relief = "fast"
+    fast = FilmRenderer(s, "vulkan").render(4, seed=3)  # the default: ridges and creases only there, coarser
+    # paths part ways once a walk step lands elsewhere, so at 4 spp only the mean is close (4090, grown fingertip at
+    # 256 spp: furrow contrast within 0.1%, picture MAE 7e-4)
+    assert abs(float(fast.mean()) - float(exact.mean())) < 0.03 * float(exact.mean())
 
 
 def test_film_volume():

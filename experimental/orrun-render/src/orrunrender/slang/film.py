@@ -529,8 +529,14 @@ class FilmRenderer(SlangRenderer):
         return {"FEAT_SSS": int(self.has_sss), "FEAT_PASSES": int(bool(self.use_passes)), "FEAT_MAT": int(self.has_mat),
                 "FEAT_LAMPS": int(self.has_lamps), "FEAT_VOL": int(self.has_vol), "FEAT_SPEC": int(self.spectral)}
 
+    # Subsurface walk steps march the skin relief's ridges and creases only, coarser (film.slang); "exact" marches all
+    # of it as camera rays do (the Warp reference's way, 1.4x slower on the grown fingertip).
+    walk_relief = os.environ.get("ORRUNRENDER_WALK_RELIEF", "fast")
+
     def _program(self):
         feats = self.features()
+        if self.walk_relief == "exact":
+            feats.update(RELIEF_LOD_RAYS=0, RELIEF_WALK_STEPS=64, RELIEF_WALK_BISECT=16)
         name = "film_" + "".join(str(v) for v in feats.values())
         src = "".join(f"#define {k} {v}\n" for k, v in feats.items()) + '#include "film.slang"\n'
         mod = self.dev.load_module_from_source(name, src)

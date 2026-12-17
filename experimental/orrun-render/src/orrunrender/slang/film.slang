@@ -256,20 +256,14 @@ bool roulette(inout Col beta, inout uint rng, int bounce)
 #ifndef RELIEF_RAYS
 #define RELIEF_RAYS 15
 #endif
-#ifndef RELIEF_CONE
-#define RELIEF_CONE 0
-#endif
 #ifndef RELIEF_WALK_STEPS
-#define RELIEF_WALK_STEPS 64
+#define RELIEF_WALK_STEPS 8
 #endif
 #ifndef RELIEF_WALK_BISECT
-#define RELIEF_WALK_BISECT 16
+#define RELIEF_WALK_BISECT 6
 #endif
 #ifndef RELIEF_LOD_RAYS
-#define RELIEF_LOD_RAYS 0
-#endif
-#ifndef RELIEF_SKIP_MM
-#define RELIEF_SKIP_MM 1.0e30
+#define RELIEF_LOD_RAYS 8
 #endif
 static const int ST_PATH = 0;     // a path ray came back: lamps crossed, volume, miss, emission, shading
 static const int ST_NEE = 1;      // a shadow ray came back (or none was needed): add the light, then nee_next
@@ -374,22 +368,14 @@ void film_main(uint3 tid: SV_DispatchThreadID)
             Hit q = hit_none(rtmax);
             if (trace)
             {
-                // the relief this ray sees (field.slang): its kind (1 camera, 2 bounce, 4 shadow, 8 subsurface step)
-                // and footprint; RELIEF_CONE 1: later rays' footprints start at the camera's at their origin (pbrt-v4
-                // Approximate_dp_dxy), 2: and widen by a radian (a diffuse lobe's cone)
+                // the relief this ray sees (field.slang), by its kind (1 camera, 2 bounce, 4 shadow, 8 subsurface step):
+                // subsurface steps march only ridges and creases, coarser (grown fingertip on a 4090: 0.73 -> 0.53
+                // s/spp, furrow contrast and picture unchanged at 256 spp; without relief there the furrows lose 21%)
                 int rk = st == ST_NEE ? 4 : (st == ST_SSS ? 8 : (bounce == 0 ? 1 : 2));
                 g_relief_on = (RELIEF_RAYS & rk) != 0 ? 1 : 0;
-                g_fp0 = 0.0;
-                g_fpk = -1.0;
-                g_relief_skip = RELIEF_SKIP_MM;
                 g_relief_lod = (RELIEF_LOD_RAYS & rk) != 0 ? 1 : 0;
                 g_relief_steps = rk == 8 ? RELIEF_WALK_STEPS : RECIPE_STEPS;
                 g_relief_bisect = rk == 8 ? RELIEF_WALK_BISECT : 16;
-                if (RELIEF_CONE > 0 && rk != 1)
-                {
-                    g_fp0 = length(ro - fr.cam_pos.xyz) * R.g_px_angle / R.g_mm_unit;
-                    if (RELIEF_CONE == 2) g_fpk = 1.0 / R.g_mm_unit;
-                }
                 q = scene_query(ro, rdir, rtmin, rtmax, rshadow);
             }
             trace = false;

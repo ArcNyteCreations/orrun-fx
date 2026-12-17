@@ -27,17 +27,14 @@ static const float RECIPE_MIN_STEP = 0.02;
 // (rt.slang) export false, and the dead relief code then never reaches the driver, which inlines every call
 // site: with it the FR1 program's first pipeline build took 13x longer (lavapipe 500 s vs 38 s; 4090 334 s).
 extern static const bool FIELD_RELIEF = true;
-// FR6 relief per ray, set by film.slang at its one trace call site: g_relief_on = 0 traces the plain surface d = 0
-// (some ray kinds), and the footprint (mm) the relief fades by at ray parameter t is g_fp0 + t * g_fpk (g_fpk < 0:
-// the camera ray's, R.g_px_angle / R.g_mm_unit). Relief whose footprint is past g_relief_skip mm is not marched.
+// FR6 relief per ray, set by film.slang at its one trace call site: g_relief_on = 0 traces the plain surface d = 0,
+// g_relief_lod = 1 keeps ridges and creases only (no pores, no microrelief), and the march takes g_relief_steps steps
+// and g_relief_bisect bisections a cell. The footprint the relief fades by is the ray's own distance (relief_fp).
 static int g_relief_on = 1;
-static float g_fp0 = 0.0;
-static float g_fpk = -1.0;
-static float g_relief_skip = 1.0e30;
-static int g_relief_steps = RECIPE_STEPS;  // march steps and bisections per cell (subsurface steps need fewer)
+static int g_relief_steps = RECIPE_STEPS;
 static int g_relief_bisect = 16;
-static int g_relief_lod = 0;  // 1: ridges and creases only (no pores, no microrelief): rays that only need the furrows
-float relief_fp(float t) { return g_fp0 + t * (g_fpk < 0.0 ? R.g_px_angle / R.g_mm_unit : g_fpk); }
+static int g_relief_lod = 0;
+float relief_fp(float t) { return t * R.g_px_angle / R.g_mm_unit; }
 // Neural texture tier (ntc.slang): 0 = off (texel tiles only), 1 = MLP in plain loops, 2 = on cooperative vectors.
 // A renderer whose scene uses the tier links a module exporting 1 or 2 (renderer.py ntc_constants); every other
 // program folds the decoder away.
@@ -547,7 +544,7 @@ BrickHit walk_brick(int inst, int b, float3 o, float3 d, float tn, float tf)
             }
         }
         else if (FIELD_RELIEF && g_relief_on != 0 && R.g_b_dh[b].x > 0.0 && mn < 0.0 && mx >= -R.g_b_dh[b].x
-                 && t_exit > t && relief_fp(t) < g_relief_skip)
+                 && t_exit > t)
         {
             BrickHit rd = relief_cell(inst, b, int3(cx, cy, cz), o, d, t, t_exit, c000, c100, c010, c110, c001, c101,
                                       c011, c111);
