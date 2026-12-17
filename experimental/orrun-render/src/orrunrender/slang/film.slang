@@ -3,8 +3,9 @@
 // gives the same sample streams as the Warp renderer (the frozen FR6 reference). Meshes and emissive triangles (NEE
 // over the light tree, MIS), point/spot/area lamps and the sun, Principled BSDF v2 or Lambert, FR2/FR3 field tiles,
 // FR6: random-walk subsurface and biophysical skin (skin tiles per surface), detail-recipe relief at hit time (field
-// walk), hero instances, volumes, light passes and light groups. Not here: splats and hair (FR8 thread), the FR4
-// light cache (viewport thread).
+// walk), hero instances, volumes, light passes and light groups; FR8 hair (strands, Huang 2022 near-field microfacet
+// hair BSDF, render.py's HAIR path) and FR9 posed bodies (shells, in scene_query). Not here: splats, the FR4 light
+// cache (viewport only).
 //
 // Compiled per feature set (render.py's wp.static flags): the host loads this file from source behind
 // "#define FEAT_SSS 0/1" etc. (renderer.film_program), so a scene pays only for what it uses.
@@ -18,6 +19,7 @@ import scene;
 import sss;
 import volume;
 import spectral;
+import hair;
 
 #ifndef FEAT_SSS
 #define FEAT_SSS 1
@@ -36,6 +38,9 @@ import spectral;
 #endif
 #ifndef FEAT_SPEC
 #define FEAT_SPEC 0
+#endif
+#ifndef FEAT_HAIR
+#define FEAT_HAIR 0
 #endif
 
 // A path's colour: RGB (render_kernel) or four hero wavelengths (render_spectral_kernel, XYZ out)
@@ -224,7 +229,7 @@ static const float THIN_STEP = 1.0e-5;  // past a thin surface before the ray go
 // weight, so skin under a nail plate gets direct light (a solid dielectric only gets it as caustics).
 Col thin_pass(Hit h, float3 d, float4 lam)
 {
-    if (R.g_thin == 0 || h.kind == 0) return Col(0.0);
+    if (R.g_thin == 0 || h.kind == 0 || h.kind == 4) return Col(0.0);
     int m = hit_mat(h);
     int pid = R.g_mat_pidx[m];
     if (pid < 0) return Col(0.0);
@@ -276,6 +281,13 @@ static const int ST_LAMB = 4;     // (no ray) Lambert / after-walk light sample
 static const int AFTER_VOL = 0;
 static const int AFTER_PRIN = 1;
 static const int AFTER_LAMB = 2;
+static const int AFTER_HAIR = 3;
+
+#if FEAT_HAIR && FEAT_SPEC
+// render.py hair_pigment4: a melanin's absorption per unit fibre radius at the hero wavelengths (power law through
+// Cycles' RGB coefficients, hair.py EU_LAW / PHEO_LAW; the host defines HAIR_EU_A etc.)
+float4 hair_pigment4(float4 lam, float a, float k) { return a * pow(lam / 560.0, float4(-k)); }
+#endif
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -354,6 +366,11 @@ void film_main(uint3 tid: SV_DispatchThreadID)
         float4 epi4 = float4(0.0);
         WalkState wk = (WalkState)0;
         int thin_hit = 0;  // this path hit is a thin-walled surface that did not pass the ray (reflect only)
+        int hair_skip = -1;  // FR8: the strand piece this path's rays leave (-1: none); they start on the fibre, t_min 0
+        float eps = RAY_EPS;  // FR8: how far new rays leave the hit surface (a fine field's own offset)
+#if FEAT_HAIR
+        HairFrame hf = (HairFrame)0;
+#endif
         float t_skip = 0.0;  // how far the ray's origin moved past thin surfaces (triangle queries start at t = 0)
         // the light sample waiting on its shadow ray: c = beta * vtr * f * le * sc
         int nee_on = 0;
@@ -380,6 +397,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                 g_relief_steps = rk == 8 ? RELIEF_WALK_STEPS : RECIPE_STEPS;
                 g_relief_bisect = rk == 8 ? RELIEF_WALK_BISECT : 16;
                 g_relief_parts = rk == 8 ? RELIEF_WALK_PARTS : 3;
+                g_hair_skip = rk == 8 ? -2 : hair_skip;  // subsurface walks don't see hair (render.py)
                 q = scene_query(ro, rdir, rtmin, rtmax, rshadow);
             }
             trace = false;
@@ -408,6 +426,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                 h = q;
                 h.t += t_skip;  // measured from the path vertex again
                 t_skip = 0.0;
+                hair_skip = -1;
                 ul = sample4(si, stream_seed(pix, fr.seed, 1 + 2 * bounce));
                 ub = sample4(si, stream_seed(pix, fr.seed, 2 + 2 * bounce));
                 VolEvent vev;
@@ -518,6 +537,63 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                     alive = false;
                     continue;
                 }
+#if FEAT_HAIR
+                if (st == ST_PATH && h.kind == 4)
+                {
+                    // FR8 strand: Huang 2022 near-field microfacet hair, pdf 1 for MIS as Cycles (render.py HAIR)
+                    if (bounce == last)
+                    {
+                        alive = false;
+                        continue;
+                    }
+                    x = o + h.t * d;
+                    n = dot(h.normal, d) > 0.0 ? -h.normal : h.normal;
+                    ng = n;
+                    origin = x;  // rays leave a fibre from exactly its surface and skip its piece
+                    hair_skip = h.prim;
+                    fs.ok = 0;
+                    fs.inst = -1;
+                    float cov = 1.0e9;  // camera rays see a pixel's width of the fibre; later bounces use far field
+                    if (bounce == 0) cov = h.t * tan_half / float(width) / h.fp.x;
+                    int ci = R.g_st_curve[h.prim];
+                    float4 hp = R.g_st_hair[ci];
+                    float4 hq = R.g_st_hair2[ci];
+#if FEAT_SPEC
+                    float4 sig_h = hq.x * hair_pigment4(lam, HAIR_EU_A, HAIR_EU_K) + hq.y * hair_pigment4(lam, HAIR_PH_A, HAIR_PH_K);
+                    albedo = exp(-4.0 * sig_h);
+#else
+                    float4 sig_h = float4(hp.x, hp.y, hp.z, hp.x);
+                    albedo = exp(-4.0 * hp.xyz);  // the pigment's preview colour (render.py hair_preview)
+#endif
+                    hf = hair_frame(h.fn, n, -d, cov, sig_h, hp.w, hq.z);
+                    if (bounce == 0)  // hair is a glossy closure in Cycles' passes
+                    {
+                        pw_g = pw_d;
+                        pw_d = pw_d * 0.0;
+                    }
+                    nee_on = 0;
+                    if (any_light)
+                    {
+                        LampSample ls = sample_lamp(ul, origin, origin, float3(0.0), float3(0.0));
+                        if (ls.pdf > 0.0)
+                        {
+                            nee_on = 1;
+                            ro = ls.o;
+                            rdir = ls.wi;
+                            rtmax = ls.dist * (1.0 - 1.0e-4);
+                            nee_f = Col(0.0);  // hair_eval once the shadow ray is through (render.py's stream order)
+                            nee_le = lamp_le_c(ls, lam);
+                            nee_sc = ls.pdf / (ls.pdf * ls.pdf + 1.0);  // w / pdf, w = pdf^2 / (pdf^2 + 1)
+                            nee_lg = lamp_lg(ls.m);
+                            nee_pd = pw_d;
+                            nee_pg = pw_g;
+                        }
+                    }
+                    nee_next = AFTER_HAIR;
+                    st = ST_NEE;
+                }
+                else
+#endif
                 if (st == ST_PATH)
                 {
                     x = o + h.t * d;
@@ -540,14 +616,16 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                     albedo = refl4(R.g_mat_refl[m].xyz, lam);
                     if (h.kind == 3)  // FR2: the field's tiles, a spectrum per texel blended like the RGB read
                     {
-                        fs = field_shade(h.prim, h.fb, h.fp, h.fn, h.normal);
+                        fs = h.tet >= 0 ? field_shade_nm(h.prim, h.fb, h.fp, h.fn, h.normal, h.fm)
+                                        : field_shade(h.prim, h.fb, h.fp, h.fn, h.normal);  // FR9: a shell's map
                         if (fs.ok == 1 && R.g_inst[h.prim].r.x > 0) albedo = field_refl4(fs, lam);
                     }
 #else
                     albedo = R.g_mat_albedo[m].xyz;
                     if (h.kind == 3)  // FR2: the field's tiles
                     {
-                        fs = field_shade(h.prim, h.fb, h.fp, h.fn, h.normal);
+                        fs = h.tet >= 0 ? field_shade_nm(h.prim, h.fb, h.fp, h.fn, h.normal, h.fm)
+                                        : field_shade(h.prim, h.fb, h.fp, h.fn, h.normal);  // FR9: a shell's map
                         albedo = shade_colour(fs, albedo);
                     }
 #endif
@@ -565,7 +643,8 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                         ng = fnr.ng;
                         n = fnr.n;
                     }
-                    origin = x + ng * RAY_EPS;
+                    eps = h.eps;
+                    origin = x + ng * eps;
                     force_sss = 0;
                     st = ST_SSS_IN;
 #if FEAT_MAT
@@ -593,7 +672,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                         nee_on = 0;
                         if (any_light)
                         {
-                            LampSample ls = sample_lamp(ul, origin, x - ng * RAY_EPS, ng, n_pick);
+                            LampSample ls = sample_lamp(ul, origin, x - ng * eps, ng, n_pick);
                             if (ls.pdf > 0.0)
                             {
                                 BsdfEval ev = closures_eval(cl, ls.wi);
@@ -627,7 +706,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                 if (st == ST_NEE)
                 {
                     nee_b = beta;
-                    rtmin = RAY_EPS;
+                    rtmin = hair_skip >= 0 ? 0.0 : RAY_EPS;
                     rshadow = R.g_thin != 0 ? 0 : 1;  // through thin surfaces: nearest hits, one after another
                     trace = nee_on == 1;
                 }
@@ -652,6 +731,9 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                 }
                 if (nee_on == 1 && q.kind == 0)  // unblocked: tr = 1
                 {
+#if FEAT_HAIR
+                    if (nee_next == AFTER_HAIR) nee_f = col4(hair_eval(hf, rdir, uint(randi(rng))));
+#endif
                     float4 vtr = float4(1.0);
 #if FEAT_VOL
                     vtr = vol_shadow(ro - rdir * t_skip, rdir, rtmax + t_skip, vcol, vk, randi(rng));
@@ -678,6 +760,28 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                     next_path = true;
 #endif
                 }
+#if FEAT_HAIR
+                else if (nee_next == AFTER_HAIR)
+                {
+                    HairSample hs = hair_sample(hf, ub, uint(randi(rng)));
+                    if (hs.ok == 0)
+                    {
+                        alive = false;
+                        continue;
+                    }
+                    beta = beta * col4(hs.w);
+                    pdf_bsdf = 1.0;
+                    if (!roulette(beta, rng, bounce))
+                    {
+                        alive = false;
+                        continue;
+                    }
+                    o = origin;
+                    d = hs.wo;
+                    n_prev = float3(0.0);
+                    next_path = true;
+                }
+#endif
                 else if (nee_next == AFTER_PRIN)
                 {
 #if FEAT_MAT
@@ -716,7 +820,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                             continue;
                         }
                         o = origin;
-                        if (bs.refract == 1) o = x - ng * RAY_EPS;
+                        if (bs.refract == 1) o = x - ng * eps;
                         d = bs.wo;
                         n_prev = n_pick;
                         next_path = true;
@@ -772,7 +876,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                         alive = false;
                         continue;
                     }
-                    float3 p_in = x - ng * RAY_EPS;
+                    float3 p_in = x - ng * eps;
 #if FEAT_SPEC
                     float4 r4 = refl4(R.g_mat_sss_rc[m].xyz, lam) * R.g_mat_sss_rc[m].w;
                     float4 sig = float4(1.0 / max(r4.x, 1.0e-9), 1.0 / max(r4.y, 1.0e-9), 1.0 / max(r4.z, 1.0e-9),
@@ -900,7 +1004,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                 st = ST_PATH;
                 ro = o;
                 rdir = d;
-                rtmin = RAY_EPS;
+                rtmin = hair_skip >= 0 ? 0.0 : RAY_EPS;
                 rtmax = 1.0e30;
                 rshadow = 0;
                 trace = true;

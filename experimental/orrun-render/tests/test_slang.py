@@ -217,6 +217,87 @@ def _film(key, scene, spp=4, tie=0.005, **kw):
     return w, s
 
 
+# FR8 hair and FR9 posed bodies in film mode: the Warp renderer drew them in its film kernel (render.py HAIR, shells in
+# trace), so the frozen FR8/FR9 pictures are film mode's oracle too
+def _film_vs(key, scene, spp=8):
+    from orrunrender.slang import FilmRenderer
+
+    w = warp_img(key, _warp(scene, spp, {}))
+    with FilmRenderer(scene, "vulkan") as r:
+        s = r.render(spp, seed=3)
+    return w, s
+
+
+@pytest.mark.parametrize("case", ["furnace", "groom", "vellus"])
+def test_film_hair_matches_warp(case):
+    from orrunrender.bench import slang_scenes as SS
+
+    key, sc = {"furnace": ("fr8_hair_furnace", lambda: SS.white_tuft(32, 32)),
+               "groom": ("fr8_groom", lambda: SS.groom_sun(300, 48, 48)),
+               "vellus": ("fr8_vellus", lambda: SS.vellus_macro(64, 48, vellus=800, cell=0.5e-3))}[case]
+    w, s = _film_vs(key, sc())
+    _close(w, s)
+
+
+@pytest.mark.parametrize("glossy", [False, True])
+def test_film_posed_finger_matches_warp(glossy):
+    from orrunrender.bench.slang_scenes import posed_finger
+
+    sc, _sh, _v = posed_finger(48, 48, cell=1e-3, glossy=glossy)
+    w, s = _film_vs(f"fr9_finger_{'glossy' if glossy else 'diffuse'}", sc)
+    _close(w, s, frac=0.005)
+
+
+def test_film_pose_shell_follows_warp():
+    from orrunrender.bench import scenes as SC
+    from orrunrender.bench.slang_scenes import posed_finger
+    from orrunrender.slang import FilmRenderer
+
+    sc, _sh, v = posed_finger(40, 40, angle=20.0, cell=1e-3)
+    pose = SC.bend(v, 70.0, 0.01)
+    with FilmRenderer(sc, "vulkan") as r:
+        a = r.render(4, seed=3)
+        w = warp_img("fr9_pose_shell", None)  # frozen by test_pose_shell_follows_warp
+        r.pose_shell(0, pose)
+        s = r.render(4, seed=3)
+    _close(w, s, frac=0.005)
+    assert float(np.abs(s - a).max()) > 0.1  # the finger moved
+
+
+def test_film_hair_with_lamps_passes_and_spectral():
+    """The FR7 finger macro's parts together: vellus on a skin field under an area key (a mesh lamp: light tree + MIS
+    over the Huang lobes), light passes adding up, the hair a glossy closure; spectral (hero wavelengths, melanin
+    power laws) agrees with RGB within noise; the denoiser guides see the fibres."""
+    from orrunrender.bench import scenes as SC
+    from orrunrender.slang import FilmRenderer
+    from orrunrender.slang.aov import render_layers
+
+    sc = SC.finger_macro(width=48, height=32, vellus=400, cell=0.5e-3)
+    bare = SC.finger_macro(width=48, height=32, vellus=0, cell=0.5e-3)
+    with FilmRenderer(sc, "vulkan", passes=True) as r:
+        r.render(16, seed=3)
+        img = r.image()
+        lp = r.light_passes()
+    with FilmRenderer(bare, "vulkan") as r:
+        r.render(16, seed=3)
+        no_hair = r.image()
+    assert np.isfinite(img).all()
+    assert float(np.abs(img - no_hair).max(-1).mean()) > 1e-3  # the fibres show
+    assert np.allclose(sum(lp.values()), img[..., :3], atol=1e-4)  # the light passes add up to the picture
+    assert float(lp["gloss_direct"].sum()) > 0.0  # the skin here is diffuse: gloss is the hair's (a glossy closure)
+    with FilmRenderer(sc, "vulkan", spectral=True) as r:
+        r.render(64, seed=3)
+        spec = r.image()
+    assert np.isfinite(spec).all()
+    assert abs(float(spec.mean()) - float(img.mean())) < 0.1 * float(img.mean())
+    lay = render_layers(sc, 1, seed=3)
+    lay0 = render_layers(bare, 1, seed=3)
+    on_hair = np.abs(lay["Normal"] - lay0["Normal"]).max(-1) > 0.1
+    assert on_hair.any()  # the guides see the fibres
+    assert float(np.asarray(lay["AO"])[on_hair].mean()) > 0.1  # and AO rays leave them (not black)
+    assert float(np.asarray(lay["GlossCol"])[on_hair].mean()) > 0.0  # their colour is a glossy closure's
+
+
 def test_film_meshes_and_emissive_light():
     from orrunrender.bench import scenes as S
 
