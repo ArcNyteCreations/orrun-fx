@@ -853,6 +853,7 @@ def tension(src: CharacterSource, p, n, w) -> tuple[np.ndarray, np.ndarray]:
     t /= np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-12)
     old = float(np.clip((float(src.modifiers.get("age", 30.0)) - 30.0) / 50.0, 0.0, 1.0))
     a = 0.3 + 0.4 * w["knuckle"] + 0.6 * w["lips"] + 0.3 * old * np.maximum(w["face"], w["hand"])
+    a = a + 0.2 * w["hand"]  # the back of the fingers: rhombic cells drawn out across the finger, not round ones
     return t, np.clip(a, 0.0, 1.0)
 
 
@@ -908,6 +909,12 @@ def generate(src: CharacterSource, rs: RecipeSource, p, n: np.ndarray, facing: n
     rdep = rdep * (1.0 - w["nail_bed"])  # the bed is smooth: under a clear plate its skin pebbling reads as raw flesh
     rcell = np.where(w["face"] > 0.4, 0.35, np.where(w["hand"] > 0.4, 0.55, 0.7)) * (1.0 + 0.3 * old)
     rcell = np.where(w["lips"] > 0.4, 0.5, rcell)
+    # real microrelief is uneven: deeper primary furrows in patches, cells growing and shrinking over millimetres.
+    # One depth and size everywhere read as a stamped "cracked mud" pattern (round 11 judges)
+    rdep = rdep * np.clip(
+        1.0 + 0.45 * value_noise(pts, 0.0015, rs.seed, 40) + 0.2 * value_noise(pts, 0.004, rs.seed, 41), 0.3, 1.8
+    )
+    rcell = rcell * (1.0 + 0.3 * value_noise(pts, 0.003, rs.seed, 42))
     return {
         "ridge_phase": phase[:, None],
         "ridge_depth": depth[:, None],

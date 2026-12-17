@@ -111,14 +111,15 @@ def main() -> None:
                     albedo=(0.97, 0.95, 0.93),
                     name="nail",
                     bsdf=Principled(
-                        # smooth keratin: rough transmission (0.15-0.3) over the bed sparkled at 256 spp; the coat
-                        # gives the soft sheen
-                        roughness=0.0,
+                        # nearly smooth keratin: rough transmission (0.15-0.3) over the bed sparkled at 256 spp
+                        # without a denoiser; a little (0.05) and a softer coat keep the lamps from reading as sharp
+                        # white stickers on the plate (round 11 judges)
+                        roughness=0.05,
                         ior=1.55,
                         transmission_weight=0.85,
                         thin_walled=True,
                         coat_weight=1.0,
-                        coat_roughness=0.2,
+                        coat_roughness=0.3,
                     ),
                 )
                 s.add_field(name + "_nail", C2.to_render(plate[0], Path(tmp) / "nail"), pm, matrix=xf_h)
