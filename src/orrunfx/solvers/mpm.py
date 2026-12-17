@@ -325,8 +325,8 @@ class MpmSolver:
                 a, e = self.ranges[b.name]
                 grained = m.grains and not m.grains_broken  # (crumbs over a whole skin: the skin keeps its place)
                 t.surface_makers[b.name] = ParticleSurface(self.c, d.lo, d.hi, 0.5 * self.c.dx, first=a, count=e - a,
-                                                           radius=GRAINED_SURFACE if grained else
-                                                           SNOW_SURFACE if m.kind == "cam_clay" else None,
+                                                           radius=GRAINED_SURFACE if grained else m.skin_radius or
+                                                           (SNOW_SURFACE if m.kind == "cam_clay" else None),
                                                            kernel=m.skin_kernel or None)
         if getattr(t, "surface_key", None) != self.frame_calls:
             t.surface_stores = {name: mk.store(name, rest=True) for name, mk in t.surface_makers.items()}

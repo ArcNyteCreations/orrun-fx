@@ -99,8 +99,9 @@ Each material is drawn as what it is (owner, 2026-12-16: sand is grains, not a s
   (`mpm_surface.slang` `surf_rest`, voxel channel `rest_offset`), so the texture moves with the snow instead
   of swimming through it (the same fix applies to mud). Grains (ice shading, one in 50 glints) are drawn only
   where snow has broken and come apart (cohesion below 0.15 and dilated 3 %; they stay crumbs while apart, healed or not): intact powder and packed snow are
-  the surface, so crumbs and clods show, not beads. Powder's skin smooths over 4 particle spacings (`skin_kernel`):
-  at the default 2 a settled heap's top was 8.5 % round pits, at 4 it is 0.7 % (`tests/mpm/snow_pits_gpu.py`, 4090).
+  the surface, so crumbs and clods show, not beads. Powder's skin smooths over 4 particle spacings (`skin_kernel`)
+  and sits 2 out (`skin_radius`): at the defaults a settled heap's top was 8.5 % round pits, now 0.2 %, with crumbs
+  of the intact heap under the skin (`tests/mpm/snow_pits_gpu.py`, 4090).
 - `orrunfx.look.snow_day_look()`: a 0.53 deg sun 35 deg up, a blue sky giving about a sixth of the sun's light on
   flat snow, snow bounce from the ground; sunlit snow sits near 0.85 on screen, shade 0.45-0.55 and blue.
   `viewport.set_look(look)` lights Lit with it; the shot script uses it for snow.
