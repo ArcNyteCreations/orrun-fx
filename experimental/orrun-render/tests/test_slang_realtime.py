@@ -269,3 +269,20 @@ def test_film_preview_follows_a_new_camera():
         assert f is not None and f.spp >= 1 and fp.latest(sc.camera) is None
     finally:
         fp.close()
+
+
+def test_film_preview_pipe_skips_junk():
+    """Native code in the worker writes to its stdout too (Windows can't redirect that): the picture pipe skips text
+    before a message and a false start marker."""
+    import io
+
+    from orrunrender.slang import film_preview as F
+
+    b = io.BytesIO()
+    b.write(b"[WARN] Slang compiler warnings\n")
+    F._send(b, ("frame", 1, np.ones((4, 4, 3), np.float16)))
+    b.write(F.MAGIC + b"not a message")
+    F._send(b, ("status", "done"))
+    b.seek(0)
+    rd = F._Reader(io.BufferedReader(b))
+    assert rd.recv()[0] == "frame" and rd.recv() == ("status", "done")

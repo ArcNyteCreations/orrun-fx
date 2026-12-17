@@ -8,7 +8,8 @@ thread of the app stalls the window for as long as each wait (the film program's
 worker has its own GPU device and shares nothing with the window but two pipes. ``command`` starts it (default:
 this module under the same Python; the app passes its own entry so a frozen build works).
 
-Protocol: pickled messages, each prefixed by its byte length (8 bytes, little endian). To the worker:
+Protocol: pickled messages, each after MAGIC, its byte length and CRC-32 (so text that native code writes to the
+worker's stdout, which Windows can't redirect for it, is skipped). To the worker:
 ("scene", scene, renderer_kw, max_spp, slice_s, denoise), ("want", gen, camera), ("stop", gen), ("quit",). From
 it: ("status", text), ("frame", gen, spp, denoised, seconds, rgb float16 (h, w, 3) linear Rec.709)."""
 
@@ -22,6 +23,7 @@ import subprocess
 import sys
 import threading
 import time
+import zlib
 from dataclasses import dataclass
 
 import numpy as np
@@ -46,21 +48,49 @@ def camera_key(camera) -> tuple:
             round(float(camera.fov_deg), 9), int(camera.width), int(camera.height))
 
 
+MAGIC = b"\x00OFXFP1\x00"  # starts every message: bytes before it (native code writing to stdout) are skipped
+MAX_MSG = 1 << 28  # a 4K float16 picture is ~50 MB
+
+
 def _send(f, msg) -> None:
     data = pickle.dumps(msg, protocol=pickle.HIGHEST_PROTOCOL)
-    f.write(struct.pack("<Q", len(data)) + data)
+    f.write(MAGIC + struct.pack("<QI", len(data), zlib.crc32(data)) + data)
     f.flush()
 
 
-def _recv(f):
-    head = f.read(8)
-    if len(head) < 8:
-        raise EOFError
-    (n,) = struct.unpack("<Q", head)
-    data = f.read(n)
-    if len(data) < n:
-        raise EOFError
-    return pickle.loads(data)  # noqa: S301 - our own child / parent on a private pipe
+class _Reader:
+    """Messages from a byte stream: junk before a message's MAGIC, and a false MAGIC whose length or checksum
+    don't hold, are skipped (the scan resumes one byte after it)."""
+
+    def __init__(self, f):
+        self.f = f
+        self.buf = bytearray()
+
+    def _fill(self, n: int) -> None:
+        while len(self.buf) < n:
+            b = self.f.read1(1 << 16) if hasattr(self.f, "read1") else self.f.read(1)
+            if not b:
+                raise EOFError
+            self.buf += b
+
+    def recv(self):
+        while True:
+            i = self.buf.find(MAGIC)
+            while i < 0:
+                del self.buf[: max(0, len(self.buf) - len(MAGIC) + 1)]
+                self._fill(len(self.buf) + 1)
+                i = self.buf.find(MAGIC)
+            del self.buf[:i]
+            head = len(MAGIC) + 12
+            self._fill(head)
+            n, crc = struct.unpack("<QI", bytes(self.buf[len(MAGIC): head]))
+            if n <= MAX_MSG:
+                self._fill(head + n)
+                data = bytes(self.buf[head: head + n])
+                if zlib.crc32(data) == crc:
+                    del self.buf[: head + n]
+                    return pickle.loads(data)  # noqa: S301 - our own child / parent on a private pipe
+            del self.buf[:1]  # a false MAGIC: look again from the next byte
 
 
 def worker_command() -> list[str]:
@@ -152,9 +182,10 @@ class FilmPreview:
             self.status = "no film preview: the worker stopped"
 
     def _read(self, out) -> None:
+        rd = _Reader(out)
         try:
             while True:
-                msg = _recv(out)
+                msg = rd.recv()
                 if msg[0] == "status":
                     self.status = msg[1]
                 elif msg[0] == "frame":
@@ -162,7 +193,7 @@ class FilmPreview:
                     key = self._key_of.get(gen)
                     if key is not None:
                         self._latest = PreviewFrame(key, np.asarray(rgb, np.float32), spp, den, secs)
-        except (EOFError, OSError, pickle.UnpicklingError):
+        except (EOFError, OSError):
             if not self.status.startswith("no ") and self.status != "done":
                 self.status = "no film preview: the worker stopped"
 
@@ -176,7 +207,8 @@ def serve(fin=None, fout=None) -> int:
         fout = os.fdopen(os.dup(1), "wb")
         os.dup2(2, 1)
     sys.stdout = sys.stderr
-    msg = _recv(fin)
+    rd = _Reader(fin)
+    msg = rd.recv()
     if msg[0] != "scene":
         return 2
     _, scene, kw, max_spp, slice_s, denoise = msg
@@ -186,7 +218,7 @@ def serve(fin=None, fout=None) -> int:
     def read_jobs() -> None:
         try:
             while True:
-                m = _recv(fin)
+                m = rd.recv()
                 with cv:
                     if m[0] == "want":
                         state["gen"], state["cam"] = m[1], m[2]
