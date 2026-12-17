@@ -17,6 +17,7 @@ from orrunfx.render import orrun as O
 def engine():
     e = Engine()
     e.new_scene()
+    e.set_tank(lo=[-1.0, -1.0, 0.0], hi=[1.0, 1.0, 1.0])
     e.create_object("rigid_box", "crate", position=[0.0, 0.0, 0.4], half_extents=[0.1, 0.2, 0.1])
     e.create_object("metal_sheet", "flag", position=[0.5, 0.0, 0.8], size=[0.4, 0.3], welded="none")
     return e
@@ -34,6 +35,7 @@ def test_boxes_sheets_floor_and_sky(engine):
     v = np.asarray(crate.vertices)
     assert np.allclose(v.min(0), [-0.1, -0.2, 0.3]) and np.allclose(v.max(0), [0.1, 0.2, 0.5])  # its half extents
     assert "flag" in meshes and any("floor" in n for n in meshes)
+    assert "tank" in meshes and sc.materials[meshes["tank"].material].bsdf.thin_walled  # the tank as thin glass
     assert sc.sky is not None and sc.lamps  # the studio look: a gradient world is a real sky, its lamps come along
     shot = O.shot_from_engine(engine)
     shot.hidden = frozenset({"crate"})

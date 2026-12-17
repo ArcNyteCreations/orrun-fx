@@ -79,7 +79,7 @@ def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None) ->
     shot = O.Shot(scene=viewport.scene, snap=snap, look=render_look(viewport),
                   camera=camera if camera is not None else view_camera(viewport),
                   hidden=frozenset(getattr(viewport, "hidden", ()) or ()),
-                  frame=int(getattr(snap, "frame", 0) or 0))
+                  frame=int(getattr(snap, "frame", 0) or 0), tank=bool(getattr(viewport, "show_tank", True)))
     ground = getattr(viewport, "ground_height", None)
     shot.ground = float(ground()) if callable(ground) else 0.0
     live = getattr(viewport, "overlay_field", None)
