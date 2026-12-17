@@ -32,6 +32,7 @@ SLOW = 1.0  # a moving frame over SLOW x the budget steps the rays down ...
 FAST = 0.6  # ... one under FAST x the budget for FAST_FRAMES frames steps them back up
 FAST_FRAMES = 30
 VIEWS = ("agx", "standard")
+FILM_AFTER = 8  # still frames before the film preview starts (film_preview.py)
 
 
 @dataclass
@@ -40,6 +41,7 @@ class FrameInfo:
     moving: bool
     still_n: int  # still frames so far (0 while moving)
     cache_rays: int
+    film_spp: int = 0  # still: the film preview's samples behind the picture shown (0: the real-time frame)
 
 
 def _cam_key(cam) -> tuple:
@@ -52,7 +54,8 @@ class SlangViewport:
     detail by footprint. ``view``: "agx" or "standard". ``device``: a SlangPy device (default: the shared one)."""
 
     def __init__(self, scene, api: str | None = None, device=None, target_fps: float = TARGET_FPS, lod: bool = True,
-                 view: str = "agx", exposure: float = 0.0, warm: int = WARM_FRAMES, renderer_kw: dict | None = None):
+                 view: str = "agx", exposure: float = 0.0, warm: int = WARM_FRAMES, renderer_kw: dict | None = None,
+                 film_preview: bool = False):
         if view not in VIEWS:
             raise ValueError(f"view {view!r}: one of {', '.join(VIEWS)}")
         if target_fps <= 0:
@@ -80,6 +83,15 @@ class SlangViewport:
             device.submit_command_buffer(enc.finish())
             device.wait()
         self.load_s = time.perf_counter() - t0
+        # film_preview: a still view is handed to film mode (subsurface, relief, lamps: the final look) on a worker
+        # thread with its own device, and its denoised pictures replace the real-time frames as they come
+        self.film = None
+        self._film_shown = None
+        if film_preview:
+            from .film_preview import FilmPreview
+
+            kw = {k: v for k, v in (renderer_kw or {}).items() if k in ("textures", "texture_budget", "ntc_settings")}
+            self.film = FilmPreview(self.scene, api or "vulkan", renderer_kw=kw)
 
     def _encode_update(self, enc, seed: int) -> None:
         import slangpy as spy
@@ -147,18 +159,42 @@ class SlangViewport:
         self._cam, self._moved = key, False
         self._seed += 1
         rf = self.rf
+        film_spp = 0
         if moving:
+            self._film_shown = None
+            if self.film is not None:
+                self.film.stop()
             self._still = 0
             rf.u_samples = 0
             rf.encode(enc, seed=self._seed, update=True, clear=True, rays=self.cache_rays)
         else:
             self._still += 1
-            if self._still <= STILL_CACHE_WEIGHT:  # still: no cache updates, the cached frames accumulate
-                rf.encode(enc, seed=self._seed, update=False, clear=False)
-            else:  # then full paths take over
-                rf.encode_unbiased(enc, seed=self._seed)
-        self.info = FrameInfo(0.0, moving, self._still, self.cache_rays)
+            shown = None
+            if self.film is not None and self._still >= FILM_AFTER:
+                self.film.want(self.scene.camera)
+                shown = self.film.latest(self.scene.camera)
+            if shown is not None:  # the same picture again needs no upload
+                rf.show_linear(enc, None if shown is self._film_shown else shown.rgb)
+                self._film_shown = shown
+                film_spp = shown.spp
+            else:
+                self._film_shown = None  # the real-time frame writes the display buffer
+                if self._still <= STILL_CACHE_WEIGHT:  # still: no cache updates, the cached frames accumulate
+                    rf.encode(enc, seed=self._seed, update=False, clear=False)
+                else:  # then full paths take over
+                    rf.encode_unbiased(enc, seed=self._seed)
+        self.info = FrameInfo(0.0, moving, self._still, self.cache_rays, film_spp)
         return self.info
+
+    def film_busy(self) -> bool:
+        """The film preview is still refining the still view (keep asking for frames to show its pictures)."""
+        return self.film is not None and self.film.status not in ("done",) and not self.film.status.startswith("no ")
+
+    def close(self) -> None:
+        """Stop the film preview's worker (its device goes with it)."""
+        if self.film is not None:
+            self.film.close()
+            self.film = None
 
     def frame(self) -> FrameInfo:
         """Record, submit and wait for the next frame; adjusts the budget from its wall time."""

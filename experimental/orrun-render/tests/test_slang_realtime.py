@@ -209,3 +209,61 @@ def test_budget_steps_cache_rays_down():
         vp.move_field(0, np.asarray(vp.r.inst_mats[0]) + np.array([[0, 0, 0, 0.001 * (k + 1)]] * 3))
         rays.append(vp.frame().cache_rays)
     assert rays[-1] == RAYS_STEPS[-1]
+
+
+def test_still_view_hands_over_to_the_film_preview():
+    """A still view starts film mode on a worker (film_preview.py): its pictures (denoised when the oidn component
+    is there) replace the real-time frames, sharpen with more samples, and a camera move goes back to real time."""
+    import time
+
+    from orrunrender.slang.viewport import FILM_AFTER, SlangViewport
+
+    vp = SlangViewport(_scene(32), api="vulkan", warm=4, film_preview=True)
+    try:
+        vp.film.max_spp = 4
+        spp, t0 = [], time.perf_counter()
+        while (not spp or spp[-1] < 4) and time.perf_counter() - t0 < 300.0:
+            info = vp.frame()
+            if info.still_n >= FILM_AFTER and info.film_spp:
+                spp.append(info.film_spp)
+            else:
+                time.sleep(0.05)
+        assert vp.film.status in ("done", "rendering"), vp.film.status
+        assert spp and spp[-1] == 4 and spp == sorted(spp), spp
+        shown = vp.film.latest(vp.scene.camera)
+        assert np.allclose(vp.linear(), shown.rgb, atol=1e-5)  # the frame shows the preview's picture
+        assert np.isfinite(shown.rgb).all() and shown.rgb.mean() > 0.01
+        assert not vp.film_busy()
+        cam = vp.scene.camera
+        vp.set_camera(type(cam)(position=tuple(np.asarray(cam.position) * 1.01), target=cam.target,
+                                fov_deg=cam.fov_deg, width=cam.width, height=cam.height))
+        info = vp.frame()
+        assert info.moving and info.film_spp == 0 and vp.film.latest(vp.scene.camera) is None
+    finally:
+        vp.close()
+
+
+def test_film_preview_follows_a_new_camera():
+    """A new camera drops the old job (FilmRenderer.abort between slices) and the next picture is of the new one."""
+    import time
+
+    from orrunrender.slang.film_preview import FilmPreview
+
+    sc = _scene(32)
+    fp = FilmPreview(sc, slice_ms=1.0e-3, max_spp=64)  # 64-pixel slices: many dispatches a sample
+    try:
+        fp.want(sc.camera)
+        t0 = time.perf_counter()
+        while fp.latest(sc.camera) is None and time.perf_counter() - t0 < 300.0:
+            time.sleep(0.05)
+        assert fp.latest(sc.camera) is not None, fp.status
+        cam2 = type(sc.camera)(position=tuple(np.asarray(sc.camera.position) * 1.02), target=sc.camera.target,
+                               fov_deg=sc.camera.fov_deg, width=sc.camera.width, height=sc.camera.height)
+        fp.want(cam2)
+        t0 = time.perf_counter()
+        while fp.latest(cam2) is None and time.perf_counter() - t0 < 300.0:
+            time.sleep(0.05)
+        f = fp.latest(cam2)
+        assert f is not None and f.spp >= 1 and fp.latest(sc.camera) is None
+    finally:
+        fp.close()
