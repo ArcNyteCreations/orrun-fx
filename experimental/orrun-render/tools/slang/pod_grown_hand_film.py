@@ -36,6 +36,44 @@ def install_extras() -> None:
     print("oidn install exit", r.returncode, flush=True)
 
 
+def _look_quat(d):
+    """Unit quaternion (w, x, y, z) turning local -Z onto direction ``d`` (lamps shine along -Z)."""
+    import numpy as np
+
+    d = np.asarray(d, np.float64) / np.linalg.norm(d)
+    a = np.array([0.0, 0.0, -1.0])
+    c = float(a @ d)
+    if c < -0.999999:
+        return (0.0, 1.0, 0.0, 0.0)
+    x = np.cross(a, d)
+    q = np.array([1.0 + c, *x])
+    q /= np.linalg.norm(q)
+    return tuple(float(v) for v in q)
+
+
+def hdri() -> Path:
+    """The default HDRI world (component hdri-overcast): installed, else fetched and checked against its sha256."""
+    import hashlib
+    import tomllib
+    import urllib.request
+
+    from orrunrender import envmap
+
+    p = envmap.default_hdri()
+    if p is not None:
+        return p
+    comps = tomllib.loads((ROOT / "src" / "orrunfx" / "components" / "components.toml").read_text("utf-8"))
+    f = next(c for c in comps["component"] if c["id"] == "hdri-overcast")["files"][0]
+    OUT.mkdir(parents=True, exist_ok=True)
+    dst = OUT / f["path"]
+    if not dst.exists():
+        data = urllib.request.urlopen(f["url"], timeout=120).read()
+        if hashlib.sha256(data).hexdigest() != f["sha256"]:
+            raise SystemExit("hdri-overcast: sha256 mismatch")
+        dst.write_bytes(data)
+    return dst
+
+
 def main() -> None:
     px = int(sys.argv[1]) if len(sys.argv) > 1 else 1024
     spp = int(sys.argv[2]) if len(sys.argv) > 2 else 64
@@ -83,28 +121,47 @@ def main() -> None:
     ax = np.asarray(xf_h, np.float64)[:, :3].T  # rows: along the hand, across it, through the palm (world)
     c_hand = np.asarray(xf_h, np.float64) @ np.r_[0.5 * (box_h[0] + box_h[1]), 1.0]
 
+    env = hdri()
+
     def scene(cam: Camera) -> Scene:
-        s = Scene(camera=cam, environment=(0.16, 0.17, 0.19), max_bounces=12)  # a dim grey studio
+        # Light like a macro photo (judges 2026-12-17, hand-next-step/VERDICT.md): an overcast HDRI world for soft
+        # all-round light and real reflections, plus ONE large soft key (a 60 x 40 cm softbox) up and to the side.
+        # Rounds 1-15 used three small point lamps on a grey card: the rectangular nail highlights and CG look.
+        s = Scene(camera=cam, max_bounces=12)
+        s.set_env_map(env, strength=1.0)
         key = cam.position - np.asarray(cam.target)
         key = key / np.linalg.norm(key)
-        side = np.cross(key, np.asarray(cam.up, np.float64))
-        p_key = np.asarray(cam.target) + 0.5 * (key + 0.8 * side + 0.6 * np.asarray(cam.up))
-        p_fill = np.asarray(cam.target) + 0.6 * (key - 0.9 * side)
-        # A large soft key (a 50 cm softbox seen as a sphere), a soft fill, and a rim from behind for the edges.
-        p_rim = np.asarray(cam.target) + 0.5 * (-key + 0.7 * np.asarray(cam.up) - 0.4 * side)
-        s.add_lamp("point", power=40.0, color=(1.0, 0.98, 0.95), position=tuple(p_key), radius=0.25, name="key")
-        s.add_lamp("point", power=10.0, color=(0.85, 0.9, 1.0), position=tuple(p_fill), radius=0.3, name="fill")
-        s.add_lamp("point", power=15.0, color=(1.0, 0.98, 0.95), position=tuple(p_rim), radius=0.1, name="rim")
+        up = np.asarray(cam.up, np.float64)
+        side = np.cross(key, up)
+        side /= np.linalg.norm(side)
+        p_key = np.asarray(cam.target) + 0.6 * (key + 0.9 * side + 0.7 * up)
+        s.add_lamp(
+            "area",
+            power=60.0,
+            color=(1.0, 0.98, 0.95),
+            position=tuple(p_key),
+            size=(0.6, 0.4),
+            rotation=_look_quat(np.asarray(cam.target) - p_key),
+            name="softbox",
+        )
         return s
 
-    def shoot(name: str, store, xf, plate, eye, target, up, fov: float) -> None:
+    def shoot(name: str, store, xf, plate, eye, target, up, fov: float, fstop: float = 0.0) -> None:
         if os.environ.get("GROWN_FILM_ONLY") and name not in os.environ["GROWN_FILM_ONLY"].split(","):
             return
         with tempfile.TemporaryDirectory() as tmp:
             bs = C2.to_render(store, Path(tmp))
-            cam = Camera(position=tuple(eye), target=tuple(target), up=tuple(up), fov_deg=fov, width=px, height=px)
+            cam = Camera(
+                position=tuple(eye), target=tuple(target), up=tuple(up), fov_deg=fov, width=px, height=px, fstop=fstop
+            )  # focus on the target
             s = scene(cam)
-            m = s.add_material(albedo=(0.8, 0.6, 0.5), skin=PRESETS["fair"])
+            # two-lobe skin specular: a broad base lobe plus the coat as the sharper oily film (d'Eon & Luebke 2007);
+            # starting numbers from the renderer thread, to be fitted to the reference photos
+            m = s.add_material(
+                albedo=(0.8, 0.6, 0.5),
+                skin=PRESETS["fair"],
+                bsdf=Principled(roughness=0.5, ior=1.44, coat_weight=0.25, coat_roughness=0.3, coat_ior=1.44),
+            )
             s.add_field(name, bs, m, matrix=xf)
             if plate is not None:  # keratin: a thin clear shell, glossy; the pink is the bed seen through it
                 pm = s.add_material(
@@ -168,8 +225,14 @@ def main() -> None:
 
     d = -(0.75 * w + 0.5 * v + 0.35 * u)
     d /= np.linalg.norm(d)
-    shoot("grown_fingertip_nail_side", tip, xf_t, tip_plate, c_tip - d * 0.12, c_tip, u, 14.0)
-    shoot("grown_fingertip_pad", tip, xf_t, tip_plate, c_tip - w * 0.12 + u * 0.02, c_tip, u, 14.0)  # pad: -w
+    # Macro lens: a 100 mm macro at f/11 about 18 cm from the finger (1.2:1, the same 29 mm frame as before). The
+    # renderer's lens takes its focal length from the field of view (focus at infinity), so the f-stop is set to
+    # give the real lens's aperture radius, 100 mm / (2 * 11) = 4.5 mm: depth of field about 1 mm, like a photo.
+    fov_m = 2.0 * np.degrees(np.arctan(14.5 / 180.0))
+    f_m = 18.0 / np.tan(np.radians(fov_m) / 2.0)
+    n_m = f_m / (2.0 * 100.0 / 11.0)
+    shoot("grown_fingertip_nail_side", tip, xf_t, tip_plate, c_tip - d * 0.18, c_tip, u, fov_m, n_m)
+    shoot("grown_fingertip_pad", tip, xf_t, tip_plate, c_tip - w * 0.18 + u * 0.02, c_tip, u, fov_m, n_m)  # pad: -w
     size = float(np.ptp(box_h, 0)[:2].max())
     for name, dd in (("grown_hand_back", ax[2] + 0.3 * ax[1]), ("grown_hand_palm", -ax[2] + 0.3 * ax[1])):
         dd = dd / np.linalg.norm(dd)
