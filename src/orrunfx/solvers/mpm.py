@@ -84,6 +84,8 @@ GRAIN_SPREAD = 0.6  # particle spacings: the ball round each particle its render
 GRAIN_RADIUS = 0.15  # particle spacings: a drawn grain (Newton's look: about an eighth; finer reads as sand)
 OPENED = 0.03  # ln J_p a crumb's particle has dilated by: broken and come apart, not only cracked in place
 BROKEN_ON = 0.15  # cohesion below which a snow particle that has come apart shows as crumbs (until it closes up)
+SNOW_SURFACE = 1.0  # spacings: snow's skin reaches over the gaps of dilated, broken snow (0.7 left it
+# pitted like pumice on the 4090: snow that came apart and sintered back sits ~1.3 spacings apart)
 GRAINED_SURFACE = 0.2  # particle spacings: a grained body's surface sits this far out, under its outer grains
 
 
@@ -323,7 +325,8 @@ class MpmSolver:
                 a, e = self.ranges[b.name]
                 grained = m.grains and not m.grains_broken  # (crumbs over a whole skin: the skin keeps its place)
                 t.surface_makers[b.name] = ParticleSurface(self.c, d.lo, d.hi, 0.5 * self.c.dx, first=a, count=e - a,
-                                                           radius=GRAINED_SURFACE if grained else None)
+                                                           radius=GRAINED_SURFACE if grained else
+                                                           SNOW_SURFACE if m.kind == "cam_clay" else None)
         if getattr(t, "surface_key", None) != self.frame_calls:
             t.surface_stores = {name: mk.store(name, rest=True) for name, mk in t.surface_makers.items()}
             t.surface_key = self.frame_calls
