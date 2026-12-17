@@ -17,7 +17,7 @@ def render_layers(scene, spp: int, seed: int = 0, api: str = "vulkan", device=No
                   ao_distance: float = 1.0, transparent: bool = False, chunk: int = 16):
     """The beauty image and Blender's passes (``orrunrender.aov``'s pass list) as a ``Layers`` for
     ``write_blender_exr``. No splats (import/export only); RGB only."""
-    from ..aov import _assemble, _CryptoAccum, field_motion
+    from ..aov import _assemble
 
     r = FilmRenderer(scene, api, device=device, passes=True)
     combined = r.render(spp, seed=seed).astype(np.float64)
@@ -25,6 +25,32 @@ def render_layers(scene, spp: int, seed: int = 0, api: str = "vulkan", device=No
         combined = r.image(space).astype(np.float64)
     light = {k: v.astype(np.float64) for k, v in r.light_passes(space).items()}
     groups = r.light_group_images(space)
+    w, h = r.width, r.height
+    get, crypto_obj, crypto_mat = _first_hit(r, spp, seed, ao_distance, chunk)
+    return _assemble(scene, spp, space, transparent, combined, light, groups, w, h, get, crypto_obj, crypto_mat)
+
+
+def denoise_features(r: FilmRenderer, spp: int = 16, seed: int = 0) -> tuple[np.ndarray, np.ndarray]:
+    """The denoiser's guides for film renderer ``r``'s camera: (albedo, normal), each (h, w, 3) float32, means over
+    ``spp`` first-hit samples a pixel (anti-aliased like the beauty). Albedo is the diffuse + glossy + transmission
+    colour of the first surface (0-1; the sky's colour where nothing is hit), normal the world normal (sky: 0)."""
+    get, _, _ = _first_hit(r, spp, seed, 1.0, 16)
+    h, w = r.height, r.width
+    hits = get("hits")
+    cov = hits / spp
+    alb = sum(get(k, 3) for k in ("albedo", "gloss", "trans")) / spp
+    env = np.clip(np.asarray(r.scene.environment, np.float64)[:3], 0.0, 1.0)
+    alb = np.clip(alb + (1.0 - cov) * env, 0.0, 1.0)
+    nrm = get("normal", 3) / spp  # sky samples add 0: edges shorten, as OIDN expects of averaged normals
+    return alb.astype(np.float32).reshape(h, w, 3), nrm.astype(np.float32).reshape(h, w, 3)
+
+
+def _first_hit(r: FilmRenderer, spp: int, seed: int, ao_distance: float, chunk: int):
+    """aov.slang over ``spp`` samples a pixel: ``get(name, channels)`` -> (h, w, channels) float64 sums, plus the
+    Cryptomatte id counts."""
+    from ..aov import _CryptoAccum, field_motion
+
+    scene = r.scene
     w, h = r.width, r.height
     npix = w * h
     dev = r.dev
@@ -77,4 +103,4 @@ def render_layers(scene, spp: int, seed: int = 0, api: str = "vulkan", device=No
         v = acc[k].to_numpy().view(np.float32).astype(np.float64)
         return v.reshape(h, w, 4)[..., :c] if c > 1 else v.reshape(h, w, 1)
 
-    return _assemble(scene, spp, space, transparent, combined, light, groups, w, h, get, crypto_obj, crypto_mat)
+    return get, crypto_obj, crypto_mat
