@@ -461,6 +461,10 @@ class SlangRenderer:
         arrays.update(st_arr)
         arrays.update(self._shell_arrays(scene))
         self._extra(scene, arrays, stores)
+        sky = getattr(scene, "sky", None)  # the world (res.slang sky_rgb): a gradient, or the constant environment
+        if getattr(scene, "env_map", None) is not None:
+            sky = None  # an HDRI: only film mode samples it; this core sees its average (scene.environment)
+        arrays["g_sky"] = sky.rows() if sky is not None else np.zeros((4, 4), np.float32)
         self.timings["pack_s"] = time.perf_counter() - t0
         self.nbytes = int(sum(a.nbytes for a in arrays.values()))
         self.np_store = arrays["g_store"]
@@ -489,7 +493,7 @@ class SlangRenderer:
                       "g_ao": 1 if field_ao else 0,
                       "g_filt": G.FILTERS[field_filter or G.FILTER],
                       "g_mm_unit": 1.0e-3 / float(getattr(scene, "unit_scale", 1.0)), "g_px_angle": 0.0,
-                      "g_n_hero": 0, "g_n_inst": len(scene.fields), "g_use_passes": 0,
+                      "g_n_hero": 0, "g_n_inst": len(scene.fields), "g_use_passes": 0, "g_use_guides": 0,
                       "g_thin": 0}
         self.flags.update(getattr(self, "_flags", {}))
         self.accum = dev.create_buffer(usage=BUF, element_count=self.width * self.height, struct_size=16)

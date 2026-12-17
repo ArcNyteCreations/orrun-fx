@@ -414,6 +414,35 @@ def test_film_hero_instances():
     assert (w.max(-1) < 0.95).mean() > 0.2  # the ball is in view
 
 
+def test_film_shadow_rays_see_hero_bands():
+    """A shadow ray is blocked wherever a nearest-hit ray finds a surface, inside a hero's blend band too (the band
+    march used to leave the shadow query unblocked there: light leaked through a hero's band)."""
+    from orrunrender import field_store as FS
+    from orrunrender.bench import scenes as S
+    from orrunrender.scene import Camera, Scene
+    from orrunrender.slang.probe import Probe
+
+    asm = FS.Store("asm", None, {}, refs=[FS.Store("body", S.field_sphere((0, 0, 0), 1.0, 0.05), {}),
+                                          FS.Store("hand", S.field_sphere((0, 0, 0), 1.06, 0.02), {})],
+                   inst_ref=np.array([0, 1]), inst_xf=np.tile(np.eye(4)[:3], (2, 1, 1)), inst_priority=np.array([0, 1]),
+                   inst_cover=np.array([[0.0] * 6, [-0.6, 0.5, -0.6, 0.6, 1.3, 0.6]]), inst_band=np.array([0.0, 0.15]))
+    s = Scene(camera=Camera(width=1, height=1))
+    asm.add_to(s)
+    rng = np.random.default_rng(5)
+    # rays from outside aimed at the hero's cover box, its band faces included
+    tgt = rng.uniform([-0.6, -0.6, 0.5], [0.6, 0.6, 1.3], (4000, 3))
+    d = rng.normal(size=(4000, 3))
+    d /= np.linalg.norm(d, axis=1, keepdims=True)
+    o = tgt - 3.0 * d
+    pr = Probe(s)
+    t, _inst, _n = pr.trace(o, d, 1e-4, 10.0)
+    hit = np.isfinite(t)
+    assert hit.sum() > 1000
+    blocked = pr.blocked(o, d, 1e-4, 10.0)
+    assert blocked[hit].all(), f"{int((~blocked[hit]).sum())} shadow rays pass a surface the nearest-hit ray found"
+    assert not blocked[~hit].any()
+
+
 def test_film_render_layers_match_warp():
     """Blender's passes (orrunrender.aov.render_layers) from the Slang film path: data passes and Cryptomatte exact,
     light passes within the light-tree tie share, and they still add up to Combined."""
@@ -528,6 +557,28 @@ def test_film_sliced_dispatches_match_one_submission():
     big.slice_s = 60.0  # whole frames, then up to chunk samples a dispatch
     assert np.allclose(big.render(6, seed=3, chunk=4), want, rtol=1e-4, atol=1e-6)
     assert big._slice == (32 * 32, 4)
+
+
+def test_film_guides_from_its_own_samples_match_the_first_hit_pass():
+    """guides=True: the film samples' own first hits make the denoiser's guides (the preview needs no first-hit
+    program); they match aov.denoise_features' (other sample positions, so only to noise) and clear with the frame."""
+    from orrunrender.bench import scenes as S
+    from orrunrender.slang import FilmRenderer
+    from orrunrender.slang.aov import denoise_features
+
+    r = FilmRenderer(S.cornell(48, 48, 4), "vulkan", guides=True)
+    try:
+        r.render(32, seed=1, _image=False)
+        alb, nrm = r.guides()
+        ref_a, ref_n = denoise_features(r, 32)
+        assert alb.shape == nrm.shape == (48, 48, 3)
+        assert np.abs(alb - ref_a).mean() < 0.02 and abs(float(alb.mean() - ref_a.mean())) < 0.01
+        assert np.abs(nrm - ref_n).mean() < 0.03
+        r.reset()
+        r.render(1, seed=2, _image=False)
+        assert np.isclose(np.asarray(r.guides()[0]).mean(), alb.mean(), rtol=0.1)  # a fresh mean, not a sum
+    finally:
+        r.close()
 
 
 def test_film_denoised_with_oidn_is_nearer_the_converged_picture():

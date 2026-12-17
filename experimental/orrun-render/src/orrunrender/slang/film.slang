@@ -73,8 +73,8 @@ struct FilmFrame
 {
     float4 cam_pos;    // w: tan(fov / 2)
     float4 cam_right;
-    float4 cam_up;
-    float4 cam_fwd;
+    float4 cam_up;     // w: thin-lens radius (0 = pinhole)
+    float4 cam_fwd;    // w: focus distance along the view axis
     float4 env;
     int width;
     int height;
@@ -208,6 +208,7 @@ bool mat_emits(int m)
 Col lamp_le_c(LampSample ls, float4 lam)
 {
 #if FEAT_SPEC
+    if (ls.m == -2) return env_emit4(lam, ls.wi);
     if (ls.m < 0) return sun_emit4(lam);
     return mat_emit4(ls.m, lam) * ls.f;
 #else
@@ -301,11 +302,12 @@ void film_main(uint3 tid: SV_DispatchThreadID)
     int px = pix % width;
     int py = pix / width;
     int npix = width * height * R.g_use_passes;
+    int gpix = width * height;  // the guides' normal half (R.g_guide)
     float aspect = float(height) / float(width);
     float tan_half = fr.cam_pos.w;
     LampInfo la = R.g_lamps[0];
     int n_lights = la.n_lights;
-    bool any_light = n_lights > 0 || la.sun_on != 0;
+    bool any_light = n_lights > 0 || la.sun_on != 0 || la.env_dim.x != 0;
     int last = fr.max_bounces + 1;
     float3 total = float3(0.0);
     for (int s = 0; s < fr.n_samples; s++)
@@ -317,6 +319,11 @@ void film_main(uint3 tid: SV_DispatchThreadID)
         float sy = 1.0 - (float(py) + cs.y) / float(height) * 2.0;
         float3 d = normalize(fr.cam_fwd.xyz + fr.cam_right.xyz * (sx * tan_half) + fr.cam_up.xyz * (sy * tan_half * aspect));
         float3 o = fr.cam_pos.xyz;
+        if (fr.cam_up.w > 0.0)  // depth of field: a point on the lens (its own sample stream)
+        {
+            float4 lu = sample4(si, stream_seed(pix, fr.seed, 977));
+            thin_lens(o, d, fr.cam_fwd.xyz, fr.cam_right.xyz, fr.cam_up.xyz, fr.cam_up.w, fr.cam_fwd.w, lu.x, lu.y);
+        }
         float4 lam = float4(0.0);
 #if FEAT_SPEC
         float u0 = cs.z;
@@ -516,10 +523,11 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                 if (st == ST_PATH && h.kind == 0)
                 {
 #if FEAT_SPEC
-                    Col c = beta * env_emit4(lam);
+                    Col c = beta * env_emit4(lam, d);
 #else
-                    Col c = beta * fr.env.xyz;
+                    Col c = beta * (la.env_dim.x != 0 ? env_map_rgb(d) : sky_rgb(d, fr.env.xyz));
 #endif
+                    if (la.env_dim.x != 0) c = c * env_mis(bounce, pdf_bsdf, d);
                     radiance += c;
                     deposit_c(c, lam, bounce, PASS_ENV, la.env_lg, pw_d, pw_g, pix, npix);
 #if FEAT_LAMPS
@@ -647,6 +655,19 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                     origin = x + ng * eps;
                     force_sss = 0;
                     st = ST_SSS_IN;
+#if !FEAT_SPEC
+                    int guide = bounce == 0 ? R.g_use_guides : 0;  // the denoiser's guides (film.py guides=True)
+#if FEAT_MAT
+                    if (guide != 0 && R.g_mat_pidx[m] < 0) guide = 2;
+#else
+                    if (guide != 0) guide = 2;
+#endif
+                    if (guide == 2)
+                    {
+                        R.g_guide[pix] = R.g_guide[pix] + float4(albedo, 1.0);
+                        R.g_guide[gpix + pix] = R.g_guide[gpix + pix] + float4(n, 0.0);
+                    }
+#endif
 #if FEAT_MAT
                     int pid = R.g_mat_pidx[m];
                     if (pid >= 0)
@@ -666,6 +687,13 @@ void film_main(uint3 tid: SV_DispatchThreadID)
 #else
                         cl = closures_setup(pm, c4(albedo), R.g_p_spec[pid], R.g_p_coat[pid], R.g_p_sheen[pid], sssw, n,
                                             -d, back);
+#endif
+#if !FEAT_SPEC
+                        if (guide != 0)
+                        {
+                            R.g_guide[pix] = R.g_guide[pix] + float4(cl.col_d.xyz + cl.col_g.xyz + cl.col_t.xyz, 1.0);
+                            R.g_guide[gpix + pix] = R.g_guide[gpix + pix] + float4(n, 0.0);
+                        }
 #endif
                         cl.thin = thin_hit;
                         n_pick = pm.transmission > 0.0 ? float3(0.0) : n;

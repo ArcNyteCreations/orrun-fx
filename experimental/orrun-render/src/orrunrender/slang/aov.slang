@@ -37,8 +37,8 @@ struct AovFrame
 {
     float4 cam_pos;    // w: tan(fov / 2)
     float4 cam_right;  // w: AO distance
-    float4 cam_up;
-    float4 cam_fwd;
+    float4 cam_up;     // w: thin-lens radius (0 = pinhole)
+    float4 cam_fwd;    // w: focus distance
     int width;
     int height;
     int sample0;
@@ -80,6 +80,13 @@ void aov_main(uint3 tid: SV_DispatchThreadID)
         A.obj_ids[s * npix + pix] = -1;
         A.mat_ids[s * npix + pix] = -1;
         float3 ro = cam_pos;
+        if (fr.cam_up.w > 0.0)  // depth of field (draws only then, so pinhole AOVs keep their numbers)
+        {
+            float u_l1 = randf(rng);
+            float u_l2 = randf(rng);
+            thin_lens(ro, d, cam_fwd, fr.cam_right.xyz, fr.cam_up.xyz, fr.cam_up.w, fr.cam_fwd.w, u_l1, u_l2);
+        }
+        float3 eye = ro;
         float3 rd = d;
         float tmax = 1.0e30;
         int skip = -1;  // FR8: the fibre an AO ray leaves (from exactly its surface)
@@ -97,13 +104,13 @@ void aov_main(uint3 tid: SV_DispatchThreadID)
             {
                 if (fr.has_vol != 0)  // FR6: smoke in front of the sky counts in alpha by its opacity (as Cycles)
                 {
-                    float4 tv = vol_shadow(cam_pos, d, 1.0e30, vol_col4(float4(0.0), 0), vol_k4(float4(0.0), 0),
+                    float4 tv = vol_shadow(eye, d, 1.0e30, vol_col4(float4(0.0), 0), vol_k4(float4(0.0), 0),
                                            randi(rng));
                     A.vol_a[pix] = A.vol_a[pix] + 1.0 - clamp((tv.x + tv.y + tv.z) / 3.0, 0.0, 1.0);
                 }
                 break;
             }
-            float3 x = cam_pos + h.t * d;
+            float3 x = eye + h.t * d;
             float3 n = h.normal;
             if (h.kind == 4)  // FR8: a fibre: its pigment's preview colour (a glossy closure, as film mode's passes) and normal
             {

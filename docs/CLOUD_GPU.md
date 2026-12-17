@@ -136,7 +136,7 @@ run is then split over parallel 4090 pods, whole test modules per pod balanced b
 (pods bill by the minute and each stops when its part ends). The Phase-1 gate and NeDO run on part 1, ZOZO on the
 last part (on a PR only when cloth or solver tests are selected). Each part posts its own `gpu / gpu-tests part k/n`
 status. The local 4090 is one machine, so a run there is never split; a PR run worth splitting goes to pods even
-when it is free (a thread waits on it), while pushes to main still use the free 4090 first. The nightly stays one
+when it is free (a thread waits on it), while pushes to main still use the free 4090 first. **No RunPod credit** (2026-12-17): when RunPod reports a prepaid balance under $1 (`runpod funded`, `GET /v2/billing/balance`; a key without `billing:read` counts as funded), every GPU run waits for the local 4090 instead, unsplit, rather than starting pods RunPod refuses with HTTP 402. The nightly stays one
 job (its extreme tests, repeats and look stills run in order). The pod guard waits until all of a run's pods fit
 under RunPod's 8-GPU account limit before starting them.
 
@@ -161,6 +161,9 @@ free local 4090. Nothing else waits for it.
   secure cloud, then a community-cloud 4090, then an L40S ($1.09/h, about 5 cents more per 30-minute run)
   only when no 4090 is free anywhere (Tora, 2026-12-12). A card chosen by hand or by `pick-gpu` is never
   swapped. If nothing starts, the CI doctor re-runs the run once (docs/TESTING.md "Self-healing CI").
+- One 4090 (owner 2026-12-17: "anything that honestly doesn't need it should not need a gpu run"): pull requests
+  get `gpu-tests`, `slang-render` and `vk-viewport` runs only with the `gpu` label, and a merge to main runs only
+  the GPU tests its change reaches (`orrunfx.cloud.impact`, as on PRs). The nightly runs everything.
 - `slang-render` follows the same rule (target `auto`, the default and every push / PR run): Obelisk when
   idle, else its own Linux 4090 pod, which skips the Windows-only parts (Qt surface, D3D12, frozen app). Use
   target `obelisk` for those; it waits for the PC. `vk-viewport` always runs on Obelisk (real Windows window).

@@ -152,7 +152,7 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
             if (hh.kind == 0)
             {
                 if (bounce == 0 && s == 0) gbuffer_write(pix, o + d * 1.0e6, float3(0.0), float3(1.0), -1);
-                radiance += beta * env;
+                radiance += beta * sky_rgb(d, env);
                 if (fr.sun_on != 0 && bounce > 0 && dot(d, fr.sun_dir.xyz) >= fr.sun_dir.w)
                     radiance += beta * sun_rgb * sun_mis(bounce, pdf_bsdf);
                 break;

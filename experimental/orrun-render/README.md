@@ -717,6 +717,29 @@ well above half-resolution tiles).
   full tiles. `tools/slang/bench.py --only ntc` (4090): a full bake of a ~5,000-brick store carrying the SciFi
   Helmet's maps, quality against half-resolution tiles, FLIP against full tiles (FR1 core and film), 1080p speed.
 
+## FR7: the hero gate and the finger macro gate (`orrunrender.bench.fr7`)
+
+The last gates before rc.1 (docs/handoff/PRE_RELEASE.md 2.7). Each part is checked against an independent renderer
+running the same physics, so a gap is a renderer bug rather than a model choice (owner's pick, Dec 17):
+
+- **Hero:** Khronos glTF sample props (SciFi Helmet, Antique Camera, Corset, Avocado; test inputs fetched into a
+  cache, never shipped) imported as U1 stores and rendered in film mode, against Cycles rendering their meshes and
+  textures in the FR2 studio (`bench.field_reference`): FLIP over the frame and the edge mask within 0.03 of
+  Cycles' own noise floor, and the edge-speck check. All props in one scene must leave 8 GB of a 24 GB card free.
+- **Finger skin:** the finger capsule with biophysical skin (index-matched boundary) in spectral film mode, against
+  Mitsuba 3's volumetric path tracer on the same coefficients with the epidermis as a real 60 um layer (an offset
+  mesh) instead of our thin-layer transmittance: per region (lit, terminator, shadow, silhouette) FLIP <= 0.03 and
+  the CIEDE2000 of the region's mean colour <= 1.
+- **Finger hair:** the vellus hairs against Cycles' Principled Hair with the Huang model (ours; Mitsuba's is
+  Chiang's), same curves and pigment, within 0.03 of Cycles' noise floor over the hairs. Film mode only counts.
+- **Photos:** texture statistics of the renders beside three free macro photos of skin, for the judges (no scale
+  or grey card, so never a pass/fail).
+
+`python -m orrunrender.bench.fr7 OUT` runs it (`--quick` for a lavapipe smoke run); on the 4090 it is
+`slang-render` with `only=fr7`, nightly on Obelisk, which posts the stills to the "Look check: fr7" issue and the
+owner's blind A/B page (`orrunrender.bench.fr7_ab`: each shot's two pictures in a seeded random order, the reveal
+and tally after the last answer) as a release asset beside them.
+
 ## Use
 
     pip install -e "experimental/orrun-render[dev,bench]"     # bench extra: bpy 5.3 needs Python 3.13

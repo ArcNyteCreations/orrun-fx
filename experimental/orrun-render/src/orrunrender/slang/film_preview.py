@@ -106,7 +106,7 @@ class FilmPreview:
     def __init__(self, scene, api: str = "vulkan", max_spp: int = 1024, slice_ms: float = 60.0,
                  denoise: bool = True, renderer_kw: dict | None = None, command: list[str] | None = None):
         self.status = "starting"
-        # where the worker's start went (seconds): device, pack, upload, bvh, compile (the renderer's), guides_s,
+        # where the worker's start went (seconds): device, pack, upload, bvh, compile (the renderer's), film_warm_s,
         # oidn_warm_s, ready_s (worker start to ready), first_frame_s (worker start to its first picture)
         self.timings: dict[str, float] = {}
         self._key_of: dict[int, tuple] = {}  # job gen -> camera key
@@ -134,6 +134,14 @@ class FilmPreview:
         self._gen += 1
         self._key_of[self._gen] = key
         self._post(("want", self._gen, copy.copy(camera)))
+
+    def set_scene(self, scene) -> None:
+        """Preview another scene from now on (the worker keeps its device, shader cache and denoiser): pictures of
+        the old scene are dropped and the next ``want`` renders the new one."""
+        self._want_key = None
+        self._latest = None
+        self._gen += 1
+        self._post(("scene", self._gen, copy.copy(scene)))
 
     def stop(self) -> None:
         """The view moved or left Rendered: stop rendering (the last picture is kept for its camera)."""
@@ -200,7 +208,15 @@ class FilmPreview:
                         self._latest = PreviewFrame(key, np.asarray(rgb, np.float32), spp, den, secs)
         except (EOFError, OSError):
             if not self.status.startswith("no ") and self.status != "done":
-                self.status = "no film preview: the worker stopped"
+                code = None
+                p = self.__dict__.get("_proc")
+                if p is not None:
+                    try:
+                        code = p.wait(timeout=5.0)
+                    except subprocess.TimeoutExpired:
+                        pass
+                # the exit code tells a crash (Windows 0xC0000005 = 3221225477) from a clean stop
+                self.status = "no film preview: the worker stopped" + (f" (exit code {code})" if code else "")
 
 
 # -- the worker process ---------------------------------------------------------------------------------------------
@@ -218,7 +234,7 @@ def serve(fin=None, fout=None) -> int:
     if msg[0] != "scene":
         return 2
     _, scene, kw, max_spp, slice_s, denoise = msg
-    state = {"gen": 0, "cam": None, "quit": False}
+    state = {"gen": 0, "cam": None, "quit": False, "scene": scene, "scene_n": 0}
     cv = threading.Condition()
 
     def read_jobs() -> None:
@@ -230,6 +246,9 @@ def serve(fin=None, fout=None) -> int:
                         state["gen"], state["cam"] = m[1], m[2]
                     elif m[0] == "stop":
                         state["gen"], state["cam"] = m[1], None
+                    elif m[0] == "scene":  # another scene: the next want renders it
+                        state["gen"], state["cam"], state["scene"] = m[1], None, m[2]
+                        state["scene_n"] += 1
                     else:
                         state["quit"] = True
                     cv.notify_all()
@@ -242,7 +261,6 @@ def serve(fin=None, fout=None) -> int:
 
     threading.Thread(target=read_jobs, name="film-preview-jobs", daemon=True).start()
     from .. import oidn
-    from .aov import denoise_features
     from .film import FilmRenderer, RenderAborted
     from .renderer import make_device, shader_cache_dir
 
@@ -272,25 +290,24 @@ def serve(fin=None, fout=None) -> int:
     except Exception:  # noqa: BLE001 - no cache folder or device options: the renderer makes its own device
         dev = None
 
-    def build(cam):
-        sc = copy.copy(scene)
+    def build(cam, src):
+        sc = copy.copy(src)
         sc.camera = copy.copy(cam)
-        rr = FilmRenderer(sc, api, device=dev, **kw) if dev is not None else FilmRenderer(sc, api, **kw)
+        # guides: the denoiser's albedo / normal come from the film samples themselves (no first-hit program)
+        rr = FilmRenderer(sc, api, device=dev, guides=True, **kw) if dev is not None else \
+            FilmRenderer(sc, api, guides=True, **kw)
         rr.slice_s = slice_s
         rr.abort = lambda: state["gen"] != job["gen"] or state["quit"]
         return rr
 
     job = {"gen": -1}
+    scene_n = 0  # which scene ``r`` draws (state["scene_n"] counts the scenes sent)
     try:
-        r = build(scene.camera)
+        r = build(scene.camera, scene)
     except Exception as e:  # noqa: BLE001 - a scene film mode can't draw: no preview
         _send(fout, ("status", f"no film preview: {e}"))
         return 0
     timing.update({k: float(v) for k, v in r.timings.items()})
-    if denoise:
-        t = time.perf_counter()
-        denoise_features(r, 1)  # compiles the guides' first-hit program (the guides themselves are per camera)
-        timing["guides_s"] = time.perf_counter() - t
     t = time.perf_counter()
     try:
         r.render(1, seed=0, _image=False)  # the film pipeline is made at its first dispatch
@@ -310,17 +327,19 @@ def serve(fin=None, fout=None) -> int:
                     cv.wait()
                 if state["quit"]:
                     return 0
-                gen, cam = state["gen"], state["cam"]
+                gen, cam, src, n_src = state["gen"], state["cam"], state["scene"], state["scene_n"]
             job["gen"] = gen
-            if r is not None and (r.width, r.height) != (int(cam.width), int(cam.height)):
+            if r is not None and ((r.width, r.height) != (int(cam.width), int(cam.height)) or n_src != scene_n):
                 r.close()
                 r = None
             if r is None:
+                scene_n = n_src
                 try:
-                    r = build(cam)
-                except Exception as e:  # noqa: BLE001 - a scene film mode can't draw: no preview
+                    r = build(cam, src)
+                except Exception as e:  # noqa: BLE001 - this scene can't be drawn: wait for the next one
                     _send(fout, ("status", f"no film preview: {e}"))
-                    return 0
+                    done_gen = gen
+                    continue
             r.scene.camera = copy.copy(cam)
             r.reset()
             den_ok = denoise and oidn.available()

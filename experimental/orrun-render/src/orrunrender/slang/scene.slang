@@ -192,6 +192,7 @@ Hit scene_query(float3 o, float3 d, float t_min, float tmax, int shadow)
             else fh = r;
         }
     }
+    if (shadow == 1 && fh.inst >= 0) h.kind = 3;  // a hero's band blocks the shadow ray too (band_march broke out)
     // FR9: posed bodies, through their shells' tets (one walk for path and shadow rays: one call site)
     if (SCENE_SHELLS && R.g_n_shells > 0 && (shadow == 0 || h.kind == 0))
     {

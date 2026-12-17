@@ -99,7 +99,7 @@ jobs:
           python-version: "3.13"
       - name: Test impact map from main
         # written by main's nightly Linux 3.13 tests job (which test files ran which source files)
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: impact-map.json
@@ -123,22 +123,35 @@ jobs:
           path: test-durations.json
           retention-days: 1
       - id: sel
-        # Pull requests run only the GPU tests their change can reach (orrunfx.cloud.impact, the selection the CPU
-        # jobs use; owner 2026-12-16). Shared or unmapped changes run everything; main, nightly and hand-started
-        # runs always do.
-        if: github.event_name == 'pull_request'
+        # Pull requests and merges to main run only the GPU tests their change can reach (orrunfx.cloud.impact, the
+        # selection the CPU jobs use; owner 2026-12-16 for PRs, 2026-12-17 for merges: "with only 1 gpu ... anything
+        # that honestly doesn't need it should not need a gpu run"). A merge that reaches no test (docs, other
+        # workflows) takes no GPU time. Shared or unmapped changes run everything; the nightly and hand-started runs
+        # always do.
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
           PYTHONPATH: src
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.sha }}
         run: |
-          if ! gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files?per_page=100" --paginate --jq '.[] | {filename, status, patch} | tojson' > "$RUNNER_TEMP/changed.txt"; then
-            echo "::warning::Could not list the PR's files (GitHub API); running every GPU test."; echo "tests=all" >> "$GITHUB_OUTPUT"; exit 0
+          if [ "${{ github.event_name }}" = pull_request ]; then
+            files="repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files?per_page=100"; jq_files='.[]'; page=--paginate
+          elif [ -n "$BEFORE" ] && [ "${BEFORE//0/}" != "" ]; then
+            files="repos/${{ github.repository }}/compare/$BEFORE...$AFTER"; jq_files='.files[]'; page=
+          else
+            echo "No earlier commit for this push; running every GPU test."; echo "tests=all" >> "$GITHUB_OUTPUT"; exit 0
           fi
+          if ! gh api "$files" $page --jq "$jq_files"' | {filename, status, patch} | tojson' > "$RUNNER_TEMP/changed.txt"; then
+            echo "::warning::Could not list the changed files (GitHub API); running every GPU test."; echo "tests=all" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          # the compare API lists at most 300 files: a bigger merge can't be trusted to be complete
+          if [ -z "$page" ] && [ "$(wc -l < "$RUNNER_TEMP/changed.txt")" -ge 300 ]; then echo "tests=all" >> "$GITHUB_OUTPUT"; exit 0; fi
           sel=$(python3 -m orrunfx.cloud.impact select --changed "$RUNNER_TEMP/changed.txt" --map impact-map.json || echo all)
           # the GPU job's own wiring is invisible to the impact map (it ignores workflow files): run everything
           if grep -qE '"filename":"(\.github/workflows/gpu-tests\.yml|src/orrunfx/cloud/(gpu_plan|runpod|pod_guard|workers)\.py)"' "$RUNNER_TEMP/changed.txt"; then sel=all; fi
           if [ "$sel" = all ]; then echo "tests=all"; elif [ -z "$sel" ]; then echo "tests=none"; else echo "tests=$(echo $sel)"; fi >> "$GITHUB_OUTPUT"
-          echo "GPU tests for this PR: $(echo "$sel" | wc -w) file(s) or all"; echo "$sel"
+          echo "GPU tests for this change: $(echo "$sel" | wc -w) file(s) or all"; echo "$sel"
       - id: pick
         env:
           RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
@@ -160,7 +173,8 @@ jobs:
           fi
           if [ "$FORCE_CLOUD" = "true" ] || { [ "$IS_PR" = true ] && [ "$parts" -gt 1 ]; }; then
             # a PR run that is worth splitting goes to pods even when Obelisk is free: a thread waits on it
-            target=$([ -n "$RUNPOD_API_KEY" ] && echo cloud || echo none)
+            # ...unless RunPod has no credit (it refuses pods with HTTP 402): then the PC's 4090, one part
+            target=$([ -n "$RUNPOD_API_KEY" ] && [ "$(python -m orrunfx.cloud.runpod funded)" = yes ] && echo cloud || echo none)
             [ "$target" = none ] && target=$(python -m orrunfx.cloud.runpod pick --repo "${{ github.repository }}" --local-label local-gpu --kind short)
           else
             target=$(python -m orrunfx.cloud.runpod pick --repo "${{ github.repository }}" --local-label local-gpu --kind short)
@@ -293,6 +307,10 @@ jobs:
             "$VPY" -m pip install -q -e ./packages/splatchar -e ".[dev]"
           fi
           echo "VPY=$VPY" >> "$GITHUB_ENV"
+      - name: GPU lock (one GPU job at a time on the PC; its two runners share one 4090)
+        if: runner.os == 'Windows'
+        timeout-minutes: 25
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File packaging/runners/gpu-lock.ps1 -Acquire -TimeoutMin 20
       - name: Warp sees the GPU
         run: |
           "$VPY" -c "import warp as wp; wp.init(); assert wp.is_cuda_available(), 'no CUDA device'; print(wp.get_cuda_device())"

@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 10
+FORMAT_VERSION = 12
 
 
 class FormatError(ValueError):
@@ -118,6 +118,22 @@ def _v9_to_v10(d: dict) -> dict:
     return d
 
 
+def _v10_to_v11(d: dict) -> dict:
+    """Format 11 runs smoke and fire on the sims' Vulkan device (``gas_domains[].engine`` ``"simkit"``). Older gas
+    domains keep the Warp engine, so they bake as they were saved."""
+    for g in _list(d, "gas_domains"):
+        if isinstance(g, dict):
+            g.setdefault("engine", "warp")
+    return d
+
+
+def _v11_to_v12(d: dict) -> dict:
+    """Format 12: ``render``, the final render settings (resolution, samples, denoise, output, camera). Older files
+    have none: they get the defaults, which change nothing they hold."""
+    d.setdefault("render", {})
+    return d
+
+
 MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     0: ("node type versions", _v0_to_v1),
     1: ("sleeping parts off for older shots", _v1_to_v2),
@@ -129,6 +145,8 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     7: ("subnets: every node of an older shot stays at the top level", _v7_to_v8),
     8: ("brick objects (none in older files)", _v8_to_v9),
     9: ("sand, snow and mud bodies (none in older files)", _v9_to_v10),
+    10: ("gas domains keep the Warp engine for older shots", _v10_to_v11),
+    11: ("final render settings (defaults for older files)", _v11_to_v12),
 }
 
 

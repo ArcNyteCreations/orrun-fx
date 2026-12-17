@@ -103,6 +103,24 @@ class Camera:
     fov_deg: float = 40.0  # horizontal field of view
     width: int = 128
     height: int = 128
+    # Depth of field (a thin lens, pbrt-v4 PerspectiveCamera / Cycles' camera DOF): f-stop 0 = a pinhole. The focal
+    # length follows from the field of view across ``sensor_mm`` (Blender's 36 mm sensor fit), the lens radius is
+    # focal length / (2 f-stop); ``focus_distance`` (scene units, along the view axis) 0 = the target's distance.
+    fstop: float = 0.0
+    focus_distance: float = 0.0
+    sensor_mm: float = 36.0
+
+    def focal_mm(self) -> float:
+        return self.sensor_mm / 2.0 / math.tan(math.radians(self.fov_deg) / 2.0)
+
+    def lens(self, unit_scale: float = 1.0) -> tuple[float, float]:
+        """(lens radius, focus distance) in scene units; radius 0 = pinhole."""
+        pos, _, _, fwd = self.basis()
+        focus = self.focus_distance if self.focus_distance > 0 else float(
+            np.dot(np.asarray(self.target, np.float64) - pos, fwd))
+        if self.fstop <= 0:
+            return 0.0, focus
+        return self.focal_mm() * 1.0e-3 / (2.0 * self.fstop) / unit_scale, focus
 
     def basis(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """Camera position, right, up and forward unit vectors."""
@@ -327,6 +345,82 @@ class LampGeometry:
 
 
 @dataclass
+class Sky:
+    """The app's gradient world (``orrunfx.look.World`` kind "gradient", as render/blender_look.py builds it in
+    Cycles): radiance horizon + (zenith - horizon) max(z, 0)^0.6 + (ground - horizon) max(-z, 0)^0.35 for a
+    direction with world Z ``z``. Colours are linear Rec.709 radiance (strength applied)."""
+
+    zenith: tuple[float, float, float]
+    horizon: tuple[float, float, float]
+    ground: tuple[float, float, float]
+
+    def __post_init__(self):
+        for k in ("zenith", "horizon", "ground"):
+            v = tuple(float(c) for c in getattr(self, k))
+            if len(v) != 3 or min(v) < 0:
+                raise ValueError(f"sky {k} must be three non-negative radiances")
+            setattr(self, k, v)
+
+    def radiance(self, d) -> np.ndarray:
+        """Radiance towards unit directions ``d`` (n, 3) (the shaders' sky_rgb)."""
+        z = np.clip(np.asarray(d, np.float64).reshape(-1, 3)[:, 2], -1.0, 1.0)
+        a = np.where(z >= 0, np.abs(z) ** 0.6, 0.0)
+        b = np.where(z < 0, np.abs(z) ** 0.35, 0.0)
+        zen, hor, gnd = (np.asarray(getattr(self, k)) for k in ("zenith", "horizon", "ground"))
+        return a[:, None] * zen + (1.0 - a - b)[:, None] * hor + b[:, None] * gnd
+
+    def average(self) -> tuple[float, float, float]:
+        """The mean radiance over the sphere (what a constant world of the same power would be)."""
+        # mean of z^p over the upper hemisphere's uniform z = 1 / (p + 1)
+        a, b = 1.0 / 1.6, 1.0 / 1.35
+        zen, hor, gnd = (np.asarray(getattr(self, k)) for k in ("zenith", "horizon", "ground"))
+        up = a * zen + (1 - a) * hor
+        dn = b * gnd + (1 - b) * hor
+        return tuple(float(c) for c in 0.5 * (up + dn))
+
+    def rows(self) -> np.ndarray:
+        """The shaders' g_sky (kind 1, then zenith, horizon, ground)."""
+        return np.array([[1.0, 0, 0, 0], [*self.zenith, 0], [*self.horizon, 0], [*self.ground, 0]], np.float32)
+
+
+@dataclass(eq=False)
+class EnvMap:
+    """An HDRI world (Cycles: Environment Texture, equirectangular, into Background): linear Rec.709 radiance
+    ``image`` (H, W, 3), top row first, times ``strength``, turned ``rotation_deg`` about Z. Replaces the constant
+    ``environment`` and the ``sky``; film mode samples it by importance (``orrunrender.envmap``)."""
+
+    image: np.ndarray
+    strength: float = 1.0
+    rotation_deg: float = 0.0
+    source: str = ""  # the file it came from (notes only)
+
+    def __post_init__(self):
+        img = np.asarray(self.image, np.float32)
+        if img.ndim != 3 or img.shape[2] < 3 or img.shape[1] != 2 * img.shape[0]:
+            raise ValueError("an environment map is an equirectangular (H, 2H, 3) image")
+        self.image = np.ascontiguousarray(np.maximum(np.nan_to_num(img[..., :3]), 0.0))
+
+    @staticmethod
+    def load(path, strength: float = 1.0, rotation_deg: float = 0.0) -> EnvMap:
+        from . import envmap
+
+        return EnvMap(envmap.fit_width(envmap.load_image(path)), strength, rotation_deg, str(path))
+
+    def radiance(self, d) -> np.ndarray:
+        """Radiance towards unit directions ``d`` (n, 3): the shader's bilinear lookup."""
+        from . import envmap
+
+        return envmap.bilinear(self.image[::-1], envmap.directions_to_uv(d, self.rotation_deg)) * self.strength
+
+    def average(self) -> tuple[float, float, float]:
+        """Mean radiance over the sphere."""
+        h = self.image.shape[0]
+        w = np.cos(((h - 1 - np.arange(h) + 0.5) / h - 0.5) * math.pi)  # top row first
+        m = (self.image * w[:, None, None]).sum((0, 1)) / (w.sum() * self.image.shape[1]) * self.strength
+        return tuple(float(c) for c in m)
+
+
+@dataclass
 class Scene:
     camera: Camera = field(default_factory=Camera)
     materials: list[Material] = field(default_factory=lambda: [Material()])
@@ -343,6 +437,8 @@ class Scene:
     fields: list[FieldInstance] = field(default_factory=list)
     strands: list[Strands] = field(default_factory=list)  # FR8: hair as curves
     volumes: list = field(default_factory=list)  # FR6: volume.Volume (smoke, fire); one per scene for now
+    sky: Sky | None = None  # a ground/horizon/zenith gradient world in place of the constant ``environment``
+    env_map: EnvMap | None = None  # an HDRI world in place of both (film mode; others see its average)
 
     def light_groups(self) -> list[str]:
         """Light group names in use, sorted."""
@@ -351,6 +447,16 @@ class Scene:
             names.add(self.environment_lightgroup)
         names |= {la.lightgroup for la in self.lamps if la.lightgroup and la.power > 0}
         return sorted(names)
+
+    def set_env_map(self, env: EnvMap | str | Path | None, strength: float = 1.0, rotation_deg: float = 0.0) -> None:
+        """Light the scene with an HDRI (an ``EnvMap`` or a file for ``EnvMap.load``); None removes it. The constant
+        ``environment`` becomes its average (what reads only a constant world) and the gradient ``sky`` goes."""
+        if env is not None and not isinstance(env, EnvMap):
+            env = EnvMap.load(env, strength, rotation_deg)
+        self.env_map = env
+        if env is not None:
+            self.sky = None
+            self.environment = env.average()
 
     def add_lamp(self, kind: str = "point", **kw) -> Lamp:
         """A Blender-style lamp (see ``Lamp``); at most one sun."""
@@ -368,7 +474,7 @@ class Scene:
         sc = Scene(self.camera, list(self.materials), list(self.meshes), self.gaussians, self.environment,
                    self.max_bounces, self.unit_scale, self.environment_lightgroup, self.camera_prev,
                    self.camera_next, [la for la in self.lamps if la.kind == "sun"], list(self.fields),
-                   list(self.strands), list(self.volumes))
+                   list(self.strands), list(self.volumes), self.sky, self.env_map)
         one_sided: set[int] = set()
         spot: dict[int, tuple] = {}
         sun = None
@@ -532,6 +638,9 @@ class Scene:
             "environment_lightgroup": self.environment_lightgroup,
             "meshes": [],
             "environment": list(self.environment),
+            "sky": None if self.sky is None else self.sky.__dict__,
+            "env_map": None if self.env_map is None else {k: v for k, v in self.env_map.__dict__.items()
+                                                          if k != "image"},
             "max_bounces": self.max_bounces,
             "gaussians": self.gaussians is not None,
             "lamps": [{k: list(v) if isinstance(v, tuple) else v for k, v in la.__dict__.items()}
@@ -593,6 +702,8 @@ class Scene:
                 arrays["g_shell"] = g.shell
             arrays["g_obj"] = g.object_index
             meta["gaussian_objects"] = g.object_names
+        if self.env_map is not None:
+            arrays["env_map"] = self.env_map.image
         np.savez_compressed(path.with_suffix(".npz"), **arrays)
         path.with_suffix(".json").write_text(json.dumps(meta, indent=1))
 
@@ -615,7 +726,10 @@ class Scene:
             unit_scale=float(meta.get("unit_scale", 1.0)),
             environment=tuple(meta["environment"]),
             max_bounces=int(meta["max_bounces"]),
+            sky=Sky(**meta["sky"]) if meta.get("sky") else None,
         )
+        if meta.get("env_map"):
+            scene.env_map = EnvMap(arrays["env_map"], **meta["env_map"])
         scene.lamps = [Lamp(**{k: tuple(v) if isinstance(v, list) else v for k, v in la.items()})
                        for la in meta.get("lamps", [])]
         for i, m in enumerate(meta["meshes"]):
