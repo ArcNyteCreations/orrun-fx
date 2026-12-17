@@ -106,6 +106,9 @@ class FilmPreview:
     def __init__(self, scene, api: str = "vulkan", max_spp: int = 1024, slice_ms: float = 60.0,
                  denoise: bool = True, renderer_kw: dict | None = None, command: list[str] | None = None):
         self.status = "starting"
+        # where the worker's start went (seconds): device, pack, upload, bvh, compile (the renderer's), guides_s,
+        # oidn_warm_s, ready_s (worker start to ready), first_frame_s (worker start to its first picture)
+        self.timings: dict[str, float] = {}
         self._key_of: dict[int, tuple] = {}  # job gen -> camera key
         self._gen = 0
         self._want_key = None
@@ -188,6 +191,8 @@ class FilmPreview:
                 msg = rd.recv()
                 if msg[0] == "status":
                     self.status = msg[1]
+                elif msg[0] == "timing":
+                    self.timings.update(msg[1])
                 elif msg[0] == "frame":
                     _, gen, spp, den, secs, rgb = msg
                     key = self._key_of.get(gen)
@@ -207,6 +212,7 @@ def serve(fin=None, fout=None) -> int:
         fout = os.fdopen(os.dup(1), "wb")
         os.dup2(2, 1)
     sys.stdout = sys.stderr
+    t_proc = time.perf_counter()
     rd = _Reader(fin)
     msg = rd.recv()
     if msg[0] != "scene":
@@ -236,12 +242,67 @@ def serve(fin=None, fout=None) -> int:
 
     threading.Thread(target=read_jobs, name="film-preview-jobs", daemon=True).start()
     from .. import oidn
+    from .aov import denoise_features
     from .film import FilmRenderer, RenderAborted
+    from .renderer import make_device, shader_cache_dir
 
     api = os.environ.get("ORRUNRENDER_FILM_API", "vulkan")
-    r = None
-    done_gen = -1
+    timing: dict[str, float] = {}
+
+    def warm_oidn() -> None:  # its first filter starts the GPU device (CUDA: seconds); ctypes frees the GIL meanwhile
+        t = time.perf_counter()
+        z = np.zeros((16, 16, 3), np.float32)
+        try:
+            oidn.denoise(z, z, z, hdr=True, quality="balanced")
+        except Exception:  # noqa: BLE001 - no denoiser: raw pictures, as before
+            return
+        timing["oidn_warm_s"] = time.perf_counter() - t
+
+    # Warm up before the first still view asks: the device (with the shader cache, so a later start skips the
+    # compiles), the film program, the denoiser guides' program and the denoiser itself, the latter in parallel
+    t_ow = None
+    if denoise and oidn.available():
+        t_ow = threading.Thread(target=warm_oidn, name="film-preview-oidn", daemon=True)
+        t_ow.start()
+    try:
+        cache = shader_cache_dir()
+        if cache is not None:
+            cache.mkdir(parents=True, exist_ok=True)
+        dev = make_device(api, cache=cache)
+    except Exception:  # noqa: BLE001 - no cache folder or device options: the renderer makes its own device
+        dev = None
+
+    def build(cam):
+        sc = copy.copy(scene)
+        sc.camera = copy.copy(cam)
+        rr = FilmRenderer(sc, api, device=dev, **kw) if dev is not None else FilmRenderer(sc, api, **kw)
+        rr.slice_s = slice_s
+        rr.abort = lambda: state["gen"] != job["gen"] or state["quit"]
+        return rr
+
     job = {"gen": -1}
+    try:
+        r = build(scene.camera)
+    except Exception as e:  # noqa: BLE001 - a scene film mode can't draw: no preview
+        _send(fout, ("status", f"no film preview: {e}"))
+        return 0
+    timing.update({k: float(v) for k, v in r.timings.items()})
+    if denoise:
+        t = time.perf_counter()
+        denoise_features(r, 1)  # compiles the guides' first-hit program (the guides themselves are per camera)
+        timing["guides_s"] = time.perf_counter() - t
+    t = time.perf_counter()
+    try:
+        r.render(1, seed=0, _image=False)  # the film pipeline is made at its first dispatch
+    except RenderAborted:
+        pass
+    r.reset()
+    timing["film_warm_s"] = time.perf_counter() - t
+    if t_ow is not None:
+        t_ow.join()
+    timing["ready_s"] = time.perf_counter() - t_proc
+    _send(fout, ("timing", dict(timing)))
+    done_gen = -1
     try:
         while True:
             with cv:
@@ -255,15 +316,11 @@ def serve(fin=None, fout=None) -> int:
                 r.close()
                 r = None
             if r is None:
-                sc = copy.copy(scene)
-                sc.camera = copy.copy(cam)
                 try:
-                    r = FilmRenderer(sc, api, **kw)
+                    r = build(cam)
                 except Exception as e:  # noqa: BLE001 - a scene film mode can't draw: no preview
                     _send(fout, ("status", f"no film preview: {e}"))
                     return 0
-                r.slice_s = slice_s
-                r.abort = lambda: state["gen"] != job["gen"] or state["quit"]
             r.scene.camera = copy.copy(cam)
             r.reset()
             den_ok = denoise and oidn.available()
@@ -278,6 +335,9 @@ def serve(fin=None, fout=None) -> int:
                     rgb = r.denoised("srgb", quality="balanced" if n < 64 else "high") if den_ok else r.image("srgb")
                     if state["gen"] != gen:
                         break
+                    if "first_frame_s" not in timing:
+                        timing["first_frame_s"] = time.perf_counter() - t_proc
+                        _send(fout, ("timing", {"first_frame_s": timing["first_frame_s"]}))
                     _send(fout, ("frame", gen, n, den_ok, time.perf_counter() - t0, np.clip(rgb, -6.0e4, 6.0e4).astype(np.float16)))
             except RenderAborted:
                 continue

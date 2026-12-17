@@ -178,13 +178,20 @@ def main(out: Path) -> int:
                 sv = getattr(getattr(vp, "_rendered", None), "sv", None)
                 film = getattr(sv, "film", None)
                 return {"spp": getattr(info, "film_spp", 0), "s": round(time.perf_counter() - t0, 1),
-                        "status": getattr(film, "status", "none")}
+                        "status": getattr(film, "status", "none"),
+                        "worker": {k: round(v, 2) for k, v in getattr(film, "timings", {}).items()}}
 
             rep["film_preview"] = refine(8, 180.0)
             shot("field-film")
             # a later, cleaner step of the same preview for the owner's review (no gate on it)
             rep["film_preview"]["later"] = refine(64, float(rep["film_preview"]["s"]) + 90.0)
             shot("field-film-later")
+            # a second start (a new worker, its shaders now in the shader cache): how soon the first picture comes
+            vp.set_film_preview(False)
+            pump(0.5)
+            vp.set_film_preview(True)
+            t0 = time.perf_counter()
+            rep["film_preview"]["restart"] = refine(1, 120.0)
         else:
             rep["rendered"] = {"error": "Rendered not offered"}
     else:
