@@ -111,6 +111,10 @@ def _tri_blas(device, verts: np.ndarray, tris: np.ndarray):
     return _build(device, d, spy.AccelerationStructureKind.bottom_level), [vb, ib]
 
 
+class RenderAborted(RuntimeError):
+    """FilmRenderer.abort said stop during a sliced render."""
+
+
 class FilmRenderer(SlangRenderer):
     """``Renderer``'s film path on Slang. ``passes``: light passes and light groups (``light_passes``,
     ``light_group_images``), as ``Renderer(passes=True)``."""
@@ -590,6 +594,9 @@ class FilmRenderer(SlangRenderer):
     slice_min = int(os.environ.get("ORRUNRENDER_SLICE_MIN_PX", str(1 << 17)))
     slice_depth = max(1, int(os.environ.get("ORRUNRENDER_SLICE_DEPTH", "2")))
     _slice: tuple[int, int] | None = None  # (pixels, samples) a dispatch, learnt over the renderer's frames
+    # Checked between sliced dispatches: True stops the render (RenderAborted, the frame's sample count unchanged
+    # and its running sum part-way: clear() before the next one). The progressive preview (film_preview.py) uses it.
+    abort = None
 
     def _render_sliced(self, spp: int, seed: int, chunk: int) -> None:
         npix = self.width * self.height
@@ -626,6 +633,10 @@ class FilmRenderer(SlangRenderer):
                     last = time.perf_counter()
                 queued.append((self.dev.submit_command_buffer(enc.finish()), p0, m))
                 p0 += m
+                if self.abort is not None and self.abort():
+                    while queued:
+                        retire()
+                    raise RenderAborted("film render stopped part-way")
                 if len(queued) < self.slice_depth:
                     continue
                 mt, dt = retire()

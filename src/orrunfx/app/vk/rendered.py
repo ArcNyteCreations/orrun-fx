@@ -23,6 +23,7 @@ the Vulkan viewport is the app's view.
 from __future__ import annotations
 
 import math
+import sys
 
 import numpy as np
 
@@ -258,8 +259,22 @@ def bake_main(argv: list[str]) -> int:
     return 0
 
 
+def film_command() -> list[str]:
+    """The film preview's worker process: the app's own entry (components active; works frozen)."""
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "--filmpreview"]
+    return [sys.executable, "-m", "orrunfx.app", "--filmpreview"]
+
+
+def film_worker_main() -> int:
+    from orrunrender.slang.film_preview import serve
+
+    return serve()
+
+
 def can_bake() -> bool:
-    """Background neural bakes run on hardware GPUs only (lavapipe: hours a store)."""
+    """Background neural bakes and the film preview run on hardware GPUs only (lavapipe: hours a store, minutes a
+    film sample)."""
     try:
         from orrunrender.slang import backend
 
@@ -274,8 +289,9 @@ class RenderedView:
     renderer wants neural are baked in the background (``NtcBaker``) and the view made again when one is ready."""
 
     def __init__(self, device, textures: str = "auto", texture_budget: int | None = None, ntc_settings=None,
-                 on_baked=None, results=None):
+                 on_baked=None, results=None, film_preview: bool = True):
         self.dev = device
+        self.film_preview = bool(film_preview)  # a still view refines into film mode (orrunrender film_preview.py)
         self.sv = None
         self.key = None
         self.notes: list[str] = []
@@ -289,8 +305,15 @@ class RenderedView:
         self._stale = False
 
     def drop(self) -> None:
+        if self.sv is not None:
+            self.sv.close()  # the film preview's worker and device
         self.sv = None
         self.key = None
+
+    def set_film_preview(self, on: bool) -> None:
+        if bool(on) != self.film_preview:
+            self.film_preview = bool(on)
+            self.drop()
 
     def set_textures(self, textures: str, budget: int | None = None) -> None:
         if textures not in ("auto", "full", "neural"):
@@ -346,9 +369,13 @@ class RenderedView:
 
             sc, self.notes = build_scene(lives, look, _rgb("geo.display"), viewport.camera, width, height)
             kw = {"textures": self.textures, "texture_budget": self.texture_budget, "ntc_settings": self.ntc_settings}
+            if self.sv is not None:
+                self.sv.close()
             self.sv = None  # the old renderer's GPU memory goes before the new one's
+            # film mode on lavapipe takes minutes a sample: hardware GPUs only
+            film = {"command": film_command()} if self.film_preview and can_bake() else False
             self.sv = SlangViewport(sc, device=self.dev, warm=4, exposure=float(getattr(look, "exposure", 0.0)),
-                                    renderer_kw=kw)
+                                    renderer_kw=kw, film_preview=film)
             self.key = key
             self._wants()
         self.sv.set_camera(scene_camera(viewport.camera, width, height))
@@ -356,7 +383,11 @@ class RenderedView:
         return self.sv.image_texture
 
     def converging(self) -> bool:
-        return self.info is not None and self.info.still_n < STILL_FRAMES
+        """More frames to draw: the still view is still converging, or the film preview is still refining."""
+        if self.info is None:
+            return False
+        return self.info.still_n < STILL_FRAMES or (not self.info.moving and self.sv is not None
+                                                    and self.sv.film_busy())
 
     def frame_done(self, ms: float) -> None:
         if self.sv is not None:

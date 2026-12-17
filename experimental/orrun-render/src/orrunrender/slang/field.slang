@@ -34,6 +34,7 @@ static int g_relief_on = 1;
 static int g_relief_steps = RECIPE_STEPS;
 static int g_relief_bisect = 16;
 static int g_relief_lod = 0;
+static int g_relief_parts = 3;  // 1: the recipe tiles (ridges, pores, relief), 2: creases (profiling switch)
 float relief_fp(float t) { return t * R.g_px_angle / R.g_mm_unit; }
 // Neural texture tier (ntc.slang): 0 = off (texel tiles only), 1 = MLP in plain loops, 2 = on cooperative vectors.
 // A renderer whose scene uses the tier links a module exporting 1 or 2 (renderer.py ntc_constants); every other
@@ -1658,7 +1659,10 @@ float recipe_h_at(InstInfo ii, int b, RecipeAt ra, float3 pc, float fp)
     if (!FIELD_RELIEF) return 0.0;
     float c = R.g_store[ii.store].cell;
     float3 pl = R.g_blo[b].xyz + pc * c;
-    return recipe_h(ii, ra.tb, ra.t, ra.f, uv_of(ra.f, pc * (1.0 / 8.0)) + ra.shift, pl, ra.n, fp) + crease_h(b, pl, fp);
+    float h = 0.0;
+    if ((g_relief_parts & 1) != 0) h += recipe_h(ii, ra.tb, ra.t, ra.f, uv_of(ra.f, pc * (1.0 / 8.0)) + ra.shift, pl, ra.n, fp);
+    if ((g_relief_parts & 2) != 0) h += crease_h(b, pl, fp);
+    return h;
 }
 
 // Unit local normal of the displaced surface d - h = 0 at a hit: n minus the tangential gradient of h
