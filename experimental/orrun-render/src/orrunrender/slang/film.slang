@@ -259,6 +259,9 @@ bool roulette(inout Col beta, inout uint rng, int bounce)
 #ifndef RELIEF_CONE
 #define RELIEF_CONE 0
 #endif
+#ifndef RELIEF_LOD_RAYS
+#define RELIEF_LOD_RAYS 0
+#endif
 #ifndef RELIEF_SKIP_MM
 #define RELIEF_SKIP_MM 1.0e30
 #endif
@@ -373,6 +376,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                 g_fp0 = 0.0;
                 g_fpk = -1.0;
                 g_relief_skip = RELIEF_SKIP_MM;
+                g_relief_lod = (RELIEF_LOD_RAYS & rk) != 0 ? 1 : 0;
                 if (RELIEF_CONE > 0 && rk != 1)
                 {
                     g_fp0 = length(ro - fr.cam_pos.xyz) * R.g_px_angle / R.g_mm_unit;

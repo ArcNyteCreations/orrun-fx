@@ -34,6 +34,7 @@ static int g_relief_on = 1;
 static float g_fp0 = 0.0;
 static float g_fpk = -1.0;
 static float g_relief_skip = 1.0e30;
+static int g_relief_lod = 0;  // 1: ridges and creases only (no pores, no microrelief): rays that only need the furrows
 float relief_fp(float t) { return g_fp0 + t * (g_fpk < 0.0 ? R.g_px_angle / R.g_mm_unit : g_fpk); }
 // Neural texture tier (ntc.slang): 0 = off (texel tiles only), 1 = MLP in plain loops, 2 = on cooperative vectors.
 // A renderer whose scene uses the tier links a module exporting 1 or 2 (renderer.py ntc_constants); every other
@@ -1542,7 +1543,7 @@ float recipe_h(InstInfo ii, int tb, int t, int f, float2 uv, float3 pl, float3 n
         sp = 10.0 / sqrt(po.x);
         fpo = recipe_fade(sp, fp);
     }
-    if (po.x > 0.5 && crest > 0.0 && fpo > 0.0)  // pores
+    if (g_relief_lod == 0 && po.x > 0.5 && crest > 0.0 && fpo > 0.0)  // pores
     {
         float rho = 0.5 * po.y;
         float occ = po.x / PORE_DENSITY_MAX;
@@ -1573,7 +1574,7 @@ float recipe_h(InstInfo ii, int tb, int t, int f, float2 uv, float3 pl, float3 n
         h += best * crest * fpo;
     }
     float frl = recipe_fade(max(rl.y, 1.0e-3), fp);
-    if (rl.x > 1.0e-5 && frl > 0.0)  // microrelief: Worley edges, the metric stretched along Langer's lines
+    if (g_relief_lod == 0 && rl.x > 1.0e-5 && frl > 0.0)  // microrelief: Worley edges, the metric stretched along Langer's lines
     {
         float a = min(sqrt(td.x * td.x + td.y * td.y), 1.0);
         float ang = 0.5 * atan2(td.y, td.x);
