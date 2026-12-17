@@ -1,10 +1,35 @@
 # Smoke and fire (gas solver)
 
-Orrun FX simulates smoke, fire and other gases on a **sparse GPU grid** written in Warp. It is built as a
-general gas engine, not a smoke-only tool: clouds, storms, lightning-lit air, nebulae and spells reuse the
-same grid and building blocks.
+Orrun FX simulates smoke, fire and other gases on a **sparse GPU grid**. It is built as a general gas engine,
+not a smoke-only tool: clouds, storms, lightning-lit air, nebulae and spells reuse the same grid and building
+blocks.
 
 Code: `src/orrunfx/gas/` (engine) and `src/orrunfx/solvers/gas.py` (the adapter on the shared clock).
+
+### Two engines, one solver
+
+The engine runs on the **simkit** (Slang compute on Vulkan, `gas/vk.py` + `simkit/shaders/gas.slang`): the
+default for new Gas Domains (node version 3, Pyro Preset version 3). The original Warp engine (`gas/solver.py`,
+`grid.py`, `ops.py`, `pressure.py`) stays as its twin and for scenes saved before format 11, which keep `engine:
+warp` until their Gas Domain node is upgraded. The two share the host side (`gas/tiles.py`: tiles, sleep and wake;
+`gas/settings.py`) and are checked step for step against each other (`tests/gas/test_vk_twin.py`: smoke columns
+with both advection schemes, fire with turbulence and a rotated box source, closed walls, wind): fields agree to
+float rounding and the pressure solve takes the same number of iterations. Each step records every kernel into one
+command buffer; the conjugate-gradient loop runs on the GPU in blocks of 4 guarded iterations (a flag stops the
+rest once converged), so a step reads back one flag, not every residual. Cloth and hair that read the gas's wind
+get a Warp copy of the velocity per gas step (`velocity_field`); the microsolver nodes (`gas_nodes.py`) still
+run on Warp.
+
+### Drawn as a volume
+
+Smoke and fire are never drawn as a surface or a cloud of dots (owner rule). The snapshot carries the gas as
+sparse 8^3 leaves (`GasDomainSolver.volume`, the film renderer's layout) and the Vulkan viewport ray-marches it
+(`app/vk/gas_volume.py`, `shaders/gas_view.slang`): per voxel a transmittance to the key light and to the sky,
+then per pixel a march up to the scene's depth with Wrenninge's multiple-scattering octaves and Cycles' blackbody
+emission, in the Principled Volume look Rendered uses (`orrunrender.volume.pyro_volume`). On a test plume it
+matches the film path tracer's mean colour within 3% (smoke) and its fire's peak within 2.5%. Solid, Wire, X-ray
+and Color composite it over the sRGB frame; Lit over its linear HDR before AgX; Heatmap keeps per-voxel dots
+coloured by value. Rendered hands the gas to the film preview (the real-time core has no volumes).
 
 ## How it works
 
@@ -81,7 +106,7 @@ implemented from the paper only.
 
 | Method | What it gives | Code and licence | How we use it |
 | --- | --- | --- | --- |
-| Leapfrog Flow Maps (Sun et al., SIGGRAPH 2025) | Long-lived vortices in real time; matrix-free AMGPCG projection | [github.com/yuchen-sun-cg/lfm](https://github.com/yuchen-sun-cg/lfm), MIT (C++/CUDA) | Flow-map advection phase: port the leapfrog impulse scheme to Warp, credit kept |
+| Leapfrog Flow Maps (Sun et al., SIGGRAPH 2025) | Long-lived vortices in real time; matrix-free AMGPCG projection | [github.com/yuchen-sun-cg/lfm](https://github.com/yuchen-sun-cg/lfm), MIT (C++/CUDA) | Flow-map advection phase: port the leapfrog impulse scheme to the simkit (Slang), credit kept |
 | Particle Flow Maps / Vortex Particle Flow Maps (Georgia Tech, 2024-2025) | Vortex detail that survives hundreds of frames | Papers ([PFM site](https://pfm-gatech.github.io/pfm-website)); code licences not stated | From the papers only |
 | Cirrus: adaptive hybrid particle-grid flow maps (2025) | 8^3-tile adaptive grids on one RTX 4090, 512 x 512 x 2048 effective | [github.com/wang-mengdi/Cirrus](https://github.com/wang-mengdi/Cirrus), no licence file | Ideas only (our tiles match its 8^3 layout) |
 | Fluid Simulation on Neural Flow Maps (2023) | Compressed long-range flow maps | [neural_flow_maps_code](https://github.com/yitongdeng-projects/neural_flow_maps_code), no licence file | Ideas only |

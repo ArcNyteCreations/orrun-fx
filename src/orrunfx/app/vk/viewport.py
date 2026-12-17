@@ -79,6 +79,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self.error: str | None = None
         self.film = True  # Lit: the film pass (film.py), made with the first Lit frame
         self._film_pass = None
+        self._gas_vol_pass = None
         self._rendered = None  # rendered.RenderedView while Rendered shows (Orrun Render's path tracing)
         self._look = None
         self._film = None  # (program, roughness, metallic, linear base) while the Lit pass draws the scene
@@ -144,6 +145,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
     def device_lost(self) -> None:
         self._film_pass = None
+        self._gas_vol_pass = None
         self._rendered = None
         self._raster = None
         self._targets = None
@@ -189,6 +191,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             vp, eye = self._paint_opaque(pw, height, what)
             if self.shading == "solid" and (self.cavity or self.outline):
                 self._solid_fx(enc, px0, pw, height)
+            self._gas_flat(enc, px0, pw, height)
             self._paint_overlays(vp, eye, pw, height)
         R.set_viewport(0, width)
         R.end()
@@ -1026,12 +1029,53 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             self._sprites(pos, shade, radius, self._colour(c1, "mpm"), self._colour(c2, "mpm"), "mpm", "grains",
                           view, light)
 
+    def gas_volume(self) -> dict | None:
+        """The snapshot's gas as a volume (gas_volume.py), or None when hidden or there is none."""
+        snap = self.snapshot
+        vol = getattr(snap, "gas_volume", None) if snap is not None else None
+        if vol is None or not self.show_particles:
+            return None
+        if self.scene is not None and any(d.name in self.hidden for d in getattr(self.scene, "gas_domains", ())):
+            return None
+        return vol
+
+    def _gas_pass(self):
+        from .film import software_device
+        from .gas_volume import GasVolumePass
+
+        if getattr(self, "_gas_vol_pass", None) is None:
+            self._gas_vol_pass = GasVolumePass(self.device, software=software_device(self.device))
+        return self._gas_vol_pass
+
+    def _gas_flat(self, enc, x0: int, w: int, h: int) -> None:
+        """Smoke and fire as a volume over a flat view (Solid, Wire, X-ray, Color): the raster pass is ended,
+        the volume marched into the frame up to its depth, and the pass begun again loading what is there.
+        Heatmap keeps per-voxel dots coloured by value (a data view)."""
+        vol = self.gas_volume()
+        if vol is None or self.shading == "heatmap":
+            return
+        from .gas_volume import GAS_COLOR_FLAT
+        from .raster import vk_proj
+
+        R = self.raster
+        col, nrm, dep = self.targets
+        eye, view, proj, _, _ = self._camera(w, h)
+        R.end()
+        k = GAS_COLOR_FLAT
+        sky = tuple(0.35 * k * c for c in (1.0, 1.0, 1.0))
+        self._gas_pass().draw(enc, vol, col, dep, (x0, 0, w, h), np.linalg.inv(vk_proj(proj) @ view), eye, LIGHT,
+                              (k, k, k), sky, linear=False)
+        R.begin(enc, col, nrm, dep, load=True)
+        R.set_viewport(x0, w)
+
     def _draw_gas(self, view, light):
         snap = self.snapshot
         if snap is None or snap.gas_points is None or not len(snap.gas_points):
             return
         if self.scene is not None and any(d.name in self.hidden for d in getattr(self.scene, "gas_domains", ())):
             return
+        if self.shading != "heatmap" and getattr(snap, "gas_volume", None) is not None:
+            return  # drawn as a volume (_gas_flat; Lit: film.py)
         heat = np.asarray(snap.gas_heat) * 1.5 / 0.85
         if self.shading == "heatmap":
             vals, _ = self.heat()

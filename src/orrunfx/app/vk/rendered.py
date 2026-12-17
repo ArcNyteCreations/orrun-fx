@@ -84,9 +84,23 @@ def scene_camera(camera, width: int, height: int):
                   fov_deg=math.degrees(hfov), width=int(width), height=int(height))
 
 
-def build_scene(lives, look, colour, camera, width: int, height: int):
+def gas_grids(vol: dict) -> dict:
+    """The snapshot's gas volume (solvers.gas.GasDomainSolver.volume) as orrunrender.volume grids."""
+    from orrunrender.volume import Grid
+
+    out = {}
+    for name in ("density", "temperature", "flame"):
+        if vol.get(name) is not None:
+            blocks = np.asarray(vol[name], np.float32).reshape(-1, 8, 8, 8)
+            out[name] = Grid(np.asarray(vol["tiles"], np.int64), blocks, float(vol["voxel_size"]),
+                             tuple(vol["translation"]))
+    return out
+
+
+def build_scene(lives, look, colour, camera, width: int, height: int, gas: dict | None = None):
     """An orrunrender Scene of the traced fields ``lives`` (gl_field.LiveField) in ``colour`` (sRGB), lit by
-    ``look``'s sun and world. Returns (scene, notes)."""
+    ``look``'s sun and world, with the simulated ``gas`` (the snapshot's gas volume) as a pyro volume: the film
+    preview draws it (the real-time core has no volumes). Returns (scene, notes)."""
     from orrunrender.look import apply_look
     from orrunrender.scene import Material, Scene
 
@@ -119,6 +133,11 @@ def build_scene(lives, look, colour, camera, width: int, height: int):
 
                 tiled = sc.add_material(albedo=lin, name="tiles", bsdf=Principled())
             sc.add_field(f"field{i}.{j}", sets[id(st)], material=tiled, matrix=m)
+    if gas is not None:
+        from orrunrender.volume import pyro_volume
+
+        sc.add_volume(pyro_volume(gas_grids(gas), float(gas.get("ambient", 293.15))))
+        notes.append("smoke and fire: in the film preview once the view is still (not in the moving frames)")
     return sc, notes
 
 
@@ -360,14 +379,16 @@ class RenderedView:
             self.drop()
             return None
         look = viewport.render_look()
-        key = (*(lv.store for lv in lives), look)  # the objects themselves: a freed store's id can come back
+        gas = viewport.gas_volume() if hasattr(viewport, "gas_volume") else None
+        # the objects themselves: a freed store's id can come back
+        key = (*(lv.store for lv in lives), look, gas)
         same = self.key is not None and len(key) == len(self.key) and all(a is b for a, b in zip(key, self.key))
         if self._stale:
             self._stale, same = False, False
         if self.sv is None or not same:
             from .viewport import _rgb
 
-            sc, self.notes = build_scene(lives, look, _rgb("geo.display"), viewport.camera, width, height)
+            sc, self.notes = build_scene(lives, look, _rgb("geo.display"), viewport.camera, width, height, gas)
             kw = {"textures": self.textures, "texture_budget": self.texture_budget, "ntc_settings": self.ntc_settings}
             if self.sv is not None:
                 self.sv.close()

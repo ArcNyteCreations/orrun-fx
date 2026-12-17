@@ -561,19 +561,19 @@ _DOMAIN_PARAMS = {**{k: v for k, v in P.SPECS["gas_domain"].items() if k != "adv
 _DOMAIN_DEFAULTS = {f: getattr(GasDomain("x"), f) for f in _DOMAIN_PARAMS if f != "sides"}
 
 
-def _gas_domain_from(name: str, p: dict) -> GasDomain:
+def _gas_domain_from(name: str, p: dict, engine: str = "warp") -> GasDomain:
     vals = {k: v for k, v in p.items() if k != "sides"}
     vals.setdefault("advection", "maccormack")  # version 1 nodes have no advection parameter
-    return GasDomain(name, closed=_SIDES[p["sides"]], **vals)
+    return GasDomain(name, closed=_SIDES[p["sides"]], engine=engine, **vals)
 
 
 @node("gas_domain", "Gas Domain", "source", "geometry", outputs=[OBJ_OUT], makes="gas_domain",
       params=_DOMAIN_PARAMS, defaults={**_DOMAIN_DEFAULTS, "sides": "ground"},
       summary="A smoke box from {lo:pos} to {hi:pos}, {voxel_size} voxels")
-def _gas_domain(ctx, inputs, p):
+def _gas_domain(ctx, inputs, p, engine: str = "warp"):
     """A box of air the gas solver fills with smoke, heat and fire (only busy parts cost memory)."""
     _check_box(ctx, p["lo"], p["hi"])
-    d = _gas_domain_from(ctx.node_id, p)
+    d = _gas_domain_from(ctx.node_id, p, engine)
     return {"objects": Bundle(gas_domains=(d,), makers=((ctx.node_id, ctx.node_id),))}
 
 
@@ -585,6 +585,15 @@ def _gas_domain_v2(ctx, inputs, p):
     """A box of air the gas solver fills with smoke, heat and fire (only busy parts cost memory). Smoke, heat
     and fuel keep their mass as they move (version 1 lost up to a third of a rising plume)."""
     return _gas_domain(ctx, inputs, p)
+
+
+@node("gas_domain", "Gas Domain", "source", "geometry", outputs=[OBJ_OUT], makes="gas_domain", version=3,
+      upgrade=dict, params={**_DOMAIN_PARAMS, "advection": P.SPECS["gas_domain"]["advection"]},
+      defaults={**_DOMAIN_DEFAULTS, "sides": "ground", "advection": "conservative"})
+def _gas_domain_v3(ctx, inputs, p):
+    """A box of air the gas solver fills with smoke, heat and fire (only busy parts cost memory). Runs on the
+    sims' Vulkan device, any GPU (version 2 ran on Warp, NVIDIA or CPU)."""
+    return _gas_domain(ctx, inputs, p, engine="simkit")
 
 
 _SOURCE_DEFAULTS = {f: getattr(GasSource("x"), f) for f in P.SPECS["gas_source"]}
@@ -621,14 +630,14 @@ _PYRO_DEFAULTS = {"preset": "campfire", "position": (0.0, 0.0, 0.0), "scale": 1.
 @node("pyro_preset", "Pyro Preset", "source", "geometry", outputs=[OBJ_OUT], params=_PYRO_PARAMS,
       defaults=_PYRO_DEFAULTS,
       summary="A {preset} at {position:pos}, {scale}× size")
-def _pyro_preset(ctx, inputs, p, advection: str = "maccormack"):
+def _pyro_preset(ctx, inputs, p, advection: str = "maccormack", engine: str = "warp"):
     """A ready-made smoke or fire setup: a gas domain named after the node and its sources (node.fire...).
     Wire it into a Gas Solver; tweak it by changing the preset's values or replacing it with Gas Domain and
     Gas Source nodes."""
     from ..gas.presets import build
 
     dom, sources = build(p["preset"], ctx.node_id, p["position"], p["scale"], p["detail"])
-    dom = replace(dom, advection=advection)
+    dom = replace(dom, advection=advection, engine=engine)
     if p["attach_to"]:
         sources = [replace(s, attach_to=p["attach_to"], center=tuple(c - o for c, o in zip(s.center, p["position"],
                                                                                             strict=True)))
@@ -644,6 +653,15 @@ def _pyro_preset_v2(ctx, inputs, p):
     Wire it into a Gas Solver; tweak it by changing the preset's values or replacing it with Gas Domain and
     Gas Source nodes. Smoke, heat and fuel keep their mass as they move (version 1 lost some as it rose)."""
     return _pyro_preset(ctx, inputs, p, advection="conservative")
+
+
+@node("pyro_preset", "Pyro Preset", "source", "geometry", outputs=[OBJ_OUT], params=_PYRO_PARAMS,
+      defaults=_PYRO_DEFAULTS, version=3, upgrade=dict)
+def _pyro_preset_v3(ctx, inputs, p):
+    """A ready-made smoke or fire setup: a gas domain named after the node and its sources (node.fire...).
+    Wire it into a Gas Solver; tweak it by changing the preset's values or replacing it with Gas Domain and
+    Gas Source nodes. Runs on the sims' Vulkan device, any GPU (version 2 ran on Warp)."""
+    return _pyro_preset(ctx, inputs, p, advection="conservative", engine="simkit")
 
 
 # -- MPM: sand, snow, mud (docs/MPM.md) -----------------------------------------------------------
