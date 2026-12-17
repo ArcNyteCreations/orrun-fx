@@ -92,7 +92,7 @@ PRESETS: dict[str, Material] = {
     "powder_snow": Material("cam_clay", 100.0, 0.83e6, 0.2, friction_angle=33.0, hardening=4.5,
                             consolidation=1.5e3, tension_ratio=0.3, hardening_modulus=1.4e3, stiffening=0.0149,
                             max_hardening=6.0, min_hardening=0.1, soften_strain=0.02, heal_time=2.0,
-                            colour=(0.95, 0.95, 0.95), colour2=(0.93, 0.935, 0.94), roughness=0.85, grains=16,
+                            colour=(0.95, 0.95, 0.95), colour2=(0.93, 0.935, 0.94), roughness=0.95, grains=16,
                             grains_broken=True, mottle=(0.03, 0.15), f0=0.018, micro=(0.0008, 0.004), glints=40000.0, scatter=0.3, scatter_size=0.07,
                             wrap=(0.12, 0.16, 0.28), skin_kernel=3.0, skin_radius=1.5),
     # (skin: at a 2-spacing kernel a settled heap's top was 8.5 % round pits; 3 spacings, 1.5 out: 1.3 %, 6 % of the

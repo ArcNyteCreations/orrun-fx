@@ -110,8 +110,8 @@ float3 shade_m(float3 albedo, float rough, float metallic, float3 N, float3 V, f
 // from the sky. Snow's lobe holds little energy (F0 0.018 over a rough lobe: a lobe-conserving glint peaked at
 // about 0.6x white Lambert, 0.95 on screen against 0.84 snow, judge rounds 4-5), while a real ice facet mirrors the
 // sun's tiny disc: a sub-pixel facet comes out near 10x the snow round it (F * E_sun / sun solid angle * facet
-// area / pixel area, 0.1 mm facets in 1 mm pixels). So glints get GLINT_GAIN over the lobe's energy, at half as
-// many cells: the snow's mean brightens by a few percent near the highlight, as snow's forward sheen does.
+// area / pixel area, 0.1 mm facets in 1 mm pixels). So glints get GLINT_GAIN over the lobe's energy: the snow's
+// mean brightens by a few percent near the highlight, as snow's forward sheen does.
 static const float GLINT_GAIN = 8.0;
 float3 shade_snow(float3 albedo, float rough, float f0, float3 wrap, float spark, float3 N, float3 V, float3 L,
                   float3 light_col, float sh, float ao = 1.0) {

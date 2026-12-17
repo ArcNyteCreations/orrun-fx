@@ -244,20 +244,46 @@ float spark_at(float3 X, float foot, float rate, uint salt = 0u, float cell_mean
     return out;
 }
 
-// A narrow lobe per glint (snow look round 3: k / lambda over the broad lobe never made a point of light). Each
-// glint is an ice facet mirroring the sun: tiny and far brighter than the snow round it. So a pixel-sized cell
-// holds a flashing facet with mean count GLINT_CELLS * (rate / 10^4) * D(H) (N.H) / D(N) (more where the lobe
-// peaks, none in the lobe's tail), and k / mean (mean 1: the lobe's energy, handed out as rare bright points);
-// shade_snow scales them by GLINT_GAIN. Which facets flash is hashed with H's direction too, so glints come and go
-// as the eye or the sun moves. ``rate`` is the material's glints per m^2 / 10^4 scale (20000 packed: 0.2 % of cells).
-static const float GLINT_CELLS = 0.001;
+// Glints, one ice facet per cell (snow look round 6: counting facets on the smooth lobe lit whole crests at once,
+// shards up to 65 px). A pixel-sized cell (4 pixels, rest space, two sizes blended) holds a facet with chance q =
+// GLINT_CELLS * rate / 10^4; its normal is drawn from the snow's own GGX lobe round N with the cell's hash, and it
+// flashes when that normal lies within GLINT_COS of H (the sun's disc blurred by the crystal's own unevenness), as
+// a dot of about a pixel round a hashed point of the cell. The chance of a flash is q * D(H) (N.H) * solid angle,
+// so a flash returns 1 over it: the lobe's energy on average (less the dot's share of its cell), handed out as
+// rare points, independent from cell to cell. shade_snow scales them by GLINT_GAIN and caps them. ``rate``: the
+// material's glints per m^2 / 10^4 scale (20000 packed: a facet in half the cells).
+static const float GLINT_CELLS = 0.25;
+static const float GLINT_COS = 0.996;  // 5 degrees
 float spark_lobe(float3 X, float foot, float rate, float3 N, float3 H, float rough) {
     if (rate <= 0.0) return 1.0;
     float a = max(rough * rough, 1e-3), a2 = a * a, NH = max(dot(N, H), 0.0);
-    float lobe = NH / pow(NH * NH * (a2 - 1.0) + 1.0, 2.0);  // D(H) (N.H) / D(N)
-    float mean = clamp(GLINT_CELLS * rate * 1e-4 * lobe, 1e-6, 1.0);
-    int3 hb = int3(floor(H * 12.0)) + 12;  // H's direction in bins of about 5 degrees
-    return spark_at(X, foot, 0.0, 1u + uint(hb.x + 25 * (hb.y + 25 * hb.z)) * 2246822519u, mean);
+    float D = a2 / (3.14159265 * pow(NH * NH * (a2 - 1.0) + 1.0, 2.0));
+    float q = clamp(GLINT_CELLS * rate * 1e-4, 1e-4, 1.0);
+    float P = clamp(D * NH * 6.2831853 * (1.0 - GLINT_COS), 1e-6, 1.0);
+    float3 T = normalize(cross(N, abs(N.z) < 0.9 ? float3(0, 0, 1) : float3(1, 0, 0)));
+    float3 B = cross(N, T);
+    float lf = log2(max(foot, 1e-6));
+    float l0 = floor(lf), fr = lf - l0;
+    float out = 0.0;
+    for (int j = 0; j < 2; ++j) {
+        float size = exp2(l0 + 2.0 + float(j));
+        int3 c = int3(floor(X / size));
+        uint salt = uint(int(l0) + j + 64);
+        float u1 = float(hash3(c, salt) & 0xFFFFFFu) / 16777216.0;
+        if (u1 >= q) continue;
+        float u2 = float(hash3(c, salt + 977u) & 0xFFFFFFu) / 16777216.0;
+        float u3 = float(hash3(c, salt + 1931u) & 0xFFFFFFu) / 16777216.0;
+        float th = atan(a * sqrt(u2 / max(1.0 - u2, 1e-6))), ph = 6.2831853 * u3;
+        float3 m = sin(th) * (cos(ph) * T + sin(ph) * B) + cos(th) * N;
+        if (dot(m, H) < GLINT_COS) continue;
+        uint hc = hash3(c, salt + 3089u);
+        float3 at = (float3(c) + 0.25 + 0.5 * float3(float(hc & 1023u), float((hc >> 10) & 1023u),
+                                                    float((hc >> 20) & 1023u)) / 1024.0) * size;
+        float3 d = X - at;
+        float r = length(d - N * dot(d, N));  // across the surface
+        out += (j == 0 ? 1.0 - fr : fr) * (1.0 - smoothstep(0.5 * foot, 1.0 * foot, r)) / (q * P);
+    }
+    return out;
 }
 
 // micro relief of the material at rest (two octaves, faded by the pixel's footprint so it never shimmers): the
