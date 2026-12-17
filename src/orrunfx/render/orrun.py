@@ -166,7 +166,7 @@ class _Builder:
         self.sc = Scene()
         self.notes: list[str] = []
         self.mats: dict[tuple, int] = {}
-        self.sets: dict[int, object] = {}
+        self.sets: dict[tuple[int, bool], Any] = {}  # (id(store), tiles) -> BrickSet
         self.width, self.height = int(width), int(height)
         self.lo = np.full(3, np.inf)
         self.hi = np.full(3, -np.inf)

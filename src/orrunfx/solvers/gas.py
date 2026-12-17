@@ -359,9 +359,12 @@ class GasDomainSolver:
         the same grids ``write_vdb`` writes, without the file."""
         from ..gas.vdb import grids_from_tilegrid
 
-        names = {c: c for c in self.gas.channels if c in ("density", "temperature", "flame")}
+        gas = self.gas
+        if gas is None:
+            return {}
+        names = {c: c for c in gas.channels if c in ("density", "temperature", "flame")}
         out = {}
-        for gr in grids_from_tilegrid(self.gas.grid, names):
+        for gr in grids_from_tilegrid(gas.grid, names):
             out[gr.name] = {"tiles": gr.tiles, "blocks": gr.blocks, "voxel_size": gr.voxel_size,
                             "translation": gr.translation, "metadata": {"orrunfx_ambient": float(self.domain.ambient)}}
         return out

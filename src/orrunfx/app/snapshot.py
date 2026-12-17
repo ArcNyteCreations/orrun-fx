@@ -5,5 +5,6 @@ an alias of that module, so existing imports and tests keep working."""
 import sys
 
 from ..core import snapshot as _moved
+from ..core.snapshot import *  # noqa: F403 - the names, for type checkers (the module itself is the alias below)
 
 sys.modules[__name__] = _moved

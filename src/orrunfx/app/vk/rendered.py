@@ -366,10 +366,11 @@ class RenderedView:
         # the frame, what is shown or the Look changed: build once it has held FILM_SETTLE_S (playback, a drag in
         # the outliner or a scrub never build a scene a frame on the window's thread)
         now = time.monotonic()
-        if not _same_key(self._film_wait[0] if self._film_wait else None, key):
+        wait = self._film_wait
+        if wait is None or not _same_key(wait[0], key):
             self._film_wait = (key, now)
             return
-        if now - self._film_wait[1] < FILM_SETTLE_S:
+        if now - wait[1] < FILM_SETTLE_S:
             return
         self._film_wait = None
         self._film_key = key
@@ -379,6 +380,8 @@ class RenderedView:
             sc, notes = O.build_scene(shot, width, height)
         except Exception as e:  # noqa: BLE001 - the real-time frames stay; the notes say why
             self.film_notes = [f"the whole shot: {type(e).__name__}: {e}"]
+            return
+        if self.sv is None:
             return
         core, cut = core_scene(sc)
         try:
