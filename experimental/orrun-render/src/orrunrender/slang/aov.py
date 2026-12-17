@@ -52,6 +52,15 @@ def denoise_features(r: FilmRenderer, spp: int = 16, seed: int = 0) -> tuple[np.
     cov = hits / spp
     alb = sum(get(k, 3) for k in ("albedo", "gloss", "trans")) / spp
     env = np.clip(np.asarray(r.scene.environment, np.float64)[:3], 0.0, 1.0)
+    em = getattr(r.scene, "env_map", None)
+    if em is not None:  # an HDRI: its colour along each pixel's centre ray
+        pos, right, up, fwd = r.scene.camera.basis()
+        th = math.tan(math.radians(r.scene.camera.fov_deg) / 2)
+        sx = ((np.arange(w) + 0.5) / w * 2 - 1) * th
+        sy = (1 - (np.arange(h) + 0.5) / h * 2) * th * h / w
+        d = fwd + sx[None, :, None] * right + sy[:, None, None] * up
+        d = (d / np.linalg.norm(d, axis=2, keepdims=True)).reshape(-1, 3)
+        env = np.clip(em.radiance(d), 0.0, 1.0).reshape(h, w, 3)
     alb = np.clip(alb + (1.0 - cov) * env, 0.0, 1.0)
     nrm = get("normal", 3) / spp  # sky samples add 0: edges shorten, as OIDN expects of averaged normals
     return alb.astype(np.float32).reshape(h, w, 3), nrm.astype(np.float32).reshape(h, w, 3)
@@ -86,13 +95,15 @@ def _first_hit(r: FilmRenderer, spp: int, seed: int, ao_distance: float, chunk: 
     kernel = dev.create_compute_kernel(prog)
     pos, right, up, fwd = (np.asarray(v, np.float64) for v in scene.camera.basis())
     tan_half = math.tan(math.radians(scene.camera.fov_deg) / 2)
+    lens_r, focus = scene.camera.lens(scene.unit_scale)
     crypto_obj, crypto_mat = _CryptoAccum(npix), _CryptoAccum(npix)
     rows = (npix + DISPATCH_W - 1) // DISPATCH_W
     done = 0
     while done < spp:
         n = min(chunk, spp - done)
         frame = {"cam_pos": spy.float4(*pos, tan_half), "cam_right": spy.float4(*right, float(ao_distance)),
-                 "cam_up": spy.float4(*up, 0.0), "cam_fwd": spy.float4(*fwd, 0.0), "width": w, "height": h,
+                 "cam_up": spy.float4(*up, float(lens_r)), "cam_fwd": spy.float4(*fwd, float(focus)),
+                 "width": w, "height": h,
                  "sample0": done, "n_samples": n, "seed": int(seed), "n_mesh_obj": len(scene.meshes),
                  "has_vol": int(bool(scene.volumes)), "pad": 0}
         enc = dev.create_command_encoder()

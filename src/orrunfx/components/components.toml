@@ -516,3 +516,27 @@ sha256 = "743c3e2aff8c220d5d70fe6cb970fb3d36f2702d2693c61d1d148e404cf37cd6"
 size = 66613458
 platforms = ["linux"]
 extract = { strip = "oidn-2.5.1.x86_64.linux/lib/", keep = ["libOpenImageDenoise.so*", "libOpenImageDenoise_core.so*", "libOpenImageDenoise_device_cpu.so*", "libOpenImageDenoise_device_cuda.so*", "libOpenImageDenoise_device_hip.so*", "libtbb.so*"] }
+
+[[component]]
+id = "hdri-overcast"
+name = "Kloofendal Overcast (HDRI, Poly Haven)"
+purpose = "A soft overcast sky (CC0) that lights film renders like a photo taken outdoors: the default HDRI world."
+group = "Interface"
+product = "orrun-fx"
+required = false
+version = "2k"
+licence = "CC0-1.0"
+licence_url = "https://polyhaven.com/license"
+homepage = "https://polyhaven.com/a/kloofendal_overcast_puresky"
+redistribute = true
+bundle = true
+source = "url"
+dest = "{components}/hdri"
+env = { ORRUNFX_HDRI_DIR = "{dest}" }
+modules = ["orrunrender.envmap"]
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/kloofendal_overcast_puresky_2k.hdr"
+sha256 = "312b1b04b7f10057a4f1418abc59d1166c8933cc93fc72051502edaf8d6b2fcd"
+size = 4335717
+path = "kloofendal_overcast_puresky_2k.hdr"

@@ -176,7 +176,7 @@ struct LampSample
     float3 wi;
     float dist;
     float pdf;    // solid-angle pdf including the pick; 0 = no sample
-    int m;        // emitting material, -1 = the sun
+    int m;        // emitting material, -1 = the sun, -2 = the HDRI
     float f;      // spot falloff (1 for everything else)
     int tri;      // the emissive triangle picked (-1: the sun or none)
 };
@@ -193,8 +193,73 @@ float spot_factor(int m, float3 x)
     return t * t * (3.0 - 2.0 * t);
 }
 
-// One next-event sample: the sun (chance p_sun) or an emissive triangle picked at (origin, n_pick). The shadow ray
-// starts at ``back`` when the light lies behind ``n_side`` (pass n_side = 0 to never switch).
+// The largest i in [0, n) with cdf[i] <= u (cdf[0] = 0, cdf[n] = 1): a fixed number of halvings, so every lane runs
+// the same trip count (lavapipe crashes on data-dependent loop exits with diverged lanes). n <= 65536.
+int env_find_marg(int n, float u)
+{
+    int lo = 0;
+    int hi = n;
+    for (int k = 0; k < 17; k++)
+    {
+        int mid = (lo + hi) / 2;
+        if (mid > lo)
+        {
+            if (R.g_env_marg[mid] <= u) lo = mid;
+            else hi = mid;
+        }
+    }
+    return lo;
+}
+
+int env_find_cond(int base, int n, float u)
+{
+    int lo = 0;
+    int hi = n;
+    for (int k = 0; k < 17; k++)
+    {
+        int mid = (lo + hi) / 2;
+        if (mid > lo)
+        {
+            if (R.g_env_cond[base + mid] <= u) lo = mid;
+            else hi = mid;
+        }
+    }
+    return lo;
+}
+
+// chance NEE picks the HDRI (0 without one)
+float env_pick()
+{
+    LampInfo la = R.g_lamps[0];
+    return la.env_dim.x != 0 ? la.p_env : 0.0;
+}
+
+// One direction from the HDRI by importance (pbrt's PiecewiseConstant2D::Sample): a row from the marginal CDF with
+// u2, a column from that row's conditional CDF with u1, uniform inside the texel. pdf = solid angle, without p_env.
+float4 env_sample(float u1, float u2)
+{
+    int4 dim = R.g_lamps[0].env_dim;
+    int w = dim.y;
+    int h = dim.z;
+    int iy = env_find_marg(h, u2);
+    float c0 = R.g_env_marg[iy];
+    float c1 = R.g_env_marg[iy + 1];
+    float dv = c1 > c0 ? (u2 - c0) / (c1 - c0) : 0.5;
+    int base = iy * (w + 1);
+    int ix = env_find_cond(base, w, u1);
+    float k0 = R.g_env_cond[base + ix];
+    float k1 = R.g_env_cond[base + ix + 1];
+    float du = k1 > k0 ? (u1 - k0) / (k1 - k0) : 0.5;
+    float2 uv = float2((float(ix) + clamp(du, 0.0, 1.0)) / float(w), (float(iy) + clamp(dv, 0.0, 1.0)) / float(h));
+    float3 d = env_dir(uv);
+    float c = cos((uv.y - 0.5) * ENV_PI);
+    float pdf = c > 1.0e-6 ? R.g_env_tex[iy * w + ix].w / (2.0 * ENV_PI * ENV_PI * c) : 0.0;
+    return float4(d, pdf);
+}
+
+// One next-event sample: the HDRI (chance p_env), else the sun (chance p_sun) or an emissive triangle picked at
+// (origin, n_pick). The shadow ray starts at ``back`` when the light lies behind ``n_side`` (pass n_side = 0 to
+// never switch).
 LampSample sample_lamp(float4 ul, float3 origin, float3 back, float3 n_side, float3 n_pick)
 {
     LampInfo la = R.g_lamps[0];
@@ -207,6 +272,22 @@ LampSample sample_lamp(float4 ul, float3 origin, float3 back, float3 n_side, flo
     ls.wi = float3(0.0, 0.0, 1.0);
     ls.dist = 0.0;
     float u = ul.z;
+    float pe = env_pick();
+    if (pe > 0.0)
+    {
+        if (u < pe)
+        {
+            float4 es = env_sample(ul.x, ul.y);
+            if (es.w <= 0.0) return ls;
+            if (dot(es.xyz, n_side) < 0.0) ls.o = back;
+            ls.wi = es.xyz;
+            ls.dist = 1.0e20;
+            ls.pdf = pe * es.w;
+            ls.m = -2;
+            return ls;
+        }
+        u = min((u - pe) / (1.0 - pe), 0.99999994);
+    }
     float ps = 0.0;
     bool use_sun = false;
     if (la.sun_on != 0)
@@ -226,15 +307,15 @@ LampSample sample_lamp(float4 ul, float3 origin, float3 back, float3 n_side, flo
         if (dot(wi, n_side) < 0.0) ls.o = back;
         ls.wi = wi;
         ls.dist = 1.0e20;
-        ls.pdf = ps * la.sun_rgb.w;
+        ls.pdf = (1.0 - pe) * ps * la.sun_rgb.w;
         return ls;
     }
     if (la.n_lights == 0) return ls;
-    return sample_tri_light(ul.xy, u, 1.0 - ps, origin, back, n_side, n_pick);
+    return sample_tri_light(ul.xy, u, (1.0 - pe) * (1.0 - ps), origin, back, n_side, n_pick);
 }
 
 // An emissive triangle picked with u at (origin, n_pick) (the light tree past LOCAL_LIGHTS_MAX), a point on it from
-// uxy; the pdf (solid angle) includes the pick and ``scale`` (the chance of not picking the sun). pdf 0 = none.
+// uxy; the pdf (solid angle) includes the pick and ``scale`` (the chance of picking neither the HDRI nor the sun). pdf 0 = none.
 LampSample sample_tri_light(float2 uxy, float u, float scale, float3 origin, float3 back, float3 n_side, float3 n_pick)
 {
     LampSample ls;
@@ -278,12 +359,14 @@ LampSample sample_tri_light(float2 uxy, float u, float scale, float3 origin, flo
 
 float3 lamp_le(LampSample ls)
 {
+    if (ls.m == -2) return env_map_rgb(ls.wi);
     if (ls.m < 0) return R.g_lamps[0].sun_rgb.xyz;
     return R.g_mat_emit[ls.m].xyz * ls.f;
 }
 
 int lamp_lg(int m)
 {
+    if (m == -2) return R.g_lamps[0].env_lg;
     if (m < 0) return R.g_lamps[0].sun_lg;
     return R.g_mat_info[m].x;
 }
@@ -293,7 +376,15 @@ float sun_mis(int bounce, float pdf_bsdf)
 {
     if (bounce == 0) return 1.0;
     LampInfo la = R.g_lamps[0];
-    float pl = la.p_sun * la.sun_rgb.w;
+    float pl = (1.0 - env_pick()) * la.p_sun * la.sun_rgb.w;
+    return pdf_bsdf * pdf_bsdf / (pdf_bsdf * pdf_bsdf + pl * pl);
+}
+
+// MIS weight of a BSDF ray that escaped to the HDRI along d (power heuristic against its NEE pdf)
+float env_mis(int bounce, float pdf_bsdf, float3 d)
+{
+    if (bounce == 0) return 1.0;
+    float pl = env_pick() * env_map_pdf(d);
     return pdf_bsdf * pdf_bsdf / (pdf_bsdf * pdf_bsdf + pl * pl);
 }
 
@@ -301,6 +392,6 @@ float sun_mis(int bounce, float pdf_bsdf)
 float tri_light_pdf(float3 o, float3 n_prev, int li, float t, float cos_l)
 {
     LampInfo la = R.g_lamps[0];
-    return (1.0 - la.p_sun * float(la.sun_on)) * light_pmf(o, n_prev, li, la.n_lights) / R.g_tri_area[li] * t * t
+    return (1.0 - env_pick()) * (1.0 - la.p_sun * float(la.sun_on)) * light_pmf(o, n_prev, li, la.n_lights) / R.g_tri_area[li] * t * t
            / max(cos_l, 1.0e-8);
 }
