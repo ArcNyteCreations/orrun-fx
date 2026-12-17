@@ -64,6 +64,7 @@ if ($Acquire) {
     $t0 = Get-Date
     $said = $t0
     while (-not (Test-Path -LiteralPath $Ready)) {
+        if (-not (Get-Process -Id $OwnerPid -ErrorAction SilentlyContinue)) { Write-Host "GPU lock: the job ended while waiting"; exit 0 }
         $waited = ((Get-Date) - $t0).TotalMinutes
         if ($waited -ge $TimeoutMin) {
             Write-Host "::warning::GPU lock: still busy after $TimeoutMin min; going ahead (timings may be off)"

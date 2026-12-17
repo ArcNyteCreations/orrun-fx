@@ -74,13 +74,11 @@ def test_second_job_waits_until_the_first_job_ends(tmp_path):
 
 
 @pytest.mark.skipif(not PWSH, reason="PowerShell runs this on GitHub's Windows and Linux runners")
-def test_without_a_runner_worker_it_goes_ahead(tmp_path):
+def test_a_job_that_ends_while_waiting_stops_waiting(tmp_path):
     env = {**os.environ, "ORRUN_GPU_LOCK": str(tmp_path / "gpu.lock")}
-    r = subprocess.run(
-        [PWSH, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(LOCK), "-Acquire"],
-        env=env,
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
-    assert r.returncode == 0 and "without the lock" in r.stdout, r.stdout + r.stderr
+    gone = subprocess.Popen([sys.executable, "-c", "pass"])
+    gone.wait()  # a worker that already ended: its holder gives up, and so does the wait
+    log = tmp_path / "acquire.log"
+    args = [PWSH, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(LOCK), "-Acquire"]
+    r = _run([*args, "-OwnerPid", str(gone.pid), "-Ready", str(tmp_path / "r")], env, log)
+    assert r.wait(timeout=120) == 0 and "ended while waiting" in log.read_text(), log.read_text()
