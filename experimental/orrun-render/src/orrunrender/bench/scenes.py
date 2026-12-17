@@ -544,14 +544,14 @@ def posed_finger(width: int = 128, height: int = 128, angle: float = 50.0, cell:
     return s, sh, v
 
 
-def live_lights(res: int = 40, sun: bool = True) -> Scene:
+def live_lights(res: int = 40, sun: bool = True, height: int | None = None) -> Scene:
     """Real-time core gate: a U0 field object on a mesh floor by a mesh wall, lit by a point lamp, a rectangle lamp,
     an emissive mesh strip and (``sun``) the sun: field and mesh hits, emissive triangles, lamps and the light cache
     together (tests/test_slang_rt_lights.py)."""
     from .field import u0_bricks
 
-    s = Scene(camera=Camera(position=(1.6, -1.4, 1.0), target=(0.0, 0.0, 0.1), fov_deg=40.0, width=res, height=res),
-              environment=(0.03, 0.035, 0.04), max_bounces=4)
+    s = Scene(camera=Camera(position=(1.6, -1.4, 1.0), target=(0.0, 0.0, 0.1), fov_deg=40.0, width=res,
+                            height=height or res), environment=(0.03, 0.035, 0.04), max_bounces=4)
     s.materials = []
     obj = s.add_material((0.7, 0.55, 0.4))
     floor = s.add_material((0.5, 0.5, 0.5))

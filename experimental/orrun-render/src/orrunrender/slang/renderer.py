@@ -549,9 +549,7 @@ class SlangRenderer:
         for f in scene.fields:
             if scene.materials[f.material].is_emissive:
                 raise ValueError(f"field {f.name}: field surfaces can't be lights yet; use a mesh or a lamp")
-        for m in scene.materials:
-            if m.subsurface > 0 or m.skin is not None:
-                raise ValueError("the Slang FR1 core has no subsurface materials yet (FilmRenderer has)")
+
         if scene.volumes or any(int(getattr(f, "priority", 0)) > 0 for f in scene.fields):
             raise ValueError("the Slang FR1 core has no volumes or hero instances (FilmRenderer has)")
 
@@ -562,6 +560,10 @@ class SlangRenderer:
 
         a = empty_arrays()
         light_arrays(self, scene, self._geo, a)
+        if self.has_sss and scene.fields:  # skin tiles (FR6 float channels) for per-surface skin
+            from .film import FilmRenderer
+
+            FilmRenderer._fields_fr6(self, scene, a, stores, float(getattr(scene, "unit_scale", 1.0)))  # noqa: SLF001
         arrays.update(a)
 
     def _accel(self, scene, st_boxes, stores, mats, lv_boxes) -> None:

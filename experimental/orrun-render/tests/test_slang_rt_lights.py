@@ -92,3 +92,43 @@ def test_moving_frame_holds_the_lamps_light_and_restir_cuts_noise(live):
     assert n_rs < 0.6 * n_pl, (n_rs, n_pl)
     assert d_rs < 0.7 * d_pl, (d_rs, d_pl)
     assert last_rs <= last_pl, (last_rs, last_pl)
+
+
+def test_skin_tiles_by_diffusion_match_the_random_walk():
+    """Biophysical skin per surface (FR6 skin tiles: dark skin over a fair-skin material) on a 7 mm-radius field ball
+    under a white sky: the real-time core's Burley diffusion (diffusion.slang) against film mode's random walk, still
+    and in the moving viewport frame. (Plain subsurface materials whose radius is a sizeable part of the object let
+    light through, which diffusion can't: thin parts render darker live than in film mode.)"""
+    from orrunrender import field_tiles as FT
+    from orrunrender.bench import scenes as S
+    from orrunrender.scene import Camera, Scene
+    from orrunrender.skin import PRESETS
+    from orrunrender.slang import FilmRenderer, SlangRenderer
+    from orrunrender.slang.realtime import RealtimeFrame
+
+    s = Scene(camera=Camera(position=(0, -4, 0), target=(0, 0, 0), fov_deg=30, width=32, height=32),
+              environment=(1.0, 1.0, 1.0), max_bounces=16)
+    s.unit_scale = 0.01
+    m = s.add_material(albedo=(0.8, 0.6, 0.5), skin=PRESETS["fair"])
+    bs = S.field_sphere((0, 0, 0), 0.7, 0.7 / 16)
+    p, n = FT.surface_samples(bs, 1)
+    t = PRESETS["dark"]
+    for name, v in (("skin_epi", (t.melanin, t.eumelanin, t.epidermis_mm)),
+                    ("skin_derm", (t.blood, t.oxygenation, t.scatter))):
+        FT.bake(bs, FT.TileChannel(name, "f16", 8, "skin", v), lambda q, _n, v=v: np.tile(v, (len(q), 1)), p, n)
+    s.add_field("ball", bs, m)
+    with FilmRenderer(s, "vulkan") as f:
+        film = f.render(64, seed=5)
+    with SlangRenderer(s, "vulkan") as r:
+        still = r.render(64, seed=3)
+        rf = RealtimeFrame(r)
+        live = []
+        for k in range(30):  # 392 ball pixels: one denoised frame swings a few percent, their mean doesn't
+            rf.frame()
+            if k >= 10:
+                live.append(rf.linear())
+        live = np.mean(live, 0)
+    ball = film.mean(-1) < 0.99
+    want = film[ball].mean(0)
+    assert np.abs(still[ball].mean(0) / want - 1.0).max() < 0.04, (still[ball].mean(0), want)
+    assert np.abs(live[ball].mean(0) / want - 1.0).max() < 0.05, (live[ball].mean(0), want)

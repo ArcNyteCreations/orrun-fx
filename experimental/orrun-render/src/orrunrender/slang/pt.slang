@@ -18,6 +18,7 @@ import strands;
 import hair;
 import lights;
 import restir;
+import diffusion;
 
 static const float RAY_EPS = 1.0e-4;
 
@@ -243,6 +244,95 @@ bool restir_on(int bounce, int s, int pid, float rough, float trans)
            && (pid < 0 || (rough >= RS_MIN_ROUGH && trans <= 0.0));
 }
 
+// --- subsurface: diffusion to an exit point (diffusion.slang) ------------------------------------------------------
+struct SssExit
+{
+    int ok;
+    float3 y;
+    float3 ng;   // outward geometric normal at y
+    float3 n;    // outward shading normal at y
+    float eps;
+    float3 w;    // profile x albedo / pdf x crossings x boundary (Fresnel in, epidermis in and out)
+};
+
+// From camera-side hit x (outward normals n), along view wo: one probe ray of the profile, a crossing of the same
+// object (field instance inst, or mesh material mat) picked among those it meets.
+// wsign: +1 when the mesh's winding normal is outward at x (-1: inward)
+SssExit sss_exit(float3 x, float3 n, float3 wo, Bssrdf b, int inst, int mat, float ior, float wsign, inout uint rng)
+{
+    SssExit ex;
+    ex.ok = 0;
+    ex.y = x;
+    ex.ng = n;
+    ex.n = n;
+    ex.eps = RAY_EPS;
+    ex.w = float3(0.0);
+    float4 u = float4(randf(rng), randf(rng), randf(rng), randf(rng));
+    Probe p = bssrdf_probe(b, x, n, u);
+    float4 keep_lod = s_lod;
+    s_lod = NO_LOD;  // probes see level 0
+    float3 o = p.o;
+    float left = p.tmax;
+    int count = 0;
+    FieldHit pick = field_miss(0.0);
+    float3 pick_y = x;
+    for (int k = 0; k < PROBE_HITS; k++)
+    {
+        if (left > 0.0)
+        {
+            FieldHit fh = field_trace(o, p.dir, 0.0, left);
+            bool any = fh.inst >= 0 || fh.tri >= 0;
+            bool same = (inst >= 0 && fh.inst == inst) || (mat >= 0 && fh.tri >= 0 && R.g_tris[fh.tri].w == mat);
+            float3 yk = o + p.dir * fh.t;
+            if (same)
+            {
+                count++;
+                if (randf(rng) * float(count) < 1.0)
+                {
+                    pick = fh;
+                    pick_y = yk;
+                }
+            }
+            float step = any ? fh.t + RAY_EPS : left;
+            o = o + p.dir * step;
+            left = left - step;
+        }
+    }
+    s_lod = keep_lod;
+    if (count > 0)
+    {
+        float3 ngy;
+        float3 nsy;
+        if (pick.tri >= 0)
+        {
+            float3 tn = tri_normal(pick.tri) * wsign;  // meshes: winding turned as the entry's
+            ngy = tn;
+            nsy = tn;
+            ex.eps = RAY_EPS;
+        }
+        else
+        {
+            ngy = pick.ng;
+            nsy = pick.normal;
+            ex.eps = min(RAY_EPS, R.g_inst[pick.inst].eps);
+        }
+        float pdf = bssrdf_pdf(b, x, n, pick_y, ngy);
+        if (pdf > 0.0)
+        {
+            float cos_in = max(dot(n, wo), 0.0);
+            float eta = 1.0 / max(ior, 1.01);
+            float sin2 = eta * eta * (1.0 - cos_in * cos_in);
+            float cos_t = sqrt(max(1.0 - sin2, 0.0));
+            ex.ok = 1;
+            ex.y = pick_y;
+            ex.ng = ngy;
+            ex.n = dot(nsy, ngy) > 0.0 ? nsy : ngy;
+            ex.w = bssrdf_eval(b, length(pick_y - x)) / pdf * float(count) * epidermis(b, cos_t);
+        }
+    }
+    return ex;
+}
+
 // --- the path loop --------------------------------------------------------------------------------------------
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -398,9 +488,33 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
             float3 n = valid_shading_normal(ng, -d, ns);
             float3 origin = x + ng * eps;
             int pid = R.g_mat_pidx[m];
+            // subsurface (diffusion.slang): a plain subsurface share, or biophysical skin (per surface from the skin
+            // tiles). Past the camera's hit the viewport takes it as a diffuse surface of the profile's albedo.
+            float4 ska = R.g_mat_ska[m];
+            float3 skb = R.g_mat_skb[m].xyz;
+            if (!tri && skb.z > 0.0)
+            {
+                ska = shade_skin_a(fs, ska);
+                skb = shade_skin_b(fs, skb);
+            }
+            float sss_w = skb.z > 0.0 ? 1.0 : R.g_mat_sss[m].x;
+            Bssrdf bp;
+            if (sss_w > 0.0)
+            {
+                bp = bssrdf_params(albedo, R.g_mat_sss_r[m].xyz, ska, skb);
+                float3 aeff = bp.a * epidermis(bp, 1.0);
+                if (bounce >= 1 && RT.on == 1)
+                {
+                    albedo = albedo * (1.0 - sss_w) + aeff * sss_w;
+                    sss_w = 0.0;
+                }
+                else if (bounce == 0 && s == 0)
+                    gbuffer_write(pix, x, n, albedo * (1.0 - sss_w) + aeff * sss_w, tri ? -1 : h.inst, tri ? 0 : h.lvl);
+            }
             // FR4 real-time frame (RT.on): the G-buffer at the first hit; past it, a diffuse-enough surface gives
             // its cached light and the path ends (glossy, metal and glass trace on, so reflections stay exact)
-            if (bounce == 0 && s == 0) gbuffer_write(pix, x, n, albedo, tri ? -1 : h.inst, tri ? 0 : h.lvl);
+            if (bounce == 0 && s == 0 && sss_w <= 0.0) gbuffer_write(pix, x, n, albedo, tri ? -1 : h.inst, tri ? 0 : h.lvl);
+            bool lamb_exit = false;  // a subsurface exit: lit as a Lambert surface of colour 1 (film mode's ST_LAMB)
             if (bounce >= 1 && RT.on == 1 && !tri)
             {
                 float3 dif = albedo;
@@ -429,9 +543,9 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                     pm.metallic = rmv.y;
                 }
                 int back = dot(nsm, d) > 0.0 ? 1 : 0;
-                Closures cl = closures_setup(pm, c4(albedo), R.g_p_spec[pid], R.g_p_coat[pid], R.g_p_sheen[pid], 0.0, n, -d, back);
+                Closures cl = closures_setup(pm, c4(albedo), R.g_p_spec[pid], R.g_p_coat[pid], R.g_p_sheen[pid], sss_w, n, -d, back);
                 float3 n_pick = pm.transmission > 0.0 ? float3(0.0) : n;
-                bool rs = restir_on(bounce, s, pid, pm.roughness, pm.transmission);
+                bool rs = sss_w <= 0.0 && restir_on(bounce, s, pid, pm.roughness, pm.transmission);
                 if (rs)
                     restir_pixel(pix, rs_surf(x, n, -d, albedo, m, pm.roughness, pm.metallic, back), ng, eps, m,
                                  pm.roughness, pm.metallic, back, rng);
@@ -458,27 +572,46 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                     if (R.g_ao == 1) beta = beta * shade_occlusion(fs);
                 }
                 beta = beta * bs.w.xyz;
-                if (bs.sss == 1) break;  // no subsurface here yet
-                pdf_bsdf = bs.pdf;
-                n_prev = n_pick;
-                p_sun_prev = rs ? 1.0 : ps_now;
-                tri_off = rs;
-                if (bounce >= 3)
+                if (bs.sss == 0)
                 {
-                    float p = min(max(beta.x, max(beta.y, beta.z)), 0.95);
-                    if (randf(rng) >= p) break;
-                    beta = beta / p;
+                    pdf_bsdf = bs.pdf;
+                    n_prev = n_pick;
+                    p_sun_prev = rs ? 1.0 : ps_now;
+                    tri_off = rs;
+                    if (bounce >= 3)
+                    {
+                        float p = min(max(beta.x, max(beta.y, beta.z)), 0.95);
+                        if (randf(rng) >= p) break;
+                        beta = beta / p;
+                    }
+                    o = bs.refract == 1 ? x - ng * eps : origin;
+                    d = bs.wo;
+                    continue;
                 }
-                o = bs.refract == 1 ? x - ng * eps : origin;
-                d = bs.wo;
-                continue;
+                lamb_exit = true;  // the subsurface lobe: diffusion to an exit point below
+            }
+            else if (sss_w > 0.0 && ub.z < sss_w)
+                lamb_exit = true;
+            if (lamb_exit)
+            {
+                SssExit ex = sss_exit(x, n, -d, bp, tri ? -1 : h.inst, tri ? m : -1, R.g_mat_sss[m].y, flip ? -1.0 : 1.0, rng);
+                if (ex.ok == 0) break;
+                beta = beta * ex.w;
+                x = ex.y;
+                ng = ex.ng;
+                n = ex.n;
+                eps = ex.eps;
+                origin = x + ng * eps;
+                albedo = float3(1.0);
+                ul = float4(randf(rng), randf(rng), randf(rng), randf(rng));
+                ub = float4(randf(rng), randf(rng), randf(rng), randf(rng));
             }
             // FR4 (N3c) glued ratio estimator at the camera's hit: direct light = the cache's shadowed / unshadowed
             // ratio here x a few unshadowed sun samples (no shadow ray), plus the cached indirect light; the path ends.
             // Emissive triangles and lamps: one light-tree sample with its shadow ray (the path ends: no MIS).
-            bool rs = restir_on(bounce, s, -1, 1.0, 0.0);
+            bool rs = !lamb_exit && restir_on(bounce, s, -1, 1.0, 0.0);
             if (rs) restir_pixel(pix, rs_surf(x, n, -d, albedo, m, 1.0, 0.0, 0), ng, eps, m, 1.0, 0.0, 0, rng);
-            if (bounce == 0 && RT.on == 1 && !tri)
+            if (bounce == 0 && RT.on == 1 && !tri && !lamb_exit)
             {
                 FieldRead cr = camera_read(h.inst, h.b, h.p, h.nl, h.ng, d);
                 if (cr.w > 0.0)
