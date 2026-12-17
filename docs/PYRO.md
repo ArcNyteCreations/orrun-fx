@@ -71,8 +71,9 @@ Pyro Preset nodes (v3) cap flames at 1200 K above the air (measured 1300-1500 K;
 ### Flow-map air motion and vortex ring gates
 
 A one-step back-trace (MacCormack) blurs the air's own motion a little every step, so swirls, wakes and vortex
-rings fade within a few voxels of travel. Gas Domain version 4 and Pyro Preset version 4 carry it along **flow
-maps** instead (`velocity_advection: flow_map`; Leapfrog Flow Maps, Sun et al., SIGGRAPH 2025, reimplemented from
+rings fade within a few voxels of travel. Gas Domain version 4 can carry it along **flow maps** instead
+(`velocity_advection: flow_map`, opt-in and experimental: it fails two 4090 gates, below; the default stays
+`maccormack`; Leapfrog Flow Maps, Sun et al., SIGGRAPH 2025, reimplemented from
 the paper and its MIT reference code in `gas/vk.py` `_step_flow_map` / `_fm_reinit` and `gas.slang`
 `gas_fm_pull`):
 
@@ -113,7 +114,20 @@ At R/dx 8 the cores (a = 1.6 dx) blur while one ring passes through the other, s
 16 only, in a box that moves with the pair (a wind of -1.6 ring speeds).
 
 The 4090 gate (`python -m orrunfx.gas.ring_gate --full`: speed at R/dx 24, leapfrogging at R/dx 16) and the plume
-gate with flow maps run from `src/orrunfx/gas/flow_map_gate_gpu.py`: RESULT_4090.
+gate with flow maps run from `src/orrunfx/gas/flow_map_gate_gpu.py`. 4090 run 50103003692 and RTX 4080 re-run
+50167153023 (2026-12-17):
+
+| Gate | Flow maps | MacCormack | Want |
+|---|---|---|---|
+| Ring speed / Saffman, R/dx 24 | 0.968 / 0.963 (pass) | 0.814 / 0.772 | within 10% |
+| Leapfrog passes, R/dx 16 | 1 | 3-4 (recorded) | >= 3 |
+| Leapfrog passes, R/dx 24 | 2 | - | >= 3 |
+| Plume, dx 0.012 (D*/dx 10) | blows up (device out of memory) | not run | plume gates |
+
+Open (later phase): the cores of leapfrogging rings fatten from 0.19 R to 0.36 R within one pass and the pair
+merges (more steps per map or no BFECC clamp don't change it; finer grids help a little), and the plume blows
+up at fine grids even with steps under Courant 1.5 (`FM_COURANT` splits longer ones; at Courant ~3.5 it blew up
+on the CPU too). Flow maps stay opt-in until both pass.
 
 ## How it works
 

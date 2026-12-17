@@ -1301,7 +1301,7 @@
    "subgrid": "deardorff",
    "turbulence": 0.0,
    "turbulence_size": 0.25,
-   "velocity_advection": "flow_map",
+   "velocity_advection": "maccormack",
    "vorticity": 0.3,
    "voxel_size": 0.05,
    "wind": [
@@ -2043,23 +2043,6 @@
   }
  },
  "pyro_preset@3": {
-  "inputs": [],
-  "outputs": [
-   "objects"
-  ],
-  "params": {
-   "attach_to": "",
-   "detail": 1.0,
-   "position": [
-    0.0,
-    0.0,
-    0.0
-   ],
-   "preset": "campfire",
-   "scale": 1.0
-  }
- },
- "pyro_preset@4": {
   "inputs": [],
   "outputs": [
    "objects"

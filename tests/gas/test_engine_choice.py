@@ -28,7 +28,7 @@ def test_old_files_keep_warp_until_upgraded():
     e.upgrade_node("box")
     assert [d.engine for d in e.scene.gas_domains] == ["simkit"]
     assert e.get_node("box")["version"] == 4
-    assert [d.velocity_advection for d in e.scene.gas_domains] == ["flow_map"]
+    assert [d.velocity_advection for d in e.scene.gas_domains] == ["maccormack"]  # flow maps are opt-in
 
 
 def test_new_domains_run_on_simkit():
@@ -72,13 +72,13 @@ def test_a_scene_without_a_graph_keeps_its_warp_domain():
 
 
 def test_flow_map_domains_fall_back_to_maccormack_without_vulkan(monkeypatch, capsys):
-    """A version 4 domain (flow maps) on a machine with no Vulkan device runs on the Warp twin with MacCormack
+    """A version 4 domain set to flow maps on a machine with no Vulkan device runs on the Warp twin with MacCormack
     velocity and says so."""
     from orrunfx.solvers import gas as gas_solver
 
     monkeypatch.setattr(gas_solver, "_sims_vulkan", lambda: False)
     e = Engine()
-    e.create_object(kind="gas_domain", name="air", lo=[0, 0, 0], hi=[1, 1, 1])
+    e.create_object(kind="gas_domain", name="air", lo=[0, 0, 0], hi=[1, 1, 1], velocity_advection="flow_map")
     assert [d.velocity_advection for d in e.scene.gas_domains] == ["flow_map"]
     e.step(frames=1)
     solver = e.sim.solvers["gas"]
