@@ -45,7 +45,9 @@ into the InsideOut extension zip).
 The Slang renderer (`orrunrender.slang`, `experimental/orrun-render`) and the sims' GPU kit (`orrunfx.simkit`) run on
 SlangPy (above) on Vulkan; the Vulkan
 driver comes with the graphics driver, and Mesa lavapipe (`mesa-lavapipe` above on Windows) is the software
-fallback. It goes into `orrunfx.exe` with the renderer.
+fallback. It goes into `orrunfx.exe` with the renderer. The installer CI (`windows-app.yml`, a runner with no GPU)
+proves the fallback in the built app: the self-test's `simkit`, `render` (a picture through `render_picture`,
+`app/vk/render_check.py`) and `window` (the Vulkan viewport is picked) checks must run on the bundled lavapipe.
 
 Compiled into Orrun FX's own core, so not in the list: the Rust crates of the compiled core
 (`native/orrunfx-core`: PyO3, rayon, crc32fast, serde_json and sha2, MIT or Apache-2.0; rust-numpy, BSD-2-Clause; zstd, MIT, with the zstd C library, BSD-3-Clause). They are built into

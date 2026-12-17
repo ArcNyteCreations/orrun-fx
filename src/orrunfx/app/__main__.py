@@ -147,9 +147,19 @@ def self_test(report_path: str) -> int:
         app.processEvents()
         n = len(w.node_view.items_by_id)
         pc = [[c.state, c.text] for c in w.pc_checks()]  # the start screen's "This PC" lines (no-GPU message)
+        # which viewport make_viewport chose (VulkanViewport on a GPU or the bundled lavapipe, else GL, else dots)
+        # and the Vulkan device it would draw on
+        try:
+            from ..core import vulkan_backend
+
+            vk = vulkan_backend.pick()
+            graphics = {"kind": vk.kind, "adapter": vk.adapter}
+        except Exception as e:  # noqa: BLE001 - no SlangPy
+            graphics = {"kind": "none", "adapter": "", "error": str(e)}
+        viewport = type(w.viewport).__name__
         w.close()
         app.processEvents()
-        return {"window": True, "nodes": n, "pc_checks": pc}
+        return {"window": True, "nodes": n, "pc_checks": pc, "viewport": viewport, "graphics": graphics}
 
     def self_contained():
         """The installed app runs on its own: every loaded module comes from the app folder, not from a Python,
@@ -239,6 +249,25 @@ def self_test(report_path: str) -> int:
                 return {"skipped": str(e)}
             raise
 
+    def render():
+        """A picture through the app's one off-screen render call (orrunrender.slang.render_picture) on the
+        render device the app picks: hardware Vulkan, else the bundled lavapipe. A sphere of bricks under a sun:
+        the sphere covers the disc it should and is lit on the sun's side (rc.1: pictures on PCs with no GPU)."""
+        import importlib.util
+
+        if importlib.util.find_spec("slangpy") is None or importlib.util.find_spec("orrunrender") is None:
+            return {"skipped": "slangpy or orrunrender is not installed"}
+        from ..core.vulkan_backend import ELEVATED
+        from .vk.render_check import run
+
+        try:
+            return run()
+        except RuntimeError as e:
+            # same rule as simkit: a dev checkout with no Vulkan, or the elevated CI process (checked again below it)
+            if "no GPU device" in str(e) and (not getattr(sys, "frozen", False) or ELEVATED in str(e)):
+                return {"skipped": str(e)}
+            raise
+
     def components():
         """The manifest loads, the installer shipped every bundled component, and installed ones load."""
         from ..components import load, status
@@ -264,6 +293,7 @@ def self_test(report_path: str) -> int:
     check("simulate_gpu", simulate_gpu)
     check("character", character)
     check("simkit", simkit)
+    check("render", render)
     check("window", window)
     check("self_contained", self_contained)  # last: after every other check has loaded what it needs
     report["ok"] = ok

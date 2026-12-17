@@ -129,7 +129,7 @@ jobs:
           $r | ConvertTo-Json -Depth 5
           if (-not $r.ok) { throw "built app failed its self-test" }
           if ($r.version -ne "${{ steps.v.outputs.app }}") { throw "the built app says version $($r.version), not ${{ steps.v.outputs.app }}" }
-      - name: Self-test again with the bundled lavapipe registered (sims' GPU kit on the CPU)
+      - name: Self-test again with the bundled lavapipe registered (sims' GPU kit, pictures and viewport on the CPU)
         # The runner is elevated with UAC off (runas /trustlevel can't drop it), and the Vulkan loader ignores the
         # app's VK_ADD_DRIVER_FILES in elevated processes, so the step above skips "simkit". Here the same bundled
         # lavapipe and Vulkan loader are named in the registry (the loader's system list, read even when elevated),
@@ -145,6 +145,15 @@ jobs:
             $r = Get-Content selftest-lavapipe.json | ConvertFrom-Json
             $r.checks.simkit | ConvertTo-Json -Depth 5
             if (-not $r.checks.simkit.ok -or $r.checks.simkit.result.skipped) { throw "simkit did not run on the bundled lavapipe" }
+            # rc.1: a PC with no GPU still gets pictures (render_picture, the app's one off-screen render call) and
+            # the Vulkan viewport, both on the bundled lavapipe (this runner has no GPU)
+            $r.checks.render | ConvertTo-Json -Depth 5
+            $w = $r.checks.window.result
+            @{ viewport = $w.viewport; graphics = $w.graphics; pc_checks = $w.pc_checks } | ConvertTo-Json -Depth 5
+            if (-not $r.checks.render.ok -or $r.checks.render.result.skipped) { throw "no picture on the bundled lavapipe" }
+            if ($r.checks.render.result.adapter -notmatch "llvmpipe|lavapipe") { throw "the picture ran on $($r.checks.render.result.adapter), not the bundled lavapipe" }
+            if ($w.graphics.kind -ne "lavapipe" -or $w.viewport -ne "VulkanViewport") { throw "the app did not pick the Vulkan viewport on the bundled lavapipe: $($w.viewport), $($w.graphics.kind)" }
+            if (-not ($w.pc_checks | Where-Object { $_[1] -like "No Vulkan GPU. You can carry on*" })) { throw "the start screen does not say pictures are drawn on the CPU" }
           } finally { Remove-ItemProperty -Path $key -Name $icd -ErrorAction SilentlyContinue }
       - name: Inno Setup
         shell: pwsh
