@@ -34,6 +34,8 @@ static int g_relief_on = 1;
 static float g_fp0 = 0.0;
 static float g_fpk = -1.0;
 static float g_relief_skip = 1.0e30;
+static int g_relief_steps = RECIPE_STEPS;  // march steps and bisections per cell (subsurface steps need fewer)
+static int g_relief_bisect = 16;
 static int g_relief_lod = 0;  // 1: ridges and creases only (no pores, no microrelief): rays that only need the furrows
 float relief_fp(float t) { return g_fp0 + t * (g_fpk < 0.0 ? R.g_px_angle / R.g_mm_unit : g_fpk); }
 // Neural texture tier (ntc.slang): 0 = off (texel tiles only), 1 = MLP in plain loops, 2 = on cooperative vectors.
@@ -1697,11 +1699,11 @@ BrickHit relief_cell(int inst, int b, int3 cell, float3 o, float3 d, float t, fl
 
     float dl = length(d);
     // the minimum step also covers the whole chord in RECIPE_STEPS (a grazing ray never stops short)
-    float mstep = max(RECIPE_MIN_STEP, (t_exit - t) * dl / float(RECIPE_STEPS - 1));
+    float mstep = max(RECIPE_MIN_STEP, (t_exit - t) * dl / float(g_relief_steps - 1));
     float s0 = t;
     float3 p0 = o + d * s0;
     float g0 = tri(c000, c100, c010, c110, c001, c101, c011, c111, p0 - cf) - recipe_h_at(ii, b, ra, p0, relief_fp(s0)) * kh;
-    for (int it = 0; it < RECIPE_STEPS; it++)
+    for (int it = 0; it < g_relief_steps; it++)
     {
         if (s0 >= t_exit) break;
         float s1 = min(s0 + max(abs(g0) / (1.0 + dh.y), mstep) / dl, t_exit);
@@ -1712,7 +1714,7 @@ BrickHit relief_cell(int inst, int b, int3 cell, float3 o, float3 d, float t, fl
             float lo = s0;
             float hi = s1;
             float glo = g0;
-            for (int k = 0; k < 16; k++)
+            for (int k = 0; k < g_relief_bisect; k++)
             {
                 float mid = 0.5 * (lo + hi);
                 float3 pm = o + d * mid;
