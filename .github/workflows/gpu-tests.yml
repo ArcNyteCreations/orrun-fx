@@ -160,7 +160,8 @@ jobs:
           fi
           if [ "$FORCE_CLOUD" = "true" ] || { [ "$IS_PR" = true ] && [ "$parts" -gt 1 ]; }; then
             # a PR run that is worth splitting goes to pods even when Obelisk is free: a thread waits on it
-            target=$([ -n "$RUNPOD_API_KEY" ] && echo cloud || echo none)
+            # ...unless RunPod has no credit (it refuses pods with HTTP 402): then the PC's 4090, one part
+            target=$([ -n "$RUNPOD_API_KEY" ] && [ "$(python -m orrunfx.cloud.runpod funded)" = yes ] && echo cloud || echo none)
             [ "$target" = none ] && target=$(python -m orrunfx.cloud.runpod pick --repo "${{ github.repository }}" --local-label local-gpu --kind short)
           else
             target=$(python -m orrunfx.cloud.runpod pick --repo "${{ github.repository }}" --local-label local-gpu --kind short)
@@ -293,6 +294,10 @@ jobs:
             "$VPY" -m pip install -q -e ./packages/splatchar -e ".[dev]"
           fi
           echo "VPY=$VPY" >> "$GITHUB_ENV"
+      - name: GPU lock (one GPU job at a time on the PC; its two runners share one 4090)
+        if: runner.os == 'Windows'
+        timeout-minutes: 25
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File packaging/runners/gpu-lock.ps1 -Acquire -TimeoutMin 20
       - name: Warp sees the GPU
         run: |
           "$VPY" -c "import warp as wp; wp.init(); assert wp.is_cuda_available(), 'no CUDA device'; print(wp.get_cuda_device())"

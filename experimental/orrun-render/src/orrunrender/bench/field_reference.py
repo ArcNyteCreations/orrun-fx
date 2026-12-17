@@ -177,7 +177,7 @@ def _png(path: Path, img: np.ndarray) -> None:
 def run(store_path: str, gltf: str, out: str, res: int = 512, spp: int = 256, cycles_spp: int | None = None,
         views=("wide", "mid", "close"), device: str | None = None, cycles_device: str = "CPU",
         noise_floor: bool = True, seed: int = 1) -> dict:
-    from .. import aov  # noqa: PLC0415
+    from ..slang.aov import render_layers  # noqa: PLC0415
     from . import cycles  # noqa: PLC0415
 
     outp = Path(out)
@@ -195,7 +195,7 @@ def run(store_path: str, gltf: str, out: str, res: int = 512, spp: int = 256, cy
         t_cy = time.perf_counter() - t0
         add_store(s, store, mat)
         t0 = time.perf_counter()
-        lay = aov.render_layers(s, spp, seed=seed, device=device)
+        lay = render_layers(s, spp, seed=seed)
         t_or = time.perf_counter() - t0
         test = lay["Combined"][..., :3]
         mask = edge_mask(lay["Normal"], lay["Depth"][..., 0] if lay["Depth"].ndim == 3 else lay["Depth"])

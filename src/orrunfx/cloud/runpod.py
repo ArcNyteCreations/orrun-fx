@@ -156,12 +156,44 @@ class RunPodClient:
     def get_pod(self, pod_id: str) -> dict[str, Any]:
         return self._call("GET", f"/pods/{pod_id}")[1]
 
+    def balance(self) -> float | None:
+        """The account's balance in USD (GET /billing/balance), or None when it can't be read (a key without
+        billing:read, an organisation without billing, a postpaid account, a network error)."""
+        try:
+            _, data = self._call("GET", "/billing/balance")
+        except (RunPodError, OSError, ValueError):
+            return None
+        if str(data.get("billingMode", "")).upper() == "POSTPAID":
+            return None  # invoiced: a low balance never stops pods
+        amount = data.get("balanceAmount")
+        return float(amount) if isinstance(amount, (int, float)) else None
+
     def terminate_pod(self, pod_id: str) -> bool:
         """Terminate a pod. Returns False if it was already gone."""
         status, _ = self._call(
             "POST", f"/pods/{pod_id}/action", {"action": "terminate"}, ok=(200, 204, 404, 409)
         )
         return status in (200, 204)
+
+
+# A prepaid account below this can't start a pod for long (a 4090 is ~$0.7/h): RunPod answers HTTP 402 "balance too
+# low", and every GPU job sent there failed at "start" (2026-12-16/17) while the PC's 4090 sat free.
+MIN_BALANCE_USD = 1.0
+
+
+def cloud_funded(api_key: str, transport: Transport | None = None) -> bool:
+    """False only when RunPod says the balance is below MIN_BALANCE_USD; True when it can't tell (old behaviour)."""
+    if not api_key:
+        return False
+    client = RunPodClient(api_key) if transport is None else RunPodClient(api_key, transport=transport)
+    bal = client.balance()
+    if bal is None:
+        return True
+    if bal < MIN_BALANCE_USD:
+        print(f"::warning::RunPod balance is ${bal:.2f}: GPU jobs use the PC's 4090 until it is topped up",
+              file=sys.stderr)
+        return False
+    return True
 
 
 def runner_pod_spec(
@@ -557,6 +589,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--repo", required=True)
     c.add_argument("--label", default="pc-ci")
     c.add_argument("--fallback", default="windows-latest")
+    sub.add_parser("funded", help="print yes if RunPod can start pods (balance unknown counts as yes), else no")
     t = sub.add_parser("terminate", help="terminate a pod (no error if already gone)")
     t.add_argument("pod_id")
     a = p.parse_args(argv)
@@ -566,6 +599,10 @@ def main(argv: list[str] | None = None) -> int:
         ok = wait_for(lambda: github_runner_online(a.repo, a.label, pat), a.timeout)
         print("runner online" if ok else "runner did not come online in time", file=sys.stderr)
         return 0 if ok else 1
+
+    if a.cmd == "funded":
+        print("yes" if cloud_funded(os.environ.get("RUNPOD_API_KEY", "")) else "no")
+        return 0
 
     if a.cmd == "pick":
         if a.render_minutes is not None:
@@ -581,6 +618,11 @@ def main(argv: list[str] | None = None) -> int:
             except (RunPodError, OSError) as exc:
                 print(f"::warning::could not read the job queue ({exc}); assuming it is empty", file=sys.stderr)
         cloud_ready = bool(pat) and bool(os.environ.get("RUNPOD_API_KEY"))
+        if cloud_ready and not cloud_funded(os.environ["RUNPOD_API_KEY"]):
+            # no credit: wait for the 4090 like a long job rather than start a pod RunPod will refuse
+            cloud_ready = False
+            a.kind = "long"
+            online = online or (bool(pat) and local_runner_online(a.repo, a.local_label, pat))
         if a.kind == "short" and cloud_ready and retried_run():
             # a re-run: the CI doctor moved it off an Obelisk that ran nothing, or Obelisk dropped it (power cut,
             # lost runner). Don't send it back there (2026-12-16).
