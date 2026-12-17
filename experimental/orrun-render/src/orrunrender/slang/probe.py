@@ -32,7 +32,12 @@ class Probe:
         self.kinds = np.zeros(0, np.int32)
         self.kernel = self.r.dev.create_compute_kernel(self.r.load_program("probe.slang", ["probe_main"]))
 
-    def trace(self, origins, dirs, tmin: float = 0.0, tmax: float = 1.0e30):
+    def blocked(self, origins, dirs, tmin: float = 0.0, tmax: float = 1.0e30) -> np.ndarray:
+        """The shadow query film mode's transmittance makes: True where something lies in (tmin, tmax)."""
+        self.trace(origins, dirs, tmin, tmax, shadow=True)
+        return self.kinds != 0
+
+    def trace(self, origins, dirs, tmin: float = 0.0, tmax: float = 1.0e30, shadow: bool = False):
         dev = self.r.dev
         o, d = _f4(origins), _f4(dirs)
         n = len(o)
@@ -46,7 +51,7 @@ class Probe:
         with enc.begin_compute_pass() as pe:
             cur = spy.ShaderCursor(pe.bind_pipeline(self.kernel.pipeline))
             cur["R"] = self.r.res
-            cur["g_probe"] = {"n": n, "tmin": float(tmin), "tmax": float(tmax), "pad": 0}
+            cur["g_probe"] = {"n": n, "tmin": float(tmin), "tmax": float(tmax), "shadow": int(bool(shadow))}
             for k, v in bufs.items():
                 cur["P"][k] = v
             pe.dispatch([DISPATCH_W, (n + DISPATCH_W - 1) // DISPATCH_W, 1])

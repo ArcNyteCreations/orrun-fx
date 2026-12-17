@@ -1,0 +1,1134 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Smoke, fire and other gases on the sims' Vulkan device: the Slang port of orrunfx/gas (Warp), kernel for kernel
+// (gas/ops.py, sources.py, combustion.py, pressure.py, coupling.py, burning.py). The Warp engine stays as the
+// reference twin until the off-Warp plan retires it; docs/PYRO.md describes the method.
+//
+// Grid: 8^3 voxel tiles (an OpenVDB leaf each); voxel (i, j, k) of slot s sits at s * 512 + (i&7) * 64 + (j&7) * 8
+// + (k&7). A flat map over the box round the active tiles gives each tile's slot (-1 inactive). Velocity is
+// staggered (u on a voxel's low x face ...). Every kernel gathers, never scatters, so results repeat bit for bit;
+// the reductions (dot products, maxima) run in a fixed tree order.
+//
+// Calls: each dispatch gets its own 256-byte argument record (Args) in an arena the host fills per recording, so a
+// kernel takes one push constant {grid, args}. Iterative work (conjugate gradients) is guarded by a flag on the
+// GPU: once converged every later kernel of the block returns at once, so the host records blocks of iterations
+// and submits them until the flag is up, reading back four bytes.
+import grid;
+import rand;
+import noise;
+import bricks;
+
+static const int AIR = 0, FLUID = 1, SOLID = 2;
+
+struct Grid
+{
+    int* tile_map;      // slot per tile over the box [mdx, mdy, mdz] from tile (mlx, mly, mlz), or -1
+    int* slot_coord;    // 3 ints per slot: its tile coordinate
+    int* active;        // the active slots, in domain order
+    int mlx, mly, mlz, mdx, mdy, mdz;
+    int nx, ny, nz, closed, n_active, pad0;
+    float ox, oy, oz, dx, inv_dx, wx, wy, wz;
+};
+
+struct Args
+{
+    float* p[16];       // fields and buffers (cast as needed)
+    float s[16];        // float arguments
+    int i[16];          // int arguments
+    Grid* g2;           // a second grid (multigrid: the coarse level)
+    int* flag;          // 0 = run; non-zero = this block is done (converged), return at once
+    int* it;            // iteration counter of a guarded block
+    float* sc;          // scalars of a solve (dot products, step sizes, residuals)
+};
+
+struct Push
+{
+    Grid* g;
+    Args* a;
+};
+[[vk::push_constant]] ConstantBuffer<Push> pc;
+
+// ---------------------------------------------------------------------------------------------------------------
+// grid access (gas/grid.py)
+float wlerp(float a, float b, float t) { return a * (1.0 - t) + b * t; }  // wp.lerp
+
+float3 wind(Grid* g) { return float3(g.wx, g.wy, g.wz); }
+float3 origin(Grid* g) { return float3(g.ox, g.oy, g.oz); }
+
+bool voxel_of(Grid* g, uint t, out int n, out int3 ijk)
+{
+    n = 0;
+    ijk = int3(0);
+    if (t >= uint(g.n_active) * 512u) return false;
+    int slot = g.active[t / 512u];
+    int local = int(t % 512u);
+    int3 tc = int3(g.slot_coord[3 * slot], g.slot_coord[3 * slot + 1], g.slot_coord[3 * slot + 2]);
+    ijk = tc * 8 + int3(local >> 6, (local >> 3) & 7, local & 7);
+    n = slot * 512 + local;
+    return true;
+}
+
+int index(Grid* g, int i, int j, int k)
+{
+    if (i < 0 || j < 0 || k < 0 || i >= g.nx || j >= g.ny || k >= g.nz) return -1;
+    int tx = (i >> 3) - g.mlx;
+    int ty = (j >> 3) - g.mly;
+    int tz = (k >> 3) - g.mlz;
+    if (tx < 0 || ty < 0 || tz < 0 || tx >= g.mdx || ty >= g.mdy || tz >= g.mdz) return -1;
+    int s = g.tile_map[(tx * g.mdy + ty) * g.mdz + tz];
+    if (s < 0) return -1;
+    return s * 512 + ((i & 7) << 6) + ((j & 7) << 3) + (k & 7);
+}
+int index(Grid* g, int3 c) { return index(g, c.x, c.y, c.z); }
+
+int outside_kind(Grid* g, int i, int j, int k)
+{
+    if (i < 0 && (g.closed & 1) != 0) return 2;
+    if (i >= g.nx && (g.closed & 2) != 0) return 2;
+    if (j < 0 && (g.closed & 4) != 0) return 2;
+    if (j >= g.ny && (g.closed & 8) != 0) return 2;
+    if (k < 0 && (g.closed & 16) != 0) return 2;
+    if (k >= g.nz && (g.closed & 32) != 0) return 2;
+    return 0;
+}
+
+int kind_at(Grid* g, int* kind, int i, int j, int k)
+{
+    if (i < 0 || j < 0 || k < 0 || i >= g.nx || j >= g.ny || k >= g.nz) return outside_kind(g, i, j, k);
+    int n = index(g, i, j, k);
+    if (n < 0) return 0;
+    return kind[n];
+}
+
+float value(Grid* g, float* f, int i, int j, int k)
+{
+    int n = index(g, i, j, k);
+    if (n < 0) return 0.0;
+    return f[n];
+}
+
+static const float3 CELL = float3(0.5, 0.5, 0.5);
+static const float3 FACE_X = float3(0.0, 0.5, 0.5);
+static const float3 FACE_Y = float3(0.5, 0.0, 0.5);
+static const float3 FACE_Z = float3(0.5, 0.5, 0.0);
+
+float sample(Grid* g, float* f, float3 p, float3 offset)
+{
+    float3 q = (p - origin(g)) * g.inv_dx - offset;
+    float3 fl = floor(q);
+    float3 t = q - fl;
+    int i = int(fl.x), j = int(fl.y), k = int(fl.z);
+    float c000 = value(g, f, i, j, k);
+    float c100 = value(g, f, i + 1, j, k);
+    float c010 = value(g, f, i, j + 1, k);
+    float c110 = value(g, f, i + 1, j + 1, k);
+    float c001 = value(g, f, i, j, k + 1);
+    float c101 = value(g, f, i + 1, j, k + 1);
+    float c011 = value(g, f, i, j + 1, k + 1);
+    float c111 = value(g, f, i + 1, j + 1, k + 1);
+    float c00 = wlerp(c000, c100, t.x);
+    float c10 = wlerp(c010, c110, t.x);
+    float c01 = wlerp(c001, c101, t.x);
+    float c11 = wlerp(c011, c111, t.x);
+    return wlerp(wlerp(c00, c10, t.y), wlerp(c01, c11, t.y), t.z);
+}
+
+float2 sample_range(Grid* g, float* f, float3 p, float3 offset)
+{
+    float3 q = (p - origin(g)) * g.inv_dx - offset;
+    int i = int(floor(q.x)), j = int(floor(q.y)), k = int(floor(q.z));
+    float lo = 1.0e30, hi = -1.0e30;
+    for (int a = 0; a < 2; a++)
+        for (int b = 0; b < 2; b++)
+            for (int c = 0; c < 2; c++)
+            {
+                float v = value(g, f, i + a, j + b, k + c);
+                lo = min(lo, v);
+                hi = max(hi, v);
+            }
+    return float2(lo, hi);
+}
+
+float3 velocity(Grid* g, float* u, float* v, float* w, float3 p)
+{
+    return float3(sample(g, u, p, FACE_X), sample(g, v, p, FACE_Y), sample(g, w, p, FACE_Z)) + wind(g);
+}
+
+float3 cell_centre(Grid* g, int i, int j, int k) { return origin(g) + float3(float(i) + 0.5, float(j) + 0.5, float(k) + 0.5) * g.dx; }
+
+float3 face_centre(Grid* g, int axis, int i, int j, int k)
+{
+    float3 c = cell_centre(g, i, j, k);
+    if (axis == 0) c.x -= 0.5 * g.dx;
+    else if (axis == 1) c.y -= 0.5 * g.dx;
+    else c.z -= 0.5 * g.dx;
+    return c;
+}
+
+float3 offset_of(int axis) { return axis == 0 ? FACE_X : (axis == 1 ? FACE_Y : (axis == 2 ? FACE_Z : CELL)); }
+float3 point_of(Grid* g, int axis, int i, int j, int k) { return axis < 3 ? face_centre(g, axis, i, j, k) : cell_centre(g, i, j, k); }
+
+uint tid(uint3 gid, uint3 lt) { return thread_flat(gid, lt, 64); }
+
+#define VOXEL(G) int n; int3 c; if (!voxel_of(G, tid(gid, lt), n, c)) return; int i = c.x, j = c.y, k = c.z;
+#define ENTRY [shader("compute")][numthreads(64, 1, 1)]
+#define GUARD if (A.flag[0] != 0) return;
+
+// ---------------------------------------------------------------------------------------------------------------
+// basics
+ENTRY void gas_zero_slots(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0 = int slots, p1 = field (any 32-bit type), i0 = slot count
+    Args* A = pc.a;
+    uint t = tid(gid, lt);
+    if (t >= uint(A.i[0]) * 512u) return;
+    int s = ((int*)A.p[0])[t / 512u];
+    ((uint*)A.p[1])[s * 512 + int(t % 512u)] = 0u;
+}
+
+ENTRY void gas_copy(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    Args* A = pc.a; Grid* g = pc.g;
+    GUARD
+    VOXEL(g)
+    ((uint*)A.p[1])[n] = ((uint*)A.p[0])[n];
+}
+
+ENTRY void gas_fill(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    Args* A = pc.a; Grid* g = pc.g;
+    GUARD
+    VOXEL(g)
+    A.p[0][n] = A.s[0];
+}
+
+ENTRY void gas_scale(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)  // k_dissipate
+{
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    A.p[0][n] = A.p[0][n] * A.s[0];
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// advection (ops.py)
+float3 backtrace(Grid* g, float* u, float* v, float* w, float3 p, float dt)
+{
+    float3 v0 = velocity(g, u, v, w, p);
+    float3 mid = p - 0.5 * dt * v0;
+    float3 v1 = velocity(g, u, v, w, mid);
+    return p - dt * v1;
+}
+
+ENTRY void gas_advect(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0..2 u v w, p3 src, p4 dst; s0 dt; i0 axis
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    int axis = A.i[0];
+    float3 p = point_of(g, axis, i, j, k);
+    A.p[4][n] = sample(g, A.p[3], backtrace(g, A.p[0], A.p[1], A.p[2], p, A.s[0]), offset_of(axis));
+}
+
+ENTRY void gas_maccormack(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0..2 u v w, p3 orig, p4 fwd, p5 back, p6 dst; s0 dt; i0 axis, i1 nonneg
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    int axis = A.i[0];
+    float3 p = point_of(g, axis, i, j, k);
+    float3 q = backtrace(g, A.p[0], A.p[1], A.p[2], p, A.s[0]);
+    float2 r = sample_range(g, A.p[3], q, offset_of(axis));
+    float fwd = A.p[4][n];
+    float x = fwd + 0.5 * (A.p[3][n] - A.p[5][n]);
+    if (x < r.x || x > r.y) x = fwd;
+    if (A.i[1] != 0) x = max(x, 0.0);
+    A.p[6][n] = x;
+}
+
+int step_of(int axis, int along) { return axis == along ? 1 : 0; }
+
+float face_speed(Grid* g, float* f, int axis, int i, int j, int k)
+{
+    if (outside_kind(g, i, j, k) == 2) return 0.0;
+    int li = i - step_of(axis, 0), lj = j - step_of(axis, 1), lk = k - step_of(axis, 2);
+    if (outside_kind(g, li, lj, lk) == 2) return 0.0;
+    float wa = axis == 0 ? g.wx : (axis == 1 ? g.wy : g.wz);
+    int m = index(g, i, j, k);
+    if (m >= 0) return f[m] + wa;
+    m = index(g, li, lj, lk);
+    if (m >= 0) return f[m] + wa;
+    return 0.0;
+}
+
+float mc_slope(float a, float b)
+{
+    if (a * b <= 0.0) return 0.0;
+    float s = min(min(2.0 * abs(a), 0.5 * abs(a + b)), 2.0 * abs(b));
+    return b < 0.0 ? -s : s;
+}
+
+float face_flux(Grid* g, float* u, float* v, float* w, float* f, int axis, int i, int j, int k, float dt)
+{
+    float s = axis == 0 ? face_speed(g, u, 0, i, j, k) : (axis == 1 ? face_speed(g, v, 1, i, j, k) : face_speed(g, w, 2, i, j, k));
+    float c = s * dt * g.inv_dx;
+    if (c == 0.0) return 0.0;
+    int di = step_of(axis, 0), dj = step_of(axis, 1), dk = step_of(axis, 2);
+    float fu = value(g, f, i - di, j - dj, k - dk);
+    float fuu = value(g, f, i - 2 * di, j - 2 * dj, k - 2 * dk);
+    float fd = value(g, f, i, j, k);
+    if (c < 0.0)
+    {
+        fd = fu;
+        fu = value(g, f, i, j, k);
+        fuu = value(g, f, i + di, j + dj, k + dk);
+    }
+    return c * (fu + 0.5 * (1.0 - abs(c)) * mc_slope(fu - fuu, fd - fu));
+}
+
+ENTRY void gas_advect_flux(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0..2 u v w, p3 src, p4 dst; s0 dt; i0 nonneg
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    float* u = A.p[0]; float* v = A.p[1]; float* w = A.p[2]; float* src = A.p[3];
+    float dt = A.s[0];
+    float x = src[n];
+    x = x + face_flux(g, u, v, w, src, 0, i, j, k, dt) - face_flux(g, u, v, w, src, 0, i + 1, j, k, dt);
+    x = x + face_flux(g, u, v, w, src, 1, i, j, k, dt) - face_flux(g, u, v, w, src, 1, i, j + 1, k, dt);
+    x = x + face_flux(g, u, v, w, src, 2, i, j, k, dt) - face_flux(g, u, v, w, src, 2, i, j, k + 1, dt);
+    if (A.i[0] != 0) x = max(x, 0.0);
+    A.p[4][n] = x;
+}
+
+float neighbour_or(Grid* g, float* f, int i, int j, int k, float own)
+{
+    int m = index(g, i, j, k);
+    return m < 0 ? own : f[m];
+}
+
+ENTRY void gas_diffuse(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0 f, p1 out; s0 a
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    float* f = A.p[0];
+    float cc = f[n];
+    float s = neighbour_or(g, f, i + 1, j, k, cc) + neighbour_or(g, f, i - 1, j, k, cc) + neighbour_or(g, f, i, j + 1, k, cc)
+            + neighbour_or(g, f, i, j - 1, k, cc) + neighbour_or(g, f, i, j, k + 1, cc) + neighbour_or(g, f, i, j, k - 1, cc);
+    A.p[1][n] = cc + A.s[0] * (s - 6.0 * cc);
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// subgrid turbulence: Deardorff's eddy viscosity as FDS uses it (FDS Technical Reference, NIST SP 1018: Deardorff
+// 1980): nu_t = C_v Delta sqrt(k_sgs), k_sgs = 1/2 |u_c - u_hat|^2, u_hat a 3x3x3 box test filter of the cell-centred
+// velocity, Delta = dx. Heat, smoke and fuel diffuse with nu_t / Pr_t. Diffusion is conservative face fluxes, so a
+// scalar's total is kept; a neighbour outside the active tiles adds no flux.
+ENTRY void gas_centre_velocity(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0..2 u v w (faces), p3..5 out cx cy cz (cell centres, relative to the wind)
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    float* u = A.p[0]; float* v = A.p[1]; float* w = A.p[2];
+    A.p[3][n] = 0.5 * (u[n] + neighbour_or(g, u, i + 1, j, k, u[n]));
+    A.p[4][n] = 0.5 * (v[n] + neighbour_or(g, v, i, j + 1, k, v[n]));
+    A.p[5][n] = 0.5 * (w[n] + neighbour_or(g, w, i, j, k + 1, w[n]));
+}
+
+ENTRY void gas_sgs_viscosity(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0..2 cx cy cz, p3 out nu_t; s0 C_v, s1 largest nu_t (the explicit diffusion's limit)
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    if (index(g, i, j, k) < 0) { A.p[3][n] = 0.0; return; }
+    float3 own = float3(A.p[0][n], A.p[1][n], A.p[2][n]);
+    float3 sum = float3(0.0);
+    for (int a = -1; a <= 1; a++)
+        for (int b = -1; b <= 1; b++)
+            for (int cc = -1; cc <= 1; cc++)
+                sum += float3(neighbour_or(g, A.p[0], i + a, j + b, k + cc, own.x),
+                              neighbour_or(g, A.p[1], i + a, j + b, k + cc, own.y),
+                              neighbour_or(g, A.p[2], i + a, j + b, k + cc, own.z));
+    float3 d = own - sum / 27.0;
+    float ksgs = 0.5 * dot(d, d);
+    A.p[3][n] = min(A.s[0] * g.dx * sqrt(ksgs), A.s[1]);
+}
+
+// nu_t where a field of this location lives: a cell (axis 3) or the face below the cell along axis
+float nu_at(Grid* g, float* nu, int axis, int i, int j, int k)
+{
+    float c0 = value(g, nu, i, j, k);
+    if (axis == 3) return c0;
+    int3 o = int3(axis == 0 ? 1 : 0, axis == 1 ? 1 : 0, axis == 2 ? 1 : 0);
+    return 0.5 * (c0 + value(g, nu, i - o.x, j - o.y, k - o.z));
+}
+
+ENTRY void gas_diffuse_var(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0 f, p1 nu_t (cells), p2 out; s0 dt / dx^2, s1 1 / Prandtl (1 for velocity); i0 location (0..2 face, 3 cell)
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    float* f = A.p[0]; float* nu = A.p[1];
+    int axis = A.i[0];
+    float f0 = f[n];
+    if (index(g, i, j, k) < 0) { A.p[2][n] = f0; return; }  // tile padding past the domain: not part of the flow
+    float n0 = nu_at(g, nu, axis, i, j, k);
+    float acc = 0.0;
+    for (int q = 0; q < 6; q++)
+    {
+        int3 o = int3(0);
+        o[q >> 1] = (q & 1) == 0 ? -1 : 1;
+        int m = index(g, i + o.x, j + o.y, k + o.z);
+        if (m < 0) continue;
+        float coef = 0.5 * (n0 + nu_at(g, nu, axis, i + o.x, j + o.y, k + o.z));
+        acc += coef * (f[m] - f0);
+    }
+    A.p[2][n] = f0 + A.s[0] * A.s[1] * acc;
+}
+
+// inflow turbulence on an emitter: the horizontal air velocity in the source and a shell round it is pulled
+// toward divergence-free curl noise of a stated intensity and integral length (the source size), changing on the
+// eddy turnover time; real plumes and jets are never laminar symmetric columns (judges 2026-12-17: Mara, Ilse)
+ENTRY void gas_inflow_turbulence(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0..2 u v w; s0..9 transform + size, s10 amplitude [m/s], s11 1/length, s12 time / turnover, s13 shell [m];
+    // i0 shape, i1 seed
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    uint state = rand_init(A.i[1]);
+    for (int axis = 0; axis < 2; axis++)
+    {
+        float3 p = face_centre(g, axis, i, j, k);
+        float cv = clamp(0.5 - (shape_sdf(A.i[0], pose_arr(A.s), p) - A.s[13]) * g.inv_dx, 0.0, 1.0);
+        if (cv <= 0.0) continue;
+        float3 cn = curlnoise(state, float4(p * A.s[11], A.s[12]), 2u, 2.0, 0.5);
+        float target = A.s[10] * cn[axis] - wind(g)[axis];
+        A.p[axis][n] = wlerp(A.p[axis][n], target, 0.5 * cv);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// forces (ops.py, combustion.py)
+ENTRY void gas_buoyancy(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0 temp, p1 dens, p2..4 u v w; s0..2 gravity, s3 ambient, s4 lift, s5 weight, s6 dt
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    float* temp = A.p[0]; float* dens = A.p[1];
+    float t0 = value(g, temp, i, j, k), d0 = value(g, dens, i, j, k);
+    float tx = 0.5 * (t0 + value(g, temp, i - 1, j, k));
+    float ty = 0.5 * (t0 + value(g, temp, i, j - 1, k));
+    float tz = 0.5 * (t0 + value(g, temp, i, j, k - 1));
+    float dxs = 0.5 * (d0 + value(g, dens, i - 1, j, k));
+    float dys = 0.5 * (d0 + value(g, dens, i, j - 1, k));
+    float dzs = 0.5 * (d0 + value(g, dens, i, j, k - 1));
+    float amb = A.s[3], lift = A.s[4], weight = A.s[5], dt = A.s[6];
+    A.p[2][n] = A.p[2][n] + dt * A.s[0] * (weight * dxs - lift * tx / (amb + max(tx, 0.0)));
+    A.p[3][n] = A.p[3][n] + dt * A.s[1] * (weight * dys - lift * ty / (amb + max(ty, 0.0)));
+    A.p[4][n] = A.p[4][n] + dt * A.s[2] * (weight * dzs - lift * tz / (amb + max(tz, 0.0)));
+}
+
+ENTRY void gas_add_velocity(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    A.p[0][n] = A.p[0][n] + A.s[0];
+    A.p[1][n] = A.p[1][n] + A.s[1];
+    A.p[2][n] = A.p[2][n] + A.s[2];
+}
+
+float3 centre_velocity(Grid* g, float* u, float* v, float* w, int i, int j, int k)
+{
+    return float3(0.5 * (value(g, u, i, j, k) + value(g, u, i + 1, j, k)),
+                  0.5 * (value(g, v, i, j, k) + value(g, v, i, j + 1, k)),
+                  0.5 * (value(g, w, i, j, k) + value(g, w, i, j, k + 1)));
+}
+
+ENTRY void gas_curl(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0..2 u v w, p3..5 cx cy cz, p6 mag
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    float* u = A.p[0]; float* v = A.p[1]; float* w = A.p[2];
+    float h = 0.5 * g.inv_dx;
+    float3 xp = centre_velocity(g, u, v, w, i + 1, j, k);
+    float3 xm = centre_velocity(g, u, v, w, i - 1, j, k);
+    float3 yp = centre_velocity(g, u, v, w, i, j + 1, k);
+    float3 ym = centre_velocity(g, u, v, w, i, j - 1, k);
+    float3 zp = centre_velocity(g, u, v, w, i, j, k + 1);
+    float3 zm = centre_velocity(g, u, v, w, i, j, k - 1);
+    float3 cv = float3((yp.z - ym.z) * h - (zp.y - zm.y) * h, (zp.x - zm.x) * h - (xp.z - xm.z) * h,
+                       (xp.y - xm.y) * h - (yp.x - ym.x) * h);
+    A.p[3][n] = cv.x;
+    A.p[4][n] = cv.y;
+    A.p[5][n] = cv.z;
+    A.p[6][n] = length(cv);
+}
+
+float3 confinement_at(Grid* g, float* cx, float* cy, float* cz, float* mag, float* mask, int i, int j, int k)
+{
+    float h = 0.5 * g.inv_dx;
+    float3 gr = float3((value(g, mag, i + 1, j, k) - value(g, mag, i - 1, j, k)) * h,
+                       (value(g, mag, i, j + 1, k) - value(g, mag, i, j - 1, k)) * h,
+                       (value(g, mag, i, j, k + 1) - value(g, mag, i, j, k - 1)) * h);
+    float l = length(gr);
+    if (l < 1.0e-8) return float3(0.0);
+    float3 nrm = gr / l;
+    float3 om = float3(value(g, cx, i, j, k), value(g, cy, i, j, k), value(g, cz, i, j, k));
+    return cross(nrm, om) * g.dx * value(g, mask, i, j, k);
+}
+
+ENTRY void gas_confine(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0..2 cx cy cz, p3 mag, p4 mask, p5..7 u v w; s0 eps, s1 dt
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    float* cx = A.p[0]; float* cy = A.p[1]; float* cz = A.p[2]; float* mag = A.p[3]; float* mask = A.p[4];
+    float3 f = confinement_at(g, cx, cy, cz, mag, mask, i, j, k);
+    float3 fx = confinement_at(g, cx, cy, cz, mag, mask, i - 1, j, k);
+    float3 fy = confinement_at(g, cx, cy, cz, mag, mask, i, j - 1, k);
+    float3 fz = confinement_at(g, cx, cy, cz, mag, mask, i, j, k - 1);
+    float s = A.s[0] * A.s[1];
+    A.p[5][n] = A.p[5][n] + s * 0.5 * (f.x + fx.x);
+    A.p[6][n] = A.p[6][n] + s * 0.5 * (f.y + fy.y);
+    A.p[7][n] = A.p[7][n] + s * 0.5 * (f.z + fz.z);
+}
+
+ENTRY void gas_mask(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0 a, p1 b, p2 out; s0 sa, s1 sb
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    A.p[2][n] = clamp(max(A.p[0][n] * A.s[0], A.p[1][n] * A.s[1]), 0.0, 1.0);
+}
+
+ENTRY void gas_combust(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0 fuel, p1 temp, p2 dens, p3 flame, p4 expansion; s0 ignition, s1 ramp_k, s2 rate, s3 heat, s4 tmax,
+    // s5 soot, s6 flame_gain, s7 grow, s8 dt
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    float f = A.p[0][n];
+    if (f <= 0.0) return;
+    float t = A.p[1][n];
+    float ramp = clamp((t - A.s[0]) / A.s[1], 0.0, 1.0);
+    if (ramp <= 0.0) return;
+    float burn = f * (1.0 - exp(-A.s[2] * ramp * A.s[8]));
+    A.p[0][n] = f - burn;
+    A.p[1][n] = min(t + A.s[3] * burn, max(A.s[4], t));
+    A.p[2][n] = A.p[2][n] + A.s[5] * burn;
+    A.p[3][n] = A.p[3][n] + A.s[6] * burn;
+    A.p[4][n] = A.p[4][n] + A.s[7] * burn / A.s[8];
+}
+
+float heat_mask(Grid* g, float* temp, float* flame, int has_flame, float heat_scale, int i, int j, int k)
+{
+    if (heat_scale <= 0.0) return 1.0;
+    float m = value(g, temp, i, j, k) * heat_scale;
+    if (has_flame != 0) m = m + value(g, flame, i, j, k);
+    return clamp(m, 0.0, 1.0);
+}
+
+ENTRY void gas_turbulence(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0 temp, p1 flame, p2..4 u v w; s0 strength, s1 freq, s2 speed, s3 heat_scale, s4 time, s5 dt; i0 has_flame, i1 seed
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    uint state = rand_init(A.i[1]);
+    for (int axis = 0; axis < 3; axis++)
+    {
+        int a = i, b = j, cc = k;
+        if (axis == 0) a = i - 1; else if (axis == 1) b = j - 1; else cc = k - 1;
+        float m = 0.5 * (heat_mask(g, A.p[0], A.p[1], A.i[0], A.s[3], i, j, k) + heat_mask(g, A.p[0], A.p[1], A.i[0], A.s[3], a, b, cc));
+        if (m > 0.0)
+        {
+            float3 p = face_centre(g, axis, i, j, k) * A.s[1];
+            float3 cn = curlnoise(state, float4(p, A.s[4] * A.s[2]), 2u, 2.0, 0.5);
+            float dv = A.s[0] * m * A.s[5] * cn[axis];
+            A.p[2 + axis][n] = A.p[2 + axis][n] + dv;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// sources (sources.py): transform = position + quaternion xyzw in s0..6, size s7..9
+float3 qrot(float4 q, float3 v)
+{
+    float3 u = q.xyz;
+    return v + 2.0 * cross(u, cross(u, v) + q.w * v);
+}
+struct Pose { float3 c; float4 q; float3 h; };
+Pose pose_ptr(float* s) { Pose o; o.c = float3(s[0], s[1], s[2]); o.q = float4(s[3], s[4], s[5], s[6]); o.h = float3(s[7], s[8], s[9]); return o; }
+Pose pose_arr(float s[16]) { Pose o; o.c = float3(s[0], s[1], s[2]); o.q = float4(s[3], s[4], s[5], s[6]); o.h = float3(s[7], s[8], s[9]); return o; }
+
+float3 to_local(Pose t, float3 p) { return qrot(float4(-t.q.xyz, t.q.w), p - t.c); }
+
+float shape_sdf(int shape, Pose t, float3 p)
+{
+    float3 q = to_local(t, p);
+    if (shape == 0) return length(q) - t.h.x;
+    float3 d = abs(q) - t.h;
+    float outside = length(max(d, float3(0.0)));
+    float inside = min(max(d.x, max(d.y, d.z)), 0.0);
+    return outside + inside;
+}
+
+ENTRY void gas_emit_scalar(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0 f; s0..9 transform + size, s10 amount, s11 dt, s12 noise, s13 freq, s14 time; i0 shape, i1 mode, i2 seed
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    float3 p = cell_centre(g, i, j, k);
+    float cv = clamp(0.5 - shape_sdf(A.i[0], pose_arr(A.s), p) * g.inv_dx, 0.0, 1.0);
+    if (cv <= 0.0) return;
+    float nz_amount = A.s[12];
+    if (nz_amount > 0.0)
+    {
+        uint state = rand_init(A.i[2]);
+        float freq = A.s[13], time = A.s[14];
+        float3 q = p * freq + float3(0.0, 0.0, -1.3 * time * freq);
+        float nz = 0.5 + 0.5 * noise(state, float4(q, 0.7 * time));
+        cv = cv * clamp(1.0 - nz_amount + 2.0 * nz_amount * nz, 0.0, 1.0);
+    }
+    if (A.i[1] == 0) A.p[0][n] = max(A.p[0][n], A.s[10] * cv);
+    else A.p[0][n] = A.p[0][n] + A.s[10] * cv * A.s[11];
+}
+
+ENTRY void gas_emit_velocity(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0..2 u v w; s0..9 transform + size, s10..12 velocity, s13..15 spin; i0 shape
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    float3 centre = float3(A.s[0], A.s[1], A.s[2]);
+    float3 vel = float3(A.s[10], A.s[11], A.s[12]);
+    float3 spin = float3(A.s[13], A.s[14], A.s[15]);
+    for (int axis = 0; axis < 3; axis++)
+    {
+        float3 p = face_centre(g, axis, i, j, k);
+        float cv = clamp(0.5 - shape_sdf(A.i[0], pose_arr(A.s), p) * g.inv_dx, 0.0, 1.0);
+        if (cv > 0.0)
+        {
+            float3 target = vel + cross(spin, p - centre) - wind(g);
+            A.p[axis][n] = wlerp(A.p[axis][n], target[axis], cv);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// walls and projection (ops.py)
+bool open_above(Grid* g, int i, int j, int k)
+{
+    if (index(g, i, j, k) >= 0) return false;
+    if (i < 0 || j < 0 || k < 0 || i >= g.nx || j >= g.ny || k >= g.nz) return outside_kind(g, i, j, k) != 2;
+    return true;
+}
+
+ENTRY void gas_kinds(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0 solid, p1 kind
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    int* kind = (int*)A.p[1];
+    int kd = 1;
+    if (A.p[0][n] > 0.5) kd = 2;
+    else if (open_above(g, i + 1, j, k) || open_above(g, i, j + 1, k) || open_above(g, i, j, k + 1)) kd = 0;
+    kind[n] = kd;
+}
+
+bool face_solid(Grid* g, int* kind, int axis, int i, int j, int k)
+{
+    int a = kind_at(g, kind, i, j, k);
+    int b = axis == 0 ? kind_at(g, kind, i - 1, j, k) : (axis == 1 ? kind_at(g, kind, i, j - 1, k) : kind_at(g, kind, i, j, k - 1));
+    return a == 2 || b == 2;
+}
+
+ENTRY void gas_enforce_solid(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0 kind, p1..3 su sv sw, p4..6 u v w
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    int* kind = (int*)A.p[0];
+    if (face_solid(g, kind, 0, i, j, k)) A.p[4][n] = A.p[1][n] - g.wx;
+    if (face_solid(g, kind, 1, i, j, k)) A.p[5][n] = A.p[2][n] - g.wy;
+    if (face_solid(g, kind, 2, i, j, k)) A.p[6][n] = A.p[3][n] - g.wz;
+}
+
+float upper_face(Grid* g, float* f, int n, int i, int j, int k)
+{
+    int m = index(g, i, j, k);
+    if (m >= 0) return f[m];
+    if (outside_kind(g, i, j, k) == 2) return 0.0;
+    return f[n];
+}
+
+ENTRY void gas_divergence(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0 kind, p1..3 u v w, p4 expansion, p5 rhs; i0 use_expansion
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    int* kind = (int*)A.p[0];
+    if (kind[n] != 1) { A.p[5][n] = 0.0; return; }
+    float* u = A.p[1]; float* v = A.p[2]; float* w = A.p[3];
+    float d = (upper_face(g, u, n, i + 1, j, k) - u[n] + upper_face(g, v, n, i, j + 1, k) - v[n]
+             + upper_face(g, w, n, i, j, k + 1) - w[n]) * g.inv_dx;
+    if (A.i[0] != 0) d = d - A.p[4][n];
+    A.p[5][n] = -d * g.dx * g.dx;
+}
+
+float pressure_at(Grid* g, int* kind, float* p, int i, int j, int k)
+{
+    int m = index(g, i, j, k);
+    if (m < 0) return 0.0;
+    if (kind[m] != 1) return 0.0;
+    return p[m];
+}
+
+ENTRY void gas_subtract_gradient(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0 kind, p1 p, p2..4 u v w
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    int* kind = (int*)A.p[0]; float* p = A.p[1];
+    float pcen = kind[n] != 1 ? 0.0 : p[n];
+    float s = g.inv_dx;
+    if (!face_solid(g, kind, 0, i, j, k)) A.p[2][n] = A.p[2][n] - (pcen - pressure_at(g, kind, p, i - 1, j, k)) * s;
+    if (!face_solid(g, kind, 1, i, j, k)) A.p[3][n] = A.p[3][n] - (pcen - pressure_at(g, kind, p, i, j - 1, k)) * s;
+    if (!face_solid(g, kind, 2, i, j, k)) A.p[4][n] = A.p[4][n] - (pcen - pressure_at(g, kind, p, i, j, k - 1)) * s;
+}
+
+ENTRY void gas_centre_component(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0 f, p1 out; i0 axis
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    float* f = A.p[0];
+    int axis = A.i[0];
+    if (axis == 0) A.p[1][n] = 0.5 * (f[n] + upper_face(g, f, n, i + 1, j, k)) + g.wx;
+    else if (axis == 1) A.p[1][n] = 0.5 * (f[n] + upper_face(g, f, n, i, j + 1, k)) + g.wy;
+    else A.p[1][n] = 0.5 * (f[n] + upper_face(g, f, n, i, j, k + 1)) + g.wz;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// per-tile maxima and sums: one group of 64 threads per tile (8 voxels each), a fixed tree in groupshared
+groupshared float red[64];
+
+float tree(uint l, float x, int op)  // op 0 sum, 1 max
+{
+    red[l] = x;
+    GroupMemoryBarrierWithGroupSync();
+    for (uint s = 32; s > 0; s >>= 1)
+    {
+        if (l < s) red[l] = op == 0 ? red[l] + red[l + s] : max(red[l], red[l + s]);
+        GroupMemoryBarrierWithGroupSync();
+    }
+    return red[0];
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void gas_tile_reduce(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // one group per active tile (gid flat = tile). i0 what: 0 max |p0| over i1 fields p0..p3, 1 max face speed
+    // (p0..2), 2 max total Courant speed (p0..2), 3 dot(p0, p1), 4 max |p0| (guarded). Out: p4[tile]
+    Args* A = pc.a; Grid* g = pc.g;
+    uint t = group_flat(gid);
+    if (t >= uint(g.n_active)) return;
+    if (A.i[0] == 4 && A.flag[0] != 0) return;
+    int slot = g.active[t];
+    int3 tc = int3(g.slot_coord[3 * slot], g.slot_coord[3 * slot + 1], g.slot_coord[3 * slot + 2]);
+    int what = A.i[0];
+    float acc = 0.0;
+    for (int e = 0; e < 8; e++)
+    {
+        int q = int(lt.x) * 8 + e;
+        int n = slot * 512 + q;
+        if (what == 0 || what == 4)
+        {
+            float m = abs(A.p[0][n]);
+            if (what == 0 && A.i[1] > 1) m = max(m, abs(A.p[1][n]));
+            if (what == 0 && A.i[1] > 2) m = max(m, abs(A.p[2][n]));
+            if (what == 0 && A.i[1] > 3) m = max(m, abs(A.p[3][n]));
+            acc = max(acc, m);
+        }
+        else if (what == 1)
+            acc = max(acc, max(abs(A.p[0][n]), max(abs(A.p[1][n]), abs(A.p[2][n]))));
+        else if (what == 2)
+        {
+            int i = tc.x * 8 + (q >> 6), j = tc.y * 8 + ((q >> 3) & 7), k = tc.z * 8 + (q & 7);
+            float sx = max(abs(face_speed(g, A.p[0], 0, i, j, k)), abs(face_speed(g, A.p[0], 0, i + 1, j, k)));
+            float sy = max(abs(face_speed(g, A.p[1], 1, i, j, k)), abs(face_speed(g, A.p[1], 1, i, j + 1, k)));
+            float sz = max(abs(face_speed(g, A.p[2], 2, i, j, k)), abs(face_speed(g, A.p[2], 2, i, j, k + 1)));
+            acc = max(acc, sx + sy + sz);
+        }
+        else
+            acc = acc + A.p[0][n] * A.p[1][n];
+    }
+    float r = tree(lt.x, acc, what == 3 ? 0 : 1);
+    if (lt.x == 0) A.p[4][t] = r;
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void gas_reduce(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // one group: p0[0:i0] per-tile values -> sc[i2]; i1 op (0 sum, 1 max). Guarded when i3 != 0.
+    Args* A = pc.a;
+    if (A.i[3] != 0 && A.flag[0] != 0) return;
+    float acc = 0.0;
+    for (int t = int(lt.x); t < A.i[0]; t += 64)
+        acc = A.i[1] == 0 ? acc + A.p[0][t] : max(acc, A.p[0][t]);
+    float r = tree(lt.x, acc, A.i[1]);
+    if (lt.x == 0) A.sc[A.i[2]] = r;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// pressure (pressure.py): 7-point Poisson over FLUID voxels, MGPCG
+float neighbours(Grid* g, int* kind, float* x, int i, int j, int k, out float diag)
+{
+    float s = 0.0;
+    diag = 0.0;
+    int3 off[6] = { int3(-1, 0, 0), int3(1, 0, 0), int3(0, -1, 0), int3(0, 1, 0), int3(0, 0, -1), int3(0, 0, 1) };
+    for (int q = 0; q < 6; q++)
+    {
+        int a = i + off[q].x, b = j + off[q].y, cc = k + off[q].z;
+        int kd = kind_at(g, kind, a, b, cc);
+        if (kd != 2) diag += 1.0;
+        if (kd == 1) s += x[index(g, a, b, cc)];
+    }
+    return s;
+}
+
+ENTRY void pg_apply(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0 kind, p1 x, p2 out
+    Args* A = pc.a; Grid* g = pc.g;
+    GUARD
+    VOXEL(g)
+    int* kind = (int*)A.p[0];
+    if (kind[n] != 1) { A.p[2][n] = 0.0; return; }
+    float diag;
+    float s = neighbours(g, kind, A.p[1], i, j, k, diag);
+    A.p[2][n] = diag * A.p[1][n] - s;
+}
+
+ENTRY void pg_residual(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0 kind, p1 x, p2 b, p3 r
+    Args* A = pc.a; Grid* g = pc.g;
+    GUARD
+    VOXEL(g)
+    int* kind = (int*)A.p[0];
+    if (kind[n] != 1) { A.p[3][n] = 0.0; return; }
+    float diag;
+    float s = neighbours(g, kind, A.p[1], i, j, k, diag);
+    A.p[3][n] = A.p[2][n] - (diag * A.p[1][n] - s);
+}
+
+ENTRY void pg_jacobi(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0 kind, p1 x, p2 b, p3 out; s0 omega
+    Args* A = pc.a; Grid* g = pc.g;
+    GUARD
+    VOXEL(g)
+    int* kind = (int*)A.p[0];
+    if (kind[n] != 1) { A.p[3][n] = 0.0; return; }
+    float diag;
+    float s = neighbours(g, kind, A.p[1], i, j, k, diag);
+    if (diag == 0.0) { A.p[3][n] = 0.0; return; }
+    float x = A.p[1][n];
+    A.p[3][n] = x + A.s[0] * (A.p[2][n] - (diag * x - s)) / diag;
+}
+
+ENTRY void pg_coarsen_kind(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // over the coarse grid (pc.g); p0 fine kind, p1 coarse kind; g2 = fine grid
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    Grid* f = A.g2;
+    int* fk = (int*)A.p[0];
+    int fluid = 0, solid = 0;
+    for (int a = 0; a < 2; a++)
+        for (int b = 0; b < 2; b++)
+            for (int d = 0; d < 2; d++)
+            {
+                int kd = kind_at(f, fk, 2 * i + a, 2 * j + b, 2 * k + d);
+                if (kd == 1) fluid += 1;
+                else if (kd == 2) solid += 1;
+            }
+    ((int*)A.p[1])[n] = fluid > 0 ? 1 : (solid == 8 ? 2 : 0);
+}
+
+ENTRY void pg_restrict(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // over the coarse grid; p0 fine r, p1 coarse kind, p2 coarse b; g2 = fine grid
+    Args* A = pc.a; Grid* g = pc.g;
+    GUARD
+    VOXEL(g)
+    if (((int*)A.p[1])[n] != 1) { A.p[2][n] = 0.0; return; }
+    Grid* f = A.g2;
+    float s = 0.0;
+    for (int a = 0; a < 2; a++)
+        for (int b = 0; b < 2; b++)
+            for (int d = 0; d < 2; d++)
+            {
+                int m = index(f, 2 * i + a, 2 * j + b, 2 * k + d);
+                if (m >= 0) s += A.p[0][m];
+            }
+    A.p[2][n] = 0.5 * s;
+}
+
+ENTRY void pg_prolong_add(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // over the fine grid; p0 fine kind, p1 fine x, p2 coarse x; g2 = coarse grid
+    Args* A = pc.a; Grid* g = pc.g;
+    GUARD
+    VOXEL(g)
+    if (((int*)A.p[0])[n] != 1) return;
+    int m = index(A.g2, i >> 1, j >> 1, k >> 1);
+    if (m >= 0) A.p[1][n] = A.p[1][n] + A.p[2][m];
+}
+
+ENTRY void pg_axpy(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // y += sign * sc[i0] * x: p0 x, p1 y; s0 sign
+    Args* A = pc.a; Grid* g = pc.g;
+    GUARD
+    VOXEL(g)
+    A.p[1][n] = A.p[1][n] + A.s[0] * A.sc[A.i[0]] * A.p[0][n];
+}
+
+ENTRY void pg_xpay(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p = x + sc[i0] * p: p0 x, p1 p
+    Args* A = pc.a; Grid* g = pc.g;
+    GUARD
+    VOXEL(g)
+    A.p[1][n] = A.p[0][n] + A.sc[A.i[0]] * A.p[1][n];
+}
+
+[shader("compute")][numthreads(1, 1, 1)]
+void pg_scalar(uint3 gid: SV_GroupID)
+{
+    // i0 op: 0 sc[i3] = sc[i1] / sc[i2] (0 when the divisor is 0); 1 sc[i3] = sc[i1];
+    // 2 start: target sc[i3] = s0 * max(sc[i1], 1e-30); flag = res sc[i2] <= target; it = 0
+    // 3 check: it += 1; flag = sc[i1] <= sc[i3] or it >= i2
+    Args* A = pc.a;
+    int op = A.i[0];
+    if (op == 2)
+    {
+        float target = A.s[0] * max(A.sc[A.i[1]], 1.0e-30);
+        A.sc[A.i[3]] = target;
+        A.it[0] = 0;
+        A.flag[0] = A.sc[A.i[2]] <= target ? 1 : 0;
+        return;
+    }
+    if (A.flag[0] != 0) return;
+    if (op == 0)
+    {
+        float d = A.sc[A.i[2]];
+        A.sc[A.i[3]] = d == 0.0 ? 0.0 : A.sc[A.i[1]] / d;
+    }
+    else if (op == 1)
+        A.sc[A.i[3]] = A.sc[A.i[1]];
+    else if (op == 3)
+    {
+        int it = A.it[0] + 1;
+        A.it[0] = it;
+        if (A.sc[A.i[1]] <= A.sc[A.i[3]] || it >= A.i[2]) A.flag[0] = 1;
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// colliders and drag (coupling.py): boxes as 7 floats of pose, 3 half extents, 6 velocity (linear, angular)
+static const int BOXF = 16;
+
+bool inside_box(float* b, float3 p)
+{
+    float3 q = to_local(pose_ptr(b), p);
+    return abs(q.x) <= b[7] && abs(q.y) <= b[8] && abs(q.z) <= b[9];
+}
+
+float3 box_velocity(float* b, float3 p)
+{
+    return float3(b[10], b[11], b[12]) + cross(float3(b[13], b[14], b[15]), p - float3(b[0], b[1], b[2]));
+}
+
+ENTRY void gas_rasterize_boxes(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0 boxes (BOXF each), p1 solid, p2..4 su sv sw; i0 count
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    float3 cc = cell_centre(g, i, j, k);
+    for (int b = 0; b < A.i[0]; b++)
+    {
+        float* bx = A.p[0] + BOXF * b;
+        bool in_c = inside_box(bx, cc);
+        if (in_c) A.p[1][n] = 1.0;
+        for (int axis = 0; axis < 3; axis++)
+        {
+            float3 below = cc;
+            below[axis] -= g.dx;
+            if (in_c || inside_box(bx, below))
+            {
+                float3 vel = box_velocity(bx, face_centre(g, axis, i, j, k));
+                A.p[2 + axis][n] = vel[axis];
+            }
+        }
+    }
+}
+
+// field parts (FS4) read as bricks (simkit/bricks.py): PART floats each: 0..6 pose, 7..12 velocity, 13 brick store,
+// 16..18 own-frame lo, 19..21 hi
+static const int PARTF = 24;
+
+float part_distance(BrickArrays* br, float* pt, float3 p)
+{
+    float3 q = to_local(pose_ptr(pt), p);
+    if (any(q < float3(pt[16], pt[17], pt[18])) || any(q > float3(pt[19], pt[20], pt[21]))) return 1.0e30;
+    return brick_query(*br, int(pt[13]), q).x;
+}
+
+ENTRY void gas_rasterize_fields(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0 parts, p1 solid, p2..4 su sv sw, p5 = BrickArrays*; i0 count
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    BrickArrays* br = (BrickArrays*)A.p[5];
+    float3 cc = cell_centre(g, i, j, k);
+    for (int b = 0; b < A.i[0]; b++)
+    {
+        float* pt = A.p[0] + PARTF * b;
+        bool in_c = part_distance(br, pt, cc) < 0.0;
+        if (in_c) A.p[1][n] = 1.0;
+        for (int axis = 0; axis < 3; axis++)
+        {
+            float3 below = cc;
+            below[axis] -= g.dx;
+            if (in_c || part_distance(br, pt, below) < 0.0)
+            {
+                float3 fp = face_centre(g, axis, i, j, k);
+                float3 vel = float3(pt[7], pt[8], pt[9]) + cross(float3(pt[10], pt[11], pt[12]), fp - float3(pt[0], pt[1], pt[2]));
+                A.p[2 + axis][n] = vel[axis];
+            }
+        }
+    }
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void gas_box_drag(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // one thread per box. p0..2 u v w, p3 temp, p4 boxes, p5 mass, p6 out (6 per box: force, torque);
+    // s0 ambient, s1 dt, s2 scale; i0 count, i1 has_mass
+    Args* A = pc.a; Grid* g = pc.g;
+    int b = int(tid(gid, lt));
+    if (b >= A.i[0]) return;
+    float* bx = A.p[4] + BOXF * b;
+    float3 h = float3(bx[7], bx[8], bx[9]);
+    float3 cen = float3(bx[0], bx[1], bx[2]);
+    float4 r = float4(bx[3], bx[4], bx[5], bx[6]);
+    float gap = 1.5 * g.dx;
+    float3 vg = float3(0.0);
+    float heat = 0.0;
+    for (int q = 0; q < 6; q++)
+    {
+        int axis = q / 2;
+        float sgn = (q % 2 == 1) ? -1.0 : 1.0;
+        float3 local = float3(0.0);
+        local[axis] = sgn * (h[axis] + gap);
+        float3 p = cen + qrot(r, local);
+        vg = vg + velocity(g, A.p[0], A.p[1], A.p[2], p);
+        heat = heat + sample(g, A.p[3], p, CELL);
+    }
+    vg = vg / 6.0;
+    heat = max(heat / 6.0, 0.0);
+    float amb = A.s[0];
+    float rho = 1.2 * amb / (amb + heat);
+    float3 vr = vg - float3(bx[10], bx[11], bx[12]);
+    float s = length(vr);
+    float3 f = float3(0.0);
+    if (s > 1.0e-6)
+    {
+        float3 d = vr / s;
+        float area = 0.0;
+        for (int axis = 0; axis < 3; axis++)
+        {
+            float3 e = float3(0.0);
+            e[axis] = 1.0;
+            float3 nw = qrot(r, e);
+            float a = 4.0 * h[(axis + 1) % 3] * h[(axis + 2) % 3];
+            area = area + a * abs(dot(nw, d));
+        }
+        f = 0.5 * rho * 1.05 * area * s * vr * A.s[2];
+        if (A.i[1] != 0)
+        {
+            float m = A.p[5][b];
+            if (m > 0.0)
+            {
+                float cap = 0.5 * m * s / max(A.s[1], 1.0e-6);
+                float fl = length(f);
+                if (fl > cap) f = f * (cap / fl);
+            }
+        }
+    }
+    float* o = A.p[6] + 6 * b;
+    o[0] = f.x; o[1] = f.y; o[2] = f.z; o[3] = 0.0; o[4] = 0.0; o[5] = 0.0;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// burning solids (burning.py). Per solid: p0 pose (BOXF), p1 planes (4 each), p2 plane range (2 ints), p3 burn (4),
+// p4 alight, p5 seen (uint keys of kelvin: positive floats order as their bits)
+float hull_distance(float* bx, float* planes, int first, int count, float3 p)
+{
+    float3 q = to_local(pose_ptr(bx), p);
+    float d = -1.0e30;
+    for (int kk = 0; kk < count; kk++)
+    {
+        float* pl = planes + 4 * (first + kk);
+        d = max(d, dot(float3(pl[0], pl[1], pl[2]), q) - pl[3]);
+    }
+    return d;
+}
+
+ENTRY void gas_burn_surface(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p6 temp, p7 fuel; s0 ambient, s1 fuel_per_heat, s2 ember, s3 dt; i0 count
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    float3 cc = cell_centre(g, i, j, k);
+    float shell = 1.5 * g.dx;
+    int* pr = (int*)A.p[2];
+    for (int b = 0; b < A.i[0]; b++)
+    {
+        float* bp = A.p[3] + 4 * b;
+        if (bp[0] <= 0.0) continue;
+        float d = hull_distance(A.p[0] + BOXF * b, A.p[1], pr[2 * b], pr[2 * b + 1], cc);
+        if (d <= 0.0 || d > shell) continue;
+        if (A.p[4][b] > 0.0)
+        {
+            A.p[7][n] = A.p[7][n] + bp[2] * bp[0] * A.s[1] * A.s[3];
+            A.p[6][n] = max(A.p[6][n], A.s[2] - A.s[0]);
+        }
+        else
+        {
+            float kel = max(A.p[6][n] + A.s[0], 0.0);
+            InterlockedMax(((uint*)A.p[5])[b], asuint(kel));
+        }
+    }
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void gas_burn_update(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p3 burn, p4 alight, p5 seen, p8 depth; s3 dt; i0 count
+    Args* A = pc.a;
+    int b = int(tid(gid, lt));
+    if (b >= A.i[0]) return;
+    float* bp = A.p[3] + 4 * b;
+    if (bp[0] <= 0.0) return;
+    float seen = asfloat(((uint*)A.p[5])[b]);
+    float* alight = A.p[4];
+    float* depth = A.p[8];
+    if (alight[b] <= 0.0 && seen >= bp[1] && depth[b] < bp[3]) alight[b] = 1.0;
+    if (alight[b] > 0.0)
+    {
+        depth[b] = depth[b] + bp[0] * A.s[3];
+        if (depth[b] >= bp[3]) { alight[b] = 0.0; depth[b] = bp[3]; }
+    }
+    ((uint*)A.p[5])[b] = 0u;
+}

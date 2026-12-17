@@ -27,6 +27,8 @@ def _tank(app):
     w.load_preset("fluid_tank_gate", spacing=0.06, device="cpu")
     wait_until(lambda: w.engine.sim is not None and not w.busy and 0 in w.frames, 300, pump=app.processEvents)
     assert w.viewport.snapshot is not None
+    w.stop()  # nothing moves the shown frame on while a test reads it
+    w.cancel_cook()
     return w
 
 

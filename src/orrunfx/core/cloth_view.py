@@ -21,6 +21,8 @@ from functools import lru_cache
 
 import numpy as np
 
+from .limits import index32
+
 
 # hue and saturation that read as the fabric at a glance; other fabrics get a steady hue from their name
 FABRIC_HUES = {"denim": (0.60, 0.42), "silk": (0.11, 0.30), "cotton": (0.36, 0.22), "linen": (0.13, 0.22),
@@ -130,7 +132,7 @@ def gather(engine) -> dict[str, dict]:
             except Exception:  # noqa: BLE001
                 pts = None
         if pts is None and rest is not None:
-            pts, tris = rest.positions.astype(np.float32), rest.triangles.astype(np.int32)
+            pts, tris = rest.positions.astype(np.float32), index32(rest.triangles, "cloth triangles")
         if pts is None or tris is None or not len(tris):
             continue
         panels = []

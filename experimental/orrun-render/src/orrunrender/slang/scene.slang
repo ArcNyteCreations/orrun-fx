@@ -173,6 +173,7 @@ Hit scene_query(float3 o, float3 d, float t_min, float tmax, int shadow)
         }
     }
     if (shadow == 0 && fh.inst >= 0) h = hit_from_field(fh);
+    if (shadow == 1 && fh.inst >= 0) h.kind = 3;  // a hero's band blocks the shadow ray too (band_march broke out)
     return h;
 }
 

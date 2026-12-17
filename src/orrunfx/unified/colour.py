@@ -33,6 +33,8 @@ from pathlib import Path
 
 import numpy as np
 
+from ..core import native
+
 BRICK = 8
 DIRS = 6  # +x, -x, +y, -y, +z, -z
 _COMP = {5121: np.uint8, 5123: np.uint16, 5125: np.uint32, 5126: np.float32}
@@ -489,8 +491,21 @@ def _dilate_flat(img, filled, offset, rx, ry):
     return img
 
 
-def _dilate(img: np.ndarray, filled: np.ndarray) -> np.ndarray:
-    """Fill each tile's empty texels from filled neighbours (so bilinear reads never mix in black)."""
+def _dilate(img: np.ndarray, filled: np.ndarray, use_native: bool | None = None) -> np.ndarray:
+    """Fill each tile's empty texels from filled neighbours (so bilinear reads never mix in black). The compiled
+    core's ``tile_dilate`` gives the same bits."""
+    if native.wants("tile_dilate", use_native) and img.dtype == np.float32 and img.ndim == 4:
+        core = native._core
+        assert core is not None
+        img, filled = core.tile_dilate(np.ascontiguousarray(img), np.ascontiguousarray(filled, bool))
+    else:
+        img, filled = _dilate_np(img, filled)
+    if not filled.all():  # a tile with no texels at all cannot happen; keep it safe anyway
+        img[~filled] = img[filled].mean(0) if filled.any() else 0.0
+    return img
+
+
+def _dilate_np(img: np.ndarray, filled: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     img, filled = img.copy(), filled.copy()
     for _ in range(img.shape[1] + img.shape[2]):
         if filled.all():
@@ -503,9 +518,7 @@ def _dilate(img: np.ndarray, filled: np.ndarray) -> np.ndarray:
         new = ~filled & (cnt > 0)
         img[new] = acc[new] / cnt[new][:, None]
         filled |= new
-    if not filled.all():  # a tile with no texels at all cannot happen; keep it safe anyway
-        img[~filled] = img[filled].mean(0) if filled.any() else 0.0
-    return img
+    return img, filled
 
 
 # -- scoring ------------------------------------------------------------------------------------------------------

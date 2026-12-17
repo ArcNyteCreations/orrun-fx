@@ -136,7 +136,7 @@ run is then split over parallel 4090 pods, whole test modules per pod balanced b
 (pods bill by the minute and each stops when its part ends). The Phase-1 gate and NeDO run on part 1, ZOZO on the
 last part (on a PR only when cloth or solver tests are selected). Each part posts its own `gpu / gpu-tests part k/n`
 status. The local 4090 is one machine, so a run there is never split; a PR run worth splitting goes to pods even
-when it is free (a thread waits on it), while pushes to main still use the free 4090 first. The nightly stays one
+when it is free (a thread waits on it), while pushes to main still use the free 4090 first. **No RunPod credit** (2026-12-17): when RunPod reports a prepaid balance under $1 (`runpod funded`, `GET /v2/billing/balance`; a key without `billing:read` counts as funded), every GPU run waits for the local 4090 instead, unsplit, rather than starting pods RunPod refuses with HTTP 402. The nightly stays one
 job (its extreme tests, repeats and look stills run in order). The pod guard waits until all of a run's pods fit
 under RunPod's 8-GPU account limit before starting them.
 

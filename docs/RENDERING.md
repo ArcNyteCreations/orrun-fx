@@ -8,7 +8,7 @@ needed for a final; it keeps compositing (it reads our multilayer EXRs) and Cycl
 - **Render > Render Image (F12)** renders the frame on screen; **Render Animation (Ctrl+F12)** renders every cooked
   frame of the play range. **Stop Render** or Esc stops (frames already written stay). The viewport's own pictures
   moved to Save Viewport Image and Render Flipbook (no shortcut).
-- **Render > Render Settings** (saved in the scene, format 11; one undo step): size, samples a pixel, bounces,
+- **Render > Render Settings** (saved in the scene, format 12; one undo step): size, samples a pixel, bounces,
   denoise (Open Image Denoise), spectral (hero wavelengths), output path (`#` = frame number; relative paths go
   in the renders folder, Preferences > File Paths) and the camera (the viewport's view, or one fixed view).
 - **What is rendered** (`src/orrunfx/render/orrun.py`, `build_scene`): the displayed field (with its surface

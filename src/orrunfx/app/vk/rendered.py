@@ -28,10 +28,11 @@ import time
 
 import numpy as np
 
-from ...render.orrun import brickset_from_store, tile_channels  # noqa: F401 - Rendered's and the bakes' reader
+from ...render.orrun import brickset_from_store, tile_channels, volume_grids  # noqa: F401 - Rendered's and the bakes' reader
 
 FILM_SETTLE_S = 0.3  # a changed shot (frame, visibility, Look) waits this long before the film preview's rebuild
 STILL_FRAMES = 256  # frames a still view keeps converging before the viewport stops asking for more
+GAS_SETTLE_S = 0.4  # new gas frames this close together (playback) keep the traced scene; it takes the gas once still
 
 
 def scene_camera(camera, width: int, height: int):
@@ -44,9 +45,29 @@ def scene_camera(camera, width: int, height: int):
                   fov_deg=math.degrees(hfov), width=int(width), height=int(height))
 
 
-def build_scene(lives, look, colour, camera, width: int, height: int):
+def gas_looks() -> dict:
+    """orrunrender.volume.GAS_LOOKS (the viewport's gas pass reads Orrun Render through this promoted module)."""
+    from orrunrender.volume import GAS_LOOKS
+
+    return GAS_LOOKS
+
+
+def blackbody_table() -> np.ndarray:
+    """Orrun Render's blackbody table (rgb of luminance 1, norm per 20 K), built once."""
+    from orrunrender import volume as RV
+
+    if RV._BB is None:
+        RV._BB = RV._bb_table()
+    return RV._BB
+
+
+gas_grids = volume_grids  # the snapshot's gas volume as orrunrender.volume grids (render/orrun.py)
+
+
+def build_scene(lives, look, colour, camera, width: int, height: int, gas: dict | None = None):
     """An orrunrender Scene of the traced fields ``lives`` (gl_field.LiveField) in ``colour`` (sRGB), lit by
-    ``look``'s sun and world. Returns (scene, notes)."""
+    ``look``'s sun and world, with the simulated ``gas`` (the snapshot's gas volume) as a pyro volume: the film
+    preview draws it (the real-time core has no volumes). Returns (scene, notes)."""
     from orrunrender.look import apply_look
     from orrunrender.scene import Material, Scene
 
@@ -79,6 +100,11 @@ def build_scene(lives, look, colour, camera, width: int, height: int):
 
                 tiled = sc.add_material(albedo=lin, name="tiles", bsdf=Principled())
             sc.add_field(f"field{i}.{j}", sets[id(st)], material=tiled, matrix=m)
+    if gas is not None:
+        from orrunrender.volume import pyro_volume
+
+        sc.add_volume(pyro_volume(gas_grids(gas), float(gas.get("ambient", 293.15)), look=gas.get("look", "soot")))
+        notes.append("smoke and fire: in the film preview once the view is still (not in the moving frames)")
     return sc, notes
 
 
@@ -266,6 +292,7 @@ class RenderedView:
         self._film_key = None  # what the film preview's whole-shot scene was made from (``_film_whole``)
         self._film_wait: tuple | None = None  # (key, since): a changed shot waiting to settle
         self.film_notes: list[str] = []
+        self._gas_seen, self._gas_t = None, 0.0  # the newest gas frame and when it came (playback detection)
 
     def drop(self) -> None:
         if self.sv is not None:
@@ -324,14 +351,26 @@ class RenderedView:
             self.drop()
             return None
         look = viewport.render_look()
-        key = (*(lv.store for lv in lives), look)  # the objects themselves: a freed store's id can come back
+        gas = viewport.gas_volume() if hasattr(viewport, "gas_volume") else None
+        # the objects themselves: a freed store's id can come back
+        key = (*(lv.store for lv in lives), look, gas)
         same = self.key is not None and len(key) == len(self.key) and all(a is b for a, b in zip(key, self.key))
+        if not same and self.sv is not None and self.key is not None and len(key) == len(self.key) and not self._stale \
+                and all(a is b for a, b in zip(key[:-1], self.key[:-1])):
+            # only the gas moved on: while frames keep coming (playback) keep the scene (rebuilding it each frame
+            # would stall playback); take the gas once it has been still for a moment
+            import time
+
+            now = time.monotonic()
+            if gas is not self._gas_seen:
+                self._gas_seen, self._gas_t = gas, now
+            same = now - self._gas_t < GAS_SETTLE_S
         if self._stale:
             self._stale, same = False, False
         if self.sv is None or not same:
             from .viewport import _rgb
 
-            sc, self.notes = build_scene(lives, look, _rgb("geo.display"), viewport.camera, width, height)
+            sc, self.notes = build_scene(lives, look, _rgb("geo.display"), viewport.camera, width, height, gas)
             kw = {"textures": self.textures, "texture_budget": self.texture_budget, "ntc_settings": self.ntc_settings}
             if self.sv is not None:
                 self.sv.close()
@@ -365,10 +404,11 @@ class RenderedView:
         # the frame, what is shown or the Look changed: build once it has held FILM_SETTLE_S (playback, a drag in
         # the outliner or a scrub never build a scene a frame on the window's thread)
         now = time.monotonic()
-        if not _same_key(self._film_wait[0] if self._film_wait else None, key):
+        wait = self._film_wait
+        if wait is None or not _same_key(wait[0], key):
             self._film_wait = (key, now)
             return
-        if now - self._film_wait[1] < FILM_SETTLE_S:
+        if now - wait[1] < FILM_SETTLE_S:
             return
         self._film_wait = None
         self._film_key = key
@@ -380,7 +420,8 @@ class RenderedView:
             self.film_notes = [f"film preview of the whole shot: {type(e).__name__}: {e}"]
             return
         self.film_notes = notes
-        self.sv.set_film_scene(sc)
+        if self.sv is not None:
+            self.sv.set_film_scene(sc)
 
     def converging(self) -> bool:
         """More frames to draw: the still view is still converging, the film preview is still refining or waits
@@ -389,6 +430,8 @@ class RenderedView:
             return False
         if self._film_wait is not None:
             return True
+        if self.key is not None and self._gas_seen is not None and self._gas_seen is not self.key[-1]:
+            return True  # a new gas frame waits to settle (encode takes it)
         return self.info.still_n < STILL_FRAMES or (not self.info.moving and self.sv is not None
                                                     and self.sv.film_busy())
 
