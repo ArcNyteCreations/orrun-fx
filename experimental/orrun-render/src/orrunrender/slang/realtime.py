@@ -34,6 +34,7 @@ YOUNG_CNT = 8
 CACHE_RAYS = 4
 STILL_CACHE_WEIGHT = 2  # still camera: the cached image counts as this many full paths per pixel
 INF = np.float32(3.0e38)
+RESV_SIZE = 48  # rt.slang Resv: a ReSTIR DI reservoir
 
 
 def _buf(dev, a, struct=None):
@@ -59,10 +60,13 @@ def rt_off(dev, prog):
     obj = dev.create_shader_object(spy.ReflectionCursor(prog)["RT"])
     z4 = _zeros(dev, 1, 16)
     zi = _buf(dev, np.array([-1, -1], np.int32))
-    bufs = {k: z4 for k in ("e", "ei", "f_cen", "f_s_p", "f_s_n", "f_o2w", "gb_pos", "gb_nrm", "gb_alb")}
+    bufs = {k: z4 for k in ("e", "ei", "f_cen", "f_s_p", "f_s_n", "f_o2w", "gb_pos", "gb_nrm", "gb_alb", "gb_mat", "gb_ng")}
+    rs = _zeros(dev, 1, RESV_SIZE)
+    bufs.update(rs_cur=rs, rs_fin=rs)
     bufs.update({k: zi for k in ("f_ibase", "f_soff", "f_slot", "f_brick", "f_s_off", "gb_ins")})
     bufs.update(sus=_zeros(dev, 1, 8), f_split=_buf(dev, np.zeros(2, np.float32)), u_site=_zeros(dev, 1, 8))
-    _fill_rt(spy.ShaderCursor(obj), bufs, {"on": 0, "res": 0, "smooth": 1, "gb_on": 0, "n_sites": 0, "lod_spread": 0.0})
+    _fill_rt(spy.ShaderCursor(obj), bufs, {"on": 0, "res": 0, "smooth": 1, "gb_on": 0, "n_sites": 0, "lod_spread": 0.0,
+                                     "restir": 0})
     return obj, bufs  # keep the buffers with the block
 
 
@@ -220,7 +224,8 @@ class RealtimeFrame:
     def __init__(self, renderer, cache_rays: int = CACHE_RAYS, cells: int = FIELD_CELLS, res: int | None = None,
                  smooth: bool = True, view_weighted: bool = True, max_history: int = 8, passes: int | None = None,
                  sigma_n: float = 64.0, sigma_p: float = 0.004, sigma_l: float = 0.5, plane_tol: float = 0.01,
-                 hot: float = 2.0, hot_passes: int = 4, view: str = "agx", exposure: float = 0.0):
+                 hot: float = 2.0, hot_passes: int = 4, view: str = "agx", exposure: float = 0.0,
+                 restir: bool = True):
         r = self.r = renderer
         dev = self.dev = r.dev
         w, h = r.width, r.height
@@ -237,11 +242,16 @@ class RealtimeFrame:
         bufs["f_o2w"] = _buf(dev, self._o2w)
         self.rt_bufs = bufs
         self.rt = dev.create_shader_object(spy.ReflectionCursor(r.prog)["RT"])
-        self._rt_flags = {"on": 1, "res": lay.res, "smooth": int(smooth), "gb_on": 1, "n_sites": len(lay.sites)}
+        # ReSTIR DI (restir.slang) gives the camera hits their light from emissive triangles and lamps
+        self.restir = int(restir and getattr(r, "n_lights", 0) > 0)
+        self._rt_flags = {"on": 1, "res": lay.res, "smooth": int(smooth), "gb_on": 1, "n_sites": len(lay.sites),
+                          "restir": self.restir}
         self.setup_s = time.perf_counter() - t0
         # kernels
         t0 = time.perf_counter()
         self.k_update = dev.create_compute_kernel(r.load_program("rt_update.slang", ["cache_update"]))
+        self.k_spatial = (dev.create_compute_kernel(r.load_program("pt.slang", ["restir_spatial"]))
+                          if self.restir else None)
         self.k_post = {e: dev.create_compute_kernel(dev.load_program("post.slang", [e]))
                        for e in ("temporal", "atrous", "clamp_hot", "remod", "display", "blend")}
         self.compile_s = time.perf_counter() - t0
@@ -277,6 +287,11 @@ class RealtimeFrame:
         for k in ("gb_pos", "gb_nrm", "gb_alb"):
             self.rt_bufs[k] = _zeros(dev, npix, 16)
         self.rt_bufs["gb_ins"] = _zeros(dev, npix, 4)
+        n_rs = npix if self.restir else 1
+        for k in ("gb_mat", "gb_ng"):
+            self.rt_bufs[k] = _zeros(dev, n_rs, 16)
+        for k in ("rs_cur", "rs_fin"):
+            self.rt_bufs[k] = _zeros(dev, n_rs, RESV_SIZE)
         cam = r.scene.camera
         spread = 2.0 * math.tan(math.radians(cam.fov_deg) / 2) / w if r.flags["g_lod"] else 0.0
         _fill_rt(spy.ShaderCursor(self.rt), self.rt_bufs, dict(self._rt_flags, lod_spread=float(spread)))
@@ -373,10 +388,18 @@ class RealtimeFrame:
             enc.clear_buffer(r.accum)
             r.samples = 0
         frame = r._frame(r.samples, 1, seed)  # noqa: SLF001
+        if self.prev_cam is not None:  # ReSTIR temporal reuse reprojects into the last frame's camera
+            frame.update(prev_pos=self.prev_cam["pos"], prev_right=self.prev_cam["right"], prev_up=self.prev_cam["up"],
+                         prev_fwd=self.prev_cam["fwd"], has_prev=1)
         with enc.begin_compute_pass() as pe:
             cur = spy.ShaderCursor(pe.bind_pipeline(r.kernel.pipeline))
             self._bind_scene(cur, frame)
             pe.dispatch([DISPATCH_W, (w * h + DISPATCH_W - 1) // DISPATCH_W, 1])
+        if self.restir:
+            with enc.begin_compute_pass() as pe:
+                cur = spy.ShaderCursor(pe.bind_pipeline(self.k_spatial.pipeline))
+                self._bind_scene(cur, frame)
+                pe.dispatch([DISPATCH_W, (w * h + DISPATCH_W - 1) // DISPATCH_W, 1])
         r.samples += 1
         self._encode_post(enc)
         self.prev_cam = _cam(r.scene.camera)

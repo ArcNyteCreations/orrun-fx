@@ -549,3 +549,29 @@ def posed_finger(width: int = 128, height: int = 128, angle: float = 50.0, cell:
     sh.pose(bend(v, angle, 0.01))
     s.add_field("finger", bs, mat, shell=sh)
     return s, sh, v
+
+
+def live_lights(res: int = 40, sun: bool = True, height: int | None = None) -> Scene:
+    """Real-time core gate: a U0 field object on a mesh floor by a mesh wall, lit by a point lamp, a rectangle lamp,
+    an emissive mesh strip and (``sun``) the sun: field and mesh hits, emissive triangles, lamps and the light cache
+    together (tests/test_slang_rt_lights.py)."""
+    from .field import u0_bricks
+
+    s = Scene(camera=Camera(position=(1.6, -1.4, 1.0), target=(0.0, 0.0, 0.1), fov_deg=40.0, width=res,
+                            height=height or res), environment=(0.03, 0.035, 0.04), max_bounces=4)
+    s.materials = []
+    obj = s.add_material((0.7, 0.55, 0.4))
+    floor = s.add_material((0.5, 0.5, 0.5))
+    wall = s.add_material((0.6, 0.6, 0.65))
+    glow = s.add_material((0.0, 0.0, 0.0), emission=(3.0, 1.5, 0.5))
+    s.add_field("hard", u0_bricks("hard"), obj)
+    s.add_mesh("floor", *quad((-3, -3, -0.5), (6, 0, 0), (0, 6, 0)), floor)
+    s.add_mesh("wall", *quad((-3, 1.2, -0.5), (0, 0, 3), (6, 0, 0)), wall)
+    s.add_mesh("strip", *box((-1.2, 1.0, -0.5), (-1.0, 1.15, 1.0)), glow)
+    s.add_lamp("point", power=40.0, color=(1.0, 0.8, 0.6), position=(0.8, -0.6, 1.4), radius=0.05, name="point")
+    s.add_lamp("area", power=30.0, color=(0.6, 0.8, 1.0), position=(-0.8, -0.8, 1.6), size=(0.4, 0.4),
+               rotation=quat_shining((0.5, 0.5, -1.0)), name="rect")
+    if sun:
+        s.add_lamp("sun", power=1.0, rotation=tuple(quat_from_axis_angle([1.0, 0.6, 0.0], math.radians(40))),
+                   angle=math.radians(2.0))
+    return s

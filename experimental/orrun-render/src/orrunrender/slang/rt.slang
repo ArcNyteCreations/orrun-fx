@@ -20,6 +20,16 @@ static const float FIELD_PLANE_TOL = 2.0;  // cells (at least): the smooth read 
 static const int RATIO_SAMPLES = 4;        // N3c: unshadowed light samples at a camera hit that reads the cache
 static const float SETTLED = 4.0;          // the camera reads an entry after this many updates
 
+// ReSTIR DI (Bitterli et al. 2020) reservoir of one pixel's direct light from emissive triangles and lamps: the
+// light point it holds, the shading point it was made for, how many candidates it stands for (M) and its unbiased
+// contribution weight W.
+struct Resv
+{
+    float4 y;  // xyz: the light point; w: its triangle (asfloat)
+    float4 x;  // xyz: the shading point; w: M
+    float4 n;  // xyz: the shading normal; w: W
+};
+
 struct RtRes
 {
     int on;            // 1: the camera path reads the cache (and the frame writes the G-buffer)
@@ -47,6 +57,13 @@ struct RtRes
     RWStructuredBuffer<float4> gb_nrm;
     RWStructuredBuffer<float4> gb_alb;
     RWStructuredBuffer<int> gb_ins;
+    // ReSTIR DI at the camera hit (restir = 1): this frame's reservoirs (initial + temporal), the final ones
+    // (after spatial reuse: next frame's history), and what the shading pass needs of each pixel's surface
+    int restir;
+    RWStructuredBuffer<Resv> rs_cur;
+    RWStructuredBuffer<Resv> rs_fin;
+    RWStructuredBuffer<float4> gb_mat;  // material, roughness, metallic, backfacing (-1 material: no reservoir)
+    RWStructuredBuffer<float4> gb_ng;   // geometric normal (the side seen), w: the ray offset
 };
 
 ParameterBlock<RtRes> RT;
