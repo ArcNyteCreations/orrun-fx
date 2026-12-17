@@ -126,9 +126,11 @@ def main() -> None:
     def scene(cam: Camera) -> Scene:
         # Light like a macro photo (judges 2026-12-17, hand-next-step/VERDICT.md): an overcast HDRI world for soft
         # all-round light and real reflections, plus ONE large soft key (a 60 x 40 cm softbox) up and to the side.
+        # Round 16 (HDRI 1.0, softbox 60 W) was ~3.5x the old lamps' light and blew the skin out to white plaster:
+        # 0.25 / 15 W gives the old total (key ~5.5 W/m^2, sky ~0.7) with an 8:1 key to fill.
         # Rounds 1-15 used three small point lamps on a grey card: the rectangular nail highlights and CG look.
         s = Scene(camera=cam, max_bounces=12)
-        s.set_env_map(env, strength=1.0)
+        s.set_env_map(env, strength=0.25)
         key = cam.position - np.asarray(cam.target)
         key = key / np.linalg.norm(key)
         up = np.asarray(cam.up, np.float64)
@@ -137,7 +139,7 @@ def main() -> None:
         p_key = np.asarray(cam.target) + 0.6 * (key + 0.9 * side + 0.7 * up)
         s.add_lamp(
             "area",
-            power=60.0,
+            power=15.0,
             color=(1.0, 0.98, 0.95),
             position=tuple(p_key),
             size=(0.6, 0.4),

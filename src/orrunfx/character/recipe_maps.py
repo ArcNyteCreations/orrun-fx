@@ -907,6 +907,8 @@ def generate(src: CharacterSource, rs: RecipeSource, p, n: np.ndarray, facing: n
     rdep = np.where(w["lips"] > 0.4, 0.03, rdep)
     rdep = rdep * (1.0 - fr) + 0.006 * fr
     rdep = rdep * (1.0 - w["nail_bed"])  # the bed is smooth: under a clear plate its skin pebbling reads as raw flesh
+    # the cuticle fold (eponychium) is thin, taut and shiny: pebbling on its 0.3 mm lip read as a stitched seam (round 15)
+    rdep = rdep * (1.0 - 0.75 * w.get("nail_fold", 0.0))
     rcell = np.where(w["face"] > 0.4, 0.35, np.where(w["hand"] > 0.4, 0.55, 0.7)) * (1.0 + 0.3 * old)
     rcell = np.where(w["lips"] > 0.4, 0.5, rcell)
     # real microrelief is uneven: deeper primary furrows in patches, cells growing and shrinking over millimetres.
