@@ -348,29 +348,38 @@ def nail_skin(src: CharacterSource, nl: Nail, p: np.ndarray) -> np.ndarray:
     return src.distance(q) + nail_groove(nl, q)
 
 
-def nail_bed_fit(src: CharacterSource, nl: Nail, n: int = 14) -> np.ndarray:
-    """The carved bed (``nail_skin``) under a plate as a smooth height over the nail's (along, across) plane: a
-    quadratic least-squares fit, height = c . (1, u, v, u^2, uv, v^2) along the nail's out axis. A layer offset from
-    the skin field itself inherits its trilinear facets (1 mm), which a glossy plate shows as blocky highlights; the
-    fit also runs the plate straight on past the bed's end for the free edge."""
+def nail_bed_fit(src: CharacterSource, nl: Nail, step: float = 0.00025, smooth: float = 1e-5):
+    """The bed a plate lies on (``nail_skin``) as a smooth height over the nail's (along, across) plane: a bicubic
+    smoothing spline (scipy ``RectBivariateSpline``, residual RMS about ``smooth`` metres) of the uncarved skin's
+    height along the nail's out axis, on a ``step`` grid over the plate and its free edge, less the groove's depth.
+    A layer offset from the skin field itself inherits its trilinear facets (1 mm), which a glossy plate shows as
+    blocky highlights. (A single quadratic over the bed was 0.3 to 0.7 mm off it in places, deeper than the plate's
+    gap: the plate sank into the bed in grey blobs.) Past the bed's end the skin is read straight back along the
+    finger, as ``nail_skin`` does, so the free edge runs on forward."""
+    from scipy.interpolate import RectBivariateSpline
+
     hl, hw = nl.half
-    uu, vv = np.meshgrid(np.linspace(-0.3 * hl, 0.85 * hl, n), np.linspace(-0.8 * hw, 0.8 * hw, n), indexing="ij")
-    uu, vv = uu.ravel(), vv.ravel()
+    us = np.arange(-0.6 * hl, 1.5 * hl + nl.overhang + step, step)
+    vs = np.linspace(-1.1 * hw, 1.1 * hw, int(np.ceil(2.2 * hw / step)) + 1)
+    uu, vv = (x.ravel() for x in np.meshgrid(us, vs, indexing="ij"))
     a = nl.axes
+    ahead = np.maximum(uu - 0.9 * hl, 0.0)[:, None] * a[0]
     z = np.zeros(len(uu))
-    for _ in range(8):  # walk each probe along the out axis onto the bed (its normal is close to that axis there)
+    for _ in range(10):  # walk each probe along the out axis onto the skin (its normal is close to that axis there)
         p = nl.centre + uu[:, None] * a[0] + vv[:, None] * a[1] + z[:, None] * a[2]
-        z -= np.clip(nail_skin(src, nl, p), -0.003, 0.003)
-    m = np.stack([np.ones_like(uu), uu, vv, uu * uu, uu * vv, vv * vv], 1)
-    return np.linalg.lstsq(m, z, rcond=None)[0]
+        z -= np.clip(src.distance(p - ahead), -0.003, 0.003)
+    h = z.reshape(len(us), len(vs)) - (NAIL_THICK - NAIL_LIFT)  # the groove's floor (``nail_groove``)
+    return RectBivariateSpline(us, vs, h, s=h.size * smooth**2)
 
 
-def nail_bed_distance(nl: Nail, fit: np.ndarray, p: np.ndarray) -> np.ndarray:
-    """Signed distance (first order) to the fitted bed of ``nail_bed_fit``, for ``nail_sdf``'s ``skin``."""
+def nail_bed_distance(nl: Nail, fit, p: np.ndarray) -> np.ndarray:
+    """Signed distance (first order) to the fitted bed of ``nail_bed_fit``, for ``nail_sdf``'s ``skin``. Off the
+    fitted grid the bed is held at its edge's height (the plate's outline cuts well inside it)."""
     q = nl.local(p)
-    u, v = q[:, 0], q[:, 1]
-    h = fit[0] + fit[1] * u + fit[2] * v + fit[3] * u * u + fit[4] * u * v + fit[5] * v * v
-    gu, gv = fit[1] + 2 * fit[3] * u + fit[4] * v, fit[2] + fit[4] * u + 2 * fit[5] * v
+    (u0, u1), (v0, v1) = (fit.get_knots()[0][[0, -1]], fit.get_knots()[1][[0, -1]])
+    u, v = np.clip(q[:, 0], u0, u1), np.clip(q[:, 1], v0, v1)
+    h = fit.ev(u, v)
+    gu, gv = fit.ev(u, v, dx=1), fit.ev(u, v, dy=1)
     return (q[:, 2] - h) / np.sqrt(1.0 + gu * gu + gv * gv)
 
 
