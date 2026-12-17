@@ -13,6 +13,7 @@ from .tiles import HI_X, HI_Y, HI_Z, LO_X, LO_Y, LO_Z
 SPHERE = 0
 BOX = 1
 ADVECTION = ("conservative", "maccormack")  # how scalars are carried (GasSettings.scalar_advection)
+VELOCITY_ADVECTION = ("maccormack", "flow_map")  # how velocity is carried (GasSettings.velocity_advection)
 SIDES = {"-x": LO_X, "+x": HI_X, "-y": LO_Y, "+y": HI_Y, "-z": LO_Z, "+z": HI_Z}
 
 
@@ -78,3 +79,9 @@ class GasSettings:
     subgrid: str = "none"
     subgrid_cv: float = 0.1
     prandtl_t: float = 0.5  # turbulent Prandtl / Schmidt number for heat, smoke and fuel
+    # velocity (simkit engine): "maccormack" (one back-trace a step) or "flow_map" (Leapfrog Flow Maps, Sun et al.
+    # 2025: leapfrog midpoint steps, and every ``flow_map_steps`` steps the velocity is carried from the cycle's
+    # start through the whole flow map at once, so swirls and vortex rings keep their strength far longer)
+    velocity_advection: str = "maccormack"
+    flow_map_steps: int = 5
+    flow_map_clamp: bool = True  # clamp the BFECC correction to the neighbours' range (as the paper's runs)

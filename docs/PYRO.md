@@ -9,7 +9,7 @@ Code: `src/orrunfx/gas/` (engine) and `src/orrunfx/solvers/gas.py` (the adapter 
 ### Two engines, one solver
 
 The engine runs on the **simkit** (Slang compute on Vulkan, `gas/vk.py` + `simkit/shaders/gas.slang`): the
-default for new Gas Domains (node version 3, Pyro Preset version 3). The original Warp engine (`gas/solver.py`,
+default for new Gas Domains (node version 3 and later, Pyro Preset version 3 and later). The original Warp engine (`gas/solver.py`,
 `grid.py`, `ops.py`, `pressure.py`) stays as its twin and for scenes saved before format 11, which keep `engine:
 warp` until their Gas Domain node is upgraded. The two share the host side (`gas/tiles.py`: tiles, sleep and wake;
 `gas/settings.py`) and are checked step for step against each other (`tests/gas/test_vk_twin.py`: smoke columns
@@ -68,12 +68,48 @@ widens the plume by over 1.3x. The 4090 gate (`python -m orrunfx.gas.plume_gate 
 Shabbir & George's constants and the spread within 25%, slopes -5/3 +-0.25 and -1/3 +-0.15. New Gas Domain and
 Pyro Preset nodes (v3) cap flames at 1200 K above the air (measured 1300-1500 K; 2200 K was a premixed flame's).
 
+### Flow-map air motion and vortex ring gates
+
+A one-step back-trace (MacCormack) blurs the air's own motion a little every step, so swirls, wakes and vortex
+rings fade within a few voxels of travel. Gas Domain version 4 and Pyro Preset version 4 carry it along **flow
+maps** instead (`velocity_advection: flow_map`; Leapfrog Flow Maps, Sun et al., SIGGRAPH 2025, reimplemented from
+the paper and its MIT reference code in `gas/vk.py` `_step_flow_map` / `_fm_reinit` and `gas.slang`
+`gas_fm_pull`):
+
+- Each step keeps the projected **leapfrog midpoint velocity** `u_{s+1/2}` (`u_{s-3/2}` carried `2 dt` by
+  `u_{s-1/2}`; the first two steps of a cycle start it with `dt/2` and `dt`) and the change forces, sources and
+  subgrid mixing made that step. Smoke, heat and fuel ride on the midpoint velocity (still conservative).
+- Every `flow_map_steps` steps (5, the paper's value) every face is carried back to the cycle's start through the
+  stored velocities (RK4 on the backward map and its Jacobian `T`, quadratic B-spline velocities and gradients) and
+  the velocity becomes the covector pullback `T^T u0(psi)` plus the forces carried the same way (the paper's
+  Eq. 8 path integral, trapezoid per step: buoyancy, sources, confinement and the Deardorff term all enter here).
+  One BFECC round on the forward map, clamped to the neighbours' range, halves the pullback's error; then one
+  more pressure projection.
+- A cycle needs one fixed step: when the frame's step size changes, the cycle closes early at the old one.
+- Memory: 6 fields per stored step (midpoint velocity and change) plus the cycle's start velocity, 33 more floats
+  a voxel at 5 steps (about twice a MacCormack domain). Solids are re-imposed after the pullback (the paper leaves
+  moving solids to future work). A machine with no Vulkan device runs the Warp twin with MacCormack and says so.
+
+Gates (`gas/ring_gate.py`): a thin Gaussian-core ring must travel at Saffman's speed `Gamma / (4 pi R) (ln(8 R /
+a) - 0.558)` within 10%, with circulation, radius and core size measured from the sim's own vorticity; kinetic
+energy kept per ring radius travelled is the numerical-viscosity measure; two coaxial rings must leapfrog at least
+3 times in flow-map mode (MacCormack's count recorded). On lavapipe (CI, `tests/gas/test_ring_gate.py`):
+
+| Run | R/dx | Speed / Saffman | Energy kept per radius | Leapfrog passes |
+|---|---|---|---|---|
+| MacCormack | 8 | 0.977 | 0.58 | RESULT_MC8 |
+| flow maps | 8 | 0.963 | 0.90 | RESULT_FM8 |
+| flow maps | 16 | 0.985 | 0.98 | - |
+
+The 4090 gate (`python -m orrunfx.gas.ring_gate --full`: speed at R/dx 24, leapfrogging at R/dx 16) and the plume
+gate with flow maps run from `src/orrunfx/gas/flow_map_gate_gpu.py`: RESULT_4090.
+
 ## How it works
 
 | Part | What it does | File |
 | --- | --- | --- |
 | Sparse tile grid | Space is cut into 8 x 8 x 8 voxel tiles; only tiles with smoke, heat, fuel or a source hold memory. A tile is exactly an OpenVDB leaf node, so export is a copy. Tiles wake ahead of the gas and sleep behind it every step. | `gas/grid.py` |
-| Advection | Velocity: second-order Runge-Kutta back-trace plus a MacCormack correction with a limiter. Smoke, heat, fuel and flame (Gas Domain and Pyro Preset version 2, `advection: conservative`): finite volume, each face's flux upwind plus a limited Lax-Wendroff correction (Sweby, MC limiter), substepped to a total Courant number under 0.9. What leaves one voxel enters the next, so a plume keeps its mass to float rounding, with no overshoots or negative smoke. Version 1 nodes and scenes before format 6 keep the MacCormack back-trace for scalars too (sharper, but a rising plume lost up to a third of its smoke at 5 cm voxels). | `gas/ops.py` |
+| Advection | Velocity: second-order Runge-Kutta back-trace plus a MacCormack correction with a limiter, or flow maps (Gas Domain v4, see above). Smoke, heat, fuel and flame (Gas Domain and Pyro Preset version 2, `advection: conservative`): finite volume, each face's flux upwind plus a limited Lax-Wendroff correction (Sweby, MC limiter), substepped to a total Courant number under 0.9. What leaves one voxel enters the next, so a plume keeps its mass to float rounding, with no overshoots or negative smoke. Version 1 nodes and scenes before format 6 keep the MacCormack back-trace for scalars too (sharper, but a rising plume lost up to a third of its smoke at 5 cm voxels). | `gas/ops.py` |
 | Forces | Ideal-gas buoyancy from the exact density deficit dT / (T_ambient + dT), in real kelvin (the usual Boussinesq dT / T_ambient makes a 2000 K flame rise at 7 g; this stays under 1 g), smoke weight, vorticity confinement masked to where smoke or heat is, and moving curl-noise turbulence where it is hot. | `gas/ops.py`, `gas/combustion.py` |
 | Combustion | Fuel burns above an ignition temperature as a first-order reaction (exact per step, never burns more than there is), releasing heat, soot, visible flame with its own lifetime, and expansion that the pressure solve turns into billowing and blast. | `gas/combustion.py` |
 | Pressure | Conjugate gradients with a multigrid V-cycle preconditioner (MGPCG) on the sparse tiles: about 7 to 10 iterations whatever the grid size. Coarse levels are sparse tile grids too. A pocket of gas walled in on every side (between wreck pieces, or a fully closed box) gets one open-air voxel, so expanding fire in it can never make the solve run to NaN. | `gas/pressure.py` |
@@ -143,7 +179,7 @@ implemented from the paper only.
 
 | Method | What it gives | Code and licence | How we use it |
 | --- | --- | --- | --- |
-| Leapfrog Flow Maps (Sun et al., SIGGRAPH 2025) | Long-lived vortices in real time; matrix-free AMGPCG projection | [github.com/yuchen-sun-cg/lfm](https://github.com/yuchen-sun-cg/lfm), MIT (C++/CUDA) | Flow-map advection phase: port the leapfrog impulse scheme to the simkit (Slang), credit kept |
+| Leapfrog Flow Maps (Sun et al., SIGGRAPH 2025) | Long-lived vortices in real time; matrix-free AMGPCG projection | [github.com/yuchen-sun-cg/lfm](https://github.com/yuchen-sun-cg/lfm), MIT (C++/CUDA) | Built (Gas Domain v4): the leapfrog impulse scheme reimplemented on the simkit (Slang), credit kept |
 | Particle Flow Maps / Vortex Particle Flow Maps (Georgia Tech, 2024-2025) | Vortex detail that survives hundreds of frames | Papers ([PFM site](https://pfm-gatech.github.io/pfm-website)); code licences not stated | From the papers only |
 | Cirrus: adaptive hybrid particle-grid flow maps (2025) | 8^3-tile adaptive grids on one RTX 4090, 512 x 512 x 2048 effective | [github.com/wang-mengdi/Cirrus](https://github.com/wang-mengdi/Cirrus), no licence file | Ideas only (our tiles match its 8^3 layout) |
 | Fluid Simulation on Neural Flow Maps (2023) | Compressed long-range flow maps | [neural_flow_maps_code](https://github.com/yitongdeng-projects/neural_flow_maps_code), no licence file | Ideas only |

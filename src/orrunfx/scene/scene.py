@@ -643,6 +643,10 @@ class GasDomain:
     # how the smoke is drawn: "soot" (dark, albedo 0.5: the look before Gas Domain version 3) or "smoke" (wood
     # smoke and steam, albedo ~0.9; version 3's default). orrunrender.volume.GAS_LOOKS
     look: str = "soot"
+    # how the air's own motion is carried: "maccormack" (one back-trace a step: swirls and vortex rings fade within
+    # a few voxels' travel) or "flow_map" (Leapfrog Flow Maps, Sun et al. 2025: swirls keep their strength, rings
+    # travel and leapfrog; Gas Domain version 4's default). Simkit engine only.
+    velocity_advection: str = "maccormack"
     solver: str = "gas"
 
 
