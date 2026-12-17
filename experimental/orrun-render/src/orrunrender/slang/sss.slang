@@ -346,3 +346,41 @@ float3 skin_coef(float lam, float4 ska, float3 skb)
     float st = derm + musp;
     return float3(epi, st, musp / st);
 }
+
+// Layered skin (skin.py "layered"): the epidermis's reduced scattering per scene unit at a wavelength (0: the
+// "absorbing" model, where the epidermis only attenuates)
+float skin_epi_musp(float lam)
+{
+    float x = clamp(lam - 360.0, 0.0, 469.999);
+    int i = int(x);
+    float f = x - float(i);
+    return R.g_skin_ta[i].w * (1.0 - f) + R.g_skin_ta[i + 1].w * f;
+}
+
+// Fractional table index of an optical thickness on a grid of 0, then g1 times geometric steps of log ratio lr
+float epi_index(float tau, float g1, float lr, float n)
+{
+    float i = tau < g1 ? tau / g1 : 1.0 + log(tau / g1) / lr;
+    return clamp(i, 0.0, n - 1.0001);
+}
+
+// The epidermis slab's (rc, tc, rd, td) at absorption optical thickness tau_a and reduced scattering tau_s
+// (bilinear in skin.epidermis_buffer: row 0 = (tau_a g1, log step, n_a, n_s), row 1 = (tau_s g1, log step, -, -))
+float4 epi_slab(float tau_a, float tau_s)
+{
+    float4 h0 = R.g_skin_epi[0];
+    float4 h1 = R.g_skin_epi[1];
+    int ns = int(h0.w);
+    float ia = epi_index(tau_a, h0.x, h0.y, h0.z);
+    float js = epi_index(tau_s, h1.x, h1.y, h0.w);
+    int i0 = int(ia);
+    int j0 = int(js);
+    float fa = ia - float(i0);
+    float fs = js - float(j0);
+    int r = 2 + i0 * ns + j0;
+    float4 v00 = R.g_skin_epi[r];
+    float4 v01 = R.g_skin_epi[r + 1];
+    float4 v10 = R.g_skin_epi[r + ns];
+    float4 v11 = R.g_skin_epi[r + ns + 1];
+    return (v00 * (1.0 - fa) + v10 * fa) * (1.0 - fs) + (v01 * (1.0 - fa) + v11 * fa) * fs;
+}

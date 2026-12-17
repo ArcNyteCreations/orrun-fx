@@ -1,0 +1,121 @@
+{
+ "member": "a",
+ "params": {
+  "hand_length_mm": 191.4,
+  "hand_breadth_mm": 84.3,
+  "digit_ratio": 0.956,
+  "sex": 0.5
+ },
+ "regrow_s": {
+  "bones": 0.021,
+  "skin": 47.5
+ },
+ "skin": {
+  "vertices": 33496,
+  "triangles": 67000
+ },
+ "shape": {
+  "hand_length": {
+   "mm": 191.4,
+   "ansur_mean_mm": 187.8,
+   "z": 0.36,
+   "pass": true
+  },
+  "hand_breadth": {
+   "mm": 83.3,
+   "ansur_mean_mm": 83.5,
+   "z": -0.04,
+   "pass": true
+  },
+  "hand_circumference": {
+   "mm": 195.8,
+   "ansur_mean_mm": 200.0,
+   "z": -0.43,
+   "pass": true
+  },
+  "palm_length": {
+   "mm": 112.9,
+   "ansur_mean_mm": 113.2,
+   "z": -0.05,
+   "pass": true
+  },
+  "palm_share": {
+   "value": 0.59,
+   "ansur": 0.603,
+   "pass": true
+  },
+  "digit_ratio": {
+   "value": 0.946,
+   "population": 0.956,
+   "pass": true
+  },
+  "pass": true
+ },
+ "containment": {
+  "rest": {
+   "min_mm": 2.2,
+   "below_skin": 0,
+   "pass": true
+  },
+  "fist": {
+   "min_mm": 1.25,
+   "below_skin": 0,
+   "pass": true
+  }
+ },
+ "fist_pose_s": 1060.4,
+ "knuckles": {
+  "index": {
+   "tissue_mm": 2.76,
+   "proud_mm": 3.4,
+   "pass": true
+  },
+  "middle": {
+   "tissue_mm": 2.53,
+   "proud_mm": 3.11,
+   "pass": true
+  },
+  "ring": {
+   "tissue_mm": 2.77,
+   "proud_mm": 1.91,
+   "pass": true
+  },
+  "pinky": {
+   "tissue_mm": 2.73,
+   "proud_mm": 1.91,
+   "pass": true
+  },
+  "pass": true
+ },
+ "fist_check": {
+  "inside_other_skin_mm": 0.0446,
+  "vertices": 0,
+  "pass": true
+ },
+ "fist": {
+  "tips_to_palm": {
+   "index": {
+    "mm": 0.08,
+    "pass": true
+   },
+   "middle": {
+    "mm": 0.1,
+    "pass": true
+   },
+   "ring": {
+    "mm": 0.15,
+    "pass": true
+   },
+   "pinky": {
+    "mm": 0.05,
+    "pass": true
+   },
+   "pass": true
+  },
+  "crease_left_mm": 0.0476,
+  "left_inside_other_skin_mm": 0.0446,
+  "contact_iterations": 197,
+  "pass": true
+ },
+ "pass": true
+}

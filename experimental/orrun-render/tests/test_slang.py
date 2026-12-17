@@ -241,7 +241,7 @@ def _sky(res=24):
 def test_film_field_subsurface_and_skin_tiles():
     from orrunrender import field_tiles as FT
     from orrunrender.bench import scenes as S
-    from orrunrender.skin import PRESETS
+    from orrunrender.skin import PRESETS_V1 as PRESETS  # the frozen references use the absorbing skin
 
     s = _sky()
     m = s.add_material(albedo=(0.8, 0.45, 0.2), subsurface=1.0, subsurface_radius=(0.3, 0.12, 0.06))
@@ -250,6 +250,7 @@ def test_film_field_subsurface_and_skin_tiles():
     # a fair-skin material under dark-skin tiles (FR6 per-surface skin, f16 tiles)
     s = _sky()
     s.unit_scale = 0.01
+    s.skin_model = "absorbing"
     m = s.add_material(albedo=(0.8, 0.6, 0.5), skin=PRESETS["fair"])
     bs = S.field_sphere((0, 0, 0), 0.7, 0.7 / 16)
     p, n = FT.surface_samples(bs, 1)
@@ -287,9 +288,10 @@ def test_film_recipe_relief():
     z = 0.4 + 0.3 * x
     bs.recipe_creases = {"points": np.stack([x, -np.sqrt(16.0 - x * x - z * z), z], 1), "start": [0],
                          "depth_mm": np.full(9, 0.06), "width_mm": np.linspace(0.2, 0.4, 9)}
-    from orrunrender.skin import PRESETS
+    from orrunrender.skin import PRESETS_V1 as PRESETS  # the frozen references use the absorbing skin
 
     s.materials[-1].skin = PRESETS["fair"]
+    s.skin_model = "absorbing"
     from orrunrender.slang import FilmRenderer
 
     FilmRenderer.walk_relief = "exact"  # the Warp reference marches all of the relief in the subsurface walk
@@ -374,13 +376,14 @@ def test_film_spectral():
     with per-wavelength skin coefficients, and a blackbody volume, all on the same streams as render_spectral_kernel."""
     from orrunrender import field_tiles as FT
     from orrunrender.bench import scenes as S
-    from orrunrender.skin import PRESETS
+    from orrunrender.skin import PRESETS_V1 as PRESETS  # the frozen references use the absorbing skin
     from orrunrender.scene import Camera, Scene
     from orrunrender.volume import Grid, Volume
 
     _film("film_spectral_materials", S.materials(48, 32, 4), spectral=True)
     s = _sky()
     s.unit_scale = 0.01
+    s.skin_model = "absorbing"
     m = s.add_material(albedo=(0.8, 0.6, 0.5), skin=PRESETS["fair"])
     bs = S.field_sphere((0, 0, 0), 0.7, 0.7 / 16)
     p, n = FT.surface_samples(bs, 1)

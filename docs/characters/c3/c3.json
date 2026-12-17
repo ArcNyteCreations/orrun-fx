@@ -1,0 +1,140 @@
+{
+ "clench": {
+  "fingers": {
+   "index": [
+    80.0,
+    100.0,
+    60.0
+   ],
+   "middle": [
+    85.0,
+    100.0,
+    60.0
+   ],
+   "ring": [
+    73.1,
+    83.1,
+    49.8
+   ],
+   "pinky": [
+    74.8,
+    78.9,
+    45.7
+   ]
+  },
+  "thumb_lift_mm": 16.5,
+  "penetration_mm": {
+   "index": 1.19,
+   "middle": 0.0,
+   "ring": 0.28,
+   "pinky": 0.54,
+   "thumb": 1.77
+  }
+ },
+ "sheet": {
+  "vertices": 33717,
+  "triangles": 67360,
+  "build_s": 3.9
+ },
+ "pose": {
+  "seconds": 51.3,
+  "contact_left_mm": 0.0495,
+  "contact_rounds": 4,
+  "contact_push_max_mm": 0.061,
+  "solver": "flesh",
+  "frames": 15,
+  "settled": true,
+  "slide_rounds": 59,
+  "smooth_rounds": 6,
+  "crumpled": 0
+ },
+ "shell": {
+  "tets": 404160,
+  "inverted": 0,
+  "crushed_below_0.1pct": 280,
+  "min_volume_ratio": 0.000202996914581401,
+  "squeezed_share": 0.1714,
+  "sheet_inside_other_skin_mm": 0.0,
+  "crumpled": 0
+ },
+ "store_bake_s": 35.2,
+ "bricks": 9241,
+ "renderer": "ok",
+ "crossing": {
+  "samples": 4000,
+  "outside_shell": 0,
+  "inside_other_skin": 0,
+  "proud_of_sheet": 1605,
+  "proud_max_mm": 0.01,
+  "under_sheet_p99_mm": 0.2774
+ },
+ "wrinkles": {
+  "index": {
+   "palm_gain": 2.665,
+   "back_gain": 0.743,
+   "palm_lmin": 0.458,
+   "back_lmax": 1.172
+  },
+  "middle": {
+   "palm_gain": 3.0,
+   "back_gain": 0.589,
+   "palm_lmin": 0.295,
+   "back_lmax": 1.277
+  },
+  "ring": {
+   "palm_gain": 2.417,
+   "back_gain": 0.455,
+   "palm_lmin": 0.585,
+   "back_lmax": 1.317
+  },
+  "pinky": {
+   "palm_gain": 2.605,
+   "back_gain": 0.833,
+   "palm_lmin": 0.518,
+   "back_lmax": 1.095
+  },
+  "index_crease_mm": {
+   "palm_rest": 0.3199,
+   "palm_posed": 0.9469,
+   "back_rest": 0.1253,
+   "back_posed": 0.1006
+  }
+ },
+ "ridges": {
+  "steps_across_tets": 135,
+  "steps_inside": 4641,
+  "max_across_rad": 0.1194,
+  "max_inside_rad": 0.1107,
+  "p99_across_rad": 0.08,
+  "p99_inside_rad": 0.0868
+ },
+ "pictures": {
+  "fist_index_back": {
+   "hits": 146482,
+   "pinholes": 4
+  },
+  "fist_index_side": {
+   "hits": 99155,
+   "pinholes": 12
+  }
+ },
+ "pores": {
+  "fist": {
+   "hits": 400,
+   "of": 400,
+   "occluded": 0,
+   "tangential_um_p50": 0.009,
+   "p99": 5.17,
+   "max": 8.086
+  },
+  "half": {
+   "hits": 400,
+   "of": 400,
+   "occluded": 0,
+   "tangential_um_p50": 0.016,
+   "p99": 5.829,
+   "max": 9.25
+  }
+ },
+ "total_s": 414.4
+}

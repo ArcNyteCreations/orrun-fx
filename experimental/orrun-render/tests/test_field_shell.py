@@ -74,3 +74,71 @@ def test_scene_save_load_keeps_the_shell(tmp_path, finger):
     np.testing.assert_array_equal(s2.tets, sh.tets)
 
 
+# -- C3 dynamic wrinkles ----------------------------------------------------------------------------------------------
+def _squashed_ball():
+    """The FR6 recipe ball (mm units) carried by a shell over a sphere sheet, posed squashed along x near its -y pole
+    (compressed there, stretched across)."""
+    from orrunrender.scene import uv_sphere
+    from test_field_film import _recipe_ball
+
+    bs, _, _ = _recipe_ball()
+    v, t = uv_sphere((0, 0, 0), 4.0, rings=24, segments=48)
+    sh = ShellMap.build(v, t, inner=1.5, outer=0.9, subdivide=0)  # room for creases 3x deeper
+    w = np.exp(-((v[:, 1] + 4.0) / 2.5) ** 2)  # 1 at the -y pole, fading over ~2.5 mm
+    posed = v * np.stack([1.0 - 0.3 * w, 1.0 + 0.05 * w, 1.0 + 0.12 * w], 1)
+    return bs, sh, posed
+
+
+def test_stretch_and_wrinkle_gains_follow_the_pose():
+    bs, sh, posed = _squashed_ball()
+    assert np.allclose(sh.stretch(), 1.0) and np.allclose(sh.wrinkle_gains(), 1.0)  # at rest: nothing changes
+    sh.pose(posed)
+    st, g = sh.stretch(), sh.wrinkle_gains()
+    pole = np.argmin(sh.rest[:, 1])
+    assert st[pole, 0] == pytest.approx(0.7, abs=0.03) and st[pole, 1] == pytest.approx(1.12, abs=0.03)
+    assert g[pole, 0] > 1.5 and g[pole, 1] > 1.2  # compression deepens the creases and furrows
+    far = sh.rest[:, 1] > 3.0
+    assert np.allclose(g[far], 1.0, atol=5e-3)
+    # corner gains: shared corners agree, so the trilinear read is continuous across bricks
+    cg = sh.corner_gains(bs)
+    from orrunrender import recipe as R
+
+    lv = bs.levels[0]
+    k = np.array([[i & 1, (i >> 1) & 1, (i >> 2) & 1] for i in range(8)])
+    j = lv.find(lv.coord + np.array([1, 0, 0]))
+    ok = np.nonzero(j >= 0)[0]
+    right, left = [i for i in range(8) if k[i, 0] == 1], [i for i in range(8) if k[i, 0] == 0]
+    assert np.allclose(cg[ok][:, right], cg[j[ok]][:, left])
+    p = sh.rest[pole] * 0.999
+    assert R.gain_at(bs, cg, p[None])[0, 0] == pytest.approx(g[pole, 0], rel=0.1)  # 2 mm bricks smooth the peak a little
+    H, L = R.bounds(bs, mm_unit=1.0)
+    Hg, Lg = R.gained_bounds(bs, H, L, cg, mm_unit=1.0)
+    assert (Hg >= H).all() and (Lg >= L).all() and Hg.max() > 1.4 * H.max()
+
+
+def test_layers_thin_where_a_tight_bend_would_fold_them(finger):
+    """C3: a 90 degree bend over 12 mm with 4 mm layers folds the full layers' tets; the pose thins those layers
+    (smoothly, never below MIN_LAYER) until none turns inside out. A rest pose keeps
+    the full layers, and the rest shell's prisms are never twisted."""
+    from orrunrender.shell import MIN_LAYER, tet_maps
+
+    bs, v, t = finger
+    sh = ShellMap.build(v, t, inner=0.004, outer=0.004)
+    X = sh.rest_shell[sh.tets]
+    vol = np.einsum("ni,ni->n", np.cross(X[:, 1] - X[:, 0], X[:, 2] - X[:, 0]), X[:, 3] - X[:, 0])
+    assert (np.sign(vol).reshape(-1, 3) == np.sign(vol).reshape(-1, 3)[:, :1]).all()
+    sh.pose(v)
+    assert sh.keep_in is None and sh.keep_out is None
+    sh.pose(S.bend(v, 90.0, 0.012))
+    _A, _b, det = tet_maps(sh.layers(sh.posed, sh.posed_normals)[sh.tets], sh.rest_shell[sh.tets])
+    assert (det <= 0).sum() > 10  # the full layers would fold
+    assert sh.check()["inverted"] == 0
+    assert sh.keep_in.min() >= MIN_LAYER and (sh.keep_in < 1).any() and (sh.keep_in == 1).mean() > 0.5
+    # the sheet is a layer of the shell: points on the rest sheet land on the posed sheet
+    rng = np.random.default_rng(3)
+    f = rng.integers(0, len(sh.tris), 2000)
+    w = rng.dirichlet(np.ones(3), 2000)
+    on = sh.to_posed(np.einsum("nk,nki->ni", w, sh.rest[sh.tris[f]]))
+    want = np.einsum("nk,nki->ni", w, sh.posed[sh.tris[f]])
+    edge = np.linalg.norm(sh.rest[sh.tris[:, 1]] - sh.rest[sh.tris[:, 0]], axis=1).mean()
+    assert np.linalg.norm(on - want, axis=1).max() < 1e-9 * edge

@@ -37,7 +37,7 @@ class Nail:
     half: tuple[float, float]
     radius: float
     tip: np.ndarray
-    overhang: float = 0.0008
+    overhang: float = 0.0005
 
     def local(self, p: np.ndarray) -> np.ndarray:
         return (np.asarray(p, np.float64) - self.centre) @ self.axes.T
@@ -76,10 +76,27 @@ def nails(src: CharacterSource) -> list[Nail]:
             v = np.cross(w, u)
             mid = a + 0.62 * (b - a)
             radius = float(-src.distance(mid[None])[0])
-            cp, _f, _b = src.distance.closest((mid + w * (radius + 0.02))[None])
+            if getattr(src, "joints_in_bones", False):
+                # a grown skeleton's joints are the bones' (the last one the bone's end, under the pulp; the axis
+                # close under the back's skin), so the finger is measured on the skin itself: its tip along the
+                # axis, and its half breadth and half depth at the plate's middle
+                s = np.linspace(0.0, 0.02, 81)
+                d = src.distance((b + s[:, None] * u).reshape(-1, 3))
+                b = b + u * float(s[np.argmax(d > 0)] if (d > 0).any() else 0.0)
+                seg = float(np.linalg.norm(b - a))
+                mid = a + 0.62 * (b - a)
+
+                def reach(direction, mid=mid, s=s):
+                    d = src.distance(mid + s[:, None] * direction)
+                    return float(s[np.argmax(d > 0)] if (d > 0).any() else s[-1])
+
+                radius = 0.25 * (reach(v) + reach(-v) + reach(w) + reach(-w))
+                top = mid + w * reach(w)  # the plate sits straight above its place on the axis
+            else:
+                top = src.distance.closest((mid + w * (radius + 0.02))[None])[0][0]
             hl = 0.30 * seg
             hw = 0.72 * radius
-            out.append(Nail(side, fg, cp[0], np.stack([u, v, w]), (hl, hw), radius, b))
+            out.append(Nail(side, fg, top, np.stack([u, v, w]), (hl, hw), radius, b))
     return out
 
 
@@ -171,7 +188,7 @@ def vein_field(vs: list[Vein], p: np.ndarray):
 
 # -- skin regions ----------------------------------------------------------------------------------------------------
 REGIONS = ("palm", "sole", "fingertip", "knuckle", "nail_bed", "lips", "eyelid", "ear", "cheek", "nose", "tzone",
-           "scalp", "face", "elbow", "knee", "heel", "sun", "upper_trunk", "hand", "foot")
+           "scalp", "face", "elbow", "knee", "heel", "sun", "upper_trunk", "hand", "foot", "lunula", "cuticle")
 
 
 def regions(src: CharacterSource, p, n: np.ndarray, nail_list: list[Nail] | None = None) -> dict:
@@ -218,7 +235,18 @@ def regions(src: CharacterSource, p, n: np.ndarray, nail_list: list[Nail] | None
         q = nl.local(p)
         under = (nl.outline(p) < 0) & (np.abs(q[:, 2]) < 0.6 * nl.radius) & (n @ nl.axes[2] > 0.2)
         soft = 1 - smoothstep(-0.0008, 0.0002, nl.outline(p))
-        w["nail_bed"] = np.maximum(w["nail_bed"], np.where(under | (soft > 0), soft, 0) * (n @ nl.axes[2] > 0.2))
+        bed = np.where(under | (soft > 0), soft, 0) * (n @ nl.axes[2] > 0.2)
+        w["nail_bed"] = np.maximum(w["nail_bed"], bed)
+        # the lunula: the pale half-moon at the bed's root (the matrix's thick, less transparent epithelium), its
+        # convex edge about a fifth of the bed's length out from the fold at the middle, narrower at the sides
+        hl, hw = nl.half
+        d = q[:, 0] / hl + 0.6 - 0.3 * (q[:, 1] / hw) ** 2
+        w["lunula"] = np.maximum(w["lunula"], bed * (1 - smoothstep(-0.06, 0.04, d)))
+        # the cuticle: a thin band of dead, dry skin on the plate's root edge (white, matte), about 0.4 mm wide
+        out = nl.outline(p)
+        band = smoothstep(-0.0001, 0.0001, out) * (1 - smoothstep(0.0003, 0.0005, out))
+        root = 1 - smoothstep(-0.2 * hl, 0.1 * hl, q[:, 0])
+        w["cuticle"] = np.maximum(w["cuticle"], band * root * (n @ nl.axes[2] > 0.2))
     if src.has("c_head"):
         head = src.group_weight(pr, ("c_head", "c_jaw", "c_teeth", "c_tongue", "l_eye", "r_eye"))
         front = smoothstep(0.0, 0.5, -n[:, 1])

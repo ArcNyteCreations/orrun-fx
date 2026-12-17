@@ -673,7 +673,7 @@ class SlangRenderer:
             t0.append(nt)
             self._sh_v0.append(nv)
             self._sh_t0.append(nt)
-            nv += 2 * len(sh.rest)
+            nv += len(sh.posed_shell)  # every layer of the shell (C3: inner, sheet, outer)
             nt += len(sh.tets)
         self._sh_last = [None] * len(self.shells)
         self._sh_now = [sh.posed_shell for sh in self.shells]

@@ -1,0 +1,89 @@
+# Characters grown from anatomy
+
+Bodies grow from heritable traits: traits set the skeleton, tissue is built on the bones, and the skin is its own
+sliding layer (a brick store) fitted over that tissue. Posing turns the bones. The skin follows, slides and
+presses against itself. The MHR body mesh was temporary and is being replaced, phase by phase.
+
+| Phase | What it delivers |
+|---|---|
+| **P1 (this)** | The hand. Bones from CT data, sized by heritable hand traits. Tissue thickness per bone and region. Skin as a fixed-topology sheet fitted to the tissue envelope. The fist posed by the bones, with C3's contact, shell and wrinkles. A shape gate against ANSUR II. |
+| P2 | The whole skeleton grown from traits, with heredity checked against twin statistics. The grown skeleton becomes the rig skeleton: R2a/R2b, mocap retargeting and pose tools drive these bones and joint axes. Live trait changes in the creator use an analytic anatomy proxy (under 100 ms), with the full chain refining behind it. |
+| P3 | Muscles and fat on the whole body, and the whole-body skin store. Body shaping in the creator: drag body regions or use sliders, which change bone length, muscle volume and fat thickness. A small, clamped skin-sculpt layer on top. |
+| P4 | Full soft-tissue solve (muscle bulge, fat jiggle), distilled for real time. |
+| P5 | Skin detail driven by strain, and the face. Ancestry population priors and alien species through the trait model. |
+
+## Data and licences
+
+| Data | Licence | Use |
+|---|---|---|
+| OpenHands statistical shape model (CT scans of 10 adults) | CC BY-SA 4.0 | Mean shape and modes of the finger phalanges |
+| Z-Anatomy (from BodyParts3D) | CC BY-SA 4.0 | Carpals, metacarpals, thumb, wrist end of radius and ulna |
+| ANSUR II hand measures | Public domain (US Army) | Mean and SD of hand length, breadth, circumference, palm length; stature |
+| USC Hand MRI dataset (Wang, Matcuk, Barbic 2020; 4 adults) | CC BY 4.0 | The skin field: mean skin level set of real hands in the reference skeleton's rest space |
+| MakeHuman base mesh hand (MPFB2) | CC0 | Topology of the internal posing cage only (its shape comes from the skin field) |
+| 2D:4D digit ratio | Published means (Manning; Paul et al. 2006 for heritability 0.66) | Reference values |
+
+The bones are bundled in `packages/splatchar/src/splatchar/data/grown_hand_bones.npz` and the skin field in
+`grown_hand_skin_field.npz`, with licence rows in that folder's NOTICE.md. They are built by
+`packages/splatchar/tools/grown_hand/` (the skin field by `tools/grown_hand/mri/`, see its README). Scans are
+build-time inputs: no scan and no mesh of a scan ships.
+
+## How a hand grows (`splatchar.grown.hand`)
+
+1. **Traits to sizes.** `hand_params(sex, stature, traits)`. Hand length follows stature (r = 0.70) plus its own
+   heritable part. Breadth follows length (r = 0.55) plus its own part. Then the 2D:4D ratio, three finger-bone
+   shape modes and soft tissue. The traits are appended last to the human species, so seeded founders keep every
+   older trait's draw.
+2. **Bones.** OpenHands modes 2 to 4 shape the phalanges. Index and ring are scaled about their knuckles to the
+   digit ratio. The whole hand is scaled to the hand length, then across to the breadth. Joint centres are sphere
+   fits on the bone heads, and each joint has its own anatomical hinge axis.
+3. **Skin field (`splatchar.grown.skin_field`).** The skin is a measured field, not a mesh: the mean skin level
+   set of real hands (MRI), stored once on a grid in the reference skeleton's rest space. A member's skin is that
+   field read through the member's own bones. Each bone maps the space around it onto the same bone of the
+   reference (frame to frame, stretched along the bone by the length ratio and across it by the hand size), and
+   neighbouring bones hand over with smooth weights, so there are no seams. The skin bricks bake from this field
+   directly (`grown_hand.FieldDistance`).
+4. **Posing cage.** Until P4 solves tissue on the bricks themselves, posing still moves an internal sheet
+   (about 1,700 points). It takes its shape from the skin field (moved onto it in small steps and evened out in
+   between) and is kept off the bones. It is never what is rendered at rest: the shell maps rays to the rest
+   bricks. The older per-bone tissue envelope remains only for contact between fingers and for holding the
+   cage off the bones.
+
+## Posing (`orrunfx.character.grown_hand`)
+
+Bones turn rigidly about their hinge axes, carried by their parents. The skin is carried by its binding to the
+bones, then refitted to the posed envelope.
+
+**Contact comes from the anatomy.** Each skin vertex belongs to one part (the palm or a digit, from its nearest
+bone). Its field is `max(union, (own - other) / 2)`. Where two parts' tissue overlaps, such as a fingertip on the
+palm, both skins settle on the surface where the two tissue fields are equal. They meet, flatten against each
+other and never pass through, without a mesh contact solve. Round a digit's own base the palm is not "other"
+tissue, so the finger still blends into the hand there.
+
+**The fist closes until tissue presses.** Each finger closes (up to 1.25 times C3's fist angles) until the palm's
+tissue comes within 2 mm of its middle and tip bones. The thumb reaches over the index and middle fingers' middle
+segments with its knuckle lifted 12 mm, so it arches over them rather than lying through them. Its pad stops where
+their tissue would come within 2 mm of its bones.
+
+After the fit come three short local passes. A mesh contact pass (3 mm reach) flattens skin folding into itself
+in flexion creases. Any skin within 1.2 mm of a bone is moved out. A last contact pass runs on the whole closed
+skin after C3's relax and FR9 shell.
+
+## Gates (`python -m orrunrender.bench.grown_hand`)
+
+| Gate | Pass |
+|---|---|
+| Shape | Hand length, breadth, circumference and palm length within ANSUR II's 1st to 99th percentile for the member's sex. Palm share of hand length within 0.03. 2D:4D within 3 SD. |
+| Containment | Skin at least 1.2 mm from every bone, at rest and in the fist |
+| Knuckles (fist) | 1.5 to 5 mm of tissue over each metacarpal head, and the valley between neighbouring knuckles at least 1.5 mm deep (the skin's profile from top to top) |
+| Fist | Each fingertip pad within 1.5 mm of the palm, and no more than 0.05 mm of skin left inside other skin, checked again on the whole closed skin with a 2 cm search |
+
+Results and labelled whole-hand pictures go to `docs/characters/grown/grown.json`, `rest_hand.png` and
+`fist_hand.png`. Tests: `tests/character/test_grown_hand.py` and `packages/splatchar/tests/test_grown_hand_bones.py`.
+
+## The creator (owner's choice, 2026-12-15)
+
+Edits are a shaping stack on the genome and are never baked. L0 is traits. L1 is anatomy deltas, stored as ratios
+keyed by anatomy ids, personal by default with a per-edit "make heritable" switch. L2 is skin offsets in rest-skin
+coordinates, never inherited. A trait change regrows the bones in about 20 ms (P1 hand). The envelope and skin
+refine behind it.
