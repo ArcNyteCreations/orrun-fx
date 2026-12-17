@@ -365,10 +365,11 @@ class RenderedView:
         # the frame, what is shown or the Look changed: build once it has held FILM_SETTLE_S (playback, a drag in
         # the outliner or a scrub never build a scene a frame on the window's thread)
         now = time.monotonic()
-        if not _same_key(self._film_wait[0] if self._film_wait else None, key):
+        wait = self._film_wait
+        if wait is None or not _same_key(wait[0], key):
             self._film_wait = (key, now)
             return
-        if now - self._film_wait[1] < FILM_SETTLE_S:
+        if now - wait[1] < FILM_SETTLE_S:
             return
         self._film_wait = None
         self._film_key = key
@@ -380,7 +381,8 @@ class RenderedView:
             self.film_notes = [f"film preview of the whole shot: {type(e).__name__}: {e}"]
             return
         self.film_notes = notes
-        self.sv.set_film_scene(sc)
+        if self.sv is not None:
+            self.sv.set_film_scene(sc)
 
     def converging(self) -> bool:
         """More frames to draw: the still view is still converging, the film preview is still refining or waits
