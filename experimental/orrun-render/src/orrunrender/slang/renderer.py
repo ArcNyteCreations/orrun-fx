@@ -789,6 +789,8 @@ class SlangRenderer:
             "sun_dir": spy.float4(0.0, 0.0, 1.0, 1.0), "sun_rgb": spy.float4(0.0, 0.0, 0.0, 0.0),
             "width": self.width, "height": self.height, "max_bounces": int(sc.max_bounces), "sample0": int(sample0),
             "n_samples": int(n), "seed": int(seed), "sun_on": 0, "p_sun": 1.0,
+            "prev_pos": spy.float4(0.0, 0.0, 0.0, 1.0), "prev_right": spy.float4(0.0, 0.0, 0.0, 0.0),
+            "prev_up": spy.float4(0.0, 0.0, 0.0, 0.0), "prev_fwd": spy.float4(0.0, 0.0, 0.0, 0.0), "has_prev": 0,
         }
         if sun is not None:
             f["sun_dir"] = spy.float4(*map(float, sun["dir"]), float(sun["cos"]))

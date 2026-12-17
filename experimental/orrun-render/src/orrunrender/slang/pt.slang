@@ -17,6 +17,7 @@ import rt;
 import strands;
 import hair;
 import lights;
+import restir;
 
 static const float RAY_EPS = 1.0e-4;
 
@@ -37,6 +38,11 @@ struct Frame
     int seed;
     int sun_on;
     float p_sun;
+    float4 prev_pos;   // the previous frame's camera (ReSTIR temporal reuse; w: tan(fov / 2))
+    float4 prev_right;
+    float4 prev_up;
+    float4 prev_fwd;
+    int has_prev;
 };
 
 uniform ConstantBuffer<Frame> g_frame;
@@ -55,6 +61,7 @@ LampSample sun_dir_sample(float2 u, float3 origin, float3 back, float3 n_side, f
     ls.pdf = 0.0;
     ls.m = -1;
     ls.f = 1.0;
+    ls.tri = -1;
     if (g_frame.sun_on == 0) return ls;
     float3 wi = sample_cone(g_frame.sun_dir.xyz, g_frame.sun_dir.w, u.x, u.y);
     if (dot(wi, n_side) < 0.0) ls.o = back;
@@ -82,10 +89,11 @@ float3 light_le(LampSample ls)
     return R.g_mat_emit[ls.m].xyz * ls.f;
 }
 
-float rt_sun_mis(int bounce, float pdf_bsdf)
+// p: the chance the last vertex's NEE picked the sun
+float rt_sun_mis(int bounce, float pdf_bsdf, float p)
 {
     if (bounce == 0) return 1.0;
-    float pl = g_frame.p_sun * g_frame.sun_rgb.w;
+    float pl = p * g_frame.sun_rgb.w;
     return pdf_bsdf * pdf_bsdf / (pdf_bsdf * pdf_bsdf + pl * pl);
 }
 
@@ -159,6 +167,82 @@ float3 tri_direct(float4 ul, float3 origin, float3 n)
     return c;
 }
 
+// --- ReSTIR DI at the camera hit (restir.slang) -------------------------------------------------------------------
+float3 rs_project(float3 x)
+{
+    Frame fr = g_frame;
+    float3 v = x - fr.prev_pos.xyz;
+    float z = dot(v, fr.prev_fwd.xyz);
+    if (z <= 0.0) return float3(0.0, 0.0, -1.0);
+    float aspect = float(fr.height) / float(fr.width);
+    float sx = dot(v, fr.prev_right.xyz) / (z * fr.prev_pos.w);
+    float sy = dot(v, fr.prev_up.xyz) / (z * fr.prev_pos.w * aspect);
+    return float3((sx + 1.0) * 0.5 * float(fr.width), (1.0 - sy) * 0.5 * float(fr.height), z);
+}
+
+// Initial candidates (light tree), visibility of the one kept, and last frame's final reservoir at the reprojected
+// pixel: this frame's reservoir of pixel pix, for restir_spatial. Also the surface it needs (gb_mat, gb_ng).
+void restir_pixel(int pix, RsSurf sf, float3 ng, float eps, int m, float rough, float metal, int back, inout uint rng)
+{
+    RT.gb_mat[pix] = float4(float(m), rough, metal, float(back));
+    RT.gb_ng[pix] = float4(ng, eps);
+    float3 origin = sf.x + ng * eps;
+    float3 npick = R.g_pmats[max(sf.pid, 0)].transmission > 0.0 && sf.pid >= 0 ? float3(0.0) : sf.n;
+    RsBuild b = rs_empty();
+    for (int k = 0; k < RS_CANDIDATES; k++)
+    {
+        float2 uxy = float2(randf(rng), randf(rng));
+        LampSample ls = sample_tri_light(uxy, randf(rng), 1.0, origin, origin, float3(0.0), npick);
+        float u = randf(rng);
+        if (ls.pdf > 0.0)
+        {
+            float3 y = origin + ls.wi * ls.dist;
+            float p = rs_lum(rs_contrib(sf, y, ls.tri));
+            // source pdf in area measure: pdf_sa cos_l / d^2
+            float3 a = tri_v(ls.tri, 0);
+            float cos_l = abs(dot(normalize(cross(tri_v(ls.tri, 1) - a, tri_v(ls.tri, 2) - a)), ls.wi));
+            float pa = ls.pdf * cos_l / (ls.dist * ls.dist);
+            b = rs_add(b, y, ls.tri, pa > 0.0 ? p / pa : 0.0, p, 1.0, u);
+        }
+        else
+            b = rs_add(b, float3(0.0), -1, 0.0, 0.0, 1.0, u);
+    }
+    float W = rs_W(b);
+    if (W > 0.0)  // visibility reuse: an occluded sample stays, worth nothing
+    {
+        float3 v = b.y - origin;
+        float dist = length(v);
+        if (transmittance(origin, v / dist, dist * (1.0 - 1.0e-4), -1) <= 0.0) W = 0.0;
+    }
+    // temporal reuse: the previous frame's final reservoir where this point was
+    if (g_frame.has_prev != 0)
+    {
+        float3 pp = rs_project(sf.x);
+        int px = int(floor(pp.x));
+        int py = int(floor(pp.y));
+        if (pp.z > 0.0 && px >= 0 && py >= 0 && px < g_frame.width && py < g_frame.height)
+        {
+            Resv r = RT.rs_fin[py * g_frame.width + px];
+            if (rs_similar(r, sf, length(sf.x - g_frame.cam_pos.xyz)))
+            {
+                RsBuild c = rs_empty();
+                c = rs_add(c, b.y, b.li, b.p_hat * W * b.m, b.p_hat, b.m, 0.5);
+                c = rs_merge(c, r, sf, RS_M_CAP * float(RS_CANDIDATES), randf(rng));
+                b = c;
+                W = rs_W(b);
+            }
+        }
+    }
+    RT.rs_cur[pix] = rs_pack(b, W, sf.x, sf.n);
+}
+
+// Whether the camera hit at this pixel takes its triangle / lamp light from ReSTIR
+bool restir_on(int bounce, int s, int pid, float rough, float trans)
+{
+    return RT.on == 1 && RT.restir == 1 && bounce == 0 && s == 0 && R.g_lamps[0].n_lights > 0
+           && (pid < 0 || (rough >= RS_MIN_ROUGH && trans <= 0.0));
+}
+
 // --- the path loop --------------------------------------------------------------------------------------------
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -193,6 +277,14 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
         float pdf_bsdf = 0.0;
         int skip = -1;
         float3 n_prev = float3(0.0);  // the normal the last vertex picked lights with (MIS of lamps the BSDF ray meets)
+        float ps_now = fr.sun_on != 0 ? fr.p_sun : 0.0;
+        float p_sun_prev = ps_now;    // the chance the last vertex's NEE picked the sun
+        bool tri_off = false;         // the last vertex left triangle and lamp light to ReSTIR (no MIS share here)
+        if (s == 0 && RT.on == 1 && RT.restir == 1)
+        {
+            RT.gb_mat[pix] = float4(-1.0);
+            RT.rs_cur[pix] = rs_none();
+        }
         for (int bounce = 0; bounce < fr.max_bounces + 2; bounce++)
         {
             Hit hh = trace(o, d, skip, bounce > 0 && R.g_lamps[0].n_lamp_tris > 0 ? 1 : 0);
@@ -206,8 +298,9 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                 if (dot(ln, d) < 0.0)
                 {
                     int lm = R.g_tris[hh.lamp].w;
-                    radiance += beta * R.g_mat_emit[lm].xyz * spot_factor(lm, o)
-                                * tri_mis(o, n_prev, hh.lamp, hh.lamp_t, abs(dot(ln, d)), pdf_bsdf);
+                    if (!tri_off)
+                        radiance += beta * R.g_mat_emit[lm].xyz * spot_factor(lm, o)
+                                    * tri_mis(o, n_prev, hh.lamp, hh.lamp_t, abs(dot(ln, d)), pdf_bsdf);
                 }
             }
             if (hh.kind == 0)
@@ -215,7 +308,7 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                 if (bounce == 0 && s == 0) gbuffer_write(pix, o + d * 1.0e6, float3(0.0), float3(1.0), -1);
                 radiance += beta * env;
                 if (fr.sun_on != 0 && bounce > 0 && dot(d, fr.sun_dir.xyz) >= fr.sun_dir.w)
-                    radiance += beta * sun_rgb * rt_sun_mis(bounce, pdf_bsdf);
+                    radiance += beta * sun_rgb * rt_sun_mis(bounce, pdf_bsdf, p_sun_prev);
                 break;
             }
             float3 x = o + hh.t * d;
@@ -250,6 +343,8 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                 beta = beta * hs.w.xyz;
                 pdf_bsdf = 1.0;
                 n_prev = float3(0.0);
+                p_sun_prev = ps_now;
+                tri_off = false;
                 if (bounce >= 3)
                 {
                     float p = min(max(beta.x, max(beta.y, beta.z)), 0.95);
@@ -279,7 +374,7 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                 if (le.x + le.y + le.z > 0.0)
                 {
                     float w = 1.0;
-                    if (bounce > 0) w = tri_mis(o, n_prev, h.tri, hh.t, abs(dot(ng_hit, d)), pdf_bsdf);
+                    if (bounce > 0) w = tri_off ? 0.0 : tri_mis(o, n_prev, h.tri, hh.t, abs(dot(ng_hit, d)), pdf_bsdf);
                     radiance += beta * le * w;
                 }
             }
@@ -336,7 +431,12 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                 int back = dot(nsm, d) > 0.0 ? 1 : 0;
                 Closures cl = closures_setup(pm, c4(albedo), R.g_p_spec[pid], R.g_p_coat[pid], R.g_p_sheen[pid], 0.0, n, -d, back);
                 float3 n_pick = pm.transmission > 0.0 ? float3(0.0) : n;
-                LampSample ls = sample_light(ul, origin, x - ng * eps, ng, n_pick);
+                bool rs = restir_on(bounce, s, pid, pm.roughness, pm.transmission);
+                if (rs)
+                    restir_pixel(pix, rs_surf(x, n, -d, albedo, m, pm.roughness, pm.metallic, back), ng, eps, m,
+                                 pm.roughness, pm.metallic, back, rng);
+                LampSample ls = rs ? sun_dir_sample(ul.xy, origin, x - ng * eps, ng, 1.0)
+                                   : sample_light(ul, origin, x - ng * eps, ng, n_pick);
                 if (ls.pdf > 0.0)
                 {
                     BsdfEval ev = closures_eval(cl, ls.wi);
@@ -361,6 +461,8 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                 if (bs.sss == 1) break;  // no subsurface here yet
                 pdf_bsdf = bs.pdf;
                 n_prev = n_pick;
+                p_sun_prev = rs ? 1.0 : ps_now;
+                tri_off = rs;
                 if (bounce >= 3)
                 {
                     float p = min(max(beta.x, max(beta.y, beta.z)), 0.95);
@@ -374,6 +476,8 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
             // FR4 (N3c) glued ratio estimator at the camera's hit: direct light = the cache's shadowed / unshadowed
             // ratio here x a few unshadowed sun samples (no shadow ray), plus the cached indirect light; the path ends.
             // Emissive triangles and lamps: one light-tree sample with its shadow ray (the path ends: no MIS).
+            bool rs = restir_on(bounce, s, -1, 1.0, 0.0);
+            if (rs) restir_pixel(pix, rs_surf(x, n, -d, albedo, m, 1.0, 0.0, 0), ng, eps, m, 1.0, 0.0, 0, rng);
             if (bounce == 0 && RT.on == 1 && !tri)
             {
                 FieldRead cr = camera_read(h.inst, h.b, h.p, h.nl, h.ng, d);
@@ -394,12 +498,13 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                         }
                     }
                     radiance += beta * albedo * (cd * (ratio / float(RATIO_SAMPLES)) + cr.ei * INV_PI);
-                    radiance += beta * albedo * tri_direct(ul, origin, n);
+                    if (!rs) radiance += beta * albedo * tri_direct(ul, origin, n);
                     break;
                 }
             }
             // Lambert: next-event estimation, then a cosine-sampled bounce (f cos / pdf = albedo)
-            LampSample ls = sample_light(ul, origin, origin, float3(0.0), n);
+            LampSample ls = rs ? sun_dir_sample(ul.xy, origin, origin, float3(0.0), 1.0)
+                               : sample_light(ul, origin, origin, float3(0.0), n);
             float cos_x = dot(n, ls.wi);
             if (ls.pdf > 0.0 && cos_x > 0.0)
             {
@@ -415,6 +520,8 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
             if (dot(nd, ng) <= 0.0) break;
             pdf_bsdf = max(dot(n, nd), 1.0e-8) / PI;
             n_prev = n;
+            p_sun_prev = rs ? 1.0 : ps_now;
+            tri_off = rs;
             beta = beta * albedo;
             if (fs.ok == 1 && R.g_ao == 1) beta = beta * shade_occlusion(fs);
             if (bounce >= 3)
@@ -434,6 +541,71 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
 #else
     R.g_accum[pix] = R.g_accum[pix] + float4(total, 0.0);
 #endif
+}
+
+// ReSTIR DI spatial reuse + shading (after pt_main, before the denoiser): this pixel's reservoir and RS_NEIGHBOURS
+// random neighbours' within RS_RADIUS pixels (same surface), one shadow ray for the sample kept; its light goes
+// into the frame's sample, the reservoir is next frame's history.
+static const int RS_NEIGHBOURS = 4;
+static const float RS_RADIUS = 16.0;
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void restir_spatial(uint3 tid: SV_DispatchThreadID)
+{
+    Frame fr = g_frame;
+    int width = fr.width;
+    int height = fr.height;
+    int pix = int(tid.y * R.g_dispatch_w + tid.x);
+    if (pix >= width * height) return;
+    float4 gm = RT.gb_mat[pix];
+    Resv own = RT.rs_cur[pix];
+    if (gm.x < 0.0)
+    {
+        RT.rs_fin[pix] = own;
+        return;
+    }
+    int m = int(gm.x);
+    float3 x = own.x.xyz;
+    float3 n = own.n.xyz;
+    float4 g4 = RT.gb_ng[pix];
+    float3 wo = normalize(fr.cam_pos.xyz - x);
+    RsSurf sf = rs_surf(x, n, wo, RT.gb_alb[pix].xyz, m, gm.y, gm.z, int(gm.w));
+    uint rng = rand_init(uint(fr.seed) * 7919u + 17u, uint(pix));
+    RsBuild b = rs_empty();
+    float p0 = asint(own.y.w) >= 0 ? rs_lum(rs_contrib(sf, own.y.xyz, asint(own.y.w))) : 0.0;
+    b = rs_add(b, own.y.xyz, asint(own.y.w), p0 * own.n.w * own.x.w, p0, own.x.w, 0.5);
+    float dist = length(x - fr.cam_pos.xyz);
+    int px = pix % width;
+    int py = pix / width;
+    for (int k = 0; k < RS_NEIGHBOURS; k++)
+    {
+        float a = randf(rng) * 6.2831853;
+        float rr = RS_RADIUS * sqrt(randf(rng));
+        int qx = clamp(px + int(round(cos(a) * rr)), 0, width - 1);
+        int qy = clamp(py + int(round(sin(a) * rr)), 0, height - 1);
+        int q = qy * width + qx;
+        float u = randf(rng);
+        if (q != pix && RT.gb_mat[q].x >= 0.0)
+        {
+            Resv r = RT.rs_cur[q];
+            if (rs_similar(r, sf, dist)) b = rs_merge(b, r, sf, RS_M_CAP * float(RS_CANDIDATES), u);
+        }
+    }
+    float W = rs_W(b);
+    float3 c = float3(0.0);
+    if (W > 0.0)
+    {
+        float3 origin = x + g4.xyz * g4.w;
+        float3 v = b.y - origin;
+        float dl = length(v);
+        if (transmittance(origin, v / dl, dl * (1.0 - 1.0e-4), -1) > 0.0)
+            c = rs_contrib(sf, b.y, b.li) * W;
+        else
+            W = 0.0;
+    }
+    RT.rs_fin[pix] = rs_pack(b, W, x, n);
+    R.g_accum[pix] = R.g_accum[pix] + float4(c, 0.0);
 }
 
 // Accumulated mean to a display texture (gamma 2.2, for the Qt surface test): accum / samples.

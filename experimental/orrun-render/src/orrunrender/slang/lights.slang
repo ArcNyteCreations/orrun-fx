@@ -178,6 +178,7 @@ struct LampSample
     float pdf;    // solid-angle pdf including the pick; 0 = no sample
     int m;        // emitting material, -1 = the sun
     float f;      // spot falloff (1 for everything else)
+    int tri;      // the emissive triangle picked (-1: the sun or none)
 };
 
 float spot_factor(int m, float3 x)
@@ -201,6 +202,7 @@ LampSample sample_lamp(float4 ul, float3 origin, float3 back, float3 n_side, flo
     ls.pdf = 0.0;
     ls.f = 1.0;
     ls.m = -1;
+    ls.tri = -1;
     ls.o = origin;
     ls.wi = float3(0.0, 0.0, 1.0);
     ls.dist = 0.0;
@@ -239,6 +241,7 @@ LampSample sample_tri_light(float2 uxy, float u, float scale, float3 origin, flo
     ls.pdf = 0.0;
     ls.f = 1.0;
     ls.m = -1;
+    ls.tri = -1;
     ls.o = origin;
     ls.wi = float3(0.0, 0.0, 1.0);
     ls.dist = 0.0;
@@ -268,6 +271,7 @@ LampSample sample_tri_light(float2 uxy, float u, float scale, float3 origin, flo
     ls.dist = dist;
     ls.m = m;
     ls.f = f;
+    ls.tri = li;
     ls.pdf = lpick.pmf * scale / R.g_tri_area[li] * dist * dist / cos_l;
     return ls;
 }
