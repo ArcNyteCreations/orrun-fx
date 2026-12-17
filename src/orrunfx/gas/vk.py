@@ -40,6 +40,7 @@ CG_BLOCK = 4  # conjugate-gradient iterations per submit
 
 
 SUBGRID = ("none", "deardorff")
+FM_COURANT = 1.5  # most cells a flow-map step may carry velocity (the ring gates run at 1)
 FM_PARTS = ("u", "v", "w", "fu", "fv", "fw")  # per flow-map step: midpoint velocity, then the change f
 CP_AIR = 1005.0  # J/(kg K)
 R_AIR = 287.05  # J/(kg K)
@@ -488,6 +489,7 @@ class VkGasSolver:
         self.flow_map = settings.velocity_advection == "flow_map"
         self._fm_k = 0  # steps taken in the current flow-map cycle
         self._fm_dt = 0.0  # the cycle's step (a cycle needs one fixed step)
+        self._fm_n = 1  # substeps per step() (Courant under 1 for the flow map)
         if self.flow_map:
             if settings.flow_map_steps < 1:
                 raise ValueError("flow_map_steps must be at least 1")
@@ -554,6 +556,7 @@ class VkGasSolver:
         self.time = 0.0
         self.steps = 0
         self._fm_k = 0
+        self._fm_n = 1
         self._fm_dt = 0.0
 
     # -- per-tile read-outs ----------------------------------------------------
@@ -614,7 +617,17 @@ class VkGasSolver:
     # -- step -------------------------------------------------------------------
     def step(self, dt: float) -> dict:
         if self.flow_map:
-            return self._step_flow_map(dt)
+            # The leapfrog midpoint carries velocity 2 dt and the maps trace dt per step: past a Courant number
+            # of a few that grows without bound (a plume at dx 0.012 with 1/48 s steps blew up on the 4090), where
+            # MacCormack only smears. So a long step is split into steps under FM_COURANT.
+            speed = self.max_speed() + float(np.linalg.norm(self.s.wind))
+            n = max(1, math.ceil(speed * dt / (FM_COURANT * self.grid.dx) - 1e-9))
+            if n < self._fm_n < 2 * n:
+                n = self._fm_n  # keep the step size while it is safe: each new one closes the cycle early
+            self._fm_n = n
+            for _ in range(n):
+                info = self._step_flow_map(dt / n)
+            return info
         self.update_tiles()
         g = self.grid
         n = g.threads

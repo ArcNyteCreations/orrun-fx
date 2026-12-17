@@ -113,12 +113,13 @@ def cores(u, v, w, dx: float, origin, count: int = 1, floor: float = 0.05) -> li
             return []
         pos = np.where(om > floor * om.max(), om, 0.0)
         r2, z2 = np.meshgrid(rr, zz, indexing="ij")
-        # the cores: the ``count`` highest local maxima (a weaker second one, under a third of the first, means the
-        # rings have merged); every vorticity cell goes to its nearest core
-        peaks = (pos == ndimage.maximum_filter(pos, size=3)) & (pos > 0)
+        # the cores: the ``count`` highest local maxima, every vorticity cell going to its nearest one. Merged when
+        # a core holds under a third of the largest one's circulation. (Not by peak height: a stretched ring's
+        # thin core peaks far above a thick one of the same circulation, which read as a merge mid-pass.)
+        peaks = (pos == ndimage.maximum_filter(pos, size=5)) & (pos > 0)
         pi = np.argwhere(peaks)
         pi = pi[np.argsort(pos[peaks])[::-1]][:count]
-        if len(pi) < count or pos[tuple(pi[-1])] < pos[tuple(pi[0])] / 3.0:
+        if len(pi) < count:
             return []
         d = np.stack([(r2 - r2[tuple(q)]) ** 2 + (z2 - z2[tuple(q)]) ** 2 for q in pi])
         near = np.argmin(d, 0)
@@ -129,6 +130,8 @@ def cores(u, v, w, dx: float, origin, count: int = 1, floor: float = 0.05) -> li
             rc, zc = (o * r2).sum() / g, (o * z2).sum() / g
             a = math.sqrt((o * ((r2 - rc) ** 2 + (z2 - zc) ** 2)).sum() / g)
             cs.append(Core(float(g * dx * dx), float(rc), float(zc), float(a)))
+        if min(c.gamma for c in cs) < max(c.gamma for c in cs) / 3.0:
+            return []
         found.append(sorted(cs, key=lambda c: c.z))
     return [Core(*(float(np.mean([getattr(f[i], k) for f in found])) for k in ("gamma", "r", "z", "a")))
             for i in range(count)]
@@ -291,21 +294,23 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--full", action="store_true", help="the 4090 gate: ring speed at R/dx 24, leapfrogging at 16")
     ap.add_argument("--r-dx", type=float, default=None, help="ring speed resolution (default 24 full, 8 quick)")
-    ap.add_argument("--leapfrog-r-dx", type=float, default=16.0)
+    ap.add_argument("--leapfrog-r-dx", default="16", help="comma list; judged at the finest (MacCormack: first only)")
+    ap.add_argument("--no-speed", action="store_true", help="leapfrogging only (the speed gate passed already)")
     a = ap.parse_args(argv)
     r_dx = a.r_dx or (24.0 if a.full else 8.0)
     fails = []
-    for adv in ("flow_map", "maccormack"):
+    for adv in () if a.no_speed else ("flow_map", "maccormack"):
         ring = run_ring(adv, r_dx=r_dx, radii=4.0 if a.full else 1.0)
         print(json.dumps({k: v for k, v in asdict(ring).items() if k != "track"}), flush=True)
         if adv == "flow_map" and abs(ring.ratio - 1.0) > 0.10:
             fails.append(f"flow-map ring speed {ring.speed:.3f} vs Saffman {ring.saffman:.3f}")
     if a.full:
-        for adv in ("flow_map", "maccormack"):
-            lf = run_leapfrog(adv, r_dx=a.leapfrog_r_dx, radii=20.0, max_passes=5)
+        res = sorted(float(x) for x in a.leapfrog_r_dx.split(","))
+        for adv, rd in [("flow_map", x) for x in res] + [("maccormack", res[0])]:
+            lf = run_leapfrog(adv, r_dx=rd, radii=20.0, max_passes=5)
             print(json.dumps(asdict(lf)), flush=True)
-            if adv == "flow_map" and lf.passes < 3:
-                fails.append(f"flow-map leapfrogging: {lf.passes} passes at R/dx {a.leapfrog_r_dx:g} (want >= 3)")
+            if adv == "flow_map" and rd == res[-1] and lf.passes < 3:
+                fails.append(f"flow-map leapfrogging: {lf.passes} passes at R/dx {rd:g} (want >= 3)")
     print("RING GATE", "FAIL: " + "; ".join(fails) if fails else "PASS", flush=True)
     return 1 if fails else 0
 

@@ -156,7 +156,8 @@ def main(argv=None):
     fails = []
     for n, turb in enumerate(float(x) for x in a.turbulence.split(",")):
         p = run_plume(q=a.q, dx=dx, subgrid=a.subgrid, turbulence=turb, velocity_advection=a.velocity_advection,
-                      t=12.0 if a.full else 6.0, spin=3.0 if a.full else 2.0)
+                      t=12.0 if a.full else 6.0, spin=3.0 if a.full else 2.0,
+                      dt=min(1 / 48, dx / 1.2))  # Courant under ~1.5 at the 2 m/s peaks near the source
         print(json.dumps(asdict(p), indent=1), flush=True)
         if a.full:
             f = check(p, a.q)
