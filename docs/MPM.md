@@ -92,16 +92,17 @@ Each material is drawn as what it is (owner, 2026-12-16: sand is grains, not a s
   (further in blue than red), drawn as a per-channel wrap (soft, cyan-tinged terminator); ice's F0 0.018 on a
   rough GGX lobe, so snow never shines like plastic; that lobe's energy handed out as sparse glints: facets
   hashed in the snow's rest position and by the half vector's direction (a narrow lobe each: they flash and go
-  as the eye or sun moves), in cells of about 4 pixels, capped at 40x a white Lambert surface (a sun glint clips to white), averaging back to
+  as the eye or sun moves), in cells of about 4 pixels, given 8x the lobe's energy (an ice facet mirrors the sun's small disc: about 10x the snow round it) and
+  capped at 40x a white Lambert surface, averaging back to
   the plain lobe. Sky light in creases is occluded from the field (4 samples along the normal) with snow's
   multi-bounce fill (Jimenez et al. 2016). Micro-normals and the colour mottle are also looked up in rest position: each particle's
   start place, mapped through an MLS affine fit of its neighbours to every surface brick
   (`mpm_surface.slang` `surf_rest`, voxel channel `rest_offset`), so the texture moves with the snow instead
   of swimming through it (the same fix applies to mud). Grains (ice shading, one in 50 glints) are drawn only
   where snow has broken and come apart (cohesion below 0.15 and dilated 3 %; they stay crumbs while apart, healed or not): intact powder and packed snow are
-  the surface, so crumbs and clods show, not beads. Powder's skin smooths over 4 particle spacings (`skin_kernel`)
-  and sits 2 out (`skin_radius`): at the defaults a settled heap's top was 8.5 % round pits, now 0.2 %, with crumbs
-  of the intact heap under the skin (`tests/mpm/snow_pits_gpu.py`, 4090).
+  the surface, so crumbs and clods show, not beads. Powder's skin smooths over 3 particle spacings (`skin_kernel`)
+  and sits 1.5 out (`skin_radius`): at the defaults a settled heap's top was 8.5 % round pits, now 1.3 % (4 and 2:
+  0.2 %, but the judges saw melted wax), with deeper micro relief for grain (`tests/mpm/snow_pits_gpu.py`, 4090).
 - `orrunfx.look.snow_day_look()`: a 0.53 deg sun 35 deg up, a blue sky giving about a sixth of the sun's light on
   flat snow, snow bounce from the ground; sunlit snow sits near 0.85 on screen, shade 0.45-0.55 and blue.
   `viewport.set_look(look)` lights Lit with it; the shot script uses it for snow.

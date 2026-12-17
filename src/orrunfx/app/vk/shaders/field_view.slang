@@ -247,10 +247,10 @@ float spark_at(float3 X, float foot, float rate, uint salt = 0u, float cell_mean
 // A narrow lobe per glint (snow look round 3: k / lambda over the broad lobe never made a point of light). Each
 // glint is an ice facet mirroring the sun: tiny and far brighter than the snow round it. So a pixel-sized cell
 // holds a flashing facet with mean count GLINT_CELLS * (rate / 10^4) * D(H) (N.H) / D(N) (more where the lobe
-// peaks, none in the lobe's tail), and k / mean (mean 1: the lobe's energy, handed out as rare bright points) is
-// enough to reach the 6x cap; which facets flash is hashed with H's direction too, so glints come and go as the
-// eye or the sun moves. ``rate`` is the material's glints per m^2 / 10^4 scale (20000 packed: 0.4 % of cells).
-static const float GLINT_CELLS = 0.002;
+// peaks, none in the lobe's tail), and k / mean (mean 1: the lobe's energy, handed out as rare bright points);
+// shade_snow scales them by GLINT_GAIN. Which facets flash is hashed with H's direction too, so glints come and go
+// as the eye or the sun moves. ``rate`` is the material's glints per m^2 / 10^4 scale (20000 packed: 0.2 % of cells).
+static const float GLINT_CELLS = 0.001;
 float spark_lobe(float3 X, float foot, float rate, float3 N, float3 H, float rough) {
     if (rate <= 0.0) return 1.0;
     float a = max(rough * rough, 1e-3), a2 = a * a, NH = max(dot(N, H), 0.0);
