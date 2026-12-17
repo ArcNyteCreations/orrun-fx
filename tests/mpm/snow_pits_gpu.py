@@ -58,8 +58,9 @@ def pits(core, size, sp, radius, lo, hi):
 
 def main():
     dx = float(sys.argv[1]) if len(sys.argv) > 1 else 0.01
-    variants = sys.argv[2:] or ["radius=1.0", "radius=0.3", "radius=0.7", "radius=1.5", "radius=2.0", "radius=1.0,KERNEL_RADIUS=3.0",
-                                "radius=1.0,SMOOTH=0.9", "radius=1.5,KERNEL_RADIUS=3.0,SMOOTH=0.9"]
+    variants = sys.argv[2:] or ["radius=1.0", "radius=1.0,KERNEL_RADIUS=3.0", "radius=0.7,KERNEL_RADIUS=3.0",
+                                "radius=1.0,KERNEL_RADIUS=4.0", "radius=0.7,KERNEL_RADIUS=4.0", "radius=1.0,KERNEL_RADIUS=5.0",
+                                "radius=1.0,KERNEL_RADIUS=4.0,STRETCH=2.0"]
     side, h = 0.4, 0.3
     W = 4 * side
     size = (W, W, side + 0.3)
@@ -78,8 +79,9 @@ def main():
         kw = dict(kv.split("=") for kv in spec.split(","))
         for k, v in DEFAULTS.items():
             setattr(S, k, type(v)(float(kw.get(k, v))))
+        t1 = time.time()
         area, per = pits(core, size, sp, float(kw.get("radius", 1.0)), lo, hi)
-        print(f"SNOW_PITS {spec}: pitted {area:.2f}% of the top, {per:.0f} pits/m2", flush=True)
+        print(f"SNOW_PITS {spec}: pitted {area:.2f}% of the top, {per:.0f} pits/m2 ({time.time() - t1:.1f} s)", flush=True)
     core.close()
 
 
