@@ -20,7 +20,7 @@ WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
 GUARD = ROOT / "packaging" / "runners" / "job-guard.ps1"
 SETUP = ROOT / "packaging" / "runners" / "setup-runner-services.ps1"
 SAME_REPO = "github.event.pull_request.head.repo.full_name == github.repository"
-PC_MARKERS = ("self-hosted", "pc-ci", "local-gpu", "pick-ci", "runpod pick ")
+PC_MARKERS = ("self-hosted", "pc-ci", "local-gpu", "gpu-render", "pick-ci", "runpod pick ")
 
 
 def _on(path):

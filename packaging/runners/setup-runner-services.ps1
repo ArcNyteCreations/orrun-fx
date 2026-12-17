@@ -1,9 +1,18 @@
-# Turns the GitHub Actions runners on Tora's PC into Windows services.
+# Turns the GitHub Actions runners on Tora's PCs into Windows services. -Machine picks the PC (default: this
+# computer's name, MOONHOME -> moonhome, anything else -> obelisk).
 #
-#   * "obelisk"   (C:\actions-runner)    labels: self-hosted, Windows, X64, local-gpu   (GPU jobs)
+# Obelisk (RTX 4090):
+#   * "obelisk"   (C:\actions-runner)    labels: self-hosted, Windows, X64, local-gpu, gpu-render   (GPU jobs)
 #   * "obelisk-2" (C:\actions-runner-2)  labels: self-hosted, Windows, X64, pc-ci       (CPU CI jobs, viewport gate)
 #     obelisk-2 then moves into Tora's desktop session with desktop-runner.ps1 (real screen + input); this script
 #     leaves it Disabled as a service once that task exists.
+# MoonHome (RTX 4080, online only when Tora uses that PC):
+#   * "moonhome"  (C:\actions-runner)    labels: self-hosted, Windows, X64, gpu-render   (look and film renders)
+#
+# local-gpu = the 4090 only: gpu-tests, timing gates and 24 GB tests are tuned for it. gpu-render = any of Tora's
+# GPUs: render jobs (slang-render cmd runs, look renders) run on whichever free PC GitHub hands them to.
+# Labels of a runner that is already registered are brought up to date through gh (no admin; -LabelsOnly stops
+# there).
 #
 # Services start at boot without anyone signing in, Windows restarts them if they crash, and a
 # SYSTEM watchdog task starts any runner service that has stopped (checked every 5 minutes).
@@ -27,14 +36,30 @@ param(
     [string]$Repo = "ArcNyteCreations/orrun-fx",
     [string]$Gh = "$env:USERPROFILE\gh-cli\bin\gh.exe",
     [string]$GitBin = "C:\Program Files\Git\bin",
-    [string]$TokenFile = ""
+    [string]$TokenFile = "",
+    [string]$Machine = "",
+    [switch]$LabelsOnly
 )
+if (-not $Machine) { $Machine = if ($env:COMPUTERNAME -eq "MOONHOME") { "moonhome" } else { "obelisk" } }
 
 $ErrorActionPreference = "Stop"
 $log = Join-Path $env:PUBLIC "orrunfx-runner-setup.log"
 Start-Transcript -Path $log -Append | Out-Null
 
 function Say($msg) { Write-Host ""; Write-Host "== $msg" -ForegroundColor Cyan }
+
+$machines = @{
+    obelisk  = @(
+        @{ Name = "obelisk";   Dir = "C:\actions-runner";   Labels = "local-gpu,gpu-render" },
+        @{ Name = "obelisk-2"; Dir = "C:\actions-runner-2"; Labels = "pc-ci" }
+    )
+    moonhome = @(
+        @{ Name = "moonhome";  Dir = "C:\actions-runner";   Labels = "gpu-render" }
+    )
+}
+$runners = $machines[$Machine]
+if (-not $runners) { throw "Unknown -Machine '$Machine' (obelisk or moonhome)" }
+Write-Host "Runners for $Machine : $(($runners | ForEach-Object { $_.Name }) -join ', ')"
 
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
     [Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -44,6 +69,23 @@ $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
 # user can read, then restart this script elevated. The elevated run reads and deletes the file.
 if (-not $admin) {
     if (-not (Test-Path $Gh)) { $Gh = (Get-Command gh -ErrorAction Stop).Source }
+    # Labels of runners GitHub already knows (config.cmd only sets them at registration).
+    Say "Runner labels"
+    $known = (& $Gh api "repos/$Repo/actions/runners?per_page=100" | ConvertFrom-Json).runners
+    if ($LASTEXITCODE) { throw "gh could not list the runners. Is gh signed in? (gh auth status)" }
+    foreach ($r in $runners) {
+        $gr = $known | Where-Object { $_.name -eq $r.Name }
+        if (-not $gr) { Write-Host "$($r.Name): not registered yet"; continue }
+        $missing = @($r.Labels.Split(",") | Where-Object { $_ -notin @($gr.labels.name) })
+        if ($missing) {
+            @{ labels = $missing } | ConvertTo-Json -Compress |
+                & $Gh api -X POST "repos/$Repo/actions/runners/$($gr.id)/labels" --input - | Out-Null
+            if ($LASTEXITCODE) { throw "gh could not add $($missing -join ',') to $($r.Name)" }
+            Write-Host "$($r.Name): added $($missing -join ', ')"
+        } else { Write-Host "$($r.Name): labels up to date" }
+    }
+    if ($LabelsOnly) { Stop-Transcript | Out-Null; exit }
+
     Say "Getting runner tokens from GitHub"
     $tokens = @{}
     foreach ($kind in "registration-token", "remove-token") {
@@ -57,7 +99,7 @@ if (-not $admin) {
     Stop-Transcript | Out-Null
     Start-Process powershell -Verb RunAs -ArgumentList @(
         "-NoProfile", "-ExecutionPolicy", "Bypass", "-NoExit", "-File", "`"$PSCommandPath`"",
-        "-Repo", $Repo, "-TokenFile", "`"$TokenFile`"")
+        "-Repo", $Repo, "-Machine", $Machine, "-TokenFile", "`"$TokenFile`"")
     exit
 }
 if (-not $TokenFile -or -not (Test-Path $TokenFile)) {
@@ -66,10 +108,6 @@ if (-not $TokenFile -or -not (Test-Path $TokenFile)) {
 $tokens = Get-Content -Raw $TokenFile | ConvertFrom-Json
 Remove-Item $TokenFile -Force
 
-$runners = @(
-    @{ Name = "obelisk";   Dir = "C:\actions-runner";   Labels = "local-gpu" },
-    @{ Name = "obelisk-2"; Dir = "C:\actions-runner-2"; Labels = "pc-ci" }
-)
 $owner, $repoName = $Repo.Split("/")
 function ServiceName($r) { "actions.runner.$owner-$repoName.$($r.Name)" }
 function Token($kind) { $tokens.$kind }
@@ -241,7 +279,7 @@ Write-Host "GitHubRunners-watchdog: every 5 minutes as SYSTEM"
 $allUp = -not ($runners | Where-Object { $s = Get-Service (ServiceName $_); $s.StartType -ne "Disabled" -and $s.Status -ne "Running" })
 if ($allUp) {
     Unregister-ScheduledTask -TaskName $oldTask -Confirm:$false -ErrorAction SilentlyContinue
-    Say "Done. Both runners are services and restart themselves."
+    Say "Done. The runners are services and restart themselves."
 } else {
     Say "A runner service is not running yet; kept $oldTask. See $log"
 }

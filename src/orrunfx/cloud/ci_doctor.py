@@ -81,6 +81,8 @@ FLAKY_ISSUE = "Flaky test: "
 NEVER_QUARANTINE = ("tests/cloud/", "tests/components/")
 BROKEN_ISSUE = "CI broken on main"
 LOCAL_GPU_LABEL = "local-gpu"
+# PC render jobs (slang-render cmd runs) wait for any of the owner's GPUs: Obelisk's 4090 or MoonHome's 4080
+PC_RENDER_LABEL = "gpu-render"
 LOCAL_QUEUE_MAX_MIN = 25.0  # minutes a job may wait for an idle Obelisk before it moves to a pod
 # Workflows whose start job picks Obelisk or a pod again when re-run (orrunfx.cloud.runpod pick).
 # Long look renders (look-test, pyro-look, pod-crash-gate) are left out on purpose: they may be set to wait for the
@@ -264,7 +266,8 @@ def shared_queue_failures(failures: Iterable[QueueFailure], min_prs: int = QUEUE
 
 
 def on_local_gpu(job: dict) -> bool:
-    return LOCAL_GPU_LABEL in (job.get("labels") or [])
+    labels = job.get("labels") or []
+    return LOCAL_GPU_LABEL in labels or PC_RENDER_LABEL in labels
 
 
 def reroutable(run: dict, job: dict, now: _dt.datetime) -> bool:
