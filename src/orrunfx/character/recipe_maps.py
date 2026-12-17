@@ -83,6 +83,10 @@ FOLLICLES = {
     "hand": (25.0, 0.055),
     "upper_trunk": (30.0, 0.06),
 }
+# a crease's soft shoulders: the skin either side rolls down into the cleft over a band a few times its width
+# (a cleft alone, 0.4 mm wide and steep-walled, read as a pencil line in film shots). Baked as a second, wide and
+# shallow curve along each crease; the relief takes the deeper of the two, so the cleft itself is unchanged.
+CREASE_SHOULDER = (0.3, 3.5)  # (depth, half width) as fractions of the crease's own
 SWEAT = {"fingertip": (500.0, 0.09), "palm": (420.0, 0.085), "sole": (330.0, 0.09)}
 
 
@@ -369,6 +373,12 @@ def _crease(name, pts, depth, width, src=None, facing=None, min_dot: float = 0.2
     pts = resample(pts, 2e-4)
     if src is not None:
         pts = _snap(src, pts)
+        # a point the snap could not bring onto the skin (a curve cast across a gap in the cage) would draw a
+        # straight segment through the finger, a dark tick wherever it crosses the skin: keep the longest run on it
+        on = np.abs(src.distance(pts)) < 0.25 * width * 1e-3
+        pts = _longest_run(pts, on)
+        if len(pts) < 2:
+            return None
     return Crease(name, pts, _taper(len(pts), depth), np.full(len(pts), width))
 
 
@@ -382,8 +392,24 @@ def _snap(src, pts: np.ndarray, iters: int = 4) -> np.ndarray:
         d = src.distance(p)
         g = np.stack([(src.distance(p + e * a) - src.distance(p - e * a)) / (2 * e) for a in np.eye(3)], 1)
         g2 = np.maximum((g * g).sum(1, keepdims=True), 1e-12)
-        p -= d[:, None] * g / g2
+        step = d[:, None] * g / g2
+        # where the gradient nearly vanishes (between two sheets) a full Newton step throws the point centimetres
+        step *= np.minimum(1.0, 1e-3 / np.maximum(np.linalg.norm(step, axis=1), 1e-12))[:, None]
+        p -= step
     return p
+
+
+def _longest_run(pts: np.ndarray, ok: np.ndarray) -> np.ndarray:
+    """The longest run of consecutive points of a polyline where ``ok`` holds."""
+    best, start = (0, 0), None
+    for k, o in enumerate(list(ok) + [False]):
+        if o and start is None:
+            start = k
+        elif not o and start is not None:
+            if k - start > best[1] - best[0]:
+                best = (start, k)
+            start = None
+    return pts[best[0] : best[1]]
 
 
 def _finger_creases(src, f: Finger) -> list[Crease]:
@@ -577,6 +603,7 @@ def _minutiae(src, f: Finger, rng, exclude) -> np.ndarray:
     bary = np.stack([1 - sq, sq * (1 - r2), sq * r2], 1)
     cand = np.einsum("mk,mkc->mc", bary, tri[pick])
     cand, _f, _b = src.distance.closest(cand)
+    cand = _snap(src, cand)  # the closest point is on the cage mesh, which a grown hand's skin field can lie off
     ok = exclude(cand) > 0.8
     cand = cand[ok]
     chosen = []
@@ -924,11 +951,12 @@ def store_extras(rs: RecipeSource, xf: np.ndarray, box, keep=None) -> dict:
             continue
         if keep is not None and not keep(c.points).any():
             continue
-        start.append(k)
-        pts.append(loc)
-        dep.append(c.depth_mm)
-        wid.append(c.width_mm)
-        k += len(loc)
+        for fd, fw in ((1.0, 1.0), CREASE_SHOULDER):
+            start.append(k)
+            pts.append(loc)
+            dep.append(c.depth_mm * fd)
+            wid.append(c.width_mm * fw)
+            k += len(loc)
     if pts:
         out["creases"] = {
             "points": np.concatenate(pts),
