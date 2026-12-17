@@ -25,8 +25,24 @@ function Clear-Leftovers {
         }
 }
 
+function Find-Worker {
+    # the job's Runner.Worker process (this hook's parent chain); Windows only (the PCs)
+    if ($IsLinux -or $IsMacOS) { return 0 }
+    $p = $PID
+    for ($i = 0; $i -lt 16 -and $p; $i++) {
+        $proc = Get-Process -Id $p -ErrorAction SilentlyContinue
+        if ($proc -and $proc.ProcessName -eq "Runner.Worker") { return $p }
+        $p = (Get-CimInstance Win32_Process -Filter "ProcessId=$p" -ErrorAction SilentlyContinue).ParentProcessId
+    }
+    return 0
+}
+
 function Refuse($why) {
     Write-Host "::error::This PC runner only runs orrun-fx's own jobs. Refused: $why"
+    # A failed hook only skips the normal steps: steps marked always() (which a fork's workflow can add) would
+    # still run here. End the whole job by stopping its worker; the runner itself keeps listening.
+    $worker = Find-Worker
+    if ($worker) { Stop-Process -Id $worker -Force -ErrorAction SilentlyContinue }
     exit 1
 }
 
