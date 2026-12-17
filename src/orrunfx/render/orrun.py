@@ -33,6 +33,7 @@ import numpy as np
 
 FLOOR_REACH = 50.0  # the floor's half size, metres past the scene's middle (it reads as endless)
 BOX_MATERIAL = "plastic"
+TANK_MATERIAL = "glass"
 CHARACTER_MATERIAL = "skin"
 WATER = "water"
 NAME_LIMIT = 63  # Cryptomatte object names
@@ -86,6 +87,7 @@ class Shot:
     ground: float | None = 0.0  # the floor's height (None: no floor even when the Look has one)
     frame: int = 0
     strands: list = field(default_factory=list)  # orrunrender Strands of displayed hair (a groom node)
+    tank: bool = True  # draw the tank's glass (the viewport's Show Tank)
 
 
 # -- camera ---------------------------------------------------------------------------------------------------------
@@ -170,13 +172,13 @@ class _Builder:
         self.hi = np.full(3, -np.inf)
 
     # materials
-    def material(self, name: str, colour=None, roughness=None) -> int:
+    def material(self, name: str, colour=None, roughness=None, **extra) -> int:
         """The Look's physical material ``name`` (scene override, library, else neutral), its base colour (linear)
         and roughness replaced when given. Made once per (name, colour, roughness)."""
         from orrunrender.look import material_from_look
 
         key = (name, None if colour is None else tuple(np.round(colour, 5)),
-               None if roughness is None else round(float(roughness), 5))
+               None if roughness is None else round(float(roughness), 5), tuple(sorted(extra.items())))
         if key in self.mats:
             return self.mats[key]
         look = self.shot.look
@@ -186,7 +188,7 @@ class _Builder:
             d["base_color"] = tuple(map(float, colour))
         if roughness is not None:
             d["roughness"] = float(roughness)
-        mat = material_from_look({**d, "name": name}, getattr(look, "working_space", "Rec709"))
+        mat = material_from_look({**d, **extra, "name": name}, getattr(look, "working_space", "Rec709"))
         self.sc.materials.append(mat)
         self.mats[key] = len(self.sc.materials) - 1
         return self.mats[key]
@@ -235,6 +237,19 @@ def _quat_matrix(q) -> np.ndarray:
 _CUBE_V = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], np.float64)
 _CUBE_T = np.array([[0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5], [0, 4, 5], [0, 5, 1], [2, 3, 7], [2, 7, 6],
                     [0, 2, 6], [0, 6, 4], [1, 5, 7], [1, 7, 3]], np.int64)
+
+
+def _tank(b: _Builder) -> None:
+    """The tank (an open-top box every solver collides with) as thin glass panes, as the viewport outlines it."""
+    t = getattr(b.shot.scene, "tank", None)
+    if t is None or not b.shot.tank:
+        return
+    (x0, y0, z0), (x1, y1, z1) = (tuple(map(float, t.lo)), tuple(map(float, t.hi)))
+    v = np.array([[x, y, z] for x in (x0, x1) for y in (y0, y1) for z in (z0, z1)], np.float64)
+    tris = np.array([[0, 4, 6], [0, 6, 2],  # floor (z0)
+                     [0, 1, 5], [0, 5, 4], [2, 6, 7], [2, 7, 3],  # y0 and y1 walls
+                     [0, 2, 3], [0, 3, 1], [4, 5, 7], [4, 7, 6]], np.int64)  # x0 and x1 walls
+    b.mesh("tank", v, tris, b.material(TANK_MATERIAL, thin_walled=True))
 
 
 def _boxes(b: _Builder) -> None:
@@ -449,7 +464,7 @@ def build_scene(shot: Shot, width: int, height: int):
     left out or approximated, in words for the artist."""
     b = _Builder(shot, width, height)
     b.sc.materials = []
-    for step in (_look, _fields, _geometry, _boxes, _pieces, _sheets, _cloth, _characters, _mpm, _liquid, _gas):
+    for step in (_look, _fields, _geometry, _tank, _boxes, _pieces, _sheets, _cloth, _characters, _mpm, _liquid, _gas):
         step(b)
     _floor(b)
     if not b.sc.materials:
@@ -559,12 +574,12 @@ class Cancelled(RuntimeError):
 
 
 def _write_png(path, img, exposure: float, view: str) -> None:
-    from PIL import Image
-
     from orrunrender.display import to_display8
+    from orrunrender.metrics import write_png  # no Pillow: the installed app doesn't ship it
 
     Path(path).parent.mkdir(parents=True, exist_ok=True)
-    Image.fromarray(to_display8(np.asarray(img, np.float64), view, float(exposure))).save(str(path))
+    img8 = np.ascontiguousarray(to_display8(np.asarray(img, np.float64), view, float(exposure))[..., :3])
+    write_png(str(path), img8)
 
 
 def output_paths(pattern: str, frame: int, many: bool = False, base=None) -> tuple[str | None, str]:
