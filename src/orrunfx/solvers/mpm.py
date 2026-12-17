@@ -83,7 +83,7 @@ def tank_boxes(scene: Scene, mu: float) -> np.ndarray:
 GRAIN_SPREAD = 0.6  # particle spacings: the ball round each particle its render grains stay in
 GRAIN_RADIUS = 0.15  # particle spacings: a drawn grain (Newton's look: about an eighth; finer reads as sand)
 OPENED = 0.03  # ln J_p a crumb's particle has dilated by: broken and come apart, not only cracked in place
-BROKEN_ON, BROKEN_OFF = 0.15, 0.3  # cohesion below which a packed body's particle shows crumbs, above which it stops
+BROKEN_ON = 0.15  # cohesion below which a snow particle that has come apart shows as crumbs (until it closes up)
 GRAINED_SURFACE = 0.2  # particle spacings: a grained body's surface sits this far out, under its outer grains
 
 
@@ -356,8 +356,9 @@ class MpmSolver:
                 shown = getattr(t, "broken", {}).get(name)
                 if shown is None:
                     shown = np.zeros(e - a, bool)
-                shown = np.where(shown, (coh < BROKEN_OFF) & (opened > 0.5 * OPENED),
-                                 (coh < BROKEN_ON) & (opened > OPENED))
+                # once broken apart a crumb stays a crumb while it stays apart: healing (sintering at rest)
+                # glues crumbs where they lie, it does not close the gaps between them into a skin
+                shown = np.where(shown, opened > 0.5 * OPENED, (coh < BROKEN_ON) & (opened > OPENED))
                 t.broken = {**getattr(t, "broken", {}), name: shown}
                 keep = np.repeat(shown, g.k)[::step]
                 pos, shade = pos[keep], shade[keep]

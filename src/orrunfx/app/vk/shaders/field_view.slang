@@ -406,7 +406,8 @@ DepthTargets field_fs(BoxOut i) {
             if (V.look3.x > 0.0) {  // snow: micro relief, ice's F0, wrap, glints
                 float3 Ns = micro_normal(N, X, V.look3.y, V.look3.w, foot);
                 float sh = shadow_at(x, N, Lk);
-                // sky occlusion from the field: how far the surface along N falls short of open space, 1-4 cm out
+                // sky occlusion from the field: how far the surface along N falls short of open space, 1-4 cm out;
+                // at least half the sky stays (light diffuses through snow: a hole in it is blue, never black)
                 float occl = 0.0;
                 for (int k = 1; k <= 4; ++k) {
                     float d = 0.01 * float(k);
@@ -414,7 +415,7 @@ DepthTargets field_fs(BoxOut i) {
                 }
                 t.color = float4(shade_snow(albedo, rough, V.look3.x, V.look4.rgb,
                                             spark_lobe(X, foot, V.look3.z, Ns, normalize(Lk + Vv), rough), Ns,
-                                            Vv, Lk, G.key_col.rgb, sh, saturate(1.0 - 1.5 * occl)), cover);
+                                            Vv, Lk, G.key_col.rgb, sh, clamp(1.0 - occl, 0.5, 1.0)), cover);
                 return t;
             }
         }
