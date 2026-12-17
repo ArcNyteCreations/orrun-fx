@@ -78,16 +78,23 @@ CUDA devel stage; only its wheel reaches the image, so neither image carries nvc
   Change visibility, Public. They only hold open-source third-party software (and MHR's Apache-2.0
   assets), no Orrun FX code.
 
-## Local runners (Tora's PC, Windows)
+## Local runners (Tora's PCs, Windows)
 
-Needs Python 3.12+, Git for Windows (for bash) and an NVIDIA driver. The PC has two runners:
+Needs Git for Windows (for bash), gh signed in for the setup, and an NVIDIA driver. Obelisk (RTX 4090) has two
+runners and MoonHome (RTX 4080, online only when Tora uses it) has one:
 
-| Runner | Folder | Extra label | Used for |
-| --- | --- | --- | --- |
-| `obelisk` | `C:\actions-runner` | `local-gpu` | GPU tests and renders (one at a time on the 4090) |
-| `obelisk-2` | `C:\actions-runner-2` | `pc-ci` | CPU CI jobs, only when the hosted runners are full |
+| Runner | PC | Folder | Extra labels | Used for |
+| --- | --- | --- | --- | --- |
+| `obelisk` | Obelisk | `C:\actions-runner` | `local-gpu`, `gpu-render` | GPU tests, timing gates and renders (one at a time on the 4090) |
+| `obelisk-2` | Obelisk | `C:\actions-runner-2` | `pc-ci` | CPU CI jobs when the hosted runners are full; vk-viewport (desktop) |
+| `moonhome` | MoonHome | `C:\actions-runner` | `gpu-render` | renders on the 4080 |
 
-Only `obelisk` carries `local-gpu`, so the GPU routing never sees two free 4090s.
+Only `obelisk` carries `local-gpu`, so the GPU routing never sees two free 4090s, and everything with a 4090
+budget or 24 GB (gpu-tests, slang-render's bench.py gates and FR7, vk-viewport) stays on it. `gpu-render` means
+any of Tora's GPUs: `slang-render` runs with a `cmd` script (a thread's renders and look shots) ask for it, so
+GitHub hands each one to whichever PC is free. Dispatch with `gpu: 4090` when a script measures time or needs
+24 GB. On the same PC setup, `Set up PC runners.cmd` picks the runners by computer name (`-Machine`), and adds
+missing labels to runners that are already registered (`-LabelsOnly`: just that, no admin).
 
 `tests.yml` runs its Windows test jobs on GitHub's `windows-latest` first (the Pro plan allows 40 hosted jobs
 at once). `obelisk-2` is a last resort (`runpod.py pick-ci`, Tora 2026-12-13): it takes a Windows test job only when

@@ -44,6 +44,11 @@ on:
       cmd:
         description: "Instead of bench.py: a script in that checkout to run with the job's Python (e.g. a thread's own check)"
         default: ""
+      gpu:
+        description: "cmd runs on the PCs: any (whichever of the 4090 and 4080 is free; renders, looks) or 4090 (timings, 24 GB). bench.py runs always use the 4090"
+        type: choice
+        options: [any, "4090"]
+        default: any
       pod_minutes:
         description: "target=runpod: pod lifetime in minutes (60 normally)"
         default: "60"
@@ -74,10 +79,14 @@ jobs:
     timeout-minutes: 10
     outputs:
       target: ${{ steps.pick.outputs.target }}
+      label: ${{ steps.pick.outputs.label }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - id: pick
         env:
+          # PC runner label: bench.py (speed budgets, FR7) and device-loss runs need the 4090 (local-gpu); a thread's
+          # own script (renders, look shots) takes any free PC GPU (gpu-render: Obelisk's 4090 or MoonHome's 4080)
+          PC_LABEL: ${{ (inputs.cmd != '' && inputs.gpu != '4090' && !inputs.device_loss) && 'gpu-render' || 'local-gpu' }}
           # FR7 needs Python 3.13 (bpy) and runs ~2 h: Obelisk only
           TARGET: ${{ (github.event_name == 'schedule' || contains(inputs.only, 'fr7')) && 'obelisk' || inputs.target || 'auto' }}  # typed values reach scripts as env only
           GH_RUNNER_PAT: ${{ secrets.GH_RUNNER_PAT }}
@@ -89,12 +98,13 @@ jobs:
             obelisk|runpod) target="$TARGET" ;;
             *) if [ -z "$GH_RUNNER_PAT" ] || [ -z "$RUNPOD_API_KEY" ]; then target=obelisk
                else
-                 got=$(python3 -m orrunfx.cloud.runpod pick --repo "${{ github.repository }}" --local-label local-gpu --kind short || echo local)
+                 got=$(python3 -m orrunfx.cloud.runpod pick --repo "${{ github.repository }}" --local-label "$PC_LABEL" --kind short || echo local)
                  case "$got" in cloud) target=runpod ;; *) target=obelisk ;; esac
                fi ;;
           esac
           echo "target=$target" >> "$GITHUB_OUTPUT"
-          echo "::notice::slang-render runs on $target (asked: $TARGET)"
+          echo "label=$PC_LABEL" >> "$GITHUB_OUTPUT"
+          echo "::notice::slang-render runs on $target (asked: $TARGET; PC label $PC_LABEL)"
 
   # target runpod: this run's own Linux 4090 pod (the gpu-tests pod path, orrunfx.cloud.runpod), when Obelisk
   # is held by long jobs. NVIDIA_DRIVER_CAPABILITIES=all in the pod gives the container the Vulkan driver.
@@ -151,7 +161,7 @@ jobs:
     # !cancelled(), never always(): a run cancelled while this job waited for Obelisk still started it with
     # always() and held the 4090 for 3 hours (2026-12-15). A skipped start (target obelisk) still lets it run.
     if: "!cancelled() && github.repository == 'ArcNyteCreations/orrun-fx' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.pick.result == 'success' && (needs.start.result == 'success' || needs.start.result == 'skipped')"
-    runs-on: [self-hosted, "${{ needs.start.outputs.label || 'local-gpu' }}"]
+    runs-on: [self-hosted, "${{ needs.start.outputs.label || needs.pick.outputs.label || 'local-gpu' }}"]
     timeout-minutes: 240
     defaults:
       run:
@@ -204,7 +214,7 @@ jobs:
           "$VPY" -m pip list 2>/dev/null | grep -i -E "slang|pyside|numpy|flip|scipy|pyinstaller"
           echo "VPY=$VPY" >> "$GITHUB_ENV"
           echo "PYTHONPATH=$(pwd -W 2>/dev/null || pwd)/src" >> "$GITHUB_ENV"
-      - name: GPU lock (one GPU job at a time on the PC; its two runners share one 4090)
+      - name: GPU lock (one GPU job at a time on each PC; Obelisk's two runners share one 4090)
         if: runner.os == 'Windows'
         timeout-minutes: 65
         run: powershell -NoProfile -ExecutionPolicy Bypass -File packaging/runners/gpu-lock.ps1 -Acquire -TimeoutMin 60
@@ -233,6 +243,9 @@ jobs:
           # (512 B by default); whichever loads second fails ("cannot allocate memory in static TLS block" or
           # "Failed to create Vulkan instance"). Ignored on Windows.
           GLIBC_TUNABLES: glibc.rtld.optional_static_tls=16384
+          # FR7's Cycles and Mitsuba references, rendered once and read back while their scene, settings, renderer
+          # version and adapter code stay the same (orrunrender.bench.ref_cache; one 4090, owner 2026-12-17)
+          ORRUN_REF_CACHE: ${{ runner.tool_cache }}/orrun-fr7-refs
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then APIS=vulkan,d3d12; else APIS=vulkan; ONLY=$(echo "$ONLY" | sed 's/,\?qt//'); fi
           "$VPY" bench.py "$GITHUB_WORKSPACE/slang-out" --apis "$APIS" --only "$ONLY"
