@@ -50,18 +50,29 @@ _AX = ((1, 2), (0, 2), (0, 1))  # in-plane axes of each facing axis (as colour._
 
 
 # -- an even bake grid ----------------------------------------------------------------------------------------------
-def raster(parts: list[C.Part], spacing: float, origin: np.ndarray, batch: int = 6_000_000, where: bool = False):
+def raster(parts: list[C.Part], spacing: float, origin: np.ndarray, batch: int = 6_000_000, where: bool = False,
+           use_native: bool | None = None):
     """Surface points on an even grid: every triangle is projected along its main axis and sampled at the centres
     of a ``spacing`` grid aligned to ``origin`` (so samples sit evenly inside every tile texel whose size is a
     multiple of ``spacing``). Returns points relative to ``origin`` (float32), part number * 6 + facing (int16),
     colour (float32 0..255, the texture read bilinearly at the point's UV). ``where`` also returns each point's
-    triangle (int64, within its part) and barycentric weights (n, 3)."""
+    triangle (int64, within its part) and barycentric weights (n, 3). The compiled core's ``tile_raster`` walks
+    the grid and reads the texture (same bits, same order)."""
     P, D, Cc, T, W = [], [], [], [], []
     for j, pt in enumerate(parts):
         a3, _b3, _c3, cr, area = C._tri_geometry(pt)
         nrm = cr / np.maximum(np.linalg.norm(cr, axis=1), 1e-30)[:, None]
         ax = np.argmax(np.abs(nrm), axis=1)
         face = 2 * ax + (nrm[np.arange(len(nrm)), ax] < 0)
+        if native.wants("tile_raster", use_native) and pt.texture.dtype == np.uint8 and pt.texture.ndim == 3:
+            p, t, w, c = _raster_native(pt, spacing, origin, ax, area)
+            P.append(p)
+            D.append((face[t] + DIRS * j).astype(np.int16))
+            Cc.append(c)
+            if where:
+                T.append(t)
+                W.append(w)
+            continue
         for a in range(3):
             ua, va = _AX[a]
             tri = np.nonzero((area > 0) & (ax == a))[0]
@@ -111,6 +122,39 @@ def raster(parts: list[C.Part], spacing: float, origin: np.ndarray, batch: int =
     if where:
         return np.concatenate(P), np.concatenate(D), np.concatenate(Cc), np.concatenate(T), np.concatenate(W)
     return np.concatenate(P), np.concatenate(D), np.concatenate(Cc)
+
+
+def _raster_native(pt: C.Part, spacing: float, origin: np.ndarray, ax: np.ndarray, area: np.ndarray):
+    """One part's grid through ``tile_raster``: the per-triangle set-up is the numpy code's, the per-point walk
+    and texture read are compiled. Triangles go in the twin's order (by main axis, then triangle number)."""
+    gus, gvs, boxes, tris = [], [], [], []
+    for a in range(3):
+        ua, va = _AX[a]
+        tri = np.nonzero((area > 0) & (ax == a))[0]
+        if len(tri) == 0:
+            continue
+        V = pt.points[pt.tris[tri]]
+        G = (V - origin) / spacing - 0.5
+        gu, gv = G[..., ua], G[..., va]
+        u0, v0 = np.ceil(gu.min(1)).astype(np.int64), np.ceil(gv.min(1)).astype(np.int64)
+        nu = np.maximum(np.floor(gu.max(1)).astype(np.int64) - u0 + 1, 0)
+        nv = np.maximum(np.floor(gv.max(1)).astype(np.int64) - v0 + 1, 0)
+        gus.append(gu)
+        gvs.append(gv)
+        boxes.append(np.stack([u0, v0, nu, nv], 1))
+        tris.append(tri)
+    if not tris:
+        nc = pt.texture.shape[2]
+        return (np.zeros((0, 3), np.float32), np.zeros(0, np.int64), np.zeros((0, 3)),
+                np.zeros((0, nc), np.float32))
+    f64 = np.float64
+    core = native._core
+    assert core is not None
+    return core.tile_raster(
+        np.ascontiguousarray(np.concatenate(gus), f64), np.ascontiguousarray(np.concatenate(gvs), f64),
+        np.ascontiguousarray(np.concatenate(boxes), np.int64), np.ascontiguousarray(np.concatenate(tris), np.int64),
+        np.ascontiguousarray(pt.points, f64), np.ascontiguousarray(pt.uv, f64), np.ascontiguousarray(pt.tris, np.int64),
+        [float(x) for x in np.broadcast_to(np.asarray(origin, f64), (3,))], np.ascontiguousarray(pt.texture))
 
 
 # -- tiles ----------------------------------------------------------------------------------------------------------
@@ -197,7 +241,22 @@ class Tiles:
         va = np.array([v for _, v in _AX])[a]
         return local[rows, ua] * self.r, local[rows, va] * self.r
 
-    def fit(self, p, d, c, iters: int = 30, lam_rel: float = 0.02, keys: np.ndarray | None = None) -> Tiles:
+    def fit(self, p, d, c, iters: int = 30, lam_rel: float = 0.02, keys: np.ndarray | None = None,
+            use_native: bool | None = None) -> Tiles:
+        """Bake the tiles from samples ``p`` (relative to the grid origin), facings ``d`` and values ``c``. Without
+        given ``keys``, the compiled core's ``tile_fit_prep`` does the set-up (same bits)."""
+        if keys is None and native.wants("tile_fit_prep", use_native) and np.asarray(c).shape[1:] == (3,):
+            r2 = self.r * self.r
+            core = native._core
+            assert core is not None
+            self.keys, idx, w, avg, filled = core.tile_fit_prep(
+                np.ascontiguousarray(p, np.float32), np.ascontiguousarray(d, np.int64),
+                np.ascontiguousarray(c, np.float32), float(np.float32(self.L)), self.r)
+            x0 = C._dilate(avg.reshape(-1, self.r, self.r, 3), filled.reshape(-1, self.r, self.r)).reshape(-1, 3)
+            if iters:
+                x0 = _lsq(idx, w, np.asarray(c, np.float32), x0, iters, lam_rel, r2=r2)
+            self.img = np.clip(x0, 0, 255).reshape(-1, r2, 3)
+            return self
         key, tx, ty = self.coords(p, d)
         assert (key >= 0).all(), "samples outside the brick grid"
         self.keys = np.unique(key) if keys is None else keys
@@ -270,30 +329,47 @@ def from_blocks(blocks: np.ndarray, r: int) -> np.ndarray:
     return blocks.reshape(n, k, k, 4, 4, 3).transpose(0, 1, 3, 2, 4, 5).reshape(n, r * r, 3)
 
 
+def _seq(a: np.ndarray, axis: int) -> np.ndarray:
+    """Sum along ``axis`` one element after another: the compiled codecs' order (numpy's pairwise sums and einsum
+    don't have a fixed one), so encoders give the same bits with and without the core."""
+    a = np.moveaxis(np.asarray(a), axis, 0)
+    out = a[0].copy()
+    for k in range(1, len(a)):
+        out = out + a[k]
+    return out
+
+
+def _dot3(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Dot products over the last axis (3 channels) as ``(x + y) + z``."""
+    return (a[..., 0] * b[..., 0] + a[..., 1] * b[..., 1]) + a[..., 2] * b[..., 2]
+
+
 def _line(b: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Ends of each block's principal colour line (through the mean, over the range of its texels)."""
-    mu = b.mean(1)
+    """Ends of each block's principal colour line (through the mean, over the range of its texels). Sums in a
+    fixed order (``_seq``, ``_dot3``), as the compiled BC7 encoder does."""
+    mu = _seq(b, 1) / 16
     dev = b - mu[:, None]
-    cov = np.einsum("nki,nkj->nij", dev, dev)
+    cov = np.stack([np.stack([_seq(dev[:, :, i] * dev[:, :, j], 1) for j in range(3)], 1) for i in range(3)], 1)
     v = np.tile(np.array([0.577, 0.577, 0.577], np.float32), (len(b), 1))
     for _ in range(8):
-        v = np.einsum("nij,nj->ni", cov, v)
-        v /= np.maximum(np.linalg.norm(v, axis=1, keepdims=True), 1e-12)
-    t = np.einsum("nki,ni->nk", dev, v)
+        v = _dot3(cov, v[:, None, :])
+        v = v / np.maximum(np.sqrt(_dot3(v, v)), np.float32(1e-12))[:, None]
+    t = _dot3(dev, v[:, None, :])
     return mu + t.min(1)[:, None] * v, mu + t.max(1)[:, None] * v
 
 
 def _ls_ends(b, t):
-    """Least-squares ends e0, e1 for texels b = (1 - t) e0 + t e1 with the given t (n, 16)."""
+    """Least-squares ends e0, e1 for texels b = (1 - t) e0 + t e1 with the given t (n, 16); sums in a fixed
+    order (``_seq``)."""
     a, bb = 1 - t, t
-    m00, m01, m11 = (a * a).sum(1), (a * bb).sum(1), (bb * bb).sum(1)
-    r0, r1 = np.einsum("nk,nkc->nc", a, b), np.einsum("nk,nkc->nc", bb, b)
+    m00, m01, m11 = _seq(a * a, 1), _seq(a * bb, 1), _seq(bb * bb, 1)
+    r0, r1 = _seq(a[..., None] * b, 1), _seq(bb[..., None] * b, 1)
     det = m00 * m11 - m01 * m01
-    ok = np.abs(det) > 1e-6
-    det = np.where(ok, det, 1.0)[:, None]
+    ok = np.abs(det) > np.float32(1e-6)
+    det = np.where(ok, det, np.float32(1.0))[:, None]
     e0 = (m11[:, None] * r0 - m01[:, None] * r1) / det
     e1 = (m00[:, None] * r1 - m01[:, None] * r0) / det
-    mean = b.mean(1)
+    mean = _seq(b, 1) / 16
     return np.where(ok[:, None], e0, mean), np.where(ok[:, None], e1, mean)
 
 
@@ -334,7 +410,7 @@ def _q7p(e):
     best, best_err = np.zeros_like(e), np.full(len(e), np.inf)
     for p in (0, 1):
         v = np.clip(np.round((e - p) / 2), 0, 127) * 2 + p
-        err = ((v - e) ** 2).sum(1)
+        err = _dot3(v - e, v - e)
         m = err < best_err
         best[m], best_err[m] = v[m], err[m]
     return best.astype(np.float32)

@@ -95,7 +95,9 @@ def _brick_cases(scale: float) -> dict:
     """The unified field's brick kernels (set up on first use: the hard reference object, 1M tile samples)."""
     from functools import cache
 
+    from orrunfx.unified import blocks as BC
     from orrunfx.unified import bricks as B
+    from orrunfx.unified import colour as C
     from orrunfx.unified import colour_quality as Q
     from orrunfx.unified import sdf_native as S
     from orrunfx.unified.baseline import reference_field
@@ -122,6 +124,50 @@ def _brick_cases(scale: float) -> dict:
         idx = idx + (g.integers(0, t, n) * r * r).astype(np.int32)[:, None]
         return idx, w, g.uniform(0, 255, (n, 3)).astype(np.float32), np.full((t * r * r, 3), 128, np.float32), r * r
 
+    spacing = 1.0 / (1_000_000 * scale) ** 0.5  # grid points across the unit sheet
+
+    @cache
+    def grid_part():  # a wavy sheet whose even grid has about 1M points
+        side = 200
+        u, v = np.meshgrid(np.linspace(0, 1, side), np.linspace(0, 1, side))
+        pts = np.stack([u.ravel(), v.ravel(), 0.05 * np.sin(9 * u.ravel())], 1)
+        i = (np.arange(side - 1)[:, None] * side + np.arange(side - 1)[None, :]).ravel()
+        tris = np.concatenate([np.stack([i, i + 1, i + side + 1], 1), np.stack([i, i + side + 1, i + side], 1)])
+        tex = np.random.default_rng(2).integers(0, 256, (512, 512, 3), np.uint8)
+        return C.Part(pts, tris, np.stack([u.ravel(), v.ravel()], 1).astype(np.float32), tex)
+
+
+    @cache
+    def fit_samples():
+        p, d, c = Q.raster([grid_part()], spacing, np.full(3, -0.1))
+        return p, d.astype(np.int64), c
+
+    @cache
+    def holes():
+        g = np.random.default_rng(3)
+        t = max(int(16_000 * scale), 4)
+        return g.uniform(0, 255, (t, 8, 8, 3)).astype(np.float32), g.random((t, 8, 8)) < 0.15
+
+    @cache
+    def blocks():
+        n = max(int(1_000_000 * scale) // 16, 16)
+        return np.random.default_rng(4).uniform(0, 255, (n, 16, 3)).astype(np.float32)
+
+    @cache
+    def bc7_data():
+        return BC.bc7_encode(blocks())
+
+    @cache
+    def bc4_data():
+        return BC.bc4_encode(blocks()[..., 0])
+
+    @cache
+    def finds():
+        L = hard()[3].levels[0]
+        g = np.random.default_rng(5)
+        return L.coord.astype(np.int64)[g.integers(0, len(L.coord), max(int(1_000_000 * scale), 64))] + \
+            g.integers(-1, 2, (max(int(1_000_000 * scale), 64), 3))
+
     def dabs(u):  # a 16-dab sculpt stroke across the object, each dab a new generation
         from orrunfx.unified import gen as GN
 
@@ -138,6 +184,15 @@ def _brick_cases(scale: float) -> dict:
         "brick_build (hard object, 256 cells)": lambda u: B.BrickStore.from_field(hard()[0], hard()[1], edges=None, use_native=u),
         "brick_edges (hard object, 256 cells)": edges,
         "tile_lsq (1M samples, 30 steps)": lambda u: Q.lsq(*samples()[:4], 30, 0.02, samples()[4], use_native=u),
+        "tile_raster (1M grid points)": lambda u: Q.raster([grid_part()], spacing, np.zeros(3), where=True,
+                                                           use_native=u),
+        "tile_fit_prep (1M samples, 8x8 tiles)": lambda u: Q.Tiles(0.05, 8).fit(*fit_samples(), iters=0, use_native=u),
+        "tile_dilate (16k 8x8 tiles, 85% empty)": lambda u: C._dilate(*holes(), use_native=u),
+        "bc7_encode (1M texels)": lambda u: BC.bc7_encode(blocks(), use_native=u),
+        "bc4_encode (1M texels)": lambda u: BC.bc4_encode(blocks()[..., 0], use_native=u),
+        "bc7_decode (1M texels)": lambda u: BC.bc7_decode(bc7_data(), use_native=u),
+        "bc4_decode (1M texels)": lambda u: BC.bc4_decode(bc4_data(), use_native=u),
+        "brick_rows (1M finds, hard object, 256 cells)": lambda u: hard()[3].levels[0].find(finds(), use_native=u),
     }
 
 
