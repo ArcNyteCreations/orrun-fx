@@ -68,7 +68,10 @@ SHADED.update(dict.fromkeys(RECIPE, "recipe"))
 # a Material's emission. openpbr_mask: geometry_opacity 0..1, coat_weight 0..1 (the material's coat is scaled by it),
 # height in mm along the normal (exported as a displacement map; shaded through the normal tiles it is baked into).
 PHYSICAL = {"emission": ("emission_r", "emission_g", "emission_b"),
-            "openpbr_mask": ("opacity", "coat_weight", "height_mm")}
+            "openpbr_mask": ("opacity", "coat_weight", "height_mm"),
+            # paint's marks (orrunfx.paint): the highlight's tangent as a doubled angle times OpenPBR
+            # specular_roughness_anisotropy, in the facing's in-tile axes (signed: f16, not bc6h)
+            "aniso": ("cos2a_anisotropy", "sin2a_anisotropy", "unused")}
 SHADED.update(dict.fromkeys(PHYSICAL, "physical"))
 NORMALS = ("normal", "normal-axis")  # normal tile encodings: the facing frame (FR2), or the facing's axes (FR3)
 _POP = np.array([bin(i).count("1") for i in range(64)], np.int64)

@@ -15,6 +15,10 @@ Fill layer channel sources (one per channel, a dict):
   along x, y and z; albedo images must already be linear ACEScg.
 - ``{"bump": {"scale", "octaves", "strength", "seed"}}``: normal channel only, a
   noise bump (hammered metal, pores, grain).
+- ``{"grooves": {pattern, axis, ...}, "lo": a, "hi": b, "strength": s}``: directional marks
+  (``noise.groove_spec``: brushed, turned, face-milled, weld ripples). On ``normal`` the marks'
+  relief (``strength``: slope of a full mark); on ``tangent`` the marks' direction (the anisotropic
+  highlight runs along it); on other channels lo..hi by mark height.
 - ``{"udim": {"maps": {tile: path or array}}}`` (or ``{"maps": {channel: {tile: ...}}}``): UDIM
   texture maps read at each sample's uv (texels have uvs; surfels get the mesh's through a
   ``sync.PaintLink``). EXR maps are linear (albedo in ACEScg); PNG albedo is read as sRGB.
@@ -34,15 +38,17 @@ from dataclasses import dataclass, field, fields
 
 import numpy as np
 
-from .noise import fbm, fbm_gradient, triplanar
+from .noise import fbm, fbm_gradient, groove_frame, groove_height, groove_spec, groove_tangent, triplanar
 
 BLEND_MODES = ("normal", "multiply", "add", "subtract", "screen", "overlay", "detail")
 MASK_KINDS = (
     "paint", "curvature", "ao", "cavity", "thickness", "noise", "height", "facing", "region", "bake", "constant",
-    "part", "udim",
+    "part", "udim", "strokes", "feature", "projection",
 )  # fmt: skip
 MASK_OPS = ("multiply", "add", "subtract", "max", "min", "replace")
-CLIP01 = {"roughness", "specular"}
+CLIP01 = {"roughness", "specular", "metal", "anisotropy"}
+#: unit-vector channels: blended as directions (``tangent`` is the anisotropic highlight's direction, sign-free)
+VECTORS = ("normal", "tangent")
 
 
 def _unit(v):
@@ -132,6 +138,12 @@ class Mask:
             return np.isin(np.round(scene.bakes["part"]).astype(np.int64), ids).astype(np.float64)
         if k == "noise":
             return _noise(scene, p)
+        if k == "strokes":
+            return stroke_coverage(scene.positions, p.get("dabs", []))
+        if k in ("feature", "projection"):
+            if hasattr(scene, "mask_hook"):  # brick paint scenes resolve these on the GPU (orrunfx.paint)
+                return scene.mask_hook(self)
+            raise ValueError(f"{k} masks need a brick paint scene (orrunfx.paint)")
         if k == "height":
             axis = _unit(np.asarray(p.get("axis", (0, 0, 1)), np.float64))
             h = scene.positions @ axis
@@ -173,6 +185,20 @@ def _mask_value(scene, mk: Mask, cache: dict | None) -> np.ndarray:
     if key not in cache:
         cache[key] = mk.evaluate(scene)
     return cache[key]
+
+
+def stroke_coverage(positions: np.ndarray, dabs) -> np.ndarray:
+    """Coverage 0..1 of brush dabs ``[x, y, z, radius, hardness, flow]`` (metres): full inside ``hardness`` of
+    the radius, a smoothstep to 0 at the rim, times flow; overlapping dabs keep the most (one stroke = one coat)."""
+    pos = np.asarray(positions, np.float64)
+    cov = np.zeros(len(pos))
+    for d in dabs:
+        x = np.linalg.norm(pos - np.asarray(d[:3], np.float64), axis=1) / max(float(d[3]), 1e-9)
+        hard = min(max(float(d[4]), 0.0), 0.999)
+        t = np.clip((x - hard) / (1.0 - hard), 0.0, 1.0)
+        c = np.where(x <= hard, 1.0, 1.0 - t * t * (3.0 - 2.0 * t))
+        cov = np.maximum(cov, np.where(x < 1.0, c * float(d[5]), 0.0))
+    return cov
 
 
 def mask_stack(scene, masks: list[Mask], cache: dict | None = None) -> np.ndarray:
@@ -347,6 +373,9 @@ def _fill_values(scene, ch: str, spec: dict) -> np.ndarray:
             # tangent space of each splat: its x, y axes and the geometric normal
             nz = scene.normals
             return _unit(R[:, :, 0] * t[0] + R[:, :, 1] * t[1] + nz * t[2])
+        if ch == "tangent":  # a world axis laid on the surface
+            nz = scene.normals
+            return _unit(v[None, :] - (nz @ v)[:, None] * nz)
         return np.tile(v, (n, 1)) if v.ndim else np.full(n, float(v))
     if "noise" in spec:
         t = _noise(scene, spec["noise"])
@@ -373,6 +402,8 @@ def _fill_values(scene, ch: str, spec: dict) -> np.ndarray:
             R = scene.frames
             return _unit(np.einsum("nij,nj->ni", R, t))
         return v[:, 0] if v.ndim == 2 else v
+    if "grooves" in spec:
+        return _grooves(scene, ch, spec)
     if "bump" in spec:
         if ch != "normal":
             raise ValueError("bump is a normal-channel source")
@@ -387,8 +418,40 @@ def _fill_values(scene, ch: str, spec: dict) -> np.ndarray:
     raise ValueError(f"channel {ch!r}: unknown source {sorted(spec)}")
 
 
+def groove_fade(scene, pitch: float) -> float:
+    """How much of the marks' relief the samples can show: full at 3 sample radii a pitch or more, fading
+    as the square below (finer marks only alias; the anisotropic lobe carries them)."""
+    r = float(np.median(scene.radius)) if len(scene) else 0.0
+    return 1.0 if r <= 0 or pitch >= 3.0 * r else (pitch / (3.0 * r)) ** 2
+
+
+def _grooves(scene, ch: str, spec: dict) -> np.ndarray:
+    s = groove_spec(spec["grooves"])
+    pos, nz = scene.positions, scene.normals
+    _u, g, q = groove_frame(s, pos)
+    t = groove_tangent(s, g, nz, pos)
+    if ch == "tangent":
+        return t
+    fade = groove_fade(scene, s["pitch"])
+    if ch == "normal":
+        across = _unit(np.cross(t, nz))
+        e = 0.25 * s["pitch"]
+        hp = groove_height(s, groove_frame(s, pos + e * across)[2])
+        hm = groove_height(s, groove_frame(s, pos - e * across)[2])
+        slope = (hp - hm) / (2.0 * e) * s["pitch"] * fade  # per pitch: a full mark is about one unit
+        return _unit(nz - float(spec.get("strength", 0.1)) * slope[:, None] * across)
+    h = 0.5 + (groove_height(s, q) - 0.5) * fade
+    lo, hi = np.asarray(spec.get("lo", 0.0), np.float64), np.asarray(spec.get("hi", 1.0), np.float64)
+    return lo + (hi - lo) * (h[:, None] if lo.ndim or hi.ndim else h)
+
+
 def _blend(prev: np.ndarray, v: np.ndarray, w: np.ndarray, mode: str, ch: str, geo_normal: np.ndarray) -> np.ndarray:
     wv = w[:, None] if prev.ndim == 2 else w
+    if ch == "tangent":  # a direction with no sign: turn v to prev's side first
+        v = np.where((v * prev).sum(1, keepdims=True) < 0, -v, v)
+        out = prev + wv * (v - prev)
+        nn = np.linalg.norm(out, axis=1, keepdims=True)
+        return np.where(nn > 1e-9, out / np.maximum(nn, 1e-12), prev)
     if ch == "normal":
         if mode == "detail":
             return _unit(prev + wv * (v - geo_normal))

@@ -161,7 +161,56 @@ def _bare_steel():
     return [s]
 
 
+def _machined(name, colour, rough, aniso, grooves, strength, spread=0.06):
+    """A bare metal with directional marks (noise.groove_spec): the marks' direction sets the anisotropic
+    highlight's tangent, their height the roughness spread and a slight relief."""
+    return Layer(
+        name,
+        channels={
+            "albedo": {"value": _c(*colour)},
+            "metal": {"value": 1.0},
+            "specular": {"value": 1.0},
+            "roughness": {"grooves": grooves, "lo": rough - spread, "hi": rough + spread},
+            "anisotropy": {"value": aniso},
+            "tangent": {"grooves": grooves},
+            "normal": {"grooves": grooves, "strength": strength},
+        },
+    )
+
+
+# Metal colours: F0 of aluminium (0.913, 0.922, 0.924) and iron/steel (0.56, 0.57, 0.58) linear, as sRGB here.
+# No.4 brushed stainless is Ra 0.4-1 um: marks far below a texel, so the look is the anisotropic lobe (0.7-0.85)
+# plus mm-scale streaks; turned and milled marks are periodic at the tool's feed.
+def _brushed_aluminium():
+    g = {"pattern": "linear", "axis": [1.0, 0.0, 0.0], "pitch": 0.0012, "streak": 0.05, "seed": 51}
+    return [_machined("Brushed aluminium", (0.96, 0.965, 0.97), 0.34, 0.8, g, 0.05)]
+
+
+def _turned_steel():
+    g = {"pattern": "turned", "axis": [0.0, 0.0, 1.0], "pitch": 0.0008, "streak": 0.02, "jitter": 0.1, "seed": 52}
+    return [_machined("Turned steel", (0.78, 0.785, 0.79), 0.26, 0.6, g, 0.08, spread=0.05)]
+
+
+def _milled_aluminium():
+    g = {"pattern": "milled", "axis": [0.0, 0.0, 1.0], "feed": [1.0, 0.0, 0.0], "radius": 0.04, "pitch": 0.002,
+         "streak": 0.03, "seed": 53}  # fmt: skip
+    return [_machined("Face-milled aluminium", (0.95, 0.955, 0.96), 0.3, 0.5, g, 0.06)]
+
+
+def _weld_bead():
+    g = {"pattern": "weld", "axis": [1.0, 0.0, 0.0], "radius": 0.005, "pitch": 0.0018, "streak": 0.01,
+         "jitter": 0.2, "seed": 54}  # fmt: skip
+    return [_machined("Weld bead", (0.55, 0.53, 0.5), 0.45, 0.3, g, 0.35, spread=0.1)]
+
+
 SMART_MATERIALS = {
+    "brushed_aluminium": (
+        "Brushed aluminium: highlight stretched along the brushing, fine streaks",
+        _brushed_aluminium,
+    ),
+    "turned_steel": ("Lathe-turned steel: ring marks about an axis (set the axis and centre)", _turned_steel),
+    "milled_aluminium": ("Face-milled aluminium: overlapping cutter arcs along the feed", _milled_aluminium),
+    "weld_bead": ("Weld bead look: ripples across the travel direction (the bead shape is a sculpt)", _weld_bead),
     "skin_base": ("Skin tone with mottling, redness in creases, pores and oily convex areas", _skin_base),
     "painted_metal_worn": (
         "Painted steel, paint worn off the edges, grime in cavities (props, guns)",
