@@ -1,10 +1,72 @@
 # Smoke and fire (gas solver)
 
-Orrun FX simulates smoke, fire and other gases on a **sparse GPU grid** written in Warp. It is built as a
-general gas engine, not a smoke-only tool: clouds, storms, lightning-lit air, nebulae and spells reuse the
-same grid and building blocks.
+Orrun FX simulates smoke, fire and other gases on a **sparse GPU grid**. It is built as a general gas engine,
+not a smoke-only tool: clouds, storms, lightning-lit air, nebulae and spells reuse the same grid and building
+blocks.
 
 Code: `src/orrunfx/gas/` (engine) and `src/orrunfx/solvers/gas.py` (the adapter on the shared clock).
+
+### Two engines, one solver
+
+The engine runs on the **simkit** (Slang compute on Vulkan, `gas/vk.py` + `simkit/shaders/gas.slang`): the
+default for new Gas Domains (node version 3, Pyro Preset version 3). The original Warp engine (`gas/solver.py`,
+`grid.py`, `ops.py`, `pressure.py`) stays as its twin and for scenes saved before format 11, which keep `engine:
+warp` until their Gas Domain node is upgraded. The two share the host side (`gas/tiles.py`: tiles, sleep and wake;
+`gas/settings.py`) and are checked step for step against each other (`tests/gas/test_vk_twin.py`: smoke columns
+with both advection schemes, fire with turbulence and a rotated box source, closed walls, wind): fields agree to
+float rounding and the pressure solve takes the same number of iterations. Each step records every kernel into one
+command buffer; the conjugate-gradient loop runs on the GPU in blocks of 4 guarded iterations (a flag stops the
+rest once converged), so a step reads back one flag, not every residual. Cloth and hair that read the gas's wind
+get a Warp copy of the velocity per gas step (`velocity_field`); the microsolver nodes (`gas_nodes.py`) still
+run on Warp.
+
+### Drawn as a volume
+
+Smoke and fire are never drawn as a surface or a cloud of dots (owner rule). The snapshot carries the gas as
+sparse 8^3 leaves (`GasDomainSolver.volume`, the film renderer's layout) and the Vulkan viewport ray-marches it
+(`app/vk/gas_volume.py`, `shaders/gas_view.slang`): per voxel a transmittance to the key light and to the sky,
+then per pixel a march up to the scene's depth with Wrenninge's multiple-scattering octaves and Cycles' blackbody
+emission, in the Principled Volume look Rendered uses (`orrunrender.volume.pyro_volume`). On a test plume it
+matches the film path tracer's mean colour within 3% (smoke) and its fire's peak within 2.5%. Solid, Wire, X-ray
+and Color composite it over the sRGB frame; Lit over its linear HDR before AgX; Heatmap keeps per-voxel dots
+coloured by value. Rendered hands the gas to the film preview (the real-time core has no volumes).
+
+Two looks (`GasDomain.look`, `orrunrender.volume.GAS_LOOKS`): **smoke** (scattering colour 0.86, Houdini's warm
+absorption tint, single-scatter albedo ~0.92; the Gas Domain v3 and Pyro Preset v3 default) and **soot** (albedo
+0.5, the look before; Pyro's wreckage fire, thruster and explosion keep it). From the look judge's findings
+(judges/2026-12-17/smoke-volume/sola-look.md) the viewport lights the smoke from the whole sphere: the sky from
+above and the lit floor's bounce from below (floor albedo x (E_key cos + pi L_sky) / pi), each through its own
+transmittance; octave contribution `a = min(albedo, 1/2)` (4 octaves for bright smoke); a trilinear, jittered
+light march (nearest reads printed stripes); the fire's glow on the smoke round it (nearby emission along 14
+directions, attenuated, as Houdini's scatter field); the gas's shadow on the scene behind (the key light's share
+of the light, times one minus the gas's transmittance towards it); interleaved gradient noise for the march start
+and a soft roll-off of bright fire in the flat views. Against the film path tracer (48 px, 128 spp, sun + uniform
+sky): soot 5% brighter, smoke 4% brighter. Gates in `tests/app/test_vk_gas_volume.py`: smoke at least half the
+floor's radiance and 1.5x soot, the shadow takes the key's share off behind thick smoke, fire lights smoke it
+cannot be seen through. The Blender export (`blender_pyro.py`) still draws soot only.
+
+### Turbulence and plume gates
+
+A grid-resolved hot column never mixes into the air: without a model only numerical diffusion spreads it, and
+finer grids make it worse. The simkit engine adds Deardorff's subgrid model as FDS uses it (`subgrid:
+deardorff`, the Gas Domain v3 default): `nu_t = C_v dx sqrt(k_sgs)`, `k_sgs = |u - u_hat|^2 / 2` with `u_hat` a
+3x3x3 box filter, `C_v = 0.1`, turbulent Prandtl 0.5, explicit conservative face fluxes capped at the stable
+`dx^2 / 6 dt`. A Gas Source's `heat_release` (kW) pours in exactly that power (`rho_a cp dT V = Q dt` over the
+voxels it covers) and its `inflow_turbulence` stirs the air round it with curl noise of that fraction of its speed
+(`sqrt(g D*)` for a heat source, D* = (Q / (rho cp T sqrt g))^0.4).
+
+Gates (`gas/plume_gate.py`), heat flux measured as `rho_a cp int dT w dA`, time-averaged:
+
+| Run | D*/dx | Heat flux vs Q | db_T/dz (0.12) | dT_c constant (S&G 25.7) | w_c constant (S&G 1.03) |
+|---|---|---|---|---|---|
+| no model, no inflow turbulence | 5 | flat | 0.031 | 160-240 | - |
+| Deardorff, inflow 0.3 | 5 | within 1% | 0.120 | 23-30, slope -1.62 (-5/3) | 0.67-0.84, slope -0.20 (-1/3) |
+| Deardorff, inflow 0.5 | 5 | within 1% | 0.145 | 19-23 | 0.61-0.76 |
+
+CI (`tests/gas/test_plume_gate.py`, lavapipe, D*/dx 2.5): heat flux within 10% at every station and the model
+widens the plume by over 1.3x. The 4090 gate (`python -m orrunfx.gas.plume_gate --full`, D*/dx 10) asks for
+Shabbir & George's constants and the spread within 25%, slopes -5/3 +-0.25 and -1/3 +-0.15. New Gas Domain and
+Pyro Preset nodes (v3) cap flames at 1200 K above the air (measured 1300-1500 K; 2200 K was a premixed flame's).
 
 ## How it works
 
@@ -81,7 +143,7 @@ implemented from the paper only.
 
 | Method | What it gives | Code and licence | How we use it |
 | --- | --- | --- | --- |
-| Leapfrog Flow Maps (Sun et al., SIGGRAPH 2025) | Long-lived vortices in real time; matrix-free AMGPCG projection | [github.com/yuchen-sun-cg/lfm](https://github.com/yuchen-sun-cg/lfm), MIT (C++/CUDA) | Flow-map advection phase: port the leapfrog impulse scheme to Warp, credit kept |
+| Leapfrog Flow Maps (Sun et al., SIGGRAPH 2025) | Long-lived vortices in real time; matrix-free AMGPCG projection | [github.com/yuchen-sun-cg/lfm](https://github.com/yuchen-sun-cg/lfm), MIT (C++/CUDA) | Flow-map advection phase: port the leapfrog impulse scheme to the simkit (Slang), credit kept |
 | Particle Flow Maps / Vortex Particle Flow Maps (Georgia Tech, 2024-2025) | Vortex detail that survives hundreds of frames | Papers ([PFM site](https://pfm-gatech.github.io/pfm-website)); code licences not stated | From the papers only |
 | Cirrus: adaptive hybrid particle-grid flow maps (2025) | 8^3-tile adaptive grids on one RTX 4090, 512 x 512 x 2048 effective | [github.com/wang-mengdi/Cirrus](https://github.com/wang-mengdi/Cirrus), no licence file | Ideas only (our tiles match its 8^3 layout) |
 | Fluid Simulation on Neural Flow Maps (2023) | Compressed long-range flow maps | [neural_flow_maps_code](https://github.com/yitongdeng-projects/neural_flow_maps_code), no licence file | Ideas only |

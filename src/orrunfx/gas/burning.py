@@ -144,3 +144,8 @@ class BurningSolids:
     def alight(self, source: str) -> np.ndarray:
         s = self.sets.get(source)
         return np.zeros(0, bool) if s is None else s.alight.numpy() > 0
+
+    def char(self, source: str) -> np.ndarray:
+        """Char depth (m) of each solid of ``source``."""
+        s = self.sets.get(source)
+        return np.zeros(0, np.float32) if s is None else s.char.numpy()

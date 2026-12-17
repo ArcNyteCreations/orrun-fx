@@ -64,7 +64,13 @@ def parse_frames(text: str, available: list[int]) -> list[int]:
     return [f for f in dict.fromkeys(out) if f in have]
 
 
-def pyro_material(ambient: float, density: float, flame: float) -> bpy.types.Material:
+# (scattering colour, absorption colour) of each gas look: the same table as orrunrender.volume.GAS_LOOKS (this
+# script runs inside Blender with bpy alone; tests/render/test_gas_looks.py keeps the two equal)
+LOOKS = {"soot": ((0.46, 0.43, 0.40), (0.02, 0.02, 0.02)),
+         "smoke": ((0.86, 0.85, 0.83), (0.425, 0.36, 0.30))}
+
+
+def pyro_material(ambient: float, density: float, flame: float, look: str = "soot") -> bpy.types.Material:
     m = bpy.data.materials.new("Pyro")
     m.use_nodes = True
     nt = m.node_tree
@@ -72,8 +78,9 @@ def pyro_material(ambient: float, density: float, flame: float) -> bpy.types.Mat
         nt.nodes.remove(node)
     out = nt.nodes.new("ShaderNodeOutputMaterial")
     vol = nt.nodes.new("ShaderNodeVolumePrincipled")
-    vol.inputs["Color"].default_value = (0.46, 0.43, 0.40, 1.0)  # soot scatters a warm grey
-    vol.inputs["Absorption Color"].default_value = (0.02, 0.02, 0.02, 1.0)
+    color, absorption = LOOKS.get(look, LOOKS["soot"])  # soot scatters a warm grey; smoke is pale
+    vol.inputs["Color"].default_value = (*color, 1.0)
+    vol.inputs["Absorption Color"].default_value = (*absorption, 1.0)
     vol.inputs["Anisotropy"].default_value = 0.3  # forward scattering, as smoke does
     # the node's own attribute fields multiply its inputs by grids of those names; our links do it instead
     for field in ("Density Attribute", "Color Attribute", "Temperature Attribute"):
@@ -192,7 +199,7 @@ def build(a: argparse.Namespace) -> dict:
         raise RuntimeError(f"none of the frames {a.frames!r} were written; the folder has {sorted(files)}")
     vol = bpy.data.volumes.new("Pyro")
     vol.filepath = files[frames[0]]
-    vol.materials.append(pyro_material(float(man["ambient"]), a.density, a.flame))
+    vol.materials.append(pyro_material(float(man["ambient"]), a.density, a.flame, man.get("look", "soot")))
     obj = bpy.data.objects.new("Pyro", vol)
     scn.collection.objects.link(obj)
     studio(man["lo"], man["hi"], a.key)

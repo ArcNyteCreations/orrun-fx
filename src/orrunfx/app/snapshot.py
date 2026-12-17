@@ -27,6 +27,8 @@ class Snapshot:
     gas_density: np.ndarray | None = None  # their smoke density (G,)
     gas_heat: np.ndarray | None = None  # their flame or heat, 0..1 (G,)
     gas_voxel: float = 0.05
+    # the gas as a volume (solvers.gas.GasAdapter.volume: sparse leaves of density / temperature / flame)
+    gas_volume: dict | None = None
     stats: dict = field(default_factory=dict)
     step_ms: float = 0.0
     characters: dict = field(default_factory=dict)  # name -> posed mesh and surfels (character_view.gather)
@@ -125,4 +127,5 @@ def snapshot(engine: Engine, step_ms: float = 0.0) -> Snapshot:
         gas = sim.solvers["gas"]
         s.gas_points, s.gas_density, s.gas_heat = gas.preview()
         s.gas_voxel = float(gas.gas.grid.dx)
+        s.gas_volume = gas.volume()  # ty: ignore[missing-union-attribute]
     return s

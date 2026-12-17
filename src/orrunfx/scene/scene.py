@@ -633,6 +633,16 @@ class GasDomain:
     # how smoke, heat and fuel are carried: "conservative" keeps their mass exactly (finite volume);
     # "maccormack" is the backtrace scenes before format 6 used (it loses mass where gas speeds up or piles up)
     advection: str = "conservative"
+    # which GPU engine runs it: "simkit" (Slang on Vulkan, any GPU) or "warp" (the Warp engine scenes before
+    # format 11 used; kept so they bake as saved, until the off-Warp plan retires it)
+    engine: str = "simkit"
+    # subgrid turbulence: "deardorff" mixes heat and smoke into the air the way real turbulent plumes do (eddy
+    # viscosity as FDS, NIST SP 1018; Gas Domain version 3's default); "none" = the grid's own mixing only (older
+    # scenes: hot columns rise without spreading). Simkit engine only.
+    subgrid: str = "none"
+    # how the smoke is drawn: "soot" (dark, albedo 0.5: the look before Gas Domain version 3) or "smoke" (wood
+    # smoke and steam, albedo ~0.9; version 3's default). orrunrender.volume.GAS_LOOKS
+    look: str = "soot"
     solver: str = "gas"
 
 
@@ -662,6 +672,11 @@ class GasSource:
     start: int = 0
     end: int = -1
     attach_to: str = ""
+    # heat poured in evenly over the shape [kW] (a fire's or heater's heat release rate), on top of ``temperature``
+    heat_release: float = 0.0
+    # horizontal swirl at the source, as a fraction of its speed (push, else sqrt(g D*) of its heat release):
+    # breaks the column into a turbulent plume (0.1-0.2 is typical of real fires)
+    inflow_turbulence: float = 0.0
     solver: str = "gas"
 
 

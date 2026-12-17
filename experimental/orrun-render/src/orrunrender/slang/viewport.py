@@ -65,7 +65,13 @@ class SlangViewport:
         self.scene = copy.copy(scene)
         self.scene.camera = copy.copy(scene.camera)
         t0 = time.perf_counter()
-        self.r = SlangRenderer(self.scene, api or "vulkan", device=device, field_lod=lod, **(renderer_kw or {}))
+        # the real-time core has no volumes (smoke, fire): they go to the film preview only
+        rt = self.scene
+        if getattr(scene, "volumes", None):
+            rt = copy.copy(self.scene)
+            rt.volumes = []
+        self._rt_scene = rt
+        self.r = SlangRenderer(rt, api or "vulkan", device=device, field_lod=lod, **(renderer_kw or {}))
         self.rf = RealtimeFrame(self.r, view=view, exposure=exposure)
         self.dev = device
         self.budget_ms = 1000.0 / float(target_fps)
@@ -136,7 +142,8 @@ class SlangViewport:
         cam = copy.copy(camera)
         cam.width, cam.height = self.width, self.height
         self.scene.camera = cam
-        self.r.scene = self.scene
+        self._rt_scene.camera = cam
+        self.r.scene = self._rt_scene
 
     def resize(self, width: int, height: int) -> None:
         self.rf.resize(width, height)
