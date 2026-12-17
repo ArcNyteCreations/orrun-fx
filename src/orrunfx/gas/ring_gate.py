@@ -257,7 +257,7 @@ def run_leapfrog(advection="flow_map", r=0.25, r_dx=16.0, a_r=0.2, gap=0.75, spe
         # a pass: the rear ring shrinks and slips through the front one, so just after it the front ring is the
         # smaller one (then it grows back past the rear one, which shrinks for the next pass). Counting the front
         # ring turning from larger to smaller needs no ring identities, which blur while one passes the other.
-        state = 0  # +1 front ring larger, -1 smaller (hysteresis 2% of R)
+        state = 0  # +1 front ring larger, -1 smaller (hysteresis 8% of R: measurement noise stays under it)
         missed = 0  # samples in a row where the two cores could not be told apart
         i = 0
         while True:
@@ -271,9 +271,9 @@ def run_leapfrog(advection="flow_map", r=0.25, r_dx=16.0, a_r=0.2, gap=0.75, spe
                     missed = 0
                     rear, front = c  # ordered by height
                     d = front.r - rear.r
-                    if d > 0.02 * r:
+                    if d > 0.08 * r:
                         state = 1
-                    elif d < -0.02 * r:
+                    elif d < -0.08 * r:
                         if state == 1:
                             passes += 1
                         state = -1
