@@ -296,6 +296,10 @@ def test_film_hair_with_lamps_passes_and_spectral():
     assert on_hair.any()  # the guides see the fibres
     assert float(np.asarray(lay["AO"])[on_hair].mean()) > 0.1  # and AO rays leave them (not black)
     assert float(np.asarray(lay["GlossCol"])[on_hair].mean()) > 0.0  # their colour is a glossy closure's
+    with FilmRenderer(sc, "vulkan", guides=True) as r:  # the film kernel's own guides (the preview's) too
+        r.render(4, seed=3)
+        _alb, nrm = r.guides()
+    assert float(np.abs(nrm[on_hair]).sum(-1).mean()) > 0.5
 
 
 def test_film_meshes_and_emissive_light():

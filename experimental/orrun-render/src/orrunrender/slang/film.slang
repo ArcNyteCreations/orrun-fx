@@ -574,6 +574,13 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                     albedo = exp(-4.0 * hp.xyz);  // the pigment's preview colour (render.py hair_preview)
 #endif
                     hf = hair_frame(h.fn, n, -d, cov, sig_h, hp.w, hq.z);
+#if !FEAT_SPEC
+                    if (bounce == 0 && R.g_use_guides != 0)  // the denoiser's guides: the fibre's preview colour, normal
+                    {
+                        R.g_guide[pix] = R.g_guide[pix] + float4(albedo, 1.0);
+                        R.g_guide[gpix + pix] = R.g_guide[gpix + pix] + float4(n, 0.0);
+                    }
+#endif
                     if (bounce == 0)  // hair is a glossy closure in Cycles' passes
                     {
                         pw_g = pw_d;
