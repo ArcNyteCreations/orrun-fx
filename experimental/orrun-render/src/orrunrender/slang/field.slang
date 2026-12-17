@@ -1510,9 +1510,6 @@ float recipe_h(InstInfo ii, int tb, int t, int f, float2 uv, float3 pl, float3 n
 {
     float ph = recipe_slot(ii, 2, tb, t, f, uv).x;
     float rd = recipe_slot(ii, 3, tb, t, f, uv).x;
-    float3 po = recipe_slot(ii, 4, tb, t, f, uv);
-    float3 td = recipe_slot(ii, 5, tb, t, f, uv);
-    float3 rl = recipe_slot(ii, 6, tb, t, f, uv);
     float3 pm = pl / R.g_mm_unit;
     float phi = 2.0 * FIELD_PI * ph;
     int2 sg = R.g_inst_sg[ii.fx.x];
@@ -1536,6 +1533,11 @@ float recipe_h(InstInfo ii, int tb, int t, int f, float2 uv, float3 pl, float3 n
     }
     float crest = 1.0;
     if (rd > 0.005) crest = core * smoothstep_(0.55, 0.85, 0.5 * (1.0 + cphi)) + (1.0 - core) * 0.5;
+    // ridges only (g_relief_lod 1, the walk's rays): the pore and microrelief tiles are never read
+    if (g_relief_lod != 0) return h;
+    float3 po = recipe_slot(ii, 4, tb, t, f, uv);
+    float3 td = recipe_slot(ii, 5, tb, t, f, uv);
+    float3 rl = recipe_slot(ii, 6, tb, t, f, uv);
     float sp = 1.0;
     float fpo = 0.0;
     if (po.x > 0.5)
@@ -1543,7 +1545,7 @@ float recipe_h(InstInfo ii, int tb, int t, int f, float2 uv, float3 pl, float3 n
         sp = 10.0 / sqrt(po.x);
         fpo = recipe_fade(sp, fp);
     }
-    if (g_relief_lod == 0 && po.x > 0.5 && crest > 0.0 && fpo > 0.0)  // pores
+    if (po.x > 0.5 && crest > 0.0 && fpo > 0.0)  // pores
     {
         float rho = 0.5 * po.y;
         float occ = po.x / PORE_DENSITY_MAX;
@@ -1574,7 +1576,7 @@ float recipe_h(InstInfo ii, int tb, int t, int f, float2 uv, float3 pl, float3 n
         h += best * crest * fpo;
     }
     float frl = recipe_fade(max(rl.y, 1.0e-3), fp);
-    if (g_relief_lod == 0 && rl.x > 1.0e-5 && frl > 0.0)  // microrelief: Worley edges, the metric stretched along Langer's lines
+    if (rl.x > 1.0e-5 && frl > 0.0)  // microrelief: Worley edges, the metric stretched along Langer's lines
     {
         float a = min(sqrt(td.x * td.x + td.y * td.y), 1.0);
         float ang = 0.5 * atan2(td.y, td.x);
