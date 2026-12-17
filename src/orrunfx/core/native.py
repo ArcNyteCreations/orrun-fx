@@ -669,6 +669,15 @@ TWINS: dict[str, tuple[str, str]] = {
     # brick generations and edits (docs/BRICK_EDITS.md): pages, dirty lists, hashes and byte counts
     "BrickGen": ("orrunfx.unified.gen.BrickGen", BIT_EXACT),
     "tile_lsq": ("orrunfx.unified.colour_quality.lsq", CLOSE),
+    # the rest of the tile bake (brick core phase 4): the twins sum in the same fixed order (same bits)
+    "tile_raster": ("orrunfx.unified.colour_quality.raster", BIT_EXACT),
+    "tile_fit_prep": ("orrunfx.unified.colour_quality.Tiles", BIT_EXACT),
+    "brick_rows": ("orrunfx.unified.bricks.Level", BIT_EXACT),
+    "tile_dilate": ("orrunfx.unified.colour._dilate", BIT_EXACT),
+    "bc7_encode": ("orrunfx.unified.blocks.bc7_encode", BIT_EXACT),
+    "bc7_decode": ("orrunfx.unified.blocks.bc7_decode", BIT_EXACT),
+    "bc4_encode": ("orrunfx.unified.blocks.bc4_encode", BIT_EXACT),
+    "bc4_decode": ("orrunfx.unified.blocks.bc4_decode", BIT_EXACT),
     # mesh closest points and rays (skin, prop baking, hair growth; replaced Warp's wp.Mesh): same answers up to
     # which of two equally near triangles is picked and the last bits of the barycentrics
     "MeshBvh": ("orrunfx.unified.meshquery.MeshQuery", CLOSE),

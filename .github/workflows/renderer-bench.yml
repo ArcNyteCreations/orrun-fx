@@ -136,6 +136,10 @@ jobs:
           fi
           "$VPY" -m pip install -q -e "experimental/orrun-render[dev,bench]"
           echo "VPY=$VPY" >> "$GITHUB_ENV"
+      - name: GPU lock (one GPU job at a time on the PC; its two runners share one 4090)
+        if: runner.os == 'Windows'
+        timeout-minutes: 25
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File packaging/runners/gpu-lock.ps1 -Acquire -TimeoutMin 20
       - name: Renderer tests on the GPU (Vulkan)
         working-directory: experimental/orrun-render
         run: '"$VPY" -m pytest -q -p no:cacheprovider --timeout=600 --timeout-method=thread'

@@ -67,8 +67,9 @@ def empty_arrays() -> dict[str, np.ndarray]:
         "g_vol_dens": np.zeros(1, np.float32), "g_vol_temp": np.zeros(1, np.float32),
         "g_vol_flame": np.zeros(1, np.float32), "g_bb_tab": np.zeros((2, 4), np.float32),
         "g_cmf": np.zeros((2, 4), np.float32), "g_d65": np.zeros(2, np.float32),
-        "g_mat_refl": f4, "g_mat_sss_rc": f4, "g_env_spec": np.zeros((4, 4), np.float32), "g_tex_coef": f4, "g_sp": np.zeros((6, 4), np.float32),
-        "g_passes": np.zeros((1, 4), np.float32), "g_lg": np.zeros((1, 4), np.float32),
+        "g_mat_refl": f4, "g_mat_sss_rc": f4, "g_env_spec": np.zeros((4, 4), np.float32), "g_tex_coef": f4,
+        "g_sp": np.zeros((6, 4), np.float32),
+        "g_passes": np.zeros((1, 4), np.float32), "g_lg": np.zeros((1, 4), np.float32), "g_guide": np.zeros((1, 4), np.float32),
         "g_sky": np.zeros((4, 4), np.float32),
     }
 
@@ -221,11 +222,15 @@ class FilmRenderer(SlangRenderer):
     ``light_group_images``), as ``Renderer(passes=True)``."""
 
     def __init__(self, scene, api: str = "vulkan", device=None, passes: bool = False, spectral: bool = False,
+                 guides: bool = False,
                  field_normals: str = "smooth", field_seam: float | None = None, field_ao: bool = False,
                  field_filter: str | None = None, textures: str = "full", texture_budget: int | None = None,
                  ntc_settings=None, log=lambda _s: None):
         self.spectral = bool(spectral)  # hero wavelengths, XYZ out (render_spectral_kernel)
         self.use_passes = int(bool(passes))
+        # the denoiser's guides from the film samples' own first hits (no separate first-hit program to compile, as the
+        # progressive preview wants); off for spectral renders
+        self.use_guides = int(bool(guides) and not spectral)
         self._src = scene
         geo = scene.with_lamp_geometry()
         self._geo = geo
@@ -261,12 +266,15 @@ class FilmRenderer(SlangRenderer):
         if self.use_passes:
             a["g_passes"] = np.zeros((len(PASS_NAMES) * npix, 4), np.float32)
             a["g_lg"] = np.zeros((max(self.n_groups, 1) * npix, 4), np.float32)
+        if self.use_guides:
+            a["g_guide"] = np.zeros((2 * npix, 4), np.float32)
         arrays.update(a)
         cam = scene.camera
         self._px = 2.0 * math.tan(math.radians(cam.fov_deg) / 2) / max(int(cam.width), 1)
         thin = any(m.bsdf is not None and m.bsdf.thin_walled and m.bsdf.transmission_weight > 0
                    for m in scene.materials)
-        self._flags = {"g_n_hero": self.n_hero, "g_use_passes": self.use_passes, "g_px_angle": self._px,
+        self._flags = {"g_n_hero": self.n_hero, "g_use_passes": self.use_passes, "g_use_guides": self.use_guides,
+                       "g_px_angle": self._px,
                        "g_thin": int(thin)}
 
     def _spectral(self, scene, a: dict, arrays: dict, sss: np.ndarray) -> None:
@@ -677,6 +685,9 @@ class FilmRenderer(SlangRenderer):
             for k in ("g_passes", "g_lg"):
                 b = self.bufs[k]
                 b.copy_from_numpy(np.zeros(b.size // 4, np.float32))
+        if getattr(self, "use_guides", 0) and hasattr(self, "bufs"):
+            b = self.bufs["g_guide"]
+            b.copy_from_numpy(np.zeros(b.size // 4, np.float32))
 
     def reset(self) -> None:
         self.clear()
@@ -712,11 +723,26 @@ class FilmRenderer(SlangRenderer):
         from .. import oidn
         from .aov import denoise_features
 
-        if self._guides is None:
-            self._guides = denoise_features(self, guide_spp)
-        alb, nrm = self._guides
+        if self.use_guides and self.samples > 0:
+            alb, nrm = self.guides()
+        else:
+            if self._guides is None:
+                self._guides = denoise_features(self, guide_spp)
+            alb, nrm = self._guides
         out = oidn.denoise(self.image("srgb"), alb, nrm, hdr=True, quality=quality, device=device)
         return self._space(out.astype(np.float64), space)
+
+    def guides(self) -> tuple[np.ndarray, np.ndarray]:
+        """(albedo, normal), each (h, w, 3) float32: the means over the samples so far of their first hits
+        (``guides=True``), made as ``aov.denoise_features`` makes them (sky: its colour in albedo, 0 in normal)."""
+        h, w = self.height, self.width
+        g = self.bufs["g_guide"].to_numpy().view(np.float32).reshape(2, h * w, 4).astype(np.float64)
+        n = max(self.samples, 1)
+        cov = g[0, :, 3:4] / n
+        env = np.clip(np.asarray(self.scene.environment, np.float64)[:3], 0.0, 1.0)
+        alb = np.clip(g[0, :, :3] / n + (1.0 - cov) * env, 0.0, 1.0)
+        nrm = g[1, :, :3] / n
+        return alb.astype(np.float32).reshape(h, w, 3), nrm.astype(np.float32).reshape(h, w, 3)
 
     @staticmethod
     def _space(img: np.ndarray, space: str, xyz: bool = False) -> np.ndarray:

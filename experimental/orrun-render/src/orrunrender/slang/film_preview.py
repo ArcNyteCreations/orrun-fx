@@ -106,7 +106,7 @@ class FilmPreview:
     def __init__(self, scene, api: str = "vulkan", max_spp: int = 1024, slice_ms: float = 60.0,
                  denoise: bool = True, renderer_kw: dict | None = None, command: list[str] | None = None):
         self.status = "starting"
-        # where the worker's start went (seconds): device, pack, upload, bvh, compile (the renderer's), guides_s,
+        # where the worker's start went (seconds): device, pack, upload, bvh, compile (the renderer's), film_warm_s,
         # oidn_warm_s, ready_s (worker start to ready), first_frame_s (worker start to its first picture)
         self.timings: dict[str, float] = {}
         self._key_of: dict[int, tuple] = {}  # job gen -> camera key
@@ -208,7 +208,15 @@ class FilmPreview:
                         self._latest = PreviewFrame(key, np.asarray(rgb, np.float32), spp, den, secs)
         except (EOFError, OSError):
             if not self.status.startswith("no ") and self.status != "done":
-                self.status = "no film preview: the worker stopped"
+                code = None
+                p = self.__dict__.get("_proc")
+                if p is not None:
+                    try:
+                        code = p.wait(timeout=5.0)
+                    except subprocess.TimeoutExpired:
+                        pass
+                # the exit code tells a crash (Windows 0xC0000005 = 3221225477) from a clean stop
+                self.status = "no film preview: the worker stopped" + (f" (exit code {code})" if code else "")
 
 
 # -- the worker process ---------------------------------------------------------------------------------------------
@@ -253,7 +261,6 @@ def serve(fin=None, fout=None) -> int:
 
     threading.Thread(target=read_jobs, name="film-preview-jobs", daemon=True).start()
     from .. import oidn
-    from .aov import denoise_features
     from .film import FilmRenderer, RenderAborted
     from .renderer import make_device, shader_cache_dir
 
@@ -286,7 +293,9 @@ def serve(fin=None, fout=None) -> int:
     def build(cam, src):
         sc = copy.copy(src)
         sc.camera = copy.copy(cam)
-        rr = FilmRenderer(sc, api, device=dev, **kw) if dev is not None else FilmRenderer(sc, api, **kw)
+        # guides: the denoiser's albedo / normal come from the film samples themselves (no first-hit program)
+        rr = FilmRenderer(sc, api, device=dev, guides=True, **kw) if dev is not None else \
+            FilmRenderer(sc, api, guides=True, **kw)
         rr.slice_s = slice_s
         rr.abort = lambda: state["gen"] != job["gen"] or state["quit"]
         return rr
@@ -299,10 +308,6 @@ def serve(fin=None, fout=None) -> int:
         _send(fout, ("status", f"no film preview: {e}"))
         return 0
     timing.update({k: float(v) for k, v in r.timings.items()})
-    if denoise:
-        t = time.perf_counter()
-        denoise_features(r, 1)  # compiles the guides' first-hit program (the guides themselves are per camera)
-        timing["guides_s"] = time.perf_counter() - t
     t = time.perf_counter()
     try:
         r.render(1, seed=0, _image=False)  # the film pipeline is made at its first dispatch
