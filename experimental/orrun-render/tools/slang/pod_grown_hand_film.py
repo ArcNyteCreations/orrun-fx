@@ -134,7 +134,8 @@ def main() -> None:
                 r.render(spp, seed=1, chunk=CHUNK)
                 raw = np.asarray(r.image("srgb"), np.float64)
                 try:
-                    den = np.asarray(r.denoised("srgb"), np.float64)
+                    # 64 guide samples: at 16 the normal guide was noisy over sub-pixel ridges and OIDN kept it as glitter
+                    den = np.asarray(r.denoised("srgb", guide_spp=64), np.float64)
                 except Exception as e:  # noqa: BLE001 - a missing or failing library leaves the raw shot
                     print("denoise failed:", type(e).__name__, e, flush=True)
                     den = None

@@ -262,12 +262,28 @@ def skin_distance(src: CharacterSource, name: str, xf: np.ndarray, nail_list=Non
     not an offset layer, which would cost a second SDF per brick for a shape the nails define)."""
     side = name[-1] if name.startswith("hand_") else None
     mine = [nl for nl in (nail_list or []) if nl.side == side]
+    fits: dict[int, object] = {}
 
     def dist(q):
         w = _apply(xf, np.asarray(q, np.float64))
         d = src.distance(w)
         if mine:
-            d = d + np.max([nail_groove(nl, w) for nl in mine], axis=0)
+            depth = NAIL_THICK - NAIL_LIFT
+            gs = [nail_groove(nl, w) for nl in mine]
+            k = np.argmax(gs, axis=0)
+            g = np.take_along_axis(np.stack(gs), k[None], 0)[0]
+            d = d + g
+            # under the plate the bed is the plate's own fitted floor (``nail_bed_fit``), not the skin carved by a
+            # constant depth: the skin's lumps stand up to 1 mm above the smooth floor (the distal corners most) and
+            # poked through the clear plate as skin-coloured specks (round 10)
+            for i, nl in enumerate(mine):
+                on = (k == i) & (g > 0.0)
+                if not on.any():
+                    continue
+                if id(nl) not in fits:
+                    fits[id(nl)] = nail_bed_fit(src, nl)
+                t = g[on] / depth
+                d[on] = (1.0 - t) * d[on] + t * nail_bed_distance(nl, fits[id(nl)], w[on])
         return d
 
     return dist
