@@ -22,6 +22,9 @@ its pictures are frozen in tests/data/warp_ref (tests/warp_ref.py).
 - ntc: the neural texture tier (orrunrender.bench.ntc_bench): a full bake of a ~5,000-brick store with the SciFi
   Helmet's maps (NTC_STORES, default helmet), its quality against half-resolution tiles, scene memory, FLIP of FR1
   and film renders against full tiles, and 1080p ms/spp full against neural (cooperative vectors and plain loops).
+- fr7 (not in the default list; nightly with --only fr7): the FR7 hero and finger macro gates
+  (orrunrender.bench.fr7: props vs Cycles, the hero scene's GPU memory, finger skin vs Mitsuba 3, vellus vs Cycles'
+  Huang hair, photo texture statistics) and the blind A/B pairs; FR7_PARTS picks parts, FR7_QUICK=1 a smoke run.
 """
 
 from __future__ import annotations
@@ -589,6 +592,13 @@ def bench_ntc(apis, out: Path) -> list:
     return rows
 
 
+def bench_fr7(apis, out: Path) -> dict:
+    from orrunrender.bench import fr7
+
+    parts = os.environ.get("FR7_PARTS", ",".join(fr7.PARTS)).split(",")
+    return fr7.run(out / "fr7", parts, quick=os.environ.get("FR7_QUICK") == "1", log=lambda s: print(s, flush=True))
+
+
 def main(argv=None) -> None:
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] == "_compile":
@@ -606,7 +616,7 @@ def main(argv=None) -> None:
     for part in a.only.split(","):
         t0 = time.perf_counter()
         try:
-            report[part] = globals()[f"bench_{part}"](apis, a.out) if part in ("flip", "film", "ntc") else globals()[f"bench_{part}"](apis)
+            report[part] = globals()[f"bench_{part}"](apis, a.out) if part in ("flip", "film", "ntc", "fr7") else globals()[f"bench_{part}"](apis)
         except Exception as e:  # noqa: BLE001
             report[part] = {"error": f"{type(e).__name__}: {e}"}
             traceback.print_exc()

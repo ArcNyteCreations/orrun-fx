@@ -122,32 +122,43 @@ abi3 wheels (B50).
 - [ ] Performance check with `check_speed` strict (nightly mode) on the 4090; numbers recorded in the notes.
 
 ### 2.7 Renderer and unified field in the app (owner, Dec 14)
-- [ ] **U1** brick store merged (PR 354).
-- [ ] **U2** views from bricks merged (branch `claude/project-thread-nbemfu`): quads for Blender export, particles,
-  strands, export splats, deform views, Field Views node.
+Status refreshed Dec 17 (the renderer moved to Slang on Vulkan on Dec 15; the Warp renderer is retired).
+- [x] **U1** brick store merged (PR 354).
+- [x] **U2** views from bricks merged (PR 397): quads for Blender export, particles, strands, export splats, deform
+  views, Field Views node.
 - [ ] Objects live in the app as brick stores: field-modelled objects and imported meshes (textured props) become
-  stores; edits (M1 Edit mode) and the scene file keep them; sims read their views until U3.
-- [ ] **FR3** U1 reader (edge cells, facing-frame normals, judge asks).
-- [ ] **FR4** brick-glued light caches, denoiser, motion vectors.
-- [ ] **FR5** viewport straight from bricks, 1080p 30 fps on the 4090 (no splat fallback); meshes (characters,
-  cloth, sim output) drawn in the same renderer.
-- [ ] **No mesh-preview fallback:** every viewport mode (Solid, Wire, X-ray, Lit, Rendered, pick/edge overlay)
-  draws from the brick store; the mesher runs only for export. GL brick trace for Solid, Wire, X-ray, Lit (with
-  shadows), templates and picking (`app/gl_field.py`); Rendered is FR5's Warp view. PCs without OpenGL 3.3 run the
-  same viewport on bundled software OpenGL (component `mesa-llvmpipe`, Mesa 26.3.1, `app/soft_gl.py`; owner's call
-  Dec 14). Exit test
-  `tests/app/test_gl_field.py`: the mesher raises while every mode draws cage, displace, damage and scatter recipes.
-- [ ] **FR6** film mode for finals: SSS, volumes (smoke and fire), multilayer EXR with Blender pass names,
-  Cryptomatte, light groups.
+  stores; edits (M1 Edit mode) and the scene file keep them; sims read their views until U3. In: viewport from
+  stores (PR 405), Rust brick generations and scene format 9 (PR 422), Field Import of textured meshes (PRs 477,
+  482). Check: every sim reads the store's views.
+- [x] **FR3** U1 reader (edge cells, facing-frame normals, judge asks): PR 398, on Slang since PR 423.
+- [x] **FR4** brick-glued light caches, denoiser, motion vectors: on Slang in PR 443.
+- [ ] **FR5** viewport straight from bricks, 1080p 30 fps on the 4090 (no splat fallback): done for field objects
+  (PR 443: Rendered 1080p 2.5 ms a frame on the 4090; film preview when still, PR 493). **Open:** meshes
+  (characters, cloth, sim output) drawn in the same renderer; the Rendered view traces one field object today
+  (the real-time core takes field instances and the sun only).
+- [x] **No mesh-preview fallback:** every viewport mode draws from the brick store; the mesher runs only for export
+  (PR 405; the Vulkan viewport replaced the GL one in PR 443). Software fallback is Mesa lavapipe (one code path);
+  its Windows package is being added as a component.
+- [x] **FR6** film mode for finals: SSS, volumes (smoke and fire), multilayer EXR with Blender pass names,
+  Cryptomatte, light groups (PR 411, on Slang in PR 432; Open Image Denoise in PR 491).
 - [ ] **Promotion:** Orrun Render moves out of `experimental/` into the app (the isolation rule ends at rc.1);
   Stage's Rendered view mode and the render/export path use it; Cycles is no longer needed to make a final.
-- [ ] **FR8** strand hair primitive (Huang near-field BSDF with melanin, vellus).
-- [ ] **FR9** posed bodies through shell maps.
-- [ ] **Characters on bricks C0-C6:** C0 (PR 307) merged; C1 stores + skin channels from traits (BC6H tiles,
-  dE < 0.5); C2 detail recipe + baked 0.05 mm finger; C3 shell posing; C4 strand hair with vellus; C5 live blood;
-  C6 finger gate. Character creation in the app makes brick characters.
-- [ ] **FR7 hero gate + finger macro gate:** FLIP per region vs references (Cycles mesh+texture for props; the
-  owner's polarised macro photo and Mitsuba 3 for the finger), and the owner's blind A/B. Needs the owner.
+  **Open:** the app's Render menu saves viewport images and flipbooks only; final frames still go through Blender
+  (`src/orrunfx/render/blender*.py`). Needed: the scene into film mode, Render Image / Animation to multilayer EXR.
+- [x] **FR8** strand hair primitive (Huang near-field BSDF with melanin, vellus): PR 406, on Slang in PR 454.
+  **Open:** film mode doesn't take strands yet (the real-time core does).
+- [x] **FR9** posed bodies through shell maps: PR 418, on Slang in PR 454. **Open:** film mode doesn't take shells yet.
+- [ ] **Characters on bricks C0-C6:** C0 (PR 307), C1 stores + skin channels (PR 403), C2 detail recipe (PR 430)
+  merged; C3 shell posing rides in PR 453 (hands grown from anatomy); C4 strand hair with vellus, C5 live blood,
+  C6 finger gate open. Character creation in the app makes brick characters.
+- [ ] **FR7 hero gate + finger macro gate** (automated, `orrunrender.bench.fr7`, nightly `slang-render` with
+  `only=fr7` on the 4090, stills in the "Look check: fr7" issue): hero = Khronos sample props as U1 stores vs
+  Cycles rendering their mesh + textures (FLIP over frame and edges within 0.03 of Cycles' own noise floor, edge
+  specks) and the props in one scene within 16 GB of GPU memory (24 GB with 8 spare); finger = skin vs Mitsuba 3
+  on the same skin media with a real epidermis layer (FLIP <= 0.03 and mean-colour dE <= 1 per region), vellus vs
+  Cycles' Huang hair (within 0.03 of its noise floor) in film mode; free macro photos give texture statistics to
+  the judges. Then the owner's blind A/B (`orrunrender.bench.fr7_ab` page from the same run; ours preferred in 2 of
+  3 shots). The owner's own polarised macro photo is not used (owner rule: no finger photos of the owner).
 - [ ] Gates in 2.6 re-run with Orrun Render as the renderer (pyro look in Orrun Render).
 
 ## 3. Should be done (strongly recommended for the candidate)
