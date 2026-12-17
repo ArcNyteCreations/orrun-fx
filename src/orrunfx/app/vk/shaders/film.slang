@@ -106,8 +106,9 @@ float3 shade_m(float3 albedo, float rough, float metallic, float3 N, float3 V, f
 // cyan, a cheap stand-in for subsurface diffusion; wrap / (1 + wrap)^2 keeps the energy), ice's F0 (n = 1.31:
 // 0.018) on a rough GGX lobe, and that lobe's energy handed out as sparse glints: ``spark`` is k / lambda for a
 // facet count k drawn with mean lambda, so it averages 1 and a far view reads as the plain lobe. A glint is at
-// most 6x a white Lambert surface under the same light (a 1 px point in AgX, no bloom), and only the key light
-// makes them: none in shadow, none from the sky.
+// most 40x a white Lambert surface under the same light (a sun glint off an ice facet clips to white; at 6x AgX
+// left it at 0.95 against 0.84 sunlit snow, judge round 4), and only the key light makes them: none in shadow,
+// none from the sky.
 float3 shade_snow(float3 albedo, float rough, float f0, float3 wrap, float spark, float3 N, float3 V, float3 L,
                   float3 light_col, float sh, float ao = 1.0) {
     rough = clamp(rough, 0.04, 1.0);
@@ -122,7 +123,7 @@ float3 shade_snow(float3 albedo, float rough, float f0, float3 wrap, float spark
     float spec = D * Gs * F / max(4.0 * NL * NV, 1e-3);
     float3 NLw = max((NLs + wrap) / ((1.0 + wrap) * (1.0 + wrap)), float3(0.0));
     float3 diff = albedo / PI * (1.0 - F) * NLw * light_col * sh;
-    float3 glint = min(spec * spark * NL, 6.0 / PI) * light_col * sh;
+    float3 glint = min(spec * spark * NL, 40.0 / PI) * light_col * sh;
     // ao: how open the point is to the sky; snow's bright bounces fill most of a crease back (Jimenez et al.
     // 2016's multi-bounce fit, per channel with the albedo)
     float3 aa = 2.0404 * albedo - 0.3324, ab = -4.7951 * albedo + 0.6417, ac = 2.7552 * albedo + 0.6903;

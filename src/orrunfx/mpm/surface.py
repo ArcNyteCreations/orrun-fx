@@ -41,10 +41,11 @@ FAR = 8.0  # spacings out to which the nearest particle is looked for (past R)  
 class ParticleSurface:
     """The surface of one MpmCore's particles ``first`` .. ``first + count`` (default all: one body is one range).
     ``cell``: the store's finest cell (default half a particle spacing). ``radius`` (spacings): how far out of the
-    smoothed centres the surface sits (default PARTICLE_RADIUS_ANISO; less under render grains, which then show)."""
+    smoothed centres the surface sits (default PARTICLE_RADIUS_ANISO; less under render grains, which then show).
+    ``kernel`` (spacings): how far the smoothing reaches (default KERNEL_RADIUS; wider closes small pits)."""
 
     def __init__(self, core, domain_lo, domain_hi, spacing: float, cell: float | None = None, first: int = 0,
-                 count: int | None = None, aniso: bool = True, radius: float | None = None):
+                 count: int | None = None, aniso: bool = True, radius: float | None = None, kernel: float | None = None):
         from ..unified.bricks import BAND, BRICK
 
         self.core = core
@@ -53,7 +54,7 @@ class ParticleSurface:
         self.x_addr = core.bufs["x"].device_address + 12 * self.first
         self.spacing = float(spacing)
         self.cell = float(cell) if cell else 0.5 * self.spacing
-        self.R = KERNEL_RADIUS * self.spacing
+        self.R = (kernel or KERNEL_RADIUS) * self.spacing
         self.r = (radius if radius is not None else PARTICLE_RADIUS_ANISO if aniso else PARTICLE_RADIUS) * self.spacing
         self.rho0 = 4.0 * math.pi * self.R ** 3 * 16.0 / 315.0 / self.spacing ** 3
         lo, hi = np.asarray(domain_lo, np.float64), np.asarray(domain_hi, np.float64)

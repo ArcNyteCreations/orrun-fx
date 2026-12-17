@@ -62,6 +62,7 @@ class Material:
     roughness: float = 0.5
     grains: int = 0
     grains_broken: bool = False  # grains only where it broke (cohesion lost): packed snow's crumbs
+    skin_kernel: float = 0.0  # particle spacings the surface smooths over (0: mpm.surface.KERNEL_RADIUS)
     mottle: tuple = (0.03, 0.5)  # Lit: mottle scale [m] and how far towards colour2 (snow: barely)
     # snow (Lit, judge round 2026-12-16, Sola): ice's F0 (0: the plain material's 0.04 lobe), micro relief (depth,
     # scale) [m] in the rest place, glints per m^2 of surface, light wrap per channel (subsurface stand-in)
@@ -92,7 +93,8 @@ PRESETS: dict[str, Material] = {
                             max_hardening=6.0, min_hardening=0.1, soften_strain=0.02, heal_time=2.0,
                             colour=(0.95, 0.95, 0.95), colour2=(0.93, 0.935, 0.94), roughness=0.85, grains=16,
                             grains_broken=True, mottle=(0.03, 0.15), f0=0.018, micro=(0.0003, 0.003), glints=40000.0, scatter=0.3, scatter_size=0.07,
-                            wrap=(0.12, 0.16, 0.28)),
+                            wrap=(0.12, 0.16, 0.28), skin_kernel=4.0),  # 4 spacings: settled powder's skin was
+    # pitted (8.5% of a heap's top in pits at 2 spacings, 0.7% at 4; tests/mpm/snow_pits_gpu.py on the 4090)
     # packed snow (snowball, groomed, wind-packed: 350-550 kg/m^3); E 5 MPa is a cost cap (Scapozza: 34 MPa at
     # 350; below yield the difference does not show); 35 degrees; p0 150 kPa (Abele & Gow: 0.1 g/cm^3 snow packs
     # to 0.3 at about 100 kPa), tension 22 kPa (Sommerfeld's envelope: 215 kPa); a skin, grains where it breaks
