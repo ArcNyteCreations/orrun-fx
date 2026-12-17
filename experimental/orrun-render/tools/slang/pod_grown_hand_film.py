@@ -103,7 +103,9 @@ def main() -> None:
                     albedo=(0.97, 0.95, 0.93),
                     name="nail",
                     bsdf=Principled(
-                        roughness=0.15,  # smooth keratin; rougher, the rays bouncing in the hairline over the bed sparkle
+                        # smooth keratin: rough transmission (0.15-0.3) over the bed sparkled at 256 spp; the coat
+                        # gives the soft sheen
+                        roughness=0.0,
                         ior=1.55,
                         transmission_weight=0.85,
                         thin_walled=True,

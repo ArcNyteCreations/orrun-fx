@@ -320,9 +320,10 @@ def nail_sdf(nl: Nail, p: np.ndarray, skin: np.ndarray | None = None, layer: str
         # tip's falling sides as a flap)
         vf = v * (1.0 + 0.6 * np.clip(past / (nl.overhang + NAIL_SEAT), 0.0, 1.0))
         outline = ((np.abs(uf) ** 4 + np.abs(vf) ** 4) ** 0.25 - 1.0) * min(hl, hw) + NAIL_SEAT
-        # the plate thins to a sliver at its sides and root as it slides under the folds: a full-thickness side
-        # wall there is a dark slit along the fold in film shots
-        side = 0.15 + 0.85 * smoothstep(0.0, NAIL_SIDE, -outline)
+        # the plate thins to half at its sides and root as it slides under the folds (a full-thickness side wall
+        # is a dark slit along the fold in film shots; thinner than half, the rim is under two cells and breaks up
+        # into dashes)
+        side = 0.5 + 0.5 * smoothstep(0.0, NAIL_SIDE, -outline)
         lo = NAIL_GAP + NAIL_THICK - t  # the plate's underside
         hi = lo + t * side
         if layer == "bottom":
@@ -347,6 +348,32 @@ def nail_skin(src: CharacterSource, nl: Nail, p: np.ndarray) -> np.ndarray:
     return src.distance(q) + nail_groove(nl, q)
 
 
+def nail_bed_fit(src: CharacterSource, nl: Nail, n: int = 14) -> np.ndarray:
+    """The carved bed (``nail_skin``) under a plate as a smooth height over the nail's (along, across) plane: a
+    quadratic least-squares fit, height = c . (1, u, v, u^2, uv, v^2) along the nail's out axis. A layer offset from
+    the skin field itself inherits its trilinear facets (1 mm), which a glossy plate shows as blocky highlights; the
+    fit also runs the plate straight on past the bed's end for the free edge."""
+    hl, hw = nl.half
+    uu, vv = np.meshgrid(np.linspace(-0.3 * hl, 0.85 * hl, n), np.linspace(-0.8 * hw, 0.8 * hw, n), indexing="ij")
+    uu, vv = uu.ravel(), vv.ravel()
+    a = nl.axes
+    z = np.zeros(len(uu))
+    for _ in range(8):  # walk each probe along the out axis onto the bed (its normal is close to that axis there)
+        p = nl.centre + uu[:, None] * a[0] + vv[:, None] * a[1] + z[:, None] * a[2]
+        z -= np.clip(nail_skin(src, nl, p), -0.003, 0.003)
+    m = np.stack([np.ones_like(uu), uu, vv, uu * uu, uu * vv, vv * vv], 1)
+    return np.linalg.lstsq(m, z, rcond=None)[0]
+
+
+def nail_bed_distance(nl: Nail, fit: np.ndarray, p: np.ndarray) -> np.ndarray:
+    """Signed distance (first order) to the fitted bed of ``nail_bed_fit``, for ``nail_sdf``'s ``skin``."""
+    q = nl.local(p)
+    u, v = q[:, 0], q[:, 1]
+    h = fit[0] + fit[1] * u + fit[2] * v + fit[3] * u * u + fit[4] * u * v + fit[5] * v * v
+    gu, gv = fit[1] + 2 * fit[3] * u + fit[4] * v, fit[2] + fit[4] * u + 2 * fit[5] * v
+    return (q[:, 2] - h) / np.sqrt(1.0 + gu * gu + gv * gv)
+
+
 def nail_groove(nl: Nail, p: np.ndarray) -> np.ndarray:
     """Displacement (metres, positive carves) that seats the plate in the skin: the nail bed lies a plate's
     thickness minus its lift below the surrounding skin, with a soft edge (the fold's fine shape is a C2 recipe
@@ -364,8 +391,10 @@ def nails_store(src: CharacterSource, side: str, nail_list: list[Nail], xf: np.n
     if not mine:
         return None
 
+    fits = {id(nl): nail_bed_fit(src, nl) for nl in mine}
+
     def one(nl, w):
-        return nail_sdf(nl, w, nail_skin(src, nl, w), layer={"edge": "bottom"}.get(part))
+        return nail_sdf(nl, w, nail_bed_distance(nl, fits[id(nl)], w), layer={"edge": "bottom"}.get(part))
 
     def dist(q):
         w = _apply(xf, q)
