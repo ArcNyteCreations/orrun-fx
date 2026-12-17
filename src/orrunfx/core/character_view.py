@@ -16,6 +16,8 @@ from functools import lru_cache
 
 import numpy as np
 
+from .limits import index32
+
 # Each entry: {"mesh": {"points": (P,3) f4, "triangles": (T,3) i4} | None,
 #              "surfels": core.splatstore.SplatStore | None, "source": "core" | "package"}
 
@@ -30,7 +32,7 @@ def triangulate_faces(counts, indices) -> np.ndarray:
         f = indices[start:start + n]
         tris.extend((f[0], f[k], f[k + 1]) for k in range(1, n - 1))
         start += n
-    return np.asarray(tris, np.int32).reshape(-1, 3)
+    return index32(tris, "character triangles").reshape(-1, 3)
 
 
 def vertex_normals(points: np.ndarray, tris: np.ndarray) -> np.ndarray:
@@ -85,7 +87,7 @@ def gather(engine) -> dict[str, dict]:
             continue
         k = int(np.clip(np.searchsorted(body.times, max(0.0, t - m.hold), side="right") - 1, 0, len(body.times) - 1))
         pts = (body.frames[k] + np.asarray(m.position, float)).astype(np.float32)
-        out[m.name] = {"mesh": {"points": pts, "triangles": np.asarray(body.triangles, np.int32)}, "surfels": None,
+        out[m.name] = {"mesh": {"points": pts, "triangles": index32(body.triangles, "body triangles")}, "surfels": None,
                        "source": "package"}  # fmt: skip
     return out
 
