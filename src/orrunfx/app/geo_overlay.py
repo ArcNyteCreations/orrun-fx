@@ -48,6 +48,7 @@ class OverlayMesh:
     # a field mesh's physical materials (prim ``material``): triangles sorted by material, one (first, count,
     # display rgb) run per tagged material, drawn in its look's colour; untagged runs use the display colour
     material_runs: list = field(default_factory=list)
+    material_names: list = field(default_factory=list)  # each run's physical material name ("" untagged)
     # ring or layer number per point (Field Inside's ``inside`` attribute), drawn as stripes on cut faces
     inside: np.ndarray | None = None
     # a huge point cloud: its streamed LOD build (core/stream.View); crosses then come from refresh_stream
@@ -220,6 +221,7 @@ def _material_runs(m: OverlayMesh, mats: np.ndarray) -> None:
     cut = np.flatnonzero(names[1:] != names[:-1]) + 1
     for a, b in zip(np.r_[0, cut], np.r_[cut, len(names)], strict=True):
         m.material_runs.append((int(a), int(b - a), material_rgb(names[a]) if names[a] else None))
+        m.material_names.append(str(names[a]))
 
 
 _picker = None

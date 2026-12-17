@@ -1,10 +1,34 @@
-# Rendering in Blender
+# Rendering
 
-**Status, 12 December 2026:** this is today's route to final frames, and it is temporary. Tora decided that Blender keeps compositing only. Final frames move to Orrun Render, our own splat-and-mesh path tracer (`experimental/orrun-render`), once it passes its hero gate and is promoted into the app. Materials, lights and cameras move into Orrun FX first (the shared look module), so this script reads them instead of building its own studio. After the switch, Blender takes Orrun FX's multilayer EXRs for compositing, and Cycles stays only as a reference renderer in CI.
+**Status, 17 December 2026:** final frames come from Orrun Render (film mode) inside the app. Blender is no longer
+needed for a final; it keeps compositing (it reads our multilayer EXRs) and Cycles stays a reference renderer in CI.
 
-**Unified field, 14 December 2026:** Tora approved the unified material field (`docs/UNIFIED_FIELD.md`). Orrun Render will read field bricks directly in both its modes, the real-time viewport and film-quality finals (plan: phases FR0 to FR7 in `experimental/orrun-render/README.md` and `docs/handoff/notes/renderer-field.md`). This Blender route is unchanged until Orrun Render passes its hero gate; field objects reach Cycles as their mesh view (U2) until then.
+## Final renders in the app (Orrun Render)
 
-Final frames are rendered outside the engine. Export a cache from orrun-fx (the `export_cache`
+- **Render > Render Image (F12)** renders the frame on screen; **Render Animation (Ctrl+F12)** renders every cooked
+  frame of the play range. **Stop Render** or Esc stops (frames already written stay). The viewport's own pictures
+  moved to Save Viewport Image and Render Flipbook (no shortcut).
+- **Render > Render Settings** (saved in the scene, format 11; one undo step): size, samples a pixel, bounces,
+  denoise (Open Image Denoise), spectral (hero wavelengths), output path (`#` = frame number; relative paths go
+  in the renders folder, Preferences > File Paths) and the camera (the viewport's view, or one fixed view).
+- **What is rendered** (`src/orrunfx/render/orrun.py`, `build_scene`): the displayed field (with its surface
+  tiles), boxes, broken pieces, sheets, cloth (each fabric's material), characters (posed skin mesh in skin
+  shading until they are made as bricks), liquid (a smooth surface from the particles), smoke and fire (the
+  bake's grids as a volume), hair, the Look's lamps and sky (gradient worlds are a real sky now) and the floor.
+  Notes in the result window say what was left out (sand grains need a grain primitive; HDRI worlds).
+- **Files.** A `.exr` output writes one multilayer EXR with Blender's pass names (Combined denoised plus
+  "Noisy Image", Depth, Normal, light passes, Cryptomatte) and a display PNG (AgX) beside it; `.png` writes the
+  PNG only. Spectral renders write Combined only.
+- **How.** Each frame's scene is built in the app and rendered in a child process (`python -m orrunfx.app
+  --render`; SlangPy holds Python's lock while it waits on the GPU), so the window stays live.
+- **Agents (MCP).** `get_render_settings`, `set_render_settings` and `render_final(frames="1-48")` do the same
+  without the window (`src/orrunfx/core/render_commands.py`).
+- **Rendered view.** While the view moves it shows the real-time core (fields under the sun); when it is still,
+  the film preview draws the whole shot, the same scene Render Image renders.
+
+## Rendering in Blender (compositing and reference)
+
+To render in Cycles instead (or build a .blend to composite in), export a cache from orrun-fx (the `export_cache`
 command, or the File menu), then render it in Blender Cycles:
 
     orrunfx-blender shot.usda --frames 1-48 --samples 256 --res 1920x1080

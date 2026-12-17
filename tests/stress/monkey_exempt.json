@@ -14,7 +14,10 @@
   "main_window:act_flipbook": "opens a modal file dialog and renders every frame",
   "main_window:act_bake": "starts a full bake subprocess; tests/app covers it",
   "main_window:act_autocook": "the window fixture keeps auto-cook off, or a cook outlives teardown",
-  "main_window:autocook_btn": "the window fixture keeps auto-cook off, or a cook outlives teardown"
+  "main_window:autocook_btn": "the window fixture keeps auto-cook off, or a cook outlives teardown",
+  "main_window:act_render_image": "starts a GPU render worker process; tests/app/test_final_render.py covers it",
+  "main_window:act_render_animation": "starts a GPU render worker process for every cooked frame; tests/app/test_final_render.py covers it",
+  "main_window:act_render_settings": "opens a modal dialog; tests/app/test_final_render.py covers it"
  },
  "baseline": [
   "character_panel:empty_btn",

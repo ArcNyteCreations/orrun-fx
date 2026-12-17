@@ -801,11 +801,22 @@ class MainWindow(QMainWindow):
                                                None, self.act_autocook, self.loop_btn, self.realtime_btn, None,
                                                self.act_field_physical, self.act_field_hardware,
                                                self.act_field_collider])
-        self.act_save_image = A("Save Viewport Image…", self.save_viewport_image, "F12", "render_animation",
+        self.act_render_image = A("Render Image", self.render_image, "F12", "render_still",
+                                  tip="Final render of the frame on screen with Orrun Render (film mode) to EXR + PNG, "
+                                      "with the Render Settings  (F12)")
+        self.act_render_animation = A("Render Animation", self.render_animation, "Ctrl+F12", "render_animation",
+                                      tip="Final render of every cooked frame of the play range  (Ctrl+F12)")
+        self.act_render_settings = A("Render Settings…", self.render_settings, None, "options",
+                                     tip="Size, samples, denoise, spectral, camera and output path of final renders "
+                                         "(saved with the scene)")
+        self.act_stop_render = A("Stop Render", self.stop_render, None, "cancel",
+                                 tip="Stop the final render that is running (frames already written stay)  (Esc)")
+        self.act_save_image = A("Save Viewport Image…", self.save_viewport_image, None, "render_animation",
                                 tip="Save the viewport as it looks now as a PNG")
-        self.act_flipbook = A("Render Flipbook…", self.render_flipbook, "Ctrl+F12", "render_animation",
+        self.act_flipbook = A("Render Flipbook…", self.render_flipbook, None, "render_animation",
                               tip="Save every cooked frame of the play range as a PNG sequence, as the viewport shows it")
-        self.render_menu = menu("Render", [self.act_save_image, self.act_flipbook])
+        self.render_menu = menu("Render", [self.act_render_image, self.act_render_animation, self.act_render_settings,
+                                           self.act_stop_render, None, self.act_save_image, self.act_flipbook])
         self.export_menu.addSeparator()  # pictures are exports too (File > Export lists every file written)
         self.export_menu.addActions([self.act_save_image, self.act_flipbook])
         self.act_shader_check = A("Shader Check", lambda on: self.set_shader_check(on), None, "shading_texture", checkable=True,
@@ -3161,6 +3172,8 @@ class MainWindow(QMainWindow):
     def escape(self) -> None:
         if self.viewport.cancel_handle_drag():  # Esc during a handle drag drops it, as in Blender
             return
+        if self.stop_render():  # Esc stops a final render (frames already written stay)
+            return
         pb = getattr(self, "_playblast", None)
         if pb is not None and not pb.done:  # Esc stops a playblast (the frames written so far stay)
             pb.cancel()
@@ -4669,6 +4682,59 @@ class MainWindow(QMainWindow):
         self.select(names[(i + step) % len(names)])
 
     # -- render menu: what the viewport shows, saved as pictures --------------------------------------
+    # -- final renders (Orrun Render film mode, app/final_render.py) ------------------------------------------
+    def _final(self):
+        fr = getattr(self, "_final_render", None)
+        if fr is None:
+            from .final_render import FinalRender
+
+            fr = self._final_render = FinalRender(self)
+            fr.progress.connect(lambda text: self.notice(text, 0))
+            fr.finished.connect(self._render_finished)
+        return fr
+
+    def render_image(self) -> bool:
+        """Final render of the frame on screen (F12)."""
+        return self._final().start()
+
+    def render_animation(self) -> bool:
+        """Final render of every cooked frame in the play range (Ctrl+F12)."""
+        s = self.slider
+        frames = [f for f in sorted(self.frames) if s.range_in <= f <= s.range_out]
+        if not frames:
+            self.notice("Cook the play range first: Render Animation renders cooked frames", 5000)
+            return False
+        return self._final().start(frames)
+
+    def render_settings(self) -> None:
+        from .final_render import RenderSettingsDialog
+
+        RenderSettingsDialog(self).exec()
+
+    def stop_render(self) -> bool:
+        fr = getattr(self, "_final_render", None)
+        return fr is not None and fr.stop()
+
+    def _render_finished(self, out: dict) -> None:
+        from .final_render import RenderResult
+
+        res = out["results"]
+        ok = [r for r in res if "error" not in r]
+        bad = [r for r in res if "error" in r]
+        if out["stopped"]:
+            self.notice(f"Render stopped: {len(ok)} of {len(out['jobs'])} frames written", 6000)
+            return
+        if bad or not ok:
+            why = bad[0]["error"] if bad else f"the render process ended (code {out['code']})"
+            self.notice(f"Render failed: {why}", 10000)
+            return
+        last = ok[-1]
+        self.notice(f"Rendered {len(ok)} frame{'s' if len(ok) > 1 else ''} to {Path(last['png']).parent}", 6000)
+        if getattr(self, "_quiet_render", False):  # tests and MCP-driven runs skip the result window
+            return
+        RenderResult(self, last["png"], last.get("exr"), out["notes"], sum(r.get("seconds", 0.0) for r in ok),
+                     bool(last.get("denoised"))).show()
+
     def save_viewport_image(self, path: str | None = None) -> str | None:
         if not path:
             path, _ = QFileDialog.getSaveFileName(self, "Save Viewport Image",

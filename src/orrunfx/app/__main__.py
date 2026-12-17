@@ -398,6 +398,12 @@ def main(argv: list[str] | None = None) -> int:
 
         activate()
         return ntc_bake.main(raw[1:])
+    if raw[:1] == ["--render"]:  # ... and Render Image / Animation's final renders (app/final_render.py)
+        from ..components import activate
+        from . import final_render
+
+        activate()
+        return final_render.render_main(raw[1:])
     if raw[:1] == ["--filmpreview"]:  # ... and Rendered's film preview (orrunrender film_preview.py)
         from ..components import activate
         from .vk import rendered
