@@ -26,15 +26,20 @@ class _Sphere:
 
 
 @pytest.fixture(scope="module")
-def sphere():
+def vk():
     from orrunfx.paint.gpu import gpu
+
+    try:
+        return gpu()
+    except Exception as e:  # noqa: BLE001 - no Vulkan device at all (hosted Windows; Linux CI has lavapipe)
+        pytest.skip(str(e))
+
+
+@pytest.fixture(scope="module")
+def sphere(vk):
     from orrunfx.paint.surface import BrickSamples, ensure_layout
     from orrunfx.unified.bricks import BrickStore
 
-    try:
-        gpu()
-    except RuntimeError as e:  # no Vulkan device at all
-        pytest.skip(str(e))
     st = BrickStore.from_distance(_Sphere().distance, _Sphere().bounds(), 0.003)
     ensure_layout(st, _Sphere())
     return st, BrickSamples([(st, np.eye(3, 4))])
@@ -105,7 +110,7 @@ def test_turned_marks_run_round_the_axis_and_survive_the_tiles(sphere):
     assert np.median(dots) > 0.99999 and np.percentile(dots, 1) > 0.99
 
 
-def test_feature_masks_follow_named_faces_and_edges():
+def test_feature_masks_follow_named_faces_and_edges(vk):
     from orrunfx.core.commands import Engine
     from orrunfx.core.import_nodes import store_of
     from orrunfx.paint.surface import BrickSamples
@@ -129,7 +134,7 @@ def test_feature_masks_follow_named_faces_and_edges():
     assert (a[top, 0] > 0.5).mean() > 0.95
 
 
-def test_paint_commands_are_one_undo_step_each_and_refuse_bad_input():
+def test_paint_commands_are_one_undo_step_each_and_refuse_bad_input(vk):
     from orrunfx.core.commands import CommandError, Engine
 
     e = Engine()
