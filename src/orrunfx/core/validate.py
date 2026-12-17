@@ -114,6 +114,10 @@ def validate_scene(scene, known: set | None = None) -> None:
     for flag in ("repeatable", "sleep"):
         if not isinstance(getattr(s, flag, False), bool):
             raise ValueError(f"{flag} is true or false")
+    if getattr(scene, "render", None) is not None:
+        from .render_commands import check_render_settings
+
+        check_render_settings(scene.render)
     if scene.tank is not None:
         check_box(scene.tank.lo, scene.tank.hi, "tank")
     seen: set[str] = set()
