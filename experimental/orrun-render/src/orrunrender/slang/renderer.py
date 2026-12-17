@@ -207,6 +207,35 @@ class RenderStats:
         return self.samples / self.seconds if self.seconds > 0 else 0.0
 
 
+def core_scene(scene):
+    """``scene`` cut to what the real-time core draws, for the moving view of a whole shot: volumes and splats
+    left out, hero instances drawn as plain ones, field surfaces that glow drawn unlit. Returns (scene, notes):
+    the notes name what was cut (film mode draws all of it). The scene itself is not changed."""
+    import copy
+    from dataclasses import replace
+
+    sc = copy.copy(scene)
+    notes = []
+    if sc.volumes:
+        sc.volumes = []
+        notes.append("smoke and fire: in the still view's film preview only")
+    if sc.gaussians is not None and len(sc.gaussians):
+        sc.gaussians = None
+        notes.append("splats: not drawn (import/export only)")
+    if any(int(getattr(f, "priority", 0)) > 0 for f in sc.fields):
+        sc.fields = [replace(f, priority=0) if int(getattr(f, "priority", 0)) > 0 else f for f in sc.fields]
+        notes.append("hero instances: drawn plain while the view moves")
+    glow = {f.material for f in sc.fields if sc.materials[f.material].is_emissive}
+    if glow:
+        # unlit copies: a glowing material that meshes share stays lit on the meshes
+        unlit = {m: len(sc.materials) + i for i, m in enumerate(sorted(glow))}
+        mats = list(sc.materials) + [replace(sc.materials[m], emission=(0.0, 0.0, 0.0)) for m in sorted(glow)]
+        sc.materials = mats
+        sc.fields = [replace(f, material=unlit[f.material]) if f.material in unlit else f for f in sc.fields]
+        notes.append("glowing field surfaces: unlit while the view moves")
+    return sc, notes
+
+
 class SlangRenderer:
     """``api``: "vulkan" or "d3d12". Accepts scenes of field instances, materials (Lambert or Principled, no
     emission or subsurface), one optional sun and the constant environment."""

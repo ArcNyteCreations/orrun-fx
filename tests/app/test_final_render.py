@@ -98,37 +98,42 @@ def test_render_image_writes_exr_and_png(app, tmp_path):
 
 
 def test_rendered_film_preview_gets_the_whole_shot(app, monkeypatch):
-    """Rendered: a still view's film preview draws the whole shot (boxes here, which the real-time core can't),
-    made again only when what the view shows changes."""
+    """Rendered: the whole shot (boxes here) goes to the still view's film preview and, without what it can't
+    draw, to the real-time core, made again only when what the view shows changes."""
     pytest.importorskip("orrunrender")
     from orrunfx.app.vk import rendered
     from orrunfx.app.vk.rendered import RenderedView
 
     monkeypatch.setattr(rendered, "FILM_SETTLE_S", 0.0)
 
-    class FakeViewport:  # SlangViewport's film side
+    class FakeViewport:  # SlangViewport's scene side
         def __init__(self):
-            self.scenes = []
+            self.scenes, self.cores = [], []
 
         def set_film_scene(self, sc):
             self.scenes.append(sc)
 
+        def set_scene(self, sc):
+            self.cores.append(sc)
+
     w = _tank(app)
     rv = RenderedView(None, film_preview=True)
     rv.sv = FakeViewport()
-    rv._film_whole(w.viewport, 64, 48)
+    rv._whole(w.viewport, 64, 48)
     assert not rv.sv.scenes and rv._film_wait is not None  # a changed shot waits to settle first
-    rv._film_whole(w.viewport, 64, 48)
+    rv._whole(w.viewport, 64, 48)
     assert len(rv.sv.scenes) == 1, rv.film_notes
     sc = rv.sv.scenes[0]
     assert len(sc.meshes) >= 4 and sc.fields and sc.sky is not None  # 3 boxes, the floor, the water surface
-    rv._film_whole(w.viewport, 64, 48)
+    assert len(rv.sv.cores) == 1 and len(rv.sv.cores[0].meshes) == len(sc.meshes)  # the moving view: same boxes
+    rv._whole(w.viewport, 64, 48)
     assert len(rv.sv.scenes) == 1  # nothing changed: no new scene
     box = w.engine.scene.rigid_boxes[0].name
     w.viewport.hidden = set(w.viewport.hidden or ()) | {box}
-    rv._film_whole(w.viewport, 64, 48)
-    rv._film_whole(w.viewport, 64, 48)
+    rv._whole(w.viewport, 64, 48)
+    rv._whole(w.viewport, 64, 48)
     assert len(rv.sv.scenes) == 2 and len(rv.sv.scenes[1].meshes) == len(sc.meshes) - 1
+    assert len(rv.sv.cores) == 2
     w.close()
 
 

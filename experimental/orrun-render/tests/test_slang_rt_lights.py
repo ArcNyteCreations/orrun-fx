@@ -132,3 +132,49 @@ def test_skin_tiles_by_diffusion_match_the_random_walk():
     want = film[ball].mean(0)
     assert np.abs(still[ball].mean(0) / want - 1.0).max() < 0.04, (still[ball].mean(0), want)
     assert np.abs(live[ball].mean(0) / want - 1.0).max() < 0.05, (live[ball].mean(0), want)
+
+
+def test_core_scene_cuts_only_what_the_core_cant_draw():
+    """``core_scene``: a glowing field drawn unlit (meshes sharing its material stay lit), heroes plain, volumes
+    out, with notes; the scene handed in is unchanged."""
+    from dataclasses import replace
+
+    from orrunrender.bench.scenes import live_lights
+    from orrunrender.slang.renderer import core_scene
+
+    sc = live_lights(16)
+    glow = next(i for i, m in enumerate(sc.materials) if m.is_emissive)
+    sc.fields = [replace(sc.fields[0], material=glow, priority=2)]
+    sc.volumes = ["smoke"]
+    core, notes = core_scene(sc)
+    assert core.volumes == [] and sc.volumes == ["smoke"]
+    assert core.fields[0].priority == 0 and sc.fields[0].priority == 2
+    assert not core.materials[core.fields[0].material].is_emissive and core.materials[glow].is_emissive
+    assert len(notes) == 3
+    assert core_scene(live_lights(16))[1] == []  # nothing to cut
+
+
+def test_viewport_takes_a_new_shot():
+    """SlangViewport.set_scene: a fields-only view swaps to the whole shot (meshes, lamps) at its size and keeps
+    drawing; the lamps' light shows up."""
+    from orrunrender.bench.scenes import live_lights
+    from orrunrender.slang.viewport import SlangViewport
+
+    full = live_lights(32, sun=False)
+    bare = live_lights(32, sun=False)
+    bare.meshes, bare.lamps = [], []
+    bare.environment = (0.3, 0.3, 0.3)
+    v = SlangViewport(bare, warm=2, lod=False)
+    try:
+        for _ in range(3):
+            v.frame()
+        before = v.linear().copy()
+        v.set_scene(full)
+        assert (v.width, v.height) == (32, 32)
+        for _ in range(6):
+            v.frame()
+        after = v.linear()
+        assert np.isfinite(after).all()
+        assert abs(after.mean() - before.mean()) > 0.02  # another scene, not the old frames
+    finally:
+        v.close()
