@@ -112,14 +112,14 @@ def main() -> None:
                     name="nail",
                     bsdf=Principled(
                         # nearly smooth keratin: rough transmission (0.15-0.3) over the bed sparkled at 256 spp
-                        # without a denoiser; a little (0.05) and a softer coat keep the lamps from reading as sharp
-                        # white stickers on the plate (round 11 judges)
-                        roughness=0.05,
+                        # without a denoiser. Round 12: a soft coat (0.3) made the plate read flat; a glossy coat
+                        # with a little falloff
+                        roughness=0.03,
                         ior=1.55,
                         transmission_weight=0.85,
                         thin_walled=True,
                         coat_weight=1.0,
-                        coat_roughness=0.3,
+                        coat_roughness=0.12,
                     ),
                 )
                 s.add_field(name + "_nail", C2.to_render(plate[0], Path(tmp) / "nail"), pm, matrix=xf_h)

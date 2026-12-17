@@ -37,7 +37,7 @@ class Nail:
     half: tuple[float, float]
     radius: float
     tip: np.ndarray
-    overhang: float = 0.0005
+    overhang: float = 0.0012  # a short-kept free edge (1-2 mm): at 0.5 mm the white edge read as a thin line
 
     def local(self, p: np.ndarray) -> np.ndarray:
         return (np.asarray(p, np.float64) - self.centre) @ self.axes.T
@@ -240,7 +240,7 @@ def regions(src: CharacterSource, p, n: np.ndarray, nail_list: list[Nail] | None
         # the lunula: the pale half-moon at the bed's root (the matrix's thick, less transparent epithelium), its
         # convex edge about a fifth of the bed's length out from the fold at the middle, narrower at the sides
         hl, hw = nl.half
-        d = q[:, 0] / hl + 0.6 - 0.3 * (q[:, 1] / hw) ** 2
+        d = q[:, 0] / hl + 0.55 - 0.3 * (q[:, 1] / hw) ** 2
         w["lunula"] = np.maximum(w["lunula"], bed * (1 - smoothstep(-0.06, 0.04, d)))
         # the cuticle: a thin band of dead, dry skin on the plate's root edge (white, matte), about 0.4 mm wide
         out = nl.outline(p)

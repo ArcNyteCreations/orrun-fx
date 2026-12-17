@@ -169,7 +169,7 @@ def generate(src: CharacterSource, p, n: np.ndarray, sun: float | None = None,
     # blood the film hand read flat orange, its melanin's colour with too little of the blood's red
     blood *= lerp(1.0, 1.6, w["hand"])
     oxy = lerp(oxy, 0.9, w["nail_bed"])
-    blood *= lerp(1.0, 0.3, w.get("lunula", 0.0))  # the lunula: pale, less of the bed's blood shows through
+    blood *= lerp(1.0, 0.15, w.get("lunula", 0.0))  # the lunula: pale, less of the bed's blood shows through
     blood *= lerp(1.0, 0.35, w.get("cuticle", 0.0))  # the cuticle: dead skin, white
     epi = lerp(epi, 0.45, w["palm"])
     epi = lerp(epi, 0.5, w["fingertip"] * w["palm"])
@@ -184,7 +184,7 @@ def generate(src: CharacterSource, p, n: np.ndarray, sun: float | None = None,
     # renderer spreads the melanin fraction over the whole epidermis, so thin it where the epidermis thickens
     mel *= np.minimum(1.0, sk.epidermis_mm / np.maximum(epi, 1e-6))
     scat = lerp(scat, 1.15, np.maximum(w["palm"], w["sole"]))
-    scat = lerp(scat, 1.5, w.get("lunula", 0.0))
+    scat = lerp(scat, 2.0, w.get("lunula", 0.0))
     scat = lerp(scat, 1.8, w.get("cuticle", 0.0))
     # superficial veins: venous blood in a band the vein's width, fading over a millimetre
     dv, rv = vein_field(vein_list, p)
