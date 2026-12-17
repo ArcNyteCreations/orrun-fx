@@ -20,7 +20,9 @@ static const float EDGE_COS_LO = 0.9945;
 static const float EDGE_COS_HI = 0.9781;
 static const uint NONE = 0xFFFFFFFFu;
 // FR6 (field_gpu.py): float tile channels and the detail recipe's relief
-static const int NF = 8;                 // float channel slots an instance (g_f_r / g_f_t0 rows)
+static const int NF = 10;                // float channel slots an instance (g_f_r / g_f_t0 rows)
+static const int K_EMISSION = 7;         // field_layout.K_EMISSION: emitted radiance, linear rgb
+static const int K_MASK = 8;             // field_layout.K_MASK: opacity, coat weight, height (mm)
 static const int RECIPE_STEPS = 64;      // march steps per cell of a displaced brick
 static const float RECIPE_MIN_STEP = 0.02;
 // FR6 relief is compiled only where a program wants it: film mode (the default). The FR1 core and the viewport

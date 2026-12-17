@@ -37,8 +37,10 @@ STORE_DT = np.dtype([("cell", "<f4"), ("base", "<i4"), ("levels", "<i4"), ("top_
 INST_DT = np.dtype([("store", "<i4"), ("mat", "<i4"), ("nax", "<i4"), ("eps", "<f4"), ("r", "<i4", 4),
                     ("t0", "<i4", 4), ("w2o", "<f4", (3, 4)), ("fx", "<i4", 4)])
 PMAT_DT = np.dtype([(k, "<f4") for k in ("metallic", "roughness", "ior", "spec_level", "transmission", "coat_w",
-                                         "coat_rough", "coat_ior", "sheen_w", "sheen_rough", "thin", "pad1")])
-assert STORE_DT.itemsize == 64 and INST_DT.itemsize == 112 and PMAT_DT.itemsize == 48
+                                         "coat_rough", "coat_ior", "sheen_w", "sheen_rough", "thin", "diff_rough",
+                                         "aniso", "coat_aniso", "coat_dark", "tf_w", "tf_thick", "tf_ior", "disp_vd",
+                                         "ax_x", "ax_y", "ax_z", "opbr", "opacity")])
+assert STORE_DT.itemsize == 64 and INST_DT.itemsize == 112 and PMAT_DT.itemsize == 96
 
 
 def shader_cache_dir() -> Path | None:
@@ -438,16 +440,21 @@ class SlangRenderer:
         alb = np.zeros((len(ms), 4), np.float32)
         alb[:, :3] = [m.albedo for m in ms]
         pidx = np.full(len(ms), -1, np.int32)
-        pms = []
+        pms, opac = [], []
         for i, m in enumerate(ms):
             if m.bsdf is not None:
                 pidx[i] = len(pms)
                 pms.append(m.bsdf)
+                opac.append(float(getattr(m, "opacity", 1.0)))
         pm = np.zeros(max(len(pms), 1), PMAT_DT)
+        pm["opacity"] = 1.0
         for i, b in enumerate(pms):
+            pm[i]["opacity"] = opac[i]
             for k, v in zip(PMAT_DT.names[:10], b.scalars()):
                 pm[i][k] = v
             pm[i]["thin"] = float(getattr(b, "thin_walled", False))
+            for k, v in zip(PMAT_DT.names[11:23], b.extra()):
+                pm[i][k] = v
         tints = {}
         for name, key in (("g_p_spec", "specular_tint"), ("g_p_coat", "coat_tint"), ("g_p_sheen", "sheen_tint")):
             t = np.array([getattr(b, key) for b in pms] or [(1.0, 1.0, 1.0)], np.float64)

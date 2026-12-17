@@ -60,6 +60,8 @@ class Material:
     # (Lambertian, or the random walk when ``subsurface`` > 0). With a Principled BSDF, ``subsurface`` is
     # the node's Subsurface Weight and ``subsurface_radius`` its Radius x Scale.
     bsdf: Principled | None = None
+    # OpenPBR geometry_opacity: the chance a ray stops at the surface (cutouts, leaves); 1 = solid. Tiles may vary it.
+    opacity: float = 1.0
 
     @property
     def is_emissive(self) -> bool:
@@ -609,7 +611,7 @@ class Scene:
                                 float(m.get("subsurface_ior", 1.4)), float(m.get("subsurface_roughness", 1.0)),
                                 SkinParams(**m["skin"]) if m.get("skin") else None,
                                 str(m.get("name", "")), str(m.get("lightgroup", "")),
-                                _principled(m.get("bsdf")))
+                                _principled(m.get("bsdf")), float(m.get("opacity", 1.0)))
                        for m in meta["materials"]],
             environment_lightgroup=str(meta.get("environment_lightgroup", "")),
             unit_scale=float(meta.get("unit_scale", 1.0)),

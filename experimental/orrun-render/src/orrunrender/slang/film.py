@@ -20,7 +20,7 @@ import slangpy as spy
 
 from .renderer import AS_IN, DISPATCH_W, SlangRenderer, _aabb_blas, _build, _tlas
 
-NF = 8  # float channel slots per instance (field_layout.NF)
+NF = 10  # float channel slots per instance (field_layout.NF)
 SCENE_MASK, LAMP_MASK, HERO_MASK = 0x01, 0x02, 0x04
 APRON3 = 729
 PASS_NAMES = ("emit", "env", "diff_direct", "diff_indirect", "gloss_direct", "gloss_indirect", "trans_direct",
@@ -255,6 +255,9 @@ class FilmRenderer(SlangRenderer):
         self._px = 2.0 * math.tan(math.radians(cam.fov_deg) / 2) / max(int(cam.width), 1)
         thin = any(m.bsdf is not None and m.bsdf.thin_walled and m.bsdf.transmission_weight > 0
                    for m in scene.materials)
+        # OpenPBR geometry_opacity tiles: rays and shadow rays step through cut-outs the way they pass thin walls
+        thin = thin or any("openpbr_mask" in getattr(f.bricks.levels[0], "tiles", {}) for f in scene.fields) \
+            or any(m.bsdf is not None and getattr(m, "opacity", 1.0) < 1.0 for m in scene.materials)
         self._flags = {"g_n_hero": self.n_hero, "g_use_passes": self.use_passes, "g_px_angle": self._px,
                        "g_thin": int(thin)}
 
@@ -306,6 +309,7 @@ class FilmRenderer(SlangRenderer):
         minv = np.linalg.inv(sp.reflectance_to_srgb(sp.sigmoid_poly(basis, lam)).T)
         g = np.zeros((6, 4), np.float32)
         g[:3, :3], g[3:, :3] = basis, minv
+        g[0, 3] = sp.d65_norm()  # rgb_emit4 (emission tiles)
         a["g_sp"] = g
 
     def _fields_fr6(self, scene, a: dict, stores: dict, us: float) -> None:

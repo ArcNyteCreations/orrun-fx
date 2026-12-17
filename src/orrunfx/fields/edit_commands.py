@@ -18,8 +18,9 @@ from . import features as F
 
 EDIT_COMMANDS = ("field_pick", "field_select", "field_features", "field_edit_op", "field_edit_ops", "field_edit_set",
                  "field_edit_repair", "field_edit_key", "field_edit_expand", "field_edit_collapse", "field_measure",
-                 "field_to_cage", "field_cage_import", "field_import")  # fmt: skip
-EDIT_READS = ("field_pick", "field_select", "field_features", "field_edit_ops", "field_measure")
+                 "field_to_cage", "field_cage_import", "field_import", "field_export")  # fmt: skip
+EDIT_READS = ("field_pick", "field_select", "field_features", "field_edit_ops", "field_measure", "field_export")
+EXPORT_FORMATS = ("gltf", "usd", "mtlx")
 HOW = ("loop", "ring", "grow", "shrink", "similar", "linked", "all")
 REPAIRS = ("rebind", "disable", "enable", "move", "remove", "rollback", "clear_rollback")
 # ops that take several features of one cage as ONE op (``with``): Blender's region extrude, a bridge's two faces
@@ -238,6 +239,57 @@ class FieldEditCommands:
         self._edit(f"import {os.path.basename(path)} as a cage", change)
         out.update(faces=len(c.faces), verts=len(c.verts))
         return out
+
+    def field_export(self, node: str, path: str, faces: int = 5000, size: int = 2048, formats: list | None = None,
+                     frame: float = 0.0) -> dict:
+        """Export ``node``'s field as a textured mesh: clean quads with UVs (Field Quad Remesh's F6 remesher) and the
+        surface tiles baked onto them as texture maps (base colour + opacity, ORM, normal, emission, coat weight,
+        height), written as glTF 2.0 (KHR_materials_*), OpenUSD and MaterialX OpenPBR. ``path``: a folder, or a file
+        whose stem names the files (``prop.gltf``). A field that is not an import with tiles exports its shape with
+        plain maps. ``size``: texture side in texels. Changes nothing in the scene."""
+        import os
+
+        from ..core import import_nodes as IN
+        from ..core.brick_nodes import field_store
+        from ..unified import quadmesh as QM
+        from ..unified import texture_export as TE
+
+        if not isinstance(path, str) or not path.strip():
+            raise _err("path must be a folder or a .gltf / .usda / .mtlx file name")
+        if isinstance(faces, bool) or not isinstance(faces, int) or not 16 <= faces <= 200_000:
+            raise _err("faces must be a whole number from 16 to 200000")
+        if isinstance(size, bool) or not isinstance(size, int) or size not in (256, 512, 1024, 2048, 4096, 8192):
+            raise _err("size must be 256, 512, 1024, 2048, 4096 or 8192")
+        fm = list(EXPORT_FORMATS) if formats is None else formats
+        if not isinstance(fm, list) or not fm or any(x not in EXPORT_FORMATS for x in fm):
+            raise _err(f"formats must be a list from {list(EXPORT_FORMATS)}")
+        f = self._edit_field(node, frame)
+        path = os.path.abspath(os.path.expanduser(path.strip()))
+        stem, ext = os.path.splitext(os.path.basename(path))
+        if ext.lower() in (".gltf", ".usda", ".usd", ".mtlx"):
+            folder, name = os.path.dirname(path), stem
+        else:
+            folder, name = path, node
+        lo, hi = (np.asarray(b, np.float64) for b in f.bounds())
+        ext3 = hi - lo
+        area = 2.0 * float(ext3[0] * ext3[1] + ext3[1] * ext3[2] + ext3[0] * ext3[2])
+        if not (np.isfinite(area) and area > 0):
+            raise _err(f"{node} has no extent to export (an empty, flat or endless field?)")
+        res = int(np.clip(np.ceil(4 * float(np.max(ext3)) / np.sqrt(0.6 * area / faces)), 32, 1024))
+        shape = field_store(f, res, node)
+        try:
+            qm = QM.remesh(shape, f, faces=faces)
+        except ValueError as e:
+            raise _err(f"{node}: {e}") from None
+        placed = IN.textured_parts(f)  # imports, moved or joined: each read in its own space
+        tiles = placed if placed else shape
+        try:
+            out = TE.export(tiles, qm, folder, name, size=size, formats=tuple(fm))
+        except OSError as e:
+            raise _err(f"could not write {folder}: {e}") from None
+        res_out = {k: str(out[k]) for k in fm}
+        res_out.update(maps=out["maps"], faces=len(qm.F), textured=bool(placed), folder=folder)
+        return res_out
 
     def field_import(self, path: str, name: str = "", scale: float = 1.0, detail: float = 0.75) -> dict:
         """Bring a textured prop in as a Field Import node and show it: a .gltf or .glb with PBR textures (base

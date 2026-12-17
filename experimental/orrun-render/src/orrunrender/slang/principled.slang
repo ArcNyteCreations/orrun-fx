@@ -44,6 +44,17 @@ struct Closures
     float4 col_g;  // coat, metal, specular, glass reflection
     float4 col_t;  // glass refraction
     int thin;      // film's thin-walled remainder: the glass lobe only reflects (what it transmits passed straight)
+    // OpenPBR additions
+    float3 t, b;   // tangent frame of the anisotropic lobes (onb_x when isotropic, as before)
+    float coat_ay, metal_ay, glass_ay, spec_ay;  // alpha along b (the *_alpha above is along t)
+    float diff_rough;  // EON roughness (0 = Lambert)
+    float4 diff_c;     // EON: the base colour (w_diff = diff_c * diff_w)
+    float4 diff_w;
+    float tf_w, tf_d, tf_ior;  // thin film: weight, thickness in nm, IOR
+    int spectral;      // 1: lanes are the hero wavelengths ``lam`` (nm)
+    float4 lam;
+    int disp;          // 1: the glass lobe's eta is lane 0's (dispersion); a refraction keeps lane 0 only
+    float disp_k;      // what lane 0 of a dispersive refraction carries: 4 (the other lanes' share), 1 once alone
 };
 
 struct BsdfEval
@@ -62,6 +73,7 @@ struct BsdfSample
     int ok;
     int refract;
     int sss;
+    int terminate;  // dispersion: keep the hero wavelength (lane 0) only from here on (x4, others 0)
     float4 pd;   // share of w that is diffuse / glossy (the rest is transmission), Cycles'
     float4 pg;   // bsdf_eval_pass_diffuse_weight / _glossy_weight for the light passes
 };
@@ -161,6 +173,33 @@ float ggx_d(float a2, float cos_nh)
     return a2 / (PI * d * d);
 }
 
+// anisotropic GGX in the tangent frame (t, b, n): a = (alpha_t, alpha_b), v in that frame
+float ggx_d_aniso(float2 a, float3 h)
+{
+    float x = h.x / a.x;
+    float y = h.y / a.y;
+    float d = x * x + y * y + h.z * h.z;
+    return 1.0 / (PI * a.x * a.y * d * d);
+}
+
+float ggx_lambda_aniso(float2 a, float3 v)
+{
+    float z2 = v.z * v.z;
+    if (z2 <= 0.0) return 0.0;
+    float t = (a.x * a.x * v.x * v.x + a.y * a.y * v.y * v.y) / z2;
+    return 0.5 * (sqrt(1.0 + t) - 1.0);
+}
+
+// OpenPBR: roughness r and anisotropy an to (alpha_t, alpha_b); an = 0 gives (r^2, r^2)
+float2 alpha_aniso(float r, float an)
+{
+    float a = r * r;
+    if (an <= 0.0) return float2(a, a);
+    float k = 1.0 - sat(an);
+    float at = a * sqrt(2.0 / (1.0 + k * k));
+    return float2(max(at, 1.0e-7), max(k * at, 1.0e-7));
+}
+
 float3 onb_x(float3 n)
 {
     if (n.x != n.y || n.x != n.z) return normalize(float3(n.z - n.y, n.x - n.z, n.y - n.x));
@@ -179,9 +218,9 @@ float2 concentric(float u1, float u2)
     return float2(r * cos(phi), r * sin(phi));
 }
 
-float3 ggx_vndf(float3 wi, float alpha, float u1, float u2)
+float3 ggx_vndf(float3 wi, float2 alpha, float u1, float u2)
 {
-    float3 v = normalize(float3(alpha * wi.x, alpha * wi.y, wi.z));
+    float3 v = normalize(float3(alpha.x * wi.x, alpha.y * wi.y, wi.z));
     float lensq = v.x * v.x + v.y * v.y;
     float3 t1 = float3(1.0, 0.0, 0.0);
     if (lensq > 1.0e-7) t1 = float3(-v.y, v.x, 0.0) / sqrt(lensq);
@@ -193,7 +232,7 @@ float3 ggx_vndf(float3 wi, float alpha, float u1, float u2)
     ty = (1.0 - s) * sqrt(max(1.0 - tx * tx, 0.0)) + s * ty;
     float tz = sqrt(max(1.0 - tx * tx - ty * ty, 0.0));
     float3 h = t1 * tx + t2 * ty + v * tz;
-    return normalize(float3(alpha * h.x, alpha * h.y, max(0.0, h.z)));
+    return normalize(float3(alpha.x * h.x, alpha.y * h.y, max(0.0, h.z)));
 }
 
 float2 energy_e(int glass, float alpha, float eta, float mu)
@@ -224,6 +263,167 @@ float4 darkening(float4 es_e, float4 fss)
     return (float4(1.0) + fms * missing) / es;
 }
 
+// ---- thin film (Belcour and Barla 2017: Airy sums; MaterialX mx_fresnel_airy is the RGB reference) ------------
+// Belcour's Gaussian fits of the XYZ sensitivity to an optical path difference (metres), normalised
+float3 tf_sensitivity(float opd, float3 shift)
+{
+    float phase = 2.0 * PI * opd;
+    float3 val = float3(5.4856e-13, 4.4201e-13, 5.2481e-13);
+    float3 pos = float3(1.6810e+06, 1.7953e+06, 2.2084e+06);
+    float3 var = float3(4.3278e+09, 9.3046e+09, 6.6121e+09);
+    float3 xyz = val * sqrt(2.0 * PI * var) * cos(pos * phase + shift) * exp(-var * phase * phase);
+    xyz.x += 9.7470e-14 * sqrt(2.0 * PI * 4.5282e+09) * cos(2.2399e+06 * phase + shift.x) * exp(-4.5282e+09 * phase * phase);
+    return xyz / 1.0685e-7;
+}
+
+// XYZ (equal-energy white) to linear Rec.709 with a Bradford adaptation to D65, rows normalised so white stays white
+float3 tf_xyz_to_rgb(float3 c)
+{
+    return float3(dot(float3(3.1466575, -1.6664636, -0.4801939), c), dot(float3(-0.9955216, 1.9557568, 0.0397649), c),
+                  dot(float3(0.0635948, -0.2145632, 1.1509684), c));
+}
+
+static const int TF_ORDERS = 4;   // Belcour's sum (RGB); the spectral kernel takes the closed Airy form
+
+// the base interface under the film, film side: complex amplitude reflection per lane, s and p
+struct TfBase
+{
+    float4 s_re, s_im, p_re, p_im;
+};
+
+// Reflectance of a film (IOR tf_ior, thickness tf_d nm) in air over a base. Amplitudes follow one sign convention
+// (r_s = (n1 c1 - n2 c2) / (n1 c1 + n2 c2), r_p = (n2 c1 - n1 c2) / (n2 c1 + n1 c2)); only the round trip's phase
+// arg(r21 r23) = arg(-r12) + arg(r23) matters. Spectral lanes: exact r = (r12 + r23 e^iD) / (1 + r12 r23 e^iD).
+// RGB: Belcour and Barla's sum with their Gaussian fit of the XYZ observer (MaterialX mx_fresnel_airy's scheme).
+float4 tf_airy(Closures c, float cos_i, TfBase bse)
+{
+    float eta2 = max(c.tf_ior, 1.0);
+    float ct = sqrt(max(1.0 - (1.0 - cos_i * cos_i) / (eta2 * eta2), 0.0));
+    float rs12 = (cos_i - eta2 * ct) / (cos_i + eta2 * ct);
+    float rp12 = (eta2 * cos_i - ct) / (eta2 * cos_i + ct);
+    float opd = 2.0 * eta2 * ct * c.tf_d * 1.0e-9;  // metres
+    float4 outv = float4(0.0);
+    [ForceUnroll]
+    for (int pol = 0; pol < 2; pol++)
+    {
+        float r12 = pol == 0 ? rs12 : rp12;
+        float4 re = pol == 0 ? bse.s_re : bse.p_re;
+        float4 im = pol == 0 ? bse.s_im : bse.p_im;
+        if (c.spectral == 1)
+        {
+            float4 dl = 2.0 * PI * opd / (c.lam * 1.0e-9);
+            float4 er = cos(dl);
+            float4 ei = sin(dl);
+            float4 zr = re * er - im * ei;  // r23 e^iD
+            float4 zi = re * ei + im * er;
+            float4 nr = r12 + zr;
+            float4 ni = zi;
+            float4 dr = 1.0 + r12 * zr;
+            float4 di = r12 * zi;
+            outv += (nr * nr + ni * ni) / max(dr * dr + di * di, float4(1.0e-12));
+        }
+        else
+        {
+            float R12 = r12 * r12;
+            float T = 1.0 - R12;
+            float3 R23 = re.xyz * re.xyz + im.xyz * im.xyz;
+            float3 ph = (r12 > 0.0 ? PI : 0.0) + atan2(im.xyz, re.xyz);
+            float3 r123 = sqrt(max(R12 * R23, float3(0.0)));
+            float3 rs = (T * T * R23) / max(float3(1.0) - R12 * R23, float3(1.0e-6));
+            float3 I = R12 + rs;
+            float3 cm = rs - T;
+            [ForceUnroll]
+            for (int k = 1; k <= TF_ORDERS; k++)
+            {
+                cm *= r123;
+                I += cm * 2.0 * tf_sensitivity(float(k) * opd, float(k) * ph);
+            }
+            outv += float4(I, 0.0);
+        }
+    }
+    outv *= 0.5;
+    if (c.spectral == 1) return sat4(outv);
+    return c4(clamp(tf_xyz_to_rgb(outv.xyz), 0.0, 1.0));
+}
+
+// thin film over a dielectric of relative IOR eta3 (specular, glass reflection); total internal reflection at the
+// film-base interface (eta3 < film IOR, grazing) keeps its phase
+float4 tf_dielectric(Closures c, float cos_i, float eta3)
+{
+    float eta2 = max(c.tf_ior, 1.0);
+    float c2 = sqrt(max(1.0 - (1.0 - cos_i * cos_i) / (eta2 * eta2), 0.0));
+    float n = eta3 / eta2;
+    float k2 = (1.0 - c2 * c2) / (n * n);
+    TfBase b = {};
+    if (k2 <= 1.0)
+    {
+        float c3 = sqrt(1.0 - k2);
+        b.s_re = float4((c2 - n * c3) / (c2 + n * c3));
+        b.p_re = float4((n * c2 - c3) / (n * c2 + c3));
+    }
+    else
+    {
+        float k = sqrt(k2 - 1.0);  // c3 = i k
+        float2 sn = float2(c2, -n * k);
+        float2 sd = float2(c2, n * k);
+        float2 pn = float2(n * c2, -k);
+        float2 pd = float2(n * c2, k);
+        float sd2 = dot(sd, sd);
+        float pd2 = dot(pd, pd);
+        b.s_re = float4((sn.x * sd.x + sn.y * sd.y) / sd2);
+        b.s_im = float4((sn.y * sd.x - sn.x * sd.y) / sd2);
+        b.p_re = float4((pn.x * pd.x + pn.y * pd.y) / pd2);
+        b.p_im = float4((pn.y * pd.x - pn.x * pd.y) / pd2);
+    }
+    return tf_airy(c, cos_i, b);
+}
+
+// thin film over the F82 metal: amplitude sqrt(F) at the film-side angle, the sign a dielectric of the IOR that F0
+// implies would give (MaterialX's Schlick-base scheme)
+float4 tf_metal(Closures c, float cos_i)
+{
+    float eta2 = max(c.tf_ior, 1.0);
+    float c2 = sqrt(max(1.0 - (1.0 - cos_i * cos_i) / (eta2 * eta2), 0.0));
+    float4 a = sqrt(max(f82(c2, c.metal_f0, c.metal_b), float4(0.0)));
+    TfBase b = {};
+    [ForceUnroll]
+    for (int k = 0; k < 4; k++)
+    {
+        bool denser = ior_from_f0(c.metal_f0[k]) > eta2;
+        b.s_re[k] = denser ? -a[k] : a[k];
+        b.p_re[k] = denser ? a[k] : -a[k];
+    }
+    return tf_airy(c, cos_i, b);
+}
+
+// ---- EON: energy-preserving Oren-Nayar (OpenPBR base_diffuse_roughness; Portsmouth et al. 2025, Fujii) ----------
+static const float FUJII_1 = 0.5 - 2.0 / (3.0 * PI);
+static const float FUJII_2 = 2.0 / 3.0 - 28.0 / (15.0 * PI);
+
+float eon_dir_albedo(float mu, float r)
+{
+    float A = 1.0 / (1.0 + FUJII_1 * r);
+    float B = r * A;
+    float si = sqrt(max(0.0, 1.0 - mu * mu));
+    float G = si * (acos(clamp(mu, -1.0, 1.0)) - si * mu) + 2.0 * ((si / max(mu, 1.0e-6)) * (1.0 - si * si * si) - si) / 3.0;
+    return A + B * G * INV_PI;
+}
+
+// f * pi / colour-weight: the EON lobe for colour col (multiply by cos / pi)
+float4 eon_lobe(float4 col, float r, float mu_i, float mu_o, float cos_io)
+{
+    float s = cos_io - mu_i * mu_o;
+    float stinv = s > 0.0 ? s / max(mu_i, mu_o) : s;
+    float A = 1.0 / (1.0 + FUJII_1 * r);
+    float4 ss = col * (A * (1.0 + r * stinv));
+    float ei = eon_dir_albedo(mu_i, r);
+    float eo = eon_dir_albedo(mu_o, r);
+    float eavg = A * (1.0 + FUJII_2 * r);
+    float4 cms = col * col * eavg / (float4(1.0) - col * max(0.0, 1.0 - eavg));
+    float4 ms = cms * (max(1.0e-6, 1.0 - ei) * max(1.0e-6, 1.0 - eo) / max(1.0e-6, 1.0 - eavg));
+    return max(ss + ms, float4(0.0));
+}
+
 Closures closures_setup(PMat m, float4 base, float4 spec_tint, float4 coat_tint, float4 sheen_tint, float sss_w,
                         float3 n, float3 wi, int backfacing)
 {
@@ -234,9 +434,30 @@ Closures closures_setup(PMat m, float4 base, float4 spec_tint, float4 coat_tint,
     float4 w = one;
     float cos_ni = max(dot(n, wi), 1.0e-6);
     float roughness = sat(m.roughness);
-    float alpha = roughness * roughness;
     float4 clamped = clamp(base, 0.0, 1.0);
     base = max(base, 0.0);
+    // tangent frame: onb_x as the isotropic lobes always had; the projected axis when a lobe is anisotropic
+    c.t = onb_x(n);
+    if (m.aniso > 0.0 || m.coat_aniso > 0.0)
+    {
+        float3 ax = float3(m.ax_x, m.ax_y, m.ax_z);
+        float3 tp = ax - n * dot(n, ax);
+        if (dot(tp, tp) > 1.0e-10) c.t = normalize(tp);
+    }
+    c.b = cross(n, c.t);
+    // OpenPBR: a rough coat roughens the base lobes (Gaussian slopes convolved, the coat crossed twice)
+    if (m.opbr > 0.5 && m.coat_w > CUTOFF)
+    {
+        float cr4 = pow(sat(m.coat_rough), 4.0);
+        float r4 = pow(roughness, 4.0);
+        roughness = lerp(roughness, pow(min(1.0, r4 + 2.0 * cr4), 0.25), sat(m.coat_w));
+    }
+    float alpha = roughness * roughness;
+    float2 aa = alpha_aniso(roughness, m.aniso);
+    c.tf_w = sat(m.tf_w);
+    c.tf_d = max(m.tf_thick, 0.0) * 1000.0;
+    c.tf_ior = m.tf_ior;
+    c.diff_rough = sat(m.diff_rough);
     if (m.sheen_w > CUTOFF)
     {
         float sr = clamp(m.sheen_rough, 1.0e-3, 1.0);
@@ -270,7 +491,9 @@ Closures closures_setup(PMat m, float4 base, float4 spec_tint, float4 coat_tint,
         }
         float cr = sat(m.coat_rough);
         float ca = cr * cr;
-        c.coat_alpha = ca;
+        float2 caa = alpha_aniso(cr, m.coat_aniso);
+        c.coat_alpha = caa.x;
+        c.coat_ay = caa.y;
         c.coat_eta = ceta;
         float4 cw = w * m.coat_w;
         float s = lut3(cr, mu_y(cos_ni), ior_z(ceta), OFF_S_IOR);
@@ -283,20 +506,42 @@ Closures closures_setup(PMat m, float4 base, float4 spec_tint, float4 coat_tint,
         c.col_g = c.col_g + c.w_coat * alb_c;
         float4 layer = (one - tint * (1.0 - alb_c)) * cw;
         w = clamp(w - layer, float4(0.0), w);
+        // OpenPBR coat darkening: light the base sends up partly returns from the coat's underside (interfaced
+        // Lambertian), Delta = (1 - K) / (1 - E_b K), applied as lerp(1, Delta, C delta)
+        if (m.opbr > 0.5 && m.coat_dark > 0.0)
+        {
+            float fs = f0_from_ior(max(m.ior, 1.0e-5));
+            float xi = 2.0 * max(m.spec_level, 0.0);
+            float rd = lerp(1.0, roughness, sat(xi * fs));
+            float rb = lerp(rd, roughness, sat(m.metallic));
+            float ks = fresnel_dielectric(cos_ni, ceta).x;
+            float kr = 1.0 - (1.0 - fresnel_dielectric_fss(ceta)) / (ceta * ceta);
+            float K = lerp(ks, kr, rb);
+            float4 eb = clamped;
+            float4 delta = (one - K) / max(one - eb * K, float4(1.0e-6));
+            w = w * mix4(one, delta, sat(m.coat_w) * sat(m.coat_dark));
+        }
     }
+    // energy tables are isotropic: an anisotropic lobe reads them at OpenPBR's rms alpha (alpha_t^2 + alpha_b^2 =
+    // 2 alpha^2, i.e. alpha itself). Measured in the white furnace: metal within 0.5%, glass at anisotropy 0.6
+    // ~0.5% bright (the geometric mean was 1.6-4.6% dark).
+    float alpha_e = alpha;
+    float rough_e = roughness;
     float metallic = sat(m.metallic);
     if (metallic > CUTOFF)
     {
         float4 cw = w * metallic;
-        c.metal_alpha = alpha;
+        if (m.opbr > 0.5) cw = cw * (2.0 * max(m.spec_level, 0.0));  // OpenPBR: specular_weight scales the metal too
+        c.metal_alpha = aa.x;
+        c.metal_ay = aa.y;
         c.metal_f0 = clamped;
         float4 f82t = clamp(spec_tint, 0.0, 1.0);
         float4 bb = float4(0.0);
         if (any(f82t != float4(1.0))) bb = f82_tint_b(clamped, f82t);
         c.metal_b = bb;
-        float s = lut3(roughness, mu_y(cos_ni), 0.5, OFF_S);
+        float s = lut3(rough_e, mu_y(cos_ni), 0.5, OFF_S);
         float4 alb_m = mix4(clamped, one, s);
-        float4 ee = preserve(0, alpha, 1.0, cos_ni);
+        float4 ee = preserve(0, alpha_e, 1.0, cos_ni);
         float4 fss = mix4(clamped, one, 1.0 / 21.0) - bb * (1.0 / 126.0);
         float4 dk = darkening(ee, fss);
         c.metal_es = ee.x;
@@ -311,16 +556,17 @@ Closures closures_setup(PMat m, float4 base, float4 spec_tint, float4 coat_tint,
     {
         float4 cw = w * trans;
         float geta = backfacing == 1 ? 1.0 / ior : ior;
-        c.glass_alpha = alpha;
+        c.glass_alpha = aa.x;
+        c.glass_ay = aa.y;
         c.glass_eta = geta;
         float4 f0 = sat4(spec_tint * f0_from_ior(ior));
         c.glass_f0 = f0;
         float4 tt = sqrt(clamped);
         c.glass_tt = tt;
-        float s = lut3(roughness, mu_y(cos_ni), ior_z(geta), OFF_S_IOR);
+        float s = lut3(rough_e, mu_y(cos_ni), ior_z(geta), OFF_S_IOR);
         float4 mm = mix4(f0, one, s);
         float4 alb_g = mm + tt * (one - mm);
-        float4 ee = preserve(1, alpha, geta, cos_ni);
+        float4 ee = preserve(1, alpha_e, geta, cos_ni);
         float4 dk = darkening(ee, tt);
         c.glass_es = ee.x;
         c.w_glass = cw * dk;
@@ -340,13 +586,14 @@ Closures closures_setup(PMat m, float4 base, float4 spec_tint, float4 coat_tint,
     }
     if (eta != 1.0)
     {
-        c.spec_alpha = alpha;
+        c.spec_alpha = aa.x;
+        c.spec_ay = aa.y;
         c.spec_eta = eta;
         float4 f0 = sat4(spec_tint * f0s);
         c.spec_f0 = f0;
-        float s = lut3(roughness, mu_y(cos_ni), ior_z(eta), OFF_S_IOR);
+        float s = lut3(rough_e, mu_y(cos_ni), ior_z(eta), OFF_S_IOR);
         float4 alb_s = mix4(f0, one, s);
-        float4 ee = preserve(0, alpha, eta, cos_ni);
+        float4 ee = preserve(0, alpha_e, eta, cos_ni);
         float f0r = f0_from_ior(eta);
         float sf = sat((fresnel_dielectric_fss(eta) - f0r) / (1.0 - f0r));
         float4 dk = darkening(ee, mix4(f0, one, sf));
@@ -364,17 +611,51 @@ Closures closures_setup(PMat m, float4 base, float4 spec_tint, float4 coat_tint,
         c.s_sss = abs(avg4(clamped * c.w_sss));
     }
     c.w_diff = base * w * (1.0 - sw);
+    c.diff_c = clamped;
+    c.diff_w = w * (1.0 - sw);
     c.s_diff = abs(avg4(c.w_diff));
     c.col_d = c.col_d + c.w_diff + clamped * c.w_sss;
     return c;
 }
 
+// spectral kernel: lanes are hero wavelengths. Thin film takes the exact Airy sum per wavelength, and a dispersive
+// glass lobe refracts with lane 0's IOR (Cauchy fit to the Abbe number, OpenPBR's form; wavelengths in um).
+// hero_only: the path already kept only lane 0 (an earlier dispersive refraction)
+void closures_spectral(inout Closures c, PMat m, float4 lam, int backfacing, int hero_only)
+{
+    c.spectral = 1;
+    c.lam = lam;
+    if (m.disp_vd > 0.0 && c.s_glass > 0.0)
+    {
+        float nd = max(m.ior, 1.0e-5);
+        float lf = 0.4861;
+        float lc = 0.6563;
+        float ld = 0.5876;
+        float B = (nd - 1.0) / (m.disp_vd * (1.0 / (lf * lf) - 1.0 / (lc * lc)));
+        float A = nd - B / (ld * ld);
+        float l0 = lam.x * 1.0e-3;
+        float eta = max(A + B / (l0 * l0), 1.0e-5);
+        c.glass_eta = backfacing == 1 ? 1.0 / eta : eta;
+        c.disp = 1;
+        c.disp_k = hero_only == 1 ? 1.0 : 4.0;
+    }
+}
+
 float4 lobe_fresnel_r(int kind, Closures c, float cos_hi)
 {
     if (kind == 1) return float4(fresnel_dielectric(cos_hi, c.coat_eta).x);
-    if (kind == 2) return f82(cos_hi, c.metal_f0, c.metal_b);
-    if (kind == 3) return gen_schlick(c.glass_f0, c.glass_eta, cos_hi);
-    return gen_schlick(c.spec_f0, c.spec_eta, cos_hi);
+    float4 f;
+    if (kind == 2) f = f82(cos_hi, c.metal_f0, c.metal_b);
+    else if (kind == 3) f = gen_schlick(c.glass_f0, c.glass_eta, cos_hi);
+    else f = gen_schlick(c.spec_f0, c.spec_eta, cos_hi);
+    if (c.tf_w > CUTOFF && cos_hi > 0.0)
+    {
+        float4 ff;
+        if (kind == 2) ff = tf_metal(c, cos_hi);
+        else ff = tf_dielectric(c, cos_hi, kind == 3 ? c.glass_eta : c.spec_eta);
+        f = mix4(f, ff, c.tf_w);
+    }
+    return f;
 }
 
 struct Lobe
@@ -383,8 +664,9 @@ struct Lobe
     float pdf;
 };
 
-Lobe ggx_eval(int kind, Closures c, float alpha, float eta, float es, float3 wo)
+Lobe ggx_eval(int kind, Closures c, float2 alpha2, float eta, float es, float3 wo)
 {
+    float alpha = sqrt(alpha2.x * alpha2.y);
     Lobe out_ = {};
     float3 n = c.n;
     float3 wi = c.wi;
@@ -416,9 +698,20 @@ Lobe ggx_eval(int kind, Closures c, float alpha, float eta, float es, float3 wo)
     if (tot <= 0.0) return out_;
     float cos_nh = dot(n, h);
     float a2 = alpha * alpha;
-    float d = ggx_d(a2, cos_nh);
-    float li = ggx_lambda(a2, cos_ni);
-    float lo = ggx_lambda(a2, cos_no);
+    float d, li, lo;
+    if (alpha2.x == alpha2.y)
+    {
+        d = ggx_d(a2, cos_nh);
+        li = ggx_lambda(a2, cos_ni);
+        lo = ggx_lambda(a2, cos_no);
+    }
+    else
+    {
+        float3 hl = float3(dot(c.t, h), dot(c.b, h), cos_nh);
+        d = ggx_d_aniso(alpha2, hl);
+        li = ggx_lambda_aniso(alpha2, float3(dot(c.t, wi), dot(c.b, wi), cos_ni));
+        lo = ggx_lambda_aniso(alpha2, float3(dot(c.t, wo), dot(c.b, wo), cos_no));
+    }
     float common = d / cos_ni * 0.25;
     if (is_t) common = d / cos_ni * (eta * inv_len) * (eta * inv_len) * abs(cos_hi * dot(h, wo));
     float p_r = avg4(refl) / tot;
@@ -439,22 +732,23 @@ struct LobeSample
     int singular;
 };
 
-LobeSample ggx_sample(int kind, Closures c, float alpha, float eta, float es, float3 u)
+LobeSample ggx_sample(int kind, Closures c, float2 alpha2, float eta, float es, float3 u)
 {
+    float alpha = sqrt(alpha2.x * alpha2.y);
     LobeSample out_ = {};
     float3 n = c.n;
     float3 wi = c.wi;
     float cos_ni = dot(n, wi);
     if (cos_ni <= 0.0) return out_;
     bool singular = alpha * alpha <= 2.0e-10;
-    float3 x = onb_x(n);
-    float3 y = cross(n, x);
+    float3 x = c.t;
+    float3 y = c.b;
     float3 h = n;
     float3 lh = float3(0.0, 0.0, 1.0);
     float3 li_v = float3(dot(x, wi), dot(y, wi), cos_ni);
     if (!singular)
     {
-        lh = ggx_vndf(li_v, alpha, u.x, u.y);
+        lh = ggx_vndf(li_v, alpha2, u.x, u.y);
         h = x * lh.x + y * lh.y + n * lh.z;
     }
     float cos_hi = dot(h, wi);
@@ -494,9 +788,19 @@ LobeSample ggx_sample(int kind, Closures c, float alpha, float eta, float es, fl
     else
     {
         float a2 = alpha * alpha;
-        float d = ggx_d(a2, lh.z);
-        float lo = ggx_lambda(a2, cos_no);
-        float li = ggx_lambda(a2, cos_ni);
+        float d, lo, li;
+        if (alpha2.x == alpha2.y)
+        {
+            d = ggx_d(a2, lh.z);
+            lo = ggx_lambda(a2, cos_no);
+            li = ggx_lambda(a2, cos_ni);
+        }
+        else
+        {
+            d = ggx_d_aniso(alpha2, lh);
+            lo = ggx_lambda_aniso(alpha2, float3(dot(x, wo), dot(y, wo), cos_no));
+            li = ggx_lambda_aniso(alpha2, li_v);
+        }
         float common = d / cos_ni * 0.25;
         if (do_t)
         {
@@ -538,9 +842,12 @@ BsdfEval closures_eval(Closures c, float3 wo)
     if (c.s_diff > 0.0 && cos_no > 0.0)
     {
         float p = cos_no * INV_PI;
-        f += c.w_diff * p;
+        float4 fd = c.w_diff * p;
+        if (c.diff_rough > 0.0)
+            fd = c.diff_w * eon_lobe(c.diff_c, c.diff_rough, max(dot(c.n, c.wi), 1.0e-6), cos_no, dot(c.wi, wo)) * p;
+        f += fd;
         sp += c.s_diff * p;
-        out_.f_d += c.w_diff * p;
+        out_.f_d += fd;
     }
     if (c.s_sheen > 0.0 && cos_no > 0.0)
     {
@@ -551,28 +858,32 @@ BsdfEval closures_eval(Closures c, float3 wo)
     }
     if (c.s_coat > 0.0)
     {
-        Lobe lb = ggx_eval(1, c, c.coat_alpha, c.coat_eta, c.coat_es, wo);
+        Lobe lb = ggx_eval(1, c, float2(c.coat_alpha, c.coat_ay), c.coat_eta, c.coat_es, wo);
         f += c.w_coat * lb.f;
         sp += c.s_coat * lb.pdf;
         out_.f_g += c.w_coat * lb.f;
     }
     if (c.s_metal > 0.0)
     {
-        Lobe lb = ggx_eval(2, c, c.metal_alpha, 1.0, c.metal_es, wo);
+        Lobe lb = ggx_eval(2, c, float2(c.metal_alpha, c.metal_ay), 1.0, c.metal_es, wo);
         f += c.w_metal * lb.f;
         sp += c.s_metal * lb.pdf;
         out_.f_g += c.w_metal * lb.f;
     }
     if (c.s_glass > 0.0 && (c.thin == 0 || cos_no > 0.0))
     {
-        Lobe lb = ggx_eval(3, c, c.glass_alpha, c.glass_eta, c.glass_es, wo);
-        f += c.w_glass * lb.f;
+        Lobe lb = ggx_eval(3, c, float2(c.glass_alpha, c.glass_ay), c.glass_eta, c.glass_es, wo);
+        float4 gf = c.w_glass * lb.f;
+        // dispersive refraction is bent for the hero wavelength only (closures_spectral): the other lanes' share
+        // goes to it, as a sampled refraction does (BsdfSample.terminate)
+        if (c.disp == 1 && cos_no < 0.0) gf = float4(gf.x * c.disp_k, 0.0, 0.0, 0.0);
+        f += gf;
         sp += c.s_glass * lb.pdf;
         if (cos_no > 0.0) out_.f_g += c.w_glass * lb.f;  // Cycles: glossy on the reflection side, else transmission
     }
     if (c.s_spec > 0.0)
     {
-        Lobe lb = ggx_eval(4, c, c.spec_alpha, c.spec_eta, c.spec_es, wo);
+        Lobe lb = ggx_eval(4, c, float2(c.spec_alpha, c.spec_ay), c.spec_eta, c.spec_es, wo);
         f += c.w_spec * lb.f;
         sp += c.s_spec * lb.pdf;
         out_.f_g += c.w_spec * lb.f;
@@ -636,25 +947,27 @@ BsdfSample closures_sample(Closures c, float4 u)
         out_.pg = safe_div4(e.f_g, e.f);
         return out_;
     }
-    float alpha = c.spec_alpha;
+    float2 alpha = float2(c.spec_alpha, c.spec_ay);
     float eta = c.spec_eta;
     float es = c.spec_es;
     float4 wk = c.w_spec;
     float sk = c.s_spec;
-    if (k == 1) { alpha = c.coat_alpha; eta = c.coat_eta; es = c.coat_es; wk = c.w_coat; sk = c.s_coat; }
-    else if (k == 2) { alpha = c.metal_alpha; eta = 1.0; es = c.metal_es; wk = c.w_metal; sk = c.s_metal; }
-    else if (k == 3) { alpha = c.glass_alpha; eta = c.glass_eta; es = c.glass_es; wk = c.w_glass; sk = c.s_glass; }
+    if (k == 1) { alpha = float2(c.coat_alpha, c.coat_ay); eta = c.coat_eta; es = c.coat_es; wk = c.w_coat; sk = c.s_coat; }
+    else if (k == 2) { alpha = float2(c.metal_alpha, c.metal_ay); eta = 1.0; es = c.metal_es; wk = c.w_metal; sk = c.s_metal; }
+    else if (k == 3) { alpha = float2(c.glass_alpha, c.glass_ay); eta = c.glass_eta; es = c.glass_es; wk = c.w_glass; sk = c.s_glass; }
     LobeSample ls = ggx_sample(k, c, alpha, eta, es, float3(u.x, u.y, u.w));
     if (ls.ok == 0) return out_;
     if (k == 3 && c.thin == 1 && ls.refract == 1) return out_;  // thin-walled: that light already passed straight
     out_.wo = ls.wo;
     out_.refract = ls.refract;
     out_.ok = 1;
+    if (k == 3 && ls.refract == 1 && c.disp == 1) out_.terminate = 1;
     if (ls.singular == 1)
     {
         float p = ls.pdf * (sk / sw);
         out_.pdf = p;
         out_.w = wk * ls.f / p;
+        if (out_.terminate == 1) out_.w = float4(out_.w.x * c.disp_k, 0.0, 0.0, 0.0);  // as closures_eval
         if (ls.refract == 0) out_.pg = float4(1.0);  // one closure: glossy, or transmission if it refracted
         return out_;
     }
