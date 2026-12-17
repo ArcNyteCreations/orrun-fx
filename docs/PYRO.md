@@ -87,8 +87,12 @@ the paper and its MIT reference code in `gas/vk.py` `_step_flow_map` / `_fm_rein
   which differs from Euler's by that gradient. The projection could remove it in a closed box, but not where an
   open side holds the pressure at 0: without it a plume leaving the top of its box got 14 m/s of sideways
   velocity, and even a uniform stream lost 8% at the sides (with it, 0.01%).
-  One BFECC round on the forward map, clamped to the neighbours' range, halves the pullback's error; then one
-  more pressure projection.
+  One BFECC round on the forward map, clamped to the range of the face and its six neighbours (the paper's clamp
+  leaves the face itself out, which cuts every peak each cycle), halves the pullback's error; then one more
+  pressure projection. Velocities are read with the B-spline throughout: trilinear reads of the pulled-back field
+  kept a ring 2% more energy per radius but let a plume's exit at an open side blow up.
+- Tiles change only between cycles (a tile woken mid-cycle would have no history): mid-cycle the set may only
+  grow, after closing the cycle early, when gas or a newly started source reaches past the pad tiles.
 - A cycle needs one fixed step: when the frame's step size changes, the cycle closes early at the old one.
 - Memory: 6 fields per stored step (midpoint velocity and change) plus the cycle's start velocity, 33 more floats
   a voxel at 5 steps (about twice a MacCormack domain). Solids are re-imposed after the pullback (the paper leaves
@@ -102,7 +106,7 @@ energy kept per ring radius travelled is the numerical-viscosity measure; two co
 | Run | R/dx | Speed / Saffman | Energy kept per radius |
 |---|---|---|---|
 | MacCormack | 8 | 0.977 | 0.58 |
-| flow maps | 8 | 0.963 | 0.90 |
+| flow maps | 8 | 0.964 | 0.91 |
 | flow maps | 16 | 0.985 | 0.98 |
 
 At R/dx 8 the cores (a = 1.6 dx) blur while one ring passes through the other, so leapfrogging is judged at R/dx

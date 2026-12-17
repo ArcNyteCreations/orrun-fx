@@ -553,6 +553,8 @@ class VkGasSolver:
         self.grid.zero()
         self.time = 0.0
         self.steps = 0
+        self._fm_k = 0
+        self._fm_dt = 0.0
 
     # -- per-tile read-outs ----------------------------------------------------
     def _tile_values(self, what: int, fields) -> np.ndarray:
@@ -663,9 +665,21 @@ class VkGasSolver:
         u_{s+1/2} (u_{s-3/2} carried 2 dt by u_{s-1/2}; the first two steps start it with dt/2 and dt), keeps it
         and the change forces, sources and subgrid mixing made, and carries smoke, heat and fuel with it. After
         ``flow_map_steps`` steps (or when the step size changes) ``_fm_reinit`` rebuilds the velocity from the
-        cycle's start through the whole flow map. ``u, v, w`` hold the newest velocity throughout."""
-        self.update_tiles()
+        cycle's start through the whole flow map. ``u, v, w`` hold the newest velocity throughout.
+
+        Tiles change only between cycles (a tile woken mid-cycle would have no history and no start velocity):
+        mid-cycle the set only grows, and only after closing the cycle early, when gas or a source reaches past
+        the tiles kept round it (one pad tile is 8 voxels, more than a cycle carries gas at a Courant number
+        near 1)."""
         g = self.grid
+        wanted = self.wanted_tiles()
+        if self._fm_k and len(wanted):
+            have = np.zeros(g.tiles_shape, bool)
+            have[tuple(g.active_tiles().T)] = True
+            if not have[tuple(np.asarray(wanted).T)].all():
+                self._fm_reinit()
+        if self._fm_k == 0:
+            g.set_tiles(wanted)
         n = g.threads
         if n == 0:
             self._fm_k = 0

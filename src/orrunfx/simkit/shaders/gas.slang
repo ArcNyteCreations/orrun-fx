@@ -1178,6 +1178,17 @@ float n2_grad(Grid* g, float* f, float3 p, float3 offset, out float3 grad)
     return val;
 }
 
+// velocity (wind included) and its Jacobian J[j][k] = d u_j / d x_k
+float3 n2_velocity(Grid* g, float* u, float* v, float* w, float3 p, out float3x3 J)
+{
+    float3 gu, gv, gw;
+    float3 r = float3(n2_grad(g, u, p, FACE_X, gu), n2_grad(g, v, p, FACE_Y, gv), n2_grad(g, w, p, FACE_Z, gw));
+    J = float3x3(gu, gv, gw);
+    return r + wind(g);
+}
+
+// the pulled-back field is read with the B-spline too: it smooths by [1/8, 3/4, 1/8] per axis each cycle, which
+// BFECC partly undoes; trilinear reads (exact for an identity map) let a plume's exit at an open side blow up
 float n2_value(Grid* g, float* f, float3 p, float3 offset)
 {
     float3 q = (p - origin(g)) * g.inv_dx - offset;
@@ -1194,15 +1205,6 @@ float n2_value(Grid* g, float* f, float3 p, float3 offset)
             for (int e = 0; e < 3; e++)
                 val += value_in(g, f, b.x + a, b.y + c, b.z + e) * wt[a].x * wt[c].y * wt[e].z;
     return val;
-}
-
-// velocity (wind included) and its Jacobian J[j][k] = d u_j / d x_k
-float3 n2_velocity(Grid* g, float* u, float* v, float* w, float3 p, out float3x3 J)
-{
-    float3 gu, gv, gw;
-    float3 r = float3(n2_grad(g, u, p, FACE_X, gu), n2_grad(g, v, p, FACE_Y, gv), n2_grad(g, w, p, FACE_Z, gw));
-    J = float3x3(gu, gv, gw);
-    return r + wind(g);
 }
 
 float3 n2_vector(Grid* g, float* u, float* v, float* w, float3 p)
@@ -1222,7 +1224,8 @@ float map_step(Grid* g, float* u, float* v, float* w, inout float3 x, inout floa
     float3 d1 = mul(J, T);
     float3 Tm = T - 0.5 * h * d1;
     float3 u2 = n2_velocity(g, u, v, w, x - 0.5 * h * u1, J);
-    float gauge = h * dot(Tm, mul(u2, J));  // T^T (J^T u) at the midpoint
+    float gauge = h * dot(Tm, mul(u2 - wind(g), J));  // T^T (J^T u) at the midpoint, u the grid's own velocity
+    // (the wind only carries: with U = W + u, D_U u = -grad p, and the impulse term is (grad u)^T u)
     float3 d2 = mul(J, Tm);
     float3 u3 = n2_velocity(g, u, v, w, x - 0.5 * h * u2, J);
     float3 d3 = mul(J, T - 0.5 * h * d2);
@@ -1281,7 +1284,7 @@ ENTRY void gas_fm_pull(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
         float y = adv[n] - 0.5 * r;
         if (A.i[3] != 0)
         {
-            float lo = 1.0e30, hi = -1.0e30;
+            float lo = adv[n], hi = adv[n];  // the face itself too (the paper's six neighbours alone cut every peak)
             for (int d = 0; d < 3; d++)
                 for (int sgn = -1; sgn <= 1; sgn += 2)
                 {
