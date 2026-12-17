@@ -462,6 +462,8 @@ class SlangRenderer:
         arrays.update(self._shell_arrays(scene))
         self._extra(scene, arrays, stores)
         sky = getattr(scene, "sky", None)  # the world (res.slang sky_rgb): a gradient, or the constant environment
+        if getattr(scene, "env_map", None) is not None:
+            sky = None  # an HDRI: only film mode samples it; this core sees its average (scene.environment)
         arrays["g_sky"] = sky.rows() if sky is not None else np.zeros((4, 4), np.float32)
         self.timings["pack_s"] = time.perf_counter() - t0
         self.nbytes = int(sum(a.nbytes for a in arrays.values()))
