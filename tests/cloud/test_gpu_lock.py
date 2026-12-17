@@ -38,7 +38,7 @@ def _run(args: list[str], env: dict, log: Path) -> subprocess.Popen:
 def test_pc_gpu_jobs_take_the_lock_before_their_gpu_steps(wf):
     job = _job(wf, GPU_JOBS[wf])
     steps = job["steps"]
-    i = next(k for k, s in enumerate(steps) if "gpu-lock.ps1 -Acquire" in str(s.get("run", "")))
+    i = next(k for k, s in enumerate(steps) if "gpu-lock.ps1" in str(s.get("run", "")) and "-Acquire" in str(s.get("run", "")))
     lock = steps[i]
     assert lock["if"] == "runner.os == 'Windows'"  # pods are their own machines
     wait = int(lock["run"].split("-TimeoutMin")[1].split()[0])
@@ -47,6 +47,15 @@ def test_pc_gpu_jobs_take_the_lock_before_their_gpu_steps(wf):
     # and the installs only)
     before = " ".join(str(s.get("name", s.get("run", s.get("uses", "")))) for s in steps[:i]).lower()
     assert not any(w in before for w in ("gate", "bench", "render", "test suite", "measure"))
+
+
+@pytest.mark.parametrize("wf", ["slang-render.yml", "vk-viewport.yml"])
+def test_checkout_ref_runs_take_the_lock_from_the_workflows_commit(wf):
+    # a dispatch with checkout_ref of a branch from before the lock existed failed "gpu-lock.ps1 does not exist"
+    # (hand round 17 on MoonHome, 2026-12-17)
+    run = next(s["run"] for s in _job(wf, GPU_JOBS[wf])["steps"] if "-Acquire" in str(s.get("run", "")))
+    assert 'git show FETCH_HEAD:packaging/runners/gpu-lock.ps1 > "$RUNNER_TEMP/gpu-lock.ps1"' in run
+    assert '-File "$RUNNER_TEMP/gpu-lock.ps1" -Acquire' in run
 
 
 @pytest.mark.skipif(not PWSH, reason="PowerShell runs this on GitHub's Windows and Linux runners")
