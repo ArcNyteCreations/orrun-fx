@@ -21,10 +21,12 @@ on:
       - experimental/orrun-render/tools/slang/**
       - experimental/orrun-render/src/orrunrender/bench/ntc_bench.py  # the neural texture tier's gate store
       - .github/workflows/slang-render.yml
+  schedule:
+    - cron: "20 11 * * *"  # nightly FR7 hero + finger gates on Obelisk (only=fr7; PRE_RELEASE 2.7)
   workflow_dispatch:
     inputs:
       only:
-        description: "bench.py sections (comma list)"
+        description: "bench.py sections (comma list; fr7 = the FR7 hero and finger gates, not in the default list)"
         default: "flip,film,speed,compile,qt,host,app,ntc"
       device_loss:
         description: "Also hang a shader past the Windows GPU timeout (driver reset; owner-approved one-offs only)"
@@ -52,11 +54,13 @@ permissions:
 
 concurrency:
   # one group per ref and tested checkout: dispatches for different threads run side by side
-  group: slang-render-${{ github.ref }}-${{ inputs.target }}-${{ inputs.checkout_ref }}-${{ inputs.cmd }}-${{ inputs.only }}
+  group: slang-render-${{ github.event_name }}-${{ github.ref }}-${{ inputs.target }}-${{ inputs.checkout_ref }}-${{ inputs.cmd }}-${{ inputs.only }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}  # main runs finish (docs/TESTING.md)
 
 env:
   RUNNER_LABEL: runpod-${{ github.run_id }}-${{ github.run_attempt }}
+  # the nightly run is the FR7 gate alone (bench.py --only fr7) on Obelisk: Cycles + Mitsuba references, ~1 h
+  FR7: ${{ github.event_name == 'schedule' || contains(inputs.only, 'fr7') }}
 
 jobs:
   # Where the run goes. target=auto (and every push / PR run): Obelisk when it is idle with nothing queued for it,
@@ -73,7 +77,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - id: pick
         env:
-          TARGET: ${{ inputs.target || 'auto' }}  # typed values reach scripts as env only
+          # FR7 needs Python 3.13 (bpy) and runs ~2 h: Obelisk only
+          TARGET: ${{ (github.event_name == 'schedule' || contains(inputs.only, 'fr7')) && 'obelisk' || inputs.target || 'auto' }}  # typed values reach scripts as env only
           GH_RUNNER_PAT: ${{ secrets.GH_RUNNER_PAT }}
           RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
           GH_ACTIONS_TOKEN: ${{ github.token }}
@@ -141,7 +146,7 @@ jobs:
   measure:
     needs: [pick, start]
     # "(obelisk only)" in the name tells the CI doctor not to move a stuck run to a pod (ci_doctor.reroutable)
-    name: measure${{ inputs.target == 'obelisk' && ' (obelisk only)' || '' }}
+    name: measure${{ (inputs.target == 'obelisk' || github.event_name == 'schedule' || contains(inputs.only, 'fr7')) && ' (obelisk only)' || '' }}
     # !cancelled(), never always(): a run cancelled while this job waited for Obelisk still started it with
     # always() and held the 4090 for 3 hours (2026-12-15). A skipped start (target obelisk) still lets it run.
     if: "!cancelled() && github.repository == 'ArcNyteCreations/orrun-fx' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.pick.result == 'success' && (needs.start.result == 'success' || needs.start.result == 'skipped')"
@@ -193,6 +198,8 @@ jobs:
           "$VPY" -m pip install -q -U pip
           "$VPY" -m pip install -q -e "experimental/orrun-render[dev]" flip-evaluator pillow  # pillow: the ntc gate reads PNG maps
           if [ "$RUNNER_OS" = "Windows" ]; then "$VPY" -m pip install -q "PySide6-Essentials>=6.8" "pyinstaller>=6.10"; fi
+          # FR7: Cycles (bpy, needs Python 3.13) and Mitsuba 3 references; the U1 prop import reads textures with Qt
+          if [ "$FR7" = "true" ]; then "$VPY" -m pip install -q bpy mitsuba "PySide6-Essentials>=6.8"; fi
           "$VPY" -m pip list 2>/dev/null | grep -i -E "slang|pyside|numpy|flip|scipy|pyinstaller"
           echo "VPY=$VPY" >> "$GITHUB_ENV"
           echo "PYTHONPATH=$(pwd -W 2>/dev/null || pwd)/src" >> "$GITHUB_ENV"
@@ -213,10 +220,10 @@ jobs:
         run: '"$VPY" "$CMD"'
       - name: Measure (FLIP, samples/s, compile, Qt, host overhead, app checks)
         if: ${{ inputs.cmd == '' }}
-        timeout-minutes: 120
+        timeout-minutes: ${{ env.FR7 == 'true' && 200 || 120 }}  # FR7: prop imports + Cycles/Mitsuba references
         working-directory: experimental/orrun-render/tools/slang
         env:
-          ONLY: ${{ inputs.only || 'flip,film,speed,compile,qt,host,app,ntc' }}  # typed values reach scripts as env only
+          ONLY: ${{ github.event_name == 'schedule' && 'fr7' || inputs.only || 'flip,film,speed,compile,qt,host,app,ntc' }}  # typed values reach scripts as env only
           # Linux: flip_evaluator's bundled libgomp and the NVIDIA Vulkan driver both need glibc's optional static TLS
           # (512 B by default); whichever loads second fails ("cannot allocate memory in static TLS block" or
           # "Failed to create Vulkan instance"). Ignored on Windows.
@@ -256,7 +263,10 @@ jobs:
         if: always()
         run: echo "REPORT_JSON $(tr -d '\n' < "$GITHUB_WORKSPACE/slang-out/report.json")" || true
       - name: FR1 + FR6 film + neural texture gates (Vulkan)
-        if: ${{ !inputs.only && inputs.cmd == '' }}
+        if: ${{ !inputs.only && inputs.cmd == '' && github.event_name != 'schedule' }}
+        run: '"$VPY" experimental/orrun-render/tools/slang/gate.py "$GITHUB_WORKSPACE/slang-out/report.json"'
+      - name: FR7 hero + finger gates (orrunrender.bench.fr7)
+        if: ${{ env.FR7 == 'true' && inputs.cmd == '' }}
         run: '"$VPY" experimental/orrun-render/tools/slang/gate.py "$GITHUB_WORKSPACE/slang-out/report.json"'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         if: always()
@@ -274,11 +284,58 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}  # a PR run checks out its merge commit, which the PR never shows
           # only the full gate run is "slang-render"; a thread's own script or a few sections say so
-          CHECK: ${{ inputs.cmd != '' && 'slang-render (thread check)' || inputs.only != '' && format('slang-render ({0})', inputs.only) || 'slang-render' }}
+          CHECK: ${{ inputs.cmd != '' && 'slang-render (thread check)' || github.event_name == 'schedule' && 'slang-render (fr7)' || inputs.only != '' && format('slang-render ({0})', inputs.only) || 'slang-render' }}
         run: |
           # a Linux pod skips the Windows-only parts (Qt surface, D3D12, frozen app): say so, it is not the full gate
           if [ "$RUNNER_OS" = "Linux" ] && [ "$CHECK" = "slang-render" ]; then CHECK="slang-render (Linux pod, no Windows parts)"; fi
           "${VPY:-python3}" -m orrunfx.cloud.gpu_stamp --repo "${{ github.repository }}" --sha "${PR_HEAD:-$(git rev-parse HEAD)}" --check "$CHECK" --state "$STATE" --url "$RUN_URL" || true
+
+  # FR7 stills to the rolling "look-tests" pre-release and the "Look check: fr7" issue (orrunfx.cloud.look_judge),
+  # with the owner's blind A/B page (orrunrender.bench.fr7_ab) beside them.
+  publish:
+    needs: measure
+    if: ${{ !cancelled() && needs.measure.result != 'skipped' && (github.event_name == 'schedule' || contains(inputs.only, 'fr7')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10  # download and upload a few MB
+    permissions:
+      contents: write
+      issues: write  # the look-judge issue
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: slang-render-${{ github.run_id }}
+          path: slang-out
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN: ${{ github.run_id }}
+          PYTHONPATH: src:experimental/orrun-render/src
+        run: |
+          F=slang-out/fr7
+          [ -d "$F" ] || { echo "no FR7 output"; exit 0; }
+          mkdir -p stills
+          for f in "$F"/finger_skin/*-orrun.png "$F"/finger_skin/*-mitsuba.png "$F"/finger_hair/orrun.png "$F"/finger_hair/cycles.png \
+                   "$F"/hero/*/*-orrun.png "$F"/hero/*/*-cycles.png; do
+            [ -e "$f" ] && cp "$f" "stills/fr7-$RUN-$(echo "${f#$F/}" | tr '/' '_')"
+          done
+          python -m pip install -q pillow numpy
+          # a new left/right order every run (the run id seeds it), so an earlier page gives nothing away
+          python -m orrunrender.bench.fr7_ab "$F" "stills/fr7-$RUN-blind-ab.html" --seed "$RUN" || true
+          ls stills | grep -q . || { echo "no FR7 stills"; exit 0; }
+          gh release view look-tests -R "$REPO" >/dev/null 2>&1 || \
+            gh release create look-tests -R "$REPO" --prerelease --title "Look tests" \
+              --notes "Stills from the look-test workflows (not a software release). Asset names start with the workflow and run id."
+          gh release upload look-tests -R "$REPO" --clobber stills/*
+          args=$(cd stills && for f in *.png; do [ -e "$f" ] && printf -- '--asset %s ' "$f"; done; true)
+          python -m orrunfx.cloud.look_judge post --repo "$REPO" --name fr7 --sha "${{ github.sha }}" --run "$RUN" \
+            --note "Orrun Render (orrun) beside its reference of the same shot (cycles / mitsuba): skin, vellus hair, props. The numbers are in the run's report; the owner's blind A/B page is the release asset fr7-$RUN-blind-ab.html" $args
 
   cleanup:
     needs: [start, measure]
