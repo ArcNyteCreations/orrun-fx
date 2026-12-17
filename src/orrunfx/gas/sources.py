@@ -12,8 +12,7 @@ import warp as wp
 
 from .grid import GridView, cell_centre, face_centre, voxel_of
 
-SPHERE = 0
-BOX = 1
+from .settings import BOX, SPHERE  # noqa: F401  (re-exported)
 
 
 @wp.func

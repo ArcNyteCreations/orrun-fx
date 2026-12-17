@@ -226,6 +226,12 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                                      help="Size of the turbulent swirls"),
         "drag": ParamSpec("Drag on bodies", "", 0.0, 100.0, 0.0, 3.0, 0.05, 2,
                           help="How hard the gas pushes bodies coupled two-way to it (1 = real air)"),
+        "look": ParamSpec("Look", choices=("smoke", "soot"),
+                          help="smoke: pale wood smoke or steam that light passes through (albedo 0.9); "
+                               "soot: dark smoke from oil or wreckage fires (albedo 0.5)"),
+        "subgrid": ParamSpec("Subgrid turbulence", choices=("deardorff", "none"),
+                             help="deardorff: heat and smoke mix into the air as in real turbulent plumes; "
+                                  "none: only the grid mixes (hot columns rise without spreading)"),
         "advection": ParamSpec("Advection", choices=("conservative", "maccormack"),
                                help="conservative: smoke, heat and fuel keep their mass as they move; maccormack: "
                                     "the sharper backtrace of older shots, which loses smoke where it piles up"),
@@ -251,6 +257,13 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                          help="Frame it stops (-1 = never)"),
         "attach_to": ParamSpec("Ride on", text=True,
                                help="Name of a rigid or animated box it moves with (empty = stays put)"),
+        "heat_release": ParamSpec("Heat release", "kW", 0.0, 1.0e7, 0.0, 500.0, 1.0, 1,
+                                  help="Heat it pours in, as a fire's heat release rate (a campfire is about 50 kW). The "
+                                       "plume is resolved when the voxel is below a fifth of D* = 0.06 Q^0.4 m "
+                                       "(Q in kW): 2.5 cm for 6 kW, 6 cm for 50 kW"),
+        "inflow_turbulence": ParamSpec("Inflow turbulence", "", 0.0, 2.0, 0.0, 0.5, 0.01, 2,
+                                       help="Swirl at the source as a fraction of its speed; 0.3 matches measured "
+                                            "plumes (Shabbir & George)"),
     },
     "breakable": {
         "position": ParamSpec("Position", **_POS, help="Centre of the solid at frame 0"),

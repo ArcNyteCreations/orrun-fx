@@ -3,6 +3,7 @@
 the texture numbers and the page. The renders themselves run on the 4090 (slang-render only=fr7, nightly)."""
 
 import json
+import time
 import re
 
 import numpy as np
@@ -118,3 +119,27 @@ def test_vram_without_a_reading_is_none():
     assert vp.gb is None
     vp.peak = 3048.0
     assert vp.gb == 2.0
+
+
+def test_import_step_caps_the_longest_axis(monkeypatch):
+    from types import SimpleNamespace
+
+    from orrunfx.unified import bricks as B
+    from orrunfx.unified import materials as UM
+
+    part = SimpleNamespace(points=np.array([[0, 0, 0], [2.0, 0, 0], [0, 1.0, 0]], np.float32))
+    monkeypatch.setattr(UM.C, "texel_size", lambda parts: 1e-3)  # 1 mm texels
+    step = fr7.import_step([part], cells=500)
+    assert step * 1e-3 * 8 / B.BRICK * 500 == pytest.approx(2.0)  # 500 cells span the 2 m axis
+    assert fr7.import_step([part], cells=10**6) == 0.75  # never finer than the importer's own default
+
+
+def test_child_part_failure_is_a_row(tmp_path):
+    row = fr7.run_child(tmp_path, "no_such_part", quick=True, budget=120, log=lambda s: None)
+    assert "error" in row and any("no_such_part" in line for line in row["tail"])
+
+
+def test_child_over_budget_is_killed(tmp_path):
+    t0 = time.perf_counter()
+    row = fr7.run_child(tmp_path, "photo", quick=True, budget=0.05, log=lambda s: None)
+    assert row["error"].startswith("timeout") and time.perf_counter() - t0 < 30
