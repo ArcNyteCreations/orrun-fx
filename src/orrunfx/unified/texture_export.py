@@ -354,7 +354,9 @@ def save_png(path: Path, arr: np.ndarray) -> None:
     fmt = {(1, np.uint8): QImage.Format.Format_Grayscale8, (3, np.uint8): QImage.Format.Format_RGB888,
            (4, np.uint8): QImage.Format.Format_RGBA8888, (1, np.uint16): QImage.Format.Format_Grayscale16}
     f = fmt[(c, a.dtype.type)]
-    if not QImage(a.data, w, h, a.strides[0], f).save(str(path), "PNG"):
+    buf = a.tobytes()  # kept alive until the save
+    img = QImage(buf, w, h, int(a.strides[0]), f)
+    if not img.save(str(path)):  # format from the .png suffix
         raise OSError(f"could not write {path}")
 
 

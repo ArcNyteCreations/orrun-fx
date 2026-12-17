@@ -287,7 +287,7 @@ class FieldEditCommands:
             out = TE.export(tiles, qm, folder, name, size=size, formats=tuple(fm))
         except OSError as e:
             raise _err(f"could not write {folder}: {e}") from None
-        res_out = {k: str(out[k]) for k in fm}
+        res_out: dict[str, object] = {k: str(out[k]) for k in fm}
         res_out.update(maps=out["maps"], faces=len(qm.F), textured=bool(placed), folder=folder)
         return res_out
 

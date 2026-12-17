@@ -121,8 +121,9 @@ def read_mtlx(path: str | Path) -> list[MtlxMaterial]:
             name = i.get("name")
             if name not in _TYPES:
                 continue
-            if i.get("value") is not None:
-                kw[name] = _parse(i.get("type", "float"), i.get("value"))
+            value = i.get("value")
+            if value is not None:
+                kw[name] = _parse(i.get("type", "float"), value)
             src = nodes.get(i.get("nodename") or "")
             if src is not None and src.tag in ("image", "tiledimage"):
                 f = next((x.get("value") for x in src.findall("input") if x.get("name") == "file"), None)
