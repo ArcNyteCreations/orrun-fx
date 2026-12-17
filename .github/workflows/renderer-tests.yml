@@ -58,4 +58,5 @@ jobs:
         env:
           # the Slang renderer builds the shared brick page table with orrunfx.unified.layout (docs/BRICK_LAYOUT.md)
           PYTHONPATH: ${{ github.workspace }}/src
+          ORRUNFX_REQUIRE_OIDN: "1"  # the step above installed it: film mode's denoiser test must not skip
         run: python -m pytest -q -p no:cacheprovider --durations=10 --timeout=600 --timeout-method=thread ${{ matrix.select }}

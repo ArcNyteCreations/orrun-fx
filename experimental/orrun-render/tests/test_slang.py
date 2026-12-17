@@ -457,7 +457,7 @@ def test_film_denoised_with_oidn_is_nearer_the_converged_picture():
     from orrunrender.slang import FilmRenderer
 
     if not oidn.available():
-        if os.environ.get("CI"):
+        if os.environ.get("ORRUNFX_REQUIRE_OIDN"):  # renderer-tests installs the component and sets this
             pytest.fail(f"CI must install the oidn component: {oidn.why_not()}")
         pytest.skip(oidn.why_not() or "no Open Image Denoise")
     ref = FilmRenderer(S.cornell(96, 96, 4), "vulkan")
