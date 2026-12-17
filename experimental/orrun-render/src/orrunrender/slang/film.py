@@ -59,6 +59,7 @@ def empty_arrays() -> dict[str, np.ndarray]:
         "g_f_r": np.zeros(NF, np.int32), "g_f_t0": np.zeros(NF, np.int32), "g_tex_f3": np.zeros(3, np.float16),
         "g_tex_ph": np.zeros(1, np.float32), "g_b_dh": np.zeros((1, 2), np.float32),
         "g_inst_sg": np.zeros((1, 2), np.int32), "g_sg_p": f4, "g_sg_n": f4,
+        "g_inst_wh": np.zeros(1, np.int32), "g_b_wh": np.full(1, -1, np.int32), "g_tex_wh": np.zeros(1, np.float32),
         "g_b_cr": np.zeros((1, 2), np.int32), "g_cr_idx": np.zeros(1, np.int32), "g_cr_a": f4, "g_cr_b": f4,
         "g_cr_dw": f4,
         "g_hero": np.zeros(1, HERO_DT), "g_heroes": np.zeros(1, np.int32), "g_store_lv": np.zeros(1, STORELV_DT),
@@ -126,11 +127,13 @@ class FilmRenderer(SlangRenderer):
         self.spectral = bool(spectral)  # hero wavelengths, XYZ out (render_spectral_kernel)
         self.use_passes = int(bool(passes))
         self._src = scene
+        self._log = log
         geo = scene.with_lamp_geometry()
         self._geo = geo
         super().__init__(geo.scene, api, device=device, field_normals=field_normals, field_seam=field_seam,
                          field_ao=field_ao, field_filter=field_filter, textures=textures,
                          texture_budget=texture_budget, ntc_settings=ntc_settings, log=log)
+        self._bake_relief()
 
     # -- what it takes ----------------------------------------------------------------------------------------------
     def _check(self, scene) -> None:
@@ -251,6 +254,7 @@ class FilmRenderer(SlangRenderer):
             a["g_passes"] = np.zeros((len(PASS_NAMES) * npix, 4), np.float32)
             a["g_lg"] = np.zeros((max(self.n_groups, 1) * npix, 4), np.float32)
         arrays.update(a)
+        self._wh_plan(scene, arrays, stores)
         cam = scene.camera
         self._px = 2.0 * math.tan(math.radians(cam.fov_deg) / 2) / max(int(cam.width), 1)
         thin = any(m.bsdf is not None and m.bsdf.thin_walled and m.bsdf.transmission_weight > 0
@@ -322,6 +326,7 @@ class FilmRenderer(SlangRenderer):
         f3, ph = [], []
         n3 = nph = 0
         st_r, st_t0, dh_all, sg_all, st_sg = {}, {}, [], [], {}
+        self._wh_stores: list[tuple[int, int, float]] = []
         cr_b_all, cr_idx_all, cr_seg_all, cr_n = [], [], [], [0, 0]
         for key, si in order:
             bs = by_id[key]
@@ -355,6 +360,7 @@ class FilmRenderer(SlangRenderer):
                     n3 += len(vals)
             st_r[si] = rs + [0] * (NF - len(rs))
             st_t0[si] = t0s + [0] * (NF - len(t0s))
+            self._wh_stores.append((si, sum(len(x) for x in dh_all), float(c) / mm_unit))  # store, first row, cell mm
             hb, lb = recipe_mod.bounds(bs, mm_unit)
             dh_all.append(np.stack([hb * mm_unit / c, lb], 1).astype(np.float32))
             cf, cc, ci, (ca, cb, cd, cw) = recipe_mod.crease_lists(bs, mm_unit)  # C2 creases, as FieldUpload
@@ -372,6 +378,7 @@ class FilmRenderer(SlangRenderer):
             ft = np.array([st_t0[stores[id(f.bricks)]] for f in scene.fields], np.int32)
             a["g_f_r"], a["g_f_t0"] = fr.ravel(), ft.ravel()
             a["g_inst_sg"] = np.array([st_sg[stores[id(f.bricks)]] for f in scene.fields], np.int32)
+            a["g_inst_wh"] = np.zeros(len(scene.fields), np.int32)  # _wh_plan fills it
             for f in scene.fields:
                 if f.bricks.channels.keys() & set(G.RECIPE_CH):
                     sv = np.linalg.svd(np.asarray(f.matrix, np.float64)[:3, :3], compute_uv=False)
@@ -543,8 +550,82 @@ class FilmRenderer(SlangRenderer):
             feats.update(RELIEF_LOD_RAYS=0, RELIEF_WALK_STEPS=64, RELIEF_WALK_BISECT=16)
         name = "film_" + "".join(str(v) for v in feats.values())
         src = "".join(f"#define {k} {v}\n" for k, v in feats.items()) + '#include "film.slang"\n'
-        mod = self.dev.load_module_from_source(name, src)
-        return self.link([mod], ["film_main"])
+        self._mod = self.dev.load_module_from_source(name, src)
+        return self.link([self._mod], ["film_main"])
+
+    # -- the walk relief, baked once a render --------------------------------------------------------------------
+    # A subsurface walk marches the skin's relief at every step, and the recipe there (tile reads, the ridge
+    # pattern's singular points, the creases) is most of a skin render's time. Like a shade-before-hit renderer
+    # (Weta's Manuka: displacement evaluated once, before tracing), the walk's relief (ridges and creases) is
+    # evaluated once a render at the skin, per facing tile of each brick with relief, every WH_TEXEL_MM, and the
+    # walk's steps read it bilinearly (field.slang wh_read). Camera, bounce and shadow rays keep the full recipe.
+    walk_bake = os.environ.get("ORRUNRENDER_WALK_BAKE", "1") != "0"
+    WH_TEXEL_MM = 0.05  # 9 samples a 0.45 mm friction ridge
+    WH_MAX_BYTES = 256 << 20  # coarser texels past this (logged)
+    _wh_jobs: np.ndarray | None = None
+
+    def _wh_plan(self, scene, arrays: dict, stores: dict) -> None:
+        self._wh_jobs, self.wh_r, self.wh_bytes = None, 0, 0
+        dh = np.asarray(arrays["g_b_dh"]).reshape(-1, 2)
+        if not self.walk_bake or self.walk_relief == "exact" or not getattr(self, "has_sss", False):
+            return
+        rel = np.flatnonzero(dh[:, 0] > 0)
+        if not len(rel) or not getattr(self, "_wh_stores", None):
+            return
+        mask = np.asarray(arrays["g_b_mask"]).reshape(-1).astype(np.int64)
+        rel = rel[rel < len(mask)]
+        row0 = np.array([r0 for _, r0, _ in self._wh_stores])
+        st_of = np.searchsorted(row0, rel, side="right") - 1
+        cell_mm = min(self._wh_stores[k][2] for k in np.unique(st_of))
+        r = int(np.clip(np.ceil(8.0 * cell_mm / self.WH_TEXEL_MM), 4, 128))
+        bits = (mask[rel][:, None] >> np.arange(6)) & 1
+        n_tiles = int(bits.sum())
+        if not n_tiles:
+            return
+        if n_tiles * r * r * 4 > self.WH_MAX_BYTES:
+            r = max(4, int(np.sqrt(self.WH_MAX_BYTES / (4.0 * n_tiles))))
+        first_inst: dict[int, int] = {}
+        for i, f in enumerate(scene.fields):
+            first_inst.setdefault(stores[id(f.bricks)], i)
+        b_wh = np.full(len(mask), -1, np.int32)
+        per = bits.sum(1)
+        start = np.concatenate([[0], np.cumsum(per)[:-1]]) * r * r
+        b_wh[rel] = start
+        rows, fs = np.nonzero(bits)
+        below = np.cumsum(bits, 1) - bits  # set bits below each facing
+        si = np.array([self._wh_stores[k][0] for k in st_of])
+        inst = np.array([first_inst.get(int(x), 0) for x in si], np.int32)
+        jobs = np.stack([rel[rows], fs, start[rows] + below[rows, fs] * r * r, inst[rows]], 1).astype(np.int32)
+        wh = np.asarray(arrays["g_inst_wh"]).reshape(-1).copy()
+        for i, f in enumerate(scene.fields):
+            if stores[id(f.bricks)] in set(si.tolist()):
+                wh[i] = r
+        arrays["g_inst_wh"], arrays["g_b_wh"] = wh, b_wh
+        arrays["g_tex_wh"] = np.zeros(n_tiles * r * r, np.float32)
+        self._wh_jobs, self.wh_r, self.wh_bytes = jobs, r, n_tiles * r * r * 4
+
+    def _bake_relief(self) -> None:
+        jobs = self._wh_jobs
+        if jobs is None:
+            return
+        t0 = time.perf_counter()
+        r = self.wh_r
+        n = len(jobs) * r * r
+        kernel = self.dev.create_compute_kernel(self.link([self._mod], ["relief_bake"]))
+        jb = self.dev.create_buffer(usage=spy.BufferUsage.shader_resource, data=np.ascontiguousarray(jobs).view(np.uint8))
+        enc = self.dev.create_command_encoder()
+        with enc.begin_compute_pass() as pe:
+            cur = spy.ShaderCursor(pe.bind_pipeline(kernel.pipeline))
+            cur["R"] = self.res
+            cur["g_wh_out"] = self.bufs["g_tex_wh"]
+            cur["g_wh_jobs"] = jb
+            cur["g_wh_r"] = r
+            cur["g_wh_n"] = n
+            pe.dispatch([DISPATCH_W, (n + DISPATCH_W - 1) // DISPATCH_W, 1])
+        self.dev.wait_for_submit(self.dev.submit_command_buffer(enc.finish()))
+        self.timings["relief_bake_s"] = time.perf_counter() - t0
+        self._log(f"film: walk relief baked, {len(jobs)} tiles of {r}x{r}, {self.wh_bytes / 2**20:.1f} MB, "
+                 f"{self.timings['relief_bake_s']:.2f} s")
 
     def _ntc_allowed(self) -> bool:
         """not in spectral mode: its per-texel spectra are uplifted from the texel tiles"""

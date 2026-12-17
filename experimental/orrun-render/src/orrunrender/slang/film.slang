@@ -262,6 +262,9 @@ bool roulette(inout Col beta, inout uint rng, int bounce)
 #ifndef RELIEF_WALK_BISECT
 #define RELIEF_WALK_BISECT 6
 #endif
+#ifndef RELIEF_WALK_BAKED
+#define RELIEF_WALK_BAKED 1  // subsurface steps read the relief baked once a render where there is one (film.py)
+#endif
 #ifndef RELIEF_WALK_PARTS
 #define RELIEF_WALK_PARTS 3
 #endif
@@ -380,6 +383,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                 g_relief_steps = rk == 8 ? RELIEF_WALK_STEPS : RECIPE_STEPS;
                 g_relief_bisect = rk == 8 ? RELIEF_WALK_BISECT : 16;
                 g_relief_parts = rk == 8 ? RELIEF_WALK_PARTS : 3;
+                g_relief_baked = rk == 8 ? RELIEF_WALK_BAKED : 0;
                 q = scene_query(ro, rdir, rtmin, rtmax, rshadow);
             }
             trace = false;
@@ -913,4 +917,85 @@ void film_main(uint3 tid: SV_DispatchThreadID)
 #endif
     }
     R.g_accum[pix] = R.g_accum[pix] + float4(total, 0.0);
+}
+
+// The walk relief, baked once a render (film.py _bake_relief): one thread a texel of a baked tile. A texel's skin
+// point is the first crossing of the brick's surface along the tile's facing axis (outward = the facing's sign) at
+// the texel's in-tile uv; there the recipe's ridges and creases (as a subsurface step sees them, no fade) are
+// evaluated and stored.
+RWStructuredBuffer<float> g_wh_out;
+StructuredBuffer<int4> g_wh_jobs;  // a baked tile: brick row, facing, first texel, instance
+uniform int g_wh_r;
+uniform int g_wh_n;               // texels in all
+
+[numthreads(64, 1, 1)]
+void relief_bake(uint3 tid: SV_DispatchThreadID)
+{
+    int idx = int(tid.y * R.g_dispatch_w + tid.x);
+    if (idx >= g_wh_n) return;
+    int r = g_wh_r;
+    int4 job = g_wh_jobs[idx / (r * r)];
+    int i = idx % (r * r);
+    int b = job.x;
+    int f = job.y;
+    int ax = f / 2;
+    float sgn = (f & 1) == 0 ? 1.0 : -1.0;
+    float2 uv = (float2(float(i % r), float(i / r)) + 0.5) / float(r);
+    int a1 = ax == 0 ? 1 : 0;
+    int a2 = ax == 2 ? 1 : 2;
+    float3 pc = float3(0.0);
+    pc[a1] = uv.x * 8.0;
+    pc[a2] = uv.y * 8.0;
+    // inside (d < 0) to outside along the outward facing direction: the first such crossing
+    const int N = 48;
+    // (no crossing in this brick, as where the skin leaves it sideways: the sample nearest the surface)
+    float lo = -1.0;
+    pc[ax] = sgn > 0.0 ? 0.0 : 8.0;
+    float d0 = sample_brick(b, pc);
+    float best = abs(d0);
+    float s_best = 0.0;
+    for (int k = 1; k <= N; k++)  // uniform trip counts (lavapipe)
+    {
+        float3 q = pc;
+        q[ax] = sgn > 0.0 ? 8.0 * float(k) / float(N) : 8.0 - 8.0 * float(k) / float(N);
+        float d1 = sample_brick(b, q);
+        if (lo < 0.0 && d0 < 0.0 && d1 >= 0.0) lo = float(k - 1);
+        if (abs(d1) < best)
+        {
+            best = abs(d1);
+            s_best = float(k) / float(N);
+        }
+        d0 = d1;
+    }
+    float h = 0.0;
+    {
+        float s0 = max(lo, 0.0) / float(N);
+        float s1 = (max(lo, 0.0) + 1.0) / float(N);
+        for (int k = 0; k < 14; k++)
+        {
+            float sm = 0.5 * (s0 + s1);
+            float3 q = pc;
+            q[ax] = sgn > 0.0 ? 8.0 * sm : 8.0 - 8.0 * sm;
+            if (sample_brick(b, q) < 0.0) s0 = sm;
+            else s1 = sm;
+        }
+        float s = lo >= 0.0 ? 0.5 * (s0 + s1) : s_best;
+        pc[ax] = sgn > 0.0 ? 8.0 * s : 8.0 - 8.0 * s;
+        int3 cell = clamp(int3(floor(pc)), int3(0), int3(7));
+        float3 g = cell_gradient(b, cell.x, cell.y, cell.z, clamp(pc - float3(cell), 0.0, 1.0));
+        InstInfo ii = R.g_inst[job.w];
+        RecipeAt ra;
+        ra.f = f;
+        ra.t = tile_of(b, f);
+        ra.tb = b;
+        ra.shift = float2(0.0);
+        ra.n = length(g) > 0.0 ? normalize(g) : float3(0.0, 0.0, 0.0);
+        ra.n[ax] = length(g) > 0.0 ? ra.n[ax] : sgn;
+        g_relief_on = 1;
+        g_relief_lod = 1;
+        g_relief_parts = 3;
+        g_relief_baked = 0;
+        h = recipe_h_at(ii, b, ra, pc, 0.0);
+    }
+    g_wh_out[job.z + i] = h;
 }

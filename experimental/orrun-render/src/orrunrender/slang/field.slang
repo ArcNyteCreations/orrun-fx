@@ -35,6 +35,9 @@ static int g_relief_steps = RECIPE_STEPS;
 static int g_relief_bisect = 16;
 static int g_relief_lod = 0;
 static int g_relief_parts = 3;  // 1: the recipe tiles (ridges, pores, relief), 2: creases (profiling switch)
+// 1: ridges-only rays read the relief baked once a render (g_tex_wh: ridges and creases at the skin, film.py
+// _bake_relief) where their cell's brick has it, instead of evaluating the recipe at every step
+static int g_relief_baked = 0;
 float relief_fp(float t) { return t * R.g_px_angle / R.g_mm_unit; }
 // Neural texture tier (ntc.slang): 0 = off (texel tiles only), 1 = MLP in plain loops, 2 = on cooperative vectors.
 // A renderer whose scene uses the tier links a module exporting 1 or 2 (renderer.py ntc_constants); every other
@@ -1655,10 +1658,41 @@ float crease_h(int b, float3 pl, float fp)
     return h;
 }
 
+// The baked walk relief (mm) of tile facing f of brick b at in-tile uv, bilinear between texel centres; tile size r
+float wh_read(int b, int f, int r, float2 uv)
+{
+    int m = R.g_b_mask[b];
+    int below = 0;
+    for (int k = 0; k < 6; k++)
+        if (k < f) below += (m >> k) & 1;
+    int t0 = R.g_b_wh[b] + below * r * r;
+    float rf = float(r);
+    float x = clamp(uv.x * rf - 0.5, 0.0, rf - 1.0);
+    float y = clamp(uv.y * rf - 0.5, 0.0, rf - 1.0);
+    int x0 = min(int(floor(x)), r - 1);
+    int y0 = min(int(floor(y)), r - 1);
+    int x1 = min(x0 + 1, r - 1);
+    int y1 = min(y0 + 1, r - 1);
+    float fx = x - float(x0);
+    float fy = y - float(y0);
+    return lerp(lerp(R.g_tex_wh[t0 + y0 * r + x0], R.g_tex_wh[t0 + y0 * r + x1], fx),
+                lerp(R.g_tex_wh[t0 + y1 * r + x0], R.g_tex_wh[t0 + y1 * r + x1], fx), fy);
+}
+
 // h (mm) at in-brick cell coords pc of brick b with the cell's recipe context (tiles and creases)
 float recipe_h_at(InstInfo ii, int b, RecipeAt ra, float3 pc, float fp)
 {
     if (!FIELD_RELIEF) return 0.0;
+    if (g_relief_baked != 0 && g_relief_lod != 0 && ra.t >= 0 && ra.tb == b)
+    {
+        // the walk's rays: ridges and creases baked at the skin (their footprint is far below the ridge period,
+        // so no fade); a cell reading a neighbour brick's tile evaluates the recipe as below
+        int r = R.g_inst_wh[ii.fx.x];
+        if (r > 0)
+        {
+            if (R.g_b_wh[b] >= 0) return wh_read(b, ra.f, r, uv_of(ra.f, pc * (1.0 / 8.0)) + ra.shift);
+        }
+    }
     float c = R.g_store[ii.store].cell;
     float3 pl = R.g_blo[b].xyz + pc * c;
     float h = 0.0;

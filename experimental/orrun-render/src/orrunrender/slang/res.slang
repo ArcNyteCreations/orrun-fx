@@ -176,6 +176,11 @@ struct SceneRes
     StructuredBuffer<float> g_tex_ph;
     StructuredBuffer<float2> g_b_dh;      // per level-0 brick: relief depth bound (cells), slope bound
     StructuredBuffer<int2> g_inst_sg;     // per instance: its store's singular points (first, count)
+    // walk relief baked once a render (film.py _bake_relief): per instance its tile size (0: not baked), per level-0
+    // brick the first texel of its baked tiles (-1: none), the heights (mm, ridges and creases, no fade)
+    StructuredBuffer<int> g_inst_wh;
+    StructuredBuffer<int> g_b_wh;
+    StructuredBuffer<float> g_tex_wh;
     StructuredBuffer<float4> g_sg_p;      // w: spiral sign
     StructuredBuffer<int2> g_b_cr;        // C2 creases: per level-0 brick (first, count) into g_cr_idx
     StructuredBuffer<int> g_cr_idx;
