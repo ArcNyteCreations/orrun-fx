@@ -509,6 +509,7 @@ class MainWindow(QMainWindow):
         self.setContentsMargins(4, 0, 4, 0)
         self.setDockOptions(QMainWindow.AnimatedDocks | QMainWindow.AllowTabbedDocks)
         self.engine = engine or Engine()
+        self.engine.renders_folder = lambda: self._folder("paths.renders")  # render_final's relative outputs
         # an edit that breaks a node is kept: the node turns red with the reason (node networks N2, Houdini's way)
         self.engine.keep_broken_edits = True
         # the live view is a preview: "auto" may run soft garments on the fast NeDO cloth backend (bakes never do)

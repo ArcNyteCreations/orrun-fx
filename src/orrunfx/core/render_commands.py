@@ -96,6 +96,8 @@ class RenderCommands:
             check_render_settings(new)
         except (ValueError, TypeError) as e:
             raise CommandError(str(e)) from None
+        if new == self.scene.render:  # OK with nothing changed: no undo step
+            return self.get_render_settings()
         self._checkpoint("render settings")
         self.scene.render = new
         return self.get_render_settings()
@@ -124,9 +126,9 @@ class RenderCommands:
         rows = []
         if todo:
             sim = self._ensure_sim()
-            if todo[0] < sim.frame:
-                self.reset()
-                sim = self._ensure_sim()
+            if todo[0] < sim.frame:  # stepping back would clear the recorded frames: the caller decides
+                raise CommandError(f"frame {todo[0]} is before the current frame {sim.frame}: call reset first "
+                                   "(it clears the recorded frames), or render frames from here on")
         for f in todo or [None]:
             if f is not None:
                 n = f - self.sim.frame
@@ -136,7 +138,8 @@ class RenderCommands:
             scene, notes = O.build_scene(shot, settings.width, settings.height)
             if not O.has_content(scene):
                 raise CommandError("nothing to render: the scene is empty")
-            exr, png = _outputs(rs.output, shot.frame)
+            base = getattr(self, "renders_folder", None)  # the app's renders folder (Preferences > File Paths)
+            exr, png = O.output_paths(rs.output, shot.frame, len(todo) > 1, base() if callable(base) else base)
             look = shot.look
             res = O.render_scene(scene, settings, exr, png, exposure=float(getattr(look, "exposure", 0.0)))
             res.pop("image", None)
@@ -147,13 +150,3 @@ class RenderCommands:
                 "denoised": last["denoised"], "notes": sorted({n for r in rows for n in r["notes"]}),
                 "caption": f"Orrun Render film, {settings.spp} spp, frame {last['frame']}"
                            + (f" ({len(rows)} frames)" if len(rows) > 1 else "")}
-
-
-def _outputs(pattern: str, frame: int) -> tuple[str | None, str]:
-    """(exr or None, png) for one frame of the output pattern."""
-    from ..render.orrun import frame_path
-
-    p = Path(frame_path(pattern, frame) if "#" in pattern else pattern)
-    if p.suffix.lower() == ".exr":
-        return str(p), str(p.with_suffix(".png"))
-    return None, str(p)

@@ -2,6 +2,8 @@
 """orrunfx.render.orrun: an Orrun FX shot read as an orrunrender Scene (final renders, PRE_RELEASE 2.7), and the
 render settings / render_final commands."""
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -56,6 +58,13 @@ def test_camera_follows_the_shot(engine):
 def test_frames_paths_and_settings_checks(engine):
     assert parse_frames("1-5x2 9,3") == [1, 3, 5, 9]
     assert O.frame_path("renders/shot_####.exr", 12) == "renders/shot_0012.exr"
+    home = Path.home()
+    assert O.output_paths("r/a.exr", 3) == (str(home / "r/a.exr"), str(home / "r/a.png"))  # one frame: as named
+    assert O.output_paths("r/a.exr", 3, many=True, base="/x") == ("/x/r/a_0003.exr", "/x/r/a_0003.png")
+    assert O.output_paths("/abs/b_#.png", 7) == (None, "/abs/b_7.png")
+    n = len(engine._undo)
+    engine.set_render_settings(spp=256)  # nothing changes: no undo step
+    assert len(engine._undo) == n
     assert engine.get_render_settings()["spp"] == 256
     engine.set_render_settings(spp=8, camera={"eye": [2, 2, 1], "target": [0, 0, 0], "fov": 35})
     assert engine.get_render_settings()["spp"] == 8
@@ -78,3 +87,5 @@ def test_render_final_writes_frames(engine, tmp_path):
     assert out["frames"] == [1, 2] and (out["width"], out["height"]) == (40, 24)
     for f in (1, 2):
         assert (tmp_path / f"s_{f:02d}.exr").exists() and (tmp_path / f"s_{f:02d}.png").exists()
+    with pytest.raises(CommandError, match="before the current frame"):  # never clears the recorded frames
+        engine.render_final(frames="1")

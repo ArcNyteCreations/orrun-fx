@@ -97,11 +97,14 @@ def test_render_image_writes_exr_and_png(app, tmp_path):
     w.close()
 
 
-def test_rendered_film_preview_gets_the_whole_shot(app):
+def test_rendered_film_preview_gets_the_whole_shot(app, monkeypatch):
     """Rendered: a still view's film preview draws the whole shot (boxes here, which the real-time core can't),
     made again only when what the view shows changes."""
     pytest.importorskip("orrunrender")
+    from orrunfx.app.vk import rendered
     from orrunfx.app.vk.rendered import RenderedView
+
+    monkeypatch.setattr(rendered, "FILM_SETTLE_S", 0.0)
 
     class FakeViewport:  # SlangViewport's film side
         def __init__(self):
@@ -114,6 +117,8 @@ def test_rendered_film_preview_gets_the_whole_shot(app):
     rv = RenderedView(None, film_preview=True)
     rv.sv = FakeViewport()
     rv._film_whole(w.viewport, 64, 48)
+    assert not rv.sv.scenes and rv._film_wait is not None  # a changed shot waits to settle first
+    rv._film_whole(w.viewport, 64, 48)
     assert len(rv.sv.scenes) == 1, rv.film_notes
     sc = rv.sv.scenes[0]
     assert len(sc.meshes) >= 4 and sc.fields and sc.sky is not None  # 3 boxes, the floor, the water surface
@@ -122,5 +127,15 @@ def test_rendered_film_preview_gets_the_whole_shot(app):
     box = w.engine.scene.rigid_boxes[0].name
     w.viewport.hidden = set(w.viewport.hidden or ()) | {box}
     rv._film_whole(w.viewport, 64, 48)
+    rv._film_whole(w.viewport, 64, 48)
     assert len(rv.sv.scenes) == 2 and len(rv.sv.scenes[1].meshes) == len(sc.meshes) - 1
+    w.close()
+
+
+def test_render_settings_keep_the_sim(app):
+    """Render settings never change the simulation: the play process and the cooked frames stay."""
+    w = _tank(app)
+    live = w.worker._live()
+    w.engine.set_render_settings(spp=32)
+    assert w.worker._live() is live and 0 in w.frames
     w.close()

@@ -567,6 +567,18 @@ def _write_png(path, img, exposure: float, view: str) -> None:
     Image.fromarray(to_display8(np.asarray(img, np.float64), view, float(exposure))).save(str(path))
 
 
+def output_paths(pattern: str, frame: int, many: bool = False, base=None) -> tuple[str | None, str]:
+    """(exr or None, png) for one frame of the render output ``pattern``: ``#`` is the frame number (``many``:
+    a pattern without ``#`` gets ``_####``, so frames never overwrite each other); a relative pattern is inside
+    ``base`` (the renders folder; default the home folder, as the app's while its preference is empty)."""
+    p = Path(frame_path(pattern, frame) if "#" in pattern or many else pattern).expanduser()
+    if not p.is_absolute():
+        p = Path(base if base else Path.home()) / p
+    if p.suffix.lower() == ".exr":
+        return str(p), str(p.with_suffix(".png"))
+    return None, str(p)
+
+
 def frame_path(pattern: str, frame: int) -> str:
     """``renders/shot_####.exr`` -> ``renders/shot_0012.exr`` (Blender's # padding; no # adds _####)."""
     p = str(pattern)

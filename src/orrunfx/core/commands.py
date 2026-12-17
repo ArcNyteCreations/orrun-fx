@@ -2961,7 +2961,10 @@ class _LatestWriter:
 def _same_scene(path: Path, scene: Scene) -> bool:
     """True when the scene saved at path is this scene (so a bake into its cache may carry on)."""
     try:
-        return Scene.load(path).to_dict() == scene.to_dict()
+        a, b = Scene.load(path).to_dict(), scene.to_dict()
+        a.pop("render", None)  # final render settings never change the simulation
+        b.pop("render", None)
+        return a == b
     except (OSError, ValueError, KeyError, TypeError):
         return False
 

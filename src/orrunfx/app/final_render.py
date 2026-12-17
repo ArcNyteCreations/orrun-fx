@@ -165,14 +165,8 @@ class FinalRender(QObject):
     def busy(self) -> bool:
         return self.proc is not None and self.proc.poll() is None
 
-    def outputs(self, frame: int) -> tuple[str | None, str]:
-        rs = self.win.engine.scene.render
-        p = Path(O.frame_path(rs.output, frame) if "#" in rs.output else rs.output)
-        if not p.is_absolute():
-            p = Path(self.win._folder("paths.renders")) / p
-        if p.suffix.lower() == ".exr":
-            return str(p), str(p.with_suffix(".png"))
-        return None, str(p)
+    def outputs(self, frame: int, many: bool = False) -> tuple[str | None, str]:
+        return O.output_paths(self.win.engine.scene.render.output, frame, many, self.win._folder("paths.renders"))
 
     def start(self, frames: list[int] | None = None) -> bool:
         """Render the frame on screen (``frames`` None) or these cooked frames. False when nothing was started."""
@@ -197,7 +191,7 @@ class FinalRender(QObject):
                 if not O.has_content(scene):
                     win.notice("Nothing to render: the scene shows nothing", 5000)
                     return False
-                exr, png = self.outputs(shot.frame)
+                exr, png = self.outputs(shot.frame, many=bool(frames) and len(frames) > 1)
                 path = Path(self.tmp.name) / f"job_{len(self.jobs):05d}.pkl"
                 O.write_job(path, scene, settings, exr, png, float(getattr(shot.look, "exposure", 0.0)))
                 self.jobs.append({"frame": shot.frame, "path": str(path), "exr": exr, "png": png})
@@ -207,17 +201,20 @@ class FinalRender(QObject):
         self.notes = sorted(notes)
         self.spp = settings.spp
         self.proc = subprocess.Popen(worker_command([j["path"] for j in self.jobs]), stdout=subprocess.PIPE,
-                                     stderr=subprocess.STDOUT, text=True, bufsize=1)
+                                     stderr=subprocess.STDOUT, text=True, bufsize=1,
+                                     encoding="utf-8", errors="replace")  # native code writes here too
         threading.Thread(target=self._read, args=(self.proc,), name="final-render", daemon=True).start()
         self.progress.emit(self._status(0, 0))
         return True
 
     def _read(self, proc) -> None:
-        for line in proc.stdout:  # the worker's lines reach the window through a queued signal
-            if line.startswith("RENDER_"):
-                self._line.emit(line.strip())
-        proc.wait()
-        self._line.emit("RENDER_EXIT " + json.dumps({"code": proc.returncode}))
+        try:
+            for line in proc.stdout:  # the worker's lines reach the window through a queued signal
+                if line.startswith("RENDER_"):
+                    self._line.emit(line.strip())
+        finally:
+            proc.wait()
+            self._line.emit("RENDER_EXIT " + json.dumps({"code": proc.returncode}))
 
     def _status(self, job: int, done: int) -> str:
         n = len(self.jobs)

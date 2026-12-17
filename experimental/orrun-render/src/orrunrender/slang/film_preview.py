@@ -328,12 +328,13 @@ def serve(fin=None, fout=None) -> int:
                 r.close()
                 r = None
             if r is None:
+                scene_n = n_src
                 try:
                     r = build(cam, src)
-                    scene_n = n_src
-                except Exception as e:  # noqa: BLE001 - a scene film mode can't draw: no preview
+                except Exception as e:  # noqa: BLE001 - this scene can't be drawn: wait for the next one
                     _send(fout, ("status", f"no film preview: {e}"))
-                    return 0
+                    done_gen = gen
+                    continue
             r.scene.camera = copy.copy(cam)
             r.reset()
             den_ok = denoise and oidn.available()

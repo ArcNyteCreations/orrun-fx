@@ -24,11 +24,13 @@ from __future__ import annotations
 
 import math
 import sys
+import time
 
 import numpy as np
 
 from ...render.orrun import brickset_from_store, tile_channels  # noqa: F401 - Rendered's and the bakes' reader
 
+FILM_SETTLE_S = 0.3  # a changed shot (frame, visibility, Look) waits this long before the film preview's rebuild
 STILL_FRAMES = 256  # frames a still view keeps converging before the viewport stops asking for more
 
 
@@ -262,6 +264,7 @@ class RenderedView:
         self.baker: NtcBaker | None = None
         self._stale = False
         self._film_key = None  # what the film preview's whole-shot scene was made from (``_film_whole``)
+        self._film_wait: tuple | None = None  # (key, since): a changed shot waiting to settle
         self.film_notes: list[str] = []
 
     def drop(self) -> None:
@@ -356,10 +359,18 @@ class RenderedView:
         snap = getattr(viewport, "snapshot", None)
         key = (snap, getattr(viewport, "overlay_field", None), getattr(viewport, "overlay_display", None),
                FR.render_look(viewport), frozenset(getattr(viewport, "hidden", ()) or ()), self.sv)
-        old = self._film_key
-        # the objects themselves (a freed one's id can come back); what is hidden by value
-        if old is not None and old[4] == key[4] and all(a is b for i, (a, b) in enumerate(zip(old, key)) if i != 4):
+        if _same_key(self._film_key, key):
+            self._film_wait = None
             return
+        # the frame, what is shown or the Look changed: build once it has held FILM_SETTLE_S (playback, a drag in
+        # the outliner or a scrub never build a scene a frame on the window's thread)
+        now = time.monotonic()
+        if not _same_key(self._film_wait[0] if self._film_wait else None, key):
+            self._film_wait = (key, now)
+            return
+        if now - self._film_wait[1] < FILM_SETTLE_S:
+            return
+        self._film_wait = None
         self._film_key = key
         try:
             win = viewport.window() if callable(getattr(viewport, "window", None)) else None
@@ -372,9 +383,12 @@ class RenderedView:
         self.sv.set_film_scene(sc)
 
     def converging(self) -> bool:
-        """More frames to draw: the still view is still converging, or the film preview is still refining."""
+        """More frames to draw: the still view is still converging, the film preview is still refining or waits
+        for the shown frame to settle."""
         if self.info is None:
             return False
+        if self._film_wait is not None:
+            return True
         return self.info.still_n < STILL_FRAMES or (not self.info.moving and self.sv is not None
                                                     and self.sv.film_busy())
 
@@ -412,3 +426,8 @@ def register() -> bool:
         return False
     VM.register_renderer(_REGISTERED)
     return True
+
+
+def _same_key(old, key) -> bool:
+    """The film key's objects themselves (a freed one's id can come back); what is hidden (index 4) by value."""
+    return old is not None and old[4] == key[4] and all(a is b for i, (a, b) in enumerate(zip(old, key)) if i != 4)
