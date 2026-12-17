@@ -14,7 +14,9 @@ SRC = Path(__file__).resolve().parents[1] / "src" / "orrunfx"
 # module -> app modules it still imports (2026-12-13); fix by moving them out of app, then drop the line
 # Promoted (owner 2026-12-15, decision card): the Vulkan viewport draws Rendered with Orrun Render's Slang path
 # tracer and shares its device. Only these app modules may import it; the rest of src stays isolated.
-PROMOTED = {"orrunfx.app.vk.rendered", "orrunfx.app.vk.surface"}
+# render_check: the self-test's picture through that same renderer (render_picture), so the no-GPU installer CI
+# proves Rendered's path on the bundled lavapipe (rc.1).
+PROMOTED = {"orrunfx.app.vk.rendered", "orrunfx.app.vk.surface", "orrunfx.app.vk.render_check"}
 KNOWN = {
     "orrunfx.core.livesim": {"orrunfx.app.snapshot"},
     "orrunfx.render.preview": {"orrunfx.app.character_view", "orrunfx.app.matcap"},
