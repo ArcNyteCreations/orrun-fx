@@ -14,6 +14,8 @@ Locally (lavapipe): ``python openpbr_shots.py /tmp/shots --size 48 --spp 4``.
 from __future__ import annotations
 
 import argparse
+import base64
+import io
 import json
 import math
 import os
@@ -121,6 +123,10 @@ def main() -> int:
     for k, im in enumerate(tiles):
         sheet.paste(im, ((k % 3) * a.size, (k // 3) * a.size))
     sheet.save(out / "openpbr_sheet.png")
+    # the sheet in the job log too (artifact downloads are not readable from every reviewer's machine)
+    buf = io.BytesIO()
+    sheet.save(buf, "JPEG", quality=92)
+    print("VK_SHOT openpbr_sheet " + base64.b64encode(buf.getvalue()).decode(), flush=True)
     (out / "openpbr_shots.json").write_text(json.dumps(report, indent=1))
     print("OPENPBR_SHOTS " + json.dumps(report))
     return 0 if all(v["finite"] for v in report.values()) else 1
