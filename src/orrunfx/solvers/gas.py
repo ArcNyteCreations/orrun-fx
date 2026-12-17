@@ -9,6 +9,8 @@ on handovers spread evenly through the frame, so frames end with the gas exactly
 from __future__ import annotations
 
 import math
+import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -78,10 +80,22 @@ class GasDomainSolver:
         if dom.engine not in ENGINES:
             raise ValueError(f"gas domain {dom.name!r}: engine must be one of {', '.join(ENGINES)}")
         self.vk = dom.engine == "simkit"
-        if not self.vk and (dom.subgrid != "none" or any(x.heat_release > 0.0 or x.inflow_turbulence > 0.0
+        self.note = ""
+        if self.vk and not _sims_vulkan():
+            # no Vulkan device (a machine without a driver, a hosted CI runner): the Warp engine is simkit's twin
+            # (same results to float rounding), less the simkit-only subgrid model; a heat-release or inflow
+            # turbulence source still needs simkit, so it refuses below
+            self.vk = False
+            if st.subgrid != "none":
+                st = replace(st, subgrid="none")
+                self.note = (f"gas domain {dom.name!r}: no Vulkan device, so it runs on the Warp engine without "
+                             "subgrid turbulence")
+            print(f"[orrunfx] {self.note or f'gas domain {dom.name!r}: no Vulkan device, running on the Warp engine'}",
+                  file=sys.stderr)
+        if not self.vk and (st.subgrid != "none" or any(x.heat_release > 0.0 or x.inflow_turbulence > 0.0
                                                           for x in self.scene_sources)):
             raise ValueError(f"gas domain {dom.name!r}: subgrid turbulence, heat release and inflow turbulence need "
-                             "the simkit engine (upgrade the Gas Domain node to version 3)")
+                             "the simkit engine (upgrade the Gas Domain node to version 3) and a Vulkan device")
         if self.vk:
             from ..gas import vk
         # solids that burn (wood breakables) light from the gas and feed it fuel (gas/burning.py)
@@ -509,3 +523,10 @@ def _rotate(q, v):
     """Rotate vector v by quaternion q (x, y, z, w)."""
     u, w = q[:3], q[3]
     return v + 2.0 * np.cross(u, np.cross(u, v) + w * v)
+
+
+def _sims_vulkan() -> bool:
+    """The sims' Vulkan device can be made here (simkit.device.sim_device's own test)."""
+    from ..core import vulkan_backend
+
+    return vulkan_backend.pick().usable
