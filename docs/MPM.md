@@ -92,9 +92,9 @@ Each material is drawn as what it is (owner, 2026-12-16: sand is grains, not a s
   (further in blue than red), drawn as a per-channel wrap (soft, cyan-tinged terminator); ice's F0 0.018 on a
   rough GGX lobe, so snow never shines like plastic; that lobe's energy handed out as sparse glints: each
   cell of about 4 pixels in the snow's rest position may hold one ice facet with its own normal drawn from that
-  lobe; it flashes, as a dot of about a pixel, when its normal lies within 5 deg of the half vector (so glints
+  lobe; it flashes, as a dot of one to two pixels, when its normal lies within 10 deg of the half vector (so glints
   come and go as the eye or sun moves, independent from cell to cell; drawing them from the smooth lobe lit whole
-  crests as shards). They carry 8x the lobe's energy (an ice facet mirrors the sun's small disc: about 10x the
+  crests as shards). They carry 32x the lobe's energy (an ice facet mirrors the sun's small disc: about 10x the
   snow round it), capped at 40x a white Lambert surface. Sky light in creases is occluded from the field (4 samples along the normal) with snow's
   multi-bounce fill (Jimenez et al. 2016). Micro-normals and the colour mottle are also looked up in rest position: each particle's
   start place, mapped through an MLS affine fit of its neighbours to every surface brick

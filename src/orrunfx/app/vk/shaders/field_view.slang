@@ -248,12 +248,12 @@ float spark_at(float3 X, float foot, float rate, uint salt = 0u, float cell_mean
 // shards up to 65 px). A pixel-sized cell (4 pixels, rest space, two sizes blended) holds a facet with chance q =
 // GLINT_CELLS * rate / 10^4; its normal is drawn from the snow's own GGX lobe round N with the cell's hash, and it
 // flashes when that normal lies within GLINT_COS of H (the sun's disc blurred by the crystal's own unevenness), as
-// a dot of about a pixel round a hashed point of the cell. The chance of a flash is q * D(H) (N.H) * solid angle,
+// a dot of one to two pixels (one was averaged away by the jittered samples) round a hashed point of the cell. The chance of a flash is q * D(H) (N.H) * solid angle,
 // so a flash returns 1 over it: the lobe's energy on average (less the dot's share of its cell), handed out as
 // rare points, independent from cell to cell. shade_snow scales them by GLINT_GAIN and caps them. ``rate``: the
 // material's glints per m^2 / 10^4 scale (20000 packed: a facet in half the cells).
 static const float GLINT_CELLS = 0.25;
-static const float GLINT_COS = 0.996;  // 5 degrees
+static const float GLINT_COS = 0.985;  // 10 degrees (5 left 7 dots per 100k px, dust not sparkle: round 7)
 float spark_lobe(float3 X, float foot, float rate, float3 N, float3 H, float rough) {
     if (rate <= 0.0) return 1.0;
     float a = max(rough * rough, 1e-3), a2 = a * a, NH = max(dot(N, H), 0.0);
@@ -281,18 +281,18 @@ float spark_lobe(float3 X, float foot, float rate, float3 N, float3 H, float rou
                                                     float((hc >> 20) & 1023u)) / 1024.0) * size;
         float3 d = X - at;
         float r = length(d - N * dot(d, N));  // across the surface
-        out += (j == 0 ? 1.0 - fr : fr) * (1.0 - smoothstep(0.5 * foot, 1.0 * foot, r)) / (q * P);
+        out += (j == 0 ? 1.0 - fr : fr) * (1.0 - smoothstep(0.75 * foot, 1.5 * foot, r)) / (q * P);
     }
     return out;
 }
 
-// micro relief of the material at rest (two octaves, faded by the pixel's footprint so it never shimmers): the
-// normal tilted by the gradient of a height ``depth`` deep at ``scale`` and a third of it
+// micro relief of the material at rest (three octaves, faded by the pixel's footprint so it never shimmers): the
+// normal tilted by the gradient of a height ``depth`` deep at ``scale`` a third and a ninth of it
 float3 micro_normal(float3 N, float3 X, float depth, float scale, float foot) {
     if (depth <= 0.0) return N;
     float3 g = float3(0.0);
     float s = scale, d = depth;
-    for (int o = 0; o < 2; ++o, s *= 0.33, d *= 0.4) {
+    for (int o = 0; o < 3; ++o, s *= 0.33, d *= 0.4) {
         float w = smoothstep(2.0 * foot, 4.0 * foot, s);
         if (w <= 0.0) break;
         float e = 0.25 * s;

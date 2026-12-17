@@ -112,7 +112,7 @@ float3 shade_m(float3 albedo, float rough, float metallic, float3 N, float3 V, f
 // sun's tiny disc: a sub-pixel facet comes out near 10x the snow round it (F * E_sun / sun solid angle * facet
 // area / pixel area, 0.1 mm facets in 1 mm pixels). So glints get GLINT_GAIN over the lobe's energy: the snow's
 // mean brightens by a few percent near the highlight, as snow's forward sheen does.
-static const float GLINT_GAIN = 8.0;
+static const float GLINT_GAIN = 32.0;  // (8 with a 5 deg cone; 10 deg spreads it over 4x the dots)
 float3 shade_snow(float3 albedo, float rough, float f0, float3 wrap, float spark, float3 N, float3 V, float3 L,
                   float3 light_col, float sh, float ao = 1.0) {
     rough = clamp(rough, 0.04, 1.0);
