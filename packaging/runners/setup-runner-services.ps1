@@ -78,13 +78,20 @@ if (-not $admin) {
         if (-not $gr) { Write-Host "$($r.Name): not registered yet"; continue }
         $missing = @($r.Labels.Split(",") | Where-Object { $_ -notin @($gr.labels.name) })
         if ($missing) {
-            @{ labels = $missing } | ConvertTo-Json -Compress |
-                & $Gh api -X POST "repos/$Repo/actions/runners/$($gr.id)/labels" --input - | Out-Null
+            # -f labels[]=x, not JSON piped from PowerShell (its encoding gave GitHub "Problems parsing JSON")
+            $fields = @($missing | ForEach-Object { "-f"; "labels[]=$_" })
+            & $Gh api -X POST "repos/$Repo/actions/runners/$($gr.id)/labels" @fields | Out-Null
             if ($LASTEXITCODE) { throw "gh could not add $($missing -join ',') to $($r.Name)" }
             Write-Host "$($r.Name): added $($missing -join ', ')"
         } else { Write-Host "$($r.Name): labels up to date" }
     }
     if ($LabelsOnly) { Stop-Transcript | Out-Null; exit }
+    if ($Machine -eq "moonhome") {
+        # MoonHome signs in with a PIN only (no account password for a service) and also runs another repo's
+        # runner: its orrun-fx runner starts at sign-in instead (task GitHubRunner-moonhome, docs/CLOUD_GPU.md).
+        Stop-Transcript | Out-Null
+        throw "MoonHome's runner is not a service: see docs/CLOUD_GPU.md 'MoonHome'. Use -LabelsOnly for labels."
+    }
 
     Say "Getting runner tokens from GitHub"
     $tokens = @{}
@@ -141,16 +148,22 @@ $oldTask = "GitHubRunner-obelisk"
 if ($needNew) {
     Say "Stopping the logon-started runner"
     Stop-ScheduledTask -TaskName $oldTask -ErrorAction SilentlyContinue
-    # Every runner process on this PC belongs to these runners; stop them all and wait until they
-    # are gone, or their DLLs stay locked and the folder can't be updated.
+    # Stop only OUR runners' processes (started from our runner folders) and wait until they are gone, or
+    # their DLLs stay locked and the folder can't be updated. Other runners on the PC (another repo's) are
+    # left running (2026-12-17: stopping every Runner.Listener took MoonHome's other runner offline).
     $names = "Runner.Listener", "Runner.Worker", "Runner.PluginHost"
+    $dirs = @($runners | ForEach-Object { $_.Dir.TrimEnd("\") + "\" })
+    function OurRunnerProcs {
+        Get-Process $names -ErrorAction SilentlyContinue | Where-Object {
+            $p = $_.Path; $p -and ($dirs | Where-Object { $p.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }) }
+    }
     for ($i = 0; $i -lt 30; $i++) {
-        $procs = Get-Process $names -ErrorAction SilentlyContinue
+        $procs = OurRunnerProcs
         if (-not $procs) { break }
         $procs | Stop-Process -Force -ErrorAction SilentlyContinue
         Start-Sleep -Seconds 1
     }
-    if (Get-Process $names -ErrorAction SilentlyContinue) { throw "A runner process would not stop." }
+    if (OurRunnerProcs) { throw "A runner process would not stop." }
 }
 
 # 4. Register each runner as a service.
