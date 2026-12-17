@@ -78,10 +78,17 @@ float4 sun_emit4(float4 lam)
     return emit4(la.sun_kind, la.sun_spec.xyz, la.sun_spec.w, 0.0, lam);
 }
 
-float4 env_emit4(float4 lam)
+float4 env_emit4(float4 lam, float3 d)
 {
     LampInfo la = R.g_lamps[0];
-    return emit4(la.env_kind, R.g_env_spec[0].xyz, R.g_env_spec[0].w, 0.0, lam);
+    if (R.g_sky[0].x < 0.5) return emit4(la.env_kind, R.g_env_spec[0].xyz, R.g_env_spec[0].w, 0.0, lam);
+    // the gradient: its three colours' spectra in the same blend (a spectrum's RGB is linear in it)
+    float3 w = sky_weights(d.z);
+    float4 e = float4(0.0);
+    for (int k = 0; k < 3; k++)
+        if (w[k] > 0.0 && R.g_env_spec[1 + k].w > 0.0)
+            e += w[k] * emit4(1, R.g_env_spec[1 + k].xyz, R.g_env_spec[1 + k].w, 0.0, lam);
+    return e;
 }
 
 // XYZ estimate of one hero-wavelength sample: mean over the four of L * cmf / pdf (pdf = 1/470 nm)

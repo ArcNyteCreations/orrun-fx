@@ -461,6 +461,8 @@ class SlangRenderer:
         arrays.update(st_arr)
         arrays.update(self._shell_arrays(scene))
         self._extra(scene, arrays, stores)
+        sky = getattr(scene, "sky", None)  # the world (res.slang sky_rgb): a gradient, or the constant environment
+        arrays["g_sky"] = sky.rows() if sky is not None else np.zeros((4, 4), np.float32)
         self.timings["pack_s"] = time.perf_counter() - t0
         self.nbytes = int(sum(a.nbytes for a in arrays.values()))
         self.np_store = arrays["g_store"]

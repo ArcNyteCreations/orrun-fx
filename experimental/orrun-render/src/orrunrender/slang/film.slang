@@ -497,9 +497,9 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                 if (st == ST_PATH && h.kind == 0)
                 {
 #if FEAT_SPEC
-                    Col c = beta * env_emit4(lam);
+                    Col c = beta * env_emit4(lam, d);
 #else
-                    Col c = beta * fr.env.xyz;
+                    Col c = beta * sky_rgb(d, fr.env.xyz);
 #endif
                     radiance += c;
                     deposit_c(c, lam, bounce, PASS_ENV, la.env_lg, pw_d, pw_g, pix, npix);

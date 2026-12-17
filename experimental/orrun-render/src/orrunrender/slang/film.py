@@ -67,8 +67,9 @@ def empty_arrays() -> dict[str, np.ndarray]:
         "g_vol_dens": np.zeros(1, np.float32), "g_vol_temp": np.zeros(1, np.float32),
         "g_vol_flame": np.zeros(1, np.float32), "g_bb_tab": np.zeros((2, 4), np.float32),
         "g_cmf": np.zeros((2, 4), np.float32), "g_d65": np.zeros(2, np.float32),
-        "g_mat_refl": f4, "g_mat_sss_rc": f4, "g_env_spec": f4, "g_tex_coef": f4, "g_sp": np.zeros((6, 4), np.float32),
+        "g_mat_refl": f4, "g_mat_sss_rc": f4, "g_env_spec": np.zeros((4, 4), np.float32), "g_tex_coef": f4, "g_sp": np.zeros((6, 4), np.float32),
         "g_passes": np.zeros((1, 4), np.float32), "g_lg": np.zeros((1, 4), np.float32),
+        "g_sky": np.zeros((4, 4), np.float32),
     }
 
 
@@ -295,7 +296,14 @@ class FilmRenderer(SlangRenderer):
         if env.max() > 0:
             c, k = sp.emitter_spectrum_params(env)
             lamps["env_kind"] = 1
-            a["g_env_spec"] = np.array([[*c[0], k[0] * sp.d65_norm()]], np.float32)
+            a["g_env_spec"][0] = (*c[0], k[0] * sp.d65_norm())
+        sky = getattr(scene, "sky", None)
+        if sky is not None:  # the gradient's three colours as emitter spectra (spectral.slang env_emit4)
+            for row, rgb in enumerate((sky.zenith, sky.horizon, sky.ground), 1):
+                if max(rgb) > 0:
+                    c, k = sp.emitter_spectrum_params(np.asarray(rgb, np.float64))
+                    a["g_env_spec"][row] = (*c[0], k[0] * sp.d65_norm())
+            lamps["env_kind"] = 1
         _, cmf, d65 = sp.tables()
         a["g_cmf"] = _f4(cmf)
         a["g_d65"] = np.asarray(d65, np.float32)
