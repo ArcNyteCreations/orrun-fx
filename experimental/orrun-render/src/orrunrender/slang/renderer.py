@@ -104,6 +104,7 @@ def _aabb_blas(device, lo: np.ndarray, hi: np.ndarray):
 
 
 MASK_PLAIN, MASK_SHELL = 0x01, 0x02  # field.slang: instances placed by matrix / carried by a shell (FR9)
+TRI_ID = 0xFFFFF  # TLAS entries of the mesh / lamp triangle BLASes (world space, never a field instance)
 
 
 def _tlas(device, blases, mats, mask=0xFF):
@@ -123,7 +124,7 @@ def _tlas_entries(device, entries, mats):
     """TLAS of (instance, level, blas, mask) entries; the instance id carries instance | level << 20."""
     il = device.create_acceleration_structure_instance_list(max(len(entries), 1))
     for j, (k, lvl, blas, mask) in enumerate(entries):
-        il.write(j, tlas_instance(mats[k], k, lvl, blas, mask))
+        il.write(j, tlas_instance(mats[k] if k != TRI_ID else np.eye(4)[:3], k, lvl, blas, mask))
     d = spy.AccelerationStructureBuildDesc({"inputs": [il.build_input_instances()]})
     d.flags = spy.AccelerationStructureBuildFlags.prefer_fast_trace
     return _build(device, d, spy.AccelerationStructureKind.top_level), il
@@ -227,6 +228,9 @@ class SlangRenderer:
         from orrunrender.lights import SOBOL_DIRECTIONS
 
         self._check(scene)
+        if not hasattr(self, "_geo"):  # FilmRenderer converted its scene already
+            self._geo = scene.with_lamp_geometry()  # point/spot/area lamps as one-sided emissive meshes
+            scene = self._geo.scene
         if textures not in ("full", "neural", "auto"):
             raise ValueError(f"textures={textures!r}: one of full, neural, auto")
         if textures == "neural" and not self._ntc_allowed():
@@ -540,21 +544,25 @@ class SlangRenderer:
 
     def _check(self, scene) -> None:
         """Refuse what this core can't render (FilmRenderer takes full scenes)."""
-        if scene.meshes or (scene.gaussians is not None and len(scene.gaussians)):
-            raise ValueError("the Slang FR1 core renders field instances only (meshes: orrunrender.slang.FilmRenderer)")
-        if any(la.kind != "sun" for la in scene.lamps):
-            raise ValueError("the Slang FR1 core has the sun only (lamps: orrunrender.slang.FilmRenderer)")
+        if scene.gaussians is not None and len(scene.gaussians):
+            raise ValueError("the Slang core renders no splats (splats are import/export only)")
+        for f in scene.fields:
+            if scene.materials[f.material].is_emissive:
+                raise ValueError(f"field {f.name}: field surfaces can't be lights yet; use a mesh or a lamp")
         for m in scene.materials:
-            if m.is_emissive or m.subsurface > 0 or m.skin is not None:
-                raise ValueError("the Slang FR1 core has no emissive or subsurface materials (FilmRenderer has)")
+            if m.subsurface > 0 or m.skin is not None:
+                raise ValueError("the Slang FR1 core has no subsurface materials yet (FilmRenderer has)")
         if scene.volumes or any(int(getattr(f, "priority", 0)) > 0 for f in scene.fields):
             raise ValueError("the Slang FR1 core has no volumes or hero instances (FilmRenderer has)")
 
     def _extra(self, scene, arrays: dict, stores: dict) -> None:
-        """Hook: more scene arrays (FilmRenderer). The base binds the film block's empty defaults."""
-        from .film import empty_arrays
+        """Hook: more scene arrays (FilmRenderer). The base binds the film block's defaults plus the triangles,
+        lights and lamps (film.light_arrays: mesh hits, light-tree NEE and lamp crossings in pt.slang)."""
+        from .film import empty_arrays, light_arrays
 
-        arrays.update(empty_arrays())
+        a = empty_arrays()
+        light_arrays(self, scene, self._geo, a)
+        arrays.update(a)
 
     def _accel(self, scene, st_boxes, stores, mats, lv_boxes) -> None:
         """BLAS per store (procedural brick boxes) and per uploaded coarse level, TLAS over the field instances.
@@ -582,6 +590,15 @@ class SlangRenderer:
             for lvl in range(1, 9):
                 if (si, lvl) in lv_blas:
                     entries.append((k, lvl, lv_blas[(si, lvl)], 1 << min(1 + lvl, 7)))
+        # mesh triangles (opaque: field_plain commits them) and lamp triangles (non-opaque: noted, never committed)
+        from .film import _tri_blas
+
+        verts, tris = self._tri
+        for lo_t, hi_t, opaque in ((0, self.lamp_base, True), (self.lamp_base, len(tris), False)):
+            if hi_t > lo_t:
+                b, bufs = _tri_blas(dev, verts, tris[lo_t:hi_t], opaque=opaque)
+                entries.append((TRI_ID, 0, b, MASK_PLAIN))
+                self.keep += [b] + bufs
         if entries:
             self.tlas, il = _tlas_entries(dev, entries, mats)
         else:  # strands only: a masked-off dummy instance keeps the binding valid
@@ -777,6 +794,7 @@ class SlangRenderer:
             f["sun_dir"] = spy.float4(*map(float, sun["dir"]), float(sun["cos"]))
             f["sun_rgb"] = spy.float4(*map(float, sun["rgb"]), float(sun["pdf"]))
             f["sun_on"] = 1
+            f["p_sun"] = 0.5 if getattr(self, "n_lights", 0) > 0 else 1.0  # as film mode's LampInfo.p_sun
         return f
 
     def _fill(self, cur) -> None:

@@ -16,6 +16,7 @@ import sampler;
 import rt;
 import strands;
 import hair;
+import lights;
 
 static const float RAY_EPS = 1.0e-4;
 
@@ -40,38 +41,59 @@ struct Frame
 
 uniform ConstantBuffer<Frame> g_frame;
 
-// --- lights: the sun (render.py: sample_cone, sample_lamp's sun branch, sun_mis) ------------------------------
-struct LampSample
-{
-    float3 o;
-    float3 wi;
-    float dist;
-    float pdf;
-};
+// --- lights: the sun (render.py: sample_cone, sample_lamp's sun branch, sun_mis) and, with lights.slang, the
+// emissive triangles (scene meshes and the point/spot/area lamps as one-sided meshes: Scene.with_lamp_geometry)
+// down the light tree. With no emissive triangle, NEE always picks the sun (p_sun = 1), as the FR1 core always did.
 
-// The scene has no emissive triangles, so with the sun on, NEE always picks it (p_sun = 1).
-LampSample sample_sun(float4 ul, float3 origin, float3 back, float3 n_side)
+// The sun's cone sampled with chance p of picking it (pdf includes p)
+LampSample sun_dir_sample(float2 u, float3 origin, float3 back, float3 n_side, float p)
 {
     LampSample ls;
     ls.o = origin;
     ls.wi = float3(0.0, 0.0, 1.0);
     ls.dist = 0.0;
     ls.pdf = 0.0;
+    ls.m = -1;
+    ls.f = 1.0;
     if (g_frame.sun_on == 0) return ls;
-    float ps = g_frame.p_sun;
-    if (!(ul.z < ps)) return ls;
-    float3 wi = sample_cone(g_frame.sun_dir.xyz, g_frame.sun_dir.w, ul.x, ul.y);
+    float3 wi = sample_cone(g_frame.sun_dir.xyz, g_frame.sun_dir.w, u.x, u.y);
     if (dot(wi, n_side) < 0.0) ls.o = back;
     ls.wi = wi;
     ls.dist = 1.0e20;
-    ls.pdf = ps * g_frame.sun_rgb.w;
+    ls.pdf = p * g_frame.sun_rgb.w;
     return ls;
 }
 
-float sun_mis(int bounce, float pdf_bsdf)
+// One next-event sample: the sun (chance p_sun) or an emissive triangle picked at (origin, n_pick).
+LampSample sample_light(float4 ul, float3 origin, float3 back, float3 n_side, float3 n_pick)
+{
+    float ps = g_frame.sun_on != 0 ? g_frame.p_sun : 0.0;
+    LampSample ls;
+    if (ul.z < ps)
+        ls = sun_dir_sample(ul.xy, origin, back, n_side, ps);
+    else
+        ls = sample_tri_light(ul.xy, min((ul.z - ps) / (1.0 - ps), 0.99999994), 1.0 - ps, origin, back, n_side, n_pick);
+    return ls;
+}
+
+float3 light_le(LampSample ls)
+{
+    if (ls.m < 0) return g_frame.sun_rgb.xyz;
+    return R.g_mat_emit[ls.m].xyz * ls.f;
+}
+
+float rt_sun_mis(int bounce, float pdf_bsdf)
 {
     if (bounce == 0) return 1.0;
     float pl = g_frame.p_sun * g_frame.sun_rgb.w;
+    return pdf_bsdf * pdf_bsdf / (pdf_bsdf * pdf_bsdf + pl * pl);
+}
+
+// MIS weight of a BSDF ray that reached emissive triangle li (power heuristic against its NEE pdf)
+float tri_mis(float3 o, float3 n_prev, int li, float t, float cos_l, float pdf_bsdf)
+{
+    float ps = g_frame.sun_on != 0 ? g_frame.p_sun : 0.0;
+    float pl = (1.0 - ps) * light_pmf(o, n_prev, li, R.g_lamps[0].n_lights) / R.g_tri_area[li] * t * t / max(cos_l, 1.0e-8);
     return pdf_bsdf * pdf_bsdf / (pdf_bsdf * pdf_bsdf + pl * pl);
 }
 
@@ -82,7 +104,8 @@ float transmittance(float3 o, float3 d, float dist, int skip)
     return strand_blocks(o, d, dist, skip) ? 0.0 : 1.0;
 }
 
-// render.py's trace() for fields and strands: kind 0 miss, 3 field, 4 strand
+// render.py's trace() for fields, mesh triangles and strands: kind 0 miss, 1 triangle, 3 field, 4 strand.
+// lamps = 1: also the nearest point/spot/area lamp triangle the ray crosses before its hit (lamp, -1 none)
 struct Hit
 {
     int kind;
@@ -90,13 +113,17 @@ struct Hit
     float eps;    // how far new rays leave the surface: RAY_EPS, a fine field's 0.05 cell, 0 on a strand
     FieldHit fh;
     StrandHit sh;
+    int lamp;     // global triangle row of the lamp crossed (-1: none) ...
+    float lamp_t; // ... at this distance
 };
 
-Hit trace(float3 o, float3 d, int skip)
+Hit trace(float3 o, float3 d, int skip, int lamps = 0)
 {
     Hit h;
+    s_see_lamps = lamps;
     h.fh = field_trace(o, d, skip >= 0 ? 0.0 : RAY_EPS, 1.0e30);
-    h.kind = h.fh.inst >= 0 ? 3 : 0;
+    s_see_lamps = 0;
+    h.kind = h.fh.inst >= 0 ? 3 : (h.fh.tri >= 0 ? 1 : 0);
     h.t = h.fh.t;
     h.eps = h.kind == 3 ? min(RAY_EPS, R.g_inst[h.fh.inst].eps) : RAY_EPS;
     h.sh = strand_trace(o, d, h.t, skip);
@@ -106,7 +133,30 @@ Hit trace(float3 o, float3 d, int skip)
         h.t = h.sh.t;
         h.eps = 0.0;
     }
+    h.lamp = -1;
+    h.lamp_t = h.t;
+    if (lamps == 1 && s_lamp_prim >= 0 && (h.kind == 0 || s_lamp_t < h.t))
+    {
+        h.lamp = s_lamp_prim + R.g_lamps[0].lamp_base;
+        h.lamp_t = s_lamp_t;
+    }
     return h;
+}
+
+// Direct light from emissive triangles and lamps at a Lambert point (irradiance / pi, cos-weighted, shadowed):
+// one light-tree sample, all of its weight (the caller's path ends there, so no BSDF ray can meet the light).
+float3 tri_direct(float4 ul, float3 origin, float3 n)
+{
+    float3 c = float3(0.0);
+    if (R.g_lamps[0].n_lights == 0) return c;
+    LampSample ls = sample_tri_light(ul.xy, ul.w, 1.0, origin, origin, float3(0.0), n);
+    float cos_x = dot(n, ls.wi);
+    if (ls.pdf > 0.0 && cos_x > 0.0)
+    {
+        float tr = transmittance(ls.o, ls.wi, ls.dist * (1.0 - 1.0e-4), -1);
+        c = light_le(ls) * (cos_x / PI * tr / ls.pdf);
+    }
+    return c;
 }
 
 // --- the path loop --------------------------------------------------------------------------------------------
@@ -142,19 +192,30 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
         float3 radiance = float3(0.0);
         float pdf_bsdf = 0.0;
         int skip = -1;
+        float3 n_prev = float3(0.0);  // the normal the last vertex picked lights with (MIS of lamps the BSDF ray meets)
         for (int bounce = 0; bounce < fr.max_bounces + 2; bounce++)
         {
-            Hit hh = trace(o, d, skip);
+            Hit hh = trace(o, d, skip, bounce > 0 && R.g_lamps[0].n_lamp_tris > 0 ? 1 : 0);
             FieldHit h = hh.fh;
             rng = rand_pcg(rng);  // render.py's trace() takes wp.randi(rng) (splat coverage): keep the streams aligned
             float4 ul = sample4(si, stream_seed(pix, fr.seed, 1 + 2 * bounce));
             float4 ub = sample4(si, stream_seed(pix, fr.seed, 2 + 2 * bounce));
+            if (hh.lamp >= 0)  // a point/spot/area lamp crossed on the way (not by camera rays, as film mode)
+            {
+                float3 ln = tri_normal(hh.lamp);
+                if (dot(ln, d) < 0.0)
+                {
+                    int lm = R.g_tris[hh.lamp].w;
+                    radiance += beta * R.g_mat_emit[lm].xyz * spot_factor(lm, o)
+                                * tri_mis(o, n_prev, hh.lamp, hh.lamp_t, abs(dot(ln, d)), pdf_bsdf);
+                }
+            }
             if (hh.kind == 0)
             {
                 if (bounce == 0 && s == 0) gbuffer_write(pix, o + d * 1.0e6, float3(0.0), float3(1.0), -1);
                 radiance += beta * env;
                 if (fr.sun_on != 0 && bounce > 0 && dot(d, fr.sun_dir.xyz) >= fr.sun_dir.w)
-                    radiance += beta * sun_rgb * sun_mis(bounce, pdf_bsdf);
+                    radiance += beta * sun_rgb * rt_sun_mis(bounce, pdf_bsdf);
                 break;
             }
             float3 x = o + hh.t * d;
@@ -171,7 +232,7 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                 float4 hp = R.g_st_hair[ci];
                 float4 hq = R.g_st_hair2[ci];
                 HairFrame hf = hair_frame(sh.tangent, n, -d, cov, float4(hp.x, hp.y, hp.z, hp.x), hp.w, hq.z);
-                LampSample ls = sample_sun(ul, x, x, float3(0.0));
+                LampSample ls = sample_light(ul, x, x, float3(0.0), float3(0.0));
                 if (ls.pdf > 0.0)
                 {
                     float tr = transmittance(ls.o, ls.wi, ls.dist * (1.0 - 1.0e-4), cur_skip);
@@ -180,7 +241,7 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                         rng = rand_pcg(rng);
                         float4 fv = hair_eval(hf, ls.wi, rng);
                         float w = ls.pdf * ls.pdf / (ls.pdf * ls.pdf + 1.0);
-                        radiance += beta * fv.xyz * sun_rgb * (tr * w / ls.pdf);
+                        radiance += beta * fv.xyz * light_le(ls) * (tr * w / ls.pdf);
                     }
                 }
                 rng = rand_pcg(rng);
@@ -188,6 +249,7 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                 if (hs.ok == 0) break;
                 beta = beta * hs.w.xyz;
                 pdf_bsdf = 1.0;
+                n_prev = float3(0.0);
                 if (bounce >= 3)
                 {
                     float p = min(max(beta.x, max(beta.y, beta.z)), 0.95);
@@ -200,25 +262,51 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                 continue;
             }
             skip = -1;
-            // FR5: rays after the first hit keep its footprint, and its level for that instance
-            if (s_lod.x > 0.0 || s_lod.y > 0.0) s_lod = float4(s_lod.x + s_lod.y * hh.t, 0.0, s_lod.z, float(h.inst * 64 + h.lvl));
+            bool tri = hh.kind == 1;
+            int m;
+            FieldShade fs;
+            float3 ng_hit;
+            float3 nsm;
+            if (tri)
+            {
+                // a scene mesh triangle: its winding normal for shading too (film mode's meshes), no tiles
+                m = R.g_tris[h.tri].w;
+                fs.ok = 0;
+                fs.inst = -1;
+                ng_hit = tri_normal(h.tri);
+                nsm = ng_hit;
+                float3 le = R.g_mat_emit[m].xyz;
+                if (le.x + le.y + le.z > 0.0)
+                {
+                    float w = 1.0;
+                    if (bounce > 0) w = tri_mis(o, n_prev, h.tri, hh.t, abs(dot(ng_hit, d)), pdf_bsdf);
+                    radiance += beta * le * w;
+                }
+            }
+            else
+            {
+                // FR5: rays after the first hit keep its footprint, and its level for that instance
+                if (s_lod.x > 0.0 || s_lod.y > 0.0) s_lod = float4(s_lod.x + s_lod.y * hh.t, 0.0, s_lod.z, float(h.inst * 64 + h.lvl));
+                m = R.g_inst[h.inst].mat;
+                fs = field_shade_nm(h.inst, h.b, h.p, h.nl, h.normal, h.nm);
+                ng_hit = h.ng;
+                nsm = h.normal;
+            }
             float eps = hh.eps;
-            int m = R.g_inst[h.inst].mat;
-            FieldShade fs = field_shade_nm(h.inst, h.b, h.p, h.nl, h.normal, h.nm);
             float3 albedo = shade_colour(fs, R.g_mat_albedo[m].xyz);
             if (bounce == fr.max_bounces + 1) break;
             // FR3: leave on the side of the surface hit; shade with the smooth or tile normal
-            bool flip = dot(h.ng, d) > 0.0;
-            float3 ng = flip ? -h.ng : h.ng;
-            float3 ns = fs.ok == 1 ? fs.n : h.normal;
+            bool flip = dot(ng_hit, d) > 0.0;
+            float3 ng = flip ? -ng_hit : ng_hit;
+            float3 ns = fs.ok == 1 ? fs.n : nsm;
             if (flip) ns = -ns;
             float3 n = valid_shading_normal(ng, -d, ns);
             float3 origin = x + ng * eps;
             int pid = R.g_mat_pidx[m];
             // FR4 real-time frame (RT.on): the G-buffer at the first hit; past it, a diffuse-enough surface gives
             // its cached light and the path ends (glossy, metal and glass trace on, so reflections stay exact)
-            if (bounce == 0 && s == 0) gbuffer_write(pix, x, n, albedo, h.inst, h.lvl);
-            if (bounce >= 1 && RT.on == 1)
+            if (bounce == 0 && s == 0) gbuffer_write(pix, x, n, albedo, tri ? -1 : h.inst, tri ? 0 : h.lvl);
+            if (bounce >= 1 && RT.on == 1 && !tri)
             {
                 float3 dif = albedo;
                 bool diffuse = true;
@@ -245,10 +333,10 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                     pm.roughness = rmv.x;
                     pm.metallic = rmv.y;
                 }
-                int back = dot(h.normal, d) > 0.0 ? 1 : 0;
+                int back = dot(nsm, d) > 0.0 ? 1 : 0;
                 Closures cl = closures_setup(pm, c4(albedo), R.g_p_spec[pid], R.g_p_coat[pid], R.g_p_sheen[pid], 0.0, n, -d, back);
                 float3 n_pick = pm.transmission > 0.0 ? float3(0.0) : n;
-                LampSample ls = sample_sun(ul, origin, x - ng * eps, ng);
+                LampSample ls = sample_light(ul, origin, x - ng * eps, ng, n_pick);
                 if (ls.pdf > 0.0)
                 {
                     BsdfEval ev = closures_eval(cl, ls.wi);
@@ -258,7 +346,7 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                         if (tr > 0.0)
                         {
                             float w = ls.pdf * ls.pdf / (ls.pdf * ls.pdf + ev.pdf * ev.pdf);
-                            radiance += beta * ev.f.xyz * sun_rgb * (tr * w / ls.pdf);
+                            radiance += beta * ev.f.xyz * light_le(ls) * (tr * w / ls.pdf);
                         }
                     }
                 }
@@ -270,8 +358,9 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                     if (R.g_ao == 1) beta = beta * shade_occlusion(fs);
                 }
                 beta = beta * bs.w.xyz;
-                if (bs.sss == 1) break;  // no subsurface on fields here (FR6)
+                if (bs.sss == 1) break;  // no subsurface here yet
                 pdf_bsdf = bs.pdf;
+                n_prev = n_pick;
                 if (bounce >= 3)
                 {
                     float p = min(max(beta.x, max(beta.y, beta.z)), 0.95);
@@ -283,8 +372,9 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                 continue;
             }
             // FR4 (N3c) glued ratio estimator at the camera's hit: direct light = the cache's shadowed / unshadowed
-            // ratio here x a few unshadowed sun samples (no shadow ray), plus the cached indirect light; the path ends
-            if (bounce == 0 && RT.on == 1)
+            // ratio here x a few unshadowed sun samples (no shadow ray), plus the cached indirect light; the path ends.
+            // Emissive triangles and lamps: one light-tree sample with its shadow ray (the path ends: no MIS).
+            if (bounce == 0 && RT.on == 1 && !tri)
             {
                 FieldRead cr = camera_read(h.inst, h.b, h.p, h.nl, h.ng, d);
                 if (cr.w > 0.0)
@@ -293,9 +383,8 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                     float3 cd = float3(0.0);
                     for (int kk = 0; kk < RATIO_SAMPLES; kk++)
                     {
-                        float4 ulk = float4(frac(ul.x + float(kk) * 0.7548777), frac(ul.y + float(kk) * 0.5698403),
-                                            frac(ul.z + float(kk) * 0.6180340), ul.w);
-                        LampSample lk = sample_sun(ulk, origin, origin, float3(0.0));
+                        float2 ulk = float2(frac(ul.x + float(kk) * 0.7548777), frac(ul.y + float(kk) * 0.5698403));
+                        LampSample lk = sun_dir_sample(ulk, origin, origin, float3(0.0), 1.0);
                         float ck = dot(n, lk.wi);
                         if (lk.pdf > 0.0 && ck > 0.0)
                         {
@@ -305,11 +394,12 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                         }
                     }
                     radiance += beta * albedo * (cd * (ratio / float(RATIO_SAMPLES)) + cr.ei * INV_PI);
+                    radiance += beta * albedo * tri_direct(ul, origin, n);
                     break;
                 }
             }
-            // Lambert: next-event estimation on the sun, then a cosine-sampled bounce (f cos / pdf = albedo)
-            LampSample ls = sample_sun(ul, origin, origin, float3(0.0));
+            // Lambert: next-event estimation, then a cosine-sampled bounce (f cos / pdf = albedo)
+            LampSample ls = sample_light(ul, origin, origin, float3(0.0), n);
             float cos_x = dot(n, ls.wi);
             if (ls.pdf > 0.0 && cos_x > 0.0)
             {
@@ -318,12 +408,13 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                 {
                     float pdf_b = cos_x / PI;
                     float w = ls.pdf * ls.pdf / (ls.pdf * ls.pdf + pdf_b * pdf_b);
-                    radiance += beta * albedo * sun_rgb * (cos_x / PI * tr * w / ls.pdf);
+                    radiance += beta * albedo * light_le(ls) * (cos_x / PI * tr * w / ls.pdf);
                 }
             }
             float3 nd = onb_cosine(n, ub.x, ub.y);
             if (dot(nd, ng) <= 0.0) break;
             pdf_bsdf = max(dot(n, nd), 1.0e-8) / PI;
+            n_prev = n;
             beta = beta * albedo;
             if (fs.ok == 1 && R.g_ao == 1) beta = beta * shade_occlusion(fs);
             if (bounce >= 3)
