@@ -449,6 +449,28 @@ def test_film_sliced_dispatches_match_one_submission():
     assert big._slice == (32 * 32, 4)
 
 
+def test_film_guides_from_its_own_samples_match_the_first_hit_pass():
+    """guides=True: the film samples' own first hits make the denoiser's guides (the preview needs no first-hit
+    program); they match aov.denoise_features' (other sample positions, so only to noise) and clear with the frame."""
+    from orrunrender.bench import scenes as S
+    from orrunrender.slang import FilmRenderer
+    from orrunrender.slang.aov import denoise_features
+
+    r = FilmRenderer(S.cornell(48, 48, 4), "vulkan", guides=True)
+    try:
+        r.render(32, seed=1, _image=False)
+        alb, nrm = r.guides()
+        ref_a, ref_n = denoise_features(r, 32)
+        assert alb.shape == nrm.shape == (48, 48, 3)
+        assert np.abs(alb - ref_a).mean() < 0.02 and abs(float(alb.mean() - ref_a.mean())) < 0.01
+        assert np.abs(nrm - ref_n).mean() < 0.03
+        r.reset()
+        r.render(1, seed=2, _image=False)
+        assert np.isclose(np.asarray(r.guides()[0]).mean(), alb.mean(), rtol=0.1)  # a fresh mean, not a sum
+    finally:
+        r.close()
+
+
 def test_film_denoised_with_oidn_is_nearer_the_converged_picture():
     """Film mode's denoiser (Open Image Denoise, the ``oidn`` component; CI installs it): 4 spp denoised is much
     nearer a 256 spp render than 4 spp raw, keeps the mean (no energy lost), and its guides are sane."""

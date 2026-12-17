@@ -289,6 +289,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
     int px = pix % width;
     int py = pix / width;
     int npix = width * height * R.g_use_passes;
+    int gpix = width * height;  // the guides' normal half (R.g_guide)
     float aspect = float(height) / float(width);
     float tan_half = fr.cam_pos.w;
     LampInfo la = R.g_lamps[0];
@@ -568,6 +569,19 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                     origin = x + ng * RAY_EPS;
                     force_sss = 0;
                     st = ST_SSS_IN;
+#if !FEAT_SPEC
+                    int guide = bounce == 0 ? R.g_use_guides : 0;  // the denoiser's guides (film.py guides=True)
+#if FEAT_MAT
+                    if (guide != 0 && R.g_mat_pidx[m] < 0) guide = 2;
+#else
+                    if (guide != 0) guide = 2;
+#endif
+                    if (guide == 2)
+                    {
+                        R.g_guide[pix] = R.g_guide[pix] + float4(albedo, 1.0);
+                        R.g_guide[gpix + pix] = R.g_guide[gpix + pix] + float4(n, 0.0);
+                    }
+#endif
 #if FEAT_MAT
                     int pid = R.g_mat_pidx[m];
                     if (pid >= 0)
@@ -587,6 +601,13 @@ void film_main(uint3 tid: SV_DispatchThreadID)
 #else
                         cl = closures_setup(pm, c4(albedo), R.g_p_spec[pid], R.g_p_coat[pid], R.g_p_sheen[pid], sssw, n,
                                             -d, back);
+#endif
+#if !FEAT_SPEC
+                        if (guide != 0)
+                        {
+                            R.g_guide[pix] = R.g_guide[pix] + float4(cl.col_d.xyz + cl.col_g.xyz + cl.col_t.xyz, 1.0);
+                            R.g_guide[gpix + pix] = R.g_guide[gpix + pix] + float4(n, 0.0);
+                        }
 #endif
                         cl.thin = thin_hit;
                         n_pick = pm.transmission > 0.0 ? float3(0.0) : n;
