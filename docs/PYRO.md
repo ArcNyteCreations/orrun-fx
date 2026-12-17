@@ -83,6 +83,10 @@ the paper and its MIT reference code in `gas/vk.py` `_step_flow_map` / `_fm_rein
   stored velocities (RK4 on the backward map and its Jacobian `T`, quadratic B-spline velocities and gradients) and
   the velocity becomes the covector pullback `T^T u0(psi)` plus the forces carried the same way (the paper's
   Eq. 8 path integral, trapezoid per step: buoyancy, sources, confinement and the Deardorff term all enter here).
+  The path integral also carries the gauge term `grad(|u|^2 / 2)`: `T^T u0(psi)` solves the impulse equation,
+  which differs from Euler's by that gradient. The projection could remove it in a closed box, but not where an
+  open side holds the pressure at 0: without it a plume leaving the top of its box got 14 m/s of sideways
+  velocity, and even a uniform stream lost 8% at the sides (with it, 0.01%).
   One BFECC round on the forward map, clamped to the neighbours' range, halves the pullback's error; then one
   more pressure projection.
 - A cycle needs one fixed step: when the frame's step size changes, the cycle closes early at the old one.
@@ -95,11 +99,14 @@ a) - 0.558)` within 10%, with circulation, radius and core size measured from th
 energy kept per ring radius travelled is the numerical-viscosity measure; two coaxial rings must leapfrog at least
 3 times in flow-map mode (MacCormack's count recorded). On lavapipe (CI, `tests/gas/test_ring_gate.py`):
 
-| Run | R/dx | Speed / Saffman | Energy kept per radius | Leapfrog passes |
-|---|---|---|---|---|
-| MacCormack | 8 | 0.977 | 0.58 | RESULT_MC8 |
-| flow maps | 8 | 0.963 | 0.90 | RESULT_FM8 |
-| flow maps | 16 | 0.985 | 0.98 | - |
+| Run | R/dx | Speed / Saffman | Energy kept per radius |
+|---|---|---|---|
+| MacCormack | 8 | 0.977 | 0.58 |
+| flow maps | 8 | 0.963 | 0.90 |
+| flow maps | 16 | 0.985 | 0.98 |
+
+At R/dx 8 the cores (a = 1.6 dx) blur while one ring passes through the other, so leapfrogging is judged at R/dx
+16 only, in a box that moves with the pair (a wind of -1.6 ring speeds).
 
 The 4090 gate (`python -m orrunfx.gas.ring_gate --full`: speed at R/dx 24, leapfrogging at R/dx 16) and the plume
 gate with flow maps run from `src/orrunfx/gas/flow_map_gate_gpu.py`: RESULT_4090.

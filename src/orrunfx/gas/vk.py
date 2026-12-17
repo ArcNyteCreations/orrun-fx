@@ -747,8 +747,9 @@ class VkGasSolver:
 
     def _fm_reinit(self) -> dict:
         """End a flow-map cycle: carry the cycle's start velocity u0 through the backward map of its m steps
-        (covector pullback, forces carried along), correct it once with the forward map (BFECC, clamped), project,
-        and start a new cycle. Scratch: u2 v2 w2 (pullback), cx cy cz (error), tmp_a b c (carried forces)."""
+        (covector pullback; forces and the gauge term grad |u|^2/2 carried along, so the projection is left only
+        the real pressure, which is 0 at open sides), correct it once with the forward map (BFECC, clamped),
+        project, and start a new cycle. Scratch: u2 v2 w2 (pullback), cx cy cz (error), tmp_a b c (carried forces)."""
         g, n, m = self.grid, self.grid.threads, self._fm_k
         self._fm_k = 0
         if m == 0 or n == 0:

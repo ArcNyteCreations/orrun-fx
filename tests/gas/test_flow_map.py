@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Flow-map air motion on the simkit gas engine (Leapfrog Flow Maps; gas/vk.py _step_flow_map, gas.slang
-gas_fm_pull): a uniform stream behaves as MacCormack's does, forces carried along the map add up to what
+gas_fm_pull): a uniform stream stays uniform, forces carried along the map add up to what
 stepping them adds, the projected result stays divergence free, and a change of step size closes the cycle."""
 
 from __future__ import annotations
@@ -32,25 +32,22 @@ def _solver(advection="flow_map", buoyancy=0.0):
 INNER = (slice(4, -4),) * 3  # away from the open sides, where the air outside the box is still
 
 
-def test_a_uniform_stream_matches_maccormack_and_stays_divergence_free():
-    """A uniform stream through an open box (the still air outside slows it at the sides, the same for both): after
-    two cycles the flow-map velocity matches MacCormack's within 8% (the most near the sides: the B-spline reads
-    reach a voxel further into the still air) and stays divergence free."""
-    out = {}
-    for adv in ("flow_map", "maccormack"):
-        s = _solver(adv)
-        try:
-            g = s.grid
-            g.set_dense("u", np.full(g.shape, 0.3, np.float32))
-            for _ in range(2 * 5):
-                s.step(1 / 48)
-            assert s._fm_k == 0
-            out[adv] = [g.dense(c)[INNER] for c in "uvw"]
-            assert np.abs(s.divergence()).max() < 1e-3
-        finally:
-            s.close()
-    for a, b in zip(out["flow_map"], out["maccormack"], strict=True):
-        assert np.abs(a - b).max() < 0.08 * 0.3
+def test_a_uniform_stream_stays_uniform_and_divergence_free():
+    """A uniform stream through an open box stays uniform through two cycles (the pullback carries the gauge term
+    grad |u|^2/2 itself, so the open sides' zero pressure leaves it alone; MacCormack loses ~8% at the sides here)."""
+    s = _solver()
+    try:
+        g = s.grid
+        g.set_dense("u", np.full(g.shape, 0.3, np.float32))
+        for _ in range(2 * 5):
+            s.step(1 / 48)
+        assert s._fm_k == 0
+        assert g.dense("u")[INNER] == pytest.approx(0.3, abs=1e-3)
+        for c in "vw":
+            assert np.abs(g.dense(c)[INNER]).max() < 1e-3
+        assert np.abs(s.divergence()).max() < 1e-3
+    finally:
+        s.close()
 
 
 def test_forces_along_the_map_add_up_like_stepped_forces():
