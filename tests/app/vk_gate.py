@@ -164,20 +164,27 @@ def main(out: Path) -> int:
             shot("field-rendered")
             # the film preview: the still view refines into film mode's denoised picture (its own process)
             vp.set_film_preview(True)
-            t0, info = time.perf_counter(), None
-            while time.perf_counter() - t0 < 180.0:
-                vp.request_frame()
-                pump(0.05)
-                app.processEvents()
-                r = getattr(vp, "_rendered", None)
-                info = getattr(r, "info", None)
-                if info is not None and info.film_spp >= 8:
-                    break
-            sv = getattr(getattr(vp, "_rendered", None), "sv", None)
-            film = getattr(sv, "film", None)
-            rep["film_preview"] = {"spp": getattr(info, "film_spp", 0), "s": round(time.perf_counter() - t0, 1),
-                                   "status": getattr(film, "status", "none")}
+            t0 = time.perf_counter()
+
+            def refine(spp: int, budget: float) -> dict:
+                info = None
+                while time.perf_counter() - t0 < budget:
+                    vp.request_frame()
+                    pump(0.05)
+                    app.processEvents()
+                    info = getattr(getattr(vp, "_rendered", None), "info", None)
+                    if info is not None and info.film_spp >= spp:
+                        break
+                sv = getattr(getattr(vp, "_rendered", None), "sv", None)
+                film = getattr(sv, "film", None)
+                return {"spp": getattr(info, "film_spp", 0), "s": round(time.perf_counter() - t0, 1),
+                        "status": getattr(film, "status", "none")}
+
+            rep["film_preview"] = refine(8, 180.0)
             shot("field-film")
+            # a later, cleaner step of the same preview for the owner's review (no gate on it)
+            rep["film_preview"]["later"] = refine(64, float(rep["film_preview"]["s"]) + 90.0)
+            shot("field-film-later")
         else:
             rep["rendered"] = {"error": "Rendered not offered"}
     else:
