@@ -29,7 +29,7 @@ DEPTH = 0.6  # spacings
 DEFAULTS = {k: getattr(S, k) for k in ("KERNEL_RADIUS", "SMOOTH", "STRETCH", "NEIGHBOURS")}
 
 
-def pits(core, size, sp, radius, lo, hi):
+def pits(core, p, size, sp, radius, lo, hi):
     ps = S.ParticleSurface(core, (0, 0, 0), size, sp, radius=radius)
     ps.build_grid()
     step = sp / 2
@@ -53,14 +53,17 @@ def pits(core, size, sp, radius, lo, hi):
     top = ndimage.binary_erosion(inside, iterations=r)
     pit = (closed - hg > DEPTH * sp) & top
     n = ndimage.label(pit)[1]
-    return 100.0 * pit.sum() / max(top.sum(), 1), n / max(top.sum() * step * step, 1e-9)
+    # particles near the top whose render grains (GRAIN_SPREAD round each) would poke through the skin
+    ph = ps.distance(p)
+    near = ph > -3.0 * sp
+    out = 100.0 * float((ph[near] > -0.75 * sp).mean()) if near.any() else 0.0
+    return 100.0 * pit.sum() / max(top.sum(), 1), n / max(top.sum() * step * step, 1e-9), out
 
 
 def main():
     dx = float(sys.argv[1]) if len(sys.argv) > 1 else 0.01
-    variants = sys.argv[2:] or ["radius=1.0", "radius=1.0,KERNEL_RADIUS=3.0", "radius=0.7,KERNEL_RADIUS=3.0",
-                                "radius=1.0,KERNEL_RADIUS=4.0", "radius=0.7,KERNEL_RADIUS=4.0", "radius=1.0,KERNEL_RADIUS=5.0",
-                                "radius=1.0,KERNEL_RADIUS=4.0,STRETCH=2.0"]
+    variants = sys.argv[2:] or ["radius=1.0", "radius=1.0,KERNEL_RADIUS=4.0", "radius=1.5,KERNEL_RADIUS=4.0",
+                                "radius=2.0,KERNEL_RADIUS=4.0", "radius=2.5,KERNEL_RADIUS=4.0", "radius=1.5,KERNEL_RADIUS=3.0"]
     side, h = 0.4, 0.3
     W = 4 * side
     size = (W, W, side + 0.3)
@@ -80,8 +83,8 @@ def main():
         for k, v in DEFAULTS.items():
             setattr(S, k, type(v)(float(kw.get(k, v))))
         t1 = time.time()
-        area, per = pits(core, size, sp, float(kw.get("radius", 1.0)), lo, hi)
-        print(f"SNOW_PITS {spec}: pitted {area:.2f}% of the top, {per:.0f} pits/m2 ({time.time() - t1:.1f} s)", flush=True)
+        area, per, out = pits(core, p, size, sp, float(kw.get("radius", 1.0)), lo, hi)
+        print(f"SNOW_PITS {spec}: pitted {area:.2f}% of the top, {per:.0f} pits/m2, {out:.1f}% of the top particles under 0.75 spacing of skin ({time.time() - t1:.1f} s)", flush=True)
     core.close()
 
 
