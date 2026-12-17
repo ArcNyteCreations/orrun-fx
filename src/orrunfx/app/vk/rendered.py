@@ -23,6 +23,7 @@ the Vulkan viewport is the app's view.
 from __future__ import annotations
 
 import math
+import sys
 
 import numpy as np
 
@@ -258,6 +259,19 @@ def bake_main(argv: list[str]) -> int:
     return 0
 
 
+def film_command() -> list[str]:
+    """The film preview's worker process: the app's own entry (components active; works frozen)."""
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "--filmpreview"]
+    return [sys.executable, "-m", "orrunfx.app", "--filmpreview"]
+
+
+def film_worker_main() -> int:
+    from orrunrender.slang.film_preview import serve
+
+    return serve()
+
+
 def can_bake() -> bool:
     """Background neural bakes and the film preview run on hardware GPUs only (lavapipe: hours a store, minutes a
     film sample)."""
@@ -358,7 +372,8 @@ class RenderedView:
             if self.sv is not None:
                 self.sv.close()
             self.sv = None  # the old renderer's GPU memory goes before the new one's
-            film = self.film_preview and can_bake()  # film mode on lavapipe: minutes a sample, no preview
+            # film mode on lavapipe takes minutes a sample: hardware GPUs only
+            film = {"command": film_command()} if self.film_preview and can_bake() else False
             self.sv = SlangViewport(sc, device=self.dev, warm=4, exposure=float(getattr(look, "exposure", 0.0)),
                                     renderer_kw=kw, film_preview=film)
             self.key = key

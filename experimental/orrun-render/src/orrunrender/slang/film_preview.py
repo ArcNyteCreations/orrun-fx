@@ -1,15 +1,25 @@
 """Progressive film preview: while a view stays still, film mode (``FilmRenderer``) renders it sample after sample
-on a worker thread and Open Image Denoise cleans each step, so a still view sharpens from a denoised first sample
+in a worker process and Open Image Denoise cleans each step, so a still view sharpens from a denoised first sample
 to the final look (as Cycles' viewport with denoising). The viewport shows ``latest(camera)`` once there is one and
 goes back to its real-time frames when the camera moves (the worker drops the half-done sample within a slice).
 
-The worker owns its own GPU device: SlangPy devices are not shared across threads here, and the preview's scene
-upload and film program build (seconds, cold) must not stall the viewport. Scenes film mode can't draw (strands,
-shells, splats) or a missing denoiser leave ``status`` saying why; the viewport then simply keeps its own frames."""
+Why a process: SlangPy holds Python's lock while it compiles and while it waits on the GPU, so a film render on a
+thread of the app stalls the window for as long as each wait (the film program's cold build: tens of seconds). The
+worker has its own GPU device and shares nothing with the window but two pipes. ``command`` starts it (default:
+this module under the same Python; the app passes its own entry so a frozen build works).
+
+Protocol: pickled messages, each prefixed by its byte length (8 bytes, little endian). To the worker:
+("scene", scene, renderer_kw, max_spp, slice_s, denoise), ("want", gen, camera), ("stop", gen), ("quit",). From
+it: ("status", text), ("frame", gen, spp, denoised, seconds, rgb float16 (h, w, 3) linear Rec.709)."""
 
 from __future__ import annotations
 
 import copy
+import os
+import pickle
+import struct
+import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -36,59 +46,94 @@ def camera_key(camera) -> tuple:
             round(float(camera.fov_deg), 9), int(camera.width), int(camera.height))
 
 
+def _send(f, msg) -> None:
+    data = pickle.dumps(msg, protocol=pickle.HIGHEST_PROTOCOL)
+    f.write(struct.pack("<Q", len(data)) + data)
+    f.flush()
+
+
+def _recv(f):
+    head = f.read(8)
+    if len(head) < 8:
+        raise EOFError
+    (n,) = struct.unpack("<Q", head)
+    data = f.read(n)
+    if len(data) < n:
+        raise EOFError
+    return pickle.loads(data)  # noqa: S301 - our own child / parent on a private pipe
+
+
+def worker_command() -> list[str]:
+    return [sys.executable, "-m", "orrunrender.slang.film_preview"]
+
+
 class FilmPreview:
     """``scene``: an orrunrender Scene (its camera is replaced by ``want``'s). ``max_spp``: where it stops.
     ``slice_ms``: GPU time a dispatch, so a camera move stops the worker within about that long and the viewport's
     own frames keep their share of the GPU. ``denoise``: publish denoised pictures (needs the ``oidn``
-    component; without it raw ones are published)."""
+    component; without it raw ones are published). ``command``: the worker's command line."""
 
     def __init__(self, scene, api: str = "vulkan", max_spp: int = 1024, slice_ms: float = 60.0,
-                 denoise: bool = True, renderer_kw: dict | None = None):
-        self.scene = copy.copy(scene)
-        self.api = api
-        self.max_spp = int(max_spp)
-        self.slice_s = float(slice_ms) / 1000.0
-        self.denoise = bool(denoise)
-        self.renderer_kw = dict(renderer_kw or {})
+                 denoise: bool = True, renderer_kw: dict | None = None, command: list[str] | None = None):
         self.status = "starting"
-        self._cv = threading.Condition()
-        self._want = None  # camera the viewport shows now (None: idle)
-        self._gen = 0  # bumped by every want/stop: the worker's job is stale when it differs
+        self._key_of: dict[int, tuple] = {}  # job gen -> camera key
+        self._gen = 0
+        self._want_key = None
         self._latest: PreviewFrame | None = None
-        self._closed = False
-        self._thread = threading.Thread(target=self._run, name="film-preview", daemon=True)
-        self._thread.start()
+        self._lock = threading.Lock()
+        env = dict(os.environ, ORRUNRENDER_FILM_API=api)
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        self._proc = subprocess.Popen(command or worker_command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                      env=env, creationflags=flags)
+        self._post(("scene", copy.copy(scene), dict(renderer_kw or {}), int(max_spp), float(slice_ms) / 1000.0,
+                    bool(denoise)))
+        self._reader = threading.Thread(target=self._read, args=(self._proc.stdout,), name="film-preview-read",
+                                        daemon=True)
+        self._reader.start()
 
     # -- the viewport's side --------------------------------------------------------------------------------------
     def want(self, camera) -> None:
         """Preview this still camera (a new one drops the old job); the same camera again changes nothing."""
         key = camera_key(camera)
-        with self._cv:
-            if self._want is not None and camera_key(self._want) == key:
-                return
-            self._want = copy.copy(camera)
-            self._gen += 1
-            self._cv.notify_all()
+        if key == self._want_key:
+            return
+        self._want_key = key
+        self._gen += 1
+        self._key_of[self._gen] = key
+        self._post(("want", self._gen, copy.copy(camera)))
 
     def stop(self) -> None:
         """The view moved or left Rendered: stop rendering (the last picture is kept for its camera)."""
-        with self._cv:
-            if self._want is not None:
-                self._want = None
-                self._gen += 1
-                self._cv.notify_all()
+        if self._want_key is not None:
+            self._want_key = None
+            self._gen += 1
+            self._post(("stop", self._gen))
 
     def latest(self, camera) -> PreviewFrame | None:
         """The newest picture of ``camera``, or None while there is none for it yet."""
         f = self._latest
         return f if f is not None and f.key == camera_key(camera) else None
 
+    @property
+    def busy(self) -> bool:
+        """Still refining the camera it was asked for."""
+        return self._want_key is not None and self.status in ("starting", "rendering", "raw")
+
     def close(self) -> None:
-        with self._cv:
-            self._closed = True
-            self._gen += 1
-            self._cv.notify_all()
-        self._thread.join(timeout=30.0)
+        p = self.__dict__.pop("_proc", None)
+        if p is None:
+            return
+        try:
+            with self._lock:
+                _send(p.stdin, ("quit",))
+            p.stdin.close()
+        except OSError:
+            pass
+        try:
+            p.wait(timeout=10.0)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.wait()
 
     def __del__(self):
         try:
@@ -96,62 +141,123 @@ class FilmPreview:
         except Exception:  # noqa: BLE001 - interpreter shutdown
             pass
 
-    # -- the worker -----------------------------------------------------------------------------------------------
-    def _job(self):
-        with self._cv:
-            while not self._closed and self._want is None:
-                self._cv.wait()
-            return (None, -1) if self._closed else (self._want, self._gen)
+    def _post(self, msg) -> None:
+        p = self.__dict__.get("_proc")
+        if p is None:
+            return
+        try:
+            with self._lock:
+                _send(p.stdin, msg)
+        except OSError:
+            self.status = "no film preview: the worker stopped"
 
-    def _run(self) -> None:
-        from .. import oidn
-        from .film import FilmRenderer, RenderAborted
-
-        r = None
+    def _read(self, out) -> None:
         try:
             while True:
-                cam, gen = self._job()
-                if cam is None:
-                    return
-                if r is not None and (r.width, r.height) != (int(cam.width), int(cam.height)):
-                    r.close()
-                    r = None
-                if r is None:
-                    sc = copy.copy(self.scene)
-                    sc.camera = copy.copy(cam)
-                    try:
-                        r = FilmRenderer(sc, self.api, **self.renderer_kw)
-                    except Exception as e:  # noqa: BLE001 - a scene film mode can't draw: no preview
-                        self.status = f"no film preview: {e}"
-                        return
-                    r.slice_s = self.slice_s
-                    r.abort = lambda: self._gen != gen  # the current job's gen (read when called)
-                r.scene.camera = copy.copy(cam)
-                r.reset()
-                den_ok = self.denoise and oidn.available()
-                self.status = "rendering" if den_ok or not self.denoise else f"raw (no denoiser: {oidn.why_not()})"
-                key, t0, done = camera_key(cam), time.perf_counter(), 0
-                try:
-                    for n in STEPS:
-                        if n > self.max_spp:
-                            self.status = "done"
-                            break
-                        r.render(n - done, seed=0, _image=False)
-                        done = n
-                        rgb = r.denoised("srgb", quality="balanced" if n < 64 else "high") if den_ok \
-                            else r.image("srgb")
-                        if self._gen != gen:
-                            break
-                        self._latest = PreviewFrame(key, np.asarray(rgb, np.float32), n, den_ok,
-                                                    time.perf_counter() - t0)
+                msg = _recv(out)
+                if msg[0] == "status":
+                    self.status = msg[1]
+                elif msg[0] == "frame":
+                    _, gen, spp, den, secs, rgb = msg
+                    key = self._key_of.get(gen)
+                    if key is not None:
+                        self._latest = PreviewFrame(key, np.asarray(rgb, np.float32), spp, den, secs)
+        except (EOFError, OSError, pickle.UnpicklingError):
+            if not self.status.startswith("no ") and self.status != "done":
+                self.status = "no film preview: the worker stopped"
+
+
+# -- the worker process ---------------------------------------------------------------------------------------------
+def serve(fin=None, fout=None) -> int:
+    """The worker's loop (``python -m orrunrender.slang.film_preview``): reads jobs on stdin, writes pictures."""
+    fin = fin or sys.stdin.buffer
+    if fout is None:  # the picture pipe gets a private descriptor; anything else writing to stdout (native code
+        sys.stdout.flush()  # too: the Vulkan loader, Slang warnings) goes to stderr
+        fout = os.fdopen(os.dup(1), "wb")
+        os.dup2(2, 1)
+    sys.stdout = sys.stderr
+    msg = _recv(fin)
+    if msg[0] != "scene":
+        return 2
+    _, scene, kw, max_spp, slice_s, denoise = msg
+    state = {"gen": 0, "cam": None, "quit": False}
+    cv = threading.Condition()
+
+    def read_jobs() -> None:
+        try:
+            while True:
+                m = _recv(fin)
+                with cv:
+                    if m[0] == "want":
+                        state["gen"], state["cam"] = m[1], m[2]
+                    elif m[0] == "stop":
+                        state["gen"], state["cam"] = m[1], None
                     else:
-                        self.status = "done"
-                except RenderAborted:
-                    continue
-                if self._gen == gen:  # finished: wait for the next camera
-                    with self._cv:
-                        while not self._closed and self._gen == gen:
-                            self._cv.wait()
-        finally:
-            if r is not None:
+                        state["quit"] = True
+                    cv.notify_all()
+                if state["quit"]:
+                    return
+        except (EOFError, OSError):
+            with cv:
+                state["quit"] = True
+                cv.notify_all()
+
+    threading.Thread(target=read_jobs, name="film-preview-jobs", daemon=True).start()
+    from .. import oidn
+    from .film import FilmRenderer, RenderAborted
+
+    api = os.environ.get("ORRUNRENDER_FILM_API", "vulkan")
+    r = None
+    done_gen = -1
+    job = {"gen": -1}
+    try:
+        while True:
+            with cv:
+                while not state["quit"] and (state["cam"] is None or state["gen"] == done_gen):
+                    cv.wait()
+                if state["quit"]:
+                    return 0
+                gen, cam = state["gen"], state["cam"]
+            job["gen"] = gen
+            if r is not None and (r.width, r.height) != (int(cam.width), int(cam.height)):
                 r.close()
+                r = None
+            if r is None:
+                sc = copy.copy(scene)
+                sc.camera = copy.copy(cam)
+                try:
+                    r = FilmRenderer(sc, api, **kw)
+                except Exception as e:  # noqa: BLE001 - a scene film mode can't draw: no preview
+                    _send(fout, ("status", f"no film preview: {e}"))
+                    return 0
+                r.slice_s = slice_s
+                r.abort = lambda: state["gen"] != job["gen"] or state["quit"]
+            r.scene.camera = copy.copy(cam)
+            r.reset()
+            den_ok = denoise and oidn.available()
+            _send(fout, ("status", "rendering" if den_ok or not denoise else "raw"))
+            t0, n_done = time.perf_counter(), 0
+            try:
+                for n in STEPS:
+                    if n > max_spp:
+                        break
+                    r.render(n - n_done, seed=0, _image=False)
+                    n_done = n
+                    rgb = r.denoised("srgb", quality="balanced" if n < 64 else "high") if den_ok else r.image("srgb")
+                    if state["gen"] != gen:
+                        break
+                    _send(fout, ("frame", gen, n, den_ok, time.perf_counter() - t0, np.clip(rgb, -6.0e4, 6.0e4).astype(np.float16)))
+            except RenderAborted:
+                continue
+            if state["gen"] == gen:
+                done_gen = gen
+                _send(fout, ("status", "done"))
+    except OSError:
+        return 0
+    finally:
+        if r is not None:
+            r.close()
+
+
+if __name__ == "__main__":
+    sys.exit(serve())

@@ -55,7 +55,7 @@ class SlangViewport:
 
     def __init__(self, scene, api: str | None = None, device=None, target_fps: float = TARGET_FPS, lod: bool = True,
                  view: str = "agx", exposure: float = 0.0, warm: int = WARM_FRAMES, renderer_kw: dict | None = None,
-                 film_preview: bool = False):
+                 film_preview: bool | dict = False):
         if view not in VIEWS:
             raise ValueError(f"view {view!r}: one of {', '.join(VIEWS)}")
         if target_fps <= 0:
@@ -83,15 +83,17 @@ class SlangViewport:
             device.submit_command_buffer(enc.finish())
             device.wait()
         self.load_s = time.perf_counter() - t0
-        # film_preview: a still view is handed to film mode (subsurface, relief, lamps: the final look) on a worker
-        # thread with its own device, and its denoised pictures replace the real-time frames as they come
+        # film_preview: a still view is handed to film mode (subsurface, relief, lamps: the final look) in a worker
+        # process with its own device, and its denoised pictures replace the real-time frames as they come (a dict:
+        # FilmPreview's keywords, e.g. the app's worker ``command``)
         self.film = None
         self._film_shown = None
         if film_preview:
             from .film_preview import FilmPreview
 
             kw = {k: v for k, v in (renderer_kw or {}).items() if k in ("textures", "texture_budget", "ntc_settings")}
-            self.film = FilmPreview(self.scene, api or "vulkan", renderer_kw=kw)
+            opts = dict(film_preview) if isinstance(film_preview, dict) else {}
+            self.film = FilmPreview(self.scene, api or "vulkan", renderer_kw=kw, **opts)
 
     def _encode_update(self, enc, seed: int) -> None:
         import slangpy as spy
@@ -188,10 +190,10 @@ class SlangViewport:
 
     def film_busy(self) -> bool:
         """The film preview is still refining the still view (keep asking for frames to show its pictures)."""
-        return self.film is not None and self.film.status not in ("done",) and not self.film.status.startswith("no ")
+        return self.film is not None and self.film.busy
 
     def close(self) -> None:
-        """Stop the film preview's worker (its device goes with it)."""
+        """Stop the film preview's worker process."""
         if self.film is not None:
             self.film.close()
             self.film = None

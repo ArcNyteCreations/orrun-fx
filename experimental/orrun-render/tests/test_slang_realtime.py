@@ -212,15 +212,14 @@ def test_budget_steps_cache_rays_down():
 
 
 def test_still_view_hands_over_to_the_film_preview():
-    """A still view starts film mode on a worker (film_preview.py): its pictures (denoised when the oidn component
+    """A still view starts film mode in a worker process (film_preview.py): its pictures (denoised when the oidn component
     is there) replace the real-time frames, sharpen with more samples, and a camera move goes back to real time."""
     import time
 
     from orrunrender.slang.viewport import FILM_AFTER, SlangViewport
 
-    vp = SlangViewport(_scene(32), api="vulkan", warm=4, film_preview=True)
+    vp = SlangViewport(_scene(32), api="vulkan", warm=4, film_preview={"max_spp": 4})
     try:
-        vp.film.max_spp = 4
         spp, t0 = [], time.perf_counter()
         while (not spp or spp[-1] < 4) and time.perf_counter() - t0 < 300.0:
             info = vp.frame()
@@ -228,12 +227,15 @@ def test_still_view_hands_over_to_the_film_preview():
                 spp.append(info.film_spp)
             else:
                 time.sleep(0.05)
-        assert vp.film.status in ("done", "rendering"), vp.film.status
+        assert not vp.film.status.startswith("no "), vp.film.status
         assert spp and spp[-1] == 4 and spp == sorted(spp), spp
         shown = vp.film.latest(vp.scene.camera)
         assert np.allclose(vp.linear(), shown.rgb, atol=1e-5)  # the frame shows the preview's picture
         assert np.isfinite(shown.rgb).all() and shown.rgb.mean() > 0.01
-        assert not vp.film_busy()
+        t0 = time.perf_counter()
+        while vp.film_busy() and time.perf_counter() - t0 < 30.0:
+            time.sleep(0.05)
+        assert not vp.film_busy(), vp.film.status
         cam = vp.scene.camera
         vp.set_camera(type(cam)(position=tuple(np.asarray(cam.position) * 1.01), target=cam.target,
                                 fov_deg=cam.fov_deg, width=cam.width, height=cam.height))

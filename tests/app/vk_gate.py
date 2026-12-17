@@ -155,12 +155,29 @@ def main(out: Path) -> int:
         pump(0.5)
         shot("field-solid")
         if "rendered" in [b for b in getattr(win.stage, "view_buttons", {})]:
+            vp.set_film_preview(False)  # the real-time frames are what's timed
             mode("rendered")
             pump(1.0)
             rep["rendered"] = frames(5.0)
             rep["rendered"]["glass_inline_ms"] = inline(5.0)
             rep["rendered"]["glass_warm_ms"] = _r(vp.bench_glass())
             shot("field-rendered")
+            # the film preview: the still view refines into film mode's denoised picture (its own process)
+            vp.set_film_preview(True)
+            t0, info = time.perf_counter(), None
+            while time.perf_counter() - t0 < 180.0:
+                vp.request_frame()
+                pump(0.05)
+                app.processEvents()
+                r = getattr(vp, "_rendered", None)
+                info = getattr(r, "info", None)
+                if info is not None and info.film_spp >= 8:
+                    break
+            sv = getattr(getattr(vp, "_rendered", None), "sv", None)
+            film = getattr(sv, "film", None)
+            rep["film_preview"] = {"spp": getattr(info, "film_spp", 0), "s": round(time.perf_counter() - t0, 1),
+                                   "status": getattr(film, "status", "none")}
+            shot("field-film")
         else:
             rep["rendered"] = {"error": "Rendered not offered"}
     else:
@@ -191,6 +208,8 @@ def main(out: Path) -> int:
         and all(_le(rep[k].get("glass_warm_ms"), GT.BUDGET_MS)
                 for k in ("solid", "lit", "rendered") if "error" not in rep.get(k, {})),
         "click_reaches_widget": rep["click"].get("ok") is True,
+        "film_preview_refines": "error" in rep.get("rendered", {"error": 1})
+        or rep.get("film_preview", {}).get("spp", 0) >= 8,
     }
     rep["gates"] = gates
     print("VK_GATE " + json.dumps(rep))
