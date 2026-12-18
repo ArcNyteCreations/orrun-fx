@@ -49,7 +49,12 @@ REFS = {
         "Public domain, U.S. Air Force photo",
     ),
 }
-UNIT_M = 0.05  # metres per scan unit: chin to crown 4.6 units ~ 23 cm (the scan is a bust: head, neck, shoulders)
+ASSET = os.environ.get("HEAD_ASSET", "lee")  # lee | marcus
+# metres per scan unit. Lee: chin to crown 4.6 units ~ 23 cm (the scan is a bust: head, neck, shoulders). Marcus: m
+UNIT_M = 0.05 if ASSET == "lee" else 1.0
+# scan files live outside slang-out, which the workflow uploads: the scans are not ours to redistribute
+WORK = Path(os.environ.get("RUNNER_TEMP", tempfile.gettempdir())) / "head_scan"
+MARCUS_ZIP = "https://www.digitalrealitylab.com/wp-content/uploads/SampleScans/Marcus_PBR_Sample_01.zip"
 CHUNK = int(os.environ.get("HEAD_CHUNK", "4"))
 LIGHT = float(os.environ.get("HEAD_LIGHT", "1"))  # lamp power multiplier
 
@@ -116,6 +121,113 @@ def fetch_refs() -> None:
         except Exception as e:  # noqa: BLE001
             print("reference", name, "failed:", type(e).__name__, e, flush=True)
         time.sleep(3)
+
+
+def fetch_marcus(dst: Path) -> Path:
+    """The Marcus sample (owner's copy in HEAD_MARCUS_DIR, else downloaded): OBJ/ and Textures/m_*.jpg in ``dst``."""
+    import zipfile
+
+    from PIL import Image
+
+    Image.MAX_IMAGE_PIXELS = None
+    own = Path(os.environ.get("HEAD_MARCUS_DIR", "C:/Users/torae/Cgen/head-scans/marcus"))  # Obelisk: owner's copy
+    if (own / "Textures" / "m_diffuse.jpg").is_file():
+        return own
+    if not os.environ.get("HEAD_MARCUS_DOWNLOAD"):  # owner 2026-12-18: use their copy, don't fetch past the form
+        raise SystemExit(f"no Marcus copy at {own} (HEAD_MARCUS_DOWNLOAD=1 fetches the zip)")
+    dst.mkdir(parents=True, exist_ok=True)
+    z = dst / "marcus.zip"
+    if not z.exists():
+        req = urllib.request.Request(MARCUS_ZIP, headers={"User-Agent": "Mozilla/5.0 (OrrunFX render test)"})
+        with urllib.request.urlopen(req, timeout=600) as r, open(z, "wb") as fh:
+            shutil.copyfileobj(r, fh, 1 << 22)
+    with zipfile.ZipFile(z) as zf:
+        zf.extract("OBJ/Marcus_PBR_Sample_01.obj", dst)
+        for k in ("diffuse", "normal"):
+            zf.extract(f"Textures/Marcus_38_{k}.png", dst)
+            Image.open(dst / "Textures" / f"Marcus_38_{k}.png").convert("RGB").save(
+                dst / "Textures" / f"m_{k}.jpg", quality=95, subsampling=0
+            )
+    print("marcus sample ready", flush=True)
+    return dst
+
+
+def marcus_gltf(src: Path, dst: Path) -> Path:
+    """Digital Reality Lab "Head PBR Scan Sample" (Marcus; free for personal and commercial use, credit "3D scan by
+    Digital Reality Lab", www.digitalrealitylab.com): its OBJ head (subd 2, cm, Y up; eyebrow and lash cards left
+    out) and 8k diffuse + tangent normal maps (re-saved as JPEG q95) as a .gltf. ``src`` holds OBJ/ and Textures/."""
+    import numpy as np
+
+    dst.mkdir(parents=True, exist_ok=True)
+    V, VT, VN, F = [], [], [], []
+    grp = None
+    with open(src / "OBJ" / "Marcus_PBR_Sample_01.obj") as fh:
+        for line in fh:
+            k = line[:2]
+            if k == "v ":
+                V.append(line.split()[1:4])
+            elif k == "vt":
+                VT.append(line.split()[1:3])
+            elif k == "vn":
+                VN.append(line.split()[1:4])
+            elif k == "g ":
+                grp = line.split()[1]
+            elif k == "f " and grp and grp.startswith("Marcus"):
+                c = [tuple(int(x) - 1 for x in w.split("/")) for w in line.split()[1:]]
+                F.extend([(c[0], c[i], c[i + 1]) for i in range(1, len(c) - 1)])
+    V = np.asarray(V, np.float32) * 0.01  # cm -> m
+    VT = np.asarray(VT, np.float32)
+    VN = np.asarray(VN, np.float32)
+    corners = np.asarray(F, np.int64).reshape(-1, 3)
+    key, inv = np.unique(corners, axis=0, return_inverse=True)
+    pos, uv, nrm = V[key[:, 0]], VT[key[:, 1]], VN[key[:, 2]]
+    uv = np.c_[uv[:, 0], 1.0 - uv[:, 1]].astype(np.float32)  # glTF UV origin is top-left
+    idx = inv.reshape(-1).astype(np.uint32)
+    blobs = [idx.tobytes(), pos.tobytes(), nrm.astype(np.float32).tobytes(), uv.tobytes()]
+    offs = np.cumsum([0] + [len(b) for b in blobs])
+    (dst / "marcus.bin").write_bytes(b"".join(blobs))
+    for name in ("m_diffuse.jpg", "m_normal.jpg"):
+        if not (dst / name).exists():
+            shutil.copy(src / "Textures" / name, dst / name)
+    g = {
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"mesh": 0, "name": "Marcus"}],
+        "buffers": [{"uri": "marcus.bin", "byteLength": int(offs[-1])}],
+        "bufferViews": [{"buffer": 0, "byteOffset": int(offs[i]), "byteLength": len(b)} for i, b in enumerate(blobs)],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5125, "count": int(len(idx)), "type": "SCALAR"},
+            {
+                "bufferView": 1,
+                "componentType": 5126,
+                "count": int(len(pos)),
+                "type": "VEC3",
+                "min": pos.min(0).tolist(),
+                "max": pos.max(0).tolist(),
+            },
+            {"bufferView": 2, "componentType": 5126, "count": int(len(pos)), "type": "VEC3"},
+            {"bufferView": 3, "componentType": 5126, "count": int(len(pos)), "type": "VEC2"},
+        ],
+        "meshes": [
+            {"primitives": [{"attributes": {"POSITION": 1, "NORMAL": 2, "TEXCOORD_0": 3}, "indices": 0, "material": 0}]}
+        ],
+        "images": [{"uri": "m_diffuse.jpg"}, {"uri": "m_normal.jpg"}],
+        "textures": [{"source": 0}, {"source": 1}],
+        "materials": [
+            {
+                "name": "skin",
+                "normalTexture": {"index": 1},
+                "pbrMetallicRoughness": {
+                    "baseColorTexture": {"index": 0},
+                    "metallicFactor": 0.0,
+                    "roughnessFactor": 0.5,
+                },
+            }
+        ],
+    }
+    (dst / "marcus.gltf").write_text(json.dumps(g))
+    return dst / "marcus.gltf"
 
 
 def skin_fit(rgb255, log=print):
@@ -253,10 +365,15 @@ def main() -> None:
     from splatchar.preview import write_png
 
     OUT.mkdir(parents=True, exist_ok=True)
-    if not local:
+    if not local and ASSET == "lee":
         fetch_refs()
-    gltf = fetch(OUT / "lee")
-    step = float(os.environ.get("HEAD_STEP", "0.75"))
+    if ASSET == "lee":
+        gltf = fetch(WORK / "lee")
+    else:
+        gltf = marcus_gltf(fetch_marcus(WORK / "marcus_src"), WORK / "marcus")
+    # import step (texture texels a tile texel): Lee 0.75 (1024 px maps); Marcus's 8k maps (0.069 mm a texel) at a
+    # 0.15 mm cell (tile texels of a cell each)
+    step = float(os.environ.get("HEAD_STEP", "0.75" if ASSET == "lee" else "2.2"))
     only = [s for s in os.environ.get("HEAD_ONLY", "").split(",") if s]
     skins = [k for k in ("bio", "scan") if not only or any(o.endswith(k) for o in only)]
 
@@ -364,7 +481,7 @@ def main() -> None:
                         OUT / f"{name}_den_std.png", to_display(np.maximum(np.nan_to_num(den), 0.0), view="standard")
                     )
                     _log_picture(name + "_den_std")
-    shutil.rmtree(OUT / "lee", ignore_errors=True)
+    shutil.rmtree(WORK / "marcus_src", ignore_errors=True)
 
 
 def _log_picture(name: str) -> None:
