@@ -16,14 +16,16 @@ gap is a renderer bug, not a model choice:
 - **finger hair** (``finger_hair``): the vellus hairs on the finger against Cycles' Principled Hair with the Huang
   model (the model our strands use; Mitsuba's hair is Chiang's), same curves, same melanin, a plain diffuse finger.
   Film mode when it takes strands, else the FR1 core (``report["finger_hair"]["renderer"]`` says which).
-- **photo** (``photo``): texture statistics of the finger render beside three free macro photos of skin
-  (``PHOTOS``; CC0 / CC BY / CC BY-SA, test references only). The photos have no scale or grey card, so these numbers
-  inform the judges; they never fail the gate.
+- **finger grown** (``finger_grown``, ``bench.fr7_grown``): the bar itself. The real grown hand (bones, measured skin
+  field, detail recipe, nails), posed relaxed through its C3 shell, with vellus only where it grows (the back of the
+  hand and forearm, carried by the pose), in film mode, against three free reference photos (CC0 / CC BY /
+  CC BY-SA, test references only): the render's texture statistics must sit inside each photo's own crop-to-crop
+  spread. The capsule rows above prove the renderer; this one fails unless the hand looks like the photos.
 
 Each run also writes the blind A/B pairs (``ab/``: our film render and the reference of the same shot, as PNGs) that
 ``orrunrender.bench.fr7_ab`` turns into the owner's blind A/B page.
 
-    python -m orrunrender.bench.fr7 OUT [--parts hero,finger_skin,finger_hair,photo] [--quick]
+    python -m orrunrender.bench.fr7 OUT [--parts hero,finger_skin,finger_hair,finger_grown] [--quick]
 
 ``--quick`` renders tiny frames at few samples (a lavapipe smoke test; the numbers mean nothing). Gates on the
 report: ``gate(report)`` (tools/slang/gate.py's ``fr7`` section).
@@ -61,22 +63,13 @@ PROP_CELLS = int(os.environ.get("FR7_PROP_CELLS", "512"))
 # Each part runs in its own process and is killed (traceback dumped first) past its budget, so a slow part costs
 # its budget and the rest still report. Seconds; hero is per prop, plus the side-by-side scene.
 BUDGET_S = {"hero_prop": 15 * 60, "hero_scene": 10 * 60, "finger_skin": 25 * 60, "finger_hair": 15 * 60,
-            "photo": 5 * 60}
+            "finger_grown": 60 * 60}
 
 ASSETS = "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/{m}/glTF/"
 # Khronos glTF sample props with base colour, metal-roughness, normal (and mostly occlusion) maps and no emission
 # or alpha (the U1 import bakes neither, Cycles' glTF import would show both). Licences per the sample repo.
 PROPS = {"SciFiHelmet": "CC0", "AntiqueCamera": "CC0", "Corset": "CC0", "Avocado": "CC0"}
 PROP_VIEWS = {"SciFiHelmet": ("wide", "mid", "close")}  # the FR3 prop gets all three views; the rest wide + close
-
-PHOTOS = {  # Wikimedia Commons; see /mnt/project-files/orrun-fx/characters/reference-photos.md
-    "skin_closeup": ("https://upload.wikimedia.org/wikipedia/commons/e/e1/Human_skin_close-up.jpg",
-                     "Montavius Howard via Pixabay, CC0"),
-    "light_skin_hair": ("https://upload.wikimedia.org/wikipedia/commons/4/4d/Light_skin_and_hair.jpg",
-                        "Helena Paffen, CC BY-SA 3.0"),
-    "fingertips": ("https://upload.wikimedia.org/wikipedia/commons/1/1b/Fingertips_macro.jpg",
-                   "notfrancois (Flickr), CC BY 2.0"),
-}
 
 
 def cache_dir() -> Path:
@@ -542,67 +535,21 @@ def finger_hair(out: Path, res: int, spp: int, cycles_spp: int, quick: bool, log
     return row
 
 
-# -- photo texture statistics ---------------------------------------------------------------------------------------
-def texture_stats(img: np.ndarray) -> dict:
-    """Scale-free texture numbers of a luminance image (judges' context, not a gate): the slope of its radially
-    averaged power spectrum (how fast detail falls off), detail contrast (band-pass std over local mean, three
-    octaves), and how strongly oriented the fine gradients are (0 = isotropic, 1 = one direction; cross-hatched
-    furrows sit between)."""
-    from scipy import ndimage  # noqa: PLC0415
+# -- the grown hand against reference photos ----------------------------------------------------------------------
+def finger_grown(out: Path, quick: bool, log=print) -> dict:
+    from . import fr7_grown  # noqa: PLC0415
 
-    y = _lum(img) if img.ndim == 3 else np.asarray(img, np.float64)
-    y = y / max(float(y.mean()), 1e-9)
-    hh, ww = y.shape
-    f = np.abs(np.fft.fftshift(np.fft.fft2(y - y.mean()))) ** 2
-    yy, xx = np.indices(f.shape)
-    rr = np.hypot(yy - hh / 2, xx - ww / 2).astype(int)
-    radial = np.bincount(rr.ravel(), f.ravel()) / np.maximum(np.bincount(rr.ravel()), 1)
-    k = np.arange(len(radial))
-    sel = (k > 2) & (k < min(hh, ww) // 2)
-    slope = float(np.polyfit(np.log(k[sel]), np.log(radial[sel] + 1e-30), 1)[0]) if sel.sum() > 3 else None
-    bands = {}
-    for o, sig in enumerate((1.0, 2.0, 4.0)):
-        band = ndimage.gaussian_filter(y, sig) - ndimage.gaussian_filter(y, 2 * sig)
-        bands[f"detail_contrast_{o}"] = float(band.std())
-    gx, gy = ndimage.sobel(ndimage.gaussian_filter(y, 1.0), 1), ndimage.sobel(ndimage.gaussian_filter(y, 1.0), 0)
-    jxx, jyy, jxy = (gx * gx).mean(), (gy * gy).mean(), (gx * gy).mean()
-    coh = float(np.hypot(jxx - jyy, 2 * jxy) / max(jxx + jyy, 1e-30))
-    return {"spectrum_slope": slope, **bands, "orientation_coherence": coh}
-
-
-def photo(out: Path, quick: bool, log=print) -> dict:
-    from PIL import Image  # noqa: PLC0415
-
-    rows = {}
-    for name, (url, credit) in PHOTOS.items():
-        try:
-            p = _fetch(url, cache_dir() / "photos" / Path(url).name)
-            im = Image.open(p).convert("RGB")
-            im.thumbnail((768, 768))
-            a = np.asarray(im, np.float64) / 255.0
-            hh, ww = a.shape[:2]
-            crop = a[hh // 4:3 * hh // 4, ww // 4:3 * ww // 4]  # the in-focus middle
-            rows[name] = {"credit": credit, **texture_stats(_srgb_to_linear(crop))}
-        except Exception as e:  # noqa: BLE001 - no network, no photo row
-            rows[name] = {"credit": credit, "error": f"{type(e).__name__}: {e}"}
-    for src in ("finger_skin/fair-orrun.npy", "finger_hair/orrun.npy"):
-        f = out / src
-        if f.exists():
-            img = np.load(f)
-            hh, ww = img.shape[:2]
-            rows[f"orrun:{src}"] = texture_stats(img[hh // 4:3 * hh // 4, ww // 4:3 * ww // 4])
-    log(f"photo stats: {json.dumps(rows)}")
-    return rows
+    row = fr7_grown.run(out, quick, _fetch, cache_dir() / "photos", log=log)
+    d = out / "finger_grown"
+    for shot in fr7_grown.SHOTS:  # the render's measured crop beside the photo crop it was measured against
+        _ab(out, f"grown_{shot.name}", d / f"{shot.name}-crop.png", d / f"{shot.name}-photo.png")
+    return row
 
 
 # -- helpers ------------------------------------------------------------------------------------------------------
 def _lum(img: np.ndarray) -> np.ndarray:
     a = np.asarray(img, np.float64)
     return a[..., 0] * 0.2126 + a[..., 1] * 0.7152 + a[..., 2] * 0.0722
-
-
-def _srgb_to_linear(a: np.ndarray) -> np.ndarray:
-    return np.where(a <= 0.04045, a / 12.92, ((a + 0.055) / 1.055) ** 2.4)
 
 
 def _display(img: np.ndarray) -> np.ndarray:
@@ -680,10 +627,13 @@ def gate(report: dict) -> list[str]:
             bad.append(f"finger hair: FLIP over the hairs {f} vs Cycles noise floor {n} (+{HAIR_FLIP_OVER_NOISE})")
         if fh.get("renderer") != "film":
             bad.append("finger hair: film mode can't render strands yet (checked on the FR1 core)")
+    from .fr7_grown import gate_rows  # noqa: PLC0415
+
+    bad += gate_rows(report.get("finger_grown"))
     return bad
 
 
-PARTS = ("hero", "finger_skin", "finger_hair", "photo")
+PARTS = ("hero", "finger_skin", "finger_hair", "finger_grown")
 
 
 def _settings(quick: bool):
@@ -704,8 +654,8 @@ def run_part(out: Path, part: str, quick: bool, log=print):
         return finger_skin(out, res, spp, ref_spp * 4, quick, log)
     if part == "finger_hair":
         return finger_hair(out, res, spp, ref_spp, quick, log)
-    if part == "photo":
-        return photo(out, quick, log)
+    if part == "finger_grown":
+        return finger_grown(out, quick, log)
     raise ValueError(f"unknown part {part}")
 
 
@@ -805,7 +755,7 @@ def main(argv=None) -> int:
         dst.write_text(json.dumps(row, indent=1, default=str))
         return 0
     rep = run(a.out, a.parts.split(","), a.quick, isolate=True if a.isolate else None)
-    print("FR7_JSON " + json.dumps({k: v for k, v in rep.items() if k != "photo"}, default=str), flush=True)
+    print("FR7_JSON " + json.dumps({k: v for k, v in rep.items() if k != "finger_grown"}, default=str), flush=True)
     for line in rep["gate"]:
         print("FR7 FAIL:", line)
     return 0
