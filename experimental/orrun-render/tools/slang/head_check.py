@@ -59,7 +59,7 @@ CHUNK = int(os.environ.get("HEAD_CHUNK", "4"))
 LIGHT = float(os.environ.get("HEAD_LIGHT", "1"))  # lamp power multiplier
 # imported field stores kept between runs (the CPU import takes 10-20 min a scan); HEAD_CACHE="" turns it off
 CACHE = os.environ.get("HEAD_CACHE", str(Path.home() / ".orrun-head-cache"))
-CACHE_V = 2  # bump when the import (head_store) changes
+CACHE_V = 3  # bump when the import (head_store) changes
 
 
 def cached_store(key: str, build, tmp: Path):
@@ -68,15 +68,23 @@ def cached_store(key: str, build, tmp: Path):
     from orrunrender import field_store
     from orrunrender.bench import c2_recipe as C2
 
-    if not CACHE:
-        return C2.to_render(build(), tmp / key)
-    d = Path(CACHE) / f"v{CACHE_V}-{key}"
-    if (d / ".done").is_file():
+    import numpy as np
+
+    d = Path(CACHE) / f"v{CACHE_V}-{key}" if CACHE else tmp / key
+    if CACHE and (d / ".done").is_file():
         print("cached field", d, flush=True)
-        return field_store.open_store(d).bricks
-    shutil.rmtree(d, ignore_errors=True)
-    bs = C2.to_render(build(), d)
-    (d / ".done").write_text("ok")
+        bs = field_store.open_store(d).bricks
+    else:
+        shutil.rmtree(d, ignore_errors=True)
+        st = build()
+        bs = C2.to_render(st, d)
+        hc = getattr(st, "hair_cov", None)
+        if hc is not None:  # hair roots (store points, coverage, area a sample), kept beside the store
+            np.savez(d / "hair_cov.npz", p=hc[0], c=hc[1], mean=hc[2])
+        (d / ".done").write_text("ok")
+    if (d / "hair_cov.npz").is_file():
+        z = np.load(d / "hair_cov.npz")
+        bs.hair_cov = (z["p"], z["c"], float(z["mean"]))
     return bs
 
 
@@ -420,46 +428,200 @@ def scanstore_gltf(src: Path, dst: Path) -> Path:
     return head
 
 
-def skin_fit(rgb255, log=print):
-    """Per-sample skin values (m, 6) whose layered-model colour is nearest the scan colour (sRGB 0..255) in Lab,
-    lightness at 0.35 weight (the colour map holds some baked shading and occlusion). Melanin, eumelanin share,
-    blood, oxygenation and dermis scatter are fitted; the epidermis stays at the model's default."""
+HAIR_SRGB = (30.0, 25.0, 25.0)  # dark hair (brows, beard) as seen in a scan's colour map
+HAIR_COST = 2.0  # dE a unit of hair coverage must save before a texel counts as part hair
+HAIR_FIT_DE = 2.5  # the skin left under hair must fit the skin model this well
+EPI_W = 6.0  # dE per e-fold of epidermis thickness away from the default (lips need a thin one; skin rarely does)
+
+
+def skin_grid():
+    """Skin values (n, 6) and their fit features (n, 4): Lab plus EPI_W * ln(epidermis / default), so thickness
+    away from the default costs like colour error. Melanin, eumelanin share, blood (up to lip levels), oxygenation,
+    epidermis thickness (lips 0.01-0.03 mm) and dermis scatter."""
+    import numpy as np
+    from splatchar.family import skin_optics as SO
+
+    d = SO.Skin()
+    axes = (
+        np.geomspace(0.005, 0.35, 30),
+        np.linspace(0.0, 1.0, 6),
+        np.geomspace(0.002, 0.6, 40),
+        np.array([0.6, 0.75, 0.9, 1.0]),
+        np.array([0.012, 0.025, d.epidermis_mm, 0.1]),
+        np.array([0.7, 1.0, 1.4, 1.9]),
+    )
+    P = np.stack([g.ravel() for g in np.meshgrid(*axes, indexing="ij")], 1)
+    lab = np.concatenate([SO.lab(P[i : i + 4000]) for i in range(0, len(P), 4000)])
+    return P, np.c_[lab, EPI_W * np.log(P[:, 4] / d.epidermis_mm)]
+
+
+def srgb_to_lab(rgb255):
+    import numpy as np
+    from splatchar.family import skin_optics as SO
+
+    lin = _lin(rgb255)
+    M709 = np.array([[0.4124, 0.3576, 0.1805], [0.2126, 0.7152, 0.0722], [0.0193, 0.1192, 0.9505]])
+    return SO.xyz_to_lab(lin @ M709.T)  # D65 white maps to the model's white (Y = 1)
+
+
+def _lin(rgb255):
+    import numpy as np
+
+    c = np.clip(np.asarray(rgb255, np.float64)[:, :3] / 255.0, 0, 1)
+    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+
+
+def skin_fit(rgb255, log=print, grid=None):
+    """Per-sample skin values (m, 6) and hair coverage (m,) for scan colours (sRGB 0..255). Each colour is split
+    into skin and dark hair, ``c = (1 - a) skin + a hair`` in linear light (brows, beard shadow and stubble lie
+    outside the skin model's colours, and forcing them into skin turns them muddy olive): for each coverage ``a``
+    the rest is fitted to the layered skin model in Lab (full lightness weight: pores, freckles and stubble are
+    lightness detail), and the ``a`` with the least ``dE + HAIR_COST * a`` wins. All six skin values are fitted;
+    the epidermis is kept near its default by EPI_W, so only lips (outside the colours of default-thickness skin)
+    get a thin one."""
     import numpy as np
     from scipy.spatial import cKDTree
     from splatchar.family import skin_optics as SO
 
-    mel = np.geomspace(0.005, 0.35, 36)
-    eu = np.linspace(0.0, 1.0, 11)
-    blood = np.geomspace(0.002, 0.25, 34)
-    oxy = np.array([0.6, 0.75, 0.9, 1.0])
-    sc = np.array([0.7, 1.0, 1.4, 1.9])
-    M, E, Bl, O, Sc = np.meshgrid(mel, eu, blood, oxy, sc, indexing="ij")
-    d = SO.Skin()
-    P = np.stack(
-        [
-            M.ravel(),
-            E.ravel(),
-            Bl.ravel(),
-            O.ravel(),
-            np.full(M.size, d.epidermis_mm),
-            Sc.ravel(),
-        ],
-        1,
-    )
-    lab = np.concatenate([SO.lab(P[i : i + 2000]) for i in range(0, len(P), 2000)])
-    w = np.array([0.35, 1.0, 1.0])
-    tree = cKDTree(lab * w)
-    c = np.clip(np.asarray(rgb255, np.float64)[:, :3] / 255.0, 0, 1)
-    lin = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    P, feat = grid if grid is not None else skin_grid()
+    tree = cKDTree(feat)
+    T = _lin(rgb255)
+    H = _lin(np.array([HAIR_SRGB]))[0]
     M709 = np.array([[0.4124, 0.3576, 0.1805], [0.2126, 0.7152, 0.0722], [0.0193, 0.1192, 0.9505]])
-    tl = SO.xyz_to_lab(lin @ M709.T)  # D65 white maps to the model's white (Y = 1)
-    dist, k = tree.query(tl * w)
+    best = np.full(len(T), np.inf)
+    cov = np.zeros(len(T))
+    pick = np.zeros(len(T), np.int64)
+    d0 = None
+    for a in np.linspace(0.0, 0.8, 9):
+        S = (T - a * H) / (1.0 - a)
+        ok = (S >= 0.0).all(1)
+        q = np.c_[SO.xyz_to_lab(np.clip(S, 0.0, 1.0) @ M709.T), np.zeros(len(S))]
+        dist, k = tree.query(q, workers=-1)
+        if d0 is None:
+            d0 = dist
+        # hair only where the rest is then good skin: a spot no coverage explains (eyelid red, specks) stays skin
+        ok &= (a == 0.0) | (dist < HAIR_FIT_DE)
+        cost = np.where(ok, dist + HAIR_COST * a, np.inf)
+        b = cost < best
+        best[b], cov[b], pick[b] = cost[b], a, k[b]
+    res = best - HAIR_COST * cov
+    hair = cov > 0.05
     log(
-        f"skin fit: scan Lab mean {tl.mean(0).round(1)}, fit Lab mean {lab[k].mean(0).round(1)}, "
-        f"weighted dE mean {dist.mean():.2f} p95 {np.percentile(dist, 95):.2f}; "
-        f"melanin median {np.median(P[k, 0]):.3f}, blood median {np.median(P[k, 2]):.4f}"
+        f"skin fit: scan Lab mean {srgb_to_lab(rgb255).mean(0).round(1)}; skin only dE mean {d0.mean():.2f} p95 "
+        f"{np.percentile(d0, 95):.2f}; skin + hair dE mean {res.mean():.2f} p95 {np.percentile(res, 95):.2f}, "
+        f"non-hair dE mean {res[~hair].mean():.2f}; hair on {hair.mean():.1%} of samples; melanin median "
+        f"{np.median(P[pick, 0]):.3f}, blood median {np.median(P[pick, 2]):.4f}, thin epidermis (< 0.03 mm) on "
+        f"{(P[pick, 4] < 0.03).mean():.1%}"
     )
-    return P[k]
+    return P[pick], cov
+
+
+def _weld(points):
+    import numpy as np
+
+    key = np.round(np.asarray(points, np.float64) / 1e-7).astype(np.int64)
+    _u, first, wid = np.unique(key, axis=0, return_index=True, return_inverse=True)
+    return np.asarray(points, np.float64)[first], wid.ravel()
+
+
+def loop_subdivide(points, tris, uv):
+    """One Loop subdivision step of a UV-mapped triangle mesh. Positions are smoothed on the welded surface (a scan
+    exported with UV seams has split vertices there, which must move together); each original vertex keeps its UV
+    and each new edge vertex takes its edge's UV midpoint, so seams stay seams. Boundary edges and vertices follow
+    the boundary rules (crease curve), edges with more than two faces stay straight."""
+    import numpy as np
+
+    T = np.asarray(tris, np.int64)
+    W, wid = _weld(points)
+    m = len(T)
+    E = np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]])  # corner edges, face-major per block
+    opp = np.concatenate([T[:, 2], T[:, 0], T[:, 1]])
+    eo, inv_e = np.unique(np.sort(E, 1), axis=0, return_inverse=True)
+    inv_e = inv_e.ravel()
+    ew, inv_w = np.unique(np.sort(wid[eo], 1), axis=0, return_inverse=True)
+    inv_w = inv_w.ravel()
+    q = len(ew)
+    we = inv_w[inv_e]  # welded edge of each corner edge
+    cnt = np.bincount(we, minlength=q)
+    osum = np.zeros((q, 3))
+    np.add.at(osum, we, W[wid[opp]])
+    mid = 0.5 * (W[ew[:, 0]] + W[ew[:, 1]])
+    EP = np.where((cnt == 2)[:, None], 0.75 * mid + 0.125 * osum, mid)
+    nv = len(W)
+    val = np.bincount(ew.ravel(), minlength=nv).astype(np.float64)
+    nsum = np.zeros((nv, 3))
+    np.add.at(nsum, ew[:, 0], W[ew[:, 1]])
+    np.add.at(nsum, ew[:, 1], W[ew[:, 0]])
+    bd = ew[cnt == 1]
+    bcnt = np.bincount(bd.ravel(), minlength=nv)
+    bsum = np.zeros((nv, 3))
+    np.add.at(bsum, bd[:, 0], W[bd[:, 1]])
+    np.add.at(bsum, bd[:, 1], W[bd[:, 0]])
+    beta = np.where(val > 3, 3.0 / (8.0 * np.maximum(val, 1)), 3.0 / 16.0)
+    Wn = (1.0 - val * beta)[:, None] * W + beta[:, None] * nsum
+    Wn = np.where((bcnt == 2)[:, None], 0.75 * W + 0.125 * bsum, Wn)
+    Wn = np.where(((bcnt > 0) & (bcnt != 2))[:, None], W, Wn)  # corners and non-manifold spots stay put
+    n = len(points)
+    P = np.concatenate([Wn[wid], EP[inv_w]])
+    U = np.concatenate([np.asarray(uv, np.float64), 0.5 * (uv[eo[:, 0]] + uv[eo[:, 1]])])
+    e = n + inv_e.reshape(3, m)  # e[0]: edge (v0, v1), e[1]: (v1, v2), e[2]: (v2, v0)
+    a, b, c = T[:, 0], T[:, 1], T[:, 2]
+    F = np.concatenate([np.c_[a, e[0], e[2]], np.c_[e[0], b, e[1]], np.c_[e[2], e[1], c], np.c_[e[0], e[1], e[2]]])
+    return P, F, U
+
+
+def vertex_normals(points, tris):
+    """Area-weighted vertex normals over the welded surface (the same normal on both sides of a UV seam)."""
+    import numpy as np
+
+    W, wid = _weld(points)
+    T = wid[np.asarray(tris, np.int64)]
+    fn = np.cross(W[T[:, 1]] - W[T[:, 0]], W[T[:, 2]] - W[T[:, 0]])
+    acc = np.zeros_like(W)
+    for k in range(3):
+        np.add.at(acc, T[:, k], fn)
+    acc /= np.maximum(np.linalg.norm(acc, axis=1, keepdims=True), 1e-30)
+    return acc[wid]
+
+
+def smooth_part(pt, levels: int):
+    """A scan part with ``levels`` Loop steps and smooth vertex normals (the OBJ imports carry no normals, and the
+    tangent-space normal map read against flat face normals shows every facet)."""
+    from dataclasses import replace
+
+    import numpy as np
+
+    P, T, U = np.asarray(pt.points, np.float64), np.asarray(pt.tris, np.int64), np.asarray(pt.uv, np.float64)
+    for _ in range(levels):
+        P, T, U = loop_subdivide(P, T, U)
+    return replace(pt, points=P, tris=T, uv=U, normals=vertex_normals(P, T), tangents=None)
+
+
+def mean_edge(pt) -> float:
+    import numpy as np
+
+    P, T = np.asarray(pt.points, np.float64), np.asarray(pt.tris, np.int64)
+    return float(np.linalg.norm(P[T[:, [1, 2, 0]]] - P[T], axis=2).mean())
+
+
+def roughness_values(pts, P, cov, nose, normal_rgb):
+    """Specular roughness per skin sample (0..1): the oily T-zone (nose, middle forehead) smoother than cheeks and
+    chin, lips (thin epidermis) smoothest, hair-covered spots rougher, and pore relief from the normal map (tilted
+    texels: pores, wrinkles) a little rougher. Regional trend after Weyrich et al. 2006 (SIGGRAPH, "Analysis of
+    human faces using a measurement-based skin reflectance model": forehead and nose glossier than cheeks and chin);
+    the values are the head check's choice, not measured."""
+    import numpy as np
+
+    d = pts - nose  # Z up, face toward -Y
+    nose_w = np.exp(-((np.linalg.norm(d, axis=1) / 0.02) ** 2))
+    fore = np.exp(-((d[:, 0] / 0.03) ** 2) - (((d[:, 2] - 0.07) / 0.03) ** 2)) * (d[:, 1] < 0.06)
+    tz = np.clip(nose_w + fore, 0.0, 1.0)
+    nrm = np.asarray(normal_rgb, np.float64)[:, :2] / 127.5 - 1.0
+    tilt = np.clip(np.linalg.norm(nrm, axis=1) / 0.35, 0.0, 1.0)
+    rough = 0.47 - 0.1 * tz + 0.06 * tilt
+    lips = P[:, 4] < 0.03
+    rough = np.where(lips, 0.3, rough)
+    return np.clip(rough + 0.25 * np.clip(cov / 0.5, 0.0, 1.0), 0.2, 0.8)
 
 
 def head_store(gltf: Path, skin: str, step: float, log=print, cell_mm: float | None = None, label: str = "head"):
@@ -486,6 +648,15 @@ def head_store(gltf: Path, skin: str, step: float, log=print, cell_mm: float | N
             )
             for pt in parts
         ]
+    # coarse scans (3D Scan Store head: 12k quads, ~3.5 mm edges) are smoothed by Loop steps before the import, and
+    # every scan gets smooth vertex normals (HEAD_SUBDIV sets the steps; default: one while edges are > 2.5 mm)
+    lv = os.environ.get("HEAD_SUBDIV", "")
+    edge = mean_edge(maps["colour"][0])
+    levels = int(lv) if lv else (1 if edge > 2.5e-3 else 0)
+    t1 = time.time()
+    maps = {k: [smooth_part(pt, levels) for pt in parts] for k, parts in maps.items()}
+    log(f"{label}: mean edge {edge * 1e3:.2f} mm, {levels} Loop step(s), {len(maps['colour'][0].tris):,} triangles, "
+        f"smooth normals, {time.time() - t1:.0f} s")
     t = UM.C.texel_size(maps["colour"])
     r = 8
     if cell_mm is not None:  # a fixed cell: tile texels follow from it
@@ -509,14 +680,74 @@ def head_store(gltf: Path, skin: str, step: float, log=print, cell_mm: float | N
         )
     if skin == "bio":
         P, D, V = raster([maps["colour"][0]], step * t / 2, origin)
-        fit = skin_fit(V, log)
+        fit, cov = skin_fit(V, log)
         chs = S.skin_channels(SkinParams(), "f16", r)
         pts = P.astype(np.float64) + origin
         f = D.astype(np.int64) % 6
         st.bake_tiles(chs["skin_epi"], pts, f, fit[:, [0, 1, 4]])
         st.bake_tiles(chs["skin_derm"], pts, f, fit[:, [2, 3, 5]])
+        # roughness tiles: the normal map rastered at the same samples gives the pore relief
+        from dataclasses import replace as _rp
+
+        _p2, _d2, NV = raster([_rp(maps["colour"][0], texture=maps["normal"][0].texture)], step * t / 2, origin)
+        nose = pts[np.argmin(pts[:, 1])]
+        rough = roughness_values(pts, fit, cov, nose, NV)
+        log(f"{label} roughness: median {np.median(rough):.2f}, p5 {np.percentile(rough, 5):.2f}, p95 "
+            f"{np.percentile(rough, 95):.2f}")
+        st.bake_tiles(
+            B.TileChannel("roughmetal", "bc5", r, "linear", (0.45 * 255, 0.0, 0.0)),
+            pts,
+            f,
+            np.c_[rough * 255.0, np.zeros(len(rough))],
+        )
+        keep = cov >= 0.12  # hair roots: where a real share of the texel is hair
+        cp = maps["colour"][0]
+        tv = np.asarray(cp.points)[np.asarray(cp.tris)]
+        area = 0.5 * np.linalg.norm(np.cross(tv[:, 1] - tv[:, 0], tv[:, 2] - tv[:, 0]), axis=1).sum()
+        st.hair_cov = (pts[keep], cov[keep], float(area / len(cov)))  # + the skin area a sample stands for (m^2)
     log(f"{label} {skin}: tiles baked, {time.time() - t0:.0f} s")
     return st
+
+
+def scan_hair(bs, eye_c, brows: bool, seed: int = 0, log=print):
+    """Hair strands where the skin fit found hair (``bs.hair_cov``: store points, coverage, skin area a sample):
+    stubble everywhere (0.6-1.6 mm, 0.1 mm thick, lifted and lying downwards) and, when the scan has no brow mesh,
+    brows in the band above the eyes (5-9 mm, lying outwards). Roots are drawn in proportion to coverage, as many
+    as make the hairs' own area (length x width) cover that share of the skin, at most 150 hairs a cm^2."""
+    import numpy as np
+    from orrunrender.strands import Strands, vellus
+
+    hc = getattr(bs, "hair_cov", None)
+    if hc is None or len(hc[0]) == 0:
+        return None
+    p, c, a_s = hc
+    rng = np.random.default_rng(seed)
+    d = p - eye_c
+    zone = (d[:, 2] > -0.004) & (d[:, 2] < 0.03) & (np.abs(d[:, 0]) < 0.065) & (d[:, 1] < 0.02)
+    kinds = [
+        ("stubble", ~zone, (0.6e-3, 1.6e-3), 50e-6, 30e-6, 35.0, np.array([0.0, 0.0, -1.0])),
+    ]
+    if brows:
+        kinds.append(("brows", zone, (5e-3, 9e-3), 35e-6, 15e-6, 12.0, None))
+    parts = []
+    for name, sel, length, r0, r1, lift, flow in kinds:
+        idx = np.nonzero(sel)[0]
+        if len(idx) == 0:
+            continue
+        hair_area = float(c[idx].sum() * a_s)
+        per = np.mean(length) * (r0 + r1)  # one hair's area lying on the skin
+        n = int(min(hair_area / per, 1.5e6 * len(idx) * a_s, 60000))
+        if n < 10:
+            continue
+        pick = rng.choice(idx, n, p=c[idx] / c[idx].sum())
+        roots = p[pick] + rng.normal(scale=0.5 * np.sqrt(a_s), size=(n, 3))  # spread within a sample
+        fl = flow if flow is not None else np.c_[np.sign(p[pick, 0] - eye_c[0]), np.zeros(n), np.full(n, 0.3)]
+        st = vellus(bs, 0, seed=seed + len(parts), length=length, radius_root=r0, radius_tip=r1, lift_deg=lift,
+                    flow=fl, melanin=0.85, redness=0.25, roughness=0.3, points=5 if name == "stubble" else 7,
+                    roots=roots)
+        log(f"{name}: {len(st):,} hairs over {hair_area * 1e4:.2f} cm^2 of hair cover")
+        parts.append(st)
+    return Strands.concat(parts) if parts else None
 
 
 def _look_quat(d):
@@ -606,6 +837,7 @@ def main() -> None:
     hdri = default_hdri()
     print("hdri", hdri, flush=True)
 
+    hair_st = {}
     with tempfile.TemporaryDirectory() as tmp:
         eyes_bs = None
         if eyes_gltf.is_file():  # eyeballs: their own scan colour + normal tiles at a 0.1 mm cell
@@ -669,6 +901,11 @@ def main() -> None:
                         bsdf=Principled(roughness=0.45, ior=1.44, coat_weight=0.25, coat_roughness=0.3, coat_ior=1.44),
                     )
                 s.add_field("head", bs, m)
+                if skin == "bio" and os.environ.get("HEAD_HAIR", "1") != "0":  # the fit's hair, grown as hair
+                    if skin not in hair_st:
+                        hair_st[skin] = scan_hair(bs, eye_c, brows=hair is None, log=lambda t: print(t, flush=True))
+                    if hair_st[skin] is not None:
+                        s.add_strands(hair_st[skin])
                 if hair is not None:  # Marcus's eyebrows and lashes: dark brown hair as triangles
                     hm = s.add_material(
                         albedo=(0.05, 0.032, 0.022), name="brows", bsdf=Principled(roughness=0.35, ior=1.55)
