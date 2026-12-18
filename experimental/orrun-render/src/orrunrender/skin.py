@@ -49,7 +49,7 @@ import numpy as np
 LAMBDA = np.arange(360.0, 831.0, 1.0)
 SKIN_MODELS = ("layered", "absorbing")
 EPIDERMIS_MUSP = 110.0  # epidermis reduced scattering, cm^-1, wavelength-flat (NIST fit; published 50-100+)
-DERMIS_SCATTER = 1.21  # the layered model's dermis reduced scattering, times Jacques's (NIST fit)
+DERMIS_SCATTER = 0.9  # the layered model's dermis reduced scattering, times Jacques's (NIST fit; splatchar skin_optics)
 # only this much of the epidermis scatters (the living epidermis and an ordinary stratum corneum, as on the NIST
 # forearms): a palm's or sole's thick horny layer is compact keratin that absorbs and passes light. Scattering
 # through all of it (0.45 mm) made palms 16 L* lighter than the forearm and near white; measured palms are a few L*
@@ -63,9 +63,9 @@ HB_MOLAR_MASS = 64500.0
 class SkinParams:
     """Defaults: fair skin, the NIST set's L* 68-71 band (34 people) fitted with the layered model."""
 
-    melanin: float = 0.053
+    melanin: float = 0.049
     eumelanin: float = 0.6
-    blood: float = 0.035
+    blood: float = 0.029
     oxygenation: float = 0.75
     epidermis_mm: float = 0.06
     scatter: float = 1.0
@@ -76,13 +76,14 @@ class SkinParams:
 
 # preset skins for the layered model: melanin and blood fitted (eumelanin share held) to the median NIST spectrum of
 # each lightness band (very fair L* >= 71, 10 people; fair 68-71, 34; medium 58-65, 18; dark 48-55, 5; very dark
-# < 46, 1), dE 0.6 for the first three; the set has few dark subjects, so the last two are rougher (dE 1.9, 3.9)
+# < 46, 1), dE 0.3, 0.06, 0.8 for the first three; the set has few dark subjects, so the last two are rougher (dE 2.2,
+# 4.0). Refitted with DERMIS_SCATTER 0.9 (D1, 2026-12-18; the 1.21 fit reproduces the old values exactly)
 PRESETS = {
-    "very_fair": SkinParams(melanin=0.046, eumelanin=0.5, blood=0.026),
-    "fair": SkinParams(melanin=0.053, eumelanin=0.6, blood=0.035),
-    "medium": SkinParams(melanin=0.075, eumelanin=0.75, blood=0.074),
-    "dark": SkinParams(melanin=0.166, eumelanin=0.9, blood=0.049),
-    "very_dark": SkinParams(melanin=0.289, eumelanin=0.95, blood=0.067),
+    "very_fair": SkinParams(melanin=0.041, eumelanin=0.5, blood=0.022),
+    "fair": SkinParams(melanin=0.049, eumelanin=0.6, blood=0.029),
+    "medium": SkinParams(melanin=0.071, eumelanin=0.75, blood=0.058),
+    "dark": SkinParams(melanin=0.161, eumelanin=0.9, blood=0.041),
+    "very_dark": SkinParams(melanin=0.284, eumelanin=0.95, blood=0.056),
 }
 # the presets of the "absorbing" model (melanin fractions from Jacques's ranges), for its frozen references
 PRESETS_V1 = {

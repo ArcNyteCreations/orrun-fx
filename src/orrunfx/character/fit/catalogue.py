@@ -100,19 +100,20 @@ def _region_entries():
 
 # dict constants catalogued key by key: (module, name) -> {key: (status, source, plan, note)}; keys not listed are
 # "judged" by "judges" with the default plan given here
+_PHOTO_CHECKED = "held by the relief_photos gate; the photos' crop spread can't pin it (D1 recovery test)"
 _DICTS = {
-    (RM, "CREASES"): ("D1", {}),
-    (RM, "RIDGE_LOOK"): ("D1", {}),
-    (RM, "RELIEF_LOOK"): ("D1", {}),
-    (SM, "SURFACE_LOOK"): ("D3", {}),  # gloss and wetness need a render (or a measured BRDF) to fit
+    (RM, "CREASES"): ("D2", "creases fold with the pose; depth from posed scans (D2)", {}),
+    (RM, "RIDGE_LOOK"): ("-", _PHOTO_CHECKED, {}),
+    (RM, "RELIEF_LOOK"): ("-", _PHOTO_CHECKED, {}),
+    (SM, "SURFACE_LOOK"): ("D3", "gloss and wetness need a render (or a measured BRDF) to fit", {}),
 }
 
 
 def _dict_entries():
     out = []
-    for (mod, name), (plan, known) in _DICTS.items():
+    for (mod, name), (plan, note0, known) in _DICTS.items():
         for key in getattr(importlib.import_module(mod), name):
-            status, source, p, note = known.get(key, ("judged", "judges", plan, ""))
+            status, source, p, note = known.get(key, ("judged", "judges", plan, note0))
             out.append(_c(f"{mod}:{name}[{key}]", status, source, p, note))
     return out
 

@@ -6,14 +6,14 @@
   ],
   "method": "least squares on the Lab difference in SDs (each group weighted by sqrt n), each group's forearm matched by melanin, eumelanin and blood; leave one group out as the check",
   "values": {
-    "orrunfx.character.skin_maps:REGION_LOOK[blood.hand]": 1.26,
+    "orrunfx.character.skin_maps:REGION_LOOK[blood.hand]": 1.29,
     "orrunfx.character.skin_maps:REGION_LOOK[melanin.hand_back]": 1.3,
     "orrunfx.character.skin_maps:REGION_LOOK[oxygenation.hand_back]": 1.0
   },
   "fitted": "2026-12-18",
   "commit": "",
   "result": {
-    "held_out_max_delta_e00": 1.014,
+    "held_out_max_delta_e00": 1.036,
     "at_bounds": 1.0
   }
 }

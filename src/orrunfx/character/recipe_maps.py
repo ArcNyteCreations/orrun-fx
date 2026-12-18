@@ -905,11 +905,16 @@ def tension(src: CharacterSource, p, n, w) -> tuple[np.ndarray, np.ndarray]:
     t[bad] = np.cross(n[bad], [1.0, 0.0, 0.0])
     t /= np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-12)
     old = float(np.clip((float(src.modifiers.get("age", 30.0)) - 30.0) / 50.0, 0.0, 1.0))
+    return t, anisotropy(w, old)
+
+
+def anisotropy(w: dict, old: float) -> np.ndarray:
+    """How far the microrelief cells are drawn out along Langer's lines (0..1), by region and age."""
     r = RELIEF_LOOK
     a = r["aniso"] + r["aniso.knuckle"] * w["knuckle"] + r["aniso.lips"] * w["lips"] + r["aniso.old"] * old * \
         np.maximum(w["face"], w["hand"])
     a = a + r["aniso.hand"] * w["hand"]  # the back of the fingers: rhombic cells drawn out across the finger
-    return t, np.clip(a, 0.0, 1.0)
+    return np.clip(a, 0.0, 1.0)
 
 
 def _facing_vector(t: np.ndarray, a: np.ndarray, facing: np.ndarray) -> np.ndarray:

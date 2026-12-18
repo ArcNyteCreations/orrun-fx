@@ -43,7 +43,7 @@ SUN = 0.3  # default sun exposure of exposed skin (0 never outdoors .. 1 outdoor
 # (mm), scatter and oxygenation, and the vein and mottling amounts. Named so the data-fitted plan's gate board
 # (``orrunfx.character.fit``) can list where each comes from; most are judged by eye and await a fit (D1).
 REGION_LOOK = {
-    "melanin.palm_sole": 0.89,  # fitted (D1 palm colour); the textbook third left palms too pale in the model
+    "melanin.palm_sole": 0.87,  # fitted (D1 palm colour); the textbook third left palms too pale in the model
     "melanin.nail_bed": 0.12,
     "melanin.lips": 0.85,
     "melanin.eyelid": 1.15,
@@ -59,7 +59,7 @@ REGION_LOOK = {
     "blood.fingertip": 1.8,
     "blood.eyelid": 1.4,
     "blood.nail_bed": 6.0,
-    "blood.hand": 1.26,  # fitted (D1 back-of-hand colour, Xiao 2017)
+    "blood.hand": 1.29,  # fitted (D1 back-of-hand colour, Xiao 2017)
     "melanin.hand_back": 1.30,  # fitted: the back of the hand and fingers against the forearm, on top of the tan
     "oxygenation.hand_back": 1.0,  # fitted (at its bound): dermal blood oxygen on the back of the hand and fingers
     "oxygenation.nail_bed": 0.9,

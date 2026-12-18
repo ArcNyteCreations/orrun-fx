@@ -44,7 +44,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  [{'PASS' if r.passed else 'FAIL'}] {r.name}: {r.summary}")
         for p in r.problems:
             print(f"         - {p}")
-    print("\n  GPU gates (own jobs):")
+    print("\n  Gates in other jobs (GPU renders; the renderer's CPU tests):")
     for name, what, how in gates.EXTERNAL:
         print(f"    {name}: {what} ({how})")
     print("\n  Look values still inline (to move):")

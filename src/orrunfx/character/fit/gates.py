@@ -31,16 +31,19 @@ class GateResult:
     problems: list[str] = field(default_factory=list)
 
 
-# Gates that need a GPU render: run by their own jobs, listed on the board.
+# Gates run by other jobs (a GPU render, or the renderer's CPU tests: orrunfx may not import orrunrender), listed.
 EXTERNAL = (
     ("fr7_grown_finger", "posed grown finger vs the Commons photos (look_gate statistics)",
      "orrunrender.bench.fr7_grown on the GPU runner (slang-render workflow)"),
     ("skin_gate", "renderer skin walk vs the display model (C1 dE)", "orrunrender.bench.skin_gate on the GPU runner"),
+    ("relief_photos", "relief recipe on a CPU patch vs the Commons photos' crop envelopes (D1; CPU, downloads them)",
+     "experimental/orrun-render/tests/test_relief_fit.py in renderer-tests (runs when recipe_maps.py changes)"),
 )
 
-# NIST gate limits: per-person fits with the shipped constants (2026-12-18: mean 0.75, p90 1.47, max 4.7 on the
-# darkest forearms, rms 0.0078), with margin. Sensitivity: EPIDERMIS_MUSP 50 /cm (published low end) gives mean
-# 2.1 and fails; DERMIS_SCATTER is only weakly held (1.6 fails on p90, 0.9 scores 0.68: a refit lead for D1).
+# NIST gate limits: per-person fits with the shipped constants (2026-12-18, DERMIS_SCATTER 0.9: mean 0.68, p90 1.20,
+# max 4.4 on the darkest forearms, rms 0.0076), with margin. Sensitivity: EPIDERMIS_MUSP 50 /cm (published low end)
+# gives mean 2.1 and fails; DERMIS_SCATTER's optimum is broad (0.8-1.0 within 0.01 of the mean; 1.21 gave 0.75 /
+# p90 1.47, 1.6 fails on p90).
 NIST_MEAN_DE = 1.0
 NIST_P90_DE = 1.6
 NIST_MEAN_RMS = 0.01
@@ -140,7 +143,7 @@ def catalogue() -> GateResult:
 
     sections = [("skin_maps.generate surface optics", so)] + [
         (f"recipe_maps.{f.__name__}", inspect.getsource(f)) for f in (recipe_maps.ridge_depth, recipe_maps.pore_values,
-                                                                      recipe_maps.relief_values, recipe_maps.tension)]
+                                                                      recipe_maps.relief_values, recipe_maps.anisotropy)]
     for where, text in sections:
         for hit in re.findall(r"(?<![\w.\[\"])\d*\.\d+\s*\*|\*\s*\d*\.\d+(?![\w\]])", text):
             problems.append(f"{where} has an inline value: {hit.strip()} (name it in the module's *_LOOK)")
@@ -162,7 +165,7 @@ def fitted_files() -> GateResult:
 
 
 # D1 hand colour limits: the shipped region values against each Xiao group's back-of-hand minus forearm difference,
-# and the same fit with each group left out predicting it (2026-12-18: max CIEDE2000 1.01, max |z| 0.66); the palm
+# and the same fit with each group left out predicting it (2026-12-18: max CIEDE2000 1.04, max |z| 0.7); the palm
 # against JSCC table III (fitted, 3 values for 2 multipliers) and table II (11 people, another instrument
 # correction: v* differs from table III by 2.1, z 2.4 on its own small SD).
 HAND_DE00 = 1.5
