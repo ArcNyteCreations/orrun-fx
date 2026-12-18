@@ -267,6 +267,14 @@ jobs:
           path: ${{ runner.temp }}/warp-cache
           key: warp-${{ runner.os }}-py${{ matrix.python }}-${{ hashFiles('src/**/*.py', 'pyproject.toml') }}
           restore-keys: warp-${{ runner.os }}-py${{ matrix.python }}-
+      - name: More swap
+        # Each xdist worker holds whole apps (4-9 GB measured); two peaks at once filled the 16 GB runner, which then
+        # shut down mid-run (PR 512's queue runs, parts 2 and 3). Swap rides out the peaks instead of losing the job.
+        if: env.RUN_TESTS == 'true'
+        run: |
+          sudo fallocate -l 8G /extra-swap && sudo chmod 600 /extra-swap && sudo mkswap /extra-swap >/dev/null && sudo swapon /extra-swap || true
+          free -m
+        shell: bash
       - name: Tests, UI tests and phase-1 gate (CPU, in parallel)
         # coverage is measured on one job only, since it slows the run by a fifth, and only on full runs
         # (a selected subset can't meet the 80% floor). On main each test is recorded with the lines it ran,
@@ -277,18 +285,7 @@ jobs:
           COV: ${{ matrix.python == '3.13' && !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) && format('--cov=orrunfx --cov-report={0}', github.ref == 'refs/heads/main' && ' --cov-context=test' || '') || '' }}
           # main's 3.13 run records every test's time for the PR tier's map (below)
           ORRUNFX_DURATIONS_OUT: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' && matrix.python == '3.13' && format('{0}/durations', runner.temp) || '' }}
-        run: |
-          if [ "$RUNNER_OS" = Linux ] && case "$ORRUNFX_SHARD" in 3/4|4/4) true;; *) false;; esac; then  # TEMP (PR 512): full tier with a memory log
-            QUICK=; SELECTED=; export ORRUNFX_PR_TIER= ORRUNFX_MEMLOG="$RUNNER_TEMP/memlog"; mkdir -p "$ORRUNFX_MEMLOG"
-            ( while sleep 15; do
-                used=$(free -m | awk 'NR==2{print $3}'); echo "MEM $(date +%T) used ${used} MB"
-                if [ "$used" -gt 6000 ]; then
-                  ps -eo rss,pid,ppid,args --sort=-rss | head -6 | cut -c1-160
-                  for f in "$ORRUNFX_MEMLOG"/*; do echo "  worker ${f##*/}: $(cat "$f")"; done
-                fi
-              done ) &
-          fi
-          python -m pytest -q -n auto --dist loadgroup --durations=15 $PYTEST_CI -m "${QUICK}not serial" $COV $SELECTED || { rc=$?; [ $rc = 5 ] || exit $rc; }
+        run: python -m pytest -q -n auto --dist loadgroup --durations=15 $PYTEST_CI -m "${QUICK}not serial" $COV $SELECTED || { rc=$?; [ $rc = 5 ] || exit $rc; }
         shell: bash
       - name: Timing-sensitive tests (alone, so other tests cannot slow them)
         # not on PRs or the merge queue: speed limits only warn there, so the run proved nothing (nightly enforces them)
