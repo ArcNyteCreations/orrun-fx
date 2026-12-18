@@ -657,12 +657,14 @@ def render_shots(
                 if shot.hair and strands is not None:
                     s.add_strands(strands)
             t = time.time()
-            r = FilmRenderer(s)
+            # guides from the film samples' own first hits: the separate first-hit pass lost the device on Windows
+            # (VK_ERROR_DEVICE_LOST, run 50234396264)
+            r = FilmRenderer(s, guides=True)
             try:
                 r.render(spp, seed=1, chunk=chunk)
                 img = np.asarray(r.image("srgb"), np.float64)
                 try:
-                    den = np.asarray(r.denoised("srgb", guide_spp=min(spp, 64)), np.float64)
+                    den = np.asarray(r.denoised("srgb"), np.float64)
                 except Exception as e:  # noqa: BLE001 - no denoiser: the raw shot is measured
                     log(f"fr7 grown {shot.name}: denoise failed: {type(e).__name__}: {e}")
                     den = None
