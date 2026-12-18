@@ -172,7 +172,7 @@ def marcus_gltf(src: Path, dst: Path) -> Path:
     import numpy as np
 
     dst.mkdir(parents=True, exist_ok=True)
-    V, VT, VN, F = [], [], [], []
+    V, VT, VN, F, HF = [], [], [], [], []
     grp = None
     with open(src / "OBJ" / "Marcus_PBR_Sample_01.obj") as fh:
         for line in fh:
@@ -188,7 +188,13 @@ def marcus_gltf(src: Path, dst: Path) -> Path:
             elif k == "f " and grp and grp.startswith("Marcus"):
                 c = [tuple(int(x) - 1 for x in w.split("/")) for w in line.split()[1:]]
                 F.extend([(c[0], c[i], c[i + 1]) for i in range(1, len(c) - 1)])
+            elif k == "f " and grp and grp.startswith(("Eyebrows", "Eyelashes")):  # hair cards: v//vn, no UVs
+                c = [int(w.split("/")[0]) - 1 for w in line.split()[1:]]
+                HF.extend([(c[0], c[i], c[i + 1]) for i in range(1, len(c) - 1)])
     V = np.asarray(V, np.float32) * 0.01  # cm -> m
+    hf = np.asarray(HF, np.int64).reshape(-1, 3)
+    used, hinv = np.unique(hf, return_inverse=True)
+    np.savez(dst / "hair.npz", v=V[used], t=hinv.reshape(-1, 3))  # brows + lashes, metres, Y up
     VT = np.asarray(VT, np.float32)
     VN = np.asarray(VN, np.float32)
     corners = np.asarray(F, np.int64).reshape(-1, 3)
@@ -406,6 +412,12 @@ def main() -> None:
         "profile": (np.array([-0.98, -0.15, 0.05]), ctr, 14.0, 1.3),
         "eyes": (np.array([-0.3, -0.95, 0.06]), eye_c, 9.5, 0.6),  # ~0.1 m frame
     }
+    hair = None
+    if (gltf.parent / "hair.npz").is_file():
+        hz = np.load(gltf.parent / "hair.npz")
+        hv = np.asarray(hz["v"], np.float64)
+        hair = (np.c_[hv[:, 0], -hv[:, 2], hv[:, 1]] * UNIT_M, np.asarray(hz["t"]))
+        print("hair", len(hair[1]), "triangles", flush=True)
     hdri = default_hdri()
     print("hdri", hdri, flush=True)
 
@@ -459,6 +471,11 @@ def main() -> None:
                         bsdf=Principled(roughness=0.45, ior=1.44, coat_weight=0.25, coat_roughness=0.3, coat_ior=1.44),
                     )
                 s.add_field("head", bs, m)
+                if hair is not None:  # Marcus's eyebrows and lashes: dark brown hair as triangles
+                    hm = s.add_material(
+                        albedo=(0.05, 0.032, 0.022), name="brows", bsdf=Principled(roughness=0.35, ior=1.55)
+                    )
+                    s.add_mesh("brows", hair[0], hair[1], hm)
                 t = time.time()
                 r = FilmRenderer(s)
                 den = None
