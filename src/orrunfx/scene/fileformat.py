@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 12
+FORMAT_VERSION = 13
 
 
 class FormatError(ValueError):
@@ -134,6 +134,14 @@ def _v11_to_v12(d: dict) -> dict:
     return d
 
 
+def _v12_to_v13(d: dict) -> dict:
+    """Format 13: scene composition (``compose``: sublayers, references, payloads; docs/COMPOSITION.md) and brick
+    store sequences (``bricks[].frames``). Older files have neither: they are one flat layer, as they were. A file
+    with a ``compose`` block holds only its opinions over its arcs, so later steps must only touch keys that are
+    there (a layer is sparse)."""
+    return d
+
+
 MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     0: ("node type versions", _v0_to_v1),
     1: ("sleeping parts off for older shots", _v1_to_v2),
@@ -147,6 +155,7 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     9: ("sand, snow and mud bodies (none in older files)", _v9_to_v10),
     10: ("gas domains keep the Warp engine for older shots", _v10_to_v11),
     11: ("final render settings (defaults for older files)", _v11_to_v12),
+    12: ("scene composition and brick store frames (none in older files)", _v12_to_v13),
 }
 
 

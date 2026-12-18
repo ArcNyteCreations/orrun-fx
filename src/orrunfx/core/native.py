@@ -2,7 +2,9 @@
 """The compiled core (Rust, native/orrunfx-core) with a numpy twin for every kernel.
 
 Orrun FX uses the compiled kernels when the ``orrunfx_core`` wheel is installed and the numpy twins when it
-is not, so the app and the tests work either way. ``ORRUNFX_NATIVE=0`` forces the twins. Each twin does the
+is not, so the app and the tests work either way. ``ORRUNFX_NATIVE=0`` forces the twins. CI and render jobs set
+``ORRUNFX_REQUIRE_NATIVE=1``: a missing wheel is then an ImportError, never a silent (and 10x slower) fallback; only
+an explicit ``ORRUNFX_NATIVE=0`` still gets the twins. Each twin does the
 same operations in the same order as its kernel, so both give the same bits (tests/core/test_native.py).
 docs/NATIVE_CORE.md explains when a loop belongs here.
 """
@@ -19,8 +21,13 @@ try:
     if os.environ.get("ORRUNFX_NATIVE", "1") == "0":
         raise ImportError("ORRUNFX_NATIVE=0")
     import orrunfx_core as _core
-except ImportError:
+except ImportError as _err:
     _core = None
+    if os.environ.get("ORRUNFX_REQUIRE_NATIVE") == "1" and os.environ.get("ORRUNFX_NATIVE", "1") != "0":
+        raise ImportError(
+            "ORRUNFX_REQUIRE_NATIVE=1 but the compiled core (orrunfx_core) is not installed; build it with "
+            "`maturin develop -m native/orrunfx-core/Cargo.toml --release` or set ORRUNFX_NATIVE=0 to run the numpy twins"
+        ) from _err
 
 
 def available() -> bool:
