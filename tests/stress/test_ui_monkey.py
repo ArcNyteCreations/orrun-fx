@@ -39,6 +39,9 @@ from orrunfx.hair.nodes import BRUSHES
 
 TEST_BODY = Path(__file__).parents[1] / "data" / "insideout" / "TestBody"  # a real InsideOut package
 HAVE_USD = importlib.util.find_spec("pxr") is not None
+# One worker runs them all: each holds a whole app (6-8 GB on a hosted runner), and two at once killed the 16 GB
+# merge-queue runner when a shard split put this module beside other heavy tests (PR 512)
+pytestmark = pytest.mark.xdist_group("ui_monkey")
 SEEDS = [int(s) for s in os.environ.get("ORRUNFX_STRESS_SEEDS", "1,2,3").split(",")]
 STEPS = int(os.environ.get("ORRUNFX_STRESS_STEPS", "120"))
 PRESET_OPTS = dict(spacing=0.1, device="cpu")

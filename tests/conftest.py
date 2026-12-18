@@ -187,10 +187,3 @@ def _private_asset_library(tmp_path_factory):
     if not os.environ.get("ORRUNFX_BAKE_DIR"):  # Bake nodes' frames (core/zones.py): never the user's cache
         os.environ["ORRUNFX_BAKE_DIR"] = str(tmp_path_factory.mktemp("bakes"))
     yield
-
-
-if os.environ.get("ORRUNFX_MEMLOG"):  # TEMP (PR 512): which test each worker runs, for the job's memory log
-
-    def pytest_runtest_logstart(nodeid, location):
-        with open(os.path.join(os.environ["ORRUNFX_MEMLOG"], str(os.getpid())), "w") as f:
-            f.write(nodeid)
