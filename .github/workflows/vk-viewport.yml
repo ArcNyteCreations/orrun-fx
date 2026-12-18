@@ -76,7 +76,10 @@ jobs:
       - name: GPU lock (one GPU job at a time on the PC; its two runners share one 4090)
         if: runner.os == 'Windows'
         timeout-minutes: 95
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File packaging/runners/gpu-lock.ps1 -Acquire -TimeoutMin 90
+        # the lock script from this workflow's own commit: a checkout_ref from before the lock existed has none
+        run: |
+          git fetch -q --depth 1 origin "$GITHUB_SHA" && git show FETCH_HEAD:packaging/runners/gpu-lock.ps1 > "$RUNNER_TEMP/gpu-lock.ps1"
+          powershell -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/gpu-lock.ps1" -Acquire -TimeoutMin 90
       - name: Gate (swapchain, Rendered 1080p30, glass budget, real click) and pictures
         if: ${{ (inputs.script || 'vk_gate') == 'vk_gate' }}
         timeout-minutes: 15

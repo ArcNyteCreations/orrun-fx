@@ -217,7 +217,10 @@ jobs:
       - name: GPU lock (one GPU job at a time on each PC; Obelisk's two runners share one 4090)
         if: runner.os == 'Windows'
         timeout-minutes: 65
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File packaging/runners/gpu-lock.ps1 -Acquire -TimeoutMin 60
+        # the lock script from this workflow's own commit: a checkout_ref from before the lock existed has none
+        run: |
+          git fetch -q --depth 1 origin "$GITHUB_SHA" && git show FETCH_HEAD:packaging/runners/gpu-lock.ps1 > "$RUNNER_TEMP/gpu-lock.ps1"
+          powershell -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/gpu-lock.ps1" -Acquire -TimeoutMin 60
       - name: Hardware Vulkan adapter (not lavapipe)
         run: |
           "$VPY" - <<'PY'
