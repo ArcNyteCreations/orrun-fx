@@ -23,7 +23,7 @@ on:
       - experimental/orrun-render/src/orrunrender/bench/ntc_bench.py  # the neural texture tier's gate store
       - .github/workflows/slang-render.yml
   schedule:
-    - cron: "0 2 * * *"  # nightly (02:00 UTC: GitHub starts it hours late; lands off-peak) FR7 hero + finger gates on Obelisk (only=fr7; PRE_RELEASE 2.7)
+    - cron: "0 2 * * 0"  # weekly, Sundays 02:00 UTC: FR7 regression check on Obelisk (only=fr7; not an rc.1 blocker since Dec 18)
   workflow_dispatch:
     inputs:
       only:
@@ -69,7 +69,7 @@ concurrency:
 
 env:
   RUNNER_LABEL: runpod-${{ github.run_id }}-${{ github.run_attempt }}
-  # the nightly run is the FR7 gate alone (bench.py --only fr7) on Obelisk: Cycles + Mitsuba references, ~1 h
+  # the weekly scheduled run is the FR7 gate alone (bench.py --only fr7) on Obelisk: Cycles + Mitsuba references, ~1 h
   FR7: ${{ github.event_name == 'schedule' || contains(inputs.only, 'fr7') }}
   APP: ${{ inputs.app == true }}  # cmd runs: the whole app installed too
 

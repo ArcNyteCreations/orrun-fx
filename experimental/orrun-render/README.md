@@ -762,7 +762,7 @@ running the same physics, so a gap is a renderer bug rather than a model choice 
   or grey card, so never a pass/fail).
 
 `python -m orrunrender.bench.fr7 OUT` runs it (`--quick` for a lavapipe smoke run); on the 4090 it is
-`slang-render` with `only=fr7`, nightly on Obelisk, which posts the stills to the "Look check: fr7" issue and the
+`slang-render` with `only=fr7`, weekly on Obelisk (a regression check, not an rc.1 blocker), which posts the stills to the "Look check: fr7" issue and the
 owner's blind A/B page (`orrunrender.bench.fr7_ab`: each shot's two pictures in a seeded random order, the reveal
 and tally after the last answer) as a release asset beside them.
 
