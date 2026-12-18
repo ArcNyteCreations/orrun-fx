@@ -99,3 +99,15 @@ def test_viewport_display_matches_ocio_cpu(view, display):
         assert np.abs(got - want).max() <= 1
     finally:
         r.close()
+
+
+def test_exr_is_tagged_with_its_colour_space(tmp_path):
+    """The multilayer EXR names its linear space by the Color Interop Forum id (colorInteropID)."""
+    from orrunrender.aov import Layers, write_blender_exr
+
+    for space, tag in (("srgb", b"lin_rec709_scene"), ("acescg", b"lin_ap1_scene")):
+        lay = Layers(2, 2, space, passes={"Combined": (np.ones((2, 2, 4), np.float32), "RGBA")})
+        p = tmp_path / f"{space}.exr"
+        write_blender_exr(p, lay)
+        head = p.read_bytes()[:4096]
+        assert b"colorInteropID\0string\0" in head and tag in head

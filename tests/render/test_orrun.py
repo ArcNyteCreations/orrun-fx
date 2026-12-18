@@ -135,3 +135,11 @@ def test_render_final_with_motion_blur(engine, tmp_path):
                                output=str(tmp_path / "m_##.png"))
     out = engine.render_final(frames="3")
     assert out["frames"] == [3] and (tmp_path / "m_03.png").exists()
+
+
+def test_old_scene_opens_with_blur_off_and_agx():
+    """Format 13 files (before motion blur and colour) open with blur off and AgX on sRGB (format 14)."""
+    e = Engine()
+    e.load_scene(str(Path(__file__).resolve().parents[1] / "data" / "scenes" / "format13-prop-crate.orrun"))
+    rs = e.scene.render
+    assert (rs.motion_blur, rs.shutter, rs.view, rs.display) == (False, 0.5, "AgX", "sRGB")
