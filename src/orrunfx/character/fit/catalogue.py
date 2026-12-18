@@ -98,6 +98,25 @@ def _region_entries():
     return out
 
 
+# dict constants catalogued key by key: (module, name) -> {key: (status, source, plan, note)}; keys not listed are
+# "judged" by "judges" with the default plan given here
+_DICTS = {
+    (RM, "CREASES"): ("D1", {}),
+    (RM, "RIDGE_LOOK"): ("D1", {}),
+    (RM, "RELIEF_LOOK"): ("D1", {}),
+    (SM, "SURFACE_LOOK"): ("D3", {}),  # gloss and wetness need a render (or a measured BRDF) to fit
+}
+
+
+def _dict_entries():
+    out = []
+    for (mod, name), (plan, known) in _DICTS.items():
+        for key in getattr(importlib.import_module(mod), name):
+            status, source, p, note = known.get(key, ("judged", "judges", plan, ""))
+            out.append(_c(f"{mod}:{name}[{key}]", status, source, p, note))
+    return out
+
+
 def catalogue() -> list[Constant]:
     """Every catalogued constant (imports the character modules)."""
     rows = [
@@ -149,6 +168,7 @@ def catalogue() -> list[Constant]:
         _c(f"{PO}:FIST_PRESS", "judged", "judges", "D2"),
         _c(f"{PO}:RELAX_LIMIT", "judged", "judges", "D2", "how far skin squeezes before it slides"),
         *_region_entries(),
+        *_dict_entries(),
     ]
     return rows
 
@@ -167,8 +187,7 @@ NOT_LOOK = {
 
 # Look values still inline in code: listed so the board never hides them. Each names the phase that moves it.
 GAPS = (
-    ("orrunfx.character.recipe_maps (relief functions)", "ridge, crease, wrinkle and pore depths inline", "D1"),
-    ("orrunfx.character.skin_maps.generate (surface optics)", "sebum, sweat and dryness amounts inline", "D1"),
+    ("orrunrender.recipe (renderer relief)", "C3 wrinkle gains and the relief-to-colour coupling (renderer side)", "D2"),
     ("orrunfx.character.regions", "region shapes (smoothstep widths, 1.6 face gains)", "D2"),
     ("orrunrender tools/slang film shots", "shot light, lens and nail/skin Principled values (pod and FR7 scripts)",
      "verified by the FR7 finger gate"),

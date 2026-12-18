@@ -135,6 +135,15 @@ def catalogue() -> GateResult:
     layer2 = src[src.index("# -- layer 2"): src.index("# surface optics")]
     for hit in re.findall(r"lerp\([^,]+,\s*-?\d[\d.e-]*", layer2):
         problems.append(f"skin_maps.generate layer 2 has an inline value: {hit}... (put it in REGION_LOOK)")
+    so = src[src.index("# surface optics"): src.index("base = np.stack")]
+    from orrunfx.character import recipe_maps
+
+    rsrc = inspect.getsource(recipe_maps.generate)
+    for where, text in (("skin_maps.generate surface optics", so),
+                        ("recipe_maps.generate ridges", rsrc[rsrc.index("# real ridges"): rsrc.index("# pores")]),
+                        ("recipe_maps.generate microrelief", rsrc[rsrc.index("# microrelief"): rsrc.index("return {")])):
+        for hit in re.findall(r"(?<![\w.\[\"])\d*\.\d+\s*\*|\*\s*\d*\.\d+(?![\w\]])", text):
+            problems.append(f"{where} has an inline value: {hit.strip()} (name it in the module's *_LOOK)")
     counts = {s: sum(c.status == s for c in rows) for s in cat.STATUSES}
     return GateResult("catalogue", not problems, f"{len(rows)} constants: " + ", ".join(
         f"{v} {k}" for k, v in counts.items()) + f"; {len(cat.GAPS)} inline gaps listed", {

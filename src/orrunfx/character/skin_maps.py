@@ -89,6 +89,22 @@ REGION_LOOK = {
     "mottle.blood_5mm": 0.06,
 }
 
+# surface optics amounts (0..1, the skin_surface tile: sebum, sweat, dryness): a base plus a share per region
+SURFACE_LOOK = {
+    "sebum": 0.15, "sebum.tzone": 0.65, "sebum.face": 0.35, "sebum.scalp": 0.55, "sebum.upper_trunk": 0.2,
+    "sweat": 0.08, "sweat.palm": 0.47, "sweat.sole": 0.42, "sweat.tzone": 0.17,
+    "dryness": 0.15, "dryness.elbow": 0.45, "dryness.knee": 0.4, "dryness.knuckle": 0.35, "dryness.heel": 0.45,
+    "dryness.old": 0.3, "dryness.cuticle": 0.9,
+}
+
+
+def _base_plus(look: dict, name: str, w: dict, regions: tuple) -> np.ndarray:
+    """``look[name]`` plus ``look[name.region] * w[region]`` for each region, added left to right."""
+    out = look[name]
+    for k in regions:
+        out = out + look[f"{name}.{k}"] * w[k]
+    return out
+
 
 def _hash(ix: np.ndarray, seed: int, salt: int) -> np.ndarray:
     """Deterministic uniform [0, 1) per integer lattice point (n, 3) (splitmix64 of the packed coordinates)."""
@@ -254,12 +270,13 @@ def generate(src: CharacterSource, p, n: np.ndarray, sun: float | None = None,
     blood *= 1.0 + r["mottle.blood_20mm"] * value_noise(p, 0.02, seed, 3) + r["mottle.blood_5mm"] * value_noise(
         p, 0.005, seed, 4)
     # surface optics
-    sebum = 0.15 + 0.65 * w["tzone"] + 0.35 * w["face"] + 0.55 * w["scalp"] + 0.2 * w["upper_trunk"]
+    so = SURFACE_LOOK
+    sebum = _base_plus(so, "sebum", w, ("tzone", "face", "scalp", "upper_trunk"))
     sebum *= 1.0 - np.maximum(w["palm"], w["sole"]) - w["nail_bed"]
     sebum *= 1.0 - w.get("cuticle", 0.0)  # matte
-    sweat = 0.08 + 0.47 * w["palm"] + 0.42 * w["sole"] + 0.17 * w["tzone"]
-    dry = 0.15 + 0.45 * w["elbow"] + 0.4 * w["knee"] + 0.35 * w["knuckle"] + 0.45 * w["heel"] + 0.3 * old
-    dry = np.maximum(dry, 0.9 * w.get("cuticle", 0.0))
+    sweat = _base_plus(so, "sweat", w, ("palm", "sole", "tzone"))
+    dry = _base_plus(so, "dryness", w, ("elbow", "knee", "knuckle", "heel")) + so["dryness.old"] * old
+    dry = np.maximum(dry, so["dryness.cuticle"] * w.get("cuticle", 0.0))
 
     base = np.stack([mel, eu, blood, oxy, epi, scat, np.clip(sebum, 0, 1), np.clip(sweat, 0, 1),
                      np.clip(dry, 0, 1)], 1)
