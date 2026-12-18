@@ -109,11 +109,16 @@ class Shot:
     hair: bool = False
 
 
+# frames narrow enough that the 6 mm skin crop samples at least as finely as the photo's (fingertip photo ~72 px/mm;
+# at 22 mm and 768 px the crop was 210 px against the photo's 432, and coarse sampling alone lifts coherence
+# 0.56 -> 0.73 on a CPU relief patch). photo_frame keeps each photo's old physical scale (0.5 of the short side
+# was the 30 mm and 10 mm frames).
 SHOTS = (
-    Shot("back_of_hand", "light_skin_hair", 0.030, 0.5, hair=True),
-    Shot("fingertip_pad", "fingertips", 0.022, ridges=True),
-    Shot("skin_closeup", "skin_closeup", 0.010, 0.5, hair=True),
+    Shot("back_of_hand", "light_skin_hair", 0.012, 0.2, hair=True),
+    Shot("fingertip_pad", "fingertips", 0.009, ridges=True),
+    Shot("skin_closeup", "skin_closeup", 0.008, 0.4, hair=True),
 )
+FINE_ENOUGH = 0.9  # the render crop must have at least this share of the matched photo crop's pixels across
 
 
 # -- the photo envelope ---------------------------------------------------------------------------------------------
@@ -268,13 +273,17 @@ def compare_shot(render: np.ndarray, photo: np.ndarray, shot: Shot, roi: tuple |
     if not rows:
         return {**base, "error": "photo too small for every scale", "pass": False}
     best = min(rows, key=lambda r: (len(r["out"]), r["miss"]))
+    # a render sampled coarser than the photo reads smoother and more ordered than it is: not a fair comparison
+    fine = r_crop.shape[0] >= FINE_ENOUGH * best["crop_px"]
     return {
         **base,
         "render": {k: round(v, 4) for k, v in rs.items()},
         "mean_lab": mean_lab,
+        "render_crop_px": int(r_crop.shape[0]),
+        "fine_enough": bool(fine),
         "best": best,
         "scales": [{"scale": r["scale"], "out": len(r["out"]), "miss": r["miss"]} for r in rows],
-        "pass": not best["out"],
+        "pass": not best["out"] and fine,
     }
 
 
@@ -871,6 +880,11 @@ def gate_rows(row) -> list[str]:
         r = (row.get("photo") or {}).get(shot.name)
         if not isinstance(r, dict):
             bad.append(f"finger grown {shot.name}: no comparison")
+        elif r.get("fine_enough") is False:
+            bad.append(
+                f"finger grown {shot.name}: render crop {r.get('render_crop_px')} px is coarser than the photo's "
+                f"{(r.get('best') or {}).get('crop_px')} px (narrow the frame or raise FR7_GROWN_PX)"
+            )
         elif not r.get("pass"):
             out = (r.get("best") or {}).get("out")
             bad.append(

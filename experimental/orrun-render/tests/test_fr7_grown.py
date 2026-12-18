@@ -215,3 +215,17 @@ def test_envelope_comes_from_skin_inside_the_roi():
     assert G.in_roi(photo, roi).shape[:2] == (1024, 1024)
     flat = np.full_like(render, render.mean((0, 1)))
     assert not G.compare_shot(flat, photo, shot, roi)["pass"]
+
+
+def test_a_render_coarser_than_the_photo_fails():
+    photo = _skin_texture()
+    shot = G.Shot("t", "x", 0.01, photo_frame=0.35)
+    render = photo[100:612, 300:812].astype(np.float64) / 255.0
+    ok = G.compare_shot(render, photo, shot)
+    assert ok["fine_enough"] and ok["render_crop_px"] >= 0.9 * ok["best"]["crop_px"]
+    small = render[::3, ::3]  # the same skin seen with a third of the pixels
+    bad = G.compare_shot(small, photo, shot)
+    assert not bad["fine_enough"] and not bad["pass"]
+    row = {"vellus": {"pass": True}, **{s.name: {"denoised": True} for s in G.SHOTS},
+           "photo": {s.name: {**bad, "pass": False} for s in G.SHOTS}}
+    assert any("coarser than the photo" in b for b in G.gate_rows(row))
