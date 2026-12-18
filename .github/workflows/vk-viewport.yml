@@ -70,6 +70,7 @@ jobs:
           "$VPY" -m pip install -q -e ./packages/splatchar -e . -e experimental/orrun-render
           "$VPY" -m pip list 2>/dev/null | grep -i -E "slang|pyside|numpy|warp|manifold"
           echo "VPY=$VPY" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/native-core  # compiled core, required (docs/plans/native-core-in-ci.md)
       - name: Open Image Denoise (the oidn component; the film preview's denoiser, as in the installed app)
         timeout-minutes: 10
         run: for i in 1 2 3; do "$VPY" -m orrunfx.components.cli install oidn && break; [ "$i" = 3 ] && exit 1; sleep 20; done

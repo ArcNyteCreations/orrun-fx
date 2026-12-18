@@ -16,7 +16,7 @@ def test_every_rust_toolchain_in_ci_is_pinned_to_the_core_s_release():
     channel = tomllib.loads((ROOT / "native/orrunfx-core/rust-toolchain.toml").read_text())["toolchain"]["channel"]
     assert re.fullmatch(r"\d+\.\d+\.\d+", channel), f"pin an exact release, not {channel!r}"
     seen = []
-    for wf in sorted((ROOT / ".github/workflows").glob("*.yml")):
+    for wf in sorted([*(ROOT / ".github/workflows").glob("*.yml"), *(ROOT / ".github/actions").glob("*/action.yml")]):
         lines = wf.read_text(encoding="utf-8").splitlines()
         for i, line in enumerate(lines):
             if "dtolnay/rust-toolchain@" not in line:

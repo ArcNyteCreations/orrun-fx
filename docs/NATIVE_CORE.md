@@ -38,6 +38,12 @@ binding system.
   the twins, 2 to 30x slower for LOD and splat work, and without stdlib zstd (Python 3.13) the frame cache
   writes raw. So no feature may require the core, except the ones under "Compiled only"; build it with
   `maturin develop` (below) for full speed.
+- **CI and render jobs require the core.** GPU, look, render and character jobs build it with
+  `.github/actions/native-core` right after their install step, which also sets `ORRUNFX_REQUIRE_NATIVE=1`: with
+  that flag a missing wheel is an `ImportError`, not a silent numpy fallback (a head scan ran 10-20 minutes that
+  way). `ORRUNFX_NATIVE=0` is the explicit opt-out. `tests/cloud/test_native_core_required.py` fails a workflow that
+  installs the app without the action unless it is on its `TWINS_ON_PURPOSE` list (test shards, UI jobs). Heavy loops
+  that still have no kernel: docs/audit/NATIVE_AUDIT.md.
 - **Compiled only** (owner decision 2026-12-15): Sculpt mode's brushes (`SculptStroke`, `sculpt_correction`,
   `sculpt_correction_stats`, `sculpt_changed`; docs/SCULPT_MODE.md "On bricks") have no numpy twin. They are
   listed in `native.COMPILED_ONLY`; without the core the mode says so and does not open, the commands refuse
