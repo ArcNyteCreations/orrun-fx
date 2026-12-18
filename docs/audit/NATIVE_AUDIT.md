@@ -15,7 +15,7 @@ rerun the sweep after big merges. Kernels that exist: see `native.TWINS` in `src
 | `unified/meshsdf.py:58` `pseudonormals` | `np.unique` on 3T edge keys, two `np.add.at` | same path; `segment_reduce` exists but is not wired here |
 | `unified/materials.py:471` `_vertex_tangents` | three `np.add.at` per triangle set | same; rewire to `segment_reduce` |
 | `unified/bricks.py:589` `BrickStore._pairs` | one scipy KDTree over all points, `sparse_distance_matrix`, query per point | single-threaded; pairs grow with instance radius |
-| `unified/bricks.py:854` `_tiles_from_finer` | `np.unique` plus four `np.add.at` per finer texel | tile bake path (`bake_tiles`, `put_texels`, `resolve`); `tile_*` kernels cover its neighbours, not this |
+| `unified/bricks.py:854` `_tiles_from_finer` | `np.unique` plus two `np.add.at` inside a 2x2 loop (8 calls) per finer texel | tile bake path (`bake_tiles`, `put_texels`, `resolve`); `tile_*` kernels cover its neighbours, not this |
 | `unified/gen.py:228` `BrickGen.from_arrays` | Python loop per brick with sharp-edge records | store-to-generation path; `gen.rs` has no `from_arrays` |
 | `core/lod.py:60` `PointLOD.build` | full `np.diff` over all N codes per level step | level selection is not native (`lod_cluster`, `chunk_bounds` are) |
 | `hair/grow.py:46` `_thin_evenly` | Python heap over every root plus inner loop over neighbours | pure interpreter loop; root count unknown |
@@ -28,8 +28,8 @@ rerun the sweep after big merges. Kernels that exist: see `native.TWINS` in `src
 
 ## Risk to fix first (not a port)
 `unified/meshsdf.py:114` `distance_np` is the brute-force twin (points x triangles). `part_store`'s native
-`brick_build` branch (`materials.py:542-566`) calls `meshsdf.distance` with no size gate, so a wheel that has
-`brick_build` but lacks `sdf_eval` runs the brute force on any mesh size. CI now builds the full wheel, so this
+`brick_build` branch (`materials.py:542-566`) calls `meshsdf.distance` with no size gate when `edges` is set, so a wheel that has
+`brick_build` but lacks `sdf_eval` runs the brute force on any mesh size (edge cells only). CI now builds the full wheel, so this
 only bites a stale local wheel; a gate (or an error under `ORRUNFX_REQUIRE_NATIVE=1`) would make it loud.
 
 ## Fine (leave)
