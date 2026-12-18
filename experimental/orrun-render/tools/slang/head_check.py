@@ -57,6 +57,27 @@ WORK = Path(os.environ.get("RUNNER_TEMP", tempfile.gettempdir())) / "head_scan"
 MARCUS_ZIP = "https://www.digitalrealitylab.com/wp-content/uploads/SampleScans/Marcus_PBR_Sample_01.zip"
 CHUNK = int(os.environ.get("HEAD_CHUNK", "4"))
 LIGHT = float(os.environ.get("HEAD_LIGHT", "1"))  # lamp power multiplier
+# imported field stores kept between runs (the CPU import takes 10-20 min a scan); HEAD_CACHE="" turns it off
+CACHE = os.environ.get("HEAD_CACHE", str(Path.home() / ".orrun-head-cache"))
+CACHE_V = 1  # bump when the import (head_store) changes
+
+
+def cached_store(key: str, build, tmp: Path):
+    """The render-side store for ``key``: opened from the cache when a finished copy is there, else built, saved
+    there (tmp when the cache is off) and opened."""
+    from orrunrender import field_store
+    from orrunrender.bench import c2_recipe as C2
+
+    if not CACHE:
+        return C2.to_render(build(), tmp / key)
+    d = Path(CACHE) / f"v{CACHE_V}-{key}"
+    if (d / ".done").is_file():
+        print("cached field", d, flush=True)
+        return field_store.open_store(d).bricks
+    shutil.rmtree(d, ignore_errors=True)
+    bs = C2.to_render(build(), d)
+    (d / ".done").write_text("ok")
+    return bs
 
 
 def install_extras() -> None:
@@ -501,7 +522,6 @@ def main() -> None:
     from orrunfx.unified import colour as CO
 
     CO.read_image = lambda p: np.asarray(Image.open(p).convert("RGB"))  # no Qt (libEGL) needed on the pod
-    from orrunrender.bench import c2_recipe as C2
     from orrunrender.display import to_display
     from orrunrender.envmap import default_hdri
     from orrunrender.principled import Principled
@@ -562,11 +582,19 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         eyes_bs = None
         if eyes_gltf.is_file():  # eyeballs: their own scan colour + normal tiles at a 0.1 mm cell
-            est = head_store(eyes_gltf, "scan", 1.0, log=lambda s: print(s, flush=True), cell_mm=0.1, label="eyes")
-            eyes_bs = C2.to_render(est, Path(tmp) / "eyes")
+            eyes_bs = cached_store(
+                f"{ASSET}-eyes-0.1mm",
+                lambda: head_store(
+                    eyes_gltf, "scan", 1.0, log=lambda s: print(s, flush=True), cell_mm=0.1, label="eyes"
+                ),
+                Path(tmp),
+            )
         for skin in skins:
-            st = head_store(gltf, skin, step, log=lambda s: print(s, flush=True))
-            bs = C2.to_render(st, Path(tmp) / skin)
+            bs = cached_store(
+                f"{ASSET}-{skin}-step{step:g}",
+                lambda: head_store(gltf, skin, step, log=lambda s: print(s, flush=True)),
+                Path(tmp),
+            )
             for view, (d, tgt, fov, dist) in views.items():
                 name = f"{view}_{skin}"
                 if only and name not in only:
