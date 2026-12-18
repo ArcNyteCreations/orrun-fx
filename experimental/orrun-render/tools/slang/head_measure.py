@@ -21,8 +21,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import head_check as H  # noqa: E402
+from orrunfx.character.fit.face_detail import BINS_MM, variogram  # noqa: E402
 
-BINS_MM = np.geomspace(0.5, 40.0, 11)
 ZONES = ("forehead", "cheek", "nose", "chin", "upper_lip", "lips")
 
 
@@ -38,26 +38,10 @@ def zones(pts, nrm, thin, cov):
         "forehead": front & (ax < 0.05) & (d[:, 2] > 0.06) & (d[:, 2] < 0.10),
         "cheek": front & (ax > 0.03) & (ax < 0.065) & (d[:, 2] > -0.025) & (d[:, 2] < 0.03),
         "upper_lip": front & (ax < 0.012) & (d[:, 2] > -0.022) & (d[:, 2] < -0.008) & ~thin,
+        "brow": front & (ax > 0.012) & (ax < 0.055) & (d[:, 2] > 0.043) & (d[:, 2] < 0.066),
         "chin": front & (ax < 0.03) & (d[:, 2] < -0.05) & (d[:, 2] > -0.09),
     }
     return z
-
-
-def variogram(pts, vals, rng, n=12000):
-    from scipy.spatial import cKDTree
-
-    if len(pts) > n:
-        k = rng.choice(len(pts), n, replace=False)
-        pts, vals = pts[k], vals[k]
-    t = cKDTree(pts)
-    pr = t.query_pairs(BINS_MM[-1] * 1e-3, output_type="ndarray")
-    d = np.linalg.norm(pts[pr[:, 0]] - pts[pr[:, 1]], axis=1) * 1e3
-    g = 0.5 * (vals[pr[:, 0]] - vals[pr[:, 1]]) ** 2
-    out = []
-    for a, b in zip(BINS_MM[:-1], BINS_MM[1:]):
-        m = (d >= a) & (d < b)
-        out.append(float(g[m].mean()) if m.sum() > 50 else None)
-    return out
 
 
 def main() -> None:

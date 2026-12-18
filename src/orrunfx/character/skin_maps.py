@@ -93,6 +93,13 @@ REGION_LOOK = {
     # (fit/mottle.py, docs/plans/hand-relief-mottle.md)
     "mottle.melanin_1500um": 0.5,
     "mottle.blood_1500um": 0.7,
+    # face detail (docs/plans/skin-detail-grown.md): ln melanin and ln blood unevenness in two octaves (the noise's cell
+    # size in the key) fitted to the semivariogram of the three scan heads' fitted skin at 1-7 mm
+    # (fit/face_detail.py, data/fitted/face_detail_scans.json). They replace the hands' 1.5 mm octave where w["face"] is 1.
+    "face.melanin_1200um": 0.07,
+    "face.melanin_3mm": 0.23,
+    "face.blood_1200um": 0.09,
+    "face.blood_3mm": 0.26,
 }
 
 # surface optics amounts (0..1, the skin_surface tile: sebum, sweat, dryness): a base plus a share per region
@@ -281,9 +288,17 @@ def values_at(sk, w: dict, p: np.ndarray, seed: int, old: float, sun: float, vei
     mot = r["mottle.base"] + r["mottle.age"] * old
     mel *= 1.0 + mot * (r["mottle.melanin_15mm"] * value_noise(p, 0.015, seed, 1)
                         + r["mottle.melanin_4mm"] * value_noise(p, 0.004, seed, 2)
-                        + r["mottle.melanin_1500um"] * value_noise(p, 0.0015, seed, 5))
+                        + (1.0 - w["face"]) * r["mottle.melanin_1500um"] * value_noise(p, 0.0015, seed, 5))
     blood *= 1.0 + r["mottle.blood_20mm"] * value_noise(p, 0.02, seed, 3) + r["mottle.blood_5mm"] * value_noise(
-        p, 0.005, seed, 4) + r["mottle.blood_1500um"] * value_noise(p, 0.0015, seed, 6)
+        p, 0.005, seed, 4) + (1.0 - w["face"]) * r["mottle.blood_1500um"] * value_noise(p, 0.0015, seed, 6)
+    # the face: the scans' own spread of melanin and blood at 1-7 mm, on top of the coarse octaves above (the hands'
+    # 1.5 mm octave was fitted to a back-of-hand photo and is taken out where the face term stands in for it)
+    fw = w["face"]
+    if np.any(fw > 0):
+        mel *= np.exp(fw * (r["face.melanin_1200um"] * value_noise(p, 0.0012, seed, 8)
+                            + r["face.melanin_3mm"] * value_noise(p, 0.003, seed, 9)))
+        blood *= np.exp(fw * (r["face.blood_1200um"] * value_noise(p, 0.0012, seed, 10)
+                              + r["face.blood_3mm"] * value_noise(p, 0.003, seed, 11)))
     # surface optics
     so = SURFACE_LOOK
     sebum = _base_plus(so, "sebum", w, ("tzone", "face", "scalp", "upper_trunk"))
