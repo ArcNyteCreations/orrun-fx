@@ -1,0 +1,105 @@
+# Code-mode benchmark (docs/plans/ai-code-mode.md, A0/A4): the same agent tasks through the classic MCP tools and
+# through code mode (search_api, api_docs, run_script), graded by numbers and by eyes (tests/agent/vision_eval.py).
+# Runs on a LOCAL model (owner 2026-12-18: no Anthropic API key): Qwen behind llama.cpp's llama-server (or any
+# OpenAI-compatible server) on the Obelisk 4090, through tests/agent/local_llm.py. Pinned to Obelisk (label
+# local-gpu), never MoonHome or a RunPod pod, and it takes the PC's GPU lock, so it waits behind running GPU jobs.
+# Started by an agent thread with workflow_dispatch, never on a schedule. The comparison table is printed to the log
+# and the job summary, since artifact downloads are not reachable from every agent.
+#
+# The model server: if base_url already answers (the owner's own llama-server for Hermes), the bench uses it. Else,
+# when server_cmd is given, the job starts it (after the GPU lock) and waits for it to load; the runner stops it at
+# the end of the job. Example server_cmd:
+#   llama-server -m D:/models/Qwen-35B-A3B-Q4_K_M.gguf --mmproj D:/models/mmproj-F16.gguf -c 65536 -ngl 99 --jinja --port 8080
+# --jinja turns on tool calls; --mmproj gives the model eyes (without it the bench runs and grades blind and says so);
+# the bench's classic tool groups are about 8k tokens a turn and replies carry pictures, so give the server 64k context.
+name: agent-bench
+
+on:
+  workflow_dispatch:
+    inputs:
+      tasks:
+        description: "comma-separated tasks, or all (gate, fix, cloth, hull, sculpt, network)"
+        default: "all"
+      mode:
+        description: "classic, code or both"
+        default: "both"
+      turns:
+        description: "turn limit per task"
+        default: "20"
+      base_url:
+        description: "OpenAI-compatible endpoint on the runner (llama-server)"
+        default: "http://127.0.0.1:8080/v1"
+      model:
+        description: "model id (empty: the first the server lists)"
+        default: ""
+      server_cmd:
+        description: "command that starts the server if base_url does not answer (empty: it must already run)"
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-bench
+  cancel-in-progress: false
+
+jobs:
+  bench:
+    runs-on: [self-hosted, local-gpu]  # Obelisk only
+    timeout-minutes: 480  # up to 4 h waiting for the GPU lock behind other GPU jobs, then the bench
+    defaults:
+      run:
+        shell: bash
+    env:
+      QT_QPA_PLATFORM: offscreen
+      TASKS: ${{ inputs.tasks }}
+      MODE: ${{ inputs.mode }}
+      TURNS: ${{ inputs.turns }}
+      ORRUNFX_LLM_BACKEND: local
+      ORRUNFX_LLM_URL: ${{ inputs.base_url }}
+      ORRUNFX_LLM_MODEL: ${{ inputs.model }}
+      SERVER_CMD: ${{ inputs.server_cmd }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+      - name: Install (own venv, Python 3.13)
+        run: |
+          uv venv --seed --python 3.13 .venv
+          if [ -x .venv/Scripts/python.exe ]; then VPY=$PWD/.venv/Scripts/python.exe; else VPY=$PWD/.venv/bin/python; fi
+          "$VPY" -m pip install -q -U pip
+          "$VPY" -m pip install -q -e ./packages/splatchar -e ".[dev]"
+          echo "VPY=$VPY" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/native-core  # compiled core, required (docs/plans/native-core-in-ci.md)
+      - name: GPU lock (one GPU job at a time on the PC; waits behind running GPU jobs)
+        if: runner.os == 'Windows'
+        timeout-minutes: 245
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File packaging/runners/gpu-lock.ps1 -Acquire -TimeoutMin 240
+      - name: Model server
+        timeout-minutes: 15
+        run: |
+          up() { curl -fsS --max-time 10 "$ORRUNFX_LLM_URL/models" >/dev/null 2>&1; }
+          if up; then echo "model server already running at $ORRUNFX_LLM_URL"
+          elif [ -n "$SERVER_CMD" ]; then
+            echo "starting: $SERVER_CMD"
+            nohup bash -c "$SERVER_CMD" > llama-server.log 2>&1 &
+            for i in $(seq 1 140); do up && break; sleep 6; done
+            if ! up; then tail -n 40 llama-server.log; echo "::error::the model server did not come up at $ORRUNFX_LLM_URL"; exit 1; fi
+          else
+            echo "::error::no model server at $ORRUNFX_LLM_URL. Start llama-server on Obelisk (see the top of this file) or pass server_cmd."
+            exit 1
+          fi
+          curl -fsS "$ORRUNFX_LLM_URL/models"; echo
+      - name: Bench
+        timeout-minutes: 200
+        run: |
+          "$VPY" tests/agent/vision_eval.py --backend local --mode "$MODE" --tasks "$TASKS" --turns "$TURNS" --out bench-report || echo "::warning::some tasks failed (see the table)"
+          cat bench-report/report.md | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "BENCH_JSON $(tr -d '\n' < bench-report/report.json | head -c 60000)"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        if: ${{ !cancelled() }}
+        with:
+          name: agent-bench-${{ github.run_id }}
+          path: |
+            bench-report/
+            llama-server.log
+          retention-days: 30

@@ -19,7 +19,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from .. import __version__
-from ..agent import GROUPS, reference, skill_md
+from ..agent import GROUPS, code_skill_md, reference, skill_md
 from ..core import progress
 from ..agent import paths as agent_paths
 from ..core.api import deprecation_note
@@ -27,6 +27,15 @@ from ..core.commands import COMMANDS, CommandError, Engine
 from .live import AutoEngine
 
 LIVE_TOOLS = ("live_status", "attach_live")
+# code mode (docs/plans/ai-code-mode.md): the agent finds commands with search_api and runs them in scripts
+CODE_TOOLS = ("search_api", "api_docs", "run_script", "undo")
+
+CODE_INSTRUCTIONS = (
+    "orrun-fx 3D/simulation app, code mode. Its 360 commands are Python functions you call inside run_script "
+    "(a sandboxed script; one undo step for the artist; all-or-nothing). Find commands with search_api(query) and "
+    "read their stubs with api_docs(names) before using them. Look at your work: look(scene_image()) in a script "
+    "returns the picture. Units metres/kg/s, Z up. Read the resource orrunfx://skill for recipes."
+)
 
 INSTRUCTIONS = (
     "orrun-fx simulation engine. Build a scene (new_scene with a preset, or set_tank + "
@@ -43,11 +52,16 @@ INSTRUCTIONS = (
 )
 
 
-def create_server(engine: Engine | None = None, groups: list[str] | None = None) -> MCPServer:
+def create_server(engine: Engine | None = None, groups: list[str] | None = None, code_mode: bool = False) -> MCPServer:
     """The MCP server. Every command is a tool unless ``groups`` names a subset (see agent.GROUPS);
-    loading fewer tools is only for small context windows, never a cap on the API."""
+    loading fewer tools is only for small context windows, never a cap on the API. ``code_mode`` serves only
+    search_api, api_docs, run_script and undo (plus the live tools): every command is still reachable from a script."""
     engine = engine or Engine()
-    if groups:
+    if code_mode and groups:
+        raise ValueError("code mode serves its own small tool set; leave out groups")
+    if code_mode:
+        names = list(CODE_TOOLS)
+    elif groups:
         unknown = sorted(set(groups) - set(GROUPS))
         if unknown:
             raise ValueError(f"unknown tool groups {unknown}; choose from {sorted(GROUPS)}")
@@ -55,7 +69,8 @@ def create_server(engine: Engine | None = None, groups: list[str] | None = None)
         names = [n for n in COMMANDS if n in allowed]
     else:
         names = list(COMMANDS)
-    server = MCPServer(name="orrun-fx", instructions=INSTRUCTIONS, version=__version__)
+    server = MCPServer(name="orrun-fx", instructions=CODE_INSTRUCTIONS if code_mode else INSTRUCTIONS,
+                       version=__version__)
     lock = threading.Lock()  # the SDK runs tools on worker threads; the engine takes one command at a time
     for name in names:
         method = getattr(engine, name)
@@ -70,7 +85,7 @@ def create_server(engine: Engine | None = None, groups: list[str] | None = None)
                      description="How to drive orrun-fx well: units, the node graph, rules, recipes, and a full "
                                  "reference of every tool and node. Read this first.")
     def skill() -> str:
-        return skill_md()
+        return code_skill_md() if code_mode else skill_md()
 
     @server.resource("orrunfx://reference", name="orrun-fx reference", mime_type="text/markdown",
                      description="Every tool and node type with parameters, limits and defaults.")
@@ -79,7 +94,7 @@ def create_server(engine: Engine | None = None, groups: list[str] | None = None)
 
     @server.prompt(name="orrun_fx_guide", description="Start a session with the orrun-fx agent guide loaded.")
     def guide_prompt() -> str:
-        return skill_md()
+        return code_skill_md() if code_mode else skill_md()
 
     server.engine = engine  # type: ignore[attr-defined]
     return server
@@ -143,10 +158,46 @@ def _progress_to(ctx):
     return tell
 
 
+MAX_EDGE = 1568  # pixels on a picture's long edge that vision models use; bigger ones are scaled down first
+
+
+def _png_bytes(path: str) -> bytes | None:
+    """A PNG's bytes, scaled so its long edge is at most MAX_EDGE (None when it cannot be read)."""
+    from pathlib import Path
+
+    if not str(path).lower().endswith(".png") or agent_paths.refusal(path):
+        return None
+    try:
+        data = Path(path).read_bytes()
+    except OSError:
+        return None
+    if data[:8] != b"\x89PNG\r\n\x1a\n":  # only real pictures go to the model
+        return None
+    if len(data) > 24:
+        w, h = int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
+        if max(w, h) > MAX_EDGE:
+            from PySide6.QtCore import QBuffer, QByteArray, QIODevice, Qt
+            from PySide6.QtGui import QImage
+
+            img = QImage.fromData(data)
+            if not img.isNull():
+                img = img.scaled(MAX_EDGE, MAX_EDGE, Qt.AspectRatioMode.KeepAspectRatio,
+                                 Qt.TransformationMode.SmoothTransformation)
+                buf = QByteArray()
+                dev = QBuffer(buf)
+                dev.open(QIODevice.OpenModeFlag.WriteOnly)
+                img.save(dev, "PNG")  # ty: ignore[no-matching-overload]
+                data = bytes(buf.data())
+    return data
+
+
 def _with_picture(result):
-    """A result that names a PNG (the image convention) carries the picture too, so the agent sees it."""
+    """A result that names a PNG (the image convention) carries the picture too, so the agent sees it. A script's
+    result (run_script) carries every picture it looked at, each after its caption for text-only models."""
     if not isinstance(result, dict):
         return result
+    if isinstance(result.get("pictures"), list) and result["pictures"]:
+        return _with_pictures(result)
     if not (isinstance(result.get("image"), str) and result["image"].lower().endswith(".png")):
         # tools from other packages (char_render_body, char_render_anatomy...) name their PNG differently
         found = next((v for k, v in result.items() if isinstance(v, str) and v.lower().endswith(".png")
@@ -171,9 +222,27 @@ def _with_picture(result):
     )
 
 
+def _with_pictures(result: dict):
+    import base64
+    import json
+
+    from mcp.types import CallToolResult, ImageContent, TextContent
+
+    content = [TextContent(type="text", text=json.dumps(result, indent=2, default=str))]
+    for i, p in enumerate(result["pictures"], 1):
+        data = _png_bytes(p.get("image", "")) if isinstance(p, dict) else None
+        if data is None:
+            continue
+        content.append(TextContent(type="text", text=f"picture {i}: {p.get('caption') or p.get('image')}"))
+        content.append(ImageContent(type="image", data=base64.b64encode(data).decode(), mime_type="image/png"))
+    return CallToolResult(content=content, structured_content={"result": result})
+
+
 def main(argv: list[str] | None = None) -> None:
     p = argparse.ArgumentParser(prog="orrunfx-mcp", description="orrun-fx MCP server (stdio)")
     p.add_argument("--groups", help=f"comma-separated tool groups to load, from {', '.join(GROUPS)}; default all")
+    p.add_argument("--code-mode", action="store_true",
+                   help="serve only search_api, api_docs, run_script and undo: the agent drives the app by scripts")
     how = p.add_mutually_exclusive_group()
     how.add_argument("--live", action="store_true", help="only work on the open app's scene; fail if it is not open")
     how.add_argument("--headless", action="store_true", help="always use a private scene, even when the app is open")
@@ -189,4 +258,10 @@ def main(argv: list[str] | None = None) -> None:
 
     print(f"orrunfx-mcp: {'live: sharing the open orrun-fx app' if engine.live else 'headless scene'}",
           file=sys.stderr)  # stdout is the MCP channel
-    create_server(engine, groups=a.groups.split(",") if a.groups else None).run("stdio")
+    if a.code_mode:
+        from ..core.script_commands import monty_available
+
+        ok, why = monty_available()
+        if not ok:
+            p.exit(2, f"orrunfx-mcp: {why}\n")
+    create_server(engine, groups=a.groups.split(",") if a.groups else None, code_mode=a.code_mode).run("stdio")

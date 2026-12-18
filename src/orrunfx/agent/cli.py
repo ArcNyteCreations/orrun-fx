@@ -50,22 +50,35 @@ def install(dirs: list[Path]) -> list[Path]:
     return written
 
 
-def server_entry() -> dict:
+def server_entry(code_mode: bool = False) -> dict:
+    """How an MCP client starts the server here: the installed app's console helper (orrunfx-mcp.exe beside
+    orrunfx.exe), the orrunfx-mcp script, or this Python. ``code_mode`` adds --code-mode."""
+    extra = ["--code-mode"] if code_mode else []
+    if getattr(sys, "frozen", False):  # the installed app: orrunfx.exe is windowed, its console twin serves MCP
+        exe = Path(sys.executable).with_name("orrunfx-mcp.exe" if _windows() else "orrunfx-mcp")
+        return {"command": str(exe), "args": extra}
     exe = shutil.which("orrunfx-mcp")
     if exe:
-        return {"command": Path(exe).as_posix(), "args": []}
-    return {"command": Path(sys.executable).as_posix(), "args": ["-m", "orrunfx.mcp"]}
+        return {"command": Path(exe).as_posix(), "args": extra}
+    return {"command": Path(sys.executable).as_posix(), "args": ["-m", "orrunfx.mcp", *extra]}
 
 
-def mcp_config() -> dict:
+def mcp_config(code_mode: bool = False) -> dict:
     """Claude Desktop / Claude Code style JSON."""
-    return {"mcpServers": {"orrun-fx": server_entry()}}
+    return {"mcpServers": {"orrun-fx": server_entry(code_mode)}}
 
 
-def hermes_config() -> str:
+def claude_code_command(code_mode: bool = False) -> str:
+    """The `claude mcp add` line for Claude Code."""
+    e = server_entry(code_mode)
+    parts = [e["command"], *e["args"]]
+    return "claude mcp add orrun-fx -- " + " ".join(f'"{x}"' if " " in x else x for x in parts)
+
+
+def hermes_config(code_mode: bool = False) -> str:
     """The block to put under ``mcp_servers:`` in Hermes' config.yaml. A long step can take a while on the
     CPU, so the tool timeout is generous."""
-    e = server_entry()
+    e = server_entry(code_mode)
     args = ", ".join(json.dumps(a) for a in e["args"])
     return ("mcp_servers:\n"
             "  orrun-fx:\n"
@@ -84,11 +97,18 @@ def main(argv: list[str] | None = None) -> int:
     i.add_argument("--only", choices=AGENTS, action="append", help="install for these agents only")
     c = sub.add_parser("mcp-config")
     c.add_argument("--hermes", action="store_true", help=f"YAML for Hermes ({hermes_home() / 'config.yaml'})")
+    c.add_argument("--claude-code", action="store_true", help="the `claude mcp add` command line")
+    c.add_argument("--code-mode", action="store_true", help="serve code mode (search_api, api_docs, run_script)")
     a = p.parse_args(argv)
     if a.cmd == "print":
         sys.stdout.write(skill_md())
     elif a.cmd == "mcp-config":
-        print(hermes_config() if a.hermes else json.dumps(mcp_config(), indent=2), end="" if a.hermes else "\n")
+        if a.hermes:
+            print(hermes_config(a.code_mode), end="")
+        elif a.claude_code:
+            print(claude_code_command(a.code_mode))
+        else:
+            print(json.dumps(mcp_config(a.code_mode), indent=2))
     else:
         t = targets()
         dirs = a.dir or [t[k] for k in (a.only or AGENTS)]
