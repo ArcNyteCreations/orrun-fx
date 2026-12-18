@@ -116,8 +116,8 @@ def _layer(parts: dict, block: dict | None, src: Path, out: Path, names: dict, t
     stage.SetFramesPerSecond(fps)
     root = stage.GetRootLayer()
     base = src.parent
+    subs = [_name_for(C._resolve(s, base), names, todo) for s in block.get("sublayers", [])] if block else []
     if block:
-        root.subLayerPaths = [_name_for(C._resolve(s, base), names, todo) for s in block.get("sublayers", [])]
         for r in block.get("references", []):
             target = _name_for(C._resolve(r["asset"], base), names, todo)
             prim = stage.DefinePrim(f"/World/{_ident(r['name'])}", "Xform")
@@ -143,6 +143,10 @@ def _layer(parts: dict, block: dict | None, src: Path, out: Path, names: dict, t
     if links:
         world.SetCustomDataByKey("orrun:links", json.dumps(links))
     root.Export(str(out))
+    if subs:  # set on the file, not the live stage, which would try to open layers not written yet
+        layer = Sdf.Layer.FindOrOpen(str(out))
+        layer.subLayerPaths = subs
+        layer.Save()
 
 
 def _name_for(src: Path, names: dict, todo: list) -> str:

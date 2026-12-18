@@ -229,7 +229,12 @@ def test_manifest_v2_index_reads_no_chunks(tmp_path):
     f = e.field("ball")
     g = GN.new_gen(BrickStore.from_field(f, 0.6 / 64))
     S.save(g, tmp_path)
+    import shutil
+
+    shutil.copytree(tmp_path / "chunks", tmp_path / "kept")
+    shutil.rmtree(tmp_path / "chunks")  # the index needs the manifest alone
     idx = S.open_index(tmp_path, g.hash())
+    (tmp_path / "kept").rename(tmp_path / "chunks")
     assert idx.levels == g.levels
     for lv in range(g.levels):
         assert sum(c[2] for c in idx.chunks[lv]) == g.count(lv)
