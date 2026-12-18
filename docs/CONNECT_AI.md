@@ -18,7 +18,8 @@ Or use these paths:
 
 | You have | Command |
 | --- | --- |
-| The installed app (Windows) | `C:\Program Files\orrun-fx\orrunfx-mcp.exe` (beside `orrunfx.exe`; use your install folder if you changed it) |
+| The installed app (Windows, default "just me" install) | `%LOCALAPPDATA%\Programs\orrun-fx\orrunfx-mcp.exe` (beside `orrunfx.exe`) |
+| The installed app, "all users" install | `C:\Program Files\orrun-fx\orrunfx-mcp.exe` |
 | A Python install (`pip install`) | `orrunfx-mcp` |
 
 `orrunfx-skill mcp-config --code-mode` prints the Claude Desktop block for your machine, `--claude-code` the
@@ -27,13 +28,14 @@ Claude Code line, `--hermes` the Hermes block.
 ## 2. Add it to your AI app
 
 **Claude Desktop.** Settings > Developer > Edit Config opens `claude_desktop_config.json`. Add (or merge into)
-`mcpServers`, save, and restart Claude Desktop:
+`mcpServers`, save, and restart Claude Desktop. JSON needs the full path with doubled backslashes; replace
+`YOU` with your Windows user name (or paste what **Copy Claude setup** or `orrunfx-skill mcp-config` gives you):
 
 ```json
 {
   "mcpServers": {
     "orrun-fx": {
-      "command": "C:\\Program Files\\orrun-fx\\orrunfx-mcp.exe",
+      "command": "C:\\Users\\YOU\\AppData\\Local\\Programs\\orrun-fx\\orrunfx-mcp.exe",
       "args": ["--code-mode"]
     }
   }
@@ -43,7 +45,7 @@ Claude Code line, `--hermes` the Hermes block.
 **Claude Code.** In a terminal:
 
 ```
-claude mcp add orrun-fx -- "C:\Program Files\orrun-fx\orrunfx-mcp.exe" --code-mode
+claude mcp add orrun-fx -- "%LOCALAPPDATA%\Programs\orrun-fx\orrunfx-mcp.exe" --code-mode
 ```
 
 **Hermes (local models).** `orrunfx-skill mcp-config --hermes --code-mode` prints the block for `mcp_servers:` in
