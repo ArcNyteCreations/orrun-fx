@@ -625,7 +625,8 @@ def skin_fit(rgb255, log=print, grid=None, pts=None):
         # a thin epidermis only in the lips: the biggest patch (or two) where most samples want one; red cheek and
         # nose spots that also pick it render as blotches, so they refit at the default thickness
         thin = P[pick, 4] < 0.03
-        refit = thin & ~_main_patches(pp, thin)
+        lip = _main_patches(pp, thin)
+        refit = thin & ~lip
         lone |= refit
         if lone.any():
             d_ = SO.Skin()
@@ -643,8 +644,14 @@ def skin_fit(rgb255, log=print, grid=None, pts=None):
         le_s = 0.5 * (_hood(pp, le, SMOOTH_MM * 1e-3) + _hood(pp + ofs, le, SMOOTH_MM * 1e-3))
         S = (T - cov[:, None] * H) / (1.0 - cov[:, None])
         q = np.c_[SO.xyz_to_lab(np.clip(S, 0.0, 1.0) @ M709.T), EPI_W * le_s, BLOOD_W * lb_s]
+        # outside the lips the refit may only pick the default thickness (else it brings the blotches back)
         f5 = np.c_[feat[:, :4], BLOOD_W * np.log(P[:, 2])]
-        _d, pick = cKDTree(f5).query(q, workers=-1)
+        pick = pick.copy()
+        if lip.any():
+            _d, pick[lip] = cKDTree(f5).query(q[lip], workers=-1)
+        sub = np.nonzero(P[:, 4] == SO.Skin().epidermis_mm)[0]
+        _d, k = cKDTree(f5[sub]).query(q[~lip], workers=-1)
+        pick[~lip] = sub[k]
         res = np.linalg.norm(feat[pick, :3] - q[:, :3], axis=1)
     hair = cov > 0.05
     log(
