@@ -137,7 +137,7 @@ def _dust():
             },
             masks=[
                 Mask("facing", {"direction": [0, 0, 1], "power": 2.0}, lo=0.3, hi=0.9),
-                Mask("noise", {"scale": 0.03, "seed": 31}, op="multiply", lo=0.25, hi=0.75),
+                Mask("noise", {"scale": 0.03, "seed": 31}, op="multiply", lo=0.1, hi=0.9),  # soft drifts
             ],
         )
     ]

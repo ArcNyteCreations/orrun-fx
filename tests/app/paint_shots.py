@@ -86,13 +86,15 @@ def close_up(e, out: Path, name: str, spp: int = 256) -> np.ndarray:
     return _rgb(QImage(str(png)))
 
 
-def helmet_scene(e, path: Path) -> tuple[str, float]:
-    o = e.field_import(str(path))
-    node = o["node"]
+def helmet_import(e, path: Path) -> str:
+    """The helmet at about a real helmet's size (the glTF is ~2.9 m tall; dust and dirt are sized in metres)."""
+    return e.field_import(str(path), scale=0.12)["node"]
+
+
+def helmet_scene(e, node: str) -> tuple[str, float]:
     t0 = time.perf_counter()
     e.paint_smart_material(node, "dirt_cavities")
-    e.paint_smart_material(node, "dust", opacity=0.8)
-    r = e.paint_stroke(node, [[-0.4, -1.0, 0.3], [0.4, -1.0, 0.3]], 0.12, color=[0.75, 0.05, 0.03], roughness=0.4)
+    r = e.paint_smart_material(node, "dust", opacity=0.6)
     e.field(r["node"])  # cook now, so the time is the paint's
     return r["node"], time.perf_counter() - t0
 
@@ -227,11 +229,13 @@ def main(out: Path) -> int:
     rep["aniso_vs_iso_mean_diff"] = round(float(np.abs(m_close.astype(float) - iso_close.astype(float)).mean()), 2)
 
     path = helmet(Path.home() / ".cache" / "orrunfx-test-assets" / "SciFiHelmet")
-    hnode, rep["helmet_paint_s"] = helmet_scene(e, path)
-    h_rt, h_film = shot(hnode, (0.8, -1.0, 0.3), "helmet")
+    inode = helmet_import(e, path)
+    _, u_film = shot(inode, (0.8, -1.0, 0.3), "helmet_unpainted")
+    hnode, rep["helmet_paint_s"] = helmet_scene(e, inode)
+    _, h_film = shot(hnode, (0.8, -1.0, 0.3), "helmet")
     rep["uv_vs_bricks"] = uv_vs_bricks(e, hnode)
 
-    rows = [np.concatenate([_fit(m_rt), _fit(m_film)], 1), np.concatenate([_fit(h_rt), _fit(h_film)], 1),
+    rows = [np.concatenate([_fit(m_rt), _fit(m_film)], 1), np.concatenate([_fit(u_film), _fit(h_film)], 1),
             np.concatenate([_fit(m_close), _fit(iso_close)], 1)]
     _save(out / "paint_review.jpg", np.concatenate(rows, 0))
     rep["gates"] = {
@@ -240,7 +244,7 @@ def main(out: Path) -> int:
     }
     print("PAINT_GATE " + json.dumps(rep, default=str), flush=True)
     _log_shot("paint_review", out / "paint_review.jpg")
-    print("PAINT_SHEET rows: [machined Rendered | machined film] [helmet Rendered | helmet film] "
+    print("PAINT_SHEET rows: [machined Rendered | machined film] [helmet film unpainted | painted (cavity dirt, dust)] "
           "[brushed block close-up, film | the same with anisotropy 0]", flush=True)
     win.close()
     return 0 if all(rep["gates"].values()) else 1
