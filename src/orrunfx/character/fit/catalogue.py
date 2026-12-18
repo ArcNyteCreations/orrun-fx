@@ -77,6 +77,10 @@ _REGION = {  # skin_maps.REGION_LOOK: (status, source, plan, note)
                               " photo, light regressed out (mottle_photo.json); trades with blood.1500um"),
     "mottle.blood_1500um": ("fitted", "commons_back_of_hand", "-", "with melanin_1500um; the smaller pair within 10 % of"
                             " the best error (the two trade off)"),
+    "face.melanin_1200um": ("fitted", "scan_heads", "-", "ln-melanin semivariogram of the three scan heads at 1-7 mm"),
+    "face.melanin_3mm": ("fitted", "scan_heads", "-", "ln-melanin semivariogram of the three scan heads at 1-7 mm"),
+    "face.blood_1200um": ("fitted", "scan_heads", "-", "ln-blood semivariogram of the three scan heads at 1-7 mm"),
+    "face.blood_3mm": ("fitted", "scan_heads", "-", "ln-blood semivariogram of the three scan heads at 1-7 mm"),
     "epidermis_mm.palm": ("literature", "adult_anatomy", "-", "held in the JSCC palm fit"),
     "epidermis_mm.fingertip_pad": ("literature", "adult_anatomy"),
     "epidermis_mm.sole": ("literature", "adult_anatomy"),
@@ -165,7 +169,7 @@ def catalogue() -> list[Constant]:
         _c(f"{RM}:MINUTIA_SPACING_MM", "judged", "judges", "D3",
            "the fingertip photo is not sharp enough to count minutiae; MINUTIAE_PER_MM2 (literature) sets the count"),
         _c(f"{RM}:PATTERN_P", "literature", "cummins_midlo"),
-        _c(f"{RM}:FOLLICLES", "literature", "otberg_2004"),
+        _c(f"{RM}:FOLLICLES", "literature", "otberg_2004", note="the cheek is Flament 2015 (visible pores, flament_2015)"),
         _c(f"{RM}:SWEAT", "literature", "adult_anatomy"),
         _c(f"{RM}:CREASE_SHOULDER", "judged", "judges", "D2", "added after film round 8 read creases as pencil lines;"
            " crease profiles come from the posed scans (D2)"),

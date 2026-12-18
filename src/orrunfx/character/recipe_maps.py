@@ -78,7 +78,10 @@ FOLLICLES = {
     "default": (20.0, 0.055),
     "nose": (340.0, 0.17),
     "tzone": (290.0, 0.10),
-    "cheek": (200.0, 0.11),
+    # the cheek's *visible* pores (Flament 2015, 5 groups x 4-6 ages, cheeks: 60-90 /cm^2 (Chinese 20-25), 0.16-0.22 mm^2
+    # each in Caucasian, Indian and Japanese women, ~65 /cm^2 over the three; the format's size tops out at 0.25 mm,
+    # so an 0.5 mm pore is held at it); Otberg's 200 /cm^2 follicle openings (0.11 mm) were sub-pixel in a close-up
+    "cheek": (65.0, 0.22),
     "face": (180.0, 0.08),
     "hand": (25.0, 0.055),
     "upper_trunk": (30.0, 0.06),

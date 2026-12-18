@@ -59,6 +59,15 @@ SOURCES = {s.key: s for s in (
            "(Xiao et al., Skin Res. Technol. 23:21, 2017)", "CC-BY (open access)",
            "https://eprints.whiterose.ac.uk/id/eprint/100718/", "fit",
            "fit.colour.XIAO_2017 (table 2 means and SDs): back-of-hand colour multipliers (D1)"),
+    Source("flament_2015", "Facial skin pores: a multiethnic study (Flament et al., Clin. Cosmet. Investig. Dermatol. "
+           "8:85, 2015)", "CC BY-NC (open access; only its numbers are used, quoted as facts with the citation)",
+           "https://pmc.ncbi.nlm.nih.gov/articles/PMC4337418", "literature",
+           "cheek pore density (/cm^2), size (mm^2) and cover by group and age (Tables 3-5): recipe_maps.FOLLICLES[cheek]"),
+    Source("scan_heads", "Three scanned heads fitted to the biophysical skin (Lee Perry-Smith, Infinite-Realities, CC BY 3.0; "
+           "Marcus, Digital Reality Lab sample, free with credit; 3D Scan Store free head)", "statistics only: no scan "
+           "data ships", "", "fit",
+           "tools/slang/head_measure.py: per face zone the semivariogram of the fitted ln melanin and ln blood and the "
+           "hair cover (data/fitted/face_detail_scans.json): skin_maps face octaves, grown_face hair cover"),
     Source("greiner_1991", "Hand anthropometry of US Army personnel (Greiner 1991)", "US Government work",
            "", "validation"),
     Source("jacques_2013", "Optical properties of biological tissues: a review (Jacques 2013)", "published values",
