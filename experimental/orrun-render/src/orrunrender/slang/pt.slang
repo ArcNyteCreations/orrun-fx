@@ -618,6 +618,9 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                     float2 rmv = shade_roughmetal(fs, pm.roughness, pm.metallic);
                     pm.roughness = rmv.x;
                     pm.metallic = rmv.y;
+                    float4 anv = shade_aniso(fs);  // painted marks: the lobe along them
+                    if (anv.w >= 0.0) pm.aniso = anv.w;  // the tiles' 0 (painted isotropic) wins too
+                    if (anv.w > 0.0) { pm.ax_x = anv.x; pm.ax_y = anv.y; pm.ax_z = anv.z; }
                 }
                 int back = !thin && dot(nsm, d) > 0.0 ? 1 : 0;  // a thin wall has air on both sides
                 Closures cl = closures_setup(pm, c4(albedo), R.g_p_spec[pid], R.g_p_coat[pid], R.g_p_sheen[pid], sss_w, n, -d, back);
