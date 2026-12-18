@@ -83,9 +83,10 @@ def _hood(pts, v, size: float):
     return (np.bincount(c, weights=v) / np.bincount(c))[c]
 
 
-def _main_patches(pts, mask, size: float = 2e-3, keep: float = 0.3):
+def _main_patches(pts, mask, size: float = 2e-3, keep: float = 0.3, most_cm2: float = 16.0):
     """``mask`` kept only in its biggest connected patches (``size`` cells where most samples are masked, joined
-    across a one-cell gap; patches with at least ``keep`` of the biggest one's cells)."""
+    across a one-cell gap; patches with at least ``keep`` of the biggest one's cells and at most ``most_cm2`` of
+    surface: both lips together are ~8 cm^2, a patch over a whole cheek or face is not lips)."""
     import numpy as np
     from scipy import ndimage
 
@@ -106,8 +107,12 @@ def _main_patches(pts, mask, size: float = 2e-3, keep: float = 0.3):
         return np.zeros_like(mask)
     sizes = np.bincount(lab.ravel(), minlength=n + 1)
     sizes[0] = 0
-    big = sizes >= keep * sizes.max()
-    big[0] = False
+    most = most_cm2 * 1e-4 / size**2  # a surface crosses ~1 cell per size^2 of area
+    ok = sizes <= most
+    ok[0] = False
+    if not ok.any():
+        return np.zeros_like(mask)
+    big = ok & (sizes >= keep * sizes[ok].max())
     return mask & big[lab[tuple(ijk.T)]]
 
 
