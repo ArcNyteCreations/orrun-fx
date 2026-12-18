@@ -261,18 +261,43 @@ def validate_scene(scene, known: set | None = None) -> None:
         frames.add(m["frame"])
     names = set()
     for b in getattr(scene, "bricks", ()):
-        if not isinstance(b, dict) or set(b) != {"name", "store"}:
-            raise ValueError(f"a brick object is {{name, store}}, got {b!r}")
+        if not isinstance(b, dict) or set(b) - {"frames"} != {"name", "store"}:
+            raise ValueError(f"a brick object is {{name, store, frames?}}, got {b!r}")
         check_name(b["name"])
         if b["name"] in names:
             raise ValueError(f"two brick objects are called {b['name']!r}")
         names.add(b["name"])
         if not isinstance(b["store"], str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", b["store"]):
             raise ValueError(f"brick object {b['name']!r}: store must be sha256:<64 hex digits>")
+        if "frames" in b:
+            _check_brick_frames(b)
+    if getattr(scene, "compose", None) is not None:
+        from ..scene.compose import check_block
+
+        check_block(scene.compose)  # ComposeError is a ValueError
     for k, v in scene.node_layout.items():
         if not isinstance(k, str):
             raise ValueError("node ids are text")
         check_vec(v, f"position of node {k!r}", 2)
+
+
+MAX_BRICK_FRAMES = 100_000
+
+
+def _check_brick_frames(b: dict) -> None:
+    """``frames``: the store shown from each frame on, ``[[frame, "sha256:<hex>"], ...]`` sorted, frames unique
+    (held until the next sample, docs/COMPOSITION.md "Time")."""
+    fr = b["frames"]
+    if not isinstance(fr, list) or not fr or len(fr) > MAX_BRICK_FRAMES:
+        raise ValueError(f"brick object {b['name']!r}: frames is a list of [frame, store] (1 to {MAX_BRICK_FRAMES})")
+    last = None
+    for s in fr:
+        if (not isinstance(s, list) or len(s) != 2 or not is_number(s[0]) or not isinstance(s[1], str)
+                or not re.fullmatch(r"sha256:[0-9a-f]{64}", s[1])):
+            raise ValueError(f"brick object {b['name']!r}: a frame is [frame, \"sha256:<64 hex>\"], got {s!r}")
+        if last is not None and not s[0] > last:
+            raise ValueError(f"brick object {b['name']!r}: frames must be in increasing order")
+        last = s[0]
 
 
 MAX_GAS_CELLS = 4096**3  # domain size in voxels (sparse: only busy tiles take memory)
