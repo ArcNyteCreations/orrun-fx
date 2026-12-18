@@ -65,7 +65,7 @@ facets.
 | Acceptance item | Result |
 |---|---|
 | Renderer cause tested | Done: lavapipe stripe test, entry-point read keeps 0.04 mm stripes sharp; exit-point read lowered contrast and was reverted. |
-| Loop keeps seams welded, normals equal across seams | Done (tests in test_strands.py / head import code; no facets on the Scan Store head in any shot). |
+| Loop keeps seams welded, normals equal across seams | Done: tests/test_head_check_import.py (2 tests). No facets on the Scan Store head in any shot (author look; the judges did not mention facets). |
 | Fit dE on non-hair texels < 2 (Lee, Scan Store); Marcus reported | Lee 0.82 met. Scan Store **3.90 missed** (2.19 before the blood/thickness smoothing; the smoothing and lip-only thin epidermis trade fit error for no red blotches, chosen by eye). Marcus 6.83 (his scan colour is beyond the model). |
 | Crop dE < 3 (Lee, Scan Store) | Forehead / cheek mean dE: Lee 2.9 / 3.7 (eyes view 2.8), Scan Store 2.7 / 2.9 (eyes view 3.2), Marcus 3.3 / 4.2 (3.6). Met on 4 of 6 Lee and Scan Store crops; crops picked by eye. |
 | High-pass std of L within 30% of scan | Met on Lee cheek (+8%), Marcus (-1 to -10%), Scan Store eyes view (-9%). **Missed:** Lee forehead -33%, Lee eyes cheek -27% (met), Scan Store 3/4 forehead -52%, cheek -66% (skin pores finer than the bio roughness/normal detail at that distance). |
