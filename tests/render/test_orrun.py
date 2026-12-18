@@ -125,6 +125,26 @@ def test_falling_crate_gets_motion_keys(engine):
     assert still.shutter == 0.0 and _by_name(still)["crate"].vertices_prev is None
 
 
+def test_render_final_blur_keys_and_sim_frame(engine, tmp_path, monkeypatch):
+    """Every frame of a blurred animation gets the frame before and after (the first too), and the sim ends
+    on the last frame rendered, so that frame can be rendered again."""
+    seen = []
+
+    def build(shot, w, h, shutter, prev, nxt):
+        seen.append((shot.frame, prev is not None, nxt is not None))
+        return O.build_scene(shot, w, h)
+
+    monkeypatch.setattr(O, "build_motion_scene", build)
+    monkeypatch.setattr(O, "render_scene", lambda *a, **k: {"seconds": 0.0, "notes": [], "png": "x.png", "denoised": False})
+    engine.set_render_settings(width=16, height=16, spp=1, denoise=False, motion_blur=True,
+                               output=str(tmp_path / "k_##.png"))
+    engine.render_final(frames="1-3")
+    assert seen == [(1, True, True), (2, True, True), (3, True, True)]
+    assert engine.sim.frame == 3
+    engine.render_final(frames="3")
+    assert seen[-1] == (3, True, True) and engine.sim.frame == 3
+
+
 def test_render_final_with_motion_blur(engine, tmp_path):
     pytest.importorskip("slangpy")
     from orrunfx.app.vk.viewport import vulkan_available

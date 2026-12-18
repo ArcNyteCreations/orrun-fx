@@ -66,6 +66,30 @@ def shot_camera(cam: dict | None):
                       math.radians(float(cam.get("fov", 40.0))))
 
 
+def _look_ahead(engine, snaps: dict) -> bool:
+    """Record the next frame's snapshot for motion blur and put the simulation back where it was (checkpoint),
+    so a render leaves the sim on the last frame it rendered. False when a solver can't be checkpointed (the
+    caller then steps on, as a render of the next frame would)."""
+    from . import checkpoint as C
+    from .snapshot import snapshot
+
+    sim = engine.sim
+    if sim is None or C.supports(sim):
+        return False
+    try:
+        state = C.snapshot(sim)
+        frame = int(sim.frame)
+        sim.step()
+        snaps[int(sim.frame)] = snapshot(engine, full=True)
+        C.restore(sim, *state)
+    except Exception:  # noqa: BLE001 - never hand out a half-restored state: the next step rebuilds
+        engine._invalidate()
+        raise
+    if int(sim.frame) != frame:
+        engine._invalidate()
+    return True
+
+
 def parse_frames(text: str) -> list[int]:
     """"12", "1-48", "1-48x2" (every 2nd) or "3 4 8" / "3,4,8"."""
     out: list[int] = []
@@ -150,7 +174,10 @@ class RenderCommands:
                 raise CommandError(f"frame {todo[0]} is before the current frame {sim.frame}: call reset first "
                                    "(it clears the recorded frames), or render frames from here on")
         blur = settings.shutter if settings.motion_blur else 0.0
-        snaps: dict[int, Any] = {}  # motion blur: recorded neighbour frames (the sim only steps forward)
+        # motion blur: neighbour frames (the sim only steps forward), kept for this sim across calls so a frame
+        # rendered again still has the frame before it
+        held = getattr(self, "_blur_snaps", None)
+        snaps: dict[int, Any] = held[1] if held is not None and held[0] is self.sim and self.sim is not None else {}
 
         def keep() -> None:
             from .snapshot import snapshot
@@ -158,22 +185,27 @@ class RenderCommands:
             if blur > 0.0 and self.sim is not None:
                 snaps[int(self.sim.frame)] = snapshot(self, full=True)
 
-        for f in todo or [None]:
+        for i, f in enumerate(todo or [None]):
             if f is not None:
                 n = f - self.sim.frame
-                if blur > 0.0 and n > 1:
-                    self.step(n - 1)
+                if blur > 0.0 and n >= 1:  # the frame before f is where the shutter opens from
+                    if n > 1:
+                        self.step(n - 1)
                     keep()
                     n = 1
                 if n > 0:
                     self.step(n)
             shot = O.shot_from_engine(self, camera=cam)
             nxt = None
-            if blur > 0.0 and f is not None:  # step once more for where things go next (a render of frames only)
+            if blur > 0.0 and f is not None:  # where things go next: one frame on
                 snaps[shot.frame] = shot.snap
-                self.step(1)
-                keep()
+                if i < len(todo) - 1 or not _look_ahead(self, snaps):  # the last frame: the sim stays on it
+                    self.step(1)
+                    keep()
                 nxt = snaps.get(shot.frame + 1)
+                for k in [k for k in snaps if k < shot.frame - 1]:  # only f-1, f and f+1 are ever read
+                    del snaps[k]
+                self._blur_snaps = (self.sim, snaps)
             scene, notes = O.build_motion_scene(shot, settings.width, settings.height, blur,
                                                 snaps.get(shot.frame - 1), nxt)
             if not O.has_content(scene):

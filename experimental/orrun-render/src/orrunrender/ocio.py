@@ -3,8 +3,9 @@
 The config is OCIO's built-in **ACES CG config** (``CONFIG``, pinned: ACES 2.1 output transforms, OCIO 2.6) with one
 addition: **AgX**, our default view (``display.py``), built from OCIO transforms (Rec.709 -> inset matrix -> log2
 allocation -> the contrast curve as a 1D LUT -> outset -> 2.2 power -> sRGB) so it lands on the same picture as
-``display.agx`` (``tests/test_ocio.py``: within 0.004 of an 8-bit step). A user config (``$OCIO``, as every OCIO
-program) replaces ours whole.
+``display.agx`` (``tests/test_ocio.py``: within 0.004 of an 8-bit step). A studio config replaces ours whole only
+when ``$ORRUNFX_OCIO`` names it (not plain ``$OCIO``: a config set for other programs names its displays and views
+its own way); our names then map onto its own, falling back to its default display and view.
 
 Views by the names the app and Blender use (``VIEWS``): AgX, Standard (the plain display encoding, clipped), ACES 2.0
 (the SDR 100-nit ACES 2 output transform) and Raw. Displays: sRGB and Display P3 (``DISPLAYS``).
@@ -85,10 +86,10 @@ def _agx_transform(O, display: str):  # noqa: N803
 
 @functools.cache
 def config():
-    """The OCIO config: ``$OCIO`` when set, else the pinned built-in ACES CG config plus AgX."""
+    """The OCIO config: ``$ORRUNFX_OCIO`` when set, else the pinned built-in ACES CG config plus AgX."""
     O = _ocio()  # noqa: N806
-    if os.environ.get("OCIO"):
-        return O.Config.CreateFromEnv()
+    if os.environ.get("ORRUNFX_OCIO"):
+        return O.Config.CreateFromFile(os.environ["ORRUNFX_OCIO"])
     c = O.Config.CreateFromBuiltinConfig(CONFIG)
     for ours, disp in DISPLAYS.items():
         cs = O.ColorSpace(referenceSpace=O.REFERENCE_SPACE_SCENE, name=f"AgX {ours}")
@@ -101,10 +102,16 @@ def config():
 
 
 def _resolve(view: str, display: str) -> tuple[str, str]:
-    """(config display, config view) for our names. A user config: names pass through."""
+    """(config display, config view) for our names. A studio config: the same names where it has them (an sRGB
+    display may be "sRGB - Display"), else its default display / view."""
     v = view_name(view) if view in VIEWS or view in _ALIASES else str(view)
-    if os.environ.get("OCIO"):
-        return display, v
+    if os.environ.get("ORRUNFX_OCIO"):
+        c = config()
+        disps = list(c.getDisplays())
+        disp = next((d for d in (display, DISPLAYS.get(display, "")) if d in disps), c.getDefaultDisplay())
+        views = list(c.getViews(disp))
+        want = (v, {"Standard": "Un-tone-mapped", "ACES 2.0": _ACES_SDR.get(display, "")}.get(v, ""))
+        return disp, next((w for w in want if w in views), c.getDefaultView(disp))
     if display not in DISPLAYS:
         raise ValueError(f"display {display!r}: one of {', '.join(DISPLAYS)}")
     cv = {"AgX": "AgX", "Standard": "Un-tone-mapped", "ACES 2.0": _ACES_SDR[display], "Raw": "Raw"}[v]
@@ -117,9 +124,10 @@ def processor(view: str = DEFAULT_VIEW, display: str = DEFAULT_DISPLAY, look: st
     O = _ocio()  # noqa: N806
     c = config()
     disp, v = _resolve(view, display)
-    t = O.DisplayViewTransform(src=SCENE_LINEAR, display=disp, view=v)
+    src = SCENE_LINEAR if c.getColorSpace(SCENE_LINEAR) is not None else "scene_linear"  # a studio config's role
+    t = O.DisplayViewTransform(src=src, display=disp, view=v)
     if look:
-        lt = O.LookTransform(src=SCENE_LINEAR, dst=SCENE_LINEAR, looks=look)
+        lt = O.LookTransform(src=src, dst=src, looks=look)
         t = O.GroupTransform([lt, t])
     return c.getProcessor(t)
 

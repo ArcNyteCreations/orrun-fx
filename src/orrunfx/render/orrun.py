@@ -535,7 +535,7 @@ def add_motion(scene, prev, nxt, shutter: float) -> list[str]:
             if o is None:
                 continue
             if getattr(f, "shell", None) is not None and getattr(o, "shell", None) is not None:
-                if o.shell.posed is not None and len(o.shell.posed) == len(f.shell.posed):
+                if o.shell.posed is not None and f.shell.posed is not None and len(o.shell.posed) == len(f.shell.posed):
                     setattr(f.shell, side, np.asarray(o.shell.posed, np.float64))
             elif getattr(f, "shell", None) is None:
                 setattr(f, f"matrix_{side}", np.asarray(o.matrix, np.float64))

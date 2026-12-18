@@ -111,3 +111,33 @@ def test_exr_is_tagged_with_its_colour_space(tmp_path):
         write_blender_exr(p, lay)
         head = p.read_bytes()[:4096]
         assert b"colorInteropID\0string\0" in head and tag in head
+
+
+def test_studio_config_maps_our_names_onto_its_own(tmp_path, monkeypatch):
+    """$ORRUNFX_OCIO swaps in a studio config: names it lacks (AgX, plain "sRGB") fall back to its defaults
+    instead of failing the render; plain $OCIO (set for other programs) is left alone."""
+    import PyOpenColorIO as OCIO
+
+    from orrunrender import ocio
+
+    path = tmp_path / "studio.ocio"
+    OCIO.Config.CreateFromBuiltinConfig(ocio.CONFIG).serialize(str(path))
+    img = np.full((2, 2, 3), 0.18, np.float32)
+
+    def clear():
+        for f in (ocio.config, ocio.processor, ocio.gpu_shader):
+            f.cache_clear()
+
+    monkeypatch.setenv("OCIO", str(tmp_path / "missing.ocio"))
+    clear()
+    try:
+        assert ocio.to_display(img, "AgX").shape == (2, 2, 3)  # ours, $OCIO ignored
+        monkeypatch.setenv("ORRUNFX_OCIO", str(path))
+        clear()
+        for view in ("AgX", "ACES 2.0", "Standard"):
+            out = ocio.to_display(img, view)
+            assert np.isfinite(out).all() and 0.0 < out.mean() < 1.0
+    finally:
+        monkeypatch.delenv("ORRUNFX_OCIO", raising=False)
+        monkeypatch.delenv("OCIO", raising=False)
+        clear()

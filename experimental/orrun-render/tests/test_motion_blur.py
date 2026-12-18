@@ -241,3 +241,16 @@ def test_moving_hair_equals_mean_of_stills():
     img = _render(scene(pts, pts - shift, pts + shift, 1.0), 64)
     stills = [_render(scene(pts + shift * (2 * tau - 1) * 0.5), 16) for tau in (np.arange(STILLS) + 0.5) / STILLS]
     _close(img, np.mean(stills, 0), 0.06)
+
+
+def test_scaled_to_nothing_stays_sharp_instead_of_failing():
+    """An object scaled to zero on a neighbour frame (or this one) has no rotation: that side doesn't move."""
+    from orrunrender import motion
+
+    m = np.eye(3, 4)
+    gone = np.zeros((3, 4))
+    assert motion.transform_keys(gone, m, m, 0.5) is None
+    moved = m.copy()
+    moved[0, 3] = 1.0
+    keys = motion.transform_keys(m, gone, moved, 0.5)
+    assert keys is not None and np.allclose(motion.at(keys, 0.0), m)

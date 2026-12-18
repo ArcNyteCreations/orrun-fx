@@ -103,7 +103,12 @@ def interp(a, b, f: float):
 def transform_keys(matrix, prev, nxt, shutter: float) -> list | None:
     """``KEYS`` decomposed keys over a centred shutter of ``shutter`` frames, from the frame's matrix and the
     previous / next frame's (None: that side did not move). None when nothing moves."""
-    if shutter <= 0.0 or (prev is None and nxt is None):
+    def ok(m) -> bool:  # scaled to nothing (or nearly) has no rotation to take apart: that side stays still
+        return m is not None and abs(np.linalg.det(np.asarray(m, np.float64)[:3, :3])) > 1e-12
+
+    prev = prev if ok(prev) else None
+    nxt = nxt if ok(nxt) else None
+    if shutter <= 0.0 or (prev is None and nxt is None) or not ok(matrix):
         return None
     cur = decompose(matrix)
     h = 0.5 * float(shutter)
