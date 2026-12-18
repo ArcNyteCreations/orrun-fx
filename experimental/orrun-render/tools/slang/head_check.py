@@ -67,10 +67,10 @@ def import_hash() -> str:
     of them misses the cache instead of reusing a stale store (CACHE_V alone was missed once)."""
     import inspect
 
-    names = ("head_store", "skin_grid", "skin_fit", "_main_patches", "roughness_values", "smooth_part",
+    names = ("head_store", "skin_grid", "skin_fit", "_main_patches", "_hair_patches", "roughness_values", "smooth_part",
              "loop_subdivide", "vertex_normals", "_weld", "mean_edge", "srgb_to_lab", "_lin", "_hood")
     src = "".join(inspect.getsource(globals()[n]) for n in names)
-    src += repr((HAIR_SRGB, HAIR_COST, HAIR_FIT_DE, HAIR_HOOD, EPI_W, SMOOTH_MM, BLOOD_W, UNIT_M))
+    src += repr((HAIR_SRGB, HAIR_COST, HAIR_FIT_DE, HAIR_HOOD, HAIR_LEAST_CM2, HAIR_MIN_COV, EPI_W, SMOOTH_MM, BLOOD_W, UNIT_M))
     return hashlib.sha256(src.encode()).hexdigest()[:10]
 
 
@@ -83,7 +83,7 @@ def _hood(pts, v, size: float):
     return (np.bincount(c, weights=v) / np.bincount(c))[c]
 
 
-def _main_patches(pts, mask, size: float = 2e-3, keep: float = 0.3, most_cm2: float = 16.0):
+def _main_patches(pts, mask, size: float = 2e-3, keep: float = 0.3, most_cm2: float = 16.0, least_cm2: float = 0.0):
     """``mask`` kept only in its biggest connected patches (``size`` cells where most samples are masked, joined
     across a one-cell gap; patches with at least ``keep`` of the biggest one's cells and at most ``most_cm2`` of
     surface: both lips together are ~8 cm^2, a patch over a whole cheek or face is not lips)."""
@@ -108,12 +108,36 @@ def _main_patches(pts, mask, size: float = 2e-3, keep: float = 0.3, most_cm2: fl
     sizes = np.bincount(lab.ravel(), minlength=n + 1)
     sizes[0] = 0
     most = most_cm2 * 1e-4 / size**2  # a surface crosses ~1 cell per size^2 of area
-    ok = sizes <= most
+    ok = (sizes <= most) & (sizes >= least_cm2 * 1e-4 / size**2)
     ok[0] = False
     if not ok.any():
         return np.zeros_like(mask)
     big = ok & (sizes >= keep * sizes[ok].max())
     return mask & big[lab[tuple(ijk.T)]]
+
+
+def _hair_patches(pts, cov, size: float = 2e-3):
+    """Samples with hair cover that lie in real hair patches (see skin_fit)."""
+    import numpy as np
+    from scipy import ndimage
+
+    mask = cov > 0.0
+    if not mask.any():
+        return mask
+    ijk = np.floor(pts[mask] / size).astype(np.int64)
+    ijk -= ijk.min(0)
+    on = np.zeros(ijk.max(0) + 1, bool)
+    on[tuple(ijk.T)] = True
+    st = np.ones((3, 3, 3), bool)
+    lab, n = ndimage.label(ndimage.binary_dilation(on, st), st)
+    lab = lab[tuple(ijk.T)]
+    cells = np.bincount(lab[np.unique(np.ravel_multi_index(ijk.T, on.shape), return_index=True)[1]], minlength=n + 1)
+    dense = np.bincount(lab, weights=(cov[mask] >= HAIR_MIN_COV).astype(np.float64), minlength=n + 1)
+    total = np.maximum(np.bincount(lab, minlength=n + 1), 1)
+    ok = (cells >= HAIR_LEAST_CM2 * 1e-4 / size**2) & (dense >= 0.1 * total)
+    out = np.zeros_like(mask)
+    out[mask] = ok[lab]
+    return out
 
 
 def cached_store(key: str, build, tmp: Path):
@@ -485,6 +509,8 @@ def scanstore_gltf(src: Path, dst: Path) -> Path:
 HAIR_SRGB = (30.0, 25.0, 25.0)  # dark hair (brows, beard) as seen in a scan's colour map
 HAIR_COST = 2.0  # dE a unit of hair coverage must save before a texel counts as part hair
 HAIR_HOOD = 0.1  # mean hair cover a 1.5 mm patch needs before its samples count as hair
+HAIR_MIN_COV = 0.25  # least hair cover a sample keeps
+HAIR_LEAST_CM2 = 1.0  # smallest connected hair patch (a brow is ~3 cm^2)
 HAIR_FIT_DE = 2.5  # the skin left under hair must fit the skin model this well
 SMOOTH_MM = 2.0  # blood and epidermis thickness are pulled toward their means over this size
 BLOOD_W = 4.0  # dE per e-fold of blood away from its local mean
@@ -590,6 +616,12 @@ def skin_fit(rgb255, log=print, grid=None, pts=None):
         # lone hair texels (dark pores, shading on darker skin) are skin: hair needs a hairy 1.5 mm patch
         lone = (cov > 0.0) & (_hood(pp, cov, 1.5e-3) < HAIR_HOOD)
         cov[lone] = 0.0
+        # hair only in connected patches of HAIR_LEAST_CM2 or more where at least a tenth of the samples have
+        # HAIR_MIN_COV: a few dark specks on a shaved scalp are marks in the scan, and faint cover is the cheapest way
+        # to nudge an out-of-gamut colour (Lee's scalp: 5 cm^2 patches all at 0.2; brows and beard reach 0.4-0.8)
+        specks = (cov > 0.0) & ~_hair_patches(pp, cov)
+        cov[specks] = 0.0
+        lone |= specks
         # a thin epidermis only in the lips: the biggest patch (or two) where most samples want one; red cheek and
         # nose spots that also pick it render as blotches, so they refit at the default thickness
         thin = P[pick, 4] < 0.03
