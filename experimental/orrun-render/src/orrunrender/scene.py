@@ -74,6 +74,9 @@ class Mesh:
     vertices: np.ndarray  # (n, 3) float
     triangles: np.ndarray  # (m, 3) int
     material: int = 0
+    # where the vertices are at the previous and next frame (same triangles), for motion blur; None = not moving
+    vertices_prev: np.ndarray | None = None
+    vertices_next: np.ndarray | None = None
 
 
 @dataclass
@@ -441,6 +444,9 @@ class Scene:
     volumes: list = field(default_factory=list)  # FR6: volume.Volume (smoke, fire); one per scene for now
     sky: Sky | None = None  # a ground/horizon/zenith gradient world in place of the constant ``environment``
     env_map: EnvMap | None = None  # an HDRI world in place of both (film mode; others see its average)
+    # motion blur (film mode, motion.py): the shutter's open time as a fraction of a frame, centred on the frame
+    # (0 = none). The motion comes from camera_prev/next, FieldInstance.matrix_prev/next and Mesh.vertices_prev/next.
+    shutter: float = 0.0
 
     def light_groups(self) -> list[str]:
         """Light group names in use, sorted."""
@@ -476,7 +482,7 @@ class Scene:
         sc = Scene(self.camera, list(self.materials), list(self.meshes), self.gaussians, self.environment,
                    self.max_bounces, self.unit_scale, self.environment_lightgroup, self.camera_prev,
                    self.camera_next, [la for la in self.lamps if la.kind == "sun"], list(self.fields),
-                   list(self.strands), list(self.volumes), self.sky, self.env_map)
+                   list(self.strands), list(self.volumes), self.sky, self.env_map, self.shutter)
         one_sided: set[int] = set()
         spot: dict[int, tuple] = {}
         sun = None

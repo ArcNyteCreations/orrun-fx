@@ -84,6 +84,13 @@ struct FilmFrame
     int seed;
     int pix0;   // this dispatch's first pixel (row-major): a slice of the frame, so no dispatch runs long (Windows TDR)
     int pix_n;  // its pixel count
+    int motion; // motion blur (motion.py): 1 = paths sample a moment in the shutter, 2 = the camera moves too
+    float4 cam_mp0;  // camera keys over the shutter (open, frame, close): position, w = tan(fov / 2)
+    float4 cam_mp1;
+    float4 cam_mp2;
+    float4 cam_mq0;  // basis (right, up, back columns) as a quaternion
+    float4 cam_mq1;
+    float4 cam_mq2;
 };
 
 uniform ConstantBuffer<FilmFrame> g_film;
@@ -335,13 +342,36 @@ void film_main(uint3 tid: SV_DispatchThreadID)
         float4 cs = sample4(si, stream_seed(pix, fr.seed, 0));
         float sx = (float(px) + cs.x) / float(width) * 2.0 - 1.0;
         float sy = 1.0 - (float(py) + cs.y) / float(height) * 2.0;
-        float3 d = normalize(fr.cam_fwd.xyz + fr.cam_right.xyz * (sx * tan_half) + fr.cam_up.xyz * (sy * tan_half * aspect));
-        float3 o = fr.cam_pos.xyz;
-        if (fr.cam_up.w > 0.0)  // depth of field: a point on the lens (its own sample stream)
+        // the lens point (xy) and the moment in the shutter (z) share a sample stream
+        float4 lu = float4(0.0);
+        if (fr.cam_up.w > 0.0 || fr.motion > 0) lu = sample4(si, stream_seed(pix, fr.seed, 977));
+        g_time = fr.motion > 0 ? lu.z : 0.0;
+        float3 c_pos = fr.cam_pos.xyz;
+        float3 c_right = fr.cam_right.xyz;
+        float3 c_up = fr.cam_up.xyz;
+        float3 c_fwd = fr.cam_fwd.xyz;
+        float c_tan = tan_half;
+        if (fr.motion == 2)  // the camera at this moment (motion.camera_keys: position and fov linear, basis slerped)
         {
-            float4 lu = sample4(si, stream_seed(pix, fr.seed, 977));
-            thin_lens(o, d, fr.cam_fwd.xyz, fr.cam_right.xyz, fr.cam_up.xyz, fr.cam_up.w, fr.cam_fwd.w, lu.x, lu.y);
+            float x = g_time * 2.0;
+            bool second = x >= 1.0;
+            float f = second ? x - 1.0 : x;
+            float4 pa = second ? fr.cam_mp1 : fr.cam_mp0;
+            float4 pb = second ? fr.cam_mp2 : fr.cam_mp1;
+            float4 qa = second ? fr.cam_mq1 : fr.cam_mq0;
+            float4 qb = second ? fr.cam_mq2 : fr.cam_mq1;
+            float4 pk = lerp(pa, pb, f);
+            float3x3 bm = transpose(q_matrix(q_slerp(qa, qb, f)));
+            c_pos = pk.xyz;
+            c_tan = pk.w;
+            c_right = bm[0];
+            c_up = bm[1];
+            c_fwd = -bm[2];  // the keys hold (right, up, back): motion.camera_keys
         }
+        float3 d = normalize(c_fwd + c_right * (sx * c_tan) + c_up * (sy * c_tan * aspect));
+        float3 o = c_pos;
+        if (fr.cam_up.w > 0.0)  // depth of field: a point on the lens (its own sample stream)
+            thin_lens(o, d, c_fwd, c_right, c_up, fr.cam_up.w, fr.cam_fwd.w, lu.x, lu.y);
         float4 lam = float4(0.0);
 #if FEAT_SPEC
         float u0 = cs.z;

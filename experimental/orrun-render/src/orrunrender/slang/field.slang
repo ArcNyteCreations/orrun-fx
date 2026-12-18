@@ -760,7 +760,7 @@ float inst_tmin(int inst, float tmin)
 // (FR6) the relief-displaced surface's (shading = geometry there).
 FieldHit field_finish(FieldHit fh, BrickHit best, int best_b, float3 d)
 {
-    InstInfo ii = R.g_inst[fh.inst];
+    InstInfo ii = inst_at(fh.inst);
     float3 geo;
     float3 g;
     if (best.e >= 0)
@@ -852,8 +852,10 @@ FieldHit field_plain(float3 o, float3 d, float tmin, float tmax, uint mask, int 
             float ti = shell >= 0 ? tmin : inst_tmin(inst, tmin);
             float cur = fh.t;  // a mesh triangle committed nearer clips the brick walk
             if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) cur = min(cur, q.CommittedRayT());
-            BrickHit h = brick_candidate(inst, q.CandidatePrimitiveIndex(), q.CandidateObjectRayOrigin(),
-                                         q.CandidateObjectRayDirection(), ti, cur, b, lv);
+            float3 co = q.CandidateObjectRayOrigin();
+            float3 cd = q.CandidateObjectRayDirection();
+            inst_ray(inst, co, cd);  // a moving instance: the ray at the path's moment (motion blur)
+            BrickHit h = brick_candidate(inst, q.CandidatePrimitiveIndex(), co, cd, ti, cur, b, lv);
             if (h.t >= 0.0 && h.t < cur)
             {
                 fh.t = h.t;
@@ -915,8 +917,10 @@ bool field_plain_occluded(float3 o, float3 d, float tmin, float tmax, uint mask,
             if (lod && lv != lod_level(inst, q.CandidateObjectRayOrigin(), q.CandidateObjectRayDirection(), d, tmin)) continue;
             int b;
             float ti = shell >= 0 ? tmin : inst_tmin(inst, tmin);
-            BrickHit h = brick_candidate(inst, q.CandidatePrimitiveIndex(), q.CandidateObjectRayOrigin(),
-                                         q.CandidateObjectRayDirection(), ti, tmax, b, lv);
+            float3 co = q.CandidateObjectRayOrigin();
+            float3 cd = q.CandidateObjectRayDirection();
+            inst_ray(inst, co, cd);
+            BrickHit h = brick_candidate(inst, q.CandidatePrimitiveIndex(), co, cd, ti, tmax, b, lv);
             if (h.t >= 0.0 && h.t < tmax) return true;
         }
     }
@@ -1278,7 +1282,7 @@ float3 tile_normal(InstInfo ii, int f, int b, int t, float2 uv, float3 nl)
 
 FieldShade field_shade(int inst, int b, float3 p, float3 nl, float3 n_world)
 {
-    return field_shade_nm(inst, b, p, nl, n_world, inst_normal_matrix(R.g_inst[inst]));
+    return field_shade_nm(inst, b, p, nl, n_world, inst_normal_matrix(inst_at(inst)));
 }
 
 // FR9: nm = FieldHit.nm, local normals -> world (a shell's blended map for posed bodies)
@@ -1296,7 +1300,7 @@ FieldShade field_shade_nm(int inst, int b, float3 p, float3 nl, float3 n_world, 
     fs.fb = 0; fs.tb = -1; fs.bb = -1; fs.ub = float2(0.0);
     fs.wb = 0.0;
     if (inst < 0 || b < 0) return fs;
-    InstInfo ii = R.g_inst[inst];
+    InstInfo ii = inst_at(inst);
     int4 rr = ii.r;
     int nr = rr.x + rr.y + rr.z + rr.w;
     for (int k = 0; k < NF; k++) nr += R.g_f_r[NF * inst + k];
@@ -1369,7 +1373,7 @@ float3 rgb_at(InstInfo ii, int f, int b, int t, float2 uv)
 float3 shade_colour(FieldShade fs, float3 fallback)
 {
     if (fs.ok == 0) return fallback;
-    InstInfo ii = R.g_inst[fs.inst];
+    InstInfo ii = inst_at(fs.inst);
     if (ii.r.x == 0) return fallback;
     float3 c = float3(0.0);
     if (fs.wb < 1.0) c += rgb_at(ii, fs.fa, fs.ba, fs.ta, fs.ua) * (1.0 - fs.wb);
@@ -1385,7 +1389,7 @@ float2 lin_at(InstInfo ii, int ch, int f, int b, int t, float2 uv)
 float2 shade_roughmetal(FieldShade fs, float rough, float metal)
 {
     if (fs.ok == 0) return float2(rough, metal);
-    InstInfo ii = R.g_inst[fs.inst];
+    InstInfo ii = inst_at(fs.inst);
     if (ii.r.y == 0) return float2(rough, metal);
     float2 v = float2(0.0);
     if (fs.wb < 1.0) v += lin_at(ii, 1, fs.fa, fs.ba, fs.ta, fs.ua) * (1.0 - fs.wb);
@@ -1396,7 +1400,7 @@ float2 shade_roughmetal(FieldShade fs, float rough, float metal)
 float shade_occlusion(FieldShade fs)
 {
     if (fs.ok == 0) return 1.0;
-    InstInfo ii = R.g_inst[fs.inst];
+    InstInfo ii = inst_at(fs.inst);
     if (ii.r.z == 0) return 1.0;
     float v = 0.0;
     if (fs.wb < 1.0) v += lin_at(ii, 2, fs.fa, fs.ba, fs.ta, fs.ua).x * (1.0 - fs.wb);
@@ -1429,7 +1433,7 @@ float3 valid_shading_normal(float3 ng, float3 wo, float3 n)
 float3 skin_at(FieldShade fs, int k, float3 fallback)
 {
     if (fs.ok == 0) return fallback;
-    InstInfo ii = R.g_inst[fs.inst];
+    InstInfo ii = inst_at(fs.inst);
     if (R.g_f_r[NF * fs.inst + k] == 0) return fallback;
     float3 v = float3(0.0);
     if (fs.wb < 1.0) v += tile_read(ii, 4 + k, fs.ba, fs.ta, fs.fa, fs.ua) * (1.0 - fs.wb);
@@ -1447,7 +1451,7 @@ float4 shade_skin_a(FieldShade fs, float4 ska)
     if (fs.ok == 1 && fs.inst >= 0 && fs.b >= 0 && R.g_b_dh[fs.b].x > 0.0)  // C2: relief shifts the fine colour
     {                                                                          // (recipe.colour_coupling), faded too
         RecipeAt ra = recipe_at(fs.b, fs.pc, fs.nl);
-        float sc = clamp(-recipe_h_at(R.g_inst[fs.inst], fs.b, ra, fs.pc, fs.fp) / COUPLE_MM, 0.0, 1.0);
+        float sc = clamp(-recipe_h_at(inst_at(fs.inst), fs.b, ra, fs.pc, fs.fp) / COUPLE_MM, 0.0, 1.0);
         mel = mel * (1.0 + COUPLE_MELANIN * sc);
         blood = blood * (1.0 - COUPLE_BLOOD * sc);
     }
@@ -1707,7 +1711,7 @@ float3 recipe_normal(int inst, int b, float3 pc, float3 n, float fp)
 {
     RecipeAt ra = recipe_at(b, pc, n);
     if (ra.t < 0) return n;
-    InstInfo ii = R.g_inst[inst];
+    InstInfo ii = inst_at(inst);
     float c = R.g_store[ii.store].cell;
     float e = RECIPE_FD_MM * R.g_mm_unit / c;  // in cells
     float3 g = float3(0.0);
@@ -1730,7 +1734,7 @@ BrickHit relief_cell(int inst, int b, int3 cell, float3 o, float3 d, float t, fl
     float3 cf = float3(cell);
     float3 gc = cell_gradient(b, cell.x, cell.y, cell.z, float3(0.5, 0.5, 0.5));
     if (length(gc) <= 0.0) return r;
-    InstInfo ii = R.g_inst[inst];
+    InstInfo ii = inst_at(inst);
     RecipeAt ra = recipe_at(b, cf + float3(0.5, 0.5, 0.5), normalize(gc));
     float cc = R.g_store[ii.store].cell;
     float kh = R.g_mm_unit / cc;            // mm -> cells
@@ -1789,6 +1793,7 @@ static const int MAX_HEROES = 8;
 static const uint SCENE_MASK = 0x01u;
 static const uint LAMP_MASK = 0x08u;  // (0x02 is MASK_SHELL: FR9 posed bodies)
 static const uint HERO_MASK = 0x04u;
+static const uint MOTRI_MASK = 0x10u;  // motion blur: moving mesh triangles as swept boxes (scene_query only)
 
 float3 w2o_point(InstInfo ii, float3 x)
 {
@@ -1820,7 +1825,7 @@ float sample_cl(int row, float3 p)
 // brick there; a dense top answers everywhere (clamped into its box); else the top's band edge
 float coarse_dist(int i, float3 pl)
 {
-    InstInfo ii = R.g_inst[i];
+    InstInfo ii = inst_at(i);
     StoreInfo st = R.g_store[ii.store];
     StoreLv sl = R.g_store_lv[ii.store];
     float3 org = R.g_hero[i].org.xyz;
@@ -1852,7 +1857,7 @@ float coarse_dist(int i, float3 pl)
 // World distance of instance i at world x from its level-0 bricks (coarser levels where it has none)
 float point_dist(int i, float3 x)
 {
-    InstInfo ii = R.g_inst[i];
+    InstInfo ii = inst_at(i);
     HeroInfo hi = R.g_hero[i];
     StoreInfo st = R.g_store[ii.store];
     float3 pl = w2o_point(ii, x);
@@ -1868,7 +1873,7 @@ float point_dist(int i, float3 x)
 // Instance i's level-0 brick holding world x (-1 if none)
 int l0_brick(int i, float3 x)
 {
-    InstInfo ii = R.g_inst[i];
+    InstInfo ii = inst_at(i);
     StoreInfo st = R.g_store[ii.store];
     float3 pl = w2o_point(ii, x);
     int3 g = int3(floor((pl - R.g_hero[i].org.xyz) / (8.0 * st.cell)));
@@ -1906,7 +1911,7 @@ float3 below_dist(float3 x)
 float hero_w(int h, float3 x)
 {
     HeroInfo hi = R.g_hero[h];
-    float3 pl = w2o_point(R.g_inst[h], x);
+    float3 pl = w2o_point(inst_at(h), x);
     float3 lo = hi.clo.xyz;
     float3 up = hi.chi.xyz;
     float inside = min(min(min(pl.x - lo.x, pl.y - lo.y), min(pl.z - lo.z, up.x - pl.x)), min(up.y - pl.y, up.z - pl.z));
@@ -1981,7 +1986,7 @@ FieldHit blend_hit(FieldHit fh, int h, float3 x, float t, float3 d, float3 g, fl
         if (b >= 0) break;
     }
     if (b < 0) return fh;
-    InstInfo ii = R.g_inst[s];
+    InstInfo ii = inst_at(s);
     float3 pl = w2o_point(ii, x);
     float c = R.g_store[ii.store].cell;
     float3 n = length(g) == 0.0 ? -normalize(d) : normalize(g);
@@ -2103,7 +2108,7 @@ HeroSpans hero_spans(float3 o, float3 d, float tmin, float tmax)
     for (int k = 0; k < min(R.g_n_hero, MAX_HEROES); k++)
     {
         int h = R.g_heroes[k];
-        float2 sp = box_span(R.g_inst[h], R.g_hero[h].clo.xyz, R.g_hero[h].chi.xyz, o, d);
+        float2 sp = box_span(inst_at(h), R.g_hero[h].clo.xyz, R.g_hero[h].chi.xyz, o, d);
         if (sp.x < sp.y && sp.y > tmin && sp.x < tmax)
         {
             int j = hs.n;  // insertion by entry
@@ -2153,8 +2158,32 @@ BrickHit brick_candidate_cut(int inst, uint prim, float3 ol, float3 dl, float tm
 // the barycentric blend of its vertices' maps for the shading normal and normal tiles (no tet facets in shading).
 static const float TET_EPS = 1.0e-5;  // each tet's span is widened by this share of the ray's length in it
 
+// a shell vertex where it is at the path's moment (motion blur: g_sv_x w > 0 = its keys' row + 1 in g_sv_mo)
+float3 sv_at(int v)
+{
+    float4 x = R.g_sv_x[v];
+    if (x.w <= 0.0) return x.xyz;
+    int row = (int(x.w) - 1) * MO_KEYS;
+    float f = clamp(g_time, 0.0, 1.0) * float(MO_KEYS - 1);
+    int k = min(int(f), MO_KEYS - 2);
+    return lerp(R.g_sv_mo[row + k].xyz, R.g_sv_mo[row + k + 1].xyz, f - float(k));
+}
+
 float3x3 tet_map(int tet, out float3 b)
 {
+    int4 tv = R.g_tet_v[tet];
+    if (R.g_sv_x[tv.x].w > 0.0)  // a moving shell: the tet's posed -> rest map at the path's moment (shell.tet_maps)
+    {
+        float3 pa = sv_at(tv.x);
+        float3 ra = R.g_sv_rest[tv.x].xyz;
+        float3 p1 = sv_at(tv.y) - pa, p2 = sv_at(tv.z) - pa, p3 = sv_at(tv.w) - pa;
+        float3 q1 = R.g_sv_rest[tv.y].xyz - ra, q2 = R.g_sv_rest[tv.z].xyz - ra, q3 = R.g_sv_rest[tv.w].xyz - ra;
+        float3x3 pm = float3x3(float3(p1.x, p2.x, p3.x), float3(p1.y, p2.y, p3.y), float3(p1.z, p2.z, p3.z));
+        float3x3 rm = float3x3(float3(q1.x, q2.x, q3.x), float3(q1.y, q2.y, q3.y), float3(q1.z, q2.z, q3.z));
+        float3x3 am = mul(rm, mo_inverse3(pm));
+        b = ra - mul(am, pa);
+        return am;
+    }
     float4 r0 = R.g_tet_m[3 * tet];
     float4 r1 = R.g_tet_m[3 * tet + 1];
     float4 r2 = R.g_tet_m[3 * tet + 2];
@@ -2166,7 +2195,7 @@ float3x3 tet_map(int tet, out float3 b)
 float2 tet_span(int tet, float3 o, float3 d)
 {
     int4 tv = R.g_tet_v[tet];
-    float3 p[4] = { R.g_sv_x[tv.x].xyz, R.g_sv_x[tv.y].xyz, R.g_sv_x[tv.z].xyz, R.g_sv_x[tv.w].xyz };
+    float3 p[4] = { sv_at(tv.x), sv_at(tv.y), sv_at(tv.z), sv_at(tv.w) };
     float ta = -1.0e30;
     float tb = 1.0e30;
     float3 c = (p[0] + p[1] + p[2] + p[3]) * 0.25;
@@ -2205,10 +2234,10 @@ float3x3 inverse3(float3x3 m, out float det)
 float4 shell_bary(int tet, float3 x)
 {
     int4 tv = R.g_tet_v[tet];
-    float3 a = R.g_sv_x[tv.x].xyz;
-    float3 e1 = R.g_sv_x[tv.y].xyz - a;
-    float3 e2 = R.g_sv_x[tv.z].xyz - a;
-    float3 e3 = R.g_sv_x[tv.w].xyz - a;
+    float3 a = sv_at(tv.x);
+    float3 e1 = sv_at(tv.y) - a;
+    float3 e2 = sv_at(tv.z) - a;
+    float3 e3 = sv_at(tv.w) - a;
     float3x3 m = float3x3(float3(e1.x, e2.x, e3.x), float3(e1.y, e2.y, e3.y), float3(e1.z, e2.z, e3.z));
     float det;
     float3x3 mi = inverse3(m, det);

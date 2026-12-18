@@ -375,6 +375,7 @@ class RenderedView:
             # film mode on lavapipe takes minutes a sample: hardware GPUs only
             film = {"command": film_command()} if whole else False
             self.sv = SlangViewport(sc, device=self.dev, warm=4, exposure=float(getattr(look, "exposure", 0.0)),
+                                    view=getattr(look, "view", "AgX"), display=getattr(look, "display", "sRGB"),
                                     renderer_kw=kw, film_preview=film)
             self.key = key
             self._film_key = None

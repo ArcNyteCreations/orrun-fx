@@ -31,7 +31,9 @@ RAYS_STEPS = (4, 2, 1)
 SLOW = 1.0  # a moving frame over SLOW x the budget steps the rays down ...
 FAST = 0.6  # ... one under FAST x the budget for FAST_FRAMES frames steps them back up
 FAST_FRAMES = 30
-VIEWS = ("agx", "standard")
+from ..ocio import VIEWS as OCIO_VIEWS, view_name
+
+VIEWS = ("agx", "standard", *OCIO_VIEWS)  # any OCIO view (orrunrender.ocio)
 FILM_AFTER = 8  # still frames before the film preview starts (film_preview.py)
 
 
@@ -51,13 +53,13 @@ def _cam_key(cam) -> tuple:
 
 class SlangViewport:
     """``scene``: a Scene whose camera size is the view's pixels (``resize`` changes it). ``lod``: brick levels of
-    detail by footprint. ``view``: "agx" or "standard". ``device``: a SlangPy device (default: the shared one)."""
+    detail by footprint. ``view``: an OCIO view (AgX, Standard, ACES 2.0, Raw), ``display``: sRGB or Display P3. ``device``: a SlangPy device (default: the shared one)."""
 
     def __init__(self, scene, api: str | None = None, device=None, target_fps: float = TARGET_FPS, lod: bool = True,
                  view: str = "agx", exposure: float = 0.0, warm: int = WARM_FRAMES, renderer_kw: dict | None = None,
-                 film_preview: bool | dict = False, film_scene=None):
-        if view not in VIEWS:
-            raise ValueError(f"view {view!r}: one of {', '.join(VIEWS)}")
+                 film_preview: bool | dict = False, film_scene=None, display: str = "sRGB"):
+        view_name(view)  # refuses an unknown view
+        self._display = display
         if target_fps <= 0:
             raise ValueError("target_fps must be positive")
         if device is None:
@@ -91,7 +93,7 @@ class SlangViewport:
         # the real-time core draws what it can (no smoke or fire: those go to the film preview only)
         self._rt_scene, self.cut = core_scene(self.scene)
         self.r = SlangRenderer(self._rt_scene, self._api, device=self.dev, field_lod=self._lod, **self._kw)
-        self.rf = RealtimeFrame(self.r, view=view, exposure=exposure)
+        self.rf = RealtimeFrame(self.r, view=view, exposure=exposure, display=self._display)
         self._cam = None
         self._moved = True
         self._still = 0
@@ -165,10 +167,10 @@ class SlangViewport:
         self.rf.move_instance(i, matrix)
         self._moved = True
 
-    def set_view(self, view: str, exposure: float | None = None) -> None:
-        if view not in VIEWS:
-            raise ValueError(f"view {view!r}: one of {', '.join(VIEWS)}")
-        self.rf.view = view
+    def set_view(self, view: str, exposure: float | None = None, display: str | None = None) -> None:
+        if display is not None:
+            self._display = display
+        self.rf.set_view(view, self._display)
         if exposure is not None:
             self.rf.exposure = float(exposure)
 

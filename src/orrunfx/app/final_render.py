@@ -37,6 +37,13 @@ def view_camera(viewport) -> O.ShotCamera:
                         float(cam.fov))
 
 
+def neighbour_snaps(frames: dict, frame: int, on: bool) -> tuple:
+    """(previous, next) recorded snapshots of ``frame`` for motion blur (None where not recorded or blur is off)."""
+    if not on:
+        return None, None
+    return frames.get(frame - 1), frames.get(frame + 1)
+
+
 def render_look(viewport):
     f = getattr(viewport, "render_look", None)
     if callable(f):
@@ -188,7 +195,9 @@ class FinalRender(QObject):
                 if f is not None:
                     win._show(win.frames[f])
                 shot = shot_from_view(win.viewport, win.engine, cam)
-                scene, n = O.build_scene(shot, settings.width, settings.height)
+                scene, n = O.build_motion_scene(shot, settings.width, settings.height,
+                                                settings.shutter if settings.motion_blur else 0.0,
+                                                *neighbour_snaps(win.frames, shot.frame, settings.motion_blur))
                 notes.update(n)
                 if not O.has_content(scene):
                     win.notice("Nothing to render: the scene shows nothing", 5000)

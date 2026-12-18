@@ -24,9 +24,18 @@ def check_render_settings(r) -> None:
 
     for k, (lo, hi) in SETTING_LIMITS.items():
         check_int(getattr(r, k), f"render {k}", lo, hi)
-    for k in ("denoise", "spectral"):
+    for k in ("denoise", "spectral", "motion_blur"):
         if not isinstance(getattr(r, k), bool):
             raise ValueError(f"render {k} is true or false")
+    sh = r.shutter
+    if isinstance(sh, bool) or not isinstance(sh, (int, float)) or not 0.0 < float(sh) <= 2.0:
+        raise ValueError("render shutter is the open time in frames, more than 0 and at most 2 (0.5 = half a frame)")
+    from orrunrender.ocio import DISPLAYS, VIEWS
+
+    if r.view not in VIEWS:
+        raise ValueError(f"render view is one of {', '.join(VIEWS)}")
+    if r.display not in DISPLAYS:
+        raise ValueError(f"render display is one of {', '.join(DISPLAYS)}")
     if not isinstance(r.output, str) or not r.output.strip():
         raise ValueError("render output is a path, e.g. renders/shot_####.exr")
     if Path(r.output).suffix.lower() not in (".exr", ".png"):
@@ -85,7 +94,8 @@ class RenderCommands:
 
     def get_render_settings(self) -> dict:
         """The scene's final render settings: width, height, spp (samples a pixel), denoise, spectral, max_bounces,
-        seed, output (path; # = frame number) and camera (None: a framing view / the app's viewport)."""
+        seed, motion_blur and shutter (open time in frames, centred), view (AgX, Standard, ACES 2.0, Raw) and display
+        (sRGB, Display P3), output (path; # = frame number) and camera (None: a framing view / the app's viewport)."""
         from dataclasses import asdict
 
         return asdict(self.scene.render)
@@ -138,13 +148,33 @@ class RenderCommands:
             if todo[0] < sim.frame:  # stepping back would clear the recorded frames: the caller decides
                 raise CommandError(f"frame {todo[0]} is before the current frame {sim.frame}: call reset first "
                                    "(it clears the recorded frames), or render frames from here on")
+        blur = settings.shutter if settings.motion_blur else 0.0
+        snaps: dict[int, Any] = {}  # motion blur: recorded neighbour frames (the sim only steps forward)
+
+        def keep() -> None:
+            from .snapshot import snapshot
+
+            if blur > 0.0 and self.sim is not None:
+                snaps[int(self.sim.frame)] = snapshot(self, full=True)
+
         for f in todo or [None]:
             if f is not None:
                 n = f - self.sim.frame
+                if blur > 0.0 and n > 1:
+                    self.step(n - 1)
+                    keep()
+                    n = 1
                 if n > 0:
                     self.step(n)
             shot = O.shot_from_engine(self, camera=cam)
-            scene, notes = O.build_scene(shot, settings.width, settings.height)
+            nxt = None
+            if blur > 0.0 and f is not None:  # step once more for where things go next (a render of frames only)
+                snaps[shot.frame] = shot.snap
+                self.step(1)
+                keep()
+                nxt = snaps.get(shot.frame + 1)
+            scene, notes = O.build_motion_scene(shot, settings.width, settings.height, blur,
+                                                snaps.get(shot.frame - 1), nxt)
             if not O.has_content(scene):
                 raise CommandError("nothing to render: the scene is empty")
             base = getattr(self, "renders_folder", None)  # the app's renders folder (Preferences > File Paths)

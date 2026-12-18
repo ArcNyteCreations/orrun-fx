@@ -5,7 +5,8 @@
 //    albedo apart (capped history); writes the screen-space motion vector (the Vector pass) and the demodulated light.
 // 2. atrous: edge-aware 5x5 B3 wavelet over the light (normal, plane distance, luminance stops; the luminance stop
 //    widens where the history is short); a luminance-blind run of it + clamp_hot cuts hot spots first.
-// 3. remod: times the accumulated albedo.  4. display: AgX (or the plain clip) to an RGBA8 image, row 0 at the top.
+// 3. remod: times the accumulated albedo.  4. display: AgX (or the plain clip) to an RGBA8 image, row 0 at the top;
+//    any other OCIO view compiles this module again with OCIO's shader for it (OCIO_VIEW, realtime.py).
 
 static const float ALB_EPS = 0.02;
 static const float UNLIT_TOL = 0.05;
@@ -367,6 +368,10 @@ void display(uint3 tid: SV_DispatchThreadID)
 {
     if (int(tid.x) >= PR.width || int(tid.y) >= PR.height) return;
     float3 c = buf_read(g_pass.src, int(tid.y) * PR.width + int(tid.x)).xyz * g_pass.gain;
+#ifdef OCIO_VIEW
+    float3 d = clamp(ocio_display(float4(c, 1.0)).xyz, 0.0, 1.0);  // ocio.gpu_shader: OCIO's own shader for the view
+#else
     float3 d = g_pass.agx == 1 ? agx_display(c) : float3(srgb1(c.x), srgb1(c.y), srgb1(c.z));
+#endif
     g_disp.img[tid.xy] = float4(d, 1.0);
 }
