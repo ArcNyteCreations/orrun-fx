@@ -8,6 +8,7 @@
 import bricks;
 import grid;
 
+static const int DATA_ALIGN = 256;  // data offsets travel as float32 in units of 256 floats (exact to 4G floats)
 static const int CH = 13;      // channel slots: albedo 0-2, roughness 3, specular 4, metal 5, normal 6-8,
                                // anisotropy 9, tangent 10-12 (stack.CHANNELS)
 static const int INS = 32;     // floats an instruction
@@ -297,7 +298,7 @@ float mask_raw(float* ins, int i, float3 p, float3 n, float* bk, float* data)
 {
     int kind = int(ins[1]);
     float* q = ins + 8;
-    if (kind == 0) return data[int(q[0]) + i];                                            // paint
+    if (kind == 0) return data[DATA_ALIGN * int(q[0]) + i];                                            // paint
     if (kind == 1) return q[0];                                                           // constant
     if (kind == 2)                                                                        // curvature (side)
     {
@@ -506,7 +507,7 @@ void ps_stack(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)  // b0 samples,
         int op = int(ins[0]);
         if (op == 5)
         {
-            for (int c = 0; c < CH; c++) st[c] = data[int(ins[1]) + CH * i + c];
+            for (int c = 0; c < CH; c++) st[c] = data[DATA_ALIGN * int(ins[1]) + CH * i + c];
         }
         else if (op == 1) { opacity = ins[1]; m = 1.0; have = 0; }
         else if (op == 2)
@@ -532,10 +533,10 @@ void ps_stack(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)  // b0 samples,
         {
             int ch = int(ins[1]);
             int width = int(ins[4]);
-            int off = int(ins[3]);
+            int off = DATA_ALIGN * int(ins[3]);
             float3 v = float3(data[off + width * i], width > 1 ? data[off + width * i + 1] : 0.0,
                               width > 2 ? data[off + width * i + 2] : 0.0);
-            float a = ins[5] >= 0.0 ? data[int(ins[5]) + i] : 1.0;
+            float a = ins[5] >= 0.0 ? data[DATA_ALIGN * int(ins[5]) + i] : 1.0;
             blend(st, ch, ch == 0 ? 3 : 1, v, opacity * m * a, int(ins[2]), geo);
         }
     }

@@ -73,6 +73,9 @@ def _v3(x, default=0.0) -> list:
     return [float(a[0])] * 3 if a.size == 1 else [float(v) for v in a[:3]]
 
 
+DATA_ALIGN = 256  # paint.slang DATA_ALIGN
+
+
 class Compiled:
     """A stack as instructions (``code``, (k, 32) float32) and the per-sample arrays they read (``data``)."""
 
@@ -115,12 +118,15 @@ class Compiled:
         self.rows.append([float(v) for v in vals] + [0.0] * (INS - len(vals)))
 
     def _put(self, a: np.ndarray) -> int:
+        """Append a per-sample array; its offset in units of DATA_ALIGN floats (offsets travel as float32, exact
+        below 2^24 units: 4G floats)."""
         a = np.asarray(a, np.float32).ravel()
-        off = self.size
-        self.data.append(a)
-        self.size += len(a)
-        if self.size >= 1 << 24:  # offsets travel as float32
-            raise StackError("the stack's per-sample data is too big (more than 16M floats)")
+        pad = -len(a) % DATA_ALIGN
+        off = self.size // DATA_ALIGN
+        self.data.append(np.concatenate([a, np.zeros(pad, np.float32)]) if pad else a)
+        self.size += len(a) + pad
+        if self.size >= (1 << 31) - 1:  # the shader indexes with int
+            raise StackError("the stack's per-sample data is too big (more than 2G floats)")
         return off
 
     def _slot(self, a: np.ndarray) -> int:

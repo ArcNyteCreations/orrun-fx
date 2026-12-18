@@ -146,6 +146,9 @@ def main(out: Path) -> int:
     e = win.engine
 
     def shot(node: str, eye_dir, name: str, spp: int = 256) -> tuple[np.ndarray, np.ndarray]:
+        if e.field(node) is None:  # a cook error would leave the last shot's field on screen
+            st = e.get_node_status().get("nodes", {}).get(node, {})
+            raise RuntimeError(f"{node} does not cook: {st.get('error') or st}")
         e.set_node_flag(node, "display", True)
         win._refresh_scene()
         t0 = time.perf_counter()
