@@ -11,7 +11,7 @@ member's base skin stand for), so an instrument's own offset cancels in the diff
   on sun-facing skin; the forearm counts 0.8 sun, the back of the hand 1). Leave-one-group-out is the gate.
 - Palm (JSCC 32(1) 1981, colorimeter at 45 degrees, L*u*v*; table III, 100 people, fits; table II, 11 people,
   the held-out check): palms are darker, a little redder and much less yellow than the forearm. Fits
-  ``blood.palm`` and ``scatter.palm_sole`` with the palm's epidermis (0.45 mm) and melanin share held at their
+  ``blood.palm`` and ``scatter.palm`` with the palm's epidermis (0.45 mm) and melanin share held at their
   literature values.
 
 Each group's forearm colour is matched first by the model's melanin, eumelanin and blood; the region multipliers
@@ -111,10 +111,10 @@ def palm(forearm: np.ndarray, look: dict, sun: float) -> np.ndarray:
     base_epi = Skin().epidermis_mm
     mel0 = s[0] / (1.0 + look["melanin.tan"] * sun * FOREARM_SUN)
     epi = look["epidermis_mm.palm"]
-    s[0] = mel0 * look["melanin.palm_sole"] * min(1.0, base_epi / epi)
+    s[0] = mel0 * look["melanin.palm"] * min(1.0, base_epi / epi)
     s[2] *= look["blood.palm"] * look["blood.hand"]
     s[4] = epi
-    s[5] = look["scatter.palm_sole"]
+    s[5] = look["scatter.palm"]
     return s
 
 
@@ -126,7 +126,7 @@ class SiteFit:
 
 
 HAND_KEYS = ("blood.hand", "melanin.hand_back", "oxygenation.hand_back")
-PALM_KEYS = ("blood.palm", "melanin.palm_sole", "scatter.palm_sole")
+PALM_KEYS = ("blood.palm", "melanin.palm", "scatter.palm")
 
 
 def _look(look):
@@ -202,8 +202,8 @@ def fit_palm(look: dict | None = None, sun: float | None = None, fit_set: str = 
         d = JSCC_1981[k]
         return np.asarray(d["palm"]) - np.asarray(d["inner_arm"])
 
-    params = [Param("blood.palm", 1.6, 0.3, 6.0, log=True), Param("melanin.palm_sole", 0.33, 0.1, 3.0, log=True),
-              *([Param("scatter.palm_sole", 1.15, 0.3, 4.0, log=True)] if free_scatter else [])]
+    params = [Param("blood.palm", 1.6, 0.3, 6.0, log=True), Param("melanin.palm", 0.33, 0.1, 3.0, log=True),
+              *([Param("scatter.palm", 1.15, 0.3, 4.0, log=True)] if free_scatter else [])]
     sd = np.asarray(JSCC_1981[fit_set]["sd_palm"])
     r = fit(params, residuals=lambda v: (pred(fit_set, v) - want(fit_set)) / sd, max_evals=600)
     held = {}

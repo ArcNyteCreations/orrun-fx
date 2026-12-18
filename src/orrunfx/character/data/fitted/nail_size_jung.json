@@ -6,8 +6,8 @@
   ],
   "method": "weighted least squares in log size over the five fingers, 3 rounds (the plate centre moves)",
   "values": {
-    "orrunfx.character.regions:NAIL_HALF_LENGTH": 0.237,
-    "orrunfx.character.regions:NAIL_HALF_WIDTH": 0.896
+    "orrunfx.character.regions:NAIL_HALF_LENGTH": 0.197,
+    "orrunfx.character.regions:NAIL_HALF_WIDTH": 0.925
   },
   "fitted": "2026-12-18",
   "commit": "",

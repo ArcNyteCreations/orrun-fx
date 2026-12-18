@@ -22,7 +22,7 @@ def hand_colour() -> list[Fitted]:
 
     h = C.fit_back_of_hand()
     hand = {k: round(v, 2) for k, v in h.values.items()}
-    look = {**REGION_LOOK, **hand, "scatter.palm_sole": 1.0}
+    look = {**REGION_LOOK, **hand, "scatter.palm": 1.0}
     p = C.fit_palm(look)
     palm = {k: round(v, 2) for k, v in p.values.items()}
     loo = max(v["delta_e00"] for v in h.held_out.values())
@@ -37,7 +37,7 @@ def hand_colour() -> list[Fitted]:
                "default skin with the hand's fitted values: the palm's blood and melanin share; palm-only scatter "
                "set neutral. Gate hand_colour (table II checks).", ["jscc_1981"],
                "least squares on the L*u*v* difference in SDs, 2 multipliers for 3 values",
-               {**{f"{SM}[{k}]": v for k, v in palm.items()}, f"{SM}[scatter.palm_sole]": 1.0},
+               {**{f"{SM}[{k}]": v for k, v in palm.items()}, f"{SM}[scatter.palm]": 1.0},
                result={"table2_max_z": max(abs(z) for z in p.held_out["table2"]["z"])}),
     ]
 

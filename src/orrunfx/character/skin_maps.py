@@ -43,7 +43,8 @@ SUN = 0.3  # default sun exposure of exposed skin (0 never outdoors .. 1 outdoor
 # (mm), scatter and oxygenation, and the vein and mottling amounts. Named so the data-fitted plan's gate board
 # (``orrunfx.character.fit``) can list where each comes from; most are judged by eye and await a fit (D1).
 REGION_LOOK = {
-    "melanin.palm_sole": 0.87,  # fitted (D1 palm colour); the textbook third left palms too pale in the model
+    "melanin.palm": 0.87,  # fitted (D1 palm colour); the textbook third left palms too pale in the model
+    "melanin.sole": 0.33,  # judged (the textbook third); no sole colour data, so the palm fit is not carried over
     "melanin.nail_bed": 0.12,
     "melanin.lips": 0.85,
     "melanin.eyelid": 1.15,
@@ -75,7 +76,8 @@ REGION_LOOK = {
     "epidermis_mm.lunula": 0.12,
     "epidermis_mm.face": 0.05,
     "epidermis.age_thinning": 0.2,  # fraction lost by 80 (outside palms and soles)
-    "scatter.palm_sole": 1.0,  # the palm data has no use for a palm-only dermal scatter (D1 palm colour)
+    "scatter.palm": 1.0,  # the palm data has no use for a palm-only dermal scatter (D1 palm colour)
+    "scatter.sole": 1.15,  # judged; kept from before the palm fit (no sole data)
     "scatter.lunula": 2.0,
     "scatter.cuticle": 1.8,
     "vein.blood": 0.03,
@@ -221,7 +223,7 @@ def generate(src: CharacterSource, p, n: np.ndarray, sun: float | None = None,
         return a + (b - a) * t
 
     r = REGION_LOOK
-    mel *= lerp(1.0, r["melanin.palm_sole"], np.maximum(w["palm"], w["sole"]))
+    mel *= lerp(1.0, r["melanin.palm"], w["palm"]) * lerp(1.0, r["melanin.sole"], w["sole"])  # palms, soles apart
     mel *= lerp(1.0, r["melanin.nail_bed"], w["nail_bed"])
     mel *= lerp(1.0, r["melanin.lips"], w["lips"])
     mel *= lerp(1.0, r["melanin.eyelid"], w["eyelid"])
@@ -255,7 +257,7 @@ def generate(src: CharacterSource, p, n: np.ndarray, sun: float | None = None,
     # melanin lies in the basal layer, so a thicker horny layer (palms, soles, fingertips) adds no melanin: the
     # renderer spreads the melanin fraction over the whole epidermis, so thin it where the epidermis thickens
     mel *= np.minimum(1.0, sk.epidermis_mm / np.maximum(epi, 1e-6))
-    scat = lerp(scat, r["scatter.palm_sole"], np.maximum(w["palm"], w["sole"]))
+    scat = lerp(lerp(scat, r["scatter.palm"], w["palm"]), r["scatter.sole"], w["sole"])
     scat = lerp(scat, r["scatter.lunula"], w.get("lunula", 0.0))
     scat = lerp(scat, r["scatter.cuticle"], w.get("cuticle", 0.0))
     # superficial veins: venous blood in a band the vein's width, fading over a millimetre

@@ -66,9 +66,9 @@ PO = "orrunfx.character.posing"
 RG = "orrunfx.character.regions"
 
 _REGION = {  # skin_maps.REGION_LOOK: (status, source, plan, note)
-    "melanin.palm_sole": ("fitted", "jscc_1981", "-", "palm minus forearm colour (D1); the textbook third was too pale"),
+    "melanin.palm": ("fitted", "jscc_1981", "-", "palm minus forearm colour (D1); the textbook third was too pale"),
     "blood.palm": ("fitted", "jscc_1981", "-", "palm minus forearm colour (D1), on top of blood.hand"),
-    "scatter.palm_sole": ("fitted", "jscc_1981", "-", "neutral 1: the palm fit needs no palm-only dermal scatter"),
+    "scatter.palm": ("fitted", "jscc_1981", "-", "neutral 1: the palm fit needs no palm-only dermal scatter"),
     "blood.hand": ("fitted", "xiao_2017", "-", "back of hand minus inner arm, 4 groups (D1)"),
     "melanin.hand_back": ("fitted", "xiao_2017", "-", "back of hand minus inner arm, 4 groups (D1)"),
     "oxygenation.hand_back": ("fitted", "xiao_2017", "-", "at its bound 1: the back of hand's redness wants more"),

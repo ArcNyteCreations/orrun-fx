@@ -71,13 +71,15 @@ def transverse_radius(src, nl, span: float = 0.6, k: int = 15) -> float:
 
 
 def measure(src, side: str = "l", radius: bool = True) -> dict[str, np.ndarray]:
-    """Per finger (5,), mm: the plate's visible width (2 x half width) and length, fold to fingertip
-    (2 x half length; the free edge's ``overhang`` runs past the tip), and its transverse radius."""
-    from orrunfx.character.regions import nails
+    """Per finger (5,), mm: the plate's visible width (2 x half width), its length from the proximal fold to the
+    fingertip as Jung measured it (the outline, 2 x half length, plus the segment's last ``1 - NAIL_END`` between
+    the outline's end and the tip; the free edge's ``overhang`` runs past the tip), and its transverse radius."""
+    from orrunfx.character import regions as R
 
-    by = {n.finger: n for n in nails(src) if n.side == side}
+    by = {n.finger: n for n in R.nails(src) if n.side == side}
     w = np.array([2e3 * by[f].half[1] for f in FINGERS])
-    ln = np.array([2e3 * by[f].half[0] for f in FINGERS])
+    seg = np.array([by[f].half[0] / R.NAIL_HALF_LENGTH for f in FINGERS])  # the last segment, base to skin tip
+    ln = 1e3 * seg * (2.0 * R.NAIL_HALF_LENGTH + 1.0 - R.NAIL_END)
     out = {"width": w, "length": ln}
     if radius:
         out["radius"] = np.array([1e3 * transverse_radius(src, by[f]) for f in FINGERS])
@@ -98,7 +100,9 @@ def fit_shares(src, sex: float, hand_length_mm: float, rounds: int = 3) -> dict[
             for key, name in (("width", "NAIL_HALF_WIDTH"), ("length", "NAIL_HALF_LENGTH")):
                 mu, sd = t[key][:, 0], t[key][:, 1]
                 wgt = (mu / sd) ** 2  # a log error of e costs (e mu / sd)^2
-                corr = float(np.exp((wgt * np.log(mu / m[key])).sum() / wgt.sum()))
+                tip = 0.0 if key == "width" else m["length"] * (1.0 - R.NAIL_END) / (
+                    2.0 * R.NAIL_HALF_LENGTH + 1.0 - R.NAIL_END)  # the outline-to-tip part the share doesn't scale
+                corr = float(np.exp((wgt * np.log((mu - tip) / (m[key] - tip))).sum() / wgt.sum()))
                 setattr(R, name, getattr(R, name) * corr)
         return {"NAIL_HALF_LENGTH": float(R.NAIL_HALF_LENGTH), "NAIL_HALF_WIDTH": float(R.NAIL_HALF_WIDTH)}
     finally:

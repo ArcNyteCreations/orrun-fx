@@ -222,9 +222,9 @@ def hand_colour() -> GateResult:
                       nums, problems)
 
 
-# D1 nail limits on the grown founder hand (2026-12-18 after the fit: width |z| <= 1.73 (pinky: the finger is
-# thick for its nail, a D2 shape fault), length <= 0.96, W/L 0.85-0.99; transverse radius is the finger's shape:
-# thumb and pinky are outside 1 SD of both Jung and Murdan, a D2 item).
+# D1 nail limits on the grown founder hand (2026-12-18 after the fit: width |z| <= 1.63 (pinky: the finger is
+# thick for its nail, a D2 shape fault), length (fold to fingertip) <= 0.96, W/L 0.86-0.98; transverse radius is
+# the finger's shape: thumb and pinky are outside 1 SD of both Jung and Murdan, a D2 item).
 NAIL_Z = 2.0
 NAIL_WL = (0.8, 1.05)
 NAIL_RADIUS_Z = 2.0

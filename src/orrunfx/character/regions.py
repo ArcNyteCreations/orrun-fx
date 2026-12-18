@@ -56,8 +56,8 @@ class Nail:
 # the plate's visible outline on the distal segment: half length as a share of the segment, half width as a share
 # of the finger's radius at the plate (fitted to Jung et al. 2015's nail sizes, D1; ``fit.nails``), and where
 # its distal end sits along the segment (the free edge then runs ``Nail.overhang`` past the fingertip)
-NAIL_HALF_LENGTH = 0.237  # was 0.30 (judged): plates 20-40 % too long, W/L 0.6 against 0.91-0.95
-NAIL_HALF_WIDTH = 0.896  # was 0.72 (judged): plates 1-3 mm too narrow
+NAIL_HALF_LENGTH = 0.197  # was 0.30 (judged): fold to fingertip 20-40 % too long, W/L 0.6 against 0.91-0.95
+NAIL_HALF_WIDTH = 0.925  # was 0.72 (judged): plates 1-3 mm too narrow
 NAIL_END = 0.92
 
 

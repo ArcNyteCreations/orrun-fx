@@ -7,8 +7,8 @@
   "method": "least squares on the L*u*v* difference in SDs, 2 multipliers for 3 values",
   "values": {
     "orrunfx.character.skin_maps:REGION_LOOK[blood.palm]": 2.47,
-    "orrunfx.character.skin_maps:REGION_LOOK[melanin.palm_sole]": 0.87,
-    "orrunfx.character.skin_maps:REGION_LOOK[scatter.palm_sole]": 1.0
+    "orrunfx.character.skin_maps:REGION_LOOK[melanin.palm]": 0.87,
+    "orrunfx.character.skin_maps:REGION_LOOK[scatter.palm]": 1.0
   },
   "fitted": "2026-12-18",
   "commit": "",
