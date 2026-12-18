@@ -1,0 +1,18 @@
+{
+  "name": "palm_colour_jscc",
+  "about": "Palm minus inner forearm colour (JSCC 1981 table III, 100 people) on the model's default skin with the hand's fitted values: the palm's blood and melanin share; palm-only scatter set neutral. Gate hand_colour (table II checks).",
+  "sources": [
+    "jscc_1981"
+  ],
+  "method": "least squares on the L*u*v* difference in SDs, 2 multipliers for 3 values",
+  "values": {
+    "orrunfx.character.skin_maps:REGION_LOOK[blood.palm]": 2.47,
+    "orrunfx.character.skin_maps:REGION_LOOK[melanin.palm_sole]": 0.89,
+    "orrunfx.character.skin_maps:REGION_LOOK[scatter.palm_sole]": 1.0
+  },
+  "fitted": "2026-12-18",
+  "commit": "",
+  "result": {
+    "table2_max_z": 2.37
+  }
+}

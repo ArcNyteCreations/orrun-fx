@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The gate board: ``python -m orrunfx.character.fit [--json PATH] [--constants]``.
+"""The gate board: ``python -m orrunfx.character.fit [--json PATH] [--constants] [--refit NAME]``.
 
 Prints each CPU gate's verdict and numbers, the external (GPU) gates, the look values still inline in code, and
 with ``--constants`` every catalogued constant with its value, status, source and next phase. Exit code 1 when a
-gate fails.
+gate fails. ``--refit NAME`` (``refit.REFITS``) re-runs a fit and writes its fitted files into the package's
+``data/fitted`` first.
 """
 
 from __future__ import annotations
@@ -25,7 +26,18 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m orrunfx.character.fit", description=__doc__.splitlines()[0])
     ap.add_argument("--json", help="also write the board as JSON here")
     ap.add_argument("--constants", action="store_true", help="list every catalogued constant")
+    ap.add_argument("--refit", action="append", default=[], help="re-run a fit and write its fitted files")
     a = ap.parse_args(argv)
+    if a.refit:
+        from importlib import resources
+        from pathlib import Path
+
+        from .refit import REFITS
+
+        folder = Path(str(resources.files("orrunfx.character").joinpath("data/fitted")))
+        for name in a.refit:
+            for f in REFITS[name]():
+                print(f"wrote {f.save(folder)}: {f.values}")
     results = gates.run_all()
     print("Gate board (docs/plans/data-fitted-humans.md)\n")
     for r in results:

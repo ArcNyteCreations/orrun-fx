@@ -63,9 +63,16 @@ RM = "orrunfx.character.recipe_maps"
 SM = "orrunfx.character.skin_maps"
 GH = "orrunfx.character.grown_hand"
 PO = "orrunfx.character.posing"
+RG = "orrunfx.character.regions"
 
 _REGION = {  # skin_maps.REGION_LOOK: (status, source, plan, note)
-    "melanin.palm_sole": ("literature", "adult_anatomy", "D1", "palms and soles carry about a third of the melanin"),
+    "melanin.palm_sole": ("fitted", "jscc_1981", "-", "palm minus forearm colour (D1); the textbook third was too pale"),
+    "blood.palm": ("fitted", "jscc_1981", "-", "palm minus forearm colour (D1), on top of blood.hand"),
+    "scatter.palm_sole": ("fitted", "jscc_1981", "-", "neutral 1: the palm fit needs no palm-only dermal scatter"),
+    "blood.hand": ("fitted", "xiao_2017", "-", "back of hand minus inner arm, 4 groups (D1)"),
+    "melanin.hand_back": ("fitted", "xiao_2017", "-", "back of hand minus inner arm, 4 groups (D1)"),
+    "oxygenation.hand_back": ("fitted", "xiao_2017", "-", "at its bound 1: the back of hand's redness wants more"),
+    "melanin.tan": ("judged", "judges", "-", "not separable from melanin.hand_back on the hand data (forearm sun 0.8)"),
     "epidermis_mm.palm": ("literature", "adult_anatomy", "D1"),
     "epidermis_mm.fingertip_pad": ("literature", "adult_anatomy", "D1"),
     "epidermis_mm.sole": ("literature", "adult_anatomy"),
@@ -117,6 +124,9 @@ def catalogue() -> list[Constant]:
         # eyes (not the hand; quoted anatomy)
         *(_c(f"{ST}:{n}", "literature", "adult_anatomy") for n in ("EYE_R", "CORNEA_R", "CORNEA_RISE", "LIMBUS",
                                                                   "PUPIL", "FISSURE")),
+        _c(f"{RG}:NAIL_HALF_LENGTH", "fitted", "jung_2015", note="nail length, fold to fingertip, per finger (D1)"),
+        _c(f"{RG}:NAIL_HALF_WIDTH", "fitted", "jung_2015", note="nail width across the lateral grooves (D1)"),
+        _c(f"{RG}:NAIL_END", "judged", "judges", "D2", "where the plate's distal end sits along the last segment"),
         # skin relief recipe
         _c(f"{RM}:RIDGE_DEPTH_MM", "literature", "adult_anatomy", "D1"),
         _c(f"{RM}:RIDGE_BREADTH_MM", "literature", "ohler_cummins"),

@@ -1,0 +1,18 @@
+{
+  "name": "nail_size_jung",
+  "about": "Nail plate visible length and width shares of the grown founder hand fitted to Jung 2015's per-finger means for its sex, scaled by hand length. Gate nail_size.",
+  "sources": [
+    "jung_2015"
+  ],
+  "method": "weighted least squares in log size over the five fingers, 3 rounds (the plate centre moves)",
+  "values": {
+    "orrunfx.character.regions:NAIL_HALF_LENGTH": 0.237,
+    "orrunfx.character.regions:NAIL_HALF_WIDTH": 0.896
+  },
+  "fitted": "2026-12-18",
+  "commit": "",
+  "result": {
+    "hand_length_mm": 190.4,
+    "sex": 0.5
+  }
+}

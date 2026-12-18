@@ -152,7 +152,115 @@ def fitted_files() -> GateResult:
                       f"{len(problems)} problems", {"files": float(len(files))}, problems)
 
 
-GATES = {"catalogue": catalogue, "fitted_files": fitted_files, "nist_skin": nist_skin}
+# D1 hand colour limits: the shipped region values against each Xiao group's back-of-hand minus forearm difference,
+# and the same fit with each group left out predicting it (2026-12-18: max CIEDE2000 1.01, max |z| 0.66); the palm
+# against JSCC table III (fitted, 3 values for 2 multipliers) and table II (11 people, another instrument
+# correction: v* differs from table III by 2.1, z 2.4 on its own small SD).
+HAND_DE00 = 1.5
+HAND_Z = 1.0
+PALM_FIT_Z = 0.5
+PALM_CHECK_Z = 2.5
+
+
+def hand_colour() -> GateResult:
+    """The hand's region colour multipliers (``REGION_LOOK``) against published site colorimetry through the skin
+    model (``fit.colour``): back of hand (Xiao et al. 2017, 4 groups, leave one out) and palm (JSCC 1981)."""
+    from orrunfx.character.skin_maps import REGION_LOOK, SUN
+
+    from . import colour as C
+
+    look = dict(REGION_LOOK)
+    problems = []
+    fore = {g: C.forearm_skin(d["inner_arm"], surface=C.SURFACE_REFLECTION) for g, d in C.XIAO_2017.items()}
+    from splatchar.family.skin_optics import delta_e as de00
+
+    shipped_de, shipped_z = [], []
+    for g, d in C.XIAO_2017.items():
+        f = fore[g]
+        p = (C.skin_lab(C.back_of_hand(f, look, SUN)[None], C.SURFACE_REFLECTION)[0]
+             - C.skin_lab(f[None], C.SURFACE_REFLECTION)[0])
+        w = np.asarray(d["back_of_hand"]) - np.asarray(d["inner_arm"])
+        arm = np.asarray(d["inner_arm"])
+        shipped_de.append(float(de00(arm + p, arm + w)))
+        shipped_z.append(float(np.abs((p - w) / np.asarray(d["sd_hand"])).max()))
+    loo = C.fit_back_of_hand(look).held_out
+    loo_de = max(v["delta_e00"] for v in loo.values())
+    loo_z = max(max(abs(z) for z in v["z"]) for v in loo.values())
+    if max(shipped_de) > HAND_DE00 or max(shipped_z) > HAND_Z:
+        problems.append(f"back of hand: shipped values miss Xiao (dE00 {max(shipped_de):.2f}, |z| {max(shipped_z):.2f})")
+    if loo_de > HAND_DE00 or loo_z > HAND_Z:
+        problems.append(f"back of hand: leave-one-group-out dE00 {loo_de:.2f}, |z| {loo_z:.2f}")
+    palm = {}
+    for k in C.JSCC_1981:
+        d = C.JSCC_1981[k]
+        from splatchar.family.skin_optics import Skin
+
+        f = Skin().as_array()
+        p = C.luv(C.skin_lab(C.palm(f, look, SUN)[None])[0]) - C.luv(C.skin_lab(f[None])[0])
+        palm[k] = float(np.abs((p - (np.asarray(d["palm"]) - np.asarray(d["inner_arm"]))) / np.asarray(d["sd_palm"])).max())
+    if palm["table3"] > PALM_FIT_Z:
+        problems.append(f"palm: JSCC table III |z| {palm['table3']:.2f} > {PALM_FIT_Z}")
+    if palm["table2"] > PALM_CHECK_Z:
+        problems.append(f"palm: JSCC table II |z| {palm['table2']:.2f} > {PALM_CHECK_Z}")
+    nums = {"hand_de00_max": max(shipped_de), "hand_z_max": max(shipped_z), "hand_loo_de00_max": loo_de,
+            "hand_loo_z_max": loo_z, "palm_table3_z": palm["table3"], "palm_table2_z": palm["table2"]}
+    return GateResult("hand_colour", not problems,
+                      f"back of hand dE00 max {max(shipped_de):.2f}, held-out {loo_de:.2f} (<= {HAND_DE00}); "
+                      f"palm |z| {palm['table3']:.2f} fit, {palm['table2']:.2f} table II (<= {PALM_CHECK_Z})",
+                      nums, problems)
+
+
+# D1 nail limits on the grown founder hand (2026-12-18 after the fit: width |z| <= 1.73 (pinky: the finger is
+# thick for its nail, a D2 shape fault), length <= 0.96, W/L 0.85-0.99; transverse radius is the finger's shape:
+# thumb and pinky are outside 1 SD of both Jung and Murdan, a D2 item).
+NAIL_Z = 2.0
+NAIL_WL = (0.8, 1.05)
+NAIL_RADIUS_Z = 2.0
+
+
+def nail_size(src=None, sex: float | None = None, hand_length_mm: float | None = None) -> GateResult:
+    """The nail plates of the grown founder hand against Jung et al. 2015 (width, length, W/L) and the transverse
+    radius against Jung and Murdan (the better of the two), sizes scaled by hand length."""
+    from . import nails as N
+
+    if src is None:
+        try:
+            src, sex, hand_length_mm = grown_founder()
+        except ImportError as e:  # warp or splatchar missing: the grown hand can't be built here
+            return GateResult("nail_size", True, f"skipped ({e})", {})
+    c = N.check(src, sex, hand_length_mm)
+    problems = []
+    wz = max(abs(z) for z in c["width"]["z"])
+    lz = max(abs(z) for z in c["length"]["z"])
+    rz = max(min(abs(a), abs(b)) for a, b in zip(c["radius"]["z"], c["murdan_radius_z"], strict=True))
+    if wz > NAIL_Z or lz > NAIL_Z:
+        problems.append(f"nail width |z| {wz:.2f} or length |z| {lz:.2f} > {NAIL_Z}: {c}")
+    if not all(NAIL_WL[0] <= x <= NAIL_WL[1] for x in c["w_over_l"]):
+        problems.append(f"nail W/L {c['w_over_l']} outside {NAIL_WL}")
+    if rz > NAIL_RADIUS_Z:
+        problems.append(f"nail transverse radius |z| {rz:.2f} > {NAIL_RADIUS_Z}: {c['radius']}")
+    return GateResult("nail_size", not problems, f"width |z| max {wz:.2f}, length {lz:.2f} (<= {NAIL_Z}); W/L "
+                      f"{min(c['w_over_l']):.2f}-{max(c['w_over_l']):.2f}; radius |z| max {rz:.2f} (<= {NAIL_RADIUS_Z})",
+                      {"width_z": wz, "length_z": lz, "radius_z": rz}, problems)
+
+
+_GROWN = {}
+
+
+def grown_founder():
+    """(grown skin source, sex, hand length mm) of the founder's grown left hand (built once, ~12 s on a CPU)."""
+    if not _GROWN:
+        from orrunfx.character import grown_bench as B
+        from orrunfx.character import grown_hand as G
+
+        m = B.founder()
+        model = G.grow_member_hand(m)
+        _GROWN["v"] = (G.grown_source(m, model), G.member_params(m).sex, G.measure(model)["hand_length"] * 1e3)
+    return _GROWN["v"]
+
+
+GATES = {"catalogue": catalogue, "fitted_files": fitted_files, "nist_skin": nist_skin, "hand_colour": hand_colour,
+         "nail_size": nail_size}
 
 
 def run_all() -> list[GateResult]:

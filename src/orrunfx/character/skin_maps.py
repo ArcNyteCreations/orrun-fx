@@ -43,7 +43,7 @@ SUN = 0.3  # default sun exposure of exposed skin (0 never outdoors .. 1 outdoor
 # (mm), scatter and oxygenation, and the vein and mottling amounts. Named so the data-fitted plan's gate board
 # (``orrunfx.character.fit``) can list where each comes from; most are judged by eye and await a fit (D1).
 REGION_LOOK = {
-    "melanin.palm_sole": 0.33,
+    "melanin.palm_sole": 0.89,  # fitted (D1 palm colour); the textbook third left palms too pale in the model
     "melanin.nail_bed": 0.12,
     "melanin.lips": 0.85,
     "melanin.eyelid": 1.15,
@@ -54,12 +54,14 @@ REGION_LOOK = {
     "blood.ear": 1.6,
     "blood.nose": 1.5,
     "blood.knuckle": 2.0,
-    "blood.palm": 1.6,
+    "blood.palm": 2.47,  # fitted (D1 palm colour), on top of blood.hand
     "blood.sole": 1.3,
     "blood.fingertip": 1.8,
     "blood.eyelid": 1.4,
     "blood.nail_bed": 6.0,
-    "blood.hand": 1.6,
+    "blood.hand": 1.26,  # fitted (D1 back-of-hand colour, Xiao 2017)
+    "melanin.hand_back": 1.30,  # fitted: the back of the hand and fingers against the forearm, on top of the tan
+    "oxygenation.hand_back": 1.0,  # fitted (at its bound): dermal blood oxygen on the back of the hand and fingers
     "oxygenation.nail_bed": 0.9,
     "blood.lunula": 0.15,
     "blood.cuticle": 0.35,
@@ -73,7 +75,7 @@ REGION_LOOK = {
     "epidermis_mm.lunula": 0.12,
     "epidermis_mm.face": 0.05,
     "epidermis.age_thinning": 0.2,  # fraction lost by 80 (outside palms and soles)
-    "scatter.palm_sole": 1.15,
+    "scatter.palm_sole": 1.0,  # the palm data has no use for a palm-only dermal scatter (D1 palm colour)
     "scatter.lunula": 2.0,
     "scatter.cuticle": 1.8,
     "vein.blood": 0.03,
@@ -219,6 +221,8 @@ def generate(src: CharacterSource, p, n: np.ndarray, sun: float | None = None,
     # hands carry dense capillary beds (the skin there is pinker than the forearm's): at the body's average
     # blood the film hand read flat orange, its melanin's colour with too little of the blood's red
     blood *= lerp(1.0, r["blood.hand"], w["hand"])
+    mel *= lerp(1.0, r["melanin.hand_back"], w["hand"] * (1.0 - w["palm"]))
+    oxy = lerp(oxy, r["oxygenation.hand_back"], w["hand"] * (1.0 - w["palm"]))
     oxy = lerp(oxy, r["oxygenation.nail_bed"], w["nail_bed"])
     blood *= lerp(1.0, r["blood.lunula"], w.get("lunula", 0.0))  # the lunula: pale, less bed blood shows through
     blood *= lerp(1.0, r["blood.cuticle"], w.get("cuticle", 0.0))  # the cuticle: dead skin, white
