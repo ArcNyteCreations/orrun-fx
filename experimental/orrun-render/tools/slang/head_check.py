@@ -471,7 +471,7 @@ def _lin(rgb255):
     return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
 
 
-def skin_fit(rgb255, log=print, grid=None):
+def skin_fit(rgb255, log=print, grid=None, pts=None):
     """Per-sample skin values (m, 6) and hair coverage (m,) for scan colours (sRGB 0..255). Each colour is split
     into skin and dark hair, ``c = (1 - a) skin + a hair`` in linear light (brows, beard shadow and stubble lie
     outside the skin model's colours, and forcing them into skin turns them muddy olive): for each coverage ``a``
@@ -505,13 +505,32 @@ def skin_fit(rgb255, log=print, grid=None):
         b = cost < best
         best[b], cov[b], pick[b] = cost[b], a, k[b]
     res = best - HAIR_COST * cov
+    n_bad = 0
+    if pts is not None:
+        # texels neither skin nor skin + hair fit (dense brow centres, specks): the skin there is the nearest well
+        # fitted skin, and what is darker than that skin is hair (coverage from linear luminance)
+        bad = res > HAIR_FIT_DE + 0.5
+        good = np.nonzero(~bad)[0]
+        if bad.any() and len(good):
+            bi = np.nonzero(bad)[0]
+            _d, j = cKDTree(np.asarray(pts, np.float64)[good]).query(np.asarray(pts, np.float64)[bi], workers=-1)
+            nb = pick[good[j]]
+            y_skin = SO.xyz(SO.reflectance(P[nb]))[:, 1] / SO._white()[1]
+            y = T[bi] @ M709[1]
+            dark = y < 0.8 * y_skin  # only dark spots: a red lip texel that fits badly is still skin
+            bi, nb, y_skin, y = bi[dark], nb[dark], y_skin[dark], y[dark]
+            n_bad = len(bi)
+            pick[bi] = nb
+            y_h = H @ M709[1]
+            cov[bi] = np.clip((y_skin - y) / np.maximum(y_skin - y_h, 1e-6), 0.0, 0.8)
+            res[bi] = 0.0
     hair = cov > 0.05
     log(
         f"skin fit: scan Lab mean {srgb_to_lab(rgb255).mean(0).round(1)}; skin only dE mean {d0.mean():.2f} p95 "
         f"{np.percentile(d0, 95):.2f}; skin + hair dE mean {res.mean():.2f} p95 {np.percentile(res, 95):.2f}, "
         f"non-hair dE mean {res[~hair].mean():.2f}; hair on {hair.mean():.1%} of samples; melanin median "
         f"{np.median(P[pick, 0]):.3f}, blood median {np.median(P[pick, 2]):.4f}, thin epidermis (< 0.03 mm) on "
-        f"{(P[pick, 4] < 0.03).mean():.1%}"
+        f"{(P[pick, 4] < 0.03).mean():.1%}; {n_bad:,} dark unfitted samples took their neighbours' skin + hair"
     )
     return P[pick], cov
 
@@ -680,7 +699,7 @@ def head_store(gltf: Path, skin: str, step: float, log=print, cell_mm: float | N
         )
     if skin == "bio":
         P, D, V = raster([maps["colour"][0]], step * t / 2, origin)
-        fit, cov = skin_fit(V, log)
+        fit, cov = skin_fit(V, log, pts=P)
         chs = S.skin_channels(SkinParams(), "f16", r)
         pts = P.astype(np.float64) + origin
         f = D.astype(np.int64) % 6
