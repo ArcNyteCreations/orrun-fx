@@ -45,9 +45,16 @@ SHELL_REACH = -0.075  # the pose shell covers the forearm from this far up (hand
 SHELL_IN, SHELL_OUT = 0.0035, 0.003  # its depth under and height over the skin (C3: 2 and 2 mm): room for the field
 # where the sheet could not be fitted onto it
 DORSAL_PAD = 0.006  # the back-of-hand store's finest level reaches this far past its box (m)
+VELLUS_KEEP = 0.9  # the posed hair must keep at least this share of the hairs asked for
+LIFT_TOL_DEG = 10.0  # a posed hair leaves the skin within this many degrees of its rest lift (half the 22 deg lift;
+# where the pose stretches or shears skin the angle really changes: a 40 deg bent test finger shears it ~7 deg)
 STOP_AT_KNUCKLES = 0.002  # hair stops this far short of the knuckle (MCP) line, m
-SWEEP = tuple(2.0 ** (k / 6.0) for k in range(-6, 7))  # unknown photo scale: 0.5-2x in sixth-octave steps (octave
-# band shares shift visibly at a quarter octave off)
+# Unknown photo scale (the two photos carry no ruler, and the framing guess ``Shot.photo_frame`` was made without
+# measuring them): one octave either way in sixth-octave steps (band shares shift visibly at a quarter octave). The
+# bar is that ONE scale matches every statistic at once; the best scale is reported, so a pass at the sweep's end
+# shows. Scales whose crop leaves fewer than MIN_CROPS photo crops are skipped (no spread, floors only).
+SWEEP = tuple(2.0 ** (k / 6.0) for k in range(-6, 7))
+RIDGE_PROMINENCE = 3.0  # the ridge peak must stand this many times over the band's median power per log frequency
 RIDGE_SWEEP = (
     0.88,
     0.94,
@@ -58,7 +65,8 @@ RIDGE_SWEEP = (
 MARGIN = 0.25  # the photo envelope widened by this share of its own range on each side ...
 FLOOR = {"band": 0.02, "slope": 0.15, "coherence": 0.05, "chroma": 0.35}  # ... and at least this much
 CHROMA_SCALES = (4, 8, 16, 32)  # a*/b* blotchiness compared at these low-pass scales (px of the 512 crop)
-CROPS = 9  # photo crops per scale (a 3 x 3 grid over the in-focus middle)
+CROPS = 9  # photo crops per scale
+MIN_CROPS = 4  # a scale whose crop is too big for the grid (one centred crop: no spread to measure) is skipped (a 3 x 3 grid over the in-focus middle)
 
 PHOTOS = {  # Wikimedia Commons (orrun-fx/characters/reference-photos.md); urls from the Commons API
     "fingertips": (
@@ -136,7 +144,7 @@ def judge(render: dict[str, float], env: dict[str, tuple[float, float]]) -> dict
     out = {}
     for key, (lo, hi) in env.items():
         v = render.get(key)
-        if v is None or not np.isfinite(v):
+        if v is None or not np.isfinite(v) or not (np.isfinite(lo) and np.isfinite(hi)):
             out[key] = {"value": v, "lo": lo, "hi": hi, "off": None}
         elif v < lo or v > hi:
             out[key] = {
@@ -182,8 +190,13 @@ def ridge_period_px(photo: np.ndarray, region: float = 0.4) -> float:
     k = np.arange(len(prof))
     sel = (k >= n / 80.0) & (k <= n / 3.0)
     prof_w = prof * k  # power per log frequency: the ridge peak stands out of the 1/f fall-off
-    kk = k[sel][int(np.argmax(prof_w[sel]))]
-    return float(n / kk)
+    band = prof_w[sel]
+    i = int(np.argmax(band))
+    if band[i] < RIDGE_PROMINENCE * float(np.median(band)):
+        raise ValueError(
+            f"no clear ridge period in the fingertip photo (peak {band[i] / np.median(band):.2f}x the median)"
+        )
+    return float(n / k[sel][i])
 
 
 def compare_shot(render: np.ndarray, photo: np.ndarray, shot: Shot) -> dict:
@@ -193,9 +206,13 @@ def compare_shot(render: np.ndarray, photo: np.ndarray, shot: Shot) -> dict:
     rc = int(min(h, w) * 0.7)
     r_crop = render[(h - rc) // 2 : (h + rc) // 2, (w - rc) // 2 : (w + rc) // 2]
     rs = stats(r_crop)
+    mean_lab = [round(float(x), 2) for x in LG.measure(r_crop)["mean_lab"]]  # reported, not gated (no grey card)
     short = min(photo.shape[:2])
     if shot.ridges:
-        period = ridge_period_px(photo)
+        try:
+            period = ridge_period_px(photo)
+        except ValueError as e:
+            return {"render": {k: round(v, 4) for k, v in rs.items()}, "error": str(e), "pass": False}
         mm_px = RIDGE_MM / period
         nominal = shot.frame * 0.7 * 1e3 / mm_px  # the render crop's width in photo px
         scales, base = RIDGE_SWEEP, {"ridge_period_px": round(period, 2), "photo_mm_per_px": round(mm_px, 5)}
@@ -208,6 +225,8 @@ def compare_shot(render: np.ndarray, photo: np.ndarray, shot: Shot) -> dict:
         if side < 64:
             continue
         crops = photo_crops(photo, side)
+        if len(crops) < MIN_CROPS:  # a crop too big for the grid: the envelope would be the floors alone
+            continue
         env = envelope([stats(c) for c in crops])
         out = judge(rs, env)
         miss = sum(abs(v["off"]) if v["off"] is not None else 1e3 for v in out.values())
@@ -226,6 +245,7 @@ def compare_shot(render: np.ndarray, photo: np.ndarray, shot: Shot) -> dict:
     return {
         **base,
         "render": {k: round(v, 4) for k, v in rs.items()},
+        "mean_lab": mean_lab,
         "best": best,
         "scales": [{"scale": r["scale"], "out": len(r["out"]), "miss": r["miss"]} for r in rows],
         "pass": not best["out"],
@@ -295,28 +315,68 @@ def carry_strands(st, shell):
     return out, keep
 
 
-def vellus_checks(rest, posed, shell, sdf_rest) -> dict:
-    """Roots on the posed skin and no hair inside it. ``sdf_rest(p)``: the skin's signed distance at rest-world
-    points. A posed root maps back (``to_rest``) onto the zero of the rest skin; posed hair points away from the
-    root map back outside the skin (points outside the shell are outside the skin: the shell holds 2 mm under it)."""
+def _lift_deg(first, normal) -> np.ndarray:
+    """Angle (degrees) between each hair's first segment and the skin's tangent plane at its root."""
+    u = first / np.maximum(np.linalg.norm(first, axis=1, keepdims=True), 1e-30)
+    n = normal / np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-30)
+    return np.degrees(np.arcsin(np.clip((u * n).sum(1), -1.0, 1.0)))
+
+
+def vellus_checks(rest, posed, shell, sdf_rest, requested: int | None = None, h: float = 2e-5) -> dict:
+    """The posed hair against the skin it grew on. ``sdf_rest(p)``: the skin's signed distance at rest-world
+    points. Checks: as many hairs as asked for (``requested``; at least ``VELLUS_KEEP`` of them, none dropped for a
+    root the shell doesn't hold), each root maps back (``to_rest``) onto the zero of the rest skin, every point past
+    the first segment maps back outside the skin (a point the shell doesn't hold fails: the shell reaches 3 mm over
+    the skin, past any vellus), and each hair leaves the posed skin at the angle it left the rest skin
+    (``LIFT_TOL_DEG``; the posed normal is the rest normal carried by the root tet's map, ``M^-T n``)."""
     counts = np.asarray(posed.counts, np.int64)
-    start = np.concatenate([[0], np.cumsum(counts)[:-1]])
+    start = np.concatenate([[0], np.cumsum(counts)[:-1]]).astype(np.int64)
     root_back = shell.to_rest(posed.points[start])
     ok = np.isfinite(root_back).all(1)
     root_off = np.abs(sdf_rest(root_back[ok])) if ok.any() else np.zeros(0)
     mask = np.ones(len(posed.points), bool)
     mask[start] = False
-    mask[start + 1] = False  # the first point past the root may still sit within a cell of the skin
+    mask[np.minimum(start + 1, len(mask) - 1)] = False  # the first point past the root may still sit within a cell
     back = shell.to_rest(posed.points[mask])
-    inside_shell = np.isfinite(back).all(1)
-    d = sdf_rest(back[inside_shell]) if inside_shell.any() else np.zeros(0)
-    return {
+    held = np.isfinite(back).all(1)
+    d = sdf_rest(back[held]) if held.any() else np.zeros(0)
+    # lift angle: rest normal = the rest skin's gradient at the rest root; posed = carried by the root tet's map
+    rcounts = np.asarray(rest.counts, np.int64)
+    rstart = np.concatenate([[0], np.cumsum(rcounts)[:-1]]).astype(np.int64)
+    lift_err = np.zeros(0)
+    if len(rcounts) == len(counts) and len(counts):
+        r0, r1 = rest.points[rstart], rest.points[rstart + 1]
+        e = np.eye(3) * h
+        n_rest = np.stack([sdf_rest(r0 + e[k]) - sdf_rest(r0 - e[k]) for k in range(3)], 1)
+        tid, _b = shell.locate(r0, shell.rest_shell)
+        good = tid >= 0
+        R = shell.rest_shell[shell.tets[np.maximum(tid, 0)]]
+        P = shell.posed_shell[shell.tets[np.maximum(tid, 0)]]
+        M = np.transpose(P[:, 1:] - P[:, :1], (0, 2, 1)) @ np.linalg.inv(np.transpose(R[:, 1:] - R[:, :1], (0, 2, 1)))
+        n_posed = np.einsum("nji,nj->ni", np.linalg.inv(M), n_rest)  # M^-T n
+        p0, p1 = posed.points[start], posed.points[start + 1]
+        lift_err = np.abs(_lift_deg(p1 - p0, n_posed) - _lift_deg(r1 - r0, n_rest))[good]
+    n_ok = requested is None or (len(counts) > 0 and len(counts) >= VELLUS_KEEP * requested)
+    row = {
         "hairs": int(len(counts)),
+        "requested": requested,
         "roots_unmapped": int((~ok).sum()),
         "root_off_skin_um_max": round(float(root_off.max(initial=0.0)) * 1e6, 2),
         "points_inside_skin": int((d < 0).sum()),
-        "pass": bool(ok.all() and root_off.max(initial=0.0) <= 10e-6 and (d >= 0).all()),
+        "points_off_shell": int((~held).sum()),
+        "lift_change_deg_max": round(float(lift_err.max(initial=0.0)), 2),
     }
+    row["pass"] = bool(
+        len(counts) > 0
+        and n_ok
+        and ok.all()
+        and root_off.max(initial=0.0) <= 10e-6
+        and held.all()
+        and (d >= 0).all()
+        and len(lift_err) == len(counts)
+        and lift_err.max(initial=0.0) <= LIFT_TOL_DEG
+    )
+    return row
 
 
 # -- the hand -------------------------------------------------------------------------------------------------------
@@ -455,7 +515,7 @@ def hand_vellus(g: GrownScene, bs, proximal_phalanx: bool = False, seed: int = 7
     row = {
         "area_cm2": round(area * 1e4, 2),
         "per_cm2": VELLUS_PER_CM2,
-        **vellus_checks(rest, posed, cp.shell, sdf),
+        **vellus_checks(rest, posed, cp.shell, sdf, requested=count),
         "dropped_unheld_roots": int((~keep).sum()),
         "proximal_phalanx": proximal_phalanx,
     }
@@ -472,6 +532,13 @@ def _hand_flow(src, side: str = "l"):
     ulnar /= max(np.linalg.norm(ulnar), 1e-12)
     f = along + 0.4 * ulnar
     return f / np.linalg.norm(f)
+
+
+def macro_fstop(fov_deg: float, focal_mm: float = 100.0, n: float = 11.0) -> float:
+    """The renderer's f-number giving a real ``focal_mm`` macro lens at f/``n`` its aperture: the renderer takes its
+    focal length from the field of view on a 36 mm sensor (``Camera.focal_mm``) and its lens radius as f / (2 N)."""
+    f_cam = 18.0 / np.tan(np.radians(fov_deg) / 2.0)
+    return float(f_cam * n / focal_mm)
 
 
 def cameras(g: GrownScene, px: int):
@@ -499,8 +566,9 @@ def cameras(g: GrownScene, px: int):
         d /= np.linalg.norm(d)
         dist = 0.18
         fov = 2.0 * np.degrees(np.arctan(0.5 * shot.frame / dist))
-        f_m = dist / np.tan(np.radians(fov) / 2.0)
-        fstop = f_m / (2.0 * 100.0 / 11.0)  # the real lens's aperture: 100 mm at f/11
+        # the renderer's lens: focal length (mm) from the field of view on a 36 mm sensor, radius = f / (2 N); a
+        # 100 mm macro at f/11 has an aperture radius of 100 / 22 = 4.5 mm: N here gives the same radius
+        fstop = macro_fstop(fov)
         up = np.cross(d, np.cross(along, d))
         up = up / np.linalg.norm(up) if np.linalg.norm(up) > 1e-9 else along
         out[shot.name] = Camera(
@@ -536,6 +604,8 @@ def render_shots(
     from . import c2_recipe as C2
 
     out.mkdir(parents=True, exist_ok=True)
+    for shot in SHOTS:  # never measure a shot an earlier run left behind
+        (out / f"{shot.name}.npy").unlink(missing_ok=True)
     rows: dict = {}
     cams = cameras(g, px)
     with tempfile.TemporaryDirectory() as tmp:
@@ -749,6 +819,9 @@ def gate_rows(row) -> list[str]:
     if not isinstance(v, dict) or not v.get("pass"):
         bad.append(f"finger grown vellus: {v}")
     for shot in SHOTS:
+        rr = row.get(shot.name)
+        if isinstance(rr, dict) and rr.get("denoised") is False:  # 64 raw samples: noise reads as fine relief
+            bad.append(f"finger grown {shot.name}: not denoised (OIDN missing), its texture numbers mean nothing")
         r = (row.get("photo") or {}).get(shot.name)
         if not isinstance(r, dict):
             bad.append(f"finger grown {shot.name}: no comparison")

@@ -137,6 +137,35 @@ def test_vellus_only_on_the_back_of_the_hand():
     assert with_phalanx(p[2:3]).tolist() == [True]  # the proximal segment, when the trait is on
 
 
+def test_macro_lens_has_a_real_aperture():
+    from orrunrender.scene import Camera
+
+    for fov in (3.0, 7.0, 9.5):
+        cam = Camera(
+            position=(0, 0, 0.18), target=(0, 0, 0), fov_deg=fov, width=64, height=64, fstop=G.macro_fstop(fov)
+        )
+        assert cam.lens()[0] == pytest.approx(100.0 / 22.0 * 1e-3, rel=1e-6)  # 100 mm at f/11: 4.5 mm radius
+
+
+def test_vellus_checks_fail_without_hair_or_with_a_tilted_pose():
+    from orrunrender.strands import vellus
+
+    bs, sh, v = _finger_shell()
+    rest = vellus(bs, 200, seed=5, region=lambda p: p[:, 2] > 0.003)
+    sh.pose(v)
+    posed, _keep = G.carry_strands(rest, sh)
+    assert G.vellus_checks(rest, posed, sh, _sdf(bs), requested=200)["pass"]
+    assert not G.vellus_checks(rest, posed, sh, _sdf(bs), requested=400)["pass"]  # half the hair went missing
+    tilted = posed.points.copy()
+    counts = np.asarray(posed.counts)
+    start = np.r_[0, np.cumsum(counts)[:-1]]
+    tilted[start + 1] += np.array([0.0, 0.0, 3e-4])  # stand every hair up: the lift no longer matches the rest
+    from orrunrender.strands import Strands
+
+    bad = Strands(tilted, posed.counts, posed.widths, posed.hair)
+    assert not G.vellus_checks(rest, bad, sh, _sdf(bs))["pass"]
+
+
 def test_gate_fails_on_missing_rows():
     assert G.gate_rows(None)
     assert G.gate_rows({"error": "boom"})
@@ -145,3 +174,6 @@ def test_gate_fails_on_missing_rows():
     assert G.gate_rows(full) == []
     full["photo"]["fingertip_pad"] = {"pass": False, "best": {"out": {"band2": {}}}}
     assert any("fingertip_pad" in b for b in G.gate_rows(full))
+    full["photo"]["fingertip_pad"] = ok_shot
+    full["back_of_hand"] = {"denoised": False}
+    assert any("not denoised" in b for b in G.gate_rows(full))
