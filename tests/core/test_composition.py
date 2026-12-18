@@ -275,7 +275,9 @@ def test_usd_layer_stack_composes_like_the_scene(tmp_path):
     shot.delete_node("light")
     shot.save_scene(str(tmp_path / "shot.orrun"))
     files = shot.export_usd_layers(str(tmp_path / "usd"))["files"]
-    assert [p.split("/")[-1] for p in files] == ["shot.usda", "base.usda", "prop.usda"]
+    from pathlib import Path
+
+    assert [Path(p).name for p in files] == ["shot.usda", "base.usda", "prop.usda"]
     stage = Usd.Stage.Open(files[0])
     dens = stage.GetPrimAtPath("/World/c1/crate").GetAttribute("orrun:params:density")
     assert dens.Get() == 900.0  # the shot's over wins over the referenced def

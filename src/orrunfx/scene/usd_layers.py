@@ -106,7 +106,13 @@ def _brick(stage, b: dict, folder: str) -> None:
 def _layer(parts: dict, block: dict | None, src: Path, out: Path, names: dict, todo: list, fps: float) -> None:
     from pxr import Gf, Sdf, Usd, UsdGeom
 
-    stage = Usd.Stage.CreateInMemory()
+    # a layer on its file (not in memory), so relative arcs resolve next to it; written after the layers it names
+    layer = Sdf.Layer.FindOrOpen(str(out)) if out.exists() else None
+    if layer is not None:
+        layer.Clear()
+    else:
+        layer = Sdf.Layer.CreateNew(str(out))
+    stage = Usd.Stage.Open(layer)
     world = stage.DefinePrim("/World", "Xform")
     stage.SetDefaultPrim(world)
     UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
@@ -142,11 +148,8 @@ def _layer(parts: dict, block: dict | None, src: Path, out: Path, names: dict, t
     links = [e for e in g.get("links", []) if not e.get(C.DELETE)]
     if links:
         world.SetCustomDataByKey("orrun:links", json.dumps(links))
-    root.Export(str(out))
-    if subs:  # set on the file, not the live stage, which would try to open layers not written yet
-        layer = Sdf.Layer.FindOrOpen(str(out))
-        layer.subLayerPaths = subs
-        layer.Save()
+    root.subLayerPaths = subs
+    root.Save()
 
 
 def _name_for(src: Path, names: dict, todo: list) -> str:
@@ -163,6 +166,13 @@ def _name_for(src: Path, names: dict, todo: list) -> str:
     return names[key]
 
 
+def _arcs_of(block: dict | None, src: Path, names: dict, todo: list) -> None:
+    for s in (block or {}).get("sublayers", []):
+        _name_for(C._resolve(s, src.parent), names, todo)
+    for r in (block or {}).get("references", []):
+        _name_for(C._resolve(r["asset"], src.parent), names, todo)
+
+
 def export_stack(own: dict, block: dict | None, root_src: Path, out_dir: str | Path, fps: float = 24.0) -> list[str]:
     """Write ``root_src``'s layer (its opinions ``own`` and arcs ``block``) and every layer under it as ``.usda``
     files in ``out_dir``. Returns the files written, the root first."""
@@ -170,17 +180,22 @@ def export_stack(own: dict, block: dict | None, root_src: Path, out_dir: str | P
     out_dir.mkdir(parents=True, exist_ok=True)
     names: dict = {}
     todo: list = []
-    root_name = _name_for(root_src, names, todo)
+    _name_for(root_src, names, todo)  # the root keeps its own name
     todo.clear()
-    _layer(own, block, root_src, out_dir / root_name, names, todo, fps)
+    # find every layer first, then write them deepest first, so each layer's arcs open files that exist
+    jobs = [(own, block, root_src)]
+    _arcs_of(block, root_src, names, todo)
     done = {str(root_src)}
-    written = [str(out_dir / root_name)]
     while todo:
         src = todo.pop(0)
         if str(src) in done:
             continue
         done.add(str(src))
         parts, blk = C.normalize(C._read(src), str(src))
-        _layer(parts, C.check_block(blk) if blk else None, src, out_dir / names[str(src)], names, todo, fps)
-        written.append(str(out_dir / names[str(src)]))
+        blk = C.check_block(blk) if blk else None
+        jobs.append((parts, blk, src))
+        _arcs_of(blk, src, names, todo)
+    for parts, blk, src in reversed(jobs):
+        _layer(parts, blk, src, out_dir / names[str(src)], names, [], fps)
+    written = [str(out_dir / names[str(src)]) for _p, _b, src in jobs]
     return written
