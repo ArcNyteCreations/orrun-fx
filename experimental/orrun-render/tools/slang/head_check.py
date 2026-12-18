@@ -1,0 +1,381 @@
+"""Real head skin check (docs/plans/real-head-check.md): a real scanned head through the field import, with our
+biophysical skin, in film mode. A feasibility look for the judges; no gate.
+
+Asset: "Lee Perry-Smith" head scan by Infinite-Realities (https://www.ir-ltd.net), CC BY 3.0, as shipped in
+three.js (examples/models/gltf/LeePerrySmith; files checked by sha256 below). 1024 px colour and tangent normal
+maps, no eyes or hair, front of the head only.
+
+Two skins, same light and cameras:
+- ``bio``: layered biophysical skin, melanin / eumelanin / blood fitted per surface sample to the scan's colour map
+  (``splatchar.family.skin_optics`` Lab, lightness weighted down: the map holds some baked shading), written as
+  ``skin_epi`` / ``skin_derm`` f16 tiles; no colour tiles.
+- ``scan``: the scan's colour tiles as albedo with a random-walk subsurface (skin radii), the texture-artist way.
+
+Run by slang-render.yml (cmd=this file, gpu=any, checkout_ref=this branch). Writes slang-out/<view>_<skin>[_den].png
+and prints each PNG into the log as base64 between PICTURE-BEGIN/END lines. Args (optional): px spp.
+HEAD_ONLY=view_skin,... limits the shots. HEAD_LOCAL=1: no installs, local quick test (lavapipe).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[4]
+OUT = Path(os.environ.get("HEAD_OUT", ROOT / "slang-out"))
+BASE = "https://raw.githubusercontent.com/mrdoob/three.js/dev/examples/models/gltf/LeePerrySmith/"
+FILES = {
+    "LeePerrySmith.glb": "402b8a8ac9f03232e6d64b5962929703a069daf99d3c49ac8eb0e48bedc9c576",
+    "Map-COL.jpg": "e976d73b31407f8d0967412bf468019ed26a5d5a32cf5811aabff7e816458a65",
+    "Infinite-Level_02_Tangent_SmoothUV.jpg": "36925e51ad9b324b94e8faf4692da1b4132809f2762bb8d5bd549ffd215d4ca6",
+}
+# reference photos of real faces (Wikimedia Commons; licence, author), fetched as 1600 px thumbnails for the judges
+REFS = {
+    "ref_face34": ("c/c6/Marcelo_Calero_%287187_%2827009773380%29.jpg", "CC BY 2.0, Ministerio da Cultura (Brazil)"),
+    "ref_front": ("4/4b/Sven.Littkowski.2011.JPG", "CC BY-SA 3.0, Sven Littkowski"),
+    "ref_profile": ("d/dc/Gay_Pride_New_York_2007_-_SML_%28693685068%29.jpg", "CC BY-SA 2.0, See-ming Lee"),
+    "ref_closeup": ("5/55/Sirio_Berati_Zoom.jpg", "CC BY 4.0, Olivier Clertant"),
+    "ref_eye": (
+        "d/d7/U_S_B-52%2C_F-15Es_conduct_patrols_in_support_of_OIR_%288804423%29.jpg",
+        "Public domain, U.S. Air Force photo",
+    ),
+}
+UNIT_M = 0.05  # metres per scan unit: chin to crown 4.6 units ~ 23 cm (the scan is a bust: head, neck, shoulders)
+CHUNK = int(os.environ.get("HEAD_CHUNK", "4"))
+LIGHT = float(os.environ.get("HEAD_LIGHT", "1"))  # lamp power multiplier
+
+
+def install_extras() -> None:
+    import importlib.util
+
+    need = [p for m, p in (("scipy", "scipy"), ("PIL", "pillow")) if importlib.util.find_spec(m) is None]
+    if need:
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", *need], check=True)
+    env = {**os.environ, "PYTHONPATH": str(ROOT / "src")}
+    r = subprocess.run([sys.executable, "-m", "orrunfx.components.cli", "install", "oidn"], env=env, check=False)
+    print("oidn install exit", r.returncode, flush=True)
+
+
+def fetch(dst: Path) -> Path:
+    """The scan's files, checked, and a .gltf that puts the colour and normal maps on the glb's mesh."""
+    dst.mkdir(parents=True, exist_ok=True)
+    for name, sha in FILES.items():
+        p = dst / name
+        if not p.exists():
+            p.write_bytes(urllib.request.urlopen(BASE + name, timeout=120).read())
+        if hashlib.sha256(p.read_bytes()).hexdigest() != sha:
+            raise SystemExit(f"{name}: sha256 mismatch")
+    b = (dst / "LeePerrySmith.glb").read_bytes()
+    n = struct.unpack("<I", b[12:16])[0]
+    g = json.loads(b[20 : 20 + n])
+    o = 20 + n
+    m = struct.unpack("<I", b[o : o + 4])[0]
+    (dst / "lee.bin").write_bytes(b[o + 8 : o + 8 + m])
+    g["buffers"] = [{"uri": "lee.bin", "byteLength": m}]
+    g["images"] = [{"uri": "Map-COL.jpg"}, {"uri": "Infinite-Level_02_Tangent_SmoothUV.jpg"}]
+    g["textures"] = [{"source": 0}, {"source": 1}]
+    g["materials"] = [
+        {
+            "name": "skin",
+            "normalTexture": {"index": 1},
+            "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicFactor": 0.0, "roughnessFactor": 0.5},
+        }
+    ]
+    g["nodes"] = [nd for nd in g["nodes"] if "mesh" in nd]
+    g["scenes"] = [{"nodes": [0]}]
+    g["scene"] = 0
+    (dst / "lee.gltf").write_text(json.dumps(g))
+    return dst / "lee.gltf"
+
+
+def fetch_refs() -> None:
+    """The reference photos into slang-out (best effort: Commons rate-limits; a missing one is logged)."""
+    from PIL import Image
+
+    for name, (path, lic) in REFS.items():
+        base = path.rsplit("/", 1)[1]
+        url = f"https://upload.wikimedia.org/wikipedia/commons/thumb/{path}/1600px-{base}"
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "OrrunFX-look-check/0.1 (skin render test)"})
+            p = OUT / f"{name}.jpg"
+            p.write_bytes(urllib.request.urlopen(req, timeout=120).read())
+            im = Image.open(p).convert("RGB")
+            im.thumbnail((1024, 1024))
+            im.save(OUT / f"{name}.png")
+            print(name, lic, im.size, flush=True)
+            _log_picture(name)
+        except Exception as e:  # noqa: BLE001
+            print("reference", name, "failed:", type(e).__name__, e, flush=True)
+        time.sleep(3)
+
+
+def skin_fit(rgb255, log=print):
+    """Per-sample skin values (m, 6) whose layered-model colour is nearest the scan colour (sRGB 0..255) in Lab,
+    lightness at 0.35 weight (the colour map holds some baked shading and occlusion). Oxygenation, epidermis and
+    scatter stay at the model's defaults."""
+    import numpy as np
+    from scipy.spatial import cKDTree
+    from splatchar.family import skin_optics as SO
+
+    mel = np.geomspace(0.005, 0.35, 36)
+    eu = np.linspace(0.0, 1.0, 11)
+    blood = np.geomspace(0.002, 0.1, 30)
+    M, E, Bl = np.meshgrid(mel, eu, blood, indexing="ij")
+    d = SO.Skin()
+    P = np.stack(
+        [
+            M.ravel(),
+            E.ravel(),
+            Bl.ravel(),
+            np.full(M.size, d.oxygenation),
+            np.full(M.size, d.epidermis_mm),
+            np.full(M.size, d.scatter),
+        ],
+        1,
+    )
+    lab = np.concatenate([SO.lab(P[i : i + 2000]) for i in range(0, len(P), 2000)])
+    w = np.array([0.35, 1.0, 1.0])
+    tree = cKDTree(lab * w)
+    c = np.clip(np.asarray(rgb255, np.float64)[:, :3] / 255.0, 0, 1)
+    lin = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    M709 = np.array([[0.4124, 0.3576, 0.1805], [0.2126, 0.7152, 0.0722], [0.0193, 0.1192, 0.9505]])
+    tl = SO.xyz_to_lab(lin @ M709.T)  # D65 white maps to the model's white (Y = 1)
+    dist, k = tree.query(tl * w)
+    log(
+        f"skin fit: scan Lab mean {tl.mean(0).round(1)}, fit Lab mean {lab[k].mean(0).round(1)}, "
+        f"weighted dE mean {dist.mean():.2f} p95 {np.percentile(dist, 95):.2f}; "
+        f"melanin median {np.median(P[k, 0]):.3f}, blood median {np.median(P[k, 2]):.4f}"
+    )
+    return P[k]
+
+
+def head_store(gltf: Path, skin: str, step: float, log=print):
+    """The scan as one U1 brick store (as ``materials.import_parts`` bakes a part), Z up, metres; ``skin`` "bio":
+    normal + skin tiles; "scan": colour + normal tiles."""
+    import numpy as np
+    from orrunfx.character import stores as S
+    from orrunfx.unified import bricks as B
+    from orrunfx.unified import materials as UM
+    from orrunfx.unified.colour_quality import raster
+    from orrunrender.skin import SkinParams
+
+    UM_maps = UM.load_maps(gltf)
+    R = np.array([[1.0, 0, 0], [0, 0, -1.0], [0, 1.0, 0]]) * UNIT_M  # glTF Y up -> Z up, face toward -Y
+    from dataclasses import replace
+
+    maps = {}
+    for k, parts in UM_maps.items():
+        maps[k] = [
+            replace(
+                pt,
+                points=np.asarray(pt.points, np.float64) @ R.T,
+                normals=None if pt.normals is None else np.asarray(pt.normals, np.float64) @ (R / UNIT_M).T,
+            )
+            for pt in parts
+        ]
+    t = UM.C.texel_size(maps["colour"])
+    r = 8
+    cell = step * t * r / B.BRICK
+    t0 = time.time()
+    st = UM.part_store(maps["colour"][0], cell, name="head")
+    log(f"head store: cell {cell * 1e3:.3f} mm, {len(st.levels[0]):,} bricks, {time.time() - t0:.0f} s")
+    origin = st.origin
+    chans = (("normal", "bc5", "normal-axis"),) + ((("colour", "bc7", "srgb"),) if skin == "scan" else ())
+    for name, codec, enc in chans:
+        src = maps[name][0]
+        P, D, V, T, W = raster([src], step * t / 2, origin, where=True)
+        if name == "normal":
+            V = UM.facing_normals(src, T, W, V, D.astype(np.int64) % 6, enc)
+        st.bake_tiles(
+            B.TileChannel(name, codec, r, enc, (128.0, 128.0, 255.0) if name == "normal" else (128.0, 128.0, 128.0)),
+            P.astype(np.float64) + origin,
+            D.astype(np.int64) % 6,
+            V,
+        )
+    if skin == "bio":
+        P, D, V = raster([maps["colour"][0]], step * t / 2, origin)
+        fit = skin_fit(V, log)
+        chs = S.skin_channels(SkinParams(), "f16", r)
+        pts = P.astype(np.float64) + origin
+        f = D.astype(np.int64) % 6
+        st.bake_tiles(chs["skin_epi"], pts, f, fit[:, [0, 1, 4]])
+        st.bake_tiles(chs["skin_derm"], pts, f, fit[:, [2, 3, 5]])
+    log(f"head {skin}: tiles baked, {time.time() - t0:.0f} s")
+    return st
+
+
+def _look_quat(d):
+    import numpy as np
+
+    d = np.asarray(d, np.float64) / np.linalg.norm(d)
+    a = np.array([0.0, 0.0, -1.0])
+    c = float(a @ d)
+    if c < -0.999999:
+        return (0.0, 1.0, 0.0, 0.0)
+    q = np.array([1.0 + c, *np.cross(a, d)])
+    q /= np.linalg.norm(q)
+    return tuple(float(v) for v in q)
+
+
+def main() -> None:
+    px = int(sys.argv[1]) if len(sys.argv) > 1 else 1024
+    spp = int(sys.argv[2]) if len(sys.argv) > 2 else 64
+    local = bool(os.environ.get("HEAD_LOCAL"))
+    if not local:
+        install_extras()
+    sys.path[:0] = [
+        str(ROOT / "src"),
+        str(ROOT / "experimental/orrun-render/src"),
+        str(ROOT / "packages/splatchar/src"),
+    ]
+    import numpy as np
+    from PIL import Image
+
+    from orrunfx.unified import colour as CO
+
+    CO.read_image = lambda p: np.asarray(Image.open(p).convert("RGB"))  # no Qt (libEGL) needed on the pod
+    from orrunrender.bench import c2_recipe as C2
+    from orrunrender.display import to_display
+    from orrunrender.envmap import default_hdri
+    from orrunrender.principled import Principled
+    from orrunrender.scene import Camera, Scene
+    from orrunrender.skin import SkinParams
+    from orrunrender.slang.film import FilmRenderer
+    from splatchar.preview import write_png
+
+    OUT.mkdir(parents=True, exist_ok=True)
+    if not local:
+        fetch_refs()
+    gltf = fetch(OUT / "lee")
+    step = float(os.environ.get("HEAD_STEP", "0.75"))
+    only = [s for s in os.environ.get("HEAD_ONLY", "").split(",") if s]
+    skins = [k for k in ("bio", "scan") if not only or any(o.endswith(k) for o in only)]
+
+    # framing from the nose tip (the scan's front-most point; Z up, face toward -Y)
+    import orrunfx.unified.materials as UM
+
+    pts = np.asarray(UM.load_maps(gltf)["colour"][0].points, np.float64)
+    pts = np.c_[pts[:, 0], -pts[:, 2], pts[:, 1]] * UNIT_M
+    nose = pts[np.argmin(pts[:, 1])]
+    ctr = nose + np.array([0.0, 0.08, 0.01])  # middle of the head
+    eye_c = nose + np.array([0.0, 0.025, 0.035])  # between the eyes
+    print("nose tip", nose.round(4), flush=True)
+    views = {  # name: (camera direction from target, target, horizontal fov, distance m)
+        "face34": (np.array([-0.62, -0.78, 0.08]), ctr, 14.0, 1.3),  # ~0.32 m frame, a portrait lens
+        "profile": (np.array([-0.98, -0.15, 0.05]), ctr, 14.0, 1.3),
+        "eyes": (np.array([-0.3, -0.95, 0.06]), eye_c, 9.5, 0.6),  # ~0.1 m frame
+    }
+    hdri = default_hdri()
+    print("hdri", hdri, flush=True)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        for skin in skins:
+            st = head_store(gltf, skin, step, log=lambda s: print(s, flush=True))
+            bs = C2.to_render(st, Path(tmp) / skin)
+            for view, (d, tgt, fov, dist) in views.items():
+                name = f"{view}_{skin}"
+                if only and name not in only:
+                    continue
+                d = d / np.linalg.norm(d)
+                cam = Camera(
+                    position=tuple(tgt + d * dist),
+                    target=tuple(tgt),
+                    up=(0.0, 0.0, 1.0),
+                    fov_deg=fov,
+                    width=px,
+                    height=px,
+                )
+                s = Scene(camera=cam, max_bounces=12, environment=(0.02, 0.02, 0.022))
+                if hdri is not None:
+                    s.set_env_map(hdri, strength=0.08)
+                # neutral portrait light: a big softbox key 45 deg to camera left and up, a weaker fill right, a
+                # rim behind; lamps placed around the head, not the camera, so every view sees the same light
+                for pos, power, size in (
+                    ((-0.9, -0.9, 0.6), LIGHT * 20.0, (0.9, 0.7)),
+                    ((0.9, -0.7, 0.1), LIGHT * 4.0, (1.0, 1.0)),
+                    ((0.5, 0.9, 0.5), LIGHT * 6.0, (0.5, 0.5)),
+                ):
+                    p = ctr + np.array(pos)
+                    s.add_lamp(
+                        "area",
+                        power=power,
+                        color=(1.0, 0.98, 0.95),
+                        position=tuple(p),
+                        size=size,
+                        rotation=_look_quat(ctr - p),
+                    )
+                if skin == "bio":
+                    m = s.add_material(
+                        albedo=(0.8, 0.6, 0.5),
+                        skin=SkinParams(),
+                        bsdf=Principled(roughness=0.45, ior=1.44, coat_weight=0.25, coat_roughness=0.3, coat_ior=1.44),
+                    )
+                else:
+                    m = s.add_material(
+                        albedo=(0.8, 0.6, 0.5),
+                        subsurface=1.0,
+                        subsurface_radius=(3.67e-3, 1.37e-3, 0.68e-3),  # m (Christensen-Burley skin)
+                        bsdf=Principled(roughness=0.45, ior=1.44, coat_weight=0.25, coat_roughness=0.3, coat_ior=1.44),
+                    )
+                s.add_field("head", bs, m)
+                t = time.time()
+                r = FilmRenderer(s)
+                den = None
+                try:
+                    r.render(spp, seed=1, chunk=CHUNK)
+                    raw = np.asarray(r.image("srgb"), np.float64)
+                    if not local:
+                        try:
+                            den = np.asarray(r.denoised("srgb", guide_spp=min(64, spp)), np.float64)
+                        except Exception as e:  # noqa: BLE001
+                            print("denoise failed:", type(e).__name__, e, flush=True)
+                finally:
+                    r.close()
+                write_png(OUT / f"{name}.png", to_display(np.maximum(np.nan_to_num(raw), 0.0)))
+                print(
+                    name,
+                    px,
+                    "px",
+                    spp,
+                    "spp",
+                    round(time.time() - t, 1),
+                    "s mean",
+                    round(float(np.nan_to_num(raw).mean()), 4),
+                    "non-finite",
+                    int((~np.isfinite(raw)).sum()),
+                    flush=True,
+                )
+                if not local:
+                    _log_picture(name)
+                if den is not None:
+                    write_png(OUT / f"{name}_den.png", to_display(np.maximum(np.nan_to_num(den), 0.0)))
+                    _log_picture(name + "_den")
+                    # AgX greys skin mid-tones (a* 10.7 -> ~4); "standard" keeps a camera-like saturation
+                    write_png(
+                        OUT / f"{name}_den_std.png", to_display(np.maximum(np.nan_to_num(den), 0.0), view="standard")
+                    )
+                    _log_picture(name + "_den_std")
+    shutil.rmtree(OUT / "lee", ignore_errors=True)
+
+
+def _log_picture(name: str) -> None:
+    import base64
+
+    data = base64.b64encode((OUT / f"{name}.png").read_bytes()).decode()
+    print(f"PICTURE-BEGIN {name}", flush=True)
+    for i in range(0, len(data), 4000):
+        print(data[i : i + 4000])
+    print(f"PICTURE-END {name}", flush=True)
+
+
+if __name__ == "__main__":
+    main()
