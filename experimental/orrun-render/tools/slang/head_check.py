@@ -62,6 +62,18 @@ CACHE = os.environ.get("HEAD_CACHE", str(Path.home() / ".orrun-head-cache"))
 CACHE_V = 3  # bump when the import (head_store) changes
 
 
+def import_hash() -> str:
+    """A short hash of the code and constants that make a cached store (mesh smoothing, fit, tiles): a change to any
+    of them misses the cache instead of reusing a stale store (CACHE_V alone was missed once)."""
+    import inspect
+
+    names = ("head_store", "skin_grid", "skin_fit", "roughness_values", "smooth_part", "loop_subdivide",
+             "vertex_normals", "_weld", "mean_edge", "srgb_to_lab", "_lin")
+    src = "".join(inspect.getsource(globals()[n]) for n in names)
+    src += repr((HAIR_SRGB, HAIR_COST, HAIR_FIT_DE, EPI_W, UNIT_M))
+    return hashlib.sha256(src.encode()).hexdigest()[:10]
+
+
 def cached_store(key: str, build, tmp: Path):
     """The render-side store for ``key``: opened from the cache when a finished copy is there, else built, saved
     there (tmp when the cache is off) and opened."""
@@ -70,7 +82,7 @@ def cached_store(key: str, build, tmp: Path):
 
     import numpy as np
 
-    d = Path(CACHE) / f"v{CACHE_V}-{key}" if CACHE else tmp / key
+    d = Path(CACHE) / f"v{CACHE_V}-{key}-{import_hash()}" if CACHE else tmp / key
     if CACHE and (d / ".done").is_file():
         print("cached field", d, flush=True)
         bs = field_store.open_store(d).bricks
