@@ -16,6 +16,9 @@ from typing import TYPE_CHECKING, Any
 RENDER_COMMANDS = ("get_render_settings", "set_render_settings", "render_final")
 SETTING_LIMITS = {"width": (16, 16384), "height": (16, 16384), "spp": (1, 65536), "max_bounces": (0, 64),
                   "seed": (0, 2**31 - 1)}
+# orrunrender.ocio.VIEWS / DISPLAYS (tests/core/test_render_colour.py keeps them equal; no renderer import here)
+RENDER_VIEWS = ("AgX", "Standard", "ACES 2.0", "Raw")
+RENDER_DISPLAYS = ("sRGB", "Display P3")
 
 
 def check_render_settings(r) -> None:
@@ -30,12 +33,10 @@ def check_render_settings(r) -> None:
     sh = r.shutter
     if isinstance(sh, bool) or not isinstance(sh, (int, float)) or not 0.0 < float(sh) <= 2.0:
         raise ValueError("render shutter is the open time in frames, more than 0 and at most 2 (0.5 = half a frame)")
-    from orrunrender.ocio import DISPLAYS, VIEWS
-
-    if r.view not in VIEWS:
-        raise ValueError(f"render view is one of {', '.join(VIEWS)}")
-    if r.display not in DISPLAYS:
-        raise ValueError(f"render display is one of {', '.join(DISPLAYS)}")
+    if r.view not in RENDER_VIEWS:
+        raise ValueError(f"render view is one of {', '.join(RENDER_VIEWS)}")
+    if r.display not in RENDER_DISPLAYS:
+        raise ValueError(f"render display is one of {', '.join(RENDER_DISPLAYS)}")
     if not isinstance(r.output, str) or not r.output.strip():
         raise ValueError("render output is a path, e.g. renders/shot_####.exr")
     if Path(r.output).suffix.lower() not in (".exr", ".png"):

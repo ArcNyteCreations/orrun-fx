@@ -91,3 +91,47 @@ def test_render_final_writes_frames(engine, tmp_path):
         assert (tmp_path / f"s_{f:02d}.exr").exists() and (tmp_path / f"s_{f:02d}.png").exists()
     with pytest.raises(CommandError, match="before the current frame"):  # never clears the recorded frames
         engine.render_final(frames="1")
+
+
+def test_motion_blur_and_colour_settings(engine):
+    from orrunfx.core.render_commands import RENDER_DISPLAYS, RENDER_VIEWS
+    from orrunrender import ocio
+
+    assert RENDER_VIEWS == ocio.VIEWS and RENDER_DISPLAYS == tuple(ocio.DISPLAYS)
+    s = engine.get_render_settings()
+    assert (s["motion_blur"], s["shutter"], s["view"], s["display"]) == (False, 0.5, "AgX", "sRGB")
+    engine.set_render_settings(motion_blur=True, shutter=1.0, view="ACES 2.0", display="Display P3")
+    for bad in ({"shutter": 0}, {"shutter": 3.0}, {"view": "Filmic"}, {"display": "Rec.2020"}, {"motion_blur": 1}):
+        with pytest.raises(CommandError):
+            engine.set_render_settings(**bad)
+
+
+def test_falling_crate_gets_motion_keys(engine):
+    engine.build()
+    engine.step(3)
+    from orrunfx.core.snapshot import snapshot
+
+    prev = snapshot(engine, full=True)
+    engine.step(1)
+    shot = O.shot_from_engine(engine)
+    engine.step(1)
+    nxt = snapshot(engine, full=True)
+    sc, notes = O.build_motion_scene(shot, 64, 48, 0.5, prev, nxt)
+    crate = _by_name(sc)["crate"]
+    assert sc.shutter == 0.5 and crate.vertices_prev is not None and crate.vertices_next is not None
+    # falling: a frame ago it was higher, a frame on it is lower
+    assert crate.vertices_prev[:, 2].mean() > crate.vertices[:, 2].mean() > crate.vertices_next[:, 2].mean()
+    still, _ = O.build_motion_scene(shot, 64, 48, 0.0, prev, nxt)
+    assert still.shutter == 0.0 and _by_name(still)["crate"].vertices_prev is None
+
+
+def test_render_final_with_motion_blur(engine, tmp_path):
+    pytest.importorskip("slangpy")
+    from orrunfx.app.vk.viewport import vulkan_available
+
+    if not vulkan_available():
+        pytest.skip("no Vulkan device (GPU or lavapipe)")
+    engine.set_render_settings(width=40, height=24, spp=2, denoise=False, motion_blur=True, view="ACES 2.0",
+                               output=str(tmp_path / "m_##.png"))
+    out = engine.render_final(frames="3")
+    assert out["frames"] == [3] and (tmp_path / "m_03.png").exists()

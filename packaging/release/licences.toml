@@ -62,6 +62,9 @@ why = "Warp is Apache-2.0; its native library links NVIDIA NVRTC, libmathdx and 
 [override.usd-core]
 licence = "LicenseRef-TOST-1.0"
 why = "Tomorrow Open Source Technology License 1.0 (modified Apache-2.0)"
+[override.opencolorio]
+licence = "BSD-3-Clause"
+why = "License field holds only the copyright line; LICENSE in the wheel is BSD-3-Clause"
 [override.manifold3d]
 licence = "Apache-2.0"
 why = "classifier only; LICENSE is Apache-2.0"

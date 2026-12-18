@@ -64,6 +64,16 @@ def blackbody_table() -> np.ndarray:
 gas_grids = volume_grids  # the snapshot's gas volume as orrunrender.volume grids (render/orrun.py)
 
 
+def render_colour(viewport, look) -> tuple[str, str]:
+    """The (view, display) Rendered shows: the scene's Render Settings colour, so the preview looks as the final
+    will; the Look's view when the window has no scene."""
+    win = viewport.window() if callable(getattr(viewport, "window", None)) else None
+    rs = getattr(getattr(getattr(win, "engine", None), "scene", None), "render", None)
+    if rs is not None:
+        return str(getattr(rs, "view", "AgX")), str(getattr(rs, "display", "sRGB"))
+    return str(getattr(look, "view", "AgX")), "sRGB"
+
+
 def build_scene(lives, look, colour, camera, width: int, height: int, gas: dict | None = None):
     """An orrunrender Scene of the traced fields ``lives`` (gl_field.LiveField) in ``colour`` (sRGB), lit by
     ``look``'s sun and world, with the simulated ``gas`` (the snapshot's gas volume) as a pyro volume: the film
@@ -348,6 +358,7 @@ class RenderedView:
             self.drop()
             return None
         look = viewport.render_look()
+        colour = render_colour(viewport, look)
         gas = viewport.gas_volume() if hasattr(viewport, "gas_volume") else None
         # the objects themselves: a freed store's id can come back
         key = (*(lv.store for lv in lives), look, gas)
@@ -375,11 +386,15 @@ class RenderedView:
             # film mode on lavapipe takes minutes a sample: hardware GPUs only
             film = {"command": film_command()} if whole else False
             self.sv = SlangViewport(sc, device=self.dev, warm=4, exposure=float(getattr(look, "exposure", 0.0)),
-                                    view=getattr(look, "view", "AgX"), display=getattr(look, "display", "sRGB"),
+                                    view=colour[0], display=colour[1],
                                     renderer_kw=kw, film_preview=film)
             self.key = key
+            self._colour = colour
             self._film_key = None
             self._wants()
+        if colour != getattr(self, "_colour", None):  # Render Settings colour changed: only the display pass
+            self.sv.set_view(colour[0], float(getattr(look, "exposure", 0.0)), colour[1])
+            self._colour = colour
         self.sv.set_camera(scene_camera(viewport.camera, width, height))
         if shot:
             self._whole(viewport, width, height)
