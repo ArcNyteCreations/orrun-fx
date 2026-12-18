@@ -180,7 +180,7 @@ def export_stack(own: dict, block: dict | None, root_src: Path, out_dir: str | P
     out_dir.mkdir(parents=True, exist_ok=True)
     names: dict = {}
     todo: list = []
-    root_name = _name_for(root_src, names, todo)
+    _name_for(root_src, names, todo)  # the root keeps its own name
     todo.clear()
     # find every layer first, then write them deepest first, so each layer's arcs open files that exist
     jobs = [(own, block, root_src)]
