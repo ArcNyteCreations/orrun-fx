@@ -720,7 +720,13 @@ def head_store(gltf: Path, skin: str, step: float, log=print, cell_mm: float | N
             f,
             np.c_[rough * 255.0, np.zeros(len(rough))],
         )
-        keep = cov >= 0.12  # hair roots: where a real share of the texel is hair
+        # hair roots: where a real share of the texel is hair AND its 1.5 mm neighbourhood is hairy too (a dark pore
+        # on a shaved nose is one dark texel among skin, not stubble)
+        key = np.floor(pts / 1.5e-3).astype(np.int64)
+        _u, cell_of = np.unique(key, axis=0, return_inverse=True)
+        cell_of = cell_of.ravel()
+        hood = np.bincount(cell_of, weights=cov) / np.bincount(cell_of)
+        keep = (cov >= 0.12) & (hood[cell_of] >= 0.12)
         cp = maps["colour"][0]
         tv = np.asarray(cp.points)[np.asarray(cp.tris)]
         area = 0.5 * np.linalg.norm(np.cross(tv[:, 1] - tv[:, 0], tv[:, 2] - tv[:, 0]), axis=1).sum()
