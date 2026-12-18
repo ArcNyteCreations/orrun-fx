@@ -68,10 +68,19 @@ def import_hash() -> str:
     import inspect
 
     names = ("head_store", "skin_grid", "skin_fit", "roughness_values", "smooth_part", "loop_subdivide",
-             "vertex_normals", "_weld", "mean_edge", "srgb_to_lab", "_lin")
+             "vertex_normals", "_weld", "mean_edge", "srgb_to_lab", "_lin", "_hood")
     src = "".join(inspect.getsource(globals()[n]) for n in names)
-    src += repr((HAIR_SRGB, HAIR_COST, HAIR_FIT_DE, EPI_W, UNIT_M))
+    src += repr((HAIR_SRGB, HAIR_COST, HAIR_FIT_DE, HAIR_HOOD, EPI_W, UNIT_M))
     return hashlib.sha256(src.encode()).hexdigest()[:10]
+
+
+def _hood(pts, v, size: float):
+    """Mean of ``v`` over the ``size`` cube cell each point falls in."""
+    import numpy as np
+
+    _u, c = np.unique(np.floor(pts / size).astype(np.int64), axis=0, return_inverse=True)
+    c = c.ravel()
+    return (np.bincount(c, weights=v) / np.bincount(c))[c]
 
 
 def cached_store(key: str, build, tmp: Path):
@@ -442,6 +451,7 @@ def scanstore_gltf(src: Path, dst: Path) -> Path:
 
 HAIR_SRGB = (30.0, 25.0, 25.0)  # dark hair (brows, beard) as seen in a scan's colour map
 HAIR_COST = 2.0  # dE a unit of hair coverage must save before a texel counts as part hair
+HAIR_HOOD = 0.1  # mean hair cover a 1.5 mm patch needs before its samples count as hair
 HAIR_FIT_DE = 2.5  # the skin left under hair must fit the skin model this well
 EPI_W = 6.0  # dE per e-fold of epidermis thickness away from the default (lips need a thin one; skin rarely does)
 
@@ -521,11 +531,13 @@ def skin_fit(rgb255, log=print, grid=None, pts=None):
     if pts is not None:
         # texels neither skin nor skin + hair fit (dense brow centres, specks): the skin there is the nearest well
         # fitted skin, and what is darker than that skin is hair (coverage from linear luminance)
-        bad = res > HAIR_FIT_DE + 0.5
+        pp = np.asarray(pts, np.float64)
+        hood = _hood(pp, cov, 1.5e-3)  # unmixed hair cover around each sample, before this step
+        bad = (res > HAIR_FIT_DE + 0.5) & (hood >= HAIR_HOOD)  # only inside hairy patches (brow centres)
         good = np.nonzero(~bad)[0]
         if bad.any() and len(good):
             bi = np.nonzero(bad)[0]
-            _d, j = cKDTree(np.asarray(pts, np.float64)[good]).query(np.asarray(pts, np.float64)[bi], workers=-1)
+            _d, j = cKDTree(pp[good]).query(pp[bi], workers=-1)
             nb = pick[good[j]]
             ls = feat[nb, 0]  # the grid's own Lab: luminance from L* (no spectra per sample: millions of them)
             y_skin = np.where(ls > 8.0, ((ls + 16.0) / 116.0) ** 3, ls / 903.3)
@@ -537,6 +549,20 @@ def skin_fit(rgb255, log=print, grid=None, pts=None):
             y_h = H @ M709[1]
             cov[bi] = np.clip((y_skin - y) / np.maximum(y_skin - y_h, 1e-6), 0.0, 0.8)
             res[bi] = 0.0
+        # lone hair texels (dark pores, shading on darker skin) are skin: hair needs a hairy 1.5 mm patch
+        lone = (cov > 0.0) & (_hood(pp, cov, 1.5e-3) < HAIR_HOOD)
+        cov[lone] = 0.0
+        # a thin epidermis only in lip-sized patches where most samples want it; elsewhere refit at the default
+        thin = P[pick, 4] < 0.03
+        refit = thin & (_hood(pp, thin.astype(np.float64), 3e-3) < 0.5)
+        lone |= refit
+        if lone.any():
+            d_ = SO.Skin()
+            sub = np.nonzero(P[:, 4] == d_.epidermis_mm)[0]
+            S = (T[lone] - cov[lone, None] * H) / (1.0 - cov[lone, None])
+            q = SO.xyz_to_lab(np.clip(S, 0.0, 1.0) @ M709.T)
+            _d, k = cKDTree(feat[sub, :3]).query(q, workers=-1)
+            pick[lone] = sub[k]
     hair = cov > 0.05
     log(
         f"skin fit: scan Lab mean {srgb_to_lab(rgb255).mean(0).round(1)}; skin only dE mean {d0.mean():.2f} p95 "
@@ -734,11 +760,7 @@ def head_store(gltf: Path, skin: str, step: float, log=print, cell_mm: float | N
         )
         # hair roots: where a real share of the texel is hair AND its 1.5 mm neighbourhood is hairy too (a dark pore
         # on a shaved nose is one dark texel among skin, not stubble)
-        key = np.floor(pts / 1.5e-3).astype(np.int64)
-        _u, cell_of = np.unique(key, axis=0, return_inverse=True)
-        cell_of = cell_of.ravel()
-        hood = np.bincount(cell_of, weights=cov) / np.bincount(cell_of)
-        keep = (cov >= 0.12) & (hood[cell_of] >= 0.12)
+        keep = (cov >= 0.12) & (_hood(pts, cov, 1.5e-3) >= HAIR_HOOD)
         cp = maps["colour"][0]
         tv = np.asarray(cp.points)[np.asarray(cp.tris)]
         area = 0.5 * np.linalg.norm(np.cross(tv[:, 1] - tv[:, 0], tv[:, 2] - tv[:, 0]), axis=1).sum()
