@@ -138,10 +138,10 @@ def catalogue() -> GateResult:
     so = src[src.index("# surface optics"): src.index("base = np.stack")]
     from orrunfx.character import recipe_maps
 
-    rsrc = inspect.getsource(recipe_maps.generate)
-    for where, text in (("skin_maps.generate surface optics", so),
-                        ("recipe_maps.generate ridges", rsrc[rsrc.index("# real ridges"): rsrc.index("# pores")]),
-                        ("recipe_maps.generate microrelief", rsrc[rsrc.index("# microrelief"): rsrc.index("return {")])):
+    sections = [("skin_maps.generate surface optics", so)] + [
+        (f"recipe_maps.{f.__name__}", inspect.getsource(f)) for f in (recipe_maps.ridge_depth, recipe_maps.pore_values,
+                                                                      recipe_maps.relief_values, recipe_maps.tension)]
+    for where, text in sections:
         for hit in re.findall(r"(?<![\w.\[\"])\d*\.\d+\s*\*|\*\s*\d*\.\d+(?![\w\]])", text):
             problems.append(f"{where} has an inline value: {hit.strip()} (name it in the module's *_LOOK)")
     counts = {s: sum(c.status == s for c in rows) for s in cat.STATUSES}

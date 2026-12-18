@@ -129,6 +129,13 @@ RELIEF_LOOK = {
     "uneven.max": 1.8,
     "cell_vary": 0.3,
     "cell_vary_m": 0.003,
+    # Langer's-line anisotropy of the cells (0 round .. 1 drawn out to twice as long; tension())
+    "aniso": 0.3,
+    "aniso.knuckle": 0.4,
+    "aniso.lips": 0.6,
+    "aniso.old": 0.3,  # with age on the face and hands
+    "aniso.hand": 0.2,
+    "pore_size.old": 0.4,  # follicle openings x (1 + this) at 80
 }
 
 
@@ -898,8 +905,10 @@ def tension(src: CharacterSource, p, n, w) -> tuple[np.ndarray, np.ndarray]:
     t[bad] = np.cross(n[bad], [1.0, 0.0, 0.0])
     t /= np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-12)
     old = float(np.clip((float(src.modifiers.get("age", 30.0)) - 30.0) / 50.0, 0.0, 1.0))
-    a = 0.3 + 0.4 * w["knuckle"] + 0.6 * w["lips"] + 0.3 * old * np.maximum(w["face"], w["hand"])
-    a = a + 0.2 * w["hand"]  # the back of the fingers: rhombic cells drawn out across the finger, not round ones
+    r = RELIEF_LOOK
+    a = r["aniso"] + r["aniso.knuckle"] * w["knuckle"] + r["aniso.lips"] * w["lips"] + r["aniso.old"] * old * \
+        np.maximum(w["face"], w["hand"])
+    a = a + r["aniso.hand"] * w["hand"]  # the back of the fingers: rhombic cells drawn out across the finger
     return t, np.clip(a, 0.0, 1.0)
 
 
@@ -923,32 +932,57 @@ def generate(src: CharacterSource, rs: RecipeSource, p, n: np.ndarray, facing: n
     old = float(np.clip((age - 30.0) / 50.0, 0.0, 1.0))
     fr = _ridge_mask(src, rs, pts, n, w)
     phase = ridge_phase(rs, pts, w)
+    depth = ridge_depth(pts, fr, rs.ridge_mm, rs.seed)
+    dens, size = pore_values(w, fr, old)
+    # Langer's lines
+    t, a = tension(src, pts, n, w)
+    tdir = _facing_vector(t, a, facing)
+    rdep, rcell = relief_values(pts, w, fr, old, rs.seed)
+    return {
+        "ridge_phase": phase[:, None],
+        "ridge_depth": depth[:, None],
+        "pores": np.stack([dens, size], 1),
+        "tension_dir": tdir,
+        "relief": np.stack([np.clip(rdep, 0.0, 0.1), np.clip(rcell, 0.2, 1.0)], 1),
+    }
+
+
+# -- the recipe values from region weights (generate; also the relief fits, which pass made-up weights) ------------
+def ridge_depth(pts: np.ndarray, fr: np.ndarray, ridge_mm: float, seed: int) -> np.ndarray:
+    """Friction ridge depth (mm) at points ``pts`` (m) under the ridge mask ``fr``."""
     # real ridges are not one even depth: shallower and deeper patches (about 3 mm), and short breaks and dots
     # where a ridge stops and another starts (about 0.5 mm)
     from .skin_maps import value_noise
 
     g = RIDGE_LOOK
-    patch = g["patch_base"] + g["patch_amp"] * value_noise(pts, g["patch_m"], rs.seed, 32)
-    breaks = 1.0 - g["break_amp"] * smoothstep(g["break_lo"], g["break_hi"],
-                                               value_noise(pts, g["break_m"], rs.seed, 33))
-    depth = rs.ridge_mm * fr * patch * breaks
-    # pores: sweat pores on friction skin, follicles elsewhere
-    dens = np.full(len(pts), FOLLICLES["default"][0])
-    size = np.full(len(pts), FOLLICLES["default"][1])
+    patch = g["patch_base"] + g["patch_amp"] * value_noise(pts, g["patch_m"], seed, 32)
+    breaks = 1.0 - g["break_amp"] * smoothstep(g["break_lo"], g["break_hi"], value_noise(pts, g["break_m"], seed, 33))
+    return ridge_mm * fr * patch * breaks
+
+
+def pore_values(w: dict, fr: np.ndarray, old: float) -> tuple[np.ndarray, np.ndarray]:
+    """Pore density (per cm^2) and size (mm): sweat pores on friction skin, follicles elsewhere."""
+    m0 = len(fr)
+    dens = np.full(m0, FOLLICLES["default"][0])
+    size = np.full(m0, FOLLICLES["default"][1])
     for reg in ("hand", "upper_trunk", "face", "cheek", "tzone", "nose"):
         m = w[reg] > 0.4
         dens[m], size[m] = FOLLICLES[reg]
     nofollicle = np.max(np.stack([w["lips"], w["scalp"], w["eyelid"], w["nail_bed"]]), 0) > 0.4
     dens[nofollicle] = 0.0
-    size = size * (1.0 + 0.4 * old)
+    size = size * (1.0 + RELIEF_LOOK["pore_size.old"] * old)
     tip = (w["fingertip"] > 0.3) & (fr > 0.2)
     sole = w["sole"] > 0.3
     for reg, m in (("palm", (fr > 0.2) & ~sole), ("sole", sole), ("fingertip", tip)):
         dens[m & (fr > 0.2)], size[m & (fr > 0.2)] = SWEAT[reg]
-    # Langer's lines
-    t, a = tension(src, pts, n, w)
-    tdir = _facing_vector(t, a, facing)
-    # microrelief: by region and age; friction skin has ridges instead
+    return dens, size
+
+
+def relief_values(pts: np.ndarray, w: dict, fr: np.ndarray, old: float, seed: int) -> tuple[np.ndarray, np.ndarray]:
+    """Microrelief furrow depth (mm) and cell size (mm), unclipped: by region and age; friction skin has ridges
+    instead."""
+    from .skin_maps import value_noise
+
     r = RELIEF_LOOK
     rdep = r["depth"] + r["depth.old"] * old + r["depth.knuckle"] * w["knuckle"] + r["depth.elbow_knee"] * np.maximum(
         w["elbow"], w["knee"])
@@ -965,17 +999,11 @@ def generate(src: CharacterSource, rs: RecipeSource, p, n: np.ndarray, facing: n
     # real microrelief is uneven: deeper primary furrows in patches, cells growing and shrinking over millimetres.
     # One depth and size everywhere read as a stamped "cracked mud" pattern (round 11 judges)
     rdep = rdep * np.clip(
-        1.0 + r["uneven.fine"] * value_noise(pts, r["uneven.fine_m"], rs.seed, 40)
-        + r["uneven.coarse"] * value_noise(pts, r["uneven.coarse_m"], rs.seed, 41), r["uneven.min"],
+        1.0 + r["uneven.fine"] * value_noise(pts, r["uneven.fine_m"], seed, 40)
+        + r["uneven.coarse"] * value_noise(pts, r["uneven.coarse_m"], seed, 41), r["uneven.min"],
         r["uneven.max"])
-    rcell = rcell * (1.0 + r["cell_vary"] * value_noise(pts, r["cell_vary_m"], rs.seed, 42))
-    return {
-        "ridge_phase": phase[:, None],
-        "ridge_depth": depth[:, None],
-        "pores": np.stack([dens, size], 1),
-        "tension_dir": tdir,
-        "relief": np.stack([np.clip(rdep, 0.0, 0.1), np.clip(rcell, 0.2, 1.0)], 1),
-    }
+    rcell = rcell * (1.0 + r["cell_vary"] * value_noise(pts, r["cell_vary_m"], seed, 42))
+    return rdep, rcell
 
 
 # -- baking into a store ------------------------------------------------------------------------------------------
