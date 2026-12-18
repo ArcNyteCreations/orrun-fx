@@ -241,7 +241,8 @@ class Compiled:
             g = [PATTERNS.index(s["pattern"]), PROFILES.index(s["profile"]), *s["axis"], *s["feed"], *s["centre"],
                  s["radius"], s["pitch"], s["streak"], s["jitter"], s["seed"]]
             self._row([*head, 3, *g, _fade(self.radius, s["pitch"]), float(spec.get("strength", 0.1)),
-                       *_v3(spec.get("lo", 0.0)), *_v3(spec.get("hi", 1.0))])
+                       *_v3(spec.get("lo", 0.0)), *_v3(spec.get("hi", 1.0)), s["bands"], s["band"],
+                       _fade(self.radius, s["pitch"] * s["band"])])
         elif "projection" in spec:
             rgba = self.projections.get(_pkey(spec["projection"]))
             if rgba is None:

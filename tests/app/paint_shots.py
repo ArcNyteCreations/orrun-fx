@@ -58,7 +58,32 @@ def machined(e) -> str:
         e.paint_add_mask("set", i, part("crate"))
     r = e.paint_stroke("set", [[-0.025, -0.06, 0.061], [0.025, -0.12, 0.061]], 0.004, color=[0.9, 0.75, 0.1],
                        roughness=0.5, metal=0.0)
+    e.set_node_param(r["node"], "resolution", 1024)  # 0.25 mm texels: the 0.8-2 mm marks resolve
     return r["node"]
+
+
+def close_up(e, out: Path, name: str, spp: int = 256) -> np.ndarray:
+    """Film close-up of the brushed block's top under a small hard sun placed so its mirror glint faces the camera
+    (marks show as the glint stretched across them and as streaks in it); the scene's own Look otherwise."""
+    from dataclasses import replace
+
+    from PySide6.QtGui import QImage
+
+    from orrunfx.look import Light, studio_look
+    from orrunfx.render import orrun as O
+
+    c = np.array([0.055, 0.0, 0.035])
+    r = np.array([0.55, -0.45, 0.70])
+    r /= np.linalg.norm(r)
+    look = studio_look()
+    look.lights.append(Light("glint", "sun", power=1.5, direction=(float(r[0]), float(r[1]), float(-r[2])), size=0.5))
+    cam = O.ShotCamera(eye=tuple(c + 0.12 * r), target=tuple(c), fov=np.radians(30.0))
+    shot = O.shot_from_engine(e, camera=cam, look=look)
+    rs = replace(e.scene.render, spp=spp, width=960, height=540)
+    scene, _notes = O.build_scene(shot, rs.width, rs.height)
+    png = out / f"{name}.png"
+    O.render_scene(scene, O.Settings.of(rs.__dict__), None, png, exposure=float(look.exposure))
+    return _rgb(QImage(str(png)))
 
 
 def helmet_scene(e, path: Path) -> tuple[str, float]:
@@ -189,13 +214,17 @@ def main(out: Path) -> int:
     m_rt, m_film = shot(node, (0.6, -1.0, 0.9), "machined")
     # the marks change the picture: the same set with every layer's anisotropy off
     st = json.loads(json.dumps(e.paint_layers(node)["layers"]))
-    for ly in st:
+    edits = 0
+    for i, ly in enumerate(st):
         if "anisotropy" in ly.get("channels", {}):
-            e.paint_set_layer(node, st.index(ly), {"channels": {**ly["channels"], "anisotropy": {"value": 0.0}}})
-    _, iso_film = shot(node, (0.6, -1.0, 0.9), "machined_iso", spp=128)
-    for _ in range(len(st)):
+            e.paint_set_layer(node, i, {"channels": {**ly["channels"], "anisotropy": {"value": 0.0}}})
+            edits += 1
+    iso_close = close_up(e, out, "brushed_close_iso")
+    for _ in range(edits):  # back to the painted marks
         e.undo()
-    rep["aniso_vs_iso_mean_diff"] = round(float(np.abs(m_film.astype(float) - iso_film.astype(float)).mean()), 2)
+    e.set_node_flag(node, "display", True)
+    m_close = close_up(e, out, "brushed_close")
+    rep["aniso_vs_iso_mean_diff"] = round(float(np.abs(m_close.astype(float) - iso_close.astype(float)).mean()), 2)
 
     path = helmet(Path.home() / ".cache" / "orrunfx-test-assets" / "SciFiHelmet")
     hnode, rep["helmet_paint_s"] = helmet_scene(e, path)
@@ -203,7 +232,7 @@ def main(out: Path) -> int:
     rep["uv_vs_bricks"] = uv_vs_bricks(e, hnode)
 
     rows = [np.concatenate([_fit(m_rt), _fit(m_film)], 1), np.concatenate([_fit(h_rt), _fit(h_film)], 1),
-            np.concatenate([_fit(iso_film), _zoom(m_film)], 1)]
+            np.concatenate([_fit(m_close), _fit(iso_close)], 1)]
     _save(out / "paint_review.jpg", np.concatenate(rows, 0))
     rep["gates"] = {
         "uv_matches_bricks": rep["uv_vs_bricks"]["median_255"] <= 2.0 and rep["uv_vs_bricks"]["p95_255"] <= 12.0,
@@ -212,7 +241,7 @@ def main(out: Path) -> int:
     print("PAINT_GATE " + json.dumps(rep, default=str), flush=True)
     _log_shot("paint_review", out / "paint_review.jpg")
     print("PAINT_SHEET rows: [machined Rendered | machined film] [helmet Rendered | helmet film] "
-          "[machined film, anisotropy 0 | 3x zoom of the brushed block]", flush=True)
+          "[brushed block close-up, film | the same with anisotropy 0]", flush=True)
     win.close()
     return 0 if all(rep["gates"].values()) else 1
 
@@ -222,13 +251,6 @@ def _fit(img: np.ndarray, w: int = 960, h: int = 540) -> np.ndarray:
     ys = (np.arange(h) * img.shape[0] / h).astype(int)
     xs = (np.arange(w) * img.shape[1] / w).astype(int)
     return img[ys][:, xs]
-
-
-def _zoom(img: np.ndarray) -> np.ndarray:
-    """3x zoom of the image's right-centre (the brushed block in the machined view)."""
-    h, w = img.shape[:2]
-    y0, x0 = h // 2 - h // 6, w // 2
-    return _fit(img[y0:y0 + h // 3, x0:x0 + w // 3])
 
 
 if __name__ == "__main__":

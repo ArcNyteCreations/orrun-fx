@@ -38,7 +38,7 @@ from dataclasses import dataclass, field, fields
 
 import numpy as np
 
-from .noise import fbm, fbm_gradient, groove_frame, groove_height, groove_spec, groove_tangent, triplanar
+from .noise import fbm, fbm_gradient, groove_band, groove_frame, groove_height, groove_spec, groove_tangent, triplanar
 
 BLEND_MODES = ("normal", "multiply", "add", "subtract", "screen", "overlay", "detail")
 MASK_KINDS = (
@@ -432,15 +432,19 @@ def _grooves(scene, ch: str, spec: dict) -> np.ndarray:
     t = groove_tangent(s, g, nz, pos)
     if ch == "tangent":
         return t
-    fade = groove_fade(scene, s["pitch"])
+    fade, fade_b, bw = groove_fade(scene, s["pitch"]), groove_fade(scene, s["pitch"] * s["band"]), s["bands"]
+
+    def relief(qq: np.ndarray) -> np.ndarray:  # -0.5..0.5, each scale faded by what the samples can show
+        return (1.0 - bw) * fade * (groove_height(s, qq) - 0.5) + bw * fade_b * (groove_band(s, qq) - 0.5)
+
     if ch == "normal":
         across = _unit(np.cross(t, nz))
         e = 0.25 * s["pitch"]
-        hp = groove_height(s, groove_frame(s, pos + e * across)[2])
-        hm = groove_height(s, groove_frame(s, pos - e * across)[2])
-        slope = (hp - hm) / (2.0 * e) * s["pitch"] * fade  # per pitch: a full mark is about one unit
+        hp = relief(groove_frame(s, pos + e * across)[2])
+        hm = relief(groove_frame(s, pos - e * across)[2])
+        slope = (hp - hm) / (2.0 * e) * s["pitch"]  # per pitch: a full mark is about one unit
         return _unit(nz - float(spec.get("strength", 0.1)) * slope[:, None] * across)
-    h = 0.5 + (groove_height(s, q) - 0.5) * fade
+    h = 0.5 + relief(q)
     lo, hi = np.asarray(spec.get("lo", 0.0), np.float64), np.asarray(spec.get("hi", 1.0), np.float64)
     return lo + (hi - lo) * (h[:, None] if lo.ndim or hi.ndim else h)
 

@@ -236,7 +236,7 @@ float fbm_q(float3 q, int oct, float rough, int seed)
 
 // ---- grooves (splatchar.paint.noise.groove_*) ----------------------------------------------------------------------
 struct Groove { int pattern; int profile; float3 a; float3 f; float3 c; float radius; float pitch; float streak;
-                float jitter; int seed; };
+                float jitter; int seed; float band; };
 
 Groove groove_at(float* g)  // g: pattern, profile, axis 3, feed 3, centre 3, radius, pitch, streak, jitter, seed
 {
@@ -244,6 +244,7 @@ Groove groove_at(float* g)  // g: pattern, profile, axis 3, feed 3, centre 3, ra
     s.pattern = int(g[0]); s.profile = int(g[1]);
     s.a = float3(g[2], g[3], g[4]); s.f = float3(g[5], g[6], g[7]); s.c = float3(g[8], g[9], g[10]);
     s.radius = g[11]; s.pitch = g[12]; s.streak = g[13]; s.jitter = g[14]; s.seed = int(g[15]);
+    s.band = max(g[25], 1.0);  // fills only (g[24..26]: bands, band, its fade)
     return s;
 }
 
@@ -291,6 +292,17 @@ float groove_height(Groove s, float3 q)
         return 0.65 * value_noise(q, uint(s.seed)) + 0.35 * value_noise(q * 2.0 + 7.1, uint(s.seed + 1));
     float wob = value_noise(q * float3(0.25, 1.0, 1.0), uint(s.seed)) - 0.5;
     return 0.5 + 0.5 * cos(2.0 * PI * (q.x + s.jitter * wob));
+}
+
+float groove_band(Groove s, float3 q)  // coarse streak bands (splatchar noise.groove_band)
+{
+    float b = 1.0 / s.band;
+    return value_noise(q * float3(b, b, 1.0) + 3.3, uint(s.seed + 2));
+}
+
+float groove_relief(Groove s, float3 q, float fade, float bw, float fade_b)
+{
+    return (1.0 - bw) * fade * (groove_height(s, q) - 0.5) + bw * fade_b * (groove_band(s, q) - 0.5);
 }
 
 // ---- the stack -----------------------------------------------------------------------------------------------------
@@ -453,7 +465,7 @@ float3 fill_value(float* ins, int ch, float3 p, float3 n, float3x3 R)
         g = g - dot(g, n) * n;
         return unit3(n - q[2] * q[0] * g);
     }
-    // grooves: spec (16 floats), fade, strength, lo 3, hi 3
+    // grooves: spec (16 floats), fade, strength, lo 3, hi 3, bands, band (pitches), fade of the bands
     Groove s = groove_at(q);
     float fade = q[16];
     float3 g, nq;
@@ -473,10 +485,11 @@ float3 fill_value(float* ins, int ch, float3 p, float3 n, float3x3 R)
         float3 g2, qp, qm;
         groove_frame(s, p + e * across, g2, qp);
         groove_frame(s, p - e * across, g2, qm);
-        float slope = (groove_height(s, qp) - groove_height(s, qm)) / (2.0 * e) * s.pitch * fade;
+        float slope = (groove_relief(s, qp, fade, q[24], q[26]) - groove_relief(s, qm, fade, q[24], q[26]))
+                      / (2.0 * e) * s.pitch;
         return unit3(n - q[17] * slope * across);
     }
-    float hgt = 0.5 + (groove_height(s, nq) - 0.5) * fade;
+    float hgt = 0.5 + groove_relief(s, nq, fade, q[24], q[26]);
     float3 lo = float3(q[18], q[19], q[20]), hi = float3(q[21], q[22], q[23]);
     return lo + (hi - lo) * hgt;
 }

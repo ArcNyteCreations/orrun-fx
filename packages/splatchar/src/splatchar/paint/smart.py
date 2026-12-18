@@ -182,12 +182,14 @@ def _machined(name, colour, rough, aniso, grooves, strength, spread=0.06):
 # No.4 brushed stainless is Ra 0.4-1 um: marks far below a texel, so the look is the anisotropic lobe (0.7-0.85)
 # plus mm-scale streaks; turned and milled marks are periodic at the tool's feed.
 def _brushed_aluminium():
-    g = {"pattern": "linear", "axis": [1.0, 0.0, 0.0], "pitch": 0.0012, "streak": 0.05, "seed": 51}
-    return [_machined("Brushed aluminium", (0.96, 0.965, 0.97), 0.34, 0.8, g, 0.05)]
+    g = {"pattern": "linear", "axis": [1.0, 0.0, 0.0], "pitch": 0.0012, "streak": 0.05, "seed": 51, "bands": 0.4,
+         "band": 4.0}  # fmt: skip
+    return [_machined("Brushed aluminium", (0.96, 0.965, 0.97), 0.34, 0.8, g, 0.05, spread=0.1)]
 
 
 def _turned_steel():
-    g = {"pattern": "turned", "axis": [0.0, 0.0, 1.0], "pitch": 0.0008, "streak": 0.02, "jitter": 0.1, "seed": 52}
+    g = {"pattern": "turned", "axis": [0.0, 0.0, 1.0], "pitch": 0.0008, "streak": 0.02, "jitter": 0.1, "seed": 52,
+         "bands": 0.3, "band": 4.0}  # fmt: skip
     return [_machined("Turned steel", (0.78, 0.785, 0.79), 0.26, 0.6, g, 0.08, spread=0.05)]
 
 

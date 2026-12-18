@@ -143,7 +143,8 @@ def groove_spec(p: dict) -> dict:
     """A grooves spec with its defaults filled in (metres): pattern, profile, axis (marks run along it: linear;
     the spin axis: turned, milled; the weld's travel: weld), feed (milled: the cutter's travel, made
     perpendicular to the axis), centre, radius (milled cutter or weld ripple radius), pitch (mark spacing),
-    streak (how far one streak runs along the marks), jitter (periodic marks' wander, in pitches), seed."""
+    streak (how far one streak runs along the marks), jitter (periodic marks' wander, in pitches), seed, bands
+    (0..1 share of coarse streak bands, ``band`` pitches wide, in the relief)."""
     pat = str(p.get("pattern", "linear"))
     if pat not in GROOVE_PATTERNS:
         raise ValueError(f"grooves pattern must be one of {GROOVE_PATTERNS}, not {pat!r}")
@@ -159,14 +160,16 @@ def groove_spec(p: dict) -> dict:
     if np.linalg.norm(f) < 1e-9:
         f = _perp_frame(a)[0]
     f = f / np.linalg.norm(f)
-    for k in ("radius", "pitch", "streak", "jitter"):
+    for k in ("radius", "pitch", "streak", "jitter", "bands", "band"):
         if k in p and not np.isfinite(float(p[k])):
             raise ValueError(f"grooves {k} must be a finite number")
     return {"pattern": pat, "profile": prof, "axis": a, "feed": f,
             "centre": _vec3(p.get("centre", (0.0, 0.0, 0.0)), "centre"),
             "radius": max(float(p.get("radius", 0.05 if pat == "milled" else 0.004)), 1e-6),
             "pitch": max(float(p.get("pitch", 0.0008)), 1e-7), "streak": max(float(p.get("streak", 0.03)), 1e-7),
-            "jitter": float(p.get("jitter", 0.15)), "seed": int(p.get("seed", 0))}  # fmt: skip
+            "jitter": float(p.get("jitter", 0.15)), "seed": int(p.get("seed", 0)),
+            "bands": min(max(float(p.get("bands", 0.0)), 0.0), 1.0),
+            "band": max(float(p.get("band", 8.0)), 1.0)}  # fmt: skip
 
 
 def groove_frame(s: dict, pos: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -210,6 +213,13 @@ def groove_height(s: dict, q: np.ndarray) -> np.ndarray:
         return 0.65 * value_noise(q, s["seed"]) + 0.35 * value_noise(q * np.array([2.0, 2.0, 2.0]) + 7.1, s["seed"] + 1)
     wob = value_noise(q * np.array([0.25, 1.0, 1.0]), s["seed"]) - 0.5
     return 0.5 + 0.5 * np.cos(2.0 * np.pi * (q[:, 0] + s["jitter"] * wob))
+
+
+def groove_band(s: dict, q: np.ndarray) -> np.ndarray:
+    """0..1 coarse streak bands ``band`` pitches wide (deeper and shallower passes of the abrasive), the same
+    length along the marks as the fine streaks: what still reads where single marks are below a pixel."""
+    b = 1.0 / s["band"]
+    return value_noise(q * np.array([b, b, 1.0]) + 3.3, s["seed"] + 2)
 
 
 def groove_tangent(s: dict, g: np.ndarray, normals: np.ndarray, pos: np.ndarray) -> np.ndarray:
