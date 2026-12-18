@@ -70,7 +70,7 @@ def import_hash() -> str:
     names = ("head_store", "skin_grid", "skin_fit", "_main_patches", "roughness_values", "smooth_part",
              "loop_subdivide", "vertex_normals", "_weld", "mean_edge", "srgb_to_lab", "_lin", "_hood")
     src = "".join(inspect.getsource(globals()[n]) for n in names)
-    src += repr((HAIR_SRGB, HAIR_COST, HAIR_FIT_DE, HAIR_HOOD, EPI_W, UNIT_M))
+    src += repr((HAIR_SRGB, HAIR_COST, HAIR_FIT_DE, HAIR_HOOD, EPI_W, SMOOTH_MM, BLOOD_W, UNIT_M))
     return hashlib.sha256(src.encode()).hexdigest()[:10]
 
 
@@ -481,6 +481,8 @@ HAIR_SRGB = (30.0, 25.0, 25.0)  # dark hair (brows, beard) as seen in a scan's c
 HAIR_COST = 2.0  # dE a unit of hair coverage must save before a texel counts as part hair
 HAIR_HOOD = 0.1  # mean hair cover a 1.5 mm patch needs before its samples count as hair
 HAIR_FIT_DE = 2.5  # the skin left under hair must fit the skin model this well
+SMOOTH_MM = 2.0  # blood and epidermis thickness are pulled toward their means over this size
+BLOOD_W = 4.0  # dE per e-fold of blood away from its local mean
 EPI_W = 6.0  # dE per e-fold of epidermis thickness away from the default (lips need a thin one; skin rarely does)
 
 
@@ -595,6 +597,18 @@ def skin_fit(rgb255, log=print, grid=None, pts=None):
             q = SO.xyz_to_lab(np.clip(S, 0.0, 1.0) @ M709.T)
             _d, k = cKDTree(feat[sub, :3]).query(q, workers=-1)
             pick[lone] = sub[k]
+        # blood and epidermis change over millimetres in real skin, but a colour the model can't quite make has
+        # near-equal fits far apart in blood/thickness, and neighbours jump between them (red blotches): refit
+        # every sample with its blood and thickness pulled toward their 2 mm local means; melanin stays free
+        lb, le = np.log(P[pick, 2]), np.log(P[pick, 4] / SO.Skin().epidermis_mm)
+        ofs = np.full(3, SMOOTH_MM * 5e-4)
+        lb_s = 0.5 * (_hood(pp, lb, SMOOTH_MM * 1e-3) + _hood(pp + ofs, lb, SMOOTH_MM * 1e-3))
+        le_s = 0.5 * (_hood(pp, le, SMOOTH_MM * 1e-3) + _hood(pp + ofs, le, SMOOTH_MM * 1e-3))
+        S = (T - cov[:, None] * H) / (1.0 - cov[:, None])
+        q = np.c_[SO.xyz_to_lab(np.clip(S, 0.0, 1.0) @ M709.T), EPI_W * le_s, BLOOD_W * lb_s]
+        f5 = np.c_[feat[:, :4], BLOOD_W * np.log(P[:, 2])]
+        _d, pick = cKDTree(f5).query(q, workers=-1)
+        res = np.linalg.norm(feat[pick, :3] - q[:, :3], axis=1)
     hair = cov > 0.05
     log(
         f"skin fit: scan Lab mean {srgb_to_lab(rgb255).mean(0).round(1)}; skin only dE mean {d0.mean():.2f} p95 "
