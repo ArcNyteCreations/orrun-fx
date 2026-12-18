@@ -3,6 +3,8 @@
 splatchar's numpy stack, grooves (brushed / turned marks) and their aniso tiles, named-feature masks, projection,
 and the scene paint commands (one undo step each, paint redone when the shape upstream changes)."""
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -223,3 +225,17 @@ def test_final_renders_take_the_painted_tiles(vk):
     e.set_node_flag("crate_paint", "display", True)
     (f,) = shot_from_engine(e).fields
     assert f.parts and f.store is None  # its own tiles (colour, aniso), not a fresh untextured bake
+
+
+def test_final_renders_draw_an_assembly_import_part_by_part():
+    """A multi-part import (an assembly: no bricks of its own) is drawn from its referenced stores."""
+    from orrunfx.core.commands import Engine
+    from orrunfx.render.orrun import brickset_from_store, shot_from_engine
+
+    e = Engine()
+    e.field_import(str(Path(__file__).parents[1] / "data" / "unified" / "golden-bricks" / "assembly"), name="asm")
+    e.set_node_flag("asm", "display", True)
+    (f,) = shot_from_engine(e).fields
+    assert f.parts and len(f.parts) == 2
+    for st, _m in f.parts:
+        assert brickset_from_store(st, tiles=True).levels

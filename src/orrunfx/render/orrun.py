@@ -677,10 +677,11 @@ def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_
             f = None
         if f is not None:
             from ..core.field_nodes import view_bricks
-            from ..core.import_nodes import textured_parts
+            from ..core.import_nodes import store_instances, textured_parts
 
             parts = textured_parts(f)  # imports and painted fields: their own tiles, as the app's Render Image
-            if parts is not None:
+            if parts is not None:  # an assembly (a multi-mesh glTF) has no bricks of its own: draw its parts
+                parts = [x for st, m in parts for x in store_instances(st, m)]
                 shot.fields.append(FieldItem(disp, parts=parts))
             else:
                 shot.fields.append(FieldItem(disp, store=view_bricks(f, field_cells, True)))
