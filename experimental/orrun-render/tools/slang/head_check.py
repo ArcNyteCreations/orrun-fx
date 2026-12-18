@@ -84,7 +84,20 @@ def fetch(dst: Path) -> Path:
     g = json.loads(b[20 : 20 + n])
     o = 20 + n
     m = struct.unpack("<I", b[o : o + 4])[0]
-    (dst / "lee.bin").write_bytes(b[o + 8 : o + 8 + m])
+    import numpy as np
+
+    data = bytearray(b[o + 8 : o + 8 + m])
+    # three.js's copy stores V flipped for glTF (its loader flips textures): flip it back, or the beard lands on the
+    # eyes and the eyebrows on the neck (owner 2026-12-18; checked by a UV raster against the colour map)
+    acc = g["accessors"][g["meshes"][0]["primitives"][0]["attributes"]["TEXCOORD_0"]]
+    bv = g["bufferViews"][acc["bufferView"]]
+    a0 = int(bv.get("byteOffset", 0)) + int(acc.get("byteOffset", 0))
+    uv = np.frombuffer(bytes(data[a0 : a0 + 8 * acc["count"]]), np.float32).reshape(-1, 2).copy()
+    uv[:, 1] = 1.0 - uv[:, 1]
+    data[a0 : a0 + 8 * acc["count"]] = uv.tobytes()
+    acc.pop("min", None)
+    acc.pop("max", None)
+    (dst / "lee.bin").write_bytes(bytes(data))
     g["buffers"] = [{"uri": "lee.bin", "byteLength": m}]
     g["images"] = [{"uri": "Map-COL.jpg"}, {"uri": "Infinite-Level_02_Tangent_SmoothUV.jpg"}]
     g["textures"] = [{"source": 0}, {"source": 1}]
@@ -181,7 +194,7 @@ def marcus_gltf(src: Path, dst: Path) -> Path:
     corners = np.asarray(F, np.int64).reshape(-1, 3)
     key, inv = np.unique(corners, axis=0, return_inverse=True)
     pos, uv, nrm = V[key[:, 0]], VT[key[:, 1]], VN[key[:, 2]]
-    uv = np.c_[uv[:, 0], 1.0 - uv[:, 1]].astype(np.float32)  # glTF UV origin is top-left
+    uv = uv.astype(np.float32)  # this OBJ's V already runs top-down (checked against the maps: eyes on the eyes)
     idx = inv.reshape(-1).astype(np.uint32)
     blobs = [idx.tobytes(), pos.tobytes(), nrm.astype(np.float32).tobytes(), uv.tobytes()]
     offs = np.cumsum([0] + [len(b) for b in blobs])
@@ -374,8 +387,8 @@ def main() -> None:
     else:
         gltf = marcus_gltf(fetch_marcus(WORK / "marcus_src"), WORK / "marcus")
     # import step (texture texels a tile texel): Lee 0.75 (1024 px maps); Marcus's 8k maps (0.069 mm a texel) at a
-    # 0.15 mm cell (tile texels of a cell each)
-    step = float(os.environ.get("HEAD_STEP", "0.75" if ASSET == "lee" else "2.2"))
+    # 0.2 mm cell (the CPU brick bake took >20 min at 0.15 mm)
+    step = float(os.environ.get("HEAD_STEP", "0.75" if ASSET == "lee" else "3.0"))
     only = [s for s in os.environ.get("HEAD_ONLY", "").split(",") if s]
     skins = [k for k in ("bio", "scan") if not only or any(o.endswith(k) for o in only)]
 
