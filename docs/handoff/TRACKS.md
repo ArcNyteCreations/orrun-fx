@@ -114,6 +114,8 @@ branch with a track's title before starting the same work (one writer per area).
 ### AI agent control (roadmap, not rc.1) - `docs/handoff/ROADMAP_FULL.md` 2.17
 - Owner, Dec 16: an AI agent should drive the app well. MCP server over the full command layer with clear docs, a
   render-and-inspect loop so the agent sees results, safe undo. First step: assess how well an AI drives the app today.
+- Owner, Dec 18: the way forward is "code mode" (typed Python API + search/run_script MCP surface, Monty sandbox,
+  one undo step per script, pictures back). Plan: `docs/plans/ai-code-mode.md` (phases A0-A4, about 6 agent days).
 
 ### Paused or frozen
 - Sound (about Dec 26), Preferences window, neural cloth, Paint, AI painter (bake-off), InsideOut (frozen).
