@@ -173,6 +173,7 @@ def main(out: Path) -> int:
     e = win.engine
 
     def shot(node: str, eye_dir, name: str, spp: int = 256) -> tuple[np.ndarray, np.ndarray]:
+        step(f"shot {name}")
         if e.field(node) is None:  # a cook error would leave the last shot's field on screen
             st = e.get_node_status().get("nodes", {}).get(node, {})
             raise RuntimeError(f"{node} does not cook: {st.get('error') or st}")
@@ -210,6 +211,7 @@ def main(out: Path) -> int:
         return rt, film
 
     t0 = time.perf_counter()
+    step("machined: paint")
     node = machined(e)
     e.field(node)
     rep["machined_paint_s"] = round(time.perf_counter() - t0, 1)
@@ -221,6 +223,7 @@ def main(out: Path) -> int:
         if "anisotropy" in ly.get("channels", {}):
             e.paint_set_layer(node, i, {"channels": {**ly["channels"], "anisotropy": {"value": 0.0}}})
             edits += 1
+    step("close-ups")
     iso_close = close_up(e, out, "brushed_close_iso")
     for _ in range(edits):  # back to the painted marks
         e.undo()
@@ -229,10 +232,13 @@ def main(out: Path) -> int:
     rep["aniso_vs_iso_mean_diff"] = round(float(np.abs(m_close.astype(float) - iso_close.astype(float)).mean()), 2)
 
     path = helmet(Path.home() / ".cache" / "orrunfx-test-assets" / "SciFiHelmet")
+    step("helmet: import")
     inode = helmet_import(e, path)
     _, u_film = shot(inode, (0.8, -1.0, 0.3), "helmet_unpainted")
+    step("helmet: paint")
     hnode, rep["helmet_paint_s"] = helmet_scene(e, inode)
     _, h_film = shot(hnode, (0.8, -1.0, 0.3), "helmet")
+    step("helmet: uv gate")
     rep["uv_vs_bricks"] = uv_vs_bricks(e, hnode)
 
     rows = [np.concatenate([_fit(m_rt), _fit(m_film)], 1), np.concatenate([_fit(u_film), _fit(h_film)], 1),
@@ -257,8 +263,21 @@ def _fit(img: np.ndarray, w: int = 960, h: int = 540) -> np.ndarray:
     return img[ys][:, xs]
 
 
+def step(what: str) -> None:
+    """Progress in the log (a run that dies without a traceback still says how far it got)."""
+    print(f"PAINT_STEP {time.strftime('%H:%M:%S')} {what}", flush=True)
+
+
 if __name__ == "__main__":
-    code = main(Path(sys.argv[1]) if len(sys.argv) > 1 else Path("paint-out"))
+    import faulthandler
+    import traceback
+
+    faulthandler.enable(file=sys.stdout, all_threads=True)  # native crashes: the stacks in the log
+    try:
+        code = main(Path(sys.argv[1]) if len(sys.argv) > 1 else Path("paint-out"))
+    except BaseException:  # noqa: BLE001 - the app's error hooks may swallow it: print it here, fail the run
+        traceback.print_exc(file=sys.stdout)
+        code = 1
     sys.stdout.flush()
     sys.stderr.flush()
     os._exit(code)
