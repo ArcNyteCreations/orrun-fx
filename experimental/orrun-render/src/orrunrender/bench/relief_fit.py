@@ -26,6 +26,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from . import look_gate as LG
+from .fr7_grown import ROI
 
 PX = 256  # patch side, pixels (the look gate resamples crops to its SIZE)
 LIGHT_ELEVATION = 40.0
@@ -52,11 +53,7 @@ KINDS = {
     "fingertip": Kind("fingertip", {"hand": 1.0, "fingertip": 1.0, "palm": 1.0}, 6.0, ridges=True),
 }
 PHOTO_OF = {"back_of_hand": "light_skin_hair", "skin_closeup": "skin_closeup", "fingertip": "fingertips"}
-# the in-focus skin of each photo, (x0, y0, x1, y1) as shares of its width and height, picked by eye once
-# (fingertips: the middle finger's pad, not the cloth; back of hand: the dorsum right of the knuckle crease;
-# close-up: the sharp band). Crops are taken only inside it.
-ROI = {"fingertips": (0.12, 0.33, 0.52, 0.62), "light_skin_hair": (0.35, 0.33, 0.95, 0.75),
-       "skin_closeup": (0.2, 0.32, 0.95, 0.85)}
+# the in-focus skin of each photo (shares of its width and height): ROI, the FR7 gate's one copy (fr7_grown.ROI)
 
 
 def _weights(kind: Kind, m: int) -> dict:

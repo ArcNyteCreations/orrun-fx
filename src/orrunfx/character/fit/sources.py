@@ -40,6 +40,10 @@ SOURCES = {s.key: s for s in (
     Source("commons_photos", "Three Wikimedia Commons skin photos (fingertip macro, skin close-up, back of hand)",
            "CC0 / CC BY / CC BY-SA (per photo)", "https://commons.wikimedia.org", "validation",
            "uncalibrated light and camera: statistics only (bench/look_gate.py, FR7 finger gate)"),
+    Source("commons_back_of_hand", "Light skin and hair (Helena Paffen, Wikimedia Commons), back of hand macro",
+           "CC BY-SA 3.0", "https://commons.wikimedia.org/wiki/File:Light_skin_and_hair.jpg", "fit",
+           "statistics only, quoted as measured facts (the photo never ships): the skin's own chromaticity spread "
+           "at 0.2-0.4 mm, light and shading regressed out (bench/skin_patch.py); the fine mottle octave"),
     Source("ohler_cummins", "Friction ridge breadth (Ohler and Cummins; Moore 1989 review)", "published values",
            "", "literature"),
     Source("oresajo_2016", "Nail plate surface roughness Ra 2-10 um (Oresajo et al. 2016)", "published values",
