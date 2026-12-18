@@ -1,4 +1,5 @@
 # Tracks: state, open PRs, next steps (as of Dec 14, 2026, 10:30 AM Pacific)
+> **Stale snapshot (Dec 14). Current state: START_HERE.md and STATE.md.**
 
 The short working view for threads. The full plan, with the history of each track, is
 [ROADMAP_FULL.md](ROADMAP_FULL.md); the pre-release candidate is [PRE_RELEASE.md](PRE_RELEASE.md). Times are
