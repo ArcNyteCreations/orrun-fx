@@ -2,7 +2,7 @@
 
 > **2026-12-15: the renderer is Slang only.** The NVIDIA Warp renderer this page grew up with (`render.py`,
 > `field_gpu.py`, the light caches, denoiser and splat tracing) is retired; `orrunrender.slang` (`SlangRenderer`
-> for the FR1 core with hair and posed bodies, `FilmRenderer` for film mode, `render_picture` for the app) is the
+> for the FR1 core, `FilmRenderer` for film mode (both with hair and posed bodies), `render_picture` for the app) is the
 > renderer. Warp's pictures of the test scenes are frozen in `tests/data/warp_ref` (`tests/warp_ref.py`) and the
 > Slang renderer is checked against them with the same seed. Sections below that describe Warp kernels are
 > history: the Slang shaders in `src/orrunrender/slang/` follow them line for line. Simulations still use Warp.

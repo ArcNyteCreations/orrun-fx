@@ -39,6 +39,7 @@ from ..fields.edit_commands import EDIT_COMMANDS, EDIT_READS, FieldEditCommands
 from ..sculpt.commands import SCULPT_COMMANDS, SCULPT_READS, SculptCommands
 from ..unified.commands import BRICK_COMMANDS, BRICK_READS, BrickCommands
 from ..paint.commands import PAINT_COMMANDS, PAINT_READS, PaintCommands
+from ..scene.compose_commands import COMPOSE_COMMANDS, COMPOSE_READS, ComposeCommands
 from ..rig.commands import RIG_COMMANDS, RIG_READS, RigCommands
 from ..hair.commands import HAIR_COMMANDS, HairCommands
 from .network_commands import NETWORK_EDIT_COMMANDS, NETWORK_READS, NetworkEditCommands
@@ -358,6 +359,7 @@ def _store_refs(bricks, graph) -> list[tuple[str, str, bool]]:
     from ..sculpt.layer import stored_hashes
 
     out = [(b["store"], f"brick object {b['name']!r}", True) for b in bricks or ()]
+    out += [(h, f"brick object {b['name']!r} at frame {f:g}", True) for b in bricks or () for f, h in b.get("frames", ())]
     for nid, n in ((graph or {}).get("nodes") or {}).items():
         if n.get("type") == "sculpt_layer":
             out += [(h, f"sculpt layer {nid!r}", False) for h in stored_hashes((n.get("params") or {}).get("gens"))]
@@ -431,7 +433,7 @@ def hardware_piece(hw, name: str, position=None):
                     render_triangles=tuple(map(tuple, hw.triangles.tolist())))  # fmt: skip
 
 
-class Engine(BrickCommands, PaintCommands, NetCommands, ZoneCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
+class Engine(BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
              FieldEditCommands, SculptCommands, RigCommands,
              CharacterCommands, VisionCommands, RenderCommands,
              HealthCommands, NetworkEditCommands):
@@ -474,6 +476,7 @@ class Engine(BrickCommands, PaintCommands, NetCommands, ZoneCommands, SoundComma
         self._valid: set = set()  # objects already validated (see validate.validate_scene)
         self._autosave_had_bricks = False
         self._gens: dict = {}  # content hash -> brick generation the live scene or an undo step uses
+        self.scene_path: Path | None = None  # the file last loaded or saved: relative layer paths start there
         self.autosave_path: Path | None = None
         self._autosaved_at = 0.0
         self.autosave_seconds = AUTOSAVE_SIM_SECONDS  # while simulating, at most this often (Preferences)
@@ -643,6 +646,10 @@ class Engine(BrickCommands, PaintCommands, NetCommands, ZoneCommands, SoundComma
         try:
             result = change(g)
             self._place_new_nodes(old.graph, g)
+            if old.compose:  # a reference's placement goes with the last thing it moved
+                from ..scene.compose import drop_unfed_placements
+
+                drop_unfed_placements(g)
         except G.GraphError as e:  # the edit itself cannot be made (types, sockets, loops, limits): refused
             raise CommandError(str(e)) from None
         try:
@@ -785,6 +792,8 @@ class Engine(BrickCommands, PaintCommands, NetCommands, ZoneCommands, SoundComma
         self._adopt(scene)
         self._checkpoint(f"new scene ({preset})" if preset else "new scene")
         self.scene = scene
+        self.scene_path = None  # unsaved: relative layer paths are refused until it is saved
+        self._forget_comps()
         self._invalidate()
         return self.describe_scene()
 
@@ -2399,7 +2408,11 @@ class Engine(BrickCommands, PaintCommands, NetCommands, ZoneCommands, SoundComma
             if self.save_versions > 0 and p.exists():
                 _rotate_versions(p, self.save_versions)
             keep = self._save_bricks(p)
-            self.scene.save(p)
+            if self.scene.compose:
+                self._save_layer(p)
+            else:
+                self.scene.save(p)
+            self.scene_path = p
             if keep is not None:  # only once the file that names the stores is on disk
                 from ..unified import genstore
 
@@ -2421,14 +2434,23 @@ class Engine(BrickCommands, PaintCommands, NetCommands, ZoneCommands, SoundComma
         except (ValueError, RecursionError) as e:  # bad UTF-8, bad JSON, absurd nesting
             raise CommandError(f"{p.name} is not a valid scene file: {str(e)[:200]}") from None
         notes: list[str] = []
+        comp = None
+        if isinstance(data, dict) and data.get("compose"):  # a layer: compose its arcs into one flat scene
+            data, comp = self._compose_file(data, p, notes)
         scene = _check(scene_from_data, data, notes)
-        gens = self._load_bricks(scene, p)
+        gens = self._load_bricks(scene, p, comp.store_folders if comp else None)
         self._adopt(scene)
         self._checkpoint(f"load {p.name}")
         self.scene = scene
+        self.scene_path = p
+        self._forget_comps()
+        if comp is not None:
+            self._remember_comp(scene.compose, comp)
         self._gens.update(gens)
         self._invalidate()
         out = self.describe_scene()
+        if comp is not None:
+            out["layers"] = list(comp.layers)
         out["upgraded"] = notes  # format migrations run on this file ([] when it was already current)
         g = G.Graph(scene.graph) if scene.graph else None
         out["outdated_nodes"] = [k for k, n in g.nodes.items()
@@ -2436,6 +2458,71 @@ class Engine(BrickCommands, PaintCommands, NetCommands, ZoneCommands, SoundComma
         if self._report.get("broken"):  # saved with a node that does not cook: it opens red, with the reason
             out["broken"] = dict(self._report["broken"])
         return out
+
+    def _compose_file(self, data: dict, p: Path, notes: list) -> tuple[dict, Any]:
+        """A layer file's data composed with its sublayers and references: the flat scene dict the app works on
+        (its ``compose`` block with absolute paths, marked flat) and the composition."""
+        from ..scene import compose as C
+        from ..scene import fileformat
+
+        try:
+            data, done = fileformat.migrate(data)
+            notes.extend(done)
+            comp = C.compose(data, p)
+            block = C.absolute_block(data["compose"], p.parent)
+        except C.ComposeError as e:
+            raise CommandError(f"{p.name}: {e}") from None
+        except ValueError as e:
+            raise CommandError(f"{p.name}: {e}") from None
+        block.pop("orphans", None)
+        if comp.orphans:
+            block["orphans"] = comp.orphans
+        flat = {k: v for k, v in data.items() if k not in C.COMPOSED and k != "compose"}
+        return {**flat, **comp.flat, "compose": block}, comp
+
+    def _scene_held(self, d: dict) -> dict:
+        """The parts of scene dict ``d`` its graph does not make (garments, straps, modeled breakables, their
+        coupling rules...): written whole into a layer file, since they do not compose (docs/COMPOSITION.md)."""
+        from ..scene import compose as C
+
+        blank = Scene(settings=self.scene.settings, graph=self.scene.graph)
+        try:
+            G.Graph(self.scene.graph).cook(self._cook_cache, fps=self.scene.settings.fps, disk=_node_disk()).apply(blank)
+        except Exception:  # noqa: BLE001 - a graph that does not cook now: keep every part, nothing is lost
+            return {k: v for k, v in d.items() if k not in C.COMPOSED and k not in ("compose", "graph")}
+        made = blank.to_dict()
+        out = {}
+        for k, v in d.items():
+            if k in C.COMPOSED or k == "compose" or v == made.get(k):
+                continue
+            if isinstance(v, list) and isinstance(made.get(k), list):
+                v = [x for x in v if x not in made[k]]
+                if not v:
+                    continue
+            out[k] = v
+        return out
+
+    def _save_layer(self, p: Path) -> None:
+        """Write a composed scene as a layer: only its own opinions over its arcs, paths relative to ``p``."""
+        from .. import __version__
+        from ..scene import compose as C
+        from ..scene import fileformat
+        from ..scene.scene import atomic_write_text
+
+        d = self.scene.to_dict()
+        try:
+            comp = self._composition()
+        except CommandError:  # a layer can't be read now: save everything, so no work is lost
+            comp = None
+        if comp is None:
+            own = {**{k: d[k] for k in C.COMPOSED}, "compose": {**C.relative_block(d["compose"], p.parent),
+                                                                "flat": True}}
+        else:
+            own = C.sparse(d, comp, p)
+        own.update(self._scene_held(d))  # cloth, modeled breakables and their coupling live in the scene itself
+        text = json.dumps({"format": fileformat.header(__version__), **own}, indent=2, ensure_ascii=False,
+                          allow_nan=False)
+        atomic_write_text(p, text)
 
     def _save_bricks(self, path: Path) -> set | None:
         """Write the brick stores the scene uses next to ``path`` (only chunks not there yet). Returns the stores
@@ -2448,7 +2535,14 @@ class Engine(BrickCommands, PaintCommands, NetCommands, ZoneCommands, SoundComma
         if not refs and not folder.exists():
             return None
         keep = set()
+        try:
+            comp = self._composition() if self.scene.compose else None
+        except CommandError:  # a layer can't be read now: keep every store beside this file
+            comp = None
+        held = {h for h, f in comp.store_folders.items() if f != folder} if comp else set()
         for h, who, required in refs:
+            if h in held:
+                continue  # a weaker layer or a reference holds this store beside its own file
             g = self._gens.get(h)
             if g is None:
                 if required:
@@ -2466,7 +2560,7 @@ class Engine(BrickCommands, PaintCommands, NetCommands, ZoneCommands, SoundComma
                     return None  # an unreadable older version: prune nothing
         return keep
 
-    def _load_bricks(self, scene: Scene, path: Path) -> dict:
+    def _load_bricks(self, scene: Scene, path: Path, layers: dict | None = None) -> dict:
         """The brick stores ``scene`` uses, opened from beside ``path`` (refused with the reason when one is
         missing or damaged); the caller makes them live with the scene."""
         from ..unified import genstore
@@ -2480,6 +2574,8 @@ class Engine(BrickCommands, PaintCommands, NetCommands, ZoneCommands, SoundComma
                 out[h] = self._gens[h]
                 continue
             folder = genstore.folder_for(path)
+            if layers and h in layers and not (folder / f"{h.split(':', 1)[1]}.json").exists():
+                folder = layers[h]  # a store a weaker layer or a reference holds, beside that file
             base = path.name.rstrip("0123456789")
             if not folder.exists() and base != path.name:  # an older version (scene.orrun1) uses scene.orrun's
                 folder = genstore.folder_for(path.with_name(base))
@@ -3074,6 +3170,8 @@ for _name in BRICK_COMMANDS:  # brick objects: each bake, edit or stroke is one 
     setattr(Engine, _name, _guarded(mutates=_name not in BRICK_READS)(getattr(Engine, _name)))
 for _name in PAINT_COMMANDS:  # paint on bricks: each layer, mask or stroke is one undo step; the list only reads
     setattr(Engine, _name, _guarded(mutates=_name not in PAINT_READS)(getattr(Engine, _name)))
+for _name in COMPOSE_COMMANDS:  # layers, references and brick frames: each change is one undo step
+    setattr(Engine, _name, _guarded(mutates=_name not in COMPOSE_READS)(getattr(Engine, _name)))
 for _name in RENDER_COMMANDS:  # render settings are one undo step; renders only read (they may step the sim)
     setattr(Engine, _name, _guarded(mutates=_name == "set_render_settings")(getattr(Engine, _name)))
 for _name in RIG_COMMANDS:  # Rig mode: each change is one undo step; snapping, reports and exports only read
@@ -3095,7 +3193,7 @@ COMMANDS = [
     *PATTERN_COMMANDS, *HAIR_COMMANDS, *NETWORK_EDIT_COMMANDS,
     "list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",
     "add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
-    *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *RIG_COMMANDS, *BRICK_COMMANDS, *PAINT_COMMANDS,
+    *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *RIG_COMMANDS, *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
     *VISION_COMMANDS, *RENDER_COMMANDS, *HEALTH_COMMANDS,
 ]  # fmt: skip
