@@ -17,7 +17,7 @@ runs:
         GH_TOKEN: ${{ github.token }}
         FETCH_PY: ${{ github.action_path }}/fetch_wheel.py
       run: |
-        : "${VPY:?VPY (the job's python) is not set; run this action after the install step}"
+        : "${VPY:?VPY (the python of the job) is not set; run this action after the install step}"
         # a uv venv made without --seed has no pip: `uv pip install --python "$VPY"` installs into that venv (a bare
         # `pip` would hit the system Python)
         pipi() { if "$VPY" -m pip --version >/dev/null 2>&1; then "$VPY" -m pip install -q "$@"; else uv pip install -q --python "$VPY" "$@"; fi; }
