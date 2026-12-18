@@ -4,7 +4,7 @@
   "sources": [
     "commons_back_of_hand"
   ],
-  "method": "grid least squares on log ratios to the 9 skin crops' mean (fr7_grown.ROI, 6 mm frame); 4 seeds x 2 light azimuths; of the grid points within 10 % of the best error the smallest pair (melanin and blood trade off)",
+  "method": "grid least squares on log ratios to the 9 skin crops' mean (fr7_grown.ROI, 6 mm frame); 4 seeds x 2 light azimuths, the renderer's relief-to-colour coupling on; of the grid points within 10 % of the best error the smallest pair (melanin and blood trade off)",
   "values": {
     "orrunfx.character.skin_maps:REGION_LOOK[mottle.melanin_1500um]": 0.5,
     "orrunfx.character.skin_maps:REGION_LOOK[mottle.blood_1500um]": 0.7
@@ -24,6 +24,6 @@
     "photo_bg16_max": 3.851,
     "photo_rg32_max": 2.328,
     "photo_bg32_max": 2.651,
-    "err_log2": 0.172
+    "err_log2": 0.166
   }
 }

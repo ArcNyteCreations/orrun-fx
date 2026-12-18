@@ -7,7 +7,8 @@ the skin (melanin and blood mottle). This patch gives both, without a render:
 - **skin colour** per texel: the member's base skin through ``skin_maps.values_at`` (the same region and mottle
   layers the stores are baked from) on flat skin, its diffuse albedo from the layered skin model
   (``splatchar.family.skin_optics``, linear sRGB under D65). Skin values are smooth over a millimetre (the stores'
-  skin tiles are 0.5 mm), so they are made on a coarse grid and interpolated;
+  skin tiles are 0.5 mm), so they are made on a coarse grid and interpolated; the renderer's relief-to-colour
+  coupling (``recipe.colour_coupling``) is applied per pixel;
 - **diffuse light** through the relief's normals low-passed over ``sss_mm`` (subsurface light rounds off relief
   finer than its mean free path), Lambert from one directional key plus an ambient term;
 - **sheen**: a GGX lobe (Smith masking, Schlick Fresnel from the skin's IOR) on the full-detail normals, the base
@@ -73,14 +74,30 @@ def skin_values(kind: RF.Kind, size_mm: float, seed: int = 7, old: float = 0.0, 
     return np.asarray(v.base, np.float64)[:, :6].reshape(side, side, 6)
 
 
-def albedo(values: np.ndarray, px: int) -> np.ndarray:
-    """Linear sRGB diffuse albedo (px, px, 3) of coarse skin values (s, s, 6), bilinear up to ``px``."""
+def albedo(values: np.ndarray, px: int, h: np.ndarray | None = None) -> np.ndarray:
+    """Linear sRGB diffuse albedo (px, px, 3) of coarse skin values (s, s, 6), bilinear up to ``px``. With the
+    relief ``h`` (px, px; mm) the renderer's relief-to-colour coupling (``recipe.colour_coupling``: furrows hold
+    more melanin over less visible blood) is applied, interpolated between its no-relief and full-coupling ends."""
     from scipy.ndimage import zoom
     from splatchar.family import skin_optics as so
 
+    from .. import recipe as R
+
     s = values.shape[0]
-    rgb = (so.xyz(so.reflectance(values.reshape(-1, 6))) @ _XYZ_TO_RGB.T).reshape(s, s, 3)
-    return np.clip(zoom(rgb, (px / s, px / s, 1), order=1, mode="nearest"), 0.0, 1.0)
+
+    def rgb_of(v):
+        out = (so.xyz(so.reflectance(v.reshape(-1, 6))) @ _XYZ_TO_RGB.T).reshape(s, s, 3)
+        return np.clip(zoom(out, (px / s, px / s, 1), order=1, mode="nearest"), 0.0, 1.0)
+
+    flat = rgb_of(values)
+    if h is None:
+        return flat
+    mel, bl = R.colour_coupling(np.full(1, -R.COUPLE_MM))
+    full = values.copy()
+    full[..., 0] *= mel[0]
+    full[..., 2] *= bl[0]
+    t = np.clip(-np.asarray(h, np.float64) / R.COUPLE_MM, 0.0, 1.0)[..., None]
+    return flat + (rgb_of(full) - flat) * t
 
 
 def _normals(h: np.ndarray, size_mm: float, blur_mm: float = 0.0) -> np.ndarray:
@@ -135,7 +152,7 @@ def patch(kind: RF.Kind, size_mm: float, px: int = RF.PX, seed: int = 7, azimuth
           skin_look: dict | None = None) -> np.ndarray:
     """One colour patch: relief (``relief_fit.height``) + skin colour (``skin_values``) + light (``shade``)."""
     h = RF.height(kind, size_mm, px=px, seed=seed, look=look, ridge_look=ridge_look)
-    alb = albedo(skin_values(kind, size_mm, seed=seed, look=skin_look), px)
+    alb = albedo(skin_values(kind, size_mm, seed=seed, look=skin_look), px, h)
     return shade(h, alb, size_mm, azimuth, optics=optics)
 
 
@@ -198,7 +215,7 @@ def patch_chroma(kind: RF.Kind, mottle: dict | None = None, px: int = 288, seeds
     rows = []
     for s in seeds:
         h = RF.height(kind, 6.0, px=px, seed=s)
-        alb = albedo(skin_values(kind, 6.0, seed=s, look=mottle), px)
+        alb = albedo(skin_values(kind, 6.0, seed=s, look=mottle), px, h)
         for az in azimuths:
             rows.append(chroma_split(shade(h, alb, 6.0, az)))
     return {f"{ch}{sc}": float(np.mean([r[sc][i] for r in rows])) for sc in CHROMA_SCALES
