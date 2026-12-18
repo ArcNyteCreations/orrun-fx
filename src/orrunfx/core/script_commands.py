@@ -36,10 +36,11 @@ def _monty_binary() -> str | None:
     import sys
     from pathlib import Path
 
-    if getattr(sys, "frozen", False):
-        exe = Path(sys.executable).parent / ("monty.exe" if os.name == "nt" else "monty")
-        if exe.is_file():
-            return str(exe)
+    if getattr(sys, "frozen", False):  # PyInstaller 6 puts binaries in _internal (sys._MEIPASS); look both places
+        name = "monty.exe" if os.name == "nt" else "monty"
+        for folder in (getattr(sys, "_MEIPASS", None), Path(sys.executable).parent):
+            if folder and (Path(folder) / name).is_file():
+                return str(Path(folder) / name)
     return None
 
 
@@ -297,9 +298,11 @@ class ScriptCommands:
             value = _plain(value)
         except (TypeError, ValueError):
             value = repr(value)
-        if isinstance(value, dict) and isinstance(value.get("image"), str) and len(pictures) < MAX_PICTURES \
-                and not any(p["image"] == value["image"] for p in pictures) and os.path.isfile(value["image"]):
-            pictures.append({"image": value["image"], "caption": str(value.get("caption", ""))[:500]})
+        if isinstance(value, dict) and isinstance(value.get("image"), str):  # ending with a vision result: look at it
+            try:
+                look(value)  # the same checks as look(): a PNG, through the path guard, that exists
+            except (CommandError, agent_paths.AgentPathError):
+                notes.append("the result's 'image' was not shown: not a PNG agents may read")
         text = json.dumps(value, default=str)
         if len(text) > MAX_RESULT:
             notes.append(f"result was {len(text)} characters as JSON; cut to a preview. Filter or summarise it in "

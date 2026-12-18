@@ -165,11 +165,15 @@ def _png_bytes(path: str) -> bytes | None:
     """A PNG's bytes, scaled so its long edge is at most MAX_EDGE (None when it cannot be read)."""
     from pathlib import Path
 
+    if not str(path).lower().endswith(".png") or agent_paths.refusal(path):
+        return None
     try:
         data = Path(path).read_bytes()
     except OSError:
         return None
-    if data[:8] == b"\x89PNG\r\n\x1a\n" and len(data) > 24:
+    if data[:8] != b"\x89PNG\r\n\x1a\n":  # only real pictures go to the model
+        return None
+    if len(data) > 24:
         w, h = int.from_bytes(data[16:20], "big"), int.from_bytes(data[20:24], "big")
         if max(w, h) > MAX_EDGE:
             from PySide6.QtCore import QBuffer, QByteArray, QIODevice, Qt

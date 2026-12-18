@@ -2702,12 +2702,12 @@ class MainWindow(QMainWindow):
 
         return dump(self, max_lines, at)
 
-    @Slot(str, object, object)
     @Slot(bool)
     def _agents_allowed(self, on: bool) -> None:
         if not on:
             self.engine.cancel_script()  # thread-safe: sets an event the script checks before each command
 
+    @Slot(str, object, object)
     def _agent_request(self, name: str, args: dict, reply) -> None:
         """An agent's command reaches the UI thread: log it and queue it behind the artist's own."""
         if changes_scene(name):

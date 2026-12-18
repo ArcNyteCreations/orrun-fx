@@ -22,8 +22,9 @@ from typing import Any
 
 # arguments that hold free text, never a path ("F/.5" is an expression, not a hidden file)
 TEXT_ARGS = frozenset({"expression", "description", "note", "text", "instruct", "help", "label", "new_name",
-                       "prompt", "message", "caption", "title", "name",
-                       "code", "query"})  # run_script's code is checked call by call inside the script, not as a path
+                       "prompt", "message", "caption", "title", "name"})
+# free text of one command only (a script's code is checked call by call inside the script, not as a path)
+COMMAND_TEXT_ARGS = {"run_script": frozenset({"code", "label"}), "search_api": frozenset({"query"})}
 _SYSTEM = ("/etc", "/bin", "/sbin", "/usr", "/boot", "/lib", "/lib64", "/proc", "/sys", "/dev", "/var/spool",
            "/private/etc", "/private/var", "/library", "/system")
 _WINDOWS = ("windows", "program files", "program files (x86)", "programdata", "appdata")
@@ -89,8 +90,9 @@ def _values(value: Any):
 
 def check_args(name: str, args: dict) -> None:
     """Raise AgentPathError when an agent call names a file or folder agents may not use."""
+    own = COMMAND_TEXT_ARGS.get(name, frozenset())
     for key, value in (args or {}).items():
-        if key in TEXT_ARGS:
+        if key in TEXT_ARGS or key in own:
             continue
         for v in _values(value):
             if _looks_like_path(str(v)):
