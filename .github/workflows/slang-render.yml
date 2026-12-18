@@ -23,7 +23,7 @@ on:
       - experimental/orrun-render/src/orrunrender/bench/ntc_bench.py  # the neural texture tier's gate store
       - .github/workflows/slang-render.yml
   schedule:
-    - cron: "20 11 * * *"  # nightly FR7 hero + finger gates on Obelisk (only=fr7; PRE_RELEASE 2.7)
+    - cron: "0 2 * * *"  # nightly (02:00 UTC: GitHub starts it hours late; lands off-peak) FR7 hero + finger gates on Obelisk (only=fr7; PRE_RELEASE 2.7)
   workflow_dispatch:
     inputs:
       only:
