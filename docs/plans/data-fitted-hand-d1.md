@@ -70,5 +70,12 @@ not made here; any GPU render (the one verify render of the hand comes at D2's e
 | A2 nails | Partly met. Length (proximal fold to fingertip, as Jung measures it) within 1 SD on every finger; width within 1 SD except the little finger (1.63 SD); W/L 0.86-0.98. Transverse radius: thumb and little finger miss 1 SD on both Jung and Murdan (closest 1.61 and 1.38): that is the finger's cross-section, which D2 fits. |
 | A2 relief | Partly met. Back of hand inside the envelope (max \|z\| 1.36 ≤ 1.5); close-up 1.71 (band 3, coherence) and fingertip 1.82 (band 2, patchiness) outside. No relief value brings them in (sensitivity sweep), and the photos have no scale, so D1 holds the relief at these values (test fails if it drifts worse) and leaves the fit to D3. The photos came from the Commons thumbnail host (3840 px); CI reads the originals. |
 | A3 | Met. NIST dE mean 0.68. `tests/character/test_fit.py` stays on the CPU; the nail gate grows the founder once (~12 s). |
-| A4 | Met. New sources: Xiao 2017 (CC BY), JSCC 1981 (numbers quoted as facts), Jung 2015 (article text CC BY-NC 3.0: only its measured numbers are used, as facts), Murdan (check only). |
+| A4 | Met. New sources: Xiao 2017 (CC BY), JSCC 1981 (numbers quoted as facts), Jung 2015 (article text CC BY-NC 3.0: only its measured numbers are used, as facts; owner confirmed 2026-12-18), Murdan (check only). |
 | A5 | Fresh-subagent verify: see the PR. |
+
+Not done as planned (scope 3): no relief or mottle value was fitted to the photos. The sensitivity sweep showed
+the uncalibrated photos' statistics don't pin them, so there is no photo-statistics fitted file and no rotated
+two-photo fit; the relief test downloads the originals in CI and holds the shipped relief at its measured values
+(`relief_fit.D1_MEASURED` + 0.15 seed and copy spread; the back of hand must stay inside 1.5). Mottle and the
+nail, knuckle and fingertip colours go to D3. The CI gates are looser than A2's wording (nails 2 SD, palm table II
+2.5) so that they hold the D1 result, not the target; the table above gives the true numbers.

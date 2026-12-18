@@ -38,7 +38,9 @@ code are listed as gaps, so nothing is hidden.
 ## Adding a fit
 
 1. Name the data in `fit/sources.py` (licence, use). Only `use = "fit"` sources with a licence that allows a
-   derived model in a commercial product may set shipped values; non-commercial data is never used.
+   derived model in a commercial product may set shipped values; non-commercial data is never used. Published
+   measurements quoted as facts (means, SDs) from an article under a non-commercial text licence are allowed
+   (owner, 2026-12-18: Jung 2015); the article's text, figures and data files are not.
 2. Fit with `fit.fit(params, residuals=...)` (smooth: least squares) or `method="cmaes"` with a `loss` (noisy:
    seeded renders, Monte Carlo). Parameters are bounded; `at_bounds` says when the data wants more.
 3. Put the result in the code constant and in `data/fitted/<name>.json` (`fitted.Fitted(...).save`), mark the
