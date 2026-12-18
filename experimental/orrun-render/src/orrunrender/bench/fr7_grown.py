@@ -137,6 +137,42 @@ def stats(img: np.ndarray) -> dict[str, float]:
     return out
 
 
+CHROMA_SPLIT_SCALES = (16, 32)  # low-pass scales (px of the look gate's 512 crop; 0.19 and 0.37 mm on a 6 mm frame)
+GLINT_PCT = 95.0  # pixels above this luminance percentile (highlights, whitened by the sheen) are left out
+
+
+def chroma_split(img: np.ndarray, scales=CHROMA_SPLIT_SCALES) -> dict[int, tuple[float, float]]:
+    """The skin's own colour unevenness in a crop (display 0..1 or uint8): per low-pass scale, the standard deviation
+    (percent) of log(R/G) and log(B/G) of the linear colour after the part that follows log luminance is regressed
+    out (shading and furrow shadow tint the colour with the light; the raw a*/b* spread is mostly a lighting
+    statistic), the brightest ``100 - GLINT_PCT`` % left out. A light's colour and brightness shift log chromaticity
+    by a constant, so the photo's unknown light and white balance drop out. Reported next to the raw chroma stats,
+    not gated (suggested by the relief thread; its fits were fitted on this measure)."""
+    from scipy.ndimage import gaussian_filter
+
+    a = LG._resample(np.asarray(img, np.float64) / (255.0 if np.asarray(img).dtype == np.uint8 else 1.0))
+    lin = np.where(a > 0.04045, ((a + 0.055) / 1.055) ** 2.4, a / 12.92) + 1e-4
+    lg = np.log(lin)
+    y = np.log(lin @ np.array([0.2126, 0.7152, 0.0722]))
+    keep = y < np.percentile(y, GLINT_PCT)
+    out = {}
+    for sc in scales:
+        yb = gaussian_filter(y, sc)[keep]
+        yb = yb - yb.mean()
+        res = []
+        for c in (lg[..., 0] - lg[..., 1], lg[..., 2] - lg[..., 1]):
+            cb = gaussian_filter(c, sc)[keep]
+            cb = cb - cb.mean()
+            k = float((cb * yb).sum() / max(float((yb * yb).sum()), 1e-12))
+            res.append(float((cb - k * yb).std() * 100.0))
+        out[sc] = (res[0], res[1])
+    return out
+
+
+def _chroma_cols(vals: dict) -> dict:
+    return {f"{ch}{sc}": round(v[i], 3) for sc, v in vals.items() for i, ch in enumerate(("rg", "bg"))}
+
+
 def _floor(key: str) -> float:
     for k, v in FLOOR.items():
         if key.startswith(k):
@@ -273,12 +309,21 @@ def compare_shot(render: np.ndarray, photo: np.ndarray, shot: Shot, roi: tuple |
     if not rows:
         return {**base, "error": "photo too small for every scale", "pass": False}
     best = min(rows, key=lambda r: (len(r["out"]), r["miss"]))
+    # shading-removed colour unevenness (percent, reported): the render's against the photo crops' mean and range
+    pc = [chroma_split(c) for c in photo_crops(skin, best["crop_px"], region=1.0 if roi is not None else 0.7)]
+    cs_r = _chroma_cols(chroma_split(r_crop))
+    cs_p = {}
+    for sc in CHROMA_SPLIT_SCALES:
+        for i, ch in enumerate(("rg", "bg")):
+            v = np.array([q[sc][i] for q in pc])
+            cs_p[f"{ch}{sc}"] = [round(float(v.mean()), 3), round(float(v.min()), 3), round(float(v.max()), 3)]
     # a render sampled coarser than the photo reads smoother and more ordered than it is: not a fair comparison
     fine = r_crop.shape[0] >= FINE_ENOUGH * best["crop_px"]
     return {
         **base,
         "render": {k: round(v, 4) for k, v in rs.items()},
         "mean_lab": mean_lab,
+        "chroma_split": {"render": cs_r, "photo_mean_min_max": cs_p},
         "render_crop_px": int(r_crop.shape[0]),
         "fine_enough": bool(fine),
         "best": best,

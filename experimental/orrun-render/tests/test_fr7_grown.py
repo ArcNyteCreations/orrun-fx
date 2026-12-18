@@ -229,3 +229,21 @@ def test_a_render_coarser_than_the_photo_fails():
     row = {"vellus": {"pass": True}, **{s.name: {"denoised": True} for s in G.SHOTS},
            "photo": {s.name: {**bad, "pass": False} for s in G.SHOTS}}
     assert any("coarser than the photo" in b for b in G.gate_rows(row))
+
+
+def test_chroma_split_ignores_shading_and_sees_pigment():
+    """Shading that tints the colour with the light is not colour unevenness; blotches of pigment are."""
+    n = 512
+    y, x = np.mgrid[0:n, 0:n].astype(np.float64)
+    shade = 0.5 + 0.25 * np.sin(x / 40.0) * np.cos(y / 55.0)  # low-frequency light
+    base = np.array([0.85, 0.62, 0.5])
+    lit = np.clip(shade[..., None] * base[None, None, :] * (1.0 + 0.2 * (0.5 - shade)[..., None] * np.array([1, 0, -1])), 0, 1)
+    rng = np.random.default_rng(1)
+    blot = ndimage.gaussian_filter(rng.standard_normal((n, n)), 12.0)
+    blot /= blot.std()
+    pig = np.clip(lit * np.stack([1 + 0.08 * blot, np.ones_like(blot), 1 - 0.08 * blot], -1), 0, 1)
+    flat = G.chroma_split(lit)
+    mottled = G.chroma_split(pig)
+    assert all(mottled[s][i] > 3 * flat[s][i] for s in G.CHROMA_SPLIT_SCALES for i in (0, 1))
+    row = G.compare_shot(pig, _skin_texture(), G.Shot("t", "x", 0.01, photo_frame=0.35))
+    assert set(row["chroma_split"]) == {"render", "photo_mean_min_max"} and "rg16" in row["chroma_split"]["render"]
