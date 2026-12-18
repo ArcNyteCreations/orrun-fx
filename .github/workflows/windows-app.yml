@@ -11,6 +11,11 @@ on:
   pull_request:
   merge_group:  # the merge queue requires "build, install and self-test" too (always built there)
   workflow_dispatch:
+    inputs:
+      publish_test_build:
+        description: "On main: also publish this build as a GitHub pre-release named test-<date>-<sha> (not a v* tag, no rc)"
+        type: boolean
+        default: false
 
 # One run per PR and one for main. On a PR a newer commit cancels the older run still going; on main a
 # running check always finishes and only a waiting one is replaced by the newer merge.
@@ -128,6 +133,8 @@ jobs:
           $r = Get-Content selftest-built.json | ConvertFrom-Json
           $r | ConvertTo-Json -Depth 5
           if (-not $r.ok) { throw "built app failed its self-test" }
+          # the frozen app must carry the compiled Rust core (sculpt and the brick stores are far too slow on the numpy twins)
+          if (-not $r.checks.native_core.result.compiled) { throw "the built app has no compiled core (orrunfx_core), it would run on numpy" }
           if ($r.version -ne "${{ steps.v.outputs.app }}") { throw "the built app says version $($r.version), not ${{ steps.v.outputs.app }}" }
       - name: Self-test again with the bundled lavapipe registered (sims' GPU kit on the CPU)
         # The runner is elevated with UAC off (runas /trustlevel can't drop it), and the Vulkan loader ignores the
@@ -316,3 +323,33 @@ jobs:
           esac
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "Orrun FX $version" --notes-file notes.md \
             "${channel[@]}" release/*
+
+  test-build:
+    # A hand-test build for the owner: the same installer the jobs above built, self-tested and installed, published
+    # as a pre-release `test-<date>-<sha>`. It is not a v* tag, so the release gate and notes do not run and no rc is cut.
+    name: publish a test pre-release
+    needs: [installer, clean-machine]
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_test_build && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write  # create the pre-release and its tag
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          pattern: orrunfx-*-setup
+          merge-multiple: true
+          path: files
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd files && sha256sum -- * > SHA256SUMS.txt && ls -l
+          tag="test-$(date -u +%Y%m%d)-${GITHUB_SHA::7}"
+          {
+            echo "Hand-test build of main at ${GITHUB_SHA::7}. Not an rc and not code-signed: SmartScreen asks once (More info, Run anyway)."
+            echo "Try-it guide: https://github.com/$GITHUB_REPOSITORY/blob/${GITHUB_SHA}/docs/TRY_IT.md"
+            echo "Check the download against SHA256SUMS.txt. Report problems as issues labelled \`test-build\`."
+          } > notes.md
+          gh release create "$tag" --target "$GITHUB_SHA" --prerelease --latest=false --title "Orrun FX test build $tag" \
+            --notes-file ../notes.md ./*
