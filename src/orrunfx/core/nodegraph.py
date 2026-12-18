@@ -1886,4 +1886,5 @@ from . import particle_nodes  # noqa: E402,F401  (forces and particle operators:
 from . import brick_nodes  # noqa: E402,F401  (registers Field Views and Field Quad Remesh: from brick stores)
 from . import sculpt_nodes  # noqa: E402,F401  (registers Character Body and Sculpt Layer)
 from . import import_nodes  # noqa: E402,F401  (registers Field Import: textured props as fields)
+from . import paint_nodes  # noqa: E402,F401  (registers Field Paint: layer stacks on surface tiles)
 from ..rig import nodes as _rig_nodes  # noqa: E402,F401  (registers the Rig and Pose node types)

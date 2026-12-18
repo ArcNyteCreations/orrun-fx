@@ -163,6 +163,7 @@ jobs:
             "$VPY" -m pip install -q -e ".[dev,zozo]"
           fi
           echo "VPY=$VPY" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/native-core  # compiled core, required (docs/plans/native-core-in-ci.md)
       - name: ZOZO contact solver (native release for this machine)
         run: |
           ZROOT=$("$VPY" -m orrunfx.solvers.cloth_zozo install --dest "$RUNNER_TEMP/zozo" | tail -n1)

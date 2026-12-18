@@ -177,3 +177,55 @@ def test_gate_fails_on_missing_rows():
     full["photo"]["fingertip_pad"] = ok_shot
     full["back_of_hand"] = {"denoised": False}
     assert any("not denoised" in b for b in G.gate_rows(full))
+
+
+def test_photo_fetch_waits_out_rate_limits(tmp_path):
+    import urllib.error
+
+    calls, slept = [], []
+
+    def fetch(url, dst):
+        calls.append(url)
+        if len(calls) < 3:
+            raise urllib.error.HTTPError(url, 429, "Too many requests", None, None)
+        return dst
+
+    got = G._fetch_patiently(fetch, "https://x/a.jpg", tmp_path / "a.jpg", log=lambda _s: None, sleep=slept.append)
+    assert got == tmp_path / "a.jpg" and len(calls) == 3 and slept == [30, 90]
+
+    def gone(url, dst):
+        raise urllib.error.HTTPError(url, 404, "Not found", None, None)
+
+    with pytest.raises(urllib.error.HTTPError):
+        G._fetch_patiently(gone, "https://x/b.jpg", tmp_path / "b.jpg", log=lambda _s: None, sleep=slept.append)
+    assert slept == [30, 90]
+
+
+def test_envelope_comes_from_skin_inside_the_roi():
+    """Crops off the skin (background, cloth, edges) must not widen or shift the envelope: a photo that is skin only
+    inside its ROI, flat grey elsewhere, still passes a patch of that skin and fails a flat render."""
+    skin = _skin_texture(1024, seed=3)
+    photo = np.full((2048, 2048, 3), 128, np.uint8)
+    roi = (0.25, 0.25, 0.75, 0.75)
+    photo[512:1536, 512:1536] = skin
+    shot = G.Shot("t", "x", 0.01, photo_frame=0.35 / 2)  # the same skin scale as the full-skin test photo
+    render = skin[100:612, 300:812].astype(np.float64) / 255.0
+    ok = G.compare_shot(render, photo, shot, roi)
+    assert ok["pass"], ok["best"]["out"]
+    assert G.in_roi(photo, roi).shape[:2] == (1024, 1024)
+    flat = np.full_like(render, render.mean((0, 1)))
+    assert not G.compare_shot(flat, photo, shot, roi)["pass"]
+
+
+def test_a_render_coarser_than_the_photo_fails():
+    photo = _skin_texture()
+    shot = G.Shot("t", "x", 0.01, photo_frame=0.35)
+    render = photo[100:612, 300:812].astype(np.float64) / 255.0
+    ok = G.compare_shot(render, photo, shot)
+    assert ok["fine_enough"] and ok["render_crop_px"] >= 0.9 * ok["best"]["crop_px"]
+    small = render[::3, ::3]  # the same skin seen with a third of the pixels
+    bad = G.compare_shot(small, photo, shot)
+    assert not bad["fine_enough"] and not bad["pass"]
+    row = {"vellus": {"pass": True}, **{s.name: {"denoised": True} for s in G.SHOTS},
+           "photo": {s.name: {**bad, "pass": False} for s in G.SHOTS}}
+    assert any("coarser than the photo" in b for b in G.gate_rows(row))

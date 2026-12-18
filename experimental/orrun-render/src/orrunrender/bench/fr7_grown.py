@@ -68,6 +68,17 @@ CHROMA_SCALES = (4, 8, 16, 32)  # a*/b* blotchiness compared at these low-pass s
 CROPS = 9  # photo crops per scale
 MIN_CROPS = 4  # a scale whose crop is too big for the grid (one centred crop: no spread to measure) is skipped (a 3 x 3 grid over the in-focus middle)
 
+# The in-focus skin of each photo, (x0, y0, x1, y1) as shares of its width and height (fingertips: the middle
+# finger's pad, not the cloth or the finger edges; back of hand: the dorsum right of the knuckle crease; close-up:
+# the sharp band). Picked by eye once by the relief-fit thread (bench/relief_fit.py ROI); envelopes come only from
+# crops inside it: over the whole photo, 6 of 9 fingertip crops held edges, background or cloth weave.
+ROI = {
+    "fingertips": (0.12, 0.33, 0.52, 0.62),
+    "light_skin_hair": (0.35, 0.33, 0.95, 0.75),
+    "skin_closeup": (0.2, 0.32, 0.95, 0.85),
+}
+CROP_MM = 6.0  # the matched skin frame: render and photo crops show this much skin (a pad holds it; 15 mm runs off)
+
 PHOTOS = {  # Wikimedia Commons (orrun-fx/characters/reference-photos.md); urls from the Commons API
     "fingertips": (
         "https://upload.wikimedia.org/wikipedia/commons/b/b3/Fingertips_macro.jpg",
@@ -98,11 +109,16 @@ class Shot:
     hair: bool = False
 
 
+# frames narrow enough that the 6 mm skin crop samples at least as finely as the photo's (fingertip photo ~72 px/mm;
+# at 22 mm and 768 px the crop was 210 px against the photo's 432, and coarse sampling alone lifts coherence
+# 0.56 -> 0.73 on a CPU relief patch). photo_frame keeps each photo's old physical scale (0.5 of the short side
+# was the 30 mm and 10 mm frames).
 SHOTS = (
-    Shot("back_of_hand", "light_skin_hair", 0.030, 0.5, hair=True),
-    Shot("fingertip_pad", "fingertips", 0.022, ridges=True),
-    Shot("skin_closeup", "skin_closeup", 0.010, 0.5, hair=True),
+    Shot("back_of_hand", "light_skin_hair", 0.012, 0.2, hair=True),
+    Shot("fingertip_pad", "fingertips", 0.009, ridges=True),
+    Shot("skin_closeup", "skin_closeup", 0.008, 0.4, hair=True),
 )
+FINE_ENOUGH = 0.9  # the render crop must have at least this share of the matched photo crop's pixels across
 
 
 # -- the photo envelope ---------------------------------------------------------------------------------------------
@@ -199,32 +215,47 @@ def ridge_period_px(photo: np.ndarray, region: float = 0.4) -> float:
     return float(n / k[sel][i])
 
 
-def compare_shot(render: np.ndarray, photo: np.ndarray, shot: Shot) -> dict:
-    """The render's centre crop against the photo envelope at each scale; the best scale (fewest statistics out,
-    then the smallest total miss) counts."""
+def in_roi(photo: np.ndarray, roi: tuple | None) -> np.ndarray:
+    """The photo's in-focus skin (``ROI``), or all of it."""
+    if roi is None:
+        return photo
+    h, w = photo.shape[:2]
+    return photo[int(roi[1] * h) : int(roi[3] * h), int(roi[0] * w) : int(roi[2] * w)]
+
+
+def render_crop(render: np.ndarray, shot: Shot) -> np.ndarray:
+    """The render's centre square showing ``CROP_MM`` of skin (the camera aims at the shot's skin)."""
     h, w = render.shape[:2]
-    rc = int(min(h, w) * 0.7)
-    r_crop = render[(h - rc) // 2 : (h + rc) // 2, (w - rc) // 2 : (w + rc) // 2]
+    rc = int(min(h, w) * min(CROP_MM / (shot.frame * 1e3), 1.0))
+    return render[(h - rc) // 2 : (h + rc) // 2, (w - rc) // 2 : (w + rc) // 2]
+
+
+def compare_shot(render: np.ndarray, photo: np.ndarray, shot: Shot, roi: tuple | None = None) -> dict:
+    """The render's ``CROP_MM`` skin crop against the envelope of photo crops inside ``roi`` at each scale; the best
+    scale (fewest statistics out, then the smallest total miss) counts."""
+    r_crop = render_crop(render, shot)
     rs = stats(r_crop)
     mean_lab = [round(float(x), 2) for x in LG.measure(r_crop)["mean_lab"]]  # reported, not gated (no grey card)
-    short = min(photo.shape[:2])
+    short = min(photo.shape[:2])  # photo_frame is a share of the whole photo's short side
+    skin = in_roi(photo, roi)
+    share = min(CROP_MM / (shot.frame * 1e3), 1.0)
     if shot.ridges:
         try:
-            period = ridge_period_px(photo)
+            period = ridge_period_px(skin, region=0.9)
         except ValueError as e:
             return {"render": {k: round(v, 4) for k, v in rs.items()}, "error": str(e), "pass": False}
         mm_px = RIDGE_MM / period
-        nominal = shot.frame * 0.7 * 1e3 / mm_px  # the render crop's width in photo px
+        nominal = shot.frame * share * 1e3 / mm_px  # the render crop's width in photo px
         scales, base = RIDGE_SWEEP, {"ridge_period_px": round(period, 2), "photo_mm_per_px": round(mm_px, 5)}
     else:
-        nominal = short * shot.photo_frame * 0.7
+        nominal = short * shot.photo_frame * share
         scales, base = SWEEP, {}
     rows = []
     for s in scales:
         side = int(round(nominal * s))
         if side < 64:
             continue
-        crops = photo_crops(photo, side)
+        crops = photo_crops(skin, side, region=1.0 if roi is not None else 0.7)
         if len(crops) < MIN_CROPS:  # a crop too big for the grid: the envelope would be the floors alone
             continue
         env = envelope([stats(c) for c in crops])
@@ -233,7 +264,7 @@ def compare_shot(render: np.ndarray, photo: np.ndarray, shot: Shot) -> dict:
         rows.append(
             {
                 "scale": s,
-                "crop_px": int(min(side, short)),
+                "crop_px": int(min(side, *skin.shape[:2])),
                 "crops": len(crops),
                 "out": out,
                 "miss": round(float(miss), 4),
@@ -242,13 +273,17 @@ def compare_shot(render: np.ndarray, photo: np.ndarray, shot: Shot) -> dict:
     if not rows:
         return {**base, "error": "photo too small for every scale", "pass": False}
     best = min(rows, key=lambda r: (len(r["out"]), r["miss"]))
+    # a render sampled coarser than the photo reads smoother and more ordered than it is: not a fair comparison
+    fine = r_crop.shape[0] >= FINE_ENOUGH * best["crop_px"]
     return {
         **base,
         "render": {k: round(v, 4) for k, v in rs.items()},
         "mean_lab": mean_lab,
+        "render_crop_px": int(r_crop.shape[0]),
+        "fine_enough": bool(fine),
         "best": best,
         "scales": [{"scale": r["scale"], "out": len(r["out"]), "miss": r["miss"]} for r in rows],
-        "pass": not best["out"],
+        "pass": not best["out"] and fine,
     }
 
 
@@ -657,12 +692,14 @@ def render_shots(
                 if shot.hair and strands is not None:
                     s.add_strands(strands)
             t = time.time()
-            r = FilmRenderer(s)
+            # guides from the film samples' own first hits: the separate first-hit pass lost the device on Windows
+            # (VK_ERROR_DEVICE_LOST, run 50234396264)
+            r = FilmRenderer(s, guides=True)
             try:
                 r.render(spp, seed=1, chunk=chunk)
                 img = np.asarray(r.image("srgb"), np.float64)
                 try:
-                    den = np.asarray(r.denoised("srgb", guide_spp=min(spp, 64)), np.float64)
+                    den = np.asarray(r.denoised("srgb"), np.float64)
                 except Exception as e:  # noqa: BLE001 - no denoiser: the raw shot is measured
                     log(f"fr7 grown {shot.name}: denoise failed: {type(e).__name__}: {e}")
                     den = None
@@ -736,15 +773,13 @@ def compare(out: Path, photos: dict[str, np.ndarray], log=print) -> dict:
             continue
         img = to_display(np.load(f).astype(np.float64))
         ph = photos[shot.photo]
-        row = compare_shot(np.clip(img, 0, 1), ph, shot)
+        row = compare_shot(np.clip(img, 0, 1), ph, shot, ROI.get(shot.photo))
         if "best" in row:
-            h, w = img.shape[:2]
-            rc = int(min(h, w) * 0.7)
-            crop = np.clip(img[(h - rc) // 2 : (h + rc) // 2, (w - rc) // 2 : (w + rc) // 2], 0, 1)
+            crop = np.clip(render_crop(img, shot), 0, 1)
             Image.fromarray((crop * 255 + 0.5).astype(np.uint8)).resize((512, 512), Image.LANCZOS).save(
                 out / f"{shot.name}-crop.png"
             )
-            c = photo_crops(ph, row["best"]["crop_px"], n=1)[0]
+            c = photo_crops(in_roi(ph, ROI.get(shot.photo)), row["best"]["crop_px"], n=1)[0]
             Image.fromarray(np.asarray(c, np.uint8)).resize((512, 512), Image.LANCZOS).save(
                 out / f"{shot.name}-photo.png"
             )
@@ -756,6 +791,26 @@ def compare(out: Path, photos: dict[str, np.ndarray], log=print) -> dict:
     return rows
 
 
+def _fetch_patiently(fetch, url: str, dst: Path, log=print, waits=(30, 90, 240), sleep=None) -> Path:
+    """``fetch`` again after a pause when the host rate-limits (Wikimedia answers 429 to back-to-back downloads; run
+    50365211256 lost one photo so), honouring Retry-After up to 5 minutes. A cached file is never re-fetched."""
+    import time
+    import urllib.error
+
+    sleep = sleep or time.sleep
+    for i in range(len(waits) + 1):
+        try:
+            return fetch(url, dst)
+        except urllib.error.HTTPError as e:
+            if e.code not in (429, 503) or i == len(waits):
+                raise
+            ra = e.headers.get("Retry-After") if e.headers is not None else None
+            wait = min(float(ra), 300.0) if ra and str(ra).isdigit() else waits[i]
+            log(f"fr7 grown: {Path(url).name}: HTTP {e.code}, retry in {wait:.0f} s")
+            sleep(wait)
+    raise AssertionError("unreachable")
+
+
 def load_photos(fetch, cache: Path, log=print) -> dict[str, np.ndarray]:
     """The reference photos as uint8 arrays (``fetch(url, path)`` downloads once into ``cache``); a photo that won't
     download is left out (its shot then fails)."""
@@ -764,7 +819,7 @@ def load_photos(fetch, cache: Path, log=print) -> dict[str, np.ndarray]:
     got = {}
     for name, (url, _credit) in PHOTOS.items():
         try:
-            p = fetch(url, cache / Path(url).name)
+            p = _fetch_patiently(fetch, url, cache / Path(url).name, log)
             got[name] = np.asarray(Image.open(p).convert("RGB"), np.uint8)
         except Exception as e:  # noqa: BLE001 - reported as the shot's error
             log(f"fr7 grown: photo {name}: {type(e).__name__}: {e}")
@@ -825,6 +880,11 @@ def gate_rows(row) -> list[str]:
         r = (row.get("photo") or {}).get(shot.name)
         if not isinstance(r, dict):
             bad.append(f"finger grown {shot.name}: no comparison")
+        elif r.get("fine_enough") is False:
+            bad.append(
+                f"finger grown {shot.name}: render crop {r.get('render_crop_px')} px is coarser than the photo's "
+                f"{(r.get('best') or {}).get('crop_px')} px (narrow the frame or raise FR7_GROWN_PX)"
+            )
         elif not r.get("pass"):
             out = (r.get("best") or {}).get("out")
             bad.append(

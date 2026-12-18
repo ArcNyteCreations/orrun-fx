@@ -1,4 +1,5 @@
 # Handoff: taking over Orrun FX work (Dec 13 to Thursday Dec 17, 2026)
+> **Current state: read [START_HERE.md](START_HERE.md) and [STATE.md](STATE.md) first (2026-12-18). This README is Dec 13 history.**
 
 This folder is for a collaborator who drives Orrun FX with **their own** Claude account while the owner (Tora,
 GitHub `ToraEch`) waits for a usage reset on Thursday. Until now the work ran as many parallel Claude Code

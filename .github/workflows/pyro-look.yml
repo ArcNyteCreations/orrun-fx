@@ -148,6 +148,7 @@ jobs:
             "$VPY" -m pip install -q -e .
           fi
           echo "VPY=$VPY" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/native-core  # compiled core, required (docs/plans/native-core-in-ci.md)
       - name: Find Blender
         run: |
           BL=$(command -v blender || true)
