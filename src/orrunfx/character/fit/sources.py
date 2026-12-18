@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-USES = ("fit", "validation", "literature")
+USES = ("fit", "validation", "literature", "judgement")
 
 
 @dataclass(frozen=True)
@@ -60,6 +60,6 @@ SOURCES = {s.key: s for s in (
            "published values", "", "literature"),
     Source("adult_anatomy", "General adult anatomy and dermatology texts (thicknesses, sizes)", "published values",
            "", "literature", "a value quoted from textbooks, no single measured set"),
-    Source("judges", "Set by eye in a judge or owner look round", "n/a", "", "validation",
+    Source("judges", "Set by eye in a judge or owner look round", "n/a", "", "judgement",
            "not data: a value awaiting a fit (data-fitted-humans plan, D1/D2)"),
 )}

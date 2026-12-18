@@ -3,6 +3,7 @@
 
 import dataclasses
 import json
+import time
 
 import numpy as np
 import pytest
@@ -92,7 +93,11 @@ def test_fitted_files_match_the_code(tmp_path):
 
 
 def test_nist_skin_gate():
+    from orrunfx_testing import assert_fast
+
+    t = time.perf_counter()
     r = gates.nist_skin()
+    assert_fast(time.perf_counter() - t, 60.0, "the NIST gate")  # plan A2: all CPU gates within 15 min
     assert r.passed, r.summary
     assert r.numbers["people"] == 100
 

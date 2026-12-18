@@ -68,7 +68,7 @@ without an owner card.
 
 | Phase | Work | Cost | Gate |
 |---|---|---|---|
-| D0 Fit harness + gate board | `orrunfx.character.fit`: Params (bounded, logged), Target, loss, optimizers (least squares for smooth, CMA-ES for noisy ≤30 params); params files `data/fitted/*.json` with provenance; CI job "fit-gates" (CPU) runs every gate, prints a board. Fold in NIST skin gate and `look_gate` (PR 453) | 1.5 | Board lists every hand constant: fitted, measured or marked "unfitted" with no silent ones |
+| D0 Fit harness + gate board | `orrunfx.character.fit`: Params (bounded, logged), residual or loss callables, optimizers (least squares for smooth, CMA-ES for noisy ≤30 params); params files `data/fitted/*.json` with provenance; CPU gates run with the character tests in CI and print a board. NIST skin gate on CPU; `look_gate` (GPU, FR7 job) listed on the board | 1.5 | Board lists every hand constant: fitted, measured or marked "unfitted" with no silent ones |
 | D1 Layer fits, no render | Relief/pore/ridge/wrinkle params fitted on the brick height field to octave spectra and orientation of photo crops (scale from ridge period 0.47 mm); colour-variation maps (melanin, blood) fitted so the skin model's chroma statistics match the photos; nail size to Jung 2015, curvature to Murdan; replace hand-set multipliers | 2 | Fit on 2 photos, gate on the held-out 3rd (rotate) and on literature ranges (ridge period, Ra); NIST dE ≤ 1 (now 0.76); nail within published SD |
 | D2 Posed shape | Finish bone fits in USC poses 2-12 (per-bone NCC search already planned), pose-corrective displacement in bone-local coords as a function of joint angles (mean only, 4 people), knuckle and crease bulge from data | 3-4 | Leave-one-subject-out median surface error ≤ 0.6 mm (scan spread), p95 ≤ 2 mm; knuckle prominence in a fist ≥ 1.2 mm (now 0.1-0.3; bench target 1.5); Greiner girths within 1 SD |
 | D3 Differentiable render slice | `[Differentiable]` on the skin film material + layered SSS walk for fixed geometry; SlangPy backward pass; check gradients vs finite differences and Mitsuba 3 on a capsule; first uses: fit away the known ~+2 L render-vs-model bias, fit edge translucency/redness to photo statistics | 3-4 | Gradient error ≤ 5% vs finite differences of our own renderer (Mitsuba 3 only as a sanity check of the forward value, not gradients); render-vs-model dE ≤ 1 on lavapipe capsule |
@@ -123,15 +123,18 @@ renderer, `look_gate` (absorbed into D0), the FR7 finger gate (the finger-gate t
 Branch `claude/project-thread-vg4kmm`, on the finger-gate branch (8z4ecl, on PR 453); its PR opens after those.
 
 - `src/orrunfx/character/fit/`: `optimize` (bounded params, log scale, least squares, own CMA-ES), `sources`,
-  `catalogue` (76 constants: 5 fitted, 27 literature, 44 judged, 0 unfitted; 5 inline gaps listed),
+  `catalogue` (85 constants of the skin, nail, relief, region, grown-hand and posing modules: 5 fitted,
+  27 literature, 53 judged, 0 unfitted; 5 inline gaps listed; "judged" means set by eye, awaiting D1/D2),
   `fitted` (JSON files with provenance, checked against the code), `gates`, board CLI. Docs
   `docs/characters/FITTING.md`.
 - `skin_maps.generate`'s region multipliers moved into `REGION_LOOK` (same values, same order: generator output
-  bit-identical on the founder, 22,483 points x 9 channels).
-- Gates on CPU in CI: `catalogue`, `fitted_files`, `nist_skin` (100 NIST forearms through the harness in ~3 s:
+  bit-identical on the founder, 22,483 points x 9 channels, checked once with a before/after script, not kept).
+- Gates on CPU, run in CI by `tests/character/test_fit.py` (no separate job): `catalogue`, `fitted_files`, `nist_skin` (100 NIST forearms through the harness in ~3 s:
   melanin, eumelanin and blood free per person, the constants held: dE mean 0.75, p90 1.47, max 4.7 on the darkest.
   Leads for D1: eumelanin ends on a bound for 27 people, blood for 10; DERMIS_SCATTER 0.9 scores better (0.68)
   than the shipped 1.21, so it is only weakly held; a change to the shared model needs an owner card).
+- `look_gate` stays where it is (orrun-render, run by the FR7 GPU job; `orrunfx` may not import the renderer):
+  the board lists it as a GPU gate.
 - Not in D0: refactoring the inline relief and surface-optics numbers (listed as gaps, D1 moves them while
   fitting them); the head scan constants (skin-detail thread adds them after its PR); a separate CI job (the gates
   run with the character tests, so no extra CI round).
