@@ -44,7 +44,7 @@ jobs:
       - name: Build the wheel
         run: python -m pip install "maturin>=1.9,<2" && maturin build --release --locked -m native/orrunfx-core/Cargo.toml -o dist-native
       - name: Import check
-        run: python -m pip install --no-index --find-links dist-native orrunfx-core && python -I -c "import orrunfx_core; print(orrunfx_core.__version__)"
+        run: python -m pip install numpy && python -m pip install --no-index --find-links dist-native orrunfx-core && python -I -c "import orrunfx_core; print(orrunfx_core.__version__)"
       - name: Publish as release core-wheel-<tree hash>
         env:
           GH_TOKEN: ${{ github.token }}
