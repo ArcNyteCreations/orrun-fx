@@ -148,6 +148,7 @@ jobs:
           else
             echo "::warning::bpy did not install: no Cycles reference this run"
           fi
+      - uses: ./.github/actions/native-core  # compiled core, required (docs/plans/native-core-in-ci.md)
       - name: Hero test
         env:
           SPLATS: ${{ inputs.splats || '600000' }}  # an input as env, never pasted into the script (SEC-19)
