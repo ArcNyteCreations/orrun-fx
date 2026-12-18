@@ -49,7 +49,34 @@ claude mcp add orrun-fx -- "%LOCALAPPDATA%\Programs\orrun-fx\orrunfx-mcp.exe" --
 ```
 
 **Hermes (local models).** `orrunfx-skill mcp-config --hermes --code-mode` prints the block for `mcp_servers:` in
-`%LOCALAPPDATA%\hermes\config.yaml`; then `hermes gateway restart`.
+`%LOCALAPPDATA%\hermes\config.yaml`; then `hermes gateway restart`. See "A local model" below for the model side.
+
+## A local model (no API key, no cost per call)
+
+A model on your own GPU can drive Orrun FX the same way. Tested setup: Qwen 4 35B-A3B in llama.cpp on a 4090,
+with Hermes Agent as the chat app.
+
+1. **Serve the model** with llama.cpp's `llama-server` (any OpenAI-compatible server works: LM Studio, Ollama,
+   vLLM):
+
+   ```
+   llama-server -m D:\models\Qwen-35B-A3B-Q4_K_M.gguf --mmproj D:\models\mmproj-F16.gguf -c 65536 -ngl 99 --jinja --port 8080
+   ```
+
+   - `--jinja` turns on tool calls. Without it the model cannot call Orrun's tools.
+   - `--mmproj` (the model's vision file, from the same download page as the model) lets it see the pictures
+     `scene_image` returns. Without it the AI still works but is blind, so it cannot check its own work.
+   - `-c 65536` is the context. Code mode fits easily in 16k. Classic mode's full tool list alone is about 98k tokens,
+     so use code mode with local models.
+2. **Point Hermes at it** (its model settings: base URL `http://127.0.0.1:8080/v1`, any API key text) and add the
+   Orrun block from `orrunfx-skill mcp-config --hermes --code-mode`. If the model's chat template rejects
+   `reasoning_effort: medium`, set Hermes' reasoning effort to `low` or `high`.
+3. Start Orrun FX and ask, as above.
+
+**The benchmark** (code mode against classic, graded by pictures) also runs on this server, with no API key:
+`python tests/agent/vision_eval.py --backend local --base-url http://127.0.0.1:8080/v1 --mode both --tasks all`.
+In CI it is the `agent-bench` workflow on the Obelisk runner: it uses your running `llama-server`, or starts one
+from its `server_cmd` input, and waits for the GPU lock behind other GPU jobs.
 
 ## 3. Open the app, then ask
 

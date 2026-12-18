@@ -159,6 +159,12 @@ Total about 5.5-6 agent days. A0 and A1 can start any time after rc.1 work frees
   (Python-2.0.1 added to the allowed list).
 - Bench: `vision_eval.py --mode classic|code|both` counts turns, tool calls and input tokens per mode; new
   modelling tasks `hull`, `sculpt`, `network` (graded with two still views). Workflow `agent-bench`
-  (workflow_dispatch, hosted CPU runner, needs the `ANTHROPIC_API_KEY` secret). Not covered yet: the plan's cryo
-  pod, dressing, paint and render tasks, and Qwen through Hermes (Obelisk); acceptance 8 waits for these runs.
+  (workflow_dispatch). Not covered yet: the plan's cryo pod, dressing, paint and render tasks; acceptance 8
+  waits for the runs.
+- Owner 2026-12-18: no Anthropic API key, so the bench runs on a local model. `vision_eval.py --backend local`
+  (tests/agent/local_llm.py) speaks to an OpenAI-compatible server (llama-server with Qwen) for both the agent and
+  the grader, stdlib only; a server without a vision projector is detected and the run is marked "blind". Workflow
+  `agent-bench` now runs on Obelisk only (`local-gpu`), takes the PC GPU lock (waits up to 4 h behind other GPU
+  jobs), uses the running llama-server or starts one from its `server_cmd` input. The Claude column needs a key
+  later (`--backend anthropic`); Hermes-driven runs are replaced by this direct loop (same model, same MCP server).
 

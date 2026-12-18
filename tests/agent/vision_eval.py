@@ -3,6 +3,11 @@
 
     ANTHROPIC_API_KEY=... python tests/agent/vision_eval.py --out vision-report [--tasks gate,fix]
     ANTHROPIC_API_KEY=... python tests/agent/vision_eval.py --mode both --tasks all --out bench   # code-mode bench
+    python tests/agent/vision_eval.py --backend local --base-url http://127.0.0.1:8080/v1 --mode both --tasks all
+
+``--backend local`` runs agent and grader on a local model behind an OpenAI-compatible server (llama.cpp's
+llama-server with Qwen, LM Studio, vLLM, Ollama): no API key (tests/agent/local_llm.py). With no vision projector
+the model works and grades without pictures, and the report says so.
 
 ``--mode`` picks the MCP surface: ``classic`` (one tool per command, the tool groups below), ``code`` (code mode:
 search_api, api_docs, run_script, undo; docs/plans/ai-code-mode.md) or ``both`` (each task in each mode, with a
@@ -29,9 +34,13 @@ import argparse
 import asyncio
 import base64
 import json
+import os
 import sys
 import time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from local_llm import json_from_text as _json_from_text  # noqa: E402
 
 MODEL = "claude-opus-5-5"
 GROUPS = ["scene", "nodes", "cloth", "run", "history", "images"]
@@ -297,9 +306,11 @@ def grade(create, name: str, engine, report: str, workdir: Path, looked: int | N
                  "\n\nScore 0-10 how well the pictures show the task done; say whether the goal is visible and whether "
                  "the report matches what the pictures show."}]}])  # fmt: skip
         text = next((b.text for b in g.content if b.type == "text"), "")
-        try:
-            verdict = json.loads(text)
-        except ValueError:
+        got = _json_from_text(text)
+        if isinstance(got, dict):  # a local grader may leave keys out: keep the safe defaults for those
+            verdict = {**verdict, "notes": "", **got}
+            verdict["score"] = int(verdict.get("score") or 0)
+        else:
             verdict["notes"] = f"grader gave no JSON: {text[:300]}"
     findings = []
     if not ok:
@@ -324,16 +335,29 @@ def main(argv=None) -> int:
     ap.add_argument("--grade-scene", metavar="SCENE",
                     help="grade a scene another agent (Hermes) built for --tasks NAME, instead of running Claude on it")
     ap.add_argument("--agent-report", default="", help="with --grade-scene: the other agent's final report text")
+    ap.add_argument("--backend", choices=("anthropic", "local"), default=os.environ.get("ORRUNFX_LLM_BACKEND", "anthropic"),
+                    help="anthropic (needs ANTHROPIC_API_KEY) or local: an OpenAI-compatible server such as llama-server")
+    ap.add_argument("--base-url", default=os.environ.get("ORRUNFX_LLM_URL", "http://127.0.0.1:8080/v1"),
+                    help="with --backend local: the server's /v1 address")
+    ap.add_argument("--model", default=os.environ.get("ORRUNFX_LLM_MODEL", ""),
+                    help="with --backend local: model id (default: the first the server lists)")
     a = ap.parse_args(argv)
     if a.tasks == "all":
         a.tasks = ",".join(TASKS)
-    import anthropic
+    global MODEL
+    if a.backend == "local":
+        from local_llm import LocalModel
 
-    client = anthropic.Anthropic()
+        create = LocalModel(a.base_url, a.model)
+        MODEL = f"{create.model} (local, {a.base_url})"
+    else:
+        import anthropic
 
-    def create(**kw):
-        # if a request is declined, let the API retry it on a fallback model
-        return client.beta.messages.create(betas=["server-side-fallback-2026-07-01"], fallbacks="default", **kw)
+        client = anthropic.Anthropic()
+
+        def create(**kw):
+            # if a request is declined, let the API retry it on a fallback model
+            return client.beta.messages.create(betas=["server-side-fallback-2026-07-01"], fallbacks="default", **kw)
 
     out = Path(a.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -355,6 +379,9 @@ def main(argv=None) -> int:
                 work = out / m if len(modes) > 1 else out  # both modes: each its own pictures
                 work.mkdir(exist_ok=True)
                 results.append(asyncio.run(run_task(create, n, a.turns, work, mode=m)))
+    if getattr(create, "vision", True) is False:
+        for r in results:
+            r["findings"].append("the local model has no vision: it worked and was graded without pictures")
     summary = {"model": MODEL, "seconds": round(time.time() - t, 1), "tasks": results,
                "passed": sum(r["passed"] for r in results), "total": len(results),
                "modes": compare(results)}  # fmt: skip
