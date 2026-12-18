@@ -183,7 +183,7 @@ class RenderCommands:
             from .snapshot import snapshot
 
             if blur > 0.0 and self.sim is not None:
-                snaps[int(self.sim.frame)] = snapshot(self, full=True)
+                snaps[int(self.sim.frame)] = snapshot(self, full=True)  # ty: ignore[invalid-argument-type] - a mixin of Engine
 
         for i, f in enumerate(todo or [None]):
             if f is not None:
