@@ -20,7 +20,7 @@ Exit code 1 when a gate fails. The gates also run in CI (`tests/character/test_f
 |---|---|
 | `catalogue` | every upper-case constant in the look modules (`catalogue.MODULES`) is listed with a status and a known source, or named in `NOT_LOOK`; `skin_maps.generate`'s region layer has no inline numbers |
 | `fitted_files` | each value in `data/fitted/*.json` is what the code holds |
-| `nist_skin` | the skin model, fitted per person to the 100 NIST forearm spectra: CIEDE2000 mean ≤ 1.0, p90 ≤ 1.5, spectral rms ≤ 0.01 |
+| `nist_skin` | the skin model, fitted per person to the 100 NIST forearm spectra: CIEDE2000 mean ≤ 1.0, p90 ≤ 1.6, spectral rms ≤ 0.01 (melanin, eumelanin, blood free; the model's constants held, so a wrong `EPIDERMIS_MUSP` fails) |
 
 GPU gates (FR7 grown finger vs the Commons photos, renderer skin walk vs the model) run in their own jobs and
 are only listed.

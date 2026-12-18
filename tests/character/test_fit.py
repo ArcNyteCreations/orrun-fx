@@ -107,3 +107,15 @@ def test_board_prints_and_writes_json(tmp_path, capsys, monkeypatch):
     board = json.loads((tmp_path / "board.json").read_text())
     assert {g["name"] for g in board["gates"]} == set(gates.GATES)
     assert len(board["constants"]) == len(cat.catalogue()) and board["gaps"]
+
+
+def test_nist_skin_gate_catches_a_wrong_skin_constant(monkeypatch):
+    from splatchar.family import skin_optics as so
+
+    monkeypatch.setattr(so, "EPIDERMIS_MUSP", 5000.0)  # the published low end, 50 /cm, instead of the fitted 110
+    so._absorbers.cache_clear()
+    try:
+        assert not gates.nist_skin().passed
+    finally:
+        monkeypatch.undo()
+        so._absorbers.cache_clear()

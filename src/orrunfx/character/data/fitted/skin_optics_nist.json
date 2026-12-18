@@ -9,5 +9,5 @@
     "splatchar.family.skin_optics:EPIDERMIS_MUSP": 11000.0,
     "splatchar.family.skin_optics:DERMIS_SCATTER": 1.21
   },
-  "result": {"nist_mean_delta_e": 0.76}
+  "result": {"nist_mean_delta_e": 0.76, "gate_mean_delta_e_2026_12_18": 0.75}
 }

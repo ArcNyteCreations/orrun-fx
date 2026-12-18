@@ -38,10 +38,11 @@ EXTERNAL = (
     ("skin_gate", "renderer skin walk vs the display model (C1 dE)", "orrunrender.bench.skin_gate on the GPU runner"),
 )
 
-# NIST gate limits: per-person fits with the shipped constants (2026-12-18: mean 0.66, p90 1.20, max 4.6 on the
-# darkest forearms, rms 0.0069), with margin
+# NIST gate limits: per-person fits with the shipped constants (2026-12-18: mean 0.75, p90 1.47, max 4.7 on the
+# darkest forearms, rms 0.0078), with margin. Sensitivity: EPIDERMIS_MUSP 50 /cm (published low end) gives mean
+# 2.1 and fails; DERMIS_SCATTER is only weakly held (1.6 fails on p90, 0.9 scores 0.68: a refit lead for D1).
 NIST_MEAN_DE = 1.0
-NIST_P90_DE = 1.5
+NIST_P90_DE = 1.6
 NIST_MEAN_RMS = 0.01
 SURFACE_REFLECTION = 0.035  # the NIST port sees the skin's specular reflection too (skin_optics docstring)
 
@@ -54,8 +55,9 @@ def nist_spectra() -> tuple[np.ndarray, np.ndarray]:
 
 
 def nist_skin(people: int | None = None) -> GateResult:
-    """Fit each NIST forearm's melanin, eumelanin, blood and scatter with the shipped skin model; CIEDE2000 of the
-    fitted colour against the measured one, and the spectral rms."""
+    """Fit each NIST forearm's melanin, eumelanin and blood with the shipped skin model (scatter and epidermis held
+    at their defaults, as in the fit that set ``EPIDERMIS_MUSP`` and ``DERMIS_SCATTER``, so a wrong constant shows
+    here); CIEDE2000 of the fitted colour against the measured one, and the spectral rms."""
     from splatchar.family import skin_optics as so
 
     nm, refl = nist_spectra()
@@ -67,10 +69,10 @@ def nist_skin(people: int | None = None) -> GateResult:
     des, rms, bounds = [], [], {}
     for target in refl[: people or len(refl)]:
         params = [Param("melanin", 0.05, 0.005, 0.5, log=True), Param("eumelanin", 0.6, 0.0, 1.0),
-                  Param("blood", 0.02, 0.0005, 0.1, log=True), Param("scatter", 1.0, 0.25, 4.0, log=True)]
+                  Param("blood", 0.02, 0.0005, 0.1, log=True)]
 
         def model(v):
-            s = so.Skin(melanin=v["melanin"], eumelanin=v["eumelanin"], blood=v["blood"], scatter=v["scatter"])
+            s = so.Skin(melanin=v["melanin"], eumelanin=v["eumelanin"], blood=v["blood"])  # scatter 1: the constant
             return np.interp(nm, wl, so.reflectance(s)[0] + SURFACE_REFLECTION)
 
         r = fit(params, residuals=lambda v, t=target: model(v) - t, max_evals=200)
