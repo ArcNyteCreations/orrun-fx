@@ -48,7 +48,7 @@ What is missing:
 **Why Python, not JS:** our command layer is Python, models write bpy-style Python well, and a human can run the
 same script in the app's own Python unchanged.
 
-## Pick (owner briefed in the thread; asks for a yes on the sandbox)
+## Pick (owner chose Monty on 2026-12-18)
 
 - **Sandbox: Monty.** Scripts run in Monty; the only host functions are our commands (plus `look()` and `log()`).
   The script cannot touch files, env, network or Python internals by construction, which a CPython `exec` with
