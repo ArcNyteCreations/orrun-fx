@@ -149,12 +149,18 @@ def main(out: Path) -> int:
         if e.field(node) is None:  # a cook error would leave the last shot's field on screen
             st = e.get_node_status().get("nodes", {}).get(node, {})
             raise RuntimeError(f"{node} does not cook: {st.get('error') or st}")
+        before = vp.traced_field()
         e.set_node_flag(node, "display", True)
         win._refresh_scene()
-        t0 = time.perf_counter()
-        while vp.traced_field() is None and time.perf_counter() - t0 < 900:
+        t0 = time.perf_counter()  # wait for this node's field (the last shot's stays on screen until it cooks)
+        def shown(f) -> bool:
+            return f is not None and f is not before and getattr(f, "node", node) == node
+
+        while not shown(vp.traced_field()) and time.perf_counter() - t0 < 900:
             pump(0.5)
         live = vp.traced_field()
+        if not shown(live):
+            raise RuntimeError(f"the viewport never showed {node}")
         lo, hi = np.asarray(live.lo), np.asarray(live.hi)
         cam = vp.camera
         cam.target = 0.5 * (lo + hi)

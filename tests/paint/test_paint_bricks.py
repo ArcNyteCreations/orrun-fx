@@ -211,3 +211,15 @@ def test_bad_grooves_and_paint_values_are_refused(sphere):
     ly = Layer("p", channels={"roughness": {"value": 1.0}}, masks=[Mask("paint", values=np.ones(10))])
     with pytest.raises(S.StackError):
         S.evaluate(s, [ly])
+
+
+def test_final_renders_take_the_painted_tiles(vk):
+    from orrunfx.core.commands import Engine
+    from orrunfx.render.orrun import shot_from_engine
+
+    e = Engine()
+    e.create_node("field_box", "crate", {"size": [0.05, 0.05, 0.05]})
+    e.paint_smart_material("crate", "brushed_aluminium")
+    e.set_node_flag("crate_paint", "display", True)
+    (f,) = shot_from_engine(e).fields
+    assert f.parts and f.store is None  # its own tiles (colour, aniso), not a fresh untextured bake
