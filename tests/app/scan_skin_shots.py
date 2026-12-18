@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Scan Skin Import in the app on a PC GPU (not collected by pytest): slang-render.yml with
 cmd=tests/app/scan_skin_shots.py, target obelisk (gpu 4090; the owner's Marcus and 3D Scan Store copies are there),
-app=true. Env SCAN_ASSET = lee | marcus | scanstore (one per run), SCAN_CELL (mm, default 0.2).
+app=true. Env SCAN_ASSET = comma list of lee | marcus | scanstore (default all three), SCAN_SPP, SCAN_CELL (mm,
+default 0.2).
 
 The app's own commands build each scene (``field_import_scan``, ``field_skin_adjust``: the same calls File > Import
 Scanned Skin and an agent make), and the final render path (``render.orrun``: shot_from_engine, build_scene,
@@ -77,37 +78,29 @@ def render(e, node: str, out: Path, name: str, spp: int, size: int = 1000) -> np
     return _rgb(QImage(str(png)))
 
 
-def main(out: Path) -> int:
-    out.mkdir(parents=True, exist_ok=True)
-    from PySide6.QtWidgets import QApplication
-
-    QApplication.instance() or QApplication([])
+def one_asset(asset: str, out: Path, spp: int) -> int:
     from orrunfx.core.commands import Engine
+    from orrunfx.core.import_nodes import store_of
 
     from textures_shots import _log_shot, _save
 
-    asset = os.environ.get("SCAN_ASSET", "lee")
-    spp = int(os.environ.get("SCAN_SPP", "256"))
     rep: dict = {"asset": asset}
     gltf, scale = scan_file(asset)
-    step(f"scan file {gltf}")
+    step(f"{asset}: scan file {gltf}")
     e = Engine()
     t0 = time.perf_counter()
     r = e.field_import_scan(str(gltf), scale=scale, cell=float(os.environ.get("SCAN_CELL", "0.2")), face=True)
     rep["import_s"] = round(time.perf_counter() - t0, 1)
     rep["import"] = r
-    from orrunfx.core.import_nodes import store_of
-
     rep["scan_info"] = {k: v for k, v in (getattr(store_of(e.field(r["node"])), "scan_info", {}) or {}).items()
                         if k != "eye_c"}
-    step(f"imported in {rep['import_s']} s: {json.dumps(rep['scan_info'])}")
+    step(f"{asset}: imported in {rep['import_s']} s: {json.dumps(rep['scan_info'])}")
     panels, failed = [], 0
     for label, kw in VARIANTS:
         node = r["node"]
         if kw:
-            a = e.field_skin_adjust(node, **kw)
-            node = a["node"]
-        step(f"render {label}")
+            node = e.field_skin_adjust(node, **kw)["node"]
+        step(f"{asset}: render {label}")
         try:
             t1 = time.perf_counter()
             img = render(e, node, out, f"{asset}_{label.split()[0]}", spp)
@@ -115,7 +108,7 @@ def main(out: Path) -> int:
             panels.append((label, img))
         except Exception as ex:  # noqa: BLE001 - a failed render is reported, the others still run
             failed += 1
-            print(f"SCAN_FAIL {label}: {type(ex).__name__}: {ex}", flush=True)
+            print(f"SCAN_FAIL {asset} {label}: {type(ex).__name__}: {ex}", flush=True)
         if kw:
             e.undo()
     if panels:
@@ -126,6 +119,25 @@ def main(out: Path) -> int:
         _log_shot(f"scan_skin_{asset}", path)
     print("SCAN_SKIN " + json.dumps(rep, default=str), flush=True)
     return 1 if failed or not panels else 0
+
+
+def main(out: Path) -> int:
+    out.mkdir(parents=True, exist_ok=True)
+    from PySide6.QtWidgets import QApplication
+
+    QApplication.instance() or QApplication([])
+    spp = int(os.environ.get("SCAN_SPP", "256"))
+    code = 0
+    for asset in os.environ.get("SCAN_ASSET", "lee,marcus,scanstore").split(","):
+        try:
+            code |= one_asset(asset.strip(), out, spp)
+        except Exception as ex:  # noqa: BLE001 - one scan failing (file missing here) must not hide the others
+            import traceback
+
+            traceback.print_exc(file=sys.stdout)
+            print(f"SCAN_FAIL {asset}: {type(ex).__name__}: {ex}", flush=True)
+            code = 1
+    return code
 
 
 if __name__ == "__main__":
