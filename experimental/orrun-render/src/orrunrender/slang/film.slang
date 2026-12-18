@@ -232,7 +232,7 @@ static const float THIN_STEP = 1.0e-5;  // past a thin surface before the ray go
 float cut_opacity(Hit h)
 {
     if (R.g_thin == 0 || h.kind == 0) return 1.0;
-    if (h.kind == 3 && R.g_f_r[NF * h.prim + K_MASK] != 0)
+    if (h.kind == 3 && R.g_f_r[NF * R.g_inst[h.prim].fx.x + K_MASK] != 0)
         return clamp(skin_at(field_shade(h.prim, h.fb, h.fp, h.fn, h.normal), K_MASK, float3(1.0, 1.0, 0.0)).x, 0.0, 1.0);
     int pid = R.g_mat_pidx[hit_mat(h)];
     return pid < 0 ? 1.0 : clamp(R.g_pmats[pid].opacity, 0.0, 1.0);
@@ -667,7 +667,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                         albedo = shade_colour(fs, albedo);
                     }
 #endif
-                    if (h.kind == 3 && fs.ok == 1 && R.g_f_r[NF * h.prim + K_EMISSION] != 0)
+                    if (h.kind == 3 && fs.ok == 1 && R.g_f_r[NF * R.g_inst[h.prim].fx.x + K_EMISSION] != 0)
                     {   // OpenPBR emission from the store's emission tiles (hit by paths only: not a sampled light)
                         float3 e3 = skin_at(fs, K_EMISSION, float3(0.0));
 #if FEAT_SPEC
@@ -720,7 +720,10 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                             float2 rmv = shade_roughmetal(fs, pm.roughness, pm.metallic);
                             pm.roughness = rmv.x;
                             pm.metallic = rmv.y;
-                            if (R.g_f_r[NF * h.prim + K_MASK] != 0)  // OpenPBR coat_weight from the mask tiles
+                            float4 anv = shade_aniso(fs);  // painted marks: the lobe along them
+                            if (anv.w >= 0.0) pm.aniso = anv.w;  // the tiles' 0 (painted isotropic) wins too
+                            if (anv.w > 0.0) { pm.ax_x = anv.x; pm.ax_y = anv.y; pm.ax_z = anv.z; }
+                            if (R.g_f_r[NF * R.g_inst[h.prim].fx.x + K_MASK] != 0)  // OpenPBR coat_weight from the mask tiles
                                 pm.coat_w *= clamp(skin_at(fs, K_MASK, float3(1.0, 1.0, 0.0)).y, 0.0, 1.0);
                         }
                         int back = thin_hit == 0 && dot(h.normal, d) > 0.0 ? 1 : 0;  // a thin wall has air on both sides

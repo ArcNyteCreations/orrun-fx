@@ -30,11 +30,11 @@ on:
         required: false
         default: ""
       script:
-        description: "vk_gate (the viewport gate), textures (tests/app/textures_shots.py: textured import, full vs neural vs shape only, frame times) or finals (tests/app/finals_shots.py: Render Image / Animation and Rendered's whole shot)"
+        description: "vk_gate (the viewport gate), textures (tests/app/textures_shots.py: textured import, full vs neural vs shape only, frame times) or finals (tests/app/finals_shots.py: Render Image / Animation and Rendered's whole shot) or paint (tests/app/paint_shots.py: painted fields, machined finishes, PAINT_GATE)"
         required: false
         default: vk_gate
         type: choice
-        options: [vk_gate, textures, finals]
+        options: [vk_gate, textures, finals, paint]
 
 permissions:
   contents: read
@@ -92,6 +92,10 @@ jobs:
         if: ${{ inputs.script == 'finals' }}
         timeout-minutes: 60
         run: '"$VPY" tests/app/finals_shots.py "$GITHUB_WORKSPACE/vk-out"'
+      - name: Paint on bricks in the real window (PAINT_GATE, review sheet as VK_SHOT lines)
+        if: ${{ inputs.script == 'paint' }}
+        timeout-minutes: 60
+        run: '"$VPY" tests/app/paint_shots.py "$GITHUB_WORKSPACE/vk-out"'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
         if: always()
         with:
@@ -105,7 +109,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           PYTHONPATH: src
           STATE: ${{ job.status }}
-          CHECK: ${{ inputs.script == 'textures' && 'vk-textures' || inputs.script == 'finals' && 'vk-finals' || 'vk-viewport' }}  # a textures run is not the gate
+          CHECK: ${{ inputs.script == 'textures' && 'vk-textures' || inputs.script == 'finals' && 'vk-finals' || inputs.script == 'paint' && 'vk-paint' || 'vk-viewport' }}  # a textures run is not the gate
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}  # a PR run checks out its merge commit, which the PR never shows
         run: '"${VPY:-python3}" -m orrunfx.cloud.gpu_stamp --repo "${{ github.repository }}" --sha "${PR_HEAD:-$(git rev-parse HEAD)}" --check "$CHECK" --state "$STATE" --url "$RUN_URL" || true'
