@@ -840,6 +840,10 @@ class Scene:
     bricks: list[dict[str, str]] = field(default_factory=list)
     # Final render settings (format 12)
     render: RenderSettings = field(default_factory=RenderSettings)
+    # Composition arcs (format 13, docs/COMPOSITION.md): {"sublayers": [path], "references": [{name, asset, payload,
+    # loaded, translate, scale}], "flat": true}, paths absolute while the app holds the scene. The objects, graph
+    # and bricks above are the composed (flat) result; saving writes only this scene's own opinions.
+    compose: dict | None = None
     # The procedural node graph this scene is cooked from (see core/nodegraph.py), as plain data.
     # When present it is the source of truth: tank, objects and coupling above are its cooked result.
     graph: dict[str, Any] | None = None
@@ -942,6 +946,7 @@ class Scene:
             node_layout={k: list(v) for k, v in data.get("node_layout", {}).items()},
             bricks=[dict(b) if isinstance(b, dict) else b for b in data.get("bricks", [])],
             render=render_settings_from_dict(data.get("render") or {}),
+            compose=json.loads(json.dumps(data["compose"])) if data.get("compose") else None,
             graph=json.loads(json.dumps(data["graph"])) if data.get("graph") else None,
         )
 

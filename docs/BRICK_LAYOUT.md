@@ -73,8 +73,12 @@ each brick's 9^3 corners with them filled in (the Rust core does this 20x faster
 On the GPU, pack every store's arrays into shared buffers with per-store bases (`child_base[l]` for each level's
 rows in one stacked child buffer, as the Slang renderer's `page_table` does) and add the store's level row base to `row`.
 
-**Streaming (later, on the out-of-core tripwire):** rows stay the store's rows; a resident table maps a row to a
-slot in a GPU brick pool, with NONE meaning "not resident yet, read the coarser level and ask for it".
+**Streaming (paging after rc.1; the hooks are in the files now, [COMPOSITION.md](COMPOSITION.md) "Out-of-core
+hooks"):** rows stay the store's rows; a resident table maps a row to a slot in a GPU brick pool, with NONE meaning
+"not resident yet, read the coarser level and ask for it". The coarsest level is always resident. A reader picks
+what to page from the brick manifest (version 2) alone: per chunk (the bricks sharing `key >> 9`) its brick count,
+bytes, brick box `[lo, hi)` at its level and `near` (the smallest `|q - 127.5|`; 0 means it holds the surface),
+through `genstore.open_index`, and reads a chunk with `read_chunk` when it is asked for.
 
 ## GLSL
 
