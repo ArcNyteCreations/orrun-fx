@@ -610,3 +610,27 @@ def test_film_denoised_with_oidn_is_nearer_the_converged_picture():
     e_raw, e_den = np.abs(raw - want).mean(), np.abs(den - want).mean()
     assert e_den < 0.6 * e_raw, (e_raw, e_den)  # measured 0.48; the 256 spp reference's own noise is ~0.2 of raw
     assert abs(den.mean() - want.mean()) < 0.05 * want.mean()
+
+
+def test_film_skin_with_principled_walks():
+    """Skin with a Principled BSDF must take the skin walk, not the bsdf's subsurface share (0 by default): it renders
+    like the same skin without a bsdf (plus a dim specular), not as a flat Lambert surface of the albedo."""
+    from orrunrender.bench import scenes as S
+    from orrunrender.principled import Principled
+    from orrunrender.skin import PRESETS
+    from orrunrender.slang import FilmRenderer
+
+    def ball(skin, bsdf):
+        s = _sky()
+        s.unit_scale = 0.01
+        s.add_field("ball", S.field_sphere((0, 0, 0), 0.7, 0.7 / 16),
+                    s.add_material(albedo=(0.8, 0.6, 0.5), skin=skin, bsdf=bsdf))
+        with FilmRenderer(s, "vulkan") as r:
+            return r.render(16, seed=3)
+
+    no_spec = Principled(roughness=0.5, specular_ior_level=0.0)
+    skin, both, flat = ball(PRESETS["fair"], None), ball(PRESETS["fair"], no_spec), ball(None, no_spec)
+    yy, xx = np.mgrid[:24, :24]
+    on = (yy - 11.5) ** 2 + (xx - 11.5) ** 2 < 6.0**2  # the middle of the ball, away from the sky
+    assert abs(float(both[on].mean()) - float(skin[on].mean())) < 0.03 * float(skin[on].mean())
+    assert float(np.abs(both[on] - flat[on]).mean()) > 0.05 * float(flat[on].mean())

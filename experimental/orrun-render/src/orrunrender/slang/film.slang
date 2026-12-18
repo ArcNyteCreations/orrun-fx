@@ -721,7 +721,8 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                     int pid = R.g_mat_pidx[m];
                     if (pid >= 0)
                     {
-                        float sssw = R.g_mat_sss[m].x;
+                        // skin always walks (as pt.slang): its weight is not the Principled subsurface share
+                        float sssw = R.g_mat_skb[m].z > 0.0 ? 1.0 : R.g_mat_sss[m].x;
                         PMat pm = R.g_pmats[pid];
                         if (fs.ok == 1)
                         {
