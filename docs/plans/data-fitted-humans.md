@@ -138,3 +138,17 @@ Branch `claude/project-thread-vg4kmm`, on the finger-gate branch (8z4ecl, on PR 
 - Not in D0: refactoring the inline relief and surface-optics numbers (listed as gaps, D1 moves them while
   fitting them); the head scan constants (skin-detail thread adds them after its PR); a separate CI job (the gates
   run with the character tests, so no extra CI round).
+
+## D1 as built (2026-12-18)
+
+Branch `claude/project-thread-upx7n3`, on D0 (vg4kmm). Phase plan and acceptance: `docs/plans/data-fitted-hand-d1.md`.
+
+- `DERMIS_SCATTER` 1.21 -> 0.9 (owner card): NIST dE mean 0.75 -> 0.68, p90 1.47 -> 1.20; default skin and the
+  renderer's presets refitted to the NIST bands (the same refit at 1.21 gives the old presets back).
+- Hand colour fitted to Xiao 2017 and JSCC 1981 (site minus forearm, since the instruments' scales differ from the
+  model's); nail length and width fitted to Jung 2015 on the grown founder.
+- Relief, ridge, crease and surface-optics numbers named (`RELIEF_LOOK`, `RIDGE_LOOK`, `CREASES`, `SURFACE_LOOK`),
+  bit-identical, on the board. Not refitted: the photos' statistics don't pin them (recovery test); the shipped
+  relief is inside the back-of-hand photo's envelope, outside the close-up's and the fingertip's (D3).
+- Board: 149 constants, 13 fitted, 26 literature, 110 judged (the named dicts count each value); no constant left
+  for D1: each judged one names D2 or D3 and why.

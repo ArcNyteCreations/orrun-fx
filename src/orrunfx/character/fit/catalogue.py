@@ -73,15 +73,22 @@ _REGION = {  # skin_maps.REGION_LOOK: (status, source, plan, note)
     "melanin.hand_back": ("fitted", "xiao_2017", "-", "back of hand minus inner arm, 4 groups (D1)"),
     "oxygenation.hand_back": ("fitted", "xiao_2017", "-", "at its bound 1: the back of hand's redness wants more"),
     "melanin.tan": ("judged", "judges", "-", "not separable from melanin.hand_back on the hand data (forearm sun 0.8)"),
-    "epidermis_mm.palm": ("literature", "adult_anatomy", "D1"),
-    "epidermis_mm.fingertip_pad": ("literature", "adult_anatomy", "D1"),
+    "epidermis_mm.palm": ("literature", "adult_anatomy", "-", "held in the JSCC palm fit"),
+    "epidermis_mm.fingertip_pad": ("literature", "adult_anatomy"),
     "epidermis_mm.sole": ("literature", "adult_anatomy"),
     "epidermis_mm.eyelid": ("literature", "adult_anatomy"),
     "epidermis_mm.lips": ("literature", "adult_anatomy"),
     "epidermis_mm.face": ("literature", "adult_anatomy"),
     "epidermis.age_thinning": ("literature", "adult_anatomy"),
 }
+# D1 found no free colour data for these sites (nail bed, lunula, cuticle, knuckle, fingertip pad, veins, mottle):
+# Xiao 2017 and JSCC 1981 measure the inner arm, back of hand and palm only, and the Commons photos have no
+# colour target. They go to the D3 render fit against the photos' colour ratios.
+_NO_SITE_DATA = "no free colorimetry for this site (D1 search); D3 fits it to photo colour ratios in a render"
 _HAND_REGIONS = ("palm", "knuckle", "fingertip", "nail_bed", "hand", "lunula", "cuticle", "nail_fold", "vein", "mottle")
+
+
+_NAIL_GEOMETRY = "no published measurement of the fold and plate seat found (D1); D2 measures it on the USC MRI"
 
 
 def _region_entries():
@@ -92,7 +99,8 @@ def _region_entries():
         if key in _REGION:
             status, source, *rest = _REGION[key]
         else:
-            status, source, rest = "judged", "judges", ["D1" if any(r in key for r in _HAND_REGIONS) else "-"]
+            hand = any(r in key for r in _HAND_REGIONS)
+            status, source, rest = "judged", "judges", ["D3", _NO_SITE_DATA] if hand else ["-"]
         plan, note = (rest[0] if rest else "-"), (rest[1] if len(rest) > 1 else "")
         out.append(_c(f"{SM}:REGION_LOOK[{key}]", status, source, plan, note))
     return out
@@ -100,11 +108,12 @@ def _region_entries():
 
 # dict constants catalogued key by key: (module, name) -> {key: (status, source, plan, note)}; keys not listed are
 # "judged" by "judges" with the default plan given here
-_PHOTO_CHECKED = "held by the relief_photos gate; the photos' crop spread can't pin it (D1 recovery test)"
+_PHOTO_CHECKED = ("held by the relief_photos gate; the photos' crop spread can't pin it (D1 recovery test); back of hand"
+                  " inside the photo envelope, close-up and fingertip outside (|z| 1.7, 1.8 of 1.5): render fit in D3")
 _DICTS = {
     (RM, "CREASES"): ("D2", "creases fold with the pose; depth from posed scans (D2)", {}),
-    (RM, "RIDGE_LOOK"): ("-", _PHOTO_CHECKED, {}),
-    (RM, "RELIEF_LOOK"): ("-", _PHOTO_CHECKED, {}),
+    (RM, "RIDGE_LOOK"): ("D3", _PHOTO_CHECKED, {}),
+    (RM, "RELIEF_LOOK"): ("D3", _PHOTO_CHECKED, {}),
     (SM, "SURFACE_LOOK"): ("D3", "gloss and wetness need a render (or a measured BRDF) to fit", {}),
 }
 
@@ -124,8 +133,8 @@ def catalogue() -> list[Constant]:
         # skin optics: the shared display model, fitted to the NIST spectra (gate nist_skin re-checks it)
         _c(f"{SO}:EPIDERMIS_MUSP", "fitted", "nist_skin", note="epidermis reduced scattering 110 /cm"),
         _c(f"{SO}:DERMIS_SCATTER", "fitted", "nist_skin", note="x Jacques's dermis scattering"),
-        _c(f"{SO}:EPIDERMIS_SCATTER_M", "judged", "jscc_1981", "D1",
-           "capped so palms stay darker than the forearm (palm L* 56.5 vs 62.9), not a fit"),
+        _c(f"{SO}:EPIDERMIS_SCATTER_M", "judged", "jscc_1981", "-",
+           "capped so palms stay darker than the forearm; held fixed in the D1 palm fit, which needed no change to it"),
         _c(f"{SO}:HB_G_PER_L", "literature", "jacques_2013"),
         _c(f"{SO}:HB_MOLAR_MASS", "literature", "jacques_2013"),
         *(_c(f"{SO}:Skin.{f}", "fitted", "nist_skin", note="default skin = the NIST fair band (test_skin_optics)")
@@ -134,13 +143,11 @@ def catalogue() -> list[Constant]:
         _c(f"{SO}:Skin.epidermis_mm", "literature", "adult_anatomy", note="held fixed (60 um) in the NIST fit"),
         _c(f"{SO}:Skin.scatter", "literature", "jacques_2013", note="unit scale; the fitted factor is DERMIS_SCATTER"),
         # nails
-        _c(f"{ST}:NAIL_THICK", "literature", "adult_anatomy", "D1"),
-        _c(f"{ST}:NAIL_LIFT", "judged", "judges", "D1"),
-        _c(f"{ST}:NAIL_SEAT", "judged", "judges", "D1"),
-        _c(f"{ST}:NAIL_SIDE", "judged", "judges", "D1", "plate rim taper"),
-        _c(f"{ST}:NAIL_FOLD_R", "judged", "judges", "D1"),
-        _c(f"{ST}:NAIL_FOLD_IN", "judged", "judges", "D1"),
-        _c(f"{ST}:NAIL_RIDGE", "literature", "oresajo_2016", "D1", "upper half of Ra 2-10 um: judges couldn't see 6 um"),
+        _c(f"{ST}:NAIL_THICK", "literature", "adult_anatomy"),
+        *(_c(f"{ST}:{n}", "judged", "judges", "D2", note) for n, note in (
+            ("NAIL_LIFT", _NAIL_GEOMETRY), ("NAIL_SEAT", _NAIL_GEOMETRY), ("NAIL_SIDE", "plate rim taper; " + _NAIL_GEOMETRY),
+            ("NAIL_FOLD_R", _NAIL_GEOMETRY), ("NAIL_FOLD_IN", _NAIL_GEOMETRY))),
+        _c(f"{ST}:NAIL_RIDGE", "literature", "oresajo_2016", "-", "upper half of Ra 2-10 um: judges couldn't see 6 um"),
         # eyes (not the hand; quoted anatomy)
         *(_c(f"{ST}:{n}", "literature", "adult_anatomy") for n in ("EYE_R", "CORNEA_R", "CORNEA_RISE", "LIMBUS",
                                                                   "PUPIL", "FISSURE")),
@@ -148,14 +155,16 @@ def catalogue() -> list[Constant]:
         _c(f"{RG}:NAIL_HALF_WIDTH", "fitted", "jung_2015", note="nail width across the lateral grooves (D1)"),
         _c(f"{RG}:NAIL_END", "judged", "judges", "D2", "where the plate's distal end sits along the last segment"),
         # skin relief recipe
-        _c(f"{RM}:RIDGE_DEPTH_MM", "literature", "adult_anatomy", "D1"),
+        _c(f"{RM}:RIDGE_DEPTH_MM", "literature", "adult_anatomy"),
         _c(f"{RM}:RIDGE_BREADTH_MM", "literature", "ohler_cummins"),
         _c(f"{RM}:MINUTIAE_PER_MM2", "literature", "adult_anatomy"),
-        _c(f"{RM}:MINUTIA_SPACING_MM", "judged", "judges", "D1"),
+        _c(f"{RM}:MINUTIA_SPACING_MM", "judged", "judges", "D3",
+           "the fingertip photo is not sharp enough to count minutiae; MINUTIAE_PER_MM2 (literature) sets the count"),
         _c(f"{RM}:PATTERN_P", "literature", "cummins_midlo"),
         _c(f"{RM}:FOLLICLES", "literature", "otberg_2004"),
         _c(f"{RM}:SWEAT", "literature", "adult_anatomy"),
-        _c(f"{RM}:CREASE_SHOULDER", "judged", "judges", "D1", "added after film round 8 read creases as pencil lines"),
+        _c(f"{RM}:CREASE_SHOULDER", "judged", "judges", "D2", "added after film round 8 read creases as pencil lines;"
+           " crease profiles come from the posed scans (D2)"),
         _c(f"{RM}:PALM_CREASES", "judged", "judges", "D2", "drawn; to fit to the MRI and cast palms"),
         _c(f"{SM}:SUN", "judged", "judges"),
         # grown hand shape and posing (D2 fits these to the USC MRI poses)

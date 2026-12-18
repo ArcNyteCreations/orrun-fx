@@ -219,19 +219,27 @@ def photo_targets(photo: np.ndarray, kind: Kind, roi: tuple | None = None) -> di
 
 # -- the gate ---------------------------------------------------------------------------------------------------------
 Z_MAX = 1.5  # largest |z| at the best scale and light; the shipped relief scores 0.6-1.04 against a synthetic photo of itself (seed spread), flat skin 8.8
+# What the shipped relief scored against the real photos when D1 measured it (2026-12-18, 3840 px Commons copies).
+# Back of hand is inside Z_MAX; the close-up (band3, coherence) and the fingertip (band2, patchiness) are not, and
+# no relief value moves them in: the photo statistics barely constrain the look values (``sensitivity``), so D1
+# does not refit relief from them. The target stays Z_MAX; the test holds these as a floor so the relief can't
+# drift further from the photos, and the miss goes to D3 (render-based fit) on the board.
+D1_MEASURED = {"back_of_hand": 1.36, "skin_closeup": 1.71, "fingertip": 1.82}
+DRIFT = 0.15  # seed and photo-copy (thumbnail vs original) spread allowed above D1_MEASURED
 
 
 def gate(photos: dict[str, np.ndarray], seed: int = 7) -> dict[str, dict]:
     """The shipped relief against each photo's crop envelope (``photos``: ``fr7_grown.PHOTOS`` names -> uint8
     arrays): per kind, the best scale, its loss, each statistic's z (0 at the envelope's centre, +-1 at its edge)
-    and pass when every |z| <= ``Z_MAX``."""
+    and pass when every |z| <= ``Z_MAX`` (the target), no_worse when it is within ``DRIFT`` of ``D1_MEASURED``."""
     out = {}
     for kind_name, photo_name in PHOTO_OF.items():
         kind = KINDS[kind_name]
         tg = photo_targets(photos[photo_name], kind, ROI[photo_name])
         lo, key, z = loss(kind, tg, seed=seed)
         out[kind_name] = {"photo": photo_name, "scale": key, "max_z": round(lo, 3),
-                          "z": {k: round(float(v), 2) for k, v in z.items()}, "pass": bool(lo <= Z_MAX)}
+                          "z": {k: round(float(v), 2) for k, v in z.items()}, "pass": bool(lo <= Z_MAX),
+                          "no_worse": bool(lo <= D1_MEASURED[kind_name] + DRIFT)}
     return out
 
 

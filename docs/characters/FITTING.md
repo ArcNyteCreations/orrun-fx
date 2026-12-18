@@ -12,6 +12,7 @@ render only verifies.
 python -m orrunfx.character.fit               # gates, GPU gates, inline gaps
 python -m orrunfx.character.fit --constants   # plus every constant: status, value, source, next phase
 python -m orrunfx.character.fit --json board.json
+python -m orrunfx.character.fit --refit hand_colour   # re-run a fit, rewrite its data/fitted file (also nail_size)
 ```
 
 Exit code 1 when a gate fails. The gates also run in CI (`tests/character/test_fit.py`, a few seconds on a CPU).
@@ -21,9 +22,12 @@ Exit code 1 when a gate fails. The gates also run in CI (`tests/character/test_f
 | `catalogue` | every upper-case constant in the look modules (`catalogue.MODULES`) is listed with a status and a known source, or named in `NOT_LOOK`; `skin_maps.generate`'s region layer has no inline numbers |
 | `fitted_files` | each value in `data/fitted/*.json` is what the code holds |
 | `nist_skin` | the skin model, fitted per person to the 100 NIST forearm spectra: CIEDE2000 mean ≤ 1.0, p90 ≤ 1.6, spectral rms ≤ 0.01 (melanin, eumelanin, blood free; the model's constants held, so a wrong `EPIDERMIS_MUSP` fails) |
+| `hand_colour` | the region multipliers against Xiao 2017 (back of hand minus inner arm, 4 groups): ΔE00 ≤ 1.5 and \|z\| ≤ 1 shipped and with each group left out; palm minus forearm on JSCC 1981 table III (\|z\| ≤ 0.5, fitted) and table II (\|z\| ≤ 2.5, check) |
+| `nail_size` | nail width and length on the grown founder within 2 SD of Jung 2015 (scaled by hand length), W/L 0.8-1.05, transverse radius within 2 SD of Jung or Murdan |
 
-GPU gates (FR7 grown finger vs the Commons photos, renderer skin walk vs the model) run in their own jobs and
-are only listed.
+Gates in other jobs are only listed: the FR7 grown finger and the renderer skin walk (GPU), and `relief_photos`
+(`experimental/orrun-render/tests/test_relief_fit.py`, CPU, in the renderer tests: the relief recipe made on a flat
+patch and shaded, against the three Commons photos' crop statistics, with scale and light azimuth as nuisances).
 
 ## Status of a value
 

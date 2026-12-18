@@ -36,7 +36,7 @@ EXTERNAL = (
     ("fr7_grown_finger", "posed grown finger vs the Commons photos (look_gate statistics)",
      "orrunrender.bench.fr7_grown on the GPU runner (slang-render workflow)"),
     ("skin_gate", "renderer skin walk vs the display model (C1 dE)", "orrunrender.bench.skin_gate on the GPU runner"),
-    ("relief_photos", "relief recipe on a CPU patch vs the Commons photos' crop envelopes (D1; CPU, downloads them)",
+    ("relief_photos", "relief recipe on a CPU patch vs the Commons photos' crop envelopes (D1; CPU, downloads them; target |z| 1.5, held at the D1 floor)",
      "experimental/orrun-render/tests/test_relief_fit.py in renderer-tests (runs when recipe_maps.py changes)"),
 )
 
