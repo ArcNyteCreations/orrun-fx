@@ -102,7 +102,7 @@ def main() -> None:
             continue
         ln_m, ln_b = np.log(fit[m, 0]), np.log(fit[m, 2])
         res["zones"][name] = {
-            "n": int(m.sum()), "area_cm2": float(m.sum() * 1e4 * (step * t / 2) ** 2 * 4),
+            "n": int(m.sum()), "area_cm2": float(m.sum() * 1e4 * (step * t / 2) ** 2),
             "ln_melanin": {"mean": float(ln_m.mean()), "std": float(ln_m.std()), "vario": variogram(pts[m], ln_m, rng)},
             "ln_blood": {"mean": float(ln_b.mean()), "std": float(ln_b.std()), "vario": variogram(pts[m], ln_b, rng)},
             "L": {"mean": float(lab[m, 0].mean()), "std": float(lab[m, 0].std()), "vario": variogram(pts[m], lab[m, 0], rng)},
