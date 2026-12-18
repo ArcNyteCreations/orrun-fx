@@ -7,19 +7,32 @@
 import res;
 import field;
 import lights;
+import strands;
+
+// Link-time switches (FilmRenderer.scene_constants exports true for scenes that have them): the driver inlines every
+// call site, so a scene without hair or posed bodies must not carry their ray queries (as field.slang FIELD_RELIEF).
+extern static const bool SCENE_HAIR = false;    // FR8 strands, R.g_hair_tlas
+extern static const bool SCENE_SHELLS = false;  // FR9 posed bodies, R.g_shell_tlas -> rest world under MASK_SHELL
+
+// FR8: what the next scene_query sees of the hair: -2 none (subsurface walks, guides), -1 all of it, k >= 0 all but
+// piece k (the ray leaves that fibre from exactly its surface; pass t_min 0 then, as render.py's strand_skip)
+static int g_hair_skip = -2;
 
 static const float RAY_EPS = 1.0e-4;
 
 struct Hit
 {
     float t;
-    int kind;      // 0 miss, 1 triangle, 3 field
-    int prim;      // global triangle, or field instance
-    float3 normal; // triangle: its winding normal; field: shading (smooth) normal, outward
+    int kind;      // 0 miss, 1 triangle, 3 field, 4 strand (FR8)
+    int prim;      // global triangle, field instance, or strand piece
+    float3 normal; // triangle: its winding normal; field: shading (smooth) normal, outward; strand: outward
     int fb;        // field: brick row, brick-cell coords, local normal, geometric world normal
-    float3 fp;
-    float3 fn;
+    float3 fp;     // (strand: x = the fibre's radius there)
+    float3 fn;     // (strand: the curve's unit tangent)
     float3 fg;
+    float eps;     // FR8: how far new rays leave the surface: RAY_EPS, a fine field's offset, 0 on a strand
+    float3x3 fm;   // FR9: a field hit's local -> world normal map (carries a posed shell's blended map)
+    int tet;       // FR9: the posed shell tet the field hit came through (-1: none)
 };
 
 Hit hit_from_field(FieldHit fh)
@@ -33,6 +46,9 @@ Hit hit_from_field(FieldHit fh)
     h.fp = fh.p;
     h.fn = fh.nl;
     h.fg = fh.ng;
+    h.eps = min(RAY_EPS, R.g_inst[fh.inst].eps);
+    h.fm = fh.nm;
+    h.tet = fh.tet;
     return h;
 }
 
@@ -47,6 +63,9 @@ Hit hit_none(float tmax)
     h.fp = float3(0.0);
     h.fn = float3(0.0, 0.0, 1.0);
     h.fg = float3(0.0, 0.0, 1.0);
+    h.eps = RAY_EPS;
+    h.fm = float3x3(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0);
+    h.tet = -1;
     return h;
 }
 
@@ -129,8 +148,9 @@ Hit scene_query(float3 o, float3 d, float t_min, float tmax, int shadow)
                 if (task > 0 && inst != hh) continue;
                 float cur = q.CommittedStatus() != COMMITTED_NOTHING ? q.CommittedRayT() : b;
                 int bb;
+                float ai = task == 0 ? inst_tmin(inst, a) : a;  // FR8: a fine store's own surface starts closer
                 BrickHit bh = brick_candidate_cut(inst, q.CandidatePrimitiveIndex(), q.CandidateObjectRayOrigin(),
-                                                  q.CandidateObjectRayDirection(), a, cur, hq, bb);
+                                                  q.CandidateObjectRayDirection(), ai, cur, hq, bb);
                 if (bh.t >= 0.0 && bh.t < cur)
                 {
                     best_t = bh.t;
@@ -172,7 +192,41 @@ Hit scene_query(float3 o, float3 d, float t_min, float tmax, int shadow)
             else fh = r;
         }
     }
+    if (shadow == 1 && fh.inst >= 0) h.kind = 3;  // a hero's band blocks the shadow ray too (band_march broke out)
+    // FR9: posed bodies, through their shells' tets (one walk for path and shadow rays: one call site)
+    if (SCENE_SHELLS && R.g_n_shells > 0 && (shadow == 0 || h.kind == 0))
+    {
+        float tc = fh.inst >= 0 ? fh.t : h.t;
+        FieldHit sf = shell_trace(field_miss(tc), o, d, t_min);
+        if (sf.inst >= 0 && sf.t < tc)
+        {
+            if (shadow == 1) h.kind = 3;
+            else fh = sf;
+        }
+    }
     if (shadow == 0 && fh.inst >= 0) h = hit_from_field(fh);
+    // FR8: strands (hair as round-cone pieces, their own TLAS); only entering hits count
+    if (SCENE_HAIR && g_hair_skip >= -1 && R.g_n_pieces > 0)
+    {
+        if (shadow == 1)
+        {
+            if (h.kind == 0 && strand_blocks(o, d, tmax, g_hair_skip)) h.kind = 4;
+        }
+        else
+        {
+            StrandHit sh = strand_trace(o, d, h.t, g_hair_skip);
+            if (sh.seg >= 0)
+            {
+                h = hit_none(sh.t);
+                h.kind = 4;
+                h.prim = sh.seg;
+                h.normal = sh.normal;
+                h.fn = sh.tangent;
+                h.fp = float3(sh.radius, 0.0, 0.0);
+                h.eps = 0.0;
+            }
+        }
+    }
     return h;
 }
 

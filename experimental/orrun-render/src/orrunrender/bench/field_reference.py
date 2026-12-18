@@ -177,8 +177,9 @@ def _png(path: Path, img: np.ndarray) -> None:
 def run(store_path: str, gltf: str, out: str, res: int = 512, spp: int = 256, cycles_spp: int | None = None,
         views=("wide", "mid", "close"), device: str | None = None, cycles_device: str = "CPU",
         noise_floor: bool = True, seed: int = 1) -> dict:
-    from .. import aov  # noqa: PLC0415
+    from ..slang.aov import render_layers  # noqa: PLC0415
     from . import cycles  # noqa: PLC0415
+    from . import ref_cache as RC  # noqa: PLC0415
 
     outp = Path(out)
     outp.mkdir(parents=True, exist_ok=True)
@@ -189,13 +190,16 @@ def run(store_path: str, gltf: str, out: str, res: int = 512, spp: int = 256, cy
     for view in views:
         s, mat = studio(lo, hi, view, res)
         t0 = time.perf_counter()
-        ref = cycles.render(s, cycles_spp or spp, cycles_device, seed=seed, extra=gltf_import(gltf))
-        noise = cycles.render(s, cycles_spp or spp, cycles_device, seed=seed + 1, extra=gltf_import(gltf)).image \
-            if noise_floor else None
+        # the same scene and glTF give the same reference: rendered once, then read back (bench.ref_cache)
+        gkey = (RC.file_digest(gltf), RC.source(gltf_import))
+        ref = cycles.render_cached(s, cycles_spp or spp, cycles_device, seed=seed, extra=gltf_import(gltf),
+                                   extra_key=gkey)
+        noise = cycles.render_cached(s, cycles_spp or spp, cycles_device, seed=seed + 1, extra=gltf_import(gltf),
+                                     extra_key=gkey).image if noise_floor else None
         t_cy = time.perf_counter() - t0
         add_store(s, store, mat)
         t0 = time.perf_counter()
-        lay = aov.render_layers(s, spp, seed=seed, device=device)
+        lay = render_layers(s, spp, seed=seed)
         t_or = time.perf_counter() - t0
         test = lay["Combined"][..., :3]
         mask = edge_mask(lay["Normal"], lay["Depth"][..., 0] if lay["Depth"].ndim == 3 else lay["Depth"])

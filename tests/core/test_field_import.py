@@ -164,3 +164,37 @@ def test_a_closed_mesh_keeps_its_inside(tmp_path, cache):
     assert shape.open == [False] and shape.shell_halves() == [0.0]
     st = view_bricks(f, 32, False)
     assert st.sample_sdf(np.zeros((1, 3)))[0] < -0.05
+
+
+def test_export_writes_the_import_back_out(tmp_path, cache):
+    """field_export (File > Export > Textured Mesh): quads + maps as glTF, USD and MaterialX; the exported colour
+    map, read back by the glTF importer's own code, is what the import's tiles hold."""
+    from orrunfx.unified import colour as C
+
+    p = write_prop(tmp_path / "prop")
+    e = Engine()
+    e.field_import(str(p))
+    o = e.field_export("prop", str(tmp_path / "out" / "crate.gltf"), faces=400, size=256)
+    assert o["textured"] and {"gltf", "usd", "mtlx"} <= set(o) and "crate_normal.png" in o["maps"]
+    parts = C.load_gltf(o["gltf"])
+    s = C.sample(parts, 4000, np.random.default_rng(0))
+    st = IN.store_of(e.field("prop"))
+    want = st.sample("colour", s.p, st.normal(s.p))
+    err = np.abs(s.c - want).max(1)  # a 256 map: about one point in six sits within a texel of a checker edge
+    assert np.median(err) < 3 and (err < 12).mean() > 0.75, (np.median(err), (err < 12).mean())
+    # moved, turned and scaled: the maps follow the prop (each texel read in the import's own space)
+    e.create_node("field_transform", "moved", {"translate": [1.0, 0.0, 0.0], "rotate": [0, 0, 90], "scale": 2.0})
+    e.connect("prop", "field", "moved", "field")
+    om = e.field_export("moved", str(tmp_path / "out3" / "moved.gltf"), faces=400, size=256, formats=["gltf"])
+    sm = C.sample(C.load_gltf(om["gltf"]), 4000, np.random.default_rng(0))
+    a = np.array([[0.0, -2.0, 0.0], [2.0, 0.0, 0.0], [0.0, 0.0, 2.0]])  # world = a @ local + (1, 0, 0)
+    loc = (sm.p - [1.0, 0.0, 0.0]) @ np.linalg.inv(a).T
+    wm = st.sample("colour", loc, st.normal(loc))
+    em_ = np.abs(sm.c - wm).max(1)
+    assert np.median(em_) < 3, np.median(em_)
+    plain = e.field_export("prop", str(tmp_path / "out2"), faces=200, size=256, formats=["gltf"])
+    assert set(plain) >= {"gltf"} and "usd" not in plain
+    with pytest.raises(CommandError, match="size"):
+        e.field_export("prop", str(tmp_path / "x"), size=300)
+    with pytest.raises(CommandError, match="formats"):
+        e.field_export("prop", str(tmp_path / "x"), formats=["fbx"])

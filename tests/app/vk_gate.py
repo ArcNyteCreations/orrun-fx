@@ -7,7 +7,7 @@ The real app window (Stage layout) with the viewport at 1920 x 1080 device pixel
 - 1080p30: Rendered (Orrun Render's Slang real-time path tracing of a field) under 33.3 ms of GPU per frame;
   Solid and Lit are reported;
 - glass: the Stage's GPU glass (blur, probe, shapes, widget pictures) within ``glass_tokens.BUDGET_MS`` at working
-  clocks: in frame while Rendered keeps the GPU busy, and composed back to back in every view;
+  clocks, composed back to back in every view (the in-frame cost under Rendered is reported, not gated: issue 514);
 - clicks: a real mouse click (Windows SendInput) on a view-mode button over the native window reaches the button
   (needs an unlocked interactive desktop on the runner; reported when there is none);
 - the screen: a grab of the screen matches the off-screen picture (reported, not gated: a flip-model swapchain may
@@ -213,18 +213,7 @@ def main(out: Path) -> int:
     except Exception as exc:  # noqa: BLE001
         rep["screen_vs_offscreen_mean_abs"] = f"{type(exc).__name__}: {exc}"
     vp.timing = False
-    gates = {
-        "swapchain": rep["present_mode"] == "swapchain",
-        "rendered_1080p30": isinstance(rep.get("rendered"), dict) and (rep["rendered"].get("scene_ms") or 1e9) <= 33.3,
-        # the glass's work at working clocks: in frame while Rendered keeps the GPU busy, and composed back to back
-        # in every view after 200 untimed composes ramp the clocks (an idle GPU runs light views at its lowest clock)
-        "glass_budget": _le(rep.get("rendered", {}).get("glass_inline_ms"), GT.BUDGET_MS)
-        and all(_le(rep[k].get("glass_warm_ms"), GT.BUDGET_MS)
-                for k in ("solid", "lit", "rendered") if "error" not in rep.get(k, {})),
-        "click_reaches_widget": rep["click"].get("ok") is True,
-        "film_preview_refines": "error" in rep.get("rendered", {"error": 1})
-        or rep.get("film_preview", {}).get("spp", 0) >= 8,
-    }
+    gates = _gates(rep, GT.BUDGET_MS)
     rep["gates"] = gates
     print("VK_GATE " + json.dumps(rep))
     (out / "report.json").write_text(json.dumps(rep, indent=2))
@@ -253,6 +242,37 @@ def _diff(a, b) -> float:
     return round(float(np.abs(arr(a) - arr(b)).mean()), 2)
 
 
+def _gates(rep: dict, budget_ms: float) -> dict:
+    """The gate verdicts from a report. The glass budget is judged on the warm, back-to-back composes (best of 3
+    after 200 untimed ones, in every view): the glass's own GPU work. The in-frame number (Rendered frames with and
+    without the glass, difference of medians) stays in the report, with a warning when over budget, but doesn't
+    gate: the PC's one 4090 also serves other jobs and the owner's own renders, and another process's work on the
+    GPU lands in whole-frame times (1.2-2.4 ms seen while warm stayed 0.06 ms; issue 514)."""
+    inline = rep.get("rendered", {}).get("glass_inline_ms")
+    if inline is not None and inline > budget_ms:
+        print(f"::warning::vk-viewport: glass in frame {inline} ms > {budget_ms} ms (whole-frame difference; "
+              "another GPU job running alongside inflates it; warm composes gate the budget)")
+    return {
+        "swapchain": rep["present_mode"] == "swapchain",
+        "rendered_1080p30": isinstance(rep.get("rendered"), dict) and (rep["rendered"].get("scene_ms") or 1e9) <= 33.3,
+        "glass_budget": all(_le(rep[k].get("glass_warm_ms"), budget_ms)
+                            for k in ("solid", "lit", "rendered") if "error" not in rep.get(k, {})),
+        # a click that could not be sent (no foreground / no input desktop) is skipped with a warning, not failed:
+        # that is the PC's desktop in use (issue 521), not the viewport. A click that was sent must reach the widget.
+        "click_reaches_widget": rep["click"].get("ok") is True or _click_skipped(rep["click"]),
+        "film_preview_refines": "error" in rep.get("rendered", {"error": 1})
+        or rep.get("film_preview", {}).get("spp", 0) >= 8,
+    }
+
+
+def _click_skipped(click: dict) -> bool:
+    if click.get("ok") is None and click.get("why"):
+        print(f"::warning::vk-viewport: real click SKIPPED, not tested: {click.get('why')} "
+              f"(foreground: {click.get('foreground_is')})")
+        return True
+    return False
+
+
 def _le(v, limit: float) -> bool:
     return v is not None and v <= limit
 
@@ -270,6 +290,45 @@ def _log_shot(name: str, img) -> None:
     buf.open(QIODevice.OpenModeFlag.WriteOnly)
     small.save(buf, "JPEG", 85)
     print(f"VK_SHOT {name} " + base64.b64encode(bytes(data.data())).decode(), flush=True)
+
+
+def _fg_title(u) -> str:
+    import ctypes
+
+    h = u.GetForegroundWindow()
+    buf = ctypes.create_unicode_buffer(256)
+    u.GetWindowTextW(h, buf, 256)
+    return f"{hex(h or 0)}:{buf.value}"
+
+
+def _take_foreground(u, win, pump, tries: int = 6) -> bool:
+    """Bring the app window to the foreground and check it got there. Windows only lets the foreground process
+    move it, so each try uses the usual unlocks (ALT key tap, attach to the foreground thread's input, a TOPMOST
+    toggle) before SetForegroundWindow; a window that still isn't foreground after the tries is reported, not faked."""
+    import ctypes
+
+    hwnd = int(win.winId())
+    k = ctypes.windll.kernel32
+    for i in range(tries):
+        if u.GetForegroundWindow() == hwnd:
+            return True
+        u.ShowWindow(hwnd, 9)  # SW_RESTORE
+        u.keybd_event(0x12, 0, 0, 0)  # ALT down/up lets SetForegroundWindow through the foreground lock
+        u.keybd_event(0x12, 0, 2, 0)
+        fg = u.GetForegroundWindow()
+        t_fg = u.GetWindowThreadProcessId(fg, None) if fg else 0
+        t_me = k.GetCurrentThreadId()
+        attached = bool(t_fg and t_fg != t_me and u.AttachThreadInput(t_me, t_fg, True))
+        try:
+            u.SetWindowPos(hwnd, -1, 0, 0, 0, 0, 0x0003)  # HWND_TOPMOST, no move/size
+            u.SetWindowPos(hwnd, -2, 0, 0, 0, 0, 0x0003)  # back to NOTOPMOST, stays on top of the others
+            u.BringWindowToTop(hwnd)
+            u.SetForegroundWindow(hwnd)
+        finally:
+            if attached:
+                u.AttachThreadInput(t_me, t_fg, False)
+        pump(0.3 * (i + 1))
+    return u.GetForegroundWindow() == hwnd
 
 
 def click_test(app, win, pump) -> dict:
@@ -291,10 +350,14 @@ def click_test(app, win, pump) -> dict:
     win.raise_()
     win.activateWindow()
     pump(0.3)
+    u.SetProcessDPIAware()
+    got = _take_foreground(u, win, pump)
     c = btn.mapToGlobal(btn.rect().center())
     dpr = btn.devicePixelRatioF()
     x, y = round(c.x() * dpr), round(c.y() * dpr)
-    u.SetProcessDPIAware()
+    if not got:  # another window keeps the foreground (the PC's desktop in use): a click would land on it
+        return {"ok": None, "skipped": True, "foreground": False, "foreground_is": _fg_title(u),
+                "why": "app window could not take the foreground after retries (desktop in use): click not sent"}
     u.SetCursorPos(x, y)
     pump(0.1)
     u.mouse_event(0x0002, 0, 0, 0, 0)  # left down
