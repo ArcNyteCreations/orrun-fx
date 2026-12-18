@@ -59,7 +59,7 @@ CHUNK = int(os.environ.get("HEAD_CHUNK", "4"))
 LIGHT = float(os.environ.get("HEAD_LIGHT", "1"))  # lamp power multiplier
 # imported field stores kept between runs (the CPU import takes 10-20 min a scan); HEAD_CACHE="" turns it off
 CACHE = os.environ.get("HEAD_CACHE", str(Path.home() / ".orrun-head-cache"))
-CACHE_V = 1  # bump when the import (head_store) changes
+CACHE_V = 2  # bump when the import (head_store) changes
 
 
 def cached_store(key: str, build, tmp: Path):
@@ -422,25 +422,27 @@ def scanstore_gltf(src: Path, dst: Path) -> Path:
 
 def skin_fit(rgb255, log=print):
     """Per-sample skin values (m, 6) whose layered-model colour is nearest the scan colour (sRGB 0..255) in Lab,
-    lightness at 0.35 weight (the colour map holds some baked shading and occlusion). Oxygenation, epidermis and
-    scatter stay at the model's defaults."""
+    lightness at 0.35 weight (the colour map holds some baked shading and occlusion). Melanin, eumelanin share,
+    blood, oxygenation and dermis scatter are fitted; the epidermis stays at the model's default."""
     import numpy as np
     from scipy.spatial import cKDTree
     from splatchar.family import skin_optics as SO
 
     mel = np.geomspace(0.005, 0.35, 36)
     eu = np.linspace(0.0, 1.0, 11)
-    blood = np.geomspace(0.002, 0.1, 30)
-    M, E, Bl = np.meshgrid(mel, eu, blood, indexing="ij")
+    blood = np.geomspace(0.002, 0.25, 34)
+    oxy = np.array([0.6, 0.75, 0.9, 1.0])
+    sc = np.array([0.7, 1.0, 1.4, 1.9])
+    M, E, Bl, O, Sc = np.meshgrid(mel, eu, blood, oxy, sc, indexing="ij")
     d = SO.Skin()
     P = np.stack(
         [
             M.ravel(),
             E.ravel(),
             Bl.ravel(),
-            np.full(M.size, d.oxygenation),
+            O.ravel(),
             np.full(M.size, d.epidermis_mm),
-            np.full(M.size, d.scatter),
+            Sc.ravel(),
         ],
         1,
     )
@@ -655,7 +657,8 @@ def main() -> None:
                 if skin == "bio":
                     m = s.add_material(
                         albedo=(0.8, 0.6, 0.5),
-                        skin=SkinParams(),
+                        subsurface=1.0,  # with a bsdf, only the subsurface weight sends light into the skin walk:
+                        skin=SkinParams(),  # at 0 the skin (and its tiles) is skipped for a flat albedo diffuse
                         bsdf=Principled(roughness=0.45, ior=1.44, coat_weight=0.25, coat_roughness=0.3, coat_ior=1.44),
                     )
                 else:
