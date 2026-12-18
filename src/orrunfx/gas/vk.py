@@ -40,6 +40,9 @@ CG_BLOCK = 4  # conjugate-gradient iterations per submit
 
 
 SUBGRID = ("none", "deardorff")
+# Most substeps one step may take. Air that blew up (a flow map past its stable range) would otherwise ask for
+# millions and fill memory: the 4090 plume ran out of device memory, and a merge-queue runner was killed.
+MAX_SUBSTEPS = 64
 FM_COURANT = 1.5  # most cells a flow-map step may carry velocity (the ring gates run at 1)
 FM_PARTS = ("u", "v", "w", "fu", "fv", "fw")  # per flow-map step: midpoint velocity, then the change f
 CP_AIR = 1005.0  # J/(kg K)
@@ -612,7 +615,9 @@ class VkGasSolver:
         if not g.n_active:
             return 1
         c = float(self._tile_values(2, [g["u"], g["v"], g["w"]]).max()) * dt / g.dx
-        return max(1, math.ceil(c / max(self.s.courant, 1e-3)))
+        if not math.isfinite(c):
+            return MAX_SUBSTEPS
+        return min(MAX_SUBSTEPS, max(1, math.ceil(c / max(self.s.courant, 1e-3))))
 
     # -- step -------------------------------------------------------------------
     def step(self, dt: float) -> dict:
@@ -621,7 +626,8 @@ class VkGasSolver:
             # of a few that grows without bound (a plume at dx 0.012 with 1/48 s steps blew up on the 4090), where
             # MacCormack only smears. So a long step is split into steps under FM_COURANT.
             speed = self.max_speed() + float(np.linalg.norm(self.s.wind))
-            n = max(1, math.ceil(speed * dt / (FM_COURANT * self.grid.dx) - 1e-9))
+            c = speed * dt / (FM_COURANT * self.grid.dx)
+            n = min(MAX_SUBSTEPS, max(1, math.ceil(c - 1e-9))) if math.isfinite(c) else MAX_SUBSTEPS
             if n < self._fm_n < 2 * n:
                 n = self._fm_n  # keep the step size while it is safe: each new one closes the cycle early
             self._fm_n = n
