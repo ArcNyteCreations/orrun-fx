@@ -2,8 +2,8 @@
 """Film mode on Slang: ``FilmRenderer(scene, api)`` renders what the retired Warp renderer rendered for film
 (meshes, emissive triangles, point/spot/area lamps and the sun, Principled or Lambert materials, subsurface and
 biophysical skin, field stores with their FR2/FR3/FR6 tiles, detail-recipe relief and hero instances, one volume,
-light passes and light groups) with the same sample streams, so they compare image for image with its frozen pictures. Splats
-are import/export only; hair and posed bodies are in the FR1 core (SlangRenderer) for now. ``film.slang`` is the kernel.
+light passes and light groups, FR8 strand hair and FR9 posed bodies through shells) with the same sample streams, so
+they compare image for image with its frozen pictures. Splats are import/export only. ``film.slang`` is the kernel.
 
 Scene data goes to the one parameter block R (res.slang): ``empty_arrays`` are the defaults every Slang program
 binds (the FR1 core too), ``FilmRenderer._extra`` fills them from the scene.
@@ -21,7 +21,7 @@ import slangpy as spy
 from .renderer import AS_IN, DISPATCH_W, SlangRenderer, _aabb_blas, _build, _tlas
 
 NF = 10  # float channel slots per instance (field_layout.NF)
-SCENE_MASK, LAMP_MASK, HERO_MASK = 0x01, 0x02, 0x04
+SCENE_MASK, SHELL_MASK, HERO_MASK, LAMP_MASK = 0x01, 0x02, 0x04, 0x08  # field.slang (SHELL = MASK_SHELL)
 APRON3 = 729
 PASS_NAMES = ("emit", "env", "diff_direct", "diff_indirect", "gloss_direct", "gloss_indirect", "trans_direct",
               "trans_indirect", "volume_direct", "volume_indirect")  # render.LIGHT_PASS_NAMES
@@ -247,8 +247,9 @@ class FilmRenderer(SlangRenderer):
     def _check(self, scene) -> None:
         if scene.gaussians is not None and len(scene.gaussians):
             raise ValueError("Slang film mode renders no splats (splats are import/export only)")
-        if getattr(scene, "strands", None) or any(getattr(f, "shell", None) is not None for f in scene.fields):
-            raise ValueError("Slang film mode has no hair or posed bodies yet (the FR1 core, SlangRenderer, has both)")
+        for f in scene.fields:
+            if getattr(f, "shell", None) is not None and int(getattr(f, "priority", 0)) > 0:
+                raise ValueError(f"field {f.name}: a hero instance can't ride a shell (posed body) yet")
         for f in scene.fields:
             if scene.materials[f.material].is_emissive:
                 raise ValueError(f"field {f.name}: field surfaces can't be lights yet; use a mesh or a lamp")
@@ -566,7 +567,10 @@ class FilmRenderer(SlangRenderer):
         for f, m in zip(scene.fields, mats):
             inst_blas.append(blases[stores[id(f.bricks)]])
             inst_m.append(m)
-            masks.append(HERO_MASK if int(getattr(f, "priority", 0)) > 0 else SCENE_MASK)
+            if getattr(f, "shell", None) is not None:  # FR9: rest world, reached through the shell's posed tets
+                masks.append(SHELL_MASK)
+            else:
+                masks.append(HERO_MASK if int(getattr(f, "priority", 0)) > 0 else SCENE_MASK)
         verts, tris = self._tri
         eye = np.eye(4)[:3, :]
         if self.lamp_base > 0:
@@ -594,7 +598,8 @@ class FilmRenderer(SlangRenderer):
     # -- the program and the frame ----------------------------------------------------------------------------------
     def features(self) -> dict[str, int]:
         return {"FEAT_SSS": int(self.has_sss), "FEAT_PASSES": int(bool(self.use_passes)), "FEAT_MAT": int(self.has_mat),
-                "FEAT_LAMPS": int(self.has_lamps), "FEAT_VOL": int(self.has_vol), "FEAT_SPEC": int(self.spectral)}
+                "FEAT_LAMPS": int(self.has_lamps), "FEAT_VOL": int(self.has_vol), "FEAT_SPEC": int(self.spectral),
+                "FEAT_HAIR": int(self.n_pieces > 0)}
 
     # Subsurface walk steps march the skin relief's ridges and creases only, coarser (film.slang); "exact" marches all
     # of it as camera rays do (the Warp reference's way, 1.4x slower on the grown fingertip).
@@ -605,9 +610,32 @@ class FilmRenderer(SlangRenderer):
         if self.walk_relief == "exact":
             feats.update(RELIEF_LOD_RAYS=0, RELIEF_WALK_STEPS=64, RELIEF_WALK_BISECT=16)
         name = "film_" + "".join(str(v) for v in feats.values())
-        src = "".join(f"#define {k} {v}\n" for k, v in feats.items()) + '#include "film.slang"\n'
-        mod = self.dev.load_module_from_source(name, src)
+        src = "".join(f"#define {k} {v}\n" for k, v in feats.items())
+        if feats["FEAT_HAIR"] and feats["FEAT_SPEC"]:  # melanin absorption at the hero wavelengths (hair.py power laws)
+            from .. import hair as H
+
+            src += "".join(f"#define {k} {float(v)!r}\n" for k, v in zip(
+                ("HAIR_EU_A", "HAIR_EU_K", "HAIR_PH_A", "HAIR_PH_K"), (*H.EU_LAW, *H.PHEO_LAW), strict=True))
+        mod = self.dev.load_module_from_source(name, src + '#include "film.slang"\n')
         return self.link([mod], ["film_main"])
+
+    # -- link-time switches: scene.slang's SCENE_HAIR / SCENE_SHELLS for every program over the film scene -----------
+    def scene_constants(self):
+        """The module exporting scene.slang's switches, or None for a scene with neither hair nor posed bodies."""
+        hair, shells = self.n_pieces > 0, bool(self.shells)
+        if not (hair or shells):
+            return None
+        b = {True: "true", False: "false"}
+        return self.dev.load_module_from_source(
+            f"film_scene_{int(hair)}{int(shells)}",
+            f"export static const bool SCENE_HAIR = {b[hair]};\nexport static const bool SCENE_SHELLS = {b[shells]};\n")
+
+    def link(self, modules: list, entries: list):
+        extra = [m for m in (self.ntc_constants(), self.scene_constants()) if m is not None]
+        return self.dev.link_program(list(modules) + extra, [modules[0].entry_point(e) for e in entries])
+
+    def load_program(self, file: str, entries: list):
+        return self.link([self.dev.load_module(file)], entries)
 
     def _ntc_allowed(self) -> bool:
         """not in spectral mode: its per-texel spectra are uplifted from the texel tiles"""

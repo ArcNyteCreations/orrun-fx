@@ -219,10 +219,11 @@ def groom(width: int = 128, height: int = 128, strands: int = 20000, max_bounces
 
 
 def finger_macro(width: int = 192, height: int = 128, vellus: int = 3000, cell: float = 0.25e-3,
-                 seed: int = 4) -> Scene:
+                 seed: int = 4, melanin: float | None = None) -> Scene:
     """FR8/FR7 finger macro: the back of a finger (a field capsule 16 mm across, 0.25 mm cells, the hero cell the
     character plan picked) filling a frame about 2 cm wide, under a soft studio key from the upper left, with
-    ``vellus`` fine hairs (``strands.vellus``: 6 to 18 microns thick, 0.6 to 1.8 mm long) on its top half. Skin is a
+    ``vellus`` fine hairs (``strands.vellus``: 6 to 18 microns thick, 0.6 to 1.8 mm long) on its top half (``melanin``: their pigment, default
+    ``strands.vellus``'s). Skin is a
     plain diffuse surface until field subsurface lands (FR6)."""
     from ..strands import vellus as grow_vellus  # noqa: PLC0415
     from ..field import from_sdf  # noqa: PLC0415
@@ -242,7 +243,8 @@ def finger_macro(width: int = 192, height: int = 128, vellus: int = 3000, cell: 
     s.add_field("finger", bricks, skin)
     s.add_mesh("key", *quad((-0.04, -0.03, 0.05), (0.0, 0.02, 0.0), (0.02, 0.0, 0.01)), key)
     if vellus:
-        s.add_strands(grow_vellus(bricks, vellus, seed=seed, region=lambda p: (p[:, 2] > 0.003) & (np.abs(p[:, 0]) < 0.016)))
+        pig = {} if melanin is None else {"melanin": melanin}
+        s.add_strands(grow_vellus(bricks, vellus, seed=seed, **pig, region=lambda p: (p[:, 2] > 0.003) & (np.abs(p[:, 0]) < 0.016)))
     return s
 
 

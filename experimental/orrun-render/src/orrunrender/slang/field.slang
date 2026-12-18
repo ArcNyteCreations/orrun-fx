@@ -1787,7 +1787,7 @@ static const float HERO_FAR = 4.0;
 static const int HERO_STEPS = 1024;
 static const int MAX_HEROES = 8;
 static const uint SCENE_MASK = 0x01u;
-static const uint LAMP_MASK = 0x02u;
+static const uint LAMP_MASK = 0x08u;  // (0x02 is MASK_SHELL: FR9 posed bodies)
 static const uint HERO_MASK = 0x04u;
 
 float3 w2o_point(InstInfo ii, float3 x)
