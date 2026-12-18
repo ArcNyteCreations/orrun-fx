@@ -199,3 +199,19 @@ def test_photo_fetch_waits_out_rate_limits(tmp_path):
     with pytest.raises(urllib.error.HTTPError):
         G._fetch_patiently(gone, "https://x/b.jpg", tmp_path / "b.jpg", log=lambda _s: None, sleep=slept.append)
     assert slept == [30, 90]
+
+
+def test_envelope_comes_from_skin_inside_the_roi():
+    """Crops off the skin (background, cloth, edges) must not widen or shift the envelope: a photo that is skin only
+    inside its ROI, flat grey elsewhere, still passes a patch of that skin and fails a flat render."""
+    skin = _skin_texture(1024, seed=3)
+    photo = np.full((2048, 2048, 3), 128, np.uint8)
+    roi = (0.25, 0.25, 0.75, 0.75)
+    photo[512:1536, 512:1536] = skin
+    shot = G.Shot("t", "x", 0.01, photo_frame=0.35 / 2)  # the same skin scale as the full-skin test photo
+    render = skin[100:612, 300:812].astype(np.float64) / 255.0
+    ok = G.compare_shot(render, photo, shot, roi)
+    assert ok["pass"], ok["best"]["out"]
+    assert G.in_roi(photo, roi).shape[:2] == (1024, 1024)
+    flat = np.full_like(render, render.mean((0, 1)))
+    assert not G.compare_shot(flat, photo, shot, roi)["pass"]

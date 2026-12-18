@@ -68,6 +68,17 @@ CHROMA_SCALES = (4, 8, 16, 32)  # a*/b* blotchiness compared at these low-pass s
 CROPS = 9  # photo crops per scale
 MIN_CROPS = 4  # a scale whose crop is too big for the grid (one centred crop: no spread to measure) is skipped (a 3 x 3 grid over the in-focus middle)
 
+# The in-focus skin of each photo, (x0, y0, x1, y1) as shares of its width and height (fingertips: the middle
+# finger's pad, not the cloth or the finger edges; back of hand: the dorsum right of the knuckle crease; close-up:
+# the sharp band). Picked by eye once by the relief-fit thread (bench/relief_fit.py ROI); envelopes come only from
+# crops inside it: over the whole photo, 6 of 9 fingertip crops held edges, background or cloth weave.
+ROI = {
+    "fingertips": (0.12, 0.33, 0.52, 0.62),
+    "light_skin_hair": (0.35, 0.33, 0.95, 0.75),
+    "skin_closeup": (0.2, 0.32, 0.95, 0.85),
+}
+CROP_MM = 6.0  # the matched skin frame: render and photo crops show this much skin (a pad holds it; 15 mm runs off)
+
 PHOTOS = {  # Wikimedia Commons (orrun-fx/characters/reference-photos.md); urls from the Commons API
     "fingertips": (
         "https://upload.wikimedia.org/wikipedia/commons/b/b3/Fingertips_macro.jpg",
@@ -199,32 +210,47 @@ def ridge_period_px(photo: np.ndarray, region: float = 0.4) -> float:
     return float(n / k[sel][i])
 
 
-def compare_shot(render: np.ndarray, photo: np.ndarray, shot: Shot) -> dict:
-    """The render's centre crop against the photo envelope at each scale; the best scale (fewest statistics out,
-    then the smallest total miss) counts."""
+def in_roi(photo: np.ndarray, roi: tuple | None) -> np.ndarray:
+    """The photo's in-focus skin (``ROI``), or all of it."""
+    if roi is None:
+        return photo
+    h, w = photo.shape[:2]
+    return photo[int(roi[1] * h) : int(roi[3] * h), int(roi[0] * w) : int(roi[2] * w)]
+
+
+def render_crop(render: np.ndarray, shot: Shot) -> np.ndarray:
+    """The render's centre square showing ``CROP_MM`` of skin (the camera aims at the shot's skin)."""
     h, w = render.shape[:2]
-    rc = int(min(h, w) * 0.7)
-    r_crop = render[(h - rc) // 2 : (h + rc) // 2, (w - rc) // 2 : (w + rc) // 2]
+    rc = int(min(h, w) * min(CROP_MM / (shot.frame * 1e3), 1.0))
+    return render[(h - rc) // 2 : (h + rc) // 2, (w - rc) // 2 : (w + rc) // 2]
+
+
+def compare_shot(render: np.ndarray, photo: np.ndarray, shot: Shot, roi: tuple | None = None) -> dict:
+    """The render's ``CROP_MM`` skin crop against the envelope of photo crops inside ``roi`` at each scale; the best
+    scale (fewest statistics out, then the smallest total miss) counts."""
+    r_crop = render_crop(render, shot)
     rs = stats(r_crop)
     mean_lab = [round(float(x), 2) for x in LG.measure(r_crop)["mean_lab"]]  # reported, not gated (no grey card)
-    short = min(photo.shape[:2])
+    short = min(photo.shape[:2])  # photo_frame is a share of the whole photo's short side
+    skin = in_roi(photo, roi)
+    share = min(CROP_MM / (shot.frame * 1e3), 1.0)
     if shot.ridges:
         try:
-            period = ridge_period_px(photo)
+            period = ridge_period_px(skin, region=0.9)
         except ValueError as e:
             return {"render": {k: round(v, 4) for k, v in rs.items()}, "error": str(e), "pass": False}
         mm_px = RIDGE_MM / period
-        nominal = shot.frame * 0.7 * 1e3 / mm_px  # the render crop's width in photo px
+        nominal = shot.frame * share * 1e3 / mm_px  # the render crop's width in photo px
         scales, base = RIDGE_SWEEP, {"ridge_period_px": round(period, 2), "photo_mm_per_px": round(mm_px, 5)}
     else:
-        nominal = short * shot.photo_frame * 0.7
+        nominal = short * shot.photo_frame * share
         scales, base = SWEEP, {}
     rows = []
     for s in scales:
         side = int(round(nominal * s))
         if side < 64:
             continue
-        crops = photo_crops(photo, side)
+        crops = photo_crops(skin, side, region=1.0 if roi is not None else 0.7)
         if len(crops) < MIN_CROPS:  # a crop too big for the grid: the envelope would be the floors alone
             continue
         env = envelope([stats(c) for c in crops])
@@ -233,7 +259,7 @@ def compare_shot(render: np.ndarray, photo: np.ndarray, shot: Shot) -> dict:
         rows.append(
             {
                 "scale": s,
-                "crop_px": int(min(side, short)),
+                "crop_px": int(min(side, *skin.shape[:2])),
                 "crops": len(crops),
                 "out": out,
                 "miss": round(float(miss), 4),
@@ -738,15 +764,13 @@ def compare(out: Path, photos: dict[str, np.ndarray], log=print) -> dict:
             continue
         img = to_display(np.load(f).astype(np.float64))
         ph = photos[shot.photo]
-        row = compare_shot(np.clip(img, 0, 1), ph, shot)
+        row = compare_shot(np.clip(img, 0, 1), ph, shot, ROI.get(shot.photo))
         if "best" in row:
-            h, w = img.shape[:2]
-            rc = int(min(h, w) * 0.7)
-            crop = np.clip(img[(h - rc) // 2 : (h + rc) // 2, (w - rc) // 2 : (w + rc) // 2], 0, 1)
+            crop = np.clip(render_crop(img, shot), 0, 1)
             Image.fromarray((crop * 255 + 0.5).astype(np.uint8)).resize((512, 512), Image.LANCZOS).save(
                 out / f"{shot.name}-crop.png"
             )
-            c = photo_crops(ph, row["best"]["crop_px"], n=1)[0]
+            c = photo_crops(in_roi(ph, ROI.get(shot.photo)), row["best"]["crop_px"], n=1)[0]
             Image.fromarray(np.asarray(c, np.uint8)).resize((512, 512), Image.LANCZOS).save(
                 out / f"{shot.name}-photo.png"
             )
