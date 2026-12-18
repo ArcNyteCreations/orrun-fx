@@ -18,9 +18,12 @@ runs:
       run: |
         set -e
         : "${VPY:?VPY (the job's python) is not set; run this action after the install step}"
-        "$VPY" -m pip install -q "$MATURIN_SPEC"
+        # a uv venv made without --seed has no pip: `uv pip install --python "$VPY"` installs into that venv (a bare
+        # `pip` would hit the system Python)
+        pipi() { if "$VPY" -m pip --version >/dev/null 2>&1; then "$VPY" -m pip install -q "$@"; else uv pip install -q --python "$VPY" "$@"; fi; }
+        pipi "$MATURIN_SPEC"
         rm -rf dist-native
         "$VPY" -m maturin build --release --locked -i "$VPY" -m native/orrunfx-core/Cargo.toml -o dist-native
-        "$VPY" -m pip install -q --no-index --find-links dist-native --force-reinstall --no-deps orrunfx-core
+        pipi --no-index --find-links dist-native --force-reinstall --no-deps orrunfx-core
         "$VPY" -I -c "import orrunfx_core as c; print('compiled core', getattr(c, '__version__', '?'))"
         echo "ORRUNFX_REQUIRE_NATIVE=1" >> "$GITHUB_ENV"
