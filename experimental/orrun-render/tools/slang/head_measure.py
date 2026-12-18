@@ -19,7 +19,9 @@ from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+ROOT = Path(__file__).resolve().parents[4]
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(ROOT / "src"), str(ROOT / "experimental/orrun-render/src"),
+                str(ROOT / "packages/splatchar/src")]
 import head_check as H  # noqa: E402
 from orrunfx.character.fit.face_detail import BINS_MM, variogram  # noqa: E402
 
@@ -51,6 +53,8 @@ def main() -> None:
     from orrunfx.unified.colour_quality import raster
     from splatchar.family import skin_optics as SO
 
+    if not os.environ.get("HEAD_LOCAL"):
+        H.install_extras()  # scipy, Pillow, the Rust core (the pod/runner venv has the renderer only)
     CO.read_image = lambda p: np.asarray(Image.open(p).convert("RGB"))  # no Qt (libEGL)
     out = Path(sys.argv[1] if len(sys.argv) > 1 else Path(H.OUT) / f"face_measure_{H.ASSET}.json")
     out.parent.mkdir(parents=True, exist_ok=True)
