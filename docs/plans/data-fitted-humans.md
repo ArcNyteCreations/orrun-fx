@@ -72,7 +72,7 @@ without an owner card.
 | D1 Layer fits, no render | Relief/pore/ridge/wrinkle params fitted on the brick height field to octave spectra and orientation of photo crops (scale from ridge period 0.47 mm); colour-variation maps (melanin, blood) fitted so the skin model's chroma statistics match the photos; nail size to Jung 2015, curvature to Murdan; replace hand-set multipliers | 2 | Fit on 2 photos, gate on the held-out 3rd (rotate) and on literature ranges (ridge period, Ra); NIST dE ≤ 1 (now 0.76); nail within published SD |
 | D2 Posed shape | Finish bone fits in USC poses 2-12 (per-bone NCC search already planned), pose-corrective displacement in bone-local coords as a function of joint angles (mean only, 4 people), knuckle and crease bulge from data | 3-4 | Leave-one-subject-out median surface error ≤ 0.6 mm (scan spread), p95 ≤ 2 mm; knuckle prominence in a fist ≥ 1.2 mm (now 0.1-0.3; bench target 1.5); Greiner girths within 1 SD |
 | D3 Differentiable render slice | `[Differentiable]` on the skin film material + layered SSS walk for fixed geometry; SlangPy backward pass; check gradients vs finite differences and Mitsuba 3 on a capsule; first uses: fit away the known ~+2 L render-vs-model bias, fit edge translucency/redness to photo statistics | 3-4 | Gradient error ≤ 5% vs finite differences of our own renderer (Mitsuba 3 only as a sanity check of the forward value, not gradients); render-vs-model dE ≤ 1 on lavapipe capsule |
-| D4 Body (trunk, limbs) | Read TotalSegmentator licence; CT pipeline (bone, muscle, fat, skin-and-fat envelope; CT can't resolve epidermis/dermis, those come from the literature) into bone-local thickness model, mean + anthropometric scaling; same harness and gates | 6-10 | Held-out CT median surface error ≤ 2 mm; ANSUR II (public domain) girths within 1 SD after trait scaling |
+| D4 Body (trunk, limbs) | TotalSegmentator CT is CC BY 4.0 (read 2026-12-18; only the open tasks' masks); Meta MHR (Apache 2.0, assets included, CPU) as the outer-shape prior; BodyParts3D 2025 (CC BY 4.0); CT pipeline (bone, muscle, fat, skin-and-fat envelope; CT can't resolve epidermis/dermis, those come from the literature) into bone-local thickness model, mean + anthropometric scaling; same harness and gates | 6-10 | Held-out CT median surface error ≤ 2 mm; ANSUR II (public domain) girths within 1 SD after trait scaling |
 
 Total: D0-D2 6.5-7.5 days (the hand; does not need D3). D3 +3-4 and D4 +6-10 are conditional: 15.5-23.5 days
 if all are built. **Decision point after D2**: build D3 only if a remaining
@@ -98,9 +98,9 @@ renderer, `look_gate` (absorbed into D0), the FR7 finger gate (the finger-gate t
 - A1 Every hand look/shape constant appears on the gate board as fitted (with data source and licence),
   measured, or explicitly unfitted. Zero unlisted.
 - A2 All fit gates run on CPU in CI in ≤ 15 min total, using `check_speed` for any speed limit.
-- A3 No data or model with a non-commercial licence is used to fit anything shipped. D0 adds entries in
-  `components.toml` and `docs/COMPONENTS.md` for every fit source a build tool downloads (NIST spectra, USC MRI,
-  Smithsonian casts, later TotalSegmentator), with licence and attribution. New Python deps (a CMA-ES optimizer,
+- A3 No data or model with a non-commercial licence is used to fit anything shipped. Every fit source is in
+  `src/orrunfx/character/fit/sources.py` with licence and use (build-time data, not app downloads, so not in
+  `components.toml`, which lists what the app itself fetches; settled in D0). New Python deps (a CMA-ES optimizer,
   Mitsuba 3) are dev/build-tool only, in a pyproject dependency group, never in the shipped app.
 - A4 Knuckle bulge and leave-one-subject-out shape gates pass (D2).
 - A5 One GPU verify render per phase, rendered by CI. The owner only looks at the shots the agent posts (no
@@ -117,3 +117,19 @@ renderer, `look_gate` (absorbed into D0), the FR7 finger gate (the finger-gate t
 - Must not disrupt the finger-gate thread: D0 builds on PR 453's `look_gate` after that PR merges or on its
   branch, coordinated with that thread. If PR 453 stays open, D0 copies `bench/look_gate.py` in its own PR
   (it is self-contained, 4 tests) and the later merge keeps one copy.
+
+## D0 as built (2026-12-18)
+
+Branch `claude/project-thread-vg4kmm`, on the finger-gate branch (8z4ecl, on PR 453); its PR opens after those.
+
+- `src/orrunfx/character/fit/`: `optimize` (bounded params, log scale, least squares, own CMA-ES), `sources`,
+  `catalogue` (76 constants: 5 fitted, 27 literature, 44 judged, 0 unfitted; 5 inline gaps listed),
+  `fitted` (JSON files with provenance, checked against the code), `gates`, board CLI. Docs
+  `docs/characters/FITTING.md`.
+- `skin_maps.generate`'s region multipliers moved into `REGION_LOOK` (same values, same order: generator output
+  bit-identical on the founder, 22,483 points x 9 channels).
+- Gates on CPU in CI: `catalogue`, `fitted_files`, `nist_skin` (100 NIST forearms through the harness in ~3 s:
+  dE mean 0.66, p90 1.20, max 4.6 on the darkest; eumelanin ends on a bound for 42 people, blood for 14: a D1 lead).
+- Not in D0: refactoring the inline relief and surface-optics numbers (listed as gaps, D1 moves them while
+  fitting them); the head scan constants (skin-detail thread adds them after its PR); a separate CI job (the gates
+  run with the character tests, so no extra CI round).
