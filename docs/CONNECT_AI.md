@@ -1,0 +1,76 @@
+# Connect an AI to Orrun FX
+
+Any AI app that speaks MCP can drive Orrun FX: Claude Desktop, Claude Code, or a local model through Hermes. It
+works on the scene you have open in the app, so you watch every change land, and you can undo it.
+
+## Two ways to connect
+
+- **Code mode (try this first).** The AI gets four tools and writes short Python scripts that call the app's
+  commands. Each script is **one undo step** (Ctrl+Z takes the whole thing back) and all-or-nothing: if anything in
+  it fails, nothing changes. Its tool list costs about 900 tokens instead of about 98,000, so even small local
+  models have room to think. Add `--code-mode` to the command.
+- **Classic.** Every command is its own tool (over 300). Leave out `--code-mode`.
+
+## 1. Find the command for your machine
+
+In the app's **Agent** panel, **Copy Claude setup** copies the exact `claude mcp add` line for this install.
+Or use these paths:
+
+| You have | Command |
+| --- | --- |
+| The installed app (Windows) | `C:\Program Files\orrun-fx\orrunfx-mcp.exe` (beside `orrunfx.exe`; use your install folder if you changed it) |
+| A Python install (`pip install`) | `orrunfx-mcp` |
+
+`orrunfx-skill mcp-config --code-mode` prints the Claude Desktop block for your machine, `--claude-code` the
+Claude Code line, `--hermes` the Hermes block.
+
+## 2. Add it to your AI app
+
+**Claude Desktop.** Settings > Developer > Edit Config opens `claude_desktop_config.json`. Add (or merge into)
+`mcpServers`, save, and restart Claude Desktop:
+
+```json
+{
+  "mcpServers": {
+    "orrun-fx": {
+      "command": "C:\\Program Files\\orrun-fx\\orrunfx-mcp.exe",
+      "args": ["--code-mode"]
+    }
+  }
+}
+```
+
+**Claude Code.** In a terminal:
+
+```
+claude mcp add orrun-fx -- "C:\Program Files\orrun-fx\orrunfx-mcp.exe" --code-mode
+```
+
+**Hermes (local models).** `orrunfx-skill mcp-config --hermes --code-mode` prints the block for `mcp_servers:` in
+`%LOCALAPPDATA%\hermes\config.yaml`; then `hermes gateway restart`.
+
+## 3. Open the app, then ask
+
+1. Start Orrun FX. The **Agent** panel says "Live: agents share this scene" once an AI connects.
+2. Ask in plain words, for example:
+   - "Model a 1.2 m block with rounded corners and a 24 cm port through the long side, with a filleted rim.
+     Show me."
+   - "Make a capsule pod as a brick object, carve a groove along one side and add three bumps on top."
+   - "Drop 24 boxes of random sizes onto the floor with the node graph and show me how they land."
+3. The AI looks at its own work (it gets pictures back) and tells you what it made.
+
+## Staying in control
+
+- **Undo:** Ctrl+Z, or **Undo last agent change** in the Agent panel, takes back the AI's last script whole.
+- **Pause:** untick **Let agents work on this scene**. The AI's calls are refused, and a script that is running
+  stops at its next step and is rolled back.
+- The AI's scripts run in a sandbox (Monty): no files, network or settings on your PC. Files it saves or loads go
+  through the same folder rules as every agent call (no hidden or system folders).
+- If the app is closed, the AI works on a private scene of its own. Open the app and ask it to "attach live".
+
+## If something goes wrong
+
+- **The AI says the orrun-fx tools are missing:** restart the AI app after editing its config; check the path.
+- **"code mode needs the Monty sandbox":** the install is missing `monty.exe` beside `orrunfx.exe` (or, for a
+  Python install, `pip install pydantic-monty`). Classic mode (without `--code-mode`) still works.
+- **Calls are refused with "paused":** tick **Let agents work on this scene** in the Agent panel.

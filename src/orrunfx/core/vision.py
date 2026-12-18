@@ -9,7 +9,7 @@ same headless and in the app (where ``capture_view`` also grabs the artist's own
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 VISION_COMMANDS = ("scene_image", "contact_sheet", "compare_images", "graph_image", "capture_view", "dump_ui")
 
@@ -19,6 +19,9 @@ class VisionCommands:
 
     frame_hook = None  # set by the app's worker so frames stepped by contact_sheet play in the viewport
 
+    if TYPE_CHECKING:
+        scene: Any
+
     def scene_image(self, view: str = "persp", width: int = 1024, path: str | None = None,
                     labels: bool = True) -> dict:
         """Look at the scene now: a picture of the current frame (simulated state once built), with every object
@@ -26,7 +29,13 @@ class VisionCommands:
         path: where to save the PNG (default: a temp file). Returns {image, width, height, caption, frame}."""
         from ..render import preview
 
-        self._ensure_sim()
+        if self.scene.object_names():  # a scene of only field models and brick objects has no simulation
+            self._ensure_sim()
+        elif not (self.scene.bricks or (self.scene.graph or {}).get("display")):
+            from .commands import CommandError
+
+            raise CommandError("scene is empty: nothing to look at (add objects, or set_node_flag display on a "
+                               "field node to see it)")
         return preview.render_scene(self, view=view, width=width, path=path, labels=labels)
 
     def contact_sheet(self, frames: int = 24, shots: int = 6, view: str = "persp", width: int = 1536,

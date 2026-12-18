@@ -22,7 +22,8 @@ from typing import Any
 
 # arguments that hold free text, never a path ("F/.5" is an expression, not a hidden file)
 TEXT_ARGS = frozenset({"expression", "description", "note", "text", "instruct", "help", "label", "new_name",
-                       "prompt", "message", "caption", "title", "name"})
+                       "prompt", "message", "caption", "title", "name",
+                       "code", "query"})  # run_script's code is checked call by call inside the script, not as a path
 _SYSTEM = ("/etc", "/bin", "/sbin", "/usr", "/boot", "/lib", "/lib64", "/proc", "/sys", "/dev", "/var/spool",
            "/private/etc", "/private/var", "/library", "/system")
 _WINDOWS = ("windows", "program files", "program files (x86)", "programdata", "appdata")

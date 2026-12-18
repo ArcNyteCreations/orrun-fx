@@ -78,3 +78,27 @@ def test_a_scene_from_another_agent_is_graded_without_judging_how_it_looked(tmp_
     r = vision_eval.grade(scripted([], GOOD, seen), "fix", e, "All boxes start apart.", tmp_path)
     assert r["passed"], r["findings"]
     assert r["looked"] is None and seen["grader_images"] == 2
+
+
+def test_code_mode_run_counts_turns_tokens_and_sees_script_pictures(tmp_path):
+    """The code-mode bench: the same harness over the code-mode surface (search_api, run_script...)."""
+    pytest.importorskip("pydantic_monty")
+    seen = {}
+    script = ("set_settings(device='cpu')\ntranslate_object(name='heavy', offset=[0.33, 0.0, 0.0])\n"
+              "look(scene_image(view='front', width=300))\n'moved'")
+    create = scripted([[("search_api", {"query": "move an object"})], [("run_script", {"code": script, "label": "fix"})]],
+                      GOOD, seen)
+    r = asyncio.run(vision_eval.run_task(create, "fix", 10, tmp_path, log=lambda *_: None, mode="code"))
+    assert r["passed"], r["findings"]
+    assert r["mode"] == "code" and r["looked"] == 1 and seen["agent_saw"] and r["turns"] == 3
+    assert 0 < r["tool_tokens"] < 2000
+    totals = vision_eval.compare([r, {**r, "mode": "classic", "passed": False, "turns": 9, "input_tokens": 5}])
+    assert totals["code"]["passed"] == 1 and totals["classic"]["turns"] == 9
+
+
+@pytest.mark.parametrize("task", ["hull", "sculpt", "network"])
+def test_modelling_tasks_fail_on_an_empty_scene(tmp_path, task):
+    from orrunfx.core.commands import Engine
+
+    ok, detail = vision_eval.TASKS[task]["check"](Engine())
+    assert not ok and detail

@@ -115,7 +115,8 @@ def test_link_off_when_the_window_closes(app, tmp_path):
 
 def test_setup_snippets(app, window):
     w, _ = window
-    assert w.agent_panel.copy_claude_setup() == "claude mcp add orrun-fx -- orrunfx-mcp"
+    claude = w.agent_panel.copy_claude_setup()  # the full path of orrunfx-mcp (or python -m orrunfx.mcp)
+    assert claude.startswith("claude mcp add orrun-fx -- ") and ("orrunfx-mcp" in claude or "orrunfx.mcp" in claude)
     # where orrunfx-mcp isn't on PATH (a venv on the PC runner) Hermes gets python -m orrunfx.mcp instead
     hermes = w.agent_panel.copy_hermes_setup()
     assert "orrun-fx" in hermes and ("orrunfx-mcp" in hermes or "orrunfx.mcp" in hermes)
@@ -167,3 +168,17 @@ def test_agent_reads_the_screen_as_text(app, window):
     assert out["source"] == "app" and out["widgets"] > 5
     assert out["text"].startswith("window ") and "button " in out["text"]
     assert len(out["text"]) < 40_000  # text, not pixels: a few thousand tokens at most
+
+
+def test_installed_app_points_ais_at_its_console_helper(monkeypatch, tmp_path):
+    """orrunfx.exe is windowed and cannot serve stdio; the setup snippets name orrunfx-mcp.exe beside it."""
+    import sys
+
+    from orrunfx.agent import cli
+
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "orrunfx.exe"))
+    monkeypatch.setattr(cli, "_windows", lambda: True)
+    e = cli.server_entry(code_mode=True)
+    assert e == {"command": str(tmp_path / "orrunfx-mcp.exe"), "args": ["--code-mode"]}
+    assert cli.claude_code_command(True).endswith("orrunfx-mcp.exe --code-mode")
