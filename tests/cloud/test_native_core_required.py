@@ -47,6 +47,16 @@ def test_the_action_requires_the_core_after_building_it():
     assert "ORRUNFX_REQUIRE_NATIVE=1" in text and "GITHUB_ENV" in text
 
 
+def test_windows_wheel_is_published_under_the_tag_the_action_downloads():
+    """Obelisk has no Rust: the action's tag (core-wheel-<tree hash>) must be the one the Windows workflow publishes."""
+    action = (ROOT / ".github/actions/native-core/action.yml").read_text(encoding="utf-8")
+    wf = (WORKFLOWS / "core-wheel-windows.yml").read_text(encoding="utf-8")
+    tag = 'core-wheel-$(git rev-parse HEAD:native/orrunfx-core)'
+    assert tag in action and tag in wf
+    assert "windows-latest" in wf and "contents: write" in wf
+    assert "win_amd64" in action
+
+
 def _import_native(env_extra: dict[str, str], hide_core: bool = True) -> subprocess.CompletedProcess:
     env = {k: v for k, v in os.environ.items() if not k.startswith(("ORRUNFX_", "PYTEST_ADDOPTS"))}
     env.update(env_extra)

@@ -10,8 +10,11 @@ kernels must fail instead.
 sets `ORRUNFX_REQUIRE_NATIVE=1` fails at import when the core is missing, unless `ORRUNFX_NATIVE=0` is set on purpose.
 
 **Scope.**
-1. `.github/actions/native-core` (composite): pinned Rust toolchain, `maturin build --release --locked`, install into
-   `$VPY`, check `import orrunfx_core`, then set `ORRUNFX_REQUIRE_NATIVE=1` for the rest of the job.
+1. `.github/actions/native-core` (composite): install into `$VPY` the prebuilt wheel of release
+   `core-wheel-<tree hash of native/orrunfx-core>` (Windows), else build it (pinned Rust, `maturin build --release --locked`);
+   check `import orrunfx_core`, then set `ORRUNFX_REQUIRE_NATIVE=1` for the rest of the job. Obelisk (self-hosted Windows) has
+   no Rust and the owner installs nothing by hand, so `core-wheel-windows.yml` builds the abi3 wheel on a hosted Windows
+   runner and publishes it as that release (on push to main and PRs touching `native/orrunfx-core`).
 2. Use it right after the install step in: slang-render, gpu-tests, look-test, pyro-look, pod-crash-gate,
    char-gpu-{field,hero,appearance,tests,spike}, vk-viewport, neural-cloth.
 3. `orrunfx.core.native`: with `ORRUNFX_REQUIRE_NATIVE=1` and no `ORRUNFX_NATIVE=0`, a missing wheel raises a

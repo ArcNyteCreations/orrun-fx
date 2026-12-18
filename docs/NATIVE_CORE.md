@@ -39,7 +39,8 @@ binding system.
   writes raw. So no feature may require the core, except the ones under "Compiled only"; build it with
   `maturin develop` (below) for full speed.
 - **CI and render jobs require the core.** GPU, look, render and character jobs build it with
-  `.github/actions/native-core` right after their install step, which also sets `ORRUNFX_REQUIRE_NATIVE=1`: with
+  `.github/actions/native-core` right after their install step (it downloads the prebuilt Windows wheel that
+  `core-wheel-windows.yml` publishes per core source tree, else builds; the Obelisk PC has no Rust), which also sets `ORRUNFX_REQUIRE_NATIVE=1`: with
   that flag a missing wheel is an `ImportError`, not a silent numpy fallback (a head scan ran 10-20 minutes that
   way). `ORRUNFX_NATIVE=0` is the explicit opt-out. `tests/cloud/test_native_core_required.py` fails a workflow that
   installs the app without the action unless it is on its `TWINS_ON_PURPOSE` list (test shards, UI jobs). Heavy loops
