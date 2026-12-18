@@ -229,6 +229,7 @@ def test_final_renders_take_the_painted_tiles(vk):
 
 def test_final_renders_draw_an_assembly_import_part_by_part():
     """A multi-part import (an assembly: no bricks of its own) is drawn from its referenced stores."""
+    pytest.importorskip("orrunrender")
     from orrunfx.core.commands import Engine
     from orrunfx.render.orrun import brickset_from_store, shot_from_engine
 
