@@ -49,7 +49,7 @@ REFS = {
         "Public domain, U.S. Air Force photo",
     ),
 }
-ASSET = os.environ.get("HEAD_ASSET", "lee")  # lee | marcus
+ASSET = os.environ.get("HEAD_ASSET", "lee")  # lee | marcus | scanstore | refs
 # metres per scan unit. Lee: chin to crown 4.6 units ~ 23 cm (the scan is a bust: head, neck, shoulders). Marcus: m
 UNIT_M = 0.05 if ASSET == "lee" else 1.0
 # scan files live outside slang-out, which the workflow uploads: the scans are not ours to redistribute
@@ -249,6 +249,131 @@ def marcus_gltf(src: Path, dst: Path) -> Path:
     return dst / "marcus.gltf"
 
 
+def _read_obj(path: Path):
+    """An OBJ's positions, UVs and (v, vt) triangle corners (vt -1 where the file has none)."""
+    import numpy as np
+
+    V, VT, F = [], [], []
+    with open(path) as fh:
+        for line in fh:
+            k = line[:2]
+            if k == "v ":
+                V.append(line.split()[1:4])
+            elif k == "vt":
+                VT.append(line.split()[1:3])
+            elif k == "f ":
+                c = []
+                for w in line.split()[1:]:
+                    a = w.split("/")
+                    c.append((int(a[0]) - 1, int(a[1]) - 1 if len(a) > 1 and a[1] else -1))
+                F.extend([(c[0], c[i], c[i + 1]) for i in range(1, len(c) - 1)])
+    return (
+        np.asarray(V, np.float32),
+        np.asarray(VT, np.float32).reshape(-1, 2),
+        np.asarray(F, np.int64).reshape(-1, 3, 2),
+    )
+
+
+def _write_gltf(dst: Path, stem: str, pos, uv, idx, diffuse: Path, normal: Path) -> Path:
+    """One textured triangle mesh (no normals: the importer makes them) as ``stem``.gltf with its two maps."""
+    import numpy as np
+
+    pos, uv, idx = np.asarray(pos, np.float32), np.asarray(uv, np.float32), np.asarray(idx, np.uint32).reshape(-1)
+    blobs = [idx.tobytes(), pos.tobytes(), uv.tobytes()]
+    offs = np.cumsum([0] + [len(b) for b in blobs])
+    (dst / f"{stem}.bin").write_bytes(b"".join(blobs))
+    for src in (diffuse, normal):
+        if not (dst / src.name).exists():
+            shutil.copy(src, dst / src.name)
+    g = {
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"mesh": 0, "name": stem}],
+        "buffers": [{"uri": f"{stem}.bin", "byteLength": int(offs[-1])}],
+        "bufferViews": [{"buffer": 0, "byteOffset": int(offs[i]), "byteLength": len(b)} for i, b in enumerate(blobs)],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5125, "count": int(len(idx)), "type": "SCALAR"},
+            {
+                "bufferView": 1,
+                "componentType": 5126,
+                "count": int(len(pos)),
+                "type": "VEC3",
+                "min": pos.min(0).tolist(),
+                "max": pos.max(0).tolist(),
+            },
+            {"bufferView": 2, "componentType": 5126, "count": int(len(pos)), "type": "VEC2"},
+        ],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 1, "TEXCOORD_0": 2}, "indices": 0, "material": 0}]}],
+        "images": [{"uri": diffuse.name}, {"uri": normal.name}],
+        "textures": [{"source": 0}, {"source": 1}],
+        "materials": [
+            {
+                "name": stem,
+                "normalTexture": {"index": 1},
+                "pbrMetallicRoughness": {
+                    "baseColorTexture": {"index": 0},
+                    "metallicFactor": 0.0,
+                    "roughnessFactor": 0.5,
+                },
+            }
+        ],
+    }
+    (dst / f"{stem}.gltf").write_text(json.dumps(g))
+    return dst / f"{stem}.gltf"
+
+
+def scanstore_gltf(src: Path, dst: Path) -> Path:
+    """3D Scan Store "Free Head" (owner's download; free, credit in the owner's notes): ZBrush OBJs in metres, Y up,
+    face toward +Z. Head (8k albedo + tangent normal) -> head.gltf; both eyeballs (4k maps) -> eyes.gltf; brows and
+    lashes (no UVs) -> hair.npz; corneal lenses and the wet eye layer -> glass.npz. OBJ V runs bottom-up, glTF V
+    top-down: flipped (checked by painting the maps from the UVs: brows over the eyes; HEAD_FLIP_V=0 turns it off)."""
+    import numpy as np
+
+    dst.mkdir(parents=True, exist_ok=True)
+    flip = os.environ.get("HEAD_FLIP_V", "1") == "1"
+    obj, tex = src / "OBJ", src / "Textures" / "JPG"
+
+    def textured(names, stem, diffuse, normal):
+        P, U, I, off = [], [], [], 0
+        for n in names:
+            V, VT, F = _read_obj(obj / n)
+            c = F.reshape(-1, 2)
+            key, inv = np.unique(c, axis=0, return_inverse=True)
+            uv = VT[key[:, 1]].copy()
+            if flip:
+                uv[:, 1] = 1.0 - uv[:, 1]
+            P.append(V[key[:, 0]])
+            U.append(uv)
+            I.append(inv.reshape(-1) + off)
+            off += len(key)
+        return _write_gltf(dst, stem, np.concatenate(P), np.concatenate(U), np.concatenate(I), diffuse, normal)
+
+    def plain(names):
+        P, T, off = [], [], 0
+        for n in names:
+            V, _, F = _read_obj(obj / n)
+            f = F[:, :, 0]
+            used, inv = np.unique(f, return_inverse=True)
+            P.append(V[used])
+            T.append(inv.reshape(-1, 3) + off)
+            off += len(used)
+        return np.concatenate(P), np.concatenate(T)
+
+    head = textured(["Head.obj"], "head", tex / "Face" / "Face_Albedo.jpg", tex / "Face" / "Face_Normal.jpg")
+    textured(
+        ["Realtime Eyeball Left.obj", "Realtime Eyeball Right.obj"],
+        "eyes",
+        tex / "Eyes" / "Eyes_Balls_Diffuse.jpg",
+        tex / "Eyes" / "Eyes_Balls_Normals.jpg",
+    )
+    v, t = plain(["Brows.obj", "Lashes.obj"])
+    np.savez(dst / "hair.npz", v=v, t=t)
+    v, t = plain(["Lens Left.obj", "Lens Right.obj", "Eye Wet.obj"])
+    np.savez(dst / "glass.npz", v=v, t=t)
+    return head
+
+
 def skin_fit(rgb255, log=print):
     """Per-sample skin values (m, 6) whose layered-model colour is nearest the scan colour (sRGB 0..255) in Lab,
     lightness at 0.35 weight (the colour map holds some baked shading and occlusion). Oxygenation, epidermis and
@@ -289,7 +414,7 @@ def skin_fit(rgb255, log=print):
     return P[k]
 
 
-def head_store(gltf: Path, skin: str, step: float, log=print):
+def head_store(gltf: Path, skin: str, step: float, log=print, cell_mm: float | None = None, label: str = "head"):
     """The scan as one U1 brick store (as ``materials.import_parts`` bakes a part), Z up, metres; ``skin`` "bio":
     normal + skin tiles; "scan": colour + normal tiles."""
     import numpy as np
@@ -315,10 +440,12 @@ def head_store(gltf: Path, skin: str, step: float, log=print):
         ]
     t = UM.C.texel_size(maps["colour"])
     r = 8
+    if cell_mm is not None:  # a fixed cell: tile texels follow from it
+        step = cell_mm * 1e-3 * B.BRICK / (t * r)
     cell = step * t * r / B.BRICK
     t0 = time.time()
-    st = UM.part_store(maps["colour"][0], cell, name="head")
-    log(f"head store: cell {cell * 1e3:.3f} mm, {len(st.levels[0]):,} bricks, {time.time() - t0:.0f} s")
+    st = UM.part_store(maps["colour"][0], cell, name=label)
+    log(f"{label} store: cell {cell * 1e3:.3f} mm, {len(st.levels[0]):,} bricks, {time.time() - t0:.0f} s")
     origin = st.origin
     chans = (("normal", "bc5", "normal-axis"),) + ((("colour", "bc7", "srgb"),) if skin == "scan" else ())
     for name, codec, enc in chans:
@@ -340,7 +467,7 @@ def head_store(gltf: Path, skin: str, step: float, log=print):
         f = D.astype(np.int64) % 6
         st.bake_tiles(chs["skin_epi"], pts, f, fit[:, [0, 1, 4]])
         st.bake_tiles(chs["skin_derm"], pts, f, fit[:, [2, 3, 5]])
-    log(f"head {skin}: tiles baked, {time.time() - t0:.0f} s")
+    log(f"{label} {skin}: tiles baked, {time.time() - t0:.0f} s")
     return st
 
 
@@ -390,11 +517,17 @@ def main() -> None:
         return
     if ASSET == "lee":
         gltf = fetch(WORK / "lee")
+    elif ASSET == "scanstore":
+        own = Path(os.environ.get("HEAD_SCANSTORE_DIR", "C:/Users/torae/Cgen/head-scans/scanstore"))
+        if not (own / "OBJ" / "Head.obj").is_file():
+            raise SystemExit(f"no 3D Scan Store head at {own}")
+        gltf = scanstore_gltf(own, WORK / "scanstore")
     else:
         gltf = marcus_gltf(fetch_marcus(WORK / "marcus_src"), WORK / "marcus")
+    eyes_gltf = gltf.parent / "eyes.gltf"
     # import step (texture texels a tile texel): Lee 0.75 (1024 px maps); Marcus's 8k maps (0.069 mm a texel) at a
     # 0.2 mm cell (the CPU brick bake took >20 min at 0.15 mm)
-    step = float(os.environ.get("HEAD_STEP", "0.75" if ASSET == "lee" else "3.0"))
+    step = float(os.environ.get("HEAD_STEP", "0.75" if ASSET == "lee" else "3.0"))  # 8k maps: 3.0 ~ 0.2 mm
     only = [s for s in os.environ.get("HEAD_ONLY", "").split(",") if s]
     skins = [k for k in ("bio", "scan") if not only or any(o.endswith(k) for o in only)]
 
@@ -418,10 +551,19 @@ def main() -> None:
         hv = np.asarray(hz["v"], np.float64)
         hair = (np.c_[hv[:, 0], -hv[:, 2], hv[:, 1]] * UNIT_M, np.asarray(hz["t"]))
         print("hair", len(hair[1]), "triangles", flush=True)
+    glass = None
+    if (gltf.parent / "glass.npz").is_file():
+        gz = np.load(gltf.parent / "glass.npz")
+        gv = np.asarray(gz["v"], np.float64)
+        glass = (np.c_[gv[:, 0], -gv[:, 2], gv[:, 1]] * UNIT_M, np.asarray(gz["t"]))
     hdri = default_hdri()
     print("hdri", hdri, flush=True)
 
     with tempfile.TemporaryDirectory() as tmp:
+        eyes_bs = None
+        if eyes_gltf.is_file():  # eyeballs: their own scan colour + normal tiles at a 0.1 mm cell
+            est = head_store(eyes_gltf, "scan", 1.0, log=lambda s: print(s, flush=True), cell_mm=0.1, label="eyes")
+            eyes_bs = C2.to_render(est, Path(tmp) / "eyes")
         for skin in skins:
             st = head_store(gltf, skin, step, log=lambda s: print(s, flush=True))
             bs = C2.to_render(st, Path(tmp) / skin)
@@ -476,6 +618,16 @@ def main() -> None:
                         albedo=(0.05, 0.032, 0.022), name="brows", bsdf=Principled(roughness=0.35, ior=1.55)
                     )
                     s.add_mesh("brows", hair[0], hair[1], hm)
+                if eyes_bs is not None:  # sclera/iris: diffuse-ish with a little gloss under the wet lens
+                    em = s.add_material(albedo=(0.8, 0.8, 0.8), name="eyes", bsdf=Principled(roughness=0.35, ior=1.38))
+                    s.add_field("eyes", eyes_bs, em)
+                if glass is not None:  # corneal lenses + tear line: clear thin glass (no nested refraction)
+                    gm = s.add_material(
+                        albedo=(1.0, 1.0, 1.0),
+                        name="cornea",
+                        bsdf=Principled(roughness=0.02, ior=1.376, transmission_weight=1.0, thin_walled=True),
+                    )
+                    s.add_mesh("cornea", glass[0], glass[1], gm)
                 t = time.time()
                 r = FilmRenderer(s)
                 den = None
@@ -514,6 +666,7 @@ def main() -> None:
                     )
                     _log_picture(name + "_den_std")
     shutil.rmtree(WORK / "marcus_src", ignore_errors=True)
+    shutil.rmtree(WORK / "scanstore", ignore_errors=True)
 
 
 def _log_picture(name: str) -> None:
