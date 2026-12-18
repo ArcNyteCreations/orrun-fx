@@ -515,7 +515,8 @@ def skin_fit(rgb255, log=print, grid=None, pts=None):
             bi = np.nonzero(bad)[0]
             _d, j = cKDTree(np.asarray(pts, np.float64)[good]).query(np.asarray(pts, np.float64)[bi], workers=-1)
             nb = pick[good[j]]
-            y_skin = SO.xyz(SO.reflectance(P[nb]))[:, 1] / SO._white()[1]
+            ls = feat[nb, 0]  # the grid's own Lab: luminance from L* (no spectra per sample: millions of them)
+            y_skin = np.where(ls > 8.0, ((ls + 16.0) / 116.0) ** 3, ls / 903.3)
             y = T[bi] @ M709[1]
             dark = y < 0.8 * y_skin  # only dark spots: a red lip texel that fits badly is still skin
             bi, nb, y_skin, y = bi[dark], nb[dark], y_skin[dark], y[dark]
