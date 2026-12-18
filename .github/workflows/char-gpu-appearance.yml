@@ -132,6 +132,7 @@ jobs:
             "$VPY" -m pip install -q gsplat ninja -e ".[dev,gpu]"
           fi
           echo "VPY=$VPY" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/native-core  # compiled core, required (docs/plans/native-core-in-ci.md)
       - name: GPU state before (other processes, clocks, temperature)
         run: '"$VPY" -m splatchar.cloud.gpu_state --label before'
       - name: Full body, posed by the flesh solver (relight check and posed fit)

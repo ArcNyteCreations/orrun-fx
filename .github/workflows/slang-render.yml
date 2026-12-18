@@ -220,6 +220,7 @@ jobs:
           "$VPY" -m pip list 2>/dev/null | grep -i -E "slang|pyside|numpy|flip|scipy|pyinstaller"
           echo "VPY=$VPY" >> "$GITHUB_ENV"
           echo "PYTHONPATH=$(pwd -W 2>/dev/null || pwd)/src" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/native-core  # compiled core, required (docs/plans/native-core-in-ci.md)
       - name: GPU lock (one GPU job at a time on each PC; Obelisk's two runners share one 4090)
         if: runner.os == 'Windows'
         timeout-minutes: 65
