@@ -108,7 +108,7 @@ def test_references_are_named_placed_and_overridden(tmp_path):
     assert b["c1:crate"].position == pytest.approx((1.3, 0.3, 0.5))
     assert b["c2:crate"].position == pytest.approx((0.6, 2.6, 1.0))
     assert b["c2:crate"].half_extents == pytest.approx(tuple(2 * h for h in b["c1:crate"].half_extents))
-    keys = shot.scene.graph["nodes"]["c2:place0"]["anim"]["translate.y"]
+    keys = shot.scene.graph["nodes"]["c2::place0"]["anim"]["translate.y"]
     assert keys == [[0.0, 2.0, "linear"], [24.0, 3.0, "linear"]]
     assert list(shot.scene.graph["nodes"]).count("rigid_solver") == 1  # the references join the scene's solver
     shot.set_node_param("c1:crate", "density", 900.0)
@@ -282,3 +282,85 @@ def test_usd_layer_stack_composes_like_the_scene(tmp_path):
     assert stage.GetPrimAtPath("/World/far/crate").IsValid()
     light = Usd.Stage.Open(files[0], Usd.Stage.LoadNone)
     assert not light.GetPrimAtPath("/World/far/crate").IsValid()  # a payload: not read until loaded
+
+
+# -- review findings ------------------------------------------------------------------------------------------------
+def test_a_layer_changed_after_load_is_not_written_back(tmp_path):
+    base = Engine()
+    base.new_scene("fluid_tank_gate")
+    base.save_scene(str(tmp_path / "base.orrun"))
+    shot = Engine()
+    shot.new_scene()
+    shot.save_scene(str(tmp_path / "shot.orrun"))
+    shot.add_sublayer("base.orrun")
+    shot.save_scene(str(tmp_path / "shot.orrun"))
+    lighter = Engine()
+    lighter.load_scene(str(tmp_path / "shot.orrun"))
+    base.set_node_param("neutral", "density", 1234.0)  # the layout artist changes the layer meanwhile
+    base.save_scene(str(tmp_path / "base.orrun"))
+    lighter.set_node_param("heavy", "density", 2600.0)
+    lighter.save_scene(str(tmp_path / "shot.orrun"))
+    d = json.loads((tmp_path / "shot.orrun").read_text())
+    assert set(d["graph"]["nodes"]) == {"heavy"}
+    again = Engine()
+    again.load_scene(str(tmp_path / "shot.orrun"))
+    assert _boxes(again)["neutral"].density == 1234.0
+    # the layer goes missing: the open work still saves, and the layer can be taken off
+    (tmp_path / "base.orrun").rename(tmp_path / "moved.orrun")
+    again.save_scene(str(tmp_path / "shot2.orrun"))
+    again.remove_sublayer(str(tmp_path / "base.orrun"))
+    assert again.describe_composition()["sublayers"] == []
+
+
+def test_scene_held_parts_survive_a_layer_save(tmp_path):
+    base = Engine()
+    base.new_scene("fluid_tank_gate")
+    base.save_scene(str(tmp_path / "base.orrun"))
+    shot = Engine()
+    shot.new_scene("cloth_gate")
+    shot.save_scene(str(tmp_path / "shot.orrun"))
+    before = {k: v for k, v in shot.scene.to_dict().items() if k in ("garments", "straps", "hardware", "attachments")}
+    shot.add_sublayer("base.orrun")
+    coupling = list(shot.scene.coupling)
+    shot.save_scene(str(tmp_path / "shot.orrun"))
+    again = Engine()
+    again.load_scene(str(tmp_path / "shot.orrun"))
+    after = {k: v for k, v in again.scene.to_dict().items() if k in before}
+    assert after == before and again.scene.coupling == coupling and again.scene.fluids
+
+
+def test_deletes_wait_for_their_target_and_placement_ids_are_reserved(tmp_path):
+    p = Engine()
+    p.new_scene()
+    p.create_object("rigid_box", name="crate", position=[0.3, 0.3, 0.5])
+    p.create_object("rigid_box", name="place0", position=[0.6, 0.3, 0.5])
+    p.save_scene(str(tmp_path / "prop.orrun"))
+    shot = Engine()
+    shot.new_scene()
+    shot.save_scene(str(tmp_path / "shot.orrun"))
+    shot.add_reference("town", "prop.orrun", payload=True, translate=[1.0, 0.0, 0.0])
+    assert {"town:crate", "town:place0"} <= set(_boxes(shot))  # the prop's own node is not replaced
+    assert _boxes(shot)["town:place0"].position == pytest.approx((1.6, 0.3, 0.5))
+    shot.delete_node("town:crate")
+    shot.set_reference("town", loaded=False)
+    shot.save_scene(str(tmp_path / "shot.orrun"))
+    assert json.loads((tmp_path / "shot.orrun").read_text())["graph"]["nodes"]["town:crate"] == {C.DELETE: True}
+    again = Engine()
+    again.load_scene(str(tmp_path / "shot.orrun"))
+    again.set_reference("town", loaded=True)
+    assert "town:crate" not in _boxes(again) and "town:place0" in _boxes(again)
+
+
+def test_new_scene_forgets_the_old_path_and_edits_reach_the_first_frame(tmp_path):
+    _prop(tmp_path)
+    e = Engine()
+    e.load_scene(str(tmp_path / "prop.orrun"))
+    e.new_scene()
+    with pytest.raises(CommandError, match="not been saved"):
+        e.add_reference("c", "prop.orrun")
+    e.create_node("field_sphere", "ball", {"radius": 0.3})
+    e.bake_brick_frames("ball", "rock", 0, 2, resolution=24)
+    before = e.brick_gen_at("rock", 0).hash()
+    e.brick_edit("rock", {"kind": "sphere", "centre": [0.3, 0.0, 0.0], "radius": 0.1}, op="union")
+    after = e.brick_gen_at("rock", 0).hash()
+    assert after != before and after == e.scene.bricks[0]["store"] == e.scene.bricks[0]["frames"][0][1]

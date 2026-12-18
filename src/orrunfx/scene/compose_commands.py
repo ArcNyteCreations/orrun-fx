@@ -16,6 +16,10 @@ COMPOSE_READS = ("describe_composition", "export_usd_layers")
 MAX_BAKE_FRAMES = 2000
 
 
+def _key(block: dict) -> str:
+    return json.dumps({k: v for k, v in block.items() if k not in ("orphans", "flat")}, sort_keys=True)
+
+
 def _err(msg: str):
     from ..core.commands import CommandError
 
@@ -39,22 +43,38 @@ class ComposeCommands:
 
     # -- the composition of the live scene ----------------------------------------------------------------
     def _composition(self):
-        """The live scene's composition (its weaker layers read from disk), cached by its arcs."""
+        """The live scene's composition: the one its flat scene was made from (at load or at the last change of
+        its arcs), so saving diffs against what the layers said then, not what they say on disk now (a layer
+        someone changed since comes through on the next open instead of being written back as an override). Read
+        from disk only when there is none (a recovered scene)."""
         from . import compose as C
 
         block = self.scene.compose
         if not block:
             return None
-        key = json.dumps({k: v for k, v in block.items() if k != "orphans"}, sort_keys=True)
-        cached = getattr(self, "_comp_cache", None)
-        if cached is not None and cached[0] == key:
-            return cached[1]
+        key = _key(block)
+        cache = self.__dict__.setdefault("_comps", {})
+        if key in cache:
+            return cache[key]
         try:
             comp = C.compose({"compose": {**block, "flat": True}}, self.scene_path)
         except C.ComposeError as e:
             raise _err(str(e)) from None
-        self._comp_cache = (key, comp)
+        self._remember_comp(block, comp)
         return comp
+
+    def _remember_comp(self, block: dict | None, comp) -> None:
+        """Keep ``comp`` for scenes with ``block`` (a few, so undo and redo across arc changes find theirs)."""
+        cache = self.__dict__.setdefault("_comps", {})
+        if block is None:
+            return
+        cache.pop(_key(block), None)
+        cache[_key(block)] = comp
+        while len(cache) > 16:
+            cache.pop(next(iter(cache)))
+
+    def _forget_comps(self) -> None:
+        self.__dict__["_comps"] = {}
 
     def _recompose(self, block: dict | None, label: str) -> dict:
         """Change the scene's arcs to ``block`` (absolute paths) as one undo step: the scene's own opinions are
@@ -85,8 +105,7 @@ class ComposeCommands:
         self._checkpoint(label)
         self.scene = scene
         self._gens.update(gens)
-        self._comp_cache = (json.dumps({k: v for k, v in (new_block or {}).items() if k != "orphans"},
-                                       sort_keys=True), new) if new_block else None
+        self._remember_comp(new_block, new)
         self._invalidate()
         self._trim_undo()
         return self.describe_composition()
@@ -220,7 +239,7 @@ class ComposeCommands:
             d = self.scene.to_dict()
             own, block = {k: d[k] for k in C.COMPOSED}, None
         try:
-            files = export_stack(own, block, self.scene_path, folder)
+            files = export_stack(own, block, self.scene_path, folder, fps=float(self.scene.settings.fps))
         except (C.ComposeError, OSError) as e:
             raise _err(f"USD export: {e}") from None
         return {"files": files}
@@ -228,8 +247,9 @@ class ComposeCommands:
     # -- time ---------------------------------------------------------------------------------------------
     def set_brick_frames(self, name: str, frames: list) -> dict:
         """Give brick object ``name`` a store per frame: ``frames`` = [[frame, "sha256:<hex>"], ...] of loaded
-        stores (each held until the next frame), or [] to show its one store at every frame. Frames share the
-        chunks they have in common on disk."""
+        stores (each held until the next frame), or [] to show its one store at every frame. The first frame's
+        store becomes the object's store (the one edits change). Frames share the chunks they have in common on
+        disk."""
         self._brick(name)  # refuses an unknown name
         if frames:
             for s in frames:
@@ -237,8 +257,9 @@ class ComposeCommands:
                     raise _err(f"{name}: each frame is [frame, a loaded store's hash], got {s!r}")
             frames = sorted([[float(f), h] for f, h in frames], key=lambda s: s[0])
         self._checkpoint(f"frames of {name}")
-        self.scene.bricks = [({**{k: v for k, v in x.items() if k != "frames"}, **({"frames": frames} if frames
-                              else {})}) if x["name"] == name else dict(x) for x in self.scene.bricks]
+        self.scene.bricks = [({**{k: v for k, v in x.items() if k != "frames"},
+                               **({"frames": frames, "store": frames[0][1]} if frames else {})})
+                             if x["name"] == name else dict(x) for x in self.scene.bricks]
         self._trim_undo()
         return {"name": name, "frames": len(frames)}
 

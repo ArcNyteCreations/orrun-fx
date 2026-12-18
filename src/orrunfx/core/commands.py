@@ -645,6 +645,10 @@ class Engine(BrickCommands, ComposeCommands, NetCommands, ZoneCommands, SoundCom
         try:
             result = change(g)
             self._place_new_nodes(old.graph, g)
+            if old.compose:  # a reference's placement goes with the last thing it moved
+                from ..scene.compose import drop_unfed_placements
+
+                drop_unfed_placements(g)
         except G.GraphError as e:  # the edit itself cannot be made (types, sockets, loops, limits): refused
             raise CommandError(str(e)) from None
         try:
@@ -787,6 +791,8 @@ class Engine(BrickCommands, ComposeCommands, NetCommands, ZoneCommands, SoundCom
         self._adopt(scene)
         self._checkpoint(f"new scene ({preset})" if preset else "new scene")
         self.scene = scene
+        self.scene_path = None  # unsaved: relative layer paths are refused until it is saved
+        self._forget_comps()
         self._invalidate()
         return self.describe_scene()
 
@@ -2436,7 +2442,9 @@ class Engine(BrickCommands, ComposeCommands, NetCommands, ZoneCommands, SoundCom
         self._checkpoint(f"load {p.name}")
         self.scene = scene
         self.scene_path = p
-        self._comp_cache = None
+        self._forget_comps()
+        if comp is not None:
+            self._remember_comp(scene.compose, comp)
         self._gens.update(gens)
         self._invalidate()
         out = self.describe_scene()
@@ -2471,6 +2479,28 @@ class Engine(BrickCommands, ComposeCommands, NetCommands, ZoneCommands, SoundCom
         flat = {k: v for k, v in data.items() if k not in C.COMPOSED and k != "compose"}
         return {**flat, **comp.flat, "compose": block}, comp
 
+    def _scene_held(self, d: dict) -> dict:
+        """The parts of scene dict ``d`` its graph does not make (garments, straps, modeled breakables, their
+        coupling rules...): written whole into a layer file, since they do not compose (docs/COMPOSITION.md)."""
+        from ..scene import compose as C
+
+        blank = Scene(settings=self.scene.settings, graph=self.scene.graph)
+        try:
+            G.Graph(self.scene.graph).cook(self._cook_cache, fps=self.scene.settings.fps, disk=_node_disk()).apply(blank)
+        except Exception:  # noqa: BLE001 - a graph that does not cook now: keep every part, nothing is lost
+            return {k: v for k, v in d.items() if k not in C.COMPOSED and k not in ("compose", "graph")}
+        made = blank.to_dict()
+        out = {}
+        for k, v in d.items():
+            if k in C.COMPOSED or k == "compose" or v == made.get(k):
+                continue
+            if isinstance(v, list) and isinstance(made.get(k), list):
+                v = [x for x in v if x not in made[k]]
+                if not v:
+                    continue
+            out[k] = v
+        return out
+
     def _save_layer(self, p: Path) -> None:
         """Write a composed scene as a layer: only its own opinions over its arcs, paths relative to ``p``."""
         from .. import __version__
@@ -2478,8 +2508,17 @@ class Engine(BrickCommands, ComposeCommands, NetCommands, ZoneCommands, SoundCom
         from ..scene import fileformat
         from ..scene.scene import atomic_write_text
 
-        comp = self._composition()
-        own = C.sparse(self.scene.to_dict(), comp, p)
+        d = self.scene.to_dict()
+        try:
+            comp = self._composition()
+        except CommandError:  # a layer can't be read now: save everything, so no work is lost
+            comp = None
+        if comp is None:
+            own = {**{k: d[k] for k in C.COMPOSED}, "compose": {**C.relative_block(d["compose"], p.parent),
+                                                                "flat": True}}
+        else:
+            own = C.sparse(d, comp, p)
+        own.update(self._scene_held(d))  # cloth, modeled breakables and their coupling live in the scene itself
         text = json.dumps({"format": fileformat.header(__version__), **own}, indent=2, ensure_ascii=False,
                           allow_nan=False)
         atomic_write_text(p, text)
@@ -2495,7 +2534,10 @@ class Engine(BrickCommands, ComposeCommands, NetCommands, ZoneCommands, SoundCom
         if not refs and not folder.exists():
             return None
         keep = set()
-        comp = self._composition() if self.scene.compose else None
+        try:
+            comp = self._composition() if self.scene.compose else None
+        except CommandError:  # a layer can't be read now: keep every store beside this file
+            comp = None
         held = {h for h, f in comp.store_folders.items() if f != folder} if comp else set()
         for h, who, required in refs:
             if h in held:

@@ -103,7 +103,7 @@ def _brick(stage, b: dict, folder: str) -> None:
         a.Set(asset(h), float(f))
 
 
-def _layer(parts: dict, block: dict | None, src: Path, out: Path, names: dict, todo: list) -> None:
+def _layer(parts: dict, block: dict | None, src: Path, out: Path, names: dict, todo: list, fps: float) -> None:
     from pxr import Gf, Sdf, Usd, UsdGeom
 
     stage = Usd.Stage.CreateInMemory()
@@ -111,10 +111,9 @@ def _layer(parts: dict, block: dict | None, src: Path, out: Path, names: dict, t
     stage.SetDefaultPrim(world)
     UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
     UsdGeom.SetStageMetersPerUnit(stage, 1.0)
-    fps = (parts.get("settings") or {}).get("fps")
-    if isinstance(fps, (int, float)):
-        stage.SetTimeCodesPerSecond(float(fps))
-        stage.SetFramesPerSecond(float(fps))
+    # every layer gets the composed scene's rate: USD rescales samples of layers whose rate differs from the root's
+    stage.SetTimeCodesPerSecond(fps)
+    stage.SetFramesPerSecond(fps)
     root = stage.GetRootLayer()
     base = src.parent
     if block:
@@ -160,7 +159,7 @@ def _name_for(src: Path, names: dict, todo: list) -> str:
     return names[key]
 
 
-def export_stack(own: dict, block: dict | None, root_src: Path, out_dir: str | Path) -> list[str]:
+def export_stack(own: dict, block: dict | None, root_src: Path, out_dir: str | Path, fps: float = 24.0) -> list[str]:
     """Write ``root_src``'s layer (its opinions ``own`` and arcs ``block``) and every layer under it as ``.usda``
     files in ``out_dir``. Returns the files written, the root first."""
     out_dir = Path(out_dir)
@@ -169,7 +168,7 @@ def export_stack(own: dict, block: dict | None, root_src: Path, out_dir: str | P
     todo: list = []
     root_name = _name_for(root_src, names, todo)
     todo.clear()
-    _layer(own, block, root_src, out_dir / root_name, names, todo)
+    _layer(own, block, root_src, out_dir / root_name, names, todo, fps)
     done = {str(root_src)}
     written = [str(out_dir / root_name)]
     while todo:
@@ -178,6 +177,6 @@ def export_stack(own: dict, block: dict | None, root_src: Path, out_dir: str | P
             continue
         done.add(str(src))
         parts, blk = C.normalize(C._read(src), str(src))
-        _layer(parts, C.check_block(blk) if blk else None, src, out_dir / names[str(src)], names, todo)
+        _layer(parts, C.check_block(blk) if blk else None, src, out_dir / names[str(src)], names, todo, fps)
         written.append(str(out_dir / names[str(src)]))
     return written

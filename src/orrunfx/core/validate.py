@@ -298,6 +298,8 @@ def _check_brick_frames(b: dict) -> None:
         if last is not None and not s[0] > last:
             raise ValueError(f"brick object {b['name']!r}: frames must be in increasing order")
         last = s[0]
+    if fr[0][1] != b["store"]:
+        raise ValueError(f"brick object {b['name']!r}: its store is its first frame's store")
 
 
 MAX_GAS_CELLS = 4096**3  # domain size in voxels (sparse: only busy tiles take memory)

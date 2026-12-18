@@ -336,11 +336,23 @@ def _place(parts: dict, r: dict) -> dict:
             anim[f"translate.{ax}"] = [[f, v[i], "linear"] for f, v in tr]
     if len(sc) > 1:
         anim["scale"] = [[f, v, "linear"] for f, v in sc]
+    from ..core.nodegraph import NODE_TYPES
+
+    def carries_objects(e) -> bool:
+        t = NODE_TYPES.get(nodes.get(e["from"], {}).get("type"))
+        try:
+            return t is not None and t.output(e["out"]).type == "objects"
+        except (KeyError, ValueError, AttributeError):
+            return False
+
     links = []
     n = 0
     for e in g["links"]:
-        if e["to"] in shared and e["from"] not in shared and nodes.get(e["from"], {}).get("type") not in SHARED_TYPES:
-            pid = f"{r['name']}{SEP}place{n}"
+        if e["to"] in shared and e["from"] not in shared and carries_objects(e):
+            pid = f"{r['name']}{SEP}{SEP}place{n}"  # "::" never comes from renaming a referenced node
+            while pid in nodes:
+                n += 1
+                pid = f"{r['name']}{SEP}{SEP}place{n}"
             n += 1
             nodes[pid] = {"type": "transform", "version": 1, "params": dict(params), "pos": [0.0, 0.0]}
             if anim:
@@ -351,6 +363,17 @@ def _place(parts: dict, r: dict) -> dict:
             links.append(e)
     g["links"] = links
     return parts
+
+
+def drop_unfed_placements(g) -> list[str]:
+    """Remove the placement Transform nodes (``<ref>::place<n>``) nothing is wired into any more, after an edit
+    deleted or unwired what they moved. ``g`` is a ``nodegraph.Graph``. Returns the ids removed."""
+    fed = {e["to"] for e in g.links}
+    gone = [nid for nid, n in g.nodes.items()
+            if f"{SEP}{SEP}place" in nid and n.get("type") == "transform" and nid not in fed]
+    for nid in gone:
+        g.remove_node(nid)
+    return gone
 
 
 # -- composing a layer stack ---------------------------------------------------------------------------------
@@ -403,8 +426,7 @@ def _compose_file(path: Path, stack: tuple, comp: Composition) -> dict:
     weak = _compose_arcs(block, path.parent, (*stack, path), comp)
     if block.get("flat"):
         return parts
-    merged = merge(weak, parts)
-    flat, _orph = split_orphans(merged)
+    flat, _orph = over(weak, parts)
     return flat
 
 
@@ -426,6 +448,45 @@ def _compose_arcs(block: dict, base: Path | None, stack: tuple, comp: Compositio
 
 def _complete_node(n) -> bool:
     return isinstance(n, dict) and isinstance(n.get("type"), str)
+
+
+def _dangling_deletes(own: dict, weak: dict) -> dict:
+    """The deletes in ``own`` whose target ``weak`` does not hold: kept as orphans so they apply again when it
+    comes back (a payload loaded again, a reference put back)."""
+    out: dict = {}
+    wn = (weak.get("graph") or {}).get("nodes", {})
+    for nid, n in ((own.get("graph") or {}).get("nodes") or {}).items():
+        if isinstance(n, dict) and n.get(DELETE) is True and nid not in wn:
+            out.setdefault("graph", {}).setdefault("nodes", {})[nid] = {DELETE: True}
+    wl = {_key_of(("graph", "links"), e) for e in (weak.get("graph") or {}).get("links", [])}
+    for e in (own.get("graph") or {}).get("links", []) or ():
+        if e.get(DELETE) and _key_of(("graph", "links"), e) not in wl:
+            out.setdefault("graph", {}).setdefault("links", []).append(dict(e))
+    wb = {b.get("name") for b in weak.get("bricks", [])}
+    for b in own.get("bricks", []) or ():
+        if b.get(DELETE) and b.get("name") not in wb:
+            out.setdefault("bricks", []).append(dict(b))
+    return out
+
+
+def over(weak: dict, own: dict) -> tuple[dict, dict]:
+    """``own``'s opinions over ``weak``: the flat result and the orphans (opinions with nothing under them)."""
+    flat, orphans = split_orphans(merge(weak, own))
+    dangling = _dangling_deletes(own, weak)
+    return flat, _union(orphans, dangling) if dangling else orphans
+
+
+def _union(a: dict, b: dict) -> dict:
+    """Both sets of opinions, kept as written (``$delete`` markers included): dicts by key, lists joined."""
+    out = copy.deepcopy(a)
+    for k, v in b.items():
+        if k in out and isinstance(out[k], dict) and isinstance(v, dict) and not v.get(DELETE):
+            out[k] = _union(out[k], v)
+        elif k in out and isinstance(out[k], list) and isinstance(v, list):
+            out[k] = out[k] + [x for x in v if x not in out[k]]
+        else:
+            out[k] = copy.deepcopy(v)
+    return out
 
 
 def split_orphans(merged: dict) -> tuple[dict, dict]:
@@ -470,8 +531,7 @@ def compose(scene_dict: dict, path: str | Path | None) -> Composition:
     if block.get("flat"):
         comp.flat = own
     else:
-        merged = merge(comp.weak, own)
-        comp.flat, comp.orphans = split_orphans(merged)
+        comp.flat, comp.orphans = over(comp.weak, own)
     return comp
 
 
@@ -494,8 +554,7 @@ def rebase(flat: dict, old: Composition | None, new: Composition) -> dict:
     orphans = (old.block.get("orphans") or old.orphans) if old else None
     if orphans:
         own = merge(orphans, own)
-    merged = merge(new.weak, own)
-    new.flat, new.orphans = split_orphans(merged)
+    new.flat, new.orphans = over(new.weak, own)
     return new.flat
 
 

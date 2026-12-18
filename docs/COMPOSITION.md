@@ -28,15 +28,21 @@ group `compose`), `scene/usd_layers.py` (USD export), `unified/genstore.py` (bri
 - **Strength**, strongest first (USD's LIVRPS for the arcs we have): the file's own opinions, then its sublayers
   in the order listed (each composed the same way, recursively), then its references, then its payloads.
 - **What composes:** the parts of a scene that are not cooked: the node graph (the source of truth for every
-  object), brick objects, settings, render settings, markers and the node layout. Object lists are always the
-  graph's cooked result.
+  object), brick objects, settings, render settings, markers and the node layout. Object lists are the graph's
+  cooked result. Parts that live in the scene itself and not in the graph (garments, straps and the other cloth
+  kinds, modeled breakables, their coupling rules) do not compose yet: a layer file writes its own whole and
+  they come only from the file that is opened.
 - **Merging:** dicts merge key by key (so a node override can change one parameter), named lists merge by their
   key (brick objects by `name`, markers by `frame` and `name`, wires by both ends, network boxes and notes by
   `id`), anything else is replaced whole. `{"$delete": true}` deletes (USD: `active = false`).
 - **Opinions are sparse:** saving a composed scene writes only what differs from its arcs, so a lighter's file
   holds the lights they changed and nothing else, and changes to the layers underneath come through on the next
   open.
-- **Orphans:** an override whose target is gone (a payload unloaded, a reference removed, the referenced file
+- **Saving against what was opened:** saving diffs the scene against the layers as they were when it was opened
+  (or when its arcs last changed), so a layer someone changed in the meantime is not written back as an override;
+  its change shows on the next open. If a layer can't be read when saving, the file is written whole (marked
+  `"flat": true`), so no work is lost.
+- **Orphans:** an override or a delete whose target is gone (a payload unloaded, a reference removed, the referenced file
   changed) is kept, shown by `describe_composition`, and written back on save. It applies again when its target
   comes back, as an `over` without a `def` does in USD.
 - **A file loop** (a layer stacking itself, directly or not) and a **missing layer** are refused with the file
@@ -53,8 +59,9 @@ the referenced objects join the scene's solvers instead of bringing their own; t
 (one tank per scene). A reference brings nodes, not the other file's view state (its display flag).
 
 `translate` [x, y, z] and `scale` (0.01 to 100) move the reference as one: the composer puts a Transform node on
-every wire that carries its objects to a solver (`<reference>:place<n>`). Overriding those nodes in the scene is
-allowed like any override. Brick objects in a reference keep their own place for now (they move with an instance
+every wire that carries its objects to a solver (`<reference>::place<n>`; `::` never comes from renaming a
+referenced node). Overriding those nodes in the scene is allowed like any override; one goes with the last
+thing it moved when that is deleted or unwired. Brick objects in a reference keep their own place for now (they move with an instance
 transform once the renderer reads one; see "What's next").
 
 A **payload** is a reference with `"payload": true`: `set_reference(name, loaded=False)` drops what it brings
@@ -66,8 +73,8 @@ level hook for big sets; the brick level hooks are below.
 - **Time samples** follow USD: a value or `[[frame, value], ...]`, sorted, frames unique. A reference's
   `translate` and `scale` may be sampled; the Transform nodes get linear keys at those frames.
 - **Brick store sequences:** a brick object may hold `frames: [[frame, "sha256:<hex>"], ...]`, the store it shows
-  from each frame on (held until the next sample, USD's held interpolation); `store` stays its store at the
-  first frame and the one edits change. `bake_brick_frames(node, name, start, end, step, resolution)` bakes an
+  from each frame on (held until the next sample, USD's held interpolation); `store` is always the first
+  frame's store, and an edit or sculpt stroke changes that one (bake again to change the others). `bake_brick_frames(node, name, start, end, step, resolution)` bakes an
   animated field into one; frames that come out the same share one store, and all frames share their unchanged
   chunks on disk through the content hash. `Engine.brick_gen_at(name, frame)` is what the viewport and renderer
   read.
