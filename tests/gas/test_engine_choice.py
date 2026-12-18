@@ -27,8 +27,7 @@ def test_old_files_keep_warp_until_upgraded():
     assert [d.engine for d in e.scene.gas_domains] == ["warp"]
     e.upgrade_node("box")
     assert [d.engine for d in e.scene.gas_domains] == ["simkit"]
-    assert e.get_node("box")["version"] == 4
-    assert [d.velocity_advection for d in e.scene.gas_domains] == ["maccormack"]  # flow maps are opt-in
+    assert e.get_node("box")["version"] == 3
 
 
 def test_new_domains_run_on_simkit():
@@ -38,8 +37,8 @@ def test_new_domains_run_on_simkit():
 
 
 def test_old_file_bakes_the_same_on_either_engine():
-    """The same scene stepped on Warp (as saved) and on simkit (upgraded, subgrid model and flow maps off: Warp has
-    neither) keeps the same smoke to float rounding."""
+    """The same scene stepped on Warp (as saved) and on simkit (upgraded, subgrid model off: Warp has none) keeps
+    the same smoke to float rounding."""
     _vulkan_or_skip()
     totals = {}
     for upgrade in (False, True):
@@ -48,7 +47,6 @@ def test_old_file_bakes_the_same_on_either_engine():
         if upgrade:
             e.upgrade_node("box")
             e.set_node_param("box", "subgrid", "none")
-            e.set_node_param("box", "velocity_advection", "maccormack")
         e.step(frames=4)
         solver = e.sim.solvers["gas"]
         assert solver.vk == upgrade
@@ -61,7 +59,7 @@ def test_a_scene_without_a_graph_keeps_its_warp_domain():
     from orrunfx.core.nodegraph import Graph, graph_from_scene
     from orrunfx.scene.scene import GasDomain, Scene
 
-    for engine, version, advection in (("warp", 2, "maccormack"), ("simkit", 4, "conservative")):
+    for engine, version, advection in (("warp", 2, "maccormack"), ("simkit", 3, "conservative")):
         sc = Scene()
         sc.add(GasDomain("air", lo=(0, 0, 0), hi=(1, 1, 1), engine=engine, advection=advection))
         data = graph_from_scene(sc)
@@ -69,19 +67,3 @@ def test_a_scene_without_a_graph_keeps_its_warp_domain():
         out = Scene()
         Graph(data).cook().apply(out)
         assert [(d.engine, d.advection) for d in out.gas_domains] == [(engine, advection)]
-
-
-def test_flow_map_domains_fall_back_to_maccormack_without_vulkan(monkeypatch, capsys):
-    """A version 4 domain set to flow maps on a machine with no Vulkan device runs on the Warp twin with MacCormack
-    velocity and says so."""
-    from orrunfx.solvers import gas as gas_solver
-
-    monkeypatch.setattr(gas_solver, "_sims_vulkan", lambda: False)
-    e = Engine()
-    e.create_object(kind="gas_domain", name="air", lo=[0, 0, 0], hi=[1, 1, 1], velocity_advection="flow_map")
-    assert [d.velocity_advection for d in e.scene.gas_domains] == ["flow_map"]
-    e.step(frames=1)
-    solver = e.sim.solvers["gas"]
-    assert not solver.vk
-    assert solver.gas.s.velocity_advection == "maccormack"
-    assert "flow-map air motion" in solver.note

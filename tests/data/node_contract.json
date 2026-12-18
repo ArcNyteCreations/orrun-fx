@@ -1264,53 +1264,6 @@
    ]
   }
  },
- "gas_domain@4": {
-  "inputs": [],
-  "outputs": [
-   "objects"
-  ],
-  "params": {
-   "advection": "conservative",
-   "ambient": 293.15,
-   "buoyancy": 1.0,
-   "burn_rate": 8.0,
-   "cfl": 1.0,
-   "cooling": 0.6,
-   "dissipation": 0.0,
-   "drag": 1.0,
-   "expansion": 1.2,
-   "flame_lifetime": 0.12,
-   "heat": 1600.0,
-   "hi": [
-    1.0,
-    1.0,
-    3.0
-   ],
-   "ignition": 350.0,
-   "lo": [
-    -1.0,
-    -1.0,
-    0.0
-   ],
-   "look": "smoke",
-   "max_steps": 8,
-   "max_temperature": 1200.0,
-   "sides": "ground",
-   "smoke_weight": 0.0,
-   "soot": 0.4,
-   "subgrid": "deardorff",
-   "turbulence": 0.0,
-   "turbulence_size": 0.25,
-   "velocity_advection": "maccormack",
-   "vorticity": 0.3,
-   "voxel_size": 0.05,
-   "wind": [
-    0.0,
-    0.0,
-    0.0
-   ]
-  }
- },
  "gas_emit@1": {
   "inputs": [
    "geometry"

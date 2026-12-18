@@ -645,7 +645,7 @@ class GasDomain:
     look: str = "soot"
     # how the air's own motion is carried: "maccormack" (one back-trace a step: swirls and vortex rings fade within
     # a few voxels' travel) or "flow_map" (Leapfrog Flow Maps, Sun et al. 2025: swirls keep their strength, rings
-    # travel and leapfrog; Gas Domain version 4's default). Simkit engine only.
+    # travel; experimental, not a node parameter yet: docs/PYRO.md). Simkit engine only.
     velocity_advection: str = "maccormack"
     solver: str = "gas"
 

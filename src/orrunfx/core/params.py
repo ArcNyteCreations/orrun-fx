@@ -232,10 +232,6 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
         "subgrid": ParamSpec("Subgrid turbulence", choices=("deardorff", "none"),
                              help="deardorff: heat and smoke mix into the air as in real turbulent plumes; "
                                   "none: only the grid mixes (hot columns rise without spreading)"),
-        "velocity_advection": ParamSpec("Air motion", choices=("flow_map", "maccormack"),
-                                        help="flow_map (experimental, unstable on fine grids): swirls and vortex "
-                                             "rings keep their strength (Leapfrog Flow Maps); maccormack: the one-step backtrace of older "
-                                             "shots, where swirls fade within a few voxels"),
         "advection": ParamSpec("Advection", choices=("conservative", "maccormack"),
                                help="conservative: smoke, heat and fuel keep their mass as they move; maccormack: "
                                     "the sharper backtrace of older shots, which loses smoke where it piles up"),
