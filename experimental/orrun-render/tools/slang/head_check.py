@@ -108,7 +108,7 @@ def fetch_refs() -> None:
 
     for name, (path, lic) in REFS.items():
         base = path.rsplit("/", 1)[1]
-        url = f"https://upload.wikimedia.org/wikipedia/commons/thumb/{path}/1600px-{base}"
+        url = f"https://upload.wikimedia.org/wikipedia/commons/thumb/{path}/1280px-{base}"  # a standard thumb size
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "OrrunFX-look-check/0.1 (skin render test)"})
             p = OUT / f"{name}.jpg"
@@ -365,8 +365,10 @@ def main() -> None:
     from splatchar.preview import write_png
 
     OUT.mkdir(parents=True, exist_ok=True)
-    if not local and ASSET == "lee":
+    if not local and ASSET in ("lee", "refs"):
         fetch_refs()
+    if ASSET == "refs":
+        return
     if ASSET == "lee":
         gltf = fetch(WORK / "lee")
     else:
