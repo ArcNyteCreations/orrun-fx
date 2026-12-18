@@ -758,6 +758,26 @@ def compare(out: Path, photos: dict[str, np.ndarray], log=print) -> dict:
     return rows
 
 
+def _fetch_patiently(fetch, url: str, dst: Path, log=print, waits=(30, 90, 240), sleep=None) -> Path:
+    """``fetch`` again after a pause when the host rate-limits (Wikimedia answers 429 to back-to-back downloads; run
+    50365211256 lost one photo so), honouring Retry-After up to 5 minutes. A cached file is never re-fetched."""
+    import time
+    import urllib.error
+
+    sleep = sleep or time.sleep
+    for i in range(len(waits) + 1):
+        try:
+            return fetch(url, dst)
+        except urllib.error.HTTPError as e:
+            if e.code not in (429, 503) or i == len(waits):
+                raise
+            ra = e.headers.get("Retry-After") if e.headers is not None else None
+            wait = min(float(ra), 300.0) if ra and str(ra).isdigit() else waits[i]
+            log(f"fr7 grown: {Path(url).name}: HTTP {e.code}, retry in {wait:.0f} s")
+            sleep(wait)
+    raise AssertionError("unreachable")
+
+
 def load_photos(fetch, cache: Path, log=print) -> dict[str, np.ndarray]:
     """The reference photos as uint8 arrays (``fetch(url, path)`` downloads once into ``cache``); a photo that won't
     download is left out (its shot then fails)."""
@@ -766,7 +786,7 @@ def load_photos(fetch, cache: Path, log=print) -> dict[str, np.ndarray]:
     got = {}
     for name, (url, _credit) in PHOTOS.items():
         try:
-            p = fetch(url, cache / Path(url).name)
+            p = _fetch_patiently(fetch, url, cache / Path(url).name, log)
             got[name] = np.asarray(Image.open(p).convert("RGB"), np.uint8)
         except Exception as e:  # noqa: BLE001 - reported as the shot's error
             log(f"fr7 grown: photo {name}: {type(e).__name__}: {e}")

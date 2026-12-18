@@ -177,3 +177,25 @@ def test_gate_fails_on_missing_rows():
     full["photo"]["fingertip_pad"] = ok_shot
     full["back_of_hand"] = {"denoised": False}
     assert any("not denoised" in b for b in G.gate_rows(full))
+
+
+def test_photo_fetch_waits_out_rate_limits(tmp_path):
+    import urllib.error
+
+    calls, slept = [], []
+
+    def fetch(url, dst):
+        calls.append(url)
+        if len(calls) < 3:
+            raise urllib.error.HTTPError(url, 429, "Too many requests", None, None)
+        return dst
+
+    got = G._fetch_patiently(fetch, "https://x/a.jpg", tmp_path / "a.jpg", log=lambda _s: None, sleep=slept.append)
+    assert got == tmp_path / "a.jpg" and len(calls) == 3 and slept == [30, 90]
+
+    def gone(url, dst):
+        raise urllib.error.HTTPError(url, 404, "Not found", None, None)
+
+    with pytest.raises(urllib.error.HTTPError):
+        G._fetch_patiently(gone, "https://x/b.jpg", tmp_path / "b.jpg", log=lambda _s: None, sleep=slept.append)
+    assert slept == [30, 90]
