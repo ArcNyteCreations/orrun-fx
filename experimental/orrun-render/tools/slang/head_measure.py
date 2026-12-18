@@ -61,14 +61,18 @@ def variogram(pts, vals, rng, n=12000):
 
 
 def main() -> None:
+    from PIL import Image
+    from orrunfx.unified import colour as CO
     from orrunfx.unified import materials as UM
     from orrunfx.unified.colour_quality import raster
     from splatchar.family import skin_optics as SO
 
-    out = Path(sys.argv[1] if len(sys.argv) > 1 else f"face_measure_{H.ASSET}.json")
+    CO.read_image = lambda p: np.asarray(Image.open(p).convert("RGB"))  # no Qt (libEGL)
+    out = Path(sys.argv[1] if len(sys.argv) > 1 else Path(H.OUT) / f"face_measure_{H.ASSET}.json")
+    out.parent.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="head_measure"))
     gltf = {"lee": lambda: H.fetch(work), "marcus": lambda: H.marcus_gltf(H.fetch_marcus(work), work),
-            "scanstore": lambda: H.scanstore_gltf(Path(os.environ["SCANSTORE_DIR"]), work)}[H.ASSET]()
+            "scanstore": lambda: H.scanstore_gltf(Path(os.environ.get("HEAD_SCANSTORE_DIR", "C:/Users/torae/Cgen/head-scans/scanstore")), work)}[H.ASSET]()
     maps = UM.load_maps(gltf)
     R = np.array([[1.0, 0, 0], [0, 0, -1.0], [0, 1.0, 0]]) * H.UNIT_M
     col = maps["colour"][0]
@@ -77,7 +81,7 @@ def main() -> None:
     edge = H.mean_edge(col)
     col = H.smooth_part(col, 1 if edge > 2.5e-3 else 0)
     t = UM.C.texel_size({"colour": [col]}["colour"])
-    step = float(os.environ.get("HEAD_STEP", "6.0"))  # coarse sampling: ~0.4 mm for 1k maps
+    step = float(os.environ.get("HEAD_SPACING_MM", "0.5")) * 1e-3 * 2 / t  # sample spacing 0.5 mm: pores and mottle are coarser
     P, D, V = raster([col], step * t / 2, np.zeros(3))
     pts = P.astype(np.float64)
     print(f"{H.ASSET}: {len(pts):,} samples", flush=True)
@@ -107,6 +111,7 @@ def main() -> None:
             "oxygenation": float(fit[m, 3].mean()), "eumelanin": float(fit[m, 1].mean()),
         }
     out.write_text(json.dumps(res, indent=1))
+    print("MEASURE-BEGIN", json.dumps(res), "MEASURE-END", flush=True)  # runs read the log, not the artifact
     print(json.dumps({k: (v.get("n"), v.get("ln_melanin", {}).get("std"), v.get("ln_blood", {}).get("std"))
                       for k, v in res["zones"].items()}))
 
