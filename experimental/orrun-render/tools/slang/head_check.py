@@ -67,8 +67,8 @@ def import_hash() -> str:
     of them misses the cache instead of reusing a stale store (CACHE_V alone was missed once)."""
     import inspect
 
-    names = ("head_store", "skin_grid", "skin_fit", "roughness_values", "smooth_part", "loop_subdivide",
-             "vertex_normals", "_weld", "mean_edge", "srgb_to_lab", "_lin", "_hood")
+    names = ("head_store", "skin_grid", "skin_fit", "_main_patches", "roughness_values", "smooth_part",
+             "loop_subdivide", "vertex_normals", "_weld", "mean_edge", "srgb_to_lab", "_lin", "_hood")
     src = "".join(inspect.getsource(globals()[n]) for n in names)
     src += repr((HAIR_SRGB, HAIR_COST, HAIR_FIT_DE, HAIR_HOOD, EPI_W, UNIT_M))
     return hashlib.sha256(src.encode()).hexdigest()[:10]
@@ -81,6 +81,34 @@ def _hood(pts, v, size: float):
     _u, c = np.unique(np.floor(pts / size).astype(np.int64), axis=0, return_inverse=True)
     c = c.ravel()
     return (np.bincount(c, weights=v) / np.bincount(c))[c]
+
+
+def _main_patches(pts, mask, size: float = 2e-3, keep: float = 0.3):
+    """``mask`` kept only in its biggest connected patches (``size`` cells where most samples are masked, joined
+    across a one-cell gap; patches with at least ``keep`` of the biggest one's cells)."""
+    import numpy as np
+    from scipy import ndimage
+
+    if not mask.any():
+        return mask
+    ijk = np.floor(pts / size).astype(np.int64)
+    lo = ijk.min(0)
+    ijk -= lo
+    grid = np.zeros(ijk.max(0) + 1, np.float32)
+    cnt = np.zeros_like(grid)
+    np.add.at(grid, tuple(ijk.T), mask.astype(np.float32))
+    np.add.at(cnt, tuple(ijk.T), 1.0)
+    on = grid >= 0.5 * np.maximum(cnt, 1.0)
+    st = np.ones((3, 3, 3), bool)
+    lab, n = ndimage.label(ndimage.binary_dilation(on, st), st)
+    lab[~on] = 0
+    if n == 0:
+        return np.zeros_like(mask)
+    sizes = np.bincount(lab.ravel(), minlength=n + 1)
+    sizes[0] = 0
+    big = sizes >= keep * sizes.max()
+    big[0] = False
+    return mask & big[lab[tuple(ijk.T)]]
 
 
 def cached_store(key: str, build, tmp: Path):
@@ -532,29 +560,33 @@ def skin_fit(rgb255, log=print, grid=None, pts=None):
         # texels neither skin nor skin + hair fit (dense brow centres, specks): the skin there is the nearest well
         # fitted skin, and what is darker than that skin is hair (coverage from linear luminance)
         pp = np.asarray(pts, np.float64)
-        hood = _hood(pp, cov, 1.5e-3)  # unmixed hair cover around each sample, before this step
-        bad = (res > HAIR_FIT_DE + 0.5) & (hood >= HAIR_HOOD)  # only inside hairy patches (brow centres)
+        bad = res > HAIR_FIT_DE + 0.5
         good = np.nonzero(~bad)[0]
         if bad.any() and len(good):
             bi = np.nonzero(bad)[0]
             _d, j = cKDTree(pp[good]).query(pp[bi], workers=-1)
             nb = pick[good[j]]
-            ls = feat[nb, 0]  # the grid's own Lab: luminance from L* (no spectra per sample: millions of them)
-            y_skin = np.where(ls > 8.0, ((ls + 16.0) / 116.0) ** 3, ls / 903.3)
-            y = T[bi] @ M709[1]
-            dark = y < 0.8 * y_skin  # only dark spots: a red lip texel that fits badly is still skin
-            bi, nb, y_skin, y = bi[dark], nb[dark], y_skin[dark], y[dark]
+            sk = T[good[j]]  # the neighbour's own scan colour stands for the skin under the hair
+            y_skin, y, y_h = sk @ M709[1], T[bi] @ M709[1], H @ M709[1]
+            a = np.clip((y_skin - y) / np.maximum(y_skin - y_h, 1e-6), 0.0, 0.8)
+            # only hair-dark spots whose colour that skin + hair explains (a brow texel is ~0.2 of its skin's
+            # luminance); eye shadow, dark circles and red lips are darker but not hair-coloured: they stay skin
+            mix = (1.0 - a)[:, None] * sk + a[:, None] * H
+            lab = lambda c: SO.xyz_to_lab(np.clip(c, 0.0, 1.0) @ M709.T)
+            de = np.linalg.norm(lab(mix) - lab(T[bi]), axis=1)
+            dark = (y < 0.5 * y_skin) & (de < HAIR_FIT_DE * 3.0)
+            bi, nb, a = bi[dark], nb[dark], a[dark]
             n_bad = len(bi)
             pick[bi] = nb
-            y_h = H @ M709[1]
-            cov[bi] = np.clip((y_skin - y) / np.maximum(y_skin - y_h, 1e-6), 0.0, 0.8)
+            cov[bi] = a
             res[bi] = 0.0
         # lone hair texels (dark pores, shading on darker skin) are skin: hair needs a hairy 1.5 mm patch
         lone = (cov > 0.0) & (_hood(pp, cov, 1.5e-3) < HAIR_HOOD)
         cov[lone] = 0.0
-        # a thin epidermis only in lip-sized patches where most samples want it; elsewhere refit at the default
+        # a thin epidermis only in the lips: the biggest patch (or two) where most samples want one; red cheek and
+        # nose spots that also pick it render as blotches, so they refit at the default thickness
         thin = P[pick, 4] < 0.03
-        refit = thin & (_hood(pp, thin.astype(np.float64), 3e-3) < 0.5)
+        refit = thin & ~_main_patches(pp, thin)
         lone |= refit
         if lone.any():
             d_ = SO.Skin()
