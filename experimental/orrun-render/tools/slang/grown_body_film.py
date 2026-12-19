@@ -83,7 +83,9 @@ def main() -> None:
             continue
         t0 = time.time()
         src, gb = grown_source(name, sex, sliders)
-        st = S.build(src, parts=("body",), cells={"body": cell}, detail=False)
+        # the heads' skin model: the C2 detail recipe (region looks, pores, mottle) on the whole body;
+        # GROWN_BODY_DETAIL=0 bakes the plain skin
+        st = S.build(src, parts=("body",), cells={"body": cell}, detail=os.environ.get("GROWN_BODY_DETAIL", "1") != "0")
         print(name, "baked", round(time.time() - t0, 1), "s", f"{gb.mass['mass_kg']:.1f} kg", flush=True)
         lo, hi = src.surface.points.min(0), src.surface.points.max(0)
         c = 0.5 * (lo + hi)
