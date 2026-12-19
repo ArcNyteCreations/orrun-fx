@@ -556,6 +556,7 @@ def flip_v(maps: dict, flip: bool = True) -> dict:
 # -- the import -----------------------------------------------------------------------------------------------------
 Y_UP_TO_Z_UP = ((1.0, 0.0, 0.0), (0.0, 0.0, -1.0), (0.0, 1.0, 0.0))  # glTF and OBJ scans: Y up; face toward +Z -> -Y
 CACHE_V = 1  # bump when the import's output changes
+UV_FLIP_MARGIN = 3.0  # auto mirrors V only when the mirror makes the seams agree this many times better (Lee: 1.7, a wrong call)
 
 
 def code_hash() -> str:
@@ -565,7 +566,7 @@ def code_hash() -> str:
              "skin_colour")
     src = "".join(inspect.getsource(globals()[n]) for n in names)
     src += repr((HAIR_SRGB, HAIR_COST, HAIR_FIT_DE, HAIR_HOOD, HAIR_LEAST_CM2, HAIR_MIN_COV, EPI_W, SMOOTH_MM, BLOOD_W,
-                 ROUGH_BASE, CACHE_V, COARSE))
+                 ROUGH_BASE, CACHE_V, COARSE, UV_FLIP_MARGIN))
     return hashlib.sha256(src.encode()).hexdigest()[:10]
 
 
@@ -605,7 +606,7 @@ def import_scan(maps: dict, cell_mm: float = 0.2, face: bool = True, flip: str =
     info: dict = {"flip": flip}
     uvc = uv_check(maps["colour"][0])
     info["uv_check"] = uvc
-    do_flip = {"on": True, "off": False}.get(flip, bool(uvc["flip"]) if uvc["margin"] > 1.3 else False)
+    do_flip = {"on": True, "off": False}.get(flip, bool(uvc["flip"]) if uvc["margin"] >= UV_FLIP_MARGIN else False)
     info["flipped_v"] = do_flip
     log(f"scan UVs: {uvc['seams']} seam pairs, as given {uvc.get('diff_as_given', 0):.1f} vs mirrored "
         f"{uvc.get('diff_flipped', 0):.1f} grey levels apart (x{uvc['margin']:.1f}); V {'mirrored' if do_flip else 'kept'}")

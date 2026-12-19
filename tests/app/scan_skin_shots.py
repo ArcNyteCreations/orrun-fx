@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Scan Skin Import in the app on a PC GPU (not collected by pytest): slang-render.yml with
 cmd=tests/app/scan_skin_shots.py, target obelisk (gpu 4090; the owner's Marcus and 3D Scan Store copies are there),
-app=true. Env SCAN_ASSET = comma list of lee | marcus | scanstore (default all three), SCAN_SPP, SCAN_CELL (mm,
+app=true. Env SCAN_ASSET = comma list of lee | marcus | scanstore (default: tests/app/scan_skin_shots.assets), SCAN_SPP, SCAN_CELL (mm,
 default 0.2).
 
 The app's own commands build each scene (``field_import_scan``, ``field_skin_adjust``: the same calls File > Import
@@ -131,7 +131,9 @@ def main(out: Path) -> int:
     QApplication.instance() or QApplication([])
     spp = int(os.environ.get("SCAN_SPP", "256"))
     code = 0
-    for asset in os.environ.get("SCAN_ASSET", "lee,marcus,scanstore").split(","):
+    # the heads to render: env SCAN_ASSET, else the line in scan_skin_shots.assets (a dispatched cmd takes no arguments)
+    assets = os.environ.get("SCAN_ASSET") or (HERE / "scan_skin_shots.assets").read_text().strip()
+    for asset in assets.split(","):
         try:
             code |= one_asset(asset.strip(), out, spp)
         except Exception as ex:  # noqa: BLE001 - one scan failing (file missing here) must not hide the others
