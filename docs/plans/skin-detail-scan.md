@@ -75,3 +75,10 @@ facets.
 Follow-ups (not in this phase): lip saturation with its own material, cheek/nose flush from a smoothed blood map at
 lower weight, pore-scale roughness/normal contrast, Marcus forehead patch, specular breakup, range test on dark and
 East Asian skin (owner: later).
+
+### Round 4 (commit 74b1ffa; shots in project files real-head-check/skin-detail/{scanstore,marcus}/final4)
+
+Lips are found by position below the nose tip (MOUTH_AT/MOUTH_R) instead of the biggest-patch rule, and blood is held
+within +-0.4 (log) of its 1 cm mean. Scan Store lips are saturated pink again with no cheek blotches (thin epidermis
+1.5% of the face, fit dE 3.67 vs 3.90); Marcus's forehead patch is gone (dE 6.76 vs 6.83; thin epidermis 0.9%, lips
+pinker). Not re-judged. Still open from the judges: cheek/nose flush, pore contrast, specular breakup, Lee's brows.
