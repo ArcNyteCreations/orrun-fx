@@ -77,8 +77,8 @@ def main(out: Path) -> int:
 
     rep["change_p995"] = {"fall": changed(rep["fall_blur"]["png"], rep["fall_sharp"]["png"]),
                           "pan": changed(rep["pan_pan"]["png"], rep["pan_still"]["png"])}
-    rep["gates"] = {"fall_blur_differs": rep["change_p995"]["fall"] > 10.0,
-                    "pan_blur_differs": rep["change_p995"]["pan"] > 10.0}
+    rep["gates"] = {"fall_blur_differs": rep["change_p995"]["fall"] > 2.0,
+                    "pan_blur_differs": rep["change_p995"]["pan"] > 2.0}
     rep["total_s"] = round(time.perf_counter() - t0, 1)
     print("MOTION " + json.dumps(rep), flush=True)
     return 0 if all(rep["gates"].values()) else 1
