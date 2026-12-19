@@ -128,7 +128,9 @@ class ScriptCommands:
         """Find commands for a job without loading every tool: words from what you want to do ("wire nodes",
         "sculpt stroke", "render picture"), best matches first. detail: names, summary (signature + one line) or
         full (whole docstring). group narrows to one tool group; an empty query lists that group. Use the names as
-        plain functions inside run_script."""
+        plain functions inside run_script. ``nodes`` lists node types that match (create_node lines), and a query about
+        making or showing something also returns ``start_here``: how things become visible (display flag; the Output
+        node takes only solvers)."""
         from ..agent import codemode
         from . import validate as V
         from .commands import CommandError
@@ -141,7 +143,8 @@ class ScriptCommands:
 
     def api_docs(self, names: list[str]) -> dict:
         """Full Python stubs (signature, types, docstring, whether it changes the scene) for the named commands,
-        to read before calling them in run_script. Unknown names come back with the closest real ones."""
+        to read before calling them in run_script. Unknown names come back with the closest real ones. The name
+        "make_things_appear" returns the guide to making things visible (shapes, meshes, display flag), first."""
         from ..agent import codemode
         from .commands import CommandError
 

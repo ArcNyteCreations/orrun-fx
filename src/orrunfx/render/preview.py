@@ -240,9 +240,9 @@ def _models(engine, out: dict) -> None:
     shown = graph.get("display")
     for k in [shown] if shown in graph["nodes"] else []:
         geo = engine.geometry(k)
-        pts, tris = geo.triangles()
+        tris, _ = geo.triangles()  # (point indices per triangle, owning polygon)
         if len(tris):
-            out["cloth"].append((k, np.asarray(pts, float), np.asarray(tris, int), MODEL))
+            out["cloth"].append((k, np.asarray(geo.P, float), np.asarray(tris, int), MODEL))
         elif geo.has_attrib("point", "N"):  # a field node: one point per surface cell of its quick store
             P = np.asarray(geo.P, float)
             from ..core.field_nodes import PREVIEW_RESOLUTION
@@ -521,17 +521,17 @@ def render_scene(engine, view: str = "persp", width: int = 1024, height: int | N
         counts.append(f"{len(parts):,} fluid particles")
     elif scene.fluids:
         counts.append(f"{len(scene.fluids)} fluid (not built)")
-    n_cloth = sum(1 for *_x, colour in g["cloth"] if colour != SKIN)
-    n_char = len(g["cloth"]) - n_cloth
+    n_cloth = sum(1 for *_x, colour in g["cloth"] if colour not in (SKIN, MODEL))
+    n_char = sum(1 for *_x, colour in g["cloth"] if colour == SKIN)
+    shown = [m[0] for m in g.get("models", [])] + [c[0] for c in g["cloth"] if c[3] == MODEL]
     if n_char:
         counts.append(f"{n_char} character{'s' if n_char > 1 else ''}")
     if n_cloth:
         counts.append(f"{n_cloth} cloth")
     elif scene.garments or scene.straps:
         counts.append(f"{len(scene.garments) + len(scene.straps)} cloth (not built)")
-    if g.get("models"):
-        counts.append(f"{len(g['models'])} model{'s' if len(g['models']) > 1 else ''} "
-                      f"({', '.join(m[0] for m in g['models'][:4])})")
+    if shown:
+        counts.append(f"{len(shown)} model{'s' if len(shown) > 1 else ''} ({', '.join(shown[:4])})")
     head = (title + " · " if title else "") + f"frame {frame} · {t:.2f} s · {view} view"
     caption = head + (" · " + ", ".join(counts) if counts else "") + f" · grid {step:g} m"
     p.setPen(Qt.NoPen)

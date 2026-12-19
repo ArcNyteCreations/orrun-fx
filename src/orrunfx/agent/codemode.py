@@ -137,6 +137,57 @@ def _score(i: int, words: list[tuple[str, float]]) -> float:
     return s
 
 
+GUIDE_TOPIC = "make_things_appear"
+# a query with one of these is about making or showing something: the guide comes back with it
+_MAKE = frozenset("make create add build model show see appear display visible shape primitive mesh solid draw "
+                  "sphere ball box cube cylinder cone torus capsule".split())
+
+
+@functools.cache
+def appear_guide() -> str:
+    """The skill's "Make things appear" section: how a node becomes visible (display flag; the Output is for solvers)."""
+    from . import code_skill_md
+
+    text = code_skill_md()
+    start = text.index("## Make things appear")
+    return text[start:text.index("\n## ", start + 3)].strip()
+
+
+@functools.cache
+def _node_bags() -> list[tuple[str, set, set, str]]:
+    """Per node type a user can make: its name, words of name and label, words of its help, and one usage line."""
+    from ..core import commands as _commands  # noqa: F401 - registers every node type
+    from ..core import nodegraph as G
+
+    out = []
+    for name, t in sorted(G.NODE_TYPES.items()):
+        if t.category in ("output", "solver"):
+            continue
+        outs = ", ".join(o.name for o in t.outputs) or "-"
+        ins = ", ".join(i.name for i in t.inputs) or "-"
+        line = (f'create_node("{name}", name=..., params={{...}})  # {t.label} ({t.category}; inputs {ins}; '
+                f"outputs {outs}): {_summary(t.help or '')}")
+        out.append((name, set(_words(name.replace("_", " ") + " " + t.label)), set(_words(t.help or "")), line))
+    return out
+
+
+def node_matches(query: str, limit: int = 4) -> list[str]:
+    """Node types whose name or label match the query's words (help words break ties), best first, as create_node
+    lines. Shape and mesh nodes come first when the query is about making something."""
+    qw = set(_words(query or ""))
+    words = qw - _STOP - {"node", "wire", "connect"}  # the user's own words: no synonyms here
+    making = bool(qw & _MAKE)
+    scored = []
+    for name, head, helpw, line in _node_bags():
+        hits = len(words & head)
+        if not hits:
+            continue
+        kind = line.split("(", 2)[2].split(";")[0]  # the category in the usage line
+        s = 3.0 * hits + 0.5 * len(words & helpw) + ({"field": 1.0, "geometry": 0.5}.get(kind, 0.0) if making else 0.0)
+        scored.append((-s, name, line))
+    return [line for *_x, line in sorted(scored)[:limit]]
+
+
 def search(query: str, detail: str = "summary", group: str | None = None, limit: int = 15) -> dict:
     """The commands that best match ``query`` (words from names, groups and docs), best first."""
     if detail not in DETAILS:
@@ -158,6 +209,12 @@ def search(query: str, detail: str = "summary", group: str | None = None, limit:
                        + ", ".join(GROUPS))
     elif len(found) > len(shown):
         out["hint"] = f"{len(found) - len(shown)} more; raise limit or add words"
+    if group is None:
+        nodes = node_matches(query)
+        if nodes:
+            out["nodes"] = nodes
+        if set(_words(query or "")) & _MAKE:  # making or showing something: how it becomes visible, first
+            out = {"start_here": appear_guide(), **out}
     return out
 
 
@@ -182,7 +239,11 @@ def docs(names: list[str]) -> dict:
     """Full stubs for the named commands; unknown names come back with the closest real ones."""
     by = {e["name"]: e for e in index()}
     out, unknown = [], {}
+    if GUIDE_TOPIC in names:  # the guide, first
+        out.append(appear_guide())
     for n in names:
+        if n == GUIDE_TOPIC:
+            continue
         if n in by:
             out.append(stub_entry(by[n]))
         else:

@@ -335,3 +335,26 @@ def test_a_returned_image_goes_through_the_path_guard(engine, tmp_path):
     from orrunfx.mcp.server import _png_bytes
 
     assert _png_bytes(str(secret)) is None and _png_bytes(str(plain)) is None
+
+
+# -- making things appear (owner's Hermes + Qwen test, 2026-12-19: a sphere wired into the Output, rolled back) ------
+def test_a_query_about_making_something_starts_with_how_things_appear():
+    r = codemode.search("make a sphere", limit=5)
+    assert list(r)[0] == "start_here" and "display" in r["start_here"] and "only solvers" in r["start_here"]
+    assert r["nodes"][0].startswith('create_node("field_sphere"')
+    assert "start_here" not in codemode.search("wire nodes") and "nodes" not in codemode.search("render picture")
+    assert codemode.docs(["make_things_appear", "set_node_flag"])["docs"].startswith("## Make things appear")
+
+
+def test_wiring_a_shape_into_the_output_says_to_use_the_display_flag(engine):
+    from orrunfx.render.preview import ensure_qt
+
+    ensure_qt()
+    script = ('create_node("sphere_mesh", name="ball")\ncreate_node("output", name="out")\n'
+              'connect(source="ball", output="geometry", target="out", input="solvers")')
+    with pytest.raises(CommandError, match=r"takes only solvers.*set_node_flag\(node='ball', flag=\"display\"\)"):
+        engine.run_script(script, label="sphere")
+    assert "ball" not in (engine.scene.graph or {}).get("nodes", {})  # rolled back
+    r = engine.run_script('create_node("sphere_mesh", name="ball")\nset_node_flag(node="ball", flag="display")\n'
+                          'look(scene_image(view="persp", width=300))', label="sphere")
+    assert "1 model (ball)" in r["pictures"][0]["caption"]
