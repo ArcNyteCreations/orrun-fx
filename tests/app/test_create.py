@@ -9,6 +9,7 @@ tested now and the same tests run unchanged against the real engine later.
 import os
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -184,6 +185,40 @@ def test_real_engine_grows_a_character_end_to_end(app, tmp_path, monkeypatch):
         assert after["sex"] == before["sex"]
         assert [(r["id"], r["value"], r["cm"]) for r in after["sliders"]] == \
             [(r["id"], r["value"], r["cm"]) for r in before["sliders"]]  # the whole genome is back
+    finally:
+        w.close()
+
+
+def test_real_engine_body_drag_and_sculpt_in_the_view(app, tmp_path, monkeypatch):
+    """P3 (docs/plans/grown-tissue-p3.md): while the Create area shapes a character, the 3D view's body drag moves
+    the region under the pointer (live, then one undo step) and a Shift drag sculpts the skin (one undo step)."""
+    pytest.importorskip("splatchar")
+    from splatchar.grown.tissue import grow_skin
+
+    monkeypatch.setenv("ORRUNFX_CHARACTER_DIR", str(tmp_path / "characters"))
+    w = MainWindow(end_frame=12)
+    w.resize(1500, 950)
+    w.show()
+    try:
+        w.set_workspace("Character")
+        w.new_character("ada", tier="hero", output="mesh")
+        wait(app, lambda: not w.busy and w.create_name == "ada")
+        vp = w.viewport
+        assert vp.body_drag == "ada" and vp.on_body_drag and vp.on_body_sculpt
+        g = w.engine._genome("ada")
+        r = grow_skin(g.sex, g.stature, g.traits, iterations=1)
+        i = int(np.argmax(r.regions["waistdepth"]))
+        vp.on_body_drag(r.skin.points[i].tolist(), 0.5, False)
+        vp.on_body_drag(r.skin.points[i].tolist(), 1.0, True)
+        wait(app, lambda: not w.busy and w.engine.get_history()["undo"][-1] == "drag belly on ada")
+        belly = {x["id"]: x["value"] for x in w.engine.character_sliders("ada")["sliders"]}["belly"]
+        assert abs(belly - 1.0) < 0.05
+        g = w.engine._genome("ada")
+        vp.on_body_sculpt(grow_skin(g.sex, g.stature, g.traits, iterations=1).skin.points[i].tolist(), 0.004)
+        wait(app, lambda: not w.busy and w.engine.get_history()["undo"][-1] == "sculpt skin on ada")
+        assert w.engine._genome("ada").sculpt
+        w.create_dock.hide()  # the drag is the Create area's: off with it
+        assert vp.body_drag is None and vp.on_body_sculpt is None
     finally:
         w.close()
 

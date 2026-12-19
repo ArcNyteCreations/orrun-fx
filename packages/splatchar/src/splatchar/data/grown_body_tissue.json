@@ -1,0 +1,146 @@
+{
+ "source": "built by tools/grown_body/build_tissue.py; sources in its docstring and below",
+ "levels": {
+  "source": "ANSUR II (Gordon et al. 2014), public domain: landmark height / stature, mean per sex",
+  "male": {
+   "chestheight": 0.7351,
+   "waistheightomphalion": 0.6014,
+   "buttockheight": 0.5054,
+   "crotchheight": 0.4815
+  },
+  "female": {
+   "chestheight": 0.7194,
+   "waistheightomphalion": 0.6017,
+   "buttockheight": 0.5118,
+   "crotchheight": 0.4802
+  }
+ },
+ "sat_segments_male_mm": {
+  "source": "Stoerchle et al. 2018, Sci Rep 8:16268 (CC BY 4.0), Table 5 d_IM,BS; ten men, BMI 20.0-28.4",
+  "segments": {
+   "head": {
+    "min": 0.4,
+    "max": 2.91,
+    "mean": 1.272
+   },
+   "neck": {
+    "min": 0.5,
+    "max": 3.14,
+    "mean": 1.497
+   },
+   "anterior_trunk": {
+    "min": 1.98,
+    "max": 7.98,
+    "mean": 4.695
+   },
+   "posterior_trunk": {
+    "min": 2.03,
+    "max": 5.91,
+    "mean": 3.763
+   },
+   "upper_arm": {
+    "min": 0.97,
+    "max": 5.53,
+    "mean": 2.997
+   },
+   "forearm": {
+    "min": 0.52,
+    "max": 2.41,
+    "mean": 1.151
+   },
+   "hand": {
+    "min": 0.19,
+    "max": 0.58,
+    "mean": 0.331
+   },
+   "buttock": {
+    "min": 7.71,
+    "max": 17.93,
+    "mean": 12.039
+   },
+   "thigh": {
+    "min": 2.57,
+    "max": 11.08,
+    "mean": 5.722
+   },
+   "leg": {
+    "min": 1.48,
+    "max": 5.63,
+    "mean": 2.8
+   },
+   "foot": {
+    "min": 0.19,
+    "max": 0.84,
+    "mean": 0.393
+   }
+  }
+ },
+ "sat_share_of_body_fat": {
+  "value": 0.8,
+  "source": "Stoerchle et al. 2018 (as cited there, refs 35-37)"
+ },
+ "sat_female_male_ratio": {
+  "source": "Sengeis et al. 2019, Scand J Med Sci Sports 29:1774, medians of adult judokas (female, male mm)",
+  "sites": {
+   "upper_abdomen": {
+    "female": 4.9,
+    "male": 2.2,
+    "ratio": 2.227
+   },
+   "lower_abdomen": {
+    "female": 12.1,
+    "male": 5.1,
+    "ratio": 2.373
+   },
+   "erector_spinae": {
+    "female": 5.9,
+    "male": 3.7,
+    "ratio": 1.595
+   },
+   "distal_triceps": {
+    "female": 6.0,
+    "male": 2.3,
+    "ratio": 2.609
+   },
+   "brachioradialis": {
+    "female": 2.1,
+    "male": 0.5,
+    "ratio": 4.2
+   },
+   "lateral_thigh": {
+    "female": 22.5,
+    "male": 4.2,
+    "ratio": 5.357
+   },
+   "front_thigh": {
+    "female": 8.2,
+    "male": 2.5,
+    "ratio": 3.28
+   },
+   "medial_calf": {
+    "female": 4.9,
+    "male": 1.4,
+    "ratio": 3.5
+   }
+  }
+ },
+ "density_kg_per_l": {
+  "fat": 0.9007,
+  "fat_free": 1.1,
+  "source": "Siri 1961 two-compartment model"
+ },
+ "frc_l": {
+  "source": "ECCS reference equations (Quanjer et al. 1993, Eur Respir J 6 Suppl 16): FRC = a H + b age + c",
+  "male": {
+   "a": 2.34,
+   "b": 0.009,
+   "c": -1.09
+  },
+  "female": {
+   "a": 2.24,
+   "b": 0.001,
+   "c": -1.0
+  },
+  "age": 30
+ }
+}

@@ -39,6 +39,29 @@ SLIDERS = (
     ("head_height", "Head height", "face", ("tragiontopofhead",)),
     ("cheekbones", "Cheekbone width", "face", ("bizygomaticbreadth",)),
     ("face_length", "Face length", "face", ("mentonsellionlength",)),
+    # P3 physique: girths (ANSUR II). Muscle and Body fat are the mean of their girths; moving one releases the
+    # girths it is made of (and moving a girth releases them), every other slider holds
+    (
+        "muscle",
+        "Muscle",
+        "physique",
+        ("bicepscircumferenceflexed", "forearmcircumferenceflexed", "calfcircumference", "neckcircumference"),
+    ),
+    (
+        "body_fat",
+        "Body fat",
+        "physique",
+        ("waistcircumference", "waistdepth", "buttockcircumference", "thighcircumference"),
+    ),
+    ("neck", "Neck", "physique", ("neckcircumference",)),
+    ("chest_girth", "Chest girth", "physique", ("chestcircumference",)),
+    ("waist", "Waist", "physique", ("waistcircumference",)),
+    ("belly", "Belly", "physique", ("waistdepth",)),
+    ("hip_girth", "Hip girth", "physique", ("buttockcircumference",)),
+    ("thighs", "Thighs", "physique", ("thighcircumference",)),
+    ("calves", "Calves", "physique", ("calfcircumference",)),
+    ("upper_arms", "Upper arms", "physique", ("bicepscircumferenceflexed",)),
+    ("forearms", "Forearms", "physique", ("forearmcircumferenceflexed",)),
 )
 LIMIT = 3.0  # sliders run -3..3 SD
 HAND = "hand_size"
@@ -67,20 +90,36 @@ PRESETS = (
         "panel": "face",
         "values": {"head_length": -1.5, "head_width": -1.5, "head_height": -1.2},
     },
+    {"id": "athletic", "label": "Athletic", "panel": "physique", "values": {"muscle": 1.5, "body_fat": -1.0}},
+    {"id": "heavy", "label": "Heavy", "panel": "physique", "values": {"body_fat": 2.0, "belly": 2.2, "muscle": 0.5}},
+    {"id": "slim", "label": "Slim", "panel": "physique", "values": {"body_fat": -1.3, "muscle": -0.6}},
+    {
+        "id": "curvy",
+        "label": "Curvy",
+        "panel": "physique",
+        "values": {"hip_girth": 1.6, "thighs": 1.0, "waist": -0.6, "belly": -0.6},
+    },
 )
 GENOME_PREFIX = "grown_"  # measurements keys: grown_sex, grown_stature, grown_trait_<name>
 
 
 @dataclass
 class Genome:
-    """A grown character's L0 traits: sex, stature (m) and the own parts (``bone_*`` and the hand's traits)."""
+    """A grown character's L0 traits: sex, stature (m) and the own parts (``bone_*``, ``tissue_*``, the hand's)."""
 
     sex: float = 0.5
     stature: float | None = None
     traits: dict[str, float] = field(default_factory=dict)
+    sculpt: dict[int, float] = field(default_factory=dict)  # L2: skin point -> outward offset (m), never inherited
 
     def skeleton(self) -> G.GrownSkeleton:
         return G.grow_skeleton(self.sex, self.stature, self.traits)
+
+    def body(self, name: str = "Grown", ligaments: bool = True):
+        """The whole grown body (``grown.tissue.grow_body``): skeleton, muscle, fat and skin."""
+        from .tissue import grow_body
+
+        return grow_body(self.sex, self.stature, self.traits, self.sculpt, name=name, ligaments=ligaments)
 
 
 def _spec(sid: str) -> tuple:
@@ -89,7 +128,7 @@ def _spec(sid: str) -> tuple:
 
 def _u(g: Genome) -> np.ndarray:
     names = G.measure_names()
-    u = np.array([float(g.traits.get(G.TRAIT_PREFIX + n, 0.0)) for n in names])
+    u = np.array([float(g.traits.get(G.trait_name(n), 0.0)) for n in names])
     mean, sd = G.mean_sd(g.sex)
     st = mean[0] if g.stature is None else g.stature
     u[0] = (st - mean[0]) / sd[0] / G.chol()[0, 0]
@@ -100,7 +139,7 @@ def _set_u(g: Genome, u: np.ndarray) -> Genome:
     names = G.measure_names()
     mean, sd = G.mean_sd(g.sex)
     t = dict(g.traits)
-    t.update({G.TRAIT_PREFIX + n: float(v) for n, v in zip(names[1:], u[1:], strict=True)})
+    t.update({G.trait_name(n): float(v) for n, v in zip(names[1:], u[1:], strict=True)})
     return replace(g, stature=float(mean[0] + sd[0] * G.chol()[0, 0] * u[0]), traits=t)
 
 
@@ -166,6 +205,13 @@ def _neck_row(sex: float) -> np.ndarray:
 TARGET_W, HOLD_W, HARD_W = 10.0, 1.0, 100.0
 
 
+def _overlapping(ids: set[str]) -> set[str]:
+    """Sliders sharing a measure with any of ``ids`` (Body fat and Waist...): they move together, so neither holds
+    the other."""
+    ms = {m for sid in ids for m in _spec(sid)[3]}
+    return {s[0] for s in SLIDERS if s[0] not in ids and set(s[3]) & ms}
+
+
 def _held_rows(sex: float) -> np.ndarray:
     """Rows (over z) no slider may trade away: the neck and head height, the ankle height (in no slider) and the
     split between the measures of each two-measure slider (thigh against shank, pelvis against trunk...)."""
@@ -201,6 +247,7 @@ def solve(g: Genome, targets: dict[str, float]) -> dict:
     if rest:
         now = read(g)
         free = {"height"} if (set(rest) & set(LENGTHS)) and "height" not in want else set()
+        free |= {k for k in _overlapping(set(rest)) if k not in want}
         ids = [s[0] for s in SLIDERS if s[0] != HAND and s[0] not in free]
         L = G.chol()
         held = _held_rows(g.sex)
@@ -268,7 +315,7 @@ def random_genome(seed: int, sex: float | None = None) -> Genome:
     s = float(rng.integers(0, 2)) if sex is None else float(sex)
     mean, sd = G.mean_sd(s)
     names = G.measure_names()
-    t = {G.TRAIT_PREFIX + n: float(rng.standard_normal()) for n in names[1:]}
+    t = {G.trait_name(n): float(rng.standard_normal()) for n in names[1:]}
     t["hand_length"], t["hand_breadth"] = float(rng.standard_normal()), float(rng.standard_normal())
     return Genome(s, float(mean[0] + sd[0] * rng.standard_normal()), t)
 
@@ -277,6 +324,7 @@ def genome_measurements(g: Genome) -> dict[str, float]:
     m = G.measures_from(g.sex, g.stature, g.traits)
     out = {GENOME_PREFIX + "sex": float(g.sex), GENOME_PREFIX + "stature": float(m["stature"])}
     out.update({f"{GENOME_PREFIX}trait_{k}": float(v) for k, v in g.traits.items()})
+    out.update({f"{GENOME_PREFIX}sculpt_{int(k)}": float(v) for k, v in g.sculpt.items() if v != 0.0})
     return out
 
 
@@ -287,7 +335,9 @@ def genome_from(measurements: dict) -> Genome | None:
     pre = f"{GENOME_PREFIX}trait_"
     t = {k[len(pre) :]: float(v) for k, v in measurements.items() if k.startswith(pre)}
     sex = float(measurements.get(GENOME_PREFIX + "sex", 0.5))
-    return Genome(sex, float(measurements[GENOME_PREFIX + "stature"]), t)
+    sp = f"{GENOME_PREFIX}sculpt_"
+    sc = {int(k[len(sp) :]): float(v) for k, v in measurements.items() if k.startswith(sp)}
+    return Genome(sex, float(measurements[GENOME_PREFIX + "stature"]), t, sc)
 
 
 __all__ = [

@@ -33,7 +33,8 @@ import numpy as np
 from ..skeleton import Skeleton
 
 STATS_FILE = "data/grown_body_ansur.json"
-TRAIT_PREFIX = "bone_"  # the own part of measure m is the heritable trait bone_<m>
+TRAIT_PREFIX = "bone_"  # the own part of skeletal measure m is the heritable trait bone_<m>
+TISSUE_PREFIX = "tissue_"  # ... and of a soft-tissue measure (a girth, P3) tissue_<m>
 
 LIMB_BREADTH = "bimalleolarbreadth"
 # (joint, along measure, across measures, axis child) on the left side and the centre; the right mirrors the left.
@@ -72,6 +73,16 @@ def measure_names() -> list[str]:
     return list(stats()["measures"])
 
 
+def tissue_names() -> list[str]:
+    """The soft-tissue measures (girths, P3), after every skeletal one in ``measure_names``."""
+    return list(stats().get("tissue", ()))
+
+
+def trait_name(measure: str) -> str:
+    """The heritable trait holding a measure's own part."""
+    return (TISSUE_PREFIX if measure in tissue_names() else TRAIT_PREFIX) + measure
+
+
 def _sex_mix(sex: float) -> float:
     return float(np.clip(sex, 0.0, 1.0))
 
@@ -95,7 +106,7 @@ def measures_from(sex: float, stature: float | None = None, traits: dict | None 
     t = traits or {}
     names = measure_names()
     mean, sd = mean_sd(sex)
-    u = np.array([float(t.get(TRAIT_PREFIX + n, 0.0)) for n in names])
+    u = np.array([float(t.get(trait_name(n), 0.0)) for n in names])
     L = chol()
     if stature is not None:
         u[0] = (float(stature) - mean[0]) / sd[0] / L[0, 0]
@@ -109,7 +120,7 @@ def own_parts(sex: float, values: dict[str, float]) -> dict[str, float]:
     mean, sd = mean_sd(sex)
     z = (np.array([values[n] for n in names]) - mean) / sd
     u = np.linalg.solve(chol(), z)
-    return {TRAIT_PREFIX + n: float(v) for n, v in zip(names, u, strict=True)}
+    return {trait_name(n): float(v) for n, v in zip(names, u, strict=True)}
 
 
 def conditional(sex: float, fixed: dict[str, float]) -> dict[str, float]:
@@ -146,11 +157,12 @@ def skeleton_traits() -> dict:
     out = {}
     for n, h in zip(d["measures"][1:], d["own_heritability"][1:], strict=True):
         label = n.replace("_", " ")
-        out[TRAIT_PREFIX + n] = TraitSpec(
-            TRAIT_PREFIX + n,
+        kind = "Tissue" if n in tissue_names() else "Skeleton"
+        out[trait_name(n)] = TraitSpec(
+            trait_name(n),
             "scalar",
             float(h),
-            f"Skeleton: {label} (own part, SD)",
+            f"{kind}: {label} (own part, SD)",
             0.2,
             mean=0.0,
             sigma=1.0,
@@ -367,6 +379,8 @@ __all__ = [
     "grow_skeleton",
     "mean_sd",
     "measure_names",
+    "tissue_names",
+    "trait_name",
     "measures_from",
     "own_parts",
     "reference_measures",

@@ -19,7 +19,7 @@ def _population(sex: float, n: int = 8000) -> np.ndarray:
     mean, sd = G.mean_sd(sex)
     out = []
     for row in u:
-        traits = {G.TRAIT_PREFIX + k: float(v) for k, v in zip(names, row, strict=True)}
+        traits = {G.trait_name(k): float(v) for k, v in zip(names, row, strict=True)}
         stature = mean[0] + sd[0] * row[0]
         m = G.measures_from(sex, stature, traits)
         out.append([m[k] for k in names])
@@ -106,7 +106,7 @@ def test_skeleton_traits_are_in_the_species():
 
     t = human_species().traits
     for k in G.measure_names()[1:]:
-        assert G.TRAIT_PREFIX + k in t
+        assert G.trait_name(k) in t
 
 
 def test_proxy_is_fast():
@@ -255,12 +255,14 @@ def test_one_slider_lands_and_holds_the_rest(sid, value):
         r = C.solve(g, {sid: value})
         assert abs(r["values"][sid] - value) < 0.05
         if sid in OTHER:
-            assert all(abs(r["values"][k]) < 0.05 for k in r["values"] if k != sid)
+            # a composite (muscle, body fat) moves the girths it is made of, and they move it: those are free
+            free = C._overlapping({sid})
+            assert all(abs(r["values"][k]) < 0.05 for k in r["values"] if k != sid and k not in free)
         elif sid in C.LENGTHS:
             assert all(abs(r["values"][k]) < 0.05 for k in r["values"] if k not in (sid, "height"))
         m = G.measures_from(sex, r["genome"].stature, r["genome"].traits)
-        ref = G.reference_measures()
-        assert all(m[k] > 0.5 * ref[k] for k in m), {k: m[k] / ref[k] for k in m}
+        mean = dict(zip(G.measure_names(), G.mean_sd(sex)[0], strict=True))  # this sex's survey means
+        assert all(m[k] > 0.5 * mean[k] for k in m), {k: m[k] / mean[k] for k in m}
 
 
 @pytest.mark.parametrize("sex", [0.0, 1.0])

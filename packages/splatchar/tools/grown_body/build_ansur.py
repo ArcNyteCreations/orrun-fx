@@ -55,6 +55,22 @@ MEASURES = (
     "bizygomaticbreadth",
     "mentonsellionlength",
 )
+# P3: soft-tissue measures, after every skeletal one (so the skeleton's Cholesky block is unchanged): each is its
+# regression on the skeleton (and the girths before it) plus its own part, the heritable ``tissue_<m>`` trait.
+# ANSUR's waist circumference and depth are taken at the omphalion (navel), so they are the belly's girth and depth.
+TISSUE = (
+    "waistcircumference",
+    "bicepscircumferenceflexed",
+    "waistdepth",
+    "buttockcircumference",
+    "thighcircumference",
+    "calfcircumference",
+    "forearmcircumferenceflexed",
+    "chestcircumference",
+    "neckcircumference",
+)
+ALL = MEASURES + TISSUE
+WEIGHT = "weightkg"  # kept as a reference statistic (not a measure): the field body's mass is checked against it
 
 TWINS_UK = "Chinappen-Horsley et al. 2008, PLoS ONE 3(3):e1752 (TwinsUK DXA, 3,751 women; CC BY)"
 BELGIAN = (
@@ -63,6 +79,10 @@ BELGIAN = (
 )
 PEROLA = "Perola et al. 2007, PLoS Genet 3(6):e97 (stature, 8 countries), as cited by Chinappen-Horsley 2008"
 ASSUMED = "assumed: no twin estimate found; typical of skeletal breadths (0.6)"
+SELBY = "Selby et al. 1990, Int J Obes 14:593 (NHLBI male twins: adjusted waist index 0.46, skinfolds ~0.6)"
+NARKIEWICZ = "Narkiewicz et al. 1999, J Hypertens 17:27 (female twins: BMI 0.79, waist and hip significant)"
+FAT_H2 = (0.6, "between " + SELBY + " and " + NARKIEWICZ)
+MUSCLE_H2 = (0.6, "assumed: no twin estimate for limb girths found; set as the fat girths' value")
 
 
 def falconer(mz: float, dz: float) -> float:
@@ -95,6 +115,15 @@ HERITABILITY = {
     "tragiontopofhead": (0.6, ASSUMED),
     "bizygomaticbreadth": (0.6, ASSUMED),
     "mentonsellionlength": (0.6, ASSUMED),
+    "waistcircumference": FAT_H2,
+    "waistdepth": FAT_H2,
+    "buttockcircumference": FAT_H2,
+    "thighcircumference": FAT_H2,
+    "bicepscircumferenceflexed": MUSCLE_H2,
+    "calfcircumference": MUSCLE_H2,
+    "forearmcircumferenceflexed": MUSCLE_H2,
+    "chestcircumference": MUSCLE_H2,
+    "neckcircumference": MUSCLE_H2,
 }
 
 
@@ -108,7 +137,12 @@ def read(path: Path) -> np.ndarray:
             return float(r[top]) - (float(r[low]) if low else 0.0)
         return float(r[m])
 
-    return np.array([[value(r, m) for m in MEASURES] for r in rows]) / 1000.0
+    return np.array([[value(r, m) for m in ALL] for r in rows]) / 1000.0
+
+
+def read_weight(path: Path) -> np.ndarray:
+    with open(path, encoding="latin-1", newline="") as fh:
+        return np.array([float(r[WEIGHT]) / 10.0 for r in csv.DictReader(fh)])  # ANSUR stores 0.1 kg
 
 
 def own_heritability(chol: np.ndarray, h: np.ndarray) -> np.ndarray:
@@ -130,21 +164,28 @@ def build(folder: Path) -> dict:
         "source": "ANSUR II (US Army 2012 anthropometric survey, Gordon et al. 2014), public domain; "
         "built by tools/grown_body/build_ansur.py",
         "license": "public-domain",
-        "measures": list(MEASURES),
+        "measures": list(ALL),
+        "tissue": list(TISSUE),
         "segments": {k: list(v) for k, v in SEGMENTS.items()},
         "units": "m",
     }
     zs, n = [], []
     for sex, x in data.items():
-        out[sex] = {"n": len(x), "mean": x.mean(0).round(5).tolist(), "sd": x.std(0, ddof=1).round(5).tolist()}
+        w = read_weight(folder / f"ANSUR II {sex.upper()} Public.csv")
+        out[sex] = {
+            "n": len(x),
+            "mean": x.mean(0).round(5).tolist(),
+            "sd": x.std(0, ddof=1).round(5).tolist(),
+            "weight_kg": [round(float(w.mean()), 2), round(float(w.std(ddof=1)), 2)],
+        }
         zs.append(np.corrcoef(x, rowvar=False) * (len(x) - 1))
         n.append(len(x) - 1)
     corr = sum(zs) / sum(n)
     chol = np.linalg.cholesky(corr)
-    h = np.array([HERITABILITY[m][0] for m in MEASURES])
+    h = np.array([HERITABILITY[m][0] for m in ALL])
     out["correlation"] = corr.round(4).tolist()
     out["cholesky"] = chol.round(5).tolist()
-    out["heritability"] = {m: {"h2": HERITABILITY[m][0], "source": HERITABILITY[m][1]} for m in MEASURES}
+    out["heritability"] = {m: {"h2": HERITABILITY[m][0], "source": HERITABILITY[m][1]} for m in ALL}
     out["own_heritability"] = own_heritability(chol, h).round(4).tolist()
     return out
 

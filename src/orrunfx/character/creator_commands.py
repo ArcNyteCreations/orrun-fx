@@ -25,7 +25,14 @@ import numpy as np
 
 CREATE_READS = ("character_sliders", "character_presets", "character_tiers")
 CREATE_EDITS = ("new_character", "set_character_sliders", "apply_character_preset", "set_character_outputs",
-                "create_character_batch", "reroll_character", "promote_character", "publish_character")  # fmt: skip
+                "create_character_batch", "reroll_character", "promote_character", "publish_character",
+                "drag_character_body", "sculpt_character_skin")  # fmt: skip
+# a drag on the body moves the girth slider of the region under the pointer (P3, Black Desert style)
+REGION_SLIDER = {"neckcircumference": "neck", "chestcircumference": "chest_girth", "waistcircumference": "waist",
+                 "waistdepth": "belly", "buttockcircumference": "hip_girth", "thighcircumference": "thighs",
+                 "calfcircumference": "calves", "bicepscircumferenceflexed": "upper_arms",
+                 "forearmcircumferenceflexed": "forearms"}  # fmt: skip
+SCULPT_RADIUS = 0.04  # default brush radius (m) of sculpt_character_skin
 CREATE_COMMANDS = CREATE_READS + CREATE_EDITS
 TIERS = ("hero", "background", "crowd", "far")
 OUTPUTS = ("mesh", "surfels")
@@ -50,24 +57,29 @@ def _err(msg: str):
 def build_package(name: str, genome, out_root: Path | None = None, note: str = "") -> str:
     """Grow the character from its genome, build its anatomical body and publish a new package version.
     Returns the version's root layer."""
-    from splatchar.full_body import zanatomy_body
     from splatchar.grown.creator import genome_measurements
     from splatchar.package import publish
 
-    ch = zanatomy_body(name=name, grown=genome.skeleton())
+    gb = genome.body(name=name)
+    ch = gb.character
     ch.measurements.update(genome_measurements(genome))
+    ch.measurements.update({"mass_kg": round(gb.mass["mass_kg"], 2), "fat_level_sd": round(gb.fat_level, 3)})
     root = Path(out_root) if out_root else characters_dir()
     return str(publish(ch, root, note=note or "grown character (creator)").path)
 
 
 def preview_mesh(genome, position=(0.0, 0.0, 0.0)) -> dict:
-    """The live preview: the reference rest skin carried onto the genome's grown skeleton (no body build)."""
-    from splatchar.full_body import grown_skin, mhr_neutral
+    """The live preview (P3 analytic proxy, under 100 ms): the reference skin carried onto the genome's grown
+    skeleton, each girth region moved to the genome's girths in one solve, plus the sculpt layer (no body build)."""
+    from splatchar.full_body import mhr_neutral
+    from splatchar.grown.tissue import grow_skin, sculpt_move
 
     from ..core.character_view import triangulate_faces
 
     _sk, body, _h = mhr_neutral()
-    pts = grown_skin(genome.skeleton(), body).points + np.asarray(position, np.float64)
+    r = grow_skin(genome.sex, genome.stature, genome.traits, iterations=1, measured=False)
+    pts = r.skin.points + sculpt_move(r.skin, genome.sculpt)[:, None] * r.skin.normals()
+    pts = pts + np.asarray(position, np.float64)
     return {"points": pts.astype(np.float32), "triangles": triangulate_faces(body.face_counts, body.face_indices)}
 
 
@@ -81,15 +93,16 @@ class CreatorCommands:
                 return c
         raise _err(f"no character named {name!r} (make one with new_character)")
 
-    def _genome(self, name: str):
-        """The character's genome: a live edit's while one is in progress, else its package's."""
+    def _genome(self, name: str, live: bool = True):
+        """The character's genome: a live edit's while one is in progress (unless ``live`` is False), else its
+        package's."""
         from splatchar.grown.creator import genome_from
 
         from ..solvers.character import load_character
 
-        live = getattr(self, "_creator_live", {}).get(name)
-        if live is not None:
-            return live
+        cur = getattr(self, "_creator_live", {}).get(name) if live else None
+        if cur is not None:
+            return cur
         g = genome_from(load_character(self._creator_obj(name)).measurements)
         if g is None:
             raise _err(f"{name!r} was not made in the creator (it has no genome); make one with new_character")
@@ -189,7 +202,7 @@ class CreatorCommands:
         return self._creator_state(name, g)
 
     def set_character_sliders(self, name: str, values: dict, final: bool = True) -> dict[str, Any]:
-        """Move sliders ({id: SDs}); the rest hold (height scales the body as the population does; torso and leg
+        """Move sliders ({id: SDs}; body, physique (muscle, body fat, girths) and face); the rest hold (height scales the body as the population does; torso and leg
         length change height). final=False is a live move while dragging: the viewport shows the grown skeleton's
         preview at once and nothing is written; final=True builds and publishes the body (one undo step)."""
         from splatchar.grown.creator import solve
@@ -205,6 +218,66 @@ class CreatorCommands:
             return {**self._creator_state(name, g), "error": r["error"], "live": True}
         self._creator_publish(name, g, f"shape {name}")
         return {**self._creator_state(name, g), "error": r["error"]}
+
+    def _skin_point(self, name: str, point, live: bool = True) -> tuple[Any, Any, int, np.ndarray]:
+        """The genome, its proxy skin, the skin point nearest ``point`` (world) and every point's distance to it."""
+        from splatchar.grown.tissue import grow_skin
+
+        g = self._genome(name, live)
+        r = grow_skin(g.sex, g.stature, g.traits, iterations=1, measured=False)
+        p = np.asarray(point, np.float64).reshape(3) - np.asarray(self._creator_obj(name).position, np.float64)
+        d = np.linalg.norm(r.skin.points - p, axis=1)
+        return g, r, int(d.argmin()), d
+
+    def drag_character_body(self, name: str, point: list, amount: float, final: bool = True) -> dict[str, Any]:
+        """Drag on the body (Black Desert style): the girth region under ``point`` (world, on or near the skin)
+        grows by ``amount`` SDs; its slider moves and every other slider holds. Belly, waist, hips and thighs are
+        fat depots, so they gain fat first; neck, arms and calves gain muscle. final=False is a live drag (no
+        undo step); final=True builds and publishes (one undo step)."""
+        from splatchar.grown.creator import read
+        from splatchar.grown.tissue import GIRTHS
+
+        _g, r, i, d = self._skin_point(name, point, live=False)
+        if d[i] > 0.05:
+            raise _err(f"no skin within 5 cm of {list(point)} (nearest {d[i]:.3f} m)")
+        w = np.array([r.regions[k][i] for k in GIRTHS])
+        if w.max() < 0.2:
+            raise _err("that part of the body (head, hands, feet) has no physique slider; use the Body or Face sliders")
+        region = GIRTHS[int(w.argmax())]
+        sid = REGION_SLIDER[region]
+        # amount is measured from the committed shape (a live drag sends its running total, not steps)
+        self._creator_live.pop(name, None)
+        out = self.set_character_sliders(name, {sid: read(self._genome(name, live=False))[sid] + float(amount)}, final)
+        if final:
+            self._creator_label(f"drag {sid} on {name}")
+        return {**out, "region": region, "slider": sid}
+
+    def sculpt_character_skin(self, name: str, point: list, amount: float, radius: float = SCULPT_RADIUS) -> dict[str, Any]:
+        """The small skin-sculpt layer (L2): push the skin out (amount > 0, m) or in round ``point`` (world), with a
+        smooth falloff over ``radius``. Offsets are clamped to +-8 mm, kept in rest-skin coordinates (they survive
+        trait changes) and never inherited. One undo step."""
+        from dataclasses import replace
+
+        from splatchar.grown.tissue import SCULPT_LIMIT
+
+        if not 0.005 <= float(radius) <= 0.3:
+            raise _err("radius must be 0.005..0.3 m")
+        g, _r, i, d = self._skin_point(name, point)
+        if d[i] > 0.05:
+            raise _err(f"no skin within 5 cm of {list(point)} (nearest {d[i]:.3f} m)")
+        t = np.clip(1.0 - d / float(radius), 0.0, 1.0)
+        w = t * t * (3 - 2 * t)
+        sc = dict(g.sculpt)
+        for k in np.nonzero(w > 0)[0]:
+            v = float(np.clip(sc.get(int(k), 0.0) + float(amount) * w[k], -SCULPT_LIMIT, SCULPT_LIMIT))
+            if v:
+                sc[int(k)] = v
+            else:
+                sc.pop(int(k), None)
+        g = replace(g, sculpt=sc)
+        self._creator_publish(name, g, f"sculpt skin on {name}")
+        return {**self._creator_state(name, g), "points": int((w > 0).sum()),
+                "max_offset_mm": round(1000 * max((abs(v) for v in sc.values()), default=0.0), 2)}
 
     def apply_character_preset(self, name: str, preset: str, amount: float = 1.0) -> dict[str, Any]:
         """Apply a body or face preset (amount 0..1 blends from the current shape). One undo step."""

@@ -126,12 +126,12 @@ def family(seed: int = 5):
     from splatchar.grown.creator import random_genome
 
     mum, dad = random_genome(seed, 0.0), random_genome(seed + 1, 1.0)
-    own = dict(zip(G.measure_names(), G.stats()["own_heritability"], strict=True))
+    own = {G.trait_name(n): h for n, h in zip(G.measure_names(), G.stats()["own_heritability"], strict=True)}
     kids = []
     for k, sex in ((0, 0.0), (1, 1.0)):
         t = {}
         for name in mum.traits:
-            h = own.get(name[len(G.TRAIT_PREFIX):], 0.75)
+            h = own.get(name, 0.75)
             v, _ = inherit_value([mum.traits[name], dad.traits[name]], [1, 1], 0.0, h, 0.5, 1.0, 0.0,
                                  trait_rng(100 + k, name), lambda g: g.standard_normal())
             t[name] = float(v)

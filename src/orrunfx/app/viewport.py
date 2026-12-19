@@ -151,6 +151,12 @@ class ViewportControls:
         self.tool = "select"
         # set by the window: on_pick(name | None), on_move(name, delta xyz), on_add(position xyz)
         self.on_pick = self.on_move = self.on_add = None
+        # Create area (P3): a left drag on the shaped character's skin moves that body region; the window sets
+        # body_drag to the character's name while the Create area shapes it, and on_body_drag(point, amount, final)
+        self.body_drag: str | None = None
+        self.on_body_drag = None
+        self.on_body_sculpt = None  # (point, metres): a Shift drag sculpts the skin there instead (one step)
+        self._body_drag = None  # (point, y0, last amount, sculpt) while dragging
         # Stage (Gamma phase 3): on_hover(name | None) when the object under the mouse changes; on_painted() after
         # every frame drawn, so the selection marks and the edit box follow the camera and the sim
         self.on_hover = self.on_painted = None
@@ -694,6 +700,16 @@ class ViewportControls:
 
     def mouseReleaseEvent(self, e):
         self._drag = None
+        if self._body_drag is not None:
+            hit, _y0, amount, sculpt = self._body_drag
+            self._body_drag = None
+            if e.button() != Qt.LeftButton or abs(amount) <= 0.01:
+                return
+            if sculpt and self.on_body_sculpt:
+                self.on_body_sculpt([float(v) for v in hit], amount * self.SCULPT_PER_STEP)
+            elif not sculpt and self.on_body_drag:
+                self.on_body_drag([float(v) for v in hit], amount, True)
+            return
         if self.cloth_drag is not None or self.cloth_stroke is not None:
             if e.button() != Qt.LeftButton:
                 return
@@ -743,6 +759,14 @@ class ViewportControls:
                 self.on_move(name, [float(v) for v in offset])
 
     def mouseMoveEvent(self, e):
+        if self._body_drag is not None:
+            hit, y0, last, sculpt = self._body_drag
+            amount = round((y0 - e.position().y()) / self.BODY_DRAG_PX, 2)
+            if amount != last:
+                self._body_drag = (hit, y0, amount, sculpt)
+                if not sculpt and self.on_body_drag:  # a sculpt lands once, on release
+                    self.on_body_drag([float(v) for v in hit], amount, False)
+            return
         if self._groom_adjust is not None:
             what, x0, v0, _ = self._groom_adjust
             dx = e.position().x() - x0
@@ -873,10 +897,29 @@ class ViewportControls:
                 best, name = miss, pt["name"]
         return name
 
+    BODY_DRAG_PX = 120.0  # pixels of vertical drag per SD of the region's slider
+    SCULPT_PER_STEP = 0.004  # metres of skin sculpt per BODY_DRAG_PX of Shift drag (clamped to 8 mm by the engine)
+
+    def body_hit(self, o, d) -> np.ndarray | None:
+        """Where a ray meets the Create area's character (``body_drag``), or None."""
+        from .picking import ray_triangles
+
+        c = self.characters().get(self.body_drag or "")
+        m = c.get("mesh") if c else None
+        if not m:
+            return None
+        t = ray_triangles(o, d, np.asarray(m["points"], float), np.asarray(m["triangles"]))
+        return None if t is None else np.asarray(o, float) + t * np.asarray(d, float)
+
     def _tool_press(self, e):
         from .picking import pick, ray_plane_z
 
         o, d = self._ray(e.position())
+        if self.body_drag and self.on_body_drag and self.tool == "select":
+            hit = self.body_hit(o, d)
+            if hit is not None:  # drag up grows the region under the pointer, down shrinks it (Shift: sculpt)
+                self._body_drag = (hit, e.position().y(), 0.0, bool(e.modifiers() & Qt.ShiftModifier))
+                return
         if self.arrange_points and self.on_arrange:
             hit = self.arrange_point_at(o, d)
             if hit is not None:

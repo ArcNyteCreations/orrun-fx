@@ -171,8 +171,10 @@ PATTERN_READS = ("describe_pattern", "pattern_image", "list_stitch_styles", "lis
 AUTO_SEW_MIN = 0.1  # the Auto sew button sews suggestions at least this sure (agents pick their own min_score)
 CREATE_READS = ("character_sliders", "character_presets", "character_tiers")
 CREATE_EDITS = ("new_character", "set_character_sliders", "apply_character_preset", "set_character_outputs",
-                "create_character_batch", "reroll_character", "promote_character", "publish_character")
+                "create_character_batch", "reroll_character", "promote_character", "publish_character",
+                "drag_character_body", "sculpt_character_skin")
 CREATE_COMMANDS = CREATE_READS + CREATE_EDITS
+LIVE_CREATE = ("set_character_sliders", "drag_character_body")  # sent live while dragging (final=False)
 # Stage: panels with no drawer that a workspace opens beside the shot (the rest: Window menu)
 STAGE_PANELS = {"Character": ("Character", "Create"), "Poly": ("Character",), "Splat": ("Character",)}
 LAYOUTS = ("stage",)  # Stage is the only layout (Classic removed Dec 13)
@@ -1175,6 +1177,7 @@ class MainWindow(QMainWindow):
         self.create_panel.promoteRequested.connect(lambda n: self._send_create("promote_character", name=n))
         self.create_panel.publishRequested.connect(lambda n: self._send_create("publish_character", name=n))
         self.create_dock = self._dock("Create", "sculptmode_hlt", self.create_panel, Qt.LeftDockWidgetArea)
+        self.create_dock.visibilityChanged.connect(lambda _v: self._body_drag_target())
         self.create_dock.setMinimumWidth(340)
         self.create_dock.hide()
 
@@ -3718,10 +3721,39 @@ class MainWindow(QMainWindow):
             self.create_panel.empty_text.setText(
                 "Character creation arrives with the shared character core. Until then, import a character "
                 "package (Ctrl+I); it shows in the Poly and Splat workspaces.")
+        self._body_drag_target()
 
     def _send_create(self, command: str, **args) -> None:
         if self.can_create:
             self.send(command, **args)
+
+    def _body_drag_target(self) -> None:
+        """While the Create area shapes a character, a left drag on its skin in the 3D view moves the body region
+        under the pointer (drag_character_body), a Shift drag sculpts the skin (sculpt_character_skin); otherwise
+        clicks select as usual."""
+        vp = getattr(self, "viewport", None)
+        if vp is None or not hasattr(vp, "body_drag"):
+            return
+        on = self.can_create and self.create_name is not None and self.create_dock.isVisible()
+        vp.body_drag = self.create_name if on else None
+        vp.on_body_drag = self.drag_body if on else None
+        vp.on_body_sculpt = self.sculpt_body if on else None
+
+    def drag_body(self, point: list, amount: float, final: bool) -> None:
+        """A drag on the body in the 3D view: live moves while dragging (dropped while the worker is behind),
+        one undo step on release."""
+        if not self.create_name:
+            return
+        if not final and self.pending > 2:
+            return
+        self._slider_sends.append(final)
+        self._send_create("drag_character_body", name=self.create_name, point=point, amount=amount, final=final)
+
+    def sculpt_body(self, point: list, amount: float) -> None:
+        """A Shift drag on the body in the 3D view: the small skin sculpt (L2, +-8 mm) round the point, one undo
+        step."""
+        if self.create_name:
+            self._send_create("sculpt_character_skin", name=self.create_name, point=point, amount=amount)
 
     def new_character(self, name: str | None = None, **options) -> None:
         """Make a character from the base body (asks for name, tier, start point and output when name is None)."""
@@ -4361,7 +4393,7 @@ class MainWindow(QMainWindow):
             self._end_cook()
 
     def _on_create_done(self, name: str, result) -> None:
-        if name == "set_character_sliders" and self._slider_sends and not self._slider_sends.pop(0):
+        if name in LIVE_CREATE and self._slider_sends and not self._slider_sends.pop(0):
             return  # a live move: the worker already sent the reshaped frame
         character = result.get("name") if isinstance(result, dict) else None
         if name == "create_character_batch":
@@ -4415,7 +4447,7 @@ class MainWindow(QMainWindow):
         if getattr(self, "_exporting", None) and message.startswith(self._exporting + ":"):
             self._exporting = None
             self.notice(f"Export failed: {message.split(':', 1)[-1].strip()}", 12000)
-        if message.startswith("set_character_sliders:") and self._slider_sends:
+        if message.startswith(tuple(f"{c}:" for c in LIVE_CREATE)) and self._slider_sends:
             self._slider_sends.pop(0)
         if message.startswith("bake:"):
             self._bake_finished(None)

@@ -128,7 +128,8 @@ class CreatePanel(QWidget):
     promoteRequested = Signal(str)
     publishRequested = Signal(str)
 
-    PAGES = ("Body", "Face", "Tier", "Batch")
+    PAGES = ("Body", "Physique", "Face", "Tier", "Batch")
+    SHAPE_PAGES = ("Body", "Physique", "Face")  # slider pages, by their sliders' "panel" (lower case)
 
     def __init__(self):
         super().__init__()
@@ -189,7 +190,7 @@ class CreatePanel(QWidget):
         el.addLayout(row)
         hl.addWidget(self.empty)
 
-        for p in ("Body", "Face"):
+        for p in self.SHAPE_PAGES:
             self.pages[p] = self._shape_page(p.lower())
             hl.addWidget(self.pages[p])
         self.pages["Tier"] = self._tier_page()
@@ -222,7 +223,7 @@ class CreatePanel(QWidget):
         row.addWidget(apply)
         presets.body_layout.addLayout(row)
         v.addWidget(presets)
-        sliders = PropPanel("Shape" if panel == "body" else "Face shape")
+        sliders = PropPanel({"body": "Shape", "physique": "Muscle and fat"}.get(panel, "Face shape"))
         grid = QGridLayout()
         grid.setHorizontalSpacing(8)
         grid.setVerticalSpacing(4)
@@ -350,7 +351,7 @@ class CreatePanel(QWidget):
         self.updating = True
         try:
             self.name, self.data, self.presets, self.tiers = name, data or {}, presets or [], tiers or {}
-            for panel in ("body", "face"):
+            for panel in (p.lower() for p in self.SHAPE_PAGES):
                 page = self.pages[panel.capitalize()]
                 grid = page.grid
                 while grid.count():

@@ -635,7 +635,7 @@ def a_window(r, w):
     elif op == "create":  # the Character workspace's Create area: pages, sliders, tier, batch (no dialogs)
         p = w.create_panel
         p.show_page(r.choice(p.PAGES))
-        what = r.choice(["slider", "tier", "batch", "preset", "new"])
+        what = r.choice(["slider", "tier", "batch", "preset", "new", "drag", "sculpt"])
         if what == "slider" and p.rows:
             row = r.choice(list(p.rows.values()))
             row.slider.setValue(r.randint(row.slider.minimum(), row.slider.maximum()))
@@ -648,6 +648,12 @@ def a_window(r, w):
             p._apply_preset(r.choice(["body", "face"]))
         elif what == "new":
             w.new_character(f"monkey{r.randint(0, 3)}")
+        elif what in ("drag", "sculpt") and p.name:  # the 3D view's body drag (P3), on a random skin point
+            pt = [r.uniform(-0.2, 0.2), r.uniform(-0.15, 0.15), r.uniform(0.2, 1.6)]
+            if what == "drag":
+                w.drag_body(pt, r.uniform(-2.0, 2.0), r.random() < 0.5)
+            else:
+                w.sculpt_body(pt, r.uniform(-0.01, 0.01))
     elif op == "view":
         w.set_view(r.choice(["persp", "front", "side", "top"]))
     elif op == "display":

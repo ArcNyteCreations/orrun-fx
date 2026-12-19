@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import time
 
+import numpy as np
 import pytest
+from orrunfx_testing import assert_fast
 
 pytest.importorskip("splatchar")
 
@@ -22,8 +24,8 @@ def engine(tmp_path, monkeypatch):
 
 def test_new_character_is_grown_and_has_sliders(engine):
     s = engine.character_sliders("ada")
-    assert s["grown"] and len(s["sliders"]) == 14
-    assert {x["panel"] for x in s["sliders"]} == {"body", "face"}
+    assert s["grown"] and len(s["sliders"]) == 25
+    assert {x["panel"] for x in s["sliders"]} == {"body", "physique", "face"}
     assert all(abs(x["value"]) < 0.01 for x in s["sliders"])  # the average woman
     assert 155.0 < s["height_cm"] < 170.0
     assert engine.get_history()["undo"][-1] == "new character ada"
@@ -33,7 +35,7 @@ def test_live_drag_previews_then_release_publishes_one_step(engine):
     steps = len(engine.get_history()["undo"])
     t = time.perf_counter()
     live = engine.set_character_sliders("ada", {"leg_length": 2.0}, final=False)
-    assert time.perf_counter() - t < 0.1  # the proxy: no body build
+    assert_fast(time.perf_counter() - t, 0.1, "a live slider move (the proxy: no body build)")
     assert live["live"] and "ada" in engine.character_preview
     assert len(engine.get_history()["undo"]) == steps  # a live move is no undo step
     before = engine.get_object("ada")["package"] if "package" in engine.get_object("ada") else None
@@ -68,7 +70,7 @@ def test_bad_arguments_are_refused(engine):
     from orrunfx.core.commands import CommandError
 
     with pytest.raises(CommandError):
-        engine.set_character_sliders("ada", {"waist": 1.0})
+        engine.set_character_sliders("ada", {"wingspan": 1.0})
     with pytest.raises(CommandError):
         engine.new_character("ada")
     with pytest.raises(CommandError):
@@ -82,3 +84,39 @@ def test_grown_character_builds_and_steps(engine):
 
     mesh = character_view.gather(engine)["ada"]["mesh"]
     assert mesh is not None and len(mesh["points"]) > 1000
+
+
+def test_physique_drag_and_sculpt(engine):
+    """P3: a drag on the belly grows the belly slider (live, then one undo step); a skin sculpt is clamped and
+    survives a later slider change; undo takes each back."""
+    from splatchar.grown.tissue import SCULPT_LIMIT, grow_skin
+
+    g = engine._genome("ada")
+    r = grow_skin(g.sex, g.stature, g.traits, iterations=1)
+    i = int(np.argmax(r.regions["waistdepth"]))
+    p = r.skin.points[i].tolist()
+    steps = len(engine.get_history()["undo"])
+    t = time.perf_counter()
+    live = engine.drag_character_body("ada", p, 0.6, final=False)
+    assert_fast(time.perf_counter() - t, 0.25, "a live body drag")
+    assert live["live"] and live["slider"] == "belly"
+    assert len(engine.get_history()["undo"]) == steps
+    live = engine.drag_character_body("ada", p, 1.0, final=False)  # the running total, not a step
+    done = engine.drag_character_body("ada", p, 1.0)
+    val = {x["id"]: x["value"] for x in done["sliders"]}
+    assert abs(val["belly"] - 1.0) < 0.05 and abs(val["chest_girth"]) < 0.05
+    assert engine.get_history()["undo"][-1] == "drag belly on ada"
+    g = engine._genome("ada")
+    p = grow_skin(g.sex, g.stature, g.traits, iterations=1).skin.points[i].tolist()  # the belly moved out
+    s = engine.sculpt_character_skin("ada", p, 0.05)  # asks for 5 cm, gets the 8 mm clamp
+    assert s["max_offset_mm"] <= 1000 * SCULPT_LIMIT + 1e-6 and s["points"] > 0
+    engine.set_character_sliders("ada", {"upper_arms": 1.0})
+    assert engine._genome("ada").sculpt  # the sculpt layer survives a trait change
+    engine.undo()
+    engine.undo()
+    assert not engine._genome("ada").sculpt
+    engine.undo()
+    assert abs({x["id"]: x["value"] for x in engine.character_sliders("ada")["sliders"]}["belly"]) < 0.01
+    with pytest.raises(Exception, match="no physique slider"):
+        head = r.skin.points[int(np.argmax(r.skin.points[:, 2]))].tolist()
+        engine.drag_character_body("ada", head, 1.0)
