@@ -9,15 +9,31 @@ orrunfx-mcp                      # stdio; every tool
 orrunfx-mcp --groups scene,run   # optional (gas = smoke and fire tools): load fewer tools for a small context window
 ```
 
-Groups: `scene`, `nodes`, `cloth`, `run`, `cache`, `history`, `markers`, `acoustics` (set acoustics), `foley` (foley from sim events), `voice` (dialogue, creature voices, lip-sync), `assembly` (a scene's first mix and D/M/E stems; all four in AUDIO.md), `edit` (Edit mode on field models: pick named faces, edges, corners and parts, and add Field Edit ops; see EDIT_MODE.md), `sculpt` (Sculpt mode: brush strokes into Sculpt Layers on fields and Character Bodies, by tissue, with pose correctives; see SCULPT_MODE.md), `bricks` (brick objects: bake a field into bricks, then CSG and sculpt strokes on the bricks each edit reaches, each an undo step; see BRICK_EDITS.md), `rig` (Rig mode: bodies, hinges, pistons, gears and the rest on a field's parts, pose keys, Physical mode with motors, stall and break, skeleton export; see RIG_MODE.md), `char_body`, `char_look` and `char_model` (anatomical characters: bodies, their look and field modeling; see characters/in-orrun-fx.md), `hair` (groom strokes on a Groom Strokes node, the same ones the viewport's Groom tool draws, `export_hair` to USD curves for Orrun Render and Cycles, and `bake_hair_hull` for the hair volume as a per-frame collision mesh; hair in a shot is a Hair Object node wired into a Hair Solver, blown by smoke and singed by fire after `set_coupling gas hair field`, soaked by water after `set_coupling fluid hair field`, kept under garments after `set_coupling cloth hair one_way` (`lagged` also lets the hair hold the garment up, VBD cloth); see HAIR.md). Together they are the whole API; loading fewer is only a context-size option.
+Groups: `scene`, `nodes`, `cloth`, `run`, `cache`, `history`, `markers`, `acoustics` (set acoustics), `foley` (foley from sim events), `voice` (dialogue, creature voices, lip-sync), `assembly` (a scene's first mix and D/M/E stems; all four in AUDIO.md), `edit` (Edit mode on field models: pick named faces, edges, corners and parts, and add Field Edit ops; see EDIT_MODE.md), `sculpt` (Sculpt mode: brush strokes into Sculpt Layers on fields and Character Bodies, by tissue, with pose correctives; see SCULPT_MODE.md), `bricks` (brick objects: bake a field into bricks, then CSG and sculpt strokes on the bricks each edit reaches, each an undo step; see BRICK_EDITS.md), `paint` (texture painting on fields: layer stacks, smart materials incl. brushed and machined metal, strokes and projected images on a Field Paint node; see PAINT_ON_BRICKS.md), `compose` (layers, references, payloads and brick store frames, and the USD layer export; see COMPOSITION.md), `rig` (Rig mode: bodies, hinges, pistons, gears and the rest on a field's parts, pose keys, Physical mode with motors, stall and break, skeleton export; see RIG_MODE.md), `char_body`, `char_look` and `char_model` (anatomical characters: bodies, their look and field modeling; see characters/in-orrun-fx.md), `hair` (groom strokes on a Groom Strokes node, the same ones the viewport's Groom tool draws, `export_hair` to USD curves for Orrun Render and Cycles, and `bake_hair_hull` for the hair volume as a per-frame collision mesh; hair in a shot is a Hair Object node wired into a Hair Solver, blown by smoke and singed by fire after `set_coupling gas hair field`, soaked by water after `set_coupling fluid hair field`, kept under garments after `set_coupling cloth hair one_way` (`lagged` also lets the hair hold the garment up, VBD cloth); see HAIR.md). Together they are the whole API; loading fewer is only a context-size option.
 
 `orrunfx-skill mcp-config` prints the server entry for your machine, ready to paste.
 
 - **Claude Desktop**: add it under `mcpServers` in `claude_desktop_config.json`.
-- **Claude Code**: `claude mcp add orrun-fx -- orrunfx-mcp`.
+- **Claude Code**: `claude mcp add orrun-fx -- orrunfx-mcp` (`orrunfx-skill mcp-config --claude-code` prints the line for this install; the installed Windows app uses `orrunfx-mcp.exe` from its folder).
 - **Hermes Agent**: `orrunfx-skill mcp-config --hermes` prints the block for `mcp_servers:` in Hermes' `config.yaml`. On Windows that file is `%LOCALAPPDATA%\hermes\config.yaml` (or `$HERMES_HOME`), elsewhere `~/.hermes/config.yaml`. Back it up first, then run `hermes gateway restart` so chat gateways (Discord and others) pick the tools up; `hermes -z` sees them at once.
 
 Verified 2026-12-11 on Tora's PC: Hermes Agent 0.23.6 with Qwen 4 35B-A3B (llama.cpp) read the skill, built the gate scene, stepped 48 frames and reported light floating, neutral hovering and heavy on the floor, in 7 tool turns. If your chat template rejects `reasoning_effort: medium`, set Hermes' reasoning effort to one the template supports (low or high).
+
+## Code mode: scripts instead of 300 tools
+
+`orrunfx-mcp --code-mode` serves four tools: `search_api` (find commands by what you want to do), `api_docs`
+(their typed stubs), `run_script` (a Python script that calls commands as plain functions) and `undo`. The tool
+list is about 900 tokens instead of about 98,000. A script runs in the Monty sandbox (pydantic-monty: no files,
+network, environment or imports beyond pure modules), every command it calls gets the same path guard and type
+checks as a direct agent call, and the **whole script is one undo step** (`Agent: script: <label>`), all-or-nothing:
+a failed change, a raised error, a limit (time, calls, memory) or the artist's pause rolls everything back and
+returns the line and the reason. `look(result)` hands up to four pictures back. `scene_image` draws field models
+(the node with the display flag) and brick objects, so an agent can see what it models. Skill: `orrunfx://skill`
+in code mode (source `src/orrunfx/agent/code_mode.md`; its recipes run in `tests/agent/test_codemode.py`). Typed
+stubs for humans: `src/orrunfx/api.pyi`, and `from orrunfx import api` runs the same names in your own Python.
+Setup for Claude Desktop, Claude Code and Hermes: [CONNECT_AI.md](CONNECT_AI.md). The installed app ships
+`orrunfx-mcp.exe` (a console twin of the windowed `orrunfx.exe`) for this. Plan and benchmark:
+docs/plans/ai-code-mode.md; the bench runs with the `agent-bench` workflow (classic vs code mode).
 
 ## Agents work on the scene you have open
 

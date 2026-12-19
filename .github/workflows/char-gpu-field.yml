@@ -135,6 +135,7 @@ jobs:
           if [ -x /opt/venv/bin/python ]; then VPY=/opt/venv/bin/python; else python3 -m venv .venv; VPY=$PWD/.venv/bin/python; fi
           "$VPY" -m pip install -q -e ".[dev,gpu]"
           echo "VPY=$VPY" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/native-core  # compiled core, required (docs/plans/native-core-in-ci.md)
       - name: GPU field matches the CPU field
         run: '"$VPY" -m pytest -q tests/test_model.py -k gpu'
       - name: Benchmark (10, 100, 400 cutters)
