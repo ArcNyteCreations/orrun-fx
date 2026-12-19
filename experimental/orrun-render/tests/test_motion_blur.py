@@ -65,8 +65,8 @@ def test_swept_boxes_hold_the_box_all_shutter_long():
 spy = pytest.importorskip("slangpy")
 
 
-# No throwaway device at import: a device made and closed before the first FilmRenderer crashed lavapipe on a
-# posed shell (the bending-body test, CI and local). A missing driver skips from _render instead.
+# No throwaway device at import, and the bending-body test shares one device for all its renders: making and closing
+# a device between posed-shell renders crashes lavapipe (CI and local, also on plain main). No driver = skip.
 
 
 def gpu(f):  # names the tests that render (no behaviour)
@@ -76,13 +76,15 @@ def gpu(f):  # names the tests that render (no behaviour)
 STILLS = 5
 
 
-def _render(sc, spp: int, seed: int = 0) -> np.ndarray:
+def _render(sc, spp: int, seed: int = 0, device=None) -> np.ndarray:
     from orrunrender.slang import FilmRenderer
 
     try:
-        r = FilmRenderer(sc, "vulkan")
-    except Exception as e:  # noqa: BLE001 - no Vulkan driver at all, not even lavapipe
-        pytest.skip(f"no Vulkan device (install mesa-vulkan-drivers): {type(e).__name__}")
+        r = FilmRenderer(sc, "vulkan", device=device)
+    except Exception as e:  # noqa: BLE001
+        if "ulkan" in str(e) or "device" in str(e).lower():  # no Vulkan driver at all, not even lavapipe
+            pytest.skip(f"no Vulkan device (install mesa-vulkan-drivers): {type(e).__name__}")
+        raise
     try:
         return r.render(spp, seed=seed)
     finally:
@@ -213,13 +215,18 @@ def test_bending_posed_body_equals_mean_of_stills():
         return sc
 
     mid = 0.5 * (a + b)
-    img = _render(scene(mid, a, b, 1.0), 64)
+    # one device for all six renders: making and closing a device between posed-shell renders crashes lavapipe
+    from orrunrender.slang.renderer import make_device
+
+    dev = make_device("vulkan")
+    img = _render(scene(mid, a, b, 1.0), 64, device=dev)
     # the shell vertices go linearly between the keys (motion.vertex_keys); the stills pose the sheet there
     stills = []
     for tau in (np.arange(STILLS) + 0.5) / STILLS:
         x = tau * 2
         sheet = a + (mid - a) * x if x < 1 else mid + (b - mid) * (x - 1)
-        stills.append(_render(scene(sheet), 16))
+        stills.append(_render(scene(sheet), 16, device=dev))
+    dev.close()
     _close(img, np.mean(stills, 0), 0.06)
 
 
