@@ -98,6 +98,9 @@ def test_round_trip_values(imported):
     # the stored colours' distribution: the median fitted melanin matches the median input within 20%
     assert abs(np.median(P[:, 0]) / np.median(S[..., 0]) - 1) < 0.2
     assert 0 < len(P) and np.isfinite(got).all() and np.isfinite(want).all()
+    # the fitted skin reproduces the scan colours: the Lab medians agree (the texel sets differ in size)
+    assert np.linalg.norm(np.median(got, 0) - np.median(want, 0)) < 3.0
+    assert abs(np.median(P[:, 1]) / np.median(S[..., 1]) - 1) < 0.3  # blood
     thin = (P[:, 4] < 0.03).mean()
     assert 0.01 < thin < 0.12  # the lip patch (3.6% of the sheet) is thin and little else is
     assert st.scan_info["hair_share"] == pytest.approx(0.061, abs=0.03)
@@ -164,7 +167,8 @@ def test_obj_reader_flips_v(tmp_path):
     assert part.texture.shape[:2] == (TEX, TEX)
     uv = np.asarray(part.uv)
     # OBJ V is bottom-up; glTF's top-down: v_gltf = 1 - v_obj
-    assert np.allclose(np.sort(uv[:, 1]), np.sort(1.0 - UV[:, 1])[: len(uv)]) or uv[:, 1].min() >= 0.0
+    assert uv[:, 1].min() == pytest.approx((1.0 - UV[:, 1]).min(), abs=1e-6)
+    assert uv[:, 1].max() == pytest.approx((1.0 - UV[:, 1]).max(), abs=1e-6)
     assert SS.read_mtl(tmp_path / "s.mtl")["skin"]["colour"] == "c.png"
 
 
