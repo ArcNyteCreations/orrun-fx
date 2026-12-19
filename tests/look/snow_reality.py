@@ -14,7 +14,9 @@ import numpy as np
 from scipy import ndimage as ndi
 
 SIGMA = 4.0  # px at the 1100x780 comparison size
-SHOT_CROP = (60, 60, 1160, 840)  # the app's viewport area of a 1584x899 shot (UI is outside it)
+# Sunlit snow only (the shaded face and the block edge would count as contrast and blue): boxes in the 1584x899
+# near lit shots, resized to 1100x780 like the photo crops. Frozen with the gates.
+SHOT_CROPS = {"powder": (620, 300, 1120, 800), "packed": (720, 120, 1150, 800)}
 REF_CROPS = {"snow_02": (500, 500, 1100, 926), "snow_01": (600, 600, 1200, 1026)}
 
 # metric: (low, high). Reference stats: hp 0.022, glint 0.00-0.07 %, dark 0-0.04 %, B/R 0.98-1.01.
@@ -58,7 +60,8 @@ def main(argv: list[str] | None = None) -> int:
             r = Image.open(f"{args.ref_dir}/{n}.jpg").convert("RGB").crop(box).resize((1100, 780), Image.LANCZOS)
             print(n, {k: round(v, 4) for k, v in stats(r).items()}, "(reference)")
     for path in args.shots:
-        s = stats(Image.open(path).convert("RGB").crop(SHOT_CROP))
+        key = "packed" if "packed" in path else "powder"
+        s = stats(Image.open(path).convert("RGB").crop(SHOT_CROPS[key]).resize((1100, 780), Image.LANCZOS))
         f = failures(s)
         bad += bool(f)
         print(path, {k: round(v, 4) for k, v in s.items()}, "PASS" if not f else "FAIL: " + "; ".join(f))
