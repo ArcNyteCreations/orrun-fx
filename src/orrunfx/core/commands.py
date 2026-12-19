@@ -92,6 +92,7 @@ from .net_commands import NET_COMMANDS, NET_READS, NetCommands
 from .zone_commands import ZONE_COMMANDS, ZONE_READS, ZoneCommands
 from .render_commands import RENDER_COMMANDS, RenderCommands
 from .vision import VISION_COMMANDS, VisionCommands
+from .map_commands import MAP_COMMANDS, MapCommands
 from .script_commands import SCRIPT_COMMANDS, SCRIPT_READS, ScriptCommands
 
 KINDS = {
@@ -438,7 +439,7 @@ def hardware_piece(hw, name: str, position=None):
 
 class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
              FieldEditCommands, SculptCommands, RigCommands,
-             CharacterCommands, VisionCommands, RenderCommands,
+             CharacterCommands, VisionCommands, MapCommands, RenderCommands,
              HealthCommands, NetworkEditCommands, ScriptCommands):
     """Holds one scene and, once built, its running simulation.
 
@@ -3149,7 +3150,7 @@ def _check_materials(obj) -> None:
 # the sound commands keep the same contract as every other command: refusals are CommandErrors and
 # anything unexpected becomes an InternalError that names the command
 for _name in (*SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS,
-              *(n for n in CHAR_COMMANDS if n not in CREATE_COMMANDS), *VISION_COMMANDS, *HEALTH_COMMANDS):
+              *(n for n in CHAR_COMMANDS if n not in CREATE_COMMANDS), *VISION_COMMANDS, *MAP_COMMANDS, *HEALTH_COMMANDS):
     setattr(Engine, _name, _guarded(mutates=False)(getattr(Engine, _name)))
 # pattern edits change the scene: all-or-nothing, validated, one undo step each (the two reads only read)
 for _name in PATTERN_COMMANDS:
@@ -3202,5 +3203,5 @@ COMMANDS = [
     "add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
     *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *RIG_COMMANDS, *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
-    *VISION_COMMANDS, *RENDER_COMMANDS, *HEALTH_COMMANDS, *SCRIPT_COMMANDS,
+    *VISION_COMMANDS, *MAP_COMMANDS, *RENDER_COMMANDS, *HEALTH_COMMANDS, *SCRIPT_COMMANDS,
 ]  # fmt: skip

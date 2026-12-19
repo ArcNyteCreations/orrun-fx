@@ -1,0 +1,565 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The Map drawer and the minimap: every object in the scene around you (owner priority 4, "Map has to work").
+
+From the owner's "one stage" mockup (docs/plans/scene-map.md): Plan, Side and 3D views with their own camera
+(dragging orbits the MAP, never the shot), a two-handle height slice, the Find filter, click to select, F (or a
+double-click) flies the main view there, P peeks through the shot camera in a small inset. Objects are boxes and
+brick points (owner card 2026-12-19), drawn by ``render/scene_map_draw.py``.
+
+The minimap (owner 2026-12-19: "a minimap that can be opened when you don't want the full map") is a small Plan
+card in the shot's corner with the same drawing; Shift+M shows it, its expand button opens the full Map.
+
+The window gives both a :class:`MapSource`: how to get the proxies, the shot camera and the selection, and what
+to do on select and fly. They redraw only while shown, and only when what they draw changed (a 5 Hz check).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+import numpy as np
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtWidgets import (
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QPushButton,
+    QSizePolicy,
+    QToolButton,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..render import scene_map_draw as D
+from ..scene import scene_map as SM
+
+POLL_MS = 200
+CLICK_SLOP = 4  # px a press may move and still be a click
+MINIMAP_SPAN = 300.0  # m: a set wider than this shows the minimap as this much round the shot camera
+
+
+@dataclass
+class MapSource:
+    """What the map reads and does. Every callable is cheap and runs on the UI thread."""
+
+    proxies: Callable[[], list]  # the scene's proxies now (already the shown frame's positions)
+    signature: Callable[[], tuple]  # changes whenever proxies() would (scene, frame, hidden)
+    shot: Callable[[], dict | None] = lambda: None  # scene_map.shot_camera_of(...)
+    selected: Callable[[], str | None] = lambda: None
+    select: Callable[[str | None], None] = lambda name: None
+    fly_to: Callable[[str], bool] = lambda name: False
+    ground: Callable[[], float] = lambda: 0.0
+    query: list = field(default_factory=lambda: [""])  # one shared Find text (the Find page and the map)
+    slice: list = field(default_factory=lambda: [None])  # one shared height slice (lo, hi) or None
+    place: Callable[[], None] = lambda: None  # puts the minimap where the shot has room (drawers move)
+
+
+def _look(source: MapSource) -> tuple:
+    """What changes the picture without changing the proxies: the selection, the shot camera, the Find text."""
+    shot = source.shot()
+    cam = None if shot is None else (*np.round(shot["eye"], 4), *np.round(shot["target"], 4), round(shot["fov"], 4))
+    return source.selected(), cam, source.query[0], source.slice[0]
+
+
+class MapCanvas(QWidget):
+    """The map itself: draws, orbits/pans/zooms its own camera, picks."""
+
+    picked = Signal(object)  # name or None (a click on empty ground)
+    flyRequested = Signal(str)
+
+    def __init__(self, source: MapSource, view: str = "plan", parent=None, compact: bool = False):
+        super().__init__(parent)
+        self.setObjectName("sceneMapCanvas")
+        self.source = source
+        self.cam = SM.MapCamera(view)
+        self.compact = compact
+        self.items: list = []
+        self.shown: list = []  # after the slice
+        self.matched: set | None = None
+        self.hover: str | None = None
+        self.peek = False
+        self.framed = False  # fitted once to what it shows
+        self.last_stats: dict = {}
+        self._press = None
+        self._last = None
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.ClickFocus)
+        self.setMinimumSize(120, 90)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+    # -- data ------------------------------------------------------------------------------------------------
+    @property
+    def slice(self) -> tuple[float | None, float | None] | None:
+        return self.source.slice[0]
+
+    @slice.setter
+    def slice(self, value) -> None:
+        self.source.slice[0] = value
+
+    def set_items(self, items: list) -> None:
+        self.items = items
+        self.apply_filters()
+        if not self.framed and items:
+            self.fit()
+
+    def apply_filters(self) -> None:
+        sliced = self.items if self.slice is None else SM.height_slice(self.items, *self.slice)
+        self.shown = sliced
+        q = SM.parse_query(self.source.query[0])
+        self.matched = None if q.empty else {p.name for p in SM.matches(sliced, q)}
+        self.update()
+
+    def set_view(self, view: str) -> None:
+        self.cam.set_view(view)
+        self.fit()
+
+    def fit(self) -> None:
+        b = SM.bounds(self.shown or self.items)
+        shot = self.source.shot()
+        if b is None and shot is None:
+            return
+        lo, hi = b if b is not None else (shot["eye"], shot["eye"])
+        if shot is not None:
+            lo, hi = np.minimum(lo, shot["eye"]), np.maximum(hi, shot["eye"])
+            if self.compact and float(np.max((hi - lo)[:2])) > MINIMAP_SPAN:  # a big set: the area round the camera
+                lo, hi = shot["eye"] - MINIMAP_SPAN / 2, shot["eye"] + MINIMAP_SPAN / 2
+        self.cam.fit(lo, hi, max(1, self.width()), max(1, self.height()), margin=0.82)
+        self.framed = True
+        self.update()
+
+    # -- drawing ---------------------------------------------------------------------------------------------
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        w, h = self.width(), self.height()
+        n = len(self.items)
+        title = f"{n:,} objects" if not self.compact else None
+        if self.matched is not None and not self.compact:
+            title += f" · {len(self.matched):,} found"
+        opt = D.MapDraw(selected=self.source.selected(), hover=self.hover, matched=self.matched,
+                        shot=self.source.shot(), slice=self.slice, ground=self.source.ground(), title=title,
+                        compact=self.compact, grid=True)
+        self.last_stats = D.draw_map(p, w, h, self.cam, self.shown, opt)
+        if not self.items:
+            p.setPen(QColor(D.TEXT_DIM))
+            p.drawText(QRectF(0, 0, w, h), Qt.AlignCenter, "Nothing in the scene yet" if not self.compact else "")
+        if self.peek:
+            self._draw_peek(p, w, h, opt)
+        p.end()
+
+    def peek_rect(self) -> QRectF:
+        w, h = self.width(), self.height()
+        pw = max(120.0, w * 0.38)
+        ph = pw * 9 / 16
+        return QRectF(w - pw - 8, h - ph - 8, pw, ph)
+
+    def _draw_peek(self, p, w: int, h: int, opt) -> None:
+        """P: a small view through the shot camera, drawn with the same proxies."""
+        shot = opt.shot
+        r = self.peek_rect()
+        p.save()
+        p.translate(r.topLeft())
+        p.setClipRect(QRectF(0, 0, r.width(), r.height()))
+        if shot is None:
+            p.fillRect(QRectF(0, 0, r.width(), r.height()), QColor(D.BG))
+            p.setPen(QColor(D.TEXT_DIM))
+            p.drawText(QRectF(0, 0, r.width(), r.height()), Qt.AlignCenter, "No shot camera")
+        else:
+            cam = D.PerspCamera(shot["eye"], shot["target"], shot["fov"])
+            D.draw_map(p, int(r.width()), int(r.height()), cam, self.shown,
+                       D.MapDraw(selected=opt.selected, matched=opt.matched, ground=opt.ground, compact=True,
+                                 title="Peek · shot camera", hover=None))
+        p.restore()
+        p.setPen(QPen(QColor(D.SHOT), 1.2))
+        p.setBrush(Qt.NoBrush)
+        p.drawRect(r)
+
+    # -- mouse and keys --------------------------------------------------------------------------------------
+    def mousePressEvent(self, e):
+        self._press = self._last = e.position()
+        self._button = e.button()
+        e.accept()
+
+    def mouseMoveEvent(self, e):
+        pos = e.position()
+        if self._press is None:
+            name = SM.pick(self.cam, self.shown, pos.x(), pos.y(), self.width(), self.height())
+            if name != self.hover:
+                self.hover = name
+                self.update()
+            return
+        d = pos - self._last
+        self._last = pos
+        pan = (self._button != Qt.LeftButton or e.modifiers() & Qt.ShiftModifier or self.cam.view != "3d")
+        if pan:
+            self.cam.pan(d.x(), d.y())  # Plan and Side: drag moves the map; 3D: Shift or the other buttons
+        else:
+            self.cam.orbit(d.x(), d.y())  # the MAP turns; the shot camera stays where it is
+        self.update()
+
+    def mouseReleaseEvent(self, e):
+        if self._press is None:
+            return
+        moved = (e.position() - self._press).manhattanLength() > CLICK_SLOP
+        self._press = None
+        if not moved and e.button() == Qt.LeftButton:
+            pos = e.position()
+            if self.peek and self.peek_rect().contains(pos):
+                return
+            self.click_at(pos.x(), pos.y())
+
+    def click_at(self, x: float, y: float) -> str | None:
+        name = SM.pick(self.cam, self.shown, x, y, self.width(), self.height())
+        self.picked.emit(name)
+        self.update()
+        return name
+
+    def mouseDoubleClickEvent(self, e):
+        name = SM.pick(self.cam, self.shown, e.position().x(), e.position().y(), self.width(), self.height())
+        if name:
+            self.picked.emit(name)
+            self.flyRequested.emit(name)
+
+    on_key: Callable[[int], bool] | None = None  # F, P and Home, handled by the panel round it
+
+    def keyPressEvent(self, e):
+        if self.on_key is not None and not e.modifiers() & (Qt.ControlModifier | Qt.AltModifier) and self.on_key(e.key()):
+            e.accept()
+            return
+        super().keyPressEvent(e)
+
+    def wheelEvent(self, e):
+        steps = e.angleDelta().y() / 120.0
+        if steps:
+            self.cam.zoom(1.2 ** steps, (e.position().x(), e.position().y()), self.width(), self.height())
+            self.update()
+        e.accept()
+
+    def leaveEvent(self, e):
+        if self.hover is not None:
+            self.hover = None
+            self.update()
+        super().leaveEvent(e)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if not self.framed or self.compact:
+            self.fit()
+
+
+class RangeSlider(QWidget):
+    """Two handles on one track: the height slice, lo..hi in metres over the scene's height."""
+
+    changed = Signal(float, float)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("mapSlice")
+        self.setFixedHeight(22)
+        self.setMinimumWidth(120)
+        self.span = (0.0, 10.0)
+        self.lo, self.hi = self.span
+        self._drag = None
+        self.setAccessibleName("Height slice")
+
+    def set_span(self, a: float, b: float) -> None:
+        full = self.lo <= self.span[0] + 1e-9 and self.hi >= self.span[1] - 1e-9
+        self.span = (float(a), float(max(b, a + 1e-3)))
+        if full:
+            self.lo, self.hi = self.span
+        self.lo = float(np.clip(self.lo, *self.span))
+        self.hi = float(np.clip(self.hi, self.lo, self.span[1]))
+        self.update()
+
+    def set_range(self, lo: float, hi: float) -> None:
+        lo, hi = sorted((float(lo), float(hi)))
+        self.lo, self.hi = float(np.clip(lo, *self.span)), float(np.clip(hi, *self.span))
+        self.update()
+        self.changed.emit(self.lo, self.hi)
+
+    def full(self) -> bool:
+        return self.lo <= self.span[0] + 1e-9 and self.hi >= self.span[1] - 1e-9
+
+    def _x(self, v: float) -> float:
+        a, b = self.span
+        return 8 + (v - a) / (b - a) * (self.width() - 16)
+
+    def _v(self, x: float) -> float:
+        a, b = self.span
+        return a + float(np.clip((x - 8) / max(1, self.width() - 16), 0, 1)) * (b - a)
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        y = self.height() / 2
+        p.setPen(QPen(QColor("#2a323d"), 3, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(QPointF(8, y), QPointF(self.width() - 8, y))
+        p.setPen(QPen(QColor(D.CYAN), 3, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(QPointF(self._x(self.lo), y), QPointF(self._x(self.hi), y))
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("#e6edf3"))
+        for v in (self.lo, self.hi):
+            p.drawEllipse(QPointF(self._x(v), y), 6, 6)
+        p.end()
+
+    def mousePressEvent(self, e):
+        x = e.position().x()
+        self._drag = "lo" if abs(x - self._x(self.lo)) <= abs(x - self._x(self.hi)) else "hi"
+        self.mouseMoveEvent(e)
+
+    def mouseMoveEvent(self, e):
+        if self._drag is None:
+            return
+        v = self._v(e.position().x())
+        if self._drag == "lo":
+            self.set_range(min(v, self.hi), self.hi)
+        else:
+            self.set_range(self.lo, max(v, self.lo))
+
+    def mouseReleaseEvent(self, e):
+        self._drag = None
+
+
+def _text_button(text: str, tip: str, checkable: bool = False) -> QPushButton:
+    b = QPushButton(text)
+    b.setToolTip(tip)
+    b.setCheckable(checkable)
+    b.setObjectName("mapButton")
+    b.setFocusPolicy(Qt.NoFocus)
+    return b
+
+
+LEGEND = (("Drag", "orbit the map, not the shot"), ("Wheel", "zoom"), ("Click", "select; F flies there"),
+          ("P", "peek through the shot camera"), ("Slice", "hide what is above or below"),
+          ("Side", "elevation, for tall sets"))
+
+
+class MapPanel(QWidget):
+    """The Map drawer's body: views, height slice, Find box, fly/peek/fit, the canvas, and the key legend."""
+
+    def __init__(self, source: MapSource, on_minimap: Callable[[], None] | None = None, parent=None):
+        super().__init__(parent)
+        self.setObjectName("panel")
+        self.source = source
+        self._sig = self._lk = None
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(8, 6, 8, 6)
+        lay.setSpacing(6)
+        head = QHBoxLayout()
+        self.count_label = QLabel("0 objects")
+        self.count_label.setObjectName("faint")
+        head.addWidget(QLabel("Scene map"))
+        head.addStretch(1)
+        head.addWidget(self.count_label)
+        lay.addLayout(head)
+        row = QHBoxLayout()
+        row.setSpacing(4)
+        self.map_view_buttons: dict[str, QPushButton] = {}
+        for key, text, tip in (("plan", "Plan", "From above"), ("side", "Side", "Elevation, for tall sets"),
+                               ("3d", "3D", "Its own orbit view: drag turns the map, never the shot")):
+            b = _text_button(text, tip, checkable=True)
+            b.clicked.connect(lambda _=False, k=key: self.set_view(k))
+            row.addWidget(b)
+            self.map_view_buttons[key] = b
+        lay.addLayout(row)
+        sl = QHBoxLayout()
+        sl.addWidget(QLabel("Height slice"))
+        sl.addStretch(1)
+        self.slice_label = QLabel("all")
+        sl.addWidget(self.slice_label)
+        lay.addLayout(sl)
+        self.slice = RangeSlider()
+        self.slice.changed.connect(self._slice_changed)
+        lay.addWidget(self.slice)
+        self.find_edit = QLineEdit()
+        self.find_edit.setPlaceholderText("Find: name  type:debris  near:Pod,20  above:10")
+        self.find_edit.setClearButtonEnabled(True)
+        self.find_edit.setToolTip("Find filters: words match names; type:<kind>, near:<name>[,metres], above:, below:."
+                                  " The Find page uses the same filter")
+        self.find_edit.textChanged.connect(self.set_query)
+        lay.addWidget(self.find_edit)
+        self.canvas = MapCanvas(source, "plan")
+        self.canvas.picked.connect(self._picked)
+        self.canvas.flyRequested.connect(self.fly)
+        lay.addWidget(self.canvas, 1)
+        act = QHBoxLayout()
+        act.setSpacing(4)
+        self.fly_btn = _text_button("Fly to  F", "Fly the main view to the selected object (double-click does it too)")
+        self.fly_btn.clicked.connect(lambda: self.fly(self.source.selected()))
+        self.peek_btn = _text_button("Peek  P", "A small view through the shot camera", checkable=True)
+        self.peek_btn.toggled.connect(self.set_peek)
+        self.fit_btn = _text_button("Fit", "Show the whole scene  (Home)")
+        self.fit_btn.clicked.connect(self.canvas.fit)
+        self.minimap_btn = _text_button("Minimap", "A small map in the shot's corner instead  (Shift+M)")
+        self.minimap_btn.clicked.connect(lambda: on_minimap() if on_minimap else None)
+        for b in (self.fly_btn, self.peek_btn, self.fit_btn, self.minimap_btn):
+            act.addWidget(b)
+        lay.addLayout(act)
+        self.legend = QLabel("  ·  ".join(f"<b>{k}</b> {v}" for k, v in LEGEND) +
+                             "<br>Boxes and brick points, never full meshes, so a whole town stays fast.")
+        self.legend.setObjectName("faint")
+        self.legend.setWordWrap(True)
+        lay.addWidget(self.legend)
+        self.map_view_buttons["plan"].setChecked(True)
+        self.timer = QTimer(self)
+        self.timer.setInterval(POLL_MS)
+        self.timer.timeout.connect(self.refresh)
+        self.timer.start()
+
+    # -- state -----------------------------------------------------------------------------------------------
+    def set_view(self, view: str) -> None:
+        for k, b in self.map_view_buttons.items():
+            b.setChecked(k == view)
+        self.canvas.set_view(view)
+
+    def set_query(self, text: str) -> None:
+        self.source.query[0] = text
+        if self.find_edit.text() != text:
+            self.find_edit.setText(text)
+        self.canvas.apply_filters()
+        self._count()
+
+    def set_peek(self, on: bool) -> None:
+        self.canvas.peek = bool(on)
+        if self.peek_btn.isChecked() != bool(on):
+            self.peek_btn.setChecked(bool(on))
+        self.canvas.update()
+
+    def _slice_changed(self, lo: float, hi: float) -> None:
+        full = self.slice.full()
+        self.canvas.slice = None if full else (lo, hi)
+        self.slice_label.setText("all" if full else f"{lo:,.0f} – {hi:,.0f} m" if hi - lo >= 10 else
+                                 f"{lo:,.1f} – {hi:,.1f} m")
+        self.canvas.apply_filters()
+        self._count()
+
+    def set_slice(self, lo: float | None, hi: float | None) -> None:
+        a, b = self.slice.span
+        self.slice.set_range(a if lo is None else lo, b if hi is None else hi)
+
+    def _picked(self, name) -> None:
+        self.source.select(name)
+        self.canvas.update()
+
+    def fly(self, name: str | None) -> bool:
+        return bool(name) and bool(self.source.fly_to(name))
+
+    def _count(self) -> None:
+        n = len(self.canvas.items)
+        txt = f"{n:,} objects"
+        if self.canvas.matched is not None:
+            txt = f"{len(self.canvas.matched):,} of {n:,}"
+        self.count_label.setText(txt)
+
+    def refresh(self, force: bool = False) -> None:
+        """Re-read the scene when it (or the frame, or what is hidden) changed; redraw the shot camera and the
+        selection when they move. Nothing while the drawer is closed."""
+        if not self.isVisible() and not force:
+            return
+        sig = self.source.signature()
+        if force or sig != self._sig:
+            self._sig = sig
+            items = self.source.proxies()
+            b = SM.bounds(items)
+            if b is not None:
+                self.slice.set_span(min(float(b[0][2]), self.source.ground()), float(b[1][2]))
+            self.canvas.set_items(items)
+            self._count()
+            self._lk = None
+        look = _look(self.source)
+        if look != getattr(self, "_lk", None):
+            if self._lk is not None and look[2] != self._lk[2] and self.find_edit.text() != look[2]:
+                self.find_edit.setText(look[2])  # typed on the Find page
+            self._lk = look
+            self.canvas.apply_filters()
+            self._count()
+
+    def keyPressEvent(self, e):
+        if self.handle_key(e.key()):
+            e.accept()
+            return
+        super().keyPressEvent(e)
+
+    def handle_key(self, key) -> bool:
+        if key == Qt.Key_F:
+            self.fly(self.source.selected())
+        elif key == Qt.Key_P:
+            self.set_peek(not self.canvas.peek)
+        elif key == Qt.Key_Home:
+            self.canvas.fit()
+        else:
+            return False
+        return True
+
+
+class MiniMap(QWidget):
+    """A small Plan map in the shot's corner. Click selects, double-click flies, the expand button opens the
+    full Map drawer, the cross hides it (Shift+M brings it back)."""
+
+    W, H = 232, 168
+
+    def __init__(self, source: MapSource, on_expand: Callable[[], None], on_hide: Callable[[], None], parent=None):
+        super().__init__(parent)
+        self.setObjectName("miniMap")
+        self.source = source
+        self._sig = self._lk = None
+        self.setFixedSize(self.W, self.H)
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setStyleSheet("#miniMap { background: #0d1016; border: 1px solid #2f3946; }")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(1, 1, 1, 1)
+        lay.setSpacing(0)
+        bar = QHBoxLayout()
+        bar.setContentsMargins(6, 2, 2, 0)
+        t = QLabel("MAP")
+        t.setStyleSheet("color: #8b98a8; font-size: 8pt; letter-spacing: 1px;")
+        bar.addWidget(t)
+        bar.addStretch(1)
+        self.minimap_open_btn = QToolButton()
+        self.minimap_open_btn.setText("⤢")
+        self.minimap_open_btn.setToolTip("Open the full Map  (Ctrl+M)")
+        self.minimap_open_btn.clicked.connect(on_expand)
+        self.minimap_hide_btn = QToolButton()
+        self.minimap_hide_btn.setText("×")
+        self.minimap_hide_btn.setToolTip("Hide the minimap  (Shift+M)")
+        self.minimap_hide_btn.clicked.connect(on_hide)
+        for b in (self.minimap_open_btn, self.minimap_hide_btn):
+            b.setAutoRaise(True)
+            b.setFocusPolicy(Qt.NoFocus)
+            b.setFixedSize(20, 18)
+            bar.addWidget(b)
+        lay.addLayout(bar)
+        self.canvas = MapCanvas(source, "plan", compact=True)
+        self.canvas.picked.connect(lambda n: (self.source.select(n), self.canvas.update()))
+        self.canvas.flyRequested.connect(self.source.fly_to)
+        lay.addWidget(self.canvas, 1)
+        self.timer = QTimer(self)
+        self.timer.setInterval(POLL_MS)
+        self.timer.timeout.connect(self.refresh)
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self.refresh(force=True)
+        self.timer.start()
+
+    def hideEvent(self, e):
+        self.timer.stop()
+        super().hideEvent(e)
+
+    def refresh(self, force: bool = False) -> None:
+        if not self.isVisible() and not force:
+            return
+        self.source.place()  # drawers open and close, the window resizes: keep to the free shot
+        sig = self.source.signature()
+        if force or sig != self._sig:
+            self._sig = sig
+            self.canvas.set_items(self.source.proxies())
+            self.canvas.fit()
+            self._lk = None
+        look = _look(self.source)
+        if look != getattr(self, "_lk", None):
+            if self._lk is not None and look[1] != self._lk[1]:
+                self.canvas.fit()  # it follows the shot camera
+            self._lk = look
+            self.canvas.apply_filters()

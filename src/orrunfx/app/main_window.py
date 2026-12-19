@@ -485,6 +485,7 @@ class MainWindow(QMainWindow):
     command = Signal(str, dict)  # to the worker thread
     agentCommand = Signal(str, object, object)  # an agent's command and the Future its answer goes to
     updateChecked = Signal(object, bool)  # an updates.Result from the check's thread, and whether it was asked for
+    mapRequest = Signal(str, str)  # map_select / map_fly_to from the engine's thread: (action, object name)
 
     def __init__(self, engine: Engine | None = None, end_frame: int = 240, preset_spacing: float = 0.05,
                  settings: QSettings | None = None, prefs=None, layout: str | None = None):
@@ -694,6 +695,11 @@ class MainWindow(QMainWindow):
         self.act_max = A("Toggle Maximize Area", lambda: self.toggle_maximize(self.area_under_cursor() or "viewport"),
                          "Ctrl+Space", "fullscreen_enter")  # fmt: skip
         self.act_about = A("About orrun-fx", self.about)
+        # the scene map (owner priority 4): the Map drawer and the small map in the shot's corner
+        self.act_scene_map = A("Scene Map", lambda: self.toggle_scene_map(), "Ctrl+M", "view_ortho",
+                               tip="Every object around you from above, the side or in 3D; click selects, F flies")
+        self.act_minimap = A("Minimap", lambda: self.toggle_minimap(), "Shift+M", "view_ortho",
+                             tip="A small map in the shot's corner; its expand button opens the full Map")
         from PySide6.QtGui import QDesktopServices
 
         self.help_actions = [A(text, self.show_quick_start, None, None, tip="First steps and keys, here in the app")
@@ -1101,7 +1107,17 @@ class MainWindow(QMainWindow):
         self.outliner.setColumnWidth(1, 28)
         self.outliner.itemSelectionChanged.connect(self._on_select)
         self.outliner.itemClicked.connect(self._on_outliner_click)
+        # Find's filter text (the scene map uses the same: docs/plans/scene-map.md); shown above the list in Stage
+        self.find_edit = QLineEdit()
+        self.find_edit.setObjectName("findFilter")
+        self.find_edit.setPlaceholderText("Filter: name  type:rigid  near:Pod,20  above:10")
+        self.find_edit.setToolTip("Words match names; type:<kind>, near:<name>[,metres], above:<m>, below:<m>. "
+                                  "The Map shows the same filter")
+        self.find_edit.setClearButtonEnabled(True)
+        self.find_edit.textChanged.connect(self._find_changed)
+        self.find_edit.hide()
         self._build_pattern_dock()  # first, so it gets its own column left of the outliner and properties
+        self._build_map_dock()
         self.outliner_dock = self._dock("Outliner", "outliner", self.outliner, Qt.RightDockWidgetArea)
         self.addDockWidget(Qt.RightDockWidgetArea, self.outliner_dock, Qt.Horizontal)
         self.outliner_dock.setMinimumHeight(150)
@@ -1366,6 +1382,180 @@ class MainWindow(QMainWindow):
         lay.addWidget(self.pattern, 1)
         self.pattern_dock = self._dock("Pattern", "mod_cloth", body, Qt.RightDockWidgetArea)
         self.pattern_dock.hide()  # the Cloth workspace shows it
+
+    # -- the scene map ---------------------------------------------------------------------------------------
+    def _build_map_dock(self) -> None:
+        """The Map (docs/plans/scene-map.md): a drawer with the whole scene as boxes and brick points, and a
+        minimap over the shot. Both read the scene on the UI thread and draw only while shown."""
+        from .scene_map import MapPanel, MapSource
+
+        self.map_source = MapSource(proxies=self._map_proxies, signature=self._map_signature,
+                                    shot=self._map_shot, selected=lambda: self.selected or self._map_picked,
+                                    select=self.map_select, fly_to=self.map_fly_to,
+                                    ground=lambda: float(self.viewport.ground_height()),
+                                    place=self._place_minimap)
+        self._map_picked = None  # a brick object picked on the map (it has no Lens selection of its own yet)
+        self.map_panel = MapPanel(self.map_source, on_minimap=lambda: self.toggle_minimap(True))
+        EditorFocus.install(self.map_panel.canvas, (Qt.Key_F, Qt.Key_P, Qt.Key_Home))
+        self.map_panel.canvas.on_key = self.map_panel.handle_key
+        self.map_dock = self._dock("Scene Map", "view_ortho", self.map_panel, Qt.RightDockWidgetArea)
+        self.map_dock.setObjectName("Map")
+        self.map_dock.hide()
+        self.minimap = None
+        self.engine.view_hook = self._map_hook_from_engine
+        self.mapRequest.connect(self._map_request)
+        self.map_panel.find_edit.textChanged.connect(self._find_changed)
+
+    def _find_changed(self, text: str) -> None:
+        """One Find filter for the Find page and the map: either box sets both."""
+        self.map_source.query[0] = text
+        for box in (self.find_edit, self.map_panel.find_edit):
+            if box.text() != text:
+                box.blockSignals(True)
+                box.setText(text)
+                box.blockSignals(False)
+        self.map_panel.set_query(text)
+        self._apply_find_filter()
+
+    def _apply_find_filter(self) -> None:
+        """Hide the Find rows the filter leaves out (a group goes when all its rows do)."""
+        if not hasattr(self, "map_source"):
+            return
+        from ..scene import scene_map as SM
+
+        q = SM.parse_query(self.map_source.query[0])
+        keep = None if q.empty else {p.name for p in SM.matches(self._map_proxies(), q)}
+        for i in range(self.outliner.topLevelItemCount()):
+            g = self.outliner.topLevelItem(i)
+            shown = 0
+            for k in range(g.childCount()):
+                c = g.child(k)
+                name = c.data(0, Qt.UserRole)
+                hide = keep is not None and isinstance(name, str) and name not in keep
+                c.setHidden(hide)
+                shown += not hide
+            if g.childCount():
+                g.setHidden(keep is not None and shown == 0)
+
+    def _map_hook_from_engine(self, action: str, name: str) -> None:
+        """map_select / map_fly_to from an agent or a script, on the engine's thread: queued to this window."""
+        self.mapRequest.emit(action, name)
+
+    def _map_request(self, action: str, name: str) -> None:
+        if action == "select":
+            self.map_select(name)
+        elif action == "fly_to":
+            self.map_select(name)
+            self.map_fly_to(name)
+
+    def _map_signature(self) -> tuple:
+        snap = getattr(self.viewport, "snapshot", None)
+        scene = self.engine.scene
+        return (id(scene), getattr(self.engine, "changes", 0), len(scene.object_names()), id(snap),
+                getattr(snap, "frame", None), frozenset(self.viewport.hidden), len(scene.bricks or []))
+
+    def _map_proxies(self) -> list:
+        """Every object as the shot shows it now: simulated bodies where the frame has them, posed characters and
+        draped cloth by their bounds, the rest from their data; brick objects with their brick points."""
+        from ..scene import scene_map as SM
+        from .picking import object_boxes
+
+        vp = self.viewport
+        scene = self.engine.scene
+        shown = {}
+        try:
+            for n, c, R, half in object_boxes(scene, vp.snapshot, vp.hidden):
+                shown[n] = SM.oriented_box(c, R, half)
+            for n in [*vp.characters(), *vp.cloth()]:
+                c = vp.object_corners(n)
+                if c is not None:
+                    shown[n] = c
+        except Exception:  # noqa: BLE001 - the objects' own data is still a map
+            pass
+
+        def gen(name):
+            return self.engine.brick_gen(name)
+
+        return SM.proxies(scene, shown, brick_gen=gen, hidden=vp.hidden)
+
+    def _map_shot(self):
+        from ..scene import scene_map as SM
+
+        return SM.shot_camera_of(self.engine.scene, self.viewport.camera)
+
+    def map_select(self, name: str | None) -> None:
+        """A click on the map: select the object (the Lens follows), or clear on empty ground."""
+        self._map_picked = None
+        if not name:
+            self.deselect()
+        elif name in self.engine.scene.object_names():
+            self.select(name)
+        elif any(b.get("name") == name for b in self.engine.scene.bricks or []):
+            self._map_picked = name  # a brick object: lit on the map until the Lens can show it
+        self.map_panel.canvas.update()
+        if self.minimap is not None:
+            self.minimap.canvas.update()
+
+    def map_fly_to(self, name: str) -> bool:
+        """F on the map: fly the main view there (the viewport's camera frames it; the render settings' shot
+        camera stays as it is)."""
+        if self.viewport.frame_object(name):
+            return True
+
+        p = next((q for q in self._map_proxies() if q.name == name), None)
+        if p is None:
+            return False
+        if self.viewport.camera.frame(p.lo, p.hi):
+            self.viewport._framed()
+        self.viewport.update()
+        return True
+
+    def toggle_scene_map(self, on: bool | None = None) -> None:
+        if self.stage is not None:
+            self.toggle_drawer("Map", on)
+        else:
+            vis = (not self.map_dock.isVisible()) if on is None else on
+            self.map_dock.setVisible(vis)
+        if self.map_dock.isVisible() or "Map" in getattr(self, "stage_open", []):
+            self.map_panel.refresh(force=True)
+
+    def toggle_minimap(self, on: bool | None = None) -> None:
+        """Shift+M: the small Plan map in the shot's corner."""
+        from .scene_map import MiniMap
+
+        host = self.stage.host if self.stage is not None else self.viewport
+        if self.minimap is None or self.minimap.parentWidget() is not host:
+            if self.minimap is not None:
+                self.minimap.deleteLater()
+            self.minimap = MiniMap(self.map_source, on_expand=lambda: (self.toggle_minimap(False),
+                                                                       self.toggle_scene_map(True)),
+                                   on_hide=lambda: self.toggle_minimap(False), parent=host)
+            self.minimap.hide()
+        on = (not self.minimap.isVisible()) if on is None else bool(on)
+        if on:
+            self._place_minimap()
+            self.minimap.show()
+            self.minimap.raise_()
+        else:
+            self.minimap.hide()
+
+    def _place_minimap(self) -> None:
+        """Top right of the free shot: under the toolbar arm, left of the view-mode leg and an open right drawer."""
+        m = self.minimap
+        if m is None:
+            return
+        host = m.parentWidget()
+        before = m.pos()
+        if self.stage is not None:
+            right = self.stage.right_x()
+            for n, r in self.stage.slots().items():
+                if STAGE_DRAWERS[n][0] == "right":
+                    right = min(right, r.left() - 8)
+            to = (max(8, right - m.width()), self.stage.top_y())
+        else:
+            to = (max(8, host.width() - m.width() - 12), 12)
+        if (before.x(), before.y()) != to:
+            m.move(*to)
 
     def _on_pattern_panel(self, garment: str, panel: str) -> None:
         self.viewport.cloth_highlight = (garment, panel) if panel else None
@@ -4628,6 +4818,7 @@ class MainWindow(QMainWindow):
             empty.setForeground(0, QColor(TOKENS["text.dim"]))
             self.outliner.addTopLevelItem(empty)
         self.outliner.blockSignals(False)
+        self._apply_find_filter()
         if len(self.node_view.node_types) != len(G.NODE_TYPES):  # an asset was made or loaded
             self.node_view.node_types = self.engine.describe_node_types()
         self.node_view.set_graph(self.engine.describe_graph())
@@ -4962,6 +5153,7 @@ class MainWindow(QMainWindow):
         self.prop_tabs[tab].setChecked(True)
         if self.outliner.parent() is not None and self.outliner.parentWidget() is self._params_scroll.parentWidget():
             self.outliner.setVisible(tab == "find")  # Stage: Find is a page of the Lens card
+            self.find_edit.setVisible(tab == "find")
             self._params_scroll.setVisible(tab != "find")
         self._fill_props()
 
@@ -6792,7 +6984,7 @@ class MainWindow(QMainWindow):
 
     def _stage_dock(self, name: str):
         return {"Find": self.outliner_dock, "Lens": self.params_dock, "Graph": self.node_dock,
-                "Pattern": self.pattern_dock}.get(name)
+                "Pattern": self.pattern_dock, "Map": self.map_dock}.get(name)
 
     def _enter_stage(self) -> None:
         if self.maximized is not None:
@@ -6839,8 +7031,10 @@ class MainWindow(QMainWindow):
             self.shelf.used.connect(self._tool_used)
             # Find: the outliner becomes the Lens card's first page (no card of its own in the corner)
             self.outliner_dock.setWidget(QWidget())
-            self._props_row.insertWidget(1, self.outliner, 1)
+            self._props_row.insertWidget(1, self.find_edit)
+            self._props_row.insertWidget(2, self.outliner, 1)
             self.outliner.setVisible(self.prop_tab == "find")
+            self.find_edit.setVisible(self.prop_tab == "find")
             self.prop_tabs["find"].setVisible(True)
             self.node_view.drawer = True  # framed, the drawer shows the whole network at the far level
             from .stage.editbox import StageSelection
@@ -7219,6 +7413,7 @@ class MainWindow(QMainWindow):
         scene = self.engine.scene
         n_obj = len(scene.object_names())
         caps = {"Pattern": "pattern · 2d panels and seams",
+                "Map": _count(len(scene.object_names()) + len(scene.bricks or []), "map", "object"),
                 "Lens": (_count(n_obj, "lens · find", "object") if self.prop_tab == "find"
                          else f"lens · {picked or 'nothing selected'}"),
                 "Timeline": f"frame {self.slider.value()} · {self.end_frame}",
