@@ -32,6 +32,16 @@ Height, in millimetres, at a surface point p with unit normal n (all terms <= 0,
   wins. Each level-0 brick lists the segments within its box plus their half width (:func:`crease_lists`), so the
   sum runs over a handful of segments.
 
+- **Dynamic wrinkles** (C3; posed bodies through a shell, FR9): skin that a pose compresses folds into its creases
+  and furrows, and skin it stretches smooths them out. Per shell vertex, the sheet's principal stretches
+  lmin <= lmax (posed against rest, :meth:`shell.ShellMap.stretch`) give two gains (:func:`wrinkle_gain`):
+  g = clip(1 + k_c max(1 - lmin, 0) - k_s max(lmax - 1, 0), G_MIN, G_MAX), k = ``WRINKLE_COMPRESS`` /
+  ``WRINKLE_STRETCH``, one pair for creases and one for microrelief. h_creases is multiplied by the first, h_relief
+  by the second (ridges and pores keep their depth: friction skin is anchored to the dermis and doesn't fold). The
+  gains live at the corners of each level-0 brick (projected to the rest sheet, interpolated from its vertices) and
+  are read trilinearly, so they are continuous across bricks and tets and a function of the rest point and the pose
+  only: the pattern never slides, only its depth changes.
+
 Bounds the renderer marches with (per brick, :func:`bounds`): H = max ridge depth + max pore radius + max relief
 depth + its creases' deepest (mm), and a slope bound L = pi * 1.5 * ridge_depth / 0.3 mm + 1.6 (pores) + 0.9
 (relief) + 1.54 D / W (the crease profile's steepest).
@@ -59,6 +69,13 @@ PORE_DENSITY_MAX = 600.0  # per cm^2: the pores tile's top value
 PORE_LATTICE_MM = 10.0 / np.sqrt(PORE_DENSITY_MAX)  # one fixed jittered lattice; density picks which points are pits
 PORE_KEEP_SOFT = 0.05  # a pit grows in over this much of the occupancy as density rises past its own threshold
 SEED_CELL = 0x85EBCA6B
+# C3 dynamic wrinkles: gain per unit of compression strain (1 - lmin) and of stretch (lmax - 1), (creases, relief),
+# and the gains' range. Art-directed (judged at C6): a joint flexed until its skin is 30 % short there about doubles
+# its creases' depth; skin stretched 30 % keeps about a third of them (stretched knuckle skin goes smooth).
+WRINKLE_COMPRESS = (3.5, 2.0)
+WRINKLE_STRETCH = (2.2, 1.2)
+WRINKLE_MIN = 0.15
+WRINKLE_MAX = 3.0
 _M32 = np.uint64(0xFFFFFFFF)
 
 
@@ -351,9 +368,99 @@ def fade(s, fp):
     return 1.0 - smoothstep(0.5 * np.asarray(s, np.float64), 2.0 * np.asarray(s, np.float64), fp)
 
 
-def height(bs, p: np.ndarray, n: np.ndarray, mm_unit: float = 1e-3, parts: bool = False, fp_mm=0.0):
+def wrinkle_gain(lmin, lmax) -> np.ndarray:
+    """(n, 2) dynamic wrinkle gains (creases, relief) for principal stretches ``lmin`` <= ``lmax`` of the skin."""
+    c = np.maximum(1.0 - np.asarray(lmin, np.float64), 0.0)
+    e = np.maximum(np.asarray(lmax, np.float64) - 1.0, 0.0)
+    g = 1.0 + c[:, None] * np.asarray(WRINKLE_COMPRESS) - e[:, None] * np.asarray(WRINKLE_STRETCH)
+    return np.clip(g, WRINKLE_MIN, WRINKLE_MAX)
+
+
+def brick_corners(bs) -> np.ndarray:
+    """(n, 8, 3) store-local corners of the level-0 bricks, x fastest (the order of the gains' trilinear read)."""
+    lv = bs.levels[0]
+    side = FT.BRICK * bs.cell_at(0)
+    lo = bs.origin + lv.coord.astype(np.float64) * side
+    k = np.array([[i & 1, (i >> 1) & 1, (i >> 2) & 1] for i in range(8)], np.float64)
+    return lo[:, None, :] + k[None] * side
+
+
+def gain_at(bs, corner_gain: np.ndarray, p: np.ndarray) -> np.ndarray:
+    """(n, 2) wrinkle gains at store-local points: trilinear in their level-0 brick's corner gains (rows, 8, 2);
+    1 outside the level-0 bricks."""
+    p = np.asarray(p, np.float64).reshape(-1, 3)
+    lv = bs.levels[0]
+    side = FT.BRICK * bs.cell_at(0)
+    c = np.floor((p - bs.origin) / side).astype(np.int64)
+    row = lv.find(c)
+    out = np.ones((len(p), 2))
+    ok = row >= 0
+    if not ok.any():
+        return out
+    f = (p[ok] - bs.origin) / side - c[ok]
+    g = np.asarray(corner_gain, np.float64)[row[ok]]  # (m, 8, 2)
+    acc = np.zeros((ok.sum(), 2))
+    for i in range(8):
+        w = np.where(i & 1, f[:, 0], 1 - f[:, 0]) * np.where(i & 2, f[:, 1], 1 - f[:, 1]) * \
+            np.where(i & 4, f[:, 2], 1 - f[:, 2])
+        acc += w[:, None] * g[:, i]
+    out[ok] = acc
+    return out
+
+
+def gained_bounds(bs, H: np.ndarray, L: np.ndarray, corner_gain: np.ndarray, mm_unit: float = 1e-3, parts=None):
+    """Per-brick bounds (H mm, L) of the relief under C3 wrinkle gains (rows, 8, 2): the crease and microrelief
+    terms' own bounds (``bounds(..., parts=True)``; default computed here) grow by the brick's (and its face
+    neighbours') largest gain past 1, and each gain's change across the brick tilts its term by up to its depth x
+    |grad g| more. Gains below 1 keep the rest bounds (still bounds)."""
+    if parts is None:
+        _H, _L, parts = bounds(bs, mm_unit, parts=True)
+    g = np.asarray(corner_gain, np.float64)
+    gmax = np.maximum(g.max(1), 1.0)  # (rows, 2)
+    side_mm = FT.BRICK * bs.cell_at(0) / mm_unit
+    grad = (g.max(1) - g.min(1)) * np.sqrt(3.0) / side_mm  # a trilinear gain's slope is at most this
+    lv = bs.levels[0]
+    gm, gr = gmax.copy(), grad.copy()
+    for k in range(3):
+        for s in (1, -1):
+            e = np.zeros(3, np.int64)
+            e[k] = s
+            j = lv.find(lv.coord + e)
+            ok = j >= 0
+            gm[ok] = np.maximum(gm[ok], gmax[j[ok]])
+            gr[ok] = np.maximum(gr[ok], grad[j[ok]])
+    (crh, crl), (rlh, rll) = parts["creases"], parts["relief"]
+    H2 = H + (gm[:, 0] - 1) * crh + (gm[:, 1] - 1) * rlh
+    L2 = L + (gm[:, 0] - 1) * crl + (gm[:, 1] - 1) * rll + gr[:, 0] * crh + gr[:, 1] * rlh
+    return H2, L2
+
+
+def gain_cap(bs, room_mm: np.ndarray, mm_unit: float = 1e-3) -> np.ndarray:
+    """(rows, 8) largest wrinkle gain at each level-0 brick corner that keeps the deepened relief inside the room
+    under the surface (``room_mm`` per brick, mm; inf where unknown): 1 + (room - rest depth) / (crease + relief
+    depth), in [1, WRINKLE_MAX]; a corner takes the smallest cap of the bricks that share it, so capped gains
+    stay continuous across bricks. Both gains (creases, relief) are clipped to it, so the relief is at most the
+    room deep wherever the rest relief fits."""
+    H, _L, parts = bounds(bs, mm_unit, parts=True)
+    part = parts["creases"][0] + parts["relief"][0]
+    room = np.asarray(room_mm, np.float64)
+    cap = np.where(part > 0, 1.0 + (room - H) / np.maximum(part, 1e-30), WRINKLE_MAX)
+    cap = np.clip(np.nan_to_num(cap, nan=WRINKLE_MAX, posinf=WRINKLE_MAX), 1.0, WRINKLE_MAX)
+    c = brick_corners(bs)
+    if not len(c):
+        return np.ones((0, 8))
+    _u, inv = np.unique(np.round((c.reshape(-1, 3) - bs.origin) / (FT.BRICK * bs.cell_at(0))).astype(np.int64), axis=0,
+                        return_inverse=True)
+    inv = np.asarray(inv).ravel()
+    lo = np.full(inv.max() + 1, WRINKLE_MAX)
+    np.minimum.at(lo, inv, np.repeat(cap, 8))
+    return lo[inv].reshape(len(c), 8)
+
+
+def height(bs, p: np.ndarray, n: np.ndarray, mm_unit: float = 1e-3, parts: bool = False, fp_mm=0.0, gain=None):
     """h (mm, <= 0) at store-local points ``p`` (local units = scene units; ``mm_unit`` scene units per mm) with
-    unit local normals ``n``, faded under a pixel footprint ``fp_mm``; with ``parts``, also each term."""
+    unit local normals ``n``, faded under a pixel footprint ``fp_mm``; with ``parts``, also each term. ``gain``
+    (n, 2): C3 dynamic wrinkle gains (creases, relief) at the points (:func:`gain_at`); default 1."""
     p = np.asarray(p, np.float64).reshape(-1, 3)
     n = np.asarray(n, np.float64).reshape(-1, 3)
     v = read_recipe(bs, p, n)
@@ -374,20 +481,27 @@ def height(bs, p: np.ndarray, n: np.ndarray, mm_unit: float = 1e-3, parts: bool 
         hp = hp * np.where(dens > 0.5, fade(10.0 / np.sqrt(np.maximum(dens, 1e-9)), fp), 1.0)
         hl = hl * fade(np.maximum(v["relief"][:, 1], 1e-3), fp)
     hc = h_creases(bs, p, mm_unit, fp_mm=fp)
+    if gain is not None:
+        g = np.asarray(gain, np.float64).reshape(-1, 2)
+        hc = hc * g[:, 0]
+        hl = hl * g[:, 1]
     h = hr + hp + hl + hc
     return (h, {"ridge": hr, "pores": hp, "relief": hl, "creases": hc}) if parts else h
 
 
-def bounds(bs, mm_unit: float = 1e-3) -> tuple[np.ndarray, np.ndarray]:
+def bounds(bs, mm_unit: float = 1e-3, parts: bool = False):
     """Per level-0 brick: depth bound H (mm) and slope bound L of the relief, from the brick's own tiles and its
-    six face neighbours' (a filtered read reaches one texel into them), and the creases reaching it."""
+    six face neighbours' (a filtered read reaches one texel into them), and the creases reaching it. With
+    ``parts``, also {"relief": (H, L), "creases": (H, L)}: those two terms' own bounds (neighbours included), the
+    ones C3's wrinkle gains scale (:func:`gained_bounds`)."""
     lv = bs.levels[0]
     n = len(lv)
     H = np.zeros(n)
     L = np.zeros(n)
     tiles = lv.facing is not None and any(c in lv.tiles for c in CHANNELS)
     if not tiles and not getattr(bs, "recipe_creases", None):
-        return H, L
+        z = (np.zeros(n), np.zeros(n))
+        return (H, L, {"relief": z, "creases": z}) if parts else (H, L)
     brick_of_tile = np.repeat(np.arange(n), FT._POP[lv.facing.astype(np.int64)]) if tiles else None
 
     def tile_max(name, comp, fn=None):
@@ -431,6 +545,8 @@ def bounds(bs, mm_unit: float = 1e-3) -> tuple[np.ndarray, np.ndarray]:
             gap = np.maximum(np.maximum(lo - q, q - (lo + side)), 0.0)
             near |= np.linalg.norm(gap, axis=1) < CORE_MM * mm_unit
         own_l = own_l + np.where(near, 1.6 * rd / CORE_MM, 0.0)
+    rel_h, rel_l = rl.copy(), np.where(rl > 0, 0.9 + rl * rl_oct, 0.0)
+    cr_h, cr_l = np.zeros(n), np.zeros(n)
     first, count, idx, (_a, _b, dep, wid) = crease_lists(bs, mm_unit)
     if len(idx):
         seg_h = dep.max(1)
@@ -442,13 +558,18 @@ def bounds(bs, mm_unit: float = 1e-3) -> tuple[np.ndarray, np.ndarray]:
         np.maximum.at(cl, rows, seg_l[idx])
         own_h = own_h + ch
         own_l = own_l + cl
+        cr_h, cr_l = ch, cl
     H[:], L[:] = own_h, own_l
+    terms = [H, L] + ([rel_h.copy(), rel_l.copy(), cr_h.copy(), cr_l.copy()] if parts else [])
+    owns = [own_h, own_l] + ([rel_h, rel_l, cr_h, cr_l] if parts else [])
     for k in range(3):
         for s in (1, -1):
             e = np.zeros(3, np.int64)
             e[k] = s
             j = lv.find(lv.coord + e)
             ok = j >= 0
-            H[ok] = np.maximum(H[ok], own_h[j[ok]])
-            L[ok] = np.maximum(L[ok], own_l[j[ok]])
+            for out, own in zip(terms, owns):
+                out[ok] = np.maximum(out[ok], own[j[ok]])
+    if parts:
+        return H, L, {"relief": (terms[2], terms[3]), "creases": (terms[4], terms[5])}
     return H, L

@@ -19,7 +19,9 @@ def _f4(a) -> np.ndarray:
 class Probe:
     """Uploads a scene once (a Scene, or a list of FieldInstance) and traces rays at it."""
 
-    def __init__(self, scene, **kw):
+    def __init__(self, scene, posed: bool = False, **kw):
+        """``posed``: trace the fields alone on the FR1 core renderer, which takes posed bodies (FR9 shells); film
+        mode (the default) does not yet."""
         from ..scene import Camera, Scene
 
         if not isinstance(scene, Scene):
@@ -28,9 +30,15 @@ class Probe:
             while len(s.materials) <= max((int(f.material) for f in s.fields), default=0):
                 s.add_material()
             scene = s
-        self.r = FilmRenderer(scene, **kw)
+        if posed:
+            from .renderer import SlangRenderer
+
+            self.r = SlangRenderer(scene, **kw)
+        else:
+            self.r = FilmRenderer(scene, **kw)
         self.kinds = np.zeros(0, np.int32)
-        self.kernel = self.r.dev.create_compute_kernel(self.r.load_program("probe.slang", ["probe_main"]))
+        prog = ("probe_field.slang", "probe_field_main") if posed else ("probe.slang", "probe_main")
+        self.kernel = self.r.dev.create_compute_kernel(self.r.load_program(prog[0], [prog[1]]))
 
     def blocked(self, origins, dirs, tmin: float = 0.0, tmax: float = 1.0e30) -> np.ndarray:
         """The shadow query film mode's transmittance makes: True where something lies in (tmin, tmax)."""

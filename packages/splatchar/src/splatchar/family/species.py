@@ -338,6 +338,10 @@ def _human_traits() -> dict[str, TraitSpec]:
     t["ridge_breadth"] = TraitSpec(
         "ridge_breadth", "scalar", 0.90, "Friction ridge breadth (mm)", 0.3, mean=0.47, sigma=0.03, low=0.38, high=0.6
     )
+    # the grown hand's skeleton and soft tissue (splatchar.grown; last again, for the same reason)
+    from ..grown.hand import hand_skeleton_traits
+
+    t.update(hand_skeleton_traits())
     return t
 
 

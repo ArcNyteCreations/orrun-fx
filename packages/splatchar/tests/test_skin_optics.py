@@ -20,29 +20,41 @@ DATA = Path(__file__).parent / "data"
 RENDER_DATA = Path(__file__).parents[3] / "experimental" / "orrun-render" / "src" / "orrunrender" / "data"
 
 
-def _slab_monte_carlo(p: so.Skin, nm: float, n: int = 20000, seed: int = 1) -> float:
-    """Independent numpy Monte Carlo of the renderer's skin walk (as in orrun-render's tests/test_skin.py):
-    light straight in, epidermis absorption in and out, isotropic scattering in an index-matched dermis."""
+def _slab_monte_carlo(p: so.Skin, nm: float, n: int = 40000, seed: int = 1) -> float:
+    """Independent numpy Monte Carlo of the layered skin: light straight in, an epidermis slab that absorbs and
+    scatters isotropically (reduced scattering ``EPIDERMIS_MUSP`` over ``EPIDERMIS_SCATTER_M`` of it, spread over its
+    thickness) over a half-space dermis, all index-matched;
+    photons stop at the layer boundary and go on in the other layer's medium."""
     i = int(np.argmin(np.abs(so.wavelengths() - nm)))
     base, eu, pheo, oxy, deoxy, musp = (c[i] for c in so._absorbers())
-    mua_epi = p.melanin * (p.eumelanin * eu + (1 - p.eumelanin) * pheo) + (1 - p.melanin) * base
-    mua = p.blood * (p.oxygenation * oxy + (1 - p.oxygenation) * deoxy) + (1 - p.blood) * base
-    sp = p.scatter * musp
-    st, a, e = mua + sp, sp / (mua + sp), mua_epi * p.epidermis_mm * 1e-3
+    mua_e = p.melanin * (p.eumelanin * eu + (1 - p.eumelanin) * pheo) + (1 - p.melanin) * base
+    mua_d = p.blood * (p.oxygenation * oxy + (1 - p.oxygenation) * deoxy) + (1 - p.blood) * base
+    d = p.epidermis_mm * 1e-3
+    sp_e, sp_d = so.EPIDERMIS_MUSP * min(d, so.EPIDERMIS_SCATTER_M) / d, p.scatter * musp
     rng = np.random.default_rng(seed)
-    z, dz, w, out = np.zeros(n), -np.ones(n), np.full(n, np.exp(-e)), np.zeros(n)
+    z, dz, w, out = np.zeros(n), -np.ones(n), np.ones(n), np.zeros(n)
     alive = np.arange(n)
-    for _ in range(3000):
+    for _ in range(20000):
         if not len(alive):
             break
-        zn = z[alive] + rng.exponential(1 / st, len(alive)) * dz[alive]
-        ex = zn > 0
-        i_ = alive[ex]
-        out[i_] = w[i_] * np.exp(-e / np.maximum(np.abs(dz[i_]), 0.2))
-        alive = alive[~ex]
-        z[alive] = zn[~ex]
-        w[alive] *= a
-        dz[alive] = rng.random(len(alive)) * 2 - 1
+        zz, dd = z[alive], dz[alive]
+        epi = zz > -d
+        st = np.where(epi, mua_e + sp_e, mua_d + sp_d)
+        alb = np.where(epi, sp_e / (mua_e + sp_e), sp_d / (mua_d + sp_d))
+        zn = zz + rng.exponential(1.0, len(alive)) / st * dd
+        cross = np.where(epi, zn < -d, zn > -d)  # reached the other layer: stop there, no collision
+        out_top = epi & (zn > 0)
+        zn = np.where(cross & ~out_top, -d + np.where(epi, -1e-12, 1e-12), zn)
+        out[alive[out_top]] = w[alive[out_top]]
+        coll = ~cross & ~out_top
+        w[alive[coll]] *= alb[coll]
+        dz[alive[coll]] = rng.random(int(coll.sum())) * 2 - 1
+        z[alive] = zn
+        alive = alive[~out_top]
+        low = w[alive] < 1e-3  # Russian roulette
+        kill = low & (rng.random(len(alive)) > 0.1)
+        w[alive[low & ~kill]] *= 10
+        alive = alive[~kill]
     return float(out.mean())
 
 
@@ -59,21 +71,43 @@ def test_tables_are_the_renderers():
 
 
 @pytest.mark.parametrize(
-    "skin", [so.Skin(melanin=0.04, eumelanin=0.6), so.Skin(melanin=0.25, eumelanin=0.9, blood=0.006)]
+    "skin",
+    [
+        so.Skin(),
+        so.Skin(melanin=0.25, eumelanin=0.9, blood=0.006),
+        so.Skin(melanin=0.012, eumelanin=0.8, blood=0.01, epidermis_mm=0.45, scatter=1.15),
+    ],  # fair, dark, palm
 )
-def test_closed_form_matches_the_walk(skin):
+def test_tables_match_the_layered_walk(skin):
     spec = so.reflectance(skin)[0]
-    for nm in (450.0, 540.0, 620.0):
+    for nm in (420.0, 450.0, 540.0, 620.0):
         ref = _slab_monte_carlo(skin, nm)
         got = spec[int(np.argmin(np.abs(so.wavelengths() - nm)))]
-        assert got == pytest.approx(ref, rel=0.05, abs=0.003), (nm, got, ref)
+        assert got == pytest.approx(ref, rel=0.03, abs=0.003), (nm, got, ref)
+
+
+def test_epidermis_tables_are_the_renderers():
+    raw = resources.files("splatchar").joinpath("data/skin_epidermis.npz").read_bytes()
+    if not (RENDER_DATA / "skin_epidermis.npz").is_file():
+        pytest.skip("renderer data not in this checkout")
+    with np.load(BytesIO(raw)) as ours, np.load(RENDER_DATA / "skin_epidermis.npz") as theirs:
+        assert sorted(ours.files) == sorted(theirs.files)
+        for k in ours.files:
+            assert np.array_equal(ours[k], theirs[k]), k
+
+
+def test_fair_skin_is_the_nist_fair_band():
+    # the NIST forearms with L* 68-71 (34 people): median Lab 69.3, 8.6, 14.5 with the 3.5% surface reflection the
+    # fit added; the old absorbing-only epidermis gave b* near 21 for fair skin (too yellow)
+    lab = so.xyz_to_lab(so.xyz(so.reflectance(so.Skin()) + 0.035))[0]
+    assert so.delta_e(lab, (69.3, 8.6, 14.5)) < 1.0
 
 
 def test_colour_moves_the_right_way():
     base = so.Skin()
     darker = so.lab(base.with_(melanin=0.2))
     assert darker[0] < so.lab(base)[0] - 15
-    assert so.lab(base.with_(blood=0.02))[1] > so.lab(base)[1] + 2  # more blood: redder
+    assert so.lab(base.with_(blood=3 * base.blood))[1] > so.lab(base)[1] + 2  # more blood: redder
     blue = so.lab(base.with_(oxygenation=0.3, blood=0.02))
     red = so.lab(base.with_(oxygenation=0.98, blood=0.02))
     assert blue[2] < red[2]  # deoxygenated blood: bluer
@@ -125,3 +159,11 @@ def test_eyedropper_on_a_family(tmp_path):
     assert so.delta_e(f.skin_lab("a"), (50, 12, 30)) < 3
     f.set_control("a", "skin_tone", "override", value=(65, 8, 22))
     assert f.skin_lab("a")[0] == pytest.approx(65, abs=1.0)
+
+
+def test_palms_are_not_whiter_than_the_forearm():
+    # palm skin (skin_maps: a third of the melanin, a 0.45 mm epidermis, more blood): measured palms are darker and
+    # redder than the inner forearm; a horny layer scattering through its whole thickness made them near white
+    arm = so.lab(so.Skin())
+    palm = so.lab(so.Skin(melanin=0.053 * 0.33 * 0.06 / 0.45, blood=0.035 * 2.56, epidermis_mm=0.45, scatter=1.15))
+    assert palm[0] < arm[0] + 3 and palm[2] < arm[2]

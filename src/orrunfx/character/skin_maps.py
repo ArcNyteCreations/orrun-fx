@@ -162,19 +162,31 @@ def generate(src: CharacterSource, p, n: np.ndarray, sun: float | None = None,
     mel *= lerp(1.0, 1.25, w["knuckle"])
     mel *= 1.0 + 0.35 * sun * w["sun"]  # tan
     blood *= lerp(1.0, 5.0, w["lips"]) * lerp(1.0, 1.6, w["cheek"]) * lerp(1.0, 1.6, w["ear"])
-    blood *= lerp(1.0, 1.5, w["nose"]) * lerp(1.0, 1.3, w["knuckle"]) * lerp(1.0, 1.6, w["palm"])
+    blood *= lerp(1.0, 1.5, w["nose"]) * lerp(1.0, 2.0, w["knuckle"]) * lerp(1.0, 1.6, w["palm"])
     blood *= lerp(1.0, 1.3, w["sole"]) * lerp(1.0, 1.8, w["fingertip"]) * lerp(1.0, 1.4, w["eyelid"])
     blood *= lerp(1.0, 6.0, w["nail_bed"])
+    # hands carry dense capillary beds (the skin there is pinker than the forearm's): at the body's average
+    # blood the film hand read flat orange, its melanin's colour with too little of the blood's red
+    blood *= lerp(1.0, 1.6, w["hand"])
     oxy = lerp(oxy, 0.9, w["nail_bed"])
+    blood *= lerp(1.0, 0.15, w.get("lunula", 0.0))  # the lunula: pale, less of the bed's blood shows through
+    blood *= lerp(1.0, 0.35, w.get("cuticle", 0.0))  # the cuticle: dead skin, white
+    blood *= lerp(1.0, 2.5, w.get("nail_fold", 0.0))  # the nail folds: thin, flushed skin round the plate
     epi = lerp(epi, 0.45, w["palm"])
     epi = lerp(epi, 0.5, w["fingertip"] * w["palm"])
     epi = lerp(epi, 0.6, w["sole"])
     epi = lerp(epi, 0.04, w["eyelid"])
     epi = lerp(epi, 0.035, w["lips"])
     epi = lerp(epi, 0.025, w["nail_bed"])
+    epi = lerp(epi, 0.12, w.get("lunula", 0.0))
     epi = lerp(epi, 0.05, w["face"] * (1 - w["eyelid"]) * (1 - w["lips"]))
     epi *= 1.0 - 0.2 * old * (1 - np.maximum(w["palm"], w["sole"]))
+    # melanin lies in the basal layer, so a thicker horny layer (palms, soles, fingertips) adds no melanin: the
+    # renderer spreads the melanin fraction over the whole epidermis, so thin it where the epidermis thickens
+    mel *= np.minimum(1.0, sk.epidermis_mm / np.maximum(epi, 1e-6))
     scat = lerp(scat, 1.15, np.maximum(w["palm"], w["sole"]))
+    scat = lerp(scat, 2.0, w.get("lunula", 0.0))
+    scat = lerp(scat, 1.8, w.get("cuticle", 0.0))
     # superficial veins: venous blood in a band the vein's width, fading over a millimetre
     dv, rv = vein_field(vein_list, p)
     vein = (1 - smoothstep(0.6, 1.0, dv / np.maximum(rv + 0.0012, 1e-6))) * (1 - w["palm"])
@@ -187,8 +199,10 @@ def generate(src: CharacterSource, p, n: np.ndarray, sun: float | None = None,
     # surface optics
     sebum = 0.15 + 0.65 * w["tzone"] + 0.35 * w["face"] + 0.55 * w["scalp"] + 0.2 * w["upper_trunk"]
     sebum *= 1.0 - np.maximum(w["palm"], w["sole"]) - w["nail_bed"]
+    sebum *= 1.0 - w.get("cuticle", 0.0)  # matte
     sweat = 0.08 + 0.47 * w["palm"] + 0.42 * w["sole"] + 0.17 * w["tzone"]
     dry = 0.15 + 0.45 * w["elbow"] + 0.4 * w["knee"] + 0.35 * w["knuckle"] + 0.45 * w["heel"] + 0.3 * old
+    dry = np.maximum(dry, 0.9 * w.get("cuticle", 0.0))
 
     base = np.stack([mel, eu, blood, oxy, epi, scat, np.clip(sebum, 0, 1), np.clip(sweat, 0, 1),
                      np.clip(dry, 0, 1)], 1)

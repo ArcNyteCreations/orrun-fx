@@ -3,6 +3,8 @@ scattering (Jacques 1998, Prahl haemoglobin, Donner & Jensen 2006 pheomelanin) i
 albedo and radius."""
 
 
+import json
+
 import numpy as np
 import pytest
 
@@ -31,12 +33,46 @@ def test_published_spot_values():
 
 
 def test_tables_match_coefficients():
-    t = skin.tables(unit_scale=0.01)
-    assert t.shape == (471, 6)
-    c = skin.coefficients(FAIR, skin.LAMBDA, unit_scale=0.01)
-    epi = FAIR.melanin * (FAIR.eumelanin * t[:, 1] + (1 - FAIR.eumelanin) * t[:, 2]) + (1 - FAIR.melanin) * t[:, 0]
-    assert np.allclose(epi, c["mua_epi"], rtol=1e-5)
-    assert c["epidermis"] == pytest.approx(0.006)  # 60 um in centimetre units
+    for model in skin.SKIN_MODELS:
+        t = skin.tables(unit_scale=0.01, model=model)
+        assert t.shape == (471, 8)
+        c = skin.coefficients(FAIR, skin.LAMBDA, unit_scale=0.01, model=model)
+        epi = FAIR.melanin * (FAIR.eumelanin * t[:, 1] + (1 - FAIR.eumelanin) * t[:, 2]) + (1 - FAIR.melanin) * t[:, 0]
+        assert np.allclose(epi, c["mua_epi"], rtol=1e-5)
+        assert np.allclose(FAIR.scatter * t[:, 5], c["musp_derm"], rtol=1e-5)
+        assert np.allclose(t[:, 6], c["musp_epi"], rtol=1e-5)
+        assert c["epidermis"] == pytest.approx(0.006)  # 60 um in centimetre units
+    assert skin.tables(model="absorbing")[:, 6].max() == 0.0  # the absorbing epidermis does not scatter
+
+
+def test_epidermis_buffer_matches_the_colour_model():
+    """The kernels' slab table (sss.slang epi_slab reads it) gives the colour model's slab answers."""
+    pytest.importorskip("splatchar")
+    from splatchar.family import skin_optics as so
+
+    buf = skin.epidermis_buffer()
+    na, ns = int(buf[0, 2]), int(buf[0, 3])
+    t = skin.epidermis_table()
+    assert buf.shape == (2 + na * ns, 4) and na == len(t["tau_a"]) and ns == len(t["tau_s"])
+    i, j = 17, 23
+    assert np.allclose(buf[2 + i * ns + j], [t[k][i, j] for k in ("rc", "tc", "rd", "td")])
+    rc, tc, rd, td, _ = so.epidermis_slab(np.array([t["tau_a"][i]]), np.array([t["tau_s"][j]]))
+    assert np.allclose([rc[0], tc[0], rd[0], td[0]], buf[2 + i * ns + j], atol=1e-6)
+    assert skin.EPIDERMIS_MUSP * 100 == so.EPIDERMIS_MUSP and skin.DERMIS_SCATTER == so.DERMIS_SCATTER
+
+
+def test_old_scenes_load_with_the_absorbing_skin(tmp_path):
+    from orrunrender.scene import Scene
+
+    s = Scene()
+    assert s.skin_model == "layered"
+    s.skin_model = "absorbing"
+    s.save(tmp_path / "s")
+    assert Scene.load(tmp_path / "s").skin_model == "absorbing"
+    meta = json.loads((tmp_path / "s.json").read_text())
+    del meta["skin_model"]  # saved before the layered skin
+    (tmp_path / "s.json").write_text(json.dumps(meta))
+    assert Scene.load(tmp_path / "s").skin_model == "absorbing"
 
 
 # --- the walk against an independent Monte Carlo -----------------------------------------------------
