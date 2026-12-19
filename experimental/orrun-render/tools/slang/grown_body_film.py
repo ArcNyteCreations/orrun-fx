@@ -31,7 +31,9 @@ CHUNK = int(os.environ.get("GROWN_FILM_CHUNK", "4"))
 def install_extras() -> None:
     import importlib.util
 
-    need = [p for m, p in (("scipy", "scipy"), ("warp", "warp-lang==1.20.1")) if importlib.util.find_spec(m) is None]
+    # the render venv has the renderer only: the grown body needs scipy, Warp and OpenUSD (splatchar's package)
+    want = (("scipy", "scipy"), ("warp", "warp-lang==1.20.1"), ("pxr", "usd-core>=26.3"))
+    need = [p for m, p in want if importlib.util.find_spec(m) is None]
     if need:
         subprocess.run([sys.executable, "-m", "pip", "install", "-q", *need], check=True)
     env = {**os.environ, "PYTHONPATH": str(ROOT / "src")}
