@@ -19,7 +19,7 @@ from __future__ import annotations
 import os
 import sys
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
@@ -74,6 +74,14 @@ def preview_mesh(genome, position=(0.0, 0.0, 0.0)) -> dict:
 class CreatorCommands:
     """Mixed into the Engine: the Create area's commands."""
 
+    if TYPE_CHECKING:  # what the Engine supplies (core/commands.py)
+        scene: Any
+        _undo: list
+        actor: str
+
+        def set_param(self, *args: Any, **kwargs: Any) -> Any: ...
+        def create_object(self, *args: Any, **kwargs: Any) -> Any: ...
+
     # -- helpers --------------------------------------------------------------------------------------------------
     def _creator_obj(self, name: str):
         for c in getattr(self.scene, "characters", []) or []:
@@ -95,7 +103,7 @@ class CreatorCommands:
             raise _err(f"{name!r} was not made in the creator (it has no genome); make one with new_character")
         return g
 
-    def _creator_publish(self, name: str, genome, label: str) -> dict:
+    def _creator_publish(self, name: str, genome, label: str) -> str:
         path = build_package(name, genome)
         self._creator_live.pop(name, None)
         self.character_preview.pop(name, None)
