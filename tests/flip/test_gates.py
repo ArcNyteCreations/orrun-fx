@@ -57,6 +57,8 @@ def test_dam_break_front_follows_martin_and_moyce(vulkan):
 
     TZ, c = martin_moyce(0.02, frames=24)
     err, delay = front_error(TZ)
+    v0 = 0.2 * (4 * 0.02) * 0.4  # the column a x w x 2a (gate 2: volume through a splash, 0.4 s)
+    assert abs(c.liquid_volume() / v0 - 1) < 0.01, c.liquid_volume() / v0
     assert err < 0.10, (err, delay, TZ)
     v = np.linalg.norm(c.read("v"), axis=1)
     assert v.max() < 2 * np.sqrt(9.81 * 0.4), v.max()  # Ritter: no energy from nowhere
@@ -221,3 +223,28 @@ def test_liquid_resumes_bit_identical_from_a_checkpoint(vulkan):
     np.testing.assert_array_equal(b.solvers["liquid"].positions(), want)
     a.close()
     b.close()
+
+
+def test_a_thrown_blob_flies_as_water_and_spray_lands_back(vulkan):
+    """Spray: a coherent blob thrown fast stays water in flight (its phase is read where it was), droplets flung
+    off fly with drag and turn back to water where they land in it; nothing is lost."""
+    from orrunfx.flip.core import FlipCore
+    from orrunfx.flip.gates import seed_box, tank_boxes
+
+    dx = 0.04
+    pool = seed_box((0, 0, 0), (1.2, 0.4, 0.16), dx / 2)
+    blob = seed_box((0.1, 0.1, 0.5), (0.3, 0.3, 0.7), dx / 2)
+    x = np.concatenate([pool, blob])
+    v = np.zeros_like(x)
+    v[len(pool):] = (3.0, 0.0, 0.0)
+    c = FlipCore(dx, x, v)
+    c.set_boxes(tank_boxes((0, 0, 0), (1.2, 0.4, 0.8)))
+    c.run(1 / 24)
+    assert (c.read("flag")[len(pool):] == 0).mean() > 0.9  # in flight: still water
+    seen = 0
+    for _ in range(36):
+        c.run(1 / 24)
+        seen = max(seen, c.spray)
+    fl = c.read("flag")
+    assert seen > 0, "the landing threw no spray"
+    assert (fl == 1).mean() < 0.02 and not (fl == 2).any(), np.bincount(fl, minlength=3)

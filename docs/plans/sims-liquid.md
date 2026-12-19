@@ -34,7 +34,8 @@ learned solvers (research scale).
 
 - `simkit/shaders/flip.slang` + `orrunfx/flip/` core: free-surface water, APIC/FLIP blend, gravity, box/mesh/
   field colliders through the coupler (same interfaces as MPM), phase-field pressure (air p = 0 first),
-  multigrid-PCG pressure, particle-count-preserving, checkpoint resume bit-identical.
+  multigrid-PCG pressure (BUILT AS Jacobi-PCG fully on GPU; the multigrid preconditioner follows only if the 4090
+  speed gate needs it), particle-count-preserving, checkpoint resume bit-identical.
 - Liquid Body node v1 + Add > Water (no domain node, no box gizmo); liquid surface as SDF bricks; water shading (refraction, absorption).
 - Spray: escaped particles as ballistic droplets with drag, re-absorbed on contact (PF-FLIP rule).
 - Gates below, on lavapipe in CI; one 4090 shot run (pinned target=obelisk gpu=4090) for look + speed.
