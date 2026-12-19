@@ -378,12 +378,100 @@ def _reference_jacobian(sex: float) -> np.ndarray:
     return jacobian(base, R, joints, gs.stature, sex, base.normals())
 
 
-def carried_skin(gs) -> tuple[Skin, dict[str, np.ndarray]]:
-    from ..full_body import grown_skin, mhr_neutral
+# ------------------------------------------------------------------------------------------------ the base body
+# P3b (docs/plans/grown-body-real-shape.md): every member starts from MHR's real-scan body at the identity whose
+# body measures ANSUR's average woman or man (anchors, interpolated by sex), not from one neutral body.
+MHR_FILE = "data/grown_body_mhr.npz"
 
-    _sk, body, _h = mhr_neutral()
-    carried = grown_skin(gs, body)
+
+@cache
+def mhr_shape() -> dict[str, np.ndarray]:
+    with resources.files("splatchar").joinpath(MHR_FILE).open("rb") as f, np.load(f) as z:
+        return {k: z[k] for k in z.files if k != "license"}
+
+
+def identity(sex: float) -> np.ndarray:
+    """MHR body identity coefficients (45) for a sex: the average woman's and man's anchors, blended."""
+    d = mhr_shape()
+    s = float(np.clip(sex, 0.0, 1.0))
+    return (1.0 - s) * d["anchor_woman"].astype(np.float64) + s * d["anchor_man"].astype(np.float64)
+
+
+def base_points(sex: float, lod: int = 4, coeffs: np.ndarray | None = None) -> np.ndarray:
+    """MHR's rest body at a sex's identity (package frame, feet on Z = 0), LOD 4 or 1."""
+    d = mhr_shape()
+    c = identity(sex) if coeffs is None else np.asarray(coeffs, np.float64)
+    p = d[f"lod{lod}_base"].astype(np.float64) + np.einsum("k,kvd->vd", c, d[f"lod{lod}_shapes"].astype(np.float64))
+    p[:, 2] -= p[:, 2].min()
+    return p
+
+
+def base_body(sex: float, lod: int = 4):
+    from ..full_body import mhr_neutral
+    from ..package import Body
+
+    if lod == 4:
+        _sk, b, _h = mhr_neutral()
+        fc, fi, ji, jw = b.face_counts, b.face_indices, b.joint_indices, b.joint_weights
+    else:
+        d = mhr_shape()
+        f = d["lod1_faces"].astype(np.int64)
+        fc, fi = np.full(len(f), 3), f.ravel()
+        ji, jw = d["lod1_joint_indices"].astype(np.int64), d["lod1_joint_weights"].astype(np.float64)
+    return Body(points=base_points(sex, lod), face_counts=fc, face_indices=fi, joint_indices=ji, joint_weights=jw)
+
+
+def carried_skin(gs, sex: float | None = None) -> tuple[Skin, dict[str, np.ndarray]]:
+    """The sex's real-scan base body carried onto the grown skeleton (each point rides its bones)."""
+    from ..full_body import grown_skin
+
+    carried = grown_skin(gs, base_body(gs.sex if sex is None else sex, 4))
     return Skin.from_body(carried, gs.skeleton.joints), _joints(gs)
+
+
+def dense_points(gs, skin_points: np.ndarray, sex: float | None = None) -> np.ndarray:
+    """The release skin at LOD 1 (18,439 points): the dense base body carried onto the grown skeleton, plus the
+    tissue layer's move of the LOD 4 skin (``skin_points`` minus the carried LOD 4 base), carried across by the
+    closest point on the LOD 4 surface. What the skin field bakes; the LOD 4 skin stays the tissue layer's."""
+    from scipy.spatial import cKDTree
+
+    from ..full_body import grown_skin
+
+    sx = gs.sex if sex is None else sex
+    b4, _j = carried_skin(gs, sx)
+    d4 = np.asarray(skin_points, np.float64) - b4.points
+    c1 = np.asarray(grown_skin(gs, base_body(sx, 1)).points)
+    # closest LOD 4 triangle by its nearest vertices' faces: barycentric weights on the triangle plane
+    tri = b4.faces
+    cen = b4.points[tri].mean(1)
+    _d, k = cKDTree(cen).query(c1, 6)
+    best = np.zeros((len(c1), 3))
+    bestd = np.full(len(c1), np.inf)
+    out = np.zeros_like(c1)
+    for col in range(k.shape[1]):
+        t = tri[k[:, col]]
+        a, b, c = b4.points[t[:, 0]], b4.points[t[:, 1]], b4.points[t[:, 2]]
+        w = _barycentric(c1, a, b, c)
+        q = w[:, 0:1] * a + w[:, 1:2] * b + w[:, 2:3] * c
+        d = np.linalg.norm(c1 - q, axis=1)
+        hit = d < bestd
+        bestd[hit] = d[hit]
+        best[hit] = w[hit]
+        out[hit] = np.einsum("nk,nkd->nd", w[hit], d4[t[hit]])
+    return c1 + out
+
+
+def _barycentric(p, a, b, c) -> np.ndarray:
+    """Barycentric weights of each point's closest point on its triangle (clamped into the triangle)."""
+    v0, v1, v2 = b - a, c - a, p - a
+    d00, d01, d11 = (v0 * v0).sum(1), (v0 * v1).sum(1), (v1 * v1).sum(1)
+    d20, d21 = (v2 * v0).sum(1), (v2 * v1).sum(1)
+    den = np.maximum(d00 * d11 - d01 * d01, 1e-20)
+    v = (d11 * d20 - d01 * d21) / den
+    w = (d00 * d21 - d01 * d20) / den
+    w3 = np.stack([1.0 - v - w, v, w], 1)
+    w3 = np.clip(w3, 0.0, None)
+    return w3 / np.maximum(w3.sum(1, keepdims=True), 1e-12)
 
 
 def grow_skin(
@@ -616,13 +704,14 @@ def grow_body(
     nrm = r.skin.normals()
     st = float(gs.stature)
     skin = r.skin.with_points(pts + push[:, None] * nrm)
-    # the push moved some girths: one more solve on the regions' moves, re-checking only the points it moves
-    cur = _vec(measure(skin, r.joints, st, sex))
+    # the push moved some girths: up to two more solves on the regions' moves, re-checking only the points they move
     tgt = _vec(r.targets)
     s = float(np.clip(sex, 0.0, 1.0))
     Jac = (1 - s) * _reference_jacobian(0.0) + s * _reference_jacobian(1.0)
-    step = np.linalg.solve(Jac, tgt - cur)
-    if np.abs(step).max() > 0.0005:
+    for _ in range(2):
+        step = np.linalg.solve(Jac, tgt - _vec(measure(skin, r.joints, st, sex)))
+        if np.abs(step).max() <= 0.0005:
+            break
         extra = displacement(r.skin, r.regions, dict(zip(GIRTHS, step, strict=True)))
         pts = pts + extra[:, None] * nrm
         hit = np.abs(extra) > 0.0001
