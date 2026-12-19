@@ -65,22 +65,24 @@ def test_swept_boxes_hold_the_box_all_shutter_long():
 spy = pytest.importorskip("slangpy")
 
 
-def _vulkan_ok() -> bool:
-    try:
-        spy.Device(type=spy.DeviceType.vulkan).close()
-        return True
-    except Exception:  # noqa: BLE001
-        return False
+# No throwaway device at import: a device made and closed before the first FilmRenderer crashed lavapipe on a
+# posed shell (the bending-body test, CI and local). A missing driver skips from _render instead.
 
 
-gpu = pytest.mark.skipif(not _vulkan_ok(), reason="no Vulkan device (install mesa-vulkan-drivers)")
+def gpu(f):  # names the tests that render (no behaviour)
+    return f
+
+
 STILLS = 5
 
 
 def _render(sc, spp: int, seed: int = 0) -> np.ndarray:
     from orrunrender.slang import FilmRenderer
 
-    r = FilmRenderer(sc, "vulkan")
+    try:
+        r = FilmRenderer(sc, "vulkan")
+    except Exception as e:  # noqa: BLE001 - no Vulkan driver at all, not even lavapipe
+        pytest.skip(f"no Vulkan device (install mesa-vulkan-drivers): {type(e).__name__}")
     try:
         return r.render(spp, seed=seed)
     finally:
