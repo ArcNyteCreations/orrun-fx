@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """CPU gates of the data-fitted plan: each checks a fit against its data and returns a number with its limit.
 
-They run in CI with the character tests (``tests/character/test_fit.py``) and print on the gate board
+They run in CI with the character tests (``tests/character/test_hand_fit.py``) and print on the gate board
 (``python -m orrunfx.character.fit``). Gates that need a GPU render run elsewhere and are only listed
 (``EXTERNAL``).
 """

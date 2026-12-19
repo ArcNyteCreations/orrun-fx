@@ -129,7 +129,7 @@ Branch `claude/project-thread-vg4kmm`, on the finger-gate branch (8z4ecl, on PR 
   `docs/characters/FITTING.md`.
 - `skin_maps.generate`'s region multipliers moved into `REGION_LOOK` (same values, same order: generator output
   bit-identical on the founder, 22,483 points x 9 channels, checked once with a before/after script, not kept).
-- Gates on CPU, run in CI by `tests/character/test_fit.py` (no separate job): `catalogue`, `fitted_files`, `nist_skin` (100 NIST forearms through the harness in ~3 s:
+- Gates on CPU, run in CI by `tests/character/test_hand_fit.py` (no separate job): `catalogue`, `fitted_files`, `nist_skin` (100 NIST forearms through the harness in ~3 s:
   melanin, eumelanin and blood free per person, the constants held: dE mean 0.75, p90 1.47, max 4.7 on the darkest.
   Leads for D1: eumelanin ends on a bound for 27 people, blood for 10; DERMIS_SCATTER 0.9 scores better (0.68)
   than the shipped 1.21, so it is only weakly held; a change to the shared model needs an owner card).
