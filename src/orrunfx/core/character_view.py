@@ -62,8 +62,14 @@ def gather(engine) -> dict[str, dict]:
     t = float(sim.time) if sim is not None else 0.0
     out: dict[str, dict] = {}
     solver = sim.solvers.get("character") if sim is not None else None
+    previews = getattr(engine, "character_preview", None) or {}
     for c in getattr(scene, "characters", []) or []:
         entry = {"mesh": None, "surfels": None, "source": "core"}
+        if c.name in previews:  # a creator slider being dragged: the grown skeleton's preview, drawn at once
+            entry["mesh"] = previews[c.name]
+            entry["source"] = "preview"
+            out[c.name] = entry
+            continue
         if solver is not None:
             try:
                 pts, _ = solver.skin(c.name)

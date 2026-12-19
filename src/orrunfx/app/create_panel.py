@@ -302,7 +302,7 @@ class CreatePanel(QWidget):
         self.batch_prefix.setToolTip("Names are this prefix plus a number")
         field(2, "Name prefix", self.batch_prefix)
         self.batch_ranges: dict[str, tuple[QDoubleSpinBox, QDoubleSpinBox]] = {}
-        for r, (sid, label, lo, hi) in enumerate((("height", "Height", -1.5, 1.5), ("waist", "Waist", -1.0, 1.5),
+        for r, (sid, label, lo, hi) in enumerate((("height", "Height", -1.5, 1.5), ("leg_length", "Legs", -1.0, 1.0),
                                                   ("shoulder_width", "Shoulders", -1.0, 1.0)), start=3):  # fmt: skip
             a, b = QDoubleSpinBox(), QDoubleSpinBox()
             for s, val in ((a, lo), (b, hi)):

@@ -34,9 +34,11 @@ def test_bone_data_and_its_licence():
 def test_traits_are_appended_and_heritable():
     t = hand_skeleton_traits()
     from splatchar.family.species import _human_traits
+    from splatchar.grown.skeleton import skeleton_traits
 
     names = list(_human_traits())
-    assert names[-len(t) :] == list(t)  # last, so seeded founders keep every older trait's draw
+    tail = len(skeleton_traits())  # the whole-skeleton traits (P2) come after these, also appended
+    assert names[-(len(t) + tail) : -tail] == list(t)  # after every older trait, so seeded founders keep their draws
     assert all(0.4 <= s.heritability <= 0.9 for s in t.values())
 
 
