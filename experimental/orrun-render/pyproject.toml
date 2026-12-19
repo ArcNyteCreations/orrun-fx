@@ -14,7 +14,7 @@ dependencies = ["numpy", "scipy>=1.11", "slangpy==0.43.1"]  # slangpy: the rende
 [project.optional-dependencies]
 # Cycles benchmark: Blender's Python module (its wheels need the matching Python, e.g. bpy 5.3 = Python 3.13)
 bench = ["bpy", "flip-evaluator", "mitsuba"]  # mitsuba: the spectral reference (R2)
-dev = ["pytest", "pytest-timeout", "OpenEXR"]  # OpenEXR: reads back the multilayer EXR in tests
+dev = ["pytest", "pytest-timeout", "OpenEXR", "pillow"]  # OpenEXR: reads back the multilayer EXR in tests; pillow: the look gate reads photos
 
 [project.scripts]
 orrunrender = "orrunrender.cli:main"
