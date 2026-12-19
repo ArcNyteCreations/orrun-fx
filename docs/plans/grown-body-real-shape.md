@@ -61,3 +61,25 @@ Pose-dependent soft tissue (P4), body hair grooms (later), face (P5), clothing, 
 - Speed: creator proxy under 100 ms; release under 8 s (LOD 1).
 - One whole-body film shot per sex shown to the owner; look notes go to a later list.
 - Fresh-subagent verify against this plan, reported in the PR.
+
+## As built (2026-12-19, in progress)
+
+- Base: MHR LOD4/LOD1 identity space bundled as `data/grown_body_mhr.npz` (2.3 MB, Apache-2.0). Anchors per sex
+  fitted to ANSUR means (`tools/grown_body/fit_mhr_anchor.py`; women 45 components, men 20).
+- Per member: `tissue.member_identity` = anchor + one ridge step (λ 0.3) of the shape regression on what the
+  member's own girths and chest miss on the anchor, relative to the average member's miss. Girth miss before the
+  tissue layer (12 random members per sex): women 0.84 -> 0.63 SD, men 0.61 -> 0.38 SD. 0.04 s per member.
+- Release skin: `tissue.dense_points` (LOD1, 18,439 points) carried + tissue move; `orrunfx.character.grown_body`
+  makes the C1 source, the skin field bakes it (the mesh is a build-time guide only).
+- Sex characteristics (`splatchar.grown.sex`, `data/grown_body_sex.json`): signed-distance shapes merged into the
+  skin's distance (`SexDistance`), placed from landmarks on the member's own skin (breast apex; men's nipples at the
+  published internipple distance; the midsagittal section's outline between the legs). Sizes: adult-only
+  published means/SDs, heritable `sex_*` traits; values with no source are listed as `modelled` with the reason.
+  Tests `tests/test_grown_sex.py` (8): data provenance, average sizes within 0.3 SD, traits move sizes, nipple
+  spacing, shapes join the skin, penis length measured on the merged shape.
+- Gates re-run on the new base: test_grown_tissue 20, test_grown_skeleton 132, creator + app 16 pass.
+
+Look notes for the later list (not gates): vulva reads small from the front at body scale and needs close-up
+shaping; nipples read slightly round-tipped; skin tiles are only sampled on the guide mesh, so the new shapes take
+the material's default skin colour (no own pigment yet: areola and genital colour is a P5 skin-model item); the
+shapes ride one joint each (posing follow-up); muscle slider has weak visible effect; faces are MHR's mean face.
