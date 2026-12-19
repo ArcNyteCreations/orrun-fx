@@ -1406,6 +1406,16 @@ class MainWindow(QMainWindow):
         self.mapRequest.connect(self._map_request)
         self.map_panel.find_edit.textChanged.connect(self._find_changed)
 
+    def _close_map(self) -> None:
+        """Let go of the map on close: the engine (it can outlive the window on its thread) no longer calls back
+        into the window, the map timers stop and the minimap goes with the window."""
+        self.engine.view_hook = None
+        self.map_panel.timer.stop()
+        if self.minimap is not None:
+            self.minimap.timer.stop()
+            self.minimap.deleteLater()
+            self.minimap = None
+
     def _find_changed(self, text: str) -> None:
         """One Find filter for the Find page and the map: either box sets both."""
         self.map_source.query[0] = text
@@ -7444,6 +7454,7 @@ class MainWindow(QMainWindow):
         self.save_settings()
         self.prefs_link.closing()
         self.stop_agent_link()
+        self._close_map()
         self.stop()
         self.thread.quit()
         self.geo_jobs.close()

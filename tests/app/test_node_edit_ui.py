@@ -275,3 +275,24 @@ def test_editor_places_dots_on_the_wire_path():
     assert p.pointAtPercent(0) == a and p.pointAtPercent(1) == b
     assert any(abs(p.pointAtPercent(i / 50).y() - 120) < 2 for i in range(51))
     assert to_view([1, 1]) == QPointF(L.SPREAD[0], L.SPREAD[1])
+
+
+def test_copied_nodes_on_the_clipboard_do_not_crash_the_exit():
+    """Ctrl+C puts a Python-made QMimeData on the clipboard; Qt used to delete it after Python shut down and the
+    process segfaulted at exit (long UI monkey runs). The copy hooks a clipboard clear for while Python still runs."""
+    import subprocess
+    import sys
+
+    script = (
+        "from PySide6.QtCore import QMimeData\n"
+        "from PySide6.QtWidgets import QApplication\n"
+        "from orrunfx.app import node_editor\n"
+        "app = QApplication([])\n"
+        "md = QMimeData()\n"
+        "md.setText('nodes')\n"
+        "QApplication.clipboard().setMimeData(md)\n"
+        "node_editor._clear_clipboard_at_exit()\n"
+    )
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+    done = subprocess.run([sys.executable, "-c", script], env=env, capture_output=True, timeout=120)
+    assert done.returncode == 0, done.stderr.decode()[-2000:]
