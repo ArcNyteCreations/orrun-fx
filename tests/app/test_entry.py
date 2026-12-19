@@ -28,7 +28,7 @@ def test_self_test_passes_and_reports(tmp_path):
     assert main(["--self-test", str(report)]) == 0
     r = json.loads(report.read_text(encoding="utf-8"))
     assert r["ok"] and set(r["checks"]) == {"components", "warp", "native_core", "voice_fx", "simulate", "simulate_gpu",
-                                        "character", "simkit", "window", "self_contained"}
+                                        "character", "simkit", "render", "window", "self_contained"}
     assert r["checks"]["simulate"]["result"] == {"frame": 2, "objects": 4}
     assert r["checks"]["window"]["result"]["nodes"] == 0  # a fresh window has an empty graph
     pc = r["checks"]["window"]["result"]["pc_checks"]  # the start screen's lines; the clean-machine test reads them
@@ -37,6 +37,11 @@ def test_self_test_passes_and_reports(tmp_path):
         assert any("No CUDA GPU. You can carry on" in text for _, text in pc)
     assert r["checks"]["voice_fx"]["result"]["isolated"]  # Warp is loaded here, so voice FX ran in its own process
     assert r["checks"]["self_contained"]["result"] == {"skipped": "not the installed app"}
+    # pictures through render_picture (the installer CI needs this on the bundled lavapipe, with no GPU)
+    w, pic = r["checks"]["window"]["result"], r["checks"]["render"]["result"]
+    if w["graphics"]["kind"] != "none" and "skipped" not in pic:
+        assert pic["iou"] >= 0.85 and pic["sunlit"] > pic["shaded"], pic
+        assert w["viewport"] == "VulkanViewport"
 
 
 def test_self_test_reports_failures(tmp_path, monkeypatch):

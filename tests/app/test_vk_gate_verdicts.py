@@ -24,6 +24,7 @@ def _report(inline: float, warm: float) -> dict:
         "lit": dict(view),
         "rendered": dict(view, glass_inline_ms=inline),
         "film_preview": {"spp": 64},
+        "native_windows": {"ok": True, "stray": []},
     }
 
 
@@ -43,3 +44,9 @@ def test_a_view_that_errored_is_left_out_of_the_glass_gate():
     rep = _report(inline=0.4, warm=0.05)
     rep["lit"] = {"error": "no device"}
     assert vk_gate._gates(rep, BUDGET)["glass_budget"] is True
+
+
+def test_a_stray_native_window_fails_the_gate():
+    rep = _report(inline=0.4, warm=0.05)
+    rep["native_windows"] = {"ok": False, "stray": ["GlassL:stageMainL"]}
+    assert vk_gate._gates(rep, BUDGET)["native_windows"] is False

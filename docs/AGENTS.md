@@ -14,10 +14,26 @@ Groups: `scene`, `nodes`, `cloth`, `run`, `cache`, `history`, `markers`, `acoust
 `orrunfx-skill mcp-config` prints the server entry for your machine, ready to paste.
 
 - **Claude Desktop**: add it under `mcpServers` in `claude_desktop_config.json`.
-- **Claude Code**: `claude mcp add orrun-fx -- orrunfx-mcp`.
+- **Claude Code**: `claude mcp add orrun-fx -- orrunfx-mcp` (`orrunfx-skill mcp-config --claude-code` prints the line for this install; the installed Windows app uses `orrunfx-mcp.exe` from its folder).
 - **Hermes Agent**: `orrunfx-skill mcp-config --hermes` prints the block for `mcp_servers:` in Hermes' `config.yaml`. On Windows that file is `%LOCALAPPDATA%\hermes\config.yaml` (or `$HERMES_HOME`), elsewhere `~/.hermes/config.yaml`. Back it up first, then run `hermes gateway restart` so chat gateways (Discord and others) pick the tools up; `hermes -z` sees them at once.
 
 Verified 2026-12-11 on Tora's PC: Hermes Agent 0.23.6 with Qwen 4 35B-A3B (llama.cpp) read the skill, built the gate scene, stepped 48 frames and reported light floating, neutral hovering and heavy on the floor, in 7 tool turns. If your chat template rejects `reasoning_effort: medium`, set Hermes' reasoning effort to one the template supports (low or high).
+
+## Code mode: scripts instead of 300 tools
+
+`orrunfx-mcp --code-mode` serves four tools: `search_api` (find commands by what you want to do), `api_docs`
+(their typed stubs), `run_script` (a Python script that calls commands as plain functions) and `undo`. The tool
+list is about 900 tokens instead of about 98,000. A script runs in the Monty sandbox (pydantic-monty: no files,
+network, environment or imports beyond pure modules), every command it calls gets the same path guard and type
+checks as a direct agent call, and the **whole script is one undo step** (`Agent: script: <label>`), all-or-nothing:
+a failed change, a raised error, a limit (time, calls, memory) or the artist's pause rolls everything back and
+returns the line and the reason. `look(result)` hands up to four pictures back. `scene_image` draws field models
+(the node with the display flag) and brick objects, so an agent can see what it models. Skill: `orrunfx://skill`
+in code mode (source `src/orrunfx/agent/code_mode.md`; its recipes run in `tests/agent/test_codemode.py`). Typed
+stubs for humans: `src/orrunfx/api.pyi`, and `from orrunfx import api` runs the same names in your own Python.
+Setup for Claude Desktop, Claude Code and Hermes: [CONNECT_AI.md](CONNECT_AI.md). The installed app ships
+`orrunfx-mcp.exe` (a console twin of the windowed `orrunfx.exe`) for this. Plan and benchmark:
+docs/plans/ai-code-mode.md; the bench runs with the `agent-bench` workflow (classic vs code mode).
 
 ## Agents work on the scene you have open
 

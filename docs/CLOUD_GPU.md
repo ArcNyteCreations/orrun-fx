@@ -92,7 +92,7 @@ runners and MoonHome (RTX 4080, online only when Tora uses it) has one:
 Only `obelisk` carries `local-gpu`, so the GPU routing never sees two free 4090s, and everything with a 4090
 budget or 24 GB (gpu-tests, slang-render's bench.py gates and FR7, vk-viewport) stays on it. `gpu-render` means
 any of Tora's GPUs: `slang-render` runs with a `cmd` script (a thread's renders and look shots) ask for it, so
-GitHub hands each one to whichever PC is free. Dispatch with `gpu: 4090` when a script measures time or needs
+GitHub hands each one to whichever PC is free (`target: obelisk` always means Obelisk: `local-gpu`). Dispatch with `gpu: 4090` when a script measures time or needs
 24 GB. On the same PC setup, `Set up PC runners.cmd` picks the runners by computer name (`-Machine`), and adds
 missing labels to runners that are already registered (`-LabelsOnly`: just that, no admin).
 

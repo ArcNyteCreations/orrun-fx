@@ -15,7 +15,7 @@ python -m orrunfx.character.fit --json board.json
 python -m orrunfx.character.fit --refit hand_colour   # re-run a fit, rewrite its data/fitted file (also nail_size)
 ```
 
-Exit code 1 when a gate fails. The gates also run in CI (`tests/character/test_fit.py`, a few seconds on a CPU).
+Exit code 1 when a gate fails. The gates also run in CI (`tests/character/test_hand_fit.py`, a few seconds on a CPU).
 
 | Gate | Checks |
 |---|---|

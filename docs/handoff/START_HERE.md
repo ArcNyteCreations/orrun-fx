@@ -29,7 +29,7 @@ Bars the owner judges by:
 - AI features are optional; the app never starts an agent by itself.
 - Declined (do not re-raise): secrets environment, outside-collaborator workflow approval, PC runner account.
 - Code signing held for rc.1 (ship unsigned, release notes say so).
-- **rc.1 (0.1.0-rc.1, Windows installer, GitHub pre-release on preview channel)**: tag only when every `PRE_RELEASE.md` blocker is green on ONE commit including 4090 gates. HOLD for the Slang/Vulkan renderer + viewport (don't tag on the Warp renderer). Scope = U1+U2, FR3-FR9, C1-C6, FR7 gates, plus three blockers added 2026-12-18: (1) motion blur + OCIO, (2) scene composition + out-of-core hooks in the brick format, (3) real finger gate (grown finger, photo-matched, vellus on posed hand). U3 (solvers write back into the field) needs the owner's go.
+- **rc.1 (0.1.0-rc.1, Windows installer, GitHub pre-release on preview channel)**: tag only when every `PRE_RELEASE.md` blocker is green on ONE commit including 4090 gates. HOLD for the Slang/Vulkan renderer + viewport (don't tag on the Warp renderer). Scope = U1+U2, FR3-FR9, C1-C6 (FR7 = weekly regression check since Dec 18, not a blocker), plus three blockers added 2026-12-18: (1) motion blur + OCIO, (2) scene composition + out-of-core hooks in the brick format, (3) real finger gate (grown finger, photo-matched, vellus on posed hand). U3 (solvers write back into the field) needs the owner's go.
 - Scope creep named by judges (don't start): strata, paint P2-P4, more snow/smoke look rounds, SPH port, NTC early.
 
 ## 3. Owner rules
