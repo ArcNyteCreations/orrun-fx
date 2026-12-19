@@ -38,6 +38,13 @@ binding system.
   the twins, 2 to 30x slower for LOD and splat work, and without stdlib zstd (Python 3.13) the frame cache
   writes raw. So no feature may require the core, except the ones under "Compiled only"; build it with
   `maturin develop` (below) for full speed.
+- **CI and render jobs require the core.** GPU, look, render and character jobs build it with
+  `.github/actions/native-core` right after their install step (it downloads the prebuilt Windows wheel that
+  `core-wheel-windows.yml` publishes per core source tree, else builds; the Obelisk PC has no Rust), which also sets `ORRUNFX_REQUIRE_NATIVE=1`: with
+  that flag a missing wheel is an `ImportError`, not a silent numpy fallback (a head scan ran 10-20 minutes that
+  way). `ORRUNFX_NATIVE=0` is the explicit opt-out. `tests/cloud/test_native_core_required.py` fails a workflow that
+  installs the app without the action unless it is on its `TWINS_ON_PURPOSE` list (test shards, UI jobs). Heavy loops
+  that still have no kernel: docs/audit/NATIVE_AUDIT.md.
 - **Compiled only** (owner decision 2026-12-15): Sculpt mode's brushes (`SculptStroke`, `sculpt_correction`,
   `sculpt_correction_stats`, `sculpt_changed`; docs/SCULPT_MODE.md "On bricks") have no numpy twin. They are
   listed in `native.COMPILED_ONLY`; without the core the mode says so and does not open, the commands refuse
@@ -121,6 +128,12 @@ cd native/orrunfx-core && cargo +nightly-2026-12-13 fuzz run cache_scan fuzz/see
 | `brick_build` (hard object, 256 cells) | `BrickStore.from_field` / `from_distance` | 117 vs 643 ms |
 | `brick_edges` (hard object, 256 cells) | `bricks.find_edges` (twin sampling through `sdf_eval`) | 406 vs 1281 ms |
 | `tile_lsq` (1M samples, 30 CG steps) | `colour_quality.Tiles.fit` (`BrickStore.bake_tiles`) | 0.94 vs 4.0 s |
+| `tile_raster` (1M grid points) | `colour_quality.raster` (the tile bake's even grid + texture read) | 99 vs 826 ms |
+| `tile_fit_prep` (1M samples, 8x8 tiles) | `Tiles.fit` set-up: tile keys, texel averages, bilinear weights | 52 vs 184 ms |
+| `tile_dilate` (16k 8x8 tiles, 85% empty) | `colour._dilate` (empty texels of fitted and coarser tiles) | 42 vs 665 ms |
+| `bc7_encode` / `bc7_decode` (1M texels) | `blocks.bc7_*` (colour tiles) | 47 vs 1605 ms / 7.8 vs 93 ms |
+| `bc4_encode` / `bc4_decode` (1M texels; BC5 is two) | `blocks.bc4_*`, `bc5_*` (roughness + metal, occlusion, normals) | 18 vs 313 ms / 0.6 vs 45 ms |
+| `brick_rows` (1M finds, hard object, 256 cells) | `bricks.Level.find` (every brick lookup by coord) | 6.9 vs 87 ms |
 | `BrickGen` (hard object, 256 cells: a generation + 16 sculpt dabs) | `gen.new_gen`, `BrickGen.edit` (brick objects, docs/BRICK_EDITS.md) | 18 vs 154 ms |
 
 Measured on a 4-core cloud machine, best of 5 runs. `python native/orrunfx-core/bench/kernels.py` prints
@@ -521,8 +534,20 @@ stays the twin). `bricks.rs`, `sdf.rs`, `mesh.rs`:
   reach chunk by chunk, so a dab costs the bricks it touches (about 1-2 ms on the hard object at 512 and 1024
   cells), not the store.
 
+- The tile bake around `tile_lsq` (phase 4): `tile_raster` walks each triangle's even grid and reads the
+  texture there (Python still projects the triangles and gives each its grid box, so the set-up is the twin's
+  own code), `tile_fit_prep` makes the fit's keys, start averages and bilinear weights, `tile_dilate` fills
+  empty texels, and `bc7_*` / `bc4_*` are the block codecs. All give the twin's bits. For the encoders the
+  numpy side sums over a block's texels and channels one element after another (`colour_quality._seq`,
+  `_dot3`) instead of numpy's pairwise sums and einsum, whose order isn't fixed; the compiled side does the
+  same float32 operations in that order. (Without the core the numpy BC7 encoder is about 2x slower than
+  before for this.) `brick_rows` is `Level.find` (Morton key, then the first key at or after it); a level
+  whose keys aren't sorted gets the twin's answer.
+
 Measured on a 4-CPU cloud box (no GPU): the hard reference object at 512 builds in 0.48 s instead of 3.06 s
 (303 to 143 MB over start); with sharp edges, 1.9 s instead of 12.6 s (417 MB peak RSS against 584 MB). The
 SciFi helmet's bricks take 18 s instead of 505 s, and its whole import (`materials.import_parts`: bricks, tile
-bakes, BC encoding) 198 s and 5.9 GB peak instead of 815 s and 7.3 GB; what is left there is numpy raster,
-BC encoders, dilation and the coarse tile levels. The apron is 20x faster.
+bakes, BC encoding) took 198 s and 5.9 GB peak instead of 815 s and 7.3 GB after phase 2, and 86 s after phase
+4 (227 s on the same box before it). What is left there is the compiled `tile_lsq` (~20 s) and `brick_build`
+(~15 s), the normal map's shading frames (`materials.facing_normals`, ~11 s, numpy) and the coarse tile levels'
+scatter (`_tiles_from_finer`, a few seconds). The apron is 20x faster.

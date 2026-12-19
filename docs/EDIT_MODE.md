@@ -88,6 +88,11 @@ exact to the smoothed surface, box-modelled as in Blender.
 - **Convert to Cage** on a field with no primitive in it (palette or agent `field_to_cage`): F6 remeshes it to
   quads and fits a cage to it. **Import Cage (OBJ)** (`field_cage_import`) brings a low-poly mesh in as a cage; OBJ groups name
   its faces.
+- **Export Textured Mesh** (File > Export > Textured Mesh, or agent `field_export`) writes the displayed field as
+  clean quads with UVs (the F6 remesher) and its surface tiles baked to maps: base colour + opacity, ORM, a
+  tangent-space normal map, emission, coat weight and a 16-bit height map, as one glTF 2.0 (KHR_materials_*), a
+  USD file (UsdPreviewSurface plus the OpenPBR shader) and an OpenPBR MaterialX file side by side
+  (`unified/texture_export.py`). A field without tiles exports its shape and the material's constants.
 - **Import Textured Prop** (File menu, palette or agent `field_import`) brings a glTF or GLB in as a **Field Import**
   node: its shape is the exact distance to its triangles, its base colour, roughness + metal, occlusion and normal
   maps become surface tiles that Rendered shades with (also when the prop is moved or joined to other imports; a cut
@@ -120,7 +125,7 @@ text never drops under 12 px at any UI scale.
 
 The same ops, through the `edit` group: `field_pick`, `field_select`, `field_features`, `field_measure`,
 `field_edit_op`, `field_edit_ops`, `field_edit_set`, `field_edit_repair`, `field_edit_key`, `field_edit_expand`,
-`field_edit_collapse`, `field_to_cage`, `field_cage_import`, `field_import`.
+`field_edit_collapse`, `field_to_cage`, `field_cage_import`, `field_import`, `field_export`.
 
 ```
 field_edit_op(node="hull", op="inset", target="hull.+z", value=0.0, thickness=0.006)   # makes hull_edit

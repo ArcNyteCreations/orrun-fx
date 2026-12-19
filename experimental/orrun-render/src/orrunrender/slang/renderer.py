@@ -37,8 +37,10 @@ STORE_DT = np.dtype([("cell", "<f4"), ("base", "<i4"), ("levels", "<i4"), ("top_
 INST_DT = np.dtype([("store", "<i4"), ("mat", "<i4"), ("nax", "<i4"), ("eps", "<f4"), ("r", "<i4", 4),
                     ("t0", "<i4", 4), ("w2o", "<f4", (3, 4)), ("fx", "<i4", 4)])
 PMAT_DT = np.dtype([(k, "<f4") for k in ("metallic", "roughness", "ior", "spec_level", "transmission", "coat_w",
-                                         "coat_rough", "coat_ior", "sheen_w", "sheen_rough", "thin", "pad1")])
-assert STORE_DT.itemsize == 64 and INST_DT.itemsize == 112 and PMAT_DT.itemsize == 48
+                                         "coat_rough", "coat_ior", "sheen_w", "sheen_rough", "thin", "diff_rough",
+                                         "aniso", "coat_aniso", "coat_dark", "tf_w", "tf_thick", "tf_ior", "disp_vd",
+                                         "ax_x", "ax_y", "ax_z", "opbr", "opacity")])
+assert STORE_DT.itemsize == 64 and INST_DT.itemsize == 112 and PMAT_DT.itemsize == 96
 
 
 def shader_cache_dir() -> Path | None:
@@ -104,6 +106,7 @@ def _aabb_blas(device, lo: np.ndarray, hi: np.ndarray):
 
 
 MASK_PLAIN, MASK_SHELL = 0x01, 0x02  # field.slang: instances placed by matrix / carried by a shell (FR9)
+TRI_ID = 0xFFFFF  # TLAS entries of the mesh / lamp triangle BLASes (world space, never a field instance)
 
 
 def _tlas(device, blases, mats, mask=0xFF):
@@ -123,7 +126,7 @@ def _tlas_entries(device, entries, mats):
     """TLAS of (instance, level, blas, mask) entries; the instance id carries instance | level << 20."""
     il = device.create_acceleration_structure_instance_list(max(len(entries), 1))
     for j, (k, lvl, blas, mask) in enumerate(entries):
-        il.write(j, tlas_instance(mats[k], k, lvl, blas, mask))
+        il.write(j, tlas_instance(mats[k] if k != TRI_ID else np.eye(4)[:3], k, lvl, blas, mask))
     d = spy.AccelerationStructureBuildDesc({"inputs": [il.build_input_instances()]})
     d.flags = spy.AccelerationStructureBuildFlags.prefer_fast_trace
     return _build(device, d, spy.AccelerationStructureKind.top_level), il
@@ -206,6 +209,41 @@ class RenderStats:
         return self.samples / self.seconds if self.seconds > 0 else 0.0
 
 
+def _thin(m) -> bool:
+    """A thin-walled transmissive Principled material (OpenPBR thin_walled: a glass pane)."""
+    b = m.bsdf
+    return b is not None and bool(b.thin_walled) and b.transmission_weight > 0
+
+
+def core_scene(scene):
+    """``scene`` cut to what the real-time core draws, for the moving view of a whole shot: volumes and splats
+    left out, hero instances drawn as plain ones, field surfaces that glow drawn unlit. Returns (scene, notes):
+    the notes name what was cut (film mode draws all of it). The scene itself is not changed."""
+    import copy
+    from dataclasses import replace
+
+    sc = copy.copy(scene)
+    notes = []
+    if sc.volumes:
+        sc.volumes = []
+        notes.append("smoke and fire: in the still view's film preview only")
+    if sc.gaussians is not None and len(sc.gaussians):
+        sc.gaussians = None
+        notes.append("splats: not drawn (import/export only)")
+    if any(int(getattr(f, "priority", 0)) > 0 for f in sc.fields):
+        sc.fields = [replace(f, priority=0) if int(getattr(f, "priority", 0)) > 0 else f for f in sc.fields]
+        notes.append("hero instances: drawn plain while the view moves")
+    glow = {f.material for f in sc.fields if sc.materials[f.material].is_emissive}
+    if glow:
+        # unlit copies: a glowing material that meshes share stays lit on the meshes
+        unlit = {m: len(sc.materials) + i for i, m in enumerate(sorted(glow))}
+        mats = list(sc.materials) + [replace(sc.materials[m], emission=(0.0, 0.0, 0.0)) for m in sorted(glow)]
+        sc.materials = mats
+        sc.fields = [replace(f, material=unlit[f.material]) if f.material in unlit else f for f in sc.fields]
+        notes.append("glowing field surfaces: unlit while the view moves")
+    return sc, notes
+
+
 class SlangRenderer:
     """``api``: "vulkan" or "d3d12". Accepts scenes of field instances, materials (Lambert or Principled, no
     emission or subsurface), one optional sun and the constant environment."""
@@ -227,6 +265,9 @@ class SlangRenderer:
         from orrunrender.lights import SOBOL_DIRECTIONS
 
         self._check(scene)
+        if not hasattr(self, "_geo"):  # FilmRenderer converted its scene already
+            self._geo = scene.with_lamp_geometry()  # point/spot/area lamps as one-sided emissive meshes
+            scene = self._geo.scene
         if textures not in ("full", "neural", "auto"):
             raise ValueError(f"textures={textures!r}: one of full, neural, auto")
         if textures == "neural" and not self._ntc_allowed():
@@ -438,16 +479,21 @@ class SlangRenderer:
         alb = np.zeros((len(ms), 4), np.float32)
         alb[:, :3] = [m.albedo for m in ms]
         pidx = np.full(len(ms), -1, np.int32)
-        pms = []
+        pms, opac = [], []
         for i, m in enumerate(ms):
             if m.bsdf is not None:
                 pidx[i] = len(pms)
                 pms.append(m.bsdf)
+                opac.append(float(getattr(m, "opacity", 1.0)))
         pm = np.zeros(max(len(pms), 1), PMAT_DT)
+        pm["opacity"] = 1.0
         for i, b in enumerate(pms):
+            pm[i]["opacity"] = opac[i]
             for k, v in zip(PMAT_DT.names[:10], b.scalars()):
                 pm[i][k] = v
             pm[i]["thin"] = float(getattr(b, "thin_walled", False))
+            for k, v in zip(PMAT_DT.names[11:23], b.extra()):
+                pm[i][k] = v
         tints = {}
         for name, key in (("g_p_spec", "specular_tint"), ("g_p_coat", "coat_tint"), ("g_p_sheen", "sheen_tint")):
             t = np.array([getattr(b, key) for b in pms] or [(1.0, 1.0, 1.0)], np.float64)
@@ -461,6 +507,10 @@ class SlangRenderer:
         arrays.update(st_arr)
         arrays.update(self._shell_arrays(scene))
         self._extra(scene, arrays, stores)
+        sky = getattr(scene, "sky", None)  # the world (res.slang sky_rgb): a gradient, or the constant environment
+        if getattr(scene, "env_map", None) is not None:
+            sky = None  # an HDRI: only film mode samples it; this core sees its average (scene.environment)
+        arrays["g_sky"] = sky.rows() if sky is not None else np.zeros((4, 4), np.float32)
         self.timings["pack_s"] = time.perf_counter() - t0
         self.nbytes = int(sum(a.nbytes for a in arrays.values()))
         self.np_store = arrays["g_store"]
@@ -489,8 +539,8 @@ class SlangRenderer:
                       "g_ao": 1 if field_ao else 0,
                       "g_filt": G.FILTERS[field_filter or G.FILTER],
                       "g_mm_unit": 1.0e-3 / float(getattr(scene, "unit_scale", 1.0)), "g_px_angle": 0.0,
-                      "g_n_hero": 0, "g_n_inst": len(scene.fields), "g_use_passes": 0,
-                      "g_thin": 0}
+                      "g_n_hero": 0, "g_n_inst": len(scene.fields), "g_use_passes": 0, "g_use_guides": 0,
+                      "g_thin": int(any(_thin(scene.materials[me.material]) for me in scene.meshes))}  # glass panes
         self.flags.update(getattr(self, "_flags", {}))
         self.accum = dev.create_buffer(usage=BUF, element_count=self.width * self.height, struct_size=16)
         self.clear()
@@ -540,21 +590,27 @@ class SlangRenderer:
 
     def _check(self, scene) -> None:
         """Refuse what this core can't render (FilmRenderer takes full scenes)."""
-        if scene.meshes or (scene.gaussians is not None and len(scene.gaussians)):
-            raise ValueError("the Slang FR1 core renders field instances only (meshes: orrunrender.slang.FilmRenderer)")
-        if any(la.kind != "sun" for la in scene.lamps):
-            raise ValueError("the Slang FR1 core has the sun only (lamps: orrunrender.slang.FilmRenderer)")
-        for m in scene.materials:
-            if m.is_emissive or m.subsurface > 0 or m.skin is not None:
-                raise ValueError("the Slang FR1 core has no emissive or subsurface materials (FilmRenderer has)")
+        if scene.gaussians is not None and len(scene.gaussians):
+            raise ValueError("the Slang core renders no splats (splats are import/export only)")
+        for f in scene.fields:
+            if scene.materials[f.material].is_emissive:
+                raise ValueError(f"field {f.name}: field surfaces can't be lights yet; use a mesh or a lamp")
+
         if scene.volumes or any(int(getattr(f, "priority", 0)) > 0 for f in scene.fields):
             raise ValueError("the Slang FR1 core has no volumes or hero instances (FilmRenderer has)")
 
     def _extra(self, scene, arrays: dict, stores: dict) -> None:
-        """Hook: more scene arrays (FilmRenderer). The base binds the film block's empty defaults."""
-        from .film import empty_arrays
+        """Hook: more scene arrays (FilmRenderer). The base binds the film block's defaults plus the triangles,
+        lights and lamps (film.light_arrays: mesh hits, light-tree NEE and lamp crossings in pt.slang)."""
+        from .film import empty_arrays, light_arrays
 
-        arrays.update(empty_arrays())
+        a = empty_arrays()
+        light_arrays(self, scene, self._geo, a)
+        if self.has_sss and scene.fields:  # skin tiles (FR6 float channels) for per-surface skin
+            from .film import FilmRenderer
+
+            FilmRenderer._fields_fr6(self, scene, a, stores, float(getattr(scene, "unit_scale", 1.0)))  # noqa: SLF001
+        arrays.update(a)
 
     def _accel(self, scene, st_boxes, stores, mats, lv_boxes) -> None:
         """BLAS per store (procedural brick boxes) and per uploaded coarse level, TLAS over the field instances.
@@ -582,6 +638,15 @@ class SlangRenderer:
             for lvl in range(1, 9):
                 if (si, lvl) in lv_blas:
                     entries.append((k, lvl, lv_blas[(si, lvl)], 1 << min(1 + lvl, 7)))
+        # mesh triangles (opaque: field_plain commits them) and lamp triangles (non-opaque: noted, never committed)
+        from .film import _tri_blas
+
+        verts, tris = self._tri
+        for lo_t, hi_t, opaque in ((0, self.lamp_base, True), (self.lamp_base, len(tris), False)):
+            if hi_t > lo_t:
+                b, bufs = _tri_blas(dev, verts, tris[lo_t:hi_t], opaque=opaque)
+                entries.append((TRI_ID, 0, b, MASK_PLAIN))
+                self.keep += [b] + bufs
         if entries:
             self.tlas, il = _tlas_entries(dev, entries, mats)
         else:  # strands only: a masked-off dummy instance keeps the binding valid
@@ -772,11 +837,14 @@ class SlangRenderer:
             "sun_dir": spy.float4(0.0, 0.0, 1.0, 1.0), "sun_rgb": spy.float4(0.0, 0.0, 0.0, 0.0),
             "width": self.width, "height": self.height, "max_bounces": int(sc.max_bounces), "sample0": int(sample0),
             "n_samples": int(n), "seed": int(seed), "sun_on": 0, "p_sun": 1.0,
+            "prev_pos": spy.float4(0.0, 0.0, 0.0, 1.0), "prev_right": spy.float4(0.0, 0.0, 0.0, 0.0),
+            "prev_up": spy.float4(0.0, 0.0, 0.0, 0.0), "prev_fwd": spy.float4(0.0, 0.0, 0.0, 0.0), "has_prev": 0,
         }
         if sun is not None:
             f["sun_dir"] = spy.float4(*map(float, sun["dir"]), float(sun["cos"]))
             f["sun_rgb"] = spy.float4(*map(float, sun["rgb"]), float(sun["pdf"]))
             f["sun_on"] = 1
+            f["p_sun"] = 0.5 if getattr(self, "n_lights", 0) > 0 else 1.0  # as film mode's LampInfo.p_sun
         return f
 
     def _fill(self, cur) -> None:
@@ -873,8 +941,14 @@ def shared_device(api: str | None = None) -> tuple[str, spy.Device]:
         if not b.usable:
             raise RuntimeError(f"no GPU device for the Slang renderer: {b.reason}")
         luid = b.luid
+    cache = shader_cache_dir()  # compiled programs kept between runs: a session's first Rendered needn't compile
+    if cache is not None:
+        try:
+            cache.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            cache = None
     try:
-        _DEVICES[a] = make_device(a, luid=luid)
+        _DEVICES[a] = make_device(a, luid=luid, cache=cache)
     except Exception as e:  # noqa: BLE001
         raise RuntimeError(f"no GPU device for {a}: {e}") from e
     return a, _DEVICES[a]

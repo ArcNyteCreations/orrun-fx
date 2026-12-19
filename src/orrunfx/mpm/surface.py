@@ -235,3 +235,35 @@ class ParticleSurface:
                 self._ca, self._cb = self._cb, self._ca
         store.levels = built[::-1]
         return store
+
+
+class _Points:
+    """What ParticleSurface reads of an MpmCore (device, replay, the "x" buffer, n), for plain points."""
+
+    def __init__(self, points: np.ndarray, dev=None):
+        from ..simkit import device as simdev
+        from ..simkit.vkreplay import Replay
+
+        self.dev = dev if dev is not None else simdev.sim_device()
+        self.rp = Replay(self.dev)
+        p = np.ascontiguousarray(points, np.float32).reshape(-1, 3)
+        self.n = len(p)
+        self.bufs = {"x": buffer(self.dev, max(12 * self.n, 16))}
+        if self.n:
+            self.bufs["x"].copy_from_numpy(p.view(np.uint8).ravel())
+        self._p = p
+
+    def read(self, name: str) -> np.ndarray:
+        return self._p.copy()
+
+
+def points_store(points: np.ndarray, spacing: float, name: str = "", aniso: bool = True, dev=None):
+    """The surface of a particle liquid (or any particle set), ``spacing`` apart, as a brick store: the same
+    Zhu and Bridson surface on the sims' GPU as an MPM body's (``ParticleSurface``), over plain points (the SPH
+    fluid's positions from a frame). None for no points."""
+    p = np.asarray(points, np.float32).reshape(-1, 3)
+    if not len(p):
+        return None
+    pad = 4.0 * spacing
+    surf = ParticleSurface(_Points(p, dev), p.min(0) - pad, p.max(0) + pad, float(spacing), aniso=aniso)
+    return surf.store(name, x=p)

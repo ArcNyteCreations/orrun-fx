@@ -63,6 +63,16 @@ RECIPE = {
     "relief": ("bc5", (0.1 / 255, 0.8 / 255), (0.0, 0.2), "microrelief furrow depth mm (0-0.1), cell size mm (0.2-1)"),
 }
 SHADED.update(dict.fromkeys(RECIPE, "recipe"))
+# OpenPBR inputs the base tiles don't carry, as physical floats (bc6h is unsigned: a negative height needs f16).
+# emission: OpenPBR emission_color * emission_luminance / 683 (openpbr.NITS_PER_UNIT), linear Rec.709, the units of
+# a Material's emission. openpbr_mask: geometry_opacity 0..1, coat_weight 0..1 (the material's coat is scaled by it),
+# height in mm along the normal (exported as a displacement map; shaded through the normal tiles it is baked into).
+PHYSICAL = {"emission": ("emission_r", "emission_g", "emission_b"),
+            "openpbr_mask": ("opacity", "coat_weight", "height_mm"),
+            # paint's marks (orrunfx.paint): the highlight's tangent as a doubled angle times OpenPBR
+            # specular_roughness_anisotropy, in the facing's in-tile axes (signed: f16, not bc6h)
+            "aniso": ("cos2a_anisotropy", "sin2a_anisotropy", "unused")}
+SHADED.update(dict.fromkeys(PHYSICAL, "physical"))
 NORMALS = ("normal", "normal-axis")  # normal tile encodings: the facing frame (FR2), or the facing's axes (FR3)
 _POP = np.array([bin(i).count("1") for i in range(64)], np.int64)
 
@@ -93,8 +103,10 @@ class TileChannel:
             raise ValueError(f"tile channel {self.name}: unknown codec {self.codec!r}")
         if self.encoding == "skin" and self.codec not in ("bc6h", "f16"):
             raise ValueError(f"tile channel {self.name}: skin tiles are bc6h or f16, not {self.codec}")
-        if self.codec in FLOAT_CODECS and self.encoding not in ("skin", "recipe"):
-            raise ValueError(f"tile channel {self.name}: float codecs go with the skin or recipe encoding")
+        if self.encoding == "physical" and self.codec not in ("bc6h", "f16"):
+            raise ValueError(f"tile channel {self.name}: physical tiles are bc6h or f16, not {self.codec}")
+        if self.codec in FLOAT_CODECS and self.encoding not in ("skin", "recipe", "physical"):
+            raise ValueError(f"tile channel {self.name}: float codecs go with the skin, recipe or physical encoding")
         if self.encoding == "recipe" and self.name in RECIPE and RECIPE[self.name][0] == "r32f" and self.codec != "r32f":
             # a continuous phase in cycles: 8-bit raw texels would keep whole cycles only (no ridges)
             raise ValueError(f"tile channel {self.name}: recipe codec is r32f, not {self.codec}")
@@ -486,6 +498,8 @@ def read(bs: BrickSet, name: str, p: np.ndarray, n: np.ndarray, seam: float = 1.
     elif ch.encoding == "recipe":  # FR6: stored * scale + offset
         sc, of = np.asarray(ch.scale, np.float64), np.asarray(ch.offset, np.float64)
         v0, v1 = v0 * sc + of, v1 * sc + of
+    elif ch.encoding == "physical":  # OpenPBR extras: the physical numbers as stored (height may be negative)
+        pass
     elif ch.encoding == "normal-axis":
         v0, v1 = axis_frame(v0, f0), axis_frame(v1, f1)
     else:
@@ -606,6 +620,28 @@ def fit_tiles(keys: np.ndarray, local_uv: np.ndarray, values: np.ndarray, r: int
     return np.clip(x, lo, hi).reshape(nt, r2, c)
 
 
+def height_normals(bs: BrickSet, p: np.ndarray, n: np.ndarray, mm_unit: float, eps: float | None = None,
+                   level: int = 0) -> np.ndarray:
+    """Unit normals at local surface points ``p`` (unit normals ``n``) bent by the height in the store's
+    ``openpbr_mask`` tiles (z, mm along the normal): n - grad h, the gradient by central differences along the
+    facing frame, ``eps`` (default half a texel) apart. ``mm_unit``: millimetres a scene unit. Bake the result
+    into the ``normal`` channel; the height stays in its tiles for export (a displacement map)."""
+    p = np.asarray(p, np.float64).reshape(-1, 3)
+    n = np.asarray(n, np.float64).reshape(-1, 3)
+    if eps is None:
+        eps = 0.5 * BRICK * bs.cell_at(level) / bs.channels["openpbr_mask"].r
+    t, b = facing_frame(n, facing_of(n))
+
+    def h(q):
+        v = read(bs, "openpbr_mask", q, n, level=level)[:, 2] / mm_unit
+        return np.nan_to_num(v)
+
+    gt = (h(p + eps * t) - h(p - eps * t)) / (2 * eps)
+    gb = (h(p + eps * b) - h(p - eps * b)) / (2 * eps)
+    out = n - gt[:, None] * t - gb[:, None] * b
+    return out / np.linalg.norm(out, axis=1, keepdims=True)
+
+
 def bake(bs: BrickSet, ch: TileChannel, fn, points: np.ndarray, normals: np.ndarray, overlap: float = 1.0,
          level: int = 0, fit_for: str = "clamped") -> dict:
     """Bake channel ``ch`` (codec raw; FR6 skin: f16 or bc6h) at ``level`` from ``fn(points, normals) -> values`` on
@@ -679,7 +715,7 @@ def bake(bs: BrickSet, ch: TileChannel, fn, points: np.ndarray, normals: np.ndar
     tex = np.empty((lv.ntiles, ch.r * ch.r, ch.width), np.float32)
     tex[:] = np.asarray(ch.default, np.float32)[:ch.width]
     hi = np.inf if flt else 255.0
-    lo = -np.inf if ch.codec == "r32f" else 0.0
+    lo = -np.inf if ch.codec == "r32f" or (ch.encoding == "physical" and ch.codec == "f16") else 0.0
     if fit_for == "clamped":
         uniq, inv = np.unique(ti, return_inverse=True)
         img = fit_tiles(inv, uv, V, ch.r, hi=hi, lo=lo)

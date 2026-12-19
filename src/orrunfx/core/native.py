@@ -2,7 +2,9 @@
 """The compiled core (Rust, native/orrunfx-core) with a numpy twin for every kernel.
 
 Orrun FX uses the compiled kernels when the ``orrunfx_core`` wheel is installed and the numpy twins when it
-is not, so the app and the tests work either way. ``ORRUNFX_NATIVE=0`` forces the twins. Each twin does the
+is not, so the app and the tests work either way. ``ORRUNFX_NATIVE=0`` forces the twins. CI and render jobs set
+``ORRUNFX_REQUIRE_NATIVE=1``: a missing wheel is then an ImportError, never a silent (and 10x slower) fallback; only
+an explicit ``ORRUNFX_NATIVE=0`` still gets the twins. Each twin does the
 same operations in the same order as its kernel, so both give the same bits (tests/core/test_native.py).
 docs/NATIVE_CORE.md explains when a loop belongs here.
 """
@@ -19,8 +21,13 @@ try:
     if os.environ.get("ORRUNFX_NATIVE", "1") == "0":
         raise ImportError("ORRUNFX_NATIVE=0")
     import orrunfx_core as _core
-except ImportError:
+except ImportError as _err:
     _core = None
+    if os.environ.get("ORRUNFX_REQUIRE_NATIVE") == "1" and os.environ.get("ORRUNFX_NATIVE", "1") != "0":
+        raise ImportError(
+            "ORRUNFX_REQUIRE_NATIVE=1 but the compiled core (orrunfx_core) is not installed; build it with "
+            "`maturin develop -m native/orrunfx-core/Cargo.toml --release` or set ORRUNFX_NATIVE=0 to run the numpy twins"
+        ) from _err
 
 
 def available() -> bool:
@@ -669,6 +676,15 @@ TWINS: dict[str, tuple[str, str]] = {
     # brick generations and edits (docs/BRICK_EDITS.md): pages, dirty lists, hashes and byte counts
     "BrickGen": ("orrunfx.unified.gen.BrickGen", BIT_EXACT),
     "tile_lsq": ("orrunfx.unified.colour_quality.lsq", CLOSE),
+    # the rest of the tile bake (brick core phase 4): the twins sum in the same fixed order (same bits)
+    "tile_raster": ("orrunfx.unified.colour_quality.raster", BIT_EXACT),
+    "tile_fit_prep": ("orrunfx.unified.colour_quality.Tiles", BIT_EXACT),
+    "brick_rows": ("orrunfx.unified.bricks.Level", BIT_EXACT),
+    "tile_dilate": ("orrunfx.unified.colour._dilate", BIT_EXACT),
+    "bc7_encode": ("orrunfx.unified.blocks.bc7_encode", BIT_EXACT),
+    "bc7_decode": ("orrunfx.unified.blocks.bc7_decode", BIT_EXACT),
+    "bc4_encode": ("orrunfx.unified.blocks.bc4_encode", BIT_EXACT),
+    "bc4_decode": ("orrunfx.unified.blocks.bc4_decode", BIT_EXACT),
     # mesh closest points and rays (skin, prop baking, hair growth; replaced Warp's wp.Mesh): same answers up to
     # which of two equally near triangles is picked and the last bits of the barycentrics
     "MeshBvh": ("orrunfx.unified.meshquery.MeshQuery", CLOSE),

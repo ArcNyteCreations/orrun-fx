@@ -34,6 +34,8 @@ TEXT, TEXT_DIM = "#e6e6e6", "#a6a6a6"
 RIGID, FLUID, ACTIVE, ERROR, OK = "#c9a7ff", "#4cc2ff", "#ffa028", "#ff8f9f", "#3ddc97"
 CLOTH = ("#f2b880", "#8fd694", "#f28fb1", "#a0c4ff", "#ffd166", "#b5a1e0")  # one per cloth object, in order
 HARDWARE, COLLIDER, SKIN = "#cfd6dc", "#7d8590", "#d9a38a"
+MODEL = "#b8bec6"  # field models and brick objects: clay grey, so form reads first
+MAX_SURFELS = 400_000  # surface cells drawn per picture (more are thinned evenly)
 
 
 def ensure_qt():
@@ -197,7 +199,7 @@ def gather(engine) -> dict:
                                      _euler(h.rotation), HARDWARE))  # fmt: skip
     posed = set()
     try:  # characters, posed at this frame (the shared core's skin, or an imported package's body)
-        from ..app.character_view import gather as characters
+        from ..core.character_view import gather as characters
 
         for name, c in characters(engine).items():
             if c.get("mesh") is not None and len(c["mesh"]["triangles"]):
@@ -206,11 +208,92 @@ def gather(engine) -> dict:
                 posed.add(name)
     except Exception as e:  # noqa: BLE001
         out["warnings"].append(f"characters not drawn: {type(e).__name__}: {e}")
+    out["models"] = []
+    try:  # field models (the displayed node) and brick objects: surface cells, as the viewport traces them
+        _models(engine, out)
+    except Exception as e:  # noqa: BLE001
+        out["warnings"].append(f"models not drawn: {type(e).__name__}: {e}")
     for m in getattr(scene, "mesh_colliders", []):
         if m.name not in posed and m.points and m.triangles:
             out["colliders"].append((m.name, np.asarray(m.points, float) + np.asarray(m.position, float),
                                      np.asarray(m.triangles, int), COLLIDER))  # fmt: skip
     return out
+
+
+def _models(engine, out: dict) -> None:
+    """Brick objects and the node with the display flag, as surface cells (points, normals, cell size) or, for a
+    polygon node, triangles. Code mode's agents model with fields and bricks; they must see them headless too."""
+    from ..unified import views
+    from ..unified.gen import to_store
+
+    for b in getattr(engine.scene, "bricks", []):
+        st = views._resolved(to_store(engine.brick_gen(b["name"])))
+        if not st.levels:
+            continue
+        lv = 0
+        while lv + 1 < len(st.levels) and len(st.levels[lv]) * 64 > MAX_SURFELS:  # ~64 surface cells per brick
+            lv += 1
+        sv = views.surface(st, lv)
+        if len(sv.P):
+            out["models"].append((b["name"], np.asarray(sv.P, float), np.asarray(sv.N, float), float(sv.cell)))
+    graph = engine.scene.graph or {"nodes": {}}
+    shown = graph.get("display")
+    for k in [shown] if shown in graph["nodes"] else []:
+        geo = engine.geometry(k)
+        tris, _ = geo.triangles()  # (point indices per triangle, owning polygon)
+        if len(tris):
+            out["cloth"].append((k, np.asarray(geo.P, float), np.asarray(tris, int), MODEL))
+        elif geo.has_attrib("point", "N"):  # a field node: one point per surface cell of its quick store
+            P = np.asarray(geo.P, float)
+            from ..core.field_nodes import PREVIEW_RESOLUTION
+
+            cell = float(np.max(np.ptp(P, 0))) / PREVIEW_RESOLUTION if len(P) else 0.01
+            out["models"].append((k, P, np.asarray(geo.attrib("point", "N"), float), cell))
+
+
+def _draw_models(p, cam, models, shading: str, w: int, h: int) -> None:
+    """Surface cells as small shaded squares, nearest wins (a z-buffer in numpy), drawn under boxes and labels."""
+    from PySide6.QtGui import QColor, QImage
+
+    total = sum(len(m[1]) for m in models)
+    if not total:
+        return
+    zbuf = np.full(h * w, np.inf)
+    rgb = np.zeros((h * w, 3), np.float64)
+    base = np.array(QColor(MODEL).getRgbF()[:3])
+    for _name, P, N, cell in models:
+        if len(P) > MAX_SURFELS:
+            sel = np.linspace(0, len(P) - 1, MAX_SURFELS).astype(int)
+            P, N, cell = P[sel], N[sel], cell * (len(P) / MAX_SURFELS) ** 0.5
+        nn = N / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-12)
+        facing = (nn @ cam.f) < 0.05  # back-facing cells are hidden by the front ones anyway
+        P, nn = P[facing], nn[facing]
+        xy, z = cam.project(P)
+        ok = z > 0.01
+        xy, z, nn = xy[ok], z[ok], nn[ok]
+        sh = np.minimum(_shade(cam, nn, 0.3, 1.0, shading), 1.2)
+        r = np.clip(np.ceil(0.75 * cell * cam.s / z), 1, 6).astype(int)
+        for rr in np.unique(r):
+            m = r == rr
+            for dx in range(-int(rr) + 1, int(rr)):
+                for dy in range(-int(rr) + 1, int(rr)):
+                    x = np.round(xy[m, 0]).astype(int) + dx
+                    y = np.round(xy[m, 1]).astype(int) + dy
+                    inside = (x >= 0) & (x < w) & (y >= 0) & (y < h)
+                    idx = y[inside] * w + x[inside]
+                    zz, ss = z[m][inside], sh[m][inside]
+                    order = np.argsort(-zz)  # far first, so the nearest write lands last
+                    idx, zz, ss = idx[order], zz[order], ss[order]
+                    near = zz < zbuf[idx]
+                    idx, zz, ss = idx[near], zz[near], ss[near]
+                    zbuf[idx] = zz
+                    rgb[idx] = np.clip(base[None] * ss[:, None], 0, 1)
+    hit = np.isfinite(zbuf)
+    rgba = np.zeros((h * w, 4), np.uint8)
+    rgba[hit, :3] = (rgb[hit] * 255).astype(np.uint8)
+    rgba[hit, 3] = 255
+    img = QImage(rgba.tobytes(), w, h, 4 * w, QImage.Format_RGBA8888)
+    p.drawImage(0, 0, img)
 
 
 def _bounds(scene, g) -> tuple[np.ndarray, np.ndarray]:
@@ -223,7 +306,7 @@ def _bounds(scene, g) -> tuple[np.ndarray, np.ndarray]:
         pts += [g["particles"].min(0), g["particles"].max(0)]
     for _, lo, hi in g["fluid_blocks"]:
         pts += [lo, hi]
-    for _, p, _t, _c in g["cloth"] + g["colliders"]:
+    for _, p, _t, _c in g["cloth"] + g["colliders"] + g.get("models", []):
         if len(p):
             pts += [p.min(0), p.max(0)]
     if not pts:
@@ -312,6 +395,7 @@ def render_scene(engine, view: str = "persp", width: int = 1024, height: int | N
             if np.linalg.norm((a + b) / 2 - cam.eye) > np.linalg.norm(centre - cam.eye):
                 line(a, b, "#5a5a5a", 1.2)
 
+    _draw_models(p, cam, g.get("models", []), shading, w, h)
     items = []  # (depth, polygon points, fill QColor, outline QColor | None) drawn back to front
     for name, half, pos, R, colour in g["boxes"]:
         world = (_CORNERS * half) @ R.T + pos
@@ -395,6 +479,9 @@ def render_scene(engine, view: str = "persp", width: int = 1024, height: int | N
                 named.append((name, pts[np.argmax(pts[:, 2])]))
         for name, flo, fhi in g["fluid_blocks"]:
             named.append((name, (flo + fhi) / 2))
+        for name, pts, _n, _c in g.get("models", []):
+            if len(pts):
+                named.append((name, pts[np.argmax(pts[:, 2])]))
         if parts is not None and len(parts) and scene.fluids:
             named.append((scene.fluids[0].name, parts[np.argmax(parts[:, 2])]))
         placed: list[QRectF] = []
@@ -434,14 +521,17 @@ def render_scene(engine, view: str = "persp", width: int = 1024, height: int | N
         counts.append(f"{len(parts):,} fluid particles")
     elif scene.fluids:
         counts.append(f"{len(scene.fluids)} fluid (not built)")
-    n_cloth = sum(1 for *_x, colour in g["cloth"] if colour != SKIN)
-    n_char = len(g["cloth"]) - n_cloth
+    n_cloth = sum(1 for *_x, colour in g["cloth"] if colour not in (SKIN, MODEL))
+    n_char = sum(1 for *_x, colour in g["cloth"] if colour == SKIN)
+    shown = [m[0] for m in g.get("models", [])] + [c[0] for c in g["cloth"] if c[3] == MODEL]
     if n_char:
         counts.append(f"{n_char} character{'s' if n_char > 1 else ''}")
     if n_cloth:
         counts.append(f"{n_cloth} cloth")
     elif scene.garments or scene.straps:
         counts.append(f"{len(scene.garments) + len(scene.straps)} cloth (not built)")
+    if shown:
+        counts.append(f"{len(shown)} model{'s' if len(shown) > 1 else ''} ({', '.join(shown[:4])})")
     head = (title + " · " if title else "") + f"frame {frame} · {t:.2f} s · {view} view"
     caption = head + (" · " + ", ".join(counts) if counts else "") + f" · grid {step:g} m"
     p.setPen(Qt.NoPen)

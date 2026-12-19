@@ -59,9 +59,13 @@ GROUPS: dict[str, tuple[str, ...]] = {
                "field_panel_line", "field_torch", "field_melt_report", "field_jet", "field_acid",
                "field_pour", "field_heat_from_sim", "field_harden_from_sim", "field_collider", "field_grow"),
     "bricks": ("bricks_from_field", "brick_edit", "brick_stroke", "brick_info", "list_bricks", "remove_bricks"),
+    "paint": ("paint_layers", "paint_add_layer", "paint_set_layer", "paint_remove_layer", "paint_add_mask",
+              "paint_smart_material", "paint_stroke", "paint_project_image"),
+    "compose": ("describe_composition", "add_sublayer", "remove_sublayer", "add_reference", "set_reference",
+                "remove_reference", "set_brick_frames", "bake_brick_frames", "export_usd_layers"),
     "edit": ("field_pick", "field_select", "field_features", "field_edit_op", "field_edit_ops", "field_edit_set",
              "field_edit_repair", "field_edit_key", "field_edit_expand", "field_edit_collapse", "field_measure",
-             "field_to_cage", "field_cage_import", "field_import"),
+             "field_to_cage", "field_cage_import", "field_import", "field_export"),
     "sculpt": ("sculpt_stroke", "sculpt_layers", "sculpt_layer_add", "sculpt_layer_set", "sculpt_body"),
     "rig": ("rig_add", "rig_body", "rig_joint", "rig_joint_set", "rig_joint_remove", "rig_snap", "rig_pose_set",
             "rig_key", "rig_clear", "rig_mode", "rig_rocks", "rig_report", "rig_export", "rig_medial", "rig_bone",
@@ -71,7 +75,9 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "cache": ("start_recording", "bake", "export_cache"),
     "gas": ("list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence", "export_baked_gas"),
     "history": ("undo", "redo", "get_history"),
+    "code": ("search_api", "api_docs", "run_script"),  # code mode: find commands, run a script as one undo step
     "images": ("dump_ui", "capture_view", "scene_image", "contact_sheet", "compare_images", "graph_image"),
+    "render": ("get_render_settings", "set_render_settings", "render_final"),
     "markers": ("add_marker", "remove_marker", "list_markers"),
     "sound": ("list_sound_materials", "object_modes", "render_sound", "panel_modes", "strike_panel", "crumple_sound"),
     "acoustics": ("acoustics_status", "acoustics_fetch_steam_audio", "acoustics_load", "acoustics_export_blend",
@@ -150,6 +156,18 @@ def _num(v: float) -> str:
 
 def _plain(v):
     return list(v) if isinstance(v, tuple) else v
+
+
+def code_guide() -> str:
+    return resources.files("orrunfx.agent").joinpath("code_mode.md").read_text(encoding="utf-8")
+
+
+def code_skill_md() -> str:
+    """The code-mode skill (orrunfx-mcp --code-mode): how to search the API and write scripts, with recipes.
+    No generated reference: search_api and api_docs serve it on demand."""
+    head = (f"---\nname: {NAME}-code-mode\ndescription: Drive orrun-fx by writing Python scripts against its command "
+            "API (search_api, api_docs, run_script). Use when the orrun-fx MCP server runs in code mode.\n---\n\n")
+    return head + code_guide().rstrip() + "\n"
 
 
 def skill_md() -> str:

@@ -9,7 +9,7 @@ struct ProbeArgs
     int n;
     float tmin;
     float tmax;
-    int pad;
+    int shadow;  // 1: the shadow query (any hit; kind != 0 = blocked), as transmittance
 };
 
 struct ProbeRes
@@ -28,7 +28,7 @@ void probe_main(uint3 tid: SV_DispatchThreadID)
 {
     int i = int(tid.y * 4096 + tid.x);
     if (i >= g_probe.n) return;
-    Hit h = scene_query(P.o[i].xyz, P.d[i].xyz, g_probe.tmin, g_probe.tmax, 0);
+    Hit h = scene_query(P.o[i].xyz, P.d[i].xyz, g_probe.tmin, g_probe.tmax, g_probe.shadow);
     P.hit[i] = float4(h.normal, h.t);
     P.inst[i] = int2(h.kind, h.prim);
 }

@@ -107,6 +107,13 @@ PRINCIPLED_FURNACE = {
     "plastic": Principled(roughness=0.4),
     "coat": Principled(roughness=0.5, coat_weight=1.0, coat_roughness=0.2),
     "sheen": Principled(roughness=0.7, sheen_weight=1.0, sheen_roughness=0.5),
+    # OpenPBR additions: each keeps the sky's energy on a white sphere
+    "aniso_metal": Principled(metallic=1.0, roughness=0.6, anisotropy=0.8, anisotropy_axis=(0.0, 0.0, 1.0)),
+    "aniso_glass": Principled(transmission_weight=1.0, roughness=0.4, anisotropy=0.6, anisotropy_axis=(1.0, 0.0, 1.0)),
+    "eon": Principled(specular_ior_level=0.0, diffuse_roughness=1.0),
+    "film_metal": Principled(metallic=1.0, roughness=0.3, thin_film_weight=1.0, thin_film_thickness=0.4,
+                             thin_film_ior=1.5),
+    "coat_dark": Principled(roughness=0.5, coat_weight=1.0, coat_roughness=0.3, coat_darkening=1.0, openpbr=True),
 }
 
 
@@ -212,10 +219,11 @@ def groom(width: int = 128, height: int = 128, strands: int = 20000, max_bounces
 
 
 def finger_macro(width: int = 192, height: int = 128, vellus: int = 3000, cell: float = 0.25e-3,
-                 seed: int = 4) -> Scene:
+                 seed: int = 4, melanin: float | None = None) -> Scene:
     """FR8/FR7 finger macro: the back of a finger (a field capsule 16 mm across, 0.25 mm cells, the hero cell the
     character plan picked) filling a frame about 2 cm wide, under a soft studio key from the upper left, with
-    ``vellus`` fine hairs (``strands.vellus``: 6 to 18 microns thick, 0.6 to 1.8 mm long) on its top half. Skin is a
+    ``vellus`` fine hairs (``strands.vellus``: 6 to 18 microns thick, 0.6 to 1.8 mm long) on its top half (``melanin``: their pigment, default
+    ``strands.vellus``'s). Skin is a
     plain diffuse surface until field subsurface lands (FR6)."""
     from ..strands import vellus as grow_vellus  # noqa: PLC0415
     from ..field import from_sdf  # noqa: PLC0415
@@ -235,7 +243,8 @@ def finger_macro(width: int = 192, height: int = 128, vellus: int = 3000, cell: 
     s.add_field("finger", bricks, skin)
     s.add_mesh("key", *quad((-0.04, -0.03, 0.05), (0.0, 0.02, 0.0), (0.02, 0.0, 0.01)), key)
     if vellus:
-        s.add_strands(grow_vellus(bricks, vellus, seed=seed, region=lambda p: (p[:, 2] > 0.003) & (np.abs(p[:, 0]) < 0.016)))
+        pig = {} if melanin is None else {"melanin": melanin}
+        s.add_strands(grow_vellus(bricks, vellus, seed=seed, **pig, region=lambda p: (p[:, 2] > 0.003) & (np.abs(p[:, 0]) < 0.016)))
     return s
 
 
@@ -542,3 +551,29 @@ def posed_finger(width: int = 128, height: int = 128, angle: float = 50.0, cell:
     sh.pose(bend(v, angle, 0.01))
     s.add_field("finger", bs, mat, shell=sh)
     return s, sh, v
+
+
+def live_lights(res: int = 40, sun: bool = True, height: int | None = None) -> Scene:
+    """Real-time core gate: a U0 field object on a mesh floor by a mesh wall, lit by a point lamp, a rectangle lamp,
+    an emissive mesh strip and (``sun``) the sun: field and mesh hits, emissive triangles, lamps and the light cache
+    together (tests/test_slang_rt_lights.py)."""
+    from .field import u0_bricks
+
+    s = Scene(camera=Camera(position=(1.6, -1.4, 1.0), target=(0.0, 0.0, 0.1), fov_deg=40.0, width=res,
+                            height=height or res), environment=(0.03, 0.035, 0.04), max_bounces=4)
+    s.materials = []
+    obj = s.add_material((0.7, 0.55, 0.4))
+    floor = s.add_material((0.5, 0.5, 0.5))
+    wall = s.add_material((0.6, 0.6, 0.65))
+    glow = s.add_material((0.0, 0.0, 0.0), emission=(3.0, 1.5, 0.5))
+    s.add_field("hard", u0_bricks("hard"), obj)
+    s.add_mesh("floor", *quad((-3, -3, -0.5), (6, 0, 0), (0, 6, 0)), floor)
+    s.add_mesh("wall", *quad((-3, 1.2, -0.5), (0, 0, 3), (6, 0, 0)), wall)
+    s.add_mesh("strip", *box((-1.2, 1.0, -0.5), (-1.0, 1.15, 1.0)), glow)
+    s.add_lamp("point", power=40.0, color=(1.0, 0.8, 0.6), position=(0.8, -0.6, 1.4), radius=0.05, name="point")
+    s.add_lamp("area", power=30.0, color=(0.6, 0.8, 1.0), position=(-0.8, -0.8, 1.6), size=(0.4, 0.4),
+               rotation=quat_shining((0.5, 0.5, -1.0)), name="rect")
+    if sun:
+        s.add_lamp("sun", power=1.0, rotation=tuple(quat_from_axis_angle([1.0, 0.6, 0.0], math.radians(40))),
+                   angle=math.radians(2.0))
+    return s

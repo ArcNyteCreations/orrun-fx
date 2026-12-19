@@ -17,9 +17,11 @@ SRC = Path(__file__).resolve().parents[1] / "src" / "orrunfx"
 # render_check: the self-test's picture through that same renderer (render_picture), so the no-GPU installer CI
 # proves Rendered's path on the bundled lavapipe (rc.1).
 PROMOTED = {"orrunfx.app.vk.rendered", "orrunfx.app.vk.surface", "orrunfx.app.vk.render_check"}
+# PRE_RELEASE 2.7 "Promotion" (the owner's rc.1 list: Cycles is no longer needed for a final): the final render path,
+# headless too (MCP render_final, render pods), reads scenes into Orrun Render here.
+PROMOTED |= {"orrunfx.render.orrun"}
 KNOWN = {
-    "orrunfx.core.livesim": {"orrunfx.app.snapshot"},
-    "orrunfx.render.preview": {"orrunfx.app.character_view", "orrunfx.app.matcap"},
+    "orrunfx.render.preview": {"orrunfx.app.matcap"},
 }
 
 

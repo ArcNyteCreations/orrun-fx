@@ -2,8 +2,8 @@
 """Film mode on Slang: ``FilmRenderer(scene, api)`` renders what the retired Warp renderer rendered for film
 (meshes, emissive triangles, point/spot/area lamps and the sun, Principled or Lambert materials, subsurface and
 biophysical skin, field stores with their FR2/FR3/FR6 tiles, detail-recipe relief and hero instances, one volume,
-light passes and light groups) with the same sample streams, so they compare image for image with its frozen pictures. Splats
-are import/export only; hair and posed bodies are in the FR1 core (SlangRenderer) for now. ``film.slang`` is the kernel.
+light passes and light groups, FR8 strand hair and FR9 posed bodies through shells) with the same sample streams, so
+they compare image for image with its frozen pictures. Splats are import/export only. ``film.slang`` is the kernel.
 
 Scene data goes to the one parameter block R (res.slang): ``empty_arrays`` are the defaults every Slang program
 binds (the FR1 core too), ``FilmRenderer._extra`` fills them from the scene.
@@ -20,8 +20,8 @@ import slangpy as spy
 
 from .renderer import AS_IN, DISPATCH_W, SlangRenderer, _aabb_blas, _build, _tlas
 
-NF = 8  # float channel slots per instance (field_layout.NF)
-SCENE_MASK, LAMP_MASK, HERO_MASK = 0x01, 0x02, 0x04
+NF = 10  # float channel slots per instance (field_layout.NF)
+SCENE_MASK, SHELL_MASK, HERO_MASK, LAMP_MASK = 0x01, 0x02, 0x04, 0x08  # field.slang (SHELL = MASK_SHELL)
 APRON3 = 729
 PASS_NAMES = ("emit", "env", "diff_direct", "diff_indirect", "gloss_direct", "gloss_indirect", "trans_direct",
               "trans_indirect", "volume_direct", "volume_indirect")  # render.LIGHT_PASS_NAMES
@@ -29,13 +29,14 @@ PASS_NAMES = ("emit", "env", "diff_direct", "diff_indirect", "gloss_direct", "gl
 LAMP_DT = np.dtype([("sun_dir", "<f4", 4), ("sun_rgb", "<f4", 4), ("sun_spec", "<f4", 4), ("sun_on", "<i4"),
                     ("sun_lg", "<i4"), ("sun_kind", "<i4"), ("n_lamp_tris", "<i4"), ("lamp_base", "<i4"),
                     ("n_lights", "<i4"), ("p_sun", "<f4"), ("env_lg", "<i4"), ("lt_depth", "<i4"),
-                    ("env_kind", "<i4"), ("pad", "<i4", 2)])
+                    ("env_kind", "<i4"), ("p_env", "<f4"), ("pad", "<i4"), ("env_rot", "<f4", 4),
+                    ("env_dim", "<i4", 4)])
 VOL_DT = np.dtype([(k, "<f4", 4) for k in ("org",)] + [("lo", "<i4", 4), ("dim", "<i4", 4)]
                   + [(k, "<f4", 4) for k in ("col", "kab", "col_c", "sac_c", "tint", "tint_c")])
 HERO_DT = np.dtype([(k, "<f4", 4) for k in ("clo", "chi", "org", "wlo", "whi")]
                    + [("priority", "<i4"), ("pad0", "<i4"), ("pad1", "<i4"), ("pad2", "<i4")])
 STORELV_DT = np.dtype([("t0", "<i4", 4), ("t1", "<i4", 4), ("cl0", "<i4", 4), ("cl1", "<i4", 4), ("info", "<f4", 4)])
-assert LAMP_DT.itemsize == 96 and VOL_DT.itemsize == 144 and HERO_DT.itemsize == 96 and STORELV_DT.itemsize == 80
+assert LAMP_DT.itemsize == 128 and VOL_DT.itemsize == 144 and HERO_DT.itemsize == 96 and STORELV_DT.itemsize == 80
 
 
 def empty_arrays() -> dict[str, np.ndarray]:
@@ -67,8 +68,11 @@ def empty_arrays() -> dict[str, np.ndarray]:
         "g_vol_dens": np.zeros(1, np.float32), "g_vol_temp": np.zeros(1, np.float32),
         "g_vol_flame": np.zeros(1, np.float32), "g_bb_tab": np.zeros((2, 4), np.float32),
         "g_cmf": np.zeros((2, 4), np.float32), "g_d65": np.zeros(2, np.float32),
-        "g_mat_refl": f4, "g_mat_sss_rc": f4, "g_env_spec": f4, "g_tex_coef": f4, "g_sp": np.zeros((6, 4), np.float32),
-        "g_passes": np.zeros((1, 4), np.float32), "g_lg": np.zeros((1, 4), np.float32),
+        "g_mat_refl": f4, "g_mat_sss_rc": f4, "g_env_spec": np.zeros((4, 4), np.float32), "g_tex_coef": f4,
+        "g_sp": np.zeros((6, 4), np.float32),
+        "g_passes": np.zeros((1, 4), np.float32), "g_lg": np.zeros((1, 4), np.float32), "g_guide": np.zeros((1, 4), np.float32),
+        "g_sky": np.zeros((4, 4), np.float32),
+        "g_env_tex": f4, "g_env_marg": np.zeros(2, np.float32), "g_env_cond": np.zeros(2, np.float32),
     }
 
 
@@ -88,7 +92,7 @@ def _tree_depth(parent: np.ndarray) -> int:
     return int(depth.max()) if len(depth) else 0
 
 
-def _tri_blas(device, verts: np.ndarray, tris: np.ndarray):
+def _tri_blas(device, verts: np.ndarray, tris: np.ndarray, opaque: bool = True):
     # only the vertices these triangles use (lavapipe's BLAS build crashes on a few triangles over a large shared
     # vertex buffer); triangle order, so primitive indices, stay
     used, local = np.unique(np.asarray(tris).ravel(), return_inverse=True)
@@ -104,11 +108,114 @@ def _tri_blas(device, verts: np.ndarray, tris: np.ndarray):
     g.index_buffer = spy.BufferOffsetPair(ib)
     g.index_format = spy.IndexFormat.uint32
     g.index_count = int(tris.size)
-    g.flags = spy.AccelerationStructureGeometryFlags.opaque
+    g.flags = spy.AccelerationStructureGeometryFlags.opaque if opaque else spy.AccelerationStructureGeometryFlags.none
     d = spy.AccelerationStructureBuildDesc()
     d.inputs = [g]
     d.flags = spy.AccelerationStructureBuildFlags.prefer_fast_trace
     return _build(device, d, spy.AccelerationStructureKind.bottom_level), [vb, ib]
+
+
+def light_arrays(r, scene, geo, a: dict) -> None:
+    """Triangles (scene meshes, then the lamp meshes of ``geo = scene.with_lamp_geometry()``), the emissive
+    triangles NEE picks and their light tree, emission, spots, subsurface and skin per material, and the sun, into
+    the film block's arrays ``a`` (from ``empty_arrays``); sets ``r.lamp_base``, ``r._tri``, ``r.n_lights``,
+    ``r.lt_depth``, ``r.light_groups``, ``r.has_lamps``, ``r.has_sss``. Film mode and the real-time core share it."""
+    from .. import principled as principled_mod
+    from .. import skin as skin_mod
+    from .. import spectral as sp
+    from ..lights import build_light_tree
+
+    us = float(getattr(scene, "unit_scale", 1.0))
+    # triangles: scene meshes, then the lamp meshes (Scene.with_lamp_geometry appends them last)
+    verts, tris, mats = scene.merged_triangles()
+    is_lamp = np.isin(mats, sorted(geo.one_sided)) if len(mats) else np.zeros(0, bool)
+    r.lamp_base = int(len(tris) - is_lamp.sum())
+    if not is_lamp[r.lamp_base:].all():
+        raise AssertionError("lamp triangles must come last")
+    r._tri = (np.asarray(verts, np.float64), np.asarray(tris, np.int64))
+    if len(tris):
+        e1 = verts[tris[:, 1]] - verts[tris[:, 0]]
+        e2 = verts[tris[:, 2]] - verts[tris[:, 0]]
+        area = 0.5 * np.linalg.norm(np.cross(e1, e2), axis=1)
+        # float32 as render.py, so both pick the same lights
+        emit = np.array([sp.emission_rgb(m) for m in scene.materials], np.float32)
+        lum = emit @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+        power = area * lum[mats]
+        light_idx = np.nonzero(power > 0)[0]
+        pmf = np.zeros(len(tris), np.float32)
+        if len(light_idx):
+            pmf[light_idx] = power[light_idx] / power[light_idx].sum()
+        r.n_lights = int(len(light_idx))
+        a["g_verts"] = _f4(verts)
+        tr4 = np.zeros((len(tris), 4), np.int32)
+        tr4[:, :3] = tris
+        tr4[:, 3] = mats
+        a["g_tris"] = tr4
+        a["g_tri_area"] = np.maximum(area, 1e-20).astype(np.float32)
+        a["g_tri_pmf"] = np.where(is_lamp, -pmf, pmf).astype(np.float32)
+        if r.n_lights:
+            a["g_light_tri"] = light_idx.astype(np.int32)
+            lv = verts[tris[light_idx]]
+            lt = build_light_tree(lv.mean(1), lv.min(1), lv.max(1), pmf[light_idx].astype(np.float64), len(tris),
+                                  light_idx.astype(np.int64))
+            a["g_lt_lo"] = _f4(lt["lo"])
+            a["g_lt_hi"] = _f4(lt["hi"])
+            a["g_lt_power"] = lt["power"]
+            link = np.zeros((len(lt["child_a"]), 4), np.int32)
+            link[:, 0], link[:, 1], link[:, 2] = lt["child_a"], lt["child_b"], lt["parent"]
+            a["g_lt_link"] = link
+            r.lt_depth = _tree_depth(link[:, 2])
+            a["g_lt_leaf_of"] = lt["leaf_of"]
+            a["g_lt_light_of_tri"] = lt["light_of_tri"]
+    else:
+        r.n_lights = 0
+    # materials: emission, light groups, spots, subsurface, skin
+    ms = scene.materials
+    r.light_groups = scene.light_groups()
+    gidx = {g: i for i, g in enumerate(r.light_groups)}
+    a["g_mat_emit"] = _f4([sp.emission_rgb(m) for m in ms])
+    info = np.zeros((len(ms), 4), np.int32)
+    info[:, 0] = [gidx.get(m.lightgroup, -1) for m in ms]
+    a["g_mat_info"] = info
+    sa = np.zeros((len(ms), 4), np.float32)
+    sa[:, 3] = -2.0
+    sb = np.zeros((len(ms), 4), np.float32)
+    for m, (direction, cos_half, smooth, centre) in geo.spot.items():
+        sa[m] = (*direction, cos_half)
+        sb[m] = (*centre, min(smooth, 1e30))
+    a["g_spot_a"], a["g_spot_b"] = sa, sb
+    sss = np.zeros((len(ms), 4), np.float32)
+    for i, m in enumerate(ms):
+        sss[i, :3] = (m.subsurface, m.subsurface_ior, m.subsurface_roughness)
+        if m.bsdf is not None:
+            sss[i, 1] = principled_mod.specular_eta(m.bsdf)
+            sss[i, 2] = m.bsdf.roughness ** 2
+    a["g_mat_sss"] = sss
+    a["g_mat_sss_r"] = _f4([m.subsurface_radius for m in ms])
+    ska, skb = skin_mod.skin_arrays([m.skin for m in ms], us)
+    a["g_mat_ska"] = ska.astype(np.float32)
+    a["g_mat_skb"] = _f4(skb)
+    tab = skin_mod.tables(us)
+    a["g_skin_ta"], a["g_skin_tb"] = _f4(tab[:, 0:3]), _f4(tab[:, 3:6])
+    # lamps and the sun
+    lamps = a["g_lamps"]
+    sun = geo.sun
+    lamps["sun_on"] = int(sun is not None)
+    if sun is not None:
+        lamps["sun_dir"] = (*map(float, sun["dir"]), float(sun["cos"]))
+        lamps["sun_rgb"] = (*map(float, sun["rgb"]), float(sun["pdf"]))
+        lamps["sun_lg"] = int(gidx.get(sun["lightgroup"], -1))
+    lamps["n_lamp_tris"] = int(is_lamp.sum())
+    lamps["lamp_base"] = r.lamp_base
+    lamps["n_lights"] = r.n_lights
+    lamps["lt_depth"] = getattr(r, "lt_depth", 0)
+    lamps["p_sun"] = 0.5 if r.n_lights > 0 else 1.0
+    lamps["env_lg"] = int(gidx.get(scene.environment_lightgroup, -1))
+    env_map = getattr(r, "_env_map", None)  # FilmRenderer: the HDRI world (the real-time core has none yet)
+    if env_map is not None:
+        env_map(scene, a, lamps)
+    r.has_lamps = bool(geo.one_sided or geo.sun is not None)
+    r.has_sss = bool((sss[:, 0] > 0).any() or (skb[:, 2] > 0).any())
 
 
 class RenderAborted(RuntimeError):
@@ -120,11 +227,15 @@ class FilmRenderer(SlangRenderer):
     ``light_group_images``), as ``Renderer(passes=True)``."""
 
     def __init__(self, scene, api: str = "vulkan", device=None, passes: bool = False, spectral: bool = False,
+                 guides: bool = False,
                  field_normals: str = "smooth", field_seam: float | None = None, field_ao: bool = False,
                  field_filter: str | None = None, textures: str = "full", texture_budget: int | None = None,
                  ntc_settings=None, log=lambda _s: None):
         self.spectral = bool(spectral)  # hero wavelengths, XYZ out (render_spectral_kernel)
         self.use_passes = int(bool(passes))
+        # the denoiser's guides from the film samples' own first hits (no separate first-hit program to compile, as the
+        # progressive preview wants); off for spectral renders
+        self.use_guides = int(bool(guides) and not spectral)
         self._src = scene
         geo = scene.with_lamp_geometry()
         self._geo = geo
@@ -136,109 +247,20 @@ class FilmRenderer(SlangRenderer):
     def _check(self, scene) -> None:
         if scene.gaussians is not None and len(scene.gaussians):
             raise ValueError("Slang film mode renders no splats (splats are import/export only)")
-        if getattr(scene, "strands", None) or any(getattr(f, "shell", None) is not None for f in scene.fields):
-            raise ValueError("Slang film mode has no hair or posed bodies yet (the FR1 core, SlangRenderer, has both)")
+        for f in scene.fields:
+            if getattr(f, "shell", None) is not None and int(getattr(f, "priority", 0)) > 0:
+                raise ValueError(f"field {f.name}: a hero instance can't ride a shell (posed body) yet")
         for f in scene.fields:
             if scene.materials[f.material].is_emissive:
                 raise ValueError(f"field {f.name}: field surfaces can't be lights yet; use a mesh or a lamp")
 
     # -- scene arrays ------------------------------------------------------------------------------------------------
     def _extra(self, scene, arrays: dict, stores: dict) -> None:
-        from .. import principled as principled_mod
-        from .. import skin as skin_mod
-        from .. import spectral as sp
-        from ..lights import build_light_tree
-
         a = empty_arrays()
-        geo = self._geo
-        us = float(getattr(scene, "unit_scale", 1.0))
-        # triangles: scene meshes, then the lamp meshes (Scene.with_lamp_geometry appends them last)
-        verts, tris, mats = scene.merged_triangles()
-        is_lamp = np.isin(mats, sorted(geo.one_sided)) if len(mats) else np.zeros(0, bool)
-        self.lamp_base = int(len(tris) - is_lamp.sum())
-        if not is_lamp[self.lamp_base:].all():
-            raise AssertionError("lamp triangles must come last")
-        self._tri = (np.asarray(verts, np.float64), np.asarray(tris, np.int64))
-        if len(tris):
-            e1 = verts[tris[:, 1]] - verts[tris[:, 0]]
-            e2 = verts[tris[:, 2]] - verts[tris[:, 0]]
-            area = 0.5 * np.linalg.norm(np.cross(e1, e2), axis=1)
-            # float32 as render.py, so both pick the same lights
-            emit = np.array([sp.emission_rgb(m) for m in scene.materials], np.float32)
-            lum = emit @ np.array([0.2126, 0.7152, 0.0722], np.float32)
-            power = area * lum[mats]
-            light_idx = np.nonzero(power > 0)[0]
-            pmf = np.zeros(len(tris), np.float32)
-            if len(light_idx):
-                pmf[light_idx] = power[light_idx] / power[light_idx].sum()
-            self.n_lights = int(len(light_idx))
-            a["g_verts"] = _f4(verts)
-            tr4 = np.zeros((len(tris), 4), np.int32)
-            tr4[:, :3] = tris
-            tr4[:, 3] = mats
-            a["g_tris"] = tr4
-            a["g_tri_area"] = np.maximum(area, 1e-20).astype(np.float32)
-            a["g_tri_pmf"] = np.where(is_lamp, -pmf, pmf).astype(np.float32)
-            if self.n_lights:
-                a["g_light_tri"] = light_idx.astype(np.int32)
-                lv = verts[tris[light_idx]]
-                lt = build_light_tree(lv.mean(1), lv.min(1), lv.max(1), pmf[light_idx].astype(np.float64), len(tris),
-                                      light_idx.astype(np.int64))
-                a["g_lt_lo"] = _f4(lt["lo"])
-                a["g_lt_hi"] = _f4(lt["hi"])
-                a["g_lt_power"] = lt["power"]
-                link = np.zeros((len(lt["child_a"]), 4), np.int32)
-                link[:, 0], link[:, 1], link[:, 2] = lt["child_a"], lt["child_b"], lt["parent"]
-                a["g_lt_link"] = link
-                self.lt_depth = _tree_depth(link[:, 2])
-                a["g_lt_leaf_of"] = lt["leaf_of"]
-                a["g_lt_light_of_tri"] = lt["light_of_tri"]
-        else:
-            self.n_lights = 0
-        # materials: emission, light groups, spots, subsurface, skin
+        light_arrays(self, scene, self._geo, a)
         ms = scene.materials
-        self.light_groups = scene.light_groups()
-        gidx = {g: i for i, g in enumerate(self.light_groups)}
-        a["g_mat_emit"] = _f4([sp.emission_rgb(m) for m in ms])
-        info = np.zeros((len(ms), 4), np.int32)
-        info[:, 0] = [gidx.get(m.lightgroup, -1) for m in ms]
-        a["g_mat_info"] = info
-        sa = np.zeros((len(ms), 4), np.float32)
-        sa[:, 3] = -2.0
-        sb = np.zeros((len(ms), 4), np.float32)
-        for m, (direction, cos_half, smooth, centre) in geo.spot.items():
-            sa[m] = (*direction, cos_half)
-            sb[m] = (*centre, min(smooth, 1e30))
-        a["g_spot_a"], a["g_spot_b"] = sa, sb
-        sss = np.zeros((len(ms), 4), np.float32)
-        for i, m in enumerate(ms):
-            sss[i, :3] = (m.subsurface, m.subsurface_ior, m.subsurface_roughness)
-            if m.bsdf is not None:
-                sss[i, 1] = principled_mod.specular_eta(m.bsdf)
-                sss[i, 2] = m.bsdf.roughness ** 2
-        a["g_mat_sss"] = sss
-        a["g_mat_sss_r"] = _f4([m.subsurface_radius for m in ms])
-        ska, skb = skin_mod.skin_arrays([m.skin for m in ms], us)
-        a["g_mat_ska"] = ska.astype(np.float32)
-        a["g_mat_skb"] = _f4(skb)
-        tab = skin_mod.tables(us)
-        a["g_skin_ta"], a["g_skin_tb"] = _f4(tab[:, 0:3]), _f4(tab[:, 3:6])
-        # lamps and the sun
-        lamps = a["g_lamps"]
-        sun = geo.sun
-        lamps["sun_on"] = int(sun is not None)
-        if sun is not None:
-            lamps["sun_dir"] = (*map(float, sun["dir"]), float(sun["cos"]))
-            lamps["sun_rgb"] = (*map(float, sun["rgb"]), float(sun["pdf"]))
-            lamps["sun_lg"] = int(gidx.get(sun["lightgroup"], -1))
-        lamps["n_lamp_tris"] = int(is_lamp.sum())
-        lamps["lamp_base"] = self.lamp_base
-        lamps["n_lights"] = self.n_lights
-        lamps["lt_depth"] = getattr(self, "lt_depth", 0)
-        lamps["p_sun"] = 0.5 if self.n_lights > 0 else 1.0
-        lamps["env_lg"] = int(gidx.get(scene.environment_lightgroup, -1))
-        self.has_lamps = bool(geo.one_sided or geo.sun is not None)
-        self.has_sss = bool((sss[:, 0] > 0).any() or (skb[:, 2] > 0).any())
+        us = float(getattr(scene, "unit_scale", 1.0))
+        sss = a["g_mat_sss"]
         self.has_mat = any(m.bsdf is not None for m in ms)
         self._fields_fr6(scene, a, stores, us)
         self._volume(scene, a, us)
@@ -250,13 +272,45 @@ class FilmRenderer(SlangRenderer):
         if self.use_passes:
             a["g_passes"] = np.zeros((len(PASS_NAMES) * npix, 4), np.float32)
             a["g_lg"] = np.zeros((max(self.n_groups, 1) * npix, 4), np.float32)
+        if self.use_guides:
+            a["g_guide"] = np.zeros((2 * npix, 4), np.float32)
         arrays.update(a)
         cam = scene.camera
         self._px = 2.0 * math.tan(math.radians(cam.fov_deg) / 2) / max(int(cam.width), 1)
         thin = any(m.bsdf is not None and m.bsdf.thin_walled and m.bsdf.transmission_weight > 0
                    for m in scene.materials)
-        self._flags = {"g_n_hero": self.n_hero, "g_use_passes": self.use_passes, "g_px_angle": self._px,
+        # OpenPBR geometry_opacity tiles: rays and shadow rays step through cut-outs the way they pass thin walls
+        thin = thin or any("openpbr_mask" in getattr(f.bricks.levels[0], "tiles", {}) for f in scene.fields) \
+            or any(m.bsdf is not None and getattr(m, "opacity", 1.0) < 1.0 for m in scene.materials)
+        self._flags = {"g_n_hero": self.n_hero, "g_use_passes": self.use_passes, "g_use_guides": self.use_guides,
+                       "g_px_angle": self._px,
                        "g_thin": int(thin)}
+
+    def _env_map(self, scene, a: dict, lamps) -> None:
+        """The HDRI world (scene.EnvMap): texels bottom-up with their sampling density, the marginal and conditional
+        CDFs (orrunrender.envmap.distribution), and NEE's chance of picking it: all of it without other lights, half
+        with them (pbrt-v4's uniform light sampler between the map and the rest)."""
+        em = getattr(scene, "env_map", None)
+        if em is None:
+            return
+        from .. import envmap
+
+        rows = np.ascontiguousarray(em.image[::-1], np.float32)
+        h, w = rows.shape[:2]
+        dens, marg, cond = envmap.distribution(em.image)
+        tex = np.empty((h * w, 4), np.float32)
+        tex[:, :3] = rows.reshape(-1, 3)
+        tex[:, 3] = dens.reshape(-1)
+        a["g_env_tex"], a["g_env_marg"], a["g_env_cond"] = tex, marg, cond.reshape(-1)
+        rot = math.radians(em.rotation_deg)
+        lamps["env_rot"] = (math.cos(rot), math.sin(rot), float(em.strength), 0.0)
+        lamps["env_dim"] = (1, w, h, 0)
+        others = self.n_lights > 0 or bool(lamps["sun_on"][0])
+        lamps["p_env"] = (0.5 if others else 1.0) if self.env_nee else 0.0
+        self.has_env_map = True
+
+    has_env_map = False
+    env_nee = True  # False: the HDRI is reached only by BSDF rays (a test reference for its light sampling)
 
     def _spectral(self, scene, a: dict, arrays: dict, sss: np.ndarray) -> None:
         """render.py's spectral uploads: reflectance and emitter spectra (sigmoid-polynomial coefficients), the
@@ -295,7 +349,16 @@ class FilmRenderer(SlangRenderer):
         if env.max() > 0:
             c, k = sp.emitter_spectrum_params(env)
             lamps["env_kind"] = 1
-            a["g_env_spec"] = np.array([[*c[0], k[0] * sp.d65_norm()]], np.float32)
+            a["g_env_spec"][0] = (*c[0], k[0] * sp.d65_norm())
+        if lamps["env_dim"][0][0]:  # the HDRI: its RGB through the uplifted primaries times normalised D65
+            lamps["env_rot"][0][3] = sp.d65_norm()
+        sky = getattr(scene, "sky", None)
+        if sky is not None:  # the gradient's three colours as emitter spectra (spectral.slang env_emit4)
+            for row, rgb in enumerate((sky.zenith, sky.horizon, sky.ground), 1):
+                if max(rgb) > 0:
+                    c, k = sp.emitter_spectrum_params(np.asarray(rgb, np.float64))
+                    a["g_env_spec"][row] = (*c[0], k[0] * sp.d65_norm())
+            lamps["env_kind"] = 1
         _, cmf, d65 = sp.tables()
         a["g_cmf"] = _f4(cmf)
         a["g_d65"] = np.asarray(d65, np.float32)
@@ -306,6 +369,7 @@ class FilmRenderer(SlangRenderer):
         minv = np.linalg.inv(sp.reflectance_to_srgb(sp.sigmoid_poly(basis, lam)).T)
         g = np.zeros((6, 4), np.float32)
         g[:3, :3], g[3:, :3] = basis, minv
+        g[0, 3] = sp.d65_norm()  # rgb_emit4 (emission tiles)
         a["g_sp"] = g
 
     def _fields_fr6(self, scene, a: dict, stores: dict, us: float) -> None:
@@ -503,7 +567,10 @@ class FilmRenderer(SlangRenderer):
         for f, m in zip(scene.fields, mats):
             inst_blas.append(blases[stores[id(f.bricks)]])
             inst_m.append(m)
-            masks.append(HERO_MASK if int(getattr(f, "priority", 0)) > 0 else SCENE_MASK)
+            if getattr(f, "shell", None) is not None:  # FR9: rest world, reached through the shell's posed tets
+                masks.append(SHELL_MASK)
+            else:
+                masks.append(HERO_MASK if int(getattr(f, "priority", 0)) > 0 else SCENE_MASK)
         verts, tris = self._tri
         eye = np.eye(4)[:3, :]
         if self.lamp_base > 0:
@@ -531,7 +598,8 @@ class FilmRenderer(SlangRenderer):
     # -- the program and the frame ----------------------------------------------------------------------------------
     def features(self) -> dict[str, int]:
         return {"FEAT_SSS": int(self.has_sss), "FEAT_PASSES": int(bool(self.use_passes)), "FEAT_MAT": int(self.has_mat),
-                "FEAT_LAMPS": int(self.has_lamps), "FEAT_VOL": int(self.has_vol), "FEAT_SPEC": int(self.spectral)}
+                "FEAT_LAMPS": int(self.has_lamps), "FEAT_VOL": int(self.has_vol), "FEAT_SPEC": int(self.spectral),
+                "FEAT_HAIR": int(self.n_pieces > 0)}
 
     # Subsurface walk steps march the skin relief's ridges and creases only, coarser (film.slang); "exact" marches all
     # of it as camera rays do (the Warp reference's way, 1.4x slower on the grown fingertip).
@@ -542,9 +610,32 @@ class FilmRenderer(SlangRenderer):
         if self.walk_relief == "exact":
             feats.update(RELIEF_LOD_RAYS=0, RELIEF_WALK_STEPS=64, RELIEF_WALK_BISECT=16)
         name = "film_" + "".join(str(v) for v in feats.values())
-        src = "".join(f"#define {k} {v}\n" for k, v in feats.items()) + '#include "film.slang"\n'
-        mod = self.dev.load_module_from_source(name, src)
+        src = "".join(f"#define {k} {v}\n" for k, v in feats.items())
+        if feats["FEAT_HAIR"] and feats["FEAT_SPEC"]:  # melanin absorption at the hero wavelengths (hair.py power laws)
+            from .. import hair as H
+
+            src += "".join(f"#define {k} {float(v)!r}\n" for k, v in zip(
+                ("HAIR_EU_A", "HAIR_EU_K", "HAIR_PH_A", "HAIR_PH_K"), (*H.EU_LAW, *H.PHEO_LAW), strict=True))
+        mod = self.dev.load_module_from_source(name, src + '#include "film.slang"\n')
         return self.link([mod], ["film_main"])
+
+    # -- link-time switches: scene.slang's SCENE_HAIR / SCENE_SHELLS for every program over the film scene -----------
+    def scene_constants(self):
+        """The module exporting scene.slang's switches, or None for a scene with neither hair nor posed bodies."""
+        hair, shells = self.n_pieces > 0, bool(self.shells)
+        if not (hair or shells):
+            return None
+        b = {True: "true", False: "false"}
+        return self.dev.load_module_from_source(
+            f"film_scene_{int(hair)}{int(shells)}",
+            f"export static const bool SCENE_HAIR = {b[hair]};\nexport static const bool SCENE_SHELLS = {b[shells]};\n")
+
+    def link(self, modules: list, entries: list):
+        extra = [m for m in (self.ntc_constants(), self.scene_constants()) if m is not None]
+        return self.dev.link_program(list(modules) + extra, [modules[0].entry_point(e) for e in entries])
+
+    def load_program(self, file: str, entries: list):
+        return self.link([self.dev.load_module(file)], entries)
 
     def _ntc_allowed(self) -> bool:
         """not in spectral mode: its per-texel spectra are uplifted from the texel tiles"""
@@ -555,9 +646,10 @@ class FilmRenderer(SlangRenderer):
         cam = sc.camera
         pos, right, up, fwd = (np.asarray(v, np.float64) for v in cam.basis())
         th = math.tan(math.radians(cam.fov_deg) / 2)
+        lens_r, focus = cam.lens(sc.unit_scale) if hasattr(cam, "lens") else (0.0, 0.0)
         return {
-            "cam_pos": spy.float4(*pos, th), "cam_right": spy.float4(*right, 0.0), "cam_up": spy.float4(*up, 0.0),
-            "cam_fwd": spy.float4(*fwd, 0.0), "env": spy.float4(*map(float, sc.environment), 0.0),
+            "cam_pos": spy.float4(*pos, th), "cam_right": spy.float4(*right, 0.0),
+            "cam_up": spy.float4(*up, float(lens_r)), "cam_fwd": spy.float4(*fwd, float(focus)), "env": spy.float4(*map(float, sc.environment), 0.0),
             "width": self.width, "height": self.height, "max_bounces": int(sc.max_bounces), "sample0": int(sample0),
             "n_samples": int(n), "seed": int(seed), "pix0": 0,
             "pix_n": self.width * self.height,
@@ -659,6 +751,9 @@ class FilmRenderer(SlangRenderer):
             for k in ("g_passes", "g_lg"):
                 b = self.bufs[k]
                 b.copy_from_numpy(np.zeros(b.size // 4, np.float32))
+        if getattr(self, "use_guides", 0) and hasattr(self, "bufs"):
+            b = self.bufs["g_guide"]
+            b.copy_from_numpy(np.zeros(b.size // 4, np.float32))
 
     def reset(self) -> None:
         self.clear()
@@ -694,11 +789,26 @@ class FilmRenderer(SlangRenderer):
         from .. import oidn
         from .aov import denoise_features
 
-        if self._guides is None:
-            self._guides = denoise_features(self, guide_spp)
-        alb, nrm = self._guides
+        if self.use_guides and self.samples > 0:
+            alb, nrm = self.guides()
+        else:
+            if self._guides is None:
+                self._guides = denoise_features(self, guide_spp)
+            alb, nrm = self._guides
         out = oidn.denoise(self.image("srgb"), alb, nrm, hdr=True, quality=quality, device=device)
         return self._space(out.astype(np.float64), space)
+
+    def guides(self) -> tuple[np.ndarray, np.ndarray]:
+        """(albedo, normal), each (h, w, 3) float32: the means over the samples so far of their first hits
+        (``guides=True``), made as ``aov.denoise_features`` makes them (sky: its colour in albedo, 0 in normal)."""
+        h, w = self.height, self.width
+        g = self.bufs["g_guide"].to_numpy().view(np.float32).reshape(2, h * w, 4).astype(np.float64)
+        n = max(self.samples, 1)
+        cov = g[0, :, 3:4] / n
+        env = np.clip(np.asarray(self.scene.environment, np.float64)[:3], 0.0, 1.0)
+        alb = np.clip(g[0, :, :3] / n + (1.0 - cov) * env, 0.0, 1.0)
+        nrm = g[1, :, :3] / n
+        return alb.astype(np.float32).reshape(h, w, 3), nrm.astype(np.float32).reshape(h, w, 3)
 
     @staticmethod
     def _space(img: np.ndarray, space: str, xyz: bool = False) -> np.ndarray:

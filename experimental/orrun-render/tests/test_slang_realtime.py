@@ -278,6 +278,45 @@ def test_film_preview_follows_a_new_camera():
         fp.close()
 
 
+def test_film_preview_takes_a_new_scene():
+    """set_scene: the worker draws another scene (here a mesh under a point lamp, which the real-time core can't
+    take) without a restart, and pictures of the old scene are dropped."""
+    import copy
+    import time
+
+    from orrunrender.slang.film_preview import FilmPreview
+
+    sc = _scene(32)
+    fp = FilmPreview(sc, max_spp=4, denoise=False)
+
+    def picture(cam):
+        t0 = time.perf_counter()
+        while fp.latest(cam) is None and time.perf_counter() - t0 < 300.0:
+            time.sleep(0.05)
+        f = fp.latest(cam)
+        assert f is not None, fp.status
+        return f.rgb
+
+    try:
+        fp.want(sc.camera)
+        a = picture(sc.camera)
+        sc2 = copy.copy(sc)
+        sc2.fields, sc2.materials, sc2.lamps, sc2.meshes = [], [], [], []
+        sc2.environment = (0.0, 0.0, 0.0)
+        m = sc2.add_material(albedo=(0.8, 0.2, 0.1))
+        tgt = np.asarray(sc.camera.target, float)
+        v = tgt + np.array([[-1, -1, 0], [1, -1, 0], [1, 1, 0], [-1, 1, 0]], float) * 4.0
+        sc2.add_mesh("floor", v, np.array([[0, 1, 2], [0, 2, 3]]), material=m)
+        sc2.add_lamp("point", position=tuple(tgt + (0.0, 0.0, 1.0)), power=200.0)
+        fp.set_scene(sc2)
+        assert fp.latest(sc.camera) is None  # the old scene's picture is gone
+        fp.want(sc.camera)
+        b = picture(sc.camera)
+        assert not np.allclose(a, b) and b[..., 0].mean() > b[..., 2].mean()  # red floor under the lamp
+    finally:
+        fp.close()
+
+
 def test_film_preview_pipe_skips_junk():
     """Native code in the worker writes to its stdout too (Windows can't redirect that): the picture pipe skips text
     before a message and a false start marker."""

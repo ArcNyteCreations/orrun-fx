@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Gas solver settings shared by both engines (Warp ``gas.solver`` and the Slang simkit ``gas.vk``): channels,
+sources and domain settings. No GPU code."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from .tiles import HI_X, HI_Y, HI_Z, LO_X, LO_Y, LO_Z
+
+SPHERE = 0
+BOX = 1
+ADVECTION = ("conservative", "maccormack")  # how scalars are carried (GasSettings.scalar_advection)
+SIDES = {"-x": LO_X, "+x": HI_X, "-y": LO_Y, "+y": HI_Y, "-z": LO_Z, "+z": HI_Z}
+
+
+@dataclass
+class Channel:
+    """A scalar the gas carries (density, temperature, fuel...)."""
+
+    name: str
+    decay: float = 0.0  # 1/s: exponential fade toward 0
+    threshold: float = 1.0e-3  # tiles holding more than this stay active
+    nonneg: bool = True
+
+
+@dataclass
+class Source:
+    """An emitter in solver terms (see ``scene.GasSource`` for the artist-facing one)."""
+
+    shape: int = SPHERE
+    transform: tuple = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0)  # position, quaternion xyzw
+    size: tuple = (0.2, 0.2, 0.2)
+    values: dict = field(default_factory=dict)  # channel -> amount
+    velocity: tuple = (0.0, 0.0, 0.0)
+    spin: tuple = (0.0, 0.0, 0.0)
+    mode: int = 0  # 0 max, 1 add
+    noise: float = 0.0
+    noise_size: float = 0.25
+    active: bool = True
+    seed: int = 0
+    attach: str = ""  # body it rides on (the adapter moves it)
+    heat_release: float = 0.0  # kW of heat poured in evenly over the shape (simkit engine), on top of ``values``
+    inflow_turbulence: float = 0.0  # intensity: horizontal velocity noise as a fraction of the source's own speed
+
+    def bounds(self) -> tuple[np.ndarray, np.ndarray]:
+        p = np.array(self.transform[:3], dtype=np.float64)
+        r = float(self.size[0]) if self.shape == SPHERE else float(np.linalg.norm(self.size))
+        return p - r, p + r
+
+
+@dataclass
+class GasSettings:
+    lo: tuple = (-1.0, -1.0, 0.0)
+    hi: tuple = (1.0, 1.0, 3.0)
+    dx: float = 0.05
+    closed: int = LO_Z
+    gravity: tuple = (0.0, 0.0, -9.81)
+    ambient: float = 293.15
+    buoyancy: float = 1.0
+    smoke_weight: float = 0.0
+    vorticity: float = 0.3
+    wind: tuple = (0.0, 0.0, 0.0)  # background air velocity [m/s]; everything is carried by it
+    pad: int = 1  # tiles kept active around busy ones
+    pressure_tolerance: float = 1.0e-4
+    pressure_iterations: int = 200
+    multigrid: bool = True
+    maccormack: bool = True
+    # scalars (smoke, heat, fuel...): "maccormack" (backtrace, sharp, does not keep mass) or "conservative"
+    # (finite volume: what leaves one voxel enters the next, so mass stays; substeps to a total Courant of
+    # ``courant``). Velocity is always carried by MacCormack (or first order with ``maccormack=False``).
+    scalar_advection: str = "maccormack"
+    courant: float = 0.9
+    seed: int = 0
+    # subgrid turbulence (simkit engine): "none" or "deardorff" (eddy viscosity as FDS, NIST SP 1018)
+    subgrid: str = "none"
+    subgrid_cv: float = 0.1
+    prandtl_t: float = 0.5  # turbulent Prandtl / Schmidt number for heat, smoke and fuel

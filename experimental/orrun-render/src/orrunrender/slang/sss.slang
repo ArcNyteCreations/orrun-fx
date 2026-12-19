@@ -8,6 +8,7 @@
 import res;
 import sampler;
 import scene;
+__exported import skincoef;  // film.slang uses vdh_alpha, skin_coef, SKIN_RGB_NM through sss
 
 static const int SSS_MAX_STEPS = 256;
 static const float SSS_MIN_ALPHA = 0.2;
@@ -15,7 +16,6 @@ static const float SSS_GUIDED_FRACTION = 0.5;
 static const float SSS_PI = 3.14159265358979;
 static const float INV_4PI = 1.0 / (4.0 * 3.14159265358979);
 static const float INV_2PI = 1.0 / (2.0 * 3.14159265358979);
-static const float3 SKIN_RGB_NM = float3(625.0, 535.0, 445.0);
 
 struct Walk
 {
@@ -31,13 +31,6 @@ struct Walk
     float3 fn;
     float3 fg;
 };
-
-float vdh_alpha(float c)
-{
-    float cc = clamp(c, 0.0, 1.0);
-    float s = 4.20863 * cc - sqrt(9.59217 + 41.6808 * cc + 17.7126 * cc * cc) + 4.09712;
-    return clamp(1.0 - s * s, 0.0, 0.999999);
-}
 
 float4 exp4(float4 v) { return float4(exp(v.x), exp(v.y), exp(v.z), exp(v.w)); }
 float maxc4(float4 v) { return max(max(v.x, v.y), max(v.z, v.w)); }
@@ -325,24 +318,4 @@ Walk sss_walk(float3 p0, float3 n0, float3 d0, float4 sigma_t, float4 ss_albedo,
     return w.res;
 }
 
-float3 skin_table(StructuredBuffer<float4> tab, float lam)
-{
-    float x = clamp(lam - 360.0, 0.0, 469.999);
-    int i = int(x);
-    float f = x - float(i);
-    return tab[i].xyz * (1.0 - f) + tab[i + 1].xyz * f;
-}
 
-// N1 biophysical skin at one wavelength: (epidermis absorption, dermis extinction, dermis single-scattering albedo).
-// ska = (melanin, eumelanin share, blood, oxygenation), skb = (epidermis thickness, scattering multiplier, on)
-float3 skin_coef(float lam, float4 ska, float3 skb)
-{
-    float3 a = skin_table(R.g_skin_ta, lam);
-    float3 b = skin_table(R.g_skin_tb, lam);
-    float mel = ska.y * a.y + (1.0 - ska.y) * a.z;
-    float epi = ska.x * mel + (1.0 - ska.x) * a.x;
-    float derm = ska.z * (ska.w * b.x + (1.0 - ska.w) * b.y) + (1.0 - ska.z) * a.x;
-    float musp = skb.y * b.z;
-    float st = derm + musp;
-    return float3(epi, st, musp / st);
-}

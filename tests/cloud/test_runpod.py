@@ -524,3 +524,53 @@ def test_a_re_run_never_goes_back_to_the_local_gpu(monkeypatch, capsys):
     monkeypatch.setenv("RUNPOD_API_KEY", "")  # no pod possible: the local GPU after all
     runpod.main(["pick", "--repo", "o/r", "--local-label", "local-gpu", "--kind", "short"])
     assert capsys.readouterr().out.strip() == "local"
+
+
+_CLOUD_FUNDED = runpod.cloud_funded
+
+
+@pytest.fixture(autouse=True)
+def _no_billing_calls(monkeypatch):
+    """pick asks RunPod for the balance; tests never reach the network (unknown balance = funded, as before)."""
+    monkeypatch.setattr(runpod, "cloud_funded", lambda key, transport=None: bool(key))
+
+
+def _billing(status=200, data=None):
+    def transport(method, url, headers, body):
+        assert (method, url) == ("GET", runpod.API_URL + "/billing/balance")
+        return status, json.dumps(data or {}).encode()
+
+    return transport
+
+
+@pytest.mark.parametrize(
+    "status, data, funded",
+    [
+        (200, {"balanceAmount": 0.12, "billingMode": "PREPAID"}, False),
+        (200, {"balanceAmount": 14.5, "billingMode": "PREPAID"}, True),
+        (200, {"balanceAmount": 0.0, "billingMode": "POSTPAID"}, True),  # invoiced: never refused
+        (403, {"error": "missing scope billing:read"}, True),  # can't tell: as before
+        (200, {}, True),
+    ],
+)
+def test_cloud_funded_reads_the_balance(status, data, funded):
+    assert _CLOUD_FUNDED("key", _billing(status, data)) is funded
+    assert _CLOUD_FUNDED("", _billing(status, data)) is False
+
+
+def test_cli_pick_without_credit_waits_for_the_local_gpu(monkeypatch, capsys):
+    # RunPod out of credit (HTTP 402 on every pod, 2026-12-17): the busy 4090 is still the place, never "cloud"
+    monkeypatch.setenv("GH_RUNNER_PAT", "p")
+    monkeypatch.setenv("RUNPOD_API_KEY", "k")
+    monkeypatch.setenv("GITHUB_RUN_ATTEMPT", "2")  # even a re-run, which otherwise always takes a pod
+    monkeypatch.setattr(runpod, "cloud_funded", lambda key, transport=None: False)
+    monkeypatch.setattr(runpod, "local_queue", lambda repo, label, pat, **kw: 3)
+    monkeypatch.setattr(runpod, "local_runner_free", lambda repo, label, pat: False)
+    monkeypatch.setattr(runpod, "local_runner_online", lambda repo, label, pat: True)
+    assert runpod.main(["pick", "--repo", "o/r"]) == 0
+    assert capsys.readouterr().out.strip() == "local"
+    monkeypatch.setattr(runpod, "cloud_funded", lambda key, transport=None: True)
+    runpod.main(["pick", "--repo", "o/r"])
+    assert capsys.readouterr().out.strip() == "cloud"
+    assert runpod.main(["funded"]) == 0
+    assert capsys.readouterr().out.strip() == "yes"

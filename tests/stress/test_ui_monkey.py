@@ -921,7 +921,7 @@ def a_agent(r, w):
 
     names = w.engine.scene.object_names()
     obj = r.choice(names) if names else "ghost"
-    op = r.choice(["set", "set", "step", "read", "undo", "pause", "panel_undo", "bad", "look"])
+    op = r.choice(["set", "set", "step", "read", "undo", "pause", "panel_undo", "bad", "look", "script", "bad_script"])
     if op == "pause":
         w.agent_panel.allow.setChecked(not w.agent_panel.allow.isChecked())
     elif op == "panel_undo":
@@ -929,7 +929,12 @@ def a_agent(r, w):
     else:
         call = {"set": ("translate_object", {"name": obj, "offset": [r.uniform(-0.05, 0.05), 0.0, 0.0]}),
                 "step": ("step", {"frames": r.randint(1, 3)}), "read": ("describe_scene", {}),
-                "undo": ("undo", {}), "look": ("scene_image", {"width": 160}), "bad": ("set_param", {"name": obj, "param": "density", "value": -1})}[op]
+                "undo": ("undo", {}), "look": ("scene_image", {"width": 160}), "bad": ("set_param", {"name": obj, "param": "density", "value": -1}),
+                # code mode: a script is one undo step (panel_undo / undo take it back whole); a failing one changes nothing
+                "script": ("run_script", {"label": "monkey", "code": f"for i in range(3):\n    translate_object(name={obj!r}, "
+                                          f"offset=[{r.uniform(-0.02, 0.02):.4f}, 0.0, 0.0])\nlook(scene_image(width=160))"}),
+                "bad_script": ("run_script", {"code": f"translate_object(name={obj!r}, offset=[0.01, 0, 0])\n"
+                                              f"set_param(name={obj!r}, param='density', value=-1)"})}[op]
         w._agent_request(*call, Future())
 
 
@@ -1446,7 +1451,7 @@ def a_rig_mode(r, w):
 # menu and toolbar actions without a dialog, pressed through the QAction (what a menu click or a toolbar button does)
 MENU_ACTIONS = (
     "act_undo", "act_redo", "act_play", "act_next", "act_prev", "act_start", "act_end", "act_reset", "act_cancel",
-    "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_fluid", "act_add_sheet", "act_add_wall",
+    "act_stop_render", "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_fluid", "act_add_sheet", "act_add_wall",
     "act_move", "act_delete", "act_hide", "act_show_all", "act_select_tool", "act_select_next", "act_select_prev",
     "act_props", "act_handles", "act_handle_next", "act_handle_prev",
 )
