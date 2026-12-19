@@ -1132,3 +1132,177 @@ void gas_burn_update(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     }
     ((uint*)A.p[5])[b] = 0u;
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// flow-map velocity (Leapfrog Flow Maps, Sun et al., SIGGRAPH 2025; gas/vk.py VkGasSolver._fm_reinit, PYRO.md)
+// Between reinitialisations the solver keeps the projected leapfrog midpoint velocities u_{s+1/2} and the
+// non-advective change each step made (forces, sources, subgrid: f_s). At the end of a cycle of m steps every face
+// is carried back to the cycle's start through those velocities (RK4 on the backward map psi and its Jacobian T),
+// and the velocity is the covector pullback u(x) = T^T u0(psi(x)) plus the forces carried the same way,
+// sum_s dt T_s^T f_s(psi_s), and the gauge term grad(|u|^2 / 2) (map_step). One BFECC round on the forward map halves the pullback's error. Velocities and
+// their gradients are read with the quadratic B-spline (C1, so T evolves smoothly), as the paper does.
+// B-spline reads clamp to the domain (zero gradient at its sides, as the open-side pressure rule and the paper's
+// clamped lookups): a cliff to zero at an open side would give the Jacobian a huge strain where gas leaves the box
+float value_in(Grid* g, float* f, int i, int j, int k)
+{
+    return value(g, f, clamp(i, 0, g.nx - 1), clamp(j, 0, g.ny - 1), clamp(k, 0, g.nz - 1));
+}
+
+float n2w(float x) { float a = abs(x); return a < 0.5 ? 0.75 - a * a : 0.5 * (1.5 - a) * (1.5 - a); }
+float n2d(float x) { float a = abs(x); return a < 0.5 ? -2.0 * x : x - 1.5 * sign(x); }
+
+// value and gradient [1/m] of a staggered component at p
+float n2_grad(Grid* g, float* f, float3 p, float3 offset, out float3 grad)
+{
+    float3 q = (p - origin(g)) * g.inv_dx - offset;
+    int3 b = int3(floor(q - 0.5));
+    float3 wt[3], dw[3];
+    for (int a = 0; a < 3; a++)
+    {
+        float3 x = q - float3(b + int3(a));
+        wt[a] = float3(n2w(x.x), n2w(x.y), n2w(x.z));
+        dw[a] = float3(n2d(x.x), n2d(x.y), n2d(x.z));
+    }
+    float val = 0.0;
+    grad = float3(0.0);
+    for (int a = 0; a < 3; a++)
+        for (int c = 0; c < 3; c++)
+            for (int e = 0; e < 3; e++)
+            {
+                float v = value_in(g, f, b.x + a, b.y + c, b.z + e);
+                if (v == 0.0) continue;
+                val += v * wt[a].x * wt[c].y * wt[e].z;
+                grad += v * float3(dw[a].x * wt[c].y * wt[e].z, wt[a].x * dw[c].y * wt[e].z, wt[a].x * wt[c].y * dw[e].z);
+            }
+    grad *= g.inv_dx;
+    return val;
+}
+
+// velocity (wind included) and its Jacobian J[j][k] = d u_j / d x_k
+float3 n2_velocity(Grid* g, float* u, float* v, float* w, float3 p, out float3x3 J)
+{
+    float3 gu, gv, gw;
+    float3 r = float3(n2_grad(g, u, p, FACE_X, gu), n2_grad(g, v, p, FACE_Y, gv), n2_grad(g, w, p, FACE_Z, gw));
+    J = float3x3(gu, gv, gw);
+    return r + wind(g);
+}
+
+// the pulled-back field is read with the B-spline too: it smooths by [1/8, 3/4, 1/8] per axis each cycle, which
+// BFECC partly undoes; trilinear reads (exact for an identity map) let a plume's exit at an open side blow up
+float n2_value(Grid* g, float* f, float3 p, float3 offset)
+{
+    float3 q = (p - origin(g)) * g.inv_dx - offset;
+    int3 b = int3(floor(q - 0.5));
+    float3 wt[3];
+    for (int a = 0; a < 3; a++)
+    {
+        float3 x = q - float3(b + int3(a));
+        wt[a] = float3(n2w(x.x), n2w(x.y), n2w(x.z));
+    }
+    float val = 0.0;
+    for (int a = 0; a < 3; a++)
+        for (int c = 0; c < 3; c++)
+            for (int e = 0; e < 3; e++)
+                val += value_in(g, f, b.x + a, b.y + c, b.z + e) * wt[a].x * wt[c].y * wt[e].z;
+    return val;
+}
+
+float3 n2_vector(Grid* g, float* u, float* v, float* w, float3 p)
+{
+    return float3(n2_value(g, u, p, FACE_X), n2_value(g, v, p, FACE_Y), n2_value(g, w, p, FACE_Z));
+}
+
+// one RK4 step of the map and one row of its Jacobian, back in time by h (forward: h < 0):
+// dx/dt = -u(x), dT/dt = -J(x) T. Returns the step's share of the gauge term h T^T grad(|u|^2 / 2) at its midpoint:
+// pulling back u0 with T^T solves Du/Dt = -(grad u)^T u - grad p, which differs from Euler's Du/Dt = -grad p by
+// that gradient. A gradient is the projection's to remove, but at an open side (pressure 0) it cannot, so the
+// solver adds it along the path and the projection is left only the real pressure.
+float map_step(Grid* g, float* u, float* v, float* w, inout float3 x, inout float3 T, float h)
+{
+    float3x3 J;
+    float3 u1 = n2_velocity(g, u, v, w, x, J);
+    float3 d1 = mul(J, T);
+    float3 Tm = T - 0.5 * h * d1;
+    float3 u2 = n2_velocity(g, u, v, w, x - 0.5 * h * u1, J);
+    float gauge = h * dot(Tm, mul(u2 - wind(g), J));  // T^T (J^T u) at the midpoint, u the grid's own velocity
+    // (the wind only carries: with U = W + u, D_U u = -grad p, and the impulse term is (grad u)^T u)
+    float3 d2 = mul(J, Tm);
+    float3 u3 = n2_velocity(g, u, v, w, x - 0.5 * h * u2, J);
+    float3 d3 = mul(J, T - 0.5 * h * d2);
+    float3 u4 = n2_velocity(g, u, v, w, x - h * u3, J);
+    float3 d4 = mul(J, T - h * d3);
+    x -= (h / 6.0) * (u1 + 2.0 * u2 + 2.0 * u3 + u4);
+    T -= (h / 6.0) * (d1 + 2.0 * d2 + 2.0 * d3 + d4);
+    return gauge;
+}
+
+float3 force_at(Grid* g, float* fu, float* fv, float* fw, float3 p)
+{
+    return float3(sample(g, fu, p, FACE_X), sample(g, fv, p, FACE_Y), sample(g, fw, p, FACE_Z));
+}
+
+ENTRY void gas_fm_pull(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0 history table (6 addresses a step: midpoint u v w, change f_u f_v f_w), p1..3 source u v w, p4 dst,
+    // p5 mode 0: force sum out / mode 1: u0 of this component / mode 2: force sum in, p6 (mode 2) pre-correction
+    // velocity of this component; s0 dt; i0 axis, i1 steps, i2 mode, i3 clamp
+    //   mode 0: dst = T^T src(psi), p5 = sum over steps of dt T^T (f + grad |u|^2 / 2) (f trapezoid, gauge midpoint)
+    //   mode 1: dst = F^T src(phi) - u0 (forward map: the BFECC error)
+    //   mode 2: dst = p6 - 1/2 T^T src(psi) (clamped to p6's face neighbours) + p5
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    int axis = A.i[0], m = A.i[1], mode = A.i[2];
+    float dt = A.s[0];
+    float** tab = (float**)A.p[0];
+    float3 x = face_centre(g, axis, i, j, k);
+    float3 T = float3(axis == 0 ? 1.0 : 0.0, axis == 1 ? 1.0 : 0.0, axis == 2 ? 1.0 : 0.0);
+    float fsum = 0.0;
+    if (mode == 1)
+    {
+        for (int s = 0; s < m; s++) map_step(g, tab[6 * s], tab[6 * s + 1], tab[6 * s + 2], x, T, -dt);
+    }
+    else
+    {
+        for (int s = m - 1; s >= 0; s--)
+        {
+            float f0 = mode == 0 ? dot(T, force_at(g, tab[6 * s + 3], tab[6 * s + 4], tab[6 * s + 5], x)) : 0.0;
+            float gauge = map_step(g, tab[6 * s], tab[6 * s + 1], tab[6 * s + 2], x, T, dt);
+            if (mode == 0)
+                fsum += gauge + 0.5 * dt * (f0 + dot(T, force_at(g, tab[6 * s + 3], tab[6 * s + 4], tab[6 * s + 5], x)));
+        }
+    }
+    float r = dot(T, n2_vector(g, A.p[1], A.p[2], A.p[3], x));
+    if (mode == 0)
+    {
+        A.p[4][n] = r;
+        A.p[5][n] = fsum;
+    }
+    else if (mode == 1) A.p[4][n] = r - A.p[5][n];
+    else
+    {
+        float* adv = A.p[6];
+        float y = adv[n] - 0.5 * r;
+        if (A.i[3] != 0)
+        {
+            float lo = adv[n], hi = adv[n];  // the face itself too (the paper's six neighbours alone cut every peak)
+            for (int d = 0; d < 3; d++)
+                for (int sgn = -1; sgn <= 1; sgn += 2)
+                {
+                    int3 o = int3(d == 0 ? sgn : 0, d == 1 ? sgn : 0, d == 2 ? sgn : 0);
+                    float nb = value(g, adv, i + o.x, j + o.y, k + o.z);
+                    lo = min(lo, nb);
+                    hi = max(hi, nb);
+                }
+            y = clamp(y, lo, hi);
+        }
+        A.p[4][n] = y + A.p[5][n];
+    }
+}
+
+ENTRY void gas_fm_change(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0..2 u v w now, p3..5 u v w before (overwritten: (now - before) / h); s0 1/h
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    for (int c = 0; c < 3; c++) A.p[3 + c][n] = (A.p[c][n] - A.p[3 + c][n]) * A.s[0];
+}

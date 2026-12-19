@@ -19,7 +19,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from .settings import ADVECTION, SIDES, Channel, GasSettings, Source  # noqa: F401  (re-exported for callers)
+from .settings import ADVECTION, SIDES, VELOCITY_ADVECTION, Channel, GasSettings, Source  # noqa: F401  (re-exported)
 from .tiles import TILE, TILE_VOXELS, HostTiles, sealed_pockets
 
 ENTRIES = ("gas_zero_slots", "gas_copy", "gas_fill", "gas_scale", "gas_advect", "gas_maccormack", "gas_advect_flux",
@@ -29,7 +29,7 @@ ENTRIES = ("gas_zero_slots", "gas_copy", "gas_fill", "gas_scale", "gas_advect", 
            "gas_divergence", "gas_subtract_gradient", "gas_centre_component", "gas_tile_reduce", "gas_reduce",
            "pg_apply", "pg_residual", "pg_jacobi", "pg_coarsen_kind", "pg_restrict", "pg_prolong_add", "pg_axpy",
            "pg_xpay", "pg_scalar", "gas_rasterize_boxes", "gas_rasterize_fields", "gas_box_drag",
-           "gas_burn_surface", "gas_burn_update")
+           "gas_burn_surface", "gas_burn_update", "gas_fm_pull", "gas_fm_change")
 ARGS = 288  # bytes per argument record (gas.slang Args)
 GRID_BYTES = 112
 BOXF = 16
@@ -40,6 +40,11 @@ CG_BLOCK = 4  # conjugate-gradient iterations per submit
 
 
 SUBGRID = ("none", "deardorff")
+# Most substeps one step may take. Air that blew up (a flow map past its stable range) would otherwise ask for
+# millions and fill memory: the 4090 plume ran out of device memory, and a merge-queue runner was killed.
+MAX_SUBSTEPS = 64
+FM_COURANT = 1.5  # most cells a flow-map step may carry velocity (the ring gates run at 1)
+FM_PARTS = ("u", "v", "w", "fu", "fv", "fw")  # per flow-map step: midpoint velocity, then the change f
 CP_AIR = 1005.0  # J/(kg K)
 R_AIR = 287.05  # J/(kg K)
 
@@ -482,6 +487,20 @@ class VkGasSolver:
             raise ValueError(f"subgrid must be one of {', '.join(SUBGRID)}")
         if settings.subgrid != "none":
             g.add_field("nu_t")
+        if settings.velocity_advection not in VELOCITY_ADVECTION:
+            raise ValueError(f"velocity_advection must be one of {', '.join(VELOCITY_ADVECTION)}")
+        self.flow_map = settings.velocity_advection == "flow_map"
+        self._fm_k = 0  # steps taken in the current flow-map cycle
+        self._fm_dt = 0.0  # the cycle's step (a cycle needs one fixed step)
+        self._fm_n = 1  # substeps per step() (Courant under 1 for the flow map)
+        if self.flow_map:
+            if settings.flow_map_steps < 1:
+                raise ValueError("flow_map_steps must be at least 1")
+            for name in ("u0", "v0", "w0"):  # velocity at the cycle's start
+                g.add_field(name)
+            for st in range(settings.flow_map_steps):  # midpoint velocity and the change each step made
+                for c in FM_PARTS:
+                    g.add_field(f"fm{st}_{c}")
         g.add_field("kind", np.int32)
         for c in channels or [Channel("density"), Channel("temperature", threshold=0.5)]:
             self.add_channel(c)
@@ -539,6 +558,9 @@ class VkGasSolver:
         self.grid.zero()
         self.time = 0.0
         self.steps = 0
+        self._fm_k = 0
+        self._fm_n = 1
+        self._fm_dt = 0.0
 
     # -- per-tile read-outs ----------------------------------------------------
     def _tile_values(self, what: int, fields) -> np.ndarray:
@@ -593,10 +615,25 @@ class VkGasSolver:
         if not g.n_active:
             return 1
         c = float(self._tile_values(2, [g["u"], g["v"], g["w"]]).max()) * dt / g.dx
-        return max(1, math.ceil(c / max(self.s.courant, 1e-3)))
+        if not math.isfinite(c):
+            return MAX_SUBSTEPS
+        return min(MAX_SUBSTEPS, max(1, math.ceil(c / max(self.s.courant, 1e-3))))
 
     # -- step -------------------------------------------------------------------
     def step(self, dt: float) -> dict:
+        if self.flow_map:
+            # The leapfrog midpoint carries velocity 2 dt and the maps trace dt per step: past a Courant number
+            # of a few that grows without bound (a plume at dx 0.012 with 1/48 s steps blew up on the 4090), where
+            # MacCormack only smears. So a long step is split into steps under FM_COURANT.
+            speed = self.max_speed() + float(np.linalg.norm(self.s.wind))
+            c = speed * dt / (FM_COURANT * self.grid.dx)
+            n = min(MAX_SUBSTEPS, max(1, math.ceil(c - 1e-9))) if math.isfinite(c) else MAX_SUBSTEPS
+            if n < self._fm_n < 2 * n:
+                n = self._fm_n  # keep the step size while it is safe: each new one closes the cycle early
+            self._fm_n = n
+            for _ in range(n):
+                info = self._step_flow_map(dt / n)
+            return info
         self.update_tiles()
         g = self.grid
         n = g.threads
@@ -640,6 +677,135 @@ class VkGasSolver:
         self.last = {"active_tiles": g.n_active, "pressure_iterations": info["iterations"],
                      "pressure_residual": info["residual"]}
         return self.last
+
+    # -- flow-map velocity (Leapfrog Flow Maps, Sun et al. 2025) ----------------------------------------------
+    def _step_flow_map(self, dt: float) -> dict:
+        """One step with flow-map velocity. Step s of a cycle makes the projected leapfrog midpoint velocity
+        u_{s+1/2} (u_{s-3/2} carried 2 dt by u_{s-1/2}; the first two steps start it with dt/2 and dt), keeps it
+        and the change forces, sources and subgrid mixing made, and carries smoke, heat and fuel with it. After
+        ``flow_map_steps`` steps (or when the step size changes) ``_fm_reinit`` rebuilds the velocity from the
+        cycle's start through the whole flow map. ``u, v, w`` hold the newest velocity throughout.
+
+        Tiles change only between cycles (a tile woken mid-cycle would have no history and no start velocity):
+        mid-cycle the set only grows, and only after closing the cycle early, when gas or a source reaches past
+        the tiles kept round it (one pad tile is 8 voxels, more than a cycle carries gas at a Courant number
+        near 1)."""
+        g = self.grid
+        wanted = self.wanted_tiles()
+        if self._fm_k and len(wanted):
+            have = np.zeros(g.tiles_shape, bool)
+            have[tuple(g.active_tiles().T)] = True
+            if not have[tuple(np.asarray(wanted).T)].all():
+                self._fm_reinit()
+        if self._fm_k == 0:
+            g.set_tiles(wanted)
+        n = g.threads
+        if n == 0:
+            self._fm_k = 0
+            self.time += dt
+            self.steps += 1
+            self.last = {"active_tiles": 0, "pressure_iterations": 0}
+            return self.last
+        if self._fm_k and abs(dt - self._fm_dt) > 1e-6 * self._fm_dt:
+            self._fm_reinit()  # a cycle needs one step size: close it at the old one
+        k = self._fm_k
+        pl = self.r.plan()
+        if k == 0:
+            self._fm_dt = dt
+            for a, b in zip(("u", "v", "w"), ("u0", "v0", "w0"), strict=True):
+                pl.add("gas_copy", n, g.addr, p=(g[a], g[b]))
+        h = (0.5 * dt, dt, 2.0 * dt)[min(k, 2)]
+        src = ("u0", "v0", "w0") if k == 0 else tuple(f"fm{max(k - 2, 0)}_{c}" for c in "uvw")
+        vel = ("u0", "v0", "w0") if k == 0 else tuple(f"fm{k - 1}_{c}" for c in "uvw")
+        for axis, (a, out) in enumerate(zip(src, ("u2", "v2", "w2"), strict=True)):
+            self._fm_advect(pl, vel, a, axis, h, g[out])
+        for name in ("u", "v", "w"):
+            g.fields[name], g.fields[name + "2"] = g.fields[name + "2"], g.fields[name]
+        change = tuple(g[f"fm{k}_{c}"] for c in ("fu", "fv", "fw"))
+        for a, b in zip(("u", "v", "w"), change, strict=True):
+            pl.add("gas_copy", n, g.addr, p=(g[a], b))
+        self._emit(pl, dt)
+        pl.add("gas_fill", n, g.addr, p=(g["expansion"],), s=(0.0,))
+        for r in self.reactions:
+            r(self, pl, dt)
+        self._forces(pl, h, scalar_dt=dt)
+        pl.add("gas_fm_change", n, g.addr, p=(g["u"], g["v"], g["w"], *change), s=(1.0 / h,))
+        self._walls(pl)
+        info = self._project(pl)
+        for a in ("u", "v", "w"):
+            pl.add("gas_copy", n, g.addr, p=(g[a], g[f"fm{k}_{a}"]))
+        # smoke, heat and fuel ride on the midpoint velocity over [t, t + dt]
+        if self.s.scalar_advection == "conservative":
+            pl.run()
+            self._advect_scalars_flux(pl, self.flux_substeps(dt), dt)
+        else:
+            for c in self.channels.values():
+                self._advect_field(pl, c.name, 3, dt, c.nonneg, g["tmp_c"])
+                pl.add("gas_copy", n, g.addr, p=(g["tmp_c"], g[c.name]))
+        for c in self.channels.values():
+            if c.decay > 0.0:
+                pl.add("gas_scale", n, g.addr, p=(g[c.name],), s=(math.exp(-c.decay * dt),))
+        pl.run()
+        self._fm_k = k + 1
+        if self._fm_k >= self.s.flow_map_steps:
+            info = self._fm_reinit()
+        self.time += dt
+        self.steps += 1
+        self.last = {"active_tiles": g.n_active, "pressure_iterations": info["iterations"],
+                     "pressure_residual": info["residual"], "flow_map_step": self._fm_k}
+        return self.last
+
+    def _fm_advect(self, pl: Plan, vel: tuple, src: str, axis: int, h: float, out) -> None:
+        """MacCormack (or first order) transport of one velocity component by the velocity ``vel``."""
+        g = self.grid
+        u, v, w = (g[x] for x in vel)
+        if not self.s.maccormack:
+            pl.add("gas_advect", g.threads, g.addr, p=(u, v, w, g[src], out), s=(h,), i=(axis,))
+            return
+        fwd, back = g["tmp_a"], g["tmp_b"]
+        pl.add("gas_advect", g.threads, g.addr, p=(u, v, w, g[src], fwd), s=(h,), i=(axis,))
+        pl.add("gas_advect", g.threads, g.addr, p=(u, v, w, fwd, back), s=(-h,), i=(axis,))
+        pl.add("gas_maccormack", g.threads, g.addr, p=(u, v, w, g[src], fwd, back, out), s=(h,), i=(axis, 0))
+
+    def _project(self, pl: Plan) -> dict:
+        """Make u, v, w divergence free (less the expansion reactions asked for); runs the plan."""
+        g, n = self.grid, self.grid.threads
+        pl.add("gas_divergence", n, g.addr, p=(g["kind"], g["u"], g["v"], g["w"], g["expansion"], g["rhs"]),
+               i=(int(self.uses_expansion),))
+        pl.run()
+        info = self.pressure.solve(g["kind"], g["rhs"], g["pressure"])
+        pl.add("gas_subtract_gradient", n, g.addr, p=(g["kind"], g["pressure"], g["u"], g["v"], g["w"]))
+        pl.add("gas_enforce_solid", n, g.addr, p=(g["kind"], g["su"], g["sv"], g["sw"], g["u"], g["v"], g["w"]))
+        return info
+
+    def _fm_reinit(self) -> dict:
+        """End a flow-map cycle: carry the cycle's start velocity u0 through the backward map of its m steps
+        (covector pullback; forces and the gauge term grad |u|^2/2 carried along, so the projection is left only
+        the real pressure, which is 0 at open sides), correct it once with the forward map (BFECC, clamped),
+        project, and start a new cycle. Scratch: u2 v2 w2 (pullback), cx cy cz (error), tmp_a b c (carried forces)."""
+        g, n, m = self.grid, self.grid.threads, self._fm_k
+        self._fm_k = 0
+        if m == 0 or n == 0:
+            return {"iterations": 0, "residual": 0.0}
+        tab = np.array([self.r.addr(g[f"fm{st}_{c}"]) for st in range(m) for c in FM_PARTS], np.uint64)
+        tb = self.r.buffer(0, tab)
+        pl = self.r.plan()
+        u0 = tuple(g[x] for x in ("u0", "v0", "w0"))
+        adv = tuple(g[x] for x in ("u2", "v2", "w2"))
+        err = tuple(g[x] for x in ("cx", "cy", "cz"))
+        fsum = tuple(g[x] for x in ("tmp_a", "tmp_b", "tmp_c"))
+        dt, clamp = self._fm_dt, int(self.s.flow_map_clamp)
+        for axis in range(3):
+            pl.add("gas_fm_pull", n, g.addr, p=(tb, *u0, adv[axis], fsum[axis]), s=(dt,), i=(axis, m, 0, clamp))
+        for axis in range(3):
+            pl.add("gas_fm_pull", n, g.addr, p=(tb, *adv, err[axis], u0[axis]), s=(dt,), i=(axis, m, 1, clamp))
+        for axis, name in enumerate(("u", "v", "w")):
+            pl.add("gas_fm_pull", n, g.addr, p=(tb, *err, g[name], fsum[axis], adv[axis]), s=(dt,),
+                   i=(axis, m, 2, clamp))
+        pl.add("gas_enforce_solid", n, g.addr, p=(g["kind"], g["su"], g["sv"], g["sw"], g["u"], g["v"], g["w"]))
+        info = self._project(pl)
+        pl.run()
+        return info
 
     def _emit(self, pl: Plan, dt: float) -> None:
         g = self.grid
@@ -699,7 +865,7 @@ class VkGasSolver:
                 pl.add("gas_copy", g.threads, g.addr, p=(tmp, f))
         self.last_flux_substeps = sub
 
-    def _forces(self, pl: Plan, dt: float) -> None:
+    def _forces(self, pl: Plan, dt: float, scalar_dt: float | None = None) -> None:
         g, s, n = self.grid, self.s, self.grid.threads
         if "temperature" in self.channels or "density" in self.channels:
             temp = g["temperature"] if "temperature" in self.channels else g["tmp_a"]
@@ -723,22 +889,28 @@ class VkGasSolver:
         for f in self.forces:
             f(self, pl, dt)
         if s.subgrid == "deardorff":
-            self._subgrid(pl, dt)
+            self._subgrid(pl, dt, scalar_dt)
 
-    def _subgrid(self, pl: Plan, dt: float) -> None:
+    def _subgrid(self, pl: Plan, dt: float, scalar_dt: float | None = None) -> None:
         """Deardorff eddy viscosity (gas.slang): velocity diffuses with nu_t, heat, smoke and fuel with
-        nu_t / Pr_t. Explicit, so nu_t is capped where one step would overshoot (6 nu dt / dx^2 < 1)."""
+        nu_t / Pr_t. Explicit, so nu_t is capped where one step would overshoot (6 nu dt / dx^2 < 1).
+        ``scalar_dt``: the scalars' step where it differs from the velocity's (flow-map leapfrog steps)."""
         g, s, n = self.grid, self.s, self.grid.threads
         inv_pr = 1.0 / max(s.prandtl_t, 1e-3)
-        nu_max = 0.95 * g.dx * g.dx / (6.0 * dt * max(1.0, inv_pr))
+        sdt = dt if scalar_dt is None else scalar_dt
+        if scalar_dt is None:
+            nu_max = 0.95 * g.dx * g.dx / (6.0 * dt * max(1.0, inv_pr))
+        else:
+            nu_max = 0.95 * g.dx * g.dx / (6.0 * max(dt, sdt * inv_pr))
         pl.add("gas_centre_velocity", n, g.addr, p=(g["u"], g["v"], g["w"], g["cx"], g["cy"], g["cz"]))
         pl.add("gas_sgs_viscosity", n, g.addr, p=(g["cx"], g["cy"], g["cz"], g["nu_t"]), s=(s.subgrid_cv, nu_max))
         k = dt / (g.dx * g.dx)
         for axis, name in enumerate(("u", "v", "w")):
             pl.add("gas_diffuse_var", n, g.addr, p=(g[name], g["nu_t"], g["tmp_a"]), s=(k, 1.0), i=(axis,))
             pl.add("gas_copy", n, g.addr, p=(g["tmp_a"], g[name]))
+        ks = sdt / (g.dx * g.dx)
         for c in self.channels.values():
-            pl.add("gas_diffuse_var", n, g.addr, p=(g[c.name], g["nu_t"], g["tmp_a"]), s=(k, inv_pr), i=(3,))
+            pl.add("gas_diffuse_var", n, g.addr, p=(g[c.name], g["nu_t"], g["tmp_a"]), s=(ks, inv_pr), i=(3,))
             pl.add("gas_copy", n, g.addr, p=(g["tmp_a"], g[c.name]))
 
     def _walls(self, pl: Plan) -> None:

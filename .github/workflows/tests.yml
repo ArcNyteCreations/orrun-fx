@@ -267,6 +267,14 @@ jobs:
           path: ${{ runner.temp }}/warp-cache
           key: warp-${{ runner.os }}-py${{ matrix.python }}-${{ hashFiles('src/**/*.py', 'pyproject.toml') }}
           restore-keys: warp-${{ runner.os }}-py${{ matrix.python }}-
+      - name: More swap
+        # Each xdist worker holds whole apps (4-9 GB measured); two peaks at once filled the 16 GB runner, which then
+        # shut down mid-run (PR 512's queue runs, parts 2 and 3). Swap rides out the peaks instead of losing the job.
+        if: env.RUN_TESTS == 'true'
+        run: |
+          sudo fallocate -l 8G /extra-swap && sudo chmod 600 /extra-swap && sudo mkswap /extra-swap >/dev/null && sudo swapon /extra-swap || true
+          free -m
+        shell: bash
       - name: Tests, UI tests and phase-1 gate (CPU, in parallel)
         # coverage is measured on one job only, since it slows the run by a fifth, and only on full runs
         # (a selected subset can't meet the 80% floor). On main each test is recorded with the lines it ran,
