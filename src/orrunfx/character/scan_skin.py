@@ -720,7 +720,7 @@ def adjust_values(P, rough, brick_noise, tan=0.0, flush=0.0, age=0.0, gloss=0.0)
         thin = P[:, 4] > 0.03  # lips already have a thin epidermis
         P[thin, 4] *= 1.0 - 0.35 * age
         P[:, 2] *= 1.0 - 0.3 * age
-        P[:, 0] *= np.exp(0.3 * age * brick_noise)
+        P[:, 0] *= np.exp(0.15 * age * np.clip(brick_noise, -2.0, 2.0))  # gentle patches: 0.3 speckled a neck too hard
         r += 0.1 * age
     if gloss:
         r *= np.exp(-0.6 * gloss)
