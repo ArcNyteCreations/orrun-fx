@@ -160,12 +160,12 @@ CENTRAL = {
 }
 
 
-def mhr_joint_specs(sk: Skeleton, anatomy: dict | None = None) -> list[JointSpec]:
-    """Human joint specs for MHR's skeleton, with Z-Anatomy bone shapes when ``anatomy`` is given."""
+def mhr_joint_specs(sk: Skeleton, anatomy: dict | None = None, points: np.ndarray | None = None, grown=None) -> list[JointSpec]:
+    """Human joint specs for MHR's skeleton, with Z-Anatomy bone shapes when ``anatomy`` is given. ``points``: the
+    body's rest skin (default MHR's neutral); ``grown``: a ``grown.skeleton.GrownSkeleton`` the bone chains ride."""
     pos = {j: sk.bind[i][:3, 3] for i, j in enumerate(sk.joints)}
     lpos = {k: v for k, v in pos.items() if k.startswith("l_")}
-    feet = _load(MHR_FILE)["points"]
-    pts = np.array(feet)
+    pts = np.array(_load(MHR_FILE)["points"]) if points is None else np.asarray(points)
     foot = pts[(pts[:, 0] > 0.05) & (pts[:, 2] < 0.06)]
     lpos["l_toe_end"] = foot[np.argmin(foot[:, 1])]
     left = _left_dofs(lpos)
@@ -188,35 +188,76 @@ def mhr_joint_specs(sk: Skeleton, anatomy: dict | None = None) -> list[JointSpec
     chains = (anatomy or {}).get("bones", {})
     for j, lst in chains.items():
         spec = specs.get(j) or JointSpec(j, "other")
-        spec.bone_chains = [(np.array(c["points"]), np.array(c["radii"])) for c in lst]
+        if grown is None:
+            spec.bone_chains = [(np.array(c["points"]), np.array(c["radii"])) for c in lst]
+        else:
+            rs = grown.radius_scale(j)
+            spec.bone_chains = [(grown.points(j, np.array(c["points"])), np.array(c["radii"]) * rs) for c in lst]
         spec.__post_init__()
         specs[j] = spec
     return list(specs.values())
 
 
 # ---------------------------------------------------------------- the character
+def grown_skin(grown, body: Body) -> Body:
+    """The reference rest skin carried onto a grown skeleton: each skin point moves with the bones it is weighted
+    to (each bone's grown offset and scale), blended by its skin weights. Kept until P3 grows the skin itself."""
+    ref = grown.reference
+    pts = np.asarray(body.points, np.float64)
+    ji = np.asarray(body.joint_indices, np.int64).reshape(len(pts), -1)
+    jw = np.asarray(body.joint_weights, np.float64).reshape(len(pts), -1)
+    t0 = ref.bind[:, :3, 3]
+    t1 = grown.skeleton.bind[:, :3, 3]
+    out = np.zeros_like(pts)
+    for k in range(ji.shape[1]):
+        j = ji[:, k]
+        d = pts - t0[j]
+        out += jw[:, k : k + 1] * (t1[j] + np.einsum("nij,nj->ni", grown.scales[j], d))
+    out /= np.maximum(jw.sum(1, keepdims=True), 1e-12)
+    return Body(
+        points=out,
+        face_counts=body.face_counts,
+        face_indices=body.face_indices,
+        joint_indices=body.joint_indices,
+        joint_weights=body.joint_weights,
+    )
+
+
 def zanatomy_body(
-    name: str = "ZAnatomyMHR", fat: float = 0.006, detail: str = "full", ligaments: bool = True
+    name: str = "ZAnatomyMHR", fat: float = 0.006, detail: str = "full", ligaments: bool = True, grown=None
 ) -> Character:
     """MHR's neutral body with Z-Anatomy's full muscle, bone and organ set (CC BY-SA 4.0 data).
     ``detail="background"`` gives the reduced body for background characters (see ``reduce_detail``).
     ``ligaments``: grow its ligaments and give its two-joint muscles their fibre reach (anatomical
-    rig A2b), so its joint limits come from anatomy; about 2 s."""
+    rig A2b), so its joint limits come from anatomy; about 2 s.
+    ``grown``: a ``grown.skeleton.GrownSkeleton``; the body is built on its bones instead (every bone, muscle
+    attachment and organ stored in a joint's frame rides that joint's grown bone)."""
     if detail not in ("full", "background"):
         raise ValueError("detail must be 'full' or 'background'")
     sk, body, height = mhr_neutral()
+    if grown is not None:
+        body = grown_skin(grown, body)
+        sk = grown.skeleton
+        height = grown.stature * 100.0
+
+    def at(joint, off):
+        return tuple(grown.points(joint, np.asarray(off, np.float64)).tolist()) if grown is not None else tuple(off)
+
+    def rs(*joints):
+        return float(np.mean([grown.radius_scale(j) for j in joints])) if grown is not None else 1.0
+
     data = _load(ANATOMY_FILE)
     muscles = [
         Muscle(
             m["name"],
             m["origin_joint"],
             m["insertion_joint"],
-            tuple(m["origin_offset"]),
-            tuple(m["insertion_offset"]),
+            at(m["origin_joint"], m["origin_offset"]),
+            at(m["insertion_joint"], m["insertion_offset"]),
             profile="fusiform",
-            radii=np.array(m["radii"]),
+            radii=np.array(m["radii"]) * rs(m["origin_joint"], m["insertion_joint"]),
             blend_radius=0.006,
-            via=[(j, tuple(off)) for j, off in m["via"]],
+            via=[(j, at(j, off)) for j, off in m["via"]],
         )
         for m in data["muscles"]
     ]
@@ -224,8 +265,8 @@ def zanatomy_body(
         Organ(
             o["name"],
             o["joint"],
-            np.array(o["points"]),
-            np.array(o["radii"]),
+            grown.points(o["joint"], np.array(o["points"])) if grown is not None else np.array(o["points"]),
+            np.array(o["radii"]) * rs(o["joint"]),
             kind=o["kind"],
             density=float(o["density"]),
             softness=float(o["softness"]),
@@ -237,8 +278,8 @@ def zanatomy_body(
         Organ(
             p["name"],
             p["joint"],
-            np.array(p["points"]),
-            np.array(p["radii"]),
+            grown.points(p["joint"], np.array(p["points"])) if grown is not None else np.array(p["points"]),
+            np.array(p["radii"]) * rs(p["joint"]),
             kind="muscle",
             density=1060.0,
             softness=0.4,
@@ -247,7 +288,7 @@ def zanatomy_body(
         for p in data["passive"]
     ]
     # a muscle that crosses no joint that moves (MHR has no joint between its bones) is passive tissue
-    specs = mhr_joint_specs(sk, data)
+    specs = mhr_joint_specs(sk, data, body.points if grown is not None else None, grown)
     moving = {js.joint for js in specs if js.dofs}
     kept = []
     for m in muscles:
@@ -273,7 +314,7 @@ def zanatomy_body(
         sk,
         muscles,
         body_model="mhr",
-        measurements={"height_cm": height},
+        measurements={"height_cm": height, **({"grown_sex": grown.sex} if grown is not None else {})},
         source="Meta MHR neutral body (Apache-2.0) with Z-Anatomy anatomy (CC BY-SA 4.0), see data/zanatomy_mhr.json",
         joint_specs=specs,
         body_plan="human",

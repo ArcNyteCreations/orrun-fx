@@ -342,6 +342,10 @@ def _human_traits() -> dict[str, TraitSpec]:
     from ..grown.hand import hand_skeleton_traits
 
     t.update(hand_skeleton_traits())
+    # the whole grown skeleton's own parts (P2; last again, for the same reason)
+    from ..grown.skeleton import skeleton_traits
+
+    t.update(skeleton_traits())
     return t
 
 

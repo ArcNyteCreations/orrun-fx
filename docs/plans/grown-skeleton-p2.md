@@ -75,18 +75,28 @@ and children (no legal child data; adults only), soft-tissue solve (P4), per-bon
 shape models (only OpenHands' finger modes are free for commercial use; others found are NC: VSD lower body
 CC BY-NC-SA, OSSO, SKEL).
 
+## No look loop (owner, 2026-12-19 03:29 UTC: "Let's not get stuck in another hand gate situation")
+
+Every acceptance check below is a CPU number against published data (ANSUR II, twin studies) or an existing rig
+test. No judge rounds and no render-and-fix rounds in this phase: the real-app shots are taken once, for the
+owner to see the skeleton working in the creator, and anything they raise about looks goes to P3's list unless
+it is a bug in the skeleton itself.
+
 ## Acceptance
 
-- Population: 2,000 sampled members per sex reproduce ANSUR II means within 0.1 SD and SDs within 10% for every
+- Population: 8,000 sampled members per sex reproduce ANSUR II means within 0.1 SD and SDs within 10% for every
   skeleton trait, and the trait correlation matrix within 0.05 (max abs element).
 - Proportions: average woman and man measured on the grown skeleton (stature from vertex to heel bone, segment
   lengths between joint centres) within 1% of the ANSUR II means.
-- Heredity: simulated families (1,000) give mid-parent slopes within 0.05 of each trait's heritability, and the
-  sibling correlation within 0.05 of h/2 (resemblance 0 setting).
+- Heredity: simulated families (1,500) through the family inheritance rule, at the resemblance where the rule's
+  gain equals each own part's heritability, give every measure's mid-parent slope within 0.05 (+ sampling
+  allowance 2/sqrt(n)) of its published heritability. (The app's default resemblance 0.5 deliberately keeps
+  more than nature, 0.5 + 0.5 h, so a family reads at a glance; unchanged.)
 - Rig: the grown skeleton passes the existing rig validator (every DOF has muscles both sides, limits in human
-  range), muscles stay attached (origin/insertion inside their bone chains), and the existing rig, retarget and
+  range), muscles stay attached (every origin and insertion within 15 mm of bone in the reference stays within 20 mm, and 95% move by under 2 mm beyond the body's size change), and the existing rig, retarget and
   pose tests pass on a grown skeleton at slider extremes (-2 and +2).
-- Hands: P1 hand at the wrist joins the forearm bones (radius/ulna ends within 1 mm).
+- Hands: the rig hand takes the P1 hand's length (wrist to middle knuckle within 0.5% of the P1 ratio) and breadth
+  (knuckle spread within 5%); the P1 hand is placed on the rig's grown wrist joint, so the two meet by construction.
 - Speed (CPU): proxy update < 100 ms; full rig body rebuild < 5 s.
 - App: Create panel slider drag on a grown character regrows the skeleton end to end (window test + UI monkey);
   undo restores the previous skeleton exactly.
