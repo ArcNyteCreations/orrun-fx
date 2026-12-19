@@ -97,6 +97,12 @@ it is a bug in the skeleton itself.
   pose tests pass on a grown skeleton at slider extremes (-2 and +2).
 - Hands: the rig hand takes the P1 hand's length (wrist to middle knuckle within 0.5% of the P1 ratio) and breadth
   (knuckle spread within 5%); the P1 hand is placed on the rig's grown wrist joint, so the two meet by construction.
+- Creator sliders (14: height, shoulders, chest, hips, torso, arms, legs, hand, foot; head length, width, height,
+  cheekbones, face length): a single slider lands within 0.05 SD of its target over -3..3; any slider but height
+  and the two length sliders moves no other slider by more than 0.05 SD; torso and leg length change height (stature
+  is their sum) and nothing else; height moves the other sliders as the survey's correlations say. No solve leaves
+  a segment shorter than half the reference's (the neck and head height, the ankle height and each two-measure
+  slider's split are held). Every preset lands within 0.05 SD of its values.
 - Speed (CPU): proxy update < 100 ms; full rig body rebuild < 5 s.
 - App: Create panel slider drag on a grown character regrows the skeleton end to end (window test + UI monkey);
   undo restores the previous skeleton exactly.

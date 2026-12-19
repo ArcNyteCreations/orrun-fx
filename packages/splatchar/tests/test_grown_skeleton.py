@@ -213,3 +213,39 @@ def test_rig_hand_is_the_grown_hand(sex, stature, traits):
 
     assert abs(ratio("l_wrist", "l_middle1") / (p.hand_length / p0.hand_length) - 1.0) < 0.005
     assert abs(ratio("l_index1", "l_pinky1") / (p.hand_breadth / p0.hand_breadth) - 1.0) < 0.05
+
+
+# -- the creator on grown skeletons ------------------------------------------------------------------------------
+from splatchar.grown import creator as C  # noqa: E402
+
+OTHER = [s[0] for s in C.SLIDERS if s[0] not in ("height", *C.LENGTHS)]
+
+
+@pytest.mark.parametrize("sid", [s[0] for s in C.SLIDERS])
+@pytest.mark.parametrize("value", [-3.0, -1.0, 2.0, 3.0])
+def test_one_slider_lands_and_holds_the_rest(sid, value):
+    for sex in (0.0, 1.0):
+        g = C.Genome(sex)
+        r = C.solve(g, {sid: value})
+        assert abs(r["values"][sid] - value) < 0.05
+        if sid in OTHER:
+            assert all(abs(r["values"][k]) < 0.05 for k in r["values"] if k != sid)
+        elif sid in C.LENGTHS:
+            assert all(abs(r["values"][k]) < 0.05 for k in r["values"] if k not in (sid, "height"))
+        m = G.measures_from(sex, r["genome"].stature, r["genome"].traits)
+        ref = G.reference_measures()
+        assert all(m[k] > 0.5 * ref[k] for k in m), {k: m[k] / ref[k] for k in m}
+
+
+def test_presets_land():
+    for sex in (0.0, 1.0):
+        for p in C.presets():
+            assert C.apply_preset(C.Genome(sex), p["id"])["error"] < 0.05, p["id"]
+
+
+def test_genome_round_trips_through_measurements():
+    g = C.solve(C.random_genome(3), {"leg_length": 1.2, "head_width": -0.5})["genome"]
+    back = C.genome_from(C.genome_measurements(g))
+    assert back is not None and abs(back.stature - g.stature) < 1e-9 and back.sex == g.sex
+    assert all(abs(back.traits[k] - v) < 1e-12 for k, v in g.traits.items())
+    assert C.genome_from({"height_cm": 170.0}) is None
