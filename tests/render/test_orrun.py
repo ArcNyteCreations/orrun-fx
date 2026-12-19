@@ -62,8 +62,11 @@ def test_frames_paths_and_settings_checks(engine):
     assert O.frame_path("renders/shot_####.exr", 12) == "renders/shot_0012.exr"
     home = Path.home()
     assert O.output_paths("r/a.exr", 3) == (str(home / "r/a.exr"), str(home / "r/a.png"))  # one frame: as named
-    assert O.output_paths("r/a.exr", 3, many=True, base="/x") == ("/x/r/a_0003.exr", "/x/r/a_0003.png")
-    assert O.output_paths("/abs/b_#.png", 7) == (None, "/abs/b_7.png")
+    base = Path("/x")  # Path joins with the platform's separator (backslashes on Windows)
+    want = (str(base / "r/a_0003.exr"), str(base / "r/a_0003.png"))
+    assert O.output_paths("r/a.exr", 3, many=True, base="/x") == want
+    exr, png = O.output_paths("/abs/b_#.png", 7)
+    assert exr is None and Path(png) == Path("/abs/b_7.png")
     n = len(engine._undo)
     engine.set_render_settings(spp=256)  # nothing changes: no undo step
     assert len(engine._undo) == n
