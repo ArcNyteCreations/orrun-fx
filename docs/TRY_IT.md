@@ -185,3 +185,5 @@ from its `server_cmd` input, and waits for the GPU lock behind other GPU jobs.
 - Open an issue at <https://github.com/ArcNyteCreations/orrun-fx/issues> with the label **test-build**.
 - Give: the pre-release name you installed (Releases page), what you did, what you expected, what happened, and a
   screenshot. Attach `orrunfx.log` (and any `sim-crash-*.log`) from `%LOCALAPPDATA%\orrun-fx` and its `logs` folder if the app crashed or hung.
+  If the window froze, also attach `stall.log` from that `logs` folder: when the window stops answering for 20 s
+  the app writes there what it was stuck on.

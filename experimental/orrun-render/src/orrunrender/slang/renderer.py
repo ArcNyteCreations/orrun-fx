@@ -941,8 +941,14 @@ def shared_device(api: str | None = None) -> tuple[str, spy.Device]:
         if not b.usable:
             raise RuntimeError(f"no GPU device for the Slang renderer: {b.reason}")
         luid = b.luid
+    cache = shader_cache_dir()  # compiled programs kept between runs: a session's first Rendered needn't compile
+    if cache is not None:
+        try:
+            cache.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            cache = None
     try:
-        _DEVICES[a] = make_device(a, luid=luid)
+        _DEVICES[a] = make_device(a, luid=luid, cache=cache)
     except Exception as e:  # noqa: BLE001
         raise RuntimeError(f"no GPU device for {a}: {e}") from e
     return a, _DEVICES[a]
