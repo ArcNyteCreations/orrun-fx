@@ -311,7 +311,7 @@ def regions(skin: Skin, joints: dict[str, np.ndarray], stature: float, sex: floa
     return {k: out[k] for k in GIRTHS}
 
 
-BREAST_SHARE = 0.8  # of a woman's chest region on her breasts (0.9-1 project 2-5 mm more, miss the girth gate)
+BREAST_SHARE = 0.8  # of a woman's chest region on her breasts (0-0.8 move her weight < 0.3 kg with the form on)
 CORRECT_STEPS = 2  # Jacobian correction steps after the push
 BREAST_RADIUS = 0.075  # m: the breast's footprint round its apex (base width about 15 cm)
 
@@ -408,12 +408,27 @@ def _reference_jacobian(sex: float) -> np.ndarray:
 # P3b (docs/plans/grown-body-real-shape.md): every member starts from MHR's real-scan body at the identity whose
 # body measures ANSUR's average woman or man (anchors, interpolated by sex), not from one neutral body.
 MHR_FILE = "data/grown_body_mhr.npz"
+FORM_FILE = "data/grown_body_form.npz"  # the adult breast form (tools/grown_body/build_breast_form.py)
 
 
 @cache
 def mhr_shape() -> dict[str, np.ndarray]:
     with resources.files("splatchar").joinpath(MHR_FILE).open("rb") as f, np.load(f) as z:
         return {k: z[k] for k in z.files if k != "license"}
+
+
+@cache
+def breast_form() -> dict[str, np.ndarray]:
+    """The adult female breast form on MHR's base body: per LOD, the moved points and their move (m), carried from
+    MakeHuman's (CC0) adult breast targets and sized to the published mean volume. See the build tool."""
+    with resources.files("splatchar").joinpath(FORM_FILE).open("rb") as f, np.load(f) as z:
+        return {k: z[k] for k in z.files}
+
+
+def mesh_volume(points: np.ndarray, faces: np.ndarray) -> float:
+    """Volume (m^3) a closed triangle mesh holds."""
+    a, b, c = (points[faces[:, k]] for k in range(3))
+    return abs(float(np.einsum("ij,ij->i", a, np.cross(b, c)).sum()) / 6.0)
 
 
 IDENTITY_BOUND = 3.0  # identity coefficients stay inside the scan space's well-sampled range
@@ -477,11 +492,16 @@ def _reg_measures(sk, J, st: float, sex: float, keys: list[str]) -> np.ndarray:
     return np.array([mm[k] for k in keys])
 
 
-def base_points(sex: float, lod: int = 4, coeffs: np.ndarray | None = None) -> np.ndarray:
-    """MHR's rest body at a sex's identity (package frame, feet on Z = 0), LOD 4 or 1."""
+def base_points(sex: float, lod: int = 4, coeffs: np.ndarray | None = None, form: bool = True) -> np.ndarray:
+    """MHR's rest body at a sex's identity (package frame, feet on Z = 0), LOD 4 or 1, with the adult breast form
+    (``breast_form``) fading out with sex."""
     d = mhr_shape()
     c = identity(sex) if coeffs is None else np.asarray(coeffs, np.float64)
     p = d[f"lod{lod}_base"].astype(np.float64) + np.einsum("k,kvd->vd", c, d[f"lod{lod}_shapes"].astype(np.float64))
+    f = 1.0 - float(np.clip(sex, 0.0, 1.0))
+    if form and f > 0.0:
+        b = breast_form()
+        p[b[f"lod{lod}_index"]] += f * b[f"lod{lod}_move"].astype(np.float64)
     p[:, 2] -= p[:, 2].min()
     return p
 

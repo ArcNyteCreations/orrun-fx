@@ -103,3 +103,15 @@ def test_nipples_at_ansur_bustpoint_height(sex):
     st = float(np.ptp(pts[:, 2]))
     z = sh.landmarks["nipple_l"][2] - pts[:, 2].min()
     assert abs(z - share * st) <= 0.3 * sd
+
+
+@pytest.mark.parametrize("sex", [0.0, 1.0])
+def test_breast_form_adds_the_published_adult_volume(sex):
+    """The base body's breast form adds the published adult mean, 407 cc per breast (Avsar et al. 2010: women
+    18-26), to the average woman's volume, and nothing to the average man's."""
+    from splatchar.grown import tissue as T
+
+    f = T.mhr_shape()["lod1_faces"].astype(np.int64)
+    added = (T.mesh_volume(T.base_points(sex, 1), f) - T.mesh_volume(T.base_points(sex, 1, form=False), f)) / 2.0
+    want = 0.000407 if sex < 0.5 else 0.0
+    assert abs(added - want) < 0.00002, added

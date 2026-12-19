@@ -83,3 +83,21 @@ Look notes for the later list (not gates): vulva reads small from the front at b
 shaping; nipples read slightly round-tipped; skin tiles are only sampled on the guide mesh, so the new shapes take
 the material's default skin colour (no own pigment yet: areola and genital colour is a P5 skin-model item); the
 shapes ride one joint each (posing follow-up); muscle slider has weak visible effect; faces are MHR's mean face.
+
+### Breast form from MakeHuman (2026-12-19)
+
+The tape-measure route could not give the woman a breast: MHR's identity space tops out near 310 cc and flattens
+the chest elsewhere. Free unclothed full-body scans with clear consent and licence don't exist, so the owner
+chose "free now, bought scans later": MakeHuman's adult (CC0) breast targets give the form.
+
+- `tools/grown_body/build_breast_form.py` carries `maxcup` minus `mincup` (young adult, average muscle and weight)
+  onto MHR's LOD1 woman by landmarks (apex on the ANSUR bustpoint), mirrored, faded off the front, and bisects the
+  cup weight so the form adds the published mean, 407 cc per breast (Avsar et al. 2010, women 18-26). Data:
+  `data/grown_body_form.npz` (10 kB). `tissue.base_points` adds it, fading with sex.
+- The woman's anchor is refitted with the form on (ANSUR takes her chest girth and depth over the bustpoints),
+  without the old bust and apex terms, plus the body volume of the survey's mean weight (67.8 L, SD 4 L):
+  without that term the form at fixed girths cost her 2 kg (62.7 kg, past the 7% gate).
+- A whole-body MakeHuman fit was tried first and dropped: its pose and proportions differ from MHR's, and the
+  registration left lumps at the collar and shoulders. Only local forms are carried.
+- Gates: breast form adds 407 cc +- 20 cc per breast to the average woman, 0 to the man; bust stands 30 mm proud
+  of the sternum on the released woman (was 7.6 mm); all 169 tissue, sex, skeleton and creator tests pass.

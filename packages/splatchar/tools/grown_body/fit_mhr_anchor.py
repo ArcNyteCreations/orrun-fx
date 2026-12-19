@@ -2,8 +2,9 @@
 
 The grown body starts from MHR's real-scan body shape space (Apache-2.0). For each sex this finds the
 identity coefficients whose rest skin, carried onto that sex's average grown skeleton, measures the
-survey means: the nine ANSUR girths, chest depth and breadth, hip and waist breadth, buttock depth and,
-for women, the bust projection (front of the breast ahead of the sternum line). A small prior keeps the
+survey means: the nine ANSUR girths, chest depth and breadth, hip and waist breadth and buttock depth. A
+woman is measured with the adult breast form (``tissue.breast_form``, build it first) on, since ANSUR takes her
+chest girth and depth over the bustpoints. A small prior keeps the
 coefficients near the population mean. Women use all 45 components; men the first 20 (with all 45 the
 fit drifts towards a female torso).
 
@@ -33,7 +34,7 @@ from splatchar.package import Body
 # ANSUR II means and SDs (m) of the extra breadths and depths, per sex (0 woman, 1 man).
 EXTRA = {
     0.0: {"hipbreadth": (0.3538, 0.0267), "buttockdepth": (0.2329, 0.0243), "waistbreadth": (0.2999, 0.033),
-          "bust": (-0.035, 0.01), "apex_height": (0.7194, 0.012)},
+          "volume": (0.0678, 0.004)},
     1.0: {"hipbreadth": (0.3457, 0.0242), "buttockdepth": (0.2458, 0.0265), "waistbreadth": (0.3264, 0.0347),
           "bust": (-0.005, 0.01)},
 }
@@ -60,6 +61,7 @@ def _measures(sk, J, st: float, sex: float) -> dict[str, float]:
             v = float(side[:, 1].min() - mid[:, 1].min())
             best = v if best is None else min(best, v)
     mm["bust"] = 0.0 if best is None else best
+    mm["volume"] = T.mesh_volume(sk.points, sk.faces)
     # the breast's apex height over the floor as a share of stature: ANSUR's chest height is the bustpoint height
     # (women's 1.1716 m of 1.6285 m stature; SD of the share about 0.012)
     p = sk.points
@@ -99,6 +101,9 @@ def _problem(model: MHRModel, sex: float):
         idv = np.zeros(45)
         idv[: len(c)] = c
         pts = model.to_package_points(model.rest_vertices(idv), model.ground_lift(None))
+        if sex < 0.5:
+            f = T.breast_form()
+            pts[f["lod4_index"]] += f["lod4_move"].astype(np.float64)
         return Body(points=pts, face_counts=ref4.face_counts, face_indices=ref4.face_indices,
                     joint_indices=ref4.joint_indices, joint_weights=ref4.joint_weights)
 
