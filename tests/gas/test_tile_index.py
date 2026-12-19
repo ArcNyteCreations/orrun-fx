@@ -60,8 +60,10 @@ def test_neighbour_table_follows_adds_and_removes():
         keep = tiles[rng.random(len(tiles)) < 0.7]
         g.set_tiles(keep)
         act = g.active_tiles()
-        for s, t in zip(g._active, act, strict=True):
-            want = g.slots_of(t + OFFSETS)
+        for s, t in zip(g._active, act, strict=True):  # reference: the hash, not the host blocks
+            nb = t + OFFSETS
+            inside = np.all((nb >= 0) & (nb < np.array(g.tiles_shape)), axis=1)
+            want = np.where(inside, hash_lookup(g._hash, nb), -1)
             np.testing.assert_array_equal(g._nbr[s], want)
         free = np.setdiff1d(np.arange(g.capacity), g._active)
         assert (g._nbr[free] == -1).all() and g._nbr.shape == (g.capacity, NBR)
@@ -75,6 +77,19 @@ def _probe(g: GridView, steps: wp.array(dtype=wp.vec3i), m: int, out: wp.array(d
     for q in range(m):
         o = steps[q]
         out[t * m + q] = index(g, i + o[0], j + o[1], k + o[2])
+
+
+def test_neighbours_in_empty_blocks_are_inactive():
+    """A tile on the edge of a 16^3-tile block whose neighbour block holds no tile, while every block row is in use
+    and the last one is full: the neighbour must read -1, not a slot from another block."""
+    g = TileGrid((0, 0, 0), (51.2, 51.2, 51.2), 0.1, device="cpu")  # 64^3 tiles, 4^3 blocks
+    singles = np.array([[15, 15, 15], [0, 0, 20], [0, 20, 0], [20, 0, 0], [0, 20, 20], [20, 20, 0], [20, 0, 20]])
+    full = 48 + np.stack(np.meshgrid(*([np.arange(16)] * 3), indexing="ij"), -1).reshape(-1, 3)
+    g.set_tiles(np.concatenate([singles, full]))
+    assert len(g._leaf) == (g._top >= 0).sum() == 8
+    s = g.slot_at(15, 15, 15)
+    np.testing.assert_array_equal(g._nbr[s][[13, 26]], [s, -1])  # itself, and (16, 16, 16) in an empty block
+    assert g.slots_of([[16, 16, 16]])[0] == -1
 
 
 def test_warp_lookup_matches_host():

@@ -198,7 +198,12 @@ class HostTiles:
         out = np.full(len(c), -1, np.int32)
         inside = np.all((c >= 0) & (c < np.array(self.tiles_shape)), axis=1)
         if inside.any():
-            out[inside] = self._leaf_get(c[inside])
+            ci = c[inside]
+            b = self._top[ci[:, 0] // BLOCK, ci[:, 1] // BLOCK, ci[:, 2] // BLOCK]
+            got = np.full(len(ci), -1, np.int32)
+            has = b >= 0  # a tile in a block with no active tile is inactive (and _leaf has no row for it)
+            got[has] = self._leaf_get(ci[has])
+            out[inside] = got
         return out
 
     # -- topology ----------------------------------------------------------
