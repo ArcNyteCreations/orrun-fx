@@ -17,7 +17,8 @@ FLIP/APIC, then Adaptive Phase-Field-FLIP for spray and air, MSBG tiles for shot
 
 | Part | Pick | Why / source |
 | --- | --- | --- |
-| Core | Sparse FLIP/APIC on MAC faces, sharing the MPM block table (4^3 blocks, claim/mark/args, fixed-point P2G) | Judge item; reuses tested infra; APIC keeps angular momentum, FLIP blend keeps splashes lively |
+| Core | Sparse FLIP/APIC on MAC faces in 4^3 blocks (MPM's claim/mark/args, fixed-point P2G), blocks found through a GPU hash table, not a dense table over a box | Judge item; reuses tested infra; APIC keeps angular momentum, FLIP blend keeps splashes lively |
+| No domain box (owner 2026-12-19) | No Liquid Domain node and no box to size. Blocks exist only where liquid (plus a 1-block band) is; the grid follows the water anywhere. Ground, tanks and walls are ordinary colliders (the existing ground plane, box/mesh/field colliders). Air side of the surface is p = 0, so open space needs no walls. Optional kill height (default 100 m below the lowest collider) and a particle budget stop runaway spray | Owner: "get rid of the domain boxes" |
 | Interface | Phase field from P2G weights (Braun, Bender, Thuerey, SIGGRAPH 2025, PF-FLIP): face coefficients straight from mass accumulators, no surface rebuild per step; escaped particles become spray | Best published large-scale FLIP; CPU-only, so the GPU port is ours. https://ge.in.tum.de/?p=3691 |
 | Big steps (later) | Spatiotemporal FLIP (Braun et al., SIGGRAPH 2026): particles jittered in time, 2-8x faster at CFL up to 20 | Newest; one particle attribute, drops into the same P2G. CPU-only, no code. https://ge.in.tum.de/publications/spatiotemporal-flip/ |
 | Pressure | Matrix-free multigrid-preconditioned CG on GPU (Cirrus AMGPCG, Wang/Sun/Zhu 2026, >70 M cells/s on a 4090) | https://arxiv.org/pdf/2604.18886 |
@@ -34,7 +35,7 @@ learned solvers (research scale).
 - `simkit/shaders/flip.slang` + `orrunfx/flip/` core: free-surface water, APIC/FLIP blend, gravity, box/mesh/
   field colliders through the coupler (same interfaces as MPM), phase-field pressure (air p = 0 first),
   multigrid-PCG pressure, particle-count-preserving, checkpoint resume bit-identical.
-- Liquid Body node v1 + Add > Water; liquid surface as SDF bricks; water shading (refraction, absorption).
+- Liquid Body node v1 + Add > Water (no domain node, no box gizmo); liquid surface as SDF bricks; water shading (refraction, absorption).
 - Spray: escaped particles as ballistic droplets with drag, re-absorbed on contact (PF-FLIP rule).
 - Gates below, on lavapipe in CI; one 4090 shot run (pinned target=obelisk gpu=4090) for look + speed.
 
@@ -56,9 +57,11 @@ learned solvers (research scale).
 4. Dam-break wall pressure peak and time vs Lobovsky 2014 (arXiv:1308.0115) sensor 1 within 20 %.
 5. Dam break with obstacle: gauge H2 height vs Kleefsman 2005 within 15 % (same case ST-FLIP reports).
 6. Buoyancy: a box of density 500 floats at half depth within 5 % (coupler, through existing box colliders).
-7. Checkpoint resume bit-identical; repeat runs identical (fixed-point P2G).
-8. Speed on the 4090: 1 M particles under 40 ms per substep (`check_speed`).
-9. Look: render shot of a dam break and a glass pour shows refraction, absorption tint and spray; 2 judges,
+7. No box: a column dropped off a ledge onto a far ground collider 10 m away flows there with no domain set;
+   active blocks stay within 2x the liquid's own block count (no dense table growth).
+8. Checkpoint resume bit-identical; repeat runs identical (fixed-point P2G).
+9. Speed on the 4090: 1 M particles under 40 ms per substep (`check_speed`).
+10. Look: render shot of a dam break and a glass pour shows refraction, absorption tint and spray; 2 judges,
    capped at 2 rounds (owner rule: no hand gate stalls).
 
 Verify at the end with a fresh subagent against this file; report in the PR.
