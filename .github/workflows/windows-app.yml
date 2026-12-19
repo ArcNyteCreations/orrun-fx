@@ -344,7 +344,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cd files && sha256sum -- * > SHA256SUMS.txt && ls -l
+          (cd files && sha256sum -- * > SHA256SUMS.txt && ls -l)
           tag="test-$(date -u +%Y%m%d)-${GITHUB_SHA::7}"
           {
             echo "Hand-test build of main at ${GITHUB_SHA::7}. Not an rc and not code-signed: SmartScreen asks once (More info, Run anyway)."
@@ -352,4 +352,4 @@ jobs:
             echo "Check the download against SHA256SUMS.txt. Report problems as issues labelled \`test-build\`."
           } > notes.md
           gh release create "$tag" --target "$GITHUB_SHA" --prerelease --latest=false --title "Orrun FX test build $tag" \
-            --notes-file ../notes.md ./*
+            --notes-file notes.md files/*
