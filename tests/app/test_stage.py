@@ -207,7 +207,7 @@ def test_saved_state_comes_from_the_scene(stage, app, tmp_path):
     )
 
 
-def test_stage_button_and_chamfer():
+def test_stage_button_and_chamfer(app):  # a QWidget needs the QApplication (first test on an xdist worker)
     path = chamfer_path(QRectF(0, 0, 100, 40), 10)
     assert not path.contains(QRectF(0, 0, 3, 3).center())  # top-left cut
     assert not path.contains(QRectF(97, 37, 3, 3).center())  # bottom-right cut

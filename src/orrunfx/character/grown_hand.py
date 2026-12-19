@@ -289,6 +289,7 @@ def _fit_sheet(model: GrownHandModel, surf, keep, tris, reach: float, check=None
         np.add.at(acc, e[:, 1], full[e[:, 0]])
         full = 0.5 * full + 0.5 * acc / np.maximum(deg, 1)[:, None]
     for _ in range(6 if check is not None else 0):
+        assert check is not None  # the loop runs only when a check was given
         pts = model.to_world(q + full)
         bad = np.zeros(len(q), bool)
         bad[keep[np.asarray(check(pts[keep], tris), bool)]] = True

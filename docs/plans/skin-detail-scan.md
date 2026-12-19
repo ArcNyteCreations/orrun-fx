@@ -59,3 +59,26 @@ facets.
 - 3D Scan Store head: no visible facets (judges) after normals + subdivision.
 - Judges (2): bio row within 1 point of the scan row on each head.
 - Fresh-subagent check against this plan, reported in the PR. One PR.
+
+## Results (2026-12-18, commit 551e180 + this doc; shots in project files real-head-check/skin-detail/*/final3)
+
+| Acceptance item | Result |
+|---|---|
+| Renderer cause tested | Done: lavapipe stripe test, entry-point read keeps 0.04 mm stripes sharp; exit-point read lowered contrast and was reverted. |
+| Loop keeps seams welded, normals equal across seams | Done: tests/test_head_check_import.py (2 tests). No facets on the Scan Store head in any shot (author look; the judges did not mention facets). |
+| Fit dE on non-hair texels < 2 (Lee, Scan Store); Marcus reported | Lee 0.82 met. Scan Store **3.90 missed** (2.19 before the blood/thickness smoothing; the smoothing and lip-only thin epidermis trade fit error for no red blotches, chosen by eye). Marcus 6.83 (his scan colour is beyond the model). |
+| Crop dE < 3 (Lee, Scan Store) | Forehead / cheek mean dE: Lee 2.9 / 3.7 (eyes view 2.8), Scan Store 2.7 / 2.9 (eyes view 3.2), Marcus 3.3 / 4.2 (3.6). Met on 4 of 6 Lee and Scan Store crops; crops picked by eye. |
+| High-pass std of L within 30% of scan | Met on Lee cheek (+8%), Marcus (-1 to -10%), Scan Store eyes view (-9%). **Missed:** Lee forehead -33%, Lee eyes cheek -27% (met), Scan Store 3/4 forehead -52%, cheek -66% (skin pores finer than the bio roughness/normal detail at that distance). |
+| Judges: bio within 1 point of scan | **Not met.** Two judges, bio vs scan: Lee 5.5/6 vs 6/7, Marcus 6/6 vs 7/8, Scan Store 6.5/6.5 vs 8/8.5. Before this phase bio was 3-4.5. Remaining gaps named by both: low chroma variation (cheek/nose flush, ear, under-eye), pale desaturated lips on Scan Store, weak pore contrast on Marcus and Scan Store, even satin specular, Marcus forehead red patch, Lee brows too wiry. |
+| Fresh-subagent check, one PR | See PR body. |
+
+Follow-ups (not in this phase): lip saturation with its own material, cheek/nose flush from a smoothed blood map at
+lower weight, pore-scale roughness/normal contrast, Marcus forehead patch, specular breakup, range test on dark and
+East Asian skin (owner: later).
+
+### Round 4 (commit 74b1ffa; shots in project files real-head-check/skin-detail/{scanstore,marcus}/final4)
+
+Lips are found by position below the nose tip (MOUTH_AT/MOUTH_R) instead of the biggest-patch rule, and blood is held
+within +-0.4 (log) of its 1 cm mean. Scan Store lips are saturated pink again with no cheek blotches (thin epidermis
+1.5% of the face, fit dE 3.67 vs 3.90); Marcus's forehead patch is gone (dE 6.76 vs 6.83; thin epidermis 0.9%, lips
+pinker). Not re-judged. Still open from the judges: cheek/nose flush, pore contrast, specular breakup, Lee's brows.

@@ -1,6 +1,7 @@
 # Plan: AI code mode (agents drive Orrun FX by writing scripts)
 
-Status: plan only, no code. Track: AI agent control (ROADMAP_FULL 2.17, TRACKS "AI agent control"). Roadmap,
+Status: **built 2026-12-18** (A1-A3 + bench harness; owner moved it ahead of rc.1 to test the app with an AI).
+Bench runs (A0/A4 numbers) are pending: see "Build notes" at the end. Track: AI agent control (ROADMAP_FULL 2.17, TRACKS "AI agent control"). Roadmap,
 **after rc.1**: nothing here blocks or delays an rc.1 item. Owner picked this direction on 2026-12-18.
 
 ## Goal
@@ -137,3 +138,33 @@ Total about 5.5-6 agent days. A0 and A1 can start any time after rc.1 work frees
 - **Big results.** A script that returns a whole geometry dump defeats the point; output is trimmed with a note
   telling the agent to filter in the script.
 - **Two surfaces drift.** Both come from `COMMANDS`; the drift test holds them together.
+
+## Build notes (2026-12-18)
+
+- Done: `agent/codemode.py` (index, search with rarity weighting and a small synonym table, stubs; checked-in
+  `orrunfx/api.pyi` with a drift test), `core/script_commands.py` (`search_api`, `api_docs`, `run_script`),
+  `orrunfx.api`, `--code-mode` (4 tools, ~900 tokens measured vs ~98k for the classic list with the char tools),
+  pictures from scripts (`look`, max 4, scaled to 1568 px), Agent panel shows one entry per script, pausing agents
+  cancels a running script (rolled back), code-mode skill with recipes that run in CI, UI monkey `script` ops.
+- Script errors: a failing *changing* command aborts and rolls back the whole script even if the script catches
+  it; a failing *read* raises an exception the script may catch. `undo`, `redo`, `run_script` are refused inside.
+- Cancel: the progress path has no cancel, so `Engine.cancel_script()` (an event checked before each command) is
+  what the pause switch calls; a pure-Python loop is bounded by Monty's own time limit.
+- Found while building: `scene_image` could not show field models or brick objects ("scene is empty"), so an
+  agent could not see anything it modelled headless. It now draws the displayed node and every brick object as
+  shaded surface cells (CPU, ~0.3 s).
+- Installed app: `orrunfx.exe` is windowed and cannot serve stdio, so the PyInstaller spec builds a console twin
+  `orrunfx-mcp.exe` (same bundle; `launch.py` runs the MCP server when started under that name) and ships Monty's
+  worker `monty.exe` beside it. Licence: pydantic-monty MIT, worker MIT AND Python-2.0.1 AND Apache-2.0
+  (Python-2.0.1 added to the allowed list).
+- Bench: `vision_eval.py --mode classic|code|both` counts turns, tool calls and input tokens per mode; new
+  modelling tasks `hull`, `sculpt`, `network` (graded with two still views). Workflow `agent-bench`
+  (workflow_dispatch). Not covered yet: the plan's cryo pod, dressing, paint and render tasks; acceptance 8
+  waits for the runs.
+- Owner 2026-12-18: no Anthropic API key, so the bench runs on a local model. `vision_eval.py --backend local`
+  (tests/agent/local_llm.py) speaks to an OpenAI-compatible server (llama-server with Qwen) for both the agent and
+  the grader, stdlib only; a server without a vision projector is detected and the run is marked "blind". Workflow
+  `agent-bench` now runs on Obelisk only (`local-gpu`), takes the PC GPU lock (waits up to 4 h behind other GPU
+  jobs), uses the running llama-server or starts one from its `server_cmd` input. The Claude column needs a key
+  later (`--backend anthropic`); Hermes-driven runs are replaced by this direct loop (same model, same MCP server).
+

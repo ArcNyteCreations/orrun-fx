@@ -70,7 +70,7 @@ def import_hash() -> str:
     names = ("head_store", "skin_grid", "skin_fit", "_main_patches", "_hair_patches", "roughness_values", "smooth_part",
              "loop_subdivide", "vertex_normals", "_weld", "mean_edge", "srgb_to_lab", "_lin", "_hood")
     src = "".join(inspect.getsource(globals()[n]) for n in names)
-    src += repr((HAIR_SRGB, HAIR_COST, HAIR_FIT_DE, HAIR_HOOD, HAIR_LEAST_CM2, HAIR_MIN_COV, EPI_W, SMOOTH_MM, BLOOD_W, UNIT_M))
+    src += repr((HAIR_SRGB, HAIR_COST, HAIR_FIT_DE, HAIR_HOOD, HAIR_LEAST_CM2, HAIR_MIN_COV, EPI_W, SMOOTH_MM, BLOOD_W, MOUTH_AT, MOUTH_R, UNIT_M))
     return hashlib.sha256(src.encode()).hexdigest()[:10]
 
 
@@ -512,6 +512,8 @@ HAIR_HOOD = 0.1  # mean hair cover a 1.5 mm patch needs before its samples count
 HAIR_MIN_COV = 0.25  # least hair cover a sample keeps
 HAIR_LEAST_CM2 = 1.0  # smallest connected hair patch (a brow is ~3 cm^2)
 HAIR_FIT_DE = 2.5  # the skin left under hair must fit the skin model this well
+MOUTH_AT = (0.0, 0.012, -0.033)  # stomion from the nose tip (m; Z up, face toward -Y): adult faces ~3.5 cm below
+MOUTH_R = (0.032, 0.03, 0.017)  # semi-axes of the lip ellipsoid (m): both lips and their corners
 SMOOTH_MM = 2.0  # blood and epidermis thickness are pulled toward their means over this size
 BLOOD_W = 4.0  # dE per e-fold of blood away from its local mean
 EPI_W = 6.0  # dE per e-fold of epidermis thickness away from the default (lips need a thin one; skin rarely does)
@@ -554,7 +556,7 @@ def _lin(rgb255):
     return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
 
 
-def skin_fit(rgb255, log=print, grid=None, pts=None):
+def skin_fit(rgb255, log=print, grid=None, pts=None, mouth=None):
     """Per-sample skin values (m, 6) and hair coverage (m,) for scan colours (sRGB 0..255). Each colour is split
     into skin and dark hair, ``c = (1 - a) skin + a hair`` in linear light (brows, beard shadow and stubble lie
     outside the skin model's colours, and forcing them into skin turns them muddy olive): for each coverage ``a``
@@ -625,7 +627,11 @@ def skin_fit(rgb255, log=print, grid=None, pts=None):
         # a thin epidermis only in the lips: the biggest patch (or two) where most samples want one; red cheek and
         # nose spots that also pick it render as blotches, so they refit at the default thickness
         thin = P[pick, 4] < 0.03
-        lip = _main_patches(pp, thin)
+        if mouth is not None:  # the lips: thin samples inside the ellipsoid around the mouth (see mouth_centre)
+            dm = (pp - mouth) / np.array([MOUTH_R[0], MOUTH_R[1], MOUTH_R[2]])
+            lip = thin & ((dm**2).sum(1) < 1.0)
+        else:
+            lip = _main_patches(pp, thin)
         refit = thin & ~lip
         lone |= refit
         if lone.any():
@@ -641,6 +647,10 @@ def skin_fit(rgb255, log=print, grid=None, pts=None):
         lb, le = np.log(P[pick, 2]), np.log(P[pick, 4] / SO.Skin().epidermis_mm)
         ofs = np.full(3, SMOOTH_MM * 5e-4)
         lb_s = 0.5 * (_hood(pp, lb, SMOOTH_MM * 1e-3) + _hood(pp + ofs, lb, SMOOTH_MM * 1e-3))
+        # a flush is wide: blood more than 0.4 (e-fold, +-50%) off its 1 cm mean is a patch, not a flush (Marcus's
+        # forehead blob), so it is pulled back to that bound; the fit still sees the scan colour
+        lb_c = _hood(pp, lb, 1e-2)
+        lb_s = np.clip(lb_s, lb_c - 0.4, lb_c + 0.4)
         le_s = 0.5 * (_hood(pp, le, SMOOTH_MM * 1e-3) + _hood(pp + ofs, le, SMOOTH_MM * 1e-3))
         S = (T - cov[:, None] * H) / (1.0 - cov[:, None])
         q = np.c_[SO.xyz_to_lab(np.clip(S, 0.0, 1.0) @ M709.T), EPI_W * le_s, BLOOD_W * lb_s]
@@ -828,7 +838,10 @@ def head_store(gltf: Path, skin: str, step: float, log=print, cell_mm: float | N
         )
     if skin == "bio":
         P, D, V = raster([maps["colour"][0]], step * t / 2, origin)
-        fit, cov = skin_fit(V, log, pts=P)
+        # the lips sit a fixed offset below the nose tip (the front-most point of the scan; ``origin`` is the
+        # frame offset of P)
+        mouth = P[np.argmin(P[:, 1])].astype(np.float64) + np.array(MOUTH_AT)
+        fit, cov = skin_fit(V, log, pts=P, mouth=mouth)
         chs = S.skin_channels(SkinParams(), "f16", r)
         pts = P.astype(np.float64) + origin
         f = D.astype(np.int64) % 6

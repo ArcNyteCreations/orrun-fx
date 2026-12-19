@@ -15,7 +15,8 @@ must be in rc.1, "or it's not a real app test".**
 **The cut (owner chose "Everything to the finger gate", Dec 14, 10:20 AM):** rc.1 ships objects and characters on
 the unified field (U1 store + U2 views in the app), **Orrun Render promoted into the app** for the viewport and
 finals, real strand hair (FR8), posed characters through shell maps (FR9), photoreal characters on bricks (C1-C6),
-and the tag waits for the **FR7 hero gate and the finger macro gate** with the owner's blind A/B (section 2.7).
+and the tag waits for the **finger gate** and the **head-skin judges** as the look bar (section 2.7). FR7 (renderer vs
+Cycles/Mitsuba) is no longer a blocker: owner, Dec 18, 10:07 PM UTC; it runs weekly as a regression check.
 Cycles via Blender is no longer how rc.1 renders. This is now the longest path to the tag.
 
 "Pre-release candidate" here means the first build handed to people outside the project: a versioned,
@@ -151,7 +152,9 @@ Status refreshed Dec 17 (the renderer moved to Slang on Vulkan on Dec 15; the Wa
 - [ ] **Characters on bricks C0-C6:** C0 (PR 307), C1 stores + skin channels (PR 403), C2 detail recipe (PR 430)
   merged; C3 shell posing rides in PR 453 (hands grown from anatomy); C4 strand hair with vellus, C5 live blood,
   C6 finger gate open. Character creation in the app makes brick characters.
-- [ ] **FR7 hero gate + finger macro gate** (automated, `orrunrender.bench.fr7`, nightly `slang-render` with
+- **FR7 hero gate + finger macro gate: NOT a blocker** (owner, Dec 18: real scans in Orrun Render already score
+  7-7.5 with the judges, so the renderer isn't what limits realism). Kept as a **weekly regression check**, not
+  gating the tag (automated, `orrunrender.bench.fr7`, weekly `slang-render` (Sundays 02:00 UTC) with
   `only=fr7` on the 4090, stills in the "Look check: fr7" issue): hero = Khronos sample props as U1 stores vs
   Cycles rendering their mesh + textures (FLIP over frame and edges within 0.03 of Cycles' own noise floor, edge
   specks) and the props in one scene within 16 GB of GPU memory (24 GB with 8 spare); finger = skin vs Mitsuba 3
@@ -221,4 +224,4 @@ S3/S4 and Poly P2-P4 as separate paths. Held: F7, Rust mesh LOD, field-to-solver
    and the whole of 2.7 (U1/U2, renderer FR3-FR9, characters C1-C6), which is now the longest path to the tag.
 3. Versioning + release workflow (2.3), formats/API (2.4), licences/components (2.5).
 4. Deep judge round and its fixes (3.1), docs (3.2).
-5. FR7 hero and finger gates with the owner's blind A/B (2.7), then all gates on the 4090 at one commit (2.6) -> tag `0.1.0-rc.1` as a GitHub pre-release on the preview channel.
+5. Finger gate + head-skin judges (2.7; FR7 is a weekly regression check, not a blocker), then all gates on the 4090 at one commit (2.6) -> tag `0.1.0-rc.1` as a GitHub pre-release on the preview channel.

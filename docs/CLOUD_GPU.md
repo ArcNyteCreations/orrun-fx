@@ -87,12 +87,12 @@ runners and MoonHome (RTX 4080, online only when Tora uses it) has one:
 | --- | --- | --- | --- | --- |
 | `obelisk` | Obelisk | `C:\actions-runner` | `local-gpu`, `gpu-render` | GPU tests, timing gates and renders (one at a time on the 4090) |
 | `obelisk-2` | Obelisk | `C:\actions-runner-2` | `pc-ci` | CPU CI jobs when the hosted runners are full; vk-viewport (desktop) |
-| `moonhome` | MoonHome | `C:\actions-runner` | `gpu-render` | renders on the 4080 |
+| `moonhome` | MoonHome | `C:\actions-runner` | `gpu-render`, `moonhome` | renders on the 4080 |
 
 Only `obelisk` carries `local-gpu`, so the GPU routing never sees two free 4090s, and everything with a 4090
 budget or 24 GB (gpu-tests, slang-render's bench.py gates and FR7, vk-viewport) stays on it. `gpu-render` means
 any of Tora's GPUs: `slang-render` runs with a `cmd` script (a thread's renders and look shots) ask for it, so
-GitHub hands each one to whichever PC is free. Dispatch with `gpu: 4090` when a script measures time or needs
+GitHub hands each one to whichever PC is free (`target: obelisk` always means Obelisk: `local-gpu`; `target: moonhome` pins to MoonHome's `moonhome` label, waits while that PC is off and never uses a pod. Add the label once: `setup-runner-services.ps1 -LabelsOnly` on MoonHome). Dispatch with `gpu: 4090` when a script measures time or needs
 24 GB. On the same PC setup, `Set up PC runners.cmd` picks the runners by computer name (`-Machine`), and adds
 missing labels to runners that are already registered (`-LabelsOnly`: just that, no admin).
 
