@@ -414,7 +414,10 @@ def _test_scan() -> Path:
     if not _SCAN:
         from orrunfx_gltf import write_scan
 
+        from orrunfx.character import scan_skin
+
         os.environ["ORRUNFX_SCAN_SKIN_GRID"] = "coarse"
+        scan_skin.COARSE = True  # the flag is read at import, and the module is usually loaded by now
         _SCAN.append(write_scan(Path(tempfile.mkdtemp(prefix="monkey-scan-"))))
     return _SCAN[0]
 
