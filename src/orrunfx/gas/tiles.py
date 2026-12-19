@@ -286,7 +286,7 @@ class HostTiles:
         loc = (c[:, 0] % BLOCK) * 256 + (c[:, 1] % BLOCK) * 16 + c[:, 2] % BLOCK
         old = self._leaf[b, loc].copy()
         self._leaf[b, loc] = slots
-        if np.isscalar(slots) and slots < 0:  # drop blocks left empty
+        if isinstance(slots, (int, np.integer)) and slots < 0:  # drop blocks left empty
             for k in np.unique(b):
                 if (self._leaf[k] < 0).all():
                     self._top[tuple(bc[b == k][0])] = -1

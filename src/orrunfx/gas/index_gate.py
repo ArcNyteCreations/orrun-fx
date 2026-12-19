@@ -18,14 +18,16 @@ import hashlib
 import json
 import sys
 import time
+from dataclasses import replace
+from typing import Any
 
 import numpy as np
 
 from .settings import BOX, SPHERE, Channel, GasSettings, Source
 from .tiles import HI_Z, LO_Z
 
-SMOKE = dict(shape=SPHERE, transform=(0, 0, 0.15, 0, 0, 0, 1), size=(0.12,) * 3,
-             values={"density": 1.0, "temperature": 300.0}, noise=0.5, seed=3)
+SMOKE = Source(shape=SPHERE, transform=(0, 0, 0.15, 0, 0, 0, 1), size=(0.12,) * 3,
+               values={"density": 1.0, "temperature": 300.0}, noise=0.5, seed=3)
 
 
 def _h(a) -> str:
@@ -47,7 +49,7 @@ def _solver_hash(s, iters) -> dict:
     return out
 
 
-def _make(engine: str, st: GasSettings, chans, sources, fire=False, turbulence=False):
+def _make(engine: str, st: GasSettings, chans, sources, fire=False, turbulence=False) -> Any:
     from .combustion import Combustion, Turbulence
 
     if engine == "warp":
@@ -58,21 +60,23 @@ def _make(engine: str, st: GasSettings, chans, sources, fire=False, turbulence=F
         from . import vk
 
         s = vk.VkGasSolver(st, [Channel(**vars(c)) for c in chans])
-    s.sources = [Source(**vars(x)) for x in sources]
+    s.sources = [replace(x) for x in sources]
+    reactions: list[Any] = s.reactions
+    forces: list[Any] = s.forces
     if fire:
         if engine == "warp":
-            s.reactions.append(Combustion())
+            reactions.append(Combustion())
         else:
             from . import vk
 
-            s.reactions.append(vk.VkCombustion())
+            reactions.append(vk.VkCombustion())
     if turbulence:
         if engine == "warp":
-            s.forces.append(Turbulence(strength=4.0, size=0.2, seed=5))
+            forces.append(Turbulence(strength=4.0, size=0.2, seed=5))
         else:
             from . import vk
 
-            s.forces.append(vk.VkTurbulence(strength=4.0, size=0.2, seed=5))
+            forces.append(vk.VkTurbulence(strength=4.0, size=0.2, seed=5))
     return s
 
 
@@ -95,19 +99,19 @@ def scenes() -> dict:
     fire_ch = two + [Channel("fuel"), Channel("flame", decay=0.5)]
     streak = Source(shape=BOX, transform=(-3.0, 0.0, 0.3, 0, 0, 0, 1), size=(1.5, 0.12, 0.12),
                     values={"density": 1.0, "temperature": 320.0}, noise=0.5, seed=7)
-    far = [Source(**SMOKE), Source(**{**SMOKE, "transform": (6.0, 0.0, 0.15, 0, 0, 0, 1), "seed": 4})]
+    far = [replace(SMOKE), replace(SMOKE, transform=(6.0, 0.0, 0.15, 0, 0, 0, 1), seed=4)]
     return {
-        "smoke_maccormack": (GasSettings(lo=(-0.5, -0.5, 0), hi=(0.5, 0.5, 1.5), dx=0.04), two, [Source(**SMOKE)],
+        "smoke_maccormack": (GasSettings(lo=(-0.5, -0.5, 0), hi=(0.5, 0.5, 1.5), dx=0.04), two, [replace(SMOKE)],
                              {}, 10, 1 / 48),
         "smoke_conservative": (GasSettings(lo=(-0.5, -0.5, 0), hi=(0.5, 0.5, 1.5), dx=0.04,
-                                           scalar_advection="conservative"), two, [Source(**SMOKE)], {}, 8, 1 / 48),
+                                           scalar_advection="conservative"), two, [replace(SMOKE)], {}, 8, 1 / 48),
         "fire_turbulence_box_source": (GasSettings(lo=(-0.4, -0.4, 0), hi=(0.4, 0.4, 1.2), dx=0.04,
                                                    scalar_advection="conservative", vorticity=0.5), fire_ch, [fuel],
                                        {"fire": True, "turbulence": True}, 8, 1 / 48),
         "closed_walls": (GasSettings(lo=(-0.3, -0.3, 0), hi=(0.3, 0.3, 0.6), dx=0.03, closed=63 & ~HI_Z,
-                                     scalar_advection="conservative"), two, [Source(**SMOKE)], {}, 6, 1 / 48),
+                                     scalar_advection="conservative"), two, [replace(SMOKE)], {}, 6, 1 / 48),
         "cross_wind": (GasSettings(lo=(-0.3, -0.3, 0), hi=(0.3, 0.3, 0.6), dx=0.03, closed=LO_Z, wind=(0.4, 0.0, 0.0),
-                                   scalar_advection="conservative"), two, [Source(**SMOKE)], {}, 6, 1 / 48),
+                                   scalar_advection="conservative"), two, [replace(SMOKE)], {}, 6, 1 / 48),
         # back-traces leave the home tile by about 4 tiles a step (wind 30 m/s along -x, 0.32 m tiles, dt 1/24)
         "fast_wind_backtrace": (GasSettings(lo=(-6.0, -0.4, 0), hi=(1.0, 0.4, 0.8), dx=0.04, wind=(-30.0, 0.0, 0.0)),
                                 two, [streak], {}, 4, 1 / 24),
@@ -147,9 +151,10 @@ def _crate(engine: str) -> dict:
     sc.add(RigidBox("crate", position=(0.0, 0.0, 0.6), half_extents=(0.05, 0.05, 0.05)))
     sim = Simulation(sc)
     sim.step(2)
-    g = sim.solvers["gas"].gas
+    solvers: dict[str, Any] = dict(sim.solvers)
+    g = solvers["gas"].gas
     out = _solver_hash(g, [])
-    out["crate"] = _h(sim.solvers["rigid"].body_transforms())
+    out["crate"] = _h(solvers["rigid"].body_transforms())
     if hasattr(g, "close"):
         g.close()
     return out

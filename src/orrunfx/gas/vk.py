@@ -227,7 +227,7 @@ class VkGrid(HostTiles):
             pl.add("gas_zero_slots", len(slots) * TILE_VOXELS, p=(sb, b), i=(len(slots),))
         pl.run()
 
-    def _put(self, name: str, data: np.ndarray, pl=None):
+    def _put(self, name: str, data: np.ndarray, pl: Plan):
         """Bring the device copy of an index array up to ``data``: a new buffer when its size changed, else only
         the changed ints (one scatter dispatch, recorded into ``pl``). Returns the buffer."""
         data = np.ascontiguousarray(data, np.int32).ravel()
