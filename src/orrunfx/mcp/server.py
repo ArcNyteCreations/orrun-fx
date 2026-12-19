@@ -34,7 +34,9 @@ CODE_INSTRUCTIONS = (
     "orrun-fx 3D/simulation app, code mode. Its 360 commands are Python functions you call inside run_script "
     "(a sandboxed script; one undo step for the artist; all-or-nothing). Find commands with search_api(query) and "
     "read their stubs with api_docs(names) before using them. Look at your work: look(scene_image()) in a script "
-    "returns the picture. Units metres/kg/s, Z up. Read the resource orrunfx://skill for recipes."
+    "returns the picture. To make something visible: create a node (field_sphere, field_box...) and set its display "
+    "flag; the Output node takes only solvers (api_docs(['make_things_appear'])). Units metres/kg/s, Z up. Read the "
+    "resource orrunfx://skill for recipes."
 )
 
 INSTRUCTIONS = (

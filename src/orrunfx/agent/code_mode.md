@@ -11,6 +11,45 @@ app command is a plain function inside `run_script`. Four tools:
   did is undone and you get the line and the error. Fix that line and run it again.
 - `undo()`: take back the last script (or any last change).
 
+## Make things appear (read this first)
+
+Nothing needs wiring to be seen. A node shows in the viewport and in `scene_image` when it has the **display
+flag**: `set_node_flag(node="ball", flag="display")` (one node at a time; set it on the last node of what you
+build). The **Output** node takes only solvers: it runs simulations, it is not "show this".
+
+- **Shapes, hard surface:** field nodes are exact solids. `create_node("field_sphere" | "field_box" |
+  "field_cylinder" | "field_cone" | "field_torus" | "field_capsule", name=..., params={...})`, output `field`.
+  Combine two with `field_boolean` (inputs `a`, `b`; `mode` union, subtract or intersect; `seam` sharp or round with
+  `radius` for a fillet). Move, turn or scale with `field_transform` (input `field`; `translate`, `rotate` in
+  degrees, `scale`).
+- **Polygon meshes:** `sphere_mesh`, `box_mesh`, `grid` (output `geometry`); same display flag.
+- **Sculpt:** make a field, turn it into a brick object, then stroke it (recipe "Sculpt on a brick object").
+- **Things that simulate** (boxes that fall or float, cloth, water, smoke): `create_object(kind, name, ...)`; the
+  solvers and the Output are wired for you.
+- `search_api` lists node types that match your words under `nodes`; their params are in `describe_node_types()`.
+
+### A sphere you can see
+
+```python
+create_node("field_sphere", name="ball", params={"radius": 0.25, "center": [0, 0, 0.25]})
+set_node_flag(node="ball", flag="display")
+look(scene_image(view="persp"))
+```
+
+### A block with a dent, lifted and turned
+
+```python
+create_node("field_box", name="block", params={"size": [0.6, 0.4, 0.3], "corner_radius": 0.02})
+create_node("field_sphere", name="dent", params={"radius": 0.15, "center": [0, 0, 0.15]})
+create_node("field_boolean", name="cut", params={"mode": "subtract", "seam": "round", "radius": 0.01})
+connect(source="block", output="field", target="cut", input="a")
+connect(source="dent", output="field", target="cut", input="b")
+create_node("field_transform", name="lift", params={"translate": [0, 0, 0.15], "rotate": [0, 0, 30]})
+connect(source="cut", output="field", target="lift", input="field")
+set_node_flag(node="lift", flag="display")
+look(scene_image(view="persp"))
+```
+
 ## Working with the artist
 
 - If `live_status` says live, you share the artist's open app: they see every change and can undo your script
