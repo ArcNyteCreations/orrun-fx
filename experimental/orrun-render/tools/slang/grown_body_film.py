@@ -40,26 +40,15 @@ def install_extras() -> None:
 
 
 def grown_source(name: str, sex: float, sliders: dict):
-    """The grown body as a C1 source: its release skin at LOD 1 (the real-scan base body plus the tissue layer,
-    ``tissue.dense_points``), MHR's LOD 1 skin weights and the grown skeleton's joints."""
-    import numpy as np
-    from orrunfx.character.skin_surface import CharacterSource
-    from splatchar.grown import tissue as T
+    """The grown body as a C1 source (``orrunfx.character.grown_body``): the real-scan release skin with the sex
+    characteristics merged into its distance."""
+    from orrunfx.character.grown_body import grown_source as gsrc
     from splatchar.grown.creator import Genome, solve
 
     g = Genome(sex)
     if sliders:
         g = solve(g, sliders)["genome"]
-    gs = g.skeleton()
-    gb = g.body(name)
-    pts = T.dense_points(gs, np.asarray(gb.character.body.points, np.float64))
-    d = T.mhr_shape()
-    names = list(gs.skeleton.joints)
-    q = gs.joint_positions()
-    joints = np.array([q[j] for j in names], np.float64)
-    src = CharacterSource.from_arrays(
-        name, pts, d["lod1_faces"].astype(np.int64), names, joints, d["lod1_joint_indices"].astype(np.int64),
-        d["lod1_joint_weights"].astype(np.float64), levels=2)
+    src, gb, _shapes = gsrc(g, name)
     src.seed = 0
     return src, gb
 

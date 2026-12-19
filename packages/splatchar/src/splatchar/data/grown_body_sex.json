@@ -1,0 +1,121 @@
+{
+  "about": "Adult (18+) sizes of the grown body's sex characteristics (P3b, docs/plans/grown-body-real-shape.md). Means and SDs in metres. Published measurements, cited; no mixed-age rows (owner rule 2026-12-18). Where a measure has no published adult value it is under 'modelled' with the reason.",
+  "female": {
+    "areola_diameter": {
+      "mean": 0.045,
+      "sd": 0.014,
+      "src": "Anthropometric breast measurement in young nulliparous Saudi females, Plast Reconstr Surg Glob Open 2019;7(8):e2326 (PMC6756646, CC BY 4.0): 53 nulliparous women aged 20-25"
+    },
+    "nipple_diameter": {
+      "mean": 0.009,
+      "sd": 0.0023,
+      "src": "Indian J Surg Oncol 2020, doi 10.1007/s13193-019-01031-3 (PMC7064648), Table 2: 231 women aged >18"
+    },
+    "nipple_projection": {
+      "mean": 0.0072,
+      "sd": 0.0031,
+      "src": "same, Table 2"
+    },
+    "labia_majora_length": {
+      "mean": 0.0809,
+      "sd": 0.0153,
+      "src": "Kreklau et al. 2018, BJOG (PMID 29940085): n-weighted mean of the 25-84 age bands (n 557; the 15-24 band dropped, owner exception for this source); SD is the pooled one"
+    },
+    "labia_minora_length": {
+      "mean": 0.0532,
+      "sd": 0.017,
+      "src": "Ortega-Sanchez et al. 2026, J Clin Med 15:1641 (CC BY 4.0), pooled adult studies; SD from Lloyd 2005 (18-50)"
+    },
+    "labia_minora_width": {
+      "mean": 0.0183,
+      "sd": 0.0094,
+      "src": "same; SD from Lloyd 2005"
+    },
+    "clitoral_glans_length": {
+      "mean": 0.0052,
+      "sd": 0.00143,
+      "src": "Int J Gynaecol Obstet 2022;158:153 (PMID 34541664): 400 women aged 18+"
+    },
+    "introitus_length": {
+      "mean": 0.013,
+      "sd": 0.0059,
+      "src": "same"
+    },
+    "perineal_length": {
+      "mean": 0.023,
+      "sd": 0.006,
+      "src": "same"
+    }
+  },
+  "male": {
+    "areola_diameter": {
+      "mean": 0.0259,
+      "sd": 0.0025,
+      "src": "Maas et al. 2020, Ann Plast Surg 84:334 (PMID 31633544), systematic review of adult men"
+    },
+    "nipple_diameter": {
+      "mean": 0.0069,
+      "sd": 0.0015,
+      "src": "Yue et al. 2018, Aesthet Surg J 38:742 (PMID 29329370): 158 men aged 18-90 (mean; SD modelled)"
+    },
+    "penis_flaccid_length": {
+      "mean": 0.0916,
+      "sd": 0.0157,
+      "src": "Veale et al. 2015, BJU Int 115:978 (PMID 25487360): flaccid pendulous length, n 10,704 adult men"
+    },
+    "penis_flaccid_girth": {
+      "mean": 0.0931,
+      "sd": 0.009,
+      "src": "same: flaccid circumference, n 9,407"
+    },
+    "testis_volume": {
+      "mean": 1.34e-05,
+      "sd": 2.7e-06,
+      "src": "Bahk et al. (PMC3538616): ultrasound, 1,139 men aged 19-27, mean of left 13.46 and right 13.29 ml (m^3)"
+    },
+    "testis_width_length": {
+      "mean": 0.64,
+      "sd": 0.09,
+      "src": "same"
+    },
+    "internipple_distance": {
+      "mean": 0.223,
+      "sd": 0.016,
+      "src": "Maas et al. 2020, Ann Plast Surg 84:334 (PMID 31633544), systematic review of adult men"
+    }
+  },
+  "modelled": {
+    "female_nipple_areola_rise": {
+      "value": 0.001,
+      "why": "areolar rise over the breast skin: no published adult value found"
+    },
+    "male_nipple_projection": {
+      "value": 0.003,
+      "why": "no published adult value found; small, flat male nipple"
+    },
+    "male_areola_rise": {
+      "value": 0.0004,
+      "why": "no published value"
+    },
+    "labia_majora_half_width": {
+      "value": 0.012,
+      "why": "labia majora width/thickness: no published value (free-body-data.md)"
+    },
+    "labia_majora_rise": {
+      "value": 0.007,
+      "why": "same"
+    },
+    "scrotal_wall": {
+      "value": 0.0035,
+      "why": "scrotal skin thickness not extracted yet"
+    },
+    "glans_length": {
+      "value": 0.022,
+      "why": "no published adult value found"
+    },
+    "left_testis_lower": {
+      "value": 0.008,
+      "why": "the left testis hangs lower (anatomy texts); amount modelled"
+    }
+  }
+}

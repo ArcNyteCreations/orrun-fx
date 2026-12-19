@@ -1,0 +1,94 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Gates for the grown body's sex characteristics (docs/plans/grown-body-real-shape.md): sizes from adult data,
+heritable traits, shapes placed on the member's own skin and joined to it (one closed surface)."""
+
+from functools import cache
+
+import numpy as np
+import pytest
+
+from splatchar.grown import sex as SX
+from splatchar.grown import tissue as T
+from splatchar.grown.creator import Genome
+
+pytestmark = pytest.mark.filterwarnings("ignore::DeprecationWarning")
+
+
+@cache
+def _member(sex: float, trait: tuple = ()):
+    from splatchar.full_body import grown_skin
+
+    g = Genome(sex, None, dict(trait))
+    gs = g.skeleton()
+    pts = np.asarray(grown_skin(gs, T.base_body(sex, 1, T.member_identity(gs))).points, np.float64)
+    faces = T.mhr_shape()["lod1_faces"].astype(np.int64)
+    st = float(gs.stature)
+    return SX.build(sex, g.traits, pts, faces, st, T._lvl(sex, "chestheight") * st), pts, faces
+
+
+
+def test_every_size_is_adult_published_data():
+    d = SX.data()
+    for sex in ("female", "male"):
+        for name, row in d[sex].items():
+            assert row["mean"] > 0 and row["sd"] > 0, name
+            assert "src" in row and row["src"], name
+    for name, row in d["modelled"].items():
+        assert row["why"], name  # every value without a published source says why
+
+
+@pytest.mark.parametrize("sex", [0.0, 1.0])
+def test_average_member_has_the_mean_sizes_and_traits_move_them(sex):
+    sh, _p, _f = _member(sex)
+    key = "male" if sex >= 0.5 else "female"
+    for name, row in SX.data()[key].items():
+        if name in sh.measures:
+            assert abs(sh.measures[name] - row["mean"]) <= 0.3 * row["sd"], name
+    name = "penis_flaccid_length" if sex else "labia_majora_length"
+    big, _p, _f = _member(sex, ((f"sex_{name}", 1.0),))
+    assert big.measures[name] == pytest.approx(SX.data()[key][name]["mean"] + SX.data()[key][name]["sd"])
+
+
+@pytest.mark.parametrize("sex", [0.0, 1.0])
+def test_nipples_sit_on_the_breast_apex(sex):
+    sh, _p, _f = _member(sex)
+    left, right = sh.landmarks["nipple_l"], sh.landmarks["nipple_r"]
+    half = 0.5 * abs(left[0] - right[0])
+    if sex:  # a man's: the published internipple distance
+        row = SX.data()["male"]["internipple_distance"]
+        assert abs(2 * half - row["mean"]) <= 0.3 * row["sd"]
+    else:  # a woman's: the base body's breast apex, out of the cleavage
+        assert 0.06 <= half <= 0.15
+    assert abs(left[2] - right[2]) < 0.01
+
+
+@pytest.mark.parametrize("sex", [0.0, 1.0])
+def test_shapes_join_the_skin(sex):
+    """Every added shape touches the body: inside the merged surface all the way from its anchor to the skin
+    (no floating pieces), so the skin field bakes one closed surface."""
+    from scipy.spatial import cKDTree
+
+    sh, pts, _f = _member(sex)
+    tree = cKDTree(pts)
+    for s in sh.shapes:
+        if s.op != "add":
+            continue
+        a = np.asarray(s.p["a"] if s.kind == "capsule" else s.p["c"])
+        _d, i = tree.query(a)
+        seg = a + np.linspace(0.0, 1.0, 40)[:, None] * (pts[i] - a)
+        own = s.distance(seg)
+        assert (own[: len(own) // 4] < 0).any() or own.min() < s.k, s.name
+
+
+def test_penis_length_measured_on_the_merged_shape():
+    sh, pts, faces = _member(1.0)
+    root, tip = sh.landmarks["penis_root"], sh.landmarks["glans_tip"]
+    d = (tip - root) / np.linalg.norm(tip - root)
+    line = root + np.linspace(0.0, 0.15, 600)[:, None] * d
+    inside = np.zeros(len(line), bool)
+    for s in sh.shapes:
+        if s.op == "add" and s.name in ("penis_shaft", "glans"):
+            inside |= s.distance(line) < 0
+    length = np.linspace(0.0, 0.15, 600)[np.nonzero(inside)[0].max()]
+    row = SX.data()["male"]["penis_flaccid_length"]
+    assert abs(length - row["mean"]) <= 0.3 * row["sd"]

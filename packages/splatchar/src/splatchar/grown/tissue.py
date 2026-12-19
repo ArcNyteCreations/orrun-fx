@@ -472,7 +472,8 @@ def base_body(sex: float, lod: int = 4, coeffs: np.ndarray | None = None):
         f = d["lod1_faces"].astype(np.int64)
         fc, fi = np.full(len(f), 3), f.ravel()
         ji, jw = d["lod1_joint_indices"].astype(np.int64), d["lod1_joint_weights"].astype(np.float64)
-    return Body(points=base_points(sex, lod, coeffs), face_counts=fc, face_indices=fi, joint_indices=ji, joint_weights=jw)
+    return Body(points=base_points(sex, lod, coeffs), face_counts=fc, face_indices=fi, joint_indices=ji,
+                joint_weights=jw)
 
 
 def carried_skin(gs, sex: float | None = None) -> tuple[Skin, dict[str, np.ndarray]]:

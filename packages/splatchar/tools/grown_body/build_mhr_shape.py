@@ -10,8 +10,8 @@ MHR (Momentum Human Rig, Meta, Apache 2.0) has a body identity space of 45 compo
 The file keeps, for LOD 4 (the 2,461-point body the tissue layer measures and moves) and LOD 1 (18,439 points, the
 skin the release bakes into the skin field): the base shape and the 45 components (package frame axes, metres), LOD
 1's faces and skin weights, and the two anchors: the identity coefficients whose body measures ANSUR II's average
-woman and average man (fitted by ``tools/grown_body/fit_mhr_anchor.py``, rows woman, man), with each sex's shape regression (identity change per
-z-score of the member's own girths and chest measures, ``reg_keys``).
+woman and average man (fitted by ``tools/grown_body/fit_mhr_anchor.py``, rows woman, man), with each sex's shape
+regression (identity change per z-score of the member's own girths and chest measures, ``reg_keys``).
 """
 
 from __future__ import annotations
