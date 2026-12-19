@@ -1,0 +1,54 @@
+# The compiled core for GPU and render jobs (docs/plans/native-core-in-ci.md). Without it orrunfx.core.native runs
+# the numpy twins, 2-30x slower and mostly one core (the real-head scan import took 10-30 minutes that way).
+# Run it right after the step that installs the app and sets VPY. It installs orrunfx_core into $VPY and sets
+# ORRUNFX_REQUIRE_NATIVE=1 so a missing core fails the job instead of falling back.
+# Where from: first the prebuilt wheel of release core-wheel-<tree hash of native/orrunfx-core> (built on a hosted
+# Windows runner by core-wheel-windows.yml; the Obelisk PC has no Rust and nobody installs it by hand), else
+# built here with Rust (Linux pods, MoonHome). A job that wants the twins on purpose does not use this action.
+name: Compiled core
+description: Install orrunfx_core into $VPY (prebuilt wheel, else build) and require it for the rest of the job
+runs:
+  using: composite
+  steps:
+    - name: Prebuilt wheel for this core source (release asset)
+      id: pre
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        FETCH_PY: ${{ github.action_path }}/fetch_wheel.py
+      run: |
+        : "${VPY:?VPY (the python of the job) is not set; run this action after the install step}"
+        # a uv venv made without --seed has no pip: `uv pip install --python "$VPY"` installs into that venv (a bare
+        # `pip` would hit the system Python)
+        pipi() { if "$VPY" -m pip --version >/dev/null 2>&1; then "$VPY" -m pip install -q "$@"; else uv pip install -q --python "$VPY" "$@"; fi; }
+        rm -rf dist-native && mkdir dist-native
+        tag="core-wheel-$(git rev-parse HEAD:native/orrunfx-core)"
+        # only Windows publishes wheels today; elsewhere the next step builds
+        if [ "$RUNNER_OS" = "Windows" ] && "$VPY" -I "$FETCH_PY" "$tag" win_amd64 "$GITHUB_REPOSITORY" dist-native; then
+          pipi --no-index --find-links dist-native --force-reinstall --no-deps orrunfx-core
+          "$VPY" -I -c "import orrunfx_core as c; print('compiled core (prebuilt)', getattr(c, '__version__', '?'))"
+          echo "ok=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "ok=false" >> "$GITHUB_OUTPUT"
+        fi
+    - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1  # stable
+      if: steps.pre.outputs.ok != 'true'
+      with:
+        toolchain: "1.100.1"  # = native/orrunfx-core/rust-toolchain.toml (tests/cloud/test_rust_toolchain.py)
+    - name: Build and install orrunfx_core
+      if: steps.pre.outputs.ok != 'true'
+      shell: bash
+      env:
+        MATURIN_SPEC: "maturin>=1.9,<2"
+      run: |
+        set -e
+        pipi() { if "$VPY" -m pip --version >/dev/null 2>&1; then "$VPY" -m pip install -q "$@"; else uv pip install -q --python "$VPY" "$@"; fi; }
+        command -v cargo >/dev/null || { echo "::error::no prebuilt wheel for this core source and no Rust here; run the core-wheel-windows workflow for this commit"; exit 1; }
+        pipi "$MATURIN_SPEC"
+        rm -rf dist-native
+        "$VPY" -m maturin build --release --locked -i "$VPY" -m native/orrunfx-core/Cargo.toml -o dist-native
+        pipi --no-index --find-links dist-native --force-reinstall --no-deps orrunfx-core
+        "$VPY" -I -c "import orrunfx_core as c; print('compiled core', getattr(c, '__version__', '?'))"
+    - name: Require the compiled core for the rest of the job
+      shell: bash
+      run: echo "ORRUNFX_REQUIRE_NATIVE=1" >> "$GITHUB_ENV"

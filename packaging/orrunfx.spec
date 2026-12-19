@@ -1,6 +1,6 @@
 # -*- mode: python -*-
 # SPDX-License-Identifier: GPL-3.0-or-later
-# PyInstaller recipe for orrunfx.exe (one folder, no console).  pyinstaller packaging/orrunfx.spec
+# PyInstaller recipe for orrunfx.exe (one folder, no console) and orrunfx-mcp.exe (the same app, console, for AIs).  pyinstaller packaging/orrunfx.spec
 import importlib.util
 import os
 
@@ -77,6 +77,13 @@ if importlib.util.find_spec("orrunfx_core") is not None:
     datas += d
     binaries += b
     hidden += h
+# code mode (orrunfx/core/script_commands.py): scripts run in Monty's worker program, which pydantic-monty-runtime
+# installs into the scripts folder, not the package; it ships beside orrunfx.exe, where the frozen app looks for it
+if importlib.util.find_spec("pydantic_monty") is not None:
+    from pydantic_monty._binary import find_monty_binary
+
+    binaries += [(find_monty_binary(), ".")]
+    hidden += collect_submodules("pydantic_monty")
 hidden += collect_submodules("orrunfx") + collect_submodules("mcp", filter=lambda n: not n.startswith("mcp.cli")) + ["OpenGL.platform.win32", "OpenGL.arrays.numpymodule", "manifold3d"]
 
 icon = os.path.join(here, "build", "orrunfx.ico")
@@ -102,4 +109,16 @@ exe = EXE(  # noqa: F821
     icon=icon if os.path.exists(icon) else None,
     version=os.path.join(here, "build", "version.txt") if os.path.exists(os.path.join(here, "build", "version.txt")) else None,
 )
-coll = COLLECT(exe, a.binaries, a.datas, name="orrunfx")  # noqa: F821
+# the same app as a console program: launch.py runs the MCP server when started as orrunfx-mcp.exe (stdio needs a
+# console program; orrunfx.exe has none). Claude Desktop / Hermes start it; artists never see its window.
+mcp_exe = EXE(  # noqa: F821
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name="orrunfx-mcp",
+    console=True,
+    icon=icon if os.path.exists(icon) else None,
+    version=os.path.join(here, "build", "version.txt") if os.path.exists(os.path.join(here, "build", "version.txt")) else None,
+)
+coll = COLLECT(exe, mcp_exe, a.binaries, a.datas, name="orrunfx")  # noqa: F821

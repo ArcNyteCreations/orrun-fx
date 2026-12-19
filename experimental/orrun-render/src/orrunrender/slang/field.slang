@@ -23,6 +23,7 @@ static const uint NONE = 0xFFFFFFFFu;
 static const int NF = 10;                // float channel slots an instance (g_f_r / g_f_t0 rows)
 static const int K_EMISSION = 7;         // field_layout.K_EMISSION: emitted radiance, linear rgb
 static const int K_MASK = 8;             // field_layout.K_MASK: opacity, coat weight, height (mm)
+static const int K_ANISO = 9;            // field_layout.K_ANISO: doubled-angle tangent x anisotropy (paint marks)
 static const int RECIPE_STEPS = 64;      // march steps per cell of a displaced brick
 static const float RECIPE_MIN_STEP = 0.02;
 // FR6 relief is compiled only where a program wants it: film mode (the default). The FR1 core and the viewport
@@ -1303,7 +1304,7 @@ FieldShade field_shade_nm(int inst, int b, float3 p, float3 nl, float3 n_world, 
     InstInfo ii = inst_at(inst);
     int4 rr = ii.r;
     int nr = rr.x + rr.y + rr.z + rr.w;
-    for (int k = 0; k < NF; k++) nr += R.g_f_r[NF * inst + k];
+    for (int k = 0; k < NF; k++) nr += R.g_f_r[NF * ii.fx.x + k];
     if (nr == 0) return fs;
     float3 ax = abs(nl);
     int a0 = 0;
@@ -1434,11 +1435,50 @@ float3 skin_at(FieldShade fs, int k, float3 fallback)
 {
     if (fs.ok == 0) return fallback;
     InstInfo ii = inst_at(fs.inst);
-    if (R.g_f_r[NF * fs.inst + k] == 0) return fallback;
+    if (R.g_f_r[NF * ii.fx.x + k] == 0) return fallback;
     float3 v = float3(0.0);
     if (fs.wb < 1.0) v += tile_read(ii, 4 + k, fs.ba, fs.ta, fs.fa, fs.ua) * (1.0 - fs.wb);
     if (fs.wb > 0.0) v += tile_read(ii, 4 + k, fs.bb, fs.tb, fs.fb, fs.ub) * fs.wb;
     return max(v, float3(0.0));  // cubic filters overshoot
+}
+
+// Per-texel anisotropy (orrunfx.paint: brushed, turned, milled marks; Raymond et al. 2016's structured scratches as
+// an anisotropic lobe along them): the aniso tiles hold the marks' tangent as a doubled angle times the anisotropy
+// in the facing's in-tile axes. Lifted onto the surface along the facing axis (recipe.tension_axis), the two facings
+// blended as directions (sign-free), then to world. (tangent xyz, anisotropy); 0 where the store has none.
+float3 aniso_lift(float3 v, int f, float3 nl)
+{
+    float a = min(length(v.xy), 1.0);
+    if (a < 1.0e-4) return float3(0.0);
+    float ang = 0.5 * atan2(v.y, v.x);
+    int ax = f / 2;
+    float3 t;
+    if (ax == 0) t = float3(0.0, cos(ang), sin(ang));
+    else if (ax == 1) t = float3(cos(ang), 0.0, sin(ang));
+    else t = float3(cos(ang), sin(ang), 0.0);
+    float na = nl[ax];
+    if (abs(na) < 1.0e-6) na = 1.0e-6;
+    t[ax] = -dot(t, nl) / na;
+    return normalize(t) * a;
+}
+
+float4 shade_aniso(FieldShade fs)
+{
+    if (fs.ok == 0 || fs.inst < 0) return float4(0.0, 0.0, 0.0, -1.0);
+    InstInfo ii = R.g_inst[fs.inst];
+    if (R.g_f_r[NF * ii.fx.x + K_ANISO] == 0) return float4(0.0, 0.0, 0.0, -1.0);
+    float3 t = float3(0.0);
+    if (fs.wb < 1.0) t += aniso_lift(tile_read(ii, 4 + K_ANISO, fs.ba, fs.ta, fs.fa, fs.ua), fs.fa, fs.nl) * (1.0 - fs.wb);
+    if (fs.wb > 0.0)
+    {
+        float3 tb = aniso_lift(tile_read(ii, 4 + K_ANISO, fs.bb, fs.tb, fs.fb, fs.ub), fs.fb, fs.nl);
+        if (dot(tb, t) < 0.0) tb = -tb;
+        t += tb * fs.wb;
+    }
+    float a = length(t);
+    if (a < 1.0e-4) return float4(0.0);  // painted isotropic: the tile's 0 wins over the material
+    float3 tw = mul(inst_normal_matrix(ii), t / a);
+    return float4(normalize(tw), min(a, 1.0));
 }
 
 // skin vector a = (melanin, eumelanin share, blood, oxygenation) of a field hit; the material's where there is none

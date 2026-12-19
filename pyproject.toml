@@ -24,6 +24,7 @@ dependencies = [
   "manifold3d>=3.0",  # exact mesh booleans for fracture (destruction; Apache-2.0)
   "usd-core>=26.3",  # OpenUSD: cache export (core/usd_out.py) and USD import; frozen into orrunfx.exe
   "opencolorio==2.6.0",  # colour views: ACES 2.0 and AgX through OpenColorIO (renderer ocio.py; BSD-3)
+  "pydantic-monty==1.7.0",  # code mode's script sandbox (run_script; MIT, Rust worker binary; docs/plans/ai-code-mode.md)
   "slangpy==0.43.1",  # Slang on Vulkan: the renderer, the sims' GPU kit and mesh queries (unified/meshquery.py)
 ]
 
