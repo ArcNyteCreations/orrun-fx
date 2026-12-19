@@ -48,8 +48,22 @@ Claude Code line, `--hermes` the Hermes block.
 claude mcp add orrun-fx -- "%LOCALAPPDATA%\Programs\orrun-fx\orrunfx-mcp.exe" --code-mode
 ```
 
-**Hermes (local models).** `orrunfx-skill mcp-config --hermes --code-mode` prints the block for `mcp_servers:` in
-`%LOCALAPPDATA%\hermes\config.yaml`; then `hermes gateway restart`. See "A local model" below for the model side.
+**Hermes (local models).** Open `%LOCALAPPDATA%\hermes\config.yaml` (or `$HERMES_HOME\config.yaml`), back it
+up, and add this under `mcp_servers:` (merge it if you already have an `orrun-fx` entry; replace `YOU`):
+
+```yaml
+mcp_servers:
+  orrun-fx:
+    command: "C:\\Users\\YOU\\AppData\\Local\\Programs\\orrun-fx\\orrunfx-mcp.exe"
+    args: ["--code-mode"]
+    timeout: 600
+    connect_timeout: 120
+```
+
+Then `hermes gateway restart` (chat gateways such as Discord pick it up; `hermes -z` sees it at once). Ask Hermes
+"what Orrun tools do you have?": it should list `search_api`, `api_docs`, `run_script` and `undo`. From a source
+checkout instead of the installer, `orrunfx-skill mcp-config --hermes --code-mode` prints the same block with your
+venv's `orrunfx-mcp`. See "A local model" below for the model side.
 
 ## A local model (no API key, no cost per call)
 
