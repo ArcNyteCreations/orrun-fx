@@ -16,6 +16,9 @@ presses against itself. The MHR body mesh was temporary and is being replaced, p
 
 P2 adds: ANSUR II (US Army 2012 survey, public domain) for the skeleton's sizes and their correlations, and
 published twin-study heritabilities (TwinsUK DXA bone lengths, Belgian twins), in `data/grown_body_ansur.json`.
+P3 adds nine ANSUR II girths and weight to that file, and `data/grown_body_tissue.json`: Störchle et al. 2018
+(CC BY 4.0) fat per body segment, Sengeis et al. 2019 female/male fat ratios (cited numbers), ANSUR landmark
+heights, Siri densities and ECCS lung volume.
 
 
 | Data | Licence | Use |
@@ -116,3 +119,29 @@ Plan and acceptance: [docs/plans/grown-skeleton-p2.md](../../plans/grown-skeleto
   builds and publishes the body (about 2 s) as one undo step.
 - **Gates** (`packages/splatchar/tests/test_grown_skeleton.py`, CPU): population vs ANSUR II, proportions,
   stature, heredity, published joint ranges and muscle attachments at size extremes, the hand, sliders, presets.
+
+## Muscle, fat and the body's skin (P3, `splatchar.grown.tissue`)
+
+Plan, acceptance and what was built: [docs/plans/grown-tissue-p3.md](../../plans/grown-tissue-p3.md).
+
+- **Tissue traits.** Nine ANSUR II girths (neck, chest, navel waist, waist depth, buttock, thigh, calf, flexed
+  biceps and forearm) follow the 20 skeletal measures in the same `z = L u` chain, so a tall member is also
+  broader as the survey says. Their own parts are traits `tissue_<measure>` (heritability 0.6, between twin
+  studies' waist and BMI values).
+- **Skin.** The reference skin rides the grown bones; each girth region (smooth hats between ANSUR landmark
+  heights, the belly as the front of the waist band) moves along its normals until the tape measure (convex hull
+  of the section) reads the genome's girths. The creator's live proxy is one solve on the average body's
+  Jacobian (~50 ms); the release iterates and re-measures.
+- **Fat.** Subcutaneous fat per region from Störchle's men's segment means, times Sengeis' female/male ratio for
+  women, times `exp(0.35 x fat level)` (fat level = mean z of the waist, belly, buttock and thigh girths).
+- **Muscle.** Each region's muscles scale by what the girth needs beyond the average member's fat (0.6-1.8, the
+  rest goes to fat). The skin keeps 1.5 mm over muscle and bone; muscle paths that leave the body are bent under
+  the skin with via points, and what still pokes through shrinks.
+- **Mass.** Skin volume, fat from area x thickness (SAT = 80% of fat), Siri densities, minus lung air (ECCS).
+- **Creator.** A Physique page (Muscle, Body fat, Neck, Chest, Waist, Belly, Hips, Thighs, Calves, Upper arms,
+  Forearms) and four presets. In the 3D view, while the Create area shapes a character, a drag on the body moves
+  the slider of the region under the pointer, and a Shift drag sculpts the skin (+-8 mm, kept in rest-skin
+  coordinates, survives trait changes, never inherited).
+- **Gates** (`packages/splatchar/tests/test_grown_tissue.py`, CPU): girths and weight vs ANSUR II for the average
+  member and 100 sampled members per sex, fat vs Störchle and Sengeis, the anatomy validator, cover, proxy vs
+  release, sculpt clamp, speed.
