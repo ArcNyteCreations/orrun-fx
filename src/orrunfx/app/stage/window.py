@@ -73,7 +73,13 @@ DRAWERS = {
     "Lens": ("right", "The selected thing's settings"),
     "Timeline": ("bottom", "Frames, keys and playback; a selected character's keys in the Dope Sheet"),
     "Graph": ("bottom", "The node network"),
+    "Map": ("left", "The scene map: every object around you from above, the side or in 3D  (Ctrl+M)"),
 }
+
+# drawers whose button sits on the bottom arm, not in the top strip: the Map, beside the camera readout (it is
+# about where the camera is in the scene; the top arm has no room left at 1366)
+ARM_DRAWERS = ("Map",)
+
 
 def _n(key: str) -> int:
     """A size token as an int (TOKENS holds strings and numbers)."""
@@ -396,6 +402,8 @@ class StageChrome(QObject):
         al.addSpacing(gap)
         self.drawer_buttons: dict[str, StageButton] = {}
         for name, (_side, tip) in DRAWERS.items():
+            if name in ARM_DRAWERS:
+                continue
             b = StageButton(name, tip, checkable=True, kind="slab")
             b.clicked.connect(lambda _=False, n=name: self.on_drawer(n))
             self.drawer_buttons[name] = b
@@ -450,6 +458,11 @@ class StageChrome(QObject):
         bl = self._bottom_lay = QHBoxLayout(self.view_l.arm)
         bl.setContentsMargins(0, 0, 0, 0)
         bl.setSpacing(_n("space.2"))
+        self.map_btn = StageButton("Map", "The scene map: every object around you  (Ctrl+M). A small one in the "
+                                   "shot's corner: Shift+M", checkable=True)
+        self.map_btn.setObjectName("stageMap")
+        self.map_btn.clicked.connect(lambda: self.on_drawer("Map"))
+        bl.addWidget(self.map_btn)
         self.cam_label = QLabel("")
         self.cam_label.setObjectName("stageCam")
         self.cam_label.setFont(ui_font("size.xs", mono=True))
@@ -654,6 +667,7 @@ class StageChrome(QObject):
         for n, b in self.drawer_buttons.items():
             b.setChecked(n in open_)
         self.frame_btn.setChecked("Timeline" in open_)
+        self.map_btn.setChecked("Map" in open_)
         self.open = [n for n in DRAWERS if n in open_ and n in self.drawers]
         for n, d in self.drawers.items():
             if n not in open_:
@@ -1017,7 +1031,7 @@ class StageChrome(QObject):
         if DRAWERS[n][0] == "right":
             w, room = max(280, min(360, int(W * 0.27))), self.right_x() - (mid.right() + 1) - MARGIN
         else:
-            w = max(400, min(640, int(W * 0.34))) if n == "Pattern" else max(240, min(320, int(W * 0.24)))
+            w = max(400, min(640, int(W * 0.34))) if n in ("Pattern", "Map") else max(240, min(320, int(W * 0.24)))
             room = mid.left() - MARGIN - self.left_x()
         return max(200, min(w, room))
 
@@ -1173,7 +1187,7 @@ class StageChrome(QObject):
         arm = [self.menu_btn, self.add_btn, self.undo_btn, self.redo_btn, self.search_btn,
                *self.drawer_buttons.values()]
         leg = [*self.verb_buttons.values(), self.more_btn, self.tool_btn]
-        bottom = [self.prev_btn, self.chip, self.next_btn, self.heat_scale, self.ruler, self.frame_btn, self.cancel_btn, self.play_btn]
+        bottom = [self.map_btn, self.prev_btn, self.chip, self.next_btn, self.heat_scale, self.ruler, self.frame_btn, self.cancel_btn, self.play_btn]
         modes = [*self.view_buttons.values(), self.view_more]
         return [w for w in (*arm, *leg, *bottom, *modes) if not w.isHidden()]
 
@@ -1191,7 +1205,7 @@ class StageChrome(QObject):
             for d in self.drawers.values():
                 d.close_(False)
             self.open = []
-            for b in (*self.drawer_buttons.values(), self.frame_btn):
+            for b in (*self.drawer_buttons.values(), self.frame_btn, self.map_btn):
                 b.setChecked(False)
             self._sync_lift(False)  # leaving the Stage gives the shot back where it was
         if on:
