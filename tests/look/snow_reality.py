@@ -25,6 +25,7 @@ GATES = {
     "glint": (0.0, 0.10),  # % of pixels over 4 sigma of the high-pass
     "dark": (0.0, 0.50),  # % of pixels under 0.6 of the local mean (pits)
     "br": (0.97, 1.04),  # blue/red of the sunlit crop
+    "pocket": (0.0, 1.0),  # % of pixels under 0.8 of the 24 px local mean: pits/pockets (ref 0.01-0.5, round 1-2 powder 4.8)
     "mean": (0.55, 0.85),  # display brightness of sunlit snow
 }
 
@@ -41,6 +42,7 @@ def stats(img, sigma: float = SIGMA) -> dict[str, float]:
         "hp": sd / max(mean, 1e-9),
         "glint": float((hp / sd > 4).mean() * 100),
         "dark": float((lum < 0.6 * ndi.gaussian_filter(lum, sigma * 4)).mean() * 100),
+        "pocket": float((lum < 0.8 * ndi.gaussian_filter(lum, 24)).mean() * 100),
     }
 
 

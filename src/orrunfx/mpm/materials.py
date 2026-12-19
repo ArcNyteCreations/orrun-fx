@@ -95,7 +95,7 @@ PRESETS: dict[str, Material] = {
                             max_hardening=6.0, min_hardening=0.1, soften_strain=0.02, heal_time=2.0,
                             colour=(0.95, 0.95, 0.95), colour2=(0.93, 0.935, 0.94), roughness=1.0, grains=24,
                             grains_broken=False, mottle=(0.03, 0.15), f0=0.018, micro=(0.0003, 0.003), glints=300.0, scatter=0.3, scatter_size=0.07,
-                            wrap=(0.12, 0.16, 0.28), skin_kernel=2.5, skin_radius=0.6, grain_size=0.05),
+                            wrap=(0.12, 0.16, 0.28), skin_kernel=4.0, skin_radius=0.6, grain_size=0.05),
     # (skin: at a 2-spacing kernel a settled heap's top was 8.5 % round pits; 3 spacings, 1.5 out: 1.3 %, 6 % of the
     # top particles' crumbs show through (4 and 2: 0.2 % but judged melted, round 5); tests/mpm/snow_pits_gpu.py on
     # the 4090. Micro relief 1.5 mm deep at 15 mm, four octaves to 1.9 mm, gives

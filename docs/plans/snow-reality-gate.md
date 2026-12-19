@@ -15,5 +15,5 @@ materials/shaders to pass the gates, max 3 shot rounds.
 
 **Out of scope.** Clumps/breaking of packed snow, multi-sim coupling.
 
-**Acceptance.** Every gate passes on powder and packed near shots; blind side-by-side judged once at the end.
+**Acceptance.** Every gate (speckle, glints, dark specks, pockets, colour, brightness) passes on powder and packed near shots; blind side-by-side judged once at the end.
 Gate numbers are calibrated once on the photos, then frozen (change them only with the owner).
