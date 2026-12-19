@@ -6,6 +6,7 @@ from __future__ import annotations
 import time
 
 import pytest
+from orrunfx_testing import assert_fast
 
 pytest.importorskip("splatchar")
 
@@ -33,7 +34,7 @@ def test_live_drag_previews_then_release_publishes_one_step(engine):
     steps = len(engine.get_history()["undo"])
     t = time.perf_counter()
     live = engine.set_character_sliders("ada", {"leg_length": 2.0}, final=False)
-    assert time.perf_counter() - t < 0.1  # the proxy: no body build
+    assert_fast(time.perf_counter() - t, 0.1, "a live slider move (the proxy: no body build)")
     assert live["live"] and "ada" in engine.character_preview
     assert len(engine.get_history()["undo"]) == steps  # a live move is no undo step
     before = engine.get_object("ada")["package"] if "package" in engine.get_object("ada") else None
