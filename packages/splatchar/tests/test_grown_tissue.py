@@ -223,7 +223,7 @@ def test_fat_hides_the_belly_relief_by_its_thickness():
     moved = {}
     for sex in SEXES:
         p = T.base_points(sex, 1)
-        fat = T.fat_thickness(sex, T.fat_level(sex, G.measures_from(sex)))["waistdepth"]
+        fat = T.fat_thickness(sex, T.fat_level(sex, G.measures_from(sex)))
         q = T.fat_relief(p, sex, fat)
         z = p[:, 2] / p[:, 2].max()
         belly = (z > 0.55) & (z < 0.62) & (np.abs(p[:, 0]) < 0.08) & (p[:, 1] < np.median(p[:, 1]))

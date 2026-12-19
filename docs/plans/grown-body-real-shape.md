@@ -139,3 +139,15 @@ source. The breast is now a field shape in the skin field (`tissue.breast_shapes
   through the skin (gate 8: latissimus, pectoralis minor, serratus at the armpit, hand lumbricals); live proxy
   3.5 mm 95th percentile (gate 3 mm). Next: an underbust or flank term in the anchor fit.
 - Soft: the release took 8 s (limit 5 s) and the live proxy 0.16 s (0.1 s) on this machine.
+
+### A woman, not a man with breasts (2026-12-19 22:10 UTC, owner)
+
+Owner: "still reads as a human male with breasts", "pushing the breasts on over male pecs".
+- The scan base's pectoral relief round each breast (1.6 breast radii) is smoothed away with Taubin's shrink-free
+  smoothing over the breast's projection (the breast's gland and fat lie over the whole pectoral); the nipple sits
+  on the breast's own axis.
+- `fat_relief` now covers the whole body: each skin point's relief is blurred over its own region's subcutaneous
+  fat (`fat_thickness` by joint: trunk, chest, neck, head, upper arm, forearm, hand, thigh, calf, foot). Women's
+  layer is 2-5x men's (Sengeis et al. 2019), so her deltoid and limb edges soften and his stay.
+- Left: faint upper-ab lines, sharp breast outline, the bald MHR mean face (head and hair work, later list).
+- Gates unchanged from above: 32 of 35 pass; the same three woman gates are owed.

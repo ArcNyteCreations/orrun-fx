@@ -274,7 +274,7 @@ def build(sex: float, traits: dict | None, points: np.ndarray, faces: np.ndarray
                                        "z_fold": b["z_fold"]},
                        joint="c_spine3", name=f"breast_{side}", first=True)
             out.shapes.append(sh)
-            p0, _n0 = found[side]
+            p0 = np.asarray(b["chest"])  # the nipple sits on the breast's own axis
             ray = -np.asarray(b["axes"][1])  # out of the chest, square to it
             ts = np.linspace(0.0, 0.12, 241)
             pts = p0 + ts[:, None] * ray

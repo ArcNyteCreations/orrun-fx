@@ -425,6 +425,7 @@ BREAST = {"width": (0.1579, 0.0173), "length": (0.1517, 0.0148), "projection": (
           "internipple": (0.203, 0.023), "nipple_fold": (0.077, 0.016), "notch_nipple": (0.198, 0.025)}
 BREAST_LOWER = 0.55  # the lower pole's share of the breast's height (its half axis is the nipple-to-fold distance)
 # (Mallucci & Branford 2012: the nipple line splits the breast 45 upper : 55 lower)
+BREAST_CHEST_REACH = 1.6  # the pectoral relief is smoothed this many breast radii round each breast
 BREAST_UPPER_POWER = 1.25  # the upper pole's side profile: 1 straight, 2 round
 BREAST_BLEND = (0.02, 0.012)  # m: blend radius of the join above the nipple (a long sloping upper pole) and
 # below it (a tight inframammary fold)
@@ -726,18 +727,19 @@ def dense_points(gs, skin_points: np.ndarray, sex: float | None = None) -> np.nd
         bestd[hit] = d[hit]
         best[hit] = w[hit]
         out[hit] = np.einsum("nk,nkd->nd", w[hit], d4[t[hit]])
-    return fat_relief(c1 + out, sx, fat_thickness(sx, fat_level(sx, gs.measures))["waistdepth"])
+    return fat_relief(c1 + out, sx, fat_thickness(sx, fat_level(sx, gs.measures)))
 
 
 FAT_BLUR = 1.0  # relief under a fat layer is blurred over this many layer thicknesses (judged: 1.5 erased men's abs)
 
 
-def fat_relief(points: np.ndarray, sex: float, fat: float) -> np.ndarray:
-    """The trunk's skin relief seen through its fat: the scan base's muscle relief (abdominal blocks, the linea
-    alba) blurred over ``FAT_BLUR`` times the member's abdominal fat thickness. The average woman's 11 mm layer
-    hides the abdominal blocks (about 5-8 cm), the average man's 5 mm keeps them. Diffusion on the LOD 1 trunk
-    (root and lower spine joints' share of each point, faded out at the chest and hips); the trunk's 13 cm radius loses
-    under 1 mm to it."""
+def fat_relief(points: np.ndarray, sex: float, fat: dict[str, float]) -> np.ndarray:
+    """The skin relief seen through its fat: the scan base's muscle relief (abdominal blocks, the linea alba, the
+    deltoid's and the limbs' muscle edges) blurred over ``FAT_BLUR`` times the member's own subcutaneous fat
+    thickness where it lies (``fat``: ``fat_thickness``, per region by the skin's joints). A woman's layer is two to
+    five times a man's (Sengeis et al. 2019), so her relief softens where his stays: the average woman's 11 mm at
+    the belly hides the abdominal blocks (about 5-8 cm), the average man's 5 mm keeps them. Diffusion on the LOD 1
+    skin with each edge's blur from its ends' thickness; a limb's or the trunk's radius loses under 1 mm to it."""
     import scipy.sparse as sp
     from scipy.sparse.linalg import spsolve
 
@@ -745,28 +747,66 @@ def fat_relief(points: np.ndarray, sex: float, fat: float) -> np.ndarray:
     f = d["lod1_faces"].astype(np.int64)
     n = len(points)
     ji, jw = d["lod1_joint_indices"], d["lod1_joint_weights"].astype(np.float64)
-    trunk = _trunk_joints()
-    m = (jw * np.isin(ji, trunk)).sum(1)
+    region = _fat_regions()
+    sig = FAT_BLUR * (jw * np.array([fat[r] for r in region])[ji]).sum(1) / np.maximum(jw.sum(1), 1e-9)
     e = np.r_[f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]
     e = np.unique(np.sort(e, 1), axis=0)
-    h2 = float(np.mean(np.sum((points[e[:, 0]] - points[e[:, 1]]) ** 2, 1)))
-    sigma = FAT_BLUR * fat
-    # edge weights by the trunk share of both ends: the blur stays on the trunk and fades out of it
-    w = np.sqrt(m[e[:, 0]] * m[e[:, 1]])
+    h2 = np.sum((points[e[:, 0]] - points[e[:, 1]]) ** 2, 1)
+    # implicit diffusion with each edge's time s^2 / (2 h^2): blur where the fat is, not past it
+    w = (sig[e[:, 0]] * sig[e[:, 1]]) / (2.0 * np.maximum(h2, 1e-12))
     A = sp.coo_matrix((np.r_[w, w], (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), (n, n)).tocsr()
     L = sp.diags(np.asarray(A.sum(1)).ravel()) - A
-    t = sigma * sigma / (2.0 * h2)
-    M = (sp.eye(n) + t * L).tocsc()
-    return np.stack([spsolve(M, points[:, k]) for k in range(3)], 1)
+    M = (sp.eye(n) + L).tocsc()
+    out = np.stack([spsolve(M, points[:, k]) for k in range(3)], 1)
+    h2 = float(np.mean(h2))
+    female = 1.0 - float(np.clip(sex, 0.0, 1.0))
+    if female <= 0.0:
+        return out
+    # a woman's chest: the breast (gland and fat) lies over the pectoral from the second rib to the fold, so the
+    # scan base's pectoral relief under and round it is blurred over the breast's projection
+    m = np.zeros(n)
+    for b in breast_shapes(out, scale=female):
+        rel = out - b["chest"]
+        rz = np.where(rel[:, 2] > 0.0, b["r_up"], b["r"][2])
+        dd = np.hypot(rel[:, 0] / b["r"][0], rel[:, 2] / rz) / BREAST_CHEST_REACH
+        k = np.clip(1.0 - dd, 0.0, 1.0) * (rel[:, 1] < 0.06)
+        m = np.maximum(m, k * k * (3.0 - 2.0 * k))
+    # Taubin's shrink-free smoothing (lambda/mu passes of the ring average), as far as the breast's projection
+    nb = _ring_average(f, n)
+    passes = int(np.ceil((BREAST["projection"][0] * female) ** 2 / h2))
+    for _ in range(passes):
+        for step in (0.6, -0.63):
+            out = out + (step * m)[:, None] * (nb @ out - out)
+    return out
 
 
 @cache
-def _trunk_joints() -> np.ndarray:
+def _fat_regions() -> list[str]:
+    """Each MHR joint's ``fat_thickness`` region (the fat its skin lies under)."""
     from ..full_body import mhr_neutral
 
-    names = list(mhr_neutral()[0].joints)
-    # the belly's joints; the chest's (spine 2-3) carry the breast form, which is fat itself and stays as it is
-    return np.array([i for i, j in enumerate(names) if j in ("root", "c_spine0", "c_spine1")])
+    def region(j: str) -> str:
+        if j in ("body_world", "root", "c_spine0", "c_spine1"):
+            return "waistdepth"
+        if j in ("c_spine2", "c_spine3") or "clavicle" in j:
+            return "chestcircumference"
+        if "neck" in j:
+            return "neckcircumference"
+        if "head" in j or any(k in j for k in ("eye", "jaw", "tongue", "teeth", "lip")):
+            return "head"
+        if "upleg" in j:
+            return "thighcircumference"
+        if "lowleg" in j:
+            return "calfcircumference"
+        if "uparm" in j:
+            return "bicepscircumferenceflexed"
+        if "lowarm" in j or "wrist_twist" in j:
+            return "forearmcircumferenceflexed"
+        if any(k in j for k in ("wrist", "thumb", "index", "middle", "ring", "pinky")):
+            return "hand"
+        return "foot"
+
+    return [region(j) for j in mhr_neutral()[0].joints]
 
 
 def _barycentric(p, a, b, c) -> np.ndarray:
