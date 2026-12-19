@@ -19,7 +19,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtCore import QTimer  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
-from orrunfx_testing import wait_until  # noqa: E402
+from orrunfx_testing import assert_fast, wait_until  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -100,7 +100,7 @@ def test_film_preview_never_blocks_its_caller(monkeypatch):
     fp.set_scene(big)
     p = fp._proc
     fp.close()
-    assert time.perf_counter() - t0 < 2.0
+    assert_fast(time.perf_counter() - t0, 2.0, "a film preview with a worker that never reads")
     wait_until(lambda: p.poll() is not None, 10)
 
 
@@ -187,11 +187,15 @@ def test_entering_rendered_prepares_the_shot_off_the_window_thread(vk_app, monke
 
     monkeypatch.setattr(RD, "free_vram_mb", lambda adapter=None: None)
     built = []
+    beat: list = []  # the heartbeat, made once Rendered is chosen
+    ticked = []  # heartbeat ticks while each build ran: none if the build blocked the window's thread
     real_build = RD.RenderedView._make
 
     def slow_make(self, build, width, height):
+        n0 = len(beat[0].t) if beat else 0
         out = real_build(self, build, width, height)
         time.sleep(0.5)  # a slow build (a big liquid, a busy machine): the window must not wait for it
+        ticked.append((len(beat[0].t) if beat else 0) - n0)
         built.append(out)
         return out
 
@@ -200,15 +204,16 @@ def test_entering_rendered_prepares_the_shot_off_the_window_thread(vk_app, monke
     vp.render_to_image(64, 48)  # Solid drawn once (programs compiled)
     t0 = time.perf_counter()
     vp.set_shading("rendered")
-    assert time.perf_counter() - t0 < 0.5  # the click returns at once
-    beat = Heartbeat()
+    assert_fast(time.perf_counter() - t0, 0.5, "choosing Rendered")  # the click returns at once
+    beat.append(Heartbeat())
     wait_until(lambda: vp._rendered is not None and (vp._rendered.preparing or vp._rendered.sv is not None), 60,
                pump=vk_app.processEvents)
     assert vp.rendered_status() is None or "Preparing Rendered view" in vp.rendered_status()
     wait_until(lambda: vp._rendered.prepared >= 1, 600, pump=vk_app.processEvents)
-    prep_gap = beat.gap
-    beat.timer.stop()
-    assert prep_gap < 0.4, f"the window stopped answering for {prep_gap:.2f} s while the scene was built"
+    prep_gap = beat[0].gap
+    beat[0].timer.stop()
+    assert ticked and ticked[0] > 3, "the window's thread did not answer while the scene was built"
+    assert_fast(prep_gap, 0.4, "the longest stop of the window while the scene was built")
     wait_until(lambda: vp._rendered.sv is not None, 600, pump=vk_app.processEvents)
     rv = vp._rendered
     assert rv.status is None and rv.prepared == 1 and len(built) == 1  # one build: the whole shot only
