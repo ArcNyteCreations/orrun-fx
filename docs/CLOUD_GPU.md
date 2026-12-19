@@ -87,7 +87,7 @@ runners and MoonHome (RTX 4080, online only when Tora uses it) has one:
 | --- | --- | --- | --- | --- |
 | `obelisk` | Obelisk | `C:\actions-runner` | `local-gpu`, `gpu-render` | GPU tests, timing gates and renders (one at a time on the 4090) |
 | `obelisk-2` | Obelisk | `C:\actions-runner-2` | `pc-ci` | CPU CI jobs when the hosted runners are full; vk-viewport (desktop) |
-| `moonhome` | MoonHome | `C:\actions-runner` | `gpu-render` | renders on the 4080 |
+| `moonhome` | MoonHome | `C:\actions-runner` | `gpu-render`, `moonhome` | renders on the 4080 (`moonhome` pins a job to this PC) |
 
 Only `obelisk` carries `local-gpu`, so the GPU routing never sees two free 4090s, and everything with a 4090
 budget or 24 GB (gpu-tests, slang-render's bench.py gates and FR7, vk-viewport) stays on it. `gpu-render` means
@@ -101,8 +101,8 @@ for a service account. The runner starts at sign-in in Tora's own session (full 
 whenever Tora is signed in. MoonHome also runs a runner for another repo (`C:\Windows\System32\actions-runner`,
 started by hand): never stop, change or re-register it, and never stop runner processes outside
 `C:\actions-runner`. What was set up (re-create it the same way if needed):
-- `C:\actions-runner`: runner `moonhome` (v2.338.2), labels `gpu-render`, registered with `config.cmd --unattended
-  --name moonhome --labels gpu-render --work _work` (no `--runasservice`).
+- `C:\actions-runner`: runner `moonhome` (v2.338.2), labels `gpu-render`, `moonhome`, registered with `config.cmd --unattended
+  --name moonhome --labels gpu-render,moonhome --work _work` (no `--runasservice`).
 - Task `GitHubRunner-moonhome`: at logon of `MOONHOME\wyjit`, LogonType Interactive (no password stored), RunLevel
   Limited; action `conhost.exe --headless cmd.exe /c C:\actions-runner\run.cmd` in `C:\actions-runner`; no time
   limit, restart every 1 min (999 times), allowed on battery, MultipleInstances IgnoreNew.

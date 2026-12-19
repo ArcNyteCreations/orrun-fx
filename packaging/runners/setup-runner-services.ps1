@@ -7,7 +7,7 @@
 #     obelisk-2 then moves into Tora's desktop session with desktop-runner.ps1 (real screen + input); this script
 #     leaves it Disabled as a service once that task exists.
 # MoonHome (RTX 4080, online only when Tora uses that PC):
-#   * "moonhome"  (C:\actions-runner)    labels: self-hosted, Windows, X64, gpu-render   (look and film renders)
+#   * "moonhome"  (C:\actions-runner)    labels: self-hosted, Windows, X64, gpu-render, moonhome   (look and film renders)
 #
 # local-gpu = the 4090 only: gpu-tests, timing gates and 24 GB tests are tuned for it. gpu-render = any of Tora's
 # GPUs: render jobs (slang-render cmd runs, look renders) run on whichever free PC GitHub hands them to.
@@ -54,7 +54,7 @@ $machines = @{
         @{ Name = "obelisk-2"; Dir = "C:\actions-runner-2"; Labels = "pc-ci" }
     )
     moonhome = @(
-        @{ Name = "moonhome";  Dir = "C:\actions-runner";   Labels = "gpu-render" }
+        @{ Name = "moonhome";  Dir = "C:\actions-runner";   Labels = "gpu-render,moonhome" }
     )
 }
 $runners = $machines[$Machine]
