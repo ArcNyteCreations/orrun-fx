@@ -51,11 +51,13 @@ def _cam_key(cam) -> tuple:
 
 class SlangViewport:
     """``scene``: a Scene whose camera size is the view's pixels (``resize`` changes it). ``lod``: brick levels of
-    detail by footprint. ``view``: "agx" or "standard". ``device``: a SlangPy device (default: the shared one)."""
+    detail by footprint. ``view``: "agx" or "standard". ``device``: a SlangPy device (default: the shared one).
+    ``wait``: wait for the warm frames before returning (False: the queue runs them before the first frame, so a
+    caller on a window's thread doesn't block on the GPU; SlangPy holds Python's lock while it waits)."""
 
     def __init__(self, scene, api: str | None = None, device=None, target_fps: float = TARGET_FPS, lod: bool = True,
                  view: str = "agx", exposure: float = 0.0, warm: int = WARM_FRAMES, renderer_kw: dict | None = None,
-                 film_preview: bool | dict = False, film_scene=None):
+                 film_preview: bool | dict = False, film_scene=None, wait: bool = True):
         if view not in VIEWS:
             raise ValueError(f"view {view!r}: one of {', '.join(VIEWS)}")
         if target_fps <= 0:
@@ -68,6 +70,7 @@ class SlangViewport:
         self._rays_i = RAYS_STEPS.index(CACHE_RAYS) if CACHE_RAYS in RAYS_STEPS else 0
         self._fast = 0
         self.r = self.rf = None
+        self._wait = bool(wait)  # False: warm frames are submitted, not waited for (an app's window must not block)
         self._core(scene, view, exposure, warm)
         # film_preview: a still view is handed to film mode (subsurface, relief, lamps: the final look) in a worker
         # process with its own device, and its denoised pictures replace the real-time frames as they come (a dict:
@@ -102,7 +105,8 @@ class SlangViewport:
             for k in range(int(warm)):
                 self._encode_update(enc, k)
             self.dev.submit_command_buffer(enc.finish())
-            self.dev.wait()
+            if self._wait:  # else the queue runs them before the first frame
+                self.dev.wait()
         self.load_s = time.perf_counter() - t0
 
     def set_scene(self, scene, warm: int = WARM_FRAMES) -> None:

@@ -75,6 +75,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "cache": ("start_recording", "bake", "export_cache"),
     "gas": ("list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence", "export_baked_gas"),
     "history": ("undo", "redo", "get_history"),
+    "code": ("search_api", "api_docs", "run_script"),  # code mode: find commands, run a script as one undo step
     "images": ("dump_ui", "capture_view", "scene_image", "contact_sheet", "compare_images", "graph_image"),
     "render": ("get_render_settings", "set_render_settings", "render_final"),
     "markers": ("add_marker", "remove_marker", "list_markers"),
@@ -155,6 +156,18 @@ def _num(v: float) -> str:
 
 def _plain(v):
     return list(v) if isinstance(v, tuple) else v
+
+
+def code_guide() -> str:
+    return resources.files("orrunfx.agent").joinpath("code_mode.md").read_text(encoding="utf-8")
+
+
+def code_skill_md() -> str:
+    """The code-mode skill (orrunfx-mcp --code-mode): how to search the API and write scripts, with recipes.
+    No generated reference: search_api and api_docs serve it on demand."""
+    head = (f"---\nname: {NAME}-code-mode\ndescription: Drive orrun-fx by writing Python scripts against its command "
+            "API (search_api, api_docs, run_script). Use when the orrun-fx MCP server runs in code mode.\n---\n\n")
+    return head + code_guide().rstrip() + "\n"
 
 
 def skill_md() -> str:

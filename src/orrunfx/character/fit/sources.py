@@ -6,7 +6,7 @@ model in a commercial product are used to *fit* shipped values (``use = "fit"``)
 or literature numbers quoted in a constant's note. The source data itself never ships, except the small
 public-domain NIST table the skin gate reads (``data/nist_skin_forearm.npz``).
 
-Build tools that download a source say which entry it is; ``tests/character/test_fit.py`` checks that every
+Build tools that download a source say which entry it is; ``tests/character/test_hand_fit.py`` checks that every
 catalogued constant names a source listed here.
 """
 

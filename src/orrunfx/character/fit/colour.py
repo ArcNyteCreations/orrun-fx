@@ -162,8 +162,8 @@ def fit_back_of_hand(look: dict | None = None, sun: float | None = None) -> Site
                   Param("oxygenation.hand_back", 0.75, 0.3, 1.0)]
 
         def res(v):
-            return np.concatenate([(pred(g, v) - _xiao_delta(g)) / np.asarray(XIAO_2017[g]["sd_hand"])
-                                   * np.sqrt(XIAO_2017[g]["n"] / 100.0) for g in use])
+            return np.concatenate([(np.asarray(pred(g, v), float) - np.asarray(_xiao_delta(g), float)) / np.asarray(XIAO_2017[g]["sd_hand"])
+                                   * np.sqrt(np.asarray(XIAO_2017[g]["n"], float) / 100.0) for g in use])
 
         return fit(params, residuals=res, max_evals=600)
 

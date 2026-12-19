@@ -23,7 +23,7 @@ on:
       - experimental/orrun-render/src/orrunrender/bench/ntc_bench.py  # the neural texture tier's gate store
       - .github/workflows/slang-render.yml
   schedule:
-    - cron: "0 2 * * *"  # nightly (02:00 UTC: GitHub starts it hours late; lands off-peak) FR7 hero + finger gates on Obelisk (only=fr7; PRE_RELEASE 2.7)
+    - cron: "0 2 * * 0"  # weekly, Sundays 02:00 UTC: FR7 regression check on Obelisk (only=fr7; not an rc.1 blocker since Dec 18)
   workflow_dispatch:
     inputs:
       only:
@@ -69,7 +69,7 @@ concurrency:
 
 env:
   RUNNER_LABEL: runpod-${{ github.run_id }}-${{ github.run_attempt }}
-  # the nightly run is the FR7 gate alone (bench.py --only fr7) on Obelisk: Cycles + Mitsuba references, ~1 h
+  # the weekly scheduled run is the FR7 gate alone (bench.py --only fr7) on Obelisk: Cycles + Mitsuba references, ~1 h
   FR7: ${{ github.event_name == 'schedule' || contains(inputs.only, 'fr7') }}
   APP: ${{ inputs.app == true }}  # cmd runs: the whole app installed too
 
@@ -90,8 +90,9 @@ jobs:
       - id: pick
         env:
           # PC runner label: bench.py (speed budgets, FR7) and device-loss runs need the 4090 (local-gpu); a thread's
-          # own script (renders, look shots) takes any free PC GPU (gpu-render: Obelisk's 4090 or MoonHome's 4080)
-          PC_LABEL: ${{ (inputs.cmd != '' && inputs.gpu != '4090' && !inputs.device_loss) && 'gpu-render' || 'local-gpu' }}
+          # own script (renders, look shots) takes any free PC GPU (gpu-render: Obelisk's 4090 or MoonHome's 4080);
+          # target=obelisk always means Obelisk itself (local-gpu), never MoonHome
+          PC_LABEL: ${{ (inputs.cmd != '' && inputs.gpu != '4090' && inputs.target != 'obelisk' && !inputs.device_loss) && 'gpu-render' || 'local-gpu' }}
           # FR7 needs Python 3.13 (bpy) and runs ~2 h: Obelisk only
           TARGET: ${{ (github.event_name == 'schedule' || contains(inputs.only, 'fr7')) && 'obelisk' || inputs.target || 'auto' }}  # typed values reach scripts as env only
           GH_RUNNER_PAT: ${{ secrets.GH_RUNNER_PAT }}
