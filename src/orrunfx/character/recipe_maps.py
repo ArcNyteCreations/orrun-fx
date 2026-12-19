@@ -88,6 +88,55 @@ FOLLICLES = {
 # shallow curve along each crease; the relief takes the deeper of the two, so the cleft itself is unchanged.
 CREASE_SHOULDER = (0.3, 3.5)  # (depth, half width) as fractions of the crease's own
 SWEAT = {"fingertip": (500.0, 0.09), "palm": (420.0, 0.085), "sole": (330.0, 0.09)}
+# finger creases, (depth, half width) in mm: volar flexion creases and the dorsal knuckle wrinkles (the depth of the
+# middle line of each bundle; the outer lines are shallower), and the proximal nail fold
+CREASES = {
+    "flex_distal": (0.30, 0.30),
+    "flex_pip": (0.32, 0.28),
+    "flex_base": (0.30, 0.30),
+    "flex_mcp": (0.30, 0.30),
+    "knuckle_pip": (0.13, 0.22),
+    "knuckle_dip": (0.08, 0.22),
+    "nail_fold": (0.12, 0.14),
+}
+# the friction ridges' unevenness (generate): depth x (patch_base + patch_amp x noise over patch_m metres), and short
+# breaks where a ridge stops (depth x (1 - break_amp) over break_m, where the noise passes break_lo..break_hi)
+RIDGE_LOOK = {"patch_base": 0.75, "patch_amp": 0.25, "patch_m": 0.003, "break_amp": 0.7, "break_m": 0.0005,
+              "break_lo": 0.45, "break_hi": 0.75}
+# microrelief (the furrow network between friction ridges; generate): furrow depth (mm) by region and age, the
+# Worley cell size (mm), and how uneven both are over the skin (noise amplitudes over the sizes, in metres)
+RELIEF_LOOK = {
+    "depth": 0.022,
+    "depth.old": 0.035,  # added at 80 (from 30)
+    "depth.knuckle": 0.02,
+    "depth.elbow_knee": 0.015,
+    "depth.hand": 0.012,
+    "depth.face": 0.012,
+    "depth.face_old": 0.03,
+    "depth.lips": 0.03,
+    "depth.friction": 0.006,  # under the ridges
+    "depth.nail_fold_cut": 0.75,  # share removed on the cuticle fold
+    "cell": 0.7,
+    "cell.hand": 0.55,
+    "cell.face": 0.35,
+    "cell.lips": 0.5,
+    "cell.old": 0.3,  # x (1 + this) at 80
+    "uneven.fine": 0.45,
+    "uneven.fine_m": 0.0015,
+    "uneven.coarse": 0.2,
+    "uneven.coarse_m": 0.004,
+    "uneven.min": 0.3,
+    "uneven.max": 1.8,
+    "cell_vary": 0.3,
+    "cell_vary_m": 0.003,
+    # Langer's-line anisotropy of the cells (0 round .. 1 drawn out to twice as long; tension())
+    "aniso": 0.3,
+    "aniso.knuckle": 0.4,
+    "aniso.lips": 0.6,
+    "aniso.old": 0.3,  # with age on the face and hands
+    "aniso.hand": 0.2,
+    "pore_size.old": 0.4,  # follicle openings x (1 + this) at 80
+}
 
 
 # -- small helpers ---------------------------------------------------------------------------------------------------
@@ -421,24 +470,28 @@ def _finger_creases(src, f: Finger) -> list[Crease]:
     volar, dorsal = -f.back, f.back
     segs = len(f.joints) - 1
     dist = segs - 1  # the distal segment's index
-    out.append(_crease(f"{nm}_flex_distal", _ring(src, f, dist, 0.0, *span), 0.30, 0.30, src, volar))
+    out.append(_crease(f"{nm}_flex_distal", _ring(src, f, dist, 0.0, *span), *CREASES["flex_distal"], src, volar))
     if segs == 3:
         for s in (-0.0007, 0.0007):
-            out.append(_crease(f"{nm}_flex_pip", _ring(src, f, 1, 0.0, *span, shift=s), 0.32, 0.28, src, volar))
+            out.append(_crease(f"{nm}_flex_pip", _ring(src, f, 1, 0.0, *span, shift=s), *CREASES["flex_pip"], src,
+                               volar))
         for s in (-0.0008, 0.0008):
-            out.append(_crease(f"{nm}_flex_base", _ring(src, f, 0, 0.38, -70, 70, shift=s), 0.30, 0.30, src, volar))
+            out.append(_crease(f"{nm}_flex_base", _ring(src, f, 0, 0.38, -70, 70, shift=s), *CREASES["flex_base"],
+                               src, volar))
     else:  # the thumb's MCP crease pair at its proximal joint
         for s in (0.0005, 0.0017):
-            out.append(_crease(f"{nm}_flex_mcp", _ring(src, f, 0, 0.0, *span, shift=s), 0.30, 0.30, src, volar))
+            out.append(_crease(f"{nm}_flex_mcp", _ring(src, f, 0, 0.0, *span, shift=s), *CREASES["flex_mcp"], src,
+                               volar))
     # dorsal knuckle wrinkles: slack skin over the extended joints, bowed toward the joint
-    knuckles = ([(1, 4, 0.0009, 0.13)] if segs == 3 else []) + [(dist, 3, 0.0007, 0.08)]
-    for seg, count, gap, depth in knuckles:
+    knuckles = ([(1, 4, 0.0009, *CREASES["knuckle_pip"])] if segs == 3 else []) + [
+        (dist, 3, 0.0007, *CREASES["knuckle_dip"])]
+    for seg, count, gap, depth, width in knuckles:
         for k in range(count):
             sh = (k - (count - 1) / 2) * gap
             line = _ring(src, f, seg, 0.0, 120.0, 240.0, bow=-0.0006 * (1 if k % 2 else 0.6), shift=sh)
             out.append(
                 _crease(
-                    f"{nm}_knuckle_{seg}_{k}", line, depth * (1 - 0.25 * abs(sh) / (gap * count)), 0.22, src, dorsal
+                    f"{nm}_knuckle_{seg}_{k}", line, depth * (1 - 0.25 * abs(sh) / (gap * count)), width, src, dorsal
                 )
             )
     out = [c for c in out if c is not None]
@@ -450,7 +503,7 @@ def _finger_creases(src, f: Finger) -> list[Crease]:
         sq = 1.0 / (np.abs(c) ** 4 + np.abs(s) ** 4) ** 0.25
         uu, vv = (hl + 0.0003) * c * sq, (hw + 0.0003) * s * sq
         pts = nl.centre + uu[:, None] * nl.axes[0] + vv[:, None] * nl.axes[1] + nl.axes[2][None] * 0.003
-        fold = _crease(f"{nm}_nail_fold", on_skin(src, pts, pts - nl.axes[2][None] * 0.01), 0.12, 0.14, src)
+        fold = _crease(f"{nm}_nail_fold", on_skin(src, pts, pts - nl.axes[2][None] * 0.01), *CREASES["nail_fold"], src)
         if fold is not None:
             out.append(fold)
     return out
@@ -852,9 +905,16 @@ def tension(src: CharacterSource, p, n, w) -> tuple[np.ndarray, np.ndarray]:
     t[bad] = np.cross(n[bad], [1.0, 0.0, 0.0])
     t /= np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-12)
     old = float(np.clip((float(src.modifiers.get("age", 30.0)) - 30.0) / 50.0, 0.0, 1.0))
-    a = 0.3 + 0.4 * w["knuckle"] + 0.6 * w["lips"] + 0.3 * old * np.maximum(w["face"], w["hand"])
-    a = a + 0.2 * w["hand"]  # the back of the fingers: rhombic cells drawn out across the finger, not round ones
-    return t, np.clip(a, 0.0, 1.0)
+    return t, anisotropy(w, old)
+
+
+def anisotropy(w: dict, old: float) -> np.ndarray:
+    """How far the microrelief cells are drawn out along Langer's lines (0..1), by region and age."""
+    r = RELIEF_LOOK
+    a = r["aniso"] + r["aniso.knuckle"] * w["knuckle"] + r["aniso.lips"] * w["lips"] + r["aniso.old"] * old * \
+        np.maximum(w["face"], w["hand"])
+    a = a + r["aniso.hand"] * w["hand"]  # the back of the fingers: rhombic cells drawn out across the finger
+    return np.clip(a, 0.0, 1.0)
 
 
 def _facing_vector(t: np.ndarray, a: np.ndarray, facing: np.ndarray) -> np.ndarray:
@@ -877,46 +937,12 @@ def generate(src: CharacterSource, rs: RecipeSource, p, n: np.ndarray, facing: n
     old = float(np.clip((age - 30.0) / 50.0, 0.0, 1.0))
     fr = _ridge_mask(src, rs, pts, n, w)
     phase = ridge_phase(rs, pts, w)
-    # real ridges are not one even depth: shallower and deeper patches (about 3 mm), and short breaks and dots
-    # where a ridge stops and another starts (about 0.5 mm)
-    from .skin_maps import value_noise
-
-    patch = 0.75 + 0.25 * value_noise(pts, 0.003, rs.seed, 32)
-    breaks = 1.0 - 0.7 * smoothstep(0.45, 0.75, value_noise(pts, 0.0005, rs.seed, 33))
-    depth = rs.ridge_mm * fr * patch * breaks
-    # pores: sweat pores on friction skin, follicles elsewhere
-    dens = np.full(len(pts), FOLLICLES["default"][0])
-    size = np.full(len(pts), FOLLICLES["default"][1])
-    for reg in ("hand", "upper_trunk", "face", "cheek", "tzone", "nose"):
-        m = w[reg] > 0.4
-        dens[m], size[m] = FOLLICLES[reg]
-    nofollicle = np.max(np.stack([w["lips"], w["scalp"], w["eyelid"], w["nail_bed"]]), 0) > 0.4
-    dens[nofollicle] = 0.0
-    size = size * (1.0 + 0.4 * old)
-    tip = (w["fingertip"] > 0.3) & (fr > 0.2)
-    sole = w["sole"] > 0.3
-    for reg, m in (("palm", (fr > 0.2) & ~sole), ("sole", sole), ("fingertip", tip)):
-        dens[m & (fr > 0.2)], size[m & (fr > 0.2)] = SWEAT[reg]
+    depth = ridge_depth(pts, fr, rs.ridge_mm, rs.seed)
+    dens, size = pore_values(w, fr, old)
     # Langer's lines
     t, a = tension(src, pts, n, w)
     tdir = _facing_vector(t, a, facing)
-    # microrelief: by region and age; friction skin has ridges instead
-    rdep = 0.022 + 0.035 * old + 0.02 * w["knuckle"] + 0.015 * np.maximum(w["elbow"], w["knee"])
-    rdep = np.where(w["hand"] > 0.4, rdep + 0.012, rdep)
-    rdep = np.where(w["face"] > 0.4, 0.012 + 0.03 * old, rdep)
-    rdep = np.where(w["lips"] > 0.4, 0.03, rdep)
-    rdep = rdep * (1.0 - fr) + 0.006 * fr
-    rdep = rdep * (1.0 - w["nail_bed"])  # the bed is smooth: under a clear plate its skin pebbling reads as raw flesh
-    # the cuticle fold (eponychium) is thin, taut and shiny: pebbling on its 0.3 mm lip read as a stitched seam (round 15)
-    rdep = rdep * (1.0 - 0.75 * w.get("nail_fold", 0.0))
-    rcell = np.where(w["face"] > 0.4, 0.35, np.where(w["hand"] > 0.4, 0.55, 0.7)) * (1.0 + 0.3 * old)
-    rcell = np.where(w["lips"] > 0.4, 0.5, rcell)
-    # real microrelief is uneven: deeper primary furrows in patches, cells growing and shrinking over millimetres.
-    # One depth and size everywhere read as a stamped "cracked mud" pattern (round 11 judges)
-    rdep = rdep * np.clip(
-        1.0 + 0.45 * value_noise(pts, 0.0015, rs.seed, 40) + 0.2 * value_noise(pts, 0.004, rs.seed, 41), 0.3, 1.8
-    )
-    rcell = rcell * (1.0 + 0.3 * value_noise(pts, 0.003, rs.seed, 42))
+    rdep, rcell = relief_values(pts, w, fr, old, rs.seed)
     return {
         "ridge_phase": phase[:, None],
         "ridge_depth": depth[:, None],
@@ -924,6 +950,65 @@ def generate(src: CharacterSource, rs: RecipeSource, p, n: np.ndarray, facing: n
         "tension_dir": tdir,
         "relief": np.stack([np.clip(rdep, 0.0, 0.1), np.clip(rcell, 0.2, 1.0)], 1),
     }
+
+
+# -- the recipe values from region weights (generate; also the relief fits, which pass made-up weights) ------------
+def ridge_depth(pts: np.ndarray, fr: np.ndarray, ridge_mm: float, seed: int) -> np.ndarray:
+    """Friction ridge depth (mm) at points ``pts`` (m) under the ridge mask ``fr``."""
+    # real ridges are not one even depth: shallower and deeper patches (about 3 mm), and short breaks and dots
+    # where a ridge stops and another starts (about 0.5 mm)
+    from .skin_maps import value_noise
+
+    g = RIDGE_LOOK
+    patch = g["patch_base"] + g["patch_amp"] * value_noise(pts, g["patch_m"], seed, 32)
+    breaks = 1.0 - g["break_amp"] * smoothstep(g["break_lo"], g["break_hi"], value_noise(pts, g["break_m"], seed, 33))
+    return ridge_mm * fr * patch * breaks
+
+
+def pore_values(w: dict, fr: np.ndarray, old: float) -> tuple[np.ndarray, np.ndarray]:
+    """Pore density (per cm^2) and size (mm): sweat pores on friction skin, follicles elsewhere."""
+    m0 = len(fr)
+    dens = np.full(m0, FOLLICLES["default"][0])
+    size = np.full(m0, FOLLICLES["default"][1])
+    for reg in ("hand", "upper_trunk", "face", "cheek", "tzone", "nose"):
+        m = w[reg] > 0.4
+        dens[m], size[m] = FOLLICLES[reg]
+    nofollicle = np.max(np.stack([w["lips"], w["scalp"], w["eyelid"], w["nail_bed"]]), 0) > 0.4
+    dens[nofollicle] = 0.0
+    size = size * (1.0 + RELIEF_LOOK["pore_size.old"] * old)
+    tip = (w["fingertip"] > 0.3) & (fr > 0.2)
+    sole = w["sole"] > 0.3
+    for reg, m in (("palm", (fr > 0.2) & ~sole), ("sole", sole), ("fingertip", tip)):
+        dens[m & (fr > 0.2)], size[m & (fr > 0.2)] = SWEAT[reg]
+    return dens, size
+
+
+def relief_values(pts: np.ndarray, w: dict, fr: np.ndarray, old: float, seed: int) -> tuple[np.ndarray, np.ndarray]:
+    """Microrelief furrow depth (mm) and cell size (mm), unclipped: by region and age; friction skin has ridges
+    instead."""
+    from .skin_maps import value_noise
+
+    r = RELIEF_LOOK
+    rdep = r["depth"] + r["depth.old"] * old + r["depth.knuckle"] * w["knuckle"] + r["depth.elbow_knee"] * np.maximum(
+        w["elbow"], w["knee"])
+    rdep = np.where(w["hand"] > 0.4, rdep + r["depth.hand"], rdep)
+    rdep = np.where(w["face"] > 0.4, r["depth.face"] + r["depth.face_old"] * old, rdep)
+    rdep = np.where(w["lips"] > 0.4, r["depth.lips"], rdep)
+    rdep = rdep * (1.0 - fr) + r["depth.friction"] * fr
+    rdep = rdep * (1.0 - w["nail_bed"])  # the bed is smooth: under a clear plate its skin pebbling reads as raw flesh
+    # the cuticle fold (eponychium) is thin, taut and shiny: pebbling on its 0.3 mm lip read as a stitched seam (round 15)
+    rdep = rdep * (1.0 - r["depth.nail_fold_cut"] * w.get("nail_fold", 0.0))
+    rcell = np.where(w["face"] > 0.4, r["cell.face"], np.where(w["hand"] > 0.4, r["cell.hand"], r["cell"])) * (
+        1.0 + r["cell.old"] * old)
+    rcell = np.where(w["lips"] > 0.4, r["cell.lips"], rcell)
+    # real microrelief is uneven: deeper primary furrows in patches, cells growing and shrinking over millimetres.
+    # One depth and size everywhere read as a stamped "cracked mud" pattern (round 11 judges)
+    rdep = rdep * np.clip(
+        1.0 + r["uneven.fine"] * value_noise(pts, r["uneven.fine_m"], seed, 40)
+        + r["uneven.coarse"] * value_noise(pts, r["uneven.coarse_m"], seed, 41), r["uneven.min"],
+        r["uneven.max"])
+    rcell = rcell * (1.0 + r["cell_vary"] * value_noise(pts, r["cell_vary_m"], seed, 42))
+    return rdep, rcell
 
 
 # -- baking into a store ------------------------------------------------------------------------------------------
