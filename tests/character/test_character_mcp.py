@@ -48,14 +48,9 @@ async def _agent_session(tmp_path):
         await call("step", frames=12)
         out["posed"] = await call("char_skin", name="hero", points=True)
         out["cache"] = await call("export_cache", path=str(tmp_path / "cache.usda"))
-        bad = await client.call_tool(
-            "create_object",
-            {
-                "kind": "character",
-                "name": "ghost",
-                "params": {"package": made["path"], "keys": [{"time": 0.0, "pose": {"no_such_joint": [1, 2, 3]}}]},
-            },
-        )
+        bad = await client.call_tool("create_object", {"kind": "character", "name": "ghost",
+                                                       "params": {"package": made["path"], "keys": [
+                                                           {"time": 0.0, "pose": {"no_such_joint": [1, 2, 3]}}]}})
         out["bad"] = (bad.is_error, bad.content[0].text)
     return out
 
@@ -67,15 +62,8 @@ def session(tmp_path_factory):
 
 def test_char_tools_are_on_the_one_server(session):
     char = {t for t in session["tools"] if t.startswith("char_")}
-    assert {
-        "char_create_mhr_character",
-        "char_validate",
-        "char_skin",
-        "char_fit_appearance",
-        "char_model_new",
-        "char_paint_new",
-        "char_flesh_settings",
-    } <= char
+    assert {"char_create_mhr_character", "char_validate", "char_skin", "char_fit_appearance", "char_model_new",
+            "char_paint_new", "char_flesh_settings"} <= char
     # the Create area's commands (new_character, ...) share the char_body group but keep their own names
     assert char == {n for g in ("char_body", "char_look", "char_model") for n in GROUPS[g] if n.startswith("char_")}
     assert all(n in COMMANDS for n in char)
@@ -119,9 +107,8 @@ def test_character_scene_round_trips_and_undoes(tmp_path):
     e = Engine()
     made = e.char_create_stub_character(out_dir=str(tmp_path), name="Arm")
     e.new_scene()
-    e.create_object(
-        "character", "a", package=made["path"], keys=[{"time": 0.0, "pose": {ELBOW: [0, 0, 30]}}], tier="background"
-    )
+    e.create_object("character", "a", package=made["path"], keys=[{"time": 0.0, "pose": {ELBOW: [0, 0, 30]}}],
+                    tier="background")
     e.save_scene(path=str(tmp_path / "s.json"))
     e2 = Engine()
     e2.load_scene(path=str(tmp_path / "s.json"))
@@ -159,23 +146,15 @@ def test_surfels_ride_the_simulated_skin(tmp_path):
     made = e.char_create_stub_character(out_dir=str(tmp_path), name="Arm")
     e.new_scene()
     e.set_settings(device="cpu")
-    e.create_object(
-        "character",
-        "a",
-        package=made["path"],
-        position=[1.0, 0.0, 0.0],
-        output="surfels",
-        keys=[{"time": 0.0, "pose": {}}, {"time": 0.25, "pose": {ELBOW: [0, 0, 60]}}],
-    )
+    e.create_object("character", "a", package=made["path"], position=[1.0, 0.0, 0.0], output="surfels",
+                    keys=[{"time": 0.0, "pose": {}}, {"time": 0.25, "pose": {ELBOW: [0, 0, 60]}}])
     e.build()
     solver = e.sim.solvers["character"]
     rest = solver.surfels("a")
     e.step(8)
     posed = solver.surfels("a")
     st = solver.stats()["characters"]["a"]
-    assert (
-        st["surfels"] == made["splats"] == len(posed["centres"]) and st["triangles"] > 0 and st["output"] == "surfels"
-    )
+    assert st["surfels"] == made["splats"] == len(posed["centres"]) and st["triangles"] > 0 and st["output"] == "surfels"
     assert posed["radii"].shape == (made["splats"], 2) and posed["albedo"].shape == (made["splats"], 3)
     assert np.allclose(np.linalg.norm(posed["normals"], axis=1), 1.0, atol=1e-6)
     moved = np.linalg.norm(posed["centres"] - rest["centres"], axis=1)
@@ -230,9 +209,8 @@ def test_a_skin_sheet_character_still_gives_a_mesh(tmp_path):
     e = Engine()
     e.new_scene()
     e.set_settings(device="cpu")
-    e.create_object(
-        "character", "s", package=path, keys=[{"time": 0.0, "pose": {}}, {"time": 0.25, "pose": {ELBOW: [0, 0, 60]}}]
-    )
+    e.create_object("character", "s", package=path,
+                    keys=[{"time": 0.0, "pose": {}}, {"time": 0.25, "pose": {ELBOW: [0, 0, 60]}}])
     e.build()
     solver = e.sim.solvers["character"]
     rest, t = solver.skin_mesh("s")
