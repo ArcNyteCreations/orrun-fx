@@ -134,7 +134,7 @@ def catalogue() -> GateResult:
 
     from orrunfx.character import skin_maps
 
-    src = inspect.getsource(skin_maps.generate)
+    src = inspect.getsource(skin_maps.values_at)  # generate's layers, without the character
     layer2 = src[src.index("# -- layer 2"): src.index("# surface optics")]
     for hit in re.findall(r"lerp\([^,]+,\s*-?\d[\d.e-]*", layer2):
         problems.append(f"skin_maps.generate layer 2 has an inline value: {hit}... (put it in REGION_LOOK)")

@@ -25,8 +25,8 @@ statistics sit inside what the real photos show.
 
 ## Scope
 1. `fr7.finger_photo`: three film shots of the posed grown finger matched to the photos (back of the hand
-   at the knuckles with vellus, fingertip pad, dorsal skin close-up). `look_gate.measure` on each render crop and on many crops of its
-   photo; the photo's own crop-to-crop spread (widened by a fixed margin) is the pass envelope for spectrum band
+   at the knuckles with vellus, fingertip pad, dorsal skin close-up). `look_gate.measure` on each render crop (6 mm of skin) and on many crops of its
+   photo taken only inside the photo's in-focus skin ROI (not cloth, edges or blur); the photo's own crop-to-crop spread (widened by a fixed margin) is the pass envelope for spectrum band
    shares, spectrum slope, orientation coherence and coarse chroma blotch.
 2. Vellus on a posed hand (back of hand, stops at the knuckles; none on fingers): grow on the rest store, carry every curve point through the shell (`to_posed`);
    checks: roots on posed skin, no hair inside skin, hair stays at its lift angle to the posed skin.

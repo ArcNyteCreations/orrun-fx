@@ -89,6 +89,10 @@ REGION_LOOK = {
     "mottle.melanin_4mm": 0.05,
     "mottle.blood_20mm": 0.15,
     "mottle.blood_5mm": 0.06,
+    # the fine octave (1.5 mm, the finest the 0.5 mm skin tiles hold): fitted to the back-of-hand photo's chromaticity
+    # (fit/mottle.py, docs/plans/hand-relief-mottle.md)
+    "mottle.melanin_1500um": 0.5,
+    "mottle.blood_1500um": 0.7,
 }
 
 # surface optics amounts (0..1, the skin_surface tile: sebum, sweat, dryness): a base plus a share per region
@@ -200,7 +204,6 @@ def generate(src: CharacterSource, p, n: np.ndarray, sun: float | None = None,
     """Skin values at rest skin points ``p`` (m, 3) or a ``Probe``, with outward normals ``n``."""
     pr = p if isinstance(p, Probe) else src.probe(p)
     p = pr.p
-    m = len(p)
     sun = SUN if sun is None else float(sun)
     seed = int(src.seed)
     age = float(src.modifiers.get("age", 30.0))
@@ -208,8 +211,16 @@ def generate(src: CharacterSource, p, n: np.ndarray, sun: float | None = None,
     nail_list = nails(src) if nail_list is None else nail_list
     vein_list = veins(src, seed) if vein_list is None else vein_list
     w = regions(src, pr, n, nail_list)
-    sk = member_base(src)
+    return values_at(member_base(src), w, p, seed, old, sun, vein_field(vein_list, p),
+                     _trait(src, "freckling", 0.3), _trait(src, "moles", 0.3))
 
+
+def values_at(sk, w: dict, p: np.ndarray, seed: int, old: float, sun: float, vein: tuple | None = None,
+              freck: float = 0.3, moles: float = 0.3) -> SkinValues:
+    """Layers 1-3 from the member's base skin ``sk``, region weights ``w`` (``regions``) at rest points ``p``,
+    ``old`` (0 at 40 .. 1 at 80), ``sun`` and the vein field (``vein_field``: distance, radius; None: no veins).
+    ``generate`` without the character: the fit patches call it on flat skin."""
+    m = len(p)
     # -- layer 1: inherited base
     mel = np.full(m, sk.melanin)
     eu = np.full(m, sk.eumelanin)
@@ -261,16 +272,17 @@ def generate(src: CharacterSource, p, n: np.ndarray, sun: float | None = None,
     scat = lerp(scat, r["scatter.lunula"], w.get("lunula", 0.0))
     scat = lerp(scat, r["scatter.cuticle"], w.get("cuticle", 0.0))
     # superficial veins: venous blood in a band the vein's width, fading over a millimetre
-    dv, rv = vein_field(vein_list, p)
+    dv, rv = vein if vein is not None else (np.full(m, np.inf), np.zeros(m))
     vein = (1 - smoothstep(0.6, 1.0, dv / np.maximum(rv + 0.0012, 1e-6))) * (1 - w["palm"])
     blood = blood + r["vein.blood"] * vein
     oxy = lerp(oxy, r["vein.oxygenation"], r["vein.oxygenation_weight"] * vein)
     # mottling: low-frequency unevenness, stronger with age
     mot = r["mottle.base"] + r["mottle.age"] * old
     mel *= 1.0 + mot * (r["mottle.melanin_15mm"] * value_noise(p, 0.015, seed, 1)
-                        + r["mottle.melanin_4mm"] * value_noise(p, 0.004, seed, 2))
+                        + r["mottle.melanin_4mm"] * value_noise(p, 0.004, seed, 2)
+                        + r["mottle.melanin_1500um"] * value_noise(p, 0.0015, seed, 5))
     blood *= 1.0 + r["mottle.blood_20mm"] * value_noise(p, 0.02, seed, 3) + r["mottle.blood_5mm"] * value_noise(
-        p, 0.005, seed, 4)
+        p, 0.005, seed, 4) + r["mottle.blood_1500um"] * value_noise(p, 0.0015, seed, 6)
     # surface optics
     so = SURFACE_LOOK
     sebum = _base_plus(so, "sebum", w, ("tzone", "face", "scalp", "upper_trunk"))
@@ -284,8 +296,6 @@ def generate(src: CharacterSource, p, n: np.ndarray, sun: float | None = None,
                      np.clip(dry, 0, 1)], 1)
 
     # -- layer 3: seeded marks
-    freck = _trait(src, "freckling", 0.3)
-    moles = _trait(src, "moles", 0.3)
     fair = 1 - smoothstep(0.06, 0.2, sk.melanin)
     f_w = np.zeros(m)
     if freck > 0 and fair > 0:

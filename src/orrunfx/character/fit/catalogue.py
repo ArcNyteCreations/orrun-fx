@@ -73,6 +73,10 @@ _REGION = {  # skin_maps.REGION_LOOK: (status, source, plan, note)
     "melanin.hand_back": ("fitted", "xiao_2017", "-", "back of hand minus inner arm, 4 groups (D1)"),
     "oxygenation.hand_back": ("fitted", "xiao_2017", "-", "at its bound 1: the back of hand's redness wants more"),
     "melanin.tan": ("judged", "judges", "-", "not separable from melanin.hand_back on the hand data (forearm sun 0.8)"),
+    "mottle.melanin_1500um": ("fitted", "commons_back_of_hand", "-", "skin's own chromaticity spread of the back-of-hand"
+                              " photo, light regressed out (mottle_photo.json); trades with blood.1500um"),
+    "mottle.blood_1500um": ("fitted", "commons_back_of_hand", "-", "with melanin_1500um; the smaller pair within 10 % of"
+                            " the best error (the two trade off)"),
     "epidermis_mm.palm": ("literature", "adult_anatomy", "-", "held in the JSCC palm fit"),
     "epidermis_mm.fingertip_pad": ("literature", "adult_anatomy"),
     "epidermis_mm.sole": ("literature", "adult_anatomy"),
