@@ -45,13 +45,28 @@ HAND = "hand_size"
 
 PRESETS = (
     {"id": "tall", "label": "Tall", "panel": "body", "values": {"height": 1.8}},
-    {"id": "petite", "label": "Petite", "panel": "body", "values": {"height": -1.6, "shoulder_width": -1.0, "hips": -0.6}},
+    {
+        "id": "petite",
+        "label": "Petite",
+        "panel": "body",
+        "values": {"height": -1.6, "shoulder_width": -1.0, "hips": -0.6},
+    },
     {"id": "long_legs", "label": "Long legs", "panel": "body", "values": {"leg_length": 1.6, "torso_length": -0.8}},
     {"id": "broad", "label": "Broad shoulders", "panel": "body", "values": {"shoulder_width": 2.0, "chest": 1.2}},
-    {"id": "stocky", "label": "Stocky", "panel": "body", "values": {"height": -0.8, "chest": 1.5, "hips": 1.2, "leg_length": -1.2}},
+    {
+        "id": "stocky",
+        "label": "Stocky",
+        "panel": "body",
+        "values": {"height": -0.8, "chest": 1.5, "hips": 1.2, "leg_length": -1.2},
+    },
     {"id": "long_head", "label": "Long head", "panel": "face", "values": {"head_length": 1.8, "head_width": -0.8}},
     {"id": "broad_face", "label": "Broad face", "panel": "face", "values": {"cheekbones": 1.8, "head_width": 1.2}},
-    {"id": "small_head", "label": "Small head", "panel": "face", "values": {"head_length": -1.5, "head_width": -1.5, "head_height": -1.2}},
+    {
+        "id": "small_head",
+        "label": "Small head",
+        "panel": "face",
+        "values": {"head_length": -1.5, "head_width": -1.5, "head_height": -1.2},
+    },
 )
 GENOME_PREFIX = "grown_"  # measurements keys: grown_sex, grown_stature, grown_trait_<name>
 
@@ -169,7 +184,8 @@ def solve(g: Genome, targets: dict[str, float]) -> dict:
 
     - ``height`` scales the body as the population does: every other measure keeps its own part, so lengths and
       breadths follow stature by the survey's correlations (their slider values move with it).
-    - Any other slider holds every other slider where it was, the neck and head height and the ankle height. Moving torso or leg
+    - Any other slider holds every other slider where it was, the neck and head height and the ankle height.
+      Moving torso or leg
       length releases height instead (stature is the sum of the segments, so a longer leg makes a taller body).
 
     Returns the new genome, every slider's value and the largest miss (SD)."""
@@ -217,8 +233,19 @@ def describe(g: Genome) -> list[dict]:
         else:
             cm = 100.0 * float(np.mean([m[k] for k in ms]))
             per = 100.0 * float(np.mean([sd[names.index(k)] for k in ms]))
-        out.append({"id": sid, "label": label, "panel": panel, "min": -LIMIT, "max": LIMIT, "default": 0.0,
-                    "value": round(vals[sid], 4), "cm": round(cm, 2), "cm_per_unit": round(per, 3)})
+        out.append(
+            {
+                "id": sid,
+                "label": label,
+                "panel": panel,
+                "min": -LIMIT,
+                "max": LIMIT,
+                "default": 0.0,
+                "value": round(vals[sid], 4),
+                "cm": round(cm, 2),
+                "cm_per_unit": round(per, 3),
+            }
+        )
     return out
 
 
@@ -258,9 +285,21 @@ def genome_from(measurements: dict) -> Genome | None:
     if GENOME_PREFIX + "stature" not in measurements:
         return None
     pre = f"{GENOME_PREFIX}trait_"
-    t = {k[len(pre):]: float(v) for k, v in measurements.items() if k.startswith(pre)}
-    return Genome(float(measurements.get(GENOME_PREFIX + "sex", 0.5)), float(measurements[GENOME_PREFIX + "stature"]), t)
+    t = {k[len(pre) :]: float(v) for k, v in measurements.items() if k.startswith(pre)}
+    sex = float(measurements.get(GENOME_PREFIX + "sex", 0.5))
+    return Genome(sex, float(measurements[GENOME_PREFIX + "stature"]), t)
 
 
-__all__ = ["Genome", "PRESETS", "SLIDERS", "apply_preset", "describe", "genome_from", "genome_measurements",
-           "presets", "random_genome", "read", "solve"]
+__all__ = [
+    "Genome",
+    "PRESETS",
+    "SLIDERS",
+    "apply_preset",
+    "describe",
+    "genome_from",
+    "genome_measurements",
+    "presets",
+    "random_genome",
+    "read",
+    "solve",
+]

@@ -160,7 +160,9 @@ CENTRAL = {
 }
 
 
-def mhr_joint_specs(sk: Skeleton, anatomy: dict | None = None, points: np.ndarray | None = None, grown=None) -> list[JointSpec]:
+def mhr_joint_specs(
+    sk: Skeleton, anatomy: dict | None = None, points: np.ndarray | None = None, grown=None
+) -> list[JointSpec]:
     """Human joint specs for MHR's skeleton, with Z-Anatomy bone shapes when ``anatomy`` is given. ``points``: the
     body's rest skin (default MHR's neutral); ``grown``: a ``grown.skeleton.GrownSkeleton`` the bone chains ride."""
     pos = {j: sk.bind[i][:3, 3] for i, j in enumerate(sk.joints)}

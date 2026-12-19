@@ -147,8 +147,15 @@ def skeleton_traits() -> dict:
     for n, h in zip(d["measures"][1:], d["own_heritability"][1:], strict=True):
         label = n.replace("_", " ")
         out[TRAIT_PREFIX + n] = TraitSpec(
-            TRAIT_PREFIX + n, "scalar", float(h), f"Skeleton: {label} (own part, SD)", 0.2,
-            mean=0.0, sigma=1.0, low=-3.0, high=3.0,
+            TRAIT_PREFIX + n,
+            "scalar",
+            float(h),
+            f"Skeleton: {label} (own part, SD)",
+            0.2,
+            mean=0.0,
+            sigma=1.0,
+            low=-3.0,
+            high=3.0,
         )
     return out
 

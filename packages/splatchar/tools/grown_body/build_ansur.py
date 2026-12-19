@@ -57,7 +57,10 @@ MEASURES = (
 )
 
 TWINS_UK = "Chinappen-Horsley et al. 2008, PLoS ONE 3(3):e1752 (TwinsUK DXA, 3,751 women; CC BY)"
-BELGIAN = "Dupae, Defrise-Gussenhoven and Susanne 1982, Acta Genet Med Gemellol 31 (Falconer 2(rMZ-rDZ), capped at rMZ, mean of sexes)"
+BELGIAN = (
+    "Dupae, Defrise-Gussenhoven and Susanne 1982, Acta Genet Med Gemellol 31 "
+    "(Falconer 2(rMZ-rDZ), capped at rMZ, mean of sexes)"
+)
 PEROLA = "Perola et al. 2007, PLoS Genet 3(6):e97 (stature, 8 countries), as cited by Chinappen-Horsley 2008"
 ASSUMED = "assumed: no twin estimate found; typical of skeletal breadths (0.6)"
 
@@ -98,6 +101,7 @@ HERITABILITY = {
 def read(path: Path) -> np.ndarray:
     with open(path, encoding="latin-1", newline="") as fh:
         rows = list(csv.DictReader(fh))
+
     def value(r, m):
         if m in SEGMENTS:
             top, low = SEGMENTS[m]
@@ -150,4 +154,4 @@ if __name__ == "__main__":
     d = build(src)
     dst.write_text(json.dumps(d, indent=1) + "\n")
     print(f"wrote {dst}: {len(d['measures'])} measures, n = {d['male']['n']} men, {d['female']['n']} women")
-    print("own heritability:", dict(zip(d["measures"], d["own_heritability"])))
+    print("own heritability:", dict(zip(d["measures"], d["own_heritability"], strict=True)))

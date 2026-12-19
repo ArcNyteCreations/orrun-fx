@@ -212,8 +212,10 @@ def test_grown_body_breaks_no_new_anatomy_rule(grown_body, reference_issues):
 
     got = Counter(i.code for i in check_character(grown_body[0]) if i.severity == "error")
     assert set(got) <= set(reference_issues), set(got) - set(reference_issues)
-    assert all(n <= 1.15 * reference_issues[k] + 3 for k, n in got.items() if k != "muscle_outside_skin"), \
-        (got, reference_issues)
+    assert all(n <= 1.15 * reference_issues[k] + 3 for k, n in got.items() if k != "muscle_outside_skin"), (
+        got,
+        reference_issues,
+    )
 
 
 def test_grown_rig_builds_fast(grown_body):
@@ -270,7 +272,7 @@ def test_height_moves_the_rest_by_their_correlation(sex):
     z = (np.array([m[n] for n in G.measure_names()]) - mean) / sd
     corr = G.chol()[:, 0]  # first Cholesky column = correlation with stature
     assert abs(z[0] - 2.0) < 0.05
-    assert np.allclose(z, 2.0 * corr, atol=0.05), dict(zip(G.measure_names(), np.round(z - 2.0 * corr, 3)))
+    assert np.allclose(z, 2.0 * corr, atol=0.05), dict(zip(G.measure_names(), np.round(z - 2.0 * corr, 3), strict=True))
 
 
 def test_presets_land():

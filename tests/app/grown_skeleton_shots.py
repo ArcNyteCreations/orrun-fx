@@ -80,7 +80,7 @@ def bone_points(gs) -> list[np.ndarray]:
 
 def bones_sheet(people: list[tuple[str, object]], path: Path) -> None:
     """Front (x, z) and side (y, z) views of each grown skeleton, to scale, side by side, with a 10 cm grid."""
-    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtCore import QPointF
     from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPen
 
     px = 300.0  # pixels per metre
