@@ -356,7 +356,8 @@ class CreatePanel(QWidget):
                 grid = page.grid
                 while grid.count():
                     w = grid.takeAt(0).widget()
-                    if w is not None:
+                    if w is not None:  # hidden now: deleteLater waits for the event loop, and a rebuilt row
+                        w.hide()  # must not draw over the old one meanwhile
                         w.deleteLater()
                 specs = [s for s in self.data.get("sliders", []) if s.get("panel") == panel]
                 for i, spec in enumerate(specs):
