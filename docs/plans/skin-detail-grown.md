@@ -47,3 +47,22 @@ heads at 6-7.5 / 10.
 - `pytest` of touched tests green; components list unchanged (no new download).
 - Real-app film shots (face close-ups, hand back) pinned to obelisk 4090 beside a scan row; 2 judges: grown face
   within 2 points of the scan rows, or the remaining gap named. Fresh-subagent verify reported in the PR. One PR.
+
+## Status (2026-12-19): parked at the owner's call ("done with skin quality for now")
+
+Done on branch `claude/project-thread-r45ord` (no PR opened): plan; `tools/slang/head_measure.py` (+ Marcus / Scan Store
+wrappers) and the measurements of all three heads; `fit/face_detail.py` (variogram, octave fit, grown-face gate);
+face melanin/blood octaves in `skin_maps` fitted to the pooled scans (`data/fitted/face_detail_scans.json`), the hands'
+fine octave replaced only where the face weight is 1 (hand values bit-identical, test); cheek visible pores from
+Flament 2015 (`recipe_maps.FOLLICLES[cheek]`); `bench/grown_face.py` (brows, stubble) and `tools/slang/grown_face_shots.py`;
+`tests/character/test_face_detail.py` (4 pass). The full `tests/character` run was not finished.
+
+Not done (follow-ups if skin quality is picked up again):
+- No film shots of the grown face yet (lavapipe cheek shot rendered at 8 spp only): run `grown_face_shots.py` pinned to
+  the 4090 (cheek, mouth, brow), put it beside the scan rows, 2 judges, fresh-subagent verify, then one PR.
+- Finish `pytest tests/character` and the components/catalogue board checks (new `face.*` and `flament_2015`,
+  `scan_heads` entries); the cheek pore change may move a recipe test.
+- Stubble cover 0.03 comes from one head (Lee); brow cover 0.45 is judged; Marcus's colours lie outside the skin model
+  (fit dE 7.3), so his numbers are saturated.
+- Zone gains (cheek/nose/lips) not fitted: the scans disagree with each other more than zones differ.
+- Eyes, lashes, tear line and the scalp are out of scope; hair on the face store is only brows and stubble.
