@@ -2350,15 +2350,15 @@ class MainWindow(QMainWindow):
         sc = self.engine.scene
         tank = sc.tank
         n = len(sc.liquid_bodies)
-        if tank is not None:
+        if tank is not None:  # the first against the -x wall, the next beside it, then a layer up: never overlapping
             lo, hi = list(tank.lo), list(tank.hi)
-            length = (hi[0] - lo[0]) / 3
-            z0 = lo[2] + n * 0.6 * (hi[2] - lo[2]) / 2
-            lo_w = [lo[0], lo[1], min(z0, hi[2] - 0.1)]
-            hi_w = [lo[0] + length, hi[1], min(z0 + (hi[2] - lo[2]) / 2, hi[2])]
+            length, half = (hi[0] - lo[0]) / 3, (hi[2] - lo[2]) / 2
+            x0, z0 = lo[0] + (n % 3) * length, lo[2] + min(n // 3, 1) * half
+            lo_w = [x0, lo[1], z0]
+            hi_w = [x0 + length, hi[1], z0 + half]
             cell = max(min(length / 12, 0.05), 0.01)
         else:
-            lo_w = [-0.5, -0.5, 0.6 * n]
+            lo_w = [-0.5, -0.5, 0.6 * n]  # each later block 0.6 m above the last (falls onto it)
             hi_w = [0.5, 0.5, 0.6 * n + 0.5]
             cell = 0.04
         name = self._new_name("water")
@@ -4641,6 +4641,8 @@ class MainWindow(QMainWindow):
             group("Hair", [h.name for h in scene.hair], "cloth", "outliner_data_curve", "simulated by the hair solver")
         if scene.gas_domains or scene.gas_sources:
             group("Smoke and Fire", [g.name for g in scene.gas_domains] + [g.name for g in scene.gas_sources], "gas")
+        if getattr(scene, "liquid_bodies", None):
+            group("Water", [b.name for b in scene.liquid_bodies], "anim", "mod_fluidsim", "simulated by the liquid solver")
         if scene.mpm_domains or scene.mpm_bodies:
             group("Sand, Snow and Mud", [d.name for d in scene.mpm_domains] + [b.name for b in scene.mpm_bodies],
                   "anim", "particles", "simulated by the MPM solver")

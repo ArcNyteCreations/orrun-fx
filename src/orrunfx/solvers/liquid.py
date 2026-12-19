@@ -126,6 +126,7 @@ class LiquidSolver:
         self.frozen = False  # dormant off screen (core/activity.py)
         self._last_boxes = None
         self._acc = 0.0  # handover time not yet stepped
+        self._t.last_forces, self._t.dt, self._t.pushed, self._t.surface_key = {}, 0.0, None, None  # nothing old
         self._since_check = 0.0
         self.steps = 0
         self._t.dt = 0.0
@@ -192,6 +193,8 @@ class LiquidSolver:
             parts[:, 14], parts[:, 15] = f.thickness, f.friction
             parts[:, 16:19], parts[:, 19:22] = lo - self.c.dx, hi + self.c.dx
             self.c.set_parts(t.simbricks, parts)
+        elif self.c.n_parts:  # the field colliders are gone: so are their walls
+            self.c.set_parts(None, np.zeros((0, 24), np.float32))
         t.pushed = True
 
     # -- stepping ---------------------------------------------------------------------------------------------------
@@ -402,7 +405,13 @@ def check_scene(scene: Scene) -> None:
             raise ValueError(f"water {b.name!r}: density must be more than 0")
         if not 0.0 <= b.flip <= 1.0:
             raise ValueError(f"water {b.name!r}: splash (flip) must be 0 to 1")
-        n = int(np.prod(np.maximum(np.floor((np.asarray(b.hi, float) - np.asarray(b.lo, float)) / (b.cell / 2)), 1)))
+        # every body is seeded at its solver's finest cell (build), not its own
+        cell = min(float(o.cell) for o in scene.liquid_bodies if o.solver == b.solver)
+        first = next(o for o in scene.liquid_bodies if o.solver == b.solver)
+        if (b.density, b.flip) != (first.density, first.flip):
+            raise ValueError(f"water {b.name!r}: density and splash must match {first.name!r} (one liquid solver "
+                             "simulates one water; give other water its own Liquid Solver)")
+        n = int(np.prod(np.maximum(np.floor((np.asarray(b.hi, float) - np.asarray(b.lo, float)) / (cell / 2)), 1)))
         total[b.solver] = total.get(b.solver, 0) + n
         if total[b.solver] > MAX_PARTICLES:
             raise ValueError(f"water {b.name!r} brings its solver to ~{total[b.solver]:,} particles; the limit is "

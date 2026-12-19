@@ -444,7 +444,7 @@ def _transform(ctx, inputs, p):
                                  noise_size=g.noise_size * s),
         mpm_domain=lambda d: replace(d, lo=pt(d.lo), hi=pt(d.hi), cell=d.cell * s),
         mpm_body=lambda b: replace(b, lo=pt(b.lo), hi=pt(b.hi)),
-        liquid=lambda b: replace(b, lo=pt(b.lo), hi=pt(b.hi)),
+        liquid=lambda b: replace(b, lo=pt(b.lo), hi=pt(b.hi), cell=b.cell * s, velocity=size(b.velocity)),
     )}  # fmt: skip
 
 
