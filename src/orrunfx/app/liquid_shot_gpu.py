@@ -2,9 +2,11 @@
 """A real-app look shot of water (the FLIP liquid) on a hardware GPU (slang-render.yml target=obelisk gpu=4090,
 run by src/orrunfx/flip/gate_gpu.py; app side, as it opens the main window): opens the app offscreen, sets a long
 tank, adds water with Add > Water (a column against one wall), a crate dropped in, cooks it and grabs the viewport
-in Lit and Rendered (the film path tracer: refraction, Beer-Lambert absorption), far and near, at a few frames of
-the dam break. The pictures go to the log as base64 JPEG lines ("LIQUID_SHOT <name> <part>/<parts> <data>").
-``ORRUNFX_SHOT`` = "cell,frame[,frame...]" (default 0.01 m cells; frames 12, 24, 48)."""
+in Lit, and renders the same view as the app's final render does (the film path tracer: refraction, Beer-Lambert
+absorption; the live Rendered view shows the water opaque until its film preview takes over), far and near, at a few frames
+of the dam break. The pictures go to the log as base64 JPEG lines ("LIQUID_SHOT <name> <part>/<parts> <data>").
+``ORRUNFX_SHOT`` = "cell,frame[,frame...]" (default 0.01 m cells; frames 12, 24, 48); ``ORRUNFX_SHOT_SPP``: film
+samples (default 256); ``ORRUNFX_SHOT_SIZE``: "width,height" of the film renders (default 1280,720)."""
 
 from __future__ import annotations
 
@@ -34,6 +36,25 @@ def _emit(img, name: str) -> None:
         print(f"LIQUID_SHOT {name} {k + 1}/{len(parts)} {part}", flush=True)
 
 
+def _film(w, name: str) -> None:
+    """The view as the final render makes it (final_render.shot_from_view -> render.orrun), emitted like a grab."""
+    from PySide6.QtGui import QImage
+
+    from orrunfx.app import final_render as FR
+    from orrunfx.render import orrun as O
+
+    width, height = (int(v) for v in os.environ.get("ORRUNFX_SHOT_SIZE", "1280,720").split(","))
+    spp = int(os.environ.get("ORRUNFX_SHOT_SPP", "256"))
+    shot = FR.shot_from_view(w.viewport, w.engine)
+    t0 = time.time()
+    sc, notes = O.build_scene(shot, width, height)
+    path = os.path.join(os.environ.get("ORRUNFX_SHOT_DIR") or os.environ.get("TMPDIR", "/tmp"), f"film_{name}.png")
+    out = O.render_scene(sc, O.Settings(width=width, height=height, spp=spp), png=path,
+                         exposure=float(getattr(shot.look, "exposure", 0.0)))
+    print(f"film {name}: {time.time() - t0:.1f} s, spp {spp}, notes {notes + out['notes']}", flush=True)
+    _emit(QImage(path), name)
+
+
 def shot() -> int:
     import numpy as np
     from PySide6.QtWidgets import QApplication
@@ -60,7 +81,7 @@ def shot() -> int:
     _wait(app, 3.0)
     t0 = time.time()
     w.cook_to(max(frames_i))
-    _wait(app, 7200.0, lambda: w.cooking is None)
+    _wait(app, 7200.0, lambda: w.cooking is None and w.last_cooked >= max(frames_i))  # (cooking clears between jobs)
     print(f"cooked to {w.last_cooked} in {time.time() - t0:.1f} s", flush=True)
     cam = w.viewport.camera
     for f in frames_i:
@@ -68,13 +89,16 @@ def shot() -> int:
         _wait(app, 20.0)
         snap = w.viewport.snapshot
         print("frame", f, "stats", getattr(snap, "stats", {}).get("liquid") if snap is not None else None, flush=True)
+        surf = getattr(snap, "liquid_surfaces", {}) if snap is not None else {}
+        print("surfaces", {k: [len(lv) for lv in st.levels] for k, st in surf.items()},
+              "traced", [lv.node for lv, _ in w.viewport.mpm_lives()], flush=True)
         for view in ("far", "near"):
             cam.target = np.array([0.8, 0.3, 0.15])
             cam.distance, cam.pitch = (2.6, math.radians(30.0)) if view == "far" else (1.2, math.radians(22.0))
-            for mode in ("lit", "rendered"):
-                w.set_shading(mode)
-                _wait(app, 90.0 if mode == "rendered" else 8.0)  # (Rendered accumulates samples while it waits)
-                _emit(w.viewport.grab(), f"f{f:03d}_{view}_{mode}")
+            w.set_shading("lit")
+            _wait(app, 8.0)
+            _emit(w.viewport.grab(), f"f{f:03d}_{view}_lit")
+            _film(w, f"f{f:03d}_{view}_film")
     print("failures", failures, flush=True)
     w.stop()
     w.cancel_cook()

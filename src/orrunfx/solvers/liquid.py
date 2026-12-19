@@ -29,6 +29,32 @@ SLEEP_SPEED = 0.1  # of sqrt(g dx): an RMS speed under this counts as at rest
 SLEEP_AFTER = 1.0  # seconds at rest before the water sleeps
 SLEEP_CHECK = 0.25  # seconds between rest checks (each reads the velocities back)
 MAX_HOLD = 1.0 / 60.0  # longest step between handovers of the water's forces [s]
+SPRAY = " spray"  # surface_stores' key of a body's spray droplets: its name and this
+SURFACE_KERNEL = 4.0  # spacings: a wide, well-smoothed kernel (FLIP's surface particles are noisier than MPM's;
+SURFACE_SMOOTH = 0.9  # 2 spacings left grain-sized lumps on moving water, docs/LIQUID.md "Look")
+SURFACE_RADIUS = 1.2  # spacings: the wide kernel's smoothing pulls the surface in; this keeps still water's level
+SPRAY_RADIUS = 0.4  # spacings: a droplet's radius (0.2 cells: millimetres at a 1 cm cell)
+
+
+class _Points:
+    """Positions of one kind of particle (water or spray), copied in each frame, for ParticleSurface (which reads
+    a core's device, replay and "x" buffer): room for ``cap``."""
+
+    def __init__(self, core, cap: int):
+        from ..simkit.prims import buffer
+
+        self.dev, self.rp, self.cap, self.n = core.dev, core.rp, int(cap), int(cap)
+        self.bufs = {"x": buffer(core.dev, 12 * max(self.cap, 2))}
+        self._p = np.zeros((0, 3), np.float32)
+
+    def put(self, p: np.ndarray) -> None:
+        self._p = np.ascontiguousarray(p, np.float32)
+        self.n = len(self._p)
+        if self.n:
+            self.bufs["x"].copy_from_numpy(self._p.view(np.uint8).ravel())
+
+    def read(self, name: str) -> np.ndarray:
+        return self._p.copy()
 
 
 class _Handover:
@@ -42,7 +68,8 @@ class _Handover:
         self.pushed = None
         self.last_forces: dict = {}  # the forces of the last step, held between steps
         self.surface_key = None
-        self.surface_maker = None  # orrunfx.mpm.surface.ParticleSurface over the water's particles
+        self.surface_maker = None  # orrunfx.mpm.surface.ParticleSurface over the water's particles (not spray)
+        self.spray_maker = None  # and one over the spray droplets
         self.surface_stores: dict = {}
         self.simbricks = None  # field parts as simkit bricks (rebuilt when the fields' version changes)
         self.field_version = None
@@ -308,27 +335,39 @@ class LiquidSolver:
 
     # -- the water's surface -----------------------------------------------------------------------------------------
     def surface_stores(self) -> dict:
-        """The water's surface now as a brick store built on the GPU (orrunfx.mpm.surface's particle surface: spray
-        droplets come out as their own little blobs): {first body's name: store}, made once per call. Its grid
-        grows (rebuilt with room to spare) when the water leaves it: there is no domain box."""
-        from ..mpm.surface import ParticleSurface
-
+        """The water's surface now as brick stores built on the GPU (orrunfx.mpm.surface's particle surface), made
+        once per call: {first body's name: the water (its particles in the water, a wide smoothed kernel), that name
+        + SPRAY: the spray as small droplets}. Their grids grow (rebuilt with room to spare) when the water leaves
+        them: there is no domain box."""
         t = self._t
         if t.surface_key == self.frame_calls:
             return t.surface_stores
         out: dict = {}
         if self.c.n and self.bodies:
             x, f = self.c.read("x"), self.c.read("flag")
-            live = x[f != 2]
-            if len(live):
-                lo, hi = live.min(0).astype(np.float64), live.max(0).astype(np.float64)
-                mk = t.surface_maker
-                if mk is None or (lo < mk.bounds[0]).any() or (hi > mk.bounds[1]).any():
-                    room = max(float((hi - lo).max()), 1.0)
-                    mk = t.surface_maker = ParticleSurface(self.c, lo - room, hi + room, 0.5 * self.c.dx)
-                out[self.bodies[0].name] = mk.store(self.bodies[0].name, x=live)
+            name = self.bodies[0].name
+            for key, kind, attr in ((name, 0, "surface_maker"), (name + SPRAY, 1, "spray_maker")):
+                pts = x[f == kind]
+                if len(pts):
+                    out[key] = self._surface(attr, pts, key, spray=kind == 1)
         t.surface_stores, t.surface_key = out, self.frame_calls
         return out
+
+    def _surface(self, attr: str, pts: np.ndarray, name: str, spray: bool):
+        from ..mpm.surface import ParticleSurface
+
+        t = self._t
+        lo, hi = pts.min(0).astype(np.float64), pts.max(0).astype(np.float64)
+        mk = getattr(t, attr)
+        if mk is None or (lo < mk.bounds[0]).any() or (hi > mk.bounds[1]).any() or len(pts) > mk.core.cap:
+            room = max(float((hi - lo).max()), 1.0)
+            kw = (dict(aniso=False, radius=SPRAY_RADIUS) if spray
+                  else dict(kernel=SURFACE_KERNEL, smooth=SURFACE_SMOOTH, radius=SURFACE_RADIUS))
+            mk = ParticleSurface(_Points(self.c, max(len(pts), self.c.n)), lo - room, hi + room, 0.5 * self.c.dx, **kw)
+            setattr(t, attr, mk)
+        mk.core.put(pts)
+        mk.n = len(pts)
+        return mk.store(name, x=pts)
 
     # -- results ----------------------------------------------------------------------------------------------------
     def positions(self, name: str | None = None) -> np.ndarray:

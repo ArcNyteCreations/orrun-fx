@@ -39,10 +39,15 @@ bit and resumes from a checkpoint bit for bit.
 
 ## Look
 
-The surface is Zhu and Bridson's particle surface built as bricks on the GPU (the MPM surface code), spray included
-as droplets. Lit shows it glossy blue-green; Rendered and film trace it as water (IOR 1.333) with Beer-Lambert
-absorption at pure water's measured coefficients (Pope and Fry 1997: 0.26, 0.057, 0.009 per metre at 610, 550,
-450 nm): clear in a glass, blue-green when deep. Foam, bubbles and whitewater are phase L2.
+The surface is Zhu and Bridson's particle surface built as bricks on the GPU (the MPM surface code), in two stores
+per water: the water itself from its water particles only, with a wide, well-smoothed kernel (4 spacings, Yu-Turk
+lambda 0.9, surface 1.2 spacings out so still water keeps its level within half a cell; MPM's 2 spacings left
+grain-sized lumps on moving water: FLIP's surface particles are noisier than a solid's), and the spray (`<name>
+spray`) as small droplets 0.2 cells across, so a splash reads as mist, not marbles. Hiding a water hides its spray.
+Lit shows it glossy blue-green; film renders (F12) trace it as water (IOR 1.333) with Beer-Lambert absorption at
+pure water's measured coefficients (Pope and Fry 1997: 0.26, 0.057, 0.009 per metre at 610, 550, 450 nm): clear in a
+glass, blue-green when deep. (The live Rendered view shows it opaque until its film preview takes over.) Foam,
+bubbles and whitewater are phase L2.
 
 ## Gates
 
