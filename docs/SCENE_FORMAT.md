@@ -36,6 +36,7 @@ Every `.orrun` file starts with its format:
 | 11 | `gas_domains[].engine`: `simkit` (Slang on Vulkan, the default) or `warp`. Older files get `warp`, the engine they were made with, until their Gas Domain node is upgraded to version 3 ([PYRO.md](PYRO.md)) |
 | 12 | `render`: final render settings (`width`, `height`, `spp`, `denoise`, `spectral`, `max_bounces`, `seed`, `output`, `camera`; [RENDERING.md](RENDERING.md)). Never part of the simulation. Older files get the defaults |
 | 13 | `compose` (layers, references, payloads; the file then holds only its own opinions) and `bricks[].frames` (a store per frame); [COMPOSITION.md](COMPOSITION.md). Older files have neither: each is one flat layer |
+| 14 | `render.motion_blur`, `render.shutter` (open time in frames, centred on the frame), `render.view` (AgX, Standard, ACES 2.0, Raw) and `render.display` (sRGB, Display P3): motion blur and OpenColorIO colour for final renders and the Rendered view ([RENDERING.md](RENDERING.md)). Older files get motion blur off and AgX on sRGB, the look they had |
 
 ## Node versions
 

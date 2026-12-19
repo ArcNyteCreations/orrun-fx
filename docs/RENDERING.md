@@ -11,13 +11,26 @@ needed for a final; it keeps compositing (it reads our multilayer EXRs) and Cycl
 - **Render > Render Settings** (saved in the scene, format 12; one undo step): size, samples a pixel, bounces,
   denoise (Open Image Denoise), spectral (hero wavelengths), output path (`#` = frame number; relative paths go
   in the renders folder, Preferences > File Paths) and the camera (the viewport's view, or one fixed view).
+- **Motion blur** (Render Settings, scene format 14; plan `docs/plans/motion-blur-ocio.md`). Off by default; the
+  shutter is in frames, centred on the frame (0.5 = a 180 degree shutter). Each light sample is taken at its own
+  moment in the shutter (the pbrt-v4 / Cycles model), from three keys per thing that moves: the frame before, the
+  frame and the frame after. The camera, fields (moved and turned), meshes and characters (bending skin), posed
+  bodies (shells) and hair all blur; lamps don't move during the shutter. Works on every Vulkan GPU (no
+  vendor motion extension): moving things sit in swept boxes and are hit at the sample's moment
+  (`orrunrender/motion.py`, `inst_at`/`inst_ray` in `slang/res.slang`). Film renders and the Rendered view's still
+  preview blur; the moving real-time view does not.
+- **Colour** (Render Settings > Colour). OpenColorIO 2.6 with the built-in ACES 2.1 CG config
+  (`orrunrender/ocio.py`). Views: AgX (default, the same curve as before), Standard, ACES 2.0, Raw; displays sRGB and
+  Display P3. Rendering stays in linear Rec.709; the EXR is linear and tagged (`colorInteropID`
+  `lin_rec709_scene`), only the PNG and the screen get the view. The Rendered view shows the scene's Render
+  Settings colour; on the GPU it runs OCIO's own shader (compiled by Slang), so it matches the final.
 - **What is rendered** (`src/orrunfx/render/orrun.py`, `build_scene`): the displayed field (with its surface
   tiles), boxes, broken pieces, sheets, cloth (each fabric's material), characters (posed skin mesh in skin
   shading until they are made as bricks), liquid (a smooth surface from the particles), smoke and fire (the
   bake's grids as a volume), hair, the Look's lamps and sky (gradient worlds are a real sky now) and the floor.
   Notes in the result window say what was left out (sand grains need a grain primitive; HDRI worlds).
 - **Files.** A `.exr` output writes one multilayer EXR with Blender's pass names (Combined denoised plus
-  "Noisy Image", Depth, Normal, light passes, Cryptomatte) and a display PNG (AgX) beside it; `.png` writes the
+  "Noisy Image", Depth, Normal, light passes, Cryptomatte) and a display PNG (the Render Settings view) beside it; `.png` writes the
   PNG only. Spectral renders write Combined only.
 - **How.** Each frame's scene is built in the app and rendered in a child process (`python -m orrunfx.app
   --render`; SlangPy holds Python's lock while it waits on the GPU), so the window stays live.

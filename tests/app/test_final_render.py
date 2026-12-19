@@ -45,9 +45,14 @@ def test_render_menu_and_settings_dialog(app, tmp_path):
     d.spp_box.setValue(16)
     d.output_edit.setText(str(tmp_path / "shot_####.exr"))
     d._lock()  # fixed camera from the view
+    d.blur_box.setChecked(True)
+    d.shutter_box.setValue(0.25)
+    d.view_combo.setCurrentText("ACES 2.0")
+    d.display_combo.setCurrentText("Display P3")
     d.apply()
     rs = w.engine.scene.render
     assert (rs.width, rs.spp) == (320, 16) and rs.camera is not None and "fov" in rs.camera
+    assert (rs.motion_blur, rs.shutter, rs.view, rs.display) == (True, 0.25, "ACES 2.0", "Display P3")
     exr, png = w._final().outputs(7)
     assert exr == str(tmp_path / "shot_0007.exr") and png.endswith("shot_0007.png")
     d = RenderSettingsDialog(w)

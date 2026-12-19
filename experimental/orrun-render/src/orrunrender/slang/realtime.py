@@ -224,7 +224,7 @@ class RealtimeFrame:
     def __init__(self, renderer, cache_rays: int = CACHE_RAYS, cells: int = FIELD_CELLS, res: int | None = None,
                  smooth: bool = True, view_weighted: bool = True, max_history: int = 8, passes: int | None = None,
                  sigma_n: float = 64.0, sigma_p: float = 0.004, sigma_l: float = 0.5, plane_tol: float = 0.01,
-                 hot: float = 2.0, hot_passes: int = 4, view: str = "agx", exposure: float = 0.0,
+                 hot: float = 2.0, hot_passes: int = 4, view: str = "agx", exposure: float = 0.0, display: str = "sRGB",
                  restir: bool = True):
         r = self.r = renderer
         dev = self.dev = r.dev
@@ -254,6 +254,8 @@ class RealtimeFrame:
                           if self.restir else None)
         self.k_post = {e: dev.create_compute_kernel(dev.load_program("post.slang", [e]))
                        for e in ("temporal", "atrous", "clamp_hot", "remod", "display", "blend")}
+        self._k_display_plain = self.k_post["display"]
+        self._k_display_ocio: dict = {}
         self.compile_s = time.perf_counter() - t0
         # denoiser state (denoise.Denoiser defaults)
         if passes is None:
@@ -264,7 +266,9 @@ class RealtimeFrame:
         self._ident = np.tile(np.eye(4, dtype=np.float32)[:3], (max(len(r.inst_mats), 1), 1))
         self._to_prev = _buf(dev, self._ident)
         self._post_prog = dev.load_program("post.slang", ["temporal"])  # the block's layout lives in it: keep it
-        self.view, self.exposure = view, float(exposure)
+        self.exposure = float(exposure)
+        self.display = display
+        self.set_view(view, display)
         self.frames = 0
         self._moved = False
         self.resize(w, h)
@@ -427,7 +431,31 @@ class RealtimeFrame:
             cur["g_pass"] = base
             if entry == "display":
                 cur["g_disp"]["img"] = self.img
+                for name, buf in self._ocio_bufs.items():
+                    cur[name] = buf
             pe.dispatch([r.width, r.height, 1])
+
+    def set_view(self, view: str, display: str = "sRGB") -> None:
+        """Show the frame through another OCIO view / display (``orrunrender.ocio``). AgX and Standard on sRGB run
+        post.slang's own code (the same pictures as OCIO's, tests/test_ocio.py); any other compiles the display pass
+        again with OCIO's shader for the view (once per view and display)."""
+        from .. import ocio
+
+        v = ocio.view_name(view)
+        self.view, self.display = {"AgX": "agx", "Standard": "standard"}.get(v, v), display
+        self._ocio_bufs = {}
+        if v in ("AgX", "Standard") and display == "sRGB":
+            self.k_post["display"] = self._k_display_plain
+            return
+        src, tables = ocio.gpu_shader(v, display)
+        key = (v, display)
+        if key not in self._k_display_ocio:
+            mod = self.dev.load_module_from_source(
+                f"post_ocio_{len(self._k_display_ocio)}", src + '\n#define OCIO_VIEW 1\n#include "post.slang"\n')
+            prog = self.dev.link_program([mod], [mod.entry_point("display")])
+            self._k_display_ocio[key] = (self.dev.create_compute_kernel(prog),
+                                         {k: _buf(self.dev, t) for k, t in tables.items()})
+        self.k_post["display"], self._ocio_bufs = self._k_display_ocio[key]
 
     def _encode_post(self, enc) -> None:
         DEM, TMP, OUT = 0, 1, 2

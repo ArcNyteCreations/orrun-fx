@@ -3751,7 +3751,8 @@ def dump_ui(max_lines: int = 400, at: bool = False) -> dict:
 def get_render_settings() -> dict:
     """
     The scene's final render settings: width, height, spp (samples a pixel), denoise, spectral, max_bounces,
-    seed, output (path; # = frame number) and camera (None: a framing view / the app's viewport).
+    seed, motion_blur and shutter (open time in frames, centred), view (AgX, Standard, ACES 2.0, Raw) and display
+    (sRGB, Display P3), output (path; # = frame number) and camera (None: a framing view / the app's viewport).
 
     [group: render; reads only]
     """

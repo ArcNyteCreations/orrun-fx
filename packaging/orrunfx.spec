@@ -29,6 +29,12 @@ for pkg in ("cbor2", "tqdm", "psutil", "PIL", "yaml", "tomli", "IPython", "ipywi
         datas += d
         binaries += b
         hidden += h
+# OpenColorIO (opencolorio, BSD-3): the renderer's colour views (orrunrender/ocio.py); its native library and
+# the built-in ACES config are inside the PyOpenColorIO package
+d, b, h = collect_all("PyOpenColorIO")
+datas += d
+binaries += b
+hidden += h
 # OpenUSD (usd-core, a core dependency): the cache export and every USD reader. Its plugins load plugInfo.json
 # by path, so the whole package goes.
 d, b, h = collect_all("pxr")

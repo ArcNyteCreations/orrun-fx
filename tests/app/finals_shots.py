@@ -5,6 +5,8 @@ Cycles needed for a final). Not a pytest file: ``python tests/app/finals_shots.p
 The fluid tank (three boxes and water), cooked to frame 24, then:
 - Render > Render Image at 1280x720, 64 spp, denoised: the EXR with Blender's passes and the display PNG;
 - Render > Render Animation over frames 0-8 at 640x360, 16 spp (every frame its own file);
+- motion blur and colour (Render Settings): frame 6 (boxes falling) with and without motion blur, and frame 24 in
+  the ACES 2.0 view beside the AgX image above;
 - Rendered with the film preview: the still view refines into the whole shot (boxes, water, floor, the Look's sky),
   as Render Image draws it.
 Prints FINALS <json> (times and gates) and the pictures as VK_SHOT lines for the owner's review.
@@ -95,6 +97,39 @@ def main(out: Path) -> int:
     rep["animation"] = render(1200.0, win.render_animation)
     for p in (rep["animation"].get("frames") or [])[::4]:
         _log_shot("final-anim-" + Path(p).stem, QImage(p))
+    # Motion blur and colour (Render Settings): the app renders the frame on screen with its neighbour frames
+    mw, mh, ms = (64, 36, 2) if q else (960, 540, 32)
+    rep["motion"] = {}
+    win._scrub(6)
+    pump(1.0)
+    for tag, blur in (("blur", True), ("sharp", False)):
+        win.engine.set_render_settings(width=mw, height=mh, spp=ms, motion_blur=blur, shutter=0.5, view="AgX",
+                                       output=str(out / "motion" / f"{tag}_####.png"))
+        rep["motion"][tag] = render(900.0, win.render_image)
+        for p in rep["motion"][tag].get("frames") or []:
+            _log_shot(f"final-motion-{tag}", QImage(p))
+    win._scrub(24)
+    pump(1.0)
+    win.engine.set_render_settings(width=mw, height=mh, spp=ms, motion_blur=False, view="ACES 2.0",
+                                   output=str(out / "colour" / "aces_####.png"))
+    rep["aces"] = render(900.0, win.render_image)
+    for p in rep["aces"].get("frames") or []:
+        _log_shot("final-aces2", QImage(p))
+    win.engine.set_render_settings(view="AgX")
+
+    def differs(a: dict, b: dict) -> bool:
+        import numpy as np
+
+        def px(path: str):
+            im = QImage(path).convertToFormat(QImage.Format.Format_RGB888)
+            return np.frombuffer(im.constBits(), np.uint8, im.sizeInBytes()).astype(np.float32)
+
+        fa, fb = a.get("frames") or [], b.get("frames") or []
+        if not fa or not fb:
+            return False
+        x, y = px(fa[-1]), px(fb[-1])
+        return x.shape == y.shape and float(np.abs(x - y).mean()) > 0.01  # small boxes: a small mean
+
     # Rendered, real-time core only (the moving view): the whole shot minus smoke, once the shot has settled
     vp = win.viewport
     if hasattr(vp, "set_film_preview"):
@@ -141,6 +176,8 @@ def main(out: Path) -> int:
         "image": bool(pngs) and bool(rep["image"].get("exr_mb")) and all(rep["image"].get("denoised") or [False]),
         "animation_9_frames": len(an) == 9 and len(set(an)) == 9,
         "rendered_whole_shot": rep["rendered"].get("film_spp", 0) >= 16,
+        "motion_blur_changes_the_picture": differs(rep["motion"]["blur"], rep["motion"]["sharp"]),
+        "aces_view_renders": bool(rep["aces"].get("frames")),
         "live_whole_shot": rep.get("live", {}).get("meshes", 0) >= 4,  # 3 boxes and the floor in the moving view
     }
     print("FINALS " + json.dumps(rep), flush=True)

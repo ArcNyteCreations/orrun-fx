@@ -52,7 +52,8 @@ class RenderSettings:
     """Final renders (Render Image / Render Animation, MCP ``render_final``; docs/RENDERING.md): resolution, samples
     a pixel, Open Image Denoise, RGB or spectral, bounces, the output path (``#`` = frame number, Blender style; an
     ``.exr`` gets the multilayer passes and a ``.png`` the display picture beside it) and the camera (None: the
-    viewport's view in the app, a framing view headless). Never part of the simulation (format 12)."""
+    viewport's view in the app, a framing view headless), motion blur and the OCIO view and display (format 14). Never
+    part of the simulation (format 12)."""
 
     width: int = 1920
     height: int = 1080
@@ -63,6 +64,11 @@ class RenderSettings:
     seed: int = 0
     output: str = "renders/shot_####.exr"
     camera: dict | None = None  # {"eye": [x, y, z], "target": [x, y, z], "fov": vertical degrees}
+    # format 14: motion blur (open time in frames, centred on the frame) and colour management (OCIO view, display)
+    motion_blur: bool = False
+    shutter: float = 0.5
+    view: str = "AgX"
+    display: str = "sRGB"
 
 
 @dataclass

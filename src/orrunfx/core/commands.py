@@ -2623,6 +2623,7 @@ class Engine(BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCom
 
     @_guarded(mutates=False)
     def reset(self) -> dict:
+        self._blur_snaps = None  # render_final's motion blur neighbours (render_commands)
         if self.sim:
             self.sim.reset()
         if self.recorder:

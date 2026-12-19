@@ -125,6 +125,8 @@ struct SceneRes
     RaytracingAccelerationStructure g_tlas;
     StructuredBuffer<StoreInfo> g_store;
     StructuredBuffer<InstInfo> g_inst;
+    StructuredBuffer<float4> g_inst_mo; // motion blur: per moving instance (InstInfo.fx.z - 1) MO_KEYS keys of MO_KEY_F4
+                                        // rows (translation, rotation quaternion, stretch rows; motion.py keys_f4)
     StructuredBuffer<half> g_apron;     // per brick 729 corner distances in cells, x fastest
     StructuredBuffer<float4> g_blo;     // per brick local lower corner
     StructuredBuffer<int> g_nb;         // per brick 6 face neighbours (+x,-x,+y,-y,+z,-z), -1 absent
@@ -159,7 +161,10 @@ struct SceneRes
     StructuredBuffer<float4> g_p_coat;
     StructuredBuffer<float4> g_p_sheen;
     // film mode: triangles (scene meshes first, lamp triangles from LampInfo.lamp_base), lights, lamps
-    StructuredBuffer<float4> g_verts;
+    StructuredBuffer<float4> g_verts;     // w > 0: a moving vertex, its keys at g_verts_mo[(w - 1) * MO_KEYS ...]
+    StructuredBuffer<float4> g_verts_mo;  // motion blur: moving vertices' keys over the shutter (motion.vertex_keys)
+    StructuredBuffer<int> g_mo_tri;       // motion blur: the moving triangles, by primitive of their swept-box BLAS
+    int g_mo_inst;                        // that BLAS's TLAS instance (-1: none)
     StructuredBuffer<int4> g_tris;        // a, b, c, material
     StructuredBuffer<float> g_tri_area;
     StructuredBuffer<float> g_tri_pmf;    // NEE power share; negative = one-sided emitter (a lamp)
@@ -244,6 +249,7 @@ struct SceneRes
     StructuredBuffer<float4> g_st_b;    // per piece: end b, radius
     StructuredBuffer<float4> g_st_ta;   // per piece: the curve's unit tangent at a, b
     StructuredBuffer<float4> g_st_tb;
+    StructuredBuffer<float4> g_st_mo;     // motion blur: moving pieces' ends at the shutter's keys (renderer.strand_arrays)
     StructuredBuffer<int> g_st_curve;   // per piece: its curve
     StructuredBuffer<float4> g_st_hair; // per curve: absorption per unit radius (RGB), roughness
     StructuredBuffer<float4> g_st_hair2; // per curve: eumelanin, pheomelanin, cuticle tilt (degrees), 0
@@ -260,6 +266,8 @@ struct SceneRes
     StructuredBuffer<float4> g_sv_a;     // per shell vertex 3 rows: blended posed -> rest map (shading normals)
     StructuredBuffer<float4> g_sv_prev;  // per shell vertex: position at the previous / next frame (motion vectors)
     StructuredBuffer<float4> g_sv_next;
+    StructuredBuffer<float4> g_sv_mo;    // motion blur: moving shell vertices' keys over the shutter (w of g_sv_x > 0)
+    StructuredBuffer<float4> g_sv_rest;  // per shell vertex: rest position (a moving tet's map is rebuilt from it)
     RWStructuredBuffer<float4> g_accum;
     uint g_dispatch_w;
     // FR5 levels of detail (viewport camera rays): coarser levels' rows come after every level-0 row
@@ -349,4 +357,75 @@ float env_map_pdf(float3 d)
     float c = sqrt(max(1.0 - d.z * d.z, 0.0));
     if (c <= 1.0e-6) return 0.0;
     return R.g_env_tex[iy * dim.y + ix].w / (2.0 * ENV_PI * ENV_PI * c);
+}
+
+// --- motion blur (motion.py): the sample's moment in the shutter and where moving instances are then -------------
+static const int MO_KEYS = 3;
+static const int MO_KEY_F4 = 5;
+static float g_time = 0.0;  // this path's moment in the shutter, [0, 1) (film.slang sets it per camera sample)
+
+float4 q_slerp(float4 a, float4 b, float f)
+{
+    float d = dot(a, b);
+    if (d < 0.0)
+    {
+        b = -b;
+        d = -d;
+    }
+    if (d > 0.9995) return normalize(lerp(a, b, f));
+    float th = acos(min(d, 1.0));
+    return (sin((1.0 - f) * th) * a + sin(f * th) * b) / sin(th);
+}
+
+float3x3 q_matrix(float4 q)
+{
+    float x = q.x, y = q.y, z = q.z, w = q.w;
+    return float3x3(1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - z * w), 2.0 * (x * z + y * w),
+                    2.0 * (x * y + z * w), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - x * w),
+                    2.0 * (x * z - y * w), 2.0 * (y * z + x * w), 1.0 - 2.0 * (x * x + y * y));
+}
+
+float3x3 mo_inverse3(float3x3 m)
+{
+    float3 a = m[0], b = m[1], c = m[2];
+    float3 r0 = cross(b, c), r1 = cross(c, a), r2 = cross(a, b);
+    float inv = 1.0 / dot(a, r0);
+    return transpose(float3x3(r0, r1, r2)) * inv;
+}
+
+// instance ``inst`` as the path sees it: a moving one (fx.z > 0) at the path's moment, its world -> local rows
+// rebuilt from the interpolated keys (motion.at: translation and stretch linear, rotation slerped)
+InstInfo inst_at(int inst)
+{
+    InstInfo ii = R.g_inst[inst];
+    if (ii.fx.z <= 0) return ii;
+    int base = (ii.fx.z - 1) * MO_KEYS * MO_KEY_F4;
+    float x = clamp(g_time, 0.0, 1.0) * float(MO_KEYS - 1);
+    int k = min(int(x), MO_KEYS - 2);
+    float f = x - float(k);
+    int a = base + k * MO_KEY_F4;
+    int b = a + MO_KEY_F4;
+    float3 t = lerp(R.g_inst_mo[a].xyz, R.g_inst_mo[b].xyz, f);
+    float4 q = q_slerp(R.g_inst_mo[a + 1], R.g_inst_mo[b + 1], f);
+    float3x3 sm = float3x3(lerp(R.g_inst_mo[a + 2].xyz, R.g_inst_mo[b + 2].xyz, f),
+                           lerp(R.g_inst_mo[a + 3].xyz, R.g_inst_mo[b + 3].xyz, f),
+                           lerp(R.g_inst_mo[a + 4].xyz, R.g_inst_mo[b + 4].xyz, f));
+    float3x3 l2w = mul(q_matrix(q), sm);
+    float3x3 w2l = mo_inverse3(l2w);
+    float3 tl = -mul(w2l, t);
+    ii.w2o0 = float4(w2l[0], tl.x);
+    ii.w2o1 = float4(w2l[1], tl.y);
+    ii.w2o2 = float4(w2l[2], tl.z);
+    return ii;
+}
+
+// a ray met at a candidate box of instance ``inst``: moving instances sit in the TLAS as world-space swept boxes
+// (identity transform), so their object ray is the world ray, taken into the instance at the path's moment
+void inst_ray(int inst, inout float3 o, inout float3 d)
+{
+    if (R.g_inst[inst].fx.z <= 0) return;
+    InstInfo ii = inst_at(inst);
+    float4 o4 = float4(o, 1.0);
+    o = float3(dot(ii.w2o0, o4), dot(ii.w2o1, o4), dot(ii.w2o2, o4));
+    d = float3(dot(ii.w2o0.xyz, d), dot(ii.w2o1.xyz, d), dot(ii.w2o2.xyz, d));
 }

@@ -34,7 +34,7 @@ INSET = np.array([[0.842479062253094, 0.0423282422610123, 0.0423756549057051],
 OUTSET = np.array([[1.19687900512017, -0.0528968517574562, -0.0529716355144438],
                    [-0.0980208811401368, 1.15190312990417, -0.0980434501171241],
                    [-0.0990297440797205, -0.0989611768448433, 1.15107367264116]])
-VIEWS = ("agx", "standard")
+VIEWS = ("agx", "standard")  # the two this module computes itself; any OCIO view (ocio.VIEWS) goes through OCIO
 
 
 def _contrast(x: np.ndarray) -> np.ndarray:
@@ -64,18 +64,23 @@ def standard(img: np.ndarray, exposure: float = 0.0) -> np.ndarray:
     return _srgb_encode(np.asarray(img, dtype=np.float64) * 2.0**exposure)
 
 
-def to_display(img: np.ndarray, view: str = "agx", exposure: float = 0.0) -> np.ndarray:
-    """Scene-linear Rec.709 -> sRGB-encoded floats in [0, 1] through ``view`` (``agx`` or ``standard``)."""
-    if view == "agx":
+def to_display(img: np.ndarray, view: str = "agx", exposure: float = 0.0, display: str = "sRGB") -> np.ndarray:
+    """Scene-linear Rec.709 -> display-encoded floats in [0, 1] through ``view``. AgX and Standard on an sRGB
+    display are computed here (the same pictures as their OCIO views, tests/test_ocio.py); every other view or
+    display goes through OpenColorIO (``ocio.to_display``)."""
+    v = {"AgX": "agx", "Standard": "standard"}.get(view, view)
+    if display == "sRGB" and v == "agx":
         return agx(img, exposure)
-    if view == "standard":
+    if display == "sRGB" and v == "standard":
         return standard(img, exposure)
-    raise ValueError(f"view {view!r}: one of {', '.join(VIEWS)}")
+    from . import ocio  # noqa: PLC0415
+
+    return ocio.to_display(img, view, exposure, display).astype(np.float64)
 
 
-def to_display8(img: np.ndarray, view: str = "agx", exposure: float = 0.0) -> np.ndarray:
+def to_display8(img: np.ndarray, view: str = "agx", exposure: float = 0.0, display: str = "sRGB") -> np.ndarray:
     """``to_display`` as 8-bit (for PNGs and the viewport's texture)."""
-    return (to_display(img, view, exposure) * 255.0 + 0.5).astype(np.uint8)
+    return (to_display(img, view, exposure, display) * 255.0 + 0.5).astype(np.uint8)
 
 
 __all__ = ["VIEWS", "agx", "standard", "to_display", "to_display8"]
