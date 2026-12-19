@@ -2048,6 +2048,7 @@ bench = [
 ]
 dev = [
     { name = "openexr" },
+    { name = "pillow" },
     { name = "pytest" },
     { name = "pytest-timeout" },
 ]
@@ -2059,6 +2060,7 @@ requires-dist = [
     { name = "mitsuba", marker = "extra == 'bench'" },
     { name = "numpy" },
     { name = "openexr", marker = "extra == 'dev'" },
+    { name = "pillow", marker = "extra == 'dev'" },
     { name = "pytest", marker = "extra == 'dev'" },
     { name = "pytest-timeout", marker = "extra == 'dev'" },
     { name = "scipy", specifier = ">=1.11" },
