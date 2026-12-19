@@ -74,11 +74,43 @@ def _window_handle(widget):
     raise RuntimeError(f"no Vulkan surface on {sys.platform}")
 
 
+NATIVE_OVERLAY = "orrunfx_native_overlay"  # widget property: a native window over the canvas on purpose
+
+
+def keep_siblings_alien() -> None:
+    """Native windows only where we ask for them. By default Qt makes every sibling of a native widget native too
+    (and every widget made after it), so each Qt child of the canvas (the Stage's Ls, drawers, palette, hint) became
+    its own window stacked over the swapchain. Those children paint nothing on screen (chrome.py draws them in the
+    frame), so on Windows each of their windows showed whatever the backing store held there: black boxes over the
+    view, or the start screen's picture (owner, 2026-12-19). With this, only the native surface and its ancestors
+    are native; the children stay alien and are drawn in the frame, and real clicks reach them through the surface
+    (``_Native.nativeEvent``: HTTRANSPARENT)."""
+    from PySide6.QtCore import QCoreApplication
+
+    QCoreApplication.setAttribute(Qt.ApplicationAttribute.AA_DontCreateNativeWidgetSiblings)
+
+
+def stray_native_windows(canvas: QWidget) -> list[QWidget]:
+    """Widgets in ``canvas``'s window that have a native window none of us asked for: not a window of their own,
+    not a native surface (``vkNativeSurface``) or one of its ancestors, not marked ``NATIVE_OVERLAY``. Empty when the
+    canvas's chrome can show (the regression check for the black boxes; the 4090 gate runs it on Windows)."""
+    top = canvas.window()
+    wanted: set = set()
+    for s in top.findChildren(QWidget, "vkNativeSurface"):
+        w: QWidget | None = s
+        while w is not None:
+            wanted.add(w)
+            w = w.parentWidget()
+    return [w for w in top.findChildren(QWidget) if w.internalWinId() and not w.isWindow() and w not in wanted
+            and not w.property(NATIVE_OVERLAY)]
+
+
 class _Native(QWidget):
     """The native child window the swapchain presents to. It sits under every other child of the canvas and lets
     the mouse through to them (they are drawn into the frame: chrome.py)."""
 
     def __init__(self, host):
+        keep_siblings_alien()
         super().__init__(host)
         self.host = host
         self.setObjectName("vkNativeSurface")

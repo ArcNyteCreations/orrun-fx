@@ -2959,6 +2959,13 @@ class MainWindow(QMainWindow):
         scr.quickStart.connect(self.show_quick_start)
         scr.closed.connect(self._start_closed)
         scr.resize(self.size())
+        if getattr(self.viewport, "composes_children", False):
+            # a native window over the Vulkan viewport's swapchain: an alien widget of the window is hidden behind
+            # the swapchain's window (the start screen showed only in strips around the view, 2026-12-19)
+            from .vk.surface import NATIVE_OVERLAY
+
+            scr.setProperty(NATIVE_OVERLAY, True)
+            scr.setAttribute(Qt.WA_NativeWindow)
         scr.show()
         scr.raise_()
         self.activateWindow()  # keyboard focus (and its ring) only shows in the active window
