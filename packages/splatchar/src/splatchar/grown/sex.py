@@ -82,6 +82,7 @@ class SexShapes:
     bumps: list[dict] = field(default_factory=list)
     measures: dict[str, float] = field(default_factory=dict)
     landmarks: dict[str, np.ndarray] = field(default_factory=dict)
+    axis: dict[str, np.ndarray] = field(default_factory=dict)  # centrelines (points along a part's middle)
 
     def box(self, pad: float = 0.03) -> tuple[np.ndarray, np.ndarray]:
         pts = [v for v in self.landmarks.values()]
@@ -317,6 +318,16 @@ def _female(out: SexShapes, sex, t, curve, cn, crotch) -> None:
     out.landmarks["perineum_end"] = _along(curve, cn, c[-1], np.array([m["perineal_length"]]))[0][0]
 
 
+BEND = (40.0, 25.0, 15.0)  # degrees forward of straight down, root to glans (reference rig's flaccid presets)
+NECK = 0.93  # shaft girth at the corona's neck over the root's
+CORONA = 1.08  # glans width at the corona over the shaft's (reference fit)
+SAC_DROP = 0.062  # m: testes' centres below the penis root (reference rig: about 7.7 cm on a larger figure)
+
+
+def _unit(v: np.ndarray) -> np.ndarray:
+    return v / np.linalg.norm(v)
+
+
 def _male(out: SexShapes, sex, t, curve, cn, crotch) -> None:
     m = out.measures
     L = m["penis_flaccid_length"] = size(sex, "penis_flaccid_length", t)
@@ -329,17 +340,29 @@ def _male(out: SexShapes, sex, t, curve, cn, crotch) -> None:
     root, rn = (v[0] for v in _along(curve, cn, crotch, np.array([-0.075])))
     out.landmarks["penis_root"] = root
     down = np.array([0.0, 0.0, -1.0])
-    d = down * 0.94 + rn * 0.34
-    d /= np.linalg.norm(d)
-    tip = root + d * L
-    out.landmarks["glans_tip"] = tip
+    # the flaccid shaft hangs in a curve: out and down from the pubis, then down (the reference rig's flaccid
+    # preset bends its first joint about 40 degrees from straight out and the rest about 20 degrees more); its
+    # girth tapers slightly to a neck behind the corona, and the glans flares about 8% past it (reference fit,
+    # glans about 15% of the length)
     gl = modelled("glans_length")
-    out.shapes.append(Shape("capsule", {"a": root - rn * r, "b": tip - d * (gl * 0.6), "ra": r, "rb": r * 0.97},
-                            k=0.003, name="penis_shaft"))
-    # glans: a little wider than the shaft at the corona, rounded to the tip
-    out.shapes.append(Shape("ellipsoid", {"c": tip - d * (0.5 * gl), "axes": _frame(d), "r": [r * 1.03, r * 0.92,
-                                                                                            0.5 * gl]},
-                            k=0.0015, name="glans"))
+    dirs = [_unit(down * np.cos(a) + rn * np.sin(a)) for a in np.radians(BEND)]
+    seg = (L - 0.6 * gl) / len(dirs)
+    pts = [root - rn * r]
+    for dv in dirs:
+        pts.append(pts[-1] + dv * seg)
+    radii = r * np.linspace(1.0, NECK, len(pts))
+    for i in range(len(dirs)):
+        # only the root segment blends into the body; the joins between segments stay plain (a wide blend there
+        # swells each join into a ring)
+        out.shapes.append(Shape("capsule", {"a": pts[i], "b": pts[i + 1], "ra": radii[i], "rb": radii[i + 1]},
+                                k=0.003 if i == 0 else 0.0003, name="penis_shaft"))
+    d = dirs[-1]
+    tip = pts[-1] + d * (0.6 * gl)
+    out.landmarks["glans_tip"] = tip
+    out.axis["penis"] = np.array([*pts, tip])
+    out.shapes.append(Shape("ellipsoid", {"c": tip - d * (0.5 * gl), "axes": _frame(d),
+                                          "r": [r * CORONA, r * CORONA * 0.9, 0.5 * gl]},
+                            k=0.0012, name="glans"))
     out.shapes.append(Shape("capsule", {"a": tip - d * 0.0015 + rn * 0.0008, "b": tip - d * 0.0015 - rn * 0.004,
                                         "ra": 0.0008, "rb": 0.0008}, op="carve", k=0.0006, name="meatus"))
     # scrotum: each testis an ellipsoid of the measured volume and width/length ratio inside its wall, hanging
@@ -351,15 +374,15 @@ def _male(out: SexShapes, sex, t, curve, cn, crotch) -> None:
     ax = _frame(hang)
     for sgn, side in ((1.0, "l"), (-1.0, "r")):
         drop = modelled("left_testis_lower") if side == "l" else 0.0
-        c = root + down * (0.055 + drop) + back * (0.6 * r + 0.5 * wl * a) + np.array([sgn * 0.85 * wl * a, 0.0, 0.0])
+        c = root + down * (SAC_DROP + drop) + back * (0.2 * r + 0.4 * wl * a) + np.array([sgn * 0.95 * wl * a, 0.0, 0.0])
         out.landmarks[f"testis_{side}"] = c
         out.shapes.append(Shape("ellipsoid", {"c": c, "axes": ax, "r": [wl * a + wall, wl * a + wall, a + wall]},
                                 k=0.012, name=f"scrotum_{side}"))
-    mid = root + down * 0.045 + back * (0.6 * r + 0.6 * wl * a)
+    mid = root + down * (SAC_DROP - 0.01) + back * (0.2 * r + 0.5 * wl * a)
     out.shapes.append(Shape("ellipsoid", {"c": mid, "axes": ax, "r": [0.6 * wl * a, 0.8 * wl * a, a]}, k=0.012,
                             name="scrotum_mid"))
     # the raphe: a faint seam down the scrotum's middle
-    top = root + down * 0.03 + back * (0.6 * r + 1.5 * wl * a)
+    top = root + down * (SAC_DROP - 0.025) + back * (0.2 * r + 1.4 * wl * a)
     out.shapes.append(Shape("capsule", {"a": top, "b": top + down * 0.05,
                                         "ra": 0.0007, "rb": 0.0007}, op="carve", k=0.0012, name="raphe"))
     # the sac merges into the body first, then the shaft joins with a tight blend: a crease, not a web, between them

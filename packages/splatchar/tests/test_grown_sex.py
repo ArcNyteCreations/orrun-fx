@@ -81,17 +81,20 @@ def test_shapes_join_the_skin(sex):
 
 
 def test_penis_length_measured_on_the_merged_shape():
+    """Flaccid length (Veale 2015: pubic bone to glans tip, along the penis) measured along the hanging shaft's
+    centreline, which ends where the merged glans does (the tip lies on the glans surface) and stays inside the
+    merged shaft and glans throughout."""
     sh, pts, faces = _member(1.0)
-    root, tip = sh.landmarks["penis_root"], sh.landmarks["glans_tip"]
-    d = (tip - root) / np.linalg.norm(tip - root)
-    line = root + np.linspace(0.0, 0.15, 600)[:, None] * d
-    inside = np.zeros(len(line), bool)
-    for s in sh.shapes:
-        if s.op == "add" and s.name in ("penis_shaft", "glans"):
-            inside |= s.distance(line) < 0
-    length = np.linspace(0.0, 0.15, 600)[np.nonzero(inside)[0].max()]
+    parts = [s for s in sh.shapes if s.op == "add" and s.name in ("penis_shaft", "glans")]
+    ax = sh.axis["penis"]
+    t = np.linspace(0.0, 1.0, 20)[1:-1, None]
+    mids = np.concatenate([a + t * (b - a) for a, b in zip(ax[1:-1], ax[2:], strict=True)])
+    assert (np.min([s.distance(mids) for s in parts], axis=0) < 0).all()
+    tip = ax[-1:]
+    assert abs(np.min([s.distance(tip) for s in parts])) < 0.001
+    length = float(np.linalg.norm(np.diff(ax, axis=0), axis=1).sum())
     row = SX.data()["male"]["penis_flaccid_length"]
-    assert abs(length - row["mean"]) <= 0.3 * row["sd"]
+    assert abs(length - row["mean"]) <= 0.3 * row["sd"], length
 
 
 @pytest.mark.parametrize("sex", [0.0, 1.0])
