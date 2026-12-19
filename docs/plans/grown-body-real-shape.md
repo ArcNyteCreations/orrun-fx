@@ -101,3 +101,15 @@ chose "free now, bought scans later": MakeHuman's adult (CC0) breast targets giv
   registration left lumps at the collar and shoulders. Only local forms are carried.
 - Gates: breast form adds 407 cc +- 20 cc per breast to the average woman, 0 to the man; bust stands 30 mm proud
   of the sternum on the released woman (was 7.6 mm); all 169 tissue, sex, skeleton and creator tests pass.
+
+### Genitals from the owner's reference packs, belly through fat (2026-12-19)
+
+- Owner's paid CGbytes packs (Futalicious G8F, New Gens for V8): licence bans anything extractable, so they are a
+  build-time look reference only (owner chose this); never stored in the repo or app. The man's flaccid shaft now
+  hangs in a three-segment curve (40/25/15 degrees from down, after the pack's flaccid presets), narrows to a
+  neck (0.93) and flares at the corona (1.08); the scrotum hangs 6.2 cm below the root and shows either side.
+  Sizes stay on Veale 2015 / Bahk. Close-ups: project files characters/grown/p3/form/male_genitals_before_after.png.
+- 3D Scan Store's Business R&D licence was read (owner pasted it): it bans derivatives in a for-sale product and
+  in any character maker that exports models, so it can't shape the shipped body.
+- `tissue.fat_relief`: the release skin's belly relief blurred over the member's abdominal fat thickness (FAT_BLUR
+  1.0; 1.5 erased men's abs): the woman's ab lines go, the man's soften. Chest joints left out (breast form).

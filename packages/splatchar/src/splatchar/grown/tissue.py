@@ -560,7 +560,47 @@ def dense_points(gs, skin_points: np.ndarray, sex: float | None = None) -> np.nd
         bestd[hit] = d[hit]
         best[hit] = w[hit]
         out[hit] = np.einsum("nk,nkd->nd", w[hit], d4[t[hit]])
-    return c1 + out
+    return fat_relief(c1 + out, sx, fat_thickness(sx, fat_level(sx, gs.measures))["waistdepth"])
+
+
+FAT_BLUR = 1.0  # relief under a fat layer is blurred over this many layer thicknesses (judged: 1.5 erased men's abs)
+
+
+def fat_relief(points: np.ndarray, sex: float, fat: float) -> np.ndarray:
+    """The trunk's skin relief seen through its fat: the scan base's muscle relief (abdominal blocks, the linea
+    alba) blurred over ``FAT_BLUR`` times the member's abdominal fat thickness. The average woman's 11 mm layer
+    hides the abdominal blocks (about 5-8 cm), the average man's 5 mm keeps them. Diffusion on the LOD 1 trunk
+    (root and lower spine joints' share of each point, faded out at the chest and hips); the trunk's 13 cm radius loses
+    under 1 mm to it."""
+    import scipy.sparse as sp
+    from scipy.sparse.linalg import spsolve
+
+    d = mhr_shape()
+    f = d["lod1_faces"].astype(np.int64)
+    n = len(points)
+    ji, jw = d["lod1_joint_indices"], d["lod1_joint_weights"].astype(np.float64)
+    trunk = _trunk_joints()
+    m = (jw * np.isin(ji, trunk)).sum(1)
+    e = np.r_[f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]
+    e = np.unique(np.sort(e, 1), axis=0)
+    h2 = float(np.mean(np.sum((points[e[:, 0]] - points[e[:, 1]]) ** 2, 1)))
+    sigma = FAT_BLUR * fat
+    # edge weights by the trunk share of both ends: the blur stays on the trunk and fades out of it
+    w = np.sqrt(m[e[:, 0]] * m[e[:, 1]])
+    A = sp.coo_matrix((np.r_[w, w], (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), (n, n)).tocsr()
+    L = sp.diags(np.asarray(A.sum(1)).ravel()) - A
+    t = sigma * sigma / (2.0 * h2)
+    M = (sp.eye(n) + t * L).tocsc()
+    return np.stack([spsolve(M, points[:, k]) for k in range(3)], 1)
+
+
+@cache
+def _trunk_joints() -> np.ndarray:
+    from ..full_body import mhr_neutral
+
+    names = list(mhr_neutral()[0].joints)
+    # the belly's joints; the chest's (spine 2-3) carry the breast form, which is fat itself and stays as it is
+    return np.array([i for i, j in enumerate(names) if j in ("root", "c_spine0", "c_spine1")])
 
 
 def _barycentric(p, a, b, c) -> np.ndarray:

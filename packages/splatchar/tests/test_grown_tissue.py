@@ -214,3 +214,20 @@ def test_release_is_quick():
     t = time.perf_counter()
     Genome(0.0, traits={G.trait_name("waistcircumference"): 1.0}).body()
     assert_fast(time.perf_counter() - t, 5.0, "the body release")
+
+
+def test_fat_hides_the_belly_relief_by_its_thickness():
+    """The release skin's trunk relief is blurred by the member's abdominal fat: the average woman's (11 mm)
+    flattens the scan base's abdominal blocks more than the average man's (5 mm) does, and the belly as a whole
+    moves under 2 mm (the blur takes relief, not size)."""
+    moved = {}
+    for sex in SEXES:
+        p = T.base_points(sex, 1)
+        fat = T.fat_thickness(sex, T.fat_level(sex, G.measures_from(sex)))["waistdepth"]
+        q = T.fat_relief(p, sex, fat)
+        z = p[:, 2] / p[:, 2].max()
+        belly = (z > 0.55) & (z < 0.62) & (np.abs(p[:, 0]) < 0.08) & (p[:, 1] < np.median(p[:, 1]))
+        d = np.linalg.norm(q - p, axis=1)[belly]
+        assert np.mean(q[belly] - p[belly], 0)[1] < 0.002
+        moved[sex] = float(np.percentile(d, 90))
+    assert moved[0.0] > 1.5 * moved[1.0], moved
