@@ -94,12 +94,12 @@ REGION_LOOK = {
     "mottle.melanin_1500um": 0.5,
     "mottle.blood_1500um": 0.7,
     # face detail (docs/plans/skin-detail-grown.md): ln melanin and ln blood unevenness in two octaves (the noise's cell
-    # size in the key) fitted to the semivariogram of the three scan heads' fitted skin at 1-7 mm
+    # size in the key) fitted to the semivariogram of the three scan heads' fitted skin at 1-7 mm (median over the 12 zone fits of forehead, cheek, nose and chin; the scans differ by 2-3x, see the file's min and max)
     # (fit/face_detail.py, data/fitted/face_detail_scans.json). They replace the hands' 1.5 mm octave where w["face"] is 1.
-    "face.melanin_1200um": 0.07,
-    "face.melanin_3mm": 0.23,
-    "face.blood_1200um": 0.09,
-    "face.blood_3mm": 0.26,
+    "face.melanin_1200um": 0.276,
+    "face.melanin_3mm": 0.201,
+    "face.blood_1200um": 0.211,
+    "face.blood_3mm": 0.22,
 }
 
 # surface optics amounts (0..1, the skin_surface tile: sebum, sweat, dryness): a base plus a share per region

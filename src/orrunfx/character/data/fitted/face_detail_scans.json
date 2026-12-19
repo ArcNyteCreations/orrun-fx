@@ -1,0 +1,115 @@
+{
+  "name": "face_detail_scans",
+  "about": "Face melanin/blood unevenness at 1-7 mm: two noise octaves (1.2 and 3 mm cells) whose summed semivariogram matches the scan heads' fitted ln melanin and ln blood (head_measure.py on Lee, Marcus and 3D Scan Store at 0.5 mm sampling), pooled as the median over forehead, cheek, nose and chin of the three heads. The scans differ by 2-3x in amplitude (min and max in result), so the grown face sits mid-range. Hair cover is measured but not fitted: stubble 0.03 is Lee's chin (the only stubbled head; Marcus and the Scan Store head are shaved), brow cover 0.45 is judged (the scan fit finds hair in 4 % of the brow box).",
+  "sources": [
+    "scan_heads"
+  ],
+  "method": "semivariogram bins 0.5-40 mm per zone (face_detail.variogram); non-negative least squares of value_noise octave semivariograms on the relative error over the bins up to 7 mm (face_detail.fit_amplitudes); median over scans x zones. Marcus's colours lie outside the skin model's gamut (fit dE 7.3), so his blood and melanin are saturated: kept in the pool, flagged here.",
+  "values": {
+    "orrunfx.character.skin_maps:REGION_LOOK[face.melanin_1200um]": 0.276,
+    "orrunfx.character.skin_maps:REGION_LOOK[face.melanin_3mm]": 0.201,
+    "orrunfx.character.skin_maps:REGION_LOOK[face.blood_1200um]": 0.211,
+    "orrunfx.character.skin_maps:REGION_LOOK[face.blood_3mm]": 0.22
+  },
+  "fitted": "2026-12-19",
+  "commit": "",
+  "result": {
+    "octave_amplitudes": {
+      "ln_melanin": {
+        "median": [
+          0.276,
+          0.201
+        ],
+        "min": [
+          0.103,
+          0.0
+        ],
+        "max": [
+          0.436,
+          0.703
+        ]
+      },
+      "ln_blood": {
+        "median": [
+          0.211,
+          0.22
+        ],
+        "min": [
+          0.029,
+          0.064
+        ],
+        "max": [
+          0.321,
+          0.548
+        ]
+      }
+    },
+    "forehead_band": {
+      "ln_melanin": {
+        "min": [
+          0.003132303407718412,
+          0.004835941560928027,
+          0.005990680650165297,
+          0.008231465591400778,
+          0.011158204218775619,
+          0.012531450839723464,
+          0.014414573248444841,
+          0.01821875566041224,
+          0.02537738538727139,
+          0.03640008079537606
+        ],
+        "max": [
+          0.020326580564150386,
+          0.023194563871625377,
+          0.026083852598380964,
+          0.029513939773906782,
+          0.03399680054714182,
+          0.041148100086955526,
+          0.05154021756555647,
+          0.061570010687851486,
+          0.0651765649198904,
+          0.05252146028848595
+        ]
+      },
+      "ln_blood": {
+        "min": [
+          0.0030787860922765645,
+          0.004751135854547713,
+          0.006334703013563164,
+          0.00888550819833363,
+          0.012357239838401887,
+          0.015358484668504552,
+          0.018187642673741747,
+          0.02230892914213366,
+          0.02657648632305375,
+          0.02766328053786831
+        ],
+        "max": [
+          0.011588874472016732,
+          0.013771733132856567,
+          0.015609608581963533,
+          0.017746814474967707,
+          0.020239102870253406,
+          0.02235953144481123,
+          0.023987824745246585,
+          0.03314270397766739,
+          0.04916394055711169,
+          0.06561823393822541
+        ]
+      }
+    },
+    "bins_mm": [
+      0.5,
+      0.775,
+      1.2,
+      1.86,
+      2.89,
+      4.47,
+      6.93,
+      10.7,
+      16.7,
+      25.8,
+      40.0
+    ]
+  }
+}
