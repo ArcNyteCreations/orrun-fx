@@ -57,6 +57,15 @@ class Shape:
     k: float = 0.002
     joint: str = "c_root"
     name: str = ""
+    first: bool = False  # merged before the bumps (the breasts, which the areolae sit on)
+
+    def blend(self, q: np.ndarray):
+        """The blend radius at ``q``: ``k``, or for a breast its height-dependent join (``tissue.breast_blend``)."""
+        if "z_fold" in self.p:
+            from .tissue import breast_blend
+
+            return breast_blend(q[:, 2], self.p["z_fold"])
+        return self.k
 
     def distance(self, q: np.ndarray) -> np.ndarray:
         if self.kind == "capsule":
@@ -65,6 +74,10 @@ class Shape:
             t = np.clip(((q - a) @ ab) / max(float(ab @ ab), 1e-20), 0.0, 1.0)
             r = self.p["ra"] + t * (self.p["rb"] - self.p["ra"])
             return np.linalg.norm(q - (a + t[:, None] * ab), axis=1) - r
+        if self.kind == "ellipsoid" and "r_up" in self.p:
+            from .tissue import ellipsoid_distance
+
+            return ellipsoid_distance(q, np.asarray(self.p["c"]), np.asarray(self.p["r"]), self.p["r_up"])
         if self.kind == "ellipsoid":
             loc = (q - np.asarray(self.p["c"])) @ np.asarray(self.p["axes"]).T
             r = np.asarray(self.p["r"])
@@ -92,6 +105,9 @@ class SexShapes:
     def apply(self, d: np.ndarray, q: np.ndarray) -> np.ndarray:
         """The skin's signed distance ``d`` at world points ``q`` with the shapes merged in."""
         d = np.asarray(d, np.float64).copy()
+        for s in self.shapes:
+            if s.first:
+                d = smooth_min(d, s.distance(q), s.blend(q))
         for b in self.bumps:  # areolae and nipples' bases: a raised disc, read as a displacement of the skin
             c, n = np.asarray(b["c"]), np.asarray(b["n"])
             rel = q - c
@@ -102,6 +118,8 @@ class SexShapes:
                 rise = b["h"] * _smoothstep(b["r"] + b["edge"], b["r"] - b["edge"], rho[near])
                 d[near] -= rise
         for s in self.shapes:
+            if s.first:
+                continue
             f = s.distance(q)
             d = smooth_min(d, f, s.k) if s.op == "add" else -smooth_min(-d, f, s.k)
         return d
@@ -152,6 +170,12 @@ def nipples(points: np.ndarray, faces: np.ndarray, normals: np.ndarray, stature:
             continue
         out[side] = (q[i].copy(), nq[i] / np.linalg.norm(nq[i]))
     return out
+
+
+def _breast_normal(sh: Shape, x: np.ndarray) -> np.ndarray:
+    e = 1e-4
+    g = np.array([(sh.distance((x + e * a)[None])[0] - sh.distance((x - e * a)[None])[0]) for a in np.eye(3)])
+    return g / max(float(np.linalg.norm(g)), 1e-12)
 
 
 def section_z(points: np.ndarray, faces: np.ndarray, normals: np.ndarray, z: float):
@@ -240,7 +264,23 @@ def build(sex: float, traits: dict | None, points: np.ndarray, faces: np.ndarray
     if male:
         m["internipple_distance"] = size(sex, "internipple_distance", t)
     half = 0.5 * m["internipple_distance"] if male else None
-    for side, (p, n) in nipples(points, faces, nrm, stature, chest_z, half).items():
+    found = nipples(points, faces, nrm, stature, chest_z, half)
+    if sex < 1.0:  # the breasts: field shapes on the chest (tissue.breast_shapes), shrinking with sex
+        from .tissue import breast_shapes
+
+        for side, b in zip(("l", "r"), breast_shapes(points, scale=1.0 - float(sex)), strict=True):
+            sh = Shape("ellipsoid", {"c": b["c"], "axes": np.eye(3), "r": b["r"], "r_up": b["r_up"],
+                                       "z_fold": b["z_fold"]},
+                       joint="c_spine3", name=f"breast_{side}", first=True)
+            out.shapes.append(sh)
+            p0, _n0 = found[side]
+            ray = np.array([0.0, -1.0, 0.0])
+            ts = np.linspace(0.0, 0.12, 241)
+            pts = p0 + ts[:, None] * ray
+            g = smooth_min(ts, sh.distance(pts), sh.blend(pts))
+            tip = pts[np.argmax(g >= 0.0)]  # the nipple: where the breast's front meets the ray out of the chest
+            found[side] = (tip, _breast_normal(sh, tip))
+    for side, (p, n) in found.items():
         out.landmarks[f"nipple_{side}"] = p
         out.bumps.append({"c": p, "n": n, "r": 0.5 * m["areola_diameter"], "h": rise,
                           "edge": 0.12 * m["areola_diameter"]})

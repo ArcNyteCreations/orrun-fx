@@ -113,3 +113,23 @@ chose "free now, bought scans later": MakeHuman's adult (CC0) breast targets giv
   in any character maker that exports models, so it can't shape the shipped body.
 - `tissue.fat_relief`: the release skin's belly relief blurred over the member's abdominal fat thickness (FAT_BLUR
   1.0; 1.5 erased men's abs): the woman's ab lines go, the man's soften. Chest joints left out (breast form).
+
+### Breast shape from published shape data (2026-12-19, replaces the MakeHuman form)
+
+Owner: the MakeHuman breast read "flat, a little lumpy"; sizes alone make "lumpy dolls", every part needs a shape
+source. The breast is now a field shape in the skin field (`tissue.breast_shapes`, merged first in
+`sex.SexShapes.apply`, before the areola bumps), not a mesh move:
+
+- Shape (Mallucci & Branford 2012, 100 women): the nipple line splits the breast 45 upper : 55 lower; the upper pole
+  runs near straight to the nipple (superellipse power 1.25 in the side profile), the lower pole is a half ellipse
+  (full, convex). Joined to the chest by a smooth union 20 mm wide above the nipple and 8 mm below it (the fold).
+- Sizes: base width (Coltman et al. 2022, CC BY), nipple-to-fold distance and internipple spacing (Saudi young-women
+  study, Plast Reconstr Surg Glob Open 2019, CC BY 4.0, ages 20-25), the nipple at the ANSUR bustpoint height. The
+  projection is solved so each breast adds the published 365 cc (it comes out 32 mm, 1.1 SD under Coltman's
+  bra-scanned 43.5 mm: their mean projection and mean volume don't fit one shape; volume sets the weight).
+- The meshes (LOD 4 for measures and weight, LOD 1 checks) carry the same surface by pushing points out along
+  smoothed normals onto the join (`tissue.breast_push`); the dense skin the field bakes is the chest under it, so the
+  coarse scan mesh (about 2 cm here) never shapes the breast. A mesh-only move was tried first: a hard shelf.
+- Woman refitted to ANSUR with it (body volume SD 3 L). Gates: tissue and sex tests (35) pass, incl. volume within
+  0.1 SD, 45:55 poles and convex lower pole, nipple spacing and notch distance within 1 SD.
+- Owed: the release took 8 s (limit 5 s, soft) and the live proxy 0.16 s (0.1 s, soft) on this machine.

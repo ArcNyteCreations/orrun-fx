@@ -3,7 +3,7 @@
 The grown body starts from MHR's real-scan body shape space (Apache-2.0). For each sex this finds the
 identity coefficients whose rest skin, carried onto that sex's average grown skeleton, measures the
 survey means: the nine ANSUR girths, chest depth and breadth, hip and waist breadth and buttock depth. A
-woman is measured with the adult breast form (``tissue.breast_form``, build it first) on, since ANSUR takes her
+woman is measured with the adult breast (``tissue.breast_form``) on, since ANSUR takes her
 chest girth and depth over the bustpoints. A small prior keeps the
 coefficients near the population mean. Women use all 45 components; men the first 20 (with all 45 the
 fit drifts towards a female torso).
@@ -34,7 +34,7 @@ from splatchar.package import Body
 # ANSUR II means and SDs (m) of the extra breadths and depths, per sex (0 woman, 1 man).
 EXTRA = {
     0.0: {"hipbreadth": (0.3538, 0.0267), "buttockdepth": (0.2329, 0.0243), "waistbreadth": (0.2999, 0.033),
-          "volume": (0.0678, 0.004)},
+          "volume": (0.0678, 0.003)},
     1.0: {"hipbreadth": (0.3457, 0.0242), "buttockdepth": (0.2458, 0.0265), "waistbreadth": (0.3264, 0.0347),
           "bust": (-0.005, 0.01)},
 }

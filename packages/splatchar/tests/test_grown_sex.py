@@ -109,12 +109,48 @@ def test_nipples_at_ansur_bustpoint_height(sex):
 
 
 @pytest.mark.parametrize("sex", [0.0, 1.0])
-def test_breast_form_adds_the_published_adult_volume(sex):
-    """The base body's breast form adds the published adult mean, 407 cc per breast (Avsar et al. 2010: women
-    18-26), to the average woman's volume, and nothing to the average man's."""
-    from splatchar.grown import tissue as T
-
+def test_breast_has_the_published_adult_size(sex):
+    """The breast (Coltman et al. 2022: 97 adult women, 3D scans) adds the published volume to the average woman
+    and stands within the published projection's spread (it is solved for the volume: the bra-scanned mean
+    projection and mean volume do not fit one shape); the man gets none."""
     f = T.mhr_shape()["lod1_faces"].astype(np.int64)
-    added = (T.mesh_volume(T.base_points(sex, 1), f) - T.mesh_volume(T.base_points(sex, 1, form=False), f)) / 2.0
-    want = 0.000407 if sex < 0.5 else 0.0
-    assert abs(added - want) < 0.00002, added
+    p, p0 = T.base_points(sex, 1), T.base_points(sex, 1, form=False)
+    added = (T.mesh_volume(p, f) - T.mesh_volume(p0, f)) / 2.0
+    want = T.BREAST["volume"][0] if sex < 0.5 else 0.0
+    assert abs(added - want) < 0.1 * T.BREAST["volume"][1], added
+    if sex < 0.5:
+        proj = T.breast_projection()
+        assert abs(proj - T.BREAST["projection"][0]) < 1.5 * T.BREAST["projection"][1], proj
+
+
+def test_breast_shape_follows_the_published_poles():
+    """Mallucci & Branford 2012 (100 women): the nipple line splits the breast 45 (upper pole) : 55 (lower pole),
+    the upper pole runs near straight to the nipple and the lower pole is a full curve. On the field shape: the
+    footprint's height splits 45:55 at the nipple, and halfway up the upper pole the breast stands under the
+    straight line's depth plus a quarter of the projection, while halfway down the lower pole it stands more than
+    the straight line's (convex)."""
+    p0 = T.base_points(0.0, 1, form=False)
+    b = T.breast_shapes(p0)[0]
+    up, low, proj = b["r_up"], b["r"][2], b["r"][1]
+    assert abs(up / (up + low) - 0.45) < 0.01
+
+    def depth(z):  # the breast's front at height z over the nipple, straight out of its centre
+        ts = np.linspace(0.0, proj * 1.2, 2001)
+        q = b["c"] + np.c_[np.zeros_like(ts), -ts, np.full_like(ts, z)]
+        return ts[np.argmax(T.ellipsoid_distance(q, b["c"], b["r"], b["r_up"]) >= 0.0)]
+
+    assert depth(0.5 * up) < 0.5 * proj + 0.25 * proj
+    assert depth(-0.5 * low) > 0.5 * proj + 0.25 * proj
+
+
+def test_breasts_sit_at_the_published_spacing():
+    """The nipples sit the published internipple distance apart and the published distance from the sternal notch
+    (Saudi young-women study, CC BY 4.0: 20.3 +- 2.3 cm and 19.8 +- 2.5 cm), each within one SD."""
+    p0 = T.base_points(0.0, 1, form=False)
+    h = float(np.ptp(p0[:, 2])) / 1.63
+    b = T.breast_shapes(p0)
+    tips = [s["chest"] - np.array([0.0, s["r"][1], 0.0]) for s in b]
+    assert abs(np.linalg.norm(tips[0] - tips[1]) / h - T.BREAST["internipple"][0]) < T.BREAST["internipple"][1]
+    sn = T.sternal_notch(p0)
+    for t in tips:
+        assert abs(np.linalg.norm(t - sn) / h - T.BREAST["notch_nipple"][0]) < T.BREAST["notch_nipple"][1]

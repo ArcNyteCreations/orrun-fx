@@ -408,7 +408,6 @@ def _reference_jacobian(sex: float) -> np.ndarray:
 # P3b (docs/plans/grown-body-real-shape.md): every member starts from MHR's real-scan body at the identity whose
 # body measures ANSUR's average woman or man (anchors, interpolated by sex), not from one neutral body.
 MHR_FILE = "data/grown_body_mhr.npz"
-FORM_FILE = "data/grown_body_form.npz"  # the adult breast form (tools/grown_body/build_breast_form.py)
 
 
 @cache
@@ -417,12 +416,170 @@ def mhr_shape() -> dict[str, np.ndarray]:
         return {k: z[k] for k in z.files if k != "license"}
 
 
+# The adult breast (Coltman et al. 2022, Front Sports Act Living 4:821210, CC BY: 3D scans of 97 Australian Army women,
+# 25.6 +- 7.4 years, in a fitted sports bra): per breast, straight-line width and length and anterior projection (m),
+# volume (m^3). Avsar et al. 2010 (385 bare-breasted women 18-26) give 407 cc, 0.25 SD from this mean.
+BREAST = {"width": (0.1579, 0.0173), "length": (0.1517, 0.0148), "projection": (0.0435, 0.0103),
+          "volume": (0.0003652, 0.0001677),
+          # Saudi young-women study (Plast Reconstr Surg Glob Open 2019, CC BY 4.0; 53 women aged 20-25)
+          "internipple": (0.203, 0.023), "nipple_fold": (0.077, 0.016), "notch_nipple": (0.198, 0.025)}
+BREAST_LOWER = 0.55  # the lower pole's share of the breast's height (its half axis is the nipple-to-fold distance)
+# (Mallucci & Branford 2012: the nipple line splits the breast 45 upper : 55 lower)
+BREAST_UPPER_POWER = 1.25  # the upper pole's side profile: 1 straight, 2 round
+BREAST_BLEND = (0.02, 0.008)  # m: blend radius of the join above the nipple (a long sloping upper pole) and
+# below it (a tight inframammary fold)
+
+
 @cache
 def breast_form() -> dict[str, np.ndarray]:
-    """The adult female breast form on MHR's base body: per LOD, the moved points and their move (m), carried from
-    MakeHuman's (CC0) adult breast targets and sized to the published mean volume. See the build tool."""
-    with resources.files("splatchar").joinpath(FORM_FILE).open("rb") as f, np.load(f) as z:
-        return {k: z[k] for k in z.files}
+    """The adult female breast on MHR's base woman, per LOD: the moved points and their move (m). The skin field
+    draws the breasts as field shapes (``breast_shapes``, merged by ``splatchar.grown.sex``); the meshes carry the
+    same surface (points pushed onto it) for the measures, the weight and the tissue layer."""
+    out = {}
+    for lod in (4, 1):
+        p = base_points(0.0, lod, form=False)
+        f = mhr_shape()["lod1_faces"] if lod == 1 else _lod4_faces()
+        u = breast_push(p, f.astype(np.int64), breast_projection())
+        keep = np.nonzero(np.linalg.norm(u, axis=1) > 1e-6)[0]
+        out[f"lod{lod}_index"], out[f"lod{lod}_move"] = keep, u[keep]
+    return out
+
+
+@cache
+def breast_projection() -> float:
+    """The breast's projection (m): the shape below at the published base width and length, deep enough that the
+    two breasts add the published volume to MHR's base woman (with the published base, the published mean
+    projection would hold 600 cc: the bra-scanned projection and volume do not fit one shape, and the volume is
+    the measure that sets the weight)."""
+    p = base_points(0.0, 1, form=False)
+    f = mhr_shape()["lod1_faces"].astype(np.int64)
+    base = mesh_volume(p, f)
+    lo, hi = 0.01, 0.08
+    for _ in range(18):
+        proj = 0.5 * (lo + hi)
+        vol = (mesh_volume(p + breast_push(p, f, proj), f) - base) / 2.0
+        lo, hi = (lo, proj) if vol > BREAST["volume"][0] else (proj, hi)
+    return 0.5 * (lo + hi)
+
+
+def breast_shapes(p: np.ndarray, scale: float = 1.0, projection: float | None = None) -> list[dict]:
+    """Each breast as a field shape on a rest skin ``p`` (feet on Z = 0, -Y front): two half ellipsoids round a
+    chest point at the ANSUR bustpoint height (the nipple line), of the published base width, the
+    published nipple-to-fold distance below the nipple and 45:55 of it above, the nipples at the published spacing
+    (Coltman et al. 2022; the Saudi study in ``BREAST``;
+    Mallucci & Branford 2012), joined to the chest by ``breast_blend``. ``scale`` (0-1) shrinks it with sex."""
+    h = float(np.ptp(p[:, 2]))
+    z0 = float(p[:, 2].min())
+    zc = z0 + 0.7194 * h  # ANSUR chest height = bustpoint height
+    sc = max(scale, 1e-3)
+    lower = BREAST["nipple_fold"][0]
+    proj = breast_projection() if projection is None else projection
+    r = np.array([BREAST["width"][0] / 2.0, proj, lower]) * sc
+    half = 0.5 * BREAST["internipple"][0] * h / 1.63  # the published spacing, for the survey woman's stature
+    out = []
+    for sg in (1.0, -1.0):
+        x = p[:, 0] * sg
+        band = np.nonzero((np.abs(p[:, 2] - zc) < 0.015) & (np.abs(x - half) < 0.012))[0]
+        chest = p[band[np.argmin(p[band, 1])]].copy()  # the front skin at the published spacing
+        chest[2] = zc
+        out.append({"c": chest.copy(), "r": r, "r_up": lower * (1.0 - BREAST_LOWER) / BREAST_LOWER * sc, "chest": chest,
+                    "z_fold": float(zc)})
+    return out
+
+
+def sternal_notch(p: np.ndarray) -> np.ndarray:
+    """The suprasternal (jugular) notch on a rest skin: the deepest point of the front midline profile at the base
+    of the neck (between 78 % and 86 % of stature)."""
+    h, z0 = float(np.ptp(p[:, 2])), float(p[:, 2].min())
+    sel = np.nonzero((np.abs(p[:, 0]) < 0.012) & (p[:, 1] < p[:, 1].mean())
+                     & (p[:, 2] > z0 + 0.78 * h) & (p[:, 2] < z0 + 0.86 * h))[0]
+    return p[sel[np.argmax(p[sel, 1])]]
+
+
+def breast_blend(z: np.ndarray, z_fold: float) -> np.ndarray:
+    """The breast's blend radius (m) at height ``z``: wide above the nipple, tight below it."""
+    t = np.clip((z - z_fold + 0.02) / 0.04, 0.0, 1.0)
+    t = t * t * (3.0 - 2.0 * t)
+    return BREAST_BLEND[1] + t * (BREAST_BLEND[0] - BREAST_BLEND[1])
+
+
+def ellipsoid_distance(q: np.ndarray, c: np.ndarray, r: np.ndarray, r_up: float | None = None) -> np.ndarray:
+    """Approximate signed distance to an axis-aligned ellipsoid (exact on its surface). With ``r_up`` it is a
+    breast: below the centre a half ellipsoid, above it a pole whose side profile runs straight from the top of
+    the base (``r_up`` over the centre) to the front, as a superellipse of power ``BREAST_UPPER_POWER`` (a power
+    near 1 is straight, Mallucci & Branford 2012; above 1 it still meets the lower pole without a crease), round
+    across (X)."""
+    loc = q - c
+    k0 = np.linalg.norm(loc / r, axis=1)
+    k1 = np.maximum(np.linalg.norm(loc / (r * r), axis=1), 1e-12)
+    d = k0 * (k0 - 1.0) / k1
+    if r_up is None:
+        return d
+    # one formula for both poles (the same off-surface values on both sides of the nipple line, so the blends
+    # meet without a crease): k = 1 on the surface, distance ~ (k - 1) times the projection
+    up = loc[:, 2] > 0.0
+    n = np.where(up, BREAST_UPPER_POWER, 2.0)
+    rz = np.where(up, r_up, r[2])
+    s = ((np.abs(loc[:, 1]) / r[1]) ** n + (np.abs(loc[:, 2]) / rz) ** n) ** (1.0 / n)
+    return (np.sqrt((loc[:, 0] / r[0]) ** 2 + s * s) - 1.0) * float(r[1])
+
+
+def smooth_union(a: np.ndarray, b: np.ndarray, k) -> np.ndarray:
+    h = np.clip(0.5 + 0.5 * (b - a) / k, 0.0, 1.0)
+    return b + (a - b) * h - k * h * (1.0 - h)
+
+
+def breast_push(p: np.ndarray, f: np.ndarray, projection: float | None = None) -> np.ndarray:
+    """The move (m) that puts a rest skin's points on its surface joined with the breasts: each point goes out
+    along its smoothed normal to where the join's distance is zero (the chest's distance taken as the distance
+    along the normal)."""
+    nb = _ring_average(f, len(p))
+    n = _normals(p, f)
+    for _ in range(4):
+        n = nb @ n
+    n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-12
+    shapes = breast_shapes(p, projection=projection)
+    near = np.nonzero(np.min([np.linalg.norm(p - s["chest"], axis=1) for s in shapes], axis=0) < 0.2)[0]
+    q, nq = p[near], n[near]
+    lo, hi = np.zeros(len(q)), np.full(len(q), 0.15)
+    for _ in range(26):
+        t = 0.5 * (lo + hi)
+        x = q + t[:, None] * nq
+        g = t.copy()
+        for s in shapes:
+            g = smooth_union(g, ellipsoid_distance(x, s["c"], s["r"], s["r_up"]), breast_blend(x[:, 2], s["z_fold"]))
+        # g < 0: still inside the joined surface, keep going out
+        lo, hi = np.where(g < 0.0, t, lo), np.where(g < 0.0, hi, t)
+    u = np.zeros_like(p)
+    u[near] = 0.5 * (lo + hi)[:, None] * nq
+    return u
+
+
+@cache
+def _lod4_faces() -> np.ndarray:
+    from ..full_body import mhr_neutral
+
+    return np.asarray(mhr_neutral()[1].face_indices, np.int64).reshape(-1, 3)
+
+
+def _normals(p: np.ndarray, f: np.ndarray) -> np.ndarray:
+    n = np.zeros_like(p)
+    fn = np.cross(p[f[:, 1]] - p[f[:, 0]], p[f[:, 2]] - p[f[:, 0]])
+    for k in range(3):
+        np.add.at(n, f[:, k], fn)
+    n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-12
+    return -n if np.mean(np.sum(n * (p - p.mean(0)), 1)) < 0 else n
+
+
+def _ring_average(f: np.ndarray, count: int):
+    """Row-normalised vertex adjacency of a triangle mesh (sparse): `nb @ u` averages u over each vertex's ring."""
+    import scipy.sparse as sp
+
+    i = np.concatenate([f[:, 0], f[:, 1], f[:, 2], f[:, 1], f[:, 2], f[:, 0]])
+    j = np.concatenate([f[:, 1], f[:, 2], f[:, 0], f[:, 0], f[:, 1], f[:, 2]])
+    m = sp.csr_matrix((np.ones(len(i)), (i, j)), shape=(count, count))
+    m.data[:] = 1.0
+    return sp.diags(1.0 / np.maximum(np.asarray(m.sum(1)).ravel(), 1.0)) @ m
 
 
 def mesh_volume(points: np.ndarray, faces: np.ndarray) -> float:
@@ -493,7 +650,7 @@ def _reg_measures(sk, J, st: float, sex: float, keys: list[str]) -> np.ndarray:
 
 
 def base_points(sex: float, lod: int = 4, coeffs: np.ndarray | None = None, form: bool = True) -> np.ndarray:
-    """MHR's rest body at a sex's identity (package frame, feet on Z = 0), LOD 4 or 1, with the adult breast form
+    """MHR's rest body at a sex's identity (package frame, feet on Z = 0), LOD 4 or 1, with the adult breast
     (``breast_form``) fading out with sex."""
     d = mhr_shape()
     c = identity(sex) if coeffs is None else np.asarray(coeffs, np.float64)
@@ -506,7 +663,7 @@ def base_points(sex: float, lod: int = 4, coeffs: np.ndarray | None = None, form
     return p
 
 
-def base_body(sex: float, lod: int = 4, coeffs: np.ndarray | None = None):
+def base_body(sex: float, lod: int = 4, coeffs: np.ndarray | None = None, form: bool = True):
     from ..full_body import mhr_neutral
     from ..package import Body
 
@@ -518,7 +675,7 @@ def base_body(sex: float, lod: int = 4, coeffs: np.ndarray | None = None):
         f = d["lod1_faces"].astype(np.int64)
         fc, fi = np.full(len(f), 3), f.ravel()
         ji, jw = d["lod1_joint_indices"].astype(np.int64), d["lod1_joint_weights"].astype(np.float64)
-    return Body(points=base_points(sex, lod, coeffs), face_counts=fc, face_indices=fi, joint_indices=ji,
+    return Body(points=base_points(sex, lod, coeffs, form), face_counts=fc, face_indices=fi, joint_indices=ji,
                 joint_weights=jw)
 
 
@@ -542,7 +699,8 @@ def dense_points(gs, skin_points: np.ndarray, sex: float | None = None) -> np.nd
     sx = gs.sex if sex is None else sex
     b4, _j = carried_skin(gs, sx)
     d4 = np.asarray(skin_points, np.float64) - b4.points
-    c1 = np.asarray(grown_skin(gs, base_body(sx, 1, member_identity(gs, sx))).points)
+    # the breasts are field shapes in the skin field (``breast_shapes``): the dense skin is the chest under them
+    c1 = np.asarray(grown_skin(gs, base_body(sx, 1, member_identity(gs, sx), form=False)).points)
     # closest LOD 4 triangle by its nearest vertices' faces: barycentric weights on the triangle plane
     tri = b4.faces
     cen = b4.points[tri].mean(1)
