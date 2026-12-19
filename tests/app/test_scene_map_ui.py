@@ -204,3 +204,19 @@ def test_minimap_shares_the_slice_and_keeps_clear_of_a_drawer_opened_later(app, 
     pump(app, 0.8)
     lens = win.stage.slots().get("Lens")
     assert lens is not None and not lens.intersects(mm.geometry()), (lens, mm.geometry())
+
+
+def test_the_selections_edit_box_keeps_clear_of_the_minimap(app, win):
+    """Owner shots 2026-12-19: the selected object's edit box sat on top of the minimap."""
+    win.toggle_scene_map(False)
+    win.toggle_drawer("Lens", False)
+    win.toggle_minimap(True)
+    win.select("Pod")
+    pump(app, 0.8)
+    mm, box = win.minimap, win.sel_layer.box
+    assert mm.isVisible() and box.isVisible()
+    at = box.mapTo(win, box.rect().topLeft())
+    mine = mm.mapTo(win, mm.rect().topLeft())
+    from PySide6.QtCore import QRect
+
+    assert not QRect(at, box.size()).intersects(QRect(mine, mm.size())), (at, box.size(), mine, mm.size())

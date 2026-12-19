@@ -89,6 +89,88 @@ def test_brick_points_come_from_occupied_bricks():
     assert len(few) == 1
 
 
+def _person(n=600, seed=0):
+    """Points over a T-posed person 1.75 m tall: trunk, head, two arms, two legs."""
+    r = np.random.default_rng(seed)
+    parts = [((-.2, -.1, .9), (.2, .1, 1.5)), ((-.1, -.1, 1.5), (.1, .1, 1.75)), ((-.9, -.05, 1.35), (-.2, .05, 1.45)),
+             ((.2, -.05, 1.35), (.9, .05, 1.45)), ((-.18, -.08, 0), (-.04, .08, .9)), ((.04, -.08, 0), (.18, .08, .9))]
+    return np.vstack([r.uniform(lo, hi, (n, 3)) for lo, hi in parts])
+
+
+def _inside(pts, boxes, tol=1e-9):
+    return np.any([np.all((pts >= c.min(0) - tol) & (pts <= c.max(0) + tol), axis=1) for c in boxes], axis=0)
+
+
+def test_shape_boxes_follow_a_person_not_one_big_box():
+    """Owner 2026-12-19: one box per object makes things hard to tell apart; a rough shape, not the full mesh."""
+    pts = _person()
+    boxes = SM.shape_boxes(pts)
+    assert boxes is not None and 4 <= len(boxes) <= SM.MAX_SHAPE_BOXES
+    assert _inside(pts, boxes).all()  # every point is covered
+    vol = lambda c: float(np.prod(np.ptp(c, 0)))  # noqa: E731
+    whole = vol(SM.box(pts.min(0), pts.max(0)))
+    assert sum(vol(c) for c in boxes) < 0.4 * whole  # the empty space round arms and legs is gone
+    # the space under an arm, beside the legs, is empty on the map
+    assert not _inside(np.array([[0.6, 0.0, 0.5], [-0.6, 0.0, 0.5]]), boxes).any()
+
+
+def test_shape_boxes_leave_a_plain_box_as_one_box():
+    r = np.random.default_rng(1)
+    assert SM.shape_boxes(r.uniform((0, 0, 0), (1, 2, 3), (2000, 3))) is None
+    assert SM.shape_boxes(np.zeros((5, 3))) is None  # too few points to say
+
+
+def test_mesh_objects_and_shown_characters_get_shape_boxes():
+    from orrunfx.scene.scene import MeshCollider, Scene
+
+    s = Scene()
+    pts = _person()
+    s.mesh_colliders.append(MeshCollider("statue", points=tuple(map(tuple, pts)), triangles=((0, 1, 2),),
+                                         position=(10, 0, 0)))
+    s.mesh_colliders.append(MeshCollider("moved", points=tuple(map(tuple, pts)), triangles=((0, 1, 2),)))
+    got = {p.name: p for p in SM.proxies(s, shown={"moved": SM.box((50, 50, 0), (51, 51, 2))})}
+    statue = got["statue"]
+    assert statue.parts and len(statue.boxes) >= 4 and statue.as_dict()["shape_boxes"] == len(statue.parts)
+    assert _inside(pts[::7] + (10, 0, 0), statue.boxes).all()
+    assert got["moved"].parts is None  # its start-pose points are not where the shot has it: just its box
+    posed = {p.name: p for p in SM.proxies(s, shown={"moved": SM.box((50, 50, 0), (51, 51, 2))},
+                                           shapes={"moved": pts + (50, 50, 0)})}["moved"]
+    assert posed.parts and _inside(pts[::7] + (50, 50, 0), posed.boxes).all()
+
+
+def test_pick_misses_the_empty_space_inside_an_objects_box():
+    pts = _person()
+    item = SM.Proxy("guy", "character", SM.box(pts.min(0), pts.max(0)), parts=SM.shape_boxes(pts))
+    cam = SM.MapCamera("side")  # looking along +y at the person's front
+    cam.fit(item.lo, item.hi, 800, 600)
+    (chest,), _ = cam.project([[0.0, 0.0, 1.2]], 800, 600)
+    (under_arm,), _ = cam.project([[0.6, 0.0, 0.5]], 800, 600)
+    assert SM.pick(cam, [item], *chest, 800, 600) == "guy"
+    assert SM.pick(cam, [item], *under_arm, 800, 600) is None
+
+
+def test_brick_objects_get_a_shape_round_their_bricks():
+    class Gen:  # an L of bricks
+        origin, cell, levels = np.zeros(3), 0.125, 1
+
+        def level(self, lv):
+            a = [[x, 0, z] for x in range(12) for z in range(2)] + [[0, 0, z] for z in range(2, 12)]
+            return (np.array(a),)
+
+    class S:
+        bricks = [{"name": "L"}]
+
+        def objects(self):
+            return []
+
+    (p,) = SM.proxies(S(), brick_gen=lambda n: Gen())
+    assert p.points is not None and p.parts and len(p.parts) >= 2
+    assert _inside(p.points, p.boxes).all()
+    side = 8 * 0.125
+    for c in p.parts:  # each box reaches half a brick past the centres it holds
+        assert np.all(np.ptp(c, 0) >= side - 1e-9)
+
+
 # -- Find filters and the slice -----------------------------------------------------------------------------------
 def test_query_grammar():
     q = SM.parse_query("tower type:debris near:Pod,20 above:5 below:80m")

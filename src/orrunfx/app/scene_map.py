@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..render import scene_map_draw as D
+from . import theme
 from ..scene import scene_map as SM
 
 POLL_MS = 200
@@ -85,9 +86,9 @@ class MapCanvas(QWidget):
         self._press = None
         self._last = None
         self.setMouseTracking(True)
-        self.setFocusPolicy(Qt.ClickFocus)
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setMinimumSize(120, 90)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
     # -- data ------------------------------------------------------------------------------------------------
     @property
@@ -118,9 +119,12 @@ class MapCanvas(QWidget):
     def fit(self) -> None:
         b = SM.bounds(self.shown or self.items)
         shot = self.source.shot()
-        if b is None and shot is None:
+        if b is not None:
+            lo, hi = b
+        elif shot is not None:
+            lo, hi = shot["eye"], shot["eye"]
+        else:
             return
-        lo, hi = b if b is not None else (shot["eye"], shot["eye"])
         if shot is not None:
             lo, hi = np.minimum(lo, shot["eye"]), np.maximum(hi, shot["eye"])
             if self.compact and float(np.max((hi - lo)[:2])) > MINIMAP_SPAN:  # a big set: the area round the camera
@@ -134,16 +138,18 @@ class MapCanvas(QWidget):
         p = QPainter(self)
         w, h = self.width(), self.height()
         n = len(self.items)
-        title = f"{n:,} objects" if not self.compact else None
-        if self.matched is not None and not self.compact:
-            title += f" · {len(self.matched):,} found"
+        title = None
+        if not self.compact:
+            title = f"{n:,} objects"
+            if self.matched is not None:
+                title += f" · {len(self.matched):,} found"
         opt = D.MapDraw(selected=self.source.selected(), hover=self.hover, matched=self.matched,
                         shot=self.source.shot(), slice=self.slice, ground=self.source.ground(), title=title,
                         compact=self.compact, grid=True)
         self.last_stats = D.draw_map(p, w, h, self.cam, self.shown, opt)
         if not self.items:
             p.setPen(QColor(D.TEXT_DIM))
-            p.drawText(QRectF(0, 0, w, h), Qt.AlignCenter, "Nothing in the scene yet" if not self.compact else "")
+            p.drawText(QRectF(0, 0, w, h), Qt.AlignmentFlag.AlignCenter, "Nothing in the scene yet" if not self.compact else "")
         if self.peek:
             self._draw_peek(p, w, h, opt)
         p.end()
@@ -164,7 +170,7 @@ class MapCanvas(QWidget):
         if shot is None:
             p.fillRect(QRectF(0, 0, r.width(), r.height()), QColor(D.BG))
             p.setPen(QColor(D.TEXT_DIM))
-            p.drawText(QRectF(0, 0, r.width(), r.height()), Qt.AlignCenter, "No shot camera")
+            p.drawText(QRectF(0, 0, r.width(), r.height()), Qt.AlignmentFlag.AlignCenter, "No shot camera")
         else:
             cam = D.PerspCamera(shot["eye"], shot["target"], shot["fov"])
             D.draw_map(p, int(r.width()), int(r.height()), cam, self.shown,
@@ -172,7 +178,7 @@ class MapCanvas(QWidget):
                                  title="Peek · shot camera", hover=None))
         p.restore()
         p.setPen(QPen(QColor(D.SHOT), 1.2))
-        p.setBrush(Qt.NoBrush)
+        p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRect(r)
 
     # -- mouse and keys --------------------------------------------------------------------------------------
@@ -191,7 +197,7 @@ class MapCanvas(QWidget):
             return
         d = pos - self._last
         self._last = pos
-        pan = (self._button != Qt.LeftButton or e.modifiers() & Qt.ShiftModifier or self.cam.view != "3d")
+        pan = (self._button != Qt.MouseButton.LeftButton or e.modifiers() & Qt.KeyboardModifier.ShiftModifier or self.cam.view != "3d")
         if pan:
             self.cam.pan(d.x(), d.y())  # Plan and Side: drag moves the map; 3D: Shift or the other buttons
         else:
@@ -203,7 +209,7 @@ class MapCanvas(QWidget):
             return
         moved = (e.position() - self._press).manhattanLength() > CLICK_SLOP
         self._press = None
-        if not moved and e.button() == Qt.LeftButton:
+        if not moved and e.button() == Qt.MouseButton.LeftButton:
             pos = e.position()
             if self.peek and self.peek_rect().contains(pos):
                 return
@@ -224,7 +230,7 @@ class MapCanvas(QWidget):
     on_key: Callable[[int], bool] | None = None  # F, P and Home, handled by the panel round it
 
     def keyPressEvent(self, e):
-        if self.on_key is not None and not e.modifiers() & (Qt.ControlModifier | Qt.AltModifier) and self.on_key(e.key()):
+        if self.on_key is not None and not e.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier) and self.on_key(e.key()):
             e.accept()
             return
         super().keyPressEvent(e)
@@ -291,14 +297,14 @@ class RangeSlider(QWidget):
 
     def paintEvent(self, _e):
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
         y = self.height() / 2
-        p.setPen(QPen(QColor("#2a323d"), 3, Qt.SolidLine, Qt.RoundCap))
+        p.setPen(QPen(QColor(theme.TOKENS["bg.track"]), 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         p.drawLine(QPointF(8, y), QPointF(self.width() - 8, y))
-        p.setPen(QPen(QColor(D.CYAN), 3, Qt.SolidLine, Qt.RoundCap))
+        p.setPen(QPen(QColor(D.CYAN), 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         p.drawLine(QPointF(self._x(self.lo), y), QPointF(self._x(self.hi), y))
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor("#e6edf3"))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(QColor(theme.TOKENS["text.value"]))
         for v in (self.lo, self.hi):
             p.drawEllipse(QPointF(self._x(v), y), 6, 6)
         p.end()
@@ -326,7 +332,7 @@ def _text_button(text: str, tip: str, checkable: bool = False) -> QPushButton:
     b.setToolTip(tip)
     b.setCheckable(checkable)
     b.setObjectName("mapButton")
-    b.setFocusPolicy(Qt.NoFocus)
+    b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
     return b
 
 
@@ -344,8 +350,8 @@ class MapPanel(QWidget):
         self.source = source
         self._sig = self._lk = None
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(8, 6, 8, 6)
-        lay.setSpacing(6)
+        lay.setContentsMargins(8, 8, 8, 8)
+        lay.setSpacing(8)
         head = QHBoxLayout()
         self.count_label = QLabel("0 objects")
         self.count_label.setObjectName("faint")
@@ -397,7 +403,7 @@ class MapPanel(QWidget):
             act.addWidget(b)
         lay.addLayout(act)
         self.legend = QLabel("  ·  ".join(f"<b>{k}</b> {v}" for k, v in LEGEND) +
-                             "<br>Boxes and brick points, never full meshes, so a whole town stays fast.")
+                             "<br>Each object is a few boxes that follow its shape, plus brick points; never full meshes, so a town stays fast.")
         self.legend.setObjectName("faint")
         self.legend.setWordWrap(True)
         lay.addWidget(self.legend)
@@ -489,11 +495,11 @@ class MapPanel(QWidget):
         super().keyPressEvent(e)
 
     def handle_key(self, key) -> bool:
-        if key == Qt.Key_F:
+        if key == Qt.Key.Key_F:
             self.fly(self.source.selected())
-        elif key == Qt.Key_P:
+        elif key == Qt.Key.Key_P:
             self.set_peek(not self.canvas.peek)
-        elif key == Qt.Key_Home:
+        elif key == Qt.Key.Key_Home:
             self.canvas.fit()
         else:
             return False
@@ -512,15 +518,15 @@ class MiniMap(QWidget):
         self.source = source
         self._sig = self._lk = None
         self.setFixedSize(self.W, self.H)
-        self.setAttribute(Qt.WA_StyledBackground, True)
-        self.setStyleSheet("#miniMap { background: #0d1016; border: 1px solid #2f3946; }")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet(f"#miniMap {{ background: {theme.TOKENS['bg.stage']}; border: 1px solid {theme.TOKENS['border.glass']}; }}")
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(1, 1, 1, 1)
+        lay.setContentsMargins(2, 2, 2, 2)
         lay.setSpacing(0)
         bar = QHBoxLayout()
-        bar.setContentsMargins(6, 2, 2, 0)
+        bar.setContentsMargins(8, 2, 2, 0)
         t = QLabel("MAP")
-        t.setStyleSheet("color: #8b98a8; font-size: 8pt; letter-spacing: 1px;")
+        t.setStyleSheet(f"color: {theme.TOKENS['text.tertiary']}; font-size: 8pt; letter-spacing: 1px;")
         bar.addWidget(t)
         bar.addStretch(1)
         self.minimap_open_btn = QToolButton()
@@ -533,7 +539,7 @@ class MiniMap(QWidget):
         self.minimap_hide_btn.clicked.connect(on_hide)
         for b in (self.minimap_open_btn, self.minimap_hide_btn):
             b.setAutoRaise(True)
-            b.setFocusPolicy(Qt.NoFocus)
+            b.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             b.setFixedSize(20, 18)
             bar.addWidget(b)
         lay.addLayout(bar)

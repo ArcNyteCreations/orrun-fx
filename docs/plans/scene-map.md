@@ -17,6 +17,11 @@ pick and fly to anything in a big set without moving the shot camera. The same m
      lo/hi, centre + size, points, keys); the app passes the shown frame's boxes (sim positions) where it has
      them. Brick objects add **brick-occupancy points** (centres of the occupied bricks at the finest level
      with at most N bricks), never meshes or splats.
+   - Rough shape (owner 2026-12-19 18:26 UTC: one box per object is too hard to read): `shape_boxes` fits up to 8
+     axis-aligned boxes round an object's points (meshes, posed characters, draped cloth, brick centres), greedily
+     cutting where most empty space goes (quantile cuts and the widest gap), then grows them over every point.
+     Drawing and picking use these boxes; a plain box stays one box. Gate: a T-posed person gets 4-8 boxes holding
+     every point at under 40% of its single box's volume, and a click under its arm picks nothing.
    - `parse_query` / `matches`: the Find filter grammar shared by the map and the Find page:
      bare words match the name, `type:<kind>` (e.g. `type:rigid_box`, `type:fluid`, short aliases),
      `near:<name>[,<metres>]` (box distance, default 10 m), `above:<m>`, `below:<m>`. Terms AND together.

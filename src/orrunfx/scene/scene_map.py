@@ -48,12 +48,19 @@ TYPE_WORDS = {
 
 @dataclass
 class Proxy:
-    """One object on the map: its name, kind, box corners (8, 3) and, for brick objects, occupied-brick centres."""
+    """One object on the map: its name, kind, box corners (8, 3), its rough shape as a few boxes (``parts``, each
+    (8, 3); None when the one box is its shape) and, for brick objects, occupied-brick centres."""
 
     name: str
     kind: str
     corners: np.ndarray
     points: np.ndarray | None = None
+    parts: list[np.ndarray] | None = None
+
+    @property
+    def boxes(self) -> list[np.ndarray]:
+        """What the map draws and picks: the shape boxes, or the one box."""
+        return self.parts if self.parts else [self.corners]
 
     @property
     def lo(self) -> np.ndarray:
@@ -69,6 +76,8 @@ class Proxy:
                "hi": [round(float(v), 4) for v in hi], "centre": [round(float(v), 4) for v in (lo + hi) / 2]}
         if self.points is not None:
             out["brick_points"] = len(self.points)
+        if self.parts:
+            out["shape_boxes"] = len(self.parts)
         return out
 
 
@@ -84,6 +93,84 @@ def oriented_box(centre, rotation, half) -> np.ndarray:
     return local @ np.asarray(rotation, float).T + np.asarray(centre, float)
 
 
+MAX_SHAPE_BOXES = 8
+SHAPE_SAMPLE = 2048
+_SHAPE_CACHE: dict = {}  # sampled points -> boxes: the map redraws often, the shapes rarely change
+
+
+def _volume(lo, hi, eps) -> float:
+    return float(np.prod(np.maximum(hi - lo, 0.0) + eps))
+
+
+def shape_boxes(points, max_boxes: int = MAX_SHAPE_BOXES, pad: float = 0.0, min_gain: float = 0.03
+                ) -> list[np.ndarray] | None:
+    """An object's rough shape as up to ``max_boxes`` axis-aligned boxes round its points (a person: trunk, head,
+    arms and legs; an L-shaped house: its two wings), or None when one box already fits it. Greedy: split the box
+    whose cut saves the most empty space, at one of a few cut places along each axis, while a cut saves at least
+    ``min_gain`` of the whole box. ``pad`` grows every box (brick centres: half a brick)."""
+    pts = np.asarray(points, float).reshape(-1, 3)
+    pts = pts[np.all(np.isfinite(pts), axis=1)]
+    if len(pts) < 16 or max_boxes < 2:
+        return None
+    key = (hash(pts.tobytes()), len(pts), max_boxes, pad, min_gain)
+    if key in _SHAPE_CACHE:
+        return _SHAPE_CACHE[key]
+    if len(_SHAPE_CACHE) > 512:
+        _SHAPE_CACHE.clear()
+    got = _SHAPE_CACHE[key] = _shape_boxes(pts, max_boxes, pad, min_gain)
+    return got
+
+
+def _shape_boxes(full, max_boxes, pad, min_gain) -> list[np.ndarray] | None:
+    pts = full
+    if len(pts) > SHAPE_SAMPLE:  # cut on a sample, then grow the boxes over every point
+        pts = pts[np.linspace(0, len(pts) - 1, SHAPE_SAMPLE).astype(int)]
+    lo, hi = pts.min(0), pts.max(0)
+    eps = max(float(np.linalg.norm(hi - lo)) * 0.02, 2 * pad, 1e-6)  # flat things still have some size
+    whole = _volume(lo, hi, eps)
+    groups = [pts]
+    while len(groups) < max_boxes:
+        best = None
+        for gi, g in enumerate(groups):
+            if len(g) < 8:
+                continue
+            glo, ghi = g.min(0), g.max(0)
+            vol = _volume(glo, ghi, eps)
+            for ax in range(3):
+                if ghi[ax] - glo[ax] < eps:
+                    continue
+                vals = np.sort(g[:, ax])
+                cuts = [vals[int(q * (len(vals) - 1))] for q in (0.2, 0.35, 0.5, 0.65, 0.8)]
+                cuts.append(vals[int(np.argmax(np.diff(vals)))])  # the widest gap: where two parts come apart
+                for cut in cuts:
+                    a, b = g[g[:, ax] <= cut], g[g[:, ax] > cut]
+                    if len(a) < 4 or len(b) < 4:
+                        continue
+                    gain = vol - _volume(a.min(0), a.max(0), eps) - _volume(b.min(0), b.max(0), eps)
+                    if best is None or gain > best[0]:
+                        best = (gain, gi, a, b)
+        if best is None or best[0] < min_gain * whole:
+            break
+        _, gi, a, b = best
+        groups[gi:gi + 1] = [a, b]
+    if len(groups) < 2:
+        return None
+    glo = np.stack([g.min(0) for g in groups])
+    ghi = np.stack([g.max(0) for g in groups])
+    if len(full) > len(pts):  # a point no box holds goes to the nearest box, which grows to hold it
+        held = np.zeros(len(full), bool)
+        for a, b in zip(glo, ghi, strict=True):
+            held |= np.all((full >= a) & (full <= b), axis=1)
+        loose = full[~held]
+        if len(loose):
+            out = np.maximum(glo[None] - loose[:, None], 0) + np.maximum(loose[:, None] - ghi[None], 0)
+            near = np.argmin((out ** 2).sum(2), axis=1)
+            for k in np.unique(near):
+                mine = loose[near == k]
+                glo[k], ghi[k] = np.minimum(glo[k], mine.min(0)), np.maximum(ghi[k], mine.max(0))
+    return [box(a - pad, b + pad) for a, b in zip(glo, ghi, strict=True)]
+
+
 def _euler(deg) -> np.ndarray:
     rx, ry, rz = (math.radians(float(v)) for v in deg)
     cx, sx, cy, sy, cz, sz = math.cos(rx), math.sin(rx), math.cos(ry), math.sin(ry), math.cos(rz), math.sin(rz)
@@ -93,14 +180,25 @@ def _euler(deg) -> np.ndarray:
     return Rz @ Ry @ Rx
 
 
+def _static_points(obj) -> np.ndarray | None:
+    """World points of an object whose data holds a point list (meshes, colliders), at its start pose."""
+    pts = getattr(obj, "points", None)
+    if pts is None or not len(pts):
+        return None
+    try:
+        p = np.asarray(pts, float).reshape(-1, 3)
+    except ValueError:
+        return None
+    return p * float(getattr(obj, "scale", None) or 1.0) + np.asarray(getattr(obj, "position", None) or (0, 0, 0), float)
+
+
 def _static_corners(obj) -> np.ndarray | None:
     """Corners from what the object's own data says (its start pose), or None when it has no place of its own."""
     g = lambda k: getattr(obj, k, None)  # noqa: E731
     if g("lo") is not None and g("hi") is not None:
         return box(g("lo"), g("hi"))
-    pts = g("points")
-    if pts:
-        p = np.asarray(pts, float) * float(g("scale") or 1.0) + np.asarray(g("position") or (0, 0, 0), float)
+    p = _static_points(obj)
+    if p is not None:
         return box(p.min(0), p.max(0))
     if g("half_extents") is not None:
         half = np.asarray(g("half_extents"), float)
@@ -116,8 +214,9 @@ def _static_corners(obj) -> np.ndarray | None:
     if g("center") is not None and g("size") is not None:
         c, s = np.asarray(g("center"), float), np.asarray(g("size"), float)
         return box(c - s / 2, c + s / 2)
-    if g("size") is not None and g("position") is not None:  # a metal sheet: size across, thickness through
-        w, d = g("size")
+    size = g("size")
+    if size is not None and g("position") is not None:  # a metal sheet: size across, thickness through
+        w, d = size
         half = np.array([w / 2, d / 2, max(float(g("thickness") or 0.0), 1e-3) / 2])
         return oriented_box(g("position"), _euler(g("rotation") or (0, 0, 0)), half)
     if g("start") is not None and g("end") is not None and not isinstance(g("start"), float | int):  # a strap
@@ -167,16 +266,20 @@ def brick_points(gen, limit: int = MAX_BRICK_POINTS) -> tuple[np.ndarray, np.nda
     return pts, box(pts.min(0) - side / 2, pts.max(0) + side / 2)
 
 
-def proxies(scene, shown: dict[str, np.ndarray] | None = None, brick_gen=None, hidden=()) -> list[Proxy]:
+def proxies(scene, shown: dict[str, np.ndarray] | None = None, brick_gen=None, hidden=(),
+            shapes: dict[str, np.ndarray] | None = None) -> list[Proxy]:
     """One proxy per object of ``scene`` (every kind it holds) and per brick object.
 
     shown: name -> corners (8, 3) where the shown frame has the object somewhere else than its data says (the
     app's simulated bodies, posed characters, draped cloth). brick_gen: name -> the brick object's generation
-    (``Engine.brick_gen``); without it a brick object has no proxy. Objects with no place yet are left out.
+    (``Engine.brick_gen``); without it a brick object has no proxy. shapes: name -> world points as the shot
+    shows the object (a posed character's mesh, draped cloth), for its rough shape. Objects with no place yet are
+    left out.
     """
     from ..core.commands import _kind_of
 
     shown = shown or {}
+    shapes = shapes or {}
     out: list[Proxy] = []
     for obj in scene.objects():
         if obj.name in hidden:
@@ -186,9 +289,12 @@ def proxies(scene, shown: dict[str, np.ndarray] | None = None, brick_gen=None, h
         except StopIteration:
             kind = type(obj).__name__.lower()
         c = shown.get(obj.name)
+        pts = shapes.get(obj.name)
+        if pts is None and c is None:
+            pts = _static_points(obj)  # a moved body's start-pose points would be in the wrong place
         c = np.asarray(c, float) if c is not None else _static_corners(obj)
         if c is not None and np.all(np.isfinite(c)):
-            out.append(Proxy(obj.name, kind, c))
+            out.append(Proxy(obj.name, kind, c, parts=shape_boxes(pts) if pts is not None else None))
     for b in getattr(scene, "bricks", None) or []:
         name = b.get("name", "")
         if name in hidden or brick_gen is None:
@@ -198,8 +304,15 @@ def proxies(scene, shown: dict[str, np.ndarray] | None = None, brick_gen=None, h
         except Exception:  # noqa: BLE001 - a store that is not loaded is simply not on the map
             got = None
         if got is not None:
-            out.append(Proxy(name, "brick", got[1], got[0]))
+            side = float(np.ptp(got[1], 0).min()) if len(got[0]) < 2 else _brick_side(got)
+            out.append(Proxy(name, "brick", got[1], got[0], parts=shape_boxes(got[0], pad=side / 2)))
     return out
+
+
+def _brick_side(got) -> float:
+    """The brick size behind brick_points' answer: its box is the centres' box grown by half a brick."""
+    pts, corners = got
+    return float(np.max(corners.max(0) - pts.max(0)) * 2)
 
 
 def bounds(items: list[Proxy]) -> tuple[np.ndarray, np.ndarray] | None:
@@ -397,9 +510,10 @@ def pick(cam: MapCamera, items: list[Proxy], x: float, y: float, w: int, h: int,
     pad = pad_px / cam.scale
     best = None
     for p in items:
-        t = _ray_aabb(o, d, p.lo - pad, p.hi + pad)
-        if t is None:
+        hits = [t for c in p.boxes if (t := _ray_aabb(o, d, c.min(0) - pad, c.max(0) + pad)) is not None]
+        if not hits:
             continue
+        t = min(hits)
         key = (p.kind in VOLUME_KINDS, t)
         if best is None or key < best[0]:
             best = (key, p.name)

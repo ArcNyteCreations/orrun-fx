@@ -22,6 +22,7 @@ from PySide6.QtCore import (
     QEvent,
     QObject,
     QPoint,
+    QRect,
     QSettings,
     QSize,
     Qt,
@@ -1466,27 +1467,37 @@ class MainWindow(QMainWindow):
 
     def _map_proxies(self) -> list:
         """Every object as the shot shows it now: simulated bodies where the frame has them, posed characters and
-        draped cloth by their bounds, the rest from their data; brick objects with their brick points."""
+        draped cloth by their bounds and rough shape, the rest from their data; brick objects with their brick
+        points."""
+        import numpy as np
+
         from ..scene import scene_map as SM
         from .picking import object_boxes
 
         vp = self.viewport
         scene = self.engine.scene
-        shown = {}
+        shown, shapes = {}, {}
         try:
             for n, c, R, half in object_boxes(scene, vp.snapshot, vp.hidden):
                 shown[n] = SM.oriented_box(c, R, half)
-            for n in [*vp.characters(), *vp.cloth()]:
+            chars, cloth = vp.characters(), vp.cloth()
+            for n in [*chars, *cloth]:
                 c = vp.object_corners(n)
                 if c is not None:
                     shown[n] = c
+            for n, ch in chars.items():  # posed characters and draped cloth: their rough shape as shown
+                if ch.get("mesh") and len(ch["mesh"]["points"]):
+                    shapes[n] = np.asarray(ch["mesh"]["points"], float)
+            for n, cl in cloth.items():
+                if len(cl["points"]):
+                    shapes[n] = np.asarray(cl["points"], float)
         except Exception:  # noqa: BLE001 - the objects' own data is still a map
             pass
 
         def gen(name):
             return self.engine.brick_gen(name)
 
-        return SM.proxies(scene, shown, brick_gen=gen, hidden=vp.hidden)
+        return SM.proxies(scene, shown, brick_gen=gen, hidden=vp.hidden, shapes=shapes)
 
     def _map_shot(self):
         from ..scene import scene_map as SM
@@ -1548,6 +1559,7 @@ class MainWindow(QMainWindow):
             self.minimap.raise_()
         else:
             self.minimap.hide()
+        self.viewport.update()  # the edit box moves out of the minimap's way (_floating_parts)
 
     def _place_minimap(self) -> None:
         """Top right of the free shot: under the toolbar arm, left of the view-mode leg and an open right drawer."""
@@ -7317,11 +7329,16 @@ class MainWindow(QMainWindow):
             self.notice(f"Hid {name}. Alt+H shows everything", 4000)
 
     def _floating_parts(self) -> list:
-        """What else floats over the shot that the edit box keeps clear of: the tool shelf and the handle bar."""
+        """What else floats over the shot that the edit box keeps clear of: the tool shelf, the handle bar and the
+        minimap."""
         out = []
         for w in (getattr(self, "shelf", None), getattr(self, "handle_bar", None)):
             if w is not None and w.isVisible() and w.parent() is self.viewport:
                 out.append(w.geometry().adjusted(-8, -8, 8, 8))
+        m = getattr(self, "minimap", None)
+        if m is not None and m.isVisible():
+            at = self.viewport.mapFromGlobal(m.mapToGlobal(QPoint(0, 0)))
+            out.append(QRect(at, m.size()).adjusted(-8, -8, 8, 8))
         return out
 
     def _stage_focus_changed(self, _old, new) -> None:

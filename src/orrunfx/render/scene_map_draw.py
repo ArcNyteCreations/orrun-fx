@@ -136,7 +136,7 @@ def _dashed(p, pts, colour: str, closed: bool = True, width: float = 1.2) -> Non
     from PySide6.QtGui import QPen
 
     pen = QPen(_qcolor(colour), width)
-    pen.setStyle(Qt.DashLine)
+    pen.setStyle(Qt.PenStyle.DashLine)
     p.setPen(pen)
     q = [QPointF(float(a), float(b)) for a, b in pts]
     for i in range(len(q) - (0 if closed else 1)):
@@ -171,8 +171,9 @@ def draw_map(p, w: int, h: int, cam, items: list[SM.Proxy], opt: MapDraw | None 
             _dashed(p, cam.project(rect, w, h)[0], CYAN)
     by_name = {q.name: q for q in items}
     if items:
-        C = np.stack([q.corners for q in items])  # (N, 8, 3)
-        n = len(items)
+        own = [i for i, q in enumerate(items) for _ in q.boxes]  # each shape box's object
+        C = np.stack([c for q in items for c in q.boxes])  # (N, 8, 3): every object's shape boxes
+        n = len(C)
         xy, depth = cam.project(C.reshape(-1, 3), w, h)
         xy, depth = xy.reshape(n, 8, 2), depth.reshape(n, 8)
         centre = C.mean(1)
@@ -193,6 +194,7 @@ def draw_map(p, w: int, h: int, cam, items: list[SM.Proxy], opt: MapDraw | None 
         tiny = (ext.max(1) < 2.0)
         onscreen = (xy[..., 0].max(1) >= 0) & (xy[..., 0].min(1) <= w) & (xy[..., 1].max(1) >= 0) & \
                    (xy[..., 1].min(1) <= h) & infront
+        last = {own[u]: u for u in order if onscreen[u]}  # an object's dots go on after its nearest box
         cols = {}
         for key in ("n", "d", "s", "m"):
             top, sa, sb, edge = {"n": (TOP, SIDE_A, SIDE_B, EDGE), "d": (DIM_TOP, DIM_SIDE, DIM_SIDE, DIM_EDGE),
@@ -200,41 +202,38 @@ def draw_map(p, w: int, h: int, cam, items: list[SM.Proxy], opt: MapDraw | None 
             cols[key] = (QBrush(_qcolor(top)), QBrush(_qcolor(sa)), QBrush(_qcolor(sb)),
                          QPen(_qcolor(edge), 1.0 if key == "n" or key == "d" else 1.6))
         dot_pen = QPen(_qcolor(POINT), 1.6)
-        for i in order:
-            if not onscreen[i]:
+        drawn = set()
+        for u in order:
+            if not onscreen[u]:
                 continue
+            i = own[u]
             q = items[i]
+            drawn.add(i)
             key = "s" if q.name == opt.selected else ("n" if opt.matched is None else
                                                      "m" if q.name in opt.matched else "d")
             top_b, sa_b, sb_b, edge_pen = cols[key]
-            if q.points is not None and len(q.points) and key != "s":
+            if tiny[u] and key not in ("s", "m"):
+                p.setPen(QPen(top_b.color(), 2))
+                p.drawPoint(QPointF(*xy[u].mean(0)))
+            else:
+                p.setPen(edge_pen)
+                for k in np.nonzero(seen[u])[0]:
+                    p.setBrush(top_b if lit[u, k] > 0.5 else (sa_b if side_a[u, k] else sb_b))
+                    p.drawPolygon(QPolygonF([QPointF(*xy[u, j]) for j in _FACES[k]]))
+            if q.points is not None and len(q.points) and key != "s" and last.get(i) == u:
                 pxy, pz = cam.project(q.points, w, h)
                 ok = pz > 1e-3 if persp else np.ones(len(pz), bool)
                 p.setPen(dot_pen if key == "n" else QPen(_qcolor(DIM_TOP if key == "d" else FOUND_TOP), 1.6))
                 p.drawPoints(QPolygonF([QPointF(float(a), float(c)) for a, c in pxy[ok]]))
                 stats["dots"] += int(ok.sum())
-                p.setPen(QPen(_qcolor(DIM_EDGE if key == "d" else EDGE), 1))
-                p.setBrush(Qt.NoBrush)
-                for k in np.nonzero(seen[i])[0]:  # a light outline of the store's box only
-                    p.drawPolygon(QPolygonF([QPointF(*xy[i, j]) for j in _FACES[k]]))
-                stats["drawn"] += 1
-                continue
-            if tiny[i] and key not in ("s", "m"):
-                p.setPen(QPen(top_b.color(), 2))
-                p.drawPoint(QPointF(*xy[i].mean(0)))
-                stats["drawn"] += 1
-                continue
-            p.setPen(edge_pen)
-            for k in np.nonzero(seen[i])[0]:
-                p.setBrush(top_b if lit[i, k] > 0.5 else (sa_b if side_a[i, k] else sb_b))
-                p.drawPolygon(QPolygonF([QPointF(*xy[i, j]) for j in _FACES[k]]))
-            stats["drawn"] += 1
+        stats["drawn"] = len(drawn)
         if opt.hover and opt.hover in by_name and opt.hover != opt.selected:
             j = items.index(by_name[opt.hover])
             p.setPen(QPen(_qcolor(HOVER_EDGE), 1.4))
-            p.setBrush(Qt.NoBrush)
-            for k in np.nonzero(seen[j])[0]:
-                p.drawPolygon(QPolygonF([QPointF(*xy[j, m]) for m in _FACES[k]]))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            for u in (u for u in range(n) if own[u] == j):
+                for k in np.nonzero(seen[u])[0]:
+                    p.drawPolygon(QPolygonF([QPointF(*xy[u, m]) for m in _FACES[k]]))
     # the shot camera and its frustum
     if opt.shot is not None and not persp:
         apex, far = SM.shot_frustum(opt.shot["eye"], opt.shot["target"], opt.shot["fov"], opt.shot["aspect"],
@@ -246,11 +245,11 @@ def draw_map(p, w: int, h: int, cam, items: list[SM.Proxy], opt: MapDraw | None 
         for k in range(1, 5):
             p.drawLine(a, QPointF(*pts[k]))
         pen = QPen(_qcolor(SHOT), 0.8)
-        pen.setStyle(Qt.DotLine)
+        pen.setStyle(Qt.PenStyle.DotLine)
         p.setPen(pen)
         for k in range(4):
             p.drawLine(QPointF(*pts[1 + k]), QPointF(*pts[1 + (k + 1) % 4]))
-        p.setPen(Qt.NoPen)
+        p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(_qcolor(SHOT))
         p.drawEllipse(a, 4.5, 4.5)
         if opt.labels and not opt.compact:
@@ -302,7 +301,7 @@ def draw_map(p, w: int, h: int, cam, items: list[SM.Proxy], opt: MapDraw | None 
         f.setPointSizeF(8 if opt.compact else 9)
         p.setFont(f)
         p.setPen(_qcolor(TEXT_DIM))
-        p.drawText(QRectF(8, 4, w - 16, 18), Qt.AlignLeft | Qt.AlignVCenter, opt.title)
+        p.drawText(QRectF(8, 4, w - 16, 18), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, opt.title)
     p.restore()
     return stats
 
@@ -329,7 +328,7 @@ def render_png(items: list[SM.Proxy], cam, width: int, height: int, path, opt: M
     from . import preview
 
     preview.ensure_qt()
-    img = QImage(width, height, QImage.Format_RGB32)
+    img = QImage(width, height, QImage.Format.Format_RGB32)
     p = QPainter(img)
     try:
         stats = draw_map(p, width, height, cam, items, opt)
