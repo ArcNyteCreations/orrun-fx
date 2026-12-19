@@ -374,7 +374,8 @@ def _male(out: SexShapes, sex, t, curve, cn, crotch) -> None:
     ax = _frame(hang)
     for sgn, side in ((1.0, "l"), (-1.0, "r")):
         drop = modelled("left_testis_lower") if side == "l" else 0.0
-        c = root + down * (SAC_DROP + drop) + back * (0.2 * r + 0.4 * wl * a) + np.array([sgn * 0.95 * wl * a, 0.0, 0.0])
+        side_x = np.array([sgn * 0.95 * wl * a, 0.0, 0.0])
+        c = root + down * (SAC_DROP + drop) + back * (0.2 * r + 0.4 * wl * a) + side_x
         out.landmarks[f"testis_{side}"] = c
         out.shapes.append(Shape("ellipsoid", {"c": c, "axes": ax, "r": [wl * a + wall, wl * a + wall, a + wall]},
                                 k=0.012, name=f"scrotum_{side}"))
