@@ -390,11 +390,65 @@ def mhr_shape() -> dict[str, np.ndarray]:
         return {k: z[k] for k in z.files if k != "license"}
 
 
+IDENTITY_BOUND = 3.0  # identity coefficients stay inside the scan space's well-sampled range
+
+
 def identity(sex: float) -> np.ndarray:
     """MHR body identity coefficients (45) for a sex: the average woman's and man's anchors, blended."""
     d = mhr_shape()
     s = float(np.clip(sex, 0.0, 1.0))
     return (1.0 - s) * d["anchor_woman"].astype(np.float64) + s * d["anchor_man"].astype(np.float64)
+
+
+def member_identity(gs, sex: float | None = None) -> np.ndarray:
+    """A member's identity: the sex's anchor plus one step of the shape regression on what its own girth and chest
+    measures still miss on the anchor body carried onto its skeleton. A heavier or broader member so starts from
+    the real-scan body that has those girths (fat and build where the scans put them); the tissue layer only
+    corrects what is left."""
+    from . import skeleton as G
+
+    d = mhr_shape()
+    sx = gs.sex if sex is None else sex
+    s = float(np.clip(sx, 0.0, 1.0))
+    c = identity(s)
+    if "reg_keys" not in d:
+        return c
+    keys = [str(k) for k in d["reg_keys"]]
+    names = G.measure_names()
+    _mean, sd = G.mean_sd(s)
+    scale = np.array([sd[names.index(k)] for k in keys])
+    miss = (_anchor_miss(gs, s, c, keys) - _average_miss(s)) / scale
+    reg = (1.0 - s) * d["reg_woman"].astype(np.float64) + s * d["reg_man"].astype(np.float64)
+    return np.clip(c + reg @ miss, -IDENTITY_BOUND, IDENTITY_BOUND)
+
+
+def _anchor_miss(gs, s: float, c: np.ndarray, keys: list[str]) -> np.ndarray:
+    """What the anchor body carried onto a member's skeleton misses of its own regression measures (m)."""
+    from ..full_body import grown_skin
+
+    sk = Skin.from_body(grown_skin(gs, base_body(s, 4, c)), gs.skeleton.joints)
+    return np.array([gs.measures[k] for k in keys]) - _reg_measures(sk, _joints(gs), float(gs.stature), s, keys)
+
+
+@cache
+def _average_miss(s: float) -> np.ndarray:
+    """The anchor's own miss on the sex's average member: the anchor is the fit of the average (with the breadths
+    and bust too), so the regression only moves members away from it, and the average member keeps it."""
+    from .creator import Genome
+
+    gs = Genome(s).skeleton()
+    keys = [str(k) for k in mhr_shape()["reg_keys"]]
+    return _anchor_miss(gs, s, identity(s), keys)
+
+
+def _reg_measures(sk, J, st: float, sex: float, keys: list[str]) -> np.ndarray:
+    """The regression's measures on a skin: the girths (``measure``) and the chest's depth and breadth."""
+    mm = measure(sk, J, st, sex)
+    o = np.array([0.0, float(J["c_spine1"][1]), float(sk.points[:, 2].min()) + _lvl(sex, "chestheight") * st])
+    q = section(sk, o, np.array([0.0, 0.0, 1.0]), ("trunk",))
+    q = q[np.linalg.norm(q - o, axis=1) <= 0.45]
+    mm["chestdepth"], mm["chestbreadth"] = float(np.ptp(q[:, 1])), float(np.ptp(q[:, 0]))
+    return np.array([mm[k] for k in keys])
 
 
 def base_points(sex: float, lod: int = 4, coeffs: np.ndarray | None = None) -> np.ndarray:
@@ -406,7 +460,7 @@ def base_points(sex: float, lod: int = 4, coeffs: np.ndarray | None = None) -> n
     return p
 
 
-def base_body(sex: float, lod: int = 4):
+def base_body(sex: float, lod: int = 4, coeffs: np.ndarray | None = None):
     from ..full_body import mhr_neutral
     from ..package import Body
 
@@ -418,14 +472,15 @@ def base_body(sex: float, lod: int = 4):
         f = d["lod1_faces"].astype(np.int64)
         fc, fi = np.full(len(f), 3), f.ravel()
         ji, jw = d["lod1_joint_indices"].astype(np.int64), d["lod1_joint_weights"].astype(np.float64)
-    return Body(points=base_points(sex, lod), face_counts=fc, face_indices=fi, joint_indices=ji, joint_weights=jw)
+    return Body(points=base_points(sex, lod, coeffs), face_counts=fc, face_indices=fi, joint_indices=ji, joint_weights=jw)
 
 
 def carried_skin(gs, sex: float | None = None) -> tuple[Skin, dict[str, np.ndarray]]:
     """The sex's real-scan base body carried onto the grown skeleton (each point rides its bones)."""
     from ..full_body import grown_skin
 
-    carried = grown_skin(gs, base_body(gs.sex if sex is None else sex, 4))
+    sx = gs.sex if sex is None else sex
+    carried = grown_skin(gs, base_body(sx, 4, member_identity(gs, sx)))
     return Skin.from_body(carried, gs.skeleton.joints), _joints(gs)
 
 
@@ -440,7 +495,7 @@ def dense_points(gs, skin_points: np.ndarray, sex: float | None = None) -> np.nd
     sx = gs.sex if sex is None else sex
     b4, _j = carried_skin(gs, sx)
     d4 = np.asarray(skin_points, np.float64) - b4.points
-    c1 = np.asarray(grown_skin(gs, base_body(sx, 1)).points)
+    c1 = np.asarray(grown_skin(gs, base_body(sx, 1, member_identity(gs, sx))).points)
     # closest LOD 4 triangle by its nearest vertices' faces: barycentric weights on the triangle plane
     tri = b4.faces
     cen = b4.points[tri].mean(1)

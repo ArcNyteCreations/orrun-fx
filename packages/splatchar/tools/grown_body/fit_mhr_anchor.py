@@ -7,9 +7,12 @@ for women, the bust projection (front of the breast ahead of the sternum line). 
 coefficients near the population mean. Women use all 45 components; men the first 20 (with all 45 the
 fit drifts towards a female torso).
 
-    python -I tools/grown_body/fit_mhr_anchor.py /path/to/mhr/assets anchors.npy
+    python -I tools/grown_body/fit_mhr_anchor.py /path/to/mhr/assets anchors.npz
 
-The result feeds `build_mhr_shape.py`.
+It also makes each sex's shape regression: the ridge least-squares map from a member's own girth and chest
+z-scores (``REG_KEYS``) to the change of identity coefficients from the anchor, from the measures' Jacobian at
+the anchor. A member then starts from the real-scan body that best has its own girths (fat and build go where
+the scans put them), and the tissue layer only corrects what is left. The result feeds `build_mhr_shape.py`.
 """
 
 from __future__ import annotations
@@ -68,7 +71,12 @@ def _measures(sk, J, st: float, sex: float) -> dict[str, float]:
     return mm
 
 
-def fit(model: MHRModel, sex: float) -> np.ndarray:
+REG_KEYS = [*T.GIRTHS, "chestdepth", "chestbreadth"]
+REG_RIDGE = 0.3  # in z units (swept 0.3-3: 0.3 halves the women's girth miss on the carried body, 0.84 -> 0.45 SD)
+
+
+def _problem(model: MHRModel, sex: float):
+    """The residual function of the identity coefficients (first k) for a sex, and its keys."""
     k, prior = SETUP[sex]
     _sk, ref4, _h = mhr_neutral()
     gs = Genome(sex).skeleton()
@@ -84,16 +92,25 @@ def fit(model: MHRModel, sex: float) -> np.ndarray:
 
     def body_at(c):
         idv = np.zeros(45)
-        idv[:k] = c
+        idv[: len(c)] = c
         pts = model.to_package_points(model.rest_vertices(idv), model.ground_lift(None))
         return Body(points=pts, face_counts=ref4.face_counts, face_indices=ref4.face_indices,
                     joint_indices=ref4.joint_indices, joint_weights=ref4.joint_weights)
 
-    def residual(c):
+    def measured(c):
         sk = T.Skin.from_body(grown_skin(gs, body_at(c)), gs.skeleton.joints)
-        mm = _measures(sk, J, st, sex)
+        return _measures(sk, J, st, sex)
+
+    def residual(c):
+        mm = measured(c)
         return np.r_[(np.array([mm[n] for n in keys]) - tgt) / scale, prior * c]
 
+    return k, residual, measured, (mean, sd, names)
+
+
+def fit(model: MHRModel, sex: float) -> np.ndarray:
+    k, residual, _m, (_mean, _sd, names) = _problem(model, sex)
+    keys = [*T.GIRTHS, "chestdepth", "chestbreadth", *EXTRA[sex]]
     t = time.time()
     r = least_squares(residual, np.zeros(k), diff_step=0.05, max_nfev=80, bounds=(-3, 3))
     print(f"sex {sex}: {time.time() - t:.0f} s, worst |z| {np.abs(r.fun[:len(keys)]).max():.2f}", flush=True)
@@ -102,10 +119,35 @@ def fit(model: MHRModel, sex: float) -> np.ndarray:
     return out
 
 
-def main(assets: str, out: str) -> None:
+def regression(model: MHRModel, sex: float, anchor: np.ndarray, step: float = 0.1) -> np.ndarray:
+    """(45, len(REG_KEYS)): identity change per member z-score of each REG_KEYS measure (ridge solve)."""
+    k, _r, measured, (mean, sd, names) = _problem(model, sex)
+    idx = [names.index(n) for n in REG_KEYS]
+
+    def z(c):
+        mm = measured(c)
+        return (np.array([mm[n] for n in REG_KEYS]) - mean[idx]) / sd[idx]
+
+    z0 = z(anchor)
+    jac = np.zeros((len(REG_KEYS), 45))
+    for i in range(k):  # men keep to the 20 components their anchor uses (all 45 poke muscle through the back)
+        c = anchor.copy()
+        c[i] += step
+        jac[:, i] = (z(c) - z0) / step
+    return np.linalg.solve(jac.T @ jac + REG_RIDGE**2 * np.eye(45), jac.T)
+
+
+def main(assets: str, out: str, anchors_from: str | None = None) -> None:
+    """Fit both anchors (or take them from an earlier ``anchors.npy``/``.npz``) and the regressions."""
     model = MHRModel.load(assets, lod=4)
-    np.save(out, np.stack([fit(model, 0.0), fit(model, 1.0)]))
+    if anchors_from:
+        a = np.load(anchors_from)
+        anchors = a["anchors"] if isinstance(a, np.lib.npyio.NpzFile) else a
+    else:
+        anchors = np.stack([fit(model, 0.0), fit(model, 1.0)])
+    reg = np.stack([regression(model, s, anchors[i]) for i, s in enumerate((0.0, 1.0))])
+    np.savez(out, anchors=anchors, reg=reg, reg_keys=np.array(REG_KEYS))
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:3])
+    main(*sys.argv[1:4])
