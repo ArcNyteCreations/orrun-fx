@@ -20,7 +20,7 @@ on:
 # One run per PR and one for main. On a PR a newer commit cancels the older run still going; on main a
 # running check always finishes and only a waiting one is replaced by the newer merge.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && format('-dispatch-{0}', github.run_id) || '' }}  # a hand dispatch is never replaced by a later merge
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
