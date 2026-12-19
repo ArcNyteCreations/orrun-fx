@@ -240,6 +240,7 @@ def nail_size(src=None, sex: float | None = None, hand_length_mm: float | None =
             src, sex, hand_length_mm = grown_founder()
         except ImportError as e:  # warp or splatchar missing: the grown hand can't be built here
             return GateResult("nail_size", True, f"skipped ({e})", {})
+    assert sex is not None and hand_length_mm is not None  # set together with src by grown_founder
     c = N.check(src, sex, hand_length_mm)
     problems = []
     wz = max(abs(z) for z in c["width"]["z"])
