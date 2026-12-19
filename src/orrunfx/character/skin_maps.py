@@ -204,7 +204,6 @@ def generate(src: CharacterSource, p, n: np.ndarray, sun: float | None = None,
     """Skin values at rest skin points ``p`` (m, 3) or a ``Probe``, with outward normals ``n``."""
     pr = p if isinstance(p, Probe) else src.probe(p)
     p = pr.p
-    m = len(p)
     sun = SUN if sun is None else float(sun)
     seed = int(src.seed)
     age = float(src.modifiers.get("age", 30.0))
