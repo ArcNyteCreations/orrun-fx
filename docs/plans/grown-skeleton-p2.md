@@ -4,7 +4,7 @@ Parent plan: [docs/characters/grown/README.md](../characters/grown/README.md) (p
 "Characters: grow the whole skeleton (P2)", 2026-12-19. Branch `claude/project-thread-2x4fcg`, made from skin
 detail (`claude/project-thread-jvzqb3`, a01be53) with data-fitted D1 (`claude/project-thread-upx7n3`, 186fb37)
 merged in; both sit on the grown hand (P1, PR 453). One PR for the phase, opened after its bases merge. CPU
-builds and gates; one Obelisk run (pinned) for real-app shots.
+builds, gates and real-app shots (the shots are Qt viewport grabs, so no GPU run is needed).
 
 Owner, 2026-12-19 03:19 UTC: "making a full character that works with our character creator", then: "we had a
 plan for this, I was asking what the next step after textures was". The next step is P2.
@@ -65,7 +65,8 @@ through an analytic proxy (under 100 ms), with the full chain refining behind.
    the current skeleton's chains (no field rebuild), < 100 ms; full rebuild of the rig body on release in the
    worker. A "Skeleton" view in the Character area shows the grown bones. UI monkey gets the actions.
 6. **Shots**: real-app shots of the grown skeleton for average woman and man and slider extremes (front, side),
-   and a family of four (parents + two children of the same adult age) side by side, one pinned Obelisk run.
+   and a family of four (parents + two children of the same adult age) side by side: `tests/app/grown_skeleton_shots.py`,
+   run on CPU (offscreen Qt), no GPU.
 
 ## Out of scope
 
