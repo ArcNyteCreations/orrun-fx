@@ -128,6 +128,7 @@ def test_windows_has_only_the_canvas_and_swapchain_windows(tmp_path):
     env = dict(os.environ, QT_QPA_PLATFORM="windows")
     p = subprocess.run([sys.executable, "-c", WIN_SCRIPT], env=env, capture_output=True, text=True, timeout=120)
     line = next((s for s in p.stdout.splitlines() if s.startswith("HWNDS ")), None)
-    if line is None:
+    if line is None and "platform plugin" in p.stderr:  # Qt could not open the windows platform (no desktop)
         pytest.skip(f"no Windows desktop for real windows here: {p.stderr[-400:]}")
+    assert line is not None, f"exit {p.returncode}: {p.stderr[-2000:]}"
     assert int(line.split()[1]) == 2, p.stdout

@@ -373,7 +373,7 @@ def native_check(app, win, pump) -> dict:
     else:
         rep["start_screen_on_top"] = bool(scr.internalWinId())
     rep["stray_with_start_screen"] = [f"{type(w).__name__}:{w.objectName()}" for w in stray_native_windows(vp)]
-    scr.close_screen()
+    scr.hide()  # not close_screen(): that saves the "show at start" pref, and the gate must not change prefs
     win.toggle_drawer("Lens", False)
     pump(0.3)
     rep["ok"] = not stray and not rep["stray_with_start_screen"] and rep["start_screen_on_top"] is True
