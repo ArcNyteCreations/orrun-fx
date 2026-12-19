@@ -34,7 +34,7 @@ from splatchar.package import Body
 # ANSUR II means and SDs (m) of the extra breadths and depths, per sex (0 woman, 1 man).
 EXTRA = {
     0.0: {"hipbreadth": (0.3538, 0.0267), "buttockdepth": (0.2329, 0.0243), "waistbreadth": (0.2999, 0.033),
-          "volume": (0.0678, 0.003)},
+          "volume": (0.0678, 0.002)},
     1.0: {"hipbreadth": (0.3457, 0.0242), "buttockdepth": (0.2458, 0.0265), "waistbreadth": (0.3264, 0.0347),
           "bust": (-0.005, 0.01)},
 }

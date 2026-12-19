@@ -111,16 +111,17 @@ def test_nipples_at_ansur_bustpoint_height(sex):
 @pytest.mark.parametrize("sex", [0.0, 1.0])
 def test_breast_has_the_published_adult_size(sex):
     """The breast (Coltman et al. 2022: 97 adult women, 3D scans) adds the published volume to the average woman
-    and stands within the published projection's spread (it is solved for the volume: the bra-scanned mean
-    projection and mean volume do not fit one shape); the man gets none."""
+    at the published projection (the footprint narrows to fit both); the man gets none."""
     f = T.mhr_shape()["lod1_faces"].astype(np.int64)
     p, p0 = T.base_points(sex, 1), T.base_points(sex, 1, form=False)
     added = (T.mesh_volume(p, f) - T.mesh_volume(p0, f)) / 2.0
     want = T.BREAST["volume"][0] if sex < 0.5 else 0.0
     assert abs(added - want) < 0.1 * T.BREAST["volume"][1], added
     if sex < 0.5:
-        proj = T.breast_projection()
-        assert abs(proj - T.BREAST["projection"][0]) < 1.5 * T.BREAST["projection"][1], proj
+        b = T.breast_shapes(p0)[0]
+        tip = b["chest"] - b["r"][1] * b["axes"][1]
+        assert abs(T.breast_footprint() - 1.0) < 0.3, T.breast_footprint()  # the base stays near the published one
+        assert b["r"][1] == T.BREAST["projection"][0] and np.linalg.norm(tip - b["chest"]) > 0.04
 
 
 def test_breast_shape_follows_the_published_poles():
@@ -137,7 +138,7 @@ def test_breast_shape_follows_the_published_poles():
     def depth(z):  # the breast's front at height z over the nipple, straight out of its centre
         ts = np.linspace(0.0, proj * 1.2, 2001)
         q = b["c"] + np.c_[np.zeros_like(ts), -ts, np.full_like(ts, z)]
-        return ts[np.argmax(T.ellipsoid_distance(q, b["c"], b["r"], b["r_up"]) >= 0.0)]
+        return ts[np.argmax(T.ellipsoid_distance(q, b["c"], b["r"], b["r_up"]) >= 0.0)]  # in its own frame
 
     assert depth(0.5 * up) < 0.5 * proj + 0.25 * proj
     assert depth(-0.5 * low) > 0.5 * proj + 0.25 * proj
@@ -149,7 +150,7 @@ def test_breasts_sit_at_the_published_spacing():
     p0 = T.base_points(0.0, 1, form=False)
     h = float(np.ptp(p0[:, 2])) / 1.63
     b = T.breast_shapes(p0)
-    tips = [s["chest"] - np.array([0.0, s["r"][1], 0.0]) for s in b]
+    tips = [s["chest"] - s["r"][1] * s["axes"][1] for s in b]  # axes[1] points back into the chest
     assert abs(np.linalg.norm(tips[0] - tips[1]) / h - T.BREAST["internipple"][0]) < T.BREAST["internipple"][1]
     sn = T.sternal_notch(p0)
     for t in tips:

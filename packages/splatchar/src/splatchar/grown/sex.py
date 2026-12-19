@@ -77,7 +77,8 @@ class Shape:
         if self.kind == "ellipsoid" and "r_up" in self.p:
             from .tissue import ellipsoid_distance
 
-            return ellipsoid_distance(q, np.asarray(self.p["c"]), np.asarray(self.p["r"]), self.p["r_up"])
+            return ellipsoid_distance(q, np.asarray(self.p["c"]), np.asarray(self.p["r"]), self.p["r_up"],
+                                      np.asarray(self.p["axes"]))
         if self.kind == "ellipsoid":
             loc = (q - np.asarray(self.p["c"])) @ np.asarray(self.p["axes"]).T
             r = np.asarray(self.p["r"])
@@ -269,12 +270,12 @@ def build(sex: float, traits: dict | None, points: np.ndarray, faces: np.ndarray
         from .tissue import breast_shapes
 
         for side, b in zip(("l", "r"), breast_shapes(points, scale=1.0 - float(sex)), strict=True):
-            sh = Shape("ellipsoid", {"c": b["c"], "axes": np.eye(3), "r": b["r"], "r_up": b["r_up"],
+            sh = Shape("ellipsoid", {"c": b["c"], "axes": b["axes"], "r": b["r"], "r_up": b["r_up"],
                                        "z_fold": b["z_fold"]},
                        joint="c_spine3", name=f"breast_{side}", first=True)
             out.shapes.append(sh)
             p0, _n0 = found[side]
-            ray = np.array([0.0, -1.0, 0.0])
+            ray = -np.asarray(b["axes"][1])  # out of the chest, square to it
             ts = np.linspace(0.0, 0.12, 241)
             pts = p0 + ts[:, None] * ray
             g = smooth_min(ts, sh.distance(pts), sh.blend(pts))

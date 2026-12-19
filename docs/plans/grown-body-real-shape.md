@@ -121,15 +121,21 @@ source. The breast is now a field shape in the skin field (`tissue.breast_shapes
 `sex.SexShapes.apply`, before the areola bumps), not a mesh move:
 
 - Shape (Mallucci & Branford 2012, 100 women): the nipple line splits the breast 45 upper : 55 lower; the upper pole
-  runs near straight to the nipple (superellipse power 1.25 in the side profile), the lower pole is a half ellipse
-  (full, convex). Joined to the chest by a smooth union 20 mm wide above the nipple and 8 mm below it (the fold).
-- Sizes: base width (Coltman et al. 2022, CC BY), nipple-to-fold distance and internipple spacing (Saudi young-women
-  study, Plast Reconstr Surg Glob Open 2019, CC BY 4.0, ages 20-25), the nipple at the ANSUR bustpoint height. The
-  projection is solved so each breast adds the published 365 cc (it comes out 32 mm, 1.1 SD under Coltman's
-  bra-scanned 43.5 mm: their mean projection and mean volume don't fit one shape; volume sets the weight).
+  runs near straight to the nipple (superellipse power easing from 2 at the nipple to 1.25), the lower pole is a half
+  ellipse (full, convex). Joined to the chest by a smooth union 20 mm wide above the nipple and 12 mm below it.
+- Owner 20:13 UTC: the volume-solved projection (27 mm) read as "flat pancakes" from the side. Now the published
+  43.5 mm projection is kept and the footprint narrows (to 0.81 of the published width and fold distance) to hold
+  365 cc. Faces straight forward (a chest-slope yaw came out 54 deg: no published divergence, dropped).
+- Sizes: base width and projection (Coltman et al. 2022, CC BY), nipple-to-fold distance and internipple spacing
+  (Saudi young-women study, Plast Reconstr Surg Glob Open 2019, CC BY 4.0, ages 20-25), the nipple at the ANSUR
+  bustpoint height, volume 365 cc.
 - The meshes (LOD 4 for measures and weight, LOD 1 checks) carry the same surface by pushing points out along
   smoothed normals onto the join (`tissue.breast_push`); the dense skin the field bakes is the chest under it, so the
   coarse scan mesh (about 2 cm here) never shapes the breast. A mesh-only move was tried first: a hard shelf.
-- Woman refitted to ANSUR with it (body volume SD 3 L). Gates: tissue and sex tests (35) pass, incl. volume within
-  0.1 SD, 45:55 poles and convex lower pole, nipple spacing and notch distance within 1 SD.
-- Owed: the release took 8 s (limit 5 s, soft) and the live proxy 0.16 s (0.1 s, soft) on this machine.
+- Woman refitted to ANSUR with it (body volume SD 2 L). Sex tests pass (volume within 0.1 SD, 45:55 poles and
+  convex lower pole, nipple spacing and notch distance within 1 SD); 32 of 35 tissue+sex tests pass.
+- FAILING, owed (woman only, since the breasts moved out to the published spacing and took a larger share of the
+  ANSUR chest girth, so the fit slims her flanks): weight 62.8 kg vs 67.8 (-7.3 %, gate 7 %); 11 muscle strips
+  through the skin (gate 8: latissimus, pectoralis minor, serratus at the armpit, hand lumbricals); live proxy
+  3.5 mm 95th percentile (gate 3 mm). Next: an underbust or flank term in the anchor fit.
+- Soft: the release took 8 s (limit 5 s) and the live proxy 0.16 s (0.1 s) on this machine.

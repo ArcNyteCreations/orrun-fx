@@ -426,7 +426,7 @@ BREAST = {"width": (0.1579, 0.0173), "length": (0.1517, 0.0148), "projection": (
 BREAST_LOWER = 0.55  # the lower pole's share of the breast's height (its half axis is the nipple-to-fold distance)
 # (Mallucci & Branford 2012: the nipple line splits the breast 45 upper : 55 lower)
 BREAST_UPPER_POWER = 1.25  # the upper pole's side profile: 1 straight, 2 round
-BREAST_BLEND = (0.02, 0.008)  # m: blend radius of the join above the nipple (a long sloping upper pole) and
+BREAST_BLEND = (0.02, 0.012)  # m: blend radius of the join above the nipple (a long sloping upper pole) and
 # below it (a tight inframammary fold)
 
 
@@ -439,30 +439,31 @@ def breast_form() -> dict[str, np.ndarray]:
     for lod in (4, 1):
         p = base_points(0.0, lod, form=False)
         f = mhr_shape()["lod1_faces"] if lod == 1 else _lod4_faces()
-        u = breast_push(p, f.astype(np.int64), breast_projection())
+        u = breast_push(p, f.astype(np.int64), breast_footprint())
         keep = np.nonzero(np.linalg.norm(u, axis=1) > 1e-6)[0]
         out[f"lod{lod}_index"], out[f"lod{lod}_move"] = keep, u[keep]
     return out
 
 
 @cache
-def breast_projection() -> float:
-    """The breast's projection (m): the shape below at the published base width and length, deep enough that the
-    two breasts add the published volume to MHR's base woman (with the published base, the published mean
-    projection would hold 600 cc: the bra-scanned projection and volume do not fit one shape, and the volume is
-    the measure that sets the weight)."""
+def breast_footprint() -> float:
+    """The breast's footprint as a share of the published one (base width, nipple-to-fold distance): at the
+    published projection, the footprint the two breasts need to add the published volume to MHR's base woman.
+    The published means (bra-scanned projection and width, volume) do not fit one shape: the full base at the full
+    projection holds about 530 cc, the full base at the volume stands 27 mm (a pancake). Projection and volume
+    are kept; the base narrows."""
     p = base_points(0.0, 1, form=False)
     f = mhr_shape()["lod1_faces"].astype(np.int64)
     base = mesh_volume(p, f)
-    lo, hi = 0.01, 0.08
-    for _ in range(18):
-        proj = 0.5 * (lo + hi)
-        vol = (mesh_volume(p + breast_push(p, f, proj), f) - base) / 2.0
-        lo, hi = (lo, proj) if vol > BREAST["volume"][0] else (proj, hi)
+    lo, hi = 0.5, 1.2
+    for _ in range(16):
+        k = 0.5 * (lo + hi)
+        vol = (mesh_volume(p + breast_push(p, f, k), f) - base) / 2.0
+        lo, hi = (lo, k) if vol > BREAST["volume"][0] else (k, hi)
     return 0.5 * (lo + hi)
 
 
-def breast_shapes(p: np.ndarray, scale: float = 1.0, projection: float | None = None) -> list[dict]:
+def breast_shapes(p: np.ndarray, scale: float = 1.0, footprint: float | None = None) -> list[dict]:
     """Each breast as a field shape on a rest skin ``p`` (feet on Z = 0, -Y front): two half ellipsoids round a
     chest point at the ANSUR bustpoint height (the nipple line), of the published base width, the
     published nipple-to-fold distance below the nipple and 45:55 of it above, the nipples at the published spacing
@@ -472,18 +473,22 @@ def breast_shapes(p: np.ndarray, scale: float = 1.0, projection: float | None = 
     z0 = float(p[:, 2].min())
     zc = z0 + 0.7194 * h  # ANSUR chest height = bustpoint height
     sc = max(scale, 1e-3)
-    lower = BREAST["nipple_fold"][0]
-    proj = breast_projection() if projection is None else projection
-    r = np.array([BREAST["width"][0] / 2.0, proj, lower]) * sc
+    fp = breast_footprint() if footprint is None else footprint
+    lower = BREAST["nipple_fold"][0] * fp
+    r = np.array([BREAST["width"][0] / 2.0 * fp, BREAST["projection"][0], lower]) * sc
     half = 0.5 * BREAST["internipple"][0] * h / 1.63  # the published spacing, for the survey woman's stature
     out = []
     for sg in (1.0, -1.0):
-        x = p[:, 0] * sg
-        band = np.nonzero((np.abs(p[:, 2] - zc) < 0.015) & (np.abs(x - half) < 0.012))[0]
-        chest = p[band[np.argmin(p[band, 1])]].copy()  # the front skin at the published spacing
-        chest[2] = zc
-        out.append({"c": chest.copy(), "r": r, "r_up": lower * (1.0 - BREAST_LOWER) / BREAST_LOWER * sc, "chest": chest,
-                    "z_fold": float(zc)})
+        # the front skin at the nipple line at the published spacing: the nearest front points across X and Z
+        fr = np.nonzero(p[:, 1] < p[:, 1].mean())[0]
+        dxz = np.hypot(p[fr, 0] - sg * half, p[fr, 2] - zc)
+        near = fr[np.argsort(dxz)[:4]]
+        w = 1.0 / (np.sort(dxz)[:4] + 1e-4)
+        chest = np.array([sg * half, float(w @ p[near, 1] / w.sum()), zc])
+        axes = np.eye(3)  # rows across (X), back (+Y), up (Z): it faces straight forward (no published divergence)
+        c = chest.copy()
+        out.append({"c": c, "r": r, "r_up": lower * (1.0 - BREAST_LOWER) / BREAST_LOWER * sc, "chest": chest,
+                    "axes": axes, "z_fold": float(zc)})
     return out
 
 
@@ -503,13 +508,14 @@ def breast_blend(z: np.ndarray, z_fold: float) -> np.ndarray:
     return BREAST_BLEND[1] + t * (BREAST_BLEND[0] - BREAST_BLEND[1])
 
 
-def ellipsoid_distance(q: np.ndarray, c: np.ndarray, r: np.ndarray, r_up: float | None = None) -> np.ndarray:
+def ellipsoid_distance(q: np.ndarray, c: np.ndarray, r: np.ndarray, r_up: float | None = None,
+                       axes: np.ndarray | None = None) -> np.ndarray:
     """Approximate signed distance to an axis-aligned ellipsoid (exact on its surface). With ``r_up`` it is a
     breast: below the centre a half ellipsoid, above it a pole whose side profile runs straight from the top of
     the base (``r_up`` over the centre) to the front, as a superellipse of power ``BREAST_UPPER_POWER`` (a power
     near 1 is straight, Mallucci & Branford 2012; above 1 it still meets the lower pole without a crease), round
     across (X)."""
-    loc = q - c
+    loc = q - c if axes is None else (q - c) @ np.asarray(axes).T
     k0 = np.linalg.norm(loc / r, axis=1)
     k1 = np.maximum(np.linalg.norm(loc / (r * r), axis=1), 1e-12)
     d = k0 * (k0 - 1.0) / k1
@@ -518,7 +524,8 @@ def ellipsoid_distance(q: np.ndarray, c: np.ndarray, r: np.ndarray, r_up: float 
     # one formula for both poles (the same off-surface values on both sides of the nipple line, so the blends
     # meet without a crease): k = 1 on the surface, distance ~ (k - 1) times the projection
     up = loc[:, 2] > 0.0
-    n = np.where(up, BREAST_UPPER_POWER, 2.0)
+    e = np.clip(loc[:, 2] / (0.4 * r_up), 0.0, 1.0)  # round at the nipple, easing to the straight upper pole
+    n = 2.0 - (2.0 - BREAST_UPPER_POWER) * e * e * (3.0 - 2.0 * e)
     rz = np.where(up, r_up, r[2])
     s = ((np.abs(loc[:, 1]) / r[1]) ** n + (np.abs(loc[:, 2]) / rz) ** n) ** (1.0 / n)
     return (np.sqrt((loc[:, 0] / r[0]) ** 2 + s * s) - 1.0) * float(r[1])
@@ -529,7 +536,7 @@ def smooth_union(a: np.ndarray, b: np.ndarray, k) -> np.ndarray:
     return b + (a - b) * h - k * h * (1.0 - h)
 
 
-def breast_push(p: np.ndarray, f: np.ndarray, projection: float | None = None) -> np.ndarray:
+def breast_push(p: np.ndarray, f: np.ndarray, footprint: float | None = None) -> np.ndarray:
     """The move (m) that puts a rest skin's points on its surface joined with the breasts: each point goes out
     along its smoothed normal to where the join's distance is zero (the chest's distance taken as the distance
     along the normal)."""
@@ -538,7 +545,7 @@ def breast_push(p: np.ndarray, f: np.ndarray, projection: float | None = None) -
     for _ in range(4):
         n = nb @ n
     n /= np.linalg.norm(n, axis=1, keepdims=True) + 1e-12
-    shapes = breast_shapes(p, projection=projection)
+    shapes = breast_shapes(p, footprint=footprint)
     near = np.nonzero(np.min([np.linalg.norm(p - s["chest"], axis=1) for s in shapes], axis=0) < 0.2)[0]
     q, nq = p[near], n[near]
     lo, hi = np.zeros(len(q)), np.full(len(q), 0.15)
@@ -547,7 +554,8 @@ def breast_push(p: np.ndarray, f: np.ndarray, projection: float | None = None) -
         x = q + t[:, None] * nq
         g = t.copy()
         for s in shapes:
-            g = smooth_union(g, ellipsoid_distance(x, s["c"], s["r"], s["r_up"]), breast_blend(x[:, 2], s["z_fold"]))
+            e = ellipsoid_distance(x, s["c"], s["r"], s["r_up"], s["axes"])
+            g = smooth_union(g, e, breast_blend(x[:, 2], s["z_fold"]))
         # g < 0: still inside the joined surface, keep going out
         lo, hi = np.where(g < 0.0, t, lo), np.where(g < 0.0, hi, t)
     u = np.zeros_like(p)

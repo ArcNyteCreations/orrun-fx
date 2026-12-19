@@ -25,7 +25,8 @@ BODIES = (
     ("muscular_man", 1.0, {"muscle": 2.0, "body_fat": -1.0}),
     ("heavy_woman", 0.0, {"body_fat": 2.0}),
 )
-CHUNK = int(os.environ.get("GROWN_FILM_CHUNK", "4"))
+CHUNK = int(os.environ.get("GROWN_FILM_CHUNK", "2"))  # samples per dispatch: short enough for the 4080 (a 4 spp
+# dispatch with the detail skin hit the Windows GPU timeout on MoonHome, 2026-12-19)
 
 
 def install_extras() -> None:
