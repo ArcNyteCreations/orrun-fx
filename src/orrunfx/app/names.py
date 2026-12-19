@@ -112,10 +112,15 @@ EXPORT = {  # File > Export (app/export.py)
                    "scene here is not stepped",
     "hair": "Hair (USD)…",
     "hair_tip": "The selected hair node's fibres as USD curves for Cycles; a simulated groom writes the play range",
+    "textured": "Textured Mesh (glTF, USD, MaterialX)…",
+    "textured_tip": "The displayed field as clean quads with UVs and its surface textures baked to maps (colour, "
+                    "roughness/metal, normal, emission, opacity, coat, height): one glTF, a USD file and an OpenPBR "
+                    "MaterialX file side by side, for Blender, Unreal, Unity or any renderer",
     "greyed": "Greyed out",
     "need_bake": "bake first",
     "need_gas": "no smoke or fire in the scene",
     "need_hair": "select a hair node",
+    "need_field": "show a field node first",
     "wait_bake": "a bake is running",
 }
 

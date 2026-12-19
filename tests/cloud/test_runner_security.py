@@ -20,7 +20,7 @@ WORKFLOWS = sorted((ROOT / ".github" / "workflows").glob("*.yml"))
 GUARD = ROOT / "packaging" / "runners" / "job-guard.ps1"
 SETUP = ROOT / "packaging" / "runners" / "setup-runner-services.ps1"
 SAME_REPO = "github.event.pull_request.head.repo.full_name == github.repository"
-PC_MARKERS = ("self-hosted", "pc-ci", "local-gpu", "pick-ci", "runpod pick ")
+PC_MARKERS = ("self-hosted", "pc-ci", "local-gpu", "gpu-render", "pick-ci", "runpod pick ")
 
 
 def _on(path):
@@ -61,6 +61,18 @@ def test_setup_installs_the_job_guard_where_jobs_cannot_edit_it():
     assert "ACTIONS_RUNNER_HOOK_JOB_STARTED=$guard" in s
     assert "Restart-Service (ServiceName $r)" in s
     assert s.index("icacls $wdDir") < s.index("Copy-Item -Force")
+
+
+def test_a_refused_job_ends_whole():
+    # exit 1 from the hook only skips normal steps; always() steps (a fork can add them) still ran on MoonHome
+    # (2026-12-17). Refuse stops the job's Runner.Worker so nothing of the job runs.
+    g = GUARD.read_text(encoding="utf-8")
+    refuse = g[g.index("function Refuse"):]
+    assert "Find-Worker" in refuse and "Stop-Process -Id $worker" in refuse
+    assert refuse.index("Stop-Process -Id $worker") < refuse.index("exit 1")
+    # only as the hook itself (no arguments): the guard tests below call it with arguments under their own CI
+    # job's Runner.Worker, and stopping that ended the Windows test job (PR 518's first runs)
+    assert "$AsHook = $PSBoundParameters.Count -eq 0" in g and "if ($script:AsHook) { Find-Worker }" in refuse
 
 
 def test_guard_allows_only_orrun_fx_and_known_events():

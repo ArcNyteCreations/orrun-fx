@@ -178,6 +178,7 @@ struct LampSample
     float pdf;    // solid-angle pdf including the pick; 0 = no sample
     int m;        // emitting material, -1 = the sun, -2 = the HDRI
     float f;      // spot falloff (1 for everything else)
+    int tri;      // the emissive triangle picked (-1: the sun or none)
 };
 
 float spot_factor(int m, float3 x)
@@ -266,6 +267,7 @@ LampSample sample_lamp(float4 ul, float3 origin, float3 back, float3 n_side, flo
     ls.pdf = 0.0;
     ls.f = 1.0;
     ls.m = -1;
+    ls.tri = -1;
     ls.o = origin;
     ls.wi = float3(0.0, 0.0, 1.0);
     ls.dist = 0.0;
@@ -309,14 +311,29 @@ LampSample sample_lamp(float4 ul, float3 origin, float3 back, float3 n_side, flo
         return ls;
     }
     if (la.n_lights == 0) return ls;
-    LightPick lpick = pick_light(u, origin, n_pick, la.n_lights);
+    return sample_tri_light(ul.xy, u, (1.0 - pe) * (1.0 - ps), origin, back, n_side, n_pick);
+}
+
+// An emissive triangle picked with u at (origin, n_pick) (the light tree past LOCAL_LIGHTS_MAX), a point on it from
+// uxy; the pdf (solid angle) includes the pick and ``scale`` (the chance of picking neither the HDRI nor the sun). pdf 0 = none.
+LampSample sample_tri_light(float2 uxy, float u, float scale, float3 origin, float3 back, float3 n_side, float3 n_pick)
+{
+    LampSample ls;
+    ls.pdf = 0.0;
+    ls.f = 1.0;
+    ls.m = -1;
+    ls.tri = -1;
+    ls.o = origin;
+    ls.wi = float3(0.0, 0.0, 1.0);
+    ls.dist = 0.0;
+    LightPick lpick = pick_light(u, origin, n_pick, R.g_lamps[0].n_lights);
     if (lpick.pmf <= 0.0) return ls;
     int li = lpick.tri;
     float3 a = tri_v(li, 0);
     float3 b = tri_v(li, 1);
     float3 c = tri_v(li, 2);
-    float r1 = sqrt(ul.x);
-    float r2 = ul.y;
+    float r1 = sqrt(uxy.x);
+    float r2 = uxy.y;
     float3 y = a * (1.0 - r1) + b * (r1 * (1.0 - r2)) + c * (r1 * r2);
     if (dot(y - origin, n_side) < 0.0) ls.o = back;
     float3 wi = y - ls.o;
@@ -335,7 +352,8 @@ LampSample sample_lamp(float4 ul, float3 origin, float3 back, float3 n_side, flo
     ls.dist = dist;
     ls.m = m;
     ls.f = f;
-    ls.pdf = (1.0 - pe) * lpick.pmf * (1.0 - ps) / R.g_tri_area[li] * dist * dist / cos_l;
+    ls.tri = li;
+    ls.pdf = lpick.pmf * scale / R.g_tri_area[li] * dist * dist / cos_l;
     return ls;
 }
 

@@ -23,7 +23,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .realtime import CACHE_RAYS, STILL_CACHE_WEIGHT, RealtimeFrame
-from .renderer import SlangRenderer, shared_device
+from .renderer import SlangRenderer, core_scene, shared_device
 
 TARGET_FPS = 30.0
 WARM_FRAMES = 32  # cache updates before the first frame (as the scene loads)
@@ -51,38 +51,27 @@ def _cam_key(cam) -> tuple:
 
 class SlangViewport:
     """``scene``: a Scene whose camera size is the view's pixels (``resize`` changes it). ``lod``: brick levels of
-    detail by footprint. ``view``: "agx" or "standard". ``device``: a SlangPy device (default: the shared one)."""
+    detail by footprint. ``view``: "agx" or "standard". ``device``: a SlangPy device (default: the shared one).
+    ``wait``: wait for the warm frames before returning (False: the queue runs them before the first frame, so a
+    caller on a window's thread doesn't block on the GPU; SlangPy holds Python's lock while it waits)."""
 
     def __init__(self, scene, api: str | None = None, device=None, target_fps: float = TARGET_FPS, lod: bool = True,
                  view: str = "agx", exposure: float = 0.0, warm: int = WARM_FRAMES, renderer_kw: dict | None = None,
-                 film_preview: bool | dict = False, film_scene=None):
+                 film_preview: bool | dict = False, film_scene=None, wait: bool = True):
         if view not in VIEWS:
             raise ValueError(f"view {view!r}: one of {', '.join(VIEWS)}")
         if target_fps <= 0:
             raise ValueError("target_fps must be positive")
         if device is None:
             api, device = shared_device(api)
-        self.scene = copy.copy(scene)
-        self.scene.camera = copy.copy(scene.camera)
-        t0 = time.perf_counter()
-        self.r = SlangRenderer(self.scene, api or "vulkan", device=device, field_lod=lod, **(renderer_kw or {}))
-        self.rf = RealtimeFrame(self.r, view=view, exposure=exposure)
         self.dev = device
+        self._api, self._lod, self._kw = api or "vulkan", lod, dict(renderer_kw or {})
         self.budget_ms = 1000.0 / float(target_fps)
         self._rays_i = RAYS_STEPS.index(CACHE_RAYS) if CACHE_RAYS in RAYS_STEPS else 0
         self._fast = 0
-        self._cam = None
-        self._moved = True
-        self._still = 0
-        self._seed = 0
-        self.info: FrameInfo | None = None
-        if warm > 0 and len(self.rf.layout.sites):  # the cache learns the scene's light before the first frame
-            enc = device.create_command_encoder()
-            for k in range(int(warm)):
-                self._encode_update(enc, k)
-            device.submit_command_buffer(enc.finish())
-            device.wait()
-        self.load_s = time.perf_counter() - t0
+        self.r = self.rf = None
+        self._wait = bool(wait)  # False: warm frames are submitted, not waited for (an app's window must not block)
+        self._core(scene, view, exposure, warm)
         # film_preview: a still view is handed to film mode (subsurface, relief, lamps: the final look) in a worker
         # process with its own device, and its denoised pictures replace the real-time frames as they come (a dict:
         # FilmPreview's keywords, e.g. the app's worker ``command``)
@@ -95,6 +84,37 @@ class SlangViewport:
             opts = dict(film_preview) if isinstance(film_preview, dict) else {}
             self.film = FilmPreview(film_scene if film_scene is not None else self.scene, api or "vulkan",
                                     renderer_kw=kw, **opts)
+
+    def _core(self, scene, view: str, exposure: float, warm: int) -> None:
+        """Make the real-time core for ``scene`` (its camera keeps this view's size once one is set)."""
+        self.scene = copy.copy(scene)
+        self.scene.camera = copy.copy(scene.camera)
+        t0 = time.perf_counter()
+        self.r = self.rf = None  # the old core's GPU memory goes before the new one's
+        # the real-time core draws what it can (no smoke or fire: those go to the film preview only)
+        self._rt_scene, self.cut = core_scene(self.scene)
+        self.r = SlangRenderer(self._rt_scene, self._api, device=self.dev, field_lod=self._lod, **self._kw)
+        self.rf = RealtimeFrame(self.r, view=view, exposure=exposure)
+        self._cam = None
+        self._moved = True
+        self._still = 0
+        self._seed = 0
+        self.info: FrameInfo | None = None
+        if warm > 0 and len(self.rf.layout.sites):  # the cache learns the scene's light before the first frame
+            enc = self.dev.create_command_encoder()
+            for k in range(int(warm)):
+                self._encode_update(enc, k)
+            self.dev.submit_command_buffer(enc.finish())
+            if self._wait:  # else the queue runs them before the first frame
+                self.dev.wait()
+        self.load_s = time.perf_counter() - t0
+
+    def set_scene(self, scene, warm: int = WARM_FRAMES) -> None:
+        """Draw ``scene`` from now on (a new shot: other meshes, lamps, characters), at this view's size, view
+        transform and exposure. The film preview keeps its own scene (``set_film_scene``)."""
+        sc = copy.copy(scene)
+        sc.camera = copy.copy(self.scene.camera)
+        self._core(sc, self.rf.view, self.rf.exposure, warm)
 
     def _encode_update(self, enc, seed: int) -> None:
         import slangpy as spy
@@ -137,7 +157,8 @@ class SlangViewport:
         cam = copy.copy(camera)
         cam.width, cam.height = self.width, self.height
         self.scene.camera = cam
-        self.r.scene = self.scene
+        self._rt_scene.camera = cam
+        self.r.scene = self._rt_scene
 
     def resize(self, width: int, height: int) -> None:
         self.rf.resize(width, height)

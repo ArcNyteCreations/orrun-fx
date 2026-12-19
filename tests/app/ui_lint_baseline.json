@@ -5,9 +5,6 @@
  "character_panel.py": {
   "spacing": 4
  },
- "cloth_view.py": {
-  "colour": 12
- },
  "components_dialog.py": {
   "spacing": 7,
   "type": 1

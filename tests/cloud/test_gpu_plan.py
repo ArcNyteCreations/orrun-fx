@@ -32,8 +32,11 @@ def test_gpu_tests_select_split_and_stop_every_pod():
     wf = yaml.safe_load(WF.read_text(encoding="utf-8"))
     start, test, cleanup = wf["jobs"]["start"], wf["jobs"]["test"], wf["jobs"]["cleanup"]
     steps = {s.get("id"): s for s in start["steps"] if s.get("id")}
-    assert steps["sel"]["if"] == "github.event_name == 'pull_request'"  # main, nightly, by hand: everything
+    # PRs and merges to main: only the GPU tests the change reaches (one 4090, owner 2026-12-17); nightly, by
+    # hand: everything
+    assert steps["sel"]["if"] == "github.event_name == 'pull_request' || github.event_name == 'push'"
     assert "orrunfx.cloud.impact select" in steps["sel"]["run"]
+    assert "/compare/$BEFORE...$AFTER" in steps["sel"]["run"]  # a merge's files: the pushed range
     assert "gpu_plan parts" in steps["pick"]["run"] and "[ \"$target\" = cloud ] || parts=1" in steps["pick"]["run"]
     assert '--label "${RUNNER_LABEL}p$k"' in steps["pod"]["run"]  # one runner per part
     assert test["strategy"]["matrix"]["shard"] == "${{ fromJSON(needs.start.outputs.shards) }}"
@@ -43,3 +46,13 @@ def test_gpu_tests_select_split_and_stop_every_pod():
     assert run.count("$SELECTED || [ $? = 5 ]") == 2  # an empty part or selection is not a failure
     assert "for pod in $POD_IDS" in cleanup["steps"][-1]["run"]
     assert wf["permissions"]["pull-requests"] == "read"
+
+
+def test_pr_gpu_runs_need_the_gpu_label():
+    """One 4090 on the PC: renderer and viewport GPU runs on a pull request only when it has the gpu label."""
+    for name, job in (("slang-render.yml", "pick"), ("vk-viewport.yml", "gate")):
+        wf = yaml.safe_load((WF.parent / name).read_text(encoding="utf-8"))
+        assert "labeled" in wf[True]["pull_request"]["types"], name
+        cond = wf["jobs"][job]["if"]
+        assert "contains(github.event.pull_request.labels.*.name, 'gpu')" in cond, name
+        assert "github.event.label.name == 'gpu'" in cond, name  # another label doesn't start a second run

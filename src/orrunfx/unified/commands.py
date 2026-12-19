@@ -80,7 +80,10 @@ class BrickCommands:
         if new:
             self.scene.bricks = [*self.scene.bricks, {"name": name, "store": h}]
         else:
-            self.scene.bricks = [{**b, "store": h} if b["name"] == name else dict(b) for b in self.scene.bricks]
+            # an object with a store sequence: the edit changes its first frame's store, which is its store
+            self.scene.bricks = [{**b, "store": h, **({"frames": [[b["frames"][0][0], h], *b["frames"][1:]]}
+                                                       if b.get("frames") else {})}
+                                 if b["name"] == name else dict(b) for b in self.scene.bricks]
         self._trim_undo()  # charge the step now that the live scene holds the new pages
 
     def bricks_from_field(self, node: str, name: str, resolution: int = 256, frame: float = 0.0) -> dict:

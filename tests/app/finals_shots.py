@@ -95,8 +95,27 @@ def main(out: Path) -> int:
     rep["animation"] = render(1200.0, win.render_animation)
     for p in (rep["animation"].get("frames") or [])[::4]:
         _log_shot("final-anim-" + Path(p).stem, QImage(p))
-    # Rendered: the still view's film preview draws the whole shot
+    # Rendered, real-time core only (the moving view): the whole shot minus smoke, once the shot has settled
     vp = win.viewport
+    if hasattr(vp, "set_film_preview"):
+        vp.set_shading("rendered")
+        vp.set_film_preview(False)
+        t0 = time.perf_counter()
+        rv = None
+        while time.perf_counter() - t0 < 120.0:
+            vp.request_frame()
+            pump(0.05)
+            rv = getattr(vp, "_rendered", None)
+            core = getattr(getattr(getattr(rv, "sv", None), "r", None), "scene", None)
+            if core is not None and core.meshes and getattr(rv.info, "still_n", 0) >= 32:
+                break
+        core = getattr(getattr(getattr(rv, "sv", None), "r", None), "scene", None)
+        rep["live"] = {"meshes": len(getattr(core, "meshes", []) or []), "lamps": len(getattr(core, "lamps", []) or []),
+                       "s": round(time.perf_counter() - t0, 1), "notes": getattr(rv, "film_notes", [])}
+        img = vp.render_to_image(chrome=False)
+        img.save(str(out / "rendered-live-whole-shot.png"))
+        _log_shot("rendered-live-whole-shot", img)
+    # Rendered: the still view's film preview draws the whole shot
     if hasattr(vp, "set_film_preview"):
         vp.set_shading("rendered")
         vp.set_film_preview(True)
@@ -122,6 +141,7 @@ def main(out: Path) -> int:
         "image": bool(pngs) and bool(rep["image"].get("exr_mb")) and all(rep["image"].get("denoised") or [False]),
         "animation_9_frames": len(an) == 9 and len(set(an)) == 9,
         "rendered_whole_shot": rep["rendered"].get("film_spp", 0) >= 16,
+        "live_whole_shot": rep.get("live", {}).get("meshes", 0) >= 4,  # 3 boxes and the floor in the moving view
     }
     print("FINALS " + json.dumps(rep), flush=True)
     for d in ("image", "anim"):  # the artifact keeps the PNGs and the first EXR only

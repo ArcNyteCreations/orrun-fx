@@ -93,6 +93,17 @@ class _Reader:
             del self.buf[:1]  # a false MAGIC: look again from the next byte
 
 
+CLOSE_WAIT_S = 10.0  # a closed worker gets this long to quit before it is killed
+
+
+def _reap(p) -> None:
+    try:
+        p.wait(timeout=CLOSE_WAIT_S)
+    except subprocess.TimeoutExpired:
+        p.kill()
+        p.wait()
+
+
 def worker_command() -> list[str]:
     return [sys.executable, "-m", "orrunrender.slang.film_preview"]
 
@@ -106,7 +117,7 @@ class FilmPreview:
     def __init__(self, scene, api: str = "vulkan", max_spp: int = 1024, slice_ms: float = 60.0,
                  denoise: bool = True, renderer_kw: dict | None = None, command: list[str] | None = None):
         self.status = "starting"
-        # where the worker's start went (seconds): device, pack, upload, bvh, compile (the renderer's), guides_s,
+        # where the worker's start went (seconds): device, pack, upload, bvh, compile (the renderer's), film_warm_s,
         # oidn_warm_s, ready_s (worker start to ready), first_frame_s (worker start to its first picture)
         self.timings: dict[str, float] = {}
         self._key_of: dict[int, tuple] = {}  # job gen -> camera key
@@ -114,10 +125,17 @@ class FilmPreview:
         self._want_key = None
         self._latest: PreviewFrame | None = None
         self._lock = threading.Lock()
+        # messages go out on a writer thread: a big scene into a pipe the worker isn't reading yet (it is still
+        # starting) would block the caller, which is the app's window
+        self._out: list = []
+        self._out_cv = threading.Condition()
         env = dict(os.environ, ORRUNRENDER_FILM_API=api)
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         self._proc = subprocess.Popen(command or worker_command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                       env=env, creationflags=flags)
+        self._writer = threading.Thread(target=self._write, args=(self._proc,), name="film-preview-write",
+                                        daemon=True)
+        self._writer.start()
         self._post(("scene", copy.copy(scene), dict(renderer_kw or {}), int(max_spp), float(slice_ms) / 1000.0,
                     bool(denoise)))
         self._reader = threading.Thread(target=self._read, args=(self._proc.stdout,), name="film-preview-read",
@@ -160,21 +178,21 @@ class FilmPreview:
         """Still refining the camera it was asked for."""
         return self._want_key is not None and self.status in ("starting", "rendering", "raw")
 
-    def close(self) -> None:
+    def close(self, wait: bool = False) -> None:
+        """Stop the worker. Returns at once (the window calls this): the quit goes out after anything still
+        queued and a reaper thread waits for the worker, killing it after CLOSE_WAIT_S. ``wait``: block until it
+        is gone (tests, the worker's own callers)."""
         p = self.__dict__.pop("_proc", None)
         if p is None:
             return
-        try:
-            with self._lock:
-                _send(p.stdin, ("quit",))
-            p.stdin.close()
-        except OSError:
-            pass
-        try:
-            p.wait(timeout=10.0)
-        except subprocess.TimeoutExpired:
-            p.kill()
-            p.wait()
+        with self._out_cv:
+            self._out.append(("quit",))
+            self._out.append(None)  # the writer closes stdin after the quit
+            self._out_cv.notify()
+        t = threading.Thread(target=_reap, args=(p,), name="film-preview-reap", daemon=True)
+        t.start()
+        if wait:
+            t.join()
 
     def __del__(self):
         try:
@@ -183,14 +201,28 @@ class FilmPreview:
             pass
 
     def _post(self, msg) -> None:
-        p = self.__dict__.get("_proc")
-        if p is None:
+        if self.__dict__.get("_proc") is None:
             return
-        try:
-            with self._lock:
-                _send(p.stdin, msg)
-        except OSError:
-            self.status = "no film preview: the worker stopped"
+        with self._out_cv:
+            self._out.append(msg)
+            self._out_cv.notify()
+
+    def _write(self, p) -> None:
+        """The writer thread: sends queued messages in order; None closes the worker's stdin and ends it."""
+        while True:
+            with self._out_cv:
+                while not self._out:
+                    self._out_cv.wait()
+                msg = self._out.pop(0)
+            try:
+                if msg is None:
+                    p.stdin.close()
+                    return
+                with self._lock:
+                    _send(p.stdin, msg)
+            except (OSError, ValueError):
+                self.status = "no film preview: the worker stopped"
+                return
 
     def _read(self, out) -> None:
         rd = _Reader(out)
@@ -208,7 +240,15 @@ class FilmPreview:
                         self._latest = PreviewFrame(key, np.asarray(rgb, np.float32), spp, den, secs)
         except (EOFError, OSError):
             if not self.status.startswith("no ") and self.status != "done":
-                self.status = "no film preview: the worker stopped"
+                code = None
+                p = self.__dict__.get("_proc")
+                if p is not None:
+                    try:
+                        code = p.wait(timeout=5.0)
+                    except subprocess.TimeoutExpired:
+                        pass
+                # the exit code tells a crash (Windows 0xC0000005 = 3221225477) from a clean stop
+                self.status = "no film preview: the worker stopped" + (f" (exit code {code})" if code else "")
 
 
 # -- the worker process ---------------------------------------------------------------------------------------------
@@ -253,7 +293,6 @@ def serve(fin=None, fout=None) -> int:
 
     threading.Thread(target=read_jobs, name="film-preview-jobs", daemon=True).start()
     from .. import oidn
-    from .aov import denoise_features
     from .film import FilmRenderer, RenderAborted
     from .renderer import make_device, shader_cache_dir
 
@@ -286,7 +325,9 @@ def serve(fin=None, fout=None) -> int:
     def build(cam, src):
         sc = copy.copy(src)
         sc.camera = copy.copy(cam)
-        rr = FilmRenderer(sc, api, device=dev, **kw) if dev is not None else FilmRenderer(sc, api, **kw)
+        # guides: the denoiser's albedo / normal come from the film samples themselves (no first-hit program)
+        rr = FilmRenderer(sc, api, device=dev, guides=True, **kw) if dev is not None else \
+            FilmRenderer(sc, api, guides=True, **kw)
         rr.slice_s = slice_s
         rr.abort = lambda: state["gen"] != job["gen"] or state["quit"]
         return rr
@@ -299,10 +340,6 @@ def serve(fin=None, fout=None) -> int:
         _send(fout, ("status", f"no film preview: {e}"))
         return 0
     timing.update({k: float(v) for k, v in r.timings.items()})
-    if denoise:
-        t = time.perf_counter()
-        denoise_features(r, 1)  # compiles the guides' first-hit program (the guides themselves are per camera)
-        timing["guides_s"] = time.perf_counter() - t
     t = time.perf_counter()
     try:
         r.render(1, seed=0, _image=False)  # the film pipeline is made at its first dispatch

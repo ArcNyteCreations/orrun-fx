@@ -1,5 +1,5 @@
 {
- "api": "1.0",
+ "api": "1.1",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -133,6 +133,13 @@
    "sides": "optional",
    "size": "optional"
   },
+  "add_reference": {
+   "asset": "required",
+   "name": "required",
+   "payload": "optional",
+   "scale": "optional",
+   "translate": "optional"
+  },
   "add_seam": {
    "a": "required",
    "a_edge": "required",
@@ -148,11 +155,18 @@
    "name": "required",
    "scale": "optional"
   },
+  "add_sublayer": {
+   "index": "optional",
+   "path": "required"
+  },
   "add_tack": {
    "a": "required",
    "b": "required",
    "garment": "required",
    "stiffness": "optional"
+  },
+  "api_docs": {
+   "names": "required"
   },
   "api_info": {},
   "arrange_panel": {
@@ -219,17 +233,53 @@
    "memory_limit_gb": "optional",
    "path": "optional"
   },
+  "bake_brick_frames": {
+   "end": "required",
+   "name": "required",
+   "node": "required",
+   "resolution": "optional",
+   "start": "required",
+   "step": "optional"
+  },
   "bake_hair_hull": {
    "frames": "optional",
    "object": "required",
    "path": "required",
    "subdiv": "optional"
   },
+  "bake_node": {
+   "end": "optional",
+   "node": "required",
+   "start": "optional"
+  },
   "bend_edge": {
    "amount": "required",
    "edge": "required",
    "garment": "required",
    "panel": "required"
+  },
+  "brick_edit": {
+   "blend": "optional",
+   "brush": "required",
+   "name": "required",
+   "op": "optional",
+   "strength": "optional"
+  },
+  "brick_info": {
+   "name": "required"
+  },
+  "brick_stroke": {
+   "name": "required",
+   "points": "required",
+   "radius": "required",
+   "spacing": "optional",
+   "strength": "required"
+  },
+  "bricks_from_field": {
+   "frame": "optional",
+   "name": "required",
+   "node": "required",
+   "resolution": "optional"
   },
   "build": {},
   "capture_view": {
@@ -1011,6 +1061,9 @@
    "node": "required",
    "param": "optional"
   },
+  "clear_node_bake": {
+   "node": "required"
+  },
   "clear_node_cache": {},
   "compare_images": {
    "after": "required",
@@ -1078,6 +1131,12 @@
    "target": "optional",
    "type": "required"
   },
+  "create_zone": {
+   "kind": "optional",
+   "name": "optional",
+   "net": "optional",
+   "pos": "optional"
+  },
   "crumple_sound": {
    "frames_file": "optional",
    "loudness": "optional",
@@ -1119,6 +1178,7 @@
    "type": "required",
    "version": "optional"
   },
+  "describe_composition": {},
   "describe_geometry": {
    "frame": "optional",
    "node": "required"
@@ -1135,6 +1195,9 @@
   "describe_scene": {},
   "describe_subnet": {
    "net": "optional"
+  },
+  "describe_zone": {
+   "node": "required"
   },
   "destruction_sound": {
    "floor": "optional",
@@ -1224,6 +1287,9 @@
    "path": "required",
    "start": "optional"
   },
+  "export_usd_layers": {
+   "folder": "required"
+  },
   "field_acid": {
    "at": "optional",
    "at_end": "optional",
@@ -1252,6 +1318,12 @@
    "node": "required",
    "origin": "required",
    "radius": "required"
+  },
+  "field_cage_import": {
+   "levels": "optional",
+   "name": "optional",
+   "path": "required",
+   "scale": "optional"
   },
   "field_collider": {
    "cell": "optional",
@@ -1344,6 +1416,14 @@
    "index": "required",
    "node": "required"
   },
+  "field_export": {
+   "faces": "optional",
+   "formats": "optional",
+   "frame": "optional",
+   "node": "required",
+   "path": "required",
+   "size": "optional"
+  },
   "field_features": {
    "frame": "optional",
    "kind": "optional",
@@ -1374,6 +1454,12 @@
    "node": "required",
    "seconds": "optional",
    "write": "optional"
+  },
+  "field_import": {
+   "detail": "optional",
+   "name": "optional",
+   "path": "required",
+   "scale": "optional"
   },
   "field_jet": {
    "at": "required",
@@ -1492,6 +1578,11 @@
    "start_origin": "required",
    "width": "optional"
   },
+  "field_to_cage": {
+   "faces": "optional",
+   "levels": "optional",
+   "node": "required"
+  },
   "field_to_hardware": {
    "add": "optional",
    "attach": "optional",
@@ -1585,6 +1676,7 @@
    "name": "required",
    "param": "required"
   },
+  "get_render_settings": {},
   "get_scene_stats": {},
   "graph_image": {
    "net": "optional",
@@ -1635,6 +1727,7 @@
    "path": "required"
   },
   "list_assets": {},
+  "list_bricks": {},
   "list_fastener_styles": {},
   "list_joints": {},
   "list_markers": {},
@@ -1685,6 +1778,53 @@
    "material": "optional",
    "max_modes": "optional",
    "name": "required"
+  },
+  "paint_add_layer": {
+   "index": "optional",
+   "layer": "required",
+   "node": "required"
+  },
+  "paint_add_mask": {
+   "layer": "required",
+   "mask": "required",
+   "node": "required"
+  },
+  "paint_layers": {
+   "node": "required"
+  },
+  "paint_project_image": {
+   "camera": "required",
+   "channel": "optional",
+   "image": "required",
+   "node": "required",
+   "opacity": "optional"
+  },
+  "paint_remove_layer": {
+   "index": "required",
+   "node": "required"
+  },
+  "paint_set_layer": {
+   "changes": "required",
+   "index": "required",
+   "node": "required"
+  },
+  "paint_smart_material": {
+   "grooves": "optional",
+   "name": "required",
+   "node": "required",
+   "opacity": "optional"
+  },
+  "paint_stroke": {
+   "color": "optional",
+   "flow": "optional",
+   "hardness": "optional",
+   "layer": "optional",
+   "metal": "optional",
+   "node": "required",
+   "points": "required",
+   "radius": "required",
+   "roughness": "optional",
+   "spacing": "optional"
   },
   "panel_modes": {
    "edges": "optional",
@@ -1739,6 +1879,9 @@
    "param": "required"
   },
   "redo": {},
+  "remove_bricks": {
+   "name": "required"
+  },
   "remove_coupling": {
    "source": "required",
    "target": "required"
@@ -1767,6 +1910,9 @@
    "panel": "required",
    "what": "required"
   },
+  "remove_reference": {
+   "name": "required"
+  },
   "remove_seam": {
    "garment": "required",
    "index": "required"
@@ -1775,9 +1921,19 @@
    "garment": "required",
    "name": "required"
   },
+  "remove_sublayer": {
+   "path": "required"
+  },
   "remove_tack": {
    "garment": "required",
    "index": "required"
+  },
+  "render_final": {
+   "frames": "optional",
+   "height": "optional",
+   "output": "optional",
+   "spp": "optional",
+   "width": "optional"
   },
   "render_sound": {
    "floor": "optional",
@@ -1790,6 +1946,169 @@
    "seconds": "required"
   },
   "reset": {},
+  "rig_add": {
+   "node": "required"
+  },
+  "rig_bind": {
+   "bone": "required",
+   "node": "required",
+   "parts": "required"
+  },
+  "rig_bind_auto": {
+   "bones": "optional",
+   "node": "required",
+   "parts": "optional",
+   "replace": "optional"
+  },
+  "rig_body": {
+   "body": "required",
+   "density": "optional",
+   "node": "required",
+   "parts": "required"
+  },
+  "rig_bone": {
+   "head": "required",
+   "kind": "optional",
+   "limits": "optional",
+   "mirror": "optional",
+   "name": "required",
+   "node": "required",
+   "parent": "optional",
+   "tail": "required"
+  },
+  "rig_bone_mirror": {
+   "bones": "required",
+   "node": "required"
+  },
+  "rig_bone_remove": {
+   "name": "required",
+   "node": "required"
+  },
+  "rig_chain": {
+   "count": "optional",
+   "ik": "optional",
+   "kind": "optional",
+   "mirror": "optional",
+   "name": "required",
+   "node": "required",
+   "parent": "optional",
+   "points": "optional",
+   "pole": "optional",
+   "rays": "optional"
+  },
+  "rig_clear": {
+   "joints": "optional",
+   "node": "required",
+   "what": "optional"
+  },
+  "rig_export": {
+   "end": "optional",
+   "node": "required",
+   "path": "required",
+   "start": "optional"
+  },
+  "rig_ik": {
+   "bone": "optional",
+   "bones": "optional",
+   "name": "optional",
+   "node": "required",
+   "pole": "optional"
+  },
+  "rig_ik_fk": {
+   "chain": "required",
+   "frame": "optional",
+   "mode": "required",
+   "node": "required",
+   "snap": "optional"
+  },
+  "rig_joint": {
+   "**": "optional",
+   "anchor": "optional",
+   "at": "optional",
+   "axis": "optional",
+   "child": "optional",
+   "id": "optional",
+   "kind": "required",
+   "limits": "optional",
+   "node": "required",
+   "parent": "optional"
+  },
+  "rig_joint_remove": {
+   "id": "required",
+   "node": "required"
+  },
+  "rig_joint_set": {
+   "changes": "required",
+   "id": "required",
+   "node": "required"
+  },
+  "rig_key": {
+   "frame": "optional",
+   "joints": "optional",
+   "node": "required"
+  },
+  "rig_medial": {
+   "direction": "required",
+   "node": "required",
+   "origin": "required"
+  },
+  "rig_mode": {
+   "mode": "required",
+   "node": "required"
+  },
+  "rig_pose_set": {
+   "frame": "optional",
+   "joint": "required",
+   "key": "optional",
+   "node": "required",
+   "value": "required"
+  },
+  "rig_report": {
+   "frame": "optional",
+   "node": "required"
+  },
+  "rig_rocks": {
+   "at": "optional",
+   "count": "optional",
+   "height": "optional",
+   "node": "required",
+   "over": "optional",
+   "radius": "optional",
+   "seed": "optional",
+   "spread": "optional"
+  },
+  "rig_snap": {
+   "feature": "required",
+   "frame": "optional",
+   "node": "required"
+  },
+  "rig_soft": {
+   "node": "required",
+   "parts": "required",
+   "soft": "optional"
+  },
+  "rig_weight_paint": {
+   "node": "required",
+   "strokes": "required"
+  },
+  "rig_weight_probe": {
+   "node": "required",
+   "point": "required"
+  },
+  "rig_weight_transfer": {
+   "node": "required",
+   "path": "optional",
+   "points": "optional",
+   "weights": "optional"
+  },
+  "rig_weights": {
+   "cells": "optional",
+   "clear": "optional",
+   "deform": "optional",
+   "limit": "optional",
+   "locks": "optional",
+   "node": "required"
+  },
   "rip_seam": {
    "end": "optional",
    "fray": "optional",
@@ -1797,6 +2116,12 @@
    "garment": "required",
    "index": "required",
    "start": "optional"
+  },
+  "run_script": {
+   "code": "required",
+   "label": "optional",
+   "max_calls": "optional",
+   "max_seconds": "optional"
   },
   "sample_channel": {
    "component": "optional",
@@ -1819,6 +2144,39 @@
    "path": "optional",
    "view": "optional",
    "width": "optional"
+  },
+  "sculpt_body": {
+   "node": "required"
+  },
+  "sculpt_layer_add": {
+   "name": "optional",
+   "node": "required",
+   "tissue": "optional"
+  },
+  "sculpt_layer_set": {
+   "**": "optional",
+   "layer": "required"
+  },
+  "sculpt_layers": {
+   "node": "required"
+  },
+  "sculpt_stroke": {
+   "driver": "optional",
+   "layer": "optional",
+   "new_layer": "optional",
+   "node": "required",
+   "stroke": "required",
+   "tissue": "optional"
+  },
+  "search_api": {
+   "detail": "optional",
+   "group": "optional",
+   "limit": "optional",
+   "query": "optional"
+  },
+  "set_brick_frames": {
+   "frames": "required",
+   "name": "required"
   },
   "set_coupling": {
    "mode": "optional",
@@ -1921,6 +2279,15 @@
    "label": "optional",
    "name": "required",
    "net": "required"
+  },
+  "set_reference": {
+   "loaded": "optional",
+   "name": "required",
+   "scale": "optional",
+   "translate": "optional"
+  },
+  "set_render_settings": {
+   "**": "optional"
   },
   "set_seam_stitch": {
    "color": "optional",

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 RENDER_COMMANDS = ("get_render_settings", "set_render_settings", "render_final")
 SETTING_LIMITS = {"width": (16, 16384), "height": (16, 16384), "spp": (1, 65536), "max_bounces": (0, 64),
@@ -73,6 +74,14 @@ def parse_frames(text: str) -> list[int]:
 
 class RenderCommands:
     """Mixed into Engine."""
+
+    if TYPE_CHECKING:
+        scene: Any
+        sim: Any
+
+        def _checkpoint(self, label: str) -> None: ...
+        def _ensure_sim(self) -> Any: ...
+        def step(self, frames: int = 1) -> dict: ...
 
     def get_render_settings(self) -> dict:
         """The scene's final render settings: width, height, spp (samples a pixel), denoise, spectral, max_bounces,
@@ -147,6 +156,11 @@ class RenderCommands:
         last = rows[-1]
         return {"image": last["png"], "exr": last.get("exr"), "width": settings.width, "height": settings.height,
                 "frames": [r["frame"] for r in rows], "seconds": round(sum(r["seconds"] for r in rows), 2),
-                "denoised": last["denoised"], "notes": sorted({n for r in rows for n in r["notes"]}),
+                "denoised": last["denoised"], "notes": sorted({str(n) for r in rows for n in _notes(r)}),
                 "caption": f"Orrun Render film, {settings.spp} spp, frame {last['frame']}"
                            + (f" ({len(rows)} frames)" if len(rows) > 1 else "")}
+
+
+def _notes(row: dict) -> list:
+    n = row.get("notes")
+    return list(n) if isinstance(n, (list, tuple, set)) else []

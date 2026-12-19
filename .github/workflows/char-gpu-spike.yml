@@ -134,6 +134,7 @@ jobs:
             echo "$PWD/.venv/bin" >> "$GITHUB_PATH"
           fi
           echo "VPY=$VPY" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/native-core  # compiled core, required (docs/plans/native-core-in-ci.md)
       - name: GPU state before (other processes, clocks, temperature)
         run: '"$VPY" -m splatchar.cloud.gpu_state --label before'
       - name: MHR assets (LOD 1)

@@ -16,18 +16,27 @@ def _runners():
     return re.findall(r'Name = "([^"]+)";\s*Dir = "([^"]+)";\s*Labels = "([^"]+)"', _text())
 
 
-def test_two_runners_with_distinct_names_and_folders():
+def test_runners_per_pc_with_distinct_names_and_folders():
     runners = _runners()
-    assert [n for n, _, _ in runners] == ["obelisk", "obelisk-2"]
-    assert len({d for _, d, _ in runners}) == 2
+    assert [n for n, _, _ in runners] == ["obelisk", "obelisk-2", "moonhome"]
+    obelisk = [d for n, d, _ in runners if n.startswith("obelisk")]
+    assert len(set(obelisk)) == 2  # one PC: each runner its own folder
 
 
-def test_only_the_gpu_runner_carries_local_gpu():
-    # gpu-tests and look-test route by the local-gpu label: a second runner with it would look like a
-    # free 4090 and two GPU jobs would share one card.
+def test_only_the_4090_runner_carries_local_gpu():
+    # gpu-tests and timing gates route by the local-gpu label: a second runner with it would look like a
+    # free 4090 and two GPU jobs would share one card (or a 4080 would miss a 4090 budget).
     labels = {n: lb.split(",") for n, _, lb in _runners()}
-    assert labels["obelisk"] == ["local-gpu"]
-    assert "local-gpu" not in labels["obelisk-2"]
+    assert labels["obelisk"] == ["local-gpu", "gpu-render"]
+    assert "local-gpu" not in labels["obelisk-2"] and "gpu-render" not in labels["obelisk-2"]
+    assert labels["moonhome"] == ["gpu-render"]
+
+
+def test_existing_runners_get_new_labels_without_admin():
+    text = _text()
+    sync = text.index("actions/runners/$($gr.id)/labels")
+    assert text.index("if (-not $admin) {") < sync < text.index('Say "Getting runner tokens')
+    assert "$LabelsOnly" in text and '"-Machine", $Machine' in text
 
 
 def test_services_restart_themselves():
@@ -108,3 +117,21 @@ def test_waits_for_runner_processes_before_replacing_files():
     assert '"Runner.Listener", "Runner.Worker", "Runner.PluginHost"' in text
     assert "A runner process would not stop." in text
     assert "a file is still in use" in text
+
+
+def test_only_our_runner_processes_are_stopped():
+    # MoonHome also runs another repo's runner (2026-12-17): a bare Get-Process Runner.* | Stop-Process took it
+    # offline. Processes are stopped only when they were started from one of our runner folders.
+    text = _text()
+    stop = text.index("Stop-Process")
+    assert "OurRunnerProcs" in text[text.rfind("for (", 0, stop):stop]
+    assert ".StartsWith($_, [StringComparison]::OrdinalIgnoreCase)" in text
+    assert "$procs = Get-Process $names" not in text
+
+
+def test_labels_are_sent_as_fields_and_moonhome_is_no_service():
+    text = _text()
+    assert '"labels[]=$_"' in text and "ConvertTo-Json -Compress |" not in text
+    # PIN-only sign-in there: no password for a service; it runs at logon (docs/CLOUD_GPU.md)
+    refuse = text.index("MoonHome's runner is not a service")
+    assert text.index("if ($LabelsOnly)") < refuse < text.index('Say "Getting runner tokens')

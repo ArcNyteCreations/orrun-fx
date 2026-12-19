@@ -79,7 +79,7 @@ def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None) ->
     shot = O.Shot(scene=viewport.scene, snap=snap, look=render_look(viewport),
                   camera=camera if camera is not None else view_camera(viewport),
                   hidden=frozenset(getattr(viewport, "hidden", ()) or ()),
-                  frame=int(getattr(snap, "frame", 0) or 0))
+                  frame=int(getattr(snap, "frame", 0) or 0), tank=bool(getattr(viewport, "show_tank", True)))
     ground = getattr(viewport, "ground_height", None)
     shot.ground = float(ground()) if callable(ground) else 0.0
     live = getattr(viewport, "overlay_field", None)
@@ -104,6 +104,8 @@ def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None) ->
             baked = {}
         if shot.frame in baked:
             shot.gas_vdb = str(baked[shot.frame])
+    if shot.gas_vdb is None:
+        shot.gas_volume = getattr(snap, "gas_volume", None)  # the live sim's smoke and fire, as the viewport draws it
     return shot
 
 
@@ -118,7 +120,7 @@ def _display_mesh(shot: O.Shot, m) -> None:
             runs = []  # a streamed LOD's triangles: one material
         for k, run in enumerate(runs):  # (first, count, display rgb): tagged runs in their physical material
             first, count = int(run[0]), int(run[1])
-            name = names[k] if k < len(names) else ""
+            name = str(names[k]) if k < len(names) else None
             if name:
                 shot.meshes.append(O.MeshItem(f"{m.label or 'geometry'}.{name}", pts, tris[first:first + count],
                                               name))
@@ -241,11 +243,17 @@ class FinalRender(QObject):
             self.finished.emit(out)
 
     def stop(self) -> bool:
-        if not self.busy():
+        p = self.proc
+        if p is None or p.poll() is not None:
             return False
         self._stopped = True
-        self.proc.kill()
+        p.kill()
         return True
+
+
+def _three(v) -> tuple[float, float, float]:
+    a = [float(x) for x in v] if isinstance(v, (list, tuple)) else [0.0, 0.0, 0.0]
+    return a[0], a[1], a[2]
 
 
 # -- dialogs --------------------------------------------------------------------------------------------------------
@@ -294,7 +302,7 @@ class RenderSettingsDialog(QDialog):
         cam_row.addWidget(free)
         form.addRow("Camera", cam_row)
         self._show_camera()
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
         buttons.accepted.connect(self.apply)
         buttons.rejected.connect(self.reject)
         form.addRow(buttons)
@@ -308,7 +316,7 @@ class RenderSettingsDialog(QDialog):
 
     def _show_camera(self) -> None:
         self.camera_label.setText("the viewport's view" if self.camera is None else
-                                  "fixed: eye {:.2f}, {:.2f}, {:.2f}".format(*self.camera["eye"]))
+                                  "fixed: eye {:.2f}, {:.2f}, {:.2f}".format(*_three(self.camera["eye"])))
 
     def _lock(self) -> None:
         c = view_camera(self.win.viewport)
@@ -347,7 +355,7 @@ class RenderResult(QDialog):
         files = f"Saved {png}" + (f" and {exr}" if exr else "")
         info = QLabel(f"{files}  ·  {seconds:.0f} s{'  ·  denoised' if denoised else ''}")
         info.setObjectName("faint")
-        info.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         lay.addWidget(info)
         for n in notes:
             lab = QLabel(n)

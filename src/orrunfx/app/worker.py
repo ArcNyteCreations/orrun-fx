@@ -140,7 +140,7 @@ class SimWorker(QObject):
                 self._live_scene = key
                 return self.live
         elif self.live is not None and self.live.alive and self._live_scene is not None \
-                and _sans_render(self.engine.scene.to_dict()) == _sans_render(self.live.scene_dict):
+                and _sans_render(self.engine.scene.to_dict()) == _sans_render(self.live.scene_dict or {}):
             self._live_scene = key  # only render settings changed: the sim and its frames stay
             return self.live
         self._live_scene = None

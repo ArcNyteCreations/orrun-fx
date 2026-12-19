@@ -371,7 +371,8 @@ sparse solvers, renderer core, USD/VDB export, node networks, hands-on modelling
 
 ## 4. Open decisions (owner's call)
 
-1. FR7 hero and finger gates: the owner's blind A/B decides promotion, which rc.1 now waits on.
+1. FR7 hero and finger gates: weekly regression check since Dec 18 (owner), not an rc.1 blocker; the finger gate
+   and head-skin judges are the look bar.
 2. U3, U5, U6 go.
 3. Vael's "no manual save, history ribbon" as app-wide work.
 4. Which AI painter route wins the bake-off; sound tinfoil pick; merge queue ("maybe").

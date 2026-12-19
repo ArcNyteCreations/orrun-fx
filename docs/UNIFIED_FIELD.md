@@ -599,7 +599,7 @@ the meaning of a texel are new. A reader that doesn't know a channel's `encoding
 
 - **Float codecs** (`unified/blocks.py`): `bc6h` (BC6H_UF16, 16 bytes a block, all 14 modes; `unified/bc6h.py`), `f16`
   (three half floats a texel, 96 bytes a block, the lossless reference) and `r32f` (one float32 a texel, 64 bytes a
-  block). Only `encoding` "skin" and "recipe" may use them.
+  block). Only `encoding` "skin", "recipe" and "physical" may use them.
 - **Skin** (`encoding` "skin"; agreed with Characters C1): `skin_epi` = (melanin, eumelanin, epidermis thickness mm),
   `skin_derm` = (blood, oxygenation, scatter), physical values, read as max(v, 0). Where a store has no tile, the
   material's `SkinParams` stand. Hero stores (hands, face) use `f16` at r = 8 (0.25 mm texel = cell); `bc6h` is for
@@ -644,6 +644,16 @@ the meaning of a texel are new. A reader that doesn't know a channel's `encoding
 - **Writer** (`unified/bricks.py`): `TileChannel(..., scale, offset)` with `stored()` / `physical()`, codec `r32f`,
   and `BrickStore.recipe` (`singular`, `creases`) written to and read from the meta. Any of them makes a version 2
   store. Generator: `orrunfx.character.recipe_maps` (docs/characters/C2.md).
+
+- **OpenPBR extras** (`encoding` "physical", `f16` or `bc6h`; materials phase A, 2026-12-17): the OpenPBR inputs the
+  8-bit base tiles don't carry, as physical floats. `emission` = linear Rec.709 radiance in the units of a material's
+  emission (OpenPBR emission_color x emission_luminance / 683); film mode adds it where a path hits (not a sampled
+  light). `openpbr_mask` = (geometry_opacity 0-1, coat_weight 0-1, height mm along the normal): opacity cuts out
+  (paths and shadow rays step through 1 - opacity, as through a thin wall), coat weight scales the material's coat,
+  height is for export (a displacement map) and is shaded by baking its slope into the `normal` tiles
+  (`field_tiles.height_normals`). `bc6h` is unsigned, so a negative height needs `f16`. Both read as defaults where
+  a store has none (0 emission; opacity 1, coat 1, height 0). Texture export (`unified/texture_export.py`) writes
+  them out as maps.
 
 ## U2: views from bricks (built)
 

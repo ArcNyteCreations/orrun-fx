@@ -48,7 +48,18 @@ struct PMat
     float sheen_w;
     float sheen_rough;
     float thin;      // OpenPBR thin_walled (film mode): transmission passes straight through, shadows too
-    float pad1;
+    // OpenPBR additions (principled.Principled.extra), all 0 = the node as Cycles has it
+    float diff_rough;  // base_diffuse_roughness (EON)
+    float aniso;       // specular_roughness_anisotropy
+    float coat_aniso;  // coat_roughness_anisotropy
+    float coat_dark;   // coat_darkening (1 = physical darkening + roughening of the base by the coat)
+    float tf_w;        // thin film weight
+    float tf_thick;    // thin film thickness, micrometres
+    float tf_ior;
+    float disp_vd;     // Abbe number / dispersion scale (0 = no dispersion; spectral kernel only)
+    float ax_x, ax_y, ax_z;  // anisotropy tangent axis (world), projected on the surface
+    float opbr;        // 1 = OpenPBR semantics (coat roughening + darkening, specular weight on metal)
+    float opacity;   // OpenPBR geometry_opacity (Material.opacity; mask tiles override it on fields)
 };
 
 
@@ -222,6 +233,10 @@ struct SceneRes
     RWStructuredBuffer<float4> g_passes;
     RWStructuredBuffer<float4> g_lg;
     int g_use_passes;
+    // film: the denoiser's guides from the film samples' own first hits (film.py guides=True): per pixel the sums
+    // of albedo (diffuse + glossy + transmission colour; w = hits) at [pix] and of the shading normal at [npix + pix]
+    RWStructuredBuffer<float4> g_guide;
+    int g_use_guides;
     int g_thin;                           // film: some Principled material is thin-walled and transmissive
     // FR8 strands (strands.slang): round-cone pieces in their own TLAS (one identity instance of their BLAS)
     RaytracingAccelerationStructure g_hair_tlas;

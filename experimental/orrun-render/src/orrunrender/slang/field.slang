@@ -20,7 +20,10 @@ static const float EDGE_COS_LO = 0.9945;
 static const float EDGE_COS_HI = 0.9781;
 static const uint NONE = 0xFFFFFFFFu;
 // FR6 (field_gpu.py): float tile channels and the detail recipe's relief
-static const int NF = 8;                 // float channel slots an instance (g_f_r / g_f_t0 rows)
+static const int NF = 10;                // float channel slots an instance (g_f_r / g_f_t0 rows)
+static const int K_EMISSION = 7;         // field_layout.K_EMISSION: emitted radiance, linear rgb
+static const int K_MASK = 8;             // field_layout.K_MASK: opacity, coat weight, height (mm)
+static const int K_ANISO = 9;            // field_layout.K_ANISO: doubled-angle tangent x anisotropy (paint marks)
 static const int RECIPE_STEPS = 64;      // march steps per cell of a displaced brick
 static const float RECIPE_MIN_STEP = 0.02;
 // FR6 relief is compiled only where a program wants it: film mode (the default). The FR1 core and the viewport
@@ -626,7 +629,15 @@ struct FieldHit
     float3 nl;     // local unit normal
     float3x3 nm;   // FR9: local (store) normal -> world (unnormalised), carries a shell's map
     int tet;       // FR9: the posed shell tet the hit came through (-1: none)
+    int tri;       // a scene mesh triangle hit (global row; inst = -1 then), -1 = none
 };
+
+// Lamps in the real-time core: point/spot/area lamp triangles sit in the TLAS as NON-opaque triangles (mask
+// MASK_PLAIN), so no query commits them (they neither block rays nor cast shadows, as Cycles' lights). A path ray
+// with s_see_lamps = 1 notes the nearest one it crosses (s_lamp_t, s_lamp_prim: primitive index in the lamp BLAS).
+static int s_see_lamps = 0;
+static float s_lamp_t = 1.0e30;
+static int s_lamp_prim = -1;
 
 // --- FR5: levels of detail for viewport camera rays --------------------------------------------------------------
 // The current ray's footprint (per thread): x + y t world units at distance t, z a dither in [0, 1), w the
@@ -721,6 +732,7 @@ FieldHit field_miss(float tmax)
     fh.nl = float3(0.0, 0.0, 1.0);
     fh.nm = float3x3(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0);
     fh.tet = -1;
+    fh.tri = -1;
     return fh;
 }
 
@@ -809,13 +821,28 @@ FieldHit field_plain(float3 o, float3 d, float tmin, float tmax, uint mask, int 
     ray.TMax = tmax;
     RayQuery<RAY_FLAG_NONE> q;
     bool lod = shell < 0 && lod_active();  // FR5: coarse copies are plain instances' (masks 1 << (1 + l))
-    q.TraceRayInline(R.g_tlas, RAY_FLAG_NONE, lod ? (mask | 0xFCu) : mask, ray);
+    bool lamps = s_see_lamps == 1 && shell < 0;
+    if (lamps)
+    {
+        s_lamp_t = 1.0e30;
+        s_lamp_prim = -1;
+    }
+    q.TraceRayInline(R.g_tlas, lamps ? RAY_FLAG_NONE : RAY_FLAG_CULL_NON_OPAQUE, lod ? (mask | 0xFCu) : mask, ray);
     int best_lvl = 0;
     BrickHit best = brick_none();
     int best_b = -1;
     while (q.Proceed())
     {
-        if (q.CandidateType() == CANDIDATE_PROCEDURAL_PRIMITIVE)
+        if (q.CandidateType() == CANDIDATE_NON_OPAQUE_TRIANGLE)
+        {
+            float tc = q.CandidateTriangleRayT();
+            if (tc < s_lamp_t)
+            {
+                s_lamp_t = tc;
+                s_lamp_prim = int(q.CandidatePrimitiveIndex());
+            }
+        }
+        else if (q.CandidateType() == CANDIDATE_PROCEDURAL_PRIMITIVE)
         {
             uint id = q.CandidateInstanceID();
             int inst = int(id & 0xFFFFFu);  // instance id = field instance | (LOD level << 20)
@@ -824,9 +851,11 @@ FieldHit field_plain(float3 o, float3 d, float tmin, float tmax, uint mask, int 
             if (lod && lv != lod_level(inst, q.CandidateObjectRayOrigin(), q.CandidateObjectRayDirection(), d, tmin)) continue;
             int b;
             float ti = shell >= 0 ? tmin : inst_tmin(inst, tmin);
+            float cur = fh.t;  // a mesh triangle committed nearer clips the brick walk
+            if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) cur = min(cur, q.CommittedRayT());
             BrickHit h = brick_candidate(inst, q.CandidatePrimitiveIndex(), q.CandidateObjectRayOrigin(),
-                                         q.CandidateObjectRayDirection(), ti, fh.t, b, lv);
-            if (h.t >= 0.0 && h.t < fh.t)
+                                         q.CandidateObjectRayDirection(), ti, cur, b, lv);
+            if (h.t >= 0.0 && h.t < cur)
             {
                 fh.t = h.t;
                 fh.inst = inst;
@@ -836,6 +865,12 @@ FieldHit field_plain(float3 o, float3 d, float tmin, float tmax, uint mask, int 
                 q.CommitProceduralPrimitiveHit(h.t);
             }
         }
+    }
+    if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT)  // a scene mesh (opaque triangles under MASK_PLAIN)
+    {
+        fh = field_miss(q.CommittedRayT());
+        fh.tri = int(q.CommittedPrimitiveIndex());
+        return fh;
     }
     if (best_b < 0) return fh;
     fh = field_finish(fh, best, best_b, d);
@@ -869,7 +904,7 @@ bool field_plain_occluded(float3 o, float3 d, float tmin, float tmax, uint mask,
     ray.TMax = tmax;
     RayQuery<RAY_FLAG_NONE> q;
     bool lod = shell < 0 && lod_active();  // FR5: coarse copies are plain instances' (masks 1 << (1 + l))
-    q.TraceRayInline(R.g_tlas, RAY_FLAG_NONE, lod ? (mask | 0xFCu) : mask, ray);
+    q.TraceRayInline(R.g_tlas, RAY_FLAG_CULL_NON_OPAQUE, lod ? (mask | 0xFCu) : mask, ray);
     while (q.Proceed())
     {
         if (q.CandidateType() == CANDIDATE_PROCEDURAL_PRIMITIVE)
@@ -886,6 +921,7 @@ bool field_plain_occluded(float3 o, float3 d, float tmin, float tmax, uint mask,
             if (h.t >= 0.0 && h.t < tmax) return true;
         }
     }
+    if (q.CommittedStatus() == COMMITTED_TRIANGLE_HIT) return true;  // a scene mesh
     return false;
 }
 
@@ -1264,7 +1300,7 @@ FieldShade field_shade_nm(int inst, int b, float3 p, float3 nl, float3 n_world, 
     InstInfo ii = R.g_inst[inst];
     int4 rr = ii.r;
     int nr = rr.x + rr.y + rr.z + rr.w;
-    for (int k = 0; k < NF; k++) nr += R.g_f_r[NF * inst + k];
+    for (int k = 0; k < NF; k++) nr += R.g_f_r[NF * ii.fx.x + k];
     if (nr == 0) return fs;
     float3 ax = abs(nl);
     int a0 = 0;
@@ -1395,11 +1431,50 @@ float3 skin_at(FieldShade fs, int k, float3 fallback)
 {
     if (fs.ok == 0) return fallback;
     InstInfo ii = R.g_inst[fs.inst];
-    if (R.g_f_r[NF * fs.inst + k] == 0) return fallback;
+    if (R.g_f_r[NF * ii.fx.x + k] == 0) return fallback;
     float3 v = float3(0.0);
     if (fs.wb < 1.0) v += tile_read(ii, 4 + k, fs.ba, fs.ta, fs.fa, fs.ua) * (1.0 - fs.wb);
     if (fs.wb > 0.0) v += tile_read(ii, 4 + k, fs.bb, fs.tb, fs.fb, fs.ub) * fs.wb;
     return max(v, float3(0.0));  // cubic filters overshoot
+}
+
+// Per-texel anisotropy (orrunfx.paint: brushed, turned, milled marks; Raymond et al. 2016's structured scratches as
+// an anisotropic lobe along them): the aniso tiles hold the marks' tangent as a doubled angle times the anisotropy
+// in the facing's in-tile axes. Lifted onto the surface along the facing axis (recipe.tension_axis), the two facings
+// blended as directions (sign-free), then to world. (tangent xyz, anisotropy); 0 where the store has none.
+float3 aniso_lift(float3 v, int f, float3 nl)
+{
+    float a = min(length(v.xy), 1.0);
+    if (a < 1.0e-4) return float3(0.0);
+    float ang = 0.5 * atan2(v.y, v.x);
+    int ax = f / 2;
+    float3 t;
+    if (ax == 0) t = float3(0.0, cos(ang), sin(ang));
+    else if (ax == 1) t = float3(cos(ang), 0.0, sin(ang));
+    else t = float3(cos(ang), sin(ang), 0.0);
+    float na = nl[ax];
+    if (abs(na) < 1.0e-6) na = 1.0e-6;
+    t[ax] = -dot(t, nl) / na;
+    return normalize(t) * a;
+}
+
+float4 shade_aniso(FieldShade fs)
+{
+    if (fs.ok == 0 || fs.inst < 0) return float4(0.0, 0.0, 0.0, -1.0);
+    InstInfo ii = R.g_inst[fs.inst];
+    if (R.g_f_r[NF * ii.fx.x + K_ANISO] == 0) return float4(0.0, 0.0, 0.0, -1.0);
+    float3 t = float3(0.0);
+    if (fs.wb < 1.0) t += aniso_lift(tile_read(ii, 4 + K_ANISO, fs.ba, fs.ta, fs.fa, fs.ua), fs.fa, fs.nl) * (1.0 - fs.wb);
+    if (fs.wb > 0.0)
+    {
+        float3 tb = aniso_lift(tile_read(ii, 4 + K_ANISO, fs.bb, fs.tb, fs.fb, fs.ub), fs.fb, fs.nl);
+        if (dot(tb, t) < 0.0) tb = -tb;
+        t += tb * fs.wb;
+    }
+    float a = length(t);
+    if (a < 1.0e-4) return float4(0.0);  // painted isotropic: the tile's 0 wins over the material
+    float3 tw = mul(inst_normal_matrix(ii), t / a);
+    return float4(normalize(tw), min(a, 1.0));
 }
 
 // skin vector a = (melanin, eumelanin share, blood, oxygenation) of a field hit; the material's where there is none
@@ -1752,7 +1827,7 @@ static const float HERO_FAR = 4.0;
 static const int HERO_STEPS = 1024;
 static const int MAX_HEROES = 8;
 static const uint SCENE_MASK = 0x01u;
-static const uint LAMP_MASK = 0x02u;
+static const uint LAMP_MASK = 0x08u;  // (0x02 is MASK_SHELL: FR9 posed bodies)
 static const uint HERO_MASK = 0x04u;
 
 float3 w2o_point(InstInfo ii, float3 x)
