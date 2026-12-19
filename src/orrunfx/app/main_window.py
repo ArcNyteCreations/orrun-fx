@@ -3189,6 +3189,9 @@ class MainWindow(QMainWindow):
             return
         if self.stop_render():  # Esc stops a final render (frames already written stay)
             return
+        cancel = getattr(self.viewport, "cancel_rendered", None)
+        if cancel is not None and cancel():  # Esc while Rendered prepares its scene: back to Solid
+            return
         pb = getattr(self, "_playblast", None)
         if pb is not None and not pb.done:  # Esc stops a playblast (the frames written so far stay)
             pb.cancel()

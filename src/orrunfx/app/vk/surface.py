@@ -33,6 +33,7 @@ from PySide6.QtWidgets import QWidget
 
 BACKDROP_EVERY = 0.12  # s between the copies handed to the glass stage (as the GL viewport)
 BACKDROP_SCALE = 16  # they are this many times smaller than the frame
+PACE_MS = 4  # while the last frame's GPU work is unfinished, the next frame waits this long and asks again
 
 
 def render_device():
@@ -167,6 +168,12 @@ class VkSurfaceWidget(QWidget):
         self._backdrop_t = 0.0
         self._readback_img: QImage | None = None
         self._pending = False
+        # frame pacing: the last shown frame's submission; no new frame is recorded until it finished, so a slow or
+        # shared GPU (another app's jobs, a long path-traced frame) never backs the queue up into a blocking
+        # acquire/present on the window's thread (SlangPy holds Python's lock while it waits)
+        self._inflight: int | None = None
+        self.paced = 0  # frames put off because the GPU was still busy (tests, diagnostics)
+        self._backdrop_wait: tuple | None = None  # (submission, small texture): read back once that frame is done
         self._own_paint = False
         self._native = _Native(self)
         self._native.lower()
@@ -218,9 +225,28 @@ class VkSurfaceWidget(QWidget):
             self._pending = True
             QTimer.singleShot(0, self, self._frame_tick)
 
+    def gpu_busy(self) -> bool:
+        """The last shown frame's GPU work is still running (never waits)."""
+        sid = self._inflight
+        if sid is None or self._dev is None:
+            return False
+        try:
+            done = bool(self._dev.is_submit_finished(sid))
+        except Exception:  # noqa: BLE001 - a lost device: the next frame finds out and rebuilds
+            done = True
+        if done:
+            self._inflight = None
+        return not done
+
     def _frame_tick(self) -> None:
         self._pending = False
         if not self.isVisible() or self.width() < 1 or self.height() < 1:
+            return
+        self._backdrop_flush()
+        if self.gpu_busy():
+            self.paced += 1
+            self._pending = True
+            QTimer.singleShot(PACE_MS, self, self._frame_tick)
             return
         try:
             self._show_frame()
@@ -276,6 +302,8 @@ class VkSurfaceWidget(QWidget):
         self._present = None
         self._timer = None
         self._backdrop_tex = None
+        self._inflight = None
+        self._backdrop_wait = None
         self.chrome.drop_textures()
         if self._api is not None:
             drop_device(self._api)
@@ -368,19 +396,22 @@ class VkSurfaceWidget(QWidget):
                 QTimer.singleShot(16, self, self.request_frame)
                 return
             enc.blit(img, tex)
-            dev.submit_command_buffer(enc.finish())
+            sid = dev.submit_command_buffer(enc.finish())
             del img
             self._surf.present()
+            self._inflight = sid if isinstance(sid, int) else None
+            if small is not None:  # read back once this frame is done (no wait here)
+                self._backdrop_wait = (self._inflight, small)
+                QTimer.singleShot(PACE_MS, self, self._backdrop_flush)
         else:
             dev.submit_command_buffer(enc.finish())
             dev.wait()
             self._readback_img = image_from_rgba(tex.to_numpy().reshape(h, w, 4))
             self._own_paint = True
             QWidget.update(self)
-        if small is not None and self.backdrop_sink is not None:
-            dev.wait()
-            sw, sh = small.width, small.height
-            self.backdrop_sink(image_from_rgba(small.to_numpy().reshape(sh, sw, 4)))
+            if small is not None:
+                self._backdrop_wait = (None, small)
+                self._backdrop_flush()
         self.frame_ms = (time.perf_counter() - t0) * 1e3
         self.frame_done(self.frame_ms)
 
@@ -422,10 +453,30 @@ class VkSurfaceWidget(QWidget):
         t0, t1, t2, t3 = self._timer.get_timestamp_results(0, 4)
         return (t1 - t0) * 1e3, (t3 - t2) * 1e3
 
+    def _backdrop_flush(self) -> None:
+        """Hand the waiting backdrop copy to the sink once its frame's GPU work is done (never waits; asks again
+        shortly while it isn't)."""
+        w = self._backdrop_wait
+        if w is None:
+            return
+        sid, small = w
+        if sid is not None and self._dev is not None:
+            try:
+                if not self._dev.is_submit_finished(sid):
+                    QTimer.singleShot(PACE_MS, self, self._backdrop_flush)
+                    return
+            except Exception:  # noqa: BLE001 - a lost device: drop the copy
+                self._backdrop_wait = None
+                return
+        self._backdrop_wait = None
+        if self.backdrop_sink is not None:
+            sw, sh = small.width, small.height
+            self.backdrop_sink(image_from_rgba(small.to_numpy().reshape(sh, sw, 4)))
+
     def _backdrop_encode(self, enc, tex):
         """A 1/16-size copy for glass outside the canvas, at most every BACKDROP_EVERY s: one GPU blit, a tiny
-        read back."""
-        if self.backdrop_sink is None:
+        read back (``_backdrop_flush``, once the frame is done)."""
+        if self.backdrop_sink is None or self._backdrop_wait is not None:
             return None
         now = time.monotonic()
         if now - self._backdrop_t < BACKDROP_EVERY:

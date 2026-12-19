@@ -208,7 +208,11 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self.painted()
 
     def render_to_image(self, width=None, height=None, chrome: bool = False):
-        img = super().render_to_image(width, height, chrome)
+        self._picture = True  # a picture asked for: Rendered builds a changed scene now instead of in the background
+        try:
+            img = super().render_to_image(width, height, chrome)
+        finally:
+            self._picture = False
         if self._raster is not None:
             self.raster.frame_done()
         return img
@@ -866,6 +870,18 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             self._look = studio_look()
         return self._look
 
+    def cancel_rendered(self) -> bool:
+        """Esc while Rendered prepares its scene: back to Solid (the window's buttons follow); the job is dropped."""
+        r = self._rendered
+        if self.shading != "rendered" or r is None or not r.preparing:
+            return False
+        set_shading = getattr(self.window(), "set_shading", None)
+        if callable(set_shading):
+            set_shading("solid")
+        else:
+            self.set_shading("solid")
+        return True
+
     def wants_frames(self) -> bool:
         r = self._rendered
         return self.shading == "rendered" and r is not None and r.sv is not None and r.converging()
@@ -882,7 +898,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         R = self.raster
         col, nrm, dep = self.targets
         R.end()
-        tex = self._rendered.encode(enc, self, width, height)
+        tex = self._rendered.encode(enc, self, width, height, sync=getattr(self, "_picture", False))
         if tex is None:
             R.begin(enc, col, nrm, dep)
             return False
@@ -1102,7 +1118,24 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
     # -- the 2D layer ------------------------------------------------------------------------------------------
     def _overlay_2d(self) -> bool:
-        return bool(len(self.views()) > 1 or self.shader_check or (self.field_label and self.field_drag is not None))
+        return bool(len(self.views()) > 1 or self.shader_check or (self.field_label and self.field_drag is not None)
+                    or self.rendered_status())
+
+    def rendered_status(self) -> str | None:
+        """The line over Rendered while its scene is prepared, or why it couldn't start (None otherwise)."""
+        r = self._rendered
+        return r.status if r is not None and self.shading == "rendered" and r.sv is None else None
+
+    def _paint_rendered_status(self, p, text: str) -> None:
+        """Rendered's status: a small tag at the view's top left, over Solid's look."""
+        f = QFont(self.font())
+        p.setFont(f)
+        rect = QRectF(12, 10, max(40.0, self.width() - 24.0), 60)
+        bg = QColor(TOKENS["bg.panel"])
+        bg.setAlpha(215)
+        p.fillRect(QRectF(8, 6, min(self.width() - 16.0, 9.0 * len(text) + 16), 26 if len(text) < 90 else 44), bg)
+        p.setPen(QColor(TOKENS["text"]))
+        p.drawText(rect, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop | Qt.TextFlag.TextWordWrap, text)
 
     def _paint_2d(self, enc, col, width: int) -> None:
         """Compare's labels, Shader Check's names and the field tool's tag: GPU text (vk/text.py: hinted glyphs from
@@ -1119,6 +1152,9 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             self._label_shader_check(p, self.height())
         if self.field_label and self.field_drag is not None:
             self.paint_field_label(p)
+        status = self.rendered_status()
+        if status:
+            self._paint_rendered_status(p, status)
         text = getattr(self, "_text", None)
         if text is None:
             text = self._text = GpuText(self.device)
@@ -1163,6 +1199,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
     def keyPressEvent(self, e):  # noqa: N802
         if e.key() == Qt.Key.Key_Escape and self.cancel_handle_drag():
+            return
+        if e.key() == Qt.Key.Key_Escape and self.cancel_rendered():
             return
         if self.groom_key(e) or self.cloth_key(e):
             return
