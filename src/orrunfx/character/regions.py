@@ -53,6 +53,14 @@ class Nail:
         return (r - 1.0) * min(hl, hw)
 
 
+# the plate's visible outline on the distal segment: half length as a share of the segment, half width as a share
+# of the finger's radius at the plate (fitted to Jung et al. 2015's nail sizes, D1; ``fit.nails``), and where
+# its distal end sits along the segment (the free edge then runs ``Nail.overhang`` past the fingertip)
+NAIL_HALF_LENGTH = 0.197  # was 0.30 (judged): fold to fingertip 20-40 % too long, W/L 0.6 against 0.91-0.95
+NAIL_HALF_WIDTH = 0.925  # was 0.72 (judged): plates 1-3 mm too narrow
+NAIL_END = 0.92
+
+
 def nails(src: CharacterSource) -> list[Nail]:
     """The ten nail plates (fewer when the skeleton has no such finger). The plate covers the distal 60% of the
     last segment's back, about 1.5 finger radii wide, as hand anatomy has it (the nail is a little longer than
@@ -74,7 +82,7 @@ def nails(src: CharacterSource) -> list[Nail]:
                 w = w + 0.6 * np.cross(u, -palm)
             w = _unit(w - u * (w @ u))
             v = np.cross(w, u)
-            mid = a + 0.62 * (b - a)
+            mid = a + (NAIL_END - NAIL_HALF_LENGTH) * (b - a)
             radius = float(-src.distance(mid[None])[0])
             if getattr(src, "joints_in_bones", False):
                 # a grown skeleton's joints are the bones' (the last one the bone's end, under the pulp; the axis
@@ -84,7 +92,7 @@ def nails(src: CharacterSource) -> list[Nail]:
                 d = src.distance((b + s[:, None] * u).reshape(-1, 3))
                 b = b + u * float(s[np.argmax(d > 0)] if (d > 0).any() else 0.0)
                 seg = float(np.linalg.norm(b - a))
-                mid = a + 0.62 * (b - a)
+                mid = a + (NAIL_END - NAIL_HALF_LENGTH) * (b - a)
 
                 def reach(direction, mid=mid, s=s):
                     d = src.distance(mid + s[:, None] * direction)
@@ -94,8 +102,8 @@ def nails(src: CharacterSource) -> list[Nail]:
                 top = mid + w * reach(w)  # the plate sits straight above its place on the axis
             else:
                 top = src.distance.closest((mid + w * (radius + 0.02))[None])[0][0]
-            hl = 0.30 * seg
-            hw = 0.72 * radius
+            hl = NAIL_HALF_LENGTH * seg
+            hw = NAIL_HALF_WIDTH * radius
             out.append(Nail(side, fg, top, np.stack([u, v, w]), (hl, hw), radius, b))
     return out
 

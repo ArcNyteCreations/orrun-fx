@@ -1,0 +1,20 @@
+{
+  "name": "skin_optics_nist",
+  "about": "Global constants of the layered skin display model, fitted to the NIST forearm spectra with each person's melanin, eumelanin and blood free; 3.5% surface reflection added. Gate nist_skin re-checks it. DERMIS_SCATTER refitted 2026-12-18 (D1, owner decision card): per-person fits over a 1-D scan 0.7-1.21, optimum broad 0.8-1.0.",
+  "sources": [
+    "nist_skin"
+  ],
+  "method": "per-person least squares inside a grid over the two constants (2026-12-17); DERMIS_SCATTER rescanned with EPIDERMIS_MUSP held (2026-12-18)",
+  "fitted": "2026-12-18",
+  "commit": "b64cb44 (branch claude/project-thread-vtbbml)",
+  "values": {
+    "splatchar.family.skin_optics:EPIDERMIS_MUSP": 11000.0,
+    "splatchar.family.skin_optics:DERMIS_SCATTER": 0.9
+  },
+  "result": {
+    "nist_mean_delta_e": 0.68,
+    "nist_p90_delta_e": 1.2,
+    "at_1.21_mean_delta_e": 0.75,
+    "at_1.21_p90_delta_e": 1.47
+  }
+}

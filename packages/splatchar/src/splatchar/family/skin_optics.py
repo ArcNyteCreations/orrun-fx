@@ -55,7 +55,9 @@ MU_MIN = 0.2  # the walk clamps exit cosines here
 # the epidermis's reduced scattering (1/m), wavelength-flat: fitted to the NIST skin spectra (Cooksey et al. 2017,
 # 100 forearms, 25 mm port) with the slab model below; published epidermis values are 50-100 /cm
 EPIDERMIS_MUSP = 11000.0
-DERMIS_SCATTER = 1.21  # the dermis's reduced scattering, times Jacques's (the same NIST fit; renderer skin.py too)
+# the dermis's reduced scattering, times Jacques's: NIST refit (D1, owner card 2026-12-18; was 1.21); renderer
+# skin.py holds the same value
+DERMIS_SCATTER = 0.9
 # only this much of the epidermis scatters (renderer skin.py EPIDERMIS_SCATTER_MM); the scattering is spread over
 # the whole thickness. A palm's thick horny layer is compact keratin: scattering through all of it made palms near
 # white, where measured palms are a few L* darker than the inner forearm and redder ("Variation of skin color in
@@ -70,9 +72,9 @@ _MU_W = _MU_W * _MU / (_MU_W * _MU).sum()  # cosine-weighted exit directions
 class Skin:
     """One point of skin; field names and defaults are the renderer's ``SkinParams``."""
 
-    melanin: float = 0.053
+    melanin: float = 0.049
     eumelanin: float = 0.6
-    blood: float = 0.035
+    blood: float = 0.029
     oxygenation: float = 0.75
     epidermis_mm: float = 0.06
     scatter: float = 1.0

@@ -35,6 +35,8 @@ CUT = -0.045  # the grown skin's mesh ends 4.5 cm up the forearm (past the hero 
 SHEET_LEVELS = 1  # the posing sheet: ~0.65 mm triangles (C3's hand sheet was ~1.1 mm)
 OFF_BONE_REACH = 0.02  # contact after skin is moved off a bone searches this far (the fist check's reach)
 POSE_CARRY = True  # the sheet is posed by the skin field's own carry (see GrownHandPose.sheet_points)
+FIT_FIELD_MAX = 0.005  # GrownHandPose.for_model(fit_field=True) moves a sheet point at most this far onto the field
+FIT_FIELD_SMOOTH = 3  # ... with its move smoothed over its neighbours this many rounds
 SHELL_REACH = -0.034  # the shell covers the skin from this far up the forearm (the hero store reaches 3 cm)
 CONTACT_REACH = 0.003  # skin contact is the anatomy's (``envelope``'s owner field): the mesh passes are local
 CREASE_REACH = 0.003  # skin folding into itself in a flexion crease (the control mesh's contact pass)
@@ -265,6 +267,43 @@ def _owner(m: GrownHandModel) -> np.ndarray:
     return skin_owner(m.hand, m.bind[0])
 
 
+def _fit_sheet(model: GrownHandModel, surf, keep, tris, reach: float, check=None) -> np.ndarray:
+    """``surf``'s points moved onto the measured skin field (``GrownHandPose.for_model(fit_field=True)``): each at
+    most ``FIT_FIELD_MAX`` (a gradient step can jump to another finger's skin, or off the field's end at the
+    wrist), faded out toward the forearm seam, the move smoothed over neighbours ``FIT_FIELD_SMOOTH`` rounds (a lone
+    point moved against its neighbours folds the shell's prisms). ``check`` (on the cropped sheet ``keep``/``tris``)
+    marks vertices that must stay; they and two rings of neighbours keep the cage's place, a few rounds."""
+    q = model.to_hand(surf.points)
+    fade = np.clip((q[:, 0] - reach) / 0.01, 0.0, 1.0)[:, None]  # as sheet_points' pose change fades
+    on = fade[:, 0] > 0
+    moved = _skin_field().project(model.hand, q[on]) - q[on]
+    moved[np.linalg.norm(moved, axis=1) > FIT_FIELD_MAX] = 0.0
+    full = np.zeros_like(q)
+    full[on] = moved * fade[on]
+    f = np.asarray(surf.faces, np.int64)
+    e = np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
+    deg = np.bincount(e[:, 0], minlength=len(q)) + np.bincount(e[:, 1], minlength=len(q))
+    for _ in range(FIT_FIELD_SMOOTH):
+        acc = np.zeros_like(full)
+        np.add.at(acc, e[:, 0], full[e[:, 1]])
+        np.add.at(acc, e[:, 1], full[e[:, 0]])
+        full = 0.5 * full + 0.5 * acc / np.maximum(deg, 1)[:, None]
+    for _ in range(6 if check is not None else 0):
+        assert check is not None  # the loop runs only when a check was given
+        pts = model.to_world(q + full)
+        bad = np.zeros(len(q), bool)
+        bad[keep[np.asarray(check(pts[keep], tris), bool)]] = True
+        if not bad.any():
+            break
+        for _r in range(2):
+            grow = bad.copy()
+            grow[e[:, 0][bad[e[:, 1]]]] = True
+            grow[e[:, 1][bad[e[:, 0]]]] = True
+            bad = grow
+        full[bad] = 0.0
+    return model.to_world(q + full)
+
+
 @dataclass
 class GrownHandPose(P.CharacterPose):
     """C3's posing sheet for a grown hand: the anatomy moves the skin (bones -> carried skin -> posed envelope ->
@@ -286,10 +325,19 @@ class GrownHandPose(P.CharacterPose):
         inner: float = P.SHELL_IN,
         outer: float = P.SHELL_OUT,
         shell_map=None,
+        fit_field: bool = False,
+        fit_check=None,
     ):
         """The grown hand's sheet (its skin's interpolating Loop surface ``levels`` deep) and the FR9 shell over
         the part from ``reach`` m up the forearm on (the hero store's reach; the cap and seam stay out).
-        ``shell_map``: ``orrunrender.shell.ShellMap`` (the caller's; orrunfx may not import the renderer)."""
+        ``shell_map``: ``orrunrender.shell.ShellMap`` (the caller's; orrunfx may not import the renderer).
+        ``fit_field``: the sheet's rest points are first moved onto the measured skin field (the stores bake from
+        the field, which lies up to ~4 mm off the cage's surface: a 2 mm shell over the cage doesn't hold the
+        stores, and the renderer refuses them). Posing carries the rest sheet by the bones (``POSE_CARRY``), so
+        the posed sheet stays on the field too; the forearm seam fades back to the cage. ``fit_check(points,
+        tris) -> bool mask``: the shell's own test of the cropped sheet (vertices whose shell would have no depth,
+        e.g. ``auto_thickness`` 0 where two fingers' fitted skins touch); those and their neighbours stay on the
+        cage."""
         ShellMap = P._shell_class(shell_map)
 
         surf = SkinSurface.from_mesh(src.mesh_points, src.mesh_faces, levels)
@@ -298,6 +346,8 @@ class GrownHandPose(P.CharacterPose):
         tris = tris[(local[tris][:, :, 0] > reach).all(1)]
         keep, idx = np.unique(tris, return_inverse=True)
         tris = idx.reshape(-1, 3)
+        if fit_field:
+            surf.points = _fit_sheet(model, surf, keep, tris, reach, fit_check)
         sh = ShellMap.build(surf.points[keep], tris, inner=inner, outer=outer, subdivide=P.SHELL_SUBDIVIDE, name="skin")
         return cls(
             src,
