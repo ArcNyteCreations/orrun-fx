@@ -302,7 +302,11 @@ def write_blender_exr(path, layers: Layers, view_layer: str = "ViewLayer") -> No
     for name, (img, letters) in layers.passes.items():
         for i, c in enumerate(letters):
             chans[f"{view_layer}.{name}.{c}"] = img[..., i]
-    header: dict[str, str] = {}
+    # the colour space by the Color Interop Forum's id (OpenEXR 3.3 colorInteropID; OCIO 2.5 configs name it too)
+    header: dict[str, str] = {"colorInteropID": {"srgb": "lin_rec709_scene", "acescg": "lin_ap1_scene"}
+                              .get(layers.space, "")}
+    if not header["colorInteropID"]:
+        del header["colorInteropID"]
     for layer, (ranks, manifest) in layers.crypto.items():
         full = f"{view_layer}.{layer}"
         for j in range(ranks.shape[2] // 2):

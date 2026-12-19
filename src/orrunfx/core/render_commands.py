@@ -16,6 +16,9 @@ from typing import TYPE_CHECKING, Any
 RENDER_COMMANDS = ("get_render_settings", "set_render_settings", "render_final")
 SETTING_LIMITS = {"width": (16, 16384), "height": (16, 16384), "spp": (1, 65536), "max_bounces": (0, 64),
                   "seed": (0, 2**31 - 1)}
+# orrunrender.ocio.VIEWS / DISPLAYS (tests/core/test_render_colour.py keeps them equal; no renderer import here)
+RENDER_VIEWS = ("AgX", "Standard", "ACES 2.0", "Raw")
+RENDER_DISPLAYS = ("sRGB", "Display P3")
 
 
 def check_render_settings(r) -> None:
@@ -24,9 +27,16 @@ def check_render_settings(r) -> None:
 
     for k, (lo, hi) in SETTING_LIMITS.items():
         check_int(getattr(r, k), f"render {k}", lo, hi)
-    for k in ("denoise", "spectral"):
+    for k in ("denoise", "spectral", "motion_blur"):
         if not isinstance(getattr(r, k), bool):
             raise ValueError(f"render {k} is true or false")
+    sh = r.shutter
+    if isinstance(sh, bool) or not isinstance(sh, (int, float)) or not 0.0 < float(sh) <= 2.0:
+        raise ValueError("render shutter is the open time in frames, more than 0 and at most 2 (0.5 = half a frame)")
+    if r.view not in RENDER_VIEWS:
+        raise ValueError(f"render view is one of {', '.join(RENDER_VIEWS)}")
+    if r.display not in RENDER_DISPLAYS:
+        raise ValueError(f"render display is one of {', '.join(RENDER_DISPLAYS)}")
     if not isinstance(r.output, str) or not r.output.strip():
         raise ValueError("render output is a path, e.g. renders/shot_####.exr")
     if Path(r.output).suffix.lower() not in (".exr", ".png"):
@@ -54,6 +64,30 @@ def shot_camera(cam: dict | None):
 
     return ShotCamera(tuple(cam["eye"]), tuple(cam["target"]), tuple(cam.get("up", (0.0, 0.0, 1.0))),
                       math.radians(float(cam.get("fov", 40.0))))
+
+
+def _look_ahead(engine, snaps: dict) -> bool:
+    """Record the next frame's snapshot for motion blur and put the simulation back where it was (checkpoint),
+    so a render leaves the sim on the last frame it rendered. False when a solver can't be checkpointed (the
+    caller then steps on, as a render of the next frame would)."""
+    from . import checkpoint as C
+    from .snapshot import snapshot
+
+    sim = engine.sim
+    if sim is None or C.supports(sim):
+        return False
+    try:
+        state = C.snapshot(sim)
+        frame = int(sim.frame)
+        sim.step()
+        snaps[int(sim.frame)] = snapshot(engine, full=True)
+        C.restore(sim, *state)
+    except Exception:  # noqa: BLE001 - never hand out a half-restored state: the next step rebuilds
+        engine._invalidate()
+        raise
+    if int(sim.frame) != frame:
+        engine._invalidate()
+    return True
 
 
 def parse_frames(text: str) -> list[int]:
@@ -85,7 +119,8 @@ class RenderCommands:
 
     def get_render_settings(self) -> dict:
         """The scene's final render settings: width, height, spp (samples a pixel), denoise, spectral, max_bounces,
-        seed, output (path; # = frame number) and camera (None: a framing view / the app's viewport)."""
+        seed, motion_blur and shutter (open time in frames, centred), view (AgX, Standard, ACES 2.0, Raw) and display
+        (sRGB, Display P3), output (path; # = frame number) and camera (None: a framing view / the app's viewport)."""
         from dataclasses import asdict
 
         return asdict(self.scene.render)
@@ -138,13 +173,41 @@ class RenderCommands:
             if todo[0] < sim.frame:  # stepping back would clear the recorded frames: the caller decides
                 raise CommandError(f"frame {todo[0]} is before the current frame {sim.frame}: call reset first "
                                    "(it clears the recorded frames), or render frames from here on")
-        for f in todo or [None]:
+        blur = settings.shutter if settings.motion_blur else 0.0
+        # motion blur: neighbour frames (the sim only steps forward), kept for this sim across calls so a frame
+        # rendered again still has the frame before it
+        held = getattr(self, "_blur_snaps", None)
+        snaps: dict[int, Any] = held[1] if held is not None and held[0] is self.sim and self.sim is not None else {}
+
+        def keep() -> None:
+            from .snapshot import snapshot
+
+            if blur > 0.0 and self.sim is not None:
+                snaps[int(self.sim.frame)] = snapshot(self, full=True)  # ty: ignore[invalid-argument-type] - a mixin of Engine
+
+        for i, f in enumerate(todo or [None]):
             if f is not None:
                 n = f - self.sim.frame
+                if blur > 0.0 and n >= 1:  # the frame before f is where the shutter opens from
+                    if n > 1:
+                        self.step(n - 1)
+                    keep()
+                    n = 1
                 if n > 0:
                     self.step(n)
             shot = O.shot_from_engine(self, camera=cam)
-            scene, notes = O.build_scene(shot, settings.width, settings.height)
+            nxt = None
+            if blur > 0.0 and f is not None:  # where things go next: one frame on
+                snaps[shot.frame] = shot.snap
+                if i < len(todo) - 1 or not _look_ahead(self, snaps):  # the last frame: the sim stays on it
+                    self.step(1)
+                    keep()
+                nxt = snaps.get(shot.frame + 1)
+                for k in [k for k in snaps if k < shot.frame - 1]:  # only f-1, f and f+1 are ever read
+                    del snaps[k]
+                self._blur_snaps = (self.sim, snaps)
+            scene, notes = O.build_motion_scene(shot, settings.width, settings.height, blur,
+                                                snaps.get(shot.frame - 1), nxt)
             if not O.has_content(scene):
                 raise CommandError("nothing to render: the scene is empty")
             base = getattr(self, "renders_folder", None)  # the app's renders folder (Preferences > File Paths)
