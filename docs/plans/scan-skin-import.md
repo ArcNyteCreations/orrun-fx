@@ -29,7 +29,7 @@ renders as skin in film mode.
      check compares that agreement for V and 1 - V and reports the better one. `flip_v="auto"` uses it, and the
      import log says what it found. (Past bug: Lee's three.js copy has V flipped against the glTF convention.)
 2. **Store**: one Field model store a scan with tiles `normal`, `skin_epi` + `skin_derm` (f16, the renderer's FR6
-   skin tiles), `roughmetal`, `hair` (cover 0..1) and `colour` (the fitted skin's own colour, for the real-time
+   skin tiles), `roughmetal`, `hair` (cover 0..1) and `colour` (the scan's own colour, for the real-time
    view and exports, so it shows edits too). Hair roots (store points) saved beside the store.
 3. **Nodes** (new node types, nothing shipped changes):
    - `scan_skin_import` "Scan Skin Import": file, scale, texture detail, flip V (auto / off / on), face (T-zone
@@ -37,7 +37,8 @@ renders as skin in film mode.
    - `skin_adjust` "Skin Adjust" on a Field model with skin tiles: **tan** (melanin up, more eumelanin),
      **flush** (blood up, oxygenation up), **age** (thinner epidermis, less dermal blood, low-frequency melanin
      mottling, rougher), **gloss** (roughness down / up) and **hair** (cover scale: 0 shaves). It rewrites the tiles
-     of a copy of the store and rebuilds the colour tile; the input store is untouched.
+     of a copy of the store; the input store is untouched. The `colour` tile stays as scanned (turning skin values into
+     colour for millions of texels takes the skin model's spectra: an hour on a head, found in the first GPU run).
 4. **Commands and UI**: engine command `field_import_scan` (one undo step, agent/MCP too), File > Import >
    Scanned Skin..., the UI monkey test gets the action.
 5. **Render**: the final render (render/orrun.py) and the Rendered view (app/vk/rendered.py) give a store with skin

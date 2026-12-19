@@ -731,8 +731,9 @@ def adjust_values(P, rough, brick_noise, tan=0.0, flush=0.0, age=0.0, gloss=0.0)
 
 def adjust_skin(st, tan=0.0, flush=0.0, age=0.0, gloss=0.0, hair=1.0, seed: int = 0):
     """A copy of scan store ``st`` with its skin tiles changed (see :func:`adjust_values`; ``hair`` scales the hair
-    cover, 0 shaves). The input store is not touched. The colour tile moves by the change in the skin's colour, so
-    detail the fit left in it (freckles, stubble shadow) stays."""
+    cover, 0 shaves). The input store is not touched. The ``colour`` tile (the scan's own colour, used where a viewer
+    has no skin walk) is left as scanned: turning melanin and blood into colour for every texel costs the skin model's
+    spectra (a head has millions: the first real run spent an hour there), and the skin tiles are what render."""
     import numpy as np
     from ..paint.surface import _copy_store
 
@@ -759,10 +760,6 @@ def adjust_skin(st, tan=0.0, flush=0.0, age=0.0, gloss=0.0, hair=1.0, seed: int 
     out.put_texels(ch_e, bi, f, new_e)
     out.put_texels(ch_d, bi, f, new_d)
     out.put_texels(ch_r, bi, f, new_r)
-    if "colour" in out.tile_channels and (tan or flush or age):
-        cb, cf, tc = out.tile_texels("colour")
-        delta = (skin_colour(P2) - skin_colour(P)).reshape(n, k2, 3)
-        out.put_texels(out.tile_channels["colour"], cb, cf, np.clip(tc + delta, 0, 255).astype(np.float32))
     return _with_hair(out, st, hair, tan, flush, age, gloss)
 
 

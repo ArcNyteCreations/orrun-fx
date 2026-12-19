@@ -106,6 +106,9 @@ def one_asset(asset: str, out: Path, spp: int) -> int:
             img = render(e, node, out, f"{asset}_{label.split()[0]}", spp)
             rep.setdefault("render_s", {})[label] = round(time.perf_counter() - t1, 1)
             panels.append((label, img))
+            one = out / f"{asset}_{label.split()[0]}.jpg"  # each picture as soon as it exists (a later hang keeps it)
+            _save(one, img)
+            _log_shot(f"scan_skin_{asset}_{label.split()[0]}", one)
         except Exception as ex:  # noqa: BLE001 - a failed render is reported, the others still run
             failed += 1
             print(f"SCAN_FAIL {asset} {label}: {type(ex).__name__}: {ex}", flush=True)
@@ -145,6 +148,7 @@ if __name__ == "__main__":
     import traceback
 
     faulthandler.enable(file=sys.stdout, all_threads=True)
+    faulthandler.dump_traceback_later(900, repeat=True, file=sys.stdout)  # a hang says where, every 15 minutes
     try:
         code = main(Path(sys.argv[1]) if len(sys.argv) > 1 else Path("scan-skin-out"))
     except BaseException:  # noqa: BLE001
