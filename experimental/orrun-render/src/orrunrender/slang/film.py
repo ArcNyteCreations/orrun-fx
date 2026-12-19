@@ -58,7 +58,7 @@ def empty_arrays() -> dict[str, np.ndarray]:
         "g_spot_b": f4, "g_lamps": lamps,
         "g_mat_sss": np.array([[0.0, 1.4, 1.0, 0.0]], np.float32), "g_mat_sss_r": np.ones((1, 4), np.float32),
         "g_mat_ska": f4, "g_mat_skb": f4, "g_skin_ta": np.zeros((2, 4), np.float32),
-        "g_skin_tb": np.ones((2, 4), np.float32),
+        "g_skin_tb": np.ones((2, 4), np.float32), "g_skin_epi": np.zeros((2, 4), np.float32),
         "g_f_r": np.zeros(NF, np.int32), "g_f_t0": np.zeros(NF, np.int32), "g_tex_f3": np.zeros(3, np.float16),
         "g_tex_ph": np.zeros(1, np.float32), "g_b_dh": np.zeros((1, 2), np.float32),
         "g_inst_sg": np.zeros((1, 2), np.int32), "g_sg_p": f4, "g_sg_n": f4,
@@ -197,8 +197,11 @@ def light_arrays(r, scene, geo, a: dict) -> None:
     ska, skb = skin_mod.skin_arrays([m.skin for m in ms], us)
     a["g_mat_ska"] = ska.astype(np.float32)
     a["g_mat_skb"] = _f4(skb)
-    tab = skin_mod.tables(us)
-    a["g_skin_ta"], a["g_skin_tb"] = _f4(tab[:, 0:3]), _f4(tab[:, 3:6])
+    tab = skin_mod.tables(us, getattr(scene, "skin_model", "layered"))
+    # a = (baseline, eumelanin, pheomelanin, epidermis reduced scattering: 0 = the "absorbing" model)
+    # b = (oxy-blood, deoxy-blood, dermis reduced scattering, how much of the epidermis scatters)
+    a["g_skin_ta"], a["g_skin_tb"] = tab[:, [0, 1, 2, 6]].copy(), tab[:, [3, 4, 5, 7]].copy()
+    a["g_skin_epi"] = skin_mod.epidermis_buffer()
     # lamps and the sun
     lamps = a["g_lamps"]
     sun = geo.sun

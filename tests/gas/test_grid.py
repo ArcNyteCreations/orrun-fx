@@ -127,3 +127,25 @@ def test_kernel_lookup_matches_host_lookup():
     f.fill_(1.0)
     wp.launch(ops.k_tile_activity, g.n_active, [g.view, 1, f, f, f, f, out], device="cpu")
     assert (out.numpy() > 0).all()
+
+
+def test_sealed_pockets_per_tile_group_match_one_box_round_everything():
+    from orrunfx.gas.tiles import TILE, _pockets_in, sealed_pockets
+
+    g = TileGrid((0, 0, 0), (8.0, 8.0, 8.0), 1 / 8, device="cpu", capacity=8)  # 8 x 8 x 8 tiles
+    tiles = np.array([[0, 0, 0], [1, 0, 0], [6, 6, 6], [7, 6, 6], [3, 3, 3]], dtype=np.int32)
+    g.set_tiles(tiles)
+    g.add_field("kind", wp.int32)
+    kind = np.ones(g.capacity * TILE**3, np.int32)  # all FLUID
+    for slot, t in zip(g._active, g.active_tiles(), strict=True):
+        v = kind[slot * 512:(slot + 1) * 512].reshape(8, 8, 8)
+        if tuple(t) in ((6, 6, 6), (3, 3, 3)):  # a hollow solid shell round a fluid pocket (tile 3,3,3 alone)
+            v[0], v[-1], v[:, 0], v[:, -1], v[:, :, 0], v[:, :, -1] = 2, 2, 2, 2, 2, 2
+    got = sealed_pockets(g, kind)
+    ref = sorted(_pockets_in(g, kind, np.asarray(g._active), g.active_tiles()))
+    # each pocket is pinned by one voxel of it (which one is the labeller's choice): compare the tiles they lie in
+    assert [v // 512 for v in got] == [v // 512 for v in ref] and len(got) == 2
+    far = np.array([[0, 0, 0], [7, 7, 7]], dtype=np.int32)  # two single far tiles are two groups
+    from orrunfx.gas.tiles import _tile_components
+
+    assert _tile_components(far)[0] == 2 and _tile_components(tiles)[0] == 3

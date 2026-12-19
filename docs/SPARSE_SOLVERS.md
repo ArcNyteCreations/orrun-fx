@@ -149,8 +149,15 @@ region (activity regions, below).
 | 100 m domain | 7.8 MB | 0.1 MB | 55 ms | 0.9 ms |
 | 1 km domain | 7.8 GB (could not run) | 2.0 MB (host) + the plume's box | n/a | 1.0 ms |
 
-Left for later: the pressure solve's sealed-pocket check labels the active tiles' bounding box (fine for one
-fire, wasteful for two far apart), and the coarse map itself is dense (2 MB per km³ at 10 cm; a 10 km world
+Sealed pockets (Dec 19): the pressure solve's sealed-pocket check (`tiles.sealed_pockets`) now labels each
+face-connected group of active tiles in its own box instead of one box round all of them, so two far fires cost two
+small boxes. Same pockets (test compares with the one-box labeller). Host time, 2 plumes of 7 x 7 x 7 tiles
+(CPU, scipy): 10 tiles (8 m) apart 162 -> 42 ms, 125 tiles (100 m) 46 -> 11 ms, 500 tiles (400 m) 154 -> 14 ms. A
+group that is itself long and thin still gets a big box.
+
+Left for later: the device map is still re-uploaded whole on every tile change (1.6 MB for two fires 1 km apart on
+one axis, 100-200 MB for a diagonal or a town) and `_build_levels` rebuilds the coarse grids on any change; the
+coarse map itself is dense (2 MB per km³ at 10 cm; a 10 km world
 needs a third level).
 
 ## SPH colliders

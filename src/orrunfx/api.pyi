@@ -94,7 +94,7 @@ def create_object(kind: str, name: str, **params) -> dict:
     gas_source (center, size, shape sphere|box, density, temperature in K above the air, fuel, velocity,
     mode max|add, noise, start, end, attach_to: a rigid or animated box it rides on).
     mpm_domain (lo, hi, cell in m, ground on|off, friction): the box sand, snow and mud stay in;
-    mpm_body (material sand|snow|mud|jelly, shape box|sphere, lo, hi, velocity; 0 = the material's own:
+    mpm_body (material sand|powder_snow|packed_snow|mud|jelly, shape box|sphere, lo, hi, velocity; 0 = its own:
     density, stiffness, poisson, friction_angle, yield_stress, viscosity, flow_index, hardening; seed).
     For a ready-made fire or smoke setup use create_pyro. Materials: see list_materials. Pin parts with attach.
 
@@ -2854,6 +2854,94 @@ def char_rig_import_bvh(name: str, path: str, start: float = 0.0, mapping: dict 
     char_rig_import_motion without follow-through (the A8 part 2 command, as it was).
 
     [group: char_body; reads only]
+    """
+
+def character_sliders(name: str) -> dict[str, Any]:
+    """
+    The Create area's sliders for a character made in the creator: id, label, panel (body or face), range
+    and value in population SDs (0 = the average of its sex), the measure in cm; plus its sex, height, tier
+    and output. A character imported from a package (no genome) has no sliders.
+
+    [group: char_body; reads only]
+    """
+
+def character_presets() -> dict[str, Any]:
+    """
+    Body and face presets (id, label, panel, slider values in SDs).
+
+    [group: char_body; reads only]
+    """
+
+def character_tiers(name: str = '') -> dict[str, Any]:
+    """
+    What each tier makes (mesh detail, surfels, skin binding, flesh sim) and the character's tier.
+
+    [group: char_body; reads only]
+    """
+
+def new_character(name: str, tier: str = 'hero', preset: str = '', seed: int = -1, sex: float = 0.5, output: str = 'mesh', position: list | None = None) -> dict[str, Any]:
+    """
+    Make a character grown from anatomy: sex 0 (female) .. 1 (male); seed >= 0 draws a person from the
+    population (stature and every skeleton trait), else the average body of that sex; preset (a body preset
+    id) shapes it. Its whole skeleton is grown from those traits and its anatomical body built on it
+    (about 2 s). One undo step.
+
+    [group: char_body; changes the scene (undoable)]
+    """
+
+def set_character_sliders(name: str, values: dict, final: bool = True) -> dict[str, Any]:
+    """
+    Move sliders ({id: SDs}); the rest hold (height scales the body as the population does; torso and leg
+    length change height). final=False is a live move while dragging: the viewport shows the grown skeleton's
+    preview at once and nothing is written; final=True builds and publishes the body (one undo step).
+
+    [group: char_body; changes the scene (undoable)]
+    """
+
+def apply_character_preset(name: str, preset: str, amount: float = 1.0) -> dict[str, Any]:
+    """
+    Apply a body or face preset (amount 0..1 blends from the current shape). One undo step.
+
+    [group: char_body; changes the scene (undoable)]
+    """
+
+def set_character_outputs(name: str, output: str = '', tier: str = '') -> dict[str, Any]:
+    """
+    The character's final look (output: mesh or surfels) and/or its tier (hero, background, crowd, far).
+    One undo step.
+
+    [group: char_body; changes the scene (undoable)]
+    """
+
+def create_character_batch(count: int = 4, prefix: str = 'background', seed: int = 0, tier: str = 'background', sex: float = -1.0, spacing: float = 0.8, ranges: dict | None = None) -> dict[str, Any]:
+    """
+    Make ``count`` background characters drawn from the population (seed + i each; sex -1 = either), in a
+    row ``spacing`` m apart. ``ranges`` ({slider: [low, high]} in SDs) keeps each drawn person inside them (a
+    slider outside its range is moved to the nearest end, the rest held). One undo step.
+
+    [group: char_body; changes the scene (undoable)]
+    """
+
+def reroll_character(name: str, seed: int = -1) -> dict[str, Any]:
+    """
+    Draw a new person of the same sex from the population (seed < 0: the next seed). One undo step.
+
+    [group: char_body; changes the scene (undoable)]
+    """
+
+def promote_character(name: str, tier: str = 'hero') -> dict[str, Any]:
+    """
+    Set a character's tier (a background character promoted to hero). One undo step.
+
+    [group: char_body; changes the scene (undoable)]
+    """
+
+def publish_character(name: str, path: str = '') -> dict[str, Any]:
+    """
+    Write the character's current version as a package under ``path`` (a folder; empty = the characters
+    folder) for other scenes and tools. The scene is unchanged.
+
+    [group: char_body; changes the scene (undoable)]
     """
 
 def char_create_stub_character(out_dir: str, name: str = 'StubArm', note: str = '') -> dict:

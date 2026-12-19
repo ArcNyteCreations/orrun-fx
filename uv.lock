@@ -2083,6 +2083,7 @@ bench = [
 ]
 dev = [
     { name = "openexr" },
+    { name = "pillow" },
     { name = "pytest" },
     { name = "pytest-timeout" },
 ]
@@ -2095,6 +2096,7 @@ requires-dist = [
     { name = "numpy" },
     { name = "opencolorio", specifier = "==2.6.0" },
     { name = "openexr", marker = "extra == 'dev'" },
+    { name = "pillow", marker = "extra == 'dev'" },
     { name = "pytest", marker = "extra == 'dev'" },
     { name = "pytest-timeout", marker = "extra == 'dev'" },
     { name = "scipy", specifier = ">=1.11" },

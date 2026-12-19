@@ -1,0 +1,29 @@
+{
+  "name": "mottle_photo",
+  "about": "The fine (1.5 mm) colour mottle octave: melanin and blood unevenness fitted so a 6 mm colour patch of the back of hand (shipped relief and skin model, bench/skin_patch.py) has the photo's own chromaticity spread (log R/G and log B/G std at 0.19 and 0.37 mm, the part following log luminance and the brightest 5 % removed). Before: 0.2-0.3 %, photo 1.4-2.9 %.",
+  "sources": [
+    "commons_back_of_hand"
+  ],
+  "method": "grid least squares on log ratios to the 9 skin crops' mean (fr7_grown.ROI, 6 mm frame); 4 seeds x 2 light azimuths, the renderer's relief-to-colour coupling on; of the grid points within 10 % of the best error the smallest pair (melanin and blood trade off)",
+  "values": {
+    "orrunfx.character.skin_maps:REGION_LOOK[mottle.melanin_1500um]": 0.5,
+    "orrunfx.character.skin_maps:REGION_LOOK[mottle.blood_1500um]": 0.7
+  },
+  "fitted": "2026-12-18",
+  "commit": "",
+  "result": {
+    "photo_rg16_mean": 1.845,
+    "photo_bg16_mean": 2.859,
+    "photo_rg32_mean": 1.358,
+    "photo_bg32_mean": 1.754,
+    "photo_rg16_min": 0.98,
+    "photo_bg16_min": 1.854,
+    "photo_rg32_min": 0.649,
+    "photo_bg32_min": 1.142,
+    "photo_rg16_max": 2.685,
+    "photo_bg16_max": 3.851,
+    "photo_rg32_max": 2.328,
+    "photo_bg32_max": 2.651,
+    "err_log2": 0.166
+  }
+}

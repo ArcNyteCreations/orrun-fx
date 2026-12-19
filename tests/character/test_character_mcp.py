@@ -64,7 +64,8 @@ def test_char_tools_are_on_the_one_server(session):
     char = {t for t in session["tools"] if t.startswith("char_")}
     assert {"char_create_mhr_character", "char_validate", "char_skin", "char_fit_appearance", "char_model_new",
             "char_paint_new", "char_flesh_settings"} <= char
-    assert char == {n for g in ("char_body", "char_look", "char_model") for n in GROUPS[g]}
+    # the Create area's commands (new_character, ...) share the char_body group but keep their own names
+    assert char == {n for g in ("char_body", "char_look", "char_model") for n in GROUPS[g] if n.startswith("char_")}
     assert all(n in COMMANDS for n in char)
 
 

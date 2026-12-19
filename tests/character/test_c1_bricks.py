@@ -50,6 +50,18 @@ def test_regions_find_nails_veins_and_palms(src):
     assert (w["palm"] > 0.5).sum() > 50 and (w["nail_bed"] > 0.5).sum() > 5
 
 
+def test_nail_plate_is_one_plate_on_the_back(src):
+    """The plate is the arch's upper half: no second plate on the far side of the finger, under the pad."""
+    for n in R.nails(src)[:5]:
+        u, v, w = n.axes
+        g = np.linspace(-0.02, 0.02, 41)
+        a, b, c = np.meshgrid(g, g, g, indexing="ij")
+        p = n.centre + a.reshape(-1, 1) * u + b.reshape(-1, 1) * v + c.reshape(-1, 1) * w
+        inside = S.nail_sdf(n, p) < 0
+        assert inside.any()
+        assert c.reshape(-1)[inside].min() > -0.005  # the arch and its gentle drop toward the root, no deeper
+
+
 def test_generator_layers(src):
     s = src.surface
     idx = np.arange(0, len(s.points), 11)

@@ -21,7 +21,7 @@ else reads that list:
 | `steam-audio` | Steam Audio 4.8.1 (Valve): set acoustics | Orrun FX sound | Apache-2.0 | inside the installer (this platform's library only, about 53 MB) | 181 MB download |
 | `zozo` | ZOZO contact solver (st-tech), Orrun FX's own build: the hero cloth solver, plus buckling (`packaging/zozo/*.patch`) | Orrun FX cloth | Apache-2.0 | setup downloads it (the `zozo-...` release of this repo that components.toml pins, with its sha256 per file; built by `zozo-release.yml`, and a PR bumps `tag`, `version` and `asset_sha256` after a new build) | large; it carries its own Python and CUDA runtime |
 | `nedo` | NeDO (NVIDIA's learned cloth optimizer, pinned commit with its weights), in its own Python 3.13 environment with PyTorch (cu128) and Triton (triton-windows on Windows) | Orrun FX cloth: fast previews of soft garments (`solvers/cloth_nedo.py`; VBD takes over for the rest) | Apache-2.0 | optional download (Windows, Linux); runs as a subprocess, so the app carries no PyTorch | about 4 GB with PyTorch |
-| `blender` | Blender 5.3.1 (official build from blender.org) | `orrunfx-blender` renders, the InsideOut add-on | GPL-3.0-or-later | a Blender you already have is found and used (shown as "found on this PC"); otherwise an optional download (Windows, Linux) | about 400 MB |
+| `blender` | Blender 5.3.1 (official build from blender.org) | compositing, reference renders (Cycles) in tests, the InsideOut add-on | GPL-3.0-or-later | a Blender you already have is found and used (shown as "found on this PC"); otherwise an optional download (Windows, Linux) | about 400 MB |
 | `uv` | uv (Astral): makes the audio tools' private Python environments | Orrun FX film audio | MIT or Apache-2.0 | inside the installer | about 25 MB |
 | `qwen3-tts` | Qwen3-TTS 1.7B VoiceDesign + Base, in its own environment | Orrun FX film audio (background voices) | Apache-2.0 | **hidden for now** (paused with film audio, B12): `orrunfx-components install qwen3-tts` still works; otherwise an optional download | about 12 GB with PyTorch |
 | `humaneness-vc` | LAION Humaneness Voice Converter (0.3B), in its own Python 3.13 environment | Orrun FX film audio (the default voice converter) | CC-BY-4.0 (credit LAION), Chatterbox parts MIT | **hidden for now** (paused with film audio, B12): `orrunfx-components install humaneness-vc` still works; otherwise an optional download | about 5 GB with PyTorch |
@@ -47,7 +47,9 @@ into the InsideOut extension zip).
 The Slang renderer (`orrunrender.slang`, `experimental/orrun-render`) and the sims' GPU kit (`orrunfx.simkit`) run on
 SlangPy (above) on Vulkan; the Vulkan
 driver comes with the graphics driver, and Mesa lavapipe (`mesa-lavapipe` above on Windows) is the software
-fallback. It goes into `orrunfx.exe` with the renderer.
+fallback. It goes into `orrunfx.exe` with the renderer. The installer CI (`windows-app.yml`, a runner with no GPU)
+proves the fallback in the built app: the self-test's `simkit`, `render` (a picture through `render_picture`,
+`app/vk/render_check.py`) and `window` (the Vulkan viewport is picked) checks must run on the bundled lavapipe.
 
 Compiled into Orrun FX's own core, so not in the list: the Rust crates of the compiled core
 (`native/orrunfx-core`: PyO3, rayon, crc32fast, serde_json and sha2, MIT or Apache-2.0; rust-numpy, BSD-2-Clause; zstd, MIT, with the zstd C library, BSD-3-Clause). They are built into

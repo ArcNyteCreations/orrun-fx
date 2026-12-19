@@ -447,6 +447,9 @@ class Scene:
     # motion blur (film mode, motion.py): the shutter's open time as a fraction of a frame, centred on the frame
     # (0 = none). The motion comes from camera_prev/next, FieldInstance.matrix_prev/next and Mesh.vertices_prev/next.
     shutter: float = 0.0
+    # biophysical skin model (orrunrender.skin): "layered" (scattering epidermis, NIST-fitted) or "absorbing" (before
+    # it; scenes saved without the key load as "absorbing" so they render as they did)
+    skin_model: str = "layered"
 
     def light_groups(self) -> list[str]:
         """Light group names in use, sorted."""
@@ -482,7 +485,7 @@ class Scene:
         sc = Scene(self.camera, list(self.materials), list(self.meshes), self.gaussians, self.environment,
                    self.max_bounces, self.unit_scale, self.environment_lightgroup, self.camera_prev,
                    self.camera_next, [la for la in self.lamps if la.kind == "sun"], list(self.fields),
-                   list(self.strands), list(self.volumes), self.sky, self.env_map, self.shutter)
+                   list(self.strands), list(self.volumes), self.sky, self.env_map, self.shutter, self.skin_model)
         one_sided: set[int] = set()
         spot: dict[int, tuple] = {}
         sun = None
@@ -643,6 +646,7 @@ class Scene:
                            "bsdf": None if m.bsdf is None else m.bsdf.__dict__}
                           for m in self.materials],
             "unit_scale": self.unit_scale,
+            "skin_model": self.skin_model,
             "environment_lightgroup": self.environment_lightgroup,
             "meshes": [],
             "environment": list(self.environment),
@@ -732,6 +736,7 @@ class Scene:
                        for m in meta["materials"]],
             environment_lightgroup=str(meta.get("environment_lightgroup", "")),
             unit_scale=float(meta.get("unit_scale", 1.0)),
+            skin_model=str(meta.get("skin_model", "absorbing")),
             environment=tuple(meta["environment"]),
             max_bounces=int(meta["max_bounces"]),
             sky=Sky(**meta["sky"]) if meta.get("sky") else None,

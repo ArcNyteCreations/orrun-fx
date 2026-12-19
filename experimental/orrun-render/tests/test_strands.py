@@ -97,3 +97,23 @@ def test_vellus_grows_on_the_field_and_above_it():
     assert st.widths.max() <= 2 * 9e-6 + 1e-12 and st.widths.min() >= 2 * 3e-6 - 1e-12
 
 
+def test_vellus_at_given_roots_with_a_flow_each():
+    """Hairs at chosen roots (a scan's hair-cover samples): one a root, on the skin, each lying along its own flow."""
+    bricks = S.field_sphere((0, 0, 0), 8e-3, 0.25e-3)
+    rng = np.random.default_rng(0)
+    d = rng.normal(size=(50, 3))
+    d /= np.linalg.norm(d, axis=1, keepdims=True)
+    near = d * (8e-3 + rng.uniform(-1e-4, 1e-4, (50, 1)))  # near the skin, not on it
+    flow = np.where(d[:, :1] > 0, [[0.0, 0.0, 1.0]], [[0.0, 0.0, -1.0]])
+    st = ST.vellus(bricks, 0, seed=2, roots=near, flow=flow, length=(4e-3, 5e-3), lift_deg=10.0)
+    assert len(st) == 50
+    off = st.offsets
+    roots = st.points[off[:-1]]
+    assert np.abs(np.linalg.norm(roots, axis=1) - 8e-3).max() < 2e-5
+    assert np.linalg.norm(roots / 8e-3 - d, axis=1).max() < 0.02  # at its own root
+    run = st.points[off[1:] - 1] - roots
+    up = d[:, 0] > 0
+    pole = np.abs(d[:, 2]) < 0.9  # the flow is defined off the poles
+    assert (run[up & pole, 2] > 0).all() and (run[~up & pole, 2] < 0).all()
+
+

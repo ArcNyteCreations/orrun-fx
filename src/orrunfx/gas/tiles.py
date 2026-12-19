@@ -285,6 +285,30 @@ class HostTiles:
         return f
 
 
+def _tile_components(act: np.ndarray) -> tuple[int, np.ndarray]:
+    """Face-connected groups of active tiles (n, 3): (count, label of each tile). Tiles of different groups never
+    share a voxel face, so gas cannot flow between them."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    n = len(act)
+    a = act.astype(np.int64)
+    ext = a.max(axis=0) + 2
+    lin = (a[:, 0] * ext[1] + a[:, 1]) * ext[2] + a[:, 2]
+    order = np.argsort(lin)
+    sl = lin[order]
+    rows, cols = [], []
+    for step in (ext[1] * ext[2], ext[2], 1):
+        q = lin + step
+        pos = np.minimum(np.searchsorted(sl, q), n - 1)
+        hit = sl[pos] == q
+        # a +1 step along y or z must not wrap into the next row: the extent has one spare tile
+        rows.append(np.nonzero(hit)[0])
+        cols.append(order[pos[hit]])
+    r, c = np.concatenate(rows), np.concatenate(cols)
+    return connected_components(coo_matrix((np.ones(len(r), np.int8), (r, c)), shape=(n, n)), directed=False)
+
+
 def sealed_pockets(tiles: HostTiles, kind: np.ndarray) -> list[int]:
     """Linear field indices of one FLUID voxel in every sealed pocket of FLUID (``kind``: the whole kind field,
     capacity * 512). A pocket that touches no AIR (gas walled in by colliders and closed domain sides, such as a
@@ -292,16 +316,31 @@ def sealed_pockets(tiles: HostTiles, kind: np.ndarray) -> list[int]:
     a constant, and when gas expands inside it (fire) the system has no answer at all, so CG runs off to NaN.
     The caller makes these voxels AIR: one per pocket pins its level and lets the expansion out. Labelling runs
     on the host over the bounding box of the active tiles (the tile bookkeeping is host-side too)."""
-    from scipy import ndimage
-
     act = tiles.active_tiles()
     if not len(act):
         return []
+    # Label each face-connected group of tiles in its own box: two far plumes cost two small boxes, not the box
+    # round both (the box grew with the distance, up to gigabytes). Same pockets as one box round everything.
+    n, lab = _tile_components(act)
+    slots = np.asarray(tiles._active)
+    if n == 1:
+        return _pockets_in(tiles, kind, slots, act)
+    out: list[int] = []
+    for k in range(n):
+        m = lab == k
+        out += _pockets_in(tiles, kind, slots[m], act[m])
+    return sorted(out)
+
+
+def _pockets_in(tiles: HostTiles, kind: np.ndarray, slots: np.ndarray, act: np.ndarray) -> list[int]:
+    """The pockets of the tiles ``act`` (slots ``slots``), labelled over their bounding box."""
+    from scipy import ndimage
+
     lo = act.min(axis=0) * TILE
     hi = (act.max(axis=0) + 1) * TILE
     box = np.zeros(tuple(hi - lo), dtype=np.int8)
     k = kind.reshape(-1, TILE, TILE, TILE)
-    for s, t in zip(tiles._active, act, strict=True):
+    for s, t in zip(slots, act, strict=True):
         x, y, z = t * TILE - lo
         box[x:x + TILE, y:y + TILE, z:z + TILE] = k[s]
     # one voxel of padding: AIR (inactive tiles), or SOLID behind a closed domain side

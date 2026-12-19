@@ -188,6 +188,7 @@ struct SceneRes
     StructuredBuffer<float4> g_mat_skb;
     StructuredBuffer<float4> g_skin_ta;   // skin tables a, b per nm (orrunrender.skin.tables)
     StructuredBuffer<float4> g_skin_tb;
+    StructuredBuffer<float4> g_skin_epi;  // layered skin: epidermis slab (rc, tc, rd, td) table (skin.epidermis_buffer)
     // FR6 float tile channels (field_gpu.FCHANNELS): per instance NF tile r / first texel
     StructuredBuffer<int> g_f_r;
     StructuredBuffer<int> g_f_t0;
