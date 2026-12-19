@@ -745,6 +745,32 @@ class MpmBody:
     solver: str = "mpm"
 
 
+LIQUID_SHAPES = ("box", "sphere")
+
+
+@dataclass
+class LiquidBody:
+    """A body of water (FLIP liquid, docs/LIQUID.md) filling a box or the ball inside it. There is no domain box:
+    the liquid's grid follows the water wherever it goes, and floors, tanks and walls are colliders (the tank, rigid
+    boxes, field models, characters; ``ground`` adds the ground plane at z = 0 when there is no tank). ``cell`` is
+    the grid's cell [m] (8 particles a cell; one solver takes its bodies' finest). ``flip`` is the share of FLIP
+    in the PIC/FLIP blend (1 lively and splashy, 0 calm and smooth). Water that falls below ``kill_height`` [m]
+    stops for good. ``seed`` jitters the particles' places."""
+
+    name: str
+    shape: str = "box"
+    lo: Vec3 = (-0.2, -0.2, 0.0)
+    hi: Vec3 = (0.2, 0.2, 0.4)
+    velocity: Vec3 = (0.0, 0.0, 0.0)
+    cell: float = 0.02
+    density: float = 1000.0
+    flip: float = 0.9
+    ground: bool = True
+    kill_height: float = -100.0
+    seed: int = 0
+    solver: str = "liquid"
+
+
 @dataclass
 class MetalSheet:
     """A thin metal plate that dents, folds and tears out of its welds (hull plating; docs/DESTRUCTION.md, D4).
@@ -819,6 +845,7 @@ class Scene:
     gas_sources: list[GasSource] = field(default_factory=list)
     mpm_domains: list[MpmDomain] = field(default_factory=list)
     mpm_bodies: list[MpmBody] = field(default_factory=list)
+    liquid_bodies: list[LiquidBody] = field(default_factory=list)
     characters: list[Character] = field(default_factory=list)
     hair: list[HairObject] = field(default_factory=list)
     attachments: list[Attachment] = field(default_factory=list)
@@ -860,6 +887,7 @@ class Scene:
             GasSource: self.gas_sources,
             MpmDomain: self.mpm_domains,
             MpmBody: self.mpm_bodies,
+            LiquidBody: self.liquid_bodies,
             Character: self.characters,
             HairObject: self.hair,
         }
@@ -932,6 +960,7 @@ class Scene:
             gas_sources=[GasSource(**fix(x)) for x in data.get("gas_sources", [])],
             mpm_domains=[MpmDomain(**fix(x)) for x in data.get("mpm_domains", [])],
             mpm_bodies=[MpmBody(**fix(x)) for x in data.get("mpm_bodies", [])],
+            liquid_bodies=[LiquidBody(**fix(x)) for x in data.get("liquid_bodies", [])],
             characters=[character_from_dict(x) for x in data.get("characters", [])],
             hair=[HairObject(**fix(x)) for x in data.get("hair", [])],
             attachments=[attachment_from_dict(x) for x in data.get("attachments", [])],

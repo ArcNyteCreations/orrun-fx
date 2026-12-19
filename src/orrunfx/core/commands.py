@@ -57,6 +57,7 @@ from ..scene.scene import (
     FieldCollider,
     FluidBlock,
     Garment,
+    LiquidBody,
     MpmBody,
     MpmDomain,
     Hardware,
@@ -110,6 +111,7 @@ KINDS = {
     "gas_source": GasSource,
     "mpm_domain": MpmDomain,
     "mpm_body": MpmBody,
+    "liquid_body": LiquidBody,
 }
 # Every kind of object a scene can hold, for naming the kind of one found by name. Field colliders and hair are
 # made by graph nodes only (field_collider command, Hair Object node), so create_object does not offer them;
@@ -122,7 +124,7 @@ def _kind_of(obj) -> str:
 
 
 GRAPH_SOLVER = {"rigid_box": "rigid", "fluid_block": "fluid", "gas_domain": "gas", "gas_source": "gas", "mpm_domain": "mpm",
-                "mpm_body": "mpm"}
+                "mpm_body": "mpm", "liquid_body": "liquid"}
 # kinds whose parameters hold nested objects (panels, seams, keyframes)
 SCENE_SOLVERS = ("cloth", "anim", "character", "metal")  # solvers whose coupling rules live in the scene, not the graph
 CLOTH_KINDS = ("garment", "strap", "hardware", "animated_box", "mesh_collider", "snap", "character", "metal_sheet")  # scene objects outside the node graph (for now)
@@ -953,7 +955,7 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         def verify(cooked: G.Cooked):
             if name not in [o.name for o in (*cooked.rigid_boxes, *cooked.breakables, *cooked.fluids,
                                              *cooked.gas_domains, *cooked.gas_sources, *cooked.mpm_domains,
-                                             *cooked.mpm_bodies)]:
+                                             *cooked.mpm_bodies, *cooked.liquid_bodies)]:
                 raise G.GraphError(f"{name!r} would not reach the Output; check the solver's wiring")
 
         self._edit(f"create {name}", change, verify)
@@ -2998,7 +3000,7 @@ def _sim_changed(a: Scene, b: Scene) -> bool:
 
 _SIM_KEYS = ("settings", "tank", "rigid_boxes", "breakables", "metal_sheets", "fluids", "coupling", "garments", "straps",
              "hardware", "animated_boxes", "mesh_colliders", "snaps", "attachments", "joints", "gas_domains",
-             "gas_sources", "hair", "field_colliders", "mpm_domains", "mpm_bodies")  # fmt: skip
+             "gas_sources", "hair", "field_colliders", "mpm_domains", "mpm_bodies", "liquid_bodies")  # fmt: skip
 
 
 def _sim_part(d: dict) -> dict:

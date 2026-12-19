@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 13
+FORMAT_VERSION = 14
 
 
 class FormatError(ValueError):
@@ -142,6 +142,14 @@ def _v12_to_v13(d: dict) -> dict:
     return d
 
 
+def _v13_to_v14(d: dict) -> dict:
+    """Format 14: ``liquid_bodies``, water for the FLIP liquid solver (docs/LIQUID.md). Older files have none (their
+    fluid blocks stay on the SPH solver)."""
+    if "liquid_bodies" in d or "compose" not in d:
+        d.setdefault("liquid_bodies", [])
+    return d
+
+
 MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     0: ("node type versions", _v0_to_v1),
     1: ("sleeping parts off for older shots", _v1_to_v2),
@@ -156,6 +164,7 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     10: ("gas domains keep the Warp engine for older shots", _v10_to_v11),
     11: ("final render settings (defaults for older files)", _v11_to_v12),
     12: ("scene composition and brick store frames (none in older files)", _v12_to_v13),
+    13: ("water bodies for the liquid solver (none in older files)", _v13_to_v14),
 }
 
 

@@ -1,0 +1,383 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Water in the simulation: the scene's ``LiquidBody`` objects on the FLIP liquid solver (``orrunfx.flip.core``,
+docs/LIQUID.md), on the sims' Vulkan device.
+
+There is no domain box: the grid follows the water. What holds it is colliders: the tank (five static boxes), the
+ground plane (z = 0, when a body asks for it and there is no tank), and the coupled solvers' colliders:
+- rigid -> liquid, lagged: boxes and fracture pieces are walls the water pushes back (buoyancy, splashes, a crate
+  carried along), its pressure summed per body over the handover and handed back as forces;
+- anim -> liquid, field -> liquid, character -> liquid, one way: animated boxes, field parts (as bricks) and
+  characters' skin push the water.
+
+Called once per coupling handover; each call takes the substeps its CFL limit needs. Nothing here is Warp but the
+force batches handed back.
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+from ..scene.scene import LIQUID_SHAPES, LiquidBody, Scene
+from .mpm import _box_records
+
+MAX_CELLS_PER_BODY = 200_000_000
+
+
+SLEEP_SPEED = 0.1  # of sqrt(g dx): an RMS speed under this counts as at rest
+SLEEP_AFTER = 1.0  # seconds at rest before the water sleeps
+SLEEP_CHECK = 0.25  # seconds between rest checks (each reads the velocities back)
+MAX_HOLD = 1.0 / 60.0  # longest step between handovers of the water's forces [s]
+
+
+class _Handover:
+    """What the coupler handed over and what goes back (a class of this package, so checkpoints walk it)."""
+
+    def __init__(self):
+        self.boxes: dict = {}
+        self.fields = None
+        self.meshes: dict = {}
+        self.dt = 0.0
+        self.pushed = None
+        self.last_forces: dict = {}  # the forces of the last step, held between steps
+        self.surface_key = None
+        self.simbricks = None  # field parts as simkit bricks (rebuilt when the fields' version changes)
+        self.field_version = None
+
+
+def seed_body(b: LiquidBody, spacing: float) -> np.ndarray:
+    """Particle places of a body: one at a random place in each cell of a lattice ``spacing`` apart through its
+    box (or the ball inside it)."""
+    lo, hi = np.asarray(b.lo, np.float64), np.asarray(b.hi, np.float64)
+    n = np.maximum(np.floor((hi - lo) / spacing + 1e-9).astype(np.int64), 1)
+    if int(np.prod(n)) > MAX_CELLS_PER_BODY:
+        raise ValueError(f"water {b.name!r}: {int(np.prod(n)):,} particles; use a bigger cell")
+    g = np.stack(np.meshgrid(*[np.arange(k) for k in n], indexing="ij"), -1).reshape(-1, 3)
+    x = lo + (hi - lo - n * spacing) / 2 + (g.astype(np.float64) + 0.5) * spacing
+    x += np.random.default_rng(int(b.seed)).uniform(-0.5, 0.5, x.shape) * spacing
+    if b.shape == "sphere":
+        c, r = (lo + hi) / 2, np.maximum((hi - lo) / 2, 1e-9)
+        x = x[(((x - c) / r) ** 2).sum(1) <= 1.0]
+    elif b.shape != "box":
+        raise ValueError(f"water {b.name!r}: shape {b.shape!r} (box or sphere)")
+    return x
+
+
+class LiquidSolver:
+    """The scene's water bodies (one grid: the finest cell they ask for)."""
+
+    def __init__(self, name: str = "liquid"):
+        self.name = name
+        self.substeps = 1
+        self.max_dt = None
+        self.core = None
+
+    @property
+    def c(self):
+        core = self.core
+        assert core is not None, "build() the liquid solver first"
+        return core
+
+    # -- building ---------------------------------------------------------------------------------------------------
+    def build(self, scene: Scene, device: str) -> None:
+        from ..flip.core import FlipCore
+
+        self.device = device
+        self.scene = scene
+        self.bodies: list[LiquidBody] = [b for b in scene.liquid_bodies if b.solver == self.name]
+        dx = min((float(b.cell) for b in self.bodies), default=0.02)
+        if not dx > 0:
+            raise ValueError("water: cell must be more than 0")
+        self.dx = dx
+        xs, vs = [], []
+        self.ranges: dict[str, tuple[int, int]] = {}
+        n0 = 0
+        for b in self.bodies:
+            x = seed_body(b, dx / 2.0)
+            xs.append(x)
+            vs.append(np.broadcast_to(np.asarray(b.velocity, np.float64), x.shape))
+            self.ranges[b.name] = (n0, n0 + len(x))
+            n0 += len(x)
+        x = np.concatenate(xs).astype(np.float32) if xs else np.zeros((0, 3), np.float32)
+        v = np.concatenate(vs).astype(np.float32) if vs else np.zeros((0, 3), np.float32)
+        first = self.bodies[0] if self.bodies else LiquidBody("x")
+        ground = 0.0 if (scene.tank is None and any(b.ground for b in self.bodies)) else None
+        kill = min((float(b.kill_height) for b in self.bodies), default=-100.0)
+        self.core = FlipCore(dx, x, v, density=float(first.density), gravity=scene.settings.gravity, ground=ground,
+                             kill_z=kill, flip=float(first.flip))
+        self.static_boxes = np.zeros((0, 24), np.float32)
+        if scene.tank is not None:  # walls reach down through the floor: no seam for water to be pushed into
+            from ..flip.gates import tank_boxes
+
+            self.static_boxes = tank_boxes(scene.tank.lo, scene.tank.hi)
+        self._t = _Handover()
+        self.reset()
+
+    def reset(self) -> None:
+        self.c.reset()
+        self.time = 0.0
+        self.frame_calls = 0
+        self.asleep = False  # at rest with nothing moving it: calls are skipped, state kept
+        self.calm = 0.0  # seconds the water has been calm
+        self.slept_calls = 0
+        self.frozen = False  # dormant off screen (core/activity.py)
+        self._last_boxes = None
+        self._acc = 0.0  # handover time not yet stepped
+        self._since_check = 0.0
+        self.steps = 0
+        self._t.dt = 0.0
+        self._t.surface_key = None
+
+    # -- coupling in ------------------------------------------------------------------------------------------------
+    def set_colliders(self, source: str, colliders) -> None:
+        from ..coupling.interfaces import BoxColliders, FieldColliders, MeshColliders
+
+        if isinstance(colliders, BoxColliders):
+            self._t.boxes[source] = _box_records(colliders)
+        elif isinstance(colliders, FieldColliders):
+            self._t.fields = colliders
+        elif isinstance(colliders, MeshColliders):
+            m = colliders.mesh
+            pts = m.points.numpy()
+            vel = m.velocities.numpy() if m.velocities is not None else np.zeros_like(pts)
+            self._t.meshes[source] = (pts, m.indices.numpy().reshape(-1, 3), vel,
+                                      np.full(m.indices.shape[0] // 3, colliders.thickness, np.float32))
+        else:
+            raise TypeError(f"liquid: colliders of type {type(colliders).__name__} from {source!r}")
+        self._t.pushed = None
+
+    def _push(self) -> None:
+        t = self._t
+        recs, src = [self.static_boxes], [None] * len(self.static_boxes)
+        planes, nplanes = [], 0
+        for s, (b, pl) in t.boxes.items():
+            b = b.copy()
+            has = b[:, 18] > 0
+            b[has, 17] += nplanes
+            planes.append(pl)
+            nplanes += len(pl)
+            recs.append(b)
+            src += [s] * len(b)
+        boxes = np.concatenate(recs) if recs else np.zeros((0, 24), np.float32)
+        self.c.set_boxes(boxes, np.concatenate(planes) if planes else None)
+        self._box_src = src
+        meshes = list(t.meshes.values())
+        if meshes:
+            P, T, V, H = [], [], [], []
+            off = 0
+            for pts, tris, vel, thick in meshes:
+                P.append(pts)
+                T.append(tris + off)
+                V.append(vel)
+                H.append(np.broadcast_to(np.asarray(thick, np.float32), (len(tris),)))
+                off += len(pts)
+            self.c.set_mesh(np.concatenate(P), np.concatenate(T), np.concatenate(V), np.concatenate(H))
+        else:
+            self.c.set_mesh(np.zeros((0, 3)), np.zeros((0, 3)), np.zeros((0, 3)), 0.0)
+        f = t.fields
+        if f is not None and f.count and f.bricks is not None:
+            if getattr(t, "field_version", None) != f.version or getattr(t, "simbricks", None) is None:
+                from ..simkit.bricks import SimBricks
+
+                t.simbricks = SimBricks(self.c.dev, f.bricks())
+                t.field_version = f.version
+            q, qd = f.transform.numpy(), f.velocity.numpy()
+            lo, hi = f.lower.numpy(), f.upper.numpy()
+            parts = np.zeros((f.count, 24), np.float32)
+            parts[:, 0:7], parts[:, 7:13] = q, qd
+            parts[:, 13] = np.arange(f.count)
+            parts[:, 14], parts[:, 15] = f.thickness, f.friction
+            parts[:, 16:19], parts[:, 19:22] = lo - self.c.dx, hi + self.c.dx
+            self.c.set_parts(t.simbricks, parts)
+        t.pushed = True
+
+    # -- stepping ---------------------------------------------------------------------------------------------------
+    def _colliders_move(self) -> bool:
+        """Anything that could stir the water: a collider with a velocity, or one that moved since the last call."""
+        t = self._t
+        recs = [b for b, _ in t.boxes.values()]
+        if any(len(b) and np.abs(b[:, 10:16]).max() > 0.0 for b in recs):
+            return True
+        if any(len(m[2]) and np.abs(m[2]).max() > 0.0 for m in t.meshes.values()):
+            return True
+        f = t.fields
+        if f is not None and f.count and np.abs(f.velocity.numpy()).max() > 0.0:
+            return True
+        now = np.concatenate([b[:, 0:10] for b in recs]) if recs else np.zeros((0, 10), np.float32)
+        moved = self._last_boxes is None or self._last_boxes.shape != now.shape or not np.array_equal(
+            self._last_boxes, now)
+        self._last_boxes = now
+        return moved
+
+    def _due(self) -> float:
+        """Time the water may go before its next step: what keeps it under a cell of motion per step (its own
+        speed, a falling start, a moving collider), at most MAX_HOLD so lagged forces stay fresh."""
+        c = self.c
+        speed = c.max_speed + c.box_speed + 9.81 * MAX_HOLD
+        return min(MAX_HOLD, c.cfl * c.dx / max(speed, 1e-6))
+
+    def step(self, dt: float) -> None:
+        """Called on every coupling handover; steps the water only when its own limit is due (the others may hand
+        over far more often than water needs: XPBD rigid bodies at 24 per frame). In between, reaction forces
+        hold their last value."""
+        moving = self._colliders_move()
+        if self.asleep and moving:
+            self.asleep, self.calm = False, 0.0
+        self.time += dt
+        self.frame_calls += 1
+        self._t.dt = 0.0  # no new reaction forces unless the water steps now
+        if self.asleep or self.frozen:
+            self.slept_calls += 1
+            return
+        self._acc += dt
+        if self._acc < self._due() * (1.0 - 1e-6):
+            return
+        h, self._acc = self._acc, 0.0
+        if self._t.pushed is None:
+            self._push()
+        self.c.run(h)
+        self._t.dt = h
+        self._t.pushed = None
+        self.steps += 1
+        # calm: RMS particle speed under a tenth of a ripple's speed on this grid (the fastest particle never
+        # is: FLIP keeps a few cm/s of jitter at the surface), checked every SLEEP_CHECK, for SLEEP_AFTER
+        if moving:
+            self.calm, self._since_check = 0.0, 0.0
+            return
+        self._since_check += h
+        if self._since_check >= SLEEP_CHECK:
+            v = self.c.read("v")
+            rms = float(np.sqrt((v.astype(np.float64) ** 2).sum(1).mean())) if len(v) else 0.0
+            calm = rms < SLEEP_SPEED * math.sqrt(9.81 * self.c.dx)
+            self.calm = self.calm + self._since_check if calm else 0.0
+            self._since_check = 0.0
+            self.asleep = self.calm >= SLEEP_AFTER
+
+    # -- activity regions (core/activity.py) ------------------------------------------------------------------------
+    def regions(self):
+        """The water's box (its active blocks) and fastest particle. One region: one pressure solve."""
+        from ..core.activity import Regions
+
+        if self.asleep:
+            return Regions.empty()
+        b = self.c.block_bounds()
+        if b is None:
+            return Regions.empty()
+        return Regions(b[0][None], b[1][None], np.array([float(self.c.max_speed)]))
+
+    def set_relevance(self, levels, policy: str = "freeze") -> bool:
+        """Dormant off screen: frozen (state kept, continues where it stopped)."""
+        self.frozen = levels is not None and len(levels) > 0 and int(levels[0]) == 0
+        return False
+
+    def graph_safe(self) -> bool:
+        return False
+
+    # -- coupling out -----------------------------------------------------------------------------------------------
+    def reaction_forces(self, source: str):
+        """Forces and torques the water gave the bodies of ``source`` over the last call (its pressure on them:
+        buoyancy, drag, splashes), as a Warp force batch."""
+        import warp as wp
+
+        from ..coupling.interfaces import ForceBatch
+
+        rec = self._t.boxes.get(source)
+        if rec is None:
+            return None
+        if self._t.dt <= 0:  # not stepped on this handover (or asleep): the last forces hold
+            return self._t.last_forces.get(source)
+        imp = self.c.box_impulses()
+        src = np.array([s == source for s in getattr(self, "_box_src", [])], bool)
+        if not len(imp) or not src.any():
+            return None
+        body = rec[0][:, 20].astype(np.int64)
+        n = int(body.max()) + 1 if len(body) else 0
+        f = np.zeros((n, 3), np.float32)
+        tq = np.zeros((n, 3), np.float32)
+        np.add.at(f, body, imp[src, :3] / self._t.dt)
+        np.add.at(tq, body, imp[src, 3:] / self._t.dt)
+        out = ForceBatch(wp.array(f, dtype=wp.vec3, device=self.device), wp.array(tq, dtype=wp.vec3, device=self.device))
+        self._t.last_forces[source] = out
+        return out
+
+    # -- results ----------------------------------------------------------------------------------------------------
+    def positions(self, name: str | None = None) -> np.ndarray:
+        x = self.c.read("x")
+        if name is None:
+            return x
+        a, b = self.ranges[name]
+        return x[a:b]
+
+    def velocities(self, name: str | None = None) -> np.ndarray:
+        v = self.c.read("v")
+        if name is None:
+            return v
+        a, b = self.ranges[name]
+        return v[a:b]
+
+    def flags(self, name: str | None = None) -> np.ndarray:
+        """0 water, 1 spray (a droplet in the air), 2 gone (below the kill height)."""
+        f = self.c.read("flag")
+        if name is None:
+            return f
+        a, b = self.ranges[name]
+        return f[a:b]
+
+    def particle_radius(self) -> float:
+        return 0.25 * self.c.dx
+
+    def stats(self) -> dict:
+        c = self.c
+        return {"particles": int(c.n), "bodies": len(self.bodies), "cell": c.dx, "blocks": c.active_blocks(),
+                "pool": int(c.cap), "substeps": int(c.last_substeps), "max_speed": float(c.max_speed),
+                "pool_grows": int(c.grows), "pressure_iterations": int(c.last_iters),
+                "unconverged": int(c.unconverged), "spray": int(c.spray), "gone": int(c.dead),
+                "liquid_cells": int(getattr(c, "liquid_cells", 0)), "asleep": bool(self.asleep),
+                "slept_calls": int(self.slept_calls), "steps": int(self.steps), "frozen": bool(self.frozen)}
+
+    def state_arrays(self) -> list:
+        return []
+
+    def nonfinite(self) -> int:
+        x = self.c.read("x")
+        return int((~np.isfinite(x)).any(1).sum())
+
+    def close(self) -> None:
+        if self.core is not None:
+            self.c.close()
+            self.core = None
+
+
+def default_rules(solvers: dict, rules: list) -> list[dict]:
+    """Coupling the scene gets unless it names its own for the liquid solver (see the module docstring)."""
+    have = {(r.source, r.target) for r in rules}
+    out = []
+    if not any(r.target == "liquid" for r in rules):
+        for src, mode in (("rigid", "lagged"), ("anim", "one_way"), ("field", "one_way"), ("character", "one_way")):
+            if src in solvers and (src, "liquid") not in have:
+                out.append({"source": src, "target": "liquid", "mode": mode})
+    return out
+
+
+def check_scene(scene: Scene) -> None:
+    """Refuse water the solver could not build, before anything is allocated (validate_scene calls it)."""
+    from ..core.validate import MAX_PARTICLES
+
+    total: dict[str, int] = {}
+    for b in scene.liquid_bodies:
+        if b.shape not in LIQUID_SHAPES:
+            raise ValueError(f"water {b.name!r}: shape {b.shape!r} (one of {', '.join(LIQUID_SHAPES)})")
+        if any(not math.isfinite(v) for v in (*b.lo, *b.hi, *b.velocity, b.cell, b.density, b.flip, b.kill_height)):
+            raise ValueError(f"water {b.name!r}: box, velocity and values must be finite")
+        if not b.cell > 0:
+            raise ValueError(f"water {b.name!r}: cell must be more than 0")
+        if not b.density > 0:
+            raise ValueError(f"water {b.name!r}: density must be more than 0")
+        if not 0.0 <= b.flip <= 1.0:
+            raise ValueError(f"water {b.name!r}: splash (flip) must be 0 to 1")
+        n = int(np.prod(np.maximum(np.floor((np.asarray(b.hi, float) - np.asarray(b.lo, float)) / (b.cell / 2)), 1)))
+        total[b.solver] = total.get(b.solver, 0) + n
+        if total[b.solver] > MAX_PARTICLES:
+            raise ValueError(f"water {b.name!r} brings its solver to ~{total[b.solver]:,} particles; the limit is "
+                             f"{MAX_PARTICLES:,} (use a bigger cell or less water)")

@@ -534,7 +534,7 @@ def split(geo: Geometry | None, objs: Bundle | None, over: str, attribute: str, 
         b = objs or Bundle()
         out = []
         for f in ("rigid_boxes", "breakables", "fluids", "tanks", "gas_domains", "gas_sources", "hair", "mpm_domains",
-                  "mpm_bodies"):
+                  "mpm_bodies", "liquid_bodies"):
             for x in getattr(b, f):
                 makers = tuple(m for m in b.makers if m[0] == getattr(x, "name", None))
                 out.append((Geometry(), replace(Bundle(), **{f: (x,), "makers": makers})))
@@ -774,12 +774,13 @@ def read_frame(folder: str, bake_id: str, frame: int, node_id: str = "bake") -> 
         raise GraphError(f"node {node_id!r}: frame {frame} of its bake is not on disk any more ({e}); "
                          f"bake again or delete the bake") from None
     s = Scene.from_dict({k: d.get(k, []) for k in ("rigid_boxes", "breakables", "fluids", "gas_domains",
-                                                   "gas_sources", "hair", "mpm_domains", "mpm_bodies")})
+                                                   "gas_sources", "hair", "mpm_domains", "mpm_bodies",
+                                                   "liquid_bodies")})
     tanks = tuple(Tank(**{k: tuple(v) if isinstance(v, list) else v for k, v in t.items()}) for t in d.get("tanks", []))
     _ = (GasDomain, GasSource, HairObject, RigidBox)
     b = Bundle(tuple(s.rigid_boxes), tuple(s.fluids), tanks, tuple(tuple(m) for m in d.get("makers", [])),
                tuple(s.breakables), tuple(s.gas_domains), tuple(s.gas_sources), tuple(s.hair), tuple(s.mpm_domains),
-               tuple(s.mpm_bodies))
+               tuple(s.mpm_bodies), tuple(s.liquid_bodies))
     return {"geometry": g, "objects": b}
 
 

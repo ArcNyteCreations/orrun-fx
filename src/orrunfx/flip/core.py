@@ -1,0 +1,437 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The liquid solver on the sims' Vulkan device (``simkit/shaders/flip.slang``): FLIP / APIC water on a sparse
+MAC grid with no domain box (docs/LIQUID.md).
+
+Grid blocks of 4^3 cells are found through a GPU hash table of block coordinates, so the grid follows the water
+anywhere and costs memory only where it is: two puddles a kilometre apart cost what two side by side do. A call
+``run(dt)`` is recorded once (colliders' BVH, a copy of the particles, K substeps, each with its whole pressure
+solve) and replayed with ``simkit.vkreplay``; the solve's conjugate-gradient iterations stop on the GPU when the
+divergence left is under ``tol`` (later iterations are dispatched with 0 groups). When the water spreads past the
+block pool, the call is undone from its copy, the pool (and hash table) doubles and the call runs again.
+
+Every result repeats bit for bit on the same GPU: fixed-point scatter, and every sum of the solve is a fixed-point
+total of per-block partials (the order blocks were claimed in never reaches a number).
+"""
+
+from __future__ import annotations
+
+import math
+import struct
+from types import SimpleNamespace
+
+import numpy as np
+
+from ..mpm.core import box_bounds, key_float
+from ..simkit import device as simdev
+from ..simkit.prims import Bvh, Kernels, Mesh, buffer
+from ..simkit.vkreplay import MAX_GROUPS_X, Replay
+
+ENTRIES = ("fl_reset", "fl_mark", "fl_args", "fl_nbr", "fl_p2g", "fl_faces", "fl_cells", "fl_sum", "fl_cg_init",
+           "fl_cg_q", "fl_cg_a", "fl_cg_x", "fl_cg_b", "fl_cg_d", "fl_cg_end", "fl_project", "fl_box_force", "fl_g2p", "fl_save",
+           "fl_load", "fl_clear_table")
+SAVED = 16
+BOX, PART = 24, 24
+CHUNK = MAX_GROUPS_X * 64
+ACC = 7
+LIQUID, SPRAY, DEAD = 0, 1, 2
+C_ACTIVE, C_OVERFLOW, C_PREV, C_ITERS, C_SPEED = 0, 1, 2, 3, 4
+C_LIQ, C_RESET, C_CG, C_CGT, C_ONE, C_UNCONV, C_SPRAY, C_DEAD = 7, 12, 16, 20, 24, 28, 29, 30
+C_GRID = 8
+N_COUNTS = 32
+MAX_RECORDINGS = 4
+RHO_AIR = 1.2  # kg/m^3: spray drag
+CD_DROP = 0.47  # drag coefficient of a droplet
+STATE = (("x", 3), ("v", 3), ("C", 9), ("flag", 1))
+INFO_FMT = "<30Q8i21f"
+
+
+def blocks_of(x: np.ndarray, origin, dx: float) -> np.ndarray:
+    """The 4^3 cell blocks particles at ``x`` claim (cells floor - 2 .. floor + 3), as unique (k, 3) coordinates."""
+    if not len(x):
+        return np.zeros((0, 3), np.int64)
+    c = np.floor((np.asarray(x, np.float64) - np.asarray(origin)) / dx).astype(np.int64)
+    lo, hi = (c - 2) >> 2, (c + 3) >> 2
+    out = [np.unique(np.stack([np.where((o >> a) & 1, hi[:, a], lo[:, a]) for a in range(3)], 1), axis=0)
+           for o in range(8)]
+    return np.unique(np.concatenate(out), axis=0)
+
+
+def pow2(n: int) -> int:
+    return 1 << max(4, int(math.ceil(math.log2(max(int(n), 1)))))
+
+
+class FlipCore:
+    """Water particles ``x``, ``v`` (n, 3) on cells of ``dx`` (eight particles a cell).
+
+    ``ground``: z of a ground plane, or None. ``kill_z``: particles below it stop for good (water that fell off
+    the world). ``flip``: share of FLIP in the PIC/FLIP blend. ``tol``: the pressure solve stops when no cell's
+    volume changes by more than ``tol`` per substep. ``max_iter``: most CG iterations a substep records.
+    """
+
+    def __init__(self, dx: float, x, v, density: float = 1000.0, gravity=(0, 0, -9.81), ground=None,
+                 kill_z: float | None = None, flip: float = 0.9, tol: float = 1e-4, max_iter: int = 300,
+                 cfl: float = 1.0, kappa: float = 0.5, spray_phi: float = 0.3, origin=None, dev=None):
+        self.dev = dev if dev is not None else simdev.sim_device()
+        self.rp = Replay(self.dev)
+        self.k = Kernels.get(self.rp, "flip.slang", ENTRIES)
+        self.dx = float(dx)
+        if not self.dx > 0:
+            raise ValueError("liquid cell size must be more than 0")
+        x = np.ascontiguousarray(x, np.float32).reshape(-1, 3)
+        self.n = len(x)
+        if origin is None:
+            origin = np.floor(x.min(0) / (4 * self.dx)) * 4 * self.dx if self.n else np.zeros(3)
+        self.origin = np.asarray(origin, np.float64).reshape(3)
+        self.density = float(density)
+        self.gravity = tuple(float(g) for g in gravity)
+        self.ground = ground
+        self.kill_z = -1e30 if kill_z is None else float(kill_z)
+        self.flip, self.tol, self.max_iter, self.cfl = float(flip), float(tol), int(max_iter), float(cfl)
+        self.kappa, self.spray_phi = float(kappa), float(spray_phi)
+        g = math.sqrt(sum(a * a for a in self.gravity)) or 9.81
+        self.relax = 2.0 * math.sqrt(self.dx / g)  # s: packed cells spread back over this
+        self.rho_dx3 = self.density * self.dx ** 3
+        pmass = self.rho_dx3 / 8.0
+        self.mscale = float(2.0 ** 30 / pmass)
+        self.iscale = float(2.0 ** 28 / pmass)
+        self.drag = 3.0 / 8.0 * CD_DROP * RHO_AIR / self.density / (0.25 * self.dx)
+        self._x0 = (x.copy(), np.ascontiguousarray(v, np.float32).reshape(-1, 3).copy())
+        n = max(self.n, 1)
+        self.bufs = {name: buffer(self.dev, 4 * n * w) for name, w in (("x", 3), ("v", 3), ("C", 9), ("flag", 1),
+                                                                       ("saved", SAVED))}
+        self.bufs["counts"] = buffer(self.dev, 4 * N_COUNTS)
+        self.bufs["sums"] = buffer(self.dev, 32)
+        self.bufs["scal"] = buffer(self.dev, 16)
+        self._dummy = buffer(self.dev, 4096)
+        self.n_box = 0
+        self.box_bvh = None
+        self.n_parts = 0
+        self.bricks = None
+        self.mesh = None
+        self.mesh_thick = 0.0
+        self.n_tris = self.n_verts = 0
+        self.box_speed = 0.0
+        self._mesh_speed = 0.0
+        self._recs: dict = {}
+        self._mesh_built = False
+        self.cap = 0
+        self._pool = SimpleNamespace(cap=0, box=0, hcap=0)
+        self.ckpt = {name: np.zeros((self.n, w), np.float32) for name, w in STATE}
+        self.substeps_run = self.calls = self.grows = self.last_substeps = 0
+        self.last_iters = self.unconverged = self.spray = self.dead = 0
+        self.max_speed = 0.0
+        self.reset()
+
+    # -- state ------------------------------------------------------------------------------------------------------
+    def reset(self) -> None:
+        x, v = self._x0
+        for name, arr in (("x", x), ("v", v), ("C", np.zeros((self.n, 9), np.float32)),
+                          ("flag", np.zeros((self.n, 1), np.uint32))):
+            if len(arr):
+                self.bufs[name].copy_from_numpy(np.ascontiguousarray(arr).view(np.uint8).ravel())
+        self.max_speed = float(np.max(np.linalg.norm(v, axis=1))) if len(v) else 0.0
+        want = len(blocks_of(x, self.origin, self.dx))
+        self._alloc_pool(max(self.cap, 2 * want + 64))
+        self._clear_table()
+
+    def _alloc_pool(self, cap: int) -> None:
+        cap = int(cap)
+        self.cap = cap
+        if cap != self._pool.cap:
+            self._pool.cap = cap
+            dev, b = self.dev, self.bufs
+            hcap = pow2(4 * cap)
+            self._pool.hcap = hcap
+            b["keys"] = buffer(dev, 8 * hcap)
+            b["vals"] = buffer(dev, 4 * hcap)
+            for name, nb in (("bcoord", 12), ("bhash", 4), ("nbr", 24), ("partial", 4), ("acc", 8 * ACC * 64),
+                             ("u", 12 * 64), ("uold", 12 * 64), ("fflag", 4 * 64), ("phi", 4 * 64),
+                             ("cflag", 4 * 64), ("cg", 24 * 64)):
+                b[name] = buffer(dev, nb * cap)
+            self._drop_recordings()
+        self._write_info()
+
+    def _drop_recordings(self) -> None:
+        for rec in self._recs.values():
+            rec.free()
+        self._recs.clear()
+
+    def _addr(self, b) -> int:
+        return (b if b is not None else self._dummy).device_address
+
+    def _write_info(self) -> None:
+        b = self.bufs
+        ptrs = [b["x"], b["v"], b["C"], b["flag"], b["keys"], b["vals"], b["bcoord"], b["bhash"], b["nbr"],
+                b["counts"], b["acc"], b["u"], b["uold"], b["fflag"], b["phi"], b["cflag"], b["cg"], b["partial"],
+                b["sums"], b["scal"], b.get("boxes"), b.get("planes"), b.get("box_imp"),
+                self.box_bvh.info if self.box_bvh is not None else None,
+                self.bricks.info if self.bricks is not None else None, b.get("parts"),
+                self.mesh.info if self.mesh is not None else None, b.get("mesh_vel"), b["saved"], b.get("tri_thick")]
+        g = self.ground
+        raw = struct.pack(INFO_FMT, *[self._addr(p) for p in ptrs], self.n, self.cap, self._pool.hcap - 1,
+                          self.n_box, self.n_parts, 1 if self.n_tris else 0, 1 if g is not None else 0,
+                          self._pool.hcap, *[float(v) for v in self.origin], self.dx, 1.0 / self.dx, *self.gravity,
+                          self.mscale, self.iscale, float(g) if g is not None else 0.0, self.rho_dx3, self.flip,
+                          self.kill_z, self.tol, self.drag, self.density, self.kappa, self.spray_phi, self.mesh_thick, self.relax)
+        if "info" not in b:
+            b["info"] = buffer(self.dev, 512)
+        b["info"].copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
+
+    def _push(self, dt: float = 0.0, off: int = 0) -> bytes:
+        return struct.pack("<Qfi", self.bufs["info"].device_address, float(dt), int(off))
+
+    def _per_particle(self, rec, kernel: str, dt: float, count: int | None = None) -> None:
+        count = self.n if count is None else count
+        chunks = list(range(0, max(count, 1), CHUNK))
+        for j, off in enumerate(chunks):
+            rec.dispatch(self.k[kernel], min(CHUNK, max(count, 1) - off), self._push(dt, off),
+                         barrier=j == len(chunks) - 1)
+
+    def _clear_table(self) -> None:
+        rec = self.rp.record()
+        self._per_particle(rec, "fl_clear_table", 0.0, self._pool.hcap)
+        rec.end()
+        rec.submit()
+        rec.free()
+
+    # -- colliders (same records as the MPM core: orrunfx.mpm.core) -------------------------------------------------
+    def set_boxes(self, boxes: np.ndarray, planes: np.ndarray | None = None) -> None:
+        """(B, 24) box records (centre 3, rotation 4, half extents 3, velocity 3, angular velocity 3, friction,
+        first plane, plane count, feels, 4 spare); ``planes`` (P, 4) of convex colliders in their own frame."""
+        boxes = np.ascontiguousarray(boxes, np.float32).reshape(-1, BOX)
+        nb = len(boxes)
+        if nb > self._pool.box:
+            cap = self._pool.box = max(16, 1 << int(math.ceil(math.log2(nb))))
+            self.bufs["boxes"] = buffer(self.dev, 4 * BOX * cap)
+            self.bufs["box_imp"] = buffer(self.dev, 8 * 6 * cap)
+            self.bufs["box_lo"] = buffer(self.dev, 12 * cap)
+            self.bufs["box_hi"] = buffer(self.dev, 12 * cap)
+            self.box_bvh = Bvh(self.rp, cap)
+            self._drop_recordings()
+        if nb != self.n_box:
+            self._drop_recordings()
+        self.n_box = nb
+        planes = np.zeros((0, 4), np.float32) if planes is None else np.ascontiguousarray(planes, np.float32)
+        if len(planes) and ("planes" not in self.bufs or self.bufs["planes"].size < planes.nbytes):
+            self.bufs["planes"] = buffer(self.dev, max(planes.nbytes, 1024) * 2)
+        if nb:
+            self.bufs["boxes"].copy_from_numpy(boxes.view(np.uint8).ravel())
+            if len(planes):
+                self.bufs["planes"].copy_from_numpy(planes.view(np.uint8).ravel())
+            lo, hi = box_bounds(boxes, planes, 0.5 * self.dx)
+            self.bufs["box_lo"].copy_from_numpy(lo.view(np.uint8).ravel())
+            self.bufs["box_hi"].copy_from_numpy(hi.view(np.uint8).ravel())
+            r = np.linalg.norm(boxes[:, 7:10], axis=1)
+            self.box_speed = float((np.linalg.norm(boxes[:, 10:13], axis=1) + np.linalg.norm(boxes[:, 13:16], axis=1)
+                                    * r).max())
+        else:
+            self.box_speed = 0.0
+        self._write_info()
+
+    def box_impulses(self) -> np.ndarray:
+        """(B, 6) impulse and angular impulse (about each box's centre) the water gave each box in the last call."""
+        if not self.n_box:
+            return np.zeros((0, 6))
+        raw = self.bufs["box_imp"].to_numpy().view(np.int64)[: 6 * self.n_box]
+        return (raw.astype(np.float64) / self.iscale).reshape(-1, 6)
+
+    def set_parts(self, bricks, parts: np.ndarray) -> None:
+        parts = np.ascontiguousarray(parts, np.float32).reshape(-1, PART)
+        self.bricks = bricks
+        if len(parts) and ("parts" not in self.bufs or self.bufs["parts"].size < parts.nbytes):
+            self.bufs["parts"] = buffer(self.dev, max(parts.nbytes, 1024) * 2)
+        if len(parts):
+            self.bufs["parts"].copy_from_numpy(parts.view(np.uint8).ravel())
+        self.n_parts = len(parts) if bricks is not None else 0
+        self._write_info()
+
+    def set_mesh(self, points, tris, vel, thickness) -> None:
+        """One deforming mesh the water stays out of (characters' skin, cloth): one way."""
+        points = np.ascontiguousarray(points, np.float32).reshape(-1, 3)
+        tris = np.ascontiguousarray(tris, np.int32).reshape(-1, 3)
+        vel = np.ascontiguousarray(vel, np.float32).reshape(-1, 3)
+        nt, nv = len(tris), len(points)
+        thick = np.ascontiguousarray(np.broadcast_to(np.asarray(thickness, np.float32), (nt,)), np.float32)
+        if not nt:
+            if self.n_tris:
+                self._drop_recordings()
+            self.n_tris = self.n_verts = 0
+            self._write_info()
+            return
+        b = self.bufs
+        grow = self.mesh is None or nt > self.mesh.capacity or points.nbytes > b["mesh_pts"].size \
+            or tris.nbytes > b["mesh_tri"].size
+        if grow:
+            self.mesh = Mesh(self.rp, max(nt, 64) * 2)
+            for name, nbytes in (("mesh_pts", points.nbytes), ("mesh_vel", vel.nbytes), ("mesh_tri", tris.nbytes),
+                                 ("tri_thick", thick.nbytes)):
+                b[name] = buffer(self.dev, max(nbytes, 1024) * 2)
+        if grow or nt != self.n_tris or nv != self.n_verts:
+            self._drop_recordings()
+            self._mesh_built = False
+        for name, arr in (("mesh_pts", points), ("mesh_vel", vel), ("mesh_tri", tris), ("tri_thick", thick)):
+            b[name].copy_from_numpy(arr.view(np.uint8).ravel())
+        self.n_tris, self.n_verts = nt, nv
+        self.mesh_thick = float(np.max(thick))
+        self._mesh_speed = float(np.max(np.linalg.norm(vel, axis=1))) if len(vel) else 0.0
+        self._write_info()
+
+    # -- stepping ---------------------------------------------------------------------------------------------------
+    def substeps_for(self, dt: float) -> int:
+        """Substeps a call of ``dt`` takes: no particle or collider crosses more than ``cfl`` cells per substep."""
+        g = math.sqrt(sum(x * x for x in self.gravity))
+        speed = self.max_speed + g * dt + max(self.box_speed, self._mesh_speed if self.n_tris else 0.0)
+        return max(1, math.ceil(dt * speed / (self.cfl * self.dx) - 1e-9))
+
+    def _cells(self, rec, kernel: str, h: float, args: int, off: int = 0) -> None:
+        rec.dispatch_indirect(self.k[kernel], self.bufs["counts"], 4 * args, self._push(h, off))
+
+    def _recording(self, k: int, dt: float):
+        key = (k, float(dt))
+        rec = self._recs.get(key)
+        if rec is not None:
+            return rec
+        if len(self._recs) >= MAX_RECORDINGS:
+            self._recs.pop(next(iter(self._recs))).free()
+        rec = self.rp.record()
+        if self.n_box:
+            assert self.box_bvh is not None
+            self.box_bvh.record_build(rec, self.bufs["box_lo"], self.bufs["box_hi"], self.n_box)
+        if self.n_tris:
+            assert self.mesh is not None
+            if self._mesh_built:
+                self.mesh.record_refit(rec)
+            else:
+                self.mesh.record_build(rec, self.bufs["mesh_pts"], self.bufs["mesh_tri"], self.n_tris)
+        self._per_particle(rec, "fl_save", 0.0, max(self.n, 6 * self.n_box))
+        h = dt / k
+        for _ in range(k):
+            self._cells(rec, "fl_reset", h, C_RESET)
+            self._per_particle(rec, "fl_mark", h)
+            rec.dispatch(self.k["fl_args"], 1, self._push(h))
+            self._cells(rec, "fl_nbr", h, C_RESET)
+            self._per_particle(rec, "fl_p2g", h)
+            self._cells(rec, "fl_faces", h, C_GRID)
+            self._cells(rec, "fl_cells", h, C_GRID)
+            self._cells(rec, "fl_sum", h, C_CGT)
+            self._cells(rec, "fl_cg_init", h, C_ONE)
+            for _ in range(self.max_iter):
+                self._cells(rec, "fl_cg_q", h, C_CG)
+                self._cells(rec, "fl_sum", h, C_CGT)
+                self._cells(rec, "fl_cg_a", h, C_ONE)
+                self._cells(rec, "fl_cg_x", h, C_CG)
+                self._cells(rec, "fl_sum", h, C_CGT)
+                self._cells(rec, "fl_cg_b", h, C_ONE)
+                self._cells(rec, "fl_cg_d", h, C_CG)
+            rec.dispatch(self.k["fl_cg_end"], 1, self._push(h))
+            self._cells(rec, "fl_project", h, C_GRID)
+            if self.n_box:
+                self._per_particle(rec, "fl_box_force", h, self.n_box * 6 * 1024)
+            self._per_particle(rec, "fl_g2p", h)
+        rec.end()
+        self._recs[key] = rec
+        return rec
+
+    def run(self, dt: float) -> int:
+        """Advance ``dt`` seconds; returns the substeps taken."""
+        if self.n == 0:
+            return 0
+        k = self.substeps_for(dt)
+        while True:
+            rec = self._recording(k, dt)
+            rec.submit()
+            if self.n_tris and not self._mesh_built:
+                self._mesh_built = True
+                self._recs.pop((k, float(dt)), None)
+                rec.free()
+            c = self.bufs["counts"].to_numpy().view(np.uint32)[:N_COUNTS]
+            if not c[C_OVERFLOW]:
+                break
+            self._undo_call()
+            self._alloc_pool(2 * self.cap)
+            self.grows += 1
+        self.max_speed = key_float(c[C_SPEED])
+        self.last_iters = int(c[C_ITERS])
+        self.unconverged = int(c[C_UNCONV])
+        self.spray = int(c[C_SPRAY])
+        self.dead += int(c[C_DEAD])
+        self.liquid_cells = int(c[C_LIQ])
+        self.substeps_run += k
+        self.last_substeps = k
+        self._last_dt = float(dt)
+        self.calls += 1
+        return k
+
+    def _undo_call(self) -> None:
+        rec = self.rp.record()
+        self._per_particle(rec, "fl_load", 0.0)
+        rec.end()
+        rec.submit()
+        rec.free()
+        self._clear_table()
+
+    # -- results ----------------------------------------------------------------------------------------------------
+    def read(self, name: str) -> np.ndarray:
+        w = dict(STATE)[name]
+        raw = self.bufs[name].to_numpy()
+        a = raw.view(np.uint32 if name == "flag" else np.float32)[: self.n * w].reshape(self.n, w).copy()
+        return a[:, 0] if name == "flag" else a
+
+    def write(self, name: str, arr: np.ndarray) -> None:
+        dt = np.uint32 if name == "flag" else np.float32
+        a = np.ascontiguousarray(arr, dt).reshape(self.n, -1)
+        self.bufs[name].copy_from_numpy(a.view(np.uint8).ravel())
+
+    def read_phi(self) -> tuple[np.ndarray, np.ndarray]:
+        """The phase field of the active blocks: cell coordinates (m, 3) and phase (m,)."""
+        nb = int(min(self.bufs["counts"].to_numpy().view(np.uint32)[C_PREV], self.cap))
+        bc = self.bufs["bcoord"].to_numpy().view(np.int32)[: 3 * nb].reshape(nb, 3)
+        phi = self.bufs["phi"].to_numpy().view(np.float32)[: 64 * nb]
+        loc = np.stack(np.meshgrid(np.arange(4), np.arange(4), np.arange(4), indexing="ij"), -1)
+        loc = loc.transpose(2, 1, 0, 3).reshape(64, 3)  # local index = x + 4 y + 16 z
+        cells = (bc[:, None, :] * 4 + loc[None]).reshape(-1, 3)
+        return cells, phi.copy()
+
+    def read_pressure(self) -> tuple[np.ndarray, np.ndarray]:
+        """Pressure [Pa] of the last substep in the liquid cells: cell coordinates (m, 3) and pressure (m,) (the
+        solve's unknown is P dt / rho)."""
+        cells, _ = self.read_phi()
+        nb = len(cells) // 64
+        cg = self.bufs["cg"].to_numpy().view(np.float32)[: 6 * 64 * nb].reshape(-1, 6)
+        liq = (self.bufs["cflag"].to_numpy().view(np.uint32)[: 64 * nb] & 1) != 0
+        h = self._last_dt / max(self.last_substeps, 1)
+        return cells[liq], cg[liq, 0] * self.density / h
+
+    def block_bounds(self) -> tuple[np.ndarray, np.ndarray] | None:
+        """World box round the active blocks (where the water is), or None with none."""
+        nb = int(min(self.bufs["counts"].to_numpy().view(np.uint32)[C_PREV], self.cap))
+        if nb == 0:
+            return None
+        bc = self.bufs["bcoord"].to_numpy().view(np.int32)[: 3 * nb].reshape(nb, 3)
+        return self.origin + bc.min(0) * 4 * self.dx, self.origin + (bc.max(0) + 1) * 4 * self.dx
+
+    def cell_centre(self, cells: np.ndarray) -> np.ndarray:
+        return self.origin + (np.asarray(cells, np.float64) + 0.5) * self.dx
+
+    def liquid_volume(self) -> float:
+        """Water volume from the phase field [m^3] (each cell's phase, at most 1)."""
+        _, phi = self.read_phi()
+        return float(np.minimum(phi, 1.0).sum()) * self.dx ** 3
+
+    def before_checkpoint(self) -> None:
+        self.ckpt = {name: self.read(name) for name, _ in STATE}
+
+    def after_restore(self) -> None:
+        for name, _ in STATE:
+            self.write(name, self.ckpt[name])
+        self._drop_recordings()
+        self._mesh_built = False
+        self._alloc_pool(self.cap)
+        self._clear_table()
+
+    def active_blocks(self) -> int:
+        return int(min(self.bufs["counts"].to_numpy().view(np.uint32)[C_PREV], self.cap))
+
+    def close(self) -> None:
+        self._recs.clear()
+        self.rp.close()
