@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Host side of the sparse tiled gas grid, shared by both gas engines (Warp ``grid.TileGrid`` and the Slang simkit
-``gas.vk``): which 8 x 8 x 8 tiles are active, which slot each one holds, and the flat device map over the box
-round them. No GPU code in here; an engine subclass keeps the fields and implements the hooks
-``_grow_fields``, ``_zero_slots`` and ``_upload``. See ``grid.py`` for the layout.
+``gas.vk``): which 8 x 8 x 8 tiles are active, which slot each one holds, and the device index of them: a hash of
+the active tiles' coordinates and a table of each slot's 26 neighbours (docs/SPARSE_SOLVERS.md "Gas tile index").
+No GPU code in here; an engine subclass keeps the fields and implements the hooks ``_grow_fields``,
+``_zero_slots`` and ``_upload``. See ``grid.py`` for the layout.
 """
 
 from __future__ import annotations
@@ -22,6 +23,74 @@ SOLID = 2  # inside a collider or a closed domain wall: no flow through its face
 # closed domain sides, as bits of ``closed``
 LO_X, HI_X, LO_Y, HI_Y, LO_Z, HI_Z = 1, 2, 4, 8, 16, 32
 
+# Device tile index. Hash: open addressing with linear probing, ``hcap`` entries of 4 ints (tile x, y, z, slot;
+# slot -1 = empty), load at most 1/2. Neighbour table: 27 ints per slot, the slots of the tiles at offsets
+# (dx, dy, dz) in -1..1 at position (dx + 1) * 9 + (dy + 1) * 3 + dz + 1 (13 = the tile itself), -1 where that
+# tile is inactive or outside the domain.
+NBR = 27
+HASH_MIN = 64
+_HK = (0x9E3779B1, 0x85EBCA77, 0xC2B2AE3D, 0x2C1B3C6D)
+OFFSETS = np.stack(np.meshgrid(*([np.arange(-1, 2)] * 3), indexing="ij"), -1).reshape(-1, 3)  # (27, 3), NBR order
+
+
+def tile_hash(c: np.ndarray) -> np.ndarray:
+    """Hash of tile coordinates ``(n, 3)`` (uint32; mask with ``hcap - 1``). gas.slang ``tile_hash`` and
+    grid.py ``tile_hash`` are its twins: change all three together."""
+    c = np.asarray(c).astype(np.int64).astype(np.uint32)
+    with np.errstate(over="ignore"):
+        h = c[:, 0] * np.uint32(_HK[0]) + c[:, 1] * np.uint32(_HK[1]) + c[:, 2] * np.uint32(_HK[2])
+        h ^= h >> np.uint32(15)
+        h *= np.uint32(_HK[3])
+        h ^= h >> np.uint32(12)
+    return h
+
+
+def build_hash(coords: np.ndarray, slots: np.ndarray, hcap: int) -> np.ndarray:
+    """Open-addressing table (hcap, 4) of the tiles ``coords`` -> ``slots``. Keys are placed in the order given
+    (a key that meets a taken entry steps on; of keys that want the same free entry in one round, the earlier
+    wins), so the same tiles in the same order always give the same table."""
+    table = np.full((hcap, 4), -1, np.int32)
+    n = len(coords)
+    if not n:
+        return table
+    mask = hcap - 1
+    pos = (tile_hash(coords) & np.uint32(mask)).astype(np.int64)
+    pending = np.arange(n)
+    for _ in range(hcap):
+        p = pos[pending]
+        free = table[p, 3] < 0
+        cand, cp = pending[free], p[free]
+        placed = np.zeros(len(pending), bool)
+        if len(cand):
+            uniq, first = np.unique(cp, return_index=True)
+            win = cand[first]
+            table[uniq, :3] = coords[win]
+            table[uniq, 3] = slots[win]
+            placed[np.searchsorted(pending, win)] = True
+        pending = pending[~placed]
+        if not len(pending):
+            return table
+        pos[pending] = (pos[pending] + 1) & mask
+    raise RuntimeError("tile hash full")
+
+
+def hash_lookup(table: np.ndarray, coords: np.ndarray) -> np.ndarray:
+    """Slots of tiles ``coords`` in a ``build_hash`` table, -1 when absent (host twin of the kernels' probe)."""
+    coords = np.asarray(coords, np.int64).reshape(-1, 3)
+    mask = len(table) - 1
+    pos = (tile_hash(coords) & np.uint32(mask)).astype(np.int64)
+    out = np.full(len(coords), -1, np.int64)
+    todo = np.arange(len(coords))
+    for _ in range(len(table)):
+        e = table[pos[todo]]
+        hit = (e[:, 3] >= 0) & np.all(e[:, :3] == coords[todo], axis=1)
+        out[todo[hit]] = e[hit, 3]
+        todo = todo[~hit & (e[:, 3] >= 0)]
+        if not len(todo):
+            break
+        pos[todo] = (pos[todo] + 1) & mask
+    return out
+
 
 class HostTiles:
     """Tile bookkeeping over an axis-aligned domain (no fields: an engine subclass holds them)."""
@@ -39,14 +108,14 @@ class HostTiles:
         self.wind = tuple(float(x) for x in wind)
         self.blocks_shape = tuple((n + BLOCK - 1) // BLOCK for n in self.tiles_shape)
         self._top = np.full(self.blocks_shape, -1, dtype=np.int32)
-        self._box_lo = np.zeros(3, np.int64)  # the device map's box, in tiles
-        self._box = np.full((1, 1, 1), -1, dtype=np.int32)
         self._leaf = np.zeros((0, BLOCK_TILES), dtype=np.int32)  # per block: slot of each tile, or -1
         self._block_free: list[int] = []
         self._lin = np.zeros(0, dtype=np.int64)  # active tiles as linear indices, sorted (C order)
         self._coord = np.zeros((0, 3), dtype=np.int32)
         self._free: list[int] = []
         self._active = np.zeros(0, dtype=np.int32)
+        self._hash = np.full((HASH_MIN, 4), -1, np.int32)  # device index, see NBR / build_hash
+        self._nbr = np.zeros((0, NBR), np.int32)
         self.capacity = 0
         self._grow(max(1, int(capacity)))
         self._upload(True)
@@ -112,7 +181,25 @@ class HostTiles:
 
     def index_bytes(self) -> int:
         """Host memory of the tile index (map, blocks, coordinates)."""
-        return int(self._top.nbytes + self._leaf.nbytes + self._lin.nbytes + self._coord.nbytes + self._box.nbytes)
+        return int(self._top.nbytes + self._leaf.nbytes + self._lin.nbytes + self._coord.nbytes) + self.device_index_bytes()
+
+    def device_index_bytes(self) -> int:
+        """Memory of the index the kernels read (hash, neighbour table, slot coordinates, active list): it grows
+        with the active tiles, not with the space between them."""
+        return int(self._hash.nbytes + self._nbr.nbytes + self._coord.nbytes + 4 * max(1, self.n_active))
+
+    @property
+    def hcap(self) -> int:
+        return len(self._hash)
+
+    def slots_of(self, coords) -> np.ndarray:
+        """Slot of each tile ``(n, 3)``, -1 when it is inactive or outside the domain."""
+        c = np.asarray(coords, np.int64).reshape(-1, 3)
+        out = np.full(len(c), -1, np.int32)
+        inside = np.all((c >= 0) & (c < np.array(self.tiles_shape)), axis=1)
+        if inside.any():
+            out[inside] = self._leaf_get(c[inside])
+        return out
 
     # -- topology ----------------------------------------------------------
     def _grow(self, capacity: int) -> None:
@@ -122,6 +209,9 @@ class HostTiles:
         coord = np.zeros((capacity, 3), dtype=np.int32)
         coord[:old] = self._coord
         self._coord = coord
+        nbr = np.full((capacity, NBR), -1, np.int32)
+        nbr[:old] = self._nbr
+        self._nbr = nbr
         self._free = sorted(set(self._free) | set(range(old, capacity)), reverse=True)  # pop() gives lowest
         self._grow_fields(old, capacity)
         self.capacity = capacity
@@ -163,7 +253,7 @@ class HostTiles:
         self._lin = lin
         wc = np.stack(np.unravel_index(lin, self.tiles_shape), 1) if len(lin) else np.zeros((0, 3), np.int64)
         self._active = self._leaf_get(wc).astype(np.int32)  # C order over the domain: repeatable
-        self._update_box(wc, rc, ac if len(added) else None, slots if len(added) else None)
+        self._update_index(wc, rc, ac if len(added) else np.zeros((0, 3), np.int64), freed)
         self._upload(True)
         return {"added": int(len(added)), "removed": int(len(removed)), "active": self.n_active}
 
@@ -199,30 +289,32 @@ class HostTiles:
             self._block_free.sort(reverse=True)
         return old
 
-    def _update_box(self, active, removed, added, slots) -> None:
-        """Keep the device map's box round the active tiles: write the changed tiles in place while they fit,
-        else make a new box with a margin of a quarter of its size (so a growing plume rebuilds it rarely)."""
-        if not len(active):
-            self._box_lo = np.zeros(3, np.int64)
-            self._box = np.full((1, 1, 1), -1, dtype=np.int32)
+    def _update_index(self, active, removed, added, freed) -> None:
+        """Device index after a tile change: the hash is rebuilt in domain order (a few ms for 10k tiles, and the
+        same table every run); neighbour rows change only for the added tiles and the active tiles next to an
+        added or removed one."""
+        n = len(active)
+        hcap = self.hcap
+        while hcap < 2 * n:
+            hcap *= 2
+        while hcap > HASH_MIN and hcap >= 8 * max(n, 1):  # shrink after a big plume dies down
+            hcap //= 2
+        self._hash = build_hash(np.asarray(active, np.int64), self._active, hcap)
+        if len(freed):
+            self._nbr[np.asarray(freed, np.int64)] = -1
+        changed = np.concatenate([np.asarray(removed, np.int64).reshape(-1, 3), np.asarray(added, np.int64).reshape(-1, 3)])
+        if not len(changed) or not n:
             return
-        lo, hi = active.min(0), active.max(0) + 1
-        blo, bhi = self._box_lo, self._box_lo + np.array(self._box.shape)
-        if np.all(lo >= blo) and np.all(hi <= bhi) and self._box.size > 1:
-            if len(removed):
-                r = removed - blo
-                self._box[r[:, 0], r[:, 1], r[:, 2]] = -1
-            if added is not None:
-                a = added - blo
-                self._box[a[:, 0], a[:, 1], a[:, 2]] = slots
+        near = np.unique((changed[:, None, :] + OFFSETS[None]).reshape(-1, 3), axis=0)
+        slots = self.slots_of(near)
+        keep = slots >= 0
+        self._set_nbr_rows(slots[keep], near[keep])
+
+    def _set_nbr_rows(self, slots: np.ndarray, coords: np.ndarray) -> None:
+        if not len(slots):
             return
-        m = (hi - lo) // 4 + 2
-        lo = np.maximum(lo - m, 0)
-        hi = np.minimum(hi + m, np.array(self.tiles_shape))
-        self._box_lo = lo.astype(np.int64)
-        self._box = np.full(tuple(int(x) for x in hi - lo), -1, dtype=np.int32)
-        c = active - lo
-        self._box[c[:, 0], c[:, 1], c[:, 2]] = self._active
+        nb = self.slots_of((coords[:, None, :] + OFFSETS[None]).reshape(-1, 3))
+        self._nbr[slots] = nb.reshape(-1, NBR)
 
     # -- host access (tests, export) ----------------------------------------
     def voxel_coords(self) -> np.ndarray:
