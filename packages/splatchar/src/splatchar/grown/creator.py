@@ -100,11 +100,17 @@ def _rows(sliders: list[str]) -> np.ndarray:
     return A
 
 
+def _stature(g: Genome) -> float:
+    return float(G.mean_sd(g.sex)[0][0]) if g.stature is None else float(g.stature)
+
+
 def _hand_z(g: Genome) -> float:
+    """The hand's length z-score (P1's own table; its stature table is a hair off ANSUR's skeleton means, so the
+    average body's hand reads about 0.005 SD)."""
     from .hand import HAND_STATURE_R, reference
 
     m, s = reference(g.sex, "stature")
-    zs = ((g.stature if g.stature is not None else m) - m) / s
+    zs = (_stature(g) - m) / s
     return float(HAND_STATURE_R * zs + np.sqrt(1 - HAND_STATURE_R**2) * float(g.traits.get("hand_length", 0.0)))
 
 
@@ -112,7 +118,7 @@ def _with_hand_z(g: Genome, z: float) -> Genome:
     from .hand import HAND_STATURE_R, reference
 
     m, s = reference(g.sex, "stature")
-    zs = ((g.stature if g.stature is not None else m) - m) / s
+    zs = (_stature(g) - m) / s
     t = dict(g.traits)
     t["hand_length"] = float((z - HAND_STATURE_R * zs) / np.sqrt(1 - HAND_STATURE_R**2))
     return replace(g, traits=t)

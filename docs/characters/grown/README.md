@@ -6,13 +6,17 @@ presses against itself. The MHR body mesh was temporary and is being replaced, p
 
 | Phase | What it delivers |
 |---|---|
-| **P1 (this)** | The hand. Bones from CT data, sized by heritable hand traits. Tissue thickness per bone and region. Skin as a fixed-topology sheet fitted to the tissue envelope. The fist posed by the bones, with C3's contact, shell and wrinkles. A shape gate against ANSUR II. |
-| P2 | The whole skeleton grown from traits, with heredity checked against twin statistics. The grown skeleton becomes the rig skeleton: R2a/R2b, mocap retargeting and pose tools drive these bones and joint axes. Live trait changes in the creator use an analytic anatomy proxy (under 100 ms), with the full chain refining behind it. |
+| P1 | The hand. Bones from CT data, sized by heritable hand traits. Tissue thickness per bone and region. Skin as a fixed-topology sheet fitted to the tissue envelope. The fist posed by the bones, with C3's contact, shell and wrinkles. A shape gate against ANSUR II. |
+| **P2 (built)** | The whole skeleton grown from traits, with heredity checked against twin statistics. The grown skeleton becomes the rig skeleton: R2a/R2b, mocap retargeting and pose tools drive these bones and joint axes. Live trait changes in the creator use an analytic anatomy proxy (under 100 ms), with the full chain refining behind it. |
 | P3 | Muscles and fat on the whole body, and the whole-body skin store. Body shaping in the creator: drag body regions or use sliders, which change bone length, muscle volume and fat thickness. A small, clamped skin-sculpt layer on top. |
 | P4 | Full soft-tissue solve (muscle bulge, fat jiggle), distilled for real time. |
 | P5 | Skin detail driven by strain, and the face. Ancestry population priors and alien species through the trait model. |
 
 ## Data and licences
+
+P2 adds: ANSUR II (US Army 2012 survey, public domain) for the skeleton's sizes and their correlations, and
+published twin-study heritabilities (TwinsUK DXA bone lengths, Belgian twins), in `data/grown_body_ansur.json`.
+
 
 | Data | Licence | Use |
 |---|---|---|
@@ -87,3 +91,28 @@ Edits are a shaping stack on the genome and are never baked. L0 is traits. L1 is
 keyed by anatomy ids, personal by default with a per-edit "make heritable" switch. L2 is skin offsets in rest-skin
 coordinates, never inherited. A trait change regrows the bones in about 20 ms (P1 hand). The envelope and skin
 refine behind it.
+
+## The whole skeleton (P2, `splatchar.grown.skeleton`, `splatchar.grown.creator`)
+
+Plan and acceptance: [docs/plans/grown-skeleton-p2.md](../../plans/grown-skeleton-p2.md).
+
+- **Measures.** Stature and 19 skeletal measures (segment lengths between ANSUR landmarks, breadths, head sizes)
+  with each sex's mean and SD and the survey's correlations. Each measure is its regression on the ones before
+  it (stature first) plus its own part (`z = L u`, Cholesky). The own parts `bone_<measure>` are heritable traits
+  in the species, each with the heritability that makes the whole measure inherit as twin studies found.
+- **Bones.** Every joint's bone (MHR's 127 joints carrying Z-Anatomy's bones) scales along its axis by its
+  segment's measure and across by a skeletal breadth; head, jaw, feet and trunk along the world axes; the hand by
+  the P1 hand's length and breadth; eyeballs keep their size. Child joints follow their parents' scaled bones and
+  the feet go back on the ground. `grow_skeleton(sex, stature, traits)` takes about 3 ms.
+- **Rig.** `full_body.zanatomy_body(grown=...)` builds the whole anatomical body on the grown bones (every bone,
+  muscle attachment and organ stored in a joint's frame rides that joint's grown bone), so joint limits,
+  ligaments, retargeting and pose tools use the grown skeleton. The rest skin is the reference skin carried by
+  the bones until P3 grows the skin itself.
+- **Creator.** 14 sliders in SDs (height, shoulders, chest, hips, torso, arms, legs, hand, foot; head length,
+  width and height, cheekbones, face length) and presets. Height scales the body as the population does; torso
+  and leg length make the body taller; every other slider holds the rest. The character's genome (sex, stature,
+  traits) is saved in its package and re-derived on every edit. The app's Create area runs these commands
+  (`orrunfx.character.creator_commands`): a slider drag previews the grown skeleton's skin at once, the release
+  builds and publishes the body (about 2 s) as one undo step.
+- **Gates** (`packages/splatchar/tests/test_grown_skeleton.py`, CPU): population vs ANSUR II, proportions,
+  stature, heredity, published joint ranges and muscle attachments at size extremes, the hand, sliders, presets.

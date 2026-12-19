@@ -75,7 +75,9 @@ def _method(name: str, fn):
 
 
 _SPLAT = _splat_commands()
-CHAR_GROUPS: dict[str, tuple[str, ...]] = {"char_body": SCENE_COMMANDS, "char_look": (), "char_model": ()}
+from .creator_commands import CREATE_COMMANDS  # noqa: E402 - the Create area's commands (grown characters)
+
+CHAR_GROUPS: dict[str, tuple[str, ...]] = {"char_body": SCENE_COMMANDS + CREATE_COMMANDS, "char_look": (), "char_model": ()}
 for _name, _fn in _SPLAT.items():
     _g = _group(_fn)
     CHAR_GROUPS[_g] = (*CHAR_GROUPS[_g], f"char_{_name}")
