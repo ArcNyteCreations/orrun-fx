@@ -405,7 +405,14 @@ class MapPanel(QWidget):
         self.timer = QTimer(self)
         self.timer.setInterval(POLL_MS)
         self.timer.timeout.connect(self.refresh)
-        self.timer.start()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self.timer.start()  # polls only while shown
+
+    def hideEvent(self, e):
+        self.timer.stop()
+        super().hideEvent(e)
 
     # -- state -----------------------------------------------------------------------------------------------
     def set_view(self, view: str) -> None:

@@ -1108,7 +1108,7 @@ class MainWindow(QMainWindow):
         self.outliner.itemSelectionChanged.connect(self._on_select)
         self.outliner.itemClicked.connect(self._on_outliner_click)
         # Find's filter text (the scene map uses the same: docs/plans/scene-map.md); shown above the list in Stage
-        self.find_edit = QLineEdit()
+        self.find_edit = QLineEdit(self)  # a child from the start: a parentless widget outlives the app at exit
         self.find_edit.setObjectName("findFilter")
         self.find_edit.setPlaceholderText("Filter: name  type:rigid  near:Pod,20  above:10")
         self.find_edit.setToolTip("Words match names; type:<kind>, near:<name>[,metres], above:<m>, below:<m>. "
