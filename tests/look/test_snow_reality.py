@@ -1,10 +1,9 @@
 import numpy as np
-from PIL import Image
 from snow_reality import failures, stats
 
 
 def _img(arr):
-    return Image.fromarray(np.clip(arr * 255, 0, 255).astype(np.uint8))
+    return np.clip(arr * 255, 0, 255).astype(np.uint8)
 
 
 def test_flat_snow_passes_and_noisy_beads_fail():

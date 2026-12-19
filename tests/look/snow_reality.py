@@ -11,7 +11,6 @@ import argparse
 import sys
 
 import numpy as np
-from PIL import Image
 from scipy import ndimage as ndi
 
 SIGMA = 4.0  # px at the 1100x780 comparison size
@@ -28,8 +27,8 @@ GATES = {
 }
 
 
-def stats(img: Image.Image, sigma: float = SIGMA) -> dict[str, float]:
-    a = np.asarray(img.convert("RGB"), float) / 255
+def stats(img, sigma: float = SIGMA) -> dict[str, float]:
+    a = np.asarray(img, float) / 255  # H x W x 3 uint8 (PIL image or array)
     lum = a.mean(2)
     mean = float(lum.mean())
     hp = lum - ndi.gaussian_filter(lum, sigma)
@@ -52,13 +51,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("shots", nargs="+")
     p.add_argument("--ref-dir")
     args = p.parse_args(argv)
+    from PIL import Image
     bad = 0
     if args.ref_dir:
         for n, box in REF_CROPS.items():
-            r = Image.open(f"{args.ref_dir}/{n}.jpg").crop(box).resize((1100, 780), Image.LANCZOS)
+            r = Image.open(f"{args.ref_dir}/{n}.jpg").convert("RGB").crop(box).resize((1100, 780), Image.LANCZOS)
             print(n, {k: round(v, 4) for k, v in stats(r).items()}, "(reference)")
     for path in args.shots:
-        s = stats(Image.open(path).crop(SHOT_CROP))
+        s = stats(Image.open(path).convert("RGB").crop(SHOT_CROP))
         f = failures(s)
         bad += bool(f)
         print(path, {k: round(v, 4) for k, v in s.items()}, "PASS" if not f else "FAIL: " + "; ".join(f))
