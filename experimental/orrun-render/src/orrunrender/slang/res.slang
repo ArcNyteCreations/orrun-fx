@@ -60,6 +60,9 @@ struct PMat
     float ax_x, ax_y, ax_z;  // anisotropy tangent axis (world), projected on the surface
     float opbr;        // 1 = OpenPBR semantics (coat roughening + darkening, specular weight on metal)
     float opacity;   // OpenPBR geometry_opacity (Material.opacity; mask tiles override it on fields)
+    float sig_r, sig_g, sig_b;  // absorption inside a transmissive solid [1/scene unit] (OpenPBR transmission
+                                // colour at transmission depth: Beer-Lambert); 0 = clear
+    float pad_m;
 };
 
 

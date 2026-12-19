@@ -42,6 +42,8 @@ class _Handover:
         self.pushed = None
         self.last_forces: dict = {}  # the forces of the last step, held between steps
         self.surface_key = None
+        self.surface_maker = None  # orrunfx.mpm.surface.ParticleSurface over the water's particles
+        self.surface_stores: dict = {}
         self.simbricks = None  # field parts as simkit bricks (rebuilt when the fields' version changes)
         self.field_version = None
 
@@ -299,6 +301,30 @@ class LiquidSolver:
         np.add.at(tq, body, imp[src, 3:] / self._t.dt)
         out = ForceBatch(wp.array(f, dtype=wp.vec3, device=self.device), wp.array(tq, dtype=wp.vec3, device=self.device))
         self._t.last_forces[source] = out
+        return out
+
+    # -- the water's surface -----------------------------------------------------------------------------------------
+    def surface_stores(self) -> dict:
+        """The water's surface now as a brick store built on the GPU (orrunfx.mpm.surface's particle surface: spray
+        droplets come out as their own little blobs): {first body's name: store}, made once per call. Its grid
+        grows (rebuilt with room to spare) when the water leaves it: there is no domain box."""
+        from ..mpm.surface import ParticleSurface
+
+        t = self._t
+        if t.surface_key == self.frame_calls:
+            return t.surface_stores
+        out: dict = {}
+        if self.c.n and self.bodies:
+            x, f = self.c.read("x"), self.c.read("flag")
+            live = x[f != 2]
+            if len(live):
+                lo, hi = live.min(0).astype(np.float64), live.max(0).astype(np.float64)
+                mk = t.surface_maker
+                if mk is None or (lo < mk.bounds[0]).any() or (hi > mk.bounds[1]).any():
+                    room = max(float((hi - lo).max()), 1.0)
+                    mk = t.surface_maker = ParticleSurface(self.c, lo - room, hi + room, 0.5 * self.c.dx)
+                out[self.bodies[0].name] = mk.store(self.bodies[0].name, x=live)
+        t.surface_stores, t.surface_key = out, self.frame_calls
         return out
 
     # -- results ----------------------------------------------------------------------------------------------------

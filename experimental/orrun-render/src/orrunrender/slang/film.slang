@@ -256,6 +256,34 @@ Col thin_glass(Hit h, float3 d, float4 lam)
     return tint * (sat(pm.transmission) * (1.0 - f));
 }
 
+// Beer-Lambert: what a path keeps over ``t`` inside a transmissive solid of absorption ``sig`` (RGB, 1/unit); in
+// spectral renders each wavelength reads the RGB curve piecewise linearly (b 450, g 550, r 610 nm)
+Col absorb(float3 sig, float t, float4 lam)
+{
+#if FEAT_SPEC
+    float4 s4;
+    for (int k = 0; k < 4; k++)
+    {
+        float l = lam[k];
+        s4[k] = l < 450.0 ? sig.z : (l < 550.0 ? lerp(sig.z, sig.y, (l - 450.0) / 100.0)
+                                     : (l < 610.0 ? lerp(sig.y, sig.x, (l - 550.0) / 60.0) : sig.x));
+    }
+    return exp(-s4 * t);
+#else
+    return exp(-sig * t);
+#endif
+}
+
+// the absorption of the transmissive solid a hit's material is (0 for any other)
+float3 mat_sigma(Hit h)
+{
+    if (h.kind == 0) return float3(0.0);
+    int pid = R.g_mat_pidx[hit_mat(h)];
+    if (pid < 0) return float3(0.0);
+    PMat pm = R.g_pmats[pid];
+    return pm.transmission > 0.0 && pm.thin == 0.0 ? float3(pm.sig_r, pm.sig_g, pm.sig_b) : float3(0.0);
+}
+
 // What passes straight through a hit: a cut-out's 1 - opacity, plus the thin wall's transmission on the rest
 Col thin_pass(Hit h, float3 d, float4 lam)
 {
@@ -406,6 +434,8 @@ void film_main(uint3 tid: SV_DispatchThreadID)
         HairFrame hf = (HairFrame)0;
 #endif
         float t_skip = 0.0;  // how far the ray's origin moved past thin surfaces (triangle queries start at t = 0)
+        float3 sig_in = float3(0.0);  // the path is inside a transmissive solid that absorbs this much (Beer-Lambert)
+        int in_solid = 0;
         // the light sample waiting on its shadow ray: c = beta * vtr * f * le * sc
         int nee_on = 0;
         int nee_next = AFTER_LAMB;
@@ -464,6 +494,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                 h = q;
                 h.t += t_skip;  // measured from the path vertex again
                 t_skip = 0.0;
+                if (q.kind != 0 && any(sig_in > 0.0)) beta = beta * absorb(sig_in, h.t, lam);
                 hair_skip = -1;
                 ul = sample4(si, stream_seed(pix, fr.seed, 1 + 2 * bounce));
                 ub = sample4(si, stream_seed(pix, fr.seed, 2 + 2 * bounce));
@@ -913,7 +944,14 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                             continue;
                         }
                         o = origin;
-                        if (bs.refract == 1) o = x - ng * eps;
+                        if (bs.refract == 1)
+                        {
+                            o = x - ng * eps;
+                            // each refraction crosses the solid's surface: in, it absorbs; out again, clear (a toggle:
+                            // a mesh's normals may face either way)
+                            in_solid = 1 - in_solid;
+                            sig_in = in_solid != 0 ? mat_sigma(h) : float3(0.0);
+                        }
                         d = bs.wo;
                         n_prev = n_pick;
                         next_path = true;

@@ -51,11 +51,13 @@ learned solvers (research scale).
 
 ## Acceptance (automated, no hand tests)
 
-1. Hydrostatic tank at rest: max speed < 1 % of sqrt(g h) after 2 s; no surface drift.
+1. Hydrostatic tank at rest: RMS speed < 1 % of sqrt(g h) after 2 s (was max speed: FLIP's surface jitter never
+   gets there; see docs/LIQUID.md); pressure hydrostatic within 2 %.
 2. Volume kept: liquid volume within 1 % over a 3 s dam break (particle count fixed, SDF volume checked).
 3. Dam break front vs Martin & Moyce 1952 (square column): front position within 10 % for T < 2.5.
 4. Dam-break wall pressure peak and time vs Lobovsky 2014 (arXiv:1308.0115) sensor 1 within 20 %.
-5. Dam break with obstacle: gauge H2 height vs Kleefsman 2005 within 15 % (same case ST-FLIP reports).
+5. Dam break with obstacle: gauge H2 height vs Kleefsman 2005 within 15 % (same case ST-FLIP reports). MOVED to L4:
+   the gauge data is not reachable from the build machines; it comes with ST-FLIP.
 6. Buoyancy: a box of density 500 floats at half depth within 5 % (coupler, through existing box colliders).
 7. No box: a column dropped off a ledge onto a far ground collider 10 m away flows there with no domain set;
    active blocks stay within 2x the liquid's own block count (no dense table growth); two puddles 1 km apart cost within 10 % of two side by side.

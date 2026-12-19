@@ -72,6 +72,7 @@ class Material:
     subsurface_scale: float = 0.05
     specular_ior_level: float = 0.5
     transmission_weight: float = 0.0
+    absorption: RGB = (0.0, 0.0, 0.0)  # inside a transmissive solid, per metre (Beer-Lambert; Orrun Render film)
     coat_weight: float = 0.0
     coat_roughness: float = 0.03
     sheen_weight: float = 0.0
@@ -309,6 +310,8 @@ LIBRARY: dict[str, Material] = {
             roughness=0.0,
             ior=1.333,
             transmission_weight=1.0,
+            # pure water, Pope and Fry 1997 (1/m at 610, 550, 450 nm): clear in a glass, blue-green when deep
+            absorption=(0.26, 0.0565, 0.0092),
         ),
         Material(
             "ice",

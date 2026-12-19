@@ -855,12 +855,15 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
             if tanks:
                 g.set_param(tanks[0], "lo", lo)
                 g.set_param(tanks[0], "hi", hi)
+                liq = g.solver_node("liquid")  # water added after the tank holds to it too
+                if liq and not any(l["from"] == tanks[0] and l["to"] == liq for l in g.links):
+                    g.connect(tanks[0], "objects", liq, "objects")
                 return
             if not any(g.solver_node(k) for k in TANK_SOLVERS):
                 for k in TANK_SOLVERS:  # a tank shows up once it reaches a solver
                     self._ensure_solver(g, k)
             tank = g.add_node("tank", g.unique_id("tank"), {"lo": lo, "hi": hi})
-            for k in TANK_SOLVERS:
+            for k in (*TANK_SOLVERS, "liquid"):  # water holds to a tank too, when there is water
                 if g.solver_node(k):
                     g.connect(tank, "objects", g.solver_node(k), "objects")
 
