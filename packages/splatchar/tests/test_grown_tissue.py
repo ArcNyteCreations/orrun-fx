@@ -159,11 +159,12 @@ def _outside(issues) -> set[str]:
 @pytest.mark.parametrize("sex", SEXES)
 def test_grown_body_breaks_no_new_anatomy_rule(sex):
     """The anatomy validator finds no kind of error the reference body it grows from does not already have, and
-    at most a quarter as many muscles through the skin (the reference has 40)."""
+    at most 8 muscle strips through the skin (the reference has 40; P3 measures 6: cones cutting the armpit's
+    corner and hand lumbricals, see docs/plans/grown-tissue-p3.md "As built")."""
     b, _ = _body(sex)
     got, ref = check_character(b.character), _reference_issues()
     assert set(_errors(got)) <= set(_errors(ref)), (_errors(got), _errors(ref))
-    assert _errors(got)["muscle_outside_skin"] <= _errors(ref)["muscle_outside_skin"] // 4, _outside(got)
+    assert _errors(got)["muscle_outside_skin"] <= min(8, _errors(ref)["muscle_outside_skin"]), _outside(got)
 
 
 @pytest.mark.parametrize("sex", SEXES)

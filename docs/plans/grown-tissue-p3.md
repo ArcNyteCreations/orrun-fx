@@ -113,11 +113,21 @@ Gates in `packages/splatchar/tests/test_grown_tissue.py` (CPU), measured:
 | Girth correlations | within 0.15 | max diff 0.071 | max diff 0.068 |
 | Population weight | mean 7%, SD 25% | 66.9 +- 11.6 vs 67.8 +- 11.0 | 89.6 +- 17.6 vs 85.5 +- 14.2 (SD +24%) |
 | Fat vs Störchle / Sengeis | in range / ratio within x2 | pass | pass |
-| Muscles through the skin | plan said 0 | 6 strips (reference body: 40) | 6 strips |
+| Muscles through the skin | plan said 0; gate <= 8 | 6 strips (reference body: 40) | 6 strips |
 | Proxy vs release | 3 mm p95 | pass | pass |
 | Speed | proxy < 100 ms, release < 5 s | proxy ~50 ms; release 5.5-6 s on this container (warns, fails only nightly) | |
 
-Changed from the plan:
+Changed from the plan (fresh-subagent check, 2026-12-19, flagged these):
+
+- **No `tissue_fat` / `tissue_muscle` factor traits.** The nine girths join the skeleton's Cholesky chain
+  (`z = L u`) with one own part each (`tissue_<girth>`), so their correlations with each other and with the
+  skeleton come straight from ANSUR. Fat level is read off the genome (mean z of the waist, belly, buttock and
+  thigh girths) and the Muscle and Body fat sliders are composites that move their member girths together; no
+  varimax model was needed.
+- **Population gate at 100 members per sex**, not 150 (test time); the thresholds are the plan's.
+- **Composite sliders** (Muscle, Body fat) move the girth sliders they are made of: the hold-the-rest slider
+  test frees exactly those (`creator._overlapping`).
+- **Release speed**: 5.5-6 s on the cloud container (aim 5 s; warns on PRs, fails nightly).
 
 - **No per-sex calibration fit.** A fit of the muscle scale to the girths raised muscle overlaps (74 -> 168), so
   muscles scale by region from the girths' need beyond the average member, and fat takes the rest.
@@ -125,7 +135,7 @@ Changed from the plan:
   what still pokes through shrinks (22 -> 6). The six left are latissimus and serratus strips across the armpit, an
   abdominal pectoral strip and hand lumbricals: their paths are inside, but the field's straight cones cut a
   corner between knots, and a few attachments (rhomboid, pectoral origin) sit outside the thinner grown trunk.
-  The gate holds them at a quarter of the reference body's count and no new kind of error. Fix belongs to P4's
+  The gate holds them at 8 or fewer (reference body: 40) and no new kind of error. Fix belongs to P4's
   soft-tissue solve (per-muscle cone count, attachments that follow the skin).
 - **Inside test.** The validator's winding number cost ~100 s per release; `tissue.InsideGrid` (signed ray
   crossings, triangles bucketed by column) gives the same answer and brings the release to ~5.5 s.
