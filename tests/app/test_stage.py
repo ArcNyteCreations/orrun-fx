@@ -169,7 +169,7 @@ def test_drawers_are_glass_slots_on_fixed_sides_one_per_side(stage, app):
             break
         QTest.qWait(50)
     assert not d["Graph"].isVisible()
-    assert set(DRAWERS) == {"Find", "Pattern", "Lens", "Timeline", "Graph"}
+    assert set(DRAWERS) == {"Find", "Pattern", "Lens", "Timeline", "Graph", "Map"}  # Map: the scene map (its button is on the bottom arm)
 
 
 def test_frame_parts_never_move_when_the_selection_changes(stage, app):

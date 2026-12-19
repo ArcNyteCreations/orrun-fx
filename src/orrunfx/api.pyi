@@ -3834,6 +3834,38 @@ def dump_ui(max_lines: int = 400, at: bool = False) -> dict:
     """
 
 
+# --- map -------------------------------------------------------------------------------------------------
+
+def scene_map(view: str = 'plan', query: str = '', slice_lo: float | None = None, slice_hi: float | None = None, picture: bool = True, width: int = 1024, path: str | None = None, selected: str | None = None) -> dict:
+    """
+    The scene map: every object as a cheap proxy (a box; brick objects also their occupied-brick points),
+    the shot camera and its frustum. view: plan (from above), side (elevation) or 3d. query: Find filter text,
+    e.g. "type:debris near:Pod" or "tower above:20" (words match names; type:, near:<name>[,metres],
+    above:, below:). slice_lo/slice_hi: keep only what reaches into this height range (metres).
+    picture: also draw the map (the image convention). selected: an object to show in orange-red.
+    Returns {count (all objects), shown (after slice), matched, objects: [{name, kind, lo, hi, centre}],
+    shot_camera, image...}.
+
+    [group: map; reads only]
+    """
+
+def map_select(name: str) -> dict:
+    """
+    Select an object in the artist's window, as a click on the map does (the Lens shows it). Needs the
+    running app; headless it only checks the name.
+
+    [group: map; reads only]
+    """
+
+def map_fly_to(name: str) -> dict:
+    """
+    Fly the artist's main view to an object (the map's F): it frames the object; the render settings'
+    shot camera is not touched. Needs the running app; headless it only checks the name.
+
+    [group: map; reads only]
+    """
+
+
 # --- render ----------------------------------------------------------------------------------------------
 
 def get_render_settings() -> dict:
