@@ -1,0 +1,379 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Render Image (F12) and Render Animation (Ctrl+F12): final renders with Orrun Render's film mode, in the app.
+
+What the viewport shows is read as one :class:`orrunfx.render.orrun.Shot` per frame (:func:`shot_from_view`): the
+cooked frame's objects, the displayed field or geometry, what is hidden, the Look Lit and Rendered use, the baked
+smoke of the frame, and the camera (the render settings' own, else the viewport's view). Each frame is read into an
+orrunrender Scene here and rendered in a child process (``python -m orrunfx.app --render``: SlangPy holds Python's
+lock while it waits on the GPU, so a render on a thread would freeze the window), one after another, with progress on
+the status line and Esc / Render > Stop Render to stop. Each frame writes a multilayer EXR with Blender's pass names
+and a display PNG (``scene.render.output``; ``#`` = frame number). Render Settings sets size, samples, denoise,
+spectral, bounces, output and camera (one undo step; never part of the simulation).
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import subprocess
+import sys
+import tempfile
+import threading
+from pathlib import Path
+
+import numpy as np
+from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtGui import QPixmap
+from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
+                               QPushButton, QScrollArea, QSpinBox, QVBoxLayout)
+
+from ..render import orrun as O
+
+
+# -- the shot -------------------------------------------------------------------------------------------------------
+def view_camera(viewport) -> O.ShotCamera:
+    cam = viewport.camera
+    return O.ShotCamera(tuple(float(v) for v in cam.eye()), tuple(float(v) for v in cam.target), (0.0, 0.0, 1.0),
+                        float(cam.fov))
+
+
+def render_look(viewport):
+    f = getattr(viewport, "render_look", None)
+    if callable(f):
+        return f()
+    from ..look import studio_look
+
+    return studio_look()
+
+
+def textured_parts(live) -> list | None:
+    """The textured stores a traced field is drawn from (Field Import, moved or joined), or None."""
+    f = getattr(live, "field", None)
+    if f is None or not hasattr(f, "cached"):
+        return None
+
+    def make():
+        from ..core.import_nodes import store_instances, textured_parts as parts_of
+
+        parts = parts_of(f)
+        if parts is None:
+            return None
+        return [x for st, m in parts for x in store_instances(st, m)]
+
+    return f.cached(("textured_parts",), make)
+
+
+def display_colour(viewport) -> tuple:
+    try:
+        from .vk.viewport import _rgb
+
+        return _rgb("geo.display")
+    except Exception:  # noqa: BLE001 - another viewport: the clay grey
+        return (0.62, 0.60, 0.58)
+
+
+def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None) -> O.Shot:
+    """What ``viewport`` shows now, as a Shot (the frame it has, its displayed field and geometry, hidden objects,
+    its Look and camera). ``engine``: for the frame's baked smoke (finals read the bake's grids)."""
+    snap = getattr(viewport, "snapshot", None)
+    shot = O.Shot(scene=viewport.scene, snap=snap, look=render_look(viewport),
+                  camera=camera if camera is not None else view_camera(viewport),
+                  hidden=frozenset(getattr(viewport, "hidden", ()) or ()),
+                  frame=int(getattr(snap, "frame", 0) or 0), tank=bool(getattr(viewport, "show_tank", True)))
+    ground = getattr(viewport, "ground_height", None)
+    shot.ground = float(ground()) if callable(ground) else 0.0
+    live = getattr(viewport, "overlay_field", None)
+    if live is not None:
+        parts = textured_parts(live)
+        shot.fields.append(O.FieldItem(str(getattr(live, "node", "field") or "field"),
+                                       store=live.store if parts is None else None, parts=parts,
+                                       colour=display_colour(viewport)))
+    else:
+        m = getattr(viewport, "overlay_display", None)
+        if m is not None:
+            _display_mesh(shot, m)
+    for name, (segs, _rgb) in (getattr(snap, "hair", None) or {}).items():
+        if name not in shot.hidden:
+            st = O.strands_from_segments(segs, name=name)
+            if st is not None:
+                shot.strands.append(st)
+    if engine is not None and getattr(engine.scene, "gas_domains", None):
+        try:
+            baked = engine._baked_gas_frames()
+        except Exception:  # noqa: BLE001 - no bake: the notes say so
+            baked = {}
+        if shot.frame in baked:
+            shot.gas_vdb = str(baked[shot.frame])
+    if shot.gas_vdb is None:
+        shot.gas_volume = getattr(snap, "gas_volume", None)  # the live sim's smoke and fire, as the viewport draws it
+    return shot
+
+
+def _display_mesh(shot: O.Shot, m) -> None:
+    tris = np.asarray(getattr(m, "tris", ()), np.int64).reshape(-1, 3)
+    pts = np.asarray(getattr(m, "points", ()), np.float64).reshape(-1, 3)
+    if len(tris) and len(pts):
+        runs = list(getattr(m, "material_runs", ()) or ())
+        names = list(getattr(m, "material_names", ()) or ())
+        tagged = np.zeros(len(tris), bool)
+        if sum(r[1] for r in runs) != len(tris):
+            runs = []  # a streamed LOD's triangles: one material
+        for k, run in enumerate(runs):  # (first, count, display rgb): tagged runs in their physical material
+            first, count = int(run[0]), int(run[1])
+            name = str(names[k]) if k < len(names) else None
+            if name:
+                shot.meshes.append(O.MeshItem(f"{m.label or 'geometry'}.{name}", pts, tris[first:first + count],
+                                              name))
+                tagged[first:first + count] = True
+        if not tagged.all():
+            shot.meshes.append(O.MeshItem(m.label or "geometry", pts, tris[~tagged], "plastic"))
+    fib = np.asarray(getattr(m, "fibres", ()), np.float64)
+    if len(fib):
+        st = O.strands_from_segments(fib, name=m.label or "hair")
+        if st is not None:
+            shot.strands.append(st)
+
+
+def settings_camera(rs) -> O.ShotCamera | None:
+    from ..core.render_commands import shot_camera
+
+    return shot_camera(rs.camera)
+
+
+# -- the worker -----------------------------------------------------------------------------------------------------
+def worker_command(jobs: list[str]) -> list[str]:
+    """The render worker: the app's own entry (components active; works frozen)."""
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "--render", *jobs]
+    return [sys.executable, "-m", "orrunfx.app", "--render", *jobs]
+
+
+class FinalRender(QObject):
+    """Render Image / Render Animation for a main window: builds each frame's scene, runs the worker, reports."""
+
+    progress = Signal(str)
+    finished = Signal(dict)
+    _line = Signal(str)
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.win = window
+        self.proc: subprocess.Popen | None = None
+        self.jobs: list[dict] = []
+        self.results: list[dict] = []
+        self.tmp: tempfile.TemporaryDirectory | None = None
+        self._line.connect(self._on_line)
+
+    def busy(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None
+
+    def outputs(self, frame: int, many: bool = False) -> tuple[str | None, str]:
+        return O.output_paths(self.win.engine.scene.render.output, frame, many, self.win._folder("paths.renders"))
+
+    def start(self, frames: list[int] | None = None) -> bool:
+        """Render the frame on screen (``frames`` None) or these cooked frames. False when nothing was started."""
+        win = self.win
+        if self.busy():
+            win.notice("A render is running: Esc stops it", 4000)
+            return False
+        rs = win.engine.scene.render
+        settings = O.Settings.of(rs.__dict__)
+        cam = settings_camera(rs)
+        keep = win.slider.value() if frames else None
+        self.tmp = tempfile.TemporaryDirectory(prefix="orrunfx-render-")
+        self.jobs, self.results = [], []
+        notes: set[str] = set()
+        try:
+            for f in frames or [None]:
+                if f is not None:
+                    win._show(win.frames[f])
+                shot = shot_from_view(win.viewport, win.engine, cam)
+                scene, n = O.build_scene(shot, settings.width, settings.height)
+                notes.update(n)
+                if not O.has_content(scene):
+                    win.notice("Nothing to render: the scene shows nothing", 5000)
+                    return False
+                exr, png = self.outputs(shot.frame, many=bool(frames) and len(frames) > 1)
+                path = Path(self.tmp.name) / f"job_{len(self.jobs):05d}.pkl"
+                O.write_job(path, scene, settings, exr, png, float(getattr(shot.look, "exposure", 0.0)))
+                self.jobs.append({"frame": shot.frame, "path": str(path), "exr": exr, "png": png})
+        finally:
+            if keep is not None:
+                win._scrub(keep)
+        self.notes = sorted(notes)
+        self.spp = settings.spp
+        self.proc = subprocess.Popen(worker_command([j["path"] for j in self.jobs]), stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, text=True, bufsize=1,
+                                     encoding="utf-8", errors="replace")  # native code writes here too
+        threading.Thread(target=self._read, args=(self.proc,), name="final-render", daemon=True).start()
+        self.progress.emit(self._status(0, 0))
+        return True
+
+    def _read(self, proc) -> None:
+        try:
+            for line in proc.stdout:  # the worker's lines reach the window through a queued signal
+                if line.startswith("RENDER_"):
+                    self._line.emit(line.strip())
+        finally:
+            proc.wait()
+            self._line.emit("RENDER_EXIT " + json.dumps({"code": proc.returncode}))
+
+    def _status(self, job: int, done: int) -> str:
+        n = len(self.jobs)
+        frame = self.jobs[min(job, n - 1)]["frame"] if n else 0
+        what = f"frame {frame}" if n == 1 else f"frame {frame} ({job + 1} of {n})"
+        return f"Rendering {what}: {done} of {self.spp} samples"
+
+    def _on_line(self, line: str) -> None:
+        kind, _, rest = line.partition(" ")
+        if kind == "RENDER_PROGRESS":
+            job, done, _spp = (int(x) for x in rest.split())
+            self.progress.emit(self._status(job, done))
+        elif kind in ("RENDER_DONE", "RENDER_FAILED"):
+            self.results.append(json.loads(rest))
+        elif kind == "RENDER_EXIT":
+            code = json.loads(rest)["code"]
+            self.proc = None
+            out = {"jobs": self.jobs, "results": self.results, "notes": self.notes, "code": code,
+                   "stopped": getattr(self, "_stopped", False)}
+            self._stopped = False
+            if self.tmp is not None:
+                self.tmp.cleanup()
+                self.tmp = None
+            self.finished.emit(out)
+
+    def stop(self) -> bool:
+        p = self.proc
+        if p is None or p.poll() is not None:
+            return False
+        self._stopped = True
+        p.kill()
+        return True
+
+
+def _three(v) -> tuple[float, float, float]:
+    a = [float(x) for x in v] if isinstance(v, (list, tuple)) else [0.0, 0.0, 0.0]
+    return a[0], a[1], a[2]
+
+
+# -- dialogs --------------------------------------------------------------------------------------------------------
+class RenderSettingsDialog(QDialog):
+    """Render > Render Settings: the scene's final render settings (one undo step when applied)."""
+
+    def __init__(self, window):
+        super().__init__(window)
+        self.win = window
+        self.setWindowTitle("Render Settings")
+        rs = window.engine.scene.render
+        form = QFormLayout(self)
+        self.width_box = self._spin(rs.width, 16, 16384)
+        self.height_box = self._spin(rs.height, 16, 16384)
+        size = QHBoxLayout()
+        size.addWidget(self.width_box)
+        size.addWidget(QLabel("×"))
+        size.addWidget(self.height_box)
+        form.addRow("Resolution", size)
+        self.spp_box = self._spin(rs.spp, 1, 65536)
+        form.addRow("Samples a pixel", self.spp_box)
+        self.bounce_box = self._spin(rs.max_bounces, 0, 64)
+        form.addRow("Bounces", self.bounce_box)
+        self.denoise_box = QCheckBox("Denoise (Open Image Denoise; the EXR keeps the raw image too)")
+        self.denoise_box.setChecked(rs.denoise)
+        form.addRow("", self.denoise_box)
+        self.spectral_box = QCheckBox("Spectral (hero wavelengths: skin and dispersion exact; slower)")
+        self.spectral_box.setChecked(rs.spectral)
+        form.addRow("", self.spectral_box)
+        self.output_edit = QLineEdit(rs.output)
+        self.output_edit.setToolTip("Where frames go: # is the frame number. Relative paths are inside the renders "
+                                    "folder (Preferences > File Paths). .exr writes the passes and a .png beside it")
+        form.addRow("Output", self.output_edit)
+        self.camera_label = QLabel()
+        self.camera_label.setObjectName("faint")
+        self.camera = rs.camera
+        cam_row = QHBoxLayout()
+        lock = QPushButton("Use This View")
+        lock.setToolTip("Renders always use the viewport's camera as it is now")
+        lock.clicked.connect(self._lock)
+        free = QPushButton("Follow Viewport")
+        free.setToolTip("Renders use the viewport's camera at the time of each render")
+        free.clicked.connect(self._free)
+        cam_row.addWidget(self.camera_label, 1)
+        cam_row.addWidget(lock)
+        cam_row.addWidget(free)
+        form.addRow("Camera", cam_row)
+        self._show_camera()
+        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self.apply)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
+
+    @staticmethod
+    def _spin(v: int, lo: int, hi: int) -> QSpinBox:
+        b = QSpinBox()
+        b.setRange(lo, hi)
+        b.setValue(int(v))
+        return b
+
+    def _show_camera(self) -> None:
+        self.camera_label.setText("the viewport's view" if self.camera is None else
+                                  "fixed: eye {:.2f}, {:.2f}, {:.2f}".format(*_three(self.camera["eye"])))
+
+    def _lock(self) -> None:
+        c = view_camera(self.win.viewport)
+        self.camera = {"eye": list(c.eye), "target": list(c.target), "fov": math.degrees(c.fov)}
+        self._show_camera()
+
+    def _free(self) -> None:
+        self.camera = None
+        self._show_camera()
+
+    def values(self) -> dict:
+        return {"width": self.width_box.value(), "height": self.height_box.value(), "spp": self.spp_box.value(),
+                "max_bounces": self.bounce_box.value(), "denoise": self.denoise_box.isChecked(),
+                "spectral": self.spectral_box.isChecked(), "output": self.output_edit.text().strip(),
+                "camera": self.camera}
+
+    def apply(self) -> None:
+        from ..core.commands import CommandError
+
+        try:
+            self.win.engine.set_render_settings(**self.values())
+        except CommandError as e:
+            self.win.notice(str(e), 6000)
+            return
+        self.accept()
+
+
+class RenderResult(QDialog):
+    """The finished picture (the display PNG), with where its files went."""
+
+    def __init__(self, parent, png: str, exr: str | None, notes: list[str], seconds: float, denoised: bool):
+        super().__init__(parent)
+        self.setObjectName("renderResult")
+        self.setWindowTitle(f"Render: {Path(png).name}")
+        lay = QVBoxLayout(self)
+        files = f"Saved {png}" + (f" and {exr}" if exr else "")
+        info = QLabel(f"{files}  ·  {seconds:.0f} s{'  ·  denoised' if denoised else ''}")
+        info.setObjectName("faint")
+        info.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        lay.addWidget(info)
+        for n in notes:
+            lab = QLabel(n)
+            lab.setObjectName("faint")
+            lab.setWordWrap(True)
+            lay.addWidget(lab)
+        pic = QLabel()
+        pic.setPixmap(QPixmap(png))
+        area = QScrollArea()
+        area.setWidget(pic)
+        lay.addWidget(area, 1)
+        px = pic.pixmap()
+        self.resize(min(1600, px.width() + 40), min(1000, px.height() + 100 + 20 * len(notes)))
+
+
+def render_main(argv: list[str]) -> int:
+    """``python -m orrunfx.app --render <jobs>``: the render worker."""
+    return O.worker_main(argv)
+
+
+__all__ = ["FinalRender", "RenderResult", "RenderSettingsDialog", "render_main", "shot_from_view"]

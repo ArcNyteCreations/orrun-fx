@@ -117,6 +117,40 @@ float3 sample_cone(float3 axis, float cos_max, float u1, float u2)
     return t * (sin_t * cos(phi)) + b * (sin_t * sin(phi)) + axis * cos_t;
 }
 
+// Shirley-Chiu concentric map of the unit square onto the unit disc (pbrt-v4 SampleUniformDiskConcentric)
+float2 disk_concentric(float u1, float u2)
+{
+    float a = 2.0 * u1 - 1.0;
+    float b = 2.0 * u2 - 1.0;
+    if (a == 0.0 && b == 0.0) return float2(0.0);
+    float r;
+    float t;
+    if (abs(a) > abs(b))
+    {
+        r = a;
+        t = SAMPLER_PI / 4.0 * (b / a);
+    }
+    else
+    {
+        r = b;
+        t = SAMPLER_PI / 2.0 - SAMPLER_PI / 4.0 * (a / b);
+    }
+    return r * float2(cos(t), sin(t));
+}
+
+// A thin lens (pbrt-v4 PerspectiveCamera::GenerateRay): the pinhole ray (o, d) moves its origin to a point of the
+// lens disc of radius lens_r (in the camera's right/up plane) and aims at where it met the focus plane, focus
+// along the view axis. lens_r = 0 leaves the pinhole ray.
+void thin_lens(inout float3 o, inout float3 d, float3 fwd, float3 right, float3 up, float lens_r, float focus,
+               float u1, float u2)
+{
+    if (lens_r <= 0.0) return;
+    float2 p = disk_concentric(u1, u2) * lens_r;
+    float3 pf = o + d * (focus / dot(d, fwd));
+    o = o + right * p.x + up * p.y;
+    d = normalize(pf - o);
+}
+
 float3 onb_cosine(float3 n, float u1, float u2)
 {
     float r = sqrt(u1);

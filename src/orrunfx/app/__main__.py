@@ -398,6 +398,12 @@ def main(argv: list[str] | None = None) -> int:
 
         activate()
         return ntc_bake.main(raw[1:])
+    if raw[:1] == ["--render"]:  # ... and Render Image / Animation's final renders (app/final_render.py)
+        from ..components import activate
+        from . import final_render
+
+        activate()
+        return final_render.render_main(raw[1:])
     if raw[:1] == ["--filmpreview"]:  # ... and Rendered's film preview (orrunrender film_preview.py)
         from ..components import activate
         from .vk import rendered
@@ -462,6 +468,9 @@ def main(argv: list[str] | None = None) -> int:
     from .prefs_apply import folder
 
     errors.install(w, folder(prefs, "paths.logs"))  # every uncaught error: a toast with Details, and the rotating log
+    from . import stall_log
+
+    w._stall_log = stall_log.install(w, folder(prefs, "paths.logs"))  # a stuck window writes its stacks (stall.log)
     w.start_autosave()  # a crash-recovery copy of the scene, rewritten after every change (Preferences > Save & Load)
     will_start = not args.scene and not args.components and bool(prefs.get("interface.start_screen"))
     if args.scene:

@@ -437,6 +437,21 @@ def render(scene: Scene, spp: int = 256, device: str = "GPU", seed: int = 0, tim
     return CyclesResult(px, seconds, int(spp), used)
 
 
+def render_cached(scene: Scene, spp: int = 256, device: str = "GPU", seed: int = 0, extra=None,
+                  extra_key=None, log=print) -> CyclesResult:
+    """``render`` through the reference cache (``bench.ref_cache``, on when ``ORRUN_REF_CACHE`` is set): keyed on
+    the scene, spp, device, seed, Blender's version and this adapter's source. ``extra`` hooks are code the key
+    can't see, so they need ``extra_key`` (whatever decides what the hook adds, e.g. the glTF's file digest)."""
+    import sys  # noqa: PLC0415
+
+    from . import ref_cache as RC  # noqa: PLC0415
+
+    if extra is not None and extra_key is None:
+        return render(scene, spp, device, seed, extra=extra)
+    k = RC.key("cycles", scene, int(spp), device, int(seed), extra_key, RC.version("bpy"),
+               RC.source(sys.modules[__name__], sp))
+    return RC.cached("cycles", k, lambda: render(scene, spp, device, seed, extra=extra), log)
+
 
 # Blender's pass names (multilayer EXR) and the Render Layers node's socket for each
 PASSES = {"DiffDir": ("diffuse_direct", "Diffuse Direct"), "DiffInd": ("diffuse_indirect", "Diffuse Indirect"),

@@ -37,7 +37,7 @@ bootloader and Qt. All pass the policy except one licence accepted with a note (
 | LGPL-3.0 | PySide6-Essentials, shiboken6, Qt | 3 |
 | GPL-3.0 | pedalboard (GPL-3.0-only), praat-parselmouth, splatchar | 3 |
 | OFL-1.1 | Rajdhani, JetBrains Mono (bundled fonts) | 2 |
-| Other free | CPython (Python-2.0), typing_extensions (PSF-2.0), OpenUSD (TOST-1.0), PyInstaller bootloader (GPL-2.0+ with bootloader exception) | 4 |
+| Other free | CPython (Python-2.0), typing_extensions (PSF-2.0), OpenUSD (TOST-1.0), PyInstaller bootloader (GPL-2.0+ with bootloader exception), pydantic-monty (code mode's script sandbox: MIT; its worker `monty.exe` MIT AND Python-2.0.1 AND Apache-2.0, shipped beside orrunfx.exe; added Dec 18) | 5 |
 | **Not free, accepted with a note** | warp-lang's NVIDIA parts | 1 |
 
 ### Findings and what was done

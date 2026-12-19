@@ -1217,7 +1217,12 @@ class Graph:
     def connect(self, source: str, output: str, target: str, input: str, mode: str | None = None) -> dict:
         out, inp = self.type_of(source).output(output), self.type_of(target).input(input)
         if out.type != inp.type:
-            raise GraphError(f"cannot wire {source}.{output} ({out.type}) into {target}.{input} ({inp.type})")
+            hint = ""
+            if inp.type == "solver" and out.type != "solver":  # a common first try: the Output is not "show this"
+                hint = (f". {self.type_of(target).label} takes only solvers (it runs simulations); nothing needs wiring "
+                        f"to be seen: to show {source!r}, set its display flag with "
+                        f"set_node_flag(node={source!r}, flag=\"display\")")
+            raise GraphError(f"cannot wire {source}.{output} ({out.type}) into {target}.{input} ({inp.type}){hint}")
         if source == target:
             raise GraphError("a node cannot be wired to itself")
         link = {"from": source, "out": output, "to": target, "in": input}
@@ -1886,4 +1891,5 @@ from . import particle_nodes  # noqa: E402,F401  (forces and particle operators:
 from . import brick_nodes  # noqa: E402,F401  (registers Field Views and Field Quad Remesh: from brick stores)
 from . import sculpt_nodes  # noqa: E402,F401  (registers Character Body and Sculpt Layer)
 from . import import_nodes  # noqa: E402,F401  (registers Field Import: textured props as fields)
+from . import paint_nodes  # noqa: E402,F401  (registers Field Paint: layer stacks on surface tiles)
 from ..rig import nodes as _rig_nodes  # noqa: E402,F401  (registers the Rig and Pose node types)

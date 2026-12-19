@@ -431,6 +431,9 @@ def test_shared_queue_failures():
     assert d.obelisk_state([{"status": "online", "busy": False, "labels": [{"name": "local-gpu"}]},
                             {"status": "online", "busy": True, "labels": [{"name": "pc-ci"}]}]) == "idle"
     assert d.obelisk_state([{"status": "offline", "labels": [{"name": "local-gpu"}]}]) == "offline"
+    # render jobs for any PC GPU (Obelisk's 4090 or MoonHome's 4080) count as waiting for the PCs too
+    assert d.on_local_gpu({"labels": ["self-hosted", "gpu-render"]})
+    assert not d.on_local_gpu({"labels": ["self-hosted", "pc-ci"]})
 
 
 def test_fork_runs_and_guard_tests_never_quarantine_anything():

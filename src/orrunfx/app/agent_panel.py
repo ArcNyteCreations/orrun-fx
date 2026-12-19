@@ -35,8 +35,8 @@ PAUSED = "the artist has paused agents in the orrun-fx app (Agent panel); ask th
 # commands that only read: they never stop playback or clear the cooked frames
 READ_PREFIXES = ("get_", "describe_", "list_")
 READS = {"graph_status", "profile_graph", "node_cache_info", "clear_node_cache", "save_scene", "export_cache", "start_recording", "add_marker", "remove_marker",
-         "list_markers", "set_node_layout", "step", "build", "reset", "capture_view", "scene_image", "contact_sheet",
-         "compare_images", "graph_image", "dump_ui", "api_info",
+         "list_markers", "set_render_settings", "render_final", "set_node_layout", "step", "build", "reset", "capture_view", "scene_image", "contact_sheet",
+         "compare_images", "graph_image", "dump_ui", "api_info", "search_api", "api_docs",
          # network layout (node networks N2): boxes, notes and dots never cook
          "copy_nodes", "move_network_items", "set_wire_dots", "set_network_box",
          "set_sticky_note", "delete_sticky_note"}
@@ -126,7 +126,7 @@ class AgentPanel(QWidget):
         lay.addWidget(self.allow)
         row = QHBoxLayout()
         self.copy_claude = QPushButton("Copy Claude setup")
-        self.copy_claude.setToolTip("Copies: claude mcp add orrun-fx -- orrunfx-mcp")
+        self.copy_claude.setToolTip("Copies the `claude mcp add orrun-fx -- ...` command for Claude Code")
         self.copy_claude.clicked.connect(self.copy_claude_setup)
         self.copy_hermes = QPushButton("Copy Hermes setup")
         self.copy_hermes.setToolTip("Copies the mcp_servers block for Hermes' config.yaml")
@@ -158,10 +158,17 @@ class AgentPanel(QWidget):
 
     @Slot(str, object, bool, str)
     def add_call(self, name: str, args: dict, ok: bool, error: str) -> None:
-        short = ", ".join(f"{k}={v}" for k, v in (args or {}).items())
-        text = f"{'✓' if ok else '✗'}  {name}({short})" + ("" if ok else f"  {error}")
+        if name == "run_script":  # one entry per script (one undo step); its code is in the tooltip
+            code = str((args or {}).get("code", ""))
+            label = (args or {}).get("label") or (code.strip().splitlines() or [""])[0]
+            short = f"script \"{label}\", {code.count(chr(10)) + 1} lines"
+            text = f"{'✓' if ok else '✗'}  {short}" + ("" if ok else f"  {error}")
+            tip = text + "\n\n" + code
+        else:
+            short = ", ".join(f"{k}={v}" for k, v in (args or {}).items())
+            text = tip = f"{'✓' if ok else '✗'}  {name}({short})" + ("" if ok else f"  {error}")
         item = QListWidgetItem(text[:300])
-        item.setToolTip(text[:2000])
+        item.setToolTip(tip[:2000])
         item.setForeground(QColor(TOKENS["text"] if ok else TOKENS["state.error"]))
         self.calls.addItem(item)
         while self.calls.count() > 500:
@@ -202,7 +209,9 @@ class AgentPanel(QWidget):
         self.status.setStyleSheet(f"color: {colour};")
 
     def copy_claude_setup(self) -> str:
-        text = "claude mcp add orrun-fx -- orrunfx-mcp"
+        from ..agent.cli import claude_code_command
+
+        text = claude_code_command()  # the installed app's orrunfx-mcp.exe, or the orrunfx-mcp script
         QGuiApplication.clipboard().setText(text)
         return text
 

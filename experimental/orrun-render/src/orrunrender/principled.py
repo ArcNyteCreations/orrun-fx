@@ -21,8 +21,17 @@ its sample weight and combines the others' pdfs, as Cycles does. Colours are 4-v
 channels plus their mean (so a mean over four equals Cycles' mean over RGB), or four hero wavelengths in
 the spectral kernel (``slang/principled.slang``; this module keeps the tables and the CPU parts).
 
-Not ported (yet): anisotropy, thin film, thin walls, dispersion, coat/sheen normals, alpha, emission
-dimmed by coat and sheen, Oren-Nayar diffuse roughness.
+OpenPBR additions (``openpbr.py`` maps OpenPBR Surface 1.1 onto this node): anisotropic GGX on every
+microfacet lobe (OpenPBR's roughness/anisotropy to alpha_t, alpha_b mapping, tangent from ``anisotropy_axis``),
+thin-film iridescence on the metal, glass and specular Fresnel (Belcour and Barla 2017; exact Airy sums per
+hero wavelength in the spectral kernel), the energy-preserving Oren-Nayar diffuse (EON, OpenPBR's
+``base_diffuse_roughness``), OpenPBR's coat darkening and coat roughening of the base (``coat_darkening``; 0 =
+Cycles' coat), and glass dispersion (Cauchy from the Abbe number; spectral kernel only, the path keeps the
+hero wavelength after a dispersive refraction). All default to off, so a plain Principled node renders as it
+did.
+
+Not ported (yet): coat/sheen normals, emission dimmed by coat and sheen, transmission colour/depth and
+subsurface colour apart from the base colour (OpenPBR has them separate).
 """
 
 from __future__ import annotations
@@ -79,6 +88,27 @@ class Principled:
     # transmits goes straight through, unbent, and shadow rays pass it too, weighted by transmission x (1 - Fresnel)
     # x base colour, so what lies under it gets direct light. Film mode only.
     thin_walled: bool = False
+    # --- OpenPBR additions (defaults = off, the node as Cycles has it) -------------------------------------------
+    # base_diffuse_roughness: EON (energy-preserving Oren-Nayar), 0 = Lambert
+    diffuse_roughness: float = 0.0
+    # specular_roughness_anisotropy and coat_roughness_anisotropy in [0, 1): alpha_t = r^2 sqrt(2 / (1 + (1-a)^2)),
+    # alpha_b = (1 - a) alpha_t; the tangent is ``anisotropy_axis`` (world) projected on the surface
+    anisotropy: float = 0.0
+    coat_anisotropy: float = 0.0
+    anisotropy_axis: tuple[float, float, float] = (1.0, 0.0, 0.0)
+    # OpenPBR coat_darkening: 1 = the physical darkening of the base by light the coat reflects back down (and the
+    # coat roughening the base), 0 = Cycles' coat (base albedo kept)
+    coat_darkening: float = 0.0
+    # thin film on the base: weight, thickness in micrometres, IOR
+    thin_film_weight: float = 0.0
+    thin_film_thickness: float = 0.5
+    thin_film_ior: float = 1.4
+    # glass dispersion (spectral renders): scale 0 = none, 1 = the Abbe number as given
+    dispersion_scale: float = 0.0
+    dispersion_abbe: float = 20.0
+    # OpenPBR semantics where they differ from Cycles: the coat roughens and (by coat_darkening) darkens the base,
+    # and specular weight (2 x specular_ior_level) also scales the metal's reflection. Set by openpbr.to_principled.
+    openpbr: bool = False
 
     def scalars(self) -> np.ndarray:
         """Packed for the kernel: (metallic, roughness, ior, spec level, transmission, coat w, coat rough,
@@ -86,6 +116,18 @@ class Principled:
         return np.array([self.metallic, self.roughness, self.ior, self.specular_ior_level,
                          self.transmission_weight, self.coat_weight, self.coat_roughness, self.coat_ior,
                          self.sheen_weight, self.sheen_roughness], dtype=np.float32)
+
+    def extra(self) -> np.ndarray:
+        """The OpenPBR additions packed for the kernel (PMat after ``thin``): diffuse roughness, anisotropy, coat
+        anisotropy, coat darkening, thin film weight / thickness (um) / IOR, the Abbe number over the dispersion
+        scale (0 = no dispersion), the anisotropy axis and the OpenPBR flag."""
+        vd = self.dispersion_abbe / self.dispersion_scale if self.dispersion_scale > 0 else 0.0
+        ax = np.asarray(self.anisotropy_axis, np.float64)
+        ax = ax / max(float(np.linalg.norm(ax)), 1e-12)
+        return np.array([self.diffuse_roughness, self.anisotropy, self.coat_anisotropy, self.coat_darkening,
+                         self.thin_film_weight, self.thin_film_thickness, self.thin_film_ior, vd, *ax,
+                         float(self.openpbr)],
+                        dtype=np.float32)
 
 
 # ----------------------------------------------------------------------------------------- helpers

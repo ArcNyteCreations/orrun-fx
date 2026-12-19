@@ -432,8 +432,12 @@ def skin_regions(cam) -> dict[str, np.ndarray]:
 
 
 def finger_skin(out: Path, res: int, spp: int, ref_spp: int, quick: bool, log=print) -> dict:
+    from .. import skin as SK  # noqa: PLC0415
     from ..skin import PRESETS  # noqa: PLC0415
     from ..slang.film import FilmRenderer  # noqa: PLC0415
+    from . import mitsuba as MB  # noqa: PLC0415
+    from . import ref_cache as RC  # noqa: PLC0415
+    from . import scenes as S  # noqa: PLC0415
 
     w, h = res, res * 2 // 3
     rows = {}
@@ -446,7 +450,10 @@ def finger_skin(out: Path, res: int, spp: int, ref_spp: int, quick: bool, log=pr
         r.close()
         t_or = time.perf_counter() - t0
         t0 = time.perf_counter()
-        ref = mitsuba_finger_skin(s, params, ref_spp)
+        # Mitsuba's finger doesn't change between nights: rendered once, then read back (bench.ref_cache)
+        k = RC.key("mitsuba", s, params, int(ref_spp), RC.version("mitsuba"),
+                   RC.source(mitsuba_finger_skin, MB, SK, S.capsule_mesh))
+        ref = RC.cached("mitsuba", k, lambda: mitsuba_finger_skin(s, params, ref_spp), log)
         t_mi = time.perf_counter() - t0
         regions = skin_regions(s.camera)
         err = _flip_map(ours, ref)
@@ -511,10 +518,10 @@ def finger_hair(out: Path, res: int, spp: int, cycles_spp: int, quick: bool, log
     t_or = time.perf_counter() - t0
     dev = os.environ.get("FR7_CYCLES_DEVICE", "GPU")
     t0 = time.perf_counter()
-    ref = cycles.render(ref_s, cycles_spp, dev, seed=1).image
-    noise = cycles.render(ref_s, cycles_spp, dev, seed=2).image
+    ref = cycles.render_cached(ref_s, cycles_spp, dev, seed=1).image  # read back when unchanged (bench.ref_cache)
+    noise = cycles.render_cached(ref_s, cycles_spp, dev, seed=2).image
     t_cy = time.perf_counter() - t0
-    base = cycles.render(bare, cycles_spp, dev, seed=1).image  # same samples as ref: the difference is the hairs
+    base = cycles.render_cached(bare, cycles_spp, dev, seed=1).image  # same samples as ref: the difference is the hairs
     hair = np.abs(_lum(ref) - _lum(base)) > 0.02 * max(float(_lum(base).max()), 1e-6)  # where the hairs show
     err = _flip_map(ours, ref)
     nerr = _flip_map(noise, ref)

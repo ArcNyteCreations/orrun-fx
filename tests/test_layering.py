@@ -15,9 +15,11 @@ SRC = Path(__file__).resolve().parents[1] / "src" / "orrunfx"
 # Promoted (owner 2026-12-15, decision card): the Vulkan viewport draws Rendered with Orrun Render's Slang path
 # tracer and shares its device. Only these app modules may import it; the rest of src stays isolated.
 PROMOTED = {"orrunfx.app.vk.rendered", "orrunfx.app.vk.surface"}
+# PRE_RELEASE 2.7 "Promotion" (the owner's rc.1 list: Cycles is no longer needed for a final): the final render path,
+# headless too (MCP render_final, render pods), reads scenes into Orrun Render here.
+PROMOTED |= {"orrunfx.render.orrun"}
 KNOWN = {
-    "orrunfx.core.livesim": {"orrunfx.app.snapshot"},
-    "orrunfx.render.preview": {"orrunfx.app.character_view", "orrunfx.app.matcap"},
+    "orrunfx.render.preview": {"orrunfx.app.matcap"},
 }
 
 
