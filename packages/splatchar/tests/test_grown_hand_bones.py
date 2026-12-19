@@ -34,7 +34,6 @@ def test_bone_data_and_its_licence():
 def test_traits_are_appended_and_heritable():
     t = hand_skeleton_traits()
     from splatchar.family.species import _human_traits
-
     from splatchar.grown.skeleton import skeleton_traits
 
     names = list(_human_traits())
