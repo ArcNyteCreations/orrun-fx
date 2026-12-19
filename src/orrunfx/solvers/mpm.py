@@ -366,7 +366,7 @@ class MpmSolver:
                 t.broken = {**getattr(t, "broken", {}), name: shown}
                 keep = np.repeat(shown, g.k)[::step]
                 pos, shade = pos[keep], shade[keep]
-            out[name] = (pos, shade, GRAIN_RADIUS * sp * step ** (1.0 / 3.0))
+            out[name] = (pos, shade, (m.grain_size or GRAIN_RADIUS) * sp * step ** (1.0 / 3.0))
         return out
 
     def particle_radius(self) -> float:

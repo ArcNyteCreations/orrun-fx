@@ -62,6 +62,7 @@ class Material:
     roughness: float = 0.5
     grains: int = 0
     grains_broken: bool = False  # grains only where it broke (cohesion lost): packed snow's crumbs
+    grain_size: float = 0.0  # particle spacings: a drawn grain's radius (0: the solver's GRAIN_RADIUS)
     skin_kernel: float = 0.0  # particle spacings the surface smooths over (0: mpm.surface.KERNEL_RADIUS)
     skin_radius: float = 0.0  # particle spacings the surface sits out of the smoothed centres (0: the solver's)
     mottle: tuple = (0.03, 0.5)  # Lit: mottle scale [m] and how far towards colour2 (snow: barely)
@@ -92,9 +93,9 @@ PRESETS: dict[str, Material] = {
     "powder_snow": Material("cam_clay", 100.0, 0.83e6, 0.2, friction_angle=33.0, hardening=4.5,
                             consolidation=1.5e3, tension_ratio=0.3, hardening_modulus=1.4e3, stiffening=0.0149,
                             max_hardening=6.0, min_hardening=0.1, soften_strain=0.02, heal_time=2.0,
-                            colour=(0.95, 0.95, 0.95), colour2=(0.93, 0.935, 0.94), roughness=0.95, grains=16,
-                            grains_broken=False, mottle=(0.03, 0.15), f0=0.018, micro=(0.0015, 0.015), glints=40000.0, scatter=0.3, scatter_size=0.07,
-                            wrap=(0.12, 0.16, 0.28), skin_kernel=3.0, skin_radius=0.6),
+                            colour=(0.95, 0.95, 0.95), colour2=(0.93, 0.935, 0.94), roughness=1.0, grains=24,
+                            grains_broken=False, mottle=(0.03, 0.15), f0=0.018, micro=(0.0015, 0.015), glints=15000.0, scatter=0.3, scatter_size=0.07,
+                            wrap=(0.12, 0.16, 0.28), skin_kernel=2.5, skin_radius=0.6, grain_size=0.09),
     # (skin: at a 2-spacing kernel a settled heap's top was 8.5 % round pits; 3 spacings, 1.5 out: 1.3 %, 6 % of the
     # top particles' crumbs show through (4 and 2: 0.2 % but judged melted, round 5); tests/mpm/snow_pits_gpu.py on
     # the 4090. Micro relief 1.5 mm deep at 15 mm, four octaves to 1.9 mm, gives
@@ -105,10 +106,10 @@ PRESETS: dict[str, Material] = {
     "packed_snow": Material("cam_clay", 350.0, 5.0e6, 0.25, friction_angle=35.0, hardening=4.5,
                             consolidation=1.5e5, tension_ratio=0.15, hardening_modulus=1.4e3, stiffening=0.0149,
                             max_hardening=1.0, min_hardening=0.1, soften_strain=0.02, heal_time=2.0,
-                            colour=(0.92, 0.92, 0.92), colour2=(0.90, 0.905, 0.91), roughness=0.75, grains=16,
+                            colour=(0.92, 0.92, 0.92), colour2=(0.90, 0.905, 0.91), roughness=0.95, grains=24,
                             grains_broken=False,
                             mottle=(0.03, 0.15), f0=0.018, micro=(0.0003, 0.003), glints=20000.0, scatter=0.3,
-                            wrap=(0.15, 0.22, 0.35), skin_radius=0.5),
+                            wrap=(0.15, 0.22, 0.35), skin_radius=0.5, grain_size=0.06),
     # (owner 2026-12-17: "both powder and packed ... read as grains": snow is ice grains, packed or not, so
     # both draw their grains everywhere over a skin set just under them (0.5-0.6 spacings out: the grains, 0.6
     # spacings round each particle, stand out of it as bumps); earlier only where it broke)

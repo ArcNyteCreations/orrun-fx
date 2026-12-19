@@ -99,8 +99,9 @@ Each material is drawn as what it is (owner, 2026-12-16: sand is grains, not a s
   multi-bounce fill (Jimenez et al. 2016). Micro-normals and the colour mottle are also looked up in rest position: each particle's
   start place, mapped through an MLS affine fit of its neighbours to every surface brick
   (`mpm_surface.slang` `surf_rest`, voxel channel `rest_offset`), so the texture moves with the snow instead
-  of swimming through it (the same fix applies to mud). Grains (ice shading, one in 50 glints) are drawn
-  everywhere on both snows (owner: packed or powder, snow reads as ice grains), 16 per particle, over a skin
+  of swimming through it (the same fix applies to mud). Grains (matte ice shading, one in 400 glints) are drawn
+  everywhere on both snows (owner: packed or powder, snow reads as ice grains), 24 per particle, each a small
+  `grain_size` (0.09 spacings powder, 0.06 packed; judges: beads were 3-5x too big) over a matte skin
   set just under them (`skin_radius` 0.5-0.6 spacings) so they stand out as bumps. A material with
   `grains_broken` draws them only where it broke (cohesion below 0.15 and dilated 3 %). Powder's skin smooths
   over 3 particle spacings (`skin_kernel`): at the default 2 a settled heap's top was 8.5 % round pits
