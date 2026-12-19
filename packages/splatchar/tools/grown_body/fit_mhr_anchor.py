@@ -33,7 +33,7 @@ from splatchar.package import Body
 # ANSUR II means and SDs (m) of the extra breadths and depths, per sex (0 woman, 1 man).
 EXTRA = {
     0.0: {"hipbreadth": (0.3538, 0.0267), "buttockdepth": (0.2329, 0.0243), "waistbreadth": (0.2999, 0.033),
-          "bust": (-0.035, 0.01)},
+          "bust": (-0.035, 0.01), "apex_height": (0.7194, 0.012)},
     1.0: {"hipbreadth": (0.3457, 0.0242), "buttockdepth": (0.2458, 0.0265), "waistbreadth": (0.3264, 0.0347),
           "bust": (-0.005, 0.01)},
 }
@@ -60,6 +60,11 @@ def _measures(sk, J, st: float, sex: float) -> dict[str, float]:
             v = float(side[:, 1].min() - mid[:, 1].min())
             best = v if best is None else min(best, v)
     mm["bust"] = 0.0 if best is None else best
+    # the breast's apex height over the floor as a share of stature: ANSUR's chest height is the bustpoint height
+    # (women's 1.1716 m of 1.6285 m stature; SD of the share about 0.012)
+    p = sk.points
+    band = (np.abs(p[:, 0]) > 0.06) & (np.abs(p[:, 0]) < 0.13) & (p[:, 2] > z0 + 0.6 * st) & (p[:, 2] < z0 + 0.8 * st)
+    mm["apex_height"] = float((p[band][np.argmin(p[band, 1]), 2] - z0) / st)
     for key, parts, (wide, deep) in (("buttockheight", ("trunk", "thigh_l", "thigh_r"), ("hipbreadth", "buttockdepth")),
                                      ("waistheightomphalion", ("trunk",), ("waistbreadth", None))):
         o = np.array([0.0, y, z0 + T._lvl(sex, key) * st])

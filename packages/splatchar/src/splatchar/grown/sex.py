@@ -126,28 +126,43 @@ def _normals(points: np.ndarray, faces: np.ndarray) -> np.ndarray:
     return vn / np.maximum(np.linalg.norm(vn, axis=1, keepdims=True), 1e-20)
 
 
-def nipples(points: np.ndarray, normals: np.ndarray, stature: float, chest_z: float,
+def nipples(points: np.ndarray, faces: np.ndarray, normals: np.ndarray, stature: float, chest_z: float,
             half_spacing: float | None = None) -> dict[str, tuple]:
-    """Each side's nipple and its normal. A woman's: the breast's apex, the most forward skin point (-Y is front)
-    of the chest band out of the cleavage (at least 7 cm from the midline for a 1.7 m member). A man's flat chest
-    has no apex: his nipples sit at the published half internipple distance (``half_spacing``), on the chest's
-    front at the band's most forward height there."""
-    out = {}
+    """Each side's nipple and its normal, on the skin's horizontal section at ANSUR's chest height (the bustpoint
+    height; the survey takes women's chest girth there). A woman's: the breast's apex, the section's most forward
+    point (-Y is front) out of the cleavage (at least 7 cm from the midline for a 1.7 m member). A man's flat chest
+    has no apex: his nipples sit at the published half internipple distance (``half_spacing``) on the front."""
     z0 = float(points[:, 2].min())
+    q, nq = section_z(points, faces, normals, z0 + chest_z)
+    out = {}
     for side, sgn in (("l", 1.0), ("r", -1.0)):
-        x = points[:, 0] * sgn
-        band = np.abs(points[:, 2] - z0 - chest_z) < 0.07
-        band &= normals[:, 1] < -0.5
+        x = q[:, 0] * sgn
+        front = nq[:, 1] < -0.3
         if half_spacing is None:
-            band &= (x > 0.07 * stature / 1.7) & (x < 0.15 * stature / 1.7)
-            i = np.nonzero(band)[0][np.argmin(points[band, 1])]
-        else:  # the front skin (within 1.5 cm of the most forward point) nearest the published spacing
-            band &= np.abs(x - half_spacing) < 0.015
-            idx = np.nonzero(band)[0]
-            idx = idx[points[idx, 1] < points[idx, 1].min() + 0.015]
-            i = idx[np.argmin(np.abs(x[idx] - half_spacing))]
-        out[side] = (points[i].copy(), normals[i].copy())
+            sel = np.nonzero(front & (x > 0.07 * stature / 1.7) & (x < 0.15 * stature / 1.7))[0]
+            i = sel[np.argmin(q[sel, 1])]
+        else:
+            sel = np.nonzero(front & (np.abs(x - half_spacing) < 0.03))[0]
+            sel = sel[q[sel, 1] < q[sel, 1].min() + 0.03]  # the front skin, not the arm behind it
+            o = sel[np.argsort(x[sel])]
+            p = np.array([sgn * half_spacing, np.interp(half_spacing, x[o], q[o, 1]), q[o[0], 2]])
+            nv = np.array([np.interp(half_spacing, x[o], nq[o, k]) for k in range(3)])
+            out[side] = (p, nv / np.linalg.norm(nv))
+            continue
+        out[side] = (q[i].copy(), nq[i] / np.linalg.norm(nq[i]))
     return out
+
+
+def section_z(points: np.ndarray, faces: np.ndarray, normals: np.ndarray, z: float):
+    """Where the skin's edges cross the horizontal plane at height ``z``: points and their interpolated normals."""
+    e = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
+    e = np.unique(np.sort(e, axis=1), axis=0)
+    za, zb = points[e[:, 0], 2] - z, points[e[:, 1], 2] - z
+    cross = (za * zb) < 0
+    t = (za[cross] / (za[cross] - zb[cross]))[:, None]
+    pa, pb = points[e[cross, 0]], points[e[cross, 1]]
+    na, nb = normals[e[cross, 0]], normals[e[cross, 1]]
+    return pa + t * (pb - pa), na + t * (nb - na)
 
 
 def midline_section(points: np.ndarray, faces: np.ndarray) -> np.ndarray:
@@ -224,7 +239,7 @@ def build(sex: float, traits: dict | None, points: np.ndarray, faces: np.ndarray
     if male:
         m["internipple_distance"] = size(sex, "internipple_distance", t)
     half = 0.5 * m["internipple_distance"] if male else None
-    for side, (p, n) in nipples(points, nrm, stature, chest_z, half).items():
+    for side, (p, n) in nipples(points, faces, nrm, stature, chest_z, half).items():
         out.landmarks[f"nipple_{side}"] = p
         out.bumps.append({"c": p, "n": n, "r": 0.5 * m["areola_diameter"], "h": rise,
                           "edge": 0.12 * m["areola_diameter"]})

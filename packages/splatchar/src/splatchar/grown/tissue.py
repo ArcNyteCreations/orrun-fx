@@ -291,6 +291,11 @@ def regions(skin: Skin, joints: dict[str, np.ndarray], stature: float, sex: floa
         "buttockcircumference": trunk * _hat(z, None, zb, zw),
     }
     front = np.clip(-skin.normals()[:, 1], 0.0, 1.0) ** 1.5
+    # a woman's chest girth is taken over the bustpoints (ANSUR): what her base body misses of it is breast, not
+    # a thicker rib cage, so most of her chest region's change goes to the breasts
+    share = BREAST_SHARE * (1.0 - float(np.clip(sex, 0.0, 1.0)))
+    if share > 0:
+        out["chestcircumference"] = (1.0 - share) * out["chestcircumference"] + share * _breasts(skin, z, zc, front)
     out["waistdepth"] = out["waistcircumference"] * front
     out["waistcircumference"] = out["waistcircumference"] - out["waistdepth"]
     for k, parts in REGION_PARTS.items():
@@ -304,6 +309,27 @@ def regions(skin: Skin, joints: dict[str, np.ndarray], stature: float, sex: floa
         out["buttockcircumference"] = out["buttockcircumference"] + tw
         out["thighcircumference"] = out["thighcircumference"] - tw
     return {k: out[k] for k in GIRTHS}
+
+
+BREAST_SHARE = 0.8  # of a woman's chest region on her breasts (0.9-1 project 2-5 mm more, miss the girth gate)
+CORRECT_STEPS = 2  # Jacobian correction steps after the push
+BREAST_RADIUS = 0.075  # m: the breast's footprint round its apex (base width about 15 cm)
+
+
+def _breasts(skin: Skin, z: np.ndarray, zc: float, front: np.ndarray) -> np.ndarray:
+    """Weight of each skin point on the breasts: a smooth mound round each side's apex (the most forward skin
+    point 6-13 cm from the midline near chest height), front-facing skin only."""
+    p = skin.points
+    w = np.zeros(len(p))
+    for sgn in (1.0, -1.0):
+        x = p[:, 0] * sgn
+        band = (x > 0.06) & (x < 0.13) & (np.abs(z - zc) < 0.08)
+        if not band.any():
+            continue
+        apex = p[np.nonzero(band)[0][np.argmin(p[band, 1])]]
+        r = np.hypot(p[:, 0] - apex[0], p[:, 2] - apex[2]) / BREAST_RADIUS
+        w = np.maximum(w, np.clip(1.0 - r * r, 0.0, 1.0) ** 2)
+    return w * front
 
 
 def _neighbours(skin: Skin):
@@ -764,7 +790,7 @@ def grow_body(
     tgt = _vec(r.targets)
     s = float(np.clip(sex, 0.0, 1.0))
     Jac = (1 - s) * _reference_jacobian(0.0) + s * _reference_jacobian(1.0)
-    for _ in range(2):
+    for _ in range(CORRECT_STEPS):
         step = np.linalg.solve(Jac, tgt - _vec(measure(skin, r.joints, st, sex)))
         if np.abs(step).max() <= 0.0005:
             break

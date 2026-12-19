@@ -92,3 +92,14 @@ def test_penis_length_measured_on_the_merged_shape():
     length = np.linspace(0.0, 0.15, 600)[np.nonzero(inside)[0].max()]
     row = SX.data()["male"]["penis_flaccid_length"]
     assert abs(length - row["mean"]) <= 0.3 * row["sd"]
+
+
+@pytest.mark.parametrize("sex", [0.0, 1.0])
+def test_nipples_at_ansur_bustpoint_height(sex):
+    """ANSUR II's chest height is the bustpoint (nipple) height: women 1.1716 m of 1.6285 m stature (SD 5.6 cm),
+    men 1.2911 of 1.7562 (SD 5.7 cm)."""
+    sh, pts, _f = _member(sex)
+    share, sd = (0.7194, 0.0555) if sex < 0.5 else (0.7352, 0.0569)
+    st = float(np.ptp(pts[:, 2]))
+    z = sh.landmarks["nipple_l"][2] - pts[:, 2].min()
+    assert abs(z - share * st) <= 0.3 * sd
