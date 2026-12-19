@@ -231,7 +231,7 @@ LitSphereOut sphere_lit_fs(SphereOut i) {
         // a grain is a millimetre of ice: light reaches its back through it (full wrap; Sola, look round 1:
         // grains read as beads otherwise); its shadow stays a shadow (lifting it lit crumbs in the block's shade);
         // one grain in 400 holds a glinting facet (spark 400, mean 1)
-        float spark = frac(i.value * 977.0 + 0.37) < 0.0025 ? 400.0 : 0.0;  // (1 in 400: 1 in 50 over 24 grains a
+        float spark = frac(i.value * 977.0 + 0.37) < 0.00025 ? 400.0 : 0.0;  // (1 in 400: 1 in 50 over 24 grains a
         // particle was 3000 glints per 100k px, glitter: judges round 9; real fresh snow's are sparse)
         o.color = float4(shade_snow(albedo, max(D.extra.z, 0.9), D.extra.w, float3(1.0), spark, N, V, L, G.key_col.rgb,
                                     shadow_at(wpos, N, L)), 1.0);

@@ -94,7 +94,7 @@ PRESETS: dict[str, Material] = {
                             consolidation=1.5e3, tension_ratio=0.3, hardening_modulus=1.4e3, stiffening=0.0149,
                             max_hardening=6.0, min_hardening=0.1, soften_strain=0.02, heal_time=2.0,
                             colour=(0.95, 0.95, 0.95), colour2=(0.93, 0.935, 0.94), roughness=1.0, grains=24,
-                            grains_broken=False, mottle=(0.03, 0.15), f0=0.018, micro=(0.0015, 0.015), glints=15000.0, scatter=0.3, scatter_size=0.07,
+                            grains_broken=False, mottle=(0.03, 0.15), f0=0.018, micro=(0.0006, 0.006), glints=1500.0, scatter=0.3, scatter_size=0.07,
                             wrap=(0.12, 0.16, 0.28), skin_kernel=2.5, skin_radius=0.6, grain_size=0.09),
     # (skin: at a 2-spacing kernel a settled heap's top was 8.5 % round pits; 3 spacings, 1.5 out: 1.3 %, 6 % of the
     # top particles' crumbs show through (4 and 2: 0.2 % but judged melted, round 5); tests/mpm/snow_pits_gpu.py on
@@ -108,7 +108,7 @@ PRESETS: dict[str, Material] = {
                             max_hardening=1.0, min_hardening=0.1, soften_strain=0.02, heal_time=2.0,
                             colour=(0.92, 0.92, 0.92), colour2=(0.90, 0.905, 0.91), roughness=0.95, grains=24,
                             grains_broken=False,
-                            mottle=(0.03, 0.15), f0=0.018, micro=(0.0003, 0.003), glints=20000.0, scatter=0.3,
+                            mottle=(0.03, 0.15), f0=0.018, micro=(0.00015, 0.0015), glints=1500.0, scatter=0.3,
                             wrap=(0.15, 0.22, 0.35), skin_radius=0.5, grain_size=0.06),
     # (owner 2026-12-17: "both powder and packed ... read as grains": snow is ice grains, packed or not, so
     # both draw their grains everywhere over a skin set just under them (0.5-0.6 spacings out: the grains, 0.6
