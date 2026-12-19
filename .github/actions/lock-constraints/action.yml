@@ -8,7 +8,7 @@ description: Export uv.lock as pip constraints and set PIP_CONSTRAINT for the re
 runs:
   using: composite
   steps:
-    - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+    - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
     - name: Export uv.lock as pip constraints
       shell: bash
       run: |
