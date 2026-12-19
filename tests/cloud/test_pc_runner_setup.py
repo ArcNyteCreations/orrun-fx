@@ -29,7 +29,7 @@ def test_only_the_4090_runner_carries_local_gpu():
     labels = {n: lb.split(",") for n, _, lb in _runners()}
     assert labels["obelisk"] == ["local-gpu", "gpu-render"]
     assert "local-gpu" not in labels["obelisk-2"] and "gpu-render" not in labels["obelisk-2"]
-    assert labels["moonhome"] == ["gpu-render"]
+    assert labels["moonhome"] == ["gpu-render", "moonhome"]
 
 
 def test_existing_runners_get_new_labels_without_admin():
