@@ -34,6 +34,11 @@ def main() -> None:
         import head_check as H
 
         H.install_extras()
+        import importlib.util
+        import subprocess
+
+        if importlib.util.find_spec("warp") is None:  # the grown source's meshes use Warp (as fr7_grown_shots installs)
+            subprocess.run([sys.executable, "-m", "pip", "install", "-q", "warp-lang==1.20.1"], check=True)
     from orrunfx.character import grown_bench
     from orrunfx.character import recipe_maps as RM
     from orrunfx.character import stores as S
