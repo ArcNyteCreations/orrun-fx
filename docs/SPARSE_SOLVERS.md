@@ -156,7 +156,11 @@ Warp twin probes the hash for every lookup (it is the CPU reference). Index memo
 (hash 32, neighbours 108, coordinates 12), whatever the distance between fires (test: two campfires 1 km apart
 on a diagonal, < 100 kB; the box map was ~100 MB). Lavapipe, smoke column dx 0.04: 0.164-0.171 s a step before,
 0.155-0.159 s after; building the kernels takes ~0.8 s longer (the hash probe in the advection kernels).
-RESULT_4090: pending (one pinned run).
+GPU (MoonHome RTX 4080, slang-render run 50528490588, `gas/index_gate_gpu.py`: branch and main in turn on one
+GPU): all 8 gate scenes bit-identical to main. Step times on that Windows PC were too noisy to rank by medians
+(the same build swung 40-470 ms a step between two passes); the fastest step of each pass, main against branch:
+plume column dx 0.04 27.8 / 38.9 ms against 18.2 / 25.0 ms, dx 0.02 47.2 / 450 ms against 27.9 / 355 ms, so the
+hash index is not slower on the GPU either.
 
 | Same plume (CPU, dx 0.1 m) | Index before | Index after | Bookkeeping before | Bookkeeping after |
 | --- | ---: | ---: | ---: | ---: |
