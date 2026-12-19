@@ -110,3 +110,22 @@ it is a bug in the skeleton itself.
 - Data: every new data file named in `data/NOTICE.md` with its licence; `components.toml` entry for any download
   a build tool makes; no NC data.
 - A fresh subagent checks the result against this plan; its report goes in the PR.
+
+## As built (2026-12-19), differences from the scope above
+
+- **Bone shapes:** the Z-Anatomy round-cone chains already carried on MHR's 127 joints are reused and scaled per
+  joint, so no `grown_body_bones.npz` was built (same bones, one less data file).
+- **Commands:** the app's existing Create area commands (`new_character`, `set_character_sliders`, presets, batch,
+  reroll, publish) are now real engine commands that grow characters. They replace the planned `grown_skeleton_*`
+  commands, so the panel and the agent API have one way in, not two.
+- **Skeleton view:** not built. The bone sheet in the shots (`tests/app/grown_skeleton_shots.py`) shows the grown
+  bones to scale. A Skeleton view in the Character area is a follow-up.
+- **UI monkey:** no new ops. The existing Create ops now hit the real engine instead of a stub.
+- **Components list:** no entry. ANSUR II is a small public-domain table built into the package
+  (`grown_body_ansur.json`, NOTICE.md row). Nothing is downloaded at install or run time.
+- **Anatomy validator on grown bodies:** the reference body itself has muscle errors (muscle tissue is P3). The test
+  checks that growing adds no new kind of error and that no kind gets more than 15% (+3) worse. The exception is
+  `muscle_outside_skin` (short woman 50 vs 40), because the skin is the carried reference skin until P3. That
+  goes on P3's list.
+- **Proportions:** the average member is checked against the survey on the four rig segments, and every one of the
+  20 measures is checked through the population and the height-correlation tests.

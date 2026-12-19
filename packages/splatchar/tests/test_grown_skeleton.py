@@ -192,6 +192,30 @@ def test_muscles_stay_on_their_bones(grown_body):
     assert np.percentile(np.abs(d - d0 * s)[on_bone], 95) < 0.002
 
 
+@pytest.fixture(scope="module")
+def reference_issues():
+    from collections import Counter
+
+    from splatchar.anatomy_rules import check_character
+    from splatchar.full_body import zanatomy_body
+
+    return Counter(i.code for i in check_character(zanatomy_body()) if i.severity == "error")
+
+
+def test_grown_body_breaks_no_new_anatomy_rule(grown_body, reference_issues):
+    """The validator on a grown extreme: the reference body's own muscle errors (P3 grows the tissue) stay, but
+    growing adds no new kind of error and no kind gets more than 15% (+3) worse. muscle_outside_skin is left out of
+    the bound: the skin is the reference skin carried by the bones until P3 grows it (short woman: 50 vs 40)."""
+    from collections import Counter
+
+    from splatchar.anatomy_rules import check_character
+
+    got = Counter(i.code for i in check_character(grown_body[0]) if i.severity == "error")
+    assert set(got) <= set(reference_issues), set(got) - set(reference_issues)
+    assert all(n <= 1.15 * reference_issues[k] + 3 for k, n in got.items() if k != "muscle_outside_skin"), \
+        (got, reference_issues)
+
+
 def test_grown_rig_builds_fast(grown_body):
     _ch, seconds = grown_body
     assert seconds < 5.0
@@ -235,6 +259,18 @@ def test_one_slider_lands_and_holds_the_rest(sid, value):
         m = G.measures_from(sex, r["genome"].stature, r["genome"].traits)
         ref = G.reference_measures()
         assert all(m[k] > 0.5 * ref[k] for k in m), {k: m[k] / ref[k] for k in m}
+
+
+@pytest.mark.parametrize("sex", [0.0, 1.0])
+def test_height_moves_the_rest_by_their_correlation(sex):
+    """The height slider alone: every other measure moves by its survey correlation with stature (own parts held)."""
+    r = C.solve(C.Genome(sex), {"height": 2.0})
+    mean, sd = G.mean_sd(sex)
+    m = G.measures_from(sex, r["genome"].stature, r["genome"].traits)
+    z = (np.array([m[n] for n in G.measure_names()]) - mean) / sd
+    corr = G.chol()[:, 0]  # first Cholesky column = correlation with stature
+    assert abs(z[0] - 2.0) < 0.05
+    assert np.allclose(z, 2.0 * corr, atol=0.05), dict(zip(G.measure_names(), np.round(z - 2.0 * corr, 3)))
 
 
 def test_presets_land():

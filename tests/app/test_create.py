@@ -167,7 +167,8 @@ def test_real_engine_grows_a_character_end_to_end(app, tmp_path, monkeypatch):
         wait(app, lambda: not w.busy and w.create_name == "ada")
         p = w.create_panel
         assert {"height", "leg_length", "hand_size", "head_width"} <= set(p.rows)
-        h0 = w.engine.character_sliders("ada")["height_cm"]
+        before = w.engine.character_sliders("ada")
+        h0 = before["height_cm"]
         row = p.rows["leg_length"]
         row.slider.setSliderDown(True)
         for v in range(1, 40):
@@ -178,7 +179,11 @@ def test_real_engine_grows_a_character_end_to_end(app, tmp_path, monkeypatch):
              and w.engine.get_history()["undo"][-1] == "shape ada")
         assert w.engine.character_sliders("ada")["height_cm"] > h0 + 1.0  # longer legs, taller body
         w.engine.undo()
-        assert abs(w.engine.character_sliders("ada")["height_cm"] - h0) < 0.01
+        after = w.engine.character_sliders("ada")
+        assert abs(after["height_cm"] - h0) < 0.01
+        assert after["sex"] == before["sex"]
+        assert [(r["id"], r["value"], r["cm"]) for r in after["sliders"]] == \
+            [(r["id"], r["value"], r["cm"]) for r in before["sliders"]]  # the whole genome is back
     finally:
         w.close()
 
