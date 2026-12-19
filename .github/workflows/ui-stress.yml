@@ -42,12 +42,20 @@ jobs:
         with:
           python-version: "3.13"
           cache: pip
-      - name: Qt system libraries
+      - name: Qt system libraries, and Mesa lavapipe (Vulkan on the CPU)
+        # the sims build on Vulkan (simkit): with no Vulkan device every monkey seed that adds a sim failed with
+        # "no Vulkan device for the sims" (2026-12-19). A user's PC has a GPU driver or the bundled lavapipe.
         if: runner.os == 'Linux'
-        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && for i in 1 2 3; do sudo apt-get update -o Acquire::Retries=3 && sudo apt-get install -y -o Acquire::Retries=3 libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 && break; [ "$i" = 3 ] && exit 1; sleep 30; done
+        run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* && for i in 1 2 3; do sudo apt-get update -o Acquire::Retries=3 && sudo apt-get install -y -o Acquire::Retries=3 libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3 mesa-vulkan-drivers libvulkan1 && break; [ "$i" = 3 ] && exit 1; sleep 30; done
       - uses: ./.github/actions/lock-constraints  # pip installs the versions in uv.lock (B37)
       - name: Install
         run: python -m pip install -e ./packages/splatchar -e ".[dev]"
+      - name: The installer's lavapipe (Windows, whose runner has no Vulkan driver)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          for i in 1 2 3; do python -m orrunfx.components.cli install mesa-lavapipe && break; [ "$i" = 3 ] && exit 1; sleep 20; done
+          python -m orrunfx.components.cli env | tr -d '\r' | grep '^ORRUNFX_LAVAPIPE_ICD=' | tee -a "$GITHUB_ENV"
       - name: Stress
         shell: bash
         env:  # dispatch inputs reach the script as env, never pasted into it (review 2026-12-13, SEC-19)

@@ -15,7 +15,7 @@ import time
 
 import numpy as np
 
-SIZE = 48  # pixels a side: a few seconds on lavapipe
+SIZE = 48  # pixels a side: the picture takes seconds on lavapipe, compiling the path tracer minutes
 SPP = 4
 RADIUS = 0.5
 SKY = (0.2, 0.2, 0.2)
@@ -53,6 +53,10 @@ def run() -> dict:
 
     t0 = time.perf_counter()
     sc = scene()
+    # one sample first: on lavapipe almost all the time is the driver compiling the path tracer the first time
+    # (LLVM, minutes on a CPU), which the report keeps apart from the picture itself
+    render_picture(sc, spp=1, seed=1)
+    first = time.perf_counter() - t0
     img = render_picture(sc, spp=SPP, seed=1)
     seconds = time.perf_counter() - t0
     _, dev = shared_device()
@@ -71,4 +75,4 @@ def run() -> dict:
     if not top > bottom:
         raise RuntimeError(f"the sunlit half is not brighter on {adapter}: top {top:.3f}, bottom {bottom:.3f}")
     return {"adapter": adapter, "size": SIZE, "spp": SPP, "iou": round(iou, 3), "sunlit": round(top, 3),
-            "shaded": round(bottom, 3), "seconds": round(seconds, 2)}
+            "shaded": round(bottom, 3), "first_sample_s": round(first, 2), "seconds": round(seconds, 2)}

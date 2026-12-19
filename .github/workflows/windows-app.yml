@@ -59,7 +59,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.installer == 'true'
     runs-on: windows-latest
-    timeout-minutes: 60
+    # the lavapipe self-test below alone takes 3-45 min (see that step); the rest of the job about 25
+    timeout-minutes: 100
     permissions:
       contents: read
       id-token: write  # signs the attestations below (Sigstore); main pushes only use it
@@ -141,6 +142,10 @@ jobs:
         # app's VK_ADD_DRIVER_FILES in elevated processes, so the step above skips "simkit". Here the same bundled
         # lavapipe and Vulkan loader are named in the registry (the loader's system list, read even when elevated),
         # and the kit must run on them. Users start the app without admin rights, where the app's own setting works.
+        # Its picture check is slow by nature: lavapipe compiles the whole path tracer with LLVM on the CPU before
+        # the first sample (one thread, ~4 GB; 3 to 45 min on these runners, 2026-12-19; "first_sample_s" in the
+        # report). That is the real first-picture wait on a PC with no GPU, not a hang; the limit is for a real one.
+        timeout-minutes: 60
         shell: pwsh
         run: |
           $icd = "$pwd\dist\orrunfx\components\lavapipe\26.3.1\lvp_icd.x86_64.json"
