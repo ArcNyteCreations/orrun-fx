@@ -117,3 +117,21 @@ def test_waits_for_runner_processes_before_replacing_files():
     assert '"Runner.Listener", "Runner.Worker", "Runner.PluginHost"' in text
     assert "A runner process would not stop." in text
     assert "a file is still in use" in text
+
+
+def test_only_our_runner_processes_are_stopped():
+    # MoonHome also runs another repo's runner (2026-12-17): a bare Get-Process Runner.* | Stop-Process took it
+    # offline. Processes are stopped only when they were started from one of our runner folders.
+    text = _text()
+    stop = text.index("Stop-Process")
+    assert "OurRunnerProcs" in text[text.rfind("for (", 0, stop):stop]
+    assert ".StartsWith($_, [StringComparison]::OrdinalIgnoreCase)" in text
+    assert "$procs = Get-Process $names" not in text
+
+
+def test_labels_are_sent_as_fields_and_moonhome_is_no_service():
+    text = _text()
+    assert '"labels[]=$_"' in text and "ConvertTo-Json -Compress |" not in text
+    # PIN-only sign-in there: no password for a service; it runs at logon (docs/CLOUD_GPU.md)
+    refuse = text.index("MoonHome's runner is not a service")
+    assert text.index("if ($LabelsOnly)") < refuse < text.index('Say "Getting runner tokens')

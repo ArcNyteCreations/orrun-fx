@@ -10,6 +10,7 @@ import principled;
 import pt;
 import sampler;
 import rt;
+import lights;
 
 static const int YOUNG_DEPTH = 4;
 
@@ -69,11 +70,24 @@ float3 surface_diffuse(FieldHit h)
     return alb;
 }
 
+// The same for a mesh material (no tiles)
+float3 mesh_diffuse(int m)
+{
+    float3 alb = R.g_mat_albedo[m].xyz;
+    int pid = R.g_mat_pidx[m];
+    if (pid >= 0)
+    {
+        PMat pm = R.g_pmats[pid];
+        alb = alb * ((1.0 - pm.metallic) * (1.0 - pm.transmission));
+    }
+    return alb;
+}
+
 float3 sun_nee(float4 ul, float3 o, float3 n, out float lum_un, out float lum_sh)
 {
     lum_un = 0.0;
     lum_sh = 0.0;
-    LampSample ls = sample_sun(ul, o, o, float3(0.0));
+    LampSample ls = sun_dir_sample(ul.xy, o, o, float3(0.0), 1.0);
     float cos_x = dot(n, ls.wi);
     if (!(ls.pdf > 0.0 && cos_x > 0.0)) return float3(0.0);
     float3 un = g_frame.sun_rgb.xyz * (cos_x / ls.pdf);
@@ -120,6 +134,7 @@ void cache_update(uint3 tid: SV_DispatchThreadID)
         float4 ul = float4(randf(rng), randf(rng), randf(rng), randf(rng));
         float sur, ssr;
         float3 er = sun_nee(ul, origin, n, sur, ssr);
+        er += tri_direct(float4(randf(rng), randf(rng), 0.0, randf(rng)), origin, n) * PI;  // lamps, emissive meshes
         // the cosine ray reads the cache where it lands; past a young entry (or a hit with no entry) it goes on
         float3 eir = float3(0.0);
         float3 po = origin;
@@ -128,15 +143,50 @@ void cache_update(uint3 tid: SV_DispatchThreadID)
         for (int depth = 0; depth <= YOUNG_DEPTH; depth++)
         {
             float3 dd = onb_cosine(pn, randf(rng), randf(rng));
-            FieldHit h = field_trace(po, dd, RAY_EPS, 1.0e30);
-            if (h.inst < 0)
+            // thin glass panes: straight through, tinted (pt.slang thin_pass), up to THIN_MAX of them (one
+            // field_trace call site: drivers inline each one)
+            FieldHit h;
+            float3 pr = po;
+            float tmin_r = RAY_EPS;
+            bool go = true;
+            for (int k = 0; k <= THIN_MAX; k++)
+            {
+                if (go)
+                {
+                    h = field_trace(pr, dd, tmin_r, 1.0e30);
+                    float3 tp = thin_pass(h.tri, dd);
+                    if (k < THIN_MAX && tp.x + tp.y + tp.z > 0.0)
+                    {
+                        thr *= tp;
+                        pr = pr + dd * (h.t + THIN_STEP);  // triangles ignore tmin: move the origin
+                        tmin_r = 0.0;
+                    }
+                    else go = false;
+                }
+            }
+            if (h.inst < 0 && h.tri < 0)
             {
                 eir += thr * sky_rgb(dd, env) * PI;
                 break;
             }
-            float3 xh = po + h.t * dd;
-            int ce = field_entry(h.inst, h.b, h.p, h.nl, h.ng, dd);
-            float3 dif = surface_diffuse(h);
+            float3 xh = pr + h.t * dd;
+            int ce = -1;
+            float3 dif;
+            float3 nh;
+            float3 ngh;
+            if (h.tri >= 0)  // a mesh: no cache entry, the path goes on
+            {
+                dif = mesh_diffuse(R.g_tris[h.tri].w);
+                nh = tri_normal(h.tri);
+                ngh = nh;
+            }
+            else
+            {
+                ce = field_entry(h.inst, h.b, h.p, h.nl, h.ng, dd);
+                dif = surface_diffuse(h);
+                nh = h.normal;
+                ngh = h.ng;
+            }
             if (ce >= 0)
             {
                 float4 ec = RT.e[ce];
@@ -148,14 +198,15 @@ void cache_update(uint3 tid: SV_DispatchThreadID)
             }
             thr = thr * dif;
             if (max(thr.x, max(thr.y, thr.z)) <= 0.0) break;
-            float3 nh = h.normal;
             if (dot(nh, dd) > 0.0) nh = -nh;
-            float3 ngh = dot(h.ng, dd) > 0.0 ? -h.ng : h.ng;
+            if (dot(ngh, dd) > 0.0) ngh = -ngh;
             pn = nh;
             po = xh + ngh * RAY_EPS;
             float4 uh = float4(randf(rng), randf(rng), randf(rng), randf(rng));
             float a_, b_;
             eir += thr * sun_nee(uh, po, nh, a_, b_);
+            if (R.g_lamps[0].n_lights > 0)
+                eir += thr * tri_direct(float4(randf(rng), randf(rng), 0.0, randf(rng)), po, nh) * PI;
         }
         e += er * wr;
         ei += eir * wr;

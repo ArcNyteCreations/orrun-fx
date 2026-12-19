@@ -668,6 +668,18 @@
    ]
   }
  },
+ "field_paint@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "resolution": 256,
+   "stack": "[]"
+  }
+ },
  "field_profile@1": {
   "inputs": [
    "geometry"

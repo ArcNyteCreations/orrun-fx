@@ -2,7 +2,7 @@
 
 > **2026-12-15: the renderer is Slang only.** The NVIDIA Warp renderer this page grew up with (`render.py`,
 > `field_gpu.py`, the light caches, denoiser and splat tracing) is retired; `orrunrender.slang` (`SlangRenderer`
-> for the FR1 core with hair and posed bodies, `FilmRenderer` for film mode, `render_picture` for the app) is the
+> for the FR1 core, `FilmRenderer` for film mode (both with hair and posed bodies), `render_picture` for the app) is the
 > renderer. Warp's pictures of the test scenes are frozen in `tests/data/warp_ref` (`tests/warp_ref.py`) and the
 > Slang renderer is checked against them with the same seed. Sections below that describe Warp kernels are
 > history: the Slang shaders in `src/orrunrender/slang/` follow them line for line. Simulations still use Warp.
@@ -717,6 +717,32 @@ well above half-resolution tiles).
   full tiles. `tools/slang/bench.py --only ntc` (4090): a full bake of a ~5,000-brick store carrying the SciFi
   Helmet's maps, quality against half-resolution tiles, FLIP against full tiles (FR1 core and film), 1080p speed.
 
+## OpenPBR materials (materials phase A, `orrunrender.openpbr`)
+
+The material model is OpenPBR Surface 1.1.2 (Academy Software Foundation, Apache-2.0). `openpbr.OpenPBR` holds every
+input of the spec with its default; `to_material` / `from_material` map it onto the renderer's `Principled` (whose
+names stay Blender's), and `read_mtlx` / `write_mtlx` read and write `open_pbr_surface` MaterialX documents (the
+spec's 85 example materials, `tests/data/openpbr/`, read, map and round-trip). The lobes the Cycles-style node did
+not have are now in `slang/principled.slang`, each checked against a reference:
+
+- **Specular anisotropy** (`specular_roughness_anisotropy`, `coat_roughness_anisotropy`): anisotropic GGX with
+  OpenPBR's alpha mapping (at = r^2 sqrt(2 / (1 + (1 - a)^2)), ab = (1 - a) at); the tangent is the material's
+  `anisotropy_axis` projected on the surface (fields have no UVs). Energy tables at the rms alpha; furnace within
+  0.5% (anisotropic glass 0.8%).
+- **Diffuse roughness** (`base_diffuse_roughness`): energy-preserving Oren-Nayar (EON, Portsmouth et al. 2025) with
+  its multiple-scattering term; white furnace within 0.5%.
+- **Thin film** (`thin_film_weight/thickness/ior`): spectral film mode uses the exact Airy reflectance per
+  wavelength (s and p, complex amplitudes, metals through their F82 edge tint); RGB mode Belcour-Barla 2017's
+  spectral integration. Both against a numpy reference: spectral to 1e-4, RGB mean 0.002.
+- **Dispersion** (`transmission_dispersion_scale/abbe_number`): Cauchy from the Abbe number at the hero
+  wavelength; a dispersive refraction keeps the hero lane only (x4), so energy stays (spectral furnace within 2%).
+- **Coat darkening** (`coat_darkening`) and **coat roughening** of the base, as the spec's formulas.
+
+Store tiles can drive the inputs the 8-bit base tiles don't carry: `emission` and `openpbr_mask` (opacity, coat
+weight, height) are float channels (`field_tiles.PHYSICAL`, docs/UNIFIED_FIELD.md "OpenPBR extras") that film mode
+reads in RGB and spectral (`tests/test_openpbr_tiles.py`). Export to other tools is `orrunfx.unified.texture_export`
+(glTF with KHR_materials_*, USD, MaterialX OpenPBR).
+
 ## FR7: the hero gate and the finger macro gate (`orrunrender.bench.fr7`)
 
 The last gates before rc.1 (docs/handoff/PRE_RELEASE.md 2.7). Each part is checked against an independent renderer
@@ -736,7 +762,7 @@ running the same physics, so a gap is a renderer bug rather than a model choice 
   or grey card, so never a pass/fail).
 
 `python -m orrunrender.bench.fr7 OUT` runs it (`--quick` for a lavapipe smoke run); on the 4090 it is
-`slang-render` with `only=fr7`, nightly on Obelisk, which posts the stills to the "Look check: fr7" issue and the
+`slang-render` with `only=fr7`, weekly on Obelisk (a regression check, not an rc.1 blocker), which posts the stills to the "Look check: fr7" issue and the
 owner's blind A/B page (`orrunrender.bench.fr7_ab`: each shot's two pictures in a seeded random order, the reveal
 and tally after the last answer) as a release asset beside them.
 

@@ -23,7 +23,7 @@ on:
       - experimental/orrun-render/src/orrunrender/bench/ntc_bench.py  # the neural texture tier's gate store
       - .github/workflows/slang-render.yml
   schedule:
-    - cron: "20 11 * * *"  # nightly FR7 hero + finger gates on Obelisk (only=fr7; PRE_RELEASE 2.7)
+    - cron: "0 2 * * 0"  # weekly, Sundays 02:00 UTC: FR7 regression check on Obelisk (only=fr7; not an rc.1 blocker since Dec 18)
   workflow_dispatch:
     inputs:
       only:
@@ -49,6 +49,10 @@ on:
         type: choice
         options: [any, "4090"]
         default: any
+      app:
+        description: "cmd runs: also install the whole app (Warp, Qt; for real-app scripts like tests/app/paint_shots.py)"
+        type: boolean
+        default: false
       pod_minutes:
         description: "target=runpod: pod lifetime in minutes (60 normally)"
         default: "60"
@@ -65,8 +69,9 @@ concurrency:
 
 env:
   RUNNER_LABEL: runpod-${{ github.run_id }}-${{ github.run_attempt }}
-  # the nightly run is the FR7 gate alone (bench.py --only fr7) on Obelisk: Cycles + Mitsuba references, ~1 h
+  # the weekly scheduled run is the FR7 gate alone (bench.py --only fr7) on Obelisk: Cycles + Mitsuba references, ~1 h
   FR7: ${{ github.event_name == 'schedule' || contains(inputs.only, 'fr7') }}
+  APP: ${{ inputs.app == true }}  # cmd runs: the whole app installed too
 
 jobs:
   # Where the run goes. target=auto (and every push / PR run): Obelisk when it is idle with nothing queued for it,
@@ -209,15 +214,20 @@ jobs:
           "$VPY" -m pip install -q -U pip
           "$VPY" -m pip install -q -e "experimental/orrun-render[dev]" flip-evaluator pillow  # pillow: the ntc gate reads PNG maps
           if [ "$RUNNER_OS" = "Windows" ]; then "$VPY" -m pip install -q "PySide6-Essentials>=6.8" "pyinstaller>=6.10"; fi
+          if [ "$APP" = "true" ]; then "$VPY" -m pip install -q -e ./packages/splatchar -e .; fi  # real-app scripts
           # FR7: Cycles (bpy, needs Python 3.13) and Mitsuba 3 references; the U1 prop import reads textures with Qt
           if [ "$FR7" = "true" ]; then "$VPY" -m pip install -q bpy mitsuba "PySide6-Essentials>=6.8"; fi
           "$VPY" -m pip list 2>/dev/null | grep -i -E "slang|pyside|numpy|flip|scipy|pyinstaller"
           echo "VPY=$VPY" >> "$GITHUB_ENV"
           echo "PYTHONPATH=$(pwd -W 2>/dev/null || pwd)/src" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/native-core  # compiled core, required (docs/plans/native-core-in-ci.md)
       - name: GPU lock (one GPU job at a time on each PC; Obelisk's two runners share one 4090)
         if: runner.os == 'Windows'
         timeout-minutes: 65
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File packaging/runners/gpu-lock.ps1 -Acquire -TimeoutMin 60
+        # the lock script from this workflow's own commit: a checkout_ref from before the lock existed has none
+        run: |
+          git fetch -q --depth 1 origin "$GITHUB_SHA" && git show FETCH_HEAD:packaging/runners/gpu-lock.ps1 > "$RUNNER_TEMP/gpu-lock.ps1"
+          powershell -NoProfile -ExecutionPolicy Bypass -File "$RUNNER_TEMP/gpu-lock.ps1" -Acquire -TimeoutMin 60
       - name: Hardware Vulkan adapter (not lavapipe)
         run: |
           "$VPY" - <<'PY'
@@ -243,6 +253,9 @@ jobs:
           # (512 B by default); whichever loads second fails ("cannot allocate memory in static TLS block" or
           # "Failed to create Vulkan instance"). Ignored on Windows.
           GLIBC_TUNABLES: glibc.rtld.optional_static_tls=16384
+          # FR7's Cycles and Mitsuba references, rendered once and read back while their scene, settings, renderer
+          # version and adapter code stay the same (orrunrender.bench.ref_cache; one 4090, owner 2026-12-17)
+          ORRUN_REF_CACHE: ${{ runner.tool_cache }}/orrun-fr7-refs
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then APIS=vulkan,d3d12; else APIS=vulkan; ONLY=$(echo "$ONLY" | sed 's/,\?qt//'); fi
           "$VPY" bench.py "$GITHUB_WORKSPACE/slang-out" --apis "$APIS" --only "$ONLY"

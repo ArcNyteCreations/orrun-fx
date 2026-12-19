@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// First-hit data passes for render_layers (orrunrender/aov.py's aov_kernel, line for line; no splats or hair):
+// First-hit data passes for render_layers (orrunrender/aov.py's aov_kernel, line for line; no splats; FR8 hair only
+// in the colour/normal/depth guides, as its preview colour):
 // coverage, depth, normal, position, the colour passes (Cycles' closure weight x albedo), AO, smoke alpha over the
 // sky, Cryptomatte ids per sample and the FR4 motion of field instances. The camera ray and the AO ray share ONE
 // trace call site (the driver inlines each call site).
@@ -88,10 +89,12 @@ void aov_main(uint3 tid: SV_DispatchThreadID)
         float3 eye = ro;
         float3 rd = d;
         float tmax = 1.0e30;
+        int skip = -1;  // FR8: the fibre an AO ray leaves (from exactly its surface)
         for (int k = 0; k < 2; k++)  // k = 0 the camera ray, k = 1 the AO ray
         {
             rng = rand_pcg(rng);  // trace(..., wp.randi(rng), ...)
-            Hit h = scene_query(ro, rd, RAY_EPS, tmax, 0);
+            g_hair_skip = skip;  // FR8: fibres show in the guides and shade AO
+            Hit h = scene_query(ro, rd, skip >= 0 ? 0.0 : RAY_EPS, tmax, 0);
             if (k == 1)
             {
                 if (h.kind == 0) A.ao[pix] = A.ao[pix] + 1.0;
@@ -109,6 +112,24 @@ void aov_main(uint3 tid: SV_DispatchThreadID)
             }
             float3 x = eye + h.t * d;
             float3 n = h.normal;
+            if (h.kind == 4)  // FR8: a fibre: its pigment's preview colour (a glossy closure, as film mode's passes) and normal
+            {
+                float3 nf = dot(n, d) > 0.0 ? -n : n;
+                add3(A.gloss, pix, exp(-4.0 * R.g_st_hair[R.g_st_curve[h.prim]].xyz));
+                A.hits[pix] = A.hits[pix] + 1.0;
+                A.depth[pix] = A.depth[pix] + dot(x - cam_pos, cam_fwd);
+                add3(A.normal, pix, nf);
+                add3(A.position, pix, x);
+                add3(A.pos_prev, pix, x);
+                add3(A.pos_next, pix, x);
+                float v1 = randf(rng);
+                float v2 = randf(rng);
+                ro = x;  // the AO ray leaves the fibre from its surface and skips its piece
+                rd = onb_cosine(nf, v1, v2);
+                tmax = ao_dist;
+                skip = h.prim;
+                continue;
+            }
             FieldShade fs;
             fs.ok = 0;
             fs.inst = -1;
@@ -129,7 +150,8 @@ void aov_main(uint3 tid: SV_DispatchThreadID)
             float sssw = R.g_mat_sss[m].x;
             if (h.kind == 3)
             {
-                fs = field_shade(h.prim, h.fb, h.fp, h.fn, h.normal);  // FR2: the field's tiles
+                fs = h.tet >= 0 ? field_shade_nm(h.prim, h.fb, h.fp, h.fn, h.normal, h.fm)  // FR9: a shell's map
+                                : field_shade(h.prim, h.fb, h.fp, h.fn, h.normal);  // FR2: the field's tiles
                 if (fs.ok == 1) alb = shade_colour(fs, alb);
             }
             int back = 0;
@@ -153,6 +175,9 @@ void aov_main(uint3 tid: SV_DispatchThreadID)
                     float2 rmv = shade_roughmetal(fs, pm.roughness, pm.metallic);
                     pm.roughness = rmv.x;
                     pm.metallic = rmv.y;
+                    float4 anv = shade_aniso(fs);  // painted marks: the lobe along them
+                    if (anv.w >= 0.0) pm.aniso = anv.w;  // the tiles' 0 (painted isotropic) wins too
+                    if (anv.w > 0.0) { pm.ax_x = anv.x; pm.ax_y = anv.y; pm.ax_z = anv.z; }
                 }
                 Closures cl = closures_setup(pm, c4(alb), R.g_p_spec[pid], R.g_p_coat[pid], R.g_p_sheen[pid], sssw, n,
                                              -d, back);
@@ -174,6 +199,11 @@ void aov_main(uint3 tid: SV_DispatchThreadID)
                 int r = 3 * h.prim;
                 xp = float3(dot(A.to_prev[r], x1), dot(A.to_prev[r + 1], x1), dot(A.to_prev[r + 2], x1));
                 xn = float3(dot(A.to_next[r], x1), dot(A.to_next[r + 1], x1), dot(A.to_next[r + 2], x1));
+                if (h.tet >= 0)  // FR9: a posed body moves point by point
+                {
+                    xp = shell_moved(h.tet, x, 1);
+                    xn = shell_moved(h.tet, x, 0);
+                }
             }
             add3(A.pos_prev, pix, xp);
             add3(A.pos_next, pix, xn);

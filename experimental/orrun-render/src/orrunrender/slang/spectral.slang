@@ -72,6 +72,17 @@ float4 mat_emit4(int m, float4 lam)
     return emit4(kind, e.xyz, e.w, e.x, lam);
 }
 
+// Emission of a linear-rgb texel (the emission tiles): the primaries' spectra weighted to give that rgb (the FR2
+// correction's sp_minv), times D65 scaled to luminance 1 (g_sp[0].w = d65_norm), so its rgb is the texel's
+float4 rgb_emit4(float3 e, float4 lam)
+{
+    float3 dc = float3(dot(R.g_sp[3].xyz, e), dot(R.g_sp[4].xyz, e), dot(R.g_sp[5].xyz, e));
+    float4 r = refl4(R.g_sp[0].xyz, lam) * dc.x + refl4(R.g_sp[1].xyz, lam) * dc.y + refl4(R.g_sp[2].xyz, lam) * dc.z;
+    float4 d65 = float4(table_lookup(R.g_d65, lam.x), table_lookup(R.g_d65, lam.y), table_lookup(R.g_d65, lam.z),
+                        table_lookup(R.g_d65, lam.w));
+    return r * d65 * R.g_sp[0].w;
+}
+
 float4 sun_emit4(float4 lam)
 {
     LampInfo la = R.g_lamps[0];

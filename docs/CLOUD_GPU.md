@@ -96,6 +96,19 @@ GitHub hands each one to whichever PC is free. Dispatch with `gpu: 4090` when a 
 24 GB. On the same PC setup, `Set up PC runners.cmd` picks the runners by computer name (`-Machine`), and adds
 missing labels to runners that are already registered (`-LabelsOnly`: just that, no admin).
 
+**MoonHome** (set up 2026-12-17) is not a service: Tora signs in there with a PIN only, so there is no password
+for a service account. The runner starts at sign-in in Tora's own session (full GPU access) and so takes renders
+whenever Tora is signed in. MoonHome also runs a runner for another repo (`C:\Windows\System32\actions-runner`,
+started by hand): never stop, change or re-register it, and never stop runner processes outside
+`C:\actions-runner`. What was set up (re-create it the same way if needed):
+- `C:\actions-runner`: runner `moonhome` (v2.338.2), labels `gpu-render`, registered with `config.cmd --unattended
+  --name moonhome --labels gpu-render --work _work` (no `--runasservice`).
+- Task `GitHubRunner-moonhome`: at logon of `MOONHOME\wyjit`, LogonType Interactive (no password stored), RunLevel
+  Limited; action `conhost.exe --headless cmd.exe /c C:\actions-runner\run.cmd` in `C:\actions-runner`; no time
+  limit, restart every 1 min (999 times), allowed on battery, MultipleInstances IgnoreNew.
+- Job guard: `C:\Program Files\orrun-fx-runners\job-guard.ps1` (admin-only folder), set only in
+  `C:\actions-runner\.env` (`ACTIONS_RUNNER_HOOK_JOB_STARTED`). No watchdog.
+
 `tests.yml` runs its Windows test jobs on GitHub's `windows-latest` first (the Pro plan allows 40 hosted jobs
 at once). `obelisk-2` is a last resort (`runpod.py pick-ci`, Tora 2026-12-13): it takes a Windows test job only when
 hosted jobs have already waited over 2 minutes for a slot and the PC runner is idle with nothing queued. GPU jobs

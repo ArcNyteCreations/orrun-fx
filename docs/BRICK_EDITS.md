@@ -77,7 +77,9 @@ into brick generations (the cached result of a replay, kept by undo and saves): 
 Scene format 9 adds `bricks`. The stores are saved beside the scene in `<scene>.bricks/`
 (`unified/genstore.py`):
 
-- `<hex>.json`: a manifest per store, named by its hash: the grid and, per level, each chunk's id and sha256;
+- `<hex>.json`: a manifest per store, named by its hash: the grid and, per level, each chunk's id and sha256
+  (version 2 adds each chunk's brick count, bytes, box and nearest distance, for out-of-core readers:
+  [COMPOSITION.md](COMPOSITION.md));
 - `chunks/<sha256>`: each chunk's bytes, written once and shared by every store and every later save.
 
 A save after a stroke writes the chunks the stroke changed and one manifest (32 dabs on the 1024-cell object:

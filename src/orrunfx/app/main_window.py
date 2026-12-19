@@ -418,7 +418,7 @@ def _light_first(menu: QMenu) -> None:
 
 
 # What the status says while a command runs: the job by name, never a bare "Working".
-WORK_WORDS = {"create_object": "Adding {name}", "create_pyro": "Adding {name}", "create_node": "Adding {name}",
+WORK_WORDS = {"run_script": "Running a script", "create_object": "Adding {name}", "create_pyro": "Adding {name}", "create_node": "Adding {name}",
               "delete_object": "Deleting {name}", "delete_node": "Deleting {name}", "new_scene": "Starting a scene",
               "load_scene": "Opening the scene", "save_scene": "Saving", "undo": "Undoing", "redo": "Redoing",
               "set_param": "Updating {name}", "set_node_param": "Updating {name}", "translate_object": "Moving {name}",
@@ -1188,6 +1188,8 @@ class MainWindow(QMainWindow):
         # agent: the live link's state, every agent call, pause, and setup for Claude and Hermes
         self.agent_panel = AgentPanel(self.agent_link)
         self.agent_panel.undoRequested.connect(self.undo)
+        # pausing agents also stops a running script at its next command (rolled back: one undo step or nothing)
+        self.agent_panel.allow.toggled.connect(self._agents_allowed)
         self.agent_dock = self._dock("Agent", "console", self.agent_panel, Qt.RightDockWidgetArea)
         self.tabifyDockWidget(self.outliner_dock, self.agent_dock)
         self.outliner_dock.raise_()
@@ -2701,6 +2703,11 @@ class MainWindow(QMainWindow):
 
         return dump(self, max_lines, at)
 
+    @Slot(bool)
+    def _agents_allowed(self, on: bool) -> None:
+        if not on:
+            self.engine.cancel_script()  # thread-safe: sets an event the script checks before each command
+
     @Slot(str, object, object)
     def _agent_request(self, name: str, args: dict, reply) -> None:
         """An agent's command reaches the UI thread: log it and queue it behind the artist's own."""
@@ -2953,6 +2960,13 @@ class MainWindow(QMainWindow):
         scr.quickStart.connect(self.show_quick_start)
         scr.closed.connect(self._start_closed)
         scr.resize(self.size())
+        if getattr(self.viewport, "composes_children", False):
+            # a native window over the Vulkan viewport's swapchain: an alien widget of the window is hidden behind
+            # the swapchain's window (the start screen showed only in strips around the view, 2026-12-19)
+            from .vk.surface import NATIVE_OVERLAY
+
+            scr.setProperty(NATIVE_OVERLAY, True)
+            scr.setAttribute(Qt.WA_NativeWindow)
         scr.show()
         scr.raise_()
         self.activateWindow()  # keyboard focus (and its ring) only shows in the active window
@@ -3175,6 +3189,9 @@ class MainWindow(QMainWindow):
         if self.viewport.cancel_handle_drag():  # Esc during a handle drag drops it, as in Blender
             return
         if self.stop_render():  # Esc stops a final render (frames already written stay)
+            return
+        cancel = getattr(self.viewport, "cancel_rendered", None)
+        if cancel is not None and cancel():  # Esc while Rendered prepares its scene: back to Solid
             return
         pb = getattr(self, "_playblast", None)
         if pb is not None and not pb.done:  # Esc stops a playblast (the frames written so far stay)

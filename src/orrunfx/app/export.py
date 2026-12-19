@@ -18,7 +18,20 @@ KINDS = {
     "gas": ("OpenVDB volume (*.vdb)", "smoke.vdb", "export_gas_vdb"),
     "gas_seq": ("", "smoke_frames", "export_baked_gas"),  # a folder: gas_####.vdb + pyro.json, from the bake
     "hair": ("USD scene (*.usda)", "hair.usda", "export_hair"),
+    # the displayed field as quads + texture maps; one name, every format beside it (.gltf, .usda, .mtlx, PNGs)
+    "textured": ("glTF 2.0 + USD + MaterialX (*.gltf)", "prop.gltf", "field_export"),
 }
+
+
+def field_node(w) -> str | None:
+    """The displayed node when it outputs a field (what Textured Mesh exports), else None."""
+    disp = (w.engine.scene.graph or {}).get("display")
+    if not disp:
+        return None
+    try:
+        return disp if w.engine.field(disp, frame=float(w.slider.value())) is not None else None
+    except Exception:  # a node that can't cook has nothing to export
+        return None
 
 
 def recorded_frames(w) -> int:
@@ -57,6 +70,8 @@ def why_not(w, kind: str) -> str:
         return "" if getattr(w, "_baked_gas", 0) else N["need_bake"]
     if kind == "hair":
         return "" if fibre_node(w) else N["need_hair"]
+    if kind == "textured":
+        return "" if field_node(w) else N["need_field"]
     return ""
 
 
@@ -106,6 +121,8 @@ def export(w, kind: str, path: str | None = None) -> bool:
         args = {"folder": path, "start": int(w.slider.range_in), "end": int(w.slider.range_out)}
     elif kind == "cache_hero":
         args["hero"] = True
+    elif kind == "textured":  # the field as it is on screen
+        args.update(node=field_node(w), frame=float(w.slider.value()))
     elif kind == "hair":
         node = fibre_node(w)
         args["node"] = node
@@ -140,9 +157,13 @@ _USD = (".usda", ".usdc", ".usd")
 
 def done_text(name: str, result) -> str | None:
     """The hint line after an export finished (None for any other command)."""
-    if name not in ("export_cache", "export_gas_vdb", "export_baked_gas", "export_hair") \
+    if name not in ("export_cache", "export_gas_vdb", "export_baked_gas", "export_hair", "field_export") \
             or not isinstance(result, dict):
         return None
+    if name == "field_export":
+        maps = len(result.get("maps") or [])
+        return (f"Exported {result.get('faces', 0):,} quads and {maps} texture maps (glTF, USD, MaterialX) to "
+                f"{Path(str(result.get('folder', ''))).name}")
     if name == "export_baked_gas":
         fr, b = result.get("frames") or [0], int(result.get("bytes", 0))
         size = f", {b / 1e6:.1f} MB" if b >= 1e6 else f", {max(1, round(b / 1e3))} KB"
