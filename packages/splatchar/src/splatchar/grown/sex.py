@@ -60,11 +60,11 @@ class Shape:
     first: bool = False  # merged before the bumps (the breasts, which the areolae sit on)
 
     def blend(self, q: np.ndarray):
-        """The blend radius at ``q``: ``k``, or for a breast its height-dependent join (``tissue.breast_blend``)."""
+        """The blend radius at ``q``: ``k``, or a breast's join (``tissue.breast_blend``)."""
         if "z_fold" in self.p:
             from .tissue import breast_blend
 
-            return breast_blend(q[:, 2], self.p["z_fold"])
+            return breast_blend(q, np.asarray(self.p["c"]), np.asarray(self.p["r"]))
         return self.k
 
     def distance(self, q: np.ndarray) -> np.ndarray:

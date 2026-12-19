@@ -427,8 +427,8 @@ BREAST_LOWER = 0.55  # the lower pole's share of the breast's height (its half a
 # (Mallucci & Branford 2012: the nipple line splits the breast 45 upper : 55 lower)
 BREAST_CHEST_REACH = 1.6  # the pectoral relief is smoothed this many breast radii round each breast
 BREAST_UPPER_POWER = 1.25  # the upper pole's side profile: 1 straight, 2 round
-BREAST_BLEND = (0.02, 0.012)  # m: blend radius of the join above the nipple (a long sloping upper pole) and
-# below it (a tight inframammary fold)
+BREAST_BLEND = (0.03, 0.012)  # m: blend radius of the join above and beside the breast (a sloping upper pole, a
+# soft lateral edge) and under it (a tight inframammary fold)
 
 
 @cache
@@ -502,11 +502,15 @@ def sternal_notch(p: np.ndarray) -> np.ndarray:
     return p[sel[np.argmax(p[sel, 1])]]
 
 
-def breast_blend(z: np.ndarray, z_fold: float) -> np.ndarray:
-    """The breast's blend radius (m) at height ``z``: wide above the nipple, tight below it."""
-    t = np.clip((z - z_fold + 0.02) / 0.04, 0.0, 1.0)
+def breast_blend(q: np.ndarray, c: np.ndarray, r: np.ndarray) -> np.ndarray:
+    """The breast's blend radius (m) at points ``q`` round a breast centred at ``c`` with half axes ``r``: the
+    tight inframammary fold only under the breast, a wide join above and at the sides (the breast's lateral edge
+    runs out into the chest and armpit)."""
+    rel = q - c
+    down = -rel[:, 2] / np.maximum(np.hypot(rel[:, 0] * r[2] / r[0], rel[:, 2]), 1e-9)  # 1 straight below
+    t = np.clip((down - 0.4) / 0.5, 0.0, 1.0)
     t = t * t * (3.0 - 2.0 * t)
-    return BREAST_BLEND[1] + t * (BREAST_BLEND[0] - BREAST_BLEND[1])
+    return BREAST_BLEND[0] + t * (BREAST_BLEND[1] - BREAST_BLEND[0])
 
 
 def ellipsoid_distance(q: np.ndarray, c: np.ndarray, r: np.ndarray, r_up: float | None = None,
@@ -556,7 +560,7 @@ def breast_push(p: np.ndarray, f: np.ndarray, footprint: float | None = None) ->
         g = t.copy()
         for s in shapes:
             e = ellipsoid_distance(x, s["c"], s["r"], s["r_up"], s["axes"])
-            g = smooth_union(g, e, breast_blend(x[:, 2], s["z_fold"]))
+            g = smooth_union(g, e, breast_blend(x, s["c"], s["r"]))
         # g < 0: still inside the joined surface, keep going out
         lo, hi = np.where(g < 0.0, t, lo), np.where(g < 0.0, hi, t)
     u = np.zeros_like(p)
