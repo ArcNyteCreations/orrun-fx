@@ -1,0 +1,50 @@
+# One-off TRELLIS.2 body test (docs/plans/trellis2-test.md). By hand only. Pinned to Obelisk (local-gpu), never a pod.
+# The photo stays on the PC in the runner's private folder (never in the repo); the mesh goes to the same folder.
+name: trellis2-test
+
+on:
+  workflow_dispatch:
+    inputs:
+      photo:
+        description: Photo path on Obelisk (a consenting adult, full body, plain background)
+        required: true
+      seed:
+        description: Sampler seed
+        default: "1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trellis2-test
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    if: github.repository == 'ArcNyteCreations/orrun-fx'
+    runs-on: [self-hosted, local-gpu]
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: Install the fork (own folder on the PC, cached after the first run; not part of Orrun FX)
+        shell: pwsh
+        run: |
+          $root = "$env:USERPROFILE\trellis2-test"
+          if (-not (Test-Path "$root\src")) {
+            git clone https://github.com/IgorAherne/TRELLIS.2-stableprojectorz "$root\src"
+          }
+          git -C "$root\src" checkout e7252619396546b93bf1a3e1f9f0406218e195a6
+          if (-not (Test-Path "$root\venv")) { uv venv --python 3.11 "$root\venv" }
+          Push-Location "$root\src"
+          & "$root\venv\Scripts\python.exe" install.py   # torch 2.8 cu128, wheels, models (about 25 GB first time)
+          Pop-Location
+      - name: Generate the body
+        shell: pwsh
+        env:
+          PHOTO: ${{ inputs.photo }}   # typed values reach scripts as env only
+          SEED: ${{ inputs.seed }}
+        run: |
+          $root = "$env:USERPROFILE\trellis2-test"
+          $env:ORRUNFX_TRELLIS2_ROOT = "$root\src"
+          & "$root\venv\Scripts\python.exe" scripts/trellis2_generate.py $env:PHOTO "$root\out" --seed $env:SEED
+          nvidia-smi --query-gpu=memory.used,name --format=csv
