@@ -772,6 +772,38 @@ def a_stage_bits(r, w):
             b.click()
 
 
+def a_lens_trays(r, w):
+    """The Lens's tabbed trays: switch trays, filter across them, Changed only, set or reset a setting, add and
+    remove a custom property."""
+    t = getattr(w, "lens_trays", None)
+    if t is None or not t.isVisible():
+        return
+    op = r.choice(["tab", "filter", "changed", "set", "reset", "custom"])
+    if op == "tab":
+        r.choice([b for b in t.tabs.values() if b.isEnabled()] or [t.tabs["DATA"]]).click()
+    elif op == "filter":
+        t.filter.setText(r.choice(["", "ray", "lock", "zz", "motion", "show"]))
+    elif op == "changed":
+        t.changed_btn.toggle()
+    elif op in ("set", "reset"):
+        rows = t.all_rows()
+        if not rows:
+            return
+        row = r.choice(rows)
+        if op == "reset":
+            row.on_set(row.p.key, None)
+            return
+        p = row.p
+        v = {"bool": lambda: r.random() < 0.5, "int": lambda: r.randint(max(int(p.lo), 0), min(int(p.hi), 99)),
+             "float": lambda: r.uniform(0, 1), "vec3": lambda: [r.uniform(-1, 1) for _ in range(3)],
+             "bvec3": lambda: [r.random() < 0.5 for _ in range(3)], "enum": lambda: r.choice(p.options),
+             "text": lambda: r.choice(["", "set_a", "hero"]), "colour": lambda: [r.random() for _ in range(4)]}[p.kind]()
+        row.on_set(p.key, v)
+    elif op == "custom":
+        name = r.choice(["hero", "take", "note"])
+        t.on_set({"custom": {name: None if r.random() < 0.4 else r.choice([1, 2.5, "x"])}})
+
+
 def a_dope(r, w):
     """The scene Dope Sheet: key a node, then box-select, move, scale (snapped or not), change interpolation,
     select all and delete through the sheet."""
@@ -1827,7 +1859,7 @@ ACTIONS = [
     (a_pattern, 3),
     (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
     (a_pyro, 1), (a_mpm, 1), (a_water, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_sim_parts, 2), (a_edit_mode, 4), (a_rig_mode, 3),
-    (a_sculpt_mode, 3), (a_scene_map, 3), (a_benches, 3), (a_dope, 2),
+    (a_sculpt_mode, 3), (a_scene_map, 3), (a_benches, 3), (a_dope, 2), (a_lens_trays, 2),
 ]  # fmt: skip
 ACTIONS.append((a_late_results, 2))  # issue 388's pattern (own line: the list above changes often)
 

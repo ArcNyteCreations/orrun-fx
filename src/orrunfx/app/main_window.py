@@ -117,7 +117,8 @@ from .geo_jobs import GeoJobs
 from .worker import SimWorker, Snapshot
 
 SCENE_FILTER = "orrun-fx scenes (*.orrun *.json)"
-ANIM_COMMANDS = ("set_node_flag", "set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation",
+ANIM_COMMANDS = ("set_node_flag", "set_keyframe", "delete_keyframe", "set_keyframes", "set_keyframes_many",
+                 "set_object_props", "set_expression", "clear_animation",
                  "move_handle", "upgrade_node", "create_asset", "explode_asset", "install_asset",
                  "create_subnet", "explode_subnet", "set_subnet", "move_to_subnet", "promote_param", "set_promoted",
                  "unpromote_param", "edit_asset", "finish_asset_edit", "add_node_example",
@@ -5595,6 +5596,7 @@ class MainWindow(QMainWindow):
             note.setObjectName("faint")
             note.setWordWrap(True)
             self.params_layout.addWidget(note)
+        start = self.params_layout.count()  # from here on: the Data tray (bible v3 section 6)
         panels = PANELS.get(kind, (("Properties", [k for k in obj if k not in ("kind", "name", "solver")]),))
         node = self.engine.scene.graph["nodes"].get(name)
         if kind == "breakable":
@@ -5630,6 +5632,7 @@ class MainWindow(QMainWindow):
         self.params_layout.addWidget(tip)
         if self.viewport.snapshot is not None:
             self._fill_live(name, self.viewport.snapshot)
+        self._lens_trays(name, kind, start)
 
     def _fill_scene_props(self) -> None:
         s = self.engine.scene.settings
@@ -6569,6 +6572,7 @@ class MainWindow(QMainWindow):
         if node is None:  # not animatable: the menu only wedges
             def plain(pos, w):
                 m = QMenu(self)
+                self._add_edit_box_action(m, owner, key)
                 self._add_wedge_action(m, owner, key, axis, spin)
                 m.popup(w.mapToGlobal(pos))
 
@@ -6596,11 +6600,79 @@ class MainWindow(QMainWindow):
         def full(pos, w):
             m = self.anim_menu(node, chan, spin)
             m.addSeparator()
+            self._add_edit_box_action(m, owner, key)
             self._add_wedge_action(m, owner, key, axis, spin)
             m.popup(w.mapToGlobal(pos))
 
         spin.customContextMenuRequested.connect(lambda pos: full(pos, spin))
         spin.lineEdit().customContextMenuRequested.connect(lambda pos: full(pos, spin.lineEdit()))
+
+    def _add_edit_box_action(self, m: QMenu, owner: str, key: str) -> None:
+        """Right-click "Add to edit box" (bible v3 section 4): the field joins this kind's edit box."""
+        if owner.startswith(NODE_OWNER) or owner not in self.engine.scene.object_names():
+            return
+        from .lens_trays import add_to_edit_box, edit_box_extra
+
+        kind = self.engine.get_object(owner)["kind"]
+        a = m.addAction("Add to edit box", lambda: (add_to_edit_box(kind, key), self._stage_edit_sync()))
+        a.setEnabled(key not in EDIT_FIELDS.get(kind, ()) and key not in edit_box_extra(kind))
+
+    def _lens_trays(self, name: str, kind: str, start: int) -> None:
+        """Sort the Lens into tabbed trays (bible v3 section 6): what was built from ``start`` on (the type's own
+        settings, Pose, Live) becomes the Data tray; the object's small settings fill the schema trays."""
+        from .lens_trays import LensTrays
+
+        try:
+            info = self.engine.get_object_props(name)
+        except CommandError:
+            return
+        if not hasattr(self, "_lens_state"):
+            self._lens_state = {}
+        trays = LensTrays(name, kind, info, lambda values: self._graph_edit("set_object_props", name=name,
+                                                                            values=values), self._lens_state)
+        moved = []
+        while self.params_layout.count() > start:
+            moved.append(self.params_layout.takeAt(start))
+        for it in moved:
+            if it.widget() is not None:
+                trays.data_layout.addWidget(it.widget())
+            elif it.layout() is not None:
+                trays.data_layout.addLayout(it.layout())
+            else:
+                trays.data_layout.addStretch(1)
+        chain = []  # the Nodes tray: the Graph chain that makes it
+        g = self.engine.scene.graph
+        todo = [name] if name in g["nodes"] else []
+        while todo:
+            k = todo.pop()
+            if k in chain or k not in g["nodes"]:
+                continue
+            chain.append(k)
+            todo += [e["from"] for e in g["links"] if e["to"] == k]
+        nl = trays.nodes_page.layout()
+        if chain:
+            for k in chain:
+                b = QPushButton(f"{k}  ·  {g['nodes'][k]['type'].replace('_', ' ')}")
+                b.setObjectName("lensNodeRow")
+                b.clicked.connect(lambda _=False, k=k: self._lens_open_node(k))
+                nl.addWidget(b)
+        else:
+            note = QLabel("Not made by a node in the Graph.")
+            note.setObjectName("faint")
+            nl.addWidget(note)
+        nl.addStretch(1)
+        self.lens_trays = trays
+        self.params_layout.addWidget(trays, 1)
+
+    def _lens_open_node(self, node: str) -> None:
+        """A row of the Nodes tray: show that node in the Graph (and select it there)."""
+        if self.stage is not None:
+            self._set_drawer("Graph", True)
+        item = self.node_view.items_by_id.get(node)
+        if item is not None:
+            self.node_view.scene().clearSelection()
+            item.setSelected(True)
+            self.node_view.centerOn(item)
 
     # -- wedging: one parameter, several values, one contact sheet --------------------------------------
     def _add_wedge_action(self, m: QMenu, owner: str, key: str, axis, spin) -> None:
@@ -7484,6 +7556,9 @@ class MainWindow(QMainWindow):
         if keys is None:
             first = PANELS.get(kind, (("", [k for k in obj if k not in ("kind", "name", "solver")]),))[0][1]
             keys = tuple(first)
+        from .lens_trays import edit_box_extra
+
+        keys = tuple(keys) + tuple(k for k in edit_box_extra(kind) if k not in keys)  # right-click "Add to edit box"
         out = []
         for key in keys:
             spec, v = self._spec(kind, name, key), obj.get(key)
@@ -7495,7 +7570,7 @@ class MainWindow(QMainWindow):
                 out.append(FieldDef(key, spec.label, list(v), spec, tuple("xyz"[: len(v)])))
             elif isinstance(v, (int, float)):
                 out.append(FieldDef(key, spec.label, v, spec))
-            if EDIT_FIELDS.get(kind) is None and len(out) == 2:
+            if EDIT_FIELDS.get(kind) is None and len(out) == 2 and key not in edit_box_extra(kind):
                 break
         return words, out
 

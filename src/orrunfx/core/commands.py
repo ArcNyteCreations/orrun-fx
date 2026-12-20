@@ -1009,9 +1009,47 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
             self._invalidate()
             return {"deleted": name}
         node = self._source_node(name)
-        self._edit(f"delete {name}", lambda g: g.remove_node(node))
+
+        def change(g: G.Graph):
+            g.remove_node(node)
+            if name in (g.data.get("props") or {}):  # its small settings go with it (object_props)
+                g.data["props"] = {k: v for k, v in g.data["props"].items() if k != name}
+                if not g.data["props"]:
+                    g.data.pop("props")
+
+        self._edit(f"delete {name}", change)
         self.scene.joints = [j for j in self.scene.joints if name not in (j.a.split("/")[0], j.b.split("/")[0])]
         return {"deleted": name}
+
+    @_guarded(mutates=True)
+    def set_object_props(self, name: str, values: dict) -> dict:
+        """Set an object's small settings (scene/object_props.py: relations, sets, instancing, motion paths, delta
+        transform and locks, visibility and ray visibility, viewport display, custom properties under "custom").
+        A value equal to its default, or None, resets it; only changed values are stored. One undo step. Returns
+        get_object_props(name)."""
+        from ..scene import object_props as OP
+
+        kind = _kind_of(self._find(name))
+        if not isinstance(values, dict) or not values:
+            raise CommandError("values must be a non-empty {setting: value} map")
+        probe = {"props": copy.deepcopy(self.scene.graph.get("props") or {})}
+        try:
+            OP.apply(probe, name, kind, values)  # checked before anything changes
+        except OP.PropError as e:
+            raise CommandError(str(e)) from None
+        self._edit(f"settings of {name}", lambda g: OP.apply(g.data, name, kind, values))
+        return self.get_object_props(name)
+
+    @_guarded(mutates=False)
+    def get_object_props(self, name: str) -> dict:
+        """An object's small settings: {values: every setting (default where unchanged), changed: [keys],
+        trays: {tray: {section: [keys]}}}."""
+        from ..scene import object_props as OP
+
+        kind = _kind_of(self._find(name))
+        g = self.scene.graph
+        return {"values": OP.resolved(g, name, kind), "changed": OP.changed(g, name),
+                "trays": {t.key: {s: [p.key for p in ps] for s, ps in t.sections.items()} for t in OP.trays(kind)}}
 
     @_guarded(mutates=False)
     def get_object(self, name: str) -> dict:
@@ -3217,7 +3255,7 @@ COMMANDS = [
     "remove_coupling", "describe_node_types", "describe_graph", "graph_status", "profile_graph", "node_cache_info",
     "clear_node_cache", "create_node", "delete_node",
     "get_node", "set_node_param", "connect", "disconnect", "set_node_layout", "describe_geometry", "get_geometry",
-    "set_keyframe", "delete_keyframe", "set_keyframes", "set_keyframes_many", "set_expression", "clear_animation", "get_animation",
+    "set_keyframe", "delete_keyframe", "set_keyframes", "set_keyframes_many", "set_object_props", "get_object_props", "set_expression", "clear_animation", "get_animation",
     "evaluate_param", "sample_channel", "set_node_flag", "get_node_status", "get_handles", "move_handle", "upgrade_node",
     "create_asset", "explode_asset", "list_assets", "describe_asset", "install_asset", "save_asset",
     *NET_COMMANDS, *ZONE_COMMANDS,

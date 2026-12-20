@@ -304,7 +304,7 @@ def test_pyro_preset_from_the_window(app, window):
     window.select(source)
     app.processEvents()
     fields = [w for w in window.params.findChildren(QLineEdit)
-              if w.isVisibleTo(window.params) and w.objectName() != "qt_spinbox_lineedit"]
+              if w.isVisibleTo(window.params) and w.objectName() not in ("qt_spinbox_lineedit", "lensFilter")]
     assert len(fields) == 1 and fields[0].text() == ""
     window._edit(source, "attach_to", None, "ghost")  # names nothing: refused, not raised
     wait(app, lambda: not window.busy)
