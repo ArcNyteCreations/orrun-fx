@@ -92,3 +92,13 @@ Pose-dependent wrinkles (P4), pores (the skin model has them), the friend's scan
 - Relief: 1 mm cap, only over bones just under the skin (clavicle, sternum, scapula, C7, hip bone, patella, ulna,
   tibia/fibula). Lumpiness gate (rms curvature away from those bones / base body): 1.00 on all four members.
 - Next use of the fitted bones and muscles: posing (P4), where they keep elbows and knees from folding.
+
+## Status 2026-12-20 06:30 UTC (tissue-move lumps, owner steer)
+
+- Owner circled lumps on the woman's upper arms (back view) and the lean man's lower belly. They were identical with and
+  without the bone/muscle relief: the source is the existing tissue layer's move (LOD4 muscle displacement carried to
+  LOD1). Fix in `splatchar/grown/tissue.py`: the move is smoothed on the LOD1 surface at 3 cm (`TISSUE_MOVE_SMOOTH`,
+  heat-diffusion solve) before fat relief. Removed part: p99 4 mm (woman), 2.3 mm (lean). Lumpiness gate 1.00 on all
+  four members after the fix.
+- Comparison sheets now always include the base skinny-waist woman with no detail layer (owner ask).
+- "Webbed fingers" in the front view: A-pose hand seen edge-on, fingers stack; separate from above. No hand work (rule).

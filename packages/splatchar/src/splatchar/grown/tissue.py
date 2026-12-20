@@ -530,8 +530,9 @@ def base_body(sex: float, lod: int = 4, coeffs: np.ndarray | None = None):
         f = d["lod1_faces"].astype(np.int64)
         fc, fi = np.full(len(f), 3), f.ravel()
         ji, jw = d["lod1_joint_indices"].astype(np.int64), d["lod1_joint_weights"].astype(np.float64)
-    return Body(points=base_points(sex, lod, coeffs), face_counts=fc, face_indices=fi, joint_indices=ji,
-                joint_weights=jw)
+    return Body(
+        points=base_points(sex, lod, coeffs), face_counts=fc, face_indices=fi, joint_indices=ji, joint_weights=jw
+    )
 
 
 def carried_skin(gs, sex: float | None = None) -> tuple[Skin, dict[str, np.ndarray]]:
@@ -572,12 +573,56 @@ def dense_points(gs, skin_points: np.ndarray, sex: float | None = None) -> np.nd
         bestd[hit] = d[hit]
         best[hit] = w[hit]
         out[hit] = np.einsum("nk,nkd->nd", w[hit], d4[t[hit]])
+    # the tissue layer's move is a girth change: keep only its smooth part. Read point by point off the coarse LOD 4
+    # skin it carried lumps (a bump at the elbow, creases on the belly) onto the dense skin (owner 2026-12-20)
+    out = smooth_on_surface(c1, _lod1_faces(), out, TISSUE_MOVE_SMOOTH)
     return fat_relief(c1 + out, sx, fat_thickness(sx, fat_level(sx, gs.measures)))
 
 
+TISSUE_MOVE_SMOOTH = 0.03  # m: scale below which the tissue layer's move is smoothed away (the detail layers own it)
+
+
+@cache
+def _lod1_faces() -> np.ndarray:
+    return mhr_shape()["lod1_faces"].astype(np.int64)
+
+
+def smooth_on_surface(points: np.ndarray, faces: np.ndarray, values: np.ndarray, sigma: float) -> np.ndarray:
+    """Values on a closed mesh's vertices smoothed over the surface at about ``sigma`` (m): one implicit heat step
+    (time sigma^2 / 2) with the cotangent Laplacian and lumped areas."""
+    import scipy.sparse as sp
+    from scipy.sparse.linalg import splu
+
+    p = np.asarray(points, np.float64)
+    f = np.asarray(faces, np.int64)
+    n = len(p)
+    rows, cols, w = [], [], []
+    for i, j, k in ((0, 1, 2), (1, 2, 0), (2, 0, 1)):
+        u, v = p[f[:, i]] - p[f[:, k]], p[f[:, j]] - p[f[:, k]]
+        cot = (u * v).sum(1) / np.maximum(np.linalg.norm(np.cross(u, v), axis=1), 1e-12)
+        rows += [f[:, i], f[:, j]]
+        cols += [f[:, j], f[:, i]]
+        w += [0.5 * cot, 0.5 * cot]
+    a = sp.csr_matrix((np.clip(np.concatenate(w), 0.0, None), (np.concatenate(rows), np.concatenate(cols))), (n, n))
+    lap = sp.diags(np.asarray(a.sum(1)).ravel()) - a
+    area = np.linalg.norm(np.cross(p[f[:, 1]] - p[f[:, 0]], p[f[:, 2]] - p[f[:, 0]]), axis=1) / 6.0
+    m = np.zeros(n)
+    for c in range(3):
+        np.add.at(m, f[:, c], area)
+    solve = splu((sp.diags(m) + 0.5 * sigma**2 * lap).tocsc())
+    vals = np.asarray(values, np.float64)
+    return solve.solve(m[:, None] * vals) if vals.ndim == 2 else solve.solve(m * vals)
+
+
 BREAST_FILE = "data/grown_body_breast.npz"  # tools/grown_body/build_breast_targets.py (MakeHuman targets, CC0)
-BREAST_SLIDERS = ("breast_size", "breast_firmness", "breast_spacing", "breast_projection", "breast_shape",
-                  "breast_height")
+BREAST_SLIDERS = (
+    "breast_size",
+    "breast_firmness",
+    "breast_spacing",
+    "breast_projection",
+    "breast_shape",
+    "breast_height",
+)
 BREAST_GAIN = {"breast_size": 1.0}  # target moves at the slider's end (3): the full MakeHuman target times this
 BREAST_GAIN_DEFAULT = 2.0  # MakeHuman's other breast targets are subtle; at the slider's end, twice the target
 
