@@ -293,6 +293,17 @@ jobs:
       # source builds break on Windows' 260-character path limit; the PC uses uv's Python 3.13 instead
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
         if: runner.os == 'Windows'
+      - name: 7-Zip (Windows PC)
+        # the software OpenGL test and the app self-test unpack Mesa's .7z (BCJ2, which only 7-Zip reads); the PC
+        # has no 7-Zip. Same step as tests.yml: 7-Zip's own .7z-only program from its GitHub release, checked by hash
+        if: runner.os == 'Windows'
+        run: |
+          command -v 7z >/dev/null 2>&1 && exit 0
+          [ -f "/c/Program Files/7-Zip/7z.exe" ] && exit 0
+          mkdir -p "$RUNNER_TEMP/7zip"
+          curl -sSLf --retry 3 -o "$RUNNER_TEMP/7zip/7zr.exe" https://github.com/ip7z/7zip/releases/download/25.01/7zr.exe
+          echo "27cbe3d5804ad09e90bbcaa916da0d5c3b0be9462d0e0fb6cb54be5ed9030875  $RUNNER_TEMP/7zip/7zr.exe" | sha256sum -c -
+          echo "$RUNNER_TEMP/7zip" >> "$GITHUB_PATH"
       - name: Install
         run: |
           if [ -x /opt/venv/bin/python ]; then

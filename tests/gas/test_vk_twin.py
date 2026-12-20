@@ -72,7 +72,9 @@ def test_fire_with_turbulence_and_a_box_source_matches_warp():
     chans = [Channel("density"), Channel("temperature", decay=0.6, threshold=0.5), Channel("fuel"),
              Channel("flame", decay=flame_decay(0.12))]
     a, b = _pair(st, chans, [fuel], fire=True, turbulence=True)
-    _compare(a, b, 8, ("density", "temperature", "fuel", "flame", "w"), tol=1e-4)
+    # turbulence and combustion grow float-order differences step by step: lavapipe stays under 1e-4, the 4090's
+    # driver reached 2.4e-4 of the peak density (2026-12-20 run 50568614087), so the limit is 2x that
+    _compare(a, b, 8, ("density", "temperature", "fuel", "flame", "w"), tol=5e-4)
 
 
 @pytest.mark.parametrize(("closed", "wind"), [(ALL & ~HI_Z, (0.0, 0.0, 0.0)), (LO_Z, (0.4, 0.0, 0.0))],

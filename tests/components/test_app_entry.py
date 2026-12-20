@@ -77,8 +77,11 @@ def test_zozo_check_child_reports(tmp_path, monkeypatch):
 
 
 def test_zozo_loads_runs_in_a_child_and_reports_its_answer(monkeypatch, tmp_path):
-    # no ZOZO here: the child says so, and the parent passes the reason on
+    # no ZOZO here: the child says so, and the parent passes the reason on. Empty component folders, so a ZOZO
+    # installed on the machine (the 4090 runner has one) is not found either.
     monkeypatch.delenv("ORRUNFX_ZOZO_ROOT", raising=False)
+    monkeypatch.setenv("ORRUNFX_COMPONENTS_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("ORRUNFX_BUNDLED_COMPONENTS", str(tmp_path / "bundled"))
     with pytest.raises(RuntimeError, match="not found"):
         M.zozo_loads(timeout=60)
 
