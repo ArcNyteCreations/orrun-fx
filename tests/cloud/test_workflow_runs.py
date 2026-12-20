@@ -19,7 +19,9 @@ def test_no_push_and_pull_request_double_run(path):
     # A push to a PR branch plus the pull_request event would test the same commit twice.
     _, on = _load(path)
     if isinstance(on, dict) and "push" in on and "pull_request" in on:
-        assert (on["push"] or {}).get("branches") == ["main"], path.name
+        push = on["push"] or {}
+        # main only, or tags only (windows-app: releases; branches and main are covered by PR and merge queue)
+        assert push.get("branches") == ["main"] or (push.get("tags") and not push.get("branches")), path.name
 
 
 @pytest.mark.parametrize("path", WORKFLOWS, ids=lambda p: p.name)

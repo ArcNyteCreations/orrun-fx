@@ -3,8 +3,7 @@ name: ui-stress
 # Long UI stress runs: many seeded random sessions (clicks, drags, keys, undo bursts, node edits,
 # resizing). Every PR already runs a short version inside the normal test suite.
 on:
-  push:
-    branches: [main]
+  # no push to main (owner 2026-12-20): nightly only; every PR runs the short version in the test suite
   schedule:
     - cron: "17 9 * * *"  # nightly
   workflow_dispatch:

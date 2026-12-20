@@ -13,12 +13,7 @@ on:
       - "src/orrunfx/render/node_look.py"
       - "tests/app/gamma_shots.py"
       - ".github/workflows/ui-shots.yml"
-  push:
-    branches: [main]
-    paths:
-      - "src/orrunfx/app/theme.py"
-      - "src/orrunfx/app/stage/**"
-      - "src/orrunfx/render/node_look.py"
+  # no push to main (owner 2026-12-20): the PR and the merge queue ran this on the same change already
   workflow_dispatch:
 
 permissions:

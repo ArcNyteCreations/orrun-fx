@@ -5,10 +5,7 @@
 name: renderer-tests
 
 on:
-  push:
-    branches: [main]
-    # + the character relief recipe the D1 relief gate (tests/test_relief_fit.py) checks against the photos
-    paths: ["experimental/orrun-render/**", ".github/workflows/renderer-tests.yml", "src/orrunfx/character/recipe_maps.py"]
+  # no push to main (owner 2026-12-20): the PR and the merge queue ran this on the same change already
   pull_request:
     # + the character relief recipe the D1 relief gate (tests/test_relief_fit.py) checks against the photos
     paths: ["experimental/orrun-render/**", ".github/workflows/renderer-tests.yml", "src/orrunfx/character/recipe_maps.py"]

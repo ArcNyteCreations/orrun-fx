@@ -6,10 +6,11 @@ name: windows-app
 # docs/RELEASES.md): installer, SBOM, attestations and SHA256SUMS, with notes from the PRs since the last tag.
 on:
   push:
-    branches: [main]
+    # tags only: the merge queue already built, installed and self-tested the same tree before it reached main
+    # (owner 2026-12-20: cut tests that a change can't affect; main pushes were a third of this workflow's time)
     tags: ["v[0-9]*"]
   pull_request:
-  merge_group:  # the merge queue requires "build, install and self-test" too (always built there)
+  merge_group:  # the merge queue requires "build, install and self-test" too: built when the queued change touches it
   workflow_dispatch:
     inputs:
       publish_test_build:
@@ -29,8 +30,8 @@ permissions:
 
 jobs:
   changes:
-    # Pull requests build the installer only when they touch what goes into it; every merge to main
-    # still builds, installs and self-tests it. A skipped job counts as passed for branch protection.
+    # Pull requests and the merge queue build the installer only when they touch what goes into it; tags and
+    # hand dispatches always build. A skipped job counts as passed for branch protection.
     name: does this change the installer
     runs-on: ubuntu-latest
     timeout-minutes: 10  # lists changed files
@@ -41,10 +42,17 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "${{ github.event_name }}" != "pull_request" ]; then echo "installer=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          # No file list (API rate limit, outage): build the installer rather than fail the required check.
-          if ! files=$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files?per_page=100" --paginate --jq '.[].filename'); then
-            echo "::warning::Could not list the PR's files (GitHub API); building the installer."
+          case "${{ github.event_name }}" in pull_request|merge_group) ;; *) echo "installer=true" >> "$GITHUB_OUTPUT"; exit 0 ;; esac
+          # No file list (API rate limit, outage, a queue diff over 300 files): build the installer rather than fail
+          # the required check. The queue's files: main to the queue's commit (this PR and any ahead of it).
+          if [ "${{ github.event_name }}" = merge_group ]; then
+            files=$(gh api "repos/${{ github.repository }}/compare/${{ github.event.merge_group.base_sha }}...${{ github.event.merge_group.head_sha }}" \
+              --jq 'if (.files | length) >= 300 then error("too many files") else .files[].filename end') || files=""
+          else
+            files=$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files?per_page=100" --paginate --jq '.[].filename') || files=""
+          fi
+          if [ -z "$files" ]; then
+            echo "::warning::Could not list the change's files (GitHub API); building the installer."
             echo "installer=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
           if echo "$files" | grep -qE '^(packaging/|pyproject\.toml$|src/orrunfx/app/|src/orrunfx/components/|src/orrunfx/simkit/|packages/splatchar/src/|packages/splatchar/pyproject\.toml$|experimental/orrun-render/src/|experimental/orrun-render/pyproject\.toml$|src/orrunfx/__main__\.py$|native/|\.github/workflows/windows-app\.yml$)'; then
