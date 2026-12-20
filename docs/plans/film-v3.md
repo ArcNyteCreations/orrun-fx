@@ -39,3 +39,10 @@ hand +18%, body +28%, head within noise; 0.72 / 0.80 / 0.62x Cycles); (b) the ba
 register count alone does not predict speed; removing work held across the walk does. Gate scenes "<scene>_bio"
 (fair preset, ours only) time biophysical skin; the gate logs nvidia-smi load (GPULOAD) since another process
 (an LLM) shared the 4090 during some earlier runs.
+
+Step 3, skin methods (owner 2026-12-20 20:40 UTC: "I don't want to sacrifice quality"): Christensen-Burley disk
+sampling was tried as a switchable mode (commit fb6f04a, reverted). 4090 gate 50676260818: Cycles' own Burley was
+2.2-3.0x faster than Cycles' random walk at equal error on head/hand/body (brightness within 1-2%); ours was 1.3-1.5x
+more samples per second but noisier. Rejected: diffusion profiles are exact only for thick flat slabs (ears, nostrils,
+backlit fingers). Only unbiased, same-image methods from here: a separate walk pass, ReSTIR-style reuse of whole skin
+paths, path guiding.
