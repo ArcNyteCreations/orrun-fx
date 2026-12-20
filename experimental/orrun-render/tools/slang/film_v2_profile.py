@@ -21,7 +21,7 @@ os.environ.setdefault("V2_RES", "512")
 import film_v2_gate as G  # noqa: E402
 
 
-def timed(scene, spp: int = 64, **attrs) -> dict:
+def timed(scene, spp: int = 256, **attrs) -> dict:
     from orrunrender.slang.film import FilmRenderer  # noqa: PLC0415
 
     r = type("Profiled", (FilmRenderer,), dict(attrs))(scene)  # class attributes: some are read while compiling
@@ -86,7 +86,8 @@ def main() -> int:
         print("PROFILE " + json.dumps(row), flush=True)
         cases = {"rt": (base, {"film_rt": 1}),
                  "rt_stats": (base, {"film_rt": 1, "stats": 1}),
-                 "rt_clock": (base, {"film_rt": 1, "stats": 2})}
+                 "rt_clock": (base, {"film_rt": 1, "stats": 2}),
+                 "rt_clock_states": (base, {"film_rt": 1, "stats": 3})}
         s = G.make_scene(name)  # no subsurface: what the skin walks cost
         for m in s.materials:
             m.subsurface = 0.0

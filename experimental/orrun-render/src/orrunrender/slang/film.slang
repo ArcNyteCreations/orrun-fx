@@ -539,8 +539,21 @@ void film_body(uint3 tid)
         Col nee_pd = Col(0.0);
         Col nee_pg = Col(0.0);
         bool alive = true;
+        uint t_mark = FILM_STATS == 3 ? getRealtimeClock().x : 0u;
+        int st_prev = -1;
         for (int it = 0; alive && it < (fr.max_bounces + 2) * (SSS_MAX_STEPS + 8); it++)
         {
+            if (FILM_STATS == 3)  // clock time by state (x path hits, y shadow rays, z walks, w entries + diffuse)
+            {
+                uint tn = getRealtimeClock().x;
+                float dt = float(tn - t_mark);
+                if (st_prev == ST_PATH) nst.x += dt;
+                else if (st_prev == ST_NEE) nst.y += dt;
+                else if (st_prev == ST_SSS) nst.z += dt;
+                else if (st_prev >= 0) nst.w += dt;
+                t_mark = tn;
+                st_prev = st;
+            }
 #if FILM_SER == 1
             ReorderThread(uint(st), 3);  // threads in the same path state run together
 #elif FILM_SER == 2

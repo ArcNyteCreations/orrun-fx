@@ -793,6 +793,10 @@ class FilmRenderer(SlangRenderer):
         g = self.bufs["g_half"].to_numpy().view(np.float32).reshape(-1, 4).astype(np.float64)
         n = max(self.samples, 1) * g.shape[0]
         t = g.sum(0) / n
+        if int(self.stats) == 3:  # clock time shares by path state (the last state of each sample left out)
+            tot = max(t.sum(), 1e-9)
+            return {"t_path_hits": round(t[0] / tot, 3), "t_shadow": round(t[1] / tot, 3),
+                    "t_walks": round(t[2] / tot, 3), "t_entry_diffuse": round(t[3] / tot, 3)}
         if int(self.stats) == 2:  # clock time shares of the whole pixel's
             tot = max(t[3], 1e-9)
             return {"t_walk": round(t[0] / tot, 3), "t_path_rays": round(t[1] / tot, 3),
