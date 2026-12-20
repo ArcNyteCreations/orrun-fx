@@ -46,9 +46,9 @@ def grown_source(name: str, sex: float, sliders: dict):
     """The grown body as a C1 source (``orrunfx.character.grown_body``): the real-scan release skin with the sex
     characteristics merged into its distance."""
     from orrunfx.character.grown_body import grown_source as gsrc
-    from splatchar.grown.creator import Genome, solve
+    from splatchar.grown.creator import default_genome, solve
 
-    g = Genome(sex)
+    g = default_genome(sex)
     if sliders:
         g = solve(g, sliders)["genome"]
     src, gb, _shapes = gsrc(g, name)
