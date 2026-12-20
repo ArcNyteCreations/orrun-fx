@@ -131,16 +131,28 @@ def load_target(path: Path, height: float):
 
     m = trimesh.load(str(path), force="mesh", process=False)
     m.merge_vertices()
-    parts = m.split(only_watertight=False)
-    keep = [p for p in parts if len(p.faces) > 0.01 * len(m.faces)] or [m]
-    m = trimesh.util.concatenate(keep)
+    f = np.asarray(m.faces)
+    # keep pieces with >1% of the faces (connected components on the face graph; trimesh's split copies every
+    # piece and ran out of memory on an 849k-triangle mesh)
+    from scipy.sparse.csgraph import connected_components
+
+    nv = len(m.vertices)
+    e = np.concatenate([f[:, [0, 1]], f[:, [1, 2]]])
+    n_parts, lab = connected_components(coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(nv, nv)),
+                                        directed=False)
+    flab = lab[f[:, 0]]
+    counts = np.bincount(flab, minlength=n_parts)
+    big = counts > 0.01 * len(f)
+    f = f[big[flab]]
+    m = trimesh.Trimesh(np.asarray(m.vertices), f, process=False)
+    parts, keep = range(n_parts), range(int(big.sum()))
     v = np.asarray(m.vertices, float)
     v = np.stack([v[:, 0], -v[:, 2], v[:, 1]], 1)  # glTF (Y up, +Z front) -> package (Z up, -Y front)
     v = v - [0.5 * (v[:, 0].min() + v[:, 0].max()), 0.5 * (v[:, 1].min() + v[:, 1].max()), v[:, 2].min()]
     s = height / (v[:, 2].max() - v[:, 2].min())
     v *= s
     tm = trimesh.Trimesh(v, np.asarray(m.faces), process=False)
-    pts, fi = trimesh.sample.sample_surface_even(tm, 60000, seed=1)
+    pts, fi = trimesh.sample.sample_surface(tm, 60000, seed=1)
     nrm = tm.face_normals[fi]
     info = {"pieces_total": len(parts), "pieces_kept": len(keep), "faces": int(len(tm.faces)),
             "units_to_m": float(s)}
