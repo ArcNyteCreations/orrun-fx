@@ -6,8 +6,8 @@ on:
   workflow_dispatch:
     inputs:
       photo:
-        description: Photo path on Obelisk (a consenting adult, full body, plain background)
-        required: true
+        description: Photo path on Obelisk (a consenting adult, full body, plain background); empty = only install and download
+        default: ""
       seed:
         description: Sampler seed
         default: "1"
@@ -39,6 +39,7 @@ jobs:
           & "$root\venv\Scripts\python.exe" install.py   # torch 2.8 cu128, wheels, models (about 25 GB first time)
           Pop-Location
       - name: Generate the body
+        if: inputs.photo != ''
         shell: pwsh
         env:
           PHOTO: ${{ inputs.photo }}   # typed values reach scripts as env only
