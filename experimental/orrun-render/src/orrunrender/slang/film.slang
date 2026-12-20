@@ -812,17 +812,20 @@ void film_main(uint3 tid: SV_DispatchThreadID)
         float rtmin = 0.0;
         float rtmax = 0.0;
         int rshadow = 0;
+        Hit h = (Hit)0;
         float4 ul = float4(0.0);
         float4 ub = float4(0.0);
         float3 x = float3(0.0);
         float3 xs = float3(0.0);
         int m = 0;
         Col albedo = Col(0.0);
+        FieldShade fs = (FieldShade)0;
         float3 n = float3(0.0);
         float3 ng = float3(0.0);
         float3 origin = float3(0.0);
         float3 n_pick = float3(0.0);
         int force_sss = 0;
+        Closures cl = (Closures)0;
         float4 ska = float4(0.0);
         float3 skb = float3(0.0);
         float4 epi4 = float4(0.0);
@@ -832,6 +835,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
         float4 wk_sig = float4(0.0);
         float4 wk_a4 = float4(0.0);
         int epi_back = 0;
+        WalkState wk = (WalkState)0;
         int thin_hit = 0;
         int hair_skip = 0;
         float eps = 0.0;
@@ -874,17 +878,20 @@ void film_main(uint3 tid: SV_DispatchThreadID)
             rtmin = g_pst.Load<PT_rtmin>(PST_A(rtmin, slot));
             rtmax = g_pst.Load<PT_rtmax>(PST_A(rtmax, slot));
             rshadow = g_pst.Load<PT_rshadow>(PST_A(rshadow, slot));
+            h = g_pst.Load<PT_h>(PST_A(h, slot));
             ul = g_pst.Load<PT_ul>(PST_A(ul, slot));
             ub = g_pst.Load<PT_ub>(PST_A(ub, slot));
             x = g_pst.Load<PT_x>(PST_A(x, slot));
             xs = g_pst.Load<PT_xs>(PST_A(xs, slot));
             m = g_pst.Load<PT_m>(PST_A(m, slot));
             albedo = g_pst.Load<PT_albedo>(PST_A(albedo, slot));
+            fs = g_pst.Load<PT_fs>(PST_A(fs, slot));
             n = g_pst.Load<PT_n>(PST_A(n, slot));
             ng = g_pst.Load<PT_ng>(PST_A(ng, slot));
             origin = g_pst.Load<PT_origin>(PST_A(origin, slot));
             n_pick = g_pst.Load<PT_n_pick>(PST_A(n_pick, slot));
             force_sss = g_pst.Load<PT_force_sss>(PST_A(force_sss, slot));
+            cl = g_pst.Load<PT_cl>(PST_A(cl, slot));
             ska = g_pst.Load<PT_ska>(PST_A(ska, slot));
             skb = g_pst.Load<PT_skb>(PST_A(skb, slot));
             epi4 = g_pst.Load<PT_epi4>(PST_A(epi4, slot));
@@ -894,6 +901,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
             wk_sig = g_pst.Load<PT_wk_sig>(PST_A(wk_sig, slot));
             wk_a4 = g_pst.Load<PT_wk_a4>(PST_A(wk_a4, slot));
             epi_back = g_pst.Load<PT_epi_back>(PST_A(epi_back, slot));
+            wk = g_pst.Load<PT_wk>(PST_A(wk, slot));
             thin_hit = g_pst.Load<PT_thin_hit>(PST_A(thin_hit, slot));
             hair_skip = g_pst.Load<PT_hair_skip>(PST_A(hair_skip, slot));
             eps = g_pst.Load<PT_eps>(PST_A(eps, slot));
@@ -994,25 +1002,21 @@ void film_main(uint3 tid: SV_DispatchThreadID)
             rtmax = 1.0e30;
             rshadow = 0;
             rng = rand_pcg(rng);  // trace(..., wp.randi(rng), ...)
-            g_pst.Store<PT_h>(PST_A(h, slot), hit_none(1.0e30));
+            h = hit_none(1.0e30);
             ul = float4(0.0);
             ub = float4(0.0);
             x = float3(0.0);
             xs = float3(0.0);
             m = 0;
             albedo = Col(0.0);
-            {
-                FieldShade f0 = (FieldShade)0;
-                f0.ok = 0;
-                f0.inst = -1;
-                g_pst.Store<PT_fs>(PST_A(fs, slot), f0);
-            }
+            fs.ok = 0;
+            fs.inst = -1;
             n = float3(0.0, 0.0, 1.0);
             ng = n;
             origin = float3(0.0);
             n_pick = float3(0.0);
             force_sss = 0;
-            g_pst.Store<PT_cl>(PST_A(cl, slot), (Closures)0);
+            cl = (Closures)0;
             ska = float4(0.0);
             skb = float3(0.0);
             epi4 = float4(0.0);
@@ -1024,7 +1028,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
             wk_sig = float4(1.0);
             wk_a4 = float4(0.0);
             epi_back = 0;
-            g_pst.Store<PT_wk>(PST_A(wk, slot), (WalkState)0);
+            wk = (WalkState)0;
             thin_hit = 0;  // this path hit is a thin-walled surface that did not pass the ray (reflect only)
             hair_skip = -1;  // FR8: the strand piece this path's rays leave (-1: none); they start on the fibre, t_min 0
             eps = RAY_EPS;  // FR8: how far new rays leave the hit surface (a fine field's own offset)
@@ -1057,14 +1061,6 @@ void film_main(uint3 tid: SV_DispatchThreadID)
             if (trace && tr_post == 0) break;  // every other ray runs in film_trace
 #endif
             n_st += int4(st == ST_PATH ? 1 : 0, st == ST_NEE ? 1 : 0, st == ST_SSS ? 1 : 0, st == ST_LAMB ? 1 : 0);
-            // M1f: the big per-vertex values (hit, shade, closures, walk) live in g_pst between steps, not in registers
-            // across the step loop (the shading kernel's register file was its bottleneck: 90-95% of film time)
-            Hit h = g_pst.Load<PT_h>(PST_A(h, slot));
-            FieldShade fs = g_pst.Load<PT_fs>(PST_A(fs, slot));
-            Closures cl = g_pst.Load<PT_cl>(PST_A(cl, slot));
-            WalkState wk = g_pst.Load<PT_wk>(PST_A(wk, slot));
-            for (int one = 0; one < 1; one++)  // (the step's `continue`s end here: its values are stored either way)
-            {
             Hit q = hit_none(rtmax);
             if (sh_post != 0)  // film_shadow traced this shadow ray: only whether it was blocked matters
             {
@@ -1886,11 +1882,6 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                 rshadow = 0;
                 trace = true;
             }
-            }
-            g_pst.Store<PT_h>(PST_A(h, slot), h);
-            g_pst.Store<PT_fs>(PST_A(fs, slot), fs);
-            g_pst.Store<PT_cl>(PST_A(cl, slot), cl);
-            g_pst.Store<PT_wk>(PST_A(wk, slot), wk);
         }
         if (alive && it < (fr.max_bounces + 2) * (SSS_MAX_STEPS + 8))
         {
@@ -1920,17 +1911,20 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                 g_pst.Store<PT_rtmin>(PST_A(rtmin, slot), rtmin);
                 g_pst.Store<PT_rtmax>(PST_A(rtmax, slot), rtmax);
                 g_pst.Store<PT_rshadow>(PST_A(rshadow, slot), rshadow);
+                g_pst.Store<PT_h>(PST_A(h, slot), h);
                 g_pst.Store<PT_ul>(PST_A(ul, slot), ul);
                 g_pst.Store<PT_ub>(PST_A(ub, slot), ub);
                 g_pst.Store<PT_x>(PST_A(x, slot), x);
                 g_pst.Store<PT_xs>(PST_A(xs, slot), xs);
                 g_pst.Store<PT_m>(PST_A(m, slot), m);
                 g_pst.Store<PT_albedo>(PST_A(albedo, slot), albedo);
+                g_pst.Store<PT_fs>(PST_A(fs, slot), fs);
                 g_pst.Store<PT_n>(PST_A(n, slot), n);
                 g_pst.Store<PT_ng>(PST_A(ng, slot), ng);
                 g_pst.Store<PT_origin>(PST_A(origin, slot), origin);
                 g_pst.Store<PT_n_pick>(PST_A(n_pick, slot), n_pick);
                 g_pst.Store<PT_force_sss>(PST_A(force_sss, slot), force_sss);
+                g_pst.Store<PT_cl>(PST_A(cl, slot), cl);
                 g_pst.Store<PT_ska>(PST_A(ska, slot), ska);
                 g_pst.Store<PT_skb>(PST_A(skb, slot), skb);
                 g_pst.Store<PT_epi4>(PST_A(epi4, slot), epi4);
@@ -1940,6 +1934,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                 g_pst.Store<PT_wk_sig>(PST_A(wk_sig, slot), wk_sig);
                 g_pst.Store<PT_wk_a4>(PST_A(wk_a4, slot), wk_a4);
                 g_pst.Store<PT_epi_back>(PST_A(epi_back, slot), epi_back);
+                g_pst.Store<PT_wk>(PST_A(wk, slot), wk);
                 g_pst.Store<PT_thin_hit>(PST_A(thin_hit, slot), thin_hit);
                 g_pst.Store<PT_hair_skip>(PST_A(hair_skip, slot), hair_skip);
                 g_pst.Store<PT_eps>(PST_A(eps, slot), eps);
