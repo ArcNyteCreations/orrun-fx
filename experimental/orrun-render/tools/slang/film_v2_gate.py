@@ -182,6 +182,19 @@ def log_picture(name: str, path: Path) -> None:
     print(f"PICTURE-END {name}", flush=True)
 
 
+def gpu_load(tag: str) -> None:
+    """Log the GPU's load and the other processes on it, so a run skewed by another job is visible."""
+    import subprocess  # noqa: PLC0415
+
+    for q in (["--query-gpu=name,utilization.gpu,memory.used,memory.total", "--format=csv,noheader"],
+              ["--query-compute-apps=pid,process_name,used_memory", "--format=csv,noheader"]):
+        try:
+            out = subprocess.run(["nvidia-smi", *q], capture_output=True, text=True, timeout=20).stdout.strip()
+        except (OSError, subprocess.SubprocessError) as e:
+            out = f"nvidia-smi unavailable: {e}"
+        print(f"GPULOAD {tag}: {out}", flush=True)
+
+
 def main() -> int:
     if not LOCAL:
         install()
@@ -189,6 +202,7 @@ def main() -> int:
     from orrunrender import metrics as M  # noqa: PLC0415
     from orrunrender.bench.field_reference import flip, to_srgb  # noqa: PLC0415
 
+    gpu_load("start")
     rows = []
     for name in os.environ.get("V2_SCENES", "head,hand,body").split(","):
         scene = make_scene(name)
@@ -227,6 +241,7 @@ def main() -> int:
             row["brightness_diff"] = round(M.mean_abs_rel(o["ref"], c["ref"]), 4)
             pics.append(c["ref"])
         print("GATE " + json.dumps(row), flush=True)
+        gpu_load(name)
         rows.append(row)
         M.write_png(OUT / f"v2_{name}.png", M.to_srgb8(np.concatenate(pics, axis=1)))
         log_picture(f"v2_{name}", OUT / f"v2_{name}.png")
