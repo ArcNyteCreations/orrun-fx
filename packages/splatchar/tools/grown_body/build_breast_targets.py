@@ -6,7 +6,8 @@ scaled by stature, and each of our points near the apex takes the inverse-distan
 points' moves, faded out by 16 cm from the apex and smoothed over the mesh. Our points share one topology for every
 member, so the moves apply to any member by vertex (``tissue.breast_form``).
 
-    python -I tools/grown_body/build_breast_targets.py /path/to/makehuman/makehuman/data src/splatchar/data/grown_body_breast.npz
+    python -I tools/grown_body/build_breast_targets.py MAKEHUMAN/makehuman/data \
+        src/splatchar/data/grown_body_breast.npz
 
 MakeHuman's assets (base mesh, targets) are CC0 since 2020 (makehumancommunity/makehuman, LICENSE.ASSETS.md).
 """
@@ -65,7 +66,8 @@ def apex(p: np.ndarray) -> list[np.ndarray]:
     h = float(np.ptp(p[:, 2]))
     out = []
     for sx in (1.0, -1.0):
-        k = (p[:, 2] > 0.66 * h) & (p[:, 2] < 0.80 * h) & (sx * p[:, 0] > 0.04 * h / 1.7) & (sx * p[:, 0] < 0.15 * h / 1.7)
+        x = sx * p[:, 0]
+        k = (p[:, 2] > 0.66 * h) & (p[:, 2] < 0.80 * h) & (x > 0.04 * h / 1.7) & (x < 0.15 * h / 1.7)
         i = np.nonzero(k)[0][np.argmin(p[k, 1])]
         out.append(p[i])
     return out
