@@ -20,6 +20,7 @@ import time
 from orrunfx.app.mpm_shot_gpu import LINE, ROOT, _apt, _wait
 
 DEFAULT = "0.01,12,24,48"
+COOK_MINUTES = 40  # the most the cook may take (the 4090 cooked 32 frames of 1 M particles in 18 min)
 
 
 def _emit(img, name: str) -> None:
@@ -81,7 +82,16 @@ def shot() -> int:
     _wait(app, 3.0)
     t0 = time.time()
     w.cook_to(max(frames_i))
-    _wait(app, 7200.0, lambda: w.cooking is None and w.last_cooked >= max(frames_i))  # (cooking clears between jobs)
+    last = max(frames_i)
+    for _ in range(COOK_MINUTES):  # a line a minute: a stuck cook shows in the log, and the cap ends it
+        _wait(app, 60.0, lambda: w.cooking is None and w.last_cooked >= last)
+        print(f"cooking: {w.last_cooked} / {last} after {time.time() - t0:.0f} s"
+              f"{'' if w.cooking is not None else ' (cook ended)'}", flush=True)
+        if w.last_cooked >= last:
+            break
+        if w.cooking is None:  # the cook stopped short (shots-1 stopped at 32 of 48): go on from there
+            w.cook_to(last)
+    frames_i = [f for f in frames_i if f <= w.last_cooked] or [w.last_cooked]  # (shoot what cooked)
     print(f"cooked to {w.last_cooked} in {time.time() - t0:.1f} s", flush=True)
     cam = w.viewport.camera
     for f in frames_i:
