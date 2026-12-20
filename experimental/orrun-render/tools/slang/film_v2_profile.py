@@ -37,6 +37,45 @@ def timed(scene, spp: int = 32, **attrs) -> dict:
             "dispatches": getattr(r, "wave_dispatches", None), "wave_steps": getattr(r, "_wave_steps", None)}
 
 
+def ray_probe(scene, rounds: int = 8, reps: int = 4) -> dict:
+    """The bare trace: wave_probe.slang's camera + bounce + shadow rays through scene_query, nothing shaded."""
+    import math  # noqa: PLC0415
+
+    import numpy as np  # noqa: PLC0415
+    import slangpy as spy  # noqa: PLC0415
+
+    from orrunrender.slang.film import BUF, DISPATCH_W, FilmRenderer  # noqa: PLC0415
+
+    r = FilmRenderer(scene)
+    k = r.dev.create_compute_kernel(r.link([r.dev.load_module("wave_probe.slang")], ["probe_main"]))
+    cam = scene.camera
+    pos, right, up, fwd = (np.asarray(v, np.float64) for v in cam.basis())
+    th = math.tan(math.radians(cam.fov_deg) / 2)
+    w, h = cam.width, cam.height
+    out = r.dev.create_buffer(usage=BUF, element_count=w * h, struct_size=4)
+    lt = np.array([-0.4, -0.5, 0.75]) / np.linalg.norm([-0.4, -0.5, 0.75])
+    frame = {"cam_pos": spy.float4(*pos, th), "cam_right": spy.float4(*right, 0.0),
+             "cam_up": spy.float4(*(up * h / w), 0.0), "cam_fwd": spy.float4(*fwd, 0.0),
+             "light": spy.float4(*lt, 0.0), "width": w, "height": h, "rounds": rounds, "seed": 1}
+
+    def run():
+        enc = r.dev.create_command_encoder()
+        with enc.begin_compute_pass() as pe:
+            cur = spy.ShaderCursor(pe.bind_pipeline(k.pipeline))
+            cur["R"] = r.res
+            cur["g_probe"] = frame
+            cur["g_probe_out"] = out
+            pe.dispatch([DISPATCH_W, (w * h + DISPATCH_W - 1) // DISPATCH_W, 1])
+        r.dev.wait_for_submit(r.dev.submit_command_buffer(enc.finish()))
+
+    run()
+    t0 = time.perf_counter()
+    for _ in range(reps):
+        run()
+    dt = time.perf_counter() - t0
+    return {"mrays_per_s_max": round(w * h * rounds * 3 * reps / dt / 1e6, 1), "seconds": round(dt, 3)}
+
+
 def main() -> int:
     if os.environ.get("V2_LOCAL") != "1":
         G.WITH_CYCLES = False
@@ -44,6 +83,8 @@ def main() -> int:
     rows = []
     for name in os.environ.get("V2_SCENES", "head,body").split(","):
         base = G.make_scene(name)
+        row = {"scene": name, "case": "ray_probe", **ray_probe(base)}
+        print("PROFILE " + json.dumps(row), flush=True)
         cases = {"full": (base, {}), "no_guide": (base, {"guiding": False})}
         s = G.make_scene(name)
         for m in s.materials:
