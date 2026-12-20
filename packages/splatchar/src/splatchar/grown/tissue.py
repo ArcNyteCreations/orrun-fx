@@ -438,6 +438,8 @@ def mesh_volume(points: np.ndarray, faces: np.ndarray) -> float:
     return abs(float(np.einsum("ij,ij->i", a, np.cross(b, c)).sum()) / 6.0)
 
 
+RIBCAGE_KEYS = ("chestbreadth", "chestdepth")
+IDENTITY_STEPS = 4  # regression steps: the ribcage converges to within about 0.4 SD
 IDENTITY_BOUND = 3.0  # identity coefficients stay inside the scan space's well-sampled range
 
 
@@ -465,9 +467,16 @@ def member_identity(gs, sex: float | None = None) -> np.ndarray:
     names = G.measure_names()
     _mean, sd = G.mean_sd(s)
     scale = np.array([sd[names.index(k)] for k in keys])
-    miss = (_anchor_miss(gs, s, c, keys) - _average_miss(s)) / scale
+    # The girths keep the anchor's own miss (the tissue layer corrects them), but no layer after this one reaches
+    # the ribcage: a woman's chest breadth and depth are driven to her own (the woman's anchor was +2.3 SD broad;
+    # the man's anchor keeps its own, which his gates were fitted on).
+    free = np.array([k in RIBCAGE_KEYS for k in keys])
+    avg = np.where(free, s, 1.0) * _average_miss(s)
     reg = (1.0 - s) * d["reg_woman"].astype(np.float64) + s * d["reg_man"].astype(np.float64)
-    return np.clip(c + reg @ miss, -IDENTITY_BOUND, IDENTITY_BOUND)
+    for _ in range(IDENTITY_STEPS):
+        miss = (_anchor_miss(gs, s, c, keys) - avg) / scale
+        c = np.clip(c + reg @ miss, -IDENTITY_BOUND, IDENTITY_BOUND)
+    return c
 
 
 def _anchor_miss(gs, s: float, c: np.ndarray, keys: list[str]) -> np.ndarray:
