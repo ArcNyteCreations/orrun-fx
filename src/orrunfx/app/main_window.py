@@ -3819,8 +3819,7 @@ class MainWindow(QMainWindow):
         saved = self._workspace_states.get(name)
         if stage:  # the workspace's verb opens its drawers; its own panels (no drawer) open beside the shot
             verb = next((v for v in STAGE_VERBS if v.workspace == name), None)
-            lens = ["Lens"] if "Lens" in getattr(self, "stage_open", []) else []  # the Lens follows the selection
-            self.stage_open = (list(verb.drawers) if verb is not None else []) + lens
+            self.stage_open = self._switch_bench(verb)  # the verb's bench: its pinned frame and its drawers
             self._stage_panels(name)
         elif saved is None or not self.restoreState(saved, LAYOUT_VERSION):
             base = getattr(self, "_base_state", None)
@@ -5275,7 +5274,8 @@ class MainWindow(QMainWindow):
         if self.stage is None or picked == getattr(self, "_lens_for", None):
             return
         self._lens_for = picked
-        if not picked and "Lens" in self.stage_open and not getattr(self, "_lens_pinned", False):
+        if (not picked and "Lens" in self.stage_open and not getattr(self, "_lens_pinned", False)
+                and "Lens" not in self.stage.pinned_names()):  # a Lens in the pinned frame stays
             self._set_drawer("Lens", False)
 
     def _stage_compact(self) -> bool:
@@ -7063,7 +7063,8 @@ class MainWindow(QMainWindow):
 
     def _stage_dock(self, name: str):
         return {"Find": self.outliner_dock, "Lens": self.params_dock, "Graph": self.node_dock,
-                "Pattern": self.pattern_dock, "Map": self.map_dock}.get(name)
+                "Pattern": self.pattern_dock, "Map": self.map_dock, "Spreadsheet": self.spreadsheet_dock,
+                "Curves": self.curves_dock, "Agent": self.agent_dock}.get(name)
 
     def _enter_stage(self) -> None:
         if self.maximized is not None:
@@ -7087,7 +7088,11 @@ class MainWindow(QMainWindow):
             self.stage.cancel_btn.clicked.connect(self.cancel_cook)
             self.stage.on_scrub = self.slider.setValue  # the bottom arm's mini ruler
             self.stage.on_view_lift = self._stage_lift  # the shot moves up while the timeline drawer is open
-            self.viewport.lift_now = self.stage.lift_px  # framing while it is open lifts by what it covers now
+            self.viewport.lift_now = self.stage.view_shift_px  # framing while it is open lifts by what it covers now
+            self.viewport.frame_room = self.stage.shot_size  # a pinned frame: framing fits what the shot keeps
+            self.stage.on_bench = self._bench_changed
+            self.stage.on_pin_state = self._bench_pin_state
+            self.stage.on_tab = self._bench_tab
             self.stage.on_view_mode = self.set_shading  # the right leg: the view modes
             self.stage.on_heat = lambda: self.heat_menu().popup(QCursor.pos())  # Heatmap's scale: pick the quantity
             from . import view_modes as VM
@@ -7227,9 +7232,23 @@ class MainWindow(QMainWindow):
             return
         is_open = name in self.stage_open
         on = (not is_open) if on is None else on
+        held = self.stage.pinned_names()
+        if name in held:  # a panel in the pinned frame: open shows its tab, close takes it out of the frame
+            if on:
+                if name not in self.stage_open:
+                    self.stage_open.append(name)
+                group = next((i for i, g in enumerate(self.stage.bench.groups)
+                              if name in [self.stage.drawer_of(n) for n in g]), None)
+                if group is not None and self.stage.drawer_of(self.stage.bench.active[group]) != name:
+                    self.stage.show_tab(group, next(n for n in self.stage.bench.groups[group]
+                                                     if self.stage.drawer_of(n) == name))
+            elif is_open:
+                self.stage.drop_pinned(name)
+            self._stage_apply()
+            return
         if on and not is_open:
-            for other in list(self.stage_open):  # one drawer per side
-                if STAGE_DRAWERS[other][0] == STAGE_DRAWERS[name][0]:
+            for other in list(self.stage_open):  # one floating drawer per side (the pinned frame is not a side)
+                if STAGE_DRAWERS[other][0] == STAGE_DRAWERS[name][0] and other not in held:
                     self.stage_open.remove(other)
             self.stage_open.append(name)
         elif not on and is_open:
@@ -7285,8 +7304,11 @@ class MainWindow(QMainWindow):
         shading = self.viewport.shading
         if verb.workspace != self.workspace:
             self.set_workspace(verb.workspace)
-        # a verb opens its tools; the Lens follows the selection, not the verb, so it stays as it was
-        self.stage_open = list(verb.drawers) + (["Lens"] if keep_lens else [])
+        # a verb opens its bench (its pinned frame, or its tools as floating drawers); the Lens follows the
+        # selection, not the verb, so a floating Lens stays as it was
+        del keep_lens
+        if getattr(self, "_bench_verb", None) != name:
+            self.stage_open = self._switch_bench(verb)
         self._stage_apply()
         # say what the verb changed, so nothing vanishes unseen (judges 12-13, Vael: Render closed the Lens
         # and switched the shading with no word)
@@ -7298,6 +7320,99 @@ class MainWindow(QMainWindow):
             said.append(f"{self.viewport.shading.capitalize()} shading")
         if said and before:  # the first verb of a session opens drawers into an empty frame: nothing vanished
             self.notice(f"{name}: " + " · ".join(said), 5000)
+
+    # -- benches (Stage with benches, bible v3): each verb remembers its pinned frame -----------------------
+    def _bench_for(self, verb: str):
+        from .stage.bench import Bench, default_bench
+
+        benches = self.__dict__.setdefault("benches", {})
+        if verb not in benches:
+            saved = self.settings.value(f"stage/bench/{verb}") if self.settings is not None else None
+            b = Bench.from_json(str(saved)) if saved else None
+            benches[verb] = b if b is not None else default_bench(verb)
+        return benches[verb]
+
+    def _switch_bench(self, verb) -> list[str]:
+        """Put the verb's bench up; returns the drawers it opens: the pinned frame's panels (or, with nothing
+        pinned, the verb's own drawers), plus a Lens that was open (it follows the selection, not the verb).
+        Selection, frame, camera and undo are left alone."""
+        st = self.stage
+        lens = ["Lens"] if "Lens" in getattr(self, "stage_open", []) else []
+        if st is None or verb is None:
+            return lens
+        self._bench_verb = verb.name
+        b = self._bench_for(verb.name)
+        st.bench = b
+        st.full = set()  # a Graph full view belongs to the bench it was opened on
+        if hasattr(self, "node_view") and self.node_view.full_view:
+            self.node_view.drawer = True
+            self.node_view.set_full_view(False)
+            if hasattr(self, "graph_full_btn"):
+                self.graph_full_btn.setText("Full view")
+        from .stage.bench import can_pin
+
+        if b.edge and can_pin(st.host.width()):
+            pinned = [st.drawer_of(n) for n in b.pinned()]
+        elif b.edge:  # too narrow to pin: each group's shown panel floats, one per side, as the drawers of today
+            sides: set[str] = set()
+            pinned = []
+            for a in b.active:
+                n = st.drawer_of(a)
+                if n in STAGE_DRAWERS and STAGE_DRAWERS[n][0] not in sides:
+                    sides.add(STAGE_DRAWERS[n][0])
+                    pinned.append(n)
+        else:
+            pinned = []
+        opened = pinned + (list(b.floating) if b.edge else list(verb.drawers))
+        if pinned and "Lens" in lens and "Lens" not in pinned:
+            lens = []  # the frame shows the Lens's tab, or the bench has none: a floating one would sit on it
+        self._bench_prev = set(pinned)
+        self._bench_pinning = st.pin_lay() is not None
+        return [n for n in dict.fromkeys(opened + lens) if n in STAGE_DRAWERS]
+
+    def _bench_pin_state(self, pinning: bool) -> None:
+        """The window crossed the pinning width (1600 px): the bench's panels move between the frame and the
+        floating drawers."""
+        if self.stage is None or getattr(self, "_bench_pinning", None) == pinning:
+            return
+        verb = next((v for v in STAGE_VERBS if v.name == getattr(self, "_bench_verb", None)), None)
+        if verb is None:
+            return
+        keep = [n for n in self.stage_open if n not in getattr(self, "_bench_prev", set())]
+        self.stage_open = list(dict.fromkeys(self._switch_bench(verb) + keep))
+        QTimer.singleShot(0, self, self._stage_apply)  # not inside the frame's own placing
+
+    def _bench_changed(self, b) -> None:
+        """The user pinned, floated, closed, resized or picked a tab: remember it for this verb (and next time)."""
+        st = self.stage
+        verb = getattr(self, "_bench_verb", None)
+        if st is None:
+            return
+        if verb is not None:
+            self.__dict__.setdefault("benches", {})[verb] = b
+            if self.settings is not None:
+                self.settings.setValue(f"stage/bench/{verb}", b.to_json())
+        pinned = {st.drawer_of(n) for n in b.pinned()} if b.edge else set()
+        prev = getattr(self, "_bench_prev", set())
+        keep = [n for n in self.stage_open if n in pinned or n in b.floating or n not in prev]
+        self.stage_open = list(dict.fromkeys(keep + sorted(pinned - set(keep))))
+        self._bench_prev = pinned
+        self._bench_pinning = st.pin_lay() is not None
+        if not hasattr(self, "_bench_applying"):
+            self._bench_applying = True
+            try:
+                self._stage_apply()
+            finally:
+                del self._bench_applying
+
+    def _bench_tab(self, name: str) -> None:
+        """A pinned tab was picked: Find is the Lens card's Scene page, Lens its settings."""
+        if name == "Find" and self.prop_tab != "find":
+            self.show_props("find")
+        elif name == "Lens" and self.prop_tab == "find":
+            self.prop_tab = "object"
+            self.prop_tabs["object"].setChecked(True)
+            self.show_props("object")
 
     def _open_selection(self) -> None:
         self.toggle_drawer("Lens", True)

@@ -169,7 +169,8 @@ def test_drawers_are_glass_slots_on_fixed_sides_one_per_side(stage, app):
             break
         QTest.qWait(50)
     assert not d["Graph"].isVisible()
-    assert set(DRAWERS) == {"Find", "Pattern", "Lens", "Timeline", "Graph", "Map"}  # Map: the scene map (its button is on the bottom arm)
+    # Map: the scene map (its button is on the bottom arm); Spreadsheet, Curves, Agent: tabs of a pinned frame (benches)
+    assert set(DRAWERS) == {"Find", "Pattern", "Lens", "Timeline", "Graph", "Map", "Spreadsheet", "Curves", "Agent"}
 
 
 def test_frame_parts_never_move_when_the_selection_changes(stage, app):
@@ -398,9 +399,13 @@ def test_window_menu_opens_a_drawer_panel_as_its_drawer(stage, app):
     app.processEvents()
     app.processEvents()
     assert "Lens" in w.stage_open and w.prop_tab == "find" and not w.outliner_dock.isVisible()
-    w.spreadsheet_dock.toggleViewAction().trigger()
+    w.spreadsheet_dock.toggleViewAction().trigger()  # benches: the Spreadsheet is a drawer now (a tab when pinned)
     app.processEvents()
-    assert w.spreadsheet_dock.isVisible()
+    app.processEvents()
+    assert "Spreadsheet" in w.stage_open and not w.spreadsheet_dock.isVisible()
+    w.log_dock.toggleViewAction().trigger()
+    app.processEvents()
+    assert w.log_dock.isVisible()
 
 
 def test_chip_names_a_selected_node(stage, app):
