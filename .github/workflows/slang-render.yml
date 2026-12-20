@@ -6,14 +6,8 @@
 name: slang-render
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - experimental/orrun-render/src/orrunrender/slang/**
-      - experimental/orrun-render/src/orrunrender/*.py  # the host helpers the Slang renderer imports
-      - experimental/orrun-render/tools/slang/**
-      - experimental/orrun-render/src/orrunrender/bench/ntc_bench.py  # the neural texture tier's gate store
-      - .github/workflows/slang-render.yml
+  # main is checked once a night, not after every merge: the Qt section opens a window on the PC's screen and a run
+  # holds Obelisk for up to 2 h (owner 2026-12-20). PRs with the gpu label and hand dispatches run as before.
   pull_request:  # same-repo PRs with the gpu label only (self-hosted runner, one 4090), see the pick job's if
     types: [labeled, synchronize, opened, reopened]
     paths:
@@ -24,6 +18,7 @@ on:
       - .github/workflows/slang-render.yml
   schedule:
     - cron: "0 2 * * 0"  # weekly, Sundays 02:00 UTC: FR7 regression check on Obelisk (only=fr7; not an rc.1 blocker since Dec 18)
+    - cron: "0 11 * * *"  # nightly, 11:00 UTC (03:00 on the PC): the default sections on main's head, on Obelisk
   workflow_dispatch:
     inputs:
       only:
@@ -70,7 +65,7 @@ concurrency:
 env:
   RUNNER_LABEL: runpod-${{ github.run_id }}-${{ github.run_attempt }}
   # the weekly scheduled run is the FR7 gate alone (bench.py --only fr7) on Obelisk: Cycles + Mitsuba references, ~1 h
-  FR7: ${{ github.event_name == 'schedule' || contains(inputs.only, 'fr7') }}
+  FR7: ${{ github.event.schedule == '0 2 * * 0' || contains(inputs.only, 'fr7') }}
   APP: ${{ inputs.app == true }}  # cmd runs: the whole app installed too
 
 jobs:
@@ -256,7 +251,7 @@ jobs:
         timeout-minutes: ${{ env.FR7 == 'true' && 135 || 120 }}  # FR7: parts run under their own budgets (fr7.BUDGET_S, ~115 min in all)
         working-directory: experimental/orrun-render/tools/slang
         env:
-          ONLY: ${{ github.event_name == 'schedule' && 'fr7' || inputs.only || 'flip,film,speed,compile,qt,host,app,ntc' }}  # typed values reach scripts as env only
+          ONLY: ${{ github.event.schedule == '0 2 * * 0' && 'fr7' || inputs.only || 'flip,film,speed,compile,qt,host,app,ntc' }}  # typed values reach scripts as env only
           # Linux: flip_evaluator's bundled libgomp and the NVIDIA Vulkan driver both need glibc's optional static TLS
           # (512 B by default); whichever loads second fails ("cannot allocate memory in static TLS block" or
           # "Failed to create Vulkan instance"). Ignored on Windows.
@@ -299,7 +294,7 @@ jobs:
         if: always()
         run: echo "REPORT_JSON $(tr -d '\n' < "$GITHUB_WORKSPACE/slang-out/report.json")" || true
       - name: FR1 + FR6 film + neural texture gates (Vulkan)
-        if: ${{ !inputs.only && inputs.cmd == '' && github.event_name != 'schedule' }}
+        if: ${{ !inputs.only && inputs.cmd == '' && github.event.schedule != '0 2 * * 0' }}
         run: '"$VPY" experimental/orrun-render/tools/slang/gate.py "$GITHUB_WORKSPACE/slang-out/report.json"'
       - name: FR7 hero + finger gates (orrunrender.bench.fr7)
         if: ${{ env.FR7 == 'true' && inputs.cmd == '' }}
@@ -320,7 +315,7 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}  # a PR run checks out its merge commit, which the PR never shows
           # only the full gate run is "slang-render"; a thread's own script or a few sections say so
-          CHECK: ${{ inputs.cmd != '' && 'slang-render (thread check)' || github.event_name == 'schedule' && 'slang-render (fr7)' || inputs.only != '' && format('slang-render ({0})', inputs.only) || 'slang-render' }}
+          CHECK: ${{ inputs.cmd != '' && 'slang-render (thread check)' || github.event.schedule == '0 2 * * 0' && 'slang-render (fr7)' || inputs.only != '' && format('slang-render ({0})', inputs.only) || 'slang-render' }}
         run: |
           # a Linux pod skips the Windows-only parts (Qt surface, D3D12, frozen app): say so, it is not the full gate
           if [ "$RUNNER_OS" = "Linux" ] && [ "$CHECK" = "slang-render" ]; then CHECK="slang-render (Linux pod, no Windows parts)"; fi
@@ -330,7 +325,7 @@ jobs:
   # with the owner's blind A/B page (orrunrender.bench.fr7_ab) beside them.
   publish:
     needs: measure
-    if: ${{ !cancelled() && needs.measure.result != 'skipped' && (github.event_name == 'schedule' || contains(inputs.only, 'fr7')) }}
+    if: ${{ !cancelled() && needs.measure.result != 'skipped' && (github.event.schedule == '0 2 * * 0' || contains(inputs.only, 'fr7')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 10  # download and upload a few MB
     permissions:

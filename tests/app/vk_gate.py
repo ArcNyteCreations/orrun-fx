@@ -370,6 +370,15 @@ def native_check(app, win, pump) -> dict:
         hit = u.WindowFromPoint(wintypes.POINT(round(c.x() * dpr), round(c.y() * dpr))) or 0
         ok_hits = {int(scr.winId())} | {int(w.winId()) for w in scr.findChildren(QWidget) if w.internalWinId()}
         rep["start_screen_on_top"] = hit in ok_hits
+        if not rep["start_screen_on_top"]:  # name what is on top instead (Qt widget, else the window class)
+            from PySide6.QtWidgets import QApplication
+
+            owner = [f"{type(w).__name__}:{w.objectName()}" for w in QApplication.allWidgets()
+                     if w.internalWinId() and int(w.internalWinId()) == int(hit or 0)]
+            buf = ctypes.create_unicode_buffer(256)
+            if hit:
+                u.GetClassNameW(wintypes.HWND(hit), buf, 256)
+            rep["on_top_instead"] = {"hwnd": int(hit or 0), "class": buf.value, "widget": owner}
     else:
         rep["start_screen_on_top"] = bool(scr.internalWinId())
     rep["stray_with_start_screen"] = [f"{type(w).__name__}:{w.objectName()}" for w in stray_native_windows(vp)]
