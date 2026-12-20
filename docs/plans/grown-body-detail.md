@@ -102,3 +102,25 @@ Pose-dependent wrinkles (P4), pores (the skin model has them), the friend's scan
   four members after the fix.
 - Comparison sheets now always include the base skinny-waist woman with no detail layer (owner ask).
 - "Webbed fingers" in the front view: A-pose hand seen edge-on, fingers stack; separate from above. No hand work (rule).
+
+## STOPPED 2026-12-20 09:36 UTC: owner called a hard pivot
+
+Owner: "The bodies your making all read dwarf or lumpy clay." He is not confident in the grown approach (averaged
+real-scan base + fat/tissue layers + blended-in detail) reaching the detail of real 3D scans or artist sculpts.
+
+What was tried in this phase and what it showed:
+- CT-measured bone depths (20 TotalSegmentator CTs) and real Z-Anatomy bones and muscles placed inside the body:
+  accurate, but as skin relief it either reads bony and lumpy (3 mm) or does nothing visible (1 mm cap).
+- Tissue-layer lumps (arms, belly) came from the existing fat/muscle move; smoothing fixed the lumps, not the look.
+- Detail transfer from an artist's high-res sculpt (private, never in the repo): registered our woman onto it
+  (0.04 mm median), took its 2 mm-4 cm and 2 mm-8 cm bands. Definition improved (spine groove, abs, collarbones) but
+  the body still read soft and plain: the gap is the overall FORM (proportions, waist, glutes, shoulders, face) from
+  the averaged MHR base, not fine detail.
+- Conclusion: an averaged scan shape space plus grown layers gives a statistically plausible but bland, soft body.
+  Detail layers on top can't fix form.
+
+Reusable pieces: the CT depth tool + fit (tools/grown_body/ct_bone_depth.py, bone_relief/ct_depth_fit.json), real
+bone and muscle surfaces fitted inside a body (bone_relief/), the tissue-move smoothing (tissue.TISSUE_MOVE_SMOOTH),
+and the sculpt registration method (articulated pre-pose from skeleton chain weights, then membrane non-rigid fit,
+point-to-plane, coarse-to-fine; scripts were scratch, method recorded here). Fitted bones and muscles are still
+useful for posing (joints that don't fold).
