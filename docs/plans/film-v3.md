@@ -57,3 +57,14 @@ vMF sample of its incident light). Their Fig. 7: with uniform light on a dense m
 normal (what film does now) is best (relMSE 0.0141 vs BONO 0.0158 / BILL 0.0193); gains come with backlight and
 thin translucent parts (backlit relMSE 0.035 PoE vs 0.031-0.035). Studio-lit skin is the PoE case: no gate gain
 expected, so not built in this phase. Worth it later for backlit ears and fingers.
+
+## Verify (fresh subagent, 2026-12-20 ~22:10 UTC)
+
+Read-only review of the diff against main and this plan: the slimmed WalkState computes the same numbers with the
+same random stream (draw order and count unchanged; the channel pdf sss_advance rebuilds equals the one sss_prepare
+sampled, since thr and alpha do not change between them); FEAT_SKIN cannot be 0 while a material has biophysical
+skin (field skin tiles only refine materials that have it; renderers without FEAT defines fall back to 1); the
+back-walk's wk.sigma_t equals the old copy. No bugs, no rule issues; nits fixed or noted (a stray blank line; the
+probe tool does nothing without probe files). Picture check: the final gate (50680401215) reproduces film v2's
+noise constants exactly (0.65975 / 0.4145 / 0.33218) and its brightness vs Cycles (0.0019 / 0.0018 / 0.0016), and
+lavapipe max diff was 0 for each kept change. Acceptance (>= 1.0x Cycles) is NOT met: 0.78 / 0.70 / 0.59x.

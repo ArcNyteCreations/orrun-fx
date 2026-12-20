@@ -395,7 +395,6 @@ float4 hair_pigment4(float4 lam, float a, float k) { return a * pow(lam / 560.0,
 #define FILM_SER 0
 #endif
 
-
 #if !FILM_SER  // (ReorderThread is ray-generation only: no compute entry may reach it)
 [shader("compute")]
 [numthreads(64, 1, 1)]
