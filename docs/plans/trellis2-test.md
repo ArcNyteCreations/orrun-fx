@@ -10,7 +10,7 @@ Generate one body from a photo of a consenting adult with TRELLIS.2 (microsoft/T
 
 ## Scope
 
-1. Install path on Obelisk (Windows). Upstream is Linux-only and builds CUDA extensions; the Windows fork
+1. Install path on Obelisk (Windows), installed by hand into `%USERPROFILE%\trellis2-test` (2026-12-20). Upstream is Linux-only and builds CUDA extensions; the Windows fork
    IgorAherne/TRELLIS.2-stableprojectorz (MIT, Python 3.11, torch 2.8 cu128, prebuilt wheels) is the pick.
    Runs in its own folder on the PC (`%USERPROFILE%\trellis2-test`). It is a test of generated base meshes, not
    part of the app design, so it is NOT a component (no components.toml entry; owner 2026-12-20 10:34 UTC).

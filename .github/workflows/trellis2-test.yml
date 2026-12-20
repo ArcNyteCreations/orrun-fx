@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       photo:
-        description: Photo path on Obelisk (a consenting adult, full body, plain background); empty = only install and download
+        description: Photo path on Obelisk (a consenting adult, full body, plain background); empty = only check the install
         default: ""
       seed:
         description: Sampler seed
@@ -26,18 +26,12 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - name: Install the fork (own folder on the PC, cached after the first run; not part of Orrun FX)
+      # The fork (pinned e725261, its own Python 3.11 venv; its wheels are cp311 only) and its models were
+      # installed on Obelisk by hand into %USERPROFILE%\trellis2-test on 2026-12-20; this workflow only uses them.
+      - name: Check the install
         shell: pwsh
         run: |
-          $root = "$env:USERPROFILE\trellis2-test"
-          if (-not (Test-Path "$root\src")) {
-            git clone https://github.com/IgorAherne/TRELLIS.2-stableprojectorz "$root\src"
-          }
-          git -C "$root\src" checkout e7252619396546b93bf1a3e1f9f0406218e195a6
-          if (-not (Test-Path "$root\venv")) { uv venv --python 3.11 "$root\venv" }
-          Push-Location "$root\src"
-          & "$root\venv\Scripts\python.exe" install.py   # torch 2.8 cu128, wheels, models (about 25 GB first time)
-          Pop-Location
+          if (-not (Test-Path "$env:USERPROFILE\trellis2-test\venv\Scripts\python.exe")) { throw "trellis2-test is not installed on this PC" }
       - name: Generate the body
         if: inputs.photo != ''
         shell: pwsh
