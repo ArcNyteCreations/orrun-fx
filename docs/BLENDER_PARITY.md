@@ -32,7 +32,8 @@ the verb as "not ready yet" (Sculpt, Rig, Paint, Light in `stage/window.py`), th
 | Partial | Some of it works, or it works for some object kinds only. The note says what is missing. |
 | Missing | Nothing found. The note names the Orrun FX home. |
 | Different | Orrun FX does the same job with another concept (fields, bricks, nodes). Not a gap. |
-| Field needed | A polygon-only feature in Blender. Owner rule (2026-12-20): every polygon-only feature needs a unified-field equivalent, so it is a gap to build, never "not planned". The note proposes the field form. |
+| Field needed | A polygon-only feature in Blender that does a real job (not a repair). Owner rule (2026-12-20): it needs a unified-field equivalent, so it is a gap to build. The note proposes the field form. |
+| Not needed | Exists in Blender only to repair polygon problems (normals, splits, cleanup). Owner 2026-12-20: we do not copy these; fields get their own health tools instead (section 7). |
 | Not planned | Out of scope, with the reason. |
 | Undecided | Might be out of scope. The owner has not said, so this page does not guess. |
 | Unverified | Could not confirm either way from the repo. Needs a check in the running app. |
@@ -131,7 +132,7 @@ garment, gas_source and so on) has its own parameters (`SPECS`, `SCENE_SPECS`). 
 | Mesh: shape keys | Missing | No blend shapes on objects. Characters have sliders and muscle keys. Home: Data tray (Animate bench). |
 | Mesh: UV maps | Partial | UVs are made by Field Quad Remesh (F6). No UV editing. Home: Data tray, UV panel pinned (see 4.5). |
 | Mesh: colour attributes | Different | Paint layers on bricks. |
-| Mesh: attributes, face maps, normals | Partial | Geometry attributes and Spreadsheet exist. Custom normals: Field needed (a normal-offset layer on bricks that bends shading without moving the surface). |
+| Mesh: attributes, face maps, normals | Partial | Geometry attributes and Spreadsheet exist. Custom normals: Not needed (a polygon shading repair; field normals are exact). |
 | Mesh: remesh, texture space | Different / Field needed | Field to Mesh and Quad Remesh. Texture space: Field needed (see Viewport Display). |
 | Curve and surface (NURBS, Bezier, poly) | Missing | Field Curve makes tubes along lines. No curve objects with handles. Home: Model bench, Data tray. |
 | Curve geometry (extrude, bevel, taper, fill) | Partial | Field Profile extrudes or revolves an outline. |
@@ -177,7 +178,7 @@ list, so an artist can add "Mirror" to an object without opening the Graph.
 | Decimate | Different | Field to Mesh target face count, Quad Remesh. |
 | Displace | Partial | Field Surface Pattern, Offset, sculpt stamps. No texture-driven displace node. |
 | Dynamic Paint | Missing | |
-| Edge Split | Field needed | Hard shading breaks on fields: crease lines from edge cells (`find_edges`) that stop normal smoothing across them, by angle or marked edges. |
+| Edge Split | Not needed | Repairs smoothed polygon shading. A field's hard edges are in its shape. |
 | Explode | Partial | Fracture and breakable objects (`DESTRUCTION.md`). |
 | Fluid | Have | Fluid, liquid, gas and MPM solvers. |
 | Hook | Missing | |
@@ -192,7 +193,7 @@ list, so an artist can add "Mirror" to an object without opening the Graph.
 | Mirror | Have | Field Mirror, sculpt mirror. |
 | Multiresolution | Different | Brick resolution. Sculpt works on bricks. |
 | Geometry Nodes | Have | Graph, zones, attributes, scatter. Bundles and closures are "Add" in `FEATURE_PARITY.md`. |
-| Normal Edit | Field needed | A normal-offset brick layer driven by a target point or direction, for shading only. |
+| Normal Edit | Not needed | Polygon shading repair. |
 | Ocean | Missing | Oceans are listed in `FEATURE_PARITY.md` section 6. Home: Terrain bench. |
 | Particle Instance | Partial | Copy to Points. |
 | Particle System | Partial | Particle nodes (`Step Particles`, source, attract, collide, kill). |
@@ -214,7 +215,7 @@ list, so an artist can add "Mirror" to an object without opening the Graph.
 | Warp | Missing | |
 | Wave | Missing | |
 | Vertex Weight Edit, Mix, Proximity | Partial | Rig weight tools (`rig_weights`, `rig_weight_probe`). |
-| Weighted Normal | Field needed | Flat-face shading control on hard-surface fields: snap shading normals to the largest nearby planar part. |
+| Weighted Normal | Not needed | Polygon shading repair. |
 | Weld | Partial | Merge By Distance in Edit mode; Glue node. |
 | Wireframe | Missing | Could be a Field Shell with Surface Pattern. |
 | Grease Pencil modifiers (31 types: Armature, Array, Build, Color, Dash, Envelope, Hook, Lattice, Length, Lineart, Mirror, Multiply, Noise, Offset, Opacity, Outline, Shrinkwrap, Simplify, Smooth, Subdivide, Texture, Thickness, Time, Tint, Weight Angle, Weight Proximity) | Undecided | Depends on Grease Pencil. |
@@ -384,7 +385,7 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 | Rip, Bridge, Merge, Dissolve, Crease | Have | V, Ctrl+E 1, M, Ctrl+X, Shift+E. |
 | Fill, grid fill, delete | Have | F, X. |
 | Select: all, none, invert, random, linked, loops, rings, similar, checker | Unverified | `field_select` has selection ops. List not compared. |
-| Mesh cleanup (merge by distance, recalculate normals, separate, join) | Partial | Merge by distance Have. Separate and join: Field needed (split a field by part or region into objects, and join fields into one store). Recalculate normals has no field meaning (field normals are exact). |
+| Mesh cleanup (merge by distance, recalculate normals, separate, join) | Partial | Merge by distance Have. Separate and join: Field needed (split a field by part or region into objects, and join fields into one store). Recalculate normals and other mesh cleanup: Not needed (field health tools instead, section 7). |
 
 ### 4.4 Sculpt tools
 
@@ -559,8 +560,8 @@ Each row of the tables in sections 2 to 4 counts once. Rows group related Blende
 stand for several settings. Counts are a guide to where the gaps are, not a feature total. 315 rows in all.
 
 The counts were taken before the owner's rule on polygon-only features (2026-12-20): ten rows were then
-re-tagged "Field needed" (texture space, custom normals, Edge Split, Normal Edit, Weighted Normal, separate/join,
-region mesh operations, surface-point parenting). Treat them as Missing.
+re-tagged: "Field needed" (texture space, separate/join, region mesh operations, surface-point parenting; treat as
+Missing) or "Not needed" (custom normals, Edge Split, Normal Edit, Weighted Normal, mesh cleanup: polygon repairs).
 
 | Area | Have | Partial | Missing | Different | Not planned | Undecided | Unverified |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -619,3 +620,24 @@ Reading the counts:
   migration, so it should come with an old scene in `tests/data/scenes/` (`SCENE_FORMAT.md`).
 - Keep this page in step with `FEATURE_PARITY.md`. If a row here is Have and that page says Add, fix whichever is wrong.
 - Mockups of the trays should go through the judges before any code, as for the other Stage panels.
+
+## 7. Field health: examine and fix unified fields
+
+Owner 2026-12-20: we do not need Blender's polygon repair tools, but we do need tools to examine and fix fields.
+Blender has nothing to copy here; this is the list to build. Home: a HEALTH tray in the Lens (per object) plus a
+Health view mode on the right leg (the whole shot), each finding clickable to frame it.
+
+| Check | What it finds | Fix |
+| --- | --- | --- |
+| Distance health | Bricks where the stored distance is not a true distance (gradient length far from 1, the Lipschitz bound broken), which makes rays overshoot or stall | Re-distance (redistance pass on the bricks it reaches), one undo step |
+| Holes and leaks | Surfaces that do not close (sign flips with no surface, open shells from imports or scans) | Close (fill by winding number), or mark as a shell on purpose |
+| Thin walls | Parts thinner than the finest brick cell, which flicker or vanish at a distance | Thicken to N cells, or raise that region's brick level |
+| Brick seams | Steps in distance or colour across brick and level borders | Re-blend the border cells |
+| Overlaps and stray bits | Parts inside each other where a union was meant, and small floating islands | Union / delete islands below a size |
+| Resolution budget | Where detail is finer than the bricks can hold, or bricks are finer than anything in them | Coarsen or refine by region |
+| Paint and material gaps | Paint layers that miss surface cells, parts with no material | Bleed paint, assign default |
+| Sim readiness | Fields a solver cannot use as-is (no inside, too thin for cloth collision, unbounded) | Says which and offers the fix above |
+
+Each check is a command (so agents can run it), a picture (the Health view colours the problem cells), and a
+number with a pass limit (so gates can use it).
+
