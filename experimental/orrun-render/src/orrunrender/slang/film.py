@@ -770,6 +770,7 @@ class FilmRenderer(SlangRenderer):
             if self.trace_kernel else None
         self._v1_kernel = self.dev.create_compute_kernel(self.link([mod], ["film_v1"])) if self.v1 else None
         self._rg = None
+        self._rt_prog = (mod, prog)
         if self.v1 and self.film_rt:  # the v1 kernel as a ray-generation shader (2: with Shader Execution Reordering)
             rmod = self.dev.load_module_from_source(name + f"_rg{self.film_rt}",
                                                     src + f"#define FILM_SER {int(self.film_rt == 2)}\n"
@@ -1034,6 +1035,19 @@ class FilmRenderer(SlangRenderer):
         walk = self._walk_kernel
         parity = 0
         kernels = [k for k in (self.kernel, walk, self._shadow_kernel, self._trace_kernel) if k is not None]
+        self._rt_wave = {}
+        if self.film_rt:  # the wave's kernels through the ray-tracing pipeline (film v2 R0: 1.6-2.1x as raygen)
+            mod = self._rt_prog[0]
+            for k, nm in ((self.kernel, "film_main"), (walk, "film_walk"), (self._shadow_kernel, "film_shadow"),
+                          (self._trace_kernel, "film_trace")):
+                if k is not None:
+                    cache = self.__dict__.setdefault("_rt_cache", {})
+                    if nm not in cache:
+                        rp = self.link([mod], [nm + "_rg"])
+                        cache[nm] = (self.dev.create_ray_tracing_pipeline(program=rp, hit_groups=[], max_recursion=1,
+                                                                          max_ray_payload_size=16),
+                                     self.dev.create_shader_table(program=rp, ray_gen_entry_points=[nm + "_rg"]))
+                    self._rt_wave[id(k)] = cache[nm]
         rounds = self._wave_rounds or 1
         names = {id(self.kernel): "main", id(walk): "walk", id(self._shadow_kernel): "shadow",
                  id(self._trace_kernel): "trace"}
@@ -1051,8 +1065,9 @@ class FilmRenderer(SlangRenderer):
                 for k in kernels:
                     if pool is not None:
                         enc.write_timestamp(pool, qi)
-                    with enc.begin_compute_pass() as pe:
-                        cur = spy.ShaderCursor(pe.bind_pipeline(k.pipeline))
+                    rt = self._rt_wave.get(id(k))  # the same kernel as a ray-generation shader (film_rt)
+                    with (enc.begin_ray_tracing_pass() if rt else enc.begin_compute_pass()) as pe:
+                        cur = spy.ShaderCursor(pe.bind_pipeline(*rt) if rt else pe.bind_pipeline(k.pipeline))
                         self._bind(cur, f)
                         cur["g_pst"] = paths
                         cur["g_wave"] = count
@@ -1061,7 +1076,10 @@ class FilmRenderer(SlangRenderer):
                         cur["g_trace"] = self._trace_list
                         if k is self.kernel:
                             self._bind_guide(cur)
-                        pe.dispatch([DISPATCH_W, h, 1])
+                        if rt:
+                            pe.dispatch_rays(0, [DISPATCH_W, h, 1])
+                        else:
+                            pe.dispatch([DISPATCH_W, h, 1])
                     if pool is not None:
                         enc.write_timestamp(pool, qi + 1)
                         qi += 2

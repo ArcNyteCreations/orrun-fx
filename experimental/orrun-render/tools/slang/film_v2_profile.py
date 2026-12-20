@@ -91,15 +91,17 @@ def main() -> int:
         timers = dict(off, kernel_timers=True)
         cases = {"v1": (base, {"v1": True}),
                  "v1_rt": (base, {"v1": True, "film_rt": 1}),
-                 "v1_ser": (base, {"v1": True, "film_rt": 2}),
                  "v2_walk": (base, dict(off, walk_kernel=True)),
+                 "v2_walk_rt": (base, dict(off, walk_kernel=True, film_rt=1)),
+                 "v2_wave_only_rt": (base, dict(off, film_rt=1)),
+                 "v2_walk_shadow_rt": (base, dict(off, walk_kernel=True, shadow_kernel=True, film_rt=1)),
                  "v1_again": (base, {"v1": True})}
         s = G.make_scene(name)
         for m in s.materials:
             m.subsurface = 0.0
         cases["v1_no_sss"] = (s, {"v1": True})
         cases["v1_rt_no_sss"] = (s, {"v1": True, "film_rt": 1})
-        cases["v1_ser_no_sss"] = (s, {"v1": True, "film_rt": 2})
+        cases["v2_rt_no_sss"] = (s, dict(off, film_rt=1))
         for k, (sc, attrs) in cases.items():
             try:
                 timed_row = timed(sc, **attrs)

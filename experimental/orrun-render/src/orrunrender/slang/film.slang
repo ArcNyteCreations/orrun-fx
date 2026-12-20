@@ -748,6 +748,17 @@ uniform RWStructuredBuffer<int> g_wave;  // [0]: slots that finished every item 
 [numthreads(64, 1, 1)]
 void film_main(uint3 tid: SV_DispatchThreadID)
 {
+    film_main_body(tid);
+}
+
+[shader("raygeneration")]  // the same kernel through the ray-tracing pipeline (FilmRenderer.film_rt)
+void film_main_rg()
+{
+    film_main_body(DispatchRaysIndex());
+}
+
+void film_main_body(uint3 tid)
+{
     FilmFrame fr = g_film;
     int width = fr.width;
     int height = fr.height;
@@ -2064,6 +2075,17 @@ void walk_store(int slot, WalkState wk, float3 ro, float3 rdir, float rtmax, int
 [numthreads(64, 1, 1)]
 void film_walk(uint3 tid: SV_DispatchThreadID)
 {
+    film_walk_body(tid);
+}
+
+[shader("raygeneration")]  // the same kernel through the ray-tracing pipeline (FilmRenderer.film_rt)
+void film_walk_rg()
+{
+    film_walk_body(DispatchRaysIndex());
+}
+
+void film_walk_body(uint3 tid)
+{
     FilmFrame fr = g_film;
     int i = int(tid.y * R.g_dispatch_w + tid.x);
     if (i == 0)  // the other parity's list and hand-out: film_main fills it next
@@ -2130,6 +2152,17 @@ void film_walk(uint3 tid: SV_DispatchThreadID)
 [numthreads(64, 1, 1)]
 void film_shadow(uint3 tid: SV_DispatchThreadID)
 {
+    film_shadow_body(tid);
+}
+
+[shader("raygeneration")]  // the same kernel through the ray-tracing pipeline (FilmRenderer.film_rt)
+void film_shadow_rg()
+{
+    film_shadow_body(DispatchRaysIndex());
+}
+
+void film_shadow_body(uint3 tid)
+{
     FilmFrame fr = g_film;
     int i = int(tid.y * R.g_dispatch_w + tid.x);
     if (i == 0) g_wave[8 - fr.wave_pad] = 0;  // the other parity's list: film_main fills it next
@@ -2154,6 +2187,17 @@ void film_shadow(uint3 tid: SV_DispatchThreadID)
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void film_trace(uint3 tid: SV_DispatchThreadID)
+{
+    film_trace_body(tid);
+}
+
+[shader("raygeneration")]  // the same kernel through the ray-tracing pipeline (FilmRenderer.film_rt)
+void film_trace_rg()
+{
+    film_trace_body(DispatchRaysIndex());
+}
+
+void film_trace_body(uint3 tid)
 {
     FilmFrame fr = g_film;
     int i = int(tid.y * R.g_dispatch_w + tid.x);
