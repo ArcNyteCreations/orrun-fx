@@ -424,230 +424,125 @@ void film_body(uint3 tid)
     float3 odd = float3(0.0);
     float4 nst = float4(0.0);  // FILM_STATS
     uint t_all = FILM_STATS == 2 ? getRealtimeClock().x : 0u;
-    // film v2: path regeneration. One loop over the pixel's samples and their paths' steps: a thread whose path
-    // ends starts its next sample at once instead of waiting at the end of the step loop for the warp's longest
-    // path (skin walks make path lengths vary widely). Same samples, same numbers.
-    uint rng;
-    int si;
-    float4 cs;
-    float sx;
-    float sy;
-    float4 lu;
-    float3 c_pos;
-    float3 c_right;
-    float3 c_up;
-    float3 c_fwd;
-    float c_tan;
-    float3 d;
-    float3 o;
-    float4 lam;
-#if FEAT_SPEC
-    float u0;
-#endif
-    Col beta;
-    int hero_only;
-    Col pw_d;
-    Col pw_g;
-    Col radiance;
-    float pdf_bsdf;
-    float3 n_prev;
-    float4 vcol;
-    float4 vk;
-#if FEAT_VOL
-#endif
-    int bounce;
-    int st;
-    bool trace;
-    float3 ro;
-    float3 rdir;
-    float rtmin;
-    float rtmax;
-    int rshadow;
-    Hit h;
-    float4 ul;
-    float4 ub;
-    float3 x;
-    float3 xs;
-    int m;
-    Col albedo;
-    FieldShade fs;
-    float3 n;
-    float3 ng;
-    float3 origin;
-    float3 n_pick;
-    int force_sss;
-    Closures cl;
-    float4 ska;
-    float3 skb;
-    float4 epi4;
-    int epi_on;
-    float4 erd4;
-    float4 etd4;
-    float4 wk_sig;
-    float4 wk_a4;
-    int epi_back;
-    WalkState wk;
-    int thin_hit;
-    int hair_skip;
-    float eps;
-#if FEAT_HAIR
-    HairFrame hf;
-#endif
-    float t_skip;
-    float3 sig_in;
-    int in_solid;
-    int nee_on;
-    int nee_next;
-    int lamb_k;
-    Col nee_b;
-    Col nee_f;
-    Col nee_le;
-    float nee_sc;
-    int nee_lg;
-    Col nee_pd;
-    Col nee_pg;
-    bool alive;
-    uint t_mark;
-    int st_prev;
-    int s = 0;
-    bool fresh = true;
-    alive = false;
-    int it = 0;
-    [loop]
-    for (;; it++)
+    for (int s = 0; s < fr.n_samples; s++)
     {
-        if (!fresh && (!alive || it >= (fr.max_bounces + 2) * (SSS_MAX_STEPS + 8)))  // the sample's path is over
+        uint rng = rand_init(uint(fr.seed), uint((fr.sample0 + s) * width * height + pix));
+        int si = fr.sample0 + s;
+        float4 cs = sample4(si, stream_seed(pix, fr.seed, 0));
+        float sx = (float(px) + cs.x) / float(width) * 2.0 - 1.0;
+        float sy = 1.0 - (float(py) + cs.y) / float(height) * 2.0;
+        // the lens point (xy) and the moment in the shutter (z) share a sample stream
+        float4 lu = float4(0.0);
+        if (fr.cam_up.w > 0.0 || fr.motion > 0) lu = sample4(si, stream_seed(pix, fr.seed, 977));
+        g_time = fr.motion > 0 ? lu.z : 0.0;
+        float3 c_pos = fr.cam_pos.xyz;
+        float3 c_right = fr.cam_right.xyz;
+        float3 c_up = fr.cam_up.xyz;
+        float3 c_fwd = fr.cam_fwd.xyz;
+        float c_tan = tan_half;
+        if (fr.motion == 2)  // the camera at this moment (motion.camera_keys: position and fov linear, basis slerped)
         {
-    #if FEAT_SPEC
-            float3 smp = xyz_of(radiance, lam);
-    #else
-            float3 smp = radiance;
-    #endif
-            total += smp;
-            if (((fr.sample0 + s) & 1) != 0) odd += smp;
-            s++;
-            fresh = true;
+            float x = g_time * 2.0;
+            bool second = x >= 1.0;
+            float f = second ? x - 1.0 : x;
+            float4 pa = second ? fr.cam_mp1 : fr.cam_mp0;
+            float4 pb = second ? fr.cam_mp2 : fr.cam_mp1;
+            float4 qa = second ? fr.cam_mq1 : fr.cam_mq0;
+            float4 qb = second ? fr.cam_mq2 : fr.cam_mq1;
+            float4 pk = lerp(pa, pb, f);
+            float3x3 bm = transpose(q_matrix(q_slerp(qa, qb, f)));
+            c_pos = pk.xyz;
+            c_tan = pk.w;
+            c_right = bm[0];
+            c_up = bm[1];
+            c_fwd = -bm[2];  // the keys hold (right, up, back): motion.camera_keys
         }
-        if (fresh)
+        float3 d = normalize(c_fwd + c_right * (sx * c_tan) + c_up * (sy * c_tan * aspect));
+        float3 o = c_pos;
+        if (fr.cam_up.w > 0.0)  // depth of field: a point on the lens (its own sample stream)
+            thin_lens(o, d, c_fwd, c_right, c_up, fr.cam_up.w, fr.cam_fwd.w, lu.x, lu.y);
+        float4 lam = float4(0.0);
+#if FEAT_SPEC
+        float u0 = cs.z;
+        lam = float4(360.0 + 470.0 * u0, 360.0 + 470.0 * fmod(u0 + 0.25, 1.0), 360.0 + 470.0 * fmod(u0 + 0.5, 1.0),
+                     360.0 + 470.0 * fmod(u0 + 0.75, 1.0));
+#endif
+        Col beta = Col(1.0);
+        int hero_only = 0;  // spectral: a dispersive refraction left only the hero wavelength (lane 0)
+        Col pw_d = Col(1.0);  // light-pass split of the path (per wavelength in spectral mode)
+        Col pw_g = Col(0.0);
+        Col radiance = Col(0.0);
+        float pdf_bsdf = 0.0;
+        float3 n_prev = float3(0.0, 0.0, 1.0);
+        float4 vcol = float4(0.0);
+        float4 vk = float4(0.0);
+#if FEAT_VOL
+        vcol = vol_col4(lam, FEAT_SPEC);
+        vk = vol_k4(lam, FEAT_SPEC);
+#endif
+        // what the states share
+        int bounce = 0;
+        int st = ST_PATH;
+        bool trace = true;
+        float3 ro = o;
+        float3 rdir = d;
+        float rtmin = RAY_EPS;
+        float rtmax = 1.0e30;
+        int rshadow = 0;
+        rng = rand_pcg(rng);  // trace(..., wp.randi(rng), ...)
+        Hit h = hit_none(1.0e30);
+        float4 ul = float4(0.0);
+        float4 ub = float4(0.0);
+        float3 x = float3(0.0);
+        float3 xs = float3(0.0);
+        int m = 0;
+        Col albedo = Col(0.0);
+        FieldShade fs;
+        fs.ok = 0;
+        fs.inst = -1;
+        float3 n = float3(0.0, 0.0, 1.0);
+        float3 ng = n;
+        float3 origin = float3(0.0);
+        float3 n_pick = float3(0.0);
+        int force_sss = 0;
+        Closures cl = (Closures)0;
+        float4 ska = float4(0.0);
+        float3 skb = float3(0.0);
+        float4 epi4 = float4(0.0);
+        // layered skin: whether the epidermis scatters (skin.py "layered"), its slab's answers for light coming back up
+        // (rd back down, td out), the walk's medium for a walk restarted under the epidermis, and how many restarts
+        int epi_on = 0;
+        float4 erd4 = float4(0.0);
+        float4 etd4 = float4(0.0);
+        float4 wk_sig = float4(1.0);
+        float4 wk_a4 = float4(0.0);
+        int epi_back = 0;
+        WalkState wk = (WalkState)0;
+        int thin_hit = 0;  // this path hit is a thin-walled surface that did not pass the ray (reflect only)
+        int hair_skip = -1;  // FR8: the strand piece this path's rays leave (-1: none); they start on the fibre, t_min 0
+        float eps = RAY_EPS;  // FR8: how far new rays leave the hit surface (a fine field's own offset)
+#if FEAT_HAIR
+        HairFrame hf = (HairFrame)0;
+#endif
+        float t_skip = 0.0;  // how far the ray's origin moved past thin surfaces (triangle queries start at t = 0)
+        float3 sig_in = float3(0.0);  // the path is inside a transmissive solid that absorbs this much (Beer-Lambert)
+        int in_solid = 0;
+        // the light sample waiting on its shadow ray: c = beta * vtr * f * le * sc
+        int nee_on = 0;
+        int nee_next = AFTER_LAMB;
+        int lamb_k = 0;  // LAMB_NEE: this diffuse vertex's light samples so far
+        Col nee_b = Col(0.0);
+        Col nee_f = Col(0.0);
+        Col nee_le = Col(0.0);
+        float nee_sc = 0.0;
+        int nee_lg = -1;
+        Col nee_pd = Col(0.0);
+        Col nee_pg = Col(0.0);
+        bool alive = true;
+        uint t_mark = FILM_STATS == 3 ? getRealtimeClock().x : 0u;
+        int st_prev = -1;
+        for (int it = 0; alive && it < (fr.max_bounces + 2) * (SSS_MAX_STEPS + 8); it++)
         {
-            if (s >= fr.n_samples) break;
-            fresh = false;
-            it = 0;
-            rng = rand_init(uint(fr.seed), uint((fr.sample0 + s) * width * height + pix));
-            si = fr.sample0 + s;
-            cs = sample4(si, stream_seed(pix, fr.seed, 0));
-            sx = (float(px) + cs.x) / float(width) * 2.0 - 1.0;
-            sy = 1.0 - (float(py) + cs.y) / float(height) * 2.0;
-            // the lens point (xy) and the moment in the shutter (z) share a sample stream
-            lu = float4(0.0);
-            if (fr.cam_up.w > 0.0 || fr.motion > 0) lu = sample4(si, stream_seed(pix, fr.seed, 977));
-            g_time = fr.motion > 0 ? lu.z : 0.0;
-            c_pos = fr.cam_pos.xyz;
-            c_right = fr.cam_right.xyz;
-            c_up = fr.cam_up.xyz;
-            c_fwd = fr.cam_fwd.xyz;
-            c_tan = tan_half;
-            if (fr.motion == 2)  // the camera at this moment (motion.camera_keys: position and fov linear, basis slerped)
-            {
-                float x = g_time * 2.0;
-                bool second = x >= 1.0;
-                float f = second ? x - 1.0 : x;
-                float4 pa = second ? fr.cam_mp1 : fr.cam_mp0;
-                float4 pb = second ? fr.cam_mp2 : fr.cam_mp1;
-                float4 qa = second ? fr.cam_mq1 : fr.cam_mq0;
-                float4 qb = second ? fr.cam_mq2 : fr.cam_mq1;
-                float4 pk = lerp(pa, pb, f);
-                float3x3 bm = transpose(q_matrix(q_slerp(qa, qb, f)));
-                c_pos = pk.xyz;
-                c_tan = pk.w;
-                c_right = bm[0];
-                c_up = bm[1];
-                c_fwd = -bm[2];  // the keys hold (right, up, back): motion.camera_keys
-            }
-            d = normalize(c_fwd + c_right * (sx * c_tan) + c_up * (sy * c_tan * aspect));
-            o = c_pos;
-            if (fr.cam_up.w > 0.0)  // depth of field: a point on the lens (its own sample stream)
-                thin_lens(o, d, c_fwd, c_right, c_up, fr.cam_up.w, fr.cam_fwd.w, lu.x, lu.y);
-            lam = float4(0.0);
-    #if FEAT_SPEC
-            u0 = cs.z;
-            lam = float4(360.0 + 470.0 * u0, 360.0 + 470.0 * fmod(u0 + 0.25, 1.0), 360.0 + 470.0 * fmod(u0 + 0.5, 1.0),
-                         360.0 + 470.0 * fmod(u0 + 0.75, 1.0));
-    #endif
-            beta = Col(1.0);
-            hero_only = 0;  // spectral: a dispersive refraction left only the hero wavelength (lane 0)
-            pw_d = Col(1.0);  // light-pass split of the path (per wavelength in spectral mode)
-            pw_g = Col(0.0);
-            radiance = Col(0.0);
-            pdf_bsdf = 0.0;
-            n_prev = float3(0.0, 0.0, 1.0);
-            vcol = float4(0.0);
-            vk = float4(0.0);
-    #if FEAT_VOL
-            vcol = vol_col4(lam, FEAT_SPEC);
-            vk = vol_k4(lam, FEAT_SPEC);
-    #endif
-            // what the states share
-            bounce = 0;
-            st = ST_PATH;
-            trace = true;
-            ro = o;
-            rdir = d;
-            rtmin = RAY_EPS;
-            rtmax = 1.0e30;
-            rshadow = 0;
-            rng = rand_pcg(rng);  // trace(..., wp.randi(rng), ...)
-            h = hit_none(1.0e30);
-            ul = float4(0.0);
-            ub = float4(0.0);
-            x = float3(0.0);
-            xs = float3(0.0);
-            m = 0;
-            albedo = Col(0.0);
-            fs.ok = 0;
-            fs.inst = -1;
-            n = float3(0.0, 0.0, 1.0);
-            ng = n;
-            origin = float3(0.0);
-            n_pick = float3(0.0);
-            force_sss = 0;
-            cl = (Closures)0;
-            ska = float4(0.0);
-            skb = float3(0.0);
-            epi4 = float4(0.0);
-            // layered skin: whether the epidermis scatters (skin.py "layered"), its slab's answers for light coming back up
-            // (rd back down, td out), the walk's medium for a walk restarted under the epidermis, and how many restarts
-            epi_on = 0;
-            erd4 = float4(0.0);
-            etd4 = float4(0.0);
-            wk_sig = float4(1.0);
-            wk_a4 = float4(0.0);
-            epi_back = 0;
-            wk = (WalkState)0;
-            thin_hit = 0;  // this path hit is a thin-walled surface that did not pass the ray (reflect only)
-            hair_skip = -1;  // FR8: the strand piece this path's rays leave (-1: none); they start on the fibre, t_min 0
-            eps = RAY_EPS;  // FR8: how far new rays leave the hit surface (a fine field's own offset)
-    #if FEAT_HAIR
-            hf = (HairFrame)0;
-    #endif
-            t_skip = 0.0;  // how far the ray's origin moved past thin surfaces (triangle queries start at t = 0)
-            sig_in = float3(0.0);  // the path is inside a transmissive solid that absorbs this much (Beer-Lambert)
-            in_solid = 0;
-            // the light sample waiting on its shadow ray: c = beta * vtr * f * le * sc
-            nee_on = 0;
-            nee_next = AFTER_LAMB;
-            lamb_k = 0;  // LAMB_NEE: this diffuse vertex's light samples so far
-            nee_b = Col(0.0);
-            nee_f = Col(0.0);
-            nee_le = Col(0.0);
-            nee_sc = 0.0;
-            nee_lg = -1;
-            nee_pd = Col(0.0);
-            nee_pg = Col(0.0);
-            alive = true;
-            t_mark = FILM_STATS == 3 ? getRealtimeClock().x : 0u;
-            st_prev = -1;
-        }
             if (FILM_STATS == 3)  // clock time by state (x path hits, y shadow rays, z walks, w entries + diffuse)
             {
                 uint tn = getRealtimeClock().x;
@@ -1511,6 +1406,14 @@ void film_body(uint3 tid)
                 rshadow = 0;
                 trace = true;
             }
+        }
+#if FEAT_SPEC
+        float3 smp = xyz_of(radiance, lam);
+#else
+        float3 smp = radiance;
+#endif
+        total += smp;
+        if (((fr.sample0 + s) & 1) != 0) odd += smp;
     }
     // w counts the pixel's samples (adaptive sampling gives pixels different counts; film.py divides by it then)
     R.g_accum[pix] = R.g_accum[pix] + float4(total, float(fr.n_samples));
