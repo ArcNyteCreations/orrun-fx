@@ -17,7 +17,7 @@ Time to reach error E is c / (E * rate), so the speed-up at equal error is (c_cy
 
 Run by slang-render.yml (cmd=this file, target=obelisk gpu=4090). Prints one JSON line per scene (GATE ...) and the
 two references side by side as base64 PNGs (PICTURE-BEGIN/END). Env: V2_SCENES=head,hand,body, V2_RES (512),
-V2_REF (1024), V2_LO (16), V2_HI (64), V2_CYCLES=0 skips Cycles (ours only), V2_AB_GUIDE=1 also times ours
+V2_REF (1024), V2_LO (16), V2_HI (64), V2_CYCLES=0 skips Cycles (ours only), V2_AB_GUIDE=0 skips timing ours
 without path guiding, V2_LOCAL=1 no installs (lavapipe).
 """
 
@@ -60,6 +60,10 @@ def install() -> None:
     if need:
         subprocess.run([sys.executable, "-m", "pip", "install", "-q", *need], check=True)
         importlib.invalidate_caches()
+    for sub in ("src", ""):  # an editable install's .pth is read only at start-up: put the package on the path now
+        p = ROOT / "packages" / "splatchar" / sub
+        if (p / "splatchar").is_dir() and str(p) not in sys.path:
+            sys.path.insert(0, str(p))
 
 
 def head_mesh() -> tuple[np.ndarray, np.ndarray]:
@@ -184,7 +188,7 @@ def main() -> int:
                "orrun_spp_per_s": round(o["rate"], 3), "orrun_ref_s": round(o["ref_s"], 2),
                "orrun_c": round(noise_c(o), 5), "orrun_steps_per_sample": o["steps"]}
         pics = [o["ref"]]
-        if os.environ.get("V2_AB_GUIDE") == "1":  # M3 on/off at equal error (each against its own reference)
+        if os.environ.get("V2_AB_GUIDE", "1") == "1":  # M3 on/off at equal error (each against its own reference)
             g0 = ours(scene, guiding=False)
             row["orrun_noguide_spp_per_s"] = round(g0["rate"], 3)
             row["orrun_noguide_c"] = round(noise_c(g0), 5)
