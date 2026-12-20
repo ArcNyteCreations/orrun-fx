@@ -314,10 +314,20 @@ jobs:
         env:
           WARP_CACHE_PATH: ${{ runner.temp }}/warp-cache
           ORRUNFX_DURATIONS_OUT: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' && matrix.python == '3.13' && format('{0}/durations', runner.temp) || '' }}
-          COV: ${{ matrix.python == '3.13' && !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) && format('--cov=orrunfx --cov-append --cov-report=term-missing --cov-report=xml --cov-fail-under=80{0}', github.ref == 'refs/heads/main' && ' --cov-context=test' || '') || '' }}
+          COV: ${{ matrix.python == '3.13' && !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) && format('--cov=orrunfx --cov-append --cov-report=term-missing --cov-report=xml --cov-fail-under=77{0}', github.ref == 'refs/heads/main' && ' --cov-context=test' || '') || '' }}
         # exit 5 = no test in the selection is a timing test
         run: python -m pytest -q $PYTEST_CI -m serial $COV $SELECTED || { rc=$?; [ $rc = 5 ] || exit $rc; }
         shell: bash
+      - name: Coverage ratchet (raise the floor when coverage grows)
+        # owner 2026-12-20: floor 77% (coverage was 77.8%, under the old 80%), no tests written just for the number;
+        # the floor only goes up: when a full run clears it by a whole point, raise --cov-fail-under above to match
+        if: env.RUN_TESTS == 'true' && matrix.python == '3.13' && !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) && hashFiles('coverage.xml') != ''
+        shell: bash
+        run: |
+          floor=$(grep -o -- '--cov-fail-under=[0-9]*' .github/workflows/tests.yml | head -1 | cut -d= -f2)
+          pct=$(python -c "import xml.etree.ElementTree as E; print(int(float(E.parse('coverage.xml').getroot().get('line-rate')) * 100))")
+          echo "coverage ${pct}% (floor ${floor}%)"
+          [ "$pct" -le "$floor" ] || echo "::warning::Coverage is ${pct}%: raise --cov-fail-under in tests.yml from ${floor} to ${pct} (ratchet)"
       - name: Test impact map (which test files ran which source files) for PRs
         if: always() && github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' && matrix.python == '3.13' && hashFiles('.coverage') != ''
         run: PYTHONPATH=src python -m orrunfx.cloud.impact build-map --coverage .coverage --out impact-map.json

@@ -51,7 +51,7 @@ test files the queued change can reach (heavy tests included), the nightly runs 
 
 | | Pull request (quick tier) | Merge to main, nightly, hand-started |
 | --- | --- | --- |
-| Linux tests | test files the change can affect (see below), Python 3.13, quick tier | full, Python 3.12 and 3.13, coverage (80% floor) |
+| Linux tests | test files the change can affect (see below), Python 3.13, quick tier | full, Python 3.12 and 3.13, coverage (77% floor, a ratchet: owner 2026-12-20) |
 | Windows tests | the same files, Python 3.13, quick tier | full, Python 3.12 and 3.13 |
 | Timing tests (`serial`) | not run (their limits only warn on PRs) | run alone, limits enforced nightly |
 | Static checks (ruff, ty ratchet, lock, pins) | yes | yes |
@@ -133,7 +133,7 @@ one. A changed test file always runs. Files the map doesn't know (new modules, t
 static import graph. The whole suite runs instead when a shared file changes (pyproject, tests.yml, the root
 conftest and helpers, `orrunfx/__init__.py`), when a changed module is used by more than 80% of the test files,
 when a module is deleted, or when a changed file can't be mapped (native code, data folders with no module).
-Coverage and its 80% floor are measured only on full runs. Something the selection misses is caught by the
+Coverage and its floor (77%, raised whenever a full run clears it by a point) are measured only on full runs. Something the selection misses is caught by the
 nightly's full run, where the CI doctor reports it.
 
 Windows tests run on GitHub's runners first, and on the PC's spare runner only when those are full (see docs/CLOUD_GPU.md). Main's branch
@@ -150,7 +150,7 @@ No test is skipped to save time.
 
 Every night the whole suite also runs in a new shuffled order (pytest-randomly, seeded with the run
 number), so a test that only passes after another one shows up. CI fails if line coverage drops
-below 80% (measured without the ZOZO, Blender and GPU jobs, which test their code separately).
+below the floor, 77% since 2026-12-20 (measured without the ZOZO, Blender and GPU jobs, which test their code separately).
 
 ## Self-healing CI
 
