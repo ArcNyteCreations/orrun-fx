@@ -1976,6 +1976,24 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         return self.get_animation(node)
 
     @_guarded(mutates=True)
+    def set_keyframes_many(self, edits: list) -> dict:
+        """Replace the keyframes of several channels as one undo step (the Dope Sheet moving, scaling or deleting
+        keys across nodes): edits is [{node, param, component (optional), keys: [[frame, value, interpolation],
+        ...]}, ...]. Returns {node: animation} for every node touched."""
+        plan = []
+        for e in edits:
+            node, param = str(e["node"]), str(e["param"])
+            plan.append((node, self._chan(param, e.get("component")), list(e["keys"])))
+
+        def change(g: G.Graph):
+            for node, chan, keys in plan:
+                g.set_keys(node, chan, keys)
+
+        n = len(plan)
+        self._edit(f"edit keys in {n} channel{'s' if n != 1 else ''}", change)
+        return {node: self.get_animation(node) for node in dict.fromkeys(p[0] for p in plan)}
+
+    @_guarded(mutates=True)
     def set_expression(self, node: str, param: str, expression: str, component: str | None = None) -> dict:
         """Drive a node parameter with an expression evaluated every frame; an empty expression removes it.
         Names: F (frame), T (seconds), FPS, value (the keyed or plain value), pi, e; functions sin, cos, tan,
@@ -3199,7 +3217,7 @@ COMMANDS = [
     "remove_coupling", "describe_node_types", "describe_graph", "graph_status", "profile_graph", "node_cache_info",
     "clear_node_cache", "create_node", "delete_node",
     "get_node", "set_node_param", "connect", "disconnect", "set_node_layout", "describe_geometry", "get_geometry",
-    "set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation", "get_animation",
+    "set_keyframe", "delete_keyframe", "set_keyframes", "set_keyframes_many", "set_expression", "clear_animation", "get_animation",
     "evaluate_param", "sample_channel", "set_node_flag", "get_node_status", "get_handles", "move_handle", "upgrade_node",
     "create_asset", "explode_asset", "list_assets", "describe_asset", "install_asset", "save_asset",
     *NET_COMMANDS, *ZONE_COMMANDS,

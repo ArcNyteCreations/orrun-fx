@@ -1280,6 +1280,8 @@ class MainWindow(QMainWindow):
                                                        checkable=True))
         norm.setChecked(True)
         norm.toggled.connect(self.curves.set_normalize)
+        self.curves_dock.header.add(icon_button("render_animation", "Bake: a key on every frame of the selected curve  (B)",
+                                                lambda: self.curves.bake()))
         self.tabifyDockWidget(self.node_dock, self.curves_dock)
         self.node_dock.raise_()
         self.coupling_list = QListWidget()  # shown in Scene properties
@@ -2823,6 +2825,14 @@ class MainWindow(QMainWindow):
         self.slider.valueChanged.connect(lambda _v: self.rig_mode.on_done("frame", None))
         self._dope_seen = None
         bl.addWidget(self.dope)
+        # the scene Dope Sheet: every keyframed node, with its own ruler and tool row (bible v3 section 5)
+        from .scene_dope import SceneDopePanel
+
+        self.scene_dope = SceneDopePanel(self.slider, self._scene_keys, self.slider.setValue)
+        self.scene_dope.sheet.resized = self._dope_resized
+        self.slider.valueChanged.connect(lambda _v: self.scene_dope.sheet.update())
+        self.scene_dope.hide()
+        bl.addWidget(self.scene_dope)
         area.body_layout.addWidget(body)
         return area
 
@@ -5319,17 +5329,35 @@ class MainWindow(QMainWindow):
         else:
             self._dope_seen = None
         dope.set_keys(name, info, float(self.engine.scene.settings.fps))
-        extra = dope.height() if name else 0
+        sd = getattr(self, "scene_dope", None)
+        if sd is not None:  # a character's pose keys take the strip; otherwise the scene's keyframed nodes
+            if name:
+                sd.hide()
+            else:
+                sd.set_graph(self.engine.scene.graph["nodes"], self.selected_node or self.selected)
+        self._dope_resized()
+
+    def _dope_resized(self) -> None:
+        """Rows opened or closed: the Timeline strip follows the Dope Sheets' heights."""
+        if getattr(self, "scene_dope", None) is not None and not self.scene_dope.isHidden():
+            self.scene_dope.sheet.setFixedHeight(self.scene_dope.sheet.wanted_height())
+        extra = (self.dope.height() if self.dope.name else 0) + (
+            self.scene_dope.wanted_height() if getattr(self, "scene_dope", None) is not None else 0)
         if getattr(self, "stage", None) is not None and getattr(self.stage, "timeline_extra", 0) != extra:
             self.stage.timeline_extra = extra  # the Timeline strip grows by the Dope Sheet's rows
             self.stage.place()
 
-    def _dope_resized(self) -> None:
-        """A limb's rows opened or closed: the Timeline strip follows the Dope Sheet's height."""
-        extra = self.dope.height() if self.dope.name else 0
-        if getattr(self, "stage", None) is not None and getattr(self.stage, "timeline_extra", 0) != extra:
-            self.stage.timeline_extra = extra
-            self.stage.place()
+    def _scene_keys(self, edits: dict) -> None:
+        """The scene Dope Sheet moved, scaled, retyped or deleted keys: one undo step for all their channels."""
+        out = []
+        for (node, chan), keys in edits.items():
+            param, comp = A.split_channel(chan)
+            e = {"node": node, "param": param, "keys": keys}
+            if comp is not None:
+                e["component"] = "xyz"[comp]
+            out.append(e)
+        if out:
+            self._graph_edit("set_keyframes_many", edits=out)
 
     def _title_row(self, icon_name, colour, title, kind_text) -> None:
         head = QHBoxLayout()

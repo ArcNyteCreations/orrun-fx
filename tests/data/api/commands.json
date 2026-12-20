@@ -1,5 +1,5 @@
 {
- "api": "1.1",
+ "api": "1.2",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -2228,6 +2228,9 @@
    "keys": "required",
    "node": "required",
    "param": "required"
+  },
+  "set_keyframes_many": {
+   "edits": "required"
   },
   "set_network_box": {
    "box": "optional",

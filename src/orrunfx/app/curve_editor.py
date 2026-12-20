@@ -5,7 +5,9 @@ Animation Editor).
 Keys are diamonds. Drag a key to move it (Shift: value only, Ctrl: frame only); double-click on a channel's
 curve to add a key there; right-click a key to change its interpolation or delete it; X deletes the selected
 key. With several channels each is scaled to fit (N toggles, like Blender's Normalize). Expression
-channels draw as dashed curves (they cannot be dragged: edit the expression). Home frames everything.
+channels draw dash-dot-dot (they cannot be dragged: edit the expression); keyed curves differ by line style as well
+as colour. The selected key shows its tangent handles. Home frames everything (Fit), B bakes a channel to a key
+on every frame.
 
 Like every editor here, it only reports edits: the window turns them into the ``set_keyframes``,
 ``set_keyframe`` and ``delete_keyframe`` commands an agent can call too.
@@ -25,6 +27,9 @@ from .theme import TOKENS
 CHANNEL_COLOURS = ("#ffc857", "#c9a7ff", "#f59ac8", "#4cc2ff", "#e6e6e6", "#ff9f5a", "#9be564", "#b8b8ff")
 AXIS_COLOURS = {"x": "#ff5c5c", "y": "#7bd88f", "z": "#6cb6ff"}  # Blender's axis colours
 KEY_R = 6.0
+# curves told apart by line style as well as tone (bible v3 section 5: colour alone fails for colour-blind users)
+LINE_STYLES = (Qt.PenStyle.SolidLine, Qt.PenStyle.DashLine, Qt.PenStyle.DotLine, Qt.PenStyle.DashDotLine)
+HANDLE_PX = 28.0  # half length of the selected key's tangent handle
 MARGIN = 36.0
 
 
@@ -198,8 +203,7 @@ class CurveEditor(QWidget):
                 for fv in s[1:]:
                     path.lineTo(self.to_px(*fv, chan))
                 pen = QPen(col, 2.0)
-                if c.get("expression"):
-                    pen.setStyle(Qt.DashLine)
+                pen.setStyle(Qt.PenStyle.DashDotDotLine if c.get("expression") else self.line_style(i))
                 p.setPen(pen)
                 p.setBrush(Qt.NoBrush)
                 p.drawPath(path)
@@ -210,6 +214,20 @@ class CurveEditor(QWidget):
                 p.setBrush(QColor("#ffbe33") if sel else QColor(t["text"]))
                 p.drawPolygon(QPolygonF([q + QPointF(0, -KEY_R), q + QPointF(KEY_R, 0), q + QPointF(0, KEY_R),
                                          q + QPointF(-KEY_R, 0)]))
+        if self.selected and self.selected[0] in self.channels:  # the selected key's handles (its tangent)
+            chan, j = self.selected
+            keys = self.channels[chan].get("keys", [])
+            if 0 <= j < len(keys):
+                q = self.to_px(keys[j][0], keys[j][1], chan)
+                slope = self.slope(chan, float(keys[j][0]))
+                a = self.to_px(keys[j][0] + 1.0, keys[j][1] + slope, chan) - q
+                n = math.hypot(a.x(), a.y()) or 1.0
+                d = QPointF(a.x() / n * HANDLE_PX, a.y() / n * HANDLE_PX)
+                p.setPen(QPen(QColor("#ffbe33"), 1.2))
+                p.drawLine(q - d, q + d)
+                p.setBrush(QColor(t["text"]))
+                for e in (q - d, q + d):
+                    p.drawEllipse(e, 3.0, 3.0)
         p.setClipping(False)
         # legend
         x = r.left() + 6
@@ -325,12 +343,52 @@ class CurveEditor(QWidget):
             self.frame_all()
         elif e.key() == Qt.Key_N:
             self.set_normalize(not self.normalize)
+        elif e.key() == Qt.Key_B and self.channels:
+            self.bake()
         elif e.key() in (Qt.Key_X, Qt.Key_Delete) and self.selected and self.node:
             chan, i = self.selected
             self.selected = None
             self.keyDeleted.emit(self.node, chan, float(self.channels[chan]["keys"][i][0]))
         else:
             super().keyPressEvent(e)
+
+    @staticmethod
+    def line_style(i: int):
+        return LINE_STYLES[i % len(LINE_STYLES)]
+
+    def slope(self, chan: str, frame: float) -> float:
+        """The curve's value change per frame at a frame (from its samples): the selected key's handle."""
+        s = self.channels.get(chan, {}).get("samples", [])
+        if len(s) < 2:
+            return 0.0
+        before = [fv for fv in s if fv[0] < frame - 1e-9]
+        after = [fv for fv in s if fv[0] > frame + 1e-9]
+        a = before[-1] if before else min(s, key=lambda fv: abs(fv[0] - frame))
+        b = after[0] if after else min(s, key=lambda fv: abs(fv[0] - frame))
+        return 0.0 if b[0] == a[0] else (b[1] - a[1]) / (b[0] - a[0])
+
+    def baked(self, chan: str) -> list[list]:
+        """A key on every whole frame from the first key to the last, the curve's value there (linear between):
+        Bake, for a curve that has to leave the app as plain per-frame values."""
+        c = self.channels.get(chan, {})
+        keys, s = c.get("keys", []), c.get("samples", [])
+        if len(keys) < 2 or len(s) < 2:
+            return [list(k) for k in keys]
+        out = []
+        f, last, i = math.ceil(keys[0][0]), math.floor(keys[-1][0]), 0
+        while f <= last:
+            while i + 1 < len(s) - 1 and s[i + 1][0] < f:
+                i += 1
+            (f0, v0), (f1, v1) = s[i], s[min(i + 1, len(s) - 1)]
+            v = v0 if f1 == f0 else v0 + (v1 - v0) * (f - f0) / (f1 - f0)
+            out.append([float(f), float(v), "linear"])
+            f += 1
+        return out
+
+    def bake(self, chan: str | None = None) -> None:
+        chan = chan or (self.selected[0] if self.selected else next(iter(self.channels), None))
+        if chan and self.node and not self.channels[chan].get("expression"):
+            self.keysEdited.emit(self.node, chan, self.baked(chan))
 
     def key_menu(self, chan: str, i: int) -> QMenu:
         m = QMenu(self)
@@ -341,6 +399,7 @@ class CurveEditor(QWidget):
             a.setCheckable(True)
             a.setChecked(key[2] == interp)
         m.addSeparator()
+        m.addAction("Bake Channel  (a key every frame)", lambda: self.bake(chan))
         m.addAction("Delete Key", lambda: self.keyDeleted.emit(self.node, chan, float(key[0])))
         return m
 

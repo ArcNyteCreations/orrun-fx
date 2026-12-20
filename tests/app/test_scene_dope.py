@@ -1,0 +1,209 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The scene Dope Sheet (bible v3 section 5, plan B5): rows, key types, hold bars, box select, move, scale, snap,
+interpolation and delete as one undo step, and the speed gate (500 channels x 2,000 keys at 60 fps)."""
+
+import os
+import time
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+pytest.importorskip("PySide6")
+from PySide6.QtCore import QPoint, Qt  # noqa: E402
+from PySide6.QtGui import QImage  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+from orrunfx_testing import assert_fast, wait_until  # noqa: E402
+from orrunfx.app.scene_dope import DopeModel, SceneDopePanel, chan_colour  # noqa: E402
+from orrunfx.app.timeline import TimelineWidget  # noqa: E402
+
+NODES = {
+    "box": {"anim": {"position.z": [[0, 0.0, "smooth"], [10, 1.0, "constant"], [20, 2.0, "linear"]],
+                     "mass": [[5, 1.0, "ease"], [15, 1.0, "smooth"]]}},
+    "ball": {"anim": {"radius": [[10, 0.2, "smooth"], [30, 0.4, "smooth"]]}},
+    "still": {"params": {}},
+}
+
+
+@pytest.fixture(scope="module")
+def app():
+    return QApplication.instance() or QApplication([])
+
+
+def _model():
+    m = DopeModel()
+    m.set_graph(NODES)
+    return m
+
+
+def test_rows_summary_nodes_and_open_channels():
+    m = _model()
+    assert m.rows() == [("summary", "", ""), ("node", "ball", ""), ("node", "box", "")]
+    m.open.add("box")
+    assert m.rows()[-2:] == [("chan", "box", "mass"), ("chan", "box", "position.z")]
+    m.only = "ball"
+    assert m.rows() == [("summary", "", ""), ("node", "ball", "")]
+
+
+def test_summary_merges_keys_on_one_frame_and_channels_keep_their_type():
+    m = _model()
+    frames = [k[0] for k in m.keys_in(("summary", "", ""), -1e9, 1e9)]
+    assert frames == [0.0, 5.0, 10.0, 15.0, 20.0, 30.0]  # frame 10 holds two keys, shown once
+    assert [k[1] for k in m.keys_in(("chan", "box", "position.z"), 0, 100)] == ["smooth", "constant", "linear"]
+
+
+def test_hold_bars_for_constant_keys_and_unchanged_values():
+    m = _model()
+    assert m.holds(m.channels[("box", "position.z")], 0, 100) == [(10.0, 20.0)]  # constant key to the next
+    assert m.holds(m.channels[("box", "mass")], 0, 100) == [(5.0, 15.0)]  # same value: a hold
+
+
+def test_box_select_move_snap_and_collisions():
+    m = _model()
+    m.box([("node", "box", "")], 9.5, 20.5, add=False)  # keys at 10, 15, 20 of box
+    assert m.selected == {("box", "position.z", 10.0), ("box", "position.z", 20.0), ("box", "mass", 15.0)}
+    edits = m.move(2.4, snap=True)
+    assert edits[("box", "position.z")] == [[0.0, 0.0, "smooth"], [12.0, 1.0, "constant"], [22.0, 2.0, "linear"]]
+    assert edits[("box", "mass")] == [[5.0, 1.0, "ease"], [17.0, 1.0, "smooth"]]
+    assert ("ball", "radius") not in edits
+    m.select(("chan", "box", "position.z"), 10.0, add=False)
+    hit = m.move(-10, snap=True)[("box", "position.z")]  # lands on the key at 0: the moved key wins
+    assert hit == [[0.0, 1.0, "constant"], [20.0, 2.0, "linear"]]
+
+
+def test_scale_round_the_playhead_and_keep_the_selection():
+    m = _model()
+    m.select(("chan", "ball", "radius"), 10.0, add=False)
+    m.select(("chan", "ball", "radius"), 30.0, add=True)
+    edits = m.scale(0.5, pivot=10.0)
+    assert [k[0] for k in edits[("ball", "radius")]] == [10.0, 20.0]
+    m.after(edits, factor=0.5, pivot=10.0)
+    assert m.selected == {("ball", "radius", 10.0), ("ball", "radius", 20.0)}
+
+
+def test_interpolation_and_delete():
+    m = _model()
+    m.select(("chan", "box", "position.z"), 0.0, add=False)
+    assert m.set_interp("ease")[("box", "position.z")][0] == [0.0, 0.0, "ease"]
+    with pytest.raises(ValueError):
+        m.set_interp("bounce")
+    assert [k[0] for k in m.delete()[("box", "position.z")]] == [10.0, 20.0]
+
+
+def test_channel_colours_follow_the_axis():
+    assert chan_colour("position.x").red() > chan_colour("position.x").blue()
+    assert chan_colour("position.z").blue() > chan_colour("position.z").red()
+    assert chan_colour("mass") == chan_colour("mass")
+
+
+def _panel(app, nodes, w=1600, end=2000):
+    ruler = TimelineWidget()
+    ruler.setRange(0, end)
+    ruler.set_play_range(end // 20, end - end // 20)
+    ruler.markers = [{"frame": 50, "name": "impact", "note": ""}]
+    got = []
+    panel = SceneDopePanel(ruler, got.append, ruler.setValue)
+    panel.resize(w, 300)
+    panel.set_graph(nodes, None)
+    panel.show()
+    app.processEvents()
+    return panel, ruler, got
+
+
+def test_widget_paints_and_edits_through_the_mouse(app):
+    panel, ruler, got = _panel(app, NODES, end=100)
+    sh = panel.sheet
+    assert not panel.isHidden() and sh.height() == sh.wanted_height()
+    img = QImage(sh.size(), QImage.Format_ARGB32)
+    sh.render(img)
+    # click the box's name: its channels open
+    y = 20 + 2 * 18 + 9
+    QTest.mouseClick(sh, Qt.LeftButton, pos=QPoint(20, y))
+    assert "box" in sh.model.open
+    # click a key, drag it right by 5 frames
+    x0 = int(sh.x_of(20))
+    QTest.mousePress(sh, Qt.LeftButton, pos=QPoint(x0, y))
+    QTest.mouseMove(sh, QPoint(int(sh.x_of(25)), y))
+    QTest.mouseRelease(sh, Qt.LeftButton, pos=QPoint(int(sh.x_of(25)), y))
+    assert got and got[-1][("box", "position.z")][-1][0] == 25.0
+    assert panel.status.text() == "1 key selected"
+    moved = {k: dict(v, anim=dict(v.get("anim", {}))) for k, v in NODES.items()}  # the window feeds the scene back
+    moved["box"]["anim"]["position.z"] = got[-1][("box", "position.z")]
+    panel.set_graph(moved, None)
+    assert sh.model.selected == {("box", "position.z", 25.0)}
+    sh.setFocus()
+    QTest.keyClick(sh, Qt.Key_X)
+    assert [k[0] for k in got[-1][("box", "position.z")]] == [0.0, 10.0]
+
+
+def test_500_channels_by_2000_keys_scroll_at_60_fps(app):
+    nodes = {f"n{i:03d}": {"anim": {"v": [[f, float(f % 7), "smooth"] for f in range(2000)]}} for i in range(500)}
+    panel, _ruler, _ = _panel(app, nodes, w=1920)
+    sh = panel.sheet
+    sh.model.open = set(nodes)
+    sh.resized()
+    img = QImage(sh.size(), QImage.Format_ARGB32_Premultiplied)
+    sh.render(img)  # warm: the summary row's merged keys are built once
+    t = time.perf_counter()
+    frames = 30
+    for i in range(frames):
+        sh.scroll = i * 7
+        sh.render(img)
+    per = (time.perf_counter() - t) / frames
+    assert_fast(per, 1 / 60, "one Dope Sheet frame at 500 x 2,000 keys")
+
+
+def test_window_moves_keys_on_two_nodes_as_one_undo_step(app):
+    from orrunfx.app.main_window import MainWindow
+
+    w = MainWindow(end_frame=48)
+    try:
+        w.resize(1400, 900)
+        w.show()
+        w.load_preset("fluid_tank_gate", spacing=0.08, device="cpu")
+        wait_until(lambda: w.engine.sim is not None and not w.busy, 120, pump=app.processEvents)
+        boxes = [k for k, n in w.engine.scene.graph["nodes"].items() if n["type"] == "rigid_box"][:1]
+        assert boxes
+        b = boxes[0]
+        for f in (4, 12):
+            w.engine.set_keyframe(b, "position", f, 0.5 + f * 0.01, component="z")
+        w._refresh_dope()
+        app.processEvents()
+        sd = w.scene_dope
+        assert not sd.isHidden() and ("node", b, "") in sd.sheet.model.rows()
+        sd.sheet.model.select_all()
+        sd.sheet.move(3)
+        wait_until(lambda: not w.busy, 60, pump=app.processEvents)
+        keys = w.engine.get_animation(b)["channels"]["position.z"]["keys"]
+        assert [k[0] for k in keys] == [7, 15]
+        w.engine.undo()
+        keys = w.engine.get_animation(b)["channels"]["position.z"]["keys"]
+        assert [k[0] for k in keys] == [4, 12]
+    finally:
+        w.close()
+
+
+# -- the Curves editor: line styles, handles, Fit / Normalize / Bake -----------------------------------------
+def test_curves_tell_channels_apart_by_line_style_and_bake_every_frame(app):
+    from orrunfx.app.curve_editor import LINE_STYLES, CurveEditor
+
+    c = CurveEditor()
+    samples = [(f / 4, (f / 4) * 0.5) for f in range(0, 41)]  # v = f / 2 from frame 0 to 10
+    c.set_channels("box", {"a": {"keys": [[0, 0.0, "linear"], [10, 5.0, "linear"]], "samples": samples},
+                           "b": {"keys": [[0, 1.0, "linear"], [10, 1.0, "linear"]], "samples": [(0, 1.0), (10, 1.0)]}},
+                   (0, 10))
+    assert len({c.line_style(i) for i in range(len(LINE_STYLES))}) == len(LINE_STYLES)
+    assert c.slope("a", 5.0) == pytest.approx(0.5)
+    got = []
+    c.keysEdited.connect(lambda n, ch, keys: got.append((n, ch, keys)))
+    c.selected = ("a", 0)
+    c.bake()
+    n, ch, keys = got[-1]
+    assert (n, ch) == ("box", "a") and [k[0] for k in keys] == [float(f) for f in range(11)]
+    assert keys[4][1] == pytest.approx(2.0)
+    c.resize(600, 300)
+    from PySide6.QtGui import QImage
+
+    img = QImage(c.size(), QImage.Format_ARGB32)
+    c.render(img)  # paints the handles of the selected key without error
