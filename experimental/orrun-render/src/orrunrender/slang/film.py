@@ -738,8 +738,10 @@ class FilmRenderer(SlangRenderer):
         return {"FEAT_SSS": int(self.has_sss), "FEAT_PASSES": int(bool(self.use_passes)), "FEAT_MAT": int(self.has_mat),
                 "FEAT_LAMPS": int(self.has_lamps), "FEAT_VOL": int(self.has_vol), "FEAT_SPEC": int(self.spectral),
                 "FEAT_HAIR": int(self.n_pieces > 0),
-                "FEAT_SKIN": int(getattr(self, "has_skin", True) or self.force_skin_code)}
+                "FEAT_SKIN": int(getattr(self, "has_skin", True) or self.force_skin_code),
+                "FILM_EPI_ALIAS": int(self.epi_alias)}
 
+    epi_alias = True  # A/B (film v3): the epidermis back-walk reads sigma_t from the walk, not its own copy
     force_skin_code = False  # compile the layered-skin code in even when no material uses it (A/B timing)
 
     # Subsurface walk steps march the skin relief's ridges and creases only, coarser (film.slang); "exact" marches all
