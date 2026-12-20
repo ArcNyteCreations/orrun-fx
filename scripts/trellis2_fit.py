@@ -1,0 +1,393 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""One-off (docs/plans/trellis2-test.md): fit our MHR base body + skeleton to a TRELLIS.2 body mesh, then pose it.
+
+CPU only. Needs numpy, scipy, trimesh, matplotlib (the trellis2-test venv has the first three).
+
+    python trellis2_fit.py BODY.glb GROWN_BODY_MHR.npz MHR_NEUTRAL.json OUT_DIR [--height 1.70] [--yaw auto]
+
+GROWN_BODY_MHR.npz / MHR_NEUTRAL.json: packages/splatchar/src/splatchar/data/ on branch claude/project-thread-va02jj
+(MHR, Meta, Apache-2.0). Steps:
+  1. load the generated mesh, glTF Y-up -> package frame (Z up, -Y front, metres), scale to --height, feet on Z = 0
+  2. fit MHR identity (45 coefficients) + pose of 18 big joints + yaw/shift to it (ICP + least squares, both ways),
+     with hands, feet and head down-weighted (generators are worst there; we keep MHR's own)
+  3. refine: move the fitted skin toward the generated surface (smoothed, capped at 3 cm) except hands/feet/head
+  4. checks: fit distance by region, joints inside the generated body (depth), lumpiness vs plain MHR
+  5. pose test: bend left elbow 90 deg and right knee 60 deg by skinning; volume change
+  6. grey views (CPU, matplotlib): generated, fitted, refined, posed; report.json
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from pathlib import Path
+
+import numpy as np
+from scipy.optimize import least_squares
+from scipy.sparse import coo_matrix, diags
+from scipy.spatial import cKDTree
+from scipy.spatial.transform import Rotation
+
+POSE_JOINTS = ["c_spine0", "c_spine2", "c_neck", "l_clavicle", "r_clavicle", "l_uparm", "r_uparm", "l_lowarm",
+               "r_lowarm", "l_wrist", "r_wrist", "l_upleg", "r_upleg", "l_lowleg", "r_lowleg", "l_foot", "r_foot",
+               "c_head"]
+CHECK_JOINTS = ["root", "c_spine1", "c_spine3", "c_neck", "c_head", "l_uparm", "r_uparm", "l_lowarm", "r_lowarm",
+                "l_wrist", "r_wrist", "l_upleg", "r_upleg", "l_lowleg", "r_lowleg", "l_foot", "r_foot"]
+LOW_TRUST = ("wrist", "pinky", "ring", "middle", "index", "thumb", "foot", "talocrural", "subtalar", "tarsal", "ball",
+             "head")
+
+
+# ---------------------------------------------------------------------------------------------------------------
+class Body:
+    """MHR LOD 1 with linear blend skinning about its own joints (rotations in world axes about rest pivots)."""
+
+    def __init__(self, npz: Path, neutral: Path):
+        g = np.load(npz)
+        d = json.loads(Path(neutral).read_text(encoding="utf-8"))
+        self.names = d["joints"]
+        self.parents = np.array(d["parents"], int)
+        self.j0 = np.array(d["bind"], float)[:, :, 3]  # rest joint positions, identity 0
+        self.base = g["lod1_base"].astype(float)
+        self.shapes = g["lod1_shapes"].astype(float)  # (45, V, 3)
+        self.faces = g["lod1_faces"].astype(np.int64)
+        ji = g["lod1_joint_indices"].astype(np.int64)
+        jw = g["lod1_joint_weights"].astype(float)
+        nv, nj = len(self.base), len(self.names)
+        self.W = coo_matrix((jw.ravel(), (np.repeat(np.arange(nv), ji.shape[1]), ji.ravel())), shape=(nv, nj)).tocsr()
+        self.W.sum_duplicates()
+        colsum = np.asarray(self.W.sum(0)).ravel()
+        self.Wj = (self.W @ diags(1.0 / np.maximum(colsum, 1e-9))).T.tocsr()  # joint <- weighted mean of its verts
+        self.pose_idx = [self.names.index(n) for n in POSE_JOINTS]
+        dom = np.asarray(self.W.argmax(1)).ravel()
+        self.dominant = dom
+        self.low_trust = np.array([any(t in self.names[j] for t in LOW_TRUST) for j in dom])
+        self.region = np.array([_region(self.names[j]) for j in dom])
+        self.order = _topo(self.parents)
+
+    def rest(self, beta, sub=None):
+        if not hasattr(self, "_jshape"):
+            self._jshape = np.stack([self.Wj @ s for s in self.shapes])  # joint moves per identity coefficient
+        j = self.j0 + np.tensordot(beta, self._jshape, 1)
+        if sub is None:
+            return self.base + np.tensordot(beta, self.shapes, 1), j
+        return self.base[sub] + np.tensordot(beta, self.shapes[:, sub], 1), j
+
+    def transforms(self, j, rotvecs, idx):
+        """World 3x4 transforms per joint: own rotation about own rest pivot, composed down the chain."""
+        nj = len(self.names)
+        R = np.tile(np.eye(3), (nj, 1, 1))
+        if len(idx):
+            R[idx] = Rotation.from_rotvec(rotvecs.reshape(-1, 3)).as_matrix()
+        G = np.zeros((nj, 3, 4))
+        for k in self.order:
+            L = np.concatenate([R[k], (j[k] - R[k] @ j[k])[:, None]], 1)
+            p = self.parents[k]
+            if p < 0:
+                G[k] = L
+            else:
+                G[k] = np.concatenate([G[p][:, :3] @ L[:, :3], (G[p][:, :3] @ L[:, 3] + G[p][:, 3])[:, None]], 1)
+        return G
+
+    def skin_fast(self, v, G, sub=None):
+        """Blend the joint transforms per vertex first (V x 3 x 4), then apply: cheap for any vertex subset."""
+        W = self.W if sub is None else self.W[sub]
+        M = (W @ G.reshape(len(G), 12)).reshape(-1, 3, 4)
+        return np.einsum("vab,vb->va", M[:, :, :3], v) + M[:, :, 3]
+
+    def joints_posed(self, j, G):
+        return np.einsum("jab,jb->ja", G[:, :, :3], j) + G[:, :, 3]
+
+
+def _region(name: str) -> str:
+    for key, r in (("pinky", "hands"), ("ring", "hands"), ("middle", "hands"), ("index", "hands"), ("thumb", "hands"),
+                   ("wrist", "hands"), ("head", "head"), ("neck", "neck"), ("foot", "feet"), ("talocrural", "feet"),
+                   ("subtalar", "feet"), ("tarsal", "feet"), ("ball", "feet"), ("lowarm", "arms"), ("uparm", "arms"),
+                   ("clavicle", "torso"), ("spine", "torso"), ("root", "torso"), ("upleg", "legs"), ("lowleg", "legs")):
+        if key in name:
+            return r
+    return "torso"
+
+
+def _topo(parents):
+    order, seen = [], set()
+
+    def visit(k):
+        if k in seen:
+            return
+        if parents[k] >= 0:
+            visit(parents[k])
+        seen.add(k)
+        order.append(k)
+
+    for k in range(len(parents)):
+        visit(k)
+    return order
+
+
+# ---------------------------------------------------------------------------------------------------------------
+def load_target(path: Path, height: float):
+    import trimesh
+
+    m = trimesh.load(str(path), force="mesh", process=False)
+    m.merge_vertices()
+    parts = m.split(only_watertight=False)
+    keep = [p for p in parts if len(p.faces) > 0.01 * len(m.faces)] or [m]
+    m = trimesh.util.concatenate(keep)
+    v = np.asarray(m.vertices, float)
+    v = np.stack([v[:, 0], -v[:, 2], v[:, 1]], 1)  # glTF (Y up, +Z front) -> package (Z up, -Y front)
+    v = v - [0.5 * (v[:, 0].min() + v[:, 0].max()), 0.5 * (v[:, 1].min() + v[:, 1].max()), v[:, 2].min()]
+    s = height / (v[:, 2].max() - v[:, 2].min())
+    v *= s
+    tm = trimesh.Trimesh(v, np.asarray(m.faces), process=False)
+    pts, fi = trimesh.sample.sample_surface_even(tm, 60000, seed=1)
+    nrm = tm.face_normals[fi]
+    info = {"pieces_total": len(parts), "pieces_kept": len(keep), "faces": int(len(tm.faces)),
+            "units_to_m": float(s)}
+    return tm, np.asarray(pts), np.asarray(nrm), info
+
+
+def yawed(p, yaw):
+    c, s = np.cos(yaw), np.sin(yaw)
+    return p @ np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]]).T
+
+
+# ---------------------------------------------------------------------------------------------------------------
+def fit(body: Body, tgt_pts, tgt_nrm, yaw0, iters=10, log=print):
+    rng = np.random.default_rng(0)
+    nb, npose = 45, 3 * len(body.pose_idx)
+    x = np.zeros(nb + npose + 4)  # beta, pose rotvecs, yaw, shift xyz
+    x[nb + npose] = yaw0
+    ttree = cKDTree(tgt_pts)
+    w_model = np.where(body.low_trust, 0.2, 1.0)
+
+    def model(x, sub=None):
+        beta, pose = x[:nb], x[nb:nb + npose]
+        yaw, shift = x[nb + npose], x[nb + npose + 1:]
+        v, j = body.rest(beta, sub)
+        G = body.transforms(j, pose, body.pose_idx)
+        vp = body.skin_fast(v, G, sub)
+        return yawed(vp, yaw) + shift, yawed(body.joints_posed(j, G), yaw) + shift
+
+    for it in range(iters):
+        vm, _ = model(x)
+        mi = rng.choice(len(vm), 2500, replace=False)
+        _, tj = ttree.query(vm[mi])
+        ti = rng.choice(len(tgt_pts), 2500, replace=False)
+        mtree = cKDTree(vm)
+        _, mj = mtree.query(tgt_pts[ti])
+        lam_b = 0.02 if it < iters // 2 else 0.01
+
+        sub = np.concatenate([mi, mj])
+
+        def resid(x):
+            v, _ = model(x, sub)
+            a = (v[:len(mi)] - tgt_pts[tj]) * w_model[mi, None]
+            b = (v[len(mi):] - tgt_pts[ti]) * w_model[mj, None]
+            return np.concatenate([a.ravel(), b.ravel(), lam_b * x[:nb], 0.02 * x[nb:nb + npose]])
+
+        r = least_squares(resid, x, method="trf", max_nfev=8 if it < iters - 1 else 15, x_scale="jac")
+        x = r.x
+        vm, _ = model(x)
+        d, _ = ttree.query(vm)
+        log(f"  iter {it}: median {100 * np.median(d):.2f} cm, p95 {100 * np.percentile(d, 95):.2f} cm", flush=True)
+    vm, jm = model(x)
+    return x, vm, jm
+
+
+def neighbours(faces, n):
+    e = np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]])
+    e = np.concatenate([e, e[:, ::-1]])
+    A = coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(n, n)).tocsr()
+    A.data[:] = 1.0
+    deg = np.asarray(A.sum(1)).ravel()
+    return diags(1.0 / np.maximum(deg, 1)) @ A
+
+
+def vertex_normals(v, f):
+    fn = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+    vn = np.zeros_like(v)
+    for k in range(3):
+        np.add.at(vn, f[:, k], fn)
+    return vn / np.maximum(np.linalg.norm(vn, axis=1, keepdims=True), 1e-12)
+
+
+def refine(body: Body, v, tgt_pts, tgt_nrm, cap=0.03, smooth=15):
+    tree = cKDTree(tgt_pts)
+    M = neighbours(body.faces, len(v))
+    vn = vertex_normals(v, body.faces)
+    d, i = tree.query(v)
+    off = tgt_pts[i] - v
+    ok = (d < cap) & (np.einsum("ij,ij->i", vn, tgt_nrm[i]) > 0.3) & ~body.low_trust
+    # keep only the move along the normal (no sliding), zero where we keep MHR
+    off = np.where(ok[:, None], vn * np.einsum("ij,ij->i", off, vn)[:, None], 0.0)
+    for _ in range(smooth):
+        off = M @ off
+    blend = ok.astype(float)
+    for _ in range(4):  # soften the seam to the kept MHR regions
+        blend = M @ blend
+    return v + off * blend[:, None]
+
+
+def umbrella(v, faces):
+    M = neighbours(faces, len(v))
+    return np.linalg.norm(v - M @ v, axis=1)
+
+
+def depth_inside(points, tgt_pts, tgt_nrm):
+    tree = cKDTree(tgt_pts)
+    d, i = tree.query(points, k=8)
+    p, n = tgt_pts[i], tgt_nrm[i]
+    s = np.einsum("pkj,pkj->pk", points[:, None] - p, n)
+    inside = np.median(s, 1) < 0
+    return np.where(inside, d[:, 0], -d[:, 0])  # metres, + = inside the body
+
+
+def volume(v, f):
+    a, b, c = v[f[:, 0]], v[f[:, 1]], v[f[:, 2]]
+    return float(np.einsum("ij,ij->i", a, np.cross(b, c)).sum() / 6.0)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+def draw(ax, v, f, yaw_view, title, max_faces=400000):
+    from matplotlib.collections import PolyCollection
+
+    p = yawed(v, yaw_view)
+    tri = p[f]
+    n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
+    front = n[:, 1] < 0  # camera on -Y looking +Y
+    tri, n = tri[front], n[front]
+    if len(tri) > max_faces:
+        sel = np.random.default_rng(0).choice(len(tri), max_faces, replace=False)
+        tri, n = tri[sel], n[sel]
+    order = np.argsort(-tri[:, :, 1].mean(1))  # far to near
+    tri, n = tri[order], n[order]
+    light = np.array([-0.4, -0.8, 0.5])
+    light /= np.linalg.norm(light)
+    shade = 0.25 + 0.7 * np.clip(n @ light, 0, 1)
+    col = np.repeat(shade[:, None], 3, 1) * [0.86, 0.84, 0.82]
+    ax.add_collection(PolyCollection(tri[:, :, [0, 2]], facecolors=col, edgecolors="none", antialiased=False))
+    ax.set_xlim(-0.95, 0.95)
+    ax.set_ylim(-0.05, 1.9)
+    ax.set_aspect("equal")
+    ax.axis("off")
+    ax.set_title(title, fontsize=9)
+
+
+def sheet(path, rows):
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    views = [(0.0, "front"), (np.pi / 2, "left side"), (np.pi, "back")]
+    fig, axes = plt.subplots(len(rows), 3, figsize=(9, 3.3 * len(rows)), dpi=110)
+    for r, (label, v, f, joints) in enumerate(rows):
+        for c, (yv, name) in enumerate(views):
+            ax = axes[r, c]
+            draw(ax, v, f, yv, f"{label}: {name}")
+            if joints is not None:
+                pj = yawed(joints, yv)
+                ax.scatter(pj[:, 0], pj[:, 2], s=6, c="crimson", zorder=5)
+    fig.tight_layout()
+    fig.savefig(path)
+    plt.close(fig)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("glb", type=Path)
+    ap.add_argument("npz", type=Path)
+    ap.add_argument("neutral", type=Path)
+    ap.add_argument("out", type=Path)
+    ap.add_argument("--height", type=float, default=1.70, help="assumed real height in metres")
+    ap.add_argument("--yaw", default="auto", help="auto, or degrees")
+    ap.add_argument("--iters", type=int, default=10)
+    a = ap.parse_args()
+    a.out.mkdir(parents=True, exist_ok=True)
+    t0 = time.time()
+    rep: dict = {"mesh": a.glb.name, "assumed_height_m": a.height}
+
+    body = Body(a.npz, a.neutral)
+    tm, tp, tn, info = load_target(a.glb, a.height)
+    rep["target"] = info
+    print("target", info)
+
+    yaws = [0.0, np.pi] if a.yaw == "auto" else [np.radians(float(a.yaw))]
+    best = None
+    for y in yaws:
+        print(f"fit, start yaw {np.degrees(y):.0f}")
+        x, vm, jm = fit(body, tp, tn, y, iters=3 if len(yaws) > 1 else a.iters)
+        d, _ = cKDTree(tp).query(vm)
+        if best is None or np.median(d) < best[0]:
+            best = (np.median(d), y)
+    if len(yaws) > 1:
+        print(f"full fit from yaw {np.degrees(best[1]):.0f}")
+        x, vm, jm = fit(body, tp, tn, best[1], iters=a.iters)
+    rep["yaw_deg"] = float(np.degrees(x[45 + 3 * len(body.pose_idx)]))
+    rep["identity_abs_max"] = float(np.abs(x[:45]).max())
+
+    vr = refine(body, vm, tp, tn)
+    ttree = cKDTree(tp)
+    for label, v in (("fit", vm), ("refined", vr)):
+        d, _ = ttree.query(v)
+        rep[f"{label}_distance_cm"] = {r: {"median": round(100 * float(np.median(d[body.region == r])), 2),
+                                           "p95": round(100 * float(np.percentile(d[body.region == r], 95)), 2)}
+                                       for r in sorted(set(body.region))}
+
+    # joints inside the generated body
+    dep = depth_inside(jm, tp, tn)
+    rep["joint_depth_cm"] = {n: round(100 * float(dep[body.names.index(n)]), 1) for n in CHECK_JOINTS}
+    rep["joints_outside"] = [n for n in CHECK_JOINTS if dep[body.names.index(n)] <= 0]
+
+    # lumpiness: umbrella (vertex minus neighbour mean) on torso/arms/legs, refined vs fitted plain MHR
+    core = np.isin(body.region, ["torso", "arms", "legs"])
+    u_fit, u_ref = umbrella(vm, body.faces)[core], umbrella(vr, body.faces)[core]
+    rep["lumpiness_p90_mm"] = {"plain_mhr_fit": round(1000 * float(np.percentile(u_fit, 90)), 3),
+                               "refined_to_generated": round(1000 * float(np.percentile(u_ref, 90)), 3)}
+    rep["lumpiness_ratio"] = round(float(np.percentile(u_ref, 90) / np.percentile(u_fit, 90)), 3)
+
+    # pose test on the refined body: extra rotations about the fitted (posed) joints
+    nb, npose = 45, 3 * len(body.pose_idx)
+    yaw, shift = x[nb + npose], x[nb + npose + 1:]
+    jw = jm.copy()
+    extra = {"l_lowarm": np.radians(90.0), "r_lowleg": np.radians(-60.0)}
+    idx, rv = [], []
+    for name, ang in extra.items():
+        k = body.names.index(name)
+        child = [c for c in range(len(body.parents)) if body.parents[c] == k]
+        p = body.parents[k]
+        up = jw[k] - jw[p]
+        down = (jw[child[0]] - jw[k]) if child else up
+        axis = np.cross(up, down)
+        if np.linalg.norm(axis) < 1e-3 * np.linalg.norm(up) * np.linalg.norm(down):
+            axis = np.cross(up, [0.0, -1.0, 0.0]) if "arm" in name else yawed(np.array([1.0, 0, 0]), yaw)
+        axis /= np.linalg.norm(axis)
+        idx.append(k)
+        rv.append(axis * ang)
+    G = body.transforms(jw, np.array(rv), idx)
+    vposed = body.skin_fast(vr, G)
+    jposed = body.joints_posed(jw, G)
+    rep["pose_volume_change_pct"] = round(100 * (volume(vposed, body.faces) / volume(vr, body.faces) - 1), 2)
+    e = np.concatenate([body.faces[:, [0, 1]], body.faces[:, [1, 2]], body.faces[:, [2, 0]]])
+    l0 = np.linalg.norm(vr[e[:, 0]] - vr[e[:, 1]], axis=1)
+    l1 = np.linalg.norm(vposed[e[:, 0]] - vposed[e[:, 1]], axis=1)
+    rep["pose_edge_stretch_p99"] = round(float(np.percentile(l1 / np.maximum(l0, 1e-9), 99)), 3)
+
+    np.savez_compressed(a.out / "fitted.npz", fitted=vm.astype(np.float32), refined=vr.astype(np.float32),
+                        posed=vposed.astype(np.float32), faces=body.faces.astype(np.int32), x=x)
+    keep = [body.names.index(n) for n in CHECK_JOINTS]
+    tv, tf = np.asarray(tm.vertices), np.asarray(tm.faces)
+    sheet(a.out / "sheet.png", [("generated", tv, tf, None), ("MHR fitted + joints", vm, body.faces, jm[keep]),
+                                ("refined to generated", vr, body.faces, None),
+                                ("posed (L elbow 90, R knee 60)", vposed, body.faces, jposed[keep])])
+    rep["seconds"] = round(time.time() - t0, 1)
+    (a.out / "report.json").write_text(json.dumps(rep, indent=1))
+    print(json.dumps(rep, indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
