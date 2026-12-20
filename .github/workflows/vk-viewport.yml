@@ -5,15 +5,10 @@
 name: vk-viewport
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - src/orrunfx/app/vk/**
-      - src/orrunfx/app/stage/**
-      - src/orrunfx/app/glass_tokens.py
-      - experimental/orrun-render/src/orrunrender/slang/**
-      - tests/app/vk_gate.py
-      - .github/workflows/vk-viewport.yml
+  # main is checked once a night, not after every merge: the gate takes the PC's screen for real clicks
+  # (owner 2026-12-20). PRs with the gpu label and hand dispatches run as before.
+  schedule:
+    - cron: "0 12 * * *"  # nightly, 12:00 UTC (04:00 on the PC), after slang-render's 11:00
   pull_request:  # same-repo PRs with the gpu label only (self-hosted runner, one 4090), see the job's if
     types: [labeled, synchronize, opened, reopened]
     paths:
@@ -42,7 +37,7 @@ permissions:
 
 concurrency:
   group: vk-viewport-${{ github.ref }}-${{ inputs.checkout_ref }}-${{ inputs.script }}
-  cancel-in-progress: ${{ github.event_name != 'push' }}  # a running main check always finishes
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}  # a running nightly or hand check always finishes
 
 jobs:
   gate:

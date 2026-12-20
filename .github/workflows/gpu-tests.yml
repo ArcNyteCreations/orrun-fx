@@ -17,8 +17,7 @@
 name: gpu-tests
 
 on:
-  push:
-    branches: [main]
+  # main is tested once a night (the schedule below runs every test), not after every merge (owner 2026-12-20)
   pull_request:
     types: [labeled, synchronize, opened, reopened]
   schedule:
@@ -46,6 +45,9 @@ on:
         description: Skip the local GPU and use RunPod
         type: boolean
         default: false
+      target:
+        description: "obelisk = the PC's 4090 only, waiting for it if busy (never a pod); empty = choose"
+        default: ""
 
 permissions:
   contents: read
@@ -157,6 +159,7 @@ jobs:
           RUNPOD_API_KEY: ${{ secrets.RUNPOD_API_KEY }}
           GH_RUNNER_PAT: ${{ secrets.GH_RUNNER_PAT }}
           FORCE_CLOUD: ${{ inputs.force_cloud || false }}
+          TARGET: ${{ inputs.target || '' }}
           GH_ACTIONS_TOKEN: ${{ github.token }}
           SEL: ${{ steps.sel.outputs.tests || 'all' }}
           IS_PR: ${{ github.event_name == 'pull_request' }}
@@ -171,7 +174,9 @@ jobs:
           if [ "$parts" = 0 ]; then
             echo "::notice::GPU tests skipped: this change reaches no tests."; echo "target=none" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          if [ "$FORCE_CLOUD" = "true" ] || { [ "$IS_PR" = true ] && [ "$parts" -gt 1 ]; }; then
+          if [ "$TARGET" = obelisk ]; then
+            target=local  # pinned by hand: the PC's 4090 (label local-gpu), queued behind its other jobs
+          elif [ "$FORCE_CLOUD" = "true" ] || { [ "$IS_PR" = true ] && [ "$parts" -gt 1 ]; }; then
             # a PR run that is worth splitting goes to pods even when Obelisk is free: a thread waits on it
             # ...unless RunPod has no credit (it refuses pods with HTTP 402): then the PC's 4090, one part
             target=$([ -n "$RUNPOD_API_KEY" ] && [ "$(python -m orrunfx.cloud.runpod funded)" = yes ] && echo cloud || echo none)
@@ -316,7 +321,12 @@ jobs:
         run: |
           "$VPY" -c "import warp as wp; wp.init(); assert wp.is_cuda_available(), 'no CUDA device'; print(wp.get_cuda_device())"
       - name: Full test suite (CPU + CUDA)
+        env:
+          # each pytest process logs the test it is in and faulthandler stacks (tests/orrunfx_trail.py): a worker
+          # that died with no traceback took the whole run down on the 4090 (2026-12-19) and no log named its test
+          ORRUNFX_TEST_TRAIL: ${{ runner.temp }}/test-trail
         run: |
+          rm -rf "$ORRUNFX_TEST_TRAIL"
           # parallel like the CPU jobs (one process took ~44 of the 45 minutes); at most 8 workers, since each
           # opens its own CUDA context on a GPU other jobs may share, and no more than the container's own CPUs
           # and RAM allow (~5 GB each): a pod reports the host's cores, and sizing by them got workers
@@ -326,6 +336,10 @@ jobs:
           # $SELECTED: a PR's affected test files (empty: all); exit 5 = this part or selection has none of them
           "$VPY" -m pytest -q --gpu -p no:cacheprovider -n "$W" --dist loadgroup -m "not serial and not cpu_heavy" --durations=30 --reruns 1 --timeout=900 --timeout-method=thread $SELECTED || [ $? = 5 ]
           "$VPY" -m pytest -q --gpu -p no:cacheprovider -m serial --durations=10 --reruns 1 --timeout=900 --timeout-method=thread $SELECTED || [ $? = 5 ]
+      - name: The test each dead pytest process was in (and its stacks)
+        if: failure()
+        run: |
+          "$VPY" tests/orrunfx_trail.py "$RUNNER_TEMP/test-trail" || true
       - name: Memory report (OOM kills, peak)
         if: always() && runner.os == 'Linux'
         run: |

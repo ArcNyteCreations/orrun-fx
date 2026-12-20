@@ -66,6 +66,9 @@ def _on(config, opt: str, env: str) -> bool:
 def pytest_configure(config):
     from orrunfx_tier import TierPlugin  # PR tier and main's durations map (orrunfx.cloud.pr_tier)
     config.pluginmanager.register(TierPlugin(), "orrunfx-tier")
+    import orrunfx_trail  # ORRUNFX_TEST_TRAIL: which test each process was in when it died
+
+    orrunfx_trail.register(config)
     if _on(config, "--nightly", "ORRUNFX_NIGHTLY"):
         os.environ["ORRUNFX_STRICT_TIMING"] = "1"  # speed limits fail only nightly (orrunfx_testing.check_speed)
 
