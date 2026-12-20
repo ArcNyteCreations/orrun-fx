@@ -73,7 +73,8 @@ def test_pod_gates_do_not_start_on_branch_pushes(name):
 
     data = yaml.safe_load((Path(__file__).resolve().parents[2] / ".github" / "workflows" / name).read_text(encoding="utf-8"))
     on = data.get("on", data.get(True))
-    assert on["push"]["branches"] == ["main"]
+    # a push starts them on main only, or (since 2026-12-20, pyro-look and pod-crash-gate) never: nightly instead
+    assert "push" not in on or on["push"]["branches"] == ["main"]
 
 
 def test_split_gpu_runs_wait_for_every_part_and_their_pods_are_reaped():

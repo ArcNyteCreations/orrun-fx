@@ -46,7 +46,7 @@ for. `tests/test_wait_loops.py` rejects new copies.
 ## What runs where (CI)
 
 Pull requests run a **quick tier** that catches a broken change in about 10 minutes; the merge queue runs the
-whole suite on each candidate, the nightly runs **everything**, and a release is tagged only on a commit whose full runs passed. Owner 2026-12-14
+test files the queued change can reach (heavy tests included), the nightly runs **everything**, and a release is tagged only on a commit whose full runs passed. Owner 2026-12-14
 (4x speed plan): "be aggressive".
 
 | | Pull request (quick tier) | Merge to main, nightly, hand-started |
@@ -59,8 +59,9 @@ whole suite on each candidate, the nightly runs **everything**, and a release is
 | Rust checks and fuzz | only if `native/` changed (60 s fuzz) | always (10 min fuzz nightly) |
 | Audio | Linux, only if audio code changed | Linux and Windows |
 | ZOZO, Blender | only if code they test changed | always |
-| UI stress (`ui-stress.yml`), GPU (`gpu-tests.yml`, `slang-render.yml`, `vk-viewport.yml`) | GPU only with the `gpu` label: the GPU tests the change can reach, split over up to 3 pods (docs/CLOUD_GPU.md) | every merge: the GPU tests the merge can reach (none for docs or other workflows); slang-render and vk-viewport when their paths change; nightly everything |
-| Installer build, install, self-test | only if `packaging/`, `pyproject.toml`, `src/orrunfx/app/`, `src/orrunfx/components/` or the workflow changed | always |
+| UI stress (`ui-stress.yml`), GPU (`gpu-tests.yml`, `slang-render.yml`, `vk-viewport.yml`) | GPU only with the `gpu` label: the GPU tests the change can reach, split over up to 3 pods (docs/CLOUD_GPU.md) | nightly only (owner 2026-12-20): a merge starts no GPU or UI-stress run |
+| Installer build, install, self-test | only if `packaging/`, `pyproject.toml`, `src/orrunfx/app/`, `src/orrunfx/components/` or the workflow changed | merge queue: the same rule on the queued change; tags and hand dispatches always |
+| Path-filtered suites (`renderer-tests`, `simkit-tests`, `char-ci`, `char-gpu-tests`, `ui-shots`) | when their paths change | not again on the merge to main (since 2026-12-20) |
 
 **The quick tier** (`src/orrunfx/cloud/pr_tier.py`, plugin `tests/orrunfx_tier.py`) leaves to main and the
 nightly: `slow` tests, the UI monkey sessions, `tests/soak` and `tests/huge`, every test whose call took over 8 s
@@ -82,11 +83,13 @@ checks keep their names: `ubuntu-latest / Python 3.13` and `windows-latest / Pyt
 that pass only when every part passed.
 
 **Merge queue** (`merge_group` in tests.yml and windows-app.yml). Once the queue is on for main, a PR with
-auto-merge joins it after its quick tier passes; the queue runs the full suite (slow and heavy tests included,
-Python 3.13, 4 parts per system) plus the installer on the merge candidate, and only a green candidate lands.
+auto-merge joins it after its quick tier passes; the queue runs the test files the candidate's change can reach
+(impact selection on the diff from main to the candidate; slow and heavy tests included, Python 3.13, 4 parts per
+system) plus the installer when its files changed, and only a green candidate lands. Owner 2026-12-20: "stop running
+five million tests for things that don't need it"; the full suite runs nightly.
 Threads never wait for it: they stack their next phase (CLAUDE.md).
 
-**What catches what the PR left out.** The merge queue's full run on the candidate, then the nightly (merges to
+**What catches what the PR left out.** The merge queue's run on the candidate (heavy tests the change reaches), then the nightly (merges to
 main start no `tests` run of their own since 2026-12-15: the next merge replaced it anyway); a red main opens the `ci-broken` issue (CI doctor) and is fixed first. The release job runs
 `python -m orrunfx.cloud.full_runs check --sha <tag commit> --dispatch <tag>`: `tests`, `gpu-tests` and
 `ui-stress` must each have passed a full run (nightly or hand-started) on exactly that commit. A missing
@@ -131,7 +134,7 @@ static import graph. The whole suite runs instead when a shared file changes (py
 conftest and helpers, `orrunfx/__init__.py`), when a changed module is used by more than 80% of the test files,
 when a module is deleted, or when a changed file can't be mapped (native code, data folders with no module).
 Coverage and its 80% floor are measured only on full runs. Something the selection misses is caught by the
-merge queue's full run on the candidate, or the nightly, where the CI doctor reports it.
+nightly's full run, where the CI doctor reports it.
 
 Windows tests run on GitHub's runners first, and on the PC's spare runner only when those are full (see docs/CLOUD_GPU.md). Main's branch
 protection requires only the checks every pull request reports; a skipped installer job counts as passed.

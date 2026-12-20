@@ -5,9 +5,7 @@
 name: pyro-look
 
 on:
-  push:
-    branches: [main]  # branches dispatch it by hand: a branch push started 2 pods per thread (2026-12-12)
-    paths: ["examples/pyro_look/**", "src/orrunfx/render/blender_pyro.py", ".github/workflows/pyro-look.yml"]
+  # no push to main (owner 2026-12-20): nightly only, so a merge never starts a GPU job (or a pod)
   # nightly on the local 4090 (it waits for it when busy): nobody runs look gates by hand (owner 2026-12-14);
   # the stills go to the "Look check: pyro-look" issue for a judge round
   schedule:

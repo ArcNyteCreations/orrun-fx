@@ -8,9 +8,7 @@
 name: pod-crash-gate
 
 on:
-  push:
-    branches: [main]  # branches dispatch it by hand: a branch push started 2 pods per thread (2026-12-12)
-    paths: ["src/orrunfx/gates/**", ".github/workflows/pod-crash-gate.yml"]
+  # no push to main (owner 2026-12-20): nightly only, so a merge never starts a GPU job (or a pod)
   schedule:
     - cron: "0 3 * * *"
   workflow_dispatch:
@@ -138,7 +136,7 @@ jobs:
       SPACING: ${{ inputs.spacing || '0.02' }}
       RESOLUTION: ${{ inputs.resolution || '0.03' }}
       SAMPLES: ${{ inputs.samples || '128' }}
-      NIGHT: ${{ github.event_name == 'push' || inputs.night }}
+      NIGHT: ${{ inputs.night }}  # moonlight version: by hand (pushes no longer start this gate)
       FRAMES: ${{ inputs.frames || '36' }}  # single test frame (mid-crash, fire burning) unless asked
       PYTHONUNBUFFERED: "1"
     steps:

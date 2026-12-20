@@ -45,6 +45,7 @@ def test_gpu_growth_matches_numpy(monkeypatch):
 
 
 @pytest.mark.gpu
+@pytest.mark.serial  # a speed limit: timed alone, not beside 8 workers sharing the 4090
 def test_groom_session_twenty_thousand_on_gpu():
     from orrunfx_testing import check_speed
 

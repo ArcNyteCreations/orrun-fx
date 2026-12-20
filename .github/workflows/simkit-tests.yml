@@ -8,11 +8,7 @@
 name: simkit-tests
 
 on:
-  push:
-    branches: [main]
-    paths: ["src/orrunfx/simkit/**", "tests/simkit/**", "experimental/orrun-render/src/orrunrender/slang/brick_read.slang",
-            "src/orrunfx/mpm/**", "src/orrunfx/solvers/mpm.py", "tests/mpm/**", "src/orrunfx/flip/**",
-            "src/orrunfx/solvers/liquid.py", "tests/flip/**", ".github/workflows/simkit-tests.yml"]
+  # no push to main (owner 2026-12-20): the PR and the merge queue ran this on the same change already
   pull_request:
     paths: ["src/orrunfx/simkit/**", "tests/simkit/**", "experimental/orrun-render/src/orrunrender/slang/brick_read.slang",
             "src/orrunfx/mpm/**", "src/orrunfx/solvers/mpm.py", "tests/mpm/**", "src/orrunfx/flip/**",

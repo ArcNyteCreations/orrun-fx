@@ -9,10 +9,7 @@
 name: char-gpu-tests
 
 on:
-  push:
-    # only character files (docs live in docs/characters, so docs-only changes skip this)
-    paths: ["packages/splatchar/**", "!packages/splatchar/**/*.md", ".github/workflows/char-gpu-tests.yml", "src/orrunfx/cloud/runpod.py", "src/orrunfx/app/drag_bench.py", "src/orrunfx/app/gl_body.py", "src/orrunfx/core/liveflesh.py"]
-    branches: [main]
+  # no push to main (owner 2026-12-20): the PR and the merge queue ran this on the same change already
   pull_request:
     # only character files (docs live in docs/characters, so docs-only changes skip this)
     paths: ["packages/splatchar/**", "!packages/splatchar/**/*.md", ".github/workflows/char-gpu-tests.yml", "src/orrunfx/cloud/runpod.py", "src/orrunfx/app/drag_bench.py", "src/orrunfx/app/gl_body.py", "src/orrunfx/core/liveflesh.py"]

@@ -390,8 +390,10 @@ class SdfGrid:
     @classmethod
     def from_surface(cls, surface, lo, hi, voxel: float) -> SdfGrid:
         lo, hi = np.asarray(lo, float), np.asarray(hi, float)
-        dims = np.maximum(np.ceil((hi - lo) / voxel).astype(int) + 1, 2)
-        if int(np.prod(dims)) > 64_000_000:
+        # int64: numpy 1.x on Windows makes `int` 32 bits, where 20001**3 wrapped round under the limit and the
+        # grid then asked for 58 TiB (Windows Python 3.12 job, 2026-12-20)
+        dims = np.maximum(np.ceil((hi - lo) / voxel).astype(np.int64) + 1, 2)
+        if int(dims[0]) * int(dims[1]) * int(dims[2]) > 64_000_000:
             raise ValueError(f"a {dims[0]}x{dims[1]}x{dims[2]} grid is too big; use a coarser voxel")
         axes = [lo[k] + voxel * np.arange(dims[k]) for k in range(3)]
         P = np.stack(np.meshgrid(*axes, indexing="ij"), -1).reshape(-1, 3)

@@ -23,7 +23,16 @@ def test_parse_scene_argument():
     assert parse([]).scene is None
 
 
-def test_self_test_passes_and_reports(tmp_path):
+@pytest.fixture
+def no_installed_components(tmp_path, monkeypatch):
+    """The self-test as on a fresh machine: what this PC installed in its own components folder stays out. The 4090
+    runner has a ZOZO there that the test venv (no zozo extra) cannot load, which failed the components check."""
+    monkeypatch.setenv("ORRUNFX_COMPONENTS_HOME", str(tmp_path / "components"))
+    monkeypatch.setenv("ORRUNFX_BUNDLED_COMPONENTS", str(tmp_path / "bundled"))
+    monkeypatch.delenv("ORRUNFX_ZOZO_ROOT", raising=False)
+
+
+def test_self_test_passes_and_reports(tmp_path, no_installed_components):
     report = tmp_path / "report.json"
     assert main(["--self-test", str(report)]) == 0
     r = json.loads(report.read_text(encoding="utf-8"))
@@ -90,7 +99,7 @@ def test_windowed_exe_without_streams_logs_to_a_file(tmp_path, monkeypatch):
 
 
 @pytest.mark.gpu
-def test_self_test_on_the_gpu_names_it_and_simulates_there(tmp_path):
+def test_self_test_on_the_gpu_names_it_and_simulates_there(tmp_path, no_installed_components):
     """The GPU half of the clean-machine test (docs/handoff/CLEAN_MACHINE_TEST.md), on the 4090 runner: the start
     screen names the GPU, the two frames run on CUDA, and voice FX still runs in its own process."""
     import warp as wp

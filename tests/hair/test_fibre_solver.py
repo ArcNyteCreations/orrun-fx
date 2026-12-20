@@ -108,6 +108,7 @@ def test_fibre_solver_node_simulates_scrubs_and_resets():
 
 
 @pytest.mark.gpu
+@pytest.mark.serial  # a speed limit: timed alone, not beside 8 workers sharing the 4090
 def test_twenty_thousand_guides_speed_on_gpu():
     import warp as wp
 

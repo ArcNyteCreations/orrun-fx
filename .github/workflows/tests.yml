@@ -97,9 +97,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DEPS_ACTIONS: ${{ github.event_name == 'pull_request' && startsWith(github.head_ref, 'dependabot/github_actions/') }}
         run: |
-          if [ "${{ github.event_name }}" != "pull_request" ]; then
+          # main and the nightly run everything; PRs and the merge queue only what their files reach (owner
+          # 2026-12-20: "stop running five million tests for things that don't need it"). The queue's files are the
+          # diff from main to the queue's commit (this PR and any ahead of it).
+          if [ "${{ github.event_name }}" != "pull_request" ] && [ "${{ github.event_name }}" != "merge_group" ]; then
             printf 'code=true\naudio=true\nzozo=true\nblender=true\nnative=true\nnativecore=true\n' >> "$GITHUB_OUTPUT"; exit 0
           fi
+          # the change's files, one jq expression per file (PR files API, or main...queue commit for the merge queue;
+          # a compare lists at most 300 files: more fails, and everything runs)
+          changed_files() {
+            if [ "${{ github.event_name }}" = merge_group ]; then
+              gh api "repos/${{ github.repository }}/compare/${{ github.event.merge_group.base_sha }}...${{ github.event.merge_group.head_sha }}" \
+                --jq "if (.files | length) >= 300 then error(\"too many files\") else .files[] | $1 end"
+            else
+              gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files?per_page=100" --paginate --jq ".[] | $1"
+            fi
+          }
           # A Dependabot bump of pinned actions (Tora 2026-12-15): supply-chain checks the pins, and one part per
           # system runs the CI tests (tests/cloud) to prove the workflows still start; the merge queue and the
           # nightly still run everything. Saves about 25 jobs per bump.
@@ -107,8 +120,8 @@ jobs:
             printf 'code=true\naudio=false\nzozo=false\nblender=false\nnative=false\nnativecore=false\n' >> "$GITHUB_OUTPUT"; exit 0
           fi
           # No file list (API rate limit, outage): run everything rather than fail the required checks.
-          if ! files=$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files?per_page=100" --paginate --jq '.[].filename'); then
-            echo "::warning::Could not list the PR's files (GitHub API); running every job."
+          if ! files=$(changed_files '.filename'); then
+            echo "::warning::Could not list the change's files (GitHub API); running every job."
             printf 'code=true\naudio=true\nzozo=true\nblender=true\nnative=true\nnativecore=true\n' >> "$GITHUB_OUTPUT"; exit 0
           fi
           # packages/splatchar has its own char-* workflows, and nothing in src/orrunfx imports it yet
@@ -135,7 +148,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
       - name: Test impact map from main
         # written by main's Linux 3.13 job (which tests ran which source files); the newest one wins
-        if: github.event_name == 'pull_request'
+        if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830  # v4.3.0
         with:
           path: impact-map.json
@@ -163,15 +176,21 @@ jobs:
       - id: impact
         # Test impact selection (src/orrunfx/cloud/impact.py, docs/TESTING.md): PRs run only the test files
         # their change can reach. Shared files, core modules most tests use, unmapped files: everything.
-        if: github.event_name == 'pull_request' && steps.files.outputs.code == 'true'
+        if: (github.event_name == 'pull_request' || github.event_name == 'merge_group') && steps.files.outputs.code == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PYTHONPATH: src
-          DEPS_ACTIONS: ${{ startsWith(github.head_ref, 'dependabot/github_actions/') }}
+          DEPS_ACTIONS: ${{ github.event_name == 'pull_request' && startsWith(github.head_ref, 'dependabot/github_actions/') }}
         run: |
           if [ "$DEPS_ACTIONS" = true ]; then echo "tests=tests/cloud" >> "$GITHUB_OUTPUT"; exit 0; fi
-          if ! gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files?per_page=100" --paginate --jq '.[] | {filename, status, patch} | tojson' > "$RUNNER_TEMP/changed.txt"; then
-            echo "::warning::Could not list the PR's files (GitHub API); running every test."; echo "tests=all" >> "$GITHUB_OUTPUT"; exit 0
+          if [ "${{ github.event_name }}" = merge_group ]; then
+            ok=$(gh api "repos/${{ github.repository }}/compare/${{ github.event.merge_group.base_sha }}...${{ github.event.merge_group.head_sha }}" \
+              --jq 'if (.files | length) >= 300 then error("too many files") else .files[] | {filename, status, patch} | tojson end' > "$RUNNER_TEMP/changed.txt" && echo y)
+          else
+            ok=$(gh api "repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files?per_page=100" --paginate --jq '.[] | {filename, status, patch} | tojson' > "$RUNNER_TEMP/changed.txt" && echo y)
+          fi
+          if [ "$ok" != y ]; then
+            echo "::warning::Could not list the change's files (GitHub API); running every test."; echo "tests=all" >> "$GITHUB_OUTPUT"; exit 0
           fi
           sel=$(python3 -m orrunfx.cloud.impact select --changed "$RUNNER_TEMP/changed.txt" --map impact-map.json || echo all)
           if [ "$sel" = all ]; then echo "tests=all"; elif [ -z "$sel" ]; then echo "tests=none"; else echo "tests=$(echo $sel)"; fi >> "$GITHUB_OUTPUT"
