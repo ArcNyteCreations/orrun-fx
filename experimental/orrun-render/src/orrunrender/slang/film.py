@@ -18,7 +18,7 @@ import time
 import numpy as np
 import slangpy as spy
 
-from .renderer import AS_IN, DISPATCH_W, SlangRenderer, _aabb_blas, _build, _tlas
+from .renderer import AS_IN, BUF, DISPATCH_W, SlangRenderer, _aabb_blas, _build, _tlas
 
 NF = 10  # float channel slots per instance (field_layout.NF)
 SCENE_MASK, SHELL_MASK, HERO_MASK, LAMP_MASK = 0x01, 0x02, 0x04, 0x08  # field.slang (SHELL = MASK_SHELL)
@@ -751,7 +751,9 @@ class FilmRenderer(SlangRenderer):
             src += "".join(f"#define {k} {float(v)!r}\n" for k, v in zip(
                 ("HAIR_EU_A", "HAIR_EU_K", "HAIR_PH_A", "HAIR_PH_K"), (*H.EU_LAW, *H.PHEO_LAW), strict=True))
         mod = self.dev.load_module_from_source(name, src + '#include "film.slang"\n')
-        return self.link([mod], ["film_main"])
+        prog = self.link([mod], ["film_main"])
+        self._film_layout = prog.layout  # FilmPath's size (the wave's path states)
+        return prog
 
     # -- link-time switches: scene.slang's SCENE_HAIR / SCENE_SHELLS for every program over the film scene -----------
     def scene_constants(self):
@@ -810,81 +812,150 @@ class FilmRenderer(SlangRenderer):
         if px != self.flags["g_px_angle"]:  # FR6: the relief's footprint fade follows the camera
             self.flags["g_px_angle"] = px
             spy.ShaderCursor(self.res)["g_px_angle"] = px
-        if self.slice_s <= 0.0:
-            return super().render(spp, seed=seed, chunk=chunk, _image=_image)
         t0 = time.perf_counter()
-        self._render_sliced(spp, seed, chunk)
+        if spp > 0:
+            self._render_wave(spp, seed)
         self.seconds += time.perf_counter() - t0
         self.samples += spp
         return self.image() if _image else None
 
-    # Windows resets the GPU (TDR, "device lost") when the GPU can't finish or be preempted within ~2 s, and a
-    # slow scene's one sample at 1024 px can take that long; Windows also stops a process from making devices
-    # after a few resets. So there every dispatch is its own submission, sized to about slice_s of GPU time:
-    # a slice of the frame's pixels at one sample, or, once a whole frame is quicker than that, several samples.
-    # Small slices starve a big GPU (a 4090 keeps ~200k threads in flight, and a slice lasts as long as its
-    # slowest path), so a slice is never under slice_min pixels; and slice_depth submissions stay queued, so the
-    # GPU never idles while the host waits, binds and records the next one.
-    slice_s = float(os.environ.get("ORRUNRENDER_SLICE_MS", "500" if os.name == "nt" else "0")) / 1000.0
-    slice_min = int(os.environ.get("ORRUNRENDER_SLICE_MIN_PX", str(1 << 17)))
-    slice_depth = max(1, int(os.environ.get("ORRUNRENDER_SLICE_DEPTH", "2")))
-    _slice: tuple[int, int] | None = None  # (pixels, samples) a dispatch, learnt over the renderer's frames
-    # Checked between sliced dispatches: True stops the render (RenderAborted, the frame's sample count unchanged
-    # and its running sum part-way: clear() before the next one). The progressive preview (film_preview.py) uses it.
+    def encode(self, enc, spp: int, seed: int, chunk: int = 16, sample0: int | None = None) -> int:
+        raise NotImplementedError("film mode renders in waves (render()); it can't be recorded ahead")
+
+    # Film v2 (docs/plans/film-v2.md): wavefront rendering. Every GPU thread is a slot with its own path state
+    # (g_paths): it owns the pixels slot, slot + slots, ... and runs their samples one after another, starting the
+    # next sample the moment one ends (no lane waits on a long subsurface walk). A dispatch runs every slot at most
+    # wave_steps state steps (one ray each), so no dispatch can run long, however long one path is: the Windows GPU
+    # timeout (TDR, ~2 s) never sees a slow scene, and the steps a dispatch takes follow its measured time
+    # (wave_s). Slots that finished all their samples count themselves in g_wave; the render ends when all have.
+    wave_s = float(os.environ.get("ORRUNRENDER_WAVE_MS", "150" if os.name == "nt" else "400")) / 1000.0
+    wave_steps0 = int(os.environ.get("ORRUNRENDER_WAVE_STEPS", "24"))
+    _wave_steps: int | None = None  # learnt over the renderer's frames
+    _wave_epoch = 0
+    # Checked between dispatches: True stops the render (RenderAborted, the frame's sample count unchanged and its
+    # running sum part-way: clear() before the next one). The progressive preview (film_preview.py) uses it.
     abort = None
 
-    def _render_sliced(self, spp: int, seed: int, chunk: int) -> None:
+    # M3 path guiding (guide.slang): bounce rays sample one-sample MIS between the BSDF and a learnt histogram of
+    # where light comes from, per hash-grid cell; unbiased, so on for every film render unless ORRUNRENDER_GUIDE=0.
+    guiding = os.environ.get("ORRUNRENDER_GUIDE", "1") != "0"
+    guide_alpha = float(os.environ.get("ORRUNRENDER_GUIDE_ALPHA", "0.5"))
+    guide_px = 16.0  # a cell spans about this many pixels at its distance from the camera
+
+    @property
+    def guide_cells(self) -> int:
+        name = str(getattr(self.dev.info, "adapter_name", "")).lower()
+        return 1 << (14 if ("llvmpipe" in name or "lavapipe" in name) else 18)
+
+    def _guide_bufs(self):
+        g = getattr(self, "_guide", None)
+        if g is None:
+            n = self.guide_cells
+            keys = self.dev.create_buffer(usage=BUF, element_count=n, struct_size=4)
+            acc = self.dev.create_buffer(usage=BUF, element_count=n * 65, struct_size=4)
+            cdf = self.dev.create_buffer(usage=BUF, element_count=n * 65, struct_size=4)
+            for b, k in ((keys, n), (acc, n * 65), (cdf, n * 65)):
+                b.copy_from_numpy(np.zeros(k, np.uint32))
+            g = self._guide = {"keys": keys, "acc": acc, "cdf": cdf, "cam": None}
+        return g
+
+    def guide_reset(self) -> None:
+        """Forget what the guide learnt (a new camera or scene)."""
+        g = getattr(self, "_guide", None)
+        if g is not None:
+            for k in ("keys", "acc", "cdf"):
+                g[k].copy_from_numpy(np.zeros(g[k].size // 4, np.uint32))
+
+    def _guide_kernel(self):
+        k = getattr(self, "_gd_kernel", None)
+        if k is None:
+            k = self._gd_kernel = self.dev.create_compute_kernel(self.load_program("guide.slang", ["guide_update"]))
+        return k
+
+    def _bind_guide(self, cur) -> None:
+        on = bool(self.guiding)
+        g = self._guide_bufs()
+        cam = self.scene.camera
+        pos = tuple(float(v) for v in cam.basis()[0])
+        if g["cam"] != pos:  # cells are sized by camera distance: a moved camera starts a new cache
+            if g["cam"] is not None:
+                self.guide_reset()
+            g["cam"] = pos
+        px = 2.0 * math.tan(math.radians(cam.fov_deg) / 2) / max(self.width, 1) * self.guide_px
+        cur["g_gd_keys"] = g["keys"]
+        cur["g_gd_acc"] = g["acc"]
+        cur["g_gd_cdf"] = g["cdf"]
+        cur["g_gd_on"] = int(on)
+        cur["g_gd_mask"] = self.guide_cells - 1
+        cur["g_gd_min"] = float(px * 0.01)
+        cur["g_gd_px"] = float(px)
+        cur["g_gd_cam"] = spy.float4(*pos, 0.0)
+        cur["g_gd_alpha"] = float(self.guide_alpha)
+
+    def wave_slots(self) -> int:
+        env = os.environ.get("ORRUNRENDER_WAVE_SLOTS")
         npix = self.width * self.height
-        floor = min(npix, max(64, self.slice_min))
-        tile, k = self._slice or (min(npix, max(floor, 1 << 16)), 1)  # first guess: one sample of 128k pixels
-        queued: list[tuple[int, int, int]] = []  # (submission id, first pixel, pixels) in submission order
-        last = time.perf_counter()
-        done = 0
+        if env:
+            return max(1, min(npix, int(env)))
+        name = str(getattr(self.dev.info, "adapter_name", "")).lower()
+        soft = "llvmpipe" in name or "lavapipe" in name or "warp" in name
+        return max(1, min(npix, 1 << (13 if soft else 18)))  # a 4090 keeps ~200k threads in flight
 
-        def retire() -> tuple[int, float]:
-            nonlocal last
-            sid, _, m = queued.pop(0)
-            self.dev.wait_for_submit(sid)
-            now = time.perf_counter()
-            # with submissions queued the GPU ran this one alone since the one before finished
-            dt, last = now - last, now
-            return m, max(dt, 1.0e-4)
+    def _wave_bufs(self, slots: int):
+        bufs = getattr(self, "_wave", None)
+        if bufs is None or bufs[0] < slots:
+            stride = self._path_stride()
+            paths = self.dev.create_buffer(usage=BUF, element_count=slots, struct_size=stride)
+            paths.copy_from_numpy(np.zeros(slots * stride // 4, np.int32))  # epoch 0: no render yet
+            count = self.dev.create_buffer(usage=BUF, element_count=8, struct_size=4)
+            bufs = self._wave = (slots, paths, count)
+        return bufs
 
-        while done < spp:
-            n = min(k, spp - done) if tile >= npix else 1
-            p0 = 0
-            while p0 < npix:
-                m = min(tile, npix - p0)
-                frame = self._frame(self.samples + done, n, seed)
-                frame["pix0"], frame["pix_n"] = p0, m
-                enc = self.dev.create_command_encoder()
-                if any(q0 < p0 + m and p0 < q0 + qm for _, q0, qm in queued):  # pixels still being written
-                    enc.global_barrier()
+    def _path_stride(self) -> int:
+        lay = self._film_layout
+        return int(lay.get_type_layout(lay.find_type_by_name("FilmPath")).stride)
+
+    def _render_wave(self, spp: int, seed: int) -> None:
+        npix = self.width * self.height
+        slots = self.wave_slots()
+        _, paths, count = self._wave_bufs(slots)
+        count.copy_from_numpy(np.zeros(8, np.int32))
+        FilmRenderer._wave_epoch += 1  # unique across renderers too (an epoch 0 state is never live)
+        steps = self._wave_steps or self.wave_steps0
+        frame = self._frame(self.samples, spp, seed)
+        frame.update(wave_slots=slots, wave_epoch=FilmRenderer._wave_epoch, wave_pad=0)
+        h = (slots + DISPATCH_W - 1) // DISPATCH_W
+        while True:
+            frame["wave_steps"] = int(steps)
+            enc = self.dev.create_command_encoder()
+            with enc.begin_compute_pass() as pe:
+                so = pe.bind_pipeline(self.kernel.pipeline)
+                cur = spy.ShaderCursor(so)
+                self._bind(cur, frame)
+                cur["g_paths"] = paths
+                cur["g_wave"] = count
+                self._bind_guide(cur)
+                pe.dispatch([DISPATCH_W, h, 1])
+            if self.guiding:  # the cells' new sums -> their CDFs, before the next dispatch reads them
                 with enc.begin_compute_pass() as pe:
-                    so = pe.bind_pipeline(self.kernel.pipeline)
-                    self._bind(spy.ShaderCursor(so), frame)
-                    pe.dispatch([DISPATCH_W, (m + DISPATCH_W - 1) // DISPATCH_W, 1])
-                if not queued:
-                    last = time.perf_counter()
-                queued.append((self.dev.submit_command_buffer(enc.finish()), p0, m))
-                p0 += m
-                if self.abort is not None and self.abort():
-                    while queued:
-                        retire()
-                    raise RenderAborted("film render stopped part-way")
-                if len(queued) < self.slice_depth:
-                    continue
-                mt, dt = retire()
-                f = min(max(self.slice_s / dt, 0.25), 2.0)  # adapt, gently, by the slice just finished
-                if tile >= npix and (f >= 1.0 or n > 1):  # whole frames: change the samples a dispatch
-                    k = min(max(chunk, 1), max(1, int(n * f)))
-                else:  # one sample: change the slice
-                    lo = floor if dt <= 2.0 * self.slice_s else 64  # a slow GPU may need slices under the floor
-                    tile, k = min(npix, max(lo, int(mt * f))), 1
-            done += n
-        while queued:
-            retire()
-        self._slice = (tile, k)
+                    so = pe.bind_pipeline(self._guide_kernel().pipeline)
+                    self._bind_guide(spy.ShaderCursor(so))
+                    pe.dispatch([DISPATCH_W, (self.guide_cells + DISPATCH_W - 1) // DISPATCH_W, 1])
+            t0 = time.perf_counter()
+            self.dev.wait_for_submit(self.dev.submit_command_buffer(enc.finish()))
+            dt = max(time.perf_counter() - t0, 1.0e-4)
+            cv = count.to_numpy().view(np.int32)
+            done = int(cv[0])
+            self.wave_dispatches = getattr(self, "wave_dispatches", 0) + 1
+            if done >= slots:
+                break
+            if self.abort is not None and self.abort():
+                raise RenderAborted("film render stopped part-way")
+            # adapt the steps a dispatch takes, gently, towards wave_s of GPU time
+            steps = int(min(max(steps * min(max(self.wave_s / dt, 0.5), 2.0), 2), 4096))
+        self._wave_steps = steps
+        # state steps by kind this render (path rays, shadow rays, walk steps, Lambert samples): where the time goes
+        self.wave_stats = dict(zip(("path", "nee", "sss", "lamb"), (int(v) for v in cv[1:5]), strict=True))
 
     # -- results ----------------------------------------------------------------------------------------------------
     def clear(self) -> None:

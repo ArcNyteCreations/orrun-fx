@@ -20,6 +20,7 @@ import sss;
 import volume;
 import spectral;
 import hair;
+import guide;
 
 #ifndef FEAT_SSS
 #define FEAT_SSS 1
@@ -82,7 +83,7 @@ struct FilmFrame
     int sample0;
     int n_samples;
     int seed;
-    int pix0;   // this dispatch's first pixel (row-major): a slice of the frame, so no dispatch runs long (Windows TDR)
+    int pix0;   // the first pixel (row-major) the render covers
     int pix_n;  // its pixel count
     int motion; // motion blur (motion.py): 1 = paths sample a moment in the shutter, 2 = the camera moves too
     float4 cam_mp0;  // camera keys over the shutter (open, frame, close): position, w = tan(fov / 2)
@@ -91,6 +92,10 @@ struct FilmFrame
     float4 cam_mq0;  // basis (right, up, back columns) as a quaternion
     float4 cam_mq1;
     float4 cam_mq2;
+    int wave_slots;  // film v2: GPU threads, each a slot with its own path state (g_paths)
+    int wave_steps;  // state steps (one trace each) a slot runs in one dispatch
+    int wave_epoch;  // which render the slots' states belong to
+    int wave_pad;
 };
 
 uniform ConstantBuffer<FilmFrame> g_film;
@@ -315,6 +320,155 @@ static const int AFTER_HAIR = 3;
 float4 hair_pigment4(float4 lam, float a, float k) { return a * pow(lam / 560.0, float4(-k)); }
 #endif
 
+// --- M3 path guiding (guide.slang) -------------------------------------------------------------------------
+float lumc(Col c)
+{
+#if FEAT_SPEC
+    return dot(c, float4(0.25));
+#else
+    return dot(c, float3(0.2126, 0.7152, 0.0722));
+#endif
+}
+
+// a vertex the path left by direction w: what it had gathered and its throughput from here on
+void gd_record(int cell, float3 w, Col radiance, Col beta, inout int nrec, inout int4 rc_cell, inout int4 rc_bin,
+               inout float4 rc_r, inout float4 rc_t)
+{
+    if (g_gd_on == 0 || cell < 0 || nrec >= GD_RECS) return;
+    float t = lumc(beta);
+    if (!(t > 0.0)) return;
+    rc_cell[nrec] = cell;
+    rc_bin[nrec] = gd_bin(w);
+    rc_r[nrec] = lumc(radiance);
+    rc_t[nrec] = t;
+    nrec += 1;
+}
+
+// Principled lobes the guide may mix with: reflection only (no glass, no subsurface), none near a mirror
+bool gd_guidable(Closures cl)
+{
+    if (cl.s_glass > 0.0 || cl.s_sss > 0.0) return false;
+    if (cl.s_spec > 0.0 && cl.spec_alpha < 0.08) return false;
+    if (cl.s_coat > 0.0 && cl.coat_alpha < 0.08) return false;
+    if (cl.s_metal > 0.0 && cl.metal_alpha < 0.08) return false;
+    return true;
+}
+
+#if FEAT_MAT
+// one-sample MIS between the closures and the cell's histogram (alpha); without a cell: closures_sample as before
+BsdfSample gd_closures_sample(Closures cl, float4 ub, int cell, float alpha, inout uint rng, float3 ng)
+{
+    if (!(alpha > 0.0)) return closures_sample(cl, ub);
+    if (randf(rng) < alpha)
+    {
+        BsdfSample g = (BsdfSample)0;
+        g.wo = gd_sample(cell, ub.xy);
+        BsdfEval ev = closures_eval(cl, g.wo);
+        float pm = (1.0 - alpha) * ev.pdf + alpha * gd_pdf(cell, g.wo);
+        g.ok = (pm > 0.0 && dot(g.wo, ng) > 0.0 && max4(ev.f) > 0.0) ? 1 : 0;
+        g.w = g.ok == 1 ? ev.f / pm : float4(0.0);
+        g.pdf = pm;
+        g.pd = safe_div4(ev.f_d, ev.f);
+        g.pg = safe_div4(ev.f_g, ev.f);
+        return g;
+    }
+    BsdfSample bs = closures_sample(cl, ub);
+    if (bs.ok == 1 && bs.refract == 0 && bs.sss == 0)
+    {
+        float pm = (1.0 - alpha) * bs.pdf + alpha * gd_pdf(cell, bs.wo);
+        bs.w = bs.w * (bs.pdf / max(pm, 1.0e-20));
+        bs.pdf = pm;
+    }
+    return bs;
+}
+#endif
+
+// Film v2 (docs/plans/film-v2.md): a path between wavefront dispatches. Each slot (GPU thread) owns the pixels
+// slot, slot + slots, ... and runs their samples one after another, so no two live paths share a pixel (no
+// atomics); a dispatch runs every slot at most wave_steps state steps (one trace each), so none runs long.
+struct FilmPath
+{
+    int epoch;   // the render this state belongs to (another epoch: start afresh)
+    int item;    // next work item of the slot (sample-major over its pixels)
+    int live;    // a path is in flight
+    int it;      // its state steps so far
+    int pix;
+    float gtime;
+    int gcell;      // M3 guiding: this vertex's cache cell (-1 none) and the share of bounces it guides
+    float galpha;
+    int nrec;       // the path's guiding records (vertex cell, direction bin, light so far, throughput)
+    int4 rc_cell;
+    int4 rc_bin;
+    float4 rc_r;
+    float4 rc_t;
+    uint rng;
+    int si;
+    float3 d;
+    float3 o;
+    float4 lam;
+    Col beta;
+    int hero_only;
+    Col pw_d;
+    Col pw_g;
+    Col radiance;
+    float pdf_bsdf;
+    float3 n_prev;
+    float4 vcol;
+    float4 vk;
+    int bounce;
+    int st;
+    int trace;
+    float3 ro;
+    float3 rdir;
+    float rtmin;
+    float rtmax;
+    int rshadow;
+    Hit h;
+    float4 ul;
+    float4 ub;
+    float3 x;
+    float3 xs;
+    int m;
+    Col albedo;
+    FieldShade fs;
+    float3 n;
+    float3 ng;
+    float3 origin;
+    float3 n_pick;
+    int force_sss;
+    Closures cl;
+    float4 ska;
+    float3 skb;
+    float4 epi4;
+    int epi_on;
+    float4 erd4;
+    float4 etd4;
+    float4 wk_sig;
+    float4 wk_a4;
+    int epi_back;
+    WalkState wk;
+    int thin_hit;
+    int hair_skip;
+    float eps;
+#if FEAT_HAIR
+    HairFrame hf;
+#endif
+    float t_skip;
+    int nee_on;
+    int nee_next;
+    Col nee_b;
+    Col nee_f;
+    Col nee_le;
+    float nee_sc;
+    int nee_lg;
+    Col nee_pd;
+    Col nee_pg;
+    int alive;
+};
+
+uniform RWStructuredBuffer<FilmPath> g_paths;
+uniform RWStructuredBuffer<int> g_wave;  // [0]: slots that finished every item of this render; [1..4]: state steps (path, shadow, walk, Lambert)
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void film_main(uint3 tid: SV_DispatchThreadID)
@@ -322,10 +476,8 @@ void film_main(uint3 tid: SV_DispatchThreadID)
     FilmFrame fr = g_film;
     int width = fr.width;
     int height = fr.height;
-    int pix = int(tid.y * R.g_dispatch_w + tid.x) + fr.pix0;
-    if (pix >= min(width * height, fr.pix0 + fr.pix_n)) return;
-    int px = pix % width;
-    int py = pix / width;
+    int slot = int(tid.y * R.g_dispatch_w + tid.x);
+    if (slot >= fr.wave_slots) return;
     int npix = width * height * R.g_use_passes;
     int gpix = width * height;  // the guides' normal half (R.g_guide)
     float aspect = float(height) / float(width);
@@ -334,121 +486,286 @@ void film_main(uint3 tid: SV_DispatchThreadID)
     int n_lights = la.n_lights;
     bool any_light = n_lights > 0 || la.sun_on != 0 || la.env_dim.x != 0;
     int last = fr.max_bounces + 1;
-    float3 total = float3(0.0);
-    for (int s = 0; s < fr.n_samples; s++)
+    int per = (fr.pix_n - slot + fr.wave_slots - 1) / fr.wave_slots;  // this slot's pixels
+    int items = max(per, 0) * fr.n_samples;
+    FilmPath P = g_paths[slot];
+    if (P.epoch != fr.wave_epoch)
     {
-        uint rng = rand_init(uint(fr.seed), uint((fr.sample0 + s) * width * height + pix));
-        int si = fr.sample0 + s;
-        float4 cs = sample4(si, stream_seed(pix, fr.seed, 0));
-        float sx = (float(px) + cs.x) / float(width) * 2.0 - 1.0;
-        float sy = 1.0 - (float(py) + cs.y) / float(height) * 2.0;
-        // the lens point (xy) and the moment in the shutter (z) share a sample stream
-        float4 lu = float4(0.0);
-        if (fr.cam_up.w > 0.0 || fr.motion > 0) lu = sample4(si, stream_seed(pix, fr.seed, 977));
-        g_time = fr.motion > 0 ? lu.z : 0.0;
-        float3 c_pos = fr.cam_pos.xyz;
-        float3 c_right = fr.cam_right.xyz;
-        float3 c_up = fr.cam_up.xyz;
-        float3 c_fwd = fr.cam_fwd.xyz;
-        float c_tan = tan_half;
-        if (fr.motion == 2)  // the camera at this moment (motion.camera_keys: position and fov linear, basis slerped)
-        {
-            float x = g_time * 2.0;
-            bool second = x >= 1.0;
-            float f = second ? x - 1.0 : x;
-            float4 pa = second ? fr.cam_mp1 : fr.cam_mp0;
-            float4 pb = second ? fr.cam_mp2 : fr.cam_mp1;
-            float4 qa = second ? fr.cam_mq1 : fr.cam_mq0;
-            float4 qb = second ? fr.cam_mq2 : fr.cam_mq1;
-            float4 pk = lerp(pa, pb, f);
-            float3x3 bm = transpose(q_matrix(q_slerp(qa, qb, f)));
-            c_pos = pk.xyz;
-            c_tan = pk.w;
-            c_right = bm[0];
-            c_up = bm[1];
-            c_fwd = -bm[2];  // the keys hold (right, up, back): motion.camera_keys
-        }
-        float3 d = normalize(c_fwd + c_right * (sx * c_tan) + c_up * (sy * c_tan * aspect));
-        float3 o = c_pos;
-        if (fr.cam_up.w > 0.0)  // depth of field: a point on the lens (its own sample stream)
-            thin_lens(o, d, c_fwd, c_right, c_up, fr.cam_up.w, fr.cam_fwd.w, lu.x, lu.y);
-        float4 lam = float4(0.0);
-#if FEAT_SPEC
-        float u0 = cs.z;
-        lam = float4(360.0 + 470.0 * u0, 360.0 + 470.0 * fmod(u0 + 0.25, 1.0), 360.0 + 470.0 * fmod(u0 + 0.5, 1.0),
-                     360.0 + 470.0 * fmod(u0 + 0.75, 1.0));
-#endif
-        Col beta = Col(1.0);
-        int hero_only = 0;  // spectral: a dispersive refraction left only the hero wavelength (lane 0)
-        Col pw_d = Col(1.0);  // light-pass split of the path (per wavelength in spectral mode)
-        Col pw_g = Col(0.0);
-        Col radiance = Col(0.0);
-        float pdf_bsdf = 0.0;
-        float3 n_prev = float3(0.0, 0.0, 1.0);
-        float4 vcol = float4(0.0);
-        float4 vk = float4(0.0);
-#if FEAT_VOL
-        vcol = vol_col4(lam, FEAT_SPEC);
-        vk = vol_k4(lam, FEAT_SPEC);
-#endif
-        // what the states share
-        int bounce = 0;
-        int st = ST_PATH;
-        bool trace = true;
-        float3 ro = o;
-        float3 rdir = d;
-        float rtmin = RAY_EPS;
-        float rtmax = 1.0e30;
-        int rshadow = 0;
-        rng = rand_pcg(rng);  // trace(..., wp.randi(rng), ...)
-        Hit h = hit_none(1.0e30);
-        float4 ul = float4(0.0);
-        float4 ub = float4(0.0);
-        float3 x = float3(0.0);
-        float3 xs = float3(0.0);
-        int m = 0;
-        Col albedo = Col(0.0);
-        FieldShade fs;
-        fs.ok = 0;
-        fs.inst = -1;
-        float3 n = float3(0.0, 0.0, 1.0);
-        float3 ng = n;
-        float3 origin = float3(0.0);
-        float3 n_pick = float3(0.0);
-        int force_sss = 0;
-        Closures cl = (Closures)0;
-        float4 ska = float4(0.0);
-        float3 skb = float3(0.0);
-        float4 epi4 = float4(0.0);
-        // layered skin: whether the epidermis scatters (skin.py "layered"), its slab's answers for light coming back up
-        // (rd back down, td out), the walk's medium for a walk restarted under the epidermis, and how many restarts
-        int epi_on = 0;
-        float4 erd4 = float4(0.0);
-        float4 etd4 = float4(0.0);
-        float4 wk_sig = float4(1.0);
-        float4 wk_a4 = float4(0.0);
-        int epi_back = 0;
-        WalkState wk = (WalkState)0;
-        int thin_hit = 0;  // this path hit is a thin-walled surface that did not pass the ray (reflect only)
-        int hair_skip = -1;  // FR8: the strand piece this path's rays leave (-1: none); they start on the fibre, t_min 0
-        float eps = RAY_EPS;  // FR8: how far new rays leave the hit surface (a fine field's own offset)
+        P.epoch = fr.wave_epoch;
+        P.item = 0;
+        P.live = 0;
+    }
+    if (P.live == 0 && P.item >= items) return;
+    int pix = P.pix;
+    int it = P.it;
+    g_time = P.gtime;
+    int gcell = P.gcell;
+    float galpha = P.galpha;
+    int nrec = P.nrec;
+    int4 rc_cell = P.rc_cell;
+    int4 rc_bin = P.rc_bin;
+    float4 rc_r = P.rc_r;
+    float4 rc_t = P.rc_t;
+    uint rng = 0u;
+    int si = 0;
+    float3 d = float3(0.0);
+    float3 o = float3(0.0);
+    float4 lam = float4(0.0);
+    Col beta = Col(0.0);
+    int hero_only = 0;
+    Col pw_d = Col(0.0);
+    Col pw_g = Col(0.0);
+    Col radiance = Col(0.0);
+    float pdf_bsdf = 0.0;
+    float3 n_prev = float3(0.0);
+    float4 vcol = float4(0.0);
+    float4 vk = float4(0.0);
+    int bounce = 0;
+    int st = 0;
+    bool trace = false;
+    float3 ro = float3(0.0);
+    float3 rdir = float3(0.0);
+    float rtmin = 0.0;
+    float rtmax = 0.0;
+    int rshadow = 0;
+    Hit h = (Hit)0;
+    float4 ul = float4(0.0);
+    float4 ub = float4(0.0);
+    float3 x = float3(0.0);
+    float3 xs = float3(0.0);
+    int m = 0;
+    Col albedo = Col(0.0);
+    FieldShade fs = (FieldShade)0;
+    float3 n = float3(0.0);
+    float3 ng = float3(0.0);
+    float3 origin = float3(0.0);
+    float3 n_pick = float3(0.0);
+    int force_sss = 0;
+    Closures cl = (Closures)0;
+    float4 ska = float4(0.0);
+    float3 skb = float3(0.0);
+    float4 epi4 = float4(0.0);
+    int epi_on = 0;
+    float4 erd4 = float4(0.0);
+    float4 etd4 = float4(0.0);
+    float4 wk_sig = float4(0.0);
+    float4 wk_a4 = float4(0.0);
+    int epi_back = 0;
+    WalkState wk = (WalkState)0;
+    int thin_hit = 0;
+    int hair_skip = 0;
+    float eps = 0.0;
 #if FEAT_HAIR
-        HairFrame hf = (HairFrame)0;
+    HairFrame hf = (HairFrame)0;
 #endif
-        float t_skip = 0.0;  // how far the ray's origin moved past thin surfaces (triangle queries start at t = 0)
-        // the light sample waiting on its shadow ray: c = beta * vtr * f * le * sc
-        int nee_on = 0;
-        int nee_next = AFTER_LAMB;
-        Col nee_b = Col(0.0);
-        Col nee_f = Col(0.0);
-        Col nee_le = Col(0.0);
-        float nee_sc = 0.0;
-        int nee_lg = -1;
-        Col nee_pd = Col(0.0);
-        Col nee_pg = Col(0.0);
-        bool alive = true;
-        for (int it = 0; alive && it < (fr.max_bounces + 2) * (SSS_MAX_STEPS + 8); it++)
+    float t_skip = 0.0;
+    int nee_on = 0;
+    int nee_next = 0;
+    Col nee_b = Col(0.0);
+    Col nee_f = Col(0.0);
+    Col nee_le = Col(0.0);
+    float nee_sc = 0.0;
+    int nee_lg = 0;
+    Col nee_pd = Col(0.0);
+    Col nee_pg = Col(0.0);
+    bool alive = false;
+    if (P.live != 0)
+    {
+        rng = P.rng;
+        si = P.si;
+        d = P.d;
+        o = P.o;
+        lam = P.lam;
+        beta = P.beta;
+        hero_only = P.hero_only;
+        pw_d = P.pw_d;
+        pw_g = P.pw_g;
+        radiance = P.radiance;
+        pdf_bsdf = P.pdf_bsdf;
+        n_prev = P.n_prev;
+        vcol = P.vcol;
+        vk = P.vk;
+        bounce = P.bounce;
+        st = P.st;
+        trace = P.trace != 0;
+        ro = P.ro;
+        rdir = P.rdir;
+        rtmin = P.rtmin;
+        rtmax = P.rtmax;
+        rshadow = P.rshadow;
+        h = P.h;
+        ul = P.ul;
+        ub = P.ub;
+        x = P.x;
+        xs = P.xs;
+        m = P.m;
+        albedo = P.albedo;
+        fs = P.fs;
+        n = P.n;
+        ng = P.ng;
+        origin = P.origin;
+        n_pick = P.n_pick;
+        force_sss = P.force_sss;
+        cl = P.cl;
+        ska = P.ska;
+        skb = P.skb;
+        epi4 = P.epi4;
+        epi_on = P.epi_on;
+        erd4 = P.erd4;
+        etd4 = P.etd4;
+        wk_sig = P.wk_sig;
+        wk_a4 = P.wk_a4;
+        epi_back = P.epi_back;
+        wk = P.wk;
+        thin_hit = P.thin_hit;
+        hair_skip = P.hair_skip;
+        eps = P.eps;
+#if FEAT_HAIR
+        hf = P.hf;
+#endif
+        t_skip = P.t_skip;
+        nee_on = P.nee_on;
+        nee_next = P.nee_next;
+        nee_b = P.nee_b;
+        nee_f = P.nee_f;
+        nee_le = P.nee_le;
+        nee_sc = P.nee_sc;
+        nee_lg = P.nee_lg;
+        nee_pd = P.nee_pd;
+        nee_pg = P.nee_pg;
+        alive = P.alive != 0;
+    }
+    int budget = fr.wave_steps;
+    int4 n_st = int4(0);  // this dispatch's state steps by kind (path, shadow, walk, Lambert), the wave statistics
+    while (budget > 0)
+    {
+        if (P.live == 0)
         {
+            if (P.item >= items) break;
+            int k = P.item;
+            P.item = k + 1;
+            int s = k / per;
+            pix = fr.pix0 + slot + (k % per) * fr.wave_slots;
+            int px = pix % width;
+            int py = pix / width;
+            it = 0;
+            gcell = -1;
+            galpha = 0.0;
+            nrec = 0;
+            rng = rand_init(uint(fr.seed), uint((fr.sample0 + s) * width * height + pix));
+            si = fr.sample0 + s;
+            float4 cs = sample4(si, stream_seed(pix, fr.seed, 0));
+            float sx = (float(px) + cs.x) / float(width) * 2.0 - 1.0;
+            float sy = 1.0 - (float(py) + cs.y) / float(height) * 2.0;
+            // the lens point (xy) and the moment in the shutter (z) share a sample stream
+            float4 lu = float4(0.0);
+            if (fr.cam_up.w > 0.0 || fr.motion > 0) lu = sample4(si, stream_seed(pix, fr.seed, 977));
+            g_time = fr.motion > 0 ? lu.z : 0.0;
+            float3 c_pos = fr.cam_pos.xyz;
+            float3 c_right = fr.cam_right.xyz;
+            float3 c_up = fr.cam_up.xyz;
+            float3 c_fwd = fr.cam_fwd.xyz;
+            float c_tan = tan_half;
+            if (fr.motion == 2)  // the camera at this moment (motion.camera_keys: position and fov linear, basis slerped)
+            {
+                float xm = g_time * 2.0;
+                bool second = xm >= 1.0;
+                float f = second ? xm - 1.0 : xm;
+                float4 pa = second ? fr.cam_mp1 : fr.cam_mp0;
+                float4 pb = second ? fr.cam_mp2 : fr.cam_mp1;
+                float4 qa = second ? fr.cam_mq1 : fr.cam_mq0;
+                float4 qb = second ? fr.cam_mq2 : fr.cam_mq1;
+                float4 pk = lerp(pa, pb, f);
+                float3x3 bm = transpose(q_matrix(q_slerp(qa, qb, f)));
+                c_pos = pk.xyz;
+                c_tan = pk.w;
+                c_right = bm[0];
+                c_up = bm[1];
+                c_fwd = -bm[2];  // the keys hold (right, up, back): motion.camera_keys
+            }
+            d = normalize(c_fwd + c_right * (sx * c_tan) + c_up * (sy * c_tan * aspect));
+            o = c_pos;
+            if (fr.cam_up.w > 0.0)  // depth of field: a point on the lens (its own sample stream)
+                thin_lens(o, d, c_fwd, c_right, c_up, fr.cam_up.w, fr.cam_fwd.w, lu.x, lu.y);
+            lam = float4(0.0);
+#if FEAT_SPEC
+            float u0 = cs.z;
+            lam = float4(360.0 + 470.0 * u0, 360.0 + 470.0 * fmod(u0 + 0.25, 1.0), 360.0 + 470.0 * fmod(u0 + 0.5, 1.0),
+                         360.0 + 470.0 * fmod(u0 + 0.75, 1.0));
+#endif
+            beta = Col(1.0);
+            hero_only = 0;  // spectral: a dispersive refraction left only the hero wavelength (lane 0)
+            pw_d = Col(1.0);  // light-pass split of the path (per wavelength in spectral mode)
+            pw_g = Col(0.0);
+            radiance = Col(0.0);
+            pdf_bsdf = 0.0;
+            n_prev = float3(0.0, 0.0, 1.0);
+            vcol = float4(0.0);
+            vk = float4(0.0);
+#if FEAT_VOL
+            vcol = vol_col4(lam, FEAT_SPEC);
+            vk = vol_k4(lam, FEAT_SPEC);
+#endif
+            // what the states share
+            bounce = 0;
+            st = ST_PATH;
+            trace = true;
+            ro = o;
+            rdir = d;
+            rtmin = RAY_EPS;
+            rtmax = 1.0e30;
+            rshadow = 0;
+            rng = rand_pcg(rng);  // trace(..., wp.randi(rng), ...)
+            h = hit_none(1.0e30);
+            ul = float4(0.0);
+            ub = float4(0.0);
+            x = float3(0.0);
+            xs = float3(0.0);
+            m = 0;
+            albedo = Col(0.0);
+            fs.ok = 0;
+            fs.inst = -1;
+            n = float3(0.0, 0.0, 1.0);
+            ng = n;
+            origin = float3(0.0);
+            n_pick = float3(0.0);
+            force_sss = 0;
+            cl = (Closures)0;
+            ska = float4(0.0);
+            skb = float3(0.0);
+            epi4 = float4(0.0);
+            // layered skin: whether the epidermis scatters (skin.py "layered"), its slab's answers for light coming back up
+            // (rd back down, td out), the walk's medium for a walk restarted under the epidermis, and how many restarts
+            epi_on = 0;
+            erd4 = float4(0.0);
+            etd4 = float4(0.0);
+            wk_sig = float4(1.0);
+            wk_a4 = float4(0.0);
+            epi_back = 0;
+            wk = (WalkState)0;
+            thin_hit = 0;  // this path hit is a thin-walled surface that did not pass the ray (reflect only)
+            hair_skip = -1;  // FR8: the strand piece this path's rays leave (-1: none); they start on the fibre, t_min 0
+            eps = RAY_EPS;  // FR8: how far new rays leave the hit surface (a fine field's own offset)
+#if FEAT_HAIR
+            hf = (HairFrame)0;
+#endif
+            t_skip = 0.0;  // how far the ray's origin moved past thin surfaces (triangle queries start at t = 0)
+            // the light sample waiting on its shadow ray: c = beta * vtr * f * le * sc
+            nee_on = 0;
+            nee_next = AFTER_LAMB;
+            nee_b = Col(0.0);
+            nee_f = Col(0.0);
+            nee_le = Col(0.0);
+            nee_sc = 0.0;
+            nee_lg = -1;
+            nee_pd = Col(0.0);
+            nee_pg = Col(0.0);
+            alive = true;
+            P.live = 1;
+        }
+        for (; alive && it < (fr.max_bounces + 2) * (SSS_MAX_STEPS + 8) && budget > 0; it++, budget--)
+        {
+            n_st += int4(st == ST_PATH ? 1 : 0, st == ST_NEE ? 1 : 0, st == ST_SSS ? 1 : 0, st == ST_LAMB ? 1 : 0);
             Hit q = hit_none(rtmax);
             if (trace)
             {
@@ -784,6 +1101,13 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                         cl.thin = thin_hit;
                         n_pick = pm.transmission > 0.0 ? float3(0.0) : n;
                         nee_on = 0;
+                        gcell = -1;
+                        galpha = 0.0;
+                        if (g_gd_on != 0 && gd_guidable(cl))
+                        {
+                            gcell = gd_find(gd_key(origin, n), true);
+                            galpha = gd_alpha(gcell);
+                        }
                         if (any_light)
                         {
                             LampSample ls = sample_lamp(ul, origin, x - ng * eps, ng, n_pick);
@@ -793,7 +1117,9 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                                 if (ev.f.x + ev.f.y + ev.f.z + ev.f.w > 0.0)
                                 {
                                     float tr = 1.0;
-                                    float w = ls.pdf * ls.pdf / (ls.pdf * ls.pdf + ev.pdf * ev.pdf);
+                                    float pb = galpha > 0.0 ? (1.0 - galpha) * ev.pdf + galpha * gd_pdf(gcell, ls.wi)
+                                                            : ev.pdf;
+                                    float w = ls.pdf * ls.pdf / (ls.pdf * ls.pdf + pb * pb);
                                     nee_on = 1;
                                     ro = ls.o;
                                     rdir = ls.wi;
@@ -899,7 +1225,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                 else if (nee_next == AFTER_PRIN)
                 {
 #if FEAT_MAT
-                    BsdfSample bs = closures_sample(cl, ub);
+                    BsdfSample bs = gd_closures_sample(cl, ub, gcell, galpha, rng, ng);
                     if (bs.ok == 0)
                     {
                         alive = false;
@@ -942,6 +1268,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                             alive = false;
                             continue;
                         }
+                        gd_record(gcell, bs.wo, radiance, beta, nrec, rc_cell, rc_bin, rc_r, rc_t);
                         o = origin;
                         if (bs.refract == 1) o = x - ng * eps;
                         d = bs.wo;
@@ -952,13 +1279,21 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                 }
                 else
                 {
-                    float3 nd = onb_cosine(n, ub.x, ub.y);
-                    if (dot(nd, ng) <= 0.0)  // a normal tile bent the lobe under the surface: that share is lost
+                    bool guided = false;  // M3: the cell's histogram or the cosine (no draw without a cell)
+                    if (galpha > 0.0) guided = randf(rng) < galpha;
+                    float3 nd = guided ? gd_sample(gcell, ub.xy) : onb_cosine(n, ub.x, ub.y);
+                    if (dot(nd, ng) <= 0.0 || (galpha > 0.0 && dot(nd, n) <= 0.0))  // under the surface: lost
                     {
                         alive = false;
                         continue;
                     }
                     pdf_bsdf = max(dot(n, nd), 1.0e-8) / FILM_PI;
+                    if (galpha > 0.0)
+                    {
+                        float pm = (1.0 - galpha) * pdf_bsdf + galpha * gd_pdf(gcell, nd);
+                        beta = beta * (pdf_bsdf / pm);
+                        pdf_bsdf = pm;
+                    }
                     beta = beta * albedo;
                     if (fs.ok == 1 && R.g_ao == 1) beta = beta * shade_occlusion(fs);
                     if (!roulette(beta, rng, bounce))
@@ -966,6 +1301,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                         alive = false;
                         continue;
                     }
+                    gd_record(gcell, nd, radiance, beta, nrec, rc_cell, rc_bin, rc_r, rc_t);
                     o = origin;
                     d = nd;
                     n_prev = n;
@@ -1178,6 +1514,13 @@ void film_main(uint3 tid: SV_DispatchThreadID)
             else if (st == ST_LAMB)
             {
                 nee_on = 0;
+                gcell = -1;
+                galpha = 0.0;
+                if (g_gd_on != 0)
+                {
+                    gcell = gd_find(gd_key(origin, n), true);
+                    galpha = gd_alpha(gcell);
+                }
                 if (any_light)
                 {
                     LampSample ls = sample_lamp(ul, origin, origin, float3(0.0), n);
@@ -1186,6 +1529,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                     {
                         float tr = 1.0;
                         float pdf_b = cos_x / FILM_PI;
+                        if (galpha > 0.0) pdf_b = (1.0 - galpha) * pdf_b + galpha * gd_pdf(gcell, ls.wi);
                         float w = ls.pdf * ls.pdf / (ls.pdf * ls.pdf + pdf_b * pdf_b);
                         nee_on = 1;
                         ro = ls.o;
@@ -1225,11 +1569,107 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                 trace = true;
             }
         }
+        if (alive && it < (fr.max_bounces + 2) * (SSS_MAX_STEPS + 8)) break;  // out of steps: resume next dispatch
+        // the sample is done: its light goes to the pixel this slot owns; its guiding records train the cache
+        if (g_gd_on != 0 && nrec > 0)
+        {
+            float rl = lumc(radiance);
+            [unroll]
+            for (int k = 0; k < GD_RECS; k++)
+                if (k < nrec) gd_splat(rc_cell[k], rc_bin[k], (rl - rc_r[k]) / max(rc_t[k], 1.0e-8));
+        }
 #if FEAT_SPEC
-        total += xyz_of(radiance, lam);
+        R.g_accum[pix] = R.g_accum[pix] + float4(xyz_of(radiance, lam), 0.0);
 #else
-        total += radiance;
+        R.g_accum[pix] = R.g_accum[pix] + float4(radiance, 0.0);
 #endif
+        P.live = 0;
+        alive = false;
+        if (P.item >= items)
+        {
+            InterlockedAdd(g_wave[0], 1);
+            break;
+        }
     }
-    R.g_accum[pix] = R.g_accum[pix] + float4(total, 0.0);
+    if (P.live != 0)
+    {
+        P.rng = rng;
+        P.si = si;
+        P.d = d;
+        P.o = o;
+        P.lam = lam;
+        P.beta = beta;
+        P.hero_only = hero_only;
+        P.pw_d = pw_d;
+        P.pw_g = pw_g;
+        P.radiance = radiance;
+        P.pdf_bsdf = pdf_bsdf;
+        P.n_prev = n_prev;
+        P.vcol = vcol;
+        P.vk = vk;
+        P.bounce = bounce;
+        P.st = st;
+        P.trace = trace ? 1 : 0;
+        P.ro = ro;
+        P.rdir = rdir;
+        P.rtmin = rtmin;
+        P.rtmax = rtmax;
+        P.rshadow = rshadow;
+        P.h = h;
+        P.ul = ul;
+        P.ub = ub;
+        P.x = x;
+        P.xs = xs;
+        P.m = m;
+        P.albedo = albedo;
+        P.fs = fs;
+        P.n = n;
+        P.ng = ng;
+        P.origin = origin;
+        P.n_pick = n_pick;
+        P.force_sss = force_sss;
+        P.cl = cl;
+        P.ska = ska;
+        P.skb = skb;
+        P.epi4 = epi4;
+        P.epi_on = epi_on;
+        P.erd4 = erd4;
+        P.etd4 = etd4;
+        P.wk_sig = wk_sig;
+        P.wk_a4 = wk_a4;
+        P.epi_back = epi_back;
+        P.wk = wk;
+        P.thin_hit = thin_hit;
+        P.hair_skip = hair_skip;
+        P.eps = eps;
+#if FEAT_HAIR
+        P.hf = hf;
+#endif
+        P.t_skip = t_skip;
+        P.nee_on = nee_on;
+        P.nee_next = nee_next;
+        P.nee_b = nee_b;
+        P.nee_f = nee_f;
+        P.nee_le = nee_le;
+        P.nee_sc = nee_sc;
+        P.nee_lg = nee_lg;
+        P.nee_pd = nee_pd;
+        P.nee_pg = nee_pg;
+        P.alive = alive ? 1 : 0;
+    }
+    if (n_st.x > 0) InterlockedAdd(g_wave[1], n_st.x);
+    if (n_st.y > 0) InterlockedAdd(g_wave[2], n_st.y);
+    if (n_st.z > 0) InterlockedAdd(g_wave[3], n_st.z);
+    if (n_st.w > 0) InterlockedAdd(g_wave[4], n_st.w);
+    P.pix = pix;
+    P.it = it;
+    P.gcell = gcell;
+    P.galpha = galpha;
+    P.nrec = nrec;
+    P.rc_cell = rc_cell;
+    P.rc_bin = rc_bin;
+    P.rc_r = rc_r;
+    P.rc_t = rc_t;
+    P.gtime = g_time;
+    g_paths[slot] = P;
 }

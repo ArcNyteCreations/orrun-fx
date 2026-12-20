@@ -17,7 +17,8 @@ Time to reach error E is c / (E * rate), so the speed-up at equal error is (c_cy
 
 Run by slang-render.yml (cmd=this file, target=obelisk gpu=4090). Prints one JSON line per scene (GATE ...) and the
 two references side by side as base64 PNGs (PICTURE-BEGIN/END). Env: V2_SCENES=head,hand,body, V2_RES (512),
-V2_REF (1024), V2_LO (16), V2_HI (64), V2_CYCLES=0 skips Cycles (ours only), V2_LOCAL=1 no installs (lavapipe).
+V2_REF (1024), V2_LO (16), V2_HI (64), V2_CYCLES=0 skips Cycles (ours only), V2_AB_GUIDE=1 also times ours
+without path guiding, V2_LOCAL=1 no installs (lavapipe).
 """
 
 from __future__ import annotations
@@ -123,10 +124,12 @@ def relmse(a, b) -> float:
     return float(np.mean((np.asarray(a, np.float64) - b) ** 2 / (np.asarray(b, np.float64) ** 2 + 1e-2)))
 
 
-def ours(scene) -> dict:
+def ours(scene, guiding: bool | None = None) -> dict:
     from orrunrender.slang.film import FilmRenderer  # noqa: PLC0415
 
     r = FilmRenderer(scene)
+    if guiding is not None and hasattr(r, "guiding"):
+        r.guiding = guiding
     r.render(1, seed=9)  # compile and warm up
     r.reset()
     t0 = time.perf_counter()
@@ -137,8 +140,11 @@ def ours(scene) -> dict:
     t0 = time.perf_counter()
     img = np.asarray(r.render(HI - LO, seed=2), np.float64)
     dt = time.perf_counter() - t0
+    st = getattr(r, "wave_stats", None)  # film v2: state steps by kind, per pixel sample
+    n = float(scene.camera.width * scene.camera.height * (HI - LO))
+    steps = {k: round(v / n, 3) for k, v in st.items()} if st else None
     del r
-    return {"ref": ref, "img": img, "rate": (HI - LO) / dt, "ref_s": t_ref}
+    return {"ref": ref, "img": img, "rate": (HI - LO) / dt, "ref_s": t_ref, "steps": steps}
 
 
 def cycles_run(scene) -> dict:
@@ -176,8 +182,13 @@ def main() -> int:
         o = ours(scene)
         row = {"scene": name, "res": RES, "ref_spp": REF_SPP, "lo": LO, "hi": HI,
                "orrun_spp_per_s": round(o["rate"], 3), "orrun_ref_s": round(o["ref_s"], 2),
-               "orrun_c": round(noise_c(o), 5)}
+               "orrun_c": round(noise_c(o), 5), "orrun_steps_per_sample": o["steps"]}
         pics = [o["ref"]]
+        if os.environ.get("V2_AB_GUIDE") == "1":  # M3 on/off at equal error (each against its own reference)
+            g0 = ours(scene, guiding=False)
+            row["orrun_noguide_spp_per_s"] = round(g0["rate"], 3)
+            row["orrun_noguide_c"] = round(noise_c(g0), 5)
+            row["guide_speedup"] = round((noise_c(g0) / g0["rate"]) / (noise_c(o) / o["rate"]), 3)
         if WITH_CYCLES:
             c = cycles_run(scene)
             row.update({"cycles_device": c["device"], "cycles_spp_per_s": round(c["rate"], 3),
