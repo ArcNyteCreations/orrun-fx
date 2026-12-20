@@ -45,3 +45,41 @@ Generate one body from a photo of a consenting adult with TRELLIS.2 (microsoft/T
 - Needs a photo from the owner (consenting adult, full body).
 - Obelisk must be free of film v2 runs; reboot leaves the login screen; no Rust core there (CPU analysis runs
   on the hosted side or here, not on Obelisk).
+
+## Results (2026-12-20)
+
+- Install: Windows fork e725261 installed by hand on Obelisk (Remote Control) in `%USERPROFILE%\trellis2-test`:
+  24.3 GB (8.3 GB env, 15.9 GB models), torch 2.8 cu128 sees the 4090, xformers (no flash_attn). App served at
+  127.0.0.1:7860 (8080 clashed with an old local chat page). Generation is fast (seconds). Stopped after the test.
+- Owner made 4 meshes from one photo. Best for the test: `sample_2026-12-20T110047.189.glb`, 849k triangles at
+  decimation 1M, 63 pieces (16 after merging UV seams; one main piece keeps 838k), 631 non-manifold edges,
+  12 open edges, **double-walled** (outer wall = 53% of the surface).
+- Look (grey CPU views): believable proportions, clean back, limbs clear of the body; fists with fused fingers,
+  tiptoe feet with little toe detail, exaggerated uneven ribs, small crotch bulge, shallow eyes, rough ears/hair.
+- Fit (`scripts/trellis2_fit.py`, MHR LOD1 identity 45 + 18-joint pose + yaw/shift, outer wall only, height
+  assumed 1.70 m), run d: median/p95 cm arms 0.64/1.84, legs 0.55/1.32, torso 0.74/3.33, neck 0.69/2.00,
+  head 0.69/1.76, feet 0.96/4.72, hands 1.62/5.82 (hands/feet/head down-weighted). Identity coefficients hit the
+  +-4 bound: chest stays much flatter and the head generic (MHR's averaged space can't reach this shape).
+- Skeleton: joints inside (5 mm voxel solid) except both shoulders (0.5 and 1.5 cm outside); root 9.6 cm, thighs
+  7.3 cm, knees 2.7-2.9, ankles 2.4-2.6, wrists 1.8-2.9 cm deep.
+- Pose test (left elbow 90 deg, right knee 60 deg by skinning): wrist 24 cm forward/24 cm up, foot 35 cm back/
+  22 cm up, volume -0.81%, edge stretch p99 1.146, no visible tearing.
+- Lumpiness (p90 umbrella, torso/arms/legs, MHR LOD1 points): plain fit 5.61 mm; generated surface 7.30 mm,
+  ratio 1.30 (references from synthetic checks: perfect smooth target 1.12, MHR + 2 mm noise 1.36).
+- Script bugs found and fixed on the way (each checked on a synthetic MHR body): trimesh split out of memory,
+  UV-seam vertices splitting the body into 18,994 pieces, auto-yaw picking the back, nearest-normal inside test
+  fooled by the inner wall, bend axes from a near-straight kink.
+
+Fresh-subagent verify (2026-12-20): no out-of-scope breaches; acceptance met except the height/proportion check
+against the real subject (height assumed 1.70 m, owner can give it). Caveats it raised, kept as limits of this test:
+distances are model-to-target only against ~7 mm-spaced samples (no target-to-model term, so the flat-chest mismatch
+does not show in the table); the 1-voxel dilation before the flood fill makes joint depth read ~5 mm deep, so the
+shoulders are likely 1-2 cm outside; the lumpiness ratio is against the plain MHR fit with synthetic references, so
+"about 2 mm of noise" is approximate; `trellis2_generate.py` and the workflow were never run (meshes came from the
+fork's own UI).
+
+**Verdict:** needs registration to our template. The skeleton fit and posing hold on a generated body, so it works
+as a proportion and pose target. It is not usable as a base mesh by itself (inner wall, fused hands, tiptoe feet),
+and it is not a source of real surface detail: at our body's scale it is lumpier than MHR by about as much as 2 mm
+of noise. Carrying the person's own shape (chest, face) needs a looser non-rigid fit than the capped, smoothed refine
+here, which brings some of the lumps along. One photo, one person, assumed height: not a general result.
