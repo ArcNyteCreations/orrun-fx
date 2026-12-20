@@ -13,7 +13,6 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
@@ -56,29 +55,29 @@ def grown_source(name: str, sex: float, sliders: dict):
     return src, gb
 
 
+def _setup() -> None:
+    sys.path[:0] = [str(ROOT / "src"), str(ROOT / "experimental/orrun-render/src"), str(ROOT / "packages/splatchar/src")]
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+
 def main() -> None:
+    """Bake each body once and save its stores; render each view in a fresh process. A second renderer in the
+    same process lost the GPU device on both the 4080 and the 4090 (2026-12-19/20, after the first view's pictures),
+    so every view gets its own process and device."""
     px = int(sys.argv[1]) if len(sys.argv) > 1 else 1024
     spp = int(sys.argv[2]) if len(sys.argv) > 2 else 64
     cell = float(sys.argv[3]) / 1000.0 if len(sys.argv) > 3 else 0.002
     if not os.environ.get("GROWN_BODY_LOCAL"):
         install_extras()
-    sys.path[:0] = [str(ROOT / "src"), str(ROOT / "experimental/orrun-render/src"), str(ROOT / "packages/splatchar/src")]
-    import numpy as np
+    _setup()
+    import json
+
     from orrunfx.character import stores as S
     from orrunrender.bench import c2_recipe as C2
-    from orrunrender.display import to_display
-    from orrunrender.principled import Principled
-    from orrunrender.scene import Camera, Scene
-    from orrunrender.skin import PRESETS
-    from orrunrender.slang.film import FilmRenderer
-    from splatchar.preview import write_png
-
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from pod_grown_hand_film import _look_quat, hdri
 
     OUT.mkdir(parents=True, exist_ok=True)
-    env = hdri()
     only = [b for b in os.environ.get("GROWN_BODY_ONLY", "woman,man").split(",") if b]
+    failed = 0
     for name, sex, sliders in BODIES:
         if only and name not in only:
             continue
@@ -88,49 +87,81 @@ def main() -> None:
         # GROWN_BODY_DETAIL=0 bakes the plain skin
         st = S.build(src, parts=("body",), cells={"body": cell}, detail=os.environ.get("GROWN_BODY_DETAIL", "1") != "0")
         print(name, "baked", round(time.time() - t0, 1), "s", f"{gb.mass['mass_kg']:.1f} kg", flush=True)
+        folder = OUT / f"fields_{name}"
+        parts = []
+        for p in st.parts:
+            C2.B.save(p.store, folder / p.name)
+            parts.append({"name": p.name, "material": p.material, "xf": [list(map(float, r)) for r in p.xf]})
         lo, hi = src.surface.points.min(0), src.surface.points.max(0)
-        c = 0.5 * (lo + hi)
-        height = float(hi[2] - lo[2])
-        for view, d in (("front", np.array([0.0, -1.0, 0.0])), ("three_quarter", np.array([0.6, -0.8, 0.0]))):
-            d = d / np.linalg.norm(d)
-            fov = 30.0
-            dist = 0.6 * height / np.tan(np.radians(fov / 2))
-            eye = c + d * dist + np.array([0.0, 0.0, 0.05 * height])
-            cam = Camera(position=tuple(eye), target=tuple(c), up=(0.0, 0.0, 1.0), fov_deg=fov,
-                         width=int(px * 0.6), height=px)
-            s = Scene(camera=cam, max_bounces=8)
-            s.set_env_map(env, strength=0.6)
-            side = np.cross(d, [0.0, 0.0, 1.0])
-            p_key = c + 2.0 * (d + 0.8 * side + 0.6 * np.array([0.0, 0.0, 1.0]))
-            s.add_lamp("area", power=400.0, color=(1.0, 0.98, 0.95), position=tuple(p_key), size=(1.2, 0.9),
-                       rotation=_look_quat(c - p_key), name="softbox")
-            skin = s.add_material(albedo=(0.8, 0.6, 0.5), skin=PRESETS["fair"],
-                                  bsdf=Principled(roughness=0.5, ior=1.44, coat_weight=0.2, coat_roughness=0.35,
-                                                  coat_ior=1.44))
-            with tempfile.TemporaryDirectory() as tmp:
-                for k, p in enumerate(st.parts):
-                    m = skin if p.material == "skin" else s.add_material(albedo=(0.85, 0.85, 0.85), name=f"m{k}",
-                                                                          bsdf=Principled(roughness=0.1))
-                    s.add_field(f"{name}_{p.name}", C2.to_render(p.store, Path(tmp) / p.name), m, matrix=p.xf)
-                t = time.time()
-                r = FilmRenderer(s)
-                try:
-                    r.render(spp, seed=1, chunk=CHUNK)
-                    raw = np.asarray(r.image("srgb"), np.float64)
-                    try:
-                        den = np.asarray(r.denoised("srgb", guide_spp=16), np.float64)
-                    except Exception as e:  # noqa: BLE001 - a missing denoiser leaves the raw shot
-                        print("denoise failed:", type(e).__name__, e, flush=True)
-                        den = None
-                finally:
-                    r.close()
-            shot = f"grown_body_{name}_{view}"
-            write_png(OUT / f"{shot}.png", to_display(np.maximum(np.nan_to_num(raw), 0.0)))
-            print(shot, round(time.time() - t, 1), "s", flush=True)
-            _log_picture(shot)
-            if den is not None:
-                write_png(OUT / f"{shot}_den.png", to_display(np.maximum(np.nan_to_num(den), 0.0)))
-                _log_picture(shot + "_den")
+        (folder / "shot.json").write_text(json.dumps({"parts": parts, "lo": lo.tolist(), "hi": hi.tolist()}))
+        del st, src, gb
+        for view in ("front", "three_quarter"):
+            r = subprocess.run([sys.executable, __file__, "--shot", name, view, str(px), str(spp)], check=False)
+            if r.returncode:
+                print(f"{name} {view}: render process failed ({r.returncode})", flush=True)
+                failed += 1
+    if failed:
+        sys.exit(1)
+
+
+def shot(name: str, view: str, px: int, spp: int) -> None:
+    """One view of a baked body in this process (``main`` runs it in a fresh one)."""
+    _setup()
+    import json
+
+    import numpy as np
+    from orrunrender import field_store
+    from orrunrender.display import to_display
+    from orrunrender.principled import Principled
+    from orrunrender.scene import Camera, Scene
+    from orrunrender.skin import PRESETS
+    from orrunrender.slang.film import FilmRenderer
+    from pod_grown_hand_film import _look_quat, hdri
+    from splatchar.preview import write_png
+
+    folder = OUT / f"fields_{name}"
+    meta = json.loads((folder / "shot.json").read_text())
+    lo, hi = np.array(meta["lo"]), np.array(meta["hi"])
+    c = 0.5 * (lo + hi)
+    height = float(hi[2] - lo[2])
+    d = {"front": np.array([0.0, -1.0, 0.0]), "three_quarter": np.array([0.6, -0.8, 0.0])}[view]
+    d = d / np.linalg.norm(d)
+    fov = 30.0
+    dist = 0.6 * height / np.tan(np.radians(fov / 2))
+    eye = c + d * dist + np.array([0.0, 0.0, 0.05 * height])
+    cam = Camera(position=tuple(eye), target=tuple(c), up=(0.0, 0.0, 1.0), fov_deg=fov, width=int(px * 0.6), height=px)
+    s = Scene(camera=cam, max_bounces=8)
+    s.set_env_map(hdri(), strength=0.6)
+    side = np.cross(d, [0.0, 0.0, 1.0])
+    p_key = c + 2.0 * (d + 0.8 * side + 0.6 * np.array([0.0, 0.0, 1.0]))
+    s.add_lamp("area", power=400.0, color=(1.0, 0.98, 0.95), position=tuple(p_key), size=(1.2, 0.9),
+               rotation=_look_quat(c - p_key), name="softbox")
+    skin = s.add_material(albedo=(0.8, 0.6, 0.5), skin=PRESETS["fair"],
+                          bsdf=Principled(roughness=0.5, ior=1.44, coat_weight=0.2, coat_roughness=0.35, coat_ior=1.44))
+    for k, p in enumerate(meta["parts"]):
+        m = skin if p["material"] == "skin" else s.add_material(albedo=(0.85, 0.85, 0.85), name=f"m{k}",
+                                                                bsdf=Principled(roughness=0.1))
+        s.add_field(f"{name}_{p['name']}", field_store.open_store(folder / p["name"]).bricks, m,
+                    matrix=np.array(p["xf"]))
+    t = time.time()
+    r = FilmRenderer(s)
+    try:
+        r.render(spp, seed=1, chunk=CHUNK)
+        raw = np.asarray(r.image("srgb"), np.float64)
+        try:
+            den = np.asarray(r.denoised("srgb", guide_spp=16), np.float64)
+        except Exception as e:  # noqa: BLE001 - a missing denoiser leaves the raw shot
+            print("denoise failed:", type(e).__name__, e, flush=True)
+            den = None
+    finally:
+        r.close()
+    name_ = f"grown_body_{name}_{view}"
+    write_png(OUT / f"{name_}.png", to_display(np.maximum(np.nan_to_num(raw), 0.0)))
+    print(name_, round(time.time() - t, 1), "s", flush=True)
+    _log_picture(name_)
+    if den is not None:
+        write_png(OUT / f"{name_}_den.png", to_display(np.maximum(np.nan_to_num(den), 0.0)))
+        _log_picture(name_ + "_den")
 
 
 def _log_picture(name: str) -> None:
@@ -144,4 +175,7 @@ def _log_picture(name: str) -> None:
 
 
 if __name__ == "__main__":
-    main()
+    if len(sys.argv) > 1 and sys.argv[1] == "--shot":
+        shot(sys.argv[2], sys.argv[3], int(sys.argv[4]), int(sys.argv[5]))
+    else:
+        main()
