@@ -87,6 +87,8 @@ struct FilmFrame
     int row_stride;  // > 1: slices take every row_stride-th row (mod height), so each slice mixes the frame's costs
     float clamp_direct;    // render settings: largest light a sample takes at its first hit (0: no limit)
     float clamp_indirect;  // ... after it
+    int adapt_n;  // adaptive sampling: > 0 = this pass samples only R.g_active[0 .. adapt_n) (pix0 / pix_n index it)
+    int adapt_half;  // 1: also add the odd samples to R.g_half (Cycles' half buffer for the per-pixel error)
     int motion; // motion blur (motion.py): 1 = paths sample a moment in the shutter, 2 = the camera moves too
     float4 cam_mp0;  // camera keys over the shutter (open, frame, close): position, w = tan(fov / 2)
     float4 cam_mp1;
@@ -247,7 +249,7 @@ Col lamp_le_c(LampSample ls, float4 lam)
 
 int hit_mat(Hit h)
 {
-    if (h.kind == 3) return R.g_inst[h.prim].mat;
+    if (SCENE_FIELDS && h.kind == 3) return R.g_inst[h.prim].mat;
     return R.g_tris[h.prim].w;
 }
 
@@ -260,7 +262,7 @@ static const float THIN_STEP = 1.0e-5;  // past a thin surface before the ray go
 float cut_opacity(Hit h)
 {
     if (R.g_thin == 0 || h.kind == 0) return 1.0;
-    if (h.kind == 3 && R.g_f_r[NF * R.g_inst[h.prim].fx.x + K_MASK] != 0)
+    if (SCENE_FIELDS && h.kind == 3 && R.g_f_r[NF * R.g_inst[h.prim].fx.x + K_MASK] != 0)
         return clamp(skin_at(field_shade(h.prim, h.fb, h.fp, h.fn, h.normal), K_MASK, float3(1.0, 1.0, 0.0)).x, 0.0, 1.0);
     int pid = R.g_mat_pidx[hit_mat(h)];
     return pid < 0 ? 1.0 : clamp(R.g_pmats[pid].opacity, 0.0, 1.0);
@@ -395,8 +397,13 @@ void film_body(uint3 tid)
     int width = fr.width;
     int height = fr.height;
     int pix = int(tid.y * R.g_dispatch_w + tid.x) + fr.pix0;
-    if (pix >= min(width * height, fr.pix0 + fr.pix_n)) return;
-    if (fr.row_stride > 1) pix = (((pix / width) * fr.row_stride) % height) * width + pix % width;  // a bijection
+    if (fr.adapt_n > 0)
+    {
+        if (pix >= min(fr.adapt_n, fr.pix0 + fr.pix_n)) return;
+        pix = R.g_active[pix];
+    }
+    else if (pix >= min(width * height, fr.pix0 + fr.pix_n)) return;
+    else if (fr.row_stride > 1) pix = (((pix / width) * fr.row_stride) % height) * width + pix % width;  // a bijection
     int px = pix % width;
     int py = pix / width;
     int npix = width * height * R.g_use_passes;
@@ -408,6 +415,7 @@ void film_body(uint3 tid)
     bool any_light = n_lights > 0 || la.sun_on != 0 || la.env_dim.x != 0;
     int last = fr.max_bounces + 1;
     float3 total = float3(0.0);
+    float3 odd = float3(0.0);
     for (int s = 0; s < fr.n_samples; s++)
     {
         uint rng = rand_init(uint(fr.seed), uint((fr.sample0 + s) * width * height + pix));
@@ -799,7 +807,7 @@ void film_body(uint3 tid)
                     fs.inst = -1;
 #if FEAT_SPEC
                     albedo = refl4(R.g_mat_refl[m].xyz, lam);
-                    if (h.kind == 3)  // FR2: the field's tiles, a spectrum per texel blended like the RGB read
+                    if (SCENE_FIELDS && h.kind == 3)  // FR2: the field's tiles, a spectrum per texel blended like the RGB read
                     {
                         fs = h.tet >= 0 ? field_shade_nm(h.prim, h.fb, h.fp, h.fn, h.normal, h.fm)
                                         : field_shade(h.prim, h.fb, h.fp, h.fn, h.normal);  // FR9: a shell's map
@@ -807,14 +815,14 @@ void film_body(uint3 tid)
                     }
 #else
                     albedo = R.g_mat_albedo[m].xyz;
-                    if (h.kind == 3)  // FR2: the field's tiles
+                    if (SCENE_FIELDS && h.kind == 3)  // FR2: the field's tiles
                     {
                         fs = h.tet >= 0 ? field_shade_nm(h.prim, h.fb, h.fp, h.fn, h.normal, h.fm)
                                         : field_shade(h.prim, h.fb, h.fp, h.fn, h.normal);  // FR9: a shell's map
                         albedo = shade_colour(fs, albedo);
                     }
 #endif
-                    if (h.kind == 3 && fs.ok == 1 && R.g_f_r[NF * R.g_inst[h.prim].fx.x + K_EMISSION] != 0)
+                    if (SCENE_FIELDS && h.kind == 3 && fs.ok == 1 && R.g_f_r[NF * R.g_inst[h.prim].fx.x + K_EMISSION] != 0)
                     {   // OpenPBR emission from the store's emission tiles (hit by paths only: not a sampled light)
                         float3 e3 = skin_at(fs, K_EMISSION, float3(0.0));
 #if FEAT_SPEC
@@ -832,7 +840,7 @@ void film_body(uint3 tid)
                     n = h.normal;
                     if (dot(n, d) > 0.0) n = -n;
                     ng = n;
-                    if (h.kind == 3)
+                    if (SCENE_FIELDS && h.kind == 3)
                     {
                         FieldNormals fnr = field_normals(h.fg, h.normal, fs, d);
                         ng = fnr.ng;
@@ -1096,7 +1104,7 @@ void film_body(uint3 tid)
                 float rough = msss.z;
                 ska = R.g_mat_ska[m];
                 skb = R.g_mat_skb[m].xyz;
-                if (h.kind == 3 && skb.z > 0.0)  // FR6: per-surface skin from the store's skin tiles
+                if (SCENE_FIELDS && h.kind == 3 && skb.z > 0.0)  // FR6: per-surface skin from the store's skin tiles
                 {
                     fs.fp = relief_fp(h.t);  // C2: the footprint the march used
                     ska = shade_skin_a(fs, ska);
@@ -1203,7 +1211,7 @@ void film_body(uint3 tid)
                         beta = beta * col4(t_in);
                     }
                     if (h.kind == 1) p_in = x - n * min(RAY_EPS, 0.01 / maxc4(sig));
-                    if (h.kind == 3) p_in = x - ng * min(RAY_EPS, 0.01 / maxc4(sig));
+                    if (SCENE_FIELDS && h.kind == 3) p_in = x - ng * min(RAY_EPS, 0.01 / maxc4(sig));
                     wk = sss_begin(p_in, n, wo, sig, a4, walk_beta(beta), randi(rng));
                     sss_prepare(wk);
                     if (wk.done != 0)
@@ -1343,10 +1351,14 @@ void film_body(uint3 tid)
             }
         }
 #if FEAT_SPEC
-        total += xyz_of(radiance, lam);
+        float3 smp = xyz_of(radiance, lam);
 #else
-        total += radiance;
+        float3 smp = radiance;
 #endif
+        total += smp;
+        if (((fr.sample0 + s) & 1) != 0) odd += smp;
     }
-    R.g_accum[pix] = R.g_accum[pix] + float4(total, 0.0);
+    // w counts the pixel's samples (adaptive sampling gives pixels different counts; film.py divides by it then)
+    R.g_accum[pix] = R.g_accum[pix] + float4(total, float(fr.n_samples));
+    if (fr.adapt_half != 0) R.g_half[pix] = R.g_half[pix] + float4(odd, 0.0);
 }
