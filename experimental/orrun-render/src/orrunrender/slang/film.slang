@@ -369,6 +369,9 @@ float4 hair_pigment4(float4 lam, float a, float k) { return a * pow(lam / 560.0,
 #ifndef FILM_WALK_LOOP
 #define FILM_WALK_LOOP 1  // film v2: walk steps in a tight loop (0: one step per state-machine pass)
 #endif
+#ifndef LAMB_NEE
+#define LAMB_NEE 1  // light samples at a diffuse vertex (skin walk exits, Lambert surfaces); MIS counts them
+#endif
 #ifndef FILM_STATS
 #define FILM_STATS 0  // 1: count rays into R.g_half (x walk steps, y path rays, z shadow rays, w walks)
 #endif
@@ -526,6 +529,7 @@ void film_body(uint3 tid)
         // the light sample waiting on its shadow ray: c = beta * vtr * f * le * sc
         int nee_on = 0;
         int nee_next = AFTER_LAMB;
+        int lamb_k = 0;  // LAMB_NEE: this diffuse vertex's light samples so far
         Col nee_b = Col(0.0);
         Col nee_f = Col(0.0);
         Col nee_le = Col(0.0);
@@ -984,6 +988,16 @@ void film_body(uint3 tid)
                 }
                 nee_on = 0;
                 t_skip = 0.0;
+                if (LAMB_NEE > 1 && nee_next == AFTER_LAMB)
+                {
+                    if (lamb_k + 1 < LAMB_NEE)  // the vertex's next light sample
+                    {
+                        lamb_k += 1;
+                        st = ST_LAMB;
+                        continue;
+                    }
+                    lamb_k = 0;
+                }
                 if (nee_next == AFTER_VOL)
                 {
 #if FEAT_VOL
@@ -1091,7 +1105,7 @@ void film_body(uint3 tid)
                         alive = false;
                         continue;
                     }
-                    pdf_bsdf = max(dot(n, nd), 1.0e-8) / FILM_PI;
+                    pdf_bsdf = max(dot(n, nd), 1.0e-8) / FILM_PI / float(LAMB_NEE);  // (MIS only: LAMB_NEE light samples)
                     beta = beta * albedo;
                     if (fs.ok == 1 && R.g_ao == 1) beta = beta * shade_occlusion(fs);
                     if (!roulette(beta, rng, bounce))
@@ -1317,13 +1331,16 @@ void film_body(uint3 tid)
                 nee_on = 0;
                 if (any_light)
                 {
-                    LampSample ls = sample_lamp(ul, origin, origin, float3(0.0), n);
+                    float4 ulk = ul;
+                    if (LAMB_NEE > 1 && lamb_k > 0) ulk = float4(randf(rng), randf(rng), randf(rng), randf(rng));
+                    LampSample ls = sample_lamp(ulk, origin, origin, float3(0.0), n);
                     float cos_x = dot(n, ls.wi);
                     if (ls.pdf > 0.0 && cos_x > 0.0)
                     {
                         float tr = 1.0;
                         float pdf_b = cos_x / FILM_PI;
-                        float w = ls.pdf * ls.pdf / (ls.pdf * ls.pdf + pdf_b * pdf_b);
+                        float pl = ls.pdf * float(LAMB_NEE);  // power heuristic with the sample counts
+                        float w = pl * pl / (pl * pl + pdf_b * pdf_b) / float(LAMB_NEE);
                         nee_on = 1;
                         ro = ls.o;
                         rdir = ls.wi;

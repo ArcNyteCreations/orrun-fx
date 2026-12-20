@@ -127,10 +127,10 @@ def relmse(a, b) -> float:
     return float(np.mean((np.asarray(a, np.float64) - b) ** 2 / (np.asarray(b, np.float64) ** 2 + 1e-2)))
 
 
-def ours(scene, guiding: bool | None = None) -> dict:
+def ours(scene, guiding: bool | None = None, **attrs) -> dict:
     from orrunrender.slang.film import FilmRenderer  # noqa: PLC0415
 
-    r = FilmRenderer(scene)
+    r = type("Variant", (FilmRenderer,), attrs)(scene) if attrs else FilmRenderer(scene)
     if guiding is not None and hasattr(r, "guiding"):
         r.guiding = guiding
     r.render(1, seed=9)  # compile and warm up
@@ -145,6 +145,12 @@ def ours(scene, guiding: bool | None = None) -> dict:
     dt = time.perf_counter() - t0
     del r
     return {"ref": ref, "img": img, "rate": (HI - LO) / dt, "ref_s": t_ref, "steps": None}
+
+
+def _film_cls():
+    from orrunrender.slang.film import FilmRenderer  # noqa: PLC0415
+
+    return FilmRenderer
 
 
 def cycles_run(scene) -> dict:
@@ -191,6 +197,15 @@ def main() -> int:
             row["orrun_noguide_spp_per_s"] = round(g0["rate"], 3)
             row["orrun_noguide_c"] = round(noise_c(g0), 5)
             row["guide_speedup"] = round((noise_c(g0) / g0["rate"]) / (noise_c(o) / o["rate"]), 3)
+        # variants of ours (V2_VARIANTS "a=1,b=2;a=4": class attributes), each timed and against its own reference,
+        # with its equal-error speed-up over the default and its reference's brightness against the default's (bias)
+        for spec in filter(None, os.environ.get("V2_VARIANTS", "lamb_nee=2;lamb_nee=4").split(";")):
+            attrs = {k: type(getattr(_film_cls(), k))(v) for k, v in (kv.split("=") for kv in spec.split(","))}
+            v = ours(scene, **attrs)
+            row[f"var[{spec}]"] = {"spp_per_s": round(v["rate"], 3), "c": round(noise_c(v), 5),
+                                   "speedup": round((noise_c(o) / o["rate"]) / (noise_c(v) / v["rate"]), 3),
+                                   "brightness_vs_default": round(M.mean_abs_rel(v["ref"], o["ref"]), 4),
+                                   "mean_ratio": round(float(v["ref"].mean() / max(o["ref"].mean(), 1e-12)), 4)}
         if WITH_CYCLES:
             c = cycles_run(scene)
             row.update({"cycles_device": c["device"], "cycles_spp_per_s": round(c["rate"], 3),

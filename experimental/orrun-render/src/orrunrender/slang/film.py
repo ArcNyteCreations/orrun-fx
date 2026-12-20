@@ -759,6 +759,9 @@ class FilmRenderer(SlangRenderer):
         if self.stats:
             src += "#define FILM_STATS 1\n"
             name += "_st"
+        if self.lamb_nee > 1:
+            src += f"#define LAMB_NEE {int(self.lamb_nee)}\n"
+            name += f"_ln{int(self.lamb_nee)}"
         mod = self.dev.load_module_from_source(name, src + '#include "film.slang"\n')
         self._rg = None
         if self.film_rt and spy.Feature.ray_tracing in self.dev.features:
@@ -780,6 +783,9 @@ class FilmRenderer(SlangRenderer):
     # and after it (indirect); 0 = no limit. Clamping trades a little energy for fewer fireflies.
     clamp_direct = 0.0
     clamp_indirect = 0.0
+    # Light samples at a diffuse vertex (a skin walk's exit, a Lambert surface), MIS-weighted by count: shadow rays
+    # are cheap next to the ~16-step walk that found the exit
+    lamb_nee = int(os.environ.get("ORRUNRENDER_LAMB_NEE", "1"))
     stats = False  # count rays a pixel (FILM_STATS, film_v2_profile.py): ray_stats() after a render
     def ray_stats(self) -> dict:
         """Mean rays a sample (walk steps, path rays, shadow rays) and walks a sample, over the frame (stats=True)."""

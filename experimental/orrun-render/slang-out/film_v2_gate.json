@@ -1,0 +1,27 @@
+[
+ {
+  "scene": "head",
+  "res": 24,
+  "ref_spp": 16,
+  "lo": 2,
+  "hi": 4,
+  "orrun_spp_per_s": 156.002,
+  "orrun_ref_s": 0.1,
+  "orrun_c": 1.84616,
+  "orrun_steps_per_sample": null,
+  "var[lamb_nee=2]": {
+   "spp_per_s": 145.526,
+   "c": 1.51257,
+   "speedup": 1.139,
+   "brightness_vs_default": 0.0066,
+   "mean_ratio": 0.9934
+  },
+  "var[lamb_nee=4]": {
+   "spp_per_s": 150.421,
+   "c": 1.59693,
+   "speedup": 1.115,
+   "brightness_vs_default": 0.002,
+   "mean_ratio": 1.002
+  }
+ }
+]
