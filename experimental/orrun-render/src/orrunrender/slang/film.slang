@@ -394,6 +394,7 @@ struct FilmPath
     int it;      // its state steps so far
     int pix;
     float gtime;
+    int wk_post;    // the walk kernel advanced the walk past its last step: film_main goes on from wk.res
     int gcell;      // M3 guiding: this vertex's cache cell (-1 none) and the share of bounces it guides
     float galpha;
     int nrec;       // the path's guiding records (vertex cell, direction bin, light so far, throughput)
@@ -467,6 +468,12 @@ struct FilmPath
 };
 
 uniform RWStructuredBuffer<FilmPath> g_paths;
+// M1b: slots whose path is in a subsurface walk go to film_walk, a lean kernel of walk steps alone (coherent,
+// light on registers), through this list; g_wave[5 + parity] counts it
+uniform RWStructuredBuffer<int> g_walk;
+#ifndef WALK_KERNEL
+#define WALK_KERNEL FEAT_SSS
+#endif
 uniform RWStructuredBuffer<int> g_wave;  // [0]: slots that finished every item of this render; [1..4]: state steps (path, shadow, walk, Lambert)
 
 [shader("compute")]
@@ -499,6 +506,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
     int pix = P.pix;
     int it = P.it;
     g_time = P.gtime;
+    int wk_post = P.wk_post;
     int gcell = P.gcell;
     float galpha = P.galpha;
     int nrec = P.nrec;
@@ -649,6 +657,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
             int px = pix % width;
             int py = pix / width;
             it = 0;
+            wk_post = 0;
             gcell = -1;
             galpha = 0.0;
             nrec = 0;
@@ -765,6 +774,9 @@ void film_main(uint3 tid: SV_DispatchThreadID)
         }
         for (; alive && it < (fr.max_bounces + 2) * (SSS_MAX_STEPS + 8) && budget > 0; it++, budget--)
         {
+#if WALK_KERNEL
+            if (st == ST_SSS && trace) break;  // the walk's steps run in film_walk
+#endif
             n_st += int4(st == ST_PATH ? 1 : 0, st == ST_NEE ? 1 : 0, st == ST_SSS ? 1 : 0, st == ST_LAMB ? 1 : 0);
             Hit q = hit_none(rtmax);
             if (trace)
@@ -1447,8 +1459,12 @@ void film_main(uint3 tid: SV_DispatchThreadID)
             else if (st == ST_SSS)
             {
 #if FEAT_SSS
-                sss_advance(wk, q);
-                if (wk.done == 0) sss_prepare(wk);
+                if (wk_post == 0)  // (film_walk took the step already)
+                {
+                    sss_advance(wk, q);
+                    if (wk.done == 0) sss_prepare(wk);
+                }
+                wk_post = 0;
                 if (wk.done == 2)
                 {
                     alive = false;
@@ -1661,8 +1677,17 @@ void film_main(uint3 tid: SV_DispatchThreadID)
     if (n_st.y > 0) InterlockedAdd(g_wave[2], n_st.y);
     if (n_st.z > 0) InterlockedAdd(g_wave[3], n_st.z);
     if (n_st.w > 0) InterlockedAdd(g_wave[4], n_st.w);
+#if WALK_KERNEL
+    if (P.live != 0 && st == ST_SSS && trace)
+    {
+        int wi;
+        InterlockedAdd(g_wave[5 + fr.wave_pad], 1, wi);
+        g_walk[wi] = slot;
+    }
+#endif
     P.pix = pix;
     P.it = it;
+    P.wk_post = wk_post;
     P.gcell = gcell;
     P.galpha = galpha;
     P.nrec = nrec;
@@ -1673,3 +1698,61 @@ void film_main(uint3 tid: SV_DispatchThreadID)
     P.gtime = g_time;
     g_paths[slot] = P;
 }
+
+
+#if WALK_KERNEL
+// M1b: the walk steps of the slots film_main listed (g_walk, count g_wave[5 + parity]): trace, advance, prepare,
+// up to wave_steps steps, the same calls in the same order as film_main's ST_SSS state, so the picture is the same.
+// A walk that leaves (or is lost) stops here with wk_post set; film_main goes on from its exit.
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void film_walk(uint3 tid: SV_DispatchThreadID)
+{
+    FilmFrame fr = g_film;
+    int i = int(tid.y * R.g_dispatch_w + tid.x);
+    if (i == 0) g_wave[6 - fr.wave_pad] = 0;  // the other parity's list: film_main fills it next
+    if (i >= g_wave[5 + fr.wave_pad]) return;
+    int slot = g_walk[i];
+    WalkState wk = g_paths[slot].wk;
+    float3 ro = g_paths[slot].ro;
+    float3 rdir = g_paths[slot].rdir;
+    float rtmax = g_paths[slot].rtmax;
+    int it = g_paths[slot].it;
+    g_time = g_paths[slot].gtime;
+    g_relief_on = (RELIEF_RAYS & 8) != 0 ? 1 : 0;
+    g_relief_lod = (RELIEF_LOD_RAYS & 8) != 0 ? 1 : 0;
+    g_relief_steps = RELIEF_WALK_STEPS;
+    g_relief_bisect = RELIEF_WALK_BISECT;
+    g_relief_parts = RELIEF_WALK_PARTS;
+    g_hair_skip = -2;  // subsurface walks don't see hair (render.py)
+    int cap = (fr.max_bounces + 2) * (SSS_MAX_STEPS + 8);
+    int post = 0;
+    int k = 0;
+    for (; k < fr.wave_steps && it < cap; k++)
+    {
+        Hit q = scene_query(ro, rdir, 0.0, rtmax, 0);
+        it++;
+        sss_advance(wk, q);
+        if (wk.done == 0) sss_prepare(wk);
+        if (wk.done != 0)
+        {
+            post = 1;
+            break;
+        }
+        ro = wk.rp;
+        rdir = wk.rd;
+        rtmax = wk.tmax;
+    }
+    if (k > 0) InterlockedAdd(g_wave[3], k);  // walk steps, in the wave statistics
+    g_paths[slot].wk = wk;
+    g_paths[slot].ro = ro;
+    g_paths[slot].rdir = rdir;
+    g_paths[slot].rtmax = rtmax;
+    g_paths[slot].it = it;
+    if (post != 0)
+    {
+        g_paths[slot].wk_post = 1;
+        g_paths[slot].trace = 0;
+    }
+}
+#endif

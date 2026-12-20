@@ -24,9 +24,7 @@ import film_v2_gate as G  # noqa: E402
 def timed(scene, spp: int = 32, **attrs) -> dict:
     from orrunrender.slang.film import FilmRenderer  # noqa: PLC0415
 
-    r = FilmRenderer(scene)
-    for k, v in attrs.items():
-        setattr(r, k, v)
+    r = type("Profiled", (FilmRenderer,), dict(attrs))(scene)  # class attributes: some are read while compiling
     r.render(4, seed=9)
     t0 = time.perf_counter()
     r.render(spp, seed=1)
@@ -85,7 +83,8 @@ def main() -> int:
         base = G.make_scene(name)
         row = {"scene": name, "case": "ray_probe", **ray_probe(base)}
         print("PROFILE " + json.dumps(row), flush=True)
-        cases = {"full": (base, {}), "no_guide": (base, {"guiding": False})}
+        cases = {"full": (base, {}), "no_walk_kernel": (base, {"walk_kernel": False}),
+                 "guide": (base, {"guiding": True})}
         s = G.make_scene(name)
         for m in s.materials:
             m.subsurface = 0.0
