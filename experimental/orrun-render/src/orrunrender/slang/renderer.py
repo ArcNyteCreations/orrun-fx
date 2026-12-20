@@ -588,7 +588,8 @@ class SlangRenderer:
         self.sun = sun
         t0 = time.perf_counter()
         prog = self._program()
-        self.kernel = dev.create_compute_kernel(prog)
+        # film v2: a film program built for the ray-tracing pipeline only (FilmRenderer._rg) has no compute kernel
+        self.kernel = None if getattr(self, "_rg", None) is not None else dev.create_compute_kernel(prog)
         self.timings["compile_s"] = time.perf_counter() - t0
         # the scene block R: written once here, then bound with one call a dispatch
         self.res = dev.create_shader_object(spy.ReflectionCursor(prog)["R"])

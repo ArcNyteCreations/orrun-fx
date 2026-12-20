@@ -769,9 +769,10 @@ class FilmRenderer(SlangRenderer):
             rmod = mod if self.film_rt == 1 else self.dev.load_module_from_source(
                 name + f"_ser{self.film_rt - 1}", src + f"#define FILM_SER {self.film_rt - 1}\n" + '#include "film.slang"\n')
             rprog = self.link([rmod], ["film_rg"])
-            pipe = self.dev.create_ray_tracing_pipeline(program=rprog, hit_groups=[], max_recursion=1,
+            pipe = self.dev.create_ray_tracing_pipeline(program=rprog, hit_groups=[], max_recursion=self.rt_recursion,
                                                         max_ray_payload_size=16)
             self._rg = (pipe, self.dev.create_shader_table(program=rprog, ray_gen_entry_points=["film_rg"]))
+            return rprog  # no compute kernel: half the compile time (every render goes through the RT pipeline)
         return self.link([mod], ["film_main"])
 
     # Film v2 R0 (2026-12-20, MoonHome 4080, tools/slang/film_v2_profile.py): the film kernel run as a ray-generation
@@ -779,6 +780,7 @@ class FilmRenderer(SlangRenderer):
     # and faster than every compute wavefront tried (state in buffers, separate walk / shadow / ray kernels): the
     # default where the device has RT pipelines (lavapipe has them too). 0 = compute, 2 = + SER (3-4x slower).
     film_rt = int(os.environ.get("ORRUNRENDER_FILM_RT", "1"))
+    rt_recursion = int(os.environ.get("ORRUNRENDER_RT_RECURSION", "1"))  # the raygen traces inline only
     # Render settings (Cycles' Light Paths > Clamping): the largest light one sample adds at its first hit (direct)
     # and after it (indirect); 0 = no limit. Clamping trades a little energy for fewer fireflies.
     clamp_direct = 0.0
@@ -822,8 +824,9 @@ class FilmRenderer(SlangRenderer):
             f"export static const bool SCENE_FIELDS = {b[fields]};\nexport static const int PRIN_LOBES = {lobes};\n"
             f"export static const bool LIGHT_SPHERICAL = {b[sph]};\n")
 
-    # film v2: sample lamp triangles by solid angle (lights.slang LIGHT_SPHERICAL; ORRUNRENDER_LIGHT_SPHERICAL=0: by area)
-    light_spherical = os.environ.get("ORRUNRENDER_LIGHT_SPHERICAL", "1") != "0"
+    # Sample lamp triangles by solid angle (lights.slang LIGHT_SPHERICAL; ORRUNRENDER_LIGHT_SPHERICAL=1). Off: on the
+    # 4090 gate (50630213535) it cut the noise a sample by only 1-2% and cost 6-16% speed with studio lamps.
+    light_spherical = os.environ.get("ORRUNRENDER_LIGHT_SPHERICAL", "0") == "1"
 
     def prin_lobes(self) -> int:
         """principled.slang's PRIN_LOBES bits for the lobes some material of the scene has (the rest compile out)."""

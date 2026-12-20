@@ -205,18 +205,6 @@ def test_shared_device_picks_lavapipe_here():
 
 
 # -- film mode (FilmRenderer): render.py's film path, same seed, same sample streams -----------------------------------
-@pytest.fixture(autouse=True)
-def _warp_oracle_sampling(monkeypatch):
-    """The frozen Warp pictures are same-seed, same-stream oracles: film v2's sampling changes (two light samples at
-    diffuse vertices, throughput roulette in skin walks) draw other random numbers, so these tests render with the
-    Warp-era sampling. test_film_v2_sampling_is_unbiased checks the v2 defaults against it."""
-    from orrunrender.slang import FilmRenderer
-
-    monkeypatch.setattr(FilmRenderer, "lamb_nee", 1)
-    monkeypatch.setattr(FilmRenderer, "walk_thr_rr", 0)
-    monkeypatch.setattr(FilmRenderer, "light_spherical", False)
-
-
 def _film(key, scene, spp=4, tie=0.005, **kw):
     from orrunrender.slang import FilmRenderer
 
