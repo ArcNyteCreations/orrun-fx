@@ -34,7 +34,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, fields, replace
 from typing import Any
 
-from ..scene.scene import (Breakable, FluidBlock, GasDomain, GasSource, HairObject, MpmBody, MpmDomain, RigidBox, Scene,
+from ..scene.scene import (Breakable, FluidBlock, GasDomain, GasSource, HairObject, LiquidBody, MpmBody, MpmDomain, RigidBox, Scene,
                            Tank)
 from . import animation as A
 from . import params as P
@@ -78,15 +78,16 @@ class Bundle:
     hair: tuple[HairObject, ...] = ()  # simulated grooms (hair solver)
     mpm_domains: tuple[MpmDomain, ...] = ()  # sand, snow and mud (MPM solver)
     mpm_bodies: tuple[MpmBody, ...] = ()
+    liquid_bodies: tuple[LiquidBody, ...] = ()  # water (FLIP liquid solver)
 
     def objects(self) -> tuple:
         return (*self.rigid_boxes, *self.breakables, *self.fluids, *self.gas_domains, *self.gas_sources, *self.hair,
-                *self.mpm_domains, *self.mpm_bodies)
+                *self.mpm_domains, *self.mpm_bodies, *self.liquid_bodies)
 
     def map(self, box: Callable | None = None, fluid: Callable | None = None, tank: Callable | None = None,
             breakable: Callable | None = None, domain: Callable | None = None,
             source: Callable | None = None, mpm_domain: Callable | None = None,
-            mpm_body: Callable | None = None) -> Bundle:
+            mpm_body: Callable | None = None, liquid: Callable | None = None) -> Bundle:
         return Bundle(
             tuple(box(b) for b in self.rigid_boxes) if box else self.rigid_boxes,
             tuple(fluid(f) for f in self.fluids) if fluid else self.fluids,
@@ -98,6 +99,7 @@ class Bundle:
             self.hair,
             tuple(mpm_domain(d) for d in self.mpm_domains) if mpm_domain else self.mpm_domains,
             tuple(mpm_body(b) for b in self.mpm_bodies) if mpm_body else self.mpm_bodies,
+            tuple(liquid(b) for b in self.liquid_bodies) if liquid else self.liquid_bodies,
         )
 
     @staticmethod
@@ -107,7 +109,7 @@ class Bundle:
 
 
 _BUNDLE_FIELDS = ("rigid_boxes", "fluids", "tanks", "makers", "breakables", "gas_domains", "gas_sources", "hair",
-                  "mpm_domains", "mpm_bodies")
+                  "mpm_domains", "mpm_bodies", "liquid_bodies")
 assert _BUNDLE_FIELDS == tuple(f.name for f in fields(Bundle))
 
 
@@ -442,6 +444,7 @@ def _transform(ctx, inputs, p):
                                  noise_size=g.noise_size * s),
         mpm_domain=lambda d: replace(d, lo=pt(d.lo), hi=pt(d.hi), cell=d.cell * s),
         mpm_body=lambda b: replace(b, lo=pt(b.lo), hi=pt(b.hi)),
+        liquid=lambda b: replace(b, lo=pt(b.lo), hi=pt(b.hi), cell=b.cell * s, velocity=size(b.velocity)),
     )}  # fmt: skip
 
 
@@ -456,7 +459,7 @@ def _array(ctx, inputs, p):
     if src.tanks or src.gas_domains or src.mpm_domains:
         raise GraphError(f"node {ctx.node_id!r}: a tank, gas domain or MPM domain cannot be copied; wire it around "
                          "the Array")
-    boxes, fluids, breakables, gas, mpm, makers = [], [], [], [], [], list(src.makers)
+    boxes, fluids, breakables, gas, mpm, liquid, makers = [], [], [], [], [], [], list(src.makers)
     used = {o.name for o in src.objects()}
 
     def name(n: str, i: int) -> str:
@@ -480,8 +483,10 @@ def _array(ctx, inputs, p):
                                impact=None if b.impact is None else _add(b.impact, off)) for b in src.breakables]
         gas += [replace(g, name=name(g.name, i), center=_add(g.center, off)) for g in src.gas_sources]
         mpm += [replace(b, name=name(b.name, i), lo=_add(b.lo, off), hi=_add(b.hi, off)) for b in src.mpm_bodies]
+        liquid += [replace(b, name=name(b.name, i), lo=_add(b.lo, off), hi=_add(b.hi, off))
+                   for b in src.liquid_bodies]
     return {"objects": Bundle(tuple(boxes), tuple(fluids), (), tuple(makers), tuple(breakables),
-                              gas_sources=tuple(gas), mpm_bodies=tuple(mpm))}
+                              gas_sources=tuple(gas), mpm_bodies=tuple(mpm), liquid_bodies=tuple(liquid))}
 
 
 @node("randomize", "Randomize", "modify", "attribute", inputs=[OBJ_IN], outputs=[OBJ_OUT],
@@ -720,6 +725,21 @@ def _mpm_body_v2(ctx, inputs, p):
     return _mpm_body(ctx, inputs, p)
 
 
+# -- liquids: water on the FLIP solver (docs/LIQUID.md) ------------------------------------------
+_LIQUID_DEFAULTS = {f: getattr(LiquidBody("x"), f) for f in P.SPECS["liquid_body"]}
+
+
+@node("liquid_body", "Water", "source", "geometry", outputs=[OBJ_OUT], makes="liquid_body",
+      params=P.SPECS["liquid_body"], defaults=_LIQUID_DEFAULTS,
+      summary="A {shape} of water, {cell} cells")
+def _liquid_body(ctx, inputs, p):
+    """A body of water filling a box (or the ball inside it), named after the node, for the Liquid Solver. No domain
+    box: the grid follows the water; floors and walls are colliders (tank, boxes, field models, the ground)."""
+    _check_box(ctx, p["lo"], p["hi"])
+    b = LiquidBody(ctx.node_id, **p)
+    return {"objects": Bundle(liquid_bodies=(b,), makers=((ctx.node_id, ctx.node_id),))}
+
+
 # -- solvers and output -------------------------------------------------------------------------
 _SOLVER_IN = [Socket("objects", "objects", multi=True), Socket("coupled in", "coupling", multi=True)]
 _SOLVER_OUT = [Socket("state", "solver"), Socket("coupled out", "coupling")]
@@ -751,6 +771,11 @@ node("mpm_solver", "MPM Solver", "solver", "filter", inputs=_SOLVER_IN, outputs=
           "the bodies, or the tank). Rigid bodies, field parts, characters and cloth push it; it pushes rigid "
           "bodies and cloth back.",
      summary="Simulates the sand, snow and mud wired into it")(_solver("mpm"))
+node("liquid_solver", "Liquid Solver", "solver", "filter", inputs=_SOLVER_IN, outputs=_SOLVER_OUT, solver="liquid",
+     help="Simulates the water wired into it (FLIP; no domain box: the grid follows the water). Tanks wired in, "
+          "rigid bodies, field parts and characters are its walls; it pushes rigid bodies back (they float, sink "
+          "and splash).",
+     summary="Simulates the water wired into it")(_solver("liquid"))
 
 
 @node("output", "Output", "output", "output", inputs=[Socket("solvers", "solver", multi=True)],
@@ -776,6 +801,7 @@ class Cooked:
     hair: list[HairObject] = field(default_factory=list)
     mpm_domains: list[MpmDomain] = field(default_factory=list)
     mpm_bodies: list[MpmBody] = field(default_factory=list)
+    liquid_bodies: list[LiquidBody] = field(default_factory=list)
     coupling: list[dict[str, str]] = field(default_factory=list)
     makers: dict[str, str] = field(default_factory=dict)  # object name -> node that made it
     cooked: list[str] = field(default_factory=list)  # nodes that ran this time
@@ -792,6 +818,7 @@ class Cooked:
         scene.hair = list(self.hair)
         scene.mpm_domains = list(self.mpm_domains)
         scene.mpm_bodies = list(self.mpm_bodies)
+        scene.liquid_bodies = list(self.liquid_bodies)
         # modeled solids from files live in the scene itself until meshes travel on the graph's wires
         mine = {b.name for b in self.breakables}
         scene.breakables = list(self.breakables) + [b for b in scene.breakables
@@ -1494,7 +1521,7 @@ class Graph:
             b: Bundle = s["bundle"]
             groups = {"rigid": (*b.rigid_boxes, *b.breakables), "fluid": b.fluids,
                       "gas": (*b.gas_domains, *b.gas_sources), "hair": b.hair,
-                      "mpm": (*b.mpm_domains, *b.mpm_bodies)}
+                      "mpm": (*b.mpm_domains, *b.mpm_bodies), "liquid": b.liquid_bodies}
             mine = groups[kind]
             other = [o for k, objs in groups.items() if k != kind for o in objs]
             if other:
@@ -1522,6 +1549,8 @@ class Graph:
                     res.mpm_domains.append(o)
                 elif isinstance(o, MpmBody):
                     res.mpm_bodies.append(o)
+                elif isinstance(o, LiquidBody):
+                    res.liquid_bodies.append(o)
                 else:
                     (res.rigid_boxes if kind == "rigid" else res.fluids).append(o)
             for t in (b.tanks if kind not in ("gas", "hair") else ()):  # the gas has no tank (its domain is its box)
@@ -1843,17 +1872,20 @@ def graph_from_scene(scene: Scene) -> dict:
             g.nodes[nid]["params"]["material"] = "snow"
         else:
             g.add_node("mpm_body", b.name, vals, [0.0, 0.0])
+    for b in getattr(scene, "liquid_bodies", []):
+        g.add_node("liquid_body", b.name, {f: getattr(b, f) for f in P.SPECS["liquid_body"]}, [0.0, 0.0])
     tank = g.add_node("tank", free("tank"), {"lo": scene.tank.lo, "hi": scene.tank.hi}, [0.0, 0.0]) if scene.tank else None
     gas = (*scene.gas_domains, *scene.gas_sources)
     mpm = (*getattr(scene, "mpm_domains", []), *getattr(scene, "mpm_bodies", []))
+    liquid = tuple(getattr(scene, "liquid_bodies", []))
     kinds = [k for k, objs in (("rigid", [*scene.rigid_boxes, *graph_breakables]), ("fluid", scene.fluids), ("gas", gas),
-                               ("mpm", mpm))
+                               ("mpm", mpm), ("liquid", liquid))
              if objs or any(k in (r["source"], r["target"]) for r in scene.coupling)]
     solver = {k: g.add_node(f"{k}_solver", free(f"{k}_solver"), pos=[0.0, 0.0]) for k in kinds}
     # fresh source nodes into their solver: valid by construction, so skip connect()'s checks,
     # which scan every wire and made building a 10k-object graph quadratic
     for objs, k in (([*scene.rigid_boxes, *graph_breakables], "rigid"), (scene.fluids, "fluid"), (gas, "gas"),
-                    (mpm, "mpm")):
+                    (mpm, "mpm"), (liquid, "liquid")):
         g.links.extend({"from": o.name, "out": "objects", "to": solver[k], "in": "objects"} for o in objs)
     if kinds:
         out = g.add_node("output", free("output"), pos=[0.0, 0.0])

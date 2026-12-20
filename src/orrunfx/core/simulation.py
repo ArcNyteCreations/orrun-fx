@@ -182,6 +182,13 @@ class Simulation:
             # called once per coupling handover; it takes the substeps its explicit limit needs (solvers/mpm.py)
             mpm.substeps = min((s.substeps for s in solvers.values() if s.substeps > 0), default=1)
             solvers["mpm"] = mpm
+        if getattr(scene, "liquid_bodies", None):
+            from ..solvers.liquid import LiquidSolver
+
+            liquid = LiquidSolver()
+            # called once per coupling handover; it takes the substeps its CFL limit needs (solvers/liquid.py)
+            liquid.substeps = min((s.substeps for s in solvers.values() if s.substeps > 0), default=1)
+            solvers["liquid"] = liquid
         determinism.use(scene.settings.repeatable)  # after the solver modules are imported, before they build
         for name, s in list(solvers.items()):
             if name == "cloth" and auto_nedo:
@@ -207,6 +214,10 @@ class Simulation:
             from ..solvers.mpm import default_rules
 
             rules += [CouplingRule.from_dict(r) for r in default_rules(solvers, rules)]
+        if "liquid" in solvers:
+            from ..solvers.liquid import default_rules as liquid_rules
+
+            rules += [CouplingRule.from_dict(r) for r in liquid_rules(solvers, rules)]
         self.solvers = solvers
         self.coupler = Coupler(solvers, rules)
         # Frame graphs replay a recorded frame in one launch. Repeatable CUDA runs read counts back to the
