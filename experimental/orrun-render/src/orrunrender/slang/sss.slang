@@ -10,7 +10,8 @@ import sampler;
 import scene;
 __exported import skincoef;  // film.slang uses vdh_alpha, skin_coef, SKIN_RGB_NM through sss
 
-static const int SSS_MAX_STEPS = 256;
+// link-time: film.py exports a lower cap (FilmRenderer.sss_max_steps); pt.slang and the rest keep 256
+extern static const int SSS_MAX_STEPS = 256;
 static const float SSS_MIN_ALPHA = 0.2;
 static const float SSS_GUIDED_FRACTION = 0.5;
 static const float SSS_PI = 3.14159265358979;

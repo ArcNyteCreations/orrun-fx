@@ -583,7 +583,7 @@ def test_film_two_renderers_one_process_with_sliced_guide_pass():
     r1.slice_s, r1.slice_min, r1.slice_depth = 1.0e-9, 64, 2  # 64-pixel slices: 16 a sample, 2 queued
     alb, nrm = denoise_features(r1, 6)
     assert np.allclose(alb, ref_a, rtol=1e-4, atol=1e-6) and np.allclose(nrm, ref_n, rtol=1e-4, atol=1e-6)
-    assert 0.0 < r1.slice_max_s and r1._costs["aov"].known()
+    assert 0.0 < r1.slice_max_s and r1._learnt["aov"] == (64, 1)
     r1.close()
     r2 = FilmRenderer(scene, "vulkan")
     try:

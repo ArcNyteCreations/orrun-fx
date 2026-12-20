@@ -4,46 +4,41 @@
 Vulkan device (`VK_ERROR_DEVICE_LOST`) on MoonHome's 4080 (runs 50528660774, 50536763807, 50569142235) and on
 Obelisk's 4090 (50541598028). It looked like "a second `FilmRenderer` in one process loses the GPU".
 
-**What the logs say.** Two separate long GPU jobs, both Windows timeouts (TDR, ~2 s a job):
+**What the logs and measurements say.** Windows timeouts (TDR, ~2 s a GPU job), two causes:
 
-1. **The denoiser's guide pass is not sliced.** In 3 of the 4 runs the device was already lost in the *first* view,
-   after its raw picture: `denoised()` -> `aov.denoise_features` -> `_first_hit` dispatches 16 samples of the whole
-   frame (614x1024, relief walk + AO rays) as ONE submission. The `_den` PNG came out blank (a few bytes), then
-   `close()` hit `vkQueueWaitIdle` DEVICE_LOST. The same blank `_den` pictures are in the archived hand round
-   `film10/windows/` (guide_spp 64). The main film kernel has been sliced on Windows since PR 487; the AOV pass never was.
-2. **The main render's slice sizing trusts the last slice.** `_render_sliced` resizes each slice by the time of the
-   one before (up to 2x a step). Slices run in pixel order, so cheap sky rows grow the slice and the next slice lands on
-   the dense body at that size; a slice that costs >4x its budget passes 2 s. In run 50569142235 the first view
-   finished clean and the second view's *main render* was lost 43 s in, with no earlier error: this, not leftover
-   state from the first renderer. The second view starts from the blind first guess again (`_slice` is per renderer).
+1. **The denoiser's guide pass was not sliced.** In 3 of the 4 runs the device was lost in the *first* view's
+   `denoised()`: `aov._first_hit` dispatched 16 samples of the whole 614x1024 frame as ONE submission (blank `_den`
+   PNG; same blank pictures in the archived hand round `film10/windows/`).
+2. **Single light paths of ~1.7 s.** Check run 50573777962 (Obelisk 4090, this fix's first version, both views in
+   one process) rendered the front view and its denoised picture, then lost the device in the second view; the
+   longest slice was ~1.7 s even when slices were a few dozen pixels. A per-pixel count of scene queries on the
+   baked woman (lavapipe, three-quarter view, 1 spp) found it: mean 0.9 subsurface steps a pixel, p99.9 114, max
+   293 - rare skin walks running the full 256-step cap deep inside the body. The film kernel runs a whole path in
+   one GPU thread (megakernel), so such a path can't be cut by slicing pixels.
 
-Teardown itself (`SlangRenderer.close`, OIDN's shared CUDA device, Warp's context) shows no fault in the logs; the
-regression test still covers two renderers one after the other, with the denoiser, in one process.
+A first attempt sized slices from a per-pixel cost map: dispatch overhead fed back into it and it made 64-pixel slices
+(front view 73 min instead of ~4). Reverted; the old adaptive slice sizing stays.
 
-**Goal.** On Windows no film dispatch (beauty or AOV/guide pass) is sized past a fraction of the timeout, whatever the
-picture's cost varies across the frame, so a process can render any number of film views with the denoiser.
+**Goal.** No film path or dispatch runs near the timeout, so a process can render any number of film views with the
+denoiser, with the picture unchanged within noise.
 
 **Scope.**
-1. `slang/aov.slang`: `AovFrame.pix0/pix_n` (a dispatch covers a pixel range, as film.slang does).
-2. `slang/film.py`: one slicer (`FilmRenderer._sliced`) for the beauty kernel and the AOV pass. It keeps a **cost map**
-   (seconds a pixel, per block of pixels, from the slices that ran) per kernel, and sizes each slice from the predicted
-   cost of the pixels it will cover, not from the slice before. Blocks not yet measured (the first pass) take the
-   dearest rate seen so far, and a slice never covers more unmeasured pixels than the first guess (128k, the size
-   PR 487 already relied on). A whole-frame multi-sample dispatch rescales the map instead of flattening it.
-   `slice_max_s` records the longest slice (logs and the GPU check). The guide pass skips the Cryptomatte readback.
-3. `slang/aov.py`: `_first_hit` dispatches through the slicer when `r.slice_s > 0` (Windows), one submission per slice;
-   results unchanged (same sample seeds a pixel).
-4. Tests (lavapipe, forced slicing): guide/AOV pass sliced == one submission; a frame whose cost jumps across rows is
-   sliced so no slice is predicted past budget (unit test of the sizing on a synthetic cost map); two FilmRenderers one
-   after the other in one process (render + guides/denoise + close) give the same picture.
-5. GPU check on Obelisk (target=obelisk, gpu=4090): grown body two views + denoise in ONE process on a scratch branch
-   (P3 branch + this fix), prints `slice_max_s` per view.
+1. `slang/aov.slang` + `aov.py`: the AOV / guide pass dispatches pixel ranges (`AovFrame.pix0/pix_n`) through the same
+   slicer as the beauty (`FilmRenderer._sliced`, old adaptive sizing, per kernel) when `slice_s > 0` (Windows); the
+   guide pass skips the Cryptomatte readback. `slice_max_s` records the longest slice.
+2. `sss.slang`: `SSS_MAX_STEPS` a link-time constant (default 256 for pt.slang etc.); `FilmRenderer.sss_max_steps`
+   exports 64 (`ORRUNRENDER_SSS_STEPS` to change it). Same-seed A/B on the body (16 spp): red -0.07%, G/B unchanged.
+3. Tests (lavapipe): sliced guide pass == one submission; two FilmRenderers one after the other in one process give
+   the same picture; existing film tests (Warp goldens) still pass with the cap.
+4. GPU check on Obelisk (target=obelisk, gpu=4090): grown body, two views + denoise in ONE process, scratch commit
+   (P3 branch + this fix), prints `SLICE_MAX`.
 
-**Out of scope.** Changing P3's fresh-subprocess-per-view workaround (stays; harmless). Device-loss recovery
-(`render_picture` retry exists). TdrDelay registry changes (project rule: never). Linux/lavapipe (no timeout there).
+**Out of scope.** The real fix for speed and the timeout is a wavefront film kernel (paths cut into short stages):
+own phase "Renderer: film v2" (owner 2026-12-20). P3's fresh-process-per-view workaround stays. TdrDelay registry
+(project rule: never). Linux/lavapipe has no timeout.
 
 **Acceptance.**
-- Lavapipe tests above pass; existing `test_film_sliced_dispatches_match_one_submission` and AOV tests unchanged.
-- 4090 run: both views raw + `_den` written (non-blank) in one process, no DEVICE_LOST, every view's `slice_max_s`
-  under 1.0 s (budget 0.5 s, timeout 2 s).
+- Lavapipe tests above pass.
+- 4090 run: both views raw + `_den` written in one process, no DEVICE_LOST, `slice_max_s` under 1.0 s, front view
+  time no worse than the pre-fix ~4-5 min.
 - Fresh-subagent verify against this plan, reported in the PR.

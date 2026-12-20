@@ -764,8 +764,21 @@ class FilmRenderer(SlangRenderer):
             f"film_scene_{int(hair)}{int(shells)}",
             f"export static const bool SCENE_HAIR = {b[hair]};\nexport static const bool SCENE_SHELLS = {b[shells]};\n")
 
+    # Most steps one subsurface walk takes (sss.slang). A film kernel runs a whole path in one GPU thread, and on the
+    # grown body a few skin walks went 256-293 steps deep into the body: single paths of ~1.7 s on a 4090, so any
+    # slice holding one passed the Windows GPU timeout (docs/plans/film-second-render-tdr.md). At 64 the same-seed
+    # three-quarter body view lost 0.07% of its red (green and blue unchanged): those deep walks carry almost no light.
+    sss_max_steps = int(os.environ.get("ORRUNRENDER_SSS_STEPS", "64"))
+
+    def sss_constants(self):
+        """The module exporting sss.slang's SSS_MAX_STEPS, or None at its default (256)."""
+        if self.sss_max_steps == 256:
+            return None
+        n = max(1, int(self.sss_max_steps))
+        return self.dev.load_module_from_source(f"film_sss_{n}", f"export static const int SSS_MAX_STEPS = {n};\n")
+
     def link(self, modules: list, entries: list):
-        extra = [m for m in (self.ntc_constants(), self.scene_constants()) if m is not None]
+        extra = [m for m in (self.ntc_constants(), self.scene_constants(), self.sss_constants()) if m is not None]
         return self.dev.link_program(list(modules) + extra, [modules[0].entry_point(e) for e in entries])
 
     def load_program(self, file: str, entries: list):
@@ -822,11 +835,9 @@ class FilmRenderer(SlangRenderer):
     # slow scene's one sample at 1024 px can take that long; Windows also stops a process from making devices
     # after a few resets. So there every dispatch is its own submission, sized to about slice_s of GPU time:
     # a slice of the frame's pixels at one sample, or, once a whole frame is quicker than that, several samples.
-    # A slice is sized from a cost map of the frame's pixels (slicing.py), so a slice over sky rows doesn't set the
-    # size of the next one over a body. Small slices starve a big GPU (a 4090 keeps ~200k threads in flight, and a
-    # slice lasts as long as its slowest path), so a slice is never under slice_min pixels unless those would be
-    # predicted past twice the budget; and slice_depth submissions stay queued, so the GPU never idles while the
-    # host waits, binds and records the next one. The AOV / denoiser-guide pass (aov.py) is sliced the same way.
+    # Small slices starve a big GPU (a 4090 keeps ~200k threads in flight, and a slice lasts as long as its
+    # slowest path), so a slice is never under slice_min pixels; and slice_depth submissions stay queued, so the
+    # GPU never idles while the host waits, binds and records the next one. The AOV / denoiser-guide pass (aov.py) is sliced the same way.
     slice_s = float(os.environ.get("ORRUNRENDER_SLICE_MS", "500" if os.name == "nt" else "0")) / 1000.0
     slice_min = int(os.environ.get("ORRUNRENDER_SLICE_MIN_PX", str(1 << 17)))
     slice_depth = max(1, int(os.environ.get("ORRUNRENDER_SLICE_DEPTH", "2")))
@@ -851,54 +862,54 @@ class FilmRenderer(SlangRenderer):
         """Dispatch ``spp`` samples of the frame in slices of about ``slice_s`` GPU seconds each, one submission a
         slice. ``record(encoder, s0, n, pix0, pix_n)`` records one dispatch of samples s0..s0+n-1 over pixels
         pix0..pix0+pix_n-1. ``after_pass(s0, n)`` (optional) runs once a pass over the whole frame has finished on
-        the GPU. ``key`` names the kernel's cost map, kept until clear(). Returns (pixels, samples) a dispatch: the
-        largest slice and the samples a whole-frame dispatch (the next frame's first guess after clear())."""
-        from .slicing import CostMap
-
+        the GPU. ``key`` names the kernel whose slice size is learnt (kept until clear()). Returns its (pixels,
+        samples) a dispatch."""
         npix = self.width * self.height
-        costs = self.__dict__.setdefault("_costs", {})
-        cm = costs.get(key)
-        if cm is None:
-            floor = min(npix, max(64, self.slice_min))
-            first = self._slice[0] if key == "film" and self._slice else min(npix, max(floor, 1 << 16))
-            cm = costs[key] = CostMap(npix, self.slice_s, floor, first)
-            cm.k = 1  # samples a whole-frame dispatch
-        queued: list[tuple[int, int, int, int]] = []  # (submission id, first pixel, pixels, samples)
+        floor = min(npix, max(64, self.slice_min))
+        learnt = self.__dict__.setdefault("_learnt", {})
+        if key not in learnt:  # first guess: one sample of 128k pixels
+            learnt[key] = self._slice if key == "film" and self._slice else (min(npix, max(floor, 1 << 16)), 1)
+        tile, k = learnt[key]
+        queued: list[tuple[int, int, int]] = []  # (submission id, first pixel, pixels) in submission order
         last = time.perf_counter()
-        done, m, big = 0, 0, 0
+        done = 0
 
-        def retire() -> None:
+        def retire() -> tuple[int, float]:
             nonlocal last
-            sid, q0, qm, qn = queued.pop(0)
+            sid, _, m = queued.pop(0)
             self.dev.wait_for_submit(sid)
             now = time.perf_counter()
             # with submissions queued the GPU ran this one alone since the one before finished
             dt, last = max(now - last, 1.0e-4), now
-            cm.record(q0, qm, qn, dt)
             self.slice_max_s = max(self.slice_max_s, dt)
+            return m, dt
 
         while done < spp:
-            n = 1
-            if cm.known() and cm.frame_s() <= self.slice_s:  # whole frames: several samples a dispatch
-                cm.k = min(max(chunk, 1), 2 * cm.k, max(1, int(self.slice_s / max(cm.frame_s(), 1.0e-9))))
-                n = min(cm.k, spp - done)
+            n = min(k, spp - done) if tile >= npix else 1
             p0 = 0
             while p0 < npix:
-                m = npix if n > 1 else cm.next_slice(p0)
+                m = min(tile, npix - p0)
                 enc = self.dev.create_command_encoder()
-                if any(q0 < p0 + m and p0 < q0 + qm for _, q0, qm, _ in queued):  # pixels still being written
+                if any(q0 < p0 + m and p0 < q0 + qm for _, q0, qm in queued):  # pixels still being written
                     enc.global_barrier()
                 record(enc, done, n, p0, m)
                 if not queued:
                     last = time.perf_counter()
-                queued.append((self.dev.submit_command_buffer(enc.finish()), p0, m, n))
-                p0, big = p0 + m, max(big, m)
+                queued.append((self.dev.submit_command_buffer(enc.finish()), p0, m))
+                p0 += m
                 if abort is not None and abort():
                     while queued:
                         retire()
                     raise RenderAborted("film render stopped part-way")
-                if len(queued) >= self.slice_depth:
-                    retire()
+                if len(queued) < self.slice_depth:
+                    continue
+                mt, dt = retire()
+                f = min(max(self.slice_s / dt, 0.25), 2.0)  # adapt, gently, by the slice just finished
+                if tile >= npix and (f >= 1.0 or n > 1):  # whole frames: change the samples a dispatch
+                    k = min(max(chunk, 1), max(1, int(n * f)))
+                else:  # one sample: change the slice
+                    lo = floor if dt <= 2.0 * self.slice_s else 64  # a slow GPU may need slices under the floor
+                    tile, k = min(npix, max(lo, int(mt * f))), 1
             done += n
             if after_pass is not None:
                 while queued:
@@ -906,13 +917,14 @@ class FilmRenderer(SlangRenderer):
                 after_pass(done - n, n)
         while queued:
             retire()
-        return big, cm.k
+        learnt[key] = (tile, k)
+        return tile, k
 
     # -- results ----------------------------------------------------------------------------------------------------
     def clear(self) -> None:
         super().clear()
         self._guides = None  # a new camera or scene needs new denoiser guides
-        self.__dict__.pop("_costs", None)  # and its pixels cost differently
+        self.__dict__.pop("_learnt", None)  # and its pixels cost differently
         if getattr(self, "use_passes", 0) and hasattr(self, "bufs"):
             for k in ("g_passes", "g_lg"):
                 b = self.bufs[k]
