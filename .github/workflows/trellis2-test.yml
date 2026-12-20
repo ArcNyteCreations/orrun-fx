@@ -1,0 +1,45 @@
+# One-off TRELLIS.2 body test (docs/plans/trellis2-test.md). By hand only. Pinned to Obelisk (local-gpu), never a pod.
+# The photo stays on the PC in the runner's private folder (never in the repo); the mesh goes to the same folder.
+name: trellis2-test
+
+on:
+  workflow_dispatch:
+    inputs:
+      photo:
+        description: Photo path on Obelisk (a consenting adult, full body, plain background); empty = only check the install
+        default: ""
+      seed:
+        description: Sampler seed
+        default: "1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: trellis2-test
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    if: github.repository == 'ArcNyteCreations/orrun-fx'
+    runs-on: [self-hosted, local-gpu]
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      # The fork (pinned e725261, its own Python 3.11 venv; its wheels are cp311 only) and its models were
+      # installed on Obelisk by hand into %USERPROFILE%\trellis2-test on 2026-12-20; this workflow only uses them.
+      - name: Check the install
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "$env:USERPROFILE\trellis2-test\venv\Scripts\python.exe")) { throw "trellis2-test is not installed on this PC" }
+      - name: Generate the body
+        if: inputs.photo != ''
+        shell: pwsh
+        env:
+          PHOTO: ${{ inputs.photo }}   # typed values reach scripts as env only
+          SEED: ${{ inputs.seed }}
+        run: |
+          $root = "$env:USERPROFILE\trellis2-test"
+          $env:ORRUNFX_TRELLIS2_ROOT = "$root\src"
+          & "$root\venv\Scripts\python.exe" scripts/trellis2_generate.py $env:PHOTO "$root\out" --seed $env:SEED
+          nvidia-smi --query-gpu=memory.used,name --format=csv
