@@ -1267,16 +1267,6 @@ void film_body(uint3 tid)
                     }
 #endif
 #if FILM_SSS_METHOD == 1
-                    if (skb.z <= 0.0 && bounce > 0)
-                    {
-                        // as Cycles: past the first bounce Burley skin turns diffuse (probes from bounce light are
-                        // mostly misses, and the blur is not visible there)
-                        beta = beta * albedo;
-                        albedo = Col(1.0);
-                        origin = x + ng * eps;
-                        st = ST_LAMB;
-                        continue;
-                    }
                     if (skb.z <= 0.0)
                     {
                         // film v3: Christensen-Burley disk sampling (Cycles' subsurface_disk.h / bssrdf.h): one probe
