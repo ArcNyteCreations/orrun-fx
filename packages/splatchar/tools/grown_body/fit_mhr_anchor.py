@@ -3,10 +3,10 @@
 The grown body starts from MHR's real-scan body shape space (Apache-2.0). For each sex this finds the
 identity coefficients whose rest skin, carried onto that sex's average grown skeleton, measures the
 survey means: the nine ANSUR girths, chest depth and breadth, hip and waist breadth and buttock depth. A
-woman is measured with the adult breast (``tissue.breast_form``) on, since ANSUR takes her
-chest girth and depth over the bustpoints. A small prior keeps the
-coefficients near the population mean. Women use all 45 components; men the first 20 (with all 45 the
-fit drifts towards a female torso).
+woman's prior is centred on ``FORM_WOMAN``, the identity of a real female reference body
+(``fit_form_reference.py``), so her breasts, waist and hips keep a real woman's form while her sizes go to the
+survey; a man's prior keeps his coefficients near the population mean. Women use all 45 components; men the
+first 20 (with all 45 the fit drifts towards a female torso).
 
     python -I tools/grown_body/fit_mhr_anchor.py /path/to/mhr/assets anchors.npz
 
@@ -38,7 +38,15 @@ EXTRA = {
     1.0: {"hipbreadth": (0.3457, 0.0242), "buttockdepth": (0.2458, 0.0265), "waistbreadth": (0.3264, 0.0347),
           "bust": (-0.005, 0.01)},
 }
-SETUP = {0.0: (45, 0.15), 1.0: (20, 0.3)}  # components used, prior weight
+SETUP = {0.0: (45, 1.5), 1.0: (20, 0.3)}  # components used, prior weight
+# The female reference's identity (fit_form_reference.py on a private sculpt by the owner's friend, used with his
+# written permission for building the creator; his meshes are never shipped or exported, only these numbers).
+FORM_WOMAN = np.array([
+    -2.0225, 0.8151, 0.7356, -1.7337, -2.5000, -2.4280, 0.0916, 1.7310, -2.4238, 2.0266, -0.7267, 2.5000, 2.5000,
+    -2.5000, -1.8033, 0.8518, 0.5180, 2.5000, 2.5000, -2.5000, -2.5000, -2.5000, 1.1804, 2.4257, 2.5000, 2.5000,
+    1.5890, -2.0329, 2.5000, 2.5000, 2.5000, 2.5000, 2.5000, 2.5000, 2.5000, 0.0413, -2.5000, 2.5000, 2.5000,
+    2.5000, 2.5000, 2.5000, -2.5000, 2.5000, -2.4735])
+PRIOR_CENTRE = {0.0: FORM_WOMAN, 1.0: np.zeros(45)}
 UP = np.array([0.0, 0.0, 1.0])
 
 
@@ -85,6 +93,7 @@ REG_RIDGE = 0.3  # in z units (swept 0.3-3: 0.3 halves the women's girth miss on
 def _problem(model: MHRModel, sex: float):
     """The residual function of the identity coefficients (first k) for a sex, and its keys."""
     k, prior = SETUP[sex]
+    centre = PRIOR_CENTRE[sex][:k]
     _sk, ref4, _h = mhr_neutral()
     gs = Genome(sex).skeleton()
     J, st = T._joints(gs), float(gs.stature)
@@ -101,9 +110,6 @@ def _problem(model: MHRModel, sex: float):
         idv = np.zeros(45)
         idv[: len(c)] = c
         pts = model.to_package_points(model.rest_vertices(idv), model.ground_lift(None))
-        if sex < 0.5:
-            f = T.breast_form()
-            pts[f["lod4_index"]] += f["lod4_move"].astype(np.float64)
         return Body(points=pts, face_counts=ref4.face_counts, face_indices=ref4.face_indices,
                     joint_indices=ref4.joint_indices, joint_weights=ref4.joint_weights)
 
@@ -113,7 +119,7 @@ def _problem(model: MHRModel, sex: float):
 
     def residual(c):
         mm = measured(c)
-        return np.r_[(np.array([mm[n] for n in keys]) - tgt) / scale, prior * c]
+        return np.r_[(np.array([mm[n] for n in keys]) - tgt) / scale, prior * (c - centre)]
 
     return k, residual, measured, (mean, sd, names)
 
@@ -122,7 +128,8 @@ def fit(model: MHRModel, sex: float) -> np.ndarray:
     k, residual, _m, (_mean, _sd, names) = _problem(model, sex)
     keys = [*T.GIRTHS, "chestdepth", "chestbreadth", *EXTRA[sex]]
     t = time.time()
-    r = least_squares(residual, np.zeros(k), diff_step=0.05, max_nfev=80, bounds=(-3, 3))
+    r = least_squares(residual, np.clip(PRIOR_CENTRE[sex][:k], -2.99, 2.99), diff_step=0.05, max_nfev=80,
+                      bounds=(-3, 3))
     print(f"sex {sex}: {time.time() - t:.0f} s, worst |z| {np.abs(r.fun[:len(keys)]).max():.2f}", flush=True)
     out = np.zeros(45)
     out[:k] = r.x

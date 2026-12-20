@@ -151,3 +151,25 @@ Owner: "still reads as a human male with breasts", "pushing the breasts on over 
   layer is 2-5x men's (Sengeis et al. 2019), so her deltoid and limb edges soften and his stay.
 - Left: faint upper-ab lines, sharp breast outline, the bald MHR mean face (head and hair work, later list).
 - Gates unchanged from above: 32 of 35 pass; the same three woman gates are owed.
+
+### The woman's form from a real female reference (2026-12-20 01:20 UTC, owner)
+
+Owner 23:48 UTC: hand-shaping the breast is a dead end ("hanging to the sides, malformed"). The owner's friend
+supplied two OpenVDB level sets (a realistic sculpt, and a 0.2 mm scan of a consenting 22-year-old woman in a pose
+and underwear) with written permission to use them to build the creator, not to export them. Owner: the sculpt is
+a clean, non-lumpy base; published data still sets sizes and placement.
+- `tools/grown_body/fit_form_reference.py` poses MHR's rest body to the sculpt (wrists, ankles, top) and fits pose
+  and the 45 identity coefficients to its surface (10 mm rms gap). Only the 45 numbers are kept
+  (`fit_mhr_anchor.FORM_WOMAN`); the files stay private.
+- The woman's ANSUR anchor fit now pulls towards that identity (prior 1.5) instead of towards zero; worst |z|
+  2.3 (chest breadth). Her breasts, waist and hips are the scan space's own.
+- Removed: the analytic breast (`breast_form`, `breast_shapes`, `breast_push`, the field shapes in
+  `sex.SexShapes`) and the pectoral smoothing in `fat_relief`. The nipples are found on the form again.
+- The scan: posed fit 10 mm rms; unposing it carried her pose creases and the bra band (lumpy), so it is not the
+  rest shape. Kept privately for skin detail and as a posing target (turned-head neck muscles, P4).
+- Gates: sex tests pass; new `test_breasts_come_from_the_real_form` (bust over the chest wall 10 cm below within
+  2 SD of Coltman's 43.5 mm projection, 15 mm more than the man's). Owed (strict xfail): nipple spacing about 15 cm
+  scaled vs published 20.3 +- 2.3 (the reference's own); the MakeHuman breast-spacing control sets the default.
+  Weight now passes. Still failing, owed: woman muscle strips 16 (gate 8, was 11), live proxy 3.4 mm (gate 3).
+- Next: MakeHuman CC0 morph directions as sliders (breast size, firmness/ptosis by Regnault grade, spacing, shape;
+  weight, muscle, age), the age switch for the sex layer, the film tool's device-lost crash.
