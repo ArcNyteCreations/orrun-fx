@@ -227,7 +227,9 @@ jobs:
         shard: ${{ fromJSON(needs.where.outputs.shards) }}
     env:
       QT_QPA_PLATFORM: offscreen
-      ORRUNFX_QUARANTINE: ${{ needs.where.outputs.quarantine }}
+      # quarantined tests skip only on PRs and in the queue; main, the nightly and hand runs still run them (as
+      # documented: until 2026-12-20 every event skipped them, so the 21 quarantined tests ran nowhere)
+      ORRUNFX_QUARANTINE: ${{ contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) && needs.where.outputs.quarantine || '' }}
       ORRUNFX_SHARD: ${{ needs.where.outputs.nshards != '1' && format('{0}/{1}', matrix.shard, needs.where.outputs.nshards) || '' }}
       ORRUNFX_DURATIONS_MAP: test-durations.json
       # PRs run the quick tier: no slow, timing or heavy tests (tests/orrunfx_tier.py); main and nightly run all
@@ -366,7 +368,9 @@ jobs:
         shard: ${{ fromJSON(needs.where.outputs.winshards) }}
     env:
       QT_QPA_PLATFORM: offscreen
-      ORRUNFX_QUARANTINE: ${{ needs.where.outputs.quarantine }}
+      # quarantined tests skip only on PRs and in the queue; main, the nightly and hand runs still run them (as
+      # documented: until 2026-12-20 every event skipped them, so the 21 quarantined tests ran nowhere)
+      ORRUNFX_QUARANTINE: ${{ contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) && needs.where.outputs.quarantine || '' }}
       ORRUNFX_SHARD: ${{ needs.where.outputs.nwinshards != '1' && format('{0}/{1}', matrix.shard, needs.where.outputs.nwinshards) || '' }}
       ORRUNFX_DURATIONS_MAP: test-durations.json
       ORRUNFX_STRICT_TIMING: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '' }}

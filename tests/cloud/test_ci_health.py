@@ -61,7 +61,8 @@ def test_pr_test_jobs_rerun_once_and_time_out_hung_tests():
         assert "--reruns 1" in jobs[name]["env"]["PYTEST_CI"] and "--timeout=" in jobs[name]["env"]["PYTEST_CI"]
         runs = [s["run"] for s in jobs[name]["steps"] if "pytest" in s.get("run", "")]
         assert runs and all("$PYTEST_CI" in r for r in runs), name
-        assert jobs[name]["env"]["ORRUNFX_QUARANTINE"] == "${{ needs.where.outputs.quarantine }}"
+        q = jobs[name]["env"]["ORRUNFX_QUARANTINE"]  # skipped on PRs and in the queue only: nightly runs them
+        assert "needs.where.outputs.quarantine" in q and "pull_request" in q and "merge_group" in q
         assert "schedule" in jobs[name]["env"]["ORRUNFX_STRICT_TIMING"]  # speed limits fail only nightly
     # the PC's Windows CPU job must not open CUDA contexts beside the GPU runner's job (PR 43's 45-minute hang)
     win = [s for s in jobs["test-windows"]["steps"] if "pytest" in s.get("run", "")]
