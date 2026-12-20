@@ -22,6 +22,7 @@ from ..coupling.interfaces import BoxColliders, FieldColliders, ForceBatch
 from ..gas.coupling import GasField, k_box_drag, k_rasterize_boxes, k_rasterize_fields
 from ..gas.solver import ADVECTION, SIDES, Channel, GasSettings, GasSolver, Source
 from ..gas.burning import BurningSolids
+from ..gas.settings import VELOCITY_ADVECTION
 from ..gas.sources import BOX, SPHERE
 from ..scene.scene import GasDomain, GasSource, Scene
 
@@ -73,7 +74,11 @@ class GasDomainSolver:
         st = GasSettings(lo=tuple(dom.lo), hi=tuple(dom.hi), dx=dom.voxel_size, closed=closed,
                          gravity=tuple(scene.settings.gravity), ambient=dom.ambient, buoyancy=dom.buoyancy,
                          smoke_weight=dom.smoke_weight, vorticity=dom.vorticity, wind=tuple(dom.wind),
-                         scalar_advection=dom.advection, seed=scene.settings.seed, subgrid=dom.subgrid)
+                         scalar_advection=dom.advection, seed=scene.settings.seed, subgrid=dom.subgrid,
+                         velocity_advection=dom.velocity_advection)
+        if dom.velocity_advection not in VELOCITY_ADVECTION:
+            raise ValueError(f"gas domain {dom.name!r}: velocity_advection must be one of "
+                             f"{', '.join(VELOCITY_ADVECTION)}")
         channels = [Channel("density", decay=dom.dissipation), Channel("temperature", decay=dom.cooling, threshold=0.5)]
         self.scene_sources: list[GasSource] = [s for s in scene.gas_sources if s.solver == self.name]
         self.burns = any(s.fuel > 0.0 for s in self.scene_sources)
@@ -86,16 +91,19 @@ class GasDomainSolver:
             # (same results to float rounding), less the simkit-only subgrid model; a heat-release or inflow
             # turbulence source still needs simkit, so it refuses below
             self.vk = False
-            if st.subgrid != "none":
-                st = replace(st, subgrid="none")
+            lost = [what for what, on in (("subgrid turbulence", st.subgrid != "none"),
+                                          ("flow-map air motion", st.velocity_advection != "maccormack")) if on]
+            if lost:
+                st = replace(st, subgrid="none", velocity_advection="maccormack")
                 self.note = (f"gas domain {dom.name!r}: no Vulkan device, so it runs on the Warp engine without "
-                             "subgrid turbulence")
+                             + " and ".join(lost))
             print(f"[orrunfx] {self.note or f'gas domain {dom.name!r}: no Vulkan device, running on the Warp engine'}",
                   file=sys.stderr)
-        if not self.vk and (st.subgrid != "none" or any(x.heat_release > 0.0 or x.inflow_turbulence > 0.0
+        if not self.vk and (st.subgrid != "none" or st.velocity_advection != "maccormack" or any(x.heat_release > 0.0 or x.inflow_turbulence > 0.0
                                                           for x in self.scene_sources)):
-            raise ValueError(f"gas domain {dom.name!r}: subgrid turbulence, heat release and inflow turbulence need "
-                             "the simkit engine (upgrade the Gas Domain node to version 3) and a Vulkan device")
+            raise ValueError(f"gas domain {dom.name!r}: subgrid turbulence, flow-map air motion, heat release and "
+                             "inflow turbulence need "
+                             "the simkit engine (Gas Domain node version 3 or later) and a Vulkan device")
         if self.vk:
             from ..gas import vk
         # solids that burn (wood breakables) light from the gas and feed it fuel (gas/burning.py)
