@@ -24,6 +24,9 @@ import hair;
 #ifndef FEAT_SSS
 #define FEAT_SSS 1
 #endif
+#ifndef FILM_WALK_SPILL
+#define FILM_WALK_SPILL 0
+#endif
 #ifndef FEAT_SKIN  // biophysical layered skin (skin_coef, epidermis slab): ~90 registers on the 4090
 #define FEAT_SKIN 1
 #endif
@@ -609,6 +612,21 @@ void film_body(uint3 tid)
                 g_relief_parts = RELIEF_WALK_PARTS;
                 g_hair_skip = -2;
                 uint t_w = FILM_STATS == 2 ? getRealtimeClock().x : 0u;
+#if FILM_WALK_SPILL && !FEAT_SPEC
+                // film v3: the path's state waits in memory while the walk runs, so the walk's loop has the registers
+                {
+                    int sp = pix * 8;
+                    R.g_spill[sp] = float4(radiance, asfloat(bounce));
+                    R.g_spill[sp + 1] = float4(pw_d, asfloat(epi_back));
+                    R.g_spill[sp + 2] = float4(pw_g, asfloat(in_solid));
+                    R.g_spill[sp + 3] = float4(sig_in, asfloat(hair_skip));
+#if FEAT_SKIN
+                    R.g_spill[sp + 4] = erd4;
+                    R.g_spill[sp + 5] = etd4;
+                    R.g_spill[sp + 6] = wk_a4;
+#endif
+                }
+#endif
                 [loop]
                 for (;;)
                 {
@@ -625,6 +643,28 @@ void film_body(uint3 tid)
                     it++;
                 }
                 if (FILM_STATS == 2) nst.x += float(getRealtimeClock().x - t_w);
+#if FILM_WALK_SPILL && !FEAT_SPEC
+                {
+                    int sp = pix * 8;
+                    float4 v0 = R.g_spill[sp];
+                    float4 v1 = R.g_spill[sp + 1];
+                    float4 v2 = R.g_spill[sp + 2];
+                    float4 v3 = R.g_spill[sp + 3];
+                    radiance = v0.xyz;
+                    bounce = asint(v0.w);
+                    pw_d = v1.xyz;
+                    epi_back = asint(v1.w);
+                    pw_g = v2.xyz;
+                    in_solid = asint(v2.w);
+                    sig_in = v3.xyz;
+                    hair_skip = asint(v3.w);
+#if FEAT_SKIN
+                    erd4 = R.g_spill[sp + 4];
+                    etd4 = R.g_spill[sp + 5];
+                    wk_a4 = R.g_spill[sp + 6];
+#endif
+                }
+#endif
                 if (wk.done == 0)
                 {
                     trace = true;
