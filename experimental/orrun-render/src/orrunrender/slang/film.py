@@ -750,8 +750,27 @@ class FilmRenderer(SlangRenderer):
 
             src += "".join(f"#define {k} {float(v)!r}\n" for k, v in zip(
                 ("HAIR_EU_A", "HAIR_EU_K", "HAIR_PH_A", "HAIR_PH_K"), (*H.EU_LAW, *H.PHEO_LAW), strict=True))
+        if not self.walk_loop:
+            src += "#define FILM_WALK_LOOP 0\n"
+            name += "_w0"
         mod = self.dev.load_module_from_source(name, src + '#include "film.slang"\n')
+        self._rg = None
+        if self.film_rt and spy.Feature.ray_tracing in self.dev.features:
+            # film v2: the kernel through the ray-tracing pipeline (film_rg; 2 = with Shader Execution Reordering)
+            rmod = mod if self.film_rt == 1 else self.dev.load_module_from_source(
+                name + "_ser", src + "#define FILM_SER 1\n" + '#include "film.slang"\n')
+            rprog = self.link([rmod], ["film_rg"])
+            pipe = self.dev.create_ray_tracing_pipeline(program=rprog, hit_groups=[], max_recursion=1,
+                                                        max_ray_payload_size=16)
+            self._rg = (pipe, self.dev.create_shader_table(program=rprog, ray_gen_entry_points=["film_rg"]))
         return self.link([mod], ["film_main"])
+
+    # Film v2 R0 (2026-12-20, MoonHome 4080, tools/slang/film_v2_profile.py): the film kernel run as a ray-generation
+    # shader is 1.6-2.1x the same kernel in compute (head 43 -> 83-92 spp/s, body 65 -> 113), picture bit-identical,
+    # and faster than every compute wavefront tried (state in buffers, separate walk / shadow / ray kernels): the
+    # default where the device has RT pipelines (lavapipe has them too). 0 = compute, 2 = + SER (3-4x slower).
+    film_rt = int(os.environ.get("ORRUNRENDER_FILM_RT", "1"))
+    walk_loop = os.environ.get("ORRUNRENDER_WALK_LOOP", "1") != "0"  # walk steps in a tight loop (film.slang)
 
     # -- link-time switches: scene.slang's SCENE_HAIR / SCENE_SHELLS for every program over the film scene -----------
     def scene_constants(self):
@@ -868,10 +887,16 @@ class FilmRenderer(SlangRenderer):
             frame = self._frame(self.samples + s0, n, seed)
             frame["pix0"], frame["pix_n"] = p0, m
             frame["row_stride"] = self.row_stride() if p0 or m < self.width * self.height else 1
+            rows = [DISPATCH_W, (m + DISPATCH_W - 1) // DISPATCH_W, 1]
+            if self._rg is not None:
+                with enc.begin_ray_tracing_pass() as pe:
+                    self._bind(spy.ShaderCursor(pe.bind_pipeline(*self._rg)), frame)
+                    pe.dispatch_rays(0, rows)
+                return
             with enc.begin_compute_pass() as pe:
                 so = pe.bind_pipeline(self.kernel.pipeline)
                 self._bind(spy.ShaderCursor(so), frame)
-                pe.dispatch([DISPATCH_W, (m + DISPATCH_W - 1) // DISPATCH_W, 1])
+                pe.dispatch(rows)
 
         self._slice = self._sliced("film", spp, chunk, record, abort=self.abort)
 

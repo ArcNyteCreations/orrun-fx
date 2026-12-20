@@ -344,9 +344,32 @@ static const int AFTER_HAIR = 3;
 float4 hair_pigment4(float4 lam, float a, float k) { return a * pow(lam / 560.0, float4(-k)); }
 #endif
 
+#ifndef FILM_WALK_LOOP
+#define FILM_WALK_LOOP 1  // film v2: walk steps in a tight loop (0: one step per state-machine pass)
+#endif
+#ifndef FILM_SER
+#define FILM_SER 0
+#endif
+
+#if !FILM_SER  // (ReorderThread is ray-generation only: no compute entry may reach it)
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void film_main(uint3 tid: SV_DispatchThreadID)
+{
+    film_body(tid);
+}
+#endif
+
+// Film v2 (2026-12-20): the same kernel as a ray-generation shader, run through the GPU's ray-tracing pipeline:
+// 1.6-2.1x the compute kernel on a 4080 (head and body skin scenes), picture bit-identical. FILM_SER adds Shader
+// Execution Reordering by path state before every step (3-4x slower: kept for tests).
+[shader("raygeneration")]
+void film_rg()
+{
+    film_body(DispatchRaysIndex());
+}
+
+void film_body(uint3 tid)
 {
     FilmFrame fr = g_film;
     int width = fr.width;
@@ -481,7 +504,46 @@ void film_main(uint3 tid: SV_DispatchThreadID)
         bool alive = true;
         for (int it = 0; alive && it < (fr.max_bounces + 2) * (SSS_MAX_STEPS + 8); it++)
         {
+#if FILM_SER
+            ReorderThread(uint(st), 3);  // threads in the same path state run together
+#endif
             Hit q = hit_none(rtmax);
+            bool walked = false;  // the walk's steps ran below: the ST_SSS state starts from its exit
+#if FEAT_SSS && FILM_WALK_LOOP
+            if (st == ST_SSS && trace)
+            {
+                // film v2: a subsurface walk's steps in one tight loop (2/3 of a skin path's rays), not one trip each
+                // through the whole state machine; same steps, same numbers, same step budget
+                int cap = (fr.max_bounces + 2) * (SSS_MAX_STEPS + 8);
+                g_relief_on = (RELIEF_RAYS & 8) != 0 ? 1 : 0;
+                g_relief_lod = (RELIEF_LOD_RAYS & 8) != 0 ? 1 : 0;
+                g_relief_steps = RELIEF_WALK_STEPS;
+                g_relief_bisect = RELIEF_WALK_BISECT;
+                g_relief_parts = RELIEF_WALK_PARTS;
+                g_hair_skip = -2;
+                [loop]
+                for (;;)
+                {
+                    Hit qw = scene_query(ro, rdir, rtmin, rtmax, rshadow);
+                    sss_advance(wk, qw);
+                    if (wk.done == 0) sss_prepare(wk);
+                    if (wk.done != 0) break;
+                    ro = wk.rp;
+                    rdir = wk.rd;
+                    rtmin = 0.0;
+                    rtmax = wk.tmax;
+                    if (it + 1 >= cap) break;  // the step loop's own test ends the path here
+                    it++;
+                }
+                if (wk.done == 0)
+                {
+                    trace = true;
+                    continue;
+                }
+                trace = false;
+                walked = true;
+            }
+#endif
             if (trace)
             {
                 // the relief this ray sees (field.slang), by its kind (1 camera, 2 bounce, 4 shadow, 8 subsurface step):
@@ -1151,8 +1213,11 @@ void film_main(uint3 tid: SV_DispatchThreadID)
             else if (st == ST_SSS)
             {
 #if FEAT_SSS
-                sss_advance(wk, q);
-                if (wk.done == 0) sss_prepare(wk);
+                if (!walked)
+                {
+                    sss_advance(wk, q);
+                    if (wk.done == 0) sss_prepare(wk);
+                }
                 if (wk.done == 2)
                 {
                     alive = false;
