@@ -205,6 +205,17 @@ def test_shared_device_picks_lavapipe_here():
 
 
 # -- film mode (FilmRenderer): render.py's film path, same seed, same sample streams -----------------------------------
+@pytest.fixture(autouse=True)
+def _warp_oracle_sampling(monkeypatch):
+    """The frozen Warp pictures are same-seed, same-stream oracles: film v2's sampling changes (two light samples at
+    diffuse vertices, throughput roulette in skin walks) draw other random numbers, so these tests render with the
+    Warp-era sampling. test_film_v2_sampling_is_unbiased checks the v2 defaults against it."""
+    from orrunrender.slang import FilmRenderer
+
+    monkeypatch.setattr(FilmRenderer, "lamb_nee", 1)
+    monkeypatch.setattr(FilmRenderer, "walk_thr_rr", 0)
+
+
 def _film(key, scene, spp=4, tie=0.005, **kw):
     from orrunrender.slang import FilmRenderer
 
@@ -766,3 +777,22 @@ def test_film_adaptive_sampling_stops_clean_pixels():
     assert n.min() >= 8 and n.max() == 32 and n.mean() < 31.0, (n.min(), n.mean())
     assert np.isfinite(img).all()
     assert abs(float(img.mean()) - float(plain.mean())) < 0.05 * float(plain.mean())
+
+
+def test_film_v2_sampling_is_unbiased():
+    """Film v2's default sampling (LAMB_NEE=2 light samples at diffuse/walk-exit vertices, MIS by count; throughput
+    roulette in skin walks) converges to the same picture as the Warp-era sampling."""
+    from orrunrender.bench.slang_scenes import posed_finger
+    from orrunrender.slang import FilmRenderer
+
+    sc, _sh, _v = posed_finger(32, 32, cell=1e-3, glossy=False)
+    out = []
+    for ln, trr in ((1, 0), (2, 24)):
+        cls = type("Film", (FilmRenderer,), {"lamb_nee": ln, "walk_thr_rr": trr})  # programs build in __init__
+        with cls(sc, "vulkan") as r:
+            out.append(r.render(64, seed=11 + ln).astype(np.float64))
+    a, b = out
+    assert abs(a.mean() - b.mean()) < 0.01 * a.mean()
+    # 4x4 blocks: no region biased beyond the noise
+    blk = lambda x: x.reshape(8, 4, 8, 4, -1).mean((1, 3))
+    assert float(np.abs(blk(a) - blk(b)).mean()) < 0.03 * a.mean()

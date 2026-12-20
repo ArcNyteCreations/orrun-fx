@@ -756,9 +756,9 @@ class FilmRenderer(SlangRenderer):
         if not self.walk_loop:
             src += "#define FILM_WALK_LOOP 0\n"
             name += "_w0"
-        if self.stats:
-            src += f"#define FILM_STATS {int(self.stats)}\n"
-            name += f"_st{int(self.stats)}"
+        if self.film_stats:
+            src += f"#define FILM_STATS {int(self.film_stats)}\n"
+            name += f"_st{int(self.film_stats)}"
         if self.lamb_nee > 1:
             src += f"#define LAMB_NEE {int(self.lamb_nee)}\n"
             name += f"_ln{int(self.lamb_nee)}"
@@ -787,17 +787,17 @@ class FilmRenderer(SlangRenderer):
     # are cheap next to the ~16-step walk that found the exit
     # (gate run 50621516400: 2 samples = 1.09-1.23x at equal error, 4 = 1.07-1.21x; unbiased, the reference unchanged)
     lamb_nee = int(os.environ.get("ORRUNRENDER_LAMB_NEE", "2"))
-    stats = False  # count rays a pixel (FILM_STATS, film_v2_profile.py): ray_stats() after a render
+    film_stats = 0  # count rays a pixel (FILM_STATS, film_v2_profile.py): ray_stats() after a render
     def ray_stats(self) -> dict:
         """Mean rays a sample (walk steps, path rays, shadow rays) and walks a sample, over the frame (stats=True)."""
         g = self.bufs["g_half"].to_numpy().view(np.float32).reshape(-1, 4).astype(np.float64)
         n = max(self.samples, 1) * g.shape[0]
         t = g.sum(0) / n
-        if int(self.stats) == 3:  # clock time shares by path state (the last state of each sample left out)
+        if int(self.film_stats) == 3:  # clock time shares by path state (the last state of each sample left out)
             tot = max(t.sum(), 1e-9)
             return {"t_path_hits": round(t[0] / tot, 3), "t_shadow": round(t[1] / tot, 3),
                     "t_walks": round(t[2] / tot, 3), "t_entry_diffuse": round(t[3] / tot, 3)}
-        if int(self.stats) == 2:  # clock time shares of the whole pixel's
+        if int(self.film_stats) == 2:  # clock time shares of the whole pixel's
             tot = max(t[3], 1e-9)
             return {"t_walk": round(t[0] / tot, 3), "t_path_rays": round(t[1] / tot, 3),
                     "t_shadow_rays": round(t[2] / tot, 3), "t_rest": round(1.0 - t[:3].sum() / tot, 3)}
@@ -860,7 +860,7 @@ class FilmRenderer(SlangRenderer):
 
     # walk sampling knobs (sss.slang): the Dwivedi-guided share of steps, throughput roulette from this step (0: off)
     walk_guided = 0.5
-    walk_thr_rr = 0
+    walk_thr_rr = 24  # 4090 gate 50626887539: head +13%, hand +9%, body -2% (noise), unbiased
 
     def link(self, modules: list, entries: list):
         extra = [m for m in (self.ntc_constants(), self.scene_constants(), self.sss_constants()) if m is not None]
