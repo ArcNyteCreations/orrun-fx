@@ -73,6 +73,80 @@ def decimate(v, t, cell):
     return vv, tt
 
 
+# soft tissue the skin can show: every muscle, tendon and aponeurosis except wrappers that only follow other parts
+# (fasciae, bursae, tendon sheaths, retinacula) and the parts of the head and hand (face phase; no hand work)
+MUSCLE_SKIP = (
+    "fascia",
+    "bursa",
+    "sheath",
+    "retinacul",
+    "ligament",
+    "of hand",
+    "pollicis",
+    "digiti minimi",
+    "lumbrical",
+    "interosse",
+    "orbicularis",
+    "levator labii",
+    "zygomaticus",
+    "masseter",
+    "temporalis",
+    "buccinator",
+    "mentalis",
+    "nasalis",
+    "depressor",
+    "risorius",
+    "procerus",
+    "frontal belly",
+    "occipital belly",
+    "auricular",
+    "tongue",
+    "glossus",
+    "pharyn",
+    "laryn",
+    "aryten",
+    "palat",
+    "uvula",
+    "stapedius",
+    "tensor tympani",
+    "epicranial",
+)
+
+
+def muscles(dump, mhr, out, cell=0.002):
+    """Muscle surfaces in the rest (MHR neutral) world frame, metres; a member carries them with the skin's weights."""
+    B.load(dump, mhr)
+    R = B.Retarget()
+    R.build_correction()
+    names, verts, faces = [], [], []
+    for _i, r in enumerate(B.META):
+        n = str(r[1])
+        eye = n.split(" muscle")[0] in [
+            f"{a} {b}" for a in ("Superior", "Inferior", "Medial", "Lateral") for b in ("oblique", "rectus")
+        ]
+        if str(r[0]) != "muscle" or eye or any(k in n.lower() for k in MUSCLE_SKIP):
+            continue
+        v = R.correct(R.map(B.V(n), B.skin_classes(n)))
+        v, t = decimate(v, np.asarray(B.T(n), np.int64), cell)
+        if len(t) < 4:
+            continue
+        names.append(n)
+        verts.append(v.astype(np.float32))
+        faces.append(t.astype(np.int32))
+    off = np.cumsum([0] + [len(v) for v in verts])
+    foff = np.cumsum([0] + [len(f) for f in faces])
+    np.savez_compressed(
+        out,
+        names=np.array(names),
+        vert_offsets=off,
+        face_offsets=foff,
+        verts=np.vstack(verts),
+        faces=np.vstack(faces),
+        license=np.array("CC-BY-SA-4.0 (Z-Anatomy, BodyParts3D)"),
+    )
+    print(len(names), "muscles", off[-1], "verts", foff[-1], "faces")
+
+
 def main(dump, mhr, out, cell=0.0015):
     B.load(dump, mhr)
     R = B.Retarget()
@@ -109,4 +183,7 @@ def main(dump, mhr, out, cell=0.0015):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:4])
+    if sys.argv[1] == "--muscles":
+        muscles(*sys.argv[2:5])
+    else:
+        main(*sys.argv[1:4])

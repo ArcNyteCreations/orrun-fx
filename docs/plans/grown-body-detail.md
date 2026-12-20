@@ -80,3 +80,15 @@ Pose-dependent wrinkles (P4), pores (the skin model has them), the friend's scan
   the men (skeleton places the pelvis high). The slimmest random man (waist 68 cm) has skin inside his own
   lumbar spine: tissue layer shrinks skin through bone at extreme sliders (fix in the tissue layer).
 - Not yet in the product: the relief is not wired into the skin field (next: a distance wrapper like SexDistance).
+
+## Status 2026-12-20 06:00 UTC (muscle layer, owner steer)
+
+- Owner 05:25 UTC: "don't over do the effects of the bones and fat": they are for subtle detail and for posed
+  joints not looking folded. Round 3 (3 mm) showed ribs and hip-point circles on the average man: dropped.
+- Muscles: 384 real Z-Anatomy muscle/tendon surfaces carried with the skin weights; superficial ones placed at the
+  member's fat depth (tissue model's regional pattern scaled to the CT belly fat at the waist: 7 mm slim woman,
+  25 mm average man, 40 mm heavy woman; over bones capped by the CT tissue depth), deeper ones only kept from poking.
+  Muscles now cover the ribs.
+- Relief: 1 mm cap, only over bones just under the skin (clavicle, sternum, scapula, C7, hip bone, patella, ulna,
+  tibia/fibula). Lumpiness gate (rms curvature away from those bones / base body): 1.00 on all four members.
+- Next use of the fitted bones and muscles: posing (P4), where they keep elbows and knees from folding.
