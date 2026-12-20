@@ -566,6 +566,36 @@ def test_film_sliced_dispatches_match_one_submission():
     assert big._slice == (32 * 32, 4)
 
 
+def test_film_two_renderers_one_process_with_sliced_guide_pass():
+    """The grown-body runs lost the GPU making a second view in one process (docs/plans/film-second-render-tdr.md):
+    the denoiser's guide pass was one long submission (Windows timeout). Now it is sliced like the beauty (same
+    guides as one submission), and a second renderer made after the first's close() renders the same picture."""
+    from orrunrender import oidn
+    from orrunrender.bench import scenes as S
+    from orrunrender.slang import FilmRenderer
+    from orrunrender.slang.aov import denoise_features
+
+    scene = S.cornell(32, 32, 4)
+    r1 = FilmRenderer(scene, "vulkan")  # its own device, closed below
+    r1.slice_s = 0.0
+    want = r1.render(4, seed=2)
+    ref_a, ref_n = denoise_features(r1, 6)  # one submission (chunk 16)
+    r1.slice_s, r1.slice_min, r1.slice_depth = 1.0e-9, 64, 2  # 64-pixel slices: 16 a sample, 2 queued
+    alb, nrm = denoise_features(r1, 6)
+    assert np.allclose(alb, ref_a, rtol=1e-4, atol=1e-6) and np.allclose(nrm, ref_n, rtol=1e-4, atol=1e-6)
+    assert 0.0 < r1.slice_max_s and r1._costs["aov"].known()
+    r1.close()
+    r2 = FilmRenderer(scene, "vulkan")
+    try:
+        r2.slice_s, r2.slice_min = 1.0e-9, 64
+        assert np.allclose(r2.render(4, seed=2), want, rtol=1e-4, atol=1e-6)
+        if oidn.available():
+            den = r2.denoised("srgb", guide_spp=4)
+            assert den.shape == want.shape and np.isfinite(den).all() and den.mean() > 0.2 * want.mean()
+    finally:
+        r2.close()
+
+
 def test_film_guides_from_its_own_samples_match_the_first_hit_pass():
     """guides=True: the film samples' own first hits make the denoiser's guides (the preview needs no first-hit
     program); they match aov.denoise_features' (other sample positions, so only to noise) and clear with the frame."""

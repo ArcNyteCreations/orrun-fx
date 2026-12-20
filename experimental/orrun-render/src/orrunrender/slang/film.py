@@ -822,74 +822,96 @@ class FilmRenderer(SlangRenderer):
     # slow scene's one sample at 1024 px can take that long; Windows also stops a process from making devices
     # after a few resets. So there every dispatch is its own submission, sized to about slice_s of GPU time:
     # a slice of the frame's pixels at one sample, or, once a whole frame is quicker than that, several samples.
-    # Small slices starve a big GPU (a 4090 keeps ~200k threads in flight, and a slice lasts as long as its
-    # slowest path), so a slice is never under slice_min pixels; and slice_depth submissions stay queued, so the
-    # GPU never idles while the host waits, binds and records the next one.
+    # A slice is sized from a cost map of the frame's pixels (slicing.py), so a slice over sky rows doesn't set the
+    # size of the next one over a body. Small slices starve a big GPU (a 4090 keeps ~200k threads in flight, and a
+    # slice lasts as long as its slowest path), so a slice is never under slice_min pixels unless those would be
+    # predicted past twice the budget; and slice_depth submissions stay queued, so the GPU never idles while the
+    # host waits, binds and records the next one. The AOV / denoiser-guide pass (aov.py) is sliced the same way.
     slice_s = float(os.environ.get("ORRUNRENDER_SLICE_MS", "500" if os.name == "nt" else "0")) / 1000.0
     slice_min = int(os.environ.get("ORRUNRENDER_SLICE_MIN_PX", str(1 << 17)))
     slice_depth = max(1, int(os.environ.get("ORRUNRENDER_SLICE_DEPTH", "2")))
-    _slice: tuple[int, int] | None = None  # (pixels, samples) a dispatch, learnt over the renderer's frames
+    _slice: tuple[int, int] | None = None  # (pixels, samples) of the last beauty dispatch; also the first guess
+    slice_max_s = 0.0  # the longest sliced dispatch so far, GPU seconds (logs; under ~1 s keeps clear of TDR)
     # Checked between sliced dispatches: True stops the render (RenderAborted, the frame's sample count unchanged
     # and its running sum part-way: clear() before the next one). The progressive preview (film_preview.py) uses it.
     abort = None
 
     def _render_sliced(self, spp: int, seed: int, chunk: int) -> None:
-        npix = self.width * self.height
-        floor = min(npix, max(64, self.slice_min))
-        tile, k = self._slice or (min(npix, max(floor, 1 << 16)), 1)  # first guess: one sample of 128k pixels
-        queued: list[tuple[int, int, int]] = []  # (submission id, first pixel, pixels) in submission order
-        last = time.perf_counter()
-        done = 0
+        def record(enc, s0: int, n: int, p0: int, m: int) -> None:
+            frame = self._frame(self.samples + s0, n, seed)
+            frame["pix0"], frame["pix_n"] = p0, m
+            with enc.begin_compute_pass() as pe:
+                so = pe.bind_pipeline(self.kernel.pipeline)
+                self._bind(spy.ShaderCursor(so), frame)
+                pe.dispatch([DISPATCH_W, (m + DISPATCH_W - 1) // DISPATCH_W, 1])
 
-        def retire() -> tuple[int, float]:
+        self._slice = self._sliced("film", spp, chunk, record, abort=self.abort)
+
+    def _sliced(self, key: str, spp: int, chunk: int, record, after_pass=None, abort=None) -> tuple[int, int]:
+        """Dispatch ``spp`` samples of the frame in slices of about ``slice_s`` GPU seconds each, one submission a
+        slice. ``record(encoder, s0, n, pix0, pix_n)`` records one dispatch of samples s0..s0+n-1 over pixels
+        pix0..pix0+pix_n-1. ``after_pass(s0, n)`` (optional) runs once a pass over the whole frame has finished on
+        the GPU. ``key`` names the kernel's cost map, kept until clear(). Returns (pixels, samples) a dispatch, last."""
+        from .slicing import CostMap
+
+        npix = self.width * self.height
+        costs = self.__dict__.setdefault("_costs", {})
+        cm = costs.get(key)
+        if cm is None:
+            floor = min(npix, max(64, self.slice_min))
+            first = self._slice[0] if key == "film" and self._slice else min(npix, max(floor, 1 << 16))
+            cm = costs[key] = CostMap(npix, self.slice_s, floor, first)
+            cm.k = 1  # samples a whole-frame dispatch
+        queued: list[tuple[int, int, int, int]] = []  # (submission id, first pixel, pixels, samples)
+        last = time.perf_counter()
+        done, m = 0, 0
+
+        def retire() -> None:
             nonlocal last
-            sid, _, m = queued.pop(0)
+            sid, q0, qm, qn = queued.pop(0)
             self.dev.wait_for_submit(sid)
             now = time.perf_counter()
             # with submissions queued the GPU ran this one alone since the one before finished
-            dt, last = now - last, now
-            return m, max(dt, 1.0e-4)
+            dt, last = max(now - last, 1.0e-4), now
+            cm.record(q0, qm, qn, dt)
+            self.slice_max_s = max(self.slice_max_s, dt)
 
         while done < spp:
-            n = min(k, spp - done) if tile >= npix else 1
+            n = 1
+            if cm.known() and cm.frame_s() <= self.slice_s:  # whole frames: several samples a dispatch
+                cm.k = min(max(chunk, 1), 2 * cm.k, max(1, int(self.slice_s / max(cm.frame_s(), 1.0e-9))))
+                n = min(cm.k, spp - done)
             p0 = 0
             while p0 < npix:
-                m = min(tile, npix - p0)
-                frame = self._frame(self.samples + done, n, seed)
-                frame["pix0"], frame["pix_n"] = p0, m
+                m = npix if n > 1 else cm.next_slice(p0)
                 enc = self.dev.create_command_encoder()
-                if any(q0 < p0 + m and p0 < q0 + qm for _, q0, qm in queued):  # pixels still being written
+                if any(q0 < p0 + m and p0 < q0 + qm for _, q0, qm, _ in queued):  # pixels still being written
                     enc.global_barrier()
-                with enc.begin_compute_pass() as pe:
-                    so = pe.bind_pipeline(self.kernel.pipeline)
-                    self._bind(spy.ShaderCursor(so), frame)
-                    pe.dispatch([DISPATCH_W, (m + DISPATCH_W - 1) // DISPATCH_W, 1])
+                record(enc, done, n, p0, m)
                 if not queued:
                     last = time.perf_counter()
-                queued.append((self.dev.submit_command_buffer(enc.finish()), p0, m))
+                queued.append((self.dev.submit_command_buffer(enc.finish()), p0, m, n))
                 p0 += m
-                if self.abort is not None and self.abort():
+                if abort is not None and abort():
                     while queued:
                         retire()
                     raise RenderAborted("film render stopped part-way")
-                if len(queued) < self.slice_depth:
-                    continue
-                mt, dt = retire()
-                f = min(max(self.slice_s / dt, 0.25), 2.0)  # adapt, gently, by the slice just finished
-                if tile >= npix and (f >= 1.0 or n > 1):  # whole frames: change the samples a dispatch
-                    k = min(max(chunk, 1), max(1, int(n * f)))
-                else:  # one sample: change the slice
-                    lo = floor if dt <= 2.0 * self.slice_s else 64  # a slow GPU may need slices under the floor
-                    tile, k = min(npix, max(lo, int(mt * f))), 1
+                if len(queued) >= self.slice_depth:
+                    retire()
             done += n
+            if after_pass is not None:
+                while queued:
+                    retire()
+                after_pass(done - n, n)
         while queued:
             retire()
-        self._slice = (tile, k)
+        return m, cm.k
 
     # -- results ----------------------------------------------------------------------------------------------------
     def clear(self) -> None:
         super().clear()
         self._guides = None  # a new camera or scene needs new denoiser guides
+        self.__dict__.pop("_costs", None)  # and its pixels cost differently
         if getattr(self, "use_passes", 0) and hasattr(self, "bufs"):
             for k in ("g_passes", "g_lg"):
                 b = self.bufs[k]

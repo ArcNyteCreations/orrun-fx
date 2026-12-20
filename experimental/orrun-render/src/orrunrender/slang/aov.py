@@ -97,28 +97,37 @@ def _first_hit(r: FilmRenderer, spp: int, seed: int, ao_distance: float, chunk: 
     tan_half = math.tan(math.radians(scene.camera.fov_deg) / 2)
     lens_r, focus = scene.camera.lens(scene.unit_scale)
     crypto_obj, crypto_mat = _CryptoAccum(npix), _CryptoAccum(npix)
-    rows = (npix + DISPATCH_W - 1) // DISPATCH_W
-    done = 0
-    while done < spp:
-        n = min(chunk, spp - done)
+
+    def record(enc, s0: int, n: int, p0: int, m: int) -> None:
         frame = {"cam_pos": spy.float4(*pos, tan_half), "cam_right": spy.float4(*right, float(ao_distance)),
                  "cam_up": spy.float4(*up, float(lens_r)), "cam_fwd": spy.float4(*fwd, float(focus)),
                  "width": w, "height": h,
-                 "sample0": done, "n_samples": n, "seed": int(seed), "n_mesh_obj": len(scene.meshes),
-                 "has_vol": int(bool(scene.volumes)), "pad": 0}
-        enc = dev.create_command_encoder()
+                 "sample0": s0, "n_samples": n, "seed": int(seed), "n_mesh_obj": len(scene.meshes),
+                 "has_vol": int(bool(scene.volumes)), "pix0": p0, "pix_n": m, "pad0": 0, "pad1": 0, "pad2": 0}
         with enc.begin_compute_pass() as pe:
             cur = spy.ShaderCursor(pe.bind_pipeline(kernel.pipeline))
             cur["R"] = r.res
             cur["g_aov"] = frame
             for k, v in a.items():
                 cur["A"][k] = v
-            pe.dispatch([DISPATCH_W, rows, 1])
-        dev.submit_command_buffer(enc.finish())
-        dev.wait()
+            pe.dispatch([DISPATCH_W, (m + DISPATCH_W - 1) // DISPATCH_W, 1])
+
+    def crypto(_s0: int, n: int) -> None:
         crypto_obj.add(ids["obj_ids"].to_numpy().view(np.int32).reshape(chunk, npix)[:n])
         crypto_mat.add(ids["mat_ids"].to_numpy().view(np.int32).reshape(chunk, npix)[:n])
-        done += n
+
+    if getattr(r, "slice_s", 0.0) > 0.0:  # Windows: slices of the frame, one submission each (GPU timeout, TDR)
+        r._sliced("aov", spp, chunk, record, after_pass=crypto)
+    else:
+        done = 0
+        while done < spp:
+            n = min(chunk, spp - done)
+            enc = dev.create_command_encoder()
+            record(enc, done, n, 0, npix)
+            dev.submit_command_buffer(enc.finish())
+            dev.wait()
+            crypto(done, n)
+            done += n
 
     def get(k, c=1):
         if k == "splat":  # no splats here
