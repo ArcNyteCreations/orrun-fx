@@ -5,23 +5,37 @@
   "ref_spp": 16,
   "lo": 2,
   "hi": 4,
-  "orrun_spp_per_s": 156.002,
-  "orrun_ref_s": 0.1,
-  "orrun_c": 1.84616,
+  "orrun_spp_per_s": 145.664,
+  "orrun_ref_s": 0.11,
+  "orrun_c": 1.51257,
   "orrun_steps_per_sample": null,
-  "var[lamb_nee=2]": {
-   "spp_per_s": 145.526,
-   "c": 1.51257,
-   "speedup": 1.139,
-   "brightness_vs_default": 0.0066,
-   "mean_ratio": 0.9934
+  "var[walk_guided=0.75]": {
+   "spp_per_s": 116.089,
+   "c": 1.26972,
+   "speedup": 0.949,
+   "brightness_vs_default": 0.0139,
+   "mean_ratio": 0.9861
   },
-  "var[lamb_nee=4]": {
-   "spp_per_s": 150.421,
-   "c": 1.59693,
-   "speedup": 1.115,
+  "var[walk_guided=0.3]": {
+   "spp_per_s": 134.888,
+   "c": 1.51307,
+   "speedup": 0.926,
    "brightness_vs_default": 0.002,
-   "mean_ratio": 1.002
+   "mean_ratio": 0.998
+  },
+  "var[walk_thr_rr=8]": {
+   "spp_per_s": 184.902,
+   "c": 1.67666,
+   "speedup": 1.145,
+   "brightness_vs_default": 0.0044,
+   "mean_ratio": 0.9956
+  },
+  "var[walk_thr_rr=24]": {
+   "spp_per_s": 186.653,
+   "c": 1.527,
+   "speedup": 1.269,
+   "brightness_vs_default": 0.0002,
+   "mean_ratio": 0.9998
   }
  }
 ]

@@ -846,13 +846,21 @@ class FilmRenderer(SlangRenderer):
 
     def sss_constants(self):
         """The module exporting sss.slang's walk guard, or None with the guard off."""
-        if not self.walk_guard:
+        gf, trr = float(self.walk_guided), int(self.walk_thr_rr)
+        if not self.walk_guard and gf == 0.5 and trr == 0:
             return None
-        n0, keep, n1 = int(self.walk_rr_start), float(self.walk_rr_keep), int(self.walk_max_steps)
-        return self.dev.load_module_from_source(
-            f"film_walk_{n0}_{int(keep * 1000)}_{n1}",
-            f"export static const int SSS_MAX_STEPS = {n1};\nexport static const int SSS_RR_START = {n0};\n"
-            f"export static const float SSS_RR_KEEP = {keep!r};\n")
+        src = f"export static const float SSS_GUIDED_FRACTION = {gf!r};\nexport static const int SSS_THR_RR = {trr};\n"
+        name = f"film_walk_g{int(gf * 1000)}_t{trr}"
+        if self.walk_guard:
+            n0, keep, n1 = int(self.walk_rr_start), float(self.walk_rr_keep), int(self.walk_max_steps)
+            name += f"_{n0}_{int(keep * 1000)}_{n1}"
+            src += (f"export static const int SSS_MAX_STEPS = {n1};\nexport static const int SSS_RR_START = {n0};\n"
+                    f"export static const float SSS_RR_KEEP = {keep!r};\n")
+        return self.dev.load_module_from_source(name, src)
+
+    # walk sampling knobs (sss.slang): the Dwivedi-guided share of steps, throughput roulette from this step (0: off)
+    walk_guided = 0.5
+    walk_thr_rr = 0
 
     def link(self, modules: list, entries: list):
         extra = [m for m in (self.ntc_constants(), self.scene_constants(), self.sss_constants()) if m is not None]
