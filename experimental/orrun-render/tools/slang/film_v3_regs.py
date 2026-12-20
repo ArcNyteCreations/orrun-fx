@@ -92,9 +92,23 @@ def main() -> int:
     ensure_vulkan()
     import vulkan as vk  # noqa: PLC0415
 
-    blob = gzip.decompress((HERE / "probe" / "film_main.spv.gz").read_bytes())
+    for spv in sorted((HERE / "probe").glob("*.spv.gz")):
+        probe(vk, spv)
+    return 0
+
+
+_DEV = {}
+
+
+def probe(vk, spv: Path) -> None:
+    blob = gzip.decompress(spv.read_bytes())
     sets, pc = reflect(blob)
-    print("REGS " + json.dumps({"sets": {k: len(v) for k, v in sets.items()}, "push_constants": pc}), flush=True)
+    if not _DEV:
+        _DEV.update(make_device(vk))
+    dev, name, exec_props = _DEV["dev"], _DEV["name"], _DEV["exec_props"]
+    pl = _layout(vk, dev, sets, pc)
+    _rest(vk, dev, name, exec_props, blob, pl, spv)
+def make_device(vk) -> dict:
     app = vk.VkApplicationInfo(apiVersion=vk.VK_MAKE_VERSION(1, 3, 0))
     inst = vk.vkCreateInstance(vk.VkInstanceCreateInfo(pApplicationInfo=app), None)
     phys = vk.vkEnumeratePhysicalDevices(inst)
@@ -122,6 +136,10 @@ def main() -> int:
     dev = vk.vkCreateDevice(pd, vk.VkDeviceCreateInfo(pNext=f2, queueCreateInfoCount=1, pQueueCreateInfos=[qi],
                                                        enabledExtensionCount=len(want), ppEnabledExtensionNames=want),
                             None)
+    return {"dev": dev, "name": name, "exec_props": exec_props}
+
+
+def _layout(vk, dev, sets, pc):
     kinds = {"as": vk.VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, "sampler": vk.VK_DESCRIPTOR_TYPE_SAMPLER,
              "combined": vk.VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, "sampled": vk.VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
              "storage_image": vk.VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,
@@ -139,15 +157,20 @@ def main() -> int:
     pl = vk.vkCreatePipelineLayout(dev, vk.VkPipelineLayoutCreateInfo(
         setLayoutCount=len(layouts), pSetLayouts=layouts or vk.ffi.NULL, pushConstantRangeCount=len(pcr),
         pPushConstantRanges=pcr or vk.ffi.NULL), None)
+    return pl
+
+
+def _rest(vk, dev, name, exec_props, blob, pl, spv):
     mod = vk.vkCreateShaderModule(dev, vk.VkShaderModuleCreateInfo(codeSize=len(blob), pCode=blob), None)
     flags = vk.VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR | vk.VK_PIPELINE_CREATE_CAPTURE_INTERNAL_REPRESENTATIONS_BIT_KHR \
         if exec_props else 0
     stage = vk.VkPipelineShaderStageCreateInfo(stage=vk.VK_SHADER_STAGE_COMPUTE_BIT, module=mod, pName="main")
     pipe = vk.vkCreateComputePipelines(dev, vk.VK_NULL_HANDLE, 1, [vk.VkComputePipelineCreateInfo(
         flags=flags, stage=stage, layout=pl)], None)[0]
-    print("REGS " + json.dumps({"device": name, "pipeline": "created", "exec_props": exec_props}), flush=True)
+    print("REGS " + json.dumps({"spv": spv.name, "device": name, "pipeline": "created", "exec_props": exec_props}),
+          flush=True)
     if not exec_props:
-        return 0
+        return
     get_ex = vk.vkGetDeviceProcAddr(dev, "vkGetPipelineExecutablePropertiesKHR")
     get_st = vk.vkGetDeviceProcAddr(dev, "vkGetPipelineExecutableStatisticsKHR")
     exes = get_ex(dev, vk.VkPipelineInfoKHR(pipeline=pipe))
@@ -156,10 +179,9 @@ def main() -> int:
         out = {}
         for st in stats:
             v = st.value
-            out[vk.ffi.string(st.name).decode() if not isinstance(st.name, str) else st.name] = (
-                v.b32 if st.format == 0 else v.i64 if st.format == 1 else v.u64 if st.format == 2 else v.f64)
-        print("REGS " + json.dumps({"executable": str(ex.name), "stats": out}), flush=True)
-    return 0
+            out[vk.ffi.string(st.name).decode() if not isinstance(st.name, str) else st.name] = [
+                int(st.format), int(v.u64) & 0xFFFFFFFF, int(v.u64) >> 32]
+        print("REGS " + json.dumps({"spv": spv.name, "executable": str(ex.name), "stats": out}), flush=True)
 
 
 if __name__ == "__main__":
