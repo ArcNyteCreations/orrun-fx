@@ -347,6 +347,31 @@ def test_film_field_subsurface_and_skin_tiles():
     _film("film_skin_tiles", s)
 
 
+def test_film_walk_guard_keeps_the_picture(monkeypatch):
+    """Windows' subsurface walk guard (Russian roulette from step 32, cap 96; FilmRenderer.walk_guard): single walks
+    no longer run long enough to trip the GPU timeout, and the picture keeps its mean (roulette is unbiased; the cap
+    cuts ~1e-3 of the long walks). A deep, long-walking subsurface ball: the guard engages (pixels change)."""
+    from orrunrender.bench import scenes as S
+    from orrunrender.slang import FilmRenderer
+
+    from orrunrender.skin import PRESETS_V1 as PRESETS
+
+    s = _sky(32)  # the skin ball of test_film_field_subsurface_and_skin_tiles: walks of 64+ steps in ~5% of pixels
+    s.unit_scale = 0.01
+    s.skin_model = "absorbing"
+    s.add_field("ball", S.field_sphere((0, 0, 0), 0.7, 0.7 / 16), s.add_material(albedo=(0.8, 0.6, 0.5),
+                                                                                  skin=PRESETS["fair"]))
+    monkeypatch.setattr(FilmRenderer, "walk_guard", False)  # the program is linked when the renderer is made
+    off = FilmRenderer(s, "vulkan")
+    monkeypatch.setattr(FilmRenderer, "walk_guard", True)
+    on = FilmRenderer(s, "vulkan", device=off.dev)
+    a, b = off.render(64, seed=5), on.render(64, seed=5)
+    ball = (slice(10, 22), slice(10, 22))
+    assert np.abs(a - b).max() > 1e-3  # the guard changed some walks
+    assert np.allclose(a[ball].mean((0, 1)), b[ball].mean((0, 1)), rtol=0.02)
+    print("walk guard ball means", a[ball].mean((0, 1)), b[ball].mean((0, 1)))
+
+
 def test_film_recipe_relief():
     """Hit-time detail relief (ridges, pores, relief, tension; C2 creases and relief-coupled skin colour) on a 4 mm
     ball seen up close."""

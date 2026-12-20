@@ -10,8 +10,12 @@ import sampler;
 import scene;
 __exported import skincoef;  // film.slang uses vdh_alpha, skin_coef, SKIN_RGB_NM through sss
 
-// link-time: film.py exports a lower cap (FilmRenderer.sss_max_steps); pt.slang and the rest keep 256
+// Link-time (film.py, FilmRenderer.walk_guard): a lower step cap, and Russian roulette from SSS_RR_START steps on
+// (each further step kept with SSS_RR_KEEP and its weight divided by it: unbiased), so no single walk runs long
+// enough to trip the Windows GPU timeout. pt.slang and the rest keep 256 steps and no roulette.
 extern static const int SSS_MAX_STEPS = 256;
+extern static const int SSS_RR_START = 1 << 30;
+extern static const float SSS_RR_KEEP = 1.0;
 static const float SSS_MIN_ALPHA = 0.2;
 static const float SSS_GUIDED_FRACTION = 0.5;
 static const float SSS_PI = 3.14159265358979;
@@ -190,6 +194,15 @@ void sss_prepare(inout WalkState w)
     {
         w.done = 2;
         return;
+    }
+    if (w.step >= SSS_RR_START)
+    {
+        if (randf(w.rng) >= SSS_RR_KEEP)
+        {
+            w.done = 2;
+            return;
+        }
+        w.thr = w.thr * (1.0 / SSS_RR_KEEP);
     }
     float4 wch = abs(w.thr * w.alpha);
     float wsum = wch.x + wch.y + wch.z + wch.w;

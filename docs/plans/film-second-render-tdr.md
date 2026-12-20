@@ -26,10 +26,14 @@ denoiser, with the picture unchanged within noise.
 1. `slang/aov.slang` + `aov.py`: the AOV / guide pass dispatches pixel ranges (`AovFrame.pix0/pix_n`) through the same
    slicer as the beauty (`FilmRenderer._sliced`, old adaptive sizing, per kernel) when `slice_s > 0` (Windows); the
    guide pass skips the Cryptomatte readback. `slice_max_s` records the longest slice.
-2. `sss.slang`: `SSS_MAX_STEPS` a link-time constant (default 256 for pt.slang etc.); `FilmRenderer.sss_max_steps`
-   exports 64 (`ORRUNRENDER_SSS_STEPS` to change it). Same-seed A/B on the body (16 spp): red -0.07%, G/B unchanged.
+2. `sss.slang` walk guard, link-time constants exported by `FilmRenderer.sss_constants` when `walk_guard` is on
+   (default: where slicing is, i.e. Windows; `ORRUNRENDER_WALK_GUARD`): Russian roulette from step 32 (keep 0.9 a
+   step, weight / 0.9: unbiased) and a cap of 96 steps (default elsewhere and in pt.slang: 256, no roulette). A plain
+   64-step cap was tried first: same-seed body A/B red -0.07%, but it changed 5% of the pixels of the frozen Warp skin
+   test (`test_film_field_subsurface_and_skin_tiles`), so Linux keeps the frozen walks and Windows gets the unbiased guard.
 3. Tests (lavapipe): sliced guide pass == one submission; two FilmRenderers one after the other in one process give
-   the same picture; existing film tests (Warp goldens) still pass with the cap.
+   the same picture; existing film tests (Warp goldens) still pass;
+   the guard keeps the skin ball's mean (`test_film_walk_guard_keeps_the_picture`).
 4. GPU check on Obelisk (target=obelisk, gpu=4090): grown body, two views + denoise in ONE process, scratch commit
    (P3 branch + this fix), prints `SLICE_MAX`.
 

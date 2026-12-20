@@ -764,18 +764,24 @@ class FilmRenderer(SlangRenderer):
             f"film_scene_{int(hair)}{int(shells)}",
             f"export static const bool SCENE_HAIR = {b[hair]};\nexport static const bool SCENE_SHELLS = {b[shells]};\n")
 
-    # Most steps one subsurface walk takes (sss.slang). A film kernel runs a whole path in one GPU thread, and on the
-    # grown body a few skin walks went 256-293 steps deep into the body: single paths of ~1.7 s on a 4090, so any
-    # slice holding one passed the Windows GPU timeout (docs/plans/film-second-render-tdr.md). At 64 the same-seed
-    # three-quarter body view lost 0.07% of its red (green and blue unchanged): those deep walks carry almost no light.
-    sss_max_steps = int(os.environ.get("ORRUNRENDER_SSS_STEPS", "64"))
+    # Subsurface walk guard (sss.slang). A film kernel runs a whole path in one GPU thread, and on the grown body a few
+    # skin walks went 256-293 steps deep into the body: single paths of ~1.7 s on a 4090, so any slice holding one
+    # passed the Windows GPU timeout (docs/plans/film-second-render-tdr.md). With the guard on, a walk past
+    # walk_rr_start steps goes on with probability walk_rr_keep a step (its weight divided by it: the expected picture
+    # is unchanged, only noise) and stops at walk_max_steps (a walk that far: ~1e-3 of those past the start). On where
+    # slicing is (Windows); elsewhere the walks are as before (256 steps, no roulette: the frozen Warp references).
+    walk_guard = os.environ.get("ORRUNRENDER_WALK_GUARD", "1" if os.name == "nt" else "0") == "1"
+    walk_rr_start, walk_rr_keep, walk_max_steps = 32, 0.9, 96
 
     def sss_constants(self):
-        """The module exporting sss.slang's SSS_MAX_STEPS, or None at its default (256)."""
-        if self.sss_max_steps == 256:
+        """The module exporting sss.slang's walk guard, or None with the guard off."""
+        if not self.walk_guard:
             return None
-        n = max(1, int(self.sss_max_steps))
-        return self.dev.load_module_from_source(f"film_sss_{n}", f"export static const int SSS_MAX_STEPS = {n};\n")
+        n0, keep, n1 = int(self.walk_rr_start), float(self.walk_rr_keep), int(self.walk_max_steps)
+        return self.dev.load_module_from_source(
+            f"film_walk_{n0}_{int(keep * 1000)}_{n1}",
+            f"export static const int SSS_MAX_STEPS = {n1};\nexport static const int SSS_RR_START = {n0};\n"
+            f"export static const float SSS_RR_KEEP = {keep!r};\n")
 
     def link(self, modules: list, entries: list):
         extra = [m for m in (self.ntc_constants(), self.scene_constants(), self.sss_constants()) if m is not None]
