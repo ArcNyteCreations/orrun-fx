@@ -147,11 +147,6 @@ def ours(scene, guiding: bool | None = None, **attrs) -> dict:
     return {"ref": ref, "img": img, "rate": (HI - LO) / dt, "ref_s": t_ref, "steps": None}
 
 
-def _attr(cur, v: str):
-    """A V2_VARIANTS value as the class attribute's type (bools: 0 / false off)."""
-    return v.lower() not in ("0", "false", "off") if isinstance(cur, bool) else type(cur)(v)
-
-
 def _film_cls():
     from orrunrender.slang.film import FilmRenderer  # noqa: PLC0415
 
@@ -204,8 +199,8 @@ def main() -> int:
             row["guide_speedup"] = round((noise_c(g0) / g0["rate"]) / (noise_c(o) / o["rate"]), 3)
         # variants of ours (V2_VARIANTS "a=1,b=2;a=4": class attributes), each timed and against its own reference,
         # with its equal-error speed-up over the default and its reference's brightness against the default's (bias)
-        for spec in filter(None, os.environ.get("V2_VARIANTS", "tiles=0").split(";")):
-            attrs = {k: _attr(getattr(_film_cls(), k), v) for k, v in (kv.split("=") for kv in spec.split(","))}
+        for spec in filter(None, os.environ.get("V2_VARIANTS", "").split(";")):
+            attrs = {k: type(getattr(_film_cls(), k))(v) for k, v in (kv.split("=") for kv in spec.split(","))}
             try:
                 v = ours(scene, **attrs)
             except Exception as e:  # noqa: BLE001 (a variant the GPU or driver refuses: report it, keep going)

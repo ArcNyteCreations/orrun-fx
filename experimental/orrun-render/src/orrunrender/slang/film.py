@@ -759,9 +759,6 @@ class FilmRenderer(SlangRenderer):
         if self.stats:
             src += f"#define FILM_STATS {int(self.stats)}\n"
             name += f"_st{int(self.stats)}"
-        if not self.tiles:
-            src += "#define FILM_TILES 0\n"
-            name += "_t0"
         if self.lamb_nee > 1:
             src += f"#define LAMB_NEE {int(self.lamb_nee)}\n"
             name += f"_ln{int(self.lamb_nee)}"
@@ -789,7 +786,6 @@ class FilmRenderer(SlangRenderer):
     # Light samples at a diffuse vertex (a skin walk's exit, a Lambert surface), MIS-weighted by count: shadow rays
     # are cheap next to the ~16-step walk that found the exit
     # (gate run 50621516400: 2 samples = 1.09-1.23x at equal error, 4 = 1.07-1.21x; unbiased, the reference unchanged)
-    tiles = os.environ.get("ORRUNRENDER_FILM_TILES", "1") != "0"  # whole-frame dispatches: 8 x 4 pixel blocks a warp
     lamb_nee = int(os.environ.get("ORRUNRENDER_LAMB_NEE", "2"))
     stats = False  # count rays a pixel (FILM_STATS, film_v2_profile.py): ray_stats() after a render
     def ray_stats(self) -> dict:

@@ -375,9 +375,6 @@ float4 hair_pigment4(float4 lam, float a, float k) { return a * pow(lam / 560.0,
 #ifndef FILM_STATS
 #define FILM_STATS 0  // 1: count rays into R.g_half (x walk steps, y path rays, z shadow rays, w walks); 2: GPU clock
 #endif                // time instead (x walk loops, y path rays, z shadow rays, w the whole pixel; realtime clock)
-#ifndef FILM_TILES
-#define FILM_TILES 1
-#endif
 #ifndef FILM_SER
 #define FILM_SER 0
 #endif
@@ -413,14 +410,6 @@ void film_body(uint3 tid)
     }
     else if (pix >= min(width * height, fr.pix0 + fr.pix_n)) return;
     else if (fr.row_stride > 1) pix = (((pix / width) * fr.row_stride) % height) * width + pix % width;  // a bijection
-    else if (FILM_TILES && fr.pix0 == 0 && fr.pix_n == width * height && (width & 7) == 0 && (height & 3) == 0)
-    {
-        // film v2: a warp takes an 8 x 4 block of pixels, not 32 in a row (closer camera rays and hits shade alike)
-        int tile = pix >> 5;
-        int within = pix & 31;
-        int tw = width >> 3;
-        pix = ((tile / tw) * 4 + (within >> 3)) * width + (tile % tw) * 8 + (within & 7);
-    }
     int px = pix % width;
     int py = pix / width;
     int npix = width * height * R.g_use_passes;
