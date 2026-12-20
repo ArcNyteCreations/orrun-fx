@@ -295,3 +295,12 @@ def test_framing_keeps_node_words_readable(app):
     assert abs(v.transform().m11() - v.MIN_FRAME) < 1e-6
     centre = v.mapToScene(v.viewport().rect().center())
     assert v.items_by_id["g11"].sceneBoundingRect().adjusted(-60, -60, 60, 60).contains(centre)
+
+
+def test_a_wire_to_a_port_that_went_is_hidden_not_an_error(view):
+    """A subnet that loses a port is laid out again before its old wires are dropped: that wire must not raise
+    (the UI monkey found this: KeyError in socket_pos, then the node view drifted from the engine)."""
+    wire = next(e for e in view.edges if e.edge["to"] == "fluid_solver")
+    wire.edge = {**wire.edge, "in": "a port that is gone"}
+    wire.update_path()
+    assert not wire.isVisible()

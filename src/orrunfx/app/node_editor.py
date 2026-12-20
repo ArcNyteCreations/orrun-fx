@@ -563,7 +563,11 @@ class EdgeItem(QGraphicsPathItem):
 
     def update_path(self):
         self.prepareGeometryChange()
-        a, b = self.ends()
+        try:
+            a, b = self.ends()
+        except KeyError:  # a node's ports changed under this wire (a subnet lost one): _update_wires drops the wire next
+            self.setVisible(False)
+            return
         pts = [a, *(d.pos() for d in getattr(self, "dots", ())), b]
         path = D.path_through(pts, WIRE_STYLE)
         self._br = path.boundingRect().adjusted(-70, -14, 70, 14)
