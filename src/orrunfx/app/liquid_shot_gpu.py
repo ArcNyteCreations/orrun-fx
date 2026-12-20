@@ -5,7 +5,7 @@ tank, adds water with Add > Water (a column against one wall), a crate dropped i
 in Lit, and renders the same view as the app's final render does (the film path tracer: refraction, Beer-Lambert
 absorption; the live Rendered view shows the water opaque until its film preview takes over), far and near, at a few frames
 of the dam break. The pictures go to the log as base64 JPEG lines ("LIQUID_SHOT <name> <part>/<parts> <data>").
-``ORRUNFX_SHOT`` = "cell,frame[,frame...]" (default 0.01 m cells; frames 12, 24, 48); ``ORRUNFX_SHOT_SPP``: film
+``ORRUNFX_SHOT`` = "cell,frame[,frame...]" (default 0.01 m cells; frames 12, 24, 36); ``ORRUNFX_SHOT_SPP``: film
 samples (default 256); ``ORRUNFX_SHOT_SIZE``: "width,height" of the film renders (default 1280,720)."""
 
 from __future__ import annotations
@@ -19,8 +19,8 @@ import time
 
 from orrunfx.app.mpm_shot_gpu import LINE, ROOT, _apt, _wait
 
-DEFAULT = "0.01,12,24,48"
-COOK_MINUTES = 40  # the most the cook may take (the 4090 cooked 32 frames of 1 M particles in 18 min)
+DEFAULT = "0.01,12,24,36"
+COOK_MINUTES = 50  # the most the cook may take (the 4090 cooks about a frame a minute of 1 M particles)
 
 
 def _emit(img, name: str) -> None:

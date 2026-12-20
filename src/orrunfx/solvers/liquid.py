@@ -33,6 +33,7 @@ SPRAY = " spray"  # surface_stores' key of a body's spray droplets: its name and
 SURFACE_KERNEL = 4.0  # spacings: a wide, well-smoothed kernel (FLIP's surface particles are noisier than MPM's;
 SURFACE_SMOOTH = 0.9  # 2 spacings left grain-sized lumps on moving water, docs/LIQUID.md "Look")
 SURFACE_RADIUS = 1.2  # spacings: the wide kernel's smoothing pulls the surface in; this keeps still water's level
+MAX_SURFACE_LEVELS = 8  # levels of a water's stores (the film reads 9 at most; spray across 10 m made 10)
 SPRAY_RADIUS = 0.4  # spacings: a droplet's radius (0.2 cells: millimetres at a 1 cm cell)
 
 
@@ -355,15 +356,20 @@ class LiquidSolver:
 
     def _surface(self, attr: str, pts: np.ndarray, name: str, spray: bool):
         from ..mpm.surface import ParticleSurface
+        from ..unified.bricks import BRICK
 
         t = self._t
         lo, hi = pts.min(0).astype(np.float64), pts.max(0).astype(np.float64)
         mk = getattr(t, attr)
         if mk is None or (lo < mk.bounds[0]).any() or (hi > mk.bounds[1]).any() or len(pts) > mk.core.cap:
-            room = max(float((hi - lo).max()), 1.0)
+            room = min(max(0.5 * float((hi - lo).max()), 0.25), 2.0)
+            ext = float((hi - lo).max()) + 2.0 * room
+            # the store's finest cell, coarser when spray has spread far: its levels stay within what the film reads
+            cell = max(0.25 * self.c.dx, ext / (BRICK * 2.0 ** MAX_SURFACE_LEVELS))
             kw = (dict(aniso=False, radius=SPRAY_RADIUS) if spray
                   else dict(kernel=SURFACE_KERNEL, smooth=SURFACE_SMOOTH, radius=SURFACE_RADIUS))
-            mk = ParticleSurface(_Points(self.c, max(len(pts), self.c.n)), lo - room, hi + room, 0.5 * self.c.dx, **kw)
+            mk = ParticleSurface(_Points(self.c, max(len(pts), self.c.n)), lo - room, hi + room, 0.5 * self.c.dx,
+                                 cell=cell, **kw)
             setattr(t, attr, mk)
         mk.core.put(pts)
         mk.n = len(pts)
