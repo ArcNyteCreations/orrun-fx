@@ -749,6 +749,8 @@ class FilmRenderer(SlangRenderer):
             src += "#define WALK_KERNEL 0\n"
         if not self.shadow_kernel:
             src += "#define SHADOW_KERNEL 0\n"
+        if not self.trace_kernel:
+            src += "#define TRACE_KERNEL 0\n"
         if feats["FEAT_HAIR"] and feats["FEAT_SPEC"]:  # melanin absorption at the hero wavelengths (hair.py power laws)
             from .. import hair as H
 
@@ -762,6 +764,8 @@ class FilmRenderer(SlangRenderer):
             "FEAT_SSS") and self.walk_kernel else None
         self._shadow_kernel = self.dev.create_compute_kernel(self.link([mod], ["film_shadow"])) \
             if self.shadow_kernel else None
+        self._trace_kernel = self.dev.create_compute_kernel(self.link([mod], ["film_trace"])) \
+            if self.trace_kernel else None
         return prog
 
     # -- link-time switches: scene.slang's SCENE_HAIR / SCENE_SHELLS for every program over the film scene -----------
@@ -844,6 +848,7 @@ class FilmRenderer(SlangRenderer):
     wave_adapt = True  # False: every submission takes one round (profiling)
     walk_kernel = os.environ.get("ORRUNRENDER_WALK_KERNEL", "1") != "0"  # M1b: subsurface walks in film_walk
     shadow_kernel = os.environ.get("ORRUNRENDER_SHADOW_KERNEL", "1") != "0"  # M1c: shadow rays in film_shadow
+    trace_kernel = os.environ.get("ORRUNRENDER_TRACE_KERNEL", "1") != "0"  # M1d: every other ray in film_trace
     _wave_epoch = 0
     # Checked between dispatches: True stops the render (RenderAborted, the frame's sample count unchanged and its
     # running sum part-way: clear() before the next one). The progressive preview (film_preview.py) uses it.
@@ -921,6 +926,7 @@ class FilmRenderer(SlangRenderer):
             paths = self.dev.create_buffer(usage=BUF, element_count=slots, struct_size=stride)
             self._walk_list = self.dev.create_buffer(usage=BUF, element_count=slots, struct_size=4)
             self._shadow_list = self.dev.create_buffer(usage=BUF, element_count=slots, struct_size=4)
+            self._trace_list = self.dev.create_buffer(usage=BUF, element_count=slots, struct_size=4)
             paths.copy_from_numpy(np.zeros(slots * stride // 4, np.int32))  # epoch 0: no render yet
             count = self.dev.create_buffer(usage=BUF, element_count=16, struct_size=4)
             bufs = self._wave = (slots, paths, count)
@@ -942,7 +948,7 @@ class FilmRenderer(SlangRenderer):
         h = (slots + DISPATCH_W - 1) // DISPATCH_W
         walk = self._walk_kernel
         parity = 0
-        kernels = [k for k in (self.kernel, walk, self._shadow_kernel) if k is not None]
+        kernels = [k for k in (self.kernel, walk, self._shadow_kernel, self._trace_kernel) if k is not None]
         rounds = self._wave_rounds or 1
         while True:
             # one submission: `rounds` rounds of film_main + the lean kernels (walk steps, shadow rays), each round
@@ -958,6 +964,7 @@ class FilmRenderer(SlangRenderer):
                         cur["g_wave"] = count
                         cur["g_walk"] = self._walk_list
                         cur["g_shadow"] = self._shadow_list
+                        cur["g_trace"] = self._trace_list
                         if k is self.kernel:
                             self._bind_guide(cur)
                         pe.dispatch([DISPATCH_W, h, 1])

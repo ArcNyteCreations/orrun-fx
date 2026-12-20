@@ -394,6 +394,8 @@ struct FilmPath
     int it;      // its state steps so far
     int pix;
     float gtime;
+    int tr_post;    // film_trace traced the pending ray: tq is its hit
+    Hit tq;
     int sh_post;    // film_shadow traced the pending shadow ray: sh_kind is its hit kind (0: the light is seen)
     int sh_kind;
     int wk_post;    // the walk kernel advanced the walk past its last step: film_main goes on from wk.res
@@ -481,6 +483,12 @@ uniform RWStructuredBuffer<int> g_shadow;
 #ifndef SHADOW_KERNEL
 #define SHADOW_KERNEL 1
 #endif
+// M1d: every other ray (path rays, thin-wall shadow rays) goes to film_trace, so film_main has no trace call site
+// at all (the brick walk and relief are most of a kernel's code and registers); g_wave[11 + parity] counts the list
+uniform RWStructuredBuffer<int> g_trace;
+#ifndef TRACE_KERNEL
+#define TRACE_KERNEL 1
+#endif
 uniform RWStructuredBuffer<int> g_wave;  // [0]: slots that finished every item of this render; [1..4]: state steps (path, shadow, walk, Lambert)
 
 [shader("compute")]
@@ -502,27 +510,30 @@ void film_main(uint3 tid: SV_DispatchThreadID)
     int last = fr.max_bounces + 1;
     int per = (fr.pix_n - slot + fr.wave_slots - 1) / fr.wave_slots;  // this slot's pixels
     int items = max(per, 0) * fr.n_samples;
-    FilmPath P = g_paths[slot];
-    if (P.epoch != fr.wave_epoch)
+    // the slot's state is read and written field by field (the whole FilmPath is ~1.4 KB: never a local)
+    int p_item = g_paths[slot].item;
+    int p_live = g_paths[slot].live;
+    if (g_paths[slot].epoch != fr.wave_epoch)
     {
-        P.epoch = fr.wave_epoch;
-        P.item = 0;
-        P.live = 0;
+        g_paths[slot].epoch = fr.wave_epoch;
+        p_item = 0;
+        p_live = 0;
     }
-    if (P.live == 0 && P.item >= items) return;
-    int pix = P.pix;
-    int it = P.it;
-    g_time = P.gtime;
-    int wk_post = P.wk_post;
-    int sh_post = P.sh_post;
-    int sh_kind = P.sh_kind;
-    int gcell = P.gcell;
-    float galpha = P.galpha;
-    int nrec = P.nrec;
-    int4 rc_cell = P.rc_cell;
-    int4 rc_bin = P.rc_bin;
-    float4 rc_r = P.rc_r;
-    float4 rc_t = P.rc_t;
+    if (p_live == 0 && p_item >= items) return;
+    int pix = g_paths[slot].pix;
+    int it = g_paths[slot].it;
+    g_time = g_paths[slot].gtime;
+    int wk_post = g_paths[slot].wk_post;
+    int sh_post = g_paths[slot].sh_post;
+    int tr_post = g_paths[slot].tr_post;
+    int sh_kind = g_paths[slot].sh_kind;
+    int gcell = g_paths[slot].gcell;
+    float galpha = g_paths[slot].galpha;
+    int nrec = g_paths[slot].nrec;
+    int4 rc_cell = g_paths[slot].rc_cell;
+    int4 rc_bin = g_paths[slot].rc_bin;
+    float4 rc_r = g_paths[slot].rc_r;
+    float4 rc_t = g_paths[slot].rc_t;
     uint rng = 0u;
     int si = 0;
     float3 d = float3(0.0);
@@ -586,81 +597,81 @@ void film_main(uint3 tid: SV_DispatchThreadID)
     Col nee_pd = Col(0.0);
     Col nee_pg = Col(0.0);
     bool alive = false;
-    if (P.live != 0)
+    if (p_live != 0)
     {
-        rng = P.rng;
-        si = P.si;
-        d = P.d;
-        o = P.o;
-        lam = P.lam;
-        beta = P.beta;
-        hero_only = P.hero_only;
-        pw_d = P.pw_d;
-        pw_g = P.pw_g;
-        radiance = P.radiance;
-        pdf_bsdf = P.pdf_bsdf;
-        n_prev = P.n_prev;
-        vcol = P.vcol;
-        vk = P.vk;
-        bounce = P.bounce;
-        st = P.st;
-        trace = P.trace != 0;
-        ro = P.ro;
-        rdir = P.rdir;
-        rtmin = P.rtmin;
-        rtmax = P.rtmax;
-        rshadow = P.rshadow;
-        h = P.h;
-        ul = P.ul;
-        ub = P.ub;
-        x = P.x;
-        xs = P.xs;
-        m = P.m;
-        albedo = P.albedo;
-        fs = P.fs;
-        n = P.n;
-        ng = P.ng;
-        origin = P.origin;
-        n_pick = P.n_pick;
-        force_sss = P.force_sss;
-        cl = P.cl;
-        ska = P.ska;
-        skb = P.skb;
-        epi4 = P.epi4;
-        epi_on = P.epi_on;
-        erd4 = P.erd4;
-        etd4 = P.etd4;
-        wk_sig = P.wk_sig;
-        wk_a4 = P.wk_a4;
-        epi_back = P.epi_back;
-        wk = P.wk;
-        thin_hit = P.thin_hit;
-        hair_skip = P.hair_skip;
-        eps = P.eps;
+        rng = g_paths[slot].rng;
+        si = g_paths[slot].si;
+        d = g_paths[slot].d;
+        o = g_paths[slot].o;
+        lam = g_paths[slot].lam;
+        beta = g_paths[slot].beta;
+        hero_only = g_paths[slot].hero_only;
+        pw_d = g_paths[slot].pw_d;
+        pw_g = g_paths[slot].pw_g;
+        radiance = g_paths[slot].radiance;
+        pdf_bsdf = g_paths[slot].pdf_bsdf;
+        n_prev = g_paths[slot].n_prev;
+        vcol = g_paths[slot].vcol;
+        vk = g_paths[slot].vk;
+        bounce = g_paths[slot].bounce;
+        st = g_paths[slot].st;
+        trace = g_paths[slot].trace != 0;
+        ro = g_paths[slot].ro;
+        rdir = g_paths[slot].rdir;
+        rtmin = g_paths[slot].rtmin;
+        rtmax = g_paths[slot].rtmax;
+        rshadow = g_paths[slot].rshadow;
+        h = g_paths[slot].h;
+        ul = g_paths[slot].ul;
+        ub = g_paths[slot].ub;
+        x = g_paths[slot].x;
+        xs = g_paths[slot].xs;
+        m = g_paths[slot].m;
+        albedo = g_paths[slot].albedo;
+        fs = g_paths[slot].fs;
+        n = g_paths[slot].n;
+        ng = g_paths[slot].ng;
+        origin = g_paths[slot].origin;
+        n_pick = g_paths[slot].n_pick;
+        force_sss = g_paths[slot].force_sss;
+        cl = g_paths[slot].cl;
+        ska = g_paths[slot].ska;
+        skb = g_paths[slot].skb;
+        epi4 = g_paths[slot].epi4;
+        epi_on = g_paths[slot].epi_on;
+        erd4 = g_paths[slot].erd4;
+        etd4 = g_paths[slot].etd4;
+        wk_sig = g_paths[slot].wk_sig;
+        wk_a4 = g_paths[slot].wk_a4;
+        epi_back = g_paths[slot].epi_back;
+        wk = g_paths[slot].wk;
+        thin_hit = g_paths[slot].thin_hit;
+        hair_skip = g_paths[slot].hair_skip;
+        eps = g_paths[slot].eps;
 #if FEAT_HAIR
-        hf = P.hf;
+        hf = g_paths[slot].hf;
 #endif
-        t_skip = P.t_skip;
-        nee_on = P.nee_on;
-        nee_next = P.nee_next;
-        nee_b = P.nee_b;
-        nee_f = P.nee_f;
-        nee_le = P.nee_le;
-        nee_sc = P.nee_sc;
-        nee_lg = P.nee_lg;
-        nee_pd = P.nee_pd;
-        nee_pg = P.nee_pg;
-        alive = P.alive != 0;
+        t_skip = g_paths[slot].t_skip;
+        nee_on = g_paths[slot].nee_on;
+        nee_next = g_paths[slot].nee_next;
+        nee_b = g_paths[slot].nee_b;
+        nee_f = g_paths[slot].nee_f;
+        nee_le = g_paths[slot].nee_le;
+        nee_sc = g_paths[slot].nee_sc;
+        nee_lg = g_paths[slot].nee_lg;
+        nee_pd = g_paths[slot].nee_pd;
+        nee_pg = g_paths[slot].nee_pg;
+        alive = g_paths[slot].alive != 0;
     }
     int budget = fr.wave_steps;
     int4 n_st = int4(0);  // this dispatch's state steps by kind (path, shadow, walk, Lambert), the wave statistics
     while (budget > 0)
     {
-        if (P.live == 0)
+        if (p_live == 0)
         {
-            if (P.item >= items) break;
-            int k = P.item;
-            P.item = k + 1;
+            if (p_item >= items) break;
+            int k = p_item;
+            p_item = k + 1;
             int s = k / per;
             pix = fr.pix0 + slot + (k % per) * fr.wave_slots;
             int px = pix % width;
@@ -669,6 +680,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
             wk_post = 0;
             sh_post = 0;
             sh_kind = 0;
+            tr_post = 0;
             gcell = -1;
             galpha = 0.0;
             nrec = 0;
@@ -781,7 +793,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
             nee_pd = Col(0.0);
             nee_pg = Col(0.0);
             alive = true;
-            P.live = 1;
+            p_live = 1;
         }
         for (; alive && it < (fr.max_bounces + 2) * (SSS_MAX_STEPS + 8) && budget > 0; it++, budget--)
         {
@@ -791,6 +803,9 @@ void film_main(uint3 tid: SV_DispatchThreadID)
 #if SHADOW_KERNEL
             if (st == ST_NEE && trace && rshadow == 1 && sh_post == 0) break;  // shadow rays run in film_shadow
 #endif
+#if TRACE_KERNEL
+            if (trace && tr_post == 0) break;  // every other ray runs in film_trace
+#endif
             n_st += int4(st == ST_PATH ? 1 : 0, st == ST_NEE ? 1 : 0, st == ST_SSS ? 1 : 0, st == ST_LAMB ? 1 : 0);
             Hit q = hit_none(rtmax);
             if (sh_post != 0)  // film_shadow traced this shadow ray: only whether it was blocked matters
@@ -799,6 +814,14 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                 sh_post = 0;
                 trace = false;
             }
+#if TRACE_KERNEL
+            if (tr_post != 0)  // film_trace traced this ray
+            {
+                q = g_paths[slot].tq;
+                tr_post = 0;
+                trace = false;
+            }
+#else
             if (trace)
             {
                 // the relief this ray sees (field.slang), by its kind (1 camera, 2 bounce, 4 shadow, 8 subsurface step):
@@ -813,6 +836,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                 g_hair_skip = rk == 8 ? -2 : hair_skip;  // subsurface walks don't see hair (render.py)
                 q = scene_query(ro, rdir, rtmin, rtmax, rshadow);
             }
+#endif
             trace = false;
             bool next_path = false;  // set: continue the path from (o, d) at the next bounce
             if (st == ST_PATH) thin_hit = 0;
@@ -1619,86 +1643,86 @@ void film_main(uint3 tid: SV_DispatchThreadID)
 #else
         R.g_accum[pix] = R.g_accum[pix] + float4(radiance, 0.0);
 #endif
-        P.live = 0;
+        p_live = 0;
         alive = false;
-        if (P.item >= items)
+        if (p_item >= items)
         {
             InterlockedAdd(g_wave[0], 1);
             break;
         }
     }
-    if (P.live != 0)
+    if (p_live != 0)
     {
-        P.rng = rng;
-        P.si = si;
-        P.d = d;
-        P.o = o;
-        P.lam = lam;
-        P.beta = beta;
-        P.hero_only = hero_only;
-        P.pw_d = pw_d;
-        P.pw_g = pw_g;
-        P.radiance = radiance;
-        P.pdf_bsdf = pdf_bsdf;
-        P.n_prev = n_prev;
-        P.vcol = vcol;
-        P.vk = vk;
-        P.bounce = bounce;
-        P.st = st;
-        P.trace = trace ? 1 : 0;
-        P.ro = ro;
-        P.rdir = rdir;
-        P.rtmin = rtmin;
-        P.rtmax = rtmax;
-        P.rshadow = rshadow;
-        P.h = h;
-        P.ul = ul;
-        P.ub = ub;
-        P.x = x;
-        P.xs = xs;
-        P.m = m;
-        P.albedo = albedo;
-        P.fs = fs;
-        P.n = n;
-        P.ng = ng;
-        P.origin = origin;
-        P.n_pick = n_pick;
-        P.force_sss = force_sss;
-        P.cl = cl;
-        P.ska = ska;
-        P.skb = skb;
-        P.epi4 = epi4;
-        P.epi_on = epi_on;
-        P.erd4 = erd4;
-        P.etd4 = etd4;
-        P.wk_sig = wk_sig;
-        P.wk_a4 = wk_a4;
-        P.epi_back = epi_back;
-        P.wk = wk;
-        P.thin_hit = thin_hit;
-        P.hair_skip = hair_skip;
-        P.eps = eps;
+        g_paths[slot].rng = rng;
+        g_paths[slot].si = si;
+        g_paths[slot].d = d;
+        g_paths[slot].o = o;
+        g_paths[slot].lam = lam;
+        g_paths[slot].beta = beta;
+        g_paths[slot].hero_only = hero_only;
+        g_paths[slot].pw_d = pw_d;
+        g_paths[slot].pw_g = pw_g;
+        g_paths[slot].radiance = radiance;
+        g_paths[slot].pdf_bsdf = pdf_bsdf;
+        g_paths[slot].n_prev = n_prev;
+        g_paths[slot].vcol = vcol;
+        g_paths[slot].vk = vk;
+        g_paths[slot].bounce = bounce;
+        g_paths[slot].st = st;
+        g_paths[slot].trace = trace ? 1 : 0;
+        g_paths[slot].ro = ro;
+        g_paths[slot].rdir = rdir;
+        g_paths[slot].rtmin = rtmin;
+        g_paths[slot].rtmax = rtmax;
+        g_paths[slot].rshadow = rshadow;
+        g_paths[slot].h = h;
+        g_paths[slot].ul = ul;
+        g_paths[slot].ub = ub;
+        g_paths[slot].x = x;
+        g_paths[slot].xs = xs;
+        g_paths[slot].m = m;
+        g_paths[slot].albedo = albedo;
+        g_paths[slot].fs = fs;
+        g_paths[slot].n = n;
+        g_paths[slot].ng = ng;
+        g_paths[slot].origin = origin;
+        g_paths[slot].n_pick = n_pick;
+        g_paths[slot].force_sss = force_sss;
+        g_paths[slot].cl = cl;
+        g_paths[slot].ska = ska;
+        g_paths[slot].skb = skb;
+        g_paths[slot].epi4 = epi4;
+        g_paths[slot].epi_on = epi_on;
+        g_paths[slot].erd4 = erd4;
+        g_paths[slot].etd4 = etd4;
+        g_paths[slot].wk_sig = wk_sig;
+        g_paths[slot].wk_a4 = wk_a4;
+        g_paths[slot].epi_back = epi_back;
+        g_paths[slot].wk = wk;
+        g_paths[slot].thin_hit = thin_hit;
+        g_paths[slot].hair_skip = hair_skip;
+        g_paths[slot].eps = eps;
 #if FEAT_HAIR
-        P.hf = hf;
+        g_paths[slot].hf = hf;
 #endif
-        P.t_skip = t_skip;
-        P.nee_on = nee_on;
-        P.nee_next = nee_next;
-        P.nee_b = nee_b;
-        P.nee_f = nee_f;
-        P.nee_le = nee_le;
-        P.nee_sc = nee_sc;
-        P.nee_lg = nee_lg;
-        P.nee_pd = nee_pd;
-        P.nee_pg = nee_pg;
-        P.alive = alive ? 1 : 0;
+        g_paths[slot].t_skip = t_skip;
+        g_paths[slot].nee_on = nee_on;
+        g_paths[slot].nee_next = nee_next;
+        g_paths[slot].nee_b = nee_b;
+        g_paths[slot].nee_f = nee_f;
+        g_paths[slot].nee_le = nee_le;
+        g_paths[slot].nee_sc = nee_sc;
+        g_paths[slot].nee_lg = nee_lg;
+        g_paths[slot].nee_pd = nee_pd;
+        g_paths[slot].nee_pg = nee_pg;
+        g_paths[slot].alive = alive ? 1 : 0;
     }
     if (n_st.x > 0) InterlockedAdd(g_wave[1], n_st.x);
     if (n_st.y > 0) InterlockedAdd(g_wave[2], n_st.y);
     if (n_st.z > 0) InterlockedAdd(g_wave[3], n_st.z);
     if (n_st.w > 0) InterlockedAdd(g_wave[4], n_st.w);
 #if WALK_KERNEL
-    if (P.live != 0 && st == ST_SSS && trace)
+    if (p_live != 0 && st == ST_SSS && trace)
     {
         int wi;
         InterlockedAdd(g_wave[5 + fr.wave_pad], 1, wi);
@@ -1706,27 +1730,38 @@ void film_main(uint3 tid: SV_DispatchThreadID)
     }
 #endif
 #if SHADOW_KERNEL
-    if (P.live != 0 && st == ST_NEE && trace && rshadow == 1 && sh_post == 0)
+    if (p_live != 0 && st == ST_NEE && trace && rshadow == 1 && sh_post == 0)
     {
         int si2;
         InterlockedAdd(g_wave[7 + fr.wave_pad], 1, si2);
         g_shadow[si2] = slot;
     }
+    else
 #endif
-    P.pix = pix;
-    P.it = it;
-    P.wk_post = wk_post;
-    P.sh_post = sh_post;
-    P.sh_kind = sh_kind;
-    P.gcell = gcell;
-    P.galpha = galpha;
-    P.nrec = nrec;
-    P.rc_cell = rc_cell;
-    P.rc_bin = rc_bin;
-    P.rc_r = rc_r;
-    P.rc_t = rc_t;
-    P.gtime = g_time;
-    g_paths[slot] = P;
+#if TRACE_KERNEL
+    if (p_live != 0 && trace && tr_post == 0 && !(WALK_KERNEL != 0 && st == ST_SSS))
+    {
+        int ti;
+        InterlockedAdd(g_wave[11 + fr.wave_pad], 1, ti);
+        g_trace[ti] = slot;
+    }
+#endif
+    g_paths[slot].pix = pix;
+    g_paths[slot].it = it;
+    g_paths[slot].wk_post = wk_post;
+    g_paths[slot].sh_post = sh_post;
+    g_paths[slot].tr_post = tr_post;
+    g_paths[slot].sh_kind = sh_kind;
+    g_paths[slot].gcell = gcell;
+    g_paths[slot].galpha = galpha;
+    g_paths[slot].nrec = nrec;
+    g_paths[slot].rc_cell = rc_cell;
+    g_paths[slot].rc_bin = rc_bin;
+    g_paths[slot].rc_r = rc_r;
+    g_paths[slot].rc_t = rc_t;
+    g_paths[slot].gtime = g_time;
+    g_paths[slot].item = p_item;
+    g_paths[slot].live = p_live;
 }
 
 
@@ -1845,5 +1880,33 @@ void film_shadow(uint3 tid: SV_DispatchThreadID)
     Hit q = scene_query(g_paths[slot].ro, g_paths[slot].rdir, g_paths[slot].rtmin, g_paths[slot].rtmax, 1);
     g_paths[slot].sh_kind = q.kind;
     g_paths[slot].sh_post = 1;
+}
+#endif
+
+#if TRACE_KERNEL
+// M1d: the listed slots' path rays (and thin-wall shadow rays): film_main's trace, with the relief its ray kind
+// sees, the hit kept in the slot's state for film_main
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void film_trace(uint3 tid: SV_DispatchThreadID)
+{
+    FilmFrame fr = g_film;
+    int i = int(tid.y * R.g_dispatch_w + tid.x);
+    if (i == 0) g_wave[12 - fr.wave_pad] = 0;  // the other parity's list: film_main fills it next
+    if (i >= g_wave[11 + fr.wave_pad]) return;
+    int slot = g_trace[i];
+    g_time = g_paths[slot].gtime;
+    int st = g_paths[slot].st;
+    int rk = st == ST_NEE ? 4 : (st == ST_SSS ? 8 : (g_paths[slot].bounce == 0 ? 1 : 2));
+    g_relief_on = (RELIEF_RAYS & rk) != 0 ? 1 : 0;
+    g_relief_lod = (RELIEF_LOD_RAYS & rk) != 0 ? 1 : 0;
+    g_relief_steps = rk == 8 ? RELIEF_WALK_STEPS : RECIPE_STEPS;
+    g_relief_bisect = rk == 8 ? RELIEF_WALK_BISECT : 16;
+    g_relief_parts = rk == 8 ? RELIEF_WALK_PARTS : 3;
+    g_hair_skip = rk == 8 ? -2 : g_paths[slot].hair_skip;
+    Hit q = scene_query(g_paths[slot].ro, g_paths[slot].rdir, g_paths[slot].rtmin, g_paths[slot].rtmax,
+                        g_paths[slot].rshadow);
+    g_paths[slot].tq = q;
+    g_paths[slot].tr_post = 1;
 }
 #endif

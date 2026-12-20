@@ -85,6 +85,7 @@ def main() -> int:
         print("PROFILE " + json.dumps(row), flush=True)
         cases = {"full": (base, {}), "no_walk_kernel": (base, {"walk_kernel": False}),
                  "no_shadow_kernel": (base, {"shadow_kernel": False}),
+                 "no_trace_kernel": (base, {"trace_kernel": False}),
                  "guide": (base, {"guiding": True})}
         s = G.make_scene(name)
         for m in s.materials:
