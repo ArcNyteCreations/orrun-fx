@@ -29,7 +29,7 @@ def seed_box(lo, hi, spacing: float, seed: int = 0) -> np.ndarray:
     lo, hi = np.asarray(lo, np.float64), np.asarray(hi, np.float64)
     n = np.maximum(np.floor((hi - lo) / spacing + 1e-9).astype(np.int64), 1)
     g = np.stack(np.meshgrid(*[np.arange(k) for k in n], indexing="ij"), -1).reshape(-1, 3)
-    x = lo + (hi - lo - n * spacing) / 2 + (g + 0.5) * spacing
+    x = lo + (hi - lo - n * spacing) / 2 + (g.astype(np.float64) + 0.5) * spacing
     return x + np.random.default_rng(seed).uniform(-0.5, 0.5, x.shape) * spacing
 
 

@@ -360,17 +360,21 @@ class LiquidSolver:
         from ..unified.bricks import BRICK
 
         t = self._t
-        lo, hi = pts.min(0).astype(np.float64), pts.max(0).astype(np.float64)
+        lo = np.asarray(pts.min(0), np.float64)
+        hi = np.asarray(pts.max(0), np.float64)
         mk = getattr(t, attr)
         if mk is None or (lo < mk.bounds[0]).any() or (hi > mk.bounds[1]).any() or len(pts) > mk.core.cap:
-            room = min(max(0.5 * float((hi - lo).max()), 0.25), 2.0)
-            ext = float((hi - lo).max()) + 2.0 * room
+            span = float(np.max(hi - lo))
+            room = min(max(0.5 * span, 0.25), 2.0)
             # the store's finest cell, coarser when spray has spread far: its levels stay within what the film reads
-            cell = max(0.25 * self.c.dx, ext / (BRICK * 2.0 ** MAX_SURFACE_LEVELS))
-            kw = (dict(aniso=False, radius=SPRAY_RADIUS) if spray
-                  else dict(kernel=SURFACE_KERNEL, smooth=SURFACE_SMOOTH, radius=SURFACE_RADIUS))
-            mk = ParticleSurface(_Points(self.c, max(len(pts), self.c.n)), lo - room, hi + room, 0.5 * self.c.dx,
-                                 cell=cell, **kw)
+            cell = max(0.25 * self.c.dx, (span + 2.0 * room) / (BRICK * 2.0 ** MAX_SURFACE_LEVELS))
+            points = _Points(self.c, max(len(pts), self.c.n))
+            if spray:
+                mk = ParticleSurface(points, lo - room, hi + room, 0.5 * self.c.dx, cell=cell, aniso=False,
+                                     radius=SPRAY_RADIUS)
+            else:
+                mk = ParticleSurface(points, lo - room, hi + room, 0.5 * self.c.dx, cell=cell, kernel=SURFACE_KERNEL,
+                                     smooth=SURFACE_SMOOTH, radius=SURFACE_RADIUS)
             setattr(t, attr, mk)
         mk.core.put(pts)
         mk.n = len(pts)
