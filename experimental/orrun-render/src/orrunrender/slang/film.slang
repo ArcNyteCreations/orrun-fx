@@ -1351,10 +1351,10 @@ void film_body(uint3 tid)
                     if (epi_back < 8 && randf(rng) * tot < mb)
                     {
                         epi_back++;
-                        float3 nb = wk.res.n;
+                        float3 nb = wk.exit_n;
                         float3 db = onb_cosine(-nb, randf(rng), randf(rng));
-                        float4 bb = wk.res.beta * erd4 * (tot / mb);
-                        wk = sss_begin(wk.res.x - nb * min(RAY_EPS, 0.01 / maxc4(wk_sig)), nb, db, wk_sig, wk_a4, bb,
+                        float4 bb = wk.thr * erd4 * (tot / mb);
+                        wk = sss_begin(wk.rp - nb * min(RAY_EPS, 0.01 / maxc4(wk_sig)), nb, db, wk_sig, wk_a4, bb,
                                        randi(rng));
                         sss_prepare(wk);
                         if (wk.done != 0)
@@ -1369,15 +1369,15 @@ void film_body(uint3 tid)
                         trace = true;
                         continue;
                     }
-                    beta = col4(wk.res.beta * etd4 * (tot / mt));
+                    beta = col4(wk.thr * etd4 * (tot / mt));
                 }
                 else
                 {
-                    float4 t_out = exp4(-epi4 / max(abs(dot(wk.res.d, wk.res.n)), 0.2));
-                    beta = col4(wk.res.beta * t_out);
+                    float4 t_out = exp4(-epi4 / max(abs(dot(wk.rd, wk.exit_n)), 0.2));
+                    beta = col4(wk.thr * t_out);
                 }
-                x = wk.res.x;
-                n = wk.res.n;
+                x = wk.rp;
+                n = wk.exit_n;
                 ng = n;
                 albedo = Col(1.0);
                 origin = x + n * RAY_EPS;
