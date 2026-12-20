@@ -475,6 +475,9 @@ uniform RWStructuredBuffer<FilmPath> g_paths;
 // M1b: slots whose path is in a subsurface walk go to film_walk, a lean kernel of walk steps alone (coherent,
 // light on registers), through this list; g_wave[5 + parity] counts it
 uniform RWStructuredBuffer<int> g_walk;
+#ifndef WAVE_NOSAVE
+#define WAVE_NOSAVE 0  // A/B only: keep no path between dispatches (valid only when every path ends in one)
+#endif
 #ifndef WALK_KERNEL
 #define WALK_KERNEL FEAT_SSS
 #endif
@@ -597,6 +600,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
     Col nee_pd = Col(0.0);
     Col nee_pg = Col(0.0);
     bool alive = false;
+#if !WAVE_NOSAVE
     if (p_live != 0)
     {
         rng = g_paths[slot].rng;
@@ -663,6 +667,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
         nee_pg = g_paths[slot].nee_pg;
         alive = g_paths[slot].alive != 0;
     }
+#endif
     int budget = fr.wave_steps;
     int4 n_st = int4(0);  // this dispatch's state steps by kind (path, shadow, walk, Lambert), the wave statistics
     while (budget > 0)
@@ -795,7 +800,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
             alive = true;
             p_live = 1;
         }
-        for (; alive && it < (fr.max_bounces + 2) * (SSS_MAX_STEPS + 8) && budget > 0; it++, budget--)
+        for (; alive && it < (fr.max_bounces + 2) * (SSS_MAX_STEPS + 8) && (WAVE_NOSAVE != 0 || budget > 0); it++, budget--)
         {
 #if WALK_KERNEL
             if (st == ST_SSS && trace) break;  // the walk's steps run in film_walk
@@ -1651,6 +1656,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
             break;
         }
     }
+#if !WAVE_NOSAVE
     if (p_live != 0)
     {
         g_paths[slot].rng = rng;
@@ -1717,6 +1723,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
         g_paths[slot].nee_pg = nee_pg;
         g_paths[slot].alive = alive ? 1 : 0;
     }
+#endif
     if (n_st.x > 0) InterlockedAdd(g_wave[1], n_st.x);
     if (n_st.y > 0) InterlockedAdd(g_wave[2], n_st.y);
     if (n_st.z > 0) InterlockedAdd(g_wave[3], n_st.z);

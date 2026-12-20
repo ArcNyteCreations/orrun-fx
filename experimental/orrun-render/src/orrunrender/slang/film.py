@@ -751,6 +751,8 @@ class FilmRenderer(SlangRenderer):
             src += "#define SHADOW_KERNEL 0\n"
         if not self.trace_kernel:
             src += "#define TRACE_KERNEL 0\n"
+        if self.wave_nosave:
+            src += "#define WAVE_NOSAVE 1\n"
         if feats["FEAT_HAIR"] and feats["FEAT_SPEC"]:  # melanin absorption at the hero wavelengths (hair.py power laws)
             from .. import hair as H
 
@@ -839,6 +841,7 @@ class FilmRenderer(SlangRenderer):
         raise NotImplementedError("film mode renders in waves (render()); it can't be recorded ahead")
 
     v1 = os.environ.get("ORRUNRENDER_FILM_V1", "0") == "1"  # the v1 kernel (A/B timing against v2)
+    wave_nosave = os.environ.get("ORRUNRENDER_WAVE_NOSAVE", "0") == "1"  # A/B only: paths never kept between dispatches
     slice_s = float(os.environ.get("ORRUNRENDER_SLICE_MS", "500" if os.name == "nt" else "4000")) / 1000.0
     slice_min = int(os.environ.get("ORRUNRENDER_SLICE_MIN_PX", str(1 << 17)))
     slice_depth = max(1, int(os.environ.get("ORRUNRENDER_SLICE_DEPTH", "2")))

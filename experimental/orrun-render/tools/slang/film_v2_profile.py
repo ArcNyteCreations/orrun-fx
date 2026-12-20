@@ -84,16 +84,21 @@ def main() -> int:
         row = {"scene": name, "case": "ray_probe", **ray_probe(base)}
         print("PROFILE " + json.dumps(row), flush=True)
         off = {"walk_kernel": False, "shadow_kernel": False, "trace_kernel": False}
+        # A/B: is the wavefront's cost the path state kept between dispatches (nosave keeps none: every path
+        # ends in the dispatch that starts it) or the persistent loop itself?
+        nosave = dict(off, wave_nosave=True)
         cases = {"v1": (base, {"v1": True}),
                  "v2_wave_only": (base, off),
-                 "v2_walk": (base, dict(off, walk_kernel=True)),
-                 "v2_walk_shadow": (base, dict(off, walk_kernel=True, shadow_kernel=True)),
-                 "v2_all": (base, {})}
+                 "v2_nosave": (base, nosave),
+                 "v2_nosave_steps64": (base, dict(nosave, wave_steps0=64)),
+                 "v2_wave_steps1k": (base, dict(off, wave_steps0=1024)),
+                 "v2_walk": (base, dict(off, walk_kernel=True))}
         s = G.make_scene(name)
         for m in s.materials:
             m.subsurface = 0.0
         cases["v1_no_sss"] = (s, {"v1": True})
         cases["v2_wave_only_no_sss"] = (s, off)
+        cases["v2_nosave_no_sss"] = (s, nosave)
         for k, (sc, attrs) in cases.items():
             row = {"scene": name, "case": k, **timed(sc, **attrs)}
             print("PROFILE " + json.dumps(row), flush=True)
