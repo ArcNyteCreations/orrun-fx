@@ -24,7 +24,7 @@ def engine(tmp_path, monkeypatch):
 
 def test_new_character_is_grown_and_has_sliders(engine):
     s = engine.character_sliders("ada")
-    assert s["grown"] and len(s["sliders"]) == 25
+    assert s["grown"] and len(s["sliders"]) == 31  # 25 measure sliders + 6 breast form
     assert {x["panel"] for x in s["sliders"]} == {"body", "physique", "face"}
     # a new woman has the reference build (owner 2026-12-20): slimmer than the survey average, within the sliders' range
     phys = {x["id"]: x["value"] for x in s["sliders"] if x["panel"] == "physique"}

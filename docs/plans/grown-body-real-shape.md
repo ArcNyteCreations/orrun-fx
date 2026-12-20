@@ -189,3 +189,14 @@ depth to her own over `IDENTITY_STEPS` regression steps (the man keeps his). Civ
 women 20-60, weighted; owner asked if the army survey is skewed): civilian SDs of weight, waist and hips are about
 twice the army's, and the sculpt's waist and hips sit at the 1.8th percentile of US women. Her full girths would
 weigh 44 kg (BMI 16.6), so `REFERENCE_SCALE` = 2.2/3.88 puts her at the WHO healthy floor (BMI 18.5, 49 kg).
+
+## Breast sliders and the age switch (2026-12-20, owner)
+
+Six sliders (`creator.FORM`, physique panel): size, firmness (negative sags), spacing, projection, shape (+ round,
+fuller above; - teardrop) and height, from MakeHuman's CC0 breast targets carried onto the real-scan skin
+(`tools/grown_body/build_breast_targets.py` -> `data/grown_body_breast.npz`, `tissue.breast_form`). They are own
+traits (no survey measure) and a layer on the finished release skin, so girths and mass are measured under them.
+At the slider's end (3): the full MakeHuman cup target for size, twice the target for the others (they are subtle).
+`Genome.age` (default 30, kept in the package): below `ADULT_AGE` (18) the sex layer is off (no genitals, nipples or
+breast form). Tests: `test_breast_sliders_move_a_womans_breasts_only`, `tests/character/test_grown_body_age.py`.
+Known: MakeHuman's "volume up" target leaves a soft fold above the breast at +3.

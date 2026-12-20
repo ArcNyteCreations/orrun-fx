@@ -575,6 +575,39 @@ def dense_points(gs, skin_points: np.ndarray, sex: float | None = None) -> np.nd
     return fat_relief(c1 + out, sx, fat_thickness(sx, fat_level(sx, gs.measures)))
 
 
+BREAST_FILE = "data/grown_body_breast.npz"  # tools/grown_body/build_breast_targets.py (MakeHuman targets, CC0)
+BREAST_SLIDERS = ("breast_size", "breast_firmness", "breast_spacing", "breast_projection", "breast_shape",
+                  "breast_height")
+BREAST_GAIN = {"breast_size": 1.0}  # target moves at the slider's end (3): the full MakeHuman target times this
+BREAST_GAIN_DEFAULT = 2.0  # MakeHuman's other breast targets are subtle; at the slider's end, twice the target
+
+
+@cache
+def breast_targets() -> dict[str, np.ndarray]:
+    with resources.files("splatchar").joinpath(BREAST_FILE).open("rb") as fh, np.load(fh) as z:
+        return {k: z[k] for k in z.files}
+
+
+def breast_form(points: np.ndarray, sex: float, traits: dict, stature: float, adult: float = 1.0) -> np.ndarray:
+    """The release skin (LOD 1, rest) with the breast sliders' MakeHuman moves (traits ``breast_*``, -3..3): size,
+    firmness (negative sags), spacing, projection, shape (+ fuller above, - teardrop) and height. The moves are by
+    vertex (one topology for every member), scaled by stature, weighted by femaleness and ``adult`` (0 before
+    adulthood: no breast form on a child). A layer on the finished skin: girths and mass are measured under it."""
+    w = {k: float(traits.get(k, 0.0)) for k in BREAST_SLIDERS}
+    amount = (1.0 - float(np.clip(sex, 0.0, 1.0))) * float(np.clip(adult, 0.0, 1.0))
+    if amount <= 0.0 or not any(w.values()):
+        return points
+    b = breast_targets()
+    out = np.array(points, np.float64, copy=True)
+    s = float(stature) / 1.72  # the anchor woman's rest height
+    idx = b["index"].astype(np.int64)
+    for k, v in w.items():
+        if v:
+            gain = BREAST_GAIN.get(k, BREAST_GAIN_DEFAULT) * min(abs(v), 3.0) / 3.0
+            out[idx] += amount * s * gain * b[f"{k}_{'up' if v > 0 else 'down'}"].astype(np.float64)
+    return out
+
+
 FAT_BLUR = 1.0  # relief under a fat layer is blurred over this many layer thicknesses (judged: 1.5 erased men's abs)
 
 

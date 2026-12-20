@@ -43,6 +43,7 @@ def grown_source(genome, name: str = "Grown", levels: int = 2):
     gs = genome.skeleton()
     gb = genome.body(name)
     pts = T.dense_points(gs, np.asarray(gb.character.body.points, np.float64))
+    pts = T.breast_form(pts, genome.sex, genome.traits, float(gs.stature), adult=float(genome.adult))
     d = T.mhr_shape()
     faces = d["lod1_faces"].astype(np.int64)
     names = list(gs.skeleton.joints)
@@ -51,6 +52,10 @@ def grown_source(genome, name: str = "Grown", levels: int = 2):
     src = CharacterSource.from_arrays(name, pts, faces, names, joints, d["lod1_joint_indices"].astype(np.int64),
                                       d["lod1_joint_weights"].astype(np.float64), levels=levels)
     st = float(gs.stature)
-    shapes = SX.build(genome.sex, genome.traits, pts, faces, st, T._lvl(genome.sex, "chestheight") * st)
+    # owner rule: no sex layer (genitals, nipples, breast form) below adult age
+    if genome.adult:
+        shapes = SX.build(genome.sex, genome.traits, pts, faces, st, T._lvl(genome.sex, "chestheight") * st)
+    else:
+        shapes = SX.SexShapes()
     src._distance = SexDistance(src.distance, shapes)
     return src, gb, shapes

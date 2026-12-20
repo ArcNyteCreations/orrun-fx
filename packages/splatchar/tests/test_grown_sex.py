@@ -136,3 +136,33 @@ def test_breasts_sit_at_the_published_spacing():
     h = float(np.ptp(pts[:, 2])) / 1.6
     d = float(np.linalg.norm(sh.landmarks["nipple_l"] - sh.landmarks["nipple_r"])) / h
     assert abs(d - 0.203) < 1.5 * 0.023, d
+
+
+def test_breast_sliders_move_a_womans_breasts_only():
+    """The breast sliders (MakeHuman's CC0 targets carried onto the real-scan skin): size raises the bust's
+    projection, spacing widens the apexes, each moves only the chest, a man's or a child's (adult=0) body never
+    moves, and the slider value is the genome's own trait (solve and read round-trip)."""
+    from splatchar.grown.creator import FORM, Genome, read, solve
+
+    p = T.base_points(0.0, 1)
+    st = float(np.ptp(p[:, 2]))
+    big = T.breast_form(p, 0.0, {"breast_size": 2.0}, st)
+    assert _bust_projection(big) > _bust_projection(p) + 0.01
+    moved = np.linalg.norm(big - p, axis=1) > 1e-6
+    assert np.all((p[moved, 2] > 0.55 * st) & (p[moved, 2] < 0.9 * st))  # the chest only
+    wide = T.breast_form(p, 0.0, {"breast_spacing": 3.0}, st)
+
+    def apex_gap(q):
+        h = np.ptp(q[:, 2])
+        xs = []
+        for sx in (1.0, -1.0):
+            k = (q[:, 2] > 0.66 * h) & (q[:, 2] < 0.8 * h) & (sx * q[:, 0] > 0.04) & (sx * q[:, 0] < 0.15)
+            xs.append(q[k][np.argmin(q[k, 1]), 0])
+        return abs(xs[0] - xs[1])
+
+    assert apex_gap(wide) > apex_gap(p) + 0.005
+    assert np.array_equal(T.breast_form(p, 1.0, {"breast_size": 3.0}, st), p)
+    assert np.array_equal(T.breast_form(p, 0.0, {"breast_size": 3.0}, st, adult=0.0), p)
+    g = solve(Genome(0.0), {"breast_size": 1.5, "breast_firmness": -2.0})["genome"]
+    r = read(g)
+    assert r["breast_size"] == 1.5 and r["breast_firmness"] == -2.0 and set(FORM) <= set(r)

@@ -62,7 +62,16 @@ SLIDERS = (
     ("calves", "Calves", "physique", ("calfcircumference",)),
     ("upper_arms", "Upper arms", "physique", ("bicepscircumferenceflexed",)),
     ("forearms", "Forearms", "physique", ("forearmcircumferenceflexed",)),
+    # breast form (MakeHuman's CC0 breast targets on the real-scan skin, ``tissue.breast_form``): own traits, no
+    # survey measure; a woman's only (no effect on a man's or a child's body)
+    ("breast_size", "Breast size", "physique", ()),
+    ("breast_firmness", "Breast firmness", "physique", ()),
+    ("breast_spacing", "Breast spacing", "physique", ()),
+    ("breast_projection", "Breast projection", "physique", ()),
+    ("breast_shape", "Breast shape (round / teardrop)", "physique", ()),
+    ("breast_height", "Breast height", "physique", ()),
 )
+FORM = tuple(s[0] for s in SLIDERS if s[0].startswith("breast_"))  # sliders that are own traits, not measures
 LIMIT = 3.0  # sliders run -3..3 SD
 HAND = "hand_size"
 
@@ -100,6 +109,7 @@ PRESETS = (
         "values": {"hip_girth": 1.6, "thighs": 1.0, "waist": -0.6, "belly": -0.6},
     },
 )
+ADULT_AGE = 18.0
 GENOME_PREFIX = "grown_"  # measurements keys: grown_sex, grown_stature, grown_trait_<name>
 
 
@@ -111,6 +121,12 @@ class Genome:
     stature: float | None = None
     traits: dict[str, float] = field(default_factory=dict)
     sculpt: dict[int, float] = field(default_factory=dict)  # L2: skin point -> outward offset (m), never inherited
+    age: float = 30.0  # years; below ADULT_AGE the sex layer (genitals, breast form) is off
+
+    @property
+    def adult(self) -> bool:
+        """Owner rule: intimate anatomy only on adult members; a child's body has no sex layer."""
+        return float(self.age) >= ADULT_AGE
 
     def skeleton(self) -> G.GrownSkeleton:
         return G.grow_skeleton(self.sex, self.stature, self.traits)
@@ -181,9 +197,10 @@ def _with_hand_z(g: Genome, z: float) -> Genome:
 def read(g: Genome) -> dict[str, float]:
     """Every slider's value (SD) for a genome."""
     z = G.chol() @ _u(g)
-    ids = [s[0] for s in SLIDERS if s[0] != HAND]
+    ids = [s[0] for s in SLIDERS if s[0] != HAND and s[0] not in FORM]
     out = dict(zip(ids, (_rows(ids) @ z).tolist(), strict=True))
     out[HAND] = _hand_z(g)
+    out.update({k: float(g.traits.get(k, 0.0)) for k in FORM})
     return {s[0]: out[s[0]] for s in SLIDERS}
 
 
@@ -243,12 +260,15 @@ def solve(g: Genome, targets: dict[str, float]) -> dict:
         hand = read(g)[HAND]
         mean, sd = G.mean_sd(g.sex)
         g = _with_hand_z(replace(g, stature=float(mean[0] + sd[0] * want["height"])), hand)
-    rest = {k: v for k, v in want.items() if k not in ("height", HAND)}
+    form = {k: v for k, v in want.items() if k in FORM}
+    if form:
+        g = replace(g, traits={**g.traits, **form})
+    rest = {k: v for k, v in want.items() if k not in ("height", HAND) and k not in FORM}
     if rest:
         now = read(g)
         free = {"height"} if (set(rest) & set(LENGTHS)) and "height" not in want else set()
         free |= {k for k in _overlapping(set(rest)) if k not in want}
-        ids = [s[0] for s in SLIDERS if s[0] != HAND and s[0] not in free]
+        ids = [s[0] for s in SLIDERS if s[0] != HAND and s[0] not in FORM and s[0] not in free]
         L = G.chol()
         held = _held_rows(g.sex)
         # weights: what the body cannot give (neck, ankle, each slider's split) >> the moved sliders >> the rest
@@ -274,7 +294,9 @@ def describe(g: Genome) -> list[dict]:
     names = G.measure_names()
     out = []
     for sid, label, panel, ms in SLIDERS:
-        if sid == HAND:
+        if sid in FORM:
+            cm, per = 0.0, 0.0
+        elif sid == HAND:
             gs_hand = G._hand_ratio(g.sex, m["stature"], g.traits)
             cm, per = 100.0 * gs_hand[2], 100.0 * gs_hand[2] * 0.05
         else:
@@ -353,7 +375,8 @@ def random_genome(seed: int, sex: float | None = None) -> Genome:
 
 def genome_measurements(g: Genome) -> dict[str, float]:
     m = G.measures_from(g.sex, g.stature, g.traits)
-    out = {GENOME_PREFIX + "sex": float(g.sex), GENOME_PREFIX + "stature": float(m["stature"])}
+    out = {GENOME_PREFIX + "sex": float(g.sex), GENOME_PREFIX + "stature": float(m["stature"]),
+           GENOME_PREFIX + "age": float(g.age)}
     out.update({f"{GENOME_PREFIX}trait_{k}": float(v) for k, v in g.traits.items()})
     out.update({f"{GENOME_PREFIX}sculpt_{int(k)}": float(v) for k, v in g.sculpt.items() if v != 0.0})
     return out
@@ -368,7 +391,8 @@ def genome_from(measurements: dict) -> Genome | None:
     sex = float(measurements.get(GENOME_PREFIX + "sex", 0.5))
     sp = f"{GENOME_PREFIX}sculpt_"
     sc = {int(k[len(sp) :]): float(v) for k, v in measurements.items() if k.startswith(sp)}
-    return Genome(sex, float(measurements[GENOME_PREFIX + "stature"]), t, sc)
+    age = float(measurements.get(GENOME_PREFIX + "age", 30.0))
+    return Genome(sex, float(measurements[GENOME_PREFIX + "stature"]), t, sc, age)
 
 
 __all__ = [
