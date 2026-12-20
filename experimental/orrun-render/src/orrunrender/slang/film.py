@@ -72,7 +72,7 @@ def empty_arrays() -> dict[str, np.ndarray]:
         "g_cmf": np.zeros((2, 4), np.float32), "g_d65": np.zeros(2, np.float32),
         "g_mat_refl": f4, "g_mat_sss_rc": f4, "g_env_spec": np.zeros((4, 4), np.float32), "g_tex_coef": f4,
         "g_sp": np.zeros((6, 4), np.float32),
-        "g_passes": np.zeros((1, 4), np.float32), "g_lg": np.zeros((1, 4), np.float32), "g_guide": np.zeros((1, 4), np.float32), "g_spill": np.zeros((1, 4), np.float32),
+        "g_passes": np.zeros((1, 4), np.float32), "g_lg": np.zeros((1, 4), np.float32), "g_guide": np.zeros((1, 4), np.float32),
         "g_half": np.zeros((1, 4), np.float32), "g_active": np.zeros(1, np.int32),
         "g_sky": np.zeros((4, 4), np.float32),
         "g_env_tex": f4, "g_env_marg": np.zeros(2, np.float32), "g_env_cond": np.zeros(2, np.float32),
@@ -302,8 +302,6 @@ class FilmRenderer(SlangRenderer):
             a["g_lg"] = np.zeros((max(self.n_groups, 1) * npix, 4), np.float32)
         if self.use_guides:
             a["g_guide"] = np.zeros((2 * npix, 4), np.float32)
-        if getattr(self, "walk_spill", False) and getattr(self, "has_sss", True):
-            a["g_spill"] = np.zeros((8 * npix, 4), np.float32)
         a["g_half"] = np.zeros((npix, 4), np.float32)  # adaptive sampling (render settings)
         a["g_active"] = np.zeros(npix, np.int32)
         arrays.update(a)
@@ -740,10 +738,8 @@ class FilmRenderer(SlangRenderer):
         return {"FEAT_SSS": int(self.has_sss), "FEAT_PASSES": int(bool(self.use_passes)), "FEAT_MAT": int(self.has_mat),
                 "FEAT_LAMPS": int(self.has_lamps), "FEAT_VOL": int(self.has_vol), "FEAT_SPEC": int(self.spectral),
                 "FEAT_HAIR": int(self.n_pieces > 0),
-                "FEAT_SKIN": int(getattr(self, "has_skin", True) or self.force_skin_code),
-                "FILM_WALK_SPILL": int(bool(self.walk_spill) and self.has_sss)}
+                "FEAT_SKIN": int(getattr(self, "has_skin", True) or self.force_skin_code)}
 
-    walk_spill = True  # film v3 A/B: the path's state goes to memory while a skin walk runs
     force_skin_code = False  # compile the layered-skin code in even when no material uses it (A/B timing)
 
     # Subsurface walk steps march the skin relief's ridges and creases only, coarser (film.slang); "exact" marches all

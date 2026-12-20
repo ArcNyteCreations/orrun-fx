@@ -244,7 +244,6 @@ struct SceneRes
     // film: the denoiser's guides from the film samples' own first hits (film.py guides=True): per pixel the sums
     // of albedo (diffuse + glossy + transmission colour; w = hits) at [pix] and of the shading normal at [npix + pix]
     RWStructuredBuffer<float4> g_guide;
-    RWStructuredBuffer<float4> g_spill;  // film v3: a path's state while its skin walk runs (8 per pixel)
     int g_use_guides;
     RWStructuredBuffer<float4> g_half;  // adaptive sampling (film): the odd samples' sum, for the error estimate
     StructuredBuffer<int> g_active;     // adaptive sampling: the pixels still sampling (FilmFrame.adapt_n of them)
