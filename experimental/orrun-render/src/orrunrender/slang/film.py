@@ -873,6 +873,7 @@ class FilmRenderer(SlangRenderer):
         npix = self.width * self.height
         floor = min(npix, max(64, self.slice_min))
         learnt = self.__dict__.setdefault("_learnt", {})
+        self.__dict__.setdefault("slice_log", [])  # (kernel, first pixel, pixels, GPU seconds) of every slice
         if key not in learnt:  # first guess: one sample of 128k pixels
             learnt[key] = self._slice if key == "film" and self._slice else (min(npix, max(floor, 1 << 16)), 1)
         tile, k = learnt[key]
@@ -882,12 +883,14 @@ class FilmRenderer(SlangRenderer):
 
         def retire() -> tuple[int, float]:
             nonlocal last
-            sid, _, m = queued.pop(0)
+            sid, q0, m = queued.pop(0)
             self.dev.wait_for_submit(sid)
             now = time.perf_counter()
             # with submissions queued the GPU ran this one alone since the one before finished
             dt, last = max(now - last, 1.0e-4), now
             self.slice_max_s = max(self.slice_max_s, dt)
+            if len(self.slice_log) < 200_000:
+                self.slice_log.append((key, q0, m, dt))
             return m, dt
 
         while done < spp:
@@ -910,11 +913,13 @@ class FilmRenderer(SlangRenderer):
                 if len(queued) < self.slice_depth:
                     continue
                 mt, dt = retire()
-                f = min(max(self.slice_s / dt, 0.25), 2.0)  # adapt, gently, by the slice just finished
+                f = min(max(self.slice_s / dt, 0.25), 1.5)  # adapt, gently, by the slice just finished
                 if tile >= npix and (f >= 1.0 or n > 1):  # whole frames: change the samples a dispatch
                     k = min(max(chunk, 1), max(1, int(n * f)))
                 else:  # one sample: change the slice
-                    lo = floor if dt <= 2.0 * self.slice_s else 64  # a slow GPU may need slices under the floor
+                    # the floor only while a floor-size slice fits the budget at this slice's rate: on the grown body
+                    # 128k pixels of skin took 2.6-3 s on a 4090 (device lost), with the floor holding them there
+                    lo = floor if dt / mt * floor <= self.slice_s else 64
                     tile, k = min(npix, max(lo, int(mt * f))), 1
             done += n
             if after_pass is not None:
