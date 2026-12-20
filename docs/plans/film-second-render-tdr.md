@@ -31,11 +31,19 @@ denoiser, with the picture unchanged within noise.
    step, weight / 0.9: unbiased) and a cap of 96 steps (default elsewhere and in pt.slang: 256, no roulette). A plain
    64-step cap was tried first: same-seed body A/B red -0.07%, but it changed 5% of the pixels of the frozen Warp skin
    test (`test_film_field_subsurface_and_skin_tiles`), so Linux keeps the frozen walks and Windows gets the unbiased guard.
-3. Tests (lavapipe): sliced guide pass == one submission; two FilmRenderers one after the other in one process give
+3. Slice sizing (`FilmRenderer._sliced`): the 128k-pixel floor holds only while a floor-size slice fits the budget at
+   the last slice's rate, and slices grow at most 1.5x a step (samples a dispatch up to 2x once whole frames are quick):
+   GPU check 2 (50584818263) held body slices at the floor at 2.6-3 s. Slices interleave rows (`row_stride`, a
+   bijection coprime with the height, ~0.618 h): each slice takes rows from the whole frame, so a slice's cost follows
+   its pixel count instead of jumping when it reaches the body rows (GPU check 3, 50588126067: whole-row slices grew
+   over sky rows, then ran ~2.2 s on the body). `slice_log` keeps (kernel, first pixel, pixels, seconds) per slice.
+4. Tests (lavapipe): sliced guide pass == one submission; two FilmRenderers one after the other in one process give
    the same picture; existing film tests (Warp goldens) still pass;
    the guard keeps the skin ball's mean (`test_film_walk_guard_keeps_the_picture`).
-4. GPU check on Obelisk (target=obelisk, gpu=4090): grown body, two views + denoise in ONE process, scratch commit
-   (P3 branch + this fix), prints `SLICE_MAX`.
+5. GPU check on Obelisk (target=obelisk, gpu=4090): grown body, two views + denoise in ONE process, scratch commit
+   (P3 branch + this fix), prints `SLICE_MAX`. Done for steps 1-3: check 3 (50588126067) rendered both views + denoised
+   pictures in one process with no device loss (front 282 s, 3/4 253 s) but slices up to 2.3 s. The check with row
+   interleave is NOT run: owner 2026-12-20 05:51 UTC, no GPU renders with the current renderer until film v2.
 
 **Out of scope.** The real fix for speed and the timeout is a wavefront film kernel (paths cut into short stages):
 own phase "Renderer: film v2" (owner 2026-12-20). P3's fresh-process-per-view workaround stays. TdrDelay registry
@@ -43,6 +51,7 @@ own phase "Renderer: film v2" (owner 2026-12-20). P3's fresh-process-per-view wo
 
 **Acceptance.**
 - Lavapipe tests above pass.
-- 4090 run: both views raw + `_den` written in one process, no DEVICE_LOST, `slice_max_s` under 1.0 s, front view
-  time no worse than the pre-fix ~4-5 min.
+- 4090 run: both views raw + `_den` written in one process, no DEVICE_LOST, front view time no worse than the
+  pre-fix ~4-5 min (met by check 3). `slice_max_s` under 1.0 s: pending (no GPU renders until film v2; film v2's
+  wavefront kernel replaces this slicing, so its own gate covers it).
 - Fresh-subagent verify against this plan, reported in the PR.
