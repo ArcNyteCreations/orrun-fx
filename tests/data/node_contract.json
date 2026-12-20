@@ -1752,6 +1752,47 @@
    "points": 10
   }
  },
+ "liquid_body@1": {
+  "inputs": [],
+  "outputs": [
+   "objects"
+  ],
+  "params": {
+   "cell": 0.02,
+   "density": 1000.0,
+   "flip": 0.9,
+   "ground": true,
+   "hi": [
+    0.2,
+    0.2,
+    0.4
+   ],
+   "kill_height": -100.0,
+   "lo": [
+    -0.2,
+    -0.2,
+    0.0
+   ],
+   "seed": 0,
+   "shape": "box",
+   "velocity": [
+    0.0,
+    0.0,
+    0.0
+   ]
+  }
+ },
+ "liquid_solver@1": {
+  "inputs": [
+   "objects",
+   "coupled in"
+  ],
+  "outputs": [
+   "state",
+   "coupled out"
+  ],
+  "params": {}
+ },
  "merge@1": {
   "inputs": [
    "objects"

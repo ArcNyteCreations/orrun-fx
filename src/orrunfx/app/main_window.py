@@ -746,8 +746,11 @@ class MainWindow(QMainWindow):
         A = self._act
         self.act_add_box = A("Rigid Box", lambda: self.add_object("rigid_box"), None, "mesh_cube",
                              tip="A rigid box in the tank, ready to simulate")
+        self.act_add_water = A("Water", self.add_water, None, "mod_fluidsim",
+                               tip="Water (FLIP): a column in the tank that breaks and splashes, or a pool on the "
+                                   "ground; no domain box needed")
         self.act_add_fluid = A("Fluid Block", lambda: self.add_object("fluid_block"), None, "matfluid",
-                               tip="A block of fluid in the tank")
+                               tip="A block of the older particle fluid (SPH) in the tank")
         self.add_node_menu = QMenu("Node")
         self.add_node_menu.setIcon(icon("nodetree"))
         self.add_node_menu.aboutToShow.connect(self._fill_add_node_menu)
@@ -769,10 +772,13 @@ class MainWindow(QMainWindow):
                          ("jelly", "A soft elastic body that springs back")):
             a = self.add_mpm_menu.addAction(key.replace("_", " ").capitalize(), lambda k=key: self.add_mpm(k))
             a.setToolTip(tip)
-        if importlib.util.find_spec("slangpy") is None:  # MPM runs on the sims' Vulkan kit (SlangPy)
+        if importlib.util.find_spec("slangpy") is None:  # MPM and water run on the sims' Vulkan kit (SlangPy)
+            self.act_add_water.setEnabled(False)
+            self.act_add_water.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
             self.add_mpm_menu.setEnabled(False)
             self.add_mpm_menu.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
-        self.add_menu = menu("Add", [self.act_add_box, self.act_add_fluid, self.act_add_sheet, self.act_add_wall,
+        self.add_menu = menu("Add", [self.act_add_box, self.act_add_water, self.act_add_fluid, self.act_add_sheet,
+                                     self.act_add_wall,
                                      self.add_pyro_menu, self.add_mpm_menu, None, self.add_node_menu, None,
                                      self.act_import_character, self.act_import_prop, self.act_import_scan, self.act_marker])
         self.add_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, self.add_menu, lambda: _light_first(self.add_menu)))
@@ -2551,6 +2557,33 @@ class MainWindow(QMainWindow):
         self.stop()
         self.send("create_object", kind="fluid_block", name=name, lo=lo,
                   hi=[lo[0] + 0.3, lo[1] + 0.3, lo[2] + 0.3], spacing=spacing)
+        self._select_after = name
+        self._scene_changed(target)
+
+    def add_water(self) -> None:
+        """Water (the FLIP liquid): a column a third of the tank long and half its height against its -x wall (it
+        breaks and runs, like a dam), or a 1 m pool on the ground with no tank. Each later one drops in higher."""
+        sc = self.engine.scene
+        tank = sc.tank
+        n = len(sc.liquid_bodies)
+        if tank is not None:  # the first against the -x wall, the next beside it, then a layer up: never overlapping
+            lo, hi = list(tank.lo), list(tank.hi)
+            length, half = (hi[0] - lo[0]) / 3, (hi[2] - lo[2]) / 2
+            x0, z0 = lo[0] + (n % 3) * length, lo[2] + min(n // 3, 1) * half
+            lo_w = [x0, lo[1], z0]
+            hi_w = [x0 + length, hi[1], z0 + half]
+            cell = max(min(length / 12, 0.05), 0.01)
+        else:
+            lo_w = [-0.5, -0.5, 0.6 * n]  # each later block 0.6 m above the last (falls onto it)
+            hi_w = [0.5, 0.5, 0.6 * n + 0.5]
+            cell = 0.04
+        name = self._new_name("water")
+        target = self.slider.value()
+        self.cancel_cook()
+        self.stop()
+        self.send("create_object", kind="liquid_body", name=name, lo=lo_w, hi=hi_w, cell=cell)
+        if tank is not None and n == 0:
+            self.send("set_tank", lo=list(tank.lo), hi=list(tank.hi))  # wires the tank into the new Liquid Solver
         self._select_after = name
         self._scene_changed(target)
 
@@ -4829,6 +4862,8 @@ class MainWindow(QMainWindow):
             group("Hair", [h.name for h in scene.hair], "cloth", "outliner_data_curve", "simulated by the hair solver")
         if scene.gas_domains or scene.gas_sources:
             group("Smoke and Fire", [g.name for g in scene.gas_domains] + [g.name for g in scene.gas_sources], "gas")
+        if getattr(scene, "liquid_bodies", None):
+            group("Water", [b.name for b in scene.liquid_bodies], "anim", "mod_fluidsim", "simulated by the liquid solver")
         if scene.mpm_domains or scene.mpm_bodies:
             group("Sand, Snow and Mud", [d.name for d in scene.mpm_domains] + [b.name for b in scene.mpm_bodies],
                   "anim", "particles", "simulated by the MPM solver")

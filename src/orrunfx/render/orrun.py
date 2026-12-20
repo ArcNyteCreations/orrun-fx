@@ -441,6 +441,11 @@ def _mpm(b: _Builder) -> None:
 
 def _liquid(b: _Builder) -> None:
     snap, sc = b.shot.snap, b.shot.scene
+    from ..solvers.liquid import SPRAY
+
+    for name, store in (getattr(snap, "liquid_surfaces", None) or {}).items():  # FLIP water: refracts, absorbs
+        if name.removesuffix(SPRAY) not in b.shot.hidden and store is not None:  # (a body's spray goes with it)
+            b.field(name, store, b.material(WATER))
     pts = getattr(snap, "points", None)
     fluids = getattr(sc, "fluids", ())
     if pts is None or not len(pts) or not fluids or any(f.name in b.shot.hidden for f in fluids):

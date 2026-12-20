@@ -51,6 +51,8 @@ def _gamma(rgb) -> tuple:
 
 MOTTLE_SCALE = 0.03  # m: Lit's colour mottling of MPM surfaces (sand's damp and dry patches, mud's wet sheen)
 MOTTLE_AMOUNT = 0.5  # how far towards the material's second colour the mottling goes
+# Lit's water (the views don't refract: Rendered and film do): a clear blue-green, glossy (colour, second, roughness)
+WATER_LOOK = ((0.30, 0.50, 0.60), (0.24, 0.44, 0.56), 0.05)
 WOOD_CUT = (0.80, 0.64, 0.44)
 
 
@@ -655,16 +657,19 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
     def mpm_lives(self) -> list:
         """[(LiveField, colour)] of each shown MPM body's surface (sand, snow, mud as bricks), packed once per frame."""
+        from ...solvers.liquid import SPRAY
         from ..gl_field import LiveField, NoSurface, TooBig, pack
 
         snap = self.snapshot
-        surf = getattr(snap, "mpm_surfaces", None) if snap is not None else None
+        surf = dict(getattr(snap, "mpm_surfaces", None) or {}) if snap is not None else {}
+        water = (getattr(snap, "liquid_surfaces", None) or {}) if snap is not None else {}
+        surf.update(water)  # water traced the same way, in its own look (_mpm_look)
         if not surf:
             return []
         kept = getattr(self, "_mpm_lives", {})
         out, now = [], {}
         for name, store in surf.items():
-            if name in self.hidden:
+            if name in self.hidden or (name in water and name.removesuffix(SPRAY) in self.hidden):
                 continue
             live = kept.get(name)
             if live is None or live.store is not store:
@@ -679,6 +684,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
     def _mpm_look(self, name: str) -> tuple:
         """(colour, second colour, roughness) of an MPM body's material (linear RGB)."""
+        if name in (getattr(self.snapshot, "liquid_surfaces", None) or {}):
+            return WATER_LOOK
         rec = getattr(self.snapshot, "mpm", {}).get(name)
         if rec is None or len(rec) < 5:
             return (0.7, 0.6, 0.45), (0.5, 0.4, 0.3), 0.5

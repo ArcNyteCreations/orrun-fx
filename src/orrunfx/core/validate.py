@@ -206,6 +206,10 @@ def validate_scene(scene, known: set | None = None) -> None:
         from ..solvers.mpm import check_scene as check_mpm
 
         check_mpm(scene)
+    if getattr(scene, "liquid_bodies", None):
+        from ..solvers.liquid import check_scene as check_liquid
+
+        check_liquid(scene)
     for kind, objs in (("garment", scene.garments), ("strap", scene.straps), ("hardware", scene.hardware),
                        ("animated_box", scene.animated_boxes),
                        ("mesh_collider", getattr(scene, "mesh_colliders", [])),

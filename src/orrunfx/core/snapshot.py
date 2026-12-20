@@ -47,6 +47,8 @@ class Snapshot:
     # MPM body name -> its render grains (sand): (positions (G, 3), shades 0..1 (G,), grain radius), drawn over the
     # surface; every k-th past GRAIN_POINTS in all
     mpm_grains: dict = field(default_factory=dict)
+    # water (the FLIP liquid solver): its surface as a brick store, spray as droplets in it ({first body: store})
+    liquid_surfaces: dict = field(default_factory=dict)
 
 
 # The most fluid particles a frame carries to the viewport (B19). Past it, every k-th particle is gathered on the
@@ -126,6 +128,8 @@ def snapshot(engine: Engine, step_ms: float = 0.0, full: bool = False) -> Snapsh
         s.mpm, s.mpm_radius = mpm_view(sim.solvers["mpm"])
         s.mpm_surfaces = {k: st for k, st in sim.solvers["mpm"].surface_stores().items() if st is not None}
         s.mpm_grains = sim.solvers["mpm"].grain_view(GRAIN_POINTS)
+    if "liquid" in sim.solvers:
+        s.liquid_surfaces = {k: st for k, st in sim.solvers["liquid"].surface_stores().items() if st is not None}
     if "gas" in sim.solvers and sim.solvers["gas"].gas is not None:
         gas = sim.solvers["gas"]
         s.gas_points, s.gas_density, s.gas_heat = gas.preview()

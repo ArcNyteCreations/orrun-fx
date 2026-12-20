@@ -634,3 +634,23 @@ def test_film_skin_with_principled_walks():
     on = (yy - 11.5) ** 2 + (xx - 11.5) ** 2 < 6.0**2  # the middle of the ball, away from the sky
     assert abs(float(both[on].mean()) - float(skin[on].mean())) < 0.03 * float(skin[on].mean())
     assert float(np.abs(both[on] - flat[on]).mean()) > 0.05 * float(flat[on].mean())
+
+
+def test_film_absorbing_solid_follows_beer_lambert():
+    """Principled.absorption: light crossing 1 m of a clear solid (index nearly 1: no bending, no Fresnel) of
+    absorption (2, 0.5, 0) per metre keeps exp(-2), exp(-0.5), 1 of the white sky behind it (Beer-Lambert)."""
+    from orrunrender.principled import Principled
+    from orrunrender.scene import Camera, Scene
+    from orrunrender.slang import FilmRenderer
+
+    s = Scene(camera=Camera(position=(0, -3, 0), target=(0, 0, 0), fov_deg=10, width=16, height=16),
+              environment=(1.0, 1.0, 1.0), max_bounces=8)
+    clear = s.add_material(albedo=(1.0, 1.0, 1.0), bsdf=Principled(
+        transmission_weight=1.0, roughness=0.0, ior=1.0001, absorption=(2.0, 0.5, 0.0)))
+    c = np.array([[x, y, z] for z in (-1, 1) for y in (-0.5, 0.5) for x in (-1, 1)], float)
+    q = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+    s.add_mesh("slab", c, np.array([t for a, b, cc, d in q for t in ((a, b, cc), (a, cc, d))]), clear)
+    img = FilmRenderer(s, "vulkan").render(8, seed=1)[4:12, 4:12].reshape(-1, 3).mean(0)
+    assert np.allclose(img, np.exp([-2.0, -0.5, 0.0]), rtol=0.03), img
+    spec = FilmRenderer(s, "vulkan", spectral=True).render(64, seed=1)[4:12, 4:12].reshape(-1, 3).mean(0)
+    assert spec[0] < 0.5 * spec[1] < 0.5 * spec[2], spec  # spectral too: red goes first, blue stays

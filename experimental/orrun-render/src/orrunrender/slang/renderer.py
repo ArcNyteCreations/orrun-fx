@@ -40,8 +40,9 @@ INST_DT = np.dtype([("store", "<i4"), ("mat", "<i4"), ("nax", "<i4"), ("eps", "<
 PMAT_DT = np.dtype([(k, "<f4") for k in ("metallic", "roughness", "ior", "spec_level", "transmission", "coat_w",
                                          "coat_rough", "coat_ior", "sheen_w", "sheen_rough", "thin", "diff_rough",
                                          "aniso", "coat_aniso", "coat_dark", "tf_w", "tf_thick", "tf_ior", "disp_vd",
-                                         "ax_x", "ax_y", "ax_z", "opbr", "opacity")])
-assert STORE_DT.itemsize == 64 and INST_DT.itemsize == 112 and PMAT_DT.itemsize == 96
+                                         "ax_x", "ax_y", "ax_z", "opbr", "opacity", "sig_r", "sig_g",
+                                         "sig_b", "pad_m")])
+assert STORE_DT.itemsize == 64 and INST_DT.itemsize == 112 and PMAT_DT.itemsize == 112
 
 
 def shader_cache_dir() -> Path | None:
@@ -528,6 +529,7 @@ class SlangRenderer:
             pm[i]["thin"] = float(getattr(b, "thin_walled", False))
             for k, v in zip(PMAT_DT.names[11:23], b.extra()):
                 pm[i][k] = v
+            pm[i]["sig_r"], pm[i]["sig_g"], pm[i]["sig_b"] = getattr(b, "absorption", (0.0, 0.0, 0.0))
         tints = {}
         for name, key in (("g_p_spec", "specular_tint"), ("g_p_coat", "coat_tint"), ("g_p_sheen", "sheen_tint")):
             t = np.array([getattr(b, key) for b in pms] or [(1.0, 1.0, 1.0)], np.float64)

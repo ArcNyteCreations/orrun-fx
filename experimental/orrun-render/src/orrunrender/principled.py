@@ -77,6 +77,9 @@ class Principled:
     specular_ior_level: float = 0.5
     specular_tint: tuple[float, float, float] = (1.0, 1.0, 1.0)
     transmission_weight: float = 0.0
+    # absorption inside a transmissive solid, RGB per scene unit (Beer-Lambert; OpenPBR transmission_color at
+    # transmission_depth: -ln(colour) / depth). Film mode; 0 = clear
+    absorption: tuple[float, float, float] = (0.0, 0.0, 0.0)
     coat_weight: float = 0.0
     coat_roughness: float = 0.03
     coat_ior: float = 1.5
