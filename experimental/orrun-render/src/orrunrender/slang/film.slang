@@ -2178,12 +2178,14 @@ void film_trace(uint3 tid: SV_DispatchThreadID)
 
 // The v1 film kernel (main before film v2): one thread per pixel, every sample start to end; kept for A/B timing
 // (FilmRenderer.v1 / ORRUNRENDER_FILM_V1=1)
+#if !FILM_SER  // (ReorderThread is a ray-generation-only feature: no compute entry may reach it)
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void film_v1(uint3 tid: SV_DispatchThreadID)
 {
     film_v1_body(tid);
 }
+#endif
 
 // The same film kernel as a ray-generation shader (RT pipeline): film v2's test of the GPU's own scheduling, with
 // Shader Execution Reordering (FILM_SER) regrouping threads by path state before every step

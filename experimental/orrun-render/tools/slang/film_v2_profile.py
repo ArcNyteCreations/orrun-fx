@@ -98,6 +98,7 @@ def main() -> int:
         for m in s.materials:
             m.subsurface = 0.0
         cases["v1_no_sss"] = (s, {"v1": True})
+        cases["v1_rt_no_sss"] = (s, {"v1": True, "film_rt": 1})
         cases["v1_ser_no_sss"] = (s, {"v1": True, "film_rt": 2})
         for k, (sc, attrs) in cases.items():
             try:
