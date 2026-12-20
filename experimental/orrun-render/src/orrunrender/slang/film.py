@@ -812,13 +812,18 @@ class FilmRenderer(SlangRenderer):
         hair, shells = self.n_pieces > 0, bool(self.shells)
         fields = shells or len(self.scene.fields) > 0 or not self.mesh_only
         lobes = -1 if fields else self.prin_lobes()  # field tiles can paint metal, anisotropy, coat: keep every lobe
-        if not (hair or shells) and fields:
+        sph = bool(self.light_spherical)
+        if not (hair or shells or sph) and fields:
             return None
         b = {True: "true", False: "false"}
         return self.dev.load_module_from_source(
-            f"film_scene_{int(hair)}{int(shells)}{int(fields)}_{lobes & 0xFFFF}",
+            f"film_scene_{int(hair)}{int(shells)}{int(fields)}{int(sph)}_{lobes & 0xFFFF}",
             f"export static const bool SCENE_HAIR = {b[hair]};\nexport static const bool SCENE_SHELLS = {b[shells]};\n"
-            f"export static const bool SCENE_FIELDS = {b[fields]};\nexport static const int PRIN_LOBES = {lobes};\n")
+            f"export static const bool SCENE_FIELDS = {b[fields]};\nexport static const int PRIN_LOBES = {lobes};\n"
+            f"export static const bool LIGHT_SPHERICAL = {b[sph]};\n")
+
+    # film v2: sample lamp triangles by solid angle (lights.slang LIGHT_SPHERICAL; ORRUNRENDER_LIGHT_SPHERICAL=0: by area)
+    light_spherical = os.environ.get("ORRUNRENDER_LIGHT_SPHERICAL", "1") != "0"
 
     def prin_lobes(self) -> int:
         """principled.slang's PRIN_LOBES bits for the lobes some material of the scene has (the rest compile out)."""

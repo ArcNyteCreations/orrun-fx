@@ -214,6 +214,7 @@ def _warp_oracle_sampling(monkeypatch):
 
     monkeypatch.setattr(FilmRenderer, "lamb_nee", 1)
     monkeypatch.setattr(FilmRenderer, "walk_thr_rr", 0)
+    monkeypatch.setattr(FilmRenderer, "light_spherical", False)
 
 
 def _film(key, scene, spp=4, tie=0.005, **kw):
@@ -779,18 +780,21 @@ def test_film_adaptive_sampling_stops_clean_pixels():
     assert abs(float(img.mean()) - float(plain.mean())) < 0.05 * float(plain.mean())
 
 
-def test_film_v2_sampling_is_unbiased():
+@pytest.mark.parametrize("case", ["finger", "lamps"])
+def test_film_v2_sampling_is_unbiased(case):
     """Film v2's default sampling (LAMB_NEE=2 light samples at diffuse/walk-exit vertices, MIS by count; throughput
-    roulette in skin walks) converges to the same picture as the Warp-era sampling."""
+    roulette in skin walks; lamp triangles sampled by solid angle) converges to the Warp-era sampling's picture."""
+    from orrunrender.bench import scenes as S
     from orrunrender.bench.slang_scenes import posed_finger
     from orrunrender.slang import FilmRenderer
 
-    sc, _sh, _v = posed_finger(32, 32, cell=1e-3, glossy=False)
+    sc = posed_finger(32, 32, cell=1e-3, glossy=False)[0] if case == "finger" else S.lamps(32, 32, 4)
     out = []
-    for ln, trr in ((1, 0), (2, 24)):
-        cls = type("Film", (FilmRenderer,), {"lamb_nee": ln, "walk_thr_rr": trr})  # programs build in __init__
+    for v2 in (False, True):
+        cls = type("Film", (FilmRenderer,), {"lamb_nee": 2 if v2 else 1, "walk_thr_rr": 24 if v2 else 0,
+                                             "light_spherical": v2})  # programs build in __init__
         with cls(sc, "vulkan") as r:
-            out.append(r.render(64, seed=11 + ln).astype(np.float64))
+            out.append(r.render(128, seed=11 + v2).astype(np.float64))
     a, b = out
     assert abs(a.mean() - b.mean()) < 0.01 * a.mean()
     # 4x4 blocks: no region biased beyond the noise
