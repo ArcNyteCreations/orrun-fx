@@ -46,3 +46,7 @@ sampling was tried as a switchable mode (commit fb6f04a, reverted). 4090 gate 50
 more samples per second but noisier. Rejected: diffusion profiles are exact only for thick flat slabs (ears, nostrils,
 backlit fingers). Only unbiased, same-image methods from here: a separate walk pass, ReSTIR-style reuse of whole skin
 paths, path guiding.
+
+Step 4 (gate 50677479583): the path's state parked in memory during the walk (walk_spill): head -2%, hand 0%,
+head_bio -5%, body +33% (the body's no-spill row read 404 spp/s against 536-580 in other runs: timing noise).
+No real change: reverted. Timing noise between and within runs is about +-15% on the body.
