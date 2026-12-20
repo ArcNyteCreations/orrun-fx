@@ -144,8 +144,9 @@ def _read(p: Path) -> str:
 
 def _python_licence(d: md.Distribution, pol: dict) -> tuple[str, str]:
     name = canon(d.metadata["Name"])
-    if name in pol["override"]:
-        return pol["override"][name]["licence"], "override"
+    o = pol["override"].get(name)
+    if o and ("versions" not in o or d.version in o["versions"]):  # versions: the override fits only those
+        return o["licence"], "override"
     expr = d.metadata.get("License-Expression")
     if expr:
         return expr.strip(), "metadata"

@@ -23,6 +23,8 @@ allowed = [
   # PyInstaller's bootloader (inside orrunfx.exe): GPL-2.0-or-later with an exception that lets it start
   # programs under any licence
   "GPL-2.0-or-later WITH Bootloader-exception",
+  # the GCC runtime inside numpy's Windows wheels (libgfortran): GPL-3.0 plus an exception that only adds rights
+  "GPL-3.0-or-later WITH GCC-exception-3.1",
   # OpenUSD: Apache-2.0 with Pixar's trademark section changed; Blender ships it inside a GPL program too
   "LicenseRef-TOST-1.0",
 ]
@@ -46,6 +48,10 @@ build_only = [
 [override.scipy]
 licence = "BSD-3-Clause AND BSD-2-Clause AND MIT AND BSL-1.0"
 why = "metadata has only the copyright line; LICENSE.txt is BSD-3-Clause, bundled parts (Qhull's own, PocketFFT/ducc BSD-3, Boost BSL-1.0, DOP MIT-style) are listed in it"
+[override.numpy]
+versions = ["1.26.4"]  # the Python 3.12 lane's numpy (uv.lock); 2.x has a License-Expression of its own
+licence = "BSD-3-Clause AND MIT AND Zlib AND GPL-3.0-or-later WITH GCC-exception-3.1 AND LGPL-2.1-or-later"
+why = "metadata has only the copyright line; LICENSE.txt (win_amd64 wheel): NumPy, lapack-lite, OpenBLAS, LAPACK BSD-3-Clause, tempita and dragon4 MIT, libdivide Zlib, the GCC runtime (libgfortran) GPL-3.0 with the GCC Runtime Library Exception, libquadmath LGPL-2.1-or-later (Meson and spin are build tools, not shipped)"
 [override.pedalboard]
 licence = "GPL-3.0-only"
 why = "License field says 'GNU GENERAL PUBLIC LICENSE' v3 (it bundles JUCE under GPLv3)"
