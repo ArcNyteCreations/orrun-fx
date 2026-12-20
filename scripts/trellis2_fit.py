@@ -294,7 +294,7 @@ def volume(v, f):
 
 
 # ---------------------------------------------------------------------------------------------------------------
-def draw(ax, v, f, yaw_view, title, max_faces=400000):
+def draw(ax, v, f, yaw_view, title):
     from matplotlib.collections import PolyCollection
 
     p = yawed(v, yaw_view)
@@ -303,9 +303,7 @@ def draw(ax, v, f, yaw_view, title, max_faces=400000):
     n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
     front = n[:, 1] < 0  # camera on -Y looking +Y
     tri, n = tri[front], n[front]
-    if len(tri) > max_faces:
-        sel = np.random.default_rng(0).choice(len(tri), max_faces, replace=False)
-        tri, n = tri[sel], n[sel]
+    # draw every front face: a random subset (as before) left speckled gaps that read as torn skin
     order = np.argsort(-tri[:, :, 1].mean(1))  # far to near
     tri, n = tri[order], n[order]
     light = np.array([-0.4, -0.8, 0.5])
@@ -327,14 +325,14 @@ def sheet(path, rows):
     import matplotlib.pyplot as plt
 
     views = [(0.0, "front"), (np.pi / 2, "left side"), (np.pi, "back")]
-    fig, axes = plt.subplots(len(rows), 3, figsize=(9, 3.3 * len(rows)), dpi=110)
+    fig, axes = plt.subplots(len(rows), 3, figsize=(12, 4.4 * len(rows)), dpi=110)
     for r, (label, v, f, joints) in enumerate(rows):
         for c, (yv, name) in enumerate(views):
             ax = axes[r, c]
             draw(ax, v, f, yv, f"{label}: {name}")
             if joints is not None:
                 pj = yawed(joints, yv)
-                ax.scatter(pj[:, 0], pj[:, 2], s=6, c="crimson", zorder=5)
+                ax.scatter(pj[:, 0], pj[:, 2], s=4, c="crimson", zorder=5, alpha=0.7)
     fig.tight_layout()
     fig.savefig(path)
     plt.close(fig)
