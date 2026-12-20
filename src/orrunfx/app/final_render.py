@@ -286,6 +286,31 @@ class RenderSettingsDialog(QDialog):
         form.addRow("Samples a pixel", self.spp_box)
         self.bounce_box = self._spin(rs.max_bounces, 0, 64)
         form.addRow("Bounces", self.bounce_box)
+        # Sampling (Cycles' Sampling panel): adaptive sampling and a time limit
+        self.noise_box = self._dspin(rs.noise_threshold, 0.0, 1.0, 0.005, 4, "Off",
+                                     "Adaptive sampling: a pixel stops once its noise is under this (Cycles' Noise "
+                                     "Threshold; 0.01 is Cycles' default). Off: every pixel gets every sample")
+        form.addRow("Noise threshold", self.noise_box)
+        self.min_box = self._spin(rs.min_samples, 0, 65536)
+        self.min_box.setSpecialValueText("Automatic")
+        self.min_box.setToolTip("Samples every pixel gets before adaptive sampling may stop it")
+        form.addRow("Min samples", self.min_box)
+        self.time_box = self._dspin(rs.time_limit, 0.0, 7 * 24 * 3600.0, 1.0, 1, "None",
+                                    "Stop each frame after this many seconds, however many samples it has")
+        self.time_box.setSuffix(" s")
+        form.addRow("Time limit", self.time_box)
+        # Light Paths > Clamping
+        self.clamp_d_box = self._dspin(rs.clamp_direct, 0.0, 1.0e6, 1.0, 2, "Off",
+                                       "The most light one sample takes at its first hit (fewer fireflies, a little "
+                                       "darker). Off: no cap")
+        self.clamp_i_box = self._dspin(rs.clamp_indirect, 0.0, 1.0e6, 1.0, 2, "Off",
+                                       "The most light one sample takes after its first bounce (Cycles' default 10)")
+        clamp = QHBoxLayout()
+        clamp.addWidget(QLabel("Direct"))
+        clamp.addWidget(self.clamp_d_box, 1)
+        clamp.addWidget(QLabel("Indirect"))
+        clamp.addWidget(self.clamp_i_box, 1)
+        form.addRow("Clamping", clamp)
         self.denoise_box = QCheckBox("Denoise (Open Image Denoise; the EXR keeps the raw image too)")
         self.denoise_box.setChecked(rs.denoise)
         form.addRow("", self.denoise_box)
@@ -343,6 +368,17 @@ class RenderSettingsDialog(QDialog):
         form.addRow(buttons)
 
     @staticmethod
+    def _dspin(v: float, lo: float, hi: float, step: float, decimals: int, off: str, tip: str) -> QDoubleSpinBox:
+        b = QDoubleSpinBox()
+        b.setRange(lo, hi)
+        b.setDecimals(decimals)
+        b.setSingleStep(step)
+        b.setValue(float(v))
+        b.setSpecialValueText(off)  # shown at the minimum (0)
+        b.setToolTip(tip)
+        return b
+
+    @staticmethod
     def _spin(v: int, lo: int, hi: int) -> QSpinBox:
         b = QSpinBox()
         b.setRange(lo, hi)
@@ -368,7 +404,10 @@ class RenderSettingsDialog(QDialog):
                 "spectral": self.spectral_box.isChecked(), "output": self.output_edit.text().strip(),
                 "camera": self.camera, "motion_blur": self.blur_box.isChecked(),
                 "shutter": round(self.shutter_box.value(), 3), "view": self.view_combo.currentText(),
-                "display": self.display_combo.currentText()}
+                "display": self.display_combo.currentText(),
+                "noise_threshold": round(self.noise_box.value(), 4), "min_samples": self.min_box.value(),
+                "time_limit": round(self.time_box.value(), 1), "clamp_direct": round(self.clamp_d_box.value(), 2),
+                "clamp_indirect": round(self.clamp_i_box.value(), 2)}
 
     def apply(self) -> None:
         from ..core.commands import CommandError

@@ -49,8 +49,15 @@ def test_render_menu_and_settings_dialog(app, tmp_path):
     d.shutter_box.setValue(0.25)
     d.view_combo.setCurrentText("ACES 2.0")
     d.display_combo.setCurrentText("Display P3")
+    assert d.noise_box.text() == "Off" and d.min_box.text() == "Automatic"  # format 16 settings start off
+    d.noise_box.setValue(0.01)  # Cycles' sampling and clamping settings
+    d.min_box.setValue(32)
+    d.time_box.setValue(90.0)
+    d.clamp_i_box.setValue(10.0)
     d.apply()
     rs = w.engine.scene.render
+    assert (rs.noise_threshold, rs.min_samples, rs.time_limit, rs.clamp_direct, rs.clamp_indirect) == (
+        0.01, 32, 90.0, 0.0, 10.0)
     assert (rs.width, rs.spp) == (320, 16) and rs.camera is not None and "fov" in rs.camera
     assert (rs.motion_blur, rs.shutter, rs.view, rs.display) == (True, 0.25, "ACES 2.0", "Display P3")
     exr, png = w._final().outputs(7)

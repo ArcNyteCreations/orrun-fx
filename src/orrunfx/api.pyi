@@ -3894,7 +3894,9 @@ def get_render_settings() -> dict:
     """
     The scene's final render settings: width, height, spp (samples a pixel), denoise, spectral, max_bounces,
     seed, motion_blur and shutter (open time in frames, centred), view (AgX, Standard, ACES 2.0, Raw) and display
-    (sRGB, Display P3), output (path; # = frame number) and camera (None: a framing view / the app's viewport).
+    (sRGB, Display P3), output (path; # = frame number), camera (None: a framing view / the app's viewport),
+    noise_threshold and min_samples (adaptive sampling; 0 = off / automatic), time_limit (seconds; 0 = none) and
+    clamp_direct, clamp_indirect (the most light one sample adds; 0 = no cap).
 
     [group: render; reads only]
     """

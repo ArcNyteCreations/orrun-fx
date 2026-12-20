@@ -536,6 +536,7 @@ class SlangRenderer:
             tints[name] = np.concatenate([t, t.mean(1, keepdims=True)], 1).astype(np.float32)
         tab = P.tables()
         assert len(tab) == 134176 + 3072, "principled table layout changed: update principled.slang OFF_*"
+        self.pmats = pm  # (film.py prin_lobes: the Principled lobes the scene's materials use)
         arrays.update(g_mat_albedo=alb, g_mat_pidx=pidx, g_pmats=pm, g_ptab=tab.astype(np.float32),
                       g_sobol=np.asarray(SOBOL_DIRECTIONS, np.uint32), **tints)
         self.stores = stores
@@ -587,7 +588,8 @@ class SlangRenderer:
         self.sun = sun
         t0 = time.perf_counter()
         prog = self._program()
-        self.kernel = dev.create_compute_kernel(prog)
+        # film v2: a film program built for the ray-tracing pipeline only (FilmRenderer._rg) has no compute kernel
+        self.kernel = None if getattr(self, "_rg", None) is not None else dev.create_compute_kernel(prog)
         self.timings["compile_s"] = time.perf_counter() - t0
         # the scene block R: written once here, then bound with one call a dispatch
         self.res = dev.create_shader_object(spy.ReflectionCursor(prog)["R"])

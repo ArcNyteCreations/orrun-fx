@@ -19,3 +19,4 @@ mutants/
 # compiled core build output (native/orrunfx-core)
 native/orrunfx-core/target/
 dist-native/
+experimental/orrun-render/slang-out/

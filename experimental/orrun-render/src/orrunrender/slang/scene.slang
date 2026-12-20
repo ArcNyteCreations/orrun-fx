@@ -12,6 +12,9 @@ import strands;
 // Link-time switches (FilmRenderer.scene_constants exports true for scenes that have them): the driver inlines every
 // call site, so a scene without hair or posed bodies must not carry their ray queries (as field.slang FIELD_RELIEF).
 extern static const bool SCENE_HAIR = false;    // FR8 strands, R.g_hair_tlas
+// Film v2: false = a scene without brick fields or posed bodies (meshes only): their marching and shading code is
+// left out of the program (a smaller kernel; film shading is register-bound)
+extern static const bool SCENE_FIELDS = true;
 extern static const bool SCENE_SHELLS = false;  // FR9 posed bodies, R.g_shell_tlas -> rest world under MASK_SHELL
 
 // FR8: what the next scene_query sees of the hair: -2 none (subsurface walks, guides), -1 all of it, k >= 0 all but
@@ -76,7 +79,7 @@ Hit hit_none(float tmax)
 Hit scene_query(float3 o, float3 d, float t_min, float tmax, int shadow)
 {
     Hit h = hit_none(tmax);
-    bool heroes = R.g_n_hero > 0;
+    bool heroes = SCENE_FIELDS && R.g_n_hero > 0;
     HeroSpans hs;
     hs.n = 0;
     if (heroes) hs = hero_spans(o, d, t_min, tmax);
@@ -165,7 +168,7 @@ Hit scene_query(float3 o, float3 d, float t_min, float tmax, int shadow)
                     }
                     continue;
                 }
-                if (task > 0 && inst != hh) continue;
+                if (!SCENE_FIELDS || (task > 0 && inst != hh)) continue;
                 int bb;
                 float ai = task == 0 ? inst_tmin(inst, a) : a;  // FR8: a fine store's own surface starts closer
                 float3 co = q.CandidateObjectRayOrigin();
@@ -211,7 +214,7 @@ Hit scene_query(float3 o, float3 d, float t_min, float tmax, int shadow)
             h.prim = best_tri;
             h.normal = tri_normal(best_tri);
         }
-        else if (q.CommittedStatus() == COMMITTED_PROCEDURAL_PRIMITIVE_HIT && best_b >= 0 && best_t < fh.t)
+        else if (SCENE_FIELDS && q.CommittedStatus() == COMMITTED_PROCEDURAL_PRIMITIVE_HIT && best_b >= 0 && best_t < fh.t)
         {
             FieldHit r = field_miss(best_t);
             r.t = best_t;
@@ -233,7 +236,7 @@ Hit scene_query(float3 o, float3 d, float t_min, float tmax, int shadow)
             else fh = sf;
         }
     }
-    if (shadow == 0 && fh.inst >= 0) h = hit_from_field(fh);
+    if (SCENE_FIELDS && shadow == 0 && fh.inst >= 0) h = hit_from_field(fh);
     // FR8: strands (hair as round-cone pieces, their own TLAS); only entering hits count
     if (SCENE_HAIR && g_hair_skip >= -1 && R.g_n_pieces > 0)
     {

@@ -709,3 +709,82 @@ def test_film_absorbing_solid_follows_beer_lambert():
     assert np.allclose(img, np.exp([-2.0, -0.5, 0.0]), rtol=0.03), img
     spec = FilmRenderer(s, "vulkan", spectral=True).render(64, seed=1)[4:12, 4:12].reshape(-1, 3).mean(0)
     assert spec[0] < 0.5 * spec[1] < 0.5 * spec[2], spec  # spectral too: red goes first, blue stays
+
+
+def _film_variant(scene, spp=4, **attrs):
+    from orrunrender.slang import FilmRenderer
+
+    with type("Variant", (FilmRenderer,), attrs)(scene, "vulkan") as r:
+        return r.render(spp, seed=3)
+
+
+def test_film_ray_tracing_pipeline_and_walk_loop_keep_the_picture():
+    """Film v2: the kernel through the ray-tracing pipeline (film_rt) and the subsurface walk's tight step loop
+    change how the GPU runs it, not the numbers: same picture as the compute kernel stepping the walk one state at
+    a time, on a subsurface skin ball."""
+    from orrunrender.bench import scenes as S
+    from orrunrender.skin import PRESETS
+
+    s = _sky(16)
+    s.unit_scale = 0.01
+    s.add_field("ball", S.field_sphere((0, 0, 0), 0.7, 0.7 / 12),
+                s.add_material(albedo=(0.8, 0.6, 0.5), skin=PRESETS["fair"]))
+    rt = _film_variant(s, film_rt=1, walk_loop=True)
+    old = _film_variant(s, film_rt=0, walk_loop=False)
+    assert float(rt.mean()) > 0.05
+    assert np.array_equal(rt, old)
+
+
+def test_film_clamping_limits_light_per_sample():
+    """Render settings' clamping (Cycles' Light Paths > Clamping): an indirect limit lowers a lit Cornell box's
+    bounce light, a direct limit its first-hit light too, and limits above every sample change nothing."""
+    from orrunrender.bench import scenes as S
+
+    sc = S.cornell(16, 16, 4)
+    free = _film_variant(sc)
+    assert np.array_equal(free, _film_variant(sc, clamp_direct=1.0e9, clamp_indirect=1.0e9))
+    ind = _film_variant(sc, clamp_indirect=0.02)
+    both = _film_variant(sc, clamp_direct=0.02, clamp_indirect=0.02)
+    assert float(both.mean()) < float(ind.mean()) < float(free.mean())
+
+
+def test_film_adaptive_sampling_stops_clean_pixels():
+    """Render settings' adaptive sampling (Cycles' Noise Threshold / Min Samples): clean pixels stop early, every
+    pixel keeps at least min samples, the picture stays the plain render's within noise, and a threshold nothing
+    meets gives the plain render (same samples; sums in other chunks)."""
+    from orrunrender.bench import scenes as S
+    from orrunrender.slang import FilmRenderer
+
+    sc = S.cornell(16, 16, 4)
+    plain = _film_variant(sc, spp=32)
+    same = _film_variant(sc, spp=32, adaptive_threshold=1.0e-9, adaptive_min_samples=8)
+    assert np.allclose(same, plain, rtol=1e-5, atol=1e-7)  # sums in other chunks
+    attrs = {"adaptive_threshold": 0.2, "adaptive_min_samples": 8, "adaptive_step": 4}
+    with type("Variant", (FilmRenderer,), attrs)(sc, "vulkan") as r:
+        img = r.render(32, seed=3)
+        n = r.sample_counts()
+    assert n.min() >= 8 and n.max() == 32 and n.mean() < 31.0, (n.min(), n.mean())
+    assert np.isfinite(img).all()
+    assert abs(float(img.mean()) - float(plain.mean())) < 0.05 * float(plain.mean())
+
+
+@pytest.mark.parametrize("case", ["finger", "lamps"])
+def test_film_v2_sampling_is_unbiased(case):
+    """Film v2's default sampling (LAMB_NEE=2 light samples at diffuse/walk-exit vertices, MIS by count; throughput
+    roulette in skin walks; lamp triangles sampled by solid angle) converges to the Warp-era sampling's picture."""
+    from orrunrender.bench import scenes as S
+    from orrunrender.bench.slang_scenes import posed_finger
+    from orrunrender.slang import FilmRenderer
+
+    sc = posed_finger(32, 32, cell=1e-3, glossy=False)[0] if case == "finger" else S.lamps(32, 32, 4)
+    out = []
+    for v2 in (False, True):
+        cls = type("Film", (FilmRenderer,), {"lamb_nee": 2 if v2 else 1, "walk_thr_rr": 24 if v2 else 0,
+                                             "light_spherical": v2})  # programs build in __init__
+        with cls(sc, "vulkan") as r:
+            out.append(r.render(128, seed=11 + v2).astype(np.float64))
+    a, b = out
+    assert abs(a.mean() - b.mean()) < 0.01 * a.mean()
+    # 4x4 blocks: no region biased beyond the noise
+    blk = lambda x: x.reshape(8, 4, 8, 4, -1).mean((1, 3))
+    assert float(np.abs(blk(a) - blk(b)).mean()) < 0.03 * a.mean()
