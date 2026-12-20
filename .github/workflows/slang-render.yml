@@ -17,7 +17,9 @@ on:
       - experimental/orrun-render/src/orrunrender/bench/ntc_bench.py  # the neural texture tier's gate store
       - .github/workflows/slang-render.yml
   schedule:
-    - cron: "0 2 * * 0"  # weekly, Sundays 02:00 UTC: FR7 regression check on Obelisk (only=fr7; not an rc.1 blocker since Dec 18)
+    # FR7 weekly regression check (Sundays 02:00 UTC, Obelisk, only=fr7; not an rc.1 blocker since Dec 18) is OFF:
+    # owner, Dec 20: no GPU renders with the current film renderer until film v2 lands. Put the next line back then.
+    # - cron: "0 2 * * 0"
     - cron: "0 11 * * *"  # nightly, 11:00 UTC (03:00 on the PC): the default sections on main's head, on Obelisk
   workflow_dispatch:
     inputs:
