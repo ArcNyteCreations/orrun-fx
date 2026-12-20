@@ -30,6 +30,10 @@ open (530 paint worker crash etc.).
 5. windows-app: the self-test report splits `first_sample_s` (compile + one sample) from the rest; the lavapipe
    step gets its own 60-min limit and the job 100 min (cost stated in the workflow). The slow first CPU picture is
    a product problem for PCs with no GPU and is reported to the owner as its own item, not fixed here.
+7. Owner 2026-12-20 00:10 UTC: main's GPU checks run nightly, not after every merge (they take the PC's screen
+   and hold Obelisk for hours): gpu-tests loses its push trigger (its 09:00 UTC schedule runs every test),
+   slang-render gets a nightly 11:00 UTC run of its default sections (the Sunday FR7 run stays), vk-viewport a
+   nightly 12:00 UTC run. PR runs with the gpu label and hand dispatches are unchanged.
 6. vk-viewport gate reports what is on top of the start screen (`on_top_instead`); fix the cause in this PR.
 
 ## Out of scope
