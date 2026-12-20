@@ -39,7 +39,8 @@ def ray_probe(scene, rounds: int = 8, reps: int = 4) -> dict:
     import numpy as np  # noqa: PLC0415
     import slangpy as spy  # noqa: PLC0415
 
-    from orrunrender.slang.film import BUF, DISPATCH_W, FilmRenderer  # noqa: PLC0415
+    from orrunrender.slang.film import FilmRenderer  # noqa: PLC0415
+    from orrunrender.slang.renderer import BUF, DISPATCH_W  # noqa: PLC0415
 
     r = FilmRenderer(scene)
     k = r.dev.create_compute_kernel(r.link([r.dev.load_module("wave_probe.slang")], ["probe_main"]))
