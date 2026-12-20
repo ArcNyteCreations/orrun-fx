@@ -943,6 +943,7 @@ class ViewportControls:
                 self.on_add(at)
             return
         name = pick(self.scene, self.snapshot, o, d, self.hidden)
+        self._keep_anchor(name, o, d)
         if self.tool == "select" and self.on_pick_node is not None:
             from .picking import object_boxes, pick_shape, ray_obb
 
@@ -1303,6 +1304,42 @@ class ViewportControls:
             return None
         x0, w, _ = self.views()[0]
         return screen_rect(self.camera, pts, w, max(1, cast(QWidget, self).height()), x0)
+
+    def _keep_anchor(self, name, o, d) -> None:
+        """Remember where the click met the object (bible v3: the edit box's x-ray leader starts there), as an
+        offset from the middle of its box so it rides along when the object moves."""
+        self._anchor = None
+        if name is None:
+            return
+        pts = self.object_corners(name)
+        if pts is None:
+            return
+        from .picking import object_boxes, ray_obb
+
+        t = next((ray_obb(o, d, c, R, h) for n, c, R, h in object_boxes(self.scene, self.snapshot, self.hidden)
+                  if n == name), None)
+        if t is None or not np.isfinite(t):
+            return
+        hit = np.asarray(o, float) + float(t) * np.asarray(d, float)
+        self._anchor = (name, hit - pts.mean(0))
+
+    def object_anchor(self, name: str):
+        """The anchor ring's spot on screen (QPointF): the clicked surface point, else the middle of the object's
+        box (its pivot stand-in); None when it is not in view."""
+        from PySide6.QtCore import QPointF
+
+        pts = self.object_corners(name)
+        if pts is None:
+            return None
+        at = pts.mean(0)
+        held = getattr(self, "_anchor", None)
+        if held is not None and held[0] == name:
+            at = at + held[1]
+        x0, w, _ = self.views()[0]
+        xy, z = self.camera.project(np.asarray([at], float), max(1, w), max(1, cast(QWidget, self).height()))
+        if len(z) == 0 or z[0] <= 0.01 or not np.isfinite(xy).all():
+            return None
+        return QPointF(x0 + float(xy[0][0]), float(xy[0][1]))
 
     def frame_object(self, name: str) -> bool:
         """Frame one object (the edit box's Frame); False when it has no shape in this frame."""

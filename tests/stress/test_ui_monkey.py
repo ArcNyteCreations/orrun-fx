@@ -1820,6 +1820,18 @@ def check_consistent(w):
     assert sorted(n for n in shown if n) == sorted(names), "outliner out of step with the scene"
     assert w.selected is None or w.selected in names, f"selection {w.selected!r} points at nothing"
     assert w.viewport.hidden <= set(names)
+    L = getattr(w, "sel_layer", None)  # bible v3 section 4: the edit box never covers its object
+    if L is not None and L.box.isVisible() and L.placement is not None and L.placement.side not in ("park", "user"):
+        from PySide6.QtCore import QRectF
+
+        from orrunfx.app.stage.selection import GAP, marked, target_rect
+
+        L.sync()
+        rects = [r for r in (L.rect_of(n) for n in L.names) if r is not None]
+        t = target_rect(rects)
+        if t is not None and L.placement.side not in ("park", "user"):
+            keep = marked(t).adjusted(-GAP + 1, -GAP + 1, GAP - 1, GAP - 1)
+            assert not QRectF(L.box.geometry()).intersects(keep), "edit box covers its object"
     for d in docks(w):  # every panel still belongs to the window, whatever was done to it
         owner = d.parent()
         while owner is not None and owner is not w:  # floating tab groups sit in a Qt group window

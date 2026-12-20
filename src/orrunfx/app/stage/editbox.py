@@ -34,6 +34,7 @@ from .selection import (
     marked,
     place_box,
     target_rect,
+    xray_leader,
 )
 
 BOX_W = 272  # the edit box's width: a label and three fields side by side, all at least 32 px tall
@@ -590,6 +591,11 @@ class StageSelection(QObject):
         f = getattr(self.viewport, "object_rect", None)
         return f(name) if f is not None else None
 
+    def ring_of(self, name: str) -> QPointF | None:
+        """The anchor ring's spot: the clicked surface point (or the pivot) as this frame shows it."""
+        f = getattr(self.viewport, "object_anchor", None)
+        return f(name) if f is not None else None
+
     def _dragged(self, pos: QPoint) -> None:
         if not self.names:
             return
@@ -603,7 +609,9 @@ class StageSelection(QObject):
         user = self.user_pos.get(",".join(self.names))
         if user is not None:
             r = QRect(user, self.box.size())
-            return Placement(r, "user", _near_side(QRectF(r), target))
+            keep = marked(target).adjusted(-GAP + 1, -GAP + 1, GAP - 1, GAP - 1) if target is not None else None
+            if keep is None or not QRectF(r).intersects(keep):  # where the user put it, until it would cover the object
+                return Placement(r, "user", _near_side(QRectF(r), target))
         return place_box(target, self.box.size(), free, blocked)
 
     def sync(self) -> None:
@@ -628,7 +636,9 @@ class StageSelection(QObject):
             if self.box.pos() != pl.rect.topLeft():
                 self.box.move(pl.rect.topLeft())
             self.box.show()
-            line = leader(self.box.anchor(), target, QRectF(self.box.geometry()))
+            ring = self.ring_of(self.names[0]) if len(self.names) == 1 else None
+            panels = [QRectF(r) for r in self.stage.slots().values()]
+            line = xray_leader(ring, target, QRectF(self.box.geometry()), self.box.anchor(), panels)
         else:
             self.placement = None
             self.box.hide()
