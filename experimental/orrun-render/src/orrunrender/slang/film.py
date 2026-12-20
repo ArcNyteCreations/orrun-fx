@@ -811,7 +811,10 @@ class FilmRenderer(SlangRenderer):
     # walk_rr_start steps goes on with probability walk_rr_keep a step (its weight divided by it: the expected picture
     # is unchanged, only noise) and stops at walk_max_steps (a walk that far: ~1e-3 of those past the start). On where
     # slicing is (Windows); elsewhere the walks are as before (256 steps, no roulette: the frozen Warp references).
-    walk_guard = os.environ.get("ORRUNRENDER_WALK_GUARD", "1" if os.name == "nt" else "0") == "1"
+    # Film v2: off everywhere by default. The guard's cap (96 steps) biases skin a little and its roulette adds noise
+    # (gate run 50619653678: the head's error a sample 4.7x Cycles' with it); with the kernel ~5x faster the deepest
+    # walks cost well under the Windows timeout (ORRUNRENDER_WALK_GUARD=1 turns it back on).
+    walk_guard = os.environ.get("ORRUNRENDER_WALK_GUARD", "0") == "1"
     walk_rr_start, walk_rr_keep, walk_max_steps = 32, 0.9, 96
 
     def sss_constants(self):
