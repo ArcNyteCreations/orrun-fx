@@ -955,6 +955,8 @@ class FilmRenderer(SlangRenderer):
         return (err < self.adaptive_threshold).reshape(h, w)
 
     def _render_adaptive(self, spp: int, seed: int, chunk: int) -> None:
+        if self.film_stats:  # FILM_STATS writes its counts into g_half, the odd-sample half adaptive sampling reads
+            raise ValueError("film_stats (profiling) and adaptive sampling share g_half: use one at a time")
         h, w = self.height, self.width
         npix = h * w
         done = 0
@@ -1042,7 +1044,9 @@ class FilmRenderer(SlangRenderer):
                 self._bind(spy.ShaderCursor(so), frame)
                 pe.dispatch(rows)
 
-        self._slice = self._sliced("film", spp, chunk, record, abort=self.abort, npix=active or None)
+        tile_k = self._sliced("film", spp, chunk, record, abort=self.abort, npix=active or None)
+        if not active:
+            self._slice = tile_k
 
     def _sliced(self, key: str, spp: int, chunk: int, record, after_pass=None, abort=None,
                 npix: int | None = None) -> tuple[int, int]:
@@ -1116,7 +1120,7 @@ class FilmRenderer(SlangRenderer):
                 after_pass(done - n, n)
         while queued:
             retire()
-        if timed:
+        if timed and npix == self.width * self.height:  # a pass over fewer (adaptive) pixels: keep the frame's
             learnt[key] = (tile, k)
         return tile, k
 

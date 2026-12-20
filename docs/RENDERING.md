@@ -14,7 +14,8 @@ needed for a final; it keeps compositing (it reads our multilayer EXRs) and Cycl
 - **Sampling and clamping** (Render Settings, scene format 16), as Cycles' panels: *Noise threshold* turns on adaptive
   sampling (a pixel stops once its error estimate, Cycles' formula, is under it; 0.01 is Cycles' default; off by
   default), *Min samples* (0 = automatic, 16 / threshold^0.3), *Time limit* (seconds a frame; stops early) and
-  *Clamping* direct / indirect (the most light one sample adds at its first hit / after it; off by default).
+  *Clamping* direct / indirect (the most light one light contribution adds at the first hit / after it, each light
+  sample and each emitter hit clamped on its own rather than Cycles' whole sample; off by default).
 - **Motion blur** (Render Settings, scene format 14; plan `docs/plans/motion-blur-ocio.md`). Off by default; the
   shutter is in frames, centred on the frame (0.5 = a 180 degree shutter). Each light sample is taken at its own
   moment in the shutter (the pbrt-v4 / Cycles model), from three keys per thing that moves: the frame before, the
