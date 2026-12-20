@@ -90,24 +90,21 @@ def main() -> int:
         nosave = dict(off, wave_nosave=True)
         timers = dict(off, kernel_timers=True)
         cases = {"v1": (base, {"v1": True}),
+                 "v1_rt": (base, {"v1": True, "film_rt": 1}),
+                 "v1_ser": (base, {"v1": True, "film_rt": 2}),
                  "v2_walk": (base, dict(off, walk_kernel=True)),
-                 "v2_walk_t": (base, dict(timers, walk_kernel=True)),
-                 "v2_walk_shadow_t": (base, dict(timers, walk_kernel=True, shadow_kernel=True)),
-                 "v2_all_t": (base, {"kernel_timers": True}),
                  "v1_again": (base, {"v1": True})}
         s = G.make_scene(name)
         for m in s.materials:
             m.subsurface = 0.0
         cases["v1_no_sss"] = (s, {"v1": True})
-        sp = G.make_scene(name)  # Lambert skin (no Principled closures): what the Principled shading costs
-        for m in sp.materials:
-            m.bsdf = None
-        cases["v1_no_prin"] = (sp, {"v1": True})
-        cases["v2_walk_no_prin_t"] = (sp, dict(timers, walk_kernel=True))
-        cases["v2_wave_only_no_sss_t"] = (s, timers)
-        cases["v2_all_no_sss_t"] = (s, {"kernel_timers": True})
+        cases["v1_ser_no_sss"] = (s, {"v1": True, "film_rt": 2})
         for k, (sc, attrs) in cases.items():
-            row = {"scene": name, "case": k, **timed(sc, **attrs)}
+            try:
+                timed_row = timed(sc, **attrs)
+            except Exception as e:  # noqa: BLE001 (a variant the GPU or driver refuses: report it, keep going)
+                timed_row = {"error": repr(e)[:300]}
+            row = {"scene": name, "case": k, **timed_row}
             print("PROFILE " + json.dumps(row), flush=True)
             rows.append(row)
     return 0

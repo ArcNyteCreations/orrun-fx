@@ -722,6 +722,9 @@ typedef int PT_alive;
 // M1b: slots whose path is in a subsurface walk go to film_walk, a lean kernel of walk steps alone (coherent,
 // light on registers), through this list; g_wave[5 + parity] counts it
 uniform RWStructuredBuffer<int> g_walk;
+#ifndef FILM_SER
+#define FILM_SER 0
+#endif
 #ifndef WAVE_NOSAVE
 #define WAVE_NOSAVE 0  // A/B only: keep no path between dispatches (valid only when every path ends in one)
 #endif
@@ -2179,6 +2182,19 @@ void film_trace(uint3 tid: SV_DispatchThreadID)
 [numthreads(64, 1, 1)]
 void film_v1(uint3 tid: SV_DispatchThreadID)
 {
+    film_v1_body(tid);
+}
+
+// The same film kernel as a ray-generation shader (RT pipeline): film v2's test of the GPU's own scheduling, with
+// Shader Execution Reordering (FILM_SER) regrouping threads by path state before every step
+[shader("raygeneration")]
+void film_rg()
+{
+    film_v1_body(DispatchRaysIndex());
+}
+
+void film_v1_body(uint3 tid)
+{
     FilmFrame fr = g_film;
     int width = fr.width;
     int height = fr.height;
@@ -2309,6 +2325,9 @@ void film_v1(uint3 tid: SV_DispatchThreadID)
         bool alive = true;
         for (int it = 0; alive && it < (fr.max_bounces + 2) * (SSS_MAX_STEPS + 8); it++)
         {
+#if FILM_SER
+            ReorderThread(uint(st), 3);  // threads in the same path state run together
+#endif
             Hit q = hit_none(rtmax);
             if (trace)
             {

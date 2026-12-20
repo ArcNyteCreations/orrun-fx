@@ -769,6 +769,15 @@ class FilmRenderer(SlangRenderer):
         self._trace_kernel = self.dev.create_compute_kernel(self.link([mod], ["film_trace"])) \
             if self.trace_kernel else None
         self._v1_kernel = self.dev.create_compute_kernel(self.link([mod], ["film_v1"])) if self.v1 else None
+        self._rg = None
+        if self.v1 and self.film_rt:  # the v1 kernel as a ray-generation shader (2: with Shader Execution Reordering)
+            rmod = self.dev.load_module_from_source(name + f"_rg{self.film_rt}",
+                                                    src + f"#define FILM_SER {int(self.film_rt == 2)}\n"
+                                                    + '#include "film.slang"\n')
+            rprog = self.link([rmod], ["film_rg"])
+            pipe = self.dev.create_ray_tracing_pipeline(program=rprog, hit_groups=[], max_recursion=1,
+                                                        max_ray_payload_size=16)
+            self._rg = (pipe, self.dev.create_shader_table(program=rprog, ray_gen_entry_points=["film_rg"]))
         return prog
 
     # -- link-time switches: scene.slang's SCENE_HAIR / SCENE_SHELLS for every program over the film scene -----------
@@ -840,6 +849,7 @@ class FilmRenderer(SlangRenderer):
     def encode(self, enc, spp: int, seed: int, chunk: int = 16, sample0: int | None = None) -> int:
         raise NotImplementedError("film mode renders in waves (render()); it can't be recorded ahead")
 
+    film_rt = int(os.environ.get("ORRUNRENDER_FILM_RT", "0"))  # v1 as raygen: 1 RT pipeline, 2 + SER (film v2 test)
     v1 = os.environ.get("ORRUNRENDER_FILM_V1", "0") == "1"  # the v1 kernel (A/B timing against v2)
     wave_nosave = os.environ.get("ORRUNRENDER_WAVE_NOSAVE", "0") == "1"  # A/B only: paths never kept between dispatches
     slice_s = float(os.environ.get("ORRUNRENDER_SLICE_MS", "500" if os.name == "nt" else "4000")) / 1000.0
@@ -876,10 +886,16 @@ class FilmRenderer(SlangRenderer):
                 enc = self.dev.create_command_encoder()
                 if any(q0 < p0 + m and p0 < q0 + qm for _, q0, qm in queued):  # pixels still being written
                     enc.global_barrier()
-                with enc.begin_compute_pass() as pe:
-                    so = pe.bind_pipeline(self._v1_kernel.pipeline)
-                    self._bind(spy.ShaderCursor(so), frame)
-                    pe.dispatch([DISPATCH_W, (m + DISPATCH_W - 1) // DISPATCH_W, 1])
+                if self._rg is not None:
+                    with enc.begin_ray_tracing_pass() as pe:
+                        so = pe.bind_pipeline(*self._rg)
+                        self._bind(spy.ShaderCursor(so), frame)
+                        pe.dispatch_rays(0, [DISPATCH_W, (m + DISPATCH_W - 1) // DISPATCH_W, 1])
+                else:
+                    with enc.begin_compute_pass() as pe:
+                        so = pe.bind_pipeline(self._v1_kernel.pipeline)
+                        self._bind(spy.ShaderCursor(so), frame)
+                        pe.dispatch([DISPATCH_W, (m + DISPATCH_W - 1) // DISPATCH_W, 1])
                 if not queued:
                     last = time.perf_counter()
                 queued.append((self.dev.submit_command_buffer(enc.finish()), p0, m))
