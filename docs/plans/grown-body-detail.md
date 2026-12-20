@@ -55,3 +55,28 @@ Pose-dependent wrinkles (P4), pores (the skin model has them), the friend's scan
   thin low-density shells) and check against a lean subject before trusting numbers. Posterior depths
   (C7, sacrum) are squashed by the table in supine CT: use anterior and lateral landmarks.
 - Then: fit depth vs sex and fat, place Z-Anatomy bones at those depths, grow the detail layers.
+
+## Status 2026-12-20 05:12 UTC (bone layer, round 3)
+
+- CT tool fixed. The "too deep" first subject was not blankets: s0321 is a heavy woman (waist 108 cm) whose scan
+  starts mid-sternum, so the "sternal notch" was a cut bone end. Landmarks on bones cut by the scan's top or bottom
+  are now dropped; HU is smoothed before thresholds (CT noise); waist tape girth at L3 (convex hull) added as the
+  build measure; pubic symphysis, back of rib 8 and L3 spinous added (back ones are lower bounds: supine).
+- 20 CTs measured; `tools/grown_body/bone_relief/ct_depth_fit.json` = depth vs waist girth (Theil-Sen, 9-17
+  subjects per landmark; readings under 3 mm, 5 mm on the back, dropped as arm or table contact; floor = slimmest
+  valid reading). E.g. clavicle 6.9 mm flat; sternal notch 8.6 -> 13.8 mm and ASIS 3.7 -> 20 mm from 80 to 100 cm.
+- `build_bone_surfaces.py`: all 195 skin-relevant Z-Anatomy bone meshes (real surfaces, 1.5 mm), retargeted with
+  build_body's map, stored per MHR joint, carried by the member's grown skeleton (3 MB; not yet in data/).
+- `bone_relief/fit_bones.py`: bone groups (ribcage with height taper, pelvis, lumbar, clavicles, scapulae, limb
+  bones) moved/scaled/rotated so landmarks sit at the CT depth for the member's waist and nothing pokes out
+  (left fitted, right mirrored, midline groups stay on the midline). Default woman: all landmarks within ~1 mm.
+- `bone_relief/relief.py`: skin relief = soft-min distance to the bone surface, low-passed by the tissue over it
+  (sigma 0.7 x depth), minus its 2 cm trend, fading out where bone lies deeper than 14 mm, capped at 3 mm.
+- Views (/mnt/project-files/orrun-fx/characters/grown/p3/detail/): clavicles, sternal notch, scapulae, C7, knees
+  read; heavy woman shows almost nothing (right).
+- Open: back and belly need the MUSCLE layer (erector groove, rectus, lats): bone alone gives a bony back and
+  rib ridges that read as abs on the average man. Band-pass leaves faint halos on the woman's back. Patella reads as
+  a plate. Head and hands left out on purpose (face phase; no hand work). Pelvis fit hits its 25 mm travel limit on
+  the men (skeleton places the pelvis high). The slimmest random man (waist 68 cm) has skin inside his own
+  lumbar spine: tissue layer shrinks skin through bone at extreme sliders (fix in the tissue layer).
+- Not yet in the product: the relief is not wired into the skin field (next: a distance wrapper like SexDistance).

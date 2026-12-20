@@ -42,8 +42,10 @@ def main(assets: str, anchors: str, out: str) -> None:
     data["anchor_woman"], data["anchor_man"] = (v.astype(np.float32) for v in a["anchors"])
     data["reg_woman"], data["reg_man"] = (v.astype(np.float32) for v in a["reg"])
     data["reg_keys"] = a["reg_keys"]
-    data["license"] = np.array("MHR, Copyright (c) Meta Platforms, Inc. and affiliates, Apache License 2.0, "
-                               "https://github.com/facebookresearch/MHR")
+    data["license"] = np.array(
+        "MHR, Copyright (c) Meta Platforms, Inc. and affiliates, Apache License 2.0, "
+        "https://github.com/facebookresearch/MHR"
+    )
     np.savez_compressed(out, **data)
     print({k: v.shape for k, v in data.items()})
 

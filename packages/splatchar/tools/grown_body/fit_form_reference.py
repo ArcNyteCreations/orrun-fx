@@ -24,9 +24,25 @@ from splatchar.mhr import MHRModel
 
 BOUND = 2.5  # identity coefficients stay inside the scan space's spread
 BODY = 20  # MHR's first 20 identity components shape the body; 20-39 the head and face, 40-44 the hands
-ARMS_LEGS = ("root_tx", "root_ty", "root_tz", "l_uparm_ry", "r_uparm_ry", "l_uparm_rz", "r_uparm_rz",
-             "l_uparm_twist", "r_uparm_twist", "l_elbow_bend", "r_elbow_bend", "l_upleg_ry", "r_upleg_ry",
-             "l_upleg_rz", "r_upleg_rz", "l_clavicle_rz", "r_clavicle_rz")
+ARMS_LEGS = (
+    "root_tx",
+    "root_ty",
+    "root_tz",
+    "l_uparm_ry",
+    "r_uparm_ry",
+    "l_uparm_rz",
+    "r_uparm_rz",
+    "l_uparm_twist",
+    "r_uparm_twist",
+    "l_elbow_bend",
+    "r_elbow_bend",
+    "l_upleg_ry",
+    "r_upleg_ry",
+    "l_upleg_rz",
+    "r_upleg_rz",
+    "l_clavicle_rz",
+    "r_clavicle_rz",
+)
 
 
 def reference(path: str):
@@ -51,8 +67,9 @@ def fit(assets: str, ref: str) -> np.ndarray:
     names, joints = m.parameter_names, m.joint_names
     at, surf = reference(ref)
     sample = surf[np.random.default_rng(0).choice(len(surf), min(6000, len(surf)), replace=False)]
-    hand_j = [i for i, j in enumerate(joints) if any(k in j for k in ("thumb", "index", "middle", "ring",
-                                                                        "pinky", "wrist"))]
+    hand_j = [
+        i for i, j in enumerate(joints) if any(k in j for k in ("thumb", "index", "middle", "ring", "pinky", "wrist"))
+    ]
     hand = (m.skin_weights * np.isin(m.skin_indices, hand_j)).sum(1) > 0.5
     w = np.where(hand, 0.3, 1.0)
     sel = np.array([names.index(k) for k in ARMS_LEGS])
@@ -75,8 +92,14 @@ def fit(assets: str, ref: str) -> np.ndarray:
         p[sel] = z
         st = m.skeleton_state(p)
         v = m.skin(st, rest0)
-        return np.r_[st[jl, :3] - tgt["l_wrist"], st[jr, :3] - tgt["r_wrist"], (st[jal, :3] - anl)[[0, 2]],
-                     (st[jar, :3] - anr)[[0, 2]], v[:, 1].max() - top, 0.3 * z[3:]]
+        return np.r_[
+            st[jl, :3] - tgt["l_wrist"],
+            st[jr, :3] - tgt["r_wrist"],
+            (st[jal, :3] - anl)[[0, 2]],
+            (st[jar, :3] - anr)[[0, 2]],
+            v[:, 1].max() - top,
+            0.3 * z[3:],
+        ]
 
     mp[sel] = least_squares(landmarks, mp[sel], max_nfev=200).x
     pose0 = mp.copy()
@@ -85,18 +108,20 @@ def fit(assets: str, ref: str) -> np.ndarray:
     def residual(z, idv_on):
         p = pose0.copy()
         p[sel] = z[: len(sel)]
-        c = np.r_[z[len(sel):], np.zeros(45 - BODY)] if idv_on else np.zeros(45)
+        c = np.r_[z[len(sel) :], np.zeros(45 - BODY)] if idv_on else np.zeros(45)
         v = m.posed_vertices(c, p)
         d, _ = cKDTree(v).query(sample)
         return np.r_[at(v) * w, 0.5 * d, (p - pose0)[sel][3:], 0.5 * c]
 
-    z = least_squares(lambda z: residual(z, False), pose0[sel], loss="soft_l1", max_nfev=40, x_scale="jac",
-                      diff_step=1e-3).x
+    z = least_squares(
+        lambda z: residual(z, False), pose0[sel], loss="soft_l1", max_nfev=40, x_scale="jac", diff_step=1e-3
+    ).x
     lb = np.r_[np.full(len(sel), -np.inf), np.full(BODY, -BOUND)]
     z0 = np.r_[z, np.zeros(BODY)]
-    z = least_squares(lambda z: residual(z, True), z0, bounds=(lb, -lb), loss="soft_l1", max_nfev=60,
-                      x_scale="jac", diff_step=1e-3).x
-    c = np.r_[z[len(sel):], np.zeros(45 - BODY)]
+    z = least_squares(
+        lambda z: residual(z, True), z0, bounds=(lb, -lb), loss="soft_l1", max_nfev=60, x_scale="jac", diff_step=1e-3
+    ).x
+    c = np.r_[z[len(sel) :], np.zeros(45 - BODY)]
     v = m.posed_vertices(c, _put(pose0, sel, z[: len(sel)]))
     print(f"rms gap {np.sqrt(np.mean(at(v)[~hand] ** 2)) * 10:.1f} mm", file=sys.stderr)
     return c

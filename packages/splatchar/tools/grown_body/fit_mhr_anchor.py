@@ -33,17 +33,47 @@ from splatchar.package import Body
 
 # ANSUR II means and SDs (m) of the extra breadths and depths, per sex (0 woman, 1 man).
 EXTRA = {
-    0.0: {"hipbreadth": (0.3538, 0.0267), "buttockdepth": (0.2329, 0.0243), "waistbreadth": (0.2999, 0.033),
-          "volume": (0.0678, 0.002)},
-    1.0: {"hipbreadth": (0.3457, 0.0242), "buttockdepth": (0.2458, 0.0265), "waistbreadth": (0.3264, 0.0347),
-          "bust": (-0.005, 0.01)},
+    0.0: {
+        "hipbreadth": (0.3538, 0.0267),
+        "buttockdepth": (0.2329, 0.0243),
+        "waistbreadth": (0.2999, 0.033),
+        "volume": (0.0678, 0.002),
+    },
+    1.0: {
+        "hipbreadth": (0.3457, 0.0242),
+        "buttockdepth": (0.2458, 0.0265),
+        "waistbreadth": (0.3264, 0.0347),
+        "bust": (-0.005, 0.01),
+    },
 }
 SETUP = {0.0: (45, 1.5), 1.0: (20, 0.3)}  # components used, prior weight
 # The female reference's identity (fit_form_reference.py on a private sculpt by the owner's friend, used with his
 # written permission for building the creator; his meshes are never shipped or exported, only these numbers).
-FORM_WOMAN = np.array([
-    -2.0467, 0.9227, 0.7380, -1.9732, -2.5000, -2.5000, -0.0079, 2.0834, -2.5000, 2.5000, -0.4810, 2.5000, 2.5000,
-    -2.5000, -2.2080, 1.3059, 0.7159, 2.5000, 2.5000, -2.5000, *[0.0] * 25])  # body only: face and hands at the mean
+FORM_WOMAN = np.array(
+    [
+        -2.0467,
+        0.9227,
+        0.7380,
+        -1.9732,
+        -2.5000,
+        -2.5000,
+        -0.0079,
+        2.0834,
+        -2.5000,
+        2.5000,
+        -0.4810,
+        2.5000,
+        2.5000,
+        -2.5000,
+        -2.2080,
+        1.3059,
+        0.7159,
+        2.5000,
+        2.5000,
+        -2.5000,
+        *[0.0] * 25,
+    ]
+)  # body only: face and hands at the mean
 PRIOR_CENTRE = {0.0: FORM_WOMAN, 1.0: np.zeros(45)}
 UP = np.array([0.0, 0.0, 1.0])
 
@@ -73,8 +103,10 @@ def _measures(sk, J, st: float, sex: float) -> dict[str, float]:
     p = sk.points
     band = (np.abs(p[:, 0]) > 0.06) & (np.abs(p[:, 0]) < 0.13) & (p[:, 2] > z0 + 0.6 * st) & (p[:, 2] < z0 + 0.8 * st)
     mm["apex_height"] = float((p[band][np.argmin(p[band, 1]), 2] - z0) / st)
-    for key, parts, (wide, deep) in (("buttockheight", ("trunk", "thigh_l", "thigh_r"), ("hipbreadth", "buttockdepth")),
-                                     ("waistheightomphalion", ("trunk",), ("waistbreadth", None))):
+    for key, parts, (wide, deep) in (
+        ("buttockheight", ("trunk", "thigh_l", "thigh_r"), ("hipbreadth", "buttockdepth")),
+        ("waistheightomphalion", ("trunk",), ("waistbreadth", None)),
+    ):
         o = np.array([0.0, y, z0 + T._lvl(sex, key) * st])
         q = T.section(sk, o, UP, parts)
         q = q[np.linalg.norm(q - o, axis=1) <= 0.45]
@@ -108,8 +140,13 @@ def _problem(model: MHRModel, sex: float):
         idv = np.zeros(45)
         idv[: len(c)] = c
         pts = model.to_package_points(model.rest_vertices(idv), model.ground_lift(None))
-        return Body(points=pts, face_counts=ref4.face_counts, face_indices=ref4.face_indices,
-                    joint_indices=ref4.joint_indices, joint_weights=ref4.joint_weights)
+        return Body(
+            points=pts,
+            face_counts=ref4.face_counts,
+            face_indices=ref4.face_indices,
+            joint_indices=ref4.joint_indices,
+            joint_weights=ref4.joint_weights,
+        )
 
     def measured(c):
         sk = T.Skin.from_body(grown_skin(gs, body_at(c)), gs.skeleton.joints)
@@ -126,9 +163,10 @@ def fit(model: MHRModel, sex: float) -> np.ndarray:
     k, residual, _m, (_mean, _sd, names) = _problem(model, sex)
     keys = [*T.GIRTHS, "chestdepth", "chestbreadth", *EXTRA[sex]]
     t = time.time()
-    r = least_squares(residual, np.clip(PRIOR_CENTRE[sex][:k], -2.99, 2.99), diff_step=0.05, max_nfev=80,
-                      bounds=(-3, 3))
-    print(f"sex {sex}: {time.time() - t:.0f} s, worst |z| {np.abs(r.fun[:len(keys)]).max():.2f}", flush=True)
+    r = least_squares(
+        residual, np.clip(PRIOR_CENTRE[sex][:k], -2.99, 2.99), diff_step=0.05, max_nfev=80, bounds=(-3, 3)
+    )
+    print(f"sex {sex}: {time.time() - t:.0f} s, worst |z| {np.abs(r.fun[: len(keys)]).max():.2f}", flush=True)
     out = np.zeros(45)
     out[:k] = r.x
     return out
