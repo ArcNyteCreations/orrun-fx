@@ -90,9 +90,10 @@ def main() -> int:
         cases = {"v1": (base, {"v1": True}),
                  "v2_wave_only": (base, off),
                  "v2_nosave": (base, nosave),
-                 "v2_nosave_steps64": (base, dict(nosave, wave_steps0=64)),
-                 "v2_wave_steps1k": (base, dict(off, wave_steps0=1024)),
-                 "v2_walk": (base, dict(off, walk_kernel=True))}
+                 "v2_walk": (base, dict(off, walk_kernel=True)),
+                 "v2_walk_shadow": (base, dict(off, walk_kernel=True, shadow_kernel=True)),
+                 "v2_all": (base, {}),
+                 "v1_again": (base, {"v1": True})}
         s = G.make_scene(name)
         for m in s.materials:
             m.subsurface = 0.0

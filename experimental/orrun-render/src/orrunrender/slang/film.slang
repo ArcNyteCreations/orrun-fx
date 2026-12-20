@@ -537,141 +537,143 @@ void film_main(uint3 tid: SV_DispatchThreadID)
     int4 rc_bin = g_paths[slot].rc_bin;
     float4 rc_r = g_paths[slot].rc_r;
     float4 rc_t = g_paths[slot].rc_t;
-    uint rng = 0u;
-    int si = 0;
-    float3 d = float3(0.0);
-    float3 o = float3(0.0);
-    float4 lam = float4(0.0);
-    Col beta = Col(0.0);
-    int hero_only = 0;
-    Col pw_d = Col(0.0);
-    Col pw_g = Col(0.0);
-    Col radiance = Col(0.0);
-    float pdf_bsdf = 0.0;
-    float3 n_prev = float3(0.0);
-    float4 vcol = float4(0.0);
-    float4 vk = float4(0.0);
-    int bounce = 0;
-    int st = 0;
-    bool trace = false;
-    float3 ro = float3(0.0);
-    float3 rdir = float3(0.0);
-    float rtmin = 0.0;
-    float rtmax = 0.0;
-    int rshadow = 0;
-    Hit h = (Hit)0;
-    float4 ul = float4(0.0);
-    float4 ub = float4(0.0);
-    float3 x = float3(0.0);
-    float3 xs = float3(0.0);
-    int m = 0;
-    Col albedo = Col(0.0);
-    FieldShade fs = (FieldShade)0;
-    float3 n = float3(0.0);
-    float3 ng = float3(0.0);
-    float3 origin = float3(0.0);
-    float3 n_pick = float3(0.0);
-    int force_sss = 0;
-    Closures cl = (Closures)0;
-    float4 ska = float4(0.0);
-    float3 skb = float3(0.0);
-    float4 epi4 = float4(0.0);
-    int epi_on = 0;
-    float4 erd4 = float4(0.0);
-    float4 etd4 = float4(0.0);
-    float4 wk_sig = float4(0.0);
-    float4 wk_a4 = float4(0.0);
-    int epi_back = 0;
-    WalkState wk = (WalkState)0;
-    int thin_hit = 0;
-    int hair_skip = 0;
-    float eps = 0.0;
-#if FEAT_HAIR
-    HairFrame hf = (HairFrame)0;
-#endif
-    float t_skip = 0.0;
-    int nee_on = 0;
-    int nee_next = 0;
-    Col nee_b = Col(0.0);
-    Col nee_f = Col(0.0);
-    Col nee_le = Col(0.0);
-    float nee_sc = 0.0;
-    int nee_lg = 0;
-    Col nee_pd = Col(0.0);
-    Col nee_pg = Col(0.0);
-    bool alive = false;
-#if !WAVE_NOSAVE
-    if (p_live != 0)
-    {
-        rng = g_paths[slot].rng;
-        si = g_paths[slot].si;
-        d = g_paths[slot].d;
-        o = g_paths[slot].o;
-        lam = g_paths[slot].lam;
-        beta = g_paths[slot].beta;
-        hero_only = g_paths[slot].hero_only;
-        pw_d = g_paths[slot].pw_d;
-        pw_g = g_paths[slot].pw_g;
-        radiance = g_paths[slot].radiance;
-        pdf_bsdf = g_paths[slot].pdf_bsdf;
-        n_prev = g_paths[slot].n_prev;
-        vcol = g_paths[slot].vcol;
-        vk = g_paths[slot].vk;
-        bounce = g_paths[slot].bounce;
-        st = g_paths[slot].st;
-        trace = g_paths[slot].trace != 0;
-        ro = g_paths[slot].ro;
-        rdir = g_paths[slot].rdir;
-        rtmin = g_paths[slot].rtmin;
-        rtmax = g_paths[slot].rtmax;
-        rshadow = g_paths[slot].rshadow;
-        h = g_paths[slot].h;
-        ul = g_paths[slot].ul;
-        ub = g_paths[slot].ub;
-        x = g_paths[slot].x;
-        xs = g_paths[slot].xs;
-        m = g_paths[slot].m;
-        albedo = g_paths[slot].albedo;
-        fs = g_paths[slot].fs;
-        n = g_paths[slot].n;
-        ng = g_paths[slot].ng;
-        origin = g_paths[slot].origin;
-        n_pick = g_paths[slot].n_pick;
-        force_sss = g_paths[slot].force_sss;
-        cl = g_paths[slot].cl;
-        ska = g_paths[slot].ska;
-        skb = g_paths[slot].skb;
-        epi4 = g_paths[slot].epi4;
-        epi_on = g_paths[slot].epi_on;
-        erd4 = g_paths[slot].erd4;
-        etd4 = g_paths[slot].etd4;
-        wk_sig = g_paths[slot].wk_sig;
-        wk_a4 = g_paths[slot].wk_a4;
-        epi_back = g_paths[slot].epi_back;
-        wk = g_paths[slot].wk;
-        thin_hit = g_paths[slot].thin_hit;
-        hair_skip = g_paths[slot].hair_skip;
-        eps = g_paths[slot].eps;
-#if FEAT_HAIR
-        hf = g_paths[slot].hf;
-#endif
-        t_skip = g_paths[slot].t_skip;
-        nee_on = g_paths[slot].nee_on;
-        nee_next = g_paths[slot].nee_next;
-        nee_b = g_paths[slot].nee_b;
-        nee_f = g_paths[slot].nee_f;
-        nee_le = g_paths[slot].nee_le;
-        nee_sc = g_paths[slot].nee_sc;
-        nee_lg = g_paths[slot].nee_lg;
-        nee_pd = g_paths[slot].nee_pd;
-        nee_pg = g_paths[slot].nee_pg;
-        alive = g_paths[slot].alive != 0;
-    }
-#endif
     int budget = fr.wave_steps;
     int4 n_st = int4(0);  // this dispatch's state steps by kind (path, shadow, walk, Lambert), the wave statistics
-    while (budget > 0)
+    while (true)
     {
+        if (p_live == 0 && (p_item >= items || budget <= 0)) break;
+        // the path's state lives in this scope only: each sample's values die with it (none carried across samples)
+        uint rng = 0u;
+        int si = 0;
+        float3 d = float3(0.0);
+        float3 o = float3(0.0);
+        float4 lam = float4(0.0);
+        Col beta = Col(0.0);
+        int hero_only = 0;
+        Col pw_d = Col(0.0);
+        Col pw_g = Col(0.0);
+        Col radiance = Col(0.0);
+        float pdf_bsdf = 0.0;
+        float3 n_prev = float3(0.0);
+        float4 vcol = float4(0.0);
+        float4 vk = float4(0.0);
+        int bounce = 0;
+        int st = 0;
+        bool trace = false;
+        float3 ro = float3(0.0);
+        float3 rdir = float3(0.0);
+        float rtmin = 0.0;
+        float rtmax = 0.0;
+        int rshadow = 0;
+        Hit h = (Hit)0;
+        float4 ul = float4(0.0);
+        float4 ub = float4(0.0);
+        float3 x = float3(0.0);
+        float3 xs = float3(0.0);
+        int m = 0;
+        Col albedo = Col(0.0);
+        FieldShade fs = (FieldShade)0;
+        float3 n = float3(0.0);
+        float3 ng = float3(0.0);
+        float3 origin = float3(0.0);
+        float3 n_pick = float3(0.0);
+        int force_sss = 0;
+        Closures cl = (Closures)0;
+        float4 ska = float4(0.0);
+        float3 skb = float3(0.0);
+        float4 epi4 = float4(0.0);
+        int epi_on = 0;
+        float4 erd4 = float4(0.0);
+        float4 etd4 = float4(0.0);
+        float4 wk_sig = float4(0.0);
+        float4 wk_a4 = float4(0.0);
+        int epi_back = 0;
+        WalkState wk = (WalkState)0;
+        int thin_hit = 0;
+        int hair_skip = 0;
+        float eps = 0.0;
+#if FEAT_HAIR
+        HairFrame hf = (HairFrame)0;
+#endif
+        float t_skip = 0.0;
+        int nee_on = 0;
+        int nee_next = 0;
+        Col nee_b = Col(0.0);
+        Col nee_f = Col(0.0);
+        Col nee_le = Col(0.0);
+        float nee_sc = 0.0;
+        int nee_lg = 0;
+        Col nee_pd = Col(0.0);
+        Col nee_pg = Col(0.0);
+        bool alive = false;
+#if !WAVE_NOSAVE
+        if (p_live != 0)
+        {
+            rng = g_paths[slot].rng;
+            si = g_paths[slot].si;
+            d = g_paths[slot].d;
+            o = g_paths[slot].o;
+            lam = g_paths[slot].lam;
+            beta = g_paths[slot].beta;
+            hero_only = g_paths[slot].hero_only;
+            pw_d = g_paths[slot].pw_d;
+            pw_g = g_paths[slot].pw_g;
+            radiance = g_paths[slot].radiance;
+            pdf_bsdf = g_paths[slot].pdf_bsdf;
+            n_prev = g_paths[slot].n_prev;
+            vcol = g_paths[slot].vcol;
+            vk = g_paths[slot].vk;
+            bounce = g_paths[slot].bounce;
+            st = g_paths[slot].st;
+            trace = g_paths[slot].trace != 0;
+            ro = g_paths[slot].ro;
+            rdir = g_paths[slot].rdir;
+            rtmin = g_paths[slot].rtmin;
+            rtmax = g_paths[slot].rtmax;
+            rshadow = g_paths[slot].rshadow;
+            h = g_paths[slot].h;
+            ul = g_paths[slot].ul;
+            ub = g_paths[slot].ub;
+            x = g_paths[slot].x;
+            xs = g_paths[slot].xs;
+            m = g_paths[slot].m;
+            albedo = g_paths[slot].albedo;
+            fs = g_paths[slot].fs;
+            n = g_paths[slot].n;
+            ng = g_paths[slot].ng;
+            origin = g_paths[slot].origin;
+            n_pick = g_paths[slot].n_pick;
+            force_sss = g_paths[slot].force_sss;
+            cl = g_paths[slot].cl;
+            ska = g_paths[slot].ska;
+            skb = g_paths[slot].skb;
+            epi4 = g_paths[slot].epi4;
+            epi_on = g_paths[slot].epi_on;
+            erd4 = g_paths[slot].erd4;
+            etd4 = g_paths[slot].etd4;
+            wk_sig = g_paths[slot].wk_sig;
+            wk_a4 = g_paths[slot].wk_a4;
+            epi_back = g_paths[slot].epi_back;
+            wk = g_paths[slot].wk;
+            thin_hit = g_paths[slot].thin_hit;
+            hair_skip = g_paths[slot].hair_skip;
+            eps = g_paths[slot].eps;
+#if FEAT_HAIR
+            hf = g_paths[slot].hf;
+#endif
+            t_skip = g_paths[slot].t_skip;
+            nee_on = g_paths[slot].nee_on;
+            nee_next = g_paths[slot].nee_next;
+            nee_b = g_paths[slot].nee_b;
+            nee_f = g_paths[slot].nee_f;
+            nee_le = g_paths[slot].nee_le;
+            nee_sc = g_paths[slot].nee_sc;
+            nee_lg = g_paths[slot].nee_lg;
+            nee_pd = g_paths[slot].nee_pd;
+            nee_pg = g_paths[slot].nee_pg;
+            alive = g_paths[slot].alive != 0;
+        }
+#endif
         if (p_live == 0)
         {
             if (p_item >= items) break;
@@ -1634,7 +1636,104 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                 trace = true;
             }
         }
-        if (alive && it < (fr.max_bounces + 2) * (SSS_MAX_STEPS + 8)) break;  // out of steps: resume next dispatch
+        if (alive && it < (fr.max_bounces + 2) * (SSS_MAX_STEPS + 8))
+        {
+            // out of steps (or waiting on a lean kernel): keep the path for the next dispatch, list it where it waits
+#if !WAVE_NOSAVE
+            if (p_live != 0)
+            {
+                g_paths[slot].rng = rng;
+                g_paths[slot].si = si;
+                g_paths[slot].d = d;
+                g_paths[slot].o = o;
+                g_paths[slot].lam = lam;
+                g_paths[slot].beta = beta;
+                g_paths[slot].hero_only = hero_only;
+                g_paths[slot].pw_d = pw_d;
+                g_paths[slot].pw_g = pw_g;
+                g_paths[slot].radiance = radiance;
+                g_paths[slot].pdf_bsdf = pdf_bsdf;
+                g_paths[slot].n_prev = n_prev;
+                g_paths[slot].vcol = vcol;
+                g_paths[slot].vk = vk;
+                g_paths[slot].bounce = bounce;
+                g_paths[slot].st = st;
+                g_paths[slot].trace = trace ? 1 : 0;
+                g_paths[slot].ro = ro;
+                g_paths[slot].rdir = rdir;
+                g_paths[slot].rtmin = rtmin;
+                g_paths[slot].rtmax = rtmax;
+                g_paths[slot].rshadow = rshadow;
+                g_paths[slot].h = h;
+                g_paths[slot].ul = ul;
+                g_paths[slot].ub = ub;
+                g_paths[slot].x = x;
+                g_paths[slot].xs = xs;
+                g_paths[slot].m = m;
+                g_paths[slot].albedo = albedo;
+                g_paths[slot].fs = fs;
+                g_paths[slot].n = n;
+                g_paths[slot].ng = ng;
+                g_paths[slot].origin = origin;
+                g_paths[slot].n_pick = n_pick;
+                g_paths[slot].force_sss = force_sss;
+                g_paths[slot].cl = cl;
+                g_paths[slot].ska = ska;
+                g_paths[slot].skb = skb;
+                g_paths[slot].epi4 = epi4;
+                g_paths[slot].epi_on = epi_on;
+                g_paths[slot].erd4 = erd4;
+                g_paths[slot].etd4 = etd4;
+                g_paths[slot].wk_sig = wk_sig;
+                g_paths[slot].wk_a4 = wk_a4;
+                g_paths[slot].epi_back = epi_back;
+                g_paths[slot].wk = wk;
+                g_paths[slot].thin_hit = thin_hit;
+                g_paths[slot].hair_skip = hair_skip;
+                g_paths[slot].eps = eps;
+#if FEAT_HAIR
+                g_paths[slot].hf = hf;
+#endif
+                g_paths[slot].t_skip = t_skip;
+                g_paths[slot].nee_on = nee_on;
+                g_paths[slot].nee_next = nee_next;
+                g_paths[slot].nee_b = nee_b;
+                g_paths[slot].nee_f = nee_f;
+                g_paths[slot].nee_le = nee_le;
+                g_paths[slot].nee_sc = nee_sc;
+                g_paths[slot].nee_lg = nee_lg;
+                g_paths[slot].nee_pd = nee_pd;
+                g_paths[slot].nee_pg = nee_pg;
+                g_paths[slot].alive = alive ? 1 : 0;
+            }
+#endif
+#if WALK_KERNEL
+            if (p_live != 0 && st == ST_SSS && trace)
+            {
+                int wi;
+                InterlockedAdd(g_wave[5 + fr.wave_pad], 1, wi);
+                g_walk[wi] = slot;
+            }
+#endif
+#if SHADOW_KERNEL
+            if (p_live != 0 && st == ST_NEE && trace && rshadow == 1 && sh_post == 0)
+            {
+                int si2;
+                InterlockedAdd(g_wave[7 + fr.wave_pad], 1, si2);
+                g_shadow[si2] = slot;
+            }
+            else
+#endif
+#if TRACE_KERNEL
+            if (p_live != 0 && trace && tr_post == 0 && !(WALK_KERNEL != 0 && st == ST_SSS))
+            {
+                int ti;
+                InterlockedAdd(g_wave[11 + fr.wave_pad], 1, ti);
+                g_trace[ti] = slot;
+            }
+#endif
+            break;
+        }
         // the sample is done: its light goes to the pixel this slot owns; its guiding records train the cache
         if (g_gd_on != 0 && nrec > 0)
         {
@@ -1656,103 +1755,10 @@ void film_main(uint3 tid: SV_DispatchThreadID)
             break;
         }
     }
-#if !WAVE_NOSAVE
-    if (p_live != 0)
-    {
-        g_paths[slot].rng = rng;
-        g_paths[slot].si = si;
-        g_paths[slot].d = d;
-        g_paths[slot].o = o;
-        g_paths[slot].lam = lam;
-        g_paths[slot].beta = beta;
-        g_paths[slot].hero_only = hero_only;
-        g_paths[slot].pw_d = pw_d;
-        g_paths[slot].pw_g = pw_g;
-        g_paths[slot].radiance = radiance;
-        g_paths[slot].pdf_bsdf = pdf_bsdf;
-        g_paths[slot].n_prev = n_prev;
-        g_paths[slot].vcol = vcol;
-        g_paths[slot].vk = vk;
-        g_paths[slot].bounce = bounce;
-        g_paths[slot].st = st;
-        g_paths[slot].trace = trace ? 1 : 0;
-        g_paths[slot].ro = ro;
-        g_paths[slot].rdir = rdir;
-        g_paths[slot].rtmin = rtmin;
-        g_paths[slot].rtmax = rtmax;
-        g_paths[slot].rshadow = rshadow;
-        g_paths[slot].h = h;
-        g_paths[slot].ul = ul;
-        g_paths[slot].ub = ub;
-        g_paths[slot].x = x;
-        g_paths[slot].xs = xs;
-        g_paths[slot].m = m;
-        g_paths[slot].albedo = albedo;
-        g_paths[slot].fs = fs;
-        g_paths[slot].n = n;
-        g_paths[slot].ng = ng;
-        g_paths[slot].origin = origin;
-        g_paths[slot].n_pick = n_pick;
-        g_paths[slot].force_sss = force_sss;
-        g_paths[slot].cl = cl;
-        g_paths[slot].ska = ska;
-        g_paths[slot].skb = skb;
-        g_paths[slot].epi4 = epi4;
-        g_paths[slot].epi_on = epi_on;
-        g_paths[slot].erd4 = erd4;
-        g_paths[slot].etd4 = etd4;
-        g_paths[slot].wk_sig = wk_sig;
-        g_paths[slot].wk_a4 = wk_a4;
-        g_paths[slot].epi_back = epi_back;
-        g_paths[slot].wk = wk;
-        g_paths[slot].thin_hit = thin_hit;
-        g_paths[slot].hair_skip = hair_skip;
-        g_paths[slot].eps = eps;
-#if FEAT_HAIR
-        g_paths[slot].hf = hf;
-#endif
-        g_paths[slot].t_skip = t_skip;
-        g_paths[slot].nee_on = nee_on;
-        g_paths[slot].nee_next = nee_next;
-        g_paths[slot].nee_b = nee_b;
-        g_paths[slot].nee_f = nee_f;
-        g_paths[slot].nee_le = nee_le;
-        g_paths[slot].nee_sc = nee_sc;
-        g_paths[slot].nee_lg = nee_lg;
-        g_paths[slot].nee_pd = nee_pd;
-        g_paths[slot].nee_pg = nee_pg;
-        g_paths[slot].alive = alive ? 1 : 0;
-    }
-#endif
     if (n_st.x > 0) InterlockedAdd(g_wave[1], n_st.x);
     if (n_st.y > 0) InterlockedAdd(g_wave[2], n_st.y);
     if (n_st.z > 0) InterlockedAdd(g_wave[3], n_st.z);
     if (n_st.w > 0) InterlockedAdd(g_wave[4], n_st.w);
-#if WALK_KERNEL
-    if (p_live != 0 && st == ST_SSS && trace)
-    {
-        int wi;
-        InterlockedAdd(g_wave[5 + fr.wave_pad], 1, wi);
-        g_walk[wi] = slot;
-    }
-#endif
-#if SHADOW_KERNEL
-    if (p_live != 0 && st == ST_NEE && trace && rshadow == 1 && sh_post == 0)
-    {
-        int si2;
-        InterlockedAdd(g_wave[7 + fr.wave_pad], 1, si2);
-        g_shadow[si2] = slot;
-    }
-    else
-#endif
-#if TRACE_KERNEL
-    if (p_live != 0 && trace && tr_post == 0 && !(WALK_KERNEL != 0 && st == ST_SSS))
-    {
-        int ti;
-        InterlockedAdd(g_wave[11 + fr.wave_pad], 1, ti);
-        g_trace[ti] = slot;
-    }
-#endif
     g_paths[slot].pix = pix;
     g_paths[slot].it = it;
     g_paths[slot].wk_post = wk_post;
