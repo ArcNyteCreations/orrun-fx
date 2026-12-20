@@ -762,6 +762,9 @@ class FilmRenderer(SlangRenderer):
         if self.lamb_nee > 1:
             src += f"#define LAMB_NEE {int(self.lamb_nee)}\n"
             name += f"_ln{int(self.lamb_nee)}"
+        if (int(self.rr_start), bool(self.rr_sqrt)) != (3, False):
+            src += f"#define FILM_RR_START {int(self.rr_start)}\n#define FILM_RR_SQRT {int(bool(self.rr_sqrt))}\n"
+            name += f"_rr{int(self.rr_start)}{int(bool(self.rr_sqrt))}"
         mod = self.dev.load_module_from_source(name, src + '#include "film.slang"\n')
         self._rg = None
         if self.film_rt and spy.Feature.ray_tracing in self.dev.features:
@@ -789,6 +792,9 @@ class FilmRenderer(SlangRenderer):
     # are cheap next to the ~16-step walk that found the exit
     # (gate run 50621516400: 2 samples = 1.09-1.23x at equal error, 4 = 1.07-1.21x; unbiased, the reference unchanged)
     lamb_nee = int(os.environ.get("ORRUNRENDER_LAMB_NEE", "2"))
+    # Path Russian roulette (film.slang roulette): from this bounce on; rr_sqrt = Cycles' sqrt(throughput) chance
+    rr_start = 3
+    rr_sqrt = False
     film_stats = 0  # count rays a pixel (FILM_STATS, film_v2_profile.py): ray_stats() after a render
     def ray_stats(self) -> dict:
         """Mean rays a sample (walk steps, path rays, shadow rays) and walks a sample, over the frame (stats=True)."""

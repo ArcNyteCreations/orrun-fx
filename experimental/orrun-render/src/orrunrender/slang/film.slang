@@ -321,11 +321,24 @@ Col thin_pass(Hit h, float3 d, float4 lam)
     return Col(1.0 - op) + thin_glass(h, d, lam) * op;
 }
 
+// Film v2 knobs (film.py rr_start, rr_sqrt). Cycles (path_state_continuation_probability) starts at its bounce 2
+// and continues with min(sqrt(largest throughput), 1).
+#ifndef FILM_RR_START
+#define FILM_RR_START 3
+#endif
+#ifndef FILM_RR_SQRT
+#define FILM_RR_SQRT 0
+#endif
 bool roulette(inout Col beta, inout uint rng, int bounce)
 {
-    if (bounce >= 3)
+    if (bounce >= FILM_RR_START)
     {
+#if FILM_RR_SQRT
+        float p = min(sqrt(colmax(beta)), 1.0);
+        if (p >= 1.0) return true;
+#else
         float p = min(colmax(beta), 0.95);
+#endif
         if (randf(rng) >= p) return false;
         beta = beta / p;
     }
