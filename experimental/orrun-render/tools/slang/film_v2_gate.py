@@ -106,6 +106,8 @@ def make_scene(name: str):
     from orrunrender.principled import Principled  # noqa: PLC0415
     from orrunrender.scene import Camera  # noqa: PLC0415
 
+    bio = name.endswith("_bio")  # biophysical layered skin (fair preset): ours only, Cycles has no equal material
+    name = name.removesuffix("_bio")
     v, f = head_mesh() if name == "head" else body_mesh()
     lo, hi = v.min(0), v.max(0)
     s, _ = studio(lo, hi, "wide", RES, max_bounces=8)
@@ -117,8 +119,14 @@ def make_scene(name: str):
         r = float(np.linalg.norm(np.ptp(side, 0))) / 2
         s.camera = Camera(position=tuple(c + np.array([0.6, -2.0, 0.5]) * r * 1.6), target=tuple(c), fov_deg=30.0,
                           width=RES, height=RES)
-    skin = s.add_material(SKIN, subsurface=1.0, subsurface_radius=SKIN_RADIUS_M,
-                          bsdf=Principled(roughness=0.45))
+    if bio:
+        from orrunrender.skin import PRESETS  # noqa: PLC0415
+
+        skin = s.add_material(SKIN, subsurface=1.0, subsurface_radius=SKIN_RADIUS_M, skin=PRESETS["fair"],
+                              bsdf=Principled(roughness=0.45))
+    else:
+        skin = s.add_material(SKIN, subsurface=1.0, subsurface_radius=SKIN_RADIUS_M,
+                              bsdf=Principled(roughness=0.45))
     s.add_mesh(name, v, f, skin)
     return s
 
@@ -229,7 +237,7 @@ def main() -> int:
                                    "speedup": round((noise_c(o) / o["rate"]) / (noise_c(v) / v["rate"]), 3),
                                    "brightness_vs_default": round(M.mean_abs_rel(v["ref"], o["ref"]), 4),
                                    "mean_ratio": round(float(v["ref"].mean() / max(o["ref"].mean(), 1e-12)), 4)}
-        if WITH_CYCLES:
+        if WITH_CYCLES and not name.endswith("_bio"):
             c = cycles_run(scene)
             row.update({"cycles_device": c["device"], "cycles_spp_per_s": round(c["rate"], 3),
                         "cycles_ref_s": round(c["ref_s"], 2), "cycles_c": round(noise_c(c), 5)})
