@@ -162,7 +162,7 @@ def test_drawers_are_glass_slots_on_fixed_sides_one_per_side(stage, app):
         QTest.qWait(50)
     assert not d["Graph"].isVisible()
     # Map: the scene map (its button is on the bottom arm); Spreadsheet, Curves, Agent: tabs of a pinned frame (benches)
-    assert set(DRAWERS) == {"Find", "Pattern", "Lens", "Timeline", "Graph", "Map", "Spreadsheet", "Curves", "Agent"}
+    assert set(DRAWERS) == {"Find", "Pattern", "Lens", "Timeline", "Graph", "Map", "Spreadsheet", "Curves", "Agent", "Render"}
 
 
 def test_frame_parts_never_move_when_the_selection_changes(stage, app):
@@ -273,7 +273,7 @@ def test_round3_fixes(stage, app):
     st.drawers["Graph"].close_btn.click()
     assert "Graph" not in w.stage_open, "the drawer's own close button closes it"
     w._stage_verb("Render")
-    assert st.hint.isVisible() and "Render settings are not ready" in st._note
+    assert st.hint.isVisible() and st._note == "Render preview · film look"  # its settings are the Render tab now
     w.notice("Saved", 50)  # a passing message returns to the standing Render line
     QTest.qWait(150)
     assert st.hint.isVisible() and "Render preview" in st.hint_label.text()

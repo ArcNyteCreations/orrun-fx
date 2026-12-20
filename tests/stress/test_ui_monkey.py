@@ -848,8 +848,26 @@ def a_benches(r, w):
     st = getattr(w, "stage", None)
     if st is None:
         return
-    op = r.choice(["group", "pin", "float", "close", "tab", "share", "split", "verb", "resize", "map"])
-    if op == "group":
+    op = r.choice(["group", "pin", "float", "close", "tab", "share", "split", "verb", "resize", "map", "window",
+                   "jobs", "render"])
+    if op == "window":  # the frame's "Send to a window", its tabs, and back to the shot
+        bw = getattr(w, "bench_window", None)
+        if bw is None:
+            w._send_to_window()
+        elif r.random() < 0.5:
+            r.choice(list(bw.tab_buttons.values()) or [bw.back_btn]).click()
+        else:
+            bw.back_btn.click()
+    elif op == "jobs":  # the Jobs chip's list (hidden while idle)
+        w._sync_jobs()
+        if st.jobs_btn.isVisible():
+            st.jobs_menu().close()
+    elif op == "render":  # the right stack's Render tab: edit, Apply (one undo step) or Revert
+        p = getattr(w, "render_panel", None)
+        if p is not None and p.isVisible():
+            p.spp_box.setValue(r.randint(1, 256))
+            (p.apply_btn if r.random() < 0.5 else p.revert_btn).click()
+    elif op == "group":
         st.group_buttons[r.choice(list(st.group_buttons))].click()
     elif op == "pin":
         st.pin_to(r.choice(["right", "bottom"]))
@@ -868,7 +886,7 @@ def a_benches(r, w):
         st.drag_split(0, r.uniform(-900, 900), 600)
         st.bench_changed()
     elif op == "verb":
-        w._stage_verb(r.choice(["Simulate", "Animate", "Terrain", "Layout", "Model"]))
+        w._stage_verb(r.choice(["Simulate", "Animate", "Terrain", "Layout", "Model", "Render"]))
     elif op == "resize" and not w.isMaximized():
         w.resize(r.choice([1366, 1599, 1600, 1920]), r.choice([768, 900, 1080]))
     elif op == "map":  # the Terrain bench's map card: its modes (HEIGHT and FLOW stay off) and expand
@@ -1877,6 +1895,10 @@ def check_consistent(w):
 
     scene, graph = w.engine.scene, w.engine.scene.graph
     v = w.node_view
+    bw, st = getattr(w, "bench_window", None), getattr(w, "stage", None)
+    if bw is not None and st is not None:  # a panel lives in the bench's window or its drawer, never both
+        for n, body in bw.bodies.items():
+            assert st.drawers[n].body is None and body.window() is bw, f"{n} is in the window and its drawer"
     if v.asset_look is None:  # the editor shows one level of the graph (N3): compare with that level
         level = NETS.view(G.Graph(graph).describe(), graph, v.current_net) if NETS.nets(graph) else {
             "nodes": [{"id": k} for k in graph["nodes"]], "edges": graph["links"]}

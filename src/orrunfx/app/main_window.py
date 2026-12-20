@@ -1219,6 +1219,14 @@ class MainWindow(QMainWindow):
         self.agent_panel.allow.toggled.connect(self._agents_allowed)
         self.agent_dock = self._dock("Agent", "console", self.agent_panel, Qt.RightDockWidgetArea)
         self.tabifyDockWidget(self.outliner_dock, self.agent_dock)
+        # render: the scene's final render settings as a panel (the right stack's Render tab; Render > Render
+        # Settings still opens the dialog)
+        from .final_render import RenderSettingsDialog
+
+        self.render_panel = RenderSettingsDialog(self, embedded=True)
+        self.render_dock = self._dock("Render", "render_still", self.render_panel, Qt.RightDockWidgetArea)
+        self.tabifyDockWidget(self.outliner_dock, self.render_dock)
+        self.render_dock.hide()
         self.outliner_dock.raise_()
         # node editor: the scene as a graph, along the bottom (Blender's Geometry Nodes workspace)
         self.setCorner(Qt.BottomRightCorner, Qt.RightDockWidgetArea)
@@ -3736,7 +3744,8 @@ class MainWindow(QMainWindow):
 
     def docks(self) -> tuple:
         return (self.outliner_dock, self.params_dock, self.log_dock, self.node_dock, self.character_dock,
-                self.create_dock, self.pattern_dock, self.spreadsheet_dock, self.agent_dock, self.curves_dock)
+                self.create_dock, self.pattern_dock, self.spreadsheet_dock, self.agent_dock, self.curves_dock,
+                self.render_dock)
 
     def area_under_cursor(self):
         """The dock the mouse is over, or None (the viewport, timeline or outside the window)."""
@@ -4533,6 +4542,9 @@ class MainWindow(QMainWindow):
                     "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
                 or name in NETWORK_EDIT_COMMANDS:
             self._refresh_scene()
+        if name in ("set_render_settings", "undo", "redo", "new_scene", "load_scene") \
+                and getattr(self, "render_panel", None) is not None and self.render_panel.isVisible():
+            self.render_panel.reload()
         if origin == "UI" and isinstance(result, dict) and result.get("broken"):  # kept, and the node turned red
             b = result["broken"]
             self.notice(f"Kept. {b.get('node') or 'A node'} does not cook now: {b['error']}", 8000)
@@ -7164,7 +7176,7 @@ class MainWindow(QMainWindow):
     def _stage_dock(self, name: str):
         return {"Find": self.outliner_dock, "Lens": self.params_dock, "Graph": self.node_dock,
                 "Pattern": self.pattern_dock, "Map": self.map_dock, "Spreadsheet": self.spreadsheet_dock,
-                "Curves": self.curves_dock, "Agent": self.agent_dock}.get(name)
+                "Curves": self.curves_dock, "Agent": self.agent_dock, "Render": self.render_dock}.get(name)
 
     def _enter_stage(self) -> None:
         if self.maximized is not None:
@@ -7193,6 +7205,10 @@ class MainWindow(QMainWindow):
             self.stage.on_bench = self._bench_changed
             self.stage.on_pin_state = self._bench_pin_state
             self.stage.on_tab = self._bench_tab
+            self.stage.on_window = self._send_to_window  # the pinned frame's menu: "Send to a window"
+            self._jobs_timer = QTimer(self)  # the Jobs chip on the bottom arm (stage/jobs.py)
+            self._jobs_timer.setInterval(1000)
+            self._jobs_timer.timeout.connect(self._sync_jobs)
             self.stage.on_view_mode = self.set_shading  # the right leg: the view modes
             self.stage.on_heat = lambda: self.heat_menu().popup(QCursor.pos())  # Heatmap's scale: pick the quantity
             from . import view_modes as VM
@@ -7295,6 +7311,7 @@ class MainWindow(QMainWindow):
         self._stage_panels(self.workspace)
         self._stage_apply()
         self._stage_timer.start()
+        self._jobs_timer.start()
         self._stage_sync()
         self._update_undo_buttons()
 
@@ -7302,6 +7319,14 @@ class MainWindow(QMainWindow):
         """The user opens or closes a drawer (its button, the Window menu, a key). Find is the Lens card's Scene
         page; a Lens the user opens stays when the selection clears (pinned)."""
         if self.stage is None or name not in STAGE_DRAWERS:
+            return
+        bw = getattr(self, "bench_window", None)
+        if bw is not None and self.stage.drawer_of(name) in bw.bodies and on is not False:
+            bw.show_tab(self.stage.drawer_of(name))  # it lives in the bench's window: bring that forward
+            bw.raise_()
+            bw.activateWindow()
+            if name == "Find":
+                self.show_props("find")
             return
         if name == "Find":
             showing = "Lens" in self.stage_open and self.prop_tab == "find"
@@ -7375,6 +7400,7 @@ class MainWindow(QMainWindow):
         if "Lens" in self.stage_open and self.params_layout.count() == 0:
             self._fill_props()  # never an empty slab: with nothing picked it says how to fill it
         shown = set(self.stage_open) | ({"Find"} if "Lens" in self.stage_open and self.prop_tab == "find" else set())
+        shown -= self._in_bench_window()  # those panels live in the bench's own window now
         for n, a in getattr(self, "drawer_actions", {}).items():
             a.setChecked(n in shown)
         for name in STAGE_DRAWERS:
@@ -7387,7 +7413,7 @@ class MainWindow(QMainWindow):
         verb = getattr(self._verb_for(self.workspace), "name", None)
         self.stage.set_verb(verb)
         # short verb lines, never sentences in the chrome (glass-look judges, 2026-12-15)
-        self.stage.set_note("Render preview · film look · Render settings are not ready yet"
+        self.stage.set_note("Render preview · film look"
                             if verb == "Render" else
                             "Empty scene · Add  Shift+A · Search  Ctrl K"
                             if verb == "Model" and not self.stage_open and not self.engine.scene.object_names()
@@ -7490,6 +7516,7 @@ class MainWindow(QMainWindow):
         self._bench_prev = set(pinned)
         self._bench_pinning = st.pin_lay() is not None
         QTimer.singleShot(0, self, self._sync_map_card)  # Terrain: the map as an inset card (bible v3 section 7)
+        QTimer.singleShot(0, self, self._sync_bench_window)  # a bench sent to a window brings its window back
         return [n for n in dict.fromkeys(opened + lens) if n in STAGE_DRAWERS]
 
     def _sync_map_card(self) -> None:
@@ -7566,6 +7593,91 @@ class MainWindow(QMainWindow):
                 self._stage_apply()
             finally:
                 del self._bench_applying
+
+    # -- a bench's panels in a window of their own (stage/bench_window.py) -----------------------------------------
+    def _in_bench_window(self) -> set[str]:
+        bw = getattr(self, "bench_window", None)
+        return set(bw.bodies) if bw is not None else set()
+
+    def _send_to_window(self, _names=None) -> None:
+        """The pinned frame's menu: its panels move to a window of their own; closing it puts them back."""
+        st = self.stage
+        if st is None or not st.bench.groups:
+            return
+        b = st.bench
+        b.window, b.window_edge = [list(g) for g in b.groups], b.edge
+        b.edge, b.groups, b.active, b.splits = None, [], [], []
+        st.bench_changed()
+        self._sync_bench_window()
+
+    def _sync_bench_window(self) -> None:
+        """Show the current bench's window when it has one; another bench's window closes quietly (it is
+        remembered and comes back with its bench)."""
+        st = self.stage
+        verb = getattr(self, "_bench_verb", None)
+        bw = getattr(self, "bench_window", None)
+        want = list(st.bench.in_window()) if st is not None and st.bench is not None else []
+        if bw is not None and (bw.verb != verb or not want):
+            bw.quiet = True
+            bw.close()
+            bw = None
+        if not want or bw is not None or st is None:
+            return
+        from PySide6.QtCore import QRect
+
+        from .stage.bench_window import BenchWindow
+
+        bodies = {}
+        for n in dict.fromkeys(st.drawer_of(n) for n in want):
+            d = st.drawers.get(n)
+            body = d.set_body(None) if d is not None else None
+            if body is not None:
+                bodies[n] = body
+        if not bodies:
+            st.bench.window = []
+            return
+        bw = self.bench_window = BenchWindow(self, f"Orrun FX · {verb or 'Stage'}", bodies, st.backdrop,
+                                             lambda geom: self._bench_window_closed(bw, geom))
+        bw.verb, bw.quiet = verb, False
+        g = st.bench.window_geom
+        bw.place(QRect(*g) if len(g) == 4 else None)
+        bw.show()
+        self._stage_apply()
+
+    def _bench_window_closed(self, bw, geom) -> None:
+        """The bench window closed: its panels go back into their drawers. Closed by the user: they go back into
+        the pinned frame too; closed by a bench switch: the window is remembered for when the bench comes back."""
+        st = self.stage
+        if getattr(self, "bench_window", None) is bw:
+            self.bench_window = None
+        if st is None:
+            return
+        for n, body in bw.take_bodies().items():
+            if n in st.drawers:
+                st.drawers[n].set_body(body)
+        b = self._bench_for(bw.verb) if bw.verb else st.bench
+        b.window_geom = [geom.x(), geom.y(), geom.width(), geom.height()]
+        if not bw.quiet:
+            b.groups = [list(g) for g in b.window]
+            b.active = [g[0] for g in b.groups]
+            b.splits = [round(1.0 / len(b.groups) * (i + 1), 3) for i in range(len(b.groups) - 1)]
+            b.edge = b.window_edge or "right"
+            from .stage.bench import PIN_DEFAULT
+
+            b.share = b.share or PIN_DEFAULT[b.edge]
+            b.window, b.window_edge = [], None
+        if b is st.bench:
+            st.bench_changed()
+        elif self.settings is not None and bw.verb:
+            self.settings.setValue(f"stage/bench/{bw.verb}", b.to_json())
+
+    def _sync_jobs(self) -> None:
+        """Once a second: what runs in the background, on the Jobs chip."""
+        if self.stage is None:
+            return
+        from .stage.jobs import jobs_now
+
+        self.stage.set_jobs(jobs_now(self))
 
     def _bench_tab(self, name: str) -> None:
         """A pinned tab was picked: Find is the Lens card's Scene page, Lens its settings."""

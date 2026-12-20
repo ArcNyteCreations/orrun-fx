@@ -118,6 +118,14 @@ class Bench:
     splits: list[float] = field(default_factory=list)
     floating: list[str] = field(default_factory=list)
     map_card: bool = False  # Terrain: the map as a lit inset card top-right of the shot
+    # "Send to a window": the frame's groups live in a window of their own (second monitor) until it closes; the
+    # edge they came from, and where the window sat (x, y, w, h), so closing puts them back and reopening finds it
+    window: list[list[str]] = field(default_factory=list)
+    window_edge: str | None = None
+    window_geom: list[int] = field(default_factory=list)
+
+    def in_window(self) -> list[str]:
+        return [n for g in self.window for n in g]
 
     def pinned(self) -> list[str]:
         return [n for g in self.groups for n in g]
@@ -129,7 +137,8 @@ class Bench:
     def from_json(text: str) -> Bench | None:
         try:
             d = json.loads(text)
-            b = Bench(**{k: d[k] for k in ("edge", "share", "groups", "active", "splits", "floating", "map_card")
+            b = Bench(**{k: d[k] for k in ("edge", "share", "groups", "active", "splits", "floating", "map_card",
+                                                   "window", "window_edge", "window_geom")
                          if k in d})
         except (TypeError, ValueError, KeyError):
             return None
@@ -139,6 +148,12 @@ class Bench:
         b.active = [a if a in g else g[0] for a, g in zip([*map(str, b.active), *[""] * len(b.groups)], b.groups)]
         b.splits = [float(s) for s in b.splits][: max(0, len(b.groups) - 1)]
         b.floating = [str(n) for n in b.floating]
+        b.window = [[str(n) for n in g] for g in b.window if isinstance(g, list) and g] \
+            if isinstance(b.window, list) else []
+        if b.window_edge not in (None, *EDGES):
+            b.window_edge = None
+        geom = b.window_geom if isinstance(b.window_geom, list) else []
+        b.window_geom = [int(v) for v in geom][:4] if len(geom) == 4 else []
         if b.edge is None:
             b.groups, b.active, b.splits = [], [], []
         return b
@@ -146,12 +161,13 @@ class Bench:
 
 # Shipped benches (bible section 2 and the v3 boards). Verbs not listed are pure Stage: nothing pinned.
 DEFAULT_BENCHES: dict[str, Bench] = {
-    "Simulate": Bench("right", PIN_DEFAULT["right"], [["Graph", "Spreadsheet", "Curves"], ["Lens", "Find", "Agent"]],
+    "Simulate": Bench("right", PIN_DEFAULT["right"], [["Graph", "Spreadsheet", "Curves"], ["Lens", "Find", "Render", "Agent"]],
                       ["Graph", "Lens"], [0.62]),
     "Terrain": Bench("bottom", PIN_DEFAULT["bottom"], [["Graph", "Spreadsheet"], ["Lens"]], ["Graph", "Lens"],
                      [0.78], map_card=True),
     "Animate": Bench("bottom", PIN_DEFAULT["bottom"], [["Timeline"], ["Curves"]], ["Timeline", "Curves"], [0.58]),
-    "Layout": Bench("right", 0.26, [["Find", "Lens"]], ["Find"], []),
+    "Layout": Bench("right", 0.26, [["Find", "Lens", "Render"]], ["Find"], []),
+    "Render": Bench("right", 0.26, [["Render", "Lens"]], ["Render"], [], ["Timeline"]),
 }
 
 

@@ -71,7 +71,7 @@ VERBS: tuple[Verb, ...] = (
     Verb("Layout", "Layout", "Lay out a big set: the Scene list pinned beside the shot, the map a key away (Ctrl+M)",
          group="WORLD"),
     Verb("Light", None, "Light is not ready yet: it is being built", group="SHOT"),
-    Verb("Render", "Review", "Watch the shot in the film look, with the Timeline. Render settings are not ready yet",
+    Verb("Render", "Review", "Watch the shot in the film look, with the Timeline and the render settings",
          ("Timeline",), "SHOT"),
 )
 GROUPS = ("BUILD", "CHARACTER", "MOTION", "WORLD", "SHOT")
@@ -91,11 +91,12 @@ DRAWERS = {
     "Spreadsheet": ("bottom", "The selected node's points, primitives and attributes as a table"),
     "Curves": ("bottom", "Animation curves of the selected object's keyed values"),
     "Agent": ("right", "What agents did on this scene, one undoable row per script"),
+    "Render": ("right", "The scene's render settings: size, samples, light paths, colour and output"),
 }
 
 # panels with no button of their own on the toolbar arm: they open as tabs of a pinned frame (benches), from the
 # Window menu or the palette (the arm has no room left at 1366)
-TAB_DRAWERS = ("Spreadsheet", "Curves", "Agent")
+TAB_DRAWERS = ("Spreadsheet", "Curves", "Agent", "Render")
 
 # drawers whose button sits on the bottom arm, not in the top strip: the Map, beside the camera readout (it is
 # about where the camera is in the scene; the top arm has no room left at 1366)
@@ -748,6 +749,16 @@ class StageChrome(QObject):
         self.frame_btn.setFont(ui_font("size.sm", mono=True))
         self.frame_btn.clicked.connect(lambda: self.on_drawer("Timeline"))
         bl.addWidget(self.frame_btn)
+        # Jobs: what runs in the background (cooks, bakes, renders, wedges, agent scripts); hidden while idle
+        self.jobs_btn = StageButton("", "What runs in the background. Click for the list; each row can be stopped")
+        self.jobs_btn.setObjectName("stageJobs")
+        self.jobs_btn.setProperty("caps", False)
+        self.jobs_btn.setMaximumWidth(260)
+        self.jobs_btn.setVisible(False)
+        self.jobs_btn.clicked.connect(lambda _=False: self.jobs_menu().popup(
+            self.jobs_btn.mapToGlobal(self.jobs_btn.rect().topLeft())))
+        self.jobs: list = []
+        bl.addWidget(self.jobs_btn)
         self.cancel_btn = StageButton("Cancel", "Stop cooking; the frames done so far are kept  (Esc)")
         self.cancel_btn.setObjectName("stageCancel")
         self.cancel_btn.setVisible(False)  # only while a cook runs
@@ -1084,6 +1095,33 @@ class StageChrome(QObject):
             if self.play_btn.text() != word:
                 self.play_btn.setText(word)
         self.play_btn.updateGeometry()
+
+    def set_jobs(self, jobs: list) -> None:
+        """The Jobs chip: hidden with nothing running, else the one job's line or "N jobs" (stage/jobs.py)."""
+        from .jobs import chip_text
+
+        self.jobs = list(jobs)
+        text = chip_text(self.jobs)
+        changed = self.jobs_btn.text() != text or self.jobs_btn.isHidden() == bool(text)
+        if not changed:
+            return
+        self.jobs_btn.setText(text)
+        self.jobs_btn.setToolTip("\n".join(j.text for j in self.jobs) or "Nothing runs in the background")
+        self.jobs_btn.setVisible(bool(text))
+        self._replace()
+
+    def jobs_menu(self) -> QMenu:
+        m = QMenu(self.jobs_btn)
+        m.setObjectName("stageJobsMenu")
+        if not self.jobs:
+            a = m.addAction("Nothing runs in the background")
+            a.setEnabled(False)
+        for j in self.jobs:
+            a = m.addAction(j.text)
+            a.setEnabled(False)
+            if j.stop is not None:
+                m.addAction(f"    Stop {j.kind}", j.stop)
+        return m
 
     def set_cancel(self, on: bool) -> None:
         if self.cancel_btn.isHidden() == on:
@@ -1621,7 +1659,8 @@ class StageChrome(QObject):
                 leg.append(self.group_buttons[v.group])
             leg.append(self.verb_buttons[v.name])
         leg += [self.more_btn, self.tool_btn]
-        bottom = [self.map_btn, self.prev_btn, self.chip, self.next_btn, self.heat_scale, self.ruler, self.frame_btn, self.cancel_btn, self.play_btn]
+        bottom = [self.map_btn, self.prev_btn, self.chip, self.next_btn, self.heat_scale, self.ruler, self.frame_btn, self.jobs_btn, self.cancel_btn,
+                  self.play_btn]
         modes = [*self.view_buttons.values(), self.view_more]
         return [w for w in (*arm, *leg, *bottom, *modes) if not w.isHidden()]
 
