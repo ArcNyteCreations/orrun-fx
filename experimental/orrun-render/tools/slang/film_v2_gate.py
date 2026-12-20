@@ -35,7 +35,7 @@ from pathlib import Path
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
-ROOT = HERE.parents[2]
+ROOT = HERE.parents[3]
 OUT = Path(os.environ.get("V2_OUT", "slang-out"))
 WORK = Path(os.environ.get("V2_WORK", str(Path.home() / ".orrun-v2-gate")))
 RES = int(os.environ.get("V2_RES", "512"))
