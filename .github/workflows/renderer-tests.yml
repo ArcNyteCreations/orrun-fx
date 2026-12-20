@@ -30,9 +30,13 @@ jobs:
       matrix:
         include:
           - part: core
-            select: --ignore=tests/test_slang.py
+            select: --ignore=tests/test_slang.py --ignore=tests/test_motion_blur.py
           - part: slang
             select: tests/test_slang.py
+          # its own process: after the core part's other Vulkan tests in the same process, lavapipe segfaulted
+          # inside motion-blur renders (main 2026-12-19/20, PR 571), while the file alone passes 10 of 10
+          - part: motion blur
+            select: tests/test_motion_blur.py
     defaults:
       run:
         working-directory: experimental/orrun-render
