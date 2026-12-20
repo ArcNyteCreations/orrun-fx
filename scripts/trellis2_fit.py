@@ -283,6 +283,61 @@ def refine(body: Body, v, tgt_pts, tgt_nrm, cap=0.03, smooth=15):
     return v + off * blend[:, None]
 
 
+def subdivide(v, faces, W, region):
+    """Midpoint subdivision (each triangle -> 4): our 18k-point body holds ~1.5 cm detail, 74k points ~7 mm.
+    Skin weights and regions of a new point come from its edge's two ends."""
+    e = np.sort(np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), 1)
+    uniq, inv = np.unique(e, axis=0, return_inverse=True)
+    inv = inv.ravel()
+    n = len(v)
+    mid = n + np.arange(len(uniq))
+    v2 = np.concatenate([v, 0.5 * (v[uniq[:, 0]] + v[uniq[:, 1]])])
+    m01, m12, m20 = (mid[inv[k * len(faces):(k + 1) * len(faces)]] for k in range(3))
+    a, b, c = faces[:, 0], faces[:, 1], faces[:, 2]
+    f2 = np.concatenate([np.stack([a, m01, m20], 1), np.stack([m01, b, m12], 1), np.stack([m20, m12, c], 1),
+                         np.stack([m01, m12, m20], 1)])
+    from scipy.sparse import vstack
+
+    W2 = vstack([W, 0.5 * (W[uniq[:, 0]] + W[uniq[:, 1]])]).tocsr()
+    region2 = np.concatenate([region, np.where(region[uniq[:, 0]] == "hands", "hands", region[uniq[:, 1]])])
+    return v2, f2, W2, region2
+
+
+def skin_with(W, v, G):
+    M = (W @ G.reshape(len(G), 12)).reshape(-1, 3, 4)
+    return np.einsum("vab,vb->va", M[:, :, :3], v) + M[:, :, 3]
+
+
+def wrap(v, faces, tp, tn, keep, log=print):
+    """Non-rigid wrap (NICP-style, Amberg et al. 2007, with a Laplacian stiffness): pull our mesh onto the
+    generated outer surface point-to-plane, with stiffness falling from stiff to loose so the overall shape settles
+    first and the definition last. ``keep`` points (hands) only follow their neighbours."""
+    from scipy.sparse import identity
+    from scipy.sparse.linalg import spsolve
+
+    tree = cKDTree(tp)
+    n = len(v)
+    L = identity(n, format="csr") - neighbours(faces, n)
+    LtL = (L.T @ L).tocsc()
+    x = v.copy()
+    for alpha in (30.0, 10.0, 3.0, 1.0, 0.3):
+        for _ in range(3):
+            vn = vertex_normals(x, faces)
+            d, i = tree.query(x)
+            p, nn = tp[i], tn[i]
+            t = x - np.einsum("ij,ij->i", x - p, nn)[:, None] * nn
+            ok = (d < 0.04) & (np.einsum("ij,ij->i", vn, nn) > 0.5) & ~keep
+            w = np.where(ok, 1.0, 0.0) + np.where(keep, 0.05, 0.0)
+            t = np.where(keep[:, None], x, t)
+            A = (alpha * LtL + diags(w)).tocsc()
+            rhs = alpha * (LtL @ x) + w[:, None] * t
+            x = np.stack([spsolve(A, rhs[:, k]) for k in range(3)], 1)
+        d, _ = tree.query(x[~keep])
+        log(f"  wrap stiffness {alpha}: median {100 * np.median(d):.2f} cm, p95 {100 * np.percentile(d, 95):.2f} cm",
+            flush=True)
+    return x
+
+
 def umbrella(v, faces):
     M = neighbours(faces, len(v))
     return np.linalg.norm(v - M @ v, axis=1)
@@ -434,6 +489,39 @@ def main() -> int:
     l0 = np.linalg.norm(vr[e[:, 0]] - vr[e[:, 1]], axis=1)
     l1 = np.linalg.norm(vposed[e[:, 0]] - vposed[e[:, 1]], axis=1)
     rep["pose_edge_stretch_p99"] = round(float(np.percentile(l1 / np.maximum(l0, 1e-9), 99)), 3)
+
+    keep_idx = [body.names.index(n) for n in CHECK_JOINTS]
+    tv_full, tf_full = np.asarray(tm.vertices), np.asarray(tm.faces)
+    # wrap: our (subdivided) mesh onto the generated outer surface, keeping its definition; hands stay ours
+    vs, fs, Ws, rs = subdivide(vm, body.faces, body.W, body.region)
+    import trimesh
+
+    big = trimesh.Trimesh(np.asarray(tm.vertices), np.asarray(tm.faces), process=False)
+    wp, wfi = trimesh.sample.sample_surface(big, 400000, seed=3)
+    wn = big.face_normals[wfi]
+    wo = solid.on_outer_wall(wp)
+    keep_hands = rs == "hands"
+    vw = wrap(vs, fs, wp[wo], wn[wo], keep_hands)
+    dw, _ = cKDTree(wp[wo]).query(vw)
+    rep["wrap_distance_cm"] = {r: {"median": round(100 * float(np.median(dw[rs == r])), 2),
+                                   "p95": round(100 * float(np.percentile(dw[rs == r], 95)), 2)}
+                               for r in sorted(set(rs))}
+    core_s = np.isin(rs, ["torso", "arms", "legs"])
+    u_ws, u_fs = umbrella(vw, fs)[core_s], umbrella(vs, fs)[core_s]
+    rep["wrap_lumpiness_p90_mm"] = {"fit_subdivided": round(1000 * float(np.percentile(u_fs, 90)), 3),
+                                    "wrapped": round(1000 * float(np.percentile(u_ws, 90)), 3)}
+    rep["wrap_lumpiness_ratio"] = round(float(np.percentile(u_ws, 90) / np.percentile(u_fs, 90)), 3)
+    vwp = skin_with(Ws, vw, G)
+    rep["wrap_pose_volume_change_pct"] = round(100 * (volume(vwp, fs) / volume(vw, fs) - 1), 2)
+    rep["wrap_joint_depth_cm"] = {nm: round(100 * float(solid.depth(jm[body.names.index(nm)][None])[0]), 1)
+                                  for nm in CHECK_JOINTS}
+    np.savez_compressed(a.out / "wrapped.npz", wrapped=vw.astype(np.float32), posed=vwp.astype(np.float32),
+                        faces=fs.astype(np.int32))
+    gl = np.stack([vw[:, 0], vw[:, 2], -vw[:, 1]], 1)  # back to glTF axes, metres
+    trimesh.Trimesh(gl, fs, process=False).export(str(a.out / "wrapped.glb"))
+    sheet(a.out / "wrap_sheet.png", [("generated", tv_full, tf_full, None),
+                                     ("our mesh wrapped onto it", vw, fs, jm[keep_idx]),
+                                     ("wrapped, posed (L elbow 90, R knee 60)", vwp, fs, jposed[keep_idx])])
 
     np.savez_compressed(a.out / "fitted.npz", fitted=vm.astype(np.float32), refined=vr.astype(np.float32),
                         posed=vposed.astype(np.float32), faces=body.faces.astype(np.int32), x=x)
