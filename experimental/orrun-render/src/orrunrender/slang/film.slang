@@ -92,7 +92,7 @@ struct FilmFrame
     float4 cam_mq0;  // basis (right, up, back columns) as a quaternion
     float4 cam_mq1;
     float4 cam_mq2;
-    int wave_slots;  // film v2: GPU threads, each a slot with its own path state (g_paths)
+    int wave_slots;  // film v2: GPU threads, each a slot with its own path state (g_pst)
     int wave_steps;  // state steps (one trace each) a slot runs in one dispatch
     int wave_epoch;  // which render the slots' states belong to
     int wave_pad;
@@ -471,7 +471,254 @@ struct FilmPath
     int alive;
 };
 
-uniform RWStructuredBuffer<FilmPath> g_paths;
+uniform RWByteAddressBuffer g_pst;
+// M1e: the path state is stored column-wise (g_pst): field f of slot k at PO_f * slots + k * sizeof(f), so a
+// warp's 32 slots read and write each field as one contiguous run (the FilmPath struct only names the fields)
+#define PO_0 0u
+#define PO_epoch PO_0
+#define PE_epoch (PO_epoch + uint(sizeof(int)))
+#define PO_item PE_epoch
+#define PE_item (PO_item + uint(sizeof(int)))
+#define PO_live PE_item
+#define PE_live (PO_live + uint(sizeof(int)))
+#define PO_it PE_live
+#define PE_it (PO_it + uint(sizeof(int)))
+#define PO_pix PE_it
+#define PE_pix (PO_pix + uint(sizeof(int)))
+#define PO_gtime PE_pix
+#define PE_gtime (PO_gtime + uint(sizeof(float)))
+#define PO_tr_post PE_gtime
+#define PE_tr_post (PO_tr_post + uint(sizeof(int)))
+#define PO_tq PE_tr_post
+#define PE_tq (PO_tq + uint(sizeof(Hit)))
+#define PO_sh_post PE_tq
+#define PE_sh_post (PO_sh_post + uint(sizeof(int)))
+#define PO_sh_kind PE_sh_post
+#define PE_sh_kind (PO_sh_kind + uint(sizeof(int)))
+#define PO_wk_post PE_sh_kind
+#define PE_wk_post (PO_wk_post + uint(sizeof(int)))
+#define PO_gcell PE_wk_post
+#define PE_gcell (PO_gcell + uint(sizeof(int)))
+#define PO_galpha PE_gcell
+#define PE_galpha (PO_galpha + uint(sizeof(float)))
+#define PO_nrec PE_galpha
+#define PE_nrec (PO_nrec + uint(sizeof(int)))
+#define PO_rc_cell PE_nrec
+#define PE_rc_cell (PO_rc_cell + uint(sizeof(int4)))
+#define PO_rc_bin PE_rc_cell
+#define PE_rc_bin (PO_rc_bin + uint(sizeof(int4)))
+#define PO_rc_r PE_rc_bin
+#define PE_rc_r (PO_rc_r + uint(sizeof(float4)))
+#define PO_rc_t PE_rc_r
+#define PE_rc_t (PO_rc_t + uint(sizeof(float4)))
+#define PO_rng PE_rc_t
+#define PE_rng (PO_rng + uint(sizeof(uint)))
+#define PO_si PE_rng
+#define PE_si (PO_si + uint(sizeof(int)))
+#define PO_d PE_si
+#define PE_d (PO_d + uint(sizeof(float3)))
+#define PO_o PE_d
+#define PE_o (PO_o + uint(sizeof(float3)))
+#define PO_lam PE_o
+#define PE_lam (PO_lam + uint(sizeof(float4)))
+#define PO_beta PE_lam
+#define PE_beta (PO_beta + uint(sizeof(Col)))
+#define PO_hero_only PE_beta
+#define PE_hero_only (PO_hero_only + uint(sizeof(int)))
+#define PO_pw_d PE_hero_only
+#define PE_pw_d (PO_pw_d + uint(sizeof(Col)))
+#define PO_pw_g PE_pw_d
+#define PE_pw_g (PO_pw_g + uint(sizeof(Col)))
+#define PO_radiance PE_pw_g
+#define PE_radiance (PO_radiance + uint(sizeof(Col)))
+#define PO_pdf_bsdf PE_radiance
+#define PE_pdf_bsdf (PO_pdf_bsdf + uint(sizeof(float)))
+#define PO_n_prev PE_pdf_bsdf
+#define PE_n_prev (PO_n_prev + uint(sizeof(float3)))
+#define PO_vcol PE_n_prev
+#define PE_vcol (PO_vcol + uint(sizeof(float4)))
+#define PO_vk PE_vcol
+#define PE_vk (PO_vk + uint(sizeof(float4)))
+#define PO_bounce PE_vk
+#define PE_bounce (PO_bounce + uint(sizeof(int)))
+#define PO_st PE_bounce
+#define PE_st (PO_st + uint(sizeof(int)))
+#define PO_trace PE_st
+#define PE_trace (PO_trace + uint(sizeof(int)))
+#define PO_ro PE_trace
+#define PE_ro (PO_ro + uint(sizeof(float3)))
+#define PO_rdir PE_ro
+#define PE_rdir (PO_rdir + uint(sizeof(float3)))
+#define PO_rtmin PE_rdir
+#define PE_rtmin (PO_rtmin + uint(sizeof(float)))
+#define PO_rtmax PE_rtmin
+#define PE_rtmax (PO_rtmax + uint(sizeof(float)))
+#define PO_rshadow PE_rtmax
+#define PE_rshadow (PO_rshadow + uint(sizeof(int)))
+#define PO_h PE_rshadow
+#define PE_h (PO_h + uint(sizeof(Hit)))
+#define PO_ul PE_h
+#define PE_ul (PO_ul + uint(sizeof(float4)))
+#define PO_ub PE_ul
+#define PE_ub (PO_ub + uint(sizeof(float4)))
+#define PO_x PE_ub
+#define PE_x (PO_x + uint(sizeof(float3)))
+#define PO_xs PE_x
+#define PE_xs (PO_xs + uint(sizeof(float3)))
+#define PO_m PE_xs
+#define PE_m (PO_m + uint(sizeof(int)))
+#define PO_albedo PE_m
+#define PE_albedo (PO_albedo + uint(sizeof(Col)))
+#define PO_fs PE_albedo
+#define PE_fs (PO_fs + uint(sizeof(FieldShade)))
+#define PO_n PE_fs
+#define PE_n (PO_n + uint(sizeof(float3)))
+#define PO_ng PE_n
+#define PE_ng (PO_ng + uint(sizeof(float3)))
+#define PO_origin PE_ng
+#define PE_origin (PO_origin + uint(sizeof(float3)))
+#define PO_n_pick PE_origin
+#define PE_n_pick (PO_n_pick + uint(sizeof(float3)))
+#define PO_force_sss PE_n_pick
+#define PE_force_sss (PO_force_sss + uint(sizeof(int)))
+#define PO_cl PE_force_sss
+#define PE_cl (PO_cl + uint(sizeof(Closures)))
+#define PO_ska PE_cl
+#define PE_ska (PO_ska + uint(sizeof(float4)))
+#define PO_skb PE_ska
+#define PE_skb (PO_skb + uint(sizeof(float3)))
+#define PO_epi4 PE_skb
+#define PE_epi4 (PO_epi4 + uint(sizeof(float4)))
+#define PO_epi_on PE_epi4
+#define PE_epi_on (PO_epi_on + uint(sizeof(int)))
+#define PO_erd4 PE_epi_on
+#define PE_erd4 (PO_erd4 + uint(sizeof(float4)))
+#define PO_etd4 PE_erd4
+#define PE_etd4 (PO_etd4 + uint(sizeof(float4)))
+#define PO_wk_sig PE_etd4
+#define PE_wk_sig (PO_wk_sig + uint(sizeof(float4)))
+#define PO_wk_a4 PE_wk_sig
+#define PE_wk_a4 (PO_wk_a4 + uint(sizeof(float4)))
+#define PO_epi_back PE_wk_a4
+#define PE_epi_back (PO_epi_back + uint(sizeof(int)))
+#define PO_wk PE_epi_back
+#define PE_wk (PO_wk + uint(sizeof(WalkState)))
+#define PO_thin_hit PE_wk
+#define PE_thin_hit (PO_thin_hit + uint(sizeof(int)))
+#define PO_hair_skip PE_thin_hit
+#define PE_hair_skip (PO_hair_skip + uint(sizeof(int)))
+#define PO_eps PE_hair_skip
+#define PE_eps (PO_eps + uint(sizeof(float)))
+#if FEAT_HAIR
+#define PO_hf PE_eps
+#define PE_hf (PO_hf + uint(sizeof(HairFrame)))
+#else
+#define PE_hf PE_eps
+#endif
+#define PO_t_skip PE_hf
+#define PE_t_skip (PO_t_skip + uint(sizeof(float)))
+#define PO_nee_on PE_t_skip
+#define PE_nee_on (PO_nee_on + uint(sizeof(int)))
+#define PO_nee_next PE_nee_on
+#define PE_nee_next (PO_nee_next + uint(sizeof(int)))
+#define PO_nee_b PE_nee_next
+#define PE_nee_b (PO_nee_b + uint(sizeof(Col)))
+#define PO_nee_f PE_nee_b
+#define PE_nee_f (PO_nee_f + uint(sizeof(Col)))
+#define PO_nee_le PE_nee_f
+#define PE_nee_le (PO_nee_le + uint(sizeof(Col)))
+#define PO_nee_sc PE_nee_le
+#define PE_nee_sc (PO_nee_sc + uint(sizeof(float)))
+#define PO_nee_lg PE_nee_sc
+#define PE_nee_lg (PO_nee_lg + uint(sizeof(int)))
+#define PO_nee_pd PE_nee_lg
+#define PE_nee_pd (PO_nee_pd + uint(sizeof(Col)))
+#define PO_nee_pg PE_nee_pd
+#define PE_nee_pg (PO_nee_pg + uint(sizeof(Col)))
+#define PO_alive PE_nee_pg
+#define PE_alive (PO_alive + uint(sizeof(int)))
+#define PST_N uint(g_film.wave_slots)
+#define PST_A(f, k) (PO_##f * PST_N + uint(k) * uint(sizeof(PT_##f)))
+typedef int PT_epoch;
+typedef int PT_item;
+typedef int PT_live;
+typedef int PT_it;
+typedef int PT_pix;
+typedef float PT_gtime;
+typedef int PT_tr_post;
+typedef Hit PT_tq;
+typedef int PT_sh_post;
+typedef int PT_sh_kind;
+typedef int PT_wk_post;
+typedef int PT_gcell;
+typedef float PT_galpha;
+typedef int PT_nrec;
+typedef int4 PT_rc_cell;
+typedef int4 PT_rc_bin;
+typedef float4 PT_rc_r;
+typedef float4 PT_rc_t;
+typedef uint PT_rng;
+typedef int PT_si;
+typedef float3 PT_d;
+typedef float3 PT_o;
+typedef float4 PT_lam;
+typedef Col PT_beta;
+typedef int PT_hero_only;
+typedef Col PT_pw_d;
+typedef Col PT_pw_g;
+typedef Col PT_radiance;
+typedef float PT_pdf_bsdf;
+typedef float3 PT_n_prev;
+typedef float4 PT_vcol;
+typedef float4 PT_vk;
+typedef int PT_bounce;
+typedef int PT_st;
+typedef int PT_trace;
+typedef float3 PT_ro;
+typedef float3 PT_rdir;
+typedef float PT_rtmin;
+typedef float PT_rtmax;
+typedef int PT_rshadow;
+typedef Hit PT_h;
+typedef float4 PT_ul;
+typedef float4 PT_ub;
+typedef float3 PT_x;
+typedef float3 PT_xs;
+typedef int PT_m;
+typedef Col PT_albedo;
+typedef FieldShade PT_fs;
+typedef float3 PT_n;
+typedef float3 PT_ng;
+typedef float3 PT_origin;
+typedef float3 PT_n_pick;
+typedef int PT_force_sss;
+typedef Closures PT_cl;
+typedef float4 PT_ska;
+typedef float3 PT_skb;
+typedef float4 PT_epi4;
+typedef int PT_epi_on;
+typedef float4 PT_erd4;
+typedef float4 PT_etd4;
+typedef float4 PT_wk_sig;
+typedef float4 PT_wk_a4;
+typedef int PT_epi_back;
+typedef WalkState PT_wk;
+typedef int PT_thin_hit;
+typedef int PT_hair_skip;
+typedef float PT_eps;
+typedef HairFrame PT_hf;
+typedef float PT_t_skip;
+typedef int PT_nee_on;
+typedef int PT_nee_next;
+typedef Col PT_nee_b;
+typedef Col PT_nee_f;
+typedef Col PT_nee_le;
+typedef float PT_nee_sc;
+typedef int PT_nee_lg;
+typedef Col PT_nee_pd;
+typedef Col PT_nee_pg;
+typedef int PT_alive;
+
 // M1b: slots whose path is in a subsurface walk go to film_walk, a lean kernel of walk steps alone (coherent,
 // light on registers), through this list; g_wave[5 + parity] counts it
 uniform RWStructuredBuffer<int> g_walk;
@@ -514,29 +761,29 @@ void film_main(uint3 tid: SV_DispatchThreadID)
     int per = (fr.pix_n - slot + fr.wave_slots - 1) / fr.wave_slots;  // this slot's pixels
     int items = max(per, 0) * fr.n_samples;
     // the slot's state is read and written field by field (the whole FilmPath is ~1.4 KB: never a local)
-    int p_item = g_paths[slot].item;
-    int p_live = g_paths[slot].live;
-    if (g_paths[slot].epoch != fr.wave_epoch)
+    int p_item = g_pst.Load<PT_item>(PST_A(item, slot));
+    int p_live = g_pst.Load<PT_live>(PST_A(live, slot));
+    if (g_pst.Load<PT_epoch>(PST_A(epoch, slot)) != fr.wave_epoch)
     {
-        g_paths[slot].epoch = fr.wave_epoch;
+        g_pst.Store<PT_epoch>(PST_A(epoch, slot), fr.wave_epoch);
         p_item = 0;
         p_live = 0;
     }
     if (p_live == 0 && p_item >= items) return;
-    int pix = g_paths[slot].pix;
-    int it = g_paths[slot].it;
-    g_time = g_paths[slot].gtime;
-    int wk_post = g_paths[slot].wk_post;
-    int sh_post = g_paths[slot].sh_post;
-    int tr_post = g_paths[slot].tr_post;
-    int sh_kind = g_paths[slot].sh_kind;
-    int gcell = g_paths[slot].gcell;
-    float galpha = g_paths[slot].galpha;
-    int nrec = g_paths[slot].nrec;
-    int4 rc_cell = g_paths[slot].rc_cell;
-    int4 rc_bin = g_paths[slot].rc_bin;
-    float4 rc_r = g_paths[slot].rc_r;
-    float4 rc_t = g_paths[slot].rc_t;
+    int pix = g_pst.Load<PT_pix>(PST_A(pix, slot));
+    int it = g_pst.Load<PT_it>(PST_A(it, slot));
+    g_time = g_pst.Load<PT_gtime>(PST_A(gtime, slot));
+    int wk_post = g_pst.Load<PT_wk_post>(PST_A(wk_post, slot));
+    int sh_post = g_pst.Load<PT_sh_post>(PST_A(sh_post, slot));
+    int tr_post = g_pst.Load<PT_tr_post>(PST_A(tr_post, slot));
+    int sh_kind = g_pst.Load<PT_sh_kind>(PST_A(sh_kind, slot));
+    int gcell = g_pst.Load<PT_gcell>(PST_A(gcell, slot));
+    float galpha = g_pst.Load<PT_galpha>(PST_A(galpha, slot));
+    int nrec = g_pst.Load<PT_nrec>(PST_A(nrec, slot));
+    int4 rc_cell = g_pst.Load<PT_rc_cell>(PST_A(rc_cell, slot));
+    int4 rc_bin = g_pst.Load<PT_rc_bin>(PST_A(rc_bin, slot));
+    float4 rc_r = g_pst.Load<PT_rc_r>(PST_A(rc_r, slot));
+    float4 rc_t = g_pst.Load<PT_rc_t>(PST_A(rc_t, slot));
     int budget = fr.wave_steps;
     int4 n_st = int4(0);  // this dispatch's state steps by kind (path, shadow, walk, Lambert), the wave statistics
     while (true)
@@ -609,69 +856,69 @@ void film_main(uint3 tid: SV_DispatchThreadID)
 #if !WAVE_NOSAVE
         if (p_live != 0)
         {
-            rng = g_paths[slot].rng;
-            si = g_paths[slot].si;
-            d = g_paths[slot].d;
-            o = g_paths[slot].o;
-            lam = g_paths[slot].lam;
-            beta = g_paths[slot].beta;
-            hero_only = g_paths[slot].hero_only;
-            pw_d = g_paths[slot].pw_d;
-            pw_g = g_paths[slot].pw_g;
-            radiance = g_paths[slot].radiance;
-            pdf_bsdf = g_paths[slot].pdf_bsdf;
-            n_prev = g_paths[slot].n_prev;
-            vcol = g_paths[slot].vcol;
-            vk = g_paths[slot].vk;
-            bounce = g_paths[slot].bounce;
-            st = g_paths[slot].st;
-            trace = g_paths[slot].trace != 0;
-            ro = g_paths[slot].ro;
-            rdir = g_paths[slot].rdir;
-            rtmin = g_paths[slot].rtmin;
-            rtmax = g_paths[slot].rtmax;
-            rshadow = g_paths[slot].rshadow;
-            h = g_paths[slot].h;
-            ul = g_paths[slot].ul;
-            ub = g_paths[slot].ub;
-            x = g_paths[slot].x;
-            xs = g_paths[slot].xs;
-            m = g_paths[slot].m;
-            albedo = g_paths[slot].albedo;
-            fs = g_paths[slot].fs;
-            n = g_paths[slot].n;
-            ng = g_paths[slot].ng;
-            origin = g_paths[slot].origin;
-            n_pick = g_paths[slot].n_pick;
-            force_sss = g_paths[slot].force_sss;
-            cl = g_paths[slot].cl;
-            ska = g_paths[slot].ska;
-            skb = g_paths[slot].skb;
-            epi4 = g_paths[slot].epi4;
-            epi_on = g_paths[slot].epi_on;
-            erd4 = g_paths[slot].erd4;
-            etd4 = g_paths[slot].etd4;
-            wk_sig = g_paths[slot].wk_sig;
-            wk_a4 = g_paths[slot].wk_a4;
-            epi_back = g_paths[slot].epi_back;
-            wk = g_paths[slot].wk;
-            thin_hit = g_paths[slot].thin_hit;
-            hair_skip = g_paths[slot].hair_skip;
-            eps = g_paths[slot].eps;
+            rng = g_pst.Load<PT_rng>(PST_A(rng, slot));
+            si = g_pst.Load<PT_si>(PST_A(si, slot));
+            d = g_pst.Load<PT_d>(PST_A(d, slot));
+            o = g_pst.Load<PT_o>(PST_A(o, slot));
+            lam = g_pst.Load<PT_lam>(PST_A(lam, slot));
+            beta = g_pst.Load<PT_beta>(PST_A(beta, slot));
+            hero_only = g_pst.Load<PT_hero_only>(PST_A(hero_only, slot));
+            pw_d = g_pst.Load<PT_pw_d>(PST_A(pw_d, slot));
+            pw_g = g_pst.Load<PT_pw_g>(PST_A(pw_g, slot));
+            radiance = g_pst.Load<PT_radiance>(PST_A(radiance, slot));
+            pdf_bsdf = g_pst.Load<PT_pdf_bsdf>(PST_A(pdf_bsdf, slot));
+            n_prev = g_pst.Load<PT_n_prev>(PST_A(n_prev, slot));
+            vcol = g_pst.Load<PT_vcol>(PST_A(vcol, slot));
+            vk = g_pst.Load<PT_vk>(PST_A(vk, slot));
+            bounce = g_pst.Load<PT_bounce>(PST_A(bounce, slot));
+            st = g_pst.Load<PT_st>(PST_A(st, slot));
+            trace = g_pst.Load<PT_trace>(PST_A(trace, slot)) != 0;
+            ro = g_pst.Load<PT_ro>(PST_A(ro, slot));
+            rdir = g_pst.Load<PT_rdir>(PST_A(rdir, slot));
+            rtmin = g_pst.Load<PT_rtmin>(PST_A(rtmin, slot));
+            rtmax = g_pst.Load<PT_rtmax>(PST_A(rtmax, slot));
+            rshadow = g_pst.Load<PT_rshadow>(PST_A(rshadow, slot));
+            h = g_pst.Load<PT_h>(PST_A(h, slot));
+            ul = g_pst.Load<PT_ul>(PST_A(ul, slot));
+            ub = g_pst.Load<PT_ub>(PST_A(ub, slot));
+            x = g_pst.Load<PT_x>(PST_A(x, slot));
+            xs = g_pst.Load<PT_xs>(PST_A(xs, slot));
+            m = g_pst.Load<PT_m>(PST_A(m, slot));
+            albedo = g_pst.Load<PT_albedo>(PST_A(albedo, slot));
+            fs = g_pst.Load<PT_fs>(PST_A(fs, slot));
+            n = g_pst.Load<PT_n>(PST_A(n, slot));
+            ng = g_pst.Load<PT_ng>(PST_A(ng, slot));
+            origin = g_pst.Load<PT_origin>(PST_A(origin, slot));
+            n_pick = g_pst.Load<PT_n_pick>(PST_A(n_pick, slot));
+            force_sss = g_pst.Load<PT_force_sss>(PST_A(force_sss, slot));
+            cl = g_pst.Load<PT_cl>(PST_A(cl, slot));
+            ska = g_pst.Load<PT_ska>(PST_A(ska, slot));
+            skb = g_pst.Load<PT_skb>(PST_A(skb, slot));
+            epi4 = g_pst.Load<PT_epi4>(PST_A(epi4, slot));
+            epi_on = g_pst.Load<PT_epi_on>(PST_A(epi_on, slot));
+            erd4 = g_pst.Load<PT_erd4>(PST_A(erd4, slot));
+            etd4 = g_pst.Load<PT_etd4>(PST_A(etd4, slot));
+            wk_sig = g_pst.Load<PT_wk_sig>(PST_A(wk_sig, slot));
+            wk_a4 = g_pst.Load<PT_wk_a4>(PST_A(wk_a4, slot));
+            epi_back = g_pst.Load<PT_epi_back>(PST_A(epi_back, slot));
+            wk = g_pst.Load<PT_wk>(PST_A(wk, slot));
+            thin_hit = g_pst.Load<PT_thin_hit>(PST_A(thin_hit, slot));
+            hair_skip = g_pst.Load<PT_hair_skip>(PST_A(hair_skip, slot));
+            eps = g_pst.Load<PT_eps>(PST_A(eps, slot));
 #if FEAT_HAIR
-            hf = g_paths[slot].hf;
+            hf = g_pst.Load<PT_hf>(PST_A(hf, slot));
 #endif
-            t_skip = g_paths[slot].t_skip;
-            nee_on = g_paths[slot].nee_on;
-            nee_next = g_paths[slot].nee_next;
-            nee_b = g_paths[slot].nee_b;
-            nee_f = g_paths[slot].nee_f;
-            nee_le = g_paths[slot].nee_le;
-            nee_sc = g_paths[slot].nee_sc;
-            nee_lg = g_paths[slot].nee_lg;
-            nee_pd = g_paths[slot].nee_pd;
-            nee_pg = g_paths[slot].nee_pg;
-            alive = g_paths[slot].alive != 0;
+            t_skip = g_pst.Load<PT_t_skip>(PST_A(t_skip, slot));
+            nee_on = g_pst.Load<PT_nee_on>(PST_A(nee_on, slot));
+            nee_next = g_pst.Load<PT_nee_next>(PST_A(nee_next, slot));
+            nee_b = g_pst.Load<PT_nee_b>(PST_A(nee_b, slot));
+            nee_f = g_pst.Load<PT_nee_f>(PST_A(nee_f, slot));
+            nee_le = g_pst.Load<PT_nee_le>(PST_A(nee_le, slot));
+            nee_sc = g_pst.Load<PT_nee_sc>(PST_A(nee_sc, slot));
+            nee_lg = g_pst.Load<PT_nee_lg>(PST_A(nee_lg, slot));
+            nee_pd = g_pst.Load<PT_nee_pd>(PST_A(nee_pd, slot));
+            nee_pg = g_pst.Load<PT_nee_pg>(PST_A(nee_pg, slot));
+            alive = g_pst.Load<PT_alive>(PST_A(alive, slot)) != 0;
         }
 #endif
         if (p_live == 0)
@@ -824,7 +1071,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
 #if TRACE_KERNEL
             if (tr_post != 0)  // film_trace traced this ray
             {
-                q = g_paths[slot].tq;
+                q = g_pst.Load<PT_tq>(PST_A(tq, slot));
                 tr_post = 0;
                 trace = false;
             }
@@ -1642,69 +1889,69 @@ void film_main(uint3 tid: SV_DispatchThreadID)
 #if !WAVE_NOSAVE
             if (p_live != 0)
             {
-                g_paths[slot].rng = rng;
-                g_paths[slot].si = si;
-                g_paths[slot].d = d;
-                g_paths[slot].o = o;
-                g_paths[slot].lam = lam;
-                g_paths[slot].beta = beta;
-                g_paths[slot].hero_only = hero_only;
-                g_paths[slot].pw_d = pw_d;
-                g_paths[slot].pw_g = pw_g;
-                g_paths[slot].radiance = radiance;
-                g_paths[slot].pdf_bsdf = pdf_bsdf;
-                g_paths[slot].n_prev = n_prev;
-                g_paths[slot].vcol = vcol;
-                g_paths[slot].vk = vk;
-                g_paths[slot].bounce = bounce;
-                g_paths[slot].st = st;
-                g_paths[slot].trace = trace ? 1 : 0;
-                g_paths[slot].ro = ro;
-                g_paths[slot].rdir = rdir;
-                g_paths[slot].rtmin = rtmin;
-                g_paths[slot].rtmax = rtmax;
-                g_paths[slot].rshadow = rshadow;
-                g_paths[slot].h = h;
-                g_paths[slot].ul = ul;
-                g_paths[slot].ub = ub;
-                g_paths[slot].x = x;
-                g_paths[slot].xs = xs;
-                g_paths[slot].m = m;
-                g_paths[slot].albedo = albedo;
-                g_paths[slot].fs = fs;
-                g_paths[slot].n = n;
-                g_paths[slot].ng = ng;
-                g_paths[slot].origin = origin;
-                g_paths[slot].n_pick = n_pick;
-                g_paths[slot].force_sss = force_sss;
-                g_paths[slot].cl = cl;
-                g_paths[slot].ska = ska;
-                g_paths[slot].skb = skb;
-                g_paths[slot].epi4 = epi4;
-                g_paths[slot].epi_on = epi_on;
-                g_paths[slot].erd4 = erd4;
-                g_paths[slot].etd4 = etd4;
-                g_paths[slot].wk_sig = wk_sig;
-                g_paths[slot].wk_a4 = wk_a4;
-                g_paths[slot].epi_back = epi_back;
-                g_paths[slot].wk = wk;
-                g_paths[slot].thin_hit = thin_hit;
-                g_paths[slot].hair_skip = hair_skip;
-                g_paths[slot].eps = eps;
+                g_pst.Store<PT_rng>(PST_A(rng, slot), rng);
+                g_pst.Store<PT_si>(PST_A(si, slot), si);
+                g_pst.Store<PT_d>(PST_A(d, slot), d);
+                g_pst.Store<PT_o>(PST_A(o, slot), o);
+                g_pst.Store<PT_lam>(PST_A(lam, slot), lam);
+                g_pst.Store<PT_beta>(PST_A(beta, slot), beta);
+                g_pst.Store<PT_hero_only>(PST_A(hero_only, slot), hero_only);
+                g_pst.Store<PT_pw_d>(PST_A(pw_d, slot), pw_d);
+                g_pst.Store<PT_pw_g>(PST_A(pw_g, slot), pw_g);
+                g_pst.Store<PT_radiance>(PST_A(radiance, slot), radiance);
+                g_pst.Store<PT_pdf_bsdf>(PST_A(pdf_bsdf, slot), pdf_bsdf);
+                g_pst.Store<PT_n_prev>(PST_A(n_prev, slot), n_prev);
+                g_pst.Store<PT_vcol>(PST_A(vcol, slot), vcol);
+                g_pst.Store<PT_vk>(PST_A(vk, slot), vk);
+                g_pst.Store<PT_bounce>(PST_A(bounce, slot), bounce);
+                g_pst.Store<PT_st>(PST_A(st, slot), st);
+                g_pst.Store<PT_trace>(PST_A(trace, slot), trace ? 1 : 0);
+                g_pst.Store<PT_ro>(PST_A(ro, slot), ro);
+                g_pst.Store<PT_rdir>(PST_A(rdir, slot), rdir);
+                g_pst.Store<PT_rtmin>(PST_A(rtmin, slot), rtmin);
+                g_pst.Store<PT_rtmax>(PST_A(rtmax, slot), rtmax);
+                g_pst.Store<PT_rshadow>(PST_A(rshadow, slot), rshadow);
+                g_pst.Store<PT_h>(PST_A(h, slot), h);
+                g_pst.Store<PT_ul>(PST_A(ul, slot), ul);
+                g_pst.Store<PT_ub>(PST_A(ub, slot), ub);
+                g_pst.Store<PT_x>(PST_A(x, slot), x);
+                g_pst.Store<PT_xs>(PST_A(xs, slot), xs);
+                g_pst.Store<PT_m>(PST_A(m, slot), m);
+                g_pst.Store<PT_albedo>(PST_A(albedo, slot), albedo);
+                g_pst.Store<PT_fs>(PST_A(fs, slot), fs);
+                g_pst.Store<PT_n>(PST_A(n, slot), n);
+                g_pst.Store<PT_ng>(PST_A(ng, slot), ng);
+                g_pst.Store<PT_origin>(PST_A(origin, slot), origin);
+                g_pst.Store<PT_n_pick>(PST_A(n_pick, slot), n_pick);
+                g_pst.Store<PT_force_sss>(PST_A(force_sss, slot), force_sss);
+                g_pst.Store<PT_cl>(PST_A(cl, slot), cl);
+                g_pst.Store<PT_ska>(PST_A(ska, slot), ska);
+                g_pst.Store<PT_skb>(PST_A(skb, slot), skb);
+                g_pst.Store<PT_epi4>(PST_A(epi4, slot), epi4);
+                g_pst.Store<PT_epi_on>(PST_A(epi_on, slot), epi_on);
+                g_pst.Store<PT_erd4>(PST_A(erd4, slot), erd4);
+                g_pst.Store<PT_etd4>(PST_A(etd4, slot), etd4);
+                g_pst.Store<PT_wk_sig>(PST_A(wk_sig, slot), wk_sig);
+                g_pst.Store<PT_wk_a4>(PST_A(wk_a4, slot), wk_a4);
+                g_pst.Store<PT_epi_back>(PST_A(epi_back, slot), epi_back);
+                g_pst.Store<PT_wk>(PST_A(wk, slot), wk);
+                g_pst.Store<PT_thin_hit>(PST_A(thin_hit, slot), thin_hit);
+                g_pst.Store<PT_hair_skip>(PST_A(hair_skip, slot), hair_skip);
+                g_pst.Store<PT_eps>(PST_A(eps, slot), eps);
 #if FEAT_HAIR
-                g_paths[slot].hf = hf;
+                g_pst.Store<PT_hf>(PST_A(hf, slot), hf);
 #endif
-                g_paths[slot].t_skip = t_skip;
-                g_paths[slot].nee_on = nee_on;
-                g_paths[slot].nee_next = nee_next;
-                g_paths[slot].nee_b = nee_b;
-                g_paths[slot].nee_f = nee_f;
-                g_paths[slot].nee_le = nee_le;
-                g_paths[slot].nee_sc = nee_sc;
-                g_paths[slot].nee_lg = nee_lg;
-                g_paths[slot].nee_pd = nee_pd;
-                g_paths[slot].nee_pg = nee_pg;
-                g_paths[slot].alive = alive ? 1 : 0;
+                g_pst.Store<PT_t_skip>(PST_A(t_skip, slot), t_skip);
+                g_pst.Store<PT_nee_on>(PST_A(nee_on, slot), nee_on);
+                g_pst.Store<PT_nee_next>(PST_A(nee_next, slot), nee_next);
+                g_pst.Store<PT_nee_b>(PST_A(nee_b, slot), nee_b);
+                g_pst.Store<PT_nee_f>(PST_A(nee_f, slot), nee_f);
+                g_pst.Store<PT_nee_le>(PST_A(nee_le, slot), nee_le);
+                g_pst.Store<PT_nee_sc>(PST_A(nee_sc, slot), nee_sc);
+                g_pst.Store<PT_nee_lg>(PST_A(nee_lg, slot), nee_lg);
+                g_pst.Store<PT_nee_pd>(PST_A(nee_pd, slot), nee_pd);
+                g_pst.Store<PT_nee_pg>(PST_A(nee_pg, slot), nee_pg);
+                g_pst.Store<PT_alive>(PST_A(alive, slot), alive ? 1 : 0);
             }
 #endif
 #if WALK_KERNEL
@@ -1731,6 +1978,8 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                 InterlockedAdd(g_wave[11 + fr.wave_pad], 1, ti);
                 g_trace[ti] = slot;
             }
+#else
+            {}  // (closes the shadow list's else)
 #endif
             break;
         }
@@ -1759,22 +2008,22 @@ void film_main(uint3 tid: SV_DispatchThreadID)
     if (n_st.y > 0) InterlockedAdd(g_wave[2], n_st.y);
     if (n_st.z > 0) InterlockedAdd(g_wave[3], n_st.z);
     if (n_st.w > 0) InterlockedAdd(g_wave[4], n_st.w);
-    g_paths[slot].pix = pix;
-    g_paths[slot].it = it;
-    g_paths[slot].wk_post = wk_post;
-    g_paths[slot].sh_post = sh_post;
-    g_paths[slot].tr_post = tr_post;
-    g_paths[slot].sh_kind = sh_kind;
-    g_paths[slot].gcell = gcell;
-    g_paths[slot].galpha = galpha;
-    g_paths[slot].nrec = nrec;
-    g_paths[slot].rc_cell = rc_cell;
-    g_paths[slot].rc_bin = rc_bin;
-    g_paths[slot].rc_r = rc_r;
-    g_paths[slot].rc_t = rc_t;
-    g_paths[slot].gtime = g_time;
-    g_paths[slot].item = p_item;
-    g_paths[slot].live = p_live;
+    g_pst.Store<PT_pix>(PST_A(pix, slot), pix);
+    g_pst.Store<PT_it>(PST_A(it, slot), it);
+    g_pst.Store<PT_wk_post>(PST_A(wk_post, slot), wk_post);
+    g_pst.Store<PT_sh_post>(PST_A(sh_post, slot), sh_post);
+    g_pst.Store<PT_tr_post>(PST_A(tr_post, slot), tr_post);
+    g_pst.Store<PT_sh_kind>(PST_A(sh_kind, slot), sh_kind);
+    g_pst.Store<PT_gcell>(PST_A(gcell, slot), gcell);
+    g_pst.Store<PT_galpha>(PST_A(galpha, slot), galpha);
+    g_pst.Store<PT_nrec>(PST_A(nrec, slot), nrec);
+    g_pst.Store<PT_rc_cell>(PST_A(rc_cell, slot), rc_cell);
+    g_pst.Store<PT_rc_bin>(PST_A(rc_bin, slot), rc_bin);
+    g_pst.Store<PT_rc_r>(PST_A(rc_r, slot), rc_r);
+    g_pst.Store<PT_rc_t>(PST_A(rc_t, slot), rc_t);
+    g_pst.Store<PT_gtime>(PST_A(gtime, slot), g_time);
+    g_pst.Store<PT_item>(PST_A(item, slot), p_item);
+    g_pst.Store<PT_live>(PST_A(live, slot), p_live);
 }
 
 
@@ -1786,25 +2035,25 @@ void film_main(uint3 tid: SV_DispatchThreadID)
 // stops with wk_post set and film_main goes on from its exit; one cut short by the budget is listed again.
 WalkState walk_load(int slot, out float3 ro, out float3 rdir, out float rtmax, out int it)
 {
-    ro = g_paths[slot].ro;
-    rdir = g_paths[slot].rdir;
-    rtmax = g_paths[slot].rtmax;
-    it = g_paths[slot].it;
-    g_time = g_paths[slot].gtime;
-    return g_paths[slot].wk;
+    ro = g_pst.Load<PT_ro>(PST_A(ro, slot));
+    rdir = g_pst.Load<PT_rdir>(PST_A(rdir, slot));
+    rtmax = g_pst.Load<PT_rtmax>(PST_A(rtmax, slot));
+    it = g_pst.Load<PT_it>(PST_A(it, slot));
+    g_time = g_pst.Load<PT_gtime>(PST_A(gtime, slot));
+    return g_pst.Load<PT_wk>(PST_A(wk, slot));
 }
 
 void walk_store(int slot, WalkState wk, float3 ro, float3 rdir, float rtmax, int it, int post)
 {
-    g_paths[slot].wk = wk;
-    g_paths[slot].ro = ro;
-    g_paths[slot].rdir = rdir;
-    g_paths[slot].rtmax = rtmax;
-    g_paths[slot].it = it;
+    g_pst.Store<PT_wk>(PST_A(wk, slot), wk);
+    g_pst.Store<PT_ro>(PST_A(ro, slot), ro);
+    g_pst.Store<PT_rdir>(PST_A(rdir, slot), rdir);
+    g_pst.Store<PT_rtmax>(PST_A(rtmax, slot), rtmax);
+    g_pst.Store<PT_it>(PST_A(it, slot), it);
     if (post != 0)
     {
-        g_paths[slot].wk_post = 1;
-        g_paths[slot].trace = 0;
+        g_pst.Store<PT_wk_post>(PST_A(wk_post, slot), 1);
+        g_pst.Store<PT_trace>(PST_A(trace, slot), 0);
     }
 }
 
@@ -1883,16 +2132,16 @@ void film_shadow(uint3 tid: SV_DispatchThreadID)
     if (i == 0) g_wave[8 - fr.wave_pad] = 0;  // the other parity's list: film_main fills it next
     if (i >= g_wave[7 + fr.wave_pad]) return;
     int slot = g_shadow[i];
-    g_time = g_paths[slot].gtime;
+    g_time = g_pst.Load<PT_gtime>(PST_A(gtime, slot));
     g_relief_on = (RELIEF_RAYS & 4) != 0 ? 1 : 0;
     g_relief_lod = (RELIEF_LOD_RAYS & 4) != 0 ? 1 : 0;
     g_relief_steps = RECIPE_STEPS;
     g_relief_bisect = 16;
     g_relief_parts = 3;
-    g_hair_skip = g_paths[slot].hair_skip;
-    Hit q = scene_query(g_paths[slot].ro, g_paths[slot].rdir, g_paths[slot].rtmin, g_paths[slot].rtmax, 1);
-    g_paths[slot].sh_kind = q.kind;
-    g_paths[slot].sh_post = 1;
+    g_hair_skip = g_pst.Load<PT_hair_skip>(PST_A(hair_skip, slot));
+    Hit q = scene_query(g_pst.Load<PT_ro>(PST_A(ro, slot)), g_pst.Load<PT_rdir>(PST_A(rdir, slot)), g_pst.Load<PT_rtmin>(PST_A(rtmin, slot)), g_pst.Load<PT_rtmax>(PST_A(rtmax, slot)), 1);
+    g_pst.Store<PT_sh_kind>(PST_A(sh_kind, slot), q.kind);
+    g_pst.Store<PT_sh_post>(PST_A(sh_post, slot), 1);
 }
 #endif
 
@@ -1908,19 +2157,19 @@ void film_trace(uint3 tid: SV_DispatchThreadID)
     if (i == 0) g_wave[12 - fr.wave_pad] = 0;  // the other parity's list: film_main fills it next
     if (i >= g_wave[11 + fr.wave_pad]) return;
     int slot = g_trace[i];
-    g_time = g_paths[slot].gtime;
-    int st = g_paths[slot].st;
-    int rk = st == ST_NEE ? 4 : (st == ST_SSS ? 8 : (g_paths[slot].bounce == 0 ? 1 : 2));
+    g_time = g_pst.Load<PT_gtime>(PST_A(gtime, slot));
+    int st = g_pst.Load<PT_st>(PST_A(st, slot));
+    int rk = st == ST_NEE ? 4 : (st == ST_SSS ? 8 : (g_pst.Load<PT_bounce>(PST_A(bounce, slot)) == 0 ? 1 : 2));
     g_relief_on = (RELIEF_RAYS & rk) != 0 ? 1 : 0;
     g_relief_lod = (RELIEF_LOD_RAYS & rk) != 0 ? 1 : 0;
     g_relief_steps = rk == 8 ? RELIEF_WALK_STEPS : RECIPE_STEPS;
     g_relief_bisect = rk == 8 ? RELIEF_WALK_BISECT : 16;
     g_relief_parts = rk == 8 ? RELIEF_WALK_PARTS : 3;
-    g_hair_skip = rk == 8 ? -2 : g_paths[slot].hair_skip;
-    Hit q = scene_query(g_paths[slot].ro, g_paths[slot].rdir, g_paths[slot].rtmin, g_paths[slot].rtmax,
-                        g_paths[slot].rshadow);
-    g_paths[slot].tq = q;
-    g_paths[slot].tr_post = 1;
+    g_hair_skip = rk == 8 ? -2 : g_pst.Load<PT_hair_skip>(PST_A(hair_skip, slot));
+    Hit q = scene_query(g_pst.Load<PT_ro>(PST_A(ro, slot)), g_pst.Load<PT_rdir>(PST_A(rdir, slot)), g_pst.Load<PT_rtmin>(PST_A(rtmin, slot)), g_pst.Load<PT_rtmax>(PST_A(rtmax, slot)),
+                        g_pst.Load<PT_rshadow>(PST_A(rshadow, slot)));
+    g_pst.Store<PT_tq>(PST_A(tq, slot), q);
+    g_pst.Store<PT_tr_post>(PST_A(tr_post, slot), 1);
 }
 #endif
 

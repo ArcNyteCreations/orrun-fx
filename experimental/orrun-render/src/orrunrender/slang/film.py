@@ -904,7 +904,7 @@ class FilmRenderer(SlangRenderer):
 
 
     # Film v2 (docs/plans/film-v2.md): wavefront rendering. Every GPU thread is a slot with its own path state
-    # (g_paths): it owns the pixels slot, slot + slots, ... and runs their samples one after another, starting the
+    # (g_pst): it owns the pixels slot, slot + slots, ... and runs their samples one after another, starting the
     # next sample the moment one ends (no lane waits on a long subsurface walk). A dispatch runs every slot at most
     # wave_steps state steps (one ray each), so no dispatch can run long, however long one path is: the Windows GPU
     # timeout (TDR, ~2 s) never sees a slow scene, and the steps a dispatch takes follow its measured time
@@ -991,7 +991,7 @@ class FilmRenderer(SlangRenderer):
         bufs = getattr(self, "_wave", None)
         if bufs is None or bufs[0] < slots:
             stride = self._path_stride()
-            paths = self.dev.create_buffer(usage=BUF, element_count=slots, struct_size=stride)
+            paths = self.dev.create_buffer(usage=BUF, size=slots * stride)  # column-wise (film.slang PO_*), ByteAddress
             self._walk_list = self.dev.create_buffer(usage=BUF, element_count=slots, struct_size=4)
             self._shadow_list = self.dev.create_buffer(usage=BUF, element_count=slots, struct_size=4)
             self._trace_list = self.dev.create_buffer(usage=BUF, element_count=slots, struct_size=4)
@@ -1028,7 +1028,7 @@ class FilmRenderer(SlangRenderer):
                     with enc.begin_compute_pass() as pe:
                         cur = spy.ShaderCursor(pe.bind_pipeline(k.pipeline))
                         self._bind(cur, f)
-                        cur["g_paths"] = paths
+                        cur["g_pst"] = paths
                         cur["g_wave"] = count
                         cur["g_walk"] = self._walk_list
                         cur["g_shadow"] = self._shadow_list
