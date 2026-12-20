@@ -24,6 +24,9 @@ import hair;
 #ifndef FEAT_SSS
 #define FEAT_SSS 1
 #endif
+#ifndef FEAT_SKIN  // biophysical layered skin (skin_coef, epidermis slab): ~90 registers on the 4090
+#define FEAT_SKIN 1
+#endif
 #ifndef FEAT_PASSES
 #define FEAT_PASSES 1
 #endif
@@ -1213,7 +1216,7 @@ void film_body(uint3 tid)
                                         1.0 / max(r4.w, 1.0e-9));
                     float4 a4 = float4(vdh_alpha(albedo.x), vdh_alpha(albedo.y), vdh_alpha(albedo.z), vdh_alpha(albedo.w));
                     epi4 = float4(0.0);
-                    if (skb.z > 0.0)  // biophysical skin: real coefficients at each hero wavelength
+                    if (FEAT_SKIN && skb.z > 0.0)  // biophysical skin: real coefficients at each hero wavelength
                     {
                         float3 c0 = skin_coef(lam.x, ska, skb);
                         float3 c1 = skin_coef(lam.y, ska, skb);
@@ -1230,7 +1233,7 @@ void film_body(uint3 tid)
                     float4 sig = float4(1.0 / rad.x, 1.0 / rad.y, 1.0 / rad.z, 1.0 / rad.x);
                     float4 a4 = float4(vdh_alpha(albedo.x), vdh_alpha(albedo.y), vdh_alpha(albedo.z), vdh_alpha(albedo.x));
                     epi4 = float4(0.0);
-                    if (skb.z > 0.0)  // biophysical skin, RGB preview: one wavelength per channel
+                    if (FEAT_SKIN && skb.z > 0.0)  // biophysical skin, RGB preview: one wavelength per channel
                     {
                         float3 c0 = skin_coef(SKIN_RGB_NM.x, ska, skb);
                         float3 c1 = skin_coef(SKIN_RGB_NM.y, ska, skb);
@@ -1245,7 +1248,7 @@ void film_body(uint3 tid)
 #endif
                     epi_on = 0;
                     epi_back = 0;
-                    if (es4.x > 0.0)
+                    if (FEAT_SKIN && es4.x > 0.0)
                     {
                         // layered skin: the scattering epidermis sends light back out (rc), straight through (tcd)
                         // or scattered through (tc - tcd); pick one by its mean share, weight by share per channel
@@ -1337,7 +1340,7 @@ void film_body(uint3 tid)
                     trace = true;
                     continue;
                 }
-                if (epi_on != 0)
+                if (FEAT_SKIN && epi_on != 0)
                 {
                     // layered skin: under the epidermis the light goes out (td) or back down (rd) into a new walk
                     float mt = dot(etd4, float4(0.25));
