@@ -42,10 +42,8 @@ SETUP = {0.0: (45, 1.5), 1.0: (20, 0.3)}  # components used, prior weight
 # The female reference's identity (fit_form_reference.py on a private sculpt by the owner's friend, used with his
 # written permission for building the creator; his meshes are never shipped or exported, only these numbers).
 FORM_WOMAN = np.array([
-    -2.0225, 0.8151, 0.7356, -1.7337, -2.5000, -2.4280, 0.0916, 1.7310, -2.4238, 2.0266, -0.7267, 2.5000, 2.5000,
-    -2.5000, -1.8033, 0.8518, 0.5180, 2.5000, 2.5000, -2.5000, -2.5000, -2.5000, 1.1804, 2.4257, 2.5000, 2.5000,
-    1.5890, -2.0329, 2.5000, 2.5000, 2.5000, 2.5000, 2.5000, 2.5000, 2.5000, 0.0413, -2.5000, 2.5000, 2.5000,
-    2.5000, 2.5000, 2.5000, -2.5000, 2.5000, -2.4735])
+    -2.0467, 0.9227, 0.7380, -1.9732, -2.5000, -2.5000, -0.0079, 2.0834, -2.5000, 2.5000, -0.4810, 2.5000, 2.5000,
+    -2.5000, -2.2080, 1.3059, 0.7159, 2.5000, 2.5000, -2.5000, *[0.0] * 25])  # body only: face and hands at the mean
 PRIOR_CENTRE = {0.0: FORM_WOMAN, 1.0: np.zeros(45)}
 UP = np.array([0.0, 0.0, 1.0])
 

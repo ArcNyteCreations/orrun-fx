@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import math
 
+import os
+
 import numpy as np
 import slangpy as spy
 
@@ -46,7 +48,9 @@ def denoise_features(r: FilmRenderer, spp: int = 16, seed: int = 0) -> tuple[np.
     """The denoiser's guides for film renderer ``r``'s camera: (albedo, normal), each (h, w, 3) float32, means over
     ``spp`` first-hit samples a pixel (anti-aliased like the beauty). Albedo is the diffuse + glossy + transmission
     colour of the first surface (0-1; the sky's colour where nothing is hit), normal the world normal (sky: 0)."""
-    get, _, _ = _first_hit(r, spp, seed, 1.0, 16)
+    # one sample a dispatch on Windows: a whole frame of 16 first hits on a detailed skin field passed the ~2 s GPU
+    # timeout (device lost, grown-body film on a 4090 and a 4080, 2026-12-19); the guides are the same either way
+    get, _, _ = _first_hit(r, spp, seed, 1.0, 1 if os.name == "nt" else 16)
     h, w = r.height, r.width
     hits = get("hits")
     cov = hits / spp

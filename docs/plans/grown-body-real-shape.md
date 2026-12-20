@@ -170,6 +170,9 @@ a clean, non-lumpy base; published data still sets sizes and placement.
 - Gates: sex tests pass; new `test_breasts_come_from_the_real_form` (bust over the chest wall 10 cm below within
   2 SD of Coltman's 43.5 mm projection, 15 mm more than the man's). Owed (strict xfail): nipple spacing about 15 cm
   scaled vs published 20.3 +- 2.3 (the reference's own); the MakeHuman breast-spacing control sets the default.
-  Weight now passes. Still failing, owed: woman muscle strips 16 (gate 8, was 11), live proxy 3.4 mm (gate 3).
+  With the face and hand components left at the mean (the first fit pushed them to their bounds: a distorted
+  face), all 32 tissue and sex tests pass (weight, muscle strips and live proxy included); spacing owed.
+- Film: the denoiser's guide pass drew 16 first hits of the whole frame in one dispatch, past the Windows GPU
+  timeout on the detailed skin (device lost on MoonHome twice and on Obelisk): one sample a dispatch on Windows.
 - Next: MakeHuman CC0 morph directions as sliders (breast size, firmness/ptosis by Regnault grade, spacing, shape;
   weight, muscle, age), the age switch for the sex layer, the film tool's device-lost crash.
