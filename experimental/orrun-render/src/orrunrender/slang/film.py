@@ -757,8 +757,8 @@ class FilmRenderer(SlangRenderer):
             src += "#define FILM_WALK_LOOP 0\n"
             name += "_w0"
         if self.stats:
-            src += "#define FILM_STATS 1\n"
-            name += "_st"
+            src += f"#define FILM_STATS {int(self.stats)}\n"
+            name += f"_st{int(self.stats)}"
         if self.lamb_nee > 1:
             src += f"#define LAMB_NEE {int(self.lamb_nee)}\n"
             name += f"_ln{int(self.lamb_nee)}"
@@ -793,6 +793,10 @@ class FilmRenderer(SlangRenderer):
         g = self.bufs["g_half"].to_numpy().view(np.float32).reshape(-1, 4).astype(np.float64)
         n = max(self.samples, 1) * g.shape[0]
         t = g.sum(0) / n
+        if int(self.stats) == 2:  # clock time shares of the whole pixel's
+            tot = max(t[3], 1e-9)
+            return {"t_walk": round(t[0] / tot, 3), "t_path_rays": round(t[1] / tot, 3),
+                    "t_shadow_rays": round(t[2] / tot, 3), "t_rest": round(1.0 - t[:3].sum() / tot, 3)}
         return {"walk_steps": round(t[0], 3), "path_rays": round(t[1], 3), "shadow_rays": round(t[2], 3),
                 "walks": round(t[3], 4), "steps_per_walk": round(t[0] / max(t[3], 1e-9), 2)}
 
