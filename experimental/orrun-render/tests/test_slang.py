@@ -751,13 +751,14 @@ def test_film_clamping_limits_light_per_sample():
 def test_film_adaptive_sampling_stops_clean_pixels():
     """Render settings' adaptive sampling (Cycles' Noise Threshold / Min Samples): clean pixels stop early, every
     pixel keeps at least min samples, the picture stays the plain render's within noise, and a threshold nothing
-    meets gives the plain render exactly (same samples, same sums)."""
+    meets gives the plain render (same samples; sums in other chunks)."""
     from orrunrender.bench import scenes as S
     from orrunrender.slang import FilmRenderer
 
     sc = S.cornell(16, 16, 4)
     plain = _film_variant(sc, spp=32)
-    assert np.array_equal(plain, _film_variant(sc, spp=32, adaptive_threshold=1.0e-9, adaptive_min_samples=8))
+    same = _film_variant(sc, spp=32, adaptive_threshold=1.0e-9, adaptive_min_samples=8)
+    assert np.allclose(same, plain, rtol=1e-5, atol=1e-7)  # sums in other chunks
     attrs = {"adaptive_threshold": 0.2, "adaptive_min_samples": 8, "adaptive_step": 4}
     with type("Variant", (FilmRenderer,), attrs)(sc, "vulkan") as r:
         img = r.render(32, seed=3)

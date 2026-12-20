@@ -424,6 +424,24 @@ float4 eon_lobe(float4 col, float r, float mu_i, float mu_o, float cos_io)
     return max(ss + ms, float4(0.0));
 }
 
+// Film v2: the Principled lobes a program keeps (bits: 1 metal, 2 transmission, 4 coat, 8 sheen, 16 thin film,
+// 32 anisotropy, 64 diffuse roughness, 128 dispersion). A film program over a scene that uses fewer links a smaller
+// value (film.py prin_lobes): what a material can't have is a constant 0, so the lobe's code drops out.
+extern static const int PRIN_LOBES = -1;
+
+PMat pmat_lobes(PMat m)
+{
+    if ((PRIN_LOBES & 1) == 0) m.metallic = 0.0;
+    if ((PRIN_LOBES & 2) == 0) m.transmission = 0.0;
+    if ((PRIN_LOBES & 4) == 0) m.coat_w = 0.0;
+    if ((PRIN_LOBES & 8) == 0) m.sheen_w = 0.0;
+    if ((PRIN_LOBES & 16) == 0) m.tf_w = 0.0;
+    if ((PRIN_LOBES & 32) == 0) { m.aniso = 0.0; m.coat_aniso = 0.0; }
+    if ((PRIN_LOBES & 64) == 0) m.diff_rough = 0.0;
+    if ((PRIN_LOBES & 128) == 0) m.disp_vd = 0.0;
+    return m;
+}
+
 Closures closures_setup(PMat m, float4 base, float4 spec_tint, float4 coat_tint, float4 sheen_tint, float sss_w,
                         float3 n, float3 wi, int backfacing)
 {

@@ -536,6 +536,7 @@ class SlangRenderer:
             tints[name] = np.concatenate([t, t.mean(1, keepdims=True)], 1).astype(np.float32)
         tab = P.tables()
         assert len(tab) == 134176 + 3072, "principled table layout changed: update principled.slang OFF_*"
+        self.pmats = pm  # (film.py prin_lobes: the Principled lobes the scene's materials use)
         arrays.update(g_mat_albedo=alb, g_mat_pidx=pidx, g_pmats=pm, g_ptab=tab.astype(np.float32),
                       g_sobol=np.asarray(SOBOL_DIRECTIONS, np.uint32), **tints)
         self.stores = stores

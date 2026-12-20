@@ -784,13 +784,23 @@ class FilmRenderer(SlangRenderer):
         """The module exporting scene.slang's switches, or None for a scene with neither hair nor posed bodies."""
         hair, shells = self.n_pieces > 0, bool(self.shells)
         fields = shells or len(self.scene.fields) > 0 or not self.mesh_only
+        lobes = -1 if fields else self.prin_lobes()  # field tiles can paint metal, anisotropy, coat: keep every lobe
         if not (hair or shells) and fields:
             return None
         b = {True: "true", False: "false"}
         return self.dev.load_module_from_source(
-            f"film_scene_{int(hair)}{int(shells)}{int(fields)}",
+            f"film_scene_{int(hair)}{int(shells)}{int(fields)}_{lobes & 0xFFFF}",
             f"export static const bool SCENE_HAIR = {b[hair]};\nexport static const bool SCENE_SHELLS = {b[shells]};\n"
-            f"export static const bool SCENE_FIELDS = {b[fields]};\n")
+            f"export static const bool SCENE_FIELDS = {b[fields]};\nexport static const int PRIN_LOBES = {lobes};\n")
+
+    def prin_lobes(self) -> int:
+        """principled.slang's PRIN_LOBES bits for the lobes some material of the scene has (the rest compile out)."""
+        pm = getattr(self, "pmats", None)
+        if pm is None:
+            return -1
+        used = {1: pm["metallic"], 2: pm["transmission"], 4: pm["coat_w"], 8: pm["sheen_w"], 16: pm["tf_w"],
+                32: np.maximum(pm["aniso"], pm["coat_aniso"]), 64: pm["diff_rough"], 128: pm["disp_vd"]}
+        return sum(bit for bit, v in used.items() if np.any(np.asarray(v) != 0.0))
 
     # film v2: leave brick-field code out of the program for a scene of meshes only (ORRUNRENDER_MESH_ONLY=0: keep it)
     mesh_only = os.environ.get("ORRUNRENDER_MESH_ONLY", "1") != "0"

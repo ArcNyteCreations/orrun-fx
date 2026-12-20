@@ -275,7 +275,7 @@ Col thin_glass(Hit h, float3 d, float4 lam)
     int m = hit_mat(h);
     int pid = R.g_mat_pidx[m];
     if (pid < 0) return Col(0.0);
-    PMat pm = R.g_pmats[pid];
+    PMat pm = pmat_lobes(R.g_pmats[pid]);
     if (pm.thin == 0.0 || pm.transmission <= 0.0) return Col(0.0);
     float f = fresnel_dielectric(abs(dot(h.normal, d)), max(pm.ior, 1.0e-5)).x;
 #if FEAT_SPEC
@@ -310,7 +310,7 @@ float3 mat_sigma(Hit h)
     if (h.kind == 0) return float3(0.0);
     int pid = R.g_mat_pidx[hit_mat(h)];
     if (pid < 0) return float3(0.0);
-    PMat pm = R.g_pmats[pid];
+    PMat pm = pmat_lobes(R.g_pmats[pid]);
     return pm.transmission > 0.0 && pm.thin == 0.0 ? float3(pm.sig_r, pm.sig_g, pm.sig_b) : float3(0.0);
 }
 
@@ -869,7 +869,7 @@ void film_body(uint3 tid)
                     {
                         // skin always walks (as pt.slang): its weight is not the Principled subsurface share
                         float sssw = R.g_mat_skb[m].z > 0.0 ? 1.0 : R.g_mat_sss[m].x;
-                        PMat pm = R.g_pmats[pid];
+                        PMat pm = pmat_lobes(R.g_pmats[pid]);
                         if (fs.ok == 1)
                         {
                             float2 rmv = shade_roughmetal(fs, pm.roughness, pm.metallic);
