@@ -53,11 +53,12 @@ def run() -> dict:
 
     t0 = time.perf_counter()
     sc = scene()
-    # one sample first: on lavapipe almost all the time is the driver compiling the path tracer the first time
-    # (LLVM, minutes on a CPU), which the report keeps apart from the picture itself
-    render_picture(sc, spp=1, seed=1)
-    first = time.perf_counter() - t0
+    # one render only: on lavapipe almost all its time is the driver compiling the path tracer (LLVM, minutes on a
+    # CPU), and every render_picture call compiles again, so a separate 1-sample render first doubled the wait
+    # (2026-12-20: 559 s + 557 s on windows-latest). "first_sample_s" stays in the report: the whole wait, compile
+    # included, which is what a PC with no GPU waits for its first picture.
     img = render_picture(sc, spp=SPP, seed=1)
+    first = time.perf_counter() - t0
     seconds = time.perf_counter() - t0
     _, dev = shared_device()
     adapter = dev.info.adapter_name

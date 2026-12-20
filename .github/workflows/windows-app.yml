@@ -67,8 +67,8 @@ jobs:
     needs: changes
     if: needs.changes.outputs.installer == 'true'
     runs-on: windows-latest
-    # the lavapipe self-test below alone takes 3-45 min (see that step); the rest of the job about 25
-    timeout-minutes: 100
+    # the lavapipe self-test below alone takes 3-60 min (see that step); the rest of the job about 25
+    timeout-minutes: 115
     permissions:
       contents: read
       id-token: write  # signs the attestations below (Sigstore); main pushes only use it
@@ -153,7 +153,7 @@ jobs:
         # Its picture check is slow by nature: lavapipe compiles the whole path tracer with LLVM on the CPU before
         # the first sample (one thread, ~4 GB; 3 to 45 min on these runners, 2026-12-19; "first_sample_s" in the
         # report). That is the real first-picture wait on a PC with no GPU, not a hang; the limit is for a real one.
-        timeout-minutes: 60
+        timeout-minutes: 80  # 2026-12-20 merge queue: over 60 with two renders (one now); branch run 19 min
         shell: pwsh
         run: |
           $icd = "$pwd\dist\orrunfx\components\lavapipe\26.3.1\lvp_icd.x86_64.json"
