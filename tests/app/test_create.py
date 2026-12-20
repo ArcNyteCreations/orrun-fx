@@ -152,17 +152,38 @@ def test_character_workspace_is_first_in_the_group():
     assert "Create" in chars[0].docks and chars[0].shortcut == "Ctrl+2"
 
 
-def test_create_needs_the_core_commands(app):
-    w = MainWindow(end_frame=12)  # the plain engine has no creation commands yet
+def test_real_engine_grows_a_character_end_to_end(app, tmp_path, monkeypatch):
+    """The real engine (grown characters, docs/plans/grown-skeleton-p2.md): new character, a live slider drag shows
+    the grown skeleton's preview at once, the release builds and publishes it as one undo step, undo restores."""
+    pytest.importorskip("splatchar")
+    monkeypatch.setenv("ORRUNFX_CHARACTER_DIR", str(tmp_path / "characters"))
+    w = MainWindow(end_frame=12)
+    w.resize(1500, 950)
     w.show()
     try:
-        assert not w.can_create and not w.act_new_character.isEnabled()
+        assert w.can_create and w.act_new_character.isEnabled()
         w.set_workspace("Character")
-        assert w.create_dock.isVisible() and w.create_panel.empty.isVisible()
-        assert w.create_panel.new_btn.text().startswith("Import character")
-        assert "core" in w.create_panel.empty_text.text()
-        w.new_character("x")  # refused quietly, nothing sent
-        assert not w.busy
+        w.new_character("ada", tier="hero", output="mesh")
+        wait(app, lambda: not w.busy and w.create_name == "ada")
+        p = w.create_panel
+        assert {"height", "leg_length", "hand_size", "head_width"} <= set(p.rows)
+        before = w.engine.character_sliders("ada")
+        h0 = before["height_cm"]
+        row = p.rows["leg_length"]
+        row.slider.setSliderDown(True)
+        for v in range(1, 40):
+            row.slider.setValue(v * 5)
+        wait(app, lambda: "ada" in w.engine.character_preview)
+        row.slider.setSliderDown(False)
+        wait(app, lambda: not w.busy and "ada" not in w.engine.character_preview
+             and w.engine.get_history()["undo"][-1] == "shape ada")
+        assert w.engine.character_sliders("ada")["height_cm"] > h0 + 1.0  # longer legs, taller body
+        w.engine.undo()
+        after = w.engine.character_sliders("ada")
+        assert abs(after["height_cm"] - h0) < 0.01
+        assert after["sex"] == before["sex"]
+        assert [(r["id"], r["value"], r["cm"]) for r in after["sliders"]] == \
+            [(r["id"], r["value"], r["cm"]) for r in before["sliders"]]  # the whole genome is back
     finally:
         w.close()
 

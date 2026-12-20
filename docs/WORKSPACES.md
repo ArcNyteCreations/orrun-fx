@@ -75,6 +75,11 @@ workspace with its hint.
 *Added 12 December 2026 (Tora asked). Characters are created in Orrun FX, not in a Blender add-on. Blender keeps
 only the bridge (P4: animate there, simulate here).*
 
+**Built (2026-12-19, grown bodies P2):** the Create area's commands now run on the real engine. A new character
+is grown from anatomy: its whole skeleton from heritable traits, its anatomical body built on it
+([characters/grown/README.md](characters/grown/README.md#the-whole-skeleton-p2-splatchargrownskeleton-splatchargrowncreator)).
+The sliders are the skeleton's (14, body and face); soft-tissue sliders (waist, belly, girths) come with P3.
+
 ### Where creation lives: a Character workspace
 
 The character group of tabs becomes **Character · Poly · Splat**:

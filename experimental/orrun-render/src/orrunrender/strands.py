@@ -55,6 +55,9 @@ class Strands:
     hair: np.ndarray = field(default_factory=lambda: np.array(DEFAULT_HAIR))
     basis: str = "catmull_rom"
     name: str = "hair"
+    # the control points at the previous and next frame (same curves), for motion blur; None = not moving
+    points_prev: np.ndarray | None = None
+    points_next: np.ndarray | None = None
 
     def __post_init__(self):
         self.points = np.asarray(self.points, np.float64).reshape(-1, 3)
@@ -175,17 +178,29 @@ def _hermite_dd_max(c: np.ndarray) -> np.ndarray:
     return np.maximum(np.linalg.norm(d0, axis=-1), np.linalg.norm(d1, axis=-1))
 
 
-def tessellate(st: Strands, tol: float = TOL) -> Pieces:
+def tessellate(st: Strands, tol: float = TOL, k: np.ndarray | None = None) -> Pieces:
     """Round-cone pieces within ``tol`` x radius of the true curve. A chord of a curve over a parameter step h
     strays from it by at most max|c''| h^2 / 8, so a span cut into k equal steps needs
-    k >= sqrt(max|c''| / (8 tol r_min))."""
+    k >= sqrt(max|c''| / (8 tol r_min)). ``k``: pieces per span given (``span_pieces`` of another pose of the same
+    curves; motion blur), so the pieces' ends are the same linear blend of the control points in every pose."""
     geo, wid, cur, _ = _spans(st)
+    if k is None:
+        k = span_pieces(st, tol)
+    out = {n: [] for n in ("pa", "pb", "ra", "rb", "ta", "tb", "curve", "key")}
+    return _pieces(geo, wid, cur, np.asarray(k, np.int64), out)
+
+
+def span_pieces(st: Strands, tol: float = TOL) -> np.ndarray:
+    """Pieces per span ``tessellate`` cuts."""
+    geo, wid, _cur, _ = _spans(st)
     rmin = np.maximum(np.minimum(wid[:, 0], wid[:, 1]), 1.0e-12)
     rmin = np.minimum(rmin, np.min(_hermite(wid, np.linspace(0, 1, 9)[None].repeat(len(wid), 0)), axis=1))
     rmin = np.maximum(rmin, 1.0e-3 * np.maximum(wid[:, 0], wid[:, 1]))
     k = np.ceil(np.sqrt(_hermite_dd_max(geo) / (8.0 * tol * rmin))).astype(np.int64)
-    k = np.clip(k, 1, MAX_PIECES)
-    out = {n: [] for n in ("pa", "pb", "ra", "rb", "ta", "tb", "curve", "key")}
+    return np.clip(k, 1, MAX_PIECES)
+
+
+def _pieces(geo, wid, cur, k, out) -> Pieces:
     for kk in np.unique(k):
         sel = np.flatnonzero(k == kk)
         t = np.linspace(0.0, 1.0, kk + 1)[None].repeat(len(sel), 0)
@@ -284,13 +299,15 @@ def read_hair_usda(path: str | Path, default_hair=DEFAULT_HAIR) -> Strands:
 
 def vellus(bricks, count: int, seed: int = 0, matrix=None, length=(0.6e-3, 1.8e-3), radius_root: float = 9.0e-6,
            radius_tip: float = 3.0e-6, lift_deg: float = 22.0, flow=(1.0, 0.0, 0.0), melanin: float = 0.03,
-           redness: float = 0.35, roughness: float = 0.25, points: int = 6, region=None) -> Strands:
+           redness: float = 0.35, roughness: float = 0.25, points: int = 6, region=None, roots=None) -> Strands:
     """Fine body hair (vellus) grown on a field surface (``field.BrickSet``, placed by ``matrix``): ``count`` hairs
     10 to 20 microns thick (``radius_root`` tapering to ``radius_tip``) and ``length`` long, leaving the skin at
     ``lift_deg`` and lying down along ``flow`` (projected onto the skin) with a slight random curl, almost
     unpigmented (vellus carries little or no melanin; 0.12, the old default, drew dark brown lines on the skin).
     Roots are spread evenly over the surface (one per random surface cell, then projected onto the
-    zero of the field). ``region(p) -> bool`` (world points) limits where roots may sit."""
+    zero of the field). ``region(p) -> bool`` (world points) limits where roots may sit. ``roots`` (n, 3) field-local
+    points near the surface: grow one hair at each instead (projected onto the zero; ``count`` and ``region`` unused);
+    ``flow`` may then be one direction a hair (n, 3)."""
     import warnings
 
     rng = np.random.default_rng(seed)
@@ -298,6 +315,9 @@ def vellus(bricks, count: int, seed: int = 0, matrix=None, length=(0.6e-3, 1.8e-
     if A.shape == (3, 4):
         A = np.vstack([A, [0, 0, 0, 1]])
     lin = A[:3, :3]
+    if roots is not None:
+        return _grow(bricks, A, lin, _onto_zero(bricks, np.asarray(roots, np.float64).reshape(-1, 3)), rng, length,
+                     radius_root, radius_tip, lift_deg, flow, melanin, redness, roughness, points)
     lv = bricks.levels[0]
     cell = bricks.cell_at(0)
     # surface cells: a sign change among a cell's eight corners (the apron gives every brick its 8^3 cells)
@@ -318,12 +338,7 @@ def vellus(bricks, count: int, seed: int = 0, matrix=None, length=(0.6e-3, 1.8e-
     tries = 0
     while need > 0 and tries < 20:
         pick = rng.integers(0, len(base), size=int(need * 1.5) + 16)
-        p = base[pick] + rng.random((len(pick), 3)) * cell
-        for _ in range(4):  # project onto the zero of the field
-            dv = bricks.sample(p, 0)
-            g = bricks.gradient(p, 0)
-            g /= np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-12)
-            p = p - dv[:, None] * g
+        p = _onto_zero(bricks, base[pick] + rng.random((len(pick), 3)) * cell)
         ok = np.abs(bricks.sample(p, 0)) < 0.02 * cell
         p = p[ok]
         if region is not None and len(p):
@@ -337,13 +352,28 @@ def vellus(bricks, count: int, seed: int = 0, matrix=None, length=(0.6e-3, 1.8e-
         raise ValueError("vellus: found no surface to grow on (is the region empty?)")
     if len(roots_l) < count:
         warnings.warn(f"vellus: room for {len(roots_l)} of {count} hairs in the region", stacklevel=2)
+    return _grow(bricks, A, lin, roots_l, rng, length, radius_root, radius_tip, lift_deg, flow, melanin, redness,
+                 roughness, points)
+
+
+def _onto_zero(bricks, p: np.ndarray) -> np.ndarray:
+    for _ in range(4):  # project onto the zero of the field
+        dv = bricks.sample(p, 0)
+        g = bricks.gradient(p, 0)
+        g /= np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-12)
+        p = p - dv[:, None] * g
+    return p
+
+
+def _grow(bricks, A, lin, roots_l, rng, length, radius_root, radius_tip, lift_deg, flow, melanin, redness, roughness,
+          points) -> Strands:
     nrm_l = bricks.gradient(roots_l, 0)
     nrm = nrm_l @ np.linalg.inv(lin)  # normals go by the inverse transpose
     nrm /= np.linalg.norm(nrm, axis=1, keepdims=True)
     roots = roots_l @ lin.T + A[:3, 3]
     n_h = len(roots)
-    f = np.asarray(flow, np.float64)
-    fl = f[None] - (nrm @ f)[:, None] * nrm
+    f = np.broadcast_to(np.asarray(flow, np.float64), (n_h, 3))
+    fl = f - (nrm * f).sum(1)[:, None] * nrm
     bad = np.linalg.norm(fl, axis=1) < 1e-6
     fl[bad] = np.cross(nrm[bad], [0.0, 0.0, 1.0])
     fl /= np.maximum(np.linalg.norm(fl, axis=1, keepdims=True), 1e-12)

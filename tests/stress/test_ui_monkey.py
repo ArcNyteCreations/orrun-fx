@@ -954,7 +954,7 @@ def a_mpm(r, w):
 
     if importlib.util.find_spec("slangpy") is None:
         return
-    w.add_mpm(r.choice(["sand", "snow", "mud", "jelly"]))
+    w.add_mpm(r.choice(["sand", "powder_snow", "packed_snow", "mud", "jelly"]))
 
 
 def a_flags(r, w):
@@ -1656,6 +1656,66 @@ def a_network_edit(r, w):
         w.delete_selected()
 
 
+def a_scene_map(r, w):
+    """The scene map (docs/plans/scene-map.md): open the Map drawer or the minimap, switch views, slice, filter,
+    click, drag, wheel, fly, peek and fit, while the rest of the app goes on."""
+    op = r.choice(["drawer", "minimap", "view", "slice", "find", "click", "drag", "wheel", "fly", "peek", "fit",
+                   "keys", "mini_click", "mini_open", "mini_hide", "arm", "agent"])
+    mp = w.map_panel
+    c = mp.canvas
+    if op == "drawer":
+        w.act_scene_map.trigger()
+    elif op == "minimap":
+        w.act_minimap.trigger()
+    elif op == "view":
+        r.choice(list(mp.map_view_buttons.values())).click()
+    elif op == "slice":
+        a, b = mp.slice.span
+        mp.set_slice(r.uniform(a, b), r.uniform(a, b) if r.random() < 0.7 else None)
+    elif op == "find":
+        names = w.engine.scene.object_names()
+        mp.find_edit.setText(r.choice(["", "type:rigid", "above:0.5", "zz", "near:" + (r.choice(names) if names else "x"),
+                                       r.choice(names)[:3] if names else "a", "type:debris near:Pod", "above:x"]))
+    elif op in ("click", "drag", "wheel") and c.isVisible():
+        a = rand_point(r, c)
+        if op == "click":
+            QTest.mouseClick(c, Qt.LeftButton, pos=a)
+        elif op == "drag":
+            b = rand_point(r, c)
+            button = r.choice([Qt.LeftButton, Qt.RightButton])
+            QTest.mousePress(c, button, pos=a)
+            for t in (0.3, 0.7, 1.0):
+                QTest.mouseMove(c, a + (b - a) * t)
+            QTest.mouseRelease(c, button, pos=b)
+        else:
+            ev = QWheelEvent(QPointF(a), c.mapToGlobal(QPointF(a)), QPoint(0, 0), QPoint(0, r.choice([-240, 120])),
+                             Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False)
+            QApplication.sendEvent(c, ev)
+    elif op == "fly":
+        mp.fly_btn.click()
+    elif op == "peek":
+        mp.peek_btn.click()
+    elif op == "fit":
+        mp.fit_btn.click()
+    elif op == "keys" and c.isVisible():
+        QTest.keyClick(c, r.choice([Qt.Key_F, Qt.Key_P, Qt.Key_Home]))
+    elif op.startswith("mini") and w.minimap is not None and w.minimap.isVisible():
+        mm = w.minimap
+        if op == "mini_click":
+            QTest.mouseClick(mm.canvas, Qt.LeftButton, pos=rand_point(r, mm.canvas))
+        elif op == "mini_open":
+            mm.minimap_open_btn.click()
+        else:
+            mm.minimap_hide_btn.click()
+    elif op == "arm" and getattr(w, "stage", None) is not None:
+        w.stage.map_btn.click()
+    elif op == "agent":  # a script's map_select / map_fly_to arrive queued from the engine's thread
+        names = w.engine.scene.object_names()
+        if names:
+            w._map_hook_from_engine(r.choice(["select", "fly_to"]), r.choice(names))
+    mp.minimap_btn.isVisible() and r.random() < 0.1 and mp.minimap_btn.click()
+
+
 def a_menu_action(r, w):
     getattr(w, r.choice(MENU_ACTIONS)).trigger()
 
@@ -1667,7 +1727,7 @@ ACTIONS = [
     (a_pattern, 3),
     (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
     (a_pyro, 1), (a_mpm, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_sim_parts, 2), (a_edit_mode, 4), (a_rig_mode, 3),
-    (a_sculpt_mode, 3),
+    (a_sculpt_mode, 3), (a_scene_map, 3),
 ]  # fmt: skip
 ACTIONS.append((a_late_results, 2))  # issue 388's pattern (own line: the list above changes often)
 

@@ -7,9 +7,11 @@ name: renderer-tests
 on:
   push:
     branches: [main]
-    paths: ["experimental/orrun-render/**", ".github/workflows/renderer-tests.yml"]
+    # + the character relief recipe the D1 relief gate (tests/test_relief_fit.py) checks against the photos
+    paths: ["experimental/orrun-render/**", ".github/workflows/renderer-tests.yml", "src/orrunfx/character/recipe_maps.py"]
   pull_request:
-    paths: ["experimental/orrun-render/**", ".github/workflows/renderer-tests.yml"]
+    # + the character relief recipe the D1 relief gate (tests/test_relief_fit.py) checks against the photos
+    paths: ["experimental/orrun-render/**", ".github/workflows/renderer-tests.yml", "src/orrunfx/character/recipe_maps.py"]
   workflow_dispatch:
 
 permissions:

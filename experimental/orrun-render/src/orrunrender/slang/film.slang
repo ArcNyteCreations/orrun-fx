@@ -84,6 +84,13 @@ struct FilmFrame
     int seed;
     int pix0;   // this dispatch's first pixel (row-major): a slice of the frame, so no dispatch runs long (Windows TDR)
     int pix_n;  // its pixel count
+    int motion; // motion blur (motion.py): 1 = paths sample a moment in the shutter, 2 = the camera moves too
+    float4 cam_mp0;  // camera keys over the shutter (open, frame, close): position, w = tan(fov / 2)
+    float4 cam_mp1;
+    float4 cam_mp2;
+    float4 cam_mq0;  // basis (right, up, back columns) as a quaternion
+    float4 cam_mq1;
+    float4 cam_mq2;
 };
 
 uniform ConstantBuffer<FilmFrame> g_film;
@@ -335,13 +342,36 @@ void film_main(uint3 tid: SV_DispatchThreadID)
         float4 cs = sample4(si, stream_seed(pix, fr.seed, 0));
         float sx = (float(px) + cs.x) / float(width) * 2.0 - 1.0;
         float sy = 1.0 - (float(py) + cs.y) / float(height) * 2.0;
-        float3 d = normalize(fr.cam_fwd.xyz + fr.cam_right.xyz * (sx * tan_half) + fr.cam_up.xyz * (sy * tan_half * aspect));
-        float3 o = fr.cam_pos.xyz;
-        if (fr.cam_up.w > 0.0)  // depth of field: a point on the lens (its own sample stream)
+        // the lens point (xy) and the moment in the shutter (z) share a sample stream
+        float4 lu = float4(0.0);
+        if (fr.cam_up.w > 0.0 || fr.motion > 0) lu = sample4(si, stream_seed(pix, fr.seed, 977));
+        g_time = fr.motion > 0 ? lu.z : 0.0;
+        float3 c_pos = fr.cam_pos.xyz;
+        float3 c_right = fr.cam_right.xyz;
+        float3 c_up = fr.cam_up.xyz;
+        float3 c_fwd = fr.cam_fwd.xyz;
+        float c_tan = tan_half;
+        if (fr.motion == 2)  // the camera at this moment (motion.camera_keys: position and fov linear, basis slerped)
         {
-            float4 lu = sample4(si, stream_seed(pix, fr.seed, 977));
-            thin_lens(o, d, fr.cam_fwd.xyz, fr.cam_right.xyz, fr.cam_up.xyz, fr.cam_up.w, fr.cam_fwd.w, lu.x, lu.y);
+            float x = g_time * 2.0;
+            bool second = x >= 1.0;
+            float f = second ? x - 1.0 : x;
+            float4 pa = second ? fr.cam_mp1 : fr.cam_mp0;
+            float4 pb = second ? fr.cam_mp2 : fr.cam_mp1;
+            float4 qa = second ? fr.cam_mq1 : fr.cam_mq0;
+            float4 qb = second ? fr.cam_mq2 : fr.cam_mq1;
+            float4 pk = lerp(pa, pb, f);
+            float3x3 bm = transpose(q_matrix(q_slerp(qa, qb, f)));
+            c_pos = pk.xyz;
+            c_tan = pk.w;
+            c_right = bm[0];
+            c_up = bm[1];
+            c_fwd = -bm[2];  // the keys hold (right, up, back): motion.camera_keys
         }
+        float3 d = normalize(c_fwd + c_right * (sx * c_tan) + c_up * (sy * c_tan * aspect));
+        float3 o = c_pos;
+        if (fr.cam_up.w > 0.0)  // depth of field: a point on the lens (its own sample stream)
+            thin_lens(o, d, c_fwd, c_right, c_up, fr.cam_up.w, fr.cam_fwd.w, lu.x, lu.y);
         float4 lam = float4(0.0);
 #if FEAT_SPEC
         float u0 = cs.z;
@@ -390,6 +420,14 @@ void film_main(uint3 tid: SV_DispatchThreadID)
         float4 ska = float4(0.0);
         float3 skb = float3(0.0);
         float4 epi4 = float4(0.0);
+        // layered skin: whether the epidermis scatters (skin.py "layered"), its slab's answers for light coming back up
+        // (rd back down, td out), the walk's medium for a walk restarted under the epidermis, and how many restarts
+        int epi_on = 0;
+        float4 erd4 = float4(0.0);
+        float4 etd4 = float4(0.0);
+        float4 wk_sig = float4(1.0);
+        float4 wk_a4 = float4(0.0);
+        int epi_back = 0;
         WalkState wk = (WalkState)0;
         int thin_hit = 0;  // this path hit is a thin-walled surface that did not pass the ray (reflect only)
         int hair_skip = -1;  // FR8: the strand piece this path's rays leave (-1: none); they start on the fibre, t_min 0
@@ -713,7 +751,8 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                     int pid = R.g_mat_pidx[m];
                     if (pid >= 0)
                     {
-                        float sssw = R.g_mat_sss[m].x;
+                        // skin always walks (as pt.slang): its weight is not the Principled subsurface share
+                        float sssw = R.g_mat_skb[m].z > 0.0 ? 1.0 : R.g_mat_sss[m].x;
                         PMat pm = R.g_pmats[pid];
                         if (fs.ok == 1)
                         {
@@ -961,6 +1000,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                         continue;
                     }
                     float3 p_in = x - ng * eps;
+                    float4 es4 = float4(0.0);  // layered skin: the epidermis's reduced scattering optical thickness
 #if FEAT_SPEC
                     float4 r4 = refl4(R.g_mat_sss_rc[m].xyz, lam) * R.g_mat_sss_rc[m].w;
                     float4 sig = float4(1.0 / max(r4.x, 1.0e-9), 1.0 / max(r4.y, 1.0e-9), 1.0 / max(r4.z, 1.0e-9),
@@ -976,6 +1016,8 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                         sig = float4(c0.y, c1.y, c2.y, c3.y);
                         a4 = float4(c0.z, c1.z, c2.z, c3.z);
                         epi4 = float4(c0.x, c1.x, c2.x, c3.x) * skb.x;
+                        es4 = float4(skin_epi_musp(lam.x), skin_epi_musp(lam.y), skin_epi_musp(lam.z),
+                                     skin_epi_musp(lam.w)) * min(skb.x, R.g_skin_tb[0].w);
                     }
 #else
                     float3 rad = R.g_mat_sss_r[m].xyz;
@@ -990,10 +1032,62 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                         sig = float4(c0.y, c1.y, c2.y, c0.y);
                         a4 = float4(c0.z, c1.z, c2.z, c0.z);
                         epi4 = float4(c0.x, c1.x, c2.x, c0.x) * skb.x;
+                        es4 = float4(skin_epi_musp(SKIN_RGB_NM.x), skin_epi_musp(SKIN_RGB_NM.y),
+                                     skin_epi_musp(SKIN_RGB_NM.z), skin_epi_musp(SKIN_RGB_NM.x)) *
+                              min(skb.x, R.g_skin_tb[0].w);
                     }
 #endif
-                    float4 t_in = exp4(-epi4 / max(abs(dot(wo, n)), 0.2));
-                    beta = beta * col4(t_in);
+                    epi_on = 0;
+                    epi_back = 0;
+                    if (es4.x > 0.0)
+                    {
+                        // layered skin: the scattering epidermis sends light back out (rc), straight through (tcd)
+                        // or scattered through (tc - tcd); pick one by its mean share, weight by share per channel
+                        float4 rc4, tc4;
+                        for (int k = 0; k < 4; k++)
+                        {
+                            float4 sl = epi_slab(epi4[k], es4[k]);
+                            rc4[k] = sl.x;
+                            tc4[k] = sl.y;
+                            erd4[k] = sl.z;
+                            etd4[k] = sl.w;
+                        }
+                        float4 tcd4 = min(exp4(-(epi4 + es4)), tc4);
+                        float4 tcs4 = tc4 - tcd4;
+                        float mr = dot(rc4, float4(0.25));
+                        float md = dot(tcd4, float4(0.25));
+                        float ms = dot(tcs4, float4(0.25));
+                        float tot = mr + md + ms;
+                        float ue = randf(rng) * tot;
+                        if (!(tot > 0.0))
+                        {
+                            alive = false;
+                            continue;
+                        }
+                        if (ue < mr)  // back out of the epidermis, diffuse, where it came in
+                        {
+                            beta = beta * col4(rc4 * (tot / mr));
+                            albedo = Col(1.0);
+                            origin = x + n * RAY_EPS;
+                            st = ST_LAMB;
+                            continue;
+                        }
+                        if (ue < mr + md)
+                            beta = beta * col4(tcd4 * (tot / md));
+                        else
+                        {
+                            beta = beta * col4(tcs4 * (tot / ms));
+                            wo = onb_cosine(-n, randf(rng), randf(rng));
+                        }
+                        epi_on = 1;
+                        wk_sig = sig;
+                        wk_a4 = a4;
+                    }
+                    else
+                    {
+                        float4 t_in = exp4(-epi4 / max(abs(dot(wo, n)), 0.2));
+                        beta = beta * col4(t_in);
+                    }
                     if (h.kind == 1) p_in = x - n * min(RAY_EPS, 0.01 / maxc4(sig));
                     if (h.kind == 3) p_in = x - ng * min(RAY_EPS, 0.01 / maxc4(sig));
                     wk = sss_begin(p_in, n, wo, sig, a4, walk_beta(beta), randi(rng));
@@ -1033,8 +1127,45 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                     trace = true;
                     continue;
                 }
-                float4 t_out = exp4(-epi4 / max(abs(dot(wk.res.d, wk.res.n)), 0.2));
-                beta = col4(wk.res.beta * t_out);
+                if (epi_on != 0)
+                {
+                    // layered skin: under the epidermis the light goes out (td) or back down (rd) into a new walk
+                    float mt = dot(etd4, float4(0.25));
+                    float mb = dot(erd4, float4(0.25));
+                    float tot = mt + mb;
+                    if (!(tot > 0.0))
+                    {
+                        alive = false;
+                        continue;
+                    }
+                    if (epi_back < 8 && randf(rng) * tot < mb)
+                    {
+                        epi_back++;
+                        float3 nb = wk.res.n;
+                        float3 db = onb_cosine(-nb, randf(rng), randf(rng));
+                        float4 bb = wk.res.beta * erd4 * (tot / mb);
+                        wk = sss_begin(wk.res.x - nb * min(RAY_EPS, 0.01 / maxc4(wk_sig)), nb, db, wk_sig, wk_a4, bb,
+                                       randi(rng));
+                        sss_prepare(wk);
+                        if (wk.done != 0)
+                        {
+                            alive = false;
+                            continue;
+                        }
+                        ro = wk.rp;
+                        rdir = wk.rd;
+                        rtmin = 0.0;
+                        rtmax = wk.tmax;
+                        trace = true;
+                        continue;
+                    }
+                    beta = col4(wk.res.beta * etd4 * (tot / mt));
+                }
+                else
+                {
+                    float4 t_out = exp4(-epi4 / max(abs(dot(wk.res.d, wk.res.n)), 0.2));
+                    beta = col4(wk.res.beta * t_out);
+                }
                 x = wk.res.x;
                 n = wk.res.n;
                 ng = n;

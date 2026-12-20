@@ -9,12 +9,12 @@ description = "Orrun Render (experimental): a GPU path tracer for the unified br
 readme = "README.md"
 license = "GPL-3.0-or-later"
 requires-python = ">=3.11"
-dependencies = ["numpy", "scipy>=1.11", "slangpy==0.43.1"]  # slangpy: the renderer (orrunrender.slang); scipy: shell maps
+dependencies = ["numpy", "scipy>=1.11", "slangpy==0.43.1", "opencolorio==2.6.0"]  # slangpy: the renderer (orrunrender.slang); scipy: shell maps
 
 [project.optional-dependencies]
 # Cycles benchmark: Blender's Python module (its wheels need the matching Python, e.g. bpy 5.3 = Python 3.13)
 bench = ["bpy", "flip-evaluator", "mitsuba"]  # mitsuba: the spectral reference (R2)
-dev = ["pytest", "pytest-timeout", "OpenEXR"]  # OpenEXR: reads back the multilayer EXR in tests
+dev = ["pytest", "pytest-timeout", "OpenEXR", "pillow"]  # OpenEXR: reads back the multilayer EXR in tests; pillow: the look gate reads photos
 
 [project.scripts]
 orrunrender = "orrunrender.cli:main"

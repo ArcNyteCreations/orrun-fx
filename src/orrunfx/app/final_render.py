@@ -24,8 +24,8 @@ from pathlib import Path
 import numpy as np
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QPixmap
-from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
-                               QPushButton, QScrollArea, QSpinBox, QVBoxLayout)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout,
+                               QLabel, QLineEdit, QPushButton, QScrollArea, QSpinBox, QVBoxLayout)
 
 from ..render import orrun as O
 
@@ -35,6 +35,13 @@ def view_camera(viewport) -> O.ShotCamera:
     cam = viewport.camera
     return O.ShotCamera(tuple(float(v) for v in cam.eye()), tuple(float(v) for v in cam.target), (0.0, 0.0, 1.0),
                         float(cam.fov))
+
+
+def neighbour_snaps(frames: dict, frame: int, on: bool) -> tuple:
+    """(previous, next) recorded snapshots of ``frame`` for motion blur (None where not recorded or blur is off)."""
+    if not on:
+        return None, None
+    return frames.get(frame - 1), frames.get(frame + 1)
 
 
 def render_look(viewport):
@@ -188,7 +195,9 @@ class FinalRender(QObject):
                 if f is not None:
                     win._show(win.frames[f])
                 shot = shot_from_view(win.viewport, win.engine, cam)
-                scene, n = O.build_scene(shot, settings.width, settings.height)
+                scene, n = O.build_motion_scene(shot, settings.width, settings.height,
+                                                settings.shutter if settings.motion_blur else 0.0,
+                                                *neighbour_snaps(win.frames, shot.frame, settings.motion_blur))
                 notes.update(n)
                 if not O.has_content(scene):
                     win.notice("Nothing to render: the scene shows nothing", 5000)
@@ -283,6 +292,32 @@ class RenderSettingsDialog(QDialog):
         self.spectral_box = QCheckBox("Spectral (hero wavelengths: skin and dispersion exact; slower)")
         self.spectral_box.setChecked(rs.spectral)
         form.addRow("", self.spectral_box)
+        self.blur_box = QCheckBox("Motion blur (moving things smear over the shutter)")
+        self.blur_box.setChecked(rs.motion_blur)
+        self.shutter_box = QDoubleSpinBox()
+        self.shutter_box.setRange(0.05, 2.0)
+        self.shutter_box.setSingleStep(0.05)
+        self.shutter_box.setValue(float(rs.shutter))
+        self.shutter_box.setToolTip("How long the shutter is open, in frames (0.5 = a 180 degree film shutter)")
+        blur = QHBoxLayout()
+        blur.addWidget(self.blur_box, 1)
+        blur.addWidget(QLabel("Shutter"))
+        blur.addWidget(self.shutter_box)
+        form.addRow("", blur)
+        from ..core.render_commands import RENDER_DISPLAYS, RENDER_VIEWS
+        self.view_combo = QComboBox()
+        self.view_combo.addItems(list(RENDER_VIEWS))
+        self.view_combo.setCurrentText(rs.view)
+        self.view_combo.setToolTip("How light becomes screen colour (OpenColorIO). AgX is the default; "
+                                   "the EXR always keeps the plain linear light")
+        self.display_combo = QComboBox()
+        self.display_combo.addItems(list(RENDER_DISPLAYS))
+        self.display_combo.setCurrentText(rs.display)
+        colour = QHBoxLayout()
+        colour.addWidget(self.view_combo, 1)
+        colour.addWidget(QLabel("for"))
+        colour.addWidget(self.display_combo, 1)
+        form.addRow("Colour", colour)
         self.output_edit = QLineEdit(rs.output)
         self.output_edit.setToolTip("Where frames go: # is the frame number. Relative paths are inside the renders "
                                     "folder (Preferences > File Paths). .exr writes the passes and a .png beside it")
@@ -331,7 +366,9 @@ class RenderSettingsDialog(QDialog):
         return {"width": self.width_box.value(), "height": self.height_box.value(), "spp": self.spp_box.value(),
                 "max_bounces": self.bounce_box.value(), "denoise": self.denoise_box.isChecked(),
                 "spectral": self.spectral_box.isChecked(), "output": self.output_edit.text().strip(),
-                "camera": self.camera}
+                "camera": self.camera, "motion_blur": self.blur_box.isChecked(),
+                "shutter": round(self.shutter_box.value(), 3), "view": self.view_combo.currentText(),
+                "display": self.display_combo.currentText()}
 
     def apply(self) -> None:
         from ..core.commands import CommandError

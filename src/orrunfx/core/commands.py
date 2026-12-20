@@ -44,6 +44,7 @@ from ..rig.commands import RIG_COMMANDS, RIG_READS, RigCommands
 from ..hair.commands import HAIR_COMMANDS, HairCommands
 from .network_commands import NETWORK_EDIT_COMMANDS, NETWORK_READS, NetworkEditCommands
 from ..character.commands import CHAR_COMMANDS, CharacterCommands
+from ..character.creator_commands import CREATE_COMMANDS, CREATE_READS, CreatorCommands
 from ..scene import presets
 from ..cloth import materials
 from ..cloth.pattern import check_path
@@ -91,6 +92,7 @@ from .net_commands import NET_COMMANDS, NET_READS, NetCommands
 from .zone_commands import ZONE_COMMANDS, ZONE_READS, ZoneCommands
 from .render_commands import RENDER_COMMANDS, RenderCommands
 from .vision import VISION_COMMANDS, VisionCommands
+from .map_commands import MAP_COMMANDS, MapCommands
 from .script_commands import SCRIPT_COMMANDS, SCRIPT_READS, ScriptCommands
 
 KINDS = {
@@ -435,9 +437,9 @@ def hardware_piece(hw, name: str, position=None):
                     render_triangles=tuple(map(tuple, hw.triangles.tolist())))  # fmt: skip
 
 
-class Engine(BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
+class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
              FieldEditCommands, SculptCommands, RigCommands,
-             CharacterCommands, VisionCommands, RenderCommands,
+             CharacterCommands, VisionCommands, MapCommands, RenderCommands,
              HealthCommands, NetworkEditCommands, ScriptCommands):
     """Holds one scene and, once built, its running simulation.
 
@@ -904,7 +906,7 @@ class Engine(BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCom
         gas_source (center, size, shape sphere|box, density, temperature in K above the air, fuel, velocity,
         mode max|add, noise, start, end, attach_to: a rigid or animated box it rides on).
         mpm_domain (lo, hi, cell in m, ground on|off, friction): the box sand, snow and mud stay in;
-        mpm_body (material sand|snow|mud|jelly, shape box|sphere, lo, hi, velocity; 0 = the material's own:
+        mpm_body (material sand|powder_snow|packed_snow|mud|jelly, shape box|sphere, lo, hi, velocity; 0 = its own:
         density, stiffness, poisson, friction_angle, yield_stress, viscosity, flow_index, hardening; seed).
         For a ready-made fire or smoke setup use create_pyro. Materials: see list_materials. Pin parts with attach."""
         _check(V.check_choice, kind, KINDS, "kind")
@@ -2623,6 +2625,7 @@ class Engine(BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCom
 
     @_guarded(mutates=False)
     def reset(self) -> dict:
+        self._blur_snaps = None  # render_final's motion blur neighbours (render_commands)
         if self.sim:
             self.sim.reset()
         if self.recorder:
@@ -3147,8 +3150,8 @@ def _check_materials(obj) -> None:
 # Commands exposed to front ends and agents, in display order.
 # the sound commands keep the same contract as every other command: refusals are CommandErrors and
 # anything unexpected becomes an InternalError that names the command
-for _name in (*SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
-              *VISION_COMMANDS, *HEALTH_COMMANDS):
+for _name in (*SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS,
+              *(n for n in CHAR_COMMANDS if n not in CREATE_COMMANDS), *VISION_COMMANDS, *MAP_COMMANDS, *HEALTH_COMMANDS):
     setattr(Engine, _name, _guarded(mutates=False)(getattr(Engine, _name)))
 # pattern edits change the scene: all-or-nothing, validated, one undo step each (the two reads only read)
 for _name in PATTERN_COMMANDS:
@@ -3176,6 +3179,8 @@ for _name in COMPOSE_COMMANDS:  # layers, references and brick frames: each chan
     setattr(Engine, _name, _guarded(mutates=_name not in COMPOSE_READS)(getattr(Engine, _name)))
 for _name in RENDER_COMMANDS:  # render settings are one undo step; renders only read (they may step the sim)
     setattr(Engine, _name, _guarded(mutates=_name == "set_render_settings")(getattr(Engine, _name)))
+for _name in CREATE_COMMANDS:  # the Create area: each final edit is one undo step (a live drag none); reads only read
+    setattr(Engine, _name, _guarded(mutates=_name not in CREATE_READS)(getattr(Engine, _name)))
 for _name in SCRIPT_COMMANDS:  # code mode: a whole script is one undo step; searching the API only reads
     setattr(Engine, _name, _guarded(mutates=_name not in SCRIPT_READS)(getattr(Engine, _name)))
 for _name in RIG_COMMANDS:  # Rig mode: each change is one undo step; snapping, reports and exports only read
@@ -3199,5 +3204,5 @@ COMMANDS = [
     "add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
     *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *RIG_COMMANDS, *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
-    *VISION_COMMANDS, *RENDER_COMMANDS, *HEALTH_COMMANDS, *SCRIPT_COMMANDS,
+    *VISION_COMMANDS, *MAP_COMMANDS, *RENDER_COMMANDS, *HEALTH_COMMANDS, *SCRIPT_COMMANDS,
 ]  # fmt: skip

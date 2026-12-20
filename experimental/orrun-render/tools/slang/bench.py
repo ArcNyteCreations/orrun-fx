@@ -24,7 +24,7 @@ its pictures are frozen in tests/data/warp_ref (tests/warp_ref.py).
   and film renders against full tiles, and 1080p ms/spp full against neural (cooperative vectors and plain loops).
 - fr7 (not in the default list; nightly with --only fr7): the FR7 hero and finger macro gates
   (orrunrender.bench.fr7: props vs Cycles, the hero scene's GPU memory, finger skin vs Mitsuba 3, vellus vs Cycles'
-  Huang hair, photo texture statistics) and the blind A/B pairs; FR7_PARTS picks parts, FR7_QUICK=1 a smoke run.
+  Huang hair, the posed grown hand against reference photos) and the blind A/B pairs; FR7_PARTS picks parts, FR7_QUICK=1 a smoke run.
 """
 
 from __future__ import annotations

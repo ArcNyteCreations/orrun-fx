@@ -22,7 +22,7 @@ import numpy as np
 from .settings import ADVECTION, SIDES, VELOCITY_ADVECTION, Channel, GasSettings, Source  # noqa: F401  (re-exported)
 from .tiles import TILE, TILE_VOXELS, HostTiles, sealed_pockets
 
-ENTRIES = ("gas_zero_slots", "gas_copy", "gas_fill", "gas_scale", "gas_advect", "gas_maccormack", "gas_advect_flux",
+ENTRIES = ("gas_put_ints", "gas_probe_index", "gas_zero_slots", "gas_copy", "gas_fill", "gas_scale", "gas_advect", "gas_maccormack", "gas_advect_flux",
            "gas_diffuse", "gas_buoyancy", "gas_add_velocity", "gas_curl", "gas_confine", "gas_mask", "gas_combust",
            "gas_turbulence", "gas_emit_scalar", "gas_emit_velocity", "gas_centre_velocity", "gas_sgs_viscosity",
            "gas_diffuse_var", "gas_inflow_turbulence", "gas_kinds", "gas_enforce_solid",
@@ -37,6 +37,7 @@ PARTF = 24
 # scalar slots of a solve (Args.sc)
 RZ, PAP, ALPHA, BETA, RZ_NEW, RES, BNORM, TARGET = range(8)
 CG_BLOCK = 4  # conjugate-gradient iterations per submit
+CHILDREN = np.stack(np.meshgrid(*([np.arange(2)] * 3), indexing="ij"), -1).reshape(-1, 3)  # x * 4 + y * 2 + z
 
 
 SUBGRID = ("none", "deardorff")
@@ -182,7 +183,9 @@ class VkGrid(HostTiles):
         self.fields: dict = {}
         self._dtypes: dict = {}
         self.info = runner.buffer(GRID_BYTES)
-        self._map = self._coords = self._act = None
+        # device copies of the index: name -> (buffer, host copy as uploaded); not walked by checkpoints
+        self._dev = SimpleNamespace(d={})
+        self.upload_bytes = 0  # index bytes written after the first upload of each array (partial uploads)
         super().__init__(lo, hi, dx, capacity=capacity, closed=closed, wind=wind)
 
     @property
@@ -229,17 +232,37 @@ class VkGrid(HostTiles):
             pl.add("gas_zero_slots", len(slots) * TILE_VOXELS, p=(sb, b), i=(len(slots),))
         pl.run()
 
+    def _put(self, name: str, data: np.ndarray, pl: Plan):
+        """Bring the device copy of an index array up to ``data``: a new buffer when its size changed, else only
+        the changed ints (one scatter dispatch, recorded into ``pl``). Returns the buffer."""
+        data = np.ascontiguousarray(data, np.int32).ravel()
+        old = self._dev.d.get(name)
+        if old is None or len(old[1]) != len(data):
+            buf = self.r.buffer(0, data if len(data) else np.zeros(1, np.int32))
+            self._dev.d[name] = (buf, data.copy())
+            return buf
+        buf, host = old
+        idx = np.flatnonzero(host != data).astype(np.int32)
+        if len(idx):
+            self.upload_bytes += 8 * len(idx)
+            vals = data[idx]
+            pl.add("gas_put_ints", len(idx), p=(self.r.buffer(0, idx), self.r.buffer(0, vals), buf), i=(len(idx),))
+            host[idx] = vals
+        return buf
+
     def _upload(self, changed: bool = True) -> None:
         if not changed:
             return
         r = self.r
-        box = np.ascontiguousarray(self._box, np.int32)
-        self._map = r.buffer(0, box.ravel())
-        self._coords = r.buffer(0, np.ascontiguousarray(self._coord, np.int32).ravel())
-        self._act = r.buffer(0, self._active if len(self._active) else np.zeros(1, np.int32))
+        pl = r.plan()
+        hb = self._put("hash", self._hash, pl)
+        nb = self._put("nbr", self._nbr, pl)
+        cb = self._put("coord", self._coord, pl)
+        pl.run()
+        self._act = r.buffer(0, self._active if len(self._active) else np.zeros(1, np.int32))  # in domain order: moves
         o = self.origin.astype(np.float32)
-        raw = struct.pack("<3Q6i6i8f", r.addr(self._map), r.addr(self._coords), r.addr(self._act),
-                          *(int(x) for x in self._box_lo), *box.shape, *self.shape, self.closed, self.n_active, 0,
+        raw = struct.pack("<4Q6i8f", r.addr(hb), r.addr(nb), r.addr(cb), r.addr(self._act),
+                          self.hcap - 1, *self.shape, self.closed, self.n_active,
                           float(o[0]), float(o[1]), float(o[2]), self.dx, 1.0 / self.dx, *self.wind)
         self.info.copy_from_numpy(np.frombuffer(raw.ljust(GRID_BYTES, b"\0"), np.uint8).copy())
 
@@ -295,11 +318,14 @@ class VkPressure:
         self._tiles = SimpleNamespace(buf=None, n=0)
 
     def _build_levels(self, pl: Plan, kind) -> None:
+        """Coarse levels for the current fine tiles. They persist and follow the fine tiles (``set_tiles``, so only
+        changed tiles cost anything); each level keeps a child table (8 fine slots per coarse slot) and a parent
+        table (coarse slot per fine slot) for the transfers between levels."""
         g = self.grid
         key = (g.n_active, g.active_tiles().tobytes())
         if key != self._lv.key:
             self._lv.key = key
-            self._lv.levels = []
+            want = []
             tiles = g.active_tiles()
             shape = np.array(g.shape)
             dx = g.dx
@@ -307,19 +333,39 @@ class VkPressure:
                 tiles = np.unique(tiles >> 1, axis=0)
                 shape = (shape + 1) // 2
                 dx *= 2.0
+                want.append((tiles, shape.copy(), dx))
+                if len(want) >= 8:
+                    break
+            levels = self._lv.levels[: len(want)]
+            for q, (tiles, shape, dx) in enumerate(want):
+                if q < len(levels):
+                    levels[q].grid.set_tiles(tiles)
+                    continue
                 hi = g.origin + shape * dx
                 cg = VkGrid(self.r, g.origin, hi, dx, capacity=len(tiles), closed=g.closed, wind=g.wind)
                 if cg.shape != tuple(int(s) for s in shape):
                     raise RuntimeError("coarse grid size mismatch")
                 lvl = Level(cg)
                 cg.set_tiles(tiles)
-                self._lv.levels.append(lvl)
-                if len(self._lv.levels) >= 8:
-                    break
+                levels.append(lvl)
+            self._lv.levels = levels
+            tp = self.r.plan()
+            fine = g
+            for lvl in levels:
+                cg = lvl.grid
+                parent = np.full(fine.capacity, -1, np.int32)
+                parent[fine._active] = cg.slots_of(fine.active_tiles() >> 1)
+                child = np.full((cg.capacity, 8), -1, np.int32)
+                ct = cg.active_tiles().astype(np.int64)
+                child[cg._active] = fine.slots_of((2 * ct[:, None, :] + CHILDREN[None]).reshape(-1, 3)).reshape(-1, 8)
+                lvl.parent = cg._put("parent", parent, tp)  # indexed by the finer level's slots
+                lvl.child = cg._put("child", child, tp)
+                fine = cg
+            tp.run()
         fine, fk = g, kind
         for lvl in self.levels:
             cg = lvl.grid
-            pl.add("pg_coarsen_kind", cg.threads, cg.addr, p=(fk, cg["kind"]), g2=fine.addr)
+            pl.add("pg_coarsen_kind", cg.threads, cg.addr, p=(fk, cg["kind"], lvl.child), g2=fine.addr)
             fine, fk = cg, cg["kind"]
 
     @property
@@ -350,12 +396,14 @@ class VkPressure:
         pl.add("pg_residual", g.threads, g.addr, p=(kind, z, r, g["mg_r"]), guard=True)
         self._down(pl, 0, g, g["mg_r"])
         c0 = self.levels[0].grid
-        pl.add("pg_prolong_add", g.threads, g.addr, p=(kind, z, c0["x"]), g2=c0.addr, guard=True)
+        pl.add("pg_prolong_add", g.threads, g.addr, p=(kind, z, c0["x"], self.levels[0].parent), g2=c0.addr,
+               guard=True)
         self._smooth(pl, g, kind, z, r, tmp, self.smooth)
 
     def _down(self, pl, li: int, fine: VkGrid, fine_r) -> None:
         cg = self.levels[li].grid
-        pl.add("pg_restrict", cg.threads, cg.addr, p=(fine_r, cg["kind"], cg["b"]), g2=fine.addr, guard=True)
+        pl.add("pg_restrict", cg.threads, cg.addr, p=(fine_r, cg["kind"], cg["b"], self.levels[li].child), g2=fine.addr,
+               guard=True)
         pl.add("gas_fill", cg.threads, cg.addr, p=(cg["x"],), s=(0.0,), guard=True)
         if li == len(self.levels) - 1:
             self._smooth(pl, cg, cg["kind"], cg["x"], cg["b"], cg["t"], self.coarse_iterations)
@@ -364,7 +412,8 @@ class VkPressure:
         pl.add("pg_residual", cg.threads, cg.addr, p=(cg["kind"], cg["x"], cg["b"], cg["r"]), guard=True)
         self._down(pl, li + 1, cg, cg["r"])
         nxt = self.levels[li + 1].grid
-        pl.add("pg_prolong_add", cg.threads, cg.addr, p=(cg["kind"], cg["x"], nxt["x"]), g2=nxt.addr, guard=True)
+        pl.add("pg_prolong_add", cg.threads, cg.addr, p=(cg["kind"], cg["x"], nxt["x"], self.levels[li + 1].parent),
+               g2=nxt.addr, guard=True)
         self._smooth(pl, cg, cg["kind"], cg["x"], cg["b"], cg["t"], self.smooth)
 
     def _tilebuf(self):
@@ -535,6 +584,7 @@ class VkGasSolver:
         for name in list(g.fields):
             g.fields[name] = self.r.buffer(g.capacity * TILE_VOXELS * 4)
             g.set_field(name, self.ckpt[name])
+        g._dev.d = {}  # the index arrays came back from the checkpoint: upload them whole
         g._upload(True)
         self.pressure.forget_levels()
 

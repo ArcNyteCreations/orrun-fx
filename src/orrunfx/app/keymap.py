@@ -17,7 +17,7 @@ from dataclasses import dataclass
 # editor contexts, most general first; a dotted name refines its parent (viewport.sculpt is inside viewport)
 CONTEXTS = (
     "window", "viewport", "viewport.model", "viewport.edit", "viewport.rig", "viewport.sculpt", "viewport.pose", "viewport.paint", "viewport.groom", "viewport.cloth",
-    "node_editor", "timeline", "graph_editor", "pattern", "spreadsheet", "outliner", "palette",
+    "node_editor", "scene_map", "timeline", "graph_editor", "pattern", "spreadsheet", "outliner", "palette",
 )  # fmt: skip
 
 
@@ -60,6 +60,8 @@ KEYMAP: tuple[Key, ...] = (
     K("window", "Home", "Reset Simulation", "", ""),
     K("window", "Esc", "Escape", "=", "Esc"),
     K("window", "M", "Add Marker", "="),
+    K("window", "Ctrl+M", "Scene Map", "", "", owner="Scene map"),
+    K("window", "Shift+M", "Minimap", "", "", owner="Scene map"),
     K("window", "L", "Loop Playback", ""),
     K("window", "Ctrl+Space", "Toggle Maximize Area", "=", "Ctrl+B"),
     K("window", "Z", "Viewport Shading…", "="),
@@ -274,6 +276,10 @@ KEYMAP: tuple[Key, ...] = (
     K("pattern", "Backspace", "Delete", "", "", owner="Cloth"),
     K("pattern", "Return", "Finish Shape", "=", "", owner="Cloth"),
     K("pattern", "Esc", "Cancel Shape", "=", "", owner="Cloth", shadow=True),
+    # -- the scene map (Map drawer and minimap; docs/plans/scene-map.md) ----------------------------------------
+    K("scene_map", "F", "Fly To", "", "", owner="Scene map"),
+    K("scene_map", "P", "Peek", "", "", owner="Scene map"),
+    K("scene_map", "Home", "Fit Map", "", "", owner="Scene map", shadow=True),
     # -- the search palette --------------------------------------------------------------------------------------
     K("palette", "Up", "Previous Result", "="),
     K("palette", "Down", "Next Result", "="),

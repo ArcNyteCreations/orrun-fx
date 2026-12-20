@@ -94,7 +94,7 @@ def create_object(kind: str, name: str, **params) -> dict:
     gas_source (center, size, shape sphere|box, density, temperature in K above the air, fuel, velocity,
     mode max|add, noise, start, end, attach_to: a rigid or animated box it rides on).
     mpm_domain (lo, hi, cell in m, ground on|off, friction): the box sand, snow and mud stay in;
-    mpm_body (material sand|snow|mud|jelly, shape box|sphere, lo, hi, velocity; 0 = the material's own:
+    mpm_body (material sand|powder_snow|packed_snow|mud|jelly, shape box|sphere, lo, hi, velocity; 0 = its own:
     density, stiffness, poisson, friction_angle, yield_stress, viscosity, flow_index, hardening; seed).
     For a ready-made fire or smoke setup use create_pyro. Materials: see list_materials. Pin parts with attach.
 
@@ -2856,6 +2856,94 @@ def char_rig_import_bvh(name: str, path: str, start: float = 0.0, mapping: dict 
     [group: char_body; reads only]
     """
 
+def character_sliders(name: str) -> dict[str, Any]:
+    """
+    The Create area's sliders for a character made in the creator: id, label, panel (body or face), range
+    and value in population SDs (0 = the average of its sex), the measure in cm; plus its sex, height, tier
+    and output. A character imported from a package (no genome) has no sliders.
+
+    [group: char_body; reads only]
+    """
+
+def character_presets() -> dict[str, Any]:
+    """
+    Body and face presets (id, label, panel, slider values in SDs).
+
+    [group: char_body; reads only]
+    """
+
+def character_tiers(name: str = '') -> dict[str, Any]:
+    """
+    What each tier makes (mesh detail, surfels, skin binding, flesh sim) and the character's tier.
+
+    [group: char_body; reads only]
+    """
+
+def new_character(name: str, tier: str = 'hero', preset: str = '', seed: int = -1, sex: float = 0.5, output: str = 'mesh', position: list | None = None) -> dict[str, Any]:
+    """
+    Make a character grown from anatomy: sex 0 (female) .. 1 (male); seed >= 0 draws a person from the
+    population (stature and every skeleton trait), else the average body of that sex; preset (a body preset
+    id) shapes it. Its whole skeleton is grown from those traits and its anatomical body built on it
+    (about 2 s). One undo step.
+
+    [group: char_body; changes the scene (undoable)]
+    """
+
+def set_character_sliders(name: str, values: dict, final: bool = True) -> dict[str, Any]:
+    """
+    Move sliders ({id: SDs}); the rest hold (height scales the body as the population does; torso and leg
+    length change height). final=False is a live move while dragging: the viewport shows the grown skeleton's
+    preview at once and nothing is written; final=True builds and publishes the body (one undo step).
+
+    [group: char_body; changes the scene (undoable)]
+    """
+
+def apply_character_preset(name: str, preset: str, amount: float = 1.0) -> dict[str, Any]:
+    """
+    Apply a body or face preset (amount 0..1 blends from the current shape). One undo step.
+
+    [group: char_body; changes the scene (undoable)]
+    """
+
+def set_character_outputs(name: str, output: str = '', tier: str = '') -> dict[str, Any]:
+    """
+    The character's final look (output: mesh or surfels) and/or its tier (hero, background, crowd, far).
+    One undo step.
+
+    [group: char_body; changes the scene (undoable)]
+    """
+
+def create_character_batch(count: int = 4, prefix: str = 'background', seed: int = 0, tier: str = 'background', sex: float = -1.0, spacing: float = 0.8, ranges: dict | None = None) -> dict[str, Any]:
+    """
+    Make ``count`` background characters drawn from the population (seed + i each; sex -1 = either), in a
+    row ``spacing`` m apart. ``ranges`` ({slider: [low, high]} in SDs) keeps each drawn person inside them (a
+    slider outside its range is moved to the nearest end, the rest held). One undo step.
+
+    [group: char_body; changes the scene (undoable)]
+    """
+
+def reroll_character(name: str, seed: int = -1) -> dict[str, Any]:
+    """
+    Draw a new person of the same sex from the population (seed < 0: the next seed). One undo step.
+
+    [group: char_body; changes the scene (undoable)]
+    """
+
+def promote_character(name: str, tier: str = 'hero') -> dict[str, Any]:
+    """
+    Set a character's tier (a background character promoted to hero). One undo step.
+
+    [group: char_body; changes the scene (undoable)]
+    """
+
+def publish_character(name: str, path: str = '') -> dict[str, Any]:
+    """
+    Write the character's current version as a package under ``path`` (a folder; empty = the characters
+    folder) for other scenes and tools. The scene is unchanged.
+
+    [group: char_body; changes the scene (undoable)]
+    """
+
 def char_create_stub_character(out_dir: str, name: str = 'StubArm', note: str = '') -> dict:
     """
     Publish the stub arm character (skinned tube, two muscles, fat, splats) as a new package version.
@@ -3746,12 +3834,45 @@ def dump_ui(max_lines: int = 400, at: bool = False) -> dict:
     """
 
 
+# --- map -------------------------------------------------------------------------------------------------
+
+def scene_map(view: str = 'plan', query: str = '', slice_lo: float | None = None, slice_hi: float | None = None, picture: bool = True, width: int = 1024, path: str | None = None, selected: str | None = None) -> dict:
+    """
+    The scene map: every object as a cheap proxy (a box; brick objects also their occupied-brick points),
+    the shot camera and its frustum. view: plan (from above), side (elevation) or 3d. query: Find filter text,
+    e.g. "type:debris near:Pod" or "tower above:20" (words match names; type:, near:<name>[,metres],
+    above:, below:). slice_lo/slice_hi: keep only what reaches into this height range (metres).
+    picture: also draw the map (the image convention). selected: an object to show in orange-red.
+    Returns {count (all objects), shown (after slice), matched, objects: [{name, kind, lo, hi, centre}],
+    shot_camera, image...}.
+
+    [group: map; reads only]
+    """
+
+def map_select(name: str) -> dict:
+    """
+    Select an object in the artist's window, as a click on the map does (the Lens shows it). Needs the
+    running app; headless it only checks the name.
+
+    [group: map; reads only]
+    """
+
+def map_fly_to(name: str) -> dict:
+    """
+    Fly the artist's main view to an object (the map's F): it frames the object; the render settings'
+    shot camera is not touched. Needs the running app; headless it only checks the name.
+
+    [group: map; reads only]
+    """
+
+
 # --- render ----------------------------------------------------------------------------------------------
 
 def get_render_settings() -> dict:
     """
     The scene's final render settings: width, height, spp (samples a pixel), denoise, spectral, max_bounces,
-    seed, output (path; # = frame number) and camera (None: a framing view / the app's viewport).
+    seed, motion_blur and shutter (open time in frames, centred), view (AgX, Standard, ACES 2.0, Raw) and display
+    (sRGB, Display P3), output (path; # = frame number) and camera (None: a framing view / the app's viewport).
 
     [group: render; reads only]
     """

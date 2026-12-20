@@ -3,18 +3,18 @@
 
 Space is cut into tiles of 8 x 8 x 8 voxels. Only tiles where something happens (smoke, heat, fuel, a
 source) hold memory. The tile index follows the smoke too (docs/SPARSE_SOLVERS.md): kernels look tiles up in
-one flat map that covers only the box round the active tiles (plus a margin, so it is rebuilt rarely), not
-the whole domain, so a 1 km domain at 10 cm with a campfire in it needs kilobytes, not 7.8 GB. On the host
-the tiles' slots sit in two levels like OpenVDB's (blocks of 16 x 16 x 16 tiles, and one int per block).
-A lookup in kernels is a single read on purpose: a second, dependent read (a two-level lookup on the device)
-made every gas step 29 % slower. A tile is exactly an
+a hash of the active tiles' coordinates, so its size follows the tiles, not the space between them (a 1 km
+domain at 10 cm with a campfire in it needs kilobytes, not 7.8 GB, and two fires far apart cost two fires).
+On the host the tiles' slots sit in two levels like OpenVDB's (blocks of 16 x 16 x 16 tiles, and one int per
+block). The simkit engine (gas.slang) also keeps each slot's 26 neighbours, so a stencil lookup is one read;
+this Warp twin is the CPU reference and probes the hash every time. A tile is exactly an
 OpenVDB / NanoVDB leaf node (same size, same voxel order inside it), so writing a VDB is a copy, not a
 conversion.
 
 The layout is plain Warp arrays, so the same kernels run on an RTX GPU and on the CPU:
 
-* ``tile_map[tx - map_lo.x, ty - map_lo.y, tz - map_lo.z]`` is the slot of tile (tx, ty, tz), or -1 when it
-  is inactive; tiles outside the map's box are inactive;
+* ``tile_hash`` holds 4 ints per entry (tile x, y, z, slot; slot -1 = empty), ``hmask + 1`` entries, linear
+  probing from ``tile_hash(x, y, z) & hmask`` (``tiles.build_hash``); a tile that is not in it is inactive;
 * ``slot_coord[slot]`` is the tile coordinate held in a slot;
 * ``active[0:n_active]`` lists the slots in use, in a fixed order (so runs are repeatable);
 * a field is one float array of ``capacity * 512`` values; voxel ``(i, j, k)`` of slot ``s`` sits at
@@ -38,8 +38,8 @@ from .tiles import (AIR, BLOCK, BLOCK_TILES, FLUID, HI_X, HI_Y, HI_Z, LO_X, LO_Y
 class GridView:
     """What a kernel needs to find voxels: pass ``grid.view`` to a launch."""
 
-    tile_map: wp.array3d(dtype=wp.int32)  # slot per tile over the box round the active tiles, or -1
-    map_lo: wp.vec3i  # tile coordinate of tile_map[0, 0, 0]
+    tile_hash: wp.array(dtype=wp.int32)  # 4 ints per entry: tile x, y, z, slot (-1 = empty)
+    hmask: int  # entries - 1 (a power of two minus one)
     slot_coord: wp.array(dtype=wp.vec3i)
     active: wp.array(dtype=wp.int32)
     origin: wp.vec3  # world position of the corner of voxel (0, 0, 0)
@@ -65,16 +65,34 @@ def voxel_of(g: GridView, tid: int):
 
 
 @wp.func
+def tile_hash(tx: int, ty: int, tz: int) -> wp.uint32:
+    """``tiles.tile_hash`` (and gas.slang's): change all three together."""
+    h = wp.uint32(tx) * wp.uint32(0x9E3779B1) + wp.uint32(ty) * wp.uint32(0x85EBCA77) + wp.uint32(tz) * wp.uint32(0xC2B2AE3D)
+    h = h ^ (h >> wp.uint32(15))
+    h = h * wp.uint32(0x2C1B3C6D)
+    return h ^ (h >> wp.uint32(12))
+
+
+@wp.func
+def find_slot(g: GridView, tx: int, ty: int, tz: int) -> int:
+    """Slot of tile (tx, ty, tz), or -1 when it is not active."""
+    e = int(tile_hash(tx, ty, tz) & wp.uint32(g.hmask))
+    for _ in range(g.hmask + 1):
+        s = g.tile_hash[4 * e + 3]
+        if s < 0:
+            return -1
+        if g.tile_hash[4 * e] == tx and g.tile_hash[4 * e + 1] == ty and g.tile_hash[4 * e + 2] == tz:
+            return s
+        e = (e + 1) & g.hmask
+    return -1
+
+
+@wp.func
 def index(g: GridView, i: int, j: int, k: int) -> int:
     """Linear index of voxel (i, j, k), or -1 when it is outside the domain or in an inactive tile."""
     if i < 0 or j < 0 or k < 0 or i >= g.nx or j >= g.ny or k >= g.nz:
         return -1
-    tx = (i >> 3) - g.map_lo[0]
-    ty = (j >> 3) - g.map_lo[1]
-    tz = (k >> 3) - g.map_lo[2]
-    if tx < 0 or ty < 0 or tz < 0 or tx >= g.tile_map.shape[0] or ty >= g.tile_map.shape[1] or tz >= g.tile_map.shape[2]:
-        return -1
-    s = g.tile_map[tx, ty, tz]
+    s = find_slot(g, i >> 3, j >> 3, k >> 3)
     if s < 0:
         return -1
     return s * 512 + ((i & 7) << 6) + ((j & 7) << 3) + (k & 7)
@@ -249,13 +267,13 @@ class TileGrid(HostTiles):
     def _upload(self, changed: bool = True) -> None:
         if not changed:
             return
-        self.tile_map = wp.array(self._box, dtype=wp.int32, device=self.device)
+        self.tile_hash = wp.array(self._hash.ravel(), dtype=wp.int32, device=self.device)
         self.slot_coord = wp.array(self._coord, dtype=wp.vec3i, device=self.device)
         self.active = wp.array(self._active if len(self._active) else np.zeros(1, np.int32), dtype=wp.int32,
                                device=self.device)
         v = GridView()
-        v.tile_map = self.tile_map
-        v.map_lo = wp.vec3i(*(int(x) for x in self._box_lo))
+        v.tile_hash = self.tile_hash
+        v.hmask = self.hcap - 1
         v.slot_coord = self.slot_coord
         v.active = self.active
         v.origin = wp.vec3(*self.origin.astype(np.float32))

@@ -47,7 +47,9 @@ def test_every_gpu_gate_stamps_its_result():
 def test_slang_render_picks_obelisk_or_a_pod():
     data = yaml.safe_load((WF / "slang-render.yml").read_text())
     target = data[True]["workflow_dispatch"]["inputs"]["target"]  # yaml reads the key `on` as True
-    assert target["default"] == "auto" and target["options"] == ["auto", "obelisk", "runpod"]
+    assert target["default"] == "auto" and target["options"] == ["auto", "obelisk", "moonhome", "runpod"]
     jobs = data["jobs"]
     assert jobs["start"]["needs"] == "pick" and "needs.pick.outputs.target == 'runpod'" in jobs["start"]["if"]
     assert "(obelisk only)" in jobs["measure"]["name"]  # the doctor leaves these waiting for Obelisk
+    pick_env = [st for st in jobs["pick"]["steps"] if "PC_LABEL" in str(st.get("env", {}))][0]["env"]["PC_LABEL"]
+    assert "inputs.target == 'moonhome'" in pick_env and "'moonhome'" in pick_env  # target=moonhome pins MoonHome, no pod

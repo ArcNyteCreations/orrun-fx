@@ -59,6 +59,7 @@ void add3(RWStructuredBuffer<float4> b, int i, float3 v) { b[i] = b[i] + float4(
 void aov_main(uint3 tid: SV_DispatchThreadID)
 {
     AovFrame fr = g_aov;
+    g_time = 0.5;  // motion blur: the passes (depth, normal, mattes) show things where they are on the frame
     int width = fr.width;
     int height = fr.height;
     int npix = width * height;

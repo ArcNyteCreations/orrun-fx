@@ -22,6 +22,7 @@ from .renderer import AS_IN, DISPATCH_W, SlangRenderer, _aabb_blas, _build, _tla
 
 NF = 10  # float channel slots per instance (field_layout.NF)
 SCENE_MASK, SHELL_MASK, HERO_MASK, LAMP_MASK = 0x01, 0x02, 0x04, 0x08  # field.slang (SHELL = MASK_SHELL)
+MOTRI_MASK = 0x10  # motion blur: moving mesh triangles (field.slang)
 APRON3 = 729
 PASS_NAMES = ("emit", "env", "diff_direct", "diff_indirect", "gloss_direct", "gloss_indirect", "trans_direct",
               "trans_indirect", "volume_direct", "volume_indirect")  # render.LIGHT_PASS_NAMES
@@ -48,6 +49,7 @@ def empty_arrays() -> dict[str, np.ndarray]:
     lamps["sun_lg"] = lamps["env_lg"] = -1
     return {
         "g_verts": np.array([[1e6, 1e6, 1e6, 0.0]], np.float32), "g_tris": np.zeros((1, 4), np.int32),
+        "g_verts_mo": f4, "g_mo_tri": np.zeros(1, np.int32),
         "g_tri_area": np.ones(1, np.float32), "g_tri_pmf": np.zeros(1, np.float32),
         "g_light_tri": np.zeros(1, np.int32), "g_lt_lo": f4, "g_lt_hi": f4, "g_lt_power": np.zeros(1, np.float32),
         "g_lt_link": np.array([[-1, -1, -1, 0]], np.int32), "g_lt_leaf_of": np.zeros(1, np.int32),
@@ -56,7 +58,7 @@ def empty_arrays() -> dict[str, np.ndarray]:
         "g_spot_b": f4, "g_lamps": lamps,
         "g_mat_sss": np.array([[0.0, 1.4, 1.0, 0.0]], np.float32), "g_mat_sss_r": np.ones((1, 4), np.float32),
         "g_mat_ska": f4, "g_mat_skb": f4, "g_skin_ta": np.zeros((2, 4), np.float32),
-        "g_skin_tb": np.ones((2, 4), np.float32),
+        "g_skin_tb": np.ones((2, 4), np.float32), "g_skin_epi": np.zeros((2, 4), np.float32),
         "g_f_r": np.zeros(NF, np.int32), "g_f_t0": np.zeros(NF, np.int32), "g_tex_f3": np.zeros(3, np.float16),
         "g_tex_ph": np.zeros(1, np.float32), "g_b_dh": np.zeros((1, 2), np.float32),
         "g_inst_sg": np.zeros((1, 2), np.int32), "g_sg_p": f4, "g_sg_n": f4,
@@ -195,8 +197,11 @@ def light_arrays(r, scene, geo, a: dict) -> None:
     ska, skb = skin_mod.skin_arrays([m.skin for m in ms], us)
     a["g_mat_ska"] = ska.astype(np.float32)
     a["g_mat_skb"] = _f4(skb)
-    tab = skin_mod.tables(us)
-    a["g_skin_ta"], a["g_skin_tb"] = _f4(tab[:, 0:3]), _f4(tab[:, 3:6])
+    tab = skin_mod.tables(us, getattr(scene, "skin_model", "layered"))
+    # a = (baseline, eumelanin, pheomelanin, epidermis reduced scattering: 0 = the "absorbing" model)
+    # b = (oxy-blood, deoxy-blood, dermis reduced scattering, how much of the epidermis scatters)
+    a["g_skin_ta"], a["g_skin_tb"] = tab[:, [0, 1, 2, 6]].copy(), tab[:, [3, 4, 5, 7]].copy()
+    a["g_skin_epi"] = skin_mod.epidermis_buffer()
     # lamps and the sun
     lamps = a["g_lamps"]
     sun = geo.sun
@@ -222,6 +227,24 @@ class RenderAborted(RuntimeError):
     """FilmRenderer.abort said stop during a sliced render."""
 
 
+def _moves(scene) -> bool:
+    """Whether ``scene`` has a shutter and anything that moves during it."""
+    if float(getattr(scene, "shutter", 0.0) or 0.0) <= 0.0:
+        return False
+    if getattr(scene, "camera_prev", None) is not None or getattr(scene, "camera_next", None) is not None:
+        return True
+    if any(f.matrix_prev is not None or f.matrix_next is not None for f in scene.fields):
+        return True
+    if any(getattr(f.shell, "prev", None) is not None or getattr(f.shell, "next", None) is not None
+           for f in scene.fields if getattr(f, "shell", None) is not None):
+        return True
+    if any(getattr(st, "points_prev", None) is not None or getattr(st, "points_next", None) is not None
+           for st in getattr(scene, "strands", [])):
+        return True
+    return any(getattr(m, "vertices_prev", None) is not None or getattr(m, "vertices_next", None) is not None
+               for m in scene.meshes)
+
+
 class FilmRenderer(SlangRenderer):
     """``Renderer``'s film path on Slang. ``passes``: light passes and light groups (``light_passes``,
     ``light_group_images``), as ``Renderer(passes=True)``."""
@@ -235,7 +258,9 @@ class FilmRenderer(SlangRenderer):
         self.use_passes = int(bool(passes))
         # the denoiser's guides from the film samples' own first hits (no separate first-hit program to compile, as the
         # progressive preview wants); off for spectral renders
-        self.use_guides = int(bool(guides) and not spectral)
+        # motion blur (motion.py): the guides then come from the film samples too, so they blur with the picture
+        self.has_motion = _moves(scene)
+        self.use_guides = int((bool(guides) or self.has_motion) and not spectral)
         self._src = scene
         geo = scene.with_lamp_geometry()
         self._geo = geo
@@ -263,6 +288,7 @@ class FilmRenderer(SlangRenderer):
         sss = a["g_mat_sss"]
         self.has_mat = any(m.bsdf is not None for m in ms)
         self._fields_fr6(scene, a, stores, us)
+        self._motion(scene, arrays, a)
         self._volume(scene, a, us)
         if self.spectral:
             self._spectral(scene, a, arrays, sss)
@@ -285,6 +311,84 @@ class FilmRenderer(SlangRenderer):
         self._flags = {"g_n_hero": self.n_hero, "g_use_passes": self.use_passes, "g_use_guides": self.use_guides,
                        "g_px_angle": self._px,
                        "g_thin": int(thin)}
+
+    def _motion(self, scene, arrays: dict, a: dict) -> None:
+        """Motion blur keys (motion.py): each moving field instance's transform keys over the shutter (InstInfo.fx.z =
+        its row + 1 in g_inst_mo), moving mesh vertices' keys (g_verts w = row + 1 in g_verts_mo; their triangles
+        become swept boxes, ``_accel``) and the camera's (FilmFrame cam_m*)."""
+        from .. import motion as M
+
+        self._mo_tris = np.zeros(0, np.int64)
+        sh = float(getattr(scene, "shutter", 0.0) or 0.0)
+        vk, moving, vbase, tbase = [], [], 0, 0
+        for me in scene.meshes:
+            nv, nt = len(me.vertices), len(me.triangles)
+            keys = M.vertex_keys(me.vertices, getattr(me, "vertices_prev", None), getattr(me, "vertices_next", None),
+                                 sh)
+            if keys is not None:
+                rows = sum(len(k[0]) for k in vk)
+                a["g_verts"][vbase:vbase + nv, 3] = rows + 1 + np.arange(nv)
+                vk.append(keys)
+                moving.append(np.arange(tbase, tbase + nt))
+            vbase += nv
+            tbase += nt
+        if vk:
+            # per moving vertex its KEYS positions in a row
+            a["g_verts_mo"] = np.ascontiguousarray(
+                np.concatenate([np.pad(k.transpose(1, 0, 2), ((0, 0), (0, 0), (0, 1))).reshape(-1, 4) for k in vk]),
+                np.float32)
+            self._mo_tris = np.concatenate(moving)
+            self._mo_vkeys = np.concatenate([k.transpose(1, 0, 2) for k in vk])  # (moving verts, KEYS, 3)
+            a["g_mo_tri"] = self._mo_tris.astype(np.int32)
+        self._verts_w = np.asarray(a["g_verts"])[:, 3].copy()
+        # posed bodies: shell vertices between their keys (ShellMap.prev / next sheets), tet maps rebuilt from the rest
+        # shell at the path's moment (field.slang tet_map)
+        self._sh_keys: dict[int, np.ndarray] = {}
+        sv_rows, rest_rows = [], []
+        for k, shm in enumerate(getattr(self, "shells", [])):
+            v0, now = self._sh_v0[k], self._sh_now[k]
+            pv, nx = getattr(shm, "prev", None), getattr(shm, "next", None)
+            keys = M.vertex_keys(now, None if pv is None else shm.shell_at(pv), None if nx is None else shm.shell_at(nx),
+                                 sh)
+            if keys is not None:
+                row = sum(len(x) for x in sv_rows) // M.KEYS
+                arrays["g_sv_x"][v0:v0 + len(now), 3] = row + 1 + np.arange(len(now))
+                sv_rows.append(np.pad(keys.transpose(1, 0, 2), ((0, 0), (0, 0), (0, 1))).reshape(-1, 4))
+                self._sh_keys[k] = keys
+        if sv_rows:
+            arrays["g_sv_mo"] = np.ascontiguousarray(np.concatenate(sv_rows), np.float32)
+            rest = np.zeros((len(arrays["g_sv_x"]), 4), np.float32)
+            for k, shm in enumerate(self.shells):
+                rest[self._sh_v0[k]:self._sh_v0[k] + len(shm.rest_shell), :3] = shm.rest_shell
+            arrays["g_sv_rest"] = rest
+
+        sh = float(getattr(scene, "shutter", 0.0) or 0.0)
+        self._inst_keys: dict[int, list] = {}
+        rows = []
+        for k, f in enumerate(scene.fields):
+            if getattr(f, "shell", None) is not None:
+                continue  # a posed body moves through its shell (not yet blurred)
+            keys = M.transform_keys(f.matrix, f.matrix_prev, f.matrix_next, sh)
+            if keys is None:
+                continue
+            self._inst_keys[k] = keys
+            arrays["g_inst"][k]["fx"][2] = len(rows) + 1
+            rows.append(M.keys_f4(keys))
+        if rows:
+            arrays["g_inst_mo"] = np.ascontiguousarray(np.concatenate(rows), np.float32)
+        self._cam_keys = M.camera_keys(scene)
+
+    def _strand_shutter(self, scene) -> float:
+        return float(getattr(scene, "shutter", 0.0) or 0.0)
+
+    def _tet_boxes(self, k: int):
+        keys = getattr(self, "_sh_keys", {}).get(k)
+        if keys is None:
+            return super()._tet_boxes(k)
+        Y = keys[:, self.shells[k].tets]  # (KEYS, tets, 4, 3): the tet's vertices at every key
+        Y = np.swapaxes(Y, 0, 1).reshape(len(self.shells[k].tets), -1, 3)
+        pad = 1e-6 * float(np.ptp(keys.reshape(-1, 3), axis=0).max() or 1.0)
+        return Y.min(1) - pad, Y.max(1) + pad
 
     def _env_map(self, scene, a: dict, lamps) -> None:
         """The HDRI world (scene.EnvMap): texels bottom-up with their sampling density, the marginal and conditional
@@ -564,15 +668,29 @@ class FilmRenderer(SlangRenderer):
             b, buf = _aabb_blas(dev, lo, hi)
             blases.append(b)
             self.keep.append(buf)
-        for f, m in zip(scene.fields, mats):
-            inst_blas.append(blases[stores[id(f.bricks)]])
-            inst_m.append(m)
+        from .. import motion as M
+
+        for k, (f, m) in enumerate(zip(scene.fields, mats)):
+            keys = self._inst_keys.get(k)
+            if keys is not None:  # motion blur: the world boxes its bricks sweep over the shutter (res.slang inst_ray)
+                lo, hi = st_boxes[stores[id(f.bricks)]]
+                b, buf = _aabb_blas(dev, *M.swept_boxes(lo, hi, keys))
+                self.keep += [b, buf]
+                inst_blas.append(b)
+                inst_m.append(np.eye(4)[:3, :])
+            else:
+                inst_blas.append(blases[stores[id(f.bricks)]])
+                inst_m.append(m)
             if getattr(f, "shell", None) is not None:  # FR9: rest world, reached through the shell's posed tets
                 masks.append(SHELL_MASK)
             else:
                 masks.append(HERO_MASK if int(getattr(f, "priority", 0)) > 0 else SCENE_MASK)
         verts, tris = self._tri
         eye = np.eye(4)[:3, :]
+        mo = getattr(self, "_mo_tris", np.zeros(0, np.int64))
+        if len(mo):  # moving triangles stay in the static BLAS collapsed to a point (primitive indices keep)
+            tris = tris.copy()
+            tris[mo] = tris[mo][:, :1]
         if self.lamp_base > 0:
             b, bufs = _tri_blas(dev, verts, tris[:self.lamp_base])
             inst_blas.append(b)
@@ -585,6 +703,22 @@ class FilmRenderer(SlangRenderer):
             inst_m.append(eye)
             masks.append(LAMP_MASK)
             self.keep += [b] + bufs
+        self._flags["g_mo_inst"] = -1
+        if len(mo):  # their swept boxes, under MOTRI_MASK (scene.slang scene_query meets them at the path's moment)
+            vt = np.zeros((len(verts), M.KEYS, 3))
+            vt[:] = np.asarray(verts)[:, None, :]
+            moving_v = np.nonzero(self._verts_w > 0)[0]
+            vt[moving_v] = self._mo_vkeys[(self._verts_w[moving_v] - 1).astype(np.int64)]
+            corners = vt[self._tri[1][mo]]  # (n, 3 verts, KEYS, 3)
+            lo = corners.reshape(len(mo), -1, 3).min(1)
+            hi = corners.reshape(len(mo), -1, 3).max(1)
+            pad = 1e-5 * np.maximum(np.abs(lo).max(1), np.abs(hi).max(1))[:, None] + 1e-7
+            b, buf = _aabb_blas(dev, (lo - pad).astype(np.float32), (hi + pad).astype(np.float32))
+            self._flags["g_mo_inst"] = len(inst_blas)
+            inst_blas.append(b)
+            inst_m.append(eye)
+            masks.append(MOTRI_MASK)
+            self.keep += [b, buf]
         if not inst_blas:  # nothing at all: a box far away keeps the TLAS valid
             b, buf = _aabb_blas(dev, np.full((1, 3), 1e6, np.float32), np.full((1, 3), 1e6 + 1, np.float32))
             inst_blas.append(b)
@@ -652,8 +786,17 @@ class FilmRenderer(SlangRenderer):
             "cam_up": spy.float4(*up, float(lens_r)), "cam_fwd": spy.float4(*fwd, float(focus)), "env": spy.float4(*map(float, sc.environment), 0.0),
             "width": self.width, "height": self.height, "max_bounces": int(sc.max_bounces), "sample0": int(sample0),
             "n_samples": int(n), "seed": int(seed), "pix0": 0,
-            "pix_n": self.width * self.height,
+            "pix_n": self.width * self.height, **self._motion_frame(),
         }
+
+    def _motion_frame(self) -> dict:
+        keys = getattr(self, "_cam_keys", None)
+        out = {"motion": (2 if keys is not None else 1) if self.has_motion else 0}
+        for j in range(3):
+            p, q, th = keys[j] if keys is not None else ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 1.0), 0.0)
+            out[f"cam_mp{j}"] = spy.float4(*map(float, p), float(th))
+            out[f"cam_mq{j}"] = spy.float4(*map(float, q))
+        return out
 
     _has_rt = False  # film frames have no FR4 real-time block
 

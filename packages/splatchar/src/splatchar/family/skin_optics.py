@@ -7,17 +7,23 @@ is red-yellow pheomelanin), blood (volume fraction in the dermis), oxygenation, 
 and a scatter multiplier. CIELAB is never stored: it is derived here, for display and for the eyedropper
 (a Lab colour in, the closest melanin pair out).
 
-The colour model is closed form, so it is cheap enough for a UI and invertible. It uses the same
-published coefficients as the renderer's spectral random walk (S. L. Jacques, "Skin optics", OMLC 1998;
-pheomelanin from Donner and Jensen, EGSR 2006; haemoglobin from S. Prahl's compilation of Gratzer and
-Kollias), and the same set-up as the renderer's walk and its independent Monte Carlo check
-(``experimental/orrun-render/tests/test_skin.py``): light straight in through the absorbing epidermis,
-an index-matched scattering dermis, and the way out through the epidermis at the exit angle (cosines
-below 0.2 clamped). The dermis's diffuse reflectance is the classical dipole total-reflectance formula
-(Jensen et al., SIGGRAPH 2001, Rd from the reduced albedo, A = 1 for matched indices), and the way out
-averages exp(-tau / mu) over cosine-weighted exit directions. Against that Monte Carlo it is within 3%
-at 450, 540 and 620 nm on fair, medium and dark skin (``tests/test_skin_optics.py``). It is a display
-colour: the renderer's walk, not this, is what a render shows, and the C1 gate compares renders.
+The colour model is cheap enough for a UI and invertible: table lookups, no walk. It uses the same published
+coefficients as the renderer's spectral random walk (S. L. Jacques, "Skin optics", OMLC 1998; pheomelanin from
+Donner and Jensen, EGSR 2006; haemoglobin from S. Prahl's compilation of Gratzer and Kollias) and the renderer's
+"layered" skin (orrun-render ``skin.py``): an epidermis that scatters as well as absorbs (reduced scattering
+``EPIDERMIS_MUSP``, wavelength-flat) over an index-matched scattering dermis (Jacques's reduced scattering times
+``DERMIS_SCATTER``), light straight in. Each layer's answer comes from a Monte Carlo table
+(``data/skin_epidermis.npz``, built by orrun-render's tools/skin_epidermis_table.py): the epidermis slab's
+reflectance and transmittance for light straight in and for diffuse light, the dermis half-space's reflectance for
+both, and the two are combined with the light bouncing between them. Against an independent layered Monte Carlo it
+is within 2% from 420 to 620 nm on fair, dark and palm skin (``tests/test_skin_optics.py``).
+
+The two constants and the presets were fitted to the NIST skin reflectance set (C. C. Cooksey, B. K. Tsai and
+D. W. Allen, "A collection and statistical analysis of skin reflectance signatures for inherent variability over
+the 250 nm to 2500 nm spectral range", J. Res. NIST 122:026, 2017: 100 inner forearms, 25 mm port, specular
+included; 3.5% surface reflection added in the fit). Fitted per person, the model matches them to CIEDE2000 0.76
+on average; the absorbing-only epidermis it replaces missed by 3.4, too yellow: it sent back too little violet and
+blue. It is a display colour: the renderer's walk, not this, is what a render shows, and the C1 gate compares renders.
 
 Data in ``data/skin_optics.npz`` (360-830 nm, 1 nm): CIE 1931 2-degree colour matching functions and
 the D65 illuminant as tabulated in Mitsuba 3 (BSD-3; the CIE tables are published standards), and the
@@ -46,6 +52,17 @@ RANGES = {
 HB_G_PER_L = 150.0
 HB_MOLAR_MASS = 64500.0
 MU_MIN = 0.2  # the walk clamps exit cosines here
+# the epidermis's reduced scattering (1/m), wavelength-flat: fitted to the NIST skin spectra (Cooksey et al. 2017,
+# 100 forearms, 25 mm port) with the slab model below; published epidermis values are 50-100 /cm
+EPIDERMIS_MUSP = 11000.0
+# the dermis's reduced scattering, times Jacques's: NIST refit (D1, owner card 2026-12-18; was 1.21); renderer
+# skin.py holds the same value
+DERMIS_SCATTER = 0.9
+# only this much of the epidermis scatters (renderer skin.py EPIDERMIS_SCATTER_MM); the scattering is spread over
+# the whole thickness. A palm's thick horny layer is compact keratin: scattering through all of it made palms near
+# white, where measured palms are a few L* darker than the inner forearm and redder ("Variation of skin color in
+# different areas of the body", J. Soc. Cosmet. Chem. 32(1), table II: palm L* 56.5, inner forearm 62.9)
+EPIDERMIS_SCATTER_M = 0.06e-3
 _MU, _MU_W = np.polynomial.legendre.leggauss(16)
 _MU, _MU_W = MU_MIN + 0.5 * (1 - MU_MIN) * (_MU + 1.0), 0.5 * (1 - MU_MIN) * _MU_W  # nodes on [MU_MIN, 1]
 _MU_W = _MU_W * _MU / (_MU_W * _MU).sum()  # cosine-weighted exit directions
@@ -55,9 +72,9 @@ _MU_W = _MU_W * _MU / (_MU_W * _MU).sum()  # cosine-weighted exit directions
 class Skin:
     """One point of skin; field names and defaults are the renderer's ``SkinParams``."""
 
-    melanin: float = 0.03
-    eumelanin: float = 0.7
-    blood: float = 0.005
+    melanin: float = 0.049
+    eumelanin: float = 0.6
+    blood: float = 0.029
     oxygenation: float = 0.75
     epidermis_mm: float = 0.06
     scatter: float = 1.0
@@ -95,24 +112,69 @@ def _absorbers() -> np.ndarray:
     pheo = 2.9e15 * nm**-4.75
     k = 2.303 * HB_G_PER_L / HB_MOLAR_MASS
     oxy, deoxy = k * d["eps_hbo2"], k * d["eps_hb"]
-    musp = 2e12 * nm**-4.0 + 2e5 * nm**-1.5
+    musp = (2e12 * nm**-4.0 + 2e5 * nm**-1.5) * DERMIS_SCATTER
     return np.stack([base, eu, pheo, oxy, deoxy, musp]) * 100.0
 
 
+@cache
+def _epidermis_table() -> dict[str, np.ndarray]:
+    """The scattering epidermis slab's answers over (absorption, reduced scattering) optical thickness and the
+    dermis half-space's (``data/skin_epidermis.npz``, orrun-render's tools/skin_epidermis_table.py; the renderer
+    reads the same file)."""
+    raw = resources.files("splatchar").joinpath("data/skin_epidermis.npz").read_bytes()
+    with np.load(BytesIO(raw)) as z:
+        return {k: np.asarray(z[k], np.float64) for k in z.files}
+
+
+def table_index(tau: np.ndarray, grid: np.ndarray) -> np.ndarray:
+    """Fractional index of optical thickness ``tau`` in a table grid of 0 then geometric steps (clamped), as the
+    renderer computes it (sss.slang ``epi_index``)."""
+    g1, r = grid[1], np.log(grid[2] / grid[1])
+    tau = np.asarray(tau, np.float64)
+    i = 1.0 + np.log(np.maximum(tau, g1) / g1) / r
+    return np.clip(np.where(tau < g1, tau / g1, i), 0.0, len(grid) - 1.000001)
+
+
+def epidermis_slab(tau_a: np.ndarray, tau_s: np.ndarray) -> tuple[np.ndarray, ...]:
+    """(rc, tc, rd, td, tcd) of the epidermis slab at absorption and reduced scattering optical thickness (bilinear)."""
+    t = _epidermis_table()
+    ia, js = table_index(tau_a, t["tau_a"]), table_index(tau_s, t["tau_s"])
+    i0, j0 = np.floor(ia).astype(int), np.floor(js).astype(int)
+    fa, fs = ia - i0, js - j0
+    out = []
+    for k in ("rc", "tc", "rd", "td", "tcd"):
+        v = t[k]
+        lo = v[i0, j0] * (1 - fa) + v[i0 + 1, j0] * fa
+        hi = v[i0, j0 + 1] * (1 - fa) + v[i0 + 1, j0 + 1] * fa
+        out.append(lo * (1 - fs) + hi * fs)
+    return tuple(out)
+
+
 def reflectance(params) -> np.ndarray:
-    """Diffuse reflectance spectra (n, L) of skin values ``params`` (n, 6) or a ``Skin``."""
+    """Diffuse reflectance spectra (n, L) of skin values ``params`` (n, 6) or a ``Skin``: the scattering epidermis
+    slab over the dermis half-space, each from its Monte Carlo table (``_epidermis_table``): what the epidermis passes
+    unscattered meets the dermis straight on, the rest diffuse, and light bounces between the two."""
     p = np.atleast_2d(params.as_array() if isinstance(params, Skin) else np.asarray(params, np.float64))
     base, eu, pheo, oxy, deoxy, musp = _absorbers()
     mel, eum, blood, sat, epi_mm, scat = (p[:, i : i + 1] for i in range(6))
     mua_epi = mel * (eum * eu + (1.0 - eum) * pheo) + (1.0 - mel) * base
     mua_derm = blood * (sat * oxy + (1.0 - sat) * deoxy) + (1.0 - blood) * base
     sp = scat * musp
-    a = sp / (sp + mua_derm)
-    s = np.sqrt(3.0 * (1.0 - a))
-    rd = 0.5 * a * (1.0 + np.exp(-4.0 / 3.0 * s)) * np.exp(-s)
-    tau = mua_epi * epi_mm * 1e-3  # optical depth of the epidermis
-    t_out = np.einsum("m,nlm->nl", _MU_W, np.exp(-tau[..., None] / _MU))
-    return np.exp(-tau) * t_out * rd
+    rc_d, rd_d = dermis_reflectance(mua_derm / (sp + mua_derm))
+    d = epi_mm * 1e-3
+    tau_s = np.broadcast_to(EPIDERMIS_MUSP * np.minimum(d, EPIDERMIS_SCATTER_M), mua_epi.shape)
+    rc, tc, rd, td, tcd = epidermis_slab(mua_epi * d, tau_s)
+    return rc + ((tc - tcd) * rd_d + tcd * rc_d) * td / (1.0 - rd * rd_d)
+
+
+def dermis_reflectance(one_minus_a: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The dermis half-space's reflectance for light straight in and for diffuse light, at 1 - its single-scattering
+    albedo (Monte Carlo table, linear)."""
+    t = _epidermis_table()
+    i = table_index(one_minus_a, t["one_minus_a"])
+    i0 = np.floor(i).astype(int)
+    f = i - i0
+    return tuple(t[k][i0] * (1 - f) + t[k][i0 + 1] * f for k in ("dermis_c", "dermis_d"))
 
 
 def xyz(spectra: np.ndarray) -> np.ndarray:

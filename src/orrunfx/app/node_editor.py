@@ -2262,6 +2262,7 @@ class NodeView(QGraphicsView):
         md.setData(self.CLIP_MIME, text.encode())
         md.setText(text)
         QGuiApplication.clipboard().setMimeData(md)
+        _clear_clipboard_at_exit()
         self.message.emit(f"Copied {len(sel)} node{'s' if len(sel) > 1 else ''}")
         return clip
 
@@ -2741,3 +2742,24 @@ def _grid_brush():
         p.fillRect(QRectF(x - 1, y - 1, 2, 2), c)
     p.end()
     return QBrush(tile)
+
+
+_CLIPBOARD_HOOKED = []
+
+
+def _clear_clipboard_at_exit() -> None:
+    """The clipboard keeps the QMimeData that Python made for copied nodes. Qt deletes it in its own exit handler,
+    after Python has shut down, and PySide's wrapper then crashes the process (seen as a segfault at the end of a
+    long UI monkey run). Clearing the clipboard while Python still runs lets Qt delete it in time."""
+    if _CLIPBOARD_HOOKED:
+        return
+    import atexit
+
+    def clear():
+        from PySide6.QtGui import QGuiApplication
+
+        if QGuiApplication.instance() is not None:
+            QGuiApplication.clipboard().clear()
+
+    atexit.register(clear)
+    _CLIPBOARD_HOOKED.append(clear)

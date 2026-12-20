@@ -133,15 +133,34 @@ that holds an active tile a 4,096-entry slot table. Tile bookkeeping (`wanted_ti
 gone. Slots are still handed out in domain (C) order, so results are bit-identical to the dense index (same hash
 of every field after 30 steps).
 
-Kernels see one flat map over the box round the active tiles (with a quarter-size margin, so a growing plume
-rebuilds it rarely; changes in between are written in place). **Lesson (Dec 13):** the first version looked
-tiles up in kernels through both levels. That second, dependent read, and even a uniform branch between a flat
-and a two-level lookup, made every gas step 23-29 % slower (pod crash gate on the 4090: pass 1 48 -> 55-59 s
-per half second; CPU bench 1.09 -> 1.40 s a step). The voxel lookup runs for every neighbour of every voxel
-in every kernel, so it must stay a single read. With the box map: 1.14-1.20 s against 1.08-1.10 s for the old
-domain-wide map (machine noise is about 5 %), and the same hash. The cost of the box: smoke at far corners of
-one huge domain makes the box big (still exact); a town with many separate fires should use a gas domain per
-region (activity regions, below).
+Kernels used to see one flat map over the box round the active tiles. **Lesson (Dec 13):** the first version
+looked tiles up in kernels through both host levels. That second, dependent read, and even a uniform branch
+between a flat and a two-level lookup, made every gas step 23-29 % slower (pod crash gate on the 4090: pass 1
+48 -> 55-59 s per half second; CPU bench 1.09 -> 1.40 s a step). The voxel lookup runs for every neighbour of
+every voxel in every kernel, so it must stay a single read.
+
+**Hash and neighbour table (Dec 19, B2a, docs/plans/sims-gas-b2a.md).** The box map is gone. Kernels get a hash
+of the active tiles (open addressing, 4 ints per entry: tile x, y, z, slot; linear probing, load at most 1/2,
+built in domain order so it is the same every run, `tiles.build_hash`) and a table of each slot's 26 neighbours
+(27 ints per slot, -1 for an inactive tile). Stencil lookups (pressure, divergence, gradient, flux advection,
+diffusion, buoyancy, vorticity, kinds: anything within 8 voxels of the thread's own voxel) read the neighbour
+table with `index_n`: one read, no branch, the same depth as the old map. Semi-Lagrangian back-traces and
+samples (`index`) read the table when the point lies within one tile of the thread's tile and probe the hash
+otherwise; kernels with no home voxel (box drag) always probe. The multigrid transfers read a parent slot per
+fine slot and 8 child slots per coarse slot; coarse levels persist and follow the fine tiles with `set_tiles`
+instead of being rebuilt. The index buffers stay on the device and a tile change writes only the entries that
+changed (one scatter dispatch), so a change costs the change, not the index. Slots are unchanged (persistent,
+lowest free first, new tiles in domain order), so every field is bit-identical to the box map
+(`python -m orrunfx.gas.index_gate`: field hashes of 8 scenes, every field and coarse level, both engines). The
+Warp twin probes the hash for every lookup (it is the CPU reference). Index memory: ~190 B per active tile
+(hash 32, neighbours 108, coordinates 12), whatever the distance between fires (test: two campfires 1 km apart
+on a diagonal, < 100 kB; the box map was ~100 MB). Lavapipe, smoke column dx 0.04: 0.164-0.171 s a step before,
+0.155-0.159 s after; building the kernels takes ~0.8 s longer (the hash probe in the advection kernels).
+GPU (MoonHome RTX 4080, slang-render run 50528490588, `gas/index_gate_gpu.py`: branch and main in turn on one
+GPU): all 8 gate scenes bit-identical to main. Step times on that Windows PC were too noisy to rank by medians
+(the same build swung 40-470 ms a step between two passes); the fastest step of each pass, main against branch:
+plume column dx 0.04 27.8 / 38.9 ms against 18.2 / 25.0 ms, dx 0.02 47.2 / 450 ms against 27.9 / 355 ms, so the
+hash index is not slower on the GPU either.
 
 | Same plume (CPU, dx 0.1 m) | Index before | Index after | Bookkeeping before | Bookkeeping after |
 | --- | ---: | ---: | ---: | ---: |
@@ -149,9 +168,15 @@ region (activity regions, below).
 | 100 m domain | 7.8 MB | 0.1 MB | 55 ms | 0.9 ms |
 | 1 km domain | 7.8 GB (could not run) | 2.0 MB (host) + the plume's box | n/a | 1.0 ms |
 
-Left for later: the pressure solve's sealed-pocket check labels the active tiles' bounding box (fine for one
-fire, wasteful for two far apart), and the coarse map itself is dense (2 MB per km³ at 10 cm; a 10 km world
-needs a third level).
+Sealed pockets (Dec 19): the pressure solve's sealed-pocket check (`tiles.sealed_pockets`) now labels each
+face-connected group of active tiles in its own box instead of one box round all of them, so two far fires cost two
+small boxes. Same pockets (test compares with the one-box labeller). Host time, 2 plumes of 7 x 7 x 7 tiles
+(CPU, scipy): 10 tiles (8 m) apart 162 -> 42 ms, 125 tiles (100 m) 46 -> 11 ms, 500 tiles (400 m) 154 -> 14 ms. A
+group that is itself long and thin still gets a big box.
+
+The device map upload and the coarse-level rebuild that P0 left are gone with B2a (above). Left for B2b: the
+host's coarse block map is still dense over the domain (2 MB per km³ at 10 cm; a 10 km world needs a third
+level), and the domain box itself.
 
 ## SPH colliders
 

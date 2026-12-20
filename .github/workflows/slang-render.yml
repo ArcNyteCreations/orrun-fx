@@ -34,9 +34,9 @@ on:
         type: boolean
         default: false
       target:
-        description: "auto (Obelisk when idle, else a Linux 4090 pod), obelisk (Windows 4090: everything; waits for it) or runpod (Linux 4090 pod: Vulkan quality/speed/host/app only)"
+        description: "auto (Obelisk when idle, else a Linux 4090 pod), obelisk (Windows 4090: everything; waits for it), moonhome (the RTX 4080 PC only, label moonhome; waits for it, never a pod) or runpod (Linux 4090 pod: Vulkan quality/speed/host/app only)"
         type: choice
-        options: [auto, obelisk, runpod]
+        options: [auto, obelisk, moonhome, runpod]
         default: auto
       checkout_ref:
         description: "Branch or SHA to test (empty: the ref this run was started on)"
@@ -90,8 +90,10 @@ jobs:
       - id: pick
         env:
           # PC runner label: bench.py (speed budgets, FR7) and device-loss runs need the 4090 (local-gpu); a thread's
-          # own script (renders, look shots) takes any free PC GPU (gpu-render: Obelisk's 4090 or MoonHome's 4080)
-          PC_LABEL: ${{ (inputs.cmd != '' && inputs.gpu != '4090' && !inputs.device_loss) && 'gpu-render' || 'local-gpu' }}
+          # own script (renders, look shots) takes any free PC GPU (gpu-render: Obelisk's 4090 or MoonHome's 4080);
+          # target=obelisk always means Obelisk itself (local-gpu), never MoonHome
+          # target=moonhome pins to MoonHome's own label (moonhome, next to gpu-render): it waits while the PC is off
+          PC_LABEL: ${{ inputs.target == 'moonhome' && github.event_name != 'schedule' && !contains(inputs.only, 'fr7') && 'moonhome' || (inputs.cmd != '' && inputs.gpu != '4090' && inputs.target != 'obelisk' && !inputs.device_loss) && 'gpu-render' || 'local-gpu' }}
           # FR7 needs Python 3.13 (bpy) and runs ~2 h: Obelisk only
           TARGET: ${{ (github.event_name == 'schedule' || contains(inputs.only, 'fr7')) && 'obelisk' || inputs.target || 'auto' }}  # typed values reach scripts as env only
           GH_RUNNER_PAT: ${{ secrets.GH_RUNNER_PAT }}
@@ -101,6 +103,7 @@ jobs:
         run: |
           case "$TARGET" in
             obelisk|runpod) target="$TARGET" ;;
+            moonhome) target=obelisk ;;  # no pod: the measure job runs on the moonhome label (PC_LABEL), pick's pod path stays off
             *) if [ -z "$GH_RUNNER_PAT" ] || [ -z "$RUNPOD_API_KEY" ]; then target=obelisk
                else
                  got=$(python3 -m orrunfx.cloud.runpod pick --repo "${{ github.repository }}" --local-label "$PC_LABEL" --kind short || echo local)
@@ -217,6 +220,11 @@ jobs:
           if [ "$APP" = "true" ]; then "$VPY" -m pip install -q -e ./packages/splatchar -e .; fi  # real-app scripts
           # FR7: Cycles (bpy, needs Python 3.13) and Mitsuba 3 references; the U1 prop import reads textures with Qt
           if [ "$FR7" = "true" ]; then "$VPY" -m pip install -q bpy mitsuba "PySide6-Essentials>=6.8"; fi
+          # FR7 finger_grown: the grown hand (splatchar) needs scipy and Warp (its bone meshes); film denoiser (OIDN)
+          if [ "$FR7" = "true" ]; then
+            "$VPY" -m pip install -q scipy "warp-lang==1.20.1"
+            PYTHONPATH="$PWD/src" "$VPY" -m orrunfx.components.cli install oidn || echo "oidn install failed (raw shots)"
+          fi
           "$VPY" -m pip list 2>/dev/null | grep -i -E "slang|pyside|numpy|flip|scipy|pyinstaller"
           echo "VPY=$VPY" >> "$GITHUB_ENV"
           echo "PYTHONPATH=$(pwd -W 2>/dev/null || pwd)/src" >> "$GITHUB_ENV"

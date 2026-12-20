@@ -39,6 +39,77 @@ NAMES = SKIN + SURFACE
 CHANNELS = {"skin_epi": ("melanin", "eumelanin", "epidermis_mm"), "skin_derm": ("blood", "oxygenation", "scatter"),
             "skin_surface": SURFACE}
 SUN = 0.3  # default sun exposure of exposed skin (0 never outdoors .. 1 outdoor worker)
+# Layer 2, anatomy by region: multipliers on melanin and blood ("x" in the note), targets for epidermis thickness
+# (mm), scatter and oxygenation, and the vein and mottling amounts. Named so the data-fitted plan's gate board
+# (``orrunfx.character.fit``) can list where each comes from; most are judged by eye and await a fit (D1).
+REGION_LOOK = {
+    "melanin.palm": 0.87,  # fitted (D1 palm colour); the textbook third left palms too pale in the model
+    "melanin.sole": 0.33,  # judged (the textbook third); no sole colour data, so the palm fit is not carried over
+    "melanin.nail_bed": 0.12,
+    "melanin.lips": 0.85,
+    "melanin.eyelid": 1.15,
+    "melanin.knuckle": 1.25,
+    "melanin.tan": 0.35,  # x(1 + this * sun) where the sun reaches
+    "blood.lips": 5.0,
+    "blood.cheek": 1.6,
+    "blood.ear": 1.6,
+    "blood.nose": 1.5,
+    "blood.knuckle": 2.0,
+    "blood.palm": 2.47,  # fitted (D1 palm colour), on top of blood.hand
+    "blood.sole": 1.3,
+    "blood.fingertip": 1.8,
+    "blood.eyelid": 1.4,
+    "blood.nail_bed": 6.0,
+    "blood.hand": 1.29,  # fitted (D1 back-of-hand colour, Xiao 2017)
+    "melanin.hand_back": 1.30,  # fitted: the back of the hand and fingers against the forearm, on top of the tan
+    "oxygenation.hand_back": 1.0,  # fitted (at its bound): dermal blood oxygen on the back of the hand and fingers
+    "oxygenation.nail_bed": 0.9,
+    "blood.lunula": 0.15,
+    "blood.cuticle": 0.35,
+    "blood.nail_fold": 2.5,
+    "epidermis_mm.palm": 0.45,
+    "epidermis_mm.fingertip_pad": 0.5,
+    "epidermis_mm.sole": 0.6,
+    "epidermis_mm.eyelid": 0.04,
+    "epidermis_mm.lips": 0.035,
+    "epidermis_mm.nail_bed": 0.025,
+    "epidermis_mm.lunula": 0.12,
+    "epidermis_mm.face": 0.05,
+    "epidermis.age_thinning": 0.2,  # fraction lost by 80 (outside palms and soles)
+    "scatter.palm": 1.0,  # the palm data has no use for a palm-only dermal scatter (D1 palm colour)
+    "scatter.sole": 1.15,  # judged; kept from before the palm fit (no sole data)
+    "scatter.lunula": 2.0,
+    "scatter.cuticle": 1.8,
+    "vein.blood": 0.03,
+    "vein.oxygenation": 0.55,
+    "vein.oxygenation_weight": 0.8,
+    "mottle.base": 0.5,
+    "mottle.age": 0.5,
+    "mottle.melanin_15mm": 0.10,
+    "mottle.melanin_4mm": 0.05,
+    "mottle.blood_20mm": 0.15,
+    "mottle.blood_5mm": 0.06,
+    # the fine octave (1.5 mm, the finest the 0.5 mm skin tiles hold): fitted to the back-of-hand photo's chromaticity
+    # (fit/mottle.py, docs/plans/hand-relief-mottle.md)
+    "mottle.melanin_1500um": 0.5,
+    "mottle.blood_1500um": 0.7,
+}
+
+# surface optics amounts (0..1, the skin_surface tile: sebum, sweat, dryness): a base plus a share per region
+SURFACE_LOOK = {
+    "sebum": 0.15, "sebum.tzone": 0.65, "sebum.face": 0.35, "sebum.scalp": 0.55, "sebum.upper_trunk": 0.2,
+    "sweat": 0.08, "sweat.palm": 0.47, "sweat.sole": 0.42, "sweat.tzone": 0.17,
+    "dryness": 0.15, "dryness.elbow": 0.45, "dryness.knee": 0.4, "dryness.knuckle": 0.35, "dryness.heel": 0.45,
+    "dryness.old": 0.3, "dryness.cuticle": 0.9,
+}
+
+
+def _base_plus(look: dict, name: str, w: dict, regions: tuple) -> np.ndarray:
+    """``look[name]`` plus ``look[name.region] * w[region]`` for each region, added left to right."""
+    out = look[name]
+    for k in regions:
+        out = out + look[f"{name}.{k}"] * w[k]
+    return out
 
 
 def _hash(ix: np.ndarray, seed: int, salt: int) -> np.ndarray:
@@ -133,7 +204,6 @@ def generate(src: CharacterSource, p, n: np.ndarray, sun: float | None = None,
     """Skin values at rest skin points ``p`` (m, 3) or a ``Probe``, with outward normals ``n``."""
     pr = p if isinstance(p, Probe) else src.probe(p)
     p = pr.p
-    m = len(p)
     sun = SUN if sun is None else float(sun)
     seed = int(src.seed)
     age = float(src.modifiers.get("age", 30.0))
@@ -141,8 +211,16 @@ def generate(src: CharacterSource, p, n: np.ndarray, sun: float | None = None,
     nail_list = nails(src) if nail_list is None else nail_list
     vein_list = veins(src, seed) if vein_list is None else vein_list
     w = regions(src, pr, n, nail_list)
-    sk = member_base(src)
+    return values_at(member_base(src), w, p, seed, old, sun, vein_field(vein_list, p),
+                     _trait(src, "freckling", 0.3), _trait(src, "moles", 0.3))
 
+
+def values_at(sk, w: dict, p: np.ndarray, seed: int, old: float, sun: float, vein: tuple | None = None,
+              freck: float = 0.3, moles: float = 0.3) -> SkinValues:
+    """Layers 1-3 from the member's base skin ``sk``, region weights ``w`` (``regions``) at rest points ``p``,
+    ``old`` (0 at 40 .. 1 at 80), ``sun`` and the vein field (``vein_field``: distance, radius; None: no veins).
+    ``generate`` without the character: the fit patches call it on flat skin."""
+    m = len(p)
     # -- layer 1: inherited base
     mel = np.full(m, sk.melanin)
     eu = np.full(m, sk.eumelanin)
@@ -155,47 +233,69 @@ def generate(src: CharacterSource, p, n: np.ndarray, sun: float | None = None,
     def lerp(a, b, t):
         return a + (b - a) * t
 
-    mel *= lerp(1.0, 0.33, np.maximum(w["palm"], w["sole"]))
-    mel *= lerp(1.0, 0.12, w["nail_bed"])
-    mel *= lerp(1.0, 0.85, w["lips"])
-    mel *= lerp(1.0, 1.15, w["eyelid"])
-    mel *= lerp(1.0, 1.25, w["knuckle"])
-    mel *= 1.0 + 0.35 * sun * w["sun"]  # tan
-    blood *= lerp(1.0, 5.0, w["lips"]) * lerp(1.0, 1.6, w["cheek"]) * lerp(1.0, 1.6, w["ear"])
-    blood *= lerp(1.0, 1.5, w["nose"]) * lerp(1.0, 1.3, w["knuckle"]) * lerp(1.0, 1.6, w["palm"])
-    blood *= lerp(1.0, 1.3, w["sole"]) * lerp(1.0, 1.8, w["fingertip"]) * lerp(1.0, 1.4, w["eyelid"])
-    blood *= lerp(1.0, 6.0, w["nail_bed"])
-    oxy = lerp(oxy, 0.9, w["nail_bed"])
-    epi = lerp(epi, 0.45, w["palm"])
-    epi = lerp(epi, 0.5, w["fingertip"] * w["palm"])
-    epi = lerp(epi, 0.6, w["sole"])
-    epi = lerp(epi, 0.04, w["eyelid"])
-    epi = lerp(epi, 0.035, w["lips"])
-    epi = lerp(epi, 0.025, w["nail_bed"])
-    epi = lerp(epi, 0.05, w["face"] * (1 - w["eyelid"]) * (1 - w["lips"]))
-    epi *= 1.0 - 0.2 * old * (1 - np.maximum(w["palm"], w["sole"]))
-    scat = lerp(scat, 1.15, np.maximum(w["palm"], w["sole"]))
+    r = REGION_LOOK
+    mel *= lerp(1.0, r["melanin.palm"], w["palm"]) * lerp(1.0, r["melanin.sole"], w["sole"])  # palms, soles apart
+    mel *= lerp(1.0, r["melanin.nail_bed"], w["nail_bed"])
+    mel *= lerp(1.0, r["melanin.lips"], w["lips"])
+    mel *= lerp(1.0, r["melanin.eyelid"], w["eyelid"])
+    mel *= lerp(1.0, r["melanin.knuckle"], w["knuckle"])
+    mel *= 1.0 + r["melanin.tan"] * sun * w["sun"]  # tan
+    blood *= lerp(1.0, r["blood.lips"], w["lips"]) * lerp(1.0, r["blood.cheek"], w["cheek"]) * lerp(
+        1.0, r["blood.ear"], w["ear"])
+    blood *= lerp(1.0, r["blood.nose"], w["nose"]) * lerp(1.0, r["blood.knuckle"], w["knuckle"]) * lerp(
+        1.0, r["blood.palm"], w["palm"])
+    blood *= lerp(1.0, r["blood.sole"], w["sole"]) * lerp(1.0, r["blood.fingertip"], w["fingertip"]) * lerp(
+        1.0, r["blood.eyelid"], w["eyelid"])
+    blood *= lerp(1.0, r["blood.nail_bed"], w["nail_bed"])
+    # hands carry dense capillary beds (the skin there is pinker than the forearm's): at the body's average
+    # blood the film hand read flat orange, its melanin's colour with too little of the blood's red
+    blood *= lerp(1.0, r["blood.hand"], w["hand"])
+    mel *= lerp(1.0, r["melanin.hand_back"], w["hand"] * (1.0 - w["palm"]))
+    oxy = lerp(oxy, r["oxygenation.hand_back"], w["hand"] * (1.0 - w["palm"]))
+    oxy = lerp(oxy, r["oxygenation.nail_bed"], w["nail_bed"])
+    blood *= lerp(1.0, r["blood.lunula"], w.get("lunula", 0.0))  # the lunula: pale, less bed blood shows through
+    blood *= lerp(1.0, r["blood.cuticle"], w.get("cuticle", 0.0))  # the cuticle: dead skin, white
+    blood *= lerp(1.0, r["blood.nail_fold"], w.get("nail_fold", 0.0))  # the nail folds: thin, flushed skin
+    epi = lerp(epi, r["epidermis_mm.palm"], w["palm"])
+    epi = lerp(epi, r["epidermis_mm.fingertip_pad"], w["fingertip"] * w["palm"])
+    epi = lerp(epi, r["epidermis_mm.sole"], w["sole"])
+    epi = lerp(epi, r["epidermis_mm.eyelid"], w["eyelid"])
+    epi = lerp(epi, r["epidermis_mm.lips"], w["lips"])
+    epi = lerp(epi, r["epidermis_mm.nail_bed"], w["nail_bed"])
+    epi = lerp(epi, r["epidermis_mm.lunula"], w.get("lunula", 0.0))
+    epi = lerp(epi, r["epidermis_mm.face"], w["face"] * (1 - w["eyelid"]) * (1 - w["lips"]))
+    epi *= 1.0 - r["epidermis.age_thinning"] * old * (1 - np.maximum(w["palm"], w["sole"]))
+    # melanin lies in the basal layer, so a thicker horny layer (palms, soles, fingertips) adds no melanin: the
+    # renderer spreads the melanin fraction over the whole epidermis, so thin it where the epidermis thickens
+    mel *= np.minimum(1.0, sk.epidermis_mm / np.maximum(epi, 1e-6))
+    scat = lerp(lerp(scat, r["scatter.palm"], w["palm"]), r["scatter.sole"], w["sole"])
+    scat = lerp(scat, r["scatter.lunula"], w.get("lunula", 0.0))
+    scat = lerp(scat, r["scatter.cuticle"], w.get("cuticle", 0.0))
     # superficial veins: venous blood in a band the vein's width, fading over a millimetre
-    dv, rv = vein_field(vein_list, p)
+    dv, rv = vein if vein is not None else (np.full(m, np.inf), np.zeros(m))
     vein = (1 - smoothstep(0.6, 1.0, dv / np.maximum(rv + 0.0012, 1e-6))) * (1 - w["palm"])
-    blood = blood + 0.03 * vein
-    oxy = lerp(oxy, 0.55, 0.8 * vein)
+    blood = blood + r["vein.blood"] * vein
+    oxy = lerp(oxy, r["vein.oxygenation"], r["vein.oxygenation_weight"] * vein)
     # mottling: low-frequency unevenness, stronger with age
-    mot = 0.5 + 0.5 * old
-    mel *= 1.0 + mot * (0.10 * value_noise(p, 0.015, seed, 1) + 0.05 * value_noise(p, 0.004, seed, 2))
-    blood *= 1.0 + 0.15 * value_noise(p, 0.02, seed, 3) + 0.06 * value_noise(p, 0.005, seed, 4)
+    mot = r["mottle.base"] + r["mottle.age"] * old
+    mel *= 1.0 + mot * (r["mottle.melanin_15mm"] * value_noise(p, 0.015, seed, 1)
+                        + r["mottle.melanin_4mm"] * value_noise(p, 0.004, seed, 2)
+                        + r["mottle.melanin_1500um"] * value_noise(p, 0.0015, seed, 5))
+    blood *= 1.0 + r["mottle.blood_20mm"] * value_noise(p, 0.02, seed, 3) + r["mottle.blood_5mm"] * value_noise(
+        p, 0.005, seed, 4) + r["mottle.blood_1500um"] * value_noise(p, 0.0015, seed, 6)
     # surface optics
-    sebum = 0.15 + 0.65 * w["tzone"] + 0.35 * w["face"] + 0.55 * w["scalp"] + 0.2 * w["upper_trunk"]
+    so = SURFACE_LOOK
+    sebum = _base_plus(so, "sebum", w, ("tzone", "face", "scalp", "upper_trunk"))
     sebum *= 1.0 - np.maximum(w["palm"], w["sole"]) - w["nail_bed"]
-    sweat = 0.08 + 0.47 * w["palm"] + 0.42 * w["sole"] + 0.17 * w["tzone"]
-    dry = 0.15 + 0.45 * w["elbow"] + 0.4 * w["knee"] + 0.35 * w["knuckle"] + 0.45 * w["heel"] + 0.3 * old
+    sebum *= 1.0 - w.get("cuticle", 0.0)  # matte
+    sweat = _base_plus(so, "sweat", w, ("palm", "sole", "tzone"))
+    dry = _base_plus(so, "dryness", w, ("elbow", "knee", "knuckle", "heel")) + so["dryness.old"] * old
+    dry = np.maximum(dry, so["dryness.cuticle"] * w.get("cuticle", 0.0))
 
     base = np.stack([mel, eu, blood, oxy, epi, scat, np.clip(sebum, 0, 1), np.clip(sweat, 0, 1),
                      np.clip(dry, 0, 1)], 1)
 
     # -- layer 3: seeded marks
-    freck = _trait(src, "freckling", 0.3)
-    moles = _trait(src, "moles", 0.3)
     fair = 1 - smoothstep(0.06, 0.2, sk.melanin)
     f_w = np.zeros(m)
     if freck > 0 and fair > 0:

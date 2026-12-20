@@ -6,6 +6,7 @@ import pytest
 import warp as wp
 
 from orrunfx.gas.grid import TileGrid
+from orrunfx.gas.tiles import hash_lookup
 
 wp.config.quiet = True
 
@@ -81,8 +82,7 @@ def test_tile_index_is_sparse_for_a_town_sized_domain():
 
 
 def test_far_apart_tiles_all_look_up_right():
-    """Smoke at far corners of one domain: the device map covers their box (bigger, still exact). A town with
-    many separate fires is meant to use a gas domain per region (docs/SPARSE_SOLVERS.md)."""
+    """Smoke at far corners of one domain: the device hash holds just those tiles."""
     g = TileGrid((0, 0, 0), (200.0, 200.0, 40.0), 0.1, device="cpu")
     g.add_field("a")
     far = np.array([[0, 0, 0], [249, 249, 49], [120, 3, 20]])
@@ -90,7 +90,7 @@ def test_far_apart_tiles_all_look_up_right():
     assert [tuple(t) for t in g.active_tiles()] == [(0, 0, 0), (120, 3, 20), (249, 249, 49)]
     for t in far:
         s = g.slot_at(*t)
-        assert s >= 0 and g.view.tile_map.numpy()[tuple(t - g._box_lo)] == s
+        assert s >= 0 and hash_lookup(g.view.tile_hash.numpy().reshape(-1, 4), t)[0] == s
     assert g.slot_at(120, 3, 21) == -1
 
 
@@ -127,3 +127,25 @@ def test_kernel_lookup_matches_host_lookup():
     f.fill_(1.0)
     wp.launch(ops.k_tile_activity, g.n_active, [g.view, 1, f, f, f, f, out], device="cpu")
     assert (out.numpy() > 0).all()
+
+
+def test_sealed_pockets_per_tile_group_match_one_box_round_everything():
+    from orrunfx.gas.tiles import TILE, _pockets_in, sealed_pockets
+
+    g = TileGrid((0, 0, 0), (8.0, 8.0, 8.0), 1 / 8, device="cpu", capacity=8)  # 8 x 8 x 8 tiles
+    tiles = np.array([[0, 0, 0], [1, 0, 0], [6, 6, 6], [7, 6, 6], [3, 3, 3]], dtype=np.int32)
+    g.set_tiles(tiles)
+    g.add_field("kind", wp.int32)
+    kind = np.ones(g.capacity * TILE**3, np.int32)  # all FLUID
+    for slot, t in zip(g._active, g.active_tiles(), strict=True):
+        v = kind[slot * 512:(slot + 1) * 512].reshape(8, 8, 8)
+        if tuple(t) in ((6, 6, 6), (3, 3, 3)):  # a hollow solid shell round a fluid pocket (tile 3,3,3 alone)
+            v[0], v[-1], v[:, 0], v[:, -1], v[:, :, 0], v[:, :, -1] = 2, 2, 2, 2, 2, 2
+    got = sealed_pockets(g, kind)
+    ref = sorted(_pockets_in(g, kind, np.asarray(g._active), g.active_tiles()))
+    # each pocket is pinned by one voxel of it (which one is the labeller's choice): compare the tiles they lie in
+    assert [v // 512 for v in got] == [v // 512 for v in ref] and len(got) == 2
+    far = np.array([[0, 0, 0], [7, 7, 7]], dtype=np.int32)  # two single far tiles are two groups
+    from orrunfx.gas.tiles import _tile_components
+
+    assert _tile_components(far)[0] == 2 and _tile_components(tiles)[0] == 3

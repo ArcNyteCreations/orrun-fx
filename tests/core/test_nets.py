@@ -241,3 +241,13 @@ def test_boxes_and_notes_follow_subnets():
     e.delete_node(net)
     assert [b["title"] for b in e.scene.graph["boxes"]] == ["Wall"]
     assert [n["text"] for n in e.scene.graph["notes"]] == ["keep < 400 pieces"]
+
+
+@pytest.mark.parametrize("nodes", [[["spots"]], [{"a": 1}], 5, "spots"])
+def test_network_box_with_malformed_nodes_says_so(nodes):
+    """Fuzz (PR 562 CI): a list inside nodes crashed set_box with an unhashable-type error."""
+    e = Engine()
+    e.load_scene("tests/data/scenes/format7-boxes-notes.orrun")
+    with pytest.raises(CommandError) as got:
+        e.set_network_box(title="Bad", nodes=nodes)
+    assert "internal error" not in str(got.value)
