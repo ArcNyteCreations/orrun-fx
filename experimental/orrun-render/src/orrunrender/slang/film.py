@@ -767,7 +767,7 @@ class FilmRenderer(SlangRenderer):
         if self.film_rt and spy.Feature.ray_tracing in self.dev.features:
             # film v2: the kernel through the ray-tracing pipeline (film_rg; 2 = with Shader Execution Reordering)
             rmod = mod if self.film_rt == 1 else self.dev.load_module_from_source(
-                name + "_ser", src + "#define FILM_SER 1\n" + '#include "film.slang"\n')
+                name + f"_ser{self.film_rt - 1}", src + f"#define FILM_SER {self.film_rt - 1}\n" + '#include "film.slang"\n')
             rprog = self.link([rmod], ["film_rg"])
             pipe = self.dev.create_ray_tracing_pipeline(program=rprog, hit_groups=[], max_recursion=1,
                                                         max_ray_payload_size=16)
@@ -785,7 +785,8 @@ class FilmRenderer(SlangRenderer):
     clamp_indirect = 0.0
     # Light samples at a diffuse vertex (a skin walk's exit, a Lambert surface), MIS-weighted by count: shadow rays
     # are cheap next to the ~16-step walk that found the exit
-    lamb_nee = int(os.environ.get("ORRUNRENDER_LAMB_NEE", "1"))
+    # (gate run 50621516400: 2 samples = 1.09-1.23x at equal error, 4 = 1.07-1.21x; unbiased, the reference unchanged)
+    lamb_nee = int(os.environ.get("ORRUNRENDER_LAMB_NEE", "2"))
     stats = False  # count rays a pixel (FILM_STATS, film_v2_profile.py): ray_stats() after a render
     def ray_stats(self) -> dict:
         """Mean rays a sample (walk steps, path rays, shadow rays) and walks a sample, over the frame (stats=True)."""

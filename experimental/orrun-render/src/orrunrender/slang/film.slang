@@ -540,8 +540,12 @@ void film_body(uint3 tid)
         bool alive = true;
         for (int it = 0; alive && it < (fr.max_bounces + 2) * (SSS_MAX_STEPS + 8); it++)
         {
-#if FILM_SER
+#if FILM_SER == 1
             ReorderThread(uint(st), 3);  // threads in the same path state run together
+#elif FILM_SER == 2
+            if (st == ST_SSS && trace) ReorderThread(1u, 1);  // walks start together (the step loop below)
+#elif FILM_SER == 3
+            if (st == ST_PATH && trace) ReorderThread(uint(bounce > 0 ? 1 : 0), 1);  // each new bounce ray
 #endif
             Hit q = hit_none(rtmax);
             bool walked = false;  // the walk's steps ran below: the ST_SSS state starts from its exit

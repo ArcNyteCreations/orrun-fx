@@ -199,9 +199,13 @@ def main() -> int:
             row["guide_speedup"] = round((noise_c(g0) / g0["rate"]) / (noise_c(o) / o["rate"]), 3)
         # variants of ours (V2_VARIANTS "a=1,b=2;a=4": class attributes), each timed and against its own reference,
         # with its equal-error speed-up over the default and its reference's brightness against the default's (bias)
-        for spec in filter(None, os.environ.get("V2_VARIANTS", "lamb_nee=2;lamb_nee=4").split(";")):
+        for spec in filter(None, os.environ.get("V2_VARIANTS", "film_rt=3;film_rt=4;lamb_nee=3").split(";")):
             attrs = {k: type(getattr(_film_cls(), k))(v) for k, v in (kv.split("=") for kv in spec.split(","))}
-            v = ours(scene, **attrs)
+            try:
+                v = ours(scene, **attrs)
+            except Exception as e:  # noqa: BLE001 (a variant the GPU or driver refuses: report it, keep going)
+                row[f"var[{spec}]"] = {"error": repr(e)[:200]}
+                continue
             row[f"var[{spec}]"] = {"spp_per_s": round(v["rate"], 3), "c": round(noise_c(v), 5),
                                    "speedup": round((noise_c(o) / o["rate"]) / (noise_c(v) / v["rate"]), 3),
                                    "brightness_vs_default": round(M.mean_abs_rel(v["ref"], o["ref"]), 4),
