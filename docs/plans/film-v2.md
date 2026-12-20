@@ -123,3 +123,15 @@ submission 0.089 s (4090) and 0.075 s (4080)
 
 Acceptance 1 is not met: 3x Cycles would need about 4-5x more, and the published methods left in scope (guided skin
 walks, GPU path guiding) cut noise in indirect light, which is a small share on these studio-lit skin scenes.
+
+### Cycles source comparison (2026-12-20, blender/cycles 7c48cb7, src/kernel/integrator)
+
+Read against film.slang / sss.slang: the random walk (`subsurface_random_walk.h`: channel pick by throughput x
+albedo, Dwivedi guided share 0.5, backward guiding from the opposite interface, 256 steps), the entry and exit
+(`subsurface.h`: a diffuse vertex at the exit, one light sample, then the path goes on) and the walk's trace (OptiX:
+the whole BVH with an any-hit filter on the object, no cheaper local structure) are the same method as film's. One
+difference: Cycles' path Russian roulette (`path_state_continuation_probability`) starts one to two bounces earlier
+with chance sqrt(throughput). Added as knobs (`rr_start`, `rr_sqrt`), unbiased; on the 4090 (run 50664356599) and
+4080 (50663545659) no variant beat the default beyond the runs' own +-10% timing noise, so the default stays. The
+remaining gap is therefore not a different algorithm but how the same work runs on the GPU (Cycles: wavefront CUDA /
+OptiX kernels with sorted path states; film: one Vulkan ray-generation shader).
