@@ -184,3 +184,8 @@ as survey z-scores (`REFERENCE_WOMAN_Z`), scaled so none passes 2 SD (the sculpt
 forearm -3.9 SD). Stature and bones stay at the survey mean; she weighs about 51 kg at 1.63 m (BMI 19).
 `Genome(0.0)` stays the survey average for the gates and is reachable with the sliders. A man is unchanged.
 Test: `test_default_woman_has_the_reference_build_within_the_survey`.
+Ribcage: the woman's anchor was 2.3 SD broad in the chest; `member_identity` now drives a woman's chest breadth and
+depth to her own over `IDENTITY_STEPS` regression steps (the man keeps his). Civilian check (CDC NHANES 2017-2018,
+women 20-60, weighted; owner asked if the army survey is skewed): civilian SDs of weight, waist and hips are about
+twice the army's, and the sculpt's waist and hips sit at the 1.8th percentile of US women. Her full girths would
+weigh 44 kg (BMI 16.6), so `REFERENCE_SCALE` = 2.2/3.88 puts her at the WHO healthy floor (BMI 18.5, 49 kg).

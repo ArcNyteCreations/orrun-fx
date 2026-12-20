@@ -310,16 +310,19 @@ def apply_preset(g: Genome, preset: str, amount: float = 1.0) -> dict:
 
 
 # The default woman's build (owner choice 2026-12-20): the private female reference sculpt's girths, measured on
-# the average woman's skeleton, as survey z-scores. The sculpt is slimmer than the survey allows (forearm -3.9 SD),
-# so its z-scores are scaled by REFERENCE_SCALE to keep every one within 2 SD: her proportions, a real slim woman.
-# Only these numbers come from the sculpt. The survey average stays Genome(0.0) and is reachable with the sliders.
+# the average woman's skeleton, as survey z-scores. Against the army survey she is very thin (forearm -3.9 SD), but
+# the army's spread is narrow (fitness and weight standards): against US civilian women (CDC NHANES 2017-2018, ages
+# 20-60, weighted) her waist and hips are at the 1.8th percentile and her upper arm at the 15th, a real slim woman.
+# Her full girths would weigh 44 kg at 1.63 m (BMI 16.6, underweight), so her z-scores are scaled by REFERENCE_SCALE
+# to the WHO healthy floor (BMI 18.5): her proportions on a slim healthy woman. Only these numbers come from the
+# sculpt. The army average stays Genome(0.0) and is reachable with the sliders.
 REFERENCE_WOMAN_Z = {
     "neckcircumference": 0.75, "chestcircumference": -2.67, "waistcircumference": -1.69, "waistdepth": -1.53,
     "buttockcircumference": -2.24, "thighcircumference": -3.05, "calfcircumference": -3.75,
     "bicepscircumferenceflexed": -1.27, "forearmcircumferenceflexed": -3.88, "chestdepth": -2.18,
     "chestbreadth": -1.16,
 }
-REFERENCE_SCALE = 2.0 / 3.88
+REFERENCE_SCALE = 2.2 / 3.88
 
 
 def default_genome(sex: float) -> Genome:
