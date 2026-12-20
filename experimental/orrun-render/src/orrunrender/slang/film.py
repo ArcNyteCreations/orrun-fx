@@ -831,14 +831,15 @@ class FilmRenderer(SlangRenderer):
     wave_s = float(os.environ.get("ORRUNRENDER_WAVE_MS", "150" if os.name == "nt" else "400")) / 1000.0
     wave_steps0 = int(os.environ.get("ORRUNRENDER_WAVE_STEPS", "24"))
     _wave_steps: int | None = None  # learnt over the renderer's frames
+    wave_adapt = True  # False: every dispatch takes wave_steps0 steps (profiling)
     _wave_epoch = 0
     # Checked between dispatches: True stops the render (RenderAborted, the frame's sample count unchanged and its
     # running sum part-way: clear() before the next one). The progressive preview (film_preview.py) uses it.
     abort = None
 
     # M3 path guiding (guide.slang): bounce rays sample one-sample MIS between the BSDF and a learnt histogram of
-    # where light comes from, per hash-grid cell; unbiased, so on for every film render unless ORRUNRENDER_GUIDE=0.
-    guiding = os.environ.get("ORRUNRENDER_GUIDE", "1") != "0"
+    # where light comes from, per hash-grid cell; unbiased. Off unless ORRUNRENDER_GUIDE=1 (no gain on skin yet).
+    guiding = os.environ.get("ORRUNRENDER_GUIDE", "0") == "1"
     guide_alpha = float(os.environ.get("ORRUNRENDER_GUIDE_ALPHA", "0.5"))
     guide_px = 16.0  # a cell spans about this many pixels at its distance from the camera
 
@@ -952,7 +953,8 @@ class FilmRenderer(SlangRenderer):
             if self.abort is not None and self.abort():
                 raise RenderAborted("film render stopped part-way")
             # adapt the steps a dispatch takes, gently, towards wave_s of GPU time
-            steps = int(min(max(steps * min(max(self.wave_s / dt, 0.5), 2.0), 2), 4096))
+            if self.wave_adapt:
+                steps = int(min(max(steps * min(max(self.wave_s / dt, 0.5), 2.0), 2), 4096))
         self._wave_steps = steps
         # state steps by kind this render (path rays, shadow rays, walk steps, Lambert samples): where the time goes
         self.wave_stats = dict(zip(("path", "nee", "sss", "lamb"), (int(v) for v in cv[1:5]), strict=True))
