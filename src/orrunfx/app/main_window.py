@@ -7489,11 +7489,52 @@ class MainWindow(QMainWindow):
             lens = []  # the frame shows the Lens's tab, or the bench has none: a floating one would sit on it
         self._bench_prev = set(pinned)
         self._bench_pinning = st.pin_lay() is not None
+        QTimer.singleShot(0, self, self._sync_map_card)  # Terrain: the map as an inset card (bible v3 section 7)
         return [n for n in dict.fromkeys(opened + lens) if n in STAGE_DRAWERS]
+
+    def _sync_map_card(self) -> None:
+        """Show the map inset card when the bench asks for it (Terrain), hide it otherwise."""
+        st = self.stage
+        want = bool(st is not None and st.bench is not None and st.bench.map_card)
+        card = getattr(self, "map_card", None)
+        if want and (card is None or card.parentWidget() is not st.host):
+            from .scene_map import MapCard
+
+            if card is not None:
+                card.deleteLater()
+            card = self.map_card = MapCard(self.map_source, on_expand=lambda: self.toggle_scene_map(True),
+                                           parent=st.host)
+            card.frame.backdrop = st.backdrop
+            st.backdrop.panels.append(card.frame)
+        if card is None:
+            return
+        if want:
+            self._place_map_card()
+            card.show()
+            card.raise_()
+        else:
+            card.hide()
+
+    def _place_map_card(self) -> None:
+        """Top right of the shot, under the toolbar arm and left of the view-mode leg: about a quarter of the
+        shot's width, never under 232 x 168."""
+        card, st = getattr(self, "map_card", None), self.stage
+        if card is None or st is None or st.bench is None or not st.bench.map_card:
+            return
+        shot = st.shot_rect()
+        w = int(min(420, max(232, shot.width() * 0.24)))
+        h = max(168, int(w * 0.72))
+        r = QRect(st.right_x() - w + 1, st.top_y(), w, h)
+        if card.geometry() != r:
+            card.setGeometry(r)
 
     def _bench_pin_state(self, pinning: bool) -> None:
         """The window crossed the pinning width (1600 px): the bench's panels move between the frame and the
-        floating drawers."""
+        floating drawers. Every placing also keeps the map card in its corner."""
+        self._place_map_card()
+        self._bench_pin_state_cross(pinning)
+
+    def _bench_pin_state_cross(self, pinning: bool) -> None:
         if self.stage is None or getattr(self, "_bench_pinning", None) == pinning:
             return
         verb = next((v for v in STAGE_VERBS if v.name == getattr(self, "_bench_verb", None)), None)
@@ -7625,16 +7666,16 @@ class MainWindow(QMainWindow):
             self.notice(f"Hid {name}. Alt+H shows everything", 4000)
 
     def _floating_parts(self) -> list:
-        """What else floats over the shot that the edit box keeps clear of: the tool shelf, the handle bar and the
-        minimap."""
+        """What else floats over the shot that the edit box keeps clear of: the tool shelf, the handle bar, the
+        minimap and the Terrain bench's map card."""
         out = []
         for w in (getattr(self, "shelf", None), getattr(self, "handle_bar", None)):
             if w is not None and w.isVisible() and w.parent() is self.viewport:
                 out.append(w.geometry().adjusted(-8, -8, 8, 8))
-        m = getattr(self, "minimap", None)
-        if m is not None and m.isVisible():
-            at = self.viewport.mapFromGlobal(m.mapToGlobal(QPoint(0, 0)))
-            out.append(QRect(at, m.size()).adjusted(-8, -8, 8, 8))
+        for m in (getattr(self, "minimap", None), getattr(self, "map_card", None)):
+            if m is not None and m.isVisible():
+                at = self.viewport.mapFromGlobal(m.mapToGlobal(QPoint(0, 0)))
+                out.append(QRect(at, m.size()).adjusted(-8, -8, 8, 8))
         return out
 
     def _stage_focus_changed(self, _old, new) -> None:

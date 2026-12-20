@@ -848,7 +848,7 @@ def a_benches(r, w):
     st = getattr(w, "stage", None)
     if st is None:
         return
-    op = r.choice(["group", "pin", "float", "close", "tab", "share", "split", "verb", "resize"])
+    op = r.choice(["group", "pin", "float", "close", "tab", "share", "split", "verb", "resize", "map"])
     if op == "group":
         st.group_buttons[r.choice(list(st.group_buttons))].click()
     elif op == "pin":
@@ -871,6 +871,13 @@ def a_benches(r, w):
         w._stage_verb(r.choice(["Simulate", "Animate", "Terrain", "Layout", "Model"]))
     elif op == "resize" and not w.isMaximized():
         w.resize(r.choice([1366, 1599, 1600, 1920]), r.choice([768, 900, 1080]))
+    elif op == "map":  # the Terrain bench's map card: its modes (HEIGHT and FLOW stay off) and expand
+        card = getattr(w, "map_card", None)
+        if card is not None and card.isVisible():
+            if r.random() < 0.2:
+                card.expand_btn.click()
+            else:
+                card.set_mode(r.choice(["plan", "side", "height", "flow"]))
 
 
 def a_panels(r, w):
