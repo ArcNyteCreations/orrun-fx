@@ -50,3 +50,10 @@ paths, path guiding.
 Step 4 (gate 50677479583): the path's state parked in memory during the walk (walk_spill): head -2%, hand 0%,
 head_bio -5%, body +33% (the body's no-spill row read 404 spp/s against 536-580 in other runs: timing noise).
 No real change: reverted. Timing noise between and within runs is about +-15% on the body.
+
+Step 5, data-driven Dwivedi guiding (Gouder, Vorba, Droske, Wilkie, EGSR 2025; read, not built): the walk's guiding
+"slab normal" comes from cached incident light at the boundary (BONO: an illuminated region's mean normal; BILL: a
+vMF sample of its incident light). Their Fig. 7: with uniform light on a dense medium the classic point-of-entry
+normal (what film does now) is best (relMSE 0.0141 vs BONO 0.0158 / BILL 0.0193); gains come with backlight and
+thin translucent parts (backlit relMSE 0.035 PoE vs 0.031-0.035). Studio-lit skin is the PoE case: no gate gain
+expected, so not built in this phase. Worth it later for backlit ears and fingers.
