@@ -19,6 +19,15 @@ seen on the PC, made to name its cause on the next run, and then fixed in this s
 Out of the brief but seen: renderer-tests (infra, one run), char-gpu-tests `start` (infra), flaky issues already
 open (530 paint worker crash etc.).
 
+## Found (2026-12-20)
+
+The pinned run's trail showed all 8 workers stopped in the same second, two of them in
+`tests/cloud/test_runner_security.py::test_guard_decisions[push|workflow_dispatch...]`. That test ran
+`packaging/runners/job-guard.ps1` with the live job's `RUNNER_WORKSPACE`; for an allowed event the guard's
+`Clear-Leftovers` stops every process under the runner's `_work` folder, which on the PC is the job's own venv
+python: the pytest controller and every worker (Stop-Process, so exit 1 and no crash report). The guard now sweeps
+only as the real hook or with `-ClearLeftovers`, and the tests never pass the runner's environment.
+
 ## Scope
 
 1. `tests/orrunfx_trail.py` + `ORRUNFX_TEST_TRAIL`: each pytest process logs `start`/`end` per test (fsynced) and
