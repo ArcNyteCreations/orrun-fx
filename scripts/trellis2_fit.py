@@ -130,7 +130,10 @@ def load_target(path: Path, height: float):
     import trimesh
 
     m = trimesh.load(str(path), force="mesh", process=False)
-    m.merge_vertices()
+    # GLBs split vertices along texture (UV) seams: merge by position only, or the body falls into thousands of
+    # "pieces" (first Obelisk run kept 28 of 18,994 and lost the head and hands)
+    m = trimesh.Trimesh(np.asarray(m.vertices), np.asarray(m.faces), process=False)
+    m.merge_vertices(merge_tex=True, merge_norm=True)
     f = np.asarray(m.faces)
     # keep pieces with >1% of the faces (connected components on the face graph; trimesh's split copies every
     # piece and ran out of memory on an 849k-triangle mesh)
@@ -171,6 +174,8 @@ def fit(body: Body, tgt_pts, tgt_nrm, yaw0, iters=10, log=print):
     x = np.zeros(nb + npose + 4)  # beta, pose rotvecs, yaw, shift xyz
     x[nb + npose] = yaw0
     ttree = cKDTree(tgt_pts)
+    lo, hi = np.full_like(x, -np.inf), np.full_like(x, np.inf)
+    lo[:nb], hi[:nb] = -4.0, 4.0  # identity coefficients: stay inside the scanned range (first run reached 12)
     w_model = np.where(body.low_trust, 0.2, 1.0)
 
     def model(x, sub=None):
@@ -198,7 +203,7 @@ def fit(body: Body, tgt_pts, tgt_nrm, yaw0, iters=10, log=print):
             b = (v[len(mi):] - tgt_pts[ti]) * w_model[mj, None]
             return np.concatenate([a.ravel(), b.ravel(), lam_b * x[:nb], 0.02 * x[nb:nb + npose]])
 
-        r = least_squares(resid, x, method="trf", max_nfev=8 if it < iters - 1 else 15, x_scale="jac")
+        r = least_squares(resid, x, method="trf", bounds=(lo, hi), max_nfev=8 if it < iters - 1 else 15, x_scale="jac")
         x = r.x
         vm, _ = model(x)
         d, _ = ttree.query(vm)
@@ -356,9 +361,17 @@ def main() -> int:
 
     # lumpiness: umbrella (vertex minus neighbour mean) on torso/arms/legs, refined vs fitted plain MHR
     core = np.isin(body.region, ["torso", "arms", "legs"])
+    # the generated surface's own lumpiness: MHR points snapped to it with no smoothing (refined is smoothed by design)
+    # point-to-plane onto the nearest sample's tangent plane (snapping to the samples themselves adds ~5 mm noise)
+    dsn, isn = ttree.query(vm)
+    cp = vm - np.einsum("ij,ij->i", vm - tp[isn], tn[isn])[:, None] * tn[isn]
+    vsnap = np.where((dsn < 0.03)[:, None], cp, vm)
+    u_snap = umbrella(vsnap, body.faces)[core]
     u_fit, u_ref = umbrella(vm, body.faces)[core], umbrella(vr, body.faces)[core]
     rep["lumpiness_p90_mm"] = {"plain_mhr_fit": round(1000 * float(np.percentile(u_fit, 90)), 3),
-                               "refined_to_generated": round(1000 * float(np.percentile(u_ref, 90)), 3)}
+                               "refined_to_generated": round(1000 * float(np.percentile(u_ref, 90)), 3),
+                               "raw_generated_surface": round(1000 * float(np.percentile(u_snap, 90)), 3)}
+    rep["lumpiness_ratio_raw_generated"] = round(float(np.percentile(u_snap, 90) / np.percentile(u_fit, 90)), 3)
     rep["lumpiness_ratio"] = round(float(np.percentile(u_ref, 90) / np.percentile(u_fit, 90)), 3)
 
     # pose test on the refined body: extra rotations about the fitted (posed) joints
