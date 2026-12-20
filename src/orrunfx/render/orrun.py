@@ -630,7 +630,8 @@ def has_content(scene) -> bool:
 @dataclass
 class Settings:
     """Render settings (``scene.render``, format 12; 14 adds motion blur and colour): resolution, samples, denoise,
-    colour mode, bounces, seed, motion blur (shutter in frames, centred), OCIO view and display."""
+    colour mode, bounces, seed, motion blur (shutter in frames, centred), OCIO view and display; format 16 adds
+    adaptive sampling (noise threshold, min samples), a time limit and clamping."""
 
     width: int = 1920
     height: int = 1080
@@ -643,6 +644,14 @@ class Settings:
     shutter: float = 0.5  # open time as a fraction of a frame, centred on it (Blender's default)
     view: str = "AgX"  # orrunrender.ocio.VIEWS
     display: str = "sRGB"  # orrunrender.ocio.DISPLAYS
+    # format 16 (Cycles' Sampling and Light Paths > Clamping): adaptive sampling stops a pixel once its noise is under
+    # noise_threshold (0 = off; Cycles' default 0.01) after min_samples (0 = automatic); time_limit (seconds, 0 = none)
+    # ends the render early; clamping caps one sample's light at its first hit / after it (0 = no cap)
+    noise_threshold: float = 0.0
+    min_samples: int = 0
+    time_limit: float = 0.0
+    clamp_direct: float = 0.0
+    clamp_indirect: float = 0.0
 
     @staticmethod
     def of(d) -> Settings:
@@ -676,17 +685,29 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
         notes.append("spectral: the EXR holds the Combined image only (passes are RGB)")
     r = FilmRenderer(scene, "vulkan", device=device, passes=layers_wanted,
                      spectral=spectral)
+    r.adaptive_threshold = max(float(settings.noise_threshold), 0.0)
+    r.adaptive_min_samples = max(int(settings.min_samples), 0)
+    r.clamp_direct = max(float(settings.clamp_direct), 0.0)
+    r.clamp_indirect = max(float(settings.clamp_indirect), 0.0)
     out: dict = {"spp": int(settings.spp)}
     try:
         spp, done = int(settings.spp), 0
+        t_render = time.perf_counter()
         while done < spp:
             if cancelled is not None and cancelled():
                 raise Cancelled(f"stopped after {done} of {spp} samples")
+            if settings.time_limit > 0.0 and done > 0 and time.perf_counter() - t_render >= settings.time_limit:
+                notes.append(f"time limit: stopped at {done} of {spp} samples")
+                out["spp"] = done
+                break
             n = min(8, spp - done)
             r.render(n, seed=int(settings.seed), _image=False)
             done += n
             if progress is not None:
                 progress(done, spp)
+            if r.adaptive_threshold > 0.0 and getattr(r, "adaptive_samples", n) == 0:  # every pixel converged
+                notes.append(f"adaptive sampling: every pixel under the noise threshold by {done - n} samples")
+                break
         raw = r.image("srgb").astype(np.float64)
         img, denoised = raw, False
         if settings.denoise:

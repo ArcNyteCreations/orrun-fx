@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 15
+FORMAT_VERSION = 16
 
 
 class FormatError(ValueError):
@@ -157,6 +157,13 @@ def _v14_to_v15(d: dict) -> dict:
     return d
 
 
+def _v15_to_v16(d: dict) -> dict:
+    """Format 16: adaptive sampling, time limit and clamping in the render settings (``render.noise_threshold``,
+    ``min_samples``, ``time_limit``, ``clamp_direct``, ``clamp_indirect``). Older files have none: adaptive sampling,
+    the limit and clamping off, every pixel the samples it was saved with. Nothing is written (sparse layers)."""
+    return d
+
+
 MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     0: ("node type versions", _v0_to_v1),
     1: ("sleeping parts off for older shots", _v1_to_v2),
@@ -173,6 +180,7 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     12: ("scene composition and brick store frames (none in older files)", _v12_to_v13),
     13: ("motion blur off, AgX on sRGB for older files", _v13_to_v14),
     14: ("water bodies for the liquid solver (none in older files)", _v14_to_v15),
+    15: ("adaptive sampling, time limit and clamping off for older files", _v15_to_v16),
 }
 
 
