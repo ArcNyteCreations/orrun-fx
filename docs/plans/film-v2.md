@@ -90,3 +90,36 @@ them working, bidirectional methods, hair/volume guiding (they keep their sample
    two-view body render that lost the device in run 50573777962 completes.
 3. Existing film / Slang / AOV / Warp-golden tests pass on lavapipe; furnace tests pass with guiding on.
 4. ReSTIR PT view: lower relMSE than the current moving view at equal frame time on all three scenes.
+
+## Results (2026-12-20, 4090 on Obelisk, 512 px, time-to-equal-error vs Cycles; runs vary about 5%)
+
+| step | head | hand | body |
+|---|---|---|---|
+| main (film v1, compute): Cycles 8-40x faster | 0.03-0.12 (range over the three scenes) | | |
+| R0: film kernel as a ray-generation shader (run 50611786343) | 0.17 | 0.34 | 0.18 |
+| walk loop, mesh-only programs (no brick-field code), unused Principled lobes compiled out, PR 570 walk guard off (50620177435) | 0.64 | 0.54 | 0.50 |
+| two light samples at diffuse vertices and walk exits, MIS by count (50622025458) | 0.68 | 0.63 | 0.54 |
+| throughput roulette in skin walks from step 24 (50628761296) | 0.76 | 0.68 | 0.60 |
+| latest (50632691566) | 0.73 | 0.69 | 0.56 |
+
+Samples per second, ours vs Cycles: head 413 vs 530, hand 648 vs 796, body 547 vs 868. Error a sample (relMSE x spp vs
+each renderer's own converged picture): head 0.66 vs 0.62, hand 0.41 vs 0.35, body 0.33 vs 0.29. Pictures agree with
+the earlier film (brightness ratio 1.000 on every variant row).
+
+What bounds it: film now traces about as many rays a sample as Cycles and its noise a sample is within 6-17% of
+Cycles'; Cycles' GPU kernels run 1.3-1.6x more samples a second. Clock profiles (FILM_STATS 2/3) put head time at
+path hits 24%, shadow rays 18%, skin walks 42%, entry/diffuse 16%; the bare ray rate is 5-10% of GPU time.
+
+Tried and backed out (4090 gate each): wavefront compute kernels with state in buffers (slower than one raygen
+kernel), SER by path state every step (-65%) or at walk start / bounce rays, no-ray states falling through in the
+same iteration (-30%), path regeneration (-40%), 8x4 pixel blocks (0%), three light samples (no better than two),
+Dwivedi-guided share 0.3 / 0.75 (no better than 0.5), walk roulette from step 8 / 16 / 40 / 64 (24 best), lamp
+triangles sampled by solid angle (Arvo; -6 to -16%: 1-2% less noise for much more math; kept as an option,
+ORRUNRENDER_LIGHT_SPHERICAL=1), pipeline recursion 0 (noise).
+
+Acceptance 2 (4090 run 50633295748, 4080 run 50633767905): grown body at 1024 px, two views in one process, longest
+submission 0.089 s (4090) and 0.075 s (4080)
+(limit 0.5 s), both finite.
+
+Acceptance 1 is not met: 3x Cycles would need about 4-5x more, and the published methods left in scope (guided skin
+walks, GPU path guiding) cut noise in indirect light, which is a small share on these studio-lit skin scenes.
