@@ -32,7 +32,7 @@ def timed(scene, spp: int = 32, **attrs) -> dict:
     n = float(scene.camera.width * scene.camera.height * spp)
     st = getattr(r, "wave_stats", None) or {}
     return {"spp_per_s": round(spp / dt, 2), "steps": {k: round(v / n, 3) for k, v in st.items()},
-            "dispatches": getattr(r, "wave_dispatches", None), "wave_steps": getattr(r, "_wave_steps", None)}
+            "dispatches": getattr(r, "wave_dispatches", None), "rounds": getattr(r, "_wave_rounds", None)}
 
 
 def ray_probe(scene, rounds: int = 8, reps: int = 4) -> dict:
@@ -84,6 +84,7 @@ def main() -> int:
         row = {"scene": name, "case": "ray_probe", **ray_probe(base)}
         print("PROFILE " + json.dumps(row), flush=True)
         cases = {"full": (base, {}), "no_walk_kernel": (base, {"walk_kernel": False}),
+                 "no_shadow_kernel": (base, {"shadow_kernel": False}),
                  "guide": (base, {"guiding": True})}
         s = G.make_scene(name)
         for m in s.materials:
@@ -93,7 +94,7 @@ def main() -> int:
         s.max_bounces = 1
         cases["bounces_1"] = (s, {})
         for ws in (8, 64, 256):
-            cases[f"wave_steps_{ws}"] = (base, {"wave_steps0": ws, "wave_adapt": False})
+            cases[f"wave_steps_{ws}"] = (base, {"wave_steps0": ws})
         for k, (sc, attrs) in cases.items():
             row = {"scene": name, "case": k, **timed(sc, **attrs)}
             print("PROFILE " + json.dumps(row), flush=True)

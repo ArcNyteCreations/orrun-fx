@@ -614,7 +614,7 @@ class FilmRenderer(SlangRenderer):
         for key, si in order:
             bs = by_id[key]
             nlv = len(bs.levels)
-            cl = np.zeros(8, np.int32)
+            cl = np.zeros(16, np.int32)
             for lvn in range(1, min(nlv, 9)):
                 lv = bs.levels[lvn]
                 c = bs.cell_at(lvn)
@@ -747,6 +747,8 @@ class FilmRenderer(SlangRenderer):
         src = "".join(f"#define {k} {v}\n" for k, v in feats.items())
         if not self.walk_kernel:
             src += "#define WALK_KERNEL 0\n"
+        if not self.shadow_kernel:
+            src += "#define SHADOW_KERNEL 0\n"
         if feats["FEAT_HAIR"] and feats["FEAT_SPEC"]:  # melanin absorption at the hero wavelengths (hair.py power laws)
             from .. import hair as H
 
@@ -758,6 +760,8 @@ class FilmRenderer(SlangRenderer):
         # M1b: the subsurface walk's own kernel (film_walk), from the same module
         self._walk_kernel = self.dev.create_compute_kernel(self.link([mod], ["film_walk"])) if feats.get(
             "FEAT_SSS") and self.walk_kernel else None
+        self._shadow_kernel = self.dev.create_compute_kernel(self.link([mod], ["film_shadow"])) \
+            if self.shadow_kernel else None
         return prog
 
     # -- link-time switches: scene.slang's SCENE_HAIR / SCENE_SHELLS for every program over the film scene -----------
@@ -835,9 +839,11 @@ class FilmRenderer(SlangRenderer):
     # (wave_s). Slots that finished all their samples count themselves in g_wave; the render ends when all have.
     wave_s = float(os.environ.get("ORRUNRENDER_WAVE_MS", "150" if os.name == "nt" else "400")) / 1000.0
     wave_steps0 = int(os.environ.get("ORRUNRENDER_WAVE_STEPS", "24"))
-    _wave_steps: int | None = None  # learnt over the renderer's frames
-    wave_adapt = True  # False: every dispatch takes wave_steps0 steps (profiling)
+    _wave_steps: int | None = None
+    _wave_rounds: int | None = None  # rounds a submission takes, learnt over the renderer's frames
+    wave_adapt = True  # False: every submission takes one round (profiling)
     walk_kernel = os.environ.get("ORRUNRENDER_WALK_KERNEL", "1") != "0"  # M1b: subsurface walks in film_walk
+    shadow_kernel = os.environ.get("ORRUNRENDER_SHADOW_KERNEL", "1") != "0"  # M1c: shadow rays in film_shadow
     _wave_epoch = 0
     # Checked between dispatches: True stops the render (RenderAborted, the frame's sample count unchanged and its
     # running sum part-way: clear() before the next one). The progressive preview (film_preview.py) uses it.
@@ -914,8 +920,9 @@ class FilmRenderer(SlangRenderer):
             stride = self._path_stride()
             paths = self.dev.create_buffer(usage=BUF, element_count=slots, struct_size=stride)
             self._walk_list = self.dev.create_buffer(usage=BUF, element_count=slots, struct_size=4)
+            self._shadow_list = self.dev.create_buffer(usage=BUF, element_count=slots, struct_size=4)
             paths.copy_from_numpy(np.zeros(slots * stride // 4, np.int32))  # epoch 0: no render yet
-            count = self.dev.create_buffer(usage=BUF, element_count=8, struct_size=4)
+            count = self.dev.create_buffer(usage=BUF, element_count=16, struct_size=4)
             bufs = self._wave = (slots, paths, count)
         return bufs
 
@@ -927,37 +934,35 @@ class FilmRenderer(SlangRenderer):
         npix = self.width * self.height
         slots = self.wave_slots()
         _, paths, count = self._wave_bufs(slots)
-        count.copy_from_numpy(np.zeros(8, np.int32))
+        count.copy_from_numpy(np.zeros(16, np.int32))
         FilmRenderer._wave_epoch += 1  # unique across renderers too (an epoch 0 state is never live)
-        steps = self._wave_steps or self.wave_steps0
+        steps = self.wave_steps0
         frame = self._frame(self.samples, spp, seed)
         frame.update(wave_slots=slots, wave_epoch=FilmRenderer._wave_epoch, wave_pad=0)
         h = (slots + DISPATCH_W - 1) // DISPATCH_W
         walk = self._walk_kernel
         parity = 0
+        kernels = [k for k in (self.kernel, walk, self._shadow_kernel) if k is not None]
+        rounds = self._wave_rounds or 1
         while True:
-            frame["wave_steps"] = int(steps)
-            frame["wave_pad"] = parity  # which walk list film_main fills (film_walk empties the other)
+            # one submission: `rounds` rounds of film_main + the lean kernels (walk steps, shadow rays), each round
+            # every slot at most `steps` state steps; the count is read back once a submission
             enc = self.dev.create_command_encoder()
-            with enc.begin_compute_pass() as pe:
-                so = pe.bind_pipeline(self.kernel.pipeline)
-                cur = spy.ShaderCursor(so)
-                self._bind(cur, frame)
-                cur["g_paths"] = paths
-                cur["g_wave"] = count
-                cur["g_walk"] = self._walk_list
-                self._bind_guide(cur)
-                pe.dispatch([DISPATCH_W, h, 1])
-            if walk is not None:  # the walk steps of the slots film_main listed
-                with enc.begin_compute_pass() as pe:
-                    cur = spy.ShaderCursor(pe.bind_pipeline(walk.pipeline))
-                    self._bind(cur, frame)
-                    cur["g_paths"] = paths
-                    cur["g_wave"] = count
-                    cur["g_walk"] = self._walk_list
-                    pe.dispatch([DISPATCH_W, h, 1])
+            for _ in range(rounds):
+                f = dict(frame, wave_steps=int(steps), wave_pad=parity)  # which lists film_main fills
+                for k in kernels:
+                    with enc.begin_compute_pass() as pe:
+                        cur = spy.ShaderCursor(pe.bind_pipeline(k.pipeline))
+                        self._bind(cur, f)
+                        cur["g_paths"] = paths
+                        cur["g_wave"] = count
+                        cur["g_walk"] = self._walk_list
+                        cur["g_shadow"] = self._shadow_list
+                        if k is self.kernel:
+                            self._bind_guide(cur)
+                        pe.dispatch([DISPATCH_W, h, 1])
                 parity ^= 1
-            if self.guiding:  # the cells' new sums -> their CDFs, before the next dispatch reads them
+            if self.guiding:  # the cells' new sums -> their CDFs, before the next submission reads them
                 with enc.begin_compute_pass() as pe:
                     so = pe.bind_pipeline(self._guide_kernel().pipeline)
                     self._bind_guide(spy.ShaderCursor(so))
@@ -967,14 +972,15 @@ class FilmRenderer(SlangRenderer):
             dt = max(time.perf_counter() - t0, 1.0e-4)
             cv = count.to_numpy().view(np.int32)
             done = int(cv[0])
-            self.wave_dispatches = getattr(self, "wave_dispatches", 0) + 1
+            self.wave_dispatches = getattr(self, "wave_dispatches", 0) + rounds
             if done >= slots:
                 break
             if self.abort is not None and self.abort():
                 raise RenderAborted("film render stopped part-way")
-            # adapt the steps a dispatch takes, gently, towards wave_s of GPU time
+            # adapt the rounds a submission takes, gently, towards wave_s of GPU time
             if self.wave_adapt:
-                steps = int(min(max(steps * min(max(self.wave_s / dt, 0.5), 2.0), 2), 4096))
+                rounds = int(min(max(rounds * min(max(self.wave_s / dt, 0.5), 2.0), 1), 256))
+        self._wave_rounds = rounds
         self._wave_steps = steps
         # state steps by kind this render (path rays, shadow rays, walk steps, Lambert samples): where the time goes
         self.wave_stats = dict(zip(("path", "nee", "sss", "lamb"), (int(v) for v in cv[1:5]), strict=True))
