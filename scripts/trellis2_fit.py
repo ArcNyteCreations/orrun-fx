@@ -288,15 +288,6 @@ def umbrella(v, faces):
     return np.linalg.norm(v - M @ v, axis=1)
 
 
-def depth_inside(points, tgt_pts, tgt_nrm):
-    tree = cKDTree(tgt_pts)
-    d, i = tree.query(points, k=8)
-    p, n = tgt_pts[i], tgt_nrm[i]
-    s = np.einsum("pkj,pkj->pk", points[:, None] - p, n)
-    inside = np.median(s, 1) < 0
-    return np.where(inside, d[:, 0], -d[:, 0])  # metres, + = inside the body
-
-
 def volume(v, f):
     a, b, c = v[f[:, 0]], v[f[:, 1]], v[f[:, 2]]
     return float(np.einsum("ij,ij->i", a, np.cross(b, c)).sum() / 6.0)

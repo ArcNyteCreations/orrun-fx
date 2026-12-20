@@ -70,6 +70,14 @@ Generate one body from a photo of a consenting adult with TRELLIS.2 (microsoft/T
   UV-seam vertices splitting the body into 18,994 pieces, auto-yaw picking the back, nearest-normal inside test
   fooled by the inner wall, bend axes from a near-straight kink.
 
+Fresh-subagent verify (2026-12-20): no out-of-scope breaches; acceptance met except the height/proportion check
+against the real subject (height assumed 1.70 m, owner can give it). Caveats it raised, kept as limits of this test:
+distances are model-to-target only against ~7 mm-spaced samples (no target-to-model term, so the flat-chest mismatch
+does not show in the table); the 1-voxel dilation before the flood fill makes joint depth read ~5 mm deep, so the
+shoulders are likely 1-2 cm outside; the lumpiness ratio is against the plain MHR fit with synthetic references, so
+"about 2 mm of noise" is approximate; `trellis2_generate.py` and the workflow were never run (meshes came from the
+fork's own UI).
+
 **Verdict:** needs registration to our template. The skeleton fit and posing hold on a generated body, so it works
 as a proportion and pose target. It is not usable as a base mesh by itself (inner wall, fused hands, tiptoe feet),
 and it is not a source of real surface detail: at our body's scale it is lumpier than MHR by about as much as 2 mm
