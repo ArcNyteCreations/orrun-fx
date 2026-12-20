@@ -81,6 +81,7 @@ def main() -> int:
         row = {"scene": name, "case": "ray_probe", **ray_probe(base)}
         print("PROFILE " + json.dumps(row), flush=True)
         cases = {"compute": (base, {"film_rt": 0}),
+                 "rt_walk_loop_off": (base, {"film_rt": 1, "walk_loop": False}),
                  "rt": (base, {"film_rt": 1}),
                  "compute_again": (base, {"film_rt": 0})}
         s = G.make_scene(name)  # no subsurface: what the skin walks cost
