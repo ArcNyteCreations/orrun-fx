@@ -851,7 +851,8 @@ class FilmRenderer(SlangRenderer):
         """Dispatch ``spp`` samples of the frame in slices of about ``slice_s`` GPU seconds each, one submission a
         slice. ``record(encoder, s0, n, pix0, pix_n)`` records one dispatch of samples s0..s0+n-1 over pixels
         pix0..pix0+pix_n-1. ``after_pass(s0, n)`` (optional) runs once a pass over the whole frame has finished on
-        the GPU. ``key`` names the kernel's cost map, kept until clear(). Returns (pixels, samples) a dispatch, last."""
+        the GPU. ``key`` names the kernel's cost map, kept until clear(). Returns (pixels, samples) a dispatch: the
+        largest slice and the samples a whole-frame dispatch (the next frame's first guess after clear())."""
         from .slicing import CostMap
 
         npix = self.width * self.height
@@ -864,7 +865,7 @@ class FilmRenderer(SlangRenderer):
             cm.k = 1  # samples a whole-frame dispatch
         queued: list[tuple[int, int, int, int]] = []  # (submission id, first pixel, pixels, samples)
         last = time.perf_counter()
-        done, m = 0, 0
+        done, m, big = 0, 0, 0
 
         def retire() -> None:
             nonlocal last
@@ -891,7 +892,7 @@ class FilmRenderer(SlangRenderer):
                 if not queued:
                     last = time.perf_counter()
                 queued.append((self.dev.submit_command_buffer(enc.finish()), p0, m, n))
-                p0 += m
+                p0, big = p0 + m, max(big, m)
                 if abort is not None and abort():
                     while queued:
                         retire()
@@ -905,7 +906,7 @@ class FilmRenderer(SlangRenderer):
                 after_pass(done - n, n)
         while queued:
             retire()
-        return m, cm.k
+        return big, cm.k
 
     # -- results ----------------------------------------------------------------------------------------------------
     def clear(self) -> None:

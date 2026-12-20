@@ -46,7 +46,7 @@ def denoise_features(r: FilmRenderer, spp: int = 16, seed: int = 0) -> tuple[np.
     """The denoiser's guides for film renderer ``r``'s camera: (albedo, normal), each (h, w, 3) float32, means over
     ``spp`` first-hit samples a pixel (anti-aliased like the beauty). Albedo is the diffuse + glossy + transmission
     colour of the first surface (0-1; the sky's colour where nothing is hit), normal the world normal (sky: 0)."""
-    get, _, _ = _first_hit(r, spp, seed, 1.0, 16)
+    get, _, _ = _first_hit(r, spp, seed, 1.0, 16, crypto_ids=False)
     h, w = r.height, r.width
     hits = get("hits")
     cov = hits / spp
@@ -66,9 +66,9 @@ def denoise_features(r: FilmRenderer, spp: int = 16, seed: int = 0) -> tuple[np.
     return alb.astype(np.float32).reshape(h, w, 3), nrm.astype(np.float32).reshape(h, w, 3)
 
 
-def _first_hit(r: FilmRenderer, spp: int, seed: int, ao_distance: float, chunk: int):
+def _first_hit(r: FilmRenderer, spp: int, seed: int, ao_distance: float, chunk: int, crypto_ids: bool = True):
     """aov.slang over ``spp`` samples a pixel: ``get(name, channels)`` -> (h, w, channels) float64 sums, plus the
-    Cryptomatte id counts."""
+    Cryptomatte id counts (left empty with ``crypto_ids`` False: the denoiser's guides don't read them back)."""
     from ..aov import _CryptoAccum, field_motion
 
     scene = r.scene
@@ -117,7 +117,7 @@ def _first_hit(r: FilmRenderer, spp: int, seed: int, ao_distance: float, chunk: 
         crypto_mat.add(ids["mat_ids"].to_numpy().view(np.int32).reshape(chunk, npix)[:n])
 
     if getattr(r, "slice_s", 0.0) > 0.0:  # Windows: slices of the frame, one submission each (GPU timeout, TDR)
-        r._sliced("aov", spp, chunk, record, after_pass=crypto)
+        r._sliced("aov", spp, chunk, record, after_pass=crypto if crypto_ids else None)
     else:
         done = 0
         while done < spp:
@@ -126,7 +126,8 @@ def _first_hit(r: FilmRenderer, spp: int, seed: int, ao_distance: float, chunk: 
             record(enc, done, n, 0, npix)
             dev.submit_command_buffer(enc.finish())
             dev.wait()
-            crypto(done, n)
+            if crypto_ids:
+                crypto(done, n)
             done += n
 
     def get(k, c=1):

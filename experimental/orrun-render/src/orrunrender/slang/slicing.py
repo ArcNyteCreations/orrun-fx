@@ -61,4 +61,7 @@ class CostMap:
     def record(self, p0: int, m: int, n: int, seconds: float) -> None:
         """A slice of ``m`` pixels from ``p0`` at ``n`` samples took ``seconds`` on the GPU."""
         b0, b1 = p0 // BLOCK, math.ceil((p0 + m) / BLOCK)
+        if b0 == 0 and b1 == len(self.rate) and self.known():  # a whole frame: keep the map's shape, rescale it
+            self.rate *= max(seconds, 1.0e-7) / max(n, 1) / self.frame_s()
+            return
         self.rate[b0:b1] = max(seconds, 1.0e-7) / (max(m, 1) * max(n, 1))

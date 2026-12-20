@@ -67,3 +67,13 @@ def test_floor_keeps_slices_big_when_affordable():
     assert cm.next_slice(0) >= 1 << 17
     cm.record(0, NPIX, 1, 4.0)  # now 0.85 s: over the budget but under twice it, so the floor still holds
     assert cm.next_slice(0) == 1 << 17
+
+
+def test_a_whole_frame_keeps_the_maps_shape():
+    """Several samples a dispatch time the whole frame only: the map is rescaled to it, not flattened, so slices
+    stay small over the dear pixels if the frame later needs slicing again."""
+    cm = CostMap(1024, 0.5, 64, 512)
+    cm.record(0, 512, 1, 0.1)
+    cm.record(512, 512, 1, 0.3)
+    cm.record(0, 1024, 4, 0.8)  # 4 samples: 0.2 s a frame, half the 0.4 s the map said
+    assert np.isclose(cm.frame_s(), 0.2) and np.isclose(cm.rate[-1] / cm.rate[0], 3.0)

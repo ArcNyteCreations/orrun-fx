@@ -28,8 +28,9 @@ picture's cost varies across the frame, so a process can render any number of fi
 2. `slang/film.py`: one slicer (`FilmRenderer._sliced`) for the beauty kernel and the AOV pass. It keeps a **cost map**
    (seconds a pixel, per block of pixels, from the slices that ran) per kernel, and sizes each slice from the predicted
    cost of the pixels it will cover, not from the slice before. Blocks not yet measured (the first pass) take the
-   dearest rate seen so far and a slice grows at most 1.5x per step. `slice_max_s` records the longest slice (logs and
-   the GPU check).
+   dearest rate seen so far, and a slice never covers more unmeasured pixels than the first guess (128k, the size
+   PR 487 already relied on). A whole-frame multi-sample dispatch rescales the map instead of flattening it.
+   `slice_max_s` records the longest slice (logs and the GPU check). The guide pass skips the Cryptomatte readback.
 3. `slang/aov.py`: `_first_hit` dispatches through the slicer when `r.slice_s > 0` (Windows), one submission per slice;
    results unchanged (same sample seeds a pixel).
 4. Tests (lavapipe, forced slicing): guide/AOV pass sliced == one submission; a frame whose cost jumps across rows is
