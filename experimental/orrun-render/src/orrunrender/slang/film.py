@@ -805,7 +805,7 @@ class FilmRenderer(SlangRenderer):
             "cam_up": spy.float4(*up, float(lens_r)), "cam_fwd": spy.float4(*fwd, float(focus)), "env": spy.float4(*map(float, sc.environment), 0.0),
             "width": self.width, "height": self.height, "max_bounces": int(sc.max_bounces), "sample0": int(sample0),
             "n_samples": int(n), "seed": int(seed), "pix0": 0,
-            "pix_n": self.width * self.height, **self._motion_frame(),
+            "pix_n": self.width * self.height, "row_stride": 1, **self._motion_frame(),
         }
 
     def _motion_frame(self) -> dict:
@@ -853,10 +853,21 @@ class FilmRenderer(SlangRenderer):
     # and its running sum part-way: clear() before the next one). The progressive preview (film_preview.py) uses it.
     abort = None
 
+    def row_stride(self) -> int:
+        """Slices walk the rows in this stride (mod height; coprime with it, near the golden ratio of it), so a slice
+        holds rows from all over the frame and costs about its share of the frame. In plain row order a slice ran
+        over sky rows and the next, sized from it, over the body: slices of 2+ s on a 4090 (grown-body film)."""
+        h = self.height
+        s = max(1, round(0.618 * h))
+        while math.gcd(s, h) != 1:
+            s += 1
+        return s
+
     def _render_sliced(self, spp: int, seed: int, chunk: int) -> None:
         def record(enc, s0: int, n: int, p0: int, m: int) -> None:
             frame = self._frame(self.samples + s0, n, seed)
             frame["pix0"], frame["pix_n"] = p0, m
+            frame["row_stride"] = self.row_stride() if p0 or m < self.width * self.height else 1
             with enc.begin_compute_pass() as pe:
                 so = pe.bind_pipeline(self.kernel.pipeline)
                 self._bind(spy.ShaderCursor(so), frame)
@@ -915,7 +926,8 @@ class FilmRenderer(SlangRenderer):
                 mt, dt = retire()
                 f = min(max(self.slice_s / dt, 0.25), 1.5)  # adapt, gently, by the slice just finished
                 if tile >= npix and (f >= 1.0 or n > 1):  # whole frames: change the samples a dispatch
-                    k = min(max(chunk, 1), max(1, int(n * f)))
+                    # samples may double: a whole frame well under budget stays far from the limit
+                    k = min(max(chunk, 1), max(1, int(n * min(max(self.slice_s / dt, 0.25), 2.0))))
                 else:  # one sample: change the slice
                     # the floor only while a floor-size slice fits the budget at this slice's rate: on the grown body
                     # 128k pixels of skin took 2.6-3 s on a 4090 (device lost), with the floor holding them there

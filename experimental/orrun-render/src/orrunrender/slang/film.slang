@@ -84,6 +84,7 @@ struct FilmFrame
     int seed;
     int pix0;   // this dispatch's first pixel (row-major): a slice of the frame, so no dispatch runs long (Windows TDR)
     int pix_n;  // its pixel count
+    int row_stride;  // > 1: slices take every row_stride-th row (mod height), so each slice mixes the frame's costs
     int motion; // motion blur (motion.py): 1 = paths sample a moment in the shutter, 2 = the camera moves too
     float4 cam_mp0;  // camera keys over the shutter (open, frame, close): position, w = tan(fov / 2)
     float4 cam_mp1;
@@ -324,6 +325,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
     int height = fr.height;
     int pix = int(tid.y * R.g_dispatch_w + tid.x) + fr.pix0;
     if (pix >= min(width * height, fr.pix0 + fr.pix_n)) return;
+    if (fr.row_stride > 1) pix = (((pix / width) * fr.row_stride) % height) * width + pix % width;  // a bijection
     int px = pix % width;
     int py = pix / width;
     int npix = width * height * R.g_use_passes;
