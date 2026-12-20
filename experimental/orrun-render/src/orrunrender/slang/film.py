@@ -756,6 +756,9 @@ class FilmRenderer(SlangRenderer):
         if not self.walk_loop:
             src += "#define FILM_WALK_LOOP 0\n"
             name += "_w0"
+        if self.stats:
+            src += "#define FILM_STATS 1\n"
+            name += "_st"
         mod = self.dev.load_module_from_source(name, src + '#include "film.slang"\n')
         self._rg = None
         if self.film_rt and spy.Feature.ray_tracing in self.dev.features:
@@ -777,6 +780,15 @@ class FilmRenderer(SlangRenderer):
     # and after it (indirect); 0 = no limit. Clamping trades a little energy for fewer fireflies.
     clamp_direct = 0.0
     clamp_indirect = 0.0
+    stats = False  # count rays a pixel (FILM_STATS, film_v2_profile.py): ray_stats() after a render
+    def ray_stats(self) -> dict:
+        """Mean rays a sample (walk steps, path rays, shadow rays) and walks a sample, over the frame (stats=True)."""
+        g = self.bufs["g_half"].to_numpy().view(np.float32).reshape(-1, 4).astype(np.float64)
+        n = max(self.samples, 1) * g.shape[0]
+        t = g.sum(0) / n
+        return {"walk_steps": round(t[0], 3), "path_rays": round(t[1], 3), "shadow_rays": round(t[2], 3),
+                "walks": round(t[3], 4), "steps_per_walk": round(t[0] / max(t[3], 1e-9), 2)}
+
     walk_loop = os.environ.get("ORRUNRENDER_WALK_LOOP", "1") != "0"  # walk steps in a tight loop (film.slang)
 
     # -- link-time switches: scene.slang's SCENE_HAIR / SCENE_SHELLS for every program over the film scene -----------

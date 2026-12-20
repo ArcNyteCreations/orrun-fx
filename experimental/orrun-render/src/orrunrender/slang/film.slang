@@ -369,6 +369,9 @@ float4 hair_pigment4(float4 lam, float a, float k) { return a * pow(lam / 560.0,
 #ifndef FILM_WALK_LOOP
 #define FILM_WALK_LOOP 1  // film v2: walk steps in a tight loop (0: one step per state-machine pass)
 #endif
+#ifndef FILM_STATS
+#define FILM_STATS 0  // 1: count rays into R.g_half (x walk steps, y path rays, z shadow rays, w walks)
+#endif
 #ifndef FILM_SER
 #define FILM_SER 0
 #endif
@@ -416,6 +419,7 @@ void film_body(uint3 tid)
     int last = fr.max_bounces + 1;
     float3 total = float3(0.0);
     float3 odd = float3(0.0);
+    float4 nst = float4(0.0);  // FILM_STATS
     for (int s = 0; s < fr.n_samples; s++)
     {
         uint rng = rand_init(uint(fr.seed), uint((fr.sample0 + s) * width * height + pix));
@@ -553,6 +557,7 @@ void film_body(uint3 tid)
                 for (;;)
                 {
                     Hit qw = scene_query(ro, rdir, rtmin, rtmax, rshadow);
+                    if (FILM_STATS) nst.x += 1.0;
                     sss_advance(wk, qw);
                     if (wk.done == 0) sss_prepare(wk);
                     if (wk.done != 0) break;
@@ -585,6 +590,12 @@ void film_body(uint3 tid)
                 g_relief_parts = rk == 8 ? RELIEF_WALK_PARTS : 3;
                 g_hair_skip = rk == 8 ? -2 : hair_skip;  // subsurface walks don't see hair (render.py)
                 q = scene_query(ro, rdir, rtmin, rtmax, rshadow);
+                if (FILM_STATS)
+                {
+                    if (st == ST_SSS) nst.x += 1.0;
+                    else if (rshadow == 1) nst.z += 1.0;
+                    else nst.y += 1.0;
+                }
             }
             trace = false;
             bool next_path = false;  // set: continue the path from (o, d) at the next bounce
@@ -1213,6 +1224,7 @@ void film_body(uint3 tid)
                     if (h.kind == 1) p_in = x - n * min(RAY_EPS, 0.01 / maxc4(sig));
                     if (SCENE_FIELDS && h.kind == 3) p_in = x - ng * min(RAY_EPS, 0.01 / maxc4(sig));
                     wk = sss_begin(p_in, n, wo, sig, a4, walk_beta(beta), randi(rng));
+                    if (FILM_STATS) nst.w += 1.0;
                     sss_prepare(wk);
                     if (wk.done != 0)
                     {
@@ -1361,4 +1373,5 @@ void film_body(uint3 tid)
     // w counts the pixel's samples (adaptive sampling gives pixels different counts; film.py divides by it then)
     R.g_accum[pix] = R.g_accum[pix] + float4(total, float(fr.n_samples));
     if (fr.adapt_half != 0) R.g_half[pix] = R.g_half[pix] + float4(odd, 0.0);
+    if (FILM_STATS) R.g_half[pix] = R.g_half[pix] + nst;
 }

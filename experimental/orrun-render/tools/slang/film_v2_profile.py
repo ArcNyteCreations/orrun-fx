@@ -29,7 +29,10 @@ def timed(scene, spp: int = 64, **attrs) -> dict:
     t0 = time.perf_counter()
     r.render(spp, seed=1)
     dt = time.perf_counter() - t0
-    return {"spp_per_s": round(spp / dt, 2), "wall_s": round(dt, 4)}
+    out = {"spp_per_s": round(spp / dt, 2), "wall_s": round(dt, 4)}
+    if attrs.get("stats"):
+        out.update(r.ray_stats())
+    return out
 
 
 def ray_probe(scene, rounds: int = 8, reps: int = 4) -> dict:
@@ -81,9 +84,9 @@ def main() -> int:
         base = G.make_scene(name)
         row = {"scene": name, "case": "ray_probe", **ray_probe(base)}
         print("PROFILE " + json.dumps(row), flush=True)
-        cases = {"rt_fields_in": (base, {"film_rt": 1, "mesh_only": False}),
-                 "rt": (base, {"film_rt": 1}),
-                 "rt_fields_in_again": (base, {"film_rt": 1, "mesh_only": False})}
+        cases = {"rt": (base, {"film_rt": 1}),
+                 "rt_stats": (base, {"film_rt": 1, "stats": True}),
+                 "rt_walk_loop_off": (base, {"film_rt": 1, "walk_loop": False})}
         s = G.make_scene(name)  # no subsurface: what the skin walks cost
         for m in s.materials:
             m.subsurface = 0.0
