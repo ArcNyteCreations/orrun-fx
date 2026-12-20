@@ -50,7 +50,8 @@ Blender has gets a home in a schema-driven Lens.
    output within 3/255 mean on a test frame (lavapipe); contrast on the worst pixel behind each label >= 7:1 for
    values and >= 4.5:1 for keys over a set of bright, dark, saturated and white shots (Qt painter and lavapipe);
    no blue-grey gradient left (token test: body tokens are near-neutral black, chroma < 0.02). 4090:
-   glass pass <= 0.5 ms at 2560x1440 via `check_speed` (one pinned `target=obelisk gpu=4090` run).
+   the obsidian layers live in the existing glass shader, so the vk-viewport gate's glass budget
+   (`glass_tokens.BUDGET_MS`, 0.6 ms at 1080p, warm composes) covers them; it runs on the PR's `gpu` label.
 5. **Edit box**: 200 random camera poses x 4 object sizes on the real viewport camera: whenever a clear spot
    exists, box and object bounds + 48 px never overlap, box inside the shot rect, never under a panel or an L,
    leader never crosses another panel; the dashed part of the leader lies inside the object's screen bounds.

@@ -152,8 +152,8 @@ TOKENS = {
     "chamfer.small": 4,  # chips and buttons
     "glass.drawer": "rgba(24, 32, 44, 0.84)",  # docked drawers over the shot: the shot still glows through
     "glass.bed": "rgba(4, 7, 11, 0.55)",  # text beds: rows darken only under the words
-    "frost.chrome": "rgba(16, 24, 34, 0.26)",  # tint over the blurred shot: rail, pill, chips
-    "frost.drawer": "rgba(12, 18, 26, 0.40)",  # tint over the blurred shot: drawers (text sits on beds)
+    "frost.chrome": "rgba(6, 7, 8, 0.30)",  # tint over the blurred shot: rail, pill, chips (obsidian: neutral black)
+    "frost.drawer": "rgba(5, 6, 7, 0.42)",  # tint over the blurred shot: drawers (text sits on beds)
     "glass.menu": "#161e29",  # menus and the search box in Stage: slate glass plate (pop-ups cannot blur the shot)
     "steel.hi": "#d3dbe4",  # a pale steel tint (the start screen's marks)
     "motion.drawer": 160,  # ms, a drawer sliding in
@@ -163,24 +163,24 @@ TOKENS = {
     # never draws them.
     "font.label": "Rajdhani, 'Segoe UI', sans-serif",  # labels, buttons and headings
     "font.readout": "'JetBrains Mono', 'Cascadia Mono', Consolas, 'DejaVu Sans Mono', monospace",  # every number
-    "glass.top": "rgba(17, 28, 39, 0.50)",  # the frosted body over the blurred shot: lighter at the top...
-    "glass.bottom": "rgba(6, 12, 18, 0.58)",  # ...darker at the bottom
-    "glass.fallback": "rgba(10, 17, 25, 0.92)",  # no blur (first frame, Reduce transparency, a slow GPU): plain tint
-    "glass.textbed": "rgba(6, 12, 18, 0.88)",  # the text bed inside the rim: every word and control sits on it
-    "glass.textbed.worst": "#242a2f",  # the text bed over a pure white shot (contrast checks use the worst case)
+    "glass.top": "rgba(14, 15, 17, 0.42)",  # the obsidian body over the blurred shot: a touch lighter at the top...
+    "glass.bottom": "rgba(3, 4, 5, 0.58)",  # ...darker at the bottom (bible v3: no blue-grey gradient)
+    "glass.fallback": "rgba(8, 9, 10, 0.97)",  # no blur (first frame, Reduce transparency, a slow GPU): plain tint
+    "glass.textbed": "rgba(3, 4, 5, 0.55)",  # the text bed inside the rim (obsidian: thinner, the dimmed body already carries the words)
+    "glass.textbed.worst": "#1b1c1d",  # the text bed over a pure white shot (obsidian: neutral, no blue-grey) (contrast checks use the worst case)
     # the glass rim (Rafe's re-judge: glass catching light, never steel; three lines and a pale band)
-    "rim.outer": "rgba(235, 245, 255, 0.42)",  # bright outer line on the lit edges (top, left)
-    "rim.outer.shade": "rgba(235, 245, 255, 0.14)",  # the same line on the edges away from the light
+    "rim.outer": "rgba(255, 252, 246, 0.58)",  # bright outer line on the lit edges (top, left)
+    "rim.outer.shade": "rgba(255, 255, 255, 0.09)",  # the same line on the edges away from the light
     "rim.dark": "rgba(0, 0, 0, 0.55)",  # a dark line just inside it, so the rim reads over a bright shot
-    "rim.band": "rgba(170, 215, 245, 0.10)",  # the pale band: the thickness of the glass
-    "rim.inner": "rgba(235, 248, 255, 0.38)",  # thin inner line where the band meets the text bed
+    "rim.band": "rgba(205, 208, 212, 0.05)",  # the pale band: the thickness of the glass
+    "rim.inner": "rgba(240, 240, 242, 0.24)",  # thin inner line where the band meets the text bed
     "rim.width": 6,  # px of band on panels; bars and small parts use rim.width.small
     "rim.width.small": 3,
     # cut-glass chamfers (top left lit, bottom right in shade): a facet band, its edge line, its inner line
-    "facet.lit": "rgba(220, 240, 255, 0.16)", "facet.lit.edge": "rgba(240, 250, 255, 0.85)",
-    "facet.lit.inner": "rgba(240, 250, 255, 0.30)",
-    "facet.shade": "rgba(220, 240, 255, 0.07)", "facet.shade.edge": "rgba(240, 250, 255, 0.40)",
-    "facet.shade.inner": "rgba(240, 250, 255, 0.16)",
+    "facet.lit": "rgba(236, 236, 240, 0.14)", "facet.lit.edge": "rgba(255, 253, 248, 0.85)",
+    "facet.lit.inner": "rgba(245, 245, 248, 0.28)",
+    "facet.shade": "rgba(230, 230, 236, 0.05)", "facet.shade.edge": "rgba(245, 245, 248, 0.30)",
+    "facet.shade.inner": "rgba(245, 245, 248, 0.12)",
     "facet.width": 5,
     # Gamma text roles on the bed: value, key, tertiary (hints, units) and the edge of an editable field
     "text.value": "#f2f7fa", "text.key": "#b6c6cf", "text.tertiary": "#9bb0bc", "field.edge": "#8798a4",
@@ -219,9 +219,9 @@ TOKENS = {
     "obsidian.edge": "rgba(205, 225, 245, 0.16)", "obsidian.hover.edge": "rgba(235, 245, 255, 0.55)",
     "obsidian.pad": 5,  # px of face above and below the words (the click target stays MIN_TARGET)
     # the glass catches light: a soft sheen from the top-left that fades out before the middle
-    "glass.sheen": "rgba(210, 235, 255, 0.12)",
+    "glass.sheen": "rgba(222, 214, 245, 0.08)",  # obsidian: a faint violet glare
     "rim.glint": "rgba(255, 255, 255, 0.95)",  # where the light runs along the polished top and left edges
-    "rim.bevel": "rgba(200, 230, 255, 0.20)",  # the rounded edge of the glass, bright at its lip
+    "rim.bevel": "rgba(232, 232, 238, 0.16)",  # the rounded edge of the glass, bright at its lip
     "flat.rule": "rgba(235, 245, 255, 0.14)", "flat.hover": "rgba(255, 255, 255, 0.08)",
     "flat.hover.edge": "rgba(235, 245, 255, 0.40)", "flat.down": "rgba(0, 0, 0, 0.45)",
     # latched: a lighter grey fill with a solid amber square; focus: 2 px amber inside a 2 px white outline.
