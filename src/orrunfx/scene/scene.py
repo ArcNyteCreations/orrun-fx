@@ -52,8 +52,8 @@ class RenderSettings:
     """Final renders (Render Image / Render Animation, MCP ``render_final``; docs/RENDERING.md): resolution, samples
     a pixel, Open Image Denoise, RGB or spectral, bounces, the output path (``#`` = frame number, Blender style; an
     ``.exr`` gets the multilayer passes and a ``.png`` the display picture beside it) and the camera (None: the
-    viewport's view in the app, a framing view headless), motion blur and the OCIO view and display (format 14). Never
-    part of the simulation (format 12)."""
+    viewport's view in the app, a framing view headless), motion blur and the OCIO view and display (format 14),
+    adaptive sampling, a time limit and clamping (format 16). Never part of the simulation (format 12)."""
 
     width: int = 1920
     height: int = 1080
@@ -69,6 +69,14 @@ class RenderSettings:
     shutter: float = 0.5
     view: str = "AgX"
     display: str = "sRGB"
+    # format 16 (Cycles' Sampling and Light Paths > Clamping): adaptive sampling (a pixel stops once its noise is under
+    # noise_threshold, 0 = off; after min_samples, 0 = automatic), a time limit in seconds (0 = none) and clamping
+    # (the most light one sample adds at its first hit / after it, 0 = no cap)
+    noise_threshold: float = 0.0
+    min_samples: int = 0
+    time_limit: float = 0.0
+    clamp_direct: float = 0.0
+    clamp_indirect: float = 0.0
 
 
 @dataclass

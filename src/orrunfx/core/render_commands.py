@@ -15,7 +15,10 @@ from typing import TYPE_CHECKING, Any
 
 RENDER_COMMANDS = ("get_render_settings", "set_render_settings", "render_final")
 SETTING_LIMITS = {"width": (16, 16384), "height": (16, 16384), "spp": (1, 65536), "max_bounces": (0, 64),
-                  "seed": (0, 2**31 - 1)}
+                  "seed": (0, 2**31 - 1), "min_samples": (0, 65536)}
+# format 16: the float settings' limits (0 = off for each)
+FLOAT_LIMITS = {"noise_threshold": (0.0, 1.0), "time_limit": (0.0, 7 * 24 * 3600.0), "clamp_direct": (0.0, 1.0e6),
+                "clamp_indirect": (0.0, 1.0e6)}
 # orrunrender.ocio.VIEWS / DISPLAYS (tests/core/test_render_colour.py keeps them equal; no renderer import here)
 RENDER_VIEWS = ("AgX", "Standard", "ACES 2.0", "Raw")
 RENDER_DISPLAYS = ("sRGB", "Display P3")
@@ -30,6 +33,10 @@ def check_render_settings(r) -> None:
     for k in ("denoise", "spectral", "motion_blur"):
         if not isinstance(getattr(r, k), bool):
             raise ValueError(f"render {k} is true or false")
+    for k, (lo, hi) in FLOAT_LIMITS.items():
+        v = getattr(r, k)
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not lo <= float(v) <= hi:
+            raise ValueError(f"render {k} is a number from {lo:g} to {hi:g} (0 = off)")
     sh = r.shutter
     if isinstance(sh, bool) or not isinstance(sh, (int, float)) or not 0.0 < float(sh) <= 2.0:
         raise ValueError("render shutter is the open time in frames, more than 0 and at most 2 (0.5 = half a frame)")
@@ -120,7 +127,9 @@ class RenderCommands:
     def get_render_settings(self) -> dict:
         """The scene's final render settings: width, height, spp (samples a pixel), denoise, spectral, max_bounces,
         seed, motion_blur and shutter (open time in frames, centred), view (AgX, Standard, ACES 2.0, Raw) and display
-        (sRGB, Display P3), output (path; # = frame number) and camera (None: a framing view / the app's viewport)."""
+        (sRGB, Display P3), output (path; # = frame number), camera (None: a framing view / the app's viewport),
+        noise_threshold and min_samples (adaptive sampling; 0 = off / automatic), time_limit (seconds; 0 = none) and
+        clamp_direct, clamp_indirect (the most light one sample adds; 0 = no cap)."""
         from dataclasses import asdict
 
         return asdict(self.scene.render)

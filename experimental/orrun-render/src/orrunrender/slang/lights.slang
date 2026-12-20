@@ -346,6 +346,69 @@ LampSample sample_lamp(float4 ul, float3 origin, float3 back, float3 n_side, flo
 
 // An emissive triangle picked with u at (origin, n_pick) (the light tree past LOCAL_LIGHTS_MAX), a point on it from
 // uxy; the pdf (solid angle) includes the pick and ``scale`` (the chance of picking neither the HDRI nor the sun). pdf 0 = none.
+// Film v2: sample an emissive triangle by its solid angle seen from the shading point (Arvo 1995, as PBRT v4's
+// SampleSphericalTriangle) instead of by area: the 1/d^2 and lamp-cosine terms then cost no noise, which matters
+// for large studio lamps close to the subject. Off by default (the frozen Warp pictures sample by area).
+extern static const bool LIGHT_SPHERICAL = false;
+static const float SPH_MIN_SA = 3.0e-4;  // smaller (or nearly a hemisphere): area sampling, numerically safer
+static const float SPH_MAX_SA = 6.22;
+
+// The solid angle of triangle li from o (Van Oosterom & Strackee), or 0 when it is sampled by area.
+float tri_solid_angle(int li, float3 o)
+{
+    if (!LIGHT_SPHERICAL) return 0.0;
+    float3 a = normalize(tri_v(li, 0) - o);
+    float3 b = normalize(tri_v(li, 1) - o);
+    float3 c = normalize(tri_v(li, 2) - o);
+    float sa = 2.0 * atan2(abs(dot(a, cross(b, c))), 1.0 + dot(a, b) + dot(b, c) + dot(c, a));
+    return (sa >= SPH_MIN_SA && sa <= SPH_MAX_SA) ? sa : 0.0;
+}
+
+float sph_angle_between(float3 v1, float3 v2)
+{
+    if (dot(v1, v2) < 0.0) return 3.14159265358979 - 2.0 * asin(min(length(v1 + v2) * 0.5, 1.0));
+    return 2.0 * asin(min(length(v2 - v1) * 0.5, 1.0));
+}
+
+// A direction toward triangle (va, vb, vc) uniform in its solid angle from o; w = 0 when degenerate.
+float3 sample_spherical_tri(float3 va, float3 vb, float3 vc, float3 o, float2 u)
+{
+    float3 a = normalize(va - o);
+    float3 b = normalize(vb - o);
+    float3 c = normalize(vc - o);
+    float3 n_ab = cross(a, b);
+    float3 n_bc = cross(b, c);
+    float3 n_ca = cross(c, a);
+    if (dot(n_ab, n_ab) < 1.0e-20 || dot(n_bc, n_bc) < 1.0e-20 || dot(n_ca, n_ca) < 1.0e-20) return float3(0.0);
+    n_ab = normalize(n_ab);
+    n_bc = normalize(n_bc);
+    n_ca = normalize(n_ca);
+    float alpha = sph_angle_between(n_ab, -n_ca);
+    float beta = sph_angle_between(n_bc, -n_ab);
+    float gamma = sph_angle_between(n_ca, -n_bc);
+    const float PI = 3.14159265358979;
+    float a_pi = alpha + beta + gamma;
+    float ap_pi = lerp(PI, a_pi, u.x);
+    float cos_alpha = cos(alpha);
+    float sin_alpha = sin(alpha);
+    float sin_phi = sin(ap_pi) * cos_alpha - cos(ap_pi) * sin_alpha;
+    float cos_phi = cos(ap_pi) * cos_alpha + sin(ap_pi) * sin_alpha;
+    float k1 = cos_phi + cos_alpha;
+    float k2 = sin_phi - sin_alpha * dot(a, b);
+    float den = (k2 * sin_phi + k1 * cos_phi) * sin_alpha;
+    if (abs(den) < 1.0e-12) return float3(0.0);
+    float cos_bp = clamp((k2 + (k2 * cos_phi - k1 * sin_phi) * cos_alpha) / den, -1.0, 1.0);
+    float sin_bp = sqrt(max(0.0, 1.0 - cos_bp * cos_bp));
+    float3 ca = c - dot(c, a) * a;
+    if (dot(ca, ca) < 1.0e-20) return float3(0.0);
+    float3 cp = cos_bp * a + sin_bp * normalize(ca);
+    float cos_t = 1.0 - u.y * (1.0 - dot(cp, b));
+    float sin_t = sqrt(max(0.0, 1.0 - cos_t * cos_t));
+    float3 cpb = cp - dot(cp, b) * b;
+    if (dot(cpb, cpb) < 1.0e-20) return b;
+    return normalize(cos_t * b + sin_t * normalize(cpb));
+}
+
 LampSample sample_tri_light(float2 uxy, float u, float scale, float3 origin, float3 back, float3 n_side, float3 n_pick)
 {
     LampSample ls;
@@ -362,15 +425,27 @@ LampSample sample_tri_light(float2 uxy, float u, float scale, float3 origin, flo
     float3 a = tri_v(li, 0);
     float3 b = tri_v(li, 1);
     float3 c = tri_v(li, 2);
-    float r1 = sqrt(uxy.x);
-    float r2 = uxy.y;
-    float3 y = a * (1.0 - r1) + b * (r1 * (1.0 - r2)) + c * (r1 * r2);
+    float3 nl = normalize(cross(b - a, c - a));
+    float sa = tri_solid_angle(li, origin);
+    float3 y;
+    if (sa > 0.0)
+    {
+        float3 w = sample_spherical_tri(a, b, c, origin, uxy);
+        float dn = dot(w, nl);
+        if (abs(dn) < 1.0e-12) return ls;
+        y = origin + w * (dot(a - origin, nl) / dn);
+    }
+    else
+    {
+        float r1 = sqrt(uxy.x);
+        float r2 = uxy.y;
+        y = a * (1.0 - r1) + b * (r1 * (1.0 - r2)) + c * (r1 * r2);
+    }
     if (dot(y - origin, n_side) < 0.0) ls.o = back;
     float3 wi = y - ls.o;
     float dist = length(wi);
     if (dist <= 0.0) return ls;
     wi = wi / dist;
-    float3 nl = normalize(cross(b - a, c - a));
     float cos_l = dot(nl, wi);
     if (R.g_tri_pmf[li] < 0.0 && cos_l >= 0.0) return ls;  // behind a one-sided lamp
     cos_l = abs(cos_l);
@@ -383,7 +458,7 @@ LampSample sample_tri_light(float2 uxy, float u, float scale, float3 origin, flo
     ls.m = m;
     ls.f = f;
     ls.tri = li;
-    ls.pdf = lpick.pmf * scale / R.g_tri_area[li] * dist * dist / cos_l;
+    ls.pdf = sa > 0.0 ? lpick.pmf * scale / sa : lpick.pmf * scale / R.g_tri_area[li] * dist * dist / cos_l;
     return ls;
 }
 
@@ -422,6 +497,8 @@ float env_mis(int bounce, float pdf_bsdf, float3 d)
 float tri_light_pdf(float3 o, float3 n_prev, int li, float t, float cos_l)
 {
     LampInfo la = R.g_lamps[0];
-    return (1.0 - env_pick()) * (1.0 - la.p_sun * float(la.sun_on)) * light_pmf(o, n_prev, li, la.n_lights) / R.g_tri_area[li] * t * t
-           / max(cos_l, 1.0e-8);
+    float pick = (1.0 - env_pick()) * (1.0 - la.p_sun * float(la.sun_on)) * light_pmf(o, n_prev, li, la.n_lights);
+    float sa = tri_solid_angle(li, o);
+    if (sa > 0.0) return pick / sa;
+    return pick / R.g_tri_area[li] * t * t / max(cos_l, 1.0e-8);
 }

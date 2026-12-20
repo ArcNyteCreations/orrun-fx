@@ -245,6 +245,8 @@ struct SceneRes
     // of albedo (diffuse + glossy + transmission colour; w = hits) at [pix] and of the shading normal at [npix + pix]
     RWStructuredBuffer<float4> g_guide;
     int g_use_guides;
+    RWStructuredBuffer<float4> g_half;  // adaptive sampling (film): the odd samples' sum, for the error estimate
+    StructuredBuffer<int> g_active;     // adaptive sampling: the pixels still sampling (FilmFrame.adapt_n of them)
     int g_thin;                           // film: some Principled material is thin-walled and transmissive
     // FR8 strands (strands.slang): round-cone pieces in their own TLAS (one identity instance of their BLAS)
     RaytracingAccelerationStructure g_hair_tlas;

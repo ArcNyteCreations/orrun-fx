@@ -85,6 +85,10 @@ struct FilmFrame
     int pix0;   // this dispatch's first pixel (row-major): a slice of the frame, so no dispatch runs long (Windows TDR)
     int pix_n;  // its pixel count
     int row_stride;  // > 1: slices take every row_stride-th row (mod height), so each slice mixes the frame's costs
+    float clamp_direct;    // render settings: largest light a sample takes at its first hit (0: no limit)
+    float clamp_indirect;  // ... after it
+    int adapt_n;  // adaptive sampling: > 0 = this pass samples only R.g_active[0 .. adapt_n) (pix0 / pix_n index it)
+    int adapt_half;  // 1: also add the odd samples to R.g_half (Cycles' half buffer for the per-pixel error)
     int motion; // motion blur (motion.py): 1 = paths sample a moment in the shutter, 2 = the camera moves too
     float4 cam_mp0;  // camera keys over the shutter (open, frame, close): position, w = tan(fov / 2)
     float4 cam_mp1;
@@ -193,6 +197,24 @@ void deposit_c(Col c, float4 lam, int bounce, int src, int group, Col wd, Col wg
 #endif
 }
 
+// A light contribution: to the path's radiance and its light passes, clamped as the render settings say (Cycles'
+// clamping: "direct" = light at the first hit, its own emission included (deposit bounce <= 1), "indirect" = the
+// rest; the colour is scaled so its largest channel is at most the limit; 0 = off)
+void add_light(inout Col radiance, Col c, float4 lam, int bounce, int src, int group, Col wd, Col wg, int pix, int npix)
+{
+    float lim = bounce <= 1 ? g_film.clamp_direct : g_film.clamp_indirect;
+    if (lim > 0.0)
+    {
+        float mx = max(max(c.x, c.y), c.z);
+#if FEAT_SPEC
+        mx = max(mx, c.w);
+#endif
+        if (mx > lim) c = c * (lim / mx);
+    }
+    radiance += c;
+    deposit_c(c, lam, bounce, src, group, wd, wg, pix, npix);
+}
+
 // emitters as a path colour
 Col mat_le(int m, float4 lam)
 {
@@ -227,7 +249,7 @@ Col lamp_le_c(LampSample ls, float4 lam)
 
 int hit_mat(Hit h)
 {
-    if (h.kind == 3) return R.g_inst[h.prim].mat;
+    if (SCENE_FIELDS && h.kind == 3) return R.g_inst[h.prim].mat;
     return R.g_tris[h.prim].w;
 }
 
@@ -240,7 +262,7 @@ static const float THIN_STEP = 1.0e-5;  // past a thin surface before the ray go
 float cut_opacity(Hit h)
 {
     if (R.g_thin == 0 || h.kind == 0) return 1.0;
-    if (h.kind == 3 && R.g_f_r[NF * R.g_inst[h.prim].fx.x + K_MASK] != 0)
+    if (SCENE_FIELDS && h.kind == 3 && R.g_f_r[NF * R.g_inst[h.prim].fx.x + K_MASK] != 0)
         return clamp(skin_at(field_shade(h.prim, h.fb, h.fp, h.fn, h.normal), K_MASK, float3(1.0, 1.0, 0.0)).x, 0.0, 1.0);
     int pid = R.g_mat_pidx[hit_mat(h)];
     return pid < 0 ? 1.0 : clamp(R.g_pmats[pid].opacity, 0.0, 1.0);
@@ -253,7 +275,7 @@ Col thin_glass(Hit h, float3 d, float4 lam)
     int m = hit_mat(h);
     int pid = R.g_mat_pidx[m];
     if (pid < 0) return Col(0.0);
-    PMat pm = R.g_pmats[pid];
+    PMat pm = pmat_lobes(R.g_pmats[pid]);
     if (pm.thin == 0.0 || pm.transmission <= 0.0) return Col(0.0);
     float f = fresnel_dielectric(abs(dot(h.normal, d)), max(pm.ior, 1.0e-5)).x;
 #if FEAT_SPEC
@@ -288,7 +310,7 @@ float3 mat_sigma(Hit h)
     if (h.kind == 0) return float3(0.0);
     int pid = R.g_mat_pidx[hit_mat(h)];
     if (pid < 0) return float3(0.0);
-    PMat pm = R.g_pmats[pid];
+    PMat pm = pmat_lobes(R.g_pmats[pid]);
     return pm.transmission > 0.0 && pm.thin == 0.0 ? float3(pm.sig_r, pm.sig_g, pm.sig_b) : float3(0.0);
 }
 
@@ -299,11 +321,24 @@ Col thin_pass(Hit h, float3 d, float4 lam)
     return Col(1.0 - op) + thin_glass(h, d, lam) * op;
 }
 
+// Film v2 knobs (film.py rr_start, rr_sqrt). Cycles (path_state_continuation_probability) starts at its bounce 2
+// and continues with min(sqrt(largest throughput), 1).
+#ifndef FILM_RR_START
+#define FILM_RR_START 3
+#endif
+#ifndef FILM_RR_SQRT
+#define FILM_RR_SQRT 0
+#endif
 bool roulette(inout Col beta, inout uint rng, int bounce)
 {
-    if (bounce >= 3)
+    if (bounce >= FILM_RR_START)
     {
+#if FILM_RR_SQRT
+        float p = min(sqrt(colmax(beta)), 1.0);
+        if (p >= 1.0) return true;
+#else
         float p = min(colmax(beta), 0.95);
+#endif
         if (randf(rng) >= p) return false;
         beta = beta / p;
     }
@@ -344,16 +379,50 @@ static const int AFTER_HAIR = 3;
 float4 hair_pigment4(float4 lam, float a, float k) { return a * pow(lam / 560.0, float4(-k)); }
 #endif
 
+#ifndef FILM_WALK_LOOP
+#define FILM_WALK_LOOP 1  // film v2: walk steps in a tight loop (0: one step per state-machine pass)
+#endif
+#ifndef LAMB_NEE
+#define LAMB_NEE 1  // light samples at a diffuse vertex (skin walk exits, Lambert surfaces); MIS counts them
+#endif
+#ifndef FILM_STATS
+#define FILM_STATS 0  // 1: count rays into R.g_half (x walk steps, y path rays, z shadow rays, w walks); 2: GPU clock
+#endif                // time instead (x walk loops, y path rays, z shadow rays, w the whole pixel; realtime clock)
+#ifndef FILM_SER
+#define FILM_SER 0
+#endif
+
+#if !FILM_SER  // (ReorderThread is ray-generation only: no compute entry may reach it)
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void film_main(uint3 tid: SV_DispatchThreadID)
+{
+    film_body(tid);
+}
+#endif
+
+// Film v2 (2026-12-20): the same kernel as a ray-generation shader, run through the GPU's ray-tracing pipeline:
+// 1.6-2.1x the compute kernel on a 4080 (head and body skin scenes), picture bit-identical. FILM_SER adds Shader
+// Execution Reordering by path state before every step (3-4x slower: kept for tests).
+[shader("raygeneration")]
+void film_rg()
+{
+    film_body(DispatchRaysIndex());
+}
+
+void film_body(uint3 tid)
 {
     FilmFrame fr = g_film;
     int width = fr.width;
     int height = fr.height;
     int pix = int(tid.y * R.g_dispatch_w + tid.x) + fr.pix0;
-    if (pix >= min(width * height, fr.pix0 + fr.pix_n)) return;
-    if (fr.row_stride > 1) pix = (((pix / width) * fr.row_stride) % height) * width + pix % width;  // a bijection
+    if (fr.adapt_n > 0)
+    {
+        if (pix >= min(fr.adapt_n, fr.pix0 + fr.pix_n)) return;
+        pix = R.g_active[pix];
+    }
+    else if (pix >= min(width * height, fr.pix0 + fr.pix_n)) return;
+    else if (fr.row_stride > 1) pix = (((pix / width) * fr.row_stride) % height) * width + pix % width;  // a bijection
     int px = pix % width;
     int py = pix / width;
     int npix = width * height * R.g_use_passes;
@@ -365,6 +434,9 @@ void film_main(uint3 tid: SV_DispatchThreadID)
     bool any_light = n_lights > 0 || la.sun_on != 0 || la.env_dim.x != 0;
     int last = fr.max_bounces + 1;
     float3 total = float3(0.0);
+    float3 odd = float3(0.0);
+    float4 nst = float4(0.0);  // FILM_STATS
+    uint t_all = FILM_STATS == 2 ? getRealtimeClock().x : 0u;
     for (int s = 0; s < fr.n_samples; s++)
     {
         uint rng = rand_init(uint(fr.seed), uint((fr.sample0 + s) * width * height + pix));
@@ -471,6 +543,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
         // the light sample waiting on its shadow ray: c = beta * vtr * f * le * sc
         int nee_on = 0;
         int nee_next = AFTER_LAMB;
+        int lamb_k = 0;  // LAMB_NEE: this diffuse vertex's light samples so far
         Col nee_b = Col(0.0);
         Col nee_f = Col(0.0);
         Col nee_le = Col(0.0);
@@ -479,9 +552,68 @@ void film_main(uint3 tid: SV_DispatchThreadID)
         Col nee_pd = Col(0.0);
         Col nee_pg = Col(0.0);
         bool alive = true;
+        uint t_mark = FILM_STATS == 3 ? getRealtimeClock().x : 0u;
+        int st_prev = -1;
         for (int it = 0; alive && it < (fr.max_bounces + 2) * (SSS_MAX_STEPS + 8); it++)
         {
+            if (FILM_STATS == 3)  // clock time by state (x path hits, y shadow rays, z walks, w entries + diffuse)
+            {
+                uint tn = getRealtimeClock().x;
+                float dt = float(tn - t_mark);
+                if (st_prev == ST_PATH) nst.x += dt;
+                else if (st_prev == ST_NEE) nst.y += dt;
+                else if (st_prev == ST_SSS) nst.z += dt;
+                else if (st_prev >= 0) nst.w += dt;
+                t_mark = tn;
+                st_prev = st;
+            }
+#if FILM_SER == 1
+            ReorderThread(uint(st), 3);  // threads in the same path state run together
+#elif FILM_SER == 2
+            if (st == ST_SSS && trace) ReorderThread(1u, 1);  // walks start together (the step loop below)
+#elif FILM_SER == 3
+            if (st == ST_PATH && trace) ReorderThread(uint(bounce > 0 ? 1 : 0), 1);  // each new bounce ray
+#endif
             Hit q = hit_none(rtmax);
+            bool walked = false;  // the walk's steps ran below: the ST_SSS state starts from its exit
+#if FEAT_SSS && FILM_WALK_LOOP
+            if (st == ST_SSS && trace)
+            {
+                // film v2: a subsurface walk's steps in one tight loop (2/3 of a skin path's rays), not one trip each
+                // through the whole state machine; same steps, same numbers, same step budget
+                int cap = (fr.max_bounces + 2) * (SSS_MAX_STEPS + 8);
+                g_relief_on = (RELIEF_RAYS & 8) != 0 ? 1 : 0;
+                g_relief_lod = (RELIEF_LOD_RAYS & 8) != 0 ? 1 : 0;
+                g_relief_steps = RELIEF_WALK_STEPS;
+                g_relief_bisect = RELIEF_WALK_BISECT;
+                g_relief_parts = RELIEF_WALK_PARTS;
+                g_hair_skip = -2;
+                uint t_w = FILM_STATS == 2 ? getRealtimeClock().x : 0u;
+                [loop]
+                for (;;)
+                {
+                    Hit qw = scene_query(ro, rdir, rtmin, rtmax, rshadow);
+                    if (FILM_STATS == 1) nst.x += 1.0;
+                    sss_advance(wk, qw);
+                    if (wk.done == 0) sss_prepare(wk);
+                    if (wk.done != 0) break;
+                    ro = wk.rp;
+                    rdir = wk.rd;
+                    rtmin = 0.0;
+                    rtmax = wk.tmax;
+                    if (it + 1 >= cap) break;  // the step loop's own test ends the path here
+                    it++;
+                }
+                if (FILM_STATS == 2) nst.x += float(getRealtimeClock().x - t_w);
+                if (wk.done == 0)
+                {
+                    trace = true;
+                    continue;
+                }
+                trace = false;
+                walked = true;
+            }
+#endif
             if (trace)
             {
                 // the relief this ray sees (field.slang), by its kind (1 camera, 2 bounce, 4 shadow, 8 subsurface step):
@@ -494,7 +626,21 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                 g_relief_bisect = rk == 8 ? RELIEF_WALK_BISECT : 16;
                 g_relief_parts = rk == 8 ? RELIEF_WALK_PARTS : 3;
                 g_hair_skip = rk == 8 ? -2 : hair_skip;  // subsurface walks don't see hair (render.py)
+                uint t_q = FILM_STATS == 2 ? getRealtimeClock().x : 0u;
                 q = scene_query(ro, rdir, rtmin, rtmax, rshadow);
+                if (FILM_STATS == 2)
+                {
+                    float dt = float(getRealtimeClock().x - t_q);
+                    if (st == ST_SSS) nst.x += dt;
+                    else if (rshadow == 1) nst.z += dt;
+                    else nst.y += dt;
+                }
+                if (FILM_STATS == 1)
+                {
+                    if (st == ST_SSS) nst.x += 1.0;
+                    else if (rshadow == 1) nst.z += 1.0;
+                    else nst.y += 1.0;
+                }
             }
             trace = false;
             bool next_path = false;  // set: continue the path from (o, d) at the next bounce
@@ -547,8 +693,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                         vev = vol_run(o, d, 0.0, lq.t, vcol, vk, lam, FEAT_SPEC, 0, randi(rng), vol_beta(beta));
                         vt = lq.t;
                         beta = col4(vev.beta);
-                        deposit_c(col4(vev.le), lam, bounce, PASS_EMIT, -1, pw_d, pw_g, pix, npix);
-                        radiance += col4(vev.le);
+                        add_light(radiance, col4(vev.le), lam, bounce, PASS_EMIT, -1, pw_d, pw_g, pix, npix);
 #endif
                         int lp = lq.prim;
                         int lm = R.g_tris[lp].w;
@@ -557,8 +702,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                         float cos_l = abs(dot(lq.normal, d));
                         float pdf_l = tri_light_pdf(o, n_prev, lp, lq.t, cos_l);
                         c = c * (pdf_bsdf * pdf_bsdf / (pdf_bsdf * pdf_bsdf + pdf_l * pdf_l));
-                        radiance += c;
-                        deposit_c(c, lam, bounce, PASS_EMIT, R.g_mat_info[lm].x, pw_d, pw_g, pix, npix);
+                        add_light(radiance, c, lam, bounce, PASS_EMIT, R.g_mat_info[lm].x, pw_d, pw_g, pix, npix);
                     }
                 }
 #endif
@@ -568,8 +712,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                     float tmx = h.kind != 0 ? h.t : 1.0e30;
                     vev = vol_run(o, d, vt, tmx, vcol, vk, lam, FEAT_SPEC, 0, randi(rng), vol_beta(beta));
                     beta = col4(vev.beta);
-                    deposit_c(col4(vev.le), lam, bounce, PASS_EMIT, -1, pw_d, pw_g, pix, npix);
-                    radiance += col4(vev.le);
+                    add_light(radiance, col4(vev.le), lam, bounce, PASS_EMIT, -1, pw_d, pw_g, pix, npix);
                 }
                 if (vev.kind == 2)
                 {
@@ -622,8 +765,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                     Col c = beta * (la.env_dim.x != 0 ? env_map_rgb(d) : sky_rgb(d, fr.env.xyz));
 #endif
                     if (la.env_dim.x != 0) c = c * env_mis(bounce, pdf_bsdf, d);
-                    radiance += c;
-                    deposit_c(c, lam, bounce, PASS_ENV, la.env_lg, pw_d, pw_g, pix, npix);
+                    add_light(radiance, c, lam, bounce, PASS_ENV, la.env_lg, pw_d, pw_g, pix, npix);
 #if FEAT_LAMPS
                     if (la.sun_on != 0 && bounce > 0 && dot(d, la.sun_dir.xyz) >= la.sun_dir.w)
                     {
@@ -632,8 +774,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
 #else
                         Col cs2 = beta * la.sun_rgb.xyz * sun_mis(bounce, pdf_bsdf);
 #endif
-                        radiance += cs2;
-                        deposit_c(cs2, lam, bounce, PASS_EMIT, la.sun_lg, pw_d, pw_g, pix, npix);
+                        add_light(radiance, cs2, lam, bounce, PASS_EMIT, la.sun_lg, pw_d, pw_g, pix, npix);
                     }
 #endif
                     alive = false;
@@ -716,14 +857,13 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                             float pdf_l = tri_light_pdf(o, n_prev, h.prim, h.t, cos_l);
                             c = c * (pdf_bsdf * pdf_bsdf / (pdf_bsdf * pdf_bsdf + pdf_l * pdf_l));
                         }
-                        radiance += c;
-                        deposit_c(c, lam, bounce, PASS_EMIT, R.g_mat_info[m].x, pw_d, pw_g, pix, npix);
+                        add_light(radiance, c, lam, bounce, PASS_EMIT, R.g_mat_info[m].x, pw_d, pw_g, pix, npix);
                     }
                     fs.ok = 0;
                     fs.inst = -1;
 #if FEAT_SPEC
                     albedo = refl4(R.g_mat_refl[m].xyz, lam);
-                    if (h.kind == 3)  // FR2: the field's tiles, a spectrum per texel blended like the RGB read
+                    if (SCENE_FIELDS && h.kind == 3)  // FR2: the field's tiles, a spectrum per texel blended like the RGB read
                     {
                         fs = h.tet >= 0 ? field_shade_nm(h.prim, h.fb, h.fp, h.fn, h.normal, h.fm)
                                         : field_shade(h.prim, h.fb, h.fp, h.fn, h.normal);  // FR9: a shell's map
@@ -731,14 +871,14 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                     }
 #else
                     albedo = R.g_mat_albedo[m].xyz;
-                    if (h.kind == 3)  // FR2: the field's tiles
+                    if (SCENE_FIELDS && h.kind == 3)  // FR2: the field's tiles
                     {
                         fs = h.tet >= 0 ? field_shade_nm(h.prim, h.fb, h.fp, h.fn, h.normal, h.fm)
                                         : field_shade(h.prim, h.fb, h.fp, h.fn, h.normal);  // FR9: a shell's map
                         albedo = shade_colour(fs, albedo);
                     }
 #endif
-                    if (h.kind == 3 && fs.ok == 1 && R.g_f_r[NF * R.g_inst[h.prim].fx.x + K_EMISSION] != 0)
+                    if (SCENE_FIELDS && h.kind == 3 && fs.ok == 1 && R.g_f_r[NF * R.g_inst[h.prim].fx.x + K_EMISSION] != 0)
                     {   // OpenPBR emission from the store's emission tiles (hit by paths only: not a sampled light)
                         float3 e3 = skin_at(fs, K_EMISSION, float3(0.0));
 #if FEAT_SPEC
@@ -746,8 +886,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
 #else
                         Col ce = beta * e3;
 #endif
-                        radiance += ce;
-                        deposit_c(ce, lam, bounce, PASS_EMIT, R.g_mat_info[m].x, pw_d, pw_g, pix, npix);
+                        add_light(radiance, ce, lam, bounce, PASS_EMIT, R.g_mat_info[m].x, pw_d, pw_g, pix, npix);
                     }
                     if (bounce == last)
                     {
@@ -757,7 +896,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                     n = h.normal;
                     if (dot(n, d) > 0.0) n = -n;
                     ng = n;
-                    if (h.kind == 3)
+                    if (SCENE_FIELDS && h.kind == 3)
                     {
                         FieldNormals fnr = field_normals(h.fg, h.normal, fs, d);
                         ng = fnr.ng;
@@ -786,7 +925,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                     {
                         // skin always walks (as pt.slang): its weight is not the Principled subsurface share
                         float sssw = R.g_mat_skb[m].z > 0.0 ? 1.0 : R.g_mat_sss[m].x;
-                        PMat pm = R.g_pmats[pid];
+                        PMat pm = pmat_lobes(R.g_pmats[pid]);
                         if (fs.ok == 1)
                         {
                             float2 rmv = shade_roughmetal(fs, pm.roughness, pm.metallic);
@@ -886,11 +1025,20 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                     vtr = vol_shadow(ro - rdir * t_skip, rdir, rtmax + t_skip, vcol, vk, randi(rng));
 #endif
                     Col c = nee_b * col4(vtr) * nee_f * nee_le * nee_sc;
-                    radiance += c;
-                    deposit_c(c, lam, bounce + 1, PASS_EMIT, nee_lg, nee_pd, nee_pg, pix, npix);
+                    add_light(radiance, c, lam, bounce + 1, PASS_EMIT, nee_lg, nee_pd, nee_pg, pix, npix);
                 }
                 nee_on = 0;
                 t_skip = 0.0;
+                if (LAMB_NEE > 1 && nee_next == AFTER_LAMB)
+                {
+                    if (lamb_k + 1 < LAMB_NEE)  // the vertex's next light sample
+                    {
+                        lamb_k += 1;
+                        st = ST_LAMB;
+                        continue;
+                    }
+                    lamb_k = 0;
+                }
                 if (nee_next == AFTER_VOL)
                 {
 #if FEAT_VOL
@@ -998,7 +1146,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                         alive = false;
                         continue;
                     }
-                    pdf_bsdf = max(dot(n, nd), 1.0e-8) / FILM_PI;
+                    pdf_bsdf = max(dot(n, nd), 1.0e-8) / FILM_PI / float(LAMB_NEE);  // (MIS only: LAMB_NEE light samples)
                     beta = beta * albedo;
                     if (fs.ok == 1 && R.g_ao == 1) beta = beta * shade_occlusion(fs);
                     if (!roulette(beta, rng, bounce))
@@ -1022,7 +1170,7 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                 float rough = msss.z;
                 ska = R.g_mat_ska[m];
                 skb = R.g_mat_skb[m].xyz;
-                if (h.kind == 3 && skb.z > 0.0)  // FR6: per-surface skin from the store's skin tiles
+                if (SCENE_FIELDS && h.kind == 3 && skb.z > 0.0)  // FR6: per-surface skin from the store's skin tiles
                 {
                     fs.fp = relief_fp(h.t);  // C2: the footprint the march used
                     ska = shade_skin_a(fs, ska);
@@ -1129,8 +1277,9 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                         beta = beta * col4(t_in);
                     }
                     if (h.kind == 1) p_in = x - n * min(RAY_EPS, 0.01 / maxc4(sig));
-                    if (h.kind == 3) p_in = x - ng * min(RAY_EPS, 0.01 / maxc4(sig));
+                    if (SCENE_FIELDS && h.kind == 3) p_in = x - ng * min(RAY_EPS, 0.01 / maxc4(sig));
                     wk = sss_begin(p_in, n, wo, sig, a4, walk_beta(beta), randi(rng));
+                    if (FILM_STATS == 1) nst.w += 1.0;
                     sss_prepare(wk);
                     if (wk.done != 0)
                     {
@@ -1151,8 +1300,11 @@ void film_main(uint3 tid: SV_DispatchThreadID)
             else if (st == ST_SSS)
             {
 #if FEAT_SSS
-                sss_advance(wk, q);
-                if (wk.done == 0) sss_prepare(wk);
+                if (!walked)
+                {
+                    sss_advance(wk, q);
+                    if (wk.done == 0) sss_prepare(wk);
+                }
                 if (wk.done == 2)
                 {
                     alive = false;
@@ -1220,13 +1372,16 @@ void film_main(uint3 tid: SV_DispatchThreadID)
                 nee_on = 0;
                 if (any_light)
                 {
-                    LampSample ls = sample_lamp(ul, origin, origin, float3(0.0), n);
+                    float4 ulk = ul;
+                    if (LAMB_NEE > 1 && lamb_k > 0) ulk = float4(randf(rng), randf(rng), randf(rng), randf(rng));
+                    LampSample ls = sample_lamp(ulk, origin, origin, float3(0.0), n);
                     float cos_x = dot(n, ls.wi);
                     if (ls.pdf > 0.0 && cos_x > 0.0)
                     {
                         float tr = 1.0;
                         float pdf_b = cos_x / FILM_PI;
-                        float w = ls.pdf * ls.pdf / (ls.pdf * ls.pdf + pdf_b * pdf_b);
+                        float pl = ls.pdf * float(LAMB_NEE);  // power heuristic with the sample counts
+                        float w = pl * pl / (pl * pl + pdf_b * pdf_b) / float(LAMB_NEE);
                         nee_on = 1;
                         ro = ls.o;
                         rdir = ls.wi;
@@ -1266,10 +1421,16 @@ void film_main(uint3 tid: SV_DispatchThreadID)
             }
         }
 #if FEAT_SPEC
-        total += xyz_of(radiance, lam);
+        float3 smp = xyz_of(radiance, lam);
 #else
-        total += radiance;
+        float3 smp = radiance;
 #endif
+        total += smp;
+        if (((fr.sample0 + s) & 1) != 0) odd += smp;
     }
-    R.g_accum[pix] = R.g_accum[pix] + float4(total, 0.0);
+    // w counts the pixel's samples (adaptive sampling gives pixels different counts; film.py divides by it then)
+    R.g_accum[pix] = R.g_accum[pix] + float4(total, float(fr.n_samples));
+    if (fr.adapt_half != 0) R.g_half[pix] = R.g_half[pix] + float4(odd, 0.0);
+    if (FILM_STATS == 2) nst.w = float(getRealtimeClock().x - t_all);
+    if (FILM_STATS != 0) R.g_half[pix] = R.g_half[pix] + nst;
 }

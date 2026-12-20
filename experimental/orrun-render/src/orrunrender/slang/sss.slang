@@ -17,7 +17,9 @@ extern static const int SSS_MAX_STEPS = 256;
 extern static const int SSS_RR_START = 1 << 30;
 extern static const float SSS_RR_KEEP = 1.0;
 static const float SSS_MIN_ALPHA = 0.2;
-static const float SSS_GUIDED_FRACTION = 0.5;
+extern static const float SSS_GUIDED_FRACTION = 0.5;  // Dwivedi-guided steps' share (Cycles: 0.5 isotropic)
+// film v2: > 0 = from this step on, a walk goes on with probability its throughput over its start's (at least 0.1)
+extern static const int SSS_THR_RR = 0;
 static const float SSS_PI = 3.14159265358979;
 static const float INV_4PI = 1.0 / (4.0 * 3.14159265358979);
 static const float INV_2PI = 1.0 / (2.0 * 3.14159265358979);
@@ -120,6 +122,7 @@ struct WalkState
     float dl;
     float phase_log;
     float sig_min;
+    float thr0;      // SSS_THR_RR: the walk's starting throughput (largest channel)
     float opp_dist;
     float t;         // this step: sampled distance, ray length, guiding terms
     float tmax;
@@ -165,6 +168,7 @@ WalkState sss_begin(float3 p0, float3 n0, float3 d0, float4 sigma_t, float4 ss_a
     w.back_str = 1.0;
     w.sigma_t = sigma_t;
     w.thr = beta_in;
+    w.thr0 = max(maxc4(beta_in), 1.0e-20);
     w.alpha = ss_albedo;
     for (int i = 0; i < 4; i++)
     {
@@ -203,6 +207,19 @@ void sss_prepare(inout WalkState w)
             return;
         }
         w.thr = w.thr * (1.0 / SSS_RR_KEEP);
+    }
+    if (SSS_THR_RR > 0 && w.step >= SSS_THR_RR)
+    {
+        float keep = clamp(maxc4(w.thr) / w.thr0, 0.1, 1.0);
+        if (keep < 1.0)
+        {
+            if (randf(w.rng) >= keep)
+            {
+                w.done = 2;
+                return;
+            }
+            w.thr = w.thr * (1.0 / keep);
+        }
     }
     float4 wch = abs(w.thr * w.alpha);
     float wsum = wch.x + wch.y + wch.z + wch.w;

@@ -424,6 +424,24 @@ float4 eon_lobe(float4 col, float r, float mu_i, float mu_o, float cos_io)
     return max(ss + ms, float4(0.0));
 }
 
+// Film v2: the Principled lobes a program keeps (bits: 1 metal, 2 transmission, 4 coat, 8 sheen, 16 thin film,
+// 32 anisotropy, 64 diffuse roughness, 128 dispersion). A film program over a scene that uses fewer links a smaller
+// value (film.py prin_lobes): what a material can't have is a constant 0, so the lobe's code drops out.
+extern static const int PRIN_LOBES = -1;
+
+PMat pmat_lobes(PMat m)
+{
+    if ((PRIN_LOBES & 1) == 0) m.metallic = 0.0;
+    if ((PRIN_LOBES & 2) == 0) m.transmission = 0.0;
+    if ((PRIN_LOBES & 4) == 0) m.coat_w = 0.0;
+    if ((PRIN_LOBES & 8) == 0) m.sheen_w = 0.0;
+    if ((PRIN_LOBES & 16) == 0) m.tf_w = 0.0;
+    if ((PRIN_LOBES & 32) == 0) { m.aniso = 0.0; m.coat_aniso = 0.0; }
+    if ((PRIN_LOBES & 64) == 0) m.diff_rough = 0.0;
+    if ((PRIN_LOBES & 128) == 0) m.disp_vd = 0.0;
+    return m;
+}
+
 Closures closures_setup(PMat m, float4 base, float4 spec_tint, float4 coat_tint, float4 sheen_tint, float sss_w,
                         float3 n, float3 wi, int backfacing)
 {
@@ -856,37 +874,37 @@ BsdfEval closures_eval(Closures c, float3 wo)
         sp += c.s_sheen * p;
         out_.f_d += c.w_sheen * p;
     }
-    if (c.s_coat > 0.0)
+    // the four GGX lobes (coat, metal, glass, specular) in one loop: one copy of ggx_eval in the shader, not four
+    // (film v2: the shading kernel's size was its cost), same order and sums as one block per lobe
+    [loop]
+    for (int k = 1; k <= 4; k++)
     {
-        Lobe lb = ggx_eval(1, c, float2(c.coat_alpha, c.coat_ay), c.coat_eta, c.coat_es, wo);
-        f += c.w_coat * lb.f;
-        sp += c.s_coat * lb.pdf;
-        out_.f_g += c.w_coat * lb.f;
-    }
-    if (c.s_metal > 0.0)
-    {
-        Lobe lb = ggx_eval(2, c, float2(c.metal_alpha, c.metal_ay), 1.0, c.metal_es, wo);
-        f += c.w_metal * lb.f;
-        sp += c.s_metal * lb.pdf;
-        out_.f_g += c.w_metal * lb.f;
-    }
-    if (c.s_glass > 0.0 && (c.thin == 0 || cos_no > 0.0))
-    {
-        Lobe lb = ggx_eval(3, c, float2(c.glass_alpha, c.glass_ay), c.glass_eta, c.glass_es, wo);
-        float4 gf = c.w_glass * lb.f;
-        // dispersive refraction is bent for the hero wavelength only (closures_spectral): the other lanes' share
-        // goes to it, as a sampled refraction does (BsdfSample.terminate)
-        if (c.disp == 1 && cos_no < 0.0) gf = float4(gf.x * c.disp_k, 0.0, 0.0, 0.0);
-        f += gf;
-        sp += c.s_glass * lb.pdf;
-        if (cos_no > 0.0) out_.f_g += c.w_glass * lb.f;  // Cycles: glossy on the reflection side, else transmission
-    }
-    if (c.s_spec > 0.0)
-    {
-        Lobe lb = ggx_eval(4, c, float2(c.spec_alpha, c.spec_ay), c.spec_eta, c.spec_es, wo);
-        f += c.w_spec * lb.f;
-        sp += c.s_spec * lb.pdf;
-        out_.f_g += c.w_spec * lb.f;
+        float s = k == 1 ? c.s_coat : (k == 2 ? c.s_metal : (k == 3 ? c.s_glass : c.s_spec));
+        if (!(s > 0.0)) continue;
+        if (k == 3 && !(c.thin == 0 || cos_no > 0.0)) continue;
+        float2 al = k == 1 ? float2(c.coat_alpha, c.coat_ay) : (k == 2 ? float2(c.metal_alpha, c.metal_ay)
+                  : (k == 3 ? float2(c.glass_alpha, c.glass_ay) : float2(c.spec_alpha, c.spec_ay)));
+        float eta = k == 1 ? c.coat_eta : (k == 2 ? 1.0 : (k == 3 ? c.glass_eta : c.spec_eta));
+        float es = k == 1 ? c.coat_es : (k == 2 ? c.metal_es : (k == 3 ? c.glass_es : c.spec_es));
+        float4 w = k == 1 ? c.w_coat : (k == 2 ? c.w_metal : (k == 3 ? c.w_glass : c.w_spec));
+        Lobe lb = ggx_eval(k, c, al, eta, es, wo);
+        float4 lf = w * lb.f;
+        if (k == 3)
+        {
+            // dispersive refraction is bent for the hero wavelength only (closures_spectral): the other lanes' share
+            // goes to it, as a sampled refraction does (BsdfSample.terminate)
+            float4 gf = lf;
+            if (c.disp == 1 && cos_no < 0.0) gf = float4(gf.x * c.disp_k, 0.0, 0.0, 0.0);
+            f += gf;
+            sp += s * lb.pdf;
+            if (cos_no > 0.0) out_.f_g += lf;  // Cycles: glossy on the reflection side, else transmission
+        }
+        else
+        {
+            f += lf;
+            sp += s * lb.pdf;
+            out_.f_g += lf;
+        }
     }
     out_.f = f;
     out_.pdf = sp / sw;
@@ -920,6 +938,7 @@ BsdfSample closures_sample(Closures c, float4 u)
         out_.pd = float4(1.0);  // light out of a subsurface walk is diffuse (Cycles' subsurface.h)
         return out_;
     }
+    float3 wo_e;  // the sampled direction both diffuse-type and rough GGX lobes evaluate (one closures_eval copy)
     if (k == 5 || k == 0)
     {
         float2 dk = concentric(u.x, u.y);
@@ -937,48 +956,46 @@ BsdfSample closures_sample(Closures c, float4 u)
             wo = c.sh_t * lo.x + c.sh_b * lo.y + c.n * lo.z;
         }
         if (dot(c.n, wo) <= 0.0) return out_;
-        BsdfEval e = closures_eval(c, wo);
-        if (e.pdf <= 0.0) return out_;
-        out_.wo = wo;
-        out_.w = e.f / e.pdf;
-        out_.pdf = e.pdf;
-        out_.ok = 1;
-        out_.pd = safe_div4(e.f_d, e.f);
-        out_.pg = safe_div4(e.f_g, e.f);
-        return out_;
+        wo_e = wo;
     }
-    float2 alpha = float2(c.spec_alpha, c.spec_ay);
-    float eta = c.spec_eta;
-    float es = c.spec_es;
-    float4 wk = c.w_spec;
-    float sk = c.s_spec;
-    if (k == 1) { alpha = float2(c.coat_alpha, c.coat_ay); eta = c.coat_eta; es = c.coat_es; wk = c.w_coat; sk = c.s_coat; }
-    else if (k == 2) { alpha = float2(c.metal_alpha, c.metal_ay); eta = 1.0; es = c.metal_es; wk = c.w_metal; sk = c.s_metal; }
-    else if (k == 3) { alpha = float2(c.glass_alpha, c.glass_ay); eta = c.glass_eta; es = c.glass_es; wk = c.w_glass; sk = c.s_glass; }
-    LobeSample ls = ggx_sample(k, c, alpha, eta, es, float3(u.x, u.y, u.w));
-    if (ls.ok == 0) return out_;
-    if (k == 3 && c.thin == 1 && ls.refract == 1) return out_;  // thin-walled: that light already passed straight
-    out_.wo = ls.wo;
-    out_.refract = ls.refract;
-    out_.ok = 1;
-    if (k == 3 && ls.refract == 1 && c.disp == 1) out_.terminate = 1;
-    if (ls.singular == 1)
+    else
     {
-        float p = ls.pdf * (sk / sw);
-        out_.pdf = p;
-        out_.w = wk * ls.f / p;
-        if (out_.terminate == 1) out_.w = float4(out_.w.x * c.disp_k, 0.0, 0.0, 0.0);  // as closures_eval
-        if (ls.refract == 0) out_.pg = float4(1.0);  // one closure: glossy, or transmission if it refracted
-        return out_;
+        float2 alpha = float2(c.spec_alpha, c.spec_ay);
+        float eta = c.spec_eta;
+        float es = c.spec_es;
+        float4 wk = c.w_spec;
+        float sk = c.s_spec;
+        if (k == 1) { alpha = float2(c.coat_alpha, c.coat_ay); eta = c.coat_eta; es = c.coat_es; wk = c.w_coat; sk = c.s_coat; }
+        else if (k == 2) { alpha = float2(c.metal_alpha, c.metal_ay); eta = 1.0; es = c.metal_es; wk = c.w_metal; sk = c.s_metal; }
+        else if (k == 3) { alpha = float2(c.glass_alpha, c.glass_ay); eta = c.glass_eta; es = c.glass_es; wk = c.w_glass; sk = c.s_glass; }
+        LobeSample ls = ggx_sample(k, c, alpha, eta, es, float3(u.x, u.y, u.w));
+        if (ls.ok == 0) return out_;
+        if (k == 3 && c.thin == 1 && ls.refract == 1) return out_;  // thin-walled: that light already passed straight
+        out_.wo = ls.wo;
+        out_.refract = ls.refract;
+        out_.ok = 1;
+        if (k == 3 && ls.refract == 1 && c.disp == 1) out_.terminate = 1;
+        if (ls.singular == 1)
+        {
+            float p = ls.pdf * (sk / sw);
+            out_.pdf = p;
+            out_.w = wk * ls.f / p;
+            if (out_.terminate == 1) out_.w = float4(out_.w.x * c.disp_k, 0.0, 0.0, 0.0);  // as closures_eval
+            if (ls.refract == 0) out_.pg = float4(1.0);  // one closure: glossy, or transmission if it refracted
+            return out_;
+        }
+        wo_e = ls.wo;
     }
-    BsdfEval e = closures_eval(c, ls.wo);
+    BsdfEval e = closures_eval(c, wo_e);
     if (e.pdf <= 0.0)
     {
         out_.ok = 0;
         return out_;
     }
+    out_.wo = wo_e;
     out_.pdf = e.pdf;
     out_.w = e.f / e.pdf;
+    out_.ok = 1;
     out_.pd = safe_div4(e.f_d, e.f);
     out_.pg = safe_div4(e.f_g, e.f);
     return out_;
