@@ -226,7 +226,7 @@ def main() -> int:
             row["guide_speedup"] = round((noise_c(g0) / g0["rate"]) / (noise_c(o) / o["rate"]), 3)
         # variants of ours (V2_VARIANTS "a=1,b=2;a=4": class attributes), each timed and against its own reference,
         # with its equal-error speed-up over the default and its reference's brightness against the default's (bias)
-        for spec in filter(None, os.environ.get("V2_VARIANTS", "").split(";")):
+        for spec in filter(None, os.environ.get("V2_VARIANTS", "sss_method=burley").split(";")):
             attrs = {k: _attr(getattr(_film_cls(), k), v) for k, v in (kv.split("=") for kv in spec.split(","))}
             try:
                 v = ours(scene, **attrs)
@@ -237,6 +237,7 @@ def main() -> int:
                                    "speedup": round((noise_c(o) / o["rate"]) / (noise_c(v) / v["rate"]), 3),
                                    "brightness_vs_default": round(M.mean_abs_rel(v["ref"], o["ref"]), 4),
                                    "mean_ratio": round(float(v["ref"].mean() / max(o["ref"].mean(), 1e-12)), 4)}
+            pics.append(v["ref"])  # the variant's own reference, next to ours (film v3 look comparisons)
         if WITH_CYCLES and not name.endswith("_bio"):
             c = cycles_run(scene)
             row.update({"cycles_device": c["device"], "cycles_spp_per_s": round(c["rate"], 3),
@@ -248,6 +249,18 @@ def main() -> int:
             row["flip_refs"] = round(flip(to_srgb(c["ref"]), to_srgb(o["ref"]))[0], 4)
             row["brightness_diff"] = round(M.mean_abs_rel(o["ref"], c["ref"]), 4)
             pics.append(c["ref"])
+            if os.environ.get("V2_CYCLES_BURLEY", "1") == "1":  # film v3: Cycles' Christensen-Burley for the same scene
+                from orrunrender.bench import cycles as cyc  # noqa: PLC0415
+
+                cyc.SSS_METHOD = "BURLEY"
+                try:
+                    cb = cycles_run(scene)
+                finally:
+                    cyc.SSS_METHOD = "RANDOM_WALK"
+                row["cycles_burley"] = {"spp_per_s": round(cb["rate"], 3), "c": round(noise_c(cb), 5),
+                                        "speedup_vs_cycles_walk": round(t_cy / (noise_c(cb) / cb["rate"]), 3),
+                                        "brightness_vs_cycles_walk": round(M.mean_abs_rel(cb["ref"], c["ref"]), 4)}
+                pics.append(cb["ref"])
         print("GATE " + json.dumps(row), flush=True)
         gpu_load(name)
         rows.append(row)

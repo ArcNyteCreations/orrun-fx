@@ -40,6 +40,9 @@ class CyclesResult:
     device: str
 
 
+# Cycles' subsurface method for every subsurface closure: "RANDOM_WALK" (default) or "BURLEY" (film v3 timing)
+SSS_METHOD = "RANDOM_WALK"
+
 def _bpy():
     try:
         import bpy  # noqa: PLC0415
@@ -74,7 +77,7 @@ def _subsurface(nt, diff, weight: float, radius, ior: float, rough: float, albed
     if weight <= 0.0:
         return diff.outputs[0]
     sss = nt.nodes.new("ShaderNodeSubsurfaceScattering")
-    sss.falloff = "RANDOM_WALK"
+    sss.falloff = SSS_METHOD
     sss.inputs["Color"].default_value = (*albedo, 1.0)
     sss.inputs["Scale"].default_value = 1.0
     sss.inputs["Radius"].default_value = tuple(radius)
@@ -96,7 +99,7 @@ def _principled(nt, b, albedo, subsurface: float, radius):
     GGX, random-walk subsurface, as Blender's defaults)."""
     node = nt.nodes.new("ShaderNodeBsdfPrincipled")
     node.distribution = "MULTI_GGX"
-    node.subsurface_method = "RANDOM_WALK"
+    node.subsurface_method = SSS_METHOD
     vals = {
         "Base Color": (*albedo, 1.0), "Metallic": b.metallic, "Roughness": b.roughness, "IOR": b.ior,
         "Specular IOR Level": b.specular_ior_level, "Specular Tint": (*b.specular_tint, 1.0),
@@ -192,7 +195,7 @@ def _surfel_material(bpy, g):
         rad.attribute_type = "GEOMETRY"
         rad.attribute_name = "gs_sss_r"
         sss = nt.nodes.new("ShaderNodeSubsurfaceScattering")
-        sss.falloff = "RANDOM_WALK"
+        sss.falloff = SSS_METHOD
         nt.links.new(alb.outputs["Color"], sss.inputs["Color"])
         sss.inputs["Scale"].default_value = 1.0
         nt.links.new(rad.outputs["Vector"], sss.inputs["Radius"])

@@ -24,6 +24,9 @@ import hair;
 #ifndef FEAT_SSS
 #define FEAT_SSS 1
 #endif
+#ifndef FILM_SSS_METHOD  // 0: random walk (default), 1: Christensen-Burley disk sampling (film v3 trial)
+#define FILM_SSS_METHOD 0
+#endif
 #ifndef FEAT_SKIN  // biophysical layered skin (skin_coef, epidermis slab): ~90 registers on the 4090
 #define FEAT_SKIN 1
 #endif
@@ -332,6 +335,24 @@ Col thin_pass(Hit h, float3 d, float4 lam)
 #ifndef FILM_RR_SQRT
 #define FILM_RR_SQRT 0
 #endif
+// Christensen-Burley profile (Cycles' bssrdf.h): truncated at 16 d, normalized over the disk
+static const float BURLEY_CDF16 = 0.9963790093708328;
+
+float4 burley_eval4(float4 d, float r)
+{
+    float4 e3 = exp(-r / (3.0 * d));
+    float4 v = (e3 * e3 * e3 + e3) / (4.0 * d) / BURLEY_CDF16;
+    return r > 0.0 ? select(r < 16.0 * d, v, float4(0.0)) : float4(0.0);
+}
+
+float burley_icdf(float xi)
+{
+    if (xi <= 0.0) return 0.0;
+    float y = 2.0 - 2.0 * xi;
+    float x = 2.0 * sinh(log(y + sqrt(y * y + 1.0)) / 3.0);
+    return clamp(-3.0 * log(x), 0.0, 16.0);
+}
+
 bool roulette(inout Col beta, inout uint rng, int bounce)
 {
     if (bounce >= FILM_RR_START)
@@ -1243,6 +1264,95 @@ void film_body(uint3 tid)
                         es4 = float4(skin_epi_musp(SKIN_RGB_NM.x), skin_epi_musp(SKIN_RGB_NM.y),
                                      skin_epi_musp(SKIN_RGB_NM.z), skin_epi_musp(SKIN_RGB_NM.x)) *
                               min(skb.x, R.g_skin_tb[0].w);
+                    }
+#endif
+#if FILM_SSS_METHOD == 1
+                    if (skb.z <= 0.0)
+                    {
+                        // film v3: Christensen-Burley disk sampling (Cycles' subsurface_disk.h / bssrdf.h): one probe
+                        // ray per skin bounce in place of the walk's ~20 steps; exact for a thick flat slab only
+                        float4 d4 = (0.25 / FILM_PI) / sig;  // Cycles' mean free path scale for Burley
+                        float nch = FEAT_SPEC ? 4.0 : 3.0;
+                        float ub1 = randf(rng);
+                        float ub2 = randf(rng);
+                        float3 hn = dot(h.normal, ng) < 0.0 ? -h.normal : h.normal;  // the entry side's winding normal
+                        float3 dT = normalize(cross(abs(hn.x) > 0.9 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0), hn));
+                        float3 dB = cross(hn, dT);
+                        float3 dN = hn;
+                        float3 pk = float3(0.5, 0.25, 0.25);  // pick pdfs of the probe axis: N, T, B
+                        if (ub2 < 0.5) ub2 *= 2.0;
+                        else if (ub2 < 0.75)
+                        {
+                            float3 tmp = dN; dN = dT; dT = tmp;
+                            pk = float3(0.25, 0.5, 0.25);
+                            ub2 = (ub2 - 0.5) * 4.0;
+                        }
+                        else
+                        {
+                            float3 tmp = dN; dN = dB; dB = tmp;
+                            pk = float3(0.25, 0.25, 0.5);
+                            ub2 = (ub2 - 0.75) * 4.0;
+                        }
+                        float xi = ub1 * nch;
+                        int chs = min(int(xi), int(nch) - 1);
+                        xi = xi - float(chs);
+                        float dch = d4[chs];
+                        float rm = 16.0 * dch;
+                        float r_d = burley_icdf(xi * BURLEY_CDF16) * dch;
+                        float hh = sqrt(max(rm * rm - r_d * r_d, 0.0));
+                        float phi = 2.0 * FILM_PI * ub2;
+                        float3 po = x + dN * hh + (r_d * cos(phi)) * dT + (r_d * sin(phi)) * dB;
+                        // every hit of this material along the probe; one kept by streaming resampling (weight ~ eval)
+                        float sumw = 0.0;
+                        float4 keep_w = float4(0.0);
+                        float keep_sw = 0.0;
+                        float3 keep_p = x;
+                        float3 keep_n = hn;
+                        float pt = 0.0;
+                        [loop]
+                        for (int k = 0; k < 16; k++)
+                        {
+                            if (pt >= 2.0 * hh) break;
+                            // (mesh rays start at t = 0: the probe moves its origin past each hit)
+                            Hit hq = scene_query(po - dN * pt, -dN, 0.0, 2.0 * hh - pt, 0);
+                            if (hq.kind == 0) break;
+                            float3 hp = po - dN * (pt + hq.t);
+                            pt = pt + hq.t + RAY_EPS;
+                            if (hq.kind != 1 || hit_mat(hq) != m) continue;
+                            float3 hng = hq.normal * (dot(h.normal, ng) < 0.0 ? -1.0 : 1.0);
+                            float pN = pk.x * abs(dot(dN, hng));
+                            float pT = pk.y * abs(dot(dT, hng));
+                            float pB = pk.z * abs(dot(dB, hng));
+                            float mis = pN / (pN * pN + pT * pT + pB * pB);
+                            float rr = length(hp - x);
+                            float4 ev = burley_eval4(d4, rr);
+                            float4 pd4 = burley_eval4(d4, r_d);
+                            float pd = (pd4.x + pd4.y + pd4.z + (FEAT_SPEC ? pd4.w : 0.0)) / nch;
+                            float4 wv = pd > 0.0 ? ev / pd * mis : float4(0.0);
+                            float sw = (wv.x + wv.y + wv.z + (FEAT_SPEC ? wv.w : 0.0)) / nch;
+                            if (!(sw > 0.0)) continue;
+                            sumw += sw;
+                            if (randf(rng) * sumw < sw)
+                            {
+                                keep_w = wv;
+                                keep_sw = sw;
+                                keep_p = hp;
+                                keep_n = hng;
+                            }
+                        }
+                        if (!(sumw > 0.0))
+                        {
+                            alive = false;
+                            continue;
+                        }
+                        beta = beta * albedo * col4(keep_w * (sumw / keep_sw));
+                        x = keep_p;
+                        n = keep_n;
+                        ng = n;
+                        albedo = Col(1.0);
+                        origin = x + n * RAY_EPS;
+                        st = ST_LAMB;
+                        continue;
                     }
 #endif
                     epi_on = 0;
