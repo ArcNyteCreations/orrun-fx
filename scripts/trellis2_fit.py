@@ -419,23 +419,27 @@ def main() -> int:
     nb, npose = 45, 3 * len(body.pose_idx)
     yaw, shift = x[nb + npose], x[nb + npose + 1:]
     jw = jm.copy()
-    extra = {"l_lowarm": np.radians(90.0), "r_lowleg": np.radians(-60.0)}
+    # elbow flexion swings the forearm to the front, knee flexion swings the shin to the back; the axis comes from
+    # the limb direction and the body's own front (-Y turned by the fitted yaw), not from the near-straight kink
+    front = yawed(np.array([0.0, -1.0, 0.0]), yaw)
+    extra = {"l_lowarm": (np.radians(90.0), front, "l_wrist"), "r_lowleg": (np.radians(60.0), -front, "r_foot")}
     idx, rv = [], []
-    for name, ang in extra.items():
+    for name, (ang, toward, end) in extra.items():
         k = body.names.index(name)
-        child = [c for c in range(len(body.parents)) if body.parents[c] == k]
-        p = body.parents[k]
-        up = jw[k] - jw[p]
-        down = (jw[child[0]] - jw[k]) if child else up
-        axis = np.cross(up, down)
-        if np.linalg.norm(axis) < 1e-3 * np.linalg.norm(up) * np.linalg.norm(down):
-            axis = np.cross(up, [0.0, -1.0, 0.0]) if "arm" in name else yawed(np.array([1.0, 0, 0]), yaw)
+        down = jw[body.names.index(end)] - jw[k]  # the limb's own end (first child can be a twist helper)
+        axis = np.cross(down, toward)
         axis /= np.linalg.norm(axis)
         idx.append(k)
         rv.append(axis * ang)
+    rep["pose_end_moves_cm"] = {}
     G = body.transforms(jw, np.array(rv), idx)
     vposed = body.skin_fast(vr, G)
     jposed = body.joints_posed(jw, G)
+    for name, end in (("l_lowarm", "l_wrist"), ("r_lowleg", "r_foot")):
+        e = body.names.index(end)
+        mv = jposed[e] - jw[e]
+        rep["pose_end_moves_cm"][end] = {"front": round(100 * float(mv @ front), 1),
+                                         "up": round(100 * float(mv[2]), 1)}
     rep["pose_volume_change_pct"] = round(100 * (volume(vposed, body.faces) / volume(vr, body.faces) - 1), 2)
     e = np.concatenate([body.faces[:, [0, 1]], body.faces[:, [1, 2]], body.faces[:, [2, 0]]])
     l0 = np.linalg.norm(vr[e[:, 0]] - vr[e[:, 1]], axis=1)
