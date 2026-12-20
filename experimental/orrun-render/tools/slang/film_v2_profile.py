@@ -84,7 +84,7 @@ def main() -> int:
         base = G.make_scene(name)
         row = {"scene": name, "case": "ray_probe", **ray_probe(base)}
         print("PROFILE " + json.dumps(row), flush=True)
-        off = {"walk_kernel": False, "shadow_kernel": False, "trace_kernel": False}
+        off = {"v1": False, "walk_kernel": False, "shadow_kernel": False, "trace_kernel": False}
         # A/B: is the wavefront's cost the path state kept between dispatches (nosave keeps none: every path
         # ends in the dispatch that starts it) or the persistent loop itself?
         nosave = dict(off, wave_nosave=True)

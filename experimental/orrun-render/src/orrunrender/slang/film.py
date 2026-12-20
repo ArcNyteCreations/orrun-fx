@@ -771,7 +771,7 @@ class FilmRenderer(SlangRenderer):
         self._v1_kernel = self.dev.create_compute_kernel(self.link([mod], ["film_v1"])) if self.v1 else None
         self._rg = None
         self._rt_prog = (mod, prog)
-        if self.v1 and self.film_rt:  # the v1 kernel as a ray-generation shader (2: with Shader Execution Reordering)
+        if self.v1 and self.film_rt and spy.Feature.ray_tracing in self.dev.features:  # the v1 kernel as a ray-generation shader (2: with Shader Execution Reordering)
             rmod = self.dev.load_module_from_source(name + f"_rg{self.film_rt}",
                                                     src + f"#define FILM_SER {int(self.film_rt == 2)}\n"
                                                     + '#include "film.slang"\n')
@@ -850,8 +850,11 @@ class FilmRenderer(SlangRenderer):
     def encode(self, enc, spp: int, seed: int, chunk: int = 16, sample0: int | None = None) -> int:
         raise NotImplementedError("film mode renders in waves (render()); it can't be recorded ahead")
 
-    film_rt = int(os.environ.get("ORRUNRENDER_FILM_RT", "0"))  # v1 as raygen: 1 RT pipeline, 2 + SER (film v2 test)
-    v1 = os.environ.get("ORRUNRENDER_FILM_V1", "0") == "1"  # the v1 kernel (A/B timing against v2)
+    # Film v2 R0 (2026-12-20, 4080): the per-pixel film kernel run as a ray-generation shader is 1.6-2.1x the compute
+    # kernel and 1.3-2x every compute wavefront variant, picture bit-identical: the default where the device has RT
+    # pipelines (else compute). 2 adds Shader Execution Reordering by path state (3-4x slower: test only).
+    film_rt = int(os.environ.get("ORRUNRENDER_FILM_RT", "1"))
+    v1 = os.environ.get("ORRUNRENDER_FILM_V1", "1") == "1"  # the per-pixel kernel (0: the compute wavefront, A/B)
     wave_nosave = os.environ.get("ORRUNRENDER_WAVE_NOSAVE", "0") == "1"  # A/B only: paths never kept between dispatches
     slice_s = float(os.environ.get("ORRUNRENDER_SLICE_MS", "500" if os.name == "nt" else "4000")) / 1000.0
     slice_min = int(os.environ.get("ORRUNRENDER_SLICE_MIN_PX", str(1 << 17)))
