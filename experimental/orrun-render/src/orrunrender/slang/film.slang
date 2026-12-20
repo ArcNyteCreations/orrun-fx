@@ -395,22 +395,8 @@ float4 hair_pigment4(float4 lam, float a, float k) { return a * pow(lam / 560.0,
 #define FILM_SER 0
 #endif
 
-#if FILM_TRACE
-[shader("closesthit")]
-void film_ch(inout TriPayload pl, in BuiltInTriangleIntersectionAttributes attr)
-{
-    pl.t = RayTCurrent();
-    pl.prim = int(PrimitiveIndex());
-}
 
-[shader("miss")]
-void film_miss(inout TriPayload pl)
-{
-    pl.prim = -1;
-}
-#endif
-
-#if !FILM_SER && !FILM_TRACE  // (ReorderThread / TraceRay are ray-tracing stages only: no compute entry may reach them)
+#if !FILM_SER  // (ReorderThread is ray-generation only: no compute entry may reach it)
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void film_main(uint3 tid: SV_DispatchThreadID)
@@ -590,9 +576,6 @@ void film_body(uint3 tid)
             if (st == ST_SSS && trace) ReorderThread(1u, 1);  // walks start together (the step loop below)
 #elif FILM_SER == 3
             if (st == ST_PATH && trace) ReorderThread(uint(bounce > 0 ? 1 : 0), 1);  // each new bounce ray
-#endif
-#if FILM_TRACE == 3
-            g_reorder_hint = uint(st == ST_SSS ? 1 : (st == ST_NEE ? 2 : (st == ST_PATH ? 0 : 3)));
 #endif
             Hit q = hit_none(rtmax);
             bool walked = false;  // the walk's steps ran below: the ST_SSS state starts from its exit

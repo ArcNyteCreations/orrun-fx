@@ -6,6 +6,10 @@ MESA_SPIRV_DUMP_PATH (SlangPy gives no access to its SPIR-V). This script builds
 SPIR-V's own decorations, creates the compute pipeline with statistics capture and prints every statistic the
 driver reports as REGS <json> lines. Run by slang-render.yml (cmd=this file, target=obelisk gpu=4090); needs the
 `vulkan` package (pip), installed below if missing.
+
+Probes are tools/slang/probe/<name>.spv.gz, not kept in the repo: make one with
+MESA_SHADER_CACHE_DISABLE=true MESA_SPIRV_DUMP_PATH=<dir> and one film render on lavapipe, gzip the largest .spirv
+there, commit it on a scratch branch and dispatch this script on that branch (docs/plans/film-v3.md has the results).
 """
 
 from __future__ import annotations
