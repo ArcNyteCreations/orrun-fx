@@ -916,8 +916,8 @@ class FilmRenderer(SlangRenderer):
     kernel_timers = os.environ.get("ORRUNRENDER_KERNEL_TIMERS", "0") == "1"  # kernel_time: GPU seconds per kernel
     wave_adapt = True  # False: every submission takes one round (profiling)
     walk_kernel = os.environ.get("ORRUNRENDER_WALK_KERNEL", "1") != "0"  # M1b: subsurface walks in film_walk
-    shadow_kernel = os.environ.get("ORRUNRENDER_SHADOW_KERNEL", "1") != "0"  # M1c: shadow rays in film_shadow
-    trace_kernel = os.environ.get("ORRUNRENDER_TRACE_KERNEL", "1") != "0"  # M1d: every other ray in film_trace
+    shadow_kernel = os.environ.get("ORRUNRENDER_SHADOW_KERNEL", "0") != "0"  # M1c: shadow rays in film_shadow (off: slower, 2026-12-20 profile)
+    trace_kernel = os.environ.get("ORRUNRENDER_TRACE_KERNEL", "0") != "0"  # M1d: every other ray in film_trace (off: slower)
     _wave_epoch = 0
     # Checked between dispatches: True stops the render (RenderAborted, the frame's sample count unchanged and its
     # running sum part-way: clear() before the next one). The progressive preview (film_preview.py) uses it.
