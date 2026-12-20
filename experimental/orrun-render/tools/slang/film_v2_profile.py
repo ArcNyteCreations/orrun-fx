@@ -99,6 +99,11 @@ def main() -> int:
         for m in s.materials:
             m.subsurface = 0.0
         cases["v1_no_sss"] = (s, {"v1": True})
+        sp = G.make_scene(name)  # Lambert skin (no Principled closures): what the Principled shading costs
+        for m in sp.materials:
+            m.bsdf = None
+        cases["v1_no_prin"] = (sp, {"v1": True})
+        cases["v2_walk_no_prin_t"] = (sp, dict(timers, walk_kernel=True))
         cases["v2_wave_only_no_sss_t"] = (s, timers)
         cases["v2_all_no_sss_t"] = (s, {"kernel_timers": True})
         for k, (sc, attrs) in cases.items():
