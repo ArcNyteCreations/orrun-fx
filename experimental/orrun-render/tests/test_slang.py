@@ -347,6 +347,31 @@ def test_film_field_subsurface_and_skin_tiles():
     _film("film_skin_tiles", s)
 
 
+def test_film_walk_guard_keeps_the_picture(monkeypatch):
+    """Windows' subsurface walk guard (Russian roulette from step 32, cap 96; FilmRenderer.walk_guard): single walks
+    no longer run long enough to trip the GPU timeout, and the picture keeps its mean (roulette is unbiased; the cap
+    cuts ~1e-3 of the long walks). A deep, long-walking subsurface ball: the guard engages (pixels change)."""
+    from orrunrender.bench import scenes as S
+    from orrunrender.slang import FilmRenderer
+
+    from orrunrender.skin import PRESETS_V1 as PRESETS
+
+    s = _sky(32)  # the skin ball of test_film_field_subsurface_and_skin_tiles: walks of 64+ steps in ~5% of pixels
+    s.unit_scale = 0.01
+    s.skin_model = "absorbing"
+    s.add_field("ball", S.field_sphere((0, 0, 0), 0.7, 0.7 / 16), s.add_material(albedo=(0.8, 0.6, 0.5),
+                                                                                  skin=PRESETS["fair"]))
+    monkeypatch.setattr(FilmRenderer, "walk_guard", False)  # the program is linked when the renderer is made
+    off = FilmRenderer(s, "vulkan")
+    monkeypatch.setattr(FilmRenderer, "walk_guard", True)
+    on = FilmRenderer(s, "vulkan", device=off.dev)
+    a, b = off.render(64, seed=5), on.render(64, seed=5)
+    ball = (slice(10, 22), slice(10, 22))
+    assert np.abs(a - b).max() > 1e-3  # the guard changed some walks
+    assert np.allclose(a[ball].mean((0, 1)), b[ball].mean((0, 1)), rtol=0.02)
+    print("walk guard ball means", a[ball].mean((0, 1)), b[ball].mean((0, 1)))
+
+
 def test_film_recipe_relief():
     """Hit-time detail relief (ridges, pores, relief, tension; C2 creases and relief-coupled skin colour) on a 4 mm
     ball seen up close."""
@@ -564,6 +589,36 @@ def test_film_sliced_dispatches_match_one_submission():
     big.slice_s = 60.0  # whole frames, then up to chunk samples a dispatch
     assert np.allclose(big.render(6, seed=3, chunk=4), want, rtol=1e-4, atol=1e-6)
     assert big._slice == (32 * 32, 4)
+
+
+def test_film_two_renderers_one_process_with_sliced_guide_pass():
+    """The grown-body runs lost the GPU making a second view in one process (docs/plans/film-second-render-tdr.md):
+    the denoiser's guide pass was one long submission (Windows timeout). Now it is sliced like the beauty (same
+    guides as one submission), and a second renderer made after the first's close() renders the same picture."""
+    from orrunrender import oidn
+    from orrunrender.bench import scenes as S
+    from orrunrender.slang import FilmRenderer
+    from orrunrender.slang.aov import denoise_features
+
+    scene = S.cornell(32, 32, 4)
+    r1 = FilmRenderer(scene, "vulkan")  # its own device, closed below
+    r1.slice_s = 0.0
+    want = r1.render(4, seed=2)
+    ref_a, ref_n = denoise_features(r1, 6)  # one submission (chunk 16)
+    r1.slice_s, r1.slice_min, r1.slice_depth = 1.0e-9, 64, 2  # 64-pixel slices: 16 a sample, 2 queued
+    alb, nrm = denoise_features(r1, 6)
+    assert np.allclose(alb, ref_a, rtol=1e-4, atol=1e-6) and np.allclose(nrm, ref_n, rtol=1e-4, atol=1e-6)
+    assert 0.0 < r1.slice_max_s and r1._learnt["aov"] == (64, 1)
+    r1.close()
+    r2 = FilmRenderer(scene, "vulkan")
+    try:
+        r2.slice_s, r2.slice_min = 1.0e-9, 64
+        assert np.allclose(r2.render(4, seed=2), want, rtol=1e-4, atol=1e-6)
+        if oidn.available():
+            den = r2.denoised("srgb", guide_spp=4)
+            assert den.shape == want.shape and np.isfinite(den).all() and den.mean() > 0.2 * want.mean()
+    finally:
+        r2.close()
 
 
 def test_film_guides_from_its_own_samples_match_the_first_hit_pass():
