@@ -45,7 +45,8 @@ class _Points:
         from ..simkit.prims import buffer
 
         self.dev, self.rp, self.cap, self.n = core.dev, core.rp, int(cap), int(cap)
-        self.bufs = {"x": buffer(core.dev, 12 * max(self.cap, 2))}
+        x = buffer(core.dev, 12 * max(self.cap, 2))
+        self.bufs = {"x": x, "x0": x}  # (rest places: water has none, its surface textures stay where it is)
         self._p = np.zeros((0, 3), np.float32)
 
     def put(self, p: np.ndarray) -> None:

@@ -93,6 +93,7 @@ from .net_commands import NET_COMMANDS, NET_READS, NetCommands
 from .zone_commands import ZONE_COMMANDS, ZONE_READS, ZoneCommands
 from .render_commands import RENDER_COMMANDS, RenderCommands
 from .vision import VISION_COMMANDS, VisionCommands
+from .map_commands import MAP_COMMANDS, MapCommands
 from .script_commands import SCRIPT_COMMANDS, SCRIPT_READS, ScriptCommands
 
 KINDS = {
@@ -440,7 +441,7 @@ def hardware_piece(hw, name: str, position=None):
 
 class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
              FieldEditCommands, SculptCommands, RigCommands,
-             CharacterCommands, VisionCommands, RenderCommands,
+             CharacterCommands, VisionCommands, MapCommands, RenderCommands,
              HealthCommands, NetworkEditCommands, ScriptCommands):
     """Holds one scene and, once built, its running simulation.
 
@@ -910,7 +911,7 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         gas_source (center, size, shape sphere|box, density, temperature in K above the air, fuel, velocity,
         mode max|add, noise, start, end, attach_to: a rigid or animated box it rides on).
         mpm_domain (lo, hi, cell in m, ground on|off, friction): the box sand, snow and mud stay in;
-        mpm_body (material sand|snow|mud|jelly, shape box|sphere, lo, hi, velocity; 0 = the material's own:
+        mpm_body (material sand|powder_snow|packed_snow|mud|jelly, shape box|sphere, lo, hi, velocity; 0 = its own:
         density, stiffness, poisson, friction_angle, yield_stress, viscosity, flow_index, hardening; seed).
         For a ready-made fire or smoke setup use create_pyro. Materials: see list_materials. Pin parts with attach."""
         _check(V.check_choice, kind, KINDS, "kind")
@@ -2629,6 +2630,7 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
 
     @_guarded(mutates=False)
     def reset(self) -> dict:
+        self._blur_snaps = None  # render_final's motion blur neighbours (render_commands)
         if self.sim:
             self.sim.reset()
         if self.recorder:
@@ -3154,7 +3156,7 @@ def _check_materials(obj) -> None:
 # the sound commands keep the same contract as every other command: refusals are CommandErrors and
 # anything unexpected becomes an InternalError that names the command
 for _name in (*SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS,
-              *(n for n in CHAR_COMMANDS if n not in CREATE_COMMANDS), *VISION_COMMANDS, *HEALTH_COMMANDS):
+              *(n for n in CHAR_COMMANDS if n not in CREATE_COMMANDS), *VISION_COMMANDS, *MAP_COMMANDS, *HEALTH_COMMANDS):
     setattr(Engine, _name, _guarded(mutates=False)(getattr(Engine, _name)))
 # pattern edits change the scene: all-or-nothing, validated, one undo step each (the two reads only read)
 for _name in PATTERN_COMMANDS:
@@ -3207,5 +3209,5 @@ COMMANDS = [
     "add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
     *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *RIG_COMMANDS, *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
-    *VISION_COMMANDS, *RENDER_COMMANDS, *HEALTH_COMMANDS, *SCRIPT_COMMANDS,
+    *VISION_COMMANDS, *MAP_COMMANDS, *RENDER_COMMANDS, *HEALTH_COMMANDS, *SCRIPT_COMMANDS,
 ]  # fmt: skip

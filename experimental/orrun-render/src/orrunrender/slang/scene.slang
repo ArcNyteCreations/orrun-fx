@@ -95,7 +95,7 @@ Hit scene_query(float3 o, float3 d, float t_min, float tmax, int shadow)
         {
             if (j == 0)
             {
-                InstInfo ii = R.g_inst[hh];
+                InstInfo ii = inst_at(hh);
                 HeroInfo hi = R.g_hero[hh];
                 float2 sp = box_span(ii, hi.clo.xyz, hi.chi.xyz, o, d);
                 ta = max(sp.x, t_min);
@@ -132,12 +132,13 @@ Hit scene_query(float3 o, float3 d, float t_min, float tmax, int shadow)
         ray.TMin = task == 0 ? 0.0 : max(a, 0.0);
         ray.TMax = b;
         RayQuery<RAY_FLAG_NONE> q;
-        q.TraceRayInline(R.g_tlas, flags, task == 0 ? SCENE_MASK : HERO_MASK, ray);
+        q.TraceRayInline(R.g_tlas, flags, task == 0 ? (SCENE_MASK | MOTRI_MASK) : HERO_MASK, ray);
         HeroSpans hq = hs;
         if (task > 0) hq.n = 0;
         BrickHit best = brick_none();
         int best_b = -1;
         int best_i = -1;
+        int best_tri = -1;  // motion blur: a moving mesh triangle committed (its procedural box)
         float best_t = b;
         bool hit = false;
         while (q.Proceed())
@@ -145,17 +146,38 @@ Hit scene_query(float3 o, float3 d, float t_min, float tmax, int shadow)
             if (q.CandidateType() == CANDIDATE_PROCEDURAL_PRIMITIVE)
             {
                 int inst = int(q.CandidateInstanceIndex());
-                if (task > 0 && inst != hh) continue;
                 float cur = q.CommittedStatus() != COMMITTED_NOTHING ? q.CommittedRayT() : b;
+                if (inst == R.g_mo_inst)  // a moving mesh triangle: met where its vertices are at the path's moment
+                {
+                    int tri = R.g_mo_tri[int(q.CandidatePrimitiveIndex())];
+                    float tt = tri_hit(tri, o, d);
+                    if (tt > t_min && tt < cur)
+                    {
+                        best_t = tt;
+                        best_tri = tri;
+                        best_b = -1;
+                        q.CommitProceduralPrimitiveHit(tt);
+                        if (shadow == 1)
+                        {
+                            hit = true;
+                            break;
+                        }
+                    }
+                    continue;
+                }
+                if (task > 0 && inst != hh) continue;
                 int bb;
                 float ai = task == 0 ? inst_tmin(inst, a) : a;  // FR8: a fine store's own surface starts closer
-                BrickHit bh = brick_candidate_cut(inst, q.CandidatePrimitiveIndex(), q.CandidateObjectRayOrigin(),
-                                                  q.CandidateObjectRayDirection(), ai, cur, hq, bb);
+                float3 co = q.CandidateObjectRayOrigin();
+                float3 cd = q.CandidateObjectRayDirection();
+                inst_ray(inst, co, cd);  // a moving instance: the ray at the path's moment (motion blur)
+                BrickHit bh = brick_candidate_cut(inst, q.CandidatePrimitiveIndex(), co, cd, ai, cur, hq, bb);
                 if (bh.t >= 0.0 && bh.t < cur)
                 {
                     best_t = bh.t;
                     best_i = inst;
                     best_b = bb;
+                    best_tri = -1;
                     best = bh;
                     q.CommitProceduralPrimitiveHit(bh.t);
                     if (shadow == 1)
@@ -181,6 +203,13 @@ Hit scene_query(float3 o, float3 d, float t_min, float tmax, int shadow)
             h.kind = 1;
             h.prim = int(q.CommittedPrimitiveIndex());
             h.normal = tri_normal(h.prim);
+        }
+        else if (q.CommittedStatus() == COMMITTED_PROCEDURAL_PRIMITIVE_HIT && best_tri >= 0)
+        {
+            h.t = best_t;
+            h.kind = 1;
+            h.prim = best_tri;
+            h.normal = tri_normal(best_tri);
         }
         else if (q.CommittedStatus() == COMMITTED_PROCEDURAL_PRIMITIVE_HIT && best_b >= 0 && best_t < fh.t)
         {

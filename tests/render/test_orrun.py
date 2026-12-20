@@ -62,8 +62,11 @@ def test_frames_paths_and_settings_checks(engine):
     assert O.frame_path("renders/shot_####.exr", 12) == "renders/shot_0012.exr"
     home = Path.home()
     assert O.output_paths("r/a.exr", 3) == (str(home / "r/a.exr"), str(home / "r/a.png"))  # one frame: as named
-    assert O.output_paths("r/a.exr", 3, many=True, base="/x") == ("/x/r/a_0003.exr", "/x/r/a_0003.png")
-    assert O.output_paths("/abs/b_#.png", 7) == (None, "/abs/b_7.png")
+    base = Path("/x")  # Path joins with the platform's separator (backslashes on Windows)
+    want = (str(base / "r/a_0003.exr"), str(base / "r/a_0003.png"))
+    assert O.output_paths("r/a.exr", 3, many=True, base="/x") == want
+    exr, png = O.output_paths("/abs/b_#.png", 7)
+    assert exr is None and Path(png) == Path("/abs/b_7.png")
     n = len(engine._undo)
     engine.set_render_settings(spp=256)  # nothing changes: no undo step
     assert len(engine._undo) == n
@@ -91,3 +94,75 @@ def test_render_final_writes_frames(engine, tmp_path):
         assert (tmp_path / f"s_{f:02d}.exr").exists() and (tmp_path / f"s_{f:02d}.png").exists()
     with pytest.raises(CommandError, match="before the current frame"):  # never clears the recorded frames
         engine.render_final(frames="1")
+
+
+def test_motion_blur_and_colour_settings(engine):
+    from orrunfx.core.render_commands import RENDER_DISPLAYS, RENDER_VIEWS
+    from orrunrender import ocio
+
+    assert RENDER_VIEWS == ocio.VIEWS and RENDER_DISPLAYS == tuple(ocio.DISPLAYS)
+    s = engine.get_render_settings()
+    assert (s["motion_blur"], s["shutter"], s["view"], s["display"]) == (False, 0.5, "AgX", "sRGB")
+    engine.set_render_settings(motion_blur=True, shutter=1.0, view="ACES 2.0", display="Display P3")
+    for bad in ({"shutter": 0}, {"shutter": 3.0}, {"view": "Filmic"}, {"display": "Rec.2020"}, {"motion_blur": 1}):
+        with pytest.raises(CommandError):
+            engine.set_render_settings(**bad)
+
+
+def test_falling_crate_gets_motion_keys(engine):
+    engine.build()
+    engine.step(3)
+    from orrunfx.core.snapshot import snapshot
+
+    prev = snapshot(engine, full=True)
+    engine.step(1)
+    shot = O.shot_from_engine(engine)
+    engine.step(1)
+    nxt = snapshot(engine, full=True)
+    sc, notes = O.build_motion_scene(shot, 64, 48, 0.5, prev, nxt)
+    crate = _by_name(sc)["crate"]
+    assert sc.shutter == 0.5 and crate.vertices_prev is not None and crate.vertices_next is not None
+    # falling: a frame ago it was higher, a frame on it is lower
+    assert crate.vertices_prev[:, 2].mean() > crate.vertices[:, 2].mean() > crate.vertices_next[:, 2].mean()
+    still, _ = O.build_motion_scene(shot, 64, 48, 0.0, prev, nxt)
+    assert still.shutter == 0.0 and _by_name(still)["crate"].vertices_prev is None
+
+
+def test_render_final_blur_keys_and_sim_frame(engine, tmp_path, monkeypatch):
+    """Every frame of a blurred animation gets the frame before and after (the first too), and the sim ends
+    on the last frame rendered, so that frame can be rendered again."""
+    seen = []
+
+    def build(shot, w, h, shutter, prev, nxt):
+        seen.append((shot.frame, prev is not None, nxt is not None))
+        return O.build_scene(shot, w, h)
+
+    monkeypatch.setattr(O, "build_motion_scene", build)
+    monkeypatch.setattr(O, "render_scene", lambda *a, **k: {"seconds": 0.0, "notes": [], "png": "x.png", "denoised": False})
+    engine.set_render_settings(width=16, height=16, spp=1, denoise=False, motion_blur=True,
+                               output=str(tmp_path / "k_##.png"))
+    engine.render_final(frames="1-3")
+    assert seen == [(1, True, True), (2, True, True), (3, True, True)]
+    assert engine.sim.frame == 3
+    engine.render_final(frames="3")
+    assert seen[-1] == (3, True, True) and engine.sim.frame == 3
+
+
+def test_render_final_with_motion_blur(engine, tmp_path):
+    pytest.importorskip("slangpy")
+    from orrunfx.app.vk.viewport import vulkan_available
+
+    if not vulkan_available():
+        pytest.skip("no Vulkan device (GPU or lavapipe)")
+    engine.set_render_settings(width=40, height=24, spp=2, denoise=False, motion_blur=True, view="ACES 2.0",
+                               output=str(tmp_path / "m_##.png"))
+    out = engine.render_final(frames="3")
+    assert out["frames"] == [3] and (tmp_path / "m_03.png").exists()
+
+
+def test_old_scene_opens_with_blur_off_and_agx():
+    """Format 13 files (before motion blur and colour) open with blur off and AgX on sRGB (format 14)."""
+    e = Engine()
+    e.load_scene(str(Path(__file__).resolve().parents[1] / "data" / "scenes" / "format13-prop-crate.orrun"))
+    rs = e.scene.render
+    assert (rs.motion_blur, rs.shutter, rs.view, rs.display) == (False, 0.5, "AgX", "sRGB")

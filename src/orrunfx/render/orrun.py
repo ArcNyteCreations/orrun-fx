@@ -504,6 +504,75 @@ def build_scene(shot: Shot, width: int, height: int):
     return b.sc, b.notes
 
 
+# -- motion blur ------------------------------------------------------------------------------------------------------
+def _pair(cur: list, other: list, key) -> dict[int, Any]:
+    """Index in ``cur`` -> the item of ``other`` with the same name and shape, in order (names can repeat)."""
+    by: dict[tuple, list] = {}
+    for x in other:
+        by.setdefault(key(x), []).append(x)
+    out = {}
+    for i, x in enumerate(cur):
+        q = by.get(key(x))
+        if q:
+            out[i] = q.pop(0)
+    return out
+
+
+def add_motion(scene, prev, nxt, shutter: float) -> list[str]:
+    """Motion blur (orrunrender.motion): ``scene`` (this frame's render scene) gets ``shutter`` and where each thing is
+    in ``prev`` / ``nxt`` (the previous / next frame's render scenes, or None): meshes with the same name and
+    triangles, field instances by name, posed bodies' sheets, hair by name and curve counts, and the camera.
+    Things whose shape changes between frames (a remeshed liquid surface) stay sharp. Returns notes."""
+    scene.shutter = float(shutter)
+    notes: list[str] = []
+    for side, other in (("prev", prev), ("next", nxt)):
+        if other is None:
+            continue
+        setattr(scene, f"camera_{side}", other.camera)
+        mp = _pair(scene.meshes, other.meshes, lambda m: (m.name, len(m.vertices), len(m.triangles)))
+        for i, m in enumerate(scene.meshes):
+            o = mp.get(i)
+            if o is not None and np.array_equal(o.triangles, m.triangles):
+                setattr(m, f"vertices_{side}", np.asarray(o.vertices, np.float64))
+        fp = _pair(scene.fields, other.fields, lambda f: f.name)
+        for i, f in enumerate(scene.fields):
+            o = fp.get(i)
+            if o is None:
+                continue
+            if getattr(f, "shell", None) is not None and getattr(o, "shell", None) is not None:
+                if o.shell.posed is not None and f.shell.posed is not None and len(o.shell.posed) == len(f.shell.posed):
+                    setattr(f.shell, side, np.asarray(o.shell.posed, np.float64))
+            elif getattr(f, "shell", None) is None:
+                setattr(f, f"matrix_{side}", np.asarray(o.matrix, np.float64))
+        sp = _pair(scene.strands, other.strands, lambda st: (st.name, len(st.points), tuple(st.counts)))
+        for i, st in enumerate(scene.strands):
+            o = sp.get(i)
+            if o is not None:
+                setattr(st, f"points_{side}", np.asarray(o.points, np.float64))
+    stays = [m.name for m in scene.meshes if m.vertices_prev is None and m.vertices_next is None
+             and any(o is not None and m.name in {x.name for x in o.meshes} for o in (prev, nxt))]
+    if stays:
+        notes.append("motion blur: " + ", ".join(sorted(set(stays))[:4]) + " changed shape between frames, drawn sharp")
+    return notes
+
+
+def build_motion_scene(shot: Shot, width: int, height: int, shutter: float, prev_snap=None, next_snap=None):
+    """``build_scene`` with motion blur: the previous and next frame's snapshots (None: that side holds still) give
+    each thing's motion over a centred shutter of ``shutter`` frames. Returns (scene, notes)."""
+    scene, notes = build_scene(shot, width, height)
+    if shutter <= 0.0 or (prev_snap is None and next_snap is None):
+        return scene, notes
+    sides = []
+    for snap, df in ((prev_snap, -1), (next_snap, 1)):
+        if snap is None:
+            sides.append(None)
+            continue
+        other = replace(shot, snap=snap, frame=shot.frame + df, gas_vdb=None, gas_grids=None,
+                                    gas_volume=None)
+        sides.append(build_scene(other, width, height)[0])
+    return scene, notes + add_motion(scene, sides[0], sides[1], shutter)
+
+
 def has_content(scene) -> bool:
     return bool(scene.fields or scene.meshes or scene.volumes or scene.strands)
 
@@ -511,7 +580,8 @@ def has_content(scene) -> bool:
 # -- rendering ------------------------------------------------------------------------------------------------------
 @dataclass
 class Settings:
-    """Render settings (``scene.render``, format 12): resolution, samples, denoise, colour mode, bounces, seed."""
+    """Render settings (``scene.render``, format 12; 14 adds motion blur and colour): resolution, samples, denoise,
+    colour mode, bounces, seed, motion blur (shutter in frames, centred), OCIO view and display."""
 
     width: int = 1920
     height: int = 1080
@@ -520,6 +590,10 @@ class Settings:
     spectral: bool = False  # hero-wavelength spectral (the skin reference) instead of RGB
     max_bounces: int = 8
     seed: int = 0
+    motion_blur: bool = False
+    shutter: float = 0.5  # open time as a fraction of a frame, centred on it (Blender's default)
+    view: str = "AgX"  # orrunrender.ocio.VIEWS
+    display: str = "sRGB"  # orrunrender.ocio.DISPLAYS
 
     @staticmethod
     def of(d) -> Settings:
@@ -531,10 +605,11 @@ class Settings:
 
 
 def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: str | Path | None = None,
-                 exposure: float = 0.0, view: str = "agx", device=None, progress=None, cancelled=None) -> dict:
+                 exposure: float = 0.0, view: str | None = None, device=None, progress=None, cancelled=None,
+                 display: str | None = None) -> dict:
     """Render ``scene`` in film mode, once: the multilayer EXR (Blender pass names: Combined, light passes and light
-    groups, Depth, Normal, Albedo, Cryptomatte) to ``exr`` and the display picture (AgX and the Look's exposure) to
-    ``png``. With ``settings.denoise`` and Open Image Denoise installed, Combined and the picture are denoised (as
+    groups, Depth, Normal, Albedo, Cryptomatte) to ``exr`` and the display picture (the Look's OCIO view, display and
+    exposure: orrunrender.ocio) to ``png``. With ``settings.denoise`` and Open Image Denoise installed, Combined and the picture are denoised (as
     Blender's) and the EXR keeps the raw one as "Noisy Image". ``progress(done, spp)`` is called between chunks;
     ``cancelled()`` True stops the render (raises ``Cancelled``). Returns {exr, png, seconds, spp, denoised, notes}."""
     import time
@@ -543,6 +618,8 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
 
     notes: list[str] = []
     t0 = time.perf_counter()
+    view = settings.view if view is None else view  # the scene's colour management (format 14)
+    display = settings.display if display is None else display
     scene.max_bounces = int(settings.max_bounces)
     spectral = bool(settings.spectral)
     layers_wanted = exr is not None and not spectral
@@ -586,7 +663,7 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
             write_blender_exr(str(exr), layers)
             out["exr"] = str(exr)
         if png is not None:
-            _write_png(png, img, exposure, view)
+            _write_png(png, img, exposure, view, display)
             out["png"] = str(png)
         out["image"] = img
     finally:
@@ -599,12 +676,12 @@ class Cancelled(RuntimeError):
     pass
 
 
-def _write_png(path, img, exposure: float, view: str) -> None:
+def _write_png(path, img, exposure: float, view: str, display: str = "sRGB") -> None:
     from orrunrender.display import to_display8
     from orrunrender.metrics import write_png  # no Pillow: the installed app doesn't ship it
 
     Path(path).parent.mkdir(parents=True, exist_ok=True)
-    img8 = np.ascontiguousarray(to_display8(np.asarray(img, np.float64), view, float(exposure))[..., :3])
+    img8 = np.ascontiguousarray(to_display8(np.asarray(img, np.float64), view, float(exposure), display)[..., :3])
     write_png(str(path), img8)
 
 
@@ -702,7 +779,8 @@ def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_
 
 
 # -- the render worker process ----------------------------------------------------------------------------------------
-def write_job(path, scene, settings: Settings, exr=None, png=None, exposure: float = 0.0, view: str = "agx") -> Path:
+def write_job(path, scene, settings: Settings, exr=None, png=None, exposure: float = 0.0, view: str | None = None,
+              display: str | None = None) -> Path:
     """A render job for :func:`worker_main` (the app's ``--render`` process): the scene and where it goes."""
     import pickle
 
@@ -710,8 +788,8 @@ def write_job(path, scene, settings: Settings, exr=None, png=None, exposure: flo
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "wb") as fh:
         pickle.dump({"scene": scene, "settings": settings, "exr": None if exr is None else str(exr),
-                     "png": None if png is None else str(png), "exposure": float(exposure), "view": view}, fh,
-                    protocol=pickle.HIGHEST_PROTOCOL)
+                     "png": None if png is None else str(png), "exposure": float(exposure), "view": view,
+                     "display": display}, fh, protocol=pickle.HIGHEST_PROTOCOL)
     return path
 
 
@@ -733,7 +811,8 @@ def worker_main(argv: list[str]) -> int:
                 job = pickle.load(fh)  # noqa: S301 - our own job file, written by write_job in the parent
             res = render_scene(job["scene"], Settings.of(job["settings"]), job["exr"], job["png"], job["exposure"],
                                job["view"], progress=lambda d, n, i=i: print(f"RENDER_PROGRESS {i} {d} {n}",
-                                                                              flush=True))
+                                                                              flush=True),
+                               display=job.get("display"))
             res.pop("image", None)
             print("RENDER_DONE " + json.dumps({"job": i, **res}), flush=True)
         except Exception as e:  # noqa: BLE001 - reported to the app; the next job still runs

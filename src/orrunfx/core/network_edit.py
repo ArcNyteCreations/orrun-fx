@@ -394,7 +394,9 @@ def set_box(g: G.Graph, box: str | None, title: str | None, nodes: list | None, 
     cur = dict(boxes[i]) if i is not None else {"id": _fresh({b["id"] for b in boxes}, "box1"), "title": "",
                                                 "nodes": [], "colour": "none", "folded": False}
     if nodes is not None:
-        missing = [k for k in nodes if k not in g.nodes]
+        if not isinstance(nodes, (list, tuple)):
+            raise G.GraphError("nodes: a list of node names")
+        missing = [k for k in nodes if not isinstance(k, str) or k not in g.nodes]
         if missing:
             raise G.GraphError(f"no node {missing[0]!r}")
         cur["nodes"] = list(dict.fromkeys(nodes))

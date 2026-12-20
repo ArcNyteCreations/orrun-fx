@@ -52,7 +52,8 @@ class RenderSettings:
     """Final renders (Render Image / Render Animation, MCP ``render_final``; docs/RENDERING.md): resolution, samples
     a pixel, Open Image Denoise, RGB or spectral, bounces, the output path (``#`` = frame number, Blender style; an
     ``.exr`` gets the multilayer passes and a ``.png`` the display picture beside it) and the camera (None: the
-    viewport's view in the app, a framing view headless). Never part of the simulation (format 12)."""
+    viewport's view in the app, a framing view headless), motion blur and the OCIO view and display (format 14). Never
+    part of the simulation (format 12)."""
 
     width: int = 1920
     height: int = 1080
@@ -63,6 +64,11 @@ class RenderSettings:
     seed: int = 0
     output: str = "renders/shot_####.exr"
     camera: dict | None = None  # {"eye": [x, y, z], "target": [x, y, z], "fov": vertical degrees}
+    # format 14: motion blur (open time in frames, centred on the frame) and colour management (OCIO view, display)
+    motion_blur: bool = False
+    shutter: float = 0.5
+    view: str = "AgX"
+    display: str = "sRGB"
 
 
 @dataclass
@@ -698,7 +704,7 @@ class GasSource:
     solver: str = "gas"
 
 
-MPM_MATERIALS = ("sand", "snow", "mud", "jelly")
+MPM_MATERIALS = ("sand", "powder_snow", "packed_snow", "mud", "jelly", "snow")  # snow: the first (2013) snow
 MPM_SHAPES = ("box", "sphere")
 
 
@@ -720,11 +726,12 @@ class MpmDomain:
 
 @dataclass
 class MpmBody:
-    """A body of sand, snow, mud or jelly (MPM Lite, docs/MPM.md) filling a box or the ball inside it. The
+    """A body of sand, snow (powder_snow, packed_snow; "snow" is the first, Stomakhin 2013), mud or jelly (MPM
+    Lite, docs/MPM.md) filling a box or the ball inside it. The
     material's preset gives every value; one set here (not 0) overrides it: ``density`` [kg/m^3],
     ``stiffness`` (Young's modulus) [Pa], ``poisson``, ``friction_angle`` (sand) [degrees], ``yield_stress``
     (mud: shear yield stress) [Pa], ``viscosity`` (mud past yield) [Pa s^n], ``flow_index`` (mud: 1 Bingham,
-    < 1 thins as it flows), ``hardening`` (snow: how much stiffer packed snow gets). ``seed`` jitters the
+    < 1 thins as it flows), ``hardening`` (snow: how fast it hardens as it packs). ``seed`` jitters the
     particles' places so the grains do not line up."""
 
     name: str

@@ -64,6 +64,16 @@ def blackbody_table() -> np.ndarray:
 gas_grids = volume_grids  # the snapshot's gas volume as orrunrender.volume grids (render/orrun.py)
 
 
+def render_colour(viewport, look) -> tuple[str, str]:
+    """The (view, display) Rendered shows: the scene's Render Settings colour, so the preview looks as the final
+    will; the Look's view when the window has no scene."""
+    win = viewport.window() if callable(getattr(viewport, "window", None)) else None
+    rs = getattr(getattr(getattr(win, "engine", None), "scene", None), "render", None)
+    if rs is not None:
+        return str(getattr(rs, "view", "AgX")), str(getattr(rs, "display", "sRGB"))
+    return str(getattr(look, "view", "AgX")), "sRGB"
+
+
 def build_scene(lives, look, colour, camera, width: int, height: int, gas: dict | None = None):
     """An orrunrender Scene of the traced fields ``lives`` (gl_field.LiveField) in ``colour`` (sRGB), lit by
     ``look``'s sun and world, with the simulated ``gas`` (the snapshot's gas volume) as a pyro volume: the film
@@ -369,6 +379,7 @@ class RenderedView:
         self._stale = False
         self.film_notes: list[str] = []
         self.status: str | None = None  # the line over the view while a scene is prepared, or why Rendered stopped
+        self._colour = self._want_colour = ("AgX", "sRGB")  # (view, display) the renderer runs in / should run in
         self.failed = None  # the key whose scene could not start (no retry until the shot changes or a new click)
         self._prep: dict | None = None  # the scene job in flight: {"job", "key", "t0"}
         self._ready: tuple | None = None  # (key, scene, notes, shortfall, exposure): a prepared scene for the GPU
@@ -490,6 +501,8 @@ class RenderedView:
         there is nothing to draw yet (no traced field, a scene still being prepared, or one that couldn't start:
         ``status`` says which). ``sync``: build a changed scene now (pictures)."""
         sync = sync or self.results is None
+        look = viewport.render_look() if hasattr(viewport, "render_look") else None
+        colour = self._want_colour = render_colour(viewport, look)  # (view, display); _adopt starts the renderer in it
         spec = self.scene_spec(viewport, width, height)
         if spec is None:
             self.drop()
@@ -509,6 +522,9 @@ class RenderedView:
                 self._start(key, make, settle, width, height, exposure)
         if self.sv is None:
             return None
+        if colour != self._colour:  # Render Settings colour changed: only the display pass
+            self.sv.set_view(colour[0], exposure, colour[1])
+            self._colour = colour
         self.sv.set_camera(scene_camera(viewport.camera, width, height))
         self.info = self.sv.encode(enc)
         return self.sv.image_texture
@@ -583,11 +599,12 @@ class RenderedView:
         try:
             film = {"command": film_command()} if whole else False
             self.sv = SlangViewport(sc, device=self.dev, warm=4, exposure=exposure,
-                                    renderer_kw=kw, film_preview=film, wait=False)
+                                    view=self._want_colour[0], display=self._want_colour[1], renderer_kw=kw, film_preview=film, wait=False)
         except Exception as e:  # noqa: BLE001 - out of GPU memory, a lost device: say so, don't crash
             self._fail(key, f"Rendered could not start the renderer: {type(e).__name__}: {e}")
             return
         self.key = key
+        self._colour = self._want_colour
         self.failed = None
         self.status = None
         self.notes = notes

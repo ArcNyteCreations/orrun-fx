@@ -10,6 +10,25 @@
 
 import res;
 
+
+// a piece's ends where they are at the path's moment (motion blur: g_st_ta w = the piece's keys' row + 1 in g_st_mo,
+// KEYS x (a, b) rows a piece; the radius stays)
+float4 st_end(int i, int e)
+{
+    float4 v = e == 0 ? R.g_st_a[i] : R.g_st_b[i];
+    float m = R.g_st_ta[i].w;
+    if (m > 0.0)
+    {
+        int row = (int(m) - 1) * 2 * MO_KEYS;
+        float x = clamp(g_time, 0.0, 1.0) * float(MO_KEYS - 1);
+        int k = min(int(x), MO_KEYS - 2);
+        v.xyz = lerp(R.g_st_mo[row + 2 * k + e].xyz, R.g_st_mo[row + 2 * (k + 1) + e].xyz, x - float(k));
+    }
+    return v;
+}
+float4 st_a(int i) { return st_end(i, 0); }
+float4 st_b(int i) { return st_end(i, 1); }
+
 static const float INSIDE_SLACK = 1.0e-3;
 
 float wsign(float x) { return x < 0.0 ? -1.0 : 1.0; }  // Warp's sign: 1 at 0 (Slang's sign gives 0)
@@ -102,16 +121,16 @@ float4 round_cone_hit(float3 o, float3 d, float3 pa, float3 pb, float ra, float 
 
 float4 piece_hit(int i, float3 o, float3 d)
 {
-    float4 a = R.g_st_a[i];
-    float4 b = R.g_st_b[i];
+    float4 a = st_a(i);
+    float4 b = st_b(i);
     return round_cone_hit(o, d, a.xyz, b.xyz, a.w, b.w);
 }
 
 // Is x inside (or on) piece seg? Rays that leave a strand skip hits there.
 bool piece_inside(int seg, float3 x)
 {
-    float4 a = R.g_st_a[seg];
-    float4 b = R.g_st_b[seg];
+    float4 a = st_a(seg);
+    float4 b = st_b(seg);
     return round_cone_sdf(x, a.xyz, b.xyz, a.w, b.w) < INSIDE_SLACK * max(a.w, b.w);
 }
 
@@ -160,8 +179,8 @@ StrandHit strand_trace(float3 o, float3 d, float tmax, int skip_seg)
     }
     if (sh.seg >= 0)
     {
-        float4 a = R.g_st_a[sh.seg];
-        float4 b = R.g_st_b[sh.seg];
+        float4 a = st_a(sh.seg);
+        float4 b = st_b(sh.seg);
         float3 ba = b.xyz - a.xyz;
         float s = clamp(dot(o + sh.t * d - a.xyz, ba) / max(dot(ba, ba), 1.0e-30), 0.0, 1.0);
         float3 t = (1.0 - s) * R.g_st_ta[sh.seg].xyz + s * R.g_st_tb[sh.seg].xyz;

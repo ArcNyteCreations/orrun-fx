@@ -11,6 +11,7 @@ brick page table of docs/BRICK_LAYOUT.md, built by ``orrunfx.unified.layout.buil
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import os
 import sys
@@ -139,13 +140,36 @@ def tlas_instance(m, k: int, lvl: int, blas, mask: int) -> dict:
             "flags": spy.AccelerationStructureInstanceFlags.none, "acceleration_structure": blas.handle}
 
 
-def strand_arrays(strands_list) -> tuple[dict, np.ndarray, np.ndarray, int]:
+def strand_arrays(strands_list, shutter: float = 0.0) -> tuple[dict, np.ndarray, np.ndarray, int]:
     """FR8: the scene's strands as round-cone pieces (strands.tessellate, as StrandUpload): the shader arrays,
-    the pieces' boxes (lo, hi) and the piece count (0: one dummy piece, never traced)."""
+    the pieces' boxes (lo, hi) and the piece count (0: one dummy piece, never traced). ``shutter`` > 0: strands
+    with ``points_prev`` / ``points_next`` get their pieces' ends at the shutter's keys (g_st_mo; g_st_ta w = the
+    piece's row + 1) and boxes swept over them (motion blur, film mode)."""
     from orrunrender import hair as H
+    from orrunrender import motion as M
     from orrunrender import strands as S
 
     parts = [S.tessellate(st) for st in strands_list]
+    mo_rows, mo_flag, mo_lo, mo_hi = [], [], [], []
+    for st, pc in zip(strands_list, parts):
+        flag = np.zeros(len(pc.pa))
+        pv, nx = getattr(st, "points_prev", None), getattr(st, "points_next", None)
+        keys = M.vertex_keys(st.points, pv, nx, shutter)
+        if keys is not None:
+            k = S.span_pieces(st)
+            kp = [S.tessellate(dataclasses.replace(st, points=keys[j], points_prev=None, points_next=None), k=k)
+                  for j in range(M.KEYS)]
+            row = sum(len(r) for r in mo_rows) // (2 * M.KEYS)
+            ends = np.stack([np.stack([p.pa, p.pb], 1) for p in kp], 1)  # (pieces, KEYS, 2, 3)
+            mo_rows.append(np.pad(ends, ((0, 0), (0, 0), (0, 0), (0, 1))).reshape(-1, 4))
+            flag = row + 1 + np.arange(len(pc.pa))
+            r = np.maximum(pc.ra, pc.rb)[:, None]
+            mo_lo.append(ends.reshape(len(pc.pa), -1, 3).min(1) - r)
+            mo_hi.append(ends.reshape(len(pc.pa), -1, 3).max(1) + r)
+        else:
+            mo_lo.append(None)
+            mo_hi.append(None)
+        mo_flag.append(flag)
     n = sum(len(p) for p in parts)
     f4 = np.float32
     if n:
@@ -167,9 +191,11 @@ def strand_arrays(strands_list) -> tuple[dict, np.ndarray, np.ndarray, int]:
 
     sig = H.sigma_rgb(hair)
     pig = H.pigments(hair)
+    flags = np.concatenate(mo_flag) if n else np.zeros(1)
     arrays = {
         "g_st_a": v4(cat["pa"], cat["ra"]), "g_st_b": v4(cat["pb"], cat["rb"]),
-        "g_st_ta": v4(cat["ta"], 0.0), "g_st_tb": v4(cat["tb"], 0.0),
+        "g_st_ta": v4(cat["ta"], flags), "g_st_tb": v4(cat["tb"], 0.0),
+        "g_st_mo": (np.ascontiguousarray(np.concatenate(mo_rows), f4) if mo_rows else np.zeros((1, 4), f4)),
         "g_st_curve": curve.astype(np.int32),
         "g_st_hair": np.column_stack([sig, hair[:, 2]]).astype(f4),
         "g_st_hair2": np.column_stack([pig, hair[:, 4], np.zeros(len(hair))]).astype(f4),
@@ -177,6 +203,13 @@ def strand_arrays(strands_list) -> tuple[dict, np.ndarray, np.ndarray, int]:
     }
     lo = np.minimum(cat["pa"] - cat["ra"][:, None], cat["pb"] - cat["rb"][:, None])
     hi = np.maximum(cat["pa"] + cat["ra"][:, None], cat["pb"] + cat["rb"][:, None])
+    if mo_rows:  # moving pieces: their boxes over every key
+        off = 0
+        for pc, a_lo, a_hi in zip(parts, mo_lo, mo_hi):
+            if a_lo is not None:
+                lo[off:off + len(pc.pa)] = np.minimum(lo[off:off + len(pc.pa)], a_lo)
+                hi[off:off + len(pc.pa)] = np.maximum(hi[off:off + len(pc.pa)], a_hi)
+            off += len(pc.pa)
     return arrays, lo, hi, n
 
 
@@ -455,6 +488,7 @@ class SlangRenderer:
             "g_lv_base": lv_base.ravel(),
             "g_inst_box": inst_box,
             "g_inst": insts if len(insts) else np.zeros(1, INST_DT),
+            "g_inst_mo": np.zeros((5, 4), np.float32),  # motion blur keys (film mode: FilmRenderer._motion)
             "g_apron": cat(apr_all, np.float16, [0]).ravel(),
             "g_blo": cat(lo_all, np.float32, np.zeros((1, 4))),
             "g_nb": cat(nb_all, np.int32, [-1]).ravel(),
@@ -505,7 +539,8 @@ class SlangRenderer:
         arrays.update(g_mat_albedo=alb, g_mat_pidx=pidx, g_pmats=pm, g_ptab=tab.astype(np.float32),
                       g_sobol=np.asarray(SOBOL_DIRECTIONS, np.uint32), **tints)
         self.stores = stores
-        st_arr, st_lo, st_hi, self.n_pieces = strand_arrays(list(getattr(scene, "strands", [])))
+        st_arr, st_lo, st_hi, self.n_pieces = strand_arrays(list(getattr(scene, "strands", [])),
+                                                             self._strand_shutter(scene))
         arrays.update(st_arr)
         arrays.update(self._shell_arrays(scene))
         self._extra(scene, arrays, stores)
@@ -541,7 +576,7 @@ class SlangRenderer:
                       "g_ao": 1 if field_ao else 0,
                       "g_filt": G.FILTERS[field_filter or G.FILTER],
                       "g_mm_unit": 1.0e-3 / float(getattr(scene, "unit_scale", 1.0)), "g_px_angle": 0.0,
-                      "g_n_hero": 0, "g_n_inst": len(scene.fields), "g_use_passes": 0, "g_use_guides": 0,
+                      "g_n_hero": 0, "g_n_inst": len(scene.fields), "g_mo_inst": -1, "g_use_passes": 0, "g_use_guides": 0,
                       "g_thin": int(any(_thin(scene.materials[me.material]) for me in scene.meshes))}  # glass panes
         self.flags.update(getattr(self, "_flags", {}))
         self.accum = dev.create_buffer(usage=BUF, element_count=self.width * self.height, struct_size=16)
@@ -589,6 +624,10 @@ class SlangRenderer:
 
     def __exit__(self, *exc) -> None:
         self.close()
+
+    def _strand_shutter(self, scene) -> float:
+        """Motion blur of strands: film mode only (FilmRenderer)."""
+        return 0.0
 
     def _check(self, scene) -> None:
         """Refuse what this core can't render (FilmRenderer takes full scenes)."""
@@ -769,7 +808,8 @@ class SlangRenderer:
         return {"g_inst_shell": ish, "g_sh_tet0": np.asarray(t0 or [0], np.int32),
                 "g_tet_v": np.concatenate(tv).astype(np.int32) if tv else np.zeros((1, 4), np.int32),
                 "g_tet_m": self._tet_m, "g_sv_x": self._sv["x"], "g_sv_a": self._sv_a,
-                "g_sv_prev": self._sv["prev"], "g_sv_next": self._sv["next"]}
+                "g_sv_prev": self._sv["prev"], "g_sv_next": self._sv["next"],
+                "g_sv_mo": np.zeros((1, 4), np.float32), "g_sv_rest": np.zeros((1, 4), np.float32)}
 
     def _pose_rows(self, k: int, ps: np.ndarray, prev=None, next=None) -> None:
         sh = self.shells[k]

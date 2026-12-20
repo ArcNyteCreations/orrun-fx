@@ -36,7 +36,8 @@ Every `.orrun` file starts with its format:
 | 11 | `gas_domains[].engine`: `simkit` (Slang on Vulkan, the default) or `warp`. Older files get `warp`, the engine they were made with, until their Gas Domain node is upgraded to version 3 ([PYRO.md](PYRO.md)) |
 | 12 | `render`: final render settings (`width`, `height`, `spp`, `denoise`, `spectral`, `max_bounces`, `seed`, `output`, `camera`; [RENDERING.md](RENDERING.md)). Never part of the simulation. Older files get the defaults |
 | 13 | `compose` (layers, references, payloads; the file then holds only its own opinions) and `bricks[].frames` (a store per frame); [COMPOSITION.md](COMPOSITION.md). Older files have neither: each is one flat layer |
-| 14 | `liquid_bodies`: water for the FLIP liquid solver (Water and Liquid Solver nodes, [LIQUID.md](LIQUID.md)); no domain box. Older files have none (their SPH `fluids` stay as they were) |
+| 14 | `render.motion_blur`, `render.shutter` (open time in frames, centred on the frame), `render.view` (AgX, Standard, ACES 2.0, Raw) and `render.display` (sRGB, Display P3): motion blur and OpenColorIO colour for final renders and the Rendered view ([RENDERING.md](RENDERING.md)). Older files get motion blur off and AgX on sRGB, the look they had |
+| 15 | `liquid_bodies`: water for the FLIP liquid solver (Water and Liquid Solver nodes, [LIQUID.md](LIQUID.md)); no domain box. Older files have none (their SPH `fluids` stay as they were) |
 
 ## Node versions
 
@@ -58,3 +59,6 @@ version's code even after a newer one ships, so an old shot looks the same when 
   socket, or a new parameter missing from `ADDED_PARAMS` fails. After adding a type, a version or an
   `ADDED_PARAMS` entry, record it with `ORRUNFX_UPDATE_NODE_CONTRACT=1 pytest tests/core/test_node_contract.py`
   (it writes new entries only; a changed shipped entry still fails).
+- Node version changes that are not format steps: **MPM Body 2** (Dec 2026) offers `powder_snow` and
+  `packed_snow` (cohesive Cam-Clay, docs/MPM.md "Snow") in place of `snow`. Version 1 keeps cooking Stomakhin's
+  snow; upgrading turns `snow` into `packed_snow` and resets Hardening to the preset (its meaning changed).

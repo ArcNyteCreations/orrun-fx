@@ -13,7 +13,37 @@ float3 tri_v(int t, int k)
 {
     int4 tr = R.g_tris[t];
     int i = k == 0 ? tr.x : (k == 1 ? tr.y : tr.z);
-    return R.g_verts[i].xyz;
+    float4 v = R.g_verts[i];
+    if (v.w > 0.0)  // motion blur: a moving vertex, between its keys at the path's moment (motion.vertex_keys)
+    {
+        int row = (int(v.w) - 1) * MO_KEYS;
+        float x = clamp(g_time, 0.0, 1.0) * float(MO_KEYS - 1);
+        int k0 = min(int(x), MO_KEYS - 2);
+        return lerp(R.g_verts_mo[row + k0].xyz, R.g_verts_mo[row + k0 + 1].xyz, x - float(k0));
+    }
+    return v.xyz;
+}
+
+// motion blur: where the ray meets triangle t (its vertices at the path's moment; either side), or -1
+float tri_hit(int t, float3 o, float3 d)
+{
+    float3 a = tri_v(t, 0);
+    float3 e1 = tri_v(t, 1) - a;
+    float3 e2 = tri_v(t, 2) - a;
+    float3 pv = cross(d, e2);
+    float det = dot(e1, pv);
+    float r = -1.0;
+    if (abs(det) > 1.0e-20)
+    {
+        float inv = 1.0 / det;
+        float3 tv = o - a;
+        float u = dot(tv, pv) * inv;
+        float3 qv = cross(tv, e1);
+        float v = dot(d, qv) * inv;
+        float tt = dot(e2, qv) * inv;
+        if (u >= 0.0 && v >= 0.0 && u + v <= 1.0) r = tt;
+    }
+    return r;
 }
 
 // wp.mesh_query_ray's normal: the unit cross of the triangle's edges (winding side, not turned to the ray)
