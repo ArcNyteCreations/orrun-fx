@@ -63,19 +63,11 @@ def test_quiet_frame_at_rest(stage):
 
 
 def test_rail_has_ten_verbs_in_fixed_order_and_tells_the_truth(stage):
+    # bible v3 (Stage with benches): twelve verbs in five groups; Terrain and Layout join WORLD
     names = list(stage.stage.verb_buttons)
-    assert names == [
-        "Model",
-        "Sculpt",
-        "Dress",
-        "Groom",
-        "Rig",
-        "Animate",
-        "Simulate",
-        "Paint",
-        "Light",
-        "Render",
-    ]
+    assert names == ["Model", "Sculpt", "Paint", "Dress", "Groom", "Rig", "Animate", "Simulate", "Terrain", "Layout",
+                     "Light", "Render"]
+    assert [v.group for v in VERBS] == ["BUILD"] * 3 + ["CHARACTER"] * 3 + ["MOTION"] * 2 + ["WORLD"] * 2 + ["SHOT"] * 2
     assert [v.name for v in VERBS] == names
     for v in VERBS:
         b = stage.stage.verb_buttons[v.name]
@@ -106,10 +98,10 @@ def test_verb_acts_on_press_and_opens_its_tools(stage, app):
     QTest.qWait(300)
     assert w.workspace == "Cloth" and w.stage.drawers["Pattern"].is_open
     assert w.stage.drawers["Pattern"].body.isAncestorOf(w.pattern)
-    QTest.mousePress(w.stage.verb_buttons["Sculpt"], Qt.LeftButton)  # not ready: says so, changes nothing
+    QTest.mousePress(w.stage.verb_buttons["Light"], Qt.LeftButton)  # not ready: says so, changes nothing
     assert w.workspace == "Cloth" and w.stage.hint.isVisible()
     assert "not ready" in w.stage.hint_label.text()
-    assert not w.stage.verb_buttons["Sculpt"].isChecked()
+    assert not w.stage.verb_buttons["Light"].isChecked()
 
 
 def test_add_button_and_messages_in_stage(stage, app):
@@ -272,10 +264,10 @@ def test_round3_fixes(stage, app):
     soon = [n for n, b in st.verb_buttons.items() if not b.ready]
     assert soon and all(not st.verb_buttons[n].isVisible() for n in soon), "unbuilt verbs fold away at rest"
     assert st.more_btn.isVisible() and st.word(st.more_btn) == f"{len(soon)} more"
+    st.more_btn.click()  # they come back in the open rail group (Paint in BUILD)
+    assert st.verb_buttons["Paint"].isVisible() and st.word(st.more_btn) == "fewer"
     st.more_btn.click()
-    assert all(st.verb_buttons[n].isVisible() for n in soon) and st.word(st.more_btn) == "fewer"
-    st.more_btn.click()
-    assert not st.verb_buttons["Sculpt"].isVisible()
+    assert not st.verb_buttons["Paint"].isVisible()
     st.animate = False
     w.toggle_drawer("Graph", True)
     st.drawers["Graph"].close_btn.click()
@@ -381,7 +373,7 @@ def test_folded_soon_verbs_are_named(stage, app):
     stage.resize(1920, 1080)
     QApplication.processEvents()
     chrome = stage.stage
-    assert chrome.more_btn.toolTip().count(",") >= 3
+    assert chrome.more_btn.toolTip().count(",") >= 1
     soon = [n for n, b in chrome.verb_buttons.items() if not b.ready]
     assert soon and all(n in chrome.soon_label.text() for n in soon)
     assert not chrome.soon_label.isHidden()

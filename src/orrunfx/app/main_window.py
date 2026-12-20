@@ -3818,7 +3818,7 @@ class MainWindow(QMainWindow):
             self.ws_menu_btn.setText(name)
         saved = self._workspace_states.get(name)
         if stage:  # the workspace's verb opens its drawers; its own panels (no drawer) open beside the shot
-            verb = next((v for v in STAGE_VERBS if v.workspace == name), None)
+            verb = self._verb_for(name)
             self.stage_open = self._switch_bench(verb)  # the verb's bench: its pinned frame and its drawers
             self._stage_panels(name)
         elif saved is None or not self.restoreState(saved, LAYOUT_VERSION):
@@ -7284,7 +7284,7 @@ class MainWindow(QMainWindow):
         self.stage.set_drawers(shown)
         self._stage_edit_sync()  # at 1366 the edit box gives way to an open Lens
         self.stage.animate = True
-        verb = next((v.name for v in STAGE_VERBS if v.workspace == self.workspace), None)
+        verb = getattr(self._verb_for(self.workspace), "name", None)
         self.stage.set_verb(verb)
         # short verb lines, never sentences in the chrome (glass-look judges, 2026-12-15)
         self.stage.set_note("Render preview · film look · Render settings are not ready yet"
@@ -7302,8 +7302,20 @@ class MainWindow(QMainWindow):
         before = set(self.stage_open)
         keep_lens = "Lens" in self.stage_open
         shading = self.viewport.shading
-        if verb.workspace != self.workspace:
-            self.set_workspace(verb.workspace)
+        was = next((v for v in STAGE_VERBS if v.name == getattr(self, "_bench_verb", None)), None)
+        self._next_verb = name  # several verbs share a workspace (Model, Sculpt, Rig, Terrain, Layout)
+        try:
+            if verb.workspace != self.workspace:
+                self.set_workspace(verb.workspace)
+        finally:
+            self._next_verb = None
+        # the verb's object mode (Sculpt, Rig); leaving one of those verbs goes back to Object mode
+        em = getattr(self, "edit_mode", None)
+        if em is not None:
+            if verb.mode and em.mode != verb.mode:
+                em.set_mode(verb.mode)
+            elif not verb.mode and was is not None and was.mode and em.mode == was.mode:
+                em.set_mode("object")
         # a verb opens its bench (its pinned frame, or its tools as floating drawers); the Lens follows the
         # selection, not the verb, so a floating Lens stays as it was
         del keep_lens
@@ -7322,6 +7334,15 @@ class MainWindow(QMainWindow):
             self.notice(f"{name}: " + " · ".join(said), 5000)
 
     # -- benches (Stage with benches, bible v3): each verb remembers its pinned frame -----------------------
+    def _verb_for(self, workspace: str):
+        """The verb showing a workspace: the one being opened, else the lit one if it shows this workspace, else
+        the first verb that does (several verbs share the Layout workspace)."""
+        for name in (getattr(self, "_next_verb", None), getattr(self, "_bench_verb", None)):
+            v = next((v for v in STAGE_VERBS if v.name == name), None)
+            if v is not None and v.workspace == workspace:
+                return v
+        return next((v for v in STAGE_VERBS if v.workspace == workspace), None)
+
     def _bench_for(self, verb: str):
         from .stage.bench import Bench, default_bench
 

@@ -45,25 +45,38 @@ class Verb:
     )  # the workspace it opens today; None = not built yet (the rail says so, honestly)
     tip: str
     drawers: tuple[str, ...] = ()  # the drawers the verb opens: its tools, docked at the edges
+    group: str = "BUILD"  # the rail group it sits in (bible v3: BUILD, CHARACTER, MOTION, WORLD, SHOT)
+    mode: str | None = None  # the object mode it puts the view in (Sculpt, Rig); None leaves Object mode
 
 
-# The ten verbs in their fixed order (design system, "Layout frame"). A verb whose tools are not built yet
-# stays on the rail, disabled, with a one-line reason: the lit verb is always true.
+# The verbs in their fixed order, in five rail groups (bible v3, "Rail"). A verb whose tools are not built yet
+# stays on the rail with a one-line reason: the lit verb is always true. Several verbs share a workspace and differ
+# by their mode and their bench (stage/bench.py).
 VERBS: tuple[Verb, ...] = (
     Verb("Model", "Layout", "Build the scene: Add puts objects in; select one to see its settings (Lens)"),
-    Verb("Sculpt", None, "Sculpt is not ready yet: it is being built"),
-    Verb("Dress", "Cloth", "The pattern window: draw panels, sew seams, pick fabrics", ("Pattern",)),
-    Verb("Groom", "Groom", "Groom hair and fur: brushes on the shelf, drag on the skin. Shift smooths, Ctrl inverts"),
-    Verb("Rig", None, "Rig is not ready yet: it is being built"),
+    Verb("Sculpt", "Layout", "Sculpt mode: brushes on any field, tissues on a Character Body  (F radius, Shift+F "
+                             "strength, Ctrl inverts, Shift smooths)", mode="sculpt"),
+    Verb("Paint", None, "Paint is not ready yet: painting on fields works from code mode; its brushes are being built"),
+    Verb("Dress", "Cloth", "The pattern window: draw panels, sew seams, pick fabrics", ("Pattern",), "CHARACTER"),
+    Verb("Groom", "Groom", "Groom hair and fur: brushes on the shelf, drag on the skin. Shift smooths, Ctrl inverts",
+         group="CHARACTER"),
+    Verb("Rig", "Layout", "Rig mode: hinges, pistons and gears on the parts; drag to pose, I to key, P for physical",
+         group="CHARACTER", mode="rig"),
     Verb("Animate", "Animate", "Pose characters on the body and edit their keys in the Dope Sheet (Timeline)",
-         ("Timeline",)),
+         ("Timeline",), "MOTION"),
     Verb("Simulate", "FX", "Solvers and the node network (Graph); a selected node's settings show in the Lens",
-         ("Graph",)),
-    Verb("Paint", None, "Paint is not ready yet: it is being built"),
-    Verb("Light", None, "Light is not ready yet: it is being built"),
+         ("Graph",), "MOTION"),
+    Verb("Terrain", "Layout", "The terrain bench: a big shot, the map card and the terrain Graph with its build "
+                              "settings. The terrain generator's nodes are being built", ("Graph",), "WORLD"),
+    Verb("Layout", "Layout", "Lay out a big set: the Scene list pinned beside the shot, the map a key away (Ctrl+M)",
+         group="WORLD"),
+    Verb("Light", None, "Light is not ready yet: it is being built", group="SHOT"),
     Verb("Render", "Review", "Watch the shot in the film look, with the Timeline. Render settings are not ready yet",
-         ("Timeline",)),
+         ("Timeline",), "SHOT"),
 )
+GROUPS = ("BUILD", "CHARACTER", "MOTION", "WORLD", "SHOT")
+GROUP_ICONS = {"BUILD": "mesh_cube", "CHARACTER": "outliner_ob_armature", "MOTION": "keyframe_hlt",
+               "WORLD": "scene_data", "SHOT": "render_still"}
 
 # Drawers: name -> (side, what it holds). Their keys are rows in keymap.py. Find is not a card of its own but the
 # Lens card's Scene page (owner, panels round 2026-12-13: no card in the corner); the Lens shows while something is
@@ -102,7 +115,7 @@ PAD = 6  # px from the L's outline to its controls: the rim (3 px) and a little 
 # leg icons at small widths (Blender's GPL set, icons.py); every icon button keeps its word as its name
 VERB_ICONS = {"Model": "mesh_cube", "Sculpt": "sculptmode_hlt", "Dress": "mod_cloth", "Groom": "outliner_data_curve",
               "Rig": "armature_data", "Animate": "keyframe_hlt", "Simulate": "physics", "Paint": "tpaint_hlt",
-              "Light": "radiobut_on", "Render": "render_animation"}
+              "Light": "radiobut_on", "Render": "render_animation", "Terrain": "mesh_grid", "Layout": "outliner"}
 
 
 def _strip(lay: QHBoxLayout, buttons: list) -> None:
@@ -618,7 +631,23 @@ class StageChrome(QObject):
         ll.setContentsMargins(0, 0, 0, 0)
         ll.setSpacing(_n("space.1"))
         self.verb_buttons: dict[str, StageButton] = {}
+        # the rail's groups (bible v3): one group open at a time shows its verbs; a folded group is one button with
+        # its name, as readable as a verb, that opens it (the open group is the lit verb's unless the user opened one)
+        self.group_buttons: dict[str, StageButton] = {}
+        self.open_group: str = VERBS[0].group
+        for g in GROUPS:
+            members = [v.name for v in VERBS if v.group == g]
+            gb = StageButton(f"{g.capitalize()} ◂", f"{g.capitalize()}: " + ", ".join(members) + ". Click to show them",
+                             kind="slab")
+            gb.setObjectName(f"stageGroup_{g}")
+            gb.setAccessibleName(f"{g.capitalize()} verbs")
+            gb.setProperty("lead", True)
+            gb.clicked.connect(lambda _=False, grp=g: self.set_open_group(grp))
+            self.group_buttons[g] = gb
+            self._words[gb] = (f"{g.capitalize()} ◂", GROUP_ICONS.get(g))
         for v in VERBS:  # fixed order; sideways words, icons below COMPACT_W
+            if v.name == next(u.name for u in VERBS if u.group == v.group):
+                ll.addWidget(self.group_buttons[v.group])
             b = StageButton(v.name, v.tip, checkable=v.workspace is not None, kind="slab")
             b.setAccessibleName(v.name)
             b.setProperty("lead", True)
@@ -798,9 +827,27 @@ class StageChrome(QObject):
             self.on_scrub(frame)
 
     def set_verb(self, name: str | None) -> None:
-        """Light one verb (the one the open tools belong to), or none."""
+        """Light one verb (the one the open tools belong to), or none; its group opens."""
         for n, b in self.verb_buttons.items():
             b.setChecked(n == name)
+        v = next((v for v in VERBS if v.name == name), None)
+        if v is not None and v.group != self.open_group and getattr(self, "_lit", None) != name:
+            self.set_open_group(v.group)
+        self._lit = name
+
+    def set_open_group(self, group: str) -> None:
+        """Open one rail group (its verbs show) and fold the others to their one button."""
+        self.open_group = group
+        self._show_groups()
+        self.place()
+
+    def _show_groups(self) -> None:
+        soon = self.more_btn.isChecked()
+        for g, gb in self.group_buttons.items():
+            gb.setVisible(g != self.open_group)
+        for v in VERBS:
+            b = self.verb_buttons[v.name]
+            b.setVisible(v.group == self.open_group and (b.ready or soon))
 
     def set_view_modes(self, modes, current: str | None = None) -> None:
         """The right leg's view modes: (key, icon name, word, tip) in order (main_window.SHADINGS); ``current`` is
@@ -1007,9 +1054,12 @@ class StageChrome(QObject):
         self.more_btn.setAccessibleName("Fewer verbs" if on else "More verbs")
         self._label(self.more_btn)
         self.soon_label.setVisible(not on and not self.compact and bool(self.soon_label.text()))
-        for b in self.verb_buttons.values():
-            if not b.ready:
-                b.setVisible(on)
+        if hasattr(self, "group_buttons"):
+            self._show_groups()
+        else:
+            for b in self.verb_buttons.values():
+                if not b.ready:
+                    b.setVisible(on)
         self.place()
 
     def set_playing(self, on: bool) -> None:
@@ -1565,7 +1615,12 @@ class StageChrome(QObject):
         left to right, then the view modes top to bottom. Only what is shown takes part."""
         arm = [self.menu_btn, self.add_btn, self.undo_btn, self.redo_btn, self.search_btn,
                *self.drawer_buttons.values()]
-        leg = [*self.verb_buttons.values(), self.more_btn, self.tool_btn]
+        leg = []
+        for v in VERBS:  # the rail top to bottom: a folded group's button, then the open group's verbs
+            if v.name == next(u.name for u in VERBS if u.group == v.group):
+                leg.append(self.group_buttons[v.group])
+            leg.append(self.verb_buttons[v.name])
+        leg += [self.more_btn, self.tool_btn]
         bottom = [self.map_btn, self.prev_btn, self.chip, self.next_btn, self.heat_scale, self.ruler, self.frame_btn, self.cancel_btn, self.play_btn]
         modes = [*self.view_buttons.values(), self.view_more]
         return [w for w in (*arm, *leg, *bottom, *modes) if not w.isHidden()]

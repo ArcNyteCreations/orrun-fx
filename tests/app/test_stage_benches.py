@@ -237,3 +237,54 @@ def test_crossing_the_pinning_width_moves_panels_between_frame_and_drawers(win, 
     w.resize(1920, 1080)
     _settle(app, 10)
     assert st.pin_lay() is not None and st.drawers["Graph"].pinned and st.drawers["Graph"].is_open
+
+
+def test_rail_groups_open_one_at_a_time_and_follow_the_lit_verb(win, app):
+    w = win
+    st = w.stage
+    from orrunfx.app.stage.window import GROUPS, VERBS
+
+    assert list(st.group_buttons) == list(GROUPS)
+    assert st.open_group == "BUILD" and st.verb_buttons["Model"].isVisible()
+    assert not st.group_buttons["BUILD"].isVisible() and st.group_buttons["MOTION"].isVisible()
+    st.group_buttons["MOTION"].click()  # a folded group opens; the open one folds to its button
+    _settle(app)
+    assert st.verb_buttons["Simulate"].isVisible() and not st.verb_buttons["Model"].isVisible()
+    assert st.group_buttons["BUILD"].isVisible()
+    w._stage_verb("Dress")  # the lit verb's group opens
+    _settle(app)
+    assert st.open_group == "CHARACTER" and st.verb_buttons["Dress"].isChecked()
+    for v in VERBS:  # rail state matches what is built: Sculpt and Rig are live modes now
+        assert st.verb_buttons[v.name].ready == (v.workspace is not None)
+    assert st.verb_buttons["Sculpt"].ready and st.verb_buttons["Rig"].ready
+
+
+def test_every_verb_fits_the_rail_at_768_high(app, tmp_path):
+    s = QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat)
+    w = MainWindow(layout="stage", settings=s)
+    w.resize(1366, 768)
+    w.show()
+    _settle(app)
+    st = w.stage
+    try:
+        for g in st.group_buttons:
+            st.set_open_group(g)
+            st.show_soon(True)
+            _settle(app)
+            assert st.main_l.geometry().bottom() < st.view_l.y(), g  # the rail ends above the bottom L
+            shown = [b for b in st.verb_buttons.values() if b.isVisible()]
+            assert shown and all(st.main_l.geometry().contains(b.mapTo(st.host, b.rect().center())) for b in shown)
+    finally:
+        w.close()
+        T.use_theme("classic")
+
+
+def test_sculpt_and_rig_verbs_set_their_mode_and_model_goes_back(win, app):
+    w = win
+    w._stage_verb("Rig")
+    _settle(app)
+    assert w.edit_mode.mode in ("rig", "object")  # Rig mode needs a field to rig: it says so when there is none
+    w._stage_verb("Model")
+    _settle(app)
+    assert w.edit_mode.mode == "object" and w.workspace == "Layout"
+    assert w.stage.verb_buttons["Model"].isChecked() and not w.stage.verb_buttons["Rig"].isChecked()

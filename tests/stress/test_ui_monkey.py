@@ -772,6 +772,37 @@ def a_stage_bits(r, w):
             b.click()
 
 
+def a_benches(r, w):
+    """Stage with benches: rail groups, pinning a frame to an edge, its tabs, its ... menu, its grips, and a window
+    resize across the 1600 px pinning width."""
+    st = getattr(w, "stage", None)
+    if st is None:
+        return
+    op = r.choice(["group", "pin", "float", "close", "tab", "share", "split", "verb", "resize"])
+    if op == "group":
+        st.group_buttons[r.choice(list(st.group_buttons))].click()
+    elif op == "pin":
+        st.pin_to(r.choice(["right", "bottom"]))
+    elif op == "float":
+        st.unpin()
+    elif op == "close":
+        st.close_pinned()
+    elif op == "tab":
+        tabs = st.pin_frame.tab_buttons()
+        if tabs and st.pin_frame.isVisible():
+            r.choice(tabs).click()
+    elif op == "share":
+        st.drag_share(None if r.random() < 0.2 else r.randint(-200, 4000))
+        st.bench_changed()
+    elif op == "split":
+        st.drag_split(0, r.uniform(-900, 900), 600)
+        st.bench_changed()
+    elif op == "verb":
+        w._stage_verb(r.choice(["Simulate", "Animate", "Terrain", "Layout", "Model"]))
+    elif op == "resize" and not w.isMaximized():
+        w.resize(r.choice([1366, 1599, 1600, 1920]), r.choice([768, 900, 1080]))
+
+
 def a_panels(r, w):
     """Rearrange panels the way a user drags them around: float, move, re-dock, tab, split, close, reopen."""
     d = r.choice(docks(w))
@@ -1758,7 +1789,7 @@ ACTIONS = [
     (a_pattern, 3),
     (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
     (a_pyro, 1), (a_mpm, 1), (a_water, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_sim_parts, 2), (a_edit_mode, 4), (a_rig_mode, 3),
-    (a_sculpt_mode, 3), (a_scene_map, 3),
+    (a_sculpt_mode, 3), (a_scene_map, 3), (a_benches, 3),
 ]  # fmt: skip
 ACTIONS.append((a_late_results, 2))  # issue 388's pattern (own line: the list above changes often)
 
