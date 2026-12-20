@@ -913,6 +913,7 @@ class FilmRenderer(SlangRenderer):
     wave_steps0 = int(os.environ.get("ORRUNRENDER_WAVE_STEPS", "24"))
     _wave_steps: int | None = None
     _wave_rounds: int | None = None  # rounds a submission takes, learnt over the renderer's frames
+    kernel_timers = os.environ.get("ORRUNRENDER_KERNEL_TIMERS", "0") == "1"  # kernel_time: GPU seconds per kernel
     wave_adapt = True  # False: every submission takes one round (profiling)
     walk_kernel = os.environ.get("ORRUNRENDER_WALK_KERNEL", "1") != "0"  # M1b: subsurface walks in film_walk
     shadow_kernel = os.environ.get("ORRUNRENDER_SHADOW_KERNEL", "1") != "0"  # M1c: shadow rays in film_shadow
@@ -1018,13 +1019,22 @@ class FilmRenderer(SlangRenderer):
         parity = 0
         kernels = [k for k in (self.kernel, walk, self._shadow_kernel, self._trace_kernel) if k is not None]
         rounds = self._wave_rounds or 1
+        names = {id(self.kernel): "main", id(walk): "walk", id(self._shadow_kernel): "shadow",
+                 id(self._trace_kernel): "trace"}
+        self.kernel_time = dict.fromkeys((names[id(k)] for k in kernels), 0.0)
         while True:
+            pool = None
+            if self.kernel_timers:  # GPU timestamps around every pass: where the time goes, kernel by kernel
+                pool = self.dev.create_query_pool(spy.QueryType.timestamp, 2 * rounds * len(kernels))
+            qi = 0
             # one submission: `rounds` rounds of film_main + the lean kernels (walk steps, shadow rays), each round
             # every slot at most `steps` state steps; the count is read back once a submission
             enc = self.dev.create_command_encoder()
             for _ in range(rounds):
                 f = dict(frame, wave_steps=int(steps), wave_pad=parity)  # which lists film_main fills
                 for k in kernels:
+                    if pool is not None:
+                        enc.write_timestamp(pool, qi)
                     with enc.begin_compute_pass() as pe:
                         cur = spy.ShaderCursor(pe.bind_pipeline(k.pipeline))
                         self._bind(cur, f)
@@ -1036,6 +1046,9 @@ class FilmRenderer(SlangRenderer):
                         if k is self.kernel:
                             self._bind_guide(cur)
                         pe.dispatch([DISPATCH_W, h, 1])
+                    if pool is not None:
+                        enc.write_timestamp(pool, qi + 1)
+                        qi += 2
                 parity ^= 1
             if self.guiding:  # the cells' new sums -> their CDFs, before the next submission reads them
                 with enc.begin_compute_pass() as pe:
@@ -1045,6 +1058,11 @@ class FilmRenderer(SlangRenderer):
             t0 = time.perf_counter()
             self.dev.wait_for_submit(self.dev.submit_command_buffer(enc.finish()))
             dt = max(time.perf_counter() - t0, 1.0e-4)
+            if pool is not None:
+                ts = pool.get_timestamp_results(0, qi)
+                for j in range(0, qi, 2):
+                    nm = names[id(kernels[(j // 2) % len(kernels)])]
+                    self.kernel_time[nm] += max(ts[j + 1] - ts[j], 0.0)
             cv = count.to_numpy().view(np.int32)
             done = int(cv[0])
             self.wave_dispatches = getattr(self, "wave_dispatches", 0) + rounds

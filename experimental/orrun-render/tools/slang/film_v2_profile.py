@@ -21,7 +21,7 @@ os.environ.setdefault("V2_RES", "512")
 import film_v2_gate as G  # noqa: E402
 
 
-def timed(scene, spp: int = 32, **attrs) -> dict:
+def timed(scene, spp: int = 64, **attrs) -> dict:
     from orrunrender.slang.film import FilmRenderer  # noqa: PLC0415
 
     r = type("Profiled", (FilmRenderer,), dict(attrs))(scene)  # class attributes: some are read while compiling
@@ -32,7 +32,8 @@ def timed(scene, spp: int = 32, **attrs) -> dict:
     n = float(scene.camera.width * scene.camera.height * spp)
     st = getattr(r, "wave_stats", None) or {}
     return {"spp_per_s": round(spp / dt, 2), "steps": {k: round(v / n, 3) for k, v in st.items()},
-            "dispatches": getattr(r, "wave_dispatches", None), "rounds": getattr(r, "_wave_rounds", None)}
+            "dispatches": getattr(r, "wave_dispatches", None), "rounds": getattr(r, "_wave_rounds", None),
+            "gpu_s": {k: round(v, 4) for k, v in (getattr(r, "kernel_time", None) or {}).items()}, "wall_s": round(dt, 4)}
 
 
 def ray_probe(scene, rounds: int = 8, reps: int = 4) -> dict:
@@ -87,19 +88,19 @@ def main() -> int:
         # A/B: is the wavefront's cost the path state kept between dispatches (nosave keeps none: every path
         # ends in the dispatch that starts it) or the persistent loop itself?
         nosave = dict(off, wave_nosave=True)
+        timers = dict(off, kernel_timers=True)
         cases = {"v1": (base, {"v1": True}),
-                 "v2_wave_only": (base, off),
-                 "v2_nosave": (base, nosave),
                  "v2_walk": (base, dict(off, walk_kernel=True)),
-                 "v2_walk_shadow": (base, dict(off, walk_kernel=True, shadow_kernel=True)),
-                 "v2_all": (base, {}),
+                 "v2_walk_t": (base, dict(timers, walk_kernel=True)),
+                 "v2_walk_shadow_t": (base, dict(timers, walk_kernel=True, shadow_kernel=True)),
+                 "v2_all_t": (base, {"kernel_timers": True}),
                  "v1_again": (base, {"v1": True})}
         s = G.make_scene(name)
         for m in s.materials:
             m.subsurface = 0.0
         cases["v1_no_sss"] = (s, {"v1": True})
-        cases["v2_wave_only_no_sss"] = (s, off)
-        cases["v2_nosave_no_sss"] = (s, nosave)
+        cases["v2_wave_only_no_sss_t"] = (s, timers)
+        cases["v2_all_no_sss_t"] = (s, {"kernel_timers": True})
         for k, (sc, attrs) in cases.items():
             row = {"scene": name, "case": k, **timed(sc, **attrs)}
             print("PROFILE " + json.dumps(row), flush=True)
