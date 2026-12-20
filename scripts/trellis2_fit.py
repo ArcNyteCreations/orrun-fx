@@ -162,6 +162,43 @@ def load_target(path: Path, height: float):
     return tm, np.asarray(pts), np.asarray(nrm), info
 
 
+class Solid:
+    """The generated body as a voxel solid (5 mm): surface voxels, flood fill from outside, inside = the rest.
+    Ignores inner walls (TRELLIS.2 meshes can be double-walled), so depth and outer-surface tests stay right."""
+
+    def __init__(self, tm, h=0.005):
+        import trimesh
+        from scipy import ndimage
+
+        pts, _ = trimesh.sample.sample_surface(tm, 4_000_000, seed=2)
+        self.h = h
+        self.lo = pts.min(0) - 3 * h
+        shape = np.ceil((pts.max(0) + 3 * h - self.lo) / h).astype(int) + 1
+        surf = np.zeros(shape, bool)
+        surf[tuple(self._ijk(pts).T)] = True
+        surf = ndimage.binary_dilation(surf, iterations=1)  # close small holes so the fill can't leak in
+        outside = ndimage.label(~surf)[0]
+        self.outside = outside == outside[0, 0, 0]
+        solid = ~self.outside
+        self.depth_in = ndimage.distance_transform_edt(solid) * h
+        self.depth_out = ndimage.distance_transform_edt(self.outside) * h
+
+    def _ijk(self, p):
+        return np.clip(np.floor((p - self.lo) / self.h).astype(int), 0, None)
+
+    def _get(self, grid, p):
+        ijk = np.minimum(self._ijk(p), np.array(grid.shape) - 1)
+        return grid[tuple(ijk.T)]
+
+    def depth(self, p):
+        """metres, + inside the body, - outside"""
+        return np.where(self._get(self.outside, p), -self._get(self.depth_out, p), self._get(self.depth_in, p))
+
+    def on_outer_wall(self, p):
+        # the outer wall's samples sit in the dilated rim, within ~2.5 voxels of outside; an inner wall lies deeper
+        return self._get(self.depth_in, p) <= 2.5 * self.h
+
+
 def yawed(p, yaw):
     c, s = np.cos(yaw), np.sin(yaw)
     return p @ np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]]).T
@@ -320,7 +357,7 @@ def main() -> int:
     ap.add_argument("neutral", type=Path)
     ap.add_argument("out", type=Path)
     ap.add_argument("--height", type=float, default=1.70, help="assumed real height in metres")
-    ap.add_argument("--yaw", default="auto", help="auto, or degrees")
+    ap.add_argument("--yaw", default="0", help="degrees (TRELLIS.2 GLBs face +Z = our front, so 0), or auto")
     ap.add_argument("--iters", type=int, default=10)
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
@@ -329,6 +366,10 @@ def main() -> int:
 
     body = Body(a.npz, a.neutral)
     tm, tp, tn, info = load_target(a.glb, a.height)
+    solid = Solid(tm)
+    outer = solid.on_outer_wall(tp)
+    info["outer_wall_share"] = round(float(outer.mean()), 3)
+    tp, tn = tp[outer], tn[outer]  # fit and refine against the outer wall only
     rep["target"] = info
     print("target", info)
 
@@ -336,7 +377,7 @@ def main() -> int:
     best = None
     for y in yaws:
         print(f"fit, start yaw {np.degrees(y):.0f}")
-        x, vm, jm = fit(body, tp, tn, y, iters=3 if len(yaws) > 1 else a.iters)
+        x, vm, jm = fit(body, tp, tn, y, iters=5 if len(yaws) > 1 else a.iters)
         d, _ = cKDTree(tp).query(vm)
         if best is None or np.median(d) < best[0]:
             best = (np.median(d), y)
@@ -355,7 +396,7 @@ def main() -> int:
                                        for r in sorted(set(body.region))}
 
     # joints inside the generated body
-    dep = depth_inside(jm, tp, tn)
+    dep = solid.depth(jm)
     rep["joint_depth_cm"] = {n: round(100 * float(dep[body.names.index(n)]), 1) for n in CHECK_JOINTS}
     rep["joints_outside"] = [n for n in CHECK_JOINTS if dep[body.names.index(n)] <= 0]
 
