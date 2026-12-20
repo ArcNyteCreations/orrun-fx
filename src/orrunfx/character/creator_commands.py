@@ -177,10 +177,10 @@ class CreatorCommands:
     def new_character(self, name: str, tier: str = "hero", preset: str = "", seed: int = -1, sex: float = 0.5,
                       output: str = "mesh", position: list | None = None) -> dict[str, Any]:
         """Make a character grown from anatomy: sex 0 (female) .. 1 (male); seed >= 0 draws a person from the
-        population (stature and every skeleton trait), else the average body of that sex; preset (a body preset
-        id) shapes it. Its whole skeleton is grown from those traits and its anatomical body built on it
-        (about 2 s). One undo step."""
-        from splatchar.grown.creator import Genome, apply_preset, random_genome
+        population (stature and every skeleton trait), else the default body of that sex (``default_genome``: a woman
+        has the reference build, a man the survey average); preset (a body preset id) shapes it. Its whole skeleton
+        is grown from those traits and its anatomical body built on it (about 2 s). One undo step."""
+        from splatchar.grown.creator import apply_preset, default_genome, random_genome
 
         if tier not in TIERS:
             raise _err(f"tier must be one of {TIERS}")
@@ -189,7 +189,7 @@ class CreatorCommands:
         if name in self.scene.object_names():
             raise _err(f"object {name!r} already exists")
         s = float(np.clip(sex, 0.0, 1.0))
-        g = random_genome(seed, s) if seed >= 0 else Genome(s)
+        g = random_genome(seed, s) if seed >= 0 else default_genome(s)
         if preset:
             try:
                 g = apply_preset(g, preset)["genome"]

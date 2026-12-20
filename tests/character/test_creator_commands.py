@@ -26,7 +26,12 @@ def test_new_character_is_grown_and_has_sliders(engine):
     s = engine.character_sliders("ada")
     assert s["grown"] and len(s["sliders"]) == 25
     assert {x["panel"] for x in s["sliders"]} == {"body", "physique", "face"}
-    assert all(abs(x["value"]) < 0.01 for x in s["sliders"])  # the average woman
+    # a new woman has the reference build (owner 2026-12-20): slimmer than the survey average, within 2 SD
+    phys = {x["id"]: x["value"] for x in s["sliders"] if x["panel"] == "physique"}
+    assert phys["belly"] < -0.3 and phys["hip_girth"] < -0.3
+    assert all(abs(x["value"]) <= 2.0 for x in s["sliders"])
+    others = [x for x in s["sliders"] if x["panel"] != "physique" and x["id"] != "chest"]  # chest: her chest's breadth
+    assert all(abs(x["value"]) < 0.02 for x in others)  # bones at the survey mean
     assert 155.0 < s["height_cm"] < 170.0
     assert engine.get_history()["undo"][-1] == "new character ada"
 
@@ -96,6 +101,7 @@ def test_physique_drag_and_sculpt(engine):
     i = int(np.argmax(r.regions["waistdepth"]))
     p = r.skin.points[i].tolist()
     steps = len(engine.get_history()["undo"])
+    start = {x["id"]: x["value"] for x in engine.character_sliders("ada")["sliders"]}
     t = time.perf_counter()
     live = engine.drag_character_body("ada", p, 0.6, final=False)
     assert_fast(time.perf_counter() - t, 0.25, "a live body drag")
@@ -104,7 +110,7 @@ def test_physique_drag_and_sculpt(engine):
     live = engine.drag_character_body("ada", p, 1.0, final=False)  # the running total, not a step
     done = engine.drag_character_body("ada", p, 1.0)
     val = {x["id"]: x["value"] for x in done["sliders"]}
-    assert abs(val["belly"] - 1.0) < 0.05 and abs(val["chest_girth"]) < 0.05
+    assert abs(val["belly"] - start["belly"] - 1.0) < 0.05 and abs(val["chest_girth"] - start["chest_girth"]) < 0.05
     assert engine.get_history()["undo"][-1] == "drag belly on ada"
     g = engine._genome("ada")
     p = grow_skin(g.sex, g.stature, g.traits, iterations=1).skin.points[i].tolist()  # the belly moved out
@@ -116,7 +122,7 @@ def test_physique_drag_and_sculpt(engine):
     engine.undo()
     assert not engine._genome("ada").sculpt
     engine.undo()
-    assert abs({x["id"]: x["value"] for x in engine.character_sliders("ada")["sliders"]}["belly"]) < 0.01
+    assert abs({x["id"]: x["value"] for x in engine.character_sliders("ada")["sliders"]}["belly"] - start["belly"]) < 0.01
     with pytest.raises(Exception, match="no physique slider"):
         head = r.skin.points[int(np.argmax(r.skin.points[:, 2]))].tolist()
         engine.drag_character_body("ada", head, 1.0)

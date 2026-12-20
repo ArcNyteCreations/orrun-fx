@@ -176,3 +176,11 @@ a clean, non-lumpy base; published data still sets sizes and placement.
   timeout on the detailed skin (device lost on MoonHome twice and on Obelisk): one sample a dispatch on Windows.
 - Next: MakeHuman CC0 morph directions as sliders (breast size, firmness/ptosis by Regnault grade, spacing, shape;
   weight, muscle, age), the age switch for the sex layer, the film tool's device-lost crash.
+
+## Default woman = the reference sculpt's build (2026-12-20 01:29 UTC, owner)
+
+`creator.default_genome`: a new woman (no seed) has the sculpt's girths measured on the average woman's skeleton,
+as survey z-scores (`REFERENCE_WOMAN_Z`), scaled so none passes 2 SD (the sculpt is thinner than the survey allows:
+forearm -3.9 SD). Stature and bones stay at the survey mean; she weighs about 51 kg at 1.63 m (BMI 19).
+`Genome(0.0)` stays the survey average for the gates and is reachable with the sliders. A man is unchanged.
+Test: `test_default_woman_has_the_reference_build_within_the_survey`.

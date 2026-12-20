@@ -309,6 +309,34 @@ def apply_preset(g: Genome, preset: str, amount: float = 1.0) -> dict:
     return solve(g, {k: now[k] + a * (v - now[k]) for k, v in p["values"].items()})
 
 
+# The default woman's build (owner choice 2026-12-20): the private female reference sculpt's girths, measured on
+# the average woman's skeleton, as survey z-scores. The sculpt is slimmer than the survey allows (forearm -3.9 SD),
+# so its z-scores are scaled by REFERENCE_SCALE to keep every one within 2 SD: her proportions, a real slim woman.
+# Only these numbers come from the sculpt. The survey average stays Genome(0.0) and is reachable with the sliders.
+REFERENCE_WOMAN_Z = {
+    "neckcircumference": 0.75, "chestcircumference": -2.67, "waistcircumference": -1.69, "waistdepth": -1.53,
+    "buttockcircumference": -2.24, "thighcircumference": -3.05, "calfcircumference": -3.75,
+    "bicepscircumferenceflexed": -1.27, "forearmcircumferenceflexed": -3.88, "chestdepth": -2.18,
+    "chestbreadth": -1.16,
+}
+REFERENCE_SCALE = 2.0 / 3.88
+
+
+def default_genome(sex: float) -> Genome:
+    """A new character's genome with nothing drawn: a woman (sex < 0.5) has the reference build
+    (``REFERENCE_WOMAN_Z``), stature and bones at the survey mean; anyone else is the survey average."""
+    if sex >= 0.5:
+        return Genome(float(sex))
+    names = G.measure_names()
+    mean, sd = G.mean_sd(sex)
+    m = G.measures_from(sex)
+    for k, z in REFERENCE_WOMAN_Z.items():
+        i = names.index(k)
+        m[k] = float(mean[i] + sd[i] * z * REFERENCE_SCALE)
+    t = {k: v for k, v in G.own_parts(sex, m).items() if k != G.trait_name(names[0])}
+    return Genome(float(sex), None, t)
+
+
 def random_genome(seed: int, sex: float | None = None) -> Genome:
     """A member of the population: stature and every own part drawn from the survey (seeded)."""
     rng = np.random.default_rng(int(seed))

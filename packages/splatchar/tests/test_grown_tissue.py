@@ -231,3 +231,28 @@ def test_fat_hides_the_belly_relief_by_its_thickness():
         assert np.mean(q[belly] - p[belly], 0)[1] < 0.002
         moved[sex] = float(np.percentile(d, 90))
     assert moved[0.0] > 1.5 * moved[1.0], moved
+
+
+def test_default_woman_has_the_reference_build_within_the_survey():
+    """Owner 2026-12-20: a new woman has the reference sculpt's slim build, kept inside the survey (|z| <= 2), with
+    bones and stature at the survey mean; her body reaches those girths and a healthy weight. A man stays average."""
+    from splatchar.grown import skeleton as G
+    from splatchar.grown.creator import REFERENCE_SCALE, REFERENCE_WOMAN_Z, Genome, default_genome
+
+    assert default_genome(1.0) == Genome(1.0)
+    g = default_genome(0.0)
+    names = G.measure_names()
+    mean, sd = G.mean_sd(0.0)
+    avg = Genome(0.0).skeleton().measures
+    gs = g.skeleton()
+    for k in names:
+        if k not in REFERENCE_WOMAN_Z:
+            assert gs.measures[k] == pytest.approx(avg[k], abs=1e-6), k
+    assert max(abs(z) * REFERENCE_SCALE for z in REFERENCE_WOMAN_Z.values()) <= 2.0 + 1e-9
+    b = g.body()
+    for k in ("chestcircumference", "waistcircumference", "buttockcircumference", "thighcircumference"):
+        i = names.index(k)
+        got = (b.skin.measured[k] - mean[i]) / sd[i]
+        assert got == pytest.approx(REFERENCE_WOMAN_Z[k] * REFERENCE_SCALE, abs=0.35), k
+    bmi = b.mass["mass_kg"] / float(gs.stature) ** 2
+    assert 18.5 <= bmi <= 25.0
