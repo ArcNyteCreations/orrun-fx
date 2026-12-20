@@ -93,6 +93,15 @@ def warm_pwsh():
     subprocess.run([PWSH, "-NoProfile", "-Command", "exit 0"], capture_output=True, timeout=300)
 
 
+def _guard_env(**extra) -> dict:
+    """The guard's environment for a test: never the live job's runner folders. With the real RUNNER_WORKSPACE
+    (this suite runs on the PC's runner too) an allowed event stopped every python.exe in _work, the test run's
+    own workers and controller (2026-12-19)."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("RUNNER_", "GITHUB_"))}
+    env.update(extra)
+    return env
+
+
 @pytest.mark.skipif(PWSH is None, reason="PowerShell runs this on GitHub's Windows and Linux runners")
 @pytest.mark.parametrize("event, repo, head, allowed", [
     ("push", "ArcNyteCreations/orrun-fx", None, True),
@@ -111,7 +120,7 @@ def test_guard_decisions(warm_pwsh, tmp_path, event, repo, head, allowed):
     ev.write_text(json.dumps(payload), encoding="utf-8")
     r = subprocess.run([PWSH, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(GUARD),
                         "-EventName", event, "-EventPath", str(ev), "-Repository", repo],
-                       capture_output=True, text=True, timeout=60)
+                       env=_guard_env(), capture_output=True, text=True, timeout=60)
     assert (r.returncode == 0) == allowed, r.stdout + r.stderr
     if not allowed:
         assert "Refused" in r.stdout
@@ -121,7 +130,8 @@ def test_guard_decisions(warm_pwsh, tmp_path, event, repo, head, allowed):
 def test_guard_refuses_a_missing_event_file(warm_pwsh, tmp_path):
     r = subprocess.run([PWSH, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(GUARD),
                         "-EventName", "pull_request", "-EventPath", str(tmp_path / "none.json"),
-                        "-Repository", "ArcNyteCreations/orrun-fx"], capture_output=True, text=True, timeout=60)
+                        "-Repository", "ArcNyteCreations/orrun-fx"], env=_guard_env(), capture_output=True,
+                       text=True, timeout=60)
     assert r.returncode == 1
 
 
@@ -141,14 +151,23 @@ def test_guard_stops_leftovers_in_the_runners_work_folder_only(warm_pwsh, tmp_pa
     mine = subprocess.Popen([str(outside), *nap])
     try:
         time.sleep(0.5)
-        env = {**os.environ, "RUNNER_WORKSPACE": str(work / "orrun-fx")}
+        env = _guard_env(RUNNER_WORKSPACE=str(work / "orrun-fx"))
         r = subprocess.run([PWSH, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(GUARD),
                             "-EventName", "push", "-EventPath", str(tmp_path / "none.json"),
-                            "-Repository", "ArcNyteCreations/orrun-fx"], env=env, capture_output=True, text=True,
+                            "-Repository", "ArcNyteCreations/orrun-fx", "-ClearLeftovers"], env=env, capture_output=True, text=True,
                            timeout=60)
         assert r.returncode == 0, r.stdout + r.stderr
         assert left.wait(timeout=10) is not None
         assert mine.poll() is None  # outside the work folder: untouched
+        # without -ClearLeftovers (any call but the real hook's) nothing is stopped
+        again = subprocess.Popen([str(inside), *nap])
+        time.sleep(0.5)
+        r = subprocess.run([PWSH, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(GUARD),
+                            "-EventName", "push", "-EventPath", str(tmp_path / "none.json"),
+                            "-Repository", "ArcNyteCreations/orrun-fx"], env=env, capture_output=True, text=True,
+                           timeout=60)
+        assert r.returncode == 0 and again.poll() is None, r.stdout + r.stderr
+        again.kill()
     finally:
         for p in (left, mine):
             p.kill()
