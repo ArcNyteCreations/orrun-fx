@@ -59,6 +59,16 @@ jobs:
         run: |
           for i in 1 2 3; do python -m orrunfx.components.cli install mesa-lavapipe && break; [ "$i" = 3 ] && exit 1; sleep 20; done
           python -m orrunfx.components.cli env | tr -d '\r' | grep '^ORRUNFX_LAVAPIPE_ICD=' | tee -a "$GITHUB_ENV"
+      - name: Register that lavapipe with the Vulkan loader (the runner is elevated)
+        # an elevated process's Vulkan loader ignores the app's VK_ADD_DRIVER_FILES (a security rule), so name the
+        # ICD in the loader's system list, as windows-app does (users run the app without admin rights)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $key = "HKLM:\SOFTWARE\Khronos\Vulkan\Drivers"
+          New-Item -Path $key -Force | Out-Null
+          New-ItemProperty -Path $key -Name $env:ORRUNFX_LAVAPIPE_ICD -Value 0 -PropertyType DWord -Force | Out-Null
+          Get-ItemProperty -Path $key
       - name: Shader caches (lavapipe compiles a sim or render kernel for minutes when cold)
         # Slang's SPIR-V and Vulkan pipelines (simkit, renderer) and Mesa's compiled code (Linux), kept between
         # runs: a monkey seed waiting on a cold compile ran past its 600 s limit (2026-12-19, seed 46101)
