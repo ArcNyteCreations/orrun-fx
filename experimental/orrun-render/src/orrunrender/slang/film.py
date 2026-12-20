@@ -770,6 +770,10 @@ class FilmRenderer(SlangRenderer):
     # and faster than every compute wavefront tried (state in buffers, separate walk / shadow / ray kernels): the
     # default where the device has RT pipelines (lavapipe has them too). 0 = compute, 2 = + SER (3-4x slower).
     film_rt = int(os.environ.get("ORRUNRENDER_FILM_RT", "1"))
+    # Render settings (Cycles' Light Paths > Clamping): the largest light one sample adds at its first hit (direct)
+    # and after it (indirect); 0 = no limit. Clamping trades a little energy for fewer fireflies.
+    clamp_direct = 0.0
+    clamp_indirect = 0.0
     walk_loop = os.environ.get("ORRUNRENDER_WALK_LOOP", "1") != "0"  # walk steps in a tight loop (film.slang)
 
     # -- link-time switches: scene.slang's SCENE_HAIR / SCENE_SHELLS for every program over the film scene -----------
@@ -825,6 +829,7 @@ class FilmRenderer(SlangRenderer):
             "width": self.width, "height": self.height, "max_bounces": int(sc.max_bounces), "sample0": int(sample0),
             "n_samples": int(n), "seed": int(seed), "pix0": 0,
             "pix_n": self.width * self.height, "row_stride": 1, **self._motion_frame(),
+            "clamp_direct": float(self.clamp_direct), "clamp_indirect": float(self.clamp_indirect),
         }
 
     def _motion_frame(self) -> dict:

@@ -85,6 +85,8 @@ struct FilmFrame
     int pix0;   // this dispatch's first pixel (row-major): a slice of the frame, so no dispatch runs long (Windows TDR)
     int pix_n;  // its pixel count
     int row_stride;  // > 1: slices take every row_stride-th row (mod height), so each slice mixes the frame's costs
+    float clamp_direct;    // render settings: largest light a sample takes at its first hit (0: no limit)
+    float clamp_indirect;  // ... after it
     int motion; // motion blur (motion.py): 1 = paths sample a moment in the shutter, 2 = the camera moves too
     float4 cam_mp0;  // camera keys over the shutter (open, frame, close): position, w = tan(fov / 2)
     float4 cam_mp1;
@@ -191,6 +193,24 @@ void deposit_c(Col c, float4 lam, int bounce, int src, int group, Col wd, Col wg
 #else
     deposit(c, bounce, src, group, wd, wg, pix, npix);
 #endif
+}
+
+// A light contribution: to the path's radiance and its light passes, clamped as the render settings say (Cycles'
+// clamping: "direct" = light at the first hit, its own emission included (deposit bounce <= 1), "indirect" = the
+// rest; the colour is scaled so its largest channel is at most the limit; 0 = off)
+void add_light(inout Col radiance, Col c, float4 lam, int bounce, int src, int group, Col wd, Col wg, int pix, int npix)
+{
+    float lim = bounce <= 1 ? g_film.clamp_direct : g_film.clamp_indirect;
+    if (lim > 0.0)
+    {
+        float mx = max(max(c.x, c.y), c.z);
+#if FEAT_SPEC
+        mx = max(mx, c.w);
+#endif
+        if (mx > lim) c = c * (lim / mx);
+    }
+    radiance += c;
+    deposit_c(c, lam, bounce, src, group, wd, wg, pix, npix);
 }
 
 // emitters as a path colour
@@ -609,8 +629,7 @@ void film_body(uint3 tid)
                         vev = vol_run(o, d, 0.0, lq.t, vcol, vk, lam, FEAT_SPEC, 0, randi(rng), vol_beta(beta));
                         vt = lq.t;
                         beta = col4(vev.beta);
-                        deposit_c(col4(vev.le), lam, bounce, PASS_EMIT, -1, pw_d, pw_g, pix, npix);
-                        radiance += col4(vev.le);
+                        add_light(radiance, col4(vev.le), lam, bounce, PASS_EMIT, -1, pw_d, pw_g, pix, npix);
 #endif
                         int lp = lq.prim;
                         int lm = R.g_tris[lp].w;
@@ -619,8 +638,7 @@ void film_body(uint3 tid)
                         float cos_l = abs(dot(lq.normal, d));
                         float pdf_l = tri_light_pdf(o, n_prev, lp, lq.t, cos_l);
                         c = c * (pdf_bsdf * pdf_bsdf / (pdf_bsdf * pdf_bsdf + pdf_l * pdf_l));
-                        radiance += c;
-                        deposit_c(c, lam, bounce, PASS_EMIT, R.g_mat_info[lm].x, pw_d, pw_g, pix, npix);
+                        add_light(radiance, c, lam, bounce, PASS_EMIT, R.g_mat_info[lm].x, pw_d, pw_g, pix, npix);
                     }
                 }
 #endif
@@ -630,8 +648,7 @@ void film_body(uint3 tid)
                     float tmx = h.kind != 0 ? h.t : 1.0e30;
                     vev = vol_run(o, d, vt, tmx, vcol, vk, lam, FEAT_SPEC, 0, randi(rng), vol_beta(beta));
                     beta = col4(vev.beta);
-                    deposit_c(col4(vev.le), lam, bounce, PASS_EMIT, -1, pw_d, pw_g, pix, npix);
-                    radiance += col4(vev.le);
+                    add_light(radiance, col4(vev.le), lam, bounce, PASS_EMIT, -1, pw_d, pw_g, pix, npix);
                 }
                 if (vev.kind == 2)
                 {
@@ -684,8 +701,7 @@ void film_body(uint3 tid)
                     Col c = beta * (la.env_dim.x != 0 ? env_map_rgb(d) : sky_rgb(d, fr.env.xyz));
 #endif
                     if (la.env_dim.x != 0) c = c * env_mis(bounce, pdf_bsdf, d);
-                    radiance += c;
-                    deposit_c(c, lam, bounce, PASS_ENV, la.env_lg, pw_d, pw_g, pix, npix);
+                    add_light(radiance, c, lam, bounce, PASS_ENV, la.env_lg, pw_d, pw_g, pix, npix);
 #if FEAT_LAMPS
                     if (la.sun_on != 0 && bounce > 0 && dot(d, la.sun_dir.xyz) >= la.sun_dir.w)
                     {
@@ -694,8 +710,7 @@ void film_body(uint3 tid)
 #else
                         Col cs2 = beta * la.sun_rgb.xyz * sun_mis(bounce, pdf_bsdf);
 #endif
-                        radiance += cs2;
-                        deposit_c(cs2, lam, bounce, PASS_EMIT, la.sun_lg, pw_d, pw_g, pix, npix);
+                        add_light(radiance, cs2, lam, bounce, PASS_EMIT, la.sun_lg, pw_d, pw_g, pix, npix);
                     }
 #endif
                     alive = false;
@@ -778,8 +793,7 @@ void film_body(uint3 tid)
                             float pdf_l = tri_light_pdf(o, n_prev, h.prim, h.t, cos_l);
                             c = c * (pdf_bsdf * pdf_bsdf / (pdf_bsdf * pdf_bsdf + pdf_l * pdf_l));
                         }
-                        radiance += c;
-                        deposit_c(c, lam, bounce, PASS_EMIT, R.g_mat_info[m].x, pw_d, pw_g, pix, npix);
+                        add_light(radiance, c, lam, bounce, PASS_EMIT, R.g_mat_info[m].x, pw_d, pw_g, pix, npix);
                     }
                     fs.ok = 0;
                     fs.inst = -1;
@@ -808,8 +822,7 @@ void film_body(uint3 tid)
 #else
                         Col ce = beta * e3;
 #endif
-                        radiance += ce;
-                        deposit_c(ce, lam, bounce, PASS_EMIT, R.g_mat_info[m].x, pw_d, pw_g, pix, npix);
+                        add_light(radiance, ce, lam, bounce, PASS_EMIT, R.g_mat_info[m].x, pw_d, pw_g, pix, npix);
                     }
                     if (bounce == last)
                     {
@@ -948,8 +961,7 @@ void film_body(uint3 tid)
                     vtr = vol_shadow(ro - rdir * t_skip, rdir, rtmax + t_skip, vcol, vk, randi(rng));
 #endif
                     Col c = nee_b * col4(vtr) * nee_f * nee_le * nee_sc;
-                    radiance += c;
-                    deposit_c(c, lam, bounce + 1, PASS_EMIT, nee_lg, nee_pd, nee_pg, pix, npix);
+                    add_light(radiance, c, lam, bounce + 1, PASS_EMIT, nee_lg, nee_pd, nee_pg, pix, npix);
                 }
                 nee_on = 0;
                 t_skip = 0.0;

@@ -709,3 +709,40 @@ def test_film_absorbing_solid_follows_beer_lambert():
     assert np.allclose(img, np.exp([-2.0, -0.5, 0.0]), rtol=0.03), img
     spec = FilmRenderer(s, "vulkan", spectral=True).render(64, seed=1)[4:12, 4:12].reshape(-1, 3).mean(0)
     assert spec[0] < 0.5 * spec[1] < 0.5 * spec[2], spec  # spectral too: red goes first, blue stays
+
+
+def _film_variant(scene, spp=4, **attrs):
+    from orrunrender.slang import FilmRenderer
+
+    with type("Variant", (FilmRenderer,), attrs)(scene, "vulkan") as r:
+        return r.render(spp, seed=3)
+
+
+def test_film_ray_tracing_pipeline_and_walk_loop_keep_the_picture():
+    """Film v2: the kernel through the ray-tracing pipeline (film_rt) and the subsurface walk's tight step loop
+    change how the GPU runs it, not the numbers: same picture as the compute kernel stepping the walk one state at
+    a time, on a subsurface skin ball."""
+    from orrunrender.bench import scenes as S
+    from orrunrender.skin import PRESETS
+
+    s = _sky(16)
+    s.unit_scale = 0.01
+    s.add_field("ball", S.field_sphere((0, 0, 0), 0.7, 0.7 / 12),
+                s.add_material(albedo=(0.8, 0.6, 0.5), skin=PRESETS["fair"]))
+    rt = _film_variant(s, film_rt=1, walk_loop=True)
+    old = _film_variant(s, film_rt=0, walk_loop=False)
+    assert float(rt.mean()) > 0.05
+    assert np.array_equal(rt, old)
+
+
+def test_film_clamping_limits_light_per_sample():
+    """Render settings' clamping (Cycles' Light Paths > Clamping): an indirect limit lowers a lit Cornell box's
+    bounce light, a direct limit its first-hit light too, and limits above every sample change nothing."""
+    from orrunrender.bench import scenes as S
+
+    sc = S.cornell(16, 16, 4)
+    free = _film_variant(sc)
+    assert np.array_equal(free, _film_variant(sc, clamp_direct=1.0e9, clamp_indirect=1.0e9))
+    ind = _film_variant(sc, clamp_indirect=0.02)
+    both = _film_variant(sc, clamp_direct=0.02, clamp_indirect=0.02)
+    assert float(both.mean()) < float(ind.mean()) < float(free.mean())
