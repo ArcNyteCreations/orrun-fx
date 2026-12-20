@@ -83,19 +83,17 @@ def main() -> int:
         base = G.make_scene(name)
         row = {"scene": name, "case": "ray_probe", **ray_probe(base)}
         print("PROFILE " + json.dumps(row), flush=True)
-        cases = {"full": (base, {}), "no_walk_kernel": (base, {"walk_kernel": False}),
-                 "no_shadow_kernel": (base, {"shadow_kernel": False}),
-                 "no_trace_kernel": (base, {"trace_kernel": False}),
-                 "guide": (base, {"guiding": True})}
+        off = {"walk_kernel": False, "shadow_kernel": False, "trace_kernel": False}
+        cases = {"v1": (base, {"v1": True}),
+                 "v2_wave_only": (base, off),
+                 "v2_walk": (base, dict(off, walk_kernel=True)),
+                 "v2_walk_shadow": (base, dict(off, walk_kernel=True, shadow_kernel=True)),
+                 "v2_all": (base, {})}
         s = G.make_scene(name)
         for m in s.materials:
             m.subsurface = 0.0
-        cases["no_sss"] = (s, {})
-        s = G.make_scene(name)
-        s.max_bounces = 1
-        cases["bounces_1"] = (s, {})
-        for ws in (8, 64, 256):
-            cases[f"wave_steps_{ws}"] = (base, {"wave_steps0": ws})
+        cases["v1_no_sss"] = (s, {"v1": True})
+        cases["v2_wave_only_no_sss"] = (s, off)
         for k, (sc, attrs) in cases.items():
             row = {"scene": name, "case": k, **timed(sc, **attrs)}
             print("PROFILE " + json.dumps(row), flush=True)

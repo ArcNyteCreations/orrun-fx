@@ -766,6 +766,7 @@ class FilmRenderer(SlangRenderer):
             if self.shadow_kernel else None
         self._trace_kernel = self.dev.create_compute_kernel(self.link([mod], ["film_trace"])) \
             if self.trace_kernel else None
+        self._v1_kernel = self.dev.create_compute_kernel(self.link([mod], ["film_v1"])) if self.v1 else None
         return prog
 
     # -- link-time switches: scene.slang's SCENE_HAIR / SCENE_SHELLS for every program over the film scene -----------
@@ -826,7 +827,9 @@ class FilmRenderer(SlangRenderer):
             self.flags["g_px_angle"] = px
             spy.ShaderCursor(self.res)["g_px_angle"] = px
         t0 = time.perf_counter()
-        if spp > 0:
+        if spp > 0 and self.v1:
+            self._render_v1(spp, seed, chunk)
+        elif spp > 0:
             self._render_wave(spp, seed)
         self.seconds += time.perf_counter() - t0
         self.samples += spp
@@ -834,6 +837,68 @@ class FilmRenderer(SlangRenderer):
 
     def encode(self, enc, spp: int, seed: int, chunk: int = 16, sample0: int | None = None) -> int:
         raise NotImplementedError("film mode renders in waves (render()); it can't be recorded ahead")
+
+    v1 = os.environ.get("ORRUNRENDER_FILM_V1", "0") == "1"  # the v1 kernel (A/B timing against v2)
+    slice_s = float(os.environ.get("ORRUNRENDER_SLICE_MS", "500" if os.name == "nt" else "4000")) / 1000.0
+    slice_min = int(os.environ.get("ORRUNRENDER_SLICE_MIN_PX", str(1 << 17)))
+    slice_depth = max(1, int(os.environ.get("ORRUNRENDER_SLICE_DEPTH", "2")))
+    _slice: tuple[int, int] | None = None  # (pixels, samples) a dispatch, learnt over the renderer's frames
+    # Checked between sliced dispatches: True stops the render (RenderAborted, the frame's sample count unchanged
+    # and its running sum part-way: clear() before the next one). The progressive preview (film_preview.py) uses it.
+    def _render_v1(self, spp: int, seed: int, chunk: int) -> None:
+        """The v1 film kernel (main before film v2), its time slicing as it was: A/B timing only."""
+        npix = self.width * self.height
+        floor = min(npix, max(64, self.slice_min))
+        tile, k = self._slice or (min(npix, max(floor, 1 << 16)), 1)  # first guess: one sample of 128k pixels
+        queued: list[tuple[int, int, int]] = []  # (submission id, first pixel, pixels) in submission order
+        last = time.perf_counter()
+        done = 0
+
+        def retire() -> tuple[int, float]:
+            nonlocal last
+            sid, _, m = queued.pop(0)
+            self.dev.wait_for_submit(sid)
+            now = time.perf_counter()
+            # with submissions queued the GPU ran this one alone since the one before finished
+            dt, last = now - last, now
+            return m, max(dt, 1.0e-4)
+
+        while done < spp:
+            n = min(k, spp - done) if tile >= npix else 1
+            p0 = 0
+            while p0 < npix:
+                m = min(tile, npix - p0)
+                frame = dict(self._frame(self.samples + done, n, seed), wave_slots=0, wave_steps=0, wave_epoch=0, wave_pad=0)
+                frame["pix0"], frame["pix_n"] = p0, m
+                enc = self.dev.create_command_encoder()
+                if any(q0 < p0 + m and p0 < q0 + qm for _, q0, qm in queued):  # pixels still being written
+                    enc.global_barrier()
+                with enc.begin_compute_pass() as pe:
+                    so = pe.bind_pipeline(self._v1_kernel.pipeline)
+                    self._bind(spy.ShaderCursor(so), frame)
+                    pe.dispatch([DISPATCH_W, (m + DISPATCH_W - 1) // DISPATCH_W, 1])
+                if not queued:
+                    last = time.perf_counter()
+                queued.append((self.dev.submit_command_buffer(enc.finish()), p0, m))
+                p0 += m
+                if self.abort is not None and self.abort():
+                    while queued:
+                        retire()
+                    raise RenderAborted("film render stopped part-way")
+                if len(queued) < self.slice_depth:
+                    continue
+                mt, dt = retire()
+                f = min(max(self.slice_s / dt, 0.25), 2.0)  # adapt, gently, by the slice just finished
+                if tile >= npix and (f >= 1.0 or n > 1):  # whole frames: change the samples a dispatch
+                    k = min(max(chunk, 1), max(1, int(n * f)))
+                else:  # one sample: change the slice
+                    lo = floor if dt <= 2.0 * self.slice_s else 64  # a slow GPU may need slices under the floor
+                    tile, k = min(npix, max(lo, int(mt * f))), 1
+            done += n
+        while queued:
+            retire()
+        self._slice = (tile, k)
+
 
     # Film v2 (docs/plans/film-v2.md): wavefront rendering. Every GPU thread is a slot with its own path state
     # (g_paths): it owns the pixels slot, slot + slots, ... and runs their samples one after another, starting the
