@@ -24,9 +24,6 @@ import hair;
 #ifndef FEAT_SSS
 #define FEAT_SSS 1
 #endif
-#ifndef FILM_EPI_ALIAS
-#define FILM_EPI_ALIAS 1
-#endif
 #ifndef FEAT_SKIN  // biophysical layered skin (skin_coef, epidermis slab): ~90 registers on the 4090
 #define FEAT_SKIN 1
 #endif
@@ -548,12 +545,6 @@ void film_body(uint3 tid)
         int epi_on = 0;
         float4 erd4 = float4(0.0);
         float4 etd4 = float4(0.0);
-#if !FILM_EPI_ALIAS
-        float4 wk_sig = float4(1.0);
-#define EPI_SIG wk_sig
-#else
-#define EPI_SIG wk.sigma_t  // the walk keeps it: one copy fewer across the walk (168 not 252 registers)
-#endif
         float4 wk_a4 = float4(0.0);
         int epi_back = 0;
         WalkState wk = (WalkState)0;
@@ -1297,9 +1288,6 @@ void film_body(uint3 tid)
                             wo = onb_cosine(-n, randf(rng), randf(rng));
                         }
                         epi_on = 1;
-#if !FILM_EPI_ALIAS
-                        wk_sig = sig;
-#endif
                         wk_a4 = a4;
                     }
                     else
@@ -1367,7 +1355,7 @@ void film_body(uint3 tid)
                         float3 nb = wk.exit_n;
                         float3 db = onb_cosine(-nb, randf(rng), randf(rng));
                         float4 bb = wk.thr * erd4 * (tot / mb);
-                        wk = sss_begin(wk.rp - nb * min(RAY_EPS, 0.01 / maxc4(EPI_SIG)), nb, db, EPI_SIG, wk_a4, bb,
+                        wk = sss_begin(wk.rp - nb * min(RAY_EPS, 0.01 / maxc4(wk.sigma_t)), nb, db, wk.sigma_t, wk_a4, bb,
                                        randi(rng));
                         sss_prepare(wk);
                         if (wk.done != 0)

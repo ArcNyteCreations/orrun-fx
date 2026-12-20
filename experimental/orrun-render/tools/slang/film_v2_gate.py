@@ -212,7 +212,7 @@ def main() -> int:
 
     gpu_load("start")
     rows = []
-    for name in os.environ.get("V2_SCENES", "head_bio,body_bio").split(","):
+    for name in os.environ.get("V2_SCENES", "head,hand,body").split(","):
         scene = make_scene(name)
         o = ours(scene)
         row = {"scene": name, "res": RES, "ref_spp": REF_SPP, "lo": LO, "hi": HI,
@@ -226,7 +226,7 @@ def main() -> int:
             row["guide_speedup"] = round((noise_c(g0) / g0["rate"]) / (noise_c(o) / o["rate"]), 3)
         # variants of ours (V2_VARIANTS "a=1,b=2;a=4": class attributes), each timed and against its own reference,
         # with its equal-error speed-up over the default and its reference's brightness against the default's (bias)
-        for spec in filter(None, os.environ.get("V2_VARIANTS", "epi_alias=0").split(";")):
+        for spec in filter(None, os.environ.get("V2_VARIANTS", "").split(";")):
             attrs = {k: _attr(getattr(_film_cls(), k), v) for k, v in (kv.split("=") for kv in spec.split(","))}
             try:
                 v = ours(scene, **attrs)

@@ -18,3 +18,24 @@ reordering (spp/s head 411 -> 71-77, hand 758 -> 115-133, body 650 -> 116-123; p
 every TraceRay is a call the driver resumes from, so all state live at the trace (film's whole path + walk state
 machine, at its one trace site) is saved and restored around each of ~10 rays a sample, while a ray query keeps it
 in registers. NVIDIA's renderer carries little state across a trace. SER cannot pay that back here.
+
+Step 2, registers (tools/slang/film_v3_regs.py: the driver's own statistics through
+VK_KHR_pipeline_executable_properties, on the 4090; SPIR-V dumped from lavapipe with MESA_SPIRV_DUMP_PATH):
+
+| film shader variant | registers | local memory |
+|---|---|---|
+| film v2 (as shipped) | 255 (the maximum) | 112 B |
+| no subsurface at all | 128 | 48 B |
+| walk state slimmed (WalkState fields recomputed) | 252 | 112 B |
+| skin as the path's last bounce | 252 | 112 B |
+| layered epidermis code removed | 168 | 16 B |
+| epidermis entry (slab) removed / exit removed | 168 / 168 | 16 / 128 B |
+| skin coefficients removed / slab loop not unrolled | 255 / 252 | |
+| back-walk reads sigma_t from the walk (no own copy) | 168 | 256 B |
+
+Kept: (a) FEAT_SKIN: the layered-skin code is compiled only when a material uses biophysical skin (gate 50671559734:
+hand +18%, body +28%, head within noise; 0.72 / 0.80 / 0.62x Cycles); (b) the back-walk's sigma_t from the walk
+(exact; gate 50675039442 on head_bio / body_bio: +-5%, noise: the driver spills to local memory instead). Lesson: the
+register count alone does not predict speed; removing work held across the walk does. Gate scenes "<scene>_bio"
+(fair preset, ours only) time biophysical skin; the gate logs nvidia-smi load (GPULOAD) since another process
+(an LLM) shared the 4090 during some earlier runs.
