@@ -983,7 +983,9 @@ void film_body(uint3 tid)
                     rshadow = R.g_thin != 0 ? 0 : 1;  // through thin surfaces: nearest hits, one after another
                     trace = nee_on == 1;
                 }
-                continue;
+                // film v2: a state that needs no ray (a light sample that found none, a subsurface entry) runs now,
+                // in this iteration, not in one of its own while the warp's other threads trace
+                if (st != ST_SSS_IN && !(st == ST_NEE && nee_on == 0)) continue;
             }
             if (st == ST_NEE)
             {
@@ -1016,17 +1018,20 @@ void film_body(uint3 tid)
                 }
                 nee_on = 0;
                 t_skip = 0.0;
+                bool lamb_redo = false;
                 if (LAMB_NEE > 1 && nee_next == AFTER_LAMB)
                 {
-                    if (lamb_k + 1 < LAMB_NEE)  // the vertex's next light sample
+                    if (lamb_k + 1 < LAMB_NEE)  // the vertex's next light sample (the Lambert state, below, now)
                     {
                         lamb_k += 1;
                         st = ST_LAMB;
-                        continue;
+                        lamb_redo = true;
                     }
-                    lamb_k = 0;
+                    else
+                        lamb_k = 0;
                 }
-                if (nee_next == AFTER_VOL)
+                if (lamb_redo) {}
+                else if (nee_next == AFTER_VOL)
                 {
 #if FEAT_VOL
                     float3 nd = hg_sample(vol_g(), d, ub.x, ub.y);
@@ -1147,7 +1152,7 @@ void film_body(uint3 tid)
                     next_path = true;
                 }
             }
-            else if (st == ST_SSS_IN)
+            if (st == ST_SSS_IN)
             {
                 st = ST_LAMB;
 #if FEAT_SSS
@@ -1282,7 +1287,7 @@ void film_body(uint3 tid)
                     trace = true;
                 }
 #endif
-                continue;
+                if (st != ST_LAMB) continue;  // no walk: the Lambert state below, now
             }
             else if (st == ST_SSS)
             {
@@ -1351,10 +1356,9 @@ void film_body(uint3 tid)
                 albedo = Col(1.0);
                 origin = x + n * RAY_EPS;
 #endif
-                st = ST_LAMB;
-                continue;
+                st = ST_LAMB;  // the exit's light sample: below, now
             }
-            else if (st == ST_LAMB)
+            if (st == ST_LAMB)
             {
                 nee_on = 0;
                 if (any_light)
