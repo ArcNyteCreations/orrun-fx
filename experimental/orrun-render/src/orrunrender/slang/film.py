@@ -769,12 +769,25 @@ class FilmRenderer(SlangRenderer):
         self._rg = None
         if self.film_rt and spy.Feature.ray_tracing in self.dev.features:
             # film v2: the kernel through the ray-tracing pipeline (film_rg; 2 = with Shader Execution Reordering)
-            rmod = mod if self.film_rt == 1 else self.dev.load_module_from_source(
-                name + f"_ser{self.film_rt - 1}", src + f"#define FILM_SER {self.film_rt - 1}\n" + '#include "film.slang"\n')
-            rprog = self.link([rmod], ["film_rg"])
-            pipe = self.dev.create_ray_tracing_pipeline(program=rprog, hit_groups=[], max_recursion=self.rt_recursion,
-                                                        max_ray_payload_size=16)
-            self._rg = (pipe, self.dev.create_shader_table(program=rprog, ray_gen_entry_points=["film_rg"]))
+            ft = self.trace_mode()
+            rsrc = (f"#define FILM_SER {self.film_rt - 1}\n" if self.film_rt > 1 else "") + \
+                (f"#define FILM_TRACE {ft}\n" if ft else "")  # film.slang's hit/miss entries; scene.slang's
+            # FILM_TRACE is the link-time constant scene_constants exports
+            rmod = mod if not rsrc else self.dev.load_module_from_source(
+                name + f"_ser{self.film_rt - 1}_tr{ft}", src + rsrc + '#include "film.slang"\n')
+            if ft:  # film v3: a closest-hit (triangle t + primitive) and a miss shader for TraceRay
+                rprog = self.link([rmod], ["film_rg", "film_ch", "film_miss"])
+                pipe = self.dev.create_ray_tracing_pipeline(
+                    program=rprog, hit_groups=[spy.HitGroupDesc("tri", closest_hit_entry_point="film_ch")],
+                    max_recursion=1, max_ray_payload_size=16)
+                table = self.dev.create_shader_table(program=rprog, ray_gen_entry_points=["film_rg"],
+                                                     miss_entry_points=["film_miss"], hit_group_names=["tri"])
+            else:
+                rprog = self.link([rmod], ["film_rg"])
+                pipe = self.dev.create_ray_tracing_pipeline(program=rprog, hit_groups=[],
+                                                            max_recursion=self.rt_recursion, max_ray_payload_size=16)
+                table = self.dev.create_shader_table(program=rprog, ray_gen_entry_points=["film_rg"])
+            self._rg = (pipe, table)
             return rprog  # no compute kernel: half the compile time (every render goes through the RT pipeline)
         return self.link([mod], ["film_main"])
 
@@ -784,6 +797,16 @@ class FilmRenderer(SlangRenderer):
     # default where the device has RT pipelines (lavapipe has them too). 0 = compute, 2 = + SER (3-4x slower).
     film_rt = int(os.environ.get("ORRUNRENDER_FILM_RT", "1"))
     rt_recursion = int(os.environ.get("ORRUNRENDER_RT_RECURSION", "1"))  # the raygen traces inline only
+    # Film v3 (docs/plans/film-v3.md): scene.slang FILM_TRACE for triangle-mesh scenes. 0 = inline ray query; 1 =
+    # TraceRay; 2 = HitObject + ReorderThread by hit; 3 = + path-state hint. 2/3 need Shader Execution Reordering
+    # (fall back to 1 without it, e.g. lavapipe).
+    film_trace = int(os.environ.get("ORRUNRENDER_FILM_TRACE", "0"))
+
+    def trace_mode(self) -> int:
+        ft = int(self.film_trace)
+        if ft >= 2 and spy.Feature.shader_execution_reordering not in self.dev.features:
+            ft = 1
+        return ft
     # Render settings (Cycles' Light Paths > Clamping): the largest light one sample adds at its first hit (direct)
     # and after it (indirect); 0 = no limit. Clamping trades a little energy for fewer fireflies.
     clamp_direct = 0.0
@@ -821,14 +844,15 @@ class FilmRenderer(SlangRenderer):
         fields = shells or len(self.scene.fields) > 0 or not self.mesh_only
         lobes = -1 if fields else self.prin_lobes()  # field tiles can paint metal, anisotropy, coat: keep every lobe
         sph = bool(self.light_spherical)
-        if not (hair or shells or sph) and fields:
+        ft = self.trace_mode() if self.film_rt and spy.Feature.ray_tracing in self.dev.features else 0
+        if not (hair or shells or sph or ft) and fields:
             return None
         b = {True: "true", False: "false"}
         return self.dev.load_module_from_source(
-            f"film_scene_{int(hair)}{int(shells)}{int(fields)}{int(sph)}_{lobes & 0xFFFF}",
+            f"film_scene_{int(hair)}{int(shells)}{int(fields)}{int(sph)}{ft}_{lobes & 0xFFFF}",
             f"export static const bool SCENE_HAIR = {b[hair]};\nexport static const bool SCENE_SHELLS = {b[shells]};\n"
             f"export static const bool SCENE_FIELDS = {b[fields]};\nexport static const int PRIN_LOBES = {lobes};\n"
-            f"export static const bool LIGHT_SPHERICAL = {b[sph]};\n")
+            f"export static const bool LIGHT_SPHERICAL = {b[sph]};\nexport static const int FILM_TRACE = {ft};\n")
 
     # Sample lamp triangles by solid angle (lights.slang LIGHT_SPHERICAL; ORRUNRENDER_LIGHT_SPHERICAL=1). Off: on the
     # 4090 gate (50630213535) it cut the noise a sample by only 1-2% and cost 6-16% speed with studio lamps.

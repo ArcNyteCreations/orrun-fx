@@ -76,8 +76,63 @@ Hit hit_none(float tmax)
 // blocked). The driver inlines every call site, and a brick walk is large, so this has ONE ray query and ONE brick
 // walk for all of its parts, run as tasks: task 0 is the scene (triangles + plain field instances, cut around the
 // heroes' cover boxes); then per hero h three tasks: band in (blended march), core (h's own walk, hero mask), band out.
+// Film v3 (docs/plans/film-v3.md): scenes of triangle meshes only can trace through the ray-tracing pipeline's own
+// TraceRay instead of an inline ray query, so the GPU can reorder threads by the hit (Shader Execution Reordering,
+// NVIDIA's measured 2-2.8x on divergent scenes). FILM_TRACE: 0 = ray query (default), 1 = TraceRay (closest-hit
+// film_ch fills TriPayload), 2 = HitObject::TraceRay + ReorderThread(hit), 3 = + a path-state hint (g_reorder_hint).
+extern static const int FILM_TRACE = 0;  // link-time (film.py scene_constants): one module for every renderer
+struct TriPayload
+{
+    float t;
+    int prim;
+};
+static uint g_reorder_hint = 0;  // FILM_TRACE 3: set by film.slang before each trace (path state, 2 bits)
+
 Hit scene_query(float3 o, float3 d, float t_min, float tmax, int shadow)
 {
+    if (FILM_TRACE > 0 && !SCENE_FIELDS && !SCENE_SHELLS && !SCENE_HAIR && R.g_mo_inst < 0)  // triangles only
+    {
+        Hit th = hit_none(tmax);
+        RayDesc tr;
+        tr.Origin = o;
+        tr.Direction = d;
+        tr.TMin = 0.0;  // as the ray query's scene task
+        tr.TMax = tmax;
+        TriPayload pl;
+        pl.t = tmax;
+        pl.prim = -1;
+        uint tflags = shadow == 1 ? RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH : RAY_FLAG_NONE;
+        __stage_switch  // TraceRay / HitObject exist in ray-tracing stages only; compute kernels sharing this module
+        {               // never take this branch (FILM_TRACE stays 0 for them)
+        case raygen:
+            if (FILM_TRACE == 1)
+                TraceRay(R.g_tlas, tflags, SCENE_MASK | MOTRI_MASK, 0, 1, 0, tr, pl);
+            else
+            {
+                HitObject ho = HitObject::TraceRay(R.g_tlas, tflags, SCENE_MASK | MOTRI_MASK, 0, 1, 0, tr, pl);
+                if (FILM_TRACE == 2)
+                    ReorderThread(ho);
+                else
+                    ReorderThread(ho, g_reorder_hint, 2);
+                if (ho.IsHit())
+                {
+                    pl.t = ho.GetRayDesc().TMax;
+                    pl.prim = int(ho.GetPrimitiveIndex());
+                }
+            }
+            break;
+        default:
+            break;
+        }
+        if (pl.prim >= 0)
+        {
+            th.t = pl.t;
+            th.kind = shadow == 1 ? 3 : 1;
+            th.prim = pl.prim;
+            th.normal = tri_normal(pl.prim);
+        }
+        return th;
+    }
     Hit h = hit_none(tmax);
     bool heroes = SCENE_FIELDS && R.g_n_hero > 0;
     HeroSpans hs;
