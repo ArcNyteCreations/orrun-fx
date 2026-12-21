@@ -102,11 +102,37 @@ def penetrations(sim, x: np.ndarray) -> int:
     return n
 
 
+MATCHED = os.environ.get("SBS_MATCHED", "1") == "1"
+
+
+def matched_physics(on: bool) -> None:
+    """ZOZO has no material damping and no air drag; with MATCHED our solvers run without them too, so the distance
+    measures the solvers and not those two extras (2026-12-21 runs 50776279372/50790599557: drape 62 -> 29 mm against
+    a 27.5 mm ZOZO chaos floor). Shipped defaults keep both: real cloth has them."""
+    import dataclasses
+
+    from orrunfx.cloth import materials
+    from orrunfx.solvers import cloth_unified, cloth_vbd
+
+    base = matched_physics.__dict__.setdefault("base", dict(materials.SHEETS))
+    materials.SHEETS.update({k: dataclasses.replace(m, damping=0.0) if on else m for k, m in base.items()})
+    for cls in (cloth_vbd.ClothSolver, cloth_unified.UnifiedClothSolver):
+        init = cls.__dict__["__init__"]
+        orig = getattr(init, "orig", init)
+
+        def wrapped(self, *a, _orig=orig, **k):
+            _orig(self, *a, **({**k, "air_drag": 0.0} if on else k))
+
+        wrapped.orig = orig
+        cls.__init__ = wrapped
+
+
 def run(case: str, backend: str, nudge: float = 0.0) -> dict:
     """``nudge`` moves every panel that far in x first: ZOZO against a nudged ZOZO is the chaos floor (a swinging
     garment amplifies a 0.1 mm start difference to about a centimetre), the scale for the other solvers' distance."""
     from orrunfx.core.simulation import Simulation
 
+    matched_physics(MATCHED and backend != "zozo")
     s = CASES[case]()
     for g in s.garments:
         g.pin = backend
@@ -195,6 +221,12 @@ def main() -> int:
                 r.pop("x")
                 r.pop("snaps")
             rows.append(r)
+        floor = res.get("zozo_nudged", {}).get("mean_mm_vs_zozo")
+        for b in ("unified", "vbd"):
+            d = res.get(b, {}).get("mean_mm_vs_zozo")
+            if d is not None and floor is not None:
+                # B1 shape gate: within ZOZO's own chaos (1.5x the nudged-ZOZO distance) or 5 mm, whichever is larger
+                res[b]["shape_ok"] = bool(d <= max(5.0, 1.5 * floor))
     sp = {r["case"]: {} for r in rows}
     for r in rows:
         sp[r["case"]][r["backend"]] = r.get("ms_per_frame")
