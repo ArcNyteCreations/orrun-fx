@@ -6,8 +6,9 @@ area lamps, a dark floor): ``head`` (the Lee Perry-Smith scan's mesh, CC BY 3.0,
 
 Per scene and renderer:
 - a converged reference of its own (``REF_SPP``),
-- the marginal sample rate (samples per second between ``LO`` and ``HI`` spp: scene build, compile and BVH sync
-  left out of both),
+- the marginal sample rate, (REF_SPP - HI) / (t(REF_SPP) - t(HI)), each a render from a clean start, so scene build,
+  compile, BVH sync and each render call's fixed cost cancel the same way for both (before 2026-12-21 film's rate
+  was the LO..HI window alone, which counted its ~35 ms a call; still logged as orrun_window_spp_per_s),
 - the noise constant c = relMSE(HI) / (1/HI + 1/REF_SPP) (relMSE against its own reference, the reference's own
   noise taken out): an unbiased renderer's relMSE at n spp is c / n.
 
@@ -151,8 +152,17 @@ def ours(scene, guiding: bool | None = None, **attrs) -> dict:
     t0 = time.perf_counter()
     img = np.asarray(r.render(HI - LO, seed=2), np.float64)
     dt = time.perf_counter() - t0
+    r.reset()  # HI samples from a clean start, timed as cycles_run times Cycles: its fixed cost cancels against ref's
+    t0 = time.perf_counter()
+    r.render(HI, seed=2)
+    t_hi = time.perf_counter() - t0
     del r
-    return {"ref": ref, "img": img, "rate": (HI - LO) / dt, "ref_s": t_ref, "steps": None}
+    rate = (REF_SPP - HI) / max(t_ref - t_hi, 1e-3)
+    # rate: the marginal samples a second, measured the same way for both renderers (2026-12-21: the old LO..HI
+    # window rate counted a fixed ~35 ms a render() call against film only, and read 0.59-0.78x Cycles for ~1-1.2x).
+    # window_rate: the old figure, kept to compare; fixed_s: what one render() call costs beyond its samples.
+    return {"ref": ref, "img": img, "rate": rate, "window_rate": (HI - LO) / dt, "ref_s": t_ref,
+            "fixed_s": max(t_hi - HI / rate, 0.0), "steps": None}
 
 
 def _attr(cur, v: str):
@@ -217,6 +227,7 @@ def main() -> int:
         o = ours(scene)
         row = {"scene": name, "res": RES, "ref_spp": REF_SPP, "lo": LO, "hi": HI,
                "orrun_spp_per_s": round(o["rate"], 3), "orrun_ref_s": round(o["ref_s"], 2),
+               "orrun_window_spp_per_s": round(o["window_rate"], 3), "orrun_fixed_ms": round(1e3 * o["fixed_s"], 1),
                "orrun_c": round(noise_c(o), 5), "orrun_steps_per_sample": o["steps"]}
         pics = [o["ref"]]
         if os.environ.get("V2_AB_GUIDE", "0") == "1":  # M3 on/off at equal error (each against its own reference)
