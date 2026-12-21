@@ -445,7 +445,7 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                 {
                     int lm = R.g_tris[hh.lamp].w;
                     if (!tri_off)
-                        radiance += beta * R.g_mat_emit[lm].xyz * spot_factor(lm, o_v)
+                        radiance += beta * R.g_mat_emit[lm].xyz * lamp_factor(lm, o_v, d)
                                     * tri_mis(o_v, n_prev, hh.lamp, t_v + hh.lamp_t, abs(dot(ln, d)), pdf_bsdf);
                 }
             }

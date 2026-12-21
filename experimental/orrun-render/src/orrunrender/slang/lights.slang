@@ -223,6 +223,23 @@ float spot_factor(int m, float3 x)
     return t * t * (3.0 - 2.0 * t);
 }
 
+// How much of a lamp's emission reaches x along w (unit, from x towards the lamp): a spot's cone (Cycles' smoothstep,
+// a.w = cos half angle) or an area lamp's Spread (a.w < -2.5: Cycles' area_light_spread_attenuation, the soft-box
+// grid; b.x = tan(spread / 2), b.y = its normalisation, a.xyz = where the lamp shines). 1 for other lamps.
+float lamp_factor(int m, float3 x, float3 w)
+{
+    float4 a = R.g_spot_a[m];
+    if (a.w < -2.5)
+    {
+        float4 sp = R.g_spot_b[m];
+        float c = dot(-w, a.xyz);
+        if (c <= 0.0) return 0.0;
+        float tan_a = sqrt(max(1.0 - c * c, 0.0)) / c;
+        return max((sp.x - tan_a) * sp.y, 0.0);
+    }
+    return spot_factor(m, x);
+}
+
 // The largest i in [0, n) with cdf[i] <= u (cdf[0] = 0, cdf[n] = 1): a fixed number of halvings, so every lane runs
 // the same trip count (lavapipe crashes on data-dependent loop exits with diverged lanes). n <= 65536.
 int env_find_marg(int n, float u)
@@ -451,7 +468,7 @@ LampSample sample_tri_light(float2 uxy, float u, float scale, float3 origin, flo
     cos_l = abs(cos_l);
     if (cos_l <= 1.0e-8) return ls;
     int m = R.g_tris[li].w;
-    float f = spot_factor(m, ls.o);
+    float f = lamp_factor(m, ls.o, wi);
     if (f <= 0.0) return ls;
     ls.wi = wi;
     ls.dist = dist;

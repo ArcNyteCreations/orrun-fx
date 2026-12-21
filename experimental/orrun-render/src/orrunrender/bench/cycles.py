@@ -321,6 +321,7 @@ def _lamp(bpy, la, name: str):
     if la.kind == "area":
         ld.shape = "ELLIPSE" if la.shape == "ellipse" else "RECTANGLE"
         ld.size, ld.size_y = map(float, la.size)
+        ld.spread = float(getattr(la, "spread", math.pi))
     if la.kind == "sun":
         ld.angle = float(la.angle)
     ob = bpy.data.objects.new(name, ld)
@@ -328,6 +329,69 @@ def _lamp(bpy, la, name: str):
     ob.rotation_mode = "QUATERNION"
     ob.rotation_quaternion = tuple(la.rotation)
     return ob
+
+
+def _world(bpy, world, bg, scene: Scene) -> None:
+    """The gradient sky (render/blender_look.py's node set: the same formula as ``Sky.radiance``) or the HDRI
+    (Environment Texture, equirectangular, a Mapping node's Z rotation; an image made in memory is written to EXR)."""
+    nt = world.node_tree
+    env = getattr(scene, "env_map", None)
+    if env is not None:
+        img = np.ascontiguousarray(env.image, np.float32)
+        h, w = img.shape[:2]
+        im = bpy.data.images.new("orrun_env", w, h, alpha=False, float_buffer=True)
+        im.pixels.foreach_set(np.concatenate([img[::-1], np.ones((h, w, 1), np.float32)], 2).ravel())
+        im.colorspace_settings.name = "Linear Rec.709"
+        tex = nt.nodes.new("ShaderNodeTexEnvironment")
+        tex.image = im
+        tex.interpolation = "Linear"
+        coord = nt.nodes.new("ShaderNodeTexCoord")
+        mapping = nt.nodes.new("ShaderNodeMapping")
+        mapping.inputs["Rotation"].default_value = (0.0, 0.0, math.radians(env.rotation_deg))
+        nt.links.new(coord.outputs["Generated"], mapping.inputs["Vector"])
+        nt.links.new(mapping.outputs["Vector"], tex.inputs["Vector"])
+        nt.links.new(tex.outputs["Color"], bg.inputs["Color"])
+        bg.inputs["Strength"].default_value = float(env.strength)
+        return
+    sky = getattr(scene, "sky", None)
+    if sky is None:
+        return
+    # radiance = hor + (zen - hor) max(z, 0)^0.6 + (gnd - hor) max(-z, 0)^0.35 (scene.Sky)
+    coord = nt.nodes.new("ShaderNodeTexCoord")
+    sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+    nt.links.new(coord.outputs["Generated"], sep.inputs[0])
+
+    def math_node(op, a, b=None):
+        n = nt.nodes.new("ShaderNodeMath")
+        n.operation = op
+        for i, v in enumerate((a, b)):
+            if v is None:
+                continue
+            if isinstance(v, (int, float)):
+                n.inputs[i].default_value = float(v)
+            else:
+                nt.links.new(v, n.inputs[i])
+        return n.outputs[0]
+
+    z = sep.outputs["Z"]
+    up = math_node("POWER", math_node("MAXIMUM", z, 0.0), 0.6)
+    dn = math_node("POWER", math_node("MAXIMUM", math_node("MULTIPLY", z, -1.0), 0.0), 0.35)
+
+    def mix(t, a, b):
+        n = nt.nodes.new("ShaderNodeMix")
+        n.data_type = "RGBA"
+        n.blend_type = "MIX"
+        nt.links.new(t, n.inputs["Factor"])
+        if isinstance(a, tuple):
+            n.inputs[6].default_value = (*a, 1.0)
+        else:
+            nt.links.new(a, n.inputs[6])
+        n.inputs[7].default_value = (*b, 1.0)
+        return n.outputs[2]
+
+    c = mix(up, tuple(sky.horizon), tuple(sky.zenith))
+    c = mix(dn, c, tuple(sky.ground))
+    nt.links.new(c, bg.inputs["Color"])
 
 
 def build(scene: Scene, spp: int, device: str = "GPU", seed: int = 0, time_limit: float = 0.0, extra=None):
@@ -374,6 +438,7 @@ def build(scene: Scene, spp: int, device: str = "GPU", seed: int = 0, time_limit
     bg.inputs["Color"].default_value = (*scene.environment, 1.0)
     bg.inputs["Strength"].default_value = 1.0
     sc.world = world
+    _world(bpy, world, bg, scene)
 
     mats = [_material(bpy, f"m{i}", m) for i, m in enumerate(scene.materials)]
     if scene.fields:

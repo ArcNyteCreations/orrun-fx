@@ -69,7 +69,7 @@ float3 rs_contrib(RsSurf s, float3 y, int li)
         bool lit = !(R.g_tri_pmf[li] < 0.0 && cos_l >= 0.0);  // one-sided lamp seen from behind
         cos_l = abs(cos_l);
         int m = R.g_tris[li].w;
-        float3 le = R.g_mat_emit[m].xyz * spot_factor(m, s.x);
+        float3 le = R.g_mat_emit[m].xyz * lamp_factor(m, s.x, wi);
         float3 fc = float3(0.0);
         if (s.pid >= 0)
             fc = closures_eval(s.cl, wi).f.xyz;

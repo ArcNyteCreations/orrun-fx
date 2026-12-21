@@ -699,7 +699,7 @@ void film_body(uint3 tid)
 #endif
                         int lp = lq.prim;
                         int lm = R.g_tris[lp].w;
-                        Col c = beta * mat_le(lm, lam) * spot_factor(lm, o);
+                        Col c = beta * mat_le(lm, lam) * lamp_factor(lm, o, d);
                         if (vev.kind != 0) c = c * 0.0;
                         float cos_l = abs(dot(lq.normal, d));
                         float pdf_l = tri_light_pdf(o, n_prev, lp, lq.t, cos_l);

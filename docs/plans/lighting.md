@@ -1,78 +1,82 @@
-# Lighting: real presets, a studio sweep and a light rig
+# Lighting system: lights, presets, sky, fog and god rays
 
-Thread "Renderer: real lighting presets and light rig" (2026-12-21). One PR.
+Thread "Renderer: research and build the lighting system" (2026-12-21). ONE PR (owner 08:14 UTC "Do the light work on
+1 pr"). Research notes (project files `orrun-fx/lighting/research/`): Blender lights read from source, film studio
+practice, light research, atmosphere. Owner-facing pick: "Lighting system: research and pick" (Claude doc).
 
 ## Goal
 
-Renders of people stop looking "plastic and bleached" because of the light. Today every film render is lit by
-`look.studio_look()`, the U1 viewport preset: one small 2 degree sun and a grey gradient sky. Real portrait and
-product work is lit by big soft sources, a fill, a rim and a seamless backdrop, or by a real sky. The film v2
-renderer already draws area, spot and point lamps and HDRI worlds, matched to Cycles; the app just never gives it
-good light. This phase gives it good light, lets the artist (and agents) change it per shot, and proves with a
-Cycles render of the same scene that what we see is the light and the skin, not a renderer difference.
+Renders of people stop looking "plastic and bleached" because of the light, and artists can light any shot: real
+world, studio, epic and magical. Today every film render is lit by `look.studio_look()`: one 2 degree sun and a grey
+gradient sky. The film v2 renderer already draws area, spot, point and sun lamps, HDRI worlds and volumes, matched to
+Cycles; what is missing is the lighting system around it.
 
 ## Scope
 
-1. **Presets** (`orrunfx.look`), placed around the subject, not in fixed world metres:
-   - `portrait`: three-light portrait studio. Key = large softbox (area, about 1 x 1.3 m for a 1.75 m person)
-     45 degrees camera-left and above eye line; fill = big dim card camera-right (key:fill about 4:1, two stops);
-     rim = strip softbox behind, camera-right. Mid-grey seamless sweep. Standard view (AgX greys skin; see below).
-   - `overcast`: the Poly Haven overcast sky HDRI, no lamps, a neutral ground.
-   - `window`: one tall soft window-sized area light at the subject's side, a dim room around it.
-   - HDRI set (Poly Haven, CC0, 2k): overcast, partly cloudy day, dusk, small studio, loft studio.
-   - `studio` (the old viewport look) stays, unchanged, and stays the default: older files open as they were.
-   A preset is "subject-relative": positions in units of the subject's height around its feet, turned so its
-   front faces the camera, power scaled with size squared so the light on the subject is the same for a head or a
-   whole body. `Look.resolve(lo, hi, eye)` turns it into world lamps.
-2. **Studio sweep** (`Backdrop`): a curved seamless (floor, a quarter-circle cove, back wall) behind the subject,
-   mid-grey matte. Built in the film renderer, the Rendered preview and the Cycles check from one mesh function.
-3. **HDRI worlds in the renderer's look path**: `apply_look` loads an HDRI world (`World(kind="hdri")`, a file or a
-   preset name found in `ORRUNFX_HDRI_DIR`), falling back to the gradient with a note when the file is missing.
-   Rectangular area lamps (`Light.size_y`).
-4. **Per-shot lighting in the scene** (format 19, `scene.lighting`; None = the old studio, so older files are
-   unchanged) and engine/MCP commands: `list_light_presets`, `get_lighting`, `set_lighting` (preset, exposure,
-   world, backdrop), `add_light`, `set_light`, `remove_light`. One undo step each. Final renders, the Rendered
-   preview and Lit read it. Exposure lives with the lighting; the Standard/AgX view is the render settings' `view`
-   (already per scene), and picking a preset sets it to the preset's view.
-5. **Light rig in the app**: a Lighting panel (Render menu > Lighting…): preset, exposure, view, the lamp list with
-   kind, power, colour, size, add/remove. The selected lamp gets viewport handles (move, aim, size) using the
-   existing handle layer; releasing a drag is one undoable `set_light`. Lamps are drawn as outlines on the stage
-   while the panel is open. New actions are in the UI monkey test.
-6. **Cycles check** (`tools/lighting_check.py`): a legal test body (the founder body from the human family, and
-   the Lee Perry-Smith head scan, CC BY 3.0) under each preset, rendered by film mode and by Cycles (`bpy`) with the
-   same meshes, lamps, sweep and world; reports brightness ratio and FLIP per preset and a side-by-side sheet.
-   The Cycles builder (`orrunrender.bench.cycles`) learns gradient skies and HDRI worlds for this.
+1. **Lights with Blender's full settings plus film extras** (`orrunfx.look.Light`): point, spot, sun, area
+   (square, rectangle, disk, ellipse); power (Blender watts / sun W/m^2) or physical input (lux at a distance, lumens),
+   colour or blackbody temperature, exposure (stops), normalize, radius, spot size and blend, area spread, sun angle,
+   cast shadow, camera visibility, volume factor, light group, on/off. Power-to-radiance follows Cycles exactly
+   (`scene/light.cpp`, `kernel/light/*.h`).
+2. **Scene lighting** (`scene.lighting`, format 19; None = the old studio so older files are unchanged): the lights,
+   the world, the atmosphere, the backdrop, exposure and the preset it came from. Engine/MCP commands:
+   `list_light_presets`, `apply_light_preset`, `get_lighting`, `set_lighting`, `add_light`, `set_light`,
+   `remove_light`. One undo step each. Final renders, Rendered and Lit read it.
+3. **Presets** (about 25, `look/presets.py`), placed around the subject (units of its height, front to the camera,
+   power scaled with size squared): Studio (three-point portrait, Rembrandt, butterfly, loop, split, clamshell, high
+   key, low key, rim and kicker, book light, product sweep, SkyPanel key, green screen), Real world (clear noon,
+   golden hour, overcast, blue hour, window daylight, moonlit night, candle), Epic (backlit hero, sunset battlefield,
+   sci-fi hangar, stormy), Magical (fairy forest, enchanted glow, crystal cave, spell light). Fog presets use the
+   atmosphere (8). Each preset suggests a view (Standard for skin portraits; AgX greys skin, body import thread).
+4. **Studio sweep** (`Backdrop`): floor, quarter-circle cove, back wall, matte grey (or white/black/green), one mesh
+   function used by film, Rendered and the Cycles check.
+5. **Sky**: physical sky (Nishita single scattering as Cycles' Sky Texture, baked to an equirect map on the CPU and
+   drawn by the existing HDRI path) with sun elevation, rotation, altitude, air, dust, ozone, sun disc/size/intensity;
+   HDRI set (Poly Haven CC0 2k: overcast, partly cloudy, dusk, small studio, loft studio) with rotation and strength.
+6. **App** (Stage with benches bible): Light verb on the rail opens a glass preset window (Studio / Real world /
+   Epic / Magical tabs, a card per preset, click = apply, one undo step; Save as preset). Lamps drawn as outlines on
+   the stage; a picked lamp gets move / aim / size handles (the handle layer); a Lighting tray in the right stack
+   lists lamps with every setting, plus World (sky/HDRI/colour), Atmosphere and exposure; view (Standard/AgX) stays
+   in Render settings and a preset sets it. New actions are in the UI monkey test.
+7. **Cycles check** (`experimental/orrun-render/tools/slang/lighting_check.py` + `orrunrender.bench.cycles` learning
+   sky, HDRI, every lamp setting, world fog): the same scene (legal test body: the human family founder; a sphere
+   and a card) in film mode and Cycles per preset and per lamp setting.
+8. **Atmosphere** (`look.Atmosphere`): world fog (density from visibility distance, Koschmieder 3.912 / V; colour;
+   anisotropy), height fog (falloff height, base), fog box with noise, per-light volume factor. Rendered as an analytic
+   medium inside the film renderer's existing delta tracking (summed majorant with the pyro grid), ratio-tracked
+   shadows, so sun and spot shafts (god rays) come out of it. Cycles check uses a world/box Principled Volume.
 
-## Out of scope
+## Out of scope (later, in the research notes)
 
-- Changing the default look of new scenes (owner call; flagged in the PR). Changing skin material values.
-- Lamp textures/gobos, IES profiles, light linking, animated lamps, emissive-mesh lamps.
-- Light handles in the Lit raster viewport beyond the key: Lit stays a preview (it shows the strongest lamp as its
-  key light); Rendered and finals show every lamp.
-- Bundling the extra HDRIs inside the installer beyond the components entry (they install like `hdri-overcast`).
+- Light filters (barn doors, blockers, gobos/cookies), IES profiles, window portals, light linking, light tree for
+  thousands of lamps, Prague / Hillaire aerial-perspective sky, multiple-scattering sky, clouds, aurora, bloom.
+- Lights and fog as graph nodes (they live in scene lighting until the graph carries render objects).
+- Changing the global default look or view of new scenes, and skin material values.
+- Equiangular sampling for lamps in fog if delta tracking + NEE meets the fog gate (8); added only if it does not.
 
 ## Acceptance (automated)
 
-1. Unit tests (CPU): presets build and round-trip through JSON; `resolve` scales positions by subject height and
-   power by its square (same irradiance at the subject for a 0.25 m head and a 1.75 m body, within 1%); the rig turns
-   with the camera; the sweep mesh is watertight-free of gaps (one connected sheet), its floor at the ground and its
-   cove tangent to floor and wall; an HDRI world loads into the scene (`env_map` set) and a missing one falls back
-   with a note; rectangular area lamps keep both sizes.
-2. Scene format 19: a format 18 file loads with `lighting` None and renders exactly as before; a scene with lighting
-   saves and loads unchanged; the corpus keeps a format 18 file.
-3. Engine commands: each is one undo step, refuses bad values with a clear message, and `render_final` uses the
-   scene's lighting (scene built by `orrun.build_scene` has the preset's lamps and the sweep).
-4. App: Lighting panel opens, picks a preset, adds/edits/removes a lamp, and a handle drag moves a lamp by one undo
-   step (offscreen Qt test); monkey coverage passes.
-5. Cycles agreement (CPU, small: 96x96 head and body, both renderers, every lamp preset + one HDRI): mean brightness
-   within 5% and the same picture by FLIP mean under 0.1 against Cycles' converged reference. Run on MoonHome (pinned)
-   at 512 px when it is free; the CPU run is the gate.
-6. Fresh-subagent verify against this plan, reported in the PR.
+1. Unit (CPU): every light setting round-trips through JSON and the scene file; temperature, exposure, normalize and
+   physical-unit input give the Cycles radiance formulas; presets resolve with positions scaled by subject height
+   and power by its square (same irradiance on a 0.25 m head and a 1.75 m body within 1%), turned to the camera;
+   the sweep is one connected sheet, floor at the ground, cove tangent to floor and wall; the Nishita bake matches
+   reference values; an HDRI world loads (`env_map`) and a missing file falls back with a note.
+2. Format 19: a format 18 file loads with `lighting` None and builds the same render scene as before; the corpus
+   keeps a format 18 file; lighting saves and loads unchanged.
+3. Commands: one undo step each, clear refusals, `render_final` and Rendered use the scene's lighting.
+4. App (offscreen Qt): the preset window applies a preset; add/edit/remove a lamp; a handle drag moves a lamp in one
+   undo step; monkey coverage passes.
+5. Cycles agreement, CPU (lavapipe film vs bpy Cycles, 96 px, every lamp kind/shape/spread/spot, sky, HDRI, fog box
+   and two presets on the founder body): mean brightness within 5%, FLIP mean under 0.1 against Cycles' converged
+   picture. Full-size run on MoonHome (pinned) for every preset.
+6. Fog: a spot in a fog box shows a beam (in-beam vs out-of-beam brightness ratio above 3) and matches Cycles (5).
+7. Fresh-subagent verify against this plan, reported in the PR.
 
 ## Notes
 
-- Units (orrunrender.scene.Lamp, Cycles): an area lamp of power P and area A has radiance P / (pi A), so on its
-  axis at distance d it gives irradiance about P / (pi d^2). The old studio sun gives 3.2 W/m^2; the portrait key
-  is set to about 3 at the face, fill 0.75, rim 2.
-- AgX vs Standard on skin: the body import thread found AgX turns skin pale grey-pink and Standard keeps warmth
-  (owner's private page). The portrait and window presets ask for Standard; the view stays one click away.
+- Units (Cycles): area radiance P / (A pi) (disk/ellipse area = pi/4 x size x size_y), on axis E ~ P / (pi d^2);
+  point/spot sphere radiance P / (4 pi r^2 pi), so E = P / (4 pi^2 d^2); sun disc radiance E / (pi sin^2(angle/2)).
+  Light exposure multiplies power by 2^exposure. Physical input: lux at distance d -> W such that E (W/m^2,
+  Blender's unit) = lux / 683 * pi ... see `look.lux_to_power`: Blender treats 1 W/m^2 of sun as giving diffuse
+  white radiance 1/pi; we take 1 W/m^2 = 683 lux / (luminous efficacy factor) as Blender's "photometric" docs do.
+- Presets aim for key irradiance about 3 W/m^2 (the old sun was 3.2) so exposure stays near 0.

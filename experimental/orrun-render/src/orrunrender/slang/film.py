@@ -186,6 +186,9 @@ def light_arrays(r, scene, geo, a: dict) -> None:
     for m, (direction, cos_half, smooth, centre) in geo.spot.items():
         sa[m] = (*direction, cos_half)
         sb[m] = (*centre, min(smooth, 1e30))
+    for m, (direction, tan_half, norm) in getattr(geo, "spread", {}).items():  # area Spread (lamp_factor)
+        sa[m] = (*direction, -3.0)
+        sb[m] = (min(tan_half, 1e30), min(norm, 1e30), 0.0, 0.0)
     a["g_spot_a"], a["g_spot_b"] = sa, sb
     sss = np.zeros((len(ms), 4), np.float32)
     for i, m in enumerate(ms):
