@@ -765,7 +765,7 @@ void mpm_save(uint3 t: SV_DispatchThreadID)
     for (int k = 0; k < 3; k++) { b[k] = s.x[3 * i + k]; b[3 + k] = s.v[3 * i + k]; }
     for (int k = 0; k < 9; k++) { b[6 + k] = s.C[9 * i + k]; b[15 + k] = s.F[9 * i + k]; }
     b[24] = s.plast[2 * i]; b[25] = s.plast[2 * i + 1];
-    b[26] = asfloat(s.mat[i]);  // its GONE bit: a redone call starts with the particles that were still in
+    ((uint*)b)[26] = s.mat[i];  // bits, not a float (a small id is a denormal a GPU may flush): a redone call keeps GONE
 }
 
 [shader("compute")][numthreads(64, 1, 1)]
@@ -778,7 +778,7 @@ void mpm_load(uint3 t: SV_DispatchThreadID)
     for (int k = 0; k < 3; k++) { s.x[3 * i + k] = b[k]; s.v[3 * i + k] = b[3 + k]; }
     for (int k = 0; k < 9; k++) { s.C[9 * i + k] = b[6 + k]; s.F[9 * i + k] = b[15 + k]; }
     s.plast[2 * i] = b[24]; s.plast[2 * i + 1] = b[25];
-    s.mat[i] = asuint(b[26]);
+    s.mat[i] = ((uint*)b)[26];
 }
 
 // the block hash back to empty (at build, and after an overflow left keys and claims in it)

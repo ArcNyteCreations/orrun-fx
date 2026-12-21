@@ -607,6 +607,7 @@ class VkGasSolver:
 
     def add_channel(self, c: Channel) -> None:
         self.channels[c.name] = c
+        self.lost.setdefault(c.name, 0.0)  # every channel from the start: a checkpoint's paths never change
         self.grid.add_field(c.name)
         if hasattr(self, "ckpt"):
             self._ckpt_slots()
@@ -667,7 +668,7 @@ class VkGasSolver:
         if len(gone):
             mask = np.isin(g._active, gone)
             for c in self.channels.values():
-                self.lost[c.name] = self.lost.get(c.name, 0.0) + float(
+                self.lost[c.name] += float(
                     self._tile_values(5, [g[c.name]])[mask].astype(np.float64).sum()) * g.dx**3
         return g.set_tiles(wanted)
 

@@ -265,9 +265,10 @@ def _graph_frame(x, y, fps: float, end: int) -> float:
         chans = sorted(set(a.get("anim") or {}) | set(a.get("expr") or {}) | set(b.get("anim") or {})
                        | set(b.get("expr") or {}))
         animated += [(nid, c) for c in chans]
-    if not animated or all((nx[n].get("anim"), nx[n].get("expr")) == (ny[n].get("anim"), ny[n].get("expr"))
-                           for n in nx):
-        return first  # no curve changed (an expression reading a changed plain value changed above: frame 0)
+    curves_same = all((nx[n].get("anim"), nx[n].get("expr")) == (ny[n].get("anim"), ny[n].get("expr")) for n in nx)
+    reads = first < math.inf and any(nx[n].get("expr") or ny[n].get("expr") for n in nx)
+    if not animated or (curves_same and not reads):
+        return first  # no curve changed, and no expression could read the plain value that did
     end = max(int(end), 0)
     if (end + 1) * len(animated) > MAX_EVALS:
         return 0

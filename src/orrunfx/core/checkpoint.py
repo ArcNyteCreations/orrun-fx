@@ -292,16 +292,22 @@ class CheckpointWriter:
 
 def resume(sim, arrays: dict[str, np.ndarray], scalars: dict[str, Any], keep=()) -> None:
     """Carry a freshly built simulation on from a checkpoint. It cooks one frame first, so state that the
-    solvers make on their first step exists to be overwritten (that frame's result is then replaced)."""
+    solvers make on their first step exists to be overwritten (that frame's result is then replaced). ``keep``:
+    paths that keep this build's values, or a function of the sim that gives them after that first frame (so
+    tables a solver builds on its first step are seen too: ``build_digests`` of both builds at frame 1)."""
     if sim.frame == 0:
         sim.step(1)
+    if callable(keep):
+        keep = keep(sim)
     restore(sim, arrays, scalars, keep)
 
 
 def build_digests(sim) -> dict[str, str]:
-    """A digest of every array and number of a just-built simulation (frame 0, not stepped), by path. Stored with a
-    frame cache, it tells a later build of an edited scene which of its arrays the edit changed: tables a solver made
-    from keys (an animated box's path, a source's schedule) that a checkpoint of the old scene must not overwrite."""
+    """A digest of every array and number of a simulation after its first frame (both runs are compared there:
+    solvers build some tables on their first step), by path. Stored with a frame cache, it tells a later build of an
+    edited scene which of its arrays the edit changed: tables a solver made from keys (an animated box's path, a
+    source's schedule) that a checkpoint of the old scene must not overwrite. An edit that changes frame 1 itself
+    re-sims from frame 0, so the state both runs reached there is the same and only such tables differ."""
     out: dict[str, str] = {}
 
     def visit(path, v):

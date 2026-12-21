@@ -324,3 +324,21 @@ def test_verify_clip_wants_pure_evaluation_and_the_true_velocity():
     assert S.verify_clip(_Wave(), 0.0, 48.0) == []
     assert any("velocity" in p for p in S.verify_clip(_Wave(wrong=True), 0.0, 48.0))
     assert any("differs between two calls" in p for p in S.verify_clip(_Wave(drift=True), 0.0, 48.0))
+
+
+def test_an_expression_reading_a_changed_value_re_sims_from_where_it_differs():
+    """A plain value changed at a late time (a source's start) that an expression on another node reads through
+    ch(): the expression's channel differs from frame 0, so the re-sim does too."""
+    def graph(start):
+        return {"nodes": {"src": {"type": "gas_source", "params": {"start": start, "end": 200}},
+                          "dom": {"type": "gas_domain", "params": {"wind": [0.0, 0.0, 0.0]},
+                                  "expr": {"buoyancy": "ch('../src/start') * 0.01"}}},
+                "links": []}
+    first = S._graph_frame(graph(100), graph(120), 24.0, 200)
+    assert first in (0, 99)  # never later than where the plain value's own change shows
+    with_reader = first
+    no_reader = S._graph_frame({**graph(100), "nodes": {**graph(100)["nodes"], "dom": {"type": "gas_domain",
+                                "params": {"wind": [0.0, 0.0, 0.0]}}}},
+                               {**graph(120), "nodes": {**graph(120)["nodes"], "dom": {"type": "gas_domain",
+                                "params": {"wind": [0.0, 0.0, 0.0]}}}}, 24.0, 200)
+    assert no_reader == 99 and with_reader == 0

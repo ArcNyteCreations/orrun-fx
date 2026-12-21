@@ -103,3 +103,17 @@ def test_g4_the_tile_budget_stops_the_spread_without_a_crash(caplog):
         assert np.isfinite(s.total("density"))
     finally:
         s.close()
+
+
+def test_the_viewport_leaf_table_stays_bounded_for_smoke_spread_far_apart():
+    """Open smoke can leave tiles a kilometre apart: the viewport's dense leaf table keeps a bounded window."""
+    from orrunfx.app.vk.gas_volume import leaf_table, leaf_window
+
+    near = np.array([[x, y, 0] for x in range(4) for y in range(4)])
+    far = np.array([[200_000, 0, 0]])
+    tiles = np.concatenate([near, far])
+    keep = leaf_window(tiles, cap=4096)
+    assert set(keep.tolist()) == set(range(len(near)))  # the far tile is left out of the viewport only
+    leaf, _, dim = leaf_table(tiles[keep])
+    assert leaf.size == int(np.prod(dim)) <= 4096
+    assert len(leaf_window(near, cap=4096)) == len(near)  # a compact plume keeps every tile

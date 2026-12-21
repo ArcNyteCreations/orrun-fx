@@ -3010,6 +3010,7 @@ class MainWindow(QMainWindow):
         from .errors import Toast
 
         self.stop()
+        self._resim = None  # an edit's rebuild that died: its old frames never come back on a later frame
         if self.cooking is not None:
             self._end_cook()
         if resumed >= 0:
@@ -4728,19 +4729,30 @@ class MainWindow(QMainWindow):
 
     def _on_frame(self, snap: Snapshot) -> None:
         resim = getattr(self, "_resim", None)
+        hold = None
         if resim is not None:  # the first frame of a sim rebuilt after an edit: it carries on from snap.frame
             self._resim = None
-            for f, old in resim["frames"].items():
-                if f < snap.frame:
-                    self.frames[f] = old
+            if getattr(self.worker, "kept_play", None) is not None:  # only frames of the run play.orc carried on
+                for f, old in resim["frames"].items():
+                    if f < snap.frame:
+                        self.frames[f] = old
             if snap.frame > 0:
-                self._keep_playhead = None
+                hold, self._keep_playhead = getattr(self, "_keep_playhead", None), None
         self.frames[snap.frame] = snap
         self.prefs_link.frame_added(snap.frame, snap)  # Preferences > Simulation & GPU > Frame Cache Limit
         self.slider.cached_to = max(self.frames)
         self.slider.has_cache = True
         if self.play_timer.isActive() and snap.frame > 0:
             self._count_played_frame()
+        if hold is not None and self.cooking is None and not self.play_timer.isActive():
+            # an edit never moves the playhead: show the kept frame there, or the newest one before it
+            shown = self.frames.get(hold) or self.frames[max(f for f in self.frames if f <= max(hold, snap.frame))]
+            self.slider.update()
+            self._show(shown)
+            self.frame_label.setText(f"F {hold:03d}")
+            self.time_label.setText(f"{hold / (self.engine.scene.settings.fps or 24.0):.2f} s")
+            self._time_changed(hold)
+            return
         # held through every rebuild an edit (or a burst of them) sends, until a real frame arrives
         if snap.frame != 0 or self.cooking is not None or self.play_timer.isActive():
             self._keep_playhead = None

@@ -62,6 +62,7 @@ class GasSolver:
     # -- setup --------------------------------------------------------------
     def add_channel(self, c: Channel) -> None:
         self.channels[c.name] = c
+        self.lost.setdefault(c.name, 0.0)  # every channel from the start: a checkpoint's paths never change
         self.grid.add_field(c.name)
 
     def __getitem__(self, name: str) -> wp.array:
@@ -110,7 +111,7 @@ class GasSolver:
         if len(gone):
             for c in self.channels.values():
                 v = g[c.name].numpy().reshape(-1, 512)[gone]
-                self.lost[c.name] = self.lost.get(c.name, 0.0) + float(v.astype(np.float64).sum()) * g.dx**3
+                self.lost[c.name] += float(v.astype(np.float64).sum()) * g.dx**3
         return g.set_tiles(wanted)
 
     # -- step -----------------------------------------------------------------

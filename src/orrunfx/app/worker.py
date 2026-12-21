@@ -71,6 +71,9 @@ class SimWorker(QObject):
         self._live_dir: Path | None = None
         self._borrowed: Path | None = None  # the engine's frame cache the play process carries on, if any
         self._play_scene: dict | None = None  # the scene the frames in play.orc were cooked from
+        # the last frame the last load kept of play.orc's run (an edit's resume), None when it started over or
+        # carried on another file: the app puts its frames before the resume back only when this is set
+        self.kept_play: int | None = None
         if self.sim_process:
             engine.sim_elsewhere = lambda: self.sim_frame  # drag and pinch act at the play process's frame
         # Steps sent with a cook id at or below this are abandoned between frames.
@@ -167,13 +170,15 @@ class SimWorker(QObject):
             rec.close()
             cache = self._borrowed = Path(baked)
             self.engine.recorder = None
+            kept = None
         else:
             if self._live_dir is None:
                 self._live_dir = Path(tempfile.mkdtemp(prefix="orrunfx-play-"))
             cache = self._live_dir / "play.orc"
             # an edit keeps the frames before the first one it changes: the file is cut after the newest checkpoint
             # before it and play carries on from there; another scene's frames are never carried on (core/simcache.py)
-            simcache.prepare_resume(cache, self._play_scene, self.engine.scene, self.engine.scene.settings.fps)
+            kept = simcache.prepare_resume(cache, self._play_scene, self.engine.scene, self.engine.scene.settings.fps)
+        self.kept_play = None
         try:
             if self.live is not None:
                 self.live.load(self.engine.scene, cache=cache)
@@ -196,6 +201,7 @@ class SimWorker(QObject):
             raise
         self._live_scene = key
         self._play_scene = self.live.scene_dict if self._borrowed is None else None
+        self.kept_play = kept if self._borrowed is None else None
         return self.live
 
     def shutdown(self) -> None:

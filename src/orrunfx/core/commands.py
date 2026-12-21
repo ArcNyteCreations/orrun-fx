@@ -497,6 +497,7 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         self._checkpointed_at = time.monotonic()
         self._checkpoint_frame = 0  # the frame of the last checkpoint written (or carried on from)
         self._checkpoint_every = CHECKPOINT_FRAMES
+        self._digest_pending = False  # a build digest is still to be written after the first frame (_note_build)
         self.resumed_from: int | None = None  # the checkpoint frame a recovered sim carried on from
         self._undo: list[tuple[str, _Snap]] = []  # (label, frozen scene before the change)
         self._redo: list[tuple[str, _Snap]] = []
@@ -2740,10 +2741,16 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
                 self._write_autosave()
         return self.get_scene_stats()
 
+    def _note_build(self, built: dict) -> None:
+        self._digest_pending = False
+        self.recorder.note_build(simcache.sim_key(self.scene), built)
+
     def _record_frame(self, sim) -> None:
         """Record the frame just cooked, with a checkpoint every few frames (and at least every
         CHECKPOINT_SECONDS) when recording to a file."""
         rec = self.recorder
+        if self._digest_pending and sim.frame >= 1:
+            self._note_build(sim_checkpoint.build_digests(sim))  # after frame 1, as a resume takes its own
         now = time.monotonic()
         since = sim.frame - self._checkpoint_frame
         ckpt = (rec.path is not None and not sim_checkpoint.supports(sim)
@@ -3002,22 +3009,28 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         engine.enable_autosave(p)
         return engine
 
-    def _resume_from_checkpoint(self, built: dict | None = None) -> bool:
-        """Carry the new sim on from the frame cache's last checkpoint. ``built``: this build's digests
-        (checkpoint.build_digests); when the cache was made from another version of the scene (an edit after
-        the checkpoint, core/simcache.py cut the file there), arrays the edit changed keep this build's values."""
+    def _resume_from_checkpoint(self) -> bool:
+        """Carry the new sim on from the frame cache's last checkpoint. When the cache was made from another version
+        of the scene (an edit after the checkpoint, core/simcache.py cut the file there), arrays the edit changed keep
+        this build's values: the two builds' digests after frame 1 (checkpoint.build_digests) say which."""
         try:
             last = self.recorder.last_checkpoint()
             if last is None:
                 return False
             frame, arrays, scalars = last
-            keep: set[str] = set()
             old = self.recorder.last_build()
-            if old is not None and old.get("scene_key") != simcache.sim_key(self.scene):
-                if built is None or not old.get("build"):  # cannot tell what the edit changed: start over
-                    self.recorder.clear()
-                    return False
-                keep = sim_checkpoint.edited_paths(old.get("build"), built)
+            edited = old is not None and old.get("scene_key") != simcache.sim_key(self.scene)
+            if edited and (not self._digest_pending or not old.get("build")):
+                self.recorder.clear()  # cannot tell what the edit changed: start over
+                return False
+
+            def keep(sim) -> set[str]:
+                if not self._digest_pending:
+                    return set()
+                built = sim_checkpoint.build_digests(sim)
+                self._note_build(built)
+                return sim_checkpoint.edited_paths(old.get("build"), built) if edited else set()
+
             sim_checkpoint.resume(self.sim, arrays, scalars, keep)
         except (sim_checkpoint.CheckpointError, OSError, ValueError, KeyError):
             # a checkpoint from another scene or version: start the sim over (the recorded frames stay)
@@ -3109,16 +3122,13 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
             if self.recorder:
                 resumed = False
                 self._checkpoint_frame, self._checkpoint_every = 0, CHECKPOINT_FRAMES
-                built = None
-                if self.recorder.path is not None and not sim_checkpoint.supports(self.sim):
-                    built = sim_checkpoint.build_digests(self.sim)  # before any step: what the scene built
+                # a later edit's resume compares its build with this one, both taken after frame 1
+                self._digest_pending = self.recorder.path is not None and not sim_checkpoint.supports(self.sim)
                 if self._resume_recording:  # a recovered cache keeps its frames; carry on from its last checkpoint
-                    resumed = self._resume_from_checkpoint(built)
+                    resumed = self._resume_from_checkpoint()
                 else:
                     self.recorder.clear()
                 self._resume_recording = False
-                if built is not None:  # a later edit's resume compares its build with this one
-                    self.recorder.note_build(simcache.sim_key(self.scene), built)
                 if not resumed:
                     self.recorder.record(self.sim)
         return self.sim
