@@ -30,7 +30,7 @@ def vk_app():
 @pytest.fixture
 def prop(tmp_path, monkeypatch):
     """A Field Import of the checker box, its LiveField, and a viewport looking at it in Rendered."""
-    from orrunfx.app import gl_field as GF
+    from orrunfx.app import field_store as GF
     from orrunfx.app import view_modes as VM
     from orrunfx.app.vk.rendered import register
     from orrunfx.app.vk.viewport import VulkanViewport
@@ -101,7 +101,7 @@ def test_rendered_shades_an_import_with_its_tiles(vk_app, prop):
 
 def test_textures_off_the_import_show_the_display_colour(vk_app, prop):
     """A cut into the import is drawn from its own bake, in the display colour (tiles through cuts come later)."""
-    from orrunfx.app import gl_field as GF
+    from orrunfx.app import field_store as GF
 
     e = prop.engine
     e.create_node("field_box", "cutter", {"size": [0.1, 0.1, 0.1], "center": [0.1, 0.1, 0.1]})

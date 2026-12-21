@@ -27,7 +27,7 @@ and the app says which and why.
      group without changing the interface.
 2. `core/simulation.py`: build one cloth solver per solver kind from a scene view holding just its groups
    (`ClothGroups` wrapper registered as `"cloth"` when two kinds are in use; one kind = the plain solver, as today).
-3. Format 17 / `settings.cloth_groups`: files older than 17 are migrated with `cloth_groups = false`, so they keep the
+3. Format 18 (renumbered from 17 at merge: main took 17 for object settings) / `settings.cloth_groups`: files older than 18 are migrated with `cloth_groups = false`, so they keep the
    scene-wide setting exactly as saved. New scenes: true.
 4. Command `cloth_plan` and `set_cloth_pin`; the cloth node card text is `Auto -> Fast` + reason (`plan_text`).
    An unsupported manual pick explains why and offers the nearest option.

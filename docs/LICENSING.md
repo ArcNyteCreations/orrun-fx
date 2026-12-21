@@ -31,7 +31,7 @@ bootloader and Qt. All pass the policy except one licence accepted with a note (
 | Licence family | Examples | Count (approx.) |
 | --- | --- | --- |
 | MIT / MIT OR Apache-2.0 / ISC / 0BSD / Unlicense | mcp, pydantic, PyYAML, most Rust crates | 55 |
-| BSD-2/3-Clause | numpy, scipy, IPython, PyOpenGL, starlette, zstd | 30 |
+| BSD-2/3-Clause | numpy, scipy, IPython, starlette, zstd | 30 |
 | Apache-2.0 | Newton, manifold3d, OpenTimelineIO, Steam Audio, uv | 12 |
 | MPL-2.0 | tqdm (MPL-2.0 AND MIT), pytetwild | 2 |
 | LGPL-3.0 | PySide6-Essentials, shiboken6, Qt | 3 |

@@ -21,7 +21,7 @@ WORKFLOWS = ROOT / ".github/workflows"
 TWINS_ON_PURPOSE = {
     "tests.yml", "ui-shots.yml", "ui-stress.yml", "renderer-tests.yml", "renderer-bench.yml", "windows-app.yml",
     "components.yml", "components-clean-install.yml", "mutation.yml", "sim-kernels.yml", "simkit-tests.yml",
-    "char-ci.yml", "sound-reference.yml", "zozo-release.yml", "gpu-image.yml", "char-gsplat-windows.yml",
+    "char-ci.yml", "sound-reference.yml", "zozo-release.yml", "gpu-image.yml",
     "node-editor-scale.yml",
 }
 INSTALLS_APP = re.compile(r"pip install\b[^\n]*(-e \.|-e \"\.\[|-e \./packages|\.\[zozo\])")

@@ -1,5 +1,7 @@
 # STATE as of 2026-12-18 03:45 UTC (main 8c6fd9e)
 
+> **STALE (written 2026-12-18).** Motion blur, scene composition and film v2/v3 have since merged; the grown-body path in section 1 stopped on 2026-12-20 (base-mesh import instead); the feature freeze lifted 2026-12-20. Live truth: open PRs and `git log`, and the project memory notes. Do not plan from this file without checking them.
+
 Companion to [START_HERE.md](START_HERE.md). Live truth: `gh api "repos/ArcNyteCreations/orrun-fx/pulls?state=open"`
 and `git log`. Merged detail lives in `git log`/CHANGES.md and is not repeated here. "Note: x" = a project-memory
 note named x (design, branch, gotchas); see section 5 for export.

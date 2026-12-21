@@ -1,5 +1,7 @@
 # Plan: data-fitted hand, phase D1 (layer fits, no render)
 
+> **SUPERSEDED 2026-12-20.** The grown-body direction (tissue/fat layers, MHR identity, grown skeleton/skin) stopped; the body direction is now: import a base mesh and wrap our rig, MHR kept only for skeleton and weights (see docs/plans/repo-cleanup.md). Kept as history; do not build on it.
+
 Parent plan: [data-fitted-humans.md](data-fitted-humans.md) (D1 row). Thread "Characters: data-fitted hand D1
 (layer fits)", 2026-12-18. Branch `claude/project-thread-upx7n3`, stacked on D0 (`claude/project-thread-vg4kmm`,
 eb451c1) and the finger-gate branch; one PR, opened after those merge. CPU only.

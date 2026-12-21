@@ -67,7 +67,7 @@ def test_unified_takes_the_groups_auto_gave_vbd_in_new_files_only():
     p = G.plan(s, available=on)
     assert p.group_of("a").backend == "unified" and p.group_of("c").backend == "zozo"  # hero stays ZOZO for now
     assert "Auto -> Unified" in G.plan_text(p)
-    s.settings.cloth_unified = False  # a file from before format 18
+    s.settings.cloth_unified = False  # a file from before format 19
     assert G.plan(s, available=on).group_of("a").backend == "vbd"
     s.settings.cloth_unified = True
     s.hardware.append(Hardware(name="buckle", position=(0.2, 0.3, 1.05), half_extents=(0.02, 0.02, 0.02)))
@@ -115,8 +115,8 @@ def test_format16_file_migrates_with_groups_off_and_new_scene_has_them_on():
     assert sorted(F.MIGRATIONS) == list(range(F.FORMAT_VERSION))
 
 
-def test_format17_file_keeps_vbd_and_new_scene_takes_unified():
-    path = Path(__file__).parent.parent / "data" / "scenes" / "format17-cloth-groups.orrun"
+def test_format18_file_keeps_vbd_and_new_scene_takes_unified():
+    path = Path(__file__).parent.parent / "data" / "scenes" / "format18-cloth-groups.orrun"
     new, done = F.migrate(json.loads(path.read_text()))
     assert new["settings"]["cloth_unified"] is False and new["settings"]["cloth_groups"] is True and len(done) == 1
     assert Scene().settings.cloth_unified is True
@@ -178,3 +178,11 @@ def test_wrapper_builds_each_solver_from_its_own_groups_and_routes_names():
     assert w.positions("a").shape == (3, 3) and w.positions().shape == (9, 3)
     assert w.max_stretch("a") == 3.0 and w.max_stretch("c") == 4.0
     assert w.stats()["particles"] == 9 and [g["tier"] for g in w.stats()["groups"]] == ["Fast", "Hero", "Hero"]
+
+
+def test_wrapper_passes_the_couplers_collider_checks():
+    from orrunfx.coupling.interfaces import ColliderConsumer, ForceEmitter
+
+    w = ClothGroups(G.plan(scene(tunic("a", 0.0, pin="vbd"), tunic("c", 5.0, pin="zozo")), available=OK),
+                    {"vbd": Fake("vbd"), "zozo": Fake("zozo")})
+    assert isinstance(w, ColliderConsumer) and isinstance(w, ForceEmitter)

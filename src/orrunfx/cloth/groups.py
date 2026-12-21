@@ -56,7 +56,7 @@ class Group:
 @dataclass
 class ClothPlan:
     groups: list[Group]
-    legacy: bool = False  # scene saved before format 17: the scene-wide setting decides, one solver
+    legacy: bool = False  # scene saved before format 18: the scene-wide setting decides, one solver
     handover: list[tuple[str, str]] = field(default_factory=list)  # (first group, group that sees it as a collider)
     notes: list[str] = field(default_factory=list)  # unsupported picks, with the nearest option
 
@@ -233,7 +233,7 @@ def _nedo_ok(scene, g: Group, preview: bool) -> bool:
 
 
 def _unified_ok(scene, g: Group) -> bool:
-    """The unified solver may take this group: the scene is format 18+ and the solver takes everything in it."""
+    """The unified solver may take this group: the scene is format 19+ and the solver takes everything in it."""
     if not getattr(scene.settings, "cloth_unified", False):
         return False
     from ..solvers import cloth_unified

@@ -54,7 +54,7 @@ A solver that can replace Newton VBD for every cloth group today and, once trust
    take turns with the flesh sim (`take_turns(flesh, frames, rounds)`: cloth step -> forces to flesh -> flesh moves
    the body -> cloth step again, per frame). Breast tissue itself stays in the import thread and reads these forces.
 7. Backend `unified` (tier "Unified") in the contact-group selector, replacing VBD as the auto pick for groups
-   VBD takes today, in scenes of format 18+; older files keep their picks (format migration + corpus file).
+   VBD takes today, in scenes of format 19+; older files keep their picks (format migration + corpus file).
    Hero groups stay on ZOZO until trusted (`groups.UNIFIED_HERO`, flipped after two green nightlies).
 8. Gates (below), the ZOZO side-by-side runner (`gpu` workflow, Obelisk 4090) and docs (`docs/CLOTH.md`,
    `docs/COMPONENTS.md` unchanged: no new outside tool).
@@ -80,7 +80,7 @@ CPU, every PR that touches `solid/` (lavapipe, `tests/solid`):
 - A5 no pass-through: drape on a sphere and a box, two layers falling on each other, fast sway: zero
   vertex-triangle crossings (checked by a CPU continuous test between saved frames).
 - A6 determinism: two identical runs bit-identical.
-- A7 the selector: auto -> Unified for groups VBD took; old files keep VBD; format 18 corpus file loads.
+- A7 the selector: auto -> Unified for groups VBD took; old files keep VBD; format 18 corpus file (cloth groups, before unified) keeps VBD.
 
 4090 (Obelisk, `target=obelisk gpu=4090`, 30-60 min):
 - B1 side by side with ZOZO: drape, layered outfit, hood over hair (4 seeds), belts/buckles, 20-garment wardrobe:
@@ -93,7 +93,7 @@ Verify: a fresh subagent checks the diff against this file; its report goes in t
 
 ## Status (2026-12-21)
 
-Done: core (1-4, 6b), backend + selector + format 18 (7), gas drag and MPM surface forces as VBD takes them, A1 (1x
+Done: core (1-4, 6b), backend + selector + format 19 (7), gas drag and MPM surface forces as VBD takes them, A1 (1x
 -1.7%, 10x -2.5%, 100x -1.2% at the gate's 6.25 mm; -8.7% at 3.125 mm), A3 (momentum to a two-way box exact to
 float), A6, body contact (resting weight within 5%), side-by-side runner. Rigid pieces on cloth (2, owner chose
 2026-12-21 05:40 UTC to build them into this PR): `solid/rigid.py`, one 6-dof block step per piece after each

@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 18
+FORMAT_VERSION = 19
 
 
 class FormatError(ValueError):
@@ -165,7 +165,14 @@ def _v15_to_v16(d: dict) -> dict:
 
 
 def _v16_to_v17(d: dict) -> dict:
-    """Format 17: the cloth solver is picked per contact group (``settings.cloth_groups``, items' ``pin`` and ``group``).
+    """Format 17: ``graph.props``, each object's small settings (relations, sets, visibility, viewport display,
+    custom properties; scene/object_props.py), stored only where changed. Older files have none: every setting at
+    its default, the scene as it was saved. Nothing is written."""
+    return d
+
+
+def _v17_to_v18(d: dict) -> dict:
+    """Format 18: the cloth solver is picked per contact group (``settings.cloth_groups``, items' ``pin`` and ``group``).
     Older files keep the scene-wide ``cloth_backend`` for every garment, exactly as saved."""
     st = d.get("settings")
     if isinstance(st, dict):
@@ -175,8 +182,8 @@ def _v16_to_v17(d: dict) -> dict:
     return d
 
 
-def _v17_to_v18(d: dict) -> dict:
-    """Format 18: the unified cloth solver (``settings.cloth_unified``) takes the groups "auto" gave the Fast (VBD)
+def _v18_to_v19(d: dict) -> dict:
+    """Format 19: the unified cloth solver (``settings.cloth_unified``) takes the groups "auto" gave the Fast (VBD)
     solver. Older files keep VBD for them, so their shots replay as they were."""
     st = d.get("settings")
     if isinstance(st, dict):
@@ -203,8 +210,9 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     13: ("motion blur off, AgX on sRGB for older files", _v13_to_v14),
     14: ("water bodies for the liquid solver (none in older files)", _v14_to_v15),
     15: ("adaptive sampling, time limit and clamping off for older files", _v15_to_v16),
-    16: ("cloth solver per contact group off for older files (the scene-wide setting stays)", _v16_to_v17),
-    17: ("unified cloth solver off for older files (their Fast groups stay on VBD)", _v17_to_v18),
+    16: ("object settings at their defaults (none stored in older files)", _v16_to_v17),
+    17: ("cloth solver per contact group off for older files (the scene-wide setting stays)", _v17_to_v18),
+    18: ("unified cloth solver off for older files (their Fast groups stay on VBD)", _v18_to_v19),
 }
 
 

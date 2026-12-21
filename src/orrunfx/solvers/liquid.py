@@ -118,7 +118,7 @@ class LiquidSolver:
         from ..flip.core import FlipCore
 
         self.device = device
-        self.cloth_two_way = bool(getattr(scene.settings, "cloth_unified", False))  # format 18+: cloth in water
+        self.cloth_two_way = bool(getattr(scene.settings, "cloth_unified", False))  # format 19+: cloth in water
         self.scene = scene
         self.bodies: list[LiquidBody] = [b for b in scene.liquid_bodies if b.solver == self.name]
         dx = min((float(b.cell) for b in self.bodies), default=0.02)
@@ -485,7 +485,7 @@ def default_rules(solvers: dict, rules: list) -> list[dict]:
             if src in solvers and (src, "liquid") not in have:
                 out.append({"source": src, "target": "liquid", "mode": mode})
         # cloth in water, both ways (the water's pressure on the cloth comes back as surface forces), in files of
-        # format 18 and newer only: older scenes had cloth pass through water and keep doing so
+        # format 19 and newer only: older scenes had cloth pass through water and keep doing so
         cloth = solvers.get("cloth")
         if (cloth is not None and ("cloth", "liquid") not in have and hasattr(cloth, "surface")
                 and getattr(solvers.get("liquid"), "cloth_two_way", False)):

@@ -97,6 +97,20 @@ class ClothGroups:
     def set_relevance(self, levels, policy: str = "freeze") -> bool:
         return any([s.set_relevance(levels, policy) for s in self._each() if hasattr(s, "set_relevance")])
 
+    # -- coupling (the Coupler checks these by class, so they are written out) ---------------------------------------
+    def set_colliders(self, source: str, colliders) -> None:
+        """Every part sees the colliders; a part that cannot take a kind of collider ignores it as it does alone."""
+        for s in self._each():
+            s.set_colliders(source, colliders)
+
+    def reaction_forces(self, source: str):
+        """What the parts push back on ``source``: the first that has anything (only two-way parts do)."""
+        for s in self._each():
+            batch = s.reaction_forces(source)
+            if batch is not None:
+                return batch
+        return None
+
     # -- what the others read -----------------------------------------------------------------------------------
     def stats(self) -> dict:
         out = {}

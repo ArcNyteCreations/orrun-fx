@@ -40,10 +40,10 @@ class Settings:
     # rigid bodies) or "auto" (ZOZO when it is installed and the scene suits it, else VBD)
     cloth_backend: str = "auto"
     # cloth solver per contact group (cloth/groups.py): a pin on an item or this scene-wide setting forces a tier,
-    # "auto" picks per group. False in files saved before format 17: the scene-wide setting alone decides, as saved.
+    # "auto" picks per group. False in files saved before format 18: the scene-wide setting alone decides, as saved.
     cloth_groups: bool = True
     # the unified Slang cloth solver (solvers/cloth_unified.py) takes the groups "auto" gives the Fast tier (VBD).
-    # False in files saved before format 18: those groups stay on VBD, as saved.
+    # False in files saved before format 19: those groups stay on VBD, as saved.
     cloth_unified: bool = True
     # repeatable: bit-identical re-runs (for caches, renders and tests); fast: up to several times quicker
     # on the GPU while working. See core/determinism.py.

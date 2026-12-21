@@ -294,7 +294,7 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
         if: runner.os == 'Windows'
       - name: 7-Zip (Windows PC)
-        # the software OpenGL test and the app self-test unpack Mesa's .7z (BCJ2, which only 7-Zip reads); the PC
+        # the app self-test and the component tests unpack Mesa (lavapipe)'s .7z (BCJ2, which only 7-Zip reads); the PC
         # has no 7-Zip. Same step as tests.yml: 7-Zip's own .7z-only program from its GitHub release, checked by hash
         if: runner.os == 'Windows'
         run: |

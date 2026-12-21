@@ -120,6 +120,19 @@ KINDS = {
 OBJECT_KINDS = {**KINDS, "field_collider": FieldCollider, "hair": HairObject}
 
 
+def _drop_props(graph: dict, names) -> None:
+    """A deleted object's small settings (graph["props"], scene/object_props.py) go with it, so a later object with
+    the same name starts from the defaults."""
+    props = graph.get("props")
+    if not props:
+        return
+    gone = set(names)
+    if gone & set(props):
+        graph["props"] = {k: v for k, v in props.items() if k not in gone}
+        if not graph["props"]:
+            graph.pop("props")
+
+
 def _kind_of(obj) -> str:
     return next(k for k, cls in OBJECT_KINDS.items() if isinstance(obj, cls))
 
@@ -1008,12 +1021,49 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         if self._in_scene(self._find(name)):
             self._checkpoint(f"delete {name}")
             self.scene.remove(name)
+            if self.scene.graph is not None:
+                _drop_props(self.scene.graph, [name])  # its small settings go with it (object_props)
             self._invalidate()
             return {"deleted": name}
         node = self._source_node(name)
-        self._edit(f"delete {name}", lambda g: g.remove_node(node))
+
+        def change(g: G.Graph):
+            g.remove_node(node)
+            _drop_props(g.data, [name, node])
+
+        self._edit(f"delete {name}", change)
         self.scene.joints = [j for j in self.scene.joints if name not in (j.a.split("/")[0], j.b.split("/")[0])]
         return {"deleted": name}
+
+    @_guarded(mutates=True)
+    def set_object_props(self, name: str, values: dict) -> dict:
+        """Set an object's small settings (scene/object_props.py: relations, sets, instancing, motion paths, delta
+        transform and locks, visibility and ray visibility, viewport display, custom properties under "custom").
+        A value equal to its default, or None, resets it; only changed values are stored. One undo step. Returns
+        get_object_props(name)."""
+        from ..scene import object_props as OP
+
+        kind = _kind_of(self._find(name))
+        if not isinstance(values, dict) or not values:
+            raise CommandError("values must be a non-empty {setting: value} map")
+        probe = {"props": copy.deepcopy(self.scene.graph.get("props") or {})}
+        try:
+            OP.apply(probe, name, kind, values)  # checked before anything changes
+        except OP.PropError as e:
+            raise CommandError(str(e)) from None
+        self._edit(f"settings of {name}", lambda g: OP.apply(g.data, name, kind, values))
+        return self.get_object_props(name)
+
+    @_guarded(mutates=False)
+    def get_object_props(self, name: str) -> dict:
+        """An object's small settings: {values: every setting (default where unchanged), changed: [keys],
+        trays: {tray: {section: [keys]}}}."""
+        from ..scene import object_props as OP
+
+        kind = _kind_of(self._find(name))
+        g = self.scene.graph
+        return {"values": OP.resolved(g, name, kind), "changed": OP.changed(g, name),
+                "trays": {t.key: {s: [p.key for p in ps] for s, ps in t.sections.items()} for t in OP.trays(kind)}}
 
     @_guarded(mutates=False)
     def get_object(self, name: str) -> dict:
@@ -1810,6 +1860,7 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
             def change(g):
                 for k in held:
                     g.remove_node(k)
+                _drop_props(g.data, held)
                 rec = N.editable(g)
                 for k in subs:
                     rec.pop(k, None)
@@ -1817,7 +1868,11 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
 
             self._edit(f"delete {name}", change)
             return {"deleted": name, "nodes": held}
-        self._edit(f"delete {name}", lambda g: g.remove_node(name))
+        def change_one(g):
+            g.remove_node(name)
+            _drop_props(g.data, [name])
+
+        self._edit(f"delete {name}", change_one)
         return {"deleted": name}
 
     @_guarded(mutates=False)
@@ -1989,6 +2044,30 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         chan = self._chan(param, component)
         self._edit(f"edit keys {node}.{chan}", lambda g: g.set_keys(node, chan, keys))
         return self.get_animation(node)
+
+    @_guarded(mutates=True)
+    def set_keyframes_many(self, edits: list) -> dict:
+        """Replace the keyframes of several channels as one undo step (the Dope Sheet moving, scaling or deleting
+        keys across nodes): edits is [{node, param, component (optional), keys: [[frame, value, interpolation],
+        ...]}, ...]. Returns {node: animation} for every node touched."""
+        if not isinstance(edits, list):
+            raise CommandError("edits must be a list of {node, param, component, keys}")
+        plan = []
+        for e in edits:
+            if not isinstance(e, dict) or not all(k in e for k in ("node", "param", "keys")):
+                raise CommandError("each edit needs node, param and keys")
+            if not isinstance(e["keys"], list):
+                raise CommandError("keys must be a list of [frame, value, interpolation]")
+            node, param = str(e["node"]), str(e["param"])
+            plan.append((node, self._chan(param, e.get("component")), list(e["keys"])))
+
+        def change(g: G.Graph):
+            for node, chan, keys in plan:
+                g.set_keys(node, chan, keys)
+
+        n = len(plan)
+        self._edit(f"edit keys in {n} channel{'s' if n != 1 else ''}", change)
+        return {node: self.get_animation(node) for node in dict.fromkeys(p[0] for p in plan)}
 
     @_guarded(mutates=True)
     def set_expression(self, node: str, param: str, expression: str, component: str | None = None) -> dict:
@@ -3226,7 +3305,7 @@ COMMANDS = [
     "remove_coupling", "describe_node_types", "describe_graph", "graph_status", "profile_graph", "node_cache_info",
     "clear_node_cache", "create_node", "delete_node",
     "get_node", "set_node_param", "connect", "disconnect", "set_node_layout", "describe_geometry", "get_geometry",
-    "set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation", "get_animation",
+    "set_keyframe", "delete_keyframe", "set_keyframes", "set_keyframes_many", "set_object_props", "get_object_props", "set_expression", "clear_animation", "get_animation",
     "evaluate_param", "sample_channel", "set_node_flag", "get_node_status", "get_handles", "move_handle", "upgrade_node",
     "create_asset", "explode_asset", "list_assets", "describe_asset", "install_asset", "save_asset",
     *NET_COMMANDS, *ZONE_COMMANDS,

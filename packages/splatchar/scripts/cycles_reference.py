@@ -3,7 +3,7 @@
 
 Film studios judge skin against a path tracer with random-walk subsurface scattering, so
 this is the bar for the splat renderer. It renders the *polygon* twin of a shot (same
-posed body, same fitted colour, same lights) exported by ``hero_e2e.py`` as an .npz:
+posed body, same fitted colour, same lights) exported by ``splatchar.appearance.cycles_ref.export_shot`` as an .npz:
 
 - ``verts`` (V, 3), ``tris`` (T, 3), ``albedo`` (V, 3) linear Rec.709 per vertex;
 - ``implant_verts``, ``implant_tris`` (optional, steel);

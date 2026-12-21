@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The viewport's view modes beyond Solid, Lit and Debug (Gamma bible phase 7): Wire, X-ray, Heatmap and Color.
 
-Both viewports (gl_viewport.GLViewport and viewport.Viewport) ask this module what to draw, so the two agree:
+Both viewports (vk.viewport.VulkanViewport and viewport.Viewport) ask this module what to draw, so the two agree:
 
 - **Wire:** edges only over the empty studio: mesh edges as lines, particles as points, colliders as outlines.
 - **X-ray:** surfaces at ``XRAY_ALPHA`` so inner parts show through, hidden edges drawn faint.

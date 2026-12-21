@@ -50,7 +50,7 @@ def _drop(two_way: bool):
     e.scene.straps.append(Strap("sheet", (0.1, 0.2, 0.25), (0.3, 0.2, 0.25), width=0.2, across=(0, 1, 0),
                                 resolution=0.02, material="cotton"))  # fmt: skip
     if not two_way:
-        e.scene.settings.cloth_unified = False  # a file from before format 18: cloth passes through water
+        e.scene.settings.cloth_unified = False  # a file from before format 19: cloth passes through water
     e.step(12)
     sim = e.sim
     return sim.solvers["cloth"].positions("sheet"), sim.solvers["liquid"].velocities()
