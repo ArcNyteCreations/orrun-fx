@@ -67,7 +67,7 @@ def test_unified_takes_the_groups_auto_gave_vbd_in_new_files_only():
     p = G.plan(s, available=on)
     assert p.group_of("a").backend == "unified" and p.group_of("c").backend == "zozo"  # hero stays ZOZO for now
     assert "Auto -> Unified" in G.plan_text(p)
-    s.settings.cloth_unified = False  # a file from before format 19
+    s.settings.cloth_unified = False  # a file from before format 20
     assert G.plan(s, available=on).group_of("a").backend == "vbd"
     s.settings.cloth_unified = True
     s.hardware.append(Hardware(name="buckle", position=(0.2, 0.3, 1.05), half_extents=(0.02, 0.02, 0.02)))
@@ -118,7 +118,7 @@ def test_format16_file_migrates_with_groups_off_and_new_scene_has_them_on():
 def test_format18_file_keeps_vbd_and_new_scene_takes_unified():
     path = Path(__file__).parent.parent / "data" / "scenes" / "format18-cloth-groups.orrun"
     new, done = F.migrate(json.loads(path.read_text()))
-    assert new["settings"]["cloth_unified"] is False and new["settings"]["cloth_groups"] is True and len(done) == 1
+    assert new["settings"]["cloth_unified"] is False and new["settings"]["cloth_groups"] is True and len(done) == 2  # 18 -> 19 -> 20
     assert Scene().settings.cloth_unified is True
 
 

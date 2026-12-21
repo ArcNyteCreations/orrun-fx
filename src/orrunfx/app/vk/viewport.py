@@ -879,25 +879,11 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 self._lines(outer, (r, g, b, 0.6))
 
     # -- Rendered ----------------------------------------------------------------------------------------------
-    def render_look(self):
-        """The Look Lit and Rendered light the scene with (the studio look, as the GL view's film)."""
-        if self._film_pass is not None:
-            return self._film_pass.look
-        if self._look is None:
-            from ...look import studio_look
-
-            self._look = studio_look()
-        return self._look
-
     def set_look(self, look) -> None:
-        """Light Lit and Rendered with ``look`` (a Look; None = the studio)."""
-        if look is None:
-            from ...look import studio_look
-
-            look = studio_look()
+        """Light Lit and Rendered with ``look`` (a Look; None = follow the scene's lighting again)."""
         self._look = look
         if self._film_pass is not None:
-            self._film_pass.look = look
+            self._film_pass.look = self.render_look()
         self.update()
 
     def cancel_rendered(self) -> bool:
@@ -1013,8 +999,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
         if self._film_pass is None:
             self._film_pass = FilmPass(self.raster)
-            if self._look is not None:
-                self._film_pass.look = self._look
+        self._film_pass.look = self.render_look()
         self._film_pass.render(enc, self, x0, w, h, what)
         R = self.raster
         eye, view, proj, _, _ = self._camera(w, h)

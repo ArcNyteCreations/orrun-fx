@@ -28,7 +28,7 @@ solvers that sit near each other are ordered heavier first (`cloth_plan()["hando
 a moving cloth mesh as a collider yet is listed under `stats()["cloth"]["handover"]["not_applied"]`. Code:
 `cloth/groups.py` (plan), `solvers/cloth_groups.py` (several solvers behind the name `cloth`).
 
-**Unified (format 19).** In files of format 19 and newer (`settings.cloth_unified`) the groups `auto` gave the Fast tier
+**Unified (format 20).** In files of format 20 and newer (`settings.cloth_unified`) the groups `auto` gave the Fast tier
 go to the unified solver instead, when it takes everything in the group (`cloth_unified.scene_refusal`: not yet
 hardware moved by keys, drags and releases, springy attachments, cloth resting on hair; those groups stay on VBD
 and say why). Rigid hardware rides on it (`solid/rigid.py`): each substep the cloth is solved with its attached
@@ -42,7 +42,7 @@ contact solve (no mesh, no push-out pass); a rigid body that lands on cloth gets
 force that really changed the cloth's momentum (`sd_react`), never the barrier force of a squeezed point. Bodies under
 tight garments (`coupling/body.py`): the flesh solver hands over its skin every substep (`BodySurface`, the shape may
 change), the cloth hands back the force and pressure it put on each skin point (`BodyContact`, capped at 8 kPa), and
-`take_turns(cloth, flesh, frames)` bakes the two together. Water and air push back too (format 19+): in FLIP water
+`take_turns(cloth, flesh, frames)` bakes the two together. Water and air push back too (format 20+): in FLIP water
 the cloth is a porous sheet that follows the water's flow through it and hands the water the opposite impulse, and
 in a gas domain the air drag's opposite impulse goes into the air, so a swinging sheet stirs still air. Tests: `tests/solid` (lavapipe, in `simkit-tests.yml`).
 Plan and gates: [plans/unified-solid-solver.md](plans/unified-solid-solver.md).

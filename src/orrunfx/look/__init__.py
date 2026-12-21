@@ -19,13 +19,20 @@ from pathlib import Path
 
 RGB = tuple[float, float, float]
 
+
+def _rgb(xs) -> RGB:
+    """Three floats as an RGB (or xyz) tuple."""
+    a, b, c = xs
+    return (float(a), float(b), float(c))
+
 WORKING_SPACES = (
     "Rec709",
     "ACEScg",
 )  # Rec709 = linear Rec.709 / sRGB primaries (Blender's default)
 VIEWS = ("AgX", "Standard")
 LIGHT_KINDS = ("sun", "point", "spot", "area")
-WORLD_KINDS = ("const", "gradient", "hdri")
+AREA_SHAPES = ("square", "rectangle", "disk", "ellipse")
+WORLD_KINDS = ("const", "gradient", "hdri", "sky")
 
 # Principled BSDF v2 inputs, our name -> Blender's socket name
 BLENDER_INPUTS = {
@@ -96,7 +103,14 @@ class Material:
 
 @dataclass(frozen=True)
 class Light:
-    """A lamp in Blender's terms. ``direction`` points the way the light travels for sun/spot/area."""
+    """A lamp in Blender's terms (Blender 5 light settings, read from its source; docs/plans/lighting.md).
+    ``direction`` points the way the light travels for sun/spot/area.
+
+    Radiance follows Cycles exactly (orrunrender.scene.Lamp): an area lamp of power P and area A is a one-sided
+    emitter of radiance P / (pi A) (disk and ellipse: A = pi/4 size size_y); a point or spot lamp a sphere of radiance
+    P / (4 pi r^2 pi); the sun a disc of radiance E / (pi sin^2(angle / 2)). ``effective_color()`` folds in the
+    blackbody ``temperature`` (when ``use_temperature``) and ``effective_power()`` the ``exposure`` (stops) and
+    ``normalize`` = False (power then means per unit area / per unit sphere area, as Blender's "Normalize" off)."""
 
     name: str
     kind: str = "point"  # sun | point | spot | area
@@ -107,10 +121,24 @@ class Light:
     size: float = 0.25  # radius (point/spot), edge length (area), angular diameter in degrees (sun)
     spot_angle: float = 45.0  # degrees, full cone
     spot_blend: float = 0.15
+    size_y: float = 0.0  # an area light's second edge (its local Y), 0 = the same as size
+    shape: str = "square"  # area: square | rectangle | disk | ellipse
+    spread: float = 180.0  # area: degrees; under 180 narrows the beam like a honeycomb grid (Cycles' Spread)
+    temperature: float = 6500.0  # kelvin, used when use_temperature
+    use_temperature: bool = False
+    exposure: float = 0.0  # stops on top of power
+    normalize: bool = True
+    cast_shadow: bool = True
+    camera: bool = True  # seen directly by the camera (area lamps)
+    volume: float = 1.0  # how much it lights fog and smoke (Blender's volume factor)
+    lightgroup: str = ""
+    enabled: bool = True
 
     def __post_init__(self):
         if self.kind not in LIGHT_KINDS:
             raise ValueError(f"light kind {self.kind!r} is not one of {LIGHT_KINDS}")
+        if self.shape not in AREA_SHAPES:
+            raise ValueError(f"area shape {self.shape!r} is not one of {AREA_SHAPES}")
 
     def towards(self) -> tuple[float, float, float]:
         """Unit vector from the surface towards the light (for a sun)."""
@@ -118,9 +146,103 @@ class Light:
         n = math.sqrt(sum(x * x for x in d)) or 1.0
         return (d[0] / n, d[1] / n, d[2] / n)
 
+    def size_xy(self) -> tuple[float, float]:
+        """An area lamp's two edges (square and disk use ``size`` for both)."""
+        y = self.size if self.shape in ("square", "disk") or self.size_y <= 0 else self.size_y
+        return (float(self.size), float(y))
+
+    def effective_color(self) -> RGB:
+        """Colour times the blackbody colour of ``temperature`` (Rec.709 linear, luminance 1) when it is on."""
+        if not self.use_temperature:
+            return tuple(self.color)  # type: ignore[return-value]
+        t = blackbody_rgb(self.temperature)
+        return _rgb(c * k for c, k in zip(self.color, t, strict=True))
+
+    def effective_power(self) -> float:
+        """Power with exposure and Normalize applied (Blender: normalize off = power per m^2 of the area lamp, or
+        per m^2 of a point lamp's sphere, so a bigger lamp gives more light)."""
+        p = float(self.power) * 2.0 ** float(self.exposure)
+        if not self.normalize:
+            if self.kind == "area":
+                sx, sy = self.size_xy()
+                p *= sx * sy * (math.pi / 4.0 if self.shape in ("disk", "ellipse") else 1.0)
+            elif self.kind in ("point", "spot"):
+                p *= 4.0 * math.pi * max(self.size, 1e-3) ** 2
+        return p if self.enabled else 0.0
+
     def radiance_scale(self) -> RGB:
         """Colour x strength, the factor a direct-light shader multiplies by (sun: irradiance)."""
-        return tuple(c * self.power for c in self.color)  # type: ignore[return-value]
+        p = self.effective_power()
+        return _rgb(c * p for c in self.effective_color())
+
+    def irradiance_at(self, point) -> float:
+        """About how much light (W/m^2, Blender's unit; the sun's strength) the lamp puts on a surface at ``point``
+        facing it, from the formulas above (small-source limit). Lit's key light and the presets use it."""
+        p = self.effective_power()
+        if self.kind == "sun":
+            return p
+        d2 = max(sum((a - b) ** 2 for a, b in zip(self.position, point, strict=True)), 1e-6)
+        if self.kind == "area":
+            to = [b - a for a, b in zip(self.position, point, strict=True)]
+            n = math.sqrt(sum(x * x for x in to)) or 1.0
+            dn = math.sqrt(sum(x * x for x in self.direction)) or 1.0
+            cos_l = max(sum(a * b for a, b in zip(to, self.direction, strict=True)) / (n * dn), 0.0)
+            return p * cos_l / (math.pi * d2)
+        e = p / (4.0 * math.pi * math.pi * d2)
+        if self.kind == "spot":
+            to = [b - a for a, b in zip(self.position, point, strict=True)]
+            n = math.sqrt(sum(x * x for x in to)) or 1.0
+            dn = math.sqrt(sum(x * x for x in self.direction)) or 1.0
+            c = sum(a * b for a, b in zip(to, self.direction, strict=True)) / (n * dn)
+            e *= spot_factor(c, self.spot_angle, self.spot_blend)
+        return e
+
+
+def spot_factor(cos_t: float, angle_deg: float, blend: float) -> float:
+    """Cycles' spot attenuation: smoothstep(0, 1, (cos t - cos(a/2)) / ((1 - cos(a/2)) blend)), 0 outside."""
+    ca = math.cos(math.radians(angle_deg) / 2.0)
+    if cos_t <= ca:
+        return 0.0
+    if blend <= 0.0:
+        return 1.0
+    x = min((cos_t - ca) / ((1.0 - ca) * blend), 1.0)
+    return x * x * (3.0 - 2.0 * x)
+
+
+# Blender's blackbody fit (intern/cycles/kernel/tables.h + svm/math_util.h, adapted from Open Shading Language,
+# BSD-3-Clause): R and G = a/t + b t + c, B = ((a t + b) t + c) t + d, per temperature band; linear Rec.709.
+_BB_R = ((1.61919106e+03, -2.05010916e-03, 5.02995757e+00), (2.48845471e+03, -1.11330907e-03, 3.22621544e+00),
+         (3.34143193e+03, -4.86551192e-04, 1.76486769e+00), (4.09461742e+03, -1.27446582e-04, 7.25731635e-01),
+         (4.67028036e+03, 2.91258199e-05, 1.26703442e-01), (4.59509185e+03, 2.87495649e-05, 1.50345020e-01),
+         (3.78717450e+03, 9.35907826e-06, 3.99075871e-01))
+_BB_G = ((-4.88999748e+02, 6.04330754e-04, -7.55807526e-02), (-7.55994277e+02, 3.16730098e-04, 4.78306139e-01),
+         (-1.02363977e+03, 1.20223470e-04, 9.36662319e-01), (-1.26571316e+03, 4.87340896e-06, 1.27054498e+00),
+         (-1.42529332e+03, -4.01150431e-05, 1.43972784e+00), (-1.17554822e+03, -2.16378048e-05, 1.30408023e+00),
+         (-5.00799571e+02, -4.59832026e-06, 1.09098763e+00))
+_BB_B = ((5.96945309e-11, -4.85742887e-08, -9.70622247e-05, -4.07936148e-03),
+         (2.40430366e-11, 5.55021075e-08, -1.98503712e-04, 2.89312858e-02),
+         (-1.40949732e-11, 1.89878968e-07, -3.56632824e-04, 9.10767778e-02),
+         (-3.61460868e-11, 2.84822009e-07, -4.93211319e-04, 1.56723440e-01),
+         (-1.97075738e-11, 1.75359352e-07, -2.50542825e-04, -2.22783266e-02),
+         (-1.61997957e-13, -1.64216008e-08, 3.86216271e-04, -7.38077418e-01),
+         (6.72650283e-13, -2.73078809e-08, 4.24098264e-04, -7.52335691e-01))
+
+
+def blackbody_rgb(kelvin: float) -> RGB:
+    """Linear Rec.709 colour of a blackbody at ``kelvin`` exactly as Blender's light Temperature and Blackbody node
+    give it (``IMB_colormanagement_blackbody_temperature_to_rgb``: the fit above, clamped at 0; 800-12000 K, constant
+    outside)."""
+    t = float(kelvin)
+    if t >= 12000.0:
+        c = (0.8262954810464208, 0.9945080501520986, 1.566307710274283)
+    elif t < 800.0:
+        c = (5.413294490189271, -0.20319390035873933, -0.0822535242887164)
+    else:
+        i = 6 if t >= 6365 else 5 if t >= 3315 else 4 if t >= 1902 else 3 if t >= 1449 else 2 if t >= 1167 else \
+            1 if t >= 965 else 0
+        r, g, b = _BB_R[i], _BB_G[i], _BB_B[i]
+        c = (r[0] / t + r[1] * t + r[2], g[0] / t + g[1] * t + g[2], ((b[0] * t + b[1]) * t + b[2]) * t + b[3])
+    return (max(c[0], 0.0), max(c[1], 0.0), max(c[2], 0.0))
 
 
 @dataclass(frozen=True)
@@ -134,12 +256,72 @@ class World:
     zenith: RGB = (0.13, 0.14, 0.16)
     horizon: RGB = (0.34, 0.345, 0.355)
     ground: RGB = (0.07, 0.07, 0.072)
-    hdri: str = ""  # path, when kind == "hdri"
+    hdri: str = ""  # when kind == "hdri": a file path, or a name in look.lighting.HDRIS (found in ORRUNFX_HDRI_DIR)
     rotation: float = 0.0  # degrees about Z
+    # kind == "sky": Blender 5's Sky Texture, Multiple Scattering (look/sky.py), with its sun as a sun lamp
+    sun_elevation: float = 15.0  # degrees
+    sun_rotation: float = 0.0  # degrees
+    sun_size: float = 0.545  # degrees
+    sun_intensity: float = 1.0
+    sun_disc: bool = True
+    altitude: float = 100.0  # metres
+    air: float = 1.0
+    aerosol: float = 1.0
+    ozone: float = 1.0
 
     def __post_init__(self):
         if self.kind not in WORLD_KINDS:
             raise ValueError(f"world kind {self.kind!r} is not one of {WORLD_KINDS}")
+
+
+@dataclass(frozen=True)
+class Backdrop:
+    """A seamless studio sweep (a cyc): a floor that curves up into a back wall through a quarter-circle cove, so
+    the subject stands on an endless matte ground: ``distance`` from the subject's centre to where the wall starts,
+    the cove ``radius``, ``width``, wall ``height`` and how far the floor runs ``front`` towards the camera.
+    ``yaw``: degrees about Z (0 = the wall on the +Y side, behind a subject seen from -Y); ``centre`` (x, y, z) the
+    subject's feet. Metres."""
+
+    width: float = 4.0
+    height: float = 2.4
+    distance: float = 0.9
+    radius: float = 0.5
+    front: float = 3.0
+    yaw: float = 0.0
+    centre: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    material: Material | None = None  # None = mid-grey matte (BACKDROP_GREY)
+
+
+@dataclass(frozen=True)
+class Atmosphere:
+    """Fog in the shot (orrunrender.fog): even, height or patchy fog in a box, lit by the lamps, so light shafts
+    ("god rays") and spot beams show where light passes. ``visibility``: metres at which fog hides a dark object
+    (Koschmieder: extinction 3.912 / visibility); ``color``: how much light a droplet scatters rather than absorbs
+    (linear albedo); ``anisotropy``: forward scattering (0 even, 0.7+ strong shafts looking towards the light);
+    ``height`` > 0: the fog halves every ``height`` m above ``base`` (z, m); ``noise`` 0..1 patchiness at
+    ``noise_scale`` m. The box is ``lo``..``hi`` (m); empty = the subject's stage (look/lighting.py)."""
+
+    visibility: float = 30.0
+    color: RGB = (0.9, 0.9, 0.9)
+    anisotropy: float = 0.5
+    height: float = 0.0
+    base: float = 0.0
+    noise: float = 0.0
+    noise_scale: float = 1.0
+    seed: int = 0
+    lo: tuple[float, ...] = ()
+    hi: tuple[float, ...] = ()
+    enabled: bool = True
+
+    def __post_init__(self):
+        if not (self.visibility > 0 and math.isfinite(self.visibility)):
+            raise ValueError("fog visibility is a distance in metres above 0")
+        if not -0.95 <= self.anisotropy <= 0.95:
+            raise ValueError("fog anisotropy is from -0.95 to 0.95")
+        if not 0.0 <= self.noise <= 1.0:
+            raise ValueError("fog noise is from 0 to 1")
+        if len(self.lo) not in (0, 3) or len(self.hi) not in (0, 3) or len(self.lo) != len(self.hi):
+            raise ValueError("fog box: lo and hi are both empty or both three numbers")
 
 
 @dataclass
@@ -155,6 +337,9 @@ class Look:
         default_factory=dict
     )  # scene overrides on top of LIBRARY
     floor: Material | None = None  # the studio floor (None = no floor)
+    preset: str = ""  # the lighting preset this look came from (look/lighting.py; "" = made by hand)
+    backdrop: Backdrop | None = None  # a seamless studio sweep behind the subject (replaces the floor)
+    atmosphere: Atmosphere | None = None  # fog, height fog, light shafts (None = clear air)
 
     def __post_init__(self):
         if self.working_space not in WORKING_SPACES:
@@ -174,6 +359,27 @@ class Look:
         """The strongest sun, which casts the viewport's shadow map (None if there is no sun)."""
         suns = [x for x in self.lights if x.kind == "sun"]
         return max(suns, key=lambda x: x.power) if suns else None
+
+    def key_light(self, point=(0.0, 0.0, 1.0)) -> tuple[tuple[float, float, float], RGB] | None:
+        """(direction towards the light, colour x irradiance at ``point``) of the light that puts the most light on
+        ``point``, any kind (Lit's one shadowed key light); None without enabled lights."""
+        best = None
+        for li in self.lights:
+            if not li.enabled:
+                continue
+            e = li.irradiance_at(point)
+            if best is None or e > best[0]:
+                best = (e, li)
+        if best is None or best[0] <= 0.0:
+            return None
+        e, li = best
+        if li.kind == "sun":
+            d = li.towards()
+        else:
+            v = [a - b for a, b in zip(li.position, point, strict=True)]
+            n = math.sqrt(sum(x * x for x in v)) or 1.0
+            d = (v[0] / n, v[1] / n, v[2] / n)
+        return d, _rgb(c * e for c in li.effective_color())
 
     def exposure_scale(self) -> float:
         return 2.0**self.exposure
@@ -210,7 +416,24 @@ def look_from_dict(d: dict) -> Look:
         world=_build(World, d.get("world", {})),
         materials={k: _build(Material, v) for k, v in d.get("materials", {}).items()},
         floor=_build(Material, d["floor"]) if d.get("floor") else None,
+        preset=str(d.get("preset", "")),
+        backdrop=_backdrop(d["backdrop"]) if d.get("backdrop") else None,
+        atmosphere=_atmosphere(d["atmosphere"]) if d.get("atmosphere") else None,
     )
+
+
+def _atmosphere(d: dict) -> Atmosphere:
+    a = _build(Atmosphere, d)
+    return replace(a, color=tuple(float(x) for x in a.color), lo=tuple(float(x) for x in a.lo),
+                   hi=tuple(float(x) for x in a.hi))
+
+
+def _backdrop(d: dict) -> Backdrop:
+    d = dict(d)
+    m = d.pop("material", None)
+    b = _build(Backdrop, d)
+    return replace(b, centre=tuple(float(x) for x in b.centre),
+                   material=_build(Material, m) if isinstance(m, dict) else None)
 
 
 def load_look(path_or_text: str | Path) -> Look:
@@ -409,6 +632,8 @@ __all__ = [
     "VIEWS",
     "WORKING_SPACES",
     "WORLD_KINDS",
+    "Atmosphere",
+    "Backdrop",
     "Light",
     "Look",
     "Material",

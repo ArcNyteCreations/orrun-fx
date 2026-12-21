@@ -233,7 +233,7 @@ def _nedo_ok(scene, g: Group, preview: bool) -> bool:
 
 
 def _unified_ok(scene, g: Group) -> bool:
-    """The unified solver may take this group: the scene is format 19+ and the solver takes everything in it."""
+    """The unified solver may take this group: the scene is format 20+ and the solver takes everything in it."""
     if not getattr(scene.settings, "cloth_unified", False):
         return False
     from ..solvers import cloth_unified

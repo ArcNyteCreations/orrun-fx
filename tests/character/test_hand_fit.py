@@ -115,7 +115,7 @@ def test_board_prints_and_writes_json(tmp_path, capsys, monkeypatch):
 
 
 def test_nist_skin_gate_catches_a_wrong_skin_constant(monkeypatch):
-    from splatchar.family import skin_optics as so
+    from orrunfx.character import skin_optics as so
 
     monkeypatch.setattr(so, "EPIDERMIS_MUSP", 5000.0)  # the published low end, 50 /cm, instead of the fitted 110
     so._absorbers.cache_clear()

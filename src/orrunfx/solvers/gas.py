@@ -133,7 +133,7 @@ class GasDomainSolver:
         if dom.turbulence > 0.0:
             self.gas.forces.append((vk.VkTurbulence if self.vk else Turbulence)(
                 strength=dom.turbulence, size=dom.turbulence_size, seed=scene.settings.seed))
-        # unified cloth pushes the air back (format 19+, settings.cloth_unified): its drag impulses go in here
+        # unified cloth pushes the air back (format 20+, settings.cloth_unified): its drag impulses go in here
         self.cloth_push = None
         if getattr(scene.settings, "cloth_unified", False):
             from ..gas.coupling import PointImpulses

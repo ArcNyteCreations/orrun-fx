@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 19
+FORMAT_VERSION = 20
 
 
 class FormatError(ValueError):
@@ -183,7 +183,13 @@ def _v17_to_v18(d: dict) -> dict:
 
 
 def _v18_to_v19(d: dict) -> dict:
-    """Format 19: the unified cloth solver (``settings.cloth_unified``) takes the groups "auto" gave the Fast (VBD)
+    """Format 19: ``lighting``, the shot's lights, world, sweep and exposure (docs/plans/lighting.md). Older files have
+    none: they keep the viewport studio they were made with. Nothing is written."""
+    return d
+
+
+def _v19_to_v20(d: dict) -> dict:
+    """Format 20: the unified cloth solver (``settings.cloth_unified``) takes the groups "auto" gave the Fast (VBD)
     solver. Older files keep VBD for them, so their shots replay as they were."""
     st = d.get("settings")
     if isinstance(st, dict):
@@ -212,7 +218,8 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     15: ("adaptive sampling, time limit and clamping off for older files", _v15_to_v16),
     16: ("object settings at their defaults (none stored in older files)", _v16_to_v17),
     17: ("cloth solver per contact group off for older files (the scene-wide setting stays)", _v17_to_v18),
-    18: ("unified cloth solver off for older files (their Fast groups stay on VBD)", _v18_to_v19),
+    18: ("lighting: older files keep the viewport studio (nothing stored)", _v18_to_v19),
+    19: ("unified cloth solver off for older files (their Fast groups stay on VBD)", _v19_to_v20),
 }
 
 

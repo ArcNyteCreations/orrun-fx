@@ -1908,14 +1908,16 @@ def field_export(node: str, path: str, faces: int = 5000, size: int = 2048, form
     [group: edit; reads only]
     """
 
-def field_import_scan(path: str, name: str = '', scale: float = 1.0, cell: float = 0.2, face: bool = True, flip_v: str = 'auto') -> dict:
+def field_import_scan(path: str, name: str = '', scale: float = 1.0, cell: float = 0.2, face: bool = True, flip_v: str = 'auto', parts: str = 'first', normal_map: bool = True, recipe: bool = False) -> dict:
     """
     Bring a scan in as a Scan Skin Import node and show it: an .obj (with its .mtl and colour map) or a
     .gltf/.glb. Its colour map is fitted to the layered skin model now (minutes for an 8k head, then cached):
     melanin, blood, epidermis thickness, hair cover and roughness become maps on the field, so the skin can be
     tanned, flushed or aged with ``field_skin_adjust`` and still renders as skin. ``scale`` turns the file's units
     into metres; ``cell`` is the brick cell in mm (0.2 keeps pores); ``face``: a head (T-zone gloss); ``flip_v``:
-    "auto" (decided from the UV seams), "off" or "on". One undo step.
+    "auto" (decided from the UV seams), "off" or "on"; ``parts``: "first", "all" or comma-separated name pieces
+    (a character's "skin" parts, without eyes and teeth); ``normal_map`` False ignores the file's normal map;
+    ``recipe`` True adds our own pores and skin furrows by region. One undo step.
 
     [group: edit; changes the scene (undoable)]
     """
@@ -3953,6 +3955,74 @@ def render_final(frames: str = '', output: str = '', spp: int = 0, width: int = 
     Returns {image (the last PNG), exr, frames, seconds, notes}.
 
     [group: render; reads only]
+    """
+
+
+# --- lighting --------------------------------------------------------------------------------------------
+
+def list_light_presets(group: str = '') -> dict:
+    """
+    Lighting presets by group (Studio, Real world, Epic, Magical): name, label, group, what it does, its lamps,
+    its world kind and the view it suggests. "studio" is the old viewport light (scenes without lighting).
+
+    [group: lighting; reads only]
+    """
+
+def apply_light_preset(name: str, subject: str = '', lo: list[float] | None = None, hi: list[float] | None = None, eye: list[float] | None = None, set_view: bool = True) -> dict:
+    """
+    Light the shot with preset ``name`` (list_light_presets), placed around ``subject`` (an object; default
+    everything in the scene; or the box lo..hi) with its front to the camera (the shot camera, or ``eye``). Sets
+    the render view to the one the preset suggests (Standard for skin) unless set_view is false. One undo step.
+
+    [group: lighting; changes the scene (undoable)]
+    """
+
+def get_lighting() -> dict:
+    """
+    The shot's lighting: preset, exposure (stops), view, lights (Blender's light settings: kind sun/point/
+    spot/area, power W or sun W/m^2, color, temperature + use_temperature, exposure, normalize, position,
+    direction (where it shines), size, size_y, shape, spread, spot_angle, spot_blend, lightgroup, enabled), the
+    world (const/gradient/hdri/sky with its settings), the floor and the sweep (backdrop). "stored": false means
+    the scene has none and shows the viewport studio.
+
+    [group: lighting; reads only]
+    """
+
+def set_lighting(exposure: float | None = None, world: dict | None = None, backdrop: dict | None = None, no_backdrop: bool = False, floor_color: list[float] | None = None, no_floor: bool = False, atmosphere: dict | None = None, no_atmosphere: bool = False) -> dict:
+    """
+    Change the shot's exposure (stops), world (a dict of World settings to change, e.g. {"kind": "sky",
+    "sun_elevation": 10} or {"kind": "hdri", "hdri": "overcast", "rotation": 90}), sweep (backdrop settings to
+    change: width, height, distance, radius, front, yaw, centre, color as a linear albedo; {} puts one around
+    the scene; no_backdrop removes it), floor colour (linear albedo) or fog (atmosphere settings to change:
+    visibility m, color, anisotropy, height m, base, noise, noise_scale m, seed, lo, hi, enabled; {} adds fog
+    around the scene; no_atmosphere removes it). One undo step.
+
+    [group: lighting; changes the scene (undoable)]
+    """
+
+def add_light(kind: str = 'area', name: str = '', position: list[float] | None = None, target: list[float] | None = None, power: float = 0.0, **settings) -> dict:
+    """
+    Add a lamp (kind sun, point, spot or area) at ``position``, aimed at ``target`` (default: 2 m up and in
+    front of the scene's middle, aimed at it), with ``power`` (W, sun W/m^2; 0 = about 3 W/m^2 on the target)
+    and any other light settings (get_lighting lists them). Returns the lighting. One undo step.
+
+    [group: lighting; changes the scene (undoable)]
+    """
+
+def set_light(name: str, target: list[float] | None = None, **values) -> dict:
+    """
+    Change a lamp's settings (get_lighting lists them; e.g. power, position, color, temperature,
+    use_temperature, size, size_y, shape, spread, spot_angle, enabled); ``target`` aims it at a point; ``rename``
+    gives it a new name. One undo step.
+
+    [group: lighting; changes the scene (undoable)]
+    """
+
+def remove_light(name: str) -> dict:
+    """
+    Remove a lamp. One undo step.
+
+    [group: lighting; changes the scene (undoable)]
     """
 
 

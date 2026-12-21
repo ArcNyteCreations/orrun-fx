@@ -504,6 +504,9 @@ def _gas(b: _Builder) -> None:
     ambient = float(meta.get("orrunfx_ambient", vol.get("ambient", domains[0].ambient) if vol else domains[0].ambient))
     look = getattr(domains[0], "look", look) or look
     g = {k: v for k, v in grids.items() if k in ("density", "temperature", "flame")}
+    if b.sc.volumes:  # one volume a scene: the simulated smoke wins over the shot's fog
+        b.sc.volumes.clear()
+        b.notes.append("fog left out: the smoke is the scene's one volume")
     b.sc.add_volume(pyro_volume(g, ambient, look=look))
     for d in domains:
         b._grow([d.lo, d.hi])
@@ -512,8 +515,8 @@ def _gas(b: _Builder) -> None:
 def _floor(b: _Builder) -> None:
     look = b.shot.look
     fl = getattr(look, "floor", None) if look is not None else None
-    if fl is None or b.shot.ground is None:
-        return
+    if fl is None or b.shot.ground is None or getattr(look, "backdrop", None) is not None:
+        return  # (a studio sweep has its own floor)
     from orrunrender.look import material_from_look
 
     b.sc.materials.append(material_from_look({**_as_dict(fl), "name": "floor"},
@@ -530,7 +533,14 @@ def _look(b: _Builder) -> None:
     look = b.shot.look
     if look is None:
         return
-    _, notes = apply_look(b.sc, look, names=[])
+    if hasattr(look, "to_dict") and hasattr(look, "backdrop"):  # an orrunfx Look: sky bake, HDRI path, one sun
+        from ..look.lighting import render_dict
+
+        look_d, more = render_dict(look)
+        b.notes += more
+        _, notes = apply_look(b.sc, look_d, names=[])
+    else:
+        _, notes = apply_look(b.sc, look, names=[])
     b.notes += [n for n in notes if "exposure" not in n]
 
 
@@ -805,14 +815,14 @@ def strands_from_segments(segs, width: float = 7.0e-5, name: str = "hair"):
 # -- headless: the engine's own state ---------------------------------------------------------------------------------
 def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_cells: int = 256) -> Shot:
     """What the engine holds now (built and stepped, or the start state), as a Shot: every particle of the fluid,
-    the gas solver's full grids, the display node's field (its full bake) or mesh. ``look``: the studio look by
-    default (the app's Lit and Rendered light the scene with it)."""
+    the gas solver's full grids, the display node's field (its full bake) or mesh. ``look``: the scene's lighting by
+    default (its viewport studio when it has none; docs/plans/lighting.md)."""
+    from ..core.lighting_commands import scene_look
     from ..core.snapshot import snapshot
-    from ..look import studio_look
 
     sim = engine.sim
     snap = snapshot(engine, full=True)
-    shot = Shot(scene=engine.scene, snap=snap, look=look if look is not None else studio_look(), camera=camera,
+    shot = Shot(scene=engine.scene, snap=snap, look=look if look is not None else scene_look(engine.scene), camera=camera,
                 frame=int(getattr(sim, "frame", 0) or 0))
     gas = sim.solvers.get("gas") if sim is not None else None
     if gas is not None and getattr(gas, "gas", None) is not None:

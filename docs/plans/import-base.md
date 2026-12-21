@@ -52,3 +52,22 @@ Tune pore/wrinkle strength against a real close-up before owner shots.
 - Mid-band height from normal maps: re-rendered normals match the import's within 5 deg median (CPU check).
 - Owner yes/no on the side-by-side sheet each round (agent eye is not the judge).
 - Ends with a fresh-subagent verify against this plan, reported in the PR.
+
+## Results (2026-12-20/21)
+
+- **Keep the imported mesh.** Wrapping MHR onto a clean CC4 export (0.9 mm median) lost face detail, left a centre
+  seam and faceting. Wrap only messy meshes (TRELLIS); a clean import keeps its own mesh, our skeleton and weights
+  are copied onto it.
+- **Importer (in this branch).** `scan_skin.import_scan` takes several parts (`parts`: a character's skin pieces
+  without eyes and teeth), can skip the file's normal map (`normal_map=False`) and can bake our own detail recipe
+  (`recipe=True`: follicle pores and microrelief furrows by region) onto imported skin. Node, command and cache
+  key carry the options; defaults keep old behaviour. The layered skin model moved out of splatchar
+  (`orrunfx.character.skin_optics`).
+- **Pore A/B (CC4 v6, 1 mm cell, AgX, studio light).** File relief brings back CC4's muscle-layer grooves on the
+  torso; our recipe alone looked less plastic. Owner: all three read plastic and bleached at that cell and light,
+  lips not full. Next renders only as one best-quality set (0.2 mm cell on face and torso, studio rig with
+  softbox key, fill, rim, back wall, 85 mm lens).
+- **Feature graft (FemFatal sculpt, Obelisk only, not in the repo).** Breast shape scaled to CC4's volume
+  (within 1%) plus nipple/fold relief, and a lip detail bake (misaligned by a few mm: a second edge). Owner
+  verdict 2026-12-21: "looks horrible". **Geometry blending between bodies is paused until a new method is
+  found.** Don't retry region grafts by displacement or normal bakes.

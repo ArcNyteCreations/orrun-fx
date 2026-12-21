@@ -2,7 +2,7 @@
 """C1: a character's skin values everywhere on its body, generated from its traits and anatomy.
 
 Skin colour is never painted RGB. Every skin point carries the renderer's six biophysical values (``SKIN``:
-melanin, eumelanin, blood, oxygenation, epidermis thickness in mm, scatter; ``splatchar.family.skin_optics``)
+melanin, eumelanin, blood, oxygenation, epidermis thickness in mm, scatter; ``orrunfx.character.skin_optics``)
 and three surface-optics values (``SURFACE``: sebum and sweat film, dryness; the judges' surface-optics change:
 the renderer derives its two-lobe specular and roughness from them). They are written in three layers:
 
@@ -192,7 +192,7 @@ def _trait(src: CharacterSource, name: str, default: float) -> float:
 def member_base(src: CharacterSource):
     """Layer 1: the member's body-average skin (``skin_optics.Skin``)."""
     from splatchar.family.modifiers import NEUTRAL, member_skin
-    from splatchar.family.skin_optics import Skin
+    from orrunfx.character.skin_optics import Skin
 
     vals = {k: v for k, v in src.traits.items()}
     sk = member_skin(vals, {**NEUTRAL, **src.modifiers}) if "melanin" in vals else None

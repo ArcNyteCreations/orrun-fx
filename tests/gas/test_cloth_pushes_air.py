@@ -79,6 +79,6 @@ def test_a_swinging_sheet_pushes_the_air_down():
     gs = sim.solvers["gas"].gas
     pw = _momentum(gs)[2]
     assert pw < -1e-5, pw  # the sheet swung down and dragged air with it
-    old = _falling_strap(False)  # a file from before format 19: the cloth feels the air, the air not the cloth
+    old = _falling_strap(False)  # a file from before format 20: the cloth feels the air, the air not the cloth
     old.step(6)
     assert abs(_momentum(old.solvers["gas"].gas)[2]) < 1e-9

@@ -2211,7 +2211,10 @@
    "cell": 0.2,
    "face": 1,
    "flip_v": 0,
+   "normal_map": 1,
+   "parts": "first",
    "path": "",
+   "recipe": 0,
    "scale": 1.0
   }
  },

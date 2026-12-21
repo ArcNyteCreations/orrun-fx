@@ -332,13 +332,16 @@ class FieldEditCommands:
         return out
 
     def field_import_scan(self, path: str, name: str = "", scale: float = 1.0, cell: float = 0.2, face: bool = True,
-                          flip_v: str = "auto") -> dict:
+                          flip_v: str = "auto", parts: str = "first", normal_map: bool = True,
+                          recipe: bool = False) -> dict:
         """Bring a scan in as a Scan Skin Import node and show it: an .obj (with its .mtl and colour map) or a
         .gltf/.glb. Its colour map is fitted to the layered skin model now (minutes for an 8k head, then cached):
         melanin, blood, epidermis thickness, hair cover and roughness become maps on the field, so the skin can be
         tanned, flushed or aged with ``field_skin_adjust`` and still renders as skin. ``scale`` turns the file's units
         into metres; ``cell`` is the brick cell in mm (0.2 keeps pores); ``face``: a head (T-zone gloss); ``flip_v``:
-        "auto" (decided from the UV seams), "off" or "on". One undo step."""
+        "auto" (decided from the UV seams), "off" or "on"; ``parts``: "first", "all" or comma-separated name pieces
+        (a character's "skin" parts, without eyes and teeth); ``normal_map`` False ignores the file's normal map;
+        ``recipe`` True adds our own pores and skin furrows by region. One undo step."""
         import os
 
         from ..core import scan_skin_nodes as SN
@@ -350,12 +353,18 @@ class FieldEditCommands:
             raise _err(f"path must be an existing .obj, .gltf or .glb file, got {path}")
         if flip_v not in ("auto", "off", "on"):
             raise _err("flip_v must be 'auto', 'off' or 'on'")
+        if not isinstance(parts, str) or len(parts) > 256:
+            raise _err("parts must be 'first', 'all' or name pieces separated by commas")
+        for k, v in (("normal_map", normal_map), ("recipe", recipe)):
+            if not isinstance(v, bool):
+                raise _err(f"{k} must be true or false")
         for k, v, lo, hi in (("scale", scale, 1e-4, 1e4), ("cell", cell, 0.05, 2.0)):
             if not (isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi):
                 raise _err(f"{k} must be a number from {lo:g} to {hi:g}")
         base = os.path.basename(path)
         try:
-            st, _key = SN.import_scan_store(path, float(scale), float(cell), bool(face), flip_v)
+            st, _key = SN.import_scan_store(path, float(scale), float(cell), bool(face), flip_v, parts=parts,
+                                            normal_map=normal_map, recipe=recipe)
         except (OSError, ValueError, KeyError, IndexError) as e:
             raise _err(f"{base}: {e}") from None
         nid = name or os.path.splitext(base)[0].replace(" ", "_").replace(".", "_") or "scan"
@@ -367,7 +376,8 @@ class FieldEditCommands:
         def change(gr):
             nn = gr.add_node("scan_skin_import", gr.unique_id(nid, numbered=False),
                              {"path": path, "scale": float(scale), "cell": float(cell), "face": int(bool(face)),
-                              "flip_v": ("auto", "off", "on").index(flip_v)})
+                              "flip_v": ("auto", "off", "on").index(flip_v), "parts": parts,
+                              "normal_map": int(normal_map), "recipe": int(recipe)})
             gr.data["display"] = nn
             out.update(node=nn)
 

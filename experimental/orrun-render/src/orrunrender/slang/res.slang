@@ -311,13 +311,14 @@ static const float ENV_PI = 3.14159265358979;
 
 bool env_map_on() { return R.g_lamps[0].env_dim.x != 0; }
 
-// direction -> (u, v) in [0, 1] (v = 1 straight up), the map turned env_rot about Z
+// direction -> (u, v) in [0, 1] (v = 1 straight up; Cycles: +X the image's centre), the direction turned by
+// +env_rot about Z first (a Mapping node's Z rotation); envmap.directions_to_uv
 float2 env_uv(float3 d)
 {
     float4 r = R.g_lamps[0].env_rot;
-    float x = d.x * r.x + d.y * r.y;
-    float y = -d.x * r.y + d.y * r.x;
-    return float2(atan2(y, -x) / (2.0 * ENV_PI) + 0.5, atan2(d.z, sqrt(x * x + y * y)) / ENV_PI + 0.5);
+    float x = d.x * r.x - d.y * r.y;
+    float y = d.x * r.y + d.y * r.x;
+    return float2(atan2(-y, x) / (2.0 * ENV_PI) + 0.5, atan2(d.z, sqrt(x * x + y * y)) / ENV_PI + 0.5);
 }
 
 float3 env_dir(float2 uv)
@@ -325,9 +326,9 @@ float3 env_dir(float2 uv)
     float4 r = R.g_lamps[0].env_rot;
     float phi = (uv.x - 0.5) * 2.0 * ENV_PI;
     float lat = (uv.y - 0.5) * ENV_PI;
-    float x = -cos(lat) * cos(phi);
-    float y = cos(lat) * sin(phi);
-    return float3(x * r.x - y * r.y, x * r.y + y * r.x, sin(lat));
+    float x = cos(lat) * cos(phi);
+    float y = -cos(lat) * sin(phi);
+    return float3(x * r.x + y * r.y, -x * r.y + y * r.x, sin(lat));
 }
 
 // the texel's RGB radiance, bilinear (u wraps, v clamps), times the strength (envmap.bilinear)

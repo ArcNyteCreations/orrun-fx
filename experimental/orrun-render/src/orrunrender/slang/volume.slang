@@ -338,3 +338,84 @@ float4 vol_shadow(float3 o, float3 d, float dist, float4 col4, float4 k4, int se
 {
     return vol_run(o, d, 0.0, dist, col4, k4, float4(0.0), 0, 1, seed, float4(1.0)).beta;
 }
+
+// The part t0..t1 of the ray o + t d inside the volume's leaf grid box (x >= y: none). Equiangular sampling (film.slang)
+float2 vol_span(float3 o, float3 d, float t0, float t1)
+{
+    VolInfo v = R.g_vol[0];
+    if (v.lo.w == 0) return float2(1.0, 0.0);
+    float inv_vs = v.org.w;
+    float3 og = (o - v.org.xyz) * inv_vs + float3(0.5);
+    float3 dg = d * inv_vs;
+    float ta = t0;
+    float tb = t1;
+    for (int a = 0; a < 3; a++)
+    {
+        float bmin = float(v.lo[a] * 8);
+        float bmax = float((v.lo[a] + v.dim[a]) * 8);
+        if (abs(dg[a]) < 1.0e-20)
+        {
+            if (og[a] < bmin || og[a] > bmax) return float2(1.0, 0.0);
+        }
+        else
+        {
+            float tn = (bmin - og[a]) / dg[a];
+            float tf = (bmax - og[a]) / dg[a];
+            ta = max(ta, min(tn, tf));
+            tb = min(tb, max(tn, tf));
+        }
+    }
+    return float2(ta, tb);
+}
+
+// Density (times the density scale) at world point x: sigma_s = colour x this, as vol_run's collisions read it
+float vol_rho(float3 x)
+{
+    VolInfo v = R.g_vol[0];
+    if (v.lo.w == 0) return 0.0;
+    return read_dens(corners(v, (x - v.org.xyz) * v.org.w + float3(0.5))) * v.col_c.w;
+}
+
+// Equiangular angle theta in [ta, tb] (film.slang: x = foot + d D tan(theta), so the phase angle has cos = -sin(theta))
+// picked in proportion to the HG phase too, piecewise constant over 16 bins: forward-scattering fog (g 0.75) has a
+// phase peak 30x its mean that plain equiangular samples leave as sparkles. Returns (theta, pdf of theta).
+float2 eq_theta(float g, float ta, float tb, float u)
+{
+    float w = (tb - ta) / 16.0;
+    if (abs(g) < 1.0e-3) return float2(ta + u * (tb - ta), 1.0 / max(tb - ta, 1.0e-30));
+    float tot = 0.0;
+    for (int i = 0; i < 16; i++) tot += hg_eval(g, -sin(ta + (float(i) + 0.5) * w));
+    float target = u * tot;
+    float acc = 0.0;
+    for (int i = 0; i < 16; i++)
+    {
+        float wi = hg_eval(g, -sin(ta + (float(i) + 0.5) * w));
+        if (acc + wi >= target || i == 15)
+        {
+            float f = clamp((target - acc) / max(wi, 1.0e-30), 0.0, 0.99999994);
+            return float2(ta + (float(i) + f) * w, wi / max(tot * w, 1.0e-30));
+        }
+        acc += wi;
+    }
+    return float2(ta, 0.0);
+}
+
+// Transmittance o -> o + dist d by jittered ray marching (half-voxel steps, at most 256): exp of an unbiased estimate of
+// the optical depth. For the equiangular fog samples only: ratio tracking against a majorant equal to the density
+// (homogeneous fog) is all-or-nothing, which turned every sample into a sparkle. Bias: Jensen's, ~var/2 of the depth
+// estimate; for trilinear fog at half-voxel steps it is far below the noise.
+float4 vol_tr_march(float3 o, float3 d, float dist, float4 col4, float4 k4, float u)
+{
+    VolInfo v = R.g_vol[0];
+    float2 sp = vol_span(o, d, 0.0, dist);
+    if (!(sp.x < sp.y)) return float4(1.0);
+    float len = sp.y - sp.x;
+    float h = 0.5 / v.org.w;
+    int n = int(ceil(len / h));
+    n = clamp(n, 1, 256);
+    h = len / float(n);
+    float4 kt = col4 + max(float4(1.0) - col4, float4(0.0)) * k4;  // sigma_t per unit density
+    float depth = 0.0;
+    for (int i = 0; i < n; i++) depth += vol_rho(o + d * (sp.x + (float(i) + u) * h));
+    return exp(-kt * (depth * h));
+}

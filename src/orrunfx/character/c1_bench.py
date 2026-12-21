@@ -42,7 +42,7 @@ def founder(melanin: float = 0.05):
 
 
 def _lab(params: np.ndarray) -> np.ndarray:
-    from splatchar.family import skin_optics as O
+    from orrunfx.character import skin_optics as O
 
     return np.concatenate([O.lab(params[i:i + 5000]) for i in range(0, len(params), 5000)]) if len(params) else \
         np.zeros((0, 3))
@@ -82,7 +82,7 @@ def codec_gate(st, r: int) -> dict:
     t = time.perf_counter()
     e6, d6 = bc6h_round_trip(epi, r), bc6h_round_trip(derm, r)
     sec = time.perf_counter() - t
-    from splatchar.family import skin_optics as O
+    from orrunfx.character import skin_optics as O
 
     de = O.delta_e(_lab(_params(epi, derm)), _lab(_params(e6, d6)))
     return {"r": r, "tiles": int(len(epi)), "encode_seconds": round(sec, 2), "dE": _pct(de),
@@ -91,7 +91,7 @@ def codec_gate(st, r: int) -> dict:
 
 def tile_vs_generator(src, st, xf, box, nl, vl, n: int = 20000, seed: int = 1) -> dict:
     """The tiles read back at fresh skin points against the generator there (base layers, CIEDE2000)."""
-    from splatchar.family import skin_optics as O
+    from orrunfx.character import skin_optics as O
 
     smp = S.skin_samples(src, st, xf, box, B_CELL_SPACING * st.cell)
     rng = np.random.default_rng(seed)

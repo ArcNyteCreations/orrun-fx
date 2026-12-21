@@ -107,6 +107,7 @@ from .rig_controls import RigControls
 from .spreadsheet import Spreadsheet
 from .stage.components import StageButton
 from .stage.window import DRAWERS as STAGE_DRAWERS
+from ..core.lighting_commands import LIGHTING_COMMANDS
 from .stage.window import VERBS as STAGE_VERBS
 from .stage.window import StageChrome
 from .theme import TOKENS, apply_app_theme, stylesheet, use_theme
@@ -1214,6 +1215,13 @@ class MainWindow(QMainWindow):
         self.render_dock = self._dock("Render", "render_still", self.render_panel, Qt.RightDockWidgetArea)
         self.tabifyDockWidget(self.outliner_dock, self.render_dock)
         self.render_dock.hide()
+        # lighting: the Light verb's presets, lamps, world and exposure (docs/plans/lighting.md)
+        from .lighting_panel import LightingPanel
+
+        self.lighting_panel = LightingPanel(self)
+        self.lighting_dock = self._dock("Lighting", "radiobut_on", self.lighting_panel, Qt.RightDockWidgetArea)
+        self.tabifyDockWidget(self.outliner_dock, self.lighting_dock)
+        self.lighting_dock.hide()
         self.outliner_dock.raise_()
         # node editor: the scene as a graph, along the bottom (Blender's Geometry Nodes workspace)
         self.setCorner(Qt.BottomRightCorner, Qt.RightDockWidgetArea)
@@ -4532,6 +4540,12 @@ class MainWindow(QMainWindow):
         if name in ("set_render_settings", "undo", "redo", "new_scene", "load_scene") \
                 and getattr(self, "render_panel", None) is not None and self.render_panel.isVisible():
             self.render_panel.reload()
+        if (name in LIGHTING_COMMANDS or name in ("set_render_settings", "undo", "redo", "new_scene", "load_scene")):
+            if getattr(self, "lighting_panel", None) is not None and self.lighting_panel.isVisible():
+                self.lighting_panel.reload()
+            if name in LIGHTING_COMMANDS or name in ("undo", "redo", "new_scene", "load_scene"):
+                self._refresh_handles()  # the picked lamp's handle where the lamp now is
+                self.viewport.update()  # Lit and Rendered follow the scene's lighting
         if origin == "UI" and isinstance(result, dict) and result.get("broken"):  # kept, and the node turned red
             b = result["broken"]
             self.notice(f"Kept. {b.get('node') or 'A node'} does not cook now: {b['error']}", 8000)
@@ -6005,8 +6019,11 @@ class MainWindow(QMainWindow):
                 except (G.GraphError, H.HandleError, KeyError, ValueError) as e:
                     self._log("error", f"handles: {e}", {})
         gizmos = rig or gizmos
+        lamp = self._light_gizmo()  # the Light verb: the lamp picked in the Lighting card
+        if lamp is not None:
+            gizmos, names = [lamp], []
         if not (self._handle_dragging() and gizmos and self.viewport.handles
-                and self.viewport.handles[0].node in (node, self.rig.name)):
+                and self.viewport.handles[0].node in (node, self.rig.name, getattr(lamp, "node", None))):
             self.viewport.handles = gizmos
         lay = self.handle_bar.layout()
         if [b.text() for b in self.handle_buttons] != [n.capitalize() for n in names]:
@@ -6375,12 +6392,45 @@ class MainWindow(QMainWindow):
         self.send_args(cmd, args)
         self.notice(f"{self.FIELD_TOOLS[kind][0]}: done (Ctrl+Z undoes it)", 2500)
 
+    def _light_gizmo(self):
+        """The lamp the Lighting card has picked, as a stage handle, while the Light verb is lit; else None."""
+        p = getattr(self, "lighting_panel", None)
+        if p is None or getattr(self, "_bench_verb", None) != "Light" or not p.light_name:
+            return None
+        li = next((x for x in (self.engine.scene.lighting or {}).get("lights", []) if x.get("name") == p.light_name),
+                  None)
+        if li is None:
+            return None
+        from .light_handles import LightGizmo
+
+        centre = (0.0, 0.0, 1.0)
+        if li.get("kind") == "sun":  # a sun is drawn up-light of the subject (it has no place of its own)
+            from ..look.lighting import frame
+
+            try:
+                centre = frame(*self.engine._subject("")).at(0.0, 0.0, 0.6)
+            except Exception:  # noqa: BLE001 - a scene mid-change: the stage's middle
+                pass
+        return LightGizmo(li, centre)
+
+    def _on_light_handle(self, gizmo, part: str, args: dict, final: bool) -> None:
+        cam = getattr(self.viewport, "camera", None)
+        values = gizmo.drag_values(part, args, cam, max(1, self.viewport.height()))
+        if not final:
+            gizmo.preview(values)
+            self.status_left.setText(f"{gizmo.node}: " + "  ".join(f"{k} {_fmt_value(v)}" for k, v in values.items()))
+            self.viewport.update()
+            return
+        self.send("set_light", name=gizmo.node, **values)
+
     def _on_handle(self, gizmo, part: str, args: dict, final: bool) -> None:
         """A handle drag: preview the new values while the mouse moves, one undoable edit on release."""
         from ..core import handles as H
 
         if getattr(gizmo, "rig", False):
             return self.rig.on_drag(gizmo, part, args, final)
+        if getattr(gizmo, "light", False):
+            return self._on_light_handle(gizmo, part, args, final)
         frame = float(self.slider.value())
         nodes = self.engine.scene.graph["nodes"]
         if gizmo.node not in nodes:
@@ -7163,7 +7213,8 @@ class MainWindow(QMainWindow):
     def _stage_dock(self, name: str):
         return {"Find": self.outliner_dock, "Lens": self.params_dock, "Graph": self.node_dock,
                 "Pattern": self.pattern_dock, "Map": self.map_dock, "Spreadsheet": self.spreadsheet_dock,
-                "Curves": self.curves_dock, "Agent": self.agent_dock, "Render": self.render_dock}.get(name)
+                "Curves": self.curves_dock, "Agent": self.agent_dock, "Render": self.render_dock,
+                "Lighting": getattr(self, "lighting_dock", None)}.get(name)
 
     def _enter_stage(self) -> None:
         if self.maximized is not None:
@@ -7445,6 +7496,7 @@ class MainWindow(QMainWindow):
             said.append(f"{self.viewport.shading.capitalize()} shading")
         if said and before:  # the first verb of a session opens drawers into an empty frame: nothing vanished
             self.notice(f"{name}: " + " · ".join(said), 5000)
+        self._refresh_handles()  # the Light verb shows the picked lamp's handle; leaving it hides it
 
     # -- benches (Stage with benches, bible v3): each verb remembers its pinned frame -----------------------
     def _verb_for(self, workspace: str):

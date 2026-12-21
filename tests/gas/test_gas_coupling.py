@@ -118,7 +118,7 @@ def test_cloth_blows_in_the_gas_wind(unified):
         pytest.skip(cloth_unified.available()[1])
     def run(rule):
         sc = Scene(settings=Settings(device="cpu"))
-        sc.settings.cloth_unified = unified  # VBD for files from before format 19, the unified solver after
+        sc.settings.cloth_unified = unified  # VBD for files from before format 20, the unified solver after
         sc.add(GasDomain("air", lo=(-0.6, -0.6, 0.0), hi=(0.6, 0.6, 1.2), voxel_size=0.1, wind=(4.0, 4.0, 0.0)))
         sc.add(Strap("flag", start=(0.0, 0.0, 0.9), end=(0.0, 0.0, 0.6), width=0.1, material="cotton",
                      resolution=0.025))

@@ -41,7 +41,8 @@ Every `.orrun` file starts with its format:
 | 16 | `render.noise_threshold`, `render.min_samples` (adaptive sampling), `render.time_limit` (seconds) and `render.clamp_direct`, `render.clamp_indirect`: Cycles' sampling and clamping settings for final renders ([RENDERING.md](RENDERING.md)). Older files get them off, the picture they had |
 | 17 | `graph.props`: each object's small settings (relations, sets, instancing, motion paths, delta transform and locks, visibility and ray visibility, viewport display, custom properties), stored only where changed from the default (`scene/object_props.py`, [UI_DESIGN.md](UI_DESIGN.md) Lens trays). Older files have none: every setting at its default |
 | 18 | `settings.cloth_groups` (the cloth solver is picked per contact group, [CLOTH.md](CLOTH.md)), `pin` and `group` on garments, straps and hardware. Older files get `cloth_groups` off: the scene-wide `cloth_backend` decides, as saved |
-| 19 | `settings.cloth_unified`: the unified cloth solver takes the contact groups "auto" gave VBD ([CLOTH.md](CLOTH.md)). Older files get it off: those groups stay on VBD, as saved |
+| 19 | `lighting`: the shot's lights, world, sweep, fog and exposure as a Look dict ([plans/lighting.md](plans/lighting.md)). Older files have none: they render with the viewport studio, as saved |
+| 20 | `settings.cloth_unified`: the unified cloth solver takes the contact groups "auto" gave VBD ([CLOTH.md](CLOTH.md)). Older files get it off: those groups stay on VBD, as saved |
 
 ## Node versions
 

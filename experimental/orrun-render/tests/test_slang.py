@@ -768,6 +768,20 @@ def test_film_adaptive_sampling_stops_clean_pixels():
     assert abs(float(img.mean()) - float(plain.mean())) < 0.05 * float(plain.mean())
 
 
+def test_film_lean_image_is_bit_identical():
+    """Film v4: image()'s lean path (the mean in float64, rounded once into float32) returns the same bytes as the
+    old one (float64 frame copies through Renderer.image and _space)."""
+    from orrunrender.bench import scenes as S
+    from orrunrender.slang import FilmRenderer
+
+    with FilmRenderer(S.lamps(16, 16, 4), "vulkan") as r:
+        r.render(3, seed=5)
+        a = r.image()
+        r.lean_image = False
+        b = r.image()
+    assert a.dtype == b.dtype == np.float32 and a.tobytes() == b.tobytes()
+
+
 @pytest.mark.parametrize("case", ["finger", "lamps"])
 def test_film_v2_sampling_is_unbiased(case):
     """Film v2's default sampling (LAMB_NEE=2 light samples at diffuse/walk-exit vertices, MIS by count; throughput

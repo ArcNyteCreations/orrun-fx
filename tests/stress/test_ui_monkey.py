@@ -29,7 +29,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtGui import QMouseEvent, QWheelEvent  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QApplication, QDockWidget  # noqa: E402
+from PySide6.QtWidgets import QApplication, QDockWidget, QPushButton  # noqa: E402
 
 from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app.main_window import WORKSPACE_DOCKS, MainWindow  # noqa: E402
@@ -849,7 +849,7 @@ def a_benches(r, w):
     if st is None:
         return
     op = r.choice(["group", "pin", "float", "close", "tab", "share", "split", "verb", "resize", "map", "window",
-                   "jobs", "render"])
+                   "jobs", "render", "light"])
     if op == "window":  # the frame's "Send to a window", its tabs, and back to the shot
         bw = getattr(w, "bench_window", None)
         if bw is None:
@@ -867,6 +867,25 @@ def a_benches(r, w):
         if p is not None and p.isVisible():
             p.spp_box.setValue(r.randint(1, 256))
             (p.apply_btn if r.random() < 0.5 else p.revert_btn).click()
+    elif op == "light":  # the Light verb's card: a preset, a new lamp, its power, fog, or Remove (one undo step each)
+        w._stage_verb("Light")
+        p = getattr(w, "lighting_panel", None)
+        if p is not None and p.isVisible():
+            k = r.random()
+            if k < 0.4 and p.preset_buttons:
+                p.preset_group.setCurrentIndex(r.randrange(p.preset_group.count()))
+                p.preset_buttons[r.choice(list(p.preset_buttons))].click()
+            elif k < 0.6:
+                p.findChild(QPushButton, "lightingAdd").click()
+            elif k < 0.7 and p.light_name:
+                p.lamp_boxes["power"].setValue(r.uniform(0.0, 500.0))
+            elif k < 0.8:  # fog on or off, or thicker / thinner
+                if r.random() < 0.5 or not p.fog_box.isChecked():
+                    p.fog_box.toggle()
+                else:
+                    p.fog_vis.setValue(r.uniform(0.5, 100.0))
+            elif p.remove_btn.isEnabled():
+                p.remove_btn.click()
     elif op == "group":
         st.group_buttons[r.choice(list(st.group_buttons))].click()
     elif op == "pin":
