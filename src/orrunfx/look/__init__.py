@@ -26,6 +26,7 @@ WORKING_SPACES = (
 VIEWS = ("AgX", "Standard")
 LIGHT_KINDS = ("sun", "point", "spot", "area")
 WORLD_KINDS = ("const", "gradient", "hdri")
+RIGS = ("world", "subject")
 
 # Principled BSDF v2 inputs, our name -> Blender's socket name
 BLENDER_INPUTS = {
@@ -107,6 +108,7 @@ class Light:
     size: float = 0.25  # radius (point/spot), edge length (area), angular diameter in degrees (sun)
     spot_angle: float = 45.0  # degrees, full cone
     spot_blend: float = 0.15
+    size_y: float = 0.0  # an area light's second edge (its local Y), 0 = square (size x size)
 
     def __post_init__(self):
         if self.kind not in LIGHT_KINDS:
@@ -134,12 +136,30 @@ class World:
     zenith: RGB = (0.13, 0.14, 0.16)
     horizon: RGB = (0.34, 0.345, 0.355)
     ground: RGB = (0.07, 0.07, 0.072)
-    hdri: str = ""  # path, when kind == "hdri"
+    hdri: str = ""  # when kind == "hdri": a file path, or a preset name in HDRIS (found in ORRUNFX_HDRI_DIR)
     rotation: float = 0.0  # degrees about Z
 
     def __post_init__(self):
         if self.kind not in WORLD_KINDS:
             raise ValueError(f"world kind {self.kind!r} is not one of {WORLD_KINDS}")
+
+
+@dataclass(frozen=True)
+class Backdrop:
+    """A seamless studio sweep (a cyc): a floor that curves up into a back wall through a quarter-circle cove, so the
+    subject stands on an endless matte ground. In the look's rig units (subject heights for a "subject" rig, metres
+    for "world"): ``distance`` from the subject's centre to where the wall starts, the cove ``radius``, ``width``,
+    wall ``height`` and how far the floor runs ``front`` towards the camera. ``yaw``: degrees about Z (0 = the wall
+    on the +Y side, behind a subject seen from -Y); ``centre`` (x, y, z) the subject's feet (world rigs)."""
+
+    width: float = 4.0
+    height: float = 2.4
+    distance: float = 0.9
+    radius: float = 0.5
+    front: float = 3.0
+    yaw: float = 0.0
+    centre: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    material: Material | None = None  # None = mid-grey matte (BACKDROP_GREY)
 
 
 @dataclass
@@ -155,8 +175,15 @@ class Look:
         default_factory=dict
     )  # scene overrides on top of LIBRARY
     floor: Material | None = None  # the studio floor (None = no floor)
+    # lighting presets (look/lighting.py): "subject" = lamp positions and sizes in units of the subject's height,
+    # around its feet, front towards the camera (Look.resolve places them); "world" = metres
+    rig: str = "world"
+    preset: str = ""  # the preset this look came from ("" = made by hand)
+    backdrop: Backdrop | None = None  # a seamless studio sweep behind the subject (replaces the floor)
 
     def __post_init__(self):
+        if self.rig not in RIGS:
+            raise ValueError(f"rig {self.rig!r} is not one of {RIGS}")
         if self.working_space not in WORKING_SPACES:
             raise ValueError(
                 f"working space {self.working_space!r} is not one of {WORKING_SPACES}"
@@ -177,6 +204,13 @@ class Look:
 
     def exposure_scale(self) -> float:
         return 2.0**self.exposure
+
+    def resolve(self, lo=None, hi=None, eye=None) -> Look:
+        """This look in world metres around a subject in the box ``lo``..``hi``, its front towards ``eye`` (the
+        camera; None = the -Y side). A "world" look comes back as it is (look/lighting.py)."""
+        from .lighting import resolve
+
+        return resolve(self, lo, hi, eye)
 
     # -- files --------------------------------------------------------------------------------
     def to_dict(self) -> dict:
@@ -210,7 +244,18 @@ def look_from_dict(d: dict) -> Look:
         world=_build(World, d.get("world", {})),
         materials={k: _build(Material, v) for k, v in d.get("materials", {}).items()},
         floor=_build(Material, d["floor"]) if d.get("floor") else None,
+        rig=str(d.get("rig", "world")),
+        preset=str(d.get("preset", "")),
+        backdrop=_backdrop(d["backdrop"]) if d.get("backdrop") else None,
     )
+
+
+def _backdrop(d: dict) -> Backdrop:
+    d = dict(d)
+    m = d.pop("material", None)
+    b = _build(Backdrop, d)
+    return replace(b, centre=tuple(float(x) for x in b.centre),
+                   material=_build(Material, m) if isinstance(m, dict) else None)
 
 
 def load_look(path_or_text: str | Path) -> Look:
