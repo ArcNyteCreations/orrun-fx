@@ -1,4 +1,4 @@
-# STATE as of 2026-12-21 19:00 UTC (main 09bf638 plus PR 586 merged 18:41)
+# STATE as of 2026-12-21 21:32 UTC (main beceda2)
 
 Companion to [START_HERE.md](START_HERE.md). Live truth: `gh api "repos/ArcNyteCreations/orrun-fx/pulls?state=open"` and
 `git log`. Condensed design notes are in [memory/](memory/INDEX.md) (one file per subject; "Note: x" = `memory/x.md`).
@@ -31,28 +31,29 @@ Characters: 560 scan import as field maps, 577 TRELLIS.2 test, 581 remove splat-
 cap, 576 film v2, 578 film v3, 589 film v4 (film ~1.0-1.2x Cycles; owner stopped speed work 2026-12-21), 587 lighting
 (Blender lights, 32 presets, sky, fog, god rays). Sims: 566 FLIP liquid, 512 smoke flow maps, 584 cloth solver per
 contact group, **586 unified Slang cloth solver (merged 2026-12-21 18:41 UTC)**, 593 Heat Map (sim temperature on
-models). Modeling/UI/world: 579 Stage with benches UI, 590 terrain T0-T3b, 592 modeling build (brushes, masks, trims,
+models). Rigging: 594 rigging foundation (scene format 21). Core: 597 a missing compiled core is an error outside tests
+(`NativeCoreMissing`; tests set `ORRUNFX_ALLOW_TWINS=1`; idea: also publish a manylinux wheel). Modeling/UI/world: 579 Stage with benches UI, 590 terrain T0-T3b, 592 modeling build (brushes, masks, trims,
 seams, deforms, filters, curves, welds, UV/retopo), 588 roadmap docs, 583 repo cleanup. CI: 569, 571, 573, 574.
 Dropped: 375 judge harness (closed), 549 (closed unmerged). Issue 591: node-editor-scale, owner's PC 50k nodes opens over its 5000 ms bar (open).
 
 ### Open PRs
-(Plans `docs/plans/rig-foundation.md` and `docs/plans/sims-cache-boxless.md` exist only on those PR branches until they merge.)
+(Plan `docs/plans/sims-cache-boxless.md` exists only on the PR 595 branch until it merges.)
 
 | PR | Branch | What | State / next |
 |---|---|---|---|
-| 594 | claude/project-thread-76vwyn | Rigging foundation: one skeleton schema (`orrunfx.skeleton`), one animation core (`orrunfx.anim`), scene format 21, `anim_*`/`skel_*` commands | conflict with main fixed (52c3fb5; 586 had taken format 20), auto-merge on, CI running. Plan `docs/plans/rig-foundation.md` |
-| 595 | claude/project-thread-8l3ssx | Sims: shared sim cache (re-sim from edited frame) + boxless smoke/sand/mud/snow | conflicts with main (`core/nodegraph.py`) since 586; thread told. Gates passed before the conflict; MoonHome speed 1.02-1.03x. Plan `docs/plans/sims-cache-boxless.md` |
+| 595 | claude/project-thread-8l3ssx | Sims: shared sim cache (re-sim from edited frame) + boxless smoke/sand/mud/snow | auto-merge on, not merged as of 21:32 UTC. MoonHome speed 1.02-1.03x vs main. Plan `docs/plans/sims-cache-boxless.md` |
 | 572 | claude/ci-quarantine-nightly-1797751659 | CI: quarantined flaky tests nightly again; coverage floor 77% | open, conflicts with main, no thread on it |
-| 597 | claude/project-thread-78r9gn | No silent numpy fallback outside tests: a missing compiled core raises `NativeCoreMissing` (tests set `ORRUNFX_ALLOW_TWINS=1`; Windows dev venvs install the wheel from release `core-wheel-<tree hash of native/orrunfx-core>`) | merge queue. Follow-up idea for the receiving project: publish a manylinux wheel too, so CI, cloud containers and pods stop compiling Rust |
 | 598 | claude/project-thread-f7wxjt | Rust audit (`docs/audit/RUST_AUDIT.md`), docs only | open, finishing; speed-ups thread started 2026-12-21 |
+| 599 | claude/project-thread-znvz1q | Texturing build: Substance-style painter for field models | open |
+| 600 | claude/character-name-slug | `new_character` no longer crashes on a name with no Latin letters | open |
+| 601 | claude/project-thread-c2x6ji | Speed-ups for the slow steps the Rust audit found | open |
 
 ### Unfinished threads: status, branch/PR, next step
-1. **Rigging foundation (PR 594).** Merging. Next phase gaps: sims cache must call `scene_dirty_range` (goes to
+1. **Rigging foundation (PR 594).** MERGED 2026-12-21 21:31 UTC (beceda2); main's scene format is now 21. Next phase gaps: sims cache must call `scene_dirty_range` (goes to
    "sims work together"); cloth and motion blur must use `character_pose` velocity; Curves editor must show character
    joint channels; add `skel_rename_joint`/attach/mirror commands; add a weight type to the schema (D7); joint placement
    from an imported body = import-base phase 2; the 3 mm subtle-layer cap (M7) is only a helper. Note: rigging-foundation, rigging-research.
-2. **Texturing build ("Materials: build the Substance-style painter for fields").** Started 2026-12-21 18:36 UTC, no
-   branch/PR yet. Research pick: Substance-style painting made for fields (Blender parity is only the floor); gap items:
+2. **Texturing build ("Materials: build the Substance-style painter for fields").** Started 2026-12-21 18:36 UTC, PR 599 open (branch claude/project-thread-znvz1q). Research pick: Substance-style painting made for fields (Blender parity is only the floor); gap items:
    Paint window, per-texel layers + symmetry, generators/smart masks, tile refinement, fills, export presets (EXR/UDIM),
    code-mode completion, ~16 agent days as ONE PR (+3 d for P4). Four owner decisions at the end of the research doc
    (project files `orrun-fx/materials/TEXTURING-RESEARCH.md`) were unanswered. AI texturing: own projection pipeline

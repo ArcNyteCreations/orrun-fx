@@ -45,12 +45,12 @@ modeller, the best renderer, a future-proof huge scene with crash safety.
 ## Open work now (details in STATE.md section 2)
 | Work | State | Next |
 |---|---|---|
-| PR 594 rigging foundation (skeleton schema, anim core, scene format 21) | auto-merge on, CI running | next steps: sim/motion-blur use of velocity, joint channels in Curves, skel commands; BVH Y-axis bug unfixed |
-| PR 595 sim cache + boxless sims | open, conflicts with main; its thread is told | after merge, start: "make sims work together" (one PR, ~50-60 d), "weather" (one PR, ~15 d) |
+| PR 594 rigging foundation (skeleton schema, anim core) | MERGED 2026-12-21; main is scene format 21 | next steps: sim/motion-blur use of velocity, joint channels in Curves, skel commands; BVH Y-axis bug unfixed |
+| PR 595 sim cache + boxless sims | open, auto-merge on | after merge, start: "make sims work together" (one PR, ~50-60 d), "weather" (one PR, ~15 d) |
 | PR 586 unified cloth solver | MERGED 2026-12-21 | follow-ups: free buckles on the cloth gate, nightly ZOZO compare, GPU clocks, warm-start training |
-| Texturing build (Substance-style painter for fields) | started, no PR | one PR, ~16 agent days; 4 owner decisions unanswered |
+| Texturing build (Substance-style painter for fields) | PR 599 open | one PR, ~16 agent days; 4 owner decisions unanswered |
 | Import-base (characters) | PR 585 merged | owner's verdict on the private skin/graft re-render is open; import phase 2 (joints + weights incl. hands) and breast tissue build are next steps |
-| PR 597 native core required outside tests, PR 598 Rust audit (`docs/audit/RUST_AUDIT.md`) | open | finishing; Rust speed-ups thread started (audit: four Python fixes ~1.5 d, then fracture inside test, sound mesh filling, retopology; owner call open on dropping numpy twins) |
+| PR 598 Rust audit (`docs/audit/RUST_AUDIT.md`), PR 601 its speed-ups | open | later ports: fracture inside test, sound mesh filling, retopology; owner call open on dropping numpy twins. PR 597 (compiled core required outside tests) MERGED |
 | Holds / later | | cloth as field (HOLD), modeling follow-ups, snow temperature (MPM has no temperature field), voice conversion, neural field, asset browser, splatchar retirement (own phase) |
 
 ## Infrastructure

@@ -65,7 +65,7 @@ listed (e.g. sims-off-warp, pr-flow-metrics, green-main, shipped-kernels, slang-
 | [renderer-field](renderer-field.md) | merged (FR0-FR4, FR6, FR8, FR9 merged; F | Read for renderer field phases FR0-FR9, brick contract and decisions |
 | [repo-cleanup-2026-12-21](repo-cleanup-2026-12-21.md) | merged (PR 583, 2026-12-21; owner "Appro | What the stale-tech cleanup removed and what remains |
 | [review-2026-12-13](review-2026-12-13.md) | merged/closed (2026-12-13..14); backlog  | First deep review, Rust scope, later-item groups, repo-setting decisions |
-| [rigging-foundation](rigging-foundation.md) | merged/auto-merge (PR 594, 2026-12-21) | Read before rigging/animation work; PR 594 state, gaps and a known bug |
+| [rigging-foundation](rigging-foundation.md) | merged (PR 594, 2026-12-21) | Read before rigging/animation work; PR 594 state, gaps and a known bug |
 | [rigging-r2b](rigging-r2b.md) | merged (PR 425, 2026-12-15) | Read for soft-weights rig design (R2b) and open gaps |
 | [rigging-research](rigging-research.md) | parked; foundation partly built (2026-12 | Read for the rigging/animation gap list and licence flags |
 | [roadmap-round-2026-12-18](roadmap-round-2026-12-18.md) | merged (blockers 1 and 2 done; finger ga | Read for the three rc.1 blockers added before format freeze |
