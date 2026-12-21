@@ -419,7 +419,8 @@ class RenderSettingsDialog(QDialog):
         super().keyPressEvent(e)
 
     def showEvent(self, e) -> None:
-        if self.embedded:
+        if self.embedded and not getattr(self, "_shown_once", False):  # later: undo, load and Apply reload it
+            self._shown_once = True
             self.reload()
         super().showEvent(e)
 

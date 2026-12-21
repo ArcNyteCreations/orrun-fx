@@ -368,26 +368,19 @@ class CurveEditor(QWidget):
         return 0.0 if b[0] == a[0] else (b[1] - a[1]) / (b[0] - a[0])
 
     def baked(self, chan: str) -> list[list]:
-        """A key on every whole frame from the first key to the last, the curve's value there (linear between):
-        Bake, for a curve that has to leave the app as plain per-frame values."""
-        c = self.channels.get(chan, {})
-        keys, s = c.get("keys", []), c.get("samples", [])
-        if len(keys) < 2 or len(s) < 2:
+        """A key on every whole frame from the first key to the last, the curve's own value there (evaluated from
+        its keys, not the drawn samples): Bake, for a curve that has to leave the app as plain per-frame values."""
+        from ..core.animation import evaluate_keys
+
+        keys = self.channels.get(chan, {}).get("keys", [])
+        if len(keys) < 2:
             return [list(k) for k in keys]
-        out = []
-        f, last, i = math.ceil(keys[0][0]), math.floor(keys[-1][0]), 0
-        while f <= last:
-            while i + 1 < len(s) - 1 and s[i + 1][0] < f:
-                i += 1
-            (f0, v0), (f1, v1) = s[i], s[min(i + 1, len(s) - 1)]
-            v = v0 if f1 == f0 else v0 + (v1 - v0) * (f - f0) / (f1 - f0)
-            out.append([float(f), float(v), "linear"])
-            f += 1
-        return out
+        f, last = math.ceil(keys[0][0]), math.floor(keys[-1][0])
+        return [[float(g), float(evaluate_keys(keys, float(g))), "linear"] for g in range(int(f), int(last) + 1)]
 
     def bake(self, chan: str | None = None) -> None:
         chan = chan or (self.selected[0] if self.selected else next(iter(self.channels), None))
-        if chan and self.node and not self.channels[chan].get("expression"):
+        if chan and self.node and chan in self.channels and not self.channels[chan].get("expression"):
             self.keysEdited.emit(self.node, chan, self.baked(chan))
 
     def key_menu(self, chan: str, i: int) -> QMenu:

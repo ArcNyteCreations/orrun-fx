@@ -322,6 +322,8 @@ def _num_or_text(s: str):
         f = float(s)
     except ValueError:
         return s
+    if f != f or f in (float("inf"), float("-inf")):  # "nan", "inf": text, never a number the file can't hold
+        return s
     return int(f) if f.is_integer() and "." not in s else f
 
 

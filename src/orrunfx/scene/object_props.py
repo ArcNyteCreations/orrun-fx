@@ -16,6 +16,8 @@ visibility, the viewport's display overrides).
 
 from __future__ import annotations
 
+import math
+
 from dataclasses import dataclass, field
 
 TRAYS = ("OBJECT", "TRANSFORM", "VISIBILITY", "DISPLAY", "CUSTOM")  # the common trays, in tab order
@@ -60,11 +62,15 @@ class PropDef:
                 if isinstance(v, bool):
                     raise TypeError
                 v = float(v)
+                if not math.isfinite(v):
+                    raise PropError(f"{self.key}: must be a finite number")
             elif k in ("vec3", "colour"):
                 n = 3 if k == "vec3" else 4
                 v = [float(x) for x in v]
                 if len(v) != n or any(isinstance(x, bool) for x in v):
                     raise TypeError
+                if not all(math.isfinite(x) for x in v):
+                    raise PropError(f"{self.key}: must be finite numbers")
                 if k == "colour" and any(not 0.0 <= x <= 1.0 for x in v):
                     raise PropError(f"{self.key}: colour channels are 0..1")
                 return v
@@ -207,8 +213,9 @@ def apply(graph: dict, name: str, kind: str, values: dict) -> dict:
                     raise PropError(f"custom property names are text up to 64 characters; got {cn!r}")
                 if cv is None:
                     custom.pop(cn, None)
-                elif isinstance(cv, bool) or not isinstance(cv, (int, float, str)):
-                    raise PropError(f"custom property {cn!r} must be a number or text")
+                elif isinstance(cv, bool) or not isinstance(cv, (int, float, str)) \
+                        or (isinstance(cv, float) and not math.isfinite(cv)):
+                    raise PropError(f"custom property {cn!r} must be a finite number or text")
                 else:
                     custom[cn] = cv
             if custom:

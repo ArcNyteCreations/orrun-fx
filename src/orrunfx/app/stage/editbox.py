@@ -660,7 +660,8 @@ class StageSelection(QObject):
             more = [self.box.geometry().adjusted(-8, -8, 8, 8)] if self.box.isVisible() else []
             pl = place_box(hover_rect, self.hover_box.size(), free, blocked + more, gap=HOVER_GAP, cover=2.0)
             # no room beside it, or it would sit on the leader: the brackets alone say what is under the mouse
-            if pl.side != "park" and (line is None or not crosses(line[0], line[1], QRectF(pl.rect))):
+            if pl.side != "park" and (line is None or not (crosses(line.ring, line.out, QRectF(pl.rect))
+                                                        or crosses(line.out, line.end, QRectF(pl.rect)))):
                 if self.hover_box.pos() != pl.rect.topLeft():
                     self.hover_box.move(pl.rect.topLeft())
                 self.hover_box.show()

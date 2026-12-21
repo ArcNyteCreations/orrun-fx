@@ -7717,9 +7717,12 @@ class MainWindow(QMainWindow):
             keys = tuple(first)
         from .lens_trays import edit_box_extra
 
-        keys = tuple(keys) + tuple(k for k in edit_box_extra(kind) if k not in keys)  # right-click "Add to edit box"
-        out = []
+        extra = tuple(k for k in edit_box_extra(kind) if k not in keys)  # right-click "Add to edit box"
+        keys = tuple(keys) + extra
+        out, own = [], 0
         for key in keys:
+            if EDIT_FIELDS.get(kind) is None and own >= 2 and key not in extra:
+                continue  # the first panel gives two fields; the user's extras still come after them
             spec, v = self._spec(kind, name, key), obj.get(key)
             if spec is None or spec.text or spec.choices or spec.toggle or v is None or isinstance(v, bool):
                 continue
@@ -7729,8 +7732,8 @@ class MainWindow(QMainWindow):
                 out.append(FieldDef(key, spec.label, list(v), spec, tuple("xyz"[: len(v)])))
             elif isinstance(v, (int, float)):
                 out.append(FieldDef(key, spec.label, v, spec))
-            if EDIT_FIELDS.get(kind) is None and len(out) == 2 and key not in edit_box_extra(kind):
-                break
+            if key not in extra:
+                own = len(out)
         return words, out
 
     def _stage_edit_sync(self) -> None:

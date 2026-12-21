@@ -25,6 +25,7 @@ DESCRIPTION = ("Drive the orrun-fx simulation engine through its MCP tools: buil
 GROUPS: dict[str, tuple[str, ...]] = {
     "scene": ("api_info", "new_scene", "list_presets", "describe_presets", "describe_scene", "set_settings", "set_tank",
               "create_object", "delete_object", "get_object", "set_param", "get_param", "translate_object",
+              "set_object_props", "get_object_props",
               "set_coupling", "remove_coupling", "describe_params", "save_scene", "load_scene"),
     "nodes": ("describe_node_types", "describe_graph", "graph_status", "profile_graph", "node_cache_info",
               "clear_node_cache", "create_node", "delete_node", "get_node",
@@ -39,7 +40,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
                 "unpromote_param", "describe_subnet", "node_help", "add_node_example"),
     "zones": ("create_zone", "describe_zone", "bake_node", "clear_node_bake"),
     "geometry": ("describe_geometry", "get_geometry"),
-    "animation": ("set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation",
+    "animation": ("set_keyframe", "delete_keyframe", "set_keyframes", "set_keyframes_many", "set_expression", "clear_animation",
                   "get_animation", "evaluate_param", "sample_channel"),
     "cloth": ("plan_outfit", "dress", "import_character", "attach", "drag", "detach", "list_materials"),
     "pattern": ("describe_pattern", "add_panel", "remove_panel", "set_panel", "duplicate_panel", "transform_panel",

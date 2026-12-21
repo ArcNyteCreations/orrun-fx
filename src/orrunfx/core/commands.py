@@ -120,6 +120,19 @@ KINDS = {
 OBJECT_KINDS = {**KINDS, "field_collider": FieldCollider, "hair": HairObject}
 
 
+def _drop_props(graph: dict, names) -> None:
+    """A deleted object's small settings (graph["props"], scene/object_props.py) go with it, so a later object with
+    the same name starts from the defaults."""
+    props = graph.get("props")
+    if not props:
+        return
+    gone = set(names)
+    if gone & set(props):
+        graph["props"] = {k: v for k, v in props.items() if k not in gone}
+        if not graph["props"]:
+            graph.pop("props")
+
+
 def _kind_of(obj) -> str:
     return next(k for k, cls in OBJECT_KINDS.items() if isinstance(obj, cls))
 
@@ -1006,16 +1019,15 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         if self._in_scene(self._find(name)):
             self._checkpoint(f"delete {name}")
             self.scene.remove(name)
+            if self.scene.graph is not None:
+                _drop_props(self.scene.graph, [name])  # its small settings go with it (object_props)
             self._invalidate()
             return {"deleted": name}
         node = self._source_node(name)
 
         def change(g: G.Graph):
             g.remove_node(node)
-            if name in (g.data.get("props") or {}):  # its small settings go with it (object_props)
-                g.data["props"] = {k: v for k, v in g.data["props"].items() if k != name}
-                if not g.data["props"]:
-                    g.data.pop("props")
+            _drop_props(g.data, [name, node])
 
         self._edit(f"delete {name}", change)
         self.scene.joints = [j for j in self.scene.joints if name not in (j.a.split("/")[0], j.b.split("/")[0])]
@@ -1833,6 +1845,7 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
             def change(g):
                 for k in held:
                     g.remove_node(k)
+                _drop_props(g.data, held)
                 rec = N.editable(g)
                 for k in subs:
                     rec.pop(k, None)
@@ -1840,7 +1853,11 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
 
             self._edit(f"delete {name}", change)
             return {"deleted": name, "nodes": held}
-        self._edit(f"delete {name}", lambda g: g.remove_node(name))
+        def change_one(g):
+            g.remove_node(name)
+            _drop_props(g.data, [name])
+
+        self._edit(f"delete {name}", change_one)
         return {"deleted": name}
 
     @_guarded(mutates=False)

@@ -184,13 +184,12 @@ class DopeModel:
             if not any((c.node, c.chan, f) in self.selected for f in c.frames):
                 continue
             moved = {}
-            for k in c.keys:
-                f = k[0]
-                if (c.node, c.chan, f) in self.selected:
-                    f = fn(f)
+            for k in c.keys:  # the moved keys first: one lands on (replaces) a key already on that frame
+                if (c.node, c.chan, k[0]) in self.selected:
+                    f = fn(k[0])
                     if snap:
                         f = float(round(f))
-                moved[f] = [f, k[1], k[2]]  # a moved key lands on (replaces) a key already on that frame
+                    moved[f] = [f, k[1], k[2]]
             for k in c.keys:  # unselected keys stay unless a moved key took their frame
                 if (c.node, c.chan, k[0]) not in self.selected and k[0] not in moved:
                     moved[k[0]] = list(k)
