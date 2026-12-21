@@ -158,7 +158,7 @@ def _thermal(engine: Engine, s: Snapshot, sim, full: bool) -> None:
     liquid = None
     if hot_liquid:
         k = max(1, -(-len(fluid.x) // (len(fluid.x) if full else VIEW_POINTS)))  # the stride fluid_view took
-        s.temps = np.asarray(fluid.temperatures()[::k], np.float32)[: len(s.points)]
+        s.temps = np.asarray(fluid.temperatures()[::k], np.float32)
         liquid = (s.points, s.temps, 2.0 * float(getattr(fluid, "spacing", 0.04)))
     if gas is not None and s.gas_points is not None and len(s.gas_points):
         s.gas_temp = (gas.ambient + gas.at(s.gas_points)).astype(np.float32)

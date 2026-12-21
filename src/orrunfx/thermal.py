@@ -18,6 +18,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import numpy as np
+from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
 
 AMBIENT = 293.15  # K
 SIGMA = 5.670374419e-8  # W/(m^2 K^4)
@@ -138,10 +139,9 @@ class ThermalState:
         dt = min(max(time, 0.0), FIRST_STEP) if self.time < 0.0 else max(0.0, time - self.time)
         self.time = time
         tree = None
-        if liquid is not None and len(liquid[0]):
-            from scipy.spatial import cKDTree
-
-            tree = cKDTree(np.asarray(liquid[0], np.float64))
+        l_pts, l_k, l_reach = liquid if liquid is not None else (np.zeros((0, 3)), np.zeros(0), 0.0)
+        if len(l_pts):
+            tree = cKDTree(np.asarray(l_pts, np.float64))
         out = {}
         amb = gas.ambient if gas is not None else AMBIENT
         for name, (kind, pts) in models.items():
@@ -160,9 +160,9 @@ class ThermalState:
                 h += 4.0 * SIGMA * eps * np.maximum(hot, 1.0) ** 3 * (np.abs(excess) > 1.0)
                 env = hot
             if tree is not None:
-                d, i = tree.query(np.asarray(pts, np.float64), distance_upper_bound=liquid[2])
+                d, i = tree.query(np.asarray(pts, np.float64), distance_upper_bound=l_reach)
                 near = np.isfinite(d)
-                env = np.where(near, liquid[1][np.minimum(i, len(liquid[1]) - 1)], env)
+                env = np.where(near, l_k[np.minimum(i, len(l_k) - 1)], env)
                 h = np.where(near, H_LIQUID, h)
             tau = rho_c * delta / h
             t = (env + (t - env) * np.exp(-dt / tau)).astype(np.float32)
@@ -181,7 +181,5 @@ def vertex_values(vertices: np.ndarray, sample_points: np.ndarray, sample_values
     """Each mesh vertex takes the value of its nearest sample (same index when the mesh is the sample set)."""
     if len(vertices) == len(sample_points) and np.array_equal(vertices, sample_points):
         return np.asarray(sample_values, np.float32)
-    from scipy.spatial import cKDTree
-
     _, i = cKDTree(np.asarray(sample_points, np.float64)).query(np.asarray(vertices, np.float64))
     return np.asarray(sample_values, np.float32)[i]
