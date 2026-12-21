@@ -206,3 +206,15 @@ def test_compiled_inside_test_agrees_with_numpy():
             assert np.array_equal(F.winding_inside(p * size, vv * size, ff, use_native=True), a)
     assert F.winding_inside(p, v, f).tolist() == (np.abs(p) < [0.5, 0.1, 0.4]).all(1).tolist()
     assert F.winding_inside(p[:0], v, f).shape == (0,)
+
+
+@pytest.mark.parametrize("half", [(0.05, 0.1, 1.0), (0.5, 0.3, 0.4), (1.0, 1.0, 1.0)])
+def test_a_pith_on_a_face_keeps_the_seeds_it_always_had(half):
+    """On the surface the compiled inside test may answer differently; the ring layout must not follow it."""
+    v, f = F.box_mesh(half)
+    pith = np.array([[-half[0], 0.0, 0.0]])
+    rings = [*pith[0], 0.0, 0.0, 1.0, 0.005]
+    s = F.ring_seeds(v, f, rings, 24, np.random.default_rng(0))
+    angles = np.unique(np.round(np.arctan2(s[:, 1], s[:, 0] + half[0]), 6))
+    ring = np.ptp(angles) > np.pi  # seeds all round the pith, or only over the part's angles
+    assert ring == F.winding_inside(pith, v, f, use_native=False)[0]

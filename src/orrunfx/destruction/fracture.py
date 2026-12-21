@@ -234,7 +234,9 @@ def ring_seeds(v: np.ndarray, f: np.ndarray, rings, n: int, rng) -> np.ndarray:
     x, y = d @ e1, d @ e2
     r = np.hypot(x, y)
     rmin, rmax = float(r.min()), float(r.max())
-    pith_in = bool(winding_inside((o + 0.5 * (t.min() + t.max()) * a)[None], v, f)[0])
+    # numpy on purpose: a pith often lies right on a face, where only the rounding decides, and the compiled test
+    # rounds differently (saved wood would break into other pieces)
+    pith_in = bool(winding_inside((o + 0.5 * (t.min() + t.max()) * a)[None], v, f, use_native=False)[0])
     if pith_in:  # the pith runs through the solid (a log): bands from the pith out
         rmin = 0.0
     n_ax = max(1, int(round(n / 12)))
