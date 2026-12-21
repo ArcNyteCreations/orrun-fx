@@ -6626,8 +6626,8 @@ class MainWindow(QMainWindow):
         from .lens_trays import add_to_edit_box, edit_box_extra
 
         kind = self.engine.get_object(owner)["kind"]
-        a = m.addAction("Add to edit box", lambda: (add_to_edit_box(kind, key), self._stage_edit_sync()))
-        a.setEnabled(key not in EDIT_FIELDS.get(kind, ()) and key not in edit_box_extra(kind))
+        a = m.addAction("Add to Edit Box", lambda: (add_to_edit_box(kind, key, self.settings), self._stage_edit_sync()))
+        a.setEnabled(key not in EDIT_FIELDS.get(kind, ()) and key not in edit_box_extra(kind, self.settings))
 
     def _lens_trays(self, name: str, kind: str, start: int) -> None:
         """Sort the Lens into tabbed trays (bible v3 section 6): what was built from ``start`` on (the type's own
@@ -7717,7 +7717,7 @@ class MainWindow(QMainWindow):
             keys = tuple(first)
         from .lens_trays import edit_box_extra
 
-        extra = tuple(k for k in edit_box_extra(kind) if k not in keys)  # right-click "Add to edit box"
+        extra = tuple(k for k in edit_box_extra(kind, self.settings) if k not in keys)  # right-click "Add to edit box"
         keys = tuple(keys) + extra
         out, own = [], 0
         for key in keys:

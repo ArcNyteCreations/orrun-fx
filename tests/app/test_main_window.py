@@ -135,7 +135,9 @@ def test_workspaces_switch_panels(app, window):
     """Stage: a workspace opens its verb's drawers; Review shows only the shot."""
     w = window
     w.set_workspace("Review")
-    assert w.stage_open == ["Timeline"] and not w.stage.drawers["Lens"].isVisible()  # watching: shot + time
+    # watching: shot, time and the render settings (the Render bench pins them right; benches, 2026-12-20)
+    assert {"Render", "Timeline"} <= set(w.stage_open) and "Graph" not in w.stage_open
+    assert not w.stage.drawers["Lens"].isVisible()
     w.set_workspace("FX")
     assert "Graph" in w.stage_open and w.stage.drawers["Graph"].isVisible()  # the Lens follows the selection
     w.set_workspace("Cloth")  # the pattern window beside the 3D view

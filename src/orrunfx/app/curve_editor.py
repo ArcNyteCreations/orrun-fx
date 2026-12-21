@@ -211,7 +211,7 @@ class CurveEditor(QWidget):
                 q = self.to_px(k[0], k[1], chan)
                 sel = self.selected == (chan, j)
                 p.setPen(QPen(QColor(0, 0, 0, 200), 1.2))
-                p.setBrush(QColor("#ffbe33") if sel else QColor(t["text"]))
+                p.setBrush(QColor(t["handle.box"]) if sel else QColor(t["text"]))
                 p.drawPolygon(QPolygonF([q + QPointF(0, -KEY_R), q + QPointF(KEY_R, 0), q + QPointF(0, KEY_R),
                                          q + QPointF(-KEY_R, 0)]))
         if self.selected and self.selected[0] in self.channels:  # the selected key's handles (its tangent)
@@ -223,7 +223,7 @@ class CurveEditor(QWidget):
                 a = self.to_px(keys[j][0] + 1.0, keys[j][1] + slope, chan) - q
                 n = math.hypot(a.x(), a.y()) or 1.0
                 d = QPointF(a.x() / n * HANDLE_PX, a.y() / n * HANDLE_PX)
-                p.setPen(QPen(QColor("#ffbe33"), 1.2))
+                p.setPen(QPen(QColor(t["handle.box"]), 1.2))
                 p.drawLine(q - d, q + d)
                 p.setBrush(QColor(t["text"]))
                 for e in (q - d, q + d):
@@ -392,7 +392,7 @@ class CurveEditor(QWidget):
             a.setCheckable(True)
             a.setChecked(key[2] == interp)
         m.addSeparator()
-        m.addAction("Bake Channel  (a key every frame)", lambda: self.bake(chan))
+        m.addAction("Bake Channel to Keys", lambda: self.bake(chan))
         m.addAction("Delete Key", lambda: self.keyDeleted.emit(self.node, chan, float(key[0])))
         return m
 

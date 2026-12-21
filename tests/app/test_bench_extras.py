@@ -136,12 +136,12 @@ def test_send_to_a_window_and_back(win, app):
     bw = w.bench_window
     assert bw is not None and bw.isVisible() and st.pin_lay() is None
     assert set(bw.bodies) == {st.drawer_of(n) for g in groups for n in g}
-    assert st.drawers["Graph"].body is None and not st.drawers["Graph"].isVisible()
+    assert st.drawers["Graph"].body is None and not st.drawers["Graph"].is_open  # (it may still be sliding out)
     assert bw.bodies["Graph"] is w.node_view or bw.bodies["Graph"].isAncestorOf(w.node_view)
     # asking for a panel that lives there brings the window forward, never an empty drawer
     w.toggle_drawer("Lens", True)
     _settle(app)
-    assert bw.current() == "Lens" and not st.drawers["Lens"].isVisible()
+    assert bw.current() == "Lens" and not st.drawers["Lens"].is_open
     img = bw.grab().toImage()
     assert not img.isNull() and img.width() == bw.width()
     # another verb: the window goes away quietly and comes back with its bench, where it was

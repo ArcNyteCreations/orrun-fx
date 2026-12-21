@@ -210,8 +210,8 @@ def test_loaded_files_with_bad_animation_are_refused(tmp_path):
 def test_animation_commands_are_mcp_tools():
     from orrunfx.agent import GROUPS
 
-    names = {"set_keyframe", "delete_keyframe", "set_keyframes", "set_expression", "clear_animation",
-             "get_animation", "evaluate_param", "sample_channel"}
+    names = {"set_keyframe", "delete_keyframe", "set_keyframes", "set_keyframes_many", "set_expression",
+             "clear_animation", "get_animation", "evaluate_param", "sample_channel"}
     assert names <= set(COMMANDS) and names == set(GROUPS["animation"])
 
 

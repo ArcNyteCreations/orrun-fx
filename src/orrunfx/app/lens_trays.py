@@ -41,6 +41,7 @@ from PySide6.QtWidgets import (
 
 from ..scene import object_props as OP
 from .widgets import PropPanel
+from .theme import TOKENS
 
 TRAY_ICONS = {"DATA": "object_data", "OBJECT": "properties", "TRANSFORM": "empty_axis", "VISIBILITY": "hide_off",
               "DISPLAY": "shading_texture", "CUSTOM": "properties", "NODES": "nodetree"}
@@ -63,11 +64,11 @@ class PropRow(QWidget):
         self.setToolTip(f"{p.help or p.label}\nBlender: Object.{p.blender}")
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(6)
+        lay.setSpacing(8)
         self.bar = QFrame()
         self.bar.setObjectName("lensChangedBar")
         self.bar.setFixedWidth(2)
-        self.bar.setStyleSheet("background: #f2f2f2;" if changed else "background: transparent;")
+        self.bar.setStyleSheet(f"background: {TOKENS['text.hi']};" if changed else "background: transparent;")
         lay.addWidget(self.bar)
         self.label = QLabel(p.label)
         self.label.setMinimumWidth(88)
@@ -103,7 +104,7 @@ class PropRow(QWidget):
             box = QWidget()
             hl = QHBoxLayout(box)
             hl.setContentsMargins(0, 0, 0, 0)
-            hl.setSpacing(3)
+            hl.setSpacing(4)
             checks: list[QCheckBox] = []
             spins: list[QDoubleSpinBox] = []
             for i, axis in enumerate("XYZ"):
@@ -149,10 +150,10 @@ class PropRow(QWidget):
     def menu(self) -> QMenu:
         m = QMenu(self)
         m.addSection(self.p.label)
-        a = m.addAction("Reset to default", lambda: self.on_set(self.p.key, None))
+        a = m.addAction("Reset to Default", lambda: self.on_set(self.p.key, None))
         a.setEnabled(self.changed)
-        m.addAction("Copy data path", lambda: QGuiApplication.clipboard().setText(data_path(self.name, self.p.key)))
-        m.addAction("Docs for this setting  (F1)", self.docs)
+        m.addAction("Copy Data Path", lambda: QGuiApplication.clipboard().setText(data_path(self.name, self.p.key)))
+        m.addAction("Docs for This Setting  (F1)", self.docs)
         return m
 
     def docs(self) -> None:
@@ -246,7 +247,7 @@ class LensTrays(QWidget):
         page.setObjectName(f"lensTray_{key}")
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(6)
+        lay.setSpacing(8)
         self.pages.addWidget(page)
         from .widgets import icon_button
 
@@ -348,16 +349,26 @@ def _num_or_text(s: str):
     return int(f) if f.is_integer() and "." not in s else f
 
 
-def edit_box_extra(kind: str) -> list[str]:
-    """Settings the user added to this kind's edit box (right-click "Add to edit box")."""
-    v = QSettings().value(f"stage/editbox/{kind}", [])
+_EDIT_BOX_MEMORY: dict[str, list[str]] = {}  # a window with no preferences (tests, a scripted window)
+
+
+def edit_box_extra(kind: str, settings: QSettings | None = None) -> list[str]:
+    """Settings the user added to this kind's edit box (right-click "Add to Edit Box"), kept in the window's
+    preferences (``settings``); with none, for this session only."""
+    if settings is None:
+        return list(_EDIT_BOX_MEMORY.get(kind, []))
+    v = settings.value(f"stage/editbox/{kind}", [])
     return [str(x) for x in (v if isinstance(v, list) else [v] if v else [])]
 
 
-def add_to_edit_box(kind: str, key: str) -> None:
-    keys = edit_box_extra(kind)
-    if key not in keys:
-        QSettings().setValue(f"stage/editbox/{kind}", keys + [key])
+def add_to_edit_box(kind: str, key: str, settings: QSettings | None = None) -> None:
+    keys = edit_box_extra(kind, settings)
+    if key in keys:
+        return
+    if settings is None:
+        _EDIT_BOX_MEMORY[kind] = keys + [key]
+    else:
+        settings.setValue(f"stage/editbox/{kind}", keys + [key])
 
 
 __all__ = ["LensTrays", "PropRow", "add_to_edit_box", "data_path", "edit_box_extra"]

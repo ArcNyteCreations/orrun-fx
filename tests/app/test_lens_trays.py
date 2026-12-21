@@ -134,7 +134,7 @@ def test_editing_a_setting_stores_it_and_the_bar_and_count_follow(app, win):
     assert row.changed and "1 changed" in t.count.text()
     assert t.state["tray"] == "DATA" or t.state["tray"] in t.tabs  # the tray kept across the rebuild
     menu = row.menu()
-    reset = next(a for a in menu.actions() if a.text() == "Reset to default")
+    reset = next(a for a in menu.actions() if a.text() == "Reset to Default")
     assert reset.isEnabled()
     reset.trigger()
     _pump(app, win, lambda: not win.engine.get_object_props("crate")["changed"])
@@ -154,18 +154,17 @@ def test_filter_searches_every_tray_and_changed_only_hides_defaults(app, win):
 
 
 def test_add_to_edit_box_puts_a_field_on_the_box(app, win):
-    from PySide6.QtCore import QSettings
+    from orrunfx.app.lens_trays import _EDIT_BOX_MEMORY, add_to_edit_box
 
-    from orrunfx.app.lens_trays import add_to_edit_box
-
-    QSettings().remove("stage/editbox/rigid_box")
+    assert win.settings is None  # no preferences: kept for this session only
+    _EDIT_BOX_MEMORY.pop("rigid_box", None)
     try:
         _, before = win._stage_fields("crate")
-        add_to_edit_box("rigid_box", "half_extents")
+        add_to_edit_box("rigid_box", "half_extents", win.settings)
         _, after = win._stage_fields("crate")
         assert [f.key for f in after] == [f.key for f in before] + ["half_extents"]
     finally:
-        QSettings().remove("stage/editbox/rigid_box")
+        _EDIT_BOX_MEMORY.pop("rigid_box", None)
 
 
 def test_custom_properties_add_and_remove(app, win):

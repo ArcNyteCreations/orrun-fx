@@ -41,6 +41,13 @@ TOKENS = {
     "text.disabled": "#7a7a7a",  # orrun-fx: disabled controls (WCAG exempts them)
     # selection
     "accent": "#4772b3",  # wcol_*.inner_sel: selection, focus, toggled buttons, playhead
+    # the scene Dope Sheet (scene_dope.py): axis channels, keys, holds, the box and the dimmed out-of-range frames
+    "dope.axis.x": "#e5484d", "dope.axis.y": "#46a758", "dope.axis.z": "#3e7bfa",
+    "dope.key": "#e8e8e8", "dope.key.small": "#9aa0a6", "dope.key.edge": "rgba(0, 0, 0, 0.78)",
+    "dope.dim": "rgba(0, 0, 0, 0.35)", "dope.marker": "rgba(255, 255, 255, 0.2)",
+    "dope.row.alt": "rgba(255, 255, 255, 0.03)", "dope.hold": "rgba(255, 255, 255, 0.18)",
+    "dope.box.edge": "rgba(255, 255, 255, 0.63)", "dope.box.fill": "rgba(255, 255, 255, 0.08)",
+    "dope.ruler": "rgba(0, 0, 0, 0.24)",
     "accent.soft": "rgba(71, 114, 179, 0.45)",  # outliner selected row
     "accent.fill": "#4772b3",  # orrun-fx: backgrounds of pressed, checked and selected items (white text sits on it)
     "active": "#ffa028",  # space_view3d.active: the active object

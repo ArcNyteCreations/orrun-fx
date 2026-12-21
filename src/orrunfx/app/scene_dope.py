@@ -36,7 +36,7 @@ RULER_H = 20  # the sheet's own frame ruler: numbers, ticks and named markers
 LABEL_W = 150  # px of row names at the left (the keys area starts after it)
 MAX_ROWS = 10
 INTERPS = ("smooth", "linear", "ease", "constant")
-AXIS_TOKENS = {"x": "#e5484d", "y": "#46a758", "z": "#3e7bfa"}  # Blender's axis colours, a touch softer
+AXIS_TOKENS = {"x": "dope.axis.x", "y": "dope.axis.y", "z": "dope.axis.z"}  # Blender's axis colours, softer
 SPRITE = 12  # px square a key's picture is drawn into
 KEY_SEL = "latch.mark"  # selected keys: the amber the Stage uses for "this one"
 
@@ -62,7 +62,7 @@ def chan_colour(chan: str) -> QColor:
     """A channel's colour bar: x, y, z components by axis; any other channel a steady hue from its name."""
     axis = chan.rpartition(".")[2]
     if "." in chan and axis in AXIS_TOKENS:
-        return QColor(AXIS_TOKENS[axis])
+        return colour(str(TOKENS[AXIS_TOKENS[axis]]))
     c = QColor()
     c.setHsv(zlib.crc32(chan.encode()) % 360, 110, 215)
     return c
@@ -285,11 +285,11 @@ class SceneDopeSheet(QWidget):
         rows = self.visible_rows()
         lo, hi = self.frame_at(LABEL_W), self.frame_at(w)
         font = QFont(self.font())
-        font.setPixelSize(11)
+        font.setPixelSize(12)
         p.setFont(font)
         text, dim = colour(str(TOKENS.get("text.value", TOKENS["text"]))), colour(str(TOKENS.get("text.key", TOKENS["text"])))
         # scene range: frames outside it dimmed
-        shade = QColor(0, 0, 0, 90)
+        shade = colour(str(TOKENS["dope.dim"]))
         xa, xb = self.x_of(self.ruler.range_in), self.x_of(self.ruler.range_out)
         if xa > LABEL_W:
             p.fillRect(QRectF(LABEL_W, 0, xa - LABEL_W, h), shade)
@@ -298,7 +298,7 @@ class SceneDopeSheet(QWidget):
         for m in getattr(self.ruler, "markers", []):  # markers run down the rows as faint lines
             x = self.x_of(float(m["frame"]))
             if LABEL_W <= x <= w:
-                p.setPen(QPen(QColor(255, 255, 255, 50), 1, Qt.PenStyle.DashLine))
+                p.setPen(QPen(colour(str(TOKENS["dope.marker"])), 1, Qt.PenStyle.DashLine))
                 p.drawLine(QPointF(x, 0), QPointF(x, h))
         sel_c = colour(str(TOKENS[KEY_SEL]))
         self._ruler(p, w, lo, hi, dim)
@@ -307,7 +307,7 @@ class SceneDopeSheet(QWidget):
         for i, row in enumerate(rows):
             y = RULER_H + i * ROW_H
             if i % 2:
-                p.fillRect(QRectF(0, y, w, ROW_H), QColor(255, 255, 255, 8))
+                p.fillRect(QRectF(0, y, w, ROW_H), colour(str(TOKENS["dope.row.alt"])))
             kind, node, chan = row
             # the name column
             if kind == "chan":
@@ -325,7 +325,7 @@ class SceneDopeSheet(QWidget):
             if kind == "chan":
                 c = self.model.channels[(node, chan)]
                 p.setPen(Qt.PenStyle.NoPen)
-                p.setBrush(QColor(255, 255, 255, 46))
+                p.setBrush(colour(str(TOKENS["dope.hold"])))
                 for a, b in self.model.holds(c, lo, hi):
                     xa, xb = max(LABEL_W, self.x_of(a)), min(w, self.x_of(b))
                     if xb > xa:
@@ -342,24 +342,24 @@ class SceneDopeSheet(QWidget):
         # the playhead and its frame number
         x = self.x_of(self.ruler.value())
         if x >= LABEL_W:
-            p.setPen(QPen(colour(str(TOKENS.get("accent", "#ffffff"))), 1.5))
+            p.setPen(QPen(colour(str(TOKENS["accent"])), 1.5))
             p.drawLine(QPointF(x, 0), QPointF(x, h))
             tag = str(self.ruler.value())
             tw = p.fontMetrics().horizontalAdvance(tag) + 8
             r = QRectF(x - tw / 2, 1, tw, 13)
-            p.fillRect(r, colour(str(TOKENS.get("accent", "#3d7eff"))))
+            p.fillRect(r, colour(str(TOKENS["accent"])))
             p.setPen(QColor("white"))
             p.drawText(r, Qt.AlignmentFlag.AlignCenter, tag)
         if self._drag and self._drag.get("kind") == "box":
             a, b = self._drag["start"], self._drag["at"]
-            p.setPen(QPen(QColor(255, 255, 255, 160), 1, Qt.PenStyle.DashLine))
-            p.setBrush(QColor(255, 255, 255, 20))
+            p.setPen(QPen(colour(str(TOKENS["dope.box.edge"])), 1, Qt.PenStyle.DashLine))
+            p.setBrush(colour(str(TOKENS["dope.box.fill"])))
             p.drawRect(QRectF(a, b).normalized())
         p.end()
 
     def _ruler(self, p: QPainter, w: int, lo: float, hi: float, dim: QColor) -> None:
         """Frame numbers and ticks (a step that keeps numbers about 60 px apart), named markers as flags."""
-        p.fillRect(QRectF(0, 0, w, RULER_H), QColor(0, 0, 0, 60))
+        p.fillRect(QRectF(0, 0, w, RULER_H), colour(str(TOKENS["dope.ruler"])))
         ppf = self.px_per_frame()
         step = next((s for s in (1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 5000) if s * ppf >= 60), 10000)
         minor = max(1, step // 5)
@@ -401,8 +401,8 @@ class SceneDopeSheet(QWidget):
     @staticmethod
     def _key(p: QPainter, x: float, y: float, interp: str, sel: bool, small: bool, sel_c: QColor) -> None:
         r = 3.5 if small else 5.0
-        fill = sel_c if sel else (QColor("#9aa0a6") if small else QColor("#e8e8e8"))
-        p.setPen(QPen(QColor(0, 0, 0, 200), 1))
+        fill = sel_c if sel else (colour(str(TOKENS["dope.key.small"])) if small else colour(str(TOKENS["dope.key"])))
+        p.setPen(QPen(colour(str(TOKENS["dope.key.edge"])), 1))
         p.setBrush(fill)
         if interp == "constant":
             p.drawRect(QRectF(x - r + 1, y - r + 1, 2 * r - 2, 2 * r - 2))

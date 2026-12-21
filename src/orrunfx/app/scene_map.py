@@ -597,7 +597,7 @@ class MapCard(QWidget):
         self._sig = None
         self.frame = GlassFrame("drawer", self)
         lay = QVBoxLayout(self.frame)
-        lay.setContentsMargins(10, 8, 10, 10)
+        lay.setContentsMargins(12, 8, 12, 12)
         lay.setSpacing(4)
         bar = QHBoxLayout()
         bar.setSpacing(2)
