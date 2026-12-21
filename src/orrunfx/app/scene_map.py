@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
@@ -55,7 +56,7 @@ class MapSource:
     query: list = field(default_factory=lambda: [""])  # one shared Find text (the Find page and the map)
     slice: list = field(default_factory=lambda: [None])  # one shared height slice (lo, hi) or None
     place: Callable[[], None] = lambda: None  # puts the minimap where the shot has room (drawers move)
-    terrain: Callable[[], object] = lambda: None  # the scene's terrain.preview.Preview, None until one is ready
+    terrain: Callable[[], Any] = lambda: None  # the scene's terrain.preview.Preview, None until one is ready
 
 
 def _look(source: MapSource) -> tuple:

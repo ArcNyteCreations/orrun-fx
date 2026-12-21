@@ -17,6 +17,7 @@ import copy
 import hashlib
 import json
 import threading
+from typing import Any
 from collections import OrderedDict
 from dataclasses import dataclass, field
 
@@ -72,7 +73,7 @@ class MacroResult:
     eroded: np.ndarray  # m of rock taken away
     debris: np.ndarray  # m deposited by thermal erosion and lake infill
     ground0: np.ndarray  # the starting ground with shapes stamped (pin targets are relative to it)
-    rcv: np.ndarray = field(repr=False, default=None)
+    rcv: Any = field(repr=False, default=None)
     extra: dict = field(default_factory=dict, repr=False)
 
     def grid_xy(self, x, y):
@@ -373,9 +374,11 @@ def _solve(t: Terrain) -> MacroResult:
     sizes[-1] = size
     K0 = 1e-4 * float(p["erodibility"])
     m = float(p["m"])
-    h = None
-    X = Y = None
-    eroded = debris = None
+    h: np.ndarray | None = None
+    eroded = debris = np.zeros(0)
+    X = Y = np.zeros(0)
+    cell = t.cell
+    ground0 = np.zeros(0)
     for lvl, n in enumerate(sizes):
         X, Y, cell = _level_grid(t, n)
         base = _ground_base(t, X, Y)
@@ -412,6 +415,7 @@ def _solve(t: Terrain) -> MacroResult:
             hill = smoothstep(CHANNEL_AREA, CHANNEL_AREA * 0.1, a.reshape(h.shape))  # hillslopes, not channels
             h = M.diffuse(h, float(p["diffusion"]), dt, cell, fixed, hill)
         h = _apply_pins(h, ground0, pins, X, Y, cell)
+    assert h is not None  # at least one level ran
     # a talus angle that wanders a few degrees (rock strength varies) so slopes do not end in flat facets
     talus = float(p["talus"]) + float(p.get("talus_variation", 4.0)) * fbm(X, Y, t.seed, 600.0, 3, salt=31)
     h, deb = M.thermal(h, talus, cell, int(p["thermal_iterations"]))

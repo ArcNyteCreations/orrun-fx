@@ -27,7 +27,8 @@ FEATURE_OUT = Socket("feature", "terrain_feature")
 MASK_IN = Socket("mask", "terrain_feature")
 FIELD_OUT = Socket("field", "field")
 
-_V = dict(unit="m", soft_min=-4000.0, soft_max=4000.0, step=10.0, vector=True)
+def _vec(label: str, help: str) -> ParamSpec:
+    return ParamSpec(label, "m", soft_min=-4000.0, soft_max=4000.0, step=10.0, vector=True, help=help)
 
 
 def _m(label, lo, hi, soft, step=1.0, dec=1, unit="m", help=""):
@@ -137,7 +138,7 @@ def _terrain_preset(ctx, inputs, p):
 # -- features -------------------------------------------------------------------------------------
 @node("terrain_shape", "Terrain Shape", "terrain", "terrain", outputs=[FEATURE_OUT],
       params={"shape": ParamSpec("Shape", choices=SHAPES, help="volcano, crater, mesa, plateau, island or hill"),
-              "center": ParamSpec("Center", **_V, help="Where it sits (x, y; z is ignored)"),
+              "center": _vec("Center", "Where it sits (x, y; z is ignored)"),
               "radius": _m("Radius", 1.0, 1e6, (50.0, 5000.0), 10.0, 0),
               "height": _m("Height", -1e4, 1e4, (-500.0, 3000.0), 5.0, 0, help="Height (a crater: its depth)"),
               "mode": ParamSpec("Mode", choices=SHAPE_MODES,
@@ -329,7 +330,7 @@ def _terrain_scatter(ctx, inputs, p):
 
 # -- out -----------------------------------------------------------------------------------------
 @node("terrain_to_field", "Terrain To Field Model", "terrain", "terrain", inputs=[TERRAIN_IN], outputs=[FIELD_OUT],
-      params={"center": ParamSpec("Center", **_V, help="Middle of the region to build (x, y)"),
+      params={"center": _vec("Center", "Middle of the region to build (x, y)"),
               "size": _m("Tile size", 1.0, 1e5, (64.0, 4096.0), 1.0, 0, help="Width of the square region built"),
               "cell": _m("Near detail", 0.01, 100.0, (0.25, 30.0), 0.05, 2, help="Brick cell (finest level)"),
               "channels": ParamSpec("Materials", toggle=True, help="Store splat weights and flow in the bricks")},

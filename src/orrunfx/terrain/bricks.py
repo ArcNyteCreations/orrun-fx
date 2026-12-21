@@ -116,5 +116,5 @@ def to_bricks(t: Terrain, box=None, cell: float | None = None, levels: int | Non
 
         store.add_channel(VoxelChannel(SPLAT, "u8", width=len(MATERIALS), rate=2), splat)
         store.add_channel(VoxelChannel(FLOW, "u8", width=1, rate=2, lo=0.0, hi=10.0), flow)
-    store.terrain_tile = HeightTile.encode(H, i0, j0, cell)  # type: ignore[attr-defined]
+    setattr(store, "terrain_tile", HeightTile.encode(H, i0, j0, cell))  # noqa: B010 - read by field view and tests
     return store, R
