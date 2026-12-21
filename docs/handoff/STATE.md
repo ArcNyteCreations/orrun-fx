@@ -92,6 +92,7 @@ Dropped: 375 judge harness (closed), 549 (closed unmerged). Issue 591: node-edit
 | Terrain polish | PR 590 merged | owner shot look pending; Note: terrain-build |
 | Film renders | speed work CLOSED | parked levers: idle GPU lanes, slangpy frame copy (~30 ms, hurts Rendered view); FR7 weekly run stays OFF; `tests/test_motion_blur.py` segfaults on CI lavapipe (issue 527), a fix commit 62ec128 was never pushed |
 | Real-time core gaps | open | no HDRI world yet; thin skin (ears) renders ~40% dark; skin material with `subsurface=0` skips the skin walk (also in `pod_grown_hand_film.py`). Note: rt-meshes-lamps, real-head-check |
+| Rust audit (2026-12-21, measured, research only) | PR 598 (docs only, open) | `docs/audit/RUST_AUDIT.md`. No ports done (net new work held). Port plan: four Python fixes first (~1.5 agent days), then the fracture inside test and sound mesh filling in Rust, then retopology. Owner call open: drop the numpy twins of the Rust kernels (less code, no speed gain) |
 | splatchar retirement | needs its own phase | see CLEANUP_PROPOSAL B; no thread works on going-away tech |
 | rc.1 (0.1.0-rc.1) | tag only when every `PRE_RELEASE.md` blocker is green on ONE commit incl. 4090 gates; finger gate dropped as blocker (superseded by import-base) | owner priorities below decide order |
 | Qt shell + GPU node canvas card; "no manual save / history ribbon"; U3 | undecided | ask the owner |
