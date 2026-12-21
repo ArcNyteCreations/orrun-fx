@@ -84,3 +84,12 @@ def test_preset_view_change_is_one_undo_step(e):
     assert e.scene.render.view == "Standard"
     e.undo()
     assert e.scene.render.view == "AgX"
+
+
+def test_final_renders_use_the_scene_lighting(e):
+    """Acceptance 3: render_final builds its shot with the scene's lighting (the old studio without one)."""
+    from orrunfx.render.orrun import shot_from_engine
+
+    assert shot_from_engine(e).look.preset in ("", None, "studio")
+    e.apply_light_preset(name="window", subject="box")
+    assert shot_from_engine(e).look.preset == "window"

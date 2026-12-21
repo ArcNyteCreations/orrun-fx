@@ -61,3 +61,41 @@ def test_apply_look_adds_fog_unless_smoke_is_there():
     assert len(sc2.volumes) == 1 and any("already has a volume" in n for n in notes)
     _, notes = apply_look(Scene(), {**look, "atmosphere": {"visibility": 15.0}})
     assert any("needs a box" in n for n in notes)
+
+
+# -- on the GPU (lavapipe in CI) --------------------------------------------------------------------------------------
+def _vulkan_ok() -> bool:
+    spy = pytest.importorskip("slangpy")
+    try:
+        spy.Device(type=spy.DeviceType.vulkan).close()
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def test_a_spot_in_fog_draws_a_beam():
+    """Acceptance 6: a spot shining down through fog in front of a dark backdrop shows its cone: the pixels inside
+    the beam are over 3x brighter than the fog beside it (single scattering of the spot only)."""
+    if not _vulkan_ok():
+        pytest.skip("no Vulkan device (install mesa-vulkan-drivers)")
+    from orrunrender.look import quat_shining
+    from orrunrender.scene import Camera, Lamp
+    from orrunrender.slang import FilmRenderer
+
+    w = 32
+    sc = Scene(camera=Camera(position=(0, -8, 1.5), target=(0, 0, 1.5), fov_deg=50, width=w, height=w), max_bounces=1)
+    sc.add_material(albedo=(0.0, 0.0, 0.0))
+    sc.add_mesh("far", [[50, 50, -50], [51, 50, -50], [50, 51, -50]], [[0, 1, 2]], 0)
+    la = Lamp(kind="spot", power=1000.0, position=(0, 0, 3), radius=0.02, spot_size=math.radians(20), spot_blend=0.0,
+              name="beam")
+    la.rotation = quat_shining((0, 0, -1))
+    sc.lamps.append(la)
+    sc.add_volume(F.fog_volume([-5, -5, -0.1], [5, 5, 5], 30.0, color=(1, 1, 1), anisotropy=0.0, voxels=32))
+    with FilmRenderer(sc, "vulkan") as r:
+        r.render(64, seed=1)
+        img = np.asarray(r.image("srgb"), np.float64).mean(-1)  # linear Rec.709
+    # the cone (half angle 10 deg from 3 m up) is about 1 m wide at the camera's focus plane: the middle columns
+    beam = img[4:16, w // 2 - 2:w // 2 + 2].mean()
+    side = np.concatenate([img[4:16, :6], img[4:16, -6:]], 1).mean()
+    assert beam > 3.0 * side, (beam, side)
+

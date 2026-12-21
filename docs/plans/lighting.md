@@ -105,5 +105,14 @@ Cycles; what is missing is the lighting system around it.
   rays, the two beam cases, within 2% and 7%). Full size on MoonHome 4080 (480 px, 2048 spp, run 50770981429):
   all 8 pass; brightness ratio 0.993-1.003 except crystal cave 0.954, FLIP 0.004-0.025 except the beam cases
   (0.11, 0.20).
-- Tests: tests/look/test_lighting.py, tests/core/test_lighting_commands.py, tests/app/test_lighting_panel.py,
-  experimental/orrun-render/tests/test_fog.py, envmap convention in test_envmap_dof.py, monkey "light" op.
+- Differences from the plan not listed above: the app's card has Presets / Lamps / World / Camera tabs, with the
+  four preset groups as a group picker inside Presets (not a separate glass window plus a tray). The Cycles check
+  covers 8 preset cases, not every lamp kind/shape/spread one by one: single lamps are covered by the existing
+  test_lamps / test_slang_rt_lights suites plus the spot and fog probes during the build; it is a tool run on MoonHome,
+  not a CI job, and its CPU size is 64 px. The beam cases exceed FLIP 0.1 (noise in thin fog, not bias).
+- The HDRI orientation fix changes how film draws an HDRI world. No saved scene changes: before format 19 a scene
+  could not hold an HDRI world (only the default studio). Tools and scripts that load an HDRI themselves
+  (envmap_dof_check, hand and body test renders) see the sky turned 180 degrees from before, now as in Blender.
+- Tests: tests/look/test_lighting.py, tests/look/test_sky.py (Cycles reference values), experimental/orrun-render
+  tests/test_sweep.py, tests/core/test_lighting_commands.py, tests/app/test_lighting_panel.py,
+  experimental/orrun-render/tests/test_fog.py (incl. the beam test), envmap convention in test_envmap_dof.py, monkey "light" op.

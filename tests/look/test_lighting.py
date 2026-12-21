@@ -117,3 +117,16 @@ def test_the_fallback_hdr_reader_matches_orrun_render(tmp_path):
     img = np.random.default_rng(1).random((6, 40, 3)).astype(np.float32) * 50
     write_hdr(str(tmp_path / "a.hdr"), img)
     assert LT._read_rgbe(tmp_path / "a.hdr") == pytest.approx(envmap.read_hdr(tmp_path / "a.hdr"))
+
+
+def test_a_head_and_a_body_get_the_same_light():
+    """Acceptance 1: positions scale with the subject's height and power with its square, so a 0.25 m head and a
+    1.75 m body get the same key irradiance at their middle (within 1%)."""
+    head = LT.build("portrait", lo=(-0.1, -0.1, 1.5), hi=(0.1, 0.1, 1.75), eye=(0.0, -2.0, 1.6))
+    body = LT.build("portrait", lo=(-0.3, -0.2, 0.0), hi=(0.3, 0.2, 1.75), eye=(0.0, -6.0, 1.0))
+    eh = sum(head.key_light((0.0, 0.0, 1.625))[1])
+    eb = sum(body.key_light((0.0, 0.0, 0.875))[1])
+    assert eh == pytest.approx(eb, rel=0.01)
+    k_head = next(li for li in head.lights if li.name == "key")
+    k_body = next(li for li in body.lights if li.name == "key")
+    assert k_body.power / k_head.power == pytest.approx((1.75 / 0.25) ** 2, rel=0.01)
