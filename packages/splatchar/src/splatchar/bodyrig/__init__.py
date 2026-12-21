@@ -21,6 +21,12 @@ SOFTEN = 0.02  # metres: how far armpit and groin weights are spread
 SOFTEN_HAND = 0.003  # the same for the webs between the fingers, where copied weights jump from finger to finger
 BALLS = ("l_uparm", "r_uparm", "l_upleg", "r_upleg")
 KNUCKLES = tuple(f"{s}_{f}1" for s in "lr" for f in ("thumb", "index", "middle", "ring", "pinky"))
+WORST_HAND = 0.003  # the same for each hand (good hands: under 0.7 mm; a closed one: over 30 mm)
+MISSING = 0.02  # metres: a part of the template this far from the body has no counterpart in it
+SQUASHED = 0.7  # size of a part against the rest of the body, both against the template (whole bodies: 0.9 to 1.15)
+PARTS = {"head": ("c_head",), **{f"{side} {part}": (f"{s}_{j}",) for s, side in (("l", "left"), ("r", "right"))
+         for part, j in (("upper arm", "uparm"), ("forearm", "lowarm"), ("thigh", "upleg"), ("lower leg", "lowleg"),
+                         ("foot", "ball"))}}  # fmt: skip
 WORST_FIT = 0.012  # metres: 90th percentile gap between body and template above which the fit is refused
 
 
@@ -53,6 +59,8 @@ def rig_mesh(points: np.ndarray, faces: np.ndarray, log=None) -> RiggedMesh:
     if not len(f0) or not np.isfinite(p0).all():
         raise NotABody("the mesh has no triangles or holds broken numbers")
     v, f, back = weld(p0, f0, 1e-5)
+    if inside_out(v, f):
+        f = f[:, ::-1]
     piece = components(f, len(v))
     # the skin is the tallest piece (hair, eyes, teeth and lashes are pieces of their own)
     tall = np.full(piece.max() + 1, -np.inf)
@@ -65,7 +73,7 @@ def rig_mesh(points: np.ndarray, faces: np.ndarray, log=None) -> RiggedMesh:
     lut = np.full(len(v), -1)
     lut[used] = np.arange(len(used))
     mv, mf = v[used], lut[ff]
-    if np.ptp(mv[:, 2]) < 0.8 * np.ptp(v[:, 2]):
+    if np.ptp(mv[:, 2]) < 0.8 * np.ptp(v[np.unique(f), 2]):
         raise NotABody("the body is in separate pieces that do not touch; join head, body, arms and legs first")
     h = float(np.ptp(mv[:, 2]))
     if not 0.4 < h < 3.0:
@@ -89,9 +97,15 @@ def rig_mesh(points: np.ndarray, faces: np.ndarray, log=None) -> RiggedMesh:
     skin = register(fitted.points, t.faces, target, np.where(hand, REACH_HAND, REACH_BODY) * k)
     src = Surface(skin, t.faces)
     _, _, d, _ = src.closest(q, qn)
-    p90 = float(np.percentile(d, 90))
-    if p90 > WORST_FIT * k:
-        raise NotABody(f"our body does not fit this one ({1000 * p90:.0f} mm off at the 90th percentile)")
+    p90, trunk = float(np.percentile(d, 90)), float(np.percentile(d[~qh], 90))
+    if trunk > WORST_FIT * k:  # the hands are judged on their own below
+        raise NotABody(f"our body does not fit this one ({1000 * trunk:.0f} mm off at the 90th percentile)")
+    _whole(t, skin, target, k)
+    hands = _hand_gaps(mv, mf, d, q, qh)
+    bad = [side for side, gap in hands.items() if gap > WORST_HAND * k]
+    if bad:
+        raise NotABody(f"the {' and '.join(bad)} hand does not fit ({1000 * max(hands.values()):.0f} mm off). "
+                       "The hands must be open, fingers apart, not touching the body")  # fmt: skip
     joints, turned = place_joints(t, fitted.points, fitted.joints, fitted.turned, skin)
     W, matched = transfer(src, t.dense_weights(), v, f, 0.01 * k)
     W = soften(v, f, W, _folds(t, W, BALLS), SOFTEN * k)
@@ -107,6 +121,40 @@ def rig_mesh(points: np.ndarray, faces: np.ndarray, log=None) -> RiggedMesh:
     }  # fmt: skip
     return RiggedMesh(list(t.names), [int(x) for x in t.parents], bind, ji[back], jw[back],
                       bone_sizes(t, joints, skin), report, skin, t.faces)  # fmt: skip
+
+
+def inside_out(v: np.ndarray, f: np.ndarray) -> bool:
+    """Whether the triangles are wound so that their fronts face into the body."""
+    a, b, c = (v[f[:, k]] - v[f[0, 0]] for k in range(3))
+    return bool(np.einsum("ij,ij->", a, np.cross(b, c)) < 0)
+
+
+def _hand_gaps(mv, mf, d, q, qh) -> dict[str, float]:
+    """90th percentile gap between body and fitted template over the skin near each hand, metres."""
+    side = q[:, 0] > np.median(mv[np.unique(mf), 0])
+    return {n: float(np.percentile(d[qh & s], 90)) if (qh & s).any() else np.inf
+            for n, s in (("left", side), ("right", ~side))}  # fmt: skip
+
+
+def _whole(t, skin: np.ndarray, body, k: float) -> None:
+    """Refuses a body with a missing part: the fit pulls the template to whatever is there, so the part is either far
+    from any skin (a leg) or squashed (the head, pressed onto the neck)."""
+    from .mesh import face_normals
+
+    dom = np.take_along_axis(t.ji, t.jw.argmax(1)[:, None], 1)[:, 0]
+    _, _, gap, _ = body.closest(skin, np.zeros_like(skin))
+    lost, size = [], {}
+    for part, joints in PARTS.items():
+        on = np.isin(dom, [i for i, n in enumerate(t.names) if n.startswith(joints)])
+        faces = t.faces[on[t.faces].all(1)]
+        area = [np.linalg.norm(face_normals(p, faces), axis=1).sum() for p in (skin, t.points)]
+        size[part] = np.sqrt(area[0] / area[1])
+        if np.median(gap[on]) > MISSING * k:
+            lost.append(part)
+    usual = np.median(list(size.values()))
+    lost += [part for part in PARTS if part not in lost and size[part] < SQUASHED * usual]
+    if lost:
+        raise NotABody(f"the body has no {', '.join(lost)}")
 
 
 def _folds(t, W: np.ndarray, joints) -> np.ndarray:

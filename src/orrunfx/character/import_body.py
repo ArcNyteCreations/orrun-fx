@@ -27,13 +27,16 @@ def upright(points: np.ndarray, faces: np.ndarray, up: str = "auto", height_m: f
     if up not in UPS:
         raise ValueError(f"up must be one of {UPS}")
     p = np.asarray(points, np.float64)
-    size = np.ptp(p, axis=0)
+    used = np.unique(faces)  # a stray point that no triangle uses is no part of the person
+    if not len(used):
+        raise ValueError("the mesh has no triangles")
+    size = np.ptp(p[used], axis=0)
     if up == "auto":
         up = "y" if size[1] > 1.2 * size[2] else "z"
     done: dict = {"up": up, "turned_deg": 0, "scale": 1.0}
     if up == "y":
         p = np.stack([p[:, 0], -p[:, 2], p[:, 1]], 1)
-    h = float(np.ptp(p[:, 2]))
+    h = float(np.ptp(p[used, 2]))
     if not h > 0:
         raise ValueError("the mesh is flat")
     if height_m:
@@ -47,7 +50,7 @@ def upright(points: np.ndarray, faces: np.ndarray, up: str = "auto", height_m: f
     if k != 1.0:
         p = p * k
         done["scale"] = k
-    turn = _facing(p)
+    turn = _facing(p[used])
     if turn:
         c, s = {90: (0, 1), 180: (-1, 0), 270: (0, -1)}[turn]
         p = np.stack([c * p[:, 0] - s * p[:, 1], s * p[:, 0] + c * p[:, 1], p[:, 2]], 1)
@@ -145,21 +148,82 @@ def build_character(name: str, points: np.ndarray, faces: np.ndarray, log=None):
     ch.body = Body(points=np.asarray(points, np.float64), face_counts=np.full(len(faces), 3),
                    face_indices=np.asarray(faces, np.int64).ravel(), joint_indices=att.joint_indices,
                    joint_weights=att.joint_weights)  # fmt: skip
-    ch.measurements = {"height_cm": 100.0 * float(np.ptp(np.asarray(points)[:, 2]))}
+    ch.measurements = {"height_cm": 100.0 * float(np.ptp(np.asarray(points)[np.unique(faces), 2]))}
     ch.source = "Imported body mesh (its own licence applies); " + ch.source
     ch.ligaments = grow_ligaments_for(ch)
     fit_two_joint_for(ch)
+    free_fists(ch)
     return ch, report
+
+
+def free_fists(ch) -> list[str]:
+    """Lets the hand close with the wrist straight, as real hands do: the long finger muscles run over the wrist and
+    all three finger joints, and ``fit_two_joint_for`` gives them just enough reach for the first two. Each gets the
+    fibre share that is at full stretch in a fist, so bending the wrist as well still opens the fingers. Changes
+    ``ch.muscles``; returns the names."""
+    from splatchar.rig.limits import FIBRE_MAX, JointLimits
+
+    lim = JointLimits(ch, ligaments=[], bones=False, soft_tissue=False)
+    paths = lim._paths_from([
+        (m.name, [(m.origin_joint, m.origin_offset), *m.via, (m.insertion_joint, m.insertion_offset)])
+        for m in ch.muscles
+    ])  # fmt: skip
+    rest = np.zeros((1, lim.D))
+    out = []
+    for sd in "lr":
+        fist = {f"{sd}_{f}{i}": {"flexion": 0.95 * ch.joint_spec(f"{sd}_{f}{i}").dofs[0].max_deg}
+                for f in ("index", "middle", "ring", "pinky") for i in (1, 2, 3)}  # fmt: skip
+        hand = {lim.sk.index(j) for j in fist}
+        L0, L1 = lim._lengths(paths, rest)[0], lim._lengths(paths, lim.vector(fist)[None])[0]
+        for i, m in enumerate(ch.muscles):
+            if len(hand & set(paths.span[i])) < 2:
+                continue
+            need = (L1[i] - L0[i]) / ((FIBRE_MAX - 1.0) * L0[i]) + 1e-6
+            now = 1.0 - m.tendon_fraction if m.fibre_fraction is None else m.fibre_fraction
+            if now < need:
+                m.fibre_fraction = float(min(need, 1.0))
+                out.append(m.name)
+    return out
+
+
+def read_body(path: str | Path) -> tuple[np.ndarray, np.ndarray]:
+    """Points and triangles of every visible mesh in a body file, in the file's own axes."""
+    from ..cloth.hardware import read_mesh
+
+    ext = Path(path).suffix.lower()
+    if ext in (".gltf", ".glb"):
+        v, f = read_mesh(str(path))
+        return np.column_stack([v[:, 0], v[:, 2], -v[:, 1]]), f  # the reader turned it Z up; ``upright`` does that
+    if not ext.startswith(".usd"):
+        return read_mesh(str(path))
+    from pxr import Usd, UsdGeom
+
+    stage = Usd.Stage.Open(str(path)) if Path(path).is_file() else None
+    if stage is None:
+        raise ValueError("cannot open the file")
+    vs, fs, at = [], [], 0
+    for p in stage.Traverse():
+        im = UsdGeom.Imageable(p)
+        if not p.IsA(UsdGeom.Mesh) or im.ComputeVisibility() == "invisible" or im.ComputePurpose() in ("proxy", "guide"):
+            continue
+        v, f = read_mesh(str(path), str(p.GetPath()))
+        vs.append(v)
+        fs.append(f + at)
+        at += len(v)
+    if not vs:
+        raise ValueError("the file holds no visible mesh")
+    return np.concatenate(vs), np.concatenate(fs)
 
 
 def import_package(path: str | Path, name: str, out_root: Path, up: str = "auto", height_m: float = 0.0):
     """Read a mesh file, rig it and publish it as a character package: (root layer, report)."""
+    from splatchar.bodyrig import inside_out
     from splatchar.package import publish
 
-    from ..cloth.hardware import read_mesh
-
-    v, f = read_mesh(str(path))
+    v, f = read_body(path)
     p, done = upright(v, f, up, height_m)
+    if inside_out(p, f):
+        f, done["faces_flipped"] = f[:, ::-1], True
     ch, report = build_character(name, p, f)
     pub = publish(ch, out_root, note=f"imported body {Path(path).name}")
     return str(pub.path), {**report, **done}

@@ -237,6 +237,88 @@ def test_bad_bodies_are_refused():
         rig_mesh(ball * 0.85, tri)
 
 
+def without(v, f, att, joint):
+    """The body with the skin of ``joint`` and everything below it cut away."""
+    sk = att.skeleton
+    below = {sk.index(joint)}
+    for i, j in enumerate(sk.joints):
+        if j.parent in below:
+            below.add(i)
+    dom = att.joint_indices[np.arange(len(v)), att.joint_weights.argmax(1)]
+    f = f[~np.isin(dom, list(below))[f].any(1)]
+    used, g = np.unique(f, return_inverse=True)
+    return v[used], g.reshape(-1, 3)
+
+
+@pytest.mark.parametrize("what", ["fist", "bent fingers", "c_neck", "l_lowleg", "r_talocrural"])
+def test_a_closed_hand_or_a_missing_part_is_refused(what):
+    """B7: these fit well over the body as a whole, so the whole-body gap does not show them."""
+    from splatchar.bodyrig import NotABody, rig_mesh
+
+    att, _ = rigged("woman")
+    v, f, sk = att.body.points, att.body.faces, att.skeleton
+    say = {"fist": "left hand", "bent fingers": "hand", "c_neck": "no head", "l_lowleg": "left lower leg",
+           "r_talocrural": "right foot"}[what]  # fmt: skip
+    if what == "fist":
+        v = posed(att, owner_poses(sk)["fist"])
+    elif what == "bent fingers":
+        v = posed(att, {f"{s}_{g}{i}": {"flexion": 60.0} for s in "lr" for g in FINGERS[1:] for i in (1, 2, 3)})
+    else:
+        v, f = without(v, f, att, what)
+    with pytest.raises(NotABody, match=say):
+        rig_mesh(v, f)
+
+
+def test_inside_out_triangles_and_stray_points_do_not_matter():
+    v, f = makehuman("woman")
+    stray = np.concatenate([v, [[0.0, 0.0, -0.5]]])
+    up, done = I.upright(stray, f, height_m=float(np.ptp(v[:, 2])))
+    assert done["scale"] == 1.0 and np.array_equal(up, stray)
+    att, _ = I.rig_body(stray, f[:, ::-1], template())
+    assert np.abs(att.skeleton.bind[:, :3, 3] - rigged("woman")[0].skeleton.bind[:, :3, 3]).max() < 0.002
+
+
+def test_every_visible_mesh_of_a_file_is_read(tmp_path):
+    from pxr import Usd, UsdGeom
+
+    v, f = makehuman("woman")
+    stage = Usd.Stage.CreateNew(str(tmp_path / "two.usda"))
+    UsdGeom.SetStageMetersPerUnit(stage, 1.0)
+    for name, p in (("Eyes", v[:30]), ("Skin", v), ("Hidden", v)):
+        m = UsdGeom.Mesh.Define(stage, f"/Body/{name}")
+        g = f if len(p) == len(v) else np.array([[0, 1, 2], [3, 4, 5]])
+        m.CreatePointsAttr([tuple(map(float, x)) for x in p])
+        m.CreateFaceVertexCountsAttr([3] * len(g))
+        m.CreateFaceVertexIndicesAttr(g.ravel().tolist())
+        if name == "Hidden":
+            m.MakeInvisible()
+    stage.Save()
+    p, g = I.read_body(tmp_path / "two.usda")
+    assert len(p) == 30 + len(v) and len(g) == 2 + len(f) and np.allclose(p[30:], v, atol=1e-6)
+    with pytest.raises(ValueError):
+        I.read_body(tmp_path / "none.usda")
+
+
+def test_gltf_is_y_up_whether_said_or_not(tmp_path):
+    import base64
+    import json
+
+    v, f = makehuman("woman")
+    raw = np.stack([v[:, 0], v[:, 2], -v[:, 1]], 1).astype("<f4").tobytes() + f.astype("<u4").tobytes()
+    n = 12 * len(v)
+    doc = {"asset": {"version": "2.0"}, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+           "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]}],
+           "buffers": [{"byteLength": len(raw),
+                        "uri": "data:application/octet-stream;base64," + base64.b64encode(raw).decode()}],
+           "bufferViews": [{"buffer": 0, "byteLength": n}, {"buffer": 0, "byteOffset": n, "byteLength": len(raw) - n}],
+           "accessors": [{"bufferView": 0, "componentType": 5126, "count": len(v), "type": "VEC3"},
+                         {"bufferView": 1, "componentType": 5125, "count": f.size, "type": "SCALAR"}]}  # fmt: skip
+    (tmp_path / "b.gltf").write_text(json.dumps(doc))
+    for up in ("auto", "y"):
+        p, done = I.upright(*I.read_body(tmp_path / "b.gltf"), up)
+        assert np.allclose(p, v, atol=1e-6) and done["up"] == "y"
+
+
 def test_upright_reads_units_axes_and_facing():
     v, _f = makehuman("woman")
     same, done = I.upright(v, _f)
@@ -255,7 +337,9 @@ def test_upright_reads_units_axes_and_facing():
 
 def test_command_makes_a_posable_character(tmp_path, monkeypatch):
     """A file in, a character out: same shape, full anatomy, poses in the scene like the weights say."""
+    from splatchar.full_body import zanatomy_body
     from splatchar.package import read_character
+    from splatchar.rig.autoligament import main_children
 
     from orrunfx.core.commands import CommandError, Engine
 
@@ -271,16 +355,21 @@ def test_command_makes_a_posable_character(tmp_path, monkeypatch):
     assert np.abs(ch.body.points - v).max() < 1e-6
     assert len(ch.muscles) > 300 and len(ch.ligaments) > 100 and ch.joint_spec("l_index2").dofs
     sk = S.from_character(ch)
-    pose = owner_poses(sk)["elbow_90"]
-    euler = {k: list(x) for k, x in B.pose_rotations(sk, pose).items()}
-    e.set_param("someone", "keys", [{"time": 0.0, "pose": euler}])
-    e.build()
-    e.step(1)
-    got = np.array(e.char_skin("someone", points=True)["points"])
-    want = B.skin_points(sk, ch.body.points, ch.body.joint_indices, ch.body.joint_weights,
-                         sk.world(sk.local_from_dofs(pose)))  # fmt: skip
-    assert np.linalg.norm(got - want, axis=1).max() < 0.002
+    assert main_children(ch) == main_children(zanatomy_body(ligaments=False))
+    for name, pose in owner_poses(sk).items():  # the app's own limits let every pose of the owner's test through
+        euler = {k: list(x) for k, x in B.pose_rotations(sk, pose).items()}
+        e.set_param("someone", "keys", [{"time": 0.0, "pose": euler}])
+        e.build()
+        e.step(1)
+        got = np.array(e.char_skin("someone", points=True)["points"])
+        want = B.skin_points(sk, ch.body.points, ch.body.joint_indices, ch.body.joint_weights,
+                             sk.world(sk.local_from_dofs(pose)))  # fmt: skip
+        off = np.linalg.norm(got - want, axis=1).max()
+        print(name, off)
+        assert off < (0.008 if name == "fist" else 0.002), (name, off)
     with pytest.raises(CommandError, match="already exists"):
         e.import_body(str(src))
-    e.undo()
-    assert "someone" not in e.scene.object_names() or e.get_history()["undo"]
+    while "someone" in e.scene.object_names():
+        label = e.get_history()["undo"][-1]
+        e.undo()
+    assert label == "import body someone"

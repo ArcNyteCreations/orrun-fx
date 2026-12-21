@@ -3,6 +3,8 @@
 
     python scripts/check_import_rig.py body.obj [--up auto] [--height 1.70]
 
+Run it with this checkout's orrunfx and splatchar installed, or both ``src`` folders on PYTHONPATH.
+
 For bodies that may not leave a machine (licensed ones): nothing of the mesh is written or printed. Checks: joints
 under the skin, volume change and edge stretch at elbow 90, knee 60, shoulder 90 and fist, left and right
 (docs/plans/import-body-rig.md, gate B3)."""
@@ -28,8 +30,7 @@ def poses(sk, sd: str) -> dict:
 
 
 def main() -> None:
-    from orrunfx.character.import_body import rig_body, upright
-    from orrunfx.cloth.hardware import read_mesh
+    from orrunfx.character.import_body import read_body, rig_body, upright
     from orrunfx.skeleton import body as B
 
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -37,7 +38,7 @@ def main() -> None:
     ap.add_argument("--up", default="auto")
     ap.add_argument("--height", type=float, default=0.0)
     a = ap.parse_args()
-    v, f = read_mesh(a.mesh)
+    v, f = read_body(a.mesh)
     v, done = upright(v, f, a.up, a.height)
     before, t0 = v.tobytes(), time.time()
     att, report = rig_body(v, f)
