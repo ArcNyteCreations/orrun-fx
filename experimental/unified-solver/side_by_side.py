@@ -58,7 +58,7 @@ def drape_scene():
     s = Scene(settings=Settings(device=DEVICE))
     s.mesh_colliders.append(MeshCollider("ball", points=p.tolist(), triangles=t.tolist()))
     s.garments.append(Garment("sheet", [Panel("p", [(0, 0), (0.8, 0), (0.8, 0.8), (0, 0.8)], position=(-0.4, -0.4, 0.95))],
-                              resolution=0.02))
+                              resolution=0.02, sew_time=0.0))
     return s
 
 
@@ -68,7 +68,10 @@ def layers_scene():
     s = Scene(settings=Settings(device=DEVICE))
     for k, z in enumerate((0.3, 0.33)):
         s.garments.append(Garment(f"layer{k}", [Panel("p", [(0, 0), (0.6, 0), (0.6, 0.6), (0, 0.6)],
-                                                       position=(-0.3 + 0.05 * k, -0.3, z))], resolution=0.025))
+                                                       position=(-0.3 + 0.05 * k, -0.3, z))], resolution=0.025,
+                                  sew_time=0.0))
+    # sew_time 0 on seamless sheets: ZOZO holds gravity off for a garment's sew_time even with no seams, VBD and the
+    # unified solver only when there are seams, so at the default 0.5 s ZOZO fell half a second late
     # no ``layer``: layers are for dressing a body (stack_layers pushes them out from the garments' axis), and on two
     # flat sheets that push laid one into the other (ZOZO refused the start: 28297 triangle overlaps)
     return s
