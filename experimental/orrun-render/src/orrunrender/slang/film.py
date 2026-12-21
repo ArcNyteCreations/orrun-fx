@@ -753,6 +753,11 @@ class FilmRenderer(SlangRenderer):
     # of it as camera rays do (the Warp reference's way, 1.4x slower on the grown fingertip).
     walk_relief = os.environ.get("ORRUNRENDER_WALK_RELIEF", "fast")
 
+    def _main_kernel(self) -> tuple:
+        prog = self._program()
+        # film v2: a film program built for the ray-tracing pipeline only (_rg) has no compute kernel
+        return prog, None if self._rg is not None else self.dev.create_compute_kernel(prog)
+
     def _program(self):
         feats = self.features()
         if self.walk_relief == "exact":

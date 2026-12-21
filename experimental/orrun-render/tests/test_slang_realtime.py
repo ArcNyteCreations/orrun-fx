@@ -204,7 +204,7 @@ def test_the_warmer_knows_every_program_a_view_makes(monkeypatch):
     """warm.PROGRAMS is what a helper process compiles before the app's window binds it: a program left out would
     be compiled on the window's thread, which stops answering meanwhile (2026-12-21)."""
     from orrunrender.bench.scenes import live_lights
-    from orrunrender.slang import warm
+    from orrunrender.slang import make_device, warm
     from orrunrender.slang.viewport import SlangViewport
 
     made: list = []
@@ -216,9 +216,17 @@ def test_the_warmer_knows_every_program_a_view_makes(monkeypatch):
 
     monkeypatch.setattr(spy.Device, "create_compute_kernel", note)
     sc = live_lights(16)  # a field, meshes and lamps: ReSTIR's program too
-    vp = SlangViewport(sc, api="vulkan", warm=0)
+    dev = make_device("vulkan")  # its own: a device keeps its kernels, so a shared one may have them all
+    vp = SlangViewport(sc, device=dev, warm=0)
     vp.close()
     assert {e for es in made for e in es} == {e for _, e, _ in warm.PROGRAMS}
+    made.clear()
+    again = SlangViewport(live_lights(16), device=dev, warm=0)  # a changed light or shot: a new renderer
+    again.close()
+    assert not made, "a second view compiles nothing: the driver would stop the window for a minute"
+    assert again.r.kernel is vp.r.kernel
+    del vp, again
+    dev.close()
     assert not warm.wants_neural(sc) and not warm.wants_neural(sc, "neural"), "no textures: nothing can go neural"
 
 

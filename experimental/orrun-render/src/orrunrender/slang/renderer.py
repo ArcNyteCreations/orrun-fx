@@ -16,6 +16,7 @@ import math
 import os
 import sys
 import time
+import weakref
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -103,6 +104,30 @@ def load_program(dev, file: str, entries: list, ntc_mode: int = 0):
     if not ntc_mode:
         return dev.load_program(file, entries)
     return link_program(dev, [dev.load_module(file)], entries, ntc_mode)
+
+
+_KERNELS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # device -> {what: (program, kernel)}
+
+
+def device_kernels(dev) -> dict:
+    """The compute kernels kept for ``dev`` until it closes."""
+    made = _KERNELS.get(dev)
+    if made is None:
+        made = _KERNELS[dev] = {}
+        dev.register_device_close_callback(lambda _dev, made=made: made.clear())  # a program keeps its device alive
+    return made
+
+
+def shared_kernel(dev, file: str, entries: list, ntc_mode: int = 0):
+    """(program, compute kernel) of ``load_program``, made once a device: a second renderer on it (a changed light or
+    shot in the app's Rendered view) binds the pipeline the first one made. A kernel of its own would have the driver
+    compile it again, a minute for the path tracer, with the window stopped."""
+    made = device_kernels(dev)
+    key = (file, tuple(entries), int(ntc_mode))
+    if key not in made:
+        prog = load_program(dev, file, list(entries), ntc_mode)
+        made[key] = (prog, dev.create_compute_kernel(prog))
+    return made[key]
 
 
 def _build(device, desc, kind):
@@ -610,9 +635,7 @@ class SlangRenderer:
         sun = scene.with_lamp_geometry().sun
         self.sun = sun
         t0 = time.perf_counter()
-        prog = self._program()
-        # film v2: a film program built for the ray-tracing pipeline only (FilmRenderer._rg) has no compute kernel
-        self.kernel = None if getattr(self, "_rg", None) is not None else dev.create_compute_kernel(prog)
+        prog, self.kernel = self._main_kernel()
         self.timings["compile_s"] = time.perf_counter() - t0
         # the scene block R: written once here, then bound with one call a dispatch
         self.res = dev.create_shader_object(spy.ReflectionCursor(prog)["R"])
@@ -723,8 +746,9 @@ class SlangRenderer:
         self.blases = blases
         self.keep += blases + [il]
 
-    def _program(self):
-        return self.load_program("pt.slang", ["pt_main"])
+    def _main_kernel(self) -> tuple:
+        """(program, compute kernel) this renderer draws with."""
+        return self.shared_kernel("pt.slang", ["pt_main"])
 
     # -- programs: every program that reads tiles links the neural tier's mode (field.slang NTC_MODE) ---------------
     def ntc_constants(self):
@@ -737,6 +761,9 @@ class SlangRenderer:
 
     def load_program(self, file: str, entries: list):
         return load_program(self.dev, file, entries, self.ntc_mode)
+
+    def shared_kernel(self, file: str, entries: list):
+        return shared_kernel(self.dev, file, entries, self.ntc_mode)
 
     def _ntc_pick(self, scene, textures: str, budget, settings, log) -> tuple[dict, list]:
         """{id(store): NtcModel} for the stores that go neural, and the stores auto wanted neural but found no cached

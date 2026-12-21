@@ -23,7 +23,7 @@ import time
 import numpy as np
 import slangpy as spy
 
-from .renderer import BUF, DISPATCH_W
+from .renderer import BUF, DISPATCH_W, device_kernels, shared_kernel
 
 # the Warp renderer's FR4 defaults (cache.py, render.py, denoise.py): one source of truth for both
 FIELD_CELLS = 1 << 18
@@ -105,8 +105,7 @@ def surface_samples(r, row0: int, nrows: int) -> tuple[np.ndarray, np.ndarray, n
     dev = r.dev
     n = nrows * 512
     if not hasattr(r, "_samp_kernel"):
-        prog = r.load_program("rt.slang", ["cache_samples"])
-        r._samp_kernel = dev.create_compute_kernel(prog)
+        _, r._samp_kernel = r.shared_kernel("rt.slang", ["cache_samples"])
     sp = _zeros(dev, n, 16)
     sn = _zeros(dev, n, 16)
     if n:
@@ -263,10 +262,9 @@ class RealtimeFrame:
         self.setup_s = time.perf_counter() - t0
         # kernels
         t0 = time.perf_counter()
-        self.k_update = dev.create_compute_kernel(r.load_program("rt_update.slang", ["cache_update"]))
-        self.k_spatial = (dev.create_compute_kernel(r.load_program("pt.slang", ["restir_spatial"]))
-                          if self.restir else None)
-        self.k_post = {e: dev.create_compute_kernel(dev.load_program("post.slang", [e]))
+        self.k_update = r.shared_kernel("rt_update.slang", ["cache_update"])[1]
+        self.k_spatial = r.shared_kernel("pt.slang", ["restir_spatial"])[1] if self.restir else None
+        self.k_post = {e: shared_kernel(dev, "post.slang", [e])[1]
                        for e in ("temporal", "atrous", "clamp_hot", "remod", "display", "blend")}
         self._k_display_plain = self.k_post["display"]
         self._k_display_ocio: dict = {}
@@ -279,7 +277,7 @@ class RealtimeFrame:
                    "hot": float(hot), "hot_passes": int(hot_passes)}
         self._ident = np.tile(np.eye(4, dtype=np.float32)[:3], (max(len(r.inst_mats), 1), 1))
         self._to_prev = _buf(dev, self._ident)
-        self._post_prog = dev.load_program("post.slang", ["temporal"])  # the block's layout lives in it: keep it
+        self._post_prog = shared_kernel(dev, "post.slang", ["temporal"])[0]  # the block's layout lives in it: keep it
         self.exposure = float(exposure)
         self.display = display
         self.set_view(view, display)
@@ -463,8 +461,12 @@ class RealtimeFrame:
             return
         key = (v, display)
         if key not in self._k_display_ocio:
-            prog, tables = ocio_display_program(self.dev, v, display)
-            self._k_display_ocio[key] = (self.dev.create_compute_kernel(prog),
+            made = device_kernels(self.dev)
+            if ("ocio", *key) not in made:
+                prog, tables = ocio_display_program(self.dev, v, display)
+                made["ocio", *key] = (tables, self.dev.create_compute_kernel(prog))
+            tables, kernel = made["ocio", *key]
+            self._k_display_ocio[key] = (kernel,
                                          {k: _buf(self.dev, t) for k, t in tables.items()})
         self.k_post["display"], self._ocio_bufs = self._k_display_ocio[key]
 
