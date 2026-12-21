@@ -144,12 +144,9 @@ def light_arrays(r, scene, geo, a: dict) -> None:
         emit = np.array([sp.emission_rgb(m) for m in scene.materials], np.float32)
         lum = emit @ np.array([0.2126, 0.7152, 0.0722], np.float32)
         power = area * lum[mats]
-        # a spot is a sphere that only lets its cone out (Blender's spot does not gather its light into the cone):
-        # pick it by what leaves the cone, (1 - cos half) / 2 of the sphere's power, or a scene with a strong
-        # narrow spot (a beam in fog) spends nearly every light sample on it and leaves the other lamps as
-        # fireflies. Only the choice changes; the estimate divides by the same pmf, so it stays unbiased.
-        for m, (_d, cos_half, _s, _c) in geo.spot.items():
-            power = np.where(mats == m, power * np.float32(max(0.5 * (1.0 - cos_half), 1.0e-4)), power)
+        # Spots are picked by the sphere's full power, as the FR1 core: a pick weighted by the cone's share drifted film
+        # 2% from FR1 on the lamps scene (test_slang_rt_lights). Narrow spots in fog get their samples from the
+        # equiangular fog sample instead (VOL_EQUI).
         light_idx = np.nonzero(power > 0)[0]
         pmf = np.zeros(len(tris), np.float32)
         if len(light_idx):
