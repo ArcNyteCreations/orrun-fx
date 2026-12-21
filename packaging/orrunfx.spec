@@ -84,7 +84,7 @@ if importlib.util.find_spec("pydantic_monty") is not None:
 
     binaries += [(find_monty_binary(), ".")]
     hidden += collect_submodules("pydantic_monty")
-hidden += collect_submodules("orrunfx") + collect_submodules("mcp", filter=lambda n: not n.startswith("mcp.cli")) + ["OpenGL.platform.win32", "OpenGL.arrays.numpymodule", "manifold3d"]
+hidden += collect_submodules("orrunfx") + collect_submodules("mcp", filter=lambda n: not n.startswith("mcp.cli")) + ["manifold3d"]
 
 icon = os.path.join(here, "build", "orrunfx.ico")
 

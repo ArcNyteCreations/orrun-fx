@@ -54,7 +54,7 @@ class Group:
 @dataclass
 class ClothPlan:
     groups: list[Group]
-    legacy: bool = False  # scene saved before format 17: the scene-wide setting decides, one solver
+    legacy: bool = False  # scene saved before format 18: the scene-wide setting decides, one solver
     handover: list[tuple[str, str]] = field(default_factory=list)  # (first group, group that sees it as a collider)
     notes: list[str] = field(default_factory=list)  # unsupported picks, with the nearest option
 

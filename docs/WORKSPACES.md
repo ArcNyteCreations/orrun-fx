@@ -194,6 +194,6 @@ Each phase is one PR, merged on green, with UI tests, the UI monkey test and scr
 - `tests/app/test_character_view.py`: gathering from a package (posed through a shot) and from a core
   character's solver (a failing solver never breaks the viewport), the Compare split (each half draws its own
   output, clicks map to the right half), hidden characters, the Final Render switch, a character drawn in the
-  window. `tests/app/test_gl_viewport.py` checks the GPU drawing of both outputs where OpenGL 3.3 exists.
+  window. `tests/app/test_vk_viewport.py` checks the GPU drawing.
 - `tests/stress/test_ui_monkey.py`: workspace keys, the Show switch, importing and picking characters join
   the random sessions.

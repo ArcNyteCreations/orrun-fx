@@ -63,19 +63,11 @@ def test_quiet_frame_at_rest(stage):
 
 
 def test_rail_has_ten_verbs_in_fixed_order_and_tells_the_truth(stage):
+    # bible v3 (Stage with benches): twelve verbs in five groups; Terrain and Layout join WORLD
     names = list(stage.stage.verb_buttons)
-    assert names == [
-        "Model",
-        "Sculpt",
-        "Dress",
-        "Groom",
-        "Rig",
-        "Animate",
-        "Simulate",
-        "Paint",
-        "Light",
-        "Render",
-    ]
+    assert names == ["Model", "Sculpt", "Paint", "Dress", "Groom", "Rig", "Animate", "Simulate", "Terrain", "Layout",
+                     "Light", "Render"]
+    assert [v.group for v in VERBS] == ["BUILD"] * 3 + ["CHARACTER"] * 3 + ["MOTION"] * 2 + ["WORLD"] * 2 + ["SHOT"] * 2
     assert [v.name for v in VERBS] == names
     for v in VERBS:
         b = stage.stage.verb_buttons[v.name]
@@ -106,10 +98,10 @@ def test_verb_acts_on_press_and_opens_its_tools(stage, app):
     QTest.qWait(300)
     assert w.workspace == "Cloth" and w.stage.drawers["Pattern"].is_open
     assert w.stage.drawers["Pattern"].body.isAncestorOf(w.pattern)
-    QTest.mousePress(w.stage.verb_buttons["Sculpt"], Qt.LeftButton)  # not ready: says so, changes nothing
+    QTest.mousePress(w.stage.verb_buttons["Light"], Qt.LeftButton)  # not ready: says so, changes nothing
     assert w.workspace == "Cloth" and w.stage.hint.isVisible()
     assert "not ready" in w.stage.hint_label.text()
-    assert not w.stage.verb_buttons["Sculpt"].isChecked()
+    assert not w.stage.verb_buttons["Light"].isChecked()
 
 
 def test_add_button_and_messages_in_stage(stage, app):
@@ -169,7 +161,8 @@ def test_drawers_are_glass_slots_on_fixed_sides_one_per_side(stage, app):
             break
         QTest.qWait(50)
     assert not d["Graph"].isVisible()
-    assert set(DRAWERS) == {"Find", "Pattern", "Lens", "Timeline", "Graph", "Map"}  # Map: the scene map (its button is on the bottom arm)
+    # Map: the scene map (its button is on the bottom arm); Spreadsheet, Curves, Agent: tabs of a pinned frame (benches)
+    assert set(DRAWERS) == {"Find", "Pattern", "Lens", "Timeline", "Graph", "Map", "Spreadsheet", "Curves", "Agent", "Render"}
 
 
 def test_frame_parts_never_move_when_the_selection_changes(stage, app):
@@ -271,16 +264,16 @@ def test_round3_fixes(stage, app):
     soon = [n for n, b in st.verb_buttons.items() if not b.ready]
     assert soon and all(not st.verb_buttons[n].isVisible() for n in soon), "unbuilt verbs fold away at rest"
     assert st.more_btn.isVisible() and st.word(st.more_btn) == f"{len(soon)} more"
+    st.more_btn.click()  # they come back in the open rail group (Paint in BUILD)
+    assert st.verb_buttons["Paint"].isVisible() and st.word(st.more_btn) == "fewer"
     st.more_btn.click()
-    assert all(st.verb_buttons[n].isVisible() for n in soon) and st.word(st.more_btn) == "fewer"
-    st.more_btn.click()
-    assert not st.verb_buttons["Sculpt"].isVisible()
+    assert not st.verb_buttons["Paint"].isVisible()
     st.animate = False
     w.toggle_drawer("Graph", True)
     st.drawers["Graph"].close_btn.click()
     assert "Graph" not in w.stage_open, "the drawer's own close button closes it"
     w._stage_verb("Render")
-    assert st.hint.isVisible() and "Render settings are not ready" in st._note
+    assert st.hint.isVisible() and st._note == "Render preview · film look"  # its settings are the Render tab now
     w.notice("Saved", 50)  # a passing message returns to the standing Render line
     QTest.qWait(150)
     assert st.hint.isVisible() and "Render preview" in st.hint_label.text()
@@ -380,7 +373,7 @@ def test_folded_soon_verbs_are_named(stage, app):
     stage.resize(1920, 1080)
     QApplication.processEvents()
     chrome = stage.stage
-    assert chrome.more_btn.toolTip().count(",") >= 3
+    assert chrome.more_btn.toolTip().count(",") >= 1
     soon = [n for n, b in chrome.verb_buttons.items() if not b.ready]
     assert soon and all(n in chrome.soon_label.text() for n in soon)
     assert not chrome.soon_label.isHidden()
@@ -398,9 +391,13 @@ def test_window_menu_opens_a_drawer_panel_as_its_drawer(stage, app):
     app.processEvents()
     app.processEvents()
     assert "Lens" in w.stage_open and w.prop_tab == "find" and not w.outliner_dock.isVisible()
-    w.spreadsheet_dock.toggleViewAction().trigger()
+    w.spreadsheet_dock.toggleViewAction().trigger()  # benches: the Spreadsheet is a drawer now (a tab when pinned)
     app.processEvents()
-    assert w.spreadsheet_dock.isVisible()
+    app.processEvents()
+    assert "Spreadsheet" in w.stage_open and not w.spreadsheet_dock.isVisible()
+    w.log_dock.toggleViewAction().trigger()
+    app.processEvents()
+    assert w.log_dock.isVisible()
 
 
 def test_chip_names_a_selected_node(stage, app):

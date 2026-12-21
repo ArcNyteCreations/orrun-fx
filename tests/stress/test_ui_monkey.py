@@ -772,6 +772,132 @@ def a_stage_bits(r, w):
             b.click()
 
 
+def a_lens_trays(r, w):
+    """The Lens's tabbed trays: switch trays, filter across them, Changed only, set or reset a setting, add and
+    remove a custom property."""
+    t = getattr(w, "lens_trays", None)
+    if t is None or not t.isVisible():
+        return
+    op = r.choice(["tab", "filter", "changed", "set", "reset", "custom"])
+    if op == "tab":
+        r.choice([b for b in t.tabs.values() if b.isEnabled()] or [t.tabs["DATA"]]).click()
+    elif op == "filter":
+        t.filter.setText(r.choice(["", "ray", "lock", "zz", "motion", "show"]))
+    elif op == "changed":
+        t.changed_btn.toggle()
+    elif op in ("set", "reset"):
+        rows = t.all_rows()
+        if not rows:
+            return
+        row = r.choice(rows)
+        if op == "reset":
+            row.on_set(row.p.key, None)
+            return
+        p = row.p
+        v = {"bool": lambda: r.random() < 0.5, "int": lambda: r.randint(max(int(p.lo), 0), min(int(p.hi), 99)),
+             "float": lambda: r.uniform(0, 1), "vec3": lambda: [r.uniform(-1, 1) for _ in range(3)],
+             "bvec3": lambda: [r.random() < 0.5 for _ in range(3)], "enum": lambda: r.choice(p.options),
+             "text": lambda: r.choice(["", "set_a", "hero"]), "colour": lambda: [r.random() for _ in range(4)]}[p.kind]()
+        row.on_set(p.key, v)
+    elif op == "custom":
+        name = r.choice(["hero", "take", "note"])
+        t.on_set({"custom": {name: None if r.random() < 0.4 else r.choice([1, 2.5, "x"])}})
+
+
+def a_scene_dope(r, w):
+    """The scene Dope Sheet: key a node, then box-select, move, scale (snapped or not), change interpolation,
+    select all and delete through the sheet."""
+    sd = getattr(w, "scene_dope", None)
+    if sd is None:
+        return
+    nodes = [k for k, n in w.engine.scene.graph["nodes"].items() if n.get("type") == "rigid_box"]
+    sh = sd.sheet
+    op = r.choice(["key", "box", "move", "scale", "snap", "interp", "all", "delete", "open", "only"])
+    if op == "key" and nodes:
+        try:
+            w.engine.set_keyframe(r.choice(nodes), "position", r.randint(0, 60), r.uniform(0.1, 0.9), component="z")
+        except Exception:  # noqa: BLE001 - a node a cook just removed
+            return
+        w._refresh_dope()
+    elif op == "box" and sh.model.channels:
+        rows = sh.model.rows()
+        lo = r.uniform(-5, 60)
+        sh.model.box(r.sample(rows, min(len(rows), r.randint(1, 3))), lo, lo + r.uniform(0, 40), r.random() < 0.3)
+    elif op == "move" and sh.model.selected:
+        sh.move_keys(r.choice([-3, -1, 1, 2, 5]) + (0 if sd.snap_btn.isChecked() else r.random()))
+    elif op == "scale" and sh.model.selected:
+        sh.scale(r.choice([0.5, 1.5, 2.0]))
+    elif op == "snap":
+        sd.snap_btn.toggle()
+    elif op == "interp" and sd.interp_btn.isEnabled():
+        r.choice(sd.interp_btn.menu().actions()).trigger()
+    elif op == "only":
+        sd.only_btn.toggle()
+    elif op == "all":
+        sh.model.select_all()
+    elif op == "delete":
+        sh.delete_selected()
+    elif op == "open" and sh.model.channels:
+        sh.model.open ^= {r.choice(sorted(sh.model.nodes()))}
+        sh.resized()
+
+
+def a_benches(r, w):
+    """Stage with benches: rail groups, pinning a frame to an edge, its tabs, its ... menu, its grips, and a window
+    resize across the 1600 px pinning width."""
+    st = getattr(w, "stage", None)
+    if st is None:
+        return
+    op = r.choice(["group", "pin", "float", "close", "tab", "share", "split", "verb", "resize", "map", "window",
+                   "jobs", "render"])
+    if op == "window":  # the frame's "Send to a window", its tabs, and back to the shot
+        bw = getattr(w, "bench_window", None)
+        if bw is None:
+            w._send_to_window()
+        elif r.random() < 0.5:
+            r.choice(list(bw.tab_buttons.values()) or [bw.back_btn]).click()
+        else:
+            bw.back_btn.click()
+    elif op == "jobs":  # the Jobs chip's list (hidden while idle)
+        w._sync_jobs()
+        if st.jobs_btn.isVisible():
+            st.jobs_menu().close()
+    elif op == "render":  # the right stack's Render tab: edit, Apply (one undo step) or Revert
+        p = getattr(w, "render_panel", None)
+        if p is not None and p.isVisible():
+            p.spp_box.setValue(r.randint(1, 256))
+            (p.apply_btn if r.random() < 0.5 else p.revert_btn).click()
+    elif op == "group":
+        st.group_buttons[r.choice(list(st.group_buttons))].click()
+    elif op == "pin":
+        st.pin_to(r.choice(["right", "bottom"]))
+    elif op == "float":
+        st.unpin()
+    elif op == "close":
+        st.close_pinned()
+    elif op == "tab":
+        tabs = st.pin_frame.tab_buttons()
+        if tabs and st.pin_frame.isVisible():
+            r.choice(tabs).click()
+    elif op == "share":
+        st.drag_share(None if r.random() < 0.2 else r.randint(-200, 4000))
+        st.bench_changed()
+    elif op == "split":
+        st.drag_split(0, r.uniform(-900, 900), 600)
+        st.bench_changed()
+    elif op == "verb":
+        w._stage_verb(r.choice(["Simulate", "Animate", "Terrain", "Layout", "Model", "Render"]))
+    elif op == "resize" and not w.isMaximized():
+        w.resize(r.choice([1366, 1599, 1600, 1920]), r.choice([768, 900, 1080]))
+    elif op == "map":  # the Terrain bench's map card: its modes (HEIGHT and FLOW stay off) and expand
+        card = getattr(w, "map_card", None)
+        if card is not None and card.isVisible():
+            if r.random() < 0.2:
+                card.expand_btn.click()
+            else:
+                card.set_mode(r.choice(["plan", "side", "height", "flow"]))
+
+
 def a_panels(r, w):
     """Rearrange panels the way a user drags them around: float, move, re-dock, tab, split, close, reopen."""
     d = r.choice(docks(w))
@@ -1758,7 +1884,7 @@ ACTIONS = [
     (a_pattern, 3),
     (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
     (a_pyro, 1), (a_mpm, 1), (a_water, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_sim_parts, 2), (a_edit_mode, 4), (a_rig_mode, 3),
-    (a_sculpt_mode, 3), (a_scene_map, 3),
+    (a_sculpt_mode, 3), (a_scene_map, 3), (a_benches, 3), (a_scene_dope, 2), (a_lens_trays, 2),
 ]  # fmt: skip
 ACTIONS.append((a_late_results, 2))  # issue 388's pattern (own line: the list above changes often)
 
@@ -1769,6 +1895,10 @@ def check_consistent(w):
 
     scene, graph = w.engine.scene, w.engine.scene.graph
     v = w.node_view
+    bw, st = getattr(w, "bench_window", None), getattr(w, "stage", None)
+    if bw is not None and st is not None:  # a panel lives in the bench's window or its drawer, never both
+        for n, body in bw.bodies.items():
+            assert st.drawers[n].body is None and body.window() is bw, f"{n} is in the window and its drawer"
     if v.asset_look is None:  # the editor shows one level of the graph (N3): compare with that level
         level = NETS.view(G.Graph(graph).describe(), graph, v.current_net) if NETS.nets(graph) else {
             "nodes": [{"id": k} for k in graph["nodes"]], "edges": graph["links"]}
@@ -1789,6 +1919,18 @@ def check_consistent(w):
     assert sorted(n for n in shown if n) == sorted(names), "outliner out of step with the scene"
     assert w.selected is None or w.selected in names, f"selection {w.selected!r} points at nothing"
     assert w.viewport.hidden <= set(names)
+    L = getattr(w, "sel_layer", None)  # bible v3 section 4: the edit box never covers its object
+    if L is not None and L.box.isVisible() and L.placement is not None and L.placement.side not in ("park", "user"):
+        from PySide6.QtCore import QRectF
+
+        from orrunfx.app.stage.selection import GAP, marked, target_rect
+
+        L.sync()
+        rects = [r for r in (L.rect_of(n) for n in L.names) if r is not None]
+        t = target_rect(rects)
+        if t is not None and L.placement.side not in ("park", "user"):
+            keep = marked(t).adjusted(-GAP + 1, -GAP + 1, GAP - 1, GAP - 1)
+            assert not QRectF(L.box.geometry()).intersects(keep), "edit box covers its object"
     for d in docks(w):  # every panel still belongs to the window, whatever was done to it
         owner = d.parent()
         while owner is not None and owner is not w:  # floating tab groups sit in a Qt group window

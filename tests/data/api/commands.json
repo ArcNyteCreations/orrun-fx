@@ -1,5 +1,5 @@
 {
- "api": "1.2",
+ "api": "1.3",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -1065,6 +1065,9 @@
    "node": "required"
   },
   "clear_node_cache": {},
+  "cloth_plan": {
+   "preview": "optional"
+  },
   "compare_images": {
    "after": "required",
    "before": "required",
@@ -1672,6 +1675,9 @@
   "get_object": {
    "name": "required"
   },
+  "get_object_props": {
+   "name": "required"
+  },
   "get_param": {
    "name": "required",
    "param": "required"
@@ -2229,6 +2235,9 @@
    "node": "required",
    "param": "required"
   },
+  "set_keyframes_many": {
+   "edits": "required"
+  },
   "set_network_box": {
    "box": "optional",
    "colour": "optional",
@@ -2250,6 +2259,10 @@
    "name": "required",
    "param": "required",
    "value": "required"
+  },
+  "set_object_props": {
+   "name": "required",
+   "values": "required"
   },
   "set_panel": {
    "garment": "required",
@@ -2413,9 +2426,6 @@
   },
   "voice_profiles": {
    "folder": "required"
-  },
-  "cloth_plan": {
-   "preview": "optional"
   }
  }
 }

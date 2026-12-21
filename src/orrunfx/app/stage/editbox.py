@@ -30,10 +30,10 @@ from .selection import (
     SelectionMarks,
     centre_third,
     crosses,
-    leader,
     marked,
     place_box,
     target_rect,
+    xray_leader,
 )
 
 BOX_W = 272  # the edit box's width: a label and three fields side by side, all at least 32 px tall
@@ -98,6 +98,16 @@ class ScrubField(QWidget):
     def text(self) -> str:
         d = 0 if self.spec.integer else max(0, min(int(self.spec.decimals), 3))
         return f"{self.value:.{d}f}"
+
+    def shown_text(self, advance, room: float) -> str:
+        """The value as it fits the field: fewer decimals before anything is cut (real-app shot, B9: three
+        position fields showed "|.250"). The full value is in the tooltip and the Lens."""
+        t = self.text()
+        d = 0 if self.spec.integer else max(0, min(int(self.spec.decimals), 3))
+        while advance(t) > room and d > 0:
+            d -= 1
+            t = f"{self.value:.{d}f}"
+        return t
 
     def fill(self) -> float | None:
         """How full the grey bar is (0..1) on the value's usual range, or None when it has no usual range."""
@@ -238,8 +248,9 @@ class ScrubField(QWidget):
             p.setPen(colour(str(TOKENS["text.value"])))
             p.setFont(self.font())
             # numbers sit right, in mono, so a column of them lines up (two-tone rows, v3 mockup)
-            p.drawText(r.adjusted(4, 0, -6, 0), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-                       self.text())
+            box = r.adjusted(4, 0, -6, 0)
+            p.drawText(box, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                       self.shown_text(p.fontMetrics().horizontalAdvance, box.width()))
         if self.hasFocus() or (self._edit is not None):  # focus: amber inside white, as on every control
             p.setPen(QPen(colour(str(TOKENS["focus.outline"])), 2))
             p.drawRect(r.adjusted(1, 1, -1, -1))
@@ -590,6 +601,11 @@ class StageSelection(QObject):
         f = getattr(self.viewport, "object_rect", None)
         return f(name) if f is not None else None
 
+    def ring_of(self, name: str) -> QPointF | None:
+        """The anchor ring's spot: the clicked surface point (or the pivot) as this frame shows it."""
+        f = getattr(self.viewport, "object_anchor", None)
+        return f(name) if f is not None else None
+
     def _dragged(self, pos: QPoint) -> None:
         if not self.names:
             return
@@ -603,7 +619,9 @@ class StageSelection(QObject):
         user = self.user_pos.get(",".join(self.names))
         if user is not None:
             r = QRect(user, self.box.size())
-            return Placement(r, "user", _near_side(QRectF(r), target))
+            keep = marked(target).adjusted(-GAP + 1, -GAP + 1, GAP - 1, GAP - 1) if target is not None else None
+            if keep is None or not QRectF(r).intersects(keep):  # where the user put it, until it would cover the object
+                return Placement(r, "user", _near_side(QRectF(r), target))
         return place_box(target, self.box.size(), free, blocked)
 
     def sync(self) -> None:
@@ -628,7 +646,9 @@ class StageSelection(QObject):
             if self.box.pos() != pl.rect.topLeft():
                 self.box.move(pl.rect.topLeft())
             self.box.show()
-            line = leader(self.box.anchor(), target, QRectF(self.box.geometry()))
+            ring = self.ring_of(self.names[0]) if len(self.names) == 1 else None
+            panels = [QRectF(r) for r in self.stage.slots().values()]
+            line = xray_leader(ring, target, QRectF(self.box.geometry()), self.box.anchor(), panels)
         else:
             self.placement = None
             self.box.hide()
@@ -639,7 +659,8 @@ class StageSelection(QObject):
             more = [self.box.geometry().adjusted(-8, -8, 8, 8)] if self.box.isVisible() else []
             pl = place_box(hover_rect, self.hover_box.size(), free, blocked + more, gap=HOVER_GAP, cover=2.0)
             # no room beside it, or it would sit on the leader: the brackets alone say what is under the mouse
-            if pl.side != "park" and (line is None or not crosses(line[0], line[1], QRectF(pl.rect))):
+            if pl.side != "park" and (line is None or not (crosses(line.ring, line.out, QRectF(pl.rect))
+                                                        or crosses(line.out, line.end, QRectF(pl.rect)))):
                 if self.hover_box.pos() != pl.rect.topLeft():
                     self.hover_box.move(pl.rect.topLeft())
                 self.hover_box.show()

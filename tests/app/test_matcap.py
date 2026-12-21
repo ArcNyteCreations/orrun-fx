@@ -113,33 +113,3 @@ def test_offscreen_preview_defaults_to_matcap(tmp_path):
         preview.render_scene(e, width=320, shading="wax")
 
 
-def test_gl_matcap_cavity_and_outline_change_the_picture(app):
-    pytest.importorskip("OpenGL")
-    from orrunfx.app.gl_viewport import GLViewport, gl_available
-    from orrunfx.scene.presets import destruction_gate
-
-    if not gl_available():
-        pytest.skip("no OpenGL 3.3 context on this platform")
-    vp = GLViewport()
-    vp.resize(360, 260)
-    vp.show()
-    vp.set_scene(destruction_gate())
-    vp.set_shading("solid")
-
-    def grab():
-        app.processEvents()
-        img = vp.grabFramebuffer().convertToFormat(vp.grabFramebuffer().Format.Format_RGB32)
-        return np.frombuffer(img.constBits(), np.uint8).reshape(img.height(), img.width(), 4)[..., :3].astype(int)
-
-    studio = grab()
-    vp.set_solid(light="matcap", matcap="Clay")
-    clay = grab()
-    vp.set_solid(cavity=True, outline=True)
-    fx = grab()
-    assert vp.ready and vp.error is None
-    assert np.abs(clay - studio).mean() > 1.0
-    if vp.solid_fx is None:
-        pytest.skip(f"no off-screen target for cavity: {getattr(vp, 'solid_fx_error', '')}")
-    assert np.abs(fx - clay).mean() > 0.2  # edges lit, outlines drawn
-    assert np.abs(fx - clay).mean() < 30  # ...but the same scene, still there
-    vp.close()

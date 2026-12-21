@@ -195,7 +195,7 @@ def load_meshes(folder: Path) -> list[tuple[np.ndarray, np.ndarray]] | None:
 
 
 SHELL_CELLS = 1.25  # an open mesh's shell half thickness, in cells of the bake: 0.75 and 1.0 showed dashes (both walls in one cell), 1.5 swells
-SHELL_VIEW_CELLS = 256  # outside a bake: cells across the prop, as the view's full bake (gl_field.VIEW_CELLS)
+SHELL_VIEW_CELLS = 256  # outside a bake: cells across the prop, as the view's full bake (field_store.VIEW_CELLS)
 
 
 def is_open(T: np.ndarray) -> bool:

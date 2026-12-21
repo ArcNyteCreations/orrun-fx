@@ -77,7 +77,7 @@ The MCP tools mirror the command API one-to-one. Initial set:
 One standalone desktop app, `orrunfx.app`, built on Qt 6 (PySide6). It is a client of the command API like any agent, so the UI can never do something an agent can't. The UI is a first-class goal, not an afterthought: see [UI_DESIGN.md](UI_DESIGN.md).
 
 - Own node editor on Qt's graphics scene, moving to GPU drawing for large graphs.
-- Viewport: Slang on Vulkan in a native child window of the Qt shell (`app/vk/`: SlangPy render pipelines for every view mode, the brick field traced directly, Lit, Rendered = Orrun Render's real-time path tracing). The Stage's glass and the Qt widgets over the view are drawn in the same frame (`vk/chrome.py`, `vk/glass.py`), view labels with GPU text (`vk/text.py`). No GPU: Mesa lavapipe runs the same code. The OpenGL viewport (`app/gl_viewport.py`) and the QPainter view (`app/viewport.py`) remain only as fallbacks until the Vulkan view ships everywhere (`ORRUNFX_VIEWPORT=vulkan|gl|software`). Notes: docs/handoff/notes/vulkan-viewport.md.
+- Viewport: Slang on Vulkan in a native child window of the Qt shell (`app/vk/`: SlangPy render pipelines for every view mode, the brick field traced directly, Lit, Rendered = Orrun Render's real-time path tracing). The Stage's glass and the Qt widgets over the view are drawn in the same frame (`vk/chrome.py`, `vk/glass.py`), view labels with GPU text (`vk/text.py`). No GPU: Mesa lavapipe runs the same code. The QPainter view (`app/viewport.py`) remains only as the last fallback (`ORRUNFX_VIEWPORT=vulkan|software`); the OpenGL viewport was removed 2026-12-21. Notes: docs/handoff/notes/vulkan-viewport.md.
 - OpenColorIO 2.5 with ACES so the viewport matches final renders.
 - Blender is not a front end. It stays a render and export target, and Blender code may be borrowed piece by piece under the GPL.
 - Gaffer (BSD-3) is a reference for node-graph and pipeline design, not a host.
@@ -99,7 +99,7 @@ instances move a view after it is made; the Field Views node). The solvers don't
 
 ## Language split
 
-Python for the graph, nodes, coupling, UI and MCP server; Warp kernels for all heavy GPU math; a small Rust core (`native/orrunfx-core`, [NATIVE_CORE.md](NATIVE_CORE.md)) for measured CPU hot loops and binary file readers, each with a numpy twin. Rust, not C++, for new native code; a C++ library that is needed (OpenVDB, OpenSubdiv) is wrapped inside that core. The Rust judging round (Dec 13, 2026) kept this split: no move of the UI, graph or commands to Rust.
+Python for the graph, nodes, coupling, UI and MCP server; Slang compute for rendering and the new sim kit, Warp kernels for the sims not yet moved (docs/plans/sims-off-warp, see repo-cleanup.md); a small Rust core (`native/orrunfx-core`, [NATIVE_CORE.md](NATIVE_CORE.md)) for measured CPU hot loops and binary file readers, each with a numpy twin. Rust, not C++, for new native code; a C++ library that is needed (OpenVDB, OpenSubdiv) is wrapped inside that core. The Rust judging round (Dec 13, 2026) kept this split: no move of the UI, graph or commands to Rust.
 
 
 ## Node graph in practice

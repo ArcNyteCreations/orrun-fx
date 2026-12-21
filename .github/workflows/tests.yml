@@ -143,7 +143,7 @@ jobs:
           want '^(src/orrunfx|tests)/(cloth|solvers|core|scene|coupling|agent|fields)/|^src/orrunfx/hair/(hull|cloth_contact|gate)\.py$|zozo|^packages/splatchar/src/splatchar/rig/' zozo
           want '^(src/orrunfx|tests)/(render|scene|look|hair|gas|core|coupling)/|blender' blender
           want '^native/|^\.github/workflows/tests\.yml$' native
-          want '^native/|^(src/orrunfx|tests)/(core|sculpt|unified)/|^tests/test_scene\.py$|^src/orrunfx/fields/|^src/orrunfx/app/(sculpt_|main_window\.py|geo_jobs\.py|gl_field\.py)|^tests/app/(test_sculpt_mode|sculpt_bench)\.py$' nativecore
+          want '^native/|^(src/orrunfx|tests)/(core|sculpt|unified)/|^tests/test_scene\.py$|^src/orrunfx/fields/|^src/orrunfx/app/(sculpt_|main_window\.py|geo_jobs\.py|field_store\.py)|^tests/app/(test_sculpt_mode|sculpt_bench)\.py$' nativecore
           grep -E '^(audio|zozo|blender|native|nativecore)=' "$GITHUB_OUTPUT" || true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Test impact map from main
@@ -403,7 +403,7 @@ jobs:
           uv venv --seed --python "${{ matrix.python }}" "$RUNNER_TEMP/py"
           echo "$RUNNER_TEMP/py/Scripts" >> "$GITHUB_PATH"
       - name: 7-Zip (PC runner)
-        # the software OpenGL test unpacks Mesa's .7z (BCJ2, which only 7-Zip reads); GitHub's image has 7-Zip,
+        # the component tests unpack Mesa (lavapipe)'s .7z (BCJ2, which only 7-Zip reads); GitHub's image has 7-Zip,
         # the PC may not. 7zr.exe is 7-Zip's own .7z-only program from its GitHub release, checked by hash
         if: needs.where.outputs.code == 'true' && (runner.environment == 'self-hosted')
         shell: bash

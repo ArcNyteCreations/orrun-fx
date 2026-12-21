@@ -448,7 +448,7 @@ class Raster:
     def field(self, live, *, base, pixel: float, mode: int = 0, line=(1.0, 1.0, 1.0), alpha: float = 1.0,
               edge_alpha: float = 0.35, grid_step: float = 1.0, state: State = OPAQUE, ortho_dir=None,
               look=None) -> None:
-        """Trace ``live`` (gl_field.LiveField) over its box: mode 0 Solid, 1 Wire, 2 X-ray, 3 Lit (HDR, the film
+        """Trace ``live`` (field_store.LiveField) over its box: mode 0 Solid, 1 Wire, 2 X-ray, 3 Lit (HDR, the film
         block's light), 4 depth only (``ortho_dir``: parallel rays, the shadow map). ``look`` (Lit): (roughness,
         mottle scale m, mottle amount, second colour[, snow (F0, micro depth m, glints per m^2, micro scale m),
         wrap rgb]) of the surface's own material; None: the film's roughness. Textures read through the store's rest

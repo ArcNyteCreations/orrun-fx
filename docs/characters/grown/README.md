@@ -1,5 +1,7 @@
 # Characters grown from anatomy
 
+> **SUPERSEDED 2026-12-20.** Grown bodies (traits to skeleton to tissue to skin) stopped. New direction: import a base mesh and wrap our rig; MHR only for skeleton and weights. Kept as history.
+
 Bodies grow from heritable traits: traits set the skeleton, tissue is built on the bones, and the skin is its own
 sliding layer (a brick store) fitted over that tissue. Posing turns the bones. The skin follows, slides and
 presses against itself. The MHR body mesh was temporary and is being replaced, phase by phase.

@@ -184,6 +184,24 @@ def remove_coupling(source: str, target: str) -> list[dict]:
     [group: scene; changes the scene (undoable)]
     """
 
+def set_object_props(name: str, values: dict) -> dict:
+    """
+    Set an object's small settings (scene/object_props.py: relations, sets, instancing, motion paths, delta
+    transform and locks, visibility and ray visibility, viewport display, custom properties under "custom").
+    A value equal to its default, or None, resets it; only changed values are stored. One undo step. Returns
+    get_object_props(name).
+
+    [group: scene; changes the scene (undoable)]
+    """
+
+def get_object_props(name: str) -> dict:
+    """
+    An object's small settings: {values: every setting (default where unchanged), changed: [keys],
+    trays: {tray: {section: [keys]}}}.
+
+    [group: scene; reads only]
+    """
+
 def describe_params(kind: str | None = None) -> dict:
     """
     Labels, units, hard limits and slider ranges of every parameter (or one kind's).
@@ -543,6 +561,15 @@ def set_keyframes(node: str, param: str, keys: list, component: str | None = Non
     """
     Replace all keyframes of one channel: keys is [[frame, value, interpolation], ...] (an empty list
     removes the animation). For moving many keys at once, like a curve editor drag.
+
+    [group: animation; changes the scene (undoable)]
+    """
+
+def set_keyframes_many(edits: list) -> dict:
+    """
+    Replace the keyframes of several channels as one undo step (the Dope Sheet moving, scaling or deleting
+    keys across nodes): edits is [{node, param, component (optional), keys: [[frame, value, interpolation],
+    ...]}, ...]. Returns {node: animation} for every node touched.
 
     [group: animation; changes the scene (undoable)]
     """

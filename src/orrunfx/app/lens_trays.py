@@ -1,0 +1,374 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The Lens's tabbed trays (bible v3 section 6, owner 2026-12-20 "trays with tabs to sort them").
+
+A column of tabs down the Lens's left edge, one per tray: the object's own data (its type's settings, Pose for a
+character, Live), then OBJECT, TRANSFORM, VISIBILITY, DISPLAY and CUSTOM from the property schema
+(scene/object_props.py), and NODES (the Graph chain that makes it). The filter field at the top (``/``) searches
+every tray: tabs without a match dim and the page jumps to the first tray that has one. The footer switches
+between All and Changed only, with the count of changed settings.
+
+On every schema value: a white bar when it differs from its default, and a right-click menu: Reset to default,
+Copy data path, Docs for this setting (F1 shows the same). Type settings keep their key diamonds and keyframe menu
+(main_window._anim_decor) and add "Add to edit box", which puts the field on the object's edit box (kept per kind).
+The widget only shows and asks; MainWindow sends set_object_props.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+from PySide6.QtCore import QSettings, Qt
+from PySide6.QtGui import QColor, QGuiApplication, QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDoubleSpinBox,
+    QFrame,
+    QSizePolicy,
+    QGridLayout,
+    QHBoxLayout,
+    QLabel,
+    QLineEdit,
+    QMenu,
+    QPushButton,
+    QSpinBox,
+    QStackedWidget,
+    QToolButton,
+    QToolTip,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..scene import object_props as OP
+from .widgets import PropPanel
+from .theme import TOKENS
+
+TRAY_ICONS = {"DATA": "object_data", "OBJECT": "properties", "TRANSFORM": "empty_axis", "VISIBILITY": "hide_off",
+              "DISPLAY": "shading_texture", "CUSTOM": "properties", "NODES": "nodetree"}
+TRAY_WORDS = {"DATA": "Data", "OBJECT": "Object", "TRANSFORM": "Transform", "VISIBILITY": "Visibility",
+              "DISPLAY": "Display", "CUSTOM": "Custom", "NODES": "Nodes"}
+
+
+def data_path(name: str, key: str) -> str:
+    return f'objects["{name}"].props.{key}'
+
+
+class PropRow(QWidget):
+    """One schema setting: changed bar, label, editor. ``on_set(key, value)``; None resets it."""
+
+    def __init__(self, p: OP.PropDef, value, changed: bool, name: str, on_set: Callable[[str, object], None]):
+        super().__init__()
+        self.p, self.name, self.on_set = p, name, on_set
+        self.changed = changed
+        self.setObjectName(f"lensProp_{p.key}")
+        self.setToolTip(f"{p.help or p.label}\nBlender: Object.{p.blender}")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(8)
+        self.bar = QFrame()
+        self.bar.setObjectName("lensChangedBar")
+        self.bar.setFixedWidth(2)
+        self.bar.setStyleSheet(f"background: {TOKENS['text.hi']};" if changed else "background: transparent;")
+        lay.addWidget(self.bar)
+        self.label = QLabel(p.label)
+        self.label.setMinimumWidth(88)
+        lay.addWidget(self.label)
+        self.editor = self._editor(value)
+        lay.addWidget(self.editor, 1)
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.customContextMenuRequested.connect(lambda pos: self.menu().exec(self.mapToGlobal(pos)))
+
+    def words(self) -> str:
+        return f"{self.p.label} {self.p.key} {self.p.section} {self.p.blender}".lower()
+
+    def _editor(self, v) -> QWidget:
+        p, k = self.p, self.p.kind
+        if k == "bool":
+            w = QCheckBox()
+            w.setChecked(bool(v))
+            w.toggled.connect(lambda on: self.on_set(p.key, on))
+            return w
+        if k == "int":
+            ib = QSpinBox()
+            ib.setRange(int(max(p.lo, -2**31)), int(min(p.hi, 2**31 - 1)))
+            ib.setValue(int(v))
+            ib.editingFinished.connect(lambda: self.on_set(p.key, ib.value()) if ib.value() != v else None)
+            return ib
+        if k == "float":
+            fb = QDoubleSpinBox()
+            fb.setRange(max(p.lo, -1e9), min(p.hi, 1e9))
+            fb.setValue(float(v))
+            fb.editingFinished.connect(lambda: self.on_set(p.key, fb.value()) if fb.value() != v else None)
+            return fb
+        if k in ("vec3", "bvec3"):
+            box = QWidget()
+            hl = QHBoxLayout(box)
+            hl.setContentsMargins(0, 0, 0, 0)
+            hl.setSpacing(4)
+            checks: list[QCheckBox] = []
+            spins: list[QDoubleSpinBox] = []
+            for i, axis in enumerate("XYZ"):
+                if k == "bvec3":
+                    cb = QCheckBox(axis)
+                    cb.setChecked(bool(v[i]))
+                    cb.toggled.connect(lambda _on: self.on_set(p.key, [x.isChecked() for x in checks]))
+                    checks.append(cb)
+                    hl.addWidget(cb)
+                else:
+                    sb = QDoubleSpinBox()
+                    sb.setRange(-1e6, 1e6)
+                    sb.setDecimals(3)
+                    sb.setValue(float(v[i]))
+                    sb.setAccessibleName(f"{p.label} {axis}")
+                    sb.editingFinished.connect(lambda: self.on_set(p.key, [x.value() for x in spins])
+                                               if [x.value() for x in spins] != list(v) else None)
+                    spins.append(sb)
+                    hl.addWidget(sb)
+            return box
+        if k == "enum":
+            cbx = QComboBox()
+            cbx.addItems([o.replace("_", " ").capitalize() for o in p.options])
+            cbx.setCurrentIndex(p.options.index(v))
+            cbx.currentIndexChanged.connect(lambda i: self.on_set(p.key, p.options[i]))
+            return cbx
+        if k == "colour":
+            col = QColor.fromRgbF(*v)
+            ce = QLineEdit(col.name(QColor.NameFormat.HexArgb))
+            ce.setToolTip("Object colour as #AARRGGBB")
+            ce.editingFinished.connect(lambda: self._colour(ce.text()))
+            return ce
+        te = QLineEdit(str(v))
+        te.setMaxLength(256)
+        te.editingFinished.connect(lambda: self.on_set(p.key, te.text()) if te.text() != v else None)
+        return te
+
+    def _colour(self, text: str) -> None:
+        c = QColor(text.strip())
+        if c.isValid():
+            self.on_set(self.p.key, [c.redF(), c.greenF(), c.blueF(), c.alphaF()])
+
+    def menu(self) -> QMenu:
+        m = QMenu(self)
+        m.addSection(self.p.label)
+        a = m.addAction("Reset to Default", lambda: self.on_set(self.p.key, None))
+        a.setEnabled(self.changed)
+        m.addAction("Copy Data Path", lambda: QGuiApplication.clipboard().setText(data_path(self.name, self.p.key)))
+        m.addAction("Docs for This Setting  (F1)", self.docs)
+        return m
+
+    def docs(self) -> None:
+        QToolTip.showText(self.mapToGlobal(self.rect().center()), self.toolTip(), self)
+
+    def keyPressEvent(self, e) -> None:
+        if e.key() == Qt.Key.Key_F1:
+            self.docs()
+        else:
+            super().keyPressEvent(e)
+
+
+class LensTrays(QWidget):
+    """The tab column and the tray pages. Built fresh for each object the Lens shows (MainWindow._fill_params)."""
+
+    def __init__(self, name: str, kind: str, info: dict, on_set: Callable[[dict], None], state: dict):
+        super().__init__()
+        self.setObjectName("lensTrays")
+        self.name, self.kind, self.state = name, kind, state
+        self.on_set = on_set
+        self.rows: dict[str, list[PropRow]] = {}  # tray -> its rows (filter and Changed only act on them)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(4)
+        self.filter = QLineEdit()
+        self.filter.setObjectName("lensFilter")
+        self.filter.setPlaceholderText("Filter settings  ( / )")
+        self.filter.setClearButtonEnabled(True)
+        outer.addWidget(self.filter)
+        mid = QHBoxLayout()
+        mid.setSpacing(4)
+        self.tab_col = QVBoxLayout()
+        self.tab_col.setSpacing(2)
+        mid.addLayout(self.tab_col)
+        self.pages = QStackedWidget()
+        # the card is as wide as the side allows: a wide tray (three spin boxes in a row) squeezes its fields
+        # instead of running past the card's edge (real-app shot, B9: values were cut off on the right)
+        self.pages.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        mid.addWidget(self.pages, 1)
+        outer.addLayout(mid, 1)
+        foot = QHBoxLayout()
+        self.changed_btn = QToolButton()
+        self.changed_btn.setObjectName("lensChangedOnly")
+        self.changed_btn.setCheckable(True)
+        self.changed_btn.setText("Changed only")
+        self.changed_btn.setToolTip("Show only settings changed from their defaults")
+        self.count = QLabel("")
+        self.count.setObjectName("lensChangedCount")
+        foot.addWidget(self.changed_btn)
+        foot.addStretch(1)
+        foot.addWidget(self.count)
+        outer.addLayout(foot)
+        self.tabs: dict[str, QToolButton] = {}
+        self.data_page = self._page("DATA")
+        self.data_layout = self._lay(self.data_page)
+        values, changed = info["values"], set(info["changed"])
+        self.n_changed = len(changed)
+        for tray in OP.trays(kind):
+            page = self._page(tray.key)
+            lay = self._lay(page)
+            self.rows[tray.key] = []
+            for section, props in tray.sections.items():
+                panel = PropPanel(section)
+                for p in props:
+                    row = PropRow(p, values[p.key], p.key in changed, name, lambda k, v: self.on_set({k: v}))
+                    panel.body_layout.addWidget(row)
+                    self.rows[tray.key].append(row)
+                lay.addWidget(panel)
+            if tray.key == "CUSTOM":
+                self._custom(lay, values.get(OP.CUSTOM_KEY) or {})
+            lay.addStretch(1)
+        self.nodes_page = self._page("NODES")
+        self.filter.setText(state.get("filter", ""))
+        self.filter.textChanged.connect(self._filtered)
+        self.changed_btn.setChecked(bool(state.get("changed_only")))
+        self.changed_btn.toggled.connect(self._filtered)
+        self.count.setText(f"{self.n_changed} changed" if self.n_changed else "All defaults")
+        self.show_tray(state.get("tray", "DATA") if state.get("tray") in self.tabs else "DATA")
+        self._filtered()
+        sc = QShortcut(QKeySequence("/"), self, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        sc.activated.connect(lambda: (self.filter.setFocus(), self.filter.selectAll()))
+
+    @staticmethod
+    def _lay(page: QWidget) -> QVBoxLayout:
+        lay = page.layout()
+        assert isinstance(lay, QVBoxLayout)
+        return lay
+
+    def _page(self, key: str) -> QWidget:
+        page = QWidget()
+        page.setObjectName(f"lensTray_{key}")
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(8)
+        self.pages.addWidget(page)
+        from .widgets import icon_button
+
+        b = icon_button(TRAY_ICONS.get(key, "properties"), TRAY_WORDS.get(key, key.title()), checkable=True,
+                        object_name="lensTab")
+        b.setProperty("tray", key)
+        b.clicked.connect(lambda _=False, k=key: self.show_tray(k))
+        self.tab_col.addWidget(b)
+        self.tabs[key] = b
+        if key == "NODES":
+            self.tab_col.addStretch(1)
+        return page
+
+    def _custom(self, lay, custom: dict) -> None:
+        """Custom properties: one row each (number or text) with a remove button, and an Add row."""
+        panel = PropPanel("Custom properties")
+        grid = QGridLayout()
+        for i, (k, v) in enumerate(sorted(custom.items())):
+            grid.addWidget(QLabel(k), i, 0)
+            e = QLineEdit(str(v))
+            e.setObjectName("lensCustomValue")
+            e.editingFinished.connect(lambda k=k, e=e: self.on_set({OP.CUSTOM_KEY: {k: _num_or_text(e.text())}}))
+            grid.addWidget(e, i, 1)
+            x = QPushButton("×")
+            x.setObjectName("lensCustomRemove")
+            x.setToolTip(f"Remove {k}")
+            x.clicked.connect(lambda _=False, k=k: self.on_set({OP.CUSTOM_KEY: {k: None}}))
+            grid.addWidget(x, i, 2)
+        panel.body_layout.addLayout(grid)
+        add = QHBoxLayout()
+        self.custom_name = QLineEdit()
+        self.custom_name.setObjectName("lensCustomName")
+        self.custom_name.setPlaceholderText("name")
+        self.custom_value = QLineEdit()
+        self.custom_value.setObjectName("lensCustomNew")
+        self.custom_value.setPlaceholderText("value")
+        b = QPushButton("Add")
+        b.setObjectName("lensCustomAdd")
+        b.clicked.connect(self._add_custom)
+        for w in (self.custom_name, self.custom_value, b):
+            add.addWidget(w)
+        panel.body_layout.addLayout(add)
+        lay.addWidget(panel)
+
+    def _add_custom(self) -> None:
+        n = self.custom_name.text().strip()
+        if n:
+            self.on_set({OP.CUSTOM_KEY: {n: _num_or_text(self.custom_value.text())}})
+
+    def show_tray(self, key: str) -> None:
+        self.state["tray"] = key
+        page = self.pages.findChild(QWidget, f"lensTray_{key}")
+        if page is not None:
+            self.pages.setCurrentWidget(page)
+        for k, b in self.tabs.items():
+            b.setChecked(k == key)
+
+    def all_rows(self) -> list[PropRow]:
+        return [r for rows in self.rows.values() for r in rows]
+
+    def _filtered(self, *_a) -> None:
+        text = self.filter.text().strip().lower()
+        self.state["filter"] = self.filter.text()
+        only = self.changed_btn.isChecked()
+        self.state["changed_only"] = only
+        hits: dict[str, int] = {}
+        for tray, rows in self.rows.items():
+            n = 0
+            for r in rows:
+                show = (not text or text in r.words()) and (not only or r.changed)
+                r.setVisible(show)
+                n += show
+            hits[tray] = n
+            page = self.pages.findChild(QWidget, f"lensTray_{tray}")
+            for panel in page.findChildren(PropPanel) if page is not None else []:
+                inner = [w for w in panel.findChildren(PropRow)]
+                if inner:
+                    panel.setVisible(any(not w.isHidden() for w in inner))
+        for k, b in self.tabs.items():
+            b.setEnabled(not (text or only) or hits.get(k, 1) > 0 or k == "DATA")
+        if (text or only) and hits.get(self.state.get("tray"), 0) == 0:
+            first = next((k for k in self.rows if hits.get(k)), None)
+            if first:
+                self.show_tray(first)
+
+    def trays_of(self, key: str) -> str | None:
+        """Which tray holds a setting (the coverage test walks this)."""
+        return next((t for t, rows in self.rows.items() if any(r.p.key == key for r in rows)), None)
+
+
+def _num_or_text(s: str):
+    s = s.strip()
+    try:
+        f = float(s)
+    except ValueError:
+        return s
+    if f != f or f in (float("inf"), float("-inf")):  # "nan", "inf": text, never a number the file can't hold
+        return s
+    return int(f) if f.is_integer() and "." not in s else f
+
+
+_EDIT_BOX_MEMORY: dict[str, list[str]] = {}  # a window with no preferences (tests, a scripted window)
+
+
+def edit_box_extra(kind: str, settings: QSettings | None = None) -> list[str]:
+    """Settings the user added to this kind's edit box (right-click "Add to Edit Box"), kept in the window's
+    preferences (``settings``); with none, for this session only."""
+    if settings is None:
+        return list(_EDIT_BOX_MEMORY.get(kind, []))
+    v = settings.value(f"stage/editbox/{kind}", [])
+    return [str(x) for x in (v if isinstance(v, list) else [v] if v else [])]
+
+
+def add_to_edit_box(kind: str, key: str, settings: QSettings | None = None) -> None:
+    keys = edit_box_extra(kind, settings)
+    if key in keys:
+        return
+    if settings is None:
+        _EDIT_BOX_MEMORY[kind] = keys + [key]
+    else:
+        settings.setValue(f"stage/editbox/{kind}", keys + [key])
+
+
+__all__ = ["LensTrays", "PropRow", "add_to_edit_box", "data_path", "edit_box_extra"]

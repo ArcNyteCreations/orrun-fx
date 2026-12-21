@@ -1,0 +1,266 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Every object's small settings (bible v3 section 6, plan B6): the property schema the Lens draws its trays from.
+
+Blender keeps dozens of per-object settings (relations, collections, instancing, motion paths, visibility and ray
+visibility, viewport display, delta transforms, locks, custom properties). Orrun FX gives each a home, fitted to our
+UI rather than copied (owner 2026-12-20): one schema, grouped in TRAYS that the Lens shows as tabs, so nothing is
+hand-built and nothing is left without a home. ``blender`` names the RNA property each one answers, which keeps
+docs/BLENDER_OBJECT_PROPS.md (the inventory diff) honest.
+
+Storage: ``graph["props"][object name] = {key: value}``, only values that differ from the default (absent = the
+default), so scenes saved before format 17 load unchanged and a scene that changes nothing stores nothing. Custom
+properties live under the ``custom`` key as {name: number | text}. The settings are kept and round-trip; which
+part of the app acts on each is listed in ``effect`` (several wait for their subsystem: the renderer's ray
+visibility, the viewport's display overrides).
+"""
+
+from __future__ import annotations
+
+import math
+
+from dataclasses import dataclass, field
+
+TRAYS = ("OBJECT", "TRANSFORM", "VISIBILITY", "DISPLAY", "CUSTOM")  # the common trays, in tab order
+TRAY_TITLES = {"OBJECT": "Object", "TRANSFORM": "Transform", "VISIBILITY": "Visibility", "DISPLAY": "Viewport display",
+               "CUSTOM": "Custom properties"}
+ROTATION_MODES = ("XYZ", "XZY", "YXZ", "YZX", "ZXY", "ZYX", "QUATERNION", "AXIS_ANGLE")
+
+
+class PropError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class PropDef:
+    key: str
+    label: str
+    tray: str
+    section: str
+    kind: str  # bool | int | float | vec3 | bvec3 | enum | text | colour
+    default: object
+    blender: str  # the Blender RNA property it answers (Object.<name>), for the inventory diff
+    help: str = ""
+    lo: float = -1e9
+    hi: float = 1e9
+    unit: str = ""
+    options: tuple = ()
+    effect: str = "stored"  # what acts on it: today every setting is stored and saved; the note names its future reader
+
+    def check(self, v):
+        """The value in its stored form, or PropError."""
+        k = self.kind
+        try:
+            if k == "bool":
+                if not isinstance(v, bool):
+                    raise TypeError
+                return v
+            if k == "int":
+                if isinstance(v, bool) or int(v) != v:
+                    raise TypeError
+                v = int(v)
+            elif k == "float":
+                if isinstance(v, bool):
+                    raise TypeError
+                v = float(v)
+                if not math.isfinite(v):
+                    raise PropError(f"{self.key}: must be a finite number")
+            elif k in ("vec3", "colour"):
+                n = 3 if k == "vec3" else 4
+                v = [float(x) for x in v]
+                if len(v) != n or any(isinstance(x, bool) for x in v):
+                    raise TypeError
+                if not all(math.isfinite(x) for x in v):
+                    raise PropError(f"{self.key}: must be finite numbers")
+                if k == "colour" and any(not 0.0 <= x <= 1.0 for x in v):
+                    raise PropError(f"{self.key}: colour channels are 0..1")
+                return v
+            elif k == "bvec3":
+                v = [bool(x) for x in v] if all(isinstance(x, bool) for x in v) else None
+                if v is None or len(v) != 3:
+                    raise TypeError
+                return v
+            elif k == "enum":
+                if v not in self.options:
+                    raise PropError(f"{self.key} must be one of {self.options}; got {v!r}")
+                return v
+            elif k == "text":
+                if not isinstance(v, str) or len(v) > 256:
+                    raise TypeError
+                return v
+        except (TypeError, ValueError) as e:
+            if isinstance(e, PropError):
+                raise
+            raise PropError(f"{self.key}: not a {k} value: {v!r}") from None
+        if not self.lo <= v <= self.hi:
+            raise PropError(f"{self.key} must be within {self.lo:g}..{self.hi:g}; got {v!r}")
+        return v
+
+
+def _p(key, label, tray, section, kind, default, blender, **kw) -> PropDef:
+    return PropDef(key, label, tray, section, kind, default, blender, **kw)
+
+
+COMMON: tuple[PropDef, ...] = (
+    # OBJECT: relations, sets, instancing, motion paths
+    _p("parent", "Parent", "OBJECT", "Relations", "text", "", "parent", help="The object this one moves with"),
+    _p("parent_type", "Parent type", "OBJECT", "Relations", "enum", "OBJECT", "parent_type",
+       options=("OBJECT", "BONE", "VERTEX")),
+    _p("pass_index", "Pass index", "OBJECT", "Relations", "int", 0, "pass_index", lo=0, hi=32767,
+       help="A number for compositing masks (object index pass)"),
+    _p("sets", "Sets", "OBJECT", "Layers / sets", "text", "", "users_collection",
+       help="Comma-separated sets this object belongs to (Blender's collections)"),
+    _p("layer", "Layer", "OBJECT", "Layers / sets", "text", "", "users_collection",
+       help="The composition layer that holds this object's opinions"),
+    _p("instancing", "Instancing", "OBJECT", "Instancing", "enum", "NONE", "instance_type",
+       options=("NONE", "POINTS", "BRICKS", "COLLECTION"),
+       help="Copies of other objects on this one's points or field bricks"),
+    _p("instance_collection", "Instance set", "OBJECT", "Instancing", "text", "", "instance_collection"),
+    _p("instance_scale", "Scale by face", "OBJECT", "Instancing", "bool", False, "use_instance_faces_scale"),
+    _p("motion_path", "Show motion path", "OBJECT", "Motion paths", "bool", False, "motion_path",
+       effect="stored; the viewport will read it"),
+    _p("motion_path_range", "Range", "OBJECT", "Motion paths", "enum", "SCENE", "animation_visualization.motion_path.range",
+       options=("SCENE", "KEYS", "MANUAL")),
+    _p("motion_path_start", "Start", "OBJECT", "Motion paths", "int", 1, "animation_visualization.motion_path.frame_start",
+       lo=-1048574, hi=1048574),
+    _p("motion_path_end", "End", "OBJECT", "Motion paths", "int", 250, "animation_visualization.motion_path.frame_end",
+       lo=-1048574, hi=1048574),
+    _p("motion_path_step", "Step", "OBJECT", "Motion paths", "int", 1, "animation_visualization.motion_path.frame_step",
+       lo=1, hi=100),
+    # TRANSFORM: rotation mode, delta transforms, locks (the type's own position etc. stay in its data tray)
+    _p("rotation_mode", "Rotation mode", "TRANSFORM", "Transform", "enum", "XYZ", "rotation_mode",
+       options=ROTATION_MODES),
+    _p("delta_location", "Delta location", "TRANSFORM", "Delta transform", "vec3", [0.0, 0.0, 0.0], "delta_location",
+       unit="m"),
+    _p("delta_rotation", "Delta rotation", "TRANSFORM", "Delta transform", "vec3", [0.0, 0.0, 0.0],
+       "delta_rotation_euler", unit="°"),
+    _p("delta_scale", "Delta scale", "TRANSFORM", "Delta transform", "vec3", [1.0, 1.0, 1.0], "delta_scale"),
+    _p("lock_location", "Lock location", "TRANSFORM", "Locks", "bvec3", [False, False, False], "lock_location"),
+    _p("lock_rotation", "Lock rotation", "TRANSFORM", "Locks", "bvec3", [False, False, False], "lock_rotation"),
+    _p("lock_scale", "Lock scale", "TRANSFORM", "Locks", "bvec3", [False, False, False], "lock_scale"),
+    # VISIBILITY: the chips (viewport, render, selectable) and ray visibility
+    _p("show_viewport", "In viewport", "VISIBILITY", "Show in", "bool", True, "hide_viewport", effect="stored; the viewport will read it"),
+    _p("show_render", "In renders", "VISIBILITY", "Show in", "bool", True, "hide_render", effect="stored; the renderer will read it"),
+    _p("selectable", "Selectable", "VISIBILITY", "Show in", "bool", True, "hide_select"),
+    _p("ray_camera", "Camera", "VISIBILITY", "Ray visibility", "bool", True, "visible_camera", effect="stored; the renderer will read it"),
+    _p("ray_diffuse", "Diffuse", "VISIBILITY", "Ray visibility", "bool", True, "visible_diffuse", effect="stored; the renderer will read it"),
+    _p("ray_glossy", "Glossy", "VISIBILITY", "Ray visibility", "bool", True, "visible_glossy", effect="stored; the renderer will read it"),
+    _p("ray_transmission", "Transmission", "VISIBILITY", "Ray visibility", "bool", True, "visible_transmission",
+       effect="stored; the renderer will read it"),
+    _p("ray_volume", "Volume scatter", "VISIBILITY", "Ray visibility", "bool", True, "visible_volume_scatter",
+       effect="stored; the renderer will read it"),
+    _p("ray_shadow", "Shadow", "VISIBILITY", "Ray visibility", "bool", True, "visible_shadow", effect="stored; the renderer will read it"),
+    _p("holdout", "Holdout", "VISIBILITY", "Mask", "bool", False, "is_holdout", effect="stored; the renderer will read it"),
+    _p("shadow_catcher", "Shadow catcher", "VISIBILITY", "Mask", "bool", False, "is_shadow_catcher", effect="stored; the renderer will read it"),
+    # DISPLAY: viewport display
+    _p("show_name", "Name", "DISPLAY", "Show", "bool", False, "show_name", effect="stored; the viewport will read it"),
+    _p("show_axes", "Axes", "DISPLAY", "Show", "bool", False, "show_axis", effect="stored; the viewport will read it"),
+    _p("show_wire", "Wireframe", "DISPLAY", "Show", "bool", False, "show_wire", effect="stored; the viewport will read it"),
+    _p("show_bounds", "Bounds", "DISPLAY", "Show", "bool", False, "show_bounds", effect="stored; the viewport will read it"),
+    _p("show_in_front", "In front", "DISPLAY", "Show", "bool", False, "show_in_front", effect="stored; the viewport will read it"),
+    _p("display_as", "Display as", "DISPLAY", "Look", "enum", "TEXTURED", "display_type",
+       options=("TEXTURED", "SOLID", "WIRE", "BOUNDS"), effect="stored; the viewport will read it"),
+    _p("bounds_type", "Bounds shape", "DISPLAY", "Look", "enum", "BOX", "display_bounds_type",
+       options=("BOX", "SPHERE", "CYLINDER", "CONE", "CAPSULE")),
+    _p("colour", "Object colour", "DISPLAY", "Look", "colour", [1.0, 1.0, 1.0, 1.0], "color", effect="stored; the viewport will read it"),
+)
+CUSTOM_KEY = "custom"  # custom properties: {name: number | text}
+COMMON_BY_KEY = {p.key: p for p in COMMON}
+
+
+def props_for(kind: str) -> tuple[PropDef, ...]:
+    """Every common setting an object of this kind has (all kinds share them; a kind may add its own later)."""
+    del kind
+    return COMMON
+
+
+def defaults(kind: str) -> dict:
+    return {p.key: (list(p.default) if isinstance(p.default, list) else p.default) for p in props_for(kind)}
+
+
+def stored(graph: dict, name: str) -> dict:
+    return dict((graph.get("props") or {}).get(name) or {})
+
+
+def resolved(graph: dict, name: str, kind: str) -> dict:
+    """Every setting's value (stored, else its default) and the custom properties."""
+    out = defaults(kind)
+    s = stored(graph, name)
+    out.update({k: v for k, v in s.items() if k in out})
+    out[CUSTOM_KEY] = dict(s.get(CUSTOM_KEY) or {})
+    return out
+
+
+def changed(graph: dict, name: str) -> list[str]:
+    s = stored(graph, name)
+    return sorted(k for k in s if k != CUSTOM_KEY) + ([CUSTOM_KEY] if s.get(CUSTOM_KEY) else [])
+
+
+def apply(graph: dict, name: str, kind: str, values: dict) -> dict:
+    """Set settings on ``graph`` in place (checked; a value equal to its default is dropped, None resets it);
+    returns the object's stored settings."""
+    by_key = {p.key: p for p in props_for(kind)}
+    cur = stored(graph, name)
+    for k, v in values.items():
+        if k == CUSTOM_KEY:
+            if v is None:
+                cur.pop(CUSTOM_KEY, None)
+                continue
+            if not isinstance(v, dict):
+                raise PropError("custom properties are a {name: number or text} map")
+            custom = dict(cur.get(CUSTOM_KEY) or {})
+            for cn, cv in v.items():
+                if not isinstance(cn, str) or not cn or len(cn) > 64:
+                    raise PropError(f"custom property names are text up to 64 characters; got {cn!r}")
+                if cv is None:
+                    custom.pop(cn, None)
+                elif isinstance(cv, bool) or not isinstance(cv, (int, float, str)) \
+                        or (isinstance(cv, float) and not math.isfinite(cv)):
+                    raise PropError(f"custom property {cn!r} must be a finite number or text")
+                else:
+                    custom[cn] = cv
+            if custom:
+                cur[CUSTOM_KEY] = custom
+            else:
+                cur.pop(CUSTOM_KEY, None)
+            continue
+        p = by_key.get(k)
+        if p is None:
+            raise PropError(f"{name!r} has no setting {k!r}; valid: {sorted(by_key)} or {CUSTOM_KEY!r}")
+        if v is None:
+            cur.pop(k, None)
+            continue
+        v = p.check(v)
+        if v == p.default:
+            cur.pop(k, None)
+        else:
+            cur[k] = v
+    props = dict(graph.get("props") or {})
+    if cur:
+        props[name] = cur
+    else:
+        props.pop(name, None)
+    if props:
+        graph["props"] = props
+    else:
+        graph.pop("props", None)
+    return cur
+
+
+@dataclass
+class Tray:
+    """One tab of the Lens: its sections, each a list of settings."""
+
+    key: str
+    title: str
+    sections: dict[str, list[PropDef]] = field(default_factory=dict)
+
+
+def trays(kind: str) -> list[Tray]:
+    out: dict[str, Tray] = {t: Tray(t, TRAY_TITLES[t]) for t in TRAYS}
+    for p in props_for(kind):
+        out[p.tray].sections.setdefault(p.section, []).append(p)
+    return list(out.values())
+
+
+__all__ = ["COMMON", "CUSTOM_KEY", "PropDef", "PropError", "TRAYS", "Tray", "apply", "changed", "defaults",
+           "props_for", "resolved", "stored", "trays"]

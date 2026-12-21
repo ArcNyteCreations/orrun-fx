@@ -136,7 +136,7 @@ def main(out: Path) -> int:
     rep["lit"]["glass_warm_ms"] = _r(vp.bench_glass())
     shot("lit-tank")
     # Rendered: a field (brick store) path traced in real time
-    from orrunfx.app import gl_field as GF
+    from orrunfx.app import field_store as GF
     from orrunfx.core.commands import Engine
 
     e = Engine()

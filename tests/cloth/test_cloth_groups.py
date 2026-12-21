@@ -92,7 +92,7 @@ def test_old_scene_keeps_the_scene_wide_setting_exactly():
 def test_format16_file_migrates_with_groups_off_and_new_scene_has_them_on():
     path = Path(__file__).parent.parent / "data" / "scenes" / "format16-cloth-scene-wide.orrun"
     new, done = F.migrate(json.loads(path.read_text()))
-    assert new["settings"]["cloth_groups"] is False and len(done) == 1
+    assert new["settings"]["cloth_groups"] is False and len(done) == F.FORMAT_VERSION - 16
     assert Scene().settings.cloth_groups is True
     assert sorted(F.MIGRATIONS) == list(range(F.FORMAT_VERSION))
 
