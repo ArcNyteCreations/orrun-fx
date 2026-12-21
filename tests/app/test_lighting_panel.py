@@ -66,6 +66,26 @@ def test_light_verb_preset_lamps_and_undo(app, window):
     p.lamp_boxes["power"].setValue(123.0)
     wait(app, lambda: abs(next(x for x in w.engine.get_lighting()["lights"] if x["name"] == new)["power"] - 123) < 1e-6)
     assert w.viewport.render_look() is not look
+    # the lamp on the stage: its handle moves it, its aim dot turns it (one set_light on release)
+    w._refresh_handles()
+    g = w.viewport.handles[0]
+    assert getattr(g, "light", False) and g.node == new
+    pos0 = next(x for x in w.engine.get_lighting()["lights"] if x["name"] == new)["position"]
+    w._on_handle(g, "x", {"by": [0.5, 0.0, 0.0]}, False)  # preview: only the drawing moves
+    assert next(x for x in w.engine.get_lighting()["lights"] if x["name"] == new)["position"] == pos0
+    w._on_handle(g, "x", {"by": [0.5, 0.0, 0.0]}, True)
+    wait(app, lambda: abs(next(x for x in w.engine.get_lighting()["lights"]
+                               if x["name"] == new)["position"][0] - (pos0[0] + 0.5)) < 1e-6)
+    wait(app, lambda: abs(w.viewport.handles[0].desc["origin"][0] - (pos0[0] + 0.5)) < 1e-6)  # the handle follows
+    g = w.viewport.handles[0]
+    target = [0.0, 0.0, 0.0]
+    w._on_handle(g, "aim", {"to": target}, True)
+    def aimed():
+        li = next(x for x in w.engine.get_lighting()["lights"] if x["name"] == new)
+        v = [t - q for t, q in zip(target, li["position"])]
+        n = sum(c * c for c in v) ** 0.5
+        return sum(a * b / n for a, b in zip(v, li["direction"])) > 0.999
+    wait(app, aimed)
     # exposure and the world
     p.exposure.setValue(1.5)
     wait(app, lambda: abs(w.engine.get_lighting()["exposure"] - 1.5) < 1e-6,

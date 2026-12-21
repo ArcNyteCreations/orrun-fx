@@ -233,8 +233,13 @@ class LightingPanel(QWidget):
         return None
 
     def _pick_lamp(self, item, _prev=None) -> None:
+        if self._loading:  # reload refills the list: the pick stays (reload restores the row)
+            return
         self.light_name = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
         self._show_lamp()
+        refresh = getattr(self.win, "_refresh_handles", None)
+        if callable(refresh):  # the picked lamp gets the stage's handle
+            refresh()
 
     def _show_lamp(self) -> None:
         li = self._lamp()
