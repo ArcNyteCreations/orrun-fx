@@ -21,6 +21,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 FRAMES = int(os.environ.get("FRAMES", "48"))
+SNAP = 6  # frames between the snapshots the distance to ZOZO is averaged over
 CASE_LIMIT = float(os.environ.get("CASE_LIMIT", "900"))  # seconds per case and backend, build included
 DEVICE = os.environ.get("DEVICE", "cuda:0")
 OUT = Path("slang-out")
@@ -125,27 +126,34 @@ def penetrations(sim, x: np.ndarray) -> int:
     return n
 
 
-def run(case: str, backend: str) -> dict:
+def run(case: str, backend: str, nudge: float = 0.0) -> dict:
+    """``nudge`` moves every panel that far in x first: ZOZO against a nudged ZOZO is the chaos floor (a swinging
+    garment amplifies a 0.1 mm start difference to about a centimetre), the scale for the other solvers' distance."""
     from orrunfx.core.simulation import Simulation
 
     s = CASES[case]()
     for g in s.garments:
         g.pin = backend
+        for pn in g.panels:
+            pn.position = (pn.position[0] + nudge, *pn.position[1:])
     t0 = time.time()
     sim = Simulation(s)
     build = time.time() - t0
     c = sim.solvers["cloth"]
+    names = [g.name for g in s.garments]
+    snaps = []  # positions every SNAP frames from frame 12 (after the sewing settles)
     times = []
     for f in range(FRAMES):
         t = time.time()
         sim.step(1)
         times.append(time.time() - t)
+        if f + 1 >= 12 and (f + 1) % SNAP == 0:
+            snaps.append(np.concatenate([c.positions(n) for n in names]))
         if f % 8 == 0 or f == FRAMES - 1:
             print(f"  {case} {backend}: frame {f + 1}/{FRAMES} {1000 * times[-1]:.0f} ms", flush=True)
         if time.time() - t0 > CASE_LIMIT:  # a backend that slow (or stuck on a lost device) is cut, not waited on
             print(f"  {case} {backend}: cut after {f + 1} frames ({CASE_LIMIT:.0f} s limit)", flush=True)
             break
-    names = [g.name for g in s.garments]
     x = np.concatenate([c.positions(n) for n in names])
     offs = np.cumsum([0] + [len(c.positions(n)) for n in names])
     tris = np.concatenate([np.asarray(c.triangles(n)) + offs[i] for i, n in enumerate(names)])
@@ -153,7 +161,7 @@ def run(case: str, backend: str) -> dict:
            "build_s": round(build, 2), "frames": len(times),
            "ms_per_frame": round(1000 * float(np.median(times[1:] or times)), 1),
            "penetrations": penetrations(sim, x), "crossings": crossings(x, tris), "nan": int(np.isnan(x).sum()),
-           "x": x}
+           "x": x, "snaps": snaps}
     sim.close() if hasattr(sim, "close") else None
     return out
 
@@ -189,13 +197,24 @@ def main() -> int:
             except Exception as exc:  # noqa: BLE001 - report and go on with the next
                 res[b] = {"case": case, "backend": b, "error": f"{type(exc).__name__}: {exc}"}
             r = res[b]
-            print(case, b, {k: v for k, v in r.items() if k != "x"}, flush=True)
-        ref = res.get("zozo", {}).get("x")
+            print(case, b, {k: v for k, v in r.items() if k not in ("x", "snaps")}, flush=True)
+        if "zozo" in res and "snaps" in res["zozo"]:
+            try:
+                res["zozo_nudged"] = run(case, "zozo", nudge=1e-4)
+                res["zozo_nudged"]["backend"] = "zozo_nudged"
+            except Exception as exc:  # noqa: BLE001
+                print(case, "zozo_nudged", exc, flush=True)
+        ref = res.get("zozo", {}).get("snaps")
         for b, r in res.items():
             if "x" in r:
-                if ref is not None and len(ref) == len(r["x"]):
-                    r["mean_mm_vs_zozo"] = round(1000 * float(np.linalg.norm(r["x"] - ref, axis=1).mean()), 2)
+                k = min(len(r["snaps"]), len(ref)) if ref is not None else 0
+                if k and len(ref[0]) == len(r["snaps"][0]):
+                    # mean distance over the snapshots, not one frame: a swinging hem's phase at one frame is chaos
+                    d = [np.linalg.norm(r["snaps"][i] - ref[i], axis=1).mean() for i in range(k)]
+                    r["mean_mm_vs_zozo"] = round(1000 * float(np.mean(d)), 2)
+                    r["end_mm_vs_zozo"] = round(1000 * float(d[-1]), 2)
                 r.pop("x")
+                r.pop("snaps")
             rows.append(r)
     sp = {r["case"]: {} for r in rows}
     for r in rows:
