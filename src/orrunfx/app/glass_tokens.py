@@ -51,6 +51,19 @@ FONT_LABEL = "font.label"  # token names of the two families (Rajdhani labels, J
 FONT_VALUE = "font.readout"
 CARET_BLINK = False  # the caret never blinks (owner: no idle motion)
 
+# --- obsidian (bible v3 section 3, owner 2026-12-20: black volcanic glass, not a blue-grey gradient) ---------------
+# the dark appearance only; the Light appearance keeps its pale frost. Same numbers in the Qt painter (stage.glass)
+OBSIDIAN = {
+    "dim": 0.30,  # the refracted shot is darkened to ~30 %
+    "body": 0.55,  # the near-black body over it
+    "band": 0.030,  # flow-band brightness (very low: it reads as depth, not pattern)
+    "reflect": 0.09,  # ~9 % reflection of the shot on the gloss
+    "gloss": 0.06,  # top gloss
+    "streak": 0.05,  # one soft specular streak
+    "shadow": 0.35,  # inner shadow at the edges
+    "fresnel": 220.0,  # px round the frame the rim stays bright from the top-left cut
+}
+
 # GPU glass budget at 1080p on the 4090 (judges: 0.4-0.6 ms); the 4090 gate checks it
 BUDGET_MS = 0.6
 

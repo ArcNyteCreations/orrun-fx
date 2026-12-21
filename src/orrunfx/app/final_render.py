@@ -269,9 +269,13 @@ def _three(v) -> tuple[float, float, float]:
 class RenderSettingsDialog(QDialog):
     """Render > Render Settings: the scene's final render settings (one undo step when applied)."""
 
-    def __init__(self, window):
+    def __init__(self, window, embedded: bool = False):
         super().__init__(window)
         self.win = window
+        self.embedded = embedded  # the Render tab of the right stack: Apply keeps it open, Revert reloads the scene's
+        if embedded:
+            self.setWindowFlags(Qt.WindowType.Widget)
+            self.setObjectName("renderPanel")
         self.setWindowTitle("Render Settings")
         rs = window.engine.scene.render
         form = QFormLayout(self)
@@ -362,10 +366,63 @@ class RenderSettingsDialog(QDialog):
         cam_row.addWidget(free)
         form.addRow("Camera", cam_row)
         self._show_camera()
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-        buttons.accepted.connect(self.apply)
-        buttons.rejected.connect(self.reject)
+        if embedded:
+            from PySide6.QtWidgets import QAbstractSpinBox
+
+            for b in self.findChildren(QAbstractSpinBox):  # scrub fields like the Lens's: the arrows ate the number
+                b.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+            for box, short in ((self.denoise_box, "Denoise"), (self.spectral_box, "Spectral"),
+                               (self.blur_box, "Motion blur")):
+                box.setToolTip(box.text())  # a side card is narrow: the word, with the explanation on hover
+                box.setText(short)
+            lock.setText("This view")
+            free.setText("Follow")
+            buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Apply | QDialogButtonBox.StandardButton.Reset)
+            self.apply_btn = buttons.button(QDialogButtonBox.StandardButton.Apply)
+            self.apply_btn.setObjectName("renderApply")
+            self.apply_btn.setToolTip("Use these settings for the next render (one undo step)")
+            self.apply_btn.clicked.connect(self.apply)
+            self.revert_btn = buttons.button(QDialogButtonBox.StandardButton.Reset)
+            self.revert_btn.setText("Revert")
+            self.revert_btn.setObjectName("renderRevert")
+            self.revert_btn.setToolTip("Show the scene's settings again, dropping edits not applied")
+            self.revert_btn.clicked.connect(self.reload)
+        else:
+            buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+            buttons.accepted.connect(self.apply)
+            buttons.rejected.connect(self.reject)
         form.addRow(buttons)
+
+    def reload(self) -> None:
+        """Show the scene's render settings (after an undo, a loaded scene or Revert)."""
+        rs = self.win.engine.scene.render
+        for box, v in ((self.width_box, rs.width), (self.height_box, rs.height), (self.spp_box, rs.spp),
+                       (self.bounce_box, rs.max_bounces), (self.min_box, rs.min_samples)):
+            box.setValue(int(v))
+        for box, v in ((self.noise_box, rs.noise_threshold), (self.time_box, rs.time_limit),
+                       (self.clamp_d_box, rs.clamp_direct), (self.clamp_i_box, rs.clamp_indirect),
+                       (self.shutter_box, rs.shutter)):
+            box.setValue(float(v))
+        self.denoise_box.setChecked(bool(rs.denoise))
+        self.spectral_box.setChecked(bool(rs.spectral))
+        self.blur_box.setChecked(bool(rs.motion_blur))
+        self.view_combo.setCurrentText(rs.view)
+        self.display_combo.setCurrentText(rs.display)
+        self.output_edit.setText(rs.output)
+        self.camera = rs.camera
+        self._show_camera()
+
+    def keyPressEvent(self, e) -> None:
+        if self.embedded and e.key() in (Qt.Key.Key_Escape, Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            e.ignore()  # a panel, not a dialog: Esc must not hide it, Enter must not apply behind the user's back
+            return
+        super().keyPressEvent(e)
+
+    def showEvent(self, e) -> None:
+        if self.embedded and not getattr(self, "_shown_once", False):  # later: undo, load and Apply reload it
+            self._shown_once = True
+            self.reload()
+        super().showEvent(e)
 
     @staticmethod
     def _dspin(v: float, lo: float, hi: float, step: float, decimals: int, off: str, tip: str) -> QDoubleSpinBox:
@@ -416,6 +473,9 @@ class RenderSettingsDialog(QDialog):
             self.win.engine.set_render_settings(**self.values())
         except CommandError as e:
             self.win.notice(str(e), 6000)
+            return
+        if self.embedded:
+            self.win.notice("Render settings applied", 2500)
             return
         self.accept()
 

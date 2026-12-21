@@ -413,6 +413,10 @@ class GlassCompositor:
                 m["saturation"], m["ceiling"], m["floor_light"] = MUTE_SATURATION, MUTE_CEILING, MUTE_FLOOR_LIGHT
                 m["refract_px"], m["refract_shift"] = float(GT.REFRACT_PX), float(GT.REFRACT_SHIFT)
                 m["facet_w"] = float(tokens.get("facet.width", 5))
+                obs = GT.OBSIDIAN
+                m["obs_on"] = 0.0 if light_glass or not tokens.get("obsidian.glass", True) else 1.0
+                for k in ("dim", "body", "band", "reflect", "gloss", "streak", "shadow", "fresnel"):
+                    m[f"obs_{k}"] = float(obs[k])
                 m["blur"], m["smp"] = half, self._smp
                 rp.set_render_state(state)
                 rp.draw({"vertex_count": int(counts[si])})

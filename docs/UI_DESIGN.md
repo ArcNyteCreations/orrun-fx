@@ -9,7 +9,7 @@ The interface is a core feature, not a wrapper. The bar is a tool a film artist 
 3. **Readable at a glance.** Node state (cooking, cached, error, out of date) visible from across the room through colour and shape, not just text.
 4. **Learnable, then fast.** Everything is discoverable by mouse and menus, and every action has a shortcut and a searchable command palette (`Tab` in the node editor, `Ctrl+K` everywhere).
 5. **Agent-transparent.** When an AI agent changes the graph over MCP, the artist sees it happen: nodes animate in, changed parameters highlight, and an activity panel shows each call. Every agent action is undoable like a human one.
-6. **Studio-standard.** Dockable, savable layouts; OpenColorIO/ACES colour; hotkeys remappable; works on 4K and multi-monitor setups at any DPI scale.
+6. **Studio-standard.** A saved bench per task (pinned panels, a second window); OpenColorIO/ACES colour; hotkeys remappable; works on 4K and multi-monitor setups at any DPI scale.
 
 ## Visual language
 
@@ -76,7 +76,8 @@ Gamma v2, which v3 keeps while applying the judges' fixes. Shots of the real app
   walks the scene: ‹ chip › with "name · i of n" steps to the previous or next object without a list open. The bottom arm
   starts a fifth of the way in, so the two Ls never close into a frame, and the top right and bottom left corners
   stay empty.
-- **Nothing else is docked.** Panels float (see Drawer and panels).
+- **Panels float, or pin as a bench.** On the Stage panels are floating glass cards (see Drawer and panels). A
+  verb may pin its panels to one edge as a bench instead (see Benches); that is the only docking there is.
 - **Small windows.** Below 1400 px wide (`COMPACT_W`) both legs and the tool fly-out fold to icons. Every icon keeps
   its word as its tooltip and accessible name and shows it on keyboard focus. On very narrow windows (200 % zoom on
   1366 x 768, `tight`) Undo, Redo and Search fold to icons too and the bottom arm sheds the camera and cache
@@ -86,6 +87,39 @@ Gamma v2, which v3 keeps while applying the judges' fixes. Shots of the real app
 - **Focus order.** Tab runs the toolbar arm, the verb leg, the bottom arm, then the view modes
   (`StageChrome.focus_order()`).
 
+### Benches: pinned panels per verb
+
+`stage/bench.py` (`Bench`, `pin_layout`), `PinFrame` in `stage/window.py`, `Viewport.set_view_lift` / `_fit_room`.
+Plan and gates: `docs/plans/stage-benches.md`. The owner made the v2/v3 "Stage with benches" boards the bible for the
+UI on 2026-12-20; this section is its in-repo summary.
+
+- **A bench is a verb's saved arrangement**: which panels pin, to which edge, in which groups and tabs, and which
+  float. Benches are remembered per verb (`stage/bench/<verb>` in the settings); the shipped ones are in
+  `DEFAULT_BENCHES` (Simulate: Graph right with Lens below; Animate: Timeline and Curves along the bottom; Terrain:
+  Graph along the bottom with the map as an inset card; Layout and Render: Scene, Lens and Render on the right).
+  Verbs with no bench are the pure Stage.
+- **One edge only.** The frame pins right or bottom, never both. It is one glass slab with one "..." menu (Float,
+  Pin right, Pin bottom, Send to a window, Close), tab rows per group, hairlines between groups and grips on its
+  inner edge and between groups.
+- **The shot keeps at least 60 %** of the window (`SHOT_FLOOR`); a bottom frame starts right of the rail, so the
+  rail is never cut. Both Ls stay whole inside the shot, anchored to the window, and the **camera re-frames** the
+  subject into the shot instead of cropping it.
+- **Nothing pins below 1600 px wide** (`PIN_MIN_W`): the bench's shown panels float as drawers, one per side, and
+  pin again when the window grows back.
+- **The rail** shows five groups (Build, Character, Motion, World, Shot); one group is open at a time and the lit
+  verb's group follows it. Every verb that works is live, Sculpt and Rig included.
+- **Right stack.** The right frame's tabs are Scene, Lens, Render and Agent. Render is the scene's render settings
+  as a panel (Apply is one undo step and keeps it open, Revert shows the scene's values again; it follows undo).
+- **Jobs chip.** On the bottom arm, hidden while nothing runs: the one job's line or "N jobs" (cooks, bakes, final
+  renders, wedges, playblasts, agent scripts). Its list stops each one that can be stopped (`stage/jobs.py`).
+- **Second window.** "Send to a window" moves the frame's panels into a window of their own for a second monitor
+  (`stage/bench_window.py`). It keeps the obsidian glass over the blurred shot. Closing it, or "Back to the shot",
+  puts the panels back into the frame. It is remembered per bench (place and size), closes quietly while another
+  verb is up and comes back with its bench, and moves to the primary screen if its screen goes away. A panel
+  lives in the window or in its drawer, never both; asking for it brings the window forward.
+- **Graph-first work** (sims, node networks, terrain) uses the Graph's Full view, with the shot as a glass card, not
+  tiled splits.
+
 ### Material: glass, rim, chamfers, text beds
 
 `stage/glass.py` (`paint_glass`, `glass_rim`, `chamfer_path`, `Backdrop`).
@@ -94,7 +128,13 @@ Gamma v2, which v3 keeps while applying the judges' fixes. Shots of the real app
   shot behind it (`Backdrop` keeps the shot at 1/16 size, so the downscale is the blur), muted and tinted dark
   (`glass.top` to `glass.bottom`). Where there is no blur (first frame, Reduce transparency, a slow GPU) it paints
   the plain tint `glass.fallback`.
-- **Text bed.** Inside the rim every surface has a dark bed (`glass.textbed`, 88 %). All words and controls sit on
+- **Obsidian, not blue-grey** (owner, 2026-12-20). The body is near-neutral volcanic glass drawn by the new engine
+  (`vk/shaders/glass.slang`, `obsidian`, tokens in `vk/glass_tokens.py` `OBSIDIAN`): broad faint flow bands, a
+  mirrored reflection of the shot, a top gloss and one thin streak, an inner shadow and a fresnel rim. The Qt
+  painter draws the same layers for the software path (`paint_obsidian_body`, a seamless 512 px band tile), so
+  both read alike. No chroma above 6 in the body. Gates: 7:1 for values and 4.5:1 for keys over white, black,
+  grey, fluid, fire and lime shots, GPU and Qt (`tests/app/test_obsidian_glass.py`).
+- **Text bed.** Inside the rim every surface has a dark bed (`glass.textbed`, 55 %, over the dimmed shot). All words and controls sit on
   it, so text reads over any scene; contrast checks use its worst case over a white shot (`glass.textbed.worst`).
   Only the rim and a narrow margin stay see-through.
 - **Glass rim** gives the glass thickness: a bright outer line (`rim.outer`, dimmer on the edges away from the
@@ -194,12 +234,16 @@ in the chrome, and a node editor that read as a flow builder. Stylesheets draw t
 - **One edit box**, for the current selection only, on a thin leader line: name and type, a few scrub fields for
   the most used values, a row of quick actions. The main action (Lens, every setting) sits on the side nearest the
   object, where the leader meets the box (Vael, accepted).
-- **Placement.** The box goes right of the object, then the other side, then below. It keeps **24 px** of shot clear
-  between the brackets and the box (`GAP`), and **parks at the window edge** once the object covers **40 %** of the
-  free view or more (`PARK_COVER`), so the model and its surroundings stay visible. It slides clear of drawers and
-  the tool fly-out in 16 px steps and never enters the centre third at 1366 x 768.
-- **Leader** never crosses its object, the box's text or another box.
-- **Grip.** Dragging the header moves the box; it stays there for that selection.
+- **Placement.** The box **never covers its object** (owner, 2026-12-20). It keeps **48 px** of shot clear between
+  the brackets and the box (`GAP`) and takes the side with the most free room; if no side fits it looks for any
+  clear spot in the free view, and only parks at the window edge when nothing is clear (or the object covers
+  **40 %** of the free view, `PARK_COVER`). It slides clear of drawers, the pinned frame and the tool fly-out.
+  Checked over 200 placements and 200 camera poses (`tests/app/test_edit_box_clear.py`) and in the UI monkey.
+- **X-ray leader.** A line runs from the point you clicked on the object (kept as it moves) to the box: dashed
+  while it passes through the object, solid in the open, with a small ring at the click point and a dark
+  under-stroke so it reads on any shot. It never crosses the box's text or another panel (`xray_leader`).
+- **No pin.** The box has no pin button; dragging the header moves it for that selection, and it is dropped if the
+  new place would cover the object.
 - **Hover** shows a small read-only box (name and one or two values; no fields, no actions).
 - **Many selected.** Up to 8 (`MANY`) each keep small brackets inside one group bracket; past that each object gets
   a dot at its centre, and the group bracket and the box's count carry the selection. The app has no multi-select
@@ -229,6 +273,21 @@ in the chrome, and a node editor that read as a flow builder. Stylesheets draw t
   the card's width), growing with their content up to the side's room (owner, 2026-12-14: an empty Lens was a
   tall empty slab). Pattern keeps the whole side.
 - **Modals are rare**: only when work truly cannot go on. Never to ask for a name or a path.
+
+### Dope sheet, Curves and the Lens's trays
+
+- **Scene Dope Sheet** (`scene_dope.py`) under the Timeline whenever no character is shown: a row per keyed object
+  and channel with its own ruler, markers and the scene range, key shapes by interpolation and hold bars. Box
+  select, move, scale, snap and set interpolation; an edit across many channels is one undo step
+  (`set_keyframes_many`). Paints 500 channels x 2,000 keys in about 15 ms.
+- **Curves** (`curve_editor.py`): a line style per channel, tangent handles on the selected key, and Bake (B).
+- **The Lens's trays** (`lens_trays.py`, schema in `scene/object_props.py`): a tab column down the side, one tray
+  per area (Data, Object, Transform, Visibility, Display, Custom, Nodes), a filter (`/`) that searches every tray,
+  Changed only with a count, and per row Reset, Copy data path and Docs. Blender's per-object settings were the
+  checklist (`docs/BLENDER_OBJECT_PROPS.md`), fitted to our UI rather than copied. Right-click a setting to add it
+  to the edit box. The Nodes tray lists the object's node chain (nodes replace Blender's modifier stack).
+- **Terrain** keeps a big shot with the scene map as a lit inset card top right (`MapCard`); its HEIGHT and FLOW
+  modes stay off, saying why, until a terrain exists.
 
 ### Appearance: dark and light
 
@@ -305,7 +364,9 @@ map size stay in the Vulkan view's `film_look`.
 | Agent panel | Live log of MCP calls, with the agent's intent, the diff it made, and one-click undo |
 | Preset browser | Visual thumbnails of effect presets (later the spell library), drag into the scene |
 
-## Stage layout (Gamma, phase 2)
+## Stage layout (Gamma, phase 2; historical)
+
+Superseded by "Gamma: the Stage look" and "Benches" above (the tool shelf became the fly-out; panels may pin).
 
 The view is frameless: the shot runs edge to edge and two pieces of dark glass shaped like an L sit on it
 (`stage/window.py`, `GlassL` in `stage/components.py`). The **main L** sits top left: its arm is the toolbar
@@ -337,7 +398,8 @@ The rules below are enforced in code where possible (`src/orrunfx/app/theme.py`,
 **Layout conventions.** These follow what artists already know from studio tools (Houdini, Nuke, Blender, Unreal public docs), with our own visual design:
 - Scene and outliner on the left, the viewport in the centre, parameters on the right, and the timeline along the bottom.
 - The node network shares the centre with the viewport as a tab or split, so the selection and its parameters are always one glance apart.
-- Panels are docks: they can be moved, tabbed, floated and saved as named layouts.
+- In the Stage, panels float as glass cards or pin to one edge as a bench, saved per verb, and can go to a
+  second window (see Benches). The classic layout keeps Qt docks.
 
 **Spacing.** A 4 px grid (2, 4, 8, 12, 16, 24, 32). Related controls sit 4 to 8 px apart, groups 12 to 16, and panels 6 apart with a visible border and gap, following the Gestalt principles of proximity and common region.
 

@@ -497,6 +497,84 @@ def frost_alpha(img: QImage, src: QRectF, tint: QColor) -> float:
     return min(0.94, max(base, need))
 
 
+_OBSIDIAN_TILE: QImage | None = None
+
+
+def obsidian_on() -> bool:
+    """Dark glass is obsidian (owner 2026-12-20, bible section 3); Light glass and the plain theme are not."""
+    return not light_glass() and bool(TOKENS.get("obsidian.glass", True))
+
+
+def obsidian_tile() -> QImage:
+    """The obsidian body's faint flow bands: a 512 px tile of stretched value noise, made once. Same recipe as
+    glass.slang's obsidian(): bands run along x, brightness OBSIDIAN['band'] at most, so they read as depth."""
+    global _OBSIDIAN_TILE
+    if _OBSIDIAN_TILE is None:
+        import numpy as np
+
+        from ..glass_tokens import OBSIDIAN
+
+        n = 512
+        rng = np.random.default_rng(7)
+        y, x = np.mgrid[0:n, 0:n].astype(np.float32) / n
+        warp = 0.08 * np.sin(2 * np.pi * (x + rng.uniform()))
+        v = 2 * np.pi * (2 * (y + warp))  # broad, gently bent flow bands along x (tileable: whole periods)
+        bands = 0.7 * (0.5 + 0.5 * np.sin(v)) ** 2 + 0.3 * (0.5 + 0.5 * np.sin(3 * v + 1.3)) ** 4
+        a = (bands * OBSIDIAN["band"] * 255.0 + 0.5).astype(np.uint8)
+        out = np.zeros((n, n, 4), np.uint8)
+        out[..., 0] = out[..., 1] = out[..., 2] = a  # premultiplied grey-white
+        out[..., 3] = a
+        _OBSIDIAN_TILE = QImage(out.tobytes(), n, n, n * 4, QImage.Format_ARGB32_Premultiplied).copy()
+    return _OBSIDIAN_TILE
+
+
+def paint_obsidian_body(p: QPainter, path: QPainterPath, r: QRectF,
+                        behind: tuple[QImage, QRectF] | None = None) -> None:
+    """Obsidian layers over the frost (software views; glass.slang draws the same on Vulkan): flow bands tiled in
+    window space so neighbouring panels share them, one soft specular streak, top gloss and an inner shadow."""
+    from ..glass_tokens import OBSIDIAN
+
+    brush = QBrush(obsidian_tile())
+    origin = p.deviceTransform().map(QPointF(0, 0))
+    t = brush.transform()
+    t.translate(-origin.x(), -origin.y())  # window space: the bands do not slide with each panel
+    brush.setTransform(t)
+    p.fillPath(path, brush)
+    if behind is not None:  # a faint mirrored reflection of the shot on the polished face
+        img, src = behind
+        p.save()
+        p.setClipPath(path)
+        p.setOpacity(OBSIDIAN["reflect"])
+        p.translate(0, r.top() * 2 + r.height())
+        p.scale(1, -1)
+        p.drawImage(r, img, src)
+        p.restore()
+    gloss = QLinearGradient(r.topLeft(), r.topLeft() + QPointF(0, min(60.0, r.height() * 0.4)))
+    gloss.setColorAt(0.0, QColor(255, 255, 255, int(255 * OBSIDIAN["gloss"])))
+    gloss.setColorAt(1.0, QColor(255, 255, 255, 0))
+    p.fillPath(path, QBrush(gloss))
+    # one thin specular streak near the top, falling gently to the right (glass.slang's recipe)
+    y0 = r.top() + min(r.height() * 0.07, 40.0)
+    a, b = QPointF(r.left(), y0), QPointF(r.right(), y0 + r.width() * 0.05)
+    n = QPointF(-(b.y() - a.y()), b.x() - a.x())
+    ln = max(1e-6, (n.x() ** 2 + n.y() ** 2) ** 0.5)
+    n = QPointF(n.x() / ln * 6.0, n.y() / ln * 6.0)
+    streak = QLinearGradient(a - n, a + n)
+    lit = QColor(255, 255, 255, int(255 * OBSIDIAN["streak"]))
+    clear = QColor(255, 255, 255, 0)
+    streak.setColorAt(0.0, clear)
+    streak.setColorAt(0.5, lit)
+    streak.setColorAt(1.0, clear)
+    p.fillPath(path, QBrush(streak))
+    p.save()
+    p.setClipPath(path)
+    p.setBrush(Qt.NoBrush)
+    for i, w in enumerate((10.0, 6.0, 3.0)):  # the inner shadow: three soft strokes, darker at the edge
+        p.setPen(QPen(QColor(0, 0, 0, int(255 * OBSIDIAN["shadow"] * (0.25 + 0.25 * i))), w))
+        p.drawPath(path)
+    p.restore()
+
+
 def latch_square(p: QPainter, r: QRectF) -> None:
     """The amber latch square; on Light glass it carries a dark edge so it holds on the pale fill."""
     p.fillRect(r, colour(TOKENS["latch.mark"]))
@@ -550,10 +628,16 @@ def paint_glass(
         p.restore()
         return path
     p.setClipPath(path)
+    obs = False
     if behind is not None and tier != "plate":
         img, src = behind
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
         p.drawImage(QRectF(rect), img, src)
+        obs = obsidian_on()
+        if obs:  # obsidian: the refracted shot is darkened before the body goes on
+            from ..glass_tokens import OBSIDIAN
+
+            p.fillPath(path, QColor(0, 0, 0, int(255 * (1.0 - OBSIDIAN["dim"]))))
         tint = colour(TOKENS[FROST[tier]])
         if adapt:  # thin over a dark shot, thicker where the shot is bright
             tint.setAlphaF(frost_alpha(img, src, tint))
@@ -568,6 +652,8 @@ def paint_glass(
     if bed:
         inner = inset_path(r, c, band + 1) if shape is None else polygon_path(inset_polygon(shape, band + 1))
         p.fillPath(inner, colour(str(TOKENS["glass.textbed"])))
+    if behind is not None and tier != "plate" and obs:  # over the bed: obsidian's depth must show behind words
+        paint_obsidian_body(p, path, r, behind)
     # the sheen: light caught on the glass from the top left, gone before the middle (no glow, no animation)
     reach = max(40.0, min(r.width(), r.height()) * 1.2)
     sheen = QLinearGradient(r.topLeft(), r.topLeft() + QPointF(reach, reach))
