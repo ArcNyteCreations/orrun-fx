@@ -118,7 +118,7 @@ class MpmCore:
         self.cap = 0
         self._pool = SimpleNamespace(cap=0, box=0, hcap=0)  # what is allocated: not walked by checkpoints, unlike cap
         # the particles' state in numpy for checkpoints (core/checkpoint.py): filled by before_checkpoint
-        self.ckpt = {name: np.zeros((self.n, w), np.float32) for name, w in STATE}
+        self.ckpt: dict[str, np.ndarray] = {name: np.zeros((self.n, w), np.float32) for name, w in STATE}
         self.ckpt["mat"] = np.ascontiguousarray(mat, np.uint32).reshape(-1).copy()  # GONE bits
         self.substeps_run = 0
         self.calls = 0

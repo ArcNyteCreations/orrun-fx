@@ -331,7 +331,7 @@ class HostTiles:
             if k == len(self._leaf):
                 self._leaf = np.concatenate([self._leaf, np.full((max(4, len(self._leaf)), BLOCK_TILES), -1, np.int32)])
                 self._block_free = sorted(range(k + 1, len(self._leaf)), reverse=True)
-            self._top[tuple(int(v) for v in blk)] = k
+            self._top[int(blk[0]), int(blk[1]), int(blk[2])] = k
         b = self._rows(bc)
         loc = (c[:, 0] % BLOCK) * 256 + (c[:, 1] % BLOCK) * 16 + c[:, 2] % BLOCK
         old = self._leaf[b, loc].copy()

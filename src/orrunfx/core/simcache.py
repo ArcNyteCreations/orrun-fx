@@ -163,8 +163,8 @@ def verify_clip(clip: Clip, start: float, end: float, samples: int = 64, rel: fl
     return bad
 
 
-def _seconds_to_frame(t, fps: float) -> int:
-    """The last frame a change of the inputs at time ``t`` [s] cannot reach (rounded down)."""
+def _seconds_to_frame(t, fps: float) -> float:
+    """The last frame a change of the inputs at time ``t`` [s] cannot reach (rounded down; inf for None)."""
     if t is None:
         return math.inf
     return max(0, math.floor(float(t) * fps + 1e-6))
@@ -276,7 +276,7 @@ def _graph_frame(x, y, fps: float, end: int) -> float:
 
     ga, gb = Graph(x), Graph(y)
     try:
-        for f in range(min(end + 2, first)):  # one past the end: a change there still invalidates nothing cooked
+        for f in range(int(min(end + 2, first))):  # one past the end: a change there still invalidates nothing cooked
             for nid, chan in animated:
                 if ga.channel_value(nid, chan, float(f), fps) != gb.channel_value(nid, chan, float(f), fps):
                     return max(0, f - 1)
