@@ -148,7 +148,7 @@ def test_500_channels_by_2000_keys_scroll_at_60_fps(app):
     t = time.perf_counter()
     frames = 30
     for i in range(frames):
-        sh.scroll = i * 7
+        sh.row_scroll = i * 7
         sh.render(img)
     per = (time.perf_counter() - t) / frames
     assert_fast(per, 1 / 60, "one Dope Sheet frame at 500 x 2,000 keys")
@@ -173,7 +173,7 @@ def test_window_moves_keys_on_two_nodes_as_one_undo_step(app):
         sd = w.scene_dope
         assert not sd.isHidden() and ("node", b, "") in sd.sheet.model.rows()
         sd.sheet.model.select_all()
-        sd.sheet.move(3)
+        sd.sheet.move_keys(3)
         wait_until(lambda: not w.busy, 60, pump=app.processEvents)
         keys = w.engine.get_animation(b)["channels"]["position.z"]["keys"]
         assert [k[0] for k in keys] == [7, 15]

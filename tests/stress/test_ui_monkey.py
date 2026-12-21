@@ -804,7 +804,7 @@ def a_lens_trays(r, w):
         t.on_set({"custom": {name: None if r.random() < 0.4 else r.choice([1, 2.5, "x"])}})
 
 
-def a_dope(r, w):
+def a_scene_dope(r, w):
     """The scene Dope Sheet: key a node, then box-select, move, scale (snapped or not), change interpolation,
     select all and delete through the sheet."""
     sd = getattr(w, "scene_dope", None)
@@ -824,7 +824,7 @@ def a_dope(r, w):
         lo = r.uniform(-5, 60)
         sh.model.box(r.sample(rows, min(len(rows), r.randint(1, 3))), lo, lo + r.uniform(0, 40), r.random() < 0.3)
     elif op == "move" and sh.model.selected:
-        sh.move(r.choice([-3, -1, 1, 2, 5]) + (0 if sd.snap_btn.isChecked() else r.random()))
+        sh.move_keys(r.choice([-3, -1, 1, 2, 5]) + (0 if sd.snap_btn.isChecked() else r.random()))
     elif op == "scale" and sh.model.selected:
         sh.scale(r.choice([0.5, 1.5, 2.0]))
     elif op == "snap":
@@ -1884,7 +1884,7 @@ ACTIONS = [
     (a_pattern, 3),
     (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
     (a_pyro, 1), (a_mpm, 1), (a_water, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_sim_parts, 2), (a_edit_mode, 4), (a_rig_mode, 3),
-    (a_sculpt_mode, 3), (a_scene_map, 3), (a_benches, 3), (a_dope, 2), (a_lens_trays, 2),
+    (a_sculpt_mode, 3), (a_scene_map, 3), (a_benches, 3), (a_scene_dope, 2), (a_lens_trays, 2),
 ]  # fmt: skip
 ACTIONS.append((a_late_results, 2))  # issue 388's pattern (own line: the list above changes often)
 

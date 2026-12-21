@@ -30,7 +30,6 @@ from .selection import (
     SelectionMarks,
     centre_third,
     crosses,
-    leader,
     marked,
     place_box,
     target_rect,

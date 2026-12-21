@@ -236,11 +236,11 @@ class SceneDopeSheet(QWidget):
         self.ruler, self.on_keys, self.on_seek = ruler, on_keys, on_seek
         self.model = DopeModel()
         self.snap = True
-        self.scroll = 0
+        self.row_scroll = 0
         self._drag: dict | None = None
         self.on_changed: Callable[[], None] = lambda: None  # the tool row's count follows the selection
         self._sprites: dict = {}
-        self.setFocusPolicy(Qt.ClickFocus)
+        self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setMouseTracking(True)
 
     # -- mapping: the Timeline's frame span over the keys area (right of the names) --------------------
@@ -255,7 +255,7 @@ class SceneDopeSheet(QWidget):
 
     def visible_rows(self) -> list[Row]:
         rows = self.model.rows()
-        return rows[:1] + rows[1 + self.scroll:][: MAX_ROWS - 1]
+        return rows[:1] + rows[1 + self.row_scroll:][: MAX_ROWS - 1]
 
     def wanted_height(self) -> int:
         return RULER_H + ROW_H * min(MAX_ROWS, len(self.model.rows())) + 4
@@ -489,7 +489,7 @@ class SceneDopeSheet(QWidget):
         pivot = float(self.ruler.value())
         self._send(self.model.scale(factor, pivot, self.snap), factor=factor, pivot=pivot)
 
-    def move(self, df: float) -> None:
+    def move_keys(self, df: float) -> None:
         self._send(self.model.move(df, self.snap), df=df)
 
     def set_interp(self, interp: str) -> None:
@@ -519,14 +519,14 @@ class SceneDopeSheet(QWidget):
         elif k == Qt.Key.Key_S and self.model.selected:
             self.scale(2.0 if e.modifiers() & Qt.KeyboardModifier.ShiftModifier else 0.5)
         elif k in (Qt.Key.Key_Left, Qt.Key.Key_Right) and self.model.selected:
-            self.move(-1.0 if k == Qt.Key.Key_Left else 1.0)
+            self.move_keys(-1.0 if k == Qt.Key.Key_Left else 1.0)
         else:
             super().keyPressEvent(e)
 
     def wheelEvent(self, e) -> None:
         n = len(self.model.rows())
         step = -1 if e.angleDelta().y() > 0 else 1
-        self.scroll = max(0, min(self.scroll + step, max(0, n - MAX_ROWS)))
+        self.row_scroll = max(0, min(self.row_scroll + step, max(0, n - MAX_ROWS)))
         self.update()
 
     def resized(self) -> None:  # the window sets this: the Timeline strip follows the rows
@@ -545,18 +545,28 @@ class SceneDopePanel(QWidget):
         lay.setSpacing(2)
         tools = QHBoxLayout()
         tools.setContentsMargins(4, 0, 4, 0)
-        self.only_btn = QToolButton(text="Only selected", checkable=True, objectName="dopeOnlySelected")
+        self.only_btn = QToolButton()
+        self.only_btn.setText("Only selected")
+        self.only_btn.setCheckable(True)
+        self.only_btn.setObjectName("dopeOnlySelected")
         self.only_btn.setToolTip("Show the selected node's keys alone")
-        self.snap_btn = QToolButton(text="Snap", checkable=True, checked=True, objectName="dopeSnap")
+        self.snap_btn = QToolButton()
+        self.snap_btn.setText("Snap")
+        self.snap_btn.setCheckable(True)
+        self.snap_btn.setChecked(True)
+        self.snap_btn.setObjectName("dopeSnap")
         self.snap_btn.setToolTip("Moved and scaled keys land on whole frames")
-        self.interp_btn = QToolButton(text="Interpolation", objectName="dopeInterp")
+        self.interp_btn = QToolButton()
+        self.interp_btn.setText("Interpolation")
+        self.interp_btn.setObjectName("dopeInterp")
         self.interp_btn.setToolTip("How the curve leaves the selected keys")
         self.interp_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(self.interp_btn)
         for name in INTERPS:
             menu.addAction(name.capitalize(), lambda n=name: self.sheet.set_interp(n))
         self.interp_btn.setMenu(menu)
-        self.status = QLabel("", objectName="dopeStatus")
+        self.status = QLabel("")
+        self.status.setObjectName("dopeStatus")
         for wdg in (self.only_btn, self.snap_btn, self.interp_btn):
             # the Stage writes tool words in caps, wider than Qt's hint for the word as typed (real-app shot, B9)
             f = wdg.font()

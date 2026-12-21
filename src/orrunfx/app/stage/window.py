@@ -32,7 +32,7 @@ from ..theme import TOKENS
 from ..icons import icon
 from .gamma_style import caps_font
 from .components import GlassFrame, GlassL, HeatScale, MiniRuler, SideLabel, StageButton, state_mark, ui_font
-from .bench import TAB_H, Bench, PinLayout, can_pin, clamp_share, pin_layout, view_shift
+from .bench import Bench, PinLayout, can_pin, clamp_share, pin_layout, view_shift
 from .glass import Backdrop
 from .selection import centre_third
 
@@ -339,10 +339,10 @@ class Drawer(GlassFrame):
         self.resizable = (not on) and self.side in ("left", "right")
         self.update()
 
-    def paintEvent(self, e) -> None:
+    def paintEvent(self, _event) -> None:
         if self.pinned:  # the frame behind it is the glass
             return
-        super().paintEvent(e)
+        super().paintEvent(_event)
 
 
 class PinFrame(GlassFrame):
@@ -429,15 +429,16 @@ class PinFrame(GlassFrame):
             a = m.addAction(f"Pin {edge}", lambda e=edge: ch.pin_to(e))
             a.setCheckable(True)
             a.setChecked(ch.bench.edge == edge)
-        if ch.on_window is not None:
-            m.addAction("Send to a window", lambda: ch.on_window(ch.bench.pinned()))
+        send = ch.on_window
+        if send is not None:
+            m.addAction("Send to a window", lambda: send(ch.bench.pinned()))
         m.addSeparator()
         m.addAction("Close", ch.close_pinned)
         return m
 
     # -- painting: one glass slab, hairlines between groups and under each tab row -------------------------------
-    def paintEvent(self, e) -> None:
-        super().paintEvent(e)
+    def paintEvent(self, _event) -> None:
+        super().paintEvent(_event)
         if self.lay is None:
             return
         from PySide6.QtGui import QPainter
@@ -484,13 +485,13 @@ class PinFrame(GlassFrame):
         if hit is None:
             self.unsetCursor()
         elif (hit[0] == "edge") == (self.edge == "right"):
-            self.setCursor(Qt.SizeHorCursor)
+            self.setCursor(Qt.CursorShape.SizeHorCursor)
         else:
-            self.setCursor(Qt.SizeVerCursor)
+            self.setCursor(Qt.CursorShape.SizeVerCursor)
         super().mouseMoveEvent(e)
 
     def mousePressEvent(self, e):
-        hit = self._hit(e.position()) if e.button() == Qt.LeftButton else None
+        hit = self._hit(e.position()) if e.button() == Qt.MouseButton.LeftButton else None
         if hit is not None and self.lay is not None:
             g = e.globalPosition()
             start = g.x() if self.edge == "right" else g.y()
@@ -554,7 +555,7 @@ class StageChrome(QObject):
         self.on_view_mode: Callable[[str], None] | None = None  # a view-mode button on the right leg
         # a bottom drawer opened or closed: lift the shot by this many px (0: back), animated or not (bible:
         # the view shifts up as the drawer opens and returns when it closes; the camera moves at no other time)
-        self.on_view_lift: Callable[[int, bool], None] | None = None
+        self.on_view_lift: Callable[[int | tuple[int, int], bool], None] | None = None
         self._lift_for: str | None = None  # the bottom drawer the current lift was made for
         self.compact = False  # legs as icons (below COMPACT_W)
         self.full: set[str] = set()  # drawers in full view (the Graph: the stage is the network, N3)
@@ -1602,7 +1603,7 @@ class StageChrome(QObject):
     def place(self, opening: bool = False) -> None:
         if not hasattr(self, "drawers"):  # still being built
             return
-        W, H = self.host.width(), self.host.height()
+        W = self.host.width()
         compact = W < COMPACT_W
         if compact != self.compact or not getattr(self, "_folded_once", False):
             self._folded_once = True

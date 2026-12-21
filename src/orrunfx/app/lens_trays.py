@@ -88,56 +88,58 @@ class PropRow(QWidget):
             w.toggled.connect(lambda on: self.on_set(p.key, on))
             return w
         if k == "int":
-            w = QSpinBox()
-            w.setRange(int(max(p.lo, -2**31)), int(min(p.hi, 2**31 - 1)))
-            w.setValue(int(v))
-            w.editingFinished.connect(lambda: self.on_set(p.key, w.value()) if w.value() != v else None)
-            return w
+            ib = QSpinBox()
+            ib.setRange(int(max(p.lo, -2**31)), int(min(p.hi, 2**31 - 1)))
+            ib.setValue(int(v))
+            ib.editingFinished.connect(lambda: self.on_set(p.key, ib.value()) if ib.value() != v else None)
+            return ib
         if k == "float":
-            w = QDoubleSpinBox()
-            w.setRange(max(p.lo, -1e9), min(p.hi, 1e9))
-            w.setValue(float(v))
-            w.editingFinished.connect(lambda: self.on_set(p.key, w.value()) if w.value() != v else None)
-            return w
+            fb = QDoubleSpinBox()
+            fb.setRange(max(p.lo, -1e9), min(p.hi, 1e9))
+            fb.setValue(float(v))
+            fb.editingFinished.connect(lambda: self.on_set(p.key, fb.value()) if fb.value() != v else None)
+            return fb
         if k in ("vec3", "bvec3"):
             box = QWidget()
             hl = QHBoxLayout(box)
             hl.setContentsMargins(0, 0, 0, 0)
             hl.setSpacing(3)
-            parts = []
+            checks: list[QCheckBox] = []
+            spins: list[QDoubleSpinBox] = []
             for i, axis in enumerate("XYZ"):
                 if k == "bvec3":
-                    c = QCheckBox(axis)
-                    c.setChecked(bool(v[i]))
-                    c.toggled.connect(lambda _on: self.on_set(p.key, [x.isChecked() for x in parts]))
+                    cb = QCheckBox(axis)
+                    cb.setChecked(bool(v[i]))
+                    cb.toggled.connect(lambda _on: self.on_set(p.key, [x.isChecked() for x in checks]))
+                    checks.append(cb)
+                    hl.addWidget(cb)
                 else:
-                    c = QDoubleSpinBox()
-                    c.setRange(-1e6, 1e6)
-                    c.setDecimals(3)
-                    c.setValue(float(v[i]))
-                    c.setAccessibleName(f"{p.label} {axis}")
-                    c.editingFinished.connect(lambda: self.on_set(p.key, [x.value() for x in parts])
-                                              if [x.value() for x in parts] != list(v) else None)
-                parts.append(c)
-                hl.addWidget(c)
-            box.parts = parts
+                    sb = QDoubleSpinBox()
+                    sb.setRange(-1e6, 1e6)
+                    sb.setDecimals(3)
+                    sb.setValue(float(v[i]))
+                    sb.setAccessibleName(f"{p.label} {axis}")
+                    sb.editingFinished.connect(lambda: self.on_set(p.key, [x.value() for x in spins])
+                                               if [x.value() for x in spins] != list(v) else None)
+                    spins.append(sb)
+                    hl.addWidget(sb)
             return box
         if k == "enum":
-            w = QComboBox()
-            w.addItems([o.replace("_", " ").capitalize() for o in p.options])
-            w.setCurrentIndex(p.options.index(v))
-            w.currentIndexChanged.connect(lambda i: self.on_set(p.key, p.options[i]))
-            return w
+            cbx = QComboBox()
+            cbx.addItems([o.replace("_", " ").capitalize() for o in p.options])
+            cbx.setCurrentIndex(p.options.index(v))
+            cbx.currentIndexChanged.connect(lambda i: self.on_set(p.key, p.options[i]))
+            return cbx
         if k == "colour":
-            c = QColor.fromRgbF(*v)
-            w = QLineEdit(c.name(QColor.NameFormat.HexArgb))
-            w.setToolTip("Object colour as #AARRGGBB")
-            w.editingFinished.connect(lambda: self._colour(w.text()))
-            return w
-        w = QLineEdit(str(v))
-        w.setMaxLength(256)
-        w.editingFinished.connect(lambda: self.on_set(p.key, w.text()) if w.text() != v else None)
-        return w
+            col = QColor.fromRgbF(*v)
+            ce = QLineEdit(col.name(QColor.NameFormat.HexArgb))
+            ce.setToolTip("Object colour as #AARRGGBB")
+            ce.editingFinished.connect(lambda: self._colour(ce.text()))
+            return ce
+        te = QLineEdit(str(v))
+        te.setMaxLength(256)
+        te.editingFinished.connect(lambda: self.on_set(p.key, te.text()) if te.text() != v else None)
+        return te
 
     def _colour(self, text: str) -> None:
         c = QColor(text.strip())
@@ -171,11 +173,12 @@ class LensTrays(QWidget):
         self.setObjectName("lensTrays")
         self.name, self.kind, self.state = name, kind, state
         self.on_set = on_set
-        self.rows: dict[str, list[QWidget]] = {}  # tray -> its rows (filter and Changed only act on them)
+        self.rows: dict[str, list[PropRow]] = {}  # tray -> its rows (filter and Changed only act on them)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(4)
-        self.filter = QLineEdit(objectName="lensFilter")
+        self.filter = QLineEdit()
+        self.filter.setObjectName("lensFilter")
         self.filter.setPlaceholderText("Filter settings  ( / )")
         self.filter.setClearButtonEnabled(True)
         outer.addWidget(self.filter)
@@ -191,22 +194,25 @@ class LensTrays(QWidget):
         mid.addWidget(self.pages, 1)
         outer.addLayout(mid, 1)
         foot = QHBoxLayout()
-        self.changed_btn = QToolButton(objectName="lensChangedOnly", checkable=True)
+        self.changed_btn = QToolButton()
+        self.changed_btn.setObjectName("lensChangedOnly")
+        self.changed_btn.setCheckable(True)
         self.changed_btn.setText("Changed only")
         self.changed_btn.setToolTip("Show only settings changed from their defaults")
-        self.count = QLabel("", objectName="lensChangedCount")
+        self.count = QLabel("")
+        self.count.setObjectName("lensChangedCount")
         foot.addWidget(self.changed_btn)
         foot.addStretch(1)
         foot.addWidget(self.count)
         outer.addLayout(foot)
         self.tabs: dict[str, QToolButton] = {}
         self.data_page = self._page("DATA")
-        self.data_layout = self.data_page.layout()
+        self.data_layout = self._lay(self.data_page)
         values, changed = info["values"], set(info["changed"])
         self.n_changed = len(changed)
         for tray in OP.trays(kind):
             page = self._page(tray.key)
-            lay = page.layout()
+            lay = self._lay(page)
             self.rows[tray.key] = []
             for section, props in tray.sections.items():
                 panel = PropPanel(section)
@@ -229,8 +235,15 @@ class LensTrays(QWidget):
         sc = QShortcut(QKeySequence("/"), self, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
         sc.activated.connect(lambda: (self.filter.setFocus(), self.filter.selectAll()))
 
+    @staticmethod
+    def _lay(page: QWidget) -> QVBoxLayout:
+        lay = page.layout()
+        assert isinstance(lay, QVBoxLayout)
+        return lay
+
     def _page(self, key: str) -> QWidget:
-        page = QWidget(objectName=f"lensTray_{key}")
+        page = QWidget()
+        page.setObjectName(f"lensTray_{key}")
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(6)
@@ -253,20 +266,25 @@ class LensTrays(QWidget):
         grid = QGridLayout()
         for i, (k, v) in enumerate(sorted(custom.items())):
             grid.addWidget(QLabel(k), i, 0)
-            e = QLineEdit(str(v), objectName="lensCustomValue")
+            e = QLineEdit(str(v))
+            e.setObjectName("lensCustomValue")
             e.editingFinished.connect(lambda k=k, e=e: self.on_set({OP.CUSTOM_KEY: {k: _num_or_text(e.text())}}))
             grid.addWidget(e, i, 1)
-            x = QPushButton("×", objectName="lensCustomRemove")
+            x = QPushButton("×")
+            x.setObjectName("lensCustomRemove")
             x.setToolTip(f"Remove {k}")
             x.clicked.connect(lambda _=False, k=k: self.on_set({OP.CUSTOM_KEY: {k: None}}))
             grid.addWidget(x, i, 2)
         panel.body_layout.addLayout(grid)
         add = QHBoxLayout()
-        self.custom_name = QLineEdit(objectName="lensCustomName")
+        self.custom_name = QLineEdit()
+        self.custom_name.setObjectName("lensCustomName")
         self.custom_name.setPlaceholderText("name")
-        self.custom_value = QLineEdit(objectName="lensCustomNew")
+        self.custom_value = QLineEdit()
+        self.custom_value.setObjectName("lensCustomNew")
         self.custom_value.setPlaceholderText("value")
-        b = QPushButton("Add", objectName="lensCustomAdd")
+        b = QPushButton("Add")
+        b.setObjectName("lensCustomAdd")
         b.clicked.connect(self._add_custom)
         for w in (self.custom_name, self.custom_value, b):
             add.addWidget(w)
@@ -280,7 +298,9 @@ class LensTrays(QWidget):
 
     def show_tray(self, key: str) -> None:
         self.state["tray"] = key
-        self.pages.setCurrentWidget(self.pages.findChild(QWidget, f"lensTray_{key}"))
+        page = self.pages.findChild(QWidget, f"lensTray_{key}")
+        if page is not None:
+            self.pages.setCurrentWidget(page)
         for k, b in self.tabs.items():
             b.setChecked(k == key)
 
@@ -300,7 +320,8 @@ class LensTrays(QWidget):
                 r.setVisible(show)
                 n += show
             hits[tray] = n
-            for panel in self.pages.findChild(QWidget, f"lensTray_{tray}").findChildren(PropPanel):
+            page = self.pages.findChild(QWidget, f"lensTray_{tray}")
+            for panel in page.findChildren(PropPanel) if page is not None else []:
                 inner = [w for w in panel.findChildren(PropRow)]
                 if inner:
                     panel.setVisible(any(not w.isHidden() for w in inner))

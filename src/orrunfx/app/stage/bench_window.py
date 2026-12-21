@@ -81,7 +81,7 @@ class BenchWindow(QWidget):
         if backdrop is not None and self not in backdrop.panels:
             backdrop.panels.append(self)  # repainted with each new blurred frame
         app = QGuiApplication.instance()
-        if app is not None:
+        if isinstance(app, QGuiApplication):
             app.screenRemoved.connect(self._screen_removed)
 
     def show_tab(self, name: str) -> None:
@@ -100,7 +100,8 @@ class BenchWindow(QWidget):
         screens = [s.availableGeometry() for s in QGuiApplication.screens()]
         primary = QGuiApplication.primaryScreen().availableGeometry()
         if saved is None or not saved.isValid():
-            main = self.parentWidget().window().frameGeometry() if self.parentWidget() is not None else primary
+            parent = self.parentWidget()
+            main = parent.window().frameGeometry() if parent is not None else primary
             others = [s for s in screens if not s.intersects(main)]
             target = others[0] if others else primary
             w, h = min(720, target.width()), min(860, target.height())
@@ -130,7 +131,7 @@ class BenchWindow(QWidget):
         if not self._closing:
             self._closing = True
             app = QGuiApplication.instance()
-            if app is not None:
+            if isinstance(app, QGuiApplication):
                 try:
                     app.screenRemoved.disconnect(self._screen_removed)
                 except (RuntimeError, TypeError):
