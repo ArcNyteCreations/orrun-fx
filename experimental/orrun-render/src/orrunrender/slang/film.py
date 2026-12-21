@@ -222,6 +222,7 @@ def light_arrays(r, scene, geo, a: dict) -> None:
         env_map(scene, a, lamps)
     r.has_lamps = bool(geo.one_sided or geo.sun is not None)
     r.has_sss = bool((sss[:, 0] > 0).any() or (skb[:, 2] > 0).any())
+    r.has_skin = bool((skb[:, 2] > 0).any())  # biophysical (layered) skin: its code costs ~90 registers
 
 
 class RenderAborted(RuntimeError):
@@ -736,7 +737,10 @@ class FilmRenderer(SlangRenderer):
     def features(self) -> dict[str, int]:
         return {"FEAT_SSS": int(self.has_sss), "FEAT_PASSES": int(bool(self.use_passes)), "FEAT_MAT": int(self.has_mat),
                 "FEAT_LAMPS": int(self.has_lamps), "FEAT_VOL": int(self.has_vol), "FEAT_SPEC": int(self.spectral),
-                "FEAT_HAIR": int(self.n_pieces > 0)}
+                "FEAT_HAIR": int(self.n_pieces > 0),
+                "FEAT_SKIN": int(getattr(self, "has_skin", True) or self.force_skin_code)}
+
+    force_skin_code = False  # compile the layered-skin code in even when no material uses it (A/B timing)
 
     # Subsurface walk steps march the skin relief's ridges and creases only, coarser (film.slang); "exact" marches all
     # of it as camera rays do (the Warp reference's way, 1.4x slower on the grown fingertip).

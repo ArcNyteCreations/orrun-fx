@@ -24,6 +24,9 @@ import hair;
 #ifndef FEAT_SSS
 #define FEAT_SSS 1
 #endif
+#ifndef FEAT_SKIN  // biophysical layered skin (skin_coef, epidermis slab): ~90 registers on the 4090
+#define FEAT_SKIN 1
+#endif
 #ifndef FEAT_PASSES
 #define FEAT_PASSES 1
 #endif
@@ -527,7 +530,6 @@ void film_body(uint3 tid)
         int epi_on = 0;
         float4 erd4 = float4(0.0);
         float4 etd4 = float4(0.0);
-        float4 wk_sig = float4(1.0);
         float4 wk_a4 = float4(0.0);
         int epi_back = 0;
         WalkState wk = (WalkState)0;
@@ -1195,7 +1197,7 @@ void film_body(uint3 tid)
                                         1.0 / max(r4.w, 1.0e-9));
                     float4 a4 = float4(vdh_alpha(albedo.x), vdh_alpha(albedo.y), vdh_alpha(albedo.z), vdh_alpha(albedo.w));
                     epi4 = float4(0.0);
-                    if (skb.z > 0.0)  // biophysical skin: real coefficients at each hero wavelength
+                    if (FEAT_SKIN && skb.z > 0.0)  // biophysical skin: real coefficients at each hero wavelength
                     {
                         float3 c0 = skin_coef(lam.x, ska, skb);
                         float3 c1 = skin_coef(lam.y, ska, skb);
@@ -1212,7 +1214,7 @@ void film_body(uint3 tid)
                     float4 sig = float4(1.0 / rad.x, 1.0 / rad.y, 1.0 / rad.z, 1.0 / rad.x);
                     float4 a4 = float4(vdh_alpha(albedo.x), vdh_alpha(albedo.y), vdh_alpha(albedo.z), vdh_alpha(albedo.x));
                     epi4 = float4(0.0);
-                    if (skb.z > 0.0)  // biophysical skin, RGB preview: one wavelength per channel
+                    if (FEAT_SKIN && skb.z > 0.0)  // biophysical skin, RGB preview: one wavelength per channel
                     {
                         float3 c0 = skin_coef(SKIN_RGB_NM.x, ska, skb);
                         float3 c1 = skin_coef(SKIN_RGB_NM.y, ska, skb);
@@ -1227,7 +1229,7 @@ void film_body(uint3 tid)
 #endif
                     epi_on = 0;
                     epi_back = 0;
-                    if (es4.x > 0.0)
+                    if (FEAT_SKIN && es4.x > 0.0)
                     {
                         // layered skin: the scattering epidermis sends light back out (rc), straight through (tcd)
                         // or scattered through (tc - tcd); pick one by its mean share, weight by share per channel
@@ -1268,7 +1270,6 @@ void film_body(uint3 tid)
                             wo = onb_cosine(-n, randf(rng), randf(rng));
                         }
                         epi_on = 1;
-                        wk_sig = sig;
                         wk_a4 = a4;
                     }
                     else
@@ -1319,7 +1320,7 @@ void film_body(uint3 tid)
                     trace = true;
                     continue;
                 }
-                if (epi_on != 0)
+                if (FEAT_SKIN && epi_on != 0)
                 {
                     // layered skin: under the epidermis the light goes out (td) or back down (rd) into a new walk
                     float mt = dot(etd4, float4(0.25));
@@ -1333,10 +1334,10 @@ void film_body(uint3 tid)
                     if (epi_back < 8 && randf(rng) * tot < mb)
                     {
                         epi_back++;
-                        float3 nb = wk.res.n;
+                        float3 nb = wk.exit_n;
                         float3 db = onb_cosine(-nb, randf(rng), randf(rng));
-                        float4 bb = wk.res.beta * erd4 * (tot / mb);
-                        wk = sss_begin(wk.res.x - nb * min(RAY_EPS, 0.01 / maxc4(wk_sig)), nb, db, wk_sig, wk_a4, bb,
+                        float4 bb = wk.thr * erd4 * (tot / mb);
+                        wk = sss_begin(wk.rp - nb * min(RAY_EPS, 0.01 / maxc4(wk.sigma_t)), nb, db, wk.sigma_t, wk_a4, bb,
                                        randi(rng));
                         sss_prepare(wk);
                         if (wk.done != 0)
@@ -1351,15 +1352,15 @@ void film_body(uint3 tid)
                         trace = true;
                         continue;
                     }
-                    beta = col4(wk.res.beta * etd4 * (tot / mt));
+                    beta = col4(wk.thr * etd4 * (tot / mt));
                 }
                 else
                 {
-                    float4 t_out = exp4(-epi4 / max(abs(dot(wk.res.d, wk.res.n)), 0.2));
-                    beta = col4(wk.res.beta * t_out);
+                    float4 t_out = exp4(-epi4 / max(abs(dot(wk.rd, wk.exit_n)), 0.2));
+                    beta = col4(wk.thr * t_out);
                 }
-                x = wk.res.x;
-                n = wk.res.n;
+                x = wk.rp;
+                n = wk.exit_n;
                 ng = n;
                 albedo = Col(1.0);
                 origin = x + n * RAY_EPS;

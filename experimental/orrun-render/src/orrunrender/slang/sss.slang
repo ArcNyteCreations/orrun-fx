@@ -112,43 +112,28 @@ struct WalkState
     int have_opp;
     float4 thr;
     float4 alpha;
-    float4 sigma_t;
-    float4 sigma_s;
-    float4 ch_pdf;
+    float4 sigma_t;  // (sigma_s = sigma_t * alpha and the channel pdf are recomputed: film v3 keeps the walk's
+                     // registers down, docs/plans/film-v3.md)
     float3 p0;
     float3 n0;
     float3 rp;
     float3 rd;
     float dl;
     float phase_log;
-    float sig_min;
     float thr0;      // SSS_THR_RR: the walk's starting throughput (largest channel)
     float opp_dist;
     float t;         // this step: sampled distance, ray length, guiding terms
     float tmax;
     float back_frac;
-    float fwd_fac;
-    float back_fac;
-    float fwd_str;
-    float back_str;
-    Walk res;
+    float cos_t;     // this step's direction against n0 (the guiding factors follow from it)
+    float3 exit_n;   // done = 1: the outward normal where the walk left (x = rp, d = rd, beta = thr)
 };
 
 // Random walk from p0 (on the surface, outward normal n0) into direction d0 until it crosses a surface again
 WalkState sss_begin(float3 p0, float3 n0, float3 d0, float4 sigma_t, float4 ss_albedo, float4 beta_in, int seed)
 {
     WalkState w;
-    w.res.ok = 0;
-    w.res.x = p0;
-    w.res.n = n0;
-    w.res.kind = 0;
-    w.res.prim = -1;
-    w.res.beta = float4(0.0);
-    w.res.d = d0;
-    w.res.fb = -1;
-    w.res.fp = float3(0.0);
-    w.res.fn = float3(0.0, 0.0, 1.0);
-    w.res.fg = float3(0.0, 0.0, 1.0);
+    w.exit_n = n0;
     w.rng = rand_init(uint(seed), 3079u);
     w.step = 0;
     w.done = 0;
@@ -158,14 +143,10 @@ WalkState sss_begin(float3 p0, float3 n0, float3 d0, float4 sigma_t, float4 ss_a
     w.n0 = n0;
     w.rp = p0;
     w.rd = d0;
-    w.ch_pdf = float4(0.0);
     w.t = 0.0;
     w.tmax = 0.0;
     w.back_frac = 0.0;
-    w.fwd_fac = 0.0;
-    w.back_fac = 0.0;
-    w.fwd_str = 1.0;
-    w.back_str = 1.0;
+    w.cos_t = 0.0;
     w.sigma_t = sigma_t;
     w.thr = beta_in;
     w.thr0 = max(maxc4(beta_in), 1.0e-20);
@@ -178,11 +159,9 @@ WalkState sss_begin(float3 p0, float3 n0, float3 d0, float4 sigma_t, float4 ss_a
             w.alpha[i] = SSS_MIN_ALPHA;
         }
     }
-    w.sigma_s = sigma_t * w.alpha;
     float a_max = maxc4(w.alpha);
     w.dl = 1.0 / sqrt(1.0 - pow(a_max, 2.44294 - 0.0215813 * a_max + 0.578637 / a_max));
     w.phase_log = 0.0;
-    w.sig_min = min(min(sigma_t.x, sigma_t.y), min(sigma_t.z, sigma_t.w));
     if (w.dl <= 1.0 + 1.0e-6)
         w.done = 2;
     else
@@ -228,21 +207,18 @@ void sss_prepare(inout WalkState w)
         w.done = 2;
         return;
     }
-    w.ch_pdf = wch / wsum;
+    float4 ch_pdf = wch / wsum;
     float uc = randf(w.rng);
     int ch = 3;
     float acc = 0.0;
     for (int k = 0; k < 3; k++)
     {
-        acc += w.ch_pdf[k];
+        acc += ch_pdf[k];
         if (uc < acc && ch == 3) ch = k;
     }
     float sample_sigma = w.sigma_t[ch];
     w.back_frac = 0.0;
-    w.fwd_fac = 0.0;
-    w.back_fac = 0.0;
-    w.fwd_str = 1.0;
-    w.back_str = 1.0;
+    w.cos_t = 0.0;
     if (w.step > 0)
     {
         int guided = 0;
@@ -272,15 +248,12 @@ void sss_prepare(inout WalkState w)
             w.rd = float3(r * cos(phi), r * sin(phi), z);
             cos_t = dot(w.rd, w.n0);
         }
-        w.fwd_fac = INV_2PI / ((dl - cos_t) * w.phase_log) / INV_4PI;
-        w.back_fac = INV_2PI / ((dl + cos_t) * w.phase_log) / INV_4PI;
-        w.fwd_str = 1.0 - cos_t / dl;
-        w.back_str = 1.0 + cos_t / dl;
-        if (guided == 1) sample_sigma = sample_sigma * (guide_back == 1 ? w.back_str : w.fwd_str);
+        w.cos_t = cos_t;
+        if (guided == 1) sample_sigma = sample_sigma * (guide_back == 1 ? 1.0 + cos_t / dl : 1.0 - cos_t / dl);
     }
     w.t = -log(max(1.0 - randf(w.rng), 1.0e-12)) / sample_sigma;
     w.tmax = w.t;
-    if (w.step == 0) w.tmax = max(w.t, 10.0 / w.sig_min);
+    if (w.step == 0) w.tmax = max(w.t, 10.0 / min(min(w.sigma_t.x, w.sigma_t.y), min(w.sigma_t.z, w.sigma_t.w)));
     w.rng = rand_pcg(w.rng);  // render.py's trace takes wp.randi(rng) (splat coverage): keep the streams aligned
 }
 
@@ -301,34 +274,30 @@ void sss_advance(inout WalkState w, Hit h)
     float4 pdf = walk_pdf(w.sigma_t, t, hit);
     if (w.step > 0)
     {
-        float4 gpdf = walk_pdf(w.sigma_t * w.fwd_str, t, hit);
+        float dl = w.dl;
+        float cos_t = w.cos_t;
+        float4 gpdf = walk_pdf(w.sigma_t * (1.0 - cos_t / dl), t, hit);
+        float fwd_fac = INV_2PI / ((dl - cos_t) * w.phase_log) / INV_4PI;
         if (w.have_opp == 1)
         {
-            float4 bpdf = walk_pdf(w.sigma_t * w.back_str, t, hit);
-            gpdf = gpdf * (w.fwd_fac * (1.0 - w.back_frac)) + bpdf * (w.back_fac * w.back_frac);
+            float4 bpdf = walk_pdf(w.sigma_t * (1.0 + cos_t / dl), t, hit);
+            float back_fac = INV_2PI / ((dl + cos_t) * w.phase_log) / INV_4PI;
+            gpdf = gpdf * (fwd_fac * (1.0 - w.back_frac)) + bpdf * (back_fac * w.back_frac);
         }
         else
-            gpdf = gpdf * w.fwd_fac;
+            gpdf = gpdf * fwd_fac;
         pdf = pdf * (1.0 - SSS_GUIDED_FRACTION) + gpdf * SSS_GUIDED_FRACTION;
     }
-    float4 num = hit == 0 ? w.sigma_s * tr : tr;
-    w.thr = w.thr * num * (1.0 / dot(w.ch_pdf, pdf));
+    float4 wch = abs(w.thr * w.alpha);  // the channel pdf sss_prepare sampled with (thr is unchanged since)
+    float4 ch_pdf = wch / (wch.x + wch.y + wch.z + wch.w);
+    float4 num = hit == 0 ? w.sigma_t * w.alpha * tr : tr;
+    w.thr = w.thr * num * (1.0 / dot(ch_pdf, pdf));
     w.step += 1;
     if (hit == 1)
     {
         float3 nn = h.normal;
         if (dot(nn, w.rd) < 0.0) nn = -nn;
-        w.res.ok = 1;
-        w.res.x = w.rp;
-        w.res.n = nn;
-        w.res.kind = h.kind;
-        w.res.prim = h.prim;
-        w.res.beta = w.thr;
-        w.res.d = w.rd;
-        w.res.fb = h.fb;
-        w.res.fp = h.fp;
-        w.res.fn = h.fn;
-        w.res.fg = h.fg;
+        w.exit_n = nn;
         w.done = 1;
         return;
     }
@@ -339,14 +308,41 @@ void sss_advance(inout WalkState w, Hit h)
 Walk sss_walk(float3 p0, float3 n0, float3 d0, float4 sigma_t, float4 ss_albedo, float4 beta_in, int seed)
 {
     WalkState w = sss_begin(p0, n0, d0, sigma_t, ss_albedo, beta_in, seed);
+    Walk res;
+    res.ok = 0;
+    res.x = p0;
+    res.n = n0;
+    res.kind = 0;
+    res.prim = -1;
+    res.beta = float4(0.0);
+    res.d = d0;
+    res.fb = -1;
+    res.fp = float3(0.0);
+    res.fn = float3(0.0, 0.0, 1.0);
+    res.fg = float3(0.0, 0.0, 1.0);
     for (int i = 0; i < SSS_MAX_STEPS + 1; i++)
     {
         sss_prepare(w);
         if (w.done != 0) break;
-        sss_advance(w, scene_trace(w.rp, w.rd, w.tmax, 1));
+        Hit h = scene_trace(w.rp, w.rd, w.tmax, 1);
+        sss_advance(w, h);
+        if (w.done == 1)
+        {
+            res.ok = 1;
+            res.x = w.rp;
+            res.n = w.exit_n;
+            res.kind = h.kind;
+            res.prim = h.prim;
+            res.beta = w.thr;
+            res.d = w.rd;
+            res.fb = h.fb;
+            res.fp = h.fp;
+            res.fn = h.fn;
+            res.fg = h.fg;
+        }
         if (w.done != 0) break;
     }
-    return w.res;
+    return res;
 }
 
 
