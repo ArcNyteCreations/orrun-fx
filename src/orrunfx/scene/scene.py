@@ -975,7 +975,7 @@ class Scene:
             fluids=[FluidBlock(**fix(f)) for f in data.get("fluids", [])],
             garments=[garment_from_dict(g) for g in data.get("garments", [])],
             straps=[
-                Strap(**{**fix(x), **{k: tuple(tuple(q) for q in x.get(k, ())) for k in ("path", "holes")}})
+                Strap(**{**fix(x), **{k: tuple(tuple(q) for q in x.get(k, ())) for k in ("path", "holes")}})  # ty: ignore[invalid-argument-type]
                 for x in data.get("straps", [])
             ],
             hardware=[hardware_from_dict(x) for x in data.get("hardware", [])],
