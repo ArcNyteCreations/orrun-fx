@@ -1176,7 +1176,16 @@ class FilmRenderer(SlangRenderer):
         if self._adapted:
             a = self.accum.to_numpy().view(np.float32).reshape(self.height, self.width, 4)[..., :3]
             return self._space(a.astype(np.float64) / self._den(), space, self.spectral)
+        if self.lean_image and space == "srgb" and not self.spectral:
+            # the same float32 values (the mean in float64, rounded once) without the float64 frame copies:
+            # image() at 512 px took 30-40 ms on Obelisk, a render() call's whole fixed cost (film_v4_fixed.py)
+            a = self.accum.to_numpy().view(np.float32).reshape(self.height, self.width, 4)[..., :3]
+            out = np.empty(a.shape, np.float32)
+            np.true_divide(a, np.float64(max(self.samples, 1)), out=out, dtype=np.float64, casting="unsafe")
+            return out
         return self._space(super().image().astype(np.float64), space, self.spectral)
+
+    lean_image = os.environ.get("ORRUNRENDER_LEAN_IMAGE", "1") != "0"
 
     _guides: tuple[np.ndarray, np.ndarray] | None = None
 

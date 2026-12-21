@@ -6,8 +6,9 @@ area lamps, a dark floor): ``head`` (the Lee Perry-Smith scan's mesh, CC BY 3.0,
 
 Per scene and renderer:
 - a converged reference of its own (``REF_SPP``),
-- the marginal sample rate (samples per second between ``LO`` and ``HI`` spp: scene build, compile and BVH sync
-  left out of both),
+- the marginal sample rate, (REF_SPP - HI) / (t(REF_SPP) - t(HI)), each a render from a clean start, so scene build,
+  compile, BVH sync and each render call's fixed cost cancel the same way for both (before 2026-12-21 film's rate
+  was the LO..HI window alone, which counted its ~35 ms a call; still logged as orrun_window_spp_per_s),
 - the noise constant c = relMSE(HI) / (1/HI + 1/REF_SPP) (relMSE against its own reference, the reference's own
   noise taken out): an unbiased renderer's relMSE at n spp is c / n.
 
@@ -44,6 +45,8 @@ LO = int(os.environ.get("V2_LO", "16"))
 HI = int(os.environ.get("V2_HI", "64"))
 LOCAL = os.environ.get("V2_LOCAL") == "1"
 WITH_CYCLES = os.environ.get("V2_CYCLES", "1") != "0"
+REPEATS = int(os.environ.get("V2_REPEATS", "3"))  # film's rate: the median of this many (HI, REF_SPP) pairs
+WARM_S = float(os.environ.get("V2_WARM_S", "2"))  # seconds of film renders before timing (GPU clocks up)
 TARGET = 3.0  # owner: "like 3x what cycles gets"
 SKIN = (0.80, 0.56, 0.46)
 SKIN_RADIUS_M = (0.0050, 0.0018, 0.0009)  # mean free paths (red, green, blue) in metres: Cycles' skin preset scale
@@ -142,6 +145,9 @@ def ours(scene, guiding: bool | None = None, **attrs) -> dict:
     if guiding is not None and hasattr(r, "guiding"):
         r.guiding = guiding
     r.render(1, seed=9)  # compile and warm up
+    t0 = time.perf_counter()
+    while time.perf_counter() - t0 < WARM_S:  # the GPU's clocks up from idle before anything is timed
+        r.render(16, seed=9)
     r.reset()
     t0 = time.perf_counter()
     ref = np.asarray(r.render(REF_SPP, seed=1), np.float64)
@@ -151,8 +157,28 @@ def ours(scene, guiding: bool | None = None, **attrs) -> dict:
     t0 = time.perf_counter()
     img = np.asarray(r.render(HI - LO, seed=2), np.float64)
     dt = time.perf_counter() - t0
+    rates, fixed = [], []
+    for i in range(REPEATS):  # HI and REF_SPP samples from clean starts, as cycles_run times Cycles (fixed costs cancel)
+        r.reset()
+        t0 = time.perf_counter()
+        r.render(HI, seed=2)
+        t_hi = time.perf_counter() - t0
+        if i:  # the first round reuses the reference's time
+            r.reset()
+            t0 = time.perf_counter()
+            r.render(REF_SPP, seed=1)
+            t_ref_i = time.perf_counter() - t0
+        else:
+            t_ref_i = t_ref
+        rates.append((REF_SPP - HI) / max(t_ref_i - t_hi, 1e-3))
+        fixed.append(max(t_hi - HI / rates[-1], 0.0))
     del r
-    return {"ref": ref, "img": img, "rate": (HI - LO) / dt, "ref_s": t_ref, "steps": None}
+    rate = float(np.median(rates))
+    # rate: the marginal samples a second, measured the same way for both renderers (2026-12-21: the old LO..HI
+    # window rate counted a fixed ~35 ms a render() call against film only, and read 0.59-0.78x Cycles for ~1-1.2x).
+    # window_rate: the old figure, kept to compare; fixed_s: what one render() call costs beyond its samples.
+    return {"ref": ref, "img": img, "rate": rate, "window_rate": (HI - LO) / dt, "ref_s": t_ref,
+            "fixed_s": float(np.median(fixed)), "rates": [round(x, 1) for x in rates], "steps": None}
 
 
 def _attr(cur, v: str):
@@ -172,10 +198,16 @@ def cycles_run(scene) -> dict:
     ref = cycles.render(scene, spp=REF_SPP, device="GPU", seed=1)
     cycles.render(scene, spp=LO, device="GPU", seed=2)  # warm-up (kernels, caches)
     b = cycles.render(scene, spp=HI, device="GPU", seed=2)
-    return {"ref": ref.image.astype(np.float64), "img": b.image.astype(np.float64),
-            # marginal rate between HI and the reference: Blender's scene sync and BVH build cancel (LO..HI alone
-            # is a few ms on a 4090 and timing noise swamped it: 4090 run 50611786343 read 48 M spp/s)
-            "rate": (REF_SPP - HI) / max(ref.seconds - b.seconds, 1e-3), "ref_s": ref.seconds, "device": ref.device}
+    # marginal rate between HI and the reference: Blender's scene sync and BVH build cancel (LO..HI alone
+    # is a few ms on a 4090 and timing noise swamped it: 4090 run 50611786343 read 48 M spp/s); median of REPEATS
+    # pairs, as film's
+    rates = []  # fresh pairs: the first reference above ran cold (kernel load), film's reference after a warm-up
+    for _ in range(REPEATS):
+        t_ref = cycles.render(scene, spp=REF_SPP, device="GPU", seed=1).seconds
+        t_hi = cycles.render(scene, spp=HI, device="GPU", seed=2).seconds
+        rates.append((REF_SPP - HI) / max(t_ref - t_hi, 1e-3))
+    return {"ref": ref.image.astype(np.float64), "img": b.image.astype(np.float64), "rate": float(np.median(rates)),
+            "rates": [round(x, 1) for x in rates], "ref_s": ref.seconds, "device": ref.device}
 
 
 def noise_c(run: dict) -> float:
@@ -217,6 +249,8 @@ def main() -> int:
         o = ours(scene)
         row = {"scene": name, "res": RES, "ref_spp": REF_SPP, "lo": LO, "hi": HI,
                "orrun_spp_per_s": round(o["rate"], 3), "orrun_ref_s": round(o["ref_s"], 2),
+               "orrun_window_spp_per_s": round(o["window_rate"], 3), "orrun_fixed_ms": round(1e3 * o["fixed_s"], 1),
+               "orrun_rates": o["rates"],
                "orrun_c": round(noise_c(o), 5), "orrun_steps_per_sample": o["steps"]}
         pics = [o["ref"]]
         if os.environ.get("V2_AB_GUIDE", "0") == "1":  # M3 on/off at equal error (each against its own reference)
@@ -239,7 +273,7 @@ def main() -> int:
                                    "mean_ratio": round(float(v["ref"].mean() / max(o["ref"].mean(), 1e-12)), 4)}
         if WITH_CYCLES and not name.endswith("_bio"):
             c = cycles_run(scene)
-            row.update({"cycles_device": c["device"], "cycles_spp_per_s": round(c["rate"], 3),
+            row.update({"cycles_device": c["device"], "cycles_spp_per_s": round(c["rate"], 3), "cycles_rates": c["rates"],
                         "cycles_ref_s": round(c["ref_s"], 2), "cycles_c": round(noise_c(c), 5)})
             t_or = noise_c(o) / o["rate"]
             t_cy = noise_c(c) / c["rate"]
