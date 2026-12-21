@@ -531,6 +531,8 @@ MODE_ROW = (
     ("sculpt", "Sculpt", "Sculpt mode: brushes on any field, tissues on a Character Body  (F radius, Shift+F strength, "
                          "Ctrl inverts, Shift smooths)"),
     ("rig", "Rig", "Rig mode: hinges, pistons and gears on the parts; drag to pose, I to key, P for physical"),
+    ("curve", "Curve", "Curve mode: click points of a Field Spline, drag points and handles; E extrude, C close"),
+    ("retopo", "Retopo", "Retopo mode: four clicks on the surface make a quad; R relax, M mirror, U UV layout"),
 )
 
 

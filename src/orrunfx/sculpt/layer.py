@@ -59,7 +59,12 @@ def parse(text) -> Spec:
         if not isinstance(d, dict):
             raise StrokeError(f"stroke {i + 1} is not an object")
         try:
-            sp.strokes.append(Stroke.from_dict(d))
+            if "op" in d:
+                from .ops import parse as parse_op
+
+                sp.strokes.append(parse_op(d))  # ty: ignore[invalid-argument-type] - ops replay beside strokes
+            else:
+                sp.strokes.append(Stroke.from_dict(d))
         except StrokeError as e:
             raise StrokeError(f"stroke {i + 1}: {e}") from None
         k = d.get("key")
@@ -103,6 +108,8 @@ def support(spec: Spec, cell: float, reach: float) -> float:
     surface), plus how far a grab carried it, plus the layer's own reach and the grid's interpolation."""
     far = 0.0
     for st in spec.strokes:
+        if not isinstance(st, Stroke):
+            continue  # ops change the mask and face sets, never the surface
         moved = float(np.linalg.norm(st.dabs[-1, :3] - st.dabs[0, :3])) if st.brush in WHOLE_STROKE else 0.0
         far = max(far, 1.5 * st.radius + moved)
     return far + abs(reach) + 2.0 * cell
@@ -157,7 +164,7 @@ def _near(spec: Spec, near):
     if near is not None:
         return near
     for st in spec.strokes:
-        if len(st.dabs):
+        if isinstance(st, Stroke) and len(st.dabs):
             return st.dabs[0, :3]
     return (0.0, 0.0, 0.0)
 
@@ -246,7 +253,7 @@ def from_stored(text, spec: Spec, base_key: str, cell: float) -> LayerGens | Non
     if base is None or any(w is None for w in works.values()):
         return None
     st = LayerGens(cell, base, works)
-    st.mask_known = not any(s.brush == "mask" for s in spec.strokes)
+    st.mask_known = not any(not isinstance(s, Stroke) or s.brush == "mask" for s in spec.strokes)
     return st
 
 

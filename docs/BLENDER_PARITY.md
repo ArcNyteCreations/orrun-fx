@@ -130,11 +130,11 @@ garment, gas_source and so on) has its own parameters (`SPECS`, `SCENE_SPECS`). 
 | --- | --- | --- |
 | Mesh: vertex groups | Different | Groups exist on geometry nodes (point, vertex, prim groups, `docs/GEOMETRY.md`). Fields use named shape parts. Home: Data tray. |
 | Mesh: shape keys | Missing | No blend shapes on objects. Characters have sliders and muscle keys. Home: Data tray (Animate bench). |
-| Mesh: UV maps | Partial | UVs are made by Field Quad Remesh (F6). No UV editing. Home: Data tray, UV panel pinned (see 4.5). |
+| Mesh: UV maps | Partial | UVs are made by Field Quad Remesh (F6), with your own seams (`uv_seam_add`) and a packing check (`uv_report`); the UV layout box in Retopo mode (U). No hand UV moves. (docs/UV_RETOPO.md) |
 | Mesh: colour attributes | Different | Paint layers on bricks. |
 | Mesh: attributes, face maps, normals | Partial | Geometry attributes and Spreadsheet exist. Custom normals: Not needed (a polygon shading repair; field normals are exact). |
 | Mesh: remesh, texture space | Different / Field needed | Field to Mesh and Quad Remesh. Texture space: Field needed (see Viewport Display). |
-| Curve and surface (NURBS, Bezier, poly) | Missing | Field Curve makes tubes along lines. No curve objects with handles. Home: Model bench, Data tray. |
+| Curve and surface (NURBS, Bezier, poly) | Partial | Field Spline (Bezier and poly, handles, radius, tilt, taper, twist, circle/rect/custom profiles) drawn in Curve mode (docs/CURVES.md). NURBS and surfaces Missing. |
 | Curve geometry (extrude, bevel, taper, fill) | Partial | Field Profile extrudes or revolves an outline. |
 | Text object | Missing | No 3D text. Undecided whether needed. |
 | Metaball | Different | Fields blend shapes with smooth Boolean. Not a gap. |
@@ -149,7 +149,7 @@ garment, gas_source and so on) has its own parameters (`SPECS`, `SCENE_SPECS`). 
 | Volume: grids, render, display | Partial | Gas and pyro write NanoVDB and VDB export. Import of a VDB as an object: Unverified. |
 | Armature: bones, bone collections, display, inverse kinematics | Partial | Rig mode has bones, chains, mirror, IK and FK. Bone collections and display options Missing. Home: Rig bench, Data tray. |
 | Armature: pose library | Partial | `char_rig_save_pose` and `char_rig_apply_pose` for characters. |
-| Lattice | Missing | `Field Lattice` is a shape, not a deformer. Home: Nodes/Modifiers tray. |
+| Lattice | Have | Field Lattice Deform (Bezier FFD of a field, docs/FIELD_MODELING.md "Deforms"). |
 | Point cloud | Partial | Geometry points and splats. Splat workspace exists (`WORKSPACES.md`). |
 | Curves (hair) | Have | Hair, fur and groom (`HAIR.md`). Home: Groom bench. |
 | Speaker | Different | Sound engine (`AUDIO.md`, `SOUND.md`) with sound materials. |
@@ -176,7 +176,7 @@ list, so an artist can add "Mirror" to an object without opening the Graph.
 | Curve (deform along curve) | Missing | |
 | Data Transfer | Partial | `rig_weight_transfer` only. |
 | Decimate | Different | Field to Mesh target face count, Quad Remesh. |
-| Displace | Partial | Field Surface Pattern, Offset, sculpt stamps. No texture-driven displace node. |
+| Displace | Have | Field Texture Displace (noise or an image), Field Surface Pattern, Offset, sculpt stamps. |
 | Dynamic Paint | Missing | |
 | Edge Split | Not needed | Repairs smoothed polygon shading. A field's hard edges are in its shape. |
 | Explode | Partial | Fracture and breakable objects (`DESTRUCTION.md`). |
@@ -184,7 +184,7 @@ list, so an artist can add "Mirror" to an object without opening the Graph.
 | Hook | Missing | |
 | Laplacian Deform | Missing | |
 | Laplacian Smooth | Missing | Smooth sculpt brush is the nearest. |
-| Lattice | Missing | |
+| Lattice | Have | Field Lattice Deform. |
 | Mask | Partial | Blast node with groups. |
 | Mesh Cache | Unverified | Cache and USD import exist (`CACHE_FORMATS.md`). |
 | Mesh Deform | Missing | |
@@ -199,8 +199,8 @@ list, so an artist can add "Mirror" to an object without opening the Graph.
 | Particle System | Partial | Particle nodes (`Step Particles`, source, attract, collide, kill). |
 | Remesh | Have | Field Quad Remesh (F6). |
 | Screw | Have | Field Profile with revolve. |
-| Shrinkwrap | Missing | |
-| Simple Deform (twist, bend, taper, stretch) | Missing | Field Transform covers rigid moves only. |
+| Shrinkwrap | Have | Field Shrinkwrap (onto a target field, with an offset). |
+| Simple Deform (twist, bend, taper, stretch) | Have | Field Simple Deform; Field Wave too. |
 | Skin | Different | Field Curve tubes, creature fields. |
 | Smooth | Partial | Smooth brush. |
 | Soft Body | Partial | MPM jelly, cloth pressure. No dedicated soft body solver. |
@@ -216,7 +216,7 @@ list, so an artist can add "Mirror" to an object without opening the Graph.
 | Wave | Missing | |
 | Vertex Weight Edit, Mix, Proximity | Partial | Rig weight tools (`rig_weights`, `rig_weight_probe`). |
 | Weighted Normal | Not needed | Polygon shading repair. |
-| Weld | Partial | Merge By Distance in Edit mode; Glue node. |
+| Weld | Partial | Merge By Distance in Edit mode; Glue node. Different: Field Weld Bead and Field Spot Weld make real weld geometry (docs/WELDING.md). |
 | Wireframe | Missing | Could be a Field Shell with Surface Pattern. |
 | Grease Pencil modifiers (31 types: Armature, Array, Build, Color, Dash, Envelope, Hook, Lattice, Length, Lineart, Mirror, Multiply, Noise, Offset, Opacity, Outline, Shrinkwrap, Simplify, Smooth, Subdivide, Texture, Thickness, Time, Tint, Weight Angle, Weight Proximity) | Undecided | Depends on Grease Pencil. |
 
@@ -337,7 +337,7 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 | --- | --- | --- |
 | Object mode | Have | Select, move, add, delete, outliner (Find). Multi-select Missing. |
 | Edit mode (mesh) | Different | Edit mode on fields, with an opt-in poly cage (`EDIT_MODE.md`). Model bench. |
-| Edit mode (curve, surface, lattice, metaball, text) | Missing | Curve edit would come with curve objects. |
+| Edit mode (curve, surface, lattice, metaball, text) | Partial | Curve mode edits Field Splines (docs/CURVES.md). Surface, metaball, text Missing; lattice is a node param. |
 | Sculpt mode | Partial | Built (`SCULPT_MODE.md`), but the Sculpt verb is "not ready yet" in `stage/window.py`. Sculpt bench. |
 | Vertex paint | Different | Colour layers on bricks. |
 | Weight paint | Partial | `rig_weight_paint`, soft weights. Rig verb "not ready yet". |
@@ -377,7 +377,7 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 | Offset Edge Slide | Partial | Edge Slide. |
 | Knife | Have | K, closes a loop or edge to edge. |
 | Bisect | Partial | `field_cut`. Interactive plane tool Missing. |
-| Poly Build | Missing | |
+| Poly Build | Different | Retopo mode: quads drawn on the field's surface, mirror, relax, OBJ/glTF export (docs/UV_RETOPO.md). |
 | Spin, Spin Duplicate | Partial | Spin Have. Duplicate Missing. |
 | Smooth, Randomize | Missing | Sculpt Smooth covers part. |
 | Edge Slide, Vertex Slide | Have | Edge Slide, G G. |
@@ -393,18 +393,18 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 | --- | --- | --- |
 | Draw, Clay, Clay Strips, Layer, Inflate, Crease, Smooth, Flatten, Pinch | Have | `sculpt/brushes.py`. |
 | Grab, Elastic Grab, Snake Hook | Have | |
-| Mask | Have | Brush. Mask filters and gestures Missing. |
+| Mask | Have | Brush, mask filters (grow, shrink, smooth, sharpen, contrast, invert, clear), mask from cavity / slope / face set, expand, box and lasso gestures. |
 | Cloth brush | Have | |
 | Boolean, Thickness | Have | Not Blender brushes. |
-| Draw Sharp, Clay Thumb, Blob, Fill, Scrape, Multi-plane Scrape | Missing | Can reuse the same brush engine. |
+| Draw Sharp, Clay Thumb, Blob, Fill, Scrape, Multi-plane Scrape | Have | Plus Relax, Edge, Fillet, Thumb, Nudge, Rotate, Twist, Pose, Randomize, Erase (32 brushes in 4 groups). |
 | Thumb, Nudge, Rotate, Pose, Slide Relax, Boundary | Missing | |
 | Simplify, Dyntopo, Voxel Remesh | Different | Bricks have no topology to rebuild. |
-| Face sets | Missing | Home: Sculpt bench, Parts panel. |
-| Trim, Lasso Trim, Line Project, Project, Gestures | Missing | |
+| Face sets | Have | Face sets by gesture or expand; hide/show by set; mask from a set (docs/SCULPT_MODE.md). |
+| Trim, Lasso Trim, Line Project, Project, Gestures | Have | Box/Lasso Trim (cut), Line Project, box/lasso mask and hide; Extract, Slice. |
 | Mask by colour, auto-masking (topology, face set, cavity, angle) | Unverified | |
-| Symmetry (mirror, radial, tiling) | Partial | Mirror Have. Radial and tiling Missing. |
+| Symmetry (mirror, radial, tiling) | Partial | Mirror and tiling Have. Radial Missing. |
 | Falloff curve, stamps (texture) | Have | |
-| Stroke methods (dots, space, airbrush, drag), stabilize, smooth stroke | Unverified | |
+| Stroke methods (dots, space, airbrush, drag), stabilize, smooth stroke | Partial | Space stroke, stabilizer (lazy rope) and jitter Have. Dots, airbrush Missing. |
 | Brush radius, strength, invert, smooth hold | Have | F, Shift+F, Ctrl, Shift. |
 | Layers (sculpt layers) | Have | Layers and tissues. |
 | Paint, Smear (sculpt colour) | Different | Paint layers. |
@@ -430,7 +430,7 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 | Outliner (hierarchy, collections, filters, drag to parent) | Partial | Find page of the Lens, search. No hierarchy. |
 | Properties editor | Have | The Lens (Stage). |
 | Spreadsheet | Have | Spreadsheet panel. |
-| Image editor, UV editor | Partial | Image view (`view_image.py`). UV editor Missing. Home: Model bench, bottom pin. |
+| Image editor, UV editor | Partial | Image view (`view_image.py`). UV layout box (view and checks) in Retopo mode; UV editing Missing. |
 | Text editor | Not planned | Script and edit through MCP and the agent panel. Python console: Unverified. |
 | Video sequencer | Undecided | |
 | File browser | Partial | File dialogs. |

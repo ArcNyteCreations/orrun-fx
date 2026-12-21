@@ -154,8 +154,12 @@ def compile_model(model, meshes: list | None = None) -> str | None:
             rad = float(n.get("radius", 0.0))
             blo, bhi = r._bounds_cached(ch[0])
             margin = 2.0 * rad + 0.005 * float(np.max(bhi - blo)) + 1e-5
+            if n.get("blend", "sharp") in ("columns", "stairs", "pipe", "engrave", "groove", "tongue"):
+                margin = 1e300  # these seams move the value far from both children: no culling
             e.update(children=kids, blend=n.get("blend", "sharp"), radius=rad, margin=margin)
-            if k == "subtract" and len(ch) > 2:
+            if "steps" in n:
+                e["steps"] = int(n["steps"])
+            if k == "subtract" and len(ch) > 2 and margin < 1e300:
                 e["boxes"] = [[(np.asarray(lo) - margin).tolist(), (np.asarray(hi) + margin).tolist()]
                               for lo, hi in (r._bounds_cached(c) for c in ch[1:])]
         elif k in ("morph", "groove"):

@@ -52,7 +52,7 @@ BRUSH_WORDS = {"draw": "Draw", "inflate": "Inflate", "clay": "Clay", "clay_strip
                "thickness": "Thickness", "mask": "Mask"}  # fmt: skip
 FALLOFFS = ("smooth", "sphere", "root", "sharp", "linear", "constant", "curve")
 STAMPS = ("none", "noise", "pores", "scales", "ridges")
-WHOLE_STROKE = ("grab", "elastic_grab")  # only the stroke's first and last dab matter
+WHOLE_STROKE = ("grab", "elastic_grab", "rotate", "pose")  # only the stroke's first and last dab matter
 HEIGHT = 0.04  # what one dab at full strength and pressure moves the surface, as a fraction of its radius
 MAX_DABS = 20_000  # in one stroke
 
@@ -289,6 +289,21 @@ def _warp(pt: Patch, D: np.ndarray, disp: np.ndarray) -> np.ndarray:
     return pt.at(D, (pt.P - disp).reshape(-1, 3)).reshape(D.shape)
 
 
+TILT = math.radians(15.0)  # clay thumb's plane lean
+
+
+def _rot(v: np.ndarray, k: np.ndarray, ang) -> np.ndarray:
+    """Vectors v turned by ``ang`` (radians, per vector or one) about the unit axis k (Rodrigues)."""
+    ca, sa = np.cos(ang)[..., None], np.sin(ang)[..., None]
+    return v * ca + np.cross(k, v) * sa + np.outer((v @ k).reshape(-1), k).reshape(v.shape) * (1 - ca)
+
+
+def _curvature(pt: Patch, D: np.ndarray) -> np.ndarray:
+    """Mean curvature (1/m, twice the mean of the principal ones): the divergence of the unit gradient."""
+    G = pt.gradient(D)
+    return sum(np.gradient(G[..., a], pt.cell, axis=a) for a in range(3))
+
+
 def _cavity(pt: Patch, D: np.ndarray) -> np.ndarray:
     """-1 on ridges .. +1 in cavities (the distance's Laplacian, which is twice the mean curvature)."""
     lap = sum(np.gradient(np.gradient(D, pt.cell, axis=a), pt.cell, axis=a) for a in range(3))
@@ -316,7 +331,7 @@ def dab(layer: Canvas, base: Lazy, st: Stroke, c: np.ndarray, pressure: float, c
     r = st.radius * (max(pressure, 0.05) if st.pressure_radius else 1.0)
     s = st.strength * (1.0 if st.pressure_radius else pressure)
     sign = -1.0 if st.invert else 1.0
-    reach = r * (2.5 if st.brush == "elastic_grab" else 1.0)
+    reach = r * (2.5 if st.brush in ("elastic_grab", "pose") else 1.0)
     pad = 3 * layer.cell
     lo, hi = c - reach - pad, c + reach + pad
     if delta is not None:
@@ -338,6 +353,8 @@ def dab(layer: Canvas, base: Lazy, st: Stroke, c: np.ndarray, pressure: float, c
         t = _tangent(n, None if ctx.last is None else c - ctx.last)
         b = np.cross(n, t)
         dist = np.maximum(np.abs(rel @ t), np.abs(rel @ b)) * 1.0
+    if st.brush == "pose":  # weights fall off over twice the radius from a pivot half a radius under the press
+        dist = np.linalg.norm(pt.P - (c - 0.5 * r * n), axis=-1) / 2.0
     if st.brush == "elastic_grab":
         w = (1.0 + (dist / r) ** 2) ** -1.5 * (dist < reach)
     else:
@@ -434,6 +451,82 @@ def dab(layer: Canvas, base: Lazy, st: Stroke, c: np.ndarray, pressure: float, c
         thick = -2.0 * deepest  # the widest ball inside, across the wall
         grow = np.clip((T - thick) / T, 0.0, 1.0) * (np.abs(D) < 2 * pt.cell)
         Dn = D - sign * h * w * grow
+    elif br == "draw_sharp":
+        Dn = D - sign * 2.0 * h * w * w
+    elif br == "blob":
+        tang = rel - (rel @ n)[..., None] * n  # away from the centre, in the plane: magnifies
+        Dn = _warp(pt, D, (0.2 * s * sign * w)[..., None] * tang) - sign * h * w
+    elif br in ("fill", "scrape"):
+        plane = (pt.P - ctr) @ n
+        dd = np.clip(plane - D, -r, r) * (np.abs(D) < r)
+        lower = (br == "fill") == (sign > 0)  # fill (or an inverted scrape) only adds material
+        Dn = D + 0.5 * s * w * (np.minimum(dd, 0.0) if lower else np.maximum(dd, 0.0))
+    elif br == "multiplane_scrape":
+        t = _tangent(n, None if ctx.last is None else c - ctx.last)
+        b = np.cross(n, t)
+        th = math.radians(max(0.0, 180.0 - st.angle) / 2.0)
+        q = pt.P - ctr
+        if sign > 0:  # a ridge: cut down to two planes leaning away from the stroke
+            wedge = np.maximum(q @ (math.cos(th) * n + math.sin(th) * b), q @ (math.cos(th) * n - math.sin(th) * b))
+            Dn = D + 0.5 * s * w * np.maximum(np.clip(wedge - D, -r, r), 0.0) * (np.abs(D) < r)
+        else:  # a V valley: fill up to two planes leaning towards the stroke
+            wedge = np.minimum(q @ (math.cos(th) * n - math.sin(th) * b), q @ (math.cos(th) * n + math.sin(th) * b))
+            Dn = D + 0.5 * s * w * np.minimum(np.clip(wedge - D, -r, r), 0.0) * (np.abs(D) < r)
+    elif br in ("thumb", "nudge"):
+        if ctx.last is None:
+            return
+        mv = c - ctx.last
+        mv = mv - (mv @ n) * n  # along the surface only
+        Dn = _warp(pt, D, ((0.5 if br == "thumb" else 1.0) * s * w)[..., None] * mv)
+        if br == "thumb":  # and flattened under the thumb
+            plane = (pt.P - ctr) @ n
+            Dn = Dn + 0.25 * s * w * np.clip(plane - Dn, -r, r) * (np.abs(Dn) < r)
+    elif br == "clay_thumb":
+        t = _tangent(n, None if ctx.last is None else c - ctx.last)
+        nt = math.cos(TILT) * n - math.sin(TILT) * t  # the plane leans back like a thumb pushing clay forward
+        plane = rel @ nt - sign * 0.12 * r * s
+        if sign > 0:
+            Dn = D - w * np.clip(D - plane, 0.0, h * 2)
+        else:
+            Dn = D + w * np.clip(plane - D, 0.0, h * 2)
+    elif br in ("rotate", "twist"):
+        if br == "rotate":
+            if delta is None:
+                return
+            dt = np.asarray(delta, np.float64)
+            ang = sign * float(np.linalg.norm(dt - (dt @ n) * n)) / r * s * w
+            src = D0
+        else:
+            ang = sign * 0.5 * s * w
+            src = D
+        Dn = pt.at(src, (c + _rot(rel, n, -ang)).reshape(-1, 3)).reshape(D.shape)
+    elif br == "pose":
+        if delta is None:
+            return
+        dt = np.asarray(delta, np.float64)
+        ax = np.cross(n, dt)
+        if np.linalg.norm(ax) < 1e-12:
+            return
+        ax = ax / np.linalg.norm(ax)
+        piv = c - n * (0.5 * r)  # inside the limb, under the press
+        ang = sign * float(np.linalg.norm(dt)) / (2.0 * r) * s * w
+        Dn = pt.at(D0, (piv + _rot(pt.P - piv, ax, -ang)).reshape(-1, 3)).reshape(D.shape)
+    elif br == "edge":
+        e = np.abs(_cavity(pt, D))  # only where the surface bends sharply
+        blur = uniform_filter(D, size=3, mode="nearest")
+        Dn = D + sign * min(1.0, 0.5 + s) * w * e * (blur - D)
+    elif br in ("relax", "fillet"):
+        Dn = D.copy()
+        for _ in range(1 + int(s * (7.99 if br == "fillet" else 2.99))):
+            k = np.clip(_curvature(pt, Dn) * pt.cell, -1.0, 1.0)
+            if br == "fillet":  # concave only (OpenVDB's fillet); inverted: convex only, rounding outer edges
+                k = np.minimum(k, 0.0) if sign > 0 else np.maximum(k, 0.0)
+            Dn = Dn + 0.5 * pt.cell * w * k
+    elif br == "erase":
+        Dn = D - min(1.0, 2.0 * s) * w * pt.C  # back toward the field under the layer
+    elif br == "randomize":
+        q = pt.P / max(r * 0.25 * max(st.stamp_scale, 1e-3), 1e-9)
+        Dn = D - sign * h * w * (2.0 * _value_noise(q) - 1.0)
     else:  # pragma: no cover - from_dict checked the name
         raise StrokeError(f"unknown brush {br!r}")
     live = w > 0
