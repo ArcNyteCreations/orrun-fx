@@ -196,25 +196,37 @@ def _v19_to_v20(d: dict) -> dict:
     as saved (the old in-betweens and the anatomical projection stay the character's own post step). The seconds
     keys stay too, as the view the char_rig_* commands read. A frozen copy of anim/character.py's conversion."""
     st = d.get("settings")
-    fps = float((st if isinstance(st, dict) else {}).get("fps", 24.0) or 24.0)
-    for c in d.get("characters", []) or []:
+    try:
+        fps = float((st if isinstance(st, dict) else {}).get("fps", 24.0) or 24.0)
+    except (TypeError, ValueError):
+        return d  # a broken file: the scene check after migration says what is wrong
+    chars = d.get("characters")
+    for c in chars if isinstance(chars, list) else []:
         if not isinstance(c, dict) or c.get("channels"):
             continue
-        ch: dict[str, list] = {}
-        for k in sorted(c.get("keys", []) or [], key=lambda k: float(k["time"])):
-            f = float(k["time"]) * fps
-            for j, v in dict(k.get("pose", {})).items():
-                for comp, x in zip(("rx", "ry", "rz"), v, strict=False):
-                    ch.setdefault(f"{j}.{comp}", []).append([f, float(x), "ease"])
-            if k.get("root") is not None:
-                for comp, x in zip(("x", "y", "z", "yaw"), k["root"], strict=True):
-                    ch.setdefault(f"root.{comp}", []).append([f, float(x), "linear"])
-        for m, ks in dict(c.get("muscles", {}) or {}).items():
-            ch[f"muscle:{m}"] = sorted(([float(k[0]) * fps, k[1], k[2] if len(k) > 2 else "smooth"] for k in ks),
-                                       key=lambda k: k[0])  # fmt: skip
-        c["channels"] = dict(sorted(ch.items()))
-        c["fps"] = fps
+        try:
+            _character_channels(c, fps)
+        except (TypeError, ValueError, KeyError, AttributeError, IndexError):
+            continue  # left as it was: the scene check refuses it with a message
     return d
+
+
+def _character_channels(c: dict, fps: float) -> None:
+    """One character's channels from its keys and muscle keys (raises on malformed data)."""
+    ch: dict[str, list] = {}
+    for k in sorted(c.get("keys", []) or [], key=lambda k: float(k["time"])):
+        f = float(k["time"]) * fps
+        for j, v in dict(k.get("pose", {})).items():
+            for comp, x in zip(("rx", "ry", "rz"), v, strict=False):
+                ch.setdefault(f"{j}.{comp}", []).append([f, float(x), "ease"])
+        if k.get("root") is not None:
+            for comp, x in zip(("x", "y", "z", "yaw"), k["root"], strict=True):
+                ch.setdefault(f"root.{comp}", []).append([f, float(x), "linear"])
+    for m, ks in dict(c.get("muscles", {}) or {}).items():
+        ch[f"muscle:{m}"] = sorted(([float(k[0]) * fps, k[1], k[2] if len(k) > 2 else "smooth"] for k in ks),
+                                   key=lambda k: k[0])  # fmt: skip
+    c["channels"] = dict(sorted(ch.items()))
+    c["fps"] = fps
 
 
 MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
