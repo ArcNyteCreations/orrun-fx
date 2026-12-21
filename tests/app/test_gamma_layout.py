@@ -9,7 +9,7 @@ holding up over a bright, busy shot."""
 import pytest
 from orrunfx_testing import wait_until
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt
-from PySide6.QtGui import QColor, QImage, QPainter, QPalette, QRegion
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPalette, QRegion
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QToolButton
 
@@ -117,12 +117,16 @@ def test_main_l_holds_toolbar_and_verbs_and_lets_the_shot_through(wide, app):
     assert not _region(ml).intersects(_region(vl))
 
 
-@pytest.mark.parametrize("stretch, text", [(100, "Light: Default studio"), (160, "Light"), (180, "")])
-def test_the_light_gives_up_its_name_before_the_arm_reaches_left(app, monkeypatch, stretch, text):
-    """A PC without the UI font draws wider words (about 180 % on the Windows CI machines): the light button
-    shortens, so the bottom arm still starts a fifth in."""
-    from PySide6.QtGui import QFont
+WORDS_PX = 163  # "Light: Default studio" in the Stage's DejaVu Sans fallback
 
+
+def _widen(monkeypatch, percent: int) -> None:
+    """Every UI font drawn `percent` % as wide as DejaVu Sans (WORDS_PX), whichever font this machine has."""
+    from orrunfx.app.stage.components import ui_font
+
+    T.use_theme("stage")
+    natural = QFontMetrics(ui_font()).horizontalAdvance("Light: Default studio")
+    stretch = max(1, round(WORDS_PX * percent / natural))
     set_px = QFont.setPixelSize
 
     def wider(font, px):
@@ -130,14 +134,20 @@ def test_the_light_gives_up_its_name_before_the_arm_reaches_left(app, monkeypatc
         font.setStretch(stretch)
 
     monkeypatch.setattr(QFont, "setPixelSize", wider)
+
+
+@pytest.mark.parametrize("stretch, whole", [(100, True), (160, False)])
+def test_the_light_gives_up_its_name_before_the_arm_reaches_left(app, monkeypatch, stretch, whole):
+    """A PC without the UI font draws wider words (the Windows CI machines): the light button
+    shortens, so the bottom arm still starts a fifth in."""
+    _widen(monkeypatch, stretch)
     win = _window(app, 1920, 1080)
     try:
         st = win.stage
         st.set_light("Default studio", True)
         assert st.view_l.x() == int(win.viewport.width() * 0.2)
         assert st.light_btn.width() >= T.MIN_TARGET and st.light_btn.accessibleName() == "Light: Default studio"
-        if st.light_btn.fontInfo().family() == "Rajdhani":  # the widths above are this font's
-            assert st.light_btn.text() == text
+        assert (st.light_btn.text() == "Light: Default studio") == whole
     finally:
         win.close()
         T.use_theme("classic")
@@ -226,12 +236,14 @@ def _near(a: QColor, b: QColor, tol: int = 40) -> bool:
     return abs(a.red() - b.red()) + abs(a.green() - b.green()) + abs(a.blue() - b.blue()) < tol
 
 
-@pytest.mark.parametrize("wide_font", [False, True], ids=["ui-font", "wide-system-font"])
+@pytest.mark.parametrize("wide_font", [None, "dejavu", "stretched"], ids=["ui-font", "wide-system-font", "windows-ci"])
 def test_layout_holds_at_200_percent_zoom_on_1366x768(app, monkeypatch, wide_font):
     """200 % zoom on a 1366 x 768 screen is a 683 x 384 window: the two Ls still fit, do not overlap, and every
     toolbar control stays whole on its arm (re-judge, Ingrid). Also with a wider fallback font a size up, as on a
     machine without Rajdhani (Windows CI ran 1 px over)."""
-    if wide_font:
+    if wide_font == "stretched":  # as wide as the Windows CI machines' fallback
+        _widen(monkeypatch, 180)
+    elif wide_font:
         build = T.build_tokens
 
         def wider(*a, **k):

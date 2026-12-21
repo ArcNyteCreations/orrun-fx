@@ -751,6 +751,7 @@ class StageChrome(QObject):
         self.light_btn = StageButton("Light", "The shot's lighting. Click to pick a preset: portrait, studio, "
                                      "real world, epic, magical")
         self.light_btn.setObjectName("stageLight")
+        self._light_on = False  # the view draws the shot's light (_place_view shows the button, room allowing)
         self._light_full = "Light"  # its whole text; a short arm shows only "Light" (_place_view)
         self.light_btn.clicked.connect(lambda: self.on_light is not None and self.on_light())
         self.light_btn.setVisible(False)
@@ -953,8 +954,7 @@ class StageChrome(QObject):
             self.light_btn.setText(text)
             self.light_btn.setAccessibleName(text)
             self.light_btn.updateGeometry()
-        if self.light_btn.isHidden() == shown:
-            self.light_btn.setVisible(shown)
+        self._light_on = shown
         self._replace()
 
     def set_camera(self, text: str) -> None:
@@ -1594,19 +1594,21 @@ class StageChrome(QObject):
         # the verb leg's end (or, narrow, right next to it) when its readouts need the room
         start = int(W * 0.2)
         least = MARGIN + leg_w + MARGIN if main_bottom > top - MARGIN else MARGIN
-        for w in (self.cam_label, self.cache_label):
+        for w in (self.cam_label, self.cache_label, self.cook_label):
             w.setVisible(True)
         if self.chip.text() != self._chip_full:
             self.chip.setText(self._chip_full)
             self.chip.updateGeometry()
         self._light_face(0)
+        if self.light_btn.isHidden() == self._light_on:
+            self.light_btn.setVisible(self._light_on)
         if self._play_icon_only:
             self._play_face(False)
         if self._frame_short:
             self._frame_face(False)
         # the light's name goes before the arm reaches further left: "Light", then its icon; the word comes back
         # where the arm has to reach further anyway
-        for face in (0, 1, 2) if not self.light_btn.isHidden() else ():
+        for face in (0, 1, 2) if self._light_on else ():
             self._light_face(face)
             lay.invalidate()
             if W - MARGIN - start >= cut + 2 * PAD + lay.minimumSize().width() + leg_w:
@@ -1628,15 +1630,22 @@ class StageChrome(QObject):
             return cut + 2 * PAD + lay.minimumSize().width() + leg_w - (W - MARGIN - start)
 
         # still short (wide system fonts at 200% zoom): the light keeps only its icon, the selection name shortens,
-        # then Play keeps only its icon, then the frame shows only the current frame; no button is ever cut
+        # then Play keeps only its icon, then the frame shows only the current frame, and last the light goes (the Z menu and the Light tool
+        # keep its presets), then the cook state in words; no button is ever cut
         fm = self.chip.fontMetrics()
         floor = fm.horizontalAdvance("Wwww…")
-        for step in ("light", "name", "name", "play", "frame", "name", "name"):
+        for step in ("light", "name", "name", "play", "frame", "name", "name", "no light", "no cook"):
             over = short()
             if over <= 0:
                 break
             if step == "light":
                 self._light_face(2)
+                continue
+            if step == "no light":
+                self.light_btn.setVisible(False)
+                continue
+            if step == "no cook":
+                self.cook_label.setVisible(False)
                 continue
             if step == "play":
                 self._play_face(True)
@@ -1670,7 +1679,7 @@ class StageChrome(QObject):
         lays = (self._arm_lay, self._leg_lay, self._bottom_lay, self._view_lay)
         return (self.host.width(), self.host.height(), tuple(lay.sizeHint().toTuple() for lay in lays),
                 self._bottom_lay.minimumSize().width(), self.hint.isVisible(), self.hint.sizeHint().width(),
-                tuple(getattr(self, "open", [])), int(getattr(self, "timeline_extra", 0)),
+                self._light_on, self._light_full, tuple(getattr(self, "open", [])), int(getattr(self, "timeline_extra", 0)),
                 tuple(self.drawers[n].fit_height() for n in getattr(self, "open", [])), self.bench.to_json())
 
     def _replace(self) -> None:

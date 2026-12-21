@@ -219,7 +219,7 @@ def test_the_warmer_knows_every_program_a_view_makes(monkeypatch):
     vp = SlangViewport(sc, api="vulkan", warm=0)
     vp.close()
     assert {e for es in made for e in es} == {e for _, e, _ in warm.PROGRAMS}
-    assert not warm.wants_neural(sc) and warm.wants_neural(sc, "neural")
+    assert not warm.wants_neural(sc) and not warm.wants_neural(sc, "neural"), "no textures: nothing can go neural"
 
 
 def test_budget_steps_cache_rays_down():
