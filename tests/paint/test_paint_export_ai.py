@@ -97,6 +97,7 @@ def test_g7_presets_write_what_each_app_wants(painted, tmp_path):
     assert len(us["mesh"]) == 2 and all((tmp_path / "us" / n).is_file() for n in us["mesh"])
     for bad in (lambda: e.paint_export("crate", str(tmp_path), preset="maya"),
                 lambda: e.paint_export("crate", str(tmp_path), preset="gltf", udim=2),
+                lambda: e.paint_export("crate", str(tmp_path), preset="gltf", exr=True),
                 lambda: e.paint_export("crate", str(tmp_path), size=300)):
         with pytest.raises(CommandError):
             bad()
@@ -119,6 +120,7 @@ class _Fake(BaseHTTPRequestHandler):
     """A ComfyUI (upload, prompt, history, view) and a plain image endpoint, both answering red pictures."""
 
     seen: list = []
+    fail = False  # the workflow ends in an error
 
     def log_message(self, *a):
         pass
@@ -146,7 +148,10 @@ class _Fake(BaseHTTPRequestHandler):
 
     def do_GET(self):  # noqa: N802
         self.seen.append((self.path, None, 0))
-        if self.path.startswith("/history/"):
+        if self.path.startswith("/history/") and self.fail:
+            self._send(json.dumps({"p1": {"outputs": {}, "status": {"status_str": "error", "completed": False, "messages": [
+                ["execution_error", {"exception_message": "out of memory"}]]}}}).encode(), "application/json")
+        elif self.path.startswith("/history/"):
             self._send(json.dumps({"p1": {"outputs": {"9": {"images": [{"filename": "o.png"}]}}}}).encode(),
                        "application/json")
         else:  # /view
@@ -187,6 +192,10 @@ def test_g9_ai_texture_through_comfyui_and_http_backends(vk, server, tmp_path, m
     side = (s.normals[:, 2] > -0.4) & (s.normals[:, 2] < 0.6)  # what four views round it, 20 degrees up, see
     assert red[side].mean() > 0.95, red[side].mean()
     assert sum(p == "/upload/image" for p, _a, _n in _Fake.seen) == 12  # depth, normal, mask a view
+    monkeypatch.setattr(_Fake, "fail", True)  # a failed workflow says why, at once
+    with pytest.raises(CommandError, match="out of memory"):
+        e.paint_ai_texture("ball", "red paint", views=1, size=256)
+    monkeypatch.setattr(_Fake, "fail", False)
     # a plain HTTP endpoint with a key from the environment
     monkeypatch.setenv("MY_IMG_KEY", "k123")
     ai.save_backend("http", {"kind": "http", "url": server + "/texture", "key_env": "MY_IMG_KEY"})

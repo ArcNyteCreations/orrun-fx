@@ -464,7 +464,13 @@ class PaintCommands:
                     out.append(items[i])
             else:
                 out = stack
-            out = [d for d in out if d.get("kind", "fill") != "paint"]
+
+            def fills_only(ls):  # folders too; one left with nothing goes
+                kept = [{**d, "layers": fills_only(d.get("layers", []))} if d.get("kind") == "folder" else d
+                        for d in ls if d.get("kind", "fill") != "paint"]
+                return [d for d in kept if d.get("kind") != "folder" or d["layers"]]
+
+            out = fills_only(out)
             if not out:
                 raise _err("nothing to save: smart materials keep fill layers and folders (paint layers are "
                            "strokes on this object)")
@@ -763,7 +769,7 @@ class PaintCommands:
         """Export the painted field as a textured mesh with a named preset: gltf (glTF 2.0 + KHR_materials,
         ORM packed), usd (OpenUSD + MaterialX OpenPBR), unreal (BaseColor, ORM, DirectX normal), unity (Albedo +
         alpha, MetallicSmoothness, OpenGL normal), blender (Cycles: separate maps, OpenGL normal). ``exr``: the
-        linear maps (roughness, metal, height, emission; colour in linear Rec.709) as half-float EXR. ``udim``:
+        linear maps (roughness, metal, height, emission; colour in linear Rec.709) as half-float EXR (not glTF). ``udim``:
         k > 1 bakes k x k UDIM tiles (1001...) of ``size`` each, with the mesh's UVs across them (OBJ + USD; not
         glTF). ``path``: a folder. Changes nothing in the scene."""
         from . import export as X
@@ -776,6 +782,8 @@ class PaintCommands:
             raise _err("udim is 1 (one image) to 10 (10 x 10 tiles)")
         if udim > 1 and preset == "gltf":
             raise _err("glTF has no UDIM tiles: use usd, unreal, unity or blender with udim")
+        if exr and preset == "gltf":
+            raise _err("glTF reads PNG maps only: use usd, unreal, unity or blender with exr")
         if isinstance(faces, bool) or not isinstance(faces, int) or not 16 <= faces <= 200_000:
             raise _err("faces must be a whole number from 16 to 200000")
         if not isinstance(path, str) or not path.strip():

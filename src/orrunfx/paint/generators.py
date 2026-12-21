@@ -4,7 +4,8 @@ bakes, so they follow every sculpt or edit with no bake step).
 
 A generator mask is ``{"kind": "generator", "params": {"type": ..., settings}, "op", "invert", "opacity"}``. It is
 kept as written in the stack (so its settings stay editable) and expanded into P1's mask kinds at compile time
-(``expand``): the first expanded mask takes the generator's op, opacity and invert; the rest multiply into it.
+(``expand``): one mask takes the generator's op, opacity and invert itself; several are a group (between two marker
+masks, paint.slang ops 8 and 9), worked out on their own and then put on the layer's mask by those settings, once.
 """
 
 from __future__ import annotations
@@ -102,10 +103,13 @@ def expand(mask: dict) -> list[dict]:
         out = [{"kind": "feature", "params": {"name": str(p["name"]), "width": float(p["width"])}}]
     else:  # thickness
         out = [{"kind": "thickness", "params": {}, "invert": True, "lo": 0.5 * (1 - p["amount"]), "hi": 1.0}]
+    if len(out) > 1:
+        return [{"kind": "constant", "params": {"group": "start"}}, *out,
+                {**head, "kind": "constant", "params": {"group": "end"}}]
     first = {**out[0], **head}
     if head.get("invert"):
         first["invert"] = not out[0].get("invert", False)
-    return [first, *out[1:]]
+    return [first]
 
 
 def expand_masks(masks: list) -> list:
@@ -113,7 +117,8 @@ def expand_masks(masks: list) -> list:
     out = []
     for m in masks or []:
         if isinstance(m, dict) and m.get("kind") == "generator":
-            out += expand(m)
+            exp = expand(m)  # raises on bad settings, switched off or not
+            out += exp if m.get("enabled", True) else []
         else:
             out.append(m)
     return out

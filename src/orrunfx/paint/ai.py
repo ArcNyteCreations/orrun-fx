@@ -285,13 +285,21 @@ def _comfyui(spec: dict, prompt: str, seed: int, view: dict) -> bytes:
     while time.monotonic() - t0 < TIMEOUT_S:
         with _open(urllib.request.Request(f"{base}/history/{pid}")) as r:
             hist = json.loads(r.read())
-        outs = (hist.get(pid) or {}).get("outputs") or {}
+        entry = hist.get(pid) or {}
+        outs = entry.get("outputs") or {}
         for node in outs.values():
             for im in node.get("images", []):
                 q = urllib.parse.urlencode({"filename": im["filename"], "subfolder": im.get("subfolder", ""),
                                             "type": im.get("type", "output")})
                 with _open(urllib.request.Request(f"{base}/view?{q}")) as r2:
                     return r2.read()
+        status = entry.get("status") or {}
+        if status.get("status_str") == "error":
+            why = next((m[1].get("exception_message", "") for m in status.get("messages") or []
+                        if m and m[0] == "execution_error"), "")
+            raise AIError(f"ComfyUI's workflow failed: {str(why).strip()[:300] or 'see its console'}")
+        if status.get("completed"):
+            raise AIError("ComfyUI's workflow finished without a picture (it needs a Save Image node)")
         time.sleep(0.5)
     raise AIError(f"ComfyUI did not finish within {TIMEOUT_S:.0f} s")
 

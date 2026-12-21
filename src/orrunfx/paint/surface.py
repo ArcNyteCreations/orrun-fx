@@ -81,15 +81,15 @@ class BrickSamples:
         self.gpu = g = gpu or get_gpu()
         self.parts: list[Part] = []
         self._bricks = []
+        want = None if r is None else int(r)
         for store, m in instances:
             m = np.asarray(m, np.float64).reshape(3, 4)
             source = None
-            if (r is not None and int(r) != tile_r(store) and store.levels[0].ntiles
+            if (want is not None and want != tile_r(store) and store.levels[0].ntiles
                     and "aniso" not in store.tile_channels):  # highlight directions don't resample: kept as is
                 source, store = store, relaid(store)
             bi, f = store.tile_layout()
-            r_ = int(r) if r is not None else tile_r(store)
-            r = r_
+            r = tile_r(store) if want is None or "aniso" in store.tile_channels else want
             n = len(bi) * r * r
             sb = SimBricks(g.dev, [store])
             self._bricks.append(sb)
@@ -153,10 +153,11 @@ class BrickSamples:
 
     def coverage(self, dabs) -> np.ndarray:
         """A brush stroke's coverage per sample (paint.slang ``ps_dabs``): dabs [x, y, z, radius, hardness,
-        flow] in world metres, as ``splatchar.paint.layers.stroke_coverage``."""
+        flow, tip, seed] (the last two may be left out: a round tip) in world metres, as ``splatchar.paint.layers.stroke_coverage``."""
         d = np.zeros((max(len(dabs), 1), 8), np.float32)
         for i, x in enumerate(dabs):
-            d[i, :6] = np.asarray(x, np.float64)[:6]
+            x = np.asarray(x, np.float64)[:8]
+            d[i, : len(x)] = x
         n = len(self)
         g = self.gpu
         out = g.buffer(nbytes=4 * max(n, 1))

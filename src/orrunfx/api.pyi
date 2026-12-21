@@ -2623,7 +2623,7 @@ def paint_export(node: str, path: str, preset: str = 'gltf', size: int = 2048, e
     Export the painted field as a textured mesh with a named preset: gltf (glTF 2.0 + KHR_materials,
     ORM packed), usd (OpenUSD + MaterialX OpenPBR), unreal (BaseColor, ORM, DirectX normal), unity (Albedo +
     alpha, MetallicSmoothness, OpenGL normal), blender (Cycles: separate maps, OpenGL normal). ``exr``: the
-    linear maps (roughness, metal, height, emission; colour in linear Rec.709) as half-float EXR. ``udim``:
+    linear maps (roughness, metal, height, emission; colour in linear Rec.709) as half-float EXR (not glTF). ``udim``:
     k > 1 bakes k x k UDIM tiles (1001...) of ``size`` each, with the mesh's UVs across them (OBJ + USD; not
     glTF). ``path``: a folder. Changes nothing in the scene.
 

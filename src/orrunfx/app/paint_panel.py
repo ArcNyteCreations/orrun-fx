@@ -342,13 +342,19 @@ class PaintPanel(GlassFrame):
         m.addAction("Folder", lambda: mode.send("paint_add_folder", name="Folder"))
         sm = m.addMenu("Smart Material")
         names = dict(builtin_names())
-        for k in sorted(names):
-            sm.addAction(k.replace("_", " ").title(), lambda k=k: mode.send("paint_smart_material", name=k))
-        shelf = shelf_items()
-        if shelf:
-            sm.addSeparator()
-            for k in sorted(shelf):
+
+        def fill_smart() -> None:  # as it opens: a material saved a moment ago is there
+            sm.clear()
+            for k in sorted(names):
+                sm.addAction(k.replace("_", " ").title(), lambda k=k: mode.send("paint_smart_material", name=k))
+            mine = sorted(k for k, v in shelf_items().items() if v["kind"] == "material")
+            if mine:
+                sm.addSeparator()
+            for k in mine:
                 sm.addAction(f"{k} (my shelf)", lambda k=k: mode.send("paint_smart_material", name=k))
+
+        fill_smart()
+        sm.aboutToShow.connect(fill_smart)
         gm = m.addMenu("Generator Mask on the Active Layer")
         for k, (about, _d) in GENERATORS.items():
             if k == "id":
@@ -442,7 +448,7 @@ class PaintPanel(GlassFrame):
         udim = 2 if self.udim_box.isChecked() and preset != "gltf" else 1
         folder = EXPORT_DIR / f"{node}_{preset}"
         self.mode.win.send_args("paint_export", {"node": node, "path": str(folder), "preset": preset,
-                                                 "exr": self.exr_box.isChecked(), "udim": udim})  # fmt: skip
+                                                 "exr": self.exr_box.isChecked() and preset != "gltf", "udim": udim})  # fmt: skip
         self.mode.win.notice(f"Exporting to {folder}", 5000)
 
     # -- AI ------------------------------------------------------------------------------------------------------

@@ -125,9 +125,65 @@ def test_g2_strokes_cover_their_path_and_the_eraser_gives_back_the_layer_below(s
     # every tip paints and stays inside its radius
     from orrunfx.paint.strokes import TIPS
 
+    cube = np.abs(s.positions - np.clip(s.positions, [-0.03, -R, 0.0], [0.03, -R, 0.0])).max(1)  # the square tip's rim
+    made = {}
     for tip in TIPS:
         _p, al = rasterise(s, [{**st, "tip": tip, "seed": 2}])
-        assert al["albedo"][outside].max() == 0.0 and al["albedo"][inside].max() > 0.3, tip
+        made[tip] = al["albedo"]
+        out = cube > 1.05 * rad if tip == "square" else outside
+        assert made[tip][out].max() == 0.0 and made[tip][inside].max() > 0.3, tip
+        if tip != "round":
+            assert np.abs(made[tip] - made["round"]).max() > 0.2, tip
+    _p, al = rasterise(s, [{**st, "tip": "spatter", "seed": 9}])
+    assert np.abs(al["albedo"] - made["spatter"]).max() > 0.2  # another seed, another pattern
+
+
+def test_a_generator_goes_on_the_layer_mask_as_one(sphere):
+    """A generator of several masks: invert is 1 minus the whole, max keeps the mask before it, off means off."""
+    from orrunfx.paint import node as PN
+    from orrunfx.paint import stack as S
+
+    _st, s = sphere
+
+    def mask(*ms):
+        return S.evaluate(s, PN.parse(json.dumps([{"channels": {"height": {"value": 1.0}}, "masks": list(ms)}])))["height"]
+
+    dust = {"kind": "generator", "params": {"type": "dust", "scale": 0.02}}
+    half = {"kind": "constant", "params": {"value": 0.5}}
+    d = mask(dust)
+    assert d.min() < 0.05 and d.max() > 0.3
+    assert np.abs(mask({**dust, "invert": True}) - (1 - d)).max() < 1e-5
+    assert np.abs(mask(half, {**dust, "op": "max"}) - np.maximum(d, 0.5)).max() < 1e-5
+    assert np.abs(mask(half, {**dust, "opacity": 0.4}) - 0.5 * 0.4 * d).max() < 1e-5
+    assert np.abs(mask(half, {**dust, "enabled": False}) - 0.5).max() < 1e-6
+
+
+def test_triplanar_normals_lean_the_same_way_on_both_sides(sphere, tmp_path):
+    from PySide6.QtGui import QColor, QImage
+
+    from orrunfx.paint import fills as F
+
+    _st, s = sphere
+    q = QImage(4, 4, QImage.Format.Format_RGBA8888)
+    q.fill(QColor(192, 128, 220, 255))  # leans along the image's +u
+    q.save(str(tmp_path / "n.png"))
+    n, _a = F.evaluate(s, "normal", {"triplanar": {"image": str(tmp_path / "n.png"), "scale": 0.05}})
+    for side in (s.normals[:, 1] < -0.98, s.normals[:, 1] > 0.98):  # the image's u is +x on both
+        assert (n[side, 0] - s.normals[side, 0]).min() > 0.2
+
+
+def test_parts_with_other_tile_sizes_keep_their_own(sphere):
+    from orrunfx.paint.surface import BrickSamples, ensure_layout, tile_r
+    from orrunfx.unified.bricks import BrickStore
+
+    st, _s = sphere
+    fine = BrickStore.from_distance(_Sphere().distance, _Sphere().bounds(), 0.004)
+    ensure_layout(fine, _Sphere())
+    wrote = BrickSamples([(fine, np.eye(3, 4))], r=16)
+    big = wrote.write(wrote.base())[0]
+    assert tile_r(big) == 16 and tile_r(st) != 16
+    both = BrickSamples([(big, np.eye(3, 4)), (st, np.eye(3, 4))])
+    assert [p.r for p in both.parts] == [16, tile_r(st)]
 
 
 def test_g3_mirror_paints_the_mirror_image(sphere):
@@ -345,7 +401,7 @@ def test_g8_cylindrical_text_and_material_folder_fills(vk, tmp_path, monkeypatch
     e.undo()
     # a folder of PBR maps: one layer, each map in its channel
     (tmp_path / "Metal01").mkdir()
-    image("Metal01/Metal01_Color.png", (0, 255, 0))
+    image("Metal01/metal01_diff_4k.png", (0, 255, 0))  # Poly Haven's name for the colour map
     image("Metal01/Metal01_Roughness.png", (51, 51, 51))
     image("Metal01/Metal01_Metalness.png", (255, 255, 255))
     e.paint_material_folder("ball", str(tmp_path / "Metal01"), scale=0.05)
@@ -373,6 +429,14 @@ def test_g13_mask_edits_and_the_shelf(vk, tmp_path, monkeypatch):
     e.paint_save_smart("ball", "my-dirt", mask_of=0)
     shelf = e.paint_shelf()
     assert {"my-rust", "my-dirt"} <= set(shelf["shelf"]) and "edge_wear" in shelf["generators"]
+    f = e.paint_add_folder("ball", "Set", layers=[0])["index"]  # strokes in a folder stay out of a saved material
+    e.paint_stroke("ball", [[0, -0.05, 0]], 0.01, color=[1, 0, 0])
+    e.paint_move_layer("ball", 1, f"{f}.1")
+    e.paint_save_smart("ball", "my-set")
+    saved = json.loads((tmp_path / "my-set.json").read_text())["layers"]
+    assert [x.get("kind", "fill") for x in saved[0]["layers"]] == ["fill"]
+    for _ in range(3):
+        e.undo()
     e.paint_remove_mask("ball", 0, 0)
     assert not e.paint_layers("ball")["layers"][0]["masks"]
     e.paint_smart_material("ball", "my-rust")

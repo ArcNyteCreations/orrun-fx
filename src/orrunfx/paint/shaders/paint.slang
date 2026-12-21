@@ -398,6 +398,16 @@ float mask_eval(float* ins, int i, float3 p, float3 n, float* bk, float* data)
     return v * ins[7];
 }
 
+// the mask so far (have 0: none) with one more, by stack.MASK_OP
+float mask_op(int have, float m, float v, int mo)
+{
+    if (have == 0 || mo == 5) return v;
+    if (mo == 0) return m * v;
+    if (mo == 1) return min(m + v, 1.0);
+    if (mo == 2) return max(m - v, 0.0);
+    return mo == 3 ? max(m, v) : min(m, v);
+}
+
 float3 unit3(float3 v) { return v / max(length(v), 1.0e-12); }
 
 // a channel's first slot and its width (stack.SLOT, stack.WIDTH)
@@ -504,7 +514,8 @@ float3 fill_value(float* ins, int ch, float3 p, float3 n, float3x3 R)
 // samples: 8 floats (p world, 0, n world, 0); data[0..CH) of each sample's base is at code's data (base offset);
 // out: CH floats a sample. Ops: 1 layer (opacity), 2 mask, 3 fill (ch, blend, source...), 4 paint (ch, blend,
 // values offset, width, alpha offset), 5 base (data offset: CH floats a sample), 6 folder start (keep the channels
-// so far), 7 folder end (mix the folder's result over what was kept by the folder's opacity x its masks).
+// so far), 7 folder end (mix the folder's result over what was kept by the folder's opacity x its masks), 8 mask group
+// start, 9 mask group end (mask op, invert, opacity: the group's own mask combined with the layer's so far).
 [shader("compute")][numthreads(64, 1, 1)]
 void ps_stack(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)  // b0 samples, b1 bakes, b2 code, b3 data, b4 out; i0 ncode, i1 nb
 {
@@ -521,6 +532,8 @@ void ps_stack(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)  // b0 samples,
     float st[CH] = {};
     float opacity = 0.0, m = 1.0;
     int have = 0;
+    float out_m = 1.0;  // the layer's mask outside a mask group
+    int out_have = 0;
     float kept[DEPTH * CH] = {};
     int depth = 0;
     for (int k = 0; k < pc.i0; k++)
@@ -552,14 +565,13 @@ void ps_stack(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)  // b0 samples,
         }
         else if (op == 2)
         {
-            float v = mask_eval(ins, i, p, geo, bk, data);
-            int mo = int(ins[2]);
-            if (have == 0 || mo == 5) m = v;
-            else if (mo == 0) m = m * v;
-            else if (mo == 1) m = min(m + v, 1.0);
-            else if (mo == 2) m = max(m - v, 0.0);
-            else if (mo == 3) m = max(m, v);
-            else m = min(m, v);
+            m = mask_op(have, m, mask_eval(ins, i, p, geo, bk, data), int(ins[2]));
+            have = 1;
+        }
+        else if (op == 8) { out_m = m; out_have = have; m = 1.0; have = 0; }
+        else if (op == 9)
+        {
+            m = mask_op(out_have, out_m, (ins[2] > 0.5 ? 1.0 - m : m) * ins[3], int(ins[1]));
             have = 1;
         }
         else if (op == 3)

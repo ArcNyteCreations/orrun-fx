@@ -159,8 +159,7 @@ def evaluate(samples, ch: str, spec: dict) -> tuple[np.ndarray, np.ndarray | Non
             alpha += w[:, a] * al
             if ch == "normal":
                 t = _tangent_normal(px, spec)
-                sg = np.where(N[:, a] < 0, -1.0, 1.0)
-                nrm += w[:, a:a + 1] * (t[:, :1] * U * sg[:, None] + t[:, 1:2] * V)
+                nrm += w[:, a:a + 1] * (t[:, :1] * U + t[:, 1:2] * V)  # the image runs along +U on both sides
         if ch == "normal":
             out = N + nrm
             return out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-12), alpha
@@ -245,7 +244,7 @@ def _channel(ch: str, rgba: np.ndarray, spec: dict) -> np.ndarray:
     return lo + (hi - lo) * rgba[:, 0]
 
 
-MAP_WORDS = {"albedo": ("basecolor", "base_color", "albedo", "diffuse", "color", "col"),
+MAP_WORDS = {"albedo": ("basecolor", "base_color", "albedo", "diffuse", "diff", "color", "col"),
              "roughness": ("roughness", "rough"), "metal": ("metalness", "metallic", "metal"),
              "normal": ("normal_gl", "normalgl", "normal_dx", "normaldx", "normal", "nrm", "nor"),
              "height": ("displacement", "height", "disp"), "ao": ("ambientocclusion", "ao", "occlusion")}

@@ -194,6 +194,10 @@ class Compiled:
     def _mask(self, mk) -> None:
         head = [2, 0, MASK_OP.index(mk.op), mk.lo, mk.hi, mk.contrast, 1.0 if mk.invert else 0.0, mk.opacity]
         p, k = mk.params, mk.kind
+        if k == "constant" and p.get("group") == "start":
+            return self._row([8])
+        if k == "constant" and p.get("group") == "end":
+            return self._row([9, MASK_OP.index(mk.op), 1.0 if mk.invert else 0.0, mk.opacity])
         if k == "paint":
             if mk.values is None:
                 q = [0.0]
