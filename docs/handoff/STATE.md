@@ -28,7 +28,7 @@ cap, 576 film v2, 578 film v3, 589 film v4 (film ~1.0-1.2x Cycles; owner stopped
 contact group, **586 unified Slang cloth solver (merged 2026-12-21 18:41 UTC)**, 593 Heat Map (sim temperature on
 models). Modeling/UI/world: 579 Stage with benches UI, 590 terrain T0-T3b, 592 modeling build (brushes, masks, trims,
 seams, deforms, filters, curves, welds, UV/retopo), 588 roadmap docs, 583 repo cleanup. CI: 569, 571, 573, 574.
-Dropped: 375 judge harness (closed), 324 dependabot (closed), 549 (closed).
+Dropped: 375 judge harness (closed), 549 (closed unmerged). Issue 591: node-editor-scale, owner's PC 50k nodes opens over its 5000 ms bar (open).
 
 ### Open PRs
 (Plans `docs/plans/rig-foundation.md` and `docs/plans/sims-cache-boxless.md` exist only on those PR branches until they merge.)
@@ -89,6 +89,7 @@ Dropped: 375 judge harness (closed), 324 dependabot (closed), 549 (closed).
 | rc.1 (0.1.0-rc.1) | tag only when every `PRE_RELEASE.md` blocker is green on ONE commit incl. 4090 gates; finger gate dropped as blocker (superseded by import-base) | owner priorities below decide order |
 | Qt shell + GPU node canvas card; "no manual save / history ribbon"; U3 | undecided | ask the owner |
 | Skin colour vs measured Asian/Indian/African data | LATER (owner 2026-12-18) | grow + judge sample faces; one capture was out of gamut |
+| scan-skin-import / skin-detail-scan threads (each owed one PR on the old PR 453 line) | superseded by import-base (PR 585) | do not revive; Notes keep lessons only |
 | Agent bench (code mode) | do not dispatch | until the owner says the local model server is up. Note: ai-code-mode |
 
 ## 3. Owner priority order (2026-12-19 06:23 UTC, still current)

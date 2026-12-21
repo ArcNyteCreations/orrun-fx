@@ -66,7 +66,7 @@ Repo/CI (full detail in `CLAUDE.md`, `docs/TESTING.md`, `docs/AGENT_WORKFLOW.md`
 
 ## 5. Where the history lives
 
-`docs/handoff/` (CHANGES, decisions/, notes/, judges-harness/), `docs/plans/`, `docs/*.md` area docs, and the owner's shared folder `orrun-fx/` (judge rounds under `judges/<date>/`, film look rounds under `characters/grown/anny/film*/`, reference photos). Per-feature design notes were kept as project-memory files named in STATE.md; the prune/export list for those is in STATE.md section 5.
+`docs/handoff/` (CHANGES, decisions/, notes/, judges-harness/), `docs/plans/`, `docs/*.md` area docs, and the owner's shared folder `orrun-fx/` (judge rounds under `judges/<date>/`, film look rounds under `characters/grown/anny/film*/`, reference photos). Per-feature design notes were kept as project-memory files named in STATE.md; the condensed copies are in memory/INDEX.md and the stale-file list is in CLEANUP_PROPOSAL.md.
 
 ## 6. Additions 2026-12-21 (owner rules since the first version)
 
