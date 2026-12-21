@@ -4,6 +4,7 @@
 import numpy as np
 import pytest
 
+from orrunfx.core import native
 from orrunfx.core import params as P
 from orrunfx.destruction import fracture as F
 from orrunfx.destruction.materials import STRUCTURAL, structural
@@ -187,3 +188,21 @@ def test_param_lists_match_the_material_library():
     assert structural("glass", tensile=1.0).tensile == 1.0
     with pytest.raises(KeyError, match="unknown structural"):
         structural("cheese")
+
+
+@pytest.mark.skipif(not native.has("winding_inside"), reason="orrunfx_core (compiled core) not installed")
+def test_compiled_inside_test_agrees_with_numpy():
+    rng = np.random.default_rng(4)
+    v, f = F.box_mesh((0.5, 0.1, 0.4))
+    inner = F.box_mesh((0.2, 0.05, 0.2))
+    p = rng.uniform(-0.6, 0.6, (3000, 3)) * [1.0, 0.3, 1.0]
+    # a box; the same wound inwards; two boxes one in the other (wound twice in the middle, or a hollow); a tiny
+    # and a huge one; an open box
+    cases = [(v, f), (v, f[:, ::-1]), (np.concatenate([v, inner[0]]), np.concatenate([f, inner[1] + len(v)])),
+             (np.concatenate([v, inner[0]]), np.concatenate([f, inner[1][:, ::-1] + len(v)])), (v, f[2:])]
+    for vv, ff in cases:
+        for size in (1.0, 1e-6, 1e6):
+            a = F.winding_inside(p * size, vv * size, ff, use_native=False)
+            assert np.array_equal(F.winding_inside(p * size, vv * size, ff, use_native=True), a)
+    assert F.winding_inside(p, v, f).tolist() == (np.abs(p) < [0.5, 0.1, 0.4]).all(1).tolist()
+    assert F.winding_inside(p[:0], v, f).shape == (0,)

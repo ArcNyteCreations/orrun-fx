@@ -38,6 +38,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from ..core import native
+
 STYLES = ("auto", "voronoi", "concrete", "glass", "wood", "stone")
 
 
@@ -122,8 +124,14 @@ def mass_properties(v: np.ndarray, f: np.ndarray) -> tuple[float, np.ndarray]:
     return float(vol), cen
 
 
-def winding_inside(points: np.ndarray, v: np.ndarray, f: np.ndarray, chunk: int = 256) -> np.ndarray:
+def winding_inside(points: np.ndarray, v: np.ndarray, f: np.ndarray, chunk: int = 256,
+                   use_native: bool | None = None) -> np.ndarray:
     """True where points are inside the closed mesh (generalised winding number > 1/2)."""
+    if native.wants("winding_inside", use_native):
+        core = native._core
+        assert core is not None
+        return core.winding_inside(np.ascontiguousarray(points, np.float64), np.ascontiguousarray(v, np.float64),
+                                   np.ascontiguousarray(f, np.int64))
     out = np.zeros(len(points), dtype=bool)
     tri = v[f]
     for s in range(0, len(points), chunk):
