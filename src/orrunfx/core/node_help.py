@@ -11,7 +11,8 @@ from __future__ import annotations
 
 from . import nodegraph as G
 
-SHAPES = {"geometry": "circle", "objects": "square", "field": "diamond", "solver": "hexagon", "coupling": "ring"}
+SHAPES = {"geometry": "circle", "objects": "square", "field": "diamond", "solver": "hexagon", "coupling": "ring",
+          "terrain": "triangle", "terrain_feature": "triangle"}
 # the zone socket pairs a zone's start with its end: the card lists it apart (``zone``), the editor draws the zone
 # what feeds an input of each kind in an example network (a node with no inputs, or one already fed here)
 FEEDER = {"geometry": "grid", "objects": "rigid_box", "field": "field_box"}

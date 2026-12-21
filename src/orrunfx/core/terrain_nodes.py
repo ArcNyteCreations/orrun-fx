@@ -1,0 +1,366 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Terrain nodes: the terrain generator in the node graph (docs/plans/terrain.md, docs/TERRAIN.md).
+
+A ``terrain`` wire carries an immutable :class:`~orrunfx.terrain.core.Terrain` recipe; a ``terrain_feature``
+wire carries one authoring input (a shape, a spline or a mask) as a plain dict. Terrain Macro (or Terrain
+Preset) starts a terrain from a world and its features; each stage node returns a new terrain with one more
+stage; To Field Model bakes a region into bricks (a ``field`` wire, shown and rendered like any field model).
+Nothing heavy runs until something samples the terrain: the macro solve and detail patches are cached by
+content key, so editing a late stage never re-solves the macro layer.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+
+from ..terrain import presets as TP
+from ..terrain.core import MATERIALS, Terrain
+from ..terrain.shapes import MASK_SOURCES, MASK_USES, SHAPE_MODES, SHAPES, SPLINE_KINDS, TerrainError, parse_points
+from .nodegraph import GraphError, Socket, node
+from .params import ParamSpec
+
+TERRAIN_IN = Socket("terrain", "terrain")
+TERRAIN_OUT = Socket("terrain", "terrain")
+FEATURES_IN = Socket("features", "terrain_feature", multi=True)
+FEATURE_OUT = Socket("feature", "terrain_feature")
+MASK_IN = Socket("mask", "terrain_feature")
+FIELD_OUT = Socket("field", "field")
+
+_V = dict(unit="m", soft_min=-4000.0, soft_max=4000.0, step=10.0, vector=True)
+
+
+def _m(label, lo, hi, soft, step=1.0, dec=1, unit="m", help=""):
+    return ParamSpec(label, unit, lo, hi, soft[0], soft[1], step, dec, help=help)
+
+
+def _i(label, lo, hi, soft, help=""):
+    return ParamSpec(label, "", lo, hi, soft[0], soft[1], 1, 0, integer=True, help=help)
+
+
+def _need(ctx, inputs, name="terrain") -> Terrain:
+    t = inputs.get(name)
+    if t is None:
+        raise GraphError(f"node {ctx.node_id!r}: nothing is wired into {name!r} (start with Terrain Macro)")
+    if not isinstance(t, Terrain):
+        raise GraphError(f"node {ctx.node_id!r}: {name!r} needs a terrain wire")
+    return t
+
+
+def _mask(ctx, inputs):
+    m = inputs.get("mask")
+    if m is None:
+        return None
+    if not isinstance(m, dict) or m.get("kind") != "mask":
+        raise GraphError(f"node {ctx.node_id!r}: only a Terrain Mask can drive 'mask'")
+    return m
+
+
+def _stage(ctx, inputs, s: dict) -> dict:
+    t = _need(ctx, inputs)
+    m = _mask(ctx, inputs)
+    if m is not None:
+        s["mask"] = m
+    try:
+        return {"terrain": t.with_stage(s)}
+    except TerrainError as e:
+        raise GraphError(f"node {ctx.node_id!r}: {e}") from None
+
+
+# -- start ---------------------------------------------------------------------------------------
+_MACRO_PARAMS = {
+    "seed": _i("Seed", 0, 2**31 - 1, (0, 1000), "Another seed, another terrain with the same character"),
+    "size": _i("Macro cells", 16, 2048, (64, 512), "Cells across the world's macro grid (the world is square)"),
+    "cell": _m("Macro cell", 1.0, 2000.0, (10.0, 120.0), 1.0, 1, help="Size of one macro cell; world width = cells x cell"),
+    "uplift": _m("Uplift", 0.0, 50.0, (0.0, 5.0), 0.05, 2, "mm/yr", "How fast the ground rises: more uplift, higher and steeper mountains"),
+    "uplift_scale": _m("Uplift pattern", 50.0, 100000.0, (500.0, 20000.0), 50.0, 0, help="Feature size of the uplift's ups and downs"),
+    "uplift_variation": _m("Uplift variation", 0.0, 3.0, (0.0, 2.0), 0.05, 2, "", "0: even uplift (one dome); higher: separate massifs"),
+    "base_relief": _m("Start relief", 0.0, 5000.0, (0.0, 1000.0), 5.0, 0, help="Relief of the ground before erosion (also the border heights)"),
+    "erodibility": _m("Erodibility", 0.0, 100.0, (0.0, 5.0), 0.01, 3, "x1e-4", "How easily rivers cut rock (K): lower is harder rock"),
+    "m": _m("Area exponent m", 0.1, 1.0, (0.2, 0.8), 0.01, 2, "", "Stream power exponent: higher favours big rivers (flat tops, deep canyons)"),
+    "years": _m("Time", 1e4, 1e9, (1e5, 3e7), 1e5, 0, "yr", "How long the landscape erodes"),
+    "steps": _i("Steps", 1, 2000, (10, 200), "Implicit steps on the coarsest level (finer levels take fewer)"),
+    "levels": _i("Levels", 1, 6, (1, 4), "Coarse-to-fine levels inside the macro grid"),
+    "diffusion": _m("Hillslope creep", 0.0, 1.0, (0.0, 0.05), 0.0005, 4, "m²/yr", "Rounds hilltops (left off river channels)"),
+    "talus": _m("Talus angle", 5.0, 89.0, (20.0, 70.0), 0.5, 1, "°", "Steepest slope loose rock holds; steeper slides (thermal erosion)"),
+    "thermal_iterations": _i("Thermal passes", 0, 1000, (0, 200), "Passes of thermal erosion at the end"),
+}
+_MACRO_DEFAULTS = {"seed": 1, "size": 256, "cell": 30.0, "uplift": 1.0, "uplift_scale": 4000.0, "uplift_variation": 0.8,
+                   "base_relief": 120.0, "erodibility": 1.0, "m": 0.4, "years": 2.0e6, "steps": 60, "levels": 3,
+                   "diffusion": 0.005, "talus": 38.0, "thermal_iterations": 20}
+
+
+def _features(ctx, inputs) -> list:
+    fs = [f for f in (inputs.get("features") or []) if f is not None]
+    for f in fs:
+        if not isinstance(f, dict) or f.get("kind") not in ("shape", "spline", "mask"):
+            raise GraphError(f"node {ctx.node_id!r}: 'features' takes Terrain Shape, Spline and Mask nodes")
+    return fs
+
+
+@node("terrain_macro", "Terrain Macro", "terrain", "terrain", inputs=[FEATURES_IN], outputs=[TERRAIN_OUT],
+      params=_MACRO_PARAMS, defaults=_MACRO_DEFAULTS,
+      summary="A {size}-cell world of {cell} cells, eroded for {years}")  # fmt: skip
+def _terrain_macro(ctx, inputs, p):
+    """Starts a terrain: a square world of macro cells raised by uplift and carved by rivers (stream power with
+    lakes, hillslope creep and thermal erosion). Wire shapes, splines and masks into features to steer it."""
+    world = {"seed": int(p["seed"]), "size": int(p["size"]), "cell": float(p["cell"])}
+    macro = {k: float(p[k]) for k in _MACRO_PARAMS if k not in ("seed", "size", "cell", "steps", "levels",
+                                                              "thermal_iterations")}
+    macro.update(steps=int(p["steps"]), levels=int(p["levels"]), thermal_iterations=int(p["thermal_iterations"]))
+    try:
+        t = Terrain(world, macro)
+        for f in _features(ctx, inputs):
+            t = t.with_feature(f)
+    except TerrainError as e:
+        raise GraphError(f"node {ctx.node_id!r}: {e}") from None
+    return {"terrain": t}
+
+
+@node("terrain_preset", "Terrain Preset", "terrain", "terrain", inputs=[FEATURES_IN], outputs=[TERRAIN_OUT],
+      params={"preset": ParamSpec("Preset", choices=TP.names(), help="A finished landscape to start from"),
+              "seed": _i("Seed", 0, 2**31 - 1, (0, 1000), "Another seed, another terrain of the same kind")},
+      defaults={"preset": "alpine", "seed": 1},
+      summary="The {preset} preset")  # fmt: skip
+def _terrain_preset(ctx, inputs, p):
+    """A finished terrain recipe (world, erosion, features and stages) to start from: alpine range, rolling
+    hills, canyon lands, desert mesas or a volcanic island. Add stages after it, or features into it."""
+    try:
+        t = TP.preset(str(p["preset"]), int(p["seed"]))
+        for f in _features(ctx, inputs):
+            t = t.with_feature(f)
+    except (KeyError, TerrainError) as e:
+        raise GraphError(f"node {ctx.node_id!r}: {e}") from None
+    return {"terrain": t}
+
+
+# -- features -------------------------------------------------------------------------------------
+@node("terrain_shape", "Terrain Shape", "terrain", "terrain", outputs=[FEATURE_OUT],
+      params={"shape": ParamSpec("Shape", choices=SHAPES, help="volcano, crater, mesa, plateau, island or hill"),
+              "center": ParamSpec("Center", **_V, help="Where it sits (x, y; z is ignored)"),
+              "radius": _m("Radius", 1.0, 1e6, (50.0, 5000.0), 10.0, 0),
+              "height": _m("Height", -1e4, 1e4, (-500.0, 3000.0), 5.0, 0, help="Height (a crater: its depth)"),
+              "mode": ParamSpec("Mode", choices=SHAPE_MODES,
+                                help="stamp: added once, then eroded; pin: held while it erodes; uplift: steers the uplift"),
+              "strength": _m("Strength", 0.0, 1.0, (0.0, 1.0), 0.01, 2, "", "How hard a pin holds (0 lets erosion win)"),
+              "gain": _m("Uplift gain", 0.0, 20.0, (0.0, 6.0), 0.1, 1, "", "Uplift mode: how much more the shape rises"),
+              "caldera": _m("Caldera", 0.0, 0.8, (0.0, 0.5), 0.01, 2, "", "Volcano: crater width as a share of the radius"),
+              "edge": _m("Edge", 0.01, 1.0, (0.02, 0.6), 0.01, 2, "", "Mesa and plateau: how wide the cliff band is")},
+      defaults={"shape": "volcano", "center": (0.0, 0.0, 0.0), "radius": 1500.0, "height": 800.0, "mode": "stamp",
+                "strength": 0.5, "gain": 2.0, "caldera": 0.15, "edge": 0.1},
+      summary="A {shape} of radius {radius}, {mode}")  # fmt: skip
+def _terrain_shape(ctx, inputs, p):
+    """A landmark shape for Terrain Macro: stamped (then eroded), pinned (held while rivers carve round it) or
+    as an uplift pattern."""
+    f = {k: p[k] for k in ("shape", "radius", "height", "mode", "strength", "gain", "caldera", "edge")}
+    f.update(kind="shape", center=[float(p["center"][0]), float(p["center"][1])])
+    return {"feature": f}
+
+
+@node("terrain_spline", "Terrain Spline", "terrain", "terrain", outputs=[FEATURE_OUT],
+      params={"spline": ParamSpec("Kind", choices=SPLINE_KINDS,
+                                  help="ridge raises a crest; river carves a channel the water follows; road flattens a bed"),
+              "points": ParamSpec("Points", text=True, max_len=65536,
+                                  help="'x y; x y; ...' in metres, upstream first for a river"),
+              "width": _m("Width", 0.5, 1e5, (4.0, 1000.0), 1.0, 1),
+              "soft": _m("Soft edge", 0.0, 1e5, (0.0, 1000.0), 1.0, 1, help="How far past the width it fades out"),
+              "height": _m("Ridge height", -1e4, 1e4, (0.0, 1000.0), 5.0, 0),
+              "depth": _m("Channel depth", 0.0, 1000.0, (0.0, 80.0), 0.5, 1, help="River: depth of the channel below its banks"),
+              "grade": _m("Grade", 0.0, 1.0, (0.0, 0.15), 0.001, 3, "", "River: bed fall per metre; road: steepest grade"),
+              "gain": _m("Uplift gain", 0.0, 20.0, (0.0, 5.0), 0.1, 1, "", "Ridge: extra uplift along it"),
+              "smooth": _m("Smoothing", 0.0, 1e4, (0.0, 500.0), 5.0, 0, help="Road: length its profile is averaged over"),
+              "strength": _m("Strength", 0.0, 1.0, (0.0, 1.0), 0.01, 2, "")},
+      defaults={"spline": "river", "points": "-2000 0; 0 300; 2000 0", "width": 120.0, "soft": 150.0, "height": 150.0,
+                "depth": 10.0, "grade": 0.004, "gain": 1.5, "smooth": 200.0, "strength": 1.0},
+      summary="A {spline} {width} wide")  # fmt: skip
+def _terrain_spline(ctx, inputs, p):
+    """A drawn curve for Terrain Macro: a ridge to raise, a river guide the water must follow (the erosion
+    then works round it) or a road bed flattened at full resolution."""
+    try:
+        pts = parse_points(str(p["points"]))
+    except TerrainError as e:
+        raise GraphError(f"node {ctx.node_id!r}: {e}") from None
+    if len(pts) < 2:
+        raise GraphError(f"node {ctx.node_id!r}: a spline needs at least two points ('x y; x y')")
+    f = {k: p[k] for k in ("spline", "points", "width", "soft", "height", "depth", "grade", "gain", "smooth", "strength")}
+    f["kind"] = "spline"
+    return {"feature": f}
+
+
+@node("terrain_mask", "Terrain Mask", "terrain", "terrain", outputs=[FEATURE_OUT],
+      params={"source": ParamSpec("Source", choices=MASK_SOURCES,
+                                  help="altitude, slope (°), flow (log10 m² drained), curvature, noise, painted strokes or an image"),
+              "lo": _m("From", -1e5, 1e5, (-100.0, 3000.0), 0.1, 2, "", "Lower end of the range that counts"),
+              "hi": _m("To", -1e5, 1e5, (-100.0, 3000.0), 0.1, 2, "", "Upper end"),
+              "soft": _m("Soft", 0.0, 1e5, (0.0, 500.0), 0.1, 2, "", "Fade either side of the range"),
+              "invert": ParamSpec("Invert", toggle=True),
+              "use": ParamSpec("Use", choices=MASK_USES,
+                               help="In Terrain Macro: scale the uplift or the erodibility; on a stage: its strength"),
+              "gain": _m("Gain", 0.0, 20.0, (0.0, 5.0), 0.1, 1, "", "Uplift / erodibility at full mask (1 = unchanged)"),
+              "scale": _m("Noise size", 1.0, 1e5, (20.0, 5000.0), 10.0, 0),
+              "seed": _i("Noise seed", 0, 2**31 - 1, (0, 1000)),
+              "strokes": ParamSpec("Strokes", text=True, max_len=262144, help="Painted: 'x y radius value; ...'"),
+              "path": ParamSpec("Image", text=True, max_len=4096, help="A greyscale image laid over the whole world"),
+              "strength": _m("Strength", 0.0, 1.0, (0.0, 1.0), 0.01, 2, "")},
+      defaults={"source": "slope", "lo": 25.0, "hi": 90.0, "soft": 5.0, "invert": False, "use": "strength", "gain": 2.0,
+                "scale": 500.0, "seed": 1, "strokes": "", "path": "", "strength": 1.0},
+      summary="A {source} mask from {lo} to {hi}")  # fmt: skip
+def _terrain_mask(ctx, inputs, p):
+    """Where something applies: from altitude, slope, flow, curvature, noise, paint strokes or an image. Into
+    Terrain Macro it scales uplift or erodibility (selective erosion); into a stage's mask it sets the
+    stage's strength there."""
+    f = dict(p)
+    f["kind"] = "mask"
+    return {"feature": f}
+
+
+# -- stages ---------------------------------------------------------------------------------------
+@node("terrain_detail", "Terrain Detail Erode", "terrain", "terrain", inputs=[TERRAIN_IN, MASK_IN],
+      outputs=[TERRAIN_OUT],
+      params={"cell": _m("Detail cell", 0.05, 100.0, (0.5, 10.0), 0.05, 2, help="Cell of the fine erosion grid"),
+              "years": _m("Time", 0.0, 1e8, (0.0, 1e5), 100.0, 0, "yr"),
+              "iterations": _i("Passes", 1, 64, (2, 16)),
+              "erodibility": _m("Erodibility", 0.0, 100.0, (0.0, 5.0), 0.01, 3, "x1e-4"),
+              "talus": _m("Talus angle", 5.0, 89.0, (20.0, 70.0), 0.5, 1, "°")},
+      defaults={"cell": 3.75, "years": 20000.0, "iterations": 8, "erodibility": 1.0, "talus": 40.0},
+      summary="Fine erosion at {cell}")  # fmt: skip
+def _terrain_detail(ctx, inputs, p):
+    """Erodes the terrain again on a fine grid, fed by the big rivers above it: rills and gullies the macro
+    grid is too coarse to hold. Done on world-fixed overlapping patches, so tiles always meet exactly."""
+    return _stage(ctx, inputs, {"kind": "detail", **{k: p[k] for k in p}})
+
+
+@node("terrain_amplify", "Terrain Amplify", "terrain", "terrain", inputs=[TERRAIN_IN, MASK_IN], outputs=[TERRAIN_OUT],
+      params={"wavelength": _m("Ravine spacing", 0.1, 1e4, (5.0, 500.0), 1.0, 1),
+              "amplitude": _m("Depth", 0.0, 1000.0, (0.0, 30.0), 0.1, 2),
+              "octaves": _i("Octaves", 1, 8, (1, 5), "Each one about 3x finer"),
+              "ratio": _m("Octave ratio", 1.5, 6.0, (2.0, 4.0), 0.1, 1, "", "Spacing ratio between octaves (Horton's ~3)"),
+              "roughness": _m("Roughness", 0.0, 2.0, (0.3, 1.5), 0.05, 2, "", "How fast finer octaves fade"),
+              "sharpness": _m("Sharpness", 1.0, 6.0, (1.0, 4.0), 0.1, 1, "", "V-shaped valleys, rounded crests"),
+              "orientation": ParamSpec("Direction", choices=("flow", "fixed"),
+                                       help="flow: ravines run downhill; fixed: all at one angle"),
+              "angle": _m("Angle", -360.0, 360.0, (-180.0, 180.0), 1.0, 0, "°")},
+      defaults={"wavelength": 90.0, "amplitude": 5.0, "octaves": 3, "ratio": 3.0, "roughness": 0.8, "sharpness": 2.0,
+                "orientation": "flow", "angle": 0.0},
+      summary="Ravines every {wavelength}, {amplitude} deep")  # fmt: skip
+def _terrain_amplify(ctx, inputs, p):
+    """Close-up detail: phasor-noise ravines that run down the slopes, octave after octave (Grenier et al.
+    2024). Cheap at any distance and seamless everywhere."""
+    return _stage(ctx, inputs, {"kind": "amplify", **{k: p[k] for k in p}})
+
+
+@node("terrain_strata", "Terrain Strata", "terrain", "terrain", inputs=[TERRAIN_IN, MASK_IN], outputs=[TERRAIN_OUT],
+      params={"spacing": _m("Layer height", 0.1, 1000.0, (2.0, 100.0), 0.5, 1),
+              "amount": _m("Amount", 0.0, 1.0, (0.0, 1.0), 0.01, 2, ""),
+              "sharpness": _m("Sharpness", 1.0, 20.0, (1.0, 10.0), 0.1, 1, "", "Flat benches and steep risers"),
+              "tilt": _m("Tilt", -1.0, 1.0, (-0.2, 0.2), 0.001, 3, "", "Dip of the layers (rise per metre)"),
+              "tilt_direction": _m("Dip direction", -360.0, 360.0, (0.0, 360.0), 1.0, 0, "°"),
+              "warp": _m("Warp", 0.0, 1000.0, (0.0, 50.0), 0.5, 1),
+              "warp_scale": _m("Warp size", 1.0, 1e5, (50.0, 2000.0), 10.0, 0),
+              "min_slope": _m("Min slope", 0.0, 2.0, (0.0, 0.5), 0.01, 2, "", "Slope (rise/run) where benches start")},
+      defaults={"spacing": 25.0, "amount": 0.6, "sharpness": 4.0, "tilt": 0.0, "tilt_direction": 0.0, "warp": 8.0,
+                "warp_scale": 400.0, "min_slope": 0.08},
+      summary="Rock layers every {spacing}")  # fmt: skip
+def _terrain_strata(ctx, inputs, p):
+    """Rock strata and terraces: benches every layer height on the slopes, tilted and warped."""
+    return _stage(ctx, inputs, {"kind": "strata", **{k: p[k] for k in p}})
+
+
+@node("terrain_noise", "Terrain Noise", "terrain", "terrain", inputs=[TERRAIN_IN, MASK_IN], outputs=[TERRAIN_OUT],
+      params={"type": ParamSpec("Type", choices=("fbm", "ridged")),
+              "amplitude": _m("Amplitude", 0.0, 1000.0, (0.0, 20.0), 0.1, 2),
+              "scale": _m("Size", 0.05, 1e5, (1.0, 500.0), 0.5, 1),
+              "octaves": _i("Octaves", 1, 10, (1, 8))},
+      defaults={"type": "fbm", "amplitude": 1.0, "scale": 30.0, "octaves": 4},
+      summary="{type} noise {amplitude} high")  # fmt: skip
+def _terrain_noise(ctx, inputs, p):
+    """Small bumps on top: fBm or ridged noise (seeded by the world)."""
+    return _stage(ctx, inputs, {"kind": "noise", **{k: p[k] for k in p}})
+
+
+@node("terrain_climate", "Terrain Climate", "terrain", "terrain", inputs=[TERRAIN_IN], outputs=[TERRAIN_OUT],
+      params={"snow_line": _m("Snow line", -1e4, 1e4, (0.0, 4000.0), 10.0, 0),
+              "snow_blend": _m("Snow blend", 0.0, 2000.0, (0.0, 400.0), 5.0, 0),
+              "snow_slope": _m("Snow holds to", 0.0, 90.0, (20.0, 70.0), 1.0, 0, "°", "Steeper than this sheds snow"),
+              "wind": _m("Wind from", -360.0, 360.0, (0.0, 360.0), 1.0, 0, "°", "Direction the moist air blows toward"),
+              "shadow": _m("Rain shadow", 1.0, 1e5, (50.0, 3000.0), 10.0, 0, help="Height of ridge upwind that dries the air")},
+      defaults={"snow_line": 2200.0, "snow_blend": 150.0, "snow_slope": 45.0, "wind": 270.0, "shadow": 600.0},
+      summary="Snow above {snow_line}")  # fmt: skip
+def _terrain_climate(ctx, inputs, p):
+    """Snow line and rain: snow above the line (not on cliffs), less rain in the lee of ridges. Feeds Auto
+    Material and Scatter."""
+    return _stage(ctx, inputs, {"kind": "climate", **{k: p[k] for k in p}})
+
+
+@node("terrain_material", "Terrain Auto Material", "terrain", "terrain", inputs=[TERRAIN_IN], outputs=[TERRAIN_OUT],
+      params={"rock_slope": _m("Rock from", 0.0, 90.0, (15.0, 60.0), 0.5, 1, "°"),
+              "grass_line": _m("Grass up to", -1e4, 1e4, (0.0, 4000.0), 10.0, 0),
+              "sand": _m("Sand", 0.0, 4.0, (0.0, 2.0), 0.05, 2, "", "Sand on lake shores and river beds"),
+              "grass": _m("Grass", 0.0, 4.0, (0.0, 2.0), 0.05, 2, "", "0 for deserts")},
+      defaults={"rock_slope": 32.0, "grass_line": 1900.0, "sand": 1.0, "grass": 1.0},
+      summary="Rock from {rock_slope}, grass to {grass_line}")  # fmt: skip
+def _terrain_material(ctx, inputs, p):
+    """Splat weights by rule: rock on steep ground, scree below cliffs, sand by water, grass and dirt by height
+    and rain, snow from Climate. Six weights that sum to one: rock, scree, dirt, grass, sand, snow."""
+    return _stage(ctx, inputs, {"kind": "material", **{k: p[k] for k in p}})
+
+
+@node("terrain_scatter", "Terrain Scatter", "terrain", "terrain", inputs=[TERRAIN_IN, MASK_IN], outputs=[TERRAIN_OUT],
+      params={"spacing": _m("Spacing", 0.05, 1e4, (0.5, 100.0), 0.1, 2, help="One candidate per cell this size"),
+              "density": _m("Density", 0.0, 1.0, (0.0, 1.0), 0.01, 2, ""),
+              "material": ParamSpec("On", choices=("any", *MATERIALS), help="Only where this material is"),
+              "scale_min": _m("Scale min", 0.001, 1000.0, (0.1, 5.0), 0.01, 2, ""),
+              "scale_max": _m("Scale max", 0.001, 1000.0, (0.1, 5.0), 0.01, 2, ""),
+              "slope_max": _m("Max slope", 0.0, 90.0, (0.0, 90.0), 1.0, 0, "°"),
+              "align": _m("Align to ground", 0.0, 1.0, (0.0, 1.0), 0.05, 2, ""),
+              "assets": _i("Variants", 1, 256, (1, 16), "How many prototypes the points pick between"),
+              "sink": _m("Sink", 0.0, 1.0, (0.0, 0.5), 0.01, 2, "", "Share of the scale sunk into the ground")},
+      defaults={"spacing": 8.0, "density": 0.5, "material": "any", "scale_min": 0.6, "scale_max": 1.4,
+                "slope_max": 60.0, "align": 0.5, "assets": 4, "sink": 0.1},
+      summary="Points every {spacing} on {material}")  # fmt: skip
+def _terrain_scatter(ctx, inputs, p):
+    """Instance points (rocks, trees, scree) with scale, orientation and variant, the same in every tile:
+    exported as a USD PointInstancer."""
+    s = {"kind": "scatter", "spacing": p["spacing"], "density": p["density"],
+         "material": "" if p["material"] == "any" else p["material"], "scale": [p["scale_min"], p["scale_max"]],
+         "slope_max": p["slope_max"], "align": p["align"], "assets": p["assets"], "sink": p["sink"]}
+    return _stage(ctx, inputs, s)
+
+
+# -- out -----------------------------------------------------------------------------------------
+@node("terrain_to_field", "Terrain To Field Model", "terrain", "terrain", inputs=[TERRAIN_IN], outputs=[FIELD_OUT],
+      params={"center": ParamSpec("Center", **_V, help="Middle of the region to build (x, y)"),
+              "size": _m("Tile size", 1.0, 1e5, (64.0, 4096.0), 1.0, 0, help="Width of the square region built"),
+              "cell": _m("Near detail", 0.01, 100.0, (0.25, 30.0), 0.05, 2, help="Brick cell (finest level)"),
+              "channels": ParamSpec("Materials", toggle=True, help="Store splat weights and flow in the bricks")},
+      defaults={"center": (0.0, 0.0, 0.0), "size": 512.0, "cell": 2.0, "channels": True},
+      summary="{size} of terrain in bricks of {cell}")  # fmt: skip
+def _terrain_to_field(ctx, inputs, p):
+    """Builds a region of the terrain into bricks: a field model the viewport and renderer draw directly, with
+    splat weights and flow stored beside the surface. Polygons only on export."""
+    from ..terrain.bricks import to_bricks
+    from .import_nodes import StoreShape
+
+    t = _need(ctx, inputs)
+    half = float(p["size"]) / 2.0
+    cx, cy = float(p["center"][0]), float(p["center"][1])
+    cell = float(p["cell"])
+    if half / cell > 4096:
+        raise GraphError(f"node {ctx.node_id!r}: {p['size']} m at {cell} m is over 8192 cells across; "
+                         "raise Near detail or build a smaller tile")
+    box = (cx - half, cy - half, cx + half, cy + half)
+    key = hashlib.sha1(json.dumps([t.key(), box, cell, bool(p["channels"])]).encode()).hexdigest()[:20]
+    try:
+        st, _R = to_bricks(t, box, cell, name=ctx.node_id, channels=bool(p["channels"]))
+    except (TerrainError, ValueError) as e:
+        raise GraphError(f"node {ctx.node_id!r}: {e}") from None
+    from ..fields.model import FieldModel
+
+    shape = StoreShape(st, "terrain-" + key).register()
+    return {"field": FieldModel({ctx.node_id: {"kind": "external", "ref": shape.ref}}, ctx.node_id)}
+
+
+def terrain_of(value) -> Terrain | None:
+    """The terrain a node output holds, if any."""
+    return value if isinstance(value, Terrain) else None
+

@@ -34,6 +34,20 @@ def _weight(u):
     return np.where(u < 1.0, s, 1.0 - s)
 
 
+def accumulate_doubling(rcv: np.ndarray, w: np.ndarray) -> np.ndarray:
+    """Sum of ``w`` over each cell and everything upstream, in log(depth) passes: after pass k a cell holds
+    everything up to 2^k - 1 hops above it; the cells exactly 2^k above it bring theirs (pointer doubling)."""
+    n = len(rcv)
+    s = w.astype(np.float64).copy()
+    jump = rcv.copy()
+    ok = jump != np.arange(n)
+    while ok.any():
+        s = s + np.bincount(jump[ok], weights=s[ok], minlength=n)
+        ok = ok & ok[jump]
+        jump = jump[jump]
+    return s
+
+
 def _erode_patch(h: np.ndarray, area_floor: np.ndarray, cell: float, p: dict) -> np.ndarray:
     """Fine stream power + thermal on one patch (its border cells are outlets). Returns the new heights."""
     ny, nx = h.shape
@@ -60,13 +74,7 @@ def _erode_patch(h: np.ndarray, area_floor: np.ndarray, cell: float, p: dict) ->
             rcv = np.where(b, idx + dy * nx + dx, rcv)
             dist = np.where(b, d, dist)
         rcv = np.where(border, idx, rcv).ravel()
-        # drainage by Jacobi passes (exact for paths up to the patch size)
-        a = w.copy()
-        for _j in range(nx + ny):
-            na = w + np.bincount(rcv, weights=a, minlength=n) - a * (rcv == np.arange(n))
-            if np.array_equal(na, a):
-                break
-            a = na
+        a = accumulate_doubling(rcv, w)
         a = np.maximum(a, area_floor.ravel())
         hf = h.ravel()
         hr = hf[rcv]
