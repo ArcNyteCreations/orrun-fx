@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Terrain statistics used as measured gates (docs/plans/terrain.md, acceptance 4-5).
+
+The same numbers are computed for real DEMs (``scripts/terrain/dem_stats.py``, results committed in
+``tests/terrain/dem_stats.json``) and for generated terrain, so "looks eroded" becomes "falls inside the bands
+real landscapes fall in": slope distribution, hypsometric integral, drainage density and the concavity index of
+the slope-area relation (Flint's law, S ~ A^-theta).
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from . import macro as M
+
+CHANNEL_AREA = 1.0e5  # m^2 drained before a cell counts as a channel (0.1 km^2)
+
+
+def slope_deg(h: np.ndarray, dx: float) -> np.ndarray:
+    gy, gx = np.gradient(h, dx)
+    return np.degrees(np.arctan(np.hypot(gx, gy)))
+
+
+def stats(h: np.ndarray, dx: float, channel_area: float = CHANNEL_AREA) -> dict:
+    """Median and 90th percentile slope (deg), relief (m), hypsometric integral, drainage density (1/km) and
+    concavity index theta for heights ``h`` on a grid of ``dx`` metres."""
+    h = np.asarray(h, np.float64)
+    s = slope_deg(h, dx)[1:-1, 1:-1]
+    lo, hi = float(h.min()), float(h.max())
+    r = M.route(h, dx)
+    a = M.accumulate(r.rcv, r.groups, np.full(h.size, dx * dx)).reshape(h.shape)
+    inner = np.zeros(h.shape, bool)
+    inner[2:-2, 2:-2] = True
+    chan = (a >= channel_area) & inner & ~r.lake
+    area_km2 = inner.sum() * dx * dx / 1e6
+    dd = float(chan.sum() * dx / 1000.0 / max(area_km2, 1e-9))
+    # slope to the receiver along channels, binned by log area, then a straight-line fit in log-log
+    hf = h.ravel()
+    sl = (hf - hf[r.rcv]) / np.maximum(r.dist, 1e-9)
+    c = chan.ravel() & (sl > 1e-4)
+    theta = float("nan")
+    if c.sum() > 50:
+        la, ls = np.log10(a.ravel()[c]), np.log10(sl[c])
+        bins = np.linspace(la.min(), la.max(), 12)
+        xs, ys = [], []
+        for b0, b1 in zip(bins[:-1], bins[1:], strict=True):
+            m = (la >= b0) & (la < b1)
+            if m.sum() >= 10:
+                xs.append(np.median(la[m]))
+                ys.append(np.median(ls[m]))
+        if len(xs) >= 3:
+            theta = float(-np.polyfit(xs, ys, 1)[0])
+    return {"slope_median": float(np.median(s)), "slope_p90": float(np.percentile(s, 90)), "relief": hi - lo,
+            "hypsometric": float((h.mean() - lo) / max(hi - lo, 1e-9)), "drainage_density": dd, "concavity": theta}
+
+
+def spectrum_band_power(h: np.ndarray, dx: float, lo_wavelength: float, hi_wavelength: float) -> float:
+    """Power of ``h`` (mean removed, Hann window) between two wavelengths in metres."""
+    h = np.asarray(h, np.float64)
+    h = h - h.mean()
+    w = np.outer(np.hanning(h.shape[0]), np.hanning(h.shape[1]))
+    F = np.abs(np.fft.fft2(h * w)) ** 2
+    ky = np.fft.fftfreq(h.shape[0], dx)
+    kx = np.fft.fftfreq(h.shape[1], dx)
+    k = np.hypot(*np.meshgrid(kx, ky))
+    m = (k >= 1.0 / hi_wavelength) & (k <= 1.0 / lo_wavelength)
+    return float(F[m].sum())
