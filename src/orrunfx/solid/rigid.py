@@ -140,7 +140,8 @@ class RigidSet:
     def solve(self, h: float, pins: list[tuple[int, np.ndarray, np.ndarray, float, np.ndarray]],
               loads: dict[int, tuple]) -> None:
         """One block step per dynamic body from its predicted pose. ``pins``: (body, body-frame point, cloth point
-        now, rho, lambda) per attached cloth point; ``loads``: body -> (force, torque about its centre of mass,
+        now, rho, lambda[, the cloth's 3x3 stiffness there]) per attached cloth point (with the stiffness, lambda is
+        taken as the whole pin force, as the cloth solve leaves it); ``loads``: body -> (force, torque about its centre of mass,
         contact points (m, 3), their forces (m, 3)) from the cloth's contact over the substep."""
         by_body: dict[int, list] = {}
         for p in pins:
@@ -159,13 +160,24 @@ class RigidSet:
             H[:3, :3] = np.eye(3) * b.mass / (h * h)
             H[3:, 3:] = Iw / (h * h)
             g = np.zeros(6)
-            for _, local, xc, rho, lam in by_body.get(k, ()):
+            for pin in by_body.get(k, ()):
+                _, local, xc, rho, lam = pin[:5]
                 pt = b.xp + R @ local
                 r = pt - c
                 J = np.hstack([np.eye(3), -skew(r)])
-                force = rho * (xc - pt) + lam  # pulls the body's point towards the cloth's
+                if len(pin) > 5:
+                    # from the cloth solve: lambda already holds the pin's force at the end of the solve (the last
+                    # dual update added rho C), so adding rho C again would count the strap's pull twice
+                    force = np.asarray(lam, float)
+                else:
+                    force = rho * (xc - pt) + lam  # pulls the body's point towards the cloth's
                 g += J.T @ force
-                H += rho * (J.T @ J)
+                # how stiffly the cloth answers when the body moves: the cloth's own stiffness at the held point
+                # when the caller knows it, else the pin's penalty. The penalty is far stiffer than the cloth, and
+                # one sweep with it makes a light piece as sluggish as a heavy one (rho h^2 of extra mass), so a
+                # buckle on a strap swings down and on until it tears through the cloth.
+                K = pin[5] if len(pin) > 5 else rho * np.eye(3)
+                H += J.T @ K @ J
             load = loads.get(k)
             if load is not None:
                 f, t, pts, fs = load

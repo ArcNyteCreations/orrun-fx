@@ -73,6 +73,20 @@ def scene_refusal(scene: Scene, solver: str = "cloth") -> str | None:
     return None
 
 
+def auto_refusal(scene: Scene, solver: str = "cloth") -> str | None:
+    """Why "auto" keeps this scene's cloth off the unified solver though the solver can run it (None = it may take
+    it). A free piece hanging on cloth runs (tests/solid/test_pieces.py picks the solver by name), but on the cloth
+    gate the buckles still swing too freely for the heavy one to load its strap clearly more than the light one."""
+    refusal = scene_refusal(scene, solver)
+    if refusal is not None:
+        return refusal
+    hung = {h.name for h in scene.hardware if h.solver == solver and not h.fixed}
+    for a in scene.attachments:
+        if a.target in hung:
+            return f"free hardware {a.target!r} hanging on {a.object} (two-way buckle load not yet at the cloth gate)"
+    return None
+
+
 class UnifiedClothSolver(ClothSolver):
     """The cloth solver interface (SolverAdapter) over solid.core.SolidCore."""
 
@@ -143,7 +157,6 @@ class UnifiedClothSolver(ClothSolver):
 
     # -- rigid pieces (hardware) and points held by moving bodies (solid/rigid.py) -------------------------------
     def _setup_pieces(self, m, cols) -> None:
-        from ..solid.model import S_PLANE
         from ..solid.rigid import Body, RigidSet, box_samples
 
         # the state, not the model: VBD's reset put the pieces' starting velocities (Hardware.velocity) there only
@@ -175,9 +188,9 @@ class UnifiedClothSolver(ClothSolver):
         if skipped:
             raise ValueError("the unified cloth solver takes meshes on bodies only as hardware")
         self._piece_meshes = {f"__piece_{b}_{i}": (b, local, tris) for i, b, local, tris in cols["body_meshes"]}
-        statics = [m.shapes[k] for k in range(len(self._shape_ids)) if self._shape_body[k] < 0]
-        statics = [r for r in statics if int(r[0]) in (S_PLANE, 1, 2, 3)]
-        self.rigid = RigidSet(bodies, self.gravity, np.stack(statics) if statics else np.zeros((0, 24))) if bodies else None
+        self.rigid = RigidSet(bodies, self.gravity, self._piece_statics(m.shapes)) if bodies else None
+        # moving colliders' poses change every substep, so the pieces' copy is refreshed then
+        self._moving_statics = any(int(b) >= 0 and int(b) not in self._piece_index for b in self._shape_body)
         if self.rigid is not None:
             self.rigid.contact_radius = max(float(m.radius), 1e-4)
         # cloth points held by a body (hardware or a moving collider): hard pins re-aimed every substep
@@ -186,6 +199,16 @@ class UnifiedClothSolver(ClothSolver):
             if b == self.body_of.get("__world__"):
                 continue
             self._held.append((m.add_pin(i), i, b, np.asarray(local, float)))
+
+    def _piece_statics(self, shapes: np.ndarray) -> np.ndarray:
+        """The colliders the pieces bump into, where they are now: static ones and moving ones (a turning torso),
+        not the pieces themselves. A piece that passed through a moving body would drag its held cloth points into
+        it, and the pins and the body's contact would pull those points apart until the solve blew up."""
+        from ..solid.model import S_PLANE
+
+        keep = [k for k, b in enumerate(self._shape_body)
+                if int(b) not in self._piece_index and int(shapes[k, 0]) in (S_PLANE, 1, 2, 3)]
+        return np.asarray(shapes[keep], np.float32).reshape(len(keep), shapes.shape[1] if len(shapes) else 24)
 
     def _mesh_start(self) -> int:
         pts0 = self._static_mesh[0]
@@ -514,6 +537,8 @@ class UnifiedClothSolver(ClothSolver):
             self.state_0.body_q.assign(bq)
             self.state_0.body_qd.assign(bqd)
         self._update_shapes(h)
+        if rs is not None and self._moving_statics:
+            rs.statics = self._piece_statics(self.core.shapes)
         if self._held:
             targets = self.core.pin_p[:, :3].copy()
             for q, _i, b, local in self._held:
@@ -536,10 +561,11 @@ class UnifiedClothSolver(ClothSolver):
             if self._held:
                 x = self.core.positions()
                 pd = self.core.b["pin_d"].to_numpy().view(np.float32).reshape(-1, 4)
-                for q, i, b, local in self._held:
+                stiff = self._held_stiffness(h, pd)
+                for (q, i, b, local), K in zip(self._held, stiff, strict=True):
                     k = self._piece_index.get(b)
                     if k is not None:
-                        pins.append((k, local, x[i].astype(float), float(pd[q, 3]), pd[q, :3].astype(float)))
+                        pins.append((k, local, x[i].astype(float), float(pd[q, 3]), pd[q, :3].astype(float), K))
             rs.solve(h, pins, loads)
             for b in rs.bodies:
                 bq[b.index, :3], bq[b.index, 3:] = b.x, b.q
@@ -547,6 +573,23 @@ class UnifiedClothSolver(ClothSolver):
             self.state_0.body_q.assign(bq)
             self.state_0.body_qd.assign(bqd)
         self._after(h, 1)
+
+    def _held_stiffness(self, h: float, pd: np.ndarray) -> list[np.ndarray]:
+        """The cloth's own stiffness at each held point (3x3): its block of the last Newton step's Hessian (the block
+        Jacobi preconditioner keeps the inverse) less the point's inertia and its pin. That is what the piece feels
+        when it moves the point, so the piece's block step sees the cloth as stiff as it is, not as stiff as the
+        pin's penalty (solid/rigid.py)."""
+        minv = self.core.b["minv"].to_numpy().view(np.float32).reshape(-1, 3, 3).astype(float)
+        mass = self.core.b["mass"].to_numpy().view(np.float32)
+        out = []
+        for q, i, _b, _local in self._held:
+            Hi = np.zeros((3, 3))
+            if np.abs(minv[i]).sum() > 0.0:
+                Hi = np.linalg.inv(minv[i])
+            K = 0.5 * (Hi + Hi.T) - (float(mass[i]) / (h * h) + float(pd[q, 3])) * np.eye(3)
+            w, V = np.linalg.eigh(K)
+            out.append((V * np.maximum(w, 0.0)) @ V.T)
+        return out
 
     def _piece_loads(self, h: float, bq: np.ndarray) -> dict[int, tuple]:
         """What the cloth's contact gave each piece over the substep: force and torque about its centre of mass."""

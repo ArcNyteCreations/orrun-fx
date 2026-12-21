@@ -98,6 +98,8 @@ class SolidCore:
         self.friction_scale = 1.0
         self._recs: dict = {}
         self._dirty = True
+        self.ckpt = np.zeros(0, np.uint8)  # the GPU buffers at the last checkpoint (before_checkpoint)
+        self.ckpt_index: list = []
         self._upload()
 
     # -- buffers ---------------------------------------------------------------------------------------------------
@@ -308,6 +310,32 @@ class SolidCore:
             self.b["grid_v"].copy_from_numpy(vel.ravel())
         self.grid = {"origin": tuple(float(o) for o in origin), "dx": float(dx), "dims": dims}
         self.grid_drag = float(drag)
+        self._dirty = True
+
+    # -- checkpoints (core/checkpoint.py) ----------------------------------------------------------------------------
+    def before_checkpoint(self) -> None:
+        """Copy every GPU buffer into one numpy array the checkpoint keeps: positions, velocities, the AVBD duals and
+        warm starts all carry from substep to substep, so a resumed run is bit for bit the one that never stopped.
+        One array and a flat index (name, size, ...), since buffers made on the first step (the contact grid) are
+        not in a freshly built core, which a checkpoint path per buffer would need."""
+        raws = [(name, np.asarray(buf.to_numpy(), np.uint8).ravel()) for name, buf in self.b.items()]
+        self.ckpt = np.concatenate([r for _, r in raws]) if raws else np.zeros(0, np.uint8)
+        self.ckpt_index = [x for name, r in raws for x in (name, int(r.nbytes))]
+
+    def after_restore(self) -> None:
+        """Write the checkpoint's buffers back (a new buffer where the size changed) and rebuild what points at them."""
+        index = list(getattr(self, "ckpt_index", []))
+        blob = np.ascontiguousarray(getattr(self, "ckpt", np.zeros(0, np.uint8)), np.uint8).ravel()
+        off = 0
+        for name, n in zip(index[0::2], index[1::2], strict=True):
+            raw = blob[off:off + int(n)].copy()
+            off += int(n)
+            buf = self.b.get(name)
+            if buf is not None and buf.size == raw.nbytes:
+                buf.copy_from_numpy(raw)
+            else:
+                self.b[name] = buffer(self.dev, max(16, raw.nbytes), raw if raw.size else None)
+        self._drop_recordings()
         self._dirty = True
 
     # -- stepping ---------------------------------------------------------------------------------------------------

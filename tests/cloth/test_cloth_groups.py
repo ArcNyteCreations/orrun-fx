@@ -12,7 +12,7 @@ import pytest
 from orrunfx.cloth import groups as G
 from orrunfx.core.commands import CommandError, Engine
 from orrunfx.scene import fileformat as F
-from orrunfx.scene.scene import Garment, Hardware, Keyframe, Panel, RigidBox, Scene, Settings
+from orrunfx.scene.scene import Attachment, Garment, Hardware, Keyframe, Panel, RigidBox, Scene, Settings, Strap
 from orrunfx.solvers.cloth_groups import ClothGroups
 
 OK = {"vbd": True, "zozo": True, "nedo": True}
@@ -75,6 +75,11 @@ def test_unified_takes_the_groups_auto_gave_vbd_in_new_files_only():
     assert p.group_of("a").backend == "unified" == p.group_of("buckle").backend  # rigid pieces ride in it too
     s.hardware[0].fixed, s.hardware[0].keys = True, [Keyframe(0.0, (0.2, 0.3, 1.05))]
     assert G.plan(s, available=on).group_of("a").backend == "vbd"  # a piece moved by keys: not yet
+    s.hardware[0].fixed, s.hardware[0].keys = False, []
+    s.straps.append(Strap("strap", (0.2, 0.3, 1.3), (0.2, 0.3, 1.08), width=0.02, across=(1, 0, 0)))
+    s.attachments += [Attachment("strap", "start", "world"), Attachment("strap", "end", "buckle")]
+    # a free piece hanging on cloth: not yet either (its two-way load misses the cloth gate)
+    assert G.plan(s, available=on).group_of("buckle").backend == "vbd"
 
 
 def test_pin_conflict_in_one_group_follows_the_first_and_says_so():
