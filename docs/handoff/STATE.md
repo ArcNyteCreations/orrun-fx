@@ -21,7 +21,7 @@ asset files (never repo/CI/project files; CC4 renders MAY use RunPod if pod and 
 
 **HOLD (owner 2026-12-21 19:54 UTC): no net new work until the move is done**; only finish what is running. "Sims work
 together", weather and Rust ports are next steps for the receiving project, not threads to start here. Checklist:
-[MOVING_DAY.md](MOVING_DAY.md).
+[MOVING_DAY.md](MOVING_DAY.md). Shared files and published pages are copied to `Cgen\orrun-fx-handoff` on Obelisk (2026-12-21 20:00 UTC).
 
 ## 2. Work register: merged, open, unfinished (the heart of this file)
 
