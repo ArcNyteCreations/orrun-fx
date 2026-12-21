@@ -186,3 +186,67 @@ def test_wrapper_passes_the_couplers_collider_checks():
     w = ClothGroups(G.plan(scene(tunic("a", 0.0, pin="vbd"), tunic("c", 5.0, pin="zozo")), available=OK),
                     {"vbd": Fake("vbd"), "zozo": Fake("zozo")})
     assert isinstance(w, ColliderConsumer) and isinstance(w, ForceEmitter)
+
+
+def test_mixed_groups_all_step_when_one_part_steps_in_one_submit():
+    """A unified group beside a VBD one: the scheduler's one-submit path (ClothGroups.step_many) steps every part,
+    not just the one that has its own step_many."""
+    from orrunfx.core.simulation import Simulation
+    from orrunfx.solvers import cloth_unified
+
+    if not cloth_unified.available()[0]:
+        pytest.skip(cloth_unified.available()[1])
+    s = scene(tunic("a", 0.0), tunic("c", 5.0, pin="vbd"))
+    sim = Simulation(s)
+    c = sim.solvers["cloth"]
+    assert isinstance(c, ClothGroups) and sorted(c.parts) == ["unified", "vbd"]
+    a0, c0 = c.positions("a").copy(), c.positions("c").copy()
+    sim.step(2)
+    assert c.positions("a")[:, 2].mean() < a0[:, 2].mean() - 0.01  # both fall
+    assert c.positions("c")[:, 2].mean() < c0[:, 2].mean() - 0.01
+
+
+def test_mixed_groups_slice_the_water_between_their_parts():
+    class Part:
+        def __init__(self, n):
+            self.n, self.flow, self.j = n, None, np.full((n, 3), float(n))
+
+        def surface(self):
+            return np.zeros((self.n, 3)), np.zeros((self.n, 3)), np.zeros((0, 3), int), np.zeros(0)
+
+        def set_surface_flow(self, source, flow):
+            self.flow = flow
+
+        def surface_impulses(self, target):
+            return self.j
+
+    class Dry:
+        def surface(self):
+            return np.zeros((2, 3)), np.zeros((2, 3)), np.zeros((0, 3), int), np.zeros(0)
+
+    g = ClothGroups.__new__(ClothGroups)
+    g.parts = {"unified": Part(3), "zozo": Dry(), "vbd": Part(4)}
+    g.order = ["unified", "zozo", "vbd"]
+    wet, u = np.arange(9.0), np.arange(27.0).reshape(9, 3)
+    g.set_surface_flow("water", (1000.0, 0.02, wet, u))
+    assert list(g.parts["unified"].flow[2]) == [0, 1, 2] and list(g.parts["vbd"].flow[2]) == [5, 6, 7, 8]
+    j = g.surface_impulses("water")
+    assert j.shape == (9, 3) and (j[:3] == 3).all() and (j[3:5] == 0).all() and (j[5:] == 4).all()
+
+
+def test_auto_falls_back_to_vbd_when_the_unified_build_refuses(monkeypatch):
+    from orrunfx.core.simulation import Simulation
+    from orrunfx.solvers import cloth_unified
+
+    if not cloth_unified.available()[0]:
+        pytest.skip(cloth_unified.available()[1])
+
+    def refuse(self, scene, device):
+        raise ValueError("the unified cloth solver can't take colliders of type ['cylinder'] yet")
+
+    monkeypatch.setattr(cloth_unified.UnifiedClothSolver, "build", refuse)
+    alone = Simulation(scene(tunic("a", 0.0)))  # one group: the scene-wide path
+    assert type(alone.solvers["cloth"]).__name__ == "ClothSolver" and "VBD took" in alone.cloth_plan.notes[-1]
+    mixed = Simulation(scene(tunic("a", 0.0), tunic("c", 5.0, pin="zozo")), cloth_backend=None)
+    if isinstance(mixed.solvers["cloth"], ClothGroups):  # zozo installed: the unified part became VBD
+        assert type(mixed.solvers["cloth"].parts["unified"]).__name__ == "ClothSolver"

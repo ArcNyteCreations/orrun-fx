@@ -30,7 +30,20 @@ class ClothGroups:
     def build(self, scene, device: str) -> None:
         for b in self.order:
             part = self.parts[b]
-            part.build(restrict(scene, self.plan.view(b)), device)
+            sub = restrict(scene, self.plan.view(b))
+            try:
+                part.build(sub, device)
+            except (ValueError, TypeError, NotImplementedError) as exc:
+                # "auto" gave these groups the unified solver and its build found something it can't take yet (a
+                # collider kind, a body mesh): VBD takes them, as before format 19. A pin keeps the error.
+                if b != "unified" or any(g.pinned == "unified" for g in self.plan.groups):
+                    raise
+                from .cloth_vbd import ClothSolver
+
+                part.close() if hasattr(part, "close") else None
+                part = self.parts[b] = ClothSolver(substeps=part.substeps)
+                part.build(sub, device)
+                self.plan.notes.append(f"unified solver could not build its groups ({exc}); VBD took them")
         for b in self.order:
             for n in self.plan.view(b)["garments"] | self.plan.view(b)["straps"] | self.plan.view(b)["hardware"]:
                 self._owner[n] = self.parts[b]
@@ -57,6 +70,18 @@ class ClothGroups:
         for s in self._each():
             self._give_colliders(s)
             s.step(dt)
+
+    def step_many(self, dt: float, n: int) -> None:
+        """``n`` substeps: each part takes them in one go (its own ``step_many`` where it has one, the unified
+        solver's single submit), after the colliders the groups before it hand over."""
+        for s in self._each():
+            self._give_colliders(s)
+            many = getattr(s, "step_many", None)
+            if many is not None:
+                many(dt, n)
+            else:
+                for _ in range(n):
+                    s.step(dt)
 
     def _give_colliders(self, target) -> None:
         if not hasattr(target, "set_cloth_collider"):
@@ -143,6 +168,38 @@ class ClothGroups:
             pts.append(p), vel.append(v), tri.append(np.asarray(t) + base), thick.append(th)
             base += len(p)
         return np.concatenate(pts), np.concatenate(vel), np.concatenate(tri), np.concatenate(thick)
+
+    # -- cloth in water (solvers/liquid.py set_surface): each part's share of the concatenated surface -------------
+    def _surface_spans(self) -> list:
+        out, base = [], 0
+        for s in self._each():
+            k = len(s.surface()[0])
+            out.append((s, base, base + k))
+            base += k
+        return out
+
+    def set_surface_flow(self, source: str, flow) -> None:
+        """The water at the surface points (``surface()`` order) goes to each part that takes it, its own slice."""
+        for s, a, b in self._surface_spans():
+            if hasattr(s, "set_surface_flow"):
+                if flow is None:
+                    s.set_surface_flow(source, None)
+                else:
+                    rho, dx, wet, u = flow
+                    s.set_surface_flow(source, (rho, dx, np.asarray(wet)[a:b], np.asarray(u)[a:b]))
+
+    def surface_impulses(self, target: str):
+        """What each part's water drag gave ``target`` (zeros for parts that don't push water), in ``surface()``
+        order; None when no part has any."""
+        spans = self._surface_spans()
+        out = np.zeros((spans[-1][2] if spans else 0, 3))
+        got = False
+        for s, a, b in spans:
+            j = s.surface_impulses(target) if hasattr(s, "surface_impulses") else None
+            if j is not None and len(j) == b - a:
+                out[a:b] = j
+                got = True
+        return out if got else None
 
     def body_transforms(self) -> np.ndarray:
         arrs = [np.asarray(s.body_transforms()) for s in self._each()]

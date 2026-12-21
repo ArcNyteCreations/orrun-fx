@@ -112,6 +112,10 @@ def test_attach_to_unknown_body_is_refused():
 
 @pytest.mark.parametrize("unified", [False, True])
 def test_cloth_blows_in_the_gas_wind(unified):
+    from orrunfx.solvers import cloth_unified
+
+    if unified and not cloth_unified.available()[0]:
+        pytest.skip(cloth_unified.available()[1])
     def run(rule):
         sc = Scene(settings=Settings(device="cpu"))
         sc.settings.cloth_unified = unified  # VBD for files from before format 19, the unified solver after

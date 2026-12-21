@@ -69,6 +69,10 @@ def _falling_strap(two_way: bool):
 
 
 def test_a_swinging_sheet_pushes_the_air_down():
+    from orrunfx.solvers import cloth_unified
+
+    if not cloth_unified.available()[0]:
+        pytest.skip(cloth_unified.available()[1])
     sim = _falling_strap(True)
     assert type(sim.solvers["cloth"]).__name__ == "UnifiedClothSolver"
     sim.step(6)

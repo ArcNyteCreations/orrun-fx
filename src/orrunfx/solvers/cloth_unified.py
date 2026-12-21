@@ -51,7 +51,7 @@ def scene_refusal(scene: Scene, solver: str = "cloth") -> str | None:
         if h.solver == solver and h.keys:
             return f"hardware {h.name!r} moved by keys (a fixed piece on a path comes later)"
     pieces = {h.name for h in scene.hardware if h.solver == solver}
-    movers = {b.name for b in scene.animated_boxes} | {b.name for b in getattr(scene, "rigid_bodies", [])}
+    movers = {b.name for b in scene.animated_boxes} | {b.name for b in scene.rigid_boxes}
     for a in scene.attachments:
         if a.target != "world" and a.target not in pieces and a.target not in movers and not any(
                 m.name == a.target for m in scene.mesh_colliders):
@@ -131,8 +131,10 @@ class UnifiedClothSolver(ClothSolver):
         from ..solid.model import S_PLANE
         from ..solid.rigid import Body, RigidSet, box_samples
 
-        bq = self.model.body_q.numpy().reshape(-1, 7) if self.model.body_count else np.zeros((0, 7))
-        bqd = self.model.body_qd.numpy().reshape(-1, 6) if self.model.body_count else np.zeros((0, 6))
+        # the state, not the model: VBD's reset put the pieces' starting velocities (Hardware.velocity) there only
+        st = self.state_0 if getattr(self, "state_0", None) is not None else self.model
+        bq = st.body_q.numpy().reshape(-1, 7) if self.model.body_count else np.zeros((0, 7))
+        bqd = st.body_qd.numpy().reshape(-1, 6) if self.model.body_count else np.zeros((0, 6))
         piece_ids = [self.body_of[h.name] for h in self.hardware]
         self._piece_index = {b: k for k, b in enumerate(piece_ids)}
         mass = self.model.body_mass.numpy() if self.model.body_count else np.zeros(0)
@@ -256,7 +258,13 @@ class UnifiedClothSolver(ClothSolver):
 
     def reset(self) -> None:
         super().reset()
+        # nothing a run handed over or held survives it: drag impulses for the water and air, the water's last
+        # flow, the impulses and times owed to the bodies
         self._air_j = None
+        self._water_j = {}
+        self._flows = {}
+        self._imp_acc = None
+        self._body_dt = {}
         if self.rigid is not None:
             bq = self.state_0.body_q.numpy().reshape(-1, 7)
             bqd = self.state_0.body_qd.numpy().reshape(-1, 6)

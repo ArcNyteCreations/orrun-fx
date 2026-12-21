@@ -1428,7 +1428,7 @@ void atomic_add_f(float* f, int n, float x)
 {
     Atomic<uint>* a = (Atomic<uint>*)(f + n);
     uint old = a.load();
-    for (int q = 0; q < 64; q++)
+    for (;;)  // a failed exchange means another thread's add went in: lock-free, every add lands
     {
         uint want = asuint(asfloat(old) + x);
         uint seen = a.compareExchange(old, want);

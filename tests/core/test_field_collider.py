@@ -245,6 +245,10 @@ def test_cloth_drapes_over_a_field_ball(backend):
     """A sheet dropped on a field ball (cloth reads the field, no mesh) drapes over it: no vertex inside the
     ball by more than half the skin, the middle resting on top. VBD pushes points out after each substep; the
     unified solver reads the ball's bricks inside its contact solve."""
+    from orrunfx.solvers import cloth_unified
+
+    if backend == "unified" and not cloth_unified.available()[0]:
+        pytest.skip(cloth_unified.available()[1])
     e = Engine()
     e.scene.settings.cloth_unified = backend == "unified"
     e.create_node("field_sphere", "ball", {"radius": 0.12, "center": [0.0, 0.0, 0.3]})
