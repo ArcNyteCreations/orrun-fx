@@ -1066,6 +1066,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         if off is not None:
             pos = pos + off
         spd = snap.speeds if snap.speeds is not None else np.zeros(len(pos))
+        if self.shading == "heatmap" and self.heat_quantity == "temperature" and "particles" in self.heat()[0]:
+            spd = np.asarray(self.heat()[0]["particles"], np.float32)  # degrees C, not m/s
         spacing = self.scene.fluids[0].spacing if self.scene and self.scene.fluids else 0.04
         deep = (0.18, 0.56, 0.95)
         foam = (0.85, 0.95, 1.0) if self.shading == "debug" else deep

@@ -94,7 +94,7 @@ def test_step_is_fast_for_20k_samples():
     st.step(0.0, {"c": ("character", pts)}, g)
     t0 = time.perf_counter()
     st.step(0.04, {"c": ("character", pts)}, g)
-    assert_fast(time.perf_counter() - t0, 0.25, "a 20k-sample thermal step")
+    assert_fast(time.perf_counter() - t0, 0.05, "a 20k-sample thermal step")
 
 
 def test_snapshot_carries_model_temperatures_next_to_a_fire():
