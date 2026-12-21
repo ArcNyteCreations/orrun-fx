@@ -48,5 +48,6 @@ measured (film-v2.md), SER/TraceRay variants (film-v3.md).
 ## Results
 
 - 2026-12-21 run 50778657340 (film_v4_fixed.py): render(64) after reset() 99 ms head / 67 ms body, all four
-  dispatches whole frames of 16 spp (no ramp); image() 31-43 ms. slice_fast (faster slice ramp) no change: kept
-  opt-in only as a knob, not needed.
+  dispatches whole frames of 16 spp (no ramp); image() 31-43 ms. slice_fast (faster slice ramp) no change: removed.
+- Run 50777622887 (fair gate): head 1.08x, hand 1.22x, body 0.82x Cycles at equal error; film's fixed cost 29-31 ms
+  a render() call. Gate since: Cycles' rate from fresh pairs only (its first reference runs cold; verify finding).

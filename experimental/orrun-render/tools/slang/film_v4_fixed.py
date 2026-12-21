@@ -38,7 +38,7 @@ def one(scene, attrs: dict) -> dict:
     walls, imgs, logs, reads, convs = [], [], [], [], []
     for i in range(REPS):
         r.reset()
-        r.slice_log.clear()
+        r.__dict__.setdefault("slice_log", []).clear()  # made by the sliced path only (Windows)
         t0 = time.perf_counter()
         r.render(HI, seed=i, _image=False)
         t1 = time.perf_counter()
@@ -74,25 +74,15 @@ def one(scene, attrs: dict) -> dict:
 def main() -> int:
     if not G.LOCAL:
         G.install()
-    if os.name == "nt" and os.environ.get("FIXED_TIMER1") == "1":  # Windows timer at 1 ms (waits that sleep)
-        import ctypes  # noqa: PLC0415
-
-        ctypes.windll.winmm.timeBeginPeriod(1)
     variants = [""] + [v for v in os.environ.get("FIXED_VARIANTS", "lean_image=0").split(";") if v]
     from orrunrender.slang.film import FilmRenderer  # noqa: PLC0415
 
-    if os.name == "nt" and "FIXED_TIMER1" not in os.environ:  # the same rows again with the 1 ms timer
-        import subprocess  # noqa: PLC0415
-
-        subprocess.run([sys.executable, __file__], env={**os.environ, "FIXED_TIMER1": "1",
-                                                        "FIXED_VARIANTS": ""}, check=False)
-    tag = "timer1" if os.environ.get("FIXED_TIMER1") == "1" else ""
     for name in os.environ.get("V2_SCENES", "head,body").split(","):
         scene = G.make_scene(name)
         for spec in variants:
             attrs = {k: G._attr(getattr(FilmRenderer, k), v) for k, v in (kv.split("=") for kv in spec.split(","))} \
                 if spec else {}
-            row = {"scene": name, "spp": HI, "variant": (spec or "default") + (" " + tag if tag else ""), **one(scene, attrs)}
+            row = {"scene": name, "spp": HI, "variant": spec or "default", **one(scene, attrs)}
             print("FIXED " + json.dumps(row), flush=True)
     return 0
 

@@ -201,8 +201,8 @@ def cycles_run(scene) -> dict:
     # marginal rate between HI and the reference: Blender's scene sync and BVH build cancel (LO..HI alone
     # is a few ms on a 4090 and timing noise swamped it: 4090 run 50611786343 read 48 M spp/s); median of REPEATS
     # pairs, as film's
-    rates = [(REF_SPP - HI) / max(ref.seconds - b.seconds, 1e-3)]
-    for _ in range(REPEATS - 1):
+    rates = []  # fresh pairs: the first reference above ran cold (kernel load), film's reference after a warm-up
+    for _ in range(REPEATS):
         t_ref = cycles.render(scene, spp=REF_SPP, device="GPU", seed=1).seconds
         t_hi = cycles.render(scene, spp=HI, device="GPU", seed=2).seconds
         rates.append((REF_SPP - HI) / max(t_ref - t_hi, 1e-3))
