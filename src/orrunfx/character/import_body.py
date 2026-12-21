@@ -88,7 +88,7 @@ def rig_body(points: np.ndarray, faces: np.ndarray, template=None, log=None) -> 
     r = rig_mesh(points, faces, log=log)
     body = BodyMesh(points, faces, r.joint_indices, r.joint_weights, list(r.joints))
     sizes = {n: float(k) for n, k in zip(r.joints, r.sizes, strict=True)}
-    best = None
+    best: tuple | None = None
     for k in np.arange(1.0, 0.84, -0.03):  # a rib cage deeper than this chest shrinks as a whole until it is inside
         trial = {n: v * k if n in TRUNK else v for n, v in sizes.items()}
         att = attach_to_body(template, body, {n: r.bind[i, :3, 3] for i, n in enumerate(r.joints)},
@@ -98,6 +98,7 @@ def rig_body(points: np.ndarray, faces: np.ndarray, template=None, log=None) -> 
             best = (inside, att, trial)
         if inside > 0.99:
             break
+    assert best is not None
     _, att, sizes = best
     return att, {**r.report, "bones_inside": bones_inside(att, r.skin, r.skin_faces), "sizes": sizes}
 
@@ -132,8 +133,8 @@ def build_character(name: str, points: np.ndarray, faces: np.ndarray, log=None):
         j = sk.joint(s.joint)
         s.dofs = [dataclasses.replace(d, min_deg=n.min, max_deg=n.max, rest_deg=n.rest)
                   for d, n in zip(s.dofs, j.dofs, strict=True)]  # fmt: skip
-        s.bone_chains = [(by[f"bone:{s.joint}:{k}"].anchors[0].points, by[f"bone:{s.joint}:{k}"].radii)
-                         for k in range(len(s.bone_chains))]  # fmt: skip
+        bones = [by[f"bone:{s.joint}:{k}"] for k in range(len(s.bone_chains))]
+        s.bone_chains = [(b.anchors[0].points, np.asarray(b.radii)) for b in bones]
         s.extra_segments = [tuple(map(tuple, by[f"bone_segment:{s.joint}:{k}"].anchors[0].points.tolist()))
                             for k in range(len(s.extra_segments))]  # fmt: skip
     size = report.pop("sizes")
@@ -144,7 +145,7 @@ def build_character(name: str, points: np.ndarray, faces: np.ndarray, log=None):
         m.radii = m.radii * 0.5 * (size[m.origin_joint] + size[m.insertion_joint])
         m.rest_volume = None
     for o in ch.organs:
-        o.points, o.radii = by[f"organ:{o.name}"].anchors[0].points, by[f"organ:{o.name}"].radii
+        o.points, o.radii = by[f"organ:{o.name}"].anchors[0].points, np.asarray(by[f"organ:{o.name}"].radii)
     ch.body = Body(points=np.asarray(points, np.float64), face_counts=np.full(len(faces), 3),
                    face_indices=np.asarray(faces, np.int64).ravel(), joint_indices=att.joint_indices,
                    joint_weights=att.joint_weights)  # fmt: skip

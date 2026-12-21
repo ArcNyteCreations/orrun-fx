@@ -38,9 +38,9 @@ class RiggedMesh:
     joint_indices: np.ndarray  # (n, 8)
     joint_weights: np.ndarray
     sizes: np.ndarray  # (J,) length of each joint's bone against the template's
+    skin: np.ndarray  # our template's skin laid on this body, for checks
+    skin_faces: np.ndarray
     report: dict = field(default_factory=dict)
-    skin: np.ndarray | None = None  # our template's skin laid on this body, for checks
-    skin_faces: np.ndarray | None = None
 
 
 def rig_mesh(points: np.ndarray, faces: np.ndarray, log=None) -> RiggedMesh:
@@ -120,7 +120,7 @@ def rig_mesh(points: np.ndarray, faces: np.ndarray, log=None) -> RiggedMesh:
         "pieces": int(piece.max() + 1),
     }  # fmt: skip
     return RiggedMesh(list(t.names), [int(x) for x in t.parents], bind, ji[back], jw[back],
-                      bone_sizes(t, joints, skin), report, skin, t.faces)  # fmt: skip
+                      bone_sizes(t, joints, skin), skin, t.faces, report)  # fmt: skip
 
 
 def inside_out(v: np.ndarray, f: np.ndarray) -> bool:
