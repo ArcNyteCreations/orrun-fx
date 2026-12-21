@@ -9,8 +9,9 @@ function of the shot's time, so any frame can be drawn first and always gives th
 - A drop is drawn while it is big enough on screen to be seen (its distance under ``REACH`` times its size); all
   the rest, and all that is further off, is the haze ``extinction`` gives.
 
-The air is tiled with one box of drops, B metres a side, that falls and drifts with the wind: drop i is at
-``(home + velocity t) mod B`` in the copy of the box round the camera. Different sizes use different boxes.
+The air is tiled with copies of one box of drops, B metres a side, that falls and drifts with the wind: drop i is at
+``(home + velocity t) mod B`` in each copy. Different sizes use different boxes. When the rate changes, drops come or
+go and the others stay on their way.
 """
 
 from __future__ import annotations
@@ -24,6 +25,10 @@ REACH = {"rain": 4000.0, "snow": 1500.0}  # a drop is drawn this many of its siz
 SIZES = {"rain": np.array([0.4, 0.7, 1.0, 1.4, 1.9, 2.6, 3.5, 5.0]),
          "snow": np.array([0.8, 1.5, 2.5, 4.0, 6.0, 9.0, 14.0, 20.0, 30.0])}  # edges of the size classes [mm]
 MAX_DROPS = 60_000
+LEAST = 1e-3  # mm/h: less than this is nothing falling
+BOX_DROPS = 40_000  # drops of a class in one box when it falls HEAVY
+HEAVY = {"rain": 50.0, "snow": 5.0}  # mm/h
+USUAL = {"rain": 5.0, "snow": 2.0}  # mm/h: the rate whose sizes the drops of a class have
 
 
 def rain_speed(D):
@@ -62,7 +67,7 @@ def spectrum(kind: str, rate: float):
 
 def extinction(kind: str, rate: float) -> float:
     """How fast light is lost through the falling drops [1/m] (geometric optics: twice their cross-section)."""
-    if rate <= 0.0:
+    if rate < LEAST:
         return 0.0
     D, n, _, _ = spectrum(kind, rate)
     fill = 1.0 if kind == "rain" else 0.35  # an aggregate's branches cover about a third of its disc
@@ -78,61 +83,81 @@ class Drops:
     index: np.ndarray  # stable id
 
 
+def _copies(R: float, B: float, f, half_angle: float):
+    """The copies of a box ``B`` wide (whole steps from the camera) with something in the view cone within ``R``."""
+    k = np.arange(math.floor(-R / B), math.ceil(R / B))
+    k = np.stack(np.meshgrid(k, k, k, indexing="ij"), -1).reshape(-1, 3)
+    mid, half = (k + 0.5) * B, 0.5 * 3.0**0.5 * B
+    ok = np.linalg.norm(np.maximum(np.abs(mid) - 0.5 * B, 0.0), axis=1) < R
+    if f is not None and half_angle < 0.5 * math.pi:
+        on = mid @ f
+        off = np.linalg.norm(mid - on[:, None] * f, axis=1)
+        side = off * math.cos(half_angle) - on * math.sin(half_angle)  # how far outside the cone
+        ok &= side < half + 0.25 / max(math.sin(half_angle), 0.1)
+    return k[ok]
+
+
 def falling(kind: str, rate: float, wind: tuple[float, float], t: float, eye, forward=None, half_angle: float = math.pi,
             seed: int = 0, cap: int = MAX_DROPS, reach: float = 1.0) -> Drops:
     """The drops in sight at time ``t``. ``forward`` and ``half_angle``: only those in that cone round the view.
     ``reach`` scales how far they are drawn; past ``cap`` it shrinks for all of them alike."""
     empty = Drops(kind, np.zeros((0, 3)), np.zeros((0, 3)), np.zeros(0), np.zeros(0, np.int64))
-    if rate <= 0.0:
+    if rate < LEAST:
         return empty
     eye = np.asarray(eye, np.float64)
-    D, n, _, _ = spectrum(kind, rate)
+    D, n, m, v = spectrum(kind, rate)
+    _, usual, _, _ = spectrum(kind, USUAL[kind])
     edges = SIZES[kind]
     parts = []
     cone = 1.0 if forward is None else 0.5 * (1.0 - math.cos(min(half_angle, math.pi)))
     f = None if forward is None else np.asarray(forward, np.float64) / np.linalg.norm(forward)
 
-    def reach_of(b):
-        return REACH[kind] * edges[b + 1] * 1e-3 * reach
+    # Sizes inside a class are drawn from the usual spectrum, whatever the rate; how many there are makes up the rate
+    grids = [np.linspace(edges[b], edges[b + 1], 65) for b in range(len(edges) - 1)]
+    pdfs = [np.interp(g, D, usual) for g in grids]
+    per_drop = [np.trapezoid(w * np.interp(g, D, m * v), g) / np.trapezoid(w, g) for g, w in zip(grids, pdfs, strict=True)]
 
-    def between(a, e):
-        g = np.linspace(a, e, 65)
-        return float(np.trapezoid(np.interp(g, D, n), g))
+    def density(n):  # drops per m^3 of every class
+        return [float(np.trapezoid(np.interp(g, D, n * m * v), g) / k) for g, k in zip(grids, per_drop, strict=True)]
 
-    dens = [between(edges[b], edges[b + 1]) for b in range(len(edges) - 1)]
-    expect = sum(d * 4.0 / 3.0 * math.pi * reach_of(b) ** 3 * cone for b, d in enumerate(dens))
+    dens, heavy = density(n), density(spectrum(kind, HEAVY[kind])[1])
+    expect = sum(d * 4.0 / 3.0 * math.pi * (REACH[kind] * edges[b + 1] * 1e-3 * reach) ** 3 * cone for b, d in enumerate(dens))
     if expect > cap:
         reach *= (cap / expect) ** (1.0 / 3.0)
     for b, d in enumerate(dens):
-        R = reach_of(b)
-        B = 2.0 * R
-        count = d * B**3
+        R = REACH[kind] * edges[b + 1] * 1e-3 * reach
+        # the box is the same for every rate and view, so nothing jumps when they change
+        B = min(2.0 * REACH[kind] * edges[b + 1] * 1e-3, (BOX_DROPS / heavy[b]) ** (1.0 / 3.0))
         rng = np.random.default_rng((seed, b, 77))
-        N = int(count) + int(rng.random() < count - int(count))
+        N = int(d * B**3 + rng.random())
         if N <= 0:
             continue
-        home = rng.random((N, 3)) * B
-        lo, hi = edges[b], edges[b + 1]
-        # sizes inside the class follow the spectrum
-        g = np.linspace(lo, hi, 33)
-        w = np.interp(g, D, n)
+        u = rng.random((N, 8))  # row by row: more rain adds drops and leaves the others where they are
+        home = u[:, :3] * B
+        g, w = grids[b], pdfs[b]
         c = np.concatenate([[0.0], np.cumsum(0.5 * (w[1:] + w[:-1]))])
-        size = np.interp(rng.random(N) * c[-1], c, g)
-        fall = rain_speed(size) if kind == "rain" else snow_speed(size) * (0.8 + 0.4 * rng.random(N))
+        size = np.interp(u[:, 3] * c[-1], c, g)
+        fall = rain_speed(size) if kind == "rain" else snow_speed(size) * (0.8 + 0.4 * u[:, 4])
         vel = np.stack([np.full(N, float(wind[0])), np.full(N, float(wind[1])), -fall], 1)
         p = home + vel * t
         if kind == "snow":  # flakes swing as they fall
-            a, k, ph = 0.02 + 0.05 * rng.random(N), 2.0 + 4.0 * rng.random(N), rng.random((N, 2)) * 2.0 * math.pi
+            a, k, ph = 0.02 + 0.05 * u[:, 5], 2.0 + 4.0 * u[:, 6], u[:, [7, 4]] * 2.0 * math.pi
             p[:, 0] += a * np.sin(k * t + ph[:, 0])
             p[:, 1] += a * np.sin(1.13 * k * t + ph[:, 1])
             vel[:, 0] += a * k * np.cos(k * t + ph[:, 0])
             vel[:, 1] += 1.13 * a * k * np.cos(1.13 * k * t + ph[:, 1])
-        q = np.mod(p - eye + R, B) - R  # the copy of the box round the camera
-        r = np.linalg.norm(q, axis=1)
-        keep = (r < REACH[kind] * size * 1e-3 * reach) & (r > 0.12)
-        if f is not None:
-            keep &= (q @ f) > r * math.cos(min(half_angle, math.pi)) - 0.25
-        parts.append((q[keep] + eye, vel[keep], size[keep] * 1e-3, np.flatnonzero(keep) + (b << 40)))
+        at = np.floor((p - eye) / B).astype(np.int64)
+        q0 = p - eye - at * B  # in the copy of the box that starts at the camera
+        far = REACH[kind] * size * 1e-3 * reach
+        for k in _copies(R, B, f, half_angle):
+            q = q0 + k * B
+            r2 = np.einsum("ij,ij->i", q, q)
+            keep = np.flatnonzero((r2 < far**2) & (r2 > 0.12**2))
+            if f is not None:
+                keep = keep[(q[keep] @ f) > np.sqrt(r2[keep]) * math.cos(min(half_angle, math.pi)) - 0.25]
+            c = (k - at[keep]) & 15  # which copy of the box, counted in the world
+            index = keep + (((c[:, 0] << 8) + (c[:, 1] << 4) + c[:, 2]) << 28) + (b << 40)
+            parts.append((q[keep] + eye, vel[keep], size[keep] * 1e-3, index))
     if not parts:
         return empty
     return Drops(kind, *(np.concatenate([x[k] for x in parts]) for k in range(4)))
@@ -168,7 +193,7 @@ def in_sight(w: dict, eye, forward, half_angle: float, cap: int = MAX_DROPS) -> 
     the ground keeps out."""
     out = []
     for kind in ("rain", "snow"):
-        if w[kind] <= 0.0:
+        if w[kind] < LEAST:
             continue
         d = falling(kind, w[kind], w["wind"], w["time"], eye, forward, half_angle, w["seed"], cap)
         if "height" in w and len(d.pos):

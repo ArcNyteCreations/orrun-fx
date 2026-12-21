@@ -152,7 +152,7 @@ def land_height(surfaces: list, w: Weather) -> np.ndarray | None:
 
 
 def fit_ground(scene: Scene, params: dict, centre: bool, size: bool) -> None:
-    """Put the patch of ground in ``params`` on its ``surface``: over its middle, no wider than it is."""
+    """Put the patch of ground in ``params`` on its ``surface``: over its middle and as wide as it is."""
     f = _field(scene, FieldCollider(name=params["surface"], node=params["surface"]))
     lo, hi = (np.asarray(v, float) for v in f.bounds())
     if not np.isfinite([lo, hi]).all():

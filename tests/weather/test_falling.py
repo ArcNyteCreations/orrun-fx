@@ -63,3 +63,20 @@ def test_shapes():
         assert len(p) == len(v) and t.max() == len(p) - 1
         n = len(p) // len(d.pos)
         assert (np.linalg.norm(p - np.repeat(d.pos, n, 0), axis=1) <= 0.5 * np.repeat(d.size, n) * 1.001).all()
+
+
+@pytest.mark.parametrize("kind,rates", [("rain", (8.0, 8.4)), ("snow", (0.5, 0.52)), ("rain", (100.0, 104.0))])
+def test_drops_stay_on_their_way_when_the_rate_changes(kind, rates):
+    """The second frame's rate is higher: what was there is still there, but for the farthest (past the cap)."""
+    a, b = (F.falling(kind, r, (3.0, 1.0), 40.0, (0, 0, 1.7), (0, 1, 0), 0.5) for r in rates)
+    shared, i, j = np.intersect1d(a.index, b.index, return_indices=True)
+    assert len(shared) > 0.94 * len(a.pos)
+    np.testing.assert_allclose(a.pos[i], b.pos[j], atol=1e-9)
+    assert len(np.unique(b.index)) == len(b.index)
+
+
+@pytest.mark.parametrize("kind", ["rain", "snow"])
+def test_no_rate_breaks_it(kind):
+    for rate in (0.0, 1e-12, 1e-6, 1e-3, 300.0):
+        d = F.falling(kind, rate, (0.0, 0.0), 1.0, (0, 0, 1.7), (0, 1, 0), 0.5)
+        assert len(d.pos) < 1.5 * F.MAX_DROPS and np.isfinite(d.pos).all() and np.isfinite(F.extinction(kind, rate))

@@ -1391,7 +1391,7 @@ def create_weather(preset: str, name: str = 'weather', surface: str = '', center
     Give the scene weather from a preset (see list_weather_presets): a Weather node wired into a Weather
     Solver; change any of its values with set_param afterwards. surface names the graph node of the field model
     (terrain, street, set) that gets wet or snowed on (empty: field colliders, else flat ground); center and size
-    [m] place that patch of ground (size 0: the surface's own width, up to the preset's). One per scene.
+    [m] place that patch of ground (size 0: all of the surface, else the preset's). One per scene.
 
     [group: gas; changes the scene (undoable)]
     """

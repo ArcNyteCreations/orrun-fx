@@ -240,3 +240,17 @@ def test_runs_repeat_and_resume():
         c.step(6.0)
     for n, v in state(c).items():
         np.testing.assert_array_equal(v, sa[n], err_msg=n)
+
+
+def test_wind_wakes_the_air_over_hills_without_any_heat():
+    land = np.zeros((8, 64), np.float32)
+    land[:, 24:40] = 900.0
+    s = S.build("rain", wind=10.0)
+    still, windy = (_solver(nx=64, nz=16, land=land, awake=False, sounding=x) for x in (S.build("rain", wind=0.0), s))
+    for w in (still, windy):
+        w.step(5.0)
+    assert still.grid.n_active == 0 and windy.grid.n_active > 0
+    w = windy
+    for _ in range(5):
+        w.step(5.0)
+    assert np.abs(w.grid.values("w")).max() > 0.5

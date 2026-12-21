@@ -1183,7 +1183,8 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
                 setattr(obj, k, v)
             self._invalidate()
             return self.get_object(name)
-        keys = {"rigid_box": ("position",), "breakable": ("position",), "gas_source": ("center",)}.get(kind, ("lo", "hi"))
+        keys = {"rigid_box": ("position",), "breakable": ("position",), "gas_source": ("center",),
+                "weather": ("lo", "hi", "ground_center")}.get(kind, ("lo", "hi"))
         if not all(hasattr(obj, k) for k in keys):  # field colliders and hair objects follow their own inputs
             raise CommandError(f"{kind} objects cannot be moved this way yet")
         moved = {k: tuple(a + b for a, b in zip(getattr(obj, k), offset, strict=True)) for k in keys}
@@ -1692,7 +1693,7 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         """Give the scene weather from a preset (see list_weather_presets): a Weather node wired into a Weather
         Solver; change any of its values with set_param afterwards. surface names the graph node of the field model
         (terrain, street, set) that gets wet or snowed on (empty: field colliders, else flat ground); center and size
-        [m] place that patch of ground (size 0: the surface's own width, up to the preset's). One per scene."""
+        [m] place that patch of ground (size 0: all of the surface, else the preset's). One per scene."""
         from ..weather.presets import WEATHER_PRESETS, build
         from ..weather.scene import fit_ground
 
@@ -3243,7 +3244,8 @@ _GENS_KEY = "\x00gens"  # the brick generations an autosave document carries to 
 
 def _sim_changed(a: Scene, b: Scene) -> bool:
     """Whether the simulation depends on anything that differs between scenes ``a`` and ``b`` (see _sim_part)."""
-    keys = _SIM_KEYS + (("graph",) if a.field_colliders or b.field_colliders else ())
+    reads = any(s.field_colliders or any(w.surface for w in s.weathers) for s in (a, b))
+    keys = _SIM_KEYS + (("graph",) if reads else ())
     return not all(_same(getattr(a, k), getattr(b, k)) for k in keys)
 
 
@@ -3255,8 +3257,8 @@ _SIM_KEYS = ("settings", "tank", "rigid_boxes", "breakables", "metal_sheets", "f
 def _sim_part(d: dict) -> dict:
     """The part of a scene that the simulation depends on (not markers, layout or the graph's shape)."""
     keys = _SIM_KEYS
-    if d.get("field_colliders"):
-        keys += ("graph",)  # field colliders read their fields from the graph at every frame
+    if d.get("field_colliders") or any(w.get("surface") for w in d.get("weathers") or ()):
+        keys += ("graph",)  # these read their fields from the graph
     return {k: d.get(k) for k in keys}
 
 

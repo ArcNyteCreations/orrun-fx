@@ -36,7 +36,7 @@ class GroundSettings:
     repose: float = REPOSE
     drying: float = 0.5  # mm of water an hour the air takes up between showers
     drift: float = 1.0  # how much wind sorts the falling snow into the lee (0: none)
-    hollows: float = 0.0  # depth [m] of small hollows added to ground that is perfectly flat, so puddles can stand
+    hollows: float = 0.0  # depth [m] of small hollows added where the ground is perfectly flat, so puddles can stand
     seed: int = 0
 
 
@@ -171,10 +171,13 @@ class Ground:
     """Water and snow on ``height`` (ny, nx) [m], columns ``cell`` apart. ``step`` it with what falls."""
 
     def __init__(self, height: np.ndarray, s: GroundSettings):
+        from scipy.ndimage import maximum_filter, minimum_filter
+
         self.s = s
         self.height = np.asarray(height, np.float64)
         self.flat = float(np.ptp(self.height)) < 1e-4
-        self.relief = self._hollow_noise() if s.hollows > 0.0 else np.zeros_like(self.height)
+        self.level = maximum_filter(self.height, 3) - minimum_filter(self.height, 3) < 1e-4  # flat round this column
+        self.relief = self._hollow_noise() * self.level if s.hollows > 0.0 else np.zeros_like(self.height)
         self._made = SimpleNamespace(hollows=None, reach=(None, None))  # follows from the height (not checkpointed)
         self.film = np.zeros_like(self.height)  # mm
         self.pool = np.zeros(1)  # water per hollow [m x columns]
@@ -300,11 +303,10 @@ class Ground:
         t = math.tan(math.radians(self.s.repose)) * self.s.cell
         per_m = self.s.snow_density
         d = self.snow / per_m
-        h = np.pad(self.height, 1, mode="edge")
+        h = np.pad(self.height, 1, constant_values=np.inf)  # a wall round the map: no snow leaves it
         for _ in range(rounds):
             H = h.copy()
             H[1:-1, 1:-1] += d
-            H[0], H[-1], H[:, 0], H[:, -1] = H[1], H[-2], H[:, 1], H[:, -2]
             c = H[1:-1, 1:-1]
             ex = [np.maximum(c - H[1 + dj : H.shape[0] - 1 + dj, 1 + di : H.shape[1] - 1 + di] - t * math.hypot(dj, di), 0.0)
                   for dj, di in NEIGHBOURS]
@@ -453,8 +455,8 @@ def snow_store(g: Ground, lo_xy, name: str = "snow"):
 
 def puddle_store(g: Ground, lo_xy, name: str = "puddles"):
     d = g.puddles()
-    if g.flat:  # hollows only stand for a flat floor's unevenness: the water lies on the floor that is drawn
-        top = g.height + 0.0015 + np.minimum(d, 0.0015)
-    else:
-        top = g.height + d
+    # Added hollows only stand for a flat floor's unevenness: their water lies on the floor that is drawn, as a sheet.
+    # Real hollows (and added ones that overflow) show the level the water stands at.
+    sheet = np.where(g.relief < 0.0, 0.0015 + np.minimum(d, 0.0015), 0.0)
+    top = g.height + np.maximum(d + g.relief, sheet)
     return layer_store(top, np.clip(d / 0.002, 0.0, 1.0), g.height, lo_xy, g.s.cell, name)

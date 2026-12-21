@@ -555,7 +555,8 @@ def _weather(b: _Builder) -> None:
         t = np.concatenate([np.array([[0, 1, 2], [0, 2, 3]]) + 4 * k for k in range(4)])
         b.sc.add_mesh(f"{w['name']}.snow beyond"[:NAME_LIMIT], v, t,
                       b.material("stone", colour=tuple(c1), roughness=float(rough)))  # (not part of the framing)
-    smoke = b.shot.gas_volume is not None or b.shot.gas_grids is not None or b.shot.gas_vdb is not None
+    smoke = (any(d.name not in b.shot.hidden for d in getattr(b.shot.scene, "gas_domains", ()))
+             and any(g is not None for g in (b.shot.gas_volume, b.shot.gas_grids, b.shot.gas_vdb)))
     if b.shot.cloud_volume is not None:
         if smoke:
             b.notes.append("clouds left out: the smoke is the scene's one volume")

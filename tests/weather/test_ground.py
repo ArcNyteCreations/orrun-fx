@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from orrunfx.weather import ground as G
 
@@ -96,3 +97,31 @@ def test_layers_are_field_surfaces():
     p = np.array([[3.05, 3.05, g.height[30, 30] + g.depth()[30, 30]]])
     assert abs(s.distance(p)[0]) < 0.03
     assert G.snow_store(G.Ground(_bumpy(), G.GroundSettings()), (0.0, 0.0)) is None
+
+
+def test_snow_does_not_slide_off_the_map():
+    """On a slope steeper than snow stands, down to the edge: nothing goes missing."""
+    y = np.arange(40) * 0.1
+    h = np.repeat((y * 2.0)[:, None], 40, axis=1)
+    g = G.Ground(h, G.GroundSettings(cell=0.1))
+    g.start(snow=0.2)
+    b = g.budget()
+    assert b["snow"] == pytest.approx(b["fell"], rel=1e-9)
+
+
+def test_water_in_a_real_hollow_stands_level_beside_a_flat_floor():
+    """A basin 0.2 m deep in a floor with small added hollows: the basin's water is flat, the floor's a thin sheet."""
+    c = 0.05
+    x = (np.arange(80) + 0.5) * c - 2.0
+    X, Y = np.meshgrid(x, x)
+    h = -np.maximum(0.2 - 0.3 * np.hypot(X, Y), 0.0)
+    g = G.Ground(h, G.GroundSettings(cell=c, hollows=0.02))
+    g.start(wet=30.0)
+    d = g.puddles()
+    deep = h < -0.12
+    assert np.ptp((h + d)[deep & (d > 0)]) < 1e-9
+    st = G.puddle_store(g, (-2.0, -2.0))
+    level = float((h + d)[deep & (d > 0)].max())
+    p = np.array([[0.0, 0.0, level - 0.004], [0.0, 0.0, level + 0.004]])
+    s = st.sample_sdf(p)
+    assert s[0] < 0.0 < s[1]

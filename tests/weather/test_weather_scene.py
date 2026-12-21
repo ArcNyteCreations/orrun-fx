@@ -166,3 +166,40 @@ def test_old_files_have_no_weather():
 
     d, notes = fileformat.migrate({"format": {"name": "orrun-scene", "version": 21}, "settings": {}})
     assert d["weathers"] == [] and fileformat.FORMAT_VERSION >= 22
+
+
+def test_moving_and_scaling_weather_takes_its_ground_along(engine):
+    engine.create_weather(preset="storm", center=[1.0, 0.0, 0.0], size=8.0)
+    engine.translate_object("weather", [2.0, 3.0, 0.5])
+    assert engine.get_object("weather")["ground_center"] == pytest.approx([3.0, 3.0, 0.5])
+    before = engine.get_object("weather")
+    engine.create_node("transform", "half", {"scale": 0.5})
+    wire = next(k for k in engine.scene.graph["links"] if k["from"] == "weather")
+    engine.disconnect(wire["from"], wire["out"], wire["to"], wire["in"])
+    engine.connect("weather", wire["out"], "half", "objects")
+    engine.connect("half", "objects", wire["to"], wire["in"])
+    w = engine.scene.weathers[0]
+    for k in ("cell", "ground_size", "patch_size", "trigger_radius", "trigger_height"):
+        assert getattr(w, k) == pytest.approx(0.5 * before[k])
+
+
+def test_the_map_shows_the_ground_and_not_the_sky(engine):
+    from orrunfx.scene.scene_map import bounds, proxies
+
+    engine.create_weather(preset="storm", size=8.0)
+    lo, hi = bounds(proxies(engine.scene))
+    assert (hi - lo).max() == pytest.approx(8.0)
+
+
+def test_editing_the_surface_under_the_weather_restarts_it(engine):
+    from orrunfx.core.commands import _sim_changed, _sim_part
+    from orrunfx.scene.scene import Scene
+
+    engine.create_weather(preset="rain", size=6.0)
+    a = Scene.from_dict(engine.scene.to_dict())
+    b = Scene.from_dict(engine.scene.to_dict())
+    b.graph["nodes"]["ball"] = {"type": "sphere", "params": {"radius": 2.0}}
+    assert not _sim_changed(a, b) and "graph" not in _sim_part(a.to_dict())
+    for s in (a, b):
+        s.weathers[0].surface = "ball"
+    assert _sim_changed(a, b) and "graph" in _sim_part(a.to_dict())

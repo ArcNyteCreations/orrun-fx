@@ -454,7 +454,9 @@ def _transform(ctx, inputs, p):
         mpm_body=lambda b: replace(b, lo=pt(b.lo), hi=pt(b.hi)),
         liquid=lambda b: replace(b, lo=pt(b.lo), hi=pt(b.hi), cell=b.cell * s, velocity=size(b.velocity)),
         weather=lambda w: replace(w, lo=pt(w.lo), hi=pt(w.hi), cell=w.cell * s, ground_center=pt(w.ground_center),
-                                  ground_size=w.ground_size * s, ground_cell=w.ground_cell * s),
+                                  ground_size=w.ground_size * s, ground_cell=w.ground_cell * s,
+                                  patch_size=w.patch_size * s, trigger_radius=w.trigger_radius * s,
+                                  trigger_height=w.trigger_height * s),
     )}  # fmt: skip
 
 

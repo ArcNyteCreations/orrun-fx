@@ -183,7 +183,8 @@ class VkWeather(VkGasSolver):
         if self.steps == 0:
             boxes += [(np.subtract(b.centre, b.radius), np.add(b.centre, b.radius)) for b in s.bubbles]
         lo, hi = np.asarray(s.lo, float), np.asarray(s.hi, float)
-        if s.heat or s.evaporation:
+        windy = self.land is not None and float(np.hypot(self.base[:, U], self.base[:, V]).max()) > 0.0
+        if s.heat or s.evaporation or windy:  # (hills lift the wind that meets them)
             top = s.dx * TILE
             if self.land is not None:
                 top += float(self.land.max())
