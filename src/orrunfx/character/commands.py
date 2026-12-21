@@ -519,7 +519,7 @@ class CharacterCommands:
         return {"name": name, "muscles": out, "keyed": {m: [_K.copy(k) for k in v] for m, v in c.muscles.items()},
                 "activation": c.activation}
 
-    def _muscle_channel(self, name: str, muscle: str) -> list[list]:
+    def _muscle_channel(self, name: str, muscle: str) -> list:
         from ..core.commands import CommandError
         from ..solvers.character import load_character
 
@@ -529,7 +529,7 @@ class CharacterCommands:
             raise CommandError(f"{name!r} has no muscle {muscle!r}; char_rig_muscles lists them")
         return [_K.copy(k) for k in c.muscles.get(muscle, [])]
 
-    def _set_muscles(self, name: str, muscle: str, keys: list[list]) -> None:
+    def _set_muscles(self, name: str, muscle: str, keys: list) -> None:
         chans = {m: [_K.copy(k) for k in v] for m, v in self._find(name).muscles.items()}
         if keys:
             chans[muscle] = keys

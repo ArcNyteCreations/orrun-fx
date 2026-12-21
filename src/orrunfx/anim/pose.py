@@ -76,13 +76,13 @@ def _fill(values: dict, owner: str, skel, t: float) -> OwnerPose:
     for path, v in values.items():
         target = path[len(owner) + 1 :]
         kind, name, comp = parse_target(target, skel)
-        if kind == "rot":
+        if kind == "rot" and isinstance(comp, int):
             p.rotations.setdefault(name, np.zeros(3))[comp] = float(v)
-        elif kind == "slide":
+        elif kind == "slide" and isinstance(comp, int):
             p.translations.setdefault(name, np.zeros(3))[comp] = float(v)
         elif kind == "dof":
-            p.dofs.setdefault(name, {})[comp] = float(v)
-        elif kind == "root":
+            p.dofs.setdefault(name, {})[str(comp)] = float(v)
+        elif kind == "root" and isinstance(comp, int):
             root = np.zeros(4) if root is None else root
             root[comp] = float(v)
         else:
@@ -143,11 +143,12 @@ def owner_pose(store: dict, owner: str, t: float, skel=None,
         dW = (Wp - Wm) / (2 * h)
     else:
         h = DIFF_STEP
-        Wp = owner_pose(store, owner, t + h, skel, post, velocity=False).world
-        Wm = owner_pose(store, owner, t - h, skel, post, velocity=False).world
+        Wp = _world(skel, owner_pose(store, owner, t + h, skel, post, velocity=False))
+        Wm = _world(skel, owner_pose(store, owner, t - h, skel, post, velocity=False))
         dW = (Wp - Wm) / (2 * h)
     from ..skeleton.rotation import angular_velocity
 
+    W = _world(skel, p) if p.world is None else p.world
     p.linear_velocity = dW[:, :3, 3]
-    p.angular_velocity = angular_velocity(p.world[:, :3, :3], dW[:, :3, :3])
+    p.angular_velocity = angular_velocity(W[:, :3, :3], dW[:, :3, :3])
     return p

@@ -182,7 +182,7 @@ def from_rig_spec(spec: dict, name: str = "rig") -> Skeleton:
                 dofs = [Dof(jid, axis, float(lo), float(hi), kind="trans")]
             elif kind == "ball":
                 per = lim if lim and isinstance(lim[0], (list, tuple)) else [lim or (-180.0, 180.0)] * 3
-                dofs = [Dof(f"{jid}.{a}", tuple(ax), float(per[k][0]), float(per[k][1]))
+                dofs = [Dof(f"{jid}.{a}", (ax[0], ax[1], ax[2]), float(per[k][0]), float(per[k][1]))
                         for k, (a, ax) in enumerate(zip("xyz", np.eye(3).tolist(), strict=True))]  # fmt: skip
         elif "bone" in props:
             at = np.asarray(props["bone"].get("head", (0.0, 0.0, 0.0)), np.float64)
@@ -208,11 +208,12 @@ def from_rig_spec(spec: dict, name: str = "rig") -> Skeleton:
 
 
 def from_bvh(clip, convention: str = "bvh") -> Skeleton:
-    """A BVH clip's hierarchy (splatchar ``rig.bvh.Clip``-like: ``joints``, ``parents``, ``offsets``): bind is the
-    offsets accumulated with no rotation (BVH's rest)."""
+    """A BVH clip's hierarchy (splatchar ``rig.bvh.Clip``-like: ``names`` (or ``joints``), ``parents``, ``offsets``):
+    bind is the offsets accumulated with no rotation (BVH's rest)."""
+    names = list(getattr(clip, "names", None) or clip.joints)
     parents = list(clip.parents)
     offs = np.asarray(clip.offsets, np.float64)
     bind = np.tile(np.eye(4), (len(parents), 1, 1))
     for i, p in enumerate(parents):
         bind[i, :3, 3] = offs[i] if p < 0 else bind[p, :3, 3] + offs[i]
-    return from_arrays(clip.joints, parents, bind, convention, "bvh", "bvh")
+    return from_arrays(names, parents, bind, convention, "bvh", "bvh")

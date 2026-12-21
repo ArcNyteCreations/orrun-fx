@@ -625,9 +625,55 @@ class Character:
     muscles: dict[str, list[list]] = field(default_factory=dict)  # hand-keyed activation channels (seconds)
     activation: str = "keys"  # "keys" (only the keyed channels) or "motion" (A3 from the motion, keys kept)
     solver: str = "character"
+    # format 20 (docs/plans/rig-foundation.md D9): the animation itself, as store channels in frames at ``fps``:
+    # ``<joint>.rx|ry|rz``, ``root.x|y|z|yaw``, ``muscle:<name>`` (anim/character.py). ``keys`` and ``muscles`` are its
+    # view in seconds; setting either side updates the other (handles and easing on channels survive key edits).
+    channels: dict[str, Any] = field(default_factory=dict)
+    fps: float = 24.0
+
+    def __post_init__(self) -> None:
+        from ..anim import character as AC
+
+        if self.channels and not (self.keys or self.muscles):
+            self._view_from_channels()
+        elif self.keys or self.muscles:
+            if not (self.channels and AC.same_view(self.keys, self.muscles, self.channels, self.fps)):
+                self._channels_from_view()
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if "fps" not in self.__dict__:  # __init__ is still setting the fields (fps is the last one)
+            object.__setattr__(self, name, value)
+            return
+        if name == "fps":  # frames rescale on an fps change, keys keep their seconds (Blender's rule)
+            from ..anim import store as AS
+
+            old = float(self.fps)
+            object.__setattr__(self, name, float(value))
+            if old != float(value) and self.channels:
+                st = AS.rescale_fps({"channels": {f"c/{p}": c for p, c in self.channels.items()}}, old, float(value))
+                object.__setattr__(self, "channels", {p[2:]: c for p, c in st["channels"].items()})
+            return
+        object.__setattr__(self, name, value)
+        if name in ("keys", "muscles"):
+            self._channels_from_view()
+        elif name == "channels":
+            self._view_from_channels()
+
+    def _channels_from_view(self) -> None:
+        from ..anim import character as AC
+
+        object.__setattr__(self, "channels", AC.keys_to_channels(self.keys, self.muscles, self.fps, self.channels))
+
+    def _view_from_channels(self) -> None:
+        from ..anim import character as AC
+
+        keys, muscles = AC.channels_to_keys(self.channels, self.fps)
+        object.__setattr__(self, "keys", [PoseKey(k["time"], {j: tuple(v) for j, v in k["pose"].items()},
+                                                  tuple(k["root"]) if "root" in k else None) for k in keys])  # fmt: skip
+        object.__setattr__(self, "muscles", muscles)
 
 
-POSE_BLENDS = ("channels", "limits", "euler")
+POSE_BLENDS = ("channels", "limits", "euler", "curves")  # curves (format 20): each channel on its own curve
 ACTIVATION_SOURCES = ("keys", "motion")
 
 CLOTH_KINDS = ("garments", "straps", "hardware", "animated_boxes", "mesh_colliders", "snaps")
@@ -899,6 +945,10 @@ class Scene:
     # The procedural node graph this scene is cooked from (see core/nodegraph.py), as plain data.
     # When present it is the source of truth: tank, objects and coupling above are its cooked result.
     graph: dict[str, Any] | None = None
+    # The scene's own animation store (format 20, docs/plans/rig-foundation.md): animation layers over any owner's
+    # channels and channels of owners that keep none themselves, frames at settings.fps. None: nothing (older files).
+    # Every owner's channels are read together through orrunfx.scene.anim_store.scene_store.
+    anim: dict[str, Any] | None = None
 
     # -- object access ----------------------------------------------------
     def _lists(self) -> dict[type, list]:
@@ -1003,6 +1053,7 @@ class Scene:
             lighting=json.loads(json.dumps(data["lighting"])) if data.get("lighting") else None,
             compose=json.loads(json.dumps(data["compose"])) if data.get("compose") else None,
             graph=json.loads(json.dumps(data["graph"])) if data.get("graph") else None,
+            anim=_anim_store(data.get("anim")),
         )
 
     def save(self, path: str | Path) -> None:
@@ -1011,7 +1062,12 @@ class Scene:
         from .. import __version__
         from . import fileformat
 
-        text = json.dumps({"format": fileformat.header(__version__), **self.to_dict()}, indent=2,
+        data = self.to_dict()
+        for c in data.get("characters", []):  # format 20: channels (frames) are the animation; keys are their view
+            if c.get("channels"):
+                c.pop("keys", None)
+                c.pop("muscles", None)
+        text = json.dumps({"format": fileformat.header(__version__), **data}, indent=2,
                           ensure_ascii=False, allow_nan=False)
         atomic_write_text(Path(path), text)
 
@@ -1021,6 +1077,14 @@ class Scene:
 
         data, _ = fileformat.migrate(json.loads(Path(path).read_text(encoding="utf-8")))
         return cls.from_dict(data)
+
+
+def _anim_store(d) -> dict | None:
+    if not d:
+        return None
+    from ..anim.store import check
+
+    return check(json.loads(json.dumps(d)))
 
 
 _FIELDS: dict[type, tuple[str, ...]] = {}
@@ -1257,4 +1321,12 @@ def character_from_dict(d: dict[str, Any]) -> Character:
         from ..core.animation import check_keys
 
         d["muscles"] = {str(m): check_keys(k) for m, k in dict(d["muscles"]).items()}
+    if "channels" in d:
+        from ..anim.curve import check_channel
+
+        d["channels"] = {str(p): check_channel(c) for p, c in dict(d["channels"]).items()}
+    if "fps" in d:
+        d["fps"] = float(d["fps"])
+        if not (0 < d["fps"] < 1e6):
+            raise ValueError(f"character fps must be > 0, got {d['fps']!r}")
     return Character(**d)

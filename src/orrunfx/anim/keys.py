@@ -41,6 +41,8 @@ class Key(dict):
     def __getitem__(self, item):
         if isinstance(item, int) and not isinstance(item, bool):
             return dict.__getitem__(self, _FIELDS[item])
+        if isinstance(item, slice):  # like the list form: [frame, value, interpolation][item]
+            return [dict.__getitem__(self, f) for f in _FIELDS][item]
         return dict.__getitem__(self, item)
 
     def __setitem__(self, item, value):
@@ -62,7 +64,7 @@ def _value_ok(v) -> bool:
     return isinstance(v, (list, tuple)) and 0 < len(v) <= 16 and all(_num(x) for x in v)
 
 
-def _pair(h, what: str) -> list[float]:
+def _pair(h, what: str) -> list:
     if not isinstance(h, (list, tuple)) or len(h) != 2 or not _num(h[0]) or not _value_ok(h[1]):
         raise KeyError_(f"a key's {what} handle is [frames, value]; got {h!r}")
     return [float(h[0]), [float(x) for x in h[1]] if isinstance(h[1], (list, tuple)) else float(h[1])]

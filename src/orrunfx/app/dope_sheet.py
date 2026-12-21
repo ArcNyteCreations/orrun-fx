@@ -422,20 +422,21 @@ class DopeSheet(QWidget):
         muscle = self.scope[1]
         keys = [_K.copy(k) for k in self.muscles.get(muscle, [])]
         if d["copy"]:
-            moved = [[d["to"] / self.fps, *k[1:]] for k in keys if abs(k[0] - d["key"]["time"]) < 1e-4]
+            moved = [_K.make(d["to"] / self.fps, k[1], k[2], **_K.extras(k))
+                     for k in keys if abs(k[0] - d["key"]["time"]) < 1e-4]
             stay = keys
         else:
             picked = [k for k in keys if any(abs(k[0] - t) < 1e-4 for t in times)]
             stay = [k for k in keys if k not in picked]
             if d["scale"] is not None:
-                moved = [[self.landing_after(k[0], d), *k[1:]] for k in picked]
+                moved = [_K.make(self.landing_after(k[0], d), k[1], k[2], **_K.extras(k)) for k in picked]
             else:
                 by = (d["to"] - d["from"]) / self.fps
-                moved = [[k[0] + by, *k[1:]] for k in picked]
+                moved = [_K.make(k[0] + by, k[1], k[2], **_K.extras(k)) for k in picked]
         if any(k[0] < -1e-6 for k in moved):
             return
         stay = [k for k in stay if all(abs(k[0] - m[0]) > 1e-4 for m in moved)]
-        self.on_edit("char_rig_muscle_keys", name=self.name, muscle=muscle, keys=sorted([*stay, *moved]))
+        self.on_edit("char_rig_muscle_keys", name=self.name, muscle=muscle, keys=sorted([*stay, *moved], key=_K.frame))
         self.extra = [m[0] for m in moved]
         self.selected = self.extra[-1] if self.extra else None
         self.on_seek(d["to"])
@@ -481,7 +482,8 @@ class DopeSheet(QWidget):
             if src is None:
                 return
             keys = [k for k in keys if abs(k[0] - to) >= 1e-4 and (copy or k is not src)]
-            self.on_edit("char_rig_muscle_keys", name=self.name, muscle=muscle, keys=sorted([*keys, [to, *src[1:]]]))
+            new = _K.make(to, src[1], src[2], **_K.extras(src))
+            self.on_edit("char_rig_muscle_keys", name=self.name, muscle=muscle, keys=sorted([*keys, new], key=_K.frame))
         elif mirror:
             self.on_edit("char_rig_copy_key", name=self.name, time=key["time"], to=to, mirror=True)
         else:

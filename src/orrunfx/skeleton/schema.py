@@ -60,7 +60,8 @@ class Dof:
         if a.shape != (3,) or n < 1e-9:
             raise SkeletonError(f"dof {self.name!r}: axis must be a non-zero 3-vector")
         # an already-unit axis is kept bit for bit (adapters copy sources unchanged)
-        self.axis = tuple((a if abs(n - 1.0) < 1e-12 else a / n).tolist())
+        u = (a if abs(n - 1.0) < 1e-12 else a / n).tolist()
+        self.axis = (float(u[0]), float(u[1]), float(u[2]))
         if self.min > self.max:
             raise SkeletonError(f"dof {self.name!r}: min > max")
         if self.kind not in DOF_KINDS:
@@ -323,15 +324,15 @@ class Skeleton:
         return self._rest_local.copy()
 
     def local_from_euler(self, rotations: dict | None = None, translations: dict | None = None) -> np.ndarray:
-        """(J, 4, 4) parent-relative transforms: rest, then each named joint turned by its XYZ Euler degrees
-        and slid by its translation, both in its own (bind) frame."""
+        """(J, 4, 4) parent-relative transforms: rest, then each named joint slid by its translation, then turned by its
+        XYZ Euler degrees, both in its own (bind) frame (BVH order: position, then rotation)."""
         local = self.rest_local()
+        for name, t in (translations or {}).items():  # slide first: the slide is not turned by the joint's own turn
+            i = self.index(name)
+            local[i] = local[i] @ rot.rigid(t=np.asarray(t, np.float64)[:3])
         for name, e in (rotations or {}).items():
             i = self.index(name)
             local[i] = local[i] @ rot.rigid(rot.euler_matrix(np.asarray(e, np.float64)[:3]))
-        for name, t in (translations or {}).items():
-            i = self.index(name)
-            local[i] = local[i] @ rot.rigid(t=np.asarray(t, np.float64)[:3])
         return local
 
     def local_from_dofs(self, q: dict[str, dict[str, float]]) -> np.ndarray:

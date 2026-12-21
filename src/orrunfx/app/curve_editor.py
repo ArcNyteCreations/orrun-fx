@@ -368,7 +368,7 @@ class CurveEditor(QWidget):
         b = after[0] if after else min(s, key=lambda fv: abs(fv[0] - frame))
         return 0.0 if b[0] == a[0] else (b[1] - a[1]) / (b[0] - a[0])
 
-    def baked(self, chan: str) -> list[list]:
+    def baked(self, chan: str) -> list:
         """A key on every whole frame from the first key to the last, the curve's own value there (evaluated from
         its keys, not the drawn samples): Bake, for a curve that has to leave the app as plain per-frame values."""
         from ..core.animation import evaluate_keys

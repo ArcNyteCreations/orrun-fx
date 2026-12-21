@@ -120,7 +120,9 @@ def test_root_keys_save_load_and_format_4_files(packages, tmp_path):
     p = tmp_path / "walk.orrun"
     e.save_scene(str(p))
     d = json.loads(p.read_text())
-    assert d["format"]["version"] >= 5 and len(d["characters"][0]["keys"][1]["root"]) == 4
+    # format 20 saves frame channels (the seconds keys are their view): the root is four channels
+    chans = d["characters"][0]["channels"]
+    assert d["format"]["version"] >= 20 and {"root.x", "root.y", "root.z", "root.yaw"} <= set(chans)
     e2 = Engine()
     e2.load_scene(str(p))
     a, b = e.scene.find("hero"), e2.scene.find("hero")

@@ -132,7 +132,7 @@ def velocity(store: dict, t: float, owner: str | None = None, paths: Iterable[st
 
 
 # ------------------------------------------------------------------ dirty ranges
-def _norm_keys(ch) -> list:
+def _norm_keys(ch) -> tuple:
     ks, ex, mods = C.channel_parts(ch)
     return [(K.frame(k), _plain(K.value(k)), K.interp(k), tuple(sorted((n, _plain(v)) for n, v in K.extras(k).items())))
             for k in ks], ex, tuple(repr(sorted(m.items())) for m in mods)  # fmt: skip
@@ -141,6 +141,8 @@ def _norm_keys(ch) -> list:
 def _plain(v):
     if isinstance(v, (list, tuple)):
         return tuple(_plain(x) for x in v)
+    if isinstance(v, str):
+        return v
     return float(v)
 
 
@@ -168,6 +170,12 @@ def _channel_dirty(a, b) -> tuple[float, float] | None:
         reach = 2
     lo = _neighbour(ka, kb, lo_f, -reach)
     hi = _neighbour(ka, kb, hi_f, +reach)
+    if ex != "linear":  # held ends: past an unchanged end key the value is that key's value
+        frames = sorted(set(da) | set(db))
+        if lo == -math.inf and da.get(frames[0]) == db.get(frames[0]):
+            lo = frames[0]
+        if hi == math.inf and da.get(frames[-1]) == db.get(frames[-1]):
+            hi = frames[-1]
     if ex == "linear":  # the end slopes move the extrapolated parts
         if lo == -math.inf or _neighbour(ka, kb, lo_f, -reach - 1) == -math.inf:
             lo = -math.inf
@@ -296,11 +304,12 @@ def set_key(store: dict, p: str, frame: float, value, interp: str | None = None,
     if layer is None:
         tgt = out["channels"]
     else:
-        ly = next((ly for ly in out["layers"] if ly["name"] == layer), None)
+        ly: dict | None = next((ly for ly in out["layers"] if ly["name"] == layer), None)
         if ly is None:
             ly = {"name": layer, "mode": "add", "weight": 1.0, "mute": False, "channels": {}}
             out["layers"].append(ly)
-        ly["channels"] = tgt = dict(ly.get("channels", {}))
+        tgt = dict(ly.get("channels") or {})
+        ly["channels"] = tgt
     ch = tgt.get(p, [])
     ks = C.channel_parts(ch)[0]
     ks = K.set_key(ks, float(frame), value, interp, **extra)

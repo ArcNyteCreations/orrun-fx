@@ -213,7 +213,7 @@ def test_rig_spec_and_bvh_adapters():
     assert np.allclose(W[sk.index("bucket")][:3, 3], [3.25, 0, 1])
 
     class Clip:
-        joints = ["Hips", "LeftUpLeg", "RightUpLeg"]
+        names = ["Hips", "LeftUpLeg", "RightUpLeg"]
         parents = [-1, 0, 0]
         offsets = [[0, 0, 1], [0.1, 0, -0.1], [-0.1, 0, -0.1]]
 

@@ -42,6 +42,7 @@ Every `.orrun` file starts with its format:
 | 17 | `graph.props`: each object's small settings (relations, sets, instancing, motion paths, delta transform and locks, visibility and ray visibility, viewport display, custom properties), stored only where changed from the default (`scene/object_props.py`, [UI_DESIGN.md](UI_DESIGN.md) Lens trays). Older files have none: every setting at its default |
 | 18 | `settings.cloth_groups` (the cloth solver is picked per contact group, [CLOTH.md](CLOTH.md)), `pin` and `group` on garments, straps and hardware. Older files get `cloth_groups` off: the scene-wide `cloth_backend` decides, as saved |
 | 19 | `lighting`: the shot's lights, world, sweep, fog and exposure as a Look dict ([plans/lighting.md](plans/lighting.md)). Older files have none: they render with the viewport studio, as saved |
+| 20 | Character animation is frame channels: `characters[].channels` (`{"<joint>.rx": keys, "root.x": keys, "muscle:<name>": keys}`, frames at `characters[].fps`) and an optional scene-level `anim` store ([ANIMATION.md](ANIMATION.md), [plans/rig-foundation.md](plans/rig-foundation.md)). Older files' `keys` (seconds) and `muscles` become channels at the scene fps; every pose plays back the same |
 
 ## Node versions
 

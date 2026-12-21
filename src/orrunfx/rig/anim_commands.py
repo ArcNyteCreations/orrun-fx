@@ -1,0 +1,289 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""``anim_*`` and ``skel_*`` commands: the one animation core and the one skeleton schema for agents and scripts
+(docs/plans/rig-foundation.md D8, D10). Mixed into the Engine (core/commands.py).
+
+A channel path is ``<owner>/<target>``: ``Hero/l_lowarm.rx`` (a character joint's Euler angle, degrees),
+``Hero/root.x``, ``Hero/muscle:biceps_brachii.L`` (activation), ``pose1/boom`` (a Rig Pose node's joint),
+``box1/position.z`` (a node parameter). Frames everywhere; fractional frames are fine. Every edit is one undo step
+and answers the frames it can change (``dirty``: the shared sim cache re-runs from the first).
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
+
+from ..anim import curve as C
+from ..anim import keys as K
+from ..anim import store as AS
+
+ANIM_COMMANDS = ("anim_channels", "anim_evaluate", "anim_set_key", "anim_delete_key", "anim_set_channel")
+SKEL_COMMANDS = ("skel_info", "skel_export")
+ANIM_READS = ("anim_channels", "anim_evaluate", "skel_info", "skel_export")
+
+
+def _err(msg: str):
+    from ..core.commands import CommandError
+
+    return CommandError(msg)
+
+
+def _range(r) -> list | None:
+    if r is None:
+        return None
+    return [None if math.isinf(r[0]) else r[0], None if math.isinf(r[1]) else r[1]]
+
+
+class AnimCommands:
+    """The animation core and skeleton schema as commands."""
+
+    if TYPE_CHECKING:
+        scene: Any
+
+        def _find(self, name: str) -> Any: ...
+        def _checkpoint(self, label: str) -> None: ...
+        def _invalidate(self) -> None: ...
+        def _edit(self, label: str, change: Callable, verify: Any = None) -> Any: ...
+
+    # -- helpers ---------------------------------------------------------------------------------------------------
+    def _anim_store(self, owner: str | None = None) -> dict:
+        from ..scene.anim_store import scene_store
+
+        return scene_store(self.scene, None if owner is None else {owner})
+
+    def _anim_owner(self, path: str) -> tuple[str, str, str, Any]:
+        """(kind, owner, target, object): kind is "character", "rig_pose", "node" or "scene"."""
+        try:
+            owner, target = AS.split_path(path)
+        except AS.StoreError as e:
+            raise _err(str(e)) from None
+        for c in self.scene.characters:
+            if c.name == owner:
+                return "character", owner, target, c
+        nodes = (self.scene.graph or {}).get("nodes") or {}
+        if owner in nodes:
+            return ("rig_pose" if nodes[owner].get("type") == "rig_pose" else "node"), owner, target, nodes[owner]
+        return "scene", owner, target, None
+
+    def _channel_now(self, kind, target, obj, path) -> Any:
+        if kind == "character":
+            return obj.channels.get(target)
+        if kind == "rig_pose":
+            from ..scene.anim_store import rig_channels
+
+            return rig_channels(obj).get(target)
+        if kind == "node":
+            return (obj.get("anim") or {}).get(target)
+        return ((self.scene.anim or {}).get("channels") or {}).get(path)
+
+    def _write_channel(self, label: str, kind, owner, target, obj, path, ch) -> None:
+        """Write one channel (None: remove it) where its owner keeps it, as one undo step."""
+        if kind == "character":
+            self._checkpoint(label)
+            chans = dict(obj.channels)
+            if ch is None or not C.channel_parts(ch)[0]:
+                chans.pop(target, None)
+            else:
+                chans[target] = ch
+            obj.channels = chans
+            self._invalidate()
+            return
+        if kind == "scene":
+            self._checkpoint(label)
+            st = dict(self.scene.anim or AS.empty())
+            st["channels"] = dict(st.get("channels") or {})
+            if ch is None:
+                st["channels"].pop(path, None)
+            else:
+                st["channels"][path] = ch
+            self.scene.anim = st
+            self._invalidate()
+            return
+        keys = None if ch is None else C.channel_parts(ch)[0]
+        if isinstance(ch, dict) and (ch.get("extrapolation", "hold") != "hold" or ch.get("modifiers")):
+            raise _err(f"{path}: extrapolation and modifiers are kept on character and scene channels; node and rig "
+                       "channels hold keys only (until the Animate bench phase)")
+        if kind == "node":
+            def change(g):
+                g.set_keys(owner, target, keys or [])
+
+            self._edit(label, change)
+            return
+        # a Rig Pose node's joint channel: its channels JSON text
+
+        def change_rig(g):
+            p = g.nodes[owner]["params"]
+            chans = json.loads(p.get("channels") or "{}")
+            c = dict(chans.get(target) or {})
+            if keys:
+                c["keys"] = keys
+                c.pop("value", None)
+            else:
+                c.pop("keys", None)
+            chans[target] = c
+            g.set_param(owner, "channels", json.dumps(chans))
+
+        self._edit(label, change_rig)
+
+    # -- reads ------------------------------------------------------------------------------------------------------
+    def anim_channels(self, owner: str | None = None) -> dict:
+        """Every animated channel of the scene (or of ``owner``) as one store would hold it: path, key count, first
+        and last key frame, interpolations used, and whether it has handles, extrapolation or modifiers. Frames at
+        the scene's fps."""
+        st = self._anim_store(owner)
+        out = []
+        for p in AS.channel_paths(st, owner):
+            ch = st["channels"].get(p)
+            if ch is None:
+                continue
+            ks, ex, mods = C.channel_parts(ch)
+            out.append({"path": p, "keys": len(ks), "first": K.frame(ks[0]) if ks else None,
+                        "last": K.frame(ks[-1]) if ks else None, "interps": sorted({K.interp(k) for k in ks}),
+                        "handles": any(K.extras(k) for k in ks), "extrapolation": ex,
+                        "modifiers": [m["type"] for m in mods]})  # fmt: skip
+        layers = [{"name": ly["name"], "mode": ly["mode"], "weight": ly["weight"], "mute": ly["mute"],
+                   "channels": sorted(ly["channels"])} for ly in st["layers"]]  # fmt: skip
+        return {"fps": float(self.scene.settings.fps), "channels": out, "layers": layers, "span": AS.frame_span(st, owner)}
+
+    def anim_evaluate(self, frame: float, owner: str | None = None, paths: list[str] | None = None,
+                      velocity: bool = False) -> dict:  # fmt: skip
+        """Every channel's value at ``frame`` (sub-frame allowed), the scene's or ``owner``'s or the named ``paths``;
+        with ``velocity`` also each channel's rate per frame (analytic from the curves). Pure: the same scene and
+        frame always give the same numbers."""
+        if not (isinstance(frame, (int, float)) and math.isfinite(frame)):
+            raise _err("frame must be a finite number")
+        st = self._anim_store(owner)
+        vals = AS.evaluate(st, float(frame), owner, paths)
+        out: dict[str, Any] = {"frame": float(frame), "values": {p: _plain(v) for p, v in vals.items()}}
+        if velocity:
+            out["velocity"] = {p: _plain(v) for p, v in AS.velocity(st, float(frame), owner, paths).items()}
+        return out
+
+    # -- edits ------------------------------------------------------------------------------------------------------
+    def anim_set_key(self, path: str, frame: float, value: Any, interpolation: str | None = None,
+                     handle_left: list | None = None, handle_right: list | None = None,
+                     handle_type: str | None = None, easing: str | None = None) -> dict:  # fmt: skip
+        """Set a key on channel ``path`` at ``frame`` (one undo step). A key already there keeps its interpolation,
+        handles and easing unless new ones are given. ``interpolation``: constant, linear, smooth, ease, bezier or an
+        easing family (sine, quad, cubic, quart, quint, expo, circ, back, elastic, bounce) with ``easing`` in, out or
+        in_out. Handles are ``[frames, value]`` offsets from the key (left points back); ``handle_type`` auto,
+        auto_clamped, vector, aligned or free. Answers the channel's keys and the frames the edit can change."""
+        kind, owner, target, obj = self._anim_owner(path)
+        old = self._channel_now(kind, target, obj, path)
+        ks = C.channel_parts(old)[0] if old is not None else []
+        try:
+            new_keys = K.set_key(K.check(ks), float(frame), value, interpolation, hl=handle_left, hr=handle_right,
+                                 ht=handle_type, e=easing)  # fmt: skip
+        except (K.KeyError_, TypeError, ValueError) as e:
+            raise _err(f"{path}: {e}") from None
+        if kind == "node" and not isinstance(value, (int, float)):
+            raise _err(f"{path}: a node parameter channel keys one number")
+        new = dict(old, keys=new_keys) if isinstance(old, dict) else new_keys
+        before = {"channels": {path: old} if old is not None else {}}
+        self._write_channel(f"key {path} @ {float(frame):g}", kind, owner, target, obj, path, new)
+        dirty = AS.dirty_range(before, {"channels": {path: new}})
+        return {"path": path, "keys": [_plain_key(k) for k in new_keys], "dirty": _range(dirty)}
+
+    def anim_delete_key(self, path: str, frame: float) -> dict:
+        """Remove the key at ``frame`` from channel ``path`` (one undo step); the channel goes with its last key."""
+        kind, owner, target, obj = self._anim_owner(path)
+        old = self._channel_now(kind, target, obj, path)
+        ks = C.channel_parts(old)[0] if old is not None else []
+        if not any(abs(K.frame(k) - float(frame)) < 1e-9 for k in ks):
+            raise _err(f"{path} has no key at frame {float(frame):g}; keys at {[K.frame(k) for k in ks]}")
+        left = [k for k in ks if abs(K.frame(k) - float(frame)) >= 1e-9]
+        new = (dict(old, keys=left) if isinstance(old, dict) else left) if left else None
+        self._write_channel(f"delete key {path} @ {float(frame):g}", kind, owner, target, obj, path, new)
+        dirty = AS.dirty_range({"channels": {path: old}}, {"channels": {path: new} if new is not None else {}})
+        return {"path": path, "keys": [_plain_key(k) for k in left], "dirty": _range(dirty)}
+
+    def anim_set_channel(self, path: str, extrapolation: str | None = None, modifiers: list | None = None) -> dict:
+        """How channel ``path`` goes on past its keys (``extrapolation``: hold, linear, cycle, cycle_offset, bounce) and
+        its modifiers (``[{"type": "noise", "strength", "scale", "phase", "seed"}, {"type": "stepped", "step",
+        "offset"}, {"type": "limits", "min", "max"}, {"type": "cycles"}]``; [] removes them). Character and scene
+        channels; one undo step."""
+        kind, owner, target, obj = self._anim_owner(path)
+        if kind not in ("character", "scene"):
+            raise _err(f"{path}: extrapolation and modifiers are kept on character and scene channels; node and rig "
+                       "channels hold keys only (until the Animate bench phase)")
+        old = self._channel_now(kind, target, obj, path)
+        if old is None:
+            raise _err(f"{path} has no keys yet; key it first (anim_set_key)")
+        ch = dict(old) if isinstance(old, dict) else {"keys": old}
+        if extrapolation is not None:
+            ch["extrapolation"] = extrapolation
+        if modifiers is not None:
+            ch["modifiers"] = list(modifiers)
+        try:
+            ch = C.check_channel(ch)
+            C.sample(ch, 0.0)
+        except (C.CurveError, K.KeyError_, TypeError, ValueError) as e:
+            raise _err(f"{path}: {e}") from None
+        self._write_channel(f"channel {path}", kind, owner, target, obj, path, ch)
+        dirty = AS.dirty_range({"channels": {path: old}}, {"channels": {path: ch}})
+        return {"path": path, "extrapolation": ch.get("extrapolation", "hold") if isinstance(ch, dict) else "hold",
+                "modifiers": ch.get("modifiers", []) if isinstance(ch, dict) else [], "dirty": _range(dirty)}
+
+    # -- skeleton ---------------------------------------------------------------------------------------------------
+    def _skeleton_of(self, name: str, anatomy: bool = True):
+        from .. import skeleton as S
+
+        for c in self.scene.characters:
+            if c.name == name:
+                from ..solvers.character import load_character
+
+                try:
+                    ch = load_character(c)
+                except Exception as e:  # noqa: BLE001 - a package that can't be read: say why
+                    raise _err(f"{name}: cannot read its character package: {e}") from None
+                return S.from_character(ch, with_anatomy=anatomy)
+        nodes = (self.scene.graph or {}).get("nodes") or {}
+        if name in nodes and nodes[name].get("type") in ("rig", "rig_pose"):
+            from . import spec as SP
+
+            rig_node = name
+            if nodes[name]["type"] == "rig_pose":
+                rig_node = self._rig_nodes(name)[0]  # ty: ignore[missing-attribute]
+            return S.from_rig_spec(SP.parse(nodes[rig_node]["params"]["rig"]), name=rig_node)
+        raise _err(f"no character or rig named {name!r}")
+
+    def skel_info(self, name: str) -> dict:
+        """The one skeleton schema of a character or a rig: joints (parent, side, DOFs with limits), what rides them
+        (bones, muscles, ligaments, organs: counts per kind), constraints and the animation channels it takes."""
+        sk = self._skeleton_of(name)
+        kinds: dict[str, int] = {}
+        for a in sk.attachments:
+            kinds[a.kind] = kinds.get(a.kind, 0) + 1
+        joints = [{"name": j.name, "parent": sk.joints[j.parent].name if j.parent >= 0 else None, "side": j.side,
+                   "dofs": [{"name": d.name, "kind": d.kind, "min": d.min, "max": d.max, "rest": d.rest}
+                            for d in j.dofs]} for j in sk.joints]  # fmt: skip
+        return {"name": name, "source": sk.source, "joints": joints, "attachments": kinds,
+                "constraints": [{"name": c.name, "kind": c.kind, "joints": c.joints} for c in sk.constraints],
+                "channels": sk.channels()}  # fmt: skip
+
+    def skel_export(self, name: str, path: str) -> dict:
+        """Write the skeleton schema of a character or rig (joints, limits, bones, muscles, organs) as JSON."""
+        from pathlib import Path
+
+        from ..scene.scene import atomic_write_text
+
+        sk = self._skeleton_of(name)
+        p = Path(path)
+        if p.suffix.lower() != ".json":
+            raise _err("skel_export writes a .json file")
+        atomic_write_text(p, json.dumps(sk.to_dict()))
+        return {"name": name, "path": str(p), "joints": len(sk), "attachments": len(sk.attachments)}
+
+
+def _plain(v):
+    import numpy as np
+
+    if isinstance(v, np.ndarray):
+        return [float(x) for x in v]
+    return float(v)
+
+
+def _plain_key(k):
+    return dict(k) if isinstance(k, dict) else list(k)

@@ -1,5 +1,5 @@
 {
- "api": "1.3",
+ "api": "1.4",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -106,6 +106,14 @@
    "spacing": "optional",
    "stiffness": "optional"
   },
+  "add_light": {
+   "**": "optional",
+   "kind": "optional",
+   "name": "optional",
+   "position": "optional",
+   "power": "optional",
+   "target": "optional"
+  },
   "add_marker": {
    "frame": "required",
    "name": "optional",
@@ -165,10 +173,51 @@
    "garment": "required",
    "stiffness": "optional"
   },
+  "anim_channels": {
+   "owner": "optional"
+  },
+  "anim_delete_key": {
+   "frame": "required",
+   "path": "required"
+  },
+  "anim_evaluate": {
+   "frame": "required",
+   "owner": "optional",
+   "paths": "optional",
+   "velocity": "optional"
+  },
+  "anim_set_channel": {
+   "extrapolation": "optional",
+   "modifiers": "optional",
+   "path": "required"
+  },
+  "anim_set_key": {
+   "easing": "optional",
+   "frame": "required",
+   "handle_left": "optional",
+   "handle_right": "optional",
+   "handle_type": "optional",
+   "interpolation": "optional",
+   "path": "required",
+   "value": "required"
+  },
   "api_docs": {
    "names": "required"
   },
   "api_info": {},
+  "apply_character_preset": {
+   "amount": "optional",
+   "name": "required",
+   "preset": "required"
+  },
+  "apply_light_preset": {
+   "eye": "optional",
+   "hi": "optional",
+   "lo": "optional",
+   "name": "required",
+   "set_view": "optional",
+   "subject": "optional"
+  },
   "arrange_panel": {
    "gap": "optional",
    "garment": "required",
@@ -1056,6 +1105,13 @@
   "char_validate": {
    "path": "required"
   },
+  "character_presets": {},
+  "character_sliders": {
+   "name": "required"
+  },
+  "character_tiers": {
+   "name": "optional"
+  },
   "clear_animation": {
    "component": "optional",
    "node": "required",
@@ -1099,6 +1155,15 @@
    "nodes": "required",
    "promote": "optional",
    "save": "optional"
+  },
+  "create_character_batch": {
+   "count": "optional",
+   "prefix": "optional",
+   "ranges": "optional",
+   "seed": "optional",
+   "sex": "optional",
+   "spacing": "optional",
+   "tier": "optional"
   },
   "create_node": {
    "name": "optional",
@@ -1464,6 +1529,17 @@
    "path": "required",
    "scale": "optional"
   },
+  "field_import_scan": {
+   "cell": "optional",
+   "face": "optional",
+   "flip_v": "optional",
+   "name": "optional",
+   "normal_map": "optional",
+   "parts": "optional",
+   "path": "required",
+   "recipe": "optional",
+   "scale": "optional"
+  },
   "field_jet": {
    "at": "required",
    "at_end": "optional",
@@ -1571,6 +1647,14 @@
    "origin": "required",
    "through": "optional"
   },
+  "field_skin_adjust": {
+   "age": "optional",
+   "flush": "optional",
+   "gloss": "optional",
+   "hair": "optional",
+   "node": "required",
+   "tan": "optional"
+  },
   "field_slot": {
    "depth": "optional",
    "end_direction": "required",
@@ -1666,6 +1750,7 @@
    "node": "required"
   },
   "get_history": {},
+  "get_lighting": {},
   "get_node": {
    "name": "required"
   },
@@ -1736,6 +1821,9 @@
   "list_bricks": {},
   "list_fastener_styles": {},
   "list_joints": {},
+  "list_light_presets": {
+   "group": "optional"
+  },
   "list_markers": {},
   "list_materials": {},
   "list_presets": {},
@@ -1747,6 +1835,12 @@
   },
   "look_inside_asset": {
    "node": "required"
+  },
+  "map_fly_to": {
+   "name": "required"
+  },
+  "map_select": {
+   "name": "required"
   },
   "move_handle": {
    "by": "optional",
@@ -1771,6 +1865,15 @@
   "move_to_subnet": {
    "net": "required",
    "nodes": "required"
+  },
+  "new_character": {
+   "name": "required",
+   "output": "optional",
+   "position": "optional",
+   "preset": "optional",
+   "seed": "optional",
+   "sex": "optional",
+   "tier": "optional"
   },
   "new_scene": {
    "**": "optional",
@@ -1877,12 +1980,20 @@
    "top": "optional",
    "workers": "optional"
   },
+  "promote_character": {
+   "name": "required",
+   "tier": "optional"
+  },
   "promote_param": {
    "group": "optional",
    "label": "optional",
    "name": "optional",
    "net": "required",
    "param": "required"
+  },
+  "publish_character": {
+   "name": "required",
+   "path": "optional"
   },
   "redo": {},
   "remove_bricks": {
@@ -1901,6 +2012,9 @@
    "index": "optional"
   },
   "remove_joint": {
+   "name": "required"
+  },
+  "remove_light": {
    "name": "required"
   },
   "remove_marker": {
@@ -1950,6 +2064,10 @@
    "out_dir": "optional",
    "room": "optional",
    "seconds": "required"
+  },
+  "reroll_character": {
+   "name": "required",
+   "seed": "optional"
   },
   "reset": {},
   "rig_add": {
@@ -2151,6 +2269,16 @@
    "view": "optional",
    "width": "optional"
   },
+  "scene_map": {
+   "path": "optional",
+   "picture": "optional",
+   "query": "optional",
+   "selected": "optional",
+   "slice_hi": "optional",
+   "slice_lo": "optional",
+   "view": "optional",
+   "width": "optional"
+  },
   "sculpt_body": {
    "node": "required"
   },
@@ -2183,6 +2311,16 @@
   "set_brick_frames": {
    "frames": "required",
    "name": "required"
+  },
+  "set_character_outputs": {
+   "name": "required",
+   "output": "optional",
+   "tier": "optional"
+  },
+  "set_character_sliders": {
+   "final": "optional",
+   "name": "required",
+   "values": "required"
   },
   "set_coupling": {
    "mode": "optional",
@@ -2237,6 +2375,21 @@
   },
   "set_keyframes_many": {
    "edits": "required"
+  },
+  "set_light": {
+   "**": "optional",
+   "name": "required",
+   "target": "optional"
+  },
+  "set_lighting": {
+   "atmosphere": "optional",
+   "backdrop": "optional",
+   "exposure": "optional",
+   "floor_color": "optional",
+   "no_atmosphere": "optional",
+   "no_backdrop": "optional",
+   "no_floor": "optional",
+   "world": "optional"
   },
   "set_network_box": {
    "box": "optional",
@@ -2345,6 +2498,13 @@
    "target": "required"
   },
   "sim_health": {},
+  "skel_export": {
+   "name": "required",
+   "path": "required"
+  },
+  "skel_info": {
+   "name": "required"
+  },
   "start_recording": {
    "path": "optional"
   },
@@ -2367,6 +2527,34 @@
   "swap_node": {
    "node": "required",
    "type": "required"
+  },
+  "terrain_build": {
+   "cell": "optional",
+   "center": "optional",
+   "channels": "optional",
+   "node": "optional",
+   "size": "optional"
+  },
+  "terrain_export": {
+   "center": "optional",
+   "formats": "optional",
+   "node": "optional",
+   "out_dir": "required",
+   "overlap": "optional",
+   "scatter": "optional",
+   "size": "optional",
+   "step": "optional",
+   "tile": "optional"
+  },
+  "terrain_info": {
+   "node": "optional",
+   "stats": "optional"
+  },
+  "terrain_preview": {
+   "layer": "optional",
+   "node": "optional",
+   "path": "required",
+   "size": "optional"
   },
   "trace_pattern": {
    "detail": "optional",

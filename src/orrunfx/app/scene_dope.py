@@ -46,7 +46,7 @@ KEY_SEL = "latch.mark"  # selected keys: the amber the Stage uses for "this one"
 class Channel:
     node: str
     chan: str
-    keys: list[list]  # [[frame, value, interp], ...] sorted by frame
+    keys: list  # [[frame, value, interp], ...] sorted by frame
     frames: list[float] = field(default_factory=list)
 
     def __post_init__(self) -> None:
@@ -179,7 +179,7 @@ class DopeModel:
         self.selected = {(c.node, c.chan, f) for c in self.channels.values() for f in c.frames}
 
     # -- edits: each returns {(node, chan): new keys} for the channels it changes --------------------
-    def _remap(self, fn: Callable[[float], float], snap: bool) -> dict[tuple[str, str], list[list]]:
+    def _remap(self, fn: Callable[[float], float], snap: bool) -> dict[tuple[str, str], list]:
         out = {}
         for key, c in self.channels.items():
             if not any((c.node, c.chan, f) in self.selected for f in c.frames):
