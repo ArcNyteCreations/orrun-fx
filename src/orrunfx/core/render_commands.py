@@ -163,9 +163,13 @@ class RenderCommands:
         Returns {image (the last PNG), exr, frames, seconds, notes}."""
         from dataclasses import replace
 
+        from importlib.util import find_spec
+
         from ..render import orrun as O
         from .commands import CommandError
 
+        if find_spec("orrunrender") is None:
+            raise CommandError("final renders need Orrun Render (the orrunrender package), which is not installed here")
         rs = self.scene.render
         over = {k: v for k, v in (("spp", spp), ("width", width), ("height", height)) if v}
         rs = replace(rs, **over, **({"output": output} if output else {}))
