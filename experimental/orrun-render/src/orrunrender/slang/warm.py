@@ -26,13 +26,22 @@ def wants_neural(scene, textures: str = "auto", texture_budget: int | None = Non
     Touches no GPU: any thread."""
     from types import SimpleNamespace
 
+    from . import ntc
     from .renderer import SlangRenderer
 
-    if textures == "neural":
-        return True
+    if textures == "neural":  # every store that can be (the renderer bakes what has no model yet)
+        return any(not ntc.eligible(inst.bricks) for inst in scene.fields)
     pick = SimpleNamespace(_ntc_allowed=lambda: True, dev=None)
     models, _ = SlangRenderer._ntc_pick(pick, scene, textures, texture_budget, ntc_settings, lambda *_: None)
     return bool(models)
+
+
+def colour_key(view: str, display: str) -> tuple[str, str]:
+    """The (view, display) a display program is made for: AgX and Standard on sRGB are one program."""
+    from .. import ocio
+
+    v = ocio.view_name(view)
+    return ("AgX", "sRGB") if v in ("AgX", "Standard") and display == "sRGB" else (v, display)
 
 
 def warm(dev, neural: bool = False, view: str = "AgX", display: str = "sRGB") -> dict[str, float]:

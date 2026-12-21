@@ -336,6 +336,12 @@ def test_the_first_compile_never_runs_on_the_window(vk_app, monkeypatch, tmp_pat
     wait_until(lambda: "compiling" in (vp.rendered_status() or ""), 600, pump=vk_app.processEvents)
     beat = Heartbeat()
     wait_until(lambda: len(beat.t) > 20, 60, pump=vk_app.processEvents)
+    job = vp._rendered._prep["job"]
+    vp.render_to_image(64, 48)  # Save's thumbnail, an agent's picture: Solid, never a compile on the window
+    vp.hidden = {"something"}  # the shot changes (playback does each frame): no second scene is built beside it
+    vp._frame_tick()
+    vk_app.processEvents()
+    assert vp._rendered._prep["job"] == job
     assert not made and vp._rendered.preparing, "the window made its renderer before the programs were compiled"
     beat.timer.stop()
     go.write_text("")

@@ -7359,6 +7359,7 @@ class MainWindow(QMainWindow):
 
             VM.on_renderer_change(self._renderer_changed)  # Orrun Render coming in later still gets its button
             self.stage.set_view_modes(shadings(), self.viewport.shading)
+            self._show_light()  # a window that opens in Lit or Rendered (kept between sessions)
             self.stage_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, self.stage_menu, lambda: _light_first(self.stage_menu)))
             # a visible Frame all on the Graph (judges 12-13: Home/A/F were the only way, and nobody found them)
             self.graph_frame_btn = StageButton("Frame all", "Frame all nodes  (Home, A or H over the graph)")

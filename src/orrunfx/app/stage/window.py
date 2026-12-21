@@ -751,6 +751,7 @@ class StageChrome(QObject):
         self.light_btn = StageButton("Light", "The shot's lighting. Click to pick a preset: portrait, studio, "
                                      "real world, epic, magical")
         self.light_btn.setObjectName("stageLight")
+        self._light_full = "Light"  # its whole text; a short arm shows only "Light" (_place_view)
         self.light_btn.clicked.connect(lambda: self.on_light is not None and self.on_light())
         self.light_btn.setVisible(False)
         bl.addWidget(self.light_btn)
@@ -947,7 +948,8 @@ class StageChrome(QObject):
     def set_light(self, label: str, shown: bool) -> None:
         """The lighting button in the bottom arm: the preset in use, shown while the view draws the shot's light."""
         text = f"Light: {label}"
-        if self.light_btn.text() != text:
+        if self._light_full != text:
+            self._light_full = text
             self.light_btn.setText(text)
             self.light_btn.setAccessibleName(text)
             self.light_btn.updateGeometry()
@@ -1588,6 +1590,9 @@ class StageChrome(QObject):
         if self.chip.text() != self._chip_full:
             self.chip.setText(self._chip_full)
             self.chip.updateGeometry()
+        if self.light_btn.text() != self._light_full:
+            self.light_btn.setText(self._light_full)
+            self.light_btn.updateGeometry()
         if self._play_icon_only:
             self._play_face(False)
         if self._frame_short:
@@ -1606,14 +1611,19 @@ class StageChrome(QObject):
             lay.invalidate()
             return cut + 2 * PAD + lay.minimumSize().width() + leg_w - (W - MARGIN - start)
 
-        # still short (wide system fonts at 200% zoom): the selection name shortens, then Play keeps only its icon,
+        # still short (wide system fonts at 200% zoom): the light's name goes, the selection name shortens, then Play keeps only its icon,
         # then the frame shows only the current frame; no button is ever cut
         fm = self.chip.fontMetrics()
         floor = fm.horizontalAdvance("Wwww…")
-        for step in ("name", "name", "play", "frame", "name", "name"):
+        for step in ("light", "name", "name", "play", "frame", "name", "name"):
             over = short()
             if over <= 0:
                 break
+            if step == "light":
+                if not self.light_btn.isHidden():
+                    self.light_btn.setText("Light")
+                    self.light_btn.updateGeometry()
+                continue
             if step == "play":
                 self._play_face(True)
                 continue

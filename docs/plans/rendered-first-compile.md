@@ -26,7 +26,7 @@ lighting presets, portrait included, are one click from the view that shows the 
 2. `app/vk/rendered.py`: the scene job (worker thread) runs the helper once a session for each kind of program set,
    before the window makes its renderer. The view stays Solid's look and says what it waits for; Esc cancels. A helper
    that fails says why, and the view stays Solid. Pictures (`render_to_image`) and lavapipe (no disk cache) compile
-   inline as before.
+   inline as before, except in the app before the first compile is done: a picture then shows what the view shows.
 3. `app/stall_log.py`: two open windows write to one `stall.log`; a window that answered all along no longer signs
    another's stall as its own ("answered again after about 1 s", which misled this diagnosis).
 4. Stage: a "Light: <preset>" button in the bottom arm while Lit or Rendered shows the shot's light (where Heatmap's
@@ -34,7 +34,8 @@ lighting presets, portrait included, are one click from the view that shows the 
    Lights (the Light tool). The same menu is in the Z menu and View > Shading. Presets face the shot camera, or the
    view's when there is none, from the button and from the panel.
 
-**Out of scope.** Rendered on lavapipe still compiles on the window's thread. New presets, or changes to how any looks.
+**Out of scope.** Rendered on lavapipe still compiles on the window's thread. An
+OCIO view (ACES 2.0, Raw) picked later in a session compiles its own small display pass there too. New presets, or changes to how any looks.
 
 **Acceptance.**
 1. Test: with a slow helper, no renderer is made until it ends, the window's heartbeat goes on, the view says it is

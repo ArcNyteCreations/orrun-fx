@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Choosing Rendered on a machine that never compiled it (docs/plans/rendered-first-compile.md; workflow
 vk-viewport.yml, not collected by pytest): in the real app window, with the path tracer's program made new to every
-cache (``ORRUN_COLD_SALT``), the window must never stop answering for more than ``LIMIT_S``.
+cache (``ORRUN_COLD_SALT``), the window must never stop answering for more than ``LIMIT_S``. The small programs may come from a cache; that none is
+missing from the helper's list is test_slang_realtime.py's to check.
 
     python tests/app/rendered_cold_check.py [scene.orrun] [--no-helper] [--light PRESET] [--shot PNG]
 

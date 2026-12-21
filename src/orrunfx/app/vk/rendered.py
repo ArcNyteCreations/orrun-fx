@@ -342,6 +342,11 @@ class ProgramWarmer:
         r.done.wait()
         return r.error
 
+    def any_ready(self) -> bool:
+        """Some view's programs are compiled: the path tracer's own, by far the longest, are among them."""
+        with self._lock:
+            return any(r.done.is_set() and r.error is None for r in self._runs.values())
+
     def _compile(self, key: tuple) -> str | None:
         import subprocess
 
@@ -624,6 +629,8 @@ class RenderedView:
         there is nothing to draw yet (no traced field, a scene still being prepared, or one that couldn't start:
         ``status`` says which). ``sync``: build a changed scene now (pictures)."""
         sync = sync or self.results is None
+        if sync and self.results is not None and self.sv is None and can_warm() and not shared_warmer().any_ready():
+            sync = False  # a picture (Save's thumbnail, an agent's) shows what the view does: Solid, being prepared
         look = viewport.render_look() if hasattr(viewport, "render_look") else None
         colour = self._want_colour = render_colour(viewport, look)  # (view, display); _adopt starts the renderer in it
         spec = self.scene_spec(viewport, width, height)
@@ -641,7 +648,9 @@ class RenderedView:
                 ready, self._ready = self._ready, None
                 self._stale = False
                 self._adopt(*ready)
-            elif self._prep is None or not _same_key(self._prep["key"], key):
+            elif self._prep is None or not (self._prep.get("compiling") or _same_key(self._prep["key"], key)):
+                # while the programs compile (minutes) no other scene is built beside the waiting one, however often
+                # the shot changes (playback); the latest is prepared once that one draws
                 self._start(key, make, settle, width, height, exposure)
         if self.sv is None:
             return None
@@ -703,11 +712,11 @@ class RenderedView:
     def _warmed(self, out: tuple, job: int, colour: tuple[str, str]) -> tuple:
         """``out`` (``_make``'s) once the programs its renderer binds are compiled, by a helper process (worker
         thread): the window's first path-traced frame must not wait for the driver."""
-        from orrunrender.slang.warm import wants_neural
+        from orrunrender.slang.warm import colour_key, wants_neural
 
         sc, notes, _ = out
         warmer = shared_warmer()
-        key = (wants_neural(sc, self.textures, self.texture_budget, self.ntc_settings), *colour)
+        key = (wants_neural(sc, self.textures, self.texture_budget, self.ntc_settings), *colour_key(*colour))
         if not warmer.ready(key):
             assert self.results is not None
             self.results.post(self._say, "Preparing Rendered view: compiling for this graphics card, a minute or two the "
@@ -718,6 +727,7 @@ class RenderedView:
     def _say(self, text: str) -> None:
         """A running scene job's status line (GUI thread, through UiResults)."""
         if self._prep is not None and self.sv is None:
+            self._prep["compiling"] = True
             self.status = text
             if self.on_baked is not None:  # the viewport's update(): a frame to show it
                 self.on_baked()
