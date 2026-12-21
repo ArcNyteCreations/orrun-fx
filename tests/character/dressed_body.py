@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import base64
 import json
+from functools import cache
 from pathlib import Path
 
 import numpy as np
@@ -18,7 +19,21 @@ def colour_at(p: np.ndarray, kind: str) -> np.ndarray:
     if kind != "skin":
         return np.stack([60 + 40 * np.sin(60 * p[:, 2]), 90 + 0 * p[:, 0], 170 + 40 * np.sin(60 * p[:, 0])], 1)
     k = 0.5 + 0.5 * np.sin(9 * p[:, 2] + 6 * p[:, 0])
-    return np.array([224.0, 178.0, 152.0]) * (1 - k[:, None]) + np.array([176.0, 120.0, 92.0]) * k[:, None]
+    tones = _tones()
+    at = k * (len(tones) - 1)
+    return np.stack([np.interp(at, np.arange(len(tones)), tones[:, j]) for j in range(3)], 1)
+
+
+@cache
+def _tones() -> np.ndarray:
+    """Real skin colours by our own skin model, from pale to tanned."""
+    from orrunfx.character import scan_skin as SS
+    from orrunfx.character import skin_optics as SO
+
+    b = SO.Skin()
+    m = np.linspace(0.03, 0.14, 24)
+    row = np.array([0.0, b.eumelanin, b.blood, b.oxygenation, b.epidermis_mm, b.scatter])
+    return SS.skin_colour(np.where(np.arange(6) == 0, m[:, None], row))
 
 
 def dress(v: np.ndarray, f: np.ndarray):

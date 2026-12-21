@@ -28,6 +28,7 @@ PART_BRICKS = 20000  # a textured part's cell is its texture's own texel, but no
 SEE_THROUGH = 0.9  # a part whose mean opacity is under this is not solid
 SMOOTH_EDGE_M = 2.5e-3  # skin coarser than this gets one Loop step, as scans do (its shell gets the same)
 SKIN_FIT_DE = 8.0  # a part whose typical colour is further than this from any skin is a painted or dressed surface
+SHELL_LEAST = 3e-4  # metres: the shell's layers where skin touches skin (eyelids): more than the baked surface is off there
 NOT_SKIN = re.compile(
     r"eye|cornea|iris|sclera|pupil|teeth|tooth|tongue|gum|mouth|lash|hair|brow|beard|tear|occlu|cloth|shirt|pant|short|"
     r"brief|underwear|bra\b|bikini|sock|shoe|boot|dress|skirt|glove|jacket|hat\b|glass|jewel|belt|metal|lens", re.I)
@@ -294,6 +295,27 @@ class BodyLook:
             self._stores = [open_scan(self.folder / p["store"]) for p in self.doc["parts"]]
         return self._stores
 
+    def _shell(self, k: int, part: dict, shell_map):
+        """Part ``k``'s shell at rest. Measuring its room takes half a minute on a whole body, so the layers' depths are
+        kept in the look folder (left out where it can't be written)."""
+        rest, tris = self.rest[self.arrays[f"ids{k}"]], self.arrays[f"tris{k}"]
+        kept = self.folder / f"shell{k}.npz"
+        depths = None
+        try:
+            with np.load(kept) as z:
+                depths = (z["h_in"], z["h_out"])
+        except (OSError, ValueError, KeyError):
+            pass
+        sh = shell_map.build(rest, tris, name=part["name"], subdivide=part["steps"], least=SHELL_LEAST, depths=depths)
+        if depths is None:
+            tmp = self.folder / f"shell{k}.{os.getpid()}.tmp.npz"
+            try:
+                np.savez(tmp, h_in=sh.depths[0], h_out=sh.depths[1])
+                os.replace(tmp, kept)
+            except OSError:
+                tmp.unlink(missing_ok=True)
+        return sh
+
     def posed_parts(self, posed: np.ndarray, shell_map) -> list[tuple[str, str, object, object]]:
         """[(name, "skin" or "part", rest store, shell posed to ``posed``)]. ``shell_map``:
         ``orrunrender.shell.ShellMap`` (the caller's: character code doesn't import the renderer)."""
@@ -302,12 +324,13 @@ class BodyLook:
         if len(posed) != len(self.rest):
             raise ValueError(f"the look has {len(self.rest):,} points, the body {len(posed):,}")
         if self._shells is None:
-            self._shells = [shell_map.build(self.rest[self.arrays[f"ids{k}"]], self.arrays[f"tris{k}"], name=p["name"],
-                                            subdivide=p["steps"]) for k, p in enumerate(self.doc["parts"])]  # fmt: skip
+            self._shells = [self._shell(k, p, shell_map) for k, p in enumerate(self.doc["parts"])]
         out = []
         for k, (p, st) in enumerate(zip(self.doc["parts"], self.stores(), strict=True)):
             sh = copy.copy(self._shells[k])  # the rest shell is shared; a pose replaces the posed arrays
             sh.pose(np.asarray(posed, np.float64)[self.arrays[f"ids{k}"]])
+            sh.drop_inverted()
+            sh.trims = True  # a body file is open at the eyes and mouth; what the bake closes over there isn't drawn
             out.append((p["name"], p["kind"], st, sh))
         return out
 
