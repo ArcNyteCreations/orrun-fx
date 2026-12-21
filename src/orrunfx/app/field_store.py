@@ -294,6 +294,7 @@ def surface_point(live: LiveField, o, d) -> np.ndarray | None:
     d = np.asarray(d, np.float64)
     d = d / np.linalg.norm(d)
     t = ray_hit(live, o, d)
+    return None if t is None else o + t * d
 
 
 def grid_step(live: LiveField) -> float:

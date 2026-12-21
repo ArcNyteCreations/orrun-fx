@@ -133,7 +133,6 @@ def make_viewport():
     ORRUNFX_VIEWPORT=vulkan|software picks one (falling back down the same list when it can't start).
     """
     import os
-    import sys
 
     want = os.environ.get("ORRUNFX_VIEWPORT", "").lower()
     if want in ("", "vulkan", "vk"):
