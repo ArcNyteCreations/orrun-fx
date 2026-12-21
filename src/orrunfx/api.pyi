@@ -3958,6 +3958,74 @@ def render_final(frames: str = '', output: str = '', spp: int = 0, width: int = 
     """
 
 
+# --- lighting --------------------------------------------------------------------------------------------
+
+def list_light_presets(group: str = '') -> dict:
+    """
+    Lighting presets by group (Studio, Real world, Epic, Magical): name, label, group, what it does, its lamps,
+    its world kind and the view it suggests. "studio" is the old viewport light (scenes without lighting).
+
+    [group: lighting; reads only]
+    """
+
+def apply_light_preset(name: str, subject: str = '', lo: list[float] | None = None, hi: list[float] | None = None, eye: list[float] | None = None, set_view: bool = True) -> dict:
+    """
+    Light the shot with preset ``name`` (list_light_presets), placed around ``subject`` (an object; default
+    everything in the scene; or the box lo..hi) with its front to the camera (the shot camera, or ``eye``). Sets
+    the render view to the one the preset suggests (Standard for skin) unless set_view is false. One undo step.
+
+    [group: lighting; changes the scene (undoable)]
+    """
+
+def get_lighting() -> dict:
+    """
+    The shot's lighting: preset, exposure (stops), view, lights (Blender's light settings: kind sun/point/
+    spot/area, power W or sun W/m^2, color, temperature + use_temperature, exposure, normalize, position,
+    direction (where it shines), size, size_y, shape, spread, spot_angle, spot_blend, lightgroup, enabled), the
+    world (const/gradient/hdri/sky with its settings), the floor and the sweep (backdrop). "stored": false means
+    the scene has none and shows the viewport studio.
+
+    [group: lighting; reads only]
+    """
+
+def set_lighting(exposure: float | None = None, world: dict | None = None, backdrop: dict | None = None, no_backdrop: bool = False, floor_color: list[float] | None = None, no_floor: bool = False, atmosphere: dict | None = None, no_atmosphere: bool = False) -> dict:
+    """
+    Change the shot's exposure (stops), world (a dict of World settings to change, e.g. {"kind": "sky",
+    "sun_elevation": 10} or {"kind": "hdri", "hdri": "overcast", "rotation": 90}), sweep (backdrop settings to
+    change: width, height, distance, radius, front, yaw, centre, color as a linear albedo; {} puts one around
+    the scene; no_backdrop removes it), floor colour (linear albedo) or fog (atmosphere settings to change:
+    visibility m, color, anisotropy, height m, base, noise, noise_scale m, seed, lo, hi, enabled; {} adds fog
+    around the scene; no_atmosphere removes it). One undo step.
+
+    [group: lighting; changes the scene (undoable)]
+    """
+
+def add_light(kind: str = 'area', name: str = '', position: list[float] | None = None, target: list[float] | None = None, power: float = 0.0, **settings) -> dict:
+    """
+    Add a lamp (kind sun, point, spot or area) at ``position``, aimed at ``target`` (default: 2 m up and in
+    front of the scene's middle, aimed at it), with ``power`` (W, sun W/m^2; 0 = about 3 W/m^2 on the target)
+    and any other light settings (get_lighting lists them). Returns the lighting. One undo step.
+
+    [group: lighting; changes the scene (undoable)]
+    """
+
+def set_light(name: str, target: list[float] | None = None, **values) -> dict:
+    """
+    Change a lamp's settings (get_lighting lists them; e.g. power, position, color, temperature,
+    use_temperature, size, size_y, shape, spread, spot_angle, enabled); ``target`` aims it at a point; ``rename``
+    gives it a new name. One undo step.
+
+    [group: lighting; changes the scene (undoable)]
+    """
+
+def remove_light(name: str) -> dict:
+    """
+    Remove a lamp. One undo step.
+
+    [group: lighting; changes the scene (undoable)]
+    """
+
+
 # --- code ------------------------------------------------------------------------------------------------
 
 def search_api(query: str = '', detail: str = 'summary', group: str | None = None, limit: int = 15) -> dict:

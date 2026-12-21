@@ -511,3 +511,45 @@ url = "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/kloofendal_overcast_
 sha256 = "312b1b04b7f10057a4f1418abc59d1166c8933cc93fc72051502edaf8d6b2fcd"
 size = 4335717
 path = "kloofendal_overcast_puresky_2k.hdr"
+
+[[component]]
+id = "hdri-set"
+name = "Lighting preset skies and studios (HDRIs, Poly Haven)"
+purpose = "The HDRI worlds the lighting presets use: a partly cloudy sky, a dusk sky and two photo studios (CC0)."
+group = "Interface"
+product = "orrun-fx"
+required = false
+version = "2k"
+licence = "CC0-1.0"
+licence_url = "https://polyhaven.com/license"
+homepage = "https://polyhaven.com/hdris"
+redistribute = true
+bundle = false
+source = "url"
+dest = "{components}/hdri"
+env = { ORRUNFX_HDRI_DIR = "{dest}" }
+modules = ["orrunfx.look.lighting"]
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/kloofendal_48d_partly_cloudy_puresky_2k.hdr"
+sha256 = "5244534e9cf5b606f2ff513aa00ddb161b0a4826ffd88a0d3bd03ac29247d198"
+size = 5451493
+path = "kloofendal_48d_partly_cloudy_puresky_2k.hdr"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/qwantani_dusk_2_puresky_2k.hdr"
+sha256 = "440d1b5d29c79bea0985a13777642df6829e80399602a9d5f39bc20203ae6d1b"
+size = 4612798
+path = "qwantani_dusk_2_puresky_2k.hdr"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/studio_small_09_2k.hdr"
+sha256 = "36724313c0fc66dab126ff90f081b85a0b1ef47be65eda1417bd20b033f0573f"
+size = 6312947
+path = "studio_small_09_2k.hdr"
+
+[[component.files]]
+url = "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/photo_studio_loft_hall_2k.hdr"
+sha256 = "2eadabfce70a1f27d958aa18b2572d75883f9964f4656c10e706a44cafe129d0"
+size = 6432146
+path = "photo_studio_loft_hall_2k.hdr"

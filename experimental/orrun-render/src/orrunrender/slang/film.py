@@ -144,6 +144,9 @@ def light_arrays(r, scene, geo, a: dict) -> None:
         emit = np.array([sp.emission_rgb(m) for m in scene.materials], np.float32)
         lum = emit @ np.array([0.2126, 0.7152, 0.0722], np.float32)
         power = area * lum[mats]
+        # Spots are picked by the sphere's full power, as the FR1 core: a pick weighted by the cone's share drifted film
+        # 2% from FR1 on the lamps scene (test_slang_rt_lights). Narrow spots in fog get their samples from the
+        # equiangular fog sample instead (VOL_EQUI).
         light_idx = np.nonzero(power > 0)[0]
         pmf = np.zeros(len(tris), np.float32)
         if len(light_idx):
@@ -186,6 +189,9 @@ def light_arrays(r, scene, geo, a: dict) -> None:
     for m, (direction, cos_half, smooth, centre) in geo.spot.items():
         sa[m] = (*direction, cos_half)
         sb[m] = (*centre, min(smooth, 1e30))
+    for m, (direction, tan_half, norm) in getattr(geo, "spread", {}).items():  # area Spread (lamp_factor)
+        sa[m] = (*direction, -3.0)
+        sb[m] = (min(tan_half, 1e30), min(norm, 1e30), 0.0, 0.0)
     a["g_spot_a"], a["g_spot_b"] = sa, sb
     sss = np.zeros((len(ms), 4), np.float32)
     for i, m in enumerate(ms):
@@ -738,7 +744,8 @@ class FilmRenderer(SlangRenderer):
         return {"FEAT_SSS": int(self.has_sss), "FEAT_PASSES": int(bool(self.use_passes)), "FEAT_MAT": int(self.has_mat),
                 "FEAT_LAMPS": int(self.has_lamps), "FEAT_VOL": int(self.has_vol), "FEAT_SPEC": int(self.spectral),
                 "FEAT_HAIR": int(self.n_pieces > 0),
-                "FEAT_SKIN": int(getattr(self, "has_skin", True) or self.force_skin_code)}
+                "FEAT_SKIN": int(getattr(self, "has_skin", True) or self.force_skin_code),
+                "VOL_EQUI": int(bool(self.has_vol and self.vol_equiangular))}
 
     force_skin_code = False  # compile the layered-skin code in even when no material uses it (A/B timing)
 
@@ -815,6 +822,10 @@ class FilmRenderer(SlangRenderer):
                     "t_shadow_rays": round(t[2] / tot, 3), "t_rest": round(1.0 - t[:3].sum() / tot, 3)}
         return {"walk_steps": round(t[0], 3), "path_rays": round(t[1], 3), "shadow_rays": round(t[2], 3),
                 "walks": round(t[3], 4), "steps_per_walk": round(t[0] / max(t[3], 1e-9), 2)}
+
+    # Lamps in fog by equiangular sampling along each segment (film.slang VOL_EQUI; ORRUNRENDER_VOL_EQUI=0 turns it off:
+    # lamp light then comes only at delta tracking's scatter events, sparkly in thin beams). Only volume scenes compile it.
+    vol_equiangular = os.environ.get("ORRUNRENDER_VOL_EQUI", "1") != "0"
 
     walk_loop = os.environ.get("ORRUNRENDER_WALK_LOOP", "1") != "0"  # walk steps in a tight loop (film.slang)
 

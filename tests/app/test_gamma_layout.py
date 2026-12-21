@@ -123,7 +123,7 @@ def test_sideways_words_at_full_width(wide):
     for b in [*(b for b in st.verb_buttons.values() if b.isVisible()), *st.view_buttons.values()]:
         assert b.vertical and b.text() and b.height() > b.width(), b.text()
         assert b.width() >= T.MIN_TARGET
-    assert st.soon_label.isVisible() and all(n in st.soon_label.text() for n in ("Paint", "Light"))
+    assert st.soon_label.isVisible() and "Paint" in st.soon_label.text() and "Light" not in st.soon_label.text()
 
 
 def test_legs_fold_to_icons_at_1366(small):

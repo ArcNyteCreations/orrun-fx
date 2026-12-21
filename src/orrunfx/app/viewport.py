@@ -147,6 +147,24 @@ class ViewportControls:
         camera: Any
         update: Any
 
+    def render_look(self):
+        """The Look Lit and Rendered light the scene with: one set with ``set_look`` (Vulkan viewport), else the scene's
+        lighting (Light verb, docs/plans/lighting.md), else the studio. The same object while the lighting is unchanged
+        (Rendered keys its scene on it)."""
+        own = getattr(self, "_look", None)
+        if own is not None:
+            return own
+        scene = getattr(self, "scene", None)
+        d = getattr(scene, "lighting", None) if scene is not None else None
+        cached = getattr(self, "_scene_look", None)
+        if cached is None or cached[0] != d:
+            import copy
+
+            from ..core.lighting_commands import scene_look
+
+            cached = self._scene_look = (copy.deepcopy(d), scene_look(scene))
+        return cached[1]
+
     def _init_controls(self) -> None:
         self.tool = "select"
         # set by the window: on_pick(name | None), on_move(name, delta xyz), on_add(position xyz)

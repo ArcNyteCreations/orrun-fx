@@ -70,7 +70,8 @@ VERBS: tuple[Verb, ...] = (
                               "settings. The terrain generator's nodes are being built", ("Graph",), "WORLD"),
     Verb("Layout", "Layout", "Lay out a big set: the Scene list pinned beside the shot, the map a key away (Ctrl+M)",
          group="WORLD"),
-    Verb("Light", None, "Light is not ready yet: it is being built", group="SHOT"),
+    Verb("Light", "Layout", "Light the shot: presets (studio, real world, epic, magical), lamps, sky and exposure "
+                            "in the Lighting card; Lit or Rendered shows it", ("Lighting",), "SHOT"),
     Verb("Render", "Review", "Watch the shot in the film look, with the Timeline and the render settings",
          ("Timeline",), "SHOT"),
 )
@@ -92,11 +93,12 @@ DRAWERS = {
     "Curves": ("bottom", "Animation curves of the selected object's keyed values"),
     "Agent": ("right", "What agents did on this scene, one undoable row per script"),
     "Render": ("right", "The scene's render settings: size, samples, light paths, colour and output"),
+    "Lighting": ("right", "The shot's light: presets, lamps, sky or HDRI, sweep and exposure"),
 }
 
 # panels with no button of their own on the toolbar arm: they open as tabs of a pinned frame (benches), from the
 # Window menu or the palette (the arm has no room left at 1366)
-TAB_DRAWERS = ("Spreadsheet", "Curves", "Agent", "Render")
+TAB_DRAWERS = ("Spreadsheet", "Curves", "Agent", "Render", "Lighting")
 
 # drawers whose button sits on the bottom arm, not in the top strip: the Map, beside the camera readout (it is
 # about where the camera is in the scene; the top arm has no room left at 1366)
