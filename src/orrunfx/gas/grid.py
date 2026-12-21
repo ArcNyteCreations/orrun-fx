@@ -88,9 +88,28 @@ def find_slot(g: GridView, tx: int, ty: int, tz: int) -> int:
 
 
 @wp.func
+def beyond(g: GridView, i: int, j: int, k: int) -> bool:
+    """Behind a closed side of the domain (a wall). Open sides have no end: tiles grow past lo and hi there, to
+    negative coordinates too, and a voxel in no active tile is open air (gas.slang ``beyond`` is the twin)."""
+    if i < 0 and (g.closed & 1) != 0:
+        return True
+    if i >= g.nx and (g.closed & 2) != 0:
+        return True
+    if j < 0 and (g.closed & 4) != 0:
+        return True
+    if j >= g.ny and (g.closed & 8) != 0:
+        return True
+    if k < 0 and (g.closed & 16) != 0:
+        return True
+    if k >= g.nz and (g.closed & 32) != 0:
+        return True
+    return False
+
+
+@wp.func
 def index(g: GridView, i: int, j: int, k: int) -> int:
-    """Linear index of voxel (i, j, k), or -1 when it is outside the domain or in an inactive tile."""
-    if i < 0 or j < 0 or k < 0 or i >= g.nx or j >= g.ny or k >= g.nz:
+    """Linear index of voxel (i, j, k), or -1 when it is behind a closed side or in an inactive tile."""
+    if beyond(g, i, j, k):
         return -1
     s = find_slot(g, i >> 3, j >> 3, k >> 3)
     if s < 0:
@@ -100,26 +119,16 @@ def index(g: GridView, i: int, j: int, k: int) -> int:
 
 @wp.func
 def outside_kind(g: GridView, i: int, j: int, k: int) -> int:
-    """Kind of a voxel outside the domain: SOLID behind a closed side, else AIR."""
-    if i < 0 and (g.closed & 1) != 0:
-        return 2
-    if i >= g.nx and (g.closed & 2) != 0:
-        return 2
-    if j < 0 and (g.closed & 4) != 0:
-        return 2
-    if j >= g.ny and (g.closed & 8) != 0:
-        return 2
-    if k < 0 and (g.closed & 16) != 0:
-        return 2
-    if k >= g.nz and (g.closed & 32) != 0:
+    """SOLID (2) behind a closed side, else AIR (0)."""
+    if beyond(g, i, j, k):
         return 2
     return 0
 
 
 @wp.func
 def kind_at(g: GridView, kind: wp.array(dtype=wp.int32), i: int, j: int, k: int) -> int:
-    if i < 0 or j < 0 or k < 0 or i >= g.nx or j >= g.ny or k >= g.nz:
-        return outside_kind(g, i, j, k)
+    if beyond(g, i, j, k):
+        return 2
     n = index(g, i, j, k)
     if n < 0:
         return 0

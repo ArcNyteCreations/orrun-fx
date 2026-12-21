@@ -50,7 +50,10 @@ ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity", *_
                 "hair_sim": ("hair_friction", "hair_volume", "hair_squash"), "hair_object": ("represents", "dry_time", "fur"),
                 "field_melt": ("liquid_until",), "breakable": ("inside",), "sculpt_layer": ("gens",),
                 "gas_source": ("heat_release", "inflow_turbulence"),
-                "scan_skin_import": ("parts", "normal_map", "recipe"), "field_boolean": ("steps",), "field_quad_remesh": ("seams",)}  # added with a default that keeps old
+                # no box (Dec 21): every domain is open, old ones too (owner: nothing made needs the box kept)
+                "gas_domain": ("pad", "max_tiles"), "mpm_domain": ("kill_below", "max_blocks"),
+                "scan_skin_import": ("parts", "normal_map", "recipe"), "field_boolean": ("steps",),
+                "field_quad_remesh": ("seams",)}  # added with a default that keeps old
 # files behaving as before (docs/SCENE_FORMAT.md); a change of behaviour needs a new node version instead
 SOLVER_KINDS = ("rigid", "fluid", "gas", "hair", "mpm")
 

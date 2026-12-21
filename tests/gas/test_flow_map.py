@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Flow-map air motion on the simkit gas engine (Leapfrog Flow Maps; gas/vk.py _step_flow_map, gas.slang
-gas_fm_pull): a uniform stream stays uniform, forces carried along the map add up to what
+gas_fm_pull): a wind carries air at its speed, forces carried along the map add up to what
 stepping them adds, the projected result stays divergence free, and a change of step size closes the cycle."""
 
 from __future__ import annotations
@@ -21,29 +21,35 @@ def _device_or_skip():
         pytest.skip("no Vulkan device (hardware or lavapipe)")
 
 
-def _solver(advection="flow_map", buoyancy=0.0):
+def _solver(advection="flow_map", buoyancy=0.0, wind=(0.0, 0.0, 0.0)):
     st = GasSettings(lo=(0.0, 0.0, 0.0), hi=(0.64, 0.64, 0.64), dx=0.04, closed=0, buoyancy=buoyancy, vorticity=0.0,
-                     scalar_advection="conservative", velocity_advection=advection, pad=0)
+                     wind=wind, scalar_advection="conservative", velocity_advection=advection, pad=0)
     s = vk.VkGasSolver(st, [Channel("temperature", threshold=-1.0)])  # every tile stays awake
     s.grid.set_tiles(np.ones(s.grid.tiles_shape, bool))
     return s
 
 
-INNER = (slice(4, -4),) * 3  # away from the open sides, where the air outside the box is still
+INNER = (slice(4, -4),) * 3  # away from the edge of the tiles, where the air outside them is still
 
 
-def test_a_uniform_stream_stays_uniform_and_divergence_free():
-    """A uniform stream through an open box stays uniform through two cycles (the pullback carries the gauge term
-    grad |u|^2/2 itself, so the open sides' zero pressure leaves it alone; MacCormack loses ~8% at the sides here)."""
-    s = _solver()
+def test_a_wind_carries_a_warm_puff_at_its_speed_and_stays_divergence_free():
+    """The domain has no box, so a uniform stream is the wind (still air outside the tiles would slow a stream set
+    only inside them): a warm puff moves with the wind to 1%, the air's own motion stays zero, and the projected
+    result stays divergence free."""
+    s = _solver(wind=(0.3, 0.0, 0.0))
     try:
         g = s.grid
-        g.set_dense("u", np.full(g.shape, 0.3, np.float32))
+        x = (np.arange(g.shape[0]) + 0.5) * g.dx
+        X, Y, Z = np.meshgrid(x, x, x, indexing="ij")
+        warm = 30.0 * np.exp(-((X - 0.24) ** 2 + (Y - 0.32) ** 2 + (Z - 0.32) ** 2) / (2 * 0.05**2))
+        g.set_dense("temperature", warm.astype(np.float32))
         for _ in range(2 * 5):
             s.step(1 / 48)
         assert s._fm_k == 0
-        assert g.dense("u")[INNER] == pytest.approx(0.3, abs=1e-3)
-        for c in "vw":
+        t = g.dense("temperature")
+        moved = (t * X).sum() / t.sum() - (warm * X).sum() / warm.sum()
+        assert moved == pytest.approx(0.3 * 10 / 48, rel=0.01)
+        for c in "uvw":
             assert np.abs(g.dense(c)[INNER]).max() < 1e-3
         assert np.abs(s.divergence()).max() < 1e-3
     finally:

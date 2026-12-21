@@ -104,9 +104,17 @@ int find_slot(Grid* g, int3 t)
     return -1;
 }
 
+// Behind a closed side of the domain (a wall). Open sides have no end: tiles grow past lo and hi there, to negative
+// coordinates too, and a voxel in no active tile is open air (docs/plans/sims-cache-boxless.md).
+bool beyond(Grid* g, int i, int j, int k)
+{
+    return (i < 0 && (g.closed & 1) != 0) || (i >= g.nx && (g.closed & 2) != 0) || (j < 0 && (g.closed & 4) != 0)
+        || (j >= g.ny && (g.closed & 8) != 0) || (k < 0 && (g.closed & 16) != 0) || (k >= g.nz && (g.closed & 32) != 0);
+}
+
 int index(Grid* g, int i, int j, int k)
 {
-    if (i < 0 || j < 0 || k < 0 || i >= g.nx || j >= g.ny || k >= g.nz) return -1;
+    if (beyond(g, i, j, k)) return -1;
     int3 t = int3(i >> 3, j >> 3, k >> 3);
     int3 d = t - home_tile;
     int s;
@@ -122,7 +130,7 @@ int index(Grid* g, int i, int j, int k)
 // children of ct, read from the coarse level's child table (8 slots per coarse slot, -1 inactive).
 int child_index(Grid* f, int* child, int cs, int3 ct, int i, int j, int k)
 {
-    if (i < 0 || j < 0 || k < 0 || i >= f.nx || j >= f.ny || k >= f.nz) return -1;
+    if (beyond(f, i, j, k)) return -1;
     int3 d = int3(i >> 3, j >> 3, k >> 3) - 2 * ct;
     int s = child[cs * 8 + d.x * 4 + d.y * 2 + d.z];
     if (s < 0) return -1;
@@ -135,27 +143,18 @@ int index(Grid* g, int3 c) { return index(g, c.x, c.y, c.z); }
 // voxel lookup runs for every neighbour of every voxel, so it must stay a single read (docs/SPARSE_SOLVERS.md).
 int index_n(Grid* g, int i, int j, int k)
 {
-    if (i < 0 || j < 0 || k < 0 || i >= g.nx || j >= g.ny || k >= g.nz) return -1;
+    if (beyond(g, i, j, k)) return -1;
     int3 d = int3(i >> 3, j >> 3, k >> 3) - home_tile;
     int s = g.nbr[home_slot * 27 + (d.x + 1) * 9 + (d.y + 1) * 3 + d.z + 1];
     if (s < 0) return -1;
     return s * 512 + ((i & 7) << 6) + ((j & 7) << 3) + (k & 7);
 }
 
-int outside_kind(Grid* g, int i, int j, int k)
-{
-    if (i < 0 && (g.closed & 1) != 0) return 2;
-    if (i >= g.nx && (g.closed & 2) != 0) return 2;
-    if (j < 0 && (g.closed & 4) != 0) return 2;
-    if (j >= g.ny && (g.closed & 8) != 0) return 2;
-    if (k < 0 && (g.closed & 16) != 0) return 2;
-    if (k >= g.nz && (g.closed & 32) != 0) return 2;
-    return 0;
-}
+int outside_kind(Grid* g, int i, int j, int k) { return beyond(g, i, j, k) ? 2 : 0; }
 
 int kind_at(Grid* g, int* kind, int i, int j, int k)  // stencil read (index_n)
 {
-    if (i < 0 || j < 0 || k < 0 || i >= g.nx || j >= g.ny || k >= g.nz) return outside_kind(g, i, j, k);
+    if (beyond(g, i, j, k)) return 2;
     int n = index_n(g, i, j, k);
     if (n < 0) return 0;
     return kind[n];
@@ -711,8 +710,7 @@ ENTRY void gas_emit_velocity(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 bool open_above(Grid* g, int i, int j, int k)
 {
     if (index_n(g, i, j, k) >= 0) return false;
-    if (i < 0 || j < 0 || k < 0 || i >= g.nx || j >= g.ny || k >= g.nz) return outside_kind(g, i, j, k) != 2;
-    return true;
+    return !beyond(g, i, j, k);
 }
 
 ENTRY void gas_kinds(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
@@ -820,7 +818,7 @@ float tree(uint l, float x, int op)  // op 0 sum, 1 max
 void gas_tile_reduce(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 {
     // one group per active tile (gid flat = tile). i0 what: 0 max |p0| over i1 fields p0..p3, 1 max face speed
-    // (p0..2), 2 max total Courant speed (p0..2), 3 dot(p0, p1), 4 max |p0| (guarded). Out: p4[tile]
+    // (p0..2), 2 max total Courant speed (p0..2), 3 dot(p0, p1), 4 max |p0| (guarded), 5 sum p0. Out: p4[tile]
     Args* A = pc.a; Grid* g = pc.g;
     uint t = group_flat(gid);
     if (t >= uint(g.n_active)) return;
@@ -852,10 +850,12 @@ void gas_tile_reduce(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
             float sz = max(abs(face_speed(g, A.p[2], 2, i, j, k)), abs(face_speed(g, A.p[2], 2, i, j, k + 1)));
             acc = max(acc, sx + sy + sz);
         }
+        else if (what == 5)
+            acc = acc + A.p[0][n];
         else
             acc = acc + A.p[0][n] * A.p[1][n];
     }
-    float r = tree(lt.x, acc, what == 3 ? 0 : 1);
+    float r = tree(lt.x, acc, (what == 3 || what == 5) ? 0 : 1);
     if (lt.x == 0) A.p[4][t] = r;
 }
 
@@ -945,7 +945,7 @@ ENTRY void pg_coarsen_kind(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
             {
                 int fi = 2 * i + a, fj = 2 * j + b, fkk = 2 * k + d;
                 int kd;
-                if (fi < 0 || fj < 0 || fkk < 0 || fi >= f.nx || fj >= f.ny || fkk >= f.nz) kd = outside_kind(f, fi, fj, fkk);
+                if (beyond(f, fi, fj, fkk)) kd = 2;
                 else
                 {
                     int m = child_index(f, child, n >> 9, home_tile, fi, fj, fkk);
@@ -988,7 +988,7 @@ ENTRY void pg_prolong_add(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     Grid* cg = A.g2;
     int ci = i >> 1, cj = j >> 1, ck = k >> 1;
     int m = -1;
-    if (ci < cg.nx && cj < cg.ny && ck < cg.nz)
+    if (!beyond(cg, ci, cj, ck))
     {
         int ps = ((int*)A.p[3])[n >> 9];
         if (ps >= 0) m = ps * 512 + ((ci & 7) << 6) + ((cj & 7) << 3) + (ck & 7);
@@ -1257,7 +1257,14 @@ void gas_burn_update(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 // clamped lookups): a cliff to zero at an open side would give the Jacobian a huge strain where gas leaves the box
 float value_in(Grid* g, float* f, int i, int j, int k)
 {
-    return value(g, f, clamp(i, 0, g.nx - 1), clamp(j, 0, g.ny - 1), clamp(k, 0, g.nz - 1));
+    // only at closed sides: an open side has no end to clamp to
+    if ((g.closed & 1) != 0) i = max(i, 0);
+    if ((g.closed & 2) != 0) i = min(i, g.nx - 1);
+    if ((g.closed & 4) != 0) j = max(j, 0);
+    if ((g.closed & 8) != 0) j = min(j, g.ny - 1);
+    if ((g.closed & 16) != 0) k = max(k, 0);
+    if ((g.closed & 32) != 0) k = min(k, g.nz - 1);
+    return value(g, f, i, j, k);
 }
 
 float n2w(float x) { float a = abs(x); return a < 0.5 ? 0.75 - a * a : 0.5 * (1.5 - a) * (1.5 - a); }

@@ -333,6 +333,8 @@ def _check_gas(scene, seen: set) -> None:
         for side in d.closed:
             check_choice(side, GAS_SIDES, "domain side")
         check_int(d.max_steps, "gas max steps", 1, 64)
+        check_int(d.pad, "gas pad", 0, 8)
+        check_int(d.max_tiles, "gas max tiles", 1, 4_000_000)
         for name in ("ambient", "cfl"):
             if getattr(d, name) <= 0:
                 raise ValueError(f"gas domain {d.name!r}: {name} must be above 0")

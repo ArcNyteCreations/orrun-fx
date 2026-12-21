@@ -23,7 +23,7 @@ def _ball(dev, first_pad: int = 0):
     if first_pad:  # other bodies' particles before this one, far off to one side
         x = np.concatenate([np.full((first_pad, 3), (0.8, 0.8, 0.0)), x])
     m = M.resolve("jelly")
-    core = MpmCore((-1, -1, -0.2), dx, (13, 13, 10), M.record(m, sp ** 3)[None], x, np.zeros_like(x),
+    core = MpmCore((-1, -1, -0.2), dx, M.record(m, sp ** 3)[None], x, np.zeros_like(x),
                    np.zeros(len(x)), np.zeros((len(x), 2)), [M.wave_speed(m)], dev=dev)
     return core, sp, rad, len(x) - first_pad
 

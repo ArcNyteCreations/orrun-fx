@@ -47,7 +47,9 @@ def smoke_solver():
     from orrunfx.gas.solver import GasSettings, GasSolver, Source
     from orrunfx.gas.sources import SPHERE
 
-    s = GasSolver(GasSettings(lo=(-0.48, -0.48, 0.0), hi=(0.48, 0.48, 1.6), dx=0.04, closed=16))
+    # wide enough that the awake tiles never reach its open sides: the solver has no box, the microsolver chain
+    # (a dense volume) has, and they agree while the smoke stays inside it
+    s = GasSolver(GasSettings(lo=(-0.96, -0.96, 0.0), hi=(0.96, 0.96, 1.6), dx=0.04, closed=16))
     s.sources.append(Source(shape=SPHERE, transform=(0.0, 0.0, 0.25, 0.0, 0.0, 0.0, 1.0), size=(0.12, 0.12, 0.12),
                             values={"density": 1.0, "temperature": 400.0}, velocity=(0.3, 0.0, 0.5)))
     for _ in range(3):

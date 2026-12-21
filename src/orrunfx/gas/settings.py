@@ -65,6 +65,7 @@ class GasSettings:
     vorticity: float = 0.3
     wind: tuple = (0.0, 0.0, 0.0)  # background air velocity [m/s]; everything is carried by it
     pad: int = 1  # tiles kept active around busy ones
+    max_tiles: int = 100_000  # budget of active tiles (~40 KB each): past it the gas stops spreading, with a warning
     pressure_tolerance: float = 1.0e-4
     pressure_iterations: int = 200
     multigrid: bool = True
