@@ -1107,6 +1107,15 @@ class StageChrome(QObject):
         self._play_face(self._play_icon_only)
         self._replace()
 
+    def _light_face(self, face: int) -> None:
+        """The lighting button's face: 0 "Light: <preset>", 1 "Light", 2 its icon. The accessible name
+        always says the whole of it."""
+        text = (self._light_full, "Light", "")[face]
+        if self.light_btn.text() != text:
+            self.light_btn.setText(text)
+            self.light_btn.setIcon(QIcon() if text else icon(VERB_ICONS["Light"], size=16))
+            self.light_btn.updateGeometry()
+
     def _play_face(self, icon_only: bool) -> None:
         """Play shows its word, or (bottom arm short of room) only its icon; its name stays for tooltips and focus."""
         word = "Pause" if self._playing else "Play"
@@ -1590,13 +1599,20 @@ class StageChrome(QObject):
         if self.chip.text() != self._chip_full:
             self.chip.setText(self._chip_full)
             self.chip.updateGeometry()
-        if self.light_btn.text() != self._light_full:
-            self.light_btn.setText(self._light_full)
-            self.light_btn.updateGeometry()
+        self._light_face(0)
         if self._play_icon_only:
             self._play_face(False)
         if self._frame_short:
             self._frame_face(False)
+        # the light's name goes before the arm reaches further left: "Light", then its icon; the word comes back
+        # where the arm has to reach further anyway
+        for face in (0, 1, 2) if not self.light_btn.isHidden() else ():
+            self._light_face(face)
+            lay.invalidate()
+            if W - MARGIN - start >= cut + 2 * PAD + lay.minimumSize().width() + leg_w:
+                break
+        else:
+            self._light_face(1)
         for drop in (None, self.cam_label, self.cache_label):  # shed the least needed readouts first
             if drop is not None:
                 drop.setVisible(False)
@@ -1611,8 +1627,8 @@ class StageChrome(QObject):
             lay.invalidate()
             return cut + 2 * PAD + lay.minimumSize().width() + leg_w - (W - MARGIN - start)
 
-        # still short (wide system fonts at 200% zoom): the light's name goes, the selection name shortens, then Play keeps only its icon,
-        # then the frame shows only the current frame; no button is ever cut
+        # still short (wide system fonts at 200% zoom): the light keeps only its icon, the selection name shortens,
+        # then Play keeps only its icon, then the frame shows only the current frame; no button is ever cut
         fm = self.chip.fontMetrics()
         floor = fm.horizontalAdvance("Wwww…")
         for step in ("light", "name", "name", "play", "frame", "name", "name"):
@@ -1620,9 +1636,7 @@ class StageChrome(QObject):
             if over <= 0:
                 break
             if step == "light":
-                if not self.light_btn.isHidden():
-                    self.light_btn.setText("Light")
-                    self.light_btn.updateGeometry()
+                self._light_face(2)
                 continue
             if step == "play":
                 self._play_face(True)

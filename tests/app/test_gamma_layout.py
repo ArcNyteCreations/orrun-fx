@@ -117,6 +117,32 @@ def test_main_l_holds_toolbar_and_verbs_and_lets_the_shot_through(wide, app):
     assert not _region(ml).intersects(_region(vl))
 
 
+@pytest.mark.parametrize("stretch, text", [(100, "Light: Default studio"), (160, "Light"), (180, "")])
+def test_the_light_gives_up_its_name_before_the_arm_reaches_left(app, monkeypatch, stretch, text):
+    """A PC without the UI font draws wider words (about 180 % on the Windows CI machines): the light button
+    shortens, so the bottom arm still starts a fifth in."""
+    from PySide6.QtGui import QFont
+
+    set_px = QFont.setPixelSize
+
+    def wider(font, px):
+        set_px(font, px)
+        font.setStretch(stretch)
+
+    monkeypatch.setattr(QFont, "setPixelSize", wider)
+    win = _window(app, 1920, 1080)
+    try:
+        st = win.stage
+        st.set_light("Default studio", True)
+        assert st.view_l.x() == int(win.viewport.width() * 0.2)
+        assert st.light_btn.width() >= T.MIN_TARGET and st.light_btn.accessibleName() == "Light: Default studio"
+        if st.light_btn.fontInfo().family() == "Rajdhani":  # the widths above are this font's
+            assert st.light_btn.text() == text
+    finally:
+        win.close()
+        T.use_theme("classic")
+
+
 def test_sideways_words_at_full_width(wide):
     st = wide.stage
     assert not st.compact and wide.viewport.width() >= COMPACT_W

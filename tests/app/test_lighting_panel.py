@@ -127,7 +127,7 @@ def test_presets_from_the_view_that_shows_the_light(app, window):
     w.set_shading("solid")
     assert st.light_btn.isHidden()
     w.set_shading("lit")
-    assert st.light_btn.isVisible() and st.light_btn.text() == "Light: Default studio"
+    assert st.light_btn.isVisible() and st.light_btn.accessibleName() == "Light: Default studio"
     assert st.light_btn in st.focus_order()
     m = w.light_menu()
     acts = {a.text(): a for a in m.actions()}
@@ -138,20 +138,20 @@ def test_presets_from_the_view_that_shows_the_light(app, window):
     w.viewport.camera.yaw += 2.0  # not the front a scene has by default
     eye = w.viewport.camera.eye()
     acts["Three-point portrait"].trigger()
-    wait(app, lambda: st.light_btn.text() == "Light: Three-point portrait")
+    wait(app, lambda: st._light_full == "Light: Three-point portrait")
     drop = w.engine.scene.lighting["backdrop"]
     yaw = LT.frame(*w.engine._subject("")[:2], [float(x) for x in eye]).yaw()
     assert drop["yaw"] == pytest.approx(yaw), "the sweep stands behind the subject as this view sees it"
     w.undo()
-    wait(app, lambda: st.light_btn.text() == "Light: Default studio")
+    wait(app, lambda: st._light_full == "Light: Default studio")
     w.set_shading("solid")
     assert st.light_btn.isHidden()
     w.light_preset("candle")  # from the Z menu in Solid: the view changes to one that shows it
-    wait(app, lambda: st.light_btn.isVisible() and st.light_btn.text() == "Light: Candle")
+    wait(app, lambda: st.light_btn.isVisible() and st._light_full == "Light: Candle")
     assert w.viewport.shading == "lit"
     w.resize(760, 700)  # a short arm keeps the button and sheds the preset's name
     app.processEvents()
-    assert st.light_btn.isVisible() and st.light_btn.text() == "Light"
+    assert st.light_btn.isVisible() and st.light_btn.text() in ("Light", "")
     assert st.light_btn.width() >= st.light_btn.sizeHint().width() - 2
     w.resize(1600, 900)
     app.processEvents()
