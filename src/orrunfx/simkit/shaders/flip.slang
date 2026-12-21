@@ -33,7 +33,8 @@ static const uint NONE = 0xFFFFFFFFu;
 static const int64_t EMPTY = int64_t(-1);
 static const int BOX = 24;
 static const int PART = 24;
-static const int ACC = 7;      // int64 per cell: (mass, momentum) of faces x, y, z, then the cell's mass
+static const int ACC = 10;     // int64 per cell: (mass, momentum) of faces x, y, z, the cell's mass, then
+                                // the impulse cloth gave faces x, y, z (fl_p2g_sheet)
 static const int SAVED = 16;   // floats per particle in the call's copy: x 3, v 3, C 9, flag 1
 static const uint LIQUID = 0u, SPRAY = 1u, DEAD = 2u;
 // counts[]
@@ -74,10 +75,15 @@ struct FlipSim
     float* mesh_vel;
     float* saved;
     float* tri_thick;
+    float* sheet_x;      // 3 per cloth point in the water (solvers/liquid.py set_surface)
+    float* sheet_j;      // 3 per cloth point: the impulse its drag gave the water since the water's last call
+    float* sheet_out;    // 4 per cloth point: sum over substeps of (water velocity there, 1) where it is wet
     int n, cap, hmask, n_box, n_parts, has_mesh, has_ground, max_probe;
+    int n_sheet, pad0, pad1, pad2;
     float ox, oy, oz, dx, inv_dx, gx, gy, gz;
     float mscale, iscale, ground_z, rho_dx3, flip, kill_z, tol, drag;
     float density, kappa, spray_phi, mesh_thick, relax;
+    float sheet_scale;   // 1 / the call's substeps: each takes that share of the cloth's impulse
 };
 
 struct Push
@@ -481,6 +487,38 @@ void fl_p2g(uint3 t: SV_DispatchThreadID)
     }
 }
 
+// Cloth in the water (a porous sheet, solvers/liquid.py): each cloth point's drag impulse on the water, a share
+// per substep, onto the faces around it with the particles' own weights. Added after the particles' momentum
+// (fl_faces), so it is a force, as gravity is, and conserves what the cloth lost.
+[shader("compute")][numthreads(64, 1, 1)]
+void fl_p2g_sheet(uint3 t: SV_DispatchThreadID)
+{
+    FlipSim s = *pc.s;
+    int i = int(t.x) + pc.off;
+    if (i >= s.n_sheet) return;
+    float3 J = ld3(s.sheet_j, i) * s.sheet_scale;
+    if (dot(J, J) <= 0.0) return;
+    float3 g = (ld3(s.sheet_x, i) - origin(s)) * s.inv_dx;
+    Stencil st = Stencil(s, int3(floor(g)) - 2);
+    for (int a = 0; a < 3; a++)
+    {
+        float3 ga = g - 0.5;
+        ga[a] += 0.5;
+        int3 base = int3(floor(ga - 0.5));
+        float3 fx = ga - float3(base);
+        float3 w0, w1, w2;
+        weights(fx, w0, w1, w2);
+        for (int c = 0; c < 27; c++)
+        {
+            int3 o = int3(c % 3, (c / 3) % 3, c / 9);
+            int ci = st.cell(s, base + o);
+            if (ci < 0) continue;
+            float w = wsel(w0, w1, w2, o.x, 0) * wsel(w0, w1, w2, o.y, 1) * wsel(w0, w1, w2, o.z, 2);
+            atomic_add_fixed((Atomic<int64_t>*)(s.acc + ACC * ci + 7 + a), w * J[a], s.mscale);
+        }
+    }
+}
+
 [shader("compute")][numthreads(64, 1, 1)]
 void fl_faces(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 {
@@ -499,7 +537,8 @@ void fl_faces(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
         if (m > 0)
         {
             uo = float(double(s.acc[ACC * ci + 2 * a + 1]) / double(m));
-            u = uo + dt * gravity(s)[a];
+            // gravity and the cloth's push come in as forces: FLIP's old grid (uo) leaves them out
+            u = uo + dt * gravity(s)[a] + float(double(s.acc[ACC * ci + 7 + a]) / double(m));
             ff |= 1u << (3 + a);
         }
         // solid if the face, or the centre of either cell it parts, is in a collider (walls between faces)
@@ -935,6 +974,54 @@ Sample sample_faces(FlipSim s, float3 x, bool affine)
 }
 
 // phase at x (trilinear over cell centres; unclaimed cells are air)
+// The water's own velocity at x: like sample_faces, over faces that carry water and are not a collider's.
+float3 water_velocity_at(FlipSim s, float3 x)
+{
+    float3 v = float3(0.0), ws = float3(0.0);
+    float3 g = (x - origin(s)) * s.inv_dx;
+    Stencil st = Stencil(s, int3(floor(g)) - 2);
+    for (int a = 0; a < 3; a++)
+    {
+        float3 ga = g - 0.5;
+        ga[a] += 0.5;
+        int3 base = int3(floor(ga - 0.5));
+        float3 fx = ga - float3(base);
+        float3 w0, w1, w2;
+        weights(fx, w0, w1, w2);
+        for (int c = 0; c < 27; c++)
+        {
+            int3 o = int3(c % 3, (c / 3) % 3, c / 9);
+            int ci = st.cell(s, base + o);
+            uint ff = ci >= 0 ? s.fflag[ci] : 0u;
+            if ((ff & (1u << (3 + a))) == 0u || (ff & (1u << a)) != 0u) continue;
+            float w = wsel(w0, w1, w2, o.x, 0) * wsel(w0, w1, w2, o.y, 1) * wsel(w0, w1, w2, o.z, 2);
+            v[a] += w * s.u[3 * ci + a];
+            ws[a] += w;
+        }
+    }
+    for (int a = 0; a < 3; a++) v[a] = ws[a] > 1.0e-6 ? v[a] / ws[a] : 0.0;
+    return v;
+}
+
+// What the cloth reads back each substep: at each of its points that sits in water, the water's velocity there
+// (after the pressure solve), summed over the call's substeps with a count; the host takes the ratio.
+[shader("compute")][numthreads(64, 1, 1)]
+void fl_sheet_water(uint3 t: SV_DispatchThreadID)
+{
+    FlipSim s = *pc.s;
+    int i = int(t.x) + pc.off;
+    if (i >= s.n_sheet) return;
+    float3 x = ld3(s.sheet_x, i);
+    int ci = cell_index(s, int3(floor((x - origin(s)) * s.inv_dx)));
+    if (!is_liquid(s, ci)) return;
+    float3 u = water_velocity_at(s, x);
+    float* o = s.sheet_out + 4 * i;
+    o[0] += u.x;
+    o[1] += u.y;
+    o[2] += u.z;
+    o[3] += 1.0;
+}
+
 float phase_at(FlipSim s, float3 x)
 {
     float3 gc = (x - origin(s)) * s.inv_dx - 0.5;
@@ -1053,6 +1140,7 @@ void fl_save(uint3 t: SV_DispatchThreadID)
     FlipSim s = *pc.s;
     int i = int(t.x) + pc.off;
     if (i < 6 * s.n_box) s.box_imp[i] = 0;
+    if (i < 4 * s.n_sheet) s.sheet_out[i] = 0.0;
     if (i == 0)
     {
         s.counts[C_OVERFLOW] = 0u; s.counts[C_SPEED] = 0u; s.counts[C_ITERS] = 0u; s.counts[C_UNCONV] = 0u;

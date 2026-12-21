@@ -322,6 +322,17 @@ class UnifiedClothSolver(ClothSolver):
                 self.core.set_spring_rest(rest)
                 self._spring_seen = rest.copy()
         f = self._forces()
+        water = self._water_drag(dt)
+        if water is not None:
+            c = self.core.m.drag.astype(np.float64).copy()
+            for ids, k, target in water.values():
+                np.add.at(c, ids, k)
+                np.add.at(f, ids, (k[:, None] * target).astype(np.float32))
+            self.core.set_drag(c.astype(np.float32))
+            self._water_on = True
+        elif getattr(self, "_water_on", False):
+            self.core.set_drag(self.core.m.drag)
+            self._water_on = False
         self.core.set_external_forces(f)
         if self.rigid is not None or self._held:
             for _ in range(n):
@@ -333,6 +344,12 @@ class UnifiedClothSolver(ClothSolver):
             self._update_shapes(dt)
             self.core.step(dt * n, n)
             self._after(dt, n)
+        if water is not None:  # the drag's impulse, over the call at the end velocity, goes to the water reversed
+            v = self.core.velocities().astype(np.float64)
+            acc = self.__dict__.setdefault("_water_j", {})
+            for src, (ids, k, target) in water.items():
+                j = -(k[:, None] * (target - v[ids])) * dt * n
+                acc[src] = j if src not in acc or acc[src].shape != j.shape else acc[src] + j
 
     def _drive(self) -> None:
         if self._all_mirrors.shape[0]:
@@ -363,6 +380,59 @@ class UnifiedClothSolver(ClothSolver):
             wp.launch(_gas_sampler(), self.core.m.n, [field.view, field.u, field.v, field.w, pts, out], device=dev)
             f += self.core.m.drag[:, None] * out.numpy()
         return f
+
+    # -- cloth in water (solvers/liquid.py set_surface: a porous sheet) -------------------------------------------
+    def set_surface_flow(self, source: str, flow) -> None:
+        """The water at the cloth (rule cloth -> liquid, lagged): (water density, cell, share of the water's last
+        step each surface point sat in water, the water's velocity there). Each wet point follows the water's
+        velocity along its normal through a drag implicit in this solve, ``c = rho_w A dx / h`` (a cell of water
+        carried with the point over a substep), so a light sheet is stopped by the water's mass instead of
+        punching through, and sinks only as fast as its weight beats that drag. None clears it."""
+        if not hasattr(self, "_flows"):
+            self._flows = {}
+        if flow is None:
+            self._flows.pop(source, None)
+        else:
+            self._flows[source] = flow
+
+    def surface_impulses(self, target: str):
+        """The impulse [N s] this cloth's water drag gave ``target``'s water at each surface point since the last
+        call (equal and opposite to what the cloth took); resets."""
+        acc = getattr(self, "_water_j", {}).pop(target, None)
+        return acc
+
+    def _surface_objects(self) -> list:
+        return [o for name, o in self.objects.items() if o.get("kind") in ("garment", "strap") and not name.startswith("__")]
+
+    def _water_drag(self, h: float):
+        """Per source: (surface ids, drag [N s/m] per surface point, target velocity per point); None if dry."""
+        flows = getattr(self, "_flows", None)
+        if not flows:
+            return None
+        objs = self._surface_objects()
+        if not objs:
+            return None
+        ids = np.concatenate([np.arange(o["start"], o["start"] + o["count"]) for o in objs])  # surface() order
+        n = self.core.m.n
+        x, v = self.core.positions().astype(np.float64), self.core.velocities().astype(np.float64)
+        tris = np.concatenate([o["triangles"] + o["start"] for o in objs])
+        fn = np.cross(x[tris[:, 1]] - x[tris[:, 0]], x[tris[:, 2]] - x[tris[:, 0]])
+        nrm, area = np.zeros((n, 3)), np.zeros(n)
+        for j in range(3):
+            np.add.at(nrm, tris[:, j], fn)
+            np.add.at(area, tris[:, j], np.linalg.norm(fn, axis=1) / 6.0)
+        nrm /= np.maximum(np.linalg.norm(nrm, axis=1), 1e-12)[:, None]
+        out = {}
+        for src, (rho, dx, wet, u) in flows.items():
+            if len(wet) != len(ids):
+                continue
+            k = rho * area[ids] * np.asarray(wet, np.float64) * dx / h
+            nn = nrm[ids]
+            un = np.einsum("ij,ij->i", np.asarray(u, np.float64), nn)
+            vi = v[ids]
+            target = vi + (un - np.einsum("ij,ij->i", vi, nn))[:, None] * nn  # the water's normal velocity, own tangent
+            out[src] = (ids, k, target)
+        return out or None
 
     def _substep_with_pieces(self, h: float) -> None:
         """One substep with rigid pieces and held points: aim the pins where the bodies are going, solve the cloth,

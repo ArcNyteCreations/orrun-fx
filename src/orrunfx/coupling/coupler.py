@@ -90,7 +90,16 @@ class Coupler:
         """A surface rule made two-way: what the target pressed on the surface goes back to the source as forces
         on its points, felt from the next sync step on. A source that cannot take them (ZOZO cloth) keeps the
         rule one way, with a warning once."""
-        if r in self._one_way or not hasattr(dst, "surface_forces") or not hasattr(src, "set_surface_forces"):
+        if r in self._one_way:
+            return
+        if hasattr(dst, "surface_flow") and hasattr(src, "set_surface_flow"):
+            # water: the cloth's drag impulse goes in as a force, then the flow at the cloth comes back, which the
+            # cloth follows through an implicit drag in its own solve (solvers/liquid.py set_surface)
+            if hasattr(src, "surface_impulses") and hasattr(dst, "set_surface_impulses"):
+                dst.set_surface_impulses(r.source, src.surface_impulses(r.target))
+            src.set_surface_flow(r.target, dst.surface_flow(r.source))
+            return
+        if not hasattr(dst, "surface_forces") or not hasattr(src, "set_surface_forces"):
             return
         forces = dst.surface_forces(r.source)
         try:

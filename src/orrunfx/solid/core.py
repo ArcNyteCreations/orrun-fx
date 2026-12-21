@@ -264,7 +264,7 @@ class SolidCore:
 
     def set_drag(self, c: np.ndarray) -> None:
         """Per-vertex linear air drag [N s/m]."""
-        self.b["drag"].copy_from_numpy(np.ascontiguousarray(np.broadcast_to(c, (self.m.n,)), np.float32))
+        self.b["drag"].copy_from_numpy(np.array(np.broadcast_to(c, (self.m.n,)), np.float32))  # writable copy
 
     def set_pin_targets(self, targets: np.ndarray) -> None:
         self.pin_p[:, :3] = np.asarray(targets, np.float32).reshape(-1, 3)
