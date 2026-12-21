@@ -138,7 +138,7 @@ def falling(kind: str, rate: float, wind: tuple[float, float], t: float, eye, fo
     return Drops(kind, *(np.concatenate([x[k] for x in parts]) for k in range(4)))
 
 
-def under_cover(d: Drops, height: np.ndarray, lo_xy, cell: float, fall_speed: float) -> np.ndarray:
+def under_cover(d: Drops, height: np.ndarray, lo_xy, cell: float) -> np.ndarray:
     """Which drops could not be there: under the ground, or with something above them in the way they came."""
     ny, nx = height.shape
     top = float(height.max())
@@ -161,6 +161,31 @@ def under_cover(d: Drops, height: np.ndarray, lo_xy, cell: float, fall_speed: fl
         x = d.pos[:, :2] - lean * up[:, None]
         hidden |= (up > 0.0) & (z + up < read(x[:, 0], x[:, 1]) - 1e-3)
     return hidden
+
+
+def in_sight(w: dict, eye, forward, half_angle: float, cap: int = MAX_DROPS) -> list[Drops]:
+    """The rain and snow of ``w`` (solvers.weather.WeatherSolver.view) in the view cone, without the drops that a roof or
+    the ground keeps out."""
+    out = []
+    for kind in ("rain", "snow"):
+        if w[kind] <= 0.0:
+            continue
+        d = falling(kind, w[kind], w["wind"], w["time"], eye, forward, half_angle, w["seed"], cap)
+        if "height" in w and len(d.pos):
+            keep = ~under_cover(d, w["height"], w["lo_xy"], w["cell"])
+            d = Drops(kind, d.pos[keep], d.vel[keep], d.size[keep], d.index[keep])
+        out.append(d)
+    return out
+
+
+def haze(w: dict) -> float:
+    """Extinction [1/m] of everything ``w`` lets fall."""
+    return extinction("rain", w["rain"]) + extinction("snow", w["snow"])
+
+
+def view_cone(fov: float, aspect: float) -> float:
+    """Half the angle of the cone round a picture with vertical field of view ``fov`` [rad]."""
+    return math.atan(math.tan(0.5 * fov) * math.hypot(1.0, aspect))
 
 
 # ---------------------------------------------------------------------------------------------------------------

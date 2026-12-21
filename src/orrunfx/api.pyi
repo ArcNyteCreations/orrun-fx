@@ -1379,6 +1379,31 @@ def create_pyro(preset: str, name: str, position: list[float] | None = None, sca
     [group: gas; changes the scene (undoable)]
     """
 
+def list_weather_presets() -> list[dict]:
+    """
+    Ready-made weather for create_weather: clouds, rain, snow, wet ground.
+
+    [group: gas; reads only]
+    """
+
+def create_weather(preset: str, name: str = 'weather', surface: str = '', center: list[float] | None = None, size: float = 0.0) -> dict:
+    """
+    Give the scene weather from a preset (see list_weather_presets): a Weather node wired into a Weather
+    Solver; change any of its values with set_param afterwards. surface names the graph node of the field model
+    (terrain, street, set) that gets wet or snowed on (empty: field colliders, else flat ground); center and size
+    [m] place that patch of ground (size 0: the surface's own width, up to the preset's). One per scene.
+
+    [group: gas; changes the scene (undoable)]
+    """
+
+def export_clouds_vdb(path: str) -> dict:
+    """
+    Write the simulated clouds at the current frame as one OpenVDB file: a fog grid "density" [1/m] to render
+    with density 1, white scattering, no absorption and anisotropy 0.6. Step first.
+
+    [group: gas; reads only]
+    """
+
 def export_gas_vdb(path: str) -> dict:
     """
     Write the gas at the current frame as one OpenVDB file (density, temperature in K above the air, fuel and

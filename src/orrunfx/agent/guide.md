@@ -390,6 +390,20 @@ get_scene_stats()
 
 Then `export_gas_vdb(path=".../smoke_0024.vdb")` writes the frame as OpenVDB (density, temperature, fuel, flame, velocity) for Blender or any renderer. For a frame sequence, `bake(end=N)` writes each frame's gas VDB beside the cache, then `export_baked_gas(folder=..., start=1, end=N)` copies them with `pyro.json` (nothing steps in this process; `export_gas_sequence` steps the open scene instead). A source can ride on a moving box (`attach_to`, or `create_pyro(..., attach_to="wreck")`) to trail smoke; `set_coupling(source="gas", target="cloth", mode="field")` lets cloth blow in the gas and the domain's `wind`. Voxel size sets detail and cost: halve it and the work grows about eight times.
 
+### Weather: clouds, rain, snow, wet ground
+
+One `weather` object per scene. `create_weather` starts from a preset: `rain`, `downpour`, `snowfall`, `blizzard` and `after_rain` need no simulated air and are cheap; `fair` and `storm` simulate moist air in which clouds grow by themselves (distances in metres, a sky kilometres wide).
+
+```
+list_weather_presets()
+create_weather(preset="rain", surface="street")   # surface: the field model it lands on; empty = flat ground
+set_param(name="weather", param="fall_rate", value=20)
+step(frames=24)
+get_scene_stats()   # weather: snow_depth, puddle_depth, wet, cloud_water_kg, updraught
+```
+
+`start_wet` (mm) and `start_snow` (m) set the ground the shot opens on; `time_scale` 60 makes a time-lapse of clouds and piling snow while drops still fall in real time. `fall="clouds"` lets the simulated clouds decide what falls. `export_clouds_vdb(path=...)` writes the clouds for another renderer.
+
 ### Real materials on parts, then simulate them
 
 Wire each part of a field model through a Field Material node (steel, oak, glass, concrete, ...). Every face

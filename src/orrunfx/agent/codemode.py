@@ -83,7 +83,8 @@ _ALSO = {"box": ("rigid", "object"), "float": ("coupling", "fluid", "density"), 
          "water": ("fluid", "tank"), "liquid": ("fluid",),
          "wire": ("connect",), "link": ("connect",), "picture": ("image", "render"), "screenshot": ("image", "capture"),
          "photo": ("render",), "look": ("image",), "see": ("image",), "cloth": ("garment", "pattern"),
-         "clothe": ("dress", "garment"), "smoke": ("pyro", "gas"), "fire": ("pyro",), "brush": ("stroke",),
+         "clothe": ("dress", "garment"), "smoke": ("pyro", "gas"), "fire": ("pyro",), "cloud": ("weather",),
+         "rain": ("weather",), "snow": ("weather",), "storm": ("weather",), "puddle": ("weather",), "brush": ("stroke",),
          "move": ("translate",), "remove": ("delete",), "play": ("step",), "simulate": ("step", "build"),
          "keyframe": ("key",), "animate": ("keyframe",), "material": ("paint", "openpbr")}
 

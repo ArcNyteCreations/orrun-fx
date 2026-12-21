@@ -113,6 +113,7 @@ def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None) ->
             shot.gas_vdb = str(baked[shot.frame])
     if shot.gas_vdb is None:
         shot.gas_volume = getattr(snap, "gas_volume", None)  # the live sim's smoke and fire, as the viewport draws it
+    shot.cloud_volume = getattr(snap, "cloud_volume", None)
     return shot
 
 

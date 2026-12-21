@@ -86,6 +86,8 @@ class Shot:
     gas_grids: dict | None = None  # or the same grids in memory (read_vdb's layout)
     # or the solver's gas as it is now (solvers.gas.GasDomainSolver.volume, also Snapshot.gas_volume)
     gas_volume: dict | None = None
+    cloud_volume: dict | None = None  # simulated clouds, in the same layout (Snapshot.cloud_volume)
+    falling: bool = True  # draw the rain and snow in the air
     ground: float | None = 0.0  # the floor's height (None: no floor even when the Look has one)
     frame: int = 0
     strands: list = field(default_factory=list)  # orrunrender Strands of displayed hair (a groom node)
@@ -170,6 +172,7 @@ class _Builder:
         self.mats: dict[tuple, int] = {}
         self.sets: dict[tuple[int, bool], Any] = {}  # (id(store), tiles) -> BrickSet
         self.width, self.height = int(width), int(height)
+        self.aspect = self.width / max(self.height, 1)
         self.lo = np.full(3, np.inf)
         self.hi = np.full(3, -np.inf)
 
@@ -425,11 +428,13 @@ def _linear(srgb) -> tuple:
 
 
 def _mpm(b: _Builder) -> None:
+    from ..solvers.weather import owner
+
     snap = b.shot.snap
     surf = getattr(snap, "mpm_surfaces", None) or {}
     looks = getattr(snap, "mpm", None) or {}
     for name, store in surf.items():
-        if name in b.shot.hidden or store is None:
+        if name in b.shot.hidden or store is None or owner(name) in b.shot.hidden:
             continue
         rec = looks.get(name)
         rgb, rough = ((0.7, 0.6, 0.45), 0.5) if rec is None or len(rec) < 5 else (tuple(rec[2]), float(rec[4]))
@@ -442,9 +447,10 @@ def _mpm(b: _Builder) -> None:
 def _liquid(b: _Builder) -> None:
     snap, sc = b.shot.snap, b.shot.scene
     from ..solvers.liquid import SPRAY
+    from ..solvers.weather import owner
 
     for name, store in (getattr(snap, "liquid_surfaces", None) or {}).items():  # FLIP water: refracts, absorbs
-        if name.removesuffix(SPRAY) not in b.shot.hidden and store is not None:  # (a body's spray goes with it)
+        if owner(name.removesuffix(SPRAY)) not in b.shot.hidden and store is not None:  # (a body's spray goes with it)
             b.field(name, store, b.material(WATER))
     pts = getattr(snap, "points", None)
     fluids = getattr(sc, "fluids", ())
@@ -512,6 +518,73 @@ def _gas(b: _Builder) -> None:
         b._grow([d.lo, d.hi])
 
 
+HAZE_REACH = 600.0  # [m] the falling drops' haze is drawn this far round the camera
+FLAKE = (0.93, 0.94, 0.96)
+
+
+def _camera_of(b: _Builder) -> ShotCamera:
+    if b.shot.camera is not None:
+        return b.shot.camera
+    lo, hi = (b.lo, b.hi) if np.isfinite(b.lo).all() else (np.full(3, -1.0), np.full(3, 1.0))
+    return frame_camera(lo, hi, b.aspect)
+
+
+def _weather(b: _Builder) -> None:
+    """Weather (docs/WEATHER.md): clouds as the scene's volume (else the haze of the falling drops), the drops and
+    flakes round the camera as shapes that carry their speed for motion blur, wet surfaces, and the snow that goes on
+    past the simulated patch of a flat floor."""
+    w = getattr(b.shot.snap, "weather", None)
+    if w is None or w["name"] in b.shot.hidden:
+        return
+    from orrunrender.scene import WetMap
+    from orrunrender.volume import pyro_volume
+
+    from ..weather import falling as FL
+    from ..weather.ground import wet_outside
+
+    if "wet" in w and float(w["wet"].max()) > 0.0:
+        b.sc.wet = WetMap(w["height"], w["wet"], tuple(w["lo_xy"]), w["cell"], wet_outside(w))
+    if w.get("snow_out", 0.0) > 0.0 and b.shot.ground is not None:
+        c1, _, rough, _ = w["snow_look"]
+        n = w["height"].shape[0] * w["cell"]
+        (x0, y0), r, z = w["lo_xy"], FLOOR_REACH, float(w["height"][0, 0]) + w["snow_out"]
+        x1, y1 = x0 + n, y0 + n
+        sheets = [((x0 - r, y0 - r), (x1 + r, y0)), ((x0 - r, y1), (x1 + r, y1 + r)), ((x0 - r, y0), (x0, y1)),
+                  ((x1, y0), (x1 + r, y1))]
+        v = np.array([[x, y, z] for (a, c), (d, e) in sheets for x, y in ((a, c), (d, c), (d, e), (a, e))])
+        t = np.concatenate([np.array([[0, 1, 2], [0, 2, 3]]) + 4 * k for k in range(4)])
+        b.sc.add_mesh(f"{w['name']}.snow beyond"[:NAME_LIMIT], v, t,
+                      b.material("stone", colour=tuple(c1), roughness=float(rough)))  # (not part of the framing)
+    smoke = b.shot.gas_volume is not None or b.shot.gas_grids is not None or b.shot.gas_vdb is not None
+    if b.shot.cloud_volume is not None:
+        if smoke:
+            b.notes.append("clouds left out: the smoke is the scene's one volume")
+        else:
+            if b.sc.volumes:
+                b.sc.volumes.clear()
+                b.notes.append("fog left out: the clouds are the scene's one volume")
+            b.sc.add_volume(pyro_volume(volume_grids(b.shot.cloud_volume), 293.15, look="cloud"))
+    if not b.shot.falling or w["rain"] + w["snow"] <= 0.0:
+        return
+    cam = _camera_of(b)
+    eye = np.asarray(cam.eye, float)
+    if b.shot.cloud_volume is None and not smoke and not b.sc.volumes:
+        from orrunrender.fog import KOSCHMIEDER, fog_volume
+
+        far = np.full(3, HAZE_REACH)
+        b.sc.add_volume(fog_volume(eye - far, eye + far, KOSCHMIEDER / FL.haze(w), color=(1.0, 1.0, 1.0),
+                                   anisotropy=0.6))
+    fps = float(getattr(getattr(b.shot.scene, "settings", None), "fps", 24.0))
+    for d in FL.in_sight(w, eye, np.asarray(cam.target, float) - eye, FL.view_cone(cam.fov, b.aspect)):
+        pts, tris, vel = FL.mesh(d, w["seed"])
+        if not len(tris):
+            continue
+        mat = b.material(WATER) if d.kind == "rain" else b.material("stone", colour=FLAKE, roughness=0.9)
+        # (the frame in its name: its motion is its own, never paired with another frame's drops)
+        m = b.sc.add_mesh(f"{w['name']}.{d.kind} {b.shot.frame}"[:NAME_LIMIT], pts, tris, mat)
+        m.vertices_prev, m.vertices_next = pts - vel / fps, pts + vel / fps
+
+
 def _floor(b: _Builder) -> None:
     look = b.shot.look
     fl = getattr(look, "floor", None) if look is not None else None
@@ -549,16 +622,13 @@ def build_scene(shot: Shot, width: int, height: int):
     left out or approximated, in words for the artist."""
     b = _Builder(shot, width, height)
     b.sc.materials = []
-    for step in (_look, _fields, _geometry, _tank, _boxes, _pieces, _sheets, _cloth, _characters, _mpm, _liquid, _gas):
+    for step in (_look, _fields, _geometry, _tank, _boxes, _pieces, _sheets, _cloth, _characters, _mpm, _liquid, _weather,
+                 _gas):
         step(b)
     _floor(b)
     if not b.sc.materials:
         b.sc.add_material()
-    cam = shot.camera
-    if cam is None:
-        lo, hi = (b.lo, b.hi) if np.isfinite(b.lo).all() else (np.full(3, -1.0), np.full(3, 1.0))
-        cam = frame_camera(lo, hi, width / max(height, 1))
-    b.sc.camera = render_camera(cam, width, height)
+    b.sc.camera = render_camera(_camera_of(b), width, height)
     b.sc.unit_scale = 1.0
     return b.sc, b.notes
 
@@ -627,7 +697,7 @@ def build_motion_scene(shot: Shot, width: int, height: int, shutter: float, prev
             sides.append(None)
             continue
         other = replace(shot, snap=snap, frame=shot.frame + df, gas_vdb=None, gas_grids=None,
-                                    gas_volume=None)
+                                    gas_volume=None, cloud_volume=None, falling=False)
         sides.append(build_scene(other, width, height)[0])
     return scene, notes + add_motion(scene, sides[0], sides[1], shutter)
 
@@ -831,6 +901,7 @@ def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_
     gas = sim.solvers.get("gas") if sim is not None else None
     if gas is not None and getattr(gas, "gas", None) is not None:
         shot.gas_volume = gas.volume()
+    shot.cloud_volume = snap.cloud_volume
     try:
         disp = engine.node_status(shot.frame).get("display")
     except Exception:  # noqa: BLE001 - no graph: nothing displayed

@@ -69,6 +69,7 @@ def empty_arrays() -> dict[str, np.ndarray]:
         "g_vol": np.zeros(1, VOL_DT), "g_vol_leaf": np.full(1, -1, np.int32), "g_vol_maj": np.zeros(1, np.float32),
         "g_vol_dens": np.zeros(1, np.float32), "g_vol_temp": np.zeros(1, np.float32),
         "g_vol_flame": np.zeros(1, np.float32), "g_bb_tab": np.zeros((2, 4), np.float32),
+        "g_wet_info": np.zeros((2, 4), np.float32), "g_wet": np.zeros((1, 2), np.float32),
         "g_cmf": np.zeros((2, 4), np.float32), "g_d65": np.zeros(2, np.float32),
         "g_mat_refl": f4, "g_mat_sss_rc": f4, "g_env_spec": np.zeros((4, 4), np.float32), "g_tex_coef": f4,
         "g_sp": np.zeros((6, 4), np.float32),
@@ -298,6 +299,7 @@ class FilmRenderer(SlangRenderer):
         self._fields_fr6(scene, a, stores, us)
         self._motion(scene, arrays, a)
         self._volume(scene, a, us)
+        self._wet(scene, a)
         if self.spectral:
             self._spectral(scene, a, arrays, sss)
         # passes
@@ -670,6 +672,15 @@ class FilmRenderer(SlangRenderer):
             a["g_bb_tab"] = np.asarray(t.bb_tab, np.float32).reshape(-1, 4)
         a["g_vol"] = v
 
+    def _wet(self, scene, a: dict) -> None:
+        w = getattr(scene, "wet", None)
+        self.has_wet = w is not None and (float(np.max(w.wet)) > 0.0 or w.outside > 0.0)
+        if self.has_wet:
+            h = np.asarray(w.height, np.float32)
+            a["g_wet"] = np.stack([h, np.asarray(w.wet, np.float32)], -1).reshape(-1, 2)
+            a["g_wet_info"] = np.array([[*w.lo_xy, 1.0 / w.cell, w.outside], [h.shape[1], h.shape[0], w.cell, 0.0]],
+                                       np.float32)
+
     # -- acceleration structures ------------------------------------------------------------------------------------
     def _accel(self, scene, st_boxes, stores, mats, lv_boxes) -> None:  # film: level 0 only (no FR5 LOD)
         dev = self.dev
@@ -743,7 +754,7 @@ class FilmRenderer(SlangRenderer):
     def features(self) -> dict[str, int]:
         return {"FEAT_SSS": int(self.has_sss), "FEAT_PASSES": int(bool(self.use_passes)), "FEAT_MAT": int(self.has_mat),
                 "FEAT_LAMPS": int(self.has_lamps), "FEAT_VOL": int(self.has_vol), "FEAT_SPEC": int(self.spectral),
-                "FEAT_HAIR": int(self.n_pieces > 0),
+                "FEAT_HAIR": int(self.n_pieces > 0), "FEAT_WET": int(getattr(self, "has_wet", False)),
                 "FEAT_SKIN": int(getattr(self, "has_skin", True) or self.force_skin_code),
                 "VOL_EQUI": int(bool(self.has_vol and self.vol_equiangular))}
 

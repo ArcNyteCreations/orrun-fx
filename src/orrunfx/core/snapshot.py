@@ -49,6 +49,10 @@ class Snapshot:
     mpm_grains: dict = field(default_factory=dict)
     # water (the FLIP liquid solver): its surface as a brick store, spray as droplets in it ({first body: store})
     liquid_surfaces: dict = field(default_factory=dict)
+    # weather (docs/WEATHER.md): the clouds as a volume (kept apart from the smoke), what falls and how wet the ground
+    # is (solvers.weather.WeatherSolver.view); its snow lies in mpm_surfaces, its puddles in liquid_surfaces
+    cloud_volume: dict | None = None
+    weather: dict | None = None
     # Heatmap's temperature [K]: fluid particle temperatures (N,) when the liquid carries heat, gas voxel temperatures
     # (G,), and every model's surface samples name -> (points (S, 3), K (S,)) (thermal.py)
     temps: np.ndarray | None = None
@@ -140,8 +144,31 @@ def snapshot(engine: Engine, step_ms: float = 0.0, full: bool = False) -> Snapsh
         s.gas_points, s.gas_density, s.gas_heat = gas.preview()
         s.gas_voxel = float(gas.gas.grid.dx)
         s.gas_volume = gas.volume()  # ty: ignore[missing-union-attribute]
+    if "weather" in sim.solvers:
+        _weather(s, sim.solvers["weather"], full)
     _thermal(engine, s, sim, full)
     return s
+
+
+# powder snow as the sand and snow bodies draw it (mpm.materials): colour, second colour, roughness, small-scale look
+def _snow_look():
+    from ..mpm.materials import PRESETS
+
+    m = PRESETS["powder_snow"]
+    return (np.asarray(m.colour, np.float32), np.asarray(m.colour2, np.float32), float(m.roughness),
+            {"mottle": tuple(m.mottle), "f0": float(m.f0), "micro": tuple(m.micro), "glints": float(m.glints),
+             "wrap": tuple(m.wrap)})
+
+
+def _weather(s: Snapshot, w, full: bool) -> None:
+    s.weather = {**w.view(s.time), "snow_look": _snow_look()}
+    s.cloud_volume = w.volume(full)
+    snow, puddles = w.layers()
+    if snow is not None:
+        s.mpm_surfaces = {**s.mpm_surfaces, snow.name: snow}
+        s.mpm = {**s.mpm, snow.name: (np.zeros((0, 3), np.float32), np.zeros(0, np.float32), *_snow_look())}
+    if puddles is not None:
+        s.liquid_surfaces = {**s.liquid_surfaces, puddles.name: puddles}
 
 
 def _thermal(engine: Engine, s: Snapshot, sim, full: bool) -> None:

@@ -440,6 +440,19 @@ class EnvMap:
 
 
 @dataclass
+class WetMap:
+    """Rain on surfaces, seen from above: per column the height of the topmost surface and how wet it is (0..1). What
+    lies more than a column and a half lower than its column's top is under cover and stays dry. Film mode darkens and
+    smooths wet dielectric surfaces (film.slang ``wet_at``)."""
+
+    height: np.ndarray  # (ny, nx), scene units
+    wet: np.ndarray  # (ny, nx)
+    lo_xy: tuple[float, float]  # the corner of column (0, 0)
+    cell: float
+    outside: float = 0.0  # how wet everything past the map is
+
+
+@dataclass
 class Scene:
     camera: Camera = field(default_factory=Camera)
     materials: list[Material] = field(default_factory=lambda: [Material()])
@@ -461,6 +474,7 @@ class Scene:
     # motion blur (film mode, motion.py): the shutter's open time as a fraction of a frame, centred on the frame
     # (0 = none). The motion comes from camera_prev/next, FieldInstance.matrix_prev/next and Mesh.vertices_prev/next.
     shutter: float = 0.0
+    wet: WetMap | None = None  # rain on what the camera sees (film mode)
     # biophysical skin model (orrunrender.skin): "layered" (scattering epidermis, NIST-fitted) or "absorbing" (before
     # it; scenes saved without the key load as "absorbing" so they render as they did)
     skin_model: str = "layered"
@@ -500,7 +514,7 @@ class Scene:
         sc = Scene(self.camera, list(self.materials), list(self.meshes), self.gaussians, self.environment,
                    self.max_bounces, self.unit_scale, self.environment_lightgroup, self.camera_prev,
                    self.camera_next, [la for la in self.lamps if la.kind == "sun"], list(self.fields),
-                   list(self.strands), list(self.volumes), self.sky, self.env_map, self.shutter, self.skin_model)
+                   list(self.strands), list(self.volumes), self.sky, self.env_map, self.shutter, self.wet, self.skin_model)
         one_sided: set[int] = set()
         spot: dict[int, tuple] = {}
         sun = None

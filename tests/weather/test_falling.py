@@ -43,7 +43,7 @@ def test_no_rain_under_a_roof():
     h = np.zeros((40, 40))
     h[10:30, 10:30] = 3.0  # a roof 2 m square
     d = F.falling("rain", 50.0, (0.0, 0.0), 0.0, (0.0, 0.0, 1.0), reach=1.0)
-    hid = F.under_cover(d, h, (-2.0, -2.0), 0.1, 9.0)
+    hid = F.under_cover(d, h, (-2.0, -2.0), 0.1)
     under = (np.abs(d.pos[:, :2]) < 0.95).all(1) & (d.pos[:, 2] < 2.9)
     out = (np.abs(d.pos[:, :2]) > 1.05).any(1) & (np.abs(d.pos[:, :2]) < 1.9).all(1) & (d.pos[:, 2] > 0.01)
     assert under.any() and hid[under].all()

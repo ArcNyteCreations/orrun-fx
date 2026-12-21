@@ -17,7 +17,7 @@ from typing import Any
 
 from . import params as P
 
-SOLVERS = ("rigid", "fluid", "cloth", "anim", "gas", "character", "metal", "hair", "field")
+SOLVERS = ("rigid", "fluid", "cloth", "anim", "gas", "character", "metal", "hair", "field", "weather")
 CHARACTER_TIERS = ("hero", "background", "crowd", "far")  # splatchar FleshSettings.preset levels
 CLOTH_BACKENDS = ("auto", "vbd", "zozo", "nedo")
 COUPLING_MODES = ("one_way", "lagged", "strong", "field")
@@ -214,6 +214,10 @@ def validate_scene(scene, known: set | None = None) -> None:
         from ..solvers.liquid import check_scene as check_liquid
 
         check_liquid(scene)
+    if getattr(scene, "weathers", None):
+        from ..weather.scene import check_scene as check_weather
+
+        check_weather(scene, seen)
     for kind, objs in (("garment", scene.garments), ("strap", scene.straps), ("hardware", scene.hardware),
                        ("animated_box", scene.animated_boxes),
                        ("mesh_collider", getattr(scene, "mesh_colliders", [])),

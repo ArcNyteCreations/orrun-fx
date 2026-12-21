@@ -36,6 +36,15 @@ struct Film {
     float2 pad;
     Texture2D<float> shadow_map;
     SamplerComparisonState shadow_cmp;
+    // rain on the ground (weather_view.py wet_block): height of the topmost surface and how wet it is, per column
+    float4 wet_lo;  // xy: corner of column (0, 0), z: columns a metre, w: column size
+    int4 wet_n;  // xy: columns, z: on
+    float wet_out;  // past the map
+    float haze;  // extinction of the falling drops, 1/m
+    float sun_ground;  // share of the key light that gets through the clouds
+    float snow_out;  // 1: the flat floor goes on under snow past the map
+    float4 snow_col;  // its albedo (linear), w: roughness
+    Texture2D<float2> wet_map;
 };
 ParameterBlock<Film> G;
 
@@ -139,6 +148,32 @@ float3 shade_snow(float3 albedo, float rough, float f0, float3 wrap, float spark
     return diff + glint + amb + env * Fr * 0.6 * occ;
 }
 
+// ---------------------------------------------------------------- wet surfaces (weather/ground.py has the same numbers)
+bool past_map(float2 g) { return any(g < -0.5) || any(g > float2(G.wet_n.xy) - 0.5); }
+
+float wet_at(float3 x, float3 N) {
+    if (G.wet_n.z == 0) return 0.0;
+    float2 g = (x.xy - G.wet_lo.xy) * G.wet_lo.z - 0.5;
+    if (past_map(g)) return G.wet_out * smoothstep(0.1, 0.6, N.z);
+    int2 i = int2(floor(g));
+    float2 f = g - float2(i);
+    float low = 1e30, w = 0.0;
+    for (int k = 0; k < 4; ++k) {
+        int2 o = int2(k & 1, k >> 1);
+        float2 hw = G.wet_map.Load(int3(clamp(i + o, int2(0), G.wet_n.xy - 1), 0));
+        low = min(low, hw.x);
+        w += hw.y * (o.x == 1 ? f.x : 1.0 - f.x) * (o.y == 1 ? f.y : 1.0 - f.y);
+    }
+    if (x.z < low - 1.5 * G.wet_lo.w) return 0.0;  // something stands over it
+    return w * smoothstep(0.1, 0.6, N.z);
+}
+
+void wet_surface(inout float3 albedo, inout float rough, float wet) {  // Lekner and Dorf 1988
+    float3 soaked = 0.98 * albedo * (1.0 - 0.4744) / (1.0 - 0.4744 * albedo);
+    albedo = lerp(albedo, soaked, wet * smoothstep(0.3, 0.7, rough));
+    rough = lerp(rough, min(0.25, rough), wet);
+}
+
 // ---------------------------------------------------------------- sky and ground
 [shader("fragment")]
 float4 sky_fs(BgOut i) : SV_Target0 {
@@ -161,7 +196,13 @@ GridOut ground_vs(uint vid : SV_VertexID) {
 float4 ground_fs(GridOut i) : SV_Target0 {
     float3 N = float3(0.0, 0.0, 1.0), V = normalize(F.eye.xyz - i.world), L = normalize(G.key_dir.xyz);
     float sh = shadow_at(i.world, N, L);
-    float3 c = shade_m(G.ground_albedo.rgb, 0.85, 0.0, N, V, L, G.key_col.rgb, sh);
+    float3 albedo = G.ground_albedo.rgb;
+    float rough = 0.85;
+    wet_surface(albedo, rough, wet_at(i.world, N));
+    float3 c = shade_m(albedo, rough, 0.0, N, V, L, G.key_col.rgb, sh);
+    if (G.snow_out > 0.0 && past_map(((i.world.xy - G.wet_lo.xy) * G.wet_lo.z - 0.5 * float2(G.wet_n.xy)) * 1.01
+                                     + 0.5 * float2(G.wet_n.xy) - 0.5))  // (starts a little inside: no seam)
+        c = shade_snow(G.snow_col.rgb, G.snow_col.w, 0.018, float3(0.3), 0.0, N, V, L, G.key_col.rgb, sh);
     float g = max(grid_lines(i.world.xy, 0.1) * 0.35, grid_lines(i.world.xy, 0.5)) * G.ground_albedo.w;
     c = lerp(c, float3(0.5, 0.5, 0.52), g * 0.18);
     float d = length(i.world.xy - F.eye.xy);
@@ -181,6 +222,7 @@ float4 lit_fs(MeshOut i) : SV_Target0 {
     float3 albedo = (G.linear_base > 0.5 || D.extra.z > 0.5) ? base : pow(base, float3(2.2));
     float rough = D.extra.x > 0.0 ? D.extra.x : G.rough;
     float metallic = D.extra.y >= 0.0 ? D.extra.y : G.metallic;
+    wet_surface(albedo, rough, wet_at(i.wpos, N) * (1.0 - metallic));
     return float4(shade_m(albedo, rough, metallic, N, V, L, G.key_col.rgb, shadow_at(i.wpos, N, L)), 1.0);
 }
 
@@ -239,6 +281,77 @@ LitSphereOut sphere_lit_fs(SphereOut i) {
     else
         o.color = float4(shade_m(albedo, D.extra.z, 0.0, N, V, L, G.key_col.rgb, shadow_at(wpos, N, L)), 1.0);
     return o;
+}
+
+// ---------------------------------------------------------------- falling rain and snow (weather_view.py)
+struct FallOut {
+    float4 pos : SV_Position;
+    float2 at : TEXCOORD0;  // pixels along and across the streak from its middle
+    nointerpolation float2 half_px : TEXCOORD1;  // half its length, half its width
+    float3 wpos : TEXCOORD2;
+    nointerpolation float cover : TEXCOORD3;  // a drop thinner than a pixel covers that share of it
+};
+
+// D.pos: the streak's two ends per drop, D.val: its radius; D.extra: x 1 = snow, y 1 = a flat view (D.tint)
+[shader("vertex")]
+FallOut falling_vs(uint vid : SV_VertexID) {
+    uint k = vid / 6;
+    float2 q = QUAD[vid % 6];
+    float3 a = D.pos[2 * k], b = D.pos[2 * k + 1];
+    float4 ca = mul(F.view_proj, float4(a, 1.0)), cb = mul(F.view_proj, float4(b, 1.0));
+    FallOut o;
+    o.pos = float4(0.0, 0.0, -1.0, 1.0);
+    o.at = float2(0.0); o.half_px = float2(1.0); o.wpos = a; o.cover = 0.0;
+    if (min(ca.w, cb.w) < 0.05) return o;
+    float2 half_view = 0.5 * F.viewport.xy;
+    float2 pa = ca.xy / ca.w * half_view, pb = cb.xy / cb.w * half_view;
+    float len = length(pb - pa);
+    float2 dir = len > 1e-3 ? (pb - pa) / len : float2(0.0, 1.0);
+    float r = D.val[k] * F.proj[1][1] * half_view.y / (0.5 * (ca.w + cb.w));  // its radius in pixels
+    float wide = max(r, 0.6);
+    o.half_px = float2(0.5 * len + wide, wide);
+    o.at = q * (o.half_px + 1.0);
+    float2 p = 0.5 * (pa + pb) + dir * o.at.x + float2(-dir.y, dir.x) * o.at.y;
+    float s = clamp(0.5 + 0.5 * o.at.x / max(o.half_px.x, 1e-3), 0.0, 1.0);
+    float2 zw = lerp(ca.zw, cb.zw, s);
+    o.pos = float4(p / half_view * zw.y, zw.x, zw.y);
+    o.wpos = lerp(a, b, s);
+    o.cover = saturate(r / wide);
+    return o;
+}
+
+[shader("fragment")]
+float4 falling_fs(FallOut i) : SV_Target0 {
+    float along = max(abs(i.at.x) - (i.half_px.x - i.half_px.y), 0.0);
+    float shape = saturate(i.half_px.y + 0.5 - length(float2(along, i.at.y)));
+    float a = D.alpha * i.cover * shape;
+    if (a < 0.002) discard;
+    if (D.extra.y > 0.5) return float4(D.tint.rgb, a);
+    float3 V = normalize(F.eye.xyz - i.wpos), L = normalize(G.key_dir.xyz);
+    float3 key = G.key_col.rgb * G.sun_ground * shadow_at(i.wpos, float3(0.0), L);
+    float3 around = 0.5 * (G.horizon.rgb + 0.5 * (G.zenith.rgb + G.ground.rgb));
+    // a flake scatters light all ways; a drop shows the world behind it upside down, wide-angle, and glows against the light
+    if (D.extra.x > 0.5) return float4(0.9 * (around + key / (4.0 * PI) * 1.6), a);
+    float back = pow(saturate(dot(-V, L)), 8.0);
+    return float4(0.95 * around + G.horizon.rgb * 0.35 + key / PI * (0.06 + 1.5 * back), a);
+}
+
+// the drops too far off to be drawn one by one: haze over the scene (Koschmieder), as bright as light that has bounced
+// among them from everywhere
+struct HazeArgs { Texture2D<float> depth; };
+ParameterBlock<HazeArgs> Z;
+
+[shader("fragment")]
+float4 haze_fs(BgOut i) : SV_Target0 {
+    float2 ndc = i.uv * 2.0 - 1.0;
+    float d = Z.depth.Load(int3(int2(i.pos.xy), 0));
+    float4 a = mul(G.inv_view_proj, float4(ndc, 0.0, 1.0)), b = mul(G.inv_view_proj, float4(ndc, d, 1.0));
+    float3 ray = b.xyz / b.w - a.xyz / a.w;
+    float3 dir = normalize(ray);
+    float dist = d < 1.0 ? length(ray) : 1.0e4;
+    if (dir.z > 0.0) dist = min(dist, 1500.0 / max(dir.z, 0.02));  // it falls from somewhere: 1500 m up
+    float3 light = 0.5 * (G.horizon.rgb + 0.5 * (G.zenith.rgb + G.ground.rgb)) + G.key_col.rgb / (4.0 * PI);
+    return float4(light, 1.0 - exp(-G.haze * dist));
 }
 
 // ---------------------------------------------------------------- the liquid surface

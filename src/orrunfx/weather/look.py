@@ -149,3 +149,39 @@ def sparse(box: np.ndarray, lo, dx: float, origin) -> dict | None:
     return {"tiles": (np.argwhere(live) + t0).astype(np.int32), "voxel_size": float(dx),
             "translation": tuple(float(v) for v in np.asarray(origin, float) + 0.5 * dx), "ambient": 293.15,
             "look": "cloud", "density": blocks[live]}
+
+
+def transmittance(vol: dict, point, direction) -> float:
+    """The share of straight light that reaches ``point`` from ``direction`` through a cloud volume."""
+    h, t = float(vol["voxel_size"]), np.asarray(vol["tiles"], np.int64)
+    d = np.asarray(direction, float) / np.linalg.norm(direction)
+    p = (np.asarray(point, float) - np.asarray(vol["translation"], float)) / h  # in voxels, centres on whole numbers
+    lo, hi = t.min(0) * 8.0 - 0.5, t.max(0) * 8.0 + 7.5
+    with np.errstate(divide="ignore", invalid="ignore"):
+        a, b = (lo - p) / d, (hi - p) / d
+    near, far = np.nanmax(np.minimum(a, b)), np.nanmin(np.maximum(a, b))
+    near = max(near, 0.0)
+    if far <= near:
+        return 1.0
+    v = np.floor(p + d * (near + np.arange(0.5, far - near + 0.5))[:, None] + 0.5).astype(np.int64)
+    n = t.max(0) - t.min(0) + 3
+    q = v // 8 - t.min(0) + 1
+    inside = ((q >= 0) & (q < n)).all(1)
+    v, q = v[inside], q[inside]
+    keys = np.ravel_multi_index((t - t.min(0) + 1).T, n)
+    order = np.argsort(keys)
+    k = np.ravel_multi_index(q.T, n)
+    at = np.minimum(np.searchsorted(keys[order], k), len(keys) - 1)
+    hit = keys[order][at] == k
+    s = np.asarray(vol["density"])[(order[at][hit], *(v[hit] % 8).T)]
+    return float(np.exp(-float(s.sum()) * h))
+
+
+def write_vdb(path, vol: dict):
+    """A cloud volume as an OpenVDB file with one fog grid, ``density`` [1/m]: draw it with density 1, scattering
+    colour 1, no absorption and anisotropy 0.6."""
+    from ..gas.vdb import VdbGrid
+    from ..gas.vdb import write_vdb as write
+
+    return write(path, [VdbGrid("density", vol["tiles"], np.asarray(vol["density"], np.float32), vol["voxel_size"],
+                                vol["translation"], threshold=THIN, metadata={"orrunfx_anisotropy": G_DRAWN})])

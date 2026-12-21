@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 21
+FORMAT_VERSION = 22
 
 
 class FormatError(ValueError):
@@ -222,6 +222,13 @@ def _v20_to_v21(d: dict) -> dict:
     return d
 
 
+def _v21_to_v22(d: dict) -> dict:
+    """Format 22: ``weathers``, the shot's clouds, rain, snow and wet ground (docs/WEATHER.md). Older files have none."""
+    if "weathers" in d or "compose" not in d:
+        d.setdefault("weathers", [])
+    return d
+
+
 def _character_channels(c: dict, fps: float) -> None:
     """One character's channels from its keys and muscle keys (raises on malformed data)."""
     ch: dict[str, list] = {}
@@ -262,6 +269,7 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     18: ("lighting: older files keep the viewport studio (nothing stored)", _v18_to_v19),
     19: ("unified cloth solver off for older files (their Fast groups stay on VBD)", _v19_to_v20),
     20: ("character keys become frame channels (same playback)", _v20_to_v21),
+    21: ("weather: clouds, rain, snow, wet ground (none in older files)", _v21_to_v22),
 }
 
 

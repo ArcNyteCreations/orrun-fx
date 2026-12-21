@@ -18,6 +18,7 @@ from __future__ import annotations
 import heapq
 import math
 from dataclasses import dataclass
+from types import SimpleNamespace
 
 import numpy as np
 
@@ -174,24 +175,23 @@ class Ground:
         self.height = np.asarray(height, np.float64)
         self.flat = float(np.ptp(self.height)) < 1e-4
         self.relief = self._hollow_noise() if s.hollows > 0.0 else np.zeros_like(self.height)
-        self._hollows: Hollows | None = None
+        self._made = SimpleNamespace(hollows=None, reach=(None, None))  # follows from the height (not checkpointed)
         self.film = np.zeros_like(self.height)  # mm
         self.pool = np.zeros(1)  # water per hollow [m x columns]
         self.snow = np.zeros_like(self.height)  # mm of water
         self.fell = np.zeros(2)  # kg/m^2 x columns of rain and of snow so far
         self.dried = 0.0
         self.ran_off = 0.0
-        self._reach: tuple = (None, None)
         self.version = 0  # changes whenever snow or puddles do
 
     # -- derived ---------------------------------------------------------------------------------------------------
     @property
     def hollows(self) -> Hollows:
-        if self._hollows is None:
-            self._hollows = Hollows(self.height + self.relief)
-            if len(self.pool) != self._hollows.n + 1:
-                self.pool = np.zeros(self._hollows.n + 1)
-        return self._hollows
+        if self._made.hollows is None:
+            self._made.hollows = Hollows(self.height + self.relief)
+            if len(self.pool) != self._made.hollows.n + 1:
+                self.pool = np.zeros(self._made.hollows.n + 1)
+        return self._made.hollows
 
     def _hollow_noise(self) -> np.ndarray:
         """Shallow dips a metre or two across, none of them above the ground."""
@@ -206,9 +206,9 @@ class Ground:
 
     def shelter(self, lean: tuple[float, float]) -> np.ndarray:
         key = (round(lean[0], 2), round(lean[1], 2))
-        if self._reach[0] != key:
-            self._reach = (key, reach(self.height, self.s.cell, key))
-        return self._reach[1]
+        if self._made.reach[0] != key:
+            self._made.reach = (key, reach(self.height, self.s.cell, key))
+        return self._made.reach[1]
 
     def depth(self) -> np.ndarray:
         """Snow depth [m]."""
@@ -321,6 +321,40 @@ class Ground:
 
 
 # ---------------------------------------------------------------------------------------------------------------
+# how wet ground looks (the same numbers in app/vk/shaders/film.slang and orrunrender's film.slang)
+WET_ROUGH = 0.25  # roughness of a soaked surface: its film of water still follows the bumps
+_R_IN = 0.02  # reflected by the film at normal incidence
+_R_BACK = 1.0 - (1.0 - 0.066) / 1.333**2  # share of the light coming back up that the film sends down again
+
+
+def porous(rough):
+    """0 (polished: already as dark as wet) .. 1 (rough stone, soil, concrete)."""
+    t = np.clip((np.asarray(rough, float) - 0.3) / 0.4, 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def wet_albedo(albedo, wet, rough):
+    """Albedo of a surface ``wet`` 0..1 (Lekner and Dorf 1988): light scattered back is partly caught under the film
+    and goes through the surface again, so every colour deepens, dark ones the most."""
+    a = np.asarray(albedo, float)
+    soaked = (1.0 - _R_IN) * a * (1.0 - _R_BACK) / (1.0 - _R_BACK * a)
+    return a + (soaked - a) * wet * porous(rough)
+
+
+def wet_rough(rough, wet):
+    return rough + (np.minimum(WET_ROUGH, rough) - rough) * wet
+
+
+def wet_outside(w: dict) -> float:
+    """How wet the ground is past the map of ``w`` (WeatherSolver.view): over a flat floor as wet as the open floor
+    inside, over a model not at all."""
+    if not w["flat"]:
+        return 0.0
+    open_floor = np.abs(w["height"] - w["height"][0, 0]) < 1e-4
+    return float(np.median(w["wet"][open_floor]))
+
+
+# ---------------------------------------------------------------------------------------------------------------
 # the surfaces drawn: snow and standing water as field models (brick stores), like every other surface in the app
 def _read(a: np.ndarray, gx, gy) -> np.ndarray:
     ny, nx = a.shape
@@ -330,31 +364,69 @@ def _read(a: np.ndarray, gx, gy) -> np.ndarray:
     return (a[j, i] * (1 - s) + a[j, i + 1] * s) * (1 - t) + (a[j + 1, i] * (1 - s) + a[j + 1, i + 1] * s) * t
 
 
+CLIFF = 3.0  # neighbouring columns this many cells apart in height are two surfaces, not one slope
+
+
 def layer_store(top: np.ndarray, there: np.ndarray, base: np.ndarray, lo_xy, cell: float, name: str):
     """A brick store of the layer between ``base`` and ``top`` [m] where ``there`` (0..1) is over a half: None when
-    it is nowhere. ``lo_xy``: the corner of column (0, 0)."""
-    from scipy.ndimage import maximum_filter
+    it is nowhere. ``lo_xy``: the corner of column (0, 0). A table top and the floor beside it are separate sheets:
+    nothing is drawn down the drop between them."""
+    from scipy.ndimage import distance_transform_edt, maximum_filter, minimum_filter
 
     from ..unified.bricks import BrickStore
 
     if not (there > 0.5).any():
         return None
-    # past the layer's edge its top dives under the ground, so its rim closes on the surface it lies on
-    edge = top * there + (base - 0.75 * cell) * (1.0 - there)
-    gy, gx = np.gradient(edge, cell)
-    slope = maximum_filter(np.hypot(gx, gy), 5)
-    lip = 1.0 / np.sqrt(1.0 + np.minimum(slope, 6.0) ** 2)
-    floor = base - 1.5 * cell
+    ny, nx = base.shape
+    skin, gone = 1.1 * cell, 2.2 * cell
+    # past the layer's edge its top dives under its own (buried) underside, so its rim closes on what it lies on
+    edge = np.where(there > 0.0, top * there + (base - gone) * (1.0 - there), base - gone)
+    cliff = CLIFF * cell
+    slope = np.zeros_like(base)
+    for ax in (0, 1):
+        step = np.abs(np.diff(edge, axis=ax)) / cell * (np.abs(np.diff(base, axis=ax)) < cliff)
+        slope = np.maximum(slope, np.maximum(np.pad(step, [(1, 0) if k == ax else (0, 0) for k in (0, 1)]),
+                                             np.pad(step, [(0, 1) if k == ax else (0, 0) for k in (0, 1)])))
+    lip = 1.0 / np.sqrt(1.0 + np.minimum(maximum_filter(slope, 3), 6.0) ** 2)
+    # Beside a drop the nearest surface can be the other sheet's rim: no distance may promise more than the way there
+    high, low = maximum_filter(base, 3), minimum_filter(base, 3)
+    rim = maximum_filter(there, 3) * (high - low > cliff) > 0.0
+    if rim.any():
+        away, (rj, ri) = distance_transform_edt(~rim, return_indices=True)
+        thick = float((edge - base).max(where=there > 0.0, initial=0.0))
+        sheets = [b[rj, ri] for b in (base, high, low)]
 
     def distance(p):
         p = np.asarray(p, np.float64)
+        z = p[:, 2]
         x, y = (p[:, 0] - lo_xy[0]) / cell - 0.5, (p[:, 1] - lo_xy[1]) / cell - 0.5
-        side = np.maximum(np.maximum(-x, x - (edge.shape[1] - 1)), np.maximum(-y, y - (edge.shape[0] - 1))) * cell
-        d = (p[:, 2] - _read(edge, x, y)) * _read(lip, x, y)
-        return np.maximum(np.maximum(d, _read(floor, x, y) - p[:, 2]), side)
+        out = (np.maximum(np.maximum(-x, x - (nx - 1)), np.maximum(-y, y - (ny - 1))) - 0.5) * cell
+        gx, gy = np.clip(x, 0, nx - 1.001), np.clip(y, 0, ny - 1.001)
+        i, j = gx.astype(np.int64), gy.astype(np.int64)
+        s, t = gx - i, gy - j
+        n = (j + (t > 0.5), i + (s > 0.5))  # the column it is in says which sheet
+        own = base[n]
+        T, B, k, wsum = (np.zeros(len(p)) for _ in range(4))
+        for dj, di in ((0, 0), (0, 1), (1, 0), (1, 1)):
+            c = (j + dj, i + di)
+            w = (t if dj else 1.0 - t) * (s if di else 1.0 - s)
+            step = base[c] - own
+            w = np.where(step > cliff, 0.0, w)  # (a wall: the layer runs up to it)
+            drop = step < -cliff  # (the brink: the layer rounds off)
+            T += w * np.where(drop, own - gone, edge[c])
+            B += w * np.where(drop, own, base[c])
+            k += w * lip[c]
+            wsum += w
+        T, B, k = T / wsum, B / wsum, k / wsum
+        d = np.maximum((z - T) * k, B - skin - z)
+        if rim.any():
+            across = np.maximum(away[n] - 1.5, 0.15) * cell
+            up = np.min([np.maximum(np.maximum(z - b[n] - thick, b[n] - skin - z), 0.0) for b in sheets], axis=0)
+            d = np.where(d > 0.0, np.minimum(d, np.hypot(across, up)), d)
+        return np.maximum(d, out)
 
     j, i = np.nonzero(there > 0.0)
-    a = np.array([lo_xy[0] + i.min() * cell, lo_xy[1] + j.min() * cell, floor[there > 0].min()]) - cell
+    a = np.array([lo_xy[0] + i.min() * cell, lo_xy[1] + j.min() * cell, base[there > 0].min() - skin]) - cell
     b = np.array([lo_xy[0] + (i.max() + 1) * cell, lo_xy[1] + (j.max() + 1) * cell, edge[there > 0].max()]) + cell
     return BrickStore.from_distance(distance, (a, b), cell, name=name, dense_top=False, edges=None)
 
