@@ -61,8 +61,9 @@ def profile(phase: np.ndarray, sharpness: float) -> np.ndarray:
     return 1.0 - qp - p / (p + 1.0)
 
 
-def amplify(x, y, gx, gy, p: dict, seed: int, amp_mask=None) -> np.ndarray:
-    """Height added by ravine octaves at (x, y). (gx, gy) is the smoothed coarse slope (dz/dx, dz/dy)."""
+def amplify(x, y, gx, gy, p: dict, seed: int, amp_mask=None, step: float = 0.0) -> np.ndarray:
+    """Height added by ravine octaves at (x, y). (gx, gy) is the smoothed coarse slope (dz/dx, dz/dy). Octaves
+    shorter than two ``step`` (the sample spacing; 0 = keep all) are left out."""
     g = np.sqrt(gx * gx + gy * gy)
     # wave direction across the slope; flat ground falls back to a fixed direction
     ang = np.radians(float(p.get("angle", 0.0)))
@@ -79,6 +80,8 @@ def amplify(x, y, gx, gy, p: dict, seed: int, amp_mask=None) -> np.ndarray:
     sharp = float(p.get("sharpness", 2.0))
     out = np.zeros(np.broadcast(x, y).shape)
     for o in range(int(p.get("octaves", 3))):
+        if lam < 2.0 * step:
+            break
         ph, _mag = phasor(x, y, wx, wy, lam, seed, 7000 + o)
         out = out + amp * profile(ph, sharp)
         lam /= float(p.get("ratio", 3.0))

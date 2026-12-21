@@ -42,11 +42,15 @@ MACRO_DEFAULTS = {
     "levels": 3,  # coarse to fine levels (each twice the last)
     "diffusion": 0.005,  # m^2 / yr hillslope diffusion
     "talus": 38.0,  # degrees: thermal erosion's angle of repose
+    "talus_variation": 4.0,  # degrees the angle of repose wanders (rock strength)
     "thermal_iterations": 20,
     "lake_fill": 0.25,
+    "lake_min_depth": 1.0,  # m: shallower hollows are not drawn as water
+    "lake_min_cells": 4,
 }
 SHAPE_STAGES = ("detail", "amplify", "strata", "noise")
 SURFACE_STAGES = ("climate", "material", "scatter")
+CHANNEL_AREA = 1.0e5  # m^2: above this a cell is a channel (no hillslope diffusion)
 MATERIALS = ("rock", "scree", "dirt", "grass", "sand", "snow")
 _MACRO_CACHE: OrderedDict = OrderedDict()
 _MACRO_MAX = 8
@@ -170,8 +174,10 @@ class Terrain:
         }
         return h, layers
 
-    def _eval(self, x, y, upto: int | None = None) -> tuple[np.ndarray, dict]:
-        """Height and layers at (x, y) after the shape stages before index ``upto``."""
+    def _eval(self, x, y, upto: int | None = None, step: float = 0.0) -> tuple[np.ndarray, dict]:
+        """Height and layers at (x, y) after the shape stages before index ``upto``. ``step`` (metres between
+        samples, 0 = full detail) drops what a grid that coarse cannot show: detail erosion finer than a quarter
+        of the step and ravine octaves shorter than two steps (level of detail, the same for every tile)."""
         x = np.asarray(x, np.float64)
         y = np.asarray(y, np.float64)
         h, layers = self._base(x, y)
@@ -185,11 +191,15 @@ class Terrain:
                 lay = dict(layers, height=h, slope=_macro_slope(layers))
                 strength = eval_mask(s["mask"], x, y, lay, self.extent())
             if k == "detail":
-                h = h + strength * self._detail(i, s, x, y)
+                if step <= float(s.get("cell", self.cell / 8.0)) * 4.0:
+                    h = h + strength * self._detail(i, s, x, y)
             elif k == "amplify":
-                h = h + _phasor.amplify(x, y, layers["gx"], layers["gy"], s, self.seed, strength)
-            elif k == "strata":
-                h = h + strength * _strata(h, x, y, s, self.seed)
+                h = h + _phasor.amplify(x, y, layers["gx"], layers["gy"], s, self.seed, strength, step)
+            elif k == "strata":  # benches show on slopes; flat ground is left alone
+                gx, gy = layers["gx"], layers["gy"]
+                on = smoothstep(float(s.get("min_slope", 0.08)), float(s.get("min_slope", 0.08)) * 3.0,
+                                np.sqrt(gx * gx + gy * gy))
+                h = h + strength * on * _strata(h, x, y, s, self.seed)
             elif k == "noise":
                 h = h + strength * _noise(x, y, s, self.seed)
         for f in self.features:  # roads flatten last, at full resolution
@@ -234,7 +244,7 @@ class Terrain:
         J = np.arange(int(j0) - 1, int(j0) + int(ny) + 1)
         X = (I[None, :] * float(step)) + np.zeros((len(J), 1))
         Y = (J[:, None] * float(step)) + np.zeros((1, len(I)))
-        h, layers = self._eval(X, Y)
+        h, layers = self._eval(X, Y, step=float(step))
         st = float(step)
         dzdx = (h[1:-1, 2:] - h[1:-1, :-2]) / (2.0 * st)
         dzdy = (h[2:, 1:-1] - h[:-2, 1:-1]) / (2.0 * st)
@@ -287,7 +297,7 @@ def _features_on(t: Terrain, X, Y, cell, h, layers_h=None):
             else:  # pin
                 R = float(f["radius"])
                 cx, cy = f.get("center", (0.0, 0.0))[:2]
-                inside = smoothstep(R * 1.25, R, np.hypot(X - cx, Y - cy))
+                inside = smoothstep(R, R * 0.85, np.hypot(X - cx, Y - cy))
                 stamp += prof
                 pins.append(("pin", prof, inside * float(f.get("strength", 0.5))))
         elif k == "spline":
@@ -301,7 +311,10 @@ def _features_on(t: Terrain, X, Y, cell, h, layers_h=None):
             elif kind == "river":
                 up *= 1.0 - 0.8 * w
                 kmul *= 1.0 + 2.0 * w
-                pins.append(("river", f, poly, d, s, w))
+                end = poly[-1]
+                near = np.hypot(X - end[0], Y - end[1]) < max(cell * 2.0, 1.0)
+                h_end = float(h[near].min()) if near.any() else float(h.min())
+                pins.append(("river", f, h_end, d, s, w))
         elif k == "mask":
             use = f.get("use", "uplift")
             if use == "strength":
@@ -321,11 +334,8 @@ def _apply_pins(h, ground0, pins, X, Y, cell):
             w = p[2]
             h = h + w * (ground0 - h)
         else:
-            _, f, poly, d, s, w = p
-            # downstream end: lowest ground near the last point
-            end = poly[-1]
-            near = np.hypot(X - end[0], Y - end[1]) < max(cell * 2.0, 1.0)
-            h_end = float(h[near].min()) if near.any() else float(bilinear(h, 0, 0))
+            # the bed falls at ``grade`` toward the downstream end (its height fixed when the level starts)
+            _, f, h_end, d, s, w = p
             grade = float(f.get("grade", 0.004))
             target = h_end + grade * (np.max(s) - s)
             half = max(float(f.get("width", 200.0)) * 0.5, 1e-6)
@@ -390,9 +400,12 @@ def _solve(t: Terrain) -> MacroResult:
             h = M.stream_power(h, r, a, U, Kf, m, dt, float(p["lake_fill"]))
             eroded += np.maximum(before - h, 0.0)
             debris += np.maximum(h - before, 0.0)
-            h = M.diffuse(h, float(p["diffusion"]), dt, cell, fixed)
+            hill = smoothstep(CHANNEL_AREA, CHANNEL_AREA * 0.1, a.reshape(h.shape))  # hillslopes, not channels
+            h = M.diffuse(h, float(p["diffusion"]), dt, cell, fixed, hill)
         h = _apply_pins(h, ground0, pins, X, Y, cell)
-    h, deb = M.thermal(h, float(p["talus"]), cell, int(p["thermal_iterations"]))
+    # a talus angle that wanders a few degrees (rock strength varies) so slopes do not end in flat facets
+    talus = float(p["talus"]) + float(p.get("talus_variation", 4.0)) * fbm(X, Y, t.seed, 600.0, 3, salt=31)
+    h, deb = M.thermal(h, talus, cell, int(p["thermal_iterations"]))
     debris += deb
     r = M.route(h, cell)
     a = M.accumulate(r.rcv, r.groups, np.full(h.size, cell * cell)).reshape(h.shape)
@@ -406,9 +419,25 @@ def _solve(t: Terrain) -> MacroResult:
     sgy, sgx = np.gradient(sm, cell)
     res.extra["sgx"], res.extra["sgy"] = sgx, sgy
     res.extra["log_area"] = flog(a)
-    res.extra["water_fill"] = np.where(np.isfinite(r.level), r.level, h - 2.0)
-    res.extra["lake"] = r.lake
+    lake = _real_lakes(h, r, float(p.get("lake_min_depth", 1.0)), int(p.get("lake_min_cells", 4)))
+    res.water = np.where(lake, r.level, -np.inf)
+    res.extra["water_fill"] = np.where(lake, r.level, h - 1000.0)  # steep fall-off: shores stay within a cell
+    res.extra["lake"] = lake
     return res
+
+
+def _real_lakes(h, r, min_depth: float, min_cells: int) -> np.ndarray:
+    """Lake cells, leaving out puddles: lakes shallower than ``min_depth`` or smaller than ``min_cells``."""
+    from scipy import ndimage
+
+    lab, n = ndimage.label(r.lake, structure=np.ones((3, 3)))
+    if n == 0:
+        return r.lake
+    depth = np.where(r.lake, r.level - h, 0.0)
+    deepest = ndimage.maximum(depth, lab, index=np.arange(1, n + 1))
+    cells = ndimage.sum(np.ones_like(depth), lab, index=np.arange(1, n + 1))
+    keep = np.concatenate([[False], (np.asarray(deepest) >= min_depth) & (np.asarray(cells) >= min_cells)])
+    return keep[lab]
 
 
 # -------------------------------------------------------------------------------------------------
@@ -507,6 +536,7 @@ def _surface(t: Terrain, out: dict) -> None:
     sand = np.maximum(lakeside.astype(float), flow_bed) * (1.0 - rock) * float(m.get("sand", 1.0))
     left = np.clip(1.0 - rock - scree - sand, 0.0, 1.0)
     grass = left * smoothstep(tree + 100.0, tree - 100.0, h) * (0.3 + 0.7 * rain) * smoothstep(30.0, 18.0, slope)
+    grass = grass * float(m.get("grass", 1.0))
     dirt = np.clip(left - grass, 0.0, 1.0)
     w = np.stack([rock, scree, dirt, grass, sand, np.zeros_like(rock)], -1)
     w = w * (1.0 - snow)[..., None]

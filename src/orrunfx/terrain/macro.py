@@ -106,6 +106,7 @@ class Routing:
     groups: list  # cells by depth
     level: np.ndarray  # (ny, nx) lake water level, -inf where no lake
     lake: np.ndarray  # (ny, nx) bool: cell under its basin's spill level
+    carve: np.ndarray  # (ny, nx) bool: on a path re-routed from a pit out over its pass
 
 
 def route(h: np.ndarray, dx: float, outlet: np.ndarray | None = None) -> Routing:
@@ -119,6 +120,7 @@ def route(h: np.ndarray, dx: float, outlet: np.ndarray | None = None) -> Routing
     hf = h.ravel()
     isroot = root == np.arange(n)
     level = np.full(n, -np.inf)
+    carve = np.zeros(n, bool)
     pits = np.flatnonzero(isroot & ~outlet.ravel())
     if len(pits):
         lab = root.reshape(ny, nx)
@@ -150,44 +152,56 @@ def route(h: np.ndarray, dx: float, outlet: np.ndarray | None = None) -> Routing
         adj: dict[int, list] = {}
         for k, p, a, b in zip(keys.tolist(), passes.tolist(), ca.tolist(), cb.tolist(), strict=True):
             ra, rb = int(root[a]), int(root[b])
-            adj.setdefault(ra, []).append((rb, p, a))  # from basin ra into rb, entering via cell a (in ra)
-            adj.setdefault(rb, []).append((ra, p, b))
+            adj.setdefault(ra, []).append((rb, p, a, b))  # from basin ra into rb: cell a in ra, b in rb
+            adj.setdefault(rb, []).append((ra, p, b, a))
         best = {int(r): -np.inf for r in np.flatnonzero(isroot & outlet.ravel())}
         heap = [(-np.inf, r) for r in sorted(best)]
         heapq.heapify(heap)
-        via: dict[int, int] = {}
+        via: dict[int, tuple[int, int]] = {}
         done: set[int] = set()
         while heap:
             lv, b = heapq.heappop(heap)
             if b in done:
                 continue
             done.add(b)
-            for nb, p, cell in adj.get(b, ()):
+            for nb, p, cell, other in adj.get(b, ()):
                 if nb in done:
                     continue
                 nl = max(p, lv)
                 if nl < best.get(nb, np.inf):
                     best[nb] = nl
-                    via[nb] = cell
+                    via[nb] = (cell, other)
                     heapq.heappush(heap, (nl, nb))
+        d8rcv = rcv.copy()
         for b in pits.tolist():
-            if b in via:
-                rcv[b] = via[b]
-                dist[b] = dx
-                level[b] = best[b]
+            if b not in via:
+                continue
+            level[b] = best[b]
+            out_cell, pass_cell = via[b]
+            # carve: reverse the path from the pass cell down to the pit, so the pit drains out over the pass
+            path = [pass_cell]
+            while path[-1] != b and len(path) <= n:
+                path.append(int(d8rcv[path[-1]]))
+            for k in range(len(path) - 1, 0, -1):
+                rcv[path[k]] = path[k - 1]
+                dist[path[k]] = dx
+            rcv[pass_cell] = out_cell
+            dist[pass_cell] = dx * (_DIAG if abs(pass_cell - out_cell) not in (1, nx) else 1.0)
+            carve[path] = True
         level = level[root]  # each cell gets its basin's level
     lake = hf < level
-    return Routing(rcv, dist, levels(rcv), level.reshape(ny, nx), lake.reshape(ny, nx))
+    return Routing(rcv, dist, levels(rcv), level.reshape(ny, nx), lake.reshape(ny, nx), carve.reshape(ny, nx))
 
 
 def stream_power(h: np.ndarray, r: Routing, area: np.ndarray, U: np.ndarray, K: np.ndarray, m: float,
                  dt: float, lake_fill: float = 0.25) -> np.ndarray:
-    """One implicit step of ``dh/dt = U - K A^m S`` (n = 1). Outlets keep their height; lake cells take the
-    uplift and fill ``lake_fill`` of their depth with sediment."""
+    """One implicit step of ``dh/dt = U - K A^m S`` (n = 1). Outlets keep their height. Lake cells take the
+    uplift and fill ``lake_fill`` of their depth with sediment, except along the carved outflow path, which
+    erodes toward the pass like any channel (so outlets cut down and lakes drain over time)."""
     hf = h.ravel()
     out = hf.copy()
     Uf, Kf = U.ravel(), K.ravel()
-    lakef = r.lake.ravel()
+    lakef = r.lake.ravel() & ~r.carve.ravel()
     levf = r.level.ravel()
     Am = np.power(np.maximum(area, 1e-9), m)
     for g in r.groups[1:]:
@@ -205,8 +219,10 @@ def stream_power(h: np.ndarray, r: Routing, area: np.ndarray, U: np.ndarray, K: 
     return out.reshape(h.shape)
 
 
-def diffuse(h: np.ndarray, kappa: float, dt: float, dx: float, fixed: np.ndarray) -> np.ndarray:
-    """Linear hillslope diffusion ``dh/dt = kappa lap h`` (explicit, stable sub-steps; ``fixed`` cells hold)."""
+def diffuse(h: np.ndarray, kappa: float, dt: float, dx: float, fixed: np.ndarray,
+            weight: np.ndarray | None = None) -> np.ndarray:
+    """Linear hillslope diffusion ``dh/dt = kappa lap h`` (explicit, stable sub-steps; ``fixed`` cells hold).
+    ``weight`` (0..1 per cell) scales it, so channels can be left to the rivers."""
     if kappa <= 0.0:
         return h
     steps = max(1, int(np.ceil(dt * 4.0 * kappa / (dx * dx) / 0.9)))
@@ -214,15 +230,16 @@ def diffuse(h: np.ndarray, kappa: float, dt: float, dx: float, fixed: np.ndarray
     for _ in range(steps):
         p = np.pad(h, 1, mode="edge")
         lap = p[1:-1, 2:] + p[1:-1, :-2] + p[2:, 1:-1] + p[:-2, 1:-1] - 4.0 * h
-        h = np.where(fixed, h, h + c * lap)
+        h = np.where(fixed, h, h + c * lap * (1.0 if weight is None else weight))
     return h
 
 
-def thermal(h: np.ndarray, talus_deg: float, dx: float, iters: int, rate: float = 0.25,
+def thermal(h: np.ndarray, talus_deg, dx: float, iters: int, rate: float = 0.25,
             weight: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
-    """Thermal erosion: material above the talus slope slides to lower neighbours (mass conserving, nothing
-    leaves the grid). Returns the new heights and the debris (height gained by deposition)."""
-    tan = float(np.tan(np.radians(talus_deg)))
+    """Thermal erosion: material above the talus slope (degrees, one value or one per cell) slides to lower
+    neighbours (mass conserving, nothing leaves the grid). Returns the new heights and the debris (height
+    gained by deposition)."""
+    tan = np.tan(np.radians(talus_deg))
     h = h.copy()
     debris = np.zeros_like(h)
     w = 1.0 if weight is None else weight
