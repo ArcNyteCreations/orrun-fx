@@ -190,6 +190,7 @@ class Preset:
     view: str = "Standard"
     exposure: float | None = 0.0  # None: set from the light on the subject (skies and HDRIs)
     fog: Fog | None = None  # air you can see light in (beams, shafts, haze)
+    mood: float = 0.0  # stops added to the automatic exposure (exposure None): dusk and night stay darker than noon
 
 
 def _studio(name, label, about, lamps, backdrop=(0.18, 0.18, 0.18), world=0.004, view="Standard", **kw) -> Preset:
@@ -289,7 +290,8 @@ _add(Preset("overcast", "Overcast", "Real world", "A soft cloudy sky (Poly Haven
 _add(Preset("partly_cloudy", "Partly cloudy", "Real world", "Sun between clouds (Poly Haven HDRI, CC0).",
             world=World(kind="hdri", hdri="partly_cloudy"), backdrop=None, floor=GROUND, exposure=None))
 _add(Preset("blue_hour", "Blue hour", "Real world", "The sun 4 degrees under the horizon: cold, even sky light.",
-            world=_sky(sun_elevation=-4.0, sun_rotation=-120.0), backdrop=None, floor=GROUND, exposure=None))
+            world=_sky(sun_elevation=-4.0, sun_rotation=-120.0), backdrop=None, floor=GROUND, exposure=None,
+            view="AgX", mood=-1.5))  # AgX: Standard turns the deep blue sky neon cyan
 _add(Preset("window", "Window daylight", "Real world",
             "A tall window to the subject's side (cool daylight 6500 K) in a dim room; light falls off across the face.",
             (Lamp("window", az=80.0, el=10.0, dist=1.0, size=0.6, size_y=0.9, kelvin=6500.0, e=3.0),),
@@ -300,8 +302,9 @@ _add(Preset("moonlit", "Moonlit night", "Real world",
             World(kind="const", color=(0.002, 0.003, 0.006)), backdrop=None, floor=GROUND, exposure=-1.5))
 _add(Preset("candle", "Candle", "Real world",
             "A single 1850 K flame just below and in front of the face, the room black around it.",
-            (Lamp("flame", kind="point", az=15.0, el=-15.0, dist=0.35, size=0.006, kelvin=1850.0, e=3.0),),
-            World(kind="const", color=(0.0, 0.0, 0.0)), backdrop=(0.05, 0.04, 0.03)))
+            (Lamp("flame", kind="point", az=15.0, el=-15.0, dist=0.35, size=0.006, kelvin=1850.0, e=1.0),),
+            World(kind="const", color=(0.0, 0.0, 0.0)), backdrop=(0.05, 0.04, 0.03), view="AgX"))
+# (candle: a dim key and AgX, so what is near the flame rolls off to warm white instead of clipping yellow)
 # Epic
 _add(Preset("backlit_hero", "Backlit hero", "Epic",
             "A low warm sun straight behind the subject: a blazing rim and a silhouette; cool fill from the sky.",
@@ -342,11 +345,11 @@ _add(Preset("fairy_forest", "Fairy forest", "Magical",
                     noise_scale=0.6)))
 _add(Preset("enchanted_glow", "Enchanted glow", "Magical",
             "A teal glow from below, a violet rim behind, darkness around.",
-            (Lamp("glow", kind="spot", az=10.0, el=-35.0, dist=0.9, size=0.05, color=(0.2, 1.0, 0.85), e=3.0,
+            (Lamp("glow", kind="spot", az=10.0, el=-35.0, dist=0.9, size=0.05, color=(0.2, 1.0, 0.85), e=1.2,
                   spot_angle=60.0),
              Lamp("rim", az=-150.0, el=30.0, dist=1.3, size=0.15, size_y=0.8, color=(0.6, 0.3, 1.0), spread=60.0,
                   e=2.0)),
-            World(kind="const", color=(0.001, 0.002, 0.004)), backdrop=(0.02, 0.02, 0.03)))
+            World(kind="const", color=(0.001, 0.002, 0.004)), backdrop=(0.02, 0.02, 0.03), view="AgX"))
 _add(Preset("crystal_cave", "Crystal cave", "Magical",
             "Cold blue and violet spots from crystals above and beside the subject.",
             (Lamp("blue", kind="spot", az=45.0, el=50.0, dist=1.2, size=0.03, color=(0.3, 0.55, 1.0), e=3.0,
@@ -420,7 +423,7 @@ def build(name: str, lo=None, hi=None, eye=None, sky_sun: Callable | None = None
     look = Look(view=p.view, exposure=p.exposure or 0.0, lights=lights, world=world, floor=floor, preset=name,
                 backdrop=backdrop, atmosphere=atmosphere)
     if p.exposure is None:
-        look = replace(look, exposure=auto_exposure(look, f, sky_sun))
+        look = replace(look, exposure=round(auto_exposure(look, f, sky_sun) + p.mood, 2))
     return look
 
 
@@ -527,17 +530,14 @@ def hdri_mean(name: str) -> float:
 
 
 def read_hdr(path):
-    """A Radiance .hdr as float32 (H, W, 3) (orrunrender.envmap's reader when installed, else _read_rgbe)."""
-    try:
-        from orrunrender.envmap import read_hdr as rh  # noqa: PLC0415
-    except ImportError:
-        return _read_rgbe(path)
-    return rh(path)
+    """A Radiance .hdr as float32 (H, W, 3). The app reads it itself (Orrun Render stays isolated, TRACKS.md); the same
+    numbers as ``orrunrender.envmap.read_hdr`` (tests/look/test_lighting.py)."""
+    return _read_rgbe(path)
 
 
 def _read_rgbe(path):
-    """Radiance RGBE reader (flat and new-style run-length scanlines, "-Y h +X w" only) for when Orrun Render is not
-    installed: the app only needs an HDRI's mean for auto exposure then."""
+    """Radiance RGBE reader (flat and new-style run-length scanlines, "-Y h +X w" only): auto exposure needs an
+    HDRI's mean."""
     import numpy as np  # noqa: PLC0415
 
     data = Path(path).read_bytes()

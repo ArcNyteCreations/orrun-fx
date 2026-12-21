@@ -55,6 +55,10 @@ float3 tri_normal(int t)
 
 // Single exit on purpose: Slang's optimiser has miscompiled early returns in functions inlined into loops (FR1's
 // ix_find; here the light-tree walk crashed lavapipe with some lanes of the group finished)
+// Set while film.slang's equiangular fog sample picks a lamp for a whole ray segment: a one-sided lamp facing away from
+// the segment's middle can still light other points of it, so it keeps its weight
+static int g_pick_two_sided = 0;
+
 float light_weight(float3 x, float3 n, int li)
 {
     float3 a = tri_v(li, 0);
@@ -66,7 +70,7 @@ float light_weight(float3 x, float3 n, int li)
     float hemi = dot(v, n) <= 0.0 ? 0.1 : 1.0;
     float pmf = R.g_tri_pmf[li];
     float w = abs(pmf) * hemi / d2;
-    if (pmf < 0.0 && dot(cross(b - a, c3 - a), v) >= 0.0) w = 0.0;  // one-sided lamp facing away
+    if (pmf < 0.0 && g_pick_two_sided == 0 && dot(cross(b - a, c3 - a), v) >= 0.0) w = 0.0;  // one-sided, facing away
     return w;
 }
 
@@ -211,12 +215,14 @@ struct LampSample
     int tri;      // the emissive triangle picked (-1: the sun or none)
 };
 
-float spot_factor(int m, float3 x)
+// A spot's cone (Cycles' spot_light_attenuation) for light leaving the lamp along v (unit, from the point of the lamp
+// towards x): like Cycles, the ray's own direction, not the one from the lamp's centre, so a big spot sphere lights a
+// wider cone near it (fog right in front of the lamp)
+float spot_factor(int m, float3 v)
 {
     float4 a = R.g_spot_a[m];
     if (a.w < -1.5) return 1.0;
     float4 b = R.g_spot_b[m];
-    float3 v = normalize(x - b.xyz);
     float t = (dot(v, a.xyz) - a.w) * b.w;
     if (t <= 0.0) return 0.0;
     if (t >= 1.0) return 1.0;
@@ -237,7 +243,7 @@ float lamp_factor(int m, float3 x, float3 w)
         float tan_a = sqrt(max(1.0 - c * c, 0.0)) / c;
         return max((sp.x - tan_a) * sp.y, 0.0);
     }
-    return spot_factor(m, x);
+    return spot_factor(m, -w);
 }
 
 // The largest i in [0, n) with cdf[i] <= u (cdf[0] = 0, cdf[n] = 1): a fixed number of halvings, so every lane runs
@@ -518,4 +524,63 @@ float tri_light_pdf(float3 o, float3 n_prev, int li, float t, float cos_l)
     float sa = tri_solid_angle(li, o);
     if (sa > 0.0) return pick / sa;
     return pick / R.g_tri_area[li] * t * t / max(cos_l, 1.0e-8);
+}
+
+// The part sp.x..sp.y of the ray o + t d inside spot m's cone (convex, so one interval; x >= y: none). Other lamps: sp.
+// Equiangular fog samples (film.slang) then fall only where the spot shines.
+bool in_spot(float3 apex, float3 axis, float c, float3 p)
+{
+    float3 v = p - apex;
+    float l = length(v);
+    return l > 0.0 && dot(v, axis) > c * l;
+}
+
+float2 spot_clip(int m, float3 o, float3 d, float2 sp, float radius)
+{
+    float4 a = R.g_spot_a[m];
+    if (a.w < -1.5) return sp;
+    float3 ax = a.xyz;
+    float c = a.w;
+    // light leaves every point of the lamp's sphere within the cone's half angle of the axis: all of it lies in the cone
+    // with the same angle from an apex radius / sin(half angle) behind the centre (Cycles' spot_light_valid_ray_segment)
+    float3 apex = R.g_spot_b[m].xyz - ax * (radius / max(sqrt(max(1.0 - c * c, 0.0)), 1.0e-4));
+    float3 co = o - apex;
+    float da = dot(d, ax);
+    float ca = dot(co, ax);
+    float qa = da * da - c * c;
+    float qb = 2.0 * (da * ca - c * c * dot(d, co));
+    float qc = ca * ca - c * c * dot(co, co);
+    float r[4];
+    int n = 0;
+    r[n++] = sp.x;
+    if (abs(qa) > 1.0e-12)
+    {
+        float disc = qb * qb - 4.0 * qa * qc;
+        if (disc >= 0.0)
+        {
+            float s = sqrt(disc);
+            float t1 = (-qb - s) / (2.0 * qa);
+            float t2 = (-qb + s) / (2.0 * qa);
+            if (t1 > t2) { float tt = t1; t1 = t2; t2 = tt; }
+            if (t1 > sp.x && t1 < sp.y) r[n++] = t1;
+            if (t2 > sp.x && t2 < sp.y) r[n++] = t2;
+        }
+    }
+    else if (abs(qb) > 1.0e-12)
+    {
+        float t1 = -qc / qb;
+        if (t1 > sp.x && t1 < sp.y) r[n++] = t1;
+    }
+    r[n++] = sp.y;
+    float lo = 1.0e30;
+    float hi = -1.0e30;
+    for (int k = 0; k + 1 < n; k++)
+    {
+        if (in_spot(apex, ax, c, o + d * (0.5 * (r[k] + r[k + 1]))))
+        {
+            lo = min(lo, r[k]);
+            hi = max(hi, r[k + 1]);
+        }
+    }
+    return float2(lo, hi);
 }

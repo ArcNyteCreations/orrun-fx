@@ -747,7 +747,8 @@ class FilmRenderer(SlangRenderer):
         return {"FEAT_SSS": int(self.has_sss), "FEAT_PASSES": int(bool(self.use_passes)), "FEAT_MAT": int(self.has_mat),
                 "FEAT_LAMPS": int(self.has_lamps), "FEAT_VOL": int(self.has_vol), "FEAT_SPEC": int(self.spectral),
                 "FEAT_HAIR": int(self.n_pieces > 0),
-                "FEAT_SKIN": int(getattr(self, "has_skin", True) or self.force_skin_code)}
+                "FEAT_SKIN": int(getattr(self, "has_skin", True) or self.force_skin_code),
+                "VOL_EQUI": int(bool(self.has_vol and self.vol_equiangular))}
 
     force_skin_code = False  # compile the layered-skin code in even when no material uses it (A/B timing)
 
@@ -824,6 +825,10 @@ class FilmRenderer(SlangRenderer):
                     "t_shadow_rays": round(t[2] / tot, 3), "t_rest": round(1.0 - t[:3].sum() / tot, 3)}
         return {"walk_steps": round(t[0], 3), "path_rays": round(t[1], 3), "shadow_rays": round(t[2], 3),
                 "walks": round(t[3], 4), "steps_per_walk": round(t[0] / max(t[3], 1e-9), 2)}
+
+    # Lamps in fog by equiangular sampling along each segment (film.slang VOL_EQUI; ORRUNRENDER_VOL_EQUI=0 turns it off:
+    # lamp light then comes only at delta tracking's scatter events, sparkly in thin beams). Only volume scenes compile it.
+    vol_equiangular = os.environ.get("ORRUNRENDER_VOL_EQUI", "1") != "0"
 
     walk_loop = os.environ.get("ORRUNRENDER_WALK_LOOP", "1") != "0"  # walk steps in a tight loop (film.slang)
 

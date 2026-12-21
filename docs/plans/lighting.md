@@ -97,6 +97,18 @@ Cycles; what is missing is the lighting system around it.
   because the film renderer's volume path already does delta tracking and ratio-tracked shadows. One volume per
   scene: simulated smoke wins and the fog is left out with a note. No equiangular sampling (beams are noisier than
   surfaces at equal samples; the Cycles check uses a looser noise tolerance for the two beam cases).
+- Lamps in fog (added after the first preset sheet showed god rays as sparkles): film.slang VOL_EQUI, compiled only
+  for scenes with a volume. Each path segment through the fog gets one equiangular sample (Kulla & Fajardo 2012) of
+  lamp light: a lamp triangle picked by power from the segment's middle (one-sided lamps keep their weight there),
+  the point clipped to a spot's cone (widened by the lamp's radius as Cycles' spot_light_valid_ray_segment), the
+  angle picked in proportion to the HG phase (16 bins; g 0.75 has a 30x peak), transmittances by jittered half-voxel
+  ray marching (ratio tracking against a majorant equal to the density is all-or-nothing). Delta tracking's scatter
+  events then keep only the sun and HDRI, and lamps hit after a volume vertex count 0. Spots now fade by the ray's
+  own direction (Cycles' spot_light_attenuation), not the one from the lamp's centre. Measured: single-scatter noise
+  3.5x lower; the light bounced several times inside the fog stays noisy (path guiding is the next step) and the
+  denoiser cleans it. Cycles shows a glow inside a big spot sphere (its fog continues inside the lamp); ours treats
+  the lamp as solid. Presets: candle, blue hour and enchanted glow re-tuned (AgX, dimmer key, `mood` stops on the
+  automatic exposure).
 - App: Light verb opens the Lighting card (Presets, Lamps, World with sweep and fog, Camera with exposure and view);
   lamps are drawn on the stage with move and aim handles when the Light verb is active. "Save as preset" and a
   size handle were not built (size is in the Lamps tab).

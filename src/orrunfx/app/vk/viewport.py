@@ -879,22 +879,6 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 self._lines(outer, (r, g, b, 0.6))
 
     # -- Rendered ----------------------------------------------------------------------------------------------
-    def render_look(self):
-        """The Look Lit and Rendered light the scene with: one set with ``set_look``, else the scene's lighting
-        (Light verb, docs/plans/lighting.md), else the studio. The same object while the lighting is unchanged
-        (Rendered keys its scene on it)."""
-        if self._look is not None:
-            return self._look
-        d = getattr(self.scene, "lighting", None) if self.scene is not None else None
-        cached = getattr(self, "_scene_look", None)
-        if cached is None or cached[0] != d:
-            import copy
-
-            from ...core.lighting_commands import scene_look
-
-            cached = self._scene_look = (copy.deepcopy(d), scene_look(self.scene))
-        return cached[1]
-
     def set_look(self, look) -> None:
         """Light Lit and Rendered with ``look`` (a Look; None = follow the scene's lighting again)."""
         self._look = look

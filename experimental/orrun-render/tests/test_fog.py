@@ -99,3 +99,34 @@ def test_a_spot_in_fog_draws_a_beam():
     side = np.concatenate([img[4:16, :6], img[4:16, -6:]], 1).mean()
     assert beam > 3.0 * side, (beam, side)
 
+
+
+def test_equiangular_lamp_light_in_fog_is_the_same_light_with_less_noise(monkeypatch):
+    """VOL_EQUI (film.slang): lamp light in fog by equiangular samples along each segment gives the same picture as
+    lamp light at delta tracking's scatter events (within noise), with less noise (docs/plans/lighting.md)."""
+    if not _vulkan_ok():
+        pytest.skip("no Vulkan device (install mesa-vulkan-drivers)")
+    from orrunrender.look import quat_shining
+    from orrunrender.scene import Camera, Lamp
+    from orrunrender.slang import FilmRenderer
+
+    w = 24
+    sc = Scene(camera=Camera(position=(0, -8, 1.5), target=(0, 0, 1.5), fov_deg=50, width=w, height=w), max_bounces=1)
+    sc.add_material(albedo=(0.0, 0.0, 0.0))
+    sc.add_mesh("far", [[50, 50, -50], [51, 50, -50], [50, 51, -50]], [[0, 1, 2]], 0)
+    la = Lamp(kind="point", power=1000.0, position=(0, 0, 3), radius=0.05, name="bulb")
+    la.rotation = quat_shining((0, 0, -1))
+    sc.lamps.append(la)
+    sc.add_volume(F.fog_volume([-5, -5, -0.1], [5, 5, 5], 30.0, color=(0.9, 0.9, 0.9), anisotropy=0.3, voxels=16))
+    out = {}
+    for eq in (False, True):
+        ims = []
+        monkeypatch.setattr(FilmRenderer, "vol_equiangular", eq)
+        for seed in (1, 2):
+            with FilmRenderer(sc, "vulkan") as r:
+                r.render(96, seed=seed)
+                ims.append(np.asarray(r.image("srgb"), np.float64).mean(-1))
+        out[eq] = (0.5 * (ims[0] + ims[1]).mean(), np.sqrt(np.mean((ims[0] - ims[1]) ** 2) / 2))
+    (m0, n0), (m1, n1) = out[False], out[True]
+    assert m1 == pytest.approx(m0, rel=0.03), (m0, m1)
+    assert n1 < 0.8 * n0, (n0, n1)

@@ -42,6 +42,11 @@ import hair;
 #ifndef FEAT_SPEC
 #define FEAT_SPEC 0
 #endif
+// Lamps in fog: their direct light on each path segment through the volume by equiangular sampling (Kulla & Fajardo
+// 2012) instead of at the scatter events delta tracking picks (those keep only the sun and HDRI)
+#ifndef VOL_EQUI
+#define VOL_EQUI 1
+#endif
 #ifndef FEAT_HAIR
 #define FEAT_HAIR 0
 #endif
@@ -490,6 +495,7 @@ void film_body(uint3 tid)
         Col radiance = Col(0.0);
         float pdf_bsdf = 0.0;
         float3 n_prev = float3(0.0, 0.0, 1.0);
+        int prev_vol = 0;  // the path's last vertex scattered in the volume (VOL_EQUI: its lamp light came by equiangular)
         float4 vcol = float4(0.0);
         float4 vk = float4(0.0);
 #if FEAT_VOL
@@ -678,6 +684,87 @@ void film_body(uint3 tid)
                 hair_skip = -1;
                 ul = sample4(si, stream_seed(pix, fr.seed, 1 + 2 * bounce));
                 ub = sample4(si, stream_seed(pix, fr.seed, 2 + 2 * bounce));
+#if FEAT_VOL && FEAT_LAMPS && VOL_EQUI
+                if (la.n_lights > 0 && bounce < last)
+                {
+                    // direct lamp light scattered towards o along this segment: integral over t of
+                    // T(o, x) sigma_s(x) phase Le G T(x, y) V, with y on a lamp (picked by power from the segment's
+                    // middle, uniform by area) and t equiangular about y; delta tracking's scatter events then leave lamps out
+                    float2 sp = vol_span(o, d, 0.0, h.kind != 0 ? h.t : 1.0e30);
+                    if (sp.x < sp.y && sp.y < 1.0e29)
+                    {
+                        float4 ue = sample4(si, stream_seed(pix, fr.seed, 601 + 2 * bounce));
+                        float3 mid = o + d * (0.5 * (sp.x + sp.y));
+                        g_pick_two_sided = 1;
+                        LightPick ep = pick_light(ue.z, mid, float3(0.0), la.n_lights);
+                        g_pick_two_sided = 0;
+                        if (ep.pmf > 0.0)
+                        {
+                            int li = ep.tri;
+                            float3 a0 = tri_v(li, 0);
+                            float3 a1 = tri_v(li, 1);
+                            float3 a2 = tri_v(li, 2);
+                            float3 nl = normalize(cross(a1 - a0, a2 - a0));
+                            float r1 = sqrt(ue.x);
+                            float3 y = a0 * (1.0 - r1) + a1 * (r1 * (1.0 - ue.y)) + a2 * (r1 * ue.y);
+                            int lm = R.g_tris[li].w;  // a spot: only where it shines (its sphere's radius from a corner)
+                            float2 cs = spot_clip(lm, o, d, sp, length(a0 - R.g_spot_b[lm].xyz) * 1.001);
+                            sp = cs;
+                            float del = dot(y - o, d);
+                            float dd = max(length(y - (o + d * del)), 1.0e-5);
+                            if (!(sp.x < sp.y)) ep.pmf = 0.0;
+                            float th_a = atan((sp.x - del) / dd);
+                            float th_b = atan((sp.y - del) / dd);
+                            float2 eth = eq_theta(vol_g(), th_a, th_b, ue.w);
+                            float te = clamp(del + dd * tan(eth.x), sp.x, sp.y);
+                            float pdf_t = eth.y * dd / max(dd * dd + (te - del) * (te - del), 1.0e-30);
+                            float3 xe = o + d * te;
+                            float3 wi = y - xe;
+                            float dist = length(wi);
+                            float rho = vol_rho(xe);
+                            if (ep.pmf > 0.0 && dist > 1.0e-6 && rho > 0.0)
+                            {
+                                wi = wi / dist;
+                                float cos_l = dot(nl, wi);
+                                int m = R.g_tris[li].w;
+                                float f = lamp_factor(m, xe, wi);
+                                if (!(R.g_tri_pmf[li] < 0.0 && cos_l >= 0.0) && abs(cos_l) > 1.0e-8 && f > 0.0)
+                                {
+                                    g_relief_on = (RELIEF_RAYS & 4) != 0 ? 1 : 0;
+                                    g_relief_lod = (RELIEF_LOD_RAYS & 4) != 0 ? 1 : 0;
+                                    g_relief_steps = RECIPE_STEPS;
+                                    g_relief_bisect = 16;
+                                    g_relief_parts = 3;
+                                    g_hair_skip = -1;
+                                    Hit qe = scene_query(xe, wi, 0.0, dist * (1.0 - 1.0e-4), 1);
+                                    if (qe.kind == 0)  // unblocked (thin see-through sheets block here)
+                                    {
+                                        LampSample els;
+                                        els.o = xe;
+                                        els.wi = wi;
+                                        els.dist = dist;
+                                        els.pdf = 1.0;
+                                        els.m = m;
+                                        els.f = f;
+                                        els.tri = li;
+                                        float4 uj = sample4(si, stream_seed(pix, fr.seed, 602 + 2 * bounce));
+                                        float4 t_ox = vol_tr_march(o, d, te, vcol, vk, uj.x);
+                                        float4 t_xy = vol_tr_march(xe, wi, dist, vcol, vk, uj.y);
+                                        float pdf_a = ep.pmf / R.g_tri_area[li];
+                                        float g = abs(cos_l) / (dist * dist);
+                                        float ph = hg_eval(vol_g(), dot(d, wi));
+                                        Col c = beta * col4(t_ox * vcol * rho * t_xy) * lamp_le_c(els, lam)
+                                                * (ph * g / (pdf_a * pdf_t));
+                                        Col epd = bounce == 0 ? Col(-1.0) : pw_d;
+                                        Col epg = bounce == 0 ? Col(0.0) : pw_g;
+                                        add_light(radiance, c, lam, bounce + 1, PASS_EMIT, lamp_lg(m), epd, epg, pix, npix);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+#endif
                 VolEvent vev;
                 vev.kind = 0;
                 vev.t = 0.0;
@@ -704,6 +791,9 @@ void film_body(uint3 tid)
                         float cos_l = abs(dot(lq.normal, d));
                         float pdf_l = tri_light_pdf(o, n_prev, lp, lq.t, cos_l);
                         c = c * (pdf_bsdf * pdf_bsdf / (pdf_bsdf * pdf_bsdf + pdf_l * pdf_l));
+#if FEAT_VOL && VOL_EQUI
+                        if (prev_vol == 1 && pdf_l > 0.0) c = c * 0.0;  // the segment's equiangular sample has it
+#endif
                         add_light(radiance, c, lam, bounce, PASS_EMIT, R.g_mat_info[lm].x, pw_d, pw_g, pix, npix);
                     }
                 }
@@ -738,6 +828,9 @@ void film_body(uint3 tid)
                     if (any_light)
                     {
                         LampSample ls = sample_lamp(ul, xs, xs, float3(0.0), float3(0.0));
+#if VOL_EQUI
+                        if (ls.m >= 0) ls.pdf = 0.0;  // lamps: the next segment's equiangular sample
+#endif
                         if (ls.pdf > 0.0)
                         {
                             float ph = hg_eval(vol_g(), dot(d, ls.wi));
@@ -858,6 +951,9 @@ void film_body(uint3 tid)
                             float cos_l = abs(dot(h.normal, d));
                             float pdf_l = tri_light_pdf(o, n_prev, h.prim, h.t, cos_l);
                             c = c * (pdf_bsdf * pdf_bsdf / (pdf_bsdf * pdf_bsdf + pdf_l * pdf_l));
+#if FEAT_VOL && VOL_EQUI
+                            if (prev_vol == 1 && pdf_l > 0.0) c = c * 0.0;  // the segment's equiangular sample has it
+#endif
                         }
                         add_light(radiance, c, lam, bounce, PASS_EMIT, R.g_mat_info[m].x, pw_d, pw_g, pix, npix);
                     }
@@ -1054,6 +1150,7 @@ void film_body(uint3 tid)
                     o = xs;
                     d = nd;
                     n_prev = float3(0.0);
+                    prev_vol = 1;
                     next_path = true;
 #endif
                 }
@@ -1076,6 +1173,7 @@ void film_body(uint3 tid)
                     o = origin;
                     d = hs.wo;
                     n_prev = float3(0.0);
+                    prev_vol = 0;
                     next_path = true;
                 }
 #endif
@@ -1136,6 +1234,7 @@ void film_body(uint3 tid)
                         }
                         d = bs.wo;
                         n_prev = n_pick;
+                        prev_vol = 0;
                         next_path = true;
                     }
 #endif
@@ -1159,6 +1258,7 @@ void film_body(uint3 tid)
                     o = origin;
                     d = nd;
                     n_prev = n;
+                    prev_vol = 0;
                     next_path = true;
                 }
             }
