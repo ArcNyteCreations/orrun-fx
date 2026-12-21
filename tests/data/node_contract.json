@@ -437,6 +437,20 @@
    "material": ""
   }
  },
+ "field_filter@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "cell": 0.0,
+   "filter": "fillet",
+   "radius": 0.01,
+   "steps": 8
+  }
+ },
  "field_groove@1": {
   "inputs": [
    "field",

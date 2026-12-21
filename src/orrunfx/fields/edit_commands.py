@@ -19,8 +19,9 @@ from . import features as F
 EDIT_COMMANDS = ("field_pick", "field_select", "field_features", "field_edit_op", "field_edit_ops", "field_edit_set",
                  "field_edit_repair", "field_edit_key", "field_edit_expand", "field_edit_collapse", "field_measure",
                  "field_to_cage", "field_cage_import", "field_import", "field_export", "field_import_scan",
-                 "field_skin_adjust")  # fmt: skip
-EDIT_READS = ("field_pick", "field_select", "field_features", "field_edit_ops", "field_measure", "field_export")
+                 "field_skin_adjust", "field_health")  # fmt: skip
+EDIT_READS = ("field_pick", "field_select", "field_features", "field_edit_ops", "field_measure", "field_export",
+              "field_health")
 EXPORT_FORMATS = ("gltf", "usd", "mtlx")
 HOW = ("loop", "ring", "grow", "shrink", "similar", "linked", "all")
 REPAIRS = ("rebind", "disable", "enable", "move", "remove", "rollback", "clear_rollback")
@@ -128,6 +129,21 @@ class FieldEditCommands:
         r = self._edit_field(node, frame).recipe()
         feats = [f for f in F.all_features(r, kind or None) if F.visible(r, f)]
         return {"features": [f.describe() for f in feats], "count": len(feats)}
+
+    def field_health(self, node: str, cell: float = 0.0, frame: float = 0.0) -> dict:
+        """Field health of ``node``: volume, surface area and how true its distance is (|grad| near the surface:
+        max, mean, share within 5 % of 1, and the Lipschitz excess, which must stay at most 0.05 so tracing never
+        steps through the surface). ``cell`` is the sampling grid (0: the part's size / 96). Fix a poor one with
+        Field Filter: redistance."""
+        from .filters import measure
+
+        f = self._edit_field(node, frame)
+        if cell < 0:
+            raise _err("cell must not be negative")
+        lo, hi = f.bounds()
+        if cell and float(np.max(np.asarray(hi) - lo)) / cell > 400:
+            raise _err("cell too small for this part (over 400 cells on a side)")
+        return measure(f, cell or None)
 
     def field_measure(self, node: str, names: list, frame: float = 0.0) -> dict:
         """Live readouts for a selection: a face's wall thickness, an edge's length and, at an inside corner, the

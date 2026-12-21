@@ -67,7 +67,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "edit": ("field_pick", "field_select", "field_features", "field_edit_op", "field_edit_ops", "field_edit_set",
              "field_edit_repair", "field_edit_key", "field_edit_expand", "field_edit_collapse", "field_measure",
              "field_to_cage", "field_cage_import", "field_import", "field_export", "field_import_scan",
-             "field_skin_adjust"),
+             "field_skin_adjust", "field_health"),
     "sculpt": ("sculpt_stroke", "sculpt_layers", "sculpt_layer_add", "sculpt_layer_set", "sculpt_body",
                "sculpt_op", "sculpt_marks", "sculpt_trim", "sculpt_extract"),
     "rig": ("rig_add", "rig_body", "rig_joint", "rig_joint_set", "rig_joint_remove", "rig_snap", "rig_pose_set",

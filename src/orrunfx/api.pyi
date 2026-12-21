@@ -1932,6 +1932,16 @@ def field_skin_adjust(node: str, tan: float = 0.0, flush: float = 0.0, age: floa
     [group: edit; changes the scene (undoable)]
     """
 
+def field_health(node: str, cell: float = 0.0, frame: float = 0.0) -> dict:
+    """
+    Field health of ``node``: volume, surface area and how true its distance is (|grad| near the surface:
+    max, mean, share within 5 % of 1, and the Lipschitz excess, which must stay at most 0.05 so tracing never
+    steps through the surface). ``cell`` is the sampling grid (0: the part's size / 96). Fix a poor one with
+    Field Filter: redistance.
+
+    [group: edit; reads only]
+    """
+
 
 # --- sculpt ----------------------------------------------------------------------------------------------
 
@@ -1978,6 +1988,50 @@ def sculpt_body(node: str) -> dict:
     and whether it is a body at all (a plain field sculpts on its surface only).
 
     [group: sculpt; reads only]
+    """
+
+def sculpt_op(node: str, op: dict, layer: str | None = None, new_layer: bool = False) -> dict:
+    """
+    Add one mask, face set or hide op to a Sculpt Layer (one undo step; it replays like a stroke):
+    ``op`` is {"op": "mask_filter", "mode": grow|shrink|smooth|sharpen|contrast|invert|clear, "amount": cells},
+    {"op": "mask_from", "source": cavity|slope|set, "amount" | "direction" + "angle" | "set", "combine"},
+    {"op": "expand", "seed": [x, y, z], "distance": m, "target": mask|set, "set"},
+    {"op": "gesture", "shape": box|lasso|line|polyline, "points": [[x, y], ...] in the view's NDC (-1..1),
+    "matrix": the view's 4x4 world-to-clip matrix (16 numbers, rows first), "target": mask|unmask|set|hide,
+    "set", "combine"}, or {"op": "hide" | "show", "sets": [ids]} (empty = all). The box the op works in
+    (``lo``, ``hi``) defaults to the field's bounds. docs/SCULPT_MODE.md "Masks, face sets and gestures".
+
+    [group: sculpt; changes the scene (undoable)]
+    """
+
+def sculpt_marks(node: str, limit: int = 20000) -> dict:
+    """
+    Where a Sculpt Layer's mask and face sets are, for the view to draw: up to ``limit`` points on the
+    surface {"points": [[x, y, z], ...], "mask": [0..1], "set": [ids], "hidden": [ids]}.
+
+    [group: sculpt; reads only]
+    """
+
+def sculpt_trim(node: str, shape: str, points: list, matrix: list, mode: str = 'cut', depth: float = 0.0) -> dict:
+    """
+    Trim the shown field with a screen gesture (one undo step): ``shape`` box, lasso, polyline or line,
+    ``points`` in the view's NDC (-1..1), ``matrix`` the view's 4x4 world-to-clip matrix (rows first). ``mode``:
+    cut (remove what is inside, through the whole field), add (join a slab ``depth`` thick, centred on the
+    field), intersect (keep only what is inside); a line always cuts away the side to its left (Line Project).
+    The gesture becomes a Field Outline (or Field Half Space) node and a Field Boolean after ``node``; the next
+    sculpt stroke starts a new layer above it, so the trim keeps its place in the history.
+
+    [group: sculpt; changes the scene (undoable)]
+    """
+
+def sculpt_extract(node: str, mode: str = 'extract', face_set: int = 0, thickness: float = 0.004, depth: float = 0.0) -> dict:
+    """
+    A new part from a Sculpt Layer's mask (``face_set`` 0) or one face set: ``mode`` extract (a shell
+    ``thickness`` thick over the area, outward, a new branch beside the layer), slice_out (the part under the
+    area, ``depth`` deep along the surface's normals, 0 = half the field's size, as a new part) or slice (that
+    part cut out of the layer's field, and also made a new part). One undo step.
+
+    [group: sculpt; changes the scene (undoable)]
     """
 
 
