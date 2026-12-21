@@ -1,0 +1,130 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Our skeleton and skin weights for a finished body mesh that has neither (docs/plans/import-body-rig.md).
+
+``rig_mesh(points, faces)`` finds the joints from the body's own shape and returns weights for its own points. The
+mesh is only read: the wrapped template is a measuring tool and is thrown away."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from .landmarks import NotABody
+
+__all__ = ["NotABody", "RiggedMesh", "rig_mesh"]
+
+SAMPLES = 40000
+HAND = 0.13  # of the height: skin this near a hand's longest finger is sampled more densely
+REACH_BODY, REACH_HAND = 0.03, 0.008  # metres on a 1.72 m body
+SOFTEN = 0.02  # metres: how far armpit and groin weights are spread
+SOFTEN_HAND = 0.003  # the same for the webs between the fingers, where copied weights jump from finger to finger
+BALLS = ("l_uparm", "r_uparm", "l_upleg", "r_upleg")
+KNUCKLES = tuple(f"{s}_{f}1" for s in "lr" for f in ("thumb", "index", "middle", "ring", "pinky"))
+WORST_FIT = 0.012  # metres: 90th percentile gap between body and template above which the fit is refused
+
+
+@dataclass
+class RiggedMesh:
+    joints: list[str]
+    parents: list[int]
+    bind: np.ndarray  # (J, 4, 4) our joints in this body
+    joint_indices: np.ndarray  # (n, 8)
+    joint_weights: np.ndarray
+    sizes: np.ndarray  # (J,) length of each joint's bone against the template's
+    report: dict = field(default_factory=dict)
+    skin: np.ndarray | None = None  # our template's skin laid on this body, for checks
+    skin_faces: np.ndarray | None = None
+
+
+def rig_mesh(points: np.ndarray, faces: np.ndarray, log=None) -> RiggedMesh:
+    """``points`` (n, 3) metres, Z up, facing -Y, left on +X; ``faces`` (m, 3). Raises ``NotABody``."""
+    from scipy.spatial import cKDTree
+
+    from . import fit as F
+    from .landmarks import find_tips
+    from .mesh import Surface, components, sample, weld
+    from .register import bone_sizes, place_joints, register
+    from .template import template
+    from .weights import soften, strongest, transfer
+
+    p0 = np.asarray(points, np.float64)
+    f0 = np.asarray(faces, np.int64).reshape(-1, 3)
+    if not len(f0) or not np.isfinite(p0).all():
+        raise NotABody("the mesh has no triangles or holds broken numbers")
+    v, f, back = weld(p0, f0, 1e-5)
+    piece = components(f, len(v))
+    # the skin is the tallest piece (hair, eyes, teeth and lashes are pieces of their own)
+    tall = np.full(piece.max() + 1, -np.inf)
+    low = np.full(piece.max() + 1, np.inf)
+    np.maximum.at(tall, piece, v[:, 2])
+    np.minimum.at(low, piece, v[:, 2])
+    big = int(np.argmax(np.where(np.bincount(piece[f[:, 0]], minlength=len(tall)) > 0, tall - low, -np.inf)))
+    ff = f[piece[f[:, 0]] == big]
+    used = np.unique(ff)
+    lut = np.full(len(v), -1)
+    lut[used] = np.arange(len(used))
+    mv, mf = v[used], lut[ff]
+    if np.ptp(mv[:, 2]) < 0.8 * np.ptp(v[:, 2]):
+        raise NotABody("the body is in separate pieces that do not touch; join head, body, arms and legs first")
+    h = float(np.ptp(mv[:, 2]))
+    if not 0.4 < h < 3.0:
+        raise NotABody(f"the body is {h:.3g} m tall; set its scale so it is in metres")
+    t = template()
+    own = _template_tips()
+    tips = find_tips(mv, mf)
+    near = np.zeros(len(mv), bool)
+    for tip in tips.hands.values():
+        near |= np.linalg.norm(mv - mv[tip[0]], axis=1) < HAND * h
+    q, qn = sample(mv, mf, SAMPLES, np.where(near, 6.0, 1.0))
+    at = cKDTree(mv).query(q)[1]
+    qh = near[at]
+    fitted = F.fit(t, mv, tips, own, q, qn, qh, tips.part[at], log=log)
+    if len(fitted.notes):
+        raise NotABody("; ".join(fitted.notes) + ". The hands must be open, fingers apart, not touching the body")
+    dom = np.take_along_axis(t.ji, t.jw.argmax(1)[:, None], 1)[:, 0]
+    hand = np.array([any(k in n for k in ("wrist", "thumb", "index", "middle", "ring", "pinky")) for n in t.names])[dom]
+    k = h / 1.7262
+    target = Surface(mv, mf)
+    skin = register(fitted.points, t.faces, target, np.where(hand, REACH_HAND, REACH_BODY) * k)
+    src = Surface(skin, t.faces)
+    _, _, d, _ = src.closest(q, qn)
+    p90 = float(np.percentile(d, 90))
+    if p90 > WORST_FIT * k:
+        raise NotABody(f"our body does not fit this one ({1000 * p90:.0f} mm off at the 90th percentile)")
+    joints, turned = place_joints(t, fitted.points, fitted.joints, fitted.turned, skin)
+    W, matched = transfer(src, t.dense_weights(), v, f, 0.01 * k)
+    W = soften(v, f, W, _folds(t, W, BALLS), SOFTEN * k)
+    W = soften(v, f, W, _folds(t, W, KNUCKLES), SOFTEN_HAND * k)
+    ji, jw = strongest(W)
+    bind = t.bind.copy()
+    bind[:, :3, :3] = turned @ t.bind[:, :3, :3]
+    bind[:, :3, 3] = joints
+    report = {
+        "height_m": h, "points": len(p0), "fit_median_mm": 1000 * float(np.median(d)), "fit_p90_mm": 1000 * p90,
+        "hand_fit_p90_mm": 1000 * float(np.percentile(d[qh], 90)), "filled_share": float(1 - matched.mean()),
+        "pieces": int(piece.max() + 1),
+    }  # fmt: skip
+    return RiggedMesh(list(t.names), [int(x) for x in t.parents], bind, ji[back], jw[back],
+                      bone_sizes(t, joints, skin), report, skin, t.faces)  # fmt: skip
+
+
+def _folds(t, W: np.ndarray, joints) -> np.ndarray:
+    """(n,) 0..1: skin that moves with one of ``joints`` or blends across it."""
+    from .template import ring_weights
+
+    R = ring_weights(W, t.below)[:, [t.index(j) for j in joints]]
+    return np.clip((R.max(1) - 0.05) / 0.3, 0.0, 1.0)
+
+
+_TIPS = []
+
+
+def _template_tips():
+    from .landmarks import find_tips
+    from .template import template
+
+    if not _TIPS:
+        t = template()
+        _TIPS.append(find_tips(t.points, t.faces))
+    return _TIPS[0]
