@@ -200,9 +200,17 @@ def test_short_windows_fold_the_verb_words_to_icons(win, app):
     assert st.compact
     view_arm_top = st.view_l.geometry().bottom() - T.TOKENS["l.arm"]
     assert st.main_l.geometry().bottom() < view_arm_top  # the verb leg ends above the view L's arm
+    w.resize(1920, 800)  # a little more room: only the folded group buttons turn to icons
+    _settle(app)
+    assert not st.compact and st.groups_short
+    open_verbs = [b for b in st.verb_buttons.values() if b.isVisible()]
+    assert open_verbs and all(b.vertical and b.text() for b in open_verbs)
+    folded = [b for b in st.group_buttons.values() if b.isVisible()]
+    assert folded and all(not b.text() and not b.icon().isNull() for b in folded)
+    assert st.main_l.geometry().bottom() < st.view_l.geometry().bottom() - T.TOKENS["l.arm"]
     w.resize(1920, 1080)
     _settle(app)
-    assert not st.compact
+    assert not st.compact and not st.groups_short
 
 
 def test_small_windows_never_pin(win, app):

@@ -558,6 +558,7 @@ class StageChrome(QObject):
         self.on_view_lift: Callable[[int | tuple[int, int], bool], None] | None = None
         self._lift_for: str | None = None  # the bottom drawer the current lift was made for
         self.compact = False  # legs as icons (below COMPACT_W)
+        self.groups_short = False  # short of height: the folded group buttons as icons, the open group in words
         self.full: set[str] = set()  # drawers in full view (the Graph: the stage is the network, N3)
         self.tight = False  # the toolbar arm drops words for icons (very narrow windows, 200 % zoom)
         self._words: dict[StageButton, tuple[str, str | None]] = {}  # leg button -> (word, icon) for folding
@@ -1162,7 +1163,7 @@ class StageChrome(QObject):
         """Show a leg button as its sideways word, or, folded, as its icon (the word stays its name)."""
         word, icon_name = self._words[b]
         self._leg_font(b)
-        if self.compact and icon_name:
+        if (self.compact or (self.groups_short and b in self.group_buttons.values())) and icon_name:
             b.setText("")
             b.setIcon(icon(icon_name, size=16))
             b.set_vertical(False)
@@ -1182,16 +1183,28 @@ class StageChrome(QObject):
         b.setFont(f)
 
     def _words_fit(self, H: int) -> bool:
-        """Whether the verb leg in words ends above the room the view L needs at least (its arm and one row)."""
-        if self.compact:
-            self._fold(False)  # measure the words; place() folds back before anything is painted
+        """Whether the verb leg in words ends above the room the view L needs at least (its arm and one row).
+        Short of room, the folded group buttons turn to icons first (groups_short); only if that is not enough
+        does the whole leg fold."""
         arm_h, cut, row = _n("l.arm"), _n("chamfer.l"), _n("size.row")
-        main_h = arm_h + PAD + self._leg_lay.sizeHint().height() + cut + PAD
         view_h = arm_h + PAD + row + cut + PAD
-        return MARGIN + main_h + MARGIN + view_h + MARGIN <= H
+
+        def fits() -> bool:
+            main_h = arm_h + PAD + self._leg_lay.sizeHint().height() + cut + PAD
+            return MARGIN + main_h + MARGIN + view_h + MARGIN <= H
+
+        for short in (False, True):  # measure the words; place() folds back before anything is painted
+            if self.compact or self.groups_short != short:
+                self.groups_short = short
+                self._fold(False)
+            if fits():
+                return True
+        return False
 
     def _fold(self, compact: bool) -> None:
         self.compact = compact
+        if compact:
+            self.groups_short = False
         for b in self._words:
             self._label(b)
         self.soon_label.setVisible(not compact and not self.more_btn.isChecked() and bool(self.soon_label.text()))
