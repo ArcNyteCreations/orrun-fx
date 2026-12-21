@@ -66,8 +66,9 @@ def layers_scene():
     s = Scene(settings=Settings(device=DEVICE))
     for k, z in enumerate((0.3, 0.33)):
         s.garments.append(Garment(f"layer{k}", [Panel("p", [(0, 0), (0.6, 0), (0.6, 0.6), (0, 0.6)],
-                                                       position=(-0.3 + 0.05 * k, -0.3, z))], resolution=0.025,
-                                  layer=k))
+                                                       position=(-0.3 + 0.05 * k, -0.3, z))], resolution=0.025))
+    # no ``layer``: layers are for dressing a body (stack_layers pushes them out from the garments' axis), and on two
+    # flat sheets that push laid one into the other (ZOZO refused the start: 28297 triangle overlaps)
     return s
 
 
