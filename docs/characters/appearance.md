@@ -137,6 +137,11 @@ Posed fit on the densified skin (gsplat, 48 captures): albedo error 0.009 mean, 
 
 ## Film look: deferred shading, shadows, SSS (PR 33, 12 December 2026)
 
+> **Removed 2026-12-21.** This splat-era renderer (`appearance/film.py`, `scripts/hero_e2e.py`, the
+> `char-gpu-hero` workflow) is gone: film renders go through Orrun Render's path tracer
+> (`orrunrender.slang.FilmRenderer`). Its screen-space SSS smeared dark at outlines and old checkouts kept
+> picking it up. The section below is history.
+
 The go/no-go renders looked hazy and glassy. Five causes were found and fixed:
 
 1. **See-through.** Surfels are a little transparent and coverage dips between them, so the background and the far side of the body blended in. Fix: back-facing skin surfels are culled, a second pass drops splats behind the first surface, and the G-buffer is divided by coverage, so skin is opaque and only true silhouettes are soft.
