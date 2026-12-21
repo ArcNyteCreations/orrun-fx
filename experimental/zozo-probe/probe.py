@@ -227,11 +227,60 @@ def case_wardrobe(scale):
     return {"n1": wardrobe(1, 64, 48), "n20": wardrobe(20, 64, 48)}
 
 
+# ------------------------------------------------------------------ tight strap on soft tissue
+def strap_on_flesh(young, frames=36, res=48):
+    """A soft slab (flesh, 30 x 10 x 20 cm, bottom face pinned like a ribcage) and a strap across its top whose pinned
+    ends move 12 cm down. Dent = how far the slab top under the strap sinks; bulge = slab top away from it."""
+    a = app("tissue")
+    tet = a.mesh.box(0.3, 0.1, 0.2).tetrahedralize(edge_length_fac=0.06)
+    a.asset.add.tet("flesh", *tet)
+    S, SF = a.mesh.rectangle(res_x=res, width=0.6, height=0.04, ex=[1, 0, 0], ey=[0, 0, 1])
+    a.asset.add.tri("strap", S, SF)
+    scene = a.scene.create()
+    flesh = scene.add("flesh").at(0, 0, 0)
+    xv = np.asarray(flesh.vertex(False))
+    bottom = [int(i) for i in np.where(xv[:, 1] < xv[:, 1].min() + 1e-4)[0]]
+    flesh.pin(bottom)
+    flesh.param.set("model", "snhk").set("young-mod", young).set("poiss-rat", 0.45)
+    top0 = float(xv[:, 1].max())
+    strap = scene.add("strap").at(0, top0 + 0.008, 0)
+    ends = strap.grab([-1, 0, 0]) + strap.grab([1, 0, 0])
+    strap.pin(ends).move_by([0, -0.12, 0], t_start=0.0, t_end=1.0)
+    objs = {"flesh": flesh, "strap": strap}
+    s = a.session.create(scene.build())
+    s.param.set("dt", 0.01).set("frames", frames).set("fps", 24).set("gravity", [0.0, 0.0, 0.0])
+    s = s.build()
+    s.start(blocking=True)
+    f0 = np.asarray(s.get.vertex(0)[0], float)
+    fl = np.asarray(s.get.vertex(frames)[0], float)
+    ids = ids_by_object(objs, f0)
+    fv, sv, x0 = fl[ids["flesh"]], fl[ids["strap"]], f0[ids["flesh"]]
+    topmask = x0[:, 1] > top0 - 1e-4
+    under = topmask & (np.abs(x0[:, 0]) < 0.04) & (np.abs(x0[:, 2]) < 0.015)
+    away = topmask & (np.abs(x0[:, 0]) < 0.04) & (np.abs(x0[:, 2]) > 0.06)
+    sc = sv[np.abs(sv[:, 0]) < 0.02]
+    return {"young_per_density": young, "flesh_verts": int(len(xv)),
+            "dent_under_strap_mm": round(1000 * float(top0 - fv[under, 1].mean()), 2) if under.any() else None,
+            "top_away_from_strap_mm": round(1000 * float(fv[away, 1].mean() - top0), 2) if away.any() else None,
+            "strap_centre_above_top0_mm": round(1000 * float(sc[:, 1].mean() - top0), 2),
+            "strap_centre_z_spread_mm": round(1000 * float(np.ptp(sc[:, 2])), 2)}
+
+
+def case_tissue(scale):
+    r = {}
+    for y in (3.0, 30.0, 300.0):
+        try:
+            r[f"E{y:g}"] = strap_on_flesh(y, res=48 if scale == "small" else 96)
+        except Exception as e:  # noqa: BLE001
+            r[f"E{y:g}"] = {"error": f"{type(e).__name__}: {e}"[:400], "trace": traceback.format_exc()[-1500:]}
+    return r
+
+
 def case_busy(scale):
     return {"busy_now": bool(App.busy()), "worker_scoped_env": [k for k in os.environ if "PPF" in k or "WORKER" in k]}
 
 
-CASES = {"rigid": case_rigid, "force": case_force, "wardrobe": case_wardrobe, "busy": case_busy}
+CASES = {"rigid": case_rigid, "force": case_force, "wardrobe": case_wardrobe, "busy": case_busy, "tissue": case_tissue}
 
 
 def main():
