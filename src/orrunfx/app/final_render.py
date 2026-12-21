@@ -367,6 +367,16 @@ class RenderSettingsDialog(QDialog):
         form.addRow("Camera", cam_row)
         self._show_camera()
         if embedded:
+            from PySide6.QtWidgets import QAbstractSpinBox
+
+            for b in self.findChildren(QAbstractSpinBox):  # scrub fields like the Lens's: the arrows ate the number
+                b.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+            for box, short in ((self.denoise_box, "Denoise"), (self.spectral_box, "Spectral"),
+                               (self.blur_box, "Motion blur")):
+                box.setToolTip(box.text())  # a side card is narrow: the word, with the explanation on hover
+                box.setText(short)
+            lock.setText("This view")
+            free.setText("Follow")
             buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Apply | QDialogButtonBox.StandardButton.Reset)
             self.apply_btn = buttons.button(QDialogButtonBox.StandardButton.Apply)
             self.apply_btn.setObjectName("renderApply")

@@ -100,6 +100,16 @@ class ScrubField(QWidget):
         d = 0 if self.spec.integer else max(0, min(int(self.spec.decimals), 3))
         return f"{self.value:.{d}f}"
 
+    def shown_text(self, advance, room: float) -> str:
+        """The value as it fits the field: fewer decimals before anything is cut (real-app shot, B9: three
+        position fields showed "|.250"). The full value is in the tooltip and the Lens."""
+        t = self.text()
+        d = 0 if self.spec.integer else max(0, min(int(self.spec.decimals), 3))
+        while advance(t) > room and d > 0:
+            d -= 1
+            t = f"{self.value:.{d}f}"
+        return t
+
     def fill(self) -> float | None:
         """How full the grey bar is (0..1) on the value's usual range, or None when it has no usual range."""
         lo, hi = float(self.spec.soft_min), float(self.spec.soft_max)
@@ -239,8 +249,9 @@ class ScrubField(QWidget):
             p.setPen(colour(str(TOKENS["text.value"])))
             p.setFont(self.font())
             # numbers sit right, in mono, so a column of them lines up (two-tone rows, v3 mockup)
-            p.drawText(r.adjusted(4, 0, -6, 0), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
-                       self.text())
+            box = r.adjusted(4, 0, -6, 0)
+            p.drawText(box, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                       self.shown_text(p.fontMetrics().horizontalAdvance, box.width()))
         if self.hasFocus() or (self._edit is not None):  # focus: amber inside white, as on every control
             p.setPen(QPen(colour(str(TOKENS["focus.outline"])), 2))
             p.drawRect(r.adjusted(1, 1, -1, -1))

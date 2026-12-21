@@ -107,6 +107,7 @@ def test_render_tab_edits_the_scene_render_settings_in_one_undo_step(win, app):
 
 def test_jobs_chip_hides_when_idle_and_lists_a_cook(win, app):
     st = win.stage
+    win._jobs_timer.stop()  # the chip's once-a-second refresh would replace the jobs this test sets
     win._sync_jobs()  # the window's first cook may still run: the chip then says so
     assert st.jobs_btn.isHidden() == (win.cooking is None and win._baking is None)
     st.set_jobs([])

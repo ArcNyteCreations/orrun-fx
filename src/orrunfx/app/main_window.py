@@ -7517,6 +7517,7 @@ class MainWindow(QMainWindow):
         self._bench_pinning = st.pin_lay() is not None
         QTimer.singleShot(0, self, self._sync_map_card)  # Terrain: the map as an inset card (bible v3 section 7)
         QTimer.singleShot(0, self, self._sync_bench_window)  # a bench sent to a window brings its window back
+        QTimer.singleShot(0, self, self._refit_graph)  # a Graph the user has not moved shows every node in its frame
         return [n for n in dict.fromkeys(opened + lens) if n in STAGE_DRAWERS]
 
     def _sync_map_card(self) -> None:
@@ -7670,6 +7671,11 @@ class MainWindow(QMainWindow):
             st.bench_changed()
         elif self.settings is not None and bw.verb:
             self.settings.setValue(f"stage/bench/{bw.verb}", b.to_json())
+
+    def _refit_graph(self) -> None:
+        nv = getattr(self, "node_view", None)
+        if nv is not None and not nv.user_view and nv.isVisible():
+            nv.frame_all()
 
     def _sync_jobs(self) -> None:
         """Once a second: what runs in the background, on the Jobs chip."""

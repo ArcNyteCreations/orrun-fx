@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
     QFrame,
+    QSizePolicy,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -69,7 +70,7 @@ class PropRow(QWidget):
         self.bar.setStyleSheet("background: #f2f2f2;" if changed else "background: transparent;")
         lay.addWidget(self.bar)
         self.label = QLabel(p.label)
-        self.label.setMinimumWidth(110)
+        self.label.setMinimumWidth(88)
         lay.addWidget(self.label)
         self.editor = self._editor(value)
         lay.addWidget(self.editor, 1)
@@ -184,6 +185,9 @@ class LensTrays(QWidget):
         self.tab_col.setSpacing(2)
         mid.addLayout(self.tab_col)
         self.pages = QStackedWidget()
+        # the card is as wide as the side allows: a wide tray (three spin boxes in a row) squeezes its fields
+        # instead of running past the card's edge (real-app shot, B9: values were cut off on the right)
+        self.pages.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         mid.addWidget(self.pages, 1)
         outer.addLayout(mid, 1)
         foot = QHBoxLayout()

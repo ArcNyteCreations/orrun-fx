@@ -559,6 +559,12 @@ class SceneDopePanel(QWidget):
         self.interp_btn.setMenu(menu)
         self.status = QLabel("", objectName="dopeStatus")
         for wdg in (self.only_btn, self.snap_btn, self.interp_btn):
+            # the Stage writes tool words in caps, wider than Qt's hint for the word as typed (real-app shot, B9)
+            f = wdg.font()
+            f.setBold(True)
+            from PySide6.QtGui import QFontMetrics
+
+            wdg.setMinimumWidth(QFontMetrics(f).horizontalAdvance(wdg.text().upper()) + 28)
             tools.addWidget(wdg)
         tools.addStretch(1)
         tools.addWidget(self.status)
