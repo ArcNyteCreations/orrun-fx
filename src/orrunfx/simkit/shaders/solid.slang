@@ -699,7 +699,11 @@ void sd_detect(uint3 tid: SV_DispatchThreadID)
             float3 pa = cpt(s.cmesh, s.cmesh.indices[3 * t]), pb = cpt(s.cmesh, s.cmesh.indices[3 * t + 1]);
             float3 pcc = cpt(s.cmesh, s.cmesh.indices[3 * t + 2]);
             float d = length(x - (hit.u * pa + hit.v * pb + (1.0 - hit.u - hit.v) * pcc));
-            best = min(best, max(d, s.radius));  // within the offset the contact energy holds it, not the bound
+            // within the offset the contact energy holds it, not the bound; and a body that moves (a rising chest)
+            // must be followable: the vertex may move as far as the body's surface does this substep, on top
+            int ia = s.cmesh.indices[3 * t], ib = s.cmesh.indices[3 * t + 1], ic = s.cmesh.indices[3 * t + 2];
+            float3 cv = hit.u * ld(s.cmesh_vel, ia) + hit.v * ld(s.cmesh_vel, ib) + (1.0 - hit.u - hit.v) * ld(s.cmesh_vel, ic);
+            best = min(best, max(d, s.radius) + length(cv) * pc.h / max(s.gamma, 1e-3));
         }
     }
     atomic_min_f((Atomic<uint>*)s.bound_key + v, best);
@@ -1030,6 +1034,61 @@ void sd_react(uint3 tid: SV_DispatchThreadID)
     if (!is_free(s, v)) return;
     float3 x = ld(s.x, v);
     float3 dx = x - ld(s.xs, v);
+    // each collider's own contact force at the end of the step, and their sum
+    float tot = 0.0;
+    for (int k = 0; k < s.n_shape; k++)
+    {
+        float* sh = s.shape + SHAPE * k;
+        float3 n;
+        float d = shape_sdf(sh, x, n);
+        if (d >= s.radius) continue;
+        float3 f = float3(0.0);
+        float3x3 H = eye3(0.0);
+        contact_term(s, d, n, 1.0, dx - shape_vel(sh, x) * pc.h, s.radius, sh[17] >= 0.0 ? sh[17] : s.mu, f, H);
+        tot += length(f);
+    }
+    float3 fm = float3(0.0);
+    MeshPointHit hit;
+    hit.hit = false;
+    float u = 0.0, w = 0.0;
+    int ia = 0, ib = 0, ic = 0;
+    if (s.n_cmesh > 0)
+    {
+        float r = s.radius;
+        hit = mesh_query_point_sign_normal(*s.cmesh, x, r + s.query);
+        if (hit.hit)
+        {
+            int t = hit.face;
+            ia = s.cmesh.indices[3 * t]; ib = s.cmesh.indices[3 * t + 1]; ic = s.cmesh.indices[3 * t + 2];
+            u = hit.u; w = hit.v;
+            float3 cp = u * cpt(s.cmesh, ia) + w * cpt(s.cmesh, ib) + (1.0 - u - w) * cpt(s.cmesh, ic);
+            float3 dd = x - cp;
+            float dl = length(dd);
+            float3 n = dl > 1e-12 ? dd / dl : float3(0.0, 0.0, 1.0);
+            float sd = dl;
+            if (hit.sign < 0.0) { n = -n; sd = -dl; }
+            if (sd < r)
+            {
+                float3 cv = u * ld(s.cmesh_vel, ia) + w * ld(s.cmesh_vel, ib) + (1.0 - u - w) * ld(s.cmesh_vel, ic);
+                float3x3 H = eye3(0.0);
+                contact_term(s, max(sd, 1e-7), n, 1.0, dx - cv * pc.h, r, s.cmesh_mu, fm, H);
+            }
+            else hit.hit = false;
+        }
+    }
+    tot += length(fm);
+    if (tot <= 0.0) return;
+    // What the colliders really gave this vertex: the force that balances everything else on it this step
+    // (inertia, elasticity, pins, drag, self contact: f_all - f_colliders). At convergence it is the contact force
+    // itself; when the step stopped short (a fast hit truncated by the conservative bound) the barrier force at the
+    // end point can be far larger than what changed the vertex's momentum, and only this keeps momentum balanced.
+    float3 fall;
+    float3x3 Hall;
+    accum(s, v, fall, Hall);
+    float3 fcol = float3(0.0);
+    float3x3 Hcol = eye3(0.0);
+    colliders(s, v, x, fcol, Hcol);
+    float3 feff = fcol - fall;
     for (int k = 0; k < s.n_shape; k++)
     {
         float* sh = s.shape + SHAPE * k;
@@ -1040,7 +1099,7 @@ void sd_react(uint3 tid: SV_DispatchThreadID)
         float3 f = float3(0.0);
         float3x3 H = eye3(0.0);
         contact_term(s, d, n, 1.0, dx - shape_vel(sh, x) * pc.h, s.radius, sh[17] >= 0.0 ? sh[17] : s.mu, f, H);
-        f = react_cap(s, f);
+        f = react_cap(s, feff * (length(f) / tot));
         float3 c = float3(sh[1], sh[2], sh[3]);
         float3 tq = cross(x - c, -f);
         Atomic<int64_t>* a = (Atomic<int64_t>*)(s.react_fx + 6 * k);
@@ -1051,25 +1110,9 @@ void sd_react(uint3 tid: SV_DispatchThreadID)
         atomic_add_fixed(a + 4, tq.y * pc.h, s.fx_scale);
         atomic_add_fixed(a + 5, tq.z * pc.h, s.fx_scale);
     }
-    if (s.n_cmesh > 0)  // the body under the cloth: what the cloth pressed on it, onto the triangle's corners
+    if (hit.hit)  // the body under the cloth: what the cloth pressed on it, onto the triangle's corners
     {
-        float r = s.radius;
-        MeshPointHit hit = mesh_query_point_sign_normal(*s.cmesh, x, r + s.query);
-        if (!hit.hit) return;
-        int t = hit.face;
-        int ia = s.cmesh.indices[3 * t], ib = s.cmesh.indices[3 * t + 1], ic = s.cmesh.indices[3 * t + 2];
-        float u = hit.u, w = hit.v;
-        float3 cp = u * cpt(s.cmesh, ia) + w * cpt(s.cmesh, ib) + (1.0 - u - w) * cpt(s.cmesh, ic);
-        float3 dd = x - cp;
-        float dl = length(dd);
-        float3 n = dl > 1e-12 ? dd / dl : float3(0.0, 0.0, 1.0);
-        float sd = dl;
-        if (hit.sign < 0.0) { n = -n; sd = -dl; }
-        if (sd >= r) return;
-        float3 cv = u * ld(s.cmesh_vel, ia) + w * ld(s.cmesh_vel, ib) + (1.0 - u - w) * ld(s.cmesh_vel, ic);
-        float3 f = float3(0.0);
-        float3x3 H = eye3(0.0);
-        contact_term(s, max(sd, 1e-7), n, 1.0, dx - cv * pc.h, r, s.cmesh_mu, f, H);
+        float3 f = feff * (length(fm) / tot);
         float wts[3] = { u, w, 1.0 - u - w };
         int ids[3] = { ia, ib, ic };
         for (int c = 0; c < 3; c++)

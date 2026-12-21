@@ -99,9 +99,70 @@ class UnifiedClothSolver(ClothSolver):
         self.core.mode = "newton"
         self.core.newton_steps = self.newton_steps
         self.core.cg_iterations = self.cg_iterations
-        if cols["mesh_points"] is not None:
-            self.core.set_collider_mesh(cols["mesh_points"], cols["mesh_tris"])
+        self._static_mesh = (cols["mesh_points"], cols["mesh_tris"])
+        self._bodies: dict[str, tuple] = {}  # name -> (first point in the collider mesh, count, triangles)
+        self._body_dt: dict[str, float] = {}
+        self._imp_acc = None
+        self._push_mesh(rebuild=True)
         self._spring_seen = None
+
+    # -- bodies under the cloth (coupling/body.py) -----------------------------------------------------------------
+    def _push_mesh(self, rebuild: bool, surf=None) -> None:
+        pts0, tri0 = self._static_mesh
+        parts_x = [] if pts0 is None else [pts0]
+        parts_v = [] if pts0 is None else [np.zeros_like(pts0)]
+        parts_t = [] if tri0 is None else [tri0]
+        for start, _cnt, tris, x, v in self._bodies.values():
+            parts_x.append(x)
+            parts_v.append(v)
+            parts_t.append(tris + start)
+        if not parts_x:
+            return
+        x, v, t = np.concatenate(parts_x), np.concatenate(parts_v), np.concatenate(parts_t)
+        self.core.set_collider_mesh(x, t if rebuild else None, v)
+
+    def set_body_surface(self, surf) -> None:
+        """A body under the cloth (coupling.body.BodySurface): its skin as it is now (it may change shape every
+        call). The first call for a name adds it."""
+        x = np.ascontiguousarray(surf.x, np.float32).reshape(-1, 3)
+        v = np.ascontiguousarray(surf.v, np.float32).reshape(-1, 3)
+        new = surf.name not in self._bodies
+        if new:
+            pts0 = self._static_mesh[0]
+            start = (0 if pts0 is None else len(pts0)) + sum(b[1] for b in self._bodies.values())
+            self._bodies[surf.name] = (start, len(x), np.asarray(surf.triangles, np.int32).reshape(-1, 3), x, v)
+            self._imp_acc = None  # the collider mesh grows: impulses start again
+        else:
+            start, cnt, tris, _, _ = self._bodies[surf.name]
+            if len(x) != cnt:
+                raise ValueError(f"body {surf.name!r}: the skin's point count changed ({cnt} -> {len(x)})")
+            self._bodies[surf.name] = (start, cnt, tris, x, v)
+        self._push_mesh(rebuild=new)
+
+    def body_contact(self, name: str):
+        """What the cloth pressed on body ``name`` since the last call (coupling.body.BodyContact)."""
+        from ..coupling.body import contact_from_impulses
+
+        start, cnt, tris, x, _ = self._bodies[name]
+        got = self.core.body_impulses()
+        if self._imp_acc is None or len(self._imp_acc) != len(got):
+            self._imp_acc = np.zeros_like(got)
+        self._imp_acc += got
+        imp = self._imp_acc[start:start + cnt].copy()
+        self._imp_acc[start:start + cnt] = 0.0
+        dt, self._body_dt[name] = self._body_dt.get(name, 0.0), 0.0
+        return contact_from_impulses(name, imp, dt, x, tris)
+
+    def snapshot(self):
+        return (self.core.positions(), self.core.velocities(), self.core.read("vprev"), self.time, self._tau)
+
+    def restore(self, snap) -> None:
+        x, v, vp, self.time, self._tau = snap
+        self.core.write_state(x, v)
+        self.core.b["vprev"].copy_from_numpy(np.ascontiguousarray(vp, np.float32).ravel())
+        self.core._fresh = False
+        self.state_0.particle_q.assign(x)
+        self.state_0.particle_qd.assign(v)
 
     def reset(self) -> None:
         super().reset()
@@ -167,6 +228,8 @@ class UnifiedClothSolver(ClothSolver):
                 np.add.at(f, ids, ff.numpy().reshape(-1, 3))
         self.core.set_external_forces(f)
         self.core.step(dt * n, n)
+        for b in self._bodies:
+            self._body_dt[b] = self._body_dt.get(b, 0.0) + dt * n
         x, v = self.core.positions(), self.core.velocities()
         if self._sewing:
             v = v * np.float32(np.exp(-self.SEW_DAMPING_RATE * dt * n))
