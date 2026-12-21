@@ -91,6 +91,7 @@ from .simulation import Simulation
 from .health import HEALTH_COMMANDS, HealthCommands
 from .net_commands import NET_COMMANDS, NET_READS, NetCommands
 from .zone_commands import ZONE_COMMANDS, ZONE_READS, ZoneCommands
+from .lighting_commands import LIGHTING_COMMANDS, LIGHTING_READS, LightingCommands
 from .render_commands import RENDER_COMMANDS, RenderCommands
 from .vision import VISION_COMMANDS, VisionCommands
 from .map_commands import MAP_COMMANDS, MapCommands
@@ -454,7 +455,7 @@ def hardware_piece(hw, name: str, position=None):
 
 class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
              FieldEditCommands, SculptCommands, RigCommands,
-             CharacterCommands, VisionCommands, MapCommands, RenderCommands,
+             CharacterCommands, VisionCommands, MapCommands, RenderCommands, LightingCommands,
              HealthCommands, NetworkEditCommands, ScriptCommands):
     """Holds one scene and, once built, its running simulation.
 
@@ -3177,8 +3178,9 @@ def _same_scene(path: Path, scene: Scene) -> bool:
     """True when the scene saved at path is this scene (so a bake into its cache may carry on)."""
     try:
         a, b = Scene.load(path).to_dict(), scene.to_dict()
-        a.pop("render", None)  # final render settings never change the simulation
-        b.pop("render", None)
+        for k in ("render", "lighting"):  # final render settings and the lights never change the simulation
+            a.pop(k, None)
+            b.pop(k, None)
         return a == b
     except (OSError, ValueError, KeyError, TypeError):
         return False
@@ -3290,6 +3292,8 @@ for _name in COMPOSE_COMMANDS:  # layers, references and brick frames: each chan
     setattr(Engine, _name, _guarded(mutates=_name not in COMPOSE_READS)(getattr(Engine, _name)))
 for _name in RENDER_COMMANDS:  # render settings are one undo step; renders only read (they may step the sim)
     setattr(Engine, _name, _guarded(mutates=_name == "set_render_settings")(getattr(Engine, _name)))
+for _name in LIGHTING_COMMANDS:  # lights, world, sweep, exposure: each change is one undo step; lists only read
+    setattr(Engine, _name, _guarded(mutates=_name not in LIGHTING_READS)(getattr(Engine, _name)))
 for _name in CREATE_COMMANDS:  # the Create area: each final edit is one undo step (a live drag none); reads only read
     setattr(Engine, _name, _guarded(mutates=_name not in CREATE_READS)(getattr(Engine, _name)))
 for _name in SCRIPT_COMMANDS:  # code mode: a whole script is one undo step; searching the API only reads
@@ -3315,5 +3319,5 @@ COMMANDS = [
     "add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
     *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *RIG_COMMANDS, *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
-    *VISION_COMMANDS, *MAP_COMMANDS, *RENDER_COMMANDS, *HEALTH_COMMANDS, *SCRIPT_COMMANDS,
+    *VISION_COMMANDS, *MAP_COMMANDS, *RENDER_COMMANDS, *LIGHTING_COMMANDS, *HEALTH_COMMANDS, *SCRIPT_COMMANDS,
 ]  # fmt: skip

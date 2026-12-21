@@ -468,3 +468,46 @@ def read_hdr(path):
         return rh(path)
     except ImportError:
         raise RuntimeError("reading HDRIs needs Orrun Render (orrunrender.envmap)") from None
+
+
+# -- what a renderer gets --------------------------------------------------------------------------------------------
+_SKY_MAPS: dict = {}
+SKY_MAP_WIDTH = 1024
+
+
+def render_dict(look: Look) -> tuple[dict, list[str]]:
+    """``look`` as the plain dict ``orrunrender.look.apply_look`` reads, with what only the app can work out done:
+    a physical sky baked to an equirect image (look/sky.py) plus its sun as a sun lamp (replacing a sun lamp of the
+    look's own: one sun), an HDRI name made a file path, and the floor dropped under a sweep. Returns (dict, notes)."""
+    notes: list[str] = []
+    d = look.to_dict()
+    w = dict(d["world"])
+    if w.get("kind") == "sky":
+        from . import sky as S  # noqa: PLC0415
+
+        s = sky_settings(look.world)
+        if s not in _SKY_MAPS:
+            _SKY_MAPS.clear()  # one at a time: a 1024 x 512 map is 6 MB
+            _SKY_MAPS[s] = S.sky_map(replace(s, strength=1.0), SKY_MAP_WIDTH)
+        d["world"] = {"kind": "hdri", "image": _SKY_MAPS[s], "strength": s.strength, "rotation": 0.0,
+                      "source": f"physical sky, sun {s.sun_elevation:g} deg up"}
+        sun = S.sun_light(s)
+        if sun is not None:
+            lights = [x for x in d["lights"] if x.get("kind") != "sun"]
+            if len(lights) < len(d["lights"]):
+                notes.append("the sky's sun replaces the sun lamp (one sun)")
+            lights.append({"name": "sky_sun", "kind": "sun", "power": sun["strength"], "color": sun["color"],
+                           "direction": sun["direction"], "size": sun["angle"]})
+            d["lights"] = lights
+    elif w.get("kind") == "hdri":
+        p = hdri_path(str(w.get("hdri", "")))
+        if p is None:
+            notes.append(f"HDRI {w.get('hdri')!r} is not installed (Components: hdri-set); a grey sky instead")
+            d["world"] = {"kind": "gradient", "zenith": (0.13, 0.14, 0.16), "horizon": (0.34, 0.345, 0.355),
+                          "ground": (0.07, 0.07, 0.072), "strength": 1.0}
+        else:
+            d["world"] = {**w, "hdri": str(p)}
+    if d.get("backdrop"):
+        d["floor"] = None
+    d["lights"] = [x for x in d["lights"] if x.get("enabled", True)]
+    return d, notes

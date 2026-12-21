@@ -118,6 +118,10 @@ def validate_scene(scene, known: set | None = None) -> None:
         from .render_commands import check_render_settings
 
         check_render_settings(scene.render)
+    if getattr(scene, "lighting", None) is not None:
+        from .lighting_commands import check_lighting
+
+        check_lighting(scene.lighting)
     if scene.tank is not None:
         check_box(scene.tank.lo, scene.tank.hi, "tank")
     seen: set[str] = set()

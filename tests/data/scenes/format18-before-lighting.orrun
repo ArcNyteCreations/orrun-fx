@@ -1,0 +1,153 @@
+{
+  "format": {
+    "name": "orrun-scene",
+    "version": 18,
+    "app": "0.1.0-rc.1"
+  },
+  "settings": {
+    "fps": 24.0,
+    "gravity": [
+      0.0,
+      0.0,
+      -9.81
+    ],
+    "seed": 0,
+    "device": null,
+    "cloth_backend": "auto",
+    "cloth_groups": false,
+    "repeatable": false,
+    "sleep": true
+  },
+  "tank": null,
+  "rigid_boxes": [
+    {
+      "name": "crate",
+      "position": [
+        0.3,
+        0.2,
+        0.3
+      ],
+      "half_extents": [
+        0.1,
+        0.1,
+        0.1
+      ],
+      "density": 800.0,
+      "velocity": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "solver": "rigid",
+      "sound_material": "auto",
+      "weld": ""
+    }
+  ],
+  "breakables": [],
+  "metal_sheets": [],
+  "fluids": [],
+  "garments": [],
+  "straps": [],
+  "hardware": [],
+  "animated_boxes": [],
+  "mesh_colliders": [],
+  "field_colliders": [],
+  "snaps": [],
+  "gas_domains": [],
+  "gas_sources": [],
+  "mpm_domains": [],
+  "mpm_bodies": [],
+  "liquid_bodies": [],
+  "characters": [],
+  "hair": [],
+  "attachments": [],
+  "joints": [],
+  "coupling": [],
+  "markers": [],
+  "node_layout": {},
+  "bricks": [],
+  "render": {
+    "width": 1920,
+    "height": 1080,
+    "spp": 256,
+    "denoise": true,
+    "spectral": false,
+    "max_bounces": 8,
+    "seed": 0,
+    "output": "renders/shot_####.exr",
+    "camera": null,
+    "motion_blur": false,
+    "shutter": 0.5,
+    "view": "AgX",
+    "display": "sRGB",
+    "noise_threshold": 0.0,
+    "min_samples": 0,
+    "time_limit": 0.0,
+    "clamp_direct": 0.0,
+    "clamp_indirect": 0.0
+  },
+  "compose": null,
+  "graph": {
+    "nodes": {
+      "crate": {
+        "type": "rigid_box",
+        "version": 1,
+        "params": {
+          "position": [
+            0.3,
+            0.2,
+            0.3
+          ],
+          "half_extents": [
+            0.1,
+            0.1,
+            0.1
+          ],
+          "density": 800.0,
+          "velocity": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "sound_material": "auto"
+        },
+        "pos": [
+          0.0,
+          0.0
+        ]
+      },
+      "rigid_solver": {
+        "type": "rigid_solver",
+        "version": 1,
+        "params": {},
+        "pos": [
+          260.0,
+          0.0
+        ]
+      },
+      "output": {
+        "type": "output",
+        "version": 1,
+        "params": {},
+        "pos": [
+          520.0,
+          0.0
+        ]
+      }
+    },
+    "links": [
+      {
+        "from": "rigid_solver",
+        "out": "state",
+        "to": "output",
+        "in": "solvers"
+      },
+      {
+        "from": "crate",
+        "out": "objects",
+        "to": "rigid_solver",
+        "in": "objects"
+      }
+    ]
+  }
+}
