@@ -1672,6 +1672,9 @@
   "get_object": {
    "name": "required"
   },
+  "get_object_props": {
+   "name": "required"
+  },
   "get_param": {
    "name": "required",
    "param": "required"
@@ -2253,6 +2256,10 @@
    "name": "required",
    "param": "required",
    "value": "required"
+  },
+  "set_object_props": {
+   "name": "required",
+   "values": "required"
   },
   "set_panel": {
    "garment": "required",

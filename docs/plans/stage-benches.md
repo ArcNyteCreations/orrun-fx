@@ -68,3 +68,20 @@ Blender has gets a home in a schema-driven Lens.
 11. **Fresh-subagent verify** of this file against the branch, reported in the PR; real-app shots (Simulate,
     Terrain, Animate, Layout, Model edit box, every-setting Lens, 1366 fallback) attached for the owner.
     Look rounds capped at 2.
+
+## As built (2026-12-21, after the fresh-subagent verify)
+
+Met as written: 2, 5, 6, 8, 10. Met with these differences, each also listed in the PR:
+
+- **1, 3**: as written; 3 now also checks undo depth and a second window reading the same preferences.
+- **4**: contrast and "no blue-grey" gates pass on the GPU (lavapipe) and the Qt painter. The CPU/GPU match is
+  **not** within 3/255: the Qt fallback is up to about 15/255 darker over very bright shots, because it only sees
+  the muted blur while the GPU probes the raw shot. A test holds the gap at 18/255 so it cannot grow; closing it
+  needs the raw shot's brightness passed to the software painter (follow-up). The 4090 check is the existing
+  vk-viewport glass budget (0.6 ms at 1080p) on the PR's `gpu` label.
+- **7**: per-row menu has Reset, Copy data path and Docs. The schema's settings are not animatable yet, so Insert
+  key, Clear key and Add driver live on the Data tray's fields (their existing key diamonds and expression menu).
+  Copy to selected and Edit all selected wait for multi-select, which the app does not have yet.
+- **9**: the round trip is tested offscreen on one screen; screen removal is tested as the pure placement rule
+  (`keep_on_screen`), since the offscreen platform cannot add or remove screens.
+- **11**: shots are in project files `orrun-fx/ui/build/shots/`, attached to the thread.

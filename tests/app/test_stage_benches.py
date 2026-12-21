@@ -160,6 +160,7 @@ def test_benches_are_remembered_per_verb_and_leave_the_scene_alone(win, app):
     w.select(name)
     cam = (w.viewport.camera.yaw, w.viewport.camera.pitch)
     frame = w.slider.value()
+    undo = len(getattr(w.engine, "_undo", []))
     w._stage_verb("Simulate")
     _settle(app)
     st.drag_share(700)
@@ -173,8 +174,20 @@ def test_benches_are_remembered_per_verb_and_leave_the_scene_alone(win, app):
     assert st.bench.share == share and st.pin_lay() is not None
     assert w.selected == name and w.slider.value() == frame
     assert (w.viewport.camera.yaw, w.viewport.camera.pitch) == cam
+    assert len(getattr(w.engine, "_undo", [])) == undo  # switching benches is not an edit
     saved = Bench.from_json(str(w.settings.value("stage/bench/Simulate")))
     assert saved is not None and saved.share == share  # kept for the next session
+    w.settings.sync()
+    again = MainWindow(layout="stage", settings=w.settings)  # the next session, same preferences
+    try:
+        again.resize(1920, 1080)
+        again.show()
+        _settle(app)
+        again._stage_verb("Simulate")
+        _settle(app)
+        assert again.stage.bench.share == share and again.stage.pin_lay() is not None
+    finally:
+        again.close()
 
 
 def test_small_windows_never_pin(win, app):
