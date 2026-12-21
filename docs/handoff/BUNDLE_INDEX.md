@@ -49,7 +49,7 @@ modeller, the best renderer, a future-proof huge scene with crash safety.
 | PR 595 sim cache + boxless sims | open, conflicts with main; its thread is told | next steps FOR THE RECEIVING PROJECT: "make sims work together" (one PR, ~50-60 d), "weather" (one PR, ~15 d) |
 | PR 586 unified cloth solver | MERGED 2026-12-21 | follow-ups: free buckles on the cloth gate, nightly ZOZO compare, GPU clocks, warm-start training |
 | Texturing build (Substance-style painter for fields) | started, no PR | one PR, ~16 agent days; 4 owner decisions unanswered |
-| Import-base (characters) | PR 585 merged | owner judges pore A/B under portrait light; phase 2 = joint placement + weights from the imported body; breast tissue spec not built |
+| Import-base (characters) | PR 585 merged | owner's verdict on the private skin/graft re-render is open; import phase 2 (joints + weights incl. hands) and breast tissue build are next steps for the receiving project |
 | PR 597 native core required outside tests, PR 598 Rust audit (`docs/audit/RUST_AUDIT.md`) | open | finishing; Rust ports are next steps for the receiving project (audit: four Python fixes ~1.5 d, then fracture inside test, sound mesh filling, retopology; owner call open on dropping numpy twins) |
 | Holds / later | | cloth as field (HOLD), modeling follow-ups, snow temperature (MPM has no temperature field), voice conversion, neural field, asset browser, splatchar retirement (own phase) |
 

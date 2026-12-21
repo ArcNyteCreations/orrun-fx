@@ -43,7 +43,7 @@ Dropped: 375 judge harness (closed), 549 (closed unmerged). Issue 591: node-edit
 | 594 | claude/project-thread-76vwyn | Rigging foundation: one skeleton schema (`orrunfx.skeleton`), one animation core (`orrunfx.anim`), scene format 21, `anim_*`/`skel_*` commands | conflict with main fixed (52c3fb5; 586 had taken format 20), auto-merge on, CI running. Plan `docs/plans/rig-foundation.md` |
 | 595 | claude/project-thread-8l3ssx | Sims: shared sim cache (re-sim from edited frame) + boxless smoke/sand/mud/snow | conflicts with main (`core/nodegraph.py`) since 586; thread told. Gates passed before the conflict; MoonHome speed 1.02-1.03x. Plan `docs/plans/sims-cache-boxless.md` |
 | 572 | claude/ci-quarantine-nightly-1797751659 | CI: quarantined flaky tests nightly again; coverage floor 77% | open, conflicts with main, no thread on it |
-| 597 | claude/project-thread-78r9gn | No silent numpy fallback outside tests (missing compiled core is an error) | open, finishing |
+| 597 | claude/project-thread-78r9gn | No silent numpy fallback outside tests: a missing compiled core raises `NativeCoreMissing` (tests set `ORRUNFX_ALLOW_TWINS=1`; Windows dev venvs install the wheel from release `core-wheel-<tree hash of native/orrunfx-core>`) | merge queue. Follow-up idea for the receiving project: publish a manylinux wheel too, so CI, cloud containers and pods stop compiling Rust |
 | 598 | claude/project-thread-f7wxjt | Rust audit (`docs/audit/RUST_AUDIT.md`), docs only | open, finishing; ports wait for the receiving project |
 
 ### Unfinished threads: status, branch/PR, next step
@@ -77,6 +77,7 @@ Dropped: 375 judge harness (closed), 549 (closed unmerged). Issue 591: node-edit
    `attach_to_body` (PR 594) works on imports; gates elbow 90 / knee 60 / shoulder 90 / fist, no tears, volume change
    < 2%, rest pose byte-identical; the earlier rig test was NOT fair (MHR weights copied 4-NN, no limits/muscles);
    (3) breast tissue build on 586's contact + 594's skeleton (spec in project files; Note: breast-tissue, not built).
+   Status 2026-12-21 20:09: the owner's fair re-render (skin A/B and breast graft; portrait light, Standard view, low gloss, 0.25 mm close-ups) is finishing privately; verdict open. Phase 2 and the breast tissue build are handed to the receiving project, not started.
    No more interim look renders of imports: render once, full quality (owner 2026-12-21). Note: import-base, trellis2-test.
 
 ### Holds and later items (no thread working them)
