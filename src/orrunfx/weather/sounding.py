@@ -26,7 +26,7 @@ EPS = RD / RV
 T_FREEZE = 273.16
 T_ICE = 253.16  # cloud is all ice below this, all water above T_FREEZE (Khairoutdinov and Randall 2003)
 # falling water is snow below, rain above, a mix between (half and half near 1 C at the ground: Jennings et al. 2018)
-T_SNOW, T_RAIN = 272.16, 276.16
+T_SNOW, T_RAIN = 273.15, 275.15
 
 
 def e_water(T):

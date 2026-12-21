@@ -9,9 +9,9 @@ import pytest
 from orrunfx.weather import falling as F
 
 
-@pytest.mark.parametrize("kind,rate", [("rain", 2.0), ("rain", 25.0), ("snow", 2.0)])
+@pytest.mark.parametrize("kind,rate", [("rain", 2.0), ("rain", 25.0), ("snow", 2.0), ("snow", 8.0)])
 def test_the_drops_drawn_carry_the_asked_rate(kind, rate):
-    near = 1.0 if kind == "rain" else 0.5
+    near = 1.0 if kind == "rain" else 0.5 if rate < 5.0 else 0.3
     d = F.falling(kind, rate, (0.0, 0.0), 3.0, (5.0, -2.0, 1.7), cap=3_000_000, seed=2, reach=near)
     m = F.drop_mass(d.size * 1e3) if kind == "rain" else F.flake_mass(d.size * 1e3)
     # each size is drawn in its own ball round the camera: its share of the rate is mass x speed over that ball
@@ -20,8 +20,8 @@ def test_the_drops_drawn_carry_the_asked_rate(kind, rate):
     D, n, mass, v = F.spectrum(kind, rate)
     seen = (D >= F.SIZES[kind][0]) & (D <= F.SIZES[kind][-1])
     share = np.trapezoid(np.where(seen, n * mass * v, 0.0), D) / np.trapezoid(n * mass * v, D)
-    assert share > 0.9  # sizes too small to draw are haze
-    assert abs(got / (rate * share) - 1.0) < 0.05
+    assert share > 0.98  # sizes too small to draw are haze
+    assert abs(got / rate - 1.0) < 0.05
     count = np.trapezoid(np.where(seen, n * 4.0 / 3.0 * np.pi * (near * F.REACH[kind] * D * 1e-3) ** 3, 0.0), D)
     assert abs(len(d.pos) / count - 1.0) < 0.05
 

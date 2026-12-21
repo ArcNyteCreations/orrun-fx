@@ -396,7 +396,7 @@ One `weather` object per scene. `create_weather` starts from a preset: `rain`, `
 
 ```
 list_weather_presets()
-create_weather(preset="rain", surface="street")   # surface: the field model it lands on; empty = flat ground
+create_weather(preset="rain", size=12.0)   # flat ground; surface="<field model node>" lands it on a street or terrain
 set_param(name="weather", param="fall_rate", value=20)
 step(frames=24)
 get_scene_stats()   # weather: snow_depth, puddle_depth, wet, cloud_water_kg, updraught

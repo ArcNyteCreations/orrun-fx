@@ -259,10 +259,10 @@ float4 read_many(Corners c) {
 }
 
 // How a cloud's light divides between what bounced on (x) and what only bent on its way (y; z: how much of the phase
-// function's sharpness it keeps), for the key light and for the sky: fitted to path-traced lumpy clouds of optical
-// depth 5, 20 and 60 lit from four sides (tests/weather/cloud_reference.py). Within 10 % of them at 20 and 60; a thin
-// cloud lit from the camera's side comes out up to a quarter bright.
-static const float3 CLOUD_KEY = float3(1.24, 1.31, 0.8);
+// function's sharpness it keeps), for the key light and for the sky: fitted to film renders of lumpy clouds of
+// optical depth 20, 60 and 200 lit from four sides (tests/weather/test_cloud_look.py). Within 10 % of them; a thin cloud
+// (5) lit from the camera's side comes out up to a quarter bright.
+static const float3 CLOUD_KEY = float3(1.18, 1.40, 0.8);
 static const float2 CLOUD_SKY = float2(0.37, 1.80);
 
 float hg(float c, float g) {

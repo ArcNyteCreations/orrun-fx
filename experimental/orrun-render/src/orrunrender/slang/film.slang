@@ -370,6 +370,9 @@ Col wet_albedo(Col a, float wet, float rough)
 #ifndef FILM_RR_SQRT
 #define FILM_RR_SQRT 0
 #endif
+#ifndef FILM_VOL_RR  // 0: a medium that absorbs nothing (clouds): a path ends by leaving it, never by chance
+#define FILM_VOL_RR 1
+#endif
 bool roulette(inout Col beta, inout uint rng, int bounce)
 {
     if (bounce >= FILM_RR_START)
@@ -1196,7 +1199,7 @@ void film_body(uint3 tid)
 #if FEAT_VOL
                     float3 nd = hg_sample(vol_g(), d, ub.x, ub.y);
                     pdf_bsdf = hg_eval(vol_g(), dot(d, nd));
-                    if (!roulette(beta, rng, bounce))
+                    if (FILM_VOL_RR == 1 && !roulette(beta, rng, bounce))
                     {
                         alive = false;
                         continue;

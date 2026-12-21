@@ -650,6 +650,7 @@ class FilmRenderer(SlangRenderer):
 
         vols = getattr(scene, "volumes", [])
         self.has_vol = bool(vols)
+        self.vol_white = any(getattr(v, "look", "") == "cloud" for v in vols)  # (absorbs nothing)
         if not vols:
             return
         t = volume_mod.upload(vols[0], us)
@@ -787,6 +788,9 @@ class FilmRenderer(SlangRenderer):
         if (int(self.rr_start), bool(self.rr_sqrt)) != (3, False):
             src += f"#define FILM_RR_START {int(self.rr_start)}\n#define FILM_RR_SQRT {int(bool(self.rr_sqrt))}\n"
             name += f"_rr{int(self.rr_start)}{int(bool(self.rr_sqrt))}"
+        if getattr(self, "vol_white", False):
+            src += "#define FILM_VOL_RR 0\n"
+            name += "_vw"
         mod = self.dev.load_module_from_source(name, src + '#include "film.slang"\n')
         self._rg = None
         if self.film_rt and spy.Feature.ray_tracing in self.dev.features:

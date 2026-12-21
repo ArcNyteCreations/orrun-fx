@@ -17,7 +17,7 @@ def _bumpy(n=64, cell=0.1, seed=3):
 
 
 def _total(b):
-    return b["film"] + b["puddles"] + b["snow"] + b["dried"] + b["ran_off"]
+    return b["film"] + b["puddles"] + b["snow"] + b["dried"] + b["ran_off"] + b["kept_out"]
 
 
 def test_puddles_stand_level_and_only_in_hollows():
@@ -52,6 +52,7 @@ def test_snow_keeps_its_mass_and_sheds_steep_slopes():
     for _ in range(20):
         g.step(600.0, 0.0, 5.0 / 3600.0, -5.0, (0.0, 0.0), 9.0, 1.5)
     b = g.budget()
+    assert b["fell"] == pytest.approx(5.0 * 20 * 600 / 3600 * n * n)
     assert abs(b["snow"] / b["fell"] - 1.0) < 0.01
     d = g.depth()
     steep = d[:, 34:37].mean()  # half way up the slope
@@ -125,3 +126,28 @@ def test_water_in_a_real_hollow_stands_level_beside_a_flat_floor():
     p = np.array([[0.0, 0.0, level - 0.004], [0.0, 0.0, level + 0.004]])
     s = st.sample_sdf(p)
     assert s[0] < 0.0 < s[1]
+
+
+def test_snow_round_a_box_adds_up_and_drifts_into_its_lee():
+    """Still air: a box takes no snow out of the sky. Wind: what hits its side is counted, the rest lies deeper behind it."""
+    n, cell = 80, 0.1
+    h = np.zeros((n, n))
+    h[30:50, 30:50] = 1.0
+    calm, windy = (G.Ground(h, G.GroundSettings(cell=cell)) for _ in range(2))
+    for _ in range(10):
+        calm.step(600.0, 0.0, 5.0 / 3600.0, -5.0, (0.0, 0.0), 9.0, 1.2)
+        windy.step(600.0, 0.0, 5.0 / 3600.0, -5.0, (8.0, 0.0), 9.0, 1.2)
+    b = calm.budget()
+    assert abs(b["snow"] / b["fell"] - 1.0) < 0.01
+    b = windy.budget()
+    assert b["kept_out"] > 0.0 and b["snow"] + b["kept_out"] == pytest.approx(b["fell"])
+
+
+def test_wind_drops_more_snow_behind_a_low_ridge_than_before_it():
+    x = np.arange(120) * 0.1
+    h = np.repeat((0.4 * np.exp(-(((x - 6.0) / 0.8) ** 2)))[None], 40, axis=0)
+    g = G.Ground(h, G.GroundSettings(cell=0.1))
+    for _ in range(5):
+        g.step(600.0, 0.0, 5.0 / 3600.0, -5.0, (6.0, 0.0), 9.0, 4.0)  # (falls steeply enough to reach all of it)
+    d = g.depth().mean(0)
+    assert d[66:72].mean() > 1.2 * d[48:54].mean()

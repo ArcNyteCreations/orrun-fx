@@ -9,7 +9,7 @@ import pytest
 from orrunfx.weather import look
 
 
-FRONT, BACK, SIDE = (0.3, -1, 0.6), (-0.35, 1, 0.45), (1, -0.15, 0.5)
+FRONT, BACK, SIDE, HEAD_ON = (0.3, -1, 0.6), (-0.35, 1, 0.45), (1, -0.15, 0.5), (0, -1, 0.02)
 
 
 def test_detail_keeps_the_water_of_every_voxel():
@@ -77,9 +77,54 @@ def view():
     return draw
 
 
-@pytest.mark.parametrize("sun, key, sky", [(FRONT, np.pi, 0.0), (BACK, np.pi, 0.0), (SIDE, np.pi, 0.3), (FRONT, 0.0, 1.0)])
-def test_the_viewport_cloud_is_as_bright_as_a_path_traced_one(view, sun, key, sky):
+@pytest.mark.parametrize("sun, key, sky", [(SIDE, np.pi, 0.3), (FRONT, 0.0, 1.0)])
+def test_the_viewport_cloud_under_a_sky_is_as_bright_as_a_path_traced_one(view, sun, key, sky):
     a = ref.blob(20.0)
     got = view(look.sparse(a, (0, 0, 0), ref.VS, (0, 0, 0)), sun, key, sky).mean()
     want = ref.render(a, sun, key, sky).mean()
-    assert got == pytest.approx(want, rel=0.12)
+    assert got == pytest.approx(want, rel=0.10)
+
+
+@pytest.fixture(scope="module")
+def film(view):
+    from orrunrender.scene import Camera, Material, Scene
+    from orrunrender.slang import FilmRenderer
+    from orrunrender.volume import CLOUD_BOUNCES, pyro_volume
+
+    from orrunfx.render.orrun import volume_grids
+
+    done = {}
+
+    def draw(tau, sun):
+        if (tau, sun) not in done:
+            z = np.asarray(sun, float) / np.linalg.norm(sun)
+            q = np.array([1.0 + z[2], *np.cross([0.0, 0.0, 1.0], z)])
+            sc = Scene(camera=Camera(ref.EYE, (0.5, 1.0, 0.5), fov_deg=60.0, width=16, height=16), materials=[Material()],
+                       environment=(0.0, 0.0, 0.0), max_bounces=CLOUD_BOUNCES)
+            vol = look.sparse(ref.blob(tau), (0, 0, 0), ref.VS, (0, 0, 0))
+            sc.add_volume(pyro_volume(volume_grids(vol), 293.15, look="cloud"))
+            sc.add_lamp("sun", power=np.pi, rotation=tuple(q / np.linalg.norm(q)))  # a white card facing it: radiance 1
+            with FilmRenderer(sc, "vulkan") as r:
+                done[tau, sun] = np.asarray(r.render(512, seed=1))[..., 0]
+        return done[tau, sun]
+
+    return draw
+
+
+@pytest.mark.parametrize("tau", [20.0, 60.0])
+@pytest.mark.parametrize("sun", [FRONT, HEAD_ON, SIDE, BACK])
+def test_viewport_and_film_draw_a_sunlit_cloud_alike(view, film, tau, sun):
+    got = view(look.sparse(ref.blob(tau), (0, 0, 0), ref.VS, (0, 0, 0)), sun, np.pi, 0.0).mean()
+    assert got == pytest.approx(film(tau, sun).mean(), rel=0.10)
+
+
+def test_film_loses_no_light_in_a_thick_cloud(film):
+    """Against the numpy path tracer (384 samples a pixel, a minute's work: its answer is written down)."""
+    assert film(60.0, FRONT).mean() == pytest.approx(0.0968, rel=0.05)
+
+
+def test_the_sunlit_side_of_a_thick_cloud_is_nearly_white(view, film):
+    """At least 0.7 of a white card facing the sun, seen from the sun's side."""
+    vol = look.sparse(ref.blob(200.0), (0, 0, 0), ref.VS, (0, 0, 0))
+    for img in (view(vol, HEAD_ON, np.pi, 0.0), film(200.0, HEAD_ON)):
+        assert 0.7 < img[6:10, 6:10].mean() < 1.0

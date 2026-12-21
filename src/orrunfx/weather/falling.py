@@ -22,8 +22,8 @@ from dataclasses import dataclass
 import numpy as np
 
 REACH = {"rain": 4000.0, "snow": 1500.0}  # a drop is drawn this many of its sizes away (1 mm: 4 m)
-SIZES = {"rain": np.array([0.4, 0.7, 1.0, 1.4, 1.9, 2.6, 3.5, 5.0]),
-         "snow": np.array([0.8, 1.5, 2.5, 4.0, 6.0, 9.0, 14.0, 20.0, 30.0])}  # edges of the size classes [mm]
+SIZES = {"rain": np.array([0.4, 0.7, 1.0, 1.4, 1.9, 2.6, 3.5, 5.0, 8.0]),
+         "snow": np.array([0.8, 1.5, 2.5, 4.0, 6.0, 9.0, 14.0, 20.0, 30.0, 40.0])}  # edges of the size classes [mm]
 MAX_DROPS = 60_000
 LEAST = 1e-3  # mm/h: less than this is nothing falling
 BOX_DROPS = 40_000  # drops of a class in one box when it falls HEAVY

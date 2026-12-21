@@ -183,6 +183,7 @@ class Ground:
         self.pool = np.zeros(1)  # water per hollow [m x columns]
         self.snow = np.zeros_like(self.height)  # mm of water
         self.fell = np.zeros(2)  # kg/m^2 x columns of rain and of snow so far
+        self.kept_out = 0.0  # of that: hit the side of something that stands in the way of slanting rain or snow
         self.dried = 0.0
         self.ran_off = 0.0
         self.version = 0  # changes whenever snow or puddles do
@@ -232,7 +233,7 @@ class Ground:
 
     def budget(self) -> dict:
         """Totals [mm x columns]: what fell equals the rest."""
-        return {"fell": float(self.fell.sum()), "film": float(self.film.sum()), "puddles": float(self.pool.sum() * 1e3),
+        return {"fell": float(self.fell.sum()), "kept_out": self.kept_out, "film": float(self.film.sum()), "puddles": float(self.pool.sum() * 1e3),
                 "snow": float(self.snow.sum()), "dried": self.dried, "ran_off": self.ran_off}
 
     # -- step ------------------------------------------------------------------------------------------------------
@@ -266,9 +267,10 @@ class Ground:
         self.version += 1
 
     def _rain(self, mm: np.ndarray, lean) -> None:
-        mm = mm * self.shelter(lean)
+        got = mm * self.shelter(lean)
         self.fell[0] += mm.sum()
-        self._wet(mm)
+        self.kept_out += float(mm.sum() - got.sum())
+        self._wet(got)
 
     def _wet(self, mm: np.ndarray) -> None:
         self.film += mm
@@ -283,6 +285,8 @@ class Ground:
 
     def _snowfall(self, mm: np.ndarray, lean, wind: float) -> None:
         got = mm * self.shelter(lean)
+        self.fell[1] += mm.sum()
+        self.kept_out += float(mm.sum() - got.sum())
         if self.s.drift > 0.0 and wind > 3.0 and not self.flat:
             # wind keeps snow from settling where it blows hard and drops it where the ground shelters it
             from scipy.ndimage import gaussian_filter
@@ -295,7 +299,6 @@ class Ground:
             total = got.sum()
             got = got * k
             got *= total / max(got.sum(), 1e-30)
-        self.fell[1] += got.sum()
         self.snow += got
 
     def _slide(self, rounds: int) -> None:

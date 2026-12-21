@@ -76,8 +76,11 @@ def test_saturation_keeps_water_and_energy():
 def test_rising_bubble(moist):
     from orrunfx.weather.benchmark import run
 
-    r = run(moist, levels=32, dt=8.0)  # 312 m cells: the band is 20 % here, 15 % on the published 100 m grid
+    # 208 m cells: the band is 20 % here, 15 % on the published 100 m grid (gate_gpu.py)
+    r = run(moist, levels=48, dt=6.0)
     assert abs(r["w"] / r["paper"]["w"] - 1.0) < 0.20, r
+    if not moist:  # the paper has 2.07 K: the plan's recorded miss, which must not grow
+        assert 1.25 < r["theta"] < 2.07, r
     assert r["theta_min"] > -0.05
     assert r["water_drift"] < 1e-4
 
@@ -95,6 +98,15 @@ def test_constant_density_is_the_gas_solver():
     pl.add("gas_fill", g.threads, g.addr, p=(g["solid"],), s=(0.0,))
     pl.add("gas_kinds", g.threads, g.addr, p=(g["solid"], g["kind"]))
     pl.run()
+    w.put("tmp_a", np.where(x[:, 3] > 0, rng.normal(size=len(x)), 0.0))
+    out = []
+    for name, base in (("wx_apply", (w._base,)), ("pg_apply", ())):  # the matrix itself, bit by bit
+        pl = w.r.plan()
+        pl.add(name, g.threads, g.addr, p=(g["kind"], g["tmp_a"], g["tmp_b"], g["tmp_b"], *base))
+        pl.run()
+        out.append(g.values("tmp_b").copy())
+    assert np.abs(out[0]).max() > 1.0
+    np.testing.assert_array_equal(*out)
     w.pressure.operator = ("wx_apply", "wx_residual", (w._base,))
     w.pressure.solve(g["kind"], g["rhs"], g["pressure"])
     ours = g.values("pressure").copy()
@@ -155,6 +167,38 @@ def test_what_falls_lands_on_time_and_nothing_is_lost(celsius, speed, kind):
     assert abs(half * speed / 1000.0 - 1.0) < 0.12  # the layer's middle, 1000 m up
 
 
+@pytest.mark.slow
+@pytest.mark.parametrize("awake", [True, False])
+def test_vapour_cloud_rain_and_ground_add_up(awake):
+    """A moist bubble makes a cloud, the cloud rains, the rain lands: all the water is somewhere at the end."""
+    w = _solver(nx=128, nz=32, awake=awake, sounding=_still(300.0, qv=0.003), autoconversion=5e-3, cloud_limit=2e-4)
+    every = np.argwhere(np.ones(w.grid.tiles_shape, bool)).astype(np.int32)
+    if not awake:
+        own, w.wanted_tiles = w.wanted_tiles, lambda: every
+        w.update_tiles()
+    x = w.centres()
+    r = np.hypot(x[:, 0], x[:, 2] - 1000.0) / 800.0
+    w.put("qv", np.where(x[:, 3] > 0, 0.012 * np.cos(0.5 * np.pi * np.minimum(r, 1.0)) ** 2, 0.0))
+    if not awake:
+        w.wanted_tiles = own
+    start = sum(w.water().values())
+    cloud = 0.0
+    for _ in range(90):
+        w.step(10.0)
+        a = w.water()
+        cloud = max(cloud, a["qc"])
+    assert cloud > 0.0 and a["ground"] > 0.0
+    assert abs(sum(a.values()) / start - 1.0) < 1e-4
+    if not awake:
+        assert w.grid.n_active < len(every)
+
+
+@pytest.mark.parametrize("celsius, kind", [(2.0, 0), (0.0, 1)])
+def test_rain_above_two_degrees_and_snow_below_zero(celsius, kind):
+    share = float(S.rain_share(celsius + 273.15))
+    assert share == (1.0 if kind == 0 else 0.0)
+
+
 def test_rain_cools_the_dry_air_under_it():
     w = _solver(nx=32, nz=16, sounding=_still(295.0, qv=0.004))
     _layer(w, 1e-3)
@@ -185,7 +229,7 @@ def test_clouds_form_at_the_height_the_air_says():
     warm, moist = w.grid.values("theta")[low], w.grid.values("qv")[low]
     top = warm > np.quantile(warm, 0.5)
     lcl = snd.parcel(dz=10.0, warm=float(warm[top].mean()), moist=float(moist[top].mean()))["lcl"]
-    assert abs(base - lcl) <= max(1.5 * dx, 0.1 * lcl), (base, lcl)
+    assert abs(base - lcl) <= max(dx, 0.1 * lcl), (base, lcl)
     assert w.grid.values("w").max() < np.sqrt(2.0 * snd.parcel(warm=1.0)["cape_free"])
 
 
