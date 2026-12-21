@@ -95,6 +95,16 @@ Verify: a fresh subagent checks the diff against this file; its report goes in t
 
 Done: core (1-4, 6b), backend + selector + format 18 (7), gas drag and MPM surface forces as VBD takes them, A1 (1x
 -1.7%, 10x -2.5%, 100x -1.2% at the gate's 6.25 mm; -8.7% at 3.125 mm), A3 (momentum to a two-way box exact to
-float), A6, body contact (resting weight within 5%), side-by-side runner. Open: AVBD rigid bodies on cloth
-(hardware groups stay on VBD meanwhile), two-way splat into FLIP/gas grids, field parts read on the GPU (VBD's push
-is reused), A4 (needs the flesh solver), B1/B2 results.
+float), A6, body contact (resting weight within 5%), side-by-side runner. Rigid pieces on cloth (2, owner chose
+2026-12-21 05:40 UTC to build them into this PR): `solid/rigid.py`, one 6-dof block step per piece after each
+cloth substep (pins' AVBD stiffness and the cloth's contact as secant springs implicit, static colliders by
+penalty with lagged Coulomb friction), held points as hard pins re-aimed every substep, box/frame pieces as
+two-way shapes, modeled pieces as moving collider meshes; edge contact points against analytic colliders so
+a 4 mm buckle bar cannot slip between strap points 1 cm apart. Gates (`tests/solid/test_pieces.py`): free fall
+exact, fixed pieces hold, a weight hangs still on a strap, the ZOZO buckle gates (strap pulled straight and
+12 cm sideways through a fixed buckle stays threaded and lifts the weight; modeled ring hangs through its hole
+15.5 mm below the strap vs 14.5 +- 4). 4090 run 50735226161: drape 0 penetrations / 0 crossings (VBD 90
+crossings), layers 0/0 (VBD 45) at 1.03x VBD's frame time, tunic 0.62x VBD's frame time and 0 crossings (VBD
+75); ZOZO did not load (pythreejs missing: the runner now installs the zozo extra). Open: hardware moved by keys,
+two-way splat into FLIP/gas grids, field parts read on the GPU (VBD's push is reused), A4 (needs the flesh
+solver), B1 vs ZOZO, the tunic's body-penetration count (229 vs VBD 178: check the checker).

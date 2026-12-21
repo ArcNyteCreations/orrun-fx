@@ -34,6 +34,7 @@ FIELDS = (
     ("ee", "p"), ("bound_key", "p"), ("bound", "p"), ("grid_v", "p"), ("grid_imp", "p"), ("react_fx", "p"),
     ("cmesh_imp", "p"), ("stat", "p"), ("drag", "p"), ("nr", "p"), ("nz", "p"), ("np", "p"),
     ("nap", "p"), ("ndx", "p"), ("minv", "p"), ("partial", "p"), ("scal", "p"), ("nx0", "p"), ("tri_h", "p"),
+    ("react_v", "p"),
     ("n", "i"), ("n_tri", "i"), ("n_edge", "i"), ("n_shape", "i"), ("n_cmesh", "i"), ("self_contact", "i"),
     ("gdx", "i"), ("gdy", "i"), ("gdz", "i"), ("pad0", "i"),
     ("gx", "f"), ("gy", "f"), ("gz", "f"), ("h", "f"), ("ox", "f"), ("oy", "f"), ("oz", "f"), ("grid_dx", "f"),
@@ -163,6 +164,7 @@ class SolidCore:
         self._buf("scal", np.zeros(16), np.float32)
         self._buf("nx0", np.zeros((n, 3)), np.float32)
         self._buf("tri_h", np.zeros(21 * max(len(m.tri), 1)), np.float32)
+        self._buf("react_v", np.zeros(4 * max(n, 1)), np.float32)
         self._buf("drag", m.drag if m.drag is not None else np.zeros(n), np.float32)
         self._buf("sub", np.zeros(4 * 64), np.float32)
         self._buf("grid_v", np.zeros(3), np.float32)
@@ -425,6 +427,14 @@ class SolidCore:
         collider since the last call; resets."""
         k = len(self.shapes)
         return self._take("react_fx", 6 * k, FX_SCALE).reshape(k, 6) if k else np.zeros((0, 6))
+
+    def vertex_shape_impulses(self) -> tuple[np.ndarray, np.ndarray]:
+        """Per vertex: the impulse it gave two-way shapes since the last call (n, 3) and which shape (n,; -1 none,
+        the last one it touched); resets."""
+        n = self.m.n
+        raw = self.b["react_v"].to_numpy().view(np.float32)[: 4 * n].reshape(n, 4).copy()
+        self.b["react_v"].copy_from_numpy(np.zeros(4 * max(n, 1), np.float32))
+        return raw[:, :3].astype(np.float64), raw[:, 3].astype(np.int64) - 1
 
     def body_impulses(self) -> np.ndarray:
         """(collider mesh points, 3): impulse the solid gave each body vertex since the last call; resets."""

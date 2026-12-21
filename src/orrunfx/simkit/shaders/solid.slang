@@ -93,6 +93,7 @@ struct Solid
     float* scal;       // 16: rz, alpha, beta, pAp, stop, rz at start, last rz, E0, E, accepted, ...
     float* nx0;        // positions before the Newton step (line search)
     float* tri_h;      // 21 per triangle: the membrane's Hessian in F (6x6 upper, PSD-projected), per Newton step
+    float* react_v;    // 4 per vertex: impulse it gave two-way shapes since the host last cleared it, shape + 1
     int n;             // vertices
     int n_tri;
     int n_edge;
@@ -508,21 +509,85 @@ float3 shape_vel(float* sh, float3 p)
     return float3(sh[11], sh[12], sh[13]) + cross(float3(sh[14], sh[15], sh[16]), p - c);
 }
 
+// A cloth vertex against one analytic collider: its own contact, plus its share of contact points along its edges
+// (at 1/4, 1/2, 3/4). Vertex-only contact lets a thin bar (a buckle's, a few mm) slip between vertices a
+// centimetre apart; the edge points catch it. Each endpoint takes its barycentric share of an edge point's force.
+// An edge point counts only by how much deeper it is than both ends (weight ramping to 1 over half the contact
+// radius, held fixed within the step like IPC's lagged friction): on flat contact the vertices already carry it,
+// and counting it again would multiply the contact's stiffness several times over.
+static const int EDGE_SAMPLES = 3;
+float edge_t(int i) { return 0.25 * float(i + 1); }
+float edge_weight(float dp, float dv, float du, float r) { return clamp((min(dv, du) - dp) / (0.5 * r), 0.0, 1.0); }
+
+void shape_contact(Solid* s, int v, float3 x, float3 dx, float* sh, inout float3 f, inout float3x3 H)
+{
+    float r = s.radius;
+    float mu = sh[17] >= 0.0 ? sh[17] : s.mu;
+    float3 n;
+    float d = shape_sdf(sh, x, n);
+    if (d < r) contact_term(s, d, n, 1.0, dx - shape_vel(sh, x) * pc.h, r, mu, f, H);
+    if (int(sh[0]) == S_PLANE) return;  // a plane never reaches between two vertices that are both clear of it
+    for (int j = s.vedge_ptr[v]; j < s.vedge_ptr[v + 1]; j++)
+    {
+        int e = s.vedge[j];
+        int u = s.edge[2 * e] == v ? s.edge[2 * e + 1] : s.edge[2 * e];
+        float3 xu = ld(s.x, u), dxu = xu - ld(s.xs, u);
+        float3 nu;
+        float dus = shape_sdf(sh, xu, nu);
+        for (int i = 0; i < EDGE_SAMPLES; i++)
+        {
+            float t = edge_t(i);
+            float3 p = (1.0 - t) * x + t * xu;
+            float dp = shape_sdf(sh, p, n);
+            if (dp >= r) continue;
+            float w = edge_weight(dp, d, dus, r);
+            if (w <= 0.0) continue;
+            float3 df = float3(0.0);
+            float3x3 dH = eye3(0.0);
+            float3 du = (1.0 - t) * dx + t * dxu - shape_vel(sh, p) * pc.h;
+            contact_term(s, dp, n, 1.0 - t, du, r, mu, df, dH);
+            f += w * df;
+            H = H + w * dH;
+        }
+    }
+}
+
+// the same contact's energy, each edge point counted once (by the edge's lower vertex)
+float shape_contact_energy(Solid* s, int v, float3 x, float3 dx, float* sh, float h)
+{
+    float r = s.radius;
+    float mu = sh[17] >= 0.0 ? sh[17] : s.mu;
+    float3 n;
+    float e = 0.0;
+    float d = shape_sdf(sh, x, n);
+    if (d < r) e += pair_energy(s, d, n, dx - shape_vel(sh, x) * h, r, mu);
+    if (int(sh[0]) == S_PLANE) return e;
+    for (int j = s.vedge_ptr[v]; j < s.vedge_ptr[v + 1]; j++)
+    {
+        int ed = s.vedge[j];
+        int u = s.edge[2 * ed] == v ? s.edge[2 * ed + 1] : s.edge[2 * ed];
+        if (u < v) continue;
+        float3 xu = ld(s.x, u), dxu = xu - ld(s.xs, u);
+        float3 nu;
+        float dus = shape_sdf(sh, xu, nu);
+        for (int i = 0; i < EDGE_SAMPLES; i++)
+        {
+            float t = edge_t(i);
+            float3 p = (1.0 - t) * x + t * xu;
+            float dp = shape_sdf(sh, p, n);
+            if (dp < r)
+                e += edge_weight(dp, d, dus, r) * pair_energy(s, dp, n, (1.0 - t) * dx + t * dxu - shape_vel(sh, p) * h, r, mu);
+        }
+    }
+    return e;
+}
+
 void colliders(Solid* s, int v, float3 x, inout float3 f, inout float3x3 H)
 {
     float r = s.radius;
     float3 dx = x - ld(s.xs, v);
     for (int k = 0; k < s.n_shape; k++)
-    {
-        float* sh = s.shape + SHAPE * k;
-        float3 n;
-        float d = shape_sdf(sh, x, n);
-        if (d < r)
-        {
-            float3 du = dx - shape_vel(sh, x) * pc.h;
-            contact_term(s, d, n, 1.0, du, r, sh[17] >= 0.0 ? sh[17] : s.mu, f, H);
-        }
-    }
+        shape_contact(s, v, x, dx, s.shape + SHAPE * k, f, H);
     if (s.n_cmesh > 0)
     {
         MeshPointHit hit = mesh_query_point_sign_normal(*s.cmesh, x, r + s.query);
@@ -1038,13 +1103,9 @@ void sd_react(uint3 tid: SV_DispatchThreadID)
     float tot = 0.0;
     for (int k = 0; k < s.n_shape; k++)
     {
-        float* sh = s.shape + SHAPE * k;
-        float3 n;
-        float d = shape_sdf(sh, x, n);
-        if (d >= s.radius) continue;
         float3 f = float3(0.0);
         float3x3 H = eye3(0.0);
-        contact_term(s, d, n, 1.0, dx - shape_vel(sh, x) * pc.h, s.radius, sh[17] >= 0.0 ? sh[17] : s.mu, f, H);
+        shape_contact(s, v, x, dx, s.shape + SHAPE * k, f, H);
         tot += length(f);
     }
     float3 fm = float3(0.0);
@@ -1093,12 +1154,10 @@ void sd_react(uint3 tid: SV_DispatchThreadID)
     {
         float* sh = s.shape + SHAPE * k;
         if (sh[18] < 0.0) continue;  // not a body of another solver: nothing to give back to
-        float3 n;
-        float d = shape_sdf(sh, x, n);
-        if (d >= s.radius) continue;
         float3 f = float3(0.0);
         float3x3 H = eye3(0.0);
-        contact_term(s, d, n, 1.0, dx - shape_vel(sh, x) * pc.h, s.radius, sh[17] >= 0.0 ? sh[17] : s.mu, f, H);
+        shape_contact(s, v, x, dx, sh, f, H);
+        if (length(f) <= 0.0) continue;
         f = react_cap(s, feff * (length(f) / tot));
         float3 c = float3(sh[1], sh[2], sh[3]);
         float3 tq = cross(x - c, -f);
@@ -1109,6 +1168,12 @@ void sd_react(uint3 tid: SV_DispatchThreadID)
         atomic_add_fixed(a + 3, tq.x * pc.h, s.fx_scale);
         atomic_add_fixed(a + 4, tq.y * pc.h, s.fx_scale);
         atomic_add_fixed(a + 5, tq.z * pc.h, s.fx_scale);
+        // per vertex too (this thread owns v): where the push acts, so a light piece's solve can hold it implicitly
+        float* rv = s.react_v + 4 * v;
+        rv[0] -= f.x * pc.h;
+        rv[1] -= f.y * pc.h;
+        rv[2] -= f.z * pc.h;
+        rv[3] = float(k + 1);
     }
     if (hit.hit)  // the body under the cloth: what the cloth pressed on it, onto the triangle's corners
     {
@@ -1676,12 +1741,7 @@ float vertex_energy(Solid* s, int v, float* X)
         }
         float3 dx = x - ld(s.xs, v);
         for (int k = 0; k < s.n_shape; k++)
-        {
-            float* sh = s.shape + SHAPE * k;
-            float3 n;
-            float d = shape_sdf(sh, x, n);
-            if (d < s.radius) e += pair_energy(s, d, n, dx - shape_vel(sh, x) * h, s.radius, sh[17] >= 0.0 ? sh[17] : s.mu);
-        }
+            e += shape_contact_energy(s, v, x, dx, s.shape + SHAPE * k, h);
         if (s.n_cmesh > 0)
         {
             MeshPointHit hit = mesh_query_point_sign_normal(*s.cmesh, x, s.radius + s.query);

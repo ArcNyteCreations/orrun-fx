@@ -309,8 +309,9 @@ def from_newton(nm, bend_scale: float | None = None):
     particles, triangles (Newton's rest poses and Lame values), bending edges, springs and pinned particles, and its
     colliders: boxes, spheres, capsules and planes as analytic shapes (``shape_body`` says which body moves each),
     triangle meshes merged into one collider mesh. Returns (model, colliders) with colliders a dict:
-    ``shape_ids`` (Newton shape per analytic shape), ``mesh_points``/``mesh_tris`` (merged meshes, world space,
-    or None) and ``skipped`` (Newton shapes the unified solver does not take yet, by type name)."""
+    ``shape_ids`` (Newton shape per analytic shape), ``mesh_points``/``mesh_tris`` (merged static meshes, world
+    space, or None), ``body_meshes`` (Newton shape, body, points in the body's frame, outward triangles: meshes
+    that move with a body, such as modeled hardware) and ``skipped`` (Newton shapes the unified solver does not take yet, by type name)."""
     import newton
 
     def host(a):
@@ -355,7 +356,7 @@ def from_newton(nm, bend_scale: float | None = None):
         m.radius = float(np.max(host(nm.particle_radius)))
     # colliders
     shapes, shape_ids, skipped = [], [], []
-    pts, tris = [], []
+    pts, tris, body_meshes = [], [], []
     body_q = host(nm.body_q).reshape(-1, 7) if nm.body_count else np.zeros((0, 7))
     st = host(nm.shape_type) if nm.shape_count else np.zeros(0, np.int32)
     sb = host(nm.shape_body) if nm.shape_count else np.zeros(0, np.int32)
@@ -375,6 +376,13 @@ def from_newton(nm, bend_scale: float | None = None):
             shapes.append(shape_record(S_CAPSULE, p, q, (ss[i][0], ss[i][1], 0), mu=mu))
         elif kind == int(G.PLANE):
             shapes.append(shape_record(S_PLANE, p, q, mu=mu))
+        elif kind == int(G.MESH) and sb[i] >= 0:  # a modeled piece riding on a body: moved with it every substep
+            src = nm.shape_source[i]
+            v = np.asarray(src.vertices, np.float64).reshape(-1, 3) * ss[i]
+            lp, lq = np.asarray(sx[i][:3], np.float64), np.asarray(sx[i][3:], np.float64)
+            local = v @ quat_matrix(lq).T + lp  # in the body's frame
+            body_meshes.append((i, int(sb[i]), local, outward(local, np.asarray(src.indices, np.int64).reshape(-1, 3))))
+            continue
         elif kind == int(G.MESH) and sb[i] < 0:
             src = nm.shape_source[i]
             v = np.asarray(src.vertices, np.float64).reshape(-1, 3) * ss[i]
@@ -390,7 +398,7 @@ def from_newton(nm, bend_scale: float | None = None):
         m.shapes = np.stack(shapes).astype(np.float32)
     cols = {"shape_ids": shape_ids, "skipped": skipped,
             "mesh_points": np.concatenate(pts).astype(np.float32) if pts else None,
-            "mesh_tris": np.concatenate(tris).astype(np.int32) if tris else None}
+            "mesh_tris": np.concatenate(tris).astype(np.int32) if tris else None, "body_meshes": body_meshes}
     return m, cols
 
 

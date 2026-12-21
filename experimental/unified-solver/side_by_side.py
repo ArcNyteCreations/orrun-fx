@@ -155,6 +155,13 @@ def main() -> int:
     OUT.mkdir(exist_ok=True)
     if not cloth_zozo.available()[0]:  # the runner has none set up: install our release next to the checkout
         try:
+            import subprocess
+            import tomllib
+
+            # ZOZO's own Python needs (pyproject extra "zozo"), as the ZOZO CI jobs install them
+            extra = tomllib.loads((Path(__file__).parents[2] / "pyproject.toml").read_text())["project"][
+                "optional-dependencies"]["zozo"]
+            subprocess.run([sys.executable, "-m", "pip", "install", "-q", *extra], check=False)
             root = cloth_zozo.install(str(Path("zozo-install").resolve()))
             os.environ["ORRUNFX_ZOZO_ROOT"] = root
             import importlib

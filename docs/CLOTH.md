@@ -29,9 +29,12 @@ a moving cloth mesh as a collider yet is listed under `stats()["cloth"]["handove
 `cloth/groups.py` (plan), `solvers/cloth_groups.py` (several solvers behind the name `cloth`).
 
 **Unified (format 18).** In files of format 18 and newer (`settings.cloth_unified`) the groups `auto` gave the Fast tier
-go to the unified solver instead, when it takes everything in the group (`cloth_unified.scene_refusal`: not yet rigid
-hardware on cloth, attachments to moving bodies, drags and releases, springy attachments, cloth resting on hair; those
-groups stay on VBD and say why). Hero groups stay on ZOZO until the unified solver is trusted (`groups.UNIFIED_HERO`,
+go to the unified solver instead, when it takes everything in the group (`cloth_unified.scene_refusal`: not yet
+hardware moved by keys, drags and releases, springy attachments, cloth resting on hair; those groups stay on VBD
+and say why). Rigid hardware rides on it (`solid/rigid.py`): each substep the cloth is solved with its attached
+points held where the pieces are going, then each piece takes one implicit block step against the pins' and the
+contact's stiffness, so a 20 g buckle on stiff webbing stays stable; strap points on a buckle bar also check points
+along their edges, so a 4 mm bar cannot slip between points a centimetre apart. Hero groups stay on ZOZO until the unified solver is trusted (`groups.UNIFIED_HERO`,
 after two green nightlies of the side-by-side runner, `experimental/unified-solver/side_by_side.py`). It builds the
 scene exactly as VBD does (the same Newton model, read as plain arrays), so straps, seams, sewing, attachments to the
 world, static and animated colliders and field parts behave the same; a rigid body that lands on cloth gets back the

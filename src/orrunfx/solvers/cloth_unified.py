@@ -61,11 +61,14 @@ def available() -> tuple[bool, str]:
 def scene_refusal(scene: Scene, solver: str = "cloth") -> str | None:
     """Why this solver can't run the scene's cloth (None = it can)."""
     for h in scene.hardware:
-        if h.solver == solver:
-            return f"hardware {h.name!r} (rigid pieces on cloth come with the unified rigid bodies)"
+        if h.solver == solver and h.keys:
+            return f"hardware {h.name!r} moved by keys (a fixed piece on a path comes later)"
+    pieces = {h.name for h in scene.hardware if h.solver == solver}
+    movers = {b.name for b in scene.animated_boxes} | {b.name for b in getattr(scene, "rigid_bodies", [])}
     for a in scene.attachments:
-        if a.target not in ("world",) and not any(m.name == a.target for m in scene.mesh_colliders):
-            return f"attachment of {a.object} to {a.target!r} (attachments to moving bodies need the rigid bodies)"
+        if a.target != "world" and a.target not in pieces and a.target not in movers and not any(
+                m.name == a.target for m in scene.mesh_colliders):
+            return f"attachment of {a.object} to {a.target!r} (only world, colliders, hardware and moving boxes)"
         if a.path is not None or a.release is not None:
             return f"timed attachment on {a.object} (drags and releases come later)"
         if a.stiffness is not None:
@@ -88,6 +91,11 @@ class UnifiedClothSolver(ClothSolver):
         self.cg_iterations = cg_iterations
         self.unified_self_contact = self_contact
         self.core = None
+        self.rigid = None
+        self._held: list = []
+        self._piece_meshes: dict = {}
+        self._piece_index: dict = {}
+        self._shape_imp_left = None
 
     def build(self, scene: Scene, device: str) -> None:
         why = scene_refusal(scene, self.name)
@@ -115,6 +123,7 @@ class UnifiedClothSolver(ClothSolver):
         self._mirror_shape = [k for k, b in enumerate(self._shape_body) if b in mirror_bodies]
         for k in self._mirror_shape:  # two way: their reactions go back to the rigid solver
             m.shapes[k, 18] = float(k)
+        self._setup_pieces(m, cols)
         self.core = SolidCore(m)
         self.core.mode = "newton"
         self.core.newton_steps = self.newton_steps
@@ -123,8 +132,73 @@ class UnifiedClothSolver(ClothSolver):
         self._bodies: dict[str, tuple] = {}  # name -> (first point in the collider mesh, count, triangles)
         self._body_dt: dict[str, float] = {}
         self._imp_acc = None
+        for name, (body, local, tris) in self._piece_meshes.items():
+            x = self._piece_points(body, local)
+            self._bodies[name] = (self._mesh_start(), len(x), tris.astype(np.int32), x, np.zeros_like(x))
         self._push_mesh(rebuild=True)
         self._spring_seen = None
+        self._shape_imp_left = None
+
+    # -- rigid pieces (hardware) and points held by moving bodies (solid/rigid.py) -------------------------------
+    def _setup_pieces(self, m, cols) -> None:
+        from ..solid.model import S_PLANE
+        from ..solid.rigid import Body, RigidSet, box_samples
+
+        bq = self.model.body_q.numpy().reshape(-1, 7) if self.model.body_count else np.zeros((0, 7))
+        bqd = self.model.body_qd.numpy().reshape(-1, 6) if self.model.body_count else np.zeros((0, 6))
+        piece_ids = [self.body_of[h.name] for h in self.hardware]
+        self._piece_index = {b: k for k, b in enumerate(piece_ids)}
+        mass = self.model.body_mass.numpy() if self.model.body_count else np.zeros(0)
+        inertia = self.model.body_inertia.numpy().reshape(-1, 3, 3) if self.model.body_count else np.zeros((0, 3, 3))
+        com = self.model.body_com.numpy().reshape(-1, 3) if self.model.body_count else np.zeros((0, 3))
+        sx = self.model.shape_transform.numpy().reshape(-1, 7) if self.model.shape_count else np.zeros((0, 7))
+        ss = self.model.shape_scale.numpy().reshape(-1, 3) if self.model.shape_count else np.zeros((0, 3))
+        bodies = []
+        for h, b in zip(self.hardware, piece_ids, strict=True):
+            samples = []
+            for k, i in enumerate(self._shape_ids):
+                if self._shape_body[k] == b:
+                    samples.append(box_samples(sx[i][:3], ss[i], sx[i][3:]))
+                    m.shapes[k, 18] = float(k)  # two way: the cloth's push comes back to the piece
+            meshes = [bm for bm in cols["body_meshes"] if bm[1] == b]
+            for _, _, local, _ in meshes:
+                step = max(1, len(local) // 96)
+                samples.append(local[::step])
+            bodies.append(Body(b, bq[b, :3].astype(float), bq[b, 3:].astype(float), bqd[b, :3].astype(float),
+                               bqd[b, 3:].astype(float), float(mass[b]), inertia[b].astype(float), com[b].astype(float),
+                               bool(h.fixed), np.concatenate(samples) if samples else np.zeros((0, 3))))
+        skipped = [bm for bm in cols["body_meshes"] if bm[1] not in self._piece_index]
+        if skipped:
+            raise ValueError("the unified cloth solver takes meshes on bodies only as hardware")
+        self._piece_meshes = {f"__piece_{b}_{i}": (b, local, tris) for i, b, local, tris in cols["body_meshes"]}
+        statics = [m.shapes[k] for k in range(len(self._shape_ids)) if self._shape_body[k] < 0]
+        statics = [r for r in statics if int(r[0]) in (S_PLANE, 1, 2, 3)]
+        self.rigid = RigidSet(bodies, self.gravity, np.stack(statics) if statics else np.zeros((0, 24))) if bodies else None
+        if self.rigid is not None:
+            self.rigid.contact_radius = max(float(m.radius), 1e-4)
+        # cloth points held by a body (hardware or a moving collider): hard pins re-aimed every substep
+        self._held = []  # (pin, particle, body, body-frame point)
+        for i, b, local in self.attachment_records:
+            if b == self.body_of.get("__world__"):
+                continue
+            self._held.append((m.add_pin(i), i, b, np.asarray(local, float)))
+
+    def _mesh_start(self) -> int:
+        pts0 = self._static_mesh[0]
+        return (0 if pts0 is None else len(pts0)) + sum(b[1] for b in self._bodies.values())
+
+    def _piece_points(self, body: int, local: np.ndarray, pose=None) -> np.ndarray:
+        from ..solid.model import quat_matrix
+
+        if pose is None:
+            pose = self.state_0.body_q.numpy().reshape(-1, 7)[body]
+        return (local @ quat_matrix(pose[3:]).T + pose[:3]).astype(np.float32)
+
+    def _collect_body_impulses(self) -> None:
+        got = self.core.body_impulses()
+        if self._imp_acc is None or len(self._imp_acc) != len(got):
+            self._imp_acc = np.zeros_like(got)
+        self._imp_acc += got
 
     # -- bodies under the cloth (coupling/body.py) -----------------------------------------------------------------
     def _push_mesh(self, rebuild: bool, surf=None) -> None:
@@ -148,8 +222,7 @@ class UnifiedClothSolver(ClothSolver):
         v = np.ascontiguousarray(surf.v, np.float32).reshape(-1, 3)
         new = surf.name not in self._bodies
         if new:
-            pts0 = self._static_mesh[0]
-            start = (0 if pts0 is None else len(pts0)) + sum(b[1] for b in self._bodies.values())
+            start = self._mesh_start()
             from ..solid.model import outward
 
             tris = outward(x, np.asarray(surf.triangles, np.int64).reshape(-1, 3)).astype(np.int32)
@@ -167,20 +240,27 @@ class UnifiedClothSolver(ClothSolver):
         from ..coupling.body import contact_from_impulses
 
         start, cnt, tris, x, _ = self._bodies[name]
-        got = self.core.body_impulses()
-        if self._imp_acc is None or len(self._imp_acc) != len(got):
-            self._imp_acc = np.zeros_like(got)
-        self._imp_acc += got
+        self._collect_body_impulses()
         imp = self._imp_acc[start:start + cnt].copy()
         self._imp_acc[start:start + cnt] = 0.0
         dt, self._body_dt[name] = self._body_dt.get(name, 0.0), 0.0
         return contact_from_impulses(name, imp, dt, x, tris)
 
     def snapshot(self):
-        return (self.core.positions(), self.core.velocities(), self.core.read("vprev"), self.time, self._tau)
+        pieces = None
+        if self.rigid is not None:
+            pieces = [(b.x.copy(), b.q.copy(), b.v.copy(), b.w.copy()) for b in self.rigid.bodies]
+        bodies = (self.state_0.body_q.numpy().copy(), self.state_0.body_qd.numpy().copy()) if self.model.body_count else None
+        return (self.core.positions(), self.core.velocities(), self.core.read("vprev"), self.time, self._tau, pieces, bodies)
 
     def restore(self, snap) -> None:
-        x, v, vp, self.time, self._tau = snap
+        x, v, vp, self.time, self._tau, pieces, bodies = snap
+        if pieces is not None:
+            for b, (bx, q, bv, w) in zip(self.rigid.bodies, pieces, strict=True):
+                b.x, b.q, b.v, b.w = bx.copy(), q.copy(), bv.copy(), w.copy()
+        if bodies is not None:
+            self.state_0.body_q.assign(bodies[0])
+            self.state_0.body_qd.assign(bodies[1])
         self.core.write_state(x, v)
         self.core.b["vprev"].copy_from_numpy(np.ascontiguousarray(vp, np.float32).ravel())
         self.core._fresh = False
@@ -189,6 +269,12 @@ class UnifiedClothSolver(ClothSolver):
 
     def reset(self) -> None:
         super().reset()
+        if self.rigid is not None:
+            bq = self.state_0.body_q.numpy().reshape(-1, 7)
+            bqd = self.state_0.body_qd.numpy().reshape(-1, 6)
+            for b in self.rigid.bodies:
+                b.x, b.q = bq[b.index, :3].astype(float), bq[b.index, 3:].astype(float)
+                b.v, b.w = bqd[b.index, :3].astype(float), bqd[b.index, 3:].astype(float)
         if self.core is not None:
             q = self.state_0.particle_q.numpy()
             self.core.write_state(q, np.zeros_like(q))
@@ -202,13 +288,16 @@ class UnifiedClothSolver(ClothSolver):
         bq = self.state_0.body_q.numpy().reshape(-1, 7)
         bqd = self.state_0.body_qd.numpy().reshape(-1, 6)
         sx = self.model.shape_transform.numpy().reshape(-1, 7)
+        com = self.model.body_com.numpy().reshape(-1, 3)
         s = self.core.shapes.copy()
         for k, (i, b) in enumerate(zip(self._shape_ids, self._shape_body, strict=True)):
             if b < 0:
                 continue
             p, q = world_pose(sx[i], bq[b])
             s[k, 1:4], s[k, 4:8] = p, q
-            s[k, 11:14], s[k, 14:17] = bqd[b, :3], bqd[b, 3:]  # Newton's body_qd: linear, then angular
+            # Newton's body_qd: the centre of mass's velocity, then angular; the shape's centre moves with both
+            c = world_pose(np.array([*com[b], 0, 0, 0, 1.0]), bq[b])[0]
+            s[k, 11:14], s[k, 14:17] = bqd[b, :3] + np.cross(bqd[b, 3:], p - c), bqd[b, 3:]
         self.core.set_shapes(s)
 
     def graph_safe(self) -> bool:
@@ -232,8 +321,20 @@ class UnifiedClothSolver(ClothSolver):
             if self._spring_seen is None or not np.array_equal(rest, self._spring_seen):
                 self.core.set_spring_rest(rest)
                 self._spring_seen = rest.copy()
-        self.time += dt * n
-        self._tau += dt * n
+        f = self._forces()
+        self.core.set_external_forces(f)
+        if self.rigid is not None or self._held:
+            for _ in range(n):
+                self._substep_with_pieces(dt)
+        else:
+            self.time += dt * n
+            self._tau += dt * n
+            self._drive()
+            self._update_shapes(dt)
+            self.core.step(dt * n, n)
+            self._after(dt, n)
+
+    def _drive(self) -> None:
         if self._all_mirrors.shape[0]:
             import warp as wp
 
@@ -242,7 +343,8 @@ class UnifiedClothSolver(ClothSolver):
             wp.launch(_drive_mirrors, self._all_mirrors.shape[0],
                       [self._all_mirrors, self._tau, self._base_q, self._base_qd, self.state_0.body_q, self.state_0.body_qd],
                       device="cpu")  # fmt: skip
-        self._update_shapes(dt)
+
+    def _forces(self) -> np.ndarray:
         f = np.zeros((self.core.m.n, 3), np.float32)
         sf = getattr(self, "_surface_forces", {})
         if sf and getattr(self, "_surface_ids", None) is not None:
@@ -260,17 +362,111 @@ class UnifiedClothSolver(ClothSolver):
             out = wp.zeros(self.core.m.n, dtype=wp.vec3, device=dev)
             wp.launch(_gas_sampler(), self.core.m.n, [field.view, field.u, field.v, field.w, pts, out], device=dev)
             f += self.core.m.drag[:, None] * out.numpy()
-        self.core.set_external_forces(f)
-        self.core.step(dt * n, n)
+        return f
+
+    def _substep_with_pieces(self, h: float) -> None:
+        """One substep with rigid pieces and held points: aim the pins where the bodies are going, solve the cloth,
+        then step the pieces against what the cloth did (solid/rigid.py)."""
+        from ..solid.model import quat_matrix
+
+        self.time += h
+        self._tau += h
+        self._drive()
+        rs = self.rigid
+        bq = self.state_0.body_q.numpy().reshape(-1, 7)
+        bqd = self.state_0.body_qd.numpy().reshape(-1, 6)
+        if rs is not None:
+            rs.predict(h)
+            for b in rs.bodies:  # the cloth sees the pieces where they are predicted to be, moving as they move
+                bq[b.index, :3], bq[b.index, 3:] = b.xp, b.qp
+                bqd[b.index, :3], bqd[b.index, 3:] = b.v + (0 if b.kinematic else h) * rs.gravity, b.w
+            self.state_0.body_q.assign(bq)
+            self.state_0.body_qd.assign(bqd)
+        self._update_shapes(h)
+        if self._held:
+            targets = self.core.pin_p[:, :3].copy()
+            for q, _i, b, local in self._held:
+                targets[q] = bq[b, :3] + quat_matrix(bq[b, 3:]) @ local
+            self.core.set_pin_targets(targets)
+        if self._piece_meshes:
+            for name, (b, local, _t) in self._piece_meshes.items():
+                x = self._piece_points(b, local, bq[b])
+                k = self._piece_index[b]
+                body = rs.bodies[k]
+                c = body.xp + quat_matrix(body.qp) @ body.com
+                v = (bqd[b, :3] + np.cross(bqd[b, 3:], x - c)).astype(np.float32)
+                start, cnt, tris, _, _ = self._bodies[name]
+                self._bodies[name] = (start, cnt, tris, x, v)
+            self._push_mesh(rebuild=False)
+        self.core.step(h, 1)
+        if rs is not None:
+            loads = self._piece_loads(h, bq)
+            pins = []
+            if self._held:
+                x = self.core.positions()
+                pd = self.core.b["pin_d"].to_numpy().view(np.float32).reshape(-1, 4)
+                for q, i, b, local in self._held:
+                    k = self._piece_index.get(b)
+                    if k is not None:
+                        pins.append((k, local, x[i].astype(float), float(pd[q, 3]), pd[q, :3].astype(float)))
+            rs.solve(h, pins, loads)
+            for b in rs.bodies:
+                bq[b.index, :3], bq[b.index, 3:] = b.x, b.q
+                bqd[b.index, :3], bqd[b.index, 3:] = b.v, b.w
+            self.state_0.body_q.assign(bq)
+            self.state_0.body_qd.assign(bqd)
+        self._after(h, 1)
+
+    def _piece_loads(self, h: float, bq: np.ndarray) -> dict[int, tuple[np.ndarray, np.ndarray]]:
+        """What the cloth's contact gave each piece over the substep: force and torque about its centre of mass."""
+        from ..solid.model import quat_matrix
+
+        loads: dict[int, list] = {}
+        rs = self.rigid
+        centre = {k: b.xp + quat_matrix(b.qp) @ b.com for k, b in enumerate(rs.bodies)}
+        imp = self.core.shape_impulses() if len(self._shape_ids) else np.zeros((0, 6))
+        self._shape_imp_left = imp  # mirror reactions still read it in _after
+
+        def add(k, F, T, pts, fs):
+            acc = loads.setdefault(k, [np.zeros(3), np.zeros(3), [], []])
+            acc[0] += F
+            acc[1] += T
+            acc[2].append(pts)
+            acc[3].append(fs)
+
+        vimp, vshape = self.core.vertex_shape_impulses() if len(imp) else (None, None)
+        x = self.core.positions().astype(float) if len(imp) else None
+        for k_shape, b in enumerate(self._shape_body):
+            k = self._piece_index.get(int(b))
+            if k is None or not len(imp):
+                continue
+            F = imp[k_shape, :3] / h
+            p = self.core.shapes[k_shape, 1:4].astype(float)
+            on = vshape == k_shape  # where the cloth pushes: the stiffness acts at those points
+            add(k, F, imp[k_shape, 3:] / h + np.cross(p - centre[k], F), x[on], vimp[on] / h)
+        if self._piece_meshes:
+            self._collect_body_impulses()
+            for name, (b, _local, _t) in self._piece_meshes.items():
+                k = self._piece_index[b]
+                start, cnt, _tris, x, _v = self._bodies[name]
+                F = self._imp_acc[start:start + cnt].copy() / h
+                self._imp_acc[start:start + cnt] = 0.0
+                hit = np.abs(F).sum(1) > 0
+                add(k, F.sum(0), np.cross(x - centre[k], F).sum(0), x[hit].astype(float), F[hit])
+        return {k: (v[0], v[1], np.concatenate(v[2]), np.concatenate(v[3])) for k, v in loads.items()}
+
+    def _after(self, dt: float, n: int) -> None:
+        """Write the cloth back into the Newton state, push it out of field parts, hand reactions to the rigid solver."""
         for b in self._bodies:
             self._body_dt[b] = self._body_dt.get(b, 0.0) + dt * n
-        x, v = self.core.positions(), self.core.velocities()
-        if self._sewing:
-            v = v * np.float32(np.exp(-self.SEW_DAMPING_RATE * dt * n))
-            self.core.write_state(None, v)
-        self.state_0.particle_q.assign(x)
-        self.state_0.particle_qd.assign(v)
-        if self._fields:
+        if self.model.particle_count:
+            x, v = self.core.positions(), self.core.velocities()
+            if self._sewing:
+                v = v * np.float32(np.exp(-self.SEW_DAMPING_RATE * dt * n))
+                self.core.write_state(None, v)
+            self.state_0.particle_q.assign(x)
+            self.state_0.particle_qd.assign(v)
+        if self._fields and self.model.particle_count:
             import warp as wp
 
             from ..coupling.field_sdf import k_field_push_free, push_args
@@ -281,7 +477,8 @@ class UnifiedClothSolver(ClothSolver):
                            self.model.particle_radius, fc.thickness, fc.friction, *push_args(fc)], device="cpu")
             self.core.write_state(self.state_0.particle_q.numpy(), self.state_0.particle_qd.numpy())
         if self._mirror_shape:
-            imp = self.core.shape_impulses()
+            imp = self._shape_imp_left if self._shape_imp_left is not None else self.core.shape_impulses()
+            self._shape_imp_left = None
             af, at = self._acc_f.numpy(), self._acc_t.numpy()
             for k in self._mirror_shape:
                 b = int(self._shape_body[k])
@@ -291,6 +488,7 @@ class UnifiedClothSolver(ClothSolver):
             self._acc_t.assign(at)
             for k in self._acc_steps:
                 self._acc_steps[k] += n
+        self._shape_imp_left = None
 
     SEW_DAMPING_RATE = 0.0  # set from cloth_vbd.SEW_DAMPING at import
 
