@@ -106,12 +106,14 @@ def penetrations(sim, x: np.ndarray) -> int:
     """Cloth points more than 1 mm inside a box collider (animated boxes at the end) or a mesh collider."""
     n = 0
     sc = sim.scene
-    for b in sc.animated_boxes:
-        k = b.keys[-1] if sim.time >= b.keys[-1].time else b.keys[0]
-        from orrunfx.cloth.pattern import euler_matrix
+    from scipy.spatial.transform import Rotation
 
-        R = np.asarray(euler_matrix(k.rotation)) if k.rotation is not None else np.eye(3)
-        loc = (x - np.asarray(k.position)) @ R
+    from orrunfx.solvers.animated import sample
+
+    for b in sc.animated_boxes:  # the box where it is now (keys interpolated), not at its first key
+        p, q = sample(b, sim.time)
+        R = Rotation.from_quat(q).as_matrix()
+        loc = (x - p) @ R
         inside = np.all(np.abs(loc) < np.asarray(b.half_extents) - 1e-3, axis=1)
         n += int(inside.sum())
     for mc in sc.mesh_colliders:

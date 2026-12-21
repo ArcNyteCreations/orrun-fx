@@ -115,4 +115,5 @@ momentum exact to 1e-4, a swinging sheet pushes the air down; old files stay one
 bricks inside the contact solve (S_FIELD rows, `part_sdf` over `bricks.slang`, vertex contact with friction and
 implicit stiffness, packed once per shape version; `tests/core/test_field_collider.py` drape passes on both
 backends). Open: hardware moved by keys, A4 (needs the flesh
-solver), B1 vs ZOZO, the tunic's body-penetration count (229 vs VBD 178: check the checker).
+solver), B1 vs ZOZO. The tunic's 229/178 body penetrations were the checker's: it read the torso at its first key, not
+where it was at the end; fixed, a CPU run at 24 frames gives 0 for both (VBD 81 crossings, unified 0).
