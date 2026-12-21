@@ -58,7 +58,7 @@ def one(scene, attrs: dict) -> dict:
 def main() -> int:
     if not G.LOCAL:
         G.install()
-    variants = [""] + [v for v in os.environ.get("FIXED_VARIANTS", "").split(";") if v]
+    variants = [""] + [v for v in os.environ.get("FIXED_VARIANTS", "slice_fast=1").split(";") if v]
     from orrunrender.slang.film import FilmRenderer  # noqa: PLC0415
 
     for name in os.environ.get("V2_SCENES", "head,body").split(","):
