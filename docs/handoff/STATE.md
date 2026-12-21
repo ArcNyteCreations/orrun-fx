@@ -49,6 +49,7 @@ Max 3 working threads at once. When one finishes, start the next from the list i
 - Slang UI card (Qt shell + GPU node canvas): ask the owner whether it was decided.
 - Sims items from the roadmap round; U3; whether judges weigh in on modelling/rigging mockups and first field renders with materials.
 - RunPod credit (out); more only with owner OK.
+- Rust audit (2026-12-21, research only): [../audit/RUST_AUDIT.md](../audit/RUST_AUDIT.md). Owner call pending: drop the numpy twins and make Rust the only path for speed kernels (D1); then build the mesh-topology kernel first.
 - Hosted-job bottleneck: re-measure only if CI waits grow; propose paid runners only then.
 
 ## 5. Memory export and prune list (NOT executed; needs owner OK)
