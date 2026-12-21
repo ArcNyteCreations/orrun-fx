@@ -21,6 +21,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QMenu, QWidget
 
+from ..anim import keys as _K
 from ..core.animation import INTERPOLATIONS
 from .theme import TOKENS
 
@@ -269,7 +270,7 @@ class CurveEditor(QWidget):
         self.selected = hit
         if hit:
             chan, i = hit
-            self._drag = (chan, i, pos, [list(k) for k in self.channels[chan]["keys"]], e.modifiers())
+            self._drag = (chan, i, pos, [_K.copy(k) for k in self.channels[chan]["keys"]], e.modifiers())
         self.update()
 
     def mouseMoveEvent(self, e):
@@ -288,7 +289,7 @@ class CurveEditor(QWidget):
         chan, i, start, orig, mods = self._drag
         f0, v0 = self.from_px(start, chan)
         f1, v1 = self.from_px(pos, chan)
-        keys = [list(k) for k in orig]
+        keys = [_K.copy(k) for k in orig]
         df = 0.0 if mods & Qt.ShiftModifier else round(f1 - f0)
         dv = 0.0 if mods & Qt.ControlModifier else v1 - v0
         new_f = orig[i][0] + df
@@ -308,7 +309,7 @@ class CurveEditor(QWidget):
             self._drag = None
             keys = self.channels[chan]["keys"]
             if keys != orig and self.node:
-                self.keysEdited.emit(self.node, chan, [list(k) for k in keys])
+                self.keysEdited.emit(self.node, chan, [_K.copy(k) for k in keys])
 
     def mouseDoubleClickEvent(self, e):
         if e.button() != Qt.LeftButton or not self.node:
@@ -374,7 +375,7 @@ class CurveEditor(QWidget):
 
         keys = self.channels.get(chan, {}).get("keys", [])
         if len(keys) < 2:
-            return [list(k) for k in keys]
+            return [_K.copy(k) for k in keys]
         f, last = math.ceil(keys[0][0]), math.floor(keys[-1][0])
         return [[float(g), float(evaluate_keys(keys, float(g))), "linear"] for g in range(int(f), int(last) + 1)]
 
@@ -397,7 +398,7 @@ class CurveEditor(QWidget):
         return m
 
     def _set_interp(self, chan: str, i: int, interp: str) -> None:
-        keys = [list(k) for k in self.channels[chan]["keys"]]
+        keys = [_K.copy(k) for k in self.channels[chan]["keys"]]
         keys[i][2] = interp
         if self.node:
             self.keysEdited.emit(self.node, chan, keys)

@@ -25,6 +25,7 @@ from pathlib import Path
 from collections.abc import Callable
 from typing import Any
 
+from ..anim import keys as _K
 from ..audio.commands import (
     ACOUSTICS_COMMANDS,
     ASSEMBLY_COMMANDS,
@@ -2114,7 +2115,7 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
             raise CommandError(str(e)) from None
         chans = sorted(set(n.get("anim", {})) | set(n.get("expr", {})))
         return {"node": node, "time_dependent": g.time_dependent(node),
-                "channels": {c: {"keys": [list(k) for k in n.get("anim", {}).get(c, [])],
+                "channels": {c: {"keys": [_K.copy(k) for k in n.get("anim", {}).get(c, [])],
                                  "expression": n.get("expr", {}).get(c)} for c in chans}}
 
     @_guarded(mutates=False)

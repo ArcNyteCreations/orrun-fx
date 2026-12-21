@@ -34,6 +34,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, fields, replace
 from typing import Any
 
+from ..anim import keys as _K
 from ..scene.scene import (Breakable, FluidBlock, GasDomain, GasSource, HairObject, LiquidBody, MpmBody, MpmDomain, RigidBox, Scene,
                            Tank)
 from . import animation as A
@@ -1103,11 +1104,11 @@ class Graph:
         """Replace a channel's keyframes (the curve editor's drag)."""
         spec, _ = self._channel(node_id, channel)
         try:
-            keys = A.check_keys([list(k) for k in keys])
+            keys = A.check_keys([k if isinstance(k, dict) else _K.copy(k) for k in keys])
         except A.AnimationError as e:
             raise GraphError(f"{node_id}.{channel}: {e}") from None
-        for f, v, _i in keys:
-            self._check_value(node_id, channel, spec, v, f)
+        for k in keys:
+            self._check_value(node_id, channel, spec, _K.value(k), _K.frame(k))
         self._store_keys(self._mut(node_id), channel, keys)
         return keys
 
@@ -1353,8 +1354,8 @@ class Graph:
                     anim[chan] = A.check_keys(keys)
                 except A.AnimationError as e:
                     raise GraphError(f"node {k!r}, channel {chan!r}: {e}") from None
-                for f, v, _i in anim[chan]:
-                    self._check_value(k, chan, spec, v, f)
+                for key in anim[chan]:
+                    self._check_value(k, chan, spec, _K.value(key), _K.frame(key))
             for chan, text in expr.items():
                 self._channel(k, chan)
                 try:

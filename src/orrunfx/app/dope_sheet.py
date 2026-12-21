@@ -26,6 +26,7 @@ from PySide6.QtCore import QEvent, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QMenu, QToolTip, QWidget
 
+from ..anim import keys as _K
 from .rig_controls import nice, token_for
 from .stage.glass import colour
 from .theme import TOKENS
@@ -419,7 +420,7 @@ class DopeSheet(QWidget):
     def _muscle_retime(self, times: list[float], d: dict) -> None:
         """Drag in a muscle row: the channel's selected keys move (Ctrl: the one dragged is copied) or stretch."""
         muscle = self.scope[1]
-        keys = [list(k) for k in self.muscles.get(muscle, [])]
+        keys = [_K.copy(k) for k in self.muscles.get(muscle, [])]
         if d["copy"]:
             moved = [[d["to"] / self.fps, *k[1:]] for k in keys if abs(k[0] - d["key"]["time"]) < 1e-4]
             stay = keys
@@ -475,7 +476,7 @@ class DopeSheet(QWidget):
             return
         if self.scope[0] == "muscle":
             muscle = self.scope[1]
-            keys = [list(k) for k in self.muscles.get(muscle, [])]
+            keys = [_K.copy(k) for k in self.muscles.get(muscle, [])]
             src = next((k for k in keys if abs(k[0] - key["time"]) < 1e-4), None)
             if src is None:
                 return

@@ -75,6 +75,7 @@ def _method(name: str, fn):
 
 
 _SPLAT = _splat_commands()
+from ..anim import keys as _K
 from .creator_commands import CREATE_COMMANDS  # noqa: E402 - the Create area's commands (grown characters)
 
 CHAR_GROUPS: dict[str, tuple[str, ...]] = {"char_body": SCENE_COMMANDS + CREATE_COMMANDS, "char_look": (), "char_model": ()}
@@ -515,7 +516,7 @@ class CharacterCommands:
         for m in ch.muscles:
             if joint is None or joint in (m.origin_joint, m.insertion_joint, *(v[0] for v in m.via)):
                 out.append(m.name)
-        return {"name": name, "muscles": out, "keyed": {m: [list(k) for k in v] for m, v in c.muscles.items()},
+        return {"name": name, "muscles": out, "keyed": {m: [_K.copy(k) for k in v] for m, v in c.muscles.items()},
                 "activation": c.activation}
 
     def _muscle_channel(self, name: str, muscle: str) -> list[list]:
@@ -526,10 +527,10 @@ class CharacterCommands:
         self._rig_character(name)
         if muscle not in {m.name for m in load_character(c).muscles}:
             raise CommandError(f"{name!r} has no muscle {muscle!r}; char_rig_muscles lists them")
-        return [list(k) for k in c.muscles.get(muscle, [])]
+        return [_K.copy(k) for k in c.muscles.get(muscle, [])]
 
     def _set_muscles(self, name: str, muscle: str, keys: list[list]) -> None:
-        chans = {m: [list(k) for k in v] for m, v in self._find(name).muscles.items()}
+        chans = {m: [_K.copy(k) for k in v] for m, v in self._find(name).muscles.items()}
         if keys:
             chans[muscle] = keys
         else:
@@ -563,7 +564,7 @@ class CharacterCommands:
 
         self._muscle_channel(name, muscle)
         try:
-            keys = A.check_keys([[float(k[0]), float(k[1]), k[2]] for k in keys])
+            keys = A.check_keys([_K.make(float(_K.frame(k)), float(_K.value(k)), _K.interp(k), **_K.extras(k)) for k in keys])
         except (A.AnimationError, TypeError, IndexError, ValueError) as e:
             raise CommandError(f"keys: {e}") from None
         if any(not 0.0 <= k[1] <= 1.0 or k[0] < 0 for k in keys):

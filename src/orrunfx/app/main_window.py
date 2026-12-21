@@ -67,6 +67,7 @@ from PySide6.QtWidgets import (
 )
 
 from .. import __version__
+from ..anim import keys as _K
 from ..cloth import tools as CT
 from ..cloth.commands import PATTERN_COMMANDS
 from ..cloth.materials import library as fabric_library
@@ -6848,7 +6849,9 @@ class MainWindow(QMainWindow):
     def _muscle_edit(self, command: str, name: str, muscle: str, **args) -> None:
         fps = float(self.engine.scene.settings.fps)
         if command == "set_keyframes":
-            keys = [[float(k[0]) / fps, min(1.0, max(0.0, float(k[1]))), k[2]] for k in args["keys"]]
+            keys = [_K.make(_K.frame(k), min(1.0, max(0.0, float(_K.value(k)))), _K.interp(k), **_K.extras(k))
+                    for k in args["keys"]]  # fmt: skip
+            keys = _K.scale_time(keys, 1.0 / fps)
             self._graph_edit("char_rig_muscle_keys", name=name, muscle=muscle, keys=keys)
         elif command == "set_keyframe":
             self._graph_edit("char_rig_muscle_key", name=name, muscle=muscle, time=float(args["frame"]) / fps,
@@ -6870,7 +6873,7 @@ class MainWindow(QMainWindow):
         fps = float(self.engine.scene.settings.fps)
         channels, frames = {}, set()
         for m, keys in c.muscles.items():
-            fk = [[k[0] * fps, k[1], k[2]] for k in keys]
+            fk = _K.scale_time(keys, fps)
             frames |= {round(k[0]) for k in fk}
             a, b = min([lo, *(k[0] for k in fk)]), max([hi, *(k[0] for k in fk)])
             step = max(0.25, (b - a) / 300.0)
@@ -6926,7 +6929,7 @@ class MainWindow(QMainWindow):
             step = max(0.25, (hi - lo) / 300.0)
             fps = self.engine.scene.settings.fps
             for chan in sorted(set(n.get("anim", {})) | set(n.get("expr", {}))):
-                keys = [list(k) for k in n.get("anim", {}).get(chan, [])]
+                keys = [_K.copy(k) for k in n.get("anim", {}).get(chan, [])]
                 frames |= {k[0] for k in keys}
                 lo2 = min([lo, *(k[0] for k in keys)])
                 hi2 = max([hi, *(k[0] for k in keys)])
