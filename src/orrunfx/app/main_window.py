@@ -3392,6 +3392,7 @@ class MainWindow(QMainWindow):
     def _clear_cache(self) -> None:
         self.frames.clear()
         self._keep_playhead = None  # a new scene, a reset or an edit: only an edit sets it again (_scene_changed)
+        self._resim = None
         self._baked_frames = 0
         self._baked_gas = 0
         self.slider.cached_to = 0
@@ -3486,16 +3487,18 @@ class MainWindow(QMainWindow):
             self.stop()
 
     def _scene_changed(self, target: int) -> None:
-        """The scene was edited: rebuild, then re-cook up to target if auto-cook is on."""
+        """The scene was edited: rebuild, then re-cook up to target if auto-cook is on. The frames before the first
+        one the edit changes stay: the play process carries on from the newest checkpoint before it
+        (core/simcache.py), and the rebuilt sim's first frame says which one (``_on_frame`` drops the rest)."""
+        kept = dict(self.frames)
         self._clear_cache()
         here = self.slider.value()
         # auto-cook off: the rebuilt frame 0 must not take the playhead away from the frame being worked on (judges
         # Mira and Theo, 2026-12-14: an edit never moves the playhead; the Pose tool's dog jumped back to frame 0)
         if not (self.auto_cook and target > 0) and here > 0:
             self._keep_playhead = here
+        self._resim = {"frames": kept, "cook": target if self.auto_cook and target > 0 else None}
         self.send("build")
-        if self.auto_cook and target > 0:
-            self.cook_to(target)
 
     # -- view controls ------------------------------------------------------------------------
     def toggle_repeatable(self) -> None:
@@ -4714,6 +4717,8 @@ class MainWindow(QMainWindow):
         if message.startswith("bake:"):
             self._bake_finished(None)
             self.notice(f"The bake could not run: {message[5:].strip()}", 12000)
+        if message.startswith("build:"):
+            self._resim = None  # the rebuilt sim was refused: none of the old frames come back
         self.stop()
         if self.cooking is not None:
             self._end_cook()
@@ -4722,6 +4727,14 @@ class MainWindow(QMainWindow):
         self._refresh_scene()  # a refused command changes nothing, but never let the views drift from the engine
 
     def _on_frame(self, snap: Snapshot) -> None:
+        resim = getattr(self, "_resim", None)
+        if resim is not None:  # the first frame of a sim rebuilt after an edit: it carries on from snap.frame
+            self._resim = None
+            for f, old in resim["frames"].items():
+                if f < snap.frame:
+                    self.frames[f] = old
+            if snap.frame > 0:
+                self._keep_playhead = None
         self.frames[snap.frame] = snap
         self.prefs_link.frame_added(snap.frame, snap)  # Preferences > Simulation & GPU > Frame Cache Limit
         self.slider.cached_to = max(self.frames)
@@ -4751,6 +4764,8 @@ class MainWindow(QMainWindow):
             self.cook_label.setText(f"Cooking {snap.frame} / {self.cooking['target']}")
             self._show_cook_badge(f"Live preview · cooking {snap.frame} / {self.cooking['target']}")
         self._show(snap)
+        if resim is not None and resim["cook"] is not None:
+            self.cook_to(resim["cook"])
 
     def _on_preview(self, snap: Snapshot) -> None:
         """The scene was edited and is not simulated: draw where everything starts (a garment fresh from the

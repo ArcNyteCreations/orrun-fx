@@ -1,0 +1,292 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Re-sim from the edited frame (core/simcache.py, docs/plans/sims-cache-boxless.md gates C1-C5): which frame an edit
+changes, cutting a frame cache after a checkpoint, and an edited scene carried on from the cut that matches a fresh
+run of the edited scene byte for byte."""
+
+from __future__ import annotations
+
+import copy
+
+import numpy as np
+import pytest
+
+import orrunfx.core.commands as C
+from orrunfx.core import checkpoint as K
+from orrunfx.core import simcache as S
+from orrunfx.core.cache import CacheRecorder, _DiskFrames
+from orrunfx.core.commands import Engine
+from orrunfx.core.framecache import open_reader, open_writer
+from orrunfx.scene.scene import AnimatedBox, Keyframe, RigidBox, Scene, Settings, Tank
+
+FPS = 24.0
+
+
+def _pusher_scene(x_last: float = 0.6) -> Scene:
+    s = Scene(settings=Settings(device="cpu", repeatable=True, fps=FPS), tank=Tank((-1, -1, 0), (1, 1, 2)))
+    s.animated_boxes.append(AnimatedBox("pusher", (0.1, 0.1, 0.1), [
+        Keyframe(0.0, (-0.6, 0.0, 0.1)), Keyframe(0.4, (-0.4, 0.0, 0.1)), Keyframe(0.8, (-0.2, 0.0, 0.1)),
+        Keyframe(1.2, (0.0, 0.0, 0.1)), Keyframe(1.6, (x_last, 0.0, 0.1))]))
+    for k in range(3):
+        s.rigid_boxes.append(RigidBox(f"b{k}", (0.1 + 0.2 * k, 0.0, 0.1), (0.08, 0.08, 0.08), density=400.0))
+    return s
+
+
+# -- C1: which frame an edit changes ------------------------------------------------------------------------------
+def test_same_scene_and_render_only_edits_change_nothing():
+    a = _pusher_scene()
+    b = copy.deepcopy(a)
+    assert S.first_changed_frame(a, b, FPS) is None
+    d = b.to_dict()
+    d["render"] = {"samples": 999}
+    d["lighting"] = {"exposure": 3.0}
+    assert S.first_changed_frame(a, d, FPS) is None
+
+
+def test_a_moved_key_keeps_the_frames_before_the_key_two_back():
+    a, b = _pusher_scene(0.6), _pusher_scene(0.9)  # the key at 1.6 s moved: smooth reach goes back to 0.8 s
+    assert S.first_changed_frame(a, b, FPS) == int(0.8 * FPS)
+
+
+def test_a_static_change_or_a_new_object_is_frame_0():
+    a, b = _pusher_scene(), _pusher_scene()
+    b.rigid_boxes[0].density = 500.0
+    assert S.first_changed_frame(a, b, FPS) == 0
+    c = _pusher_scene()
+    c.rigid_boxes.append(RigidBox("new", (0.0, 0.5, 0.1), (0.05, 0.05, 0.05)))
+    assert S.first_changed_frame(a, c, FPS) == 0
+    d = _pusher_scene()
+    d.settings.gravity = (0.0, 0.0, -5.0)
+    assert S.first_changed_frame(a, d, FPS) == 0
+
+
+def test_a_motion_activated_character_key_is_frame_0():
+    a = {"characters": [{"name": "c", "activation": "motion", "keys": [{"time": 0.0}, {"time": 1.0}, {"time": 2.0}]}]}
+    b = copy.deepcopy(a)
+    b["characters"][0]["keys"][2]["time"] = 2.5
+    assert S.first_changed_frame(a, b, FPS) == 0
+    a["characters"][0]["activation"] = b["characters"][0]["activation"] = "keys"
+    assert S.first_changed_frame(a, b, FPS) == 0 + int(0.0 * FPS)  # key 2 changed: back to key 0 at 0 s
+    b["characters"][0]["keys"].append({"time": 3.0})
+    a2 = copy.deepcopy(b)
+    a2["characters"][0]["keys"][3]["time"] = 3.5
+    assert S.first_changed_frame(b, a2, FPS) == int(1.0 * FPS)
+
+
+def _graph(anim=None, expr=None, end=-1) -> dict:
+    n = {"type": "gas_source", "version": 1, "params": {"density": 1.0, "start": 0, "end": end}, "pos": [0, 0]}
+    if anim:
+        n["anim"] = {"density": anim}
+    if expr:
+        n["expr"] = {"density": expr}
+    return {"graph": {"nodes": {"src": n}, "links": []}}
+
+
+def test_graph_keys_and_expressions_are_evaluated_frame_by_frame():
+    a = _graph(anim=[[0, 1.0, "linear"], [30, 2.0, "linear"], [60, 3.0, "linear"]])
+    b = _graph(anim=[[0, 1.0, "linear"], [30, 2.0, "linear"], [60, 4.0, "linear"]])
+    f = S.first_changed_frame(a, b, FPS, end=100)
+    assert 29 <= f <= 30  # values differ from frame 31 on
+    c = _graph(expr="1 + (F > 40) * 2")
+    d = _graph(expr="1 + (F > 50) * 2")
+    assert 40 <= S.first_changed_frame(c, d, FPS, end=100) <= 41
+    e = _graph(end=50)
+    assert S.first_changed_frame(_graph(end=-1), e, FPS) == 49  # a source that now stops at frame 50
+    g = _graph()
+    g["graph"]["nodes"]["src"]["pos"] = [100, 50]  # moving a node in the editor changes nothing
+    assert S.first_changed_frame(_graph(), g, FPS) is None
+
+
+# -- C3: cutting a frame cache -------------------------------------------------------------------------------------
+def _fake_cache(path, frames, ckpts, dup_from=None):
+    w = open_writer(path, codec="raw")
+    order = list(frames) + (list(range(dup_from, frames[-1] + 1)) if dup_from is not None else [])
+    for f in order:
+        w.write_array(f, "x", np.full(4, f, np.float32))
+        if f in ckpts:
+            w.write_array(f, "ckpt/a", np.full(2, f, np.float32))
+            w.meta({"checkpoint": f, "time": f / FPS, "arrays": ["a"], "scalars": {}})
+        w.commit(f)
+    w.close()
+
+
+def test_truncate_after_cuts_after_the_last_commit_of_the_checkpoint(tmp_path):
+    p = tmp_path / "c.orc"
+    _fake_cache(p, range(0, 31), {10, 20, 30}, dup_from=21)  # frames 21..30 written twice (a crash resume)
+    assert S.truncate_after(p, 20) is not None
+    r = open_reader(p)
+    assert r.frames() == list(range(0, 21)) and K.checkpoints(r) == [10, 20]
+    assert S.truncate_after(p, 25) is None  # no checkpoint there
+    w = open_writer(p, codec="raw")  # a writer carries on after the cut
+    w.write_array(21, "x", np.zeros(4, np.float32))
+    w.commit(21)
+    w.close()
+    assert open_reader(p).frames()[-1] == 21
+
+
+# -- C2/C3/C5: an edited scene carried on from the cut equals a fresh run --------------------------------------------
+def _moved(scene: Scene, x_last: float) -> Scene:
+    """The scene an engine holds (graph and all), with the pusher's last key moved."""
+    s = copy.deepcopy(scene)
+    k = s.animated_boxes[0].keys[-1]
+    s.animated_boxes[0].keys[-1] = Keyframe(k.time, (x_last, *k.position[1:]))
+    return s
+
+
+def _run(scene: Scene, frames: int, path=None) -> Engine:
+    e = Engine(scene)
+    if path is not None:
+        e.start_recording(str(path))
+    e.step(frames)
+    return e
+
+
+def _carry_on(path, old: Scene, new: Scene, frames: int) -> tuple[Engine, int]:
+    kept = S.prepare_resume(path, old, new, FPS)
+    e = Engine(new)
+    e.recorder = CacheRecorder(path, resume=True)
+    e._resume_recording = True
+    e.build()
+    e.step(frames - e.sim.frame)
+    return e, kept
+
+
+def _snap(e: Engine) -> dict:
+    a, _ = K.snapshot(e.sim)
+    return a
+
+
+def _diff(a: dict, b: dict) -> list[str]:
+    return [k for k in a if k not in b or a[k].shape != b[k].shape or not np.array_equal(a[k], b[k], equal_nan=a[k].dtype.kind in "fc")]
+
+
+def test_an_edited_key_resims_from_the_checkpoint_before_it_and_matches_a_fresh_run(tmp_path, monkeypatch):
+    monkeypatch.setattr(C, "CHECKPOINT_FRAMES", 10)
+    p = tmp_path / "shot.orc"
+    first = _run(_pusher_scene(0.6), 40, p)
+    first.recorder.close()
+    old, new = first.scene, _moved(first.scene, 0.9)
+    before = [np.asarray(f["bodies"]).copy() for f in _DiskFrames(p) if f["frame"] <= 10]
+    e, kept = _carry_on(p, old, new, 40)
+    assert kept == 10 and e.resumed_from == 10  # first changed frame 19 (0.8 s): newest checkpoint before it
+    ref = _run(copy.deepcopy(new), 40)
+    assert not _diff(_snap(ref), _snap(e)), _diff(_snap(ref), _snap(e))[:5]
+    e.recorder.close()
+    frames = {f["frame"]: f for f in _DiskFrames(p)}
+    assert sorted(frames) == list(range(0, 41))
+    for f, b in zip(range(0, 11), before, strict=True):  # the frames before the cut were not cooked again
+        assert np.array_equal(frames[f]["bodies"], b)
+    # the edit took effect: frames after the cut differ from the old run and equal the fresh run of the new scene
+    assert _diff(_snap(first), _snap(ref)), "the edit must change the sim, or this test proves nothing"
+    assert np.array_equal(frames[40]["bodies"], ref.sim.solvers["rigid"].body_transforms())
+
+
+def test_a_second_edit_after_a_carry_on_resumes_again(tmp_path, monkeypatch):
+    """The cut drops checkpoints that later ones were deduplicated against: the next checkpoint writes in full."""
+    monkeypatch.setattr(C, "CHECKPOINT_FRAMES", 10)
+    p = tmp_path / "shot.orc"
+    r = _run(_pusher_scene(0.6), 40, p)
+    r.recorder.close()
+    a = r.scene
+    b, c = _moved(a, 0.9), _moved(a, 1.0)
+    e, _ = _carry_on(p, a, b, 40)
+    e.recorder.close()
+    e2, kept = _carry_on(p, b, c, 40)
+    assert kept == 10
+    assert not _diff(_snap(_run(copy.deepcopy(c), 40)), _snap(e2))
+
+
+def test_an_edit_at_frame_0_starts_over(tmp_path):
+    p = tmp_path / "shot.orc"
+    r = _run(_pusher_scene(), 12, p)
+    r.recorder.close()
+    a = r.scene
+    b = copy.deepcopy(a)
+    b.rigid_boxes[1].density = 900.0
+    assert S.prepare_resume(p, a, b, FPS) is None and not p.exists()
+
+
+def test_checkpoints_get_sparser_when_they_cost_too_much(monkeypatch, tmp_path):
+    monkeypatch.setattr(C, "CHECKPOINT_FRAMES", 2)
+    monkeypatch.setattr(C, "CHECKPOINT_SHARE", 0.0)  # every checkpoint "costs too much"
+    e = _run(_pusher_scene(), 30, tmp_path / "s.orc")
+    e.recorder.close()
+    got = K.checkpoints(open_reader(tmp_path / "s.orc"))
+    gaps = np.diff(got)
+    assert len(got) >= 3 and (gaps[1:] >= gaps[:-1]).all() and gaps[-1] > 2, got
+
+
+def test_view_freezing_is_not_saved_in_a_checkpoint():
+    e = _run(_pusher_scene(), 2)
+    arrays, scalars = K.snapshot(e.sim)
+    assert not any(k.startswith("scheduler/activity") for k in [*arrays, *scalars])
+
+
+@pytest.fixture
+def vulkan():
+    pytest.importorskip("slangpy")
+    from orrunfx.simkit import device
+
+    try:
+        device.make_device()
+    except Exception as ex:  # no Vulkan driver at all
+        pytest.skip(f"no Vulkan device: {ex}")
+
+
+def _sand_scene(x_last: float = 0.3) -> Scene:
+    from orrunfx.scene.scene import MpmBody, MpmDomain
+
+    s = Scene(settings=Settings(device="cpu", repeatable=True, fps=FPS))
+    s.mpm_domains.append(MpmDomain("sandbox", lo=(-0.4, -0.4, 0.0), hi=(0.4, 0.4, 0.5), cell=0.04))
+    s.mpm_bodies.append(MpmBody("dune", material="sand", lo=(-0.15, -0.15, 0.0), hi=(0.15, 0.15, 0.15)))
+    s.animated_boxes.append(AnimatedBox("pusher", (0.05, 0.05, 0.05), [
+        Keyframe(0.0, (-0.35, 0.0, 0.05)), Keyframe(0.3, (-0.3, 0.0, 0.05)), Keyframe(0.6, (-0.2, 0.0, 0.05)),
+        Keyframe(0.9, (-0.1, 0.0, 0.05)), Keyframe(1.2, (x_last, 0.0, 0.05))]))
+    s.coupling = [{"source": "anim", "target": "mpm", "mode": "one_way"}]
+    return s
+
+
+def test_sand_resumes_bit_identical_and_an_edit_resims_from_its_checkpoint(tmp_path, monkeypatch, vulkan):
+    """Gate M0 + C2 for MPM: a run carried on from a checkpoint equals a straight run, and an edited run carried on
+    from the checkpoint before the edit equals a fresh run of the edited scene."""
+    from orrunfx.core.simulation import Simulation
+
+    a = Simulation(_sand_scene())
+    a.step(9)
+    arrays, scalars = K.snapshot(a)
+    a.step(9)
+    b = Simulation(_sand_scene())
+    K.resume(b, arrays, scalars)
+    b.step(9)
+    assert not _diff(K.snapshot(a)[0], K.snapshot(b)[0])
+    monkeypatch.setattr(C, "CHECKPOINT_FRAMES", 6)
+    p = tmp_path / "sand.orc"
+    r = _run(_sand_scene(0.3), 24, p)
+    r.recorder.close()
+    old, new = r.scene, _moved(r.scene, 0.1)
+    e, kept = _carry_on(p, old, new, 24)
+    assert kept == 12  # the key at 1.2 s moved: back to the key at 0.6 s (frame 14), checkpoint 12
+    assert not _diff(_snap(_run(copy.deepcopy(new), 24)), _snap(e))
+
+
+def test_smoke_resims_from_the_checkpoint_before_a_source_stops(tmp_path, monkeypatch, vulkan):
+    """C2 for gas: a source that now stops at frame 16 keeps the frames before it; the carried-on smoke equals a
+    fresh run of the edited scene."""
+    from orrunfx.scene.scene import GasDomain, GasSource
+
+    monkeypatch.setattr(C, "CHECKPOINT_FRAMES", 5)
+    s = Scene(settings=Settings(device="cpu", repeatable=True, fps=FPS))
+    s.add(GasDomain("air", lo=(-0.4, -0.4, 0.0), hi=(0.4, 0.4, 1.2), voxel_size=0.05))
+    s.add(GasSource("jet", center=(0.0, 0.0, 0.15), size=(0.15, 0.15, 0.15), velocity=(0.0, 0.0, 2.0),
+                    temperature=80.0))
+    p = tmp_path / "smoke.orc"
+    r = _run(s, 20, p)
+    r.recorder.close()
+    new = copy.deepcopy(r.scene)
+    new.gas_sources[0].end = 16
+    if new.graph:  # the source is a graph node too: the graph is what the engine cooks
+        new.graph["nodes"]["jet"]["params"]["end"] = 16
+    e, kept = _carry_on(p, r.scene, new, 20)
+    assert kept == 10  # changed from frame 15 on
+    ref = _run(copy.deepcopy(new), 20)
+    assert _diff(_snap(r), _snap(ref))
+    assert not _diff(_snap(ref), _snap(e)), _diff(_snap(ref), _snap(e))[:5]

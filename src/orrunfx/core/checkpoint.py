@@ -31,6 +31,11 @@ _SKIP_MODULES = ("orrunfx.scene",  # the scene is saved by itself; solvers only 
                  "orrunfx.simkit")  # Vulkan handles and recordings (state is copied out by before_checkpoint)
 
 
+# never saved or restored: where the artist looked (core/activity.py freezes regions out of view). A resumed run
+# starts with every region awake, like a fresh one, so it does not depend on the camera of the run that saved it.
+SKIP_PATHS = ("scheduler/activity",)
+
+
 class CheckpointError(RuntimeError):
     pass
 
@@ -67,6 +72,8 @@ def _walk(root, visit) -> None:
     seen: set[int] = set()
 
     def rec(path: str, v, depth: int) -> None:
+        if path.startswith(SKIP_PATHS):
+            return
         if isinstance(v, (wp.array, np.ndarray, np.generic)) or isinstance(v, _SCALARS) or _plain(v):
             visit(path, v)
             return
@@ -107,15 +114,21 @@ def snapshot(sim) -> tuple[dict[str, np.ndarray], dict[str, Any]]:
     return arrays, scalars
 
 
-def restore(sim, arrays: dict[str, np.ndarray], scalars: dict[str, Any]) -> None:
+def restore(sim, arrays: dict[str, np.ndarray], scalars: dict[str, Any], keep=()) -> None:
     """Write a snapshot back into a simulation built from the same scene. Raises CheckpointError when the
-    two do not match (a different scene, solver or version)."""
-    found: set[str] = set()
+    two do not match (a different scene, solver or version). ``keep``: paths that keep this build's values (state a
+    solver made from an edited scene's keys when it was built: see ``build_digests``)."""
+    keep = set(keep)
+    arrays = {k: v for k, v in arrays.items() if not k.startswith(SKIP_PATHS)}
+    scalars = {k: v for k, v in scalars.items() if not k.startswith(SKIP_PATHS)}
+    found: set[str] = set(p for p in keep if p in arrays or p in scalars)
     sets: list[tuple[str, Any]] = []
     swaps: list[tuple[str, Any]] = []  # buffers that grew or shrank since the fresh build: new ones
     replaced: dict[int, Any] = {}
 
     def visit(path, v):
+        if path in keep:
+            return
         if id(v) in replaced:  # another path to a buffer already replaced
             swaps.append((path, replaced[id(v)]))
             found.add(path)
@@ -277,12 +290,43 @@ class CheckpointWriter:
         return n
 
 
-def resume(sim, arrays: dict[str, np.ndarray], scalars: dict[str, Any]) -> None:
+def resume(sim, arrays: dict[str, np.ndarray], scalars: dict[str, Any], keep=()) -> None:
     """Carry a freshly built simulation on from a checkpoint. It cooks one frame first, so state that the
     solvers make on their first step exists to be overwritten (that frame's result is then replaced)."""
     if sim.frame == 0:
         sim.step(1)
-    restore(sim, arrays, scalars)
+    restore(sim, arrays, scalars, keep)
+
+
+def build_digests(sim) -> dict[str, str]:
+    """A digest of every array and number of a just-built simulation (frame 0, not stepped), by path. Stored with a
+    frame cache, it tells a later build of an edited scene which of its arrays the edit changed: tables a solver made
+    from keys (an animated box's path, a source's schedule) that a checkpoint of the old scene must not overwrite."""
+    out: dict[str, str] = {}
+
+    def visit(path, v):
+        if isinstance(v, wp.array):
+            a = v.numpy() if v.size else np.zeros((0,), np.uint8)
+        elif isinstance(v, (np.ndarray, np.generic)):
+            a = np.asarray(v)
+            if a.dtype == object:
+                return
+        else:
+            out[path] = hashlib.blake2b(repr(_enc(v)).encode(), digest_size=8).hexdigest()
+            return
+        out[path] = hashlib.blake2b(_digest(np.ascontiguousarray(a)), digest_size=8).hexdigest()
+
+    wp.synchronize_device(sim.device)
+    _hook(_roots(sim), "before_checkpoint")
+    _walk(_roots(sim), visit)
+    return out
+
+
+def edited_paths(old: dict[str, str] | None, new: dict[str, str]) -> set[str]:
+    """Paths whose build digests differ between the scene a cache was made from (``old``) and this build."""
+    if not old:
+        return set()
+    return {p for p, d in new.items() if p in old and old[p] != d}
 
 
 def checkpoints(reader) -> list[int]:

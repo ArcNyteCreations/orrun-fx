@@ -15,7 +15,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, Signal, Slot
 
 from ..cloth.commands import PATTERN_COMMANDS
-from ..core import progress
+from ..core import progress, simcache
 from ..core.commands import Engine, _same_scene
 from ..core.livesim import SimCrashed, SimError, SimProcess
 from ..core.validate import MAX_STEP_FRAMES
@@ -70,6 +70,7 @@ class SimWorker(QObject):
         self._live_scene: tuple | None = None  # (scene, engine.changes) the play process was built from
         self._live_dir: Path | None = None
         self._borrowed: Path | None = None  # the engine's frame cache the play process carries on, if any
+        self._play_scene: dict | None = None  # the scene the frames in play.orc were cooked from
         if self.sim_process:
             engine.sim_elsewhere = lambda: self.sim_frame  # drag and pinch act at the play process's frame
         # Steps sent with a cook id at or below this are abandoned between frames.
@@ -170,7 +171,9 @@ class SimWorker(QObject):
             if self._live_dir is None:
                 self._live_dir = Path(tempfile.mkdtemp(prefix="orrunfx-play-"))
             cache = self._live_dir / "play.orc"
-            cache.unlink(missing_ok=True)  # another scene's frames must not be carried on
+            # an edit keeps the frames before the first one it changes: the file is cut after the newest checkpoint
+            # before it and play carries on from there; another scene's frames are never carried on (core/simcache.py)
+            simcache.prepare_resume(cache, self._play_scene, self.engine.scene, self.engine.scene.settings.fps)
         try:
             if self.live is not None:
                 self.live.load(self.engine.scene, cache=cache)
@@ -192,6 +195,7 @@ class SimWorker(QObject):
             self._give_back()
             raise
         self._live_scene = key
+        self._play_scene = self.live.scene_dict if self._borrowed is None else None
         return self.live
 
     def shutdown(self) -> None:

@@ -13,9 +13,12 @@ Mesh on its body mesh's topology.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
+
+MAX_BUILD_META = 900_000  # bytes of JSON (a meta record holds at most 1 MB, framecache.MAX_HEADER)
 
 
 class CacheRecorder:
@@ -81,6 +84,31 @@ class CacheRecorder:
         if not frames:
             return None
         return (frames[-1], *load(r, frames[-1]))
+
+    def note_build(self, scene_key: str, digests: dict[str, str]) -> None:
+        """Keep what a fresh build of the scene held (checkpoint.build_digests) with the frames: after an edit, a
+        resume from this file's checkpoints compares it with its own build (core/simcache.py)."""
+        if self._writer is None or self.error is not None:
+            return
+        meta = {"build": digests, "scene_key": scene_key}
+        if len(json.dumps(meta)) > MAX_BUILD_META:
+            meta = {"build": None, "scene_key": scene_key}  # too many arrays to list: edits resume from frame 0
+        try:
+            self._writer.meta(meta)
+            self._writer.commit(STATIC_FRAME)
+        except OSError as e:
+            self.error = f"recording stopped: {e.strerror or e}"
+
+    def last_build(self) -> dict | None:
+        """The newest ``note_build`` record in the file: {"build": digests or None, "scene_key": ...}, or None."""
+        if self.path is None or not self.path.exists():
+            return None
+        from .framecache import open_reader
+
+        for m in reversed(open_reader(self.path).metas()):
+            if "scene_key" in m:
+                return m
+        return None
 
     def record(self, sim, checkpoint: bool = False) -> None:
         """Keep this frame. ``checkpoint`` (file recordings only) also saves the whole sim state with it, so a

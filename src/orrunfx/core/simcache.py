@@ -1,0 +1,293 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Re-simulate only from the frame an edit changes (docs/plans/sims-cache-boxless.md).
+
+A frame cache (core/framecache.py) holds the frames a run cooked and, every few frames, a checkpoint of the whole
+sim (core/checkpoint.py). When the scene changes, ``first_changed_frame`` says from which frame on the cooked
+frames may differ: an edit of a key at 2 s leaves everything before it as it was. ``truncate_after`` then cuts
+the file after the newest checkpoint before that frame, and the sim carries on from that checkpoint instead of
+frame 0. Every solver shares the one clock (coupling/scheduler.py) and the one file, so one cut serves them all.
+
+How the frame is found: two scenes are compared field by field (render settings, lights, node positions and
+markers never change a simulation). A difference in something that varies over time is evaluated at every frame
+on both sides, and the first frame whose inputs differ wins:
+
+* graph keyframes and expressions (``anim``/``expr`` on a node, in frames): each animated node's parameters, old
+  and new, at every frame (expressions that read other channels through ``ch()`` are evaluated too);
+* key lists in seconds (``keys`` of animated boxes, hardware, characters, field colliders; a character's
+  ``muscles`` channels; a pin's ``path``): from the key two before the first one that changed, since smooth curves
+  reach that far back;
+* start/release times (``release``, ``release_time``, ``engage_time``, ``start`` in seconds; a gas source's
+  ``start``/``end`` in frames): the earlier of the two.
+
+Any other difference, and a character whose effort is solved over its whole key range (``activation`` "motion"),
+changes the sim from frame 0. The state at frame ``f`` comes from stepping (f-1, f], so a change of the inputs at
+time ``t`` shows first at frame ``floor(t * fps) + 1``; frames before ``first_changed_frame`` stay valid (it rounds
+down, one frame early rather than late).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+
+# Never change a simulation: the final render, the lights, where nodes sit, markers on the timeline.
+SIM_IGNORED = ("render", "lighting", "node_layout", "markers")
+NODE_IGNORED = ("pos", "label", "comment", "color", "collapsed", "flags_ui")
+SECONDS_KEYS = ("keys",)  # lists of {"time": s, ...}
+SECONDS_TIMES = ("release", "release_time", "engage_time", "start")  # one time in seconds (None: never)
+FRAME_TIMES = {"gas_sources": ("start", "end"), "gas_source": ("start", "end")}  # times in frames (list, node type)
+MAX_EVALS = 400_000  # graph channel evaluations (frames x animated channels) before giving up: frame 0
+
+
+def sim_dict(scene) -> dict:
+    """The parts of a scene (or its dict) a simulation reads."""
+    d = scene.to_dict() if hasattr(scene, "to_dict") else dict(scene)
+    d = json.loads(json.dumps(d, default=_plain))  # tuples -> lists, the same as after a save and load
+    for k in SIM_IGNORED:
+        d.pop(k, None)
+    return d
+
+
+def _plain(v):
+    if hasattr(v, "tolist"):
+        return v.tolist()
+    if hasattr(v, "__dict__"):
+        return vars(v)
+    return str(v)
+
+
+def sim_key(scene, backend: str = "") -> str:
+    """A hash of everything a cache's frames depend on: the scene's sim part, this build and the backend."""
+    from .. import __version__
+
+    blob = json.dumps([sim_dict(scene), __version__, backend], sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(blob.encode()).hexdigest()[:32]
+
+
+# -- which frame an edit changes --------------------------------------------------------------------------------
+def first_changed_frame(old, new, fps: float, end: int = 0) -> int | None:
+    """The first frame whose simulated state may differ between the scenes ``old`` and ``new`` (Scene objects or
+    their dicts); None when the simulation is the same. ``end``: the last frame that matters (cooked frames)."""
+    a, b = sim_dict(old), sim_dict(new)
+    if a == b:
+        return None
+    fps = float(fps)
+    if (a.get("settings") or {}) != (b.get("settings") or {}):
+        return 0
+    first = math.inf
+    for k in sorted(set(a) | set(b)):
+        x, y = a.get(k), b.get(k)
+        if x == y:
+            continue
+        if k == "graph":
+            t = _graph_frame(x, y, fps, end)
+        elif isinstance(x, list) and isinstance(y, list):
+            t = _list_frame(k, x, y, fps)
+        else:
+            t = 0
+        first = min(first, t)
+        if first <= 0:
+            return 0
+    return None if first == math.inf else int(first)  # inf: only things no sim reads differ
+
+
+def _seconds_to_frame(t, fps: float) -> int:
+    """The last frame a change of the inputs at time ``t`` [s] cannot reach (rounded down)."""
+    if t is None:
+        return math.inf
+    return max(0, math.floor(float(t) * fps + 1e-6))
+
+
+def _list_frame(kind: str, xs: list, ys: list, fps: float) -> float:
+    """Object lists (rigid_boxes, characters, ...): the objects must be the same ones in the same order; then
+    each pair is compared field by field."""
+    if len(xs) != len(ys):
+        return 0
+    first = math.inf
+    for x, y in zip(xs, ys, strict=True):
+        if x == y:
+            continue
+        if not (isinstance(x, dict) and isinstance(y, dict)) or set(x) != set(y) or x.get("name") != y.get("name"):
+            return 0
+        if kind == "characters" and ("motion" in (x.get("activation"), y.get("activation"))):
+            return 0  # effort is solved over the whole key range: one key changes it everywhere
+        for f in x:
+            if x[f] != y[f]:
+                first = min(first, _field_frame(kind, f, x[f], y[f], fps))
+                if first <= 0:
+                    return 0
+    return first
+
+
+def _field_frame(kind: str, f: str, u, v, fps: float) -> float:
+    """One field of an object (or one parameter of a graph node of type ``kind``) changed from u to v."""
+    if f in SECONDS_KEYS and isinstance(u, list) and isinstance(v, list):
+        return _keys_frame(u, v, fps, lambda k: k.get("time") if isinstance(k, dict) else None)
+    if f == "path" and (u is None or isinstance(u, list)) and (v is None or isinstance(v, list)):
+        return _keys_frame(u or [], v or [], fps, lambda k: k[0] if isinstance(k, (list, tuple)) and k else None)
+    if f == "muscles" and isinstance(u, dict) and isinstance(v, dict):
+        return min((_keys_frame(u.get(c) or [], v.get(c) or [], fps,
+                                lambda k: k[0] if isinstance(k, (list, tuple)) and k else None)
+                    for c in set(u) | set(v) if u.get(c) != v.get(c)), default=math.inf)
+    if f in FRAME_TIMES.get(kind, ()):
+        return _frame_times(u, v)
+    if f in SECONDS_TIMES and _num_or_none(u) and _num_or_none(v):
+        return min(_seconds_to_frame(u, fps), _seconds_to_frame(v, fps))
+    return 0
+
+
+def _num_or_none(v) -> bool:
+    return v is None or (isinstance(v, (int, float)) and not isinstance(v, bool))
+
+
+def _frame_times(u, v) -> float:
+    """A start or end frame moved from u to v (-1: never ends)."""
+    vals = [w for w in (u, v) if isinstance(w, (int, float)) and not isinstance(w, bool) and w >= 0]
+    return max(0, math.floor(min(vals)) - 1) if vals else 0
+
+
+def _keys_frame(u: list, v: list, fps: float, time_of) -> float:
+    """Two key lists (times in seconds): the frame up to which both curves are the same for sure. A key change
+    reaches back to the key two before it (smooth tangents use the neighbours)."""
+    try:
+        su = sorted(u, key=lambda k: float(time_of(k)))
+        sv = sorted(v, key=lambda k: float(time_of(k)))
+    except (TypeError, ValueError):
+        return 0
+    i = 0
+    while i < len(su) and i < len(sv) and su[i] == sv[i]:
+        i += 1
+    if i == len(su) and i == len(sv):
+        return math.inf
+    back = i - 2
+    if back < 0:
+        return 0  # the first keys hold the value from time 0 on
+    t = min(float(time_of(su[back])), float(time_of(sv[back])))
+    return _seconds_to_frame(t, fps)
+
+
+def _graph_frame(x, y, fps: float, end: int) -> float:
+    """Graphs that differ only in keyframes and expressions: the first frame any animated node's parameters
+    differ, evaluated frame by frame (expressions with ch() included). Anything else: frame 0."""
+    if not (isinstance(x, dict) and isinstance(y, dict)):
+        return 0
+    if {k: v for k, v in x.items() if k != "nodes"} != {k: v for k, v in y.items() if k != "nodes"}:
+        return 0  # links, boxes, subnets
+    nx, ny = x.get("nodes") or {}, y.get("nodes") or {}
+    if set(nx) != set(ny):
+        return 0
+    animated, first = [], math.inf
+    for nid in sorted(nx):
+        a, b = _sans(nx[nid], NODE_IGNORED), _sans(ny[nid], NODE_IGNORED)
+        if a != b and (_sans(a, ("anim", "expr", "params")) != _sans(b, ("anim", "expr", "params"))):
+            return 0  # the type, version, a flag changed
+        pa, pb = a.get("params") or {}, b.get("params") or {}
+        if pa != pb:  # a parameter: times and key lists like an object's fields, anything else from frame 0
+            if set(pa) != set(pb):
+                return 0
+            for k in pa:
+                if pa[k] != pb[k]:
+                    first = min(first, _field_frame(str(a.get("type")), k, pa[k], pb[k], fps))
+                    if first <= 0:
+                        return 0
+        chans = sorted(set(a.get("anim") or {}) | set(a.get("expr") or {}) | set(b.get("anim") or {})
+                       | set(b.get("expr") or {}))
+        animated += [(nid, c) for c in chans]
+    if not animated or all((nx[n].get("anim"), nx[n].get("expr")) == (ny[n].get("anim"), ny[n].get("expr"))
+                           for n in nx):
+        return first  # no curve changed (an expression reading a changed plain value changed above: frame 0)
+    end = max(int(end), 0)
+    if (end + 1) * len(animated) > MAX_EVALS:
+        return 0
+    from .nodegraph import Graph, GraphError
+
+    ga, gb = Graph(x), Graph(y)
+    try:
+        for f in range(min(end + 2, first)):  # one past the end: a change there still invalidates nothing cooked
+            for nid, chan in animated:
+                if ga.channel_value(nid, chan, float(f), fps) != gb.channel_value(nid, chan, float(f), fps):
+                    return max(0, f - 1)
+    except (GraphError, KeyError, ValueError, TypeError, ZeroDivisionError, OverflowError):
+        return 0
+    return first
+
+
+def _sans(d: dict, keys) -> dict:
+    return {k: v for k, v in d.items() if k not in keys} if isinstance(d, dict) else d
+
+
+# -- cutting a frame cache ----------------------------------------------------------------------------------------
+def truncate_after(path, frame: int) -> int | None:
+    """Cut the frame cache at ``path`` right after the committed checkpoint at ``frame`` (the last one, when a resume
+    after a crash committed that frame twice); every later record (frames, checkpoints, topology) is dropped. No
+    writer may have the file open. Returns the new size, or None when the file holds no such checkpoint."""
+    from .framecache import KIND_COMMIT, KIND_META, _scan
+
+    p = Path(path)
+    with open(p, "rb") as f:
+        found, keep = _scan(f)
+    cut, ck = None, False
+    for kind, h, _, _, end in found:
+        if end > keep:
+            break
+        if kind == KIND_META and h.get("checkpoint") == frame:
+            ck = True
+        elif kind == KIND_COMMIT:
+            if ck and h.get("frame") == frame:
+                cut = end
+            ck = False
+    if cut is None:
+        return None
+    os.truncate(p, cut)
+    return cut
+
+
+def checkpoint_before(path, frame: int) -> int | None:
+    """The newest checkpoint in the frame cache at ``path`` strictly before ``frame``, or None."""
+    from .checkpoint import checkpoints
+    from .framecache import open_reader
+
+    p = Path(path)
+    if not p.exists() or not p.stat().st_size:
+        return None
+    try:
+        ok = [c for c in checkpoints(open_reader(p)) if c < frame]
+    except (OSError, ValueError):
+        return None
+    return ok[-1] if ok else None
+
+
+def prepare_resume(cache, old_scene, new_scene, fps: float) -> int | None:
+    """Get the frame cache ``cache``, made from ``old_scene`` (a Scene, its dict, or None when unknown), ready for a
+    run of ``new_scene``: cut after the newest checkpoint before the first frame the edit changes and return that
+    checkpoint's frame (the run carries on from it), or delete the file and return None (the run starts at frame 0).
+    The same scene keeps every frame (returns the newest checkpoint, or None when there is none)."""
+    from .checkpoint import checkpoints
+    from .framecache import open_reader
+
+    p = Path(cache)
+    if not p.exists() or not p.stat().st_size or old_scene is None:
+        p.unlink(missing_ok=True)
+        return None
+    try:
+        r = open_reader(p)
+        frames = [f for f in r.frames() if f >= 0]
+        ckpts = checkpoints(r)
+        built = next((m for m in reversed(r.metas()) if "scene_key" in m), None)
+    except (OSError, ValueError):
+        p.unlink(missing_ok=True)
+        return None
+    first = first_changed_frame(old_scene, new_scene, fps, end=max(frames, default=0))
+    if first is None:
+        return ckpts[-1] if ckpts else None
+    keep = [c for c in ckpts if c < first]
+    if not keep or not (built and built.get("build")):  # nothing valid to carry on from, or no record of the build
+        p.unlink(missing_ok=True)
+        return None
+    if truncate_after(p, keep[-1]) is None:
+        p.unlink(missing_ok=True)
+        return None
+    return keep[-1]
