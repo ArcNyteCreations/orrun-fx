@@ -72,8 +72,8 @@ class ChipButton(StageButton):
         self.chip = c
         self.update()
 
-    def paintEvent(self, e) -> None:
-        super().paintEvent(e)
+    def paintEvent(self, _event) -> None:
+        super().paintEvent(_event)
         if self.chip is None:
             return
         from PySide6.QtGui import QPainter, QPen
@@ -433,7 +433,7 @@ class PaintPanel(GlassFrame):
         for k, p in PRESETS.items():
             a = m.addAction(k.upper() if k in ("usd", "gltf") else k.capitalize(),
                             lambda k=k: self.export(k))  # fmt: skip
-            a.setToolTip(p["about"])
+            a.setToolTip(str(p["about"]))
         m.addSeparator()
         self.exr_box = m.addAction("Linear Maps As EXR")
         self.exr_box.setCheckable(True)

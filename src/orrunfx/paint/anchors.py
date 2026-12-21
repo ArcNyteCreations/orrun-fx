@@ -84,7 +84,7 @@ def anchor_for(field, points: np.ndarray) -> dict | None:
     own = own[(own >= 0) & (own < len(ids))]
     if not len(own):
         return None
-    shape = ids[int(np.bincount(own).argmax())]
+    shape = ids[int(np.argmax(np.bincount(own)))]
     fr = shape_frame(field, shape)
     return None if fr is None else {"shape": shape, **fr}
 

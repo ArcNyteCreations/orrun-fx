@@ -131,7 +131,7 @@ class PaintMode(DrawMode):
             if n is not None:
                 self.node = n
             try:
-                r = self.engine.paint_layers(self.node) if self.node else {"node": None, "layers": []}
+                r: dict = self.engine.paint_layers(self.node) if self.node else {"node": None, "layers": []}
                 self.host, self.items = r["node"], r["layers"]
             except Exception:  # noqa: BLE001 - a node that does not paint now: the box says so
                 self.host, self.items = None, []
@@ -437,7 +437,7 @@ class PaintMode(DrawMode):
         if self.mirror and "x" in self.mirror:  # the mirror image's ring, across the field's centre plane
             f = self.engine.field(self.node) if self.node else None
             hw = self.surface(at, self.node) if f is not None and self.stroke is None else None
-            if hw is not None:
+            if f is not None and hw is not None:
                 lo, hi = (np.asarray(b, float) for b in f.bounds())
                 q = hw.copy()
                 q[0] = (lo[0] + hi[0]) - q[0]

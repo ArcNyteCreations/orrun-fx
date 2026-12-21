@@ -29,9 +29,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--steps", type=int, default=STEPS)
     a = ap.parse_args(argv)
 
-    import torch
-    from diffusers import AutoencoderKL, ControlNetModel, StableDiffusionXLControlNetPipeline
-    from PIL import Image
+    # the optional component's own Python has these (never the app's)
+    import torch  # ty: ignore[import-not-found]
+    from diffusers import (  # ty: ignore[import-not-found]
+        AutoencoderKL,
+        ControlNetModel,
+        StableDiffusionXLControlNetPipeline,
+    )
+    from PIL import Image  # ty: ignore[import-not-found]
 
     cuda = torch.cuda.is_available()
     dtype = torch.float16 if cuda else torch.float32

@@ -297,7 +297,7 @@ def dab_mapper(field):
             frames = Frames.from_dict(json.loads(layer_frames))
 
         def run(stroke: dict, d: np.ndarray) -> np.ndarray:
-            if frames is not None:
+            if frames is not None and body is not None:
                 d = np.array(d, copy=True)
                 d[:, :3] = frames.map(body.state, d[:, :3], to_rest=False)
                 return d

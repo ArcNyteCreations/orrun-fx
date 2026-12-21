@@ -80,7 +80,7 @@ def _write(folder: Path, stem: str, arr, exr: bool, linear: bool, udim: int, siz
         if exr:
             f = f"{stem}{suffix}.exr"
             x = np.asarray(img, np.float32)
-            if x.max(initial=0.0) > 1.5 and np.asarray(img).dtype == np.uint8:
+            if np.asarray(img).dtype == np.uint8 and float(np.max(x, initial=0.0)) > 1.5:
                 x = x / 255.0
             x = x[..., None] if x.ndim == 2 else x
             write_exr(folder / f, np.ascontiguousarray(x))

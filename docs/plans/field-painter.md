@@ -139,4 +139,5 @@ Gates that measure something other than the table says:
 - G11: a 5 cm ball at resolution 256 within 4 s on the software device.
 - G12: the UI monkey step is added; the monkey itself runs in CI only.
 
-Known, not from this change: `ps_surface` crashes now and then on the software Vulkan driver (issue 530, on main).
+Fixed on the way (issue 530, also on main): the sims' brick reader asked for `store_child[-1]` at the end of its walk, which
+lavapipe loads even with no lane left; it crashed when that address was unmapped (`tests/simkit/test_simkit_bricks.py`).

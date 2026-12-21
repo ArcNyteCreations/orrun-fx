@@ -10,6 +10,7 @@ in world space, so noise and masks run across the parts as across one object."""
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 
@@ -42,7 +43,7 @@ class Part:
     n: np.ndarray
     found: np.ndarray  # the texel's line crossed the surface (else: the nearest point of the zero set)
     raw: object = None  # the (n, 8) float32 sample buffer on the device
-    source: object = None  # the store whose tiles this one was laid out again from (another texel size), or None
+    source: Any = None  # the store whose tiles this one was laid out again from (another texel size), or None
 
     @property
     def scale(self) -> float:
