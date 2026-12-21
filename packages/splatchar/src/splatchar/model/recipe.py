@@ -73,7 +73,20 @@ SHAPES = {
 }
 BOOLEANS = {"union", "intersect", "subtract"}
 BLENDS = {"morph"}
-MODIFIERS = {"groove", "shell", "offset", "mirror", "array", "radial", "displace", "scatter", "damage", "band", "skin"}
+MODIFIERS = {
+    "groove",
+    "shell",
+    "offset",
+    "mirror",
+    "array",
+    "radial",
+    "displace",
+    "scatter",
+    "damage",
+    "band",
+    "skin",
+    "deform",
+}
 MAX_INSTANCES = 100_000
 MAX_DAMAGE = 200_000  # cuts, dents or marks in one damage node
 DENT_LIP = 0.15  # the raised lip around a dent, as a fraction of its depth
@@ -395,6 +408,8 @@ class Recipe:
             return tuple(cur)
         if kind == "skin":
             return self._skin(n, child, p, ids, track)
+        if kind == "deform":
+            return self._deform(n, child, p, ids, track)
         if kind in ("shell", "offset", "displace"):
             cur = list(self._eval(child, p, ids, track))
             if kind == "shell":
@@ -434,6 +449,27 @@ class Recipe:
                 best = cur if best is None else pick(cur[0] < best[0], best, cur)
             return tuple(best)
         raise RecipeError(f"unknown kind {kind!r}")
+
+    def _deform(self, n: dict, child: str, p: np.ndarray, ids: dict[str, int], track: bool):
+        """A domain warp (splatchar.model.deform): the child read at the inverse-mapped point, its distance
+        divided by the warp's local stretch so it stays a distance bound."""
+        from . import deform as DF
+
+        cb = self._bounds_cached(child)
+        q, stretch = DF.inverse(n, p, cb)
+        cur = list(self._eval(child, q, ids, track))
+        cur[0] = cur[0] / stretch
+        if n["op"] in ("noise", "image"):
+            cur[0] = DF.displace(n, p, cur[0])
+        if track:  # normals follow the warp: n_world ~ J^T n_child, J = dq/dp by central differences
+            h = 1e-5 * max(1.0, float(np.max(np.abs(p))) if len(p) else 1.0)
+            J = np.empty((len(p), 3, 3))
+            for a in range(3):
+                e = np.zeros(3)
+                e[a] = h
+                J[:, :, a] = (DF.inverse(n, p + e, cb)[0] - DF.inverse(n, p - e, cb)[0]) / (2 * h)
+            cur[3] = np.einsum("nji,njk->nik", J, cur[3])
+        return tuple(cur)
 
     def _damage(self, n: dict, p: np.ndarray, ids: dict[str, int], track: bool):
         """The child with dents pressed in (the points are moved, so the child is read where the surface came
@@ -949,6 +985,10 @@ class Recipe:
         if k == "band":  # a correction can move the surface out by at most its reach
             a = max(float(n.get("reach", 0.0)), 0.0)
             return lo - a, hi + a
+        if k == "deform":
+            from . import deform as DF
+
+            return DF.bounds(n, lo, hi)
         if k == "damage":
             # cuts only take away; a dent's lip can rise by DENT_LIP of its depth (and a thin wall dented
             # through bulges out the far side by the depth)
@@ -1004,6 +1044,7 @@ def check_node(node_id: str, n: dict, existing: dict) -> None:
         "displace": ["child", "amplitude", "scale"], "halfspace": ["normal"], "edge": ["faces", "radius"],
         "polyline": ["points", "radius"], "lattice": ["cell", "thickness"], "scatter": ["child", "instances"],
         "damage": ["child"], "band": ["child", "band"], "morph": ["children"], "skin": ["child", "skin"],
+        "deform": ["child", "op"],
     }[kind]  # fmt: skip
     missing = [r for r in req if r not in n]
     if missing:
@@ -1097,6 +1138,10 @@ def _check_params(node_id: str, n: dict) -> None:
         raise RecipeError(f"{node_id}: axis must be 0 (x), 1 (y) or 2 (z), got {n['axis']!r}")
     if kind in ("array", "radial") and (not isinstance(n["count"], int) or isinstance(n["count"], bool)):
         raise RecipeError(f"{node_id}: count must be a whole number, got {n['count']!r}")
+    if kind == "deform":
+        from . import deform as DF
+
+        DF.check(n)
     if kind == "polyline":
         pts = n["points"]
         if not (

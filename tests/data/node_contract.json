@@ -243,7 +243,8 @@
   "params": {
    "mode": "union",
    "radius": 0.0,
-   "seam": "sharp"
+   "seam": "sharp",
+   "steps": 4
   }
  },
  "field_box@1": {
@@ -571,6 +572,23 @@
    "thickness": 0.004
   }
  },
+ "field_lattice_deform@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "counts": [
+    3,
+    3,
+    3
+   ],
+   "margin": 0.01,
+   "offsets": ""
+  }
+ },
  "field_material@1": {
   "inputs": [
    "field"
@@ -743,6 +761,34 @@
    "thickness": 0.01
   }
  },
+ "field_shrinkwrap@1": {
+  "inputs": [
+   "field",
+   "target"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "offset": 0.0,
+   "thickness": 0.002
+  }
+ },
+ "field_simple_deform@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "angle": 45.0,
+   "axis": "x",
+   "factor": 0.5,
+   "mode": "bend",
+   "toward": "z"
+  }
+ },
  "field_sphere@1": {
   "inputs": [],
   "outputs": [
@@ -760,6 +806,23 @@
     0.0,
     0.0
    ]
+  }
+ },
+ "field_texture_displace@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "amplitude": 0.002,
+   "axis": "z",
+   "image": "",
+   "octaves": 3,
+   "scale": 0.05,
+   "seed": 0,
+   "source": "noise"
   }
  },
  "field_to_mesh@1": {
@@ -843,6 +906,21 @@
    "resolution": 128,
    "seed": 0,
    "view": "mesh"
+  }
+ },
+ "field_wave@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "amplitude": 0.02,
+   "axis": "x",
+   "phase": 0.0,
+   "toward": "z",
+   "wavelength": 0.2
   }
  },
  "field_weld@1": {
@@ -2242,6 +2320,20 @@
    "count": 100,
    "group": "",
    "seed": 0
+  }
+ },
+ "sculpt_extract@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "mode": "extract",
+   "region": "[]",
+   "spacing": 0.004,
+   "thickness": 0.004
   }
  },
  "sculpt_layer@1": {

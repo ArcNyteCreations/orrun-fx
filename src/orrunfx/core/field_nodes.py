@@ -128,9 +128,14 @@ _shape("field_half_space", "Field Half Space",
 
 
 # -- operations -----------------------------------------------------------------------------------
-_BLEND = ParamSpec("Seam", choices=("sharp", "round", "chamfer", "smooth"),
+_BLEND = ParamSpec("Seam", choices=("sharp", "round", "chamfer", "smooth", "columns", "stairs", "pipe", "engrave",
+                                     "groove", "tongue"),
                    help="sharp: a hard edge; round: a fillet of the radius; chamfer: a 45° bevel of the radius; "
-                        "smooth: a soft organic blend")
+                        "smooth: a soft organic blend; columns: round flutes along the seam; stairs: flat steps; "
+                        "pipe: a tube along the seam; engrave/groove/tongue: a V cut, a channel or a raised rib "
+                        "where B meets A")
+_STEPS = ParamSpec("Steps", "", 1, 64, 1, 12, 1, 0, integer=True,
+                   help="How many flutes (columns) or steps (stairs) the seam gets")
 _RADIUS = _len("Radius", "Size of the fillet, chamfer or blend at the seam", 0.0, (0.0, 0.1))
 
 
@@ -138,8 +143,8 @@ _RADIUS = _len("Radius", "Size of the fillet, chamfer or blend at the seam", 0.0
       inputs=[Socket("a", "field"), Socket("b", "field", multi=True)], outputs=[FIELD_OUT],
       params={"mode": ParamSpec("Mode", choices=("union", "subtract", "intersect"),
                                 help="union: join; subtract: cut every B out of A; intersect: keep the overlap"),
-              "seam": _BLEND, "radius": _RADIUS},
-      defaults={"mode": "union", "seam": "sharp", "radius": 0.0},
+              "seam": _BLEND, "radius": _RADIUS, "steps": _STEPS},
+      defaults={"mode": "union", "seam": "sharp", "radius": 0.0, "steps": 4},
       summary="{mode} of the inputs, {seam} seam[ {radius}]")
 def _boolean(ctx, inputs, p):
     """Join, cut or overlap fields, with a sharp, filleted, chamfered or smooth seam. Each field in B is
@@ -151,6 +156,8 @@ def _boolean(ctx, inputs, p):
     rn = {"kind": p["mode"], "children": [a.root, *[b.root for b in bs]], "blend": p["seam"]}
     if p["seam"] != "sharp" and p["radius"] > 0:  # a seam of radius 0 is a sharp edge
         rn["radius"] = float(p["radius"])
+        if p["seam"] in ("columns", "stairs"):
+            rn["steps"] = int(p.get("steps", 4))
     else:
         rn["blend"] = "sharp"
     return _build(ctx, rn, [a, *bs])

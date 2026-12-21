@@ -1,0 +1,158 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Deform nodes: Simple Deform (bend, twist, taper, stretch), Wave, Lattice, Texture Displace and Shrinkwrap.
+
+Each is a domain warp on the field (splatchar ``deform`` kind), so the result stays a distance bound and the
+whole chain stays editable. Bend and twist angles cover the input's length along the axis, as in Blender's
+Simple Deform; the lattice box fits the input's bounds. docs/FIELD_MODELING.md "Deforms".
+"""
+
+from __future__ import annotations
+
+import json
+
+import numpy as np
+
+from .field_nodes import FIELD_IN, FIELD_OUT, _build, _len, _need
+from .nodegraph import GraphError, Socket, node
+from .params import ParamSpec
+
+_AXES = {"x": 0, "y": 1, "z": 2}
+_AXIS = ParamSpec("Axis", choices=tuple(_AXES), help="The axis the deform runs along")
+
+
+def _bounds(f) -> tuple[np.ndarray, np.ndarray]:
+    return f.recipe().bounds()
+
+
+@node("field_simple_deform", "Field Simple Deform", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
+      params={"mode": ParamSpec("Mode", choices=("bend", "twist", "taper", "stretch"),
+                                help="bend: curl along the axis; twist: turn about it; taper: grow or shrink along "
+                                     "it; stretch: lengthen it (keeping the volume)"),
+              "angle": ParamSpec("Angle", "°", -3600.0, 3600.0, -360.0, 360.0, 1.0, 1,
+                                 help="Bend or twist over the part's whole length"),
+              "factor": ParamSpec("Factor", "", -0.95, 20.0, -0.9, 3.0, 0.01, 3,
+                                  help="Taper: size change from one end to the other; stretch: length change"),
+              "axis": _AXIS,
+              "toward": ParamSpec("Bend toward", choices=tuple(_AXES), help="The axis a bend curls toward")},
+      defaults={"mode": "bend", "angle": 45.0, "factor": 0.5, "axis": "x", "toward": "z"},
+      summary="{mode} along {axis}")  # fmt: skip
+def _simple(ctx, inputs, p):
+    """Bend, twist, taper or stretch a part along an axis, like Blender's Simple Deform. Angles cover the part's
+    whole length; amount 0 leaves it as it is. The surface stays a true distance bound."""
+    f = _need(ctx, inputs)
+    lo, hi = _bounds(f)
+    ax = _AXES[p["axis"]]
+    length = max(float(hi[ax] - lo[ax]), 1e-6)
+    mode = p["mode"]
+    if mode == "bend":
+        to = _AXES[p["toward"]]
+        if to == ax:
+            raise GraphError(f"node {ctx.node_id!r}: bend toward must differ from the axis")
+        rn = {"op": "bend", "angle": float(p["angle"]), "length": length, "axis": ax, "toward": to}
+    elif mode == "twist":
+        rn = {"op": "twist", "angle": float(p["angle"]) / length, "axis": ax}
+    elif mode == "taper":
+        rn = {"op": "taper", "amount": float(p["factor"]) / length, "axis": ax}
+    else:
+        rn = {"op": "stretch", "factor": max(1.0 + float(p["factor"]), 0.05), "axis": ax, "volume": True}
+    return _build(ctx, {"kind": "deform", "child": f.root, **rn}, [f])
+
+
+@node("field_wave", "Field Wave", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
+      params={"amplitude": ParamSpec("Height", "m", -1.0, 1.0, -0.1, 0.1, 0.001, 4, help="How far the wave moves it"),
+              "wavelength": _len("Wavelength", "Length of one wave", 1e-4, (0.01, 1.0)),
+              "phase": ParamSpec("Phase", "°", -3600.0, 3600.0, -180.0, 180.0, 1.0, 1, help="Slides the wave along"),
+              "axis": _AXIS,
+              "toward": ParamSpec("Moves along", choices=tuple(_AXES), help="The direction the wave pushes")},
+      defaults={"amplitude": 0.02, "wavelength": 0.2, "phase": 0.0, "axis": "x", "toward": "z"},
+      summary="Waves {amplitude} high, {wavelength} long")  # fmt: skip
+def _wave(ctx, inputs, p):
+    """Ripple a part with a sine wave running along one axis and pushing along another (corrugation, a flag)."""
+    f = _need(ctx, inputs)
+    ax, to = _AXES[p["axis"]], _AXES[p["toward"]]
+    if to == ax:
+        raise GraphError(f"node {ctx.node_id!r}: the wave must push along another axis than it runs")
+    return _build(ctx, {"kind": "deform", "child": f.root, "op": "wave", "amplitude": float(p["amplitude"]),
+                        "wavelength": float(p["wavelength"]), "phase": float(p["phase"]), "axis": ax,
+                        "toward": to}, [f])  # fmt: skip
+
+
+def _points(ctx, text: str, count: int) -> list:
+    try:
+        pts = json.loads(text) if text.strip() else []
+    except ValueError as e:
+        raise GraphError(f"node {ctx.node_id!r}: points are not JSON ({e})") from None
+    if not pts:
+        return [[0.0, 0.0, 0.0]] * count
+    if len(pts) != count or any(len(q) != 3 for q in pts):
+        raise GraphError(f"node {ctx.node_id!r}: needs {count} points of [x, y, z], got {len(pts)}")
+    return [[float(v) for v in q] for q in pts]
+
+
+@node("field_lattice_deform", "Field Lattice", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
+      params={"counts": ParamSpec("Points", "", 2, 4, 2, 4, 1, 0, vector=True,
+                                  help="Lattice points along x, y and z (2 to 4)"),
+              "offsets": ParamSpec("Moves", text=True, max_len=20_000,
+                                   help="How far each lattice point moved, as JSON [[x, y, z], ...], x fastest. "
+                                        "Empty: the lattice at rest"),
+              "margin": _len("Margin", "Room around the part inside the lattice box", 0.0, (0.0, 0.1))},
+      defaults={"counts": (3, 3, 3), "offsets": "", "margin": 0.01},
+      summary="A lattice around the part")  # fmt: skip
+def _lattice(ctx, inputs, p):
+    """Shape a part by moving the points of a lattice around it (a Bezier volume). The lattice box fits the part
+    plus the margin; the lattice at rest leaves it as it is. Edit mode drags the points."""
+    f = _need(ctx, inputs)
+    lo, hi = _bounds(f)
+    c = [int(round(v)) for v in p["counts"]]
+    if not all(2 <= v <= 4 for v in c):
+        raise GraphError(f"node {ctx.node_id!r}: lattice points must be 2 to 4 per axis")
+    m = float(p["margin"])
+    off = _points(ctx, p["offsets"], c[0] * c[1] * c[2])
+    return _build(ctx, {"kind": "deform", "child": f.root, "op": "lattice", "counts": c, "offsets": off,
+                        "lo": [float(v) - m for v in lo], "hi": [float(v) + m for v in hi]}, [f])  # fmt: skip
+
+
+@node("field_texture_displace", "Field Texture Displace", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
+      params={"source": ParamSpec("Source", choices=("noise", "image"), help="noise: fractal noise; image: a height "
+                                                                            "map projected along the axis"),
+              "amplitude": ParamSpec("Depth", "m", -0.2, 0.2, -0.01, 0.01, 0.0001, 5, help="How far it pushes out"),
+              "scale": _len("Size", "Noise feature size, or the width the image covers", 1e-4, (0.005, 1.0)),
+              "octaves": ParamSpec("Detail", "", 1, 6, 1, 6, 1, 0, integer=True, help="Noise layers (finer each)"),
+              "seed": ParamSpec("Seed", "", 0, 1_000_000, 0, 100, 1, 0, integer=True, help="Another noise"),
+              "image": ParamSpec("Image", text=True, help="Height map file (grey: white is high)"),
+              "axis": ParamSpec("Project along", choices=tuple(_AXES), help="The image is projected along this")},
+      defaults={"source": "noise", "amplitude": 0.002, "scale": 0.05, "octaves": 3, "seed": 0, "image": "",
+                "axis": "z"},
+      summary="{source} relief {amplitude} deep")  # fmt: skip
+def _texture(ctx, inputs, p):
+    """Push the surface out by a texture: fractal noise or a grey height map. The slope of the relief is
+    accounted for, so the field stays a distance bound."""
+    f = _need(ctx, inputs)
+    rn = {"kind": "deform", "child": f.root, "op": p["source"], "amplitude": float(p["amplitude"])}
+    if p["source"] == "noise":
+        rn.update(scale=float(p["scale"]), octaves=int(p["octaves"]), seed=int(p["seed"]))
+    else:
+        if not p["image"]:
+            return {"field": f}  # no image picked yet: pass through
+        rn.update(path=str(p["image"]), extent=float(p["scale"]), axis=_AXES[p["axis"]])
+    return _build(ctx, rn, [f])
+
+
+@node("field_shrinkwrap", "Field Shrinkwrap", "field", "field",
+      inputs=[FIELD_IN, Socket("target", "field")], outputs=[FIELD_OUT],
+      params={"offset": ParamSpec("Offset", "m", -1.0, 1.0, -0.02, 0.02, 0.0005, 4,
+                                  help="Gap between the target's surface and the wrapped layer"),
+              "thickness": _len("Thickness", "How thick the wrapped layer is", 1e-5, (0.0005, 0.02))},
+      defaults={"offset": 0.0, "thickness": 0.002},
+      summary="Wraps onto the target {thickness} thick")  # fmt: skip
+def _shrinkwrap(ctx, inputs, p):
+    """Lay the part onto the target's surface as a skin of the given thickness (straps, decals, armour plates
+    that hug a body). Where the part covers the target, it takes the target's shape."""
+    f, t = _need(ctx, inputs), _need(ctx, inputs, "target")
+    th = float(p["thickness"])
+    nodes = {
+        f"{ctx.node_id}:out": {"kind": "offset", "child": t.root, "amount": float(p["offset"]) + 0.5 * th},
+        f"{ctx.node_id}:skin": {"kind": "shell", "child": f"{ctx.node_id}:out", "thickness": th},
+    }
+    return _build(ctx, {"kind": "intersect", "children": [f"{ctx.node_id}:skin", f.root], "blend": "sharp"},
+                  [f, t], parts=nodes)
