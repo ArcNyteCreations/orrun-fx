@@ -150,7 +150,10 @@ class UnifiedClothSolver(ClothSolver):
         if new:
             pts0 = self._static_mesh[0]
             start = (0 if pts0 is None else len(pts0)) + sum(b[1] for b in self._bodies.values())
-            self._bodies[surf.name] = (start, len(x), np.asarray(surf.triangles, np.int32).reshape(-1, 3), x, v)
+            from ..solid.model import outward
+
+            tris = outward(x, np.asarray(surf.triangles, np.int64).reshape(-1, 3)).astype(np.int32)
+            self._bodies[surf.name] = (start, len(x), tris, x, v)
             self._imp_acc = None  # the collider mesh grows: impulses start again
         else:
             start, cnt, tris, _, _ = self._bodies[surf.name]

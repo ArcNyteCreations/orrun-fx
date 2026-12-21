@@ -380,7 +380,7 @@ def from_newton(nm, bend_scale: float | None = None):
             v = np.asarray(src.vertices, np.float64).reshape(-1, 3) * ss[i]
             R = quat_matrix(q)
             pts.append(v @ R.T + p)
-            tris.append(np.asarray(src.indices, np.int64).reshape(-1, 3) + sum(len(a) for a in pts[:-1]))
+            tris.append(outward(pts[-1], np.asarray(src.indices, np.int64).reshape(-1, 3)) + sum(len(a) for a in pts[:-1]))
             continue
         else:
             skipped.append(str(G(kind).name) + (" on a body" if kind == int(G.MESH) else ""))
@@ -416,3 +416,17 @@ def world_pose(local, body) -> tuple[np.ndarray, np.ndarray]:
         return p, q
     bp, bq = np.asarray(body[:3], np.float64), np.asarray(body[3:], np.float64)
     return bp + quat_matrix(bq) @ p, quat_mul(bq, q)
+
+
+def outward(x: np.ndarray, tris: np.ndarray) -> np.ndarray:
+    """A closed mesh's triangles wound outwards (the contact's inside/outside test reads the winding): flipped when
+    the enclosed volume comes out clearly negative. Meshes that enclose no clear volume (open sheets, a ground
+    patch) are left as they are; geometrically closed ones with seams or collapsed poles still count."""
+    x = np.asarray(x, np.float64)
+    t = np.asarray(tris, np.int64).reshape(-1, 3)
+    if not len(t):
+        return t
+    c = x[t.ravel()].mean(0)
+    vol = np.einsum("ij,ij->i", x[t[:, 0]] - c, np.cross(x[t[:, 1]] - c, x[t[:, 2]] - c)).sum() / 6.0
+    box = float(np.prod(np.maximum(x[t.ravel()].max(0) - x[t.ravel()].min(0), 1e-9)))
+    return t[:, ::-1].copy() if vol < -0.05 * box else t
