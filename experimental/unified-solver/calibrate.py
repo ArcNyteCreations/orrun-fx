@@ -76,12 +76,15 @@ def main() -> int:
         os.environ["ORRUNFX_ZOZO_ROOT"] = cloth_zozo.install(str(Path("zozo-install").resolve()))
         importlib.reload(cloth_zozo)
     rows = []
-    for case in os.environ.get("CAL_CASES", "tunic,drape").split(","):
+    for case in os.environ.get("CAL_CASES", "tunic,drape,layers").split(","):
         variant("base")
         ref = sbs.run(case, "zozo")["snaps"]
         floor = dist(sbs.run(case, "zozo", nudge=1e-4), ref)
         print(f"{case}: ZOZO chaos floor {floor} mm", flush=True)
-        for v in os.environ.get("CAL_VARIANTS", "base,damp0,air0,damp0+air0,fric0.5,bend0.5,bend2,str0.5").split(","):
+        # round 1 (run 50776279372): ZOZO has no material damping and no air drag; without them the distance fell
+        # 29 -> 21 mm (tunic) and 62 -> 24 mm (drape); friction and bending alone moved nothing much
+        default = "damp0+air0,damp0+air0+str0.5,damp0+air0+bend2,damp0+air0+str0.5+bend2"
+        for v in os.environ.get("CAL_VARIANTS", default).split(","):
             variant(v)
             try:
                 r = sbs.run(case, "unified")
