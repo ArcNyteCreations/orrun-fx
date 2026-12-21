@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 20
+FORMAT_VERSION = 21
 
 
 class FormatError(ValueError):
@@ -199,6 +199,17 @@ def _v19_to_v20(d: dict) -> dict:
     return d
 
 
+def _v20_to_v21(d: dict) -> dict:
+    """Format 21: sand, water and smoke act on each other (``settings.sims_together``). In older files they passed
+    through each other; those keep doing so."""
+    st = d.get("settings")
+    if isinstance(st, dict):
+        st.setdefault("sims_together", False)
+    elif st is None:
+        d["settings"] = {"sims_together": False}
+    return d
+
+
 MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     0: ("node type versions", _v0_to_v1),
     1: ("sleeping parts off for older shots", _v1_to_v2),
@@ -220,6 +231,7 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     17: ("cloth solver per contact group off for older files (the scene-wide setting stays)", _v17_to_v18),
     18: ("lighting: older files keep the viewport studio (nothing stored)", _v18_to_v19),
     19: ("unified cloth solver off for older files (their Fast groups stay on VBD)", _v19_to_v20),
+    20: ("sand, water and smoke pass through each other in older files", _v20_to_v21),
 }
 
 

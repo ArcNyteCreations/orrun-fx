@@ -6,6 +6,8 @@ There is no domain box: the grid follows the water. What holds it is colliders: 
 ground plane (z = 0, when a body asks for it and there is no tank), and the coupled solvers' colliders:
 - rigid -> liquid, lagged: boxes and fracture pieces are walls the water pushes back (buoyancy, splashes, a crate
   carried along), its pressure summed per body over the handover and handed back as forces;
+- mpm -> liquid, both ways ("mixture" rule, files of format 21 and newer): sand, snow, mud and jelly share the
+  water's cells (coupling/sediment.py: drag, one pressure, buoyancy, displacement);
 - anim -> liquid, field -> liquid, character -> liquid, one way: animated boxes, field parts (as bricks) and
   characters' skin push the water.
 
@@ -120,6 +122,7 @@ class LiquidSolver:
         self.device = device
         self.cloth_two_way = bool(getattr(scene.settings, "cloth_unified", False))  # format 20+: cloth in water
         self.scene = scene
+        self.mixture = None  # (coupling.sediment.Sediment, the MPM solver) when material shares the water's cells
         self.bodies: list[LiquidBody] = [b for b in scene.liquid_bodies if b.solver == self.name]
         dx = min((float(b.cell) for b in self.bodies), default=0.02)
         if not dx > 0:
@@ -147,10 +150,14 @@ class LiquidSolver:
 
             self.static_boxes = tank_boxes(scene.tank.lo, scene.tank.hi)
         self._t = _Handover()
+        self._box_src: list = []  # whose box each one is (None: the tank's)
         self.reset()
 
     def reset(self) -> None:
         self.c.reset()
+        if self.mixture is not None:
+            self.mixture[0].reset()
+            self.c.set_sediment(None)
         self.time = 0.0
         self.frame_calls = 0
         self.asleep = False  # at rest with nothing moving it: calls are skipped, state kept
@@ -251,18 +258,38 @@ class LiquidSolver:
         self._last_boxes = now
         return moved
 
+    def _material_moves(self) -> bool:
+        """MPM material in or near the water that is not at rest either."""
+        if self.mixture is None:
+            return False
+        exchange, mpm = self.mixture
+        if mpm.c.max_speed < SLEEP_SPEED * math.sqrt(9.81 * self.c.dx):
+            return False
+        return exchange.active or exchange.near(mpm.c, self.c, 2.0 * mpm.c.dx + mpm.c.max_speed * SLEEP_CHECK)
+
+    def set_mixture(self, source: str, mpm) -> None:
+        """Couple with an MPM solver's material through the grid (Coupler, mode "mixture")."""
+        from ..coupling.sediment import Sediment
+
+        g = math.sqrt(sum(float(a) ** 2 for a in self.scene.settings.gravity))
+        exchange = Sediment(mpm.materials, 0.5 * mpm.c.dx, g)
+        self.mixture = (exchange, mpm)
+        mpm.set_fluid_listener(exchange)
+
     def _due(self) -> float:
         """Time the water may go before its next step: what keeps it under a cell of motion per step (its own
         speed, a falling start, a moving collider), at most MAX_HOLD so lagged forces stay fresh."""
         c = self.c
         speed = c.max_speed + c.box_speed + 9.81 * MAX_HOLD
+        if self.mixture is not None and self.mixture[0].active:
+            speed = max(speed, self.mixture[1].c.max_speed + 9.81 * MAX_HOLD)
         return min(MAX_HOLD, c.cfl * c.dx / max(speed, 1e-6))
 
     def step(self, dt: float) -> None:
         """Called on every coupling handover; steps the water only when its own limit is due (the others may hand
         over far more often than water needs: XPBD rigid bodies at 24 per frame). In between, reaction forces
         hold their last value."""
-        moving = self._colliders_move()
+        moving = self._colliders_move() or self._material_moves()
         if self.asleep and moving:
             self.asleep, self.calm = False, 0.0
         self.time += dt
@@ -284,7 +311,11 @@ class LiquidSolver:
             j = j if j is not None and len(j) == len(pts) else np.zeros((len(pts), 3))
             self.c.set_sheet(pts, j)  # every step, so an impulse is spent once
             self._t.sheet_j = None
-        self.c.run(h)
+        if self.mixture is not None:
+            exchange, mpm = self.mixture
+            exchange.step(mpm.c, self.c, h)
+        else:
+            self.c.run(h)
         self._t.dt = h
         self._t.pushed = None
         self.steps += 1
@@ -370,7 +401,7 @@ class LiquidSolver:
         if self._t.dt <= 0:  # not stepped on this handover (or asleep): the last forces hold
             return self._t.last_forces.get(source)
         imp = self.c.box_impulses()
-        src = np.array([s == source for s in getattr(self, "_box_src", [])], bool)
+        src = np.array([s == source for s in self._box_src], bool)
         if not len(imp) or not src.any():
             return None
         body = rec[0][:, 20].astype(np.int64)
@@ -484,6 +515,8 @@ def default_rules(solvers: dict, rules: list) -> list[dict]:
         for src, mode in (("rigid", "lagged"), ("anim", "one_way"), ("field", "one_way"), ("character", "one_way")):
             if src in solvers and (src, "liquid") not in have:
                 out.append({"source": src, "target": "liquid", "mode": mode})
+        if ("mpm", "liquid") not in have and getattr(solvers.get("mpm"), "in_fluids", False):
+            out.append({"source": "mpm", "target": "liquid", "mode": "mixture"})
         # cloth in water, both ways (the water's pressure on the cloth comes back as surface forces), in files of
         # format 20 and newer only: older scenes had cloth pass through water and keep doing so
         cloth = solvers.get("cloth")

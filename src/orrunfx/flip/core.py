@@ -28,7 +28,7 @@ from ..simkit.vkreplay import MAX_GROUPS_X, Replay
 
 ENTRIES = ("fl_reset", "fl_mark", "fl_args", "fl_nbr", "fl_p2g", "fl_faces", "fl_cells", "fl_sum", "fl_cg_init",
            "fl_cg_q", "fl_cg_a", "fl_cg_x", "fl_cg_b", "fl_cg_d", "fl_cg_end", "fl_project", "fl_box_force", "fl_g2p", "fl_save",
-           "fl_p2g_sheet", "fl_sheet_water",
+           "fl_p2g_sheet", "fl_sheet_water", "fls_mark", "fls_p2g", "fls_faces", "fls_g2p",
            "fl_load", "fl_clear_table")
 SAVED = 16
 BOX, PART = 24, 24
@@ -43,7 +43,9 @@ MAX_RECORDINGS = 4
 RHO_AIR = 1.2  # kg/m^3: spray drag
 CD_DROP = 0.47  # drag coefficient of a droplet
 STATE = (("x", 3), ("v", 3), ("C", 9), ("flag", 1))
-INFO_FMT = "<33Q12i22f"
+INFO_FMT = "<34Q12i22f"
+SACC, SFL, SMAT = 14, 19, 4  # flip.slang: per cell and per material of the MPM material in the water
+WATER_VISCOSITY = 1.0e-3  # Pa s, 20 C: the drag on grains
 
 
 def blocks_of(x: np.ndarray, origin, dx: float) -> np.ndarray:
@@ -113,6 +115,9 @@ class FlipCore:
         self.n_tris = self.n_verts = 0
         self.n_sheet = 0
         self.sheet_scale = 1.0
+        self.sed = None  # MPM material in the water: (MpmCore, solid share, 1 / grain size, porous) per material
+        self.n_sed = 0
+        self._sed_solid = False
         self.box_speed = 0.0
         self._mesh_speed = 0.0
         self._recs: dict = {}
@@ -122,6 +127,8 @@ class FlipCore:
         self.ckpt = {name: np.zeros((self.n, w), np.float32) for name, w in STATE}
         self.substeps_run = self.calls = self.grows = self.last_substeps = 0
         self.last_iters = self.unconverged = self.spray = self.dead = 0
+        self.liquid_cells = 0
+        self._last_dt = 0.0
         self.max_speed = 0.0
         self.reset()
 
@@ -151,6 +158,8 @@ class FlipCore:
                              ("u", 12 * 64), ("uold", 12 * 64), ("fflag", 4 * 64), ("phi", 4 * 64),
                              ("cflag", 4 * 64), ("cg", 24 * 64)):
                 b[name] = buffer(dev, nb * cap)
+            for name in ("sed_acc", "sed_f"):
+                b.pop(name, None)  # made again, at this size, when there is material in the water
             self._drop_recordings()
         self._write_info()
 
@@ -164,17 +173,18 @@ class FlipCore:
 
     def _write_info(self) -> None:
         b = self.bufs
+        self._write_sediment()
         ptrs = [b["x"], b["v"], b["C"], b["flag"], b["keys"], b["vals"], b["bcoord"], b["bhash"], b["nbr"],
                 b["counts"], b["acc"], b["u"], b["uold"], b["fflag"], b["phi"], b["cflag"], b["cg"], b["partial"],
                 b["sums"], b["scal"], b.get("boxes"), b.get("planes"), b.get("box_imp"),
                 self.box_bvh.info if self.box_bvh is not None else None,
                 self.bricks.info if self.bricks is not None else None, b.get("parts"),
                 self.mesh.info if self.mesh is not None else None, b.get("mesh_vel"), b["saved"], b.get("tri_thick"),
-                b.get("sheet_x"), b.get("sheet_j"), b.get("sheet_out")]
+                b.get("sheet_x"), b.get("sheet_j"), b.get("sed_info"), b.get("sheet_out")]
         g = self.ground
         raw = struct.pack(INFO_FMT, *[self._addr(p) for p in ptrs], self.n, self.cap, self._pool.hcap - 1,
                           self.n_box, self.n_parts, 1 if self.n_tris else 0, 1 if g is not None else 0,
-                          self._pool.hcap, self.n_sheet, 0, 0, 0, *[float(v) for v in self.origin], self.dx, 1.0 / self.dx, *self.gravity,
+                          self._pool.hcap, self.n_sheet, self.n_sed, 0, 0, *[float(v) for v in self.origin], self.dx, 1.0 / self.dx, *self.gravity,
                           self.mscale, self.iscale, float(g) if g is not None else 0.0, self.rho_dx3, self.flip,
                           self.kill_z, self.tol, self.drag, self.density, self.kappa, self.spray_phi, self.mesh_thick, self.relax,
                           self.sheet_scale)
@@ -269,6 +279,51 @@ class FlipCore:
         u = np.where(cnt[:, None] > 0, raw[:, :3] / np.maximum(cnt, 1.0)[:, None], 0.0)
         return cnt / max(self.last_substeps, 1), u
 
+    # -- sand, snow, mud, jelly in the water (docs/plans/sims-together.md) --------------------------------------------
+    def set_sediment(self, core, smats=None, dv0=None) -> None:
+        """The MPM core whose particles share the water's cells (None: none). ``smats`` (M, 4) per material: solid
+        share of a particle's volume, 1 / grain size [1/m], 1 if porous, 0. ``dv0`` (n, 3) or None: a velocity to
+        take off before the exchange (the push the material was given in advance). Read in place on the GPU; the
+        velocity the water gives each particle is ``sediment_dv`` after ``run``."""
+        n = 0 if core is None else int(core.n)
+        if n != self.n_sed or (core is not None and self.sed is not core):
+            self._drop_recordings()
+        self.sed, self.n_sed = (core, n) if n else (None, 0)
+        if n:
+            assert core is not None
+            b = self.bufs
+            smats = np.ascontiguousarray(smats, np.float32).reshape(-1, SMAT)
+            solid = bool((smats[:, 2] < 0.5).any())
+            if solid != self._sed_solid:
+                self._sed_solid = solid
+                self._drop_recordings()
+            if "sed_dv" not in b or b["sed_dv"].size < 12 * n:
+                b["sed_dv"], b["sed_dv0"] = buffer(self.dev, 12 * n), buffer(self.dev, 12 * n)
+                self._drop_recordings()
+            b["sed_mats"] = buffer(self.dev, 0, smats)
+            d = np.zeros((n, 3), np.float32) if dv0 is None else np.ascontiguousarray(dv0, np.float32).reshape(n, 3)
+            b["sed_dv0"].copy_from_numpy(d.view(np.uint8).ravel())
+        self._write_info()
+
+    def _write_sediment(self) -> None:
+        if not self.n_sed or self.sed is None:
+            return
+        b, c = self.bufs, self.sed
+        for name, nb in (("sed_acc", 8 * SACC * 64), ("sed_f", 4 * SFL * 64)):
+            if name not in b:
+                b[name] = buffer(self.dev, nb * self.cap)
+        sub = min(max(int(math.ceil(c.dx / self.dx - 1e-6)), 1), 4)  # points per particle and axis
+        raw = struct.pack("<9Q2i2f", *[self._addr(p) for p in (
+            c.bufs["x"], c.bufs["v"], c.bufs["mat"], c.bufs["mats"], b["sed_mats"], b["sed_dv"], b["sed_dv0"],
+            b["sed_acc"], b["sed_f"])], self.n_sed, sub, 0.5 * c.dx, WATER_VISCOSITY)
+        if "sed_info" not in b:
+            b["sed_info"] = buffer(self.dev, 128)
+        b["sed_info"].copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
+
+    def sediment_dv(self) -> np.ndarray:
+        """(n, 3) velocity the water gave each MPM particle in the last call, ``dv0`` included."""
+        return self.bufs["sed_dv"].to_numpy().view(np.float32)[: 3 * self.n_sed].reshape(-1, 3).copy()
+
     def set_parts(self, bricks, parts: np.ndarray) -> None:
         parts = np.ascontiguousarray(parts, np.float32).reshape(-1, PART)
         self.bricks = bricks
@@ -337,17 +392,23 @@ class FlipCore:
                 self.mesh.record_refit(rec)
             else:
                 self.mesh.record_build(rec, self.bufs["mesh_pts"], self.bufs["mesh_tri"], self.n_tris)
-        self._per_particle(rec, "fl_save", 0.0, max(self.n, 6 * self.n_box, 4 * self.n_sheet))
+        self._per_particle(rec, "fl_save", 0.0, max(self.n, 6 * self.n_box, 4 * self.n_sheet, 3 * self.n_sed))
         h = dt / k
         for _ in range(k):
             self._cells(rec, "fl_reset", h, C_RESET)
             self._per_particle(rec, "fl_mark", h)
+            if self.n_sed and self._sed_solid:
+                self._per_particle(rec, "fls_mark", h, self.n_sed)
             rec.dispatch(self.k["fl_args"], 1, self._push(h))
             self._cells(rec, "fl_nbr", h, C_RESET)
             self._per_particle(rec, "fl_p2g", h)
             if self.n_sheet:
                 self._per_particle(rec, "fl_p2g_sheet", h, self.n_sheet)
+            if self.n_sed:
+                self._per_particle(rec, "fls_p2g", h, self.n_sed)
             self._cells(rec, "fl_faces", h, C_GRID)
+            if self.n_sed:
+                self._cells(rec, "fls_faces", h, C_GRID)
             self._cells(rec, "fl_cells", h, C_GRID)
             self._cells(rec, "fl_sum", h, C_CGT)
             self._cells(rec, "fl_cg_init", h, C_ONE)
@@ -365,6 +426,8 @@ class FlipCore:
                 self._per_particle(rec, "fl_box_force", h, self.n_box * 6 * 1024)
             if self.n_sheet:
                 self._per_particle(rec, "fl_sheet_water", h, self.n_sheet)
+            if self.n_sed:
+                self._per_particle(rec, "fls_g2p", h, self.n_sed)
             self._per_particle(rec, "fl_g2p", h)
         rec.end()
         self._recs[key] = rec
@@ -390,6 +453,7 @@ class FlipCore:
                 break
             self._undo_call()
             self._alloc_pool(2 * self.cap)
+            self._clear_table()  # the new hash starts empty (fresh memory is not EMPTY keys)
             self.grows += 1
         self.max_speed = key_float(c[C_SPEED])
         self.last_iters = int(c[C_ITERS])

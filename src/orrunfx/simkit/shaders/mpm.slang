@@ -64,11 +64,13 @@ struct MpmSim
     float* saved;       // SAVED per particle: the copy mpm_save makes
     float* tri_thick;   // per mesh triangle: its contact skin [m]
     int64_t* mesh_imp;  // 3 per mesh vertex: impulse given to it (vertices from feel_from on: cloth)
+    float* push;        // 3 per particle: acceleration from what it is coupled to (water, air), when has_push
     int n, cap, hmask, n_box, n_parts, has_mesh, feel_from, n_verts;
     float ox, oy, oz, dx, inv_dx, gx, gy, gz;
     float mscale, iscale, ground_z, ground_mu, wall_mu, mesh_thick, mesh_mu, has_ground;
     float kill_z;       // particles below this height leave the grid (mat gets GONE)
-    float pad0, pad1, pad2;
+    float has_push;
+    float pad1, pad2;
 };
 
 struct Push
@@ -512,6 +514,7 @@ void mpm_p2g(uint3 t: SV_DispatchThreadID)
     float3 fx = g - float3(base);
     float3 w0, w1, w2;
     weights(fx, w0, w1, w2);
+    if (s.has_push > 0.5) v += dt * ld3(s.push, i);
     float3 mv = mass * v;
     for (int c = 0; c < 27; c++)
     {

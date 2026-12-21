@@ -41,6 +41,7 @@ class CouplingMode(str, Enum):
     ONE_WAY = "one_way"  # source pushes target; target does not push back
     LAGGED = "lagged"  # two-way; source feels target's reaction one sync step late
     STRONG = "strong"  # two-way, iterated to balance; interface only in phase 1
+    MIXTURE = "mixture"  # two-way through the target's grid: the source's material shares its cells (sand in water)
     FIELD = "field"  # source's velocity field (gas, wind) blows on the target (cloth, particles)
 
 
@@ -71,6 +72,11 @@ class Coupler:
             if r.mode is CouplingMode.STRONG:
                 raise NotImplementedError("strong two-way coupling is planned for a later phase")
             src, dst = self._get(r.source), self._get(r.target)
+            if r.mode is CouplingMode.MIXTURE:
+                if not (hasattr(dst, "set_mixture") and hasattr(src, "set_fluid_listener")):
+                    raise TypeError(f"{r.source} -> {r.target}: solvers do not share a grid")
+                dst.set_mixture(r.source, src)
+                continue
             if r.mode is CouplingMode.FIELD:
                 gas = hasattr(src, "velocity_field") and hasattr(dst, "set_velocity_field")
                 liquid = hasattr(src, "liquid_field") and hasattr(dst, "set_liquid_field")
@@ -117,6 +123,8 @@ class Coupler:
     def push_colliders(self) -> None:
         """Before the substeps: each target gets the latest colliders of its sources."""
         for r in self.rules:
+            if r.mode is CouplingMode.MIXTURE:
+                continue  # the target reads the source's particles itself when it steps
             if r.mode is CouplingMode.FIELD:
                 src, dst = self.solvers[r.source], self.solvers[r.target]
                 if hasattr(src, "liquid_field") and hasattr(dst, "set_liquid_field"):
@@ -153,6 +161,8 @@ class Coupler:
         """
         per_source: dict[str, list] = {}
         for r in self.rules:
+            if r.mode is CouplingMode.MIXTURE:
+                continue
             src, dst = self.solvers[r.source], self.solvers[r.target]
             if r.mode is CouplingMode.LAGGED and _surface_rule(r, src, dst):
                 self._push_back(r, src, dst)

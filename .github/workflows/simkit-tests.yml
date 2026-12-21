@@ -14,7 +14,8 @@ on:
     paths: ["src/orrunfx/simkit/**", "tests/simkit/**", "experimental/orrun-render/src/orrunrender/slang/brick_read.slang",
             "src/orrunfx/mpm/**", "src/orrunfx/solvers/mpm.py", "tests/mpm/**", "src/orrunfx/flip/**",
             "src/orrunfx/solvers/liquid.py", "tests/flip/**", "src/orrunfx/solid/**", "tests/solid/**",
-            "src/orrunfx/solvers/cloth_unified.py", ".github/workflows/simkit-tests.yml"]
+            "src/orrunfx/solvers/cloth_unified.py", "src/orrunfx/coupling/**",
+            "tests/coupling/test_material_in_water.py", "tests/coupling/test_sims_together.py", ".github/workflows/simkit-tests.yml"]
   workflow_dispatch:
 
 permissions:
@@ -42,6 +43,6 @@ jobs:
           python -m pip install -q -U pip
           python -m pip install -q -e ".[dev]" ./experimental/orrun-render
       - name: Tests
-        run: python -m pytest -q -p no:cacheprovider --durations=15 --timeout=900 --timeout-method=thread tests/simkit tests/mpm tests/flip tests/solid
+        run: python -m pytest -q -p no:cacheprovider --durations=15 --timeout=900 --timeout-method=thread tests/simkit tests/mpm tests/flip tests/solid tests/coupling/test_material_in_water.py tests/coupling/test_sims_together.py
       - name: Replay benchmark smoke (lavapipe, 1/20 of the launches)
         run: python src/orrunfx/simkit/bench_replay.py --quick --frames 2 --no-slangpy --cases tunic
