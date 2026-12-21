@@ -87,6 +87,7 @@ MODIFIERS = {
     "band",
     "skin",
     "deform",
+    "weld",
 }
 MAX_INSTANCES = 100_000
 MAX_DAMAGE = 200_000  # cuts, dents or marks in one damage node
@@ -391,6 +392,18 @@ class Recipe:
             d = sdf.groove(A[0], B[0], float(n["depth"]), float(n["width"]))
             cur = pick(d > A[0] + 1e-12, A, B)
             cur[0] = d
+            return tuple(cur)
+        if kind == "weld":
+            from . import weld as W
+
+            key = ("weld", nid, json.dumps(n, sort_keys=True))
+            if key not in self._cache:
+                self._cache[key] = W.Seam(n)
+            a_id, b_id = n["children"]
+            cur = list(self._eval(a_id, p, ids, track))
+            cur[0] = W.distance(
+                self._cache[key], p, lambda q: self._eval(a_id, q, ids)[0], lambda q: self._eval(b_id, q, ids)[0]
+            )
             return tuple(cur)
         child = n["child"]
         if kind == "damage":
@@ -974,6 +987,10 @@ class Recipe:
             return np.max([b[0] for b in bs], 0), np.min([b[1] for b in bs], 0)
         if k in ("subtract", "groove"):
             return self._node_bounds(n["children"][0])
+        if k == "weld":
+            from . import weld as W
+
+            return W.bounds(n)
         if k == "morph":  # outside both parts' boxes both are positive, so the in-between is too
             bs = [self._node_bounds(c) for c in n["children"]]
             a = max(float(n.get("shift", 0.0)), 0.0)
@@ -1055,7 +1072,7 @@ def check_node(node_id: str, n: dict, existing: dict) -> None:
         "displace": ["child", "amplitude", "scale"], "halfspace": ["normal"], "edge": ["faces", "radius"],
         "polyline": ["points", "radius"], "lattice": ["cell", "thickness"], "scatter": ["child", "instances"],
         "damage": ["child"], "band": ["child", "band"], "morph": ["children"], "skin": ["child", "skin"],
-        "deform": ["child", "op"], "sweep": ["points"],
+        "deform": ["child", "op"], "sweep": ["points"], "weld": ["children", "seam", "leg"],
     }[kind]  # fmt: skip
     missing = [r for r in req if r not in n]
     if missing:
@@ -1157,6 +1174,10 @@ def _check_params(node_id: str, n: dict) -> None:
         from . import sweep as SW
 
         SW.check(n)
+    if kind == "weld":
+        from . import weld as W
+
+        W.check(n)
     if kind == "polyline":
         pts = n["points"]
         if not (

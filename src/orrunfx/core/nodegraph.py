@@ -1948,6 +1948,7 @@ from . import brick_nodes  # noqa: E402,F401  (registers Field Views and Field Q
 from . import sculpt_nodes  # noqa: E402,F401  (registers Character Body and Sculpt Layer)
 from . import deform_nodes  # noqa: E402,F401  (registers the deform nodes)
 from . import curve_nodes  # noqa: E402,F401  (registers Field Spline and Field Curve Deform)
+from . import weld_nodes  # noqa: E402,F401  (registers Field Weld Bead and Field Spot Weld)
 from . import import_nodes  # noqa: E402,F401  (registers Field Import: textured props as fields)
 from . import paint_nodes  # noqa: E402,F401  (registers Field Paint: layer stacks on surface tiles)
 from . import scan_skin_nodes  # noqa: E402,F401  (registers Scan Skin Import + Skin Adjust: scanned skin as editable maps)

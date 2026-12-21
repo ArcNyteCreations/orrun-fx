@@ -855,6 +855,20 @@
    "width": 0.02
   }
  },
+ "field_spot_weld@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "depth": 0.1,
+   "diameter": 0.0,
+   "points": "",
+   "thickness": 0.001
+  }
+ },
  "field_texture_displace@1": {
   "inputs": [
    "field"
@@ -985,6 +999,31 @@
    "start": 0.0,
    "temperature_a": 1500.0,
    "temperature_b": 1500.0
+  }
+ },
+ "field_weld_bead@1": {
+  "inputs": [
+   "a",
+   "b"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "convexity": -1.0,
+   "crater": 0.0005,
+   "join": true,
+   "leg": 0.006,
+   "near": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "pitch": 0.0,
+   "process": "mig",
+   "ripple": 0.0,
+   "seed": 0,
+   "spatter": -1
   }
  },
  "fluid_block@1": {
