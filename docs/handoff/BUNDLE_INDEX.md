@@ -45,7 +45,7 @@ modeller, the best renderer, a future-proof huge scene with crash safety.
 ## Open work now (details in STATE.md section 2)
 | Work | State | Next |
 |---|---|---|
-| PR 594 rigging foundation (skeleton schema, anim core) | open, conflicts with main after PR 586 (scene format 20 taken); its thread is told | next steps: sim/motion-blur use of velocity, joint channels in Curves, skel commands; BVH Y-axis bug unfixed |
+| PR 594 rigging foundation (skeleton schema, anim core, scene format 21) | auto-merge on, CI running | next steps: sim/motion-blur use of velocity, joint channels in Curves, skel commands; BVH Y-axis bug unfixed |
 | PR 595 sim cache + boxless sims | open, conflicts with main; its thread is told | next steps FOR THE RECEIVING PROJECT: "make sims work together" (one PR, ~50-60 d), "weather" (one PR, ~15 d) |
 | PR 586 unified cloth solver | MERGED 2026-12-21 | follow-ups: free buckles on the cloth gate, nightly ZOZO compare, GPU clocks, warm-start training |
 | Texturing build (Substance-style painter for fields) | started, no PR | one PR, ~16 agent days; 4 owner decisions unanswered |

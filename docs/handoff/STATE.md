@@ -40,7 +40,7 @@ Dropped: 375 judge harness (closed), 549 (closed unmerged). Issue 591: node-edit
 
 | PR | Branch | What | State / next |
 |---|---|---|---|
-| 594 | claude/project-thread-76vwyn | Rigging foundation: one skeleton schema (`orrunfx.skeleton`), one animation core (`orrunfx.anim`), `anim_*`/`skel_*` commands | conflicts with main since 586 merged (586 took scene format 20); thread told 2026-12-21 19:58. Plan `docs/plans/rig-foundation.md` |
+| 594 | claude/project-thread-76vwyn | Rigging foundation: one skeleton schema (`orrunfx.skeleton`), one animation core (`orrunfx.anim`), scene format 21, `anim_*`/`skel_*` commands | conflict with main fixed (52c3fb5; 586 had taken format 20), auto-merge on, CI running. Plan `docs/plans/rig-foundation.md` |
 | 595 | claude/project-thread-8l3ssx | Sims: shared sim cache (re-sim from edited frame) + boxless smoke/sand/mud/snow | conflicts with main (`core/nodegraph.py`) since 586; thread told. Gates passed before the conflict; MoonHome speed 1.02-1.03x. Plan `docs/plans/sims-cache-boxless.md` |
 | 572 | claude/ci-quarantine-nightly-1797751659 | CI: quarantined flaky tests nightly again; coverage floor 77% | open, conflicts with main, no thread on it |
 | 597 | claude/project-thread-78r9gn | No silent numpy fallback outside tests (missing compiled core is an error) | open, finishing |
