@@ -1,0 +1,70 @@
+# Sims: weather (clouds, rain, snow, wet ground), one PR
+
+Thread "Sims: weather", 2026-12-21. Item 3 of the owner-approved sims plan (project files `orrun-fx/sims/seamless/`
+PLAN.md, research-F-weather.md). Built on PR 595 (gas without a box). User doc: `docs/WEATHER.md`.
+
+## Goal
+1. **W0 moist air.** Water vapour, cloud water and the heat of condensation on the sparse gas grid, in air whose
+   density falls with height, so a warm moist bubble rises, forms a cloud at the right height and tops out where it
+   should.
+2. **W1 rain and snow.** Cloud water turns into rain or snow (by temperature), falls, evaporates below the cloud and
+   lands on the ground, with every kilogram of water accounted for.
+3. **W2 look.** Clouds drawn as volumes (bright, sharp-edged, lit through many bounces) in the viewport and in film
+   renders and exported as VDB; rain as falling drops and snow as flakes near the camera, haze further off.
+4. **W3 ground.** Rain wets the ground (darker, shinier, puddles in the hollows); snow piles up on what it can reach,
+   not under shelter, slides off steep slopes and drifts behind obstacles; both respond to terrain and models.
+
+## Method (reimplemented from papers; no code copied)
+- State as **differences from a still, layered sky** (the sounding): theta', q_v', q_c', q_p. A sleeping tile is
+  undisturbed air, so the sparse grid's culling stays right (research F worried that culling by condensate is wrong:
+  tiles sleep on every difference, vapour and heat included).
+- Anelastic air (Lipps and Hemler 1982): div(rho0 u) = 0. Solved with the gas's multigrid CG in the variable
+  sqrt(rho0) p, which keeps every off-diagonal -1 and only changes the diagonal.
+- Saturation adjustment by Newton steps (water and ice blended by temperature); Kessler (1969) autoconversion,
+  collection and evaporation; one precipitation field, rain or snow by temperature, falling at a fixed 10 and 2 m/s
+  (Thunderscapes, arXiv 2412.00703; the plan's decision).
+- Soundings: Weisman and Klemp 1982 (storm), BOMEX (Siebesma et al. 2003, fair-weather cumulus), a stratus layer
+  and a winter one with slow large-scale lift (steady rain, snowfall).
+- Near-camera drops and flakes are a pure function of time (no state): drop sizes from Marshall and Palmer 1948,
+  speeds from Atlas et al. 1973. Far rain is haze with the extinction the same drops give.
+- Snow cover: exposure to the falling direction (Fearing 2000), angle of repose, lee deposition; degree-day melt.
+
+## Decisions
+- Own solver name (`weather`), own scene objects and own shader (`weather.slang`, which includes gas.slang). The gas
+  solver only gains an additive hook for the pressure matrix's diagonal: gas results stay bit-identical.
+- The boxed-gas note in the plan is out of date: weather uses the open grid; the ground and a lid are walls.
+- Terrain is on main, so the ground is any field model or terrain seen from above, else a flat plane.
+- Weather time may run faster than the shot (`time_scale`); drops near the camera always fall in shot time.
+
+## Out of scope
+Lightning, tornado and hurricane presets, wet cloth, rain filling liquid sims, snow handed to MPM (W4 hand-off to W6);
+Coriolis, radiation, separate ice and graupel species; two-way coupling with smoke and fire domains (thread "Sims: make
+sims work together").
+
+## Acceptance (automated; CPU or lavapipe unless marked GPU)
+- **A1 sounding**: hydrostatic to 1e-4; the storm sounding's CAPE inside 1500-3000 J/kg (counted without the weight
+  of the condensed water, as Weisman and Klemp do); cloud base (LCL) known.
+- **A2 dry bubble** (Bryan and Fritsch 2002, 20 x 10 km): w max at 1000 s within 15 % of 14.54 m/s, theta' max within
+  10 % of 2.07 K. *Measured (104 m cells): w 13.08 (-10 %, pass); theta' 1.75 (-15 %, MISSED). The carrying scheme never
+  makes new extremes, so it cannot pass the 2.0 K it starts with, and the thin warm cap loses a further 12 %. Kept,
+  because water must never go negative; the GPU run at 52 m shows how it closes.*
+- **A3 moist bubble** (same paper, saturated air): w max within 15 % of 15.71 m/s. dx 200 m in CI may use a wider band,
+  stated in the test; dx 100 m on the GPU uses this one.
+- **A4 constant density**: the anelastic solve equals the gas solver's when rho0 is constant (bitwise matrix, field
+  difference under 1e-5 relative); weighted divergence after projection under the solver tolerance.
+- **A5 water budget**: vapour + cloud + rain in the air + rain on the ground constant to 1e-4 relative while nothing
+  crosses the sides (all six closed is refused: that pressure problem has no unique answer).
+- **A6 cloud base** of a surface-heated cumulus within one cell or 10 % of the LCL; w never above sqrt(2 CAPE).
+- **A7 rain**: a falling rain layer reaches the ground when the fall speed says; rain above 2 C, snow below 0 C;
+  evaporating rain cools the air under the cloud.
+- **A8 terrain**: moist wind over a ridge makes cloud, more rain on the windward half than the lee half (a broad ridge and
+  rain that forms in minutes; over a narrow one real rain spills past the top too).
+- **A9 repeat**: two runs bit-identical; resume from a checkpoint equals a straight run.
+- **B1 cloud look** (CPU): viewport and film agree on a test cloud's mean brightness within 10 %; a thick cloud's sunlit
+  side at least 0.7 of a white Lambert card's; detail refinement keeps each voxel's cloud water within 2 %.
+- **B2 drops**: count and mass flux of the drawn drops give the asked rain rate within 5 %; same frame, same drops.
+- **C1 wet ground**: dry-to-wet albedo and roughness follow water depth; puddles stand only in hollows, level to 1 mm.
+- **C2 snow cover**: snow mass equals what fell to 1 %; none under a roof; slopes above the repose angle shed it.
+- **S1 scene**: new format version with a migration; an old file still opens; a saved weather scene round-trips.
+- **GPU (MoonHome, one batched run)**: A2 and A3 at 100 m, a 10 km storm's frame time, look shots.
+- Real-app shots shown to the owner before merge. Fresh-subagent check against this file, result in the PR.
