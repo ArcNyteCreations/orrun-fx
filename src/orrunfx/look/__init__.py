@@ -19,6 +19,12 @@ from pathlib import Path
 
 RGB = tuple[float, float, float]
 
+
+def _rgb(xs) -> RGB:
+    """Three floats as an RGB (or xyz) tuple."""
+    a, b, c = xs
+    return (float(a), float(b), float(c))
+
 WORKING_SPACES = (
     "Rec709",
     "ACEScg",
@@ -150,7 +156,7 @@ class Light:
         if not self.use_temperature:
             return tuple(self.color)  # type: ignore[return-value]
         t = blackbody_rgb(self.temperature)
-        return tuple(c * k for c, k in zip(self.color, t, strict=True))  # type: ignore[return-value]
+        return _rgb(c * k for c, k in zip(self.color, t, strict=True))
 
     def effective_power(self) -> float:
         """Power with exposure and Normalize applied (Blender: normalize off = power per m^2 of the area lamp, or
@@ -167,7 +173,7 @@ class Light:
     def radiance_scale(self) -> RGB:
         """Colour x strength, the factor a direct-light shader multiplies by (sun: irradiance)."""
         p = self.effective_power()
-        return tuple(c * p for c in self.effective_color())  # type: ignore[return-value]
+        return _rgb(c * p for c in self.effective_color())
 
     def irradiance_at(self, point) -> float:
         """About how much light (W/m^2, Blender's unit; the sun's strength) the lamp puts on a surface at ``point``
@@ -373,7 +379,7 @@ class Look:
             v = [a - b for a, b in zip(li.position, point, strict=True)]
             n = math.sqrt(sum(x * x for x in v)) or 1.0
             d = (v[0] / n, v[1] / n, v[2] / n)
-        return d, tuple(c * e for c in li.effective_color())  # type: ignore[return-value]
+        return d, _rgb(c * e for c in li.effective_color())
 
     def exposure_scale(self) -> float:
         return 2.0**self.exposure

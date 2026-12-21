@@ -195,7 +195,7 @@ class LightingCommands:
                 bad = set(world) - known
                 if bad:
                     raise CommandError(f"unknown world settings {sorted(bad)}; valid: {sorted(known)}")
-                w = {**asdict(look.world), **world}
+                w: dict[str, Any] = {**asdict(look.world), **world}
                 for k in ("color", "zenith", "horizon", "ground"):
                     w[k] = tuple(float(x) for x in w[k])
                 look = replace(look, world=World(**w))
@@ -248,7 +248,7 @@ class LightingCommands:
         """Add a lamp (kind sun, point, spot or area) at ``position``, aimed at ``target`` (default: 2 m up and in
         front of the scene's middle, aimed at it), with ``power`` (W, sun W/m^2; 0 = about 3 W/m^2 on the target)
         and any other light settings (get_lighting lists them). Returns the lighting. One undo step."""
-        from ..look import LIGHT_KINDS, Light
+        from ..look import LIGHT_KINDS, Light, _rgb
         from .commands import CommandError
 
         if kind not in LIGHT_KINDS:
@@ -270,14 +270,14 @@ class LightingCommands:
         n = math.sqrt(sum(x * x for x in d))
         if n < 1e-9:
             raise CommandError("position and target are the same point")
-        kw = {"size": 0.5 if kind == "area" else 0.53 if kind == "sun" else 0.05}
+        kw: dict[str, Any] = {"size": 0.5 if kind == "area" else 0.53 if kind == "sun" else 0.05}
         kw.update(settings)
         bad = set(kw) - {f.name for f in fields(Light)}
         if bad:
             raise CommandError(f"unknown light settings {sorted(bad)}")
         try:
-            li = Light(name, kind, position=tuple(pos), direction=tuple(x / n for x in d), power=1.0,
-                       **{k: tuple(v) if isinstance(v, list) else v for k, v in kw.items()})
+            extra: dict[str, Any] = {k: tuple(v) if isinstance(v, list) else v for k, v in kw.items()}
+            li = Light(name, kind, position=_rgb(pos), direction=_rgb(x / n for x in d), power=1.0, **extra)
             if power <= 0:  # about 3 W/m^2 on the target (TARGET_E): Cycles' formulas inverted
                 e = li.irradiance_at(tuple(tgt))
                 power = 3.0 / e if e > 0 else 100.0

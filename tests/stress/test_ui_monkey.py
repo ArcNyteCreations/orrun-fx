@@ -867,7 +867,7 @@ def a_benches(r, w):
         if p is not None and p.isVisible():
             p.spp_box.setValue(r.randint(1, 256))
             (p.apply_btn if r.random() < 0.5 else p.revert_btn).click()
-    elif op == "light":  # the Light verb's card: a preset, a new lamp, its power, or Remove (each one undo step)
+    elif op == "light":  # the Light verb's card: a preset, a new lamp, its power, fog, or Remove (one undo step each)
         w._stage_verb("Light")
         p = getattr(w, "lighting_panel", None)
         if p is not None and p.isVisible():
@@ -877,8 +877,13 @@ def a_benches(r, w):
                 p.preset_buttons[r.choice(list(p.preset_buttons))].click()
             elif k < 0.6:
                 p.findChild(QPushButton, "lightingAdd").click()
-            elif k < 0.8 and p.light_name:
+            elif k < 0.7 and p.light_name:
                 p.lamp_boxes["power"].setValue(r.uniform(0.0, 500.0))
+            elif k < 0.8:  # fog on or off, or thicker / thinner
+                if r.random() < 0.5 or not p.fog_box.isChecked():
+                    p.fog_box.toggle()
+                else:
+                    p.fog_vis.setValue(r.uniform(0.5, 100.0))
             elif p.remove_btn.isEnabled():
                 p.remove_btn.click()
     elif op == "group":

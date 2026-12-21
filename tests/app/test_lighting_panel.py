@@ -90,6 +90,12 @@ def test_light_verb_preset_lamps_and_undo(app, window):
     p.exposure.setValue(1.5)
     wait(app, lambda: abs(w.engine.get_lighting()["exposure"] - 1.5) < 1e-6,
          what=lambda: f"{p.exposure.value()} {w.notice_label.text()} {[w.log.item(i).text() for i in range(w.log.count())][-6:]}")
+    p.fog_box.setChecked(True)
+    wait(app, lambda: w.engine.get_lighting()["atmosphere"] is not None and p.fog_vis.isEnabled())
+    p.fog_vis.setValue(7.5)
+    wait(app, lambda: abs(w.engine.get_lighting()["atmosphere"]["visibility"] - 7.5) < 1e-6)
+    p.fog_box.setChecked(False)
+    wait(app, lambda: w.engine.get_lighting()["atmosphere"] is None and not p.fog_vis.isEnabled())
     p.world_kind.setCurrentIndex(p.world_kind.findData("sky"))
     wait(app, lambda: w.engine.get_lighting()["world"]["kind"] == "sky",
          what=lambda: f"{p.world_kind.currentData()} {w.notice_label.text()} {w.engine.get_lighting()['world']}")

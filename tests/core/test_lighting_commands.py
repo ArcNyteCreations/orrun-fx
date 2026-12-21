@@ -1,0 +1,67 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The lighting commands (docs/plans/lighting.md): presets, lamps, world, sweep and fog on scene.lighting."""
+
+import pytest
+
+from orrunfx.core.commands import CommandError, Engine
+
+
+@pytest.fixture
+def e():
+    e = Engine()
+    e.create_object("rigid_box", name="box")
+    return e
+
+
+def test_preset_lamps_and_undo(e):
+    assert e.get_lighting()["stored"] is False  # the viewport studio until a preset is picked
+    e.apply_light_preset(name="portrait", subject="box")
+    g = e.get_lighting()
+    assert g["preset"] == "portrait" and [x["name"] for x in g["lights"]] == ["key", "fill", "rim"]
+    assert g["view"] == "Standard" and g["backdrop"]
+    e.add_light(kind="spot", name="s1", power=200.0)
+    e.set_light(name="s1", spot_angle=20.0, temperature=3200.0, use_temperature=True)
+    s1 = next(x for x in e.get_lighting()["lights"] if x["name"] == "s1")
+    assert s1["spot_angle"] == 20.0 and s1["use_temperature"] is True
+    e.remove_light(name="s1")
+    assert "s1" not in [x["name"] for x in e.get_lighting()["lights"]]
+    e.undo()
+    assert "s1" in [x["name"] for x in e.get_lighting()["lights"]]
+    with pytest.raises(CommandError):
+        e.set_light(name="nope", power=1.0)
+    with pytest.raises(CommandError):
+        e.add_light(kind="laser")
+    with pytest.raises(CommandError):
+        e.apply_light_preset(name="no_such_preset")
+
+
+def test_fog_and_sweep_settings(e):
+    e.apply_light_preset(name="portrait", subject="box")
+    e.set_lighting(atmosphere={})
+    a = e.get_lighting()["atmosphere"]
+    assert a["visibility"] > 0 and a["lo"] and a["hi"]  # default fog around the subject
+    e.set_lighting(atmosphere={"visibility": 12.0, "height": 1.0})
+    a = e.get_lighting()["atmosphere"]
+    assert (a["visibility"], a["height"]) == (12.0, 1.0)
+    for bad in ({"visibility": -3.0}, {"anisotropy": 2.0}, {"bogus": 1}):
+        with pytest.raises(CommandError):
+            e.set_lighting(atmosphere=bad)
+    e.set_lighting(no_atmosphere=True)
+    assert e.get_lighting()["atmosphere"] is None
+    e.set_lighting(no_backdrop=True)
+    assert not e.get_lighting()["backdrop"]
+    e.set_lighting(backdrop={})
+    assert e.get_lighting()["backdrop"]
+    e.set_lighting(exposure=1.5, world={"kind": "sky", "sun_elevation": 10.0})
+    g = e.get_lighting()
+    assert g["exposure"] == 1.5 and g["world"]["kind"] == "sky"
+
+
+def test_lighting_saves_and_loads(e, tmp_path):
+    e.apply_light_preset(name="god_rays", subject="box")
+    before = e.get_lighting()
+    p = str(tmp_path / "lit.orrun")
+    e.save_scene(p)
+    f = Engine()
+    f.load_scene(p)
+    assert f.get_lighting() == before

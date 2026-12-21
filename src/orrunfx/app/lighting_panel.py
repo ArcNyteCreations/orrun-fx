@@ -131,7 +131,8 @@ class LightingPanel(QWidget):
         from ..look import lighting as LT
 
         while self.preset_grid.count():
-            w = self.preset_grid.takeAt(0).widget()
+            item = self.preset_grid.takeAt(0)
+            w = item.widget() if item is not None else None
             if w is not None:
                 w.deleteLater()
         self.preset_buttons = {}
@@ -261,8 +262,7 @@ class LightingPanel(QWidget):
             self.shape_combo.setCurrentText(str(li.get("shape", "square")).capitalize())
             self.shape_combo.setEnabled(kind == "area")
             self.normalize_box.setChecked(bool(li.get("normalize", True)))
-            for key, _label, *_rest in LAMP_FIELDS:
-                kinds = _rest[-2]
+            for key, _label, _lo, _hi, _step, _dec, _suffix, kinds, _tip in LAMP_FIELDS:
                 b = self.lamp_boxes[key]
                 b.setValue(float(li.get(key, b.minimum())))
                 b.setEnabled(kind in kinds)
@@ -340,7 +340,36 @@ class LightingPanel(QWidget):
         self.sweep_box.setObjectName("lightingSweep")
         self.sweep_box.toggled.connect(self._sweep)
         form.addRow("", self.sweep_box)
+        self.fog_box = QCheckBox("Fog (light shafts and beams show in it)")
+        self.fog_box.setObjectName("lightingFog")
+        self.fog_box.toggled.connect(self._fog_on)
+        form.addRow("", self.fog_box)
+        self.fog_vis = _spin(0.01, 1.0e5, 1.0, 2, " m", "How far you can see through the fog: less is thicker")
+        self.fog_vis.valueChanged.connect(lambda v: self._fog(visibility=float(v)))
+        form.addRow("Visibility", self.fog_vis)
+        self.fog_height = _spin(0.0, 1.0e4, 0.1, 2, " m", "Ground fog: it halves every this many metres up (0 = even)")
+        self.fog_height.valueChanged.connect(lambda v: self._fog(height=float(v)))
+        form.addRow("Fog height", self.fog_height)
+        self.fog_noise = _spin(0.0, 1.0, 0.05, 2, "", "Patchy fog: 0 even, 1 clumps with clear gaps")
+        self.fog_noise.valueChanged.connect(lambda v: self._fog(noise=float(v)))
+        form.addRow("Patches", self.fog_noise)
+        self.fog_g = _spin(-0.95, 0.95, 0.05, 2, "", "Forward scattering: higher makes shafts glow towards the light")
+        self.fog_g.valueChanged.connect(lambda v: self._fog(anisotropy=float(v)))
+        form.addRow("Glow", self.fog_g)
         return page
+
+    def _fog_on(self, on: bool) -> None:
+        if self._loading:
+            return
+        if on:
+            self._send("set_lighting", atmosphere={})
+        else:
+            self._send("set_lighting", no_atmosphere=True)
+
+    def _fog(self, **values) -> None:
+        if self._loading or not self.fog_box.isChecked():
+            return
+        self._send("set_lighting", atmosphere=values)
 
     def _world(self, **values) -> None:
         if self._loading:
@@ -406,6 +435,12 @@ class LightingPanel(QWidget):
             for box in (self.sun_el, self.sun_rot, self.sun_size, self.air, self.aerosol):
                 box.setEnabled(kind == "sky")
             self.sweep_box.setChecked(bool(d.get("backdrop")))
+            a = d.get("atmosphere") or {}
+            self.fog_box.setChecked(bool(a))
+            for box, k, dv in ((self.fog_vis, "visibility", 30.0), (self.fog_height, "height", 0.0),
+                               (self.fog_noise, "noise", 0.0), (self.fog_g, "anisotropy", 0.5)):
+                box.setValue(float(a.get(k, dv)))
+                box.setEnabled(bool(a))
             self.exposure.setValue(float(d.get("exposure", 0.0)))
             self.view.setCurrentText(str(self.win.engine.scene.render.view))
         finally:

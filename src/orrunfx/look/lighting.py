@@ -20,10 +20,11 @@ from __future__ import annotations
 import math
 import os
 from collections.abc import Callable
+from typing import Any
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import Atmosphere, Backdrop, Light, Look, Material, World, blackbody_rgb
+from . import Atmosphere, Backdrop, Light, Look, Material, World, _rgb, blackbody_rgb
 
 GROUPS = ("Studio", "Real world", "Epic", "Magical")
 TARGET_E = 3.0  # irradiance (W/m^2) that sits at exposure 0: a key of about 2000 lux (1 W/m^2 ~ 683 lux)
@@ -66,7 +67,7 @@ class Frame:
     def at(self, x: float, y: float, z: float) -> tuple[float, float, float]:
         """World point of local (x right, y back, z up), in subject heights."""
         o, r, b = self.origin, self.right, self.back
-        return tuple(o[i] + self.h * (x * r[i] + y * b[i]) + (self.h * z if i == 2 else 0.0) for i in range(3))
+        return _rgb(o[i] + self.h * (x * r[i] + y * b[i]) + (self.h * z if i == 2 else 0.0) for i in range(3))
 
     def yaw(self) -> float:
         """Degrees about Z that turn +Y onto ``back``."""
@@ -127,8 +128,8 @@ def place(f: Frame, p: Lamp) -> Light:
                    p.aim + math.sin(e) * p.dist)
     v = [t - q for t, q in zip(target, pos, strict=True)]
     d = math.sqrt(sum(x * x for x in v)) or 1.0
-    direction = tuple(x / d for x in v)
-    kw = dict(color=p.color, use_temperature=p.kelvin > 0, temperature=p.kelvin or 6500.0, lightgroup=p.lightgroup)
+    direction = _rgb(x / d for x in v)
+    kw: dict[str, Any] = dict(color=p.color, use_temperature=p.kelvin > 0, temperature=p.kelvin or 6500.0, lightgroup=p.lightgroup)
     if p.kind == "sun":
         return Light(p.name, "sun", power=p.e, direction=direction, position=pos, size=max(p.size, 0.05), **kw)
     lum = _lum(p)
@@ -196,7 +197,7 @@ def _studio(name, label, about, lamps, backdrop=(0.18, 0.18, 0.18), world=0.004,
                   backdrop, view=view, **kw)
 
 
-KEY = dict(az=40.0, el=30.0, dist=1.3, size=0.55, size_y=0.75)
+KEY: dict[str, Any] = dict(az=40.0, el=30.0, dist=1.3, size=0.55, size_y=0.75)
 PRESETS: dict[str, Preset] = {}
 
 
@@ -526,13 +527,52 @@ def hdri_mean(name: str) -> float:
 
 
 def read_hdr(path):
-    """A Radiance .hdr as float32 (H, W, 3) (orrunrender.envmap's reader when installed, else a small RLE reader)."""
+    """A Radiance .hdr as float32 (H, W, 3) (orrunrender.envmap's reader when installed, else _read_rgbe)."""
     try:
         from orrunrender.envmap import read_hdr as rh  # noqa: PLC0415
-
-        return rh(path)
     except ImportError:
-        raise RuntimeError("reading HDRIs needs Orrun Render (orrunrender.envmap)") from None
+        return _read_rgbe(path)
+    return rh(path)
+
+
+def _read_rgbe(path):
+    """Radiance RGBE reader (flat and new-style run-length scanlines, "-Y h +X w" only) for when Orrun Render is not
+    installed: the app only needs an HDRI's mean for auto exposure then."""
+    import numpy as np  # noqa: PLC0415
+
+    data = Path(path).read_bytes()
+    if not data.startswith((b"#?RADIANCE", b"#?RGBE")):
+        raise ValueError(f"{path}: not a Radiance .hdr file")
+    end = data.index(b"\n\n") + 2
+    eol = data.index(b"\n", end)
+    parts = data[end:eol].split()
+    if len(parts) != 4 or parts[0] != b"-Y" or parts[2] != b"+X":
+        raise ValueError(f"{path}: unsupported .hdr orientation {data[end:eol]!r}")
+    h, w = int(parts[1]), int(parts[3])
+    buf, pos = data, eol + 1
+    out = np.empty((h, w, 4), np.uint8)
+    for y in range(h):
+        if 8 <= w < 32768 and buf[pos] == 2 and buf[pos + 1] == 2 and (buf[pos + 2] << 8 | buf[pos + 3]) == w:
+            pos += 4
+            for c in range(4):
+                x = 0
+                while x < w:
+                    n = buf[pos]
+                    pos += 1
+                    if n > 128:
+                        n -= 128
+                        out[y, x : x + n, c] = buf[pos]
+                        pos += 1
+                    else:
+                        out[y, x : x + n, c] = np.frombuffer(buf, np.uint8, n, pos)
+                        pos += n
+                    x += n
+        else:
+            out[y] = np.frombuffer(buf, np.uint8, w * 4, pos).reshape(w, 4)
+            pos += w * 4
+    e = out[..., 3].astype(np.int32)
+    scale = np.where(e > 0, np.ldexp(1.0, e - 136), 0.0).astype(np.float32)  # (m + 0.5) / 256 * 2^(e - 128)
+    return (out[..., :3].astype(np.float32) + 0.5) * scale[..., None] * (e[..., None] > 0)
 
 
 # -- what a renderer gets --------------------------------------------------------------------------------------------
@@ -542,7 +582,7 @@ SKY_MAP_WIDTH = 1024
 
 def _albedo(name: str, rgb, rough: float) -> Material:
     """A matte material whose colour is a linear albedo (0.18 = an 18% grey card, a studio's grey paper)."""
-    return Material(name, base_color=tuple(float(c) for c in rgb), roughness=rough)
+    return Material(name, base_color=_rgb(rgb), roughness=rough)
 
 
 def render_dict(look: Look) -> tuple[dict, list[str]]:

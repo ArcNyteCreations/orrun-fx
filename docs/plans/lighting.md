@@ -76,7 +76,34 @@ Cycles; what is missing is the lighting system around it.
 
 - Units (Cycles): area radiance P / (A pi) (disk/ellipse area = pi/4 x size x size_y), on axis E ~ P / (pi d^2);
   point/spot sphere radiance P / (4 pi r^2 pi), so E = P / (4 pi^2 d^2); sun disc radiance E / (pi sin^2(angle/2)).
-  Light exposure multiplies power by 2^exposure. Physical input: lux at distance d -> W such that E (W/m^2,
-  Blender's unit) = lux / 683 * pi ... see `look.lux_to_power`: Blender treats 1 W/m^2 of sun as giving diffuse
-  white radiance 1/pi; we take 1 W/m^2 = 683 lux / (luminous efficacy factor) as Blender's "photometric" docs do.
+  Light exposure multiplies power by 2^exposure. Lux: 1 W/m^2 of Blender irradiance is taken as about 683 lux
+  (white light at 555 nm), so the presets' key of 3 W/m^2 is about 2000 lux, a bright studio key.
 - Presets aim for key irradiance about 3 W/m^2 (the old sun was 3.2) so exposure stays near 0.
+
+## As built (2026-12-21)
+
+- Lights: every setting in scope 1 is stored, saved and validated. Film draws kind, power, colour, temperature
+  (Blender's blackbody fit), exposure, normalize, radius, size/size_y, shape, spread, spot size/blend, sun angle,
+  light group and on/off. `cast_shadow`, `camera` and `volume` are kept (Blender parity, Cycles export) but film
+  does not draw them yet: rendering notes it. Lux/lumen input was not built (power in W, irradiance shown instead).
+- Sky: Blender 5's multiple-scattering sky (not single-scattering Nishita) ported to numpy (`look/sky.py`), baked to
+  an equirect map and its sun turned into a sun lamp; matches Cycles within 0.2%.
+- HDRIs: the comparison found ours turned 180 degrees and rotating the other way from Blender. `orrunrender.envmap`
+  now follows Blender 5.0 as measured with bpy (+X at the image centre, +Y a quarter to the left; rotation = a
+  Mapping node turning the direction before the lookup). The `hdri-set` component adds four Poly Haven 2k files.
+- Presets: 32 (Studio 13, Real world 9, Epic 6, Magical 6 incl. fog presets misty morning, god rays, stage beams).
+  `look/lighting.py` (not `presets.py`). Sweep and floor colours are linear albedo (`_albedo`).
+- Atmosphere: fog is an FR6 voxel volume (`orrunrender.fog`: even, height and patchy fBm), not an analytic medium,
+  because the film renderer's volume path already does delta tracking and ratio-tracked shadows. One volume per
+  scene: simulated smoke wins and the fog is left out with a note. No equiangular sampling (beams are noisier than
+  surfaces at equal samples; the Cycles check uses a looser noise tolerance for the two beam cases).
+- App: Light verb opens the Lighting card (Presets, Lamps, World with sweep and fog, Camera with exposure and view);
+  lamps are drawn on the stage with move and aim handles when the Light verb is active. "Save as preset" and a
+  size handle were not built (size is in the Lamps tab).
+- Cycles check: `tools/slang/lighting_check.py`, 8 preset cases on a legal test bust (sphere head, box torso, skin
+  material), a ball and a card. CPU at 64 px / 512 spp: all pass (6 within 0.3% brightness; crystal cave and god
+  rays, the two beam cases, within 2% and 7%). Full size on MoonHome 4080 (480 px, 2048 spp, run 50770981429):
+  all 8 pass; brightness ratio 0.993-1.003 except crystal cave 0.954, FLIP 0.004-0.025 except the beam cases
+  (0.11, 0.20).
+- Tests: tests/look/test_lighting.py, tests/core/test_lighting_commands.py, tests/app/test_lighting_panel.py,
+  experimental/orrun-render/tests/test_fog.py, envmap convention in test_envmap_dof.py, monkey "light" op.
