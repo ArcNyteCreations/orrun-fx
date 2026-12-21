@@ -112,6 +112,34 @@ def test_slope_mask_and_expand():
     assert (m[geo < 0.035]).mean() > 0.9 and (m[geo > 0.06]).mean() < 0.05
 
 
+def test_expand_measures_along_the_surface_cells():
+    """The mask is the shortest way over touching surface cells (26 neighbours), worked out here one cell at a time."""
+    import heapq
+
+    dist = 0.05
+    lg = _state([{"op": "expand", "seed": [0, 0, R], "distance": dist, **BOX}])
+    ax = np.arange(-30, 31)
+    G = np.stack(np.meshgrid(ax, ax, ax, indexing="ij"), -1).reshape(-1, 3)
+    G = G[(np.abs(_ball(G * CELL)) <= 0.9 * CELL) & (G[:, 2] > 0)]
+    cells = {tuple(g) for g in G.tolist()}
+    best = {(0, 0, 25): 0.0}
+    todo = [(0.0, (0, 0, 25))]
+    while todo:
+        d, c = heapq.heappop(todo)
+        if d > best[c] or d > dist:
+            continue
+        for off in np.ndindex(3, 3, 3):
+            n = tuple(a + b - 1 for a, b in zip(c, off, strict=True))
+            e = d + CELL * np.linalg.norm(np.subtract(off, 1))
+            if n in cells and e < best.get(n, np.inf):
+                best[n] = e
+                heapq.heappush(todo, (e, n))
+    want = np.array([np.clip((dist - best.get(tuple(g), np.inf)) / (0.2 * dist), 0, 1) for g in G.tolist()])
+    got = np.array([lg.mask.gather(g, g)[0, 0, 0] for g in G])
+    assert 0 < (want > 0).sum() < len(G)
+    assert np.abs(got - want).max() < 0.01  # the canvas keeps bytes
+
+
 def test_face_sets_paint_hide_and_protect():
     paint = {"brush": "mask", "radius": 0.03, "strength": 1.0, "face_set": 3, "dabs": [[0, 0, R, 1.0]]}
     lg = _state([paint])

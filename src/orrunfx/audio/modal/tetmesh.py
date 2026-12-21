@@ -14,6 +14,8 @@ from itertools import permutations
 
 import numpy as np
 
+from ...core import native
+
 # corner c of a unit cell has offset ((c >> 0) & 1, (c >> 1) & 1, (c >> 2) & 1)
 _KUHN = []
 for perm in permutations(range(3)):
@@ -59,7 +61,7 @@ def _from_cells(cells: np.ndarray, origin: np.ndarray, h: np.ndarray) -> TetMesh
     if len(cells) == 0:
         raise ValueError("no cells to mesh: the solid is thinner than the mesh resolution")
     corners = cells[:, None, :] + _OFFS[None, :, :]  # (c, 8, 3)
-    keys, inv = np.unique(corners.reshape(-1, 3), axis=0, return_inverse=True)
+    keys, inv = _unique_rows(corners.reshape(-1, 3))
     inv = inv.reshape(-1, 8)
     tets = inv[:, _KUHN].reshape(-1, 4)
     verts = origin + keys * h
@@ -71,11 +73,48 @@ def _from_cells(cells: np.ndarray, origin: np.ndarray, h: np.ndarray) -> TetMesh
 
 
 def _boundary(tets: np.ndarray, verts: np.ndarray) -> np.ndarray:
-    # faces opposite each vertex, wound outward for a positive tet
-    faces = np.concatenate([tets[:, [1, 2, 3]], tets[:, [0, 3, 2]], tets[:, [0, 1, 3]], tets[:, [0, 2, 1]]])
+    # Kuhn tets run corner to corner through their cell: the faces opposite the two ends lie on the cell's sides,
+    # the other two are always shared inside the cell. Wound outward for a positive tet.
+    faces = np.concatenate([tets[:, [1, 2, 3]], tets[:, [0, 2, 1]]])
     key = np.sort(faces, axis=1)
-    _, idx, counts = np.unique(key, axis=0, return_index=True, return_counts=True)
-    return faces[idx[counts == 1]].astype(np.int32)
+    packed, _ = _packed(key)
+    if packed is None:
+        _, idx, counts = np.unique(key, axis=0, return_index=True, return_counts=True)
+        return faces[idx[counts == 1]].astype(np.int32)
+    order = np.argsort(packed)
+    s = packed[order]
+    new = np.r_[True, s[1:] != s[:-1], True]
+    return faces[order[new[1:] & new[:-1]]].astype(np.int32)  # faces only one tet has, by their sorted corners
+
+
+def _packed(a: np.ndarray):
+    """Rows of (n, 3) integers as one integer each, ordered like the rows (None when they do not fit), and the
+    size of their box."""
+    size = [int(x) for x in a.max(0) - a.min(0) + 1]
+    if size[0] * size[1] * size[2] >= 1 << 63:
+        return None, size
+    b = a.astype(np.int64) - a.min(0)
+    return (b[:, 0] * size[1] + b[:, 1]) * size[2] + b[:, 2], size
+
+
+def _unique_rows(a: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """``np.unique(a, axis=0, return_inverse=True)`` for (n, 3) integers, with each row packed into one integer."""
+    a = np.asarray(a, np.int64)
+    packed, size = _packed(a)
+    if packed is None:
+        keys, inv = np.unique(a, axis=0, return_inverse=True)
+        return keys, inv.ravel()
+    box = size[0] * size[1] * size[2]
+    if box <= 4 * len(a):  # a well filled box: look each key up instead of sorting
+        there = np.zeros(box, bool)
+        there[packed] = True
+        k = np.nonzero(there)[0]
+        inv = (np.cumsum(there) - 1)[packed]
+    else:
+        k, inv = np.unique(packed, return_inverse=True)
+    rest, z = np.divmod(k, size[2])
+    x, y = np.divmod(rest, size[1])
+    return np.stack([x, y, z], 1) + a.min(0), inv.ravel()
 
 
 def _cells_for(size: np.ndarray, resolution: float) -> np.ndarray:
@@ -116,6 +155,16 @@ def voxelize(vertices, faces, resolution: float) -> TetMesh:
     h = (hi - lo) / n
     if np.any(h <= 0):
         raise ValueError("mesh is flat; it has no volume to fill")
+    return _from_cells(inside_cells(V, F, lo, h, n), lo, h)
+
+
+def inside_cells(V: np.ndarray, F: np.ndarray, lo: np.ndarray, h: np.ndarray, n: np.ndarray,
+                 use_native: bool | None = None) -> np.ndarray:
+    """Cells (i, j, k) of the grid at ``lo`` (cell size ``h``, ``n`` cells) whose centre is inside the closed mesh."""
+    if native.wants("voxel_fill", use_native):
+        core = native._core
+        assert core is not None
+        return core.voxel_fill(np.ascontiguousarray(V), np.ascontiguousarray(F), lo.tolist(), h.tolist(), n.tolist())
     tri = V[F]  # (m, 3, 3)
     a, b, c = tri[:, 0], tri[:, 1], tri[:, 2]
     occupied = []
@@ -140,4 +189,4 @@ def voxelize(vertices, faces, resolution: float) -> TetMesh:
             ii = np.nonzero(inside)[0]
             occupied.append(np.stack([ii, np.full_like(ii, j), np.full_like(ii, k)], 1))
     cells = np.concatenate(occupied) if occupied else np.zeros((0, 3), np.int64)
-    return _from_cells(cells, lo, h)
+    return cells

@@ -140,6 +140,9 @@ cd native/orrunfx-core && cargo +nightly-2026-12-13 fuzz run cache_scan fuzz/see
 | `bc4_encode` / `bc4_decode` (1M texels; BC5 is two) | `blocks.bc4_*`, `bc5_*` (roughness + metal, occlusion, normals) | 18 vs 313 ms / 0.6 vs 45 ms |
 | `brick_rows` (1M finds, hard object, 256 cells) | `bricks.Level.find` (every brick lookup by coord) | 6.9 vs 87 ms |
 | `BrickGen` (hard object, 256 cells: a generation + 16 sculpt dabs) | `gen.new_gen`, `BrickGen.edit` (brick objects, docs/BRICK_EDITS.md) | 18 vs 154 ms |
+| `winding_inside` (500 points, 40k triangles) | `fracture.winding_inside` (fracture seeds); same answers off the surface | 66 vs 4762 ms |
+| `voxel_fill` (40^3 cells, 40k triangles) | `tetmesh.voxelize` (solids for modal sound) | 5.8 vs 1894 ms |
+| `quad_positions` (20k vertices, 10 sweeps) | `quadmesh.solve` (retopology's position field) | 49 vs 609 ms |
 
 Measured on a 4-core cloud machine, best of 5 runs. `python native/orrunfx-core/bench/kernels.py` prints
 this table again, with a single-thread column and the machine and its load (its first run, Dec 13: `pack_splats`
