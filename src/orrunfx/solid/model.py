@@ -1,0 +1,303 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The unified solid solver's model: plain numpy arrays (vertices, triangles, hinges, tets, springs, pins,
+colliders), built from meshes here or from a Newton ModelBuilder's output (``from_newton``), then coloured and
+indexed for the Slang kernels (simkit/shaders/solid.slang). Nothing here needs a GPU."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+
+K_TRI, K_HINGE, K_TET, K_SPRING = 0, 1, 2, 3
+S_PLANE, S_BOX, S_SPHERE, S_CAPSULE = 0, 1, 2, 3
+SHAPE = 24
+
+
+def shape_record(kind: int, pos=(0, 0, 0), quat=(0, 0, 0, 1), size=(0, 0, 0), vel=(0, 0, 0), angvel=(0, 0, 0),
+                 mu: float = -1.0, body: int = -1) -> np.ndarray:
+    """One analytic collider: plane (local +z up), box (half extents), sphere (radius), capsule (radius, half
+    height along local z). ``mu`` < 0 = the solver's friction; ``body`` >= 0 = gets the reaction (two way)."""
+    r = np.zeros(SHAPE, np.float32)
+    r[0] = kind
+    r[1:4], r[4:8], r[8:11], r[11:14], r[14:17] = pos, quat, size, vel, angvel
+    r[17], r[18] = mu, body
+    return r
+
+
+@dataclass
+class SolidModel:
+    x: np.ndarray  # (n, 3)
+    mass: np.ndarray  # (n,), 0 = kinematic
+    v: np.ndarray | None = None
+    tri: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.int32))
+    tri_p: np.ndarray = field(default_factory=lambda: np.zeros((0, 8), np.float32))
+    hinge: np.ndarray = field(default_factory=lambda: np.zeros((0, 4), np.int32))
+    hinge_p: np.ndarray = field(default_factory=lambda: np.zeros((0, 4), np.float32))
+    hinge_q: np.ndarray = field(default_factory=lambda: np.zeros((0, 6), np.float32))
+    tet: np.ndarray = field(default_factory=lambda: np.zeros((0, 4), np.int32))
+    tet_p: np.ndarray = field(default_factory=lambda: np.zeros((0, 13), np.float32))
+    spring: np.ndarray = field(default_factory=lambda: np.zeros((0, 2), np.int32))
+    spring_p: np.ndarray = field(default_factory=lambda: np.zeros((0, 4), np.float32))
+    pins: list = field(default_factory=list)  # (vertex, target (3,), stiffness; 0 = hard)
+    shapes: np.ndarray = field(default_factory=lambda: np.zeros((0, SHAPE), np.float32))
+    self_contact: bool = True
+    radius: float = 0.001  # contact offset per side [m]
+    mu: float = 0.5
+    gravity: tuple = (0.0, 0.0, -9.81)
+    drag: np.ndarray | None = None  # per vertex linear air drag [N s/m]; None = none
+
+    def __post_init__(self):
+        self.x = np.ascontiguousarray(self.x, np.float32).reshape(-1, 3)
+        self.mass = np.ascontiguousarray(self.mass, np.float32).ravel()
+        self.v = np.zeros_like(self.x) if self.v is None else np.ascontiguousarray(self.v, np.float32).reshape(-1, 3)
+
+    @property
+    def n(self) -> int:
+        return len(self.x)
+
+    # -- adding pieces ------------------------------------------------------------------------------------------
+    def add_vertices(self, x, mass) -> int:
+        start = self.n
+        self.x = np.concatenate([self.x, np.asarray(x, np.float32).reshape(-1, 3)])
+        self.v = np.concatenate([self.v, np.zeros((len(np.asarray(x).reshape(-1, 3)), 3), np.float32)])
+        self.mass = np.concatenate([self.mass, np.broadcast_to(np.asarray(mass, np.float32), (len(self.x) - start,))])
+        return start
+
+    def add_cloth(self, x, tris, density: float, mu: float, lam: float, bend: float, damping: float = 0.0,
+                  bend_damping: float = 0.0, rest_x=None, quadratic: bool = True) -> int:
+        """A triangle sheet: ``density`` [kg/m^2] lumped to vertices, membrane Lame ``mu``, ``lam`` [N/m],
+        bending rigidity ``bend`` = D [N m] (cloth/materials.py). A sheet that rests flat bends by the quadratic
+        model (Bergou et al. 2006: the cotangent Laplacian, exact for isometric bending on any triangulation);
+        ``quadratic=False`` (or a curved rest shape) uses dihedral hinges (discrete shells)."""
+        x = np.asarray(x, np.float64).reshape(-1, 3)
+        rest = x if rest_x is None else np.asarray(rest_x, np.float64).reshape(-1, 3)
+        tris = np.asarray(tris, np.int64).reshape(-1, 3)
+        mass = np.zeros(len(x))
+        tp = []
+        for a, b, c in tris:
+            e1, e2 = rest[b] - rest[a], rest[c] - rest[a]
+            nrm = np.cross(e1, e2)
+            area = 0.5 * np.linalg.norm(nrm)
+            # 2D rest frame in the triangle's plane
+            u = e1 / np.linalg.norm(e1)
+            w = np.cross(nrm / np.linalg.norm(nrm), u)
+            Dm = np.array([[e1 @ u, e2 @ u], [e1 @ w, e2 @ w]])
+            Di = np.linalg.inv(Dm)
+            tp.append([Di[0, 0], Di[0, 1], Di[1, 0], Di[1, 1], area, mu, lam, damping])
+            mass[[a, b, c]] += density * area / 3.0
+        start = self.add_vertices(x, mass)
+        self.tri = np.concatenate([self.tri, (tris + start).astype(np.int32)])
+        self.tri_p = np.concatenate([self.tri_p, np.asarray(tp, np.float32).reshape(-1, 8)])
+        h, hp = hinges_of(tris, rest, 0.0, bend_damping)
+        if len(h) and quadratic:
+            hq = quadratic_bending(h, rest, bend, bend_damping)
+            hp[:, 2] = 0.0
+            self.hinge = np.concatenate([self.hinge, (h + start).astype(np.int32)])
+            self.hinge_p = np.concatenate([self.hinge_p, hp])
+            self.hinge_q = np.concatenate([self.hinge_q, hq])
+        elif len(h):
+            # discrete shells (Grinspun 2003): energy 0.5 c D L^2 / (A1 + A2) angle^2 per hinge. c = DIHEDRAL_C is
+            # calibrated against the elastica on our strip/panel meshes (as ZOZO's BEND_SCALE is): the textbook 3
+            # double counts curvature on the diagonals of the structured meshes our patterns use
+            area = {}
+            for t in tris:
+                a = 0.5 * np.linalg.norm(np.cross(rest[t[1]] - rest[t[0]], rest[t[2]] - rest[t[0]]))
+                for i in range(3):
+                    k = (min(t[i], t[(i + 1) % 3]), max(t[i], t[(i + 1) % 3]))
+                    area[k] = area.get(k, 0.0) + a
+            for r, (o0, o1, a, b) in enumerate(h):
+                hp[r, 2] = DIHEDRAL_C * bend * hp[r, 1] / max(area[(min(a, b), max(a, b))], 1e-20)
+            self.hinge = np.concatenate([self.hinge, (h + start).astype(np.int32)])
+            self.hinge_p = np.concatenate([self.hinge_p, hp])
+            self.hinge_q = np.concatenate([self.hinge_q, np.zeros((len(h), 6), np.float32)])
+        return start
+
+    def add_tets(self, x, tets, density: float, mu: float, lam: float, damping: float = 0.0) -> int:
+        """A tet soft solid (Lame ``mu``, ``lam`` [Pa], ``density`` [kg/m^3])."""
+        x = np.asarray(x, np.float64).reshape(-1, 3)
+        tets = np.asarray(tets, np.int64).reshape(-1, 4)
+        mass = np.zeros(len(x))
+        tp = []
+        for t in tets:
+            Dm = np.stack([x[t[1]] - x[t[0]], x[t[2]] - x[t[0]], x[t[3]] - x[t[0]]], 1)
+            vol = np.linalg.det(Dm) / 6.0
+            if vol < 0:
+                raise ValueError("tets must be positively oriented")
+            Di = np.linalg.inv(Dm)
+            tp.append([*Di.ravel(), vol, mu, lam, damping])
+            mass[t] += density * vol / 4.0
+        start = self.add_vertices(x, mass)
+        self.tet = np.concatenate([self.tet, (tets + start).astype(np.int32)])
+        self.tet_p = np.concatenate([self.tet_p, np.asarray(tp, np.float32).reshape(-1, 13)])
+        return start
+
+    def add_spring(self, a: int, b: int, rest: float | None = None, k: float = 0.0, damping: float = 0.0,
+                   hard: bool = False) -> int:
+        rest = float(np.linalg.norm(self.x[a] - self.x[b])) if rest is None else float(rest)
+        self.spring = np.concatenate([self.spring, np.array([[a, b]], np.int32)])
+        self.spring_p = np.concatenate([self.spring_p, np.array([[rest, k, damping, 1.0 if hard else 0.0]], np.float32)])
+        return len(self.spring) - 1
+
+    def add_pin(self, v: int, target=None, k: float = 0.0) -> int:
+        """Hold vertex ``v`` at ``target`` (its position if None); ``k`` = 0 is a hard AVBD pin."""
+        self.pins.append((int(v), np.asarray(self.x[v] if target is None else target, np.float32), float(k)))
+        return len(self.pins) - 1
+
+    def add_shape(self, rec) -> int:
+        self.shapes = np.concatenate([self.shapes, np.asarray(rec, np.float32).reshape(1, SHAPE)])
+        return len(self.shapes) - 1
+
+
+DIHEDRAL_C = float(__import__('os').environ.get('ORRUNFX_DIHEDRAL_C', '1.5'))
+
+
+def hinges_of(tris: np.ndarray, x: np.ndarray, bend: float, damping: float = 0.0):
+    """Interior edges as (opposite 0, opposite 1, edge start, edge end) with rest angle and length (Newton's
+    edge layout)."""
+    seen: dict[tuple, tuple] = {}
+    out, prm = [], []
+    for t in tris:
+        for k in range(3):
+            a, b, o = int(t[k]), int(t[(k + 1) % 3]), int(t[(k + 2) % 3])
+            key = (min(a, b), max(a, b))
+            if key in seen:
+                o0, a0, b0 = seen.pop(key)
+                h = [o0, o, a0, b0]
+                out.append(h)
+                prm.append([_angle(x, h), float(np.linalg.norm(x[b0] - x[a0])), bend, damping])
+            else:
+                seen[key] = (o, a, b)
+    return np.asarray(out, np.int64).reshape(-1, 4), np.asarray(prm, np.float32).reshape(-1, 4)
+
+
+def quadratic_bending(h: np.ndarray, x: np.ndarray, bend: float, beta: float = 0.0) -> np.ndarray:
+    """Per hinge (o0, o1, a, b): cotangent weights K (hinge order), c = D / (A0 + A1), beta. Energy
+    0.5 c |sum K_i x_i|^2 sums to 0.5 D integral of curvature^2 (checked on cylinders: 0.98-1.0 of it)."""
+    out = np.zeros((len(h), 6), np.float32)
+    x = np.asarray(x, np.float64)
+
+    def cot(u, w):
+        return float(np.dot(u, w) / max(np.linalg.norm(np.cross(u, w)), 1e-30))
+
+    for r, (o0, o1, a, b) in enumerate(h):
+        p0, p1, p2, p3 = x[a], x[b], x[o0], x[o1]
+        e0, e1, e2, e3, e4 = p1 - p0, p2 - p0, p3 - p0, p2 - p1, p3 - p1
+        c01, c02, c03, c04 = cot(e0, e1), cot(e0, e2), cot(-e0, e3), cot(-e0, e4)
+        area = 0.5 * (np.linalg.norm(np.cross(e0, e1)) + np.linalg.norm(np.cross(e0, e2)))
+        # hinge order: o0, o1, a, b
+        out[r, :4] = (-c01 - c03, -c02 - c04, c03 + c04, c01 + c02)
+        out[r, 4] = bend / max(area, 1e-20)
+        out[r, 5] = beta
+    return out
+
+
+def _angle(x, h) -> float:
+    x0, x1, x2, x3 = (np.asarray(x[i], np.float64) for i in h)
+    e = x3 - x2
+    n1, n2 = np.cross(x2 - x0, x3 - x0), np.cross(x3 - x1, x2 - x1)
+    l1, l2, el = np.linalg.norm(n1), np.linalg.norm(n2), np.linalg.norm(e)
+    if el < 1e-12 or l1 < 1e-20 or l2 < 1e-20:
+        return 0.0
+    a, b = n1 / l1, n2 / l2
+    return float(np.arctan2(np.dot(np.cross(a, b), e / el), np.dot(a, b)))
+
+
+def grid_cloth(nx: int, ny: int, size_x: float, size_y: float, origin=(0, 0, 0), axis: str = "xy"):
+    """A regular triangulated sheet (alternating diagonals), vertices row by row along x."""
+    i, j = np.meshgrid(np.arange(nx), np.arange(ny), indexing="xy")
+    u = i.ravel() * size_x / (nx - 1)
+    w = j.ravel() * size_y / (ny - 1)
+    x = np.zeros((nx * ny, 3))
+    if axis == "xy":
+        x[:, 0], x[:, 1] = u, w
+    else:  # "xz": hanging
+        x[:, 0], x[:, 2] = u, -w
+    x += np.asarray(origin, float)
+    tris = []
+    for jj in range(ny - 1):
+        for ii in range(nx - 1):
+            a, b, c, d = jj * nx + ii, jj * nx + ii + 1, (jj + 1) * nx + ii, (jj + 1) * nx + ii + 1
+            if (ii + jj) % 2 == 0:
+                tris += [[a, b, d], [a, d, c]]
+            else:
+                tris += [[a, b, c], [b, d, c]]
+    return x, np.asarray(tris, np.int64)
+
+
+# -- indexing for the kernels ------------------------------------------------------------------------------------
+
+def adjacency(m: SolidModel):
+    """vertex -> (element, kind << 2 | corner) CSR, in a fixed order (by vertex, then kind, element, corner)."""
+    rows = []
+    for kind, arr in ((K_TRI, m.tri), (K_HINGE, m.hinge), (K_TET, m.tet), (K_SPRING, m.spring)):
+        if not len(arr):
+            continue
+        k = arr.shape[1]
+        e = np.repeat(np.arange(len(arr)), k)
+        o = np.tile(np.arange(k), len(arr))
+        v = arr.ravel()
+        ok = v >= 0
+        rows.append(np.stack([v[ok], np.full(ok.sum(), kind), e[ok], o[ok]], 1))
+    if not rows:
+        return np.zeros(m.n + 1, np.int32), np.zeros(1, np.int32), np.zeros(1, np.int32)
+    r = np.concatenate(rows)
+    r = r[np.lexsort((r[:, 3], r[:, 2], r[:, 1], r[:, 0]))]
+    ptr = np.zeros(m.n + 1, np.int64)
+    np.add.at(ptr, r[:, 0] + 1, 1)
+    return np.cumsum(ptr).astype(np.int32), r[:, 2].astype(np.int32), (r[:, 1] << 2 | r[:, 3]).astype(np.int32)
+
+
+def edges_of(tri: np.ndarray, n: int):
+    """Unique triangle edges (lo, hi) sorted, and the vertex -> edge CSR."""
+    if not len(tri):
+        return np.zeros((0, 2), np.int32), np.zeros(n + 1, np.int32), np.zeros(1, np.int32)
+    e = np.concatenate([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]])
+    e = np.unique(np.sort(e, 1), axis=0).astype(np.int32)
+    v = np.concatenate([e[:, 0], e[:, 1]])
+    ids = np.concatenate([np.arange(len(e)), np.arange(len(e))])
+    order = np.lexsort((ids, v))
+    ptr = np.zeros(n + 1, np.int64)
+    np.add.at(ptr, v + 1, 1)
+    return e, np.cumsum(ptr).astype(np.int32), ids[order].astype(np.int32)
+
+
+def colour(m: SolidModel) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Greedy colouring of the vertex graph (every element joins its vertices): no two vertices of a colour share
+    an element, so a colour solves in parallel. Returns (vertex ids colour by colour, offsets, counts). Kinematic
+    vertices are left out (they never solve)."""
+    pairs = []
+    for arr in (m.tri, m.hinge, m.tet, m.spring):
+        if not len(arr):
+            continue
+        k = arr.shape[1]
+        for a in range(k):
+            for b in range(a + 1, k):
+                p = arr[:, [a, b]]
+                p = p[(p >= 0).all(1)]
+                pairs.append(p)
+    n = m.n
+    if pairs:
+        p = np.concatenate(pairs).astype(np.int64)
+        p = np.concatenate([p, p[:, ::-1]])
+        p = np.unique(p, axis=0)
+        ptr = np.searchsorted(p[:, 0], np.arange(n + 1))
+        nb = p[:, 1]
+    else:
+        ptr, nb = np.zeros(n + 1, np.int64), np.zeros(0, np.int64)
+    col = np.full(n, -1, np.int64)
+    free = m.mass > 0
+    for v in range(n):
+        if not free[v]:
+            continue
+        used = set(col[nb[ptr[v]:ptr[v + 1]]].tolist())
+        c = 0
+        while c in used:
+            c += 1
+        col[v] = c
+    ids = np.nonzero(col >= 0)[0]
+    order = ids[np.argsort(col[ids], kind="stable")]
+    ncol = int(col.max()) + 1 if len(ids) else 0
+    counts = np.bincount(col[ids], minlength=ncol).astype(np.int32)
+    offs = np.concatenate([[0], np.cumsum(counts)[:-1]]).astype(np.int32) if ncol else np.zeros(0, np.int32)
+    return order.astype(np.int32), offs, counts

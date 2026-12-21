@@ -1,0 +1,438 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The unified solid solver on the sims' Vulkan device (docs/plans/unified-solid-solver.md).
+
+``SolidCore(model)`` uploads a ``SolidModel`` and ``step(dt)`` advances it: each call is recorded once per
+(substeps, iterations) and resubmitted with simkit.vkreplay, so a frame costs one vkQueueSubmit of CPU. Every
+energy of a vertex is evaluated in one fused dispatch per colour per iteration (shaders/solid.slang).
+
+Results repeat bit for bit: contact lists are sorted before use, cross-thread sums are fixed point.
+"""
+
+from __future__ import annotations
+
+import struct
+
+import numpy as np
+
+from ..simkit import device as simdev
+from ..simkit.prims import Kernels, Mesh, buffer
+from .model import SHAPE, SolidModel, adjacency, colour, edges_of
+
+LIST = 16
+ENTRIES = ("sd_begin", "sd_reset_lists", "sd_detect", "sd_detect_edges", "sd_sort", "sd_solve", "sd_cheb",
+           "sd_duals", "sd_duals_begin", "sd_end", "sd_react", "nt_grad", "nt_sum", "nt_matvec", "nt_update", "nt_dir",
+           "nt_trial", "nt_energy", "nt_tri")
+
+# The Solid struct of solid.slang, in order (a test compares the two). "p" = device address, "i" int, "f" float.
+FIELDS = (
+    ("x", "p"), ("xs", "p"), ("v", "p"), ("vprev", "p"), ("y", "p"), ("xd", "p"), ("xc1", "p"), ("xc2", "p"),
+    ("mass", "p"), ("fext", "p"), ("kin_a", "p"), ("kin_b", "p"), ("sub", "p"), ("vadj_ptr", "p"), ("vadj", "p"),
+    ("vadj_kind", "p"), ("tri", "p"), ("tri_p", "p"), ("hinge", "p"), ("hinge_p", "p"), ("hinge_q", "p"), ("tet", "p"), ("tet_p", "p"),
+    ("spring", "p"), ("spring_p", "p"), ("spring_d", "p"), ("pin_of", "p"), ("pin_p", "p"), ("pin_d", "p"),
+    ("colour", "p"), ("shape", "p"), ("cmesh", "p"), ("cmesh_vel", "p"), ("smesh", "p"), ("edge", "p"),
+    ("vedge_ptr", "p"), ("vedge", "p"), ("vt_n", "p"), ("vt", "p"), ("tv_n", "p"), ("tv", "p"), ("ee_n", "p"),
+    ("ee", "p"), ("bound_key", "p"), ("bound", "p"), ("grid_v", "p"), ("grid_imp", "p"), ("react_fx", "p"),
+    ("cmesh_imp", "p"), ("stat", "p"), ("drag", "p"), ("nr", "p"), ("nz", "p"), ("np", "p"),
+    ("nap", "p"), ("ndx", "p"), ("minv", "p"), ("partial", "p"), ("scal", "p"), ("nx0", "p"), ("tri_h", "p"),
+    ("n", "i"), ("n_tri", "i"), ("n_edge", "i"), ("n_shape", "i"), ("n_cmesh", "i"), ("self_contact", "i"),
+    ("gdx", "i"), ("gdy", "i"), ("gdz", "i"), ("pad0", "i"),
+    ("gx", "f"), ("gy", "f"), ("gz", "f"), ("h", "f"), ("ox", "f"), ("oy", "f"), ("oz", "f"), ("grid_dx", "f"),
+    ("radius", "f"), ("query", "f"), ("contact_k", "f"), ("contact_kd", "f"), ("mu", "f"), ("eps_u", "f"),
+    ("gamma", "f"), ("grid_drag", "f"), ("cheb_rho", "f"), ("avbd_beta", "f"), ("avbd_alpha", "f"),
+    ("avbd_gamma", "f"), ("rho_max", "f"), ("fx_scale", "f"), ("gx_scale", "f"), ("cmesh_mu", "f"),
+)
+_FMT = "<" + "".join({"p": "Q", "i": "i", "f": "f"}[t] for _, t in FIELDS)
+_PUSH = struct.Struct("<Qfiiiif")
+FX_SCALE = float(2**32)  # reactions: impulses up to ~2e9 N s at 2^-32 resolution
+GX_SCALE = float(2**32)
+
+
+def chebyshev(rho: float, iters: int) -> list[float]:
+    """Chebyshev weights per iteration (Wang 2015; VBD sec. 3.7): 1 for the first, then the recurrence."""
+    if rho <= 0:
+        return [1.0] * iters
+    out, w = [], 1.0
+    for k in range(iters):
+        if k == 0:
+            w = 1.0
+        elif k == 1:
+            w = 2.0 / (2.0 - rho * rho)
+        else:
+            w = 4.0 / (4.0 - rho * rho * w)
+        out.append(w)
+    return out
+
+
+class SolidCore:
+    LINE_SEARCH = (1.0, 0.5, 0.25, 0.125, 0.0625, 0.03125, 0.015625, 0.0)
+
+    """One solid on the sims' device. Settings (attributes, read at the next ``step``): ``iterations``,
+    ``contact_k``, ``contact_kd``, ``query``, ``gamma``, ``cheb_rho``, ``avbd_*``, ``grid_drag``."""
+
+    def __init__(self, model: SolidModel, device=None, iterations: int = 10):
+        from ..simkit.vkreplay import Replay
+
+        self.m = model
+        self.dev = device or simdev.sim_device()
+        self.rp = Replay(self.dev)
+        self.k = Kernels.get(self.rp, "solid.slang", ENTRIES)
+        self.iterations = int(iterations)
+        self.mode = "newton"  # "newton": global Newton-PCG steps (accurate); "vbd": per-colour sweeps (fast)
+        self.newton_steps = 2
+        self.cg_iterations = 40
+        self.contact_k = 1.0e4
+        self.contact_kd = 1.0e-2
+        self.query = 2.0 * model.radius
+        self.eps_u = 1.0e-4
+        self.gamma = 0.45
+        self.cheb_rho = 0.0
+        self.avbd_beta = 1.0e5
+        self.avbd_alpha = 0.95
+        self.avbd_gamma = 0.99
+        self.rho_max = 1.0e9
+        self.grid_drag = 0.0
+        self.cmesh_mu = model.mu
+        self.gravity_on = 1.0
+        self.friction_scale = 1.0
+        self._recs: dict = {}
+        self._dirty = True
+        self._upload()
+
+    # -- buffers ---------------------------------------------------------------------------------------------------
+    def _buf(self, name, arr, dtype):
+        a = np.ascontiguousarray(np.asarray(arr, dtype)).ravel()
+        self.b[name] = buffer(self.dev, max(16, a.nbytes), a if a.size else None)
+
+    def _upload(self) -> None:
+        m = self.m
+        n = m.n
+        self.b: dict = {}
+        x = m.x.astype(np.float32)
+        for k in ("x", "xs", "y", "xd", "xc1", "xc2", "kin_a", "kin_b"):
+            self._buf(k, x, np.float32)
+        self._buf("v", m.v, np.float32)
+        self._buf("vprev", m.v, np.float32)
+        self._fresh = True  # first step: vprev one gravity step behind, so the first guess falls with gravity
+        self._buf("mass", m.mass, np.float32)
+        self._buf("fext", np.zeros((n, 3)), np.float32)
+        self.vadj_ptr, vadj, vkind = adjacency(m)
+        self._buf("vadj_ptr", self.vadj_ptr, np.int32)
+        self._buf("vadj", vadj, np.int32)
+        self._buf("vadj_kind", vkind, np.int32)
+        for k in ("tri", "tri_p", "hinge", "hinge_p", "hinge_q", "tet", "tet_p", "spring", "spring_p"):
+            arr = getattr(m, k)
+            self._buf(k, arr, np.int32 if arr.dtype.kind in "iu" else np.float32)
+        sd = np.zeros((len(m.spring), 2), np.float32)
+        sd[:, 1] = m.spring_p[:, 1] if len(m.spring) else 0.0
+        self._buf("spring_d", sd, np.float32)
+        pin_of = np.full(n, -1, np.int32)
+        pp = np.zeros((len(m.pins), 8), np.float32)
+        for q, (v, t, k) in enumerate(m.pins):
+            pin_of[v] = q
+            pp[q, :3], pp[q, 3], pp[q, 4] = t, k, v
+            pp[q, 5] = 1.0e3 * max(float(m.mass[v]), 1e-6) / 1e-6  # rho floor ~ m / h^2 at a 1 ms step
+        self.pin_p = pp
+        self._buf("pin_of", pin_of, np.int32)
+        self._buf("pin_p", pp, np.float32)
+        pd = np.zeros((len(m.pins), 4), np.float32)
+        pd[:, 3] = pp[:, 5]
+        self._buf("pin_d", pd, np.float32)
+        self.colour_ids, self.col_off, self.col_n = colour(m)
+        self._buf("colour", self.colour_ids, np.int32)
+        self.shapes = np.asarray(m.shapes, np.float32).reshape(-1, SHAPE)
+        self._buf("shape", self.shapes, np.float32)
+        self.edges, vptr, vedge = edges_of(m.tri, n)
+        self._buf("edge", self.edges, np.int32)
+        self._buf("vedge_ptr", vptr, np.int32)
+        self._buf("vedge", vedge, np.int32)
+        nt, ne = len(m.tri), len(self.edges)
+        self._buf("vt_n", np.zeros(n), np.int32)
+        self._buf("vt", np.zeros(n * LIST), np.int32)
+        self._buf("tv_n", np.zeros(nt), np.int32)
+        self._buf("tv", np.zeros(nt * LIST), np.int32)
+        self._buf("ee_n", np.zeros(ne), np.int32)
+        self._buf("ee", np.zeros(ne * LIST), np.int32)
+        self._buf("bound_key", np.zeros(n), np.uint32)
+        self._buf("bound", np.full(n, 1e30), np.float32)
+        self._buf("react_fx", np.zeros(6 * len(self.shapes)), np.int64)
+        self._buf("stat", np.zeros(8), np.float32)
+        for k in ("nr", "nz", "np", "nap", "ndx"):
+            self._buf(k, np.zeros((n, 3)), np.float32)
+        self._buf("minv", np.zeros(9 * n), np.float32)
+        self._buf("partial", np.zeros(n // 64 + 2), np.float32)
+        self._buf("scal", np.zeros(16), np.float32)
+        self._buf("nx0", np.zeros((n, 3)), np.float32)
+        self._buf("tri_h", np.zeros(21 * max(len(m.tri), 1)), np.float32)
+        self._buf("drag", m.drag if m.drag is not None else np.zeros(n), np.float32)
+        self._buf("sub", np.zeros(4 * 64), np.float32)
+        self._buf("grid_v", np.zeros(3), np.float32)
+        self._buf("grid_imp", np.zeros(3), np.int64)
+        self._buf("cmesh_vel", np.zeros(3), np.float32)
+        self._buf("cmesh_imp", np.zeros(3), np.int64)
+        self.smesh = None
+        if nt and m.self_contact:
+            self.smesh = Mesh(self.rp, nt)
+            self._buf("smesh_tri", m.tri, np.int32)
+            self._smesh_built = False
+        self.cmesh = None
+        self.n_cmesh = 0
+        self.n_cmesh_pts = 0
+        self.grid = None
+        self.info = buffer(self.dev, 8 * 64 + 4 * 64)
+
+    def _write_info(self) -> None:
+        m = self.m
+        b = self.b
+        dummy = b["stat"].device_address
+        vals = []
+        for name, t in FIELDS:
+            if t == "p":
+                if name == "smesh":
+                    vals.append(self.smesh.info.device_address if self.smesh is not None else dummy)
+                elif name == "cmesh":
+                    vals.append(self.cmesh.info.device_address if self.cmesh is not None else dummy)
+                else:
+                    vals.append(b[name].device_address)
+                continue
+            g = self.grid
+            vals.append({
+                "n": m.n, "n_tri": len(m.tri), "n_edge": len(self.edges), "n_shape": len(self.shapes),
+                "n_cmesh": self.n_cmesh, "self_contact": int(self.smesh is not None),
+                "gdx": g["dims"][0] if g else 0, "gdy": g["dims"][1] if g else 0, "gdz": g["dims"][2] if g else 0,
+                "pad0": 0, "gx": m.gravity[0], "gy": m.gravity[1], "gz": m.gravity[2], "h": 0.0,
+                "ox": g["origin"][0] if g else 0.0, "oy": g["origin"][1] if g else 0.0,
+                "oz": g["origin"][2] if g else 0.0, "grid_dx": g["dx"] if g else 0.0, "radius": m.radius,
+                "query": self.query, "contact_k": self.contact_k, "contact_kd": self.contact_kd, "mu": m.mu,
+                "eps_u": self.eps_u, "gamma": self.gamma, "grid_drag": self.grid_drag if g else 0.0,
+                "cheb_rho": self.cheb_rho, "avbd_beta": self.avbd_beta, "avbd_alpha": self.avbd_alpha,
+                "avbd_gamma": self.avbd_gamma, "rho_max": self.rho_max, "fx_scale": FX_SCALE, "gx_scale": GX_SCALE,
+                "cmesh_mu": self.cmesh_mu,
+            }[name])
+        raw = struct.pack(_FMT, *vals)
+        self.info.copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
+
+    # -- inputs ----------------------------------------------------------------------------------------------------
+    def set_shapes(self, shapes: np.ndarray) -> None:
+        """New poses/velocities for the analytic colliders (same count)."""
+        s = np.asarray(shapes, np.float32).reshape(-1, SHAPE)
+        if len(s) != len(self.shapes):
+            raise ValueError("shape count changed")
+        self.shapes = s
+        if len(s):
+            self.b["shape"].copy_from_numpy(s.ravel())
+
+    def set_collider_mesh(self, points: np.ndarray, tris: np.ndarray | None = None, velocity=None) -> None:
+        """The body under the cloth (characters, posed bodies, hair volumes): new points every call, a body that
+        changes shape included. ``tris`` only when the triangles change (first call)."""
+        pts = np.ascontiguousarray(points, np.float32).reshape(-1, 3)
+        vel = np.zeros_like(pts) if velocity is None else np.ascontiguousarray(velocity, np.float32).reshape(-1, 3)
+        if tris is not None or self.cmesh is None:
+            if tris is None:
+                raise ValueError("first collider mesh needs its triangles")
+            t = np.ascontiguousarray(tris, np.int32).reshape(-1, 3)
+            self.cmesh = Mesh(self.rp, len(t))
+            self._buf("cmesh_pts", pts, np.float32)
+            self._buf("cmesh_tri", t, np.int32)
+            self._buf("cmesh_vel", vel, np.float32)
+            self._buf("cmesh_imp", np.zeros(3 * len(pts)), np.int64)
+            self.n_cmesh, self.n_cmesh_pts = len(t), len(pts)
+            self._cmesh_built = False
+            self._drop_recordings()
+        else:
+            if len(pts) != self.n_cmesh_pts:
+                raise ValueError("collider mesh point count changed; pass tris again")
+            self.b["cmesh_pts"].copy_from_numpy(pts.ravel())
+            self.b["cmesh_vel"].copy_from_numpy(vel.ravel())
+        self._dirty = True
+
+    def set_kinematic(self, start: np.ndarray, end: np.ndarray) -> None:
+        """Where kinematic (mass 0) vertices are at the start and end of the next call (all vertices' rows)."""
+        self.b["kin_a"].copy_from_numpy(np.ascontiguousarray(start, np.float32).ravel())
+        self.b["kin_b"].copy_from_numpy(np.ascontiguousarray(end, np.float32).ravel())
+
+    def set_external_forces(self, f: np.ndarray | None) -> None:
+        f = np.zeros((self.m.n, 3), np.float32) if f is None else np.ascontiguousarray(f, np.float32).reshape(-1, 3)
+        self.b["fext"].copy_from_numpy(f.ravel())
+
+    def set_drag(self, c: np.ndarray) -> None:
+        """Per-vertex linear air drag [N s/m]."""
+        self.b["drag"].copy_from_numpy(np.ascontiguousarray(np.broadcast_to(c, (self.m.n,)), np.float32))
+
+    def set_pin_targets(self, targets: np.ndarray) -> None:
+        self.pin_p[:, :3] = np.asarray(targets, np.float32).reshape(-1, 3)
+        if len(self.pin_p):
+            self.b["pin_p"].copy_from_numpy(self.pin_p.ravel())
+
+    def set_grid(self, origin, dx: float, dims, velocity: np.ndarray, drag: float) -> None:
+        """A coupled fluid's node velocities (dims x, y, z; x fastest): drag towards them, the opposite impulse
+        collects in ``grid_impulse()``."""
+        dims = tuple(int(d) for d in dims)
+        vel = np.ascontiguousarray(velocity, np.float32).reshape(-1, 3)
+        if self.grid is None or self.grid["dims"] != dims:
+            self._buf("grid_v", vel, np.float32)
+            self._buf("grid_imp", np.zeros(3 * len(vel)), np.int64)
+            self._drop_recordings()
+        else:
+            self.b["grid_v"].copy_from_numpy(vel.ravel())
+        self.grid = {"origin": tuple(float(o) for o in origin), "dx": float(dx), "dims": dims}
+        self.grid_drag = float(drag)
+        self._dirty = True
+
+    # -- stepping ---------------------------------------------------------------------------------------------------
+    def _drop_recordings(self) -> None:
+        for r in self._recs.values():
+            r.free()
+        self._recs.clear()
+
+    def _push(self, h: float, sub: int, off: int, count: int, it: int = 0, omega: float = 1.0) -> bytes:
+        return _PUSH.pack(self.info.device_address, float(h), int(sub), int(off), int(count), int(it), float(omega))
+
+    def _recording(self, substeps: int, h: float):
+        key = (substeps, float(h), self.iterations, self.cheb_rho, self.mode, self.newton_steps, self.cg_iterations, bool(self.cmesh is not None and not self._cmesh_built),
+               bool(self.smesh is not None and not self._smesh_built))
+        rec = self._recs.get(key)
+        if rec is not None:
+            return rec, key
+        m = self.m
+        n, nt, ne = m.n, len(m.tri), len(self.edges)
+        nsp, npin = len(m.spring), len(m.pins)
+        rec = self.rp.record()
+        if self.cmesh is not None:
+            if self._cmesh_built:
+                self.cmesh.record_refit(rec)
+            else:
+                self.cmesh.record_build(rec, self.b["cmesh_pts"], self.b["cmesh_tri"], self.n_cmesh)
+        omegas = chebyshev(self.cheb_rho, self.iterations)
+        for s in range(substeps):
+            if nsp + npin:
+                rec.dispatch(self.k["sd_duals_begin"], nsp + npin, self._push(h, s, nsp, nsp + npin))
+            rec.dispatch(self.k["sd_begin"], n, self._push(h, s, 0, n))
+            if self.smesh is not None:
+                if self._smesh_built or s > 0:
+                    self.smesh.record_refit(rec)
+                else:
+                    self.smesh.record_build(rec, self.b["xs"], self.b["smesh_tri"], nt)
+            big = max(n, nt, ne, 1)
+            rec.dispatch(self.k["sd_reset_lists"], big, self._push(h, s, 0, big))
+            rec.dispatch(self.k["sd_detect"], n, self._push(h, s, 0, n))
+            if self.smesh is not None and ne:
+                rec.dispatch(self.k["sd_detect_edges"], ne, self._push(h, s, 0, ne))
+            rec.dispatch(self.k["sd_sort"], max(n, nt), self._push(h, s, 0, max(n, nt)))
+            if self.mode == "newton":
+                for it in range(self.newton_steps):
+                    self._record_newton(rec, h, s, n)
+                    if nsp + npin:
+                        rec.dispatch(self.k["sd_duals"], nsp + npin, self._push(h, s, nsp, nsp + npin, it))
+            else:
+                for it in range(self.iterations):
+                    for off, cnt in zip(self.col_off.tolist(), self.col_n.tolist()):
+                        rec.dispatch(self.k["sd_solve"], cnt, self._push(h, s, off, cnt, it))
+                    if self.cheb_rho > 0:
+                        rec.dispatch(self.k["sd_cheb"], n, self._push(h, s, 0, n, it, omegas[it]))
+                    if nsp + npin:
+                        rec.dispatch(self.k["sd_duals"], nsp + npin, self._push(h, s, nsp, nsp + npin, it))
+            rec.dispatch(self.k["sd_react"], n, self._push(h, s, 0, n))
+            rec.dispatch(self.k["sd_end"], n, self._push(h, s, 0, n))
+        rec.end()
+        self._recs[key] = rec
+        return rec, key
+
+    def _record_newton(self, rec, h: float, s: int, n: int) -> None:
+        """One Gauss-Newton step: gradient + block preconditioner, ``cg_iterations`` of PCG, truncated update."""
+        k = self.k
+        rec.dispatch(k["nt_grad"], n, self._push(h, s, 0, n))
+        if len(self.m.tri):
+            rec.dispatch(k["nt_tri"], len(self.m.tri), self._push(h, s, 0, len(self.m.tri)))
+        rec.dispatch(k["nt_sum"], 1, self._push(h, s, 0, n, 0))
+        for _ in range(self.cg_iterations):
+            rec.dispatch(k["nt_matvec"], n, self._push(h, s, 0, n))
+            rec.dispatch(k["nt_sum"], 1, self._push(h, s, 0, n, 1))
+            rec.dispatch(k["nt_update"], n, self._push(h, s, 0, n))
+            rec.dispatch(k["nt_sum"], 1, self._push(h, s, 0, n, 2))
+            rec.dispatch(k["nt_dir"], n, self._push(h, s, 0, n))
+        # backtracking line search on the incremental potential (first trial that does not raise it; 0 = stay)
+        rec.dispatch(k["nt_sum"], 1, self._push(h, s, 0, n, 3))
+        for j, a in enumerate(self.LINE_SEARCH):
+            rec.dispatch(k["nt_trial"], n, self._push(h, s, 0, n, j, a))
+            rec.dispatch(k["nt_energy"], n, self._push(h, s, 0, n, 1))
+            rec.dispatch(k["nt_sum"], 1, self._push(h, s, 0, n, 4))
+
+    def step(self, dt: float, substeps: int = 1) -> None:
+        """Advance ``dt`` in ``substeps`` equal substeps (kinematic vertices move kin_a -> kin_b over the call)."""
+        if substeps > 64:
+            raise ValueError("at most 64 substeps per call")
+        h = dt / substeps
+        if self._fresh:
+            self._fresh = False
+            v = self.read("v")
+            self.b["vprev"].copy_from_numpy((v - np.asarray(self.m.gravity, np.float32) * h * self.gravity_on).ravel())
+        sub = np.zeros((64, 4), np.float32)
+        sub[:substeps, 0] = (np.arange(substeps) + 1) / substeps
+        sub[:, 1] = self.gravity_on
+        sub[:, 2] = self.friction_scale
+        self.b["sub"].copy_from_numpy(sub.ravel())
+        if self._dirty:
+            self._write_info()
+            self._dirty = False
+        rec, key = self._recording(substeps, h)
+        rec.submit()
+        first = key[7] or key[8]
+        if first:  # BVHs built: later calls refit
+            if self.cmesh is not None:
+                self._cmesh_built = True
+            if self.smesh is not None:
+                self._smesh_built = True
+            self._recs.pop(key)
+            rec.free()
+
+    def touch(self) -> None:
+        """Settings changed: write them before the next step."""
+        self._dirty = True
+
+    # -- results ----------------------------------------------------------------------------------------------------
+    def read(self, name: str) -> np.ndarray:
+        n = self.m.n
+        return self.b[name].to_numpy().view(np.float32)[: 3 * n].reshape(n, 3).copy()
+
+    def positions(self) -> np.ndarray:
+        return self.read("x")
+
+    def velocities(self) -> np.ndarray:
+        return self.read("v")
+
+    def write_state(self, x: np.ndarray | None = None, v: np.ndarray | None = None) -> None:
+        if x is not None:
+            self.b["x"].copy_from_numpy(np.ascontiguousarray(x, np.float32).ravel())
+        if v is not None:
+            vv = np.ascontiguousarray(v, np.float32).ravel()
+            self.b["v"].copy_from_numpy(vv)
+            self.b["vprev"].copy_from_numpy(vv)
+            self._fresh = True
+
+    def _take(self, name: str, count: int, scale: float) -> np.ndarray:
+        raw = self.b[name].to_numpy().view(np.int64)[:count].copy()
+        self.b[name].copy_from_numpy(np.zeros(max(count, 2), np.int64))
+        return raw.astype(np.float64) / scale
+
+    def shape_impulses(self) -> np.ndarray:
+        """(shapes, 6): impulse and angular impulse (about each shape's centre) the solid gave each two-way
+        collider since the last call; resets."""
+        k = len(self.shapes)
+        return self._take("react_fx", 6 * k, FX_SCALE).reshape(k, 6) if k else np.zeros((0, 6))
+
+    def body_impulses(self) -> np.ndarray:
+        """(collider mesh points, 3): impulse the solid gave each body vertex since the last call; resets."""
+        k = self.n_cmesh_pts
+        return self._take("cmesh_imp", 3 * k, FX_SCALE).reshape(k, 3) if k else np.zeros((0, 3))
+
+    def grid_impulse(self) -> np.ndarray:
+        """(nodes, 3): momentum the solid gave the coupled grid since the last call; resets."""
+        if self.grid is None:
+            return np.zeros((0, 3))
+        k = int(np.prod(self.grid["dims"]))
+        return self._take("grid_imp", 3 * k, GX_SCALE).reshape(k, 3)
+
+    def close(self) -> None:
+        self._drop_recordings()
+        Kernels.drop(self.rp)
+        self.rp.close()
