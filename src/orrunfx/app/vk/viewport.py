@@ -13,7 +13,7 @@ device (``VkSurfaceWidget``) and shown on a native swapchain, or read back where
 - 2D overlays (Compare's labels, Shader Check's names, the field tool's live dimensions) painted into one layer
   and composited in the same frame: Qt can't draw over the native window.
 
-Nothing here talks to OpenGL; ``gl_field`` provides only the CPU side (baking and packing brick stores).
+Nothing here talks to OpenGL; ``field_store`` provides only the CPU side (baking and packing brick stores).
 """
 
 from __future__ import annotations
@@ -85,7 +85,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self._rendered = None  # rendered.RenderedView while Rendered shows (Orrun Render's path tracing)
         self._look = None
         self._film = None  # (program, roughness, metallic, linear base) while the Lit pass draws the scene
-        self.field_pass = True  # the field view traces bricks on this GPU (gl_field's packing on the CPU)
+        self.field_pass = True  # the field view traces bricks on this GPU (field_store's packing on the CPU)
         self._drag = None
         self._raster: Raster | None = None
         self._targets: tuple | None = None
@@ -629,8 +629,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         return True
 
     def _trace(self, live, display, kind: str, look=None) -> None:
-        """Trace one brick store (gl_field.LiveField) in the current view mode, or through the film program."""
-        from ..gl_field import grid_step
+        """Trace one brick store (field_store.LiveField) in the current view mode, or through the film program."""
+        from ..field_store import grid_step
 
         R, pixel, mode = self.raster, self._field_pixel(), self.shading
         step = grid_step(live)
@@ -658,7 +658,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
     def mpm_lives(self) -> list:
         """[(LiveField, colour)] of each shown MPM body's surface (sand, snow, mud as bricks), packed once per frame."""
         from ...solvers.liquid import SPRAY
-        from ..gl_field import LiveField, NoSurface, TooBig, pack
+        from ..field_store import LiveField, NoSurface, TooBig, pack
 
         snap = self.snapshot
         surf = dict(getattr(snap, "mpm_surfaces", None) or {}) if snap is not None else {}
@@ -735,7 +735,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         return out
 
     def _draw_template_fields(self) -> None:
-        from ..gl_field import grid_step
+        from ..field_store import grid_step
 
         lives = [t for t in getattr(self, "overlay_template_fields", ()) if t is not None]
         for live in lives:

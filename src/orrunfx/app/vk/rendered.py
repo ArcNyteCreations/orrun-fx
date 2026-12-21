@@ -75,7 +75,7 @@ def render_colour(viewport, look) -> tuple[str, str]:
 
 
 def build_scene(lives, look, colour, camera, width: int, height: int, gas: dict | None = None):
-    """An orrunrender Scene of the traced fields ``lives`` (gl_field.LiveField) in ``colour`` (sRGB), lit by
+    """An orrunrender Scene of the traced fields ``lives`` (field_store.LiveField) in ``colour`` (sRGB), lit by
     ``look``'s sun and world, with the simulated ``gas`` (the snapshot's gas volume) as a pyro volume: the film
     preview draws it (the real-time core has no volumes). Returns (scene, notes)."""
     from orrunrender.look import apply_look

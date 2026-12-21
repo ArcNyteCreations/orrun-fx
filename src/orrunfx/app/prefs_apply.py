@@ -36,12 +36,6 @@ def before_app(prefs: P.Preferences) -> None:
         os.environ["ORRUNFX_COMPONENTS_HOME"] = str(folder(prefs, "components.home"))
     _device(prefs.get("system.device"))
     _autosave_env(prefs)
-    try:
-        from .gl_viewport import install_default_format
-
-        install_default_format(vsync=prefs.get("viewport.vsync"))
-    except ImportError:  # no OpenGL bindings: the software viewport has no swap interval
-        pass
 
 
 _set_dir = False
@@ -261,8 +255,7 @@ class Link:
     def _supersample(self, on: bool) -> None:
         look = getattr(self.w.viewport, "film_look", None)  # the Vulkan view keeps its own
         if look is None:
-            from .gl_film import LOOK as look
-
+            return
         look["supersample"] = bool(on)  # read each frame (the Lit pass's render scale)
         self.w.viewport.update()
 

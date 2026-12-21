@@ -1165,7 +1165,7 @@ def field_geometry(f: FieldModel, resolution: int, *, sharp: bool = True, quads:
 
 def view_bricks(f: FieldModel, cells: int, edges: bool):
     """The field as a U1 brick store for viewing (``cells`` level-0 cells along its longest side; sharp-edge planes
-    with ``edges``), made once per field and size. The viewport traces it (app/gl_field.py) and the Spreadsheet and
+    with ``edges``), made once per field and size. The viewport traces it (app/field_store.py) and the Spreadsheet and
     node previews read its surface: a field is never meshed for viewing; the mesher is for export (Field to Mesh)."""
     from ..unified.bricks import EDGE_ANGLE, BrickStore
 

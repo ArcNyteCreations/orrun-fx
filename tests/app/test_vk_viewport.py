@@ -239,11 +239,11 @@ def _field_engine():
 
 def test_field_view_traces_bricks_in_every_mode(vk_app):
     """A field node drawn from its brick store: the traced surface matches the CPU's ray read of the same
-    bricks (gl_field.ray_hit) at the centre pixel, and Wire / X-ray draw it differently."""
+    bricks (field_store.ray_hit) at the centre pixel, and Wire / X-ray draw it differently."""
     from types import SimpleNamespace
 
     pytest.importorskip("splatchar")
-    from orrunfx.app import gl_field as GF
+    from orrunfx.app import field_store as GF
 
     f = _field_engine().field("cut")
     if f is None:
@@ -277,7 +277,7 @@ def test_rendered_path_traces_the_displayed_field(vk_app):
     from types import SimpleNamespace
 
     pytest.importorskip("splatchar")
-    from orrunfx.app import gl_field as GF
+    from orrunfx.app import field_store as GF
     from orrunfx.app import view_modes as VM
 
     f = _field_engine().field("cut")
