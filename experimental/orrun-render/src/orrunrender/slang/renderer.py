@@ -580,7 +580,8 @@ class SlangRenderer:
                       "g_n_hero": 0, "g_n_inst": len(scene.fields), "g_mo_inst": -1, "g_use_passes": 0, "g_use_guides": 0,
                       "g_thin": int(any(_thin(scene.materials[me.material]) for me in scene.meshes))}  # glass panes
         self.flags.update(getattr(self, "_flags", {}))
-        self.accum = dev.create_buffer(usage=BUF, element_count=self.width * self.height, struct_size=16)
+        self.accum = dev.create_buffer(usage=BUF | spy.BufferUsage.copy_source, element_count=self.width * self.height,
+                                       struct_size=16)
         self.clear()
 
         # sun (Scene.with_lamp_geometry: the same parameters the Warp renderer uploads)
@@ -961,8 +962,30 @@ class SlangRenderer:
     def stats(self) -> RenderStats:
         return RenderStats(self.samples, self.seconds, f"{self.api}:{self.dev.info.adapter_name}")
 
+    # Read-backs of the running sum go through one host-visible buffer made once, copied into on the GPU: a plain
+    # to_numpy() on the device-local sum took 30-45 ms at 512 px on a 4090 (film_v4_fixed.py, 2026-12-21), most of a
+    # render() call's fixed cost. Same bytes either way.
+    fast_read = os.environ.get("ORRUNRENDER_FAST_READ", "1") != "0"
+    _rb = None
+
+    def accum_numpy(self) -> np.ndarray:
+        """The running sum's bytes as float32, (height * width * 4), a copy the caller owns."""
+        if self.fast_read:
+            try:
+                n = self.accum.size
+                if self._rb is None or self._rb.size != n:
+                    self._rb = self.dev.create_buffer(size=n, usage=spy.BufferUsage.copy_destination,
+                                                      memory_type=spy.MemoryType.read_back)
+                enc = self.dev.create_command_encoder()
+                enc.copy_buffer(self._rb, 0, self.accum, 0, n)
+                self.dev.wait_for_submit(self.dev.submit_command_buffer(enc.finish()))
+                return np.array(self._rb.to_numpy().view(np.float32), copy=True)
+            except Exception:  # noqa: BLE001 (a backend without read-back buffers: the plain path below)
+                type(self).fast_read = False
+        return self.accum.to_numpy().view(np.float32)
+
     def image(self) -> np.ndarray:
-        a = self.accum.to_numpy().view(np.float32).reshape(self.height, self.width, 4)[..., :3]
+        a = self.accum_numpy().reshape(self.height, self.width, 4)[..., :3]
         return (a.astype(np.float64) / max(self.samples, 1)).astype(np.float32)
 
 

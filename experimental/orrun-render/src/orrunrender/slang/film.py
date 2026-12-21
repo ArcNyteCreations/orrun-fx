@@ -956,7 +956,7 @@ class FilmRenderer(SlangRenderer):
     def converged(self) -> np.ndarray:
         """(h, w) bool: the pixels whose error estimate is under adaptive_threshold (before the neighbour rule)."""
         h, w = self.height, self.width
-        acc = self.accum.to_numpy().view(np.float32).reshape(h * w, 4).astype(np.float64)
+        acc = self.accum_numpy().reshape(h * w, 4).astype(np.float64)
         odd = self.bufs["g_half"].to_numpy().view(np.float32).reshape(h * w, 4)[:, :3].astype(np.float64)
         n = np.maximum(acc[:, 3], 1.0)
         i = acc[:, :3] / n[:, None]
@@ -1000,7 +1000,7 @@ class FilmRenderer(SlangRenderer):
         """(h, w) float64: samples each pixel has (equal to ``samples`` unless adaptive sampling stopped some)."""
         if not self._adapted:
             return np.full((self.height, self.width), float(self.samples))
-        acc = self.accum.to_numpy().view(np.float32).reshape(self.height, self.width, 4)
+        acc = self.accum_numpy().reshape(self.height, self.width, 4)
         return acc[..., 3].astype(np.float64)
 
     def _den(self):
@@ -1181,7 +1181,7 @@ class FilmRenderer(SlangRenderer):
 
     def image(self, space: str = "srgb") -> np.ndarray:
         if self._adapted:
-            a = self.accum.to_numpy().view(np.float32).reshape(self.height, self.width, 4)[..., :3]
+            a = self.accum_numpy().reshape(self.height, self.width, 4)[..., :3]
             return self._space(a.astype(np.float64) / self._den(), space, self.spectral)
         return self._space(super().image().astype(np.float64), space, self.spectral)
 
