@@ -119,4 +119,31 @@ with bit-exact seams, and exports to film pipelines (height EXR, mesh, USD with 
 
 ## As built
 
-(filled in at the end, after the verify)
+Code: `src/orrunfx/terrain/` (fmath, noise, macro, shapes, phasor, detail, core, bricks, export, scatter, metrics,
+presets, preview, watch), `core/terrain_nodes.py` (13 nodes), `core/terrain_commands.py`, `app/terrain_panel.py`,
+map card in `app/scene_map.py` + `render/scene_map_draw.py`. Tests: `tests/terrain/` (27), `tests/app/test_terrain_bench.py`.
+User doc: `docs/TERRAIN.md`.
+
+Differences from the plan above, and why:
+
+- **No Export node.** Export is a command (`terrain_export`) and the Build panel's Export button; a node that writes
+  files on every cook would rewrite tiles on each edit. Thermal is part of Terrain Macro (talus, iterations), not its
+  own node.
+- **`terrain_preview` plus `terrain_info`, `terrain_build`, `terrain_export`** (group `terrain`).
+- **DEM bands** (gate 4) are bands round the measured numbers, not the literal ranges written above: median and
+  90th percentile slope within 35% of the measured tile (alpine: Bernese Alps, hills: Appalachians), relief between
+  a quarter and twice the tile's (our 7.7 km world vs a ~40 km DEM tile), concavity 0.2-0.8 (alpine seed 1 measures
+  0.60 on the raster; Flint's 0.3-0.7 is the textbook range).
+- **Phasor orientation** (gate 7) is tested as "the pattern varies across the slope" (mean |cos| between the
+  pattern's variation and the gradient < 0.5), the same property seen from the other side. Canyon, Desert mesas and Volcanic island are look presets, not DEM-matched.
+- **Scale aware** (gate 5): relief within 25% and median slope within 0.5-1.1x between 30 m and 60 m cells (slope
+  falls with coarser cells by nature; 20% on both was not physical).
+- **Speed** (gate 12): fine 256^2 tile with detail <= 3 s on CI (measured ~1.9 s here after pointer-doubling
+  accumulation), macro <= 20 s (measured ~2 s).
+- **Bricks**: distance is `(z - h) * L` with one Lipschitz factor from the steepest slope (not per point), cut by the
+  tile's sides and floor (a closed slab). A terrain tile is its own view store: the field view draws its bricks
+  directly at any size (`field_nodes.view_bricks`), instead of re-baking at 256 cells.
+- **Viewport colour:** the viewport and renderer do not yet read the splat channel (bricks show in the shading
+  mode's clay); the map card shows the materials. Reading voxel colour channels in the viewport is renderer work.
+- **Map card** pictures are made on a worker thread (`terrain/watch.py`); the macro and detail caches got locks.
+

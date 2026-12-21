@@ -13,6 +13,7 @@ that needs it computes the same bits.
 
 from __future__ import annotations
 
+import threading
 from collections import OrderedDict
 
 import numpy as np
@@ -24,6 +25,7 @@ HALF = 24  # S: half a patch, in fine cells
 HALO = 8
 _CACHE: OrderedDict = OrderedDict()
 _CACHE_MAX = 4096
+_LOCK = threading.Lock()
 _DIAG = np.sqrt(2.0)
 
 
@@ -91,10 +93,11 @@ def patch(key: str, pi: int, pj: int, cell: float, prefix, area_of, p: dict) -> 
     """The height delta raster of patch (pi, pj) and its origin: ``prefix(x, y)`` is the terrain before this
     stage, ``area_of(x, y)`` the coarse drainage area."""
     ck = (key, pi, pj)
-    hit = _CACHE.get(ck)
-    if hit is not None:
-        _CACHE.move_to_end(ck)
-        return hit
+    with _LOCK:  # the map preview cooks patches on a worker thread
+        hit = _CACHE.get(ck)
+        if hit is not None:
+            _CACHE.move_to_end(ck)
+            return hit
     i = np.arange(-HALO, 2 * HALF + HALO + 1)
     X = (pi * HALF + i)[None, :] * cell
     Y = (pj * HALF + i)[:, None] * cell
@@ -105,9 +108,10 @@ def patch(key: str, pi: int, pj: int, cell: float, prefix, area_of, p: dict) -> 
     floor = np.maximum(floor - coarse_cell * coarse_cell, 0.0)
     h1 = _erode_patch(h0.copy(), floor, cell, p)
     out = (h1 - h0, (pi * HALF - HALO) * cell, (pj * HALF - HALO) * cell)
-    _CACHE[ck] = out
-    if len(_CACHE) > _CACHE_MAX:
-        _CACHE.popitem(last=False)
+    with _LOCK:
+        _CACHE[ck] = out
+        while len(_CACHE) > _CACHE_MAX:
+            _CACHE.popitem(last=False)
     return out
 
 

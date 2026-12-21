@@ -16,6 +16,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field
 
@@ -53,6 +54,7 @@ SURFACE_STAGES = ("climate", "material", "scatter")
 CHANNEL_AREA = 1.0e5  # m^2: above this a cell is a channel (no hillslope diffusion)
 MATERIALS = ("rock", "scree", "dirt", "grass", "sand", "snow")
 _MACRO_CACHE: OrderedDict = OrderedDict()
+_CACHE_LOCK = threading.RLock()
 _MACRO_MAX = 8
 
 
@@ -148,14 +150,16 @@ class Terrain:
     # -- macro ----------------------------------------------------------------------------------
     def solve(self) -> MacroResult:
         k = self.macro_key()
-        hit = _MACRO_CACHE.get(k)
-        if hit is not None:
-            _MACRO_CACHE.move_to_end(k)
-            return hit
+        with _CACHE_LOCK:  # the map preview solves on a worker thread
+            hit = _MACRO_CACHE.get(k)
+            if hit is not None:
+                _MACRO_CACHE.move_to_end(k)
+                return hit
         res = _solve(self)
-        _MACRO_CACHE[k] = res
-        if len(_MACRO_CACHE) > _MACRO_MAX:
-            _MACRO_CACHE.popitem(last=False)
+        with _CACHE_LOCK:
+            _MACRO_CACHE[k] = res
+            while len(_MACRO_CACHE) > _MACRO_MAX:
+                _MACRO_CACHE.popitem(last=False)
         return res
 
     # -- fine sampling --------------------------------------------------------------------------
@@ -566,9 +570,10 @@ def _rain(t: Terrain, c: dict, x, y):
         for d in range(1, 64):
             up = np.maximum(up, bilinear(h, I - ux * d, J - uy * d))
         grid = 1.0 - 0.75 * np.clip((up - h) / k[2], 0.0, 1.0)
-        _RAIN_CACHE[k] = grid
-        if len(_RAIN_CACHE) > 8:
-            _RAIN_CACHE.popitem(last=False)
+        with _CACHE_LOCK:
+            _RAIN_CACHE[k] = grid
+            while len(_RAIN_CACHE) > 8:
+                _RAIN_CACHE.popitem(last=False)
     r = t.solve()
     gx, gy = r.grid_xy(x, y)
     return bilinear(grid, gx, gy)

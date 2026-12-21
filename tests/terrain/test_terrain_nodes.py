@@ -73,3 +73,59 @@ def test_preset_node_and_bad_wiring_say_why():
     e.create_node("terrain_spline", "s", {"points": "1 2"})
     with pytest.raises((G.GraphError, CommandError), match="two points"):
         G.Graph(e.scene.graph).evaluate("s")
+
+
+def test_terrain_commands_preview_build_export_and_undo(tmp_path):
+    from PIL import Image
+
+    from orrunfx.core.terrain_commands import BUILD_NODE
+
+    e = Engine()
+    with pytest.raises(CommandError, match="no terrain"):
+        e.terrain_info()
+    e.create_node("terrain_macro", "macro", {"size": 48, "steps": 10})
+    e.create_node("terrain_material", "mat", {})
+    e.connect("macro", "terrain", "mat", "terrain")
+    info = e.terrain_info(stats=True)
+    assert info["node"] == "mat" and info["stages"] == ["material"]
+    assert info["height_range"][1] > info["height_range"][0] and 0 < info["stats"]["slope_median"] < 60
+    out = e.terrain_preview(str(tmp_path / "flow.png"), layer="flow", size=65)
+    assert Image.open(out["path"]).size == (65, 65)
+    with pytest.raises(CommandError):
+        e.terrain_preview(str(tmp_path / "x.png"), layer="nope")
+    r = e.terrain_build(size=128.0, cell=8.0)
+    g = e.scene.graph
+    assert r["node"] == BUILD_NODE and g["display"] == BUILD_NODE
+    assert {"from": "mat", "out": "terrain", "to": BUILD_NODE, "in": "terrain"} in g["links"]
+    e.terrain_build(size=256.0, cell=8.0)  # the same node, updated
+    assert e.scene.graph["nodes"][BUILD_NODE]["params"]["size"] == 256.0
+    with pytest.raises(CommandError, match="8192"):
+        e.terrain_build(size=65536.0, cell=0.5)
+    e.undo()
+    assert e.scene.graph["nodes"][BUILD_NODE]["params"]["size"] == 128.0
+    idx = e.terrain_export(str(tmp_path / "tiles"), size=120.0, step=10.0, tile=8, formats=["exr", "png"])
+    assert len(idx["tiles"]) == 4 and (tmp_path / "tiles" / "terrain_tiles.json").exists()
+    with pytest.raises(CommandError, match="format"):
+        e.terrain_export(str(tmp_path / "t2"), formats=["fbx"])
+
+
+def test_terrain_watch_follows_the_graph_and_previews_off_thread():
+    from orrunfx.terrain.watch import TerrainWatch, shown_node
+
+    e = Engine()
+    w = TerrainWatch(lambda: e.scene.graph)
+    assert w.current() is None and w.terrain is None
+    e.create_node("terrain_macro", "macro", {"size": 48, "steps": 10})
+    e.create_node("terrain_shape", "cone", {"shape": "volcano"})
+    e.connect("cone", "feature", "macro", "features")
+    assert shown_node(e.scene.graph) == "macro"  # a feature node is never what the board shows
+    assert w.current() is None or w.current().key == w.terrain.key()
+    w.wait(120)
+    pv = w.current()
+    assert pv is not None and pv.plan.shape == pv.height.shape == pv.flow.shape and pv.plan.dtype == np.uint8
+    first = pv.key
+    e.create_node("terrain_noise", "rough", {})
+    e.connect("macro", "terrain", "rough", "terrain")
+    w.current()  # the graph changed: a new preview starts, the old one is not shown for the new terrain
+    w.wait(120)
+    assert w.current().key != first and shown_node(e.scene.graph) == "rough"

@@ -1170,6 +1170,11 @@ def view_bricks(f: FieldModel, cells: int, edges: bool):
     from ..unified.bricks import EDGE_ANGLE, BrickStore
 
     def make():
+        from .import_nodes import store_of
+
+        st = store_of(f)
+        if st is not None and getattr(st, "terrain_tile", None) is not None:
+            return st  # a terrain tile (Terrain To Field Model) is already view bricks: drawn directly, any size
         lo, hi = f.bounds()
         ext = float(np.max(np.asarray(hi, np.float64) - np.asarray(lo, np.float64)))
         if not np.isfinite(ext) or ext <= 0:

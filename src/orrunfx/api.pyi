@@ -3926,6 +3926,43 @@ def map_fly_to(name: str) -> dict:
     """
 
 
+# --- terrain ---------------------------------------------------------------------------------------------
+
+def terrain_info(node: str | None = None, stats: bool = False) -> dict:
+    """
+    The terrain the scene shows: its node, world (size, cell, seed), extent in metres, features and stages.
+    stats: also solve it and add height range and slope / drainage numbers (docs/TERRAIN.md "Gates").
+
+    [group: terrain; reads only]
+    """
+
+def terrain_preview(path: str, layer: str = 'plan', node: str | None = None, size: int = 385) -> dict:
+    """
+    Write the map card's picture of the terrain as a PNG: layer plan (materials, hillshade, water, contours),
+    height (a fixed-range ramp) or flow (where water runs). North is up.
+
+    [group: terrain; reads only]
+    """
+
+def terrain_build(size: float = 512.0, cell: float = 2.0, center: list | None = None, node: str | None = None, channels: bool = True) -> dict:
+    """
+    Bake a size x size metre tile of the terrain round center (x, y) into a field model with bricks of
+    ``cell`` metres (the Build panel's Tile size and Near detail), and display it. Makes a Terrain To Field Model
+    node named terrain_build fed by the terrain, or updates it. One undo step.
+
+    [group: terrain; changes the scene (undoable)]
+    """
+
+def terrain_export(out_dir: str, size: float = 512.0, step: float = 1.0, tile: int = 512, formats: list | None = None, center: list | None = None, overlap: int = 0, scatter: bool = True, node: str | None = None) -> dict:
+    """
+    Write the size x size metre region round center as tiles of ``tile`` samples at ``step`` metres:
+    heights (exr: float32 metres; png: 16-bit with the range in the metadata), meshes (obj, usd with splat
+    primvars and scatter instances). Neighbouring tiles share their edge samples exactly. Returns the index.
+
+    [group: terrain; reads only]
+    """
+
+
 # --- render ----------------------------------------------------------------------------------------------
 
 def get_render_settings() -> dict:

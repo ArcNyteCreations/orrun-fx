@@ -173,7 +173,7 @@ def layout_from(settings=None, default: str = "stage") -> str:
     return "stage"
 
 
-LAYOUT_VERSION = 5  # bump when the set of docks changes, so layouts saved by older builds are not restored
+LAYOUT_VERSION = 6  # bump when the set of docks changes, so layouts saved by older builds are not restored
 VIEWS = (("persp", "view_perspective", "Perspective"), ("front", "axis_front", "Front"),
          ("side", "axis_side", "Side"), ("top", "axis_top", "Top"))  # fmt: skip
 DISPLAY = (("grid", "grid", "Grid"), ("tank", "shading_bbox", "Tank"), ("particles", "particles", "Particles"),
@@ -1214,6 +1214,13 @@ class MainWindow(QMainWindow):
         self.render_dock = self._dock("Render", "render_still", self.render_panel, Qt.RightDockWidgetArea)
         self.tabifyDockWidget(self.outliner_dock, self.render_dock)
         self.render_dock.hide()
+        # terrain: the Terrain board's Build panel (tile size, near detail, build, export), beside the Lens
+        from .terrain_panel import TerrainBuildPanel
+
+        self.terrain_panel = TerrainBuildPanel(self._graph_edit, self.send, self.terrain_watch)
+        self.build_dock = self._dock("Build", "mesh_grid", self.terrain_panel, Qt.RightDockWidgetArea)
+        self.tabifyDockWidget(self.outliner_dock, self.build_dock)
+        self.build_dock.hide()
         self.outliner_dock.raise_()
         # node editor: the scene as a graph, along the bottom (Blender's Geometry Nodes workspace)
         self.setCorner(Qt.BottomRightCorner, Qt.RightDockWidgetArea)
@@ -1398,11 +1405,15 @@ class MainWindow(QMainWindow):
         minimap over the shot. Both read the scene on the UI thread and draw only while shown."""
         from .scene_map import MapPanel, MapSource
 
+        from ..terrain.watch import TerrainWatch
+
+        # the terrain the Terrain board shows: its recipe from the graph, its map pictures made on a worker thread
+        self.terrain_watch = TerrainWatch(lambda: self.engine.scene.graph)
         self.map_source = MapSource(proxies=self._map_proxies, signature=self._map_signature,
                                     shot=self._map_shot, selected=lambda: self.selected or self._map_picked,
                                     select=self.map_select, fly_to=self.map_fly_to,
                                     ground=lambda: float(self.viewport.ground_height()),
-                                    place=self._place_minimap)
+                                    place=self._place_minimap, terrain=self.terrain_watch.current)
         self._map_picked = None  # a brick object picked on the map (it has no Lens selection of its own yet)
         self.map_panel = MapPanel(self.map_source, on_minimap=lambda: self.toggle_minimap(True))
         EditorFocus.install(self.map_panel.canvas, (Qt.Key_F, Qt.Key_P, Qt.Key_Home))
@@ -3732,7 +3743,7 @@ class MainWindow(QMainWindow):
     def docks(self) -> tuple:
         return (self.outliner_dock, self.params_dock, self.log_dock, self.node_dock, self.character_dock,
                 self.create_dock, self.pattern_dock, self.spreadsheet_dock, self.agent_dock, self.curves_dock,
-                self.render_dock)
+                self.render_dock, self.build_dock)
 
     def area_under_cursor(self):
         """The dock the mouse is over, or None (the viewport, timeline or outside the window)."""
@@ -7163,7 +7174,8 @@ class MainWindow(QMainWindow):
     def _stage_dock(self, name: str):
         return {"Find": self.outliner_dock, "Lens": self.params_dock, "Graph": self.node_dock,
                 "Pattern": self.pattern_dock, "Map": self.map_dock, "Spreadsheet": self.spreadsheet_dock,
-                "Curves": self.curves_dock, "Agent": self.agent_dock, "Render": self.render_dock}.get(name)
+                "Curves": self.curves_dock, "Agent": self.agent_dock, "Render": self.render_dock,
+                "Build": self.build_dock}.get(name)
 
     def _enter_stage(self) -> None:
         if self.maximized is not None:

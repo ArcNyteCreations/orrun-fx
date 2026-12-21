@@ -87,10 +87,16 @@ def to_bricks(t: Terrain, box=None, cell: float | None = None, levels: int | Non
     def gxy(p):
         return p[:, 0] / cell - i0, p[:, 1] / cell - j0
 
+    base = float(H.min()) - 2 * cell  # the tile is a closed slab: its floor sits under the lowest ground
+
     def distance(p):
+        """The ground (scaled by the steepest slope so it never overshoots), cut off at the tile's sides and floor:
+        past them the store reads outside, so coarse levels never stretch the edge heights out sideways."""
         p = np.asarray(p, np.float64)
         gx, gy = gxy(p)
-        return (p[:, 2] - bilinear(H, gx, gy)) * lip
+        ground = (p[:, 2] - bilinear(H, gx, gy)) * lip
+        side = np.maximum(np.maximum(box[0] - p[:, 0], p[:, 0] - box[2]), np.maximum(box[1] - p[:, 1], p[:, 1] - box[3]))
+        return np.maximum(np.maximum(ground, side), base - p[:, 2])
 
     zlo, zhi = float(H.min()), float(H.max())
     bounds = (np.array([box[0], box[1], zlo - 2 * cell]), np.array([box[2], box[3], zhi + 2 * cell]))
