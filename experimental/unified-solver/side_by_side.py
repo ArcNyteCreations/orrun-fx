@@ -21,6 +21,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 FRAMES = int(os.environ.get("FRAMES", "48"))
+CASE_LIMIT = float(os.environ.get("CASE_LIMIT", "900"))  # seconds per case and backend, build included
 DEVICE = os.environ.get("DEVICE", "cuda:0")
 OUT = Path("slang-out")
 
@@ -139,12 +140,18 @@ def run(case: str, backend: str) -> dict:
         t = time.time()
         sim.step(1)
         times.append(time.time() - t)
+        if f % 8 == 0 or f == FRAMES - 1:
+            print(f"  {case} {backend}: frame {f + 1}/{FRAMES} {1000 * times[-1]:.0f} ms", flush=True)
+        if time.time() - t0 > CASE_LIMIT:  # a backend that slow (or stuck on a lost device) is cut, not waited on
+            print(f"  {case} {backend}: cut after {f + 1} frames ({CASE_LIMIT:.0f} s limit)", flush=True)
+            break
     names = [g.name for g in s.garments]
     x = np.concatenate([c.positions(n) for n in names])
     offs = np.cumsum([0] + [len(c.positions(n)) for n in names])
     tris = np.concatenate([np.asarray(c.triangles(n)) + offs[i] for i, n in enumerate(names)])
     out = {"case": case, "backend": backend, "solver": type(getattr(c, "parts", {}).get(backend, c)).__name__,
-           "build_s": round(build, 2), "ms_per_frame": round(1000 * float(np.median(times[1:])), 1),
+           "build_s": round(build, 2), "frames": len(times),
+           "ms_per_frame": round(1000 * float(np.median(times[1:] or times)), 1),
            "penetrations": penetrations(sim, x), "crossings": crossings(x, tris), "nan": int(np.isnan(x).sum()),
            "x": x}
     sim.close() if hasattr(sim, "close") else None
