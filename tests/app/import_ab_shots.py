@@ -82,6 +82,8 @@ def main(path: Path, out: Path, scale: float | None = None, public: bool = False
 
     from textures_shots import _log_shot, _save
 
+    if sys.platform.startswith("linux") and not os.environ.get("DISPLAY"):
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")  # a headless pod: Vulkan renders, no window needed
     QApplication.instance() or QApplication([])
     out.mkdir(parents=True, exist_ok=True)
     spp = int(os.environ.get("IMPORT_SPP", "256"))
