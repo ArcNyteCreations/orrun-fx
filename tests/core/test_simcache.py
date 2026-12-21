@@ -290,3 +290,37 @@ def test_smoke_resims_from_the_checkpoint_before_a_source_stops(tmp_path, monkey
     ref = _run(copy.deepcopy(new), 20)
     assert _diff(_snap(r), _snap(ref))
     assert not _diff(_snap(ref), _snap(e)), _diff(_snap(ref), _snap(e))[:5]
+
+
+# -- the hook animation plugs into (rigging: clips evaluated at any time, edits that report dirty frames) ---------
+def test_a_dirty_source_decides_the_first_changed_frame_of_its_part():
+    old = {"characters": [{"name": "hero", "rig": 1}], "rigid_boxes": []}
+    new = {"characters": [{"name": "hero", "rig": 2}], "rigid_boxes": []}
+    assert S.first_changed_frame(old, new, 24) == 0  # no source: any change of it re-sims all
+    try:
+        S.register_dirty_source("characters", lambda a, b, fps: {"hero.arm": (37.6, 40.0),
+                                                                        "hero.leg": (52.0, 60.0)})
+        assert S.first_changed_frame(old, new, 24) == 37
+        S.register_dirty_source("characters", lambda a, b, fps: {})
+        assert S.first_changed_frame(old, new, 24) is None  # nothing a sim reads
+    finally:
+        S.register_dirty_source("characters", None)
+    assert S.first_changed_frame(old, new, 24) == 0
+
+
+class _Wave:
+    def __init__(self, wrong=False, drift=False):
+        self.wrong, self.drift, self.calls = wrong, drift, 0
+
+    def evaluate(self, t):
+        self.calls += 1
+        return {"x": np.array([np.sin(0.1 * t), 2.0 * t]) + (self.calls * 1e-12 if self.drift else 0.0)}
+
+    def velocity(self, t):
+        return {"x": np.array([0.1 * np.cos(0.1 * t) * (2.0 if self.wrong else 1.0), 2.0])}
+
+
+def test_verify_clip_wants_pure_evaluation_and_the_true_velocity():
+    assert S.verify_clip(_Wave(), 0.0, 48.0) == []
+    assert any("velocity" in p for p in S.verify_clip(_Wave(wrong=True), 0.0, 48.0))
+    assert any("differs between two calls" in p for p in S.verify_clip(_Wave(drift=True), 0.0, 48.0))

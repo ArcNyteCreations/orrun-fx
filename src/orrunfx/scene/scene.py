@@ -737,10 +737,12 @@ MPM_SHAPES = ("box", "sphere")
 
 @dataclass
 class MpmDomain:
-    """The box the MPM solver (sand, snow, mud) works in (docs/MPM.md). ``cell`` is the grid's cell [m]; bodies
-    get 2 x 2 x 2 particles a cell. Its sides are walls with ``friction``; ``ground`` puts the ground (z = 0)
-    under the material when there is no tank. Only the cells material is in cost memory, so a big domain is
-    cheap until the material spreads through it."""
+    """Where the MPM solver (sand, snow, mud) works (docs/MPM.md). It has no box: the grid grows 4^3-cell blocks
+    wherever the material goes, so only the cells material is in cost memory. ``lo`` and ``hi`` say where the
+    grid's blocks are counted from (and where the ground may be); they are not walls. ``cell`` is the grid's cell
+    [m]; bodies get 2 x 2 x 2 particles a cell. ``ground`` puts the ground (z = 0) under the material when there is
+    no tank, with ``friction``. Particles that fall below ``kill_below`` [m] leave the grid; ``max_blocks`` caps the
+    grid (~3 KB a block): past it the frame stops with an error that names it."""
 
     name: str
     lo: Vec3 = (-1.0, -1.0, 0.0)
@@ -748,6 +750,8 @@ class MpmDomain:
     cell: float = 0.02
     ground: bool = True
     friction: float = 0.5
+    kill_below: float = -10.0
+    max_blocks: int = 1_000_000
     solver: str = "mpm"
 
 

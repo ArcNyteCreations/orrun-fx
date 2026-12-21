@@ -31,7 +31,11 @@ import hashlib
 import json
 import math
 import os
+from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Any, Protocol
+
+import numpy as np
 
 # Never change a simulation: the final render, the lights, where nodes sit, markers on the timeline.
 SIM_IGNORED = ("render", "lighting", "node_layout", "markers")
@@ -82,7 +86,9 @@ def first_changed_frame(old, new, fps: float, end: int = 0) -> int | None:
         x, y = a.get(k), b.get(k)
         if x == y:
             continue
-        if k == "graph":
+        if k in _DIRTY:
+            t = _dirty_frame(_DIRTY[k](x, y, fps))
+        elif k == "graph":
             t = _graph_frame(x, y, fps, end)
         elif isinstance(x, list) and isinstance(y, list):
             t = _list_frame(k, x, y, fps)
@@ -92,6 +98,69 @@ def first_changed_frame(old, new, fps: float, end: int = 0) -> int | None:
         if first <= 0:
             return 0
     return None if first == math.inf else int(first)  # inf: only things no sim reads differ
+
+
+# -- the hook animation plugs into ----------------------------------------------------------------------------------
+# A rig, a clip or a layer stack that drives a sim implements ``Clip``; the scene part it lives in registers a dirty
+# source, which tells this module which frames an edit changed, per channel (orrun-fx/rigging/RESEARCH.md addendum
+# E.2-E.3). Times are frames on the one shared clock (coupling/scheduler.py), sub-frame times included: solvers
+# substep and sample in between.
+
+
+class Clip(Protocol):
+    """Animation that drives a sim. ``evaluate(t)`` and ``velocity(t)`` at any frame time ``t`` (float, sub-frame
+    times too) return channel -> value arrays; both must be pure functions of ``t`` (the same bits on every call,
+    no hidden state) and ``velocity`` the analytic time derivative of ``evaluate`` per frame (cloth and flesh read
+    position and velocity of every skin vertex every substep). ``verify_clip`` checks both."""
+
+    def evaluate(self, t: float) -> Mapping[str, np.ndarray]: ...
+
+    def velocity(self, t: float) -> Mapping[str, np.ndarray]: ...
+
+
+DirtyRanges = Mapping[str, tuple[float, float]]  # channel -> (first, last) frame an edit changed
+DirtySource = Callable[[Any, Any, float], "DirtyRanges | None"]  # (old part, new part, fps) -> ranges; None: none
+_DIRTY: dict[str, DirtySource] = {}
+
+
+def register_dirty_source(key: str, source: DirtySource) -> None:
+    """Let ``source`` say which frames an edit of the scene part ``key`` (a top-level key of the scene dict, such as
+    the rigs' list) changed, instead of the field-by-field comparison. It gets the old and new part and the fps and
+    returns channel -> (first, last) frame, an empty mapping when nothing a sim reads changed. Register again to
+    replace it; ``None`` removes it."""
+    if source is None:
+        _DIRTY.pop(key, None)
+    else:
+        _DIRTY[key] = source
+
+
+def _dirty_frame(ranges: DirtyRanges | None) -> float:
+    if not ranges:
+        return math.inf
+    first = min(float(r[0]) for r in ranges.values())
+    return max(0, math.floor(first + 1e-9))
+
+
+def verify_clip(clip: Clip, start: float, end: float, samples: int = 64, rel: float = 1e-3) -> list[str]:
+    """Problems with ``clip`` as a sim input over frames ``start``..``end`` (empty when there are none): the same
+    time twice must give the same bits, and ``velocity`` must match a central difference of ``evaluate`` to ``rel``
+    of the largest speed (h = 1e-3 frame)."""
+    bad = []
+    h = 1e-3
+    for t in np.linspace(start, end, samples):
+        a, b = clip.evaluate(t), clip.evaluate(t)
+        for ch in a:
+            if not np.array_equal(np.asarray(a[ch]), np.asarray(b[ch])):
+                bad.append(f"{ch}: evaluate({t:.4f}) differs between two calls")
+        v = clip.velocity(t)
+        hi, lo = clip.evaluate(t + h), clip.evaluate(t - h)
+        for ch in a:
+            fd = (np.asarray(hi[ch], np.float64) - np.asarray(lo[ch], np.float64)) / (2 * h)
+            got = np.asarray(v[ch], np.float64)
+            scale = max(float(np.abs(fd).max(initial=0.0)), 1e-9)
+            if float(np.abs(got - fd).max(initial=0.0)) > rel * scale + 1e-6:
+                bad.append(f"{ch}: velocity({t:.4f}) is not the time derivative of evaluate")
+    return bad
 
 
 def _seconds_to_frame(t, fps: float) -> int:

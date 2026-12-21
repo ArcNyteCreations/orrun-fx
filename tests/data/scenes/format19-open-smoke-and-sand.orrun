@@ -1,0 +1,417 @@
+{
+  "format": {
+    "name": "orrun-scene",
+    "version": 19,
+    "app": "0.1.0-rc.1"
+  },
+  "settings": {
+    "fps": 24.0,
+    "gravity": [
+      0.0,
+      0.0,
+      -9.81
+    ],
+    "seed": 0,
+    "device": null,
+    "cloth_backend": "auto",
+    "cloth_groups": true,
+    "repeatable": false,
+    "sleep": true
+  },
+  "tank": null,
+  "rigid_boxes": [],
+  "breakables": [],
+  "metal_sheets": [],
+  "fluids": [],
+  "garments": [],
+  "straps": [],
+  "hardware": [],
+  "animated_boxes": [],
+  "mesh_colliders": [],
+  "field_colliders": [],
+  "snaps": [],
+  "gas_domains": [
+    {
+      "name": "air",
+      "lo": [
+        -0.3,
+        -0.3,
+        0
+      ],
+      "hi": [
+        0.3,
+        0.3,
+        0.4
+      ],
+      "voxel_size": 0.04,
+      "closed": [
+        "-z"
+      ],
+      "ambient": 293.15,
+      "buoyancy": 1.0,
+      "smoke_weight": 0.0,
+      "vorticity": 0.3,
+      "dissipation": 0.0,
+      "cooling": 0.6,
+      "wind": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "pad": 2,
+      "max_tiles": 100000,
+      "cfl": 1.0,
+      "max_steps": 8,
+      "ignition": 350.0,
+      "burn_rate": 8.0,
+      "heat": 1600.0,
+      "max_temperature": 1200.0,
+      "soot": 0.4,
+      "flame_lifetime": 0.12,
+      "expansion": 1.2,
+      "turbulence": 0.0,
+      "turbulence_size": 0.25,
+      "drag": 1.0,
+      "advection": "conservative",
+      "engine": "simkit",
+      "subgrid": "deardorff",
+      "look": "smoke",
+      "velocity_advection": "maccormack",
+      "solver": "gas"
+    }
+  ],
+  "gas_sources": [
+    {
+      "name": "puff",
+      "center": [
+        0,
+        0,
+        0.1
+      ],
+      "size": [
+        0.08,
+        0.08,
+        0.08
+      ],
+      "shape": "sphere",
+      "density": 1.0,
+      "temperature": 300.0,
+      "fuel": 0.0,
+      "velocity": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "mode": "max",
+      "noise": 0.0,
+      "noise_size": 0.25,
+      "start": 0,
+      "end": 6,
+      "attach_to": "",
+      "heat_release": 0.0,
+      "inflow_turbulence": 0.0,
+      "solver": "gas"
+    }
+  ],
+  "mpm_domains": [
+    {
+      "name": "sandbox",
+      "lo": [
+        0.68,
+        -0.1,
+        0
+      ],
+      "hi": [
+        0.88,
+        0.1,
+        0.3
+      ],
+      "cell": 0.02,
+      "ground": true,
+      "friction": 0.5,
+      "kill_below": -10.0,
+      "max_blocks": 1000000,
+      "solver": "mpm"
+    }
+  ],
+  "mpm_bodies": [
+    {
+      "name": "pile",
+      "material": "sand",
+      "shape": "box",
+      "lo": [
+        0.7,
+        -0.08,
+        0.0
+      ],
+      "hi": [
+        0.86,
+        0.08,
+        0.24
+      ],
+      "velocity": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "density": 0.0,
+      "stiffness": 0.0,
+      "poisson": 0.0,
+      "friction_angle": 0.0,
+      "yield_stress": 0.0,
+      "viscosity": 0.0,
+      "flow_index": 0.0,
+      "hardening": 0.0,
+      "seed": 0,
+      "solver": "mpm"
+    }
+  ],
+  "liquid_bodies": [],
+  "characters": [],
+  "hair": [],
+  "attachments": [],
+  "joints": [],
+  "coupling": [],
+  "markers": [],
+  "node_layout": {},
+  "bricks": [],
+  "render": {
+    "width": 1920,
+    "height": 1080,
+    "spp": 256,
+    "denoise": true,
+    "spectral": false,
+    "max_bounces": 8,
+    "seed": 0,
+    "output": "renders/shot_####.exr",
+    "camera": null,
+    "motion_blur": false,
+    "shutter": 0.5,
+    "view": "AgX",
+    "display": "sRGB",
+    "noise_threshold": 0.0,
+    "min_samples": 0,
+    "time_limit": 0.0,
+    "clamp_direct": 0.0,
+    "clamp_indirect": 0.0
+  },
+  "lighting": null,
+  "compose": null,
+  "graph": {
+    "nodes": {
+      "air": {
+        "type": "gas_domain",
+        "version": 3,
+        "params": {
+          "lo": [
+            -0.3,
+            -0.3,
+            0
+          ],
+          "hi": [
+            0.3,
+            0.3,
+            0.4
+          ],
+          "voxel_size": 0.04,
+          "ambient": 293.15,
+          "buoyancy": 1.0,
+          "smoke_weight": 0.0,
+          "vorticity": 0.3,
+          "dissipation": 0.0,
+          "cooling": 0.6,
+          "wind": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "cfl": 1.0,
+          "max_steps": 8,
+          "pad": 2,
+          "max_tiles": 100000,
+          "ignition": 350.0,
+          "burn_rate": 8.0,
+          "heat": 1600.0,
+          "max_temperature": 1200.0,
+          "soot": 0.4,
+          "flame_lifetime": 0.12,
+          "expansion": 1.2,
+          "turbulence": 0.0,
+          "turbulence_size": 0.25,
+          "drag": 1.0,
+          "sides": "ground",
+          "advection": "conservative",
+          "subgrid": "deardorff",
+          "look": "smoke"
+        },
+        "pos": [
+          0.0,
+          0.0
+        ]
+      },
+      "gas_solver": {
+        "type": "gas_solver",
+        "version": 1,
+        "params": {},
+        "pos": [
+          260.0,
+          0.0
+        ]
+      },
+      "output": {
+        "type": "output",
+        "version": 1,
+        "params": {},
+        "pos": [
+          520.0,
+          0.0
+        ]
+      },
+      "puff": {
+        "type": "gas_source",
+        "version": 1,
+        "params": {
+          "center": [
+            0,
+            0,
+            0.1
+          ],
+          "size": [
+            0.08,
+            0.08,
+            0.08
+          ],
+          "shape": "sphere",
+          "density": 1.0,
+          "temperature": 300.0,
+          "fuel": 0.0,
+          "velocity": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "mode": "max",
+          "noise": 0.0,
+          "noise_size": 0.25,
+          "start": 0,
+          "end": 6,
+          "attach_to": "",
+          "heat_release": 0.0,
+          "inflow_turbulence": 0.0
+        },
+        "pos": [
+          0.0,
+          62.0
+        ]
+      },
+      "sandbox": {
+        "type": "mpm_domain",
+        "version": 1,
+        "params": {
+          "lo": [
+            0.68,
+            -0.1,
+            0
+          ],
+          "hi": [
+            0.88,
+            0.1,
+            0.3
+          ],
+          "cell": 0.02,
+          "ground": true,
+          "friction": 0.5,
+          "kill_below": -10.0,
+          "max_blocks": 1000000
+        },
+        "pos": [
+          0.0,
+          124.0
+        ]
+      },
+      "mpm_solver": {
+        "type": "mpm_solver",
+        "version": 1,
+        "params": {},
+        "pos": [
+          260.0,
+          110.0
+        ]
+      },
+      "pile": {
+        "type": "mpm_body",
+        "version": 2,
+        "params": {
+          "material": "sand",
+          "shape": "box",
+          "lo": [
+            0.7,
+            -0.08,
+            0.0
+          ],
+          "hi": [
+            0.86,
+            0.08,
+            0.24
+          ],
+          "velocity": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "density": 0.0,
+          "stiffness": 0.0,
+          "poisson": 0.0,
+          "friction_angle": 0.0,
+          "yield_stress": 0.0,
+          "viscosity": 0.0,
+          "flow_index": 0.0,
+          "hardening": 0.0,
+          "seed": 0
+        },
+        "pos": [
+          0.0,
+          186.0
+        ]
+      }
+    },
+    "links": [
+      {
+        "from": "gas_solver",
+        "out": "state",
+        "to": "output",
+        "in": "solvers"
+      },
+      {
+        "from": "air",
+        "out": "objects",
+        "to": "gas_solver",
+        "in": "objects"
+      },
+      {
+        "from": "puff",
+        "out": "objects",
+        "to": "gas_solver",
+        "in": "objects"
+      },
+      {
+        "from": "mpm_solver",
+        "out": "state",
+        "to": "output",
+        "in": "solvers"
+      },
+      {
+        "from": "sandbox",
+        "out": "objects",
+        "to": "mpm_solver",
+        "in": "objects"
+      },
+      {
+        "from": "pile",
+        "out": "objects",
+        "to": "mpm_solver",
+        "in": "objects"
+      }
+    ]
+  }
+}

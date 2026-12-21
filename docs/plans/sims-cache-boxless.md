@@ -13,7 +13,12 @@ Thread "Sims: build the shared sim cache and boxless sims", 2026-12-21. Research
    with no outer walls; its closed sides become wall planes.
 3. **Sand, mud and snow without a box** (B1): an MPM Domain in open mode keeps a hash of the blocks the material
    touches instead of a dense table over a box; the ground stays, the side walls go.
-Old scenes keep their boxes (format 20 migration). New domains are open.
+No box mode is kept (owner, 2026-12-21 14:50 UTC: "I've made nothing so you don't need to fix for it"): every gas
+and MPM domain is open, old files included; no format bump, the saved test scenes stay for their node versions and a
+new one (`tests/data/scenes/format19-open-smoke-and-sand.orrun`) covers the open sims.
+4. **A hook for animation** (rigging thread, owner-approved 2026-12-21 16:06 UTC): a `Clip` interface (evaluate and
+   analytic velocity at any sub-frame time, pure) and dirty sources that report changed frame ranges per channel,
+   so the rigging build plugs its animation core into the cache.
 
 ## Scope
 ### A. Cache (re-sim from the edited frame)
@@ -41,20 +46,21 @@ Old scenes keep their boxes (format 20 migration). New domains are open.
 - Not checkpointable solvers (ZOZO, NeDO) keep today's behaviour (frame 0) and the stats say why (`resim_from: 0, reason`).
 
 ### B2b. Gas without a box
-- `GasDomain.bounds`: `"open"` (new default) or `"box"` (format 19 and older). Open: tile coordinates are signed and
-  unbounded (hash index from B2a), no box bounds checks for open domains, `lo` is only the origin and the place of
-  the closed sides, which become wall planes (ground at `lo.z` for "-z").
-- Grow by the existing pad (1 tile) around smoke/heat/fuel; cull tiles that stay below `cull` for K frames into
-  `lost_mass`; `max_tiles` budget (warn, stop growing, never crash).
+- Every domain is open: tile coordinates are signed and unbounded (hash index from B2a), only closed sides are
+  walls (at `lo`/`hi`, ground at `lo.z` for "-z"); open sides have no end.
+- Awake margin `pad` 2 tiles on the Gas Domain (G1 measured: 1 tile bent the plume top 3.5 %); tiles that fall below
+  every channel's threshold sleep and their sums go to `lost` per channel; `max_tiles` budget (warn once, stop
+  growing, never crash).
 
 ### B1. MPM without a box
-- `MpmDomain.bounds`: `"open"` (new default) or `"box"`. Open: a hash of block keys replaces the dense block table
-  (deterministic slots by sorted key), ground plane at `lo.z` when `ground`, no side walls, `kill_below` height
-  (particles under it stop and leave the grid; count reported), `max_blocks` budget whose overflow grows the pool
-  like the existing pool growth, or stops with an error that names the budget.
+- A GPU open-addressing hash of 64-bit block keys replaces the dense block table (slots stay first-come: P2G is
+  fixed point, so slot order never changes a bit); the ground plane when `ground`, no domain walls (tanks and test
+  rigs use static boxes, `wall_boxes`), `kill_below` height (particles under it stop and leave the grid,
+  `MpmCore.gone`), `max_blocks` budget: the pool grows as before up to it, then the frame stops with an error that
+  names it and the particles as they were.
 
 ### Format, docs, CI
-- Scene format 19 -> 20: gas and MPM domains of older files get `bounds: "box"`; old file in `tests/data/scenes/`.
+- No format bump (no box mode). New corpus file for the open sims; new domain params have defaults.
 - docs: CACHE_FORMATS.md (cut rule, duplicate frames), SCENE_FORMAT.md, PYRO.md, MPM.md, SPARSE_SOLVERS.md.
 - tests.yml `where` patterns checked for the new modules. No new outside tool (no components.toml row).
 
@@ -83,6 +89,8 @@ few km from the origin with float32; documented), per-region separate pressure s
 - **B1b** two sand piles 1 km apart run (boxed refuses it); blocks = sum of singles.
 - **B1c** a particle shot down passes `kill_below`, leaves the grid; other particles bit-identical to a run without it.
 - **B1d** `max_blocks` hit: error names the budget (or pool grows), no lost particles.
-- **F1** format 19 scene with gas + MPM loads boxed and runs as before (old file in tests/data/scenes).
+- **F1** the new saved scene: smoke rises out of the gas domain's top and sand runs out past the MPM domain's sides.
+- **H1** the animation hook: a dirty source decides its part's first changed frame; `verify_clip` catches impure
+  evaluation and a velocity that is not the derivative.
 - GPU (MoonHome, pinned, once): G0/B1a speed of open vs boxed within 1.10x on the 4090/4080 bench scenes.
 - Fresh-subagent verify against this file; result in the PR.

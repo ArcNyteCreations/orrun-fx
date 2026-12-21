@@ -165,7 +165,8 @@ class Plan:
             return
         r = self.r
         n = len(self.items)
-        if r._arena is None or r._arena_n < n:
+        if r._arena is None or r._arena.size < ARGS * n:  # the buffer's own size: a restore brings back _arena_n
+            # from the checkpointed run, not the buffer that went with it
             r._arena_n = max(n, 2 * r._arena_n, 256)
             r._arena = r.buffer(ARGS * r._arena_n)
         r._arena.copy_from_numpy(np.frombuffer(b"".join(it[3] for it in self.items), np.uint8).copy())

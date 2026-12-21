@@ -152,18 +152,20 @@ def lattice(lo, hi, sp, seed=0):
 
 
 def make(dev, bodies, dx, size, ground_mu=0.6, wall_mu=0.0, plast=None):
-    """``bodies``: [(Material, x, velocity)] in a domain from 0 to ``size`` on the ground."""
-    from orrunfx.mpm.core import MpmCore
+    """``bodies``: [(Material, x, velocity)] in a walled box from 0 to ``size`` on the ground."""
+    from orrunfx.mpm.core import MpmCore, wall_boxes
 
     x = np.concatenate([b[1] for b in bodies])
     v = np.concatenate([np.broadcast_to(np.asarray(b[2], float), b[1].shape) for b in bodies])
     mat = np.concatenate([np.full(len(b[1]), j) for j, b in enumerate(bodies)]).astype(np.uint32)
     if plast is None:
         plast = np.concatenate([M.plastic_starts(b[0], b[1]) for b in bodies])  # (the presets' strength scatter)
-    nb = np.ceil((np.asarray(size) + 6 * dx) / (4 * dx)).astype(int)
-    core = MpmCore(np.full(3, -3 * dx), dx, nb, np.stack([M.record(b[0], (dx / 2) ** 3) for b in bodies]), x, v,
+    core = MpmCore(np.full(3, -3 * dx), dx, np.stack([M.record(b[0], (dx / 2) ** 3) for b in bodies]), x, v,
                    mat, plast, [M.wave_speed(b[0]) for b in bodies], [b[0].kind in M.SNOW_KINDS for b in bodies],
-                   ground=0.0, ground_mu=ground_mu, wall_mu=wall_mu, hi=size, dev=dev)
+                   ground=0.0, ground_mu=ground_mu, wall_mu=wall_mu, dev=dev)
+    core.walls = wall_boxes((0, 0, 0), np.asarray(size) + 0.5 * dx, wall_mu, thick=max(0.1, 4 * dx))  # (where the
+    # grid's own walls stood before it had none: from the first node past size on)  # the grid has none of its own
+    core.set_boxes(core.walls)
     return core, mat
 
 
@@ -234,10 +236,12 @@ def test_footprint_powder_sinks_and_the_dent_stays(dev):
         return np.percentile(p[side, 2], 95) - np.percentile(p[mid, 2], 95)
 
     before = dent(x)
-    nb = np.ceil((np.asarray((0.36, 0.06, 0.6)) + 6 * dx) / (4 * dx)).astype(int)
-    lift = MpmCore(np.full(3, -3 * dx), dx, nb, M.record(m, (dx / 2) ** 3)[None], x, np.zeros_like(x),
+    from orrunfx.mpm.core import MpmCore, wall_boxes
+
+    lift = MpmCore(np.full(3, -3 * dx), dx, M.record(m, (dx / 2) ** 3)[None], x, np.zeros_like(x),
                    np.zeros(len(x), np.uint32), pl, [M.wave_speed(m)], [True], ground=0.0, ground_mu=0.6,
-                   wall_mu=0.0, hi=(0.36, 0.06, 0.6), dev=dev)
+                   wall_mu=0.0, dev=dev)
+    lift.set_boxes(wall_boxes((0, 0, 0), np.asarray((0.36, 0.06, 0.6)) + 0.5 * dx, 0.0, thick=0.12))
     lift.write("F", F)
     run(lift, 0.5)
     after = dent(lift.read("x"))
