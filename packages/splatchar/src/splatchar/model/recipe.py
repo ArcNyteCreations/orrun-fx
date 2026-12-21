@@ -80,6 +80,7 @@ DENT_LIP = 0.15  # the raised lip around a dent, as a fraction of its depth
 DENT_REACH = 1.6  # a dent (its lip included) reaches this many radii
 LATTICES = ("gyroid", "schwarz_p", "cubic")
 KINDS = SHAPES | BOOLEANS | BLENDS | MODIFIERS
+UNCULLED = ("columns", "stairs", "pipe", "engrave", "groove", "tongue")  # boolean seams the value culling can't skip
 FORMAT = "splatchar.model/0.1"
 
 
@@ -287,8 +288,11 @@ class Recipe:
             ch = n["children"]
             cur = list(self._eval(ch[0], p, ids, track))
             blend, r = n.get("blend", "sharp"), float(n.get("radius", 0.0))
+            steps = int(n.get("steps", 4))
             cull, bound, skip_margin = None, None, None
-            if kind == "subtract" and len(ch) > 2 and len(p) >= 256:
+            if blend in UNCULLED:  # these seams can move the value far from both children: evaluate everywhere
+                skip_margin = np.inf
+            elif kind == "subtract" and len(ch) > 2 and len(p) >= 256:
                 blo, bhi = self._bounds_cached(ch[0])
                 # exact for 0.5% of the part's size below the surface too, so gradients there stay clean
                 cull, bound = self._culler(ch[1:], p, 2.0 * r + 0.005 * float(np.max(bhi - blo)) + 1e-5, kind)
@@ -308,9 +312,9 @@ class Recipe:
                         part = [a[near] for a in cur]
                         d, d2 = part[0], sub[0]
                         if kind == "union":
-                            nd, take = sdf.union(d, d2, blend, r), d2 < d
+                            nd, take = sdf.union(d, d2, blend, r, steps), d2 < d
                         else:
-                            nd, take = sdf.subtract(d, d2, blend, r), -d2 > d
+                            nd, take = sdf.subtract(d, d2, blend, r, steps), -d2 > d
                         res = pick(take, part, sub)
                         res[0] = nd
                         merged = []
@@ -335,11 +339,11 @@ class Recipe:
                         part = [a[live] for a in cur]
                         d, d2 = part[0], nxt[0]
                         if kind == "union":
-                            nd, take = sdf.union(d, d2, blend, r), d2 < d
+                            nd, take = sdf.union(d, d2, blend, r, steps), d2 < d
                         elif kind == "intersect":
-                            nd, take = sdf.intersect(d, d2, blend, r), d2 > d
+                            nd, take = sdf.intersect(d, d2, blend, r, steps), d2 > d
                         else:
-                            nd, take = sdf.subtract(d, d2, blend, r), -d2 > d
+                            nd, take = sdf.subtract(d, d2, blend, r, steps), -d2 > d
                         res = pick(take, part, nxt)
                         res[0] = nd
                         merged = []
@@ -352,11 +356,11 @@ class Recipe:
                 nxt = list(self._eval(c, p, ids, track))
                 d, d2 = cur[0], nxt[0]
                 if kind == "union":
-                    nd, take = sdf.union(d, d2, blend, r), d2 < d
+                    nd, take = sdf.union(d, d2, blend, r, steps), d2 < d
                 elif kind == "intersect":
-                    nd, take = sdf.intersect(d, d2, blend, r), d2 > d
+                    nd, take = sdf.intersect(d, d2, blend, r, steps), d2 > d
                 else:
-                    nd, take = sdf.subtract(d, d2, blend, r), -d2 > d
+                    nd, take = sdf.subtract(d, d2, blend, r, steps), -d2 > d
                 cur = pick(take, cur, nxt)
                 cur[0] = nd
             return tuple(cur)
@@ -1006,8 +1010,10 @@ def check_node(node_id: str, n: dict, existing: dict) -> None:
         raise RecipeError(f"{node_id}: {kind} needs {missing}")
     if kind == "profile" and n.get("mode", "extrude") == "extrude" and "depth" not in n:
         raise RecipeError(f"{node_id}: extruded profile needs depth")
-    if kind in BOOLEANS and n.get("blend", "sharp") not in ("sharp", "smooth", "round", "chamfer"):
-        raise RecipeError(f"{node_id}: blend must be sharp, smooth, round or chamfer")
+    if kind in BOOLEANS and n.get("blend", "sharp") not in sdf.BLENDS:
+        raise RecipeError(f"{node_id}: blend must be one of {', '.join(sdf.BLENDS)}")
+    if kind in BOOLEANS and "steps" in n and (not isinstance(n["steps"], int) or not 1 <= n["steps"] <= 64):
+        raise RecipeError(f"{node_id}: steps must be a whole number from 1 to 64")
     if kind == "band" and n.get("owner") and (existing.get(n["owner"]) or {}).get("kind") not in SHAPES:
         raise RecipeError(f"{node_id}: owner must be a shape node")
     if kind == "morph":

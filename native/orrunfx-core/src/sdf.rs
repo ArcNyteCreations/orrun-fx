@@ -31,6 +31,12 @@ pub enum Blend {
     Smooth,
     Round,
     Chamfer,
+    Columns(u32),
+    Stairs(u32),
+    Pipe,
+    Engrave,
+    Groove,
+    Tongue,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -224,12 +230,18 @@ fn idx(v: &Value, k: &str, n: usize) -> Result<usize, String> {
     Ok(i)
 }
 
-fn blend(s: Option<&str>) -> Result<Blend, String> {
+fn blend(s: Option<&str>, steps: u32) -> Result<Blend, String> {
     Ok(match s.unwrap_or("sharp") {
         "sharp" => Blend::Sharp,
         "smooth" => Blend::Smooth,
         "round" => Blend::Round,
         "chamfer" => Blend::Chamfer,
+        "columns" => Blend::Columns(steps.max(1)),
+        "stairs" => Blend::Stairs(steps.max(1)),
+        "pipe" => Blend::Pipe,
+        "engrave" => Blend::Engrave,
+        "groove" => Blend::Groove,
+        "tongue" => Blend::Tongue,
         b => return Err(err(format!("sdf program: unknown blend {b:?}"))),
     })
 }
@@ -396,7 +408,10 @@ impl Program {
                             "intersect" => BoolOp::Intersect,
                             _ => BoolOp::Subtract,
                         },
-                        blend: blend(n.get("blend").and_then(Value::as_str))?,
+                        blend: blend(
+                            n.get("blend").and_then(Value::as_str),
+                            n.get("steps").and_then(Value::as_u64).unwrap_or(4).min(64) as u32,
+                        )?,
                         r: f(n, "radius")?,
                         kids,
                         margin: f(n, "margin")?,
@@ -719,11 +734,72 @@ pub fn boolean(op: BoolOp, b: Blend, r: f64, a: f64, d2: f64) -> f64 {
 }
 
 #[inline]
+fn fmod(x: f64, m: f64) -> f64 {
+    x - m * (x / m).floor()
+}
+
+/// hg_sdf fOpUnionStairs.
+fn union_stairs(a: f64, b: f64, r: f64, n: u32) -> f64 {
+    let s = r / n as f64;
+    let u = b - r;
+    a.min(b)
+        .min(0.5 * (u + a + (fmod(u - a + s, 2.0 * s) - s).abs()))
+}
+
+/// hg_sdf fOpUnionColumns.
+fn union_columns(a: f64, b: f64, r: f64, n: u32) -> f64 {
+    if n < 2 {
+        return union_stairs(a, b, r, 1);
+    }
+    let s2 = std::f64::consts::SQRT_2;
+    let cr = r * s2 / ((n - 1) as f64 * 2.0 + s2);
+    let px = (a + b) * SQRT_HALF - s2 / 2.0 * r + cr * s2;
+    let mut py = (b - a) * SQRT_HALF;
+    if n % 2 == 1 {
+        py += cr;
+    }
+    py = fmod(py + cr, 2.0 * cr) - cr;
+    let col = (len2(px, py) - cr).min(px) * SQRT_HALF; // scaled: 1-Lipschitz
+    a.min(b).min(col.max(a.max(b) - r)) // clamped instead of hg_sdf's jump at a, b = r
+}
+
+/// hg_sdf fOpDifferenceColumns: a minus b.
+fn diff_columns(a0: f64, b: f64, r: f64, n: u32) -> f64 {
+    if n < 2 {
+        return -union_stairs(-a0, b, r, 1);
+    }
+    let a = -a0;
+    let s2 = std::f64::consts::SQRT_2;
+    let cr = r * s2 / ((n - 1) as f64 * 2.0 + s2);
+    let px = (a + b) * SQRT_HALF - s2 / 2.0 * r - cr * s2 / 2.0;
+    let mut py = (b - a) * SQRT_HALF + cr;
+    if n % 2 == 1 {
+        py += cr;
+    }
+    py = fmod(py + cr, 2.0 * cr) - cr;
+    let col = (-len2(px, py) + cr).max(px) * SQRT_HALF;
+    -(a.min(b).min(col.max(a.max(b) - r)))
+}
+
+/// The guide-line seams: B's surface marks A (engrave, groove, tongue).
+fn guide(a: f64, b: f64, bl: Blend, r: f64) -> f64 {
+    match bl {
+        Blend::Engrave => a.max((a + r - b.abs()) * 0.5), // 0.5 keeps it 1-Lipschitz
+        Blend::Groove => a.max((a + r).min(r - b.abs())),
+        _ => a.min((a - r).max(b.abs() - r)),
+    }
+}
+
+#[inline]
 fn union(a: f64, b: f64, bl: Blend, r: f64) -> f64 {
     if bl == Blend::Sharp || r <= 0.0 {
         return a.min(b);
     }
     match bl {
+        Blend::Columns(n) => union_columns(a, b, r, n),
+        Blend::Stairs(n) => union_stairs(a, b, r, n),
+        Blend::Pipe => a.min(b).min(len2(a, b) - r),
+        Blend::Engrave | Blend::Groove | Blend::Tongue => guide(a, b, bl, r),
         Blend::Smooth => {
             let h = (r - (a - b).abs()).max(0.0) / r;
             a.min(b) - h * h * r * 0.25
@@ -740,6 +816,10 @@ fn intersect(a: f64, b: f64, bl: Blend, r: f64) -> f64 {
         return a.max(b);
     }
     match bl {
+        Blend::Columns(n) => diff_columns(a, -b, r, n),
+        Blend::Stairs(n) => -union_stairs(-a, -b, r, n),
+        Blend::Pipe => a.max(b).max(r - len2(a, b)),
+        Blend::Engrave | Blend::Groove | Blend::Tongue => guide(a, b, bl, r),
         Blend::Smooth => {
             let h = (r - (a - b).abs()).max(0.0) / r;
             a.max(b) + h * h * r * 0.25
