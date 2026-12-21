@@ -153,14 +153,12 @@ _IMAGES: dict[str, np.ndarray] = {}
 def load_mask_image(path: str) -> np.ndarray:
     """A greyscale image as floats in [0, 1], row 0 at the world's north (top) edge."""
     if path not in _IMAGES:
-        from PIL import Image
+        from .images import read_grey
 
         try:
-            im = Image.open(path)
+            _IMAGES[path] = read_grey(path)
         except OSError as e:
             raise TerrainError(f"cannot read mask image {path!r}: {e}") from None
-        a = np.asarray(im.convert("I;16") if im.mode in ("I", "I;16") else im.convert("L"), np.float64)
-        _IMAGES[path] = a / (65535.0 if a.max() > 255 else 255.0)
     return _IMAGES[path]
 
 

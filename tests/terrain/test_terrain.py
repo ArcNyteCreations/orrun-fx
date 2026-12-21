@@ -319,6 +319,11 @@ def test_export_tiles_share_edges_and_round_trip(tmp_path):
         h = read_exr(tmp_path / f"tile_{m['tile'][0]:03d}_{m['tile'][1]:03d}.exr")["height"]
         assert m["height_min"] <= h.min() and h.max() <= m["height_max"]
     meta = json.loads((tmp_path / "tile_000_000.json").read_text())
+    from orrunfx.terrain.images import read_grey
+
+    g = read_grey(tmp_path / "tile_000_000.png")  # 16-bit, scaled to the tile's own height range
+    lo, hi = meta["height_min"], meta["height_max"]
+    assert g.shape == a["height"].shape and np.abs(lo + g * (hi - lo) - a["height"]).max() <= (hi - lo) / 65535 + 1e-6
     R = t.raster(meta["i0"], meta["j0"], meta["samples"], meta["samples"], 4.0)
     assert np.array_equal(a["height"], R["height"][::-1].astype(np.float32))
     pxr = pytest.importorskip("pxr")
@@ -386,3 +391,15 @@ def test_hillslope_creep_stays_bounded_for_any_step():
     assert np.isfinite(out).all() and out.std() < 0.5 * h.std()
     assert out.max() <= h.max() + 1e-9 and out.min() >= h.min() - 1e-9
     assert np.array_equal(out[0], h[0])
+
+
+def test_mask_images_read_back_through_qt(tmp_path):
+    from orrunfx.terrain.images import write_png
+    from orrunfx.terrain.shapes import load_mask_image
+
+    a8 = (np.arange(48, dtype=np.uint8).reshape(6, 8) * 5).astype(np.uint8)
+    a16 = (np.arange(48, dtype=np.uint16).reshape(6, 8) * 1000).astype(np.uint16)
+    write_png(tmp_path / "m8.png", a8)
+    write_png(tmp_path / "m16.png", a16)
+    assert np.allclose(load_mask_image(str(tmp_path / "m8.png")), a8 / 255.0)
+    assert np.allclose(load_mask_image(str(tmp_path / "m16.png")), a16 / 65535.0)

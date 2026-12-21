@@ -9,7 +9,6 @@ the board shows: what feeds a To Field Model node, else the end of the last terr
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 TERRAIN_COMMANDS = ("terrain_info", "terrain_preview", "terrain_build", "terrain_export")
@@ -68,9 +67,8 @@ class TerrainCommands:
     def terrain_preview(self, path: str, layer: str = "plan", node: str | None = None, size: int = 385) -> dict:
         """Write the map card's picture of the terrain as a PNG: layer plan (materials, hillshade, water, contours),
         height (a fixed-range ramp) or flow (where water runs). North is up."""
-        from PIL import Image
-
         from .commands import CommandError
+        from ..terrain.images import write_png
         from ..terrain.preview import preview
 
         if layer not in ("plan", "height", "flow"):
@@ -79,9 +77,7 @@ class TerrainCommands:
             raise CommandError("size must be 33..2049 pixels")
         nid, t = self._terrain(node)
         pv = preview(t, int(size))
-        p = Path(path)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        Image.fromarray(getattr(pv, layer)[::-1]).save(p)
+        p = write_png(path, getattr(pv, layer)[::-1])
         return {"node": nid, "path": str(p), "layer": layer, "extent": list(pv.extent),
                 "height_range": list(pv.hrange)}
 

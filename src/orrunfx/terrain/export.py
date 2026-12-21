@@ -109,13 +109,12 @@ def read_exr(path) -> dict[str, np.ndarray]:
 
 def write_png16(path, h: np.ndarray, lo: float | None = None, hi: float | None = None) -> tuple[float, float]:
     """A 16-bit greyscale PNG of heights (row 0 = top). Returns the (lo, hi) metres that 0 and 65535 stand for."""
-    from PIL import Image
+    from .images import write_png
 
     lo = float(h.min()) if lo is None else lo
     hi = float(h.max()) if hi is None else hi
     q = np.clip(np.round((h - lo) / max(hi - lo, 1e-9) * 65535.0), 0, 65535).astype(np.uint16)
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    Image.fromarray(np.ascontiguousarray(q)).save(path)
+    write_png(path, q)
     return lo, hi
 
 

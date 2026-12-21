@@ -76,8 +76,6 @@ def test_preset_node_and_bad_wiring_say_why():
 
 
 def test_terrain_commands_preview_build_export_and_undo(tmp_path):
-    from PIL import Image
-
     from orrunfx.core.terrain_commands import BUILD_NODE
 
     e = Engine()
@@ -90,7 +88,9 @@ def test_terrain_commands_preview_build_export_and_undo(tmp_path):
     assert info["node"] == "mat" and info["stages"] == ["material"]
     assert info["height_range"][1] > info["height_range"][0] and 0 < info["stats"]["slope_median"] < 60
     out = e.terrain_preview(str(tmp_path / "flow.png"), layer="flow", size=65)
-    assert Image.open(out["path"]).size == (65, 65)
+    from orrunfx.terrain.images import read_rgb
+
+    assert read_rgb(out["path"]).shape == (65, 65, 3)
     with pytest.raises(CommandError):
         e.terrain_preview(str(tmp_path / "x.png"), layer="nope")
     r = e.terrain_build(size=128.0, cell=8.0)
