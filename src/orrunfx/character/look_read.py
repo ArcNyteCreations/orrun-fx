@@ -203,7 +203,9 @@ def _mtl_material(name: str, m: dict[str, str], images: _Images) -> Material:
     solid = num("d", 1.0 - num("tr", 0.0))
     am, _ = image("map_d")
     if am is not None:
-        a = am[..., 3] if (am[..., 3] < 255).any() else am[..., 0]
+        # a colour map named again here means its own alpha; its red is not how solid it is
+        grey = np.ptp(am[..., :3].astype(np.int16), axis=-1).max() <= 8
+        a = am[..., 3] if (am[..., 3] < 255).any() or not grey else am[..., 0]
         # exporters often write d 0 beside a map that says everything
         alpha = _scaled(a, solid if solid > 0 else 1.0)
     else:
@@ -276,8 +278,13 @@ def _gltf_material(g: dict, buffers: list[bytes], i: int | None, images: _Images
     pbr = m.get("pbrMetallicRoughness", {})
     old = m.get("extensions", {}).get("KHR_materials_pbrSpecularGlossiness")
 
+    where = _gltf_coords(m)
+
     def image(ref: dict | None):
         if not ref or "index" not in ref:
+            return None
+        if _gltf_place(ref) != where:
+            images.notes.append(f"{name}: a map with other texture coordinates than its colour map is not read")
             return None
 
         def load():
@@ -328,6 +335,22 @@ def _gltf_material(g: dict, buffers: list[bytes], i: int | None, images: _Images
                     None if nm is None else _normal_map(nm, float(nref.get("scale", 1.0))), col is not None)  # fmt: skip
 
 
+def _gltf_place(ref: dict) -> tuple:
+    """(coordinate set, rotation, scale, offset) a texture is read with."""
+    x = ref.get("extensions", {}).get("KHR_texture_transform", {})
+    return (int(x.get("texCoord", ref.get("texCoord", 0))), float(x.get("rotation", 0.0)),
+            tuple(map(float, x.get("scale", (1, 1)))), tuple(map(float, x.get("offset", (0, 0)))))  # fmt: skip
+
+
+def _gltf_coords(m: dict) -> tuple:
+    """The coordinates a material is baked with: its colour map's, or its first other map's when it has none."""
+    pbr = m.get("pbrMetallicRoughness", {})
+    old = m.get("extensions", {}).get("KHR_materials_pbrSpecularGlossiness")
+    refs = [old.get("diffuseTexture") if old else pbr.get("baseColorTexture"), m.get("normalTexture"),
+            None if old else pbr.get("metallicRoughnessTexture"), m.get("occlusionTexture")]  # fmt: skip
+    return _gltf_place(next((r for r in refs if r and "index" in r), {}))
+
+
 def _read_gltf(path: Path) -> FileLook:
     from ..cloth.hardware import _gltf_accessor, _gltf_parts
 
@@ -347,11 +370,8 @@ def _read_gltf(path: Path) -> FileLook:
                    if "indices" in p else np.arange(n)).reshape(-1, 3)  # fmt: skip
             mi = p.get("material")
             mats.append(np.full(len(idx), ids.setdefault(mi, len(ids))))
-            m = g["materials"][mi] if mi is not None else {}
-            old = m.get("extensions", {}).get("KHR_materials_pbrSpecularGlossiness")
-            ref = (old.get("diffuseTexture") if old else m.get("pbrMetallicRoughness", {}).get("baseColorTexture")) or {}
-            move = ref.get("extensions", {}).get("KHR_texture_transform", {})
-            key = f"TEXCOORD_{move.get('texCoord', ref.get('texCoord', 0))}"
+            coord, a, (sx, sy), (ox, oy) = _gltf_coords(g["materials"][mi] if mi is not None else {})
+            key = f"TEXCOORD_{coord}"
             if key not in att:
                 uvs.append(np.zeros((len(idx), 3, 2)))
                 continue
@@ -359,11 +379,9 @@ def _read_gltf(path: Path) -> FileLook:
             uv = _gltf_accessor(g, buffers, att[key]).astype(np.float64)
             if acc["componentType"] in (5121, 5123) and uv.size and float(np.max(uv)) > 1.0:  # stored as whole numbers
                 uv = uv / (255.0 if acc["componentType"] == 5121 else 65535.0)
-            if move:
-                a, (sx, sy), (ox, oy) = float(move.get("rotation", 0.0)), move.get("scale", (1, 1)), move.get("offset", (0, 0))
-                c, s = np.cos(a), np.sin(a)
-                u, v = uv[:, 0] * sx, uv[:, 1] * sy
-                uv = np.stack([c * u + s * v + ox, -s * u + c * v + oy], 1)
+            c, s = np.cos(a), np.sin(a)
+            u, v = uv[:, 0] * sx, uv[:, 1] * sy
+            uv = np.stack([c * u + s * v + ox, -s * u + c * v + oy], 1)
             uvs.append(uv[idx])
         for c in node.get("children", []):
             visit(c)
@@ -384,49 +402,67 @@ def _usd_material(mat, images: _Images) -> tuple[Material, str]:
         return Material("", _flat(*_to_srgb((0.8, 0.8, 0.8))), _orm(0.5, 0.0), _flat(1.0)), "st"
     name = mat.GetPrim().GetName()
     sh = mat.ComputeSurfaceSource()[0]
-    coords = "st"
+    coords: list[str] = []
+
+    def source(inp):
+        """What gives an input its value, through node graphs and the material's own inputs, or None."""
+        got = inp.GetValueProducingAttributes() if inp else []
+        return got[0] if got else None
+
+    def shader(attr):
+        """The shader whose output this is, or None (a plain value)."""
+        out = attr is not None and UsdShade.Output.IsOutput(attr)
+        return UsdShade.Shader(attr.GetPrim()) if out else None
+
+    def places(t) -> str:
+        """The name of the texture coordinates an image is read with."""
+        at = shader(source(t.GetInput("st")))
+        for _ in range(3):  # the reader, maybe behind a UsdTransform2d
+            if not at:
+                break
+            if at.GetInput("varname"):
+                v = source(at.GetInput("varname"))
+                return str((v.Get() if v else None) or "st")
+            if at.GetIdAttr().Get() == "UsdTransform2d":
+                images.notes.append(f"{name}: a texture transform is not read")
+            at = shader(source(at.GetInput("in")))
+        return "st"
 
     def read(inp: str, default):
-        """(value, None) or (None, (image, channel, scale, bias)) of one input."""
-        nonlocal coords
-        i = sh.GetInput(inp) if sh else None
-        if not i:
+        """(value, None) or (None, (image, channel, scale)) of one input."""
+        attr = source(sh.GetInput(inp)) if sh else None
+        t = shader(attr)
+        if attr is None:
             return default, None
-        src = i.GetConnectedSource() if i.HasConnectedSource() else None
-        if src:
-            t = UsdShade.Shader(src[0].GetPrim())
-            if t and t.GetIdAttr().Get() == "UsdUVTexture":
-                f = t.GetInput("file").Get()
-                if f is not None:
-                    where = f.resolvedPath or f.path
-
-                    def load():
-                        got = Ar.GetResolver().OpenAsset(Ar.ResolvedPath(where)) if f.resolvedPath else None
-                        if got:
-                            return read_rgba(bytes(got.GetBuffer()))
-                        p = images._find(f.path)
-                        if p is None:
-                            raise ValueError(f"{f.path} is not beside the file")
-                        return read_rgba(p)
-
-                    st = t.GetInput("st")
-                    s = st.GetConnectedSource() if st and st.HasConnectedSource() else None
-                    for _ in range(3):  # the reader, maybe behind a UsdTransform2d
-                        r = UsdShade.Shader(s[0].GetPrim()) if s else None
-                        if r and r.GetInput("varname"):
-                            coords = str(r.GetInput("varname").GetAttr().Get() or "st")
-                            break
-                        nxt = r.GetInput("in") if r else None
-                        if r and r.GetIdAttr().Get() == "UsdTransform2d":
-                            images.notes.append(f"{name}: a texture transform is not read")
-                        s = nxt.GetConnectedSource() if nxt and nxt.HasConnectedSource() else None
-                    img = images.get(where, load)
-                    if img is not None:
-                        k = t.GetInput("scale").Get() if t.GetInput("scale") else None
-                        return None, (img, str(src[1]), 1.0 if k is None else np.asarray(k, float))
+        if t is None:
+            v = attr.Get()
+            return default if v is None else v, None
+        file = source(t.GetInput("file")) if t.GetIdAttr().Get() == "UsdUVTexture" else None
+        f = file.Get() if file else None
+        if f is None:
             return default, None
-        v = i.Get()
-        return default if v is None else v, None
+        where = f.resolvedPath or f.path
+
+        def load():
+            got = Ar.GetResolver().OpenAsset(Ar.ResolvedPath(where)) if f.resolvedPath else None
+            if got:
+                return read_rgba(bytes(got.GetBuffer()))
+            p = images._find(f.path)
+            if p is None:
+                raise ValueError(f"{f.path} is not beside the file")
+            return read_rgba(p)
+
+        img = images.get(where, load)
+        if img is None:
+            return default, None
+        st = places(t)
+        if coords and st != coords[0]:
+            images.notes.append(f"{name}: a map with other texture coordinates than its colour map is not read")
+            return default, None
+        coords[:] = [st]
+        k = source(t.GetInput("scale"))
+        k = k.Get() if k else None
+        return None, (img, attr.GetBaseName(), 1.0 if k is None else np.asarray(k, float))
 
     def grey(inp: str, default: float):
         v, t = read(inp, default)
@@ -446,7 +482,7 @@ def _usd_material(mat, images: _Images) -> tuple[Material, str]:
     occ = grey("occlusion", 1.0)
     _v, nt = read("normal", None)
     return Material(name, col, _orm(grey("roughness", 0.5), grey("metallic", 0.0), occ if isinstance(occ, np.ndarray) else None),
-                    a, None if nt is None else _normal_map(nt[0]), t is not None), coords  # fmt: skip
+                    a, None if nt is None else _normal_map(nt[0]), t is not None), (coords or ["st"])[0]  # fmt: skip
 
 
 def _read_usd(path: Path) -> FileLook:

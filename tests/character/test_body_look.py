@@ -5,6 +5,7 @@ source texture, and the look following a pose into the renderer's scene and the 
 from __future__ import annotations
 
 import json
+import pickle
 import shutil
 
 import dressed_body as D
@@ -160,19 +161,58 @@ def test_no_skin_is_missing(files, tmp_path):
     assert missing_share(st, sh) < 1e-3
 
 
-def test_look_folder_versions_and_damage(baked, tmp_path):
+def test_look_folder_and_damage(baked, tmp_path):
     pkg, _v, f, _ = baked
     root = tmp_path / "someone"
     shutil.copytree(pkg.parent, root / "someone_v001")
     first, second = root / "someone_v001" / "someone.usda", root / "someone_v002" / "someone.usda"
     second.parent.mkdir()
-    assert found(second, f).folder == first.parent / "look"  # published again: the same skin keeps its look
-    assert BL.find(second, f[:-1]) is None  # another mesh does not get it
+    look = found(first, f)
+    assert pickle.loads(pickle.dumps(look)) is look and len(pickle.dumps(look)) < 1000  # frames carry the folder only
+    assert BL.find(second, f) is None  # imported again without its look: another import's is not used
+    assert BL.find(first, f[:-1]) is None  # another mesh does not get it
     assert BL.find(tmp_path / "gone" / "x.usda", f) is None and BL.find("", f) is None
-    doc = first.parent / "look" / "look.json"
+    npz, doc = first.parent / "look" / "mesh.npz", first.parent / "look" / "look.json"
+    npz.write_bytes(npz.read_bytes()[:5000])
+    BL._open.cache_clear()
+    with pytest.raises(ValueError, match="damaged"):
+        BL.find(first, f)
+    assert BL.reopen(str(doc.parent)) is None
     doc.write_text(json.dumps({**json.loads(doc.read_text()), "version": 99}))
     with pytest.raises(ValueError, match="version 99"):
         BL.find(first, f)
+
+
+def test_missing_and_palette_textures(tmp_path):
+    """No texture found: the import says so. Triangles that each sit on one texel: their colours still arrive."""
+    v, f = T.makehuman("woman")
+    names = [LR.Material("Torso", LR._flat(0.8, 0.6, 0.5), LR._orm(0.5, 0.0), LR._flat(1.0), None, False)]
+    look = LR.FileLook(np.zeros(len(f), int), np.zeros((len(f), 3, 2)), names, ["skin.png is not beside the file"])
+    assert BL.bake(tmp_path / "p.usda", v, f, look) == {"parts": [], "notes": look.notes}
+    grid = np.linspace(0, 1, 7)
+    box = np.stack(np.meshgrid(grid, grid, [0.0], indexing="ij"), -1).reshape(-1, 3) * 0.06
+    q = np.arange(49).reshape(7, 7)
+    t = np.concatenate([np.c_[q[:-1, :-1].ravel(), q[1:, :-1].ravel(), q[1:, 1:].ravel()],
+                        np.c_[q[:-1, :-1].ravel(), q[1:, 1:].ravel(), q[:-1, 1:].ravel()]])  # fmt: skip
+    left = box[t].mean(1)[:, 0] < 0.03
+    pal = np.zeros((8, 8, 3), np.uint8)
+    pal[:, :4], pal[:, 4:] = (200, 30, 30), (30, 30, 200)
+    uv = np.repeat(np.where(left[:, None], [[0.25, 0.5]], [[0.75, 0.5]])[:, None], 3, 1)
+    shirt = LR.Material("Shirt", pal, LR._orm(0.5, 0.0), LR._flat(1.0), None, True)
+    r = BL.bake(tmp_path / "p.usda", box, t, LR.FileLook(np.zeros(len(t), int), uv, [shirt], []))
+    assert r is not None and r["parts"] == ["Shirt (part)"]
+    st = found(tmp_path / "p.usda", t).stores()[0]
+    mid = box[t].mean(1)
+    clear = np.abs(mid[:, 0] - 0.03) > 0.008
+    c = st.sample("colour", mid[clear], np.tile([0.0, 0, 1], (clear.sum(), 1)))[:, :3]
+    want = np.where(left[clear, None], [[200, 30, 30]], [[30, 30, 200]])
+    assert np.abs(c - want).max() < 3
+
+
+def test_nails_keep_their_own_surface():
+    for n in ("Nails", "Fingernails", "Std_Nails"):
+        assert BL.NOT_SKIN.search(n)
+    assert not BL.NOT_SKIN.search("Std_Skin_Head")
 
 
 def test_reader_oddities(tmp_path):
@@ -191,6 +231,62 @@ def test_reader_oddities(tmp_path):
     assert np.allclose(r.uv[1], [[0, 1], [1, 0], [0, 0]])  # the quad's second triangle, v turned down
     assert two.colour[0, 0].tolist() == [188, 137, 255] and two.orm[0, 0, 1] == round(255 * (2 / 100) ** 0.5)
     assert any("height map" in n for n in r.notes) and any("gone.png" in n for n in r.notes)
+
+
+def test_colour_map_named_as_opacity_stays_solid(tmp_path):
+    D.write_png(tmp_path / "skin.png", np.zeros((4, 4, 3), np.uint8) + np.uint8([200, 150, 120]))
+    (tmp_path / "m.mtl").write_text("newmtl a\nmap_Kd skin.png\nmap_d skin.png\n")
+    (tmp_path / "m.obj").write_text("mtllib m.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0\nvt 0 0\nusemtl a\nf 1/1 2/1 3/1\n")
+    assert (LR.read_look(tmp_path / "m.obj").materials[0].alpha == 255).all()
+
+
+def test_usd_values_through_material_inputs(tmp_path):
+    """Exporters publish a shader's values as inputs of the material: the reader follows them."""
+    D.write_png(tmp_path / "a.png", np.zeros((4, 4, 3), np.uint8) + np.uint8([10, 200, 30]))
+    (tmp_path / "m.usda").write_text("""#usda 1.0
+(upAxis = "Z")
+def Mesh "m" (prepend apiSchemas = ["MaterialBindingAPI"]) {
+    int[] faceVertexCounts = [3]
+    int[] faceVertexIndices = [0, 1, 2]
+    point3f[] points = [(0, 0, 0), (1, 0, 0), (0, 1, 0)]
+    texCoord2f[] primvars:map1 = [(0.1, 0.2), (0.3, 0.4), (0.5, 0.6)] (interpolation = "vertex")
+    rel material:binding = </mat>
+}
+def Material "mat" {
+    string inputs:stName = "map1"
+    float inputs:rough = 0.2
+    asset inputs:img = @./a.png@
+    token outputs:surface.connect = </mat/s.outputs:surface>
+    def Shader "s" {
+        uniform token info:id = "UsdPreviewSurface"
+        color3f inputs:diffuseColor.connect = </mat/t.outputs:rgb>
+        float inputs:roughness.connect = </mat.inputs:rough>
+        token outputs:surface
+    }
+    def Shader "t" {
+        uniform token info:id = "UsdUVTexture"
+        asset inputs:file.connect = </mat.inputs:img>
+        float2 inputs:st.connect = </mat/r.outputs:result>
+        float3 outputs:rgb
+    }
+    def Shader "r" {
+        uniform token info:id = "UsdPrimvarReader_float2"
+        string inputs:varname.connect = </mat.inputs:stName>
+        float2 outputs:result
+    }
+}
+""")
+    r = LR.read_look(tmp_path / "m.usda")
+    m = r.materials[0]
+    assert m.mapped and m.colour[0, 0].tolist() == [10, 200, 30] and m.orm[0, 0, 1] == 51 and not r.notes
+    assert np.allclose(r.uv[0], [[0.1, 0.8], [0.3, 0.6], [0.5, 0.4]])
+
+
+def test_gltf_maps_with_other_coordinates_are_noted():
+    tiled = {"index": 1, "extensions": {"KHR_texture_transform": {"scale": [10, 10]}}}
+    m = {"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}, "normalTexture": tiled}
+    assert LR._gltf_coords(m) == LR._gltf_place({"index": 0}) != LR._gltf_place(tiled)
+    assert LR._gltf_coords({"normalTexture": tiled}) == LR._gltf_place(tiled)
 
 
 def test_command_brings_the_look_into_the_scene(files, tmp_path, monkeypatch):

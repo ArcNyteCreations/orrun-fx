@@ -640,7 +640,8 @@ class LinOp:
 def loop_subdivide(tris: np.ndarray, nv: int):
     """One step of Loop subdivision of a triangle sheet, as a linear operator: (new triangles, sparse S) with new
     vertices = S @ old vertices (old vertices first, then one per edge). Boundary edges and vertices use the curve
-    rules (1/2, 1/2 and 1/8, 3/4, 1/8), so open sheets keep their rims."""
+    rules (1/2, 1/2 and 1/8, 3/4, 1/8), so open sheets keep their rims. An edge of three or more faces is split in the
+    middle and a rim point without exactly two rim neighbours stays put (the scan importer's rules)."""
     t = np.asarray(tris, np.int64).reshape(-1, 3)
     he = np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]])  # half edges, face f's k-th edge at k*nf + f
     opp = np.concatenate([t[:, 2], t[:, 0], t[:, 1]])  # the corner opposite each half edge
@@ -650,14 +651,14 @@ def loop_subdivide(tris: np.ndarray, nv: int):
     ne = len(edges)
     rows, cols, vals = [], [], []
     # edge points: interior 3/8 a + 3/8 b + 1/8 c + 1/8 d, boundary 1/2 a + 1/2 b
-    bnd_e = cnt == 1
+    bnd_e, straight = cnt == 1, cnt != 2
     for k in range(2):
         rows.append(nv + np.arange(ne))
         cols.append(edges[:, k])
-        vals.append(np.where(bnd_e, 0.5, 0.375))
-    rows.append(nv + inv[~bnd_e[inv]])
-    cols.append(opp[~bnd_e[inv]])
-    vals.append(np.full(int((~bnd_e[inv]).sum()), 0.125))
+        vals.append(np.where(straight, 0.5, 0.375))
+    rows.append(nv + inv[~straight[inv]])
+    cols.append(opp[~straight[inv]])
+    vals.append(np.full(int((~straight[inv]).sum()), 0.125))
     # vertex points: Warren's beta over the ring; boundary vertices 3/4 self + 1/8 each rim neighbour
     nbr = [set() for _ in range(nv)]
     for a, b in edges:
@@ -670,13 +671,13 @@ def loop_subdivide(tris: np.ndarray, nv: int):
         rim_nbr[a].append(b)
         rim_nbr[b].append(a)
     for v in range(nv):
-        if on_rim[v]:
+        if on_rim[v] and len(rim_nbr[v]) == 2:
             rows += [np.array([v])] + [np.array([v])] * len(rim_nbr[v])
             cols += [np.array([v])] + [np.array([u]) for u in rim_nbr[v]]
             vals += [np.array([0.75])] + [np.array([0.125])] * len(rim_nbr[v])
             continue
         n = len(nbr[v])
-        if n == 0:
+        if n == 0 or on_rim[v]:
             rows.append(np.array([v]))
             cols.append(np.array([v]))
             vals.append(np.array([1.0]))

@@ -14,6 +14,8 @@ import json
 import os
 import re
 import shutil
+import zipfile
+import zlib
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -32,8 +34,8 @@ SKIN_FIT_DE = 8.0  # a part whose typical colour is further than this from any s
 SHELL_LEAST = 3e-4  # metres: the shell's layers where skin touches skin (eyelids): more than the baked surface is off there
 NOT_SKIN = re.compile(
     r"eye|cornea|iris|sclera|pupil|teeth|tooth|tongue|gum|mouth|lash|hair|brow|beard|tear|occlu|cloth|shirt|pant|short|"
-    r"brief|underwear|bra\b|bikini|sock|shoe|boot|dress|skirt|glove|jacket|hat\b|glass|jewel|belt|metal|lens", re.I)
-IS_SKIN = re.compile(r"skin|body|head|face|torso|arm|leg|hand|foot|feet|limb|nail|human", re.I)
+    r"brief|underwear|bra\b|bikini|sock|shoe|boot|dress|skirt|glove|jacket|hat\b|glass|jewel|belt|metal|lens|nail", re.I)
+IS_SKIN = re.compile(r"skin|body|head|face|torso|arm|leg|hand|foot|feet|limb|human", re.I)
 
 
 # -- sorting --------------------------------------------------------------------------------------------------------
@@ -135,16 +137,37 @@ def _split(m: _Mesh, normals, look) -> dict[str, list]:
     out: dict[str, list] = {"colour": [], "orm": [], "normal": []}
     for i in np.unique(m.of_tri):
         t = m.tris[m.of_tri == i]
-        used, inv = np.unique(t, return_inverse=True)
         mat = look.materials[i]
-        uv = m.uv[used]
-        if np.ptp(uv, axis=0).min() < 1e-9:  # no coordinates: any will do for a plain colour
-            p = m.points[used]
-            uv = (p[:, [0, 2]] - p[:, [0, 2]].min(0)) / max(float(np.ptp(p, axis=0).max()), 1e-9)
         flat = np.full((4, 4, 3), (128, 128, 255), np.uint8)
-        for k, tex in (("colour", mat.colour), ("orm", mat.orm), ("normal", flat if mat.normal is None else mat.normal)):
+        maps = {"colour": mat.colour, "orm": mat.orm, "normal": flat if mat.normal is None else mat.normal}
+        e = m.uv[t[:, 1:]] - m.uv[t[:, :1]]
+        if np.abs(e[:, 0, 0] * e[:, 1, 1] - e[:, 0, 1] * e[:, 1, 0]).sum() < 1e-9:  # a palette, or no coordinates
+            used, inv, uv, maps = _palette(m, t, maps)
+        else:
+            used, inv = np.unique(t, return_inverse=True)
+            uv = m.uv[used]
+        for k, tex in maps.items():
             out[k].append(Part(m.points[used], inv.reshape(-1, 3), uv, tex, mat.name, normals[used]))
     return out
+
+
+def _palette(m: _Mesh, t, maps: dict) -> tuple:
+    """A part whose triangles each sit on one point of the texture has no area there to bake from: its few colours
+    become cells of a small image, and each triangle covers a piece of its cell. (points used, triangles, uv, maps)."""
+    from ..unified.colour import bilinear
+
+    at, cell = np.unique(np.round(m.uv[t].mean(1), 6), axis=0, return_inverse=True)
+    side = int(np.ceil(np.sqrt(len(at))))
+    if side > 1024:
+        raise ValueError("its texture coordinates have no area")
+    small = {}
+    for k, tex in maps.items():
+        c = np.zeros((side * side, 3), np.uint8)
+        c[: len(at)] = np.round(bilinear(tex, at))
+        small[k] = c.reshape(side, side, 3).repeat(8, 0).repeat(8, 1)
+    corner = np.array([[0.3, 0.3], [0.7, 0.3], [0.3, 0.7]])
+    uv = (np.stack([cell.ravel() % side, cell.ravel() // side], 1)[:, None] + corner[None]).reshape(-1, 2) / side
+    return t.ravel(), np.arange(3 * len(t)), uv, small
 
 
 def _bake_skin(points, tris, look, sel, cell_mm, log):
@@ -210,13 +233,13 @@ def topology(tris) -> str:
 def bake(package: str | Path, points, tris, look, skin_mm: float = SKIN_MM, log=lambda _s: None) -> dict | None:
     """Bakes ``look`` on the rest body (``points`` metres, Z up, facing -Y; ``tris`` in the file's order) into the
     ``look`` folder beside the package's root layer. Returns what the command reports, or None when the file has no
-    colours of its own. The folder appears only when it is complete."""
+    colours of its own (what it names but can't be read is still reported). The folder appears only when it is complete."""
     if len(look.material) != len(tris):
         raise ValueError(f"the file's materials cover {len(look.material):,} triangles, its shape has {len(tris):,}")
     if not SKIN_MM_RANGE[0] <= skin_mm <= SKIN_MM_RANGE[1]:
         raise ValueError(f"skin_mm must be {SKIN_MM_RANGE[0]} to {SKIN_MM_RANGE[1]}")
     if not any(m.mapped for m in look.materials):
-        return None
+        return {"parts": [], "notes": look.notes} if look.notes else None
     points, tris = np.asarray(points, np.float64), np.asarray(tris, np.int64)
     ok = _areas(points, tris) > 0
     kinds, notes = sort_parts(points, tris, look)
@@ -263,6 +286,14 @@ def bake(package: str | Path, points, tris, look, skin_mm: float = SKIN_MM, log=
 
 
 # -- reading back ---------------------------------------------------------------------------------------------------
+def _load(path: Path) -> dict[str, np.ndarray]:
+    try:
+        with np.load(path) as z:
+            return {k: z[k] for k in z.files}
+    except (zipfile.BadZipFile, zlib.error, EOFError) as e:
+        raise ValueError(f"{path}: damaged ({e})") from None
+
+
 class BodyLook:
     """A baked look on disk: ``live`` colours and triangles at once, its stores and shells when a render asks."""
 
@@ -271,14 +302,16 @@ class BodyLook:
         self.doc = json.loads((folder / "look.json").read_text(encoding="utf-8"))
         if self.doc.get("version") != VERSION:
             raise ValueError(f"{folder}: look version {self.doc.get('version')} (this reads {VERSION})")
-        with np.load(folder / "mesh.npz") as z:
-            self.arrays = {k: z[k] for k in z.files}
+        self.arrays = _load(folder / "mesh.npz")
         self.rgb, self.shown, self.rest = (self.arrays[k] for k in ("rgb", "shown", "rest"))
         if len(self.rgb) != len(self.rest) or len(self.rest) != self.doc["points"]:
             raise ValueError(f"{folder}: damaged look")
         self._stores: list | None = None
         self._shells: list | None = None
         self._tris: tuple | None = None
+
+    def __reduce__(self):  # a playing scene's frames cross to the app one by one: only the folder goes along
+        return reopen, (str(self.folder),)
 
     def fits(self, tris) -> bool:
         return topology(tris) == self.doc["topology"]
@@ -303,8 +336,8 @@ class BodyLook:
         kept = self.folder / f"shell{k}.npz"
         depths = None
         try:
-            with np.load(kept) as z:
-                depths = (z["h_in"], z["h_out"])
+            z = _load(kept)
+            depths = (z["h_in"], z["h_out"])
         except (OSError, ValueError, KeyError):
             pass
         sh = shell_map.build(rest, tris, name=part["name"], subdivide=part["steps"], least=SHELL_LEAST, depths=depths)
@@ -336,32 +369,24 @@ class BodyLook:
         return out
 
 
-@lru_cache(maxsize=4)
-def _open(folder: str, stamp: int) -> BodyLook:
+@lru_cache(maxsize=64)  # every textured body of a scene, each frame
+def _open(folder: str, _stamp: int) -> BodyLook:
     return BodyLook(Path(folder))
 
 
-@lru_cache(maxsize=64)
-def _folders(package: str, stamp: int) -> tuple[str, ...]:
-    """The package's own look, then those of its earlier versions, newest first (a re-published body keeps its look)."""
-    here = Path(package).parent
-    m = re.fullmatch(r"(.*_v)(\d+)", here.name)
-    older = [] if m is None else [here.with_name(f"{m[1]}{n:03d}") for n in range(int(m[2]) - 1, 0, -1)]
-    return tuple(str(d / FOLDER) for d in [here, *older] if (d / FOLDER / "look.json").is_file())
+def reopen(folder: str) -> BodyLook | None:
+    """The look in ``folder``, kept open between calls; None when it is gone or damaged (the plain body is drawn)."""
+    try:
+        return _open(folder, (Path(folder) / "look.json").stat().st_mtime_ns)
+    except (OSError, ValueError, KeyError):
+        return None
 
 
 def find(package: str | Path, tris) -> BodyLook | None:
-    """The baked look of a character package whose skin has these triangles, or None. ValueError or OSError when the
-    package has one that can't be read."""
-    if not package:
+    """The baked look of a character package whose skin has these triangles, or None. ValueError, KeyError or OSError
+    when the package has one that can't be read."""
+    folder = Path(package).parent / FOLDER
+    if not package or not (folder / "look.json").is_file():
         return None
-    root = Path(package).parent
-    try:
-        folders = _folders(str(package), root.stat().st_mtime_ns)
-    except OSError:
-        return None
-    for f in folders:
-        got = _open(f, (Path(f) / "look.json").stat().st_mtime_ns)
-        if got.fits(tris):
-            return got
-    return None
+    got = _open(str(folder), (folder / "look.json").stat().st_mtime_ns)
+    return got if got.fits(tris) else None

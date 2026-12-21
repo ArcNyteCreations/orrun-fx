@@ -396,14 +396,16 @@ def _character_look(b: _Builder, name: str, look, points) -> bool:
 
 def _posed_strands(strands, shell) -> None:
     """Hair grown on the rest body moved with the skin: each strand rides the shell tet its root sits in, whole, so a
-    hair longer than the shell is thick stays straight."""
+    hair longer than the shell is thick stays straight. A hair with no skin under it is dropped (the bake closes over
+    open eyes and mouths, which the shell leaves out)."""
     first = np.cumsum(strands.counts) - strands.counts
     tet, _b = shell.locate(strands.points[first], shell.rest_shell)
+    keep = tet >= 0
+    of = np.repeat(keep, strands.counts)
     A, at, _det = shell.maps()
-    tet = np.repeat(tet, strands.counts)
-    k = np.maximum(tet, 0)
-    moved = np.linalg.solve(A[k], (strands.points - at[k])[..., None])[..., 0]
-    strands.points = np.where((tet >= 0)[:, None], moved, strands.points)
+    k = np.repeat(tet, strands.counts)[of]
+    strands.points = np.linalg.solve(A[k], (strands.points[of] - at[k])[..., None])[..., 0]
+    strands.widths, strands.counts, strands.hair = strands.widths[of], strands.counts[keep], strands.hair[keep]
 
 
 def scan_skin_material(sc, name: str = "scan skin") -> int:
@@ -443,8 +445,10 @@ def _scan_hair(b: _Builder, st, matrix, shell=None) -> None:
         strands = Strands.concat(parts)
         if shell is not None:
             _posed_strands(strands, shell)
+        if not len(strands.counts):
+            return
         b.sc.add_strands(strands)
-        b.notes.append(f"scanned skin: {sum(len(p) for p in parts):,} hairs grown where the scan has hair")
+        b.notes.append(f"scanned skin: {len(strands.counts):,} hairs grown where the scan has hair")
 
 
 def _fields(b: _Builder) -> None:

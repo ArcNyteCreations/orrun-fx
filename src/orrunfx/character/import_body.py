@@ -250,6 +250,6 @@ def import_package(path: str | Path, name: str, out_root: Path, up: str = "auto"
             if flip:
                 got.uv = got.uv[:, ::-1]
             report["look"] = body_look.bake(pub.path, p, f, got, skin_mm or body_look.SKIN_MM)
-        except (ValueError, OSError, KeyError, IndexError, MemoryError) as e:
-            report["look"] = {"parts": [], "notes": [f"its textures were not brought in: {e}"]}
+        except Exception as e:  # noqa: BLE001 - the body itself is in; an odd texture must not lose it
+            report["look"] = {"parts": [], "notes": [f"its textures were not brought in: {e or type(e).__name__}"]}
     return str(pub.path), report
