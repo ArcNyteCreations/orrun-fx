@@ -272,7 +272,7 @@ class PaintPanel(GlassFrame):
         new.clicked.connect(lambda: self.mode.pick_layer(None))
         self._row(new, 0)
         for r in rows[:24]:
-            extra = f" · {r['strokes']} strokes" if r["kind"] == "paint" else ""
+            extra = f" · {r['strokes']} stroke{'' if r['strokes'] == 1 else 's'}" if r["kind"] == "paint" else ""
             text = (f"{r['name']} · {'AI ' if r['ai'] else ''}{KIND_WORDS[r['kind']].lower()}"
                     f" · {round(r['opacity'] * 100)}%{extra}{'' if r['enabled'] else ' · hidden'}")
             b = ChipButton(text, "Make this the active layer (strokes go into a paint layer)", checkable=True)

@@ -112,7 +112,7 @@ class PaintMode(DrawMode):
     # -- entering ------------------------------------------------------------------------------------------------
     def enter(self) -> bool:
         n = self.shown()
-        if n is None or self.engine.field(n) is None:
+        if n is None or self.engine.field(self.shape_node(n)) is None:
             self.win.notice("Paint mode paints a field: show a field model, an import or a Character Body first",
                             6000)  # fmt: skip
             return False
@@ -206,6 +206,21 @@ class PaintMode(DrawMode):
         self.win.send_args(command, {"node": self.node, **args})
 
     # -- the view ------------------------------------------------------------------------------------------------
+    def shape_node(self, n: str | None) -> str | None:
+        """The node with ``n``'s shape before any paint. Paint changes no shape, and asking the engine for a painted
+        field cooks its paint right here if it is not cooked (or can't be): on the window's thread, on every mouse
+        move, that is a frozen window."""
+        g = self.engine.scene.graph
+        nodes, seen = g.get("nodes", {}), set()
+        while n in nodes and n not in seen and nodes[n]["type"] == "field_paint":
+            seen.add(n)
+            n = next((lk["from"] for lk in g.get("links", []) if lk["to"] == n and lk.get("in", "field") == "field"),
+                     None)  # fmt: skip
+        return n if n in nodes else None
+
+    def surface(self, pos: QPointF, field_node: str | None) -> np.ndarray | None:
+        return super().surface(pos, self.shape_node(field_node))
+
     def _scale(self) -> float:
         v = self.view
         return 0.5 * max(1, v.height()) / math.tan(0.5 * v.camera.fov)
@@ -435,7 +450,8 @@ class PaintMode(DrawMode):
             word = f"Radius {self.radius_px:.0f} px"
         self.label(p, word, at + QPointF(r * 0.72, r * 0.72))
         if self.mirror and "x" in self.mirror:  # the mirror image's ring, across the field's centre plane
-            f = self.engine.field(self.node) if self.node else None
+            base = self.shape_node(self.node)
+            f = self.engine.field(base) if base else None
             hw = self.surface(at, self.node) if f is not None and self.stroke is None else None
             if f is not None and hw is not None:
                 lo, hi = (np.asarray(b, float) for b in f.bounds())
@@ -454,12 +470,15 @@ class PaintMode(DrawMode):
 
 
 def _srgb_chip(chip) -> QColor | None:
-    """A layer's colour chip (ACEScg value for fills, sRGB for strokes) as a QColor; None for none."""
+    """A layer's colour chip (its albedo, linear ACEScg as layers store it) as the QColor it looks like; None for
+    none."""
     if chip is None:
         return None
+    from splatchar.paint.colors import acescg_to_srgb
+
     try:
         v = [float(x) for x in (chip if isinstance(chip, (list, tuple)) else [chip] * 3)][:3]
     except (TypeError, ValueError):
         return None
-    return QColor.fromRgbF(*[max(0.0, min(1.0, x)) for x in v])
+    return QColor.fromRgbF(*[max(0.0, min(1.0, float(x))) for x in np.ravel(acescg_to_srgb(np.array([v])))])
 

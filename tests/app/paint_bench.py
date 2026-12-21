@@ -36,8 +36,10 @@ app = QApplication.instance() or QApplication([])
 from orrunfx.app.main_window import MainWindow  # noqa: E402
 
 SHOTS = os.environ.get("ORRUNFX_PAINT_SHOTS")
+VIEW = os.environ.get("ORRUNFX_PAINT_VIEW", "rendered")  # GPU shots: the view mode ("lit" to try them on lavapipe)
 SETTLE = float(os.environ.get("ORRUNFX_PAINT_SETTLE", "0"))
 inputs: list[str] = []
+exposed: list[bool] = []  # GPU shots: whether the window was on screen at each
 
 
 def wait(w, t=600):
@@ -61,16 +63,51 @@ def shot(w, name):
         time.sleep(0.05)
     os.makedirs(SHOTS, exist_ok=True)
     # the GPU viewport draws the Stage's glass itself: its own picture has both, a widget grab would miss the shot
+    if GPU:
+        # a window nobody can see (a runner's locked desktop) gets no repaints from Qt, so the glass keeps old
+        # pictures: say so, and take them again
+        win = w.windowHandle()
+        exposed.append(bool(win is not None and win.isExposed()))
+        w.viewport.chrome.mark_all()
     img = w.viewport.render_to_image(chrome=True) if GPU else w.grab().toImage()
     if not img.save(os.path.join(SHOTS, name)):
         raise SystemExit(f"could not save {name}")
 
 
+class CookWatch:
+    """Counts paint cooks started on the window's thread while the mouse moves (there must be none: a cook there
+    freezes the window)."""
+
+    def __init__(self):
+        import threading
+        import traceback
+
+        from orrunfx.paint import node as N
+
+        self.on, self.callers, plain = False, [], N.paint_field
+
+        def watched(*a, **k):
+            if self.on and threading.current_thread() is threading.main_thread():
+                stack = [f"{f.name} {os.path.basename(f.filename)}:{f.lineno}" for f in traceback.extract_stack()]
+                if not any("geo_jobs.py" in f for f in stack):  # tests run the geometry thread's jobs in line
+                    self.callers.append(stack)
+            return plain(*a, **k)
+
+        N.paint_field = watched
+
+
+cooks = CookWatch()
+
+
 def _mouse(vp, kind, p, buttons, mod=Qt.NoModifier):
     btn = Qt.LeftButton if kind != QEvent.MouseMove else Qt.NoButton
     ev = QMouseEvent(kind, p, QPointF(vp.mapToGlobal(p.toPoint())), btn, buttons, mod)
-    QApplication.sendEvent(vp, ev)
-    app.processEvents()
+    cooks.on = True
+    try:
+        QApplication.sendEvent(vp, ev)
+        app.processEvents()
+    finally:
+        cooks.on = False
 
 
 def screen(w, p) -> QPointF:
@@ -100,6 +137,12 @@ def albedo_at(w, pts):
 
 
 def main() -> dict:
+    try:
+        from orrunfx.simkit import device
+
+        device.sim_device()
+    except Exception as e:  # noqa: BLE001 - hosted Windows runners have no Vulkan driver at all
+        raise SystemExit(f"no Vulkan device for the paint kernels: {e}") from None
     w = MainWindow(layout="stage")
     said = []
     plain = w.notice
@@ -112,7 +155,7 @@ def main() -> dict:
     vp = w.viewport
     if GPU:
         vp.set_textures("full", 2048 << 20)
-        vp.set_shading("rendered")
+        w.set_shading(VIEW)
     out: dict = {}
 
     # 1. a crate, shown, then Paint mode from the mode row
@@ -153,6 +196,9 @@ def main() -> dict:
     y = -0.15
     a, b = [-0.12, y, 0.06], [-0.02, y, 0.06]
     drag(w, [a, b], "drag 1")
+    for t in range(4):  # the cursor moves on while the stroke cooks
+        _mouse(vp, QEvent.MouseMove, screen(w, [-0.1 + 0.02 * t, y, 0.0]), Qt.NoButton)
+        vp.repaint()
     wait(w)
     drag(w, [[-0.12, y, -0.05], [-0.04, y, 0.02]], "drag 2")
     wait(w)
@@ -197,7 +243,9 @@ def main() -> dict:
         w.undo()
         wait(w)
     out["back"] = json.dumps(w.engine.scene.graph, sort_keys=True) == start
+    out["cooks_on_the_mouse"] = cooks.callers
     out["inputs"] = inputs
+    out["exposed"] = exposed
     out["notices"] = said
     w.close()
     return out

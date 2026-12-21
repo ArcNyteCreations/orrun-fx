@@ -23,7 +23,7 @@ HERE = Path(__file__).resolve().parent
 def run():
     env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "ORRUNFX_VIEWPORT": "software"}
     p = subprocess.run([sys.executable, str(HERE / "paint_bench.py")], env=env, capture_output=True, text=True,
-                       timeout=1200)  # fmt: skip
+                       timeout=500)  # fmt: skip
     line = next((ln for ln in p.stdout.splitlines() if ln.startswith("PAINT ")), None)
     if line is None and "Vulkan" in p.stderr and "device" in p.stderr.lower():
         pytest.skip("no Vulkan device for the paint kernels")
@@ -56,6 +56,22 @@ def test_folders_and_generators_from_the_box(run):
 def test_tab_leaves_and_undo_walks_back(run):
     assert run["object_after_tab"]
     assert run["steps"] == 6 and run["back"]
+
+
+def test_the_mouse_never_starts_a_paint_cook(run):
+    """The brush cursor and the picking read the shape under the paint: cooking the paint on the window's thread
+    froze the app (for good, on a machine where it can't cook)."""
+    assert run["cooks_on_the_mouse"] == []
+
+
+def test_layer_swatches_look_like_the_paint():
+    """Layers store albedo as linear ACEScg; the box showed those numbers as sRGB, far too dark."""
+    from splatchar.paint.colors import srgb_to_acescg
+
+    from orrunfx.app.paint_mode import _srgb_chip
+
+    c = _srgb_chip([float(v) for v in srgb_to_acescg([[0.85, 0.05, 0.04]])[0]])
+    assert c is not None and [round(v, 2) for v in (c.redF(), c.greenF(), c.blueF())] == [0.85, 0.05, 0.04]
 
 
 def test_the_active_layer_stays_the_same_layer_when_paths_shift():
