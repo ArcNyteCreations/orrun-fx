@@ -19,26 +19,13 @@ from ..scene.scene import Scene
 from .cloth_vbd import ClothSolver
 
 SUBSTEPS = 24
-_SAMPLE = None
 
 
 def _gas_sampler():
     """A Warp kernel that samples a gas field's air velocity at points (the field lives on the gas solver's device)."""
-    global _SAMPLE
-    if _SAMPLE is None:
-        import warp as wp
+    from ..gas.coupling import k_sample_velocity
 
-        from ..gas.grid import GridView
-        from ..gas.grid import velocity as gas_velocity
-
-        @wp.kernel
-        def k_sample(g: GridView, u: wp.array(dtype=float), v: wp.array(dtype=float), w: wp.array(dtype=float),
-                     p: wp.array(dtype=wp.vec3), out: wp.array(dtype=wp.vec3)):
-            i = wp.tid()
-            out[i] = gas_velocity(g, u, v, w, p[i])
-
-        _SAMPLE = k_sample
-    return _SAMPLE
+    return k_sample_velocity
 
 
 _AVAILABLE: tuple[bool, str] | None = None
@@ -269,6 +256,7 @@ class UnifiedClothSolver(ClothSolver):
 
     def reset(self) -> None:
         super().reset()
+        self._air_j = None
         if self.rigid is not None:
             bq = self.state_0.body_q.numpy().reshape(-1, 7)
             bqd = self.state_0.body_qd.numpy().reshape(-1, 6)
@@ -344,6 +332,11 @@ class UnifiedClothSolver(ClothSolver):
             self._update_shapes(dt)
             self.core.step(dt * n, n)
             self._after(dt, n)
+        air_u = getattr(self, "_air_u", None)
+        if air_u is not None and getattr(self, "_gas_src", None) is not None:
+            # the air drag's impulse goes back to the gas reversed, at the points' end positions (air_impulses)
+            j = -(self.core.m.drag[:, None].astype(np.float64) * (air_u - self.core.velocities())) * dt * n
+            self._air_j = j if getattr(self, "_air_j", None) is None or self._air_j.shape != j.shape else self._air_j + j
         if water is not None:  # the drag's impulse, over the call at the end velocity, goes to the water reversed
             v = self.core.velocities().astype(np.float64)
             acc = self.__dict__.setdefault("_water_j", {})
@@ -378,8 +371,26 @@ class UnifiedClothSolver(ClothSolver):
             pts = wp.array(self.core.positions(), dtype=wp.vec3, device=dev)
             out = wp.zeros(self.core.m.n, dtype=wp.vec3, device=dev)
             wp.launch(_gas_sampler(), self.core.m.n, [field.view, field.u, field.v, field.w, pts, out], device=dev)
-            f += self.core.m.drag[:, None] * out.numpy()
+            self._air_u = out.numpy()
+            f += self.core.m.drag[:, None] * self._air_u
+        else:
+            self._air_u = None
         return f
+
+    # -- cloth in moving air (gas, coupling rule "field") ------------------------------------------------------
+    def set_velocity_field(self, source: str, field) -> None:
+        """Feel a gas solver's moving air: drag pulls the cloth along with it, and (gas solvers that take it)
+        the same drag's impulse goes back into the air through ``air_impulses``."""
+        self._gas_field = field
+        self._gas_src = source if field is not None else None
+
+    def air_impulses(self, target: str):
+        """(points, impulses [N s]) this cloth's air drag gave ``target``'s air since the last call; resets."""
+        j = getattr(self, "_air_j", None)
+        if j is None or getattr(self, "_gas_src", None) != target:
+            return None
+        self._air_j = None
+        return self.core.positions(), j
 
     # -- cloth in water (solvers/liquid.py set_surface: a porous sheet) -------------------------------------------
     def set_surface_flow(self, source: str, flow) -> None:

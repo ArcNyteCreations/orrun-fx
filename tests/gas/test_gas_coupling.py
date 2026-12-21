@@ -110,9 +110,11 @@ def test_attach_to_unknown_body_is_refused():
         Simulation(sc)
 
 
-def test_cloth_blows_in_the_gas_wind():
+@pytest.mark.parametrize("unified", [False, True])
+def test_cloth_blows_in_the_gas_wind(unified):
     def run(rule):
         sc = Scene(settings=Settings(device="cpu"))
+        sc.settings.cloth_unified = unified  # VBD for files from before format 18, the unified solver after
         sc.add(GasDomain("air", lo=(-0.6, -0.6, 0.0), hi=(0.6, 0.6, 1.2), voxel_size=0.1, wind=(4.0, 4.0, 0.0)))
         sc.add(Strap("flag", start=(0.0, 0.0, 0.9), end=(0.0, 0.0, 0.6), width=0.1, material="cotton",
                      resolution=0.025))
@@ -120,7 +122,7 @@ def test_cloth_blows_in_the_gas_wind():
         if rule:
             sc.coupling = [{"source": "gas", "target": "cloth", "mode": "field"}]
         sim = Simulation(sc, cloth_backend="auto")
-        assert type(sim.solvers["cloth"]).__name__ == "ClothSolver"
+        assert type(sim.solvers["cloth"]).__name__ == ("UnifiedClothSolver" if unified else "ClothSolver")
         sim.step(10)
         x = sim.solvers["cloth"].state_0.particle_q.numpy()
         return np.abs(x[:, :2]).max()

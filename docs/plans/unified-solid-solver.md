@@ -105,6 +105,12 @@ exact, fixed pieces hold, a weight hangs still on a strap, the ZOZO buckle gates
 12 cm sideways through a fixed buckle stays threaded and lifts the weight; modeled ring hangs through its hole
 15.5 mm below the strap vs 14.5 +- 4). 4090 run 50735226161: drape 0 penetrations / 0 crossings (VBD 90
 crossings), layers 0/0 (VBD 45) at 1.03x VBD's frame time, tunic 0.62x VBD's frame time and 0 crossings (VBD
-75); ZOZO did not load (pythreejs missing: the runner now installs the zozo extra). Open: hardware moved by keys,
-two-way splat into FLIP/gas grids, field parts read on the GPU (VBD's push is reused), A4 (needs the flesh
+75); ZOZO did not load (pythreejs missing: the runner now installs the zozo extra). Water and air both ways:
+in FLIP water the cloth is a porous sheet that follows the water's normal velocity through an implicit drag
+(c = rho_w A dx / h) and its opposite impulse goes into the FLIP faces as a force (`tests/flip/test_cloth_in_water.py`:
+impulse into the water within 10%, a cotton sheet dropped on water lands on it); in gas the air drag's opposite
+impulse is splatted into the gas faces with the sampling weights on both gas engines (`gas/coupling.py`
+PointImpulses, `gas_point_impulse`), the tiles round the cloth kept active (`tests/gas/test_cloth_pushes_air.py`:
+momentum exact to 1e-4, a swinging sheet pushes the air down; old files stay one way). Open: hardware moved by keys,
+field parts read on the GPU (VBD's push is reused), A4 (needs the flesh
 solver), B1 vs ZOZO, the tunic's body-penetration count (229 vs VBD 178: check the checker).

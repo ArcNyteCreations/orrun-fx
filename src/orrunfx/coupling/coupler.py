@@ -127,6 +127,10 @@ class Coupler:
                 field = src.velocity_field()
                 if field is not None:
                     dst.set_velocity_field(r.source, field)
+                if hasattr(dst, "air_impulses") and hasattr(src, "set_air_impulses"):
+                    got = dst.air_impulses(r.source)  # cloth pushing the air back (two-way, lagged one step)
+                    if got is not None:
+                        src.set_air_impulses(r.target, *got)
                 continue
             src, dst = self.solvers[r.source], self.solvers[r.target]
             if _surface_rule(r, src, dst):

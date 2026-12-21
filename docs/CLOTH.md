@@ -41,7 +41,9 @@ world, static and animated colliders and field parts behave the same; a rigid bo
 force that really changed the cloth's momentum (`sd_react`), never the barrier force of a squeezed point. Bodies under
 tight garments (`coupling/body.py`): the flesh solver hands over its skin every substep (`BodySurface`, the shape may
 change), the cloth hands back the force and pressure it put on each skin point (`BodyContact`, capped at 8 kPa), and
-`take_turns(cloth, flesh, frames)` bakes the two together. Tests: `tests/solid` (lavapipe, in `simkit-tests.yml`).
+`take_turns(cloth, flesh, frames)` bakes the two together. Water and air push back too (format 18+): in FLIP water
+the cloth is a porous sheet that follows the water's flow through it and hands the water the opposite impulse, and
+in a gas domain the air drag's opposite impulse goes into the air, so a swinging sheet stirs still air. Tests: `tests/solid` (lavapipe, in `simkit-tests.yml`).
 Plan and gates: [plans/unified-solid-solver.md](plans/unified-solid-solver.md).
 
 Pick one for the whole scene with `set_settings(cloth_backend=...)` over MCP, `Scene.settings.cloth_backend`, or
