@@ -19,6 +19,26 @@ from ..scene.scene import Scene
 from .cloth_vbd import ClothSolver
 
 SUBSTEPS = 24
+_SAMPLE = None
+
+
+def _gas_sampler():
+    """A Warp kernel that samples a gas field's air velocity at points (the field lives on the gas solver's device)."""
+    global _SAMPLE
+    if _SAMPLE is None:
+        import warp as wp
+
+        from ..gas.grid import GridView
+        from ..gas.grid import velocity as gas_velocity
+
+        @wp.kernel
+        def k_sample(g: GridView, u: wp.array(dtype=float), v: wp.array(dtype=float), w: wp.array(dtype=float),
+                     p: wp.array(dtype=wp.vec3), out: wp.array(dtype=wp.vec3)):
+            i = wp.tid()
+            out[i] = gas_velocity(g, u, v, w, p[i])
+
+        _SAMPLE = k_sample
+    return _SAMPLE
 
 
 _AVAILABLE: tuple[bool, str] | None = None
@@ -226,6 +246,17 @@ class UnifiedClothSolver(ClothSolver):
             ids = self._surface_ids.numpy()
             for ff in sf.values():
                 np.add.at(f, ids, ff.numpy().reshape(-1, 3))
+        field = getattr(self, "_gas_field", None)
+        if field is not None and self.air_drag > 0 and self.core.m.n:
+            # moving air (coupling mode "field"): the drag's c v part is implicit in the solve, its c u part comes in
+            # as a force, so the cloth is pulled towards the air's velocity as VBD's face drag pulls it
+            import warp as wp
+
+            dev = field.u.device
+            pts = wp.array(self.core.positions(), dtype=wp.vec3, device=dev)
+            out = wp.zeros(self.core.m.n, dtype=wp.vec3, device=dev)
+            wp.launch(_gas_sampler(), self.core.m.n, [field.view, field.u, field.v, field.w, pts, out], device=dev)
+            f += self.core.m.drag[:, None] * out.numpy()
         self.core.set_external_forces(f)
         self.core.step(dt * n, n)
         for b in self._bodies:
