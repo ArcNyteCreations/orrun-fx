@@ -111,7 +111,7 @@ def validate_scene(scene, known: set | None = None) -> None:
     check_int(s.seed, "seed", 0, MAX_SEED)
     check_device(s.device)
     check_choice(s.cloth_backend, CLOTH_BACKENDS, "cloth backend")
-    for flag in ("repeatable", "sleep"):
+    for flag in ("repeatable", "sleep", "cloth_groups"):
         if not isinstance(getattr(s, flag, False), bool):
             raise ValueError(f"{flag} is true or false")
     if getattr(scene, "render", None) is not None:

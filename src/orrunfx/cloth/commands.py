@@ -491,9 +491,11 @@ class PatternCommands:
             raise _err("a pinch needs two different points")
         frame = self.frame_now()
         if frame:
-            from ..core.simulation import resolve_cloth_backend
+            from .groups import plan
 
-            if resolve_cloth_backend(self.scene) != "zozo":
+            cp = plan(self.scene)
+            grp = cp.group_of(garment)
+            if (grp.backend if grp else cp.backends[0]) != "zozo":
                 raise _err("a pinch during a run is a snap, and snaps are solved on ZOZO only: go to frame 0 to "
                            "pinch with tacks before the run, or switch the cloth backend to zozo")  # fmt: skip
         if frame == 0:

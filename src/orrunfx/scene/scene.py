@@ -39,6 +39,9 @@ class Settings:
     # cloth solver: "zozo" (ZOZO contact solver, the hero backend), "vbd" (Newton VBD, fast, two-way with
     # rigid bodies) or "auto" (ZOZO when it is installed and the scene suits it, else VBD)
     cloth_backend: str = "auto"
+    # cloth solver per contact group (cloth/groups.py): a pin on an item or this scene-wide setting forces a tier,
+    # "auto" picks per group. False in files saved before format 17: the scene-wide setting alone decides, as saved.
+    cloth_groups: bool = True
     # repeatable: bit-identical re-runs (for caches, renders and tests); fast: up to several times quicker
     # on the GPU while working. See core/determinism.py.
     repeatable: bool = False
@@ -315,6 +318,8 @@ class Garment:
     resolution: float = 0.02  # target triangle edge length [m]
     sew_time: float = 0.5  # seconds at the start with frictionless contact so seams can close
     solver: str = "cloth"
+    pin: str = ""  # cloth solver for this item's whole contact group: vbd, zozo or nedo ("": auto, cloth/groups.py)
+    group: str = ""  # contact group name: items sharing one always share a solver ("": found from where they sit)
     # rest size factors reached by the end of sewing (Marvelous Designer's shrinkage): weft across
     # the pattern (u), warp along it (v). A belt cut loose enough to start clear of the layers
     # under it shrinks across to cinch them.
@@ -355,6 +360,8 @@ class Strap:
     across: Vec3 | None = None  # default: horizontal, perpendicular to the strap
     resolution: float = 0.01
     solver: str = "cloth"
+    pin: str = ""  # cloth solver for this item's whole contact group: vbd, zozo or nedo ("": auto, cloth/groups.py)
+    group: str = ""  # contact group name: items sharing one always share a solver ("": found from where they sit)
     path: tuple[Vec3, ...] = ()
     holes: tuple[tuple[float, float], ...] = ()  # (distance from start, size): square holes on the centre line
 
@@ -384,6 +391,8 @@ class Hardware:
     density: float | None = None  # overrides the material's density [kg/m^3]
     velocity: Vec3 = (0.0, 0.0, 0.0)
     solver: str = "cloth"
+    pin: str = ""  # cloth solver for this item's whole contact group: vbd, zozo or nedo ("": auto, cloth/groups.py)
+    group: str = ""  # contact group name: items sharing one always share a solver ("": found from where they sit)
     shape: str = "box"
     bar: float = 0.004  # frame: width of its bars [m]
     slots: int = 1  # frame: 1 (a loop) or 2 (a slide with a centre bar)

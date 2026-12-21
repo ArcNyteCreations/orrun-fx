@@ -836,6 +836,8 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
             _check(V.check_device, values["device"])
         if "repeatable" in values and not isinstance(values["repeatable"], bool):
             raise CommandError("repeatable is true (bit-identical re-runs) or false (fast)")
+        if "cloth_groups" in values and not isinstance(values["cloth_groups"], bool):
+            raise CommandError("cloth_groups is true (a solver per contact group) or false (one solver for the scene)")
         if "cloth_backend" in values and values["cloth_backend"] not in ("auto", "vbd", "zozo", "nedo"):
             raise CommandError(f"cloth_backend must be auto, vbd, zozo or nedo, got {values['cloth_backend']!r}")
         self._checkpoint("change settings")
@@ -1017,7 +1019,15 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
     def get_object(self, name: str) -> dict:
         obj = self._find(name)
         kind = _kind_of(obj)
-        return {"kind": kind, **{k: _listify(v) for k, v in asdict(obj).items()}}
+        out = {"kind": kind, **{k: _listify(v) for k, v in asdict(obj).items()}}
+        if kind in ("garment", "strap", "hardware"):  # the cloth card's line: "Auto -> Hero" and why
+            from ..cloth.groups import plan
+
+            g = plan(self.scene).group_of(name)
+            if g is not None:
+                out["cloth_solver"] = {"label": g.label, "tier": g.tier, "reason": g.reason, "group": g.name,
+                                       "group_items": g.items}
+        return out
 
     @_guarded(mutates=True)
     def set_param(self, name: str, param: str, value: Any) -> dict:
@@ -1043,6 +1053,11 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
             self._invalidate()
             return self.get_object(name)
         _validate_box(kind, candidate)
+        if param == "pin" and kind in ("garment", "strap", "hardware"):
+            from ..cloth.groups import PINS
+
+            if value not in ("", *PINS):
+                raise CommandError(f"pin must be '' (auto), vbd, zozo or nedo, got {value!r}")
         if kind in CLOTH_KINDS:
             if isinstance(obj, Garment | AnimatedBox) and param in ("panels", "seams", "keys"):
                 fresh = (garment_from_dict if isinstance(obj, Garment) else animated_box_from_dict)({"name": name, param: value})
@@ -2401,6 +2416,18 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         return {k: list(n["pos"]) for k, n in self.scene.graph["nodes"].items()}
 
     @_guarded(mutates=False)
+    def cloth_plan(self, preview: bool = False) -> dict:
+        """The cloth solver plan: contact groups (garments, straps and hardware that can touch), the tier each runs
+        on (Preview / Fast / Hero) with the reason, the hand-over order between groups on different solvers, and what
+        a manual pick cannot do. Pin an item with ``set_param(name, "pin", "zozo")``; its whole group follows."""
+        from ..cloth.groups import plan, plan_text
+
+        p = plan(self.scene, None, preview)
+        return {"legacy": p.legacy, "text": plan_text(p), "notes": p.notes, "handover": p.handover,
+                "groups": [{"name": g.name, "items": g.items, "tier": g.tier, "backend": g.backend,
+                            "label": g.label, "reason": g.reason, "pinned": g.pinned} for g in p.groups]}
+
+    @_guarded(mutates=False)
     def describe_scene(self) -> dict:
         from ..scene import fileformat
 
@@ -3192,7 +3219,7 @@ for _name in RIG_COMMANDS:  # Rig mode: each change is one undo step; snapping, 
     setattr(Engine, _name, _guarded(mutates=_name not in RIG_READS)(getattr(Engine, _name)))
 
 COMMANDS = [
-    "api_info", "new_scene", "list_presets", "describe_presets", "set_settings", "set_tank", "create_object", "delete_object",
+    "api_info", "new_scene", "list_presets", "describe_presets", "set_settings", "cloth_plan", "set_tank", "create_object", "delete_object",
     "get_object", "set_param", "translate_object", "get_param", "attach", "drag", "detach", "list_materials", "import_character", "plan_outfit",
     "dress", "set_coupling", "describe_scene", "save_scene",
     "load_scene", "build", "step", "reset", "get_scene_stats", "start_recording", "bake", "export_cache",

@@ -13,7 +13,21 @@ half of phase 2) comes later.
 | `nedo` | Fast previews of soft garments in the app | NeDO (NVIDIA's learned cloth optimizer, `zhojyu/nedo`, Apache-2.0) in VBD's step: 8-15x faster per frame than VBD on a 4090, no layer or self pass-through. Soft sheets only, not repeatable; VBD takes over by itself for the rest (see "NeDO" below). CUDA, its own Python environment (the `nedo` component). |
 | `auto` (default) | | In the app's live view (fast runs, CUDA, NeDO installed) `nedo` when the scene suits it; otherwise, and always for repeatable runs, bakes, gates and tests, `zozo` when it is installed and no simulated rigid body is coupled into the cloth, else `vbd`. |
 
-Pick one with `set_settings(cloth_backend=...)` over MCP, `Scene.settings.cloth_backend`, or
+**One solver per contact group (format 17).** Garments, straps and hardware that can touch (an attachment, the same
+`group` name, or placement bounds within 15 cm) form a *contact group*, and each group runs on one solver. Under `auto`:
+a group that needs two-way coupling (rigid hardware riding on it, or a rigid body, hair, field or gas that can reach
+it) runs on VBD (tier name **Fast**); every other group runs on ZOZO (**Hero**), all of them in ONE ZOZO scene; NeDO
+(**Preview**) takes soft groups in the app's live view. Props and hardware never move into ZOZO by default: rigid
+contact on cloth costs about 100x more per frame there (probe, 4090). Pin an item with `set_param(name, "pin", "zozo")`;
+its whole group follows (two different pins in one group: the first wins and `cloth_plan` says so). The scene-wide
+`cloth_backend` still works: when not `auto` it pins every group. Files older than format 17 keep the scene-wide
+setting exactly (`settings.cloth_groups` false). `cloth_plan()` and `get_object(...)["cloth_solver"]` show
+"Auto -> Hero" with the one-line reason; an unavailable pick says why and offers the nearest option. Groups on different
+solvers that sit near each other are ordered heavier first (`cloth_plan()["handover"]`); a solver that cannot take
+a moving cloth mesh as a collider yet is listed under `stats()["cloth"]["handover"]["not_applied"]`. Code:
+`cloth/groups.py` (plan), `solvers/cloth_groups.py` (several solvers behind the name `cloth`).
+
+Pick one for the whole scene with `set_settings(cloth_backend=...)` over MCP, `Scene.settings.cloth_backend`, or
 `python -m orrunfx.cloth.gate --backend zozo`.
 
 **Orrun FX's own ZOZO build.** Orrun FX ships ZOZO with its own patches (`packaging/zozo/*.patch`), which add
