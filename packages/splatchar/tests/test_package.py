@@ -146,3 +146,11 @@ def test_surfel_normal_follows_bent_skin():
     normals = quat_to_matrix(rot)[:, :, 2]
     # every surfel's normal is the posed skin normal
     np.testing.assert_allclose(np.abs(np.einsum("ni,ni->n", normals, R1[:, :, 2])), 1.0, atol=1e-6)
+
+
+@pytest.mark.parametrize("name", ["日本", "?", "__"])
+def test_a_name_with_no_latin_letters_still_makes_a_package(tmp_path, name):
+    ch = stub_arm()
+    ch.name = name
+    pub = publish(ch, tmp_path, note="test", date="2026-12-11T00:00:00Z")
+    assert pub.path.name == "character.usda" and Usd.Stage.Open(str(pub.path)).GetDefaultPrim()
