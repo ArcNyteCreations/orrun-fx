@@ -143,8 +143,8 @@ def main() -> int:
     from orrunfx.solvers import cloth_zozo
 
     OUT.mkdir(exist_ok=True)
-    want_zozo = "zozo" in os.environ.get("SBS_BACKENDS", "zozo").split(",")
-    if want_zozo and not cloth_zozo.available()[0]:  # the runner has none set up: install our release next to the checkout
+    # installed even for a subset without ZOZO: the runner's Warp and Newton come with it
+    if not cloth_zozo.available()[0]:  # the runner has none set up: install our release next to the checkout
         try:
             import subprocess
             import tomllib
