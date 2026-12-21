@@ -83,12 +83,14 @@ def build_scene(lives, look, colour, camera, width: int, height: int, gas: dict 
 
     sc = Scene()
     sc.camera = scene_camera(camera, width, height)
+    from ...look import Look
+    from ...look.lighting import render_dict
+
+    extra: list[str] = []
+    if isinstance(look, Look):  # the scene's lighting: skies baked, HDRI names made paths (look/lighting.py)
+        look, extra = render_dict(look)
     _, notes = apply_look(sc, look, names=[])
-    w = getattr(look, "world", None)
-    if w is not None and w.kind == "gradient":  # the renderer's worlds are constant for now: the sky's average
-        avg = [(z + 2.0 * h + g) / 4.0 * w.strength for z, h, g in zip(w.zenith, w.horizon, w.ground, strict=True)]
-        sc.environment = tuple(float(c) for c in avg)
-        notes = [n for n in notes if "world" not in n] + ["gradient world: its average as a constant sky"]
+    notes = [*extra, *notes]
     lin = tuple(float(c) ** 2.2 for c in colour)
     sc.materials = [Material(albedo=lin)]  # textured stores: their colour tiles replace it
     sets: dict[int, object] = {}  # one BrickSet a store, shared by its instances

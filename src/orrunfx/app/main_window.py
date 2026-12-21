@@ -107,6 +107,7 @@ from .rig_controls import RigControls
 from .spreadsheet import Spreadsheet
 from .stage.components import StageButton
 from .stage.window import DRAWERS as STAGE_DRAWERS
+from ..core.lighting_commands import LIGHTING_COMMANDS
 from .stage.window import VERBS as STAGE_VERBS
 from .stage.window import StageChrome
 from .theme import TOKENS, apply_app_theme, stylesheet, use_theme
@@ -1214,6 +1215,13 @@ class MainWindow(QMainWindow):
         self.render_dock = self._dock("Render", "render_still", self.render_panel, Qt.RightDockWidgetArea)
         self.tabifyDockWidget(self.outliner_dock, self.render_dock)
         self.render_dock.hide()
+        # lighting: the Light verb's presets, lamps, world and exposure (docs/plans/lighting.md)
+        from .lighting_panel import LightingPanel
+
+        self.lighting_panel = LightingPanel(self)
+        self.lighting_dock = self._dock("Lighting", "radiobut_on", self.lighting_panel, Qt.RightDockWidgetArea)
+        self.tabifyDockWidget(self.outliner_dock, self.lighting_dock)
+        self.lighting_dock.hide()
         self.outliner_dock.raise_()
         # node editor: the scene as a graph, along the bottom (Blender's Geometry Nodes workspace)
         self.setCorner(Qt.BottomRightCorner, Qt.RightDockWidgetArea)
@@ -4532,6 +4540,11 @@ class MainWindow(QMainWindow):
         if name in ("set_render_settings", "undo", "redo", "new_scene", "load_scene") \
                 and getattr(self, "render_panel", None) is not None and self.render_panel.isVisible():
             self.render_panel.reload()
+        if (name in LIGHTING_COMMANDS or name in ("set_render_settings", "undo", "redo", "new_scene", "load_scene")):
+            if getattr(self, "lighting_panel", None) is not None and self.lighting_panel.isVisible():
+                self.lighting_panel.reload()
+            if name in LIGHTING_COMMANDS or name in ("undo", "redo", "new_scene", "load_scene"):
+                self.viewport.update()  # Lit and Rendered follow the scene's lighting
         if origin == "UI" and isinstance(result, dict) and result.get("broken"):  # kept, and the node turned red
             b = result["broken"]
             self.notice(f"Kept. {b.get('node') or 'A node'} does not cook now: {b['error']}", 8000)
@@ -7163,7 +7176,8 @@ class MainWindow(QMainWindow):
     def _stage_dock(self, name: str):
         return {"Find": self.outliner_dock, "Lens": self.params_dock, "Graph": self.node_dock,
                 "Pattern": self.pattern_dock, "Map": self.map_dock, "Spreadsheet": self.spreadsheet_dock,
-                "Curves": self.curves_dock, "Agent": self.agent_dock, "Render": self.render_dock}.get(name)
+                "Curves": self.curves_dock, "Agent": self.agent_dock, "Render": self.render_dock,
+                "Lighting": getattr(self, "lighting_dock", None)}.get(name)
 
     def _enter_stage(self) -> None:
         if self.maximized is not None:

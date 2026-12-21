@@ -320,6 +320,27 @@ class Look:
         suns = [x for x in self.lights if x.kind == "sun"]
         return max(suns, key=lambda x: x.power) if suns else None
 
+    def key_light(self, point=(0.0, 0.0, 1.0)) -> tuple[tuple[float, float, float], RGB] | None:
+        """(direction towards the light, colour x irradiance at ``point``) of the light that puts the most light on
+        ``point``, any kind (Lit's one shadowed key light); None without enabled lights."""
+        best = None
+        for li in self.lights:
+            if not li.enabled:
+                continue
+            e = li.irradiance_at(point)
+            if best is None or e > best[0]:
+                best = (e, li)
+        if best is None or best[0] <= 0.0:
+            return None
+        e, li = best
+        if li.kind == "sun":
+            d = li.towards()
+        else:
+            v = [a - b for a, b in zip(li.position, point, strict=True)]
+            n = math.sqrt(sum(x * x for x in v)) or 1.0
+            d = (v[0] / n, v[1] / n, v[2] / n)
+        return d, tuple(c * e for c in li.effective_color())  # type: ignore[return-value]
+
     def exposure_scale(self) -> float:
         return 2.0**self.exposure
 

@@ -23,7 +23,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import Backdrop, Light, Look, World, _matte, blackbody_rgb
+from . import Backdrop, Light, Look, Material, World, blackbody_rgb
 
 GROUPS = ("Studio", "Real world", "Epic", "Magical")
 TARGET_E = 3.0  # irradiance (W/m^2) that sits at exposure 0: a key of about 2000 lux (1 W/m^2 ~ 683 lux)
@@ -367,8 +367,8 @@ def build(name: str, lo=None, hi=None, eye=None, sky_sun: Callable | None = None
     if p.backdrop is not None:
         h = f.h
         backdrop = Backdrop(width=4.0 * h, height=2.0 * h, distance=0.9 * h, radius=0.45 * h, front=3.0 * h,
-                            yaw=f.yaw(), centre=f.origin, material=_matte("backdrop", p.backdrop, 0.9))
-    floor = _matte("floor", p.floor, 0.8) if p.floor is not None else None
+                            yaw=f.yaw(), centre=f.origin, material=_albedo("backdrop", p.backdrop, 0.9))
+    floor = _albedo("floor", p.floor, 0.8) if p.floor is not None else None
     look = Look(view=p.view, exposure=p.exposure or 0.0, lights=lights, world=world, floor=floor, preset=name,
                 backdrop=backdrop)
     if p.exposure is None:
@@ -473,6 +473,11 @@ def read_hdr(path):
 # -- what a renderer gets --------------------------------------------------------------------------------------------
 _SKY_MAPS: dict = {}
 SKY_MAP_WIDTH = 1024
+
+
+def _albedo(name: str, rgb, rough: float) -> Material:
+    """A matte material whose colour is a linear albedo (0.18 = an 18% grey card, a studio's grey paper)."""
+    return Material(name, base_color=tuple(float(c) for c in rgb), roughness=rough)
 
 
 def render_dict(look: Look) -> tuple[dict, list[str]]:

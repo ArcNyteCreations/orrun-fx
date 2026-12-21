@@ -168,6 +168,7 @@ DEFAULT_BENCHES: dict[str, Bench] = {
     "Animate": Bench("bottom", PIN_DEFAULT["bottom"], [["Timeline"], ["Curves"]], ["Timeline", "Curves"], [0.58]),
     "Layout": Bench("right", 0.26, [["Find", "Lens", "Render"]], ["Find"], []),
     "Render": Bench("right", 0.26, [["Render", "Lens"]], ["Render"], [], ["Timeline"]),
+    "Light": Bench("right", 0.26, [["Lighting", "Lens", "Render"]], ["Lighting"], []),
 }
 
 

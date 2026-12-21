@@ -13,6 +13,7 @@ the same power (the limb-darkened disc averages 0.8 of its centre radiance). Pur
 
 from __future__ import annotations
 
+import functools
 import math
 from dataclasses import dataclass
 
@@ -273,6 +274,7 @@ def sky_map(s: SkySettings, width: int = 1024) -> np.ndarray:
     return radiance(s, d, sky_texture(s), disc=False).reshape(h, width, 3).astype(np.float32)
 
 
+@functools.lru_cache(maxsize=8)
 def sun_light(s: SkySettings) -> dict | None:
     """The sky's sun disc as a sun lamp: {direction (travel), strength (W/m^2 = mean disc radiance x solid angle),
     color (unit luminance-ish, Rec.709), angle (degrees)}; None without a disc or with the sun under the horizon."""

@@ -76,18 +76,40 @@ class FilmPass:
         forced = on is not None and want
         return 2 if want and (forced or not self.software) and w * h <= SUPERSAMPLE_MAX_PX else 1
 
+    def _key(self):
+        """Lit's shadowed key: the brightest lamp at the stage centre, or a physical sky's sun when brighter."""
+        key = self.look.key_light()
+        w = self.look.world
+        if w.kind == "sky":
+            from ...look import lighting as LG
+            from ...look import sky as S
+
+            sun = S.sun_light(LG.sky_settings(w))
+            if sun is not None and (key is None or sun["strength"] > sum(key[1]) / 3.0):
+                d = sun["direction"]
+                key = ((-d[0], -d[1], -d[2]), tuple(c * sun["strength"] for c in sun["color"]))
+        return key
+
     def key_dir(self):
-        key = self.look.key()
-        return key.towards() if key else (0.0, 0.0, 1.0)
+        key = self._key()
+        return key[0] if key else (0.0, 0.0, 1.0)
 
     def key_col(self):
-        key = self.look.key()
-        return key.radiance_scale() if key else (0.0, 0.0, 0.0)
+        key = self._key()
+        return key[1] if key else (0.0, 0.0, 0.0)
 
     def sky(self):
         w = self.look.world
         k = w.strength
-        cols = (w.zenith, w.horizon, w.ground) if w.kind == "gradient" else (w.color, w.color, w.color)
+        if w.kind == "gradient":
+            cols = (w.zenith, w.horizon, w.ground)
+        elif w.kind in ("hdri", "sky"):  # their mean brightness, as a grey sky (Rendered draws the real one)
+            from ...look import lighting as LG
+
+            m = LG.hdri_mean(w.hdri) if w.kind == "hdri" else LG._sky_mean(LG.sky_settings(w)) / max(k, 1e-9)
+            cols = ((m, m, m),) * 3
+        else:
+            cols = (w.color, w.color, w.color)
         return tuple(tuple(k * c for c in col) for col in cols)
 
     # -- targets -----------------------------------------------------------------------------------------------
