@@ -378,6 +378,7 @@ class MpmCore:
                                    f"(~{self.max_blocks * 3 // 1024:,} MB); raise max_blocks on the MPM Domain or "
                                    "use bigger cells. The particles are as they were before this frame.")
             self._alloc_pool(2 * self.cap)
+            self._clear_table()  # the new hash starts empty (fresh memory is not EMPTY keys)
             self.grows += 1
         self.max_speed = key_float(c[C_SPEED])
         self.max_stiff = key_float(c[C_STIFF]) if c[C_STIFF] else 1.0

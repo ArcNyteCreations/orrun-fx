@@ -91,3 +91,23 @@ def test_b1d_the_block_budget_stops_with_an_error_that_names_it():
         core.run(1 / 60)
     assert np.array_equal(core.read("x"), before)
     core.close()
+
+
+def test_a_grown_pool_starts_with_an_empty_hash_and_changes_nothing(monkeypatch):
+    """A call that overflows the pool is redone on a bigger one: the result equals a run that never grew, even when
+    the new buffers' memory holds stale bytes (zeros here, which are not EMPTY keys)."""
+    import orrunfx.mpm.core as core_mod
+
+    dev = _device()
+    x = _pile((0.0, 0.0, 0.0))
+    ref = _core(dev, x.copy())
+    _run(ref)
+    small = _core(dev, x.copy())
+    plain = core_mod.buffer
+    monkeypatch.setattr(core_mod, "buffer", lambda d, n, data=None: plain(d, n, np.zeros(n, np.uint8) if data is None
+                                                                          else data))
+    small._alloc_pool(4)
+    small._clear_table()
+    _run(small)
+    assert small.grows > 0
+    assert np.array_equal(ref.read("x"), small.read("x"))
