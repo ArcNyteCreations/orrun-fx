@@ -153,3 +153,11 @@ def test_wrapper_builds_each_solver_from_its_own_groups_and_routes_names():
     assert w.positions("a").shape == (3, 3) and w.positions().shape == (9, 3)
     assert w.max_stretch("a") == 3.0 and w.max_stretch("c") == 4.0
     assert w.stats()["particles"] == 9 and [g["tier"] for g in w.stats()["groups"]] == ["Fast", "Hero", "Hero"]
+
+
+def test_wrapper_passes_the_couplers_collider_checks():
+    from orrunfx.coupling.interfaces import ColliderConsumer, ForceEmitter
+
+    w = ClothGroups(G.plan(scene(tunic("a", 0.0, pin="vbd"), tunic("c", 5.0, pin="zozo")), available=OK),
+                    {"vbd": Fake("vbd"), "zozo": Fake("zozo")})
+    assert isinstance(w, ColliderConsumer) and isinstance(w, ForceEmitter)

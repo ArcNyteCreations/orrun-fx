@@ -29,7 +29,7 @@ async def run_gate(seconds: float = 5.0, device: str | None = None, resolution: 
     t0 = time.time()
     await _call(server, "new_scene", {"preset": "cloth_gate", "params": {"resolution": resolution, "device": device, "motion": motion}})
     if backend:
-        await _call(server, "set_settings", {"cloth_backend": backend})
+        await _call(server, "set_settings", {"params": {"cloth_backend": backend}})
     frames = int(round(seconds * 24))
     track = []  # per frame: torso x, tunic centroid x, buckle z (right, left), strap tension (right, left)
     stats = None
