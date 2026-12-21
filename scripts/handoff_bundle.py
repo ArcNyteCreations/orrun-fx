@@ -22,7 +22,7 @@ FORBIDDEN = re.compile(r"cmsg_|claude\.ai/artifact|@gmail|femfatal|\.cc4|C:\\Use
 def build_full() -> str:
     parts = [f"# Orrun FX portable handoff bundle, FULL ({dt.date.today().isoformat()})\n",
              "Archive copy. A new session reads ORRUN_FX_HANDOFF.md (the index) first. Order: START_HERE, STATE, ARCHIVE, memory notes.\n"]
-    files = [H / "START_HERE.md", H / "STATE.md", H / "ARCHIVE.md", H / "memory" / "INDEX.md"]
+    files = [H / "START_HERE.md", H / "STATE.md", H / "MOVING_DAY.md", H / "ARCHIVE.md", H / "memory" / "INDEX.md"]
     files += sorted(p for p in (H / "memory").glob("*.md") if p.name != "INDEX.md")
     for p in files:
         parts.append(f"\n\n<!-- {p.relative_to(ROOT).as_posix()} -->\n" + p.read_text(encoding="utf-8").strip() + "\n")

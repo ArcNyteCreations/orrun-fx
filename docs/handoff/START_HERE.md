@@ -74,7 +74,9 @@ Repo/CI (full detail in `CLAUDE.md`, `docs/TESTING.md`, `docs/AGENT_WORKFLOW.md`
 - Don't make the owner reply or paste lines for routine next steps: proceed when it is time; ask only real decisions.
 - Geometry grafting/blending between meshes is paused (owner 2026-12-21: "looks horrible") until a brand-new method exists. No interim look renders of imported bodies: render once, full quality (fine cell, good lighting/HDRI, proper view transform).
 - Characters must look real in the base render; if an ask would lower fidelity (coarser mesh, cheaper method), flag it and explain first. Bones are REAL bone shapes (Z-Anatomy/BodyParts3D), not primitives; same spirit for muscles; bone/fat/muscle layers are for SUBTLE detail only. Body parts follow real published shapes, not just sizes.
-- Licences: paid models are look reference only unless the seller allows derivative use in writing; licensed character assets stay on the owner's PCs (never repo, CI, RunPod, project files).
+- Licences: paid models are look reference only unless the seller allows derivative use in writing; licensed character assets never go in the repo, CI or project files; CC4 renders may use RunPod if pod and storage are wiped after (owner 2026-12-21).
 - Every phase thread writes `docs/plans/<name>.md` before code and ends with a fresh-subagent verify reported in the PR. Max 3 working threads; routine threads on Sonnet, core code and look work on Opus.
+- HOLD (owner 2026-12-21 19:54 UTC): no net new work until the move to the receiving project is done. See [MOVING_DAY.md](MOVING_DAY.md).
+- Routine threads on Claude Sonnet 5.6 (owner OK'd 2026-12-21); core code and look work on Opus.
 - Any work done also updates `docs/handoff/STATE.md` (its row) and the bundle (STATE.md section header).
 - Condensed design notes per subject: [memory/INDEX.md](memory/INDEX.md). Merged-work lessons: [ARCHIVE.md](ARCHIVE.md). Stale-file proposal for the owner: [CLEANUP_PROPOSAL.md](CLEANUP_PROPOSAL.md).

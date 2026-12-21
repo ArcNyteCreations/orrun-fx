@@ -9,3 +9,4 @@ Status: open (PR 595, auto-merge on, 2026-12-21)
 - Gates: plume with 1-tile halo vs 8-tile ref (top 2%, mass 1%, width 5%); resume-at-c == straight run byte-identical; sparse == dense MPM; stray particles leave grid; overflow error names the budget. MoonHome speed vs main: smoke 1.02x, sand 1.03x, gas pad 2 1.03x.
 - GOTCHA: hash not cleared after grow hid on lavapipe (zeroed memory) but hung a 4080 (device lost). GPU timing needs clock settle + one config per process (first sim in a process ran ~9x slow).
 - Next: rig PR 594's `scene_dirty_range` must be wired into `simcache.first_changed_frame` in the "sims work together" PR.
+- 2026-12-21 19:54 UTC: owner holds net new work until the move; "sims work together" and weather are next steps for the receiving project.

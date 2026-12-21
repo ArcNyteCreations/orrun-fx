@@ -16,7 +16,12 @@ The owner moves this work back to a friend's Claude project. Owner answers (2026
 (`ArcNyteCreations/orrun-fx`), and the friend gets access to BOTH GPU runners (Obelisk RTX 4090, MoonHome RTX 4080)
 and "all the other stuff"; they live next to each other. RunPod credit and repo Actions secrets carry over too
 (coordinator, from the owner's "all the other stuff"); RunPod stays deliberate-only. Private items stay out of this handoff: licensed character
-asset files (use is on the owner's PCs only, never repo/CI/RunPod/project files), the friend's scan, tokens.
+asset files (never repo/CI/project files; CC4 renders MAY use RunPod if pod and storage are wiped after, owner
+2026-12-21), the friend's scan, tokens.
+
+**HOLD (owner 2026-12-21 19:54 UTC): no net new work until the move is done**; only finish what is running. "Sims work
+together", weather and Rust ports are next steps for the receiving project, not threads to start here. Checklist:
+[MOVING_DAY.md](MOVING_DAY.md).
 
 ## 2. Work register: merged, open, unfinished (the heart of this file)
 
@@ -35,9 +40,11 @@ Dropped: 375 judge harness (closed), 549 (closed unmerged). Issue 591: node-edit
 
 | PR | Branch | What | State / next |
 |---|---|---|---|
-| 594 | claude/project-thread-76vwyn | Rigging foundation: one skeleton schema (`orrunfx.skeleton`), one animation core (`orrunfx.anim`), scene format 20, `anim_*`/`skel_*` commands | CI green, auto-merge on. Plan `docs/plans/rig-foundation.md` |
-| 595 | claude/project-thread-8l3ssx | Sims: shared sim cache (re-sim from edited frame) + boxless smoke/sand/mud/snow | auto-merge on; gates pass; MoonHome speed 1.02-1.03x vs main. Plan `docs/plans/sims-cache-boxless.md` |
-| 572 | claude/ci-quarantine-nightly-1797751659 | CI: quarantined flaky tests nightly again; coverage floor 77% | open (CI thread's work) |
+| 594 | claude/project-thread-76vwyn | Rigging foundation: one skeleton schema (`orrunfx.skeleton`), one animation core (`orrunfx.anim`), `anim_*`/`skel_*` commands | conflicts with main since 586 merged (586 took scene format 20); thread told 2026-12-21 19:58. Plan `docs/plans/rig-foundation.md` |
+| 595 | claude/project-thread-8l3ssx | Sims: shared sim cache (re-sim from edited frame) + boxless smoke/sand/mud/snow | conflicts with main (`core/nodegraph.py`) since 586; thread told. Gates passed before the conflict; MoonHome speed 1.02-1.03x. Plan `docs/plans/sims-cache-boxless.md` |
+| 572 | claude/ci-quarantine-nightly-1797751659 | CI: quarantined flaky tests nightly again; coverage floor 77% | open, conflicts with main, no thread on it |
+| 597 | claude/project-thread-78r9gn | No silent numpy fallback outside tests (missing compiled core is an error) | open, finishing |
+| 598 | claude/project-thread-f7wxjt | Rust audit (`docs/audit/RUST_AUDIT.md`), docs only | open, finishing; ports wait for the receiving project |
 
 ### Unfinished threads: status, branch/PR, next step
 1. **Rigging foundation (PR 594).** Merging. Next phase gaps: sims cache must call `scene_dirty_range` (goes to
@@ -50,7 +57,7 @@ Dropped: 375 judge harness (closed), 549 (closed unmerged). Issue 591: node-edit
    code-mode completion, ~16 agent days as ONE PR (+3 d for P4). Four owner decisions at the end of the research doc
    (project files `orrun-fx/materials/TEXTURING-RESEARCH.md`) were unanswered. AI texturing: own projection pipeline
    (SDXL depth ControlNet) preferred; TRELLIS.2 texturing has a non-commercial dep; Hunyuan3D excluded. Note: texturing-research, paint-on-bricks.
-3. **Sims cache + boxless (PR 595).** Merging. After it merges the owner approved starting TWO threads in parallel:
+3. **Sims cache + boxless (PR 595).** Merging. When it merges, do NOT start more here. Next steps for the RECEIVING project (owner had approved them, in parallel):
    "Sims: make sims work together" (one PR, ~50-60 agent days: shared grid, Sim Scene, MPM/FLIP/gas coupling, rigid +
    hair off Warp, flesh after 586, liquid L2-L5, flow-map stability, wire `scene_dirty_range`) and "Sims: weather" (one
    PR, ~15 d). Plan `orrun-fx/sims/seamless/PLAN.md` (project files). Note: sims-seamless, sims-cache-boxless.

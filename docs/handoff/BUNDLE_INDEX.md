@@ -32,9 +32,11 @@ modeller, the best renderer, a future-proof huge scene with crash safety.
 - He runs no tests by hand; all gates automated. Plan in agent hours/days. Research best published models first, brief the pick, then build.
 - Tokens: max 3 working threads; no polling queued GPU runs; routine work on Sonnet, core code and look work on Opus; keep briefs lean; run only the tests your change can affect.
 - After every GPU/CI dispatch check once ~5 min later it started on the intended runner and did not fail early; report failures at once.
-- Characters must look real in the BASE render; flag any fidelity-lowering ask. Bones are real bone shapes; bone/fat/muscle layers only for subtle detail. Licensed or private character assets stay on the owner's PCs only (never repo, CI, RunPod, project files); paid models are look reference unless the seller allows derivative use in writing.
+- Characters must look real in the BASE render; flag any fidelity-lowering ask. Bones are real bone shapes; bone/fat/muscle layers only for subtle detail. Licensed or private character assets never go in the repo, CI or project files. CC4 renders MAY run on RunPod if the pod and storage are wiped after (owner 2026-12-21); otherwise they stay on the owner's PCs. Paid models are look reference unless the seller allows derivative use in writing.
 - Process: CI heals itself (don't nurse it); never skip a test to get green; every job needs `timeout-minutes`; don't merge main to catch up; one writer per area; push once per finished step.
 - Any work done also updates `docs/handoff/STATE.md` (your row) and the bundle: `python scripts/handoff_bundle.py`.
+
+**HOLD (owner 2026-12-21 19:54 UTC): no net new work until the move is done.** Only finish what is already running. Moving-day checklist: `docs/handoff/MOVING_DAY.md`.
 
 ## Priority order (owner 2026-12-19, current)
 1 complete body (imported base + our rig/skin); 2 app UI works and is clean; 3 modeling soft + hard surface crisp; 4 "Map has to work"
@@ -43,15 +45,16 @@ modeller, the best renderer, a future-proof huge scene with crash safety.
 ## Open work now (details in STATE.md section 2)
 | Work | State | Next |
 |---|---|---|
-| PR 594 rigging foundation (skeleton schema, anim core, scene format 20) | auto-merge on | next phase: sim/motion-blur use of velocity, joint channels in Curves, skel commands; BVH Y-axis bug unfixed |
-| PR 595 sim cache + boxless sims | auto-merge on | then start 2 threads: "make sims work together" (one PR, ~50-60 d) and "weather" (one PR, ~15 d) |
+| PR 594 rigging foundation (skeleton schema, anim core) | open, conflicts with main after PR 586 (scene format 20 taken); its thread is told | next steps: sim/motion-blur use of velocity, joint channels in Curves, skel commands; BVH Y-axis bug unfixed |
+| PR 595 sim cache + boxless sims | open, conflicts with main; its thread is told | next steps FOR THE RECEIVING PROJECT: "make sims work together" (one PR, ~50-60 d), "weather" (one PR, ~15 d) |
 | PR 586 unified cloth solver | MERGED 2026-12-21 | follow-ups: free buckles on the cloth gate, nightly ZOZO compare, GPU clocks, warm-start training |
 | Texturing build (Substance-style painter for fields) | started, no PR | one PR, ~16 agent days; 4 owner decisions unanswered |
 | Import-base (characters) | PR 585 merged | owner judges pore A/B under portrait light; phase 2 = joint placement + weights from the imported body; breast tissue spec not built |
+| PR 597 native core required outside tests, PR 598 Rust audit (`docs/audit/RUST_AUDIT.md`) | open | finishing; Rust ports are next steps for the receiving project |
 | Holds / later | | cloth as field (HOLD), modeling follow-ups, snow temperature (MPM has no temperature field), voice conversion, neural field, asset browser, splatchar retirement (own phase) |
 
 ## Infrastructure
 - Runners: Obelisk (RTX 4090, label `local-gpu`) and MoonHome (RTX 4080, label `moonhome`, `target=moonhome`). ALWAYS pin the GPU target (slang-render `cmd=` needs `target=obelisk` AND `gpu=4090`); unpinned runs can land on RunPod.
-- RunPod: small credit; deliberate use only; terminate pods when done. The receiving project gets both runners, the RunPod credit and the Actions secrets.
+- RunPod: about $8 credit (2026-12-21); deliberate use only; terminate pods when done. The receiving project gets both runners, the RunPod credit and the Actions secrets.
 - CI: merge queue on `main` (squash). PR bodies start with the attribution lines the project requires. PR mechanics and gotchas: `memory/pr-shepherd.md`.
 - Tests: `pytest -q` (`docs/TESTING.md`); components `pytest tests/components`. The owner's shared folder `orrun-fx/` (judge rounds, reference photos, research docs) is not in the repo; ask him to copy it over.
