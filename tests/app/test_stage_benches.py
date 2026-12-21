@@ -200,17 +200,25 @@ def test_short_windows_fold_the_verb_words_to_icons(win, app):
     assert st.compact
     view_arm_top = st.view_l.geometry().bottom() - T.TOKENS["l.arm"]
     assert st.main_l.geometry().bottom() < view_arm_top  # the verb leg ends above the view L's arm
-    w.resize(1920, 800)  # a little more room: only the folded group buttons turn to icons
-    _settle(app)
-    assert not st.compact and st.groups_short
-    open_verbs = [b for b in st.verb_buttons.values() if b.isVisible()]
-    assert open_verbs and all(b.vertical and b.text() for b in open_verbs)
-    folded = [b for b in st.group_buttons.values() if b.isVisible()]
-    assert folded and all(not b.text() and not b.icon().isNull() for b in folded)
-    assert st.main_l.geometry().bottom() < st.view_l.geometry().bottom() - T.TOKENS["l.arm"]
+    # from tall to short, whatever the font: words, then the folded groups as icons, then all icons, never the
+    # other way round, and the verb leg always ends above the view L's arm
+    seen = []
+    for h in range(1080, 600, -20):
+        w.resize(1920, h)
+        _settle(app, 3)
+        state = "icons" if st.compact else "short" if st.groups_short else "words"
+        if not seen or seen[-1] != state:
+            seen.append(state)
+        assert st.main_l.geometry().bottom() < st.view_l.geometry().bottom() - T.TOKENS["l.arm"], h
+        if state == "short":
+            open_verbs = [b for b in st.verb_buttons.values() if b.isVisible()]
+            assert open_verbs and all(b.vertical and b.text() for b in open_verbs)
+            folded = [b for b in st.group_buttons.values() if b.isVisible()]
+            assert folded and all(not b.text() and not b.icon().isNull() for b in folded)
+    assert seen in (["words", "short", "icons"], ["short", "icons"]), seen
     w.resize(1920, 1080)
     _settle(app)
-    assert not st.compact and not st.groups_short
+    assert not st.compact
 
 
 def test_small_windows_never_pin(win, app):
