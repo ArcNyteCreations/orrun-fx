@@ -60,8 +60,11 @@ print("BENCH " + json.dumps(out))
 
 def _bench(src: Path, pads: list[int]) -> dict:
     env = {**os.environ, "PYTHONPATH": str(src)}
-    p = subprocess.run([sys.executable, "-c", BENCH, str(src), json.dumps(pads)], env=env, check=True,
+    p = subprocess.run([sys.executable, "-c", BENCH, str(src), json.dumps(pads)], env=env,
                        capture_output=True, text=True)
+    if p.returncode:
+        print(p.stdout[-4000:], p.stderr[-8000:], sep="\n")
+        raise SystemExit(f"bench failed in {src} (exit {p.returncode})")
     line = [x for x in p.stdout.splitlines() if x.startswith("BENCH ")][-1]
     return json.loads(line[6:])
 
