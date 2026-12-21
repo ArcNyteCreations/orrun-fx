@@ -10,3 +10,4 @@ Status: open (PR 595, auto-merge on, 2026-12-21)
 - GOTCHA: hash not cleared after grow hid on lavapipe (zeroed memory) but hung a 4080 (device lost). GPU timing needs clock settle + one config per process (first sim in a process ran ~9x slow).
 - Next: rig PR 594's `scene_dirty_range` must be wired into `simcache.first_changed_frame` in the "sims work together" PR.
 - 2026-12-21 19:54 UTC: owner holds net new work until the move; "sims work together" and weather are next steps for the receiving project.
+- 2026-12-21 20:24 UTC: move called off, hold lifted; start "sims work together" and weather here once PR 595 merges.

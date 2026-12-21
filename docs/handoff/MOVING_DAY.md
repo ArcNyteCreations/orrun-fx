@@ -1,8 +1,10 @@
-# Moving day: hand Orrun FX to the friend's project (2026-12-21)
+# Moving day: hand Orrun FX to the friend's project (NOT SCHEDULED)
+
+> The owner called off the move for now (2026-12-21 20:24 UTC). Keep this checklist for later and refresh the facts
+> (open PRs, the folder copy) before using it.
 
 ## Order of work
-1. Let running work finish and merge: PRs 594, 595, 597, 598 and the texturing build's PR. No net new work (owner
-   2026-12-21 19:54 UTC).
+1. Let running work finish and merge: PRs 594, 595, 597, 598 and the texturing build's PR. Hold net new work while moving.
 2. The handoff thread adds their final rows to STATE.md and BUNDLE_INDEX.md and rebuilds the bundle. If the Rust or texturing
    threads added shared files after the folder copy, the copy is refreshed once.
 3. Owner OKs merging PR 596, last, so a fresh clone of `main` has these docs.
