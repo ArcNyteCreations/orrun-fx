@@ -20,3 +20,4 @@ mutants/
 native/orrunfx-core/target/
 dist-native/
 experimental/orrun-render/slang-out/
+/slang-out/
