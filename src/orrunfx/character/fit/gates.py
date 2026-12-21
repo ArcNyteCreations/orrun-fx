@@ -61,7 +61,7 @@ def nist_skin(people: int | None = None) -> GateResult:
     """Fit each NIST forearm's melanin, eumelanin and blood with the shipped skin model (scatter and epidermis held
     at their defaults, as in the fit that set ``EPIDERMIS_MUSP`` and ``DERMIS_SCATTER``, so a wrong constant shows
     here); CIEDE2000 of the fitted colour against the measured one, and the spectral rms."""
-    from splatchar.family import skin_optics as so
+    from orrunfx.character import skin_optics as so
 
     nm, refl = nist_spectra()
     wl = so.wavelengths()
@@ -184,7 +184,7 @@ def hand_colour() -> GateResult:
     look = dict(REGION_LOOK)
     problems = []
     fore = {g: C.forearm_skin(d["inner_arm"], surface=C.SURFACE_REFLECTION) for g, d in C.XIAO_2017.items()}
-    from splatchar.family.skin_optics import delta_e as de00
+    from orrunfx.character.skin_optics import delta_e as de00
 
     shipped_de, shipped_z = [], []
     for g, d in C.XIAO_2017.items():
@@ -205,7 +205,7 @@ def hand_colour() -> GateResult:
     palm = {}
     for k in C.JSCC_1981:
         d = C.JSCC_1981[k]
-        from splatchar.family.skin_optics import Skin
+        from orrunfx.character.skin_optics import Skin
 
         f = Skin().as_array()
         p = C.luv(C.skin_lab(C.palm(f, look, SUN)[None])[0]) - C.luv(C.skin_lab(f[None])[0])

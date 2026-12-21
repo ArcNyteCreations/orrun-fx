@@ -40,7 +40,7 @@ def sheet():
 
 def skin_values():
     """(TEX, TEX, 6) known skin values, a lip patch (thin epidermis, lots of blood), a hair patch mask."""
-    from splatchar.family import skin_optics as SO
+    from orrunfx.character import skin_optics as SO
 
     v = np.linspace(0, 1, TEX)
     U, V = np.meshgrid(v, v)
@@ -278,3 +278,68 @@ def test_render_scene_uses_the_skin_walk_and_grows_hair(scan_obj):
     st.hair_cov = (p, np.full(400, 0.5), 2e-8)
     O._scan_hair(b, st, np.eye(3, 4))
     assert b.sc.strands and len(b.sc.strands[0]) > 0
+
+
+# -- several parts, our own detail recipe, the normal map switch (import-base phase) ----------------------------------
+def test_pick_parts_by_name():
+    names = ["Std_Skin_Head", "Std_Skin_Body", "Std_Eye_R", "Std_Upper_Teeth"]
+    assert SS.pick_parts(names, "first") == [0]
+    assert SS.pick_parts(names, "all") == [0, 1, 2, 3]
+    assert SS.pick_parts(names, ["skin"]) == [0, 1]
+    with pytest.raises(ValueError, match="no part name"):
+        SS.pick_parts(names, ["hair"])
+
+
+def test_recipe_values_by_region():
+    """A 1.7 m body: follicles of the face on the head, the upper trunk's on the chest, the default on the legs; no
+    follicles on lips (thin epidermis); the face's finer relief cells on the head."""
+    from orrunfx.character import recipe_maps as RM
+
+    lo, hi = np.array([0.0, 0.0, 0.0]), np.array([0.5, 0.3, 1.7])
+    pts = np.array([[0.2, 0.1, 1.65], [0.2, 0.1, 1.3], [0.2, 0.1, 0.5], [0.2, 0.1, 1.6]])
+    fit = np.tile([0.1, 0.5, 0.2, 0.7, 0.08, 1.0], (4, 1))
+    fit[3, 4] = 0.012  # a lip sample
+    v = SS.import_recipe_values(pts, fit, lo, hi, face=True)
+    assert tuple(v["pores"][0]) == RM.FOLLICLES["face"]
+    assert tuple(v["pores"][1]) == RM.FOLLICLES["upper_trunk"]
+    assert tuple(v["pores"][2]) == RM.FOLLICLES["default"]
+    assert v["pores"][3, 0] == 0.0
+    assert v["relief"][0, 1] == RM.RELIEF_LOOK["cell.face"] and v["relief"][2, 1] == RM.RELIEF_LOOK["cell"]
+    older = SS.import_recipe_values(pts, fit, lo, hi, face=True, age=80.0)
+    assert (older["pores"][:3, 1] > v["pores"][:3, 1]).all() and (older["relief"][:, 0] >= v["relief"][:, 0]).all()
+
+
+def test_two_parts_recipe_and_flat_normals():
+    """The sheet split in two parts (two materials, as a character's head and body maps) imports as one store
+    covering both; ``recipe`` adds pore and relief tiles with the head's values; ``normal_map=False`` ignores a
+    tilted normal map."""
+    S, _lip, hair = skin_values()
+    tex = colour_map(S, hair)
+    P, T, UV = sheet()
+    left = P[T].mean(1)[:, 0] < 0
+    tilted = np.full((8, 8, 3), (200, 128, 200), np.uint8)
+    flat = np.full((4, 4, 3), (128, 128, 255), np.uint8)
+
+    def part(sel, name, nrm):
+        return C.Part(P, T[sel], UV, nrm, name)
+
+    maps = {"colour": [C.Part(P, T[left], UV, tex, "Skin_Head"), C.Part(P, T[~left], UV, tex, "Skin_Body"),
+                       C.Part(P, T[:4], UV, tex, "Eye")],
+            "orm": [part(left, "a", flat), part(~left, "b", flat), part(np.arange(4), "c", flat)],
+            "normal": [part(left, "a", tilted), part(~left, "b", tilted), part(np.arange(4), "c", tilted)]}
+    quiet = lambda _s: None  # noqa: E731
+    one = SS.import_scan(maps, cell_mm=0.5, face=False, flip="off", log=quiet)
+    both = SS.import_scan(maps, cell_mm=0.5, face=True, flip="off", log=quiet, parts=["skin"], recipe=True)
+    plain = SS.import_scan(maps, cell_mm=0.5, face=False, flip="off", log=quiet, parts=["skin"], normal_map=False)
+    assert both.scan_info["parts"] == ["Skin_Head", "Skin_Body"]
+    assert len(both.tile_texels("colour")[0]) > 1.5 * len(one.tile_texels("colour")[0])
+    pores = both.tile_channels["pores"].physical(both.tile_texels("pores")[2]).reshape(-1, 2)
+    from orrunfx.character import recipe_maps as RM
+
+    assert np.median(pores[:, 0]) == pytest.approx(RM.FOLLICLES["face"][0], rel=0.05)  # a head scan: all face
+    assert "pores" not in plain.tile_channels
+    flat_maps = {**maps, "normal": [part(left, "a", flat), part(~left, "b", flat), part(np.arange(4), "c", flat)]}
+    ref = SS.import_scan(flat_maps, cell_mm=0.5, face=False, flip="off", log=quiet, parts=["skin"])
+    nrm = lambda st: st.tile_texels("normal")[2].astype(np.float64)  # noqa: E731
+    assert np.abs(nrm(plain) - nrm(ref)).mean() < 1.0  # the mesh's own normal, as a flat map gives
+    assert np.abs(nrm(both) - nrm(ref)).mean() > 10.0  # the tilted map is in

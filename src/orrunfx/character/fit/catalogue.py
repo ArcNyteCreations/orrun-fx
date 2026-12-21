@@ -22,7 +22,7 @@ from typing import Any
 
 STATUSES = ("fitted", "measured", "literature", "judged", "unfitted")
 MODULES = ("orrunfx.character.stores", "orrunfx.character.recipe_maps", "orrunfx.character.regions",
-           "orrunfx.character.skin_maps", "splatchar.family.skin_optics", "orrunfx.character.grown_hand",
+           "orrunfx.character.skin_maps", "orrunfx.character.skin_optics", "orrunfx.character.grown_hand",
            "orrunfx.character.posing")
 
 
@@ -57,7 +57,7 @@ def _c(where, status, source, plan="-", note=""):
     return Constant(where, status, source, plan, note)
 
 
-SO = "splatchar.family.skin_optics"
+SO = "orrunfx.character.skin_optics"
 ST = "orrunfx.character.stores"
 RM = "orrunfx.character.recipe_maps"
 SM = "orrunfx.character.skin_maps"

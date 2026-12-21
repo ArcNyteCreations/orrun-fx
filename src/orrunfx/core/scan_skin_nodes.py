@@ -44,11 +44,13 @@ def scan_files(path: Path) -> list[Path]:
     return list(dict.fromkeys(files))
 
 
-def content_key(path: Path, scale: float, detail: float, face: bool, flip: str) -> str:
+def content_key(path: Path, scale: float, detail: float, face: bool, flip: str, parts: str = "first",
+                normal_map: bool = True, recipe: bool = False) -> str:
     from ..character import scan_skin as SS
     from . import import_nodes as IN
 
-    h = hashlib.sha256(f"v{VERSION}-{SS.code_hash()}-s{scale!r}-d{detail!r}-f{face}-{flip}".encode())
+    extra = "" if (parts, normal_map, recipe) == ("first", True, False) else f"-p{parts}-n{normal_map}-r{recipe}"
+    h = hashlib.sha256(f"v{VERSION}-{SS.code_hash()}-s{scale!r}-d{detail!r}-f{face}-{flip}{extra}".encode())
     total = 0
     for p in scan_files(path):
         total += p.stat().st_size
@@ -60,9 +62,19 @@ def content_key(path: Path, scale: float, detail: float, face: bool, flip: str) 
     return "scan-" + h.hexdigest()[:30]
 
 
+def parts_arg(parts: str):
+    """The node's Parts text as ``scan_skin.import_scan`` takes it: "first", "all", or comma-separated name pieces."""
+    t = str(parts or "first").strip()
+    if t.lower() in ("first", "all"):
+        return t.lower()
+    return [w.strip() for w in t.split(",") if w.strip()] or "first"
+
+
 def import_scan_store(path: str | Path, scale: float = 1.0, detail: float = 0.2, face: bool = True,
-                      flip: str = "auto", log=lambda _s: None):
-    """The scan's skin store (opened from the import cache, else fitted now). Returns (store, key)."""
+                      flip: str = "auto", log=lambda _s: None, parts: str = "first", normal_map: bool = True,
+                      recipe: bool = False):
+    """The scan's skin store (opened from the import cache, else fitted now). Returns (store, key). ``parts``,
+    ``normal_map`` and ``recipe`` as in ``scan_skin.import_scan`` (``parts`` as the node's text)."""
     from ..character import scan_skin as SS
     from . import import_nodes as IN
     from . import progress
@@ -72,7 +84,8 @@ def import_scan_store(path: str | Path, scale: float = 1.0, detail: float = 0.2,
         raise ValueError(f"{path.name}: Scan Skin Import reads .obj, .gltf and .glb files")
     if not (0 < float(scale) < 1e6) or not (0.05 <= float(detail) <= 2.0):
         raise ValueError("scale must be above 0 and the cell from 0.05 to 2 mm")
-    key = content_key(path, float(scale), float(detail), bool(face), flip)
+    key = content_key(path, float(scale), float(detail), bool(face), flip, str(parts or "first").strip(),
+                      bool(normal_map), bool(recipe))
     st = IN._STORES.get(key)
     if st is not None:
         return st, key
@@ -87,7 +100,8 @@ def import_scan_store(path: str | Path, scale: float = 1.0, detail: float = 0.2,
             progress.report(0, 3, f"reading {path.name}")
             maps = SS.load_scan(path)
             progress.report(1, 3, f"fitting skin to {path.name}")
-            st = SS.import_scan(maps, cell_mm=float(detail), face=bool(face), flip=flip, scale=float(scale), log=log)
+            st = SS.import_scan(maps, cell_mm=float(detail), face=bool(face), flip=flip, scale=float(scale), log=log,
+                                parts=parts_arg(parts), normal_map=bool(normal_map), recipe=bool(recipe))
             st.name = path.stem
             progress.report(2, 3, "saving the import")
             tmp = folder.with_name(folder.name + f".part{os.getpid()}")
@@ -114,8 +128,16 @@ def import_scan_store(path: str | Path, scale: float = 1.0, detail: float = 0.2,
               "face": ParamSpec("Face", "", 0, 1, 0, 1, 1, 0, integer=True,
                                 help="1: a head (oily T-zone gets a lower roughness); 0: any other skin"),
               "flip_v": ParamSpec("Flip V", "", 0, 2, 0, 2, 1, 0, integer=True,
-                                  help="0: decide from the scan's UV seams, 1: keep V, 2: mirror V")},
-      defaults={"path": "", "scale": 1.0, "cell": 0.2, "face": 1, "flip_v": 0},
+                                  help="0: decide from the scan's UV seams, 1: keep V, 2: mirror V"),
+              "parts": ParamSpec("Parts", text=True, max_len=256,
+                                 help="Which meshes of the file: first, all, or name pieces separated by commas "
+                                      "(skin keeps a character's skin and drops eyes and teeth)"),
+              "normal_map": ParamSpec("Normal map", "", 0, 1, 0, 1, 1, 0, integer=True,
+                                      help="1: bake the file's normal map; 0: the mesh's own smooth surface"),
+              "recipe": ParamSpec("Our detail", "", 0, 1, 0, 1, 1, 0, integer=True,
+                                  help="1: add our own pores and fine skin furrows (as grown skin has) by region")},
+      defaults={"path": "", "scale": 1.0, "cell": 0.2, "face": 1, "flip_v": 0, "parts": "first", "normal_map": 1,
+                "recipe": 0},
       summary="A scan's colour map as editable skin (melanin, blood, hair, roughness)")  # fmt: skip
 def _scan_skin_import(ctx, inputs, p):
     """A scan in as a field with biophysical skin tiles: its colour map is fitted to the layered skin model, so
@@ -128,7 +150,8 @@ def _scan_skin_import(ctx, inputs, p):
     flip = ("auto", "off", "on")[int(p["flip_v"])]
     try:
         st, key = import_scan_store(Path(path).expanduser(), float(p["scale"]), float(p["cell"]), bool(p["face"]),
-                                    flip)
+                                    flip, parts=str(p.get("parts", "first")), normal_map=bool(p.get("normal_map", 1)),
+                                    recipe=bool(p.get("recipe", 0)))
     except (OSError, ValueError, KeyError, IndexError) as e:
         raise GraphError(f"node {ctx.node_id!r}: {e}") from None
     shape = StoreShape(st, key, load_meshes(st.folder) if st.folder is not None else None).register()

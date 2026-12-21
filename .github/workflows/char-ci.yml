@@ -44,6 +44,9 @@ jobs:
           ruff check .
           ruff format --check .
       - name: Test
+        # the layered skin model moved to orrunfx.character.skin_optics (numpy only); splatchar's alias imports it
+        env:
+          PYTHONPATH: ${{ github.workspace }}/src
         run: pytest -q
       - name: Stub character round trip
         run: |

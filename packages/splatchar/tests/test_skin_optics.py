@@ -11,9 +11,9 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from orrunfx.character import skin_optics as so
 
 from splatchar.family import Family
-from splatchar.family import skin_optics as so
 from splatchar.family.tree import FORMAT
 
 DATA = Path(__file__).parent / "data"
@@ -60,7 +60,7 @@ def _slab_monte_carlo(p: so.Skin, nm: float, n: int = 40000, seed: int = 1) -> f
 
 @pytest.mark.skipif(not RENDER_DATA.is_dir(), reason="renderer data not in this checkout")
 def test_tables_are_the_renderers():
-    raw = resources.files("splatchar").joinpath("data/skin_optics.npz").read_bytes()
+    raw = resources.files("orrunfx.character").joinpath("data/skin_optics.npz").read_bytes()
     with (
         np.load(BytesIO(raw)) as ours,
         np.load(RENDER_DATA / "cie.npz") as cie,
@@ -87,7 +87,7 @@ def test_tables_match_the_layered_walk(skin):
 
 
 def test_epidermis_tables_are_the_renderers():
-    raw = resources.files("splatchar").joinpath("data/skin_epidermis.npz").read_bytes()
+    raw = resources.files("orrunfx.character").joinpath("data/skin_epidermis.npz").read_bytes()
     if not (RENDER_DATA / "skin_epidermis.npz").is_file():
         pytest.skip("renderer data not in this checkout")
     with np.load(BytesIO(raw)) as ours, np.load(RENDER_DATA / "skin_epidermis.npz") as theirs:
