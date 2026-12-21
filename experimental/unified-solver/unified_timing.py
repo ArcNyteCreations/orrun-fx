@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Timing re-check for the unified backend alone (slang-render cmd=): side-by-side cases at several sync counts per
-frame, with the GPU time of the solver's submits and the GPU's SM clock over the run (nvidia-smi)."""
+"""Timing re-check for the unified backend alone (slang-render cmd=): side-by-side cases, with the GPU time of the solver's submits and the GPU's SM clock over the run (nvidia-smi)."""
 
 from __future__ import annotations
 
@@ -61,19 +60,14 @@ import threading  # noqa: E402
 _stop, _clk = threading.Event(), []
 threading.Thread(target=clocks, args=(_stop, _clk), daemon=True).start()
 core.SolidCore.step = timed
-from orrunfx.solvers import cloth_unified  # noqa: E402
-
 t0 = time.perf_counter()
 rc = 0
-for syncs in [int(v) for v in os.environ.get("UT_SYNCS", "24,8,4").split(",")]:
-    cloth_unified.SYNC_STEPS = syncs  # sync points per frame for a lone unified cloth (24 = every substep)
-    for case in os.environ["SBS_CASES"].split(","):
-        spent.update(core=0.0, gpu=0.0, calls=0)
-        r = side_by_side.run(case, "unified")
-        r.pop("x"), r.pop("snaps")
-        print(f"syncs {syncs} {case}: {r['ms_per_frame']} ms/frame, penetrations {r['penetrations']}, crossings "
-              f"{r['crossings']}, GPU {spent['gpu']:.1f} s of core {spent['core']:.1f} s over {spent['calls']} submits",
-              flush=True)
+for case in os.environ["SBS_CASES"].split(","):
+    spent.update(core=0.0, gpu=0.0, calls=0)
+    r = side_by_side.run(case, "unified")
+    r.pop("x"), r.pop("snaps")
+    print(f"{case}: {r['ms_per_frame']} ms/frame, penetrations {r['penetrations']}, crossings {r['crossings']}, "
+          f"GPU {spent['gpu']:.1f} s of core {spent['core']:.1f} s over {spent['calls']} submits", flush=True)
 print(f"whole run {time.perf_counter() - t0:.1f} s", flush=True)
 _stop.set()
 if _clk:
