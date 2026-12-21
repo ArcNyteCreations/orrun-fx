@@ -10,6 +10,8 @@ the surface. Level picks a coarser level of detail of the same store (each level
 
 from __future__ import annotations
 
+import json
+
 import numpy as np
 
 from ..fields.model import FieldError
@@ -129,9 +131,12 @@ LAYOUTS = ("auto", "regular", "fine")
                                           "keep their count); 0: every quad the same size"),
               "crease_angle": ParamSpec("Crease angle", "°", 5.0, 90.0, 10.0, 60.0, 1.0, 1,
                                         help="Faces meeting at more than this make a sharp edge the quads follow"),
-              "uvs": ParamSpec("UVs", toggle=True, help="Unwrap: seams on sharp edges and shape boundaries")},
+              "uvs": ParamSpec("UVs", toggle=True, help="Unwrap: seams on sharp edges and shape boundaries"),
+              "seams": ParamSpec("Seams", text=True, max_len=400_000,
+                                 help="Your UV seams: lines on the surface, JSON [[[x, y, z], ...], ...] (the UV "
+                                      "bench draws them)")},
       defaults={"faces": 5000, "resolution": 0, "layout": "auto", "conformal": 1.0, "crease_angle": 35.0,
-                "uvs": True},
+                "uvs": True, "seams": ""},
       summary="Clean quads, about {faces}, from the field ({layout} layout)")  # fmt: skip
 def _quad_remesh(ctx, inputs, p):
     """Well-made quads from a field for animation, UVs and hand editing (F6): the quads follow a cross field
@@ -154,13 +159,22 @@ def _quad_remesh(ctx, inputs, p):
         res = int(np.clip(np.ceil(4 * float(np.max(ext)) / np.sqrt(0.6 * area / max(faces, 1))), 32, 1024))
     st = field_store(f, res, ctx.node_id)
     sub = {"auto": "auto", "regular": True, "fine": False}[p["layout"]]
+    seams_text = str(p.get("seams", "") or "")
+    try:
+        lines = json.loads(seams_text) if seams_text.strip() else []
+    except ValueError as e:
+        raise GraphError(f"node {ctx.node_id!r}: seams are not JSON ({e})") from None
     key = ("quads", ctx.node_id, res, faces, p["layout"], float(p["conformal"]), float(p["crease_angle"]),
-           bool(p["uvs"]))
+           bool(p["uvs"]), seams_text)
 
     def make():
+        from ..unified import uv as UV
+
         try:
-            qm = QM.remesh(st, f, faces=faces, crease_angle=float(p["crease_angle"]), uv=bool(p["uvs"]),
+            qm = QM.remesh(st, f, faces=faces, crease_angle=float(p["crease_angle"]), uv=bool(p["uvs"]) and not lines,
                            conformal=float(p["conformal"]), subdivide=sub)
+            if lines and p["uvs"]:
+                QM.unwrap(qm, crease_angle=float(p["crease_angle"]), extra_seams=UV.seam_edges(qm, lines, 0.75 * qm.edge))
         except ValueError as e:
             raise GraphError(f"node {ctx.node_id!r}: {e}") from None
         return _quad_geometry(f, qm)

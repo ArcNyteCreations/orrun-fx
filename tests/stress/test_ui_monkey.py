@@ -1551,9 +1551,16 @@ def a_sculpt_mode(r, w):
         box = w.sculpt_panel
         if box is not None:
             btns = [*box.brush_buttons.values(), box.falloff_btn, box.stamp_btn, *box.sym_buttons.values(),
-                    *box.tissue_buttons.values(), box.new_layer_btn, box.driver_btn]  # fmt: skip
+                    *box.tissue_buttons.values(), box.new_layer_btn, box.driver_btn, *box.group_buttons.values()]
             shown = [b for b in btns if b.isVisible() and b.isEnabled()]
-            if shown:
+            menus = [box.mask_btn.menu(), box.gesture_btn.menu(), box.extract_btn.menu()]
+            if r.random() < 0.3:  # the Mask, Gesture and Extract menus
+                acts = [a for a in r.choice(menus).actions() if not a.isSeparator()]
+                r.choice(acts).trigger()
+            elif r.random() < 0.15:  # the stroke fields
+                f = r.choice([box.stabilize, box.jitter, box.tiles])
+                f.committed.emit(r.uniform(f.spec.min, min(f.spec.max, 4)))
+            elif shown:
                 r.choice(shown).click()
     elif step == "joint":
         pts = sm.joints()
@@ -1566,6 +1573,51 @@ def a_sculpt_mode(r, w):
             QApplication.sendEvent(vp, QMouseEvent(QEvent.MouseMove, QPointF(q1), QPointF(vp.mapToGlobal(q1)),
                                                    Qt.NoButton, Qt.LeftButton, Qt.NoModifier))  # fmt: skip
             QTest.mouseRelease(vp, Qt.LeftButton, Qt.NoModifier, q1)
+    elif step == "undo":
+        QTest.keyClick(vp, Qt.Key_Z, Qt.ControlModifier)
+    else:
+        QTest.keyClick(vp, Qt.Key_Tab)
+
+
+def a_draw_modes(r, w):
+    """Curve and Retopo mode: enter one on the shown field, click points on the view, the keys (E S X C V R T A for
+    curves; R M X U Backspace for retopo), the boxes' buttons, a drag of a point, undo, Tab out."""
+    em = w.edit_mode
+    g = w.engine.scene.graph
+    mode = em.mode if em.mode in ("curve", "retopo") else None
+    if mode is None:
+        fields = [k for k, n in g["nodes"].items() if n["type"] in ("field_sphere", "field_box", "field_spline")]
+        if not fields:
+            w._graph_edit("create_node", type="field_sphere", name="mk_ball", params={"radius": 0.2})
+            return
+        if g.get("display") not in fields:
+            w._graph_edit("set_node_flag", node=r.choice(fields), flag="display")
+            return
+        em.set_mode(r.choice(["curve", "retopo"]))
+        return
+    m = w.curve_mode if mode == "curve" else w.retopo_mode
+    vp = w.viewport
+    vp.setFocus()
+    step = r.choice(["click", "click", "click", "key", "panel", "drag", "undo", "out"])
+    q = QPoint(r.randrange(vp.width() // 4, max(vp.width() // 4 + 1, 3 * vp.width() // 4)),
+               r.randrange(vp.height() // 4, max(vp.height() // 4 + 1, 3 * vp.height() // 4)))  # fmt: skip
+    if step == "click":
+        QTest.mouseClick(vp, Qt.LeftButton, Qt.NoModifier, q)
+    elif step == "key":
+        keys = ([Qt.Key_E, Qt.Key_S, Qt.Key_X, Qt.Key_C, Qt.Key_V, Qt.Key_R, Qt.Key_T, Qt.Key_A, Qt.Key_Escape]
+                if mode == "curve" else [Qt.Key_R, Qt.Key_M, Qt.Key_X, Qt.Key_U, Qt.Key_Backspace, Qt.Key_Escape])
+        QTest.mouseMove(vp, q)
+        QTest.keyClick(vp, r.choice(keys))
+    elif step == "panel" and m.panel is not None:
+        shown = [b for b in m.panel.buttons.values() if b.isVisible() and b.isEnabled()]
+        if shown:
+            r.choice([b for b in shown if b.objectName() != "retopoBtn_export"] or shown).click()
+    elif step == "drag":
+        q1 = q + QPoint(r.randint(-40, 40), r.randint(-40, 40))
+        QTest.mousePress(vp, Qt.LeftButton, Qt.NoModifier, q)
+        QApplication.sendEvent(vp, QMouseEvent(QEvent.MouseMove, QPointF(q1), QPointF(vp.mapToGlobal(q1)),
+                                               Qt.NoButton, Qt.LeftButton, Qt.NoModifier))  # fmt: skip
+        QTest.mouseRelease(vp, Qt.LeftButton, Qt.NoModifier, q1)
     elif step == "undo":
         QTest.keyClick(vp, Qt.Key_Z, Qt.ControlModifier)
     else:
@@ -1912,7 +1964,7 @@ ACTIONS = [
     (a_pattern, 3),
     (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
     (a_pyro, 1), (a_mpm, 1), (a_water, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_sim_parts, 2), (a_edit_mode, 4), (a_rig_mode, 3),
-    (a_sculpt_mode, 3), (a_scene_map, 3), (a_benches, 3), (a_scene_dope, 2), (a_lens_trays, 2),
+    (a_sculpt_mode, 3), (a_draw_modes, 3), (a_scene_map, 3), (a_benches, 3), (a_scene_dope, 2), (a_lens_trays, 2),
 ]  # fmt: skip
 ACTIONS.append((a_late_results, 2))  # issue 388's pattern (own line: the list above changes often)
 

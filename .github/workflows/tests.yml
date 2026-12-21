@@ -143,7 +143,7 @@ jobs:
           want '^(src/orrunfx|tests)/(cloth|solvers|core|scene|coupling|agent|fields)/|^src/orrunfx/hair/(hull|cloth_contact|gate)\.py$|zozo|^packages/splatchar/src/splatchar/rig/' zozo
           want '^(src/orrunfx|tests)/(render|scene|look|hair|gas|core|coupling)/|blender' blender
           want '^native/|^\.github/workflows/tests\.yml$' native
-          want '^native/|^(src/orrunfx|tests)/(core|sculpt|unified)/|^tests/test_scene\.py$|^src/orrunfx/fields/|^src/orrunfx/app/(sculpt_|main_window\.py|geo_jobs\.py|field_store\.py)|^tests/app/(test_sculpt_mode|sculpt_bench)\.py$' nativecore
+          want '^native/|^(src/orrunfx|tests)/(core|sculpt|unified)/|^tests/test_scene\.py$|^src/orrunfx/fields/|^src/orrunfx/app/(sculpt_|main_window\.py|geo_jobs\.py|field_store\.py)|^src/orrunfx/app/draw_modes\.py$|^tests/app/(test_sculpt_mode|sculpt_bench|test_modeling_modes|modeling_bench)\.py$' nativecore
           grep -E '^(audio|zozo|blender|native|nativecore)=' "$GITHUB_OUTPUT" || true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - name: Test impact map from main
@@ -517,7 +517,7 @@ jobs:
       - name: Install
         run: python -m pip install -e ./packages/splatchar -e ".[dev]" && python -m pip install --no-index --find-links dist-native orrunfx-core
       - name: Core tests with the compiled kernels (and the phase 1 speed gate), and Sculpt (compiled only)
-        run: python -m pytest -q --reruns 1 --timeout=600 tests/core tests/test_scene.py tests/sculpt tests/app/test_sculpt_mode.py
+        run: python -m pytest -q --reruns 1 --timeout=600 tests/core tests/test_scene.py tests/sculpt tests/app/test_sculpt_mode.py tests/app/test_modeling_modes.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: orrunfx-core-${{ runner.os }}
