@@ -4,7 +4,7 @@ SlangPy makes a compute pipeline when it is first bound, and holds Python's lock
 path tracer's takes from many seconds to minutes the first time (a new version, a new driver), so on a window's thread,
 or on any thread of the window's process, the window stops answering and Windows offers to close it (the Rendered
 crash of 2026-12-21, docs/plans/rendered-first-compile.md). Here a helper process makes the same programs through
-the same shader cache; the driver keeps its own compiled copy on disk, so the window's process then gets them fast.
+the same shader cache, which keeps the compiled pipelines too, so the window's process then only reads them.
 
 ``python -m orrunrender.slang.warm [neural] [view] [display]``: neural 1 for the neural texture tier's programs.
 Prints ``WARM {program: seconds}``."""
@@ -18,7 +18,8 @@ import time
 # every program SlangRenderer and RealtimeFrame bind for a view: (file, entry point, links the neural tier's mode)
 PROGRAMS = (("rt.slang", "cache_samples", True), ("rt_update.slang", "cache_update", True),
             ("pt.slang", "pt_main", True), ("pt.slang", "restir_spatial", True),
-            *(("post.slang", e, False) for e in ("temporal", "atrous", "clamp_hot", "remod", "display", "blend")))
+            *(("post.slang", e, False) for e in ("temporal", "atrous", "clamp_hot", "remod", "display", "blend",
+                                                    "still_demod", "still_mix")))
 
 
 def wants_neural(scene, textures: str = "auto", texture_budget: int | None = None, ntc_settings=None) -> bool:

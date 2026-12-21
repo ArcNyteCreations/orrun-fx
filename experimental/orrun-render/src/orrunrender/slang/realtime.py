@@ -32,6 +32,7 @@ FIELD_GAP = 2.0
 ALPHA_MIN = 0.03
 YOUNG_CNT = 8
 CACHE_RAYS = 4
+STILL_DENOISED, STILL_RAW = 32, 224  # still camera: all denoised up to this many full paths, none from the second on
 STILL_CACHE_WEIGHT = 2  # still camera: the cached image counts as this many full paths per pixel
 INF = np.float32(3.0e38)
 RESV_SIZE = 48  # rt.slang Resv: a ReSTIR DI reservoir
@@ -265,7 +266,8 @@ class RealtimeFrame:
         self.k_update = r.shared_kernel("rt_update.slang", ["cache_update"])[1]
         self.k_spatial = r.shared_kernel("pt.slang", ["restir_spatial"])[1] if self.restir else None
         self.k_post = {e: shared_kernel(dev, "post.slang", [e])[1]
-                       for e in ("temporal", "atrous", "clamp_hot", "remod", "display", "blend")}
+                       for e in ("temporal", "atrous", "clamp_hot", "remod", "display", "blend", "still_demod",
+                                 "still_mix")}
         self._k_display_plain = self.k_post["display"]
         self._k_display_ocio: dict = {}
         self.compile_s = time.perf_counter() - t0
@@ -471,9 +473,15 @@ class RealtimeFrame:
         self.k_post["display"], self._ocio_bufs = self._k_display_ocio[key]
 
     def _encode_post(self, enc) -> None:
+        OUT = 2
+        self._pass(enc, "temporal")
+        self._pass(enc, "remod", src=self._denoise(enc))
+        self._pass(enc, "display", src=OUT)
+
+    def _denoise(self, enc) -> int:
+        """The spatial filters over the light in ``dem``; returns the buffer that holds the result."""
         DEM, TMP, OUT = 0, 1, 2
         dn = self.dn
-        self._pass(enc, "temporal")
         src = DEM
         if dn["hot"] > 0.0:  # cut hot spots against a wide, luminance-blind blur first (denoise.Denoiser)
             a, b = DEM, TMP
@@ -488,8 +496,7 @@ class RealtimeFrame:
             dst = free[0] if src != free[0] else free[1]
             self._pass(enc, "atrous", src=src, dst=dst, step=1 << i)
             src = dst
-        self._pass(enc, "remod", src=src)
-        self._pass(enc, "display", src=OUT)
+        return src
 
     def encode_unbiased(self, enc, seed: int) -> None:
         """FR5 still view: one full path a pixel (level 0, no cache) into u_sum, then the still blend + display:
@@ -509,7 +516,12 @@ class RealtimeFrame:
         k = float(STILL_CACHE_WEIGHT) if r.samples else 0.0
         n = self.u_samples
         wa, wb = k / ((k + n) * max(r.samples, 1)), 1.0 / (k + n)
-        self._pass(enc, "blend", wa=wa, wb=wb)
+        raw = float(np.clip((n - STILL_DENOISED) / (STILL_RAW - STILL_DENOISED), 0.0, 1.0))
+        if raw < 1.0:  # a few raw paths a pixel are specks that read as a rough surface: filter them until they fade
+            self._pass(enc, "still_demod", wa=wa, wb=wb)
+            self._pass(enc, "still_mix", src=self._denoise(enc), wa=wa, wb=wb, gain=raw)
+        else:
+            self._pass(enc, "blend", wa=wa, wb=wb)
         self._pass(enc, "display", src=2)
         self.frames += 1
 

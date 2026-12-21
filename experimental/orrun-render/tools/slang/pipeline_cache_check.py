@@ -5,8 +5,8 @@
 Each mode compiles every program of ``orrunrender.slang.warm`` in two processes, one after the other, on a fresh
 COLD_SALT and, but for ``shared``, a fresh cache folder; the second should take well under a second.
 
-- ``shared``: the app's own shader cache folder, SlangPy's default size (128 MB)
-- ``small``: an empty folder, the default size
+- ``shared``: the app's own shader cache folder and size
+- ``small``: an empty folder, SlangPy's default size (128 MB)
 - ``big``: an empty folder, 1 GB
 - ``driver``: no SlangPy cache: only what the driver keeps
 
@@ -30,8 +30,8 @@ def child(mode: str, folder: str) -> None:
     from orrunrender.slang import backend, renderer, warm
 
     real, extra = spy.Device, {"enable_compilation_reports": True}
-    if mode == "big":
-        extra["shader_cache_size"] = 1 << 30
+    if mode != "shared":
+        extra["shader_cache_size"] = 1 << (30 if mode == "big" else 27)
     renderer.spy.Device = lambda **kw: real(**{**kw, **extra})
     cache = None if mode == "driver" else renderer.shader_cache_dir() if mode == "shared" else folder
     dev = renderer.make_device("vulkan", luid=backend.pick().luid, cache=cache)

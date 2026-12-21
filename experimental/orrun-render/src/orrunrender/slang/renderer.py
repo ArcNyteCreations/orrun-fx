@@ -46,19 +46,53 @@ PMAT_DT = np.dtype([(k, "<f4") for k in ("metallic", "roughness", "ior", "spec_l
 assert STORE_DT.itemsize == 64 and INST_DT.itemsize == 112 and PMAT_DT.itemsize == 112
 
 
+CACHE_SIZE = 1 << 30  # SlangPy's cap on the folder
+CACHE_FULL = CACHE_SIZE // 2  # a folder past this is left for a new one, well before SlangPy starts to evict (70 %)
+
+
 def shader_cache_dir() -> Path | None:
-    """Where compiled shaders are kept between runs (SlangPy's shader cache): ORRUN_SHADER_CACHE (a folder, or 0 for
-    none), else the user's cache folder. A changed shader compiles anew (the cache is keyed by its code)."""
+    """Where compiled shaders and pipelines are kept between runs (SlangPy's shader cache): ORRUN_SHADER_CACHE (a
+    folder, or 0 for none), else the user's cache folder.
+
+    SlangPy evicts by the time since the computer started, so after a restart a full cache throws out what was just
+    compiled and keeps what nobody uses: Rendered then compiled its programs again, a minute and a half with the window
+    stopped, at every start (2026-12-21). So a folder never gets full: the next one starts empty and older ones go."""
     env = os.environ.get("ORRUN_SHADER_CACHE")
-    if env == "0":
-        return None
     if env:
-        return Path(env)
+        return None if env == "0" else Path(env)
     if sys.platform == "win32":
         base = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
     else:
         base = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache"))
-    return base / "orrunrender" / "shaders"
+    root = base / "orrunrender"
+    if root not in _CACHE_DIRS:
+        _CACHE_DIRS[root] = _open_cache(root)
+    return _CACHE_DIRS[root]
+
+
+_CACHE_DIRS: dict[Path, Path] = {}  # chosen once a process: a folder that fills up meanwhile stays in use
+
+
+def _open_cache(root: Path) -> Path:
+    import shutil
+
+    found = sorted((int(p.name[9:]), p) for p in root.glob("programs-*") if p.name[9:].isdigit())
+    n, now = found[-1] if found else (1, root / "programs-1")
+    try:
+        full = sum(f.stat().st_size for f in now.rglob("*") if f.is_file()) > CACHE_FULL
+    except OSError:
+        full = False
+    if full:
+        now = root / f"programs-{n + 1}"
+        for _, p in found:
+            shutil.rmtree(p, ignore_errors=True)  # one another window has open stays until next time
+    return now
+
+
+def worker_env(**more: str) -> dict[str, str]:
+    """The environment for a process of ours that renders or compiles: it uses the folder this one does, and so never
+    moves on from (and removes) a folder that is in use here."""
+    return dict(os.environ, ORRUN_SHADER_CACHE=str(shader_cache_dir() or 0), **more)
 
 
 def make_device(api: str, cache: Path | None = None, salt: int | None = None, luid=None) -> spy.Device:
@@ -77,7 +111,7 @@ def make_device(api: str, cache: Path | None = None, salt: int | None = None, lu
         opts.dump_intermediates_prefix = os.environ["ORRUN_GPU_DUMP"]
     kw = {}
     if cache is not None:
-        kw["shader_cache_path"] = str(cache)
+        kw.update(shader_cache_path=str(cache), shader_cache_size=CACHE_SIZE)
     if luid:
         kw["adapter_luid"] = list(luid)
     debug = os.environ.get("ORRUN_GPU_DEBUG") == "1"  # driver validation layers (diagnostics)

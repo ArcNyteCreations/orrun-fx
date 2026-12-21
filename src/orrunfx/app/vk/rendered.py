@@ -306,8 +306,8 @@ class ProgramWarmer:
     """Has the real-time view's GPU programs compiled in a helper process, once a session for each kind of scene
     (texel or neural textures) and colour view, before the window binds them. A first compile takes the driver
     seconds to minutes, and SlangPy holds Python's lock all through it: anywhere in this process it would stop the
-    window, and Windows then offers to close the app (docs/plans/rendered-first-compile.md). The helper fills the
-    shader cache and the driver's own disk cache, so the window's compile afterwards is a short read."""
+    window, and Windows then offers to close the app (docs/plans/rendered-first-compile.md). The helper fills
+    the shader cache, which keeps the compiled pipelines, so the window's compile afterwards is a short read."""
 
     def __init__(self):
         import atexit
@@ -350,8 +350,10 @@ class ProgramWarmer:
     def _compile(self, key: tuple) -> str | None:
         import subprocess
 
+        from orrunrender.slang.renderer import worker_env
+
         p = subprocess.Popen(warm_command(*key), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                             encoding="utf-8", errors="replace",
+                             env=worker_env(), encoding="utf-8", errors="replace",
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         with self._lock:
             self.started += 1
@@ -388,7 +390,7 @@ def shared_warmer() -> ProgramWarmer:
 
 
 def can_warm() -> bool:
-    """A helper's compiles reach this process through a hardware driver's disk cache; lavapipe keeps none."""
+    """A helper's compiles reach this process through the shader cache on hardware drivers; lavapipe's are made anew."""
     return can_bake()
 
 

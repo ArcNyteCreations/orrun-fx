@@ -10,7 +10,8 @@ at that moment and holds Python's lock while the driver compiles it. Measured on
 property, and another Python thread gets no time at all meanwhile, so a worker thread can't help.
 `rendered-no-freeze.md` moved the scene's preparation off the window but left this compile on it, taking it for a
 lavapipe cost. On the owner's 4090 (driver 617.24, nothing cached) that program alone takes 88.6 s, all of it with the lock held; a new
-process then gets it in 0.02 to 0.11 s, because the driver keeps it on disk (`tools/slang/pipeline_warm_check.py`).
+process then gets it in 0.02 to 0.11 s from SlangPy's own shader cache, which keeps compiled pipelines
+(`tools/slang/pipeline_warm_check.py`).
 A test on lavapipe sees it as slowness of the software driver, so nothing failed.
 
 The presets were in both builds, only in the Light tool's panel (a folded group of the rail). Nothing in Rendered or
@@ -22,7 +23,7 @@ lighting presets, portrait included, are one click from the view that shows the 
 
 **Scope.**
 1. `orrunrender.slang.warm`: a helper process that makes the real-time view's pipelines through the same shader cache.
-   The driver keeps its compiled copy on disk, so the window's own compile afterwards is a read.
+   That cache keeps the compiled pipelines, so the window's own compile afterwards is a read.
 2. `app/vk/rendered.py`: the scene job (worker thread) runs the helper once a session for each kind of program set,
    before the window makes its renderer. The view stays Solid's look and says what it waits for; Esc cancels. A helper
    that fails says why, and the view stays Solid. Pictures (`render_to_image`) and lavapipe (no disk cache) compile
@@ -33,6 +34,17 @@ lighting presets, portrait included, are one click from the view that shows the 
    scale sits in Heatmap). It opens the presets: the portrait first, then every group, the default studio, and Edit
    Lights (the Light tool). The same menu is in the Z menu and View > Shading. Presets face the shot camera, or the
    view's when there is none, from the button and from the panel.
+
+5. The shader cache never fills up. The helper alone did not help on the owner's PC: the window still stopped for 65 s
+   on entering Rendered. The app's cache was at 126 of its 128 MB (one set of programs takes about 31 MB), and a second
+   process found none of the 20 programs the first had just made; with an empty folder it found all 20, in 0.56 s
+   (`tools/slang/pipeline_cache_check.py`). SlangPy evicts by a clock that starts with the computer, so after a restart
+   the newest entries can look the oldest. Now the limit is 1 GB, and a folder past half of it is left for a new one.
+6. A device keeps its compiled kernels, so a light or shot change that rebuilds the view compiles nothing (it stopped
+   the window for another 65 s).
+7. A still view stays smooth until it has enough full paths. From the first still frame it showed the raw blend of a
+   few paths a pixel, whose specks read as a rough surface close up (owner's question about the plain test box). Now
+   the blend goes through the denoiser and fades to the raw picture between 32 and 224 paths.
 
 **Out of scope.** Rendered on lavapipe still compiles on the window's thread. An
 OCIO view (ACES 2.0, Raw) picked later in a session compiles its own small display pass there too. New presets, or changes to how any looks.

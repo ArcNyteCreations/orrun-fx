@@ -1,0 +1,45 @@
+"""Where the compiled GPU programs are kept (renderer.shader_cache_dir): a folder that never fills up, because
+SlangPy's eviction drops what was just compiled once the computer has restarted."""
+
+import pytest
+
+pytest.importorskip("slangpy")
+
+from orrunrender.slang import renderer as R  # noqa: E402
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    monkeypatch.delenv("ORRUN_SHADER_CACHE", raising=False)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
+    monkeypatch.setattr(R, "_CACHE_DIRS", {})
+    monkeypatch.setattr(R, "CACHE_FULL", 1000)
+    return tmp_path / "orrunrender"
+
+
+def test_a_filling_cache_makes_room_for_a_new_one(home, monkeypatch):
+    first = R.shader_cache_dir()
+    assert first == home / "programs-1"
+    (first / "rhi").mkdir(parents=True)
+    (first / "rhi" / "data.mdb").write_bytes(b"x" * 900)
+    (home / "shaders").mkdir()  # an older version's: not ours to remove
+    monkeypatch.setattr(R, "_CACHE_DIRS", {})  # the next start
+    assert R.shader_cache_dir() == first, "room left: everything compiled before is used again"
+    (first / "rhi" / "data.mdb").write_bytes(b"x" * 1001)
+    assert R.shader_cache_dir() == first, "the folder this process opened stays its folder"
+    assert R.worker_env()["ORRUN_SHADER_CACHE"] == str(first), "and its workers'"
+    monkeypatch.setattr(R, "_CACHE_DIRS", {})
+    assert R.shader_cache_dir() == home / "programs-2"
+    assert not first.exists() and (home / "shaders").exists()
+
+
+def test_the_folder_can_be_named_or_switched_off(home, monkeypatch, tmp_path):
+    monkeypatch.setenv("ORRUN_SHADER_CACHE", str(tmp_path / "mine"))
+    assert R.shader_cache_dir() == tmp_path / "mine"
+    monkeypatch.setenv("ORRUN_SHADER_CACHE", "0")
+    assert R.shader_cache_dir() is None
+
+
+def test_slangpy_starts_to_evict_well_after_we_move_on():
+    assert R.CACHE_SIZE * 0.7 > R.CACHE_FULL + 128 * 2**20  # a session's compiles still fit in between
