@@ -188,7 +188,7 @@ Blender's compositor is the compositor (Nuke also works). Orrun FX only needs to
 | Cloth, soft body, rigid body, dynamic paint, particles | Built-in sims | **Better** (but note: Blender cloth beat NeDO on stiff straps in our tests, so it stays a reference for stiff gear; ZOZO now holds stiff leather) | 2 |
 | F3 search, Quick Favourites, pie menus | Fast command access | **Covered** in part (Ctrl+K palette). **Add**: favourites and pie menus | 2 |
 | Workspaces and editor splitting | Rearrange the screen per task | **Covered** (workspaces) | 1 |
-| Asset browser with drag and drop | Reuse materials and setups | **Covered** by preset and material library; **Add** a shared asset browser panel | 2 |
+| Asset browser with drag and drop | Reuse materials and setups | **Covered** by preset and material library; **Add** a shared asset browser panel (planned: `docs/plans/asset-browser.md`) | 2 |
 | Node Wrangler shortcuts | Fast node editing (preview, swap, lazy connect) | **Add**: the most-used ones in our node editor | 2 |
 | Drivers | Link a parameter to another or a script | **Add** (same as parameter expressions) | 2 |
 | Add-on system | Extend the app | **Covered**: one file per node, plus MCP | 1 |
