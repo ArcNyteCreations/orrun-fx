@@ -956,7 +956,7 @@ class FilmRenderer(SlangRenderer):
     def converged(self) -> np.ndarray:
         """(h, w) bool: the pixels whose error estimate is under adaptive_threshold (before the neighbour rule)."""
         h, w = self.height, self.width
-        acc = self.accum_numpy().reshape(h * w, 4).astype(np.float64)
+        acc = self.accum.to_numpy().view(np.float32).reshape(h * w, 4).astype(np.float64)
         odd = self.bufs["g_half"].to_numpy().view(np.float32).reshape(h * w, 4)[:, :3].astype(np.float64)
         n = np.maximum(acc[:, 3], 1.0)
         i = acc[:, :3] / n[:, None]
@@ -1000,7 +1000,7 @@ class FilmRenderer(SlangRenderer):
         """(h, w) float64: samples each pixel has (equal to ``samples`` unless adaptive sampling stopped some)."""
         if not self._adapted:
             return np.full((self.height, self.width), float(self.samples))
-        acc = self.accum_numpy().reshape(self.height, self.width, 4)
+        acc = self.accum.to_numpy().view(np.float32).reshape(self.height, self.width, 4)
         return acc[..., 3].astype(np.float64)
 
     def _den(self):
@@ -1020,9 +1020,6 @@ class FilmRenderer(SlangRenderer):
     slice_min = int(os.environ.get("ORRUNRENDER_SLICE_MIN_PX", str(1 << 17)))
     slice_depth = max(1, int(os.environ.get("ORRUNRENDER_SLICE_DEPTH", "2")))
     _slice: tuple[int, int] | None = None  # (pixels, samples) of the last beauty dispatch; also the first guess
-    # Film v4: a slice far under budget (8x or more) grows up to 4x at once, to at most half the budget, instead of
-    # 1.5x / 2x: fewer small submissions while a render starts (each reset() starts from a 1-sample slice)
-    slice_fast = os.environ.get("ORRUNRENDER_SLICE_FAST", "0") != "0"
     slice_max_s = 0.0  # the longest sliced dispatch so far, GPU seconds (logs; under ~1 s keeps clear of TDR)
     # Checked between sliced dispatches: True stops the render (RenderAborted, the frame's sample count unchanged
     # and its running sum part-way: clear() before the next one). The progressive preview (film_preview.py) uses it.
@@ -1117,14 +1114,10 @@ class FilmRenderer(SlangRenderer):
                 mt, dt = retire()
                 if not timed:
                     continue
-                g = self.slice_s / dt
-                f = min(max(g, 0.25), 1.5)  # adapt, gently, by the slice just finished
-                grow = 2.0
-                if self.slice_fast and g >= 8.0:  # far under budget: up to 4x, still landing under half of it
-                    f = grow = min(g / 2.0, 4.0)
+                f = min(max(self.slice_s / dt, 0.25), 1.5)  # adapt, gently, by the slice just finished
                 if tile >= npix and (f >= 1.0 or n > 1):  # whole frames: change the samples a dispatch
                     # samples may double: a whole frame well under budget stays far from the limit
-                    k = min(max(chunk, 1), max(1, int(n * min(max(g, 0.25), grow))))
+                    k = min(max(chunk, 1), max(1, int(n * min(max(self.slice_s / dt, 0.25), 2.0))))
                 else:  # one sample: change the slice
                     # the floor only while a floor-size slice fits the budget at this slice's rate: on the grown body
                     # 128k pixels of skin took 2.6-3 s on a 4090 (device lost), with the floor holding them there
@@ -1181,9 +1174,18 @@ class FilmRenderer(SlangRenderer):
 
     def image(self, space: str = "srgb") -> np.ndarray:
         if self._adapted:
-            a = self.accum_numpy().reshape(self.height, self.width, 4)[..., :3]
+            a = self.accum.to_numpy().view(np.float32).reshape(self.height, self.width, 4)[..., :3]
             return self._space(a.astype(np.float64) / self._den(), space, self.spectral)
+        if self.lean_image and space == "srgb" and not self.spectral:
+            # the same float32 values (the mean in float64, rounded once) without the float64 frame copies:
+            # image() at 512 px took 30-40 ms on Obelisk, a render() call's whole fixed cost (film_v4_fixed.py)
+            a = self.accum.to_numpy().view(np.float32).reshape(self.height, self.width, 4)[..., :3]
+            out = np.empty(a.shape, np.float32)
+            np.true_divide(a, np.float64(max(self.samples, 1)), out=out, dtype=np.float64, casting="unsafe")
+            return out
         return self._space(super().image().astype(np.float64), space, self.spectral)
+
+    lean_image = os.environ.get("ORRUNRENDER_LEAN_IMAGE", "1") != "0"
 
     _guides: tuple[np.ndarray, np.ndarray] | None = None
 

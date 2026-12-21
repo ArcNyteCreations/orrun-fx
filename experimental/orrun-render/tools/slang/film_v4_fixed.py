@@ -14,6 +14,8 @@ import sys
 import time
 from pathlib import Path
 
+import numpy as np
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 os.environ.setdefault("V2_RES", "512")
@@ -33,7 +35,7 @@ def one(scene, attrs: dict) -> dict:
     t0 = time.perf_counter()
     while time.perf_counter() - t0 < 2.0:  # clocks up
         r.render(16, seed=9)
-    walls, imgs, logs = [], [], []
+    walls, imgs, logs, reads, convs = [], [], [], [], []
     for i in range(REPS):
         r.reset()
         r.slice_log.clear()
@@ -42,15 +44,20 @@ def one(scene, attrs: dict) -> dict:
         t1 = time.perf_counter()
         r.image()
         t2 = time.perf_counter()
+        raw = r.accum.to_numpy()  # the read-back alone
+        t3 = time.perf_counter()
+        _ = raw.view(np.float32).reshape(-1, 4)[:, :3].astype(np.float64)  # one strided float64 copy alone
+        t4 = time.perf_counter()
         walls.append(t1 - t0)
         imgs.append(t2 - t1)
+        reads.append(t3 - t2)
+        convs.append(t4 - t3)
         logs.append([(m, round(1e3 * dt, 2)) for _, _, m, dt in r.slice_log])
     t0 = time.perf_counter()  # steady state: the same samples with the learnt slice kept (no reset between)
     r.render(HI, seed=99, _image=False)
     steady = time.perf_counter() - t0
-    walls.sort()
-    imgs.sort()
-    return {"render_ms": round(1e3 * walls[len(walls) // 2], 1), "image_ms": round(1e3 * imgs[len(imgs) // 2], 1),
+    med = lambda x: round(1e3 * sorted(x)[len(x) // 2], 1)  # noqa: E731
+    return {"render_ms": med(walls), "image_ms": med(imgs), "read_ms": med(reads), "conv_ms": med(convs),
             "steady_ms": round(1e3 * steady, 1), "slices_first": logs[0], "slices_last": logs[-1],
             "slice_s": r.slice_s}
 
@@ -58,7 +65,7 @@ def one(scene, attrs: dict) -> dict:
 def main() -> int:
     if not G.LOCAL:
         G.install()
-    variants = [""] + [v for v in os.environ.get("FIXED_VARIANTS", "fast_read=0;slice_fast=1").split(";") if v]
+    variants = [""] + [v for v in os.environ.get("FIXED_VARIANTS", "slice_fast=1").split(";") if v]
     from orrunrender.slang.film import FilmRenderer  # noqa: PLC0415
 
     for name in os.environ.get("V2_SCENES", "head,body").split(","):
