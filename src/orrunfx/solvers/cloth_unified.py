@@ -19,6 +19,9 @@ from ..scene.scene import Scene
 from .cloth_vbd import ClothSolver
 
 SUBSTEPS = 24
+# sync points per frame when the cloth is the only stepped solver (Simulation): colliders and keyed bodies are
+# sampled there and moved smoothly across the substeps between them, each sync one GPU submit
+SYNC_STEPS = 4
 
 
 def _gas_sampler():
@@ -74,6 +77,7 @@ class UnifiedClothSolver(ClothSolver):
                  self_contact: bool = True, air_drag: float = 1.0):
         super().__init__(name, substeps=substeps, iterations=1, backend="vbd", self_contact=False, air_drag=air_drag)
         self.backend = "unified"
+        self.sync_steps = SYNC_STEPS if substeps % SYNC_STEPS == 0 else None
         self.newton_steps = newton_steps
         self.cg_iterations = cg_iterations
         self.unified_self_contact = self_contact

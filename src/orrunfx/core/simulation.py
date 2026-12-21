@@ -252,6 +252,12 @@ class Simulation:
         # Frame graphs replay a recorded frame in one launch. Repeatable CUDA runs read counts back to the
         # host after every atomic launch, which a graph cannot hold, so those step directly.
         graphs = not (self.device.startswith("cuda") and scene.settings.repeatable)
+        stepped = [s for s in solvers.values() if s.substeps > 0]
+        if sync_steps is None and len(stepped) == 1 and getattr(stepped[0], "sync_steps", None):
+            # a solver alone that takes its substeps in one GPU submit (the unified cloth) syncs a few times a
+            # frame, not every substep: one-substep submits with a host round trip between them leave the GPU in
+            # its idle clock (measured 2026-12-21: ~500 MHz, a frame 10x slower than when it clocks up)
+            sync_steps = stepped[0].sync_steps
         self.scheduler = Scheduler(solvers, self.coupler, scene.settings.fps, sync_steps, graphs=graphs)
         from .activity import Activity
 
