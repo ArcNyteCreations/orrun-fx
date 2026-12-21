@@ -1,0 +1,60 @@
+# ZOZO capability probe (2026-12-21, project files orrun-fx/sims/cloth-lineup/DECISION.md): are ZOZO's rigid bodies
+# two-way with cloth, can forces (script, fluid grid) reach a held run, and how do 20 garments in one scene run on the
+# 4090. Runs only on the probe branch, on Obelisk (local-gpu). Measurement only: nothing here ships.
+name: zozo-probe
+
+on:
+  push:
+    branches: [claude/project-thread-dio11p]
+    paths:
+      - experimental/zozo-probe/**
+      - .github/workflows/zozo-probe.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zozo-probe-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  probe:
+    if: github.repository == 'ArcNyteCreations/orrun-fx'
+    runs-on: [self-hosted, local-gpu]
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - run: nvidia-smi
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e  # v6.8.0
+      - name: Install Orrun FX + pinned ZOZO
+        timeout-minutes: 20
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          VENV="$RUNNER_TEMP/zozo-probe-venv"
+          uv venv -q --seed --python 3.13 "$VENV"
+          if [ -x "$VENV/Scripts/python.exe" ]; then VPY=$VENV/Scripts/python.exe; else VPY=$VENV/bin/python; fi
+          "$VPY" -m pip install -q -e ".[zozo]"
+          ZROOT=$("$VPY" -m orrunfx.solvers.cloth_zozo install --dest "$RUNNER_TEMP/zozo" | tail -n1)
+          ORRUNFX_ZOZO_ROOT="$ZROOT" "$VPY" -m orrunfx.solvers.cloth_zozo check
+          echo "VPY=$VPY" >> "$GITHUB_ENV"
+          echo "ORRUNFX_ZOZO_ROOT=$ZROOT" >> "$GITHUB_ENV"
+      - name: Probe
+        timeout-minutes: 35
+        working-directory: experimental/zozo-probe
+        run: '"$VPY" probe.py busy rigid force wardrobe --scale full --out "$GITHUB_WORKSPACE/zp-out" 2>&1 | grep -E "^(busy|rigid|force|wardrobe) "'
+      - name: Report
+        if: always()
+        run: |
+          { echo '```json'; cat "$GITHUB_WORKSPACE/zp-out/results.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        if: always()
+        with:
+          name: zozo-probe-${{ github.run_id }}
+          path: zp-out/
+          retention-days: 30
