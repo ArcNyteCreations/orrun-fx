@@ -62,7 +62,7 @@ def parse(text) -> Spec:
             if "op" in d:
                 from .ops import parse as parse_op
 
-                sp.strokes.append(parse_op(d))
+                sp.strokes.append(parse_op(d))  # ty: ignore[invalid-argument-type] - ops replay beside strokes
             else:
                 sp.strokes.append(Stroke.from_dict(d))
         except StrokeError as e:

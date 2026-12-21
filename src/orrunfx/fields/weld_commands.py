@@ -3,10 +3,21 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
+
 WELD_COMMANDS = ("weld_heat_tint",)
 
 
 class WeldCommands:
+    if TYPE_CHECKING:
+        scene: Any
+
+        def field(self, node: str, frame: float = 0.0, graph: dict | None = None) -> Any: ...
+        def geometry(self, node: str, frame: float = 0.0) -> Any: ...
+        def _edit(self, label: str, change: Callable) -> Any: ...
+        def _set_paint_stack(self, *a: Any, **k: Any) -> Any: ...
+
     def weld_heat_tint(self, node: str, seam: str, width: float = 0.025, opacity: float = 0.85) -> dict:
         """Paint a stainless heat tint beside a weld: five fill layers in the British Stainless Steel Association
         order (light yellow 290 C, brown 390, magenta 450, blue 540, dark blue 600), each masked by the seam's named

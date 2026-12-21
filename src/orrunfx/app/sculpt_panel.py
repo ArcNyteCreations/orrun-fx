@@ -12,10 +12,10 @@ from __future__ import annotations
 import json
 
 from PySide6.QtCore import QPoint, QRect, QTimer
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QMenu, QVBoxLayout, QWidget
 
 from ..core.params import ParamSpec
-from ..sculpt.brushes import BRUSH_WORDS, BRUSHES
+from ..sculpt.brushes import BRUSH_WORDS, BRUSHES, GROUPS
 from .stage.components import GlassFrame, StageButton, ui_font
 from .stage.editbox import BOX_W, ScrubField
 from .theme import TOKENS
@@ -30,6 +30,11 @@ RADIUS = ParamSpec("Radius", "px", 4, 600, 10, 200, 1, 0)
 STRENGTH = ParamSpec("Strength", "", 0, 1, 0, 1, 0.01, 2)
 OPACITY = ParamSpec("Opacity", "", -2, 2, 0, 1, 0.01, 2)
 BEND = ParamSpec("Bend", "°", -180, 180, 0, 160, 1, 0)
+STABILIZE = ParamSpec("Stabilize", "", 0, 4, 0, 2, 0.05, 2)
+JITTER = ParamSpec("Jitter", "", 0, 2, 0, 1, 0.05, 2)
+TILES = ParamSpec("Tiles", "", 1, 16, 1, 8, 1, 0)
+MASK_WORDS = {"grow": "Grow Mask", "shrink": "Shrink Mask", "smooth": "Smooth Mask", "sharpen": "Sharpen Mask",
+              "contrast": "Increase Contrast", "invert": "Invert Mask", "clear": "Clear Mask"}  # fmt: skip
 
 
 def _label(text: str, name: str, size: str = "size.xs") -> QLabel:
@@ -63,17 +68,57 @@ class SculptPanel(GlassFrame):
         head.addWidget(self.title, 1)
         head.addWidget(_label("Sculpt", "sculptBoxKind"))
         lay.addLayout(head)
-        # brushes
+        # brushes: one group's grid at a time, the group tabs above it
+        tabs = QHBoxLayout()
+        tabs.setSpacing(2)
+        self.group_buttons: dict[str, StageButton] = {}
+        for g, members in GROUPS:
+            btn = StageButton(g, f"{g} brushes: {', '.join(BRUSH_WORDS[b] for b in members)}", checkable=True)
+            btn.setObjectName(f"sculptGroup_{g}")
+            btn.clicked.connect(lambda _=False, k=g: self._group(k))
+            tabs.addWidget(btn)
+            self.group_buttons[g] = btn
+        lay.addLayout(tabs)
+        self.group = GROUPS[0][0]
         grid = QGridLayout()
         grid.setSpacing(2)
         self.brush_buttons: dict[str, StageButton] = {}
-        for i, b in enumerate(BRUSHES):
-            btn = StageButton(BRUSH_WORDS[b], f"{BRUSH_WORDS[b]} brush", checkable=True)
-            btn.setObjectName(f"sculptBrush_{b}")
-            btn.clicked.connect(lambda _=False, k=b: mode.set_brush(k))
-            grid.addWidget(btn, i // 4, i % 4)  # four across: the box is wide enough for the longest word
-            self.brush_buttons[b] = btn
+        for _g, members in GROUPS:
+            for i, b in enumerate(members):
+                btn = StageButton(BRUSH_WORDS[b], f"{BRUSH_WORDS[b]} brush", checkable=True)
+                btn.setObjectName(f"sculptBrush_{b}")
+                btn.clicked.connect(lambda _=False, k=b: self._brush(k))
+                grid.addWidget(btn, i // 3, i % 3)  # groups share the cells: only the shown group's are visible
+                self.brush_buttons[b] = btn
+        for b in BRUSHES:  # a brush in no group (none today) still gets a button, in the last group's grid
+            if b not in self.brush_buttons:
+                btn = StageButton(BRUSH_WORDS[b], f"{BRUSH_WORDS[b]} brush", checkable=True)
+                btn.setObjectName(f"sculptBrush_{b}")
+                btn.clicked.connect(lambda _=False, k=b: self._brush(k))
+                grid.addWidget(btn, 4, len(self.brush_buttons) % 3)
+                self.brush_buttons[b] = btn
         lay.addLayout(grid)
+        # gestures, masks and parts: two menus and the trims
+        row = QHBoxLayout()
+        row.setSpacing(2)
+        self.mask_btn = StageButton("Mask", "Mask filters and masks from cavity, slope or the view")
+        self.mask_btn.setObjectName("sculptMaskMenu")
+        self.mask_btn.setMenu(self.mask_menu())
+        self.gesture_btn = StageButton("Gesture", "Box and lasso: mask, hide, trim or line project by drawing on "
+                                       "the view")  # fmt: skip
+        self.gesture_btn.setObjectName("sculptGestureMenu")
+        self.gesture_btn.setMenu(self.gesture_menu())
+        self.extract_btn = StageButton("Extract", "Make a shell part from the masked area (or slice it out)")
+        self.extract_btn.setObjectName("sculptExtractMenu")
+        em = QMenu(self)
+        em.addAction("Extract a Shell", lambda: mode.extract("extract"))
+        em.addAction("Slice Out (a new part)", lambda: mode.extract("slice_out"))
+        em.addAction("Slice (cut it away)", lambda: mode.extract("slice"))
+        self.extract_btn.setMenu(em)
+        row.addWidget(self.mask_btn, 1)
+        row.addWidget(self.gesture_btn, 1)
+        row.addWidget(self.extract_btn, 1)
+        lay.addLayout(row)
         # radius, strength
         sc = QGridLayout()
         sc.setHorizontalSpacing(int(TOKENS["space.1"]))
@@ -109,6 +154,22 @@ class SculptPanel(GlassFrame):
             row.addWidget(b)
             self.sym_buttons[a] = b
         lay.addLayout(row)
+        # stroke: stabilizer, jitter, tiling symmetry
+        st = QGridLayout()
+        st.setHorizontalSpacing(int(TOKENS["space.1"]))
+        st.addWidget(_label("Stabilize (radii)", "editBoxLabel"), 0, 0)
+        st.addWidget(_label("Jitter (radii)", "editBoxLabel"), 0, 1)
+        st.addWidget(_label("Tiles", "editBoxLabel"), 0, 2)
+        self.stabilize = ScrubField(STABILIZE, mode.stabilize, "Stroke stabilizer: a lazy rope, in brush radii")
+        self.stabilize.committed.connect(lambda v: self._set("stabilize", float(v)))
+        self.jitter = ScrubField(JITTER, mode.jitter, "Stroke jitter: dabs move across the stroke, in radii")
+        self.jitter.committed.connect(lambda v: self._set("jitter", float(v)))
+        self.tiles = ScrubField(TILES, mode.tile_count, "Tiling symmetry: copies of each stroke along X")
+        self.tiles.committed.connect(self._tiles)
+        st.addWidget(self.stabilize, 1, 0)
+        st.addWidget(self.jitter, 1, 1)
+        st.addWidget(self.tiles, 1, 2)
+        lay.addLayout(st)
         # tissues (bodies)
         self.tissue_label = _label("Tissue (1-5): a layer keeps its tissue", "editBoxLabel")
         lay.addWidget(self.tissue_label)
@@ -164,8 +225,18 @@ class SculptPanel(GlassFrame):
             self.hide()
             return
         self.title.setText(m.layer or "New layer")
+        shown = next((g for g, members in GROUPS if m.brush in members), self.group)
+        self.group = shown
+        members = dict(GROUPS).get(shown, ())
+        for g, btn in self.group_buttons.items():
+            btn.setChecked(g == shown)
         for b, btn in self.brush_buttons.items():
-            btn.setChecked(b == m.brush)
+            btn.setChecked(b == m.brush and m.tool is None)
+            btn.setVisible(b in members or not any(b in ms for _g, ms in GROUPS))
+        self.gesture_btn.setText(f"Gesture: {m.gesture_word()}" if m.tool else "Gesture")
+        self.stabilize.set_value(m.stabilize)
+        self.jitter.set_value(m.jitter)
+        self.tiles.set_value(m.tile_count)
         self.radius.set_value(m.radius_px)
         self.strength.set_value(m.strength)
         self.falloff_btn.setText(f"Falloff: {m.falloff.capitalize()}")
@@ -230,6 +301,52 @@ class SculptPanel(GlassFrame):
         self.raise_()
 
     # -- acting --------------------------------------------------------------------------------------------
+    def mask_menu(self) -> QMenu:
+        m = QMenu(self)
+        for k, word in MASK_WORDS.items():
+            m.addAction(word, lambda k=k: self.mode.mask_filter(k))
+        m.addSeparator()
+        m.addAction("Mask from Cavity", lambda: self.mode.mask_from("cavity"))
+        m.addAction("Mask Faces Toward the View", lambda: self.mode.mask_from("slope"))
+        m.addSeparator()
+        m.addAction("Show All Face Sets", self.mode.show_all)
+        return m
+
+    def gesture_menu(self) -> QMenu:
+        from .sculpt_mode import GESTURES
+
+        m = QMenu(self)
+        m.addAction("Brush (no gesture)", lambda: self.mode.set_tool(None))
+        m.addSeparator()
+        for k, (_shape, word) in GESTURES.items():
+            m.addAction(word, lambda k=k: self.mode.set_tool(k))
+        return m
+
+    def _group(self, g: str) -> None:
+        self.group = g
+        members = dict(GROUPS)[g]
+        if self.mode.brush not in members:
+            self.mode.set_brush(members[0])  # a tab shows its group and picks its first brush
+        else:
+            self.sync()
+
+    def _brush(self, b: str) -> None:
+        if self.mode.tool is not None:
+            self.mode.set_tool(None)
+        self.mode.set_brush(b)
+
+    def _set(self, what: str, v: float) -> None:
+        setattr(self.mode, what, v)
+        self.mode.refresh()
+
+    def _tiles(self, v: float) -> None:
+        m = self.mode
+        m.tile_count = max(1, int(round(v)))
+        if m.tile_count > 1 and not any(m.tile_offset):
+            lo, hi = m._base_bounds()
+            m.tile_offset = (float(hi[0] - lo[0]) / m.tile_count, 0.0, 0.0)  # side by side along X
+        m.refresh()
+
     def _radius(self, v: float) -> None:
         self.mode.radius_px = float(v)
         self.mode.refresh()

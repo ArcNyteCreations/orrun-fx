@@ -282,6 +282,12 @@ class SculptCommands:
         u /= max(float(np.linalg.norm(u)), 1e-12)
         y = np.cross(v, u)
         pts = np.asarray(g["points"], np.float64)
+        keep = np.r_[True, np.any(np.abs(np.diff(pts, axis=0)) > 1e-6, axis=1)]  # repeated points: no zero edges
+        pts = pts[keep]
+        if shape != "line" and len(pts) > 3 and np.allclose(pts[0], pts[-1], atol=1e-6):
+            pts = pts[:-1]  # a lasso closed by hand: the outline closes itself
+        if len(pts) < (2 if shape in ("line", "box") else 3):
+            raise _err("the gesture needs more distinct points")
         W = np.array([at_plane(q) for q in pts])
         from ..core.field_nodes import _euler
 

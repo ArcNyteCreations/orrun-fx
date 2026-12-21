@@ -44,7 +44,7 @@ def find_seam(a, b, cell: float, near=None) -> np.ndarray:
     """The concave seam where parts ``a`` and ``b`` (FieldModels) meet: points on both surfaces in an inside
     corner, ordered into one line and resampled every ``cell``. ``near``: keep the line nearest this point when
     the parts meet along more than one. Raises ValueError when they don't meet."""
-    from scipy.spatial import cKDTree
+    from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
 
     alo, ahi = (np.asarray(v, np.float64) for v in a.bounds())
     blo, bhi = (np.asarray(v, np.float64) for v in b.bounds())

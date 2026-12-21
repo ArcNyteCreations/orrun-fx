@@ -79,8 +79,9 @@ def parse(d: dict) -> Op:
         if mode == "invert":
             out.update(lo=_vec(d, "lo"), hi=_vec(d, "hi"))
     elif kind in ("mask_from", "expand", "gesture"):
-        out.update(lo=_vec(d, "lo"), hi=_vec(d, "hi"))
-        if not all(a < b for a, b in zip(out["lo"], out["hi"], strict=True)):
+        lo, hi = _vec(d, "lo"), _vec(d, "hi")
+        out.update(lo=lo, hi=hi)
+        if not all(a < b for a, b in zip(lo, hi, strict=True)):
             raise StrokeError("lo must be below hi on every axis")
         combine = str(d.get("combine", "replace"))
         if combine not in COMBINE:
@@ -156,7 +157,7 @@ def surface_blocks(f, cell: float, lo, hi, near: float = 2.0):
     if np.prod(b1 - b0 + 1) > 8_000_000:
         raise StrokeError("the op's box is too big for the layer's cell; mask a smaller area")
     keys = np.stack(np.meshgrid(*[np.arange(b0[k], b1[k] + 1) for k in range(3)], indexing="ij"), -1).reshape(-1, 3)
-    centre = (keys * SPAN + (SPAN - 1) / 2.0) * cell
+    centre = (keys.astype(np.float64) * SPAN + (SPAN - 1) / 2.0) * cell
     half = math.sqrt(3) * (SPAN - 1) / 2.0 * cell
     keep = np.abs(f(centre)) <= half + near * cell
     out = []

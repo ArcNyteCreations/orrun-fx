@@ -44,7 +44,7 @@ def _grad(d: np.ndarray, cell: float) -> np.ndarray:
 
 def redistance(d: np.ndarray, cell: float, band: float | None = None) -> np.ndarray:
     """Exact distance to the zero level of ``d`` (signed like ``d``), from surface points and a k-d tree."""
-    from scipy.spatial import cKDTree
+    from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
 
     g = _grad(d, cell)
     gn = np.linalg.norm(g, axis=-1)

@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
+
 import json
 
 RETOPO_COMMANDS = ("retopo_new", "retopo_edit", "retopo_export", "uv_seam_add", "uv_seams_clear", "uv_report")
@@ -17,6 +20,14 @@ def _err(msg: str):
 
 
 class RetopoCommands:
+    if TYPE_CHECKING:
+        scene: Any
+
+        def field(self, node: str, frame: float = 0.0, graph: dict | None = None) -> Any: ...
+        def geometry(self, node: str, frame: float = 0.0) -> Any: ...
+        def _edit(self, label: str, change: Callable) -> Any: ...
+        def _set_paint_stack(self, *a: Any, **k: Any) -> Any: ...
+
     def _input_of(self, node: str, socket: str) -> str | None:
         for ln in self.scene.graph.get("links", []):
             if ln["to"] == node and ln["in"] == socket:
@@ -29,9 +40,9 @@ class RetopoCommands:
             raise _err(f"{node!r} is not a {kind.replace('_', ' ').title()} node")
         return n
 
-    def retopo_new(self, source: str, name: str = "retopo") -> dict:
-        """Add a Field Retopo node on field node ``source`` (shown in the viewport) to draw quads on. One undo
-        step."""
+    def retopo_new(self, source: str, name: str = "retopo", show: bool = True) -> dict:
+        """Add a Field Retopo node on field node ``source`` to draw quads on; ``show`` shows the cage in the viewport
+        (Retopo mode keeps the field shown and draws the cage over it). One undo step."""
         if self.field(source) is None:
             raise _err(f"{source!r} gives no field")
         out: dict = {}
@@ -39,7 +50,8 @@ class RetopoCommands:
         def change(g):
             nid = g.add_node("field_retopo", g.unique_id(name, numbered=False), {})
             g.connect(source, "field", nid, "field")
-            g.set_flag(nid, "display", True)
+            if show:
+                g.set_flag(nid, "display", True)
             out["node"] = nid
 
         self._edit(f"new retopo on {source}", change)

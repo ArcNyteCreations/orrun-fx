@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
+
 import json
 
 from . import curves as CV
@@ -20,6 +23,14 @@ def _err(msg: str):
 
 
 class CurveCommands:
+    if TYPE_CHECKING:
+        scene: Any
+
+        def field(self, node: str, frame: float = 0.0, graph: dict | None = None) -> Any: ...
+        def geometry(self, node: str, frame: float = 0.0) -> Any: ...
+        def _edit(self, label: str, change: Callable) -> Any: ...
+        def _set_paint_stack(self, *a: Any, **k: Any) -> Any: ...
+
     def _curve_node(self, node: str) -> dict:
         n = self.scene.graph["nodes"].get(node)
         if n is None or n["type"] != "field_spline":

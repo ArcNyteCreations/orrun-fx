@@ -19,7 +19,7 @@ def seam_edges(qm, lines: list, width: float) -> set:
     along it (within 35 degrees)."""
     if not lines:
         return set()
-    from scipy.spatial import cKDTree
+    from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
 
     edges = set()
     for f in qm.F:

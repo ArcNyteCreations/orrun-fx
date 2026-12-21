@@ -2085,10 +2085,10 @@ def weld_heat_tint(node: str, seam: str, width: float = 0.025, opacity: float = 
 
 # --- retopo ----------------------------------------------------------------------------------------------
 
-def retopo_new(source: str, name: str = 'retopo') -> dict:
+def retopo_new(source: str, name: str = 'retopo', show: bool = True) -> dict:
     """
-    Add a Field Retopo node on field node ``source`` (shown in the viewport) to draw quads on. One undo
-    step.
+    Add a Field Retopo node on field node ``source`` to draw quads on; ``show`` shows the cage in the viewport
+    (Retopo mode keeps the field shown and draws the cage over it). One undo step.
 
     [group: retopo; changes the scene (undoable)]
     """

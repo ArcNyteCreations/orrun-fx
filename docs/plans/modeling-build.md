@@ -69,4 +69,26 @@ welds) work, with the export side (UVs, manual retopology) to match, all non-des
 
 ## As built
 
-(filled in as parts land)
+All of A-G landed on branch `claude/project-thread-ky7tvi` in one PR. Tests per part: `tests/sculpt/test_brushes_new.py`,
+`tests/sculpt/test_masks_sets.py`, `tests/unified/test_combine_modes.py`, `test_deforms.py`, `test_filters.py`,
+`test_curves.py`, `test_welds.py`, `test_uv_retopo.py`; app: `tests/app/test_modeling_modes.py` (bench
+`tests/app/modeling_bench.py`, also the shot maker: `ORRUNFX_MODELING_SHOTS=<dir>`). Shots: project files
+`orrun-fx/modeling/build/shots/` (GL under xvfb, Solid shading).
+
+Decisions and gaps:
+
+- **Curve and Retopo are modes on the mode row**, not new rail verbs (keeps the 12-verb rail). Retopo keeps the
+  field shown and draws the cage over it (`retopo_new(show=False)`). The UV layout is a glass box in Retopo mode (U),
+  not a bottom pin; hand UV moves are not built.
+- **numpy only**: the `deform`, `sweep` and `weld` recipe kinds have no Warp or Rust evaluator yet (automatic
+  fallback). Sweep is about 4 s per million points on the 4-CPU box. Port is follow-up work.
+- **Estimates, not data**: weld ripple pitch/height per process, heat tint sRGB, spot weld dent depth
+  (docs/WELDING.md lists sources and gaps).
+- **UV fill**: the 0.6 fill gate holds on the test cylinder; a 600-face regular remesh of a sphere packs 13
+  charts at 46 % fill (overlap 0, stretch 100 %). Packing is the existing F6 packer; better packing is follow-up.
+- **Sculpt mask display**: the overlay draws mask and face set dots from `sculpt_marks` (6000 points, back faces
+  culled by the field's gradient); the viewport itself does not tint bricks yet.
+- Gesture view matrix uses GL depth (near 1 mm, far 10 km) so `sculpt_trim` can invert it; repeated and closing
+  lasso points are dropped before the outline is built (a zero-length edge made NaNs).
+- Acceptance 11: the monkey's new `a_draw_modes` and the Sculpt box's tabs, menus and stroke fields ran 320 local
+  steps clean (two seeds); the full 3-seed monkey runs in CI.

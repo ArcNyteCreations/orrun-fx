@@ -35,7 +35,7 @@ _SEAMS: dict = {}  # (a key, b key, cell, near) -> seam points: finding a seam i
               "spatter": ParamSpec("Spatter", "", -1, 500, -1, 200, 1, 0, integer=True,
                                    help="Spatter drops beside the bead (-1: the process preset)"),
               "seed": ParamSpec("Seed", "", 0, 1_000_000, 0, 100, 1, 0, integer=True, help="Another spatter"),
-              "near": ParamSpec("Near", **dict(unit="m", soft_min=-2.0, soft_max=2.0, step=0.01, vector=True),
+              "near": ParamSpec("Near", unit="m", soft_min=-2.0, soft_max=2.0, step=0.01, vector=True,
                                 help="Where parts meet along several lines: the seam nearest this point"),
               "join": ParamSpec("Join parts", toggle=True, help="Output the parts and the weld together")},
       defaults={"process": "mig", "leg": 0.006, "convexity": -1.0, "pitch": 0.0, "ripple": 0.0, "crater": 0.0005,
@@ -78,7 +78,7 @@ def _bead(ctx, inputs, p):
         from ..fields.model import FieldModel
 
         union = FieldModel.build(f"{me}:u", {"kind": "union", "children": [a.root, b.root]}, [a, b])
-        inst = WD.spatter(seam, union, count, pre["wire"], leg, int(p["seed"]))
+        inst = WD.spatter(seam, union, int(count), pre["wire"], leg, int(p["seed"]))
         if inst:
             parts[f"{me}:drop"] = {"kind": "sphere", "radius": 1.0}
             parts[f"{me}:spatter"] = {"kind": "scatter", "child": f"{me}:drop", "instances": inst}
