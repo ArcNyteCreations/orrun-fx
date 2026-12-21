@@ -128,13 +128,23 @@ against ZOZO with its panels moved 0.1 mm, the chaos floor):
 | drape on a sphere | 0 crossings, 70.6 mm | 101 crossings, 85.3 mm | 15.7 mm |
 | two layers | 0 crossings, 58.3 mm mean, 0.7 mm at the end | 2060 crossings, 58.5 mm | 0.1 mm |
 
-Zero pass-through holds on every case (VBD fails it on all three). The 5 mm shape gate does not: both our solvers
-drape differently from ZOZO by more than ZOZO's own chaos floor, unified no further than VBD except the tunic.
-The likely cause is the material mapping (ZOZO's own stiffness units and bending model against our Lame / D
-values), not contact: a calibration of the mapping on the drape is the next step. So `groups.UNIFIED_HERO` stays
-False (hero groups stay on ZOZO), as planned until B1 and two nightlies are green. The runner is dispatched by hand
-(`slang-render` cmd=experimental/unified-solver/side_by_side.py, target=obelisk gpu=4090); wiring it into the
-nightly is the follow-up with the calibration.
+Zero pass-through holds on every case (VBD fails it on all three). The shape gap had two causes, neither in
+the solver: (1) ZOZO holds gravity off for a garment's `sew_time` even with no seams (VBD and unified only with
+seams), so ZOZO's seamless sheets fell 0.5 s late (layers 313 mm -> 0.6 mm once the cases set `sew_time=0`); (2)
+ZOZO has no material damping and no air drag. Calibration on MoonHome (runs 50776279372, 50790599557, one setting
+at a time): without damping and air on our side the drape went 62 -> 29 mm against a 27.5 mm chaos floor, the
+tunic 29 -> 26 mm against 19 mm, layers 0.6 mm; friction, half stretch and double bending moved it by less than the
+floor's own run-to-run spread (tunic floor 10-19 mm, drape 16-28 mm), so the material mapping stays as it is.
+The 5 mm gate was impossible as written (ZOZO is 10-28 mm from itself after a 0.1 mm nudge), so B1's shape gate
+is now: with matched physics (`SBS_MATCHED=1`, the runner's default; shipped defaults keep damping and air),
+mean distance <= max(5 mm, 1.5 x ZOZO's chaos floor). `groups.UNIFIED_HERO` stays False until that gate is
+green on two nightlies; the runner goes into the nightly with that follow-up (dispatched by hand today:
+`slang-render` cmd=experimental/unified-solver/side_by_side.py, target=moonhome).
+
+Speed note: run-to-run 10x swings on both GPUs (drape 0.25 vs 3-4 s/frame, same code) are the GPU staying in its
+idle power state (P8, ~500 MHz) under our short Vulkan submits, logged with nvidia-smi
+(`unified_timing.py`); fix on the PCs: NVIDIA power management "Prefer maximum performance". Fewer, longer
+submits were tried and dropped (no clock gain; 8 syncs a frame let the tunic's torso through).
 
 Not in this PR: A4 (strap dent on tissue) needs the flesh solver (breast-tissue work); hardware moved by keys is
 refused with a reason and VBD takes it. Newton's VBD formulas are credited in the shader header (Apache-2.0);
