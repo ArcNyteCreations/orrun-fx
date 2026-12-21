@@ -88,13 +88,13 @@ def take_turns(cloth, flesh: Flesh, frames: int, fps: float = 24.0, substeps: in
         worst = 0.0
         for _ in range(substeps):
             if can_redo:
-                saved = cloth.snapshot(), flesh.snapshot()
+                saved = cloth.snapshot(), getattr(flesh, "snapshot")()  # noqa: B009 - optional, checked above
             prev = None
             start = flesh.body_surface()
             for r in range(rounds if can_redo else 1):
                 if r:
                     cloth.restore(saved[0])
-                    flesh.restore(saved[1])
+                    getattr(flesh, "restore")(saved[1])  # noqa: B009
                 # the cloth always meets the skin where it is at the substep's start; a later round only tells it
                 # how the skin really moves during the substep (a skin placed at its end point would jump over
                 # cloth resting on it)

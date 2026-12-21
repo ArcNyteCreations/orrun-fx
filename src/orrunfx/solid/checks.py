@@ -9,14 +9,14 @@ import numpy as np
 
 def crossings(x: np.ndarray, tris: np.ndarray) -> int:
     """Edges that pass through a triangle they do not share a corner with (static test on one state)."""
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     x = np.asarray(x, np.float64)
     tris = np.asarray(tris, np.int64)
     e = np.unique(np.sort(np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]]), axis=1), axis=0)
     cen = x[tris].mean(1)
     size = np.linalg.norm(x[tris[:, 0]] - x[tris[:, 1]], axis=1).max() * 1.5
-    tree = cKDTree(cen)
+    tree = KDTree(cen)
     mid = 0.5 * (x[e[:, 0]] + x[e[:, 1]])
     hits = 0
     for i, near in enumerate(tree.query_ball_point(mid, size)):

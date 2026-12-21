@@ -147,7 +147,8 @@ class RigidSet:
             by_body.setdefault(p[0], []).append(p)
         for k, b in enumerate(self.bodies):
             if b.kinematic:
-                b.x, b.q = b.xp, b.qp
+                if b.xp is not None and b.qp is not None:
+                    b.x, b.q = b.xp, b.qp
                 b.v[:] = 0.0
                 b.w[:] = 0.0
                 continue

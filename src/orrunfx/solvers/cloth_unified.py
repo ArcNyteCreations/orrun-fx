@@ -13,10 +13,16 @@ What it does not take yet is listed by ``scene_refusal``; the contact-group sele
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any, cast
+
 import numpy as np
 
+from ..core.limits import index32
 from ..scene.scene import Scene
 from .cloth_vbd import ClothSolver
+
+if TYPE_CHECKING:
+    from ..solid.core import SolidCore
 
 SUBSTEPS = 24
 
@@ -70,6 +76,14 @@ def scene_refusal(scene: Scene, solver: str = "cloth") -> str | None:
 class UnifiedClothSolver(ClothSolver):
     """The cloth solver interface (SolverAdapter) over solid.core.SolidCore."""
 
+    # what build() leaves (every method but build/close runs after it): the Newton model and state as built, the core
+    model: Any
+    state_0: Any
+    core: SolidCore
+    rigid: Any  # solid.rigid.RigidSet when the cloth holds pieces, else None
+    _imp_acc: Any
+    _air_j: Any
+
     def __init__(self, name: str = "cloth", substeps: int = SUBSTEPS, newton_steps: int = 2, cg_iterations: int = 60,
                  self_contact: bool = True, air_drag: float = 1.0):
         super().__init__(name, substeps=substeps, iterations=1, backend="vbd", self_contact=False, air_drag=air_drag)
@@ -77,7 +91,7 @@ class UnifiedClothSolver(ClothSolver):
         self.newton_steps = newton_steps
         self.cg_iterations = cg_iterations
         self.unified_self_contact = self_contact
-        self.core = None
+        self.core = cast("SolidCore", None)  # set by build()
         self.rigid = None
         self._held: list = []
         self._piece_meshes: dict = {}
@@ -121,7 +135,8 @@ class UnifiedClothSolver(ClothSolver):
         self._imp_acc = None
         for name, (body, local, tris) in self._piece_meshes.items():
             x = self._piece_points(body, local)
-            self._bodies[name] = (self._mesh_start(), len(x), tris.astype(np.int32), x, np.zeros_like(x))
+            self._bodies[name] = (self._mesh_start(), len(x), index32(tris, f"collider {name!r} triangles"), x,
+                                  np.zeros_like(x))
         self._push_mesh(rebuild=True)
         self._spring_seen = None
         self._shape_imp_left = None
@@ -321,14 +336,14 @@ class UnifiedClothSolver(ClothSolver):
         f = self._forces()
         water = self._water_drag(dt)
         if water is not None:
-            c = self.core.m.drag.astype(np.float64).copy()
+            c = self._drag().astype(np.float64).copy()
             for ids, k, target in water.values():
                 np.add.at(c, ids, k)
                 np.add.at(f, ids, (k[:, None] * target).astype(np.float32))
             self.core.set_drag(c.astype(np.float32))
             self._water_on = True
         elif getattr(self, "_water_on", False):
-            self.core.set_drag(self.core.m.drag)
+            self.core.set_drag(self._drag())
             self._water_on = False
         self.core.set_external_forces(f)
         if self.rigid is not None or self._held:
@@ -344,7 +359,7 @@ class UnifiedClothSolver(ClothSolver):
         air_u = getattr(self, "_air_u", None)
         if air_u is not None and getattr(self, "_gas_src", None) is not None:
             # the air drag's impulse goes back to the gas reversed, at the points' end positions (air_impulses)
-            j = -(self.core.m.drag[:, None].astype(np.float64) * (air_u - self.core.velocities())) * dt * n
+            j = -(self._drag()[:, None].astype(np.float64) * (air_u - self.core.velocities())) * dt * n
             self._air_j = j if getattr(self, "_air_j", None) is None or self._air_j.shape != j.shape else self._air_j + j
         if water is not None:  # the drag's impulse, over the call at the end velocity, goes to the water reversed
             v = self.core.velocities().astype(np.float64)
@@ -381,7 +396,7 @@ class UnifiedClothSolver(ClothSolver):
             out = wp.zeros(self.core.m.n, dtype=wp.vec3, device=dev)
             wp.launch(_gas_sampler(), self.core.m.n, [field.view, field.u, field.v, field.w, pts, out], device=dev)
             self._air_u = out.numpy()
-            f += self.core.m.drag[:, None] * self._air_u
+            f += self._drag()[:, None] * self._air_u
         else:
             self._air_u = None
         return f
@@ -401,7 +416,7 @@ class UnifiedClothSolver(ClothSolver):
 
         key = tuple((name, fc.version, fc.count) for name, fc in fields)
         if key != getattr(self, "_part_key", None):
-            stores = [st for _, fc in fields for st in fc.bricks()]
+            stores = [st for _, fc in fields for st in (fc.bricks() if fc.bricks is not None else [])]
             self._simbricks = SimBricks(self.core.dev, stores)
             self._part_key = key
         rows, base = [], 0
@@ -533,7 +548,7 @@ class UnifiedClothSolver(ClothSolver):
             self.state_0.body_qd.assign(bqd)
         self._after(h, 1)
 
-    def _piece_loads(self, h: float, bq: np.ndarray) -> dict[int, tuple[np.ndarray, np.ndarray]]:
+    def _piece_loads(self, h: float, bq: np.ndarray) -> dict[int, tuple]:
         """What the cloth's contact gave each piece over the substep: force and torque about its centre of mass."""
         from ..solid.model import quat_matrix
 
@@ -550,8 +565,8 @@ class UnifiedClothSolver(ClothSolver):
             acc[2].append(pts)
             acc[3].append(fs)
 
-        vimp, vshape = self.core.vertex_shape_impulses() if len(imp) else (None, None)
-        x = self.core.positions().astype(float) if len(imp) else None
+        vimp, vshape = self.core.vertex_shape_impulses() if len(imp) else (np.zeros((0, 3)), np.zeros(0, np.int32))
+        x = self.core.positions().astype(float) if len(imp) else np.zeros((0, 3))
         for k_shape, b in enumerate(self._shape_body):
             k = self._piece_index.get(int(b))
             if k is None or not len(imp):
@@ -608,14 +623,20 @@ class UnifiedClothSolver(ClothSolver):
                 self._acc_steps[k] += n
         self._shape_imp_left = None
 
+    def _drag(self) -> np.ndarray:
+        """Per-vertex air drag the core holds (build sets it; zeros before)."""
+        d = self.core.m.drag
+        return d if d is not None else np.zeros(self.core.m.n, np.float32)
+
     SEW_DAMPING_RATE = 0.0  # set from cloth_vbd.SEW_DAMPING at import
 
     def close(self) -> None:
         if self.core is not None:
             self.core.close()
-            self.core = None
-        if hasattr(super(), "close"):
-            super().close()
+            self.core = cast("SolidCore", None)
+        parent_close = getattr(super(), "close", None)
+        if parent_close is not None:
+            parent_close()
 
 
 def _init() -> None:

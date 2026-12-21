@@ -11,6 +11,7 @@ Results repeat bit for bit: contact lists are sorted before use, cross-thread su
 from __future__ import annotations
 
 import struct
+from typing import Any
 
 import numpy as np
 
@@ -182,7 +183,7 @@ class SolidCore:
         self.bricks = None
         self.n_part = 0
         self.n_cmesh_pts = 0
-        self.grid = None
+        self.grid: dict[str, Any] | None = None
         self.info = buffer(self.dev, 8 * 64 + 4 * 64)
 
     def _write_info(self) -> None:

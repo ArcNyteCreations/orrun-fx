@@ -311,7 +311,7 @@ def colour(m: SolidModel) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         col[v] = c
     ids = np.nonzero(col >= 0)[0]
     order = ids[np.argsort(col[ids], kind="stable")]
-    ncol = int(col.max()) + 1 if len(ids) else 0
+    ncol = int(np.max(col)) + 1 if len(ids) else 0
     counts = np.bincount(col[ids], minlength=ncol).astype(np.int32)
     offs = np.concatenate([[0], np.cumsum(counts)[:-1]]).astype(np.int32) if ncol else np.zeros(0, np.int32)
     return order.astype(np.int32), offs, counts

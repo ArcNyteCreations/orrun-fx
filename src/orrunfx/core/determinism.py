@@ -25,6 +25,7 @@ SOLVER_MODULES = (
     "orrunfx.solvers.cloth_vbd",
     "orrunfx.solvers.character",
     "orrunfx.coupling.coupler",
+    "orrunfx.gas.coupling",
     "orrunfx.destruction.glue",
     "orrunfx.destruction.debris",
     "orrunfx.destruction.crumple",
