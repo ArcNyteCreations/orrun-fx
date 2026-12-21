@@ -236,7 +236,7 @@ def test_footprint_powder_sinks_and_the_dent_stays(dev):
         return np.percentile(p[side, 2], 95) - np.percentile(p[mid, 2], 95)
 
     before = dent(x)
-    from orrunfx.mpm.core import MpmCore, wall_boxes
+    from orrunfx.mpm.core import wall_boxes
 
     lift = MpmCore(np.full(3, -3 * dx), dx, M.record(m, (dx / 2) ** 3)[None], x, np.zeros_like(x),
                    np.zeros(len(x), np.uint32), pl, [M.wave_speed(m)], [True], ground=0.0, ground_mu=0.6,
