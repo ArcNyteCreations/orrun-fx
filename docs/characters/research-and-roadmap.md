@@ -1,3 +1,5 @@
+> **STALE BANNER (2026-12-21).** Grown-body / anny / tissue-layer work stopped 2026-12-20 (import-base replaced it); read as history. See docs/handoff/CLEANUP_PROPOSAL.md.
+
 # Anatomical splat characters: research and roadmap
 
 Dec 11, 2026 · Live version: https://claude.ai/artifact/BaNZA2vW7WkDTcub8TmN7o

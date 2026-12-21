@@ -1,3 +1,5 @@
+> **STALE BANNER (2026-12-21).** Written for work until Dec 17. The owner rules in START_HERE.md win where they differ.
+
 # Rules and decisions (from the owner, Dec 11-14, 2026)
 
 These are Tora's standing rules from the project memory. Repo rules in `CLAUDE.md` still apply on top. When a

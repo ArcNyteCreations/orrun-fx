@@ -1,3 +1,5 @@
+> **STALE BANNER (2026-12-21).** HISTORICAL (Dec 12 InsideOut merge). Contains OpenGL/gsplat/Warp content; archive candidate, see docs/handoff/CLEANUP_PROPOSAL.md.
+
 # Handoff: Anatomical splat characters into Orrun FX
 
 *12 December 2026. Written for the Orrun FX project's coordinator and memory. Paste it there as is.*

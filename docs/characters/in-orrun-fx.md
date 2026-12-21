@@ -1,3 +1,5 @@
+> **STALE BANNER (2026-12-21).** HISTORICAL (Dec 12 InsideOut merge). Contains OpenGL/gsplat/Warp content; archive candidate, see docs/handoff/CLEANUP_PROPOSAL.md.
+
 # Characters inside Orrun FX
 
 How the character core (`packages/splatchar`) plugs into the app, its scene, its solvers and its MCP

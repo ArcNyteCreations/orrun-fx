@@ -1,3 +1,5 @@
+> **STALE BANNER (2026-12-21).** Partly stale: the OpenGL move is done; splat and 'Warp pyro/wrangle' items conflict with current decisions (splats import/export only, sims to Slang). See docs/handoff/CLEANUP_PROPOSAL.md.
+
 # Feature parity checklist: Houdini FX, Nuke, Blender
 
 This maps what the reference tools do to the Orrun FX roadmap, so nothing important is missed. It is built from the tools' **public documentation and release notes only** (links at the end). No binaries were inspected.

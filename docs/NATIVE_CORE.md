@@ -1,3 +1,5 @@
+> **STALE BANNER (2026-12-21).** Partly stale: sims/render move from Warp kernels to Slang; the gl_film reference is gone. See docs/handoff/CLEANUP_PROPOSAL.md.
+
 # Compiled core (Rust)
 
 Orrun FX stays a Python app: Qt (PySide6) for the UI, Warp kernels for the GPU and the sims, Python for

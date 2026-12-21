@@ -1,3 +1,5 @@
+> **STALE BANNER (2026-12-21).** As of 2026-12-14. Lines naming the Warp/splat-era renderer are history; the finger gate is no longer a blocker. Current state: STATE.md.
+
 # Orrun FX: what has to happen before a pre-release candidate
 
 As of Monday Dec 14, 2026, 10:30 AM Pacific. Companion to [ROADMAP_FULL.md](ROADMAP_FULL.md) and

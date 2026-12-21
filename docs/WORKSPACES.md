@@ -1,3 +1,5 @@
+> **STALE BANNER (2026-12-21).** Partly stale: the Splat workspace conflicts with 'splats are import/export only' and grown bodies (P2) were superseded by import-base. See docs/handoff/CLEANUP_PROPOSAL.md.
+
 # Workspaces: Poly and Splat
 
 *December 2026. Design for the two character workflows in the app, and the phases that build it.*
