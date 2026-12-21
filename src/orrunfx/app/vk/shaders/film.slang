@@ -329,7 +329,7 @@ float4 falling_fs(FallOut i) : SV_Target0 {
     if (D.extra.y > 0.5) return float4(D.tint.rgb, a);
     float3 V = normalize(F.eye.xyz - i.wpos), L = normalize(G.key_dir.xyz);
     float3 key = G.key_col.rgb * G.sun_ground * shadow_at(i.wpos, float3(0.0), L);
-    float3 around = 0.5 * (G.horizon.rgb + 0.5 * (G.zenith.rgb + G.ground.rgb));
+    float3 around = 0.5 * (ambient(float3(0.0, 0.0, 1.0)) + ambient(float3(0.0, 0.0, -1.0)));  // as surfaces get it
     // a flake scatters light all ways; a drop shows the world behind it upside down, wide-angle, and glows against the light
     if (D.extra.x > 0.5) return float4(0.9 * (around + key / (4.0 * PI) * 1.6), a);
     float back = pow(saturate(dot(-V, L)), 8.0);

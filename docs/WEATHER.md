@@ -1,0 +1,63 @@
+# Weather
+
+One **Weather** object gives a scene clouds, rain, snow and the ground they fall on. Add it from *Add > Weather*, as a
+Weather node wired into a Weather Solver, or with `create_weather(preset=...)`.
+
+| Preset | What it gives |
+|---|---|
+| `rain`, `downpour` | Falling rain, wet ground, puddles. No simulated air, so it is quick |
+| `after_rain` | Wet ground and puddles, nothing falling |
+| `snowfall`, `blizzard` | Falling snow that piles up (60 times faster than real time), drifting in the blizzard |
+| `fair` | Simulated small cumulus over sunny ground |
+| `storm` | A simulated thunderstorm 10 km tall, with the rain it drops |
+
+## Clouds
+The air starts as a still, layered sky (`sky`) and only its *differences* from that sky are simulated, on the same
+sparse grid as smoke: undisturbed air costs nothing. Rising air expands and cools, its vapour condenses into cloud, and
+the heat that sets free lifts it further. Cloud water gathers into rain, or snow where it is cold, which falls,
+evaporates under the cloud and lands on the ground.
+
+- **`cell` is the cost.** Halving it is 8 times the voxels and twice the steps. 100 m shows fair-weather clouds, 200 m a
+  storm. `detail` adds billows finer than the voxels when the cloud is drawn; it moves no water.
+- **`head_start`** is simulated before the first frame, so a grown storm takes a while to appear.
+- **`time_scale`** runs the weather faster than the shot. Drops near the camera always fall in real time.
+- **Miniatures.** Weather is simulated at full size. For a cloud the size of a room, simulate it at its real size and
+  scale what you export: a cloud `s` times smaller has to move `sqrt(s)` times slower to look the same.
+- The box `lo`..`hi` says where clouds may be and where rain is counted; it is not a wall sideways. Its floor and top are.
+- **`land`** makes the surface part of the ground the wind flows over. Moist wind over a ridge rains mostly on the near
+  side; behind a narrow ridge real rain spills over, and so does this.
+- `export_clouds_vdb` writes the clouds as a fog volume: `density` in 1/m; draw it with density 1, white scattering, no
+  absorption and anisotropy 0.6.
+
+## Ground
+`surface` names the field model (a terrain, a street, a set) that the weather lies on. It is read from above, column by
+column (`ground_cell`), so what stands under a roof stays dry and clear of snow, also when the wind slants the rain in.
+
+- Rain first wets the surface (0.4 mm), then runs down into hollows, which fill level and spill over. On flat ground
+  `hollows` sets how deep the dips are that puddles stand in.
+- Snow lands where the sky reaches, slides off slopes steeper than it can hold, drifts into the lee of obstacles in strong
+  wind and melts above freezing.
+- Snow and puddles are field models, drawn like every other surface.
+- **Animated objects give no shelter** and catch no snow; only `surface` or field colliders without keys do.
+- On a flat floor the wet or snowy ground goes on past the patch. Over a model it ends with the patch.
+
+## What you see
+- **Lit** and **Rendered** draw clouds as volumes, wet ground (darker, smoother), puddles, snow, and the drops and flakes
+  round the camera. Drops too far off to be seen one by one are haze.
+- **In Lit, rain is drawn stronger than real.** A real drop smeared over an exposure is only a few percent opaque. Final
+  renders draw the drops themselves: turn on motion blur for streaks.
+- Lit dims the key light where clouds cover the sun, by one number for the whole view; final renders cast real shadows.
+- A scene has one volume in final renders: smoke wins over clouds, clouds over fog. The render notes say what was left out.
+- While the view moves, Rendered shows the ground dry and without clouds; both come with the still picture.
+
+## How far to trust it
+Checked in `tests/weather` (the gates are in [plans/sims-weather.md](plans/sims-weather.md)): water is conserved, cloud base
+sits where the sky's moisture puts it, and drops carry the asked rate. Against the published rising-bubble tests
+(Bryan and Fritsch 2002), the updraught is 10 % slow at 104 m voxels and the warm cap's peak 15 % cool: peaks a few voxels
+wide are softened. There is no ice or hail apart from snow, no lightning, no Coriolis force and no sunlight heating.
+
+## Sources
+Lipps and Hemler 1982 (air whose density falls with height); Kessler 1969 (rain); Weisman and Klemp 1982, Siebesma et al.
+2003 (skies); Thunderscapes, arXiv 2412.00703 (falling at fixed speeds); Marshall and Palmer 1948, Atlas et al. 1973,
+Gunn and Marshall 1958, Locatelli and Hobbs 1974 (drops and flakes); Fearing 2000 (snow cover); Lekner and Dorf 1988
+(wet surfaces). All reimplemented from the papers.

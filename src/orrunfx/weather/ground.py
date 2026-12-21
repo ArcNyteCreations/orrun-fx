@@ -420,9 +420,20 @@ def layer_store(top: np.ndarray, there: np.ndarray, base: np.ndarray, lo_xy, cel
         T, B, k = T / wsum, B / wsum, k / wsum
         d = np.maximum((z - T) * k, B - skin - z)
         if rim.any():
-            across = np.maximum(away[n] - 1.5, 0.15) * cell
+            across = np.maximum(away[n] - 1.5, 1.0) * cell
             up = np.min([np.maximum(np.maximum(z - b[n] - thick, b[n] - skin - z), 0.0) for b in sheets], axis=0)
-            d = np.where(d > 0.0, np.minimum(d, np.hypot(across, up)), d)
+            way = np.hypot(across, up)
+            m = np.nonzero((away[n] < 3.0) & (d > 0.0))[0]  # beside a rim: the columns round it, one by one
+            for dj, di in NEIGHBOURS:
+                q = (n[0][m] + dj, n[1][m] + di)
+                ok = (q[0] >= 0) & (q[1] >= 0) & (q[0] < ny) & (q[1] < nx)
+                k, q = m[ok], (q[0][ok], q[1][ok])
+                ok = there[q] > 0.0
+                k, q = k[ok], (q[0][ok], q[1][ok])
+                side = np.hypot(np.maximum(np.abs(x[k] - q[1]) - 0.5, 0.0), np.maximum(np.abs(y[k] - q[0]) - 0.5, 0.0))
+                gap = np.maximum(np.maximum((z[k] - edge[q]) * lip[q], base[q] - skin - z[k]), 0.0)
+                way[k] = np.minimum(way[k], np.hypot(side * cell, gap))
+            d = np.where(d > 0.0, np.minimum(d, way), d)
         return np.maximum(d, out)
 
     j, i = np.nonzero(there > 0.0)
