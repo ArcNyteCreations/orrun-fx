@@ -31,7 +31,7 @@ ENTRIES = ("gas_put_ints", "gas_probe_index", "gas_zero_slots", "gas_copy", "gas
            "gas_divergence", "gas_subtract_gradient", "gas_centre_component", "gas_tile_reduce", "gas_reduce",
            "pg_apply", "pg_residual", "pg_jacobi", "pg_coarsen_kind", "pg_restrict", "pg_prolong_add", "pg_axpy",
            "pg_xpay", "pg_scalar", "gas_rasterize_boxes", "gas_rasterize_fields", "gas_box_drag",
-           "gas_burn_surface", "gas_burn_update", "gas_fm_pull", "gas_fm_change")
+           "gas_burn_surface", "gas_burn_update", "gas_fm_pull", "gas_fm_change", "gas_point_impulse")
 ARGS = 288  # bytes per argument record (gas.slang Args)
 GRID_BYTES = 112
 BOXF = 16
@@ -649,6 +649,9 @@ class VkGasSolver:
         for src in self.sources:
             if src.active:
                 lo, hi = src.bounds()
+                parts.append(g.tiles_in_box(lo, hi))
+        for f in self.forces:  # forces that act where something is (cloth pushing the air: gas/coupling.py)
+            for lo, hi in getattr(f, "boxes", lambda pad: [])(2.0 * g.dx):
                 parts.append(g.tiles_in_box(lo, hi))
         busy = np.concatenate(parts).astype(np.int64) if parts else np.zeros((0, 3), np.int64)
         if len(busy) and self.s.pad > 0:

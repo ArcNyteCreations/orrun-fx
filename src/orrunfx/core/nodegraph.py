@@ -51,7 +51,8 @@ ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity", *_
                 "gas_source": ("heat_release", "inflow_turbulence"),
                 # no box (Dec 21): every domain is open, old ones too (owner: nothing made needs the box kept)
                 "gas_domain": ("pad", "max_tiles"), "mpm_domain": ("kill_below", "max_blocks"),
-                "scan_skin_import": ("parts", "normal_map", "recipe")}  # added with a default that keeps old
+                "scan_skin_import": ("parts", "normal_map", "recipe"), "field_boolean": ("steps",),
+                "field_quad_remesh": ("seams",)}  # added with a default that keeps old
 # files behaving as before (docs/SCENE_FORMAT.md); a change of behaviour needs a new node version instead
 SOLVER_KINDS = ("rigid", "fluid", "gas", "hair", "mpm")
 
@@ -1596,7 +1597,7 @@ class Graph:
         t = type_for(n)
         d = {"id": k, "type": t.name, "version": t.version, "latest_version": NODE_TYPES[t.name].version, "kind": "collider" if t.name == "tank" else
              {"source": "object"}.get(t.category, t.category),
-             "title": k if t.category in ("source", "modify", "geometry", "attribute", "hair", "field", "asset") else t.label, "class": t.cls,
+             "title": k if t.category in ("source", "modify", "geometry", "attribute", "hair", "field", "asset", "terrain") else t.label, "class": t.cls,
              "inputs": [s.name for s in t.inputs], "outputs": [s.name for s in t.outputs],
              "socket_types": {s.name: s.type for s in (*t.inputs, *t.outputs)},
              "multi": [s.name for s in t.inputs if s.multi],
@@ -1948,7 +1949,12 @@ from . import gas_nodes  # noqa: E402,F401  (gas microsolver nodes: node network
 from . import particle_nodes  # noqa: E402,F401  (forces and particle operators: node networks N5)
 from . import brick_nodes  # noqa: E402,F401  (registers Field Views and Field Quad Remesh: from brick stores)
 from . import sculpt_nodes  # noqa: E402,F401  (registers Character Body and Sculpt Layer)
+from . import deform_nodes  # noqa: E402,F401  (registers the deform nodes)
+from . import curve_nodes  # noqa: E402,F401  (registers Field Spline and Field Curve Deform)
+from . import weld_nodes  # noqa: E402,F401  (registers Field Weld Bead and Field Spot Weld)
+from . import retopo_nodes  # noqa: E402,F401  (registers Field Retopo)
 from . import import_nodes  # noqa: E402,F401  (registers Field Import: textured props as fields)
 from . import paint_nodes  # noqa: E402,F401  (registers Field Paint: layer stacks on surface tiles)
 from . import scan_skin_nodes  # noqa: E402,F401  (registers Scan Skin Import + Skin Adjust: scanned skin as editable maps)
+from . import terrain_nodes  # noqa: E402,F401  (registers the terrain generator nodes: docs/TERRAIN.md)
 from ..rig import nodes as _rig_nodes  # noqa: E402,F401  (registers the Rig and Pose node types)

@@ -94,6 +94,9 @@ class GasSolver:
             if src.active:
                 lo, hi = src.bounds()
                 parts.append(g.tiles_in_box(lo, hi))
+        for f in self.forces:  # forces that act where something is (cloth pushing the air: gas/coupling.py)
+            for lo, hi in getattr(f, "boxes", lambda pad: [])(2.0 * g.dx):
+                parts.append(g.tiles_in_box(lo, hi))
         busy = np.concatenate(parts).astype(np.int64) if parts else np.zeros((0, 3), np.int64)
         if len(busy) and self.s.pad > 0:
             return grow_tiles(g, busy, self.s.pad)

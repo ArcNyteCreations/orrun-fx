@@ -37,6 +37,9 @@ from ..cloth.commands import PATTERN_COMMANDS, PatternCommands
 from ..fields.commands import FIELD_COMMANDS, FIELD_READS, FieldCommands, FieldGestureCommands
 from ..fields.edit_commands import EDIT_COMMANDS, EDIT_READS, FieldEditCommands
 from ..sculpt.commands import SCULPT_COMMANDS, SCULPT_READS, SculptCommands
+from ..fields.curve_commands import CURVE_COMMANDS, CURVE_READS, CurveCommands
+from ..fields.weld_commands import WELD_COMMANDS, WeldCommands
+from ..fields.retopo_commands import RETOPO_COMMANDS, RETOPO_READS, RetopoCommands
 from ..unified.commands import BRICK_COMMANDS, BRICK_READS, BrickCommands
 from ..paint.commands import PAINT_COMMANDS, PAINT_READS, PaintCommands
 from ..scene.compose_commands import COMPOSE_COMMANDS, COMPOSE_READS, ComposeCommands
@@ -96,6 +99,7 @@ from .lighting_commands import LIGHTING_COMMANDS, LIGHTING_READS, LightingComman
 from .render_commands import RENDER_COMMANDS, RenderCommands
 from .vision import VISION_COMMANDS, VisionCommands
 from .map_commands import MAP_COMMANDS, MapCommands
+from .terrain_commands import TERRAIN_COMMANDS, TERRAIN_READS, TerrainCommands
 from .script_commands import SCRIPT_COMMANDS, SCRIPT_READS, ScriptCommands
 
 KINDS = {
@@ -142,7 +146,7 @@ def _kind_of(obj) -> str:
 GRAPH_SOLVER = {"rigid_box": "rigid", "fluid_block": "fluid", "gas_domain": "gas", "gas_source": "gas", "mpm_domain": "mpm",
                 "mpm_body": "mpm", "liquid_body": "liquid"}
 # kinds whose parameters hold nested objects (panels, seams, keyframes)
-SCENE_SOLVERS = ("cloth", "anim", "character", "metal")  # solvers whose coupling rules live in the scene, not the graph
+SCENE_SOLVERS = ("cloth", "anim", "character", "metal", "liquid")  # solvers whose coupling rules live in the scene, not the graph
 CLOTH_KINDS = ("garment", "strap", "hardware", "animated_box", "mesh_collider", "snap", "character", "metal_sheet")  # scene objects outside the node graph (for now)
 _BUILDERS = {
     "garment": garment_from_dict, "animated_box": animated_box_from_dict, "hardware": hardware_from_dict,
@@ -461,8 +465,8 @@ def hardware_piece(hw, name: str, position=None):
 
 
 class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
-             FieldEditCommands, SculptCommands, RigCommands,
-             CharacterCommands, VisionCommands, MapCommands, RenderCommands, LightingCommands,
+             FieldEditCommands, SculptCommands, CurveCommands, WeldCommands, RetopoCommands, RigCommands,
+             CharacterCommands, VisionCommands, MapCommands, TerrainCommands, RenderCommands, LightingCommands,
              HealthCommands, NetworkEditCommands, ScriptCommands):
     """Holds one scene and, once built, its running simulation.
 
@@ -3351,6 +3355,8 @@ for _name in PATTERN_COMMANDS:
                                                    "list_stitch_styles", "list_fastener_styles"))(getattr(Engine, _name)))
 for _name in NET_COMMANDS:  # subnets, assets in place, help cards (node networks N3)
     setattr(Engine, _name, _guarded(mutates=_name not in NET_READS)(getattr(Engine, _name)))
+for _name in TERRAIN_COMMANDS:  # the terrain generator: building a tile is one undo step, the rest only read
+    setattr(Engine, _name, _guarded(mutates=_name not in TERRAIN_READS)(getattr(Engine, _name)))
 for _name in ZONE_COMMANDS:  # zones and Bake (node networks N4): each edit or bake is one undo step
     setattr(Engine, _name, _guarded(mutates=_name not in ZONE_READS)(getattr(Engine, _name)))
 for _name in NETWORK_EDIT_COMMANDS:  # each network edit is one undo step; copying only reads
@@ -3363,6 +3369,12 @@ for _name in EDIT_COMMANDS:  # Edit mode: each op or repair is one undo step; pi
     setattr(Engine, _name, _guarded(mutates=_name not in EDIT_READS)(getattr(Engine, _name)))
 for _name in SCULPT_COMMANDS:  # Sculpt mode: each stroke or layer change is one undo step
     setattr(Engine, _name, _guarded(mutates=_name not in SCULPT_READS)(getattr(Engine, _name)))
+for _name in CURVE_COMMANDS:  # Curve mode: each point edit is one undo step
+    setattr(Engine, _name, _guarded(mutates=_name not in CURVE_READS)(getattr(Engine, _name)))
+for _name in WELD_COMMANDS:  # welding: a heat tint is one undo step
+    setattr(Engine, _name, _guarded(mutates=True)(getattr(Engine, _name)))
+for _name in RETOPO_COMMANDS:  # Retopo mode and UV seams: each edit is one undo step; exports and reports read
+    setattr(Engine, _name, _guarded(mutates=_name not in RETOPO_READS)(getattr(Engine, _name)))
 for _name in BRICK_COMMANDS:  # brick objects: each bake, edit or stroke is one undo step
     setattr(Engine, _name, _guarded(mutates=_name not in BRICK_READS)(getattr(Engine, _name)))
 for _name in PAINT_COMMANDS:  # paint on bricks: each layer, mask or stroke is one undo step; the list only reads
@@ -3396,7 +3408,7 @@ COMMANDS = [
     *PATTERN_COMMANDS, *HAIR_COMMANDS, *NETWORK_EDIT_COMMANDS,
     "list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",
     "add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
-    *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *RIG_COMMANDS, *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,
+    *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *CURVE_COMMANDS, *WELD_COMMANDS, *RETOPO_COMMANDS, *RIG_COMMANDS, *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
-    *VISION_COMMANDS, *MAP_COMMANDS, *RENDER_COMMANDS, *LIGHTING_COMMANDS, *HEALTH_COMMANDS, *SCRIPT_COMMANDS,
+    *VISION_COMMANDS, *MAP_COMMANDS, *TERRAIN_COMMANDS, *RENDER_COMMANDS, *LIGHTING_COMMANDS, *HEALTH_COMMANDS, *SCRIPT_COMMANDS,
 ]  # fmt: skip

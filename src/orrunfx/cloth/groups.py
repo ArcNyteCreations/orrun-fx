@@ -16,12 +16,14 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-TIER = {"nedo": "Preview", "vbd": "Fast", "zozo": "Hero"}
+TIER = {"nedo": "Preview", "vbd": "Fast", "zozo": "Hero", "unified": "Unified"}
 BACKEND_OF = {v.lower(): k for k, v in TIER.items()} | {k: k for k in TIER}
-PINS = ("vbd", "zozo", "nedo")
+PINS = ("vbd", "zozo", "nedo", "unified")
 NEAR_TOUCH = 0.15  # [m] bounds this close can touch once cloth moves
 NEAR_HANDOVER = 0.5  # [m] groups this close on different solvers are handed over one way
-ORDER = ("zozo", "vbd", "nedo")  # nearest option when a pin is unsupported: Hero, then Fast, then Preview
+ORDER = ("zozo", "unified", "vbd", "nedo")  # nearest option when a pin is unsupported: Hero, Unified, Fast, Preview
+# hero groups (no two-way coupling) go to Unified instead of ZOZO once it is trusted (two green nightlies in a row)
+UNIFIED_HERO = False
 
 
 @dataclass
@@ -230,6 +232,15 @@ def _nedo_ok(scene, g: Group, preview: bool) -> bool:
     return cloth_nedo.scene_refusal(restrict(scene, g)) is None
 
 
+def _unified_ok(scene, g: Group) -> bool:
+    """The unified solver may take this group: the scene is format 20+ and the solver takes everything in it."""
+    if not getattr(scene.settings, "cloth_unified", False):
+        return False
+    from ..solvers import cloth_unified
+
+    return cloth_unified.auto_refusal(restrict(scene, g)) is None
+
+
 def restrict(scene, group_or_names):
     """A copy of ``scene`` holding only some garments, straps and hardware (a Group, or a dict from ``ClothPlan.view``)."""
     import dataclasses
@@ -270,23 +281,31 @@ def plan(scene, requested: str | None = None, preview: bool = False, available=N
                     notes.append(f"{item2} wants {TIER.get(pin2, pin2)} but touches {item}, pinned to {TIER[pin]}: "
                                  f"the group runs on {TIER[pin]}")
             if pin not in TIER:
-                notes.append(f"{item}: unknown solver {pin!r}; use vbd, zozo or nedo")
+                notes.append(f"{item}: unknown solver {pin!r}; use vbd, zozo, nedo or unified")
                 pin = "vbd"
             g.pinned, g.backend, g.reason = pin, pin, f"{item} is pinned to {TIER[pin]}"
         elif asked != "auto":
             g.pinned, g.backend, g.reason = asked, asked, f"the scene is set to {TIER.get(asked, asked)}"
         else:
             why = _two_way_reason(scene, g)
+            uni = avail.get("unified", False) and _unified_ok(scene, g)
             if why:
-                g.backend, g.reason = "vbd", f"{why}: needs two-way contact"
+                g.backend, g.reason = ("unified" if uni else "vbd"), f"{why}: needs two-way contact"
             elif _nedo_ok(scene, g, preview):
                 g.backend, g.reason = "nedo", "soft garments in a live preview"
+            elif uni and UNIFIED_HERO:
+                g.backend, g.reason = "unified", "no two-way coupling: guaranteed contact"
             elif avail.get("zozo", False):
                 g.backend, g.reason = "zozo", "no two-way coupling: guaranteed contact"
             else:
-                g.backend, g.reason = "vbd", "Hero solver not installed"
+                g.backend, g.reason = ("unified", "Hero solver not installed") if uni else ("vbd", "Hero solver not installed")
         if not avail.get(g.backend, True):
-            alt = next((b for b in ORDER if avail.get(b, True) and b != g.backend), "vbd")
+            def can(b):
+                if b == "unified":
+                    return avail.get("unified", False) and _unified_ok(scene, g)
+                return avail.get(b, True)
+
+            alt = next((b for b in ORDER if can(b) and b != g.backend), "vbd")
             notes.append(f"{g.name}: {TIER[g.backend]} is not available here ({_why_not(g.backend)}); "
                          f"nearest option: {TIER[alt]}")
             g.backend, g.reason = alt, f"{TIER[g.backend]} not available; using {TIER[alt]}"
@@ -307,7 +326,10 @@ def plan(scene, requested: str | None = None, preview: bool = False, available=N
 def _availability() -> dict[str, bool]:
     from ..solvers import cloth_vbd, cloth_zozo
 
+    from ..solvers import cloth_unified
+
     return {"vbd": True, "zozo": bool(cloth_zozo.available()[0]), "nedo": True,
+            "unified": bool(cloth_unified.available()[0]),
             "_vbd": cloth_vbd.backend_available("vbd")[0] if hasattr(cloth_vbd, "backend_available") else True}
 
 

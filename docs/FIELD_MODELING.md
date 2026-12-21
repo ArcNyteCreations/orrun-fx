@@ -581,6 +581,42 @@ already live in the crumple solver's mesh), hits on wood weakening its glue, cha
 The AI is an optional helper throughout: every node and parameter works from the UI alone, and agents use the
 same nodes through `create_node` and `set_node_param`.
 
+## Seams, deforms and filters (modeling build, 2026-12-21)
+
+Plan and acceptance: docs/plans/modeling-build.md. Every op below keeps the field a distance bound (sampled
+|grad| at most 1.05, measured by `fields/filters.measure`), so ray tracing and bricks never overshoot.
+
+### Field Boolean seams
+
+`seam` on Field Boolean: sharp, round, chamfer, smooth (as before) and the hg_sdf modes **columns** (round flutes
+along the seam), **stairs** (flat steps), **pipe** (a tube along the seam), **engrave** (a V cut), **groove** (a
+channel) and **tongue** (a raised rib); `radius` sizes them, `steps` (default 4) counts columns and stairs. numpy
+(`splatchar/model/sdf.py`), Warp and the Rust core agree within 1e-5 m (`tests/unified/test_combine_modes.py`).
+
+### Deforms
+
+Recipe kind `deform` (`splatchar/model/deform.py`); the field is evaluated through the inverse map and divided by the
+local stretch, so it stays a bound. Nodes (`core/deform_nodes.py`):
+
+| Node | What it does |
+| --- | --- |
+| Field Simple Deform | bend, twist, taper or stretch along an axis (Blender's Simple Deform) |
+| Field Wave | a travelling sine along an axis |
+| Field Lattice Deform | a Bezier lattice (counts, offsets per control point, margin) |
+| Field Texture Displace | displace along the normal by value noise or an image |
+| Field Shrinkwrap | pull onto a target field, with an offset |
+| Field Curve Deform | bend a field along a Field Spline (docs/CURVES.md) |
+
+numpy only for now: the Warp and Rust evaluators fall back to numpy for `deform`, `sweep` and `weld` (a port is
+follow-up work).
+
+### Field Filter and field health
+
+**Field Filter** (`fields/filters.py`): fillet (rounds inside corners only), round, smooth (MBO steps: gaussian and
+redistance), laplacian, gaussian, median and redistance, over a band of the field on a grid of `cell` (0 picks one),
+written back as a band store. **`field_health(node, cell, frame)`** reports volume, area, |grad| statistics and the
+Lipschitz excess, the field health check that replaces Blender's mesh-repair tools (BLENDER_PARITY section 7).
+
 ## Parity
 
 | Need | Blender 5.3 | Houdini 22 | Orrun FX |

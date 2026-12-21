@@ -26,8 +26,9 @@ from PySide6.QtWidgets import QWidget
 
 from .theme import TOKENS
 
-MODES = ("object", "edit", "sculpt", "rig")
-MODE_WORDS = {"object": "Object", "edit": "Edit", "sculpt": "Sculpt", "rig": "Rig"}
+MODES = ("object", "edit", "sculpt", "rig", "curve", "retopo")
+MODE_WORDS = {"object": "Object", "edit": "Edit", "sculpt": "Sculpt", "rig": "Rig", "curve": "Curve", "retopo": "Retopo"}
+DRAW_MODES = ("curve", "retopo")  # app/draw_modes.py: win.curve_mode, win.retopo_mode
 NOT_READY: dict[str, str] = {}  # modes still being built (none now: Sculpt M3 and Rig R1 are live)
 SELECT_KEYS = {Qt.Key.Key_1: "vertex", Qt.Key.Key_2: "edge", Qt.Key.Key_3: "face", Qt.Key.Key_4: "part"}
 DRAG_TOOLS = ("box", "lasso", "paint")
@@ -393,6 +394,13 @@ class EditMode(QObject):
                 return False
         elif mode != "sculpt" and self.mode == "sculpt" and sculpt is not None:
             sculpt.leave()
+        for dm in DRAW_MODES:  # Curve and Retopo mode keep their own state too
+            m = getattr(self.win, f"{dm}_mode", None)
+            if mode == dm and self.mode != dm:
+                if m is None or not m.enter():
+                    return False
+            elif mode != dm and self.mode == dm and m is not None:
+                m.leave()
         rig = getattr(self.win, "rig_mode", None)
         if mode == "rig" and self.mode != "rig":
             if rig is None or not rig.enter():
@@ -1587,7 +1595,9 @@ class EditMode(QObject):
             rig = getattr(w, "rig_mode", None)
             words = (self.summary() if self.mode == "edit" else
                      f"Sculpt · {sculpt.summary()}" if self.mode == "sculpt" and sculpt is not None else
-                     f"Rig · {rig.summary()}" if self.mode == "rig" and rig is not None else None)
+                     f"Rig · {rig.summary()}" if self.mode == "rig" and rig is not None else
+                     f"{MODE_WORDS[self.mode]} · {getattr(w, f'{self.mode}_mode').summary()}"
+                     if self.mode in DRAW_MODES and getattr(w, f"{self.mode}_mode", None) is not None else None)
             st.set_mode(self.mode, words)
             if self.mode == "edit":  # the standing line says the mode's keys; Object mode gives the verb's back
                 if not self._noted:

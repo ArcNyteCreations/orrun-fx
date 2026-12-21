@@ -34,7 +34,7 @@ struct Draw {
     float4 centre;  // grid centre; surfels: override rgb + a flag
     uint first;  // first index (or vertex) this draw reads
     int indexed;  // 1: g_idx gives the vertices
-    int stripes;  // 1: darken the end of every ring or layer (g_inside)
+    int stripes;  // 1: darken the end of every ring or layer (g_inside); 2: Heatmap value per vertex (extra.zw range)
     int flags;  // surfels: bit 0 quantized; sprites: bit 0 alpha from tint.a
     uint chunk;  // surfels: records per chunk box
     uint lighting_override;  // 1: flat (X-ray's faint edges, Wire)
@@ -166,7 +166,9 @@ MeshOut mesh_vert(uint vid) {
 [shader("fragment")]
 Targets mesh_fs(MeshOut i) {
     float3 col = D.base.rgb;
-    if (D.stripes != 0) {
+    if (D.stripes == 2) {
+        col = heat_ramp((i.inside - D.extra.z) / max(D.extra.w - D.extra.z, 1e-9));  // Heatmap: a value per vertex
+    } else if (D.stripes != 0) {
         float x = frac(i.inside), aa = max(fwidth(i.inside), 1e-4);
         float late = smoothstep(0.78 - aa, 0.78 + aa, x) * (1.0 - smoothstep(1.0 - aa, 1.0, x));
         col *= lerp(1.0, 0.55, late);

@@ -58,10 +58,12 @@ NODE_W = L.W["mid"]  # the default (mid) width; far nodes are narrower, near one
 SOCKET_R = L.SOCKET / 2
 # socket and wire colours by data type
 SOCKET_COLOUR = {k: TOKENS.get(f"wire.{k}", L.NODE_TOKENS[f"wire.{k}"])
-                 for k in ("objects", "solver", "coupling", "geometry", "field")}
+                 for k in ("objects", "solver", "coupling", "geometry", "field", "terrain", "terrain_feature")}
 WIRE_HELP = {"objects": "objects", "solver": "a solver's result", "coupling": "a coupling",
              "geometry": "geometry (points, faces and attributes)",
-             "field": "a field (an exact solid shape, meshed by Field to Mesh)"}
+             "field": "a field (an exact solid shape, meshed by Field to Mesh)",
+             "terrain": "a terrain (a world, its erosion and its stages)",
+             "terrain_feature": "a terrain feature (a shape, spline or mask that steers a terrain)"}
 ZONE_HELP = {"foreach": "A start and an end: the nodes between run once per piece, point, primitive, object or copy",
              "repeat": "A start and an end: the nodes between run N times, each pass on the last result",
              "simulation": "A start and an end: the nodes between carry the state from frame to frame"}
@@ -2669,7 +2671,8 @@ class NodeView(QGraphicsView):
         groups, hits = [], []
         for category, cat in (("source", "Objects"), ("modify", "Modify"), ("geometry", "Geometry"),
                                 ("attribute", "Attributes and groups"), ("hair", "Hair and fur"),
-                                ("field", "Fields (hard surface)"), ("asset", "Subnets and assets"),
+                                ("field", "Fields (hard surface)"), ("terrain", "Terrain"),
+                                ("asset", "Subnets and assets"),
                                 ("simulation", "Loops and simulation"), ("particles", "Particles and forces"),
                                 ("gas", "Gas"), ("solver", "Solvers"), ("output", "Output")):
             group = [(k, t) for k, t in types.items() if t["category"] == category]

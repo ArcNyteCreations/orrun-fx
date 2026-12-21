@@ -37,7 +37,18 @@ SHAPE_IDS = {"box": 0, "sphere": 1, "cylinder": 2, "torus": 3, "capsule": 4, "co
 SHAPE_RIM = 8  # an edge node on a cylinder's rim
 BOOL_IDS = {"union": 0, "intersect": 1, "subtract": 2}
 BOOL_GROOVE = 3  # OP_BOOL kind: a channel of depth p0, half-width p1 cut into a along b's surface
-BLEND_IDS = {"sharp": 0, "smooth": 1, "round": 2, "chamfer": 3}
+BLEND_IDS = {
+    "sharp": 0,
+    "smooth": 1,
+    "round": 2,
+    "chamfer": 3,
+    "columns": 4,
+    "stairs": 5,
+    "pipe": 6,
+    "engrave": 7,
+    "groove": 8,
+    "tongue": 9,
+}
 
 
 class Program:
@@ -140,7 +151,7 @@ def _compile(r: Recipe, nid: str, prog: Program) -> None:
         _compile(r, ch[0], prog)
         for c in ch[1:]:
             _compile(r, c, prog)
-            prog.emit(OP_BOOL, BOOL_IDS[k], blend, (r_,), push=-1)
+            prog.emit(OP_BOOL, BOOL_IDS[k], blend, (r_, float(n.get("steps", 4))), push=-1)
     elif k in ("shell", "offset"):
         _compile(r, n["child"], prog)
         if k == "shell":
@@ -246,8 +257,8 @@ def _shape_params(n: dict) -> tuple:
 @wp.func
 def _edge_profile(h0: float, h1: float, blend: int, r: float, convex: float) -> float:
     if convex > 0.5:  # material to take away: inside both faces, outside their blended intersection
-        return wp.max(wp.max(h0, h1), -_bool(1, blend, h0, h1, r))
-    return wp.max(_bool(0, blend, h0, h1, r), -wp.min(h0, h1))  # material to add in the corner
+        return wp.max(wp.max(h0, h1), -_bool(1, blend, h0, h1, r, 4.0))
+    return wp.max(_bool(0, blend, h0, h1, r, 4.0), -wp.min(h0, h1))  # material to add in the corner
 
 
 @wp.func
@@ -318,10 +329,65 @@ def _shape(kind: int, q: wp.vec3, p: vecP) -> float:
 
 
 @wp.func
-def _bool(kind: int, blend: int, a: float, b: float, r: float) -> float:
+def _fmod(x: float, m: float) -> float:
+    return x - m * wp.floor(x / m)
+
+
+@wp.func
+def _ustairs(a: float, b: float, r: float, n: float) -> float:
+    s = r / n
+    u = b - r
+    return wp.min(wp.min(a, b), 0.5 * (u + a + wp.abs(_fmod(u - a + s, 2.0 * s) - s)))
+
+
+@wp.func
+def _ucolumns(a: float, b: float, r: float, n: float) -> float:
+    if n < 2.0:
+        return _ustairs(a, b, r, 1.0)
+    s2 = 1.4142135623730951
+    cr = r * s2 / ((n - 1.0) * 2.0 + s2)
+    px = (a + b) * 0.70710678118654752 - s2 / 2.0 * r + cr * s2
+    py = (b - a) * 0.70710678118654752
+    if int(n) % 2 == 1:
+        py = py + cr
+    py = _fmod(py + cr, 2.0 * cr) - cr
+    col = wp.min(wp.sqrt(px * px + py * py) - cr, px) * 0.70710678118654752
+    return wp.min(wp.min(a, b), wp.max(col, wp.max(a, b) - r))
+
+
+@wp.func
+def _dcolumns(a0: float, b: float, r: float, n: float) -> float:
+    if n < 2.0:
+        return -_ustairs(-a0, b, r, 1.0)
+    a = -a0
+    s2 = 1.4142135623730951
+    cr = r * s2 / ((n - 1.0) * 2.0 + s2)
+    px = (a + b) * 0.70710678118654752 - s2 / 2.0 * r - cr * s2 / 2.0
+    py = (b - a) * 0.70710678118654752 + cr
+    if int(n) % 2 == 1:
+        py = py + cr
+    py = _fmod(py + cr, 2.0 * cr) - cr
+    col = wp.max(-wp.sqrt(px * px + py * py) + cr, px) * 0.70710678118654752
+    return -wp.min(wp.min(a, b), wp.max(col, wp.max(a, b) - r))
+
+
+@wp.func
+def _bool(kind: int, blend: int, a: float, b: float, r: float, n: float) -> float:
     if kind == 2:  # subtract = intersect(a, -b)
         b = -b
+    if blend == 7:  # engrave, groove, tongue: B's surface is a guide line on A
+        return wp.max(a, (a + r - wp.abs(b)) * 0.5)
+    if blend == 8:
+        return wp.max(a, wp.min(a + r, r - wp.abs(b)))
+    if blend == 9:
+        return wp.min(a, wp.max(a - r, wp.abs(b) - r))
     if kind == 0:  # union
+        if blend == 4:
+            return _ucolumns(a, b, r, n)
+        if blend == 5:
+            return _ustairs(a, b, r, wp.max(n, 1.0))
+        if blend == 6:
+            return wp.min(wp.min(a, b), wp.sqrt(a * a + b * b) - r)
         if blend == 1:
             h = wp.max(r - wp.abs(a - b), 0.0) / r
             return wp.min(a, b) - h * h * r * 0.25
@@ -332,6 +398,12 @@ def _bool(kind: int, blend: int, a: float, b: float, r: float) -> float:
         if blend == 3:
             return wp.min(wp.min(a, b), (a - r + b) * 0.70710678118654752)
         return wp.min(a, b)
+    if blend == 4:
+        return _dcolumns(a, -b, r, n)
+    if blend == 5:
+        return -_ustairs(-a, -b, r, wp.max(n, 1.0))
+    if blend == 6:
+        return wp.max(wp.max(a, b), r - wp.sqrt(a * a + b * b))
     if blend == 1:
         h = wp.max(r - wp.abs(a - b), 0.0) / r
         return wp.max(a, b) + h * h * r * 0.25
@@ -372,7 +444,7 @@ def field(
             if c[1] == 3:  # groove
                 st[sp - 2] = wp.max(st[sp - 2], wp.min(st[sp - 2] + params[i][0], params[i][1] - wp.abs(st[sp - 1])))
             else:
-                st[sp - 2] = _bool(c[1], c[2], st[sp - 2], st[sp - 1], params[i][0])
+                st[sp - 2] = _bool(c[1], c[2], st[sp - 2], st[sp - 1], params[i][0], params[i][1])
             sp -= 1
         elif op == 2:  # shell
             st[sp - 1] = wp.abs(st[sp - 1]) - params[i][0]

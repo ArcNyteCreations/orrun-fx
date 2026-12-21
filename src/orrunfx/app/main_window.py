@@ -79,6 +79,8 @@ from ..fields.commands import FIELD_COMMANDS, FIELD_READS
 from ..fields.edit_commands import EDIT_COMMANDS, EDIT_READS
 from ..sculpt.commands import SCULPT_COMMANDS, SCULPT_READS
 from .sculpt_mode import OTHER_EDITS as SCULPT_OTHER_EDITS
+from ..fields.curve_commands import CURVE_COMMANDS, CURVE_READS
+from ..fields.retopo_commands import RETOPO_COMMANDS, RETOPO_READS
 from ..rig.commands import RIG_COMMANDS, RIG_READS
 from ..fields.tools import FIELD_TOOLS as FIELD_TOOL_ROWS
 from ..gas.presets import PYRO_PRESETS
@@ -174,7 +176,7 @@ def layout_from(settings=None, default: str = "stage") -> str:
     return "stage"
 
 
-LAYOUT_VERSION = 5  # bump when the set of docks changes, so layouts saved by older builds are not restored
+LAYOUT_VERSION = 6  # bump when the set of docks changes, so layouts saved by older builds are not restored
 VIEWS = (("persp", "view_perspective", "Perspective"), ("front", "axis_front", "Front"),
          ("side", "axis_side", "Side"), ("top", "axis_top", "Top"))  # fmt: skip
 DISPLAY = (("grid", "grid", "Grid"), ("tank", "shading_bbox", "Tank"), ("particles", "particles", "Particles"),
@@ -604,6 +606,12 @@ class MainWindow(QMainWindow):
         self.sculpt_mode = SculptMode(self)  # Sculpt mode (M3): brushes, tissues, the Sculpt Layer stack
         self.sculpt_mode.attach()
         self.sculpt_panel = None  # its box, made with the Stage frame
+        from .draw_modes import CurveMode, RetopoMode
+
+        self.curve_mode = CurveMode(self)  # Curve mode: Field Splines drawn and edited on the view
+        self.curve_mode.attach()
+        self.retopo_mode = RetopoMode(self)  # Retopo mode: a quad cage drawn on the shown field
+        self.retopo_mode.attach()
         self._update_undo_buttons()
         self._show_pipeline()
         self._fill_create()
@@ -1215,6 +1223,13 @@ class MainWindow(QMainWindow):
         self.render_dock = self._dock("Render", "render_still", self.render_panel, Qt.RightDockWidgetArea)
         self.tabifyDockWidget(self.outliner_dock, self.render_dock)
         self.render_dock.hide()
+        # terrain: the Terrain board's Build panel (tile size, near detail, build, export), beside the Lens
+        from .terrain_panel import TerrainBuildPanel
+
+        self.terrain_panel = TerrainBuildPanel(self._graph_edit, self.send, self.terrain_watch)
+        self.build_dock = self._dock("Build", "mesh_grid", self.terrain_panel, Qt.RightDockWidgetArea)
+        self.tabifyDockWidget(self.outliner_dock, self.build_dock)
+        self.build_dock.hide()
         # lighting: the Light verb's presets, lamps, world and exposure (docs/plans/lighting.md)
         from .lighting_panel import LightingPanel
 
@@ -1406,11 +1421,15 @@ class MainWindow(QMainWindow):
         minimap over the shot. Both read the scene on the UI thread and draw only while shown."""
         from .scene_map import MapPanel, MapSource
 
+        from ..terrain.watch import TerrainWatch
+
+        # the terrain the Terrain board shows: its recipe from the graph, its map pictures made on a worker thread
+        self.terrain_watch = TerrainWatch(lambda: self.engine.scene.graph)
         self.map_source = MapSource(proxies=self._map_proxies, signature=self._map_signature,
                                     shot=self._map_shot, selected=lambda: self.selected or self._map_picked,
                                     select=self.map_select, fly_to=self.map_fly_to,
                                     ground=lambda: float(self.viewport.ground_height()),
-                                    place=self._place_minimap)
+                                    place=self._place_minimap, terrain=self.terrain_watch.current)
         self._map_picked = None  # a brick object picked on the map (it has no Lens selection of its own yet)
         self.map_panel = MapPanel(self.map_source, on_minimap=lambda: self.toggle_minimap(True))
         EditorFocus.install(self.map_panel.canvas, (Qt.Key_F, Qt.Key_P, Qt.Key_Home))
@@ -3744,7 +3763,7 @@ class MainWindow(QMainWindow):
     def docks(self) -> tuple:
         return (self.outliner_dock, self.params_dock, self.log_dock, self.node_dock, self.character_dock,
                 self.create_dock, self.pattern_dock, self.spreadsheet_dock, self.agent_dock, self.curves_dock,
-                self.render_dock)
+                self.render_dock, self.build_dock)
 
     def area_under_cursor(self):
         """The dock the mouse is over, or None (the viewport, timeline or outside the window)."""
@@ -4655,6 +4674,15 @@ class MainWindow(QMainWindow):
         if name in RIG_COMMANDS or name in ("undo", "redo", "set_node_param", "set_node_flag", "delete_node",
                                             "load_scene", "new_scene", "connect", "disconnect"):
             self.rig_mode.on_done(name, result)
+        draws = CURVE_COMMANDS + RETOPO_COMMANDS
+        if name in draws and name not in CURVE_READS + RETOPO_READS:  # Curve / Retopo mode changed the scene
+            self._refresh_scene()
+            self._refresh_markers()
+            self._update_undo_buttons()
+            self._scene_changed(self.slider.value())
+        if name in draws or name in ("undo", "redo", "set_node_param", "delete_node", "load_scene", "new_scene"):
+            self.curve_mode.on_done(name, result)
+            self.retopo_mode.on_done(name, result)
         if name == "step" and self.cooking is not None and not (result or {}).get("cancelled"):
             self._end_cook()
 
@@ -4702,6 +4730,10 @@ class MainWindow(QMainWindow):
                 self.notice(message.split(":", 1)[1].strip(), 8000)
         if message.split(":", 1)[0] in SCULPT_COMMANDS:
             self.sculpt_mode.on_failed(message)
+        if message.split(":", 1)[0] in CURVE_COMMANDS:
+            self.curve_mode.on_failed(message)
+        if message.split(":", 1)[0] in RETOPO_COMMANDS:
+            self.retopo_mode.on_failed(message)
         if message.split(":", 1)[0] in RIG_COMMANDS:  # Rig mode too
             self.rig_mode.on_failed(message)
             if origin == "UI":
@@ -7241,7 +7273,7 @@ class MainWindow(QMainWindow):
         return {"Find": self.outliner_dock, "Lens": self.params_dock, "Graph": self.node_dock,
                 "Pattern": self.pattern_dock, "Map": self.map_dock, "Spreadsheet": self.spreadsheet_dock,
                 "Curves": self.curves_dock, "Agent": self.agent_dock, "Render": self.render_dock,
-                "Lighting": getattr(self, "lighting_dock", None)}.get(name)
+                "Build": self.build_dock, "Lighting": getattr(self, "lighting_dock", None)}.get(name)
 
     def _enter_stage(self) -> None:
         if self.maximized is not None:
@@ -7326,6 +7358,10 @@ class MainWindow(QMainWindow):
             from .rig_panel import RigPanel
 
             self.rig_panel = RigPanel(self.viewport, self.rig_mode, self.stage)
+            from .draw_modes import curve_panel, retopo_panel
+
+            self.curve_mode.panel = curve_panel(self.viewport, self.curve_mode, self.stage)
+            self.retopo_mode.panel = retopo_panel(self.viewport, self.retopo_mode, self.stage)
             self.stage.on_mode = self.edit_mode.set_mode
             self.viewport.on_hover = self._stage_hover
         # the panels move into the drawers (docked glass slots over the shot)

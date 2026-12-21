@@ -19,8 +19,9 @@ from . import features as F
 EDIT_COMMANDS = ("field_pick", "field_select", "field_features", "field_edit_op", "field_edit_ops", "field_edit_set",
                  "field_edit_repair", "field_edit_key", "field_edit_expand", "field_edit_collapse", "field_measure",
                  "field_to_cage", "field_cage_import", "field_import", "field_export", "field_import_scan",
-                 "field_skin_adjust")  # fmt: skip
-EDIT_READS = ("field_pick", "field_select", "field_features", "field_edit_ops", "field_measure", "field_export")
+                 "field_skin_adjust", "field_health")  # fmt: skip
+EDIT_READS = ("field_pick", "field_select", "field_features", "field_edit_ops", "field_measure", "field_export",
+              "field_health")
 EXPORT_FORMATS = ("gltf", "usd", "mtlx")
 HOW = ("loop", "ring", "grow", "shrink", "similar", "linked", "all")
 REPAIRS = ("rebind", "disable", "enable", "move", "remove", "rollback", "clear_rollback")
@@ -128,6 +129,21 @@ class FieldEditCommands:
         r = self._edit_field(node, frame).recipe()
         feats = [f for f in F.all_features(r, kind or None) if F.visible(r, f)]
         return {"features": [f.describe() for f in feats], "count": len(feats)}
+
+    def field_health(self, node: str, cell: float = 0.0, frame: float = 0.0) -> dict:
+        """Field health of ``node``: volume, surface area and how true its distance is (|grad| near the surface:
+        max, mean, share within 5 % of 1, and the Lipschitz excess, which must stay at most 0.05 so tracing never
+        steps through the surface). ``cell`` is the sampling grid (0: the part's size / 96). Fix a poor one with
+        Field Filter: redistance."""
+        from .filters import measure
+
+        f = self._edit_field(node, frame)
+        if cell < 0:
+            raise _err("cell must not be negative")
+        lo, hi = f.bounds()
+        if cell and float(np.max(np.asarray(hi) - lo)) / cell > 400:
+            raise _err("cell too small for this part (over 400 cells on a side)")
+        return measure(f, cell or None)
 
     def field_measure(self, node: str, names: list, frame: float = 0.0) -> dict:
         """Live readouts for a selection: a face's wall thickness, an edge's length and, at an inside corner, the
@@ -242,12 +258,13 @@ class FieldEditCommands:
         return out
 
     def field_export(self, node: str, path: str, faces: int = 5000, size: int = 2048, formats: list | None = None,
-                     frame: float = 0.0) -> dict:
+                     frame: float = 0.0, seams: list | None = None) -> dict:
         """Export ``node``'s field as a textured mesh: clean quads with UVs (Field Quad Remesh's F6 remesher) and the
         surface tiles baked onto them as texture maps (base colour + opacity, ORM, normal, emission, coat weight,
         height), written as glTF 2.0 (KHR_materials_*), OpenUSD and MaterialX OpenPBR. ``path``: a folder, or a file
         whose stem names the files (``prop.gltf``). A field that is not an import with tiles exports its shape with
-        plain maps. ``size``: texture side in texels. Changes nothing in the scene."""
+        plain maps. ``size``: texture side in texels. ``seams``: your UV seams, lines on the surface [[[x, y, z],
+        ...], ...] (as marked with uv_seam_add). Changes nothing in the scene."""
         import os
 
         from ..core import import_nodes as IN
@@ -280,6 +297,10 @@ class FieldEditCommands:
         shape = field_store(f, res, node)
         try:
             qm = QM.remesh(shape, f, faces=faces)
+            if seams:
+                from ..unified import uv as UV
+
+                QM.unwrap(qm, extra_seams=UV.seam_edges(qm, seams, 0.75 * qm.edge))
         except ValueError as e:
             raise _err(f"{node}: {e}") from None
         placed = IN.textured_parts(f)  # imports, moved or joined: each read in its own space

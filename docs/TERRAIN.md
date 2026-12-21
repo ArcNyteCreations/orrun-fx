@@ -1,0 +1,116 @@
+# Terrain
+
+Orrun FX's terrain generator builds landscapes from kilometres down to a metre: a mountain range eroded by rivers,
+the ravines in its slopes, the scree under its cliffs, and the snow, grass and rock on top. It lives in the node
+graph (category **Terrain**), on the **Terrain** board of the Stage, and in code mode (`terrain_*` commands). The
+result is a field model on bricks, drawn and rendered directly; polygons only when you export.
+
+Plan and gates: `docs/plans/terrain.md`. Research behind the choices: project files `orrun-fx/terrain/`.
+
+## Using it
+
+**On the Terrain board** (rail: WORLD > Terrain). The shot stays big; the map card at its top right shows the
+terrain from above (**PLAN**: materials lit by the sun, water, contour lines), in **SIDE** view (its silhouette and
+the section through the middle), by **HEIGHT** (a fixed colour ramp from the lowest to the highest point) and by
+**FLOW** (where water runs: brighter is more upstream area). The bottom frame holds the terrain Graph and, beside
+the Lens, the **Build** panel:
+
+- *Start from preset* adds a Terrain Preset node: Alpine range, Rolling hills, Canyon, Desert mesas, Volcanic
+  island.
+- *Tile size* and *Near detail* choose how much terrain becomes bricks round the origin and how fine (a 512 m tile
+  at 2 m builds in seconds; 1 m shows every ravine and takes longer).
+- *Build* bakes that tile into a field model (a Terrain To Field Model node, shown in the shot). One undo step.
+- *Export* writes the tile as EXR heights and OBJ / USD meshes with splat weights and scatter instances.
+
+The map pictures are made on a worker thread, so editing a node never holds the window; the map updates when the
+new terrain is ready.
+
+**Nodes.** A terrain wire (triangle socket, green) carries a terrain *recipe*; nothing heavy runs until something
+samples it, and every expensive step is cached by content, so changing a late stage never re-solves the early ones.
+
+| Node | What it does |
+|---|---|
+| Terrain Macro | Starts a world (seed, grid size, cell) and erodes it: uplift, rivers cutting down (stream power), lakes filling to their spill point, hillslopes creeping and scree settling at the talus angle |
+| Terrain Preset | A finished landscape to start from (see above), any seed |
+| Terrain Shape | A volcano, crater, mesa, plateau, island or hill: stamped, pinned (erosion keeps it) or as extra uplift |
+| Terrain Spline | A ridge, river or road through points: ridges rise, rivers carve a graded valley erosion keeps, roads flatten a bench |
+| Terrain Mask | Where something applies: by altitude, slope, flow, curvature, noise, painted strokes or an image; steers uplift, erodibility or a stage's strength |
+| Terrain Detail Erode | Close-up erosion on a fine grid (default 3.75 m), seamless across tiles |
+| Terrain Amplify | Ravines and gullies running downhill (phasor noise), sized by wavelength |
+| Terrain Strata | Rock layers and terraces on steep ground |
+| Terrain Noise | Plain fractal roughness |
+| Terrain Climate | Snow line and rain shadow from a prevailing wind |
+| Terrain Auto Material | Rock, scree, dirt, grass, sand and snow weights by slope, height, flow and climate |
+| Terrain Scatter | Rocks, trees or anything as instances, a pure function of world position |
+| Terrain To Field Model | Bakes a region into bricks with splat and flow channels |
+
+Features (shapes, splines, masks) wire into the Macro or Preset node's *features* input; a mask also wires into a
+stage's *mask* input to limit it.
+
+**Code mode.**
+
+```python
+info = terrain_info(stats=True)            # which terrain the scene shows, its size, stages, slope/relief numbers
+terrain_preview("map.png", layer="flow")   # the map card's picture as a PNG (plan, height or flow)
+terrain_build(size=512, cell=1.0)          # bake a tile into a field model and show it (one undo step)
+terrain_export("tiles/", size=2048, step=1.0, tile=512, formats=["exr", "usd"])
+```
+
+Exported tiles are `tile + 1` samples a side, so neighbours share their edge samples exactly (no cracks when
+displaced side by side); `overlap` adds samples beyond that. EXR and PNG rows run north first. Each tile has a
+metadata JSON (origin, step, min/max height for displacement bounds, seed, content key) and `terrain_tiles.json` lists them.
+
+## How it works
+
+**One world, sampled anywhere.** A terrain is a seed plus a fixed macro grid (default 256 x 256 cells of 30 m,
+centred on the origin). The macro layer is solved once for the whole world and cached by content key. Everything
+finer (detail erosion, ravines, strata, noise, materials, scatter) is a pure function of world position, using
+our own fixed-polynomial maths (`terrain/fmath.py`) and integer hashing, so any tile, at any time, in any order,
+gets the same bits: two neighbouring tiles agree exactly on their shared edge (the seam gate checks `==`).
+
+**Macro erosion.** Uplift (optionally varied by features and masks) against river incision by the stream power
+law `dh/dt = U - K A^m |grad h|` (n = 1, m = 0.4), solved implicitly along the drainage tree (Braun and Willett
+2013) on coarse-to-fine levels. Flow is D8; depressions are routed through a basin graph with a priority flood
+(Barnes et al. 2014 idea) so water leaves every closed basin over its lowest pass, and the path from the pass to the
+pit is carved so outlets incise. Real lakes (deeper than 1 m, at least 4 cells) fill to their spill level and show
+as water. Hillslope diffusion acts off the channels (so river profiles keep their concavity), and thermal erosion
+settles slopes steeper than a varied talus angle into scree.
+
+**Close-up detail** runs on world-aligned overlapping patches (48 cells plus an 8-cell halo) blended by a partition
+of unity. Each patch erodes its own fine grid with the coarse parent's drainage area as a floor, so small gullies
+know the big river they feed (the coarse-parent-plus-halo idea from Schott et al. 2024, reimplemented). Ravines are
+phasor noise (Tricard et al. 2019; Grenier et al. 2024 for terrain), reimplemented from the papers: kernels oriented
+across the downslope direction, a ravine-shaped profile, a compact window so it is local and seamless. A level of
+detail rule skips detail and ravines finer than twice the sampling step.
+
+**Bricks.** `terrain_build` and To Field Model turn the height into an ordinary SDF, `z - h`
+scaled by the steepest slope so it never overshoots and cut off at the tile's sides and floor,
+in a brick store, plus two voxel channels: splat weights (6 materials, u8) and flow (log area, u8). About 1 KB per
+surface brick. The viewport traces these bricks directly at any size (a terrain tile is its own view store).
+
+**Materials and climate.** Snow above a snow line lowered on north faces and in the wind's lee; rain shadow from
+upwind ridges on the macro grid; rock above the rock slope, scree under cliffs where thermal erosion dropped debris,
+dirt in channels, sand on flats near water, grass elsewhere where rain allows. Weights always sum to one.
+
+**Presets are checked against real terrain.** `scripts/terrain/dem_stats.py` measured real elevation tiles (AWS
+Terrain Tiles; Bernese Alps, Colorado Rockies, Appalachians, Grand Canyon) into `tests/terrain/dem_stats.json`:
+median and 90th percentile slope, relief, hypsometric integral, drainage density and river concavity. The gates
+hold the Alpine and Rolling hills presets inside bands round those numbers, and check that erosion moves a terrain
+toward them. The DEM data is not shipped or fetched at run time.
+
+## Limits and next stages
+
+- One macro grid per world: a world is as big as its grid times its cell (7.7 km at 256 x 30 m; 2048 x 30 m is
+  61 km). Paging a whole world into bricks as the camera moves is renderer work for later; Build makes one tile.
+- Not yet: meandering rivers, braids, deltas, coasts (T4); sims carving terrain (T5); a learned terrain prior (T6).
+- Canyon, Desert mesas and Volcanic island are look presets, not matched to DEM statistics.
+- The shot shows the built tile in the shading mode's clay: the viewport and renderer do not read the splat
+  channel yet. The map card and the exports (USD primvars, EXR layers) carry the materials.
+
+## Licences
+
+All code here is our own. Reimplemented from papers: stream power (Braun and Willett 2013), priority flood (Barnes et
+al. 2014), multi-scale erosion amplification (Schott et al. 2024; their code is MIT and was read, not copied), phasor
+noise (Tricard 2019, Grenier 2024; public code is AGPL and was not used). GPL terrain tools (richdem, TopoToolbox,
+Blender ANT) were not used. Elevation statistics were measured from AWS Terrain Tiles (Mapzen terrarium; sources
+include SRTM, GMTED, NED and others, see the AWS registry entry); only the summary numbers are in the repo.

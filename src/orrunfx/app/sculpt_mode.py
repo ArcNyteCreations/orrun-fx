@@ -22,8 +22,8 @@ from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
-from ..sculpt.brushes import BRUSH_WORDS, BRUSHES, FALLOFFS, STAMPS
-from ..sculpt.commands import SCULPT_COMMANDS, SCULPT_READS, dab_positions
+from ..sculpt.brushes import BRUSH_WORDS, BRUSHES, FALLOFFS, STAMPS, WHOLE_STROKE
+from ..sculpt.commands import SCULPT_COMMANDS, SCULPT_READS, dab_positions, jitter, stabilize
 from .theme import TOKENS
 
 TISSUE_KEYS = {Qt.Key.Key_1: "bone", Qt.Key.Key_2: "muscle", Qt.Key.Key_3: "fat", Qt.Key.Key_4: "skin",
@@ -36,6 +36,12 @@ OTHER_EDITS = ("undo", "redo", "set_node_param", "set_node_flag", "delete_node",
 SPACING = 0.1  # dabs every tenth of the radius
 PREVIEW_MS = 90  # live stroke preview: at most this often
 LAZY = 0.0  # lazy mouse: off (the stroke follows the cursor)
+# gesture tools: drag a box, a lasso or a line on the view (docs/SCULPT_MODE.md "Masks, face sets and gestures")
+GESTURES = {"mask_box": ("box", "Box Mask"), "mask_lasso": ("lasso", "Lasso Mask"), "hide_box": ("box", "Box Hide"),
+            "trim_box": ("box", "Box Trim"), "trim_lasso": ("lasso", "Lasso Trim"),
+            "line_project": ("line", "Line Project")}  # fmt: skip
+MARK_POINTS = 6000  # mask / face set dots the overlay draws
+MASK_FILTERS = ("grow", "shrink", "smooth", "sharpen", "contrast", "invert", "clear")
 SCULPT_NOTE = "Sculpt · drag on the surface · Ctrl inverts, Shift smooths · F radius, Shift+F strength · Tab: Object"
 
 
@@ -115,6 +121,15 @@ class SculptMode(QObject):
         self.falloff = "smooth"
         self.stamp = "none"
         self.symmetry = "x"
+        self.spacing = SPACING  # dab spacing, in radii
+        self.stabilize = 0.0  # lazy-mouse rope, in radii (0 = off)
+        self.jitter = 0.0  # dabs moved across the stroke by up to this many radii
+        self.marks: dict | None = None  # load_marks: the active layer's mask and face set dots
+        self.tile_count = 1  # tiling symmetry: copies along tile_offset
+        self.tile_offset = (0.0, 0.0, 0.0)
+        self.angle = 60.0  # multiplane scrape
+        self.tool: str | None = None  # a gesture tool instead of the brush (GESTURES), or None
+        self.gesture: list[QPointF] | None = None  # the gesture being drawn, in view pixels
         self.tissue = "surface"
         self._hover_queued = False
         self._own_strokes = 0  # sculpt_stroke commands this mode sent that have not come back
@@ -182,6 +197,7 @@ class SculptMode(QObject):
         self.active = True
         self.layer = n if self.engine.scene.graph["nodes"][n]["type"] == "sculpt_layer" else None
         self.refresh()
+        self.load_marks()
         if self.info.get("body") and self.tissue == "surface":
             self.tissue = "muscle"
         if self.overlay is not None:
@@ -245,6 +261,8 @@ class SculptMode(QObject):
 
     def summary(self) -> str:
         t = TISSUE_WORDS.get(self.tissue, self.tissue)
+        if self.tool is not None:
+            return f"{GESTURES[self.tool][1]} · drag on the view"
         return f"{BRUSH_WORDS[self.brush]} on {t}" + (f" · {self.layer}" if self.layer else " · new layer")
 
     def active_row(self) -> dict | None:
@@ -346,7 +364,7 @@ class SculptMode(QObject):
         s = self.stroke
         if s is None:
             return
-        if s["brush"] in ("grab", "elastic_grab", "snake_hook"):
+        if s["brush"] in ("grab", "elastic_grab", "snake_hook", "rotate", "pose"):
             p = self._on_plane(pos, s["points"][-1] if s["brush"] == "snake_hook" else s["start"])
         else:
             p = self._hit(pos)
@@ -371,11 +389,17 @@ class SculptMode(QObject):
         its last cook is the cook the finished stroke makes)."""
         pts = np.array(s["points"])
         r = s["radius"]
-        if s["brush"] in ("grab", "elastic_grab"):
+        if s["brush"] in WHOLE_STROKE:
             dabs = np.array([pts[0], pts[-1]])
             prs = np.array([s["pressures"][0], s["pressures"][-1]])
         else:
-            dabs = dab_positions(pts, r, SPACING) if len(pts) > 1 else pts
+            if self.stabilize > 0 and len(pts) > 1:
+                pts = stabilize(pts, self.stabilize * r)
+                s = dict(s, pressures=list(np.interp(np.linspace(0, 1, len(pts)), np.linspace(0, 1, len(s["pressures"])),
+                                                     s["pressures"])))
+            dabs = dab_positions(pts, r, self.spacing) if len(pts) > 1 else pts
+            if self.jitter > 0:
+                dabs = jitter(dabs, r, self.jitter, seed=len(dabs))
             sp = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))] if len(pts) > 1 else np.zeros(1)
             sd = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(dabs, axis=0), axis=1))] if len(dabs) > 1 else np.zeros(1)
             prs = np.interp(sd, sp, np.asarray(s["pressures"])) if len(pts) > 1 else np.asarray(s["pressures"][:1])
@@ -383,6 +407,11 @@ class SculptMode(QObject):
                   "dabs": [[round(float(v), 6) for v in q] + [round(float(pr), 3)] for q, pr in zip(dabs, prs,
                                                                                                     strict=True)],
                   "falloff": self.falloff, "stamp": self.stamp, "symmetry": self.symmetry}  # fmt: skip
+        if s["brush"] == "multiplane_scrape" and self.angle != 60.0:
+            stroke["angle"] = round(float(self.angle), 2)
+        if self.tile_count > 1 and any(self.tile_offset):
+            stroke["tile_count"] = int(self.tile_count)
+            stroke["tile_offset"] = [round(float(v), 6) for v in self.tile_offset]
         if s["invert"]:
             stroke["invert"] = True
         if self.symmetry:
@@ -397,6 +426,133 @@ class SculptMode(QObject):
             if self.driver and self.info.get("body"):
                 args["driver"] = self.driver
         return args
+
+    # -- gestures, masks and parts ----------------------------------------------------------------------------
+    def load_marks(self) -> None:
+        """The active layer's mask and face sets as surface points with normals, for the overlay to draw (masked
+        areas darkened, face sets tinted); none when the layer has neither."""
+        self.marks = None
+        if not self.active or not self.layer:
+            return
+        try:
+            m = self.engine.sculpt_marks(self.layer, MARK_POINTS)
+        except Exception:  # noqa: BLE001 - a layer mid-edit: nothing to draw
+            return
+        P = np.asarray(m["points"], float).reshape(-1, 3)
+        mask, sets = np.asarray(m["mask"], float), np.asarray(m["set"], int)
+        keep = (mask > 0.05) | (sets > 0)
+        if not keep.any():
+            return
+        P, mask, sets = P[keep], mask[keep], sets[keep]
+        f = self.engine.field(self.layer)
+        try:
+            n = np.asarray(f.gradient(P), float) if f is not None else np.zeros_like(P)
+        except Exception:  # noqa: BLE001
+            n = np.zeros_like(P)
+        self.marks = {"points": P, "normals": n, "mask": mask, "set": sets}
+
+    def _paint_marks(self, p: QPainter) -> None:
+        mk = self.marks
+        if not mk:
+            return
+        xy, z = self._project(mk["points"])
+        eye = np.asarray(self.view.camera.eye(), float)
+        facing = ((eye - mk["points"]) * mk["normals"]).sum(axis=1) > 0
+        show = (z > 0) & facing
+        p.setPen(Qt.PenStyle.NoPen)
+        for i in np.nonzero(show)[0]:
+            s = int(mk["set"][i])
+            if s > 0:  # a face set: one of the edit tints, by id
+                b = col("edit.select")
+                c = QColor.fromHsvF((b.hueF() + s * 0.61803) % 1.0, 0.6 * b.saturationF(), b.valueF(), 0.55)
+                p.setBrush(c)
+                p.drawEllipse(QPointF(xy[i, 0], xy[i, 1]), 2.2, 2.2)
+            if mk["mask"][i] > 0.05:  # masked: darkened, as in every sculpt tool
+                p.setBrush(col("edit.keyline", 0.85 * float(mk["mask"][i])))
+                p.drawEllipse(QPointF(xy[i, 0], xy[i, 1]), 2.6, 2.6)
+
+    def set_tool(self, tool: str | None) -> None:
+        """Pick a gesture tool (GESTURES) or None for the brush again."""
+        if tool is not None and tool not in GESTURES:
+            raise ValueError(f"unknown gesture tool {tool!r}")
+        self.tool = tool
+        self.gesture = None
+        self.refresh()
+
+    def gesture_word(self) -> str:
+        return GESTURES[self.tool][1] if self.tool else "Brush"
+
+    def view_matrix(self) -> list:
+        """The view's world-to-clip matrix (rows first) matching camera.project: NDC x right, y up."""
+        v = self.view
+        w, h = max(1, v.width()), max(1, v.height())
+        f, r, u = (np.asarray(a, float) for a in v.camera.basis())
+        eye = np.asarray(v.camera.eye(), float)
+        s = 0.5 * h / math.tan(0.5 * v.camera.fov)
+        near, far = 1e-3, 1e4  # GL-style depth (z = -1 at near, +1 at far) so the matrix inverts
+        a, b = (far + near) / (far - near), -2 * far * near / (far - near)
+        M = np.zeros((4, 4))
+        M[0, :3], M[1, :3], M[2, :3], M[3, :3] = (2 * s / w) * r, (2 * s / h) * u, a * f, f
+        M[:, 3] = -M[:, :3] @ eye
+        M[2, 3] += b
+        return [round(float(x), 9) for x in M.ravel()]
+
+    def ndc(self, pts) -> list:
+        v = self.view
+        w, h = max(1, v.width()), max(1, v.height())
+        return [[round((p.x() - w / 2) / (w / 2), 6), round((h / 2 - p.y()) / (h / 2), 6)] for p in pts]
+
+    def send_gesture(self, pts: list) -> None:
+        """Send the drawn gesture: a mask / hide op on the layer, or a trim of the shown field."""
+        tool = self.tool
+        if tool is None or len(pts) < 2:
+            return
+        shape = GESTURES[tool][0]
+        if shape == "box":
+            a, b = pts[0], pts[-1]
+            pts = [a, QPointF(b.x(), a.y()), b, QPointF(a.x(), b.y())]
+        elif shape == "line":
+            pts = [pts[0], pts[-1]]
+        if shape != "line" and len(pts) < 3:
+            return
+        ndc, mat = self.ndc(pts), self.view_matrix()
+        node = self.node()
+        if tool.startswith("trim") or tool == "line_project":
+            self.win.send_args("sculpt_trim", {"node": node, "shape": "lasso" if shape == "box" else shape,
+                                               "points": ndc, "matrix": mat, "mode": "cut"})  # fmt: skip
+            return
+        op = {"op": "gesture", "shape": "lasso" if shape == "box" else shape, "points": ndc, "matrix": mat,
+              "target": "hide" if tool == "hide_box" else "mask"}  # fmt: skip
+        self.send_op(op)
+
+    def send_op(self, op: dict) -> None:
+        args = {"node": self.node(), "op": op}
+        if self.layer:
+            args["layer"] = self.layer
+        else:
+            args["new_layer"] = True
+        self.win.send_args("sculpt_op", args)
+
+    def mask_filter(self, mode: str) -> None:
+        if mode not in MASK_FILTERS:
+            raise ValueError(mode)
+        self.send_op({"op": "mask_filter", "mode": mode, "amount": 1})
+
+    def mask_from(self, source: str) -> None:
+        op = {"op": "mask_from", "source": source, "combine": "replace"}
+        if source == "slope":
+            f, _r, _u = self.view.camera.basis()
+            op.update(direction=[-float(v) for v in f], angle=45.0)  # faces turned toward the view
+        self.send_op(op)
+
+    def show_all(self) -> None:
+        self.send_op({"op": "show", "sets": []})
+
+    def extract(self, mode: str = "extract") -> None:
+        if not self.layer:
+            self.win.notice("Extract works on a Sculpt Layer's mask: paint a mask first (M)", 5000)
+            return
+        self.win.send_args("sculpt_extract", {"node": self.layer, "mode": mode})
 
     # -- live preview ----------------------------------------------------------------------------------------
     def _want_preview(self) -> None:
@@ -530,6 +686,7 @@ class SculptMode(QObject):
                 self.win.edit_mode.set_mode("object")
                 return
             self.refresh()
+            self.load_marks()
 
     def on_failed(self, message: str) -> None:
         if message.split(":", 1)[0] == "sculpt_stroke" and self._own_strokes > 0:
@@ -555,12 +712,32 @@ class SculptMode(QObject):
             p.drawEllipse(c, 5, 5)
             if self.joint_drag is not None and self.joint_drag["joint"] == name:
                 self._label(p, f"{self.joint_drag['parent']} ×{self.joint_drag['scale']:.2f}", c + QPointF(10, -10))
+        self._paint_marks(p)
+        g, tool = self.gesture, self.tool
+        if g is not None and len(g) > 1 and tool is not None:
+            pts = g
+            if GESTURES[tool][0] in ("box", "line"):
+                a, b = g[0], g[-1]
+                pts = [a, b] if tool == "line_project" else [a, QPointF(b.x(), a.y()), b, QPointF(a.x(), b.y()), a]
+            elif len(g) > 2:
+                pts = [*g, g[0]]
+            trim = tool.startswith("trim") or tool == "line_project"
+            p.setPen(QPen(col("edit.keyline", 0.8), 3))
+            for a, b in zip(pts[:-1], pts[1:], strict=True):
+                p.drawLine(a, b)
+            p.setPen(QPen(col("edit.select" if trim else "text.hi", 0.95), 1.4, Qt.PenStyle.DashLine))
+            for a, b in zip(pts[:-1], pts[1:], strict=True):
+                p.drawLine(a, b)
+            self._label(p, GESTURES[tool][1], pts[-1] + QPointF(8, 8))
         s = self.stroke
         if s is not None and len(s["screen"]) > 1:
             p.setPen(QPen(col("edit.select", 0.8), 1.5))
             for a, b in zip(s["screen"][:-1], s["screen"][1:], strict=True):
                 p.drawLine(a, b)
         at = self.hover if self.adjust is None else self.adjust["press"]
+        if at is not None and self.tool is not None and self.adjust is None:
+            self._label(p, GESTURES[self.tool][1], at + QPointF(12, 12))  # a gesture tool: no brush ring
+            at = None
         if at is not None and self.joint_drag is None:
             r = self.radius_px
             ring = QPen(col("edit.keyline", 0.67), 3)
@@ -695,6 +872,11 @@ class SculptMode(QObject):
                                "start": float(lengths.get(par, 1.0)), "scale": float(lengths.get(par, 1.0)),
                                "now": pos}  # fmt: skip
             return True
+        if self.tool is not None:  # a gesture: drawn anywhere on the view
+            self.gesture = [pos]
+            if self.overlay is not None:
+                self.overlay.update()
+            return True
         if not self.begin(pos, e.modifiers(), self._pressure(e)):
             return False  # empty space: the view orbits as usual
         if self.overlay is not None:
@@ -716,6 +898,11 @@ class SculptMode(QObject):
             return True
         if self.joint_drag is not None:
             self._drag_joint(pos)
+            return True
+        if self.gesture is not None:
+            self.gesture.append(pos)
+            if self.overlay is not None:
+                self.overlay.update()
             return True
         if self.stroke is not None:
             self.extend(pos, self._pressure(e))
@@ -740,12 +927,20 @@ class SculptMode(QObject):
         if self.joint_drag is not None:
             self._end_joint()
             return True
+        if self.gesture is not None:
+            pts, self.gesture = self.gesture, None
+            self.send_gesture(pts)
+            if self.overlay is not None:
+                self.overlay.update()
+            return True
         if self.stroke is not None:
             self.finish()
             return True
         return False
 
     def describe(self) -> dict:
-        return {"active": self.active, "brush": self.brush, "radius_px": self.radius_px, "strength": self.strength,
+        return {"active": self.active, "brush": self.brush, "tool": self.tool, "radius_px": self.radius_px,
+                "strength": self.strength, "stabilize": self.stabilize, "jitter": self.jitter,
+                "tile_count": self.tile_count,
                 "tissue": self.tissue, "layer": self.layer, "symmetry": self.symmetry, "layers": self.layers,
                 "body": bool(self.info.get("body"))}  # fmt: skip

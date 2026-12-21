@@ -76,6 +76,8 @@ class MapDraw:
     title: str | None = None  # top-left caption (the object count)
     grid: bool = True
     compact: bool = False  # the minimap: no grid text, smaller labels
+    terrain: object | None = None  # a terrain.preview.Preview drawn under everything (Plan: image, Side: profile)
+    layer: str = "plan"  # which Preview image Plan shows: plan, height or flow
 
 
 def _qcolor(c):
@@ -143,6 +145,44 @@ def _dashed(p, pts, colour: str, closed: bool = True, width: float = 1.2) -> Non
         p.drawLine(q[i], q[(i + 1) % len(q)])
 
 
+TERRAIN_SIDE = "#2a2f36"  # the silhouette's fill in Side
+TERRAIN_LINE = "#8fcf5a"  # the section through y = 0 (the terrain wire colour)
+
+
+def draw_terrain(p, w: int, h: int, cam, pv, layer: str = "plan") -> str | None:
+    """The terrain under the boxes: in Plan its picture (``layer``) stretched over its world extent, in Side its
+    silhouette and the section through y = 0. Returns what was drawn (None in 3D)."""
+    from PySide6.QtCore import QPointF, QRectF
+    from PySide6.QtGui import QImage, QPen, QPolygonF
+
+    x0, y0, x1, y1 = pv.extent
+    if cam.view == "plan":
+        img = {"plan": pv.plan, "height": pv.height, "flow": pv.flow}.get(layer, pv.plan)
+        xy, _ = cam.project(np.array([[x0, y0, pv.hrange[0]], [x1, y1, pv.hrange[0]]]), w, h)
+        if xy[1, 1] < xy[0, 1]:  # north up the screen: row 0 (y0) goes at the bottom
+            img = img[::-1]
+        img = np.ascontiguousarray(img)
+        q = QImage(img.data, img.shape[1], img.shape[0], img.shape[1] * 3, QImage.Format.Format_RGB888)
+        r = QRectF(QPointF(min(xy[:, 0]), min(xy[:, 1])), QPointF(max(xy[:, 0]), max(xy[:, 1])))
+        p.setRenderHint(p.RenderHint.SmoothPixmapTransform, True)
+        p.drawImage(r, q)
+        return layer
+    if cam.view == "side":
+        xs = pv.profile_x
+        top, _ = cam.project(np.stack([xs, np.zeros_like(xs), pv.profile_top], 1), w, h)
+        base, _ = cam.project(np.array([[xs[-1], 0.0, pv.hrange[0] - 0.05 * (pv.hrange[1] - pv.hrange[0])],
+                                        [xs[0], 0.0, pv.hrange[0] - 0.05 * (pv.hrange[1] - pv.hrange[0])]]), w, h)
+        poly = QPolygonF([QPointF(*a) for a in top] + [QPointF(*a) for a in base])
+        p.setPen(QPen(_qcolor(TERRAIN_SIDE).lighter(140), 1.0))
+        p.setBrush(_qcolor(TERRAIN_SIDE))
+        p.drawPolygon(poly)
+        mid, _ = cam.project(np.stack([xs, np.zeros_like(xs), pv.profile_mid], 1), w, h)
+        p.setPen(QPen(_qcolor(TERRAIN_LINE), 1.4))
+        p.drawPolyline(QPolygonF([QPointF(*a) for a in mid]))
+        return "side"
+    return None
+
+
 def draw_map(p, w: int, h: int, cam, items: list[SM.Proxy], opt: MapDraw | None = None) -> dict:
     """Draw ``items`` seen by ``cam`` (a MapCamera or PerspCamera) into the painter's w x h area.
     Returns {"drawn", "dots", "labels"} counts (for tests and the speed gate)."""
@@ -155,6 +195,10 @@ def draw_map(p, w: int, h: int, cam, items: list[SM.Proxy], opt: MapDraw | None 
     p.fillRect(QRectF(0, 0, w, h), _qcolor(BG))
     stats = {"drawn": 0, "dots": 0, "labels": 0}
     persp = isinstance(cam, PerspCamera)
+    if opt.terrain is not None and not persp:
+        p.save()
+        stats["terrain"] = draw_terrain(p, w, h, cam, opt.terrain, opt.layer)
+        p.restore()
     b = SM.bounds(items)
     lo, hi = (b if b is not None else (np.array([-5.0, -5, 0]), np.array([5.0, 5, 1])))
     if opt.grid and not persp:
