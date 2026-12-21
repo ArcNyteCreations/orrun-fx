@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """D1 regional skin colour: the hand's region multipliers fitted to published colorimetry through the skin model.
 
-No render: the layered skin model (``splatchar.family.skin_optics``) gives each region's colour from its skin
+No render: the layered skin model (``orrunfx.character.skin_optics``) gives each region's colour from its skin
 values, and ``skin_maps.generate`` sets those values by multiplying the member's base skin by ``REGION_LOOK``.
 Each measured body site is compared with the inner forearm of the same people (the site the NIST spectra and the
 member's base skin stand for), so an instrument's own offset cancels in the difference.
@@ -49,7 +49,7 @@ FOREARM_SUN = 0.8  # regions.py: the forearm's sun weight (the back of the hand'
 
 def luv(lab_: np.ndarray) -> np.ndarray:
     """CIE L*u*v* (D65) of Lab colours (..., 3) (via XYZ)."""
-    from splatchar.family import skin_optics as so
+    from orrunfx.character import skin_optics as so
 
     lab_ = np.asarray(lab_, np.float64)
     L, a, b = lab_[..., 0], lab_[..., 1], lab_[..., 2]
@@ -70,7 +70,7 @@ def luv(lab_: np.ndarray) -> np.ndarray:
 
 def skin_lab(params, surface: float = 0.0) -> np.ndarray:
     """Lab (n, 3) of skin values (n, 6), with ``surface`` reflectance added (a specular-included instrument)."""
-    from splatchar.family import skin_optics as so
+    from orrunfx.character import skin_optics as so
 
     return so.xyz_to_lab(so.xyz(so.reflectance(params) + surface))
 
@@ -78,7 +78,7 @@ def skin_lab(params, surface: float = 0.0) -> np.ndarray:
 def forearm_skin(target, space: str = "lab", surface: float = 0.0) -> np.ndarray:
     """The skin values (6,) whose colour is ``target`` (Lab or Luv): melanin, eumelanin and blood fitted, the rest
     at the model's defaults."""
-    from splatchar.family.skin_optics import Skin
+    from orrunfx.character.skin_optics import Skin
 
     target = np.asarray(target, np.float64)
     conv = (lambda x: x) if space == "lab" else luv
@@ -105,7 +105,7 @@ def back_of_hand(forearm: np.ndarray, look: dict, sun: float) -> np.ndarray:
 
 def palm(forearm: np.ndarray, look: dict, sun: float) -> np.ndarray:
     """The palm's skin values from the inner forearm's (palm weight 1, hand weight 1, no sun)."""
-    from splatchar.family.skin_optics import Skin
+    from orrunfx.character.skin_optics import Skin
 
     s = np.array(forearm, np.float64)
     base_epi = Skin().epidermis_mm
@@ -144,7 +144,7 @@ def fit_back_of_hand(look: dict | None = None, sun: float | None = None) -> Site
     """``HAND_KEYS`` fitted to the back-of-hand minus inner-arm difference of all four Xiao groups (residuals in
     SDs, each group weighted by sqrt(n)); every group left out in turn is predicted by a fit to the other three
     (``held_out``: CIEDE2000 of the predicted difference added to the group's measured forearm, z per channel)."""
-    from splatchar.family.skin_optics import delta_e
+    from orrunfx.character.skin_optics import delta_e
 
     from orrunfx.character.skin_maps import SUN
 
@@ -189,7 +189,7 @@ def fit_palm(look: dict | None = None, sun: float | None = None, fit_set: str = 
     (no model skin reaches its forearm), only its site differences are used."""
     from orrunfx.character.skin_maps import SUN
 
-    from splatchar.family.skin_optics import Skin
+    from orrunfx.character.skin_optics import Skin
 
     look = _look(look)
     sun = SUN if sun is None else sun

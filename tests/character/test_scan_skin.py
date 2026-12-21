@@ -40,7 +40,7 @@ def sheet():
 
 def skin_values():
     """(TEX, TEX, 6) known skin values, a lip patch (thin epidermis, lots of blood), a hair patch mask."""
-    from splatchar.family import skin_optics as SO
+    from orrunfx.character import skin_optics as SO
 
     v = np.linspace(0, 1, TEX)
     U, V = np.meshgrid(v, v)

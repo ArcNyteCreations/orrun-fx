@@ -32,7 +32,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[3]
 OUTS = (
     ROOT / "experimental/orrun-render/src/orrunrender/data/skin_epidermis.npz",
-    ROOT / "packages/splatchar/src/splatchar/data/skin_epidermis.npz",
+    ROOT / "src/orrunfx/character/data/skin_epidermis.npz",
 )
 TAU_S = np.concatenate([[0.0], np.geomspace(1e-3, 20.0, 47)])  # reduced scattering optical thickness
 TAU_A = np.concatenate([[0.0], np.geomspace(1e-4, 40.0, 63)])  # absorption optical thickness

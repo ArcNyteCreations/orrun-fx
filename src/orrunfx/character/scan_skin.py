@@ -102,7 +102,7 @@ def skin_grid(n_melanin: int = 30, n_blood: int = 40):
     away from the default costs like colour error. Melanin, eumelanin share, blood (up to lip levels), oxygenation,
     epidermis thickness (lips 0.01-0.03 mm) and dermis scatter."""
     import numpy as np
-    from splatchar.family import skin_optics as SO
+    from orrunfx.character import skin_optics as SO
 
     d = SO.Skin()
     axes = (
@@ -126,7 +126,7 @@ def cached_grid():
     skin model's data (``ORRUNFX_SCAN_SKIN_CACHE`` or ``~/.cache/orrunfx``)."""
     global _GRID
     import numpy as np
-    from splatchar.family import skin_optics as SO
+    from orrunfx.character import skin_optics as SO
 
     if _GRID is not None:
         return _GRID
@@ -155,7 +155,7 @@ def cached_grid():
 
 def srgb_to_lab(rgb255):
     import numpy as np
-    from splatchar.family import skin_optics as SO
+    from orrunfx.character import skin_optics as SO
 
     lin = _lin(rgb255)
     M709 = np.array([[0.4124, 0.3576, 0.1805], [0.2126, 0.7152, 0.0722], [0.0193, 0.1192, 0.9505]])
@@ -179,7 +179,7 @@ def skin_fit(rgb255, log=print, grid=None, pts=None):
     get a thin one."""
     import numpy as np
     from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
-    from splatchar.family import skin_optics as SO
+    from orrunfx.character import skin_optics as SO
 
     P, feat = grid if grid is not None else cached_grid()
     tree = cKDTree(feat)
@@ -573,7 +573,7 @@ def code_hash() -> str:
 def skin_colour(P):
     """sRGB 0..255 (n, 3) of skin values (n, 6): the layered model's colour."""
     import numpy as np
-    from splatchar.family import skin_optics as SO
+    from orrunfx.character import skin_optics as SO
 
     P = np.asarray(P, np.float64)
     out = np.empty((len(P), 3))
@@ -603,7 +603,7 @@ def import_scan(maps: dict, cell_mm: float = 0.2, face: bool = True, flip: str =
     from ..unified import bricks as B
     from ..unified import materials as UM
     from ..unified.colour_quality import raster
-    from splatchar.family import skin_optics as SO
+    from orrunfx.character import skin_optics as SO
 
     from dataclasses import replace as _rp
 

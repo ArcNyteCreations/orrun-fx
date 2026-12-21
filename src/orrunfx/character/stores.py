@@ -506,7 +506,7 @@ def cornea_sdf(q: np.ndarray) -> np.ndarray:
 def iris_colour(src: CharacterSource, q: np.ndarray) -> np.ndarray:
     """sRGB 0..255 of the sclera store's surface: iris (the ``eye_colour`` trait with radial fibres and a darker
     collarette and limbal ring), black pupil, near-white sclera."""
-    from splatchar.family.skin_optics import lab_to_srgb
+    from orrunfx.character.skin_optics import lab_to_srgb
 
     from .skin_maps import value_noise
 
