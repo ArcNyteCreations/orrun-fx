@@ -121,7 +121,8 @@ with bit-exact seams, and exports to film pipelines (height EXR, mesh, USD with 
 
 Code: `src/orrunfx/terrain/` (fmath, noise, macro, shapes, phasor, detail, core, bricks, export, scatter, metrics,
 presets, preview, watch), `core/terrain_nodes.py` (13 nodes), `core/terrain_commands.py`, `app/terrain_panel.py`,
-map card in `app/scene_map.py` + `render/scene_map_draw.py`. Tests: `tests/terrain/` (27), `tests/app/test_terrain_bench.py`.
+map card in `app/scene_map.py` + `render/scene_map_draw.py`. Tests: `tests/terrain/` (27; after the verify the snow-line, scatter-mask,
+flow-readback, every-tile bounds and USD PointInstancer-count checks were made real), `tests/app/test_terrain_bench.py`.
 User doc: `docs/TERRAIN.md`.
 
 Differences from the plan above, and why:
@@ -133,7 +134,8 @@ Differences from the plan above, and why:
 - **DEM bands** (gate 4) are bands round the measured numbers, not the literal ranges written above: median and
   90th percentile slope within 35% of the measured tile (alpine: Bernese Alps, hills: Appalachians), relief between
   a quarter and twice the tile's (our 7.7 km world vs a ~40 km DEM tile), concavity 0.2-0.8 (alpine seed 1 measures
-  0.60 on the raster; Flint's 0.3-0.7 is the textbook range).
+  0.60 on the raster; Flint's 0.3-0.7 is the textbook range), hypsometric integral 0.2-0.7 (the real tiles span
+  0.25-0.65, wider than the 0.3-0.6 written above) and drainage density between half and twice the tile's.
 - **Phasor orientation** (gate 7) is tested as "the pattern varies across the slope" (mean |cos| between the
   pattern's variation and the gradient < 0.5), the same property seen from the other side. Canyon, Desert mesas and Volcanic island are look presets, not DEM-matched.
 - **Scale aware** (gate 5): relief within 25% and median slope within 0.5-1.1x between 30 m and 60 m cells (slope

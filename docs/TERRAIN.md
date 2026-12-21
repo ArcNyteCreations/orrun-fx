@@ -35,7 +35,7 @@ samples it, and every expensive step is cached by content, so changing a late st
 | Terrain Shape | A volcano, crater, mesa, plateau, island or hill: stamped, pinned (erosion keeps it) or as extra uplift |
 | Terrain Spline | A ridge, river or road through points: ridges rise, rivers carve a graded valley erosion keeps, roads flatten a bench |
 | Terrain Mask | Where something applies: by altitude, slope, flow, curvature, noise, painted strokes or an image; steers uplift, erodibility or a stage's strength |
-| Terrain Detail | Close-up erosion on a fine grid (default 3.75 m), seamless across tiles |
+| Terrain Detail Erode | Close-up erosion on a fine grid (default 3.75 m), seamless across tiles |
 | Terrain Amplify | Ravines and gullies running downhill (phasor noise), sized by wavelength |
 | Terrain Strata | Rock layers and terraces on steep ground |
 | Terrain Noise | Plain fractal roughness |

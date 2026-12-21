@@ -219,6 +219,10 @@ def stream_power(h: np.ndarray, r: Routing, area: np.ndarray, U: np.ndarray, K: 
     return out.reshape(h.shape)
 
 
+MAX_DIFFUSE_STEPS = 32  # explicit sub-steps per call; past this diffuse() goes implicit
+JACOBI_ITERATIONS = 8
+
+
 def diffuse(h: np.ndarray, kappa: float, dt: float, dx: float, fixed: np.ndarray,
             weight: np.ndarray | None = None) -> np.ndarray:
     """Linear hillslope diffusion ``dh/dt = kappa lap h`` (explicit, stable sub-steps; ``fixed`` cells hold).
@@ -226,11 +230,22 @@ def diffuse(h: np.ndarray, kappa: float, dt: float, dx: float, fixed: np.ndarray
     if kappa <= 0.0:
         return h
     steps = max(1, int(np.ceil(dt * 4.0 * kappa / (dx * dx) / 0.9)))
+    w = 1.0 if weight is None else weight
+    if steps > MAX_DIFFUSE_STEPS:  # a long step: implicit sub-steps (stable at any size), a bounded amount of work
+        c = kappa * (dt / MAX_DIFFUSE_STEPS) / (dx * dx) * w
+        for _ in range(MAX_DIFFUSE_STEPS):
+            h0, hn = h, h
+            for _ in range(JACOBI_ITERATIONS):  # (1 + 4c) h' - c sum(neighbours of h') = h
+                p = np.pad(hn, 1, mode="edge")
+                nb = p[1:-1, 2:] + p[1:-1, :-2] + p[2:, 1:-1] + p[:-2, 1:-1]
+                hn = np.where(fixed, h0, (h0 + c * nb) / (1.0 + 4.0 * c))
+            h = hn
+        return h
     c = kappa * (dt / steps) / (dx * dx)
     for _ in range(steps):
         p = np.pad(h, 1, mode="edge")
         lap = p[1:-1, 2:] + p[1:-1, :-2] + p[2:, 1:-1] + p[:-2, 1:-1] - 4.0 * h
-        h = np.where(fixed, h, h + c * lap * (1.0 if weight is None else weight))
+        h = np.where(fixed, h, h + c * lap * w)
     return h
 
 

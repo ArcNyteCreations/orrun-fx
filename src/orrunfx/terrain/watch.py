@@ -41,7 +41,8 @@ def shown_node(graph: dict) -> str | None:
 def signature(graph: dict) -> str:
     nodes = terrain_nodes(graph)
     links = [ln for ln in (graph or {}).get("links", []) if ln.get("to") in nodes or ln.get("from") in nodes]
-    blob = json.dumps([{k: (n["type"], n.get("params")) for k, n in nodes.items()}, links], sort_keys=True,
+    blob = json.dumps([{k: (n["type"], n.get("version"), n.get("params"), n.get("flags")) for k, n in nodes.items()},
+                       links, (graph or {}).get("display")], sort_keys=True,
                       default=str)
     return hashlib.sha1(blob.encode()).hexdigest()
 
@@ -62,6 +63,7 @@ class TerrainWatch:
         self.preview = None
         self.error: str | None = None
         self._thread: threading.Thread | None = None
+        self._pending: Terrain | None = None  # the newest terrain to preview; the worker takes it when free
         self._lock = threading.Lock()
 
     def current(self):
@@ -76,11 +78,13 @@ class TerrainWatch:
         return pv if pv is not None and self.terrain is not None and pv.key == self._key else None
 
     def busy(self) -> bool:
-        return self._thread is not None and self._thread.is_alive()
+        th = self._thread
+        return th is not None and th.is_alive()
 
     def wait(self, timeout: float | None = None) -> None:
-        if self._thread is not None:
-            self._thread.join(timeout)
+        th = self._thread
+        if th is not None:
+            th.join(timeout)
 
     def _retarget(self, g: dict) -> None:
         node = shown_node(g)
@@ -97,18 +101,32 @@ class TerrainWatch:
             self._start(self.terrain)
 
     def _start(self, t: Terrain) -> None:
-        def run():
+        """One worker at a time: a change while it works replaces what it does next (scrubbing a value queues one
+        solve, not one per tick)."""
+        with self._lock:
+            self._pending = t
+            if self._thread is not None and self._thread.is_alive():
+                return
+            self._thread = threading.Thread(target=self._run, name="terrain-preview", daemon=True)
+            self._thread.start()
+
+    def _run(self) -> None:
+        while True:
+            with self._lock:
+                t, self._pending = self._pending, None
+                if t is None:
+                    self._thread = None  # under the lock: a _start from now on starts a new worker
+                    return
+                if t.key() != self._key:
+                    continue  # superseded before it started
             try:
                 pv = self.make(t)
-            except Exception as exc:
+            except Exception as exc:  # shown in the Build panel
                 self.error = str(exc)
-                return
+                continue
             with self._lock:
                 if t.key() == self._key:
                     self.preview = pv
-
-        self._thread = threading.Thread(target=run, name="terrain-preview", daemon=True)
-        self._thread.start()
 
 
 def _cook(graph: dict, node: str) -> dict:

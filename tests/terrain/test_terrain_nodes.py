@@ -129,3 +129,60 @@ def test_terrain_watch_follows_the_graph_and_previews_off_thread():
     w.current()  # the graph changed: a new preview starts, the old one is not shown for the new terrain
     w.wait(120)
     assert w.current().key != first and shown_node(e.scene.graph) == "rough"
+
+
+def test_terrain_watch_runs_one_worker_and_sees_bypass():
+    import threading
+
+    from orrunfx.terrain.watch import TerrainWatch, signature
+
+    gate = threading.Event()
+    made = []
+
+    def slow(t):
+        gate.wait(10)
+        made.append(t.key())
+        from orrunfx.terrain.preview import preview
+
+        return preview(t, 33)
+
+    e = Engine()
+    w = TerrainWatch(lambda: e.scene.graph, make=slow)
+    e.create_node("terrain_macro", "macro", {"size": 32, "steps": 5})
+    w.current()
+    for seed in range(2, 8):  # scrubbing the seed: one worker, and only the newest terrain is made next
+        e.set_node_param("macro", "seed", seed)
+        w.current()
+        assert sum(th.name == "terrain-preview" for th in threading.enumerate()) == 1
+    gate.set()
+    w.wait(60)
+    while w.busy():
+        w.wait(60)
+    assert len(made) == 2 and w.current() is not None and w.current().key == made[-1]
+    e.create_node("terrain_noise", "rough", {})
+    e.connect("macro", "terrain", "rough", "terrain")
+    before = signature(e.scene.graph)
+    e.set_node_flag("rough", "bypass", True)
+    assert signature(e.scene.graph) != before
+
+
+def test_a_build_is_reused_while_shown_and_export_checks_overlap(tmp_path):
+    from orrunfx.core import terrain_nodes as TN
+
+    e = Engine()
+    e.create_node("terrain_macro", "macro", {"size": 32, "steps": 5})
+    e.terrain_build(size=64.0, cell=8.0)
+    f = G.Graph(e.scene.graph).evaluate("terrain_build")["field"]
+    baked = []
+    real = TN.__dict__.get("to_bricks")
+    import orrunfx.terrain.bricks as B
+
+    orig = B.to_bricks
+    B.to_bricks = lambda *a, **k: baked.append(1) or orig(*a, **k)
+    try:
+        again = G.Graph(e.scene.graph).evaluate("terrain_build")["field"]
+    finally:
+        B.to_bricks = orig
+    assert real is None and not baked and again.nodes[again.root]["ref"] == f.nodes[f.root]["ref"]
+    with pytest.raises(CommandError, match="overlap"):
+        e.terrain_export(str(tmp_path / "x"), overlap=-3)

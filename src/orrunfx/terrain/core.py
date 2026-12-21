@@ -53,6 +53,7 @@ SHAPE_STAGES = ("detail", "amplify", "strata", "noise")
 SURFACE_STAGES = ("climate", "material", "scatter")
 CHANNEL_AREA = 1.0e5  # m^2: above this a cell is a channel (no hillslope diffusion)
 MATERIALS = ("rock", "scree", "dirt", "grass", "sand", "snow")
+HIDDEN_LAYERS = ("gx", "gy")  # internal layers a raster or sample does not return
 _MACRO_CACHE: OrderedDict = OrderedDict()
 _CACHE_LOCK = threading.RLock()
 _MACRO_MAX = 8
@@ -175,6 +176,9 @@ class Terrain:
             "water": bilinear(r.extra["water_fill"], gx, gy),
             "gx": bicubic(r.extra["sgx"], gx, gy),
             "gy": bicubic(r.extra["sgy"], gx, gy),
+            "curvature": bilinear(r.extra["curv"], gx, gy),
+            "shore": r.extra["shore"][np.clip(np.rint(gy).astype(np.int64), 0, r.height.shape[0] - 1),
+                                      np.clip(np.rint(gx).astype(np.int64), 0, r.height.shape[1] - 1)],
         }
         return h, layers
 
@@ -234,7 +238,7 @@ class Terrain:
         -inf), ``eroded``, ``debris``."""
         h, layers = self._eval(x, y)
         out = {"height": h}
-        out.update({k: v for k, v in layers.items() if k not in ("gx", "gy")})
+        out.update({k: v for k, v in layers.items() if k not in HIDDEN_LAYERS and k != "shore"})
         return out
 
     def height(self, x, y) -> np.ndarray:
@@ -253,7 +257,7 @@ class Terrain:
         dzdx = (h[1:-1, 2:] - h[1:-1, :-2]) / (2.0 * st)
         dzdy = (h[2:, 1:-1] - h[:-2, 1:-1]) / (2.0 * st)
         g = np.sqrt(dzdx * dzdx + dzdy * dzdy)
-        out = {k: v[1:-1, 1:-1] for k, v in layers.items() if k not in ("gx", "gy")}
+        out = {k: v[1:-1, 1:-1] for k, v in layers.items() if k not in HIDDEN_LAYERS}
         out["height"] = h[1:-1, 1:-1]
         out["slope"] = np.degrees(fatan2(g, 1.0))
         out["curvature"] = (h[1:-1, 2:] + h[1:-1, :-2] + h[2:, 1:-1] + h[:-2, 1:-1] - 4.0 * h[1:-1, 1:-1]) / (st * st)
@@ -263,6 +267,7 @@ class Terrain:
         out["y"] = Y[1:-1, 1:-1]
         if surface:
             _surface(self, out)
+        out.pop("shore", None)
         return out
 
 
@@ -285,7 +290,7 @@ def _features_on(t: Terrain, X, Y, cell, h, layers_h=None):
     pins = []
     gy_, gx_ = np.gradient(h, cell)
     lay = {"height": h, "slope": np.degrees(np.arctan(np.hypot(gx_, gy_))), "area": np.full_like(h, cell * cell),
-           "curvature": np.zeros_like(h)}
+           "curvature": _laplacian(h, cell)}
     if layers_h is not None:
         lay.update(layers_h)
     for f in t.features:
@@ -427,7 +432,20 @@ def _solve(t: Terrain) -> MacroResult:
     res.water = np.where(lake, r.level, -np.inf)
     res.extra["water_fill"] = np.where(lake, r.level, h - 1000.0)  # steep fall-off: shores stay within a cell
     res.extra["lake"] = lake
+    # the lake level reaching one cell past each lake (shore sand), -1e9 elsewhere; and the macro curvature
+    shore = np.where(lake, r.level, -1e9)
+    q = np.pad(shore, 1, mode="constant", constant_values=-1e9)
+    for dj in (-1, 0, 1):
+        for di in (-1, 0, 1):
+            shore = np.maximum(shore, q[1 + dj:1 + dj + h.shape[0], 1 + di:1 + di + h.shape[1]])
+    res.extra["shore"] = shore
+    res.extra["curv"] = _laplacian(h, cell)
     return res
+
+
+def _laplacian(h: np.ndarray, cell: float) -> np.ndarray:
+    q = np.pad(h, 1, mode="edge")
+    return (q[1:-1, 2:] + q[1:-1, :-2] + q[2:, 1:-1] + q[:-2, 1:-1] - 4.0 * h) / (cell * cell)
 
 
 def _real_lakes(h, r, min_depth: float, min_cells: int) -> np.ndarray:
@@ -535,7 +553,8 @@ def _surface(t: Terrain, out: dict) -> None:
     rock = smoothstep(talus - 8.0, talus + 2.0, slope)
     scree = smoothstep(0.3, 3.0, out["debris"]) * (1.0 - rock) * smoothstep(8.0, 20.0, slope)
     water = out["water"]
-    lakeside = np.isfinite(water) | (h - np.where(np.isfinite(water), water, -1e9) < 2.0)
+    shore = out.pop("shore", None)
+    lakeside = np.isfinite(water) | (False if shore is None else (h - shore) < 2.0)  # under water or just above it
     flow_bed = smoothstep(5.5, 7.0, np.log10(np.maximum(out["area"], 1.0))) * smoothstep(10.0, 3.0, slope)
     sand = np.maximum(lakeside.astype(float), flow_bed) * (1.0 - rock) * float(m.get("sand", 1.0))
     left = np.clip(1.0 - rock - scree - sand, 0.0, 1.0)

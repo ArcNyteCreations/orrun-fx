@@ -349,15 +349,22 @@ def _terrain_to_field(ctx, inputs, p):
         raise GraphError(f"node {ctx.node_id!r}: {p['size']} m at {cell} m is over 8192 cells across; "
                          "raise Near detail or build a smaller tile")
     box = (cx - half, cy - half, cx + half, cy + half)
-    key = hashlib.sha1(json.dumps([t.key(), box, cell, bool(p["channels"])]).encode()).hexdigest()[:20]
-    try:
-        st, _R = to_bricks(t, box, cell, name=ctx.node_id, channels=bool(p["channels"]))
-    except (TerrainError, ValueError) as e:
-        raise GraphError(f"node {ctx.node_id!r}: {e}") from None
+    from splatchar.model.recipe import EXTERNALS
+
     from ..fields.model import FieldModel
 
-    shape = StoreShape(st, "terrain-" + key).register()
+    key = hashlib.sha1(json.dumps([t.key(), box, cell, bool(p["channels"])]).encode()).hexdigest()[:20]
+    # built before and still shown (undo, redo, a recook): no second bake. EXTERNALS holds shapes weakly, the
+    # field models hold them, so a tile no field shows any more is let go
+    shape = EXTERNALS.get("import-terrain-" + key)
+    if shape is None:
+        try:
+            st, _R = to_bricks(t, box, cell, name=ctx.node_id, channels=bool(p["channels"]))
+        except (TerrainError, ValueError) as e:
+            raise GraphError(f"node {ctx.node_id!r}: {e}") from None
+        shape = StoreShape(st, "terrain-" + key).register()
     return {"field": FieldModel({ctx.node_id: {"kind": "external", "ref": shape.ref}}, ctx.node_id)}
+
 
 
 def terrain_of(value) -> Terrain | None:

@@ -138,6 +138,10 @@ class TerrainCommands:
             raise CommandError("over 16384 samples across: raise the step or export less")
         if not 4 <= int(tile) <= 8192:
             raise CommandError("tile must be 4..8192 samples")
+        if not 0 <= int(overlap) <= int(tile) // 2:
+            raise CommandError("overlap must be 0..tile/2 samples")
+        if not float(size) > 0.0:
+            raise CommandError("size must be more than 0 m")
         nid, t = self._terrain(node)
         cx, cy = [float(v) for v in (center or (0.0, 0.0))][:2]
         half = float(size) / 2.0

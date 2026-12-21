@@ -23,6 +23,7 @@ FIELD_IN = Socket("field", "field")
 FIELD_OUT = Socket("field", "field")
 GEO_OUT = Socket("geometry", "geometry")
 PREVIEW_RESOLUTION = 96  # cells across a field's quick brick store (the viewport's first bake, node previews)
+PREVIEW_BRICKS = 1024  # a terrain tile's preview reads the finest level with at most this many bricks
 MAX_EXTENT = 500.0  # metres; past this the bounds are endless (a half space) and must be set by hand
 
 _V = dict(unit="m", soft_min=-2.0, soft_max=2.0, step=0.01, vector=True)
@@ -1195,7 +1196,12 @@ def preview_geometry(f: FieldModel) -> Geometry:
         from ..unified.views import surface
 
         try:
-            sv = surface(view_bricks(f, PREVIEW_RESOLUTION, False))
+            st = view_bricks(f, PREVIEW_RESOLUTION, False)
+            lv = 0
+            if getattr(st, "terrain_tile", None) is not None:  # a terrain tile is its full store: preview a coarse level
+                while lv + 1 < len(st.levels) and len(st.levels[lv].coord) > PREVIEW_BRICKS:
+                    lv += 1
+            sv = surface(st, lv)
         except FieldError as e:
             raise GraphError(f"node {f.root!r}: {e}") from None
         g = Geometry.from_points(sv.P)

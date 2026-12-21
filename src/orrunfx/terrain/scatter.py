@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from .core import MATERIALS, Terrain, _surface
+from .core import HIDDEN_LAYERS, MATERIALS, Terrain, _surface
 from .fmath import fcos, fsin, hash2, rehash, unit
 from .shapes import eval_mask
 
@@ -31,7 +31,7 @@ def point_layers(t: Terrain, x, y, step: float) -> dict:
     g = np.sqrt(dzdx * dzdx + dzdy * dzdy)
     from .fmath import fatan2
 
-    out = {k: v[0] for k, v in layers.items() if k not in ("gx", "gy")}
+    out = {k: v[0] for k, v in layers.items() if k not in HIDDEN_LAYERS}
     out["height"] = h[0]
     out["slope"] = np.degrees(fatan2(g, 1.0))
     out["curvature"] = (h[1] + h[2] + h[3] + h[4] - 4 * h[0]) / (step * step)
