@@ -258,12 +258,13 @@ class FieldEditCommands:
         return out
 
     def field_export(self, node: str, path: str, faces: int = 5000, size: int = 2048, formats: list | None = None,
-                     frame: float = 0.0) -> dict:
+                     frame: float = 0.0, seams: list | None = None) -> dict:
         """Export ``node``'s field as a textured mesh: clean quads with UVs (Field Quad Remesh's F6 remesher) and the
         surface tiles baked onto them as texture maps (base colour + opacity, ORM, normal, emission, coat weight,
         height), written as glTF 2.0 (KHR_materials_*), OpenUSD and MaterialX OpenPBR. ``path``: a folder, or a file
         whose stem names the files (``prop.gltf``). A field that is not an import with tiles exports its shape with
-        plain maps. ``size``: texture side in texels. Changes nothing in the scene."""
+        plain maps. ``size``: texture side in texels. ``seams``: your UV seams, lines on the surface [[[x, y, z],
+        ...], ...] (as marked with uv_seam_add). Changes nothing in the scene."""
         import os
 
         from ..core import import_nodes as IN
@@ -296,6 +297,10 @@ class FieldEditCommands:
         shape = field_store(f, res, node)
         try:
             qm = QM.remesh(shape, f, faces=faces)
+            if seams:
+                from ..unified import uv as UV
+
+                QM.unwrap(qm, extra_seams=UV.seam_edges(qm, seams, 0.75 * qm.edge))
         except ValueError as e:
             raise _err(f"{node}: {e}") from None
         placed = IN.textured_parts(f)  # imports, moved or joined: each read in its own space

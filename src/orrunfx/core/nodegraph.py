@@ -49,7 +49,7 @@ ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity", *_
                 "hair_sim": ("hair_friction", "hair_volume", "hair_squash"), "hair_object": ("represents", "dry_time", "fur"),
                 "field_melt": ("liquid_until",), "breakable": ("inside",), "sculpt_layer": ("gens",),
                 "gas_source": ("heat_release", "inflow_turbulence"),
-                "scan_skin_import": ("parts", "normal_map", "recipe"), "field_boolean": ("steps",)}  # added with a default that keeps old
+                "scan_skin_import": ("parts", "normal_map", "recipe"), "field_boolean": ("steps",), "field_quad_remesh": ("seams",)}  # added with a default that keeps old
 # files behaving as before (docs/SCENE_FORMAT.md); a change of behaviour needs a new node version instead
 SOLVER_KINDS = ("rigid", "fluid", "gas", "hair", "mpm")
 
@@ -1949,6 +1949,7 @@ from . import sculpt_nodes  # noqa: E402,F401  (registers Character Body and Scu
 from . import deform_nodes  # noqa: E402,F401  (registers the deform nodes)
 from . import curve_nodes  # noqa: E402,F401  (registers Field Spline and Field Curve Deform)
 from . import weld_nodes  # noqa: E402,F401  (registers Field Weld Bead and Field Spot Weld)
+from . import retopo_nodes  # noqa: E402,F401  (registers Field Retopo)
 from . import import_nodes  # noqa: E402,F401  (registers Field Import: textured props as fields)
 from . import paint_nodes  # noqa: E402,F401  (registers Field Paint: layer stacks on surface tiles)
 from . import scan_skin_nodes  # noqa: E402,F401  (registers Scan Skin Import + Skin Adjust: scanned skin as editable maps)

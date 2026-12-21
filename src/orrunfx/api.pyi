@@ -1897,13 +1897,14 @@ def field_import(path: str, name: str = '', scale: float = 1.0, detail: float = 
     [group: edit; changes the scene (undoable)]
     """
 
-def field_export(node: str, path: str, faces: int = 5000, size: int = 2048, formats: list | None = None, frame: float = 0.0) -> dict:
+def field_export(node: str, path: str, faces: int = 5000, size: int = 2048, formats: list | None = None, frame: float = 0.0, seams: list | None = None) -> dict:
     """
     Export ``node``'s field as a textured mesh: clean quads with UVs (Field Quad Remesh's F6 remesher) and the
     surface tiles baked onto them as texture maps (base colour + opacity, ORM, normal, emission, coat weight,
     height), written as glTF 2.0 (KHR_materials_*), OpenUSD and MaterialX OpenPBR. ``path``: a folder, or a file
     whose stem names the files (``prop.gltf``). A field that is not an import with tiles exports its shape with
-    plain maps. ``size``: texture side in texels. Changes nothing in the scene.
+    plain maps. ``size``: texture side in texels. ``seams``: your UV seams, lines on the surface [[[x, y, z],
+    ...], ...] (as marked with uv_seam_add). Changes nothing in the scene.
 
     [group: edit; reads only]
     """
@@ -2079,6 +2080,58 @@ def weld_heat_tint(node: str, seam: str, width: float = 0.025, opacity: float = 
     found). One undo step.
 
     [group: welding; changes the scene (undoable)]
+    """
+
+
+# --- retopo ----------------------------------------------------------------------------------------------
+
+def retopo_new(source: str, name: str = 'retopo') -> dict:
+    """
+    Add a Field Retopo node on field node ``source`` (shown in the viewport) to draw quads on. One undo
+    step.
+
+    [group: retopo; changes the scene (undoable)]
+    """
+
+def retopo_edit(node: str, op: str, points: list | None = None, edge: list | None = None, index: int = -1, co: list | None = None, faces: list | None = None, iters: int = 5, distance: float = 0.0, axis: str = 'none', snap: float = 0.0) -> dict:
+    """
+    One Retopo mode edit of a Field Retopo (one undo step; points are put on the surface). ``op``: quad (a
+    face through 3 or 4 ``points``, reusing vertices within ``snap`` m), extend (pull ``edge`` [i, j] out to the
+    two ``points``), move (vertex ``index`` to ``co``), delete (``faces``), relax (``iters`` passes), merge
+    (weld vertices closer than ``distance``), mirror (``axis`` none, x, y or z), clear.
+
+    [group: retopo; changes the scene (undoable)]
+    """
+
+def retopo_export(node: str, path: str) -> dict:
+    """
+    Write a Field Retopo's cage (mirror included, on the surface) as OBJ (quads kept) or glTF (``.gltf``,
+    triangles).
+
+    [group: retopo; reads only]
+    """
+
+def uv_seam_add(node: str, points: list) -> dict:
+    """
+    Mark a UV seam on a Field Quad Remesh's surface: a line through ``points`` ([[x, y, z], ...], two or
+    more) that the unwrap cuts along. One undo step.
+
+    [group: retopo; changes the scene (undoable)]
+    """
+
+def uv_seams_clear(node: str) -> dict:
+    """
+    Remove every seam you marked on a Field Quad Remesh (the sharp-edge seams stay). One undo step.
+
+    [group: retopo; changes the scene (undoable)]
+    """
+
+def uv_report(node: str, res: int = 512) -> dict:
+    """
+    How good a Field Quad Remesh's UVs are: share of the area within the stretch limit, chart count, fill
+    of the unit square, and the overlap (share of texels two charts both cover; must be 0).
+
+    [group: retopo; reads only]
     """
 
 
