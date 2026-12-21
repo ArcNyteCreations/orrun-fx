@@ -136,8 +136,8 @@ def _widen(monkeypatch, percent: int) -> None:
     monkeypatch.setattr(QFont, "setPixelSize", wider)
 
 
-@pytest.mark.parametrize("stretch, whole", [(100, True), (160, False)])
-def test_the_light_gives_up_its_name_before_the_arm_reaches_left(app, monkeypatch, stretch, whole):
+@pytest.mark.parametrize("stretch", [100, 160])
+def test_the_light_gives_up_its_name_before_the_arm_reaches_left(app, monkeypatch, stretch):
     """A PC without the UI font draws wider words (the Windows CI machines): the light button
     shortens, so the bottom arm still starts a fifth in."""
     _widen(monkeypatch, stretch)
@@ -147,7 +147,8 @@ def test_the_light_gives_up_its_name_before_the_arm_reaches_left(app, monkeypatc
         st.set_light("Default studio", True)
         assert st.view_l.x() == int(win.viewport.width() * 0.2)
         assert st.light_btn.width() >= T.MIN_TARGET and st.light_btn.accessibleName() == "Light: Default studio"
-        assert (st.light_btn.text() == "Light: Default studio") == whole
+        if stretch > 100:  # at 100 it depends on this machine's number font whether the name fits
+            assert st.light_btn.text() != "Light: Default studio"
     finally:
         win.close()
         T.use_theme("classic")
