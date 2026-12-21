@@ -28,11 +28,12 @@ from ..simkit.vkreplay import MAX_GROUPS_X, Replay
 
 ENTRIES = ("fl_reset", "fl_mark", "fl_args", "fl_nbr", "fl_p2g", "fl_faces", "fl_cells", "fl_sum", "fl_cg_init",
            "fl_cg_q", "fl_cg_a", "fl_cg_x", "fl_cg_b", "fl_cg_d", "fl_cg_end", "fl_project", "fl_box_force", "fl_g2p", "fl_save",
+           "fl_p2g_sheet", "fl_sheet_water",
            "fl_load", "fl_clear_table")
 SAVED = 16
 BOX, PART = 24, 24
 CHUNK = MAX_GROUPS_X * 64
-ACC = 7
+ACC = 10
 LIQUID, SPRAY, DEAD = 0, 1, 2
 C_ACTIVE, C_OVERFLOW, C_PREV, C_ITERS, C_SPEED = 0, 1, 2, 3, 4
 C_LIQ, C_RESET, C_CG, C_CGT, C_ONE, C_UNCONV, C_SPRAY, C_DEAD = 7, 12, 16, 20, 24, 28, 29, 30
@@ -42,7 +43,7 @@ MAX_RECORDINGS = 4
 RHO_AIR = 1.2  # kg/m^3: spray drag
 CD_DROP = 0.47  # drag coefficient of a droplet
 STATE = (("x", 3), ("v", 3), ("C", 9), ("flag", 1))
-INFO_FMT = "<30Q8i21f"
+INFO_FMT = "<33Q12i22f"
 
 
 def blocks_of(x: np.ndarray, origin, dx: float) -> np.ndarray:
@@ -110,6 +111,8 @@ class FlipCore:
         self.mesh = None
         self.mesh_thick = 0.0
         self.n_tris = self.n_verts = 0
+        self.n_sheet = 0
+        self.sheet_scale = 1.0
         self.box_speed = 0.0
         self._mesh_speed = 0.0
         self._recs: dict = {}
@@ -166,13 +169,15 @@ class FlipCore:
                 b["sums"], b["scal"], b.get("boxes"), b.get("planes"), b.get("box_imp"),
                 self.box_bvh.info if self.box_bvh is not None else None,
                 self.bricks.info if self.bricks is not None else None, b.get("parts"),
-                self.mesh.info if self.mesh is not None else None, b.get("mesh_vel"), b["saved"], b.get("tri_thick")]
+                self.mesh.info if self.mesh is not None else None, b.get("mesh_vel"), b["saved"], b.get("tri_thick"),
+                b.get("sheet_x"), b.get("sheet_j"), b.get("sheet_out")]
         g = self.ground
         raw = struct.pack(INFO_FMT, *[self._addr(p) for p in ptrs], self.n, self.cap, self._pool.hcap - 1,
                           self.n_box, self.n_parts, 1 if self.n_tris else 0, 1 if g is not None else 0,
-                          self._pool.hcap, *[float(v) for v in self.origin], self.dx, 1.0 / self.dx, *self.gravity,
+                          self._pool.hcap, self.n_sheet, 0, 0, 0, *[float(v) for v in self.origin], self.dx, 1.0 / self.dx, *self.gravity,
                           self.mscale, self.iscale, float(g) if g is not None else 0.0, self.rho_dx3, self.flip,
-                          self.kill_z, self.tol, self.drag, self.density, self.kappa, self.spray_phi, self.mesh_thick, self.relax)
+                          self.kill_z, self.tol, self.drag, self.density, self.kappa, self.spray_phi, self.mesh_thick, self.relax,
+                          self.sheet_scale)
         if "info" not in b:
             b["info"] = buffer(self.dev, 512)
         b["info"].copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
@@ -235,6 +240,35 @@ class FlipCore:
         raw = self.bufs["box_imp"].to_numpy().view(np.int64)[: 6 * self.n_box]
         return (raw.astype(np.float64) / self.iscale).reshape(-1, 6)
 
+    def set_sheet(self, points, impulses) -> None:
+        """Cloth points in the water (a porous sheet): where they are, and the impulse each one's drag gave the
+        water since the last call (spread over the next call's substeps as a force)."""
+        points = np.ascontiguousarray(points, np.float32).reshape(-1, 3)
+        imp = np.ascontiguousarray(impulses, np.float32).reshape(-1, 3)
+        n = len(points)
+        b = self.bufs
+        if n and ("sheet_x" not in b or b["sheet_x"].size < points.nbytes):
+            for name, nb in (("sheet_x", 12), ("sheet_j", 12), ("sheet_out", 16)):
+                b[name] = buffer(self.dev, max(nb * n, 1024) * 2)
+            self._drop_recordings()
+        if n != self.n_sheet:
+            self._drop_recordings()
+        if n:
+            b["sheet_x"].copy_from_numpy(points.view(np.uint8).ravel())
+            b["sheet_j"].copy_from_numpy(imp.view(np.uint8).ravel())
+        self.n_sheet = n
+        self._write_info()
+
+    def sheet_water(self) -> tuple[np.ndarray, np.ndarray]:
+        """Per sheet point over the last call: the share of its substeps it sat in water, and the water's mean
+        velocity there while it did."""
+        if not self.n_sheet:
+            return np.zeros(0), np.zeros((0, 3))
+        raw = self.bufs["sheet_out"].to_numpy().view(np.float32)[: 4 * self.n_sheet].reshape(-1, 4).astype(np.float64)
+        cnt = raw[:, 3]
+        u = np.where(cnt[:, None] > 0, raw[:, :3] / np.maximum(cnt, 1.0)[:, None], 0.0)
+        return cnt / max(self.last_substeps, 1), u
+
     def set_parts(self, bricks, parts: np.ndarray) -> None:
         parts = np.ascontiguousarray(parts, np.float32).reshape(-1, PART)
         self.bricks = bricks
@@ -251,7 +285,7 @@ class FlipCore:
         tris = np.ascontiguousarray(tris, np.int32).reshape(-1, 3)
         vel = np.ascontiguousarray(vel, np.float32).reshape(-1, 3)
         nt, nv = len(tris), len(points)
-        thick = np.ascontiguousarray(np.broadcast_to(np.asarray(thickness, np.float32), (nt,)), np.float32)
+        thick = np.array(np.broadcast_to(np.asarray(thickness, np.float32), (nt,)), np.float32)  # a writable copy
         if not nt:
             if self.n_tris:
                 self._drop_recordings()
@@ -303,7 +337,7 @@ class FlipCore:
                 self.mesh.record_refit(rec)
             else:
                 self.mesh.record_build(rec, self.bufs["mesh_pts"], self.bufs["mesh_tri"], self.n_tris)
-        self._per_particle(rec, "fl_save", 0.0, max(self.n, 6 * self.n_box))
+        self._per_particle(rec, "fl_save", 0.0, max(self.n, 6 * self.n_box, 4 * self.n_sheet))
         h = dt / k
         for _ in range(k):
             self._cells(rec, "fl_reset", h, C_RESET)
@@ -311,6 +345,8 @@ class FlipCore:
             rec.dispatch(self.k["fl_args"], 1, self._push(h))
             self._cells(rec, "fl_nbr", h, C_RESET)
             self._per_particle(rec, "fl_p2g", h)
+            if self.n_sheet:
+                self._per_particle(rec, "fl_p2g_sheet", h, self.n_sheet)
             self._cells(rec, "fl_faces", h, C_GRID)
             self._cells(rec, "fl_cells", h, C_GRID)
             self._cells(rec, "fl_sum", h, C_CGT)
@@ -327,6 +363,8 @@ class FlipCore:
             self._cells(rec, "fl_project", h, C_GRID)
             if self.n_box:
                 self._per_particle(rec, "fl_box_force", h, self.n_box * 6 * 1024)
+            if self.n_sheet:
+                self._per_particle(rec, "fl_sheet_water", h, self.n_sheet)
             self._per_particle(rec, "fl_g2p", h)
         rec.end()
         self._recs[key] = rec
@@ -337,6 +375,9 @@ class FlipCore:
         if self.n == 0:
             return 0
         k = self.substeps_for(dt)
+        if self.n_sheet and self.sheet_scale != 1.0 / k:
+            self.sheet_scale = 1.0 / k
+            self._write_info()
         while True:
             rec = self._recording(k, dt)
             rec.submit()
@@ -357,6 +398,7 @@ class FlipCore:
         self.dead += int(c[C_DEAD])
         self.liquid_cells = int(c[C_LIQ])
         self.substeps_run += k
+        self.last_substeps = k
         self.last_substeps = k
         self._last_dt = float(dt)
         self.calls += 1

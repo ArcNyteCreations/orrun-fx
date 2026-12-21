@@ -9,6 +9,8 @@
 * ``k_box_drag``: the gas pushes back on each box with quadratic air drag, 1/2 rho Cd A |v| v, using the
   gas velocity around the box and the air's density at its temperature (hot air is thinner). A blast
   throws light debris; heavy wreckage barely notices.
+* ``k_point_impulse`` / ``PointImpulses``: cloth pushing the air (two-way cloth in gas): each cloth point's
+  drag impulse goes into the faces round it with the weights the cloth sampled the air with.
 * ``GasField``: what a cloth or particle solver needs to sample the gas velocity anywhere.
 """
 
@@ -19,7 +21,7 @@ from dataclasses import dataclass
 import warp as wp
 
 from ..coupling.field_sdf import field_query, frame_velocity
-from .grid import CELL, GridView, cell_centre, face_centre, sample, velocity, voxel_of
+from .grid import CELL, GridView, cell_centre, face_centre, index, sample, velocity, voxel_of
 
 AIR_DENSITY = 1.2  # kg/m^3 at ambient temperature
 BOX_DRAG = 1.05  # drag coefficient of a cube face-on
@@ -160,3 +162,101 @@ def k_box_drag(g: GridView, u: wp.array(dtype=float), v: wp.array(dtype=float), 
                     f = f * (cap / fl)
     force[b] = f
     torque[b] = wp.vec3(0.0)
+
+
+@wp.kernel
+def k_sample_velocity(g: GridView, u: wp.array(dtype=float), v: wp.array(dtype=float), w: wp.array(dtype=float),
+                      p: wp.array(dtype=wp.vec3), out: wp.array(dtype=wp.vec3)):
+    """The air's velocity at points (cloth drag)."""
+    i = wp.tid()
+    out[i] = velocity(g, u, v, w, p[i])
+
+
+@wp.func
+def _splat_face(g: GridView, f: wp.array(dtype=float), p: wp.vec3, offset: wp.vec3, x: float):
+    q = (p - g.origin) * g.inv_dx - offset
+    fi = wp.floor(q[0])
+    fj = wp.floor(q[1])
+    fk = wp.floor(q[2])
+    tx = q[0] - fi
+    ty = q[1] - fj
+    tz = q[2] - fk
+    for c in range(8):
+        oi = c & 1
+        oj = (c >> 1) & 1
+        ok = (c >> 2) & 1
+        n = index(g, int(fi) + oi, int(fj) + oj, int(fk) + ok)
+        if n >= 0:
+            wx = 1.0 - tx + float(oi) * (2.0 * tx - 1.0)
+            wy = 1.0 - ty + float(oj) * (2.0 * ty - 1.0)
+            wz = 1.0 - tz + float(ok) * (2.0 * tz - 1.0)
+            wp.atomic_add(f, n, wx * wy * wz * x)
+
+
+@wp.kernel
+def k_point_impulse(g: GridView, u: wp.array(dtype=float), v: wp.array(dtype=float), w: wp.array(dtype=float),
+                    p: wp.array(dtype=wp.vec3), j: wp.array(dtype=wp.vec3), scale: float):
+    i = wp.tid()
+    J = j[i] * scale
+    _splat_face(g, u, p[i], wp.vec3(0.0, 0.5, 0.5), J[0])
+    _splat_face(g, v, p[i], wp.vec3(0.5, 0.0, 0.5), J[1])
+    _splat_face(g, w, p[i], wp.vec3(0.5, 0.5, 0.0), J[2])
+
+
+AIR_DENSITY = 1.2  # kg/m^3 (the box drag's cold air)
+
+
+class PointImpulses:
+    """A gas force (``GasSolver.forces`` / ``VkGasSolver.forces``): impulses [N s] at points, handed in by
+    ``add``, go into the air at the next gas step as a velocity change ``J / (rho dx^3)`` spread over the faces
+    round each point (momentum conserved: the faces' weights sum to one). ``boxes`` keeps the tiles under the
+    points active, so cloth moving through clear air stirs it."""
+
+    def __init__(self):
+        self._p: list = []
+        self._j: list = []
+
+    def add(self, points, impulses) -> None:
+        import numpy as np
+
+        if points is None or impulses is None or len(points) == 0:
+            return
+        self._p.append(np.asarray(points, np.float32).reshape(-1, 3))
+        self._j.append(np.asarray(impulses, np.float32).reshape(-1, 3))
+
+    def boxes(self, pad: float) -> list:
+        import numpy as np
+
+        if not self._p:
+            return []
+        p = np.concatenate(self._p)
+        return [(p.min(0) - pad, p.max(0) + pad)]
+
+    def _take(self):
+        import numpy as np
+
+        if not self._p:
+            return None
+        p, j = np.concatenate(self._p), np.concatenate(self._j)
+        self._p, self._j = [], []
+        return p, j
+
+    def __call__(self, solver, *args) -> None:
+        got = self._take()
+        if got is None:
+            return
+        p, j = got
+        g = solver.grid
+        scale = 1.0 / (AIR_DENSITY * float(g.dx) ** 3)
+        if len(args) == 2:  # simkit engine: (plan, dt)
+            import numpy as np
+
+            pl = args[0]
+            r = solver.r
+            pl.add("gas_point_impulse", len(p), g.addr, p=(g["u"], g["v"], g["w"], r.buffer(0, np.ascontiguousarray(p)),
+                                                           r.buffer(0, np.ascontiguousarray(j))),
+                   s=(scale,), i=(len(p),))
+            return
+        d = solver.device
+        wp.launch(k_point_impulse, len(p), [g.view, g["u"], g["v"], g["w"], wp.array(p, dtype=wp.vec3, device=d),
+                                            wp.array(j, dtype=wp.vec3, device=d), scale], device=d)
