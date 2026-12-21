@@ -309,6 +309,7 @@ class UnifiedClothSolver(ClothSolver):
             if self._spring_seen is None or not np.array_equal(rest, self._spring_seen):
                 self.core.set_spring_rest(rest)
                 self._spring_seen = rest.copy()
+        self._sync_field_parts()
         f = self._forces()
         water = self._water_drag(dt)
         if water is not None:
@@ -376,6 +377,32 @@ class UnifiedClothSolver(ClothSolver):
         else:
             self._air_u = None
         return f
+
+    # -- field parts (FS4) read from their bricks in the contact solve ----------------------------------------
+    def _sync_field_parts(self) -> None:
+        """Field parts that come as bricks are contacts inside the solve (S_FIELD shapes: edge points, friction,
+        implicit stiffness, like the analytic colliders); their stores are packed once per shape version."""
+        fields = [(name, fc) for name, fc in sorted(self._fields.items()) if fc.bricks is not None and fc.count]
+        if not fields:
+            if getattr(self, "_part_key", None):
+                self.core.set_field_parts(None, None)
+                self._part_key = None
+            return
+        from ..simkit.bricks import SimBricks
+        from ..solid.model import field_part_records
+
+        key = tuple((name, fc.version, fc.count) for name, fc in fields)
+        if key != getattr(self, "_part_key", None):
+            stores = [st for _, fc in fields for st in fc.bricks()]
+            self._simbricks = SimBricks(self.core.dev, stores)
+            self._part_key = key
+        rows, base = [], 0
+        for _, fc in fields:
+            r = field_part_records(fc)
+            r[:, 22] += base
+            base += fc.count
+            rows.append(r)
+        self.core.set_field_parts(self._simbricks, np.concatenate(rows))
 
     # -- cloth in moving air (gas, coupling rule "field") ------------------------------------------------------
     def set_velocity_field(self, source: str, field) -> None:
@@ -547,12 +574,14 @@ class UnifiedClothSolver(ClothSolver):
                 self.core.write_state(None, v)
             self.state_0.particle_q.assign(x)
             self.state_0.particle_qd.assign(v)
-        if self._fields and self.model.particle_count:
+        if any(fc.bricks is None for fc in self._fields.values()) and self.model.particle_count:
             import warp as wp
 
             from ..coupling.field_sdf import k_field_push_free, push_args
 
             for fc in self._fields.values():
+                if fc.bricks is not None:
+                    continue  # read from its bricks inside the contact solve (_sync_field_parts)
                 wp.launch(k_field_push_free, self.model.particle_count,
                           [self.state_0.particle_q, self.state_0.particle_qd, self.model.particle_inv_mass,
                            self.model.particle_radius, fc.thickness, fc.friction, *push_args(fc)], device="cpu")

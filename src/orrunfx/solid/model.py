@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 K_TRI, K_HINGE, K_TET, K_SPRING = 0, 1, 2, 3
-S_PLANE, S_BOX, S_SPHERE, S_CAPSULE = 0, 1, 2, 3
+S_PLANE, S_BOX, S_SPHERE, S_CAPSULE, S_FIELD = 0, 1, 2, 3, 4
 SHAPE = 24
 
 
@@ -23,6 +23,19 @@ def shape_record(kind: int, pos=(0, 0, 0), quat=(0, 0, 0, 1), size=(0, 0, 0), ve
     r[1:4], r[4:8], r[8:11], r[11:14], r[14:17] = pos, quat, size, vel, angvel
     r[17], r[18] = mu, body
     return r
+
+
+def field_part_records(fields) -> np.ndarray:
+    """Field parts (``coupling.interfaces.FieldColliders``) as S_FIELD shape rows: pose, velocity (linear,
+    angular about the pose's origin), own-frame box of the stored band, brick store index, contact skin,
+    friction. Store ``k`` is ``fields.bricks()[k]`` (pack them with ``simkit.bricks.SimBricks``)."""
+    q, qd = fields.transform.numpy().reshape(-1, 7), fields.velocity.numpy().reshape(-1, 6)
+    lo, hi = fields.lower.numpy().reshape(-1, 3), fields.upper.numpy().reshape(-1, 3)
+    out = np.zeros((fields.count, SHAPE), np.float32)
+    for k in range(fields.count):
+        out[k] = shape_record(S_FIELD, q[k, :3], q[k, 3:], lo[k], qd[k, :3], qd[k, 3:], mu=fields.friction)
+        out[k, 19:22], out[k, 22], out[k, 23] = hi[k], k, fields.thickness
+    return out
 
 
 @dataclass

@@ -34,9 +34,9 @@ FIELDS = (
     ("ee", "p"), ("bound_key", "p"), ("bound", "p"), ("grid_v", "p"), ("grid_imp", "p"), ("react_fx", "p"),
     ("cmesh_imp", "p"), ("stat", "p"), ("drag", "p"), ("nr", "p"), ("nz", "p"), ("np", "p"),
     ("nap", "p"), ("ndx", "p"), ("minv", "p"), ("partial", "p"), ("scal", "p"), ("nx0", "p"), ("tri_h", "p"),
-    ("react_v", "p"),
+    ("react_v", "p"), ("part", "p"), ("bricks", "p"),
     ("n", "i"), ("n_tri", "i"), ("n_edge", "i"), ("n_shape", "i"), ("n_cmesh", "i"), ("self_contact", "i"),
-    ("gdx", "i"), ("gdy", "i"), ("gdz", "i"), ("pad0", "i"),
+    ("gdx", "i"), ("gdy", "i"), ("gdz", "i"), ("n_part", "i"),
     ("gx", "f"), ("gy", "f"), ("gz", "f"), ("h", "f"), ("ox", "f"), ("oy", "f"), ("oz", "f"), ("grid_dx", "f"),
     ("radius", "f"), ("query", "f"), ("contact_k", "f"), ("contact_kd", "f"), ("mu", "f"), ("eps_u", "f"),
     ("gamma", "f"), ("grid_drag", "f"), ("cheb_rho", "f"), ("avbd_beta", "f"), ("avbd_alpha", "f"),
@@ -178,6 +178,9 @@ class SolidCore:
             self._smesh_built = False
         self.cmesh = None
         self.n_cmesh = 0
+        self._buf("part", np.zeros(SHAPE), np.float32)
+        self.bricks = None
+        self.n_part = 0
         self.n_cmesh_pts = 0
         self.grid = None
         self.info = buffer(self.dev, 8 * 64 + 4 * 64)
@@ -193,6 +196,8 @@ class SolidCore:
                     vals.append(self.smesh.info.device_address if self.smesh is not None else dummy)
                 elif name == "cmesh":
                     vals.append(self.cmesh.info.device_address if self.cmesh is not None else dummy)
+                elif name == "bricks":
+                    vals.append(self.bricks.info.device_address if self.bricks is not None else dummy)
                 else:
                     vals.append(b[name].device_address)
                 continue
@@ -201,7 +206,7 @@ class SolidCore:
                 "n": m.n, "n_tri": len(m.tri), "n_edge": len(self.edges), "n_shape": len(self.shapes),
                 "n_cmesh": self.n_cmesh, "self_contact": int(self.smesh is not None),
                 "gdx": g["dims"][0] if g else 0, "gdy": g["dims"][1] if g else 0, "gdz": g["dims"][2] if g else 0,
-                "pad0": 0, "gx": m.gravity[0], "gy": m.gravity[1], "gz": m.gravity[2], "h": 0.0,
+                "n_part": self.n_part, "gx": m.gravity[0], "gy": m.gravity[1], "gz": m.gravity[2], "h": 0.0,
                 "ox": g["origin"][0] if g else 0.0, "oy": g["origin"][1] if g else 0.0,
                 "oz": g["origin"][2] if g else 0.0, "grid_dx": g["dx"] if g else 0.0, "radius": m.radius,
                 "query": self.query, "contact_k": self.contact_k, "contact_kd": self.contact_kd, "mu": m.mu,
@@ -222,6 +227,24 @@ class SolidCore:
         self.shapes = s
         if len(s):
             self.b["shape"].copy_from_numpy(s.ravel())
+
+    def set_field_parts(self, bricks, parts: np.ndarray | None) -> None:
+        """Field parts (FS4) read from their bricks in the contact solve: ``bricks`` a simkit ``SimBricks``,
+        ``parts`` SHAPE floats each (``model.field_part_record``). None or no rows clears them."""
+        p = np.zeros((0, SHAPE), np.float32) if parts is None else np.asarray(parts, np.float32).reshape(-1, SHAPE)
+        if bricks is None or not len(p):
+            if self.n_part:
+                self.n_part, self.bricks = 0, None
+                self._write_info()
+            return
+        moved = self.b["part"].size < p.nbytes
+        if moved:
+            self._buf("part", p.ravel(), np.float32)
+        else:
+            self.b["part"].copy_from_numpy(p.ravel())
+        if moved or bricks is not self.bricks or len(p) != self.n_part:
+            self.bricks, self.n_part = bricks, len(p)
+            self._write_info()
 
     def set_collider_mesh(self, points: np.ndarray, tris: np.ndarray | None = None, velocity=None) -> None:
         """The body under the cloth (characters, posed bodies, hair volumes): new points every call, a body that

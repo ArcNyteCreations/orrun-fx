@@ -111,6 +111,8 @@ in FLIP water the cloth is a porous sheet that follows the water's normal veloci
 impulse into the water within 10%, a cotton sheet dropped on water lands on it); in gas the air drag's opposite
 impulse is splatted into the gas faces with the sampling weights on both gas engines (`gas/coupling.py`
 PointImpulses, `gas_point_impulse`), the tiles round the cloth kept active (`tests/gas/test_cloth_pushes_air.py`:
-momentum exact to 1e-4, a swinging sheet pushes the air down; old files stay one way). Open: hardware moved by keys,
-field parts read on the GPU (VBD's push is reused), A4 (needs the flesh
+momentum exact to 1e-4, a swinging sheet pushes the air down; old files stay one way). Field parts read from their
+bricks inside the contact solve (S_FIELD rows, `part_sdf` over `bricks.slang`, vertex contact with friction and
+implicit stiffness, packed once per shape version; `tests/core/test_field_collider.py` drape passes on both
+backends). Open: hardware moved by keys, A4 (needs the flesh
 solver), B1 vs ZOZO, the tunic's body-penetration count (229 vs VBD 178: check the checker).

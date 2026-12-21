@@ -12,6 +12,7 @@
 // (push constants hold scalars and addresses only, so a recorded frame replays with simkit.vkreplay).
 import bvh;
 import scatter;
+import bricks;
 
 // kinds in the vertex -> element adjacency (kind << 2 | corner)
 static const int K_TRI = 0;
@@ -27,6 +28,7 @@ static const int S_PLANE = 0;
 static const int S_BOX = 1;
 static const int S_SPHERE = 2;
 static const int S_CAPSULE = 3;
+static const int S_FIELD = 4;   // a field part (FS4, part_sdf): size = own-frame lo, 19..21 hi, 22 brick store, 23 skin
 static const int SHAPE = 24;   // floats per shape: type, pos 3, quat 4 (xyzw), size 3, vel 3, angvel 3, mu, body, pad 6
 
 // Keep in step with orrunfx/solid/core.py FIELDS (a test compares them).
@@ -94,6 +96,8 @@ struct Solid
     float* nx0;        // positions before the Newton step (line search)
     float* tri_h;      // 21 per triangle: the membrane's Hessian in F (6x6 upper, PSD-projected), per Newton step
     float* react_v;    // 4 per vertex: impulse it gave two-way shapes since the host last cleared it, shape + 1
+    float* part;       // SHAPE floats per field part (type S_FIELD), read from `bricks`
+    BrickArrays* bricks; // the parts' brick stores (simkit/bricks.py SimBricks)
     int n;             // vertices
     int n_tri;
     int n_edge;
@@ -103,7 +107,7 @@ struct Solid
     int gdx;           // coupling grid nodes per axis
     int gdy;
     int gdz;
-    int pad0;
+    int n_part;        // field parts in `part`
     float gx;          // gravity
     float gy;
     float gz;
@@ -454,6 +458,48 @@ void contact_term(Solid* s, float d, float3 n, float bw, float3 du, float r, flo
     friction(mu * fsc, fn, n, du, s.eps_u, f, H);
 }
 
+// A field part (S_FIELD row): its signed distance (minus its skin) and outward normal from its bricks, inside the
+// own-frame box of its stored band (outside: never touched).
+float part_sdf(Solid* s, float* sh, float3 p, out float3 n)
+{
+    float3 c = float3(sh[1], sh[2], sh[3]);
+    float4 q = float4(sh[4], sh[5], sh[6], sh[7]);
+    float3 l = qrot_inv(q, p - c);
+    n = float3(0.0, 0.0, 1.0);
+    if (any(l < float3(sh[8], sh[9], sh[10])) || any(l > float3(sh[19], sh[20], sh[21]))) return 1.0e30;
+    float4 dg = brick_query(*s.bricks, int(sh[22]), l);
+    float gl = length(dg.yzw);
+    if (gl > 1e-12) n = qrot(q, dg.yzw / gl);
+    return dg.x - sh[23];
+}
+
+// A vertex against the field parts: vertex contact only (one brick read per part; the edge points of
+// shape_contact are for thin analytic bars). Kept out of the shape loops: lavapipe crashed on kernels with the
+// brick read inlined at every edge point.
+void part_contact(Solid* s, int v, float3 x, float3 dx, inout float3 f, inout float3x3 H)
+{
+    for (int k = 0; k < s.n_part; k++)
+    {
+        float* sh = s.part + SHAPE * k;
+        float3 n;
+        float d = part_sdf(s, sh, x, n);
+        if (d < s.radius) contact_term(s, d, n, 1.0, dx - shape_vel(sh, x) * pc.h, s.radius, sh[17] >= 0.0 ? sh[17] : s.mu, f, H);
+    }
+}
+
+float part_contact_energy(Solid* s, float3 x, float3 dx, float h)
+{
+    float e = 0.0;
+    for (int k = 0; k < s.n_part; k++)
+    {
+        float* sh = s.part + SHAPE * k;
+        float3 n;
+        float d = part_sdf(s, sh, x, n);
+        if (d < s.radius) e += pair_energy(s, d, n, dx - shape_vel(sh, x) * h, s.radius, sh[17] >= 0.0 ? sh[17] : s.mu);
+    }
+    return e;
+}
+
 float shape_sdf(float* sh, float3 p, out float3 n)
 {
     int type = int(sh[0]);
@@ -588,6 +634,7 @@ void colliders(Solid* s, int v, float3 x, inout float3 f, inout float3x3 H)
     float3 dx = x - ld(s.xs, v);
     for (int k = 0; k < s.n_shape; k++)
         shape_contact(s, v, x, dx, s.shape + SHAPE * k, f, H);
+    if (s.n_part > 0) part_contact(s, v, x, dx, f, H);
     if (s.n_cmesh > 0)
     {
         MeshPointHit hit = mesh_query_point_sign_normal(*s.cmesh, x, r + s.query);
@@ -1106,6 +1153,13 @@ void sd_react(uint3 tid: SV_DispatchThreadID)
         float3 f = float3(0.0);
         float3x3 H = eye3(0.0);
         shape_contact(s, v, x, dx, s.shape + SHAPE * k, f, H);
+        tot += length(f);
+    }
+    if (s.n_part > 0)  // field parts take their share too, given to no one
+    {
+        float3 f = float3(0.0);
+        float3x3 H = eye3(0.0);
+        part_contact(s, v, x, dx, f, H);
         tot += length(f);
     }
     float3 fm = float3(0.0);
@@ -1742,6 +1796,7 @@ float vertex_energy(Solid* s, int v, float* X)
         float3 dx = x - ld(s.xs, v);
         for (int k = 0; k < s.n_shape; k++)
             e += shape_contact_energy(s, v, x, dx, s.shape + SHAPE * k, h);
+        if (s.n_part > 0) e += part_contact_energy(s, x, dx, h);
         if (s.n_cmesh > 0)
         {
             MeshPointHit hit = mesh_query_point_sign_normal(*s.cmesh, x, s.radius + s.query);

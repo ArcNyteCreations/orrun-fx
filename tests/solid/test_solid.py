@@ -43,7 +43,7 @@ def test_host_struct_matches_the_shader():
 
     body = SHADER.read_text().split("struct Solid", 1)[1].split("};", 1)[0]
     found = []
-    for ty, name in re.findall(r"^\s*(float\*|int\*|uint\*|int64_t\*|Mesh\*|int|float)\s+(\w+);", body, re.M):
+    for ty, name in re.findall(r"^\s*(float\*|int\*|uint\*|int64_t\*|Mesh\*|BrickArrays\*|int|float)\s+(\w+);", body, re.M):
         found.append((name, "p" if ty.endswith("*") else ty[0]))
     assert found == list(FIELDS)
 

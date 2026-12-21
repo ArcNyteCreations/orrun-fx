@@ -37,7 +37,8 @@ contact's stiffness, so a 20 g buckle on stiff webbing stays stable; strap point
 along their edges, so a 4 mm bar cannot slip between points a centimetre apart. Hero groups stay on ZOZO until the unified solver is trusted (`groups.UNIFIED_HERO`,
 after two green nightlies of the side-by-side runner, `experimental/unified-solver/side_by_side.py`). It builds the
 scene exactly as VBD does (the same Newton model, read as plain arrays), so straps, seams, sewing, attachments to the
-world, static and animated colliders and field parts behave the same; a rigid body that lands on cloth gets back the
+world, static and animated colliders behave the same; field parts are read straight from their bricks inside the
+contact solve (no mesh, no push-out pass); a rigid body that lands on cloth gets back the
 force that really changed the cloth's momentum (`sd_react`), never the barrier force of a squeezed point. Bodies under
 tight garments (`coupling/body.py`): the flesh solver hands over its skin every substep (`BodySurface`, the shape may
 change), the cloth hands back the force and pressure it put on each skin point (`BodyContact`, capped at 8 kPa), and
