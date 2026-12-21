@@ -86,6 +86,20 @@ def _sheets(depth: np.ndarray, key: np.ndarray, n: int) -> np.ndarray:
     return split
 
 
+def ocio_display_program(dev, view: str, display: str = "sRGB"):
+    """(program, tables) of the display pass with OCIO's shader for ``view`` on ``display``, or None where
+    post.slang's own display pass draws it (AgX and Standard on sRGB)."""
+    from .. import ocio
+
+    v = ocio.view_name(view)
+    if v in ("AgX", "Standard") and display == "sRGB":
+        return None
+    src, tables = ocio.gpu_shader(v, display)
+    name = "".join(c if c.isalnum() else "_" for c in f"post_ocio_{v}_{display}")
+    mod = dev.load_module_from_source(name, src + '\n#define OCIO_VIEW 1\n#include "post.slang"\n')
+    return dev.link_program([mod], [mod.entry_point("display")]), tables
+
+
 def surface_samples(r, row0: int, nrows: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """GPU: one surface sample per level-0 cell the surface crosses, in a store's bricks (rows, points, normals)."""
     dev = r.dev
@@ -447,12 +461,9 @@ class RealtimeFrame:
         if v in ("AgX", "Standard") and display == "sRGB":
             self.k_post["display"] = self._k_display_plain
             return
-        src, tables = ocio.gpu_shader(v, display)
         key = (v, display)
         if key not in self._k_display_ocio:
-            mod = self.dev.load_module_from_source(
-                f"post_ocio_{len(self._k_display_ocio)}", src + '\n#define OCIO_VIEW 1\n#include "post.slang"\n')
-            prog = self.dev.link_program([mod], [mod.entry_point("display")])
+            prog, tables = ocio_display_program(self.dev, v, display)
             self._k_display_ocio[key] = (self.dev.create_compute_kernel(prog),
                                          {k: _buf(self.dev, t) for k, t in tables.items()})
         self.k_post["display"], self._ocio_bufs = self._k_display_ocio[key]

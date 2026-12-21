@@ -17,6 +17,7 @@ on:
       - src/orrunfx/app/glass_tokens.py
       - experimental/orrun-render/src/orrunrender/slang/**
       - tests/app/vk_gate.py
+      - tests/app/rendered_cold_check.py
       - .github/workflows/vk-viewport.yml
   workflow_dispatch:
     inputs:
@@ -80,6 +81,10 @@ jobs:
         if: ${{ (inputs.script || 'vk_gate') == 'vk_gate' }}
         timeout-minutes: 15
         run: '"$VPY" tests/app/vk_gate.py "$GITHUB_WORKSPACE/vk-out"'
+      - name: Rendered on a machine that never compiled it (the window keeps answering)
+        if: ${{ !cancelled() && (inputs.script || 'vk_gate') == 'vk_gate' }}
+        timeout-minutes: 20
+        run: '"$VPY" tests/app/rendered_cold_check.py --light portrait'
       - name: Surface textures in the real window (TEX_GATE, review sheet as VK_SHOT lines)
         if: ${{ inputs.script == 'textures' }}
         timeout-minutes: 60

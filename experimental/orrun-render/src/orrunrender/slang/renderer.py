@@ -65,6 +65,8 @@ def make_device(api: str, cache: Path | None = None, salt: int | None = None, lu
     ``luid``: the adapter to use (backend.pick() chooses it); None: the driver's default."""
     opts = spy.SlangCompilerOptions()
     opts.include_paths = [HERE]
+    if salt is None and os.environ.get("ORRUN_COLD_SALT"):  # the same for every process of a cold-start check
+        salt = int(os.environ["ORRUN_COLD_SALT"])
     if salt is not None:
         opts.defines = {"COLD_SALT": str(int(salt))}
     if os.environ.get("ORRUN_SHADER_MODEL"):  # e.g. sm_6_6 (diagnostics)
@@ -80,6 +82,27 @@ def make_device(api: str, cache: Path | None = None, salt: int | None = None, lu
     debug = os.environ.get("ORRUN_GPU_DEBUG") == "1"  # driver validation layers (diagnostics)
     return spy.Device(type=DEVICE_TYPES[api], enable_debug_layers=debug, enable_hot_reload=False,
                       compiler_options=opts, **kw)
+
+
+def ntc_constants(dev, ntc_mode: int):
+    """The module exporting NTC_MODE for the neural texture tier's programs, or None for mode 0 (texel tiles)."""
+    if not ntc_mode:
+        return None
+    return dev.load_module_from_source(f"ntc_mode_{ntc_mode}", f"export static const int NTC_MODE = {ntc_mode};\n")
+
+
+def link_program(dev, modules: list, entries: list, ntc_mode: int = 0):
+    c = ntc_constants(dev, ntc_mode)
+    mods = list(modules) + ([c] if c is not None else [])
+    return dev.link_program(mods, [modules[0].entry_point(e) for e in entries])
+
+
+def load_program(dev, file: str, entries: list, ntc_mode: int = 0):
+    """A program that reads tiles, with the neural tier's mode linked in (the renderer and warm.py: the same
+    program, so the caches hold for both)."""
+    if not ntc_mode:
+        return dev.load_program(file, entries)
+    return link_program(dev, [dev.load_module(file)], entries, ntc_mode)
 
 
 def _build(device, desc, kind):
@@ -706,21 +729,14 @@ class SlangRenderer:
     # -- programs: every program that reads tiles links the neural tier's mode (field.slang NTC_MODE) ---------------
     def ntc_constants(self):
         """The module exporting this renderer's NTC_MODE, or None when no store is neural."""
-        if not self.ntc_mode:
-            return None
-        return self.dev.load_module_from_source(f"ntc_mode_{self.ntc_mode}",
-                                                f"export static const int NTC_MODE = {self.ntc_mode};\n")
+        return ntc_constants(self.dev, self.ntc_mode)
 
     def link(self, modules: list, entries: list):
         """link_program over ``modules`` (entry points named in the first) with the neural tier's mode."""
-        c = self.ntc_constants()
-        mods = list(modules) + ([c] if c is not None else [])
-        return self.dev.link_program(mods, [modules[0].entry_point(e) for e in entries])
+        return link_program(self.dev, modules, entries, self.ntc_mode)
 
     def load_program(self, file: str, entries: list):
-        if not self.ntc_mode:
-            return self.dev.load_program(file, entries)
-        return self.link([self.dev.load_module(file)], entries)
+        return load_program(self.dev, file, entries, self.ntc_mode)
 
     def _ntc_pick(self, scene, textures: str, budget, settings, log) -> tuple[dict, list]:
         """{id(store): NtcModel} for the stores that go neural, and the stores auto wanted neural but found no cached

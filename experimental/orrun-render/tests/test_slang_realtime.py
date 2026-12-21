@@ -200,6 +200,28 @@ def test_still_view_converges_to_the_full_paths():
     assert info.moving and vp.image8().shape == (24, 32, 3)
 
 
+def test_the_warmer_knows_every_program_a_view_makes(monkeypatch):
+    """warm.PROGRAMS is what a helper process compiles before the app's window binds it: a program left out would
+    be compiled on the window's thread, which stops answering meanwhile (2026-12-21)."""
+    from orrunrender.bench.scenes import live_lights
+    from orrunrender.slang import warm
+    from orrunrender.slang.viewport import SlangViewport
+
+    made: list = []
+    real = spy.Device.create_compute_kernel
+
+    def note(self, program, *a, **k):
+        made.append(sorted(e.name for e in program.layout.entry_points))
+        return real(self, program, *a, **k)
+
+    monkeypatch.setattr(spy.Device, "create_compute_kernel", note)
+    sc = live_lights(16)  # a field, meshes and lamps: ReSTIR's program too
+    vp = SlangViewport(sc, api="vulkan", warm=0)
+    vp.close()
+    assert {e for es in made for e in es} == {e for _, e, _ in warm.PROGRAMS}
+    assert not warm.wants_neural(sc) and warm.wants_neural(sc, "neural")
+
+
 def test_budget_steps_cache_rays_down():
     from orrunrender.slang.viewport import RAYS_STEPS, SlangViewport
 

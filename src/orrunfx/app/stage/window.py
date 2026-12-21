@@ -746,6 +746,14 @@ class StageChrome(QObject):
         self.heat_scale.clicked.connect(lambda: self.on_heat is not None and self.on_heat())
         self.heat_scale.setVisible(False)
         bl.addWidget(self.heat_scale)
+        # the shot's light: only while Lit or Rendered shows it; a click picks a lighting preset (on_light)
+        self.on_light = None
+        self.light_btn = StageButton("Light", "The shot's lighting. Click to pick a preset: portrait, studio, "
+                                     "real world, epic, magical")
+        self.light_btn.setObjectName("stageLight")
+        self.light_btn.clicked.connect(lambda: self.on_light is not None and self.on_light())
+        self.light_btn.setVisible(False)
+        bl.addWidget(self.light_btn)
         self.ruler = MiniRuler()
         self.ruler.scrubbed.connect(self._scrub)
         bl.addWidget(self.ruler, 1)
@@ -934,6 +942,17 @@ class StageChrome(QObject):
             self.heat_scale.setVisible(shown)
             # the scale must not crush the ruler: keep it scrubbable, so narrow windows shed CAM and the cache first
             self.ruler.setMinimumWidth(140 if shown else 48)
+        self._replace()
+
+    def set_light(self, label: str, shown: bool) -> None:
+        """The lighting button in the bottom arm: the preset in use, shown while the view draws the shot's light."""
+        text = f"Light: {label}"
+        if self.light_btn.text() != text:
+            self.light_btn.setText(text)
+            self.light_btn.setAccessibleName(text)
+            self.light_btn.updateGeometry()
+        if self.light_btn.isHidden() == shown:
+            self.light_btn.setVisible(shown)
         self._replace()
 
     def set_camera(self, text: str) -> None:
@@ -1697,7 +1716,8 @@ class StageChrome(QObject):
                 leg.append(self.group_buttons[v.group])
             leg.append(self.verb_buttons[v.name])
         leg += [self.more_btn, self.tool_btn]
-        bottom = [self.map_btn, self.prev_btn, self.chip, self.next_btn, self.heat_scale, self.ruler, self.frame_btn, self.jobs_btn, self.cancel_btn,
+        bottom = [self.map_btn, self.prev_btn, self.chip, self.next_btn, self.heat_scale, self.light_btn,
+                  self.ruler, self.frame_btn, self.jobs_btn, self.cancel_btn,
                   self.play_btn]
         modes = [*self.view_buttons.values(), self.view_more]
         return [w for w in (*arm, *leg, *bottom, *modes) if not w.isHidden()]

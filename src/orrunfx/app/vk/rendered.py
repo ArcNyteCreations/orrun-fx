@@ -25,6 +25,7 @@ from __future__ import annotations
 import math
 import sys
 import time
+from typing import Any
 
 import numpy as np
 
@@ -275,6 +276,109 @@ def film_worker_main() -> int:
     from orrunrender.slang.film_preview import serve
 
     return serve()
+
+
+def warm_command(neural: bool, view: str, display: str) -> list[str]:
+    """The program warmer's process (``orrunrender.slang.warm``): the app's own entry, like the film preview's."""
+    head = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "orrunfx.app"]
+    return [*head, "--warmrender", "1" if neural else "0", view, display]
+
+
+def warm_main(argv: list[str]) -> int:
+    from orrunrender.slang import warm
+
+    return warm.main(argv)
+
+
+WARM_TIMEOUT_S = 900.0  # a first compile that takes longer than this is given up on (Rendered then says so)
+
+
+class ProgramWarmer:
+    """Has the real-time view's GPU programs compiled in a helper process, once a session for each kind of scene
+    (texel or neural textures) and colour view, before the window binds them. A first compile takes the driver
+    seconds to minutes, and SlangPy holds Python's lock all through it: anywhere in this process it would stop the
+    window, and Windows then offers to close the app (docs/plans/rendered-first-compile.md). The helper fills the
+    shader cache and the driver's own disk cache, so the window's compile afterwards is a short read."""
+
+    def __init__(self):
+        import atexit
+        import threading
+
+        self._lock = threading.Lock()
+        self._runs: dict[tuple, dict[str, Any]] = {}
+        self._procs: list = []
+        self.started = 0  # helper processes started (tests)
+        atexit.register(self.stop)  # a compile never outlives the app
+
+    def ready(self, key: tuple) -> bool:
+        with self._lock:
+            r = self._runs.get(key)
+        return r is not None and r["done"].is_set() and r["error"] is None
+
+    def run(self, key: tuple) -> str | None:
+        """Wait (on a worker thread, never the window's) until ``key``'s programs are compiled; None, or why they
+        could not be. Views asking for the same programs share one helper; a failed one is tried again next time."""
+        import threading
+
+        with self._lock:
+            r = self._runs.get(key)
+            mine = r is None or (r["done"].is_set() and r["error"] is not None)
+            if mine:
+                r = self._runs[key] = {"done": threading.Event(), "error": None}
+        assert r is not None
+        if mine:
+            try:
+                r["error"] = self._compile(key)
+            except Exception as e:  # noqa: BLE001 - the window says why and stays Solid
+                r["error"] = f"{type(e).__name__}: {e}"
+            finally:
+                r["done"].set()
+        r["done"].wait()
+        return r["error"]
+
+    def _compile(self, key: tuple) -> str | None:
+        import subprocess
+
+        p = subprocess.Popen(warm_command(*key), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             encoding="utf-8", errors="replace",
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        with self._lock:
+            self.started += 1
+            self._procs.append(p)
+        try:
+            _out, err = p.communicate(timeout=WARM_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.communicate()
+            return f"not done after {WARM_TIMEOUT_S / 60:.0f} minutes"
+        finally:
+            with self._lock:
+                self._procs.remove(p)
+        if p.returncode == 0:
+            return None
+        return (err.strip().splitlines() or [f"exit code {p.returncode}"])[-1]
+
+    def stop(self) -> None:
+        with self._lock:
+            procs = list(self._procs)
+        for p in procs:
+            if p.poll() is None:
+                p.kill()
+
+
+_WARMER: list[ProgramWarmer] = []
+
+
+def shared_warmer() -> ProgramWarmer:
+    """The app's one program warmer: what one view had compiled, every view has."""
+    if not _WARMER:
+        _WARMER.append(ProgramWarmer())
+    return _WARMER[0]
+
+
+def can_warm() -> bool:
+    """A helper's compiles reach this process through a hardware driver's disk cache; lavapipe keeps none."""
+    return can_bake()
 
 
 def can_bake() -> bool:
@@ -572,6 +676,7 @@ class RenderedView:
             self._fail(key, f"Rendered could not read the shot: {type(e).__name__}: {e}")
             return
         res = self.results
+        colour = self._want_colour
         assert res is not None, "background preparation needs a UiResults (encode builds inline without one)"
         job = res.job(PREP_KIND)
         self._prep = {"job": job, "key": key, "t0": now}
@@ -581,11 +686,35 @@ class RenderedView:
         def run():
             try:
                 out = self._make(build, width, height)
+                if out[2] is None and out[0] is not None and can_warm():
+                    out = self._warmed(out, job, colour)
             except Exception as e:  # noqa: BLE001 - the window says why and stays Solid
                 out = (None, [], f"Rendered could not build the scene: {type(e).__name__}: {e}")
             res.post(self._prepared, job, key, *out, exposure, kind=PREP_KIND, job=job)
 
         threading.Thread(target=run, name="rendered-scene", daemon=True).start()
+
+    def _warmed(self, out: tuple, job: int, colour: tuple[str, str]) -> tuple:
+        """``out`` (``_make``'s) once the programs its renderer binds are compiled, by a helper process (worker
+        thread): the window's first path-traced frame must not wait for the driver."""
+        from orrunrender.slang.warm import wants_neural
+
+        sc, notes, _ = out
+        warmer = shared_warmer()
+        key = (wants_neural(sc, self.textures, self.texture_budget, self.ntc_settings), *colour)
+        if not warmer.ready(key):
+            assert self.results is not None
+            self.results.post(self._say, "Preparing Rendered view: compiling for this graphics card, a minute or two the "
+                              "first time. You can keep working; Esc cancels", kind=PREP_KIND, job=job)
+        why = warmer.run(key)
+        return out if why is None else (None, notes, f"Rendered could not compile the renderer: {why}")
+
+    def _say(self, text: str) -> None:
+        """A running scene job's status line (GUI thread, through UiResults)."""
+        if self._prep is not None and self.sv is None:
+            self.status = text
+            if self.on_baked is not None:  # the viewport's update(): a frame to show it
+                self.on_baked()
 
     def _prepared(self, job: int, key, sc, notes, shortfall, exposure: float = 0.0) -> None:
         """A scene job landed (GUI thread, through UiResults): the next frame makes its renderer."""
