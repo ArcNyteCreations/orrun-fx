@@ -65,11 +65,12 @@ class SolidModel:
         return start
 
     def add_cloth(self, x, tris, density: float, mu: float, lam: float, bend: float, damping: float = 0.0,
-                  bend_damping: float = 0.0, rest_x=None, quadratic: bool = True) -> int:
+                  bend_damping: float = 0.0, rest_x=None, quadratic: bool = False) -> int:
         """A triangle sheet: ``density`` [kg/m^2] lumped to vertices, membrane Lame ``mu``, ``lam`` [N/m],
-        bending rigidity ``bend`` = D [N m] (cloth/materials.py). A sheet that rests flat bends by the quadratic
-        model (Bergou et al. 2006: the cotangent Laplacian, exact for isometric bending on any triangulation);
-        ``quadratic=False`` (or a curved rest shape) uses dihedral hinges (discrete shells)."""
+        bending rigidity ``bend`` = D [N m] (cloth/materials.py). Bending is dihedral hinges (discrete shells,
+        DIHEDRAL_C calibrated: the leather cantilever is within 2-4% of the elastica at 1x/10x/100x).
+        ``quadratic=True`` uses Bergou et al. 2006's quadratic energy instead (flat rest only): its energy is right
+        on cylinders but our structured meshes spread its stiffness unevenly, so a cantilever sags ~40% too far."""
         x = np.asarray(x, np.float64).reshape(-1, 3)
         rest = x if rest_x is None else np.asarray(rest_x, np.float64).reshape(-1, 3)
         tris = np.asarray(tris, np.int64).reshape(-1, 3)
@@ -301,3 +302,117 @@ def colour(m: SolidModel) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     counts = np.bincount(col[ids], minlength=ncol).astype(np.int32)
     offs = np.concatenate([[0], np.cumsum(counts)[:-1]]).astype(np.int32) if ncol else np.zeros(0, np.int32)
     return order.astype(np.int32), offs, counts
+
+
+def from_newton(nm, bend_scale: float | None = None):
+    """A SolidModel from a finalised Newton ``Model`` (the cloth builder's output, read as plain arrays on the host):
+    particles, triangles (Newton's rest poses and Lame values), bending edges, springs and pinned particles, and its
+    colliders: boxes, spheres, capsules and planes as analytic shapes (``shape_body`` says which body moves each),
+    triangle meshes merged into one collider mesh. Returns (model, colliders) with colliders a dict:
+    ``shape_ids`` (Newton shape per analytic shape), ``mesh_points``/``mesh_tris`` (merged meshes, world space,
+    or None) and ``skipped`` (Newton shapes the unified solver does not take yet, by type name)."""
+    import newton
+
+    def host(a):
+        return np.asarray(a.numpy()) if hasattr(a, "numpy") else np.asarray(a)
+
+    n = nm.particle_count
+    x = host(nm.particle_q).reshape(-1, 3) if n else np.zeros((0, 3))
+    mass = host(nm.particle_mass).astype(np.float64) if n else np.zeros(0)
+    if n:
+        flags = host(nm.particle_flags)
+        mass = np.where((flags & int(newton.ParticleFlags.ACTIVE)) == 0, 0.0, mass)
+    m = SolidModel(x, mass)
+    m.v = host(nm.particle_qd).reshape(-1, 3).astype(np.float32) if n else np.zeros((0, 3), np.float32)
+    if nm.tri_count:
+        tri = host(nm.tri_indices).reshape(-1, 3)
+        poses = host(nm.tri_poses).reshape(-1, 2, 2)
+        matl = host(nm.tri_materials).reshape(nm.tri_count, -1)  # ke (mu), ka (lambda), kd, ...
+        area = host(nm.tri_areas).reshape(-1)
+        m.tri = tri.astype(np.int32)
+        m.tri_p = np.stack([poses[:, 0, 0], poses[:, 0, 1], poses[:, 1, 0], poses[:, 1, 1], area,
+                            matl[:, 0], matl[:, 1], matl[:, 2]], 1).astype(np.float32)
+    if nm.edge_count:
+        e = host(nm.edge_indices).reshape(-1, 4)
+        rest = host(nm.edge_rest_angle).reshape(-1)
+        prop = host(nm.edge_bending_properties).reshape(-1, 2)  # ke, kd
+        length = np.linalg.norm(x[e[:, 3]] - x[e[:, 2]], axis=1) if len(e) else np.zeros(0)
+        rl = getattr(nm, "edge_rest_length", None)
+        if rl is not None:
+            length = host(rl).reshape(-1)
+        # Newton's edge_ke is 6 D L / (A1 + A2) (cloth_vbd._add_sheet); ours is DIHEDRAL_C D L / (A1 + A2)
+        scale = DIHEDRAL_C / 6.0 if bend_scale is None else bend_scale
+        keep = (e[:, 0] >= 0) & (e[:, 1] >= 0) & (prop[:, 0] > 0)
+        m.hinge = e[keep].astype(np.int32)
+        m.hinge_p = np.stack([rest[keep], length[keep], prop[keep, 0] * scale, prop[keep, 1]], 1).astype(np.float32)
+        m.hinge_q = np.zeros((int(keep.sum()), 6), np.float32)
+    if nm.spring_count:
+        sp = host(nm.spring_indices).reshape(-1, 2)
+        m.spring = sp.astype(np.int32)
+        m.spring_p = np.stack([host(nm.spring_rest_length), host(nm.spring_stiffness), host(nm.spring_damping),
+                               np.zeros(len(sp))], 1).astype(np.float32)
+    if n:
+        m.radius = float(np.max(host(nm.particle_radius)))
+    # colliders
+    shapes, shape_ids, skipped = [], [], []
+    pts, tris = [], []
+    body_q = host(nm.body_q).reshape(-1, 7) if nm.body_count else np.zeros((0, 7))
+    st = host(nm.shape_type) if nm.shape_count else np.zeros(0, np.int32)
+    sb = host(nm.shape_body) if nm.shape_count else np.zeros(0, np.int32)
+    sx = host(nm.shape_transform).reshape(-1, 7) if nm.shape_count else np.zeros((0, 7))
+    ss = host(nm.shape_scale).reshape(-1, 3) if nm.shape_count else np.zeros((0, 3))
+    mu_all = host(nm.shape_material_mu) if nm.shape_count and hasattr(nm, "shape_material_mu") else None
+    G = newton.GeoType
+    for i in range(nm.shape_count):
+        p, q = world_pose(sx[i], body_q[sb[i]] if sb[i] >= 0 else None)
+        mu = float(mu_all[i]) if mu_all is not None else -1.0
+        kind = int(st[i])
+        if kind == int(G.BOX):
+            shapes.append(shape_record(S_BOX, p, q, ss[i], mu=mu))
+        elif kind == int(G.SPHERE):
+            shapes.append(shape_record(S_SPHERE, p, q, (ss[i][0], 0, 0), mu=mu))
+        elif kind == int(G.CAPSULE):
+            shapes.append(shape_record(S_CAPSULE, p, q, (ss[i][0], ss[i][1], 0), mu=mu))
+        elif kind == int(G.PLANE):
+            shapes.append(shape_record(S_PLANE, p, q, mu=mu))
+        elif kind == int(G.MESH) and sb[i] < 0:
+            src = nm.shape_source[i]
+            v = np.asarray(src.vertices, np.float64).reshape(-1, 3) * ss[i]
+            R = quat_matrix(q)
+            pts.append(v @ R.T + p)
+            tris.append(np.asarray(src.indices, np.int64).reshape(-1, 3) + sum(len(a) for a in pts[:-1]))
+            continue
+        else:
+            skipped.append(str(G(kind).name) + (" on a body" if kind == int(G.MESH) else ""))
+            continue
+        shape_ids.append(i)
+    if shapes:
+        m.shapes = np.stack(shapes).astype(np.float32)
+    cols = {"shape_ids": shape_ids, "skipped": skipped,
+            "mesh_points": np.concatenate(pts).astype(np.float32) if pts else None,
+            "mesh_tris": np.concatenate(tris).astype(np.int32) if tris else None}
+    return m, cols
+
+
+def quat_matrix(q) -> np.ndarray:
+    """Rotation matrix of a quaternion (x, y, z, w)."""
+    x, y, z, w = (float(c) for c in q)
+    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                     [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                     [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+
+
+def quat_mul(a, b) -> np.ndarray:
+    ax, ay, az, aw = a
+    bx, by, bz, bw = b
+    return np.array([aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx,
+                     aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz])
+
+
+def world_pose(local, body) -> tuple[np.ndarray, np.ndarray]:
+    """A shape's world position and quaternion from its body-local transform (7: p, q xyzw) and the body's."""
+    p, q = np.asarray(local[:3], np.float64), np.asarray(local[3:], np.float64)
+    if body is None:
+        return p, q
+    bp, bq = np.asarray(body[:3], np.float64), np.asarray(body[3:], np.float64)
+    return bp + quat_matrix(bq) @ p, quat_mul(bq, q)

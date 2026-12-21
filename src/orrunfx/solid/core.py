@@ -250,6 +250,12 @@ class SolidCore:
         self.b["kin_a"].copy_from_numpy(np.ascontiguousarray(start, np.float32).ravel())
         self.b["kin_b"].copy_from_numpy(np.ascontiguousarray(end, np.float32).ravel())
 
+    def set_spring_rest(self, rest: np.ndarray) -> None:
+        """New rest lengths for the springs (seams closing while sewing)."""
+        self.m.spring_p[:, 0] = np.asarray(rest, np.float32).reshape(-1)
+        if len(self.m.spring):
+            self.b["spring_p"].copy_from_numpy(np.ascontiguousarray(self.m.spring_p, np.float32).ravel())
+
     def set_external_forces(self, f: np.ndarray | None) -> None:
         f = np.zeros((self.m.n, 3), np.float32) if f is None else np.ascontiguousarray(f, np.float32).reshape(-1, 3)
         self.b["fext"].copy_from_numpy(f.ravel())

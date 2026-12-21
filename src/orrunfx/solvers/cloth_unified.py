@@ -1,0 +1,187 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Cloth through the unified Slang solver (docs/plans/unified-solid-solver.md).
+
+``UnifiedClothSolver`` builds the scene exactly as the VBD backend does (``ClothSolver.build``: patterns sewn,
+straps, attachments, materials, colliders, all as a Newton model on the CPU), reads that model as plain arrays
+(``solid.model.from_newton``) and steps it with ``solid.core.SolidCore`` on the sims' Vulkan device: a whole-sheet
+projected Newton step per substep, so stiff leather holds its real bending rigidity. Positions and velocities
+are written back into the Newton state after each step, so everything that reads a cloth solver (the cache,
+surfaces, attachments, gates) reads this one unchanged.
+
+What it does not take yet is listed by ``scene_refusal``; the contact-group selector keeps such groups on VBD.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from ..scene.scene import Scene
+from .cloth_vbd import ClothSolver
+
+SUBSTEPS = 24
+
+
+def scene_refusal(scene: Scene, solver: str = "cloth") -> str | None:
+    """Why this solver can't run the scene's cloth (None = it can)."""
+    for h in scene.hardware:
+        if h.solver == solver:
+            return f"hardware {h.name!r} (rigid pieces on cloth come with the unified rigid bodies)"
+    for a in scene.attachments:
+        if a.target not in ("world",) and not any(m.name == a.target for m in scene.mesh_colliders):
+            return f"attachment of {a.object} to {a.target!r} (attachments to moving bodies need the rigid bodies)"
+        if a.path is not None or a.release is not None:
+            return f"timed attachment on {a.object} (drags and releases come later)"
+        if a.stiffness is not None:
+            return f"springy attachment on {a.object} (comes later)"
+    for h in scene.hair:
+        if getattr(h, "cloth_rests_on_hair", False) and any(
+                r["source"] == solver and r["target"] == h.solver for r in scene.coupling):
+            return f"cloth resting on hair {h.name!r} (comes later)"
+    return None
+
+
+class UnifiedClothSolver(ClothSolver):
+    """The cloth solver interface (SolverAdapter) over solid.core.SolidCore."""
+
+    def __init__(self, name: str = "cloth", substeps: int = SUBSTEPS, newton_steps: int = 2, cg_iterations: int = 60,
+                 self_contact: bool = False, air_drag: float = 1.0):
+        super().__init__(name, substeps=substeps, iterations=1, backend="vbd", self_contact=False, air_drag=air_drag)
+        self.backend = "unified"
+        self.newton_steps = newton_steps
+        self.cg_iterations = cg_iterations
+        self.unified_self_contact = self_contact
+        self.core = None
+
+    def build(self, scene: Scene, device: str) -> None:
+        why = scene_refusal(scene, self.name)
+        if why is not None:
+            raise ValueError(f"the unified cloth solver can't take this scene yet: {why}")
+        super().build(scene, "cpu")  # the Newton model is only read: it lives on the host
+        from ..solid.core import SolidCore
+        from ..solid.model import from_newton
+
+        m, cols = from_newton(self.model)
+        if cols["skipped"]:
+            raise ValueError(f"the unified cloth solver can't take colliders of type {sorted(set(cols['skipped']))} yet")
+        m.self_contact = bool(self.unified_self_contact)
+        m.mu = float(self.friction)
+        m.gravity = tuple(self.gravity)
+        # air drag: Newton's per-face drag lumped to the vertices (each gets a third of its triangles' area)
+        drag = np.zeros(m.n, np.float32)
+        if len(m.tri):
+            np.add.at(drag, m.tri.ravel(), np.repeat(m.tri_p[:, 4] / 3.0, 3))
+        m.drag = drag * float(self.air_drag)
+        self._shape_ids = list(cols["shape_ids"])
+        mirror_bodies = {b for ids in self.mirror_ids.values() for b in ids}
+        sb = self.model.shape_body.numpy() if self.model.shape_count else np.zeros(0, np.int32)
+        self._shape_body = np.array([sb[i] for i in self._shape_ids], np.int64)
+        self._mirror_shape = [k for k, b in enumerate(self._shape_body) if b in mirror_bodies]
+        for k in self._mirror_shape:  # two way: their reactions go back to the rigid solver
+            m.shapes[k, 18] = float(k)
+        self.core = SolidCore(m)
+        self.core.mode = "newton"
+        self.core.newton_steps = self.newton_steps
+        self.core.cg_iterations = self.cg_iterations
+        if cols["mesh_points"] is not None:
+            self.core.set_collider_mesh(cols["mesh_points"], cols["mesh_tris"])
+        self._spring_seen = None
+
+    def reset(self) -> None:
+        super().reset()
+        if self.core is not None:
+            q = self.state_0.particle_q.numpy()
+            self.core.write_state(q, np.zeros_like(q))
+            self.core._fresh = True
+
+    def _update_shapes(self, dt: float) -> None:
+        if not len(self._shape_ids) or not self.model.body_count:
+            return
+        from ..solid.model import world_pose
+
+        bq = self.state_0.body_q.numpy().reshape(-1, 7)
+        bqd = self.state_0.body_qd.numpy().reshape(-1, 6)
+        sx = self.model.shape_transform.numpy().reshape(-1, 7)
+        s = self.core.shapes.copy()
+        for k, (i, b) in enumerate(zip(self._shape_ids, self._shape_body, strict=True)):
+            if b < 0:
+                continue
+            p, q = world_pose(sx[i], bq[b])
+            s[k, 1:4], s[k, 4:8] = p, q
+            s[k, 11:14], s[k, 14:17] = bqd[b, :3], bqd[b, 3:]  # Newton's body_qd: linear, then angular
+        self.core.set_shapes(s)
+
+    def step(self, dt: float) -> None:
+        if self._sewing != self.sewing:
+            self._sewing = self.sewing
+            self.core.friction_scale = 0.0 if self._sewing else 1.0
+            self.core.gravity_on = 0.0 if self._sewing else 1.0
+        self._sew()
+        if self._springs:
+            rest = self.model.spring_rest_length.numpy()
+            if self._spring_seen is None or not np.array_equal(rest, self._spring_seen):
+                self.core.set_spring_rest(rest)
+                self._spring_seen = rest.copy()
+        self.time += dt
+        self._tau += dt
+        if self._all_mirrors.shape[0]:
+            import warp as wp
+
+            from .cloth_vbd import _drive_mirrors
+
+            wp.launch(_drive_mirrors, self._all_mirrors.shape[0],
+                      [self._all_mirrors, self._tau, self._base_q, self._base_qd, self.state_0.body_q, self.state_0.body_qd],
+                      device="cpu")  # fmt: skip
+        self._update_shapes(dt)
+        f = np.zeros((self.core.m.n, 3), np.float32)
+        sf = getattr(self, "_surface_forces", {})
+        if sf and getattr(self, "_surface_ids", None) is not None:
+            ids = self._surface_ids.numpy()
+            for ff in sf.values():
+                np.add.at(f, ids, ff.numpy().reshape(-1, 3))
+        self.core.set_external_forces(f)
+        self.core.step(dt, self.substeps)
+        x, v = self.core.positions(), self.core.velocities()
+        if self._sewing:
+            v = v * np.float32(np.exp(-self.SEW_DAMPING_RATE * dt))
+            self.core.write_state(None, v)
+        self.state_0.particle_q.assign(x)
+        self.state_0.particle_qd.assign(v)
+        if self._fields:
+            import warp as wp
+
+            from ..coupling.field_sdf import k_field_push_free, push_args
+
+            for fc in self._fields.values():
+                wp.launch(k_field_push_free, self.model.particle_count,
+                          [self.state_0.particle_q, self.state_0.particle_qd, self.model.particle_inv_mass,
+                           self.model.particle_radius, fc.thickness, fc.friction, *push_args(fc)], device="cpu")
+            self.core.write_state(self.state_0.particle_q.numpy(), self.state_0.particle_qd.numpy())
+        if self._mirror_shape:
+            imp = self.core.shape_impulses()
+            af, at = self._acc_f.numpy(), self._acc_t.numpy()
+            for k in self._mirror_shape:
+                b = int(self._shape_body[k])
+                af[b] += imp[k, :3] / dt
+                at[b] += imp[k, 3:] / dt
+            self._acc_f.assign(af)
+            self._acc_t.assign(at)
+            for k in self._acc_steps:
+                self._acc_steps[k] += 1
+
+    SEW_DAMPING_RATE = 0.0  # set from cloth_vbd.SEW_DAMPING at import
+
+    def close(self) -> None:
+        if self.core is not None:
+            self.core.close()
+            self.core = None
+        if hasattr(super(), "close"):
+            super().close()
+
+
+def _init() -> None:
+    from . import cloth_vbd
+
+    UnifiedClothSolver.SEW_DAMPING_RATE = float(getattr(cloth_vbd, "SEW_DAMPING", 0.0))
+
+
+_init()
