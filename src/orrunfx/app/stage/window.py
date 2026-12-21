@@ -1181,6 +1181,15 @@ class StageChrome(QObject):
         f.setLetterSpacing(f.SpacingType.AbsoluteSpacing, 1.0)
         b.setFont(f)
 
+    def _words_fit(self, H: int) -> bool:
+        """Whether the verb leg in words ends above the room the view L needs at least (its arm and one row)."""
+        if self.compact:
+            self._fold(False)  # measure the words; place() folds back before anything is painted
+        arm_h, cut, row = _n("l.arm"), _n("chamfer.l"), _n("size.row")
+        main_h = arm_h + PAD + self._leg_lay.sizeHint().height() + cut + PAD
+        view_h = arm_h + PAD + row + cut + PAD
+        return MARGIN + main_h + MARGIN + view_h + MARGIN <= H
+
     def _fold(self, compact: bool) -> None:
         self.compact = compact
         for b in self._words:
@@ -1604,14 +1613,16 @@ class StageChrome(QObject):
         if not hasattr(self, "drawers"):  # still being built
             return
         W = self.host.width()
-        compact = W < COMPACT_W
-        if compact != self.compact or not getattr(self, "_folded_once", False):
-            self._folded_once = True
-            self._fold(compact)
         lay = self.pin_lay()
         if self.on_pin_state is not None and self.bench.edge is not None:
             self.on_pin_state(lay is not None)
         SW, SH = self.shot_size()
+        # icons below COMPACT_W, and also when the words would run the verb leg into the view L (short windows,
+        # or wide system fonts that make every sideways word longer)
+        compact = W < COMPACT_W or not self._words_fit(SH)
+        if compact != self.compact or not getattr(self, "_folded_once", False):
+            self._folded_once = True
+            self._fold(compact)
         main_bottom = self._place_main(SW)
         self._place_view(SW, SH, main_bottom)
         for n, d in self.drawers.items():

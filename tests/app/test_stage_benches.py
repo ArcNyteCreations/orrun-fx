@@ -71,8 +71,9 @@ def app():
 def win(app, tmp_path):
     s = QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat)
     w = MainWindow(layout="stage", settings=s)
-    w.resize(1920, 1080)
     w.show()
+    app.processEvents()
+    w.resize(1920, 1080)  # after show: showing may restore or maximize the window (Windows)
     app.processEvents()
     w.stage.animate = False
     yield w
@@ -190,6 +191,20 @@ def test_benches_are_remembered_per_verb_and_leave_the_scene_alone(win, app):
         again.close()
 
 
+def test_short_windows_fold_the_verb_words_to_icons(win, app):
+    """Wide but short (or wide system fonts): the verb leg folds to icons rather than run into the view L."""
+    w = win
+    st = w.stage
+    w.resize(1920, 620)
+    _settle(app)
+    assert st.compact
+    view_arm_top = st.view_l.geometry().bottom() - T.TOKENS["l.arm"]
+    assert st.main_l.geometry().bottom() < view_arm_top  # the verb leg ends above the view L's arm
+    w.resize(1920, 1080)
+    _settle(app)
+    assert not st.compact
+
+
 def test_small_windows_never_pin(win, app):
     w = win
     w.resize(1366, 768)
@@ -275,8 +290,9 @@ def test_rail_groups_open_one_at_a_time_and_follow_the_lit_verb(win, app):
 def test_every_verb_fits_the_rail_at_768_high(app, tmp_path):
     s = QSettings(str(tmp_path / "s.ini"), QSettings.IniFormat)
     w = MainWindow(layout="stage", settings=s)
-    w.resize(1366, 768)
     w.show()
+    app.processEvents()
+    w.resize(1366, 768)  # after show: showing may restore or maximize the window (Windows)
     _settle(app)
     st = w.stage
     try:
