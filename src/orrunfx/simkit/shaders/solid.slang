@@ -1010,6 +1010,17 @@ void sd_end(uint3 tid: SV_DispatchThreadID)
 }
 
 // reactions on analytic colliders: the contact force each vertex felt, given back to the shape (equal, opposite)
+// what one vertex gives back to a body of another solver is capped at the contact's linear-penalty force at full
+// depth (k r, x2): a vertex squeezed between that body and something fixed (a crate landing on cloth on the floor)
+// sits deep in the barrier, and handing that barrier force to a lagged rigid solver would fling the body. The cloth
+// itself still feels the full barrier; the body's own contacts (its solver's floor) carry the rest of the load.
+float3 react_cap(Solid* s, float3 f)
+{
+    float fm = 2.0 * s.contact_k * s.radius;
+    float l = length(f);
+    return l > fm ? f * (fm / l) : f;
+}
+
 [shader("compute")][numthreads(64, 1, 1)]
 void sd_react(uint3 tid: SV_DispatchThreadID)
 {
@@ -1029,6 +1040,7 @@ void sd_react(uint3 tid: SV_DispatchThreadID)
         float3 f = float3(0.0);
         float3x3 H = eye3(0.0);
         contact_term(s, d, n, 1.0, dx - shape_vel(sh, x) * pc.h, s.radius, sh[17] >= 0.0 ? sh[17] : s.mu, f, H);
+        f = react_cap(s, f);
         float3 c = float3(sh[1], sh[2], sh[3]);
         float3 tq = cross(x - c, -f);
         Atomic<int64_t>* a = (Atomic<int64_t>*)(s.react_fx + 6 * k);

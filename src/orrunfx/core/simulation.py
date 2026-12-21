@@ -82,6 +82,10 @@ def _cloth_solver(backend: str, substeps: int):
         from ..solvers.cloth_zozo import ZozoClothSolver
 
         return ZozoClothSolver(substeps=substeps)
+    if backend == "unified":
+        from ..solvers.cloth_unified import SUBSTEPS, UnifiedClothSolver
+
+        return UnifiedClothSolver(substeps=min(substeps, SUBSTEPS))
     if backend == "nedo":  # VBD takes over inside it for whatever NeDO cannot solve
         from ..solvers.cloth_nedo import NedoClothSolver
 

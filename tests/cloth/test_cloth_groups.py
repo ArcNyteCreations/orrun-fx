@@ -59,6 +59,21 @@ def test_two_way_rigid_body_near_a_group_sends_only_that_group_to_vbd():
     assert p.backends == ["vbd", "zozo"] or p.backends == ["zozo", "vbd"]
 
 
+def test_unified_takes_the_groups_auto_gave_vbd_in_new_files_only():
+    s = scene(tunic("a", 0.0), tunic("c", 5.0))
+    s.rigid_boxes.append(RigidBox(name="ball", position=(0.2, 0, 1.4), half_extents=(0.1, 0.1, 0.1)))
+    s.coupling.append({"source": "rigid", "target": "cloth", "mode": "lagged"})
+    on = dict(OK, unified=True)
+    p = G.plan(s, available=on)
+    assert p.group_of("a").backend == "unified" and p.group_of("c").backend == "zozo"  # hero stays ZOZO for now
+    assert "Auto -> Unified" in G.plan_text(p)
+    s.settings.cloth_unified = False  # a file from before format 18
+    assert G.plan(s, available=on).group_of("a").backend == "vbd"
+    s.settings.cloth_unified = True
+    s.hardware.append(Hardware(name="buckle", position=(0.2, 0.3, 1.05), half_extents=(0.02, 0.02, 0.02)))
+    assert G.plan(s, available=on).group_of("a").backend == "vbd"  # rigid pieces: not in the unified solver yet
+
+
 def test_pin_conflict_in_one_group_follows_the_first_and_says_so():
     s = scene(tunic("a", 0.0, pin="vbd"), tunic("b", 0.1, pin="zozo"))
     p = G.plan(s, available=OK)
@@ -92,9 +107,16 @@ def test_old_scene_keeps_the_scene_wide_setting_exactly():
 def test_format16_file_migrates_with_groups_off_and_new_scene_has_them_on():
     path = Path(__file__).parent.parent / "data" / "scenes" / "format16-cloth-scene-wide.orrun"
     new, done = F.migrate(json.loads(path.read_text()))
-    assert new["settings"]["cloth_groups"] is False and len(done) == 1
+    assert new["settings"]["cloth_groups"] is False and len(done) == F.FORMAT_VERSION - 16
     assert Scene().settings.cloth_groups is True
     assert sorted(F.MIGRATIONS) == list(range(F.FORMAT_VERSION))
+
+
+def test_format17_file_keeps_vbd_and_new_scene_takes_unified():
+    path = Path(__file__).parent.parent / "data" / "scenes" / "format17-cloth-groups.orrun"
+    new, done = F.migrate(json.loads(path.read_text()))
+    assert new["settings"]["cloth_unified"] is False and new["settings"]["cloth_groups"] is True and len(done) == 1
+    assert Scene().settings.cloth_unified is True
 
 
 def test_commands_report_the_plan_and_check_pins():

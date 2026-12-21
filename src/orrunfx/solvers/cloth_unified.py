@@ -21,6 +21,23 @@ from .cloth_vbd import ClothSolver
 SUBSTEPS = 24
 
 
+_AVAILABLE: tuple[bool, str] | None = None
+
+
+def available() -> tuple[bool, str]:
+    """Whether the sims' Vulkan device opens here (the solver's only need), and why not."""
+    global _AVAILABLE
+    if _AVAILABLE is None:
+        try:
+            from ..simkit import device as simdev
+
+            simdev.sim_device()
+            _AVAILABLE = (True, "")
+        except Exception as exc:  # noqa: BLE001 - no Vulkan device, driver or SlangPy: say why
+            _AVAILABLE = (False, f"no Vulkan device for the sims ({exc})")
+    return _AVAILABLE
+
+
 def scene_refusal(scene: Scene, solver: str = "cloth") -> str | None:
     """Why this solver can't run the scene's cloth (None = it can)."""
     for h in scene.hardware:
@@ -110,7 +127,17 @@ class UnifiedClothSolver(ClothSolver):
             s[k, 11:14], s[k, 14:17] = bqd[b, :3], bqd[b, 3:]  # Newton's body_qd: linear, then angular
         self.core.set_shapes(s)
 
+    def graph_safe(self) -> bool:
+        return False  # host work every step (it reads and writes the Newton state)
+
     def step(self, dt: float) -> None:
+        self.step_many(dt, 1)
+
+    def step_many(self, dt: float, n: int) -> None:
+        """``n`` substeps of ``dt`` in one submit (at most 64 at a time)."""
+        while n > 64:
+            self.step_many(dt, 64)
+            n -= 64
         if self._sewing != self.sewing:
             self._sewing = self.sewing
             self.core.friction_scale = 0.0 if self._sewing else 1.0
@@ -121,8 +148,8 @@ class UnifiedClothSolver(ClothSolver):
             if self._spring_seen is None or not np.array_equal(rest, self._spring_seen):
                 self.core.set_spring_rest(rest)
                 self._spring_seen = rest.copy()
-        self.time += dt
-        self._tau += dt
+        self.time += dt * n
+        self._tau += dt * n
         if self._all_mirrors.shape[0]:
             import warp as wp
 
@@ -139,10 +166,10 @@ class UnifiedClothSolver(ClothSolver):
             for ff in sf.values():
                 np.add.at(f, ids, ff.numpy().reshape(-1, 3))
         self.core.set_external_forces(f)
-        self.core.step(dt, self.substeps)
+        self.core.step(dt * n, n)
         x, v = self.core.positions(), self.core.velocities()
         if self._sewing:
-            v = v * np.float32(np.exp(-self.SEW_DAMPING_RATE * dt))
+            v = v * np.float32(np.exp(-self.SEW_DAMPING_RATE * dt * n))
             self.core.write_state(None, v)
         self.state_0.particle_q.assign(x)
         self.state_0.particle_qd.assign(v)
@@ -166,7 +193,7 @@ class UnifiedClothSolver(ClothSolver):
             self._acc_f.assign(af)
             self._acc_t.assign(at)
             for k in self._acc_steps:
-                self._acc_steps[k] += 1
+                self._acc_steps[k] += n
 
     SEW_DAMPING_RATE = 0.0  # set from cloth_vbd.SEW_DAMPING at import
 

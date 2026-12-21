@@ -40,6 +40,7 @@ Every `.orrun` file starts with its format:
 | 15 | `liquid_bodies`: water for the FLIP liquid solver (Water and Liquid Solver nodes, [LIQUID.md](LIQUID.md)); no domain box. Older files have none (their SPH `fluids` stay as they were) |
 | 16 | `render.noise_threshold`, `render.min_samples` (adaptive sampling), `render.time_limit` (seconds) and `render.clamp_direct`, `render.clamp_indirect`: Cycles' sampling and clamping settings for final renders ([RENDERING.md](RENDERING.md)). Older files get them off, the picture they had |
 | 17 | `settings.cloth_groups` (the cloth solver is picked per contact group, [CLOTH.md](CLOTH.md)), `pin` and `group` on garments, straps and hardware. Older files get `cloth_groups` off: the scene-wide `cloth_backend` decides, as saved |
+| 18 | `settings.cloth_unified`: the unified cloth solver takes the contact groups "auto" gave VBD ([CLOTH.md](CLOTH.md)). Older files get it off: those groups stay on VBD, as saved |
 
 ## Node versions
 

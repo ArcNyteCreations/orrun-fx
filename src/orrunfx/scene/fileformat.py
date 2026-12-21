@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 17
+FORMAT_VERSION = 18
 
 
 class FormatError(ValueError):
@@ -175,6 +175,17 @@ def _v16_to_v17(d: dict) -> dict:
     return d
 
 
+def _v17_to_v18(d: dict) -> dict:
+    """Format 18: the unified cloth solver (``settings.cloth_unified``) takes the groups "auto" gave the Fast (VBD)
+    solver. Older files keep VBD for them, so their shots replay as they were."""
+    st = d.get("settings")
+    if isinstance(st, dict):
+        st.setdefault("cloth_unified", False)
+    elif st is None:
+        d["settings"] = {"cloth_unified": False}
+    return d
+
+
 MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     0: ("node type versions", _v0_to_v1),
     1: ("sleeping parts off for older shots", _v1_to_v2),
@@ -193,6 +204,7 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     14: ("water bodies for the liquid solver (none in older files)", _v14_to_v15),
     15: ("adaptive sampling, time limit and clamping off for older files", _v15_to_v16),
     16: ("cloth solver per contact group off for older files (the scene-wide setting stays)", _v16_to_v17),
+    17: ("unified cloth solver off for older files (their Fast groups stay on VBD)", _v17_to_v18),
 }
 
 
