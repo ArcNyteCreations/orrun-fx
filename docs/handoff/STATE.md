@@ -115,4 +115,4 @@ picked). Note: pipeline-readiness-review.
 - The owner's shared project folder `orrun-fx/` (not in the repo): judge rounds `judges/<date>/`, reference photos
   `characters/reference-photos.md`, research docs (materials, rigging, sims seamless, cloth-field, terrain, modeling).
   The receiving project should ask the owner to copy it over; paths cited as `orrun-fx/...` live there.
-- Bundle: `ORRUN_FX_HANDOFF.md` in the project files is a ~12 KB index (read first); `ORRUN_FX_HANDOFF_FULL.md` = START_HERE + STATE + ARCHIVE + memory/* in one file (archive). Both built by `scripts/handoff_bundle.py` from `docs/handoff/BUNDLE_INDEX.md` and the files above.
+- Bundle: `ORRUN_FX_HANDOFF.md` in the project files is a ~6 KB index (read first); `ORRUN_FX_HANDOFF_FULL.md` = START_HERE + STATE + ARCHIVE + memory/* in one file (archive). Both built by `scripts/handoff_bundle.py` from `docs/handoff/BUNDLE_INDEX.md` and the files above.
