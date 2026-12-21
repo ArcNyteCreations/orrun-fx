@@ -1531,7 +1531,8 @@ class StageChrome(QObject):
         """Shape the main L; returns the bottom of its leg (in host coordinates)."""
         arm_h, leg_w, cut = _n("l.arm"), self.leg_width(), _n("chamfer.l")
         room = W - 2 * MARGIN
-        if self.tight != (leg_w + PAD + self._arm_lay.sizeHint().width() + cut > room):
+        slack = 16  # size hints run a few px short with some system fonts (Windows CI: Graph 2 px past the arm)
+        if self.tight != (leg_w + PAD + self._arm_lay.sizeHint().width() + cut + slack > room):
             self._tighten(not self.tight)
         if self.tight and leg_w + PAD + self._arm_lay.sizeHint().width() + cut <= room - 200:
             self._tighten(False)  # room came back
