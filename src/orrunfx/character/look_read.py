@@ -357,7 +357,7 @@ def _read_gltf(path: Path) -> FileLook:
                 continue
             acc = g["accessors"][att[key]]
             uv = _gltf_accessor(g, buffers, att[key]).astype(np.float64)
-            if acc["componentType"] in (5121, 5123) and uv.max(initial=0.0) > 1.0:  # stored as whole numbers
+            if acc["componentType"] in (5121, 5123) and uv.size and float(np.max(uv)) > 1.0:  # stored as whole numbers
                 uv = uv / (255.0 if acc["componentType"] == 5121 else 65535.0)
             if move:
                 a, (sx, sy), (ox, oy) = float(move.get("rotation", 0.0)), move.get("scale", (1, 1)), move.get("offset", (0, 0))

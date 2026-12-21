@@ -3222,14 +3222,17 @@ def publish_character(name: str, path: str = '') -> dict[str, Any]:
     [group: char_body; changes the scene (undoable)]
     """
 
-def import_body(path: str, name: str = '', height_m: float = 0.0, up: str = 'auto', tier: str = 'background', position: list | None = None) -> dict[str, Any]:
+def import_body(path: str, name: str = '', height_m: float = 0.0, up: str = 'auto', tier: str = 'background', position: list | None = None, look: bool = True, skin_mm: float = 0.0) -> dict[str, Any]:
     """
     Make a posable character from a finished body mesh (OBJ, glTF/GLB or USD) that has no skeleton. Its shape
     is kept exactly as it is; our skeleton, joint limits, bones and muscles are placed from the body's own shape
     and its skin gets weights, fingers included. The body must stand in an A-pose or T-pose with open hands,
     fingers apart, and hands and arms clear of the body. height_m: the person's height in metres (0: the file's own
     size, in m, cm or mm). up: z, y or auto. The result says how closely our body fitted (fit_p90_mm,
-    hand_fit_p90_mm). About 20 s. One undo step.
+    hand_fit_p90_mm). look also brings the file's textures and materials: skin becomes our skin, eyes, teeth and
+    clothes keep their maps, see-through parts (cornea, lashes, hair cards) are left out and named under "look".
+    skin_mm: the skin's detail size, 0.3 to 4 (0: 1 mm; finer needs far more memory and time). About 20 s, and one
+    to three minutes more for the textures. One undo step.
 
     [group: char_body; changes the scene (undoable)]
     """

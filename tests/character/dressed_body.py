@@ -42,7 +42,7 @@ def dress(v: np.ndarray, f: np.ndarray):
 
     c = components(f, len(v))[f[:, 0]]
     area = np.linalg.norm(np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]), axis=1)
-    main = c == np.bincount(c, area).argmax()
+    main = c == int(np.argmax(np.bincount(c, area)))
     mid = v[f].mean(1)
     m = np.where(mid[:, 2] > 0.86 * v[:, 2].max(), 0, 1)
     chest = main & (mid[:, 1] < 0) & (np.abs(mid[:, 0]) < 0.03) & (np.abs(mid[:, 2] - 0.7 * v[:, 2].max()) < 0.03)

@@ -55,6 +55,12 @@ def missing_share(st, sh) -> float:
     return float(a[~met & (d[-1] > 0)].sum() / a.sum())
 
 
+def found(pkg, f) -> BL.BodyLook:
+    look = BL.find(pkg, f)
+    assert look is not None
+    return look
+
+
 def centres(v, f):
     return v[f].mean(1)
 
@@ -89,7 +95,7 @@ def test_baked_colours_match_the_source_texture(baked):
 
     pkg, v, f, report = baked
     assert report["parts"] == ["skin (skin)", "Buttons (part)"]
-    look = BL.find(pkg, f)
+    look = found(pkg, f)
     skin, buttons = look.stores()
     m, _names = D.dress(v, f)
     mid = centres(v, f)
@@ -120,7 +126,7 @@ def test_the_look_follows_a_pose(baked):
     """A posed skin point finds its own rest point through the shell, so it keeps its colour; no pose is refused."""
     shell = pytest.importorskip("orrunrender.shell")
     pkg, v, f, _ = baked
-    look = BL.find(pkg, f)
+    look = found(pkg, f)
     att, _r = T.rigged("woman")
     kept = []
     for name in ("elbow_90", "fist"):
@@ -150,7 +156,7 @@ def test_no_skin_is_missing(files, tmp_path):
     pkg = tmp_path / "p_v001" / "p.usda"
     pkg.parent.mkdir()
     BL.bake(pkg, v, f, LR.read_look(files["obj"]))
-    _n, _k, st, sh = BL.find(pkg, f).posed_parts(v, shell.ShellMap)[0]
+    _n, _k, st, sh = found(pkg, f).posed_parts(v, shell.ShellMap)[0]
     assert missing_share(st, sh) < 1e-3
 
 
@@ -160,7 +166,7 @@ def test_look_folder_versions_and_damage(baked, tmp_path):
     shutil.copytree(pkg.parent, root / "someone_v001")
     first, second = root / "someone_v001" / "someone.usda", root / "someone_v002" / "someone.usda"
     second.parent.mkdir()
-    assert BL.find(second, f).folder == first.parent / "look"  # published again: the same skin keeps its look
+    assert found(second, f).folder == first.parent / "look"  # published again: the same skin keeps its look
     assert BL.find(second, f[:-1]) is None  # another mesh does not get it
     assert BL.find(tmp_path / "gone" / "x.usda", f) is None and BL.find("", f) is None
     doc = first.parent / "look" / "look.json"

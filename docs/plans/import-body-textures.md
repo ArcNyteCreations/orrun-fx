@@ -8,9 +8,9 @@ skin and not as a painted surface), everything else (eyes, teeth, nails, clothes
 normal maps. The look follows every pose, in the live view and in renders.
 
 ## Method
-1. **Read** (`character/body_look.py`): one part per material from OBJ + MTL, glTF/GLB (existing `materials.load_maps`)
-   and USD (UsdPreviewSurface + UsdUVTexture). Factors apply where there is no map. Parts are tied to the character's
-   points by position, so the rig and the look can never disagree about which point is which.
+1. **Read** (`character/look_read.py`): one part per material from OBJ + MTL, glTF/GLB (existing `materials.load_maps`)
+   and USD (UsdPreviewSurface + UsdUVTexture). Factors apply where there is no map. The readers give each triangle its
+   material in the same order as the shape reader, so the rig and the look can never disagree about which is which.
 2. **Sort**: the parts of the body's main skin surface, and parts named as skin, are skin. Parts that are see-through
    in the file (cornea, tear line, lash and hair cards) are not drawn as solid; they are left out and named in the
    result.

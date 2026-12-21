@@ -17,6 +17,7 @@ import shutil
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -69,7 +70,7 @@ def sort_parts(points, tris, look) -> tuple[list[str], list[str]]:
     rep = welded(points)
     comp = components(rep[tris], len(points))[rep[tris[:, 0]]]
     area = _areas(points, tris)
-    main = comp == np.bincount(comp, area).argmax()
+    main = comp == int(np.argmax(np.bincount(comp, area)))
     names = [m.name for m in look.materials]
     solid_eye = any(re.search("eye|sclera|iris", n, re.I) and not re.search("cornea|occlu|lash|brow|tear", n, re.I)
                     for n in names)  # fmt: skip
@@ -316,7 +317,7 @@ class BodyLook:
                 tmp.unlink(missing_ok=True)
         return sh
 
-    def posed_parts(self, posed: np.ndarray, shell_map) -> list[tuple[str, str, object, object]]:
+    def posed_parts(self, posed: np.ndarray, shell_map) -> list[tuple[str, str, Any, Any]]:
         """[(name, "skin" or "part", rest store, shell posed to ``posed``)]. ``shell_map``:
         ``orrunrender.shell.ShellMap`` (the caller's: character code doesn't import the renderer)."""
         import copy
