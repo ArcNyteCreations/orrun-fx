@@ -2825,6 +2825,8 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
             self.recorder.close()  # the bake process writes this file now
         scene_file = p.with_suffix(".scene.json")
         gas_dir = _gas_dir(p)
+        kept = None
+        had = p.exists() and not fresh  # a cache to carry on from: the result says where the bake started and why
         if fresh:
             p.unlink(missing_ok=True)
             shutil.rmtree(gas_dir, ignore_errors=True)
@@ -2866,7 +2868,10 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         frames = len(self.recorder.frames) if self.recorder else 0
         ckpt = self.recorder.last_checkpoint() if self.recorder else None
         out = {"path": str(p), "frames": frames, "checkpoint": ckpt[0] if ckpt else None,
-               "gas_frames": len(self._baked_gas_frames())}
+               "gas_frames": len(self._baked_gas_frames()), "resim_from": kept or 0}
+        if had and kept is None:
+            out["resim_reason"] = ("the edit changes frame 0, or the cache holds no checkpoint before the first frame "
+                                   "it changes (ZOZO and NeDO cloth keep their state outside Orrun FX and write none)")
         if code == 0 and "done" in last:
             return {"status": "done", **out}
         if self._bake_cancelled:

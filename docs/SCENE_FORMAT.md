@@ -66,3 +66,8 @@ version's code even after a newer one ships, so an old shot looks the same when 
 - Node version changes that are not format steps: **MPM Body 2** (Dec 2026) offers `powder_snow` and
   `packed_snow` (cohesive Cam-Clay, docs/MPM.md "Snow") in place of `snow`. Version 1 keeps cooking Stomakhin's
   snow; upgrading turns `snow` into `packed_snow` and resets Hardening to the preset (its meaning changed).
+- **Gas Domain and MPM Domain without a box** (Dec 2026, owner decision before any user scenes existed): both
+  domains changed in place, not as a new version. Their `lo`/`hi` now mark where the sim starts, and only sides
+  set closed are walls; smoke, sand, mud and snow spread past the rest. New parameters `pad` and `max_tiles` (gas),
+  and `kill_below` and `max_blocks` (MPM), are in `ADDED_PARAMS`. Old files open, but their sims are open from then on.
+  `tests/data/scenes/format19-open-smoke-and-sand.orrun` holds the new behaviour (plan docs/plans/sims-cache-boxless.md).

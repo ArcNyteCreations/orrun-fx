@@ -232,12 +232,12 @@ def vulkan():
         pytest.skip(f"no Vulkan device: {ex}")
 
 
-def _sand_scene(x_last: float = 0.3) -> Scene:
+def _sand_scene(x_last: float = 0.3, material: str = "sand") -> Scene:
     from orrunfx.scene.scene import MpmBody, MpmDomain
 
     s = Scene(settings=Settings(device="cpu", repeatable=True, fps=FPS))
     s.mpm_domains.append(MpmDomain("sandbox", lo=(-0.4, -0.4, 0.0), hi=(0.4, 0.4, 0.5), cell=0.04))
-    s.mpm_bodies.append(MpmBody("dune", material="sand", lo=(-0.15, -0.15, 0.0), hi=(0.15, 0.15, 0.15)))
+    s.mpm_bodies.append(MpmBody("dune", material=material, lo=(-0.15, -0.15, 0.0), hi=(0.15, 0.15, 0.15)))
     s.animated_boxes.append(AnimatedBox("pusher", (0.05, 0.05, 0.05), [
         Keyframe(0.0, (-0.35, 0.0, 0.05)), Keyframe(0.3, (-0.3, 0.0, 0.05)), Keyframe(0.6, (-0.2, 0.0, 0.05)),
         Keyframe(0.9, (-0.1, 0.0, 0.05)), Keyframe(1.2, (x_last, 0.0, 0.05))]))
@@ -342,3 +342,33 @@ def test_an_expression_reading_a_changed_value_re_sims_from_where_it_differs():
                                {**graph(120), "nodes": {**graph(120)["nodes"], "dom": {"type": "gas_domain",
                                 "params": {"wind": [0.0, 0.0, 0.0]}}}}, 24.0, 200)
     assert no_reader == 99 and with_reader == 0
+
+
+def test_a_bake_after_an_edit_says_where_it_carried_on_from(tmp_path, monkeypatch):
+    """C2 for the bake: an edited key re-bakes from its checkpoint (resim_from), a frame-0 edit says why it starts over."""
+    monkeypatch.setenv("ORRUNFX_CHECKPOINT_FRAMES", "6")
+    e = Engine()
+    e.scene = _pusher_scene(0.6)
+    p = str(tmp_path / "b.orc")
+    assert e.bake(30, p)["status"] == "done"
+    e.scene = _moved(e.scene, 0.9)
+    out = e.bake(30, p)
+    assert out["status"] == "done" and 0 < out["resim_from"] < 30 and "resim_reason" not in out
+    e.scene.settings.gravity = (0.0, 0.0, -5.0)
+    out = e.bake(30, p)
+    assert out["status"] == "done" and out["resim_from"] == 0 and "frame 0" in out["resim_reason"]
+
+
+@pytest.mark.parametrize("material", ["packed_snow", "mud"])
+def test_snow_and_mud_resume_bit_identical(material, vulkan):
+    """Gate M0 for the other MPM materials (snow hardens, mud is viscous): carried on equals straight."""
+    from orrunfx.core.simulation import Simulation
+
+    a = Simulation(_sand_scene(material=material))
+    a.step(9)
+    arrays, scalars = K.snapshot(a)
+    a.step(9)
+    b = Simulation(_sand_scene(material=material))
+    K.resume(b, arrays, scalars)
+    b.step(9)
+    assert not _diff(K.snapshot(a)[0], K.snapshot(b)[0])
