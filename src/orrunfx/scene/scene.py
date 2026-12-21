@@ -635,10 +635,14 @@ CLOTH_KINDS = ("garments", "straps", "hardware", "animated_boxes", "mesh_collide
 
 @dataclass
 class GasDomain:
-    """A box of air the gas solver simulates smoke, heat and fire in (sparse: only busy parts cost memory).
+    """The air the gas solver simulates smoke, heat and fire in. It has no box: it grows 8^3-voxel tiles wherever
+    smoke, heat or fuel goes, so only busy parts cost memory (docs/plans/sims-cache-boxless.md).
 
-    ``voxel_size`` sets the detail. ``closed`` lists the sides that are solid walls ("-z" is the ground);
-    open sides let smoke leave. Temperatures are kelvin above ``ambient`` air: hot gas rises by the ideal
+    ``lo`` and ``hi`` place the voxel grid and the walls: ``closed`` lists the sides that are solid walls there
+    ("-z" is the ground); open sides have no end, smoke spreads past them as far as it goes. ``voxel_size`` sets
+    the detail. ``pad`` tiles of still air stay awake round the gas (2 keeps the edge of the awake air from pulling
+    on a plume; 1 bends it by ~3 %), and ``max_tiles`` caps the awake tiles (~40 KB each): past it the smoke stops
+    spreading, with a warning. Temperatures are kelvin above ``ambient`` air: hot gas rises by the ideal
     gas law (its exact density deficit), times ``buoyancy``. ``vorticity`` adds back small swirls, ``dissipation`` [1/s]
     thins smoke, ``cooling`` [1/s] brings heat back to ambient. ``wind`` blows through the domain [m/s].
     """
@@ -655,6 +659,8 @@ class GasDomain:
     dissipation: float = 0.0
     cooling: float = 0.6
     wind: Vec3 = (0.0, 0.0, 0.0)
+    pad: int = 2
+    max_tiles: int = 100_000
     cfl: float = 1.0  # most voxels gas may travel per step; the solver adds steps to keep it
     max_steps: int = 8  # most gas steps per frame
     # combustion (used when a source emits fuel): fuel burns above ``ignition`` K over ambient at up to

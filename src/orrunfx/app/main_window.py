@@ -241,7 +241,7 @@ PANELS = {
                    ("Air", ("ambient", "wind", "buoyancy", "smoke_weight", "vorticity", "dissipation", "cooling")),
                    ("Fire", ("ignition", "burn_rate", "heat", "max_temperature", "soot", "flame_lifetime",
                              "expansion")),
-                   ("Detail", ("turbulence", "turbulence_size", "drag", "cfl", "max_steps"))),
+                   ("Detail", ("turbulence", "turbulence_size", "drag", "cfl", "max_steps", "pad", "max_tiles"))),
     "gas_source": (("Emitter", ("center", "size", "shape", "attach_to", "start", "end")),
                    ("Emits", ("density", "temperature", "fuel", "velocity", "mode")),
                    ("Breakup", ("noise", "noise_size"))),

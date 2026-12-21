@@ -12,6 +12,8 @@ forces are callables, so a cloud, storm or spell solver is another ``GasSolver``
 
 from __future__ import annotations
 
+import logging
+
 import math
 from collections.abc import Callable
 
@@ -23,12 +25,17 @@ from .grid import TileGrid
 from .pressure import PressureSolver
 from .settings import ADVECTION, SIDES, Channel, GasSettings, Source  # noqa: F401  (re-exported)
 from .sources import k_emit_scalar, k_emit_velocity
+from .tiles import dropped_slots, grow_tiles, limit_tiles
+
+log = logging.getLogger(__name__)
 
 
 class GasSolver:
     def __init__(self, settings: GasSettings, channels: list[Channel] | None = None, device: str = "cpu"):
         self.s = settings
         self.device = device
+        self.lost: dict[str, float] = {}  # channel sums put to sleep with their tiles (value x m^3), see update_tiles
+        self.budget_hit = False  # the max_tiles budget stopped the gas spreading at least once
         self.grid = TileGrid(settings.lo, settings.hi, settings.dx, device=device, capacity=64, closed=settings.closed,
                              wind=settings.wind)
         g = self.grid
@@ -87,20 +94,24 @@ class GasSolver:
                 lo, hi = src.bounds()
                 parts.append(g.tiles_in_box(lo, hi))
         busy = np.concatenate(parts).astype(np.int64) if parts else np.zeros((0, 3), np.int64)
-        shape = np.array(g.tiles_shape)
         if len(busy) and self.s.pad > 0:
-            lin = np.unique(np.ravel_multi_index(tuple(busy.T), g.tiles_shape))
-            off = np.stack(np.meshgrid(*[np.arange(-1, 2)] * 3, indexing="ij"), -1).reshape(-1, 3)
-            for _ in range(self.s.pad):  # grow by one tile (26 neighbours), as binary_dilation did
-                c = np.stack(np.unravel_index(lin, g.tiles_shape), 1)
-                c = (c[:, None, :] + off[None]).reshape(-1, 3)
-                c = c[((c >= 0) & (c < shape)).all(1)]
-                lin = np.unique(np.ravel_multi_index(tuple(c.T), g.tiles_shape))
-            return np.stack(np.unravel_index(lin, g.tiles_shape), 1).astype(np.int32)
+            return grow_tiles(g, busy, self.s.pad)
         return busy.astype(np.int32)
 
     def update_tiles(self) -> dict:
-        return self.grid.set_tiles(self.wanted_tiles())
+        """``VkGasSolver.update_tiles``: wake what the next step needs, count what sleeps in ``lost``, keep to the
+        ``max_tiles`` budget."""
+        g = self.grid
+        wanted, hit = limit_tiles(g, self.wanted_tiles(), self.s.max_tiles)
+        if hit and not self.budget_hit:
+            log.warning("gas: %d active tiles is the budget (max_tiles); the gas stops spreading", self.s.max_tiles)
+        self.budget_hit |= hit
+        gone = dropped_slots(g, wanted)
+        if len(gone):
+            for c in self.channels.values():
+                v = g[c.name].numpy().reshape(-1, 512)[gone]
+                self.lost[c.name] = self.lost.get(c.name, 0.0) + float(v.astype(np.float64).sum()) * g.dx**3
+        return g.set_tiles(wanted)
 
     # -- step -----------------------------------------------------------------
     def max_speed(self) -> float:

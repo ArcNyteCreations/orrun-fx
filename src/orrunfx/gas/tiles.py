@@ -23,6 +23,21 @@ SOLID = 2  # inside a collider or a closed domain wall: no flow through its face
 # closed domain sides, as bits of ``closed``
 LO_X, HI_X, LO_Y, HI_Y, LO_Z, HI_Z = 1, 2, 4, 8, 16, 32
 
+# Tiles are keyed by their signed coordinates packed into one int64, 21 bits an axis (a million tiles each way of
+# the origin): sorted keys run x-major, the same order as C order over a box, so slot order stays repeatable.
+KEY_BIAS = 1 << 20
+KEY_MASK = (1 << 21) - 1
+
+
+def tile_keys(c: np.ndarray) -> np.ndarray:
+    c = np.asarray(c, np.int64).reshape(-1, 3) + KEY_BIAS
+    return (c[:, 0] << 42) | (c[:, 1] << 21) | c[:, 2]
+
+
+def key_tiles(k: np.ndarray) -> np.ndarray:
+    k = np.asarray(k, np.int64).reshape(-1)
+    return np.stack([(k >> 42) & KEY_MASK, (k >> 21) & KEY_MASK, k & KEY_MASK], 1) - KEY_BIAS
+
 # Device tile index. Hash: open addressing with linear probing, ``hcap`` entries of 4 ints (tile x, y, z, slot;
 # slot -1 = empty), load at most 1/2. Neighbour table: 27 ints per slot, the slots of the tiles at offsets
 # (dx, dy, dz) in -1..1 at position (dx + 1) * 9 + (dy + 1) * 3 + dz + 1 (13 = the tile itself), -1 where that
@@ -93,7 +108,10 @@ def hash_lookup(table: np.ndarray, coords: np.ndarray) -> np.ndarray:
 
 
 class HostTiles:
-    """Tile bookkeeping over an axis-aligned domain (no fields: an engine subclass holds them)."""
+    """Tile bookkeeping (no fields: an engine subclass holds them). The domain has no box: ``lo``/``hi`` place the
+    origin and the closed sides, which are walls (planes) at ``lo`` and ``hi``; along an open side tiles grow as far
+    as the gas goes, to negative coordinates too (docs/plans/sims-cache-boxless.md). ``shape``/``tiles_shape`` are
+    the voxels and tiles between ``lo`` and ``hi`` (the dense helpers for tests and the multigrid depth use them)."""
 
     def __init__(self, lo, hi, dx: float, capacity: int = 64, closed: int = 0, wind=(0.0, 0.0, 0.0)):
         lo = np.asarray(lo, dtype=np.float64)
@@ -107,10 +125,10 @@ class HostTiles:
         self.closed = int(closed)
         self.wind = tuple(float(x) for x in wind)
         self.blocks_shape = tuple((n + BLOCK - 1) // BLOCK for n in self.tiles_shape)
-        self._top = np.full(self.blocks_shape, -1, dtype=np.int32)
+        self._top: dict[tuple[int, int, int], int] = {}  # block coordinates -> row of _leaf (hashed: no box)
         self._leaf = np.zeros((0, BLOCK_TILES), dtype=np.int32)  # per block: slot of each tile, or -1
         self._block_free: list[int] = []
-        self._lin = np.zeros(0, dtype=np.int64)  # active tiles as linear indices, sorted (C order)
+        self._lin = np.zeros(0, dtype=np.int64)  # active tiles as keys (tile_keys), sorted (x-major)
         self._coord = np.zeros((0, 3), dtype=np.int32)
         self._free: list[int] = []
         self._active = np.zeros(0, dtype=np.int32)
@@ -151,12 +169,30 @@ class HostTiles:
         """Tile coordinates (n, 3) touching the world box ``lo``..``hi``, grown by ``pad`` tiles."""
         a = np.floor(self.world_to_voxel(lo) / TILE).astype(int) - pad
         b = np.floor(self.world_to_voxel(hi) / TILE).astype(int) + pad
-        a = np.maximum(a, 0)
-        b = np.minimum(b, np.array(self.tiles_shape) - 1)
+        a, b = self.clip_tiles(a, b)
         if np.any(b < a):
             return np.zeros((0, 3), dtype=np.int32)
         axes = [np.arange(a[d], b[d] + 1) for d in range(3)]
         return np.stack(np.meshgrid(*axes, indexing="ij"), -1).reshape(-1, 3).astype(np.int32)
+
+    def closed_lo(self) -> np.ndarray:
+        return np.array([bool(self.closed & (1 << (2 * a))) for a in range(3)])
+
+    def closed_hi(self) -> np.ndarray:
+        return np.array([bool(self.closed & (2 << (2 * a))) for a in range(3)])
+
+    def clip_tiles(self, a, b):
+        """Tile ranges a..b cut at the closed sides (open sides have no end)."""
+        a = np.where(self.closed_lo(), np.maximum(a, 0), a)
+        b = np.where(self.closed_hi(), np.minimum(b, np.array(self.tiles_shape) - 1), b)
+        return a, b
+
+    def inside(self, c: np.ndarray) -> np.ndarray:
+        """Which tiles ``(n, 3)`` lie on the gas side of every closed side."""
+        c = np.asarray(c, np.int64).reshape(-1, 3)
+        ok_lo = (c >= 0) | ~self.closed_lo()[None]
+        ok_hi = (c < np.array(self.tiles_shape)[None]) | ~self.closed_hi()[None]
+        return (ok_lo & ok_hi).all(1)
 
     def active_tiles(self) -> np.ndarray:
         """Coordinates of the active tiles, in slot-list order."""
@@ -165,23 +201,35 @@ class HostTiles:
     def active_mask(self) -> np.ndarray:
         """Dense bool mask over every tile of the domain (tests and small grids only)."""
         m = np.zeros(self.tiles_shape, dtype=bool)
-        if len(self._lin):
-            m[np.unravel_index(self._lin, self.tiles_shape)] = True
+        t = key_tiles(self._lin)
+        t = t[((t >= 0) & (t < np.array(self.tiles_shape))).all(1)]
+        if len(t):
+            m[tuple(t.T)] = True
         return m
 
     def _lin_of(self, coords: np.ndarray) -> np.ndarray:
-        return np.ravel_multi_index(tuple(np.asarray(coords, np.int64).T), self.tiles_shape)
+        return tile_keys(coords)
+
+    def _rows(self, bc: np.ndarray) -> np.ndarray:
+        """Row of _leaf of each block ``(n, 3)``, -1 where the block holds no active tile."""
+        bc = np.asarray(bc, np.int64).reshape(-1, 3)
+        if not len(bc) or not self._top:
+            return np.full(len(bc), -1, np.int32)
+        keys, inv = np.unique(tile_keys(bc), return_inverse=True)
+        top = self._top
+        got = np.array([top.get(tuple(int(v) for v in t), -1) for t in key_tiles(keys)], np.int32)
+        return got[inv.reshape(-1)]
 
     def slot_at(self, tx: int, ty: int, tz: int) -> int:
         """Slot of tile (tx, ty, tz), or -1 when it is not active."""
-        b = self._top[tx // BLOCK, ty // BLOCK, tz // BLOCK]
+        b = self._top.get((tx // BLOCK, ty // BLOCK, tz // BLOCK), -1)
         if b < 0:
             return -1
         return int(self._leaf[b, (tx % BLOCK) * 256 + (ty % BLOCK) * 16 + tz % BLOCK])
 
     def index_bytes(self) -> int:
         """Host memory of the tile index (map, blocks, coordinates)."""
-        return int(self._top.nbytes + self._leaf.nbytes + self._lin.nbytes + self._coord.nbytes) + self.device_index_bytes()
+        return int(48 * len(self._top) + self._leaf.nbytes + self._lin.nbytes + self._coord.nbytes) + self.device_index_bytes()
 
     def device_index_bytes(self) -> int:
         """Memory of the index the kernels read (hash, neighbour table, slot coordinates, active list): it grows
@@ -193,13 +241,13 @@ class HostTiles:
         return len(self._hash)
 
     def slots_of(self, coords) -> np.ndarray:
-        """Slot of each tile ``(n, 3)``, -1 when it is inactive or outside the domain."""
+        """Slot of each tile ``(n, 3)``, -1 when it is inactive or behind a closed side."""
         c = np.asarray(coords, np.int64).reshape(-1, 3)
         out = np.full(len(c), -1, np.int32)
-        inside = np.all((c >= 0) & (c < np.array(self.tiles_shape)), axis=1)
+        inside = self.inside(c)
         if inside.any():
             ci = c[inside]
-            b = self._top[ci[:, 0] // BLOCK, ci[:, 1] // BLOCK, ci[:, 2] // BLOCK]
+            b = self._rows(ci // BLOCK)
             got = np.full(len(ci), -1, np.int32)
             has = b >= 0  # a tile in a block with no active tile is inactive (and _leaf has no row for it)
             got[has] = self._leaf_get(ci[has])
@@ -226,23 +274,25 @@ class HostTiles:
         coordinates ``(n, 3)`` (any size; what the solver passes).
 
         Tiles that stay keep their values; new tiles start at zero. Returns counts of added and removed
-        tiles. Slot order is the tiles' order in the domain (C order), so a run is repeatable."""
+        tiles. Slot order is the tiles' order (x-major, C order over a box), so a run is repeatable."""
         wanted = np.asarray(wanted)
         if wanted.dtype == bool:
             if wanted.shape != self.tiles_shape:
                 raise ValueError(f"wanted mask is {wanted.shape}, grid has {self.tiles_shape} tiles")
-            lin = np.flatnonzero(wanted.ravel()).astype(np.int64)
+            lin = np.unique(self._lin_of(np.argwhere(wanted)))
         else:
             c = wanted.reshape(-1, 3).astype(np.int64)
-            if len(c) and (int(np.min(c)) < 0 or np.any(np.max(c, axis=0) >= np.array(self.tiles_shape))):
-                raise ValueError("wanted tile outside the grid")
+            if len(c) and not self.inside(c).all():
+                raise ValueError("wanted tile behind a closed side of the domain")
+            if len(c) and (np.abs(c) >= KEY_BIAS).any():
+                raise ValueError("wanted tile too far from the domain's origin")
             lin = np.unique(self._lin_of(c)) if len(c) else np.zeros(0, np.int64)
         cur = self._lin
         removed = np.setdiff1d(cur, lin, assume_unique=True)
         added = np.setdiff1d(lin, cur, assume_unique=True)
         if not len(removed) and not len(added):
             return {"added": 0, "removed": 0, "active": self.n_active}
-        rc = np.stack(np.unravel_index(removed, self.tiles_shape), 1) if len(removed) else np.zeros((0, 3), np.int64)
+        rc = key_tiles(removed) if len(removed) else np.zeros((0, 3), np.int64)
         freed = self._leaf_put(rc, -1)
         if len(freed):
             self._zero_slots(freed.astype(np.int32))
@@ -252,12 +302,12 @@ class HostTiles:
             self._grow(max(need, int(self.capacity * 1.5) + 8))
         if len(added):
             slots = np.array([self._free.pop() for _ in range(len(added))], dtype=np.int32)  # lowest first
-            ac = np.stack(np.unravel_index(added, self.tiles_shape), 1)
+            ac = key_tiles(added)
             self._coord[slots] = ac
             self._leaf_put(ac, slots)
         self._lin = lin
-        wc = np.stack(np.unravel_index(lin, self.tiles_shape), 1) if len(lin) else np.zeros((0, 3), np.int64)
-        self._active = self._leaf_get(wc).astype(np.int32)  # C order over the domain: repeatable
+        wc = key_tiles(lin) if len(lin) else np.zeros((0, 3), np.int64)
+        self._active = self._leaf_get(wc).astype(np.int32)  # x-major (C order over a box): repeatable
         self._update_index(wc, rc, ac if len(added) else np.zeros((0, 3), np.int64), freed)
         self._upload(True)
         return {"added": int(len(added)), "removed": int(len(removed)), "active": self.n_active}
@@ -265,7 +315,7 @@ class HostTiles:
     def _leaf_get(self, c: np.ndarray) -> np.ndarray:
         if not len(c):
             return np.zeros(0, np.int32)
-        b = self._top[c[:, 0] // BLOCK, c[:, 1] // BLOCK, c[:, 2] // BLOCK]
+        b = self._rows(c // BLOCK)
         return self._leaf[b, (c[:, 0] % BLOCK) * 256 + (c[:, 1] % BLOCK) * 16 + c[:, 2] % BLOCK]
 
     def _leaf_put(self, c: np.ndarray, slots) -> np.ndarray:
@@ -274,22 +324,22 @@ class HostTiles:
         if not len(c):
             return np.zeros(0, np.int32)
         bc = c // BLOCK
-        b = self._top[bc[:, 0], bc[:, 1], bc[:, 2]]
+        b = self._rows(bc)
         new = np.unique(bc[b < 0], axis=0)
         for blk in new:  # one per newly touched block (128 voxels a side), not per tile
             k = self._block_free.pop() if self._block_free else len(self._leaf)
             if k == len(self._leaf):
                 self._leaf = np.concatenate([self._leaf, np.full((max(4, len(self._leaf)), BLOCK_TILES), -1, np.int32)])
                 self._block_free = sorted(range(k + 1, len(self._leaf)), reverse=True)
-            self._top[tuple(blk)] = k
-        b = self._top[bc[:, 0], bc[:, 1], bc[:, 2]]
+            self._top[tuple(int(v) for v in blk)] = k
+        b = self._rows(bc)
         loc = (c[:, 0] % BLOCK) * 256 + (c[:, 1] % BLOCK) * 16 + c[:, 2] % BLOCK
         old = self._leaf[b, loc].copy()
         self._leaf[b, loc] = slots
         if isinstance(slots, (int, np.integer)) and slots < 0:  # drop blocks left empty
             for k in np.unique(b):
                 if (self._leaf[k] < 0).all():
-                    self._top[tuple(bc[b == k][0])] = -1
+                    self._top.pop(tuple(int(v) for v in bc[b == k][0]), None)
                     self._block_free.append(int(k))
             self._block_free.sort(reverse=True)
         return old
@@ -330,17 +380,18 @@ class HostTiles:
         return (tiles[:, None, :] * TILE + lijk[None]).reshape(-1, 3)
 
     def voxel_index(self, ijk) -> np.ndarray:
-        """Linear field index of each voxel ``(n, 3)``, or -1 where it is outside the domain or its tile is
+        """Linear field index of each voxel ``(n, 3)``, or -1 where it is behind a closed side or its tile is
         inactive (the host twin of the kernels' ``index``)."""
         ijk = np.asarray(ijk, dtype=np.int64).reshape(-1, 3)
         out = np.full(len(ijk), -1, dtype=np.int64)
-        inside = np.all((ijk >= 0) & (ijk < np.array(self.shape)), axis=1)
+        shape = np.array(self.shape)
+        inside = (((ijk >= 0) | ~self.closed_lo()[None]) & ((ijk < shape[None]) | ~self.closed_hi()[None])).all(1)
         if not self.n_active or not inside.any():
             return out
         t = ijk[inside] // TILE
-        lin = np.ravel_multi_index(tuple(t.T), self.tiles_shape)
+        lin = tile_keys(t)
         tiles = self.active_tiles()
-        act = np.ravel_multi_index(tuple(tiles.T.astype(np.int64)), self.tiles_shape)
+        act = tile_keys(tiles)
         order = np.argsort(act, kind="stable")
         pos = np.minimum(np.searchsorted(act[order], lin), len(act) - 1)
         hit = act[order][pos] == lin
@@ -365,7 +416,10 @@ class HostTiles:
     def dense(self, name: str) -> np.ndarray:
         """The whole domain as a dense array (zeros where inactive). For tests and small grids."""
         out = np.zeros(tuple(t * TILE for t in self.tiles_shape), dtype=np.float32)
+        box = np.array(self.tiles_shape)
         for t, block in zip(self.active_tiles(), self.tile_values(name), strict=True):
+            if (t < 0).any() or (t >= box).any():
+                continue  # past an open side: not in the box this view shows
             x, y, z = t * TILE
             out[x:x + TILE, y:y + TILE, z:z + TILE] = block
         return out[: self.shape[0], : self.shape[1], : self.shape[2]]
@@ -376,7 +430,10 @@ class HostTiles:
         full = np.zeros(tuple(t * TILE for t in self.tiles_shape), dtype=np.float32)
         full[: data.shape[0], : data.shape[1], : data.shape[2]] = data
         f = self.field_numpy(name).reshape(-1, TILE, TILE, TILE).copy()
+        box = np.array(self.tiles_shape)
         for s, t in zip(self._active, self.active_tiles(), strict=True):
+            if (t < 0).any() or (t >= box).any():
+                continue
             x, y, z = t * TILE
             f[s] = full[x:x + TILE, y:y + TILE, z:z + TILE]
         return f
@@ -390,6 +447,7 @@ def _tile_components(act: np.ndarray) -> tuple[int, np.ndarray]:
 
     n = len(act)
     a = act.astype(np.int64)
+    a = a - a.min(axis=0)  # signed tile coordinates (no box): from 0
     ext = a.max(axis=0) + 2
     lin = (a[:, 0] * ext[1] + a[:, 1]) * ext[2] + a[:, 2]
     order = np.argsort(lin)
@@ -443,14 +501,11 @@ def _pockets_in(tiles: HostTiles, kind: np.ndarray, slots: np.ndarray, act: np.n
     # one voxel of padding: AIR (inactive tiles), or SOLID behind a closed domain side
     box = np.pad(box, 1, constant_values=0)
     shape = np.array(tiles.shape)
-    for axis in range(3):
+    for axis in range(3):  # open sides have no end: only closed ones are walls
         if lo[axis] == 0 and tiles.closed & (1 << (2 * axis)):
             box[(slice(None),) * axis + (0,)] = 2
-        if hi[axis] >= shape[axis]:
-            if tiles.closed & (2 << (2 * axis)):
-                box[(slice(None),) * axis + (slice(int(shape[axis] - lo[axis]) + 1, None),)] = 2
-            else:  # voxels past the domain's end in the last tile are outside: open air
-                box[(slice(None),) * axis + (slice(int(shape[axis] - lo[axis]) + 1, None),)] = 0
+        if hi[axis] >= shape[axis] and tiles.closed & (2 << (2 * axis)):
+            box[(slice(None),) * axis + (slice(int(shape[axis] - lo[axis]) + 1, None),)] = 2
     fluid = box == 1
     lab, n = ndimage.label(fluid)
     if n == 0:
@@ -465,3 +520,45 @@ def _pockets_in(tiles: HostTiles, kind: np.ndarray, slots: np.ndarray, act: np.n
         s = tiles.slot_at(i // TILE, j // TILE, c // TILE)
         out.append(int(s * TILE**3 + ((i % TILE) << 6) + ((j % TILE) << 3) + (c % TILE)))
     return out
+
+
+def limit_tiles(grid: HostTiles, wanted: np.ndarray, max_tiles: int) -> tuple[np.ndarray, bool]:
+    """``wanted`` tiles cut to the ``max_tiles`` budget: tiles already active stay (dropping one would drop its gas),
+    then new tiles in key order until the budget is spent. Returns the tiles and whether the budget cut any."""
+    if len(wanted) <= max_tiles:
+        return wanted, False
+    keys = tile_keys(wanted)
+    old = np.isin(keys, grid._lin)
+    room = max(0, max_tiles - int(old.sum()))
+    new = np.flatnonzero(~old)[:room]
+    keep = np.sort(np.concatenate([np.flatnonzero(old), new]))
+    return wanted[keep], True
+
+
+def dropped_slots(grid: HostTiles, wanted: np.ndarray) -> np.ndarray:
+    """Slots of the active tiles that ``wanted`` leaves out (the tiles ``set_tiles(wanted)`` will put to sleep)."""
+    if not grid.n_active:
+        return np.zeros(0, np.int32)
+    gone = ~np.isin(grid._lin, tile_keys(wanted) if len(wanted) else np.zeros(0, np.int64))
+    return grid._active[gone]
+
+
+def level_span(tiles: np.ndarray, shape) -> int:
+    """Voxel extent that decides how many multigrid levels a grid gets: the larger of the nominal box and the
+    tiles' own extent (open sides let tiles spread past the box; a box-sized scene keeps the levels it had)."""
+    s = int(np.max(shape))
+    if not len(tiles):
+        return s
+    return max(s, int((tiles.max(0) - tiles.min(0) + 1).max()) * TILE)
+
+
+def grow_tiles(grid: HostTiles, busy: np.ndarray, pad: int) -> np.ndarray:
+    """``busy`` tiles ``(n, 3)`` grown ``pad`` times by their 26 neighbours, never past a closed side; unique, in key
+    order (x-major)."""
+    keys = np.unique(tile_keys(busy)) if len(busy) else np.zeros(0, np.int64)
+    for _ in range(pad):
+        c = key_tiles(keys)
+        c = (c[:, None, :] + OFFSETS[None]).reshape(-1, 3)
+        c = c[grid.inside(c)]
+        keys = np.unique(tile_keys(c))
+    return key_tiles(keys).astype(np.int32)
