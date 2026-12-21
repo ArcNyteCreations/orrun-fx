@@ -170,16 +170,28 @@ def test_look_folder_and_damage(baked, tmp_path):
     look = found(first, f)
     assert pickle.loads(pickle.dumps(look)) is look and len(pickle.dumps(look)) < 1000  # frames carry the folder only
     assert BL.find(second, f) is None  # imported again without its look: another import's is not used
-    assert BL.find(first, f[:-1]) is None  # another mesh does not get it
+    with pytest.raises(ValueError, match="another mesh"):
+        BL.find(first, f[:-1])
     assert BL.find(tmp_path / "gone" / "x.usda", f) is None and BL.find("", f) is None
     npz, doc = first.parent / "look" / "mesh.npz", first.parent / "look" / "look.json"
-    npz.write_bytes(npz.read_bytes()[:5000])
-    BL._open.cache_clear()
-    with pytest.raises(ValueError, match="damaged"):
-        BL.find(first, f)
-    assert BL.reopen(str(doc.parent)) is None
+    hair = next(doc.parent.rglob("*tile_first*"))
+    for file in (npz, hair):  # cut short, then put back
+        whole = file.read_bytes()
+        file.write_bytes(whole[: len(whole) // 2])
+        BL._open.cache_clear()
+        with pytest.raises(ValueError, match="damaged"):
+            BL.find(first, f)
+        assert BL.reopen(str(doc.parent)) is None
+        file.write_bytes(whole)
+    assert found(first, f)
     doc.write_text(json.dumps({**json.loads(doc.read_text()), "version": 99}))
     with pytest.raises(ValueError, match="version 99"):
+        BL.find(first, f)
+    doc.write_text("[]")
+    with pytest.raises(ValueError, match="damaged"):
+        BL.find(first, f)
+    shutil.rmtree(doc.parent)
+    with pytest.raises(ValueError, match="missing"):
         BL.find(first, f)
 
 
@@ -209,10 +221,18 @@ def test_missing_and_palette_textures(tmp_path):
     assert np.abs(c - want).max() < 3
 
 
-def test_nails_keep_their_own_surface():
-    for n in ("Nails", "Fingernails", "Std_Nails"):
-        assert BL.NOT_SKIN.search(n)
-    assert not BL.NOT_SKIN.search("Std_Skin_Head")
+@pytest.mark.parametrize(("name", "rgb", "kind", "says"), [
+    ("Std_Skin_Head", (205, 160, 135), "skin", ""), ("Body", (60, 40, 30), "skin", "darker"),
+    ("Body", (50, 33, 25), "skin", "darker"), ("Body", (230, 160, 150), "skin", ""),
+    ("Seyed_Skin", (205, 160, 135), "skin", ""), ("Std_Nails", (205, 160, 135), "part", ""),
+    ("Body", (60, 160, 70), "part", "no skin's"), ("Body", (90, 90, 90), "part", "no skin's"),
+    ("Body", (40, 60, 160), "part", "no skin's")])  # fmt: skip
+def test_what_counts_as_skin(name, rgb, kind, says):
+    """People of every tone are skin, painted bodies are not, and nails keep their own surface."""
+    v, f = T.makehuman("woman")
+    m = LR.Material(name, np.full((4, 4, 3), rgb, np.uint8), LR._orm(0.5, 0.0), LR._flat(1.0), None, True)
+    kinds, notes = BL.sort_parts(v, f, LR.FileLook(np.zeros(len(f), int), np.zeros((len(f), 3, 2)), [m], []))
+    assert kinds == [kind] and (says in " ".join(notes) if says else not notes)
 
 
 def test_reader_oddities(tmp_path):
@@ -287,6 +307,16 @@ def test_gltf_maps_with_other_coordinates_are_noted():
     m = {"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}, "normalTexture": tiled}
     assert LR._gltf_coords(m) == LR._gltf_place({"index": 0}) != LR._gltf_place(tiled)
     assert LR._gltf_coords({"normalTexture": tiled}) == LR._gltf_place(tiled)
+
+
+def test_rig_is_the_same_with_and_without_the_look(files, tmp_path):
+    from splatchar.package import read_character
+
+    got = [read_character(I.import_package(files["obj"], "p", tmp_path / str(k), look=k, skin_mm=SKIN_MM)[0])
+           for k in (False, True)]  # fmt: skip
+    for key in ("points", "face_counts", "face_indices", "joint_indices", "joint_weights"):
+        a, b = (np.asarray(getattr(c.body, key)) for c in got)
+        assert a.size and np.array_equal(a, b), key  # T1
 
 
 def test_command_brings_the_look_into_the_scene(files, tmp_path, monkeypatch):

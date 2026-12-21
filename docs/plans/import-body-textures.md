@@ -46,18 +46,22 @@ per pixel in the live view; look renders for the owner (licensed bodies: Obelisk
 | T2 | the painted colours at each triangle | OBJ, glTF and USD: same parts, within 1.5 of 255 |
 | T3 | source texture at the same surface points | skin 0.29, button part 0.69 of 255 (mean) |
 | T4 | source colour | 0.47 dE (mean) |
-| T5 | the rest point of each posed point | elbow 90 and fist: over 99.8 % found, under 0.1 mm away, same colour |
-| T6, T7 | - | tests/character/test_body_look.py |
+| T5 | the rest point of each posed point | elbow 90 and fist: over 99.8 % found, under 0.1 mm away (99th percentile), same colour |
+| T6, T7 | cut, missing and foreign look files | reported, plain body drawn: tests/character/test_body_look.py |
 | T8 | the old fit | identical arrays; 72.8 s to 18.2 s and 64.6 s to 5.8 s on two samples |
 
 - A whole body at 1 mm bakes in 63 s, peaks at 3.5 GB of memory and takes 88 MB on disk. The first render measures the
   shell (25 s, kept on disk); each pose after that takes 3 to 7 s.
 - A tight fist folds a few shell cells inside out (61 of a whole body's); they are left out rather than drawn wrong.
+- In that fist about 1.2 % of the points on the moved fingers map to a rest point more than 1 mm off (independent
+  check), where fingers press into each other.
 - The share of open skin with no baked surface inside its shell is 0.04 %, all where skin touches skin.
 
 ## Known limits
 - 1 mm skin is coarser than the finest pores of an 8K texture; `skin_mm=0.3` reaches further and costs far more.
 - No lashes, hair cards or refracting cornea; the eye part gets a wet coat in their place.
+- Skin darker than our skin model goes (below about sRGB 70, 47, 35) is still skin, but renders up to 13 L* lighter than
+  the file; the import says so. Widening the model is its own piece of work.
 - The live view shows one colour per mesh point.
 - One set of texture coordinates per material (its colour map's); a map that uses another is left out with a note.
-- An imported body published again by another tool does not take its look along: nothing in the app does that today.
+- An imported body published again as a new version does not take its look along; nothing in the app does that today.

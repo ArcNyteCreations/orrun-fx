@@ -24,18 +24,21 @@ from typing import Any
 import numpy as np
 
 FOLDER = "look"
+MARK = "has_look"  # a file beside the folder: a package that lost its look folder says so
 VERSION = 1
 SKIN_MM = 1.0  # skin cell and texel; a whole body at 1 mm is ~43,000 bricks and needs ~5 GB while it bakes
 SKIN_MM_RANGE = (0.3, 4.0)
 PART_BRICKS = 20000  # a textured part's cell is its texture's own texel, but no finer than this many bricks allow
 SEE_THROUGH = 0.9  # a part whose mean opacity is under this is not solid
 SMOOTH_EDGE_M = 2.5e-3  # skin coarser than this gets one Loop step, as scans do (its shell gets the same)
-SKIN_FIT_DE = 8.0  # a part whose typical colour is further than this from any skin is a painted or dressed surface
+SKIN_FIT_DE = 9.0  # a part whose typical colour is further than this from any skin is a painted or dressed surface
+SKIN_LIGHT = 0.4  # lightness counts this much of that: the darkest and palest people lie outside the skin model's range
 SHELL_LEAST = 3e-4  # metres: the shell's layers where skin touches skin (eyelids): more than the baked surface is off there
 NOT_SKIN = re.compile(
     r"eye|cornea|iris|sclera|pupil|teeth|tooth|tongue|gum|mouth|lash|hair|brow|beard|tear|occlu|cloth|shirt|pant|short|"
     r"brief|underwear|bra\b|bikini|sock|shoe|boot|dress|skirt|glove|jacket|hat\b|glass|jewel|belt|metal|lens|nail", re.I)
 IS_SKIN = re.compile(r"skin|body|head|face|torso|arm|leg|hand|foot|feet|limb|human", re.I)
+SAYS_SKIN = re.compile(r"(?<![a-z])skin(?![a-z])", re.I)  # the word itself outweighs a word that hides in a name
 
 
 # -- sorting --------------------------------------------------------------------------------------------------------
@@ -92,18 +95,25 @@ def sort_parts(points, tris, look) -> tuple[list[str], list[str]]:
             left.append(m.name or f"material {i}")
             continue
         on_body = w[main[sel]].sum() > 0.5 * w.sum()
-        named = bool(IS_SKIN.search(m.name)) and not NOT_SKIN.search(m.name)
-        skin = named or (on_body and not NOT_SKIN.search(m.name))
+        other = bool(NOT_SKIN.search(m.name)) and not SAYS_SKIN.search(m.name)
+        skin = not other and (on_body or bool(IS_SKIN.search(m.name)))
         if skin:
             pick = sel[np.linspace(0, len(sel) - 1, min(len(sel), 4000)).astype(int)]
             c = _read(m.colour, look.uv[pick])[:, 0]
             P, feat = SS.cached_grid()
             from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
 
-            d, _ = cKDTree(feat).query(np.c_[SS.srgb_to_lab(c), np.zeros(len(c))], workers=-1)
+            near = np.array([SKIN_LIGHT, 1.0, 1.0, 1.0])
+            lab = np.c_[SS.srgb_to_lab(c), np.zeros(len(c))]
+            d, _ = cKDTree(feat * near).query(lab * near, workers=-1)
+            _d, fit = cKDTree(feat).query(lab, workers=-1)  # as the bake fits it
+            off = float(np.median(lab[:, 0] - feat[fit, 0]))
             if np.median(d) > SKIN_FIT_DE:
                 skin = False
                 notes.append(f"{m.name or 'the body'}: its colours are no skin's, so it is kept as a textured surface")
+            elif abs(off) > 8.0:
+                notes.append(f"{m.name or 'the body'}: {'paler' if off > 0 else 'darker'} than our skin model goes, so "
+                             f"it renders a little {'darker' if off > 0 else 'lighter'} than the file")
         kinds.append("skin" if skin else "part")
     if left:
         notes.append("see-through parts are not drawn: " + ", ".join(left))
@@ -274,11 +284,13 @@ def bake(package: str | Path, points, tris, look, skin_mm: float = SKIN_MM, log=
         np.savez(tmp / "mesh.npz", rest=points, rgb=_live_colours(points, tris, look, kinds),
                  shown=np.nonzero(kind_of != "left out")[0].astype(np.int32), **arrays)  # fmt: skip
         doc = {"version": VERSION, "topology": topology(tris), "points": len(points), "parts": parts,
-               "notes": notes + look.notes, "skin_mm": skin_mm}  # fmt: skip
+               "notes": notes + look.notes, "skin_mm": skin_mm,
+               "files": {p.relative_to(tmp).as_posix(): p.stat().st_size for p in sorted(tmp.rglob("*")) if p.is_file()}}
         (tmp / "look.json").write_text(json.dumps(doc, indent=1), encoding="utf-8")
         if final.exists():
             shutil.rmtree(final)
         os.replace(tmp, final)
+        final.with_name(MARK).touch()
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
         raise
@@ -300,8 +312,13 @@ class BodyLook:
     def __init__(self, folder: Path):
         self.folder = folder
         self.doc = json.loads((folder / "look.json").read_text(encoding="utf-8"))
+        if not isinstance(self.doc, dict):
+            raise ValueError(f"{folder}: damaged look")
         if self.doc.get("version") != VERSION:
             raise ValueError(f"{folder}: look version {self.doc.get('version')} (this reads {VERSION})")
+        for name, size in self.doc["files"].items():
+            if not (folder / name).is_file() or (folder / name).stat().st_size != size:
+                raise ValueError(f"{folder}: {name} is missing or damaged")
         self.arrays = _load(folder / "mesh.npz")
         self.rgb, self.shown, self.rest = (self.arrays[k] for k in ("rgb", "shown", "rest"))
         if len(self.rgb) != len(self.rest) or len(self.rest) != self.doc["points"]:
@@ -326,7 +343,10 @@ class BodyLook:
         if self._stores is None:
             from .scan_skin import open_scan
 
-            self._stores = [open_scan(self.folder / p["store"]) for p in self.doc["parts"]]
+            try:
+                self._stores = [open_scan(self.folder / p["store"]) for p in self.doc["parts"]]
+            except (zipfile.BadZipFile, zlib.error, EOFError) as e:
+                raise ValueError(f"{self.folder}: damaged ({e})") from None
         return self._stores
 
     def _shell(self, k: int, part: dict, shell_map):
@@ -383,10 +403,14 @@ def reopen(folder: str) -> BodyLook | None:
 
 
 def find(package: str | Path, tris) -> BodyLook | None:
-    """The baked look of a character package whose skin has these triangles, or None. ValueError, KeyError or OSError
-    when the package has one that can't be read."""
+    """The baked look of a character package, or None when it was made without one. ValueError, KeyError or OSError
+    when its look is missing, can't be read or is for a skin with other triangles."""
     folder = Path(package).parent / FOLDER
     if not package or not (folder / "look.json").is_file():
+        if package and folder.with_name(MARK).is_file():
+            raise ValueError(f"{folder} is missing")
         return None
     got = _open(str(folder), (folder / "look.json").stat().st_mtime_ns)
-    return got if got.fits(tris) else None
+    if not got.fits(tris):
+        raise ValueError(f"{folder} belongs to another mesh")
+    return got
