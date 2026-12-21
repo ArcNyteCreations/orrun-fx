@@ -153,6 +153,15 @@ def main() -> int:
     from orrunfx.solvers import cloth_zozo
 
     OUT.mkdir(exist_ok=True)
+    if not cloth_zozo.available()[0]:  # the runner has none set up: install our release next to the checkout
+        try:
+            root = cloth_zozo.install(str(Path("zozo-install").resolve()))
+            os.environ["ORRUNFX_ZOZO_ROOT"] = root
+            import importlib
+
+            cloth_zozo = importlib.reload(cloth_zozo)
+        except Exception as exc:  # noqa: BLE001 - compare without it and say why
+            print("zozo install failed:", exc, flush=True)
     backends = ["unified", "vbd"] + (["zozo"] if cloth_zozo.available()[0] else [])
     print("backends:", backends, "" if "zozo" in backends else f"(zozo: {cloth_zozo.available()[1]})", flush=True)
     rows = []
