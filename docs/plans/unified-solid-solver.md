@@ -21,7 +21,8 @@ A solver that can replace Newton VBD for every cloth group today and, once trust
 |---|---|---|
 | Vertex block descent: per-vertex 3x3 Newton step, graph colouring | Chen et al. 2024 "Vertex Block Descent"; Newton `particle_vbd_kernels.py` | Newton Apache-2.0 (formulas ported, notice in THIRD_PARTY_NOTICES) |
 | Membrane: stable neo-Hookean shell (Smith 2018), objective damping | Newton `_evaluate_membrane_from_vertices` | Apache-2.0 |
-| Bending: dihedral angle, k * rest length | Newton `evaluate_dihedral_angle_based_bending_force_hessian` | Apache-2.0 |
+| Bending: dihedral angle, k * rest length, k = 1.5 D L / (A1 + A2) (calibrated on the elastica, `DIHEDRAL_C`) | Newton `evaluate_dihedral_angle_based_bending_force_hessian`; Grinspun et al. 2003 | Apache-2.0 |
+| Whole-sheet step for stiff cloth: projected Newton (per-triangle 6x6 membrane Hessian clamped PSD), block-Jacobi PCG, backtracking line search on the incremental potential | Teran et al. 2005 / IPC-style projected Newton (VBD sweeps gain energy on leather even at 400 iterations) | own code |
 | Tets: stable neo-Hookean solid | Smith et al. 2018; Newton `evaluate_volumetric_neo_hookean_force_and_hessian` | Apache-2.0 |
 | Stiff constraints, rigid bodies, hard pins: augmented Lagrangian ramp with warm-started duals | Giles et al. 2025 "Augmented Vertex Block Descent" (AVBD) | paper (own code) |
 | Contact: offset geometry (vertex-face, edge-edge within a radius), per-vertex conservative bound, truncation | Chen et al. 2025 "Offset Geometric Contact" (OGC) | paper (own code) |
@@ -38,10 +39,13 @@ A solver that can replace Newton VBD for every cloth group today and, once trust
    field parts straight from their bricks' distance field, simkit/bricks.slang as FLIP/MPM read them),
    vertex-triangle and edge-edge self/layer contact within the contact radius, per-vertex conservative bound
    (each vertex moves at most 0.4 x its distance to the nearest non-adjacent primitive per iteration).
-4. Stiff bending (leather): warm-started AVBD duals on hinges, Chebyshev acceleration, extra iterations on
-   stiff colours. **Research risk**: if the leather gate fails, ZOZO stays the leather tier.
-5. Tissue: tet soft solids (`SoftBody`), inner vertices driven by the posed body (kinematic AVBD pins); a tight
-   garment (bra, corset, waistband, strap) pulls the body's tissue region into its contact group.
+4. Stiff bending (leather): **done differently** than first planned. VBD sweeps (Newton's and ours) gain energy on
+   cotton and leather when unconverged, even at 400 iterations, so the solver's default is a whole-sheet projected
+   Newton step (PCG) per substep; VBD sweeps stay as `mode="vbd"`. Bergou's quadratic bending was tried and dropped
+   (right energy on cylinders, but our structured strip meshes spread its stiffness unevenly: 40% too soft).
+5. Tissue: superseded by the cloth <-> flesh contract agreed with the breast-tissue thread (DECISION.md, 2026-12-21):
+   the flesh solver owns the tissue; the unified solver takes its skin as a deforming collider and hands back
+   forces (6b). The core keeps tet elements (stable neo-Hookean) for later use.
 6. Coupling each sync step: rigid (box colliders in, reactions out), MPM (surface + surface forces, existing
    interface), FLIP and gas (grid velocity sampled as drag, the opposite impulse splatted back into the grid).
 6b. Body hand-back (added 2026-12-21 02:58 UTC, body-import thread): the body collider mesh may change shape every
@@ -86,3 +90,11 @@ CPU, every PR that touches `solid/` (lavapipe, `tests/solid`):
 Nightly: fast motion, odd seeds, soak, bit-identical repeat, speed. Trusted = all green on two nightlies in a row.
 
 Verify: a fresh subagent checks the diff against this file; its report goes in the PR.
+
+## Status (2026-12-21)
+
+Done: core (1-4, 6b), backend + selector + format 18 (7), gas drag and MPM surface forces as VBD takes them, A1 (1x
+-1.7%, 10x -2.5%, 100x -1.2% at the gate's 6.25 mm; -8.7% at 3.125 mm), A3 (momentum to a two-way box exact to
+float), A6, body contact (resting weight within 5%), side-by-side runner. Open: AVBD rigid bodies on cloth
+(hardware groups stay on VBD meanwhile), two-way splat into FLIP/gas grids, field parts read on the GPU (VBD's push
+is reused), A4 (needs the flesh solver), B1/B2 results.
