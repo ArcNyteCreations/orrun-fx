@@ -8,6 +8,7 @@ import os
 import numpy as np
 import warp as wp
 
+from ..coupling import sim_scene
 from ..coupling.coupler import Coupler, CouplingRule
 from . import determinism
 from ..coupling.scheduler import Scheduler
@@ -248,11 +249,17 @@ class Simulation:
 
             rules += [CouplingRule.from_dict(r) for r in liquid_rules(solvers, rules)]
         self.solvers = solvers
+        if "gas" in solvers:
+            from ..solvers.gas import default_rules as gas_rules
+
+            rules += [CouplingRule.from_dict(r) for r in gas_rules(solvers, rules)]
+        rules = sim_scene.allowed(scene, rules)
         self.coupler = Coupler(solvers, rules)
         # Frame graphs replay a recorded frame in one launch. Repeatable CUDA runs read counts back to the
         # host after every atomic launch, which a graph cannot hold, so those step directly.
         graphs = not (self.device.startswith("cuda") and scene.settings.repeatable)
-        self.scheduler = Scheduler(solvers, self.coupler, scene.settings.fps, sync_steps, graphs=graphs)
+        self.scheduler = Scheduler(solvers, self.coupler, scene.settings.fps, sync_steps, graphs=graphs,
+                                   handovers=sim_scene.handovers(scene))
         from .activity import Activity
 
         # repeatable runs (film frames) never depend on where someone looked: views are ignored there

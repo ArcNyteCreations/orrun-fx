@@ -8,6 +8,15 @@ clock (`coupling/scheduler.py`) and the pairs below are connected by default. A 
 |---|---|---|
 | Sand, snow, mud, jelly and water | both ways, on the water's grid (below) | `coupling/sediment.py`, `flip.slang` `fls_*` |
 | Water, sand, snow, mud, jelly and smoke, fire, air | both ways, on the gas's grid (below) | `gas/mixture.py`, `gas_mix.slang` |
+| Rigid bodies, boxes and field parts in smoke | rigid both ways, the others stir it | `gas/coupling.py` |
+| Cloth in smoke and wind | both ways | `solvers/cloth_unified.py`, `gas/coupling.py` |
+
+## Sim Scene
+A **Sim Scene** node between the solvers and the Output has a switch per pair and **Handovers**, the fewest times a
+frame the sims pass forces on (0: automatic). Its panel lists the pairs that meet in the shot. Without the node every
+pair is on. It is stored as `Scene.sim_scene` (`{"off": [...], "handovers": n}`); a pair switched off also drops rules
+the scene names itself. The command `sim_report` says who acted on whom and how hard in the last step
+(`coupling/sim_scene.py`).
 
 ## Material in water
 Two velocities on the same grid faces, one pressure (mixture theory: Gao et al. 2018, Tampubolon et al. 2017).

@@ -41,7 +41,9 @@ class Scheduler:
         fps: float,
         sync_steps: int | None = None,
         graphs: bool = False,
+        handovers: int = 0,
     ):
+        """``handovers``: the fewest sync steps a frame (0: as the solvers' substeps give)."""
         self.solvers = solvers  # insertion-ordered
         self.coupler = coupler
         self.fps = fps
@@ -50,6 +52,7 @@ class Scheduler:
         if not stepped and not self.timed:
             raise ValueError("no solver to step")
         self.sync_steps = sync_steps or (min(s.substeps for s in stepped) if stepped else 1)
+        self.handovers = int(handovers)
         self.stepped = stepped
         for s in stepped:
             if s.substeps % self.sync_steps:
@@ -78,7 +81,7 @@ class Scheduler:
 
         Lagged coupling hands forces over once per sync step, so the handover rate must not drop below
         what 24 fps gives (at 1 fps a whole second of lag makes coupled bodies blow up)."""
-        return max(1, math.ceil(self.frame_dt * MIN_SYNC_FPS - 1e-9))
+        return max(1, math.ceil(self.frame_dt * MIN_SYNC_FPS - 1e-9), math.ceil(self.handovers / self.sync_steps))
 
     def solver_steps(self, s, sync_dt: float) -> int:
         """Substeps of solver ``s`` in one sync step: its own count, or more where its ``max_dt``

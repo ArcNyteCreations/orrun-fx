@@ -34,6 +34,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, fields, replace
 from typing import Any
 
+from ..coupling.sim_scene import PAIRS
 from ..scene.scene import (Breakable, FluidBlock, GasDomain, GasSource, HairObject, LiquidBody, MpmBody, MpmDomain, RigidBox, Scene,
                            Tank)
 from . import animation as A
@@ -782,6 +783,22 @@ node("liquid_solver", "Liquid Solver", "solver", "filter", inputs=_SOLVER_IN, ou
      summary="Simulates the water wired into it")(_solver("liquid"))
 
 
+_SIM_SCENE_DEFAULTS = {**dict.fromkeys(PAIRS, True), "handovers": 0}
+
+
+@node("sim_scene", "Sim Scene", "solver", "output", inputs=[Socket("solvers", "solver", multi=True)],
+      outputs=[Socket("state", "solver")], params=P.SPECS["sim_scene"], defaults=_SIM_SCENE_DEFAULTS,
+      summary="All sims on one clock")
+def _sim_scene(ctx, inputs, p):
+    """The solvers wired into it as one simulation: which of them act on each other, and how often a frame they hand
+    over. Wire it between the solvers and the Output. Without it every pair is on and the rate is automatic."""
+    inner = list(inputs["solvers"])
+    if any(s["solver"] is None for s in inner):
+        raise GraphError(f"{ctx.node_id}: a Sim Scene cannot take another Sim Scene; use one")
+    return {"state": {"solver": None, "node": ctx.node_id, "solvers": inner, "handovers": int(p["handovers"]),
+                      "off": [k for k in PAIRS if not p[k]]}}
+
+
 @node("output", "Output", "output", "output", inputs=[Socket("solvers", "solver", multi=True)],
       summary="Sends the solvers to the simulation")
 def _output(ctx, inputs, p):
@@ -807,6 +824,7 @@ class Cooked:
     mpm_bodies: list[MpmBody] = field(default_factory=list)
     liquid_bodies: list[LiquidBody] = field(default_factory=list)
     coupling: list[dict[str, str]] = field(default_factory=list)
+    sim_scene: dict | None = None  # Scene.sim_scene, from a Sim Scene node
     makers: dict[str, str] = field(default_factory=dict)  # object name -> node that made it
     cooked: list[str] = field(default_factory=list)  # nodes that ran this time
     reused: list[str] = field(default_factory=list)  # nodes answered from the cache
@@ -815,6 +833,7 @@ class Cooked:
 
     def apply(self, scene: Scene) -> None:
         scene.tank = self.tank
+        scene.sim_scene = dict(self.sim_scene) if self.sim_scene else None
         scene.rigid_boxes = list(self.rigid_boxes)
         scene.fluids = list(self.fluids)
         scene.gas_domains = list(self.gas_domains)
@@ -1514,6 +1533,15 @@ class Graph:
 
     def _assemble(self, solvers: list[dict], res: Cooked) -> None:
         by_kind: dict[str, dict] = {}
+        together = [s for s in solvers if s["solver"] is None]
+        if len(together) > 1:
+            raise GraphError(f"two Sim Scene nodes reach the Output ({together[0]['node']!r} and {together[1]['node']!r}); "
+                             "wire every solver into one")
+        for s in together:
+            direct = {x["node"] for x in solvers}  # a solver wired to both counts once
+            solvers = [x for x in solvers if x is not s] + [x for x in s["solvers"] if x["node"] not in direct]
+            if s["off"] or s["handovers"]:
+                res.sim_scene = {"off": list(s["off"]), "handovers": s["handovers"]}
         for s in solvers:
             if s["solver"] in by_kind:
                 raise GraphError(f"two {s['solver']} solvers reach the Output ({by_kind[s['solver']]['node']!r} and "

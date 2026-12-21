@@ -731,12 +731,12 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         """The solver node of a kind, created and wired to the Output (and the tanks) when missing."""
         found = g.solver_node(kind)
         if found:
-            outs = g.of_type("output")
+            outs = g.of_type("sim_scene") or g.of_type("output")
             if not any(e["from"] == found and e["out"] == "state" for e in g.links):
                 g.connect(found, "state", outs[0] if outs else g.add_node("output", g.unique_id("output")), "solvers")
             return found
         solver = g.add_node(f"{kind}_solver", g.unique_id(f"{kind}_solver"))
-        outs = g.of_type("output")
+        outs = g.of_type("sim_scene") or g.of_type("output")
         g.connect(solver, "state", outs[0] if outs else g.add_node("output", g.unique_id("output")), "solvers")
         if kind in TANK_SOLVERS:
             for tank in g.of_type("tank"):
@@ -2522,6 +2522,19 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
                             "label": g.label, "reason": g.reason, "pinned": g.pinned} for g in p.groups]}
 
     @_guarded(mutates=False)
+    def sim_report(self) -> dict:
+        """Which sims act on each other in the built simulation: how often a frame they hand over, and per pair its
+        way of coupling, whether it goes both ways and the size of the last exchange. Switch a pair off, or set the
+        handover rate, on a Sim Scene node. ``scene``: every pair the scene's objects make, and whether it is on, also
+        before the sims are built (``built`` false: nothing exchanged yet)."""
+        from ..coupling import sim_scene
+
+        here = {"scene": sim_scene.pairs_in(self.scene)}
+        if self.sim is None:
+            return {"built": False, "handovers": 0, "pairs": [], **here}
+        return {"built": True, **sim_scene.report(self.sim), **here}
+
+    @_guarded(mutates=False)
     def describe_scene(self) -> dict:
         from ..scene import fileformat
 
@@ -3180,7 +3193,7 @@ def _sim_changed(a: Scene, b: Scene) -> bool:
 
 _SIM_KEYS = ("settings", "tank", "rigid_boxes", "breakables", "metal_sheets", "fluids", "coupling", "garments", "straps",
              "hardware", "animated_boxes", "mesh_colliders", "snaps", "attachments", "joints", "gas_domains",
-             "gas_sources", "hair", "field_colliders", "mpm_domains", "mpm_bodies", "liquid_bodies")  # fmt: skip
+             "gas_sources", "hair", "field_colliders", "mpm_domains", "mpm_bodies", "liquid_bodies", "sim_scene")  # fmt: skip
 
 
 def _sim_part(d: dict) -> dict:
@@ -3393,7 +3406,7 @@ for _name in RIG_COMMANDS:  # Rig mode: each change is one undo step; snapping, 
     setattr(Engine, _name, _guarded(mutates=_name not in RIG_READS)(getattr(Engine, _name)))
 
 COMMANDS = [
-    "api_info", "new_scene", "list_presets", "describe_presets", "set_settings", "cloth_plan", "set_tank", "create_object", "delete_object",
+    "api_info", "new_scene", "list_presets", "describe_presets", "set_settings", "cloth_plan", "sim_report", "set_tank", "create_object", "delete_object",
     "get_object", "set_param", "translate_object", "get_param", "attach", "drag", "detach", "list_materials", "import_character", "plan_outfit",
     "dress", "set_coupling", "describe_scene", "save_scene",
     "load_scene", "build", "step", "reset", "get_scene_stats", "start_recording", "bake", "export_cache",

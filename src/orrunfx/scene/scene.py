@@ -896,6 +896,9 @@ class Scene:
     joints: list[Joint] = field(default_factory=list)
     # Coupling rules: {"source": solver, "target": solver, "mode": "one_way" | "lagged" | "strong"}
     coupling: list[dict[str, str]] = field(default_factory=list)
+    # Which sims act on each other (docs/COUPLING_SIMS.md): {"off": [pair], "handovers": fewest a frame, 0 automatic}.
+    # None: every pair, automatic. A Sim Scene node writes it.
+    sim_scene: dict | None = None
     # Timeline markers for shot notes: {"frame": int, "name": str, "note": str}, sorted by frame
     markers: list[dict[str, Any]] = field(default_factory=list)
     # Node editor layout: node id -> [x, y]. View-only; it never changes the simulation.
@@ -1012,6 +1015,7 @@ class Scene:
             hair=[HairObject(**fix(x)) for x in data.get("hair", [])],
             attachments=[attachment_from_dict(x) for x in data.get("attachments", [])],
             coupling=list(data.get("coupling", [])),
+            sim_scene=dict(data["sim_scene"]) if data.get("sim_scene") else None,
             markers=[dict(m) for m in data.get("markers", [])],
             node_layout={k: list(v) for k, v in data.get("node_layout", {}).items()},
             bricks=[dict(b) if isinstance(b, dict) else b for b in data.get("bricks", [])],

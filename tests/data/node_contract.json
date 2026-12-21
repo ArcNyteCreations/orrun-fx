@@ -2498,6 +2498,26 @@
   ],
   "params": {}
  },
+ "sim_scene@1": {
+  "inputs": [
+   "solvers"
+  ],
+  "outputs": [
+   "state"
+  ],
+  "params": {
+   "cloth_air": true,
+   "cloth_sand": true,
+   "cloth_water": true,
+   "handovers": 0,
+   "sand_air": true,
+   "sand_water": true,
+   "solids_air": true,
+   "solids_sand": true,
+   "solids_water": true,
+   "water_air": true
+  }
+ },
  "skin_adjust@1": {
   "inputs": [
    "field"

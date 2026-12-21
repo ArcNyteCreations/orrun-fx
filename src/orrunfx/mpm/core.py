@@ -277,11 +277,12 @@ class MpmCore:
         """One deforming mesh: points (V, 3), triangles (T, 3), point velocities (V, 3), contact skin per triangle
         (T,) or one for all [m]. Vertices from ``feel_from`` on take the impulses the material gives them
         (``mesh_impulses``: cloth, two way); the ones before only push (characters' skin)."""
-        points = np.ascontiguousarray(points, np.float32).reshape(-1, 3)
-        tris = np.ascontiguousarray(tris, np.int32).reshape(-1, 3)
-        vel = np.ascontiguousarray(vel, np.float32).reshape(-1, 3)
+        # writable copies: a solver may hand over a view, and the upload refuses read-only arrays
+        points = np.array(points, np.float32).reshape(-1, 3)
+        tris = np.array(tris, np.int32).reshape(-1, 3)
+        vel = np.array(vel, np.float32).reshape(-1, 3)
         nt, nv = len(tris), len(points)
-        thick = np.ascontiguousarray(np.broadcast_to(np.asarray(thickness, np.float32), (nt,)), np.float32)
+        thick = np.array(np.broadcast_to(np.asarray(thickness, np.float32), (nt,)), np.float32)
         self.feel_from = nv if feel_from is None else int(feel_from)
         if not nt:
             if self.n_tris:

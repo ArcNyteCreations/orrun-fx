@@ -142,7 +142,8 @@ class GasDomainSolver:
             self.gas.forces.append(self.cloth_push)
         self.mixture = None  # gas.mixture.Mixture when water or MPM material shares the gas's cells
         # format 21+: smoke and air meet water and MPM material, both ways (the simkit engine only)
-        self.mixes = self.vk and bool(getattr(scene.settings, "sims_together", False))
+        self.together = bool(getattr(scene.settings, "sims_together", False))
+        self.mixes = self.vk and self.together
         self.reset()
 
     def set_mixture(self, source: str, src) -> None:
@@ -157,6 +158,11 @@ class GasDomainSolver:
             self.gas.colliders.append(self.mixture.walls)
         add = self.mixture.add_water if src.takes_mixture == "water" else self.mixture.add_material
         add(source, src)
+
+    def mixture_exchange(self, source: str) -> dict:
+        """The last step's exchange with water and material (all of it: they share one pass)."""
+        m = self.mixture
+        return {} if m is None else {"impulse": m.impulse, "walls": m.packed}
 
     def set_air_impulses(self, source: str, points, impulses) -> None:
         """Cloth ``source`` pushed the air: impulses [N s] at points, put in at the next gas step (lagged)."""
@@ -546,6 +552,22 @@ class GasDomainSolver:
         for gr in grids:
             gr.metadata["orrunfx_ambient"] = float(self.domain.ambient)
         return write_vdb(path, grids)
+
+
+def default_rules(solvers: dict, rules: list) -> list[dict]:
+    """Coupling the scene gets for its gas unless it names its own (files of format 21 and newer): bodies stir the
+    smoke and feel it, cloth blows in it and pushes it."""
+    if not getattr(solvers.get("gas"), "together", False):
+        return []
+    have = {(r.source, r.target) for r in rules}
+    out = []
+    if not any(r.target == "gas" and r.mode.value != "mixture" for r in rules):
+        for src, mode in (("rigid", "lagged"), ("anim", "one_way"), ("field", "one_way")):
+            if src in solvers and (src, "gas") not in have:
+                out.append({"source": src, "target": "gas", "mode": mode})
+    if ("gas", "cloth") not in have and hasattr(solvers.get("cloth"), "set_velocity_field"):
+        out.append({"source": "gas", "target": "cloth", "mode": "field"})
+    return out
 
 
 def _copy_blocks(dst, src, name: str) -> None:

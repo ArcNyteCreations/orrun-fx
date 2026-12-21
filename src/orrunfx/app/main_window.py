@@ -5554,6 +5554,8 @@ class MainWindow(QMainWindow):
             self._fill_bake_lens(node_id, node["params"])
         if t.category == "solver":  # judges r12 #16: a solver node showed nothing to set
             self._fill_solver_lens(node_id)
+        if t.name == "sim_scene":
+            self._fill_sim_scene_lens()
         if t.category == "field":  # F4: the shapes that went into it (view-only hide/solo, drag to reorder)
             from . import shapes_panel
 
@@ -5611,6 +5613,25 @@ class MainWindow(QMainWindow):
         note.setObjectName("faint")
         shot.body_layout.addWidget(note)
         self.params_layout.addWidget(shot)
+
+    def _fill_sim_scene_lens(self) -> None:
+        """A Sim Scene node: which sims of this shot act on each other now."""
+        from ..core.nodegraph import NODE_TYPES
+        from ..coupling.sim_scene import pairs_in
+
+        names = NODE_TYPES["sim_scene"].params
+        panel = PropPanel("In this shot")
+        pairs = pairs_in(self.engine.scene)
+        for k, on in pairs.items():
+            lab = QLabel(f"{names[k].label}  ·  {'push each other' if on else 'off: pass through'}")
+            lab.setObjectName("simPair" if on else "faint")
+            lab.setWordWrap(True)
+            panel.body_layout.addWidget(lab)
+        if not pairs:
+            none = QLabel("No two sims here can meet yet")
+            none.setObjectName("faint")
+            panel.body_layout.addWidget(none)
+        self.params_layout.addWidget(panel)
 
     def _select_wired(self, name: str) -> None:
         if name in self.engine.scene.object_names():

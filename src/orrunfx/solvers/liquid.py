@@ -258,6 +258,10 @@ class LiquidSolver:
         self._last_boxes = now
         return moved
 
+    def mixture_exchange(self, source: str) -> dict:
+        """The last step's exchange with the MPM material in the water."""
+        return {} if self.mixture is None else {"impulse": self.mixture[0].exchanged}
+
     def _material_moves(self) -> bool:
         """MPM material in or near the water that is not at rest either."""
         if self.mixture is None:
@@ -515,12 +519,12 @@ def default_rules(solvers: dict, rules: list) -> list[dict]:
     out = []
     if ("liquid", "gas") not in have and getattr(solvers.get("gas"), "mixes", False):
         out.append({"source": "liquid", "target": "gas", "mode": "mixture"})
+    if ("mpm", "liquid") not in have and getattr(solvers.get("mpm"), "in_fluids", False):
+        out.append({"source": "mpm", "target": "liquid", "mode": "mixture"})
     if not any(r.target == "liquid" for r in rules):
         for src, mode in (("rigid", "lagged"), ("anim", "one_way"), ("field", "one_way"), ("character", "one_way")):
             if src in solvers and (src, "liquid") not in have:
                 out.append({"source": src, "target": "liquid", "mode": mode})
-        if ("mpm", "liquid") not in have and getattr(solvers.get("mpm"), "in_fluids", False):
-            out.append({"source": "mpm", "target": "liquid", "mode": "mixture"})
         # cloth in water, both ways (the water's pressure on the cloth comes back as surface forces), in files of
         # format 20 and newer only: older scenes had cloth pass through water and keep doing so
         cloth = solvers.get("cloth")

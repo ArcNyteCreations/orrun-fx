@@ -189,6 +189,20 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
         "seed": ParamSpec("Seed", "", 0, 2**31 - 1, 0, 100, 1, 0, integer=True,
                           help="Jitter of the particles' places (different grains, same body)"),
     },
+    "sim_scene": {
+        "sand_water": ParamSpec("Sand and water", toggle=True, help="Sand, snow, mud and jelly sink, float and wade in water"),
+        "sand_air": ParamSpec("Sand and air", toggle=True, help="Wind and smoke carry loose grains; heaps are walls to it"),
+        "water_air": ParamSpec("Water and air", toggle=True, help="Water is a wall to smoke; spray drags the air along"),
+        "solids_water": ParamSpec("Solids and water", toggle=True, help="Rigid bodies, field parts and characters in water"),
+        "solids_sand": ParamSpec("Solids and sand", toggle=True, help="Rigid bodies, field parts and characters in sand"),
+        "solids_air": ParamSpec("Solids and air", toggle=True, help="Rigid bodies and field parts in smoke and wind"),
+        "cloth_water": ParamSpec("Cloth and water", toggle=True, help="Cloth in water"),
+        "cloth_sand": ParamSpec("Cloth and sand", toggle=True, help="Cloth under and against sand and snow"),
+        "cloth_air": ParamSpec("Cloth and air", toggle=True, help="Smoke, wind and blasts blow cloth; it stirs them"),
+        "handovers": ParamSpec("Handovers", "per frame", 0, 240, 0, 48, 1, 0, integer=True,
+                               help="The fewest times a frame the sims pass forces on; 0: automatic. More is stiffer "
+                                    "and slower"),
+    },
     "liquid_body": {
         "shape": ParamSpec("Shape", choices=("box", "sphere"), help="Fill the box, or the ball inside it"),
         "lo": ParamSpec("Min corner", "m", -10_000.0, 10_000.0, -2.0, 2.0, 0.01, vector=True,
