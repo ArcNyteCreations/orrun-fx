@@ -118,11 +118,32 @@ class PaintMode(DrawMode):
             return False
         self.node = n
         self.layer = None
-        return super().enter()
+        out = super().enter()
+        self._show_paint()
+        return out
 
     def leave(self) -> None:
         self.stroke = self.adjust = None
         super().leave()
+
+    def _show_paint(self) -> None:
+        """Only the Rendered view draws a field's paint: go there, and stay after (going back to Lit on Tab would
+        hide the work just done). Software Vulkan is too slow for it and the dots view has no Rendered: there a
+        notice says so."""
+        from . import view_modes as VM
+
+        if self.view.shading == "rendered":
+            return
+        device = getattr(self.view, "device", None) if VM.renderer() is not None else None
+        if device is None:
+            self.win.notice("This view can't show paint: it needs a graphics card with Vulkan", 6000)
+            return
+        from .vk.film import software_device
+
+        if software_device(device):
+            self.win.notice("Paint shows in the Rendered view (slow without a graphics card)", 6000)
+            return
+        self.win.set_shading("rendered")
 
     # -- reading -------------------------------------------------------------------------------------------------
     def refresh(self) -> None:

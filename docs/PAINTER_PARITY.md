@@ -108,7 +108,7 @@ export, where the field is remeshed and baked.
 
 | Substance feature | Paint on fields |
 | --- | --- |
-| Live 3D viewport | **Built**: Paint mode on the Stage; the brush ring, the mirror ring and the stroke's wet paint show while drawing, the tiles re-cook on release |
+| Live 3D viewport | **Built**: Paint mode on the Stage; the brush ring, the mirror ring and the stroke's wet paint show while drawing, the tiles re-cook on release; entering it goes to the Rendered view, the one that draws paint |
 | 2D UV view | **Skip** while painting (no UVs) |
 | Path-traced look | **Built**: Rendered view and film mode read the painted tiles |
 

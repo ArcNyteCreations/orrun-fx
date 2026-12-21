@@ -74,6 +74,23 @@ def test_layer_swatches_look_like_the_paint():
     assert c is not None and [round(v, 2) for v in (c.redF(), c.greenF(), c.blueF())] == [0.85, 0.05, 0.04]
 
 
+@pytest.mark.parametrize("adapter,shading,goes,says", [
+    ("NVIDIA GeForce RTX 4090", "lit", ["rendered"], False), ("NVIDIA GeForce RTX 4090", "rendered", [], False),
+    ("llvmpipe (LLVM 19)", "lit", [], True), (None, "solid", [], True)])  # fmt: skip
+def test_paint_mode_goes_to_the_view_that_shows_paint(monkeypatch, adapter, shading, goes, says):
+    """Lit and Solid draw a painted field plain grey: painting there showed nothing."""
+    from types import SimpleNamespace as NS
+
+    from orrunfx.app import view_modes as VM
+    from orrunfx.app.paint_mode import PaintMode
+
+    monkeypatch.setattr(VM, "renderer", lambda: None if adapter is None else object())
+    went, said = [], []
+    view = NS(shading=shading, device=NS(info=NS(adapter_name=adapter)))
+    PaintMode._show_paint(NS(view=view, win=NS(set_shading=went.append, notice=lambda t, ms: said.append(t))))
+    assert went == goes and bool(said) == says
+
+
 def test_the_active_layer_stays_the_same_layer_when_paths_shift():
     """A move, a new folder or an undo changes every layer's path: the active one is followed by what it is, so the
     next stroke never lands in another layer."""

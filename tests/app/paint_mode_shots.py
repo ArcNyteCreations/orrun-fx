@@ -67,11 +67,12 @@ def showcase() -> dict:
     w.resize(1600, 1000)
     vp = w.viewport
     vp.set_textures("full", 2048 << 20)
-    w.set_shading(B.VIEW)
+    w.set_shading("lit")  # Paint mode itself goes to Rendered, on a real GPU
     housing(w)
     B.wait(w)
     w.stage.mode_buttons["paint"].click()
     B.wait(w)
+    view = vp.shading
     pm, cam = w.paint_mode, vp.camera
     if not pm.active:
         raise RuntimeError(f"Paint mode did not start: {w.engine.get_node_status()}")
@@ -110,7 +111,7 @@ def showcase() -> dict:
     QTest.keyClick(vp, Qt.Key.Key_Tab)
     B.wait(w)
     B.shot(w, "09-housing-object-mode.png")
-    return {"rows": [[r["kind"], r["name"], r["strokes"]] for r in pm.rows], "exposed": B.exposed}
+    return {"rows": [[r["kind"], r["name"], r["strokes"]] for r in pm.rows], "exposed": B.exposed, "view": view}
 
 
 if __name__ == "__main__":
