@@ -123,7 +123,7 @@ def test_format16_file_migrates_with_groups_off_and_new_scene_has_them_on():
 def test_format18_file_keeps_vbd_and_new_scene_takes_unified():
     path = Path(__file__).parent.parent / "data" / "scenes" / "format18-cloth-groups.orrun"
     new, done = F.migrate(json.loads(path.read_text()))
-    assert new["settings"]["cloth_unified"] is False and new["settings"]["cloth_groups"] is True and len(done) == 2  # 18 -> 19 -> 20
+    assert new["settings"]["cloth_unified"] is False and new["settings"]["cloth_groups"] is True and len(done) == 3  # 18 -> 19 -> 20 -> 21
     assert Scene().settings.cloth_unified is True
 
 

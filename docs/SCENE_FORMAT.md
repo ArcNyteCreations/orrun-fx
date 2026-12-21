@@ -43,6 +43,7 @@ Every `.orrun` file starts with its format:
 | 18 | `settings.cloth_groups` (the cloth solver is picked per contact group, [CLOTH.md](CLOTH.md)), `pin` and `group` on garments, straps and hardware. Older files get `cloth_groups` off: the scene-wide `cloth_backend` decides, as saved |
 | 19 | `lighting`: the shot's lights, world, sweep, fog and exposure as a Look dict ([plans/lighting.md](plans/lighting.md)). Older files have none: they render with the viewport studio, as saved |
 | 20 | `settings.cloth_unified`: the unified cloth solver takes the contact groups "auto" gave VBD ([CLOTH.md](CLOTH.md)). Older files get it off: those groups stay on VBD, as saved |
+| 21 | Character animation is frame channels: `characters[].channels` (`{"<joint>.rx": keys, "root.x": keys, "muscle:<name>": keys}`, frames at `characters[].fps`) and an optional scene-level `anim` store ([ANIMATION.md](ANIMATION.md), [plans/rig-foundation.md](plans/rig-foundation.md)). Older files' `keys` (seconds) and `muscles` become channels at the scene fps; every pose plays back the same |
 
 ## Node versions
 

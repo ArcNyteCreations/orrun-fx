@@ -39,7 +39,7 @@ def test_set_key_replaces_same_frame_and_checks_input():
     with pytest.raises(A.AnimationError):
         A.set_key(keys, 1, math.nan)
     with pytest.raises(A.AnimationError):
-        A.set_key(keys, 1, 1.0, "bounce")
+        A.set_key(keys, 1, 1.0, "wobble")
     with pytest.raises(A.AnimationError, match="two keyframes"):
         A.check_keys([[1, 0, "linear"], [1, 2, "linear"]])
 

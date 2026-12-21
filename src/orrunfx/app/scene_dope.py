@@ -28,6 +28,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPixmap, QPolygonF
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenu, QToolButton, QVBoxLayout, QWidget
 
+from ..anim import keys as _K
 from .stage.glass import colour
 from .theme import TOKENS
 
@@ -45,12 +46,12 @@ KEY_SEL = "latch.mark"  # selected keys: the amber the Stage uses for "this one"
 class Channel:
     node: str
     chan: str
-    keys: list[list]  # [[frame, value, interp], ...] sorted by frame
+    keys: list  # [[frame, value, interp], ...] sorted by frame
     frames: list[float] = field(default_factory=list)
 
     def __post_init__(self) -> None:
-        self.keys = sorted(([float(k[0]), float(k[1]), str(k[2]) if len(k) > 2 else "smooth"] for k in self.keys),
-                           key=lambda k: k[0])
+        self.keys = sorted((_K.make(float(_K.frame(k)), float(_K.value(k)), str(_K.interp(k)), **_K.extras(k))
+                            for k in self.keys), key=lambda k: k[0])  # fmt: skip
         self.frames = [k[0] for k in self.keys]
 
 
@@ -178,7 +179,7 @@ class DopeModel:
         self.selected = {(c.node, c.chan, f) for c in self.channels.values() for f in c.frames}
 
     # -- edits: each returns {(node, chan): new keys} for the channels it changes --------------------
-    def _remap(self, fn: Callable[[float], float], snap: bool) -> dict[tuple[str, str], list[list]]:
+    def _remap(self, fn: Callable[[float], float], snap: bool) -> dict[tuple[str, str], list]:
         out = {}
         for key, c in self.channels.items():
             if not any((c.node, c.chan, f) in self.selected for f in c.frames):
@@ -189,10 +190,10 @@ class DopeModel:
                     f = fn(k[0])
                     if snap:
                         f = float(round(f))
-                    moved[f] = [f, k[1], k[2]]
+                    moved[f] = _K.make(f, k[1], k[2], **_K.extras(k))
             for k in c.keys:  # unselected keys stay unless a moved key took their frame
                 if (c.node, c.chan, k[0]) not in self.selected and k[0] not in moved:
-                    moved[k[0]] = list(k)
+                    moved[k[0]] = _K.copy(k)
             out[key] = [moved[f] for f in sorted(moved)]
         return out
 
@@ -208,14 +209,15 @@ class DopeModel:
         out = {}
         for key, c in self.channels.items():
             if any((c.node, c.chan, f) in self.selected for f in c.frames):
-                out[key] = [[k[0], k[1], interp if (c.node, c.chan, k[0]) in self.selected else k[2]] for k in c.keys]
+                out[key] = [_K.make(k[0], k[1], interp if (c.node, c.chan, k[0]) in self.selected else k[2], **_K.extras(k))
+                            for k in c.keys]  # fmt: skip
         return out
 
     def delete(self) -> dict:
         out = {}
         for key, c in self.channels.items():
             if any((c.node, c.chan, f) in self.selected for f in c.frames):
-                out[key] = [list(k) for k in c.keys if (c.node, c.chan, k[0]) not in self.selected]
+                out[key] = [_K.copy(k) for k in c.keys if (c.node, c.chan, k[0]) not in self.selected]
         return out
 
     def after(self, edits: dict, df: float = 0.0, factor: float = 1.0, pivot: float = 0.0, snap: bool = True) -> None:

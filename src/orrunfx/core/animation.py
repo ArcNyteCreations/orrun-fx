@@ -30,13 +30,16 @@ Data lives on the graph node, next to ``params``::
 from __future__ import annotations
 
 import ast
-import bisect
 import math
 import operator
 from collections.abc import Callable
 
-INTERPOLATIONS = ("constant", "linear", "smooth", "ease")
-MAX_KEYS = 100_000
+from ..anim import curve as _C
+from ..anim import keys as _K
+
+INTERPOLATIONS = ("constant", "linear", "smooth", "ease")  # the classic four (menus); bezier + easings: anim.keys
+ALL_INTERPOLATIONS = _K.ALL_INTERPS
+MAX_KEYS = _K.MAX_KEYS
 MAX_EXPR = 2000
 AXES = "xyz"
 
@@ -73,82 +76,41 @@ def channel_name(param: str, component: int | str | None) -> str:
 
 
 # -- keyframes ----------------------------------------------------------------------------------------
-def check_keys(keys) -> list[list]:
-    if not isinstance(keys, list) or len(keys) > MAX_KEYS:
-        raise AnimationError("keyframes are a list of [frame, value, interpolation]")
-    out, frames = [], set()
-    for k in keys:
-        if not isinstance(k, (list, tuple)) or len(k) != 3:
-            raise AnimationError(f"a keyframe is [frame, value, interpolation]; got {k!r}")
-        f, v, interp = k
-        if not _num(f) or not _num(v):
-            raise AnimationError(f"keyframe {k!r}: frame and value must be finite numbers")
-        if interp not in INTERPOLATIONS:
-            raise AnimationError(f"keyframe interpolation must be one of {', '.join(INTERPOLATIONS)}; got {interp!r}")
-        if f in frames:
-            raise AnimationError(f"two keyframes at frame {f}")
-        frames.add(f)
-        out.append([f, v, interp])
-    out.sort(key=lambda k: k[0])
-    return out
+# One key helper for every reader and writer (orrunfx.anim.keys, docs/plans/rig-foundation.md D4): a key is the
+# list [frame, value, interp] or, from scene format 20, a dict with Bezier handles / easing. These wrappers keep
+# their old names and refuse what they always refused (vector values on node channels).
+def check_keys(keys) -> list:
+    try:
+        return _K.check(keys, allow_vectors=False)
+    except _K.KeyError_ as e:
+        raise AnimationError(str(e)) from None
 
 
 def _num(v) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
-def evaluate_keys(keys: list[list], frame: float) -> float:
+def evaluate_keys(keys: list, frame: float) -> float:
     """The value of a keyframed channel at ``frame`` (keys sorted by frame)."""
     if not keys:
         raise AnimationError("a channel without keyframes has no keyed value")
-    frames = [k[0] for k in keys]
-    if frame <= frames[0]:
-        return float(keys[0][1])
-    if frame >= frames[-1]:
-        return float(keys[-1][1])
-    i = bisect.bisect_right(frames, frame) - 1
-    f0, v0, interp = keys[i]
-    f1, v1, _ = keys[i + 1]
-    if frame == f0:
-        return float(v0)
-    t = (frame - f0) / (f1 - f0)
-    if interp == "constant":
-        return float(v0)
-    if interp == "linear":
-        return v0 + (v1 - v0) * t
-    if interp == "ease":
-        m0 = m1 = 0.0
-    else:  # smooth: Catmull-Rom slopes, clamped (no overshoot past either neighbour key)
-        m0 = _slope(keys, i)
-        m1 = _slope(keys, i + 1)
-    h = f1 - f0
-    t2, t3 = t * t, t * t * t
-    return ((2 * t3 - 3 * t2 + 1) * v0 + (t3 - 2 * t2 + t) * h * m0
-            + (-2 * t3 + 3 * t2) * v1 + (t3 - t2) * h * m1)  # fmt: skip
+    try:
+        return float(_C.value_at(keys, frame))
+    except (_C.CurveError, _K.KeyError_) as e:
+        raise AnimationError(str(e)) from None
 
 
-def _slope(keys, i) -> float:
-    """Slope (value per frame) at key i: flat at the ends and at peaks and dips, else Catmull-Rom limited
-    so the segment stays between its two keys (Fritsch-Carlson style clamp)."""
-    if i == 0 or i == len(keys) - 1:
-        return 0.0
-    (fa, va, _), (fb, vb, _), (fc, vc, _) = keys[i - 1], keys[i], keys[i + 1]
-    d0, d1 = (vb - va) / (fb - fa), (vc - vb) / (fc - fb)
-    if d0 * d1 <= 0:
-        return 0.0
-    m = (vc - va) / (fc - fa)
-    return math.copysign(min(abs(m), 3 * abs(d0), 3 * abs(d1)), m)
-
-
-def set_key(keys: list[list], frame: float, value: float, interp: str = "smooth") -> list[list]:
-    if interp not in INTERPOLATIONS:
-        raise AnimationError(f"interpolation must be one of {', '.join(INTERPOLATIONS)}; got {interp!r}")
+def set_key(keys: list, frame: float, value: float, interp: str | None = "smooth", **extra) -> list:
+    """``keys`` with a key at ``frame``. ``interp`` None keeps the interpolation of a key already there; a key's
+    handles and easing are always kept unless new ones are given."""
+    if interp is not None and interp not in _K.ALL_INTERPS:
+        raise AnimationError(f"interpolation must be one of {', '.join(_K.ALL_INTERPS)}; got {interp!r}")
     if not _num(frame) or not _num(value):
         raise AnimationError("frame and value must be finite numbers")
-    out = [k for k in keys if k[0] != frame] + [[frame, value, interp]]
-    if len(out) > MAX_KEYS:
-        raise AnimationError(f"a channel holds at most {MAX_KEYS} keyframes")
-    return sorted(out, key=lambda k: k[0])
+    try:
+        return _K.set_key(keys, frame, value, _K.legacy_interp(keys, frame, interp), **extra)
+    except _K.KeyError_ as e:
+        raise AnimationError(str(e)) from None
 
 
 # -- expressions --------------------------------------------------------------------------------------
