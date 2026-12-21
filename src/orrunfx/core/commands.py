@@ -2035,8 +2035,14 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         """Replace the keyframes of several channels as one undo step (the Dope Sheet moving, scaling or deleting
         keys across nodes): edits is [{node, param, component (optional), keys: [[frame, value, interpolation],
         ...]}, ...]. Returns {node: animation} for every node touched."""
+        if not isinstance(edits, list):
+            raise CommandError("edits must be a list of {node, param, component, keys}")
         plan = []
         for e in edits:
+            if not isinstance(e, dict) or not all(k in e for k in ("node", "param", "keys")):
+                raise CommandError("each edit needs node, param and keys")
+            if not isinstance(e["keys"], list):
+                raise CommandError("keys must be a list of [frame, value, interpolation]")
             node, param = str(e["node"]), str(e["param"])
             plan.append((node, self._chan(param, e.get("component")), list(e["keys"])))
 

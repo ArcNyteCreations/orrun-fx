@@ -235,3 +235,11 @@ def test_hostile_expressions_fail_fast_with_a_plain_error(text):
 def test_whole_number_arguments_stay_whole():
     """round(x, 2) must keep working after the SEC-10 fix (an int ndigits, not 2.0)."""
     assert A.parse("round(F / 7, 2)").evaluate({"F": 10, "T": 0.0, "FPS": 24, "value": 0.0}, lambda c: 0.0) == 1.43
+
+
+def test_set_keyframes_many_refuses_malformed_edits():
+    """Found by the command fuzzer in the merge queue: {'edits': [None]} crashed instead of being refused."""
+    e = Engine()
+    for bad in ([None], [{"node": "a"}], [{"node": "a", "param": "p", "keys": 3}], "x"):
+        with pytest.raises(CommandError):
+            e.set_keyframes_many(bad)
