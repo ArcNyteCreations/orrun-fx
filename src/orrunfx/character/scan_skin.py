@@ -34,7 +34,9 @@ def _hood(pts, v, size: float):
     """Mean of ``v`` over the ``size`` cube cell each point falls in."""
     import numpy as np
 
-    _u, c = np.unique(np.floor(pts / size).astype(np.int64), axis=0, return_inverse=True)
+    ijk = np.floor(pts / size).astype(np.int64)
+    ijk -= ijk.min(0)
+    _u, c = np.unique(np.ravel_multi_index(tuple(ijk.T), tuple(ijk.max(0) + 1)), return_inverse=True)
     c = c.ravel()
     return (np.bincount(c, weights=v) / np.bincount(c))[c]
 
@@ -169,6 +171,18 @@ def _lin(rgb255):
     return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
 
 
+def _nearest(tree, q, within: float = float("inf")):
+    """``tree.query`` with each distinct row of ``q`` searched once (a colour map repeats its colours many times);
+    rows with nothing ``within`` that distance get inf."""
+    import numpy as np
+
+    q = np.ascontiguousarray(q, np.float64)
+    _u, first, inv = np.unique(q.view(np.dtype((np.void, q.shape[1] * 8))).ravel(), return_index=True,
+                               return_inverse=True)
+    dist, k = tree.query(q[first], distance_upper_bound=within, workers=-1)
+    return dist[inv], k[inv]
+
+
 def skin_fit(rgb255, log=print, grid=None, pts=None):
     """Per-sample skin values (m, 6) and hair coverage (m,) for scan colours (sRGB 0..255). Each colour is split
     into skin and dark hair, ``c = (1 - a) skin + a hair`` in linear light (brows, beard shadow and stubble lie
@@ -191,17 +205,22 @@ def skin_fit(rgb255, log=print, grid=None, pts=None):
     pick = np.zeros(len(T), np.int64)
     d0 = np.zeros(len(T))  # the no-hair fit's distances (set by the first coverage)
     for a in np.linspace(0.0, 0.8, 9):
-        S = (T - a * H) / (1.0 - a)
+        # this much hair costs HAIR_COST * a whatever the skin fit: samples already cheaper need no search
+        i = np.nonzero(best > HAIR_COST * a)[0]
+        S = (T[i] - a * H) / (1.0 - a)
         ok = (S >= 0.0).all(1)
+        i, S, ok = (i, S, ok) if a == 0.0 else (i[ok], S[ok], ok[ok])
+        if not len(i):
+            continue
         q = np.c_[SO.xyz_to_lab(np.clip(S, 0.0, 1.0) @ M709.T), np.zeros(len(S))]
-        dist, k = tree.query(q, workers=-1)
+        # hair only where the rest is then good skin: a spot no coverage explains (eyelid red, specks) stays skin
+        dist, k = _nearest(tree, q, np.inf if a == 0.0 else HAIR_FIT_DE)
         if a == 0.0:
             d0 = dist
-        # hair only where the rest is then good skin: a spot no coverage explains (eyelid red, specks) stays skin
-        ok &= (a == 0.0) | (dist < HAIR_FIT_DE)
         cost = np.where(ok, dist + HAIR_COST * a, np.inf)
-        b = cost < best
-        best[b], cov[b], pick[b] = cost[b], a, k[b]
+        b = cost < best[i]
+        w = i[b]
+        best[w], cov[w], pick[w] = cost[b], a, k[b]
     res = best - HAIR_COST * cov
     n_bad = 0
     if pts is not None:
@@ -561,7 +580,7 @@ UV_FLIP_MARGIN = 3.0  # auto mirrors V only when the mirror makes the seams agre
 
 def code_hash() -> str:
     """A short hash of the fit's code and constants: part of an import's cache key."""
-    names = ("skin_grid", "skin_fit", "_main_patches", "_hair_patches", "_hood", "roughness_values", "smooth_part",
+    names = ("skin_grid", "skin_fit", "_nearest", "_main_patches", "_hair_patches", "_hood", "roughness_values", "smooth_part",
              "loop_subdivide", "vertex_normals", "_weld", "mean_edge", "srgb_to_lab", "_lin", "import_scan",
              "skin_colour", "pick_parts", "_merged", "_head_mask", "import_recipe_values")
     src = "".join(inspect.getsource(globals()[n]) for n in names)
