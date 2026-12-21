@@ -1020,6 +1020,9 @@ class FilmRenderer(SlangRenderer):
     slice_min = int(os.environ.get("ORRUNRENDER_SLICE_MIN_PX", str(1 << 17)))
     slice_depth = max(1, int(os.environ.get("ORRUNRENDER_SLICE_DEPTH", "2")))
     _slice: tuple[int, int] | None = None  # (pixels, samples) of the last beauty dispatch; also the first guess
+    # Film v4: a slice far under budget (8x or more) grows up to 4x at once, to at most half the budget, instead of
+    # 1.5x / 2x: fewer small submissions while a render starts (each reset() starts from a 1-sample slice)
+    slice_fast = os.environ.get("ORRUNRENDER_SLICE_FAST", "0") != "0"
     slice_max_s = 0.0  # the longest sliced dispatch so far, GPU seconds (logs; under ~1 s keeps clear of TDR)
     # Checked between sliced dispatches: True stops the render (RenderAborted, the frame's sample count unchanged
     # and its running sum part-way: clear() before the next one). The progressive preview (film_preview.py) uses it.
@@ -1114,10 +1117,14 @@ class FilmRenderer(SlangRenderer):
                 mt, dt = retire()
                 if not timed:
                     continue
-                f = min(max(self.slice_s / dt, 0.25), 1.5)  # adapt, gently, by the slice just finished
+                g = self.slice_s / dt
+                f = min(max(g, 0.25), 1.5)  # adapt, gently, by the slice just finished
+                grow = 2.0
+                if self.slice_fast and g >= 8.0:  # far under budget: up to 4x, still landing under half of it
+                    f = grow = min(g / 2.0, 4.0)
                 if tile >= npix and (f >= 1.0 or n > 1):  # whole frames: change the samples a dispatch
                     # samples may double: a whole frame well under budget stays far from the limit
-                    k = min(max(chunk, 1), max(1, int(n * min(max(self.slice_s / dt, 0.25), 2.0))))
+                    k = min(max(chunk, 1), max(1, int(n * min(max(g, 0.25), grow))))
                 else:  # one sample: change the slice
                     # the floor only while a floor-size slice fits the budget at this slice's rate: on the grown body
                     # 128k pixels of skin took 2.6-3 s on a 4090 (device lost), with the floor holding them there

@@ -1,0 +1,75 @@
+"""Film v4 (docs/plans/film-v4.md): where one render() call's fixed cost goes (~29 ms a call on the 4090, 2026-12-21).
+
+For each gate scene, after a warm-up: render(HI) from a clean start (reset()), timed in parts: the sliced dispatches
+(each submission's GPU seconds and size from slice_log) and image() (read-back). Rows per variant of FilmRenderer
+class attributes (FIXED_VARIANTS "attr=val;..."), so a fix is measured against the default in the same process.
+Run by slang-render.yml (cmd=this file, target=obelisk gpu=4090). Prints FIXED <json> lines.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+os.environ.setdefault("V2_RES", "512")
+os.environ.setdefault("V2_CYCLES", "0")
+
+import film_v2_gate as G  # noqa: E402
+
+HI = int(os.environ.get("FIXED_SPP", "64"))
+REPS = int(os.environ.get("FIXED_REPS", "5"))
+
+
+def one(scene, attrs: dict) -> dict:
+    from orrunrender.slang.film import FilmRenderer  # noqa: PLC0415
+
+    r = type("Fixed", (FilmRenderer,), attrs)(scene)
+    r.render(1, seed=9)
+    t0 = time.perf_counter()
+    while time.perf_counter() - t0 < 2.0:  # clocks up
+        r.render(16, seed=9)
+    walls, imgs, logs = [], [], []
+    for i in range(REPS):
+        r.reset()
+        r.slice_log.clear()
+        t0 = time.perf_counter()
+        r.render(HI, seed=i, _image=False)
+        t1 = time.perf_counter()
+        r.image()
+        t2 = time.perf_counter()
+        walls.append(t1 - t0)
+        imgs.append(t2 - t1)
+        logs.append([(m, round(1e3 * dt, 2)) for _, _, m, dt in r.slice_log])
+    t0 = time.perf_counter()  # steady state: the same samples with the learnt slice kept (no reset between)
+    r.render(HI, seed=99, _image=False)
+    steady = time.perf_counter() - t0
+    walls.sort()
+    imgs.sort()
+    return {"render_ms": round(1e3 * walls[len(walls) // 2], 1), "image_ms": round(1e3 * imgs[len(imgs) // 2], 1),
+            "steady_ms": round(1e3 * steady, 1), "slices_first": logs[0], "slices_last": logs[-1],
+            "slice_s": r.slice_s}
+
+
+def main() -> int:
+    if not G.LOCAL:
+        G.install()
+    variants = [""] + [v for v in os.environ.get("FIXED_VARIANTS", "").split(";") if v]
+    from orrunrender.slang.film import FilmRenderer  # noqa: PLC0415
+
+    for name in os.environ.get("V2_SCENES", "head,body").split(","):
+        scene = G.make_scene(name)
+        for spec in variants:
+            attrs = {k: G._attr(getattr(FilmRenderer, k), v) for k, v in (kv.split("=") for kv in spec.split(","))} \
+                if spec else {}
+            row = {"scene": name, "spp": HI, "variant": spec or "default", **one(scene, attrs)}
+            print("FIXED " + json.dumps(row), flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
