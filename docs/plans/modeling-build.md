@@ -71,7 +71,7 @@ welds) work, with the export side (UVs, manual retopology) to match, all non-des
 
 All of A-G landed on branch `claude/project-thread-ky7tvi` in one PR. Tests per part: `tests/sculpt/test_brushes_new.py`,
 `tests/sculpt/test_masks_sets.py`, `tests/unified/test_combine_modes.py`, `test_deforms.py`, `test_filters.py`,
-`test_curves.py`, `test_welds.py`, `test_uv_retopo.py`; app: `tests/app/test_modeling_modes.py` (bench
+`test_field_splines.py`, `test_welds.py`, `test_uv_retopo.py`; app: `tests/app/test_modeling_modes.py` (bench
 `tests/app/modeling_bench.py`, also the shot maker: `ORRUNFX_MODELING_SHOTS=<dir>`). Shots: project files
 `orrun-fx/modeling/build/shots/` (GL under xvfb, Solid shading).
 

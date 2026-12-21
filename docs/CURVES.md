@@ -3,7 +3,7 @@
 Built in the modeling build (docs/plans/modeling-build.md, part C). Code: `src/orrunfx/fields/curves.py` (control
 points, handles, evaluation, edits), `splatchar/model/sweep.py` (the swept distance field),
 `core/curve_nodes.py`, `fields/curve_commands.py`, `app/draw_modes.py` (Curve mode). Tests:
-`tests/unified/test_curves.py`, `tests/app/test_modeling_modes.py`.
+`tests/unified/test_field_splines.py`, `tests/app/test_modeling_modes.py`.
 
 ## Field Spline
 
