@@ -434,7 +434,7 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 | Text editor | Not planned | Script and edit through MCP and the agent panel. Python console: Unverified. |
 | Video sequencer | Undecided | |
 | File browser | Partial | File dialogs. |
-| Asset browser and asset libraries | Partial | Assets (`ASSETS.md`), presets, `install_asset`. Shared browser panel planned. |
+| Asset browser and asset libraries | Partial | Assets (`ASSETS.md`), presets, `install_asset`. Shared browser panel planned (`docs/plans/asset-browser.md`). |
 | Preferences | Have | `prefs.py`, `PREFERENCES.md`, remappable keymap. |
 | Info log, status bar, statistics | Partial | Activity and agent panels, cook state in the bottom arm. |
 | Undo history | Have | `get_history`, undo, redo. |

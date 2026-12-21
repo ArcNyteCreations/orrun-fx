@@ -340,6 +340,14 @@ Gate: pod skids through mud and shallow water. New solvers write the field throu
 Storm wind, rain, clouds, lightning, spell presets, differentiable art direction, floating origin, nebula/planet/
 star nodes. Gates: full crash shot; space flyby. Rendered in Orrun Render once promoted.
 
+### 2.21 Asset browser (Library panel) - Planned, not started
+
+One Library panel for node assets, materials/presets, characters, garments, grooms, HDRIs/lighting presets, scenes
+and caches: thumbnails, search, tags, versions pinned per scene, "where used", drag and drop, publish and `.orrunlib`
+bundles, code-mode API, licence badges. One PR, about 8-10 agent days. Plan: `docs/plans/asset-browser.md`. Added
+2026-12-21 (owner: wants the app to feel polished); builds on node assets (`core/assets.py`), scene composition and
+the UI bible benches. First step toward the "publish + path resolver" item of the pipeline-readiness review.
+
 ### 2.20 Paused or frozen
 
 | Track | State | Resume point |
