@@ -563,10 +563,10 @@ def code_hash() -> str:
     """A short hash of the fit's code and constants: part of an import's cache key."""
     names = ("skin_grid", "skin_fit", "_main_patches", "_hair_patches", "_hood", "roughness_values", "smooth_part",
              "loop_subdivide", "vertex_normals", "_weld", "mean_edge", "srgb_to_lab", "_lin", "import_scan",
-             "skin_colour")
+             "skin_colour", "pick_parts", "_merged", "_head_mask", "import_recipe_values")
     src = "".join(inspect.getsource(globals()[n]) for n in names)
     src += repr((HAIR_SRGB, HAIR_COST, HAIR_FIT_DE, HAIR_HOOD, HAIR_LEAST_CM2, HAIR_MIN_COV, EPI_W, SMOOTH_MM, BLOOD_W,
-                 ROUGH_BASE, CACHE_V, COARSE, UV_FLIP_MARGIN))
+                 ROUGH_BASE, CACHE_V, COARSE, UV_FLIP_MARGIN, BODY_MIN_M, HEAD_SHARE, TRUNK_SHARE))
     return hashlib.sha256(src.encode()).hexdigest()[:10]
 
 
@@ -583,13 +583,21 @@ def skin_colour(P):
 
 
 def import_scan(maps: dict, cell_mm: float = 0.2, face: bool = True, flip: str = "auto", subdiv: int | None = None,
-                scale: float = 1.0, log=print):
+                scale: float = 1.0, log=print, parts="first", normal_map: bool = True, recipe: bool = False,
+                age: float = 25.0):
     """A scan's maps (:func:`load_scan`) as one brick store of biophysical skin: tiles ``normal`` (bc5), ``colour``
     (bc7, the scan's own colour for the real-time view), ``skin_epi`` + ``skin_derm`` (f16 physical melanin, eumelanin,
     epidermis, blood, oxygenation, scatter) and ``roughmetal`` (bc5), Z up, metres (``scale`` turns the file's units
     into metres). ``flip``: "auto" (:func:`uv_check` decides), "on" or "off". ``subdiv``: Loop steps for coarse
     scans (default one while the mean edge is over 2.5 mm). The store carries ``hair_cov`` = (root points, cover,
-    skin area a sample) for hair growth, and ``scan_info`` (what was found)."""
+    skin area a sample) for hair growth, and ``scan_info`` (what was found).
+
+    ``parts``: which colour parts to import: "first" (the default, one scan mesh), "all", or a list of name pieces
+    (a part is kept when its material name contains one, case ignored: ["skin"] keeps a character's skin parts and
+    drops eyes and teeth). ``normal_map`` False bakes the mesh's own smooth normal instead of the file's normal map
+    (the A/B against our own relief). ``recipe`` True also bakes our detail recipe (``pores``: follicle openings,
+    ``relief``: the microrelief furrows, by region: :func:`import_recipe_values`) so imported skin gets the same
+    hit-time pores and furrows as grown skin; ``age`` (years) scales them."""
     import numpy as np
     from ..character import stores as S
     from ..unified import bricks as B
@@ -597,64 +605,173 @@ def import_scan(maps: dict, cell_mm: float = 0.2, face: bool = True, flip: str =
     from ..unified.colour_quality import raster
     from splatchar.family import skin_optics as SO
 
+    from dataclasses import replace as _rp
+
     R = np.asarray(Y_UP_TO_Z_UP) * float(scale)
     turned: dict[str, list] = {}
-    for k, parts in maps.items():
+    for k, kparts in maps.items():
         turned[k] = [replace(pt, points=np.asarray(pt.points, np.float64) @ R.T,
                              normals=None if pt.normals is None else np.asarray(pt.normals, np.float64) @
-                             np.asarray(Y_UP_TO_Z_UP).T, tangents=None) for pt in parts]
+                             np.asarray(Y_UP_TO_Z_UP).T, tangents=None) for pt in kparts]
     info: dict = {"flip": flip}
-    uvc = uv_check(maps["colour"][0])
+    keep = pick_parts([pt.name for pt in turned["colour"]], parts)
+    turned = {k: ([v[i] for i in keep] if len(v) == len(maps["colour"]) else v) for k, v in turned.items()}
+    info["parts"] = [turned["colour"][i].name for i in range(len(keep))]
+    uvc = uv_check(turned["colour"][0])
     info["uv_check"] = uvc
     do_flip = {"on": True, "off": False}.get(flip, bool(uvc["flip"]) if uvc["margin"] >= UV_FLIP_MARGIN else False)
     info["flipped_v"] = do_flip
     log(f"scan UVs: {uvc['seams']} seam pairs, as given {uvc.get('diff_as_given', 0):.1f} vs mirrored "
         f"{uvc.get('diff_flipped', 0):.1f} grey levels apart (x{uvc['margin']:.1f}); V {'mirrored' if do_flip else 'kept'}")
     turned = flip_v(turned, do_flip)
-    edge = mean_edge(turned["colour"][0])
+    edge = float(np.mean([mean_edge(pt) for pt in turned["colour"]]))
     levels = subdiv if subdiv is not None else (1 if edge > 2.5e-3 else 0)
-    turned = {k: [smooth_part(pt, levels) for pt in parts] for k, parts in turned.items()}
-    log(f"scan mesh: mean edge {edge * 1e3:.2f} mm, {levels} Loop step(s), {len(turned['colour'][0].tris):,} triangles")
-    t = UM.C.texel_size(turned["colour"])
+    turned = {k: [smooth_part(pt, levels) for pt in parts_] for k, parts_ in turned.items()}
+    cps = turned["colour"]
+    whole = _merged(cps)
+    lo, hi = whole.points.min(0), whole.points.max(0)
+    height = float(hi[2] - lo[2])
+    info["height_m"] = height
+    log(f"scan mesh: {len(cps)} part(s), mean edge {edge * 1e3:.2f} mm, {levels} Loop step(s), "
+        f"{len(whole.tris):,} triangles, {height:.3f} m tall")
+    if max(hi - lo) < 0.05 or max(hi - lo) > 5.0:
+        log(f"scan mesh: {max(hi - lo):.3f} m across: check scale (the file's units times scale must be metres)")
+    t = UM.C.texel_size(cps)
     r = 8
     step = cell_mm * 1e-3 * B.BRICK / (t * r)
     cell = step * t * r / B.BRICK
-    st = UM.part_store(turned["colour"][0], cell, name="scan")
+    st = UM.part_store(whole, cell, name="scan")
     origin = st.origin
     log(f"scan store: cell {cell * 1e3:.3f} mm, {len(st.levels[0]):,} bricks")
+    flat = np.full((4, 4, 3), (128, 128, 255), np.uint8)
+    nmaps = turned["normal"] if len(turned["normal"]) == len(cps) else [turned["normal"][0]] * len(cps)
+    nrm_src = [_rp(pt, texture=(tex.texture if normal_map else flat)) for pt, tex in zip(cps, nmaps)]
     for name, codec, enc in (("normal", "bc5", "normal-axis"), ("colour", "bc7", "srgb")):
-        src = turned[name][0]
-        P, D, V, T, W = raster([src], step * t / 2, origin, where=True)
-        if name == "normal":
-            V = UM.facing_normals(src, T, W, V, D.astype(np.int64) % 6, enc)
+        Ps, Ds, Vs = [], [], []
+        for src in (nrm_src if name == "normal" else cps):
+            P, D, V, T, W = raster([src], step * t / 2, origin, where=True)
+            if name == "normal":
+                V = UM.facing_normals(src, T, W, V, D.astype(np.int64) % 6, enc)
+            Ps.append(P)
+            Ds.append(D.astype(np.int64) % 6)
+            Vs.append(V)
         st.bake_tiles(B.TileChannel(name, codec, r, enc, (128.0, 128.0, 255.0) if name == "normal" else
-                                    (128.0, 128.0, 128.0)), P.astype(np.float64) + origin, D.astype(np.int64) % 6, V)
-    P, D, V = raster([turned["colour"][0]], step * t / 2, origin)
+                                    (128.0, 128.0, 128.0)), np.concatenate(Ps).astype(np.float64) + origin,
+                      np.concatenate(Ds), np.concatenate(Vs))
+    rs = [raster([pt], step * t / 2, origin) for pt in cps]
+    P = np.concatenate([x[0] for x in rs])
+    D = np.concatenate([x[1].astype(np.int64) % 6 for x in rs])
+    V = np.concatenate([x[2] for x in rs])
     fit, cov = skin_fit(V, log, pts=P)
     sk = SO.Skin()
     chs = S.skin_channels(sk, "f16", r)
     pts = P.astype(np.float64) + origin
-    f = D.astype(np.int64) % 6
+    f = D
     st.bake_tiles(chs["skin_epi"], pts, f, fit[:, [0, 1, 4]])
     st.bake_tiles(chs["skin_derm"], pts, f, fit[:, [2, 3, 5]])
-    from dataclasses import replace as _rp
-
-    _p2, _d2, NV = raster([_rp(turned["colour"][0], texture=turned["normal"][0].texture)], step * t / 2, origin)
-    nose = pts[np.argmin(pts[:, 1])] if face else None
+    NV = np.concatenate([raster([_rp(pt, texture=src.texture)], step * t / 2, origin)[2]
+                         for pt, src in zip(cps, nrm_src)])
+    head = _head_mask(pts, lo, hi)
+    nose = None
+    if face:
+        cand = np.nonzero(head)[0] if head.any() else np.arange(len(pts))
+        nose = pts[cand[np.argmin(pts[cand, 1])]]
     rough = roughness_values(pts, fit, cov, nose, NV, face=face)
     st.bake_tiles(B.TileChannel("roughmetal", "bc5", r, "linear", (ROUGH_BASE * 255, 0.0, 0.0)), pts, f,
                   np.c_[rough * 255.0, np.zeros(len(rough))])
-    keep = (cov >= 0.12) & (_hood(pts, cov, 1.5e-3) >= HAIR_HOOD)
-    cp = turned["colour"][0]
-    tv = np.asarray(cp.points)[np.asarray(cp.tris)]
+    if recipe:
+        from . import recipe_maps as RM
+
+        vals = import_recipe_values(pts, fit, lo, hi, face, age)
+        for name in ("pores", "relief"):
+            ch = RM.channel(name, RM.TILE_R["body"][name])
+            st.bake_tiles(ch, pts, f, ch.stored(vals[name]))
+        info["recipe"] = {"pores_median_cm2": float(np.median(vals["pores"][:, 0])),
+                          "relief_median_mm": float(np.median(vals["relief"][:, 0]))}
+    keep_h = (cov >= 0.12) & (_hood(pts, cov, 1.5e-3) >= HAIR_HOOD)
+    tv = np.asarray(whole.points)[np.asarray(whole.tris)]
     area = 0.5 * np.linalg.norm(np.cross(tv[:, 1] - tv[:, 0], tv[:, 2] - tv[:, 0]), axis=1).sum()
-    st.hair_cov = (pts[keep], cov[keep], float(area / len(cov)))
-    info.update(hair_share=float(keep.mean()), thin_share=float((fit[:, 4] < 0.03).mean()),
-                melanin_median=float(np.median(fit[:, 0])), blood_median=float(np.median(fit[:, 2])))
+    st.hair_cov = (pts[keep_h], cov[keep_h], float(area / len(cov)))
+    info.update(hair_share=float(keep_h.mean()), thin_share=float((fit[:, 4] < 0.03).mean()),
+                melanin_median=float(np.median(fit[:, 0])), blood_median=float(np.median(fit[:, 2])),
+                normal_map=bool(normal_map))
     info.update(face=bool(face), eye_c=None if nose is None else [float(v) for v in nose + np.array([0.0, 0.025, 0.035])])
     st.scan_info = info
-    st.scan_mesh = (np.asarray(cp.points), np.asarray(cp.tris))  # the smoothed surface the store was baked from
+    st.scan_mesh = (np.asarray(whole.points), np.asarray(whole.tris))  # the smoothed surface the store was baked from
     return st
+
+
+def pick_parts(names: list[str], parts) -> list[int]:
+    """Indices of the parts ``import_scan`` keeps (see its ``parts``)."""
+    if parts == "first":
+        return [0]
+    if parts == "all":
+        return list(range(len(names)))
+    want = [str(w).lower() for w in parts]
+    keep = [i for i, n in enumerate(names) if any(w in n.lower() for w in want)]
+    if not keep:
+        raise ValueError(f"no part name contains any of {list(parts)}: parts are {names}")
+    return keep
+
+
+def _merged(parts):
+    """The parts as one mesh (points, triangles, UVs; the first part's texture): the surface the store is built from."""
+    import numpy as np
+
+    if len(parts) == 1:
+        return parts[0]
+    off = np.cumsum([0] + [len(pt.points) for pt in parts[:-1]])
+    return replace(parts[0], points=np.concatenate([pt.points for pt in parts]),
+                   tris=np.concatenate([np.asarray(pt.tris) + o for pt, o in zip(parts, off)]),
+                   uv=np.concatenate([pt.uv for pt in parts]), normals=None, tangents=None, name="merged")
+
+
+BODY_MIN_M = 1.0  # a scan this tall is a whole body: its head is the top HEAD_SHARE of its height
+HEAD_SHARE = 0.13  # head height over body height (about 1 / 7.5 in adults)
+TRUNK_SHARE = (0.62, 0.87)  # chest and upper back, as shares of body height from the floor
+
+
+def _head_mask(pts, lo, hi):
+    """Samples on the head: all of them for a head scan, the top HEAD_SHARE of a whole body."""
+    import numpy as np
+
+    h = hi[2] - lo[2]
+    if h < BODY_MIN_M:
+        return np.ones(len(pts), bool)
+    return pts[:, 2] > hi[2] - HEAD_SHARE * h
+
+
+def import_recipe_values(pts, fit, lo, hi, face: bool, age: float = 25.0) -> dict:
+    """Our detail recipe for imported skin, by region (no skeleton or region map: heights on a whole body, the
+    skin fit's thin epidermis for lips): follicle density and size (Otberg et al. 2004, ``recipe_maps.FOLLICLES``)
+    and the microrelief depth and cell (``recipe_maps.RELIEF_LOOK``) as grown skin gets them. Returns
+    {"pores": (n, 2), "relief": (n, 2)} in the recipe channels' units (per cm^2, mm)."""
+    import numpy as np
+    from . import recipe_maps as RM
+
+    n = len(pts)
+    old = float(np.clip((age - 30.0) / 50.0, 0.0, 1.0))
+    h = hi[2] - lo[2]
+    z = (pts[:, 2] - lo[2]) / max(h, 1e-9)
+    head = _head_mask(pts, lo, hi) if (face or h >= BODY_MIN_M) else np.zeros(n, bool)
+    trunk = (z > TRUNK_SHARE[0]) & (z <= TRUNK_SHARE[1]) & (h >= BODY_MIN_M)
+    lips = fit[:, 4] < 0.03
+    dens = np.full(n, RM.FOLLICLES["default"][0])
+    size = np.full(n, RM.FOLLICLES["default"][1])
+    dens[trunk], size[trunk] = RM.FOLLICLES["upper_trunk"]
+    dens[head], size[head] = RM.FOLLICLES["face"]
+    dens[lips] = 0.0
+    size = size * (1.0 + RM.RELIEF_LOOK["pore_size.old"] * old)
+    g = RM.RELIEF_LOOK
+    rdep = np.full(n, g["depth"] + g["depth.old"] * old)
+    rcell = np.full(n, g["cell"])
+    rdep[head] = g["depth.face"] + g["depth.face_old"] * old
+    rcell[head] = g["cell.face"]
+    rdep[lips] = g["depth.lips"]
+    rcell[lips] = g["cell.lips"]
+    rcell = rcell * (1.0 + g["cell.old"] * old)
+    return {"pores": np.stack([np.clip(dens, 0.0, 600.0), np.clip(size, 0.05, 0.25)], 1),
+            "relief": np.stack([np.clip(rdep, 0.0, 0.1), np.clip(rcell, 0.2, 1.0)], 1)}
 
 
 HAIR_FILE = "hair_cov.npz"

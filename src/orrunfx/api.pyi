@@ -1872,14 +1872,16 @@ def field_export(node: str, path: str, faces: int = 5000, size: int = 2048, form
     [group: edit; reads only]
     """
 
-def field_import_scan(path: str, name: str = '', scale: float = 1.0, cell: float = 0.2, face: bool = True, flip_v: str = 'auto') -> dict:
+def field_import_scan(path: str, name: str = '', scale: float = 1.0, cell: float = 0.2, face: bool = True, flip_v: str = 'auto', parts: str = 'first', normal_map: bool = True, recipe: bool = False) -> dict:
     """
     Bring a scan in as a Scan Skin Import node and show it: an .obj (with its .mtl and colour map) or a
     .gltf/.glb. Its colour map is fitted to the layered skin model now (minutes for an 8k head, then cached):
     melanin, blood, epidermis thickness, hair cover and roughness become maps on the field, so the skin can be
     tanned, flushed or aged with ``field_skin_adjust`` and still renders as skin. ``scale`` turns the file's units
     into metres; ``cell`` is the brick cell in mm (0.2 keeps pores); ``face``: a head (T-zone gloss); ``flip_v``:
-    "auto" (decided from the UV seams), "off" or "on". One undo step.
+    "auto" (decided from the UV seams), "off" or "on"; ``parts``: "first", "all" or comma-separated name pieces
+    (a character's "skin" parts, without eyes and teeth); ``normal_map`` False ignores the file's normal map;
+    ``recipe`` True adds our own pores and skin furrows by region. One undo step.
 
     [group: edit; changes the scene (undoable)]
     """
