@@ -2035,6 +2035,39 @@ def sculpt_extract(node: str, mode: str = 'extract', face_set: int = 0, thicknes
     """
 
 
+# --- curves ----------------------------------------------------------------------------------------------
+
+def curve_new(name: str = 'curve', points: list | None = None, profile: str = 'circle', radius: float = 0.01) -> dict:
+    """
+    Add a Field Spline (shown in the viewport) through ``points`` ([[x, y, z], ...], at least two; auto
+    handles), swept with a ``profile`` (circle, rect, custom) of ``radius``. One undo step.
+
+    [group: curves; changes the scene (undoable)]
+    """
+
+def curve_edit(node: str, op: str, indices: list | None = None, co: list | None = None, left: list | None = None, right: list | None = None, handle: str = '', end: int = -1, target: str = '', offset: float = 0.0, samples: list | None = None, tolerance: float = 0.005, radius: float | None = None, tilt: float | None = None, at: int | None = None, kind: str = '') -> dict:
+    """
+    One Curve mode edit of a Field Spline (one undo step). ``op``:
+    add (Pen click: a point at ``co``, before index ``at`` or at the end), extrude (a new point at ``co`` after
+    ``end`` -1 or before ``end`` 0), move (point ``indices[0]`` to ``co``, or its ``left`` / ``right``
+    handle), subdivide (split the segments between the selected ``indices``, shape kept), delete, cyclic
+    (toggle closed), handle (set ``handle`` auto, vector, aligned or free on ``indices``), reverse (switch
+    direction), snap (put ``indices``, or all, on ``target``'s surface, ``offset`` above it), draw (replace the
+    points with a freehand stroke ``samples`` fitted within ``tolerance`` m), set (``radius`` and/or ``tilt``
+    on ``indices``), type (``kind`` bezier or poly).
+
+    [group: curves; changes the scene (undoable)]
+    """
+
+def curve_points(node: str) -> dict:
+    """
+    A Field Spline's control points (co, left and right handles, handle type, radius, tilt), its type,
+    whether it is closed, and its length in metres.
+
+    [group: curves; reads only]
+    """
+
+
 # --- rig -------------------------------------------------------------------------------------------------
 
 def rig_add(node: str) -> dict:

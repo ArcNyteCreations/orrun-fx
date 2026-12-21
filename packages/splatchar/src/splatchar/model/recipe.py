@@ -68,6 +68,7 @@ SHAPES = {
     "halfspace",
     "edge",
     "polyline",
+    "sweep",
     "lattice",
     "external",
 }
@@ -671,6 +672,14 @@ class Recipe:
         self._cache[ck] = g
         return g
 
+    def _sweep(self, nid: str, n: dict):
+        from .sweep import Sweep
+
+        key = ("sweep", nid, json.dumps(n, sort_keys=True))
+        if key not in self._cache:
+            self._cache[key] = Sweep(n)
+        return self._cache[key]
+
     def _shape(self, nid: str, n: dict, q: np.ndarray) -> np.ndarray:
         k = n["kind"]
         if k == "box":
@@ -692,6 +701,8 @@ class Recipe:
             return self._edge_field(n, q)
         if k == "polyline":
             return sdf.polyline(q, n["points"], float(n["radius"]), bool(n.get("closed", False)))
+        if k == "sweep":
+            return self._sweep(nid, n).distance(q)
         if k == "lattice":
             return sdf.lattice(q, n.get("pattern", "gyroid"), float(n["cell"]), float(n["thickness"]))
         if k == "profile":
@@ -1044,7 +1055,7 @@ def check_node(node_id: str, n: dict, existing: dict) -> None:
         "displace": ["child", "amplitude", "scale"], "halfspace": ["normal"], "edge": ["faces", "radius"],
         "polyline": ["points", "radius"], "lattice": ["cell", "thickness"], "scatter": ["child", "instances"],
         "damage": ["child"], "band": ["child", "band"], "morph": ["children"], "skin": ["child", "skin"],
-        "deform": ["child", "op"],
+        "deform": ["child", "op"], "sweep": ["points"],
     }[kind]  # fmt: skip
     missing = [r for r in req if r not in n]
     if missing:
@@ -1142,6 +1153,10 @@ def _check_params(node_id: str, n: dict) -> None:
         from . import deform as DF
 
         DF.check(n)
+    if kind == "sweep":
+        from . import sweep as SW
+
+        SW.check(n)
     if kind == "polyline":
         pts = n["points"]
         if not (
@@ -1312,6 +1327,11 @@ def _local_corners(n: dict) -> np.ndarray:
         return np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
     elif k in ("halfspace", "lattice"):  # unbounded: only meaningful under an intersect (or as a cutter)
         h = np.full(3, 1.0e3)
+    elif k == "sweep":
+        from .sweep import Sweep
+
+        lo, hi = Sweep(n).bounds()
+        return np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
     elif k == "polyline":
         v, r = np.asarray(n["points"], np.float64), float(n["radius"])
         lo, hi = v.min(0) - r, v.max(0) + r

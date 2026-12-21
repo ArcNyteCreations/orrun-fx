@@ -37,6 +37,7 @@ from ..cloth.commands import PATTERN_COMMANDS, PatternCommands
 from ..fields.commands import FIELD_COMMANDS, FIELD_READS, FieldCommands, FieldGestureCommands
 from ..fields.edit_commands import EDIT_COMMANDS, EDIT_READS, FieldEditCommands
 from ..sculpt.commands import SCULPT_COMMANDS, SCULPT_READS, SculptCommands
+from ..fields.curve_commands import CURVE_COMMANDS, CURVE_READS, CurveCommands
 from ..unified.commands import BRICK_COMMANDS, BRICK_READS, BrickCommands
 from ..paint.commands import PAINT_COMMANDS, PAINT_READS, PaintCommands
 from ..scene.compose_commands import COMPOSE_COMMANDS, COMPOSE_READS, ComposeCommands
@@ -454,7 +455,7 @@ def hardware_piece(hw, name: str, position=None):
 
 
 class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
-             FieldEditCommands, SculptCommands, RigCommands,
+             FieldEditCommands, SculptCommands, CurveCommands, RigCommands,
              CharacterCommands, VisionCommands, MapCommands, RenderCommands, LightingCommands,
              HealthCommands, NetworkEditCommands, ScriptCommands):
     """Holds one scene and, once built, its running simulation.
@@ -3284,6 +3285,8 @@ for _name in EDIT_COMMANDS:  # Edit mode: each op or repair is one undo step; pi
     setattr(Engine, _name, _guarded(mutates=_name not in EDIT_READS)(getattr(Engine, _name)))
 for _name in SCULPT_COMMANDS:  # Sculpt mode: each stroke or layer change is one undo step
     setattr(Engine, _name, _guarded(mutates=_name not in SCULPT_READS)(getattr(Engine, _name)))
+for _name in CURVE_COMMANDS:  # Curve mode: each point edit is one undo step
+    setattr(Engine, _name, _guarded(mutates=_name not in CURVE_READS)(getattr(Engine, _name)))
 for _name in BRICK_COMMANDS:  # brick objects: each bake, edit or stroke is one undo step
     setattr(Engine, _name, _guarded(mutates=_name not in BRICK_READS)(getattr(Engine, _name)))
 for _name in PAINT_COMMANDS:  # paint on bricks: each layer, mask or stroke is one undo step; the list only reads
@@ -3317,7 +3320,7 @@ COMMANDS = [
     *PATTERN_COMMANDS, *HAIR_COMMANDS, *NETWORK_EDIT_COMMANDS,
     "list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",
     "add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
-    *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *RIG_COMMANDS, *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,
+    *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *CURVE_COMMANDS, *RIG_COMMANDS, *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
     *VISION_COMMANDS, *MAP_COMMANDS, *RENDER_COMMANDS, *LIGHTING_COMMANDS, *HEALTH_COMMANDS, *SCRIPT_COMMANDS,
 ]  # fmt: skip

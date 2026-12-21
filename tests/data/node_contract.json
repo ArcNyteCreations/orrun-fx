@@ -355,6 +355,18 @@
    "radius": 0.005
   }
  },
+ "field_curve_deform@1": {
+  "inputs": [
+   "field",
+   "curve"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "axis": "x"
+  }
+ },
  "field_cylinder@1": {
   "inputs": [],
   "outputs": [
@@ -820,6 +832,27 @@
     0.0,
     0.0
    ]
+  }
+ },
+ "field_spline@1": {
+  "inputs": [],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "caps": "round",
+   "cyclic": false,
+   "height": 0.01,
+   "points": "[{\"co\":[-0.15,0.0,0.0],\"left\":[-0.19999999999999998,0.0,-0.02666666666666667],\"right\":[-0.1,0.0,0.02666666666666667],\"handle\":\"auto\",\"radius\":1.0,\"tilt\":0.0},{\"co\":[0.0,0.0,0.08],\"left\":[-0.056666666666666664,0.0,0.08],\"right\":[0.056666666666666664,0.0,0.08],\"handle\":\"auto\",\"radius\":1.0,\"tilt\":0.0},{\"co\":[0.15,0.0,0.0],\"left\":[0.1,0.0,0.02666666666666667],\"right\":[0.19999999999999998,0.0,-0.02666666666666667],\"handle\":\"auto\",\"radius\":1.0,\"tilt\":0.0}]",
+   "profile": "circle",
+   "radius": 0.01,
+   "resolution": 12,
+   "round": 0.0,
+   "shape": "",
+   "taper": 1.0,
+   "twist": 0.0,
+   "type": "bezier",
+   "width": 0.02
   }
  },
  "field_texture_displace@1": {
