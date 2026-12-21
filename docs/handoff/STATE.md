@@ -8,7 +8,7 @@ Plan for this refresh: [../plans/handoff-move.md](../plans/handoff-move.md). Sta
 
 Rule (owner 2026-12-21): any work done in this project also updates this file and the bundle. Add or edit your
 thread's row in section 2, put long detail in `memory/<name>.md`, and ask the handoff thread to regenerate the bundle
-(`python scripts/handoff_bundle.py`).
+(`python scripts/handoff_bundle.py`; it writes the small index ORRUN_FX_HANDOFF.md and the full archive ORRUN_FX_HANDOFF_FULL.md).
 
 ## 1. Receiving project (the move)
 
@@ -115,4 +115,4 @@ picked). Note: pipeline-readiness-review.
 - The owner's shared project folder `orrun-fx/` (not in the repo): judge rounds `judges/<date>/`, reference photos
   `characters/reference-photos.md`, research docs (materials, rigging, sims seamless, cloth-field, terrain, modeling).
   The receiving project should ask the owner to copy it over; paths cited as `orrun-fx/...` live there.
-- Bundle: `ORRUN_FX_HANDOFF.md` in the project files = START_HERE + STATE + ARCHIVE + memory/*, built by `scripts/handoff_bundle.py`.
+- Bundle: `ORRUN_FX_HANDOFF.md` in the project files is a ~12 KB index (read first); `ORRUN_FX_HANDOFF_FULL.md` = START_HERE + STATE + ARCHIVE + memory/* in one file (archive). Both built by `scripts/handoff_bundle.py` from `docs/handoff/BUNDLE_INDEX.md` and the files above.
