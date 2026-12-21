@@ -52,8 +52,9 @@ column (`ground_cell`), so what stands under a roof stays dry and clear of snow,
 
 ## How far to trust it
 Checked in `tests/weather` (the gates are in [plans/sims-weather.md](plans/sims-weather.md)): water is conserved, cloud base
-sits where the sky's moisture puts it, and drops carry the asked rate. Against the published rising-bubble tests
-(Bryan and Fritsch 2002), the updraught is 10 % slow at 104 m voxels and the warm cap's peak 15 % cool: peaks a few voxels
+sits where the sky's moisture puts it, drops carry the asked rate, and clouds are as bright in Lit as in final renders within
+10 % (a thin, front-lit cloud comes out up to a quarter bright in Lit). Against the published rising-bubble tests (Bryan and
+Fritsch 2002; run with `python -m orrunfx.weather.benchmark`), the updraught is 10 % slow at 104 m voxels and the warm cap's peak 15 % cool: peaks a few voxels
 wide are softened. There is no ice or hail apart from snow, no lightning, no Coriolis force and no sunlight heating.
 
 ## Sources

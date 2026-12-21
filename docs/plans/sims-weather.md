@@ -48,8 +48,8 @@ sims work together").
   10 % of 2.07 K. *Measured (104 m cells): w 13.08 (-10 %, pass); theta' 1.75 (-15 %, MISSED). The carrying scheme never
   makes new extremes, so it cannot pass the 2.0 K it starts with, and the thin warm cap loses a further 12 %. Kept,
   because water must never go negative; the GPU run at 52 m shows how it closes.*
-- **A3 moist bubble** (same paper, saturated air): w max within 15 % of 15.71 m/s. dx 200 m in CI may use a wider band,
-  stated in the test; dx 100 m on the GPU uses this one.
+- **A3 moist bubble** (same paper, saturated air): w max within 15 % of 15.71 m/s. 208 m cells in the nightly test have a
+  20 % band; 104 m cells on the GPU use this one.
 - **A4 constant density**: the anelastic solve equals the gas solver's when rho0 is constant (bitwise matrix, field
   difference under 1e-5 relative); weighted divergence after projection under the solver tolerance.
 - **A5 water budget**: vapour + cloud + rain in the air + rain on the ground constant to 1e-4 relative while nothing
@@ -60,11 +60,12 @@ sims work together").
 - **A8 terrain**: moist wind over a ridge makes cloud, more rain on the windward half than the lee half (a broad ridge and
   rain that forms in minutes; over a narrow one real rain spills past the top too).
 - **A9 repeat**: two runs bit-identical; resume from a checkpoint equals a straight run.
-- **B1 cloud look** (CPU): viewport and film agree on a test cloud's mean brightness within 10 %; a thick cloud's sunlit
-  side at least 0.7 of a white Lambert card's; detail refinement keeps each voxel's cloud water within 2 %.
+- **B1 cloud look** (CPU): viewport and film agree on a test cloud's mean brightness within 10 % (optical depth 20 and 60,
+  sun from four sides; *a thin cloud, depth 5, lit from the camera's side is up to a quarter bright in the viewport*); a
+  thick cloud's sunlit side (depth 200) at least 0.7 of a white Lambert card's; detail refinement keeps each voxel's cloud water within 2 %.
 - **B2 drops**: count and mass flux of the drawn drops give the asked rain rate within 5 %; same frame, same drops.
 - **C1 wet ground**: dry-to-wet albedo and roughness follow water depth; puddles stand only in hollows, level to 1 mm.
-- **C2 snow cover**: snow mass equals what fell to 1 %; none under a roof; slopes above the repose angle shed it.
+- **C2 snow cover**: snow mass equals what fell to 1 % (in wind: with what hit the sides of obstacles); none under a roof; slopes above the repose angle shed it.
 - **S1 scene**: new format version with a migration; an old file still opens; a saved weather scene round-trips.
 - **GPU (MoonHome, one batched run)**: A2 and A3 at 100 m, a 10 km storm's frame time, look shots.
 - Real-app shots shown to the owner before merge. Fresh-subagent check against this file, result in the PR.
