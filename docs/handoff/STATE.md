@@ -14,8 +14,8 @@ thread's row in section 2, put long detail in `memory/<name>.md`, and ask the ha
 
 The owner moves this work back to a friend's Claude project. Owner answers (2026-12-21): same repo
 (`ArcNyteCreations/orrun-fx`), and the friend gets access to BOTH GPU runners (Obelisk RTX 4090, MoonHome RTX 4080)
-and "all the other stuff"; they live next to each other. Still open: whether RunPod credit and repo Actions secrets
-carry over (ask the owner; RunPod stays deliberate-only). Private items stay out of this handoff: licensed character
+and "all the other stuff"; they live next to each other. RunPod credit and repo Actions secrets carry over too
+(coordinator, from the owner's "all the other stuff"); RunPod stays deliberate-only. Private items stay out of this handoff: licensed character
 asset files (use is on the owner's PCs only, never repo/CI/RunPod/project files), the friend's scan, tokens.
 
 ## 2. Work register: merged, open, unfinished (the heart of this file)
@@ -78,7 +78,7 @@ Dropped: 375 judge harness (closed), 549 (closed unmerged). Issue 591: node-edit
 | Cloth as field models (option B: sheet sim + rest-fabric brick store via shell map) | HOLD, owner 2026-12-21 15:35 | not needed for launch; 3-4 d; 0.5 d swatch spike first if revived. Note: cloth-as-field |
 | Modeling follow-ups (after PR 592) | LATER | distance-health gate on sculpt brushes/trims; side-by-side vs an outside SDF modeler; NURBS, radial symmetry, cross-object Project brush; Rust port of deforms/curves/welds; viewport draws fields as dots (cause unfound). Note: modeling-build |
 | BVH Y-axis bug | OPEN, unfixed | `rig/bvh.py` `_axis_rotation` (in splatchar) Y matrix transposed, so mocap Y turns are mirrored; needs its own small fix plus a known-BVH check. Note: rigging-foundation |
-| Snow temperature | no owner note found | the related shipped item is the Heat Map view of sim temperature (PR 593); snow melt/freeze coupling to temperature is not planned in any note: ask the owner what was meant |
+| Snow temperature | LATER (sims) | PR 593 (Heat Map) found the MPM snow/sand solver has no temperature field, so snow and ice cannot melt yet; add one in a later sims phase (probably "sims work together"). Note: sims-snow |
 | Voice conversion | LATER (owner 2026-12-21 05:55) | one voice from any actor via local RVC / Seed-VC / OpenVoice; re-research the best model when that stage comes; in ROADMAP_FULL 2.22 |
 | Unified neural field | ROADMAP (not now) | owner 2026-12-21 04:20; ROADMAP_FULL 2.22 |
 | Asset browser | planned | ROADMAP_FULL 2.21, plan `docs/plans/asset-browser.md` |
