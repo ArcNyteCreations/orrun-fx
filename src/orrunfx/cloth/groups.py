@@ -269,6 +269,9 @@ def plan(scene, requested: str | None = None, preview: bool = False, available=N
                 if pin2 != pin:
                     notes.append(f"{item2} wants {TIER.get(pin2, pin2)} but touches {item}, pinned to {TIER[pin]}: "
                                  f"the group runs on {TIER[pin]}")
+            if pin not in TIER:
+                notes.append(f"{item}: unknown solver {pin!r}; use vbd, zozo or nedo")
+                pin = "vbd"
             g.pinned, g.backend, g.reason = pin, pin, f"{item} is pinned to {TIER[pin]}"
         elif asked != "auto":
             g.pinned, g.backend, g.reason = asked, asked, f"the scene is set to {TIER.get(asked, asked)}"
@@ -291,7 +294,8 @@ def plan(scene, requested: str | None = None, preview: bool = False, available=N
             notes.append(f"{g.name}: Hero is one-way, so rigid parts and fields will not be pushed back; "
                          f"Fast does that")
     out = ClothPlan(groups, notes=notes)
-    ranked = sorted(groups, key=lambda g: -g.weight)  # heavier solved first
+    rank = {b: i for i, b in enumerate(out.backends)}  # the solve order: a hand-over reads the finished solver
+    ranked = sorted(groups, key=lambda g: (rank[g.backend], -g.weight))
     for i, a in enumerate(ranked):
         for b in ranked[i + 1:]:
             if a.backend != b.backend and a.lo is not None and b.lo is not None and _overlap(

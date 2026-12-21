@@ -2975,6 +2975,836 @@ def publish_character(name: str, path: str = '') -> dict[str, Any]:
     [group: char_body; changes the scene (undoable)]
     """
 
+def char_create_stub_character(out_dir: str, name: str = 'StubArm', note: str = '') -> dict:
+    """
+    Publish the stub arm character (skinned tube, two muscles, fat, splats) as a new package version.
+
+    [group: char_body; reads only]
+    """
+
+def char_validate(path: str) -> dict:
+    """
+    Check a package against the format spec; returns structured errors and warnings.
+
+    [group: char_body; reads only]
+    """
+
+def char_package_info(path: str) -> dict:
+    """
+    Summarise a package: format, version, joint, muscle and splat counts, bounds.
+
+    [group: char_body; reads only]
+    """
+
+def char_create_anatomy_character(out_dir: str, kind: str = 'arm', name: str = '', note: str = '', fit: bool = False, check: bool = True, detail: str = 'full') -> dict:
+    """
+    Publish an anatomy character: "arm" (human chest and left arm, 14 muscles), "four_arms" (a creature)
+    or "full_body" (every Z-Anatomy bone, muscle and organ on Meta MHR's skeleton). With fit, muscles and
+    fat are sized to MHR's body shape first (a few minutes for the full body); check runs the anatomy
+    validator (about two minutes for the full body). For the full body, detail="background" gives
+    the reduced body for background characters (about half the field rows, skin within about 1 mm).
+
+    [group: char_body; reads only]
+    """
+
+def char_check_anatomy(path: str) -> dict:
+    """
+    Run the anatomy rules on a package: actuation, attachments, overlaps, skin, limits, human ranges.
+
+    [group: char_body; reads only]
+    """
+
+def char_joint_ranges() -> dict:
+    """
+    Human range of motion and segment proportions the validator uses.
+
+    [group: char_body; reads only]
+    """
+
+def char_muscle_report(path: str, pose: str = '', activations: str = '') -> dict:
+    """
+    Muscle lengths, belly shortening, bulge and skin offset at a pose ({joint: {dof: degrees}}) with activations.
+
+    [group: char_body; reads only]
+    """
+
+def char_moment_arms(path: str, joint: str, dof: str, angle: float = 0.0) -> dict:
+    """
+    Each muscle's moment arm (mm) about one joint degree of freedom; positive turns it the positive way.
+
+    [group: char_body; reads only]
+    """
+
+def char_add_muscle(path: str, name: str, origin_joint: str, insertion_joint: str, origin_offset: str, insertion_offset: str, peak_radius: float = 0.012, profile: str = 'fusiform', tendon_fraction: float = 0.2, blend_radius: float = 0.01, via: str = '', note: str = '') -> dict:
+    """
+    Add a muscle (offsets in metres in each joint's bind frame, via as [[joint, [x, y, z]], ...]),
+    publish a new version and return the anatomy issues.
+
+    [group: char_body; reads only]
+    """
+
+def char_set_muscle(path: str, name: str, radius_scale: float = 1.0, tendon_fraction: float = -1.0, blend_radius: float = -1.0, note: str = '') -> dict:
+    """
+    Scale a muscle's thickness (keeps its shape) or change its tendon share or blend radius
+    (negative = unchanged); publishes a new version.
+
+    [group: char_body; reads only]
+    """
+
+def char_remove_muscle(path: str, name: str, note: str = '') -> dict:
+    """
+    Remove a muscle and publish a new (breaking) version.
+
+    [group: char_body; reads only]
+    """
+
+def char_set_joint_limits(path: str, joint: str, dof: str, min_deg: float, max_deg: float, note: str = '') -> dict:
+    """
+    Set a joint degree of freedom's limits (degrees from the rest pose); publishes a new version.
+
+    [group: char_body; reads only]
+    """
+
+def char_render_anatomy(path: str, out_png: str, poses: str = '', view: str = 'front', size: int = 384) -> dict:
+    """
+    Render bones and muscles (left) and the skin (right, red where muscles push it out) for each pose:
+    [{"angles": {joint: {dof: deg}}, "activations": {muscle: 0..1}}, ...].
+
+    [group: char_body; reads only]
+    """
+
+def char_body_report(path: str) -> dict:
+    """
+    The field body at rest: parts, organ list, fat range, surface area and enclosed volume.
+
+    [group: char_body; reads only]
+    """
+
+def char_export_body_surface(path: str, out_obj: str, voxel: float = 0.006, inner: bool = False) -> dict:
+    """
+    Write the field body's skin (or, with inner, the bones, organs and muscles) as an OBJ mesh.
+
+    [group: char_body; reads only]
+    """
+
+def char_fit_body_shape(path: str, target: str, iterations: int = 20, note: str = '') -> dict:
+    """
+    Size muscles and fat so the field body matches a target surface (an OBJ mesh or another
+    package's body mesh, already in this character's frame and pose); publishes a new version.
+
+    [group: char_body; reads only]
+    """
+
+def char_add_organ(path: str, name: str, joint: str, points: str, radii: str, kind: str = 'other', density: float = 1050.0, softness: float = 0.5, note: str = '') -> dict:
+    """
+    Add an organ: a chain of spheres along points (metres, in the joint's bind frame) with radii;
+    publishes a new version.
+
+    [group: char_body; reads only]
+    """
+
+def char_render_body(path: str, out_png: str, poses: str = '', view: str = 'front', size: int = 384) -> dict:
+    """
+    Render the field body for each pose: inside (bones, organs, muscles) left, skin right.
+
+    [group: char_body; reads only]
+    """
+
+def char_create_mhr_character(out_dir: str, name: str = 'MHRBody', lod: int = 1, splats: int = 200000, binding: str = 'sheet', assets: str = '', note: str = '') -> dict:
+    """
+    Publish Meta's MHR body (A-pose, metres, Z up) with skin surfels as a new package version.
+
+    ``binding``: "sheet" (field-riding: surfels on skin-sheet particles, format v0.2) or "triangle"
+    (surfels on the body mesh triangles). Needs the MHR assets (rig.npz, lod<N>.npz):
+    ``pip install mhr && mhr-download-assets --lod 1``, then pass their folder as ``assets`` or set
+    MHR_ASSETS.
+
+    [group: char_body; reads only]
+    """
+
+def char_run_frame_benchmark(out_dir: str, sizes: str = 'background,hero', frames: int = 24, muscle_scale: float = 1.0, assets: str = '', render: str = 'auto', field: str = 'zanatomy') -> dict:
+    """
+    Frame time per stage (field, skin sim, splat posing, 1080p render) and GPU memory on the MHR body.
+
+    ``sizes``: comma-separated names from background (20k particles, 100k surfels) and hero
+    (200k particles, 1.5M surfels). ``field``: zanatomy (the full Z-Anatomy body, ~11k rows) or
+    proxy (~1k round-cone muscles around the MHR bones).
+
+    [group: char_body; reads only]
+    """
+
+def char_run_stretch_spike(out_dir: str, splats: int = 200000, lod: int = 1, assets: str = '', render: str = 'auto') -> dict:
+    """
+    Phase 1 gate: surfels on the MHR body under 1.5x skin stretch; reports holes and smearing.
+
+    ``render``: "auto" renders with gsplat when CUDA is available, "yes" requires it, "no" skips it.
+
+    [group: char_body; reads only]
+    """
+
+def char_flesh_settings() -> dict:
+    """
+    Default settings of the fat and skin simulation (springs in hertz, lengths in metres).
+
+    [group: char_body; reads only]
+    """
+
+def char_run_flesh_gate(settings: dict | None = None, flex_deg: float = 110.0, swing_deg: float = 35.0, move_s: float = 0.35, hold_s: float = 2.0, device: str = '', cache_path: str = '', sheet_spacing: float = 0.0) -> dict:
+    """
+    Run the phase 3 gate on the stub arm (skin slides over a flexing biceps, jiggle settles).
+
+    ``settings`` overrides FleshSettings fields, for tuning. ``cache_path`` also writes the
+    run as a USD point cache (mesh runs only). ``sheet_spacing`` > 0 runs on a meshless skin sheet
+    seeded at that spacing in metres. Needs the gpu extra (warp-lang; runs on CPU too).
+
+    [group: char_body; reads only]
+    """
+
+def char_list_commands() -> dict:
+    """
+    List every command with its parameters.
+
+    [group: char_body; reads only]
+    """
+
+def char_create_sliders(identity: str = '', assets: str = '', lod: int = 0) -> dict:
+    """
+    Every body and face slider (id, label, panel, min, max, default, value, cm) for some identity
+    coefficients (empty = the average body), plus the shape space they live in.
+
+    [group: char_body; reads only]
+    """
+
+def char_create_set_sliders(values: str, identity: str = '', assets: str = '', lod: int = 0) -> dict:
+    """
+    Move sliders ({id: sigmas}) and keep the rest still. Returns the new identity coefficients,
+    every slider's achieved value and the largest miss (sigmas).
+
+    [group: char_body; reads only]
+    """
+
+def char_create_presets(panel: str = '', user_file: str = '') -> dict:
+    """
+    Bundled and user body/face presets (panel "body", "face" or both).
+
+    [group: char_body; reads only]
+    """
+
+def char_create_apply_preset(preset: str, identity: str = '', amount: float = 1.0, user_file: str = '', assets: str = '', lod: int = 0) -> dict:
+    """
+    Apply a preset (amount 0..1 blends from the current body); its sliders move, the rest hold.
+
+    [group: char_body; reads only]
+    """
+
+def char_create_save_preset(user_file: str, preset: str, panel: str, identity: str = '', sliders: str = '', label: str = '', assets: str = '', lod: int = 0) -> dict:
+    """
+    Save a user preset: the given slider values, or the panel's current slider values of ``identity``.
+
+    [group: char_body; reads only]
+    """
+
+def char_create_tiers() -> dict:
+    """
+    Output settings per tier (hero, background, crowd, far): mesh LOD, surfels, binding, sim level.
+
+    [group: char_body; reads only]
+    """
+
+def char_create_new(out_spec: str, name: str, tier: str = 'hero', identity: str = '', preset: str = '', seed: int = -1, spread: float = 1.0, outputs: str = '', assets: str = '', lod: int = 0) -> dict:
+    """
+    Write a new character spec: given coefficients, a random draw (seed >= 0), or the average body,
+    then an optional preset.
+
+    [group: char_body; reads only]
+    """
+
+def char_create_batch(out_dir: str, count: int, seed: int = 0, ranges: str = '', spread: float = 1.0, tier: str = 'background', prefix: str = 'bg', family: str = '', parents: str = '', family_ranges: str = '', assets: str = '', lod: int = 0) -> dict:
+    """
+    Make ``count`` background characters as specs in ``out_dir``: population draws with slider
+    ``ranges`` ({id: [lo, hi]} sigmas), or siblings/founders from a ``family`` folder (family_batch).
+    Member i gets seed seed+i. Returns the names and a summary per member.
+
+    [group: char_body; reads only]
+    """
+
+def char_create_reroll(spec: str, seed: int = -1, assets: str = '') -> dict:
+    """
+    Redraw one batch member with a new seed (or the given one); keeps its name, tier and ranges.
+
+    [group: char_body; reads only]
+    """
+
+def char_create_promote(spec: str, tier: str = 'hero', out_dir: str = '', assets: str = '', note: str = '') -> dict:
+    """
+    Move a character to another tier (hero by default); with ``out_dir`` also publish it there at
+    that tier's settings.
+
+    [group: char_body; reads only]
+    """
+
+def char_create_publish(spec: str, out_dir: str, assets: str = '', note: str = '') -> dict:
+    """
+    Publish a character spec as a new package version at its tier's output settings.
+
+    [group: char_body; reads only]
+    """
+
+def char_family_create(path: str, name: str = 'Family', species: str = 'human', assets: str = '', lod: int = 0) -> dict:
+    """
+    Start an empty family in folder ``path``. species "human" uses MHR topology: the bundled LOD 4 body,
+    or MHR's own LOD with its identity shapes when ``lod`` (and ``assets`` or MHR_ASSETS) is given. Any
+    other species: the path of its ``species.json`` (see docs/characters/family-traits.md).
+
+    [group: char_body; reads only]
+    """
+
+def char_family_species(path: str) -> dict:
+    """
+    The family's species: every trait with its kind, heritability, label, crossover sharpness and range,
+    and the age, sex and health sliders with their ranges.
+
+    [group: char_body; reads only]
+    """
+
+def char_family_add_founder(path: str, member: str, name: str = '', mesh: str = '', traits: dict | None = None, demo_seed: int = -1, height: float = 0.0, modifiers: dict | None = None) -> dict:
+    """
+    Add a hand-made member. ``mesh``: an OBJ of its rest body on the species topology (default the
+    species base; ``demo_seed`` >= 0 makes a random demo face instead). ``traits``: {trait: value} for
+    colours, numbers, choices and seeds, e.g. {"melanin": 0.05, "eye_colour": [35, 6, 22]};
+    "skin_tone" takes a Lab colour as an eyedropper and stores the melanin pair that looks like it.
+    ``modifiers``: how old, which sex and how healthy the body and colours given are, e.g. {"age": 70,
+    "sex": 1, "weight": 0.5}; they are taken off so children inherit the neutral adult.
+
+    [group: char_body; reads only]
+    """
+
+def char_family_add_child(path: str, member: str, parents: str, name: str = '', weights: list | None = None, resemblance: float = 0.5, variation: float = 0.35, seed: int = 0) -> dict:
+    """
+    Add a member born of ``parents`` (list or comma-separated). ``resemblance``: 0 unrelated, 0.5
+    natural, 1 a pure blend. ``weights``: per-parent share. ``variation``: sibling spread; ``seed``
+    picks which sibling.
+
+    [group: char_body; reads only]
+    """
+
+def char_family_set_member(path: str, member: str, resemblance: float = -1.0, variation: float = -1.0, seed: int = -1, weights: list | None = None, name: str = '') -> dict:
+    """
+    Change a child's resemblance, variation, seed, parent weights or name (negative = keep). Returns
+    every relative whose traits changed with it (descendants follow live).
+
+    [group: char_body; reads only]
+    """
+
+def char_family_set_modifiers(path: str, member: str, age: float = -1.0, sex: float = -9.0, weight: float = -9.0, fitness: float = -9.0, frailty: float = -1.0) -> dict:
+    """
+    Age, sex and health sliders for one member, applied on top of what it inherited (never passed on).
+    age 0..100 years, sex -1 female .. +1 male, weight and fitness -1 .. +1, frailty 0 .. 1 (ill health).
+    Omitted sliders keep their value. Returns the member's standing height and colours as they look.
+
+    [group: char_body; reads only]
+    """
+
+def char_family_set_trait(path: str, member: str, trait: str, mode: str = 'override', parent: str = '', value=None, mesh: str = '') -> dict:
+    """
+    Control one trait of one member. mode: "inherit" (default rule), "pin" (copy ``parent``'s trait,
+    e.g. always mum's nose; follows her live), "freeze" (keep today's value), "override" (``value``, or
+    for shape traits the region from ``mesh``). Overriding a founder's trait is how a family trait is
+    edited: the answer lists every relative that changed with it.
+
+    [group: char_body; reads only]
+    """
+
+def char_family_set_signature(path: str, trait: str, source: str = '') -> dict:
+    """
+    Make ``trait`` a family signature: every descendant of ``source`` shares it (empty source clears).
+
+    [group: char_body; reads only]
+    """
+
+def char_family_resolve(path: str, member: str = '') -> dict:
+    """
+    Every member (or one): controls, colour and number values, and where each trait came from
+    (own, inherit + picked parent, pin, signature, freeze, override, mutation) for the UI's badges.
+
+    [group: char_body; reads only]
+    """
+
+def char_family_export_member(path: str, member: str, out_obj: str = '', out_dir: str = '', note: str = '') -> dict:
+    """
+    Write a member's rest body as an OBJ (``out_obj``) and/or publish it as a character package version
+    in ``out_dir`` (body, skeleton refitted to it, skin weights). Humans on MHR's own LOD also report
+    their closest MHR identity weights.
+
+    [group: char_body; reads only]
+    """
+
+def char_family_render(path: str, out_png: str, members: str = '', view: str = 'head', size: int = 256) -> dict:
+    """
+    Contact sheet: one row per member, front and side, in each member's skin tone (view "head" or "body").
+
+    [group: char_body; reads only]
+    """
+
+def char_family_shape_edit(path: str, member: str, region: str, scale: list | None = None, offset: list | None = None) -> dict:
+    """
+    Resize one face or body region of a member (``scale`` [x, y, z] about its centre) and move it
+    (``offset`` [x, y, z] metres; X left, -Y front, Z up). On a founder it reshapes the founder and every
+    relative who inherited that region follows; on anyone else it becomes an override of the region.
+
+    [group: char_body; reads only]
+    """
+
+def char_family_presets() -> dict:
+    """
+    Named face and body presets: label, region edits and sliders each one applies.
+
+    [group: char_body; reads only]
+    """
+
+def char_family_apply_preset(path: str, member: str, preset: str, amount: float = 1.0) -> dict:
+    """
+    Apply a preset to a member (``amount`` scales it; negative applies its opposite).
+
+    [group: char_body; reads only]
+    """
+
+def char_family_batch(path: str, count: int, seed: int = 0, parents: str = '', ranges: dict | None = None, prefix: str = 'bg', variation: float = 0.6) -> dict:
+    """
+    Make ``count`` background characters. With ``parents`` ("a,b"): siblings. Without: unrelated
+    members drawn from the species' variation. ``ranges``: {"height": [1.60, 1.90], "age": [20, 60],
+    "sex": [-1, 1] or "either", "weight": [-0.5, 0.5], ...}. Member i gets seed ``seed + i``, so Reroll is
+    family_set_member with another seed (siblings) or a new batch (founders).
+
+    [group: char_body; reads only]
+    """
+
+def char_family_member_mesh(path: str, member: str) -> dict:
+    """
+    A member's rest mesh: points [[x, y, z], ...] in metres and faces (the same for every member and
+    edit). From Python, ``splatchar.family.edit.member_mesh`` returns numpy arrays and caches families.
+
+    [group: char_body; reads only]
+    """
+
+def char_rig_ik(path: str, goals: str, pose: str = '') -> dict:
+    """
+    Solve the control rig: goals as JSON [{"joint", "target": [x, y, z], "offset"?, "aim"?, "weight"?,
+    "chain"?, "pole"?}] (world metres; "aim" points that joint-local direction at the target; "pole" draws the
+    limb's middle joint toward a point), starting from ``pose`` ({joint: {dof: degrees}}). The pose never breaks an
+    anatomical limit; a target out of reach ends at the closest pose the body allows. Returns the pose (per
+    degree of freedom and as XYZ Euler per joint for scene keys), each goal's error in metres, and reach.
+
+    [group: char_body; reads only]
+    """
+
+def char_rig_reach(path: str, pose: str = '') -> dict:
+    """
+    How close each joint is to what the body can do at ``pose`` ({joint: {dof: degrees}}): margin (1 = rest,
+    0 = at the limit), a colour (grey with room, amber, red at the limit) and the nearest limit in plain words.
+
+    [group: char_body; reads only]
+    """
+
+
+# --- char_look -------------------------------------------------------------------------------------------
+
+def char_render_character(path: str, out_png: str, lighting: str = 'studio', pose: str = '', azimuth: float = 0.0, elevation: float = 10.0, size: int = 512) -> dict:
+    """
+    Render the character's skin splats relit, posed, from one view to a PNG.
+
+    lighting: a preset (flat, studio, sunset, overcast), an .hdr file, or JSON like
+    {"preset": "sunset", "rotate_deg": 90}. pose: JSON {joint: [x, y, z] degrees};
+    field-riding (sheet) skin is posed by the flesh solver, so it slides and sags.
+
+    [group: char_look; reads only]
+    """
+
+def char_render_captures(path: str, out_dir: str, views: int = 8, elevations: str = '[10, -20, 45]', lighting: str = 'flat', light_stage: int = 0, size: int = 256, pose: str = '') -> dict:
+    """
+    Render a capture set of the character (synthetic capture): images, cameras and lighting
+    in a captures.json folder that fit_appearance reads. light_stage > 0 adds that many
+    single-light frames per camera, for fitting roughness, specular and normals. pose:
+    JSON {joint: [x, y, z] degrees} to capture the character posed (recorded per capture).
+
+    [group: char_look; reads only]
+    """
+
+def char_fit_appearance(path: str, captures: str, out_dir: str = '', note: str = '', iterations: int = 4, fit_material: bool = True, fit_normals: bool = True, unknown_lighting: bool = False, albedo_reference: str = '') -> dict:
+    """
+    Fit relightable albedo, roughness, specular and normals onto the skin splats from a
+    captures folder, and publish the result as a new package version.
+
+    unknown_lighting: ignore the lighting in captures.json and estimate it (AI-made
+    views, casual photos). albedo_reference: JSON [r, g, b], the expected mean
+    albedo in linear ACEScg, which fixes brightness and tint when lighting is unknown.
+
+    [group: char_look; reads only]
+    """
+
+def char_make_concept_kit(path: str, out_dir: str, views: int = 4, size: int = 768, albedo_reference: str = '') -> dict:
+    """
+    Write normal, depth and mask maps of the rest body from several views, plus a
+    captures.json template: generate one image per view from a concept with any image
+    model, then run fit_appearance on the folder (lighting is estimated).
+
+    [group: char_look; reads only]
+    """
+
+def char_densify_for_stretch(path: str, poses: str = '', max_factor: int = 9, out_dir: str = '', note: str = '') -> dict:
+    """
+    Add splats where the skin stretches most over the given poses (JSON list of
+    {joint: [x, y, z] degrees}; default: the character's extreme poses), so splats are
+    no bigger at full stretch than at rest. Field-riding (sheet) skin is posed by the flesh
+    solver and split along the direction it stretches. Publishes a new version.
+
+    [group: char_look; reads only]
+    """
+
+def char_relight_check(path: str, out_dir: str, poses: str = '', lightings: str = '', size: int = 256) -> dict:
+    """
+    Phase 4 gate: render the character under three lightings in extreme poses, write a
+    contact sheet, and report holes in the skin and lighting baked into the albedo.
+
+    [group: char_look; reads only]
+    """
+
+def char_paint_new(source: str, out: str, bake: str = 'curvature,ao', edge_width: float = 0.0, spacing: float = 0.0) -> dict:
+    """
+    Start a splat paint project from a character package (.usda), a 3DGS .ply, or a field
+    model recipe (.splatmodel.json: surfels are seeded on it, with exact-field curvature and
+    part masks).
+
+    bake: comma-separated bakes to run now (curvature, ao); edge_width (metres, 0 = automatic)
+    sets how broad an edge the curvature bake sees; spacing (metres, 0 = automatic) is the
+    surfel spacing for recipes.
+
+    [group: char_look; reads only]
+    """
+
+def char_paint_remodel(project: str, spacing: float = 0.0, edge_width: float = 0.0) -> dict:
+    """
+    After the field model recipe changed (model_* commands), re-seed its surfels and carry the
+    paint over: fill layers and generator masks as they are, strokes and paint masks by nearest
+    rest position. New geometry starts unpainted.
+
+    [group: char_look; reads only]
+    """
+
+def char_paint_pose(project: str, pose: str = '', package: str = '', device: str = '') -> dict:
+    """
+    Pose the character so it can be painted and previewed in that pose: {joint: [x, y, z]
+    degrees}, or empty for the rest pose. Field-riding skin is posed by the flesh solver (slide
+    and fat sag included, needs Warp); mesh-bound skin by skinning. Strokes still land on the
+    rest-pose splats, so paint follows the skin into every pose.
+
+    [group: char_look; reads only]
+    """
+
+def char_paint_bake(project: str, which: str = 'curvature,ao', edge_width: float = 0.01, ao_distance: float = 0.0, ao_rays: int = 24) -> dict:
+    """
+    Bake curvature, ambient occlusion, cavity and/or thickness (masks and smart materials use
+    them). Splat projects bake from the splats, mesh projects on the mesh (also position and
+    world_normal).
+
+    [group: char_look; reads only]
+    """
+
+def char_paint_info(project: str) -> dict:
+    """
+    Layers, channels and bakes of a splat paint project, and the built-in smart materials.
+
+    [group: char_look; reads only]
+    """
+
+def char_paint_add_layer(project: str, layer: str, index: int = -1) -> dict:
+    """
+    Add a layer from JSON, e.g. {"name": "Freckles", "kind": "fill", "channels": {"albedo":
+    {"value": [0.3, 0.15, 0.08]}}, "masks": [{"kind": "noise", "params": {"scale": 0.005}, "lo": 0.6, "hi": 0.7}]}.
+
+    index: position in the stack (-1 = top).
+
+    [group: char_look; reads only]
+    """
+
+def char_paint_set_layer(project: str, index: int, changes: str) -> dict:
+    """
+    Change a layer's fields from JSON (name, enabled, opacity, channels, blend, masks).
+
+    [group: char_look; reads only]
+    """
+
+def char_paint_remove_layer(project: str, index: int) -> dict:
+    """
+    Remove a layer from the stack.
+
+    [group: char_look; reads only]
+    """
+
+def char_paint_add_mask(project: str, layer: int, mask: str) -> dict:
+    """
+    Add a mask to a layer from JSON, e.g. {"kind": "curvature", "params": {"side": "convex"}, "lo": 0.1,
+    "hi": 0.4, "op": "multiply"}. Kinds: paint, curvature, ao, noise, height, facing, region, bake, constant.
+
+    [group: char_look; reads only]
+    """
+
+def char_paint_remove_mask(project: str, layer: int, index: int) -> dict:
+    """
+    Remove a mask from a layer.
+
+    [group: char_look; reads only]
+    """
+
+def char_paint_smart_material(project: str, name: str, opacity: float = 1.0) -> dict:
+    """
+    Add a smart material's layers on top (built-in name, or a saved .json).
+
+    [group: char_look; reads only]
+    """
+
+def char_paint_save_smart_material(project: str, out_json: str, layers: str = '', description: str = '') -> dict:
+    """
+    Save fill layers (all, or a comma-separated list of indices) as a reusable smart material.
+
+    [group: char_look; reads only]
+    """
+
+def char_paint_project_image(project: str, image: str, view: str = '{"azimuth": 0, "elevation": 10}', channel: str = 'albedo', layer_name: str = 'Projected', colorspace: str = '', min_facing: float = 0.15) -> dict:
+    """
+    Project an image (concept art, AI-made texture, photo) through a view onto the visible splats.
+
+    view: an OpenCV camera {"K", "world_to_camera", "width", "height"} (as in captures.json),
+    or {"azimuth", "elevation"} for the same framing as paint_render. The image's own size is
+    used for the orbit view. The paint goes into a paint layer named layer_name (created if missing).
+    A PNG alpha channel limits the projection to a cut-out.
+
+    [group: char_look; reads only]
+    """
+
+def char_paint_stroke(project: str, points: str, value: str, channel: str = 'albedo', view: str = '{"azimuth": 0, "elevation": 10, "size": 512}', radius_px: float = 20.0, strength: float = 1.0, hardness: float = 0.5, layer: int = -1, layer_name: str = 'Paint', target: str = 'channel', erase: bool = False) -> dict:
+    """
+    Paint a brush stroke along pixel points [[x, y], ...] of a view (top-left origin, as in
+    paint_render's image), so an agent can paint what it sees.
+
+    value: JSON, an RGB list in linear ACEScg for albedo or a number. target: channel (paint the
+    value) or mask (reveal the layer through its paint mask; erase hides it).
+
+    [group: char_look; reads only]
+    """
+
+def char_paint_render(project: str, out_png: str, channel: str = 'lit', azimuth: float = 0.0, elevation: float = 10.0, size: int = 512, mask_layer: int = -1, lighting: str = 'studio', light_rotate: float = 0.0, exposure: float = 1.0, supersample: int = 2, zoom: float = 1.0) -> dict:
+    """
+    Render the paint from an orbit view (posed, if paint_pose set a pose); zoom > 1 frames tighter.
+
+    channel: lit (shaded with the shared skin model under ``lighting``: studio, sunset,
+    overcast, flat), albedo, roughness, specular, normal, a bake (curvature, ao, part) or mask
+    (the mask of layer mask_layer). supersample renders larger and downsizes (anti-aliasing).
+
+    [group: char_look; reads only]
+    """
+
+def char_paint_new_mesh(source: str, out: str, resolution: str = '2048', bake: str = 'curvature,ao', edge_width: float = 0.01) -> dict:
+    """
+    Start a mesh paint project from an OBJ with UVs (UDIM tiles from the UV layout). Every
+    texel of every tile becomes a paint sample, so all layers, masks, smart materials and
+    brushes work as on splats. resolution: one number for every tile, or JSON {tile: size}.
+
+    [group: char_look; reads only]
+    """
+
+def char_paint_export_maps(project: str, out_dir: str, fmt: str = 'exr', pad: int = 8) -> dict:
+    """
+    Write a mesh project's channels as UDIM texture maps: <name>_<channel>.<tile>.<fmt>.
+    exr: linear (albedo ACEScg, normal tangent space); png: albedo sRGB 8-bit, the rest 16-bit.
+
+    [group: char_look; reads only]
+    """
+
+def char_paint_sync(mesh_project: str, splat_project: str, source: str = 'mesh', layers: str = '') -> dict:
+    """
+    Keep a mesh and its splats painted alike: give the splats the mesh's uvs (so UDIM layers
+    reach them), pair the two layer stacks, and make the other side match ``source`` (mesh or
+    splats) for the listed layer uids (default: all). Reports how close the two results are.
+
+    [group: char_look; reads only]
+    """
+
+def char_paint_export_ply(project: str, out: str) -> dict:
+    """
+    Export the evaluated paint as a 3DGS PLY (albedo as colour, plus roughness, specular, normal).
+
+    [group: char_look; reads only]
+    """
+
+def char_paint_apply(project: str, package: str = '', note: str = '') -> dict:
+    """
+    Evaluate the stack and publish a new character package version with the painted material.
+
+    package: the package the project came from (default: the project's source).
+
+    [group: char_look; reads only]
+    """
+
+
+# --- char_model ------------------------------------------------------------------------------------------
+
+def char_model_new(path: str, name: str = 'model') -> dict:
+    """
+    Start an empty field model (a recipe file, .splatmodel.json).
+
+    [group: char_model; reads only]
+    """
+
+def char_model_add(path: str, id: str, node: dict, make_root: bool | None = None) -> dict:
+    """
+    Add a node: a shape (box, sphere, cylinder, torus, capsule, cone, profile, cage) or an operation
+    (union, subtract, intersect with blend sharp|smooth|round|chamfer and radius; groove, shell, offset,
+    mirror, array, radial, displace). Units are metres; rotations are degrees XYZ. An operation that
+    uses the current root becomes the new root. Parameters and axis conventions: model_info's node_reference.
+
+    [group: char_model; reads only]
+    """
+
+def char_model_set(path: str, id: str, changes: dict) -> dict:
+    """
+    Change parameters of a node (for example a fillet radius, a size or a transform).
+
+    [group: char_model; reads only]
+    """
+
+def char_model_remove(path: str, id: str) -> dict:
+    """
+    Remove a node that nothing uses.
+
+    [group: char_model; reads only]
+    """
+
+def char_model_set_root(path: str, id: str) -> dict:
+    """
+    Choose which node is the finished model.
+
+    [group: char_model; reads only]
+    """
+
+def char_model_undo(path: str) -> dict:
+    """
+    Undo the last edit.
+
+    [group: char_model; reads only]
+    """
+
+def char_model_info(path: str) -> dict:
+    """
+    List the model's nodes (id, kind, children) and its root and bounds.
+
+    [group: char_model; reads only]
+    """
+
+def char_model_cage_new(path: str, id: str, size: list | None = None, center: list | None = None, levels: int = 2) -> dict:
+    """
+    Add a box cage (8 corners, 6 quads) to box-model from. Faces: 0 bottom (-z), 1 top (+z),
+    2 front (-y), 3 back (+y), 4 left (-x), 5 right (+x).
+
+    [group: char_model; reads only]
+    """
+
+def char_model_cage_faces(path: str, id: str) -> dict:
+    """
+    Faces of a cage (vertex indices, centre, outward normal) and every vertex position, so you can
+    choose faces to extrude and vertices to move or scale.
+
+    [group: char_model; reads only]
+    """
+
+def char_model_cage_edit(path: str, id: str, op: str, faces: list | None = None, verts: list | None = None, edges: list | None = None, distance: float = 0.0, amount: float = 0.25, delta: list | None = None, factor: list | float | None = None, axis: int = 0, levels: int | None = None) -> dict:
+    """
+    Polygon verbs on a cage: extrude (faces, distance), inset (faces, amount 0..1), move (verts, delta),
+    scale (verts, factor), mirror (axis), crease (edges as vertex pairs), crease_faces (faces: harden
+    every edge of those faces). Face and vertex numbers come from model_cage_faces.
+
+    [group: char_model; reads only]
+    """
+
+def char_model_render(path: str, out: str, view: str = 'three_quarter', size: int = 512, zoom: float = 1.0, by_shape: bool = False, supersample: int = 1, gpu: bool = False, frame: list | None = None) -> dict:
+    """
+    Render the exact field to a PNG (sphere tracing; true sharp edges). by_shape tints each shape.
+    Views: front, back, left, right, top, bottom, three_quarter. supersample=2 anti-aliases fine detail.
+    gpu=True traces with Warp (primitives and operations only; cages and profiles stay on the CPU).
+    Returns the frame the view was fitted to: pass it to model_pick and the gestures so pixels from this
+    image stay valid after edits change the model's size (or pass it back here to keep the camera still).
+
+    [group: char_model; reads only]
+    """
+
+def char_model_pick(path: str, x: float, y: float, view: str = 'three_quarter', size: int = 512, zoom: float = 1.0, frame: list | None = None) -> dict:
+    """
+    What is under pixel (x, y) of a model_render with the same view, size, zoom and frame: the shape id
+    (cage, primitive or cutter) to edit, and the point and normal hit.
+
+    [group: char_model; reads only]
+    """
+
+def char_model_check(path: str, voxel: float = 0.0, min_wall: float = 0.0005) -> dict:
+    """
+    Check the model: it must have a root, be one closed solid of plausible size, and have no walls
+    thinner than min_wall metres. Returns issues an agent can act on.
+
+    [group: char_model; reads only]
+    """
+
+def char_model_export_mesh(path: str, out: str, voxel: float = 0.0, sharp: bool = True, gpu: bool = False) -> dict:
+    """
+    Export a closed triangle mesh (OBJ) at any resolution. sharp=True keeps hard edges (dual
+    contouring); sharp=False is the rounded surface-nets baseline. gpu=True runs the whole dual contouring
+    in Warp (primitives and operations only; cages, profiles and edge nodes stay on the CPU).
+
+    [group: char_model; reads only]
+    """
+
+def char_model_to_splats(path: str, out: str, spacing: float = 0.0, crease: bool = True, crease_angle: float = 30.0) -> dict:
+    """
+    Seed 2D surfels on the exact surface and write a 3DGS PLY. crease=True keeps edges sharp (thin
+    edge rows, footprints fitted inside the solid). Returns overhang and hole measures.
+
+    [group: char_model; reads only]
+    """
+
+def char_model_pull(path: str, x: float, y: float, distance: float, view: str = 'three_quarter', size: int = 512, zoom: float = 1.0, frame: list | None = None) -> dict:
+    """
+    Gesture: move the face under pixel (x, y) of a model_render (same view, size, zoom) by distance metres
+    along its outward normal (negative pushes in). Resizes the shape that owns the face, cutters included.
+
+    [group: char_model; reads only]
+    """
+
+def char_model_bevel(path: str, x: float, y: float, radius: float, mode: str = 'round', view: str = 'three_quarter', size: int = 512, zoom: float = 1.0, frame: list | None = None) -> dict:
+    """
+    Gesture: round (mode=round) or chamfer the sharp edge under pixel (x, y) by radius metres. Click on or
+    right next to the edge. A seam between two shapes (a drilled hole's rim) gets the blend for that cutter;
+    a straight edge of one shape is bevelled alone, other edges stay sharp.
+
+    [group: char_model; reads only]
+    """
+
+def char_model_cut(path: str, stroke: list, width: float, depth: float, view: str = 'three_quarter', size: int = 512, zoom: float = 1.0, frame: list | None = None) -> dict:
+    """
+    Gesture: cut a slot width metres wide and depth deep along a stroke of pixels [[x, y], ...] drawn on a
+    model_render (same view, size, zoom). Sharp walls, round ends; bevel the rim afterwards with model_bevel.
+    A single pixel [[x, y]] drills a round hole of diameter width, depth deep, along the surface normal.
+
+    [group: char_model; reads only]
+    """
+
+def char_model_loopcut(path: str, stroke: list, fraction: float | None = None, view: str = 'three_quarter', size: int = 512, zoom: float = 1.0, frame: list | None = None) -> dict:
+    """
+    Gesture: split the box under a short stroke [[x0, y0], [x1, y1]] into two boxes along the line it draws,
+    so each half can be pulled on its own (a polygon loop cut). The cut is square to the box; pass fraction
+    (0..1 along the cut axis) to place it exactly. The box's id becomes a union of the two halves.
+
+    [group: char_model; reads only]
+    """
+
 
 # --- images ----------------------------------------------------------------------------------------------
 

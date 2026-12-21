@@ -15,7 +15,7 @@ and the app says which and why.
      bounds, margin 0.15 m, layers share a body). Union-find, deterministic order.
    - **Pin**: `pin` on a garment, strap or hardware ("" = auto, else vbd / zozo / nedo). A pin forces its whole group;
      two different pins in one group: the group follows the first and the second is reported as unsupported with the
-     nearest option. The old scene-wide setting, when not "auto", pins every group.
+     nearest option. The old scene-wide setting, when not "auto", pins every group; an item pin is more specific and wins over it.
    - **Auto**, per group: needs two-way coupling (rigid hardware riding on it, a rigid/hair/field/gas source touching its
      bounds, or a coupling rule we cannot place) -> VBD ("Fast"); preview run of soft garments that NeDO accepts -> NeDO
      ("Preview"); else ZOZO ("Hero"), all ZOZO groups in ONE ZOZO scene. Props and hardware never move into ZOZO by

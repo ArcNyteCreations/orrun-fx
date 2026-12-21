@@ -99,13 +99,14 @@ class ClothGroups:
 
     # -- what the others read -----------------------------------------------------------------------------------
     def stats(self) -> dict:
-        out = {"groups": [{"name": g.name, "tier": g.tier, "reason": g.reason, "items": g.items}
-                          for g in self.plan.groups],
-               "handover": {"applied": self.handover_applied, "not_applied": self.handover_skipped},
-               "notes": list(self.plan.notes)}
+        out = {}
         for s in self._each():
             for k, v in s.stats().items():
                 out[k] = v if k not in out or not isinstance(v, (int, float)) else out[k] + v
+        out.update({"groups": [{"name": g.name, "tier": g.tier, "reason": g.reason, "items": g.items}
+                          for g in self.plan.groups],
+               "handover": {"applied": self.handover_applied, "not_applied": self.handover_skipped},
+               "notes": list(self.plan.notes)})
         out["solvers"] = {b: type(p).__name__ for b, p in self.parts.items()}
         return out
 

@@ -169,11 +169,6 @@
    "names": "required"
   },
   "api_info": {},
-  "apply_character_preset": {
-   "amount": "optional",
-   "name": "required",
-   "preset": "required"
-  },
   "arrange_panel": {
    "gap": "optional",
    "garment": "required",
@@ -291,6 +286,605 @@
    "path": "optional",
    "width": "optional"
   },
+  "char_add_muscle": {
+   "blend_radius": "optional",
+   "insertion_joint": "required",
+   "insertion_offset": "required",
+   "name": "required",
+   "note": "optional",
+   "origin_joint": "required",
+   "origin_offset": "required",
+   "path": "required",
+   "peak_radius": "optional",
+   "profile": "optional",
+   "tendon_fraction": "optional",
+   "via": "optional"
+  },
+  "char_add_organ": {
+   "density": "optional",
+   "joint": "required",
+   "kind": "optional",
+   "name": "required",
+   "note": "optional",
+   "path": "required",
+   "points": "required",
+   "radii": "required",
+   "softness": "optional"
+  },
+  "char_body_report": {
+   "path": "required"
+  },
+  "char_check_anatomy": {
+   "path": "required"
+  },
+  "char_create_anatomy_character": {
+   "check": "optional",
+   "detail": "optional",
+   "fit": "optional",
+   "kind": "optional",
+   "name": "optional",
+   "note": "optional",
+   "out_dir": "required"
+  },
+  "char_create_apply_preset": {
+   "amount": "optional",
+   "assets": "optional",
+   "identity": "optional",
+   "lod": "optional",
+   "preset": "required",
+   "user_file": "optional"
+  },
+  "char_create_batch": {
+   "assets": "optional",
+   "count": "required",
+   "family": "optional",
+   "family_ranges": "optional",
+   "lod": "optional",
+   "out_dir": "required",
+   "parents": "optional",
+   "prefix": "optional",
+   "ranges": "optional",
+   "seed": "optional",
+   "spread": "optional",
+   "tier": "optional"
+  },
+  "char_create_mhr_character": {
+   "assets": "optional",
+   "binding": "optional",
+   "lod": "optional",
+   "name": "optional",
+   "note": "optional",
+   "out_dir": "required",
+   "splats": "optional"
+  },
+  "char_create_new": {
+   "assets": "optional",
+   "identity": "optional",
+   "lod": "optional",
+   "name": "required",
+   "out_spec": "required",
+   "outputs": "optional",
+   "preset": "optional",
+   "seed": "optional",
+   "spread": "optional",
+   "tier": "optional"
+  },
+  "char_create_presets": {
+   "panel": "optional",
+   "user_file": "optional"
+  },
+  "char_create_promote": {
+   "assets": "optional",
+   "note": "optional",
+   "out_dir": "optional",
+   "spec": "required",
+   "tier": "optional"
+  },
+  "char_create_publish": {
+   "assets": "optional",
+   "note": "optional",
+   "out_dir": "required",
+   "spec": "required"
+  },
+  "char_create_reroll": {
+   "assets": "optional",
+   "seed": "optional",
+   "spec": "required"
+  },
+  "char_create_save_preset": {
+   "assets": "optional",
+   "identity": "optional",
+   "label": "optional",
+   "lod": "optional",
+   "panel": "required",
+   "preset": "required",
+   "sliders": "optional",
+   "user_file": "required"
+  },
+  "char_create_set_sliders": {
+   "assets": "optional",
+   "identity": "optional",
+   "lod": "optional",
+   "values": "required"
+  },
+  "char_create_sliders": {
+   "assets": "optional",
+   "identity": "optional",
+   "lod": "optional"
+  },
+  "char_create_stub_character": {
+   "name": "optional",
+   "note": "optional",
+   "out_dir": "required"
+  },
+  "char_create_tiers": {},
+  "char_densify_for_stretch": {
+   "max_factor": "optional",
+   "note": "optional",
+   "out_dir": "optional",
+   "path": "required",
+   "poses": "optional"
+  },
+  "char_export_body_surface": {
+   "inner": "optional",
+   "out_obj": "required",
+   "path": "required",
+   "voxel": "optional"
+  },
+  "char_family_add_child": {
+   "member": "required",
+   "name": "optional",
+   "parents": "required",
+   "path": "required",
+   "resemblance": "optional",
+   "seed": "optional",
+   "variation": "optional",
+   "weights": "optional"
+  },
+  "char_family_add_founder": {
+   "demo_seed": "optional",
+   "height": "optional",
+   "member": "required",
+   "mesh": "optional",
+   "modifiers": "optional",
+   "name": "optional",
+   "path": "required",
+   "traits": "optional"
+  },
+  "char_family_apply_preset": {
+   "amount": "optional",
+   "member": "required",
+   "path": "required",
+   "preset": "required"
+  },
+  "char_family_batch": {
+   "count": "required",
+   "parents": "optional",
+   "path": "required",
+   "prefix": "optional",
+   "ranges": "optional",
+   "seed": "optional",
+   "variation": "optional"
+  },
+  "char_family_create": {
+   "assets": "optional",
+   "lod": "optional",
+   "name": "optional",
+   "path": "required",
+   "species": "optional"
+  },
+  "char_family_export_member": {
+   "member": "required",
+   "note": "optional",
+   "out_dir": "optional",
+   "out_obj": "optional",
+   "path": "required"
+  },
+  "char_family_member_mesh": {
+   "member": "required",
+   "path": "required"
+  },
+  "char_family_presets": {},
+  "char_family_render": {
+   "members": "optional",
+   "out_png": "required",
+   "path": "required",
+   "size": "optional",
+   "view": "optional"
+  },
+  "char_family_resolve": {
+   "member": "optional",
+   "path": "required"
+  },
+  "char_family_set_member": {
+   "member": "required",
+   "name": "optional",
+   "path": "required",
+   "resemblance": "optional",
+   "seed": "optional",
+   "variation": "optional",
+   "weights": "optional"
+  },
+  "char_family_set_modifiers": {
+   "age": "optional",
+   "fitness": "optional",
+   "frailty": "optional",
+   "member": "required",
+   "path": "required",
+   "sex": "optional",
+   "weight": "optional"
+  },
+  "char_family_set_signature": {
+   "path": "required",
+   "source": "optional",
+   "trait": "required"
+  },
+  "char_family_set_trait": {
+   "member": "required",
+   "mesh": "optional",
+   "mode": "optional",
+   "parent": "optional",
+   "path": "required",
+   "trait": "required",
+   "value": "optional"
+  },
+  "char_family_shape_edit": {
+   "member": "required",
+   "offset": "optional",
+   "path": "required",
+   "region": "required",
+   "scale": "optional"
+  },
+  "char_family_species": {
+   "path": "required"
+  },
+  "char_fit_appearance": {
+   "albedo_reference": "optional",
+   "captures": "required",
+   "fit_material": "optional",
+   "fit_normals": "optional",
+   "iterations": "optional",
+   "note": "optional",
+   "out_dir": "optional",
+   "path": "required",
+   "unknown_lighting": "optional"
+  },
+  "char_fit_body_shape": {
+   "iterations": "optional",
+   "note": "optional",
+   "path": "required",
+   "target": "required"
+  },
+  "char_flesh_settings": {},
+  "char_joint_ranges": {},
+  "char_list_commands": {},
+  "char_make_concept_kit": {
+   "albedo_reference": "optional",
+   "out_dir": "required",
+   "path": "required",
+   "size": "optional",
+   "views": "optional"
+  },
+  "char_model_add": {
+   "id": "required",
+   "make_root": "optional",
+   "node": "required",
+   "path": "required"
+  },
+  "char_model_bevel": {
+   "frame": "optional",
+   "mode": "optional",
+   "path": "required",
+   "radius": "required",
+   "size": "optional",
+   "view": "optional",
+   "x": "required",
+   "y": "required",
+   "zoom": "optional"
+  },
+  "char_model_cage_edit": {
+   "amount": "optional",
+   "axis": "optional",
+   "delta": "optional",
+   "distance": "optional",
+   "edges": "optional",
+   "faces": "optional",
+   "factor": "optional",
+   "id": "required",
+   "levels": "optional",
+   "op": "required",
+   "path": "required",
+   "verts": "optional"
+  },
+  "char_model_cage_faces": {
+   "id": "required",
+   "path": "required"
+  },
+  "char_model_cage_new": {
+   "center": "optional",
+   "id": "required",
+   "levels": "optional",
+   "path": "required",
+   "size": "optional"
+  },
+  "char_model_check": {
+   "min_wall": "optional",
+   "path": "required",
+   "voxel": "optional"
+  },
+  "char_model_cut": {
+   "depth": "required",
+   "frame": "optional",
+   "path": "required",
+   "size": "optional",
+   "stroke": "required",
+   "view": "optional",
+   "width": "required",
+   "zoom": "optional"
+  },
+  "char_model_export_mesh": {
+   "gpu": "optional",
+   "out": "required",
+   "path": "required",
+   "sharp": "optional",
+   "voxel": "optional"
+  },
+  "char_model_info": {
+   "path": "required"
+  },
+  "char_model_loopcut": {
+   "fraction": "optional",
+   "frame": "optional",
+   "path": "required",
+   "size": "optional",
+   "stroke": "required",
+   "view": "optional",
+   "zoom": "optional"
+  },
+  "char_model_new": {
+   "name": "optional",
+   "path": "required"
+  },
+  "char_model_pick": {
+   "frame": "optional",
+   "path": "required",
+   "size": "optional",
+   "view": "optional",
+   "x": "required",
+   "y": "required",
+   "zoom": "optional"
+  },
+  "char_model_pull": {
+   "distance": "required",
+   "frame": "optional",
+   "path": "required",
+   "size": "optional",
+   "view": "optional",
+   "x": "required",
+   "y": "required",
+   "zoom": "optional"
+  },
+  "char_model_remove": {
+   "id": "required",
+   "path": "required"
+  },
+  "char_model_render": {
+   "by_shape": "optional",
+   "frame": "optional",
+   "gpu": "optional",
+   "out": "required",
+   "path": "required",
+   "size": "optional",
+   "supersample": "optional",
+   "view": "optional",
+   "zoom": "optional"
+  },
+  "char_model_set": {
+   "changes": "required",
+   "id": "required",
+   "path": "required"
+  },
+  "char_model_set_root": {
+   "id": "required",
+   "path": "required"
+  },
+  "char_model_to_splats": {
+   "crease": "optional",
+   "crease_angle": "optional",
+   "out": "required",
+   "path": "required",
+   "spacing": "optional"
+  },
+  "char_model_undo": {
+   "path": "required"
+  },
+  "char_moment_arms": {
+   "angle": "optional",
+   "dof": "required",
+   "joint": "required",
+   "path": "required"
+  },
+  "char_muscle_report": {
+   "activations": "optional",
+   "path": "required",
+   "pose": "optional"
+  },
+  "char_package_info": {
+   "path": "required"
+  },
+  "char_paint_add_layer": {
+   "index": "optional",
+   "layer": "required",
+   "project": "required"
+  },
+  "char_paint_add_mask": {
+   "layer": "required",
+   "mask": "required",
+   "project": "required"
+  },
+  "char_paint_apply": {
+   "note": "optional",
+   "package": "optional",
+   "project": "required"
+  },
+  "char_paint_bake": {
+   "ao_distance": "optional",
+   "ao_rays": "optional",
+   "edge_width": "optional",
+   "project": "required",
+   "which": "optional"
+  },
+  "char_paint_export_maps": {
+   "fmt": "optional",
+   "out_dir": "required",
+   "pad": "optional",
+   "project": "required"
+  },
+  "char_paint_export_ply": {
+   "out": "required",
+   "project": "required"
+  },
+  "char_paint_info": {
+   "project": "required"
+  },
+  "char_paint_new": {
+   "bake": "optional",
+   "edge_width": "optional",
+   "out": "required",
+   "source": "required",
+   "spacing": "optional"
+  },
+  "char_paint_new_mesh": {
+   "bake": "optional",
+   "edge_width": "optional",
+   "out": "required",
+   "resolution": "optional",
+   "source": "required"
+  },
+  "char_paint_pose": {
+   "device": "optional",
+   "package": "optional",
+   "pose": "optional",
+   "project": "required"
+  },
+  "char_paint_project_image": {
+   "channel": "optional",
+   "colorspace": "optional",
+   "image": "required",
+   "layer_name": "optional",
+   "min_facing": "optional",
+   "project": "required",
+   "view": "optional"
+  },
+  "char_paint_remodel": {
+   "edge_width": "optional",
+   "project": "required",
+   "spacing": "optional"
+  },
+  "char_paint_remove_layer": {
+   "index": "required",
+   "project": "required"
+  },
+  "char_paint_remove_mask": {
+   "index": "required",
+   "layer": "required",
+   "project": "required"
+  },
+  "char_paint_render": {
+   "azimuth": "optional",
+   "channel": "optional",
+   "elevation": "optional",
+   "exposure": "optional",
+   "light_rotate": "optional",
+   "lighting": "optional",
+   "mask_layer": "optional",
+   "out_png": "required",
+   "project": "required",
+   "size": "optional",
+   "supersample": "optional",
+   "zoom": "optional"
+  },
+  "char_paint_save_smart_material": {
+   "description": "optional",
+   "layers": "optional",
+   "out_json": "required",
+   "project": "required"
+  },
+  "char_paint_set_layer": {
+   "changes": "required",
+   "index": "required",
+   "project": "required"
+  },
+  "char_paint_smart_material": {
+   "name": "required",
+   "opacity": "optional",
+   "project": "required"
+  },
+  "char_paint_stroke": {
+   "channel": "optional",
+   "erase": "optional",
+   "hardness": "optional",
+   "layer": "optional",
+   "layer_name": "optional",
+   "points": "required",
+   "project": "required",
+   "radius_px": "optional",
+   "strength": "optional",
+   "target": "optional",
+   "value": "required",
+   "view": "optional"
+  },
+  "char_paint_sync": {
+   "layers": "optional",
+   "mesh_project": "required",
+   "source": "optional",
+   "splat_project": "required"
+  },
+  "char_relight_check": {
+   "lightings": "optional",
+   "out_dir": "required",
+   "path": "required",
+   "poses": "optional",
+   "size": "optional"
+  },
+  "char_remove_muscle": {
+   "name": "required",
+   "note": "optional",
+   "path": "required"
+  },
+  "char_render_anatomy": {
+   "out_png": "required",
+   "path": "required",
+   "poses": "optional",
+   "size": "optional",
+   "view": "optional"
+  },
+  "char_render_body": {
+   "out_png": "required",
+   "path": "required",
+   "poses": "optional",
+   "size": "optional",
+   "view": "optional"
+  },
+  "char_render_captures": {
+   "elevations": "optional",
+   "light_stage": "optional",
+   "lighting": "optional",
+   "out_dir": "required",
+   "path": "required",
+   "pose": "optional",
+   "size": "optional",
+   "views": "optional"
+  },
+  "char_render_character": {
+   "azimuth": "optional",
+   "elevation": "optional",
+   "lighting": "optional",
+   "out_png": "required",
+   "path": "required",
+   "pose": "optional",
+   "size": "optional"
+  },
   "char_rig_activation": {
    "end": "optional",
    "muscles": "optional",
@@ -330,6 +924,11 @@
   "char_rig_delete_pose": {
    "name": "required",
    "pose_name": "required"
+  },
+  "char_rig_ik": {
+   "goals": "required",
+   "path": "required",
+   "pose": "optional"
   },
   "char_rig_import_bvh": {
    "every": "optional",
@@ -390,6 +989,10 @@
   "char_rig_poses": {
    "name": "required"
   },
+  "char_rig_reach": {
+   "path": "required",
+   "pose": "optional"
+  },
   "char_rig_save_pose": {
    "name": "required",
    "pose": "optional",
@@ -404,16 +1007,54 @@
    "pivot": "optional",
    "times": "required"
   },
+  "char_run_flesh_gate": {
+   "cache_path": "optional",
+   "device": "optional",
+   "flex_deg": "optional",
+   "hold_s": "optional",
+   "move_s": "optional",
+   "settings": "optional",
+   "sheet_spacing": "optional",
+   "swing_deg": "optional"
+  },
+  "char_run_frame_benchmark": {
+   "assets": "optional",
+   "field": "optional",
+   "frames": "optional",
+   "muscle_scale": "optional",
+   "out_dir": "required",
+   "render": "optional",
+   "sizes": "optional"
+  },
+  "char_run_stretch_spike": {
+   "assets": "optional",
+   "lod": "optional",
+   "out_dir": "required",
+   "render": "optional",
+   "splats": "optional"
+  },
+  "char_set_joint_limits": {
+   "dof": "required",
+   "joint": "required",
+   "max_deg": "required",
+   "min_deg": "required",
+   "note": "optional",
+   "path": "required"
+  },
+  "char_set_muscle": {
+   "blend_radius": "optional",
+   "name": "required",
+   "note": "optional",
+   "path": "required",
+   "radius_scale": "optional",
+   "tendon_fraction": "optional"
+  },
   "char_skin": {
    "name": "required",
    "points": "optional"
   },
-  "character_presets": {},
-  "character_sliders": {
-   "name": "required"
-  },
-  "character_tiers": {
-   "name": "optional"
+  "char_validate": {
+   "path": "required"
   },
   "clear_animation": {
    "component": "optional",
@@ -424,9 +1065,6 @@
    "node": "required"
   },
   "clear_node_cache": {},
-  "cloth_plan": {
-   "preview": "optional"
-  },
   "compare_images": {
    "after": "required",
    "before": "required",
@@ -458,15 +1096,6 @@
    "nodes": "required",
    "promote": "optional",
    "save": "optional"
-  },
-  "create_character_batch": {
-   "count": "optional",
-   "prefix": "optional",
-   "ranges": "optional",
-   "seed": "optional",
-   "sex": "optional",
-   "spacing": "optional",
-   "tier": "optional"
   },
   "create_node": {
    "name": "optional",
@@ -832,14 +1461,6 @@
    "path": "required",
    "scale": "optional"
   },
-  "field_import_scan": {
-   "cell": "optional",
-   "face": "optional",
-   "flip_v": "optional",
-   "name": "optional",
-   "path": "required",
-   "scale": "optional"
-  },
   "field_jet": {
    "at": "required",
    "at_end": "optional",
@@ -946,14 +1567,6 @@
    "node": "required",
    "origin": "required",
    "through": "optional"
-  },
-  "field_skin_adjust": {
-   "age": "optional",
-   "flush": "optional",
-   "gloss": "optional",
-   "hair": "optional",
-   "node": "required",
-   "tan": "optional"
   },
   "field_slot": {
    "depth": "optional",
@@ -1129,12 +1742,6 @@
   "look_inside_asset": {
    "node": "required"
   },
-  "map_fly_to": {
-   "name": "required"
-  },
-  "map_select": {
-   "name": "required"
-  },
   "move_handle": {
    "by": "optional",
    "frame": "optional",
@@ -1158,15 +1765,6 @@
   "move_to_subnet": {
    "net": "required",
    "nodes": "required"
-  },
-  "new_character": {
-   "name": "required",
-   "output": "optional",
-   "position": "optional",
-   "preset": "optional",
-   "seed": "optional",
-   "sex": "optional",
-   "tier": "optional"
   },
   "new_scene": {
    "**": "optional",
@@ -1273,20 +1871,12 @@
    "top": "optional",
    "workers": "optional"
   },
-  "promote_character": {
-   "name": "required",
-   "tier": "optional"
-  },
   "promote_param": {
    "group": "optional",
    "label": "optional",
    "name": "optional",
    "net": "required",
    "param": "required"
-  },
-  "publish_character": {
-   "name": "required",
-   "path": "optional"
   },
   "redo": {},
   "remove_bricks": {
@@ -1354,10 +1944,6 @@
    "out_dir": "optional",
    "room": "optional",
    "seconds": "required"
-  },
-  "reroll_character": {
-   "name": "required",
-   "seed": "optional"
   },
   "reset": {},
   "rig_add": {
@@ -1559,16 +2145,6 @@
    "view": "optional",
    "width": "optional"
   },
-  "scene_map": {
-   "path": "optional",
-   "picture": "optional",
-   "query": "optional",
-   "selected": "optional",
-   "slice_hi": "optional",
-   "slice_lo": "optional",
-   "view": "optional",
-   "width": "optional"
-  },
   "sculpt_body": {
    "node": "required"
   },
@@ -1601,16 +2177,6 @@
   "set_brick_frames": {
    "frames": "required",
    "name": "required"
-  },
-  "set_character_outputs": {
-   "name": "required",
-   "output": "optional",
-   "tier": "optional"
-  },
-  "set_character_sliders": {
-   "final": "optional",
-   "name": "required",
-   "values": "required"
   },
   "set_coupling": {
    "mode": "optional",
@@ -1847,6 +2413,9 @@
   },
   "voice_profiles": {
    "folder": "required"
+  },
+  "cloth_plan": {
+   "preview": "optional"
   }
  }
 }
