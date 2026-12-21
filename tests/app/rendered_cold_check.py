@@ -8,20 +8,24 @@ missing from the helper's list is test_slang_realtime.py's to check.
 
 ``--no-helper``: the window compiles for itself, as before the fix (shows what the check catches; never fails).
 ``--light``: a preset picked as the bottom arm's menu picks it, once Rendered draws; ``--shot``: a picture after it.
-Prints ``COLD_CHECK {json}``; exits 1 when the window stopped for longer, or Rendered never drew."""
+Prints ``COLD_CHECK {json}``; exits 1 when the window stopped for longer, or Rendered never drew. ``STACKS`` before
+it shows where the window's thread was during a stop, a dump every ``STACK_S`` of it."""
 
 from __future__ import annotations
 
 import argparse
+import faulthandler
 import json
 import os
 import random
 import sys
+import tempfile
 import time
 
 LIMIT_S = 2.0
 WAIT_S = 900.0
 SCENE_S = 300.0
+STACK_S = 4.0
 
 
 def main() -> int:
@@ -81,6 +85,11 @@ def main() -> int:
     timer.setInterval(20)
     timer.timeout.connect(lambda: beats.append(time.perf_counter()))
     timer.start()
+    stacks = tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace")  # noqa: SIM115 - faulthandler's
+    watch = QTimer()  # re-armed while the window answers; its watchdog needs no Python lock, so it sees any stop
+    watch.setInterval(500)
+    watch.timeout.connect(lambda: faulthandler.dump_traceback_later(STACK_S, repeat=True, file=stacks))
+    watch.start()
     pump(lambda: len(beats) > 5, 5.0)
 
     def stop_since(t: float) -> float:
@@ -107,6 +116,10 @@ def main() -> int:
     if ok and a.shot:
         pump(lambda: rv_spp(vp) >= 64, 120.0)
         vp.render_to_image(chrome=True).save(a.shot)
+    watch.stop()
+    faulthandler.cancel_dump_traceback_later()
+    stacks.seek(0)
+    print("STACKS\n" + stacks.read() + "END STACKS")
     print("COLD_CHECK " + json.dumps(rep), flush=True)
     longest = max(rep["longest_stop_s"], rep.get("light_stop_s", 0.0))
     win.close()
