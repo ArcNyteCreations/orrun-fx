@@ -114,6 +114,29 @@ PointImpulses, `gas_point_impulse`), the tiles round the cloth kept active (`tes
 momentum exact to 1e-4, a swinging sheet pushes the air down; old files stay one way). Field parts read from their
 bricks inside the contact solve (S_FIELD rows, `part_sdf` over `bricks.slang`, vertex contact with friction and
 implicit stiffness, packed once per shape version; `tests/core/test_field_collider.py` drape passes on both
-backends). Open: hardware moved by keys, A4 (needs the flesh
-solver), B1 vs ZOZO. The tunic's 229/178 body penetrations were the checker's: it read the torso at its first key, not
-where it was at the end; fixed, a CPU run at 24 frames gives 0 for both (VBD 81 crossings, unified 0).
+backends). A2 (`tests/solid/test_solid_physics.py`): spring-mass period and a hanging strip's stretch against
+rho g L^2 / (2E) pass their 2% / 5% bands; A5: a sheet draped on a sphere with a second sheet falling onto it ends
+with no crossings (`orrunfx/solid/checks.py`, shared with the side-by-side runner). The tunic's 229/178 body
+penetrations were the checker's: it read the torso at its first key, not where it was at the end.
+
+B1 (4090 run 50759226546, 48 frames; distance = mean over snapshots every 6 frames from frame 12, against ZOZO and
+against ZOZO with its panels moved 0.1 mm, the chaos floor):
+
+| case | unified | VBD | ZOZO nudged (floor) |
+|---|---|---|---|
+| tunic | 0 crossings, 2 body points > 1 mm, 29.4 mm | 73 crossings, 19.9 mm | 6.5 mm |
+| drape on a sphere | 0 crossings, 70.6 mm | 101 crossings, 85.3 mm | 15.7 mm |
+| two layers | 0 crossings, 58.3 mm mean, 0.7 mm at the end | 2060 crossings, 58.5 mm | 0.1 mm |
+
+Zero pass-through holds on every case (VBD fails it on all three). The 5 mm shape gate does not: both our solvers
+drape differently from ZOZO by more than ZOZO's own chaos floor, unified no further than VBD except the tunic.
+The likely cause is the material mapping (ZOZO's own stiffness units and bending model against our Lame / D
+values), not contact: a calibration of the mapping on the drape is the next step. So `groups.UNIFIED_HERO` stays
+False (hero groups stay on ZOZO), as planned until B1 and two nightlies are green. The runner is dispatched by hand
+(`slang-render` cmd=experimental/unified-solver/side_by_side.py, target=obelisk gpu=4090); wiring it into the
+nightly is the follow-up with the calibration.
+
+Not in this PR: A4 (strap dent on tissue) needs the flesh solver (breast-tissue work); hardware moved by keys is
+refused with a reason and VBD takes it. Newton's VBD formulas are credited in the shader header (Apache-2.0);
+Newton itself is already a Python dependency (pyproject, docs/COMPONENTS.md "already inside"), so no new
+components.toml entry.
