@@ -38,7 +38,7 @@ class TerrainBuildPanel(QWidget):
         self.send = send
         self.watch = watch
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(10, 8, 10, 8)
+        lay.setContentsMargins(12, 8, 12, 8)
         lay.setSpacing(8)
         self.status = QLabel()
         self.status.setObjectName("terrainStatus")
@@ -56,7 +56,7 @@ class TerrainBuildPanel(QWidget):
         start.addWidget(self.preset_btn)
         lay.addLayout(start)
         form = QFormLayout()
-        form.setSpacing(6)
+        form.setSpacing(8)
         self.tile_box = QComboBox()
         for v in TILE_SIZES:
             self.tile_box.addItem(_metres(v), v)
