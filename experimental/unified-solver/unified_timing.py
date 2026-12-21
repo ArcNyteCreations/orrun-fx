@@ -40,9 +40,34 @@ def timed(self, *a, **k):
 
 
 core.SolidCore._recording = remember
+
+
+def clocks(stop, out):
+    """SM clock and power state once a second (nvidia-smi): a GPU fed many short submits may never clock up."""
+    import subprocess
+
+    while not stop.is_set():
+        try:
+            r = subprocess.run(["nvidia-smi", "--query-gpu=clocks.sm,clocks.max.sm,pstate,utilization.gpu",
+                                "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=5)
+            out.append(r.stdout.strip())
+        except Exception:  # noqa: BLE001 - no nvidia-smi: no clock log
+            return
+        stop.wait(1.0)
+
+
+import threading  # noqa: E402
+
+_stop, _clk = threading.Event(), []
+threading.Thread(target=clocks, args=(_stop, _clk), daemon=True).start()
 core.SolidCore.step = timed
 t0 = time.perf_counter()
 rc = side_by_side.main()
 print(f"core.step: {spent['core']:.1f} s (GPU {spent['gpu']:.1f} s) over {spent['calls']} calls; whole run {time.perf_counter() - t0:.1f} s",
       flush=True)
+_stop.set()
+if _clk:
+    sm = [int(c.split(",")[0]) for c in _clk if c and c.split(",")[0].strip().isdigit()]
+    print(f"SM clock MHz over the run: median {sorted(sm)[len(sm) // 2] if sm else 'n/a'}, samples {_clk[::max(1, len(_clk) // 12)]}",
+          flush=True)
 sys.exit(rc)
