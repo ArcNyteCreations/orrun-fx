@@ -67,3 +67,47 @@ Not read closely: audio, destruction, cloth_* CPU glue, most of simkit.
 1. D1 decision (owner call: Rust-only kernels?). 2. Mesh topology kernel (D4+rank 1). 3. Sculpt expand fix.
 4. Retopo half-edge port. 5. Pick kernel + delete QPainter viewport after lavapipe gate. Then ranks 5-10 as
 profiles justify. Re-profile on a real scene before each port (the real head and helmet imports).
+
+## 7. Addendum: audio, destruction, cloth, simkit (added after Arc asked why they were skipped)
+Coverage, stated plainly: a third Sonnet sweep read the **hot regions** (grep for loops, `np.add.at`,
+`np.unique(axis=0)`, sparse assembly, then read around the hits), not whole files: audio/modal/{fem,synth,tetmesh,
+shell,crumple,room,bubbles,render,bridge}, audio/events, audio/assembly/mix, audio/acoustics/bake,
+destruction/{fracture,crumple,debris}, solvers/cloth_{vbd,zozo,unified}, cloth/{fit,hero}. I then checked by hand
+the files it only grepped: cloth/{stitching,hardware,autosew,pattern,outfit,layers,edit}, destruction/{glue,joints,build},
+solvers/{cloth_nedo,cloth_groups}, simkit/*.py, audio/{voice,foley}. Their loops run over panels, seams or tens to
+hundreds of points (stitching.py, autosew.py, pattern.py), or are dispatch code (simkit); no port case. One more weld
+copy: `cloth/hardware.py:233`. Not read: Newton/ZOZO/Slang internals (third-party or GPU). All times are estimates
+from reading, none profiled. I did verify `cloth_vbd._add_sheet` by eye (per-edge Python loop plus per-particle
+`wp.vec3` assignment).
+Nothing in audio, destruction, cloth or simkit calls `core.native`; `native.unique_pairs` has one caller in the tree.
+
+| Rank | Where | Problem | Expected | Effort |
+|---|---|---|---|---|
+| A1 | `audio/modal/tetmesh.py:~120 voxelize` | Python double loop over (y,z) rays x all triangles; 128^3 grid, 200k-1M tris; once per object bake | 100-500x (2D triangle grid, rayon) | 1.5 d |
+| A2 | `solvers/cloth_vbd.py:~480-497 _add_sheet` | per-edge Python with tiny numpy calls, per-particle `wp.vec3`; 100k-1M verts; every garment re-sim; est. 30-60 s at 500k | 50-100x, mostly by vectorising | 0.5 d numpy, 1 d Rust |
+| A3 | `solvers/cloth_zozo.py:~662 _locate` | per-vertex Python `np.allclose`; est. 30-60 s at 1M | ~100x | 0.5 d |
+| A4 | `destruction/fracture.py:129 winding_inside` | brute-force winding number, points x all triangles; per fracture | 10-20x, 100x+ with BVH | 2 d |
+| A5 | `destruction/fracture.py _subdivide/_rough` | per-face Python split loop, up to 8 rounds with full copies | 20-40x | 1.5 d |
+| A6 | `audio/events.py:467-520` | Python loop over contact rows (1M+ for a rubble pile) | ~30x | 1 d numpy, 1.5 d Rust |
+| A7 | `cloth/fit.py sections` | per z-slice Python loop, 100-200 slices on a 100k-1M tri body | ~30x | 1.5 d |
+| A8 | `audio/modal/bridge.py:559, candidates():380` | per frame x object KD-tree + Python closest_on_triangle (1k-10k frames x 50-500 objects) | 20-50x with BVH | 3-4 d, needs golden tests |
+| A9 | `audio/modal/{fem,tetmesh,shell}` `np.unique(axis=0)` edge/face dedup | 6M edge rows per 1M tets; `unique_pairs` already exists | 5-10x | 0.3 d (edges) |
+| A10 | `solvers/cloth_unified.py:364,410,505` `np.add.at` per substep | minutes over a long sim | 10-30x via `bincount`/`segment_reduce_into` | 0.3 d |
+| A11 | `destruction/crumple.py:~470` and `audio/modal/crumple.py:70` edge/hinge tables | per-triangle Python dict loop, same algorithm twice | 30-50x | 0.5 d |
+Several of these are "vectorise in numpy first" (A2, A3, A6, A10, A11): about a third of the Rust effort for most of the gain.
+Where Rust would NOT help: Warp modal ring/bubble/click synthesis and `_collide` kernels (GPU), `eigsh` shift-invert
+(ARPACK dominates the bake), fftconvolve/resample_poly/sosfiltfilt, Steam Audio ctypes loops, ConvexHull/cKDTree,
+manifold3d booleans, simkit dispatch code.
+
+### More duplicated code paths found here (extends section 2)
+- **`vertex_normals` written 10 times** with `np.add.at` (cloth/hero.py:51, audio/modal/{shell:73,tetmesh:47},
+  cloth_unified:505, hair/field.py:35, core/character_view.py:38, character/{posing:318,scan_skin:335,skin_surface:225,grown_hand:161}).
+  One Rust kernel (or the existing `segment_reduce`) replaces all ten. ~1.5 d including callers.
+- **Edge/hinge adjacency written 5 times** (audio/modal/crumple, destruction/crumple, cloth_vbd `tri_of`, cloth/hero.py:82,
+  cloth/fit `keys`). Folds into the topology kernel (D4).
+- **Four cloth backends repeat sheet prep** (mass, radius, bend, seams, attachments: cloth_vbd:459, cloth_unified:237,
+  cloth_zozo:828, plus NeDO) and `cloth_groups.py` has an explicit fallback between them. A bug fixed in one stays live
+  in the others. Shared prep layer: 4-6 d, high regression risk; do it when the lineup shrinks (ZOZO is reference only).
+- **Two sound-event extractors** (`audio/events.py` from physics records, `audio/modal/bridge.py` from baked frames)
+  with separately duplicated slide/roll/impact thresholds; they will drift. Merge into one.
+- Weld/dedup copy count is now 7 with `cloth/hardware.py:233`.
