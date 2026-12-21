@@ -187,6 +187,18 @@ def free_fists(ch) -> list[str]:
     return out
 
 
+def visible_meshes(stage) -> list:
+    """The mesh prims of a USD stage that a viewer would draw, in file order."""
+    from pxr import UsdGeom
+
+    out = []
+    for p in stage.Traverse():
+        im = UsdGeom.Imageable(p)
+        if p.IsA(UsdGeom.Mesh) and im.ComputeVisibility() != "invisible" and im.ComputePurpose() not in ("proxy", "guide"):
+            out.append(p)
+    return out
+
+
 def read_body(path: str | Path) -> tuple[np.ndarray, np.ndarray]:
     """Points and triangles of every visible mesh in a body file, in the file's own axes."""
     from ..cloth.hardware import read_mesh
@@ -197,16 +209,13 @@ def read_body(path: str | Path) -> tuple[np.ndarray, np.ndarray]:
         return np.column_stack([v[:, 0], v[:, 2], -v[:, 1]]), f  # the reader turned it Z up; ``upright`` does that
     if not ext.startswith(".usd"):
         return read_mesh(str(path))
-    from pxr import Usd, UsdGeom
+    from pxr import Usd
 
     stage = Usd.Stage.Open(str(path)) if Path(path).is_file() else None
     if stage is None:
         raise ValueError("cannot open the file")
     vs, fs, at = [], [], 0
-    for p in stage.Traverse():
-        im = UsdGeom.Imageable(p)
-        if not p.IsA(UsdGeom.Mesh) or im.ComputeVisibility() == "invisible" or im.ComputePurpose() in ("proxy", "guide"):
-            continue
+    for p in visible_meshes(stage):
         v, f = read_mesh(str(path), str(p.GetPath()))
         vs.append(v)
         fs.append(f + at)
@@ -216,15 +225,31 @@ def read_body(path: str | Path) -> tuple[np.ndarray, np.ndarray]:
     return np.concatenate(vs), np.concatenate(fs)
 
 
-def import_package(path: str | Path, name: str, out_root: Path, up: str = "auto", height_m: float = 0.0):
-    """Read a mesh file, rig it and publish it as a character package: (root layer, report)."""
+def import_package(path: str | Path, name: str, out_root: Path, up: str = "auto", height_m: float = 0.0,
+                   look: bool = True, skin_mm: float = 0.0) -> tuple[str, dict]:  # fmt: skip
+    """Read a mesh file, rig it and publish it as a character package: (root layer, report). ``look`` also brings its
+    textures and materials (``body_look``); a file whose look can't be read still imports, and the report says why."""
     from splatchar.bodyrig import inside_out
     from splatchar.package import publish
 
+    from . import body_look
+
     v, f = read_body(path)
     p, done = upright(v, f, up, height_m)
-    if inside_out(p, f):
+    flip = inside_out(p, f)
+    if flip:
         f, done["faces_flipped"] = f[:, ::-1], True
     ch, report = build_character(name, p, f)
     pub = publish(ch, out_root, note=f"imported body {Path(path).name}")
-    return str(pub.path), {**report, **done}
+    report = {**report, **done}
+    if look:
+        from .look_read import read_look
+
+        try:
+            got = read_look(path)
+            if flip:
+                got.uv = got.uv[:, ::-1]
+            report["look"] = body_look.bake(pub.path, p, f, got, skin_mm or body_look.SKIN_MM)
+        except (ValueError, OSError, KeyError, IndexError, MemoryError) as e:
+            report["look"] = {"parts": [], "notes": [f"its textures were not brought in: {e}"]}
+    return str(pub.path), report

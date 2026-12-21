@@ -603,7 +603,7 @@ def skin_colour(P):
 
 def import_scan(maps: dict, cell_mm: float = 0.2, face: bool = True, flip: str = "auto", subdiv: int | None = None,
                 scale: float = 1.0, log=print, parts="first", normal_map: bool = True, recipe: bool = False,
-                age: float = 25.0):
+                age: float = 25.0, keep_normals: bool = False):
     """A scan's maps (:func:`load_scan`) as one brick store of biophysical skin: tiles ``normal`` (bc5), ``colour``
     (bc7, the scan's own colour for the real-time view), ``skin_epi`` + ``skin_derm`` (f16 physical melanin, eumelanin,
     epidermis, blood, oxygenation, scatter) and ``roughmetal`` (bc5), Z up, metres (``scale`` turns the file's units
@@ -616,7 +616,8 @@ def import_scan(maps: dict, cell_mm: float = 0.2, face: bool = True, flip: str =
     drops eyes and teeth). ``normal_map`` False bakes the mesh's own smooth normal instead of the file's normal map
     (the A/B against our own relief). ``recipe`` True also bakes our detail recipe (``pores``: follicle openings,
     ``relief``: the microrelief furrows, by region: :func:`import_recipe_values`) so imported skin gets the same
-    hit-time pores and furrows as grown skin; ``age`` (years) scales them."""
+    hit-time pores and furrows as grown skin; ``age`` (years) scales them. ``keep_normals``: the parts carry smooth
+    normals of their own (one skin cut into several materials), used as they are."""
     import numpy as np
     from ..character import stores as S
     from ..unified import bricks as B
@@ -645,7 +646,8 @@ def import_scan(maps: dict, cell_mm: float = 0.2, face: bool = True, flip: str =
     turned = flip_v(turned, do_flip)
     edge = float(np.mean([mean_edge(pt) for pt in turned["colour"]]))
     levels = subdiv if subdiv is not None else (1 if edge > 2.5e-3 else 0)
-    turned = {k: [smooth_part(pt, levels) for pt in parts_] for k, parts_ in turned.items()}
+    if not keep_normals:
+        turned = {k: [smooth_part(pt, levels) for pt in parts_] for k, parts_ in turned.items()}
     cps = turned["colour"]
     whole = _merged(cps)
     lo, hi = whole.points.min(0), whole.points.max(0)
