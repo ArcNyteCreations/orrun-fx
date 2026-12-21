@@ -28,12 +28,12 @@
 // and mobility for the pressure solve), fls_g2p (what the water did to each particle).
 //   fl_g2p      PIC/FLIP blend + APIC affine back, RK2 move, push out of colliders, spray, kill height
 import scatter;
+import blockhash;
 import bvh;
 import bricks;
 import grid;
 
 static const uint NONE = 0xFFFFFFFFu;
-static const int64_t EMPTY = int64_t(-1);
 static const int BOX = 24;
 static const int PART = 24;
 static const int ACC = 10;     // int64 per cell: (mass, momentum) of faces x, y, z, the cell's mass, then
@@ -73,7 +73,7 @@ struct FlipSim
     float* v;            // 3
     float* C;            // 9: rows = the affine of face components x, y, z
     uint* flag;          // LIQUID, SPRAY or DEAD
-    int64_t* keys;       // hash table: block key or EMPTY
+    uint64_t* keys;      // hash table: block key or EMPTY_KEY
     uint* vals;          // hash table: the block's slot (NONE: past the pool)
     int* bcoord;         // 3 per slot: block coordinate
     uint* bhash;         // per slot: its hash table entry
@@ -139,74 +139,31 @@ float3 quat_inv_rot(float4 q, float3 v) { return quat_rot(float4(-q.xyz, q.w), v
 
 // --- the block hash table ----------------------------------------------------------------------------------------
 
-static const int KEY_OFF = 1 << 20;
-
-int64_t block_key(int3 b)
-{
-    uint64_t x = uint64_t(b.x + KEY_OFF) & 0x1FFFFFull, y = uint64_t(b.y + KEY_OFF) & 0x1FFFFFull,
-             z = uint64_t(b.z + KEY_OFF) & 0x1FFFFFull;
-    return int64_t(x | (y << 21) | (z << 42));
-}
-
-uint hash_of(int64_t key, int mask)
-{
-    uint64_t k = uint64_t(key);
-    k ^= k >> 33;
-    k *= 0xff51afd7ed558ccdull;
-    k ^= k >> 33;
-    k *= 0xc4ceb9fe1a85ec53ull;
-    k ^= k >> 33;
-    return uint(k) & uint(mask);
-}
-
 // the slot of block b, or NONE
 uint find_block(FlipSim s, int3 b)
 {
-    int64_t key = block_key(b);
-    uint h = hash_of(key, s.hmask);
-    for (int i = 0; i < s.max_probe; i++)
-    {
-        int64_t k = s.keys[h];
-        if (k == key) return s.vals[h];
-        if (k == EMPTY) return NONE;
-        h = (h + 1u) & uint(s.hmask);
-    }
-    return NONE;
+    int e = find_key(s.keys, s.hmask, s.max_probe, b);
+    return e < 0 ? NONE : s.vals[e];
 }
 
 void claim(FlipSim s, int3 b)
 {
-    int64_t key = block_key(b);
-    uint h = hash_of(key, s.hmask);
-    for (int i = 0; i < s.max_probe; i++)
+    bool fresh;
+    int e = insert_key(s.keys, s.hmask, s.max_probe, b, fresh);
+    if (e < 0) s.counts[C_OVERFLOW] = 1u;  // table full
+    if (!fresh) return;
+    uint slot = ((Atomic<uint>*)(s.counts + C_ACTIVE)).add(1u);
+    if (int(slot) >= s.cap)
     {
-        int64_t k = s.keys[h];
-        if (k == key) return;
-        if (k == EMPTY)
-        {
-            Atomic<int64_t>* a = (Atomic<int64_t>*)(s.keys + h);
-            int64_t old = a.compareExchange(EMPTY, key);
-            if (old == EMPTY)
-            {
-                uint slot = ((Atomic<uint>*)(s.counts + C_ACTIVE)).add(1u);
-                if (int(slot) >= s.cap)
-                {
-                    s.counts[C_OVERFLOW] = 1u;  // vals keeps NONE: the host grows the pool and redoes the call
-                    return;
-                }
-                s.bcoord[3 * slot] = b.x; s.bcoord[3 * slot + 1] = b.y; s.bcoord[3 * slot + 2] = b.z;
-                s.bhash[slot] = h;
-                for (int c = 0; c < 64 * ACC; c++) s.acc[int(slot) * 64 * ACC + c] = 0;
-                if (s.n_sed > 0)
-                    for (int c = 0; c < 64 * SACC; c++) s.sed->acc[int(slot) * 64 * SACC + c] = 0;
-                s.vals[h] = slot;
-                return;
-            }
-            if (old == key) return;
-        }
-        h = (h + 1u) & uint(s.hmask);
+        s.counts[C_OVERFLOW] = 1u;  // vals keeps NONE: the host grows the pool and redoes the call
+        return;
     }
-    s.counts[C_OVERFLOW] = 1u;  // table full
+    s.bcoord[3 * slot] = b.x; s.bcoord[3 * slot + 1] = b.y; s.bcoord[3 * slot + 2] = b.z;
+    s.bhash[slot] = uint(e);
+    for (int c = 0; c < 64 * ACC; c++) s.acc[int(slot) * 64 * ACC + c] = 0;
+    if (s.n_sed > 0)
+        for (int c = 0; c < 64 * SACC; c++) s.sed->acc[int(slot) * 64 * SACC + c] = 0;
+    s.vals[e] = slot;
 }
 
 // the cell index (slot * 64 + local) of a cell coordinate, or -1
@@ -410,7 +367,7 @@ void fl_reset(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     if (i < int(s.counts[C_PREV]))
     {
         uint h = s.bhash[i];
-        s.keys[h] = EMPTY;
+        s.keys[h] = EMPTY_KEY;
         s.vals[h] = NONE;
     }
 }
@@ -1419,7 +1376,7 @@ void fl_clear_table(uint3 t: SV_DispatchThreadID)
 {
     FlipSim s = *pc.s;
     int i = int(t.x) + pc.off;
-    if (i <= s.hmask) { s.keys[i] = EMPTY; s.vals[i] = NONE; }
+    if (i <= s.hmask) { s.keys[i] = EMPTY_KEY; s.vals[i] = NONE; }
     if (i == 0)
     {
         s.counts[C_PREV] = 0u;
