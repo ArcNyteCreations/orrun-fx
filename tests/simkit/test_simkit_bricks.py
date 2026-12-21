@@ -4,6 +4,9 @@ distance equal to BrickStore._own_sdf (level-0 trilinear, coarser levels where l
 cells), gradient equal to the trilinear read's slope."""
 
 import struct
+import subprocess
+import sys
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -109,3 +112,52 @@ def test_brick_query_matches_cpu_store():
         if s == 1:
             assert (got[:, 0] == np.float32(st.far())).any()  # absent at every level: far
     rp.close()
+
+
+_GUARD = r"""
+import ctypes, mmap, sys
+import numpy as np
+sys.path.insert(0, sys.argv[1])
+import test_simkit_bricks as T
+from orrunfx.simkit import device
+from orrunfx.simkit.bricks import SimBricks
+from orrunfx.simkit.prims import buffer
+from orrunfx.simkit.vkreplay import Replay
+
+try:
+    dev = device.sim_device()
+except Exception as e:  # no Vulkan driver at all
+    print("skip: no Vulkan device:", e)
+    sys.exit(0)
+if "llvmpipe" not in dev.info.adapter_name:
+    print("skip: a hardware GPU's addresses are not host pointers")
+    sys.exit(0)
+box, _ = T._stores()
+sb = SimBricks(dev, [box])
+libc = ctypes.CDLL(None)
+libc.mmap.restype = ctypes.c_void_p
+libc.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_long]
+libc.mprotect.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int]
+page = mmap.PAGESIZE
+raw = sb.bufs["store_child"].to_numpy().tobytes()
+at = libc.mmap(None, 2 * page, mmap.PROT_READ | mmap.PROT_WRITE, mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS, -1, 0)
+ctypes.memmove(at + page, raw, len(raw))
+assert libc.mprotect(at, page, 0) == 0  # the page before the table: any access faults
+info = sb.info.to_numpy().copy().view(np.uint64)
+info[3] = at + page  # BrickArrays.store_child
+sb.info = buffer(dev, 0, info.view(np.uint8))
+pts = np.random.default_rng(0).uniform(-0.2, 0.2, (4096, 3))
+T._run(dev, Replay(dev), sb, 0, pts)
+print("ok")
+"""
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="needs mmap/mprotect and lavapipe")
+def test_the_walk_reads_nothing_before_its_child_table():
+    """Issue 530: past level 0 the walk asked for store_child[-1], which lavapipe loads even with no lane left; it
+    crashed now and then, when the table started a mapping. Here the page before it always faults."""
+    r = subprocess.run([sys.executable, "-c", _GUARD, str(Path(__file__).parent)], capture_output=True, text=True,
+                       timeout=300)
+    if "skip:" in r.stdout:
+        pytest.skip(r.stdout.strip())
+    assert r.returncode == 0 and "ok" in r.stdout, f"exit {r.returncode}\n{r.stderr[-2000:]}"
