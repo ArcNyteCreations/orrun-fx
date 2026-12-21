@@ -1,0 +1,58 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Paint mode in the app (docs/plans/field-painter.md gate G12): a box painted with the mouse and keys. The mode
+row's Paint button enters it with the Paint box showing; the box's Add menu lays a smart material; two drags
+with the mirror on paint red into one paint layer (red on both sides); the eraser takes the first stroke away
+where it crosses it; the box puts the layer in a folder with a Dirt generator; Tab leaves; undo walks back to
+the start. Runs tests/app/paint_bench.py in its own process."""
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("PySide6")
+pytest.importorskip("slangpy")
+
+HERE = Path(__file__).resolve().parent
+
+
+@pytest.fixture(scope="module")
+def run():
+    env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "ORRUNFX_VIEWPORT": "software"}
+    p = subprocess.run([sys.executable, str(HERE / "paint_bench.py")], env=env, capture_output=True, text=True,
+                       timeout=1200)  # fmt: skip
+    line = next((ln for ln in p.stdout.splitlines() if ln.startswith("PAINT ")), None)
+    if line is None and "Vulkan" in p.stderr and "device" in p.stderr.lower():
+        pytest.skip("no Vulkan device for the paint kernels")
+    assert line, p.stdout[-2000:] + p.stderr[-4000:]
+    return json.loads(line[len("PAINT "):])
+
+
+def test_paint_mode_enters_with_its_box(run):
+    assert run["entered"] and run["box"]
+    assert run["after_smart"] == ["fill", "fill"], "Chipped Paint's two fills, from the box's Add menu"
+
+
+def test_drags_paint_one_layer_with_the_mirror(run):
+    assert run["paint_layer"] == {"kind": "paint", "strokes": 2}
+    for c in run["red_mid"]:  # the stroke and its mirror image
+        assert c[0] > 0.7 and c[1] < 0.15, run["red_mid"]
+
+
+def test_the_eraser_takes_the_stroke_away_where_it_crosses(run):
+    here, mirror, beside = run["after_erase"]
+    assert here[1] > 0.3, "the erased spot shows the material below again"
+    assert mirror[0] > 0.7 and beside[0] > 0.7, "the mirror image and the rest of the stroke stay"
+
+
+def test_folders_and_generators_from_the_box(run):
+    assert run["rows"][:2] == [[0, "folder"], [1, "paint"]]
+    assert run["folder_masks"] == ["generator"]
+
+
+def test_tab_leaves_and_undo_walks_back(run):
+    assert run["object_after_tab"]
+    assert run["steps"] == 6 and run["back"]

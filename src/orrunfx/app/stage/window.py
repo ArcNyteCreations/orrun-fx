@@ -56,7 +56,8 @@ VERBS: tuple[Verb, ...] = (
     Verb("Model", "Layout", "Build the scene: Add puts objects in; select one to see its settings (Lens)"),
     Verb("Sculpt", "Layout", "Sculpt mode: brushes on any field, tissues on a Character Body  (F radius, Shift+F "
                              "strength, Ctrl inverts, Shift smooths)", mode="sculpt"),
-    Verb("Paint", None, "Paint is not ready yet: painting on fields works from code mode; its brushes are being built"),
+    Verb("Paint", "Layout", "Paint mode: brushes, layers, folders and smart materials on any field  (E eraser, "
+                            "I pick colour, F radius, X mirror)", mode="paint"),
     Verb("Dress", "Cloth", "The pattern window: draw panels, sew seams, pick fabrics", ("Pattern",), "CHARACTER"),
     Verb("Groom", "Groom", "Groom hair and fur: brushes on the shelf, drag on the skin. Shift smooths, Ctrl inverts",
          group="CHARACTER"),
@@ -531,6 +532,8 @@ MODE_ROW = (
     ("edit", "Edit", "Edit mode: faces, edges, corners and parts of a field model  (Tab)"),
     ("sculpt", "Sculpt", "Sculpt mode: brushes on any field, tissues on a Character Body  (F radius, Shift+F strength, "
                          "Ctrl inverts, Shift smooths)"),
+    ("paint", "Paint", "Paint mode: brushes, layers, folders and smart materials on any field  (E eraser, I pick "
+                       "colour, F radius, X mirror)"),
     ("rig", "Rig", "Rig mode: hinges, pistons and gears on the parts; drag to pose, I to key, P for physical"),
     ("curve", "Curve", "Curve mode: click points of a Field Spline, drag points and handles; E extrude, C close"),
     ("retopo", "Retopo", "Retopo mode: four clicks on the surface make a quad; R relax, M mirror, U UV layout"),

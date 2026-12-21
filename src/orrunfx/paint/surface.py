@@ -42,6 +42,7 @@ class Part:
     n: np.ndarray
     found: np.ndarray  # the texel's line crossed the surface (else: the nearest point of the zero set)
     raw: object = None  # the (n, 8) float32 sample buffer on the device
+    source: object = None  # the store whose tiles this one was laid out again from (another texel size), or None
 
     @property
     def scale(self) -> float:
@@ -71,7 +72,9 @@ def ensure_layout(store, model=None, r: int = DEFAULT_R) -> None:
 class BrickSamples:
     """The paint samples of a set of stores placed by 3x4 matrices (``import_nodes.store_instances``)."""
 
-    def __init__(self, instances: list, gpu=None):
+    def __init__(self, instances: list, gpu=None, r: int | None = None):
+        """``r``: texels a tile side to paint at (``detail``); a store with tiles of another size is laid out again
+        at ``r`` and its own tiles are read at the new texels. None keeps each store's own size."""
         from ..simkit.bricks import SimBricks
         from .gpu import gpu as get_gpu
 
@@ -80,8 +83,12 @@ class BrickSamples:
         self._bricks = []
         for store, m in instances:
             m = np.asarray(m, np.float64).reshape(3, 4)
+            source = None
+            if r is not None and int(r) != tile_r(store) and store.levels[0].ntiles:
+                source, store = store, relaid(store)
             bi, f = store.tile_layout()
-            r = tile_r(store)
+            r_ = int(r) if r is not None else tile_r(store)
+            r = r_
             n = len(bi) * r * r
             sb = SimBricks(g.dev, [store])
             self._bricks.append(sb)
@@ -96,7 +103,7 @@ class BrickSamples:
                 g.run("ps_surface", n, sb.info, [g.buffer(tiles), g.buffer(par), out], [r, 0])
             raw = g.read(out, np.float32, (n, 8))
             self.parts.append(Part(store, m, bi, f, r, raw[:, :3].astype(np.float64), raw[:, 4:7].astype(np.float64),
-                                   raw[:, 3] > 0.5, out))
+                                   raw[:, 3] > 0.5, out, source))
         P, N, rad = [], [], []
         for pt in self.parts:
             M = pt.matrix
@@ -197,9 +204,25 @@ class BrickSamples:
         mid grey, roughness 0.5, the field normal. Albedo in linear ACEScg as splatchar keeps it."""
         from splatchar.paint.colors import srgb_to_acescg
 
-        cols, rough, metal, nrm, tan, an = [], [], [], [], [], []
+        cols, rough, metal, nrm, tan, an, emi, msk = [], [], [], [], [], [], [], []
         for pt, nw in zip(self.parts, np.split(self.normals, self.offsets()[1:-1]), strict=True):
             st, k = pt.store, len(pt.p)
+            if pt.source is not None:  # laid out again at another texel size: read the source's tiles there
+                c, rm, nt, e, mk = _resampled(pt, nw)
+                cols.append(srgb_to_acescg(c / 255.0) if c is not None else
+                            np.full((k, 3), srgb_to_acescg([[0.5] * 3])[0]))
+                rough.append(rm[:, 0] / 255.0 if rm is not None else np.full(k, 0.5))
+                metal.append(rm[:, 1] / 255.0 if rm is not None else np.zeros(k))
+                nrm.append(nt if nt is not None else nw)
+                tan.append(_default_tangent(nw))
+                an.append(np.zeros(k))
+                emi.append(e if e is not None else np.zeros((k, 3)))
+                msk.append(mk if mk is not None else np.tile([1.0, 1.0, 0.0], (k, 1)))
+                continue
+            e = _texels(st, "emission", k)
+            emi.append(e if e is not None else np.zeros((k, 3)))
+            mk = _texels(st, "openpbr_mask", k)
+            msk.append(mk if mk is not None else np.tile([1.0, 1.0, 0.0], (k, 1)))
             c = _texels(st, "colour", k)
             cols.append(srgb_to_acescg(c / 255.0) if c is not None else np.full((k, 3), srgb_to_acescg([[0.5] * 3])[0]))
             rm = _texels(st, "roughmetal", k)
@@ -216,8 +239,11 @@ class BrickSamples:
                 tan.append(t)
                 an.append(a)
         cat = (lambda x: np.concatenate(x)) if self.parts else (lambda x: np.zeros(0))
+        mk = cat(msk).reshape(-1, 3) if self.parts else np.zeros((0, 3))
         return {"albedo": cat(cols), "roughness": cat(rough), "specular": np.full(len(self), 0.5),
-                "metal": cat(metal), "normal": cat(nrm), "anisotropy": cat(an), "tangent": cat(tan)}
+                "metal": cat(metal), "normal": cat(nrm), "anisotropy": cat(an), "tangent": cat(tan),
+                "emission": cat(emi).reshape(-1, 3) if self.parts else np.zeros((0, 3)),
+                "height": mk[:, 2].copy(), "opacity": mk[:, 0].copy(), "coat": mk[:, 1].copy()}
 
     def write(self, ch: dict[str, np.ndarray]) -> list:
         """Copies of the stores with the stack's result as their tiles: colour (BC7 sRGB), roughness + metal
@@ -261,6 +287,15 @@ class BrickSamples:
                 put.append((TileChannel("aniso", "f16", pt.r, "physical", (0.0, 0.0, 0.0)), av))
             elif "aniso" in st.tile_channels:  # painted back to isotropic
                 put.append((st.tile_channels["aniso"], np.zeros((k, 3))))
+            # OpenPBR inputs the base tiles don't carry (orrunrender.field_tiles.PHYSICAL), only where painted or
+            # already there: emission (linear, the renderer's units) and openpbr_mask (opacity, coat weight, mm)
+            em = np.maximum(np.asarray(ch["emission"][sl], np.float64).reshape(k, 3), 0.0)
+            if em.max(initial=0.0) > 1e-6 or "emission" in st.tile_channels:
+                put.append((TileChannel("emission", "f16", pt.r, "physical", (0.0, 0.0, 0.0)), em))
+            mk = np.stack([np.clip(ch["opacity"][sl], 0, 1), np.clip(ch["coat"][sl], 0, 1),
+                           np.asarray(ch["height"][sl], np.float64)], 1)
+            if (np.abs(mk - [1.0, 1.0, 0.0]).max(initial=0.0) > 1e-4 or "openpbr_mask" in st.tile_channels):
+                put.append((TileChannel("openpbr_mask", "f16", pt.r, "physical", (1.0, 1.0, 0.0)), mk))
             for tc, v in put:
                 have = st.tile_channels.get(tc.name)
                 if have is not None and (have.codec, have.r, have.encoding) != (tc.codec, tc.r, tc.encoding):
@@ -294,6 +329,42 @@ def read_image(src) -> np.ndarray:
     w, h = q.width(), q.height()
     buf = np.frombuffer(q.constBits(), np.uint8, count=q.bytesPerLine() * h).reshape(h, q.bytesPerLine())
     return buf[:, : 4 * w].reshape(h, w, 4).astype(np.float64) / 255.0
+
+
+def relaid(store):
+    """A copy of ``store`` with the same tile layout (bricks and facings) and no tile channels: paint writes its
+    channels at a new texel size."""
+    st = _copy_store(store)
+    st.tile_channels = {}
+    for L in st.levels:
+        L.tiles = {}
+        L._decoded = {}
+    return st
+
+
+def _resampled(pt: Part, nw: np.ndarray):
+    """The source store's colour, roughness + metal, world normals, emission and OpenPBR mask at a relaid part's
+    texels (read through the store's own tile filter), each None where the source has none."""
+    src, P, n = pt.source, pt.p, pt.n
+
+    def has(name):
+        return name in src.tile_channels and name in src.levels[0].tiles
+
+    def get(name):
+        if not has(name):
+            return None
+        v = np.asarray(src.sample(name, P, n), np.float64)
+        tc = src.tile_channels[name]
+        return tc.physical(v) if tc.scale is not None else v
+
+    nt = None
+    if has("normal"):
+        from ..unified.texture_export import decode_normals
+
+        nl = decode_normals(src, src.sample("normal", P, n), n)
+        nt = nl @ pt.matrix[:, :3].T
+        nt /= np.maximum(np.linalg.norm(nt, axis=1, keepdims=True), 1e-12)
+    return get("colour"), get("roughmetal"), nt, get("emission"), get("openpbr_mask")
 
 
 def _texels(store, name: str, k: int) -> np.ndarray | None:
@@ -377,4 +448,4 @@ def _drop_channel(st, name: str) -> None:
         L.tiles.pop(name, None)
 
 
-__all__ = ["BAKES", "DIRS", "BrickSamples", "Part", "ensure_layout", "hemisphere", "tile_r"]
+__all__ = ["BAKES", "DIRS", "BrickSamples", "Part", "ensure_layout", "hemisphere", "relaid", "tile_r"]

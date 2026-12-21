@@ -612,6 +612,10 @@ class MainWindow(QMainWindow):
         self.curve_mode.attach()
         self.retopo_mode = RetopoMode(self)  # Retopo mode: a quad cage drawn on the shown field
         self.retopo_mode.attach()
+        from .paint_mode import PaintMode
+
+        self.paint_mode = PaintMode(self)  # Paint mode: brushes, layers and folders on the shown field
+        self.paint_mode.attach()
         self._update_undo_buttons()
         self._show_pipeline()
         self._fill_create()
@@ -4679,6 +4683,16 @@ class MainWindow(QMainWindow):
         if name in draws or name in ("undo", "redo", "set_node_param", "delete_node", "load_scene", "new_scene"):
             self.curve_mode.on_done(name, result)
             self.retopo_mode.on_done(name, result)
+        from ..paint.commands import PAINT_COMMANDS, PAINT_READS
+
+        if name in PAINT_COMMANDS and name not in PAINT_READS:  # Paint mode's strokes and layers changed the field
+            self._refresh_scene()
+            self._refresh_markers()
+            self._update_undo_buttons()
+            self._scene_changed(self.slider.value())
+        if name in PAINT_COMMANDS or name in ("undo", "redo", "set_node_param", "set_node_flag", "delete_node",
+                                              "load_scene", "new_scene", "connect", "disconnect"):
+            self.paint_mode.on_done(name, result)
         if name == "step" and self.cooking is not None and not (result or {}).get("cancelled"):
             self._end_cook()
 
@@ -4730,6 +4744,10 @@ class MainWindow(QMainWindow):
             self.curve_mode.on_failed(message)
         if message.split(":", 1)[0] in RETOPO_COMMANDS:
             self.retopo_mode.on_failed(message)
+        from ..paint.commands import PAINT_COMMANDS
+
+        if message.split(":", 1)[0] in PAINT_COMMANDS:
+            self.paint_mode.on_failed(message)
         if message.split(":", 1)[0] in RIG_COMMANDS:  # Rig mode too
             self.rig_mode.on_failed(message)
             if origin == "UI":
@@ -7335,6 +7353,9 @@ class MainWindow(QMainWindow):
 
             self.curve_mode.panel = curve_panel(self.viewport, self.curve_mode, self.stage)
             self.retopo_mode.panel = retopo_panel(self.viewport, self.retopo_mode, self.stage)
+            from .paint_panel import PaintPanel
+
+            self.paint_mode.panel = PaintPanel(self.viewport, self.paint_mode, self.stage)
             self.stage.on_mode = self.edit_mode.set_mode
             self.viewport.on_hover = self._stage_hover
         # the panels move into the drawers (docked glass slots over the shot)

@@ -9,8 +9,10 @@ import bricks;
 import grid;
 
 static const int DATA_ALIGN = 256;  // data offsets travel as float32 in units of 256 floats (exact to 4G floats)
-static const int CH = 13;      // channel slots: albedo 0-2, roughness 3, specular 4, metal 5, normal 6-8,
-                               // anisotropy 9, tangent 10-12 (stack.CHANNELS)
+static const int CH = 19;      // channel slots: albedo 0-2, roughness 3, specular 4, metal 5, normal 6-8,
+                               // anisotropy 9, tangent 10-12, emission 13-15, height 16 (mm), opacity 17,
+                               // coat 18 (stack.CHANNELS)
+static const int DEPTH = 4;    // folders inside folders
 static const int INS = 32;     // floats an instruction
 static const float PI = 3.14159265358979;
 
@@ -398,9 +400,14 @@ float mask_eval(float* ins, int i, float3 p, float3 n, float* bk, float* data)
 
 float3 unit3(float3 v) { return v / max(length(v), 1.0e-12); }
 
+// a channel's first slot and its width (stack.SLOT, stack.WIDTH)
+int slot_of(int ch) { return ch == 0 ? 0 : ch == 1 ? 3 : ch == 2 ? 4 : ch == 3 ? 5 : ch == 4 ? 6 : ch == 5 ? 9 :
+                             ch == 6 ? 10 : ch == 7 ? 13 : ch == 8 ? 16 : ch == 9 ? 17 : 18; }
+int width_of(int ch) { return (ch == 0 || ch == 7) ? 3 : 1; }
+
 void blend(inout float st[CH], int ch, int width, float3 v, float w, int mode, float3 geo)
 {
-    int at = ch == 0 ? 0 : ch == 1 ? 3 : ch == 2 ? 4 : ch == 3 ? 5 : ch == 4 ? 6 : ch == 5 ? 9 : 10;
+    int at = slot_of(ch);
     if (ch == 4)  // normal
     {
         float3 prev = float3(st[6], st[7], st[8]);
@@ -429,8 +436,8 @@ void blend(inout float st[CH], int ch, int width, float3 v, float w, int mode, f
         else if (mode == 5) target = pv < 0.5 ? 2.0 * pv * x : 1.0 - 2.0 * (1.0 - pv) * (1.0 - x);
         else target = pv + (x - 0.5);
         float o = pv + w * (target - pv);
-        if (ch == 0) o = max(o, 0.0);
-        else o = clamp(o, 0.0, 1.0);  // roughness, specular, metal, anisotropy
+        if (ch == 0 || ch == 7) o = max(o, 0.0);  // albedo, emission
+        else if (ch != 8) o = clamp(o, 0.0, 1.0);  // roughness, specular, metal, anisotropy, opacity, coat (height: mm)
         st[at + c] = o;
     }
 }
@@ -496,7 +503,8 @@ float3 fill_value(float* ins, int ch, float3 p, float3 n, float3x3 R)
 
 // samples: 8 floats (p world, 0, n world, 0); data[0..CH) of each sample's base is at code's data (base offset);
 // out: CH floats a sample. Ops: 1 layer (opacity), 2 mask, 3 fill (ch, blend, source...), 4 paint (ch, blend,
-// values offset, width, alpha offset), 5 base (data offset: CH floats a sample).
+// values offset, width, alpha offset), 5 base (data offset: CH floats a sample), 6 folder start (keep the channels
+// so far), 7 folder end (mix the folder's result over what was kept by the folder's opacity x its masks).
 [shader("compute")][numthreads(64, 1, 1)]
 void ps_stack(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)  // b0 samples, b1 bakes, b2 code, b3 data, b4 out; i0 ncode, i1 nb
 {
@@ -510,10 +518,11 @@ void ps_stack(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)  // b0 samples,
     float3x3 R = float3x3(tx, cross(geo, tx), geo);
     float* bk = pc.b1 + pc.i1 * i;
     float* data = pc.b3;
-    float st[CH];
-    for (int c = 0; c < CH; c++) st[c] = 0.0;
+    float st[CH] = {};
     float opacity = 0.0, m = 1.0;
     int have = 0;
+    float kept[DEPTH * CH] = {};
+    int depth = 0;
     for (int k = 0; k < pc.i0; k++)
     {
         float* ins = pc.b2 + INS * k;
@@ -523,6 +532,24 @@ void ps_stack(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)  // b0 samples,
             for (int c = 0; c < CH; c++) st[c] = data[DATA_ALIGN * int(ins[1]) + CH * i + c];
         }
         else if (op == 1) { opacity = ins[1]; m = 1.0; have = 0; }
+        else if (op == 6)
+        {
+            if (depth < DEPTH) for (int c = 0; c < CH; c++) kept[depth * CH + c] = st[c];
+            depth++;
+        }
+        else if (op == 7)
+        {
+            depth--;
+            if (depth >= 0 && depth < DEPTH)
+            {
+                float w = opacity * m;
+                for (int c = 0; c < CH; c++) st[c] = kept[depth * CH + c] + w * (st[c] - kept[depth * CH + c]);
+                float3 nn = unit3(float3(st[6], st[7], st[8]));
+                st[6] = nn.x; st[7] = nn.y; st[8] = nn.z;
+                float3 tt = float3(st[10], st[11], st[12]);
+                if (length(tt) > 1.0e-9) { tt = unit3(tt); st[10] = tt.x; st[11] = tt.y; st[12] = tt.z; }
+            }
+        }
         else if (op == 2)
         {
             float v = mask_eval(ins, i, p, geo, bk, data);
@@ -539,7 +566,7 @@ void ps_stack(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)  // b0 samples,
         {
             int ch = int(ins[1]);
             float3 v = fill_value(ins, ch, p, geo, R);
-            int width = ch == 0 ? 3 : 1;
+            int width = width_of(ch);
             blend(st, ch, width, v, opacity * m, int(ins[2]), geo);
         }
         else if (op == 4)
@@ -550,7 +577,7 @@ void ps_stack(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)  // b0 samples,
             float3 v = float3(data[off + width * i], width > 1 ? data[off + width * i + 1] : 0.0,
                               width > 2 ? data[off + width * i + 2] : 0.0);
             float a = ins[5] >= 0.0 ? data[DATA_ALIGN * int(ins[5]) + i] : 1.0;
-            blend(st, ch, ch == 0 ? 3 : 1, v, opacity * m * a, int(ins[2]), geo);
+            blend(st, ch, width_of(ch), v, opacity * m * a, int(ins[2]), geo);
         }
     }
     float* o = pc.b4 + CH * i;
@@ -558,7 +585,10 @@ void ps_stack(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)  // b0 samples,
 }
 
 // ---- brushes -------------------------------------------------------------------------------------------------------
-// dabs: centre xyz, radius, hardness (0 soft .. 1 hard), flow, 0, 0; out: the stroke's coverage 0..1 (max of dabs)
+// dabs: centre xyz, radius, hardness (0 soft .. 1 hard), flow, tip, seed; out: the stroke's coverage 0..1 (max of
+// dabs). Tips: 0 round, 1 square (a cube in 3D: square where it meets the surface), 2 spatter (round, broken up by
+// blobs a third of the radius), 3 grain (round, with fine grain a tenth of the radius), 4 chalk (round, broken at
+// the rim)
 [shader("compute")][numthreads(64, 1, 1)]
 void ps_dabs(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)  // b0 samples, b1 dabs, b2 out; i0 dabs
 {
@@ -570,10 +600,16 @@ void ps_dabs(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)  // b0 samples, 
     {
         float* d = pc.b1 + 8 * k;
         float rad = max(d[3], 1.0e-9);
-        float x = length(p - float3(d[0], d[1], d[2])) / rad;
+        float3 rel = p - float3(d[0], d[1], d[2]);
+        int tip = int(d[6]);
+        float x = tip == 1 ? max(abs(rel.x), max(abs(rel.y), abs(rel.z))) / rad : length(rel) / rad;
         if (x >= 1.0) continue;
         float hard = clamp(d[4], 0.0, 0.999);
         float c = x <= hard ? 1.0 : 1.0 - smoothstep(hard, 1.0, x);
+        int seed = int(d[7]);
+        if (tip == 2) c *= smoothstep(0.45, 0.6, fbm_q(p / (0.33 * rad), 2, 0.5, seed));
+        else if (tip == 3) c *= 0.35 + 0.65 * fbm_q(p / (0.1 * rad), 2, 0.5, seed);
+        else if (tip == 4) c *= smoothstep(0.0, 0.25, fbm_q(p / (0.2 * rad), 2, 0.5, seed) - 0.6 * x + 0.3);
         cov = max(cov, c * d[5]);
     }
     pc.b2[i] = cov;

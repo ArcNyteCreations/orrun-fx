@@ -19,7 +19,9 @@
   "main_window:autocook_btn": "the window fixture keeps auto-cook off, or a cook outlives teardown",
   "main_window:act_render_image": "starts a GPU render worker process; tests/app/test_final_render.py covers it",
   "main_window:act_render_animation": "starts a GPU render worker process for every cooked frame; tests/app/test_final_render.py covers it",
-  "main_window:act_render_settings": "opens a modal dialog; tests/app/test_final_render.py covers it"
+  "main_window:act_render_settings": "opens a modal dialog; tests/app/test_final_render.py covers it",
+  "paint_panel:export_btn": "bakes and writes files into the person's home folder (tests/paint/test_paint_export_ai.py covers paint_export)",
+  "paint_panel:ai_btn": "opens a modal prompt or the AI setup dialog; with a backend it contacts it (tests/paint/test_paint_export_ai.py covers paint_ai_texture against fake servers)"
  },
  "baseline": [
   "character_panel:empty_btn",
@@ -50,7 +52,6 @@
   "main_window:solid_btn",
   "main_window:workspace_buttons",
   "main_window:ws_menu_btn",
-  "stage/window:add_btn",
   "stage/window:cancel_btn",
   "stage/window:drawer_buttons",
   "stage/window:menu_btn",
