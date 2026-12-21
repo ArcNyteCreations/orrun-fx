@@ -15,8 +15,10 @@ import numpy as np
 from .brushes import Stroke, StrokeError
 from .layer import TARGETS
 
-SCULPT_COMMANDS = ("sculpt_stroke", "sculpt_layers", "sculpt_layer_add", "sculpt_layer_set", "sculpt_body")
-SCULPT_READS = ("sculpt_layers", "sculpt_body")
+SCULPT_COMMANDS = ("sculpt_stroke", "sculpt_layers", "sculpt_layer_add", "sculpt_layer_set", "sculpt_body",
+                   "sculpt_op", "sculpt_marks", "sculpt_trim", "sculpt_extract")
+SCULPT_READS = ("sculpt_layers", "sculpt_body", "sculpt_marks")
+REGION_MAX = 60_000  # balls in an extract or slice region
 LAYER_SETTINGS = ("opacity", "tissue", "driver", "cell", "name")
 
 
@@ -153,6 +155,255 @@ class SculptCommands:
             self._prune_gens()  # a refused stroke: its generations are held by nothing
             raise
         return {**out, "strokes": plan["count"], "key": plan["data"].get("key")}
+
+    def sculpt_op(self, node: str, op: dict, layer: str | None = None, new_layer: bool = False) -> dict:
+        """Add one mask, face set or hide op to a Sculpt Layer (one undo step; it replays like a stroke):
+        ``op`` is {"op": "mask_filter", "mode": grow|shrink|smooth|sharpen|contrast|invert|clear, "amount": cells},
+        {"op": "mask_from", "source": cavity|slope|set, "amount" | "direction" + "angle" | "set", "combine"},
+        {"op": "expand", "seed": [x, y, z], "distance": m, "target": mask|set, "set"},
+        {"op": "gesture", "shape": box|lasso|line|polyline, "points": [[x, y], ...] in the view's NDC (-1..1),
+        "matrix": the view's 4x4 world-to-clip matrix (16 numbers, rows first), "target": mask|unmask|set|hide,
+        "set", "combine"}, or {"op": "hide" | "show", "sets": [ids]} (empty = all). The box the op works in
+        (``lo``, ``hi``) defaults to the field's bounds. docs/SCULPT_MODE.md "Masks, face sets and gestures"."""
+        from . import ops as OP
+
+        if not isinstance(op, dict):
+            raise _err("op is an object such as {\"op\": \"mask_filter\", \"mode\": \"grow\"}")
+        d = dict(op)
+        plan = self._stroke_plan(node, {"brush": "mask", "radius": 1.0, "dabs": [[0.0, 0.0, 0.0]]}, layer, None,
+                                 None, new_layer)
+        if "lo" not in d or "hi" not in d:
+            lo, hi = plan["f"].bounds()
+            pad = 4 * 0.004
+            d.setdefault("lo", [float(v) - pad for v in lo])
+            d.setdefault("hi", [float(v) + pad for v in hi])
+        try:
+            data = OP.parse(d).to_dict()
+        except StrokeError as e:
+            raise _err(str(e)) from None
+        strokes = json.loads(plan["p"].get("strokes") or "[]")
+        strokes.append(data)
+        plan.update(data=data, text=json.dumps(strokes, separators=(",", ":")), count=len(strokes), brush=data["op"])
+        gens_text = self._stroke_gens(plan["target"] or node, plan["f"], plan["body"], plan["p"],
+                                      plan["frames_text"], plan["text"])  # fmt: skip
+        change, out = self._stroke_change(node, plan, gens_text)
+        label = data["op"].replace("_", " ") + (f" {data['mode']}" if "mode" in data else "")
+        self._edit(f"Sculpt: {label}", change)
+        return {**out, "strokes": plan["count"]}
+
+    def sculpt_marks(self, node: str, limit: int = 20000) -> dict:
+        """Where a Sculpt Layer's mask and face sets are, for the view to draw: up to ``limit`` points on the
+        surface {"points": [[x, y, z], ...], "mask": [0..1], "set": [ids], "hidden": [ids]}."""
+        from .canvas import SPAN
+
+        n = self._node(node)
+        if n["type"] != "sculpt_layer":
+            raise _err(f"{node!r} is not a Sculpt Layer node")
+        under = self._upstream(node)
+        f = self.field(under) if under else None
+        if f is None:
+            return {"points": [], "mask": [], "set": [], "hidden": []}
+        p = n["params"]
+        *_, state = self._stroke_state(node, f, self._body_of(f), p, p.get("frames", ""), p.get("strokes") or "[]")
+        keys = set(state.mask.blocks) | set(state.sets.blocks)
+        pts, ms, ss = [], [], []
+        cell = state.cell
+        for k in sorted(keys):
+            g0 = np.asarray(k, np.int64) * SPAN
+            g1 = g0 + SPAN - 1
+            m = state.mask.gather(g0, g1).reshape(-1)
+            sv = np.rint(state.sets.gather(g0, g1)).reshape(-1)
+            P = state.mask.points(g0, g1).reshape(-1, 3)
+            live = (m > 0.05) | (sv > 0)
+            if not live.any():
+                continue
+            P, m, sv = P[live], m[live], sv[live]
+            near = np.abs(np.asarray(f.distance(P)).reshape(-1)) <= 1.0 * cell
+            pts.append(P[near])
+            ms.append(m[near])
+            ss.append(sv[near])
+        if not pts:
+            return {"points": [], "mask": [], "set": [], "hidden": sorted(state.hidden)}
+        P, m, sv = np.concatenate(pts), np.concatenate(ms), np.concatenate(ss)
+        if len(P) > limit:
+            pick = np.linspace(0, len(P) - 1, int(limit)).astype(np.int64)
+            P, m, sv = P[pick], m[pick], sv[pick]
+        return {"points": P.round(6).tolist(), "mask": m.round(3).tolist(), "set": sv.astype(int).tolist(),
+                "hidden": sorted(state.hidden)}
+
+    def sculpt_trim(self, node: str, shape: str, points: list, matrix: list, mode: str = "cut",
+                    depth: float = 0.0) -> dict:
+        """Trim the shown field with a screen gesture (one undo step): ``shape`` box, lasso, polyline or line,
+        ``points`` in the view's NDC (-1..1), ``matrix`` the view's 4x4 world-to-clip matrix (rows first). ``mode``:
+        cut (remove what is inside, through the whole field), add (join a slab ``depth`` thick, centred on the
+        field), intersect (keep only what is inside); a line always cuts away the side to its left (Line Project).
+        The gesture becomes a Field Outline (or Field Half Space) node and a Field Boolean after ``node``; the next
+        sculpt stroke starts a new layer above it, so the trim keeps its place in the history."""
+        from ..fields.commands import _insert_after
+        from . import ops as OP
+
+        if shape not in OP.SHAPES:
+            raise _err(f"shape is one of {', '.join(OP.SHAPES)}")
+        if mode not in ("cut", "add", "intersect"):
+            raise _err("mode is cut, add or intersect")
+        try:
+            g = OP.parse({"op": "gesture", "shape": shape, "points": points, "matrix": matrix, "lo": [0, 0, 0],
+                          "hi": [1, 1, 1]}).data  # fmt: skip
+        except StrokeError as e:
+            raise _err(str(e)) from None
+        f = self.field(node)
+        if f is None:
+            raise _err(f"there is no field at {node!r} to trim")
+        lo, hi = (np.asarray(v, np.float64) for v in f.bounds())
+        c = (lo + hi) / 2
+        diag = float(np.linalg.norm(hi - lo))
+        M = np.asarray(g["matrix"], np.float64).reshape(4, 4)
+        try:
+            Mi = np.linalg.inv(M)
+        except np.linalg.LinAlgError:
+            raise _err("the view matrix cannot be inverted") from None
+
+        def ray(xy):
+            a = Mi @ [xy[0], xy[1], -1.0, 1.0]
+            b = Mi @ [xy[0], xy[1], 1.0, 1.0]
+            a, b = a[:3] / a[3], b[:3] / b[3]
+            return a, (b - a) / np.linalg.norm(b - a)
+
+        cxy, _ = OP.project(M, c[None])
+        o, v = ray(cxy[0])
+
+        def at_plane(xy):
+            a, dvec = ray(xy)
+            t = float((c - a) @ v) / max(float(dvec @ v), 1e-12)
+            return a + t * dvec
+
+        u = at_plane(cxy[0] + [0.1, 0.0]) - c
+        u -= (u @ v) * v
+        u /= max(float(np.linalg.norm(u)), 1e-12)
+        y = np.cross(v, u)
+        pts = np.asarray(g["points"], np.float64)
+        W = np.array([at_plane(q) for q in pts])
+        from ..core.field_nodes import _euler
+
+        def outline_nodes(gr):
+            if shape == "line":
+                ln = W[1] - W[0]
+                nrm = np.cross(v, ln)
+                nrm /= max(float(np.linalg.norm(nrm)), 1e-12)
+                mid = (pts[0] + pts[1]) / 2
+                perp = np.array([-(pts[1] - pts[0])[1], (pts[1] - pts[0])[0]])
+                left = at_plane(mid + 0.05 * perp / max(float(np.linalg.norm(perp)), 1e-12))
+                sgn = 1.0 if float((left - W[0]) @ nrm) > 0 else -1.0
+                z = -sgn * nrm
+                x = ln / max(float(np.linalg.norm(ln)), 1e-12)
+                R = np.stack([x, np.cross(z, x), z], 1)
+                cut = gr.add_node("field_half_space", gr.unique_id(f"{node}_trim_plane", numbered=True), {})
+                gr.set_param(cut, "center", [float(t) for t in W[0]])
+                gr.set_param(cut, "rotation", _euler(R))
+                return cut, "subtract"
+            loc = np.stack([(W - c) @ u, (W - c) @ y], 1)
+            if shape == "box":
+                lo2, hi2 = loc.min(0), loc.max(0)
+                loc = np.array([[lo2[0], lo2[1]], [hi2[0], lo2[1]], [hi2[0], hi2[1]], [lo2[0], hi2[1]]])
+            thick = float(depth) if mode == "add" and depth > 0 else 2.2 * diag + 1e-3
+            cut = gr.add_node("field_outline", gr.unique_id(f"{node}_trim_shape", numbered=True), {})
+            gr.set_param(cut, "shape", "lasso")
+            gr.set_param(cut, "points", json.dumps(loc.round(6).tolist(), separators=(",", ":")))
+            gr.set_param(cut, "size", [1.0, 1.0, thick])
+            gr.set_param(cut, "center", [float(t) for t in c])
+            gr.set_param(cut, "rotation", _euler(np.stack([u, y, v], 1)))
+            return cut, {"cut": "subtract", "add": "union", "intersect": "intersect"}[mode]
+
+        out = {}
+
+        def change(gr):
+            cut, how = outline_nodes(gr)
+            b = gr.add_node("field_boolean", gr.unique_id(f"{node}_trim", numbered=True), {})
+            gr.set_param(b, "mode", how)
+            _insert_after(gr, node, b, "a")
+            gr.connect(cut, "field", b, "b")
+            out.update(boolean=b, cutter=cut)
+
+        self._edit(f"Sculpt: trim ({shape}, {mode if shape != 'line' else 'project'})", change)
+        return out
+
+    def sculpt_extract(self, node: str, mode: str = "extract", face_set: int = 0, thickness: float = 0.004,
+                       depth: float = 0.0) -> dict:
+        """A new part from a Sculpt Layer's mask (``face_set`` 0) or one face set: ``mode`` extract (a shell
+        ``thickness`` thick over the area, outward, a new branch beside the layer), slice_out (the part under the
+        area, ``depth`` deep along the surface's normals, 0 = half the field's size, as a new part) or slice (that
+        part cut out of the layer's field, and also made a new part). One undo step."""
+        from ..fields.commands import _insert_after
+
+        if mode not in ("extract", "slice_out", "slice"):
+            raise _err("mode is extract, slice_out or slice")
+        n = self._node(node)
+        if n["type"] != "sculpt_layer":
+            raise _err(f"{node!r} is not a Sculpt Layer node")
+        under = self._upstream(node)
+        f = self.field(under) if under else None
+        if f is None:
+            raise _err(f"there is no field under {node!r}")
+        p = n["params"]
+        *_, state = self._stroke_state(node, f, self._body_of(f), p, p.get("frames", ""), p.get("strokes") or "[]")
+        marks = self.sculpt_marks(node, limit=10**9)
+        P = np.asarray(marks["points"], np.float64).reshape(-1, 3)
+        if face_set:
+            keep = np.asarray(marks["set"]) == int(face_set)
+        else:
+            keep = np.asarray(marks["mask"]) >= 0.5
+        P = P[keep]
+        if not len(P):
+            raise _err("nothing is masked" if not face_set else f"face set {face_set} is empty")
+        spacing = 2.0 * state.cell
+        P = P[np.sort(np.unique(np.floor(P / spacing).astype(np.int64), axis=0, return_index=True)[1])]
+        e3 = np.eye(3) * (0.5 * state.cell)
+        g = np.stack([np.asarray(f.distance(P + e3[a])) - np.asarray(f.distance(P - e3[a])) for a in range(3)], 1)
+        nrm = g / np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-12)
+        lo, hi = (np.asarray(v, np.float64) for v in f.bounds())
+        reach = float(thickness) if mode == "extract" else -(float(depth) or 0.5 * float(np.linalg.norm(hi - lo)))
+        # the region: balls stacked along each point's normal through the new part (outward for a shell, inward for
+        # a slice), thinned to at most REGION_MAX balls by widening the spacing
+        while True:
+            steps = np.arange(0.0, abs(reach) + spacing, spacing) * np.sign(reach or 1.0)
+            if len(P) * len(steps) <= REGION_MAX or spacing > abs(reach):
+                break
+            spacing *= 1.25
+            P2 = np.floor(P / spacing).astype(np.int64)
+            pick = np.sort(np.unique(P2, axis=0, return_index=True)[1])
+            P, nrm = P[pick], nrm[pick]
+        Q = (P[:, None, :] + steps[None, :, None] * nrm[:, None, :]).reshape(-1, 3)
+        P = Q[np.sort(np.unique(np.floor(Q / spacing).astype(np.int64), axis=0, return_index=True)[1])][:REGION_MAX]
+        region = json.dumps(P.round(5).tolist(), separators=(",", ":"))
+        out = {}
+
+        def make(gr, m, name):
+            nid = gr.add_node("sculpt_extract", gr.unique_id(f"{node}_{name}", numbered=True), {})
+            gr.set_param(nid, "mode", m)
+            gr.set_param(nid, "region", region)
+            gr.set_param(nid, "spacing", float(spacing))
+            gr.set_param(nid, "thickness", float(thickness))
+            return nid
+
+        def change(gr):
+            if mode == "slice":
+                rest = make(gr, "slice_rest", "slice")
+                _insert_after(gr, node, rest, "field")
+                piece = make(gr, "slice_out", "piece")
+                gr.connect(node, "field", piece, "field")
+                out.update(rest=rest, part=piece)
+            else:
+                part = make(gr, mode, "extract" if mode == "extract" else "piece")
+                gr.connect(node, "field", part, "field")
+                out["part"] = part
+
+        self._edit(f"Sculpt: {mode.replace('_', ' ')}", change)
+        return {**out, "points": len(P)}
+
+    def _body_of(self, f):
+        from ..core.sculpt_nodes import body_of
+
+        return body_of(f)
 
     def _sculpt_preview(self, node: str, stroke: dict, layer: str | None = None, tissue: str | None = None,
                         driver: str | None = None, new_layer: bool = False) -> tuple[dict, str, dict]:

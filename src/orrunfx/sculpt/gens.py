@@ -141,13 +141,16 @@ class GenBand:
 class LayerGens:
     """A layer's replayed state: the base generation, a work generation per corrective key, the painted mask."""
 
-    __slots__ = ("base", "cell", "mask", "mask_known", "works")
+    __slots__ = ("base", "cell", "hidden", "mask", "mask_known", "sets", "works")
 
-    def __init__(self, cell: float, base, works: dict | None = None, mask: Canvas | None = None):
+    def __init__(self, cell: float, base, works: dict | None = None, mask: Canvas | None = None,
+                 sets: Canvas | None = None, hidden: frozenset = frozenset()):
         self.cell = float(cell)
         self.base = base
         self.works: dict = dict(works or {})
         self.mask = mask if mask is not None else Canvas(cell)
+        self.sets = sets if sets is not None else Canvas(cell)  # face set ids (0 = none), sculpt/ops.py
+        self.hidden: frozenset = frozenset(hidden)  # hidden face sets: protected like the mask
         self.mask_known = True  # False for a state taken from a node's stored generations (no mask kept)
 
     @staticmethod
@@ -156,7 +159,7 @@ class LayerGens:
 
     def copy(self) -> LayerGens:
         """A copy to go on from (generations are immutable, so only the mask is copied)."""
-        out = LayerGens(self.cell, self.base, self.works, self.mask.copy())
+        out = LayerGens(self.cell, self.base, self.works, self.mask.copy(), self.sets.copy(), self.hidden)
         out.mask_known = self.mask_known
         return out
 
@@ -172,7 +175,7 @@ class LayerGens:
 
     def nbytes(self) -> int:
         """Bytes this state holds beyond the base (what remembering it costs, roughly)."""
-        return sum(int(w.nbytes()) for w in self.works.values()) + self.mask.nbytes()
+        return sum(int(w.nbytes()) for w in self.works.values()) + self.mask.nbytes() + self.sets.nbytes()
 
 
 def _touches(base_fn, built: float, pts: np.ndarray, r: float) -> bool:
@@ -185,6 +188,11 @@ def replay(lg: LayerGens, key, st: Stroke, base_fn, gate: Lazy | None = None, to
     base). ``base_fn``: world points -> the field under the layer. ``to_canvas``: optional map of world dab centres
     into the layer's own space (a body's rest pose). ``on_dab(work, dirty)``: called after each dab with the work
     generation and the bricks it changed or added (the live viewport's update)."""
+    from . import ops as OP
+
+    if isinstance(st, OP.Op):
+        OP.apply(lg, key, st, base_fn)
+        return
     if not len(st.dabs):
         return
     core = _core()
@@ -262,6 +270,17 @@ def _dab(s, lg: LayerGens, key, st: Stroke, base_fn, gate, c, pressure: float, d
         s.fill(need, np.ascontiguousarray(vals))
     ga = None if gate is None else np.ascontiguousarray(gate.gather(g0, g1), np.float64)
     mk = np.ascontiguousarray(lg.mask.gather(g0, g1), np.float64) if lg.mask.blocks else None
+    from .ops import hidden_mask
+
+    hid = hidden_mask(lg, g0, g1)
+    if hid is not None:
+        mk = hid if mk is None else np.maximum(mk, hid)
+    if st.face_set and st.brush == "mask":  # paint a face set where the dab reaches past half strength
+        w = s.dab(c, pressure, d, ga, hid)
+        if w is not None:
+            v = 0.0 if st.invert else float(st.face_set)
+            lg.sets.scatter(g0, np.full(w.shape, v), where=w > 0.3)
+        return
     w = s.dab(c, pressure, d, ga, mk)
     if w is not None:  # the mask brush: paint the mask with the dab's weights
         sign = -1.0 if st.invert else 1.0
