@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from ..anim import keys as _K
 from . import solve as K
 from . import spec as S
 
@@ -62,7 +63,8 @@ def _set_rig_key(keys: list, frame: float, value, interp: str) -> list:
     an older key without interpolation reads as "smooth", and a key's handles and easing survive the edit."""
     from ..anim import keys as K
 
-    return K.set_key(K.check(keys), frame, value, interp)
+    keys = K.check(keys)
+    return K.set_key(keys, frame, value, K.legacy_interp(keys, frame, interp))
 
 
 class RigCommands:
@@ -670,9 +672,9 @@ class RigCommands:
         def put(jid: str, v) -> None:
             c = dict(ch.get(jid) or {})
             if keyed:
-                keys = [k for k in (c.get("keys") or []) if k[0] != float(frame)]
+                keys = [k for k in (c.get("keys") or []) if _K.frame(k) != float(frame)]
                 if not keys and jid.endswith(".fk"):  # hold the old state up to here: key it at the chain's first key
-                    first = min((k[0] for x in [chain, *j["chain"]] for k in (ch.get(x) or {}).get("keys") or []),
+                    first = min((_K.frame(k) for x in [chain, *j["chain"]] for k in (ch.get(x) or {}).get("keys") or []),
                                 default=float(frame))  # fmt: skip
                     if first < float(frame):
                         keys = [[float(first), float(c.get("value", 1.0 if j.get("fk") else 0.0)), "constant"]]

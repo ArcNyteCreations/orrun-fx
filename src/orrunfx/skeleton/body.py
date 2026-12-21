@@ -9,7 +9,8 @@ never written: the result holds the very same bytes (gate G5/M5).
 
 Skin weights: the body's own (per vertex, up to 8) remapped onto template joint indices through ``joint_map``.
 A better weight copy for bodies without weights belongs to skinning quality (RESEARCH row 9) and import-base
-phase 2; this module only checks a posed result (``joint_test``).
+phase 2; this module only checks a posed result (``mesh_volume``, ``edge_stretch``, ``inside``, over the poses
+in ``OWNER_JOINT_TEST``).
 """
 
 from __future__ import annotations

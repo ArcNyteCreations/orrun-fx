@@ -18,6 +18,7 @@ Pure functions on plain data; no splatchar.
 
 from __future__ import annotations
 
+from . import curve as C
 from . import keys as K
 
 EULER = ("rx", "ry", "rz")
@@ -31,9 +32,10 @@ def _close(a: float, b: float) -> bool:
     return abs(a - b) <= 1e-9 * max(1.0, abs(a), abs(b))
 
 
-def _carry(old: list, new: list) -> list:
-    """``new`` keys, each taking the interpolation, handles and easing of an ``old`` key on the same frame with the
-    same value (so a round trip through the pose-key view keeps them)."""
+def _carry(old: list, new: list, view_interp: bool) -> list:
+    """``new`` keys, each keeping the handles and easing of an ``old`` key on the same frame with the same value (so a
+    round trip through the pose-key view keeps them). The interpolation is the old key's too where the view has none
+    (pose keys) or shows a Bezier/easing key as "smooth" (muscle keys); an interpolation the view changed is taken."""
     if not old:
         return new
     by = {}
@@ -43,10 +45,19 @@ def _carry(old: list, new: list) -> list:
     for k in new:
         o = by.get(round(K.frame(k), 6))
         if o is not None and _close(float(K.value(o)), float(K.value(k))):
-            out.append(K.make(K.frame(k), K.value(k), K.interp(o), **K.extras(o)))
+            keep = not view_interp or (K.interp(o) not in K.CLASSIC and K.interp(k) == "smooth")
+            out.append(K.make(K.frame(k), K.value(k), K.interp(o) if keep else K.interp(k), **K.extras(o)))
         else:
             out.append(k)
     return out
+
+
+def view_path(p: str) -> bool:
+    """Whether channel ``p`` is one the pose/muscle key view carries (Euler, root, muscle)."""
+    if p.startswith(MUSCLE):
+        return True
+    head, _, comp = p.rpartition(".")
+    return (head == "root" and comp in ROOT) or (bool(head) and comp in EULER)
 
 
 def _pose_key_parts(k) -> tuple[float, dict, tuple | None]:
@@ -71,7 +82,16 @@ def keys_to_channels(keys, muscles: dict | None, fps: float, old: dict | None = 
     for m, ks in (muscles or {}).items():
         out[f"{MUSCLE}{m}"] = K.scale_time(K.check(ks), fps)
     old = old or {}
-    return {p: _carry(K.check(_keys_of(old.get(p))), K.check(ks)) for p, ks in sorted(out.items())}
+    res: dict = {}
+    for p, ch in old.items():  # channels the view can't show (slides, plain scalars) stay as they are
+        if not view_path(p):
+            res[p] = ch
+    for p, ks in sorted(out.items()):
+        o = old.get(p)
+        new = _carry(K.check(_keys_of(o)), K.check(ks), p.startswith(MUSCLE))
+        # a channel's extrapolation and modifiers stay with it
+        res[p] = dict(o, keys=new) if isinstance(o, dict) else new
+    return dict(sorted(res.items()))
 
 
 def _keys_of(ch) -> list:
@@ -94,10 +114,22 @@ def channels_to_keys(channels: dict, fps: float) -> tuple[list[dict], dict[str, 
         head, _, comp = p.rpartition(".")
         if head == "root" and comp in ROOT:
             for k in ks:
-                roots.setdefault(K.frame(k), [0.0, 0.0, 0.0, 0.0])[ROOT.index(comp)] = float(K.value(k))
-        elif comp in EULER:
+                roots.setdefault(K.frame(k), [None] * 4)[ROOT.index(comp)] = float(K.value(k))
+        elif head and comp in EULER:
             for k in ks:
-                frames.setdefault(K.frame(k), {}).setdefault(head, [0.0, 0.0, 0.0])[EULER.index(comp)] = float(K.value(k))
+                frames.setdefault(K.frame(k), {}).setdefault(head, [None] * 3)[EULER.index(comp)] = float(K.value(k))
+
+    def fill(f, prefix, comps, vals):
+        # a component with no key at this frame takes its own channel's value there (0 with no channel), so keying
+        # one Euler angle never zeroes the other two
+        return [float(C.value_at(channels[f"{prefix}.{c}"], f)) if v is None and f"{prefix}.{c}" in channels
+                else (0.0 if v is None else v) for c, v in zip(comps, vals, strict=True)]  # fmt: skip
+
+    for f, joints in frames.items():
+        for j, vals in joints.items():
+            joints[j] = fill(f, j, EULER, vals)
+    for f, vals in roots.items():
+        roots[f] = fill(f, "root", ROOT, vals)
     out = []
     for f in sorted(set(frames) | set(roots)):
         d = {"time": f / fps, "pose": {j: v for j, v in sorted(frames.get(f, {}).items())}}

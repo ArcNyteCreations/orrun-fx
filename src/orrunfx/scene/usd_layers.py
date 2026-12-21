@@ -78,7 +78,7 @@ def _node(stage, nid: str, n: dict) -> None:
         _set(prim, f"orrun:params:{_ident(k)}", v, [(_K.frame(k), _K.value(k)) for k in keys] if keys else None)
     for ch, keys in anim.items():  # vector channels ("translate.x") keep their own attribute
         if ch not in (n.get("params") or {}) and isinstance(keys, list):
-            _set(prim, f"orrun:anim:{_ident(ch)}", None if not keys else float(keys[0][1]),
+            _set(prim, f"orrun:anim:{_ident(ch)}", None if not keys else float(_K.value(keys[0])),
                  [(_K.frame(k), float(_K.value(k))) for k in keys])
     for k, e in (n.get("expr") or {}).items():
         _set(prim, f"orrun:expr:{_ident(k)}", e)

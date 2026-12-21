@@ -295,7 +295,7 @@ class CurveEditor(QWidget):
         new_f = orig[i][0] + df
         if any(k[0] == new_f for j, k in enumerate(orig) if j != i):
             return  # never drop a key onto another
-        keys[i] = [new_f, orig[i][1] + dv, orig[i][2]]
+        keys[i] = _K.make(new_f, orig[i][1] + dv, orig[i][2], **_K.extras(orig[i]))
         self.channels[chan] = {**self.channels[chan], "keys": sorted(keys, key=lambda k: k[0])}
         self.selected = (chan, self.channels[chan]["keys"].index(keys[i]))
         self.update()

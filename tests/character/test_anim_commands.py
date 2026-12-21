@@ -178,3 +178,102 @@ def _bvh_world(clip, R):
             Rw[:, j] = Rw[:, p] @ Rl
             tw[:, j] = tw[:, p] + np.einsum("fab,fb->fa", Rw[:, p], tl)
     return Rw, tw
+
+
+# -- review regressions ---------------------------------------------------------------------------------------------
+def test_one_euler_angle_keyed_under_whole_pose_blend_moves_only_that_angle(engine):
+    """limits blend: keying hero/upperarm.L.rx at a time no pose key has keeps every other joint (and the other two
+    angles) where they played, as char_rig_key would."""
+    from orrunfx.solvers.character import pose_at
+
+    c = engine.scene.find("hero")
+    assert c.blend == "limits"
+    sf = engine.scene.settings.fps
+    t = 0.75
+    before = {j: np.asarray(v, float) for j, v in pose_at(c, t).items()}
+    engine.anim_set_key("hero/upperarm.L.rx", t * sf, float(before["upperarm.L"][0]) + 10.0)
+    after = pose_at(engine.scene.find("hero"), t)
+    for j, v in before.items():
+        want = v + (np.array([10.0, 0, 0]) if j == "upperarm.L" else 0.0)
+        assert np.allclose(after[j], want, atol=1e-6), j
+    engine.undo()
+    assert np.allclose(pose_at(engine.scene.find("hero"), t)["upperarm.L"], before["upperarm.L"])
+
+
+def test_character_frames_are_scene_frames_whatever_its_fps(engine):
+    c = engine.scene.find("hero")
+    c.fps = 24.0
+    engine.scene.settings.fps = 30.0
+    ch = {x["path"]: x for x in engine.anim_channels("hero")["channels"]}["hero/upperarm.L.rx"]
+    assert ch["first"] == pytest.approx(15.0)  # 0.5 s at 30 fps
+    out = engine.anim_set_key("hero/upperarm.L.rx", 30.0, 12.0, interpolation="linear")
+    assert any(abs(k[0] - 30.0) < 1e-9 for k in out["keys"])
+    assert any(abs(k.time - 1.0) < 1e-9 for k in engine.scene.find("hero").keys)
+    engine.anim_delete_key("hero/upperarm.L.rx", 15.0)
+
+
+def test_view_edits_take_a_new_interpolation_but_keep_extrapolation_and_other_channels(engine):
+    from orrunfx.anim import character as AC
+
+    engine.anim_set_key("hero/muscle:biceps_brachii.L", 12.0, 0.4, interpolation="smooth")
+    engine.anim_set_channel("hero/muscle:biceps_brachii.L", extrapolation="cycle")
+    engine.anim_set_key("hero/upperarm.L.tx", 12.0, 0.01)
+    c = engine.scene.find("hero")
+    c.muscles = {m: [[k[0], k[1], "constant"] for k in ks] for m, ks in c.muscles.items()}
+    ch = c.channels["muscle:biceps_brachii.L"]
+    assert isinstance(ch, dict) and ch["extrapolation"] == "cycle"
+    assert all(k[2] == "constant" for k in ch["keys"])
+    engine.char_rig_key("hero", 1.0, {"upperarm.L": {"flex": 70.0}})
+    c = engine.scene.find("hero")
+    assert "upperarm.L.tx" in c.channels and c.channels["muscle:biceps_brachii.L"]["extrapolation"] == "cycle"
+    assert not AC.view_path("upperarm.L.tx") and AC.view_path("root.yaw") and AC.view_path("muscle:x")
+
+
+def test_character_channels_take_numbers_only(engine):
+    with pytest.raises(CommandError, match="one number"):
+        engine.anim_set_key("hero/upperarm.L.rx", 10.0, [1.0, 2.0, 3.0])
+    with pytest.raises(CommandError, match="between 0 and 1"):
+        engine.anim_set_key("hero/muscle:biceps_brachii.L", 10.0, 1.5)
+
+
+def test_a_rest_key_survives_save_and_load(engine, tmp_path):
+    from orrunfx.scene.scene import PoseKey
+    from orrunfx.solvers.character import pose_at
+
+    c = engine.scene.find("hero")
+    c.keys = sorted([*c.keys, PoseKey(2.0, {}, None)], key=lambda k: k.time)
+    p = tmp_path / "rest.orrun"
+    engine.save_scene(str(p))
+    e2 = Engine()
+    e2.load_scene(str(p))
+    c2 = e2.scene.find("hero")
+    assert [k.time for k in c2.keys] == [k.time for k in c.keys]
+    for t in (0.75, 1.5, 2.0):
+        a, b = pose_at(c, t), pose_at(c2, t)
+        assert set(a) == set(b) and all(np.allclose(a[j], b[j]) for j in a)
+
+
+def test_rekeying_from_old_commands_keeps_a_bezier_or_eased_key():
+    from orrunfx.core.nodegraph import Graph
+    from orrunfx.core import animation as A
+
+    keys = A.set_key([], 0.0, 0.0, "linear")
+    keys = A.set_key(keys, 10.0, 1.0, "bezier", hl=[-2.0, 0.0], ht="free")
+    keys = A.set_key(keys, 10.0, 2.0)  # the old default "smooth": the key keeps its curve
+    assert keys[1]["i"] == "bezier" and keys[1]["v"] == 2.0
+    assert A.set_key(keys, 10.0, 2.0, "linear")[1]["i"] == "linear"  # a real choice is taken
+    # keys read back from JSON are plain dicts: the old commands read them through the key helpers
+    g = Graph()
+    g.add_node("rigid_box", "b")
+    g.set_keyframe("b", "position.z", 0.0, 0.0)
+    g.nodes["b"]["anim"]["position.z"] = json.loads(json.dumps(keys))  # as a load or undo snapshot gives them
+    assert len(g.delete_keyframe("b", "position.z", 10.0)) == 1
+
+
+def test_skel_info_lists_the_channels_the_anim_commands_take(engine):
+    info = engine.skel_info("hero")
+    chans = set(info["channels"])
+    assert {"hero/upperarm.L.rx", "hero/root.yaw"} <= chans
+    assert any(p.startswith("hero/muscle:") for p in chans)
+    got = {c["path"] for c in engine.anim_channels("hero")["channels"]}
+    assert got <= chans

@@ -108,7 +108,7 @@ def set_key(keys: list, frame: float, value: float, interp: str | None = "smooth
     if not _num(frame) or not _num(value):
         raise AnimationError("frame and value must be finite numbers")
     try:
-        return _K.set_key(keys, frame, value, interp, **extra)
+        return _K.set_key(keys, frame, value, _K.legacy_interp(keys, frame, interp), **extra)
     except _K.KeyError_ as e:
         raise AnimationError(str(e)) from None
 

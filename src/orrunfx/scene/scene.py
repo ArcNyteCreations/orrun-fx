@@ -668,8 +668,14 @@ class Character:
         from ..anim import character as AC
 
         keys, muscles = AC.channels_to_keys(self.channels, self.fps)
-        object.__setattr__(self, "keys", [PoseKey(k["time"], {j: tuple(v) for j, v in k["pose"].items()},
-                                                  tuple(k["root"]) if "root" in k else None) for k in keys])  # fmt: skip
+        new = [PoseKey(k["time"], {j: tuple(v) for j, v in k["pose"].items()}, tuple(k["root"]) if "root" in k else None)
+               for k in keys]  # fmt: skip
+        # a key with no joints and no root (a rest pose under whole-pose blending) has no channel: it stays
+        times = [k.time for k in new]
+        for k in self.keys or []:
+            if not k.pose and getattr(k, "root", None) is None and all(abs(k.time - t) > 1e-9 for t in times):
+                new.append(k)
+        object.__setattr__(self, "keys", sorted(new, key=lambda k: k.time))
         object.__setattr__(self, "muscles", muscles)
 
 
@@ -1063,8 +1069,11 @@ class Scene:
         from . import fileformat
 
         data = self.to_dict()
+        from ..anim import character as AC
+
         for c in data.get("characters", []):  # format 20: channels (frames) are the animation; keys are their view
-            if c.get("channels"):
+            # (kept in the file only when the channels can't say them all, e.g. a rest key with no joints)
+            if c.get("channels") and AC.same_view(c.get("keys"), c.get("muscles"), c["channels"], c.get("fps", 24.0)):
                 c.pop("keys", None)
                 c.pop("muscles", None)
         text = json.dumps({"format": fileformat.header(__version__), **data}, indent=2,

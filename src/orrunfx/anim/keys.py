@@ -176,6 +176,18 @@ def set_key(keys, frame_: float, value_, interp_: str | None = None, **extra) ->
     return sorted(out, key=frame)
 
 
+CLASSIC = ("constant", "linear", "smooth", "ease")
+
+
+def legacy_interp(keys, frame_: float, interp_: str | None) -> str | None:
+    """The interpolation an old command's default ("smooth") means on ``keys``: None (keep it) where a key already at
+    ``frame_`` has a Bezier or easing curve, so re-keying a value from the app never flattens its shape."""
+    old = next((k for k in keys if frame(k) == frame_), None)
+    if interp_ == "smooth" and old is not None and interp(old) not in CLASSIC:
+        return None
+    return interp_
+
+
 def move_key(keys, old_frame: float, new_frame: float) -> list:
     """``keys`` with the key at ``old_frame`` moved to ``new_frame`` (value, interp, handles kept)."""
     k = next((k for k in keys if frame(k) == old_frame), None)

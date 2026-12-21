@@ -30,10 +30,11 @@ def _err(msg: str):
     return CommandError(msg)
 
 
-def _range(r) -> list | None:
+def _range(r, scale: float = 1.0) -> list | None:
+    """A dirty range for the caller, in scene frames (``scale``: owner frames per scene frame); None = open end."""
     if r is None:
         return None
-    return [None if math.isinf(r[0]) else r[0], None if math.isinf(r[1]) else r[1]]
+    return [None if math.isinf(r[0]) else r[0] / scale, None if math.isinf(r[1]) else r[1] / scale]
 
 
 class AnimCommands:
@@ -66,6 +67,39 @@ class AnimCommands:
         if owner in nodes:
             return ("rig_pose" if nodes[owner].get("type") == "rig_pose" else "node"), owner, target, nodes[owner]
         return "scene", owner, target, None
+
+    def _fps_scale(self, kind, obj) -> float:
+        """Owner frames per scene frame: a character keeps frames at its own fps; everything else at the scene's."""
+        if kind != "character":
+            return 1.0
+        return float(obj.fps) / float(self.scene.settings.fps)
+
+    def _whole_pose_key(self, obj, target: str, frame_c: float) -> None:
+        """Under whole-pose blending (limits, euler) a joint a pose key leaves out sits at rest. Before one Euler or
+        root channel gets a key at a time no pose key has yet, key the whole pose as it plays there, so only the
+        keyed angle changes (what the char_rig_* commands do)."""
+        from ..anim import character as AC
+
+        if getattr(obj, "blend", "limits") not in ("limits", "euler") or target.startswith(AC.MUSCLE):
+            return
+        t = frame_c / float(obj.fps)
+        if any(abs(k.time - t) < 1e-9 for k in obj.keys):
+            return
+        from ..scene.scene import PoseKey
+        from ..solvers.character import pose_at, root_at
+
+        pose = {j: (float(v[0]), float(v[1]), float(v[2])) for j, v in pose_at(obj, t).items()}
+        obj.keys = sorted([*obj.keys, PoseKey(t, pose, root_at(obj, t))], key=lambda k: k.time)
+
+    def _check_character_value(self, path: str, target: str, value: Any) -> None:
+        from ..anim import character as AC
+
+        if not AC.view_path(target):
+            return
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise _err(f"{path}: a character's joint angle, root or muscle channel keys one number")
+        if target.startswith(AC.MUSCLE) and not 0.0 <= float(value) <= 1.0:
+            raise _err(f"{path}: a muscle activation is between 0 and 1; got {value}")
 
     def _channel_now(self, kind, target, obj, path) -> Any:
         if kind == "character":
@@ -171,33 +205,58 @@ class AnimCommands:
         in_out. Handles are ``[frames, value]`` offsets from the key (left points back); ``handle_type`` auto,
         auto_clamped, vector, aligned or free. Answers the channel's keys and the frames the edit can change."""
         kind, owner, target, obj = self._anim_owner(path)
+        if not (isinstance(frame, (int, float)) and math.isfinite(frame)):
+            raise _err("frame must be a finite number")
+        if kind == "node" and not isinstance(value, (int, float)):
+            raise _err(f"{path}: a node parameter channel keys one number")
+        if kind == "character":
+            self._check_character_value(path, target, value)
+        s = self._fps_scale(kind, obj)
+        fc = float(frame) * s  # the frame in the owner's own frames
+        label = f"key {path} @ {float(frame):g}"
         old = self._channel_now(kind, target, obj, path)
         ks = C.channel_parts(old)[0] if old is not None else []
         try:
-            new_keys = K.set_key(K.check(ks), float(frame), value, interpolation, hl=handle_left, hr=handle_right,
+            new_keys = K.set_key(K.check(ks), fc, value, interpolation, hl=handle_left, hr=handle_right,
                                  ht=handle_type, e=easing)  # fmt: skip
         except (K.KeyError_, TypeError, ValueError) as e:
             raise _err(f"{path}: {e}") from None
-        if kind == "node" and not isinstance(value, (int, float)):
-            raise _err(f"{path}: a node parameter channel keys one number")
-        new = dict(old, keys=new_keys) if isinstance(old, dict) else new_keys
-        before = {"channels": {path: old} if old is not None else {}}
-        self._write_channel(f"key {path} @ {float(frame):g}", kind, owner, target, obj, path, new)
-        dirty = AS.dirty_range(before, {"channels": {path: new}})
-        return {"path": path, "keys": [_plain_key(k) for k in new_keys], "dirty": _range(dirty)}
+        if kind == "character" and getattr(obj, "blend", "limits") in ("limits", "euler"):
+            self._checkpoint(label)  # one undo step: the whole-pose key and the channel key together
+            before_st = {"channels": dict(obj.channels)}
+            self._whole_pose_key(obj, target, fc)
+            old = self._channel_now(kind, target, obj, path)
+            ks = C.channel_parts(old)[0] if old is not None else []
+            new_keys = K.set_key(K.check(ks), fc, value, interpolation, hl=handle_left, hr=handle_right,
+                                 ht=handle_type, e=easing)  # fmt: skip
+            new = dict(old, keys=new_keys) if isinstance(old, dict) else new_keys
+            chans = dict(obj.channels)
+            chans[target] = new
+            obj.channels = chans
+            self._invalidate()
+            dirty = AS.dirty_range(before_st, {"channels": dict(obj.channels)})
+        else:
+            new = dict(old, keys=new_keys) if isinstance(old, dict) else new_keys
+            before = {"channels": {path: old} if old is not None else {}}
+            self._write_channel(label, kind, owner, target, obj, path, new)
+            dirty = AS.dirty_range(before, {"channels": {path: new}})
+        return {"path": path, "keys": [_plain_key(k) for k in K.scale_time(new_keys, 1.0 / s)],
+                "dirty": _range(dirty, s)}
 
     def anim_delete_key(self, path: str, frame: float) -> dict:
         """Remove the key at ``frame`` from channel ``path`` (one undo step); the channel goes with its last key."""
         kind, owner, target, obj = self._anim_owner(path)
+        s = self._fps_scale(kind, obj)
+        fc = float(frame) * s
         old = self._channel_now(kind, target, obj, path)
         ks = C.channel_parts(old)[0] if old is not None else []
-        if not any(abs(K.frame(k) - float(frame)) < 1e-9 for k in ks):
-            raise _err(f"{path} has no key at frame {float(frame):g}; keys at {[K.frame(k) for k in ks]}")
-        left = [k for k in ks if abs(K.frame(k) - float(frame)) >= 1e-9]
+        if not any(abs(K.frame(k) - fc) < 1e-6 for k in ks):
+            raise _err(f"{path} has no key at frame {float(frame):g}; keys at {[K.frame(k) / s for k in ks]}")
+        left = [k for k in ks if abs(K.frame(k) - fc) >= 1e-6]
         new = (dict(old, keys=left) if isinstance(old, dict) else left) if left else None
         self._write_channel(f"delete key {path} @ {float(frame):g}", kind, owner, target, obj, path, new)
         dirty = AS.dirty_range({"channels": {path: old}}, {"channels": {path: new} if new is not None else {}})
-        return {"path": path, "keys": [_plain_key(k) for k in left], "dirty": _range(dirty)}
+        return {"path": path, "keys": [_plain_key(k) for k in K.scale_time(left, 1.0 / s)], "dirty": _range(dirty, s)}
 
     def anim_set_channel(self, path: str, extrapolation: str | None = None, modifiers: list | None = None) -> dict:
         """How channel ``path`` goes on past its keys (``extrapolation``: hold, linear, cycle, cycle_offset, bounce) and
@@ -223,8 +282,9 @@ class AnimCommands:
             raise _err(f"{path}: {e}") from None
         self._write_channel(f"channel {path}", kind, owner, target, obj, path, ch)
         dirty = AS.dirty_range({"channels": {path: old}}, {"channels": {path: ch}})
+        dirty = _range(dirty, self._fps_scale(kind, obj))
         return {"path": path, "extrapolation": ch.get("extrapolation", "hold") if isinstance(ch, dict) else "hold",
-                "modifiers": ch.get("modifiers", []) if isinstance(ch, dict) else [], "dirty": _range(dirty)}
+                "modifiers": ch.get("modifiers", []) if isinstance(ch, dict) else [], "dirty": dirty}
 
     # -- skeleton ---------------------------------------------------------------------------------------------------
     def _skeleton_of(self, name: str, anatomy: bool = True):
@@ -261,7 +321,26 @@ class AnimCommands:
                             for d in j.dofs]} for j in sk.joints]  # fmt: skip
         return {"name": name, "source": sk.source, "joints": joints, "attachments": kinds,
                 "constraints": [{"name": c.name, "kind": c.kind, "joints": c.joints} for c in sk.constraints],
-                "channels": sk.channels()}  # fmt: skip
+                "channels": self._owner_channels(name, sk)}  # fmt: skip
+
+    def _owner_channels(self, name: str, sk) -> list[str]:
+        """The channel paths the anim_* commands take for this owner: a character's joints on XYZ Euler
+        (``<joint>.rx|ry|rz``), its root and muscles; a rig's joints under each Rig Pose node that drives it."""
+        if any(c.name == name for c in self.scene.characters):
+            out = [f"{name}/{j.name}.{c}" for j in sk.joints if j.dofs for c in ("rx", "ry", "rz")]
+            out += [f"{name}/root.{c}" for c in ("x", "y", "z", "yaw")]
+            out += [f"{name}/{a.name}" for a in sk.attachments if a.kind == "muscle"]
+            return out
+        from . import spec as SP
+
+        nodes = (self.scene.graph or {}).get("nodes") or {}
+        rig, pose = self._rig_nodes(name)  # ty: ignore[missing-attribute]
+        if nodes[name]["type"] == "rig_pose":
+            pose = name
+        if pose is None:
+            return []
+        ids = [str(j.get("id")) for j in SP.parse(nodes[rig]["params"]["rig"]).get("joints", [])]
+        return [f"{pose}/{i}" for i in ids]
 
     def skel_export(self, name: str, path: str) -> dict:
         """Write the skeleton schema of a character or rig (joints, limits, bones, muscles, organs) as JSON."""
