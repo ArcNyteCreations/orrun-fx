@@ -193,3 +193,27 @@ def test_extract_makes_a_shell_of_the_asked_thickness(engine):
     sl = e.sculpt_extract(out["layer"], "slice")
     assert float(e.field(sl["rest"]).distance(np.array([[0, 0, R - 0.003]]))[0]) > 0  # the cap is cut off
     assert float(e.field(sl["part"]).distance(np.array([[0, 0, R - 0.003]]))[0]) < 0  # and is its own part
+
+
+def test_face_set_ids_survive_undo_redo_save_and_reopen(engine, tmp_path):
+    from orrunfx.core.commands import Engine
+
+    e = engine
+    out = e.sculpt_op("ball", {"op": "gesture", "shape": "box", "points": [[-0.15, -0.15], [0.15, 0.15]],
+                               "matrix": _ortho_top(), "target": "set", "set": 7}, new_layer=True)  # fmt: skip
+    layer = out["layer"]
+
+    def sets(eng):
+        m = eng.sculpt_marks(layer)
+        return sorted({s for s in m["set"] if s > 0})
+
+    assert sets(e) == [7]
+    e.undo()
+    assert layer not in e.scene.graph["nodes"]
+    e.redo()
+    assert sets(e) == [7]
+    path = str(tmp_path / "sets.json")
+    e.save_scene(path)
+    e2 = Engine()
+    e2.load_scene(path)
+    assert sets(e2) == [7]

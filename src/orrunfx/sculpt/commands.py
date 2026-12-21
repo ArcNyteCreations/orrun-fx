@@ -372,14 +372,14 @@ class SculptCommands:
         # a slice), thinned to at most REGION_MAX balls by widening the spacing
         while True:
             steps = np.arange(0.0, abs(reach) + spacing, spacing) * np.sign(reach or 1.0)
-            if len(P) * len(steps) <= REGION_MAX or spacing > abs(reach):
+            if len(P) * len(steps) <= REGION_MAX:  # never cut the region short: widen until it all fits
                 break
             spacing *= 1.25
             P2 = np.floor(P / spacing).astype(np.int64)
             pick = np.sort(np.unique(P2, axis=0, return_index=True)[1])
             P, nrm = P[pick], nrm[pick]
         Q = (P[:, None, :] + steps[None, :, None] * nrm[:, None, :]).reshape(-1, 3)
-        P = Q[np.sort(np.unique(np.floor(Q / spacing).astype(np.int64), axis=0, return_index=True)[1])][:REGION_MAX]
+        P = Q[np.sort(np.unique(np.floor(Q / spacing).astype(np.int64), axis=0, return_index=True)[1])]
         region = json.dumps(P.round(5).tolist(), separators=(",", ":"))
         out = {}
 

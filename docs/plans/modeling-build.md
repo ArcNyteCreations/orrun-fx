@@ -90,5 +90,12 @@ Decisions and gaps:
   culled by the field's gradient); the viewport itself does not tint bricks yet.
 - Gesture view matrix uses GL depth (near 1 mm, far 10 km) so `sculpt_trim` can invert it; repeated and closing
   lasso points are dropped before the outline is built (a zero-length edge made NaNs).
+- Fresh-subagent verify (2026-12-21): items 5-11 PASS; 1-4 PARTIAL. Looser than written: compiled-vs-numpy brush
+  agreement uses the existing `test_sculpt_bricks` tolerance on one sphere patch (not one 8-bit step on three);
+  grow/shrink and lasso gates are 97 % agreement, not "within one cell"; distance health is measured on the field
+  ops (filters, deforms, sweep, weld, seams) but not on sculpt brushes and trims; profile width is checked for the
+  pipe seam only; the heat tint test checks the table order and layer widths, not colours on a field. Face set
+  ids surviving undo, redo, save and reopen: test added after the verify. Code review: Extract could silently
+  truncate a big region (fixed: the spacing widens until it fits).
 - Acceptance 11: the monkey's new `a_draw_modes` and the Sculpt box's tabs, menus and stroke fields ran 320 local
   steps clean (two seeds); the full 3-seed monkey runs in CI.
