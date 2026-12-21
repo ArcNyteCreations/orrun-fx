@@ -331,16 +331,85 @@ def _lamp(bpy, la, name: str):
     return ob
 
 
+def _fog(bpy, sc, vol) -> None:
+    """The lighting system's fog (``orrunrender.fog``, from ``vol.meta["fog"]``) as a box with a Principled Volume:
+    Color = the albedo, Absorption Color black (absorption = (1 - color) density, as ours), Anisotropy g and
+    Density = sigma_t (height fog: sigma_t min(1, 2^(-(z - base) / height)) from Object coordinates = world)."""
+    f = vol.meta["fog"]
+    if f.get("noise", 0.0) > 0.0:
+        raise NotImplementedError("patchy fog (noise) has no Cycles node equivalent here; check even or height fog")
+    lo, hi = np.asarray(f["lo"], float), np.asarray(f["hi"], float)
+    c = 0.5 * (lo + hi)
+    hs = 0.5 * (hi - lo)
+    corners = [(x, y, z) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]
+    v = [tuple(c + hs * np.array(k)) for k in corners]
+    faces = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+    me = bpy.data.meshes.new("orrun_fog")
+    me.from_pydata(v, [], faces)
+    me.update()
+    mat = bpy.data.materials.new("orrun_fog")
+    mat.use_nodes = True
+    nt = mat.node_tree
+    for n in list(nt.nodes):
+        nt.nodes.remove(n)
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    pv = nt.nodes.new("ShaderNodeVolumePrincipled")
+    pv.inputs["Color"].default_value = (*f["color"], 1.0)
+    pv.inputs["Absorption Color"].default_value = (0.0, 0.0, 0.0, 1.0)
+    pv.inputs["Anisotropy"].default_value = float(f["anisotropy"])
+    sigma = float(f["sigma"])
+    if f.get("height", 0.0) > 0.0:
+        coord = nt.nodes.new("ShaderNodeTexCoord")
+        sep = nt.nodes.new("ShaderNodeSeparateXYZ")
+        nt.links.new(coord.outputs["Object"], sep.inputs[0])
+
+        def op(kind, a, b):
+            n = nt.nodes.new("ShaderNodeMath")
+            n.operation = kind
+            for i, x in enumerate((a, b)):
+                if isinstance(x, (int, float)):
+                    n.inputs[i].default_value = float(x)
+                else:
+                    nt.links.new(x, n.inputs[i])
+            return n.outputs[0]
+
+        e = op("MULTIPLY", op("SUBTRACT", sep.outputs["Z"], float(f["base"])), -1.0 / float(f["height"]))
+        nt.links.new(op("MULTIPLY", op("MINIMUM", op("POWER", 2.0, e), 1.0), sigma), pv.inputs["Density"])
+    else:
+        pv.inputs["Density"].default_value = sigma
+    nt.links.new(pv.outputs[0], out.inputs["Volume"])
+    me.materials.append(mat)
+    sc.collection.objects.link(bpy.data.objects.new("orrun_fog", me))
+    sc.cycles.volume_bounces = sc.cycles.max_bounces
+
+
+def write_hdr(path: str, img: np.ndarray) -> None:
+    """A Radiance RGBE .hdr (flat scanlines, row 0 at the top) of a linear float image (h, w, 3)."""
+    a = np.maximum(np.asarray(img, np.float64)[..., :3], 0.0)
+    m = a.max(-1)
+    e = np.where(m > 1e-32, np.floor(np.log2(np.maximum(m, 1e-32))) + 1.0, -128.0)
+    scale = np.where(m > 1e-32, 256.0 / np.exp2(e), 0.0)
+    rgbe = np.zeros(a.shape[:2] + (4,), np.uint8)
+    rgbe[..., :3] = np.clip(np.floor(a * scale[..., None]), 0, 255).astype(np.uint8)
+    rgbe[..., 3] = np.where(m > 1e-32, np.clip(e + 128.0, 0, 255), 0).astype(np.uint8)
+    h, w = a.shape[:2]
+    with open(path, "wb") as f:
+        f.write(b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n" + f"-Y {h} +X {w}\n".encode() + rgbe.tobytes())
+
+
 def _world(bpy, world, bg, scene: Scene) -> None:
     """The gradient sky (render/blender_look.py's node set: the same formula as ``Sky.radiance``) or the HDRI
-    (Environment Texture, equirectangular, a Mapping node's Z rotation; an image made in memory is written to EXR)."""
+    (Environment Texture, equirectangular, a Mapping node's Z rotation; the image goes to Cycles as a Radiance .hdr)."""
     nt = world.node_tree
     env = getattr(scene, "env_map", None)
     if env is not None:
         img = np.ascontiguousarray(env.image, np.float32)
         h, w = img.shape[:2]
-        im = bpy.data.images.new("orrun_env", w, h, alpha=False, float_buffer=True)
-        im.pixels.foreach_set(np.concatenate([img[::-1], np.ones((h, w, 1), np.float32)], 2).ravel())
+        # an image made in memory goes out as a Radiance .hdr (Blender's own save encodes generated float images
+        # with the display transform, and an unsaved generated image renders blank)
+        path = os.path.join(tempfile.mkdtemp(prefix="orrun_env"), "env.hdr")
+        write_hdr(path, img)
+        im = bpy.data.images.load(path)
         im.colorspace_settings.name = "Linear Rec.709"
         tex = nt.nodes.new("ShaderNodeTexEnvironment")
         tex.image = im
@@ -463,6 +532,10 @@ def build(scene: Scene, spp: int, device: str = "GPU", seed: int = 0, time_limit
 
     for i, la in enumerate(scene.lamps):
         sc.collection.objects.link(_lamp(bpy, la, la.name or f"lamp{i}"))
+    for vol in getattr(scene, "volumes", []) or []:
+        if "fog" not in getattr(vol, "meta", {}):
+            raise NotImplementedError("the Cycles reference rebuilds fog volumes only (orrunrender.fog)")
+        _fog(bpy, sc, vol)
 
     import mathutils  # noqa: PLC0415
 

@@ -23,7 +23,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from . import Backdrop, Light, Look, Material, World, blackbody_rgb
+from . import Atmosphere, Backdrop, Light, Look, Material, World, blackbody_rgb
 
 GROUPS = ("Studio", "Real world", "Epic", "Magical")
 TARGET_E = 3.0  # irradiance (W/m^2) that sits at exposure 0: a key of about 2000 lux (1 W/m^2 ~ 683 lux)
@@ -162,6 +162,21 @@ def _spread_gain(spread_deg: float) -> float:
 
 # -- presets ----------------------------------------------------------------------------------------------------------
 @dataclass(frozen=True)
+class Fog:
+    """A preset's fog in subject heights H: ``visibility`` and ``height`` (0 = even) in H, the box ``reach`` H to each
+    side and ``top`` H up; colour (albedo), anisotropy, noise 0..1 at ``noise_scale`` H."""
+
+    visibility: float = 20.0
+    height: float = 0.0
+    color: tuple[float, float, float] = (0.9, 0.9, 0.9)
+    anisotropy: float = 0.5
+    noise: float = 0.0
+    noise_scale: float = 0.5
+    reach: float = 6.0
+    top: float = 4.0
+
+
+@dataclass(frozen=True)
 class Preset:
     name: str
     label: str
@@ -173,6 +188,7 @@ class Preset:
     floor: tuple[float, float, float] | None = None  # a ground under the subject when there is no sweep
     view: str = "Standard"
     exposure: float | None = 0.0  # None: set from the light on the subject (skies and HDRIs)
+    fog: Fog | None = None  # air you can see light in (beams, shafts, haze)
 
 
 def _studio(name, label, about, lamps, backdrop=(0.18, 0.18, 0.18), world=0.004, view="Standard", **kw) -> Preset:
@@ -292,7 +308,8 @@ _add(Preset("backlit_hero", "Backlit hero", "Epic",
             _sky(sun_elevation=8.0, sun_rotation=0.0, aerosol=2.5), backdrop=None, floor=GROUND, exposure=None))
 _add(Preset("sunset_battlefield", "Sunset battlefield", "Epic",
             "The sun on the horizon through thick haze, low and orange from the side.",
-            world=_sky(sun_elevation=2.0, sun_rotation=-90.0, aerosol=4.0), backdrop=None, floor=GROUND, exposure=None))
+            world=_sky(sun_elevation=2.0, sun_rotation=-90.0, aerosol=4.0), backdrop=None, floor=GROUND, exposure=None,
+            fog=Fog(visibility=40.0, height=1.5, color=(0.92, 0.85, 0.75), anisotropy=0.6)))
 _add(Preset("scifi_hangar", "Sci-fi hangar", "Epic",
             "Two long strip lights, cyan above-left and orange low-right, in a dark blue space.",
             (Lamp("cyan_strip", az=50.0, el=45.0, dist=1.3, size=0.08, size_y=1.6, color=(0.3, 0.85, 1.0),
@@ -300,11 +317,13 @@ _add(Preset("scifi_hangar", "Sci-fi hangar", "Epic",
              Lamp("orange_strip", az=-70.0, el=5.0, dist=1.4, size=0.08, size_y=1.6, color=(1.0, 0.5, 0.15),
                   spread=90.0, e=2.0),
              Lamp("top", az=180.0, el=70.0, dist=1.5, size=0.5, size_y=0.5, color=(0.6, 0.7, 1.0), e=0.8)),
-            World(kind="const", color=(0.003, 0.005, 0.01)), backdrop=(0.05, 0.055, 0.065)))
+            World(kind="const", color=(0.003, 0.005, 0.01)), backdrop=(0.05, 0.055, 0.065),
+            fog=Fog(visibility=18.0, anisotropy=0.5)))
 _add(Preset("stormy", "Stormy", "Epic", "A dark cloudy sky, a cold hard rim from behind.",
             (Lamp("rim", az=-150.0, el=25.0, dist=1.5, size=0.2, size_y=0.6, color=(0.7, 0.8, 1.0), spread=70.0,
                   e=2.5),),
-            World(kind="hdri", hdri="overcast", strength=0.35), backdrop=None, floor=GROUND, exposure=None))
+            World(kind="hdri", hdri="overcast", strength=0.35), backdrop=None, floor=GROUND, exposure=None,
+            fog=Fog(visibility=25.0, color=(0.85, 0.88, 0.92), anisotropy=0.4)))
 # Magical
 _FIREFLIES = tuple(
     Lamp(f"firefly{i}", kind="point", at=(x, y, z), size=0.004, color=c, e=e, aim=z)
@@ -317,7 +336,9 @@ _add(Preset("fairy_forest", "Fairy forest", "Magical",
             "Dusk sky, a cold moon rim and glowing fireflies drifting round the subject.",
             (Lamp("moon_rim", az=-140.0, el=35.0, dist=1.5, size=0.3, size_y=0.3, color=(0.55, 0.7, 1.0), e=1.2),
              *_FIREFLIES),
-            _sky(sun_elevation=-3.0, sun_rotation=150.0), backdrop=None, floor=(0.06, 0.08, 0.05), exposure=None))
+            _sky(sun_elevation=-3.0, sun_rotation=150.0), backdrop=None, floor=(0.06, 0.08, 0.05), exposure=None,
+            fog=Fog(visibility=12.0, height=0.4, color=(0.85, 0.95, 0.9), anisotropy=0.3, noise=0.7,
+                    noise_scale=0.6)))
 _add(Preset("enchanted_glow", "Enchanted glow", "Magical",
             "A teal glow from below, a violet rim behind, darkness around.",
             (Lamp("glow", kind="spot", az=10.0, el=-35.0, dist=0.9, size=0.05, color=(0.2, 1.0, 0.85), e=3.0,
@@ -332,13 +353,38 @@ _add(Preset("crystal_cave", "Crystal cave", "Magical",
              Lamp("violet", kind="spot", az=-60.0, el=20.0, dist=1.1, size=0.03, color=(0.7, 0.35, 1.0), e=1.5,
                   spot_angle=45.0),
              Lamp("bounce", az=0.0, el=-30.0, dist=1.2, size=0.8, size_y=0.8, color=(0.4, 0.6, 1.0), e=0.25)),
-            World(kind="const", color=(0.001, 0.0015, 0.004)), backdrop=(0.04, 0.045, 0.06)))
+            World(kind="const", color=(0.001, 0.0015, 0.004)), backdrop=(0.04, 0.045, 0.06),
+            fog=Fog(visibility=10.0, color=(0.85, 0.9, 1.0), anisotropy=0.6)))
 _add(Preset("spell_light", "Spell light", "Magical",
             "A warm orb of light in front of the subject's chest lights the face from below; a cold rim behind.",
             (Lamp("orb", kind="point", at=(-0.12, -0.28, 0.62), size=0.025, kelvin=2400.0, e=3.0, aim=0.85),
              Lamp("rim", az=-145.0, el=30.0, dist=1.3, size=0.15, size_y=0.8, color=(0.5, 0.65, 1.0), spread=60.0,
                   e=1.5)),
             World(kind="const", color=(0.001, 0.001, 0.002)), backdrop=(0.03, 0.03, 0.035)))
+
+# Atmosphere: light you can see in the air
+_add(Preset("misty_morning", "Misty morning", "Real world",
+            "A low sun through ground mist that thins with height: soft, pale and deep.",
+            world=_sky(sun_elevation=5.0, sun_rotation=-120.0, aerosol=3.0), backdrop=None, floor=GROUND,
+            exposure=None, fog=Fog(visibility=15.0, height=0.5, color=(0.95, 0.95, 0.97), anisotropy=0.7)))
+_add(Preset("god_rays", "God rays", "Epic",
+            "A hard shaft of sunlight falls through hazy air from high behind the subject (a narrow spot in fog), "
+            "a cool sky fill in front.",
+            (Lamp("shaft", kind="spot", az=-160.0, el=55.0, dist=4.0, size=0.02, kelvin=4500.0, e=6.0,
+                  spot_angle=14.0, spot_blend=0.3),
+             Lamp("fill", az=25.0, el=10.0, dist=2.0, size=1.2, size_y=1.2, color=(0.55, 0.65, 0.9), e=0.25)),
+            World(kind="const", color=(0.004, 0.005, 0.008)), backdrop=None, floor=GROUND, exposure=0.0,
+            fog=Fog(visibility=12.0, color=(0.92, 0.9, 0.85), anisotropy=0.75)))
+_add(Preset("stage_beams", "Stage beams", "Epic",
+            "Three narrow coloured beams cut through smoke from above, like a concert stage.",
+            (Lamp("beam_left", kind="spot", az=60.0, el=60.0, dist=3.0, size=0.02, color=(0.3, 0.5, 1.0), e=5.0,
+                  spot_angle=10.0, spot_blend=0.2),
+             Lamp("beam_top", kind="spot", az=180.0, el=75.0, dist=3.0, size=0.02, color=(1.0, 1.0, 1.0), e=4.0,
+                  spot_angle=10.0, spot_blend=0.2),
+             Lamp("beam_right", kind="spot", az=-60.0, el=60.0, dist=3.0, size=0.02, color=(1.0, 0.3, 0.6), e=5.0,
+                  spot_angle=10.0, spot_blend=0.2)),
+            World(kind="const", color=(0.0, 0.0, 0.0)), backdrop=(0.02, 0.02, 0.02),
+            fog=Fog(visibility=10.0, anisotropy=0.6, noise=0.4, noise_scale=0.8)))
 
 # The original viewport studio stays a preset (the default for scenes without lighting)
 STUDIO = "studio"
@@ -362,18 +408,37 @@ def build(name: str, lo=None, hi=None, eye=None, sky_sun: Callable | None = None
     world = p.world
     if world.kind in ("sky", "hdri"):  # turn the sky with the rig, so "behind the camera's shoulder" stays so
         world = replace(world, sun_rotation=world.sun_rotation - f.yaw()) if world.kind == "sky" else \
-            replace(world, rotation=world.rotation + f.yaw())  # (the sky turns the other way: mirrored X)
+            replace(world, rotation=world.rotation - f.yaw())  # (a Mapping rotation turns the lookup, so: minus)
     backdrop = None
     if p.backdrop is not None:
         h = f.h
         backdrop = Backdrop(width=4.0 * h, height=2.0 * h, distance=0.9 * h, radius=0.45 * h, front=3.0 * h,
                             yaw=f.yaw(), centre=f.origin, material=_albedo("backdrop", p.backdrop, 0.9))
     floor = _albedo("floor", p.floor, 0.8) if p.floor is not None else None
+    atmosphere = fog_of(p.fog, f) if p.fog is not None else None
     look = Look(view=p.view, exposure=p.exposure or 0.0, lights=lights, world=world, floor=floor, preset=name,
-                backdrop=backdrop)
+                backdrop=backdrop, atmosphere=atmosphere)
     if p.exposure is None:
         look = replace(look, exposure=auto_exposure(look, f, sky_sun))
     return look
+
+
+def fog_of(fg: Fog, f: Frame) -> Atmosphere:
+    """A preset's fog for the subject frame ``f``: a box ``reach`` H around the subject's feet, ``top`` H high."""
+    h, o = f.h, f.origin
+    r = fg.reach * h
+    return Atmosphere(visibility=fg.visibility * h, color=fg.color, anisotropy=fg.anisotropy, height=fg.height * h,
+                      base=o[2], noise=fg.noise, noise_scale=fg.noise_scale * h,
+                      lo=(o[0] - r, o[1] - r, o[2] - 0.02 * h), hi=(o[0] + r, o[1] + r, o[2] + fg.top * h))
+
+
+def stage_box(look: Look, lo=None, hi=None, eye=None) -> tuple[tuple, tuple]:
+    """The fog box: the atmosphere's own, else 6 H around the subject (``lo``..``hi``), 4 H up."""
+    a = look.atmosphere
+    if a is not None and a.lo:
+        return tuple(a.lo), tuple(a.hi)
+    at = fog_of(Fog(), frame(lo, hi, eye))
+    return at.lo, at.hi
 
 
 def auto_exposure(look: Look, f: Frame, sky_sun: Callable | None = None) -> float:
@@ -515,4 +580,10 @@ def render_dict(look: Look) -> tuple[dict, list[str]]:
     if d.get("backdrop"):
         d["floor"] = None
     d["lights"] = [x for x in d["lights"] if x.get("enabled", True)]
+    a = d.get("atmosphere")
+    if a and not a.get("enabled", True):
+        d["atmosphere"] = None
+    elif a and not a.get("lo"):  # no box of its own: the stage around the scene's middle
+        lo, hi = stage_box(look)
+        d["atmosphere"] = {**a, "lo": list(lo), "hi": list(hi)}
     return d, notes

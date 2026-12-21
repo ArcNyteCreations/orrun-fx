@@ -119,6 +119,9 @@ def build_scene(lives, look, colour, camera, width: int, height: int, gas: dict 
     if gas is not None:
         from orrunrender.volume import pyro_volume
 
+        if sc.volumes:  # one volume a scene: the simulated smoke wins over the shot's fog
+            sc.volumes.clear()
+            notes.append("fog left out: the smoke is the scene's one volume")
         sc.add_volume(pyro_volume(gas_grids(gas), float(gas.get("ambient", 293.15)), look=gas.get("look", "soot")))
         notes.append("smoke and fire: in the film preview once the view is still (not in the moving frames)")
     return sc, notes

@@ -23,6 +23,9 @@ WORLD_LIMITS = {"strength": (0.0, 1.0e6), "rotation": (-3600.0, 3600.0), "sun_el
                 "sun_rotation": (-3600.0, 3600.0), "sun_size": (0.0, 90.0), "sun_intensity": (0.0, 1.0e3),
                 "altitude": (0.0, 60000.0), "air": (0.0, 10.0), "aerosol": (0.0, 10.0), "ozone": (0.0, 10.0)}
 
+FOG_LIMITS = {"visibility": (0.01, 1.0e6), "anisotropy": (-0.95, 0.95), "height": (0.0, 1.0e5),
+              "base": (-1.0e5, 1.0e5), "noise": (0.0, 1.0), "noise_scale": (0.001, 1.0e5)}
+
 
 def scene_look(scene):
     """The shot's Look: its lighting, or the viewport studio when it has none (older files)."""
@@ -52,6 +55,12 @@ def check_lighting(d: dict) -> None:
     for k, (lo, hi) in WORLD_LIMITS.items():
         _num(getattr(look.world, k), f"world {k}", lo, hi)
     _num(look.exposure, "exposure", -32.0, 32.0)
+    a = look.atmosphere
+    if a is not None:
+        for k, (lo, hi) in FOG_LIMITS.items():
+            _num(getattr(a, k), f"fog {k}", lo, hi)
+        for v in (*a.color, *a.lo, *a.hi):
+            _num(v, "fog colour and box", -1.0e5, 1.0e5)
 
 
 def _num(v, what: str, lo: float, hi: float) -> None:
@@ -165,12 +174,16 @@ class LightingCommands:
         return d
 
     def set_lighting(self, exposure: float | None = None, world: dict | None = None, backdrop: dict | None = None,
-                     no_backdrop: bool = False, floor_color: list[float] | None = None, no_floor: bool = False) -> dict:
+                     no_backdrop: bool = False, floor_color: list[float] | None = None, no_floor: bool = False,
+                     atmosphere: dict | None = None, no_atmosphere: bool = False) -> dict:
         """Change the shot's exposure (stops), world (a dict of World settings to change, e.g. {"kind": "sky",
         "sun_elevation": 10} or {"kind": "hdri", "hdri": "overcast", "rotation": 90}), sweep (backdrop settings to
-        change: width, height, distance, radius, front, yaw, centre, color; no_backdrop removes it) or floor colour.
-        One undo step."""
-        from ..look import Backdrop, World, _matte
+        change: width, height, distance, radius, front, yaw, centre, color as a linear albedo; {} puts one around
+        the scene; no_backdrop removes it), floor colour (linear albedo) or fog (atmosphere settings to change:
+        visibility m, color, anisotropy, height m, base, noise, noise_scale m, seed, lo, hi, enabled; {} adds fog
+        around the scene; no_atmosphere removes it). One undo step."""
+        from ..look import Atmosphere, Backdrop, World
+        from ..look import lighting as LT
         from .commands import CommandError
 
         look = scene_look(self.scene)
@@ -188,24 +201,44 @@ class LightingCommands:
                 look = replace(look, world=World(**w))
             if no_backdrop:
                 look = replace(look, backdrop=None)
-            elif backdrop:
+            elif backdrop is not None:
                 b = dict(backdrop)
                 col = b.pop("color", None)
                 known = {f.name for f in fields(Backdrop)} - {"material"}
                 bad = set(b) - known
                 if bad:
                     raise CommandError(f"unknown backdrop settings {sorted(bad)}; valid: {sorted(known | {'color'})}")
-                cur = look.backdrop or Backdrop()
+                cur = look.backdrop
+                if cur is None:  # a new sweep sized to the scene, as the studio presets place theirs
+                    f = LT.frame(*self._subject(""))
+                    cur = Backdrop(width=4.0 * f.h, height=2.0 * f.h, distance=0.9 * f.h, radius=0.45 * f.h,
+                                   front=3.0 * f.h, yaw=f.yaw(), centre=f.origin)
                 if "centre" in b:
                     b["centre"] = tuple(float(x) for x in b["centre"])
                 nb = replace(cur, **b)
                 if col is not None:
-                    nb = replace(nb, material=_matte("backdrop", tuple(float(x) for x in col), 0.9))
+                    nb = replace(nb, material=LT._albedo("backdrop", tuple(float(x) for x in col), 0.9))
                 look = replace(look, backdrop=nb)
             if no_floor:
                 look = replace(look, floor=None)
             elif floor_color is not None:
-                look = replace(look, floor=_matte("floor", tuple(float(x) for x in floor_color), 0.8))
+                look = replace(look, floor=LT._albedo("floor", tuple(float(x) for x in floor_color), 0.8))
+            if no_atmosphere:
+                look = replace(look, atmosphere=None)
+            elif atmosphere is not None:
+                a = dict(atmosphere)
+                known = {f.name for f in fields(Atmosphere)}
+                bad = set(a) - known
+                if bad:
+                    raise CommandError(f"unknown fog settings {sorted(bad)}; valid: {sorted(known)}")
+                cur = look.atmosphere
+                if cur is None:  # new fog: the stage around the scene, 6 H each side and 4 H up
+                    f = LT.frame(*self._subject(""))
+                    cur = LT.fog_of(LT.Fog(), f)
+                for k in ("color", "lo", "hi"):
+                    if k in a:
+                        a[k] = tuple(float(x) for x in a[k])
+                look = replace(look, atmosphere=replace(cur, **a))
         except (TypeError, ValueError) as e:
             raise CommandError(str(e)) from None
         return self._set_look(replace(look, preset=look.preset), "lighting")

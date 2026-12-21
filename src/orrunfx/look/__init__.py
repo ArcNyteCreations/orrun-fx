@@ -270,10 +270,11 @@ class World:
 
 @dataclass(frozen=True)
 class Backdrop:
-    """A seamless studio sweep (a cyc): a floor that curves up into a back wall through a quarter-circle cove, so the
-    subject stands on an endless matte ground: ``distance`` from the subject's centre to where the wall starts, the cove ``radius``, ``width``,
-    wall ``height`` and how far the floor runs ``front`` towards the camera. ``yaw``: degrees about Z (0 = the wall
-    on the +Y side, behind a subject seen from -Y); ``centre`` (x, y, z) the subject's feet. Metres.""" 
+    """A seamless studio sweep (a cyc): a floor that curves up into a back wall through a quarter-circle cove, so
+    the subject stands on an endless matte ground: ``distance`` from the subject's centre to where the wall starts,
+    the cove ``radius``, ``width``, wall ``height`` and how far the floor runs ``front`` towards the camera.
+    ``yaw``: degrees about Z (0 = the wall on the +Y side, behind a subject seen from -Y); ``centre`` (x, y, z) the
+    subject's feet. Metres."""
 
     width: float = 4.0
     height: float = 2.4
@@ -283,6 +284,38 @@ class Backdrop:
     yaw: float = 0.0
     centre: tuple[float, float, float] = (0.0, 0.0, 0.0)
     material: Material | None = None  # None = mid-grey matte (BACKDROP_GREY)
+
+
+@dataclass(frozen=True)
+class Atmosphere:
+    """Fog in the shot (orrunrender.fog): even, height or patchy fog in a box, lit by the lamps, so light shafts
+    ("god rays") and spot beams show where light passes. ``visibility``: metres at which fog hides a dark object
+    (Koschmieder: extinction 3.912 / visibility); ``color``: how much light a droplet scatters rather than absorbs
+    (linear albedo); ``anisotropy``: forward scattering (0 even, 0.7+ strong shafts looking towards the light);
+    ``height`` > 0: the fog halves every ``height`` m above ``base`` (z, m); ``noise`` 0..1 patchiness at
+    ``noise_scale`` m. The box is ``lo``..``hi`` (m); empty = the subject's stage (look/lighting.py)."""
+
+    visibility: float = 30.0
+    color: RGB = (0.9, 0.9, 0.9)
+    anisotropy: float = 0.5
+    height: float = 0.0
+    base: float = 0.0
+    noise: float = 0.0
+    noise_scale: float = 1.0
+    seed: int = 0
+    lo: tuple[float, ...] = ()
+    hi: tuple[float, ...] = ()
+    enabled: bool = True
+
+    def __post_init__(self):
+        if not (self.visibility > 0 and math.isfinite(self.visibility)):
+            raise ValueError("fog visibility is a distance in metres above 0")
+        if not -0.95 <= self.anisotropy <= 0.95:
+            raise ValueError("fog anisotropy is from -0.95 to 0.95")
+        if not 0.0 <= self.noise <= 1.0:
+            raise ValueError("fog noise is from 0 to 1")
+        if len(self.lo) not in (0, 3) or len(self.hi) not in (0, 3) or len(self.lo) != len(self.hi):
+            raise ValueError("fog box: lo and hi are both empty or both three numbers")
 
 
 @dataclass
@@ -300,6 +333,7 @@ class Look:
     floor: Material | None = None  # the studio floor (None = no floor)
     preset: str = ""  # the lighting preset this look came from (look/lighting.py; "" = made by hand)
     backdrop: Backdrop | None = None  # a seamless studio sweep behind the subject (replaces the floor)
+    atmosphere: Atmosphere | None = None  # fog, height fog, light shafts (None = clear air)
 
     def __post_init__(self):
         if self.working_space not in WORKING_SPACES:
@@ -378,7 +412,14 @@ def look_from_dict(d: dict) -> Look:
         floor=_build(Material, d["floor"]) if d.get("floor") else None,
         preset=str(d.get("preset", "")),
         backdrop=_backdrop(d["backdrop"]) if d.get("backdrop") else None,
+        atmosphere=_atmosphere(d["atmosphere"]) if d.get("atmosphere") else None,
     )
+
+
+def _atmosphere(d: dict) -> Atmosphere:
+    a = _build(Atmosphere, d)
+    return replace(a, color=tuple(float(x) for x in a.color), lo=tuple(float(x) for x in a.lo),
+                   hi=tuple(float(x) for x in a.hi))
 
 
 def _backdrop(d: dict) -> Backdrop:
@@ -585,6 +626,8 @@ __all__ = [
     "VIEWS",
     "WORKING_SPACES",
     "WORLD_KINDS",
+    "Atmosphere",
+    "Backdrop",
     "Light",
     "Look",
     "Material",

@@ -9,8 +9,9 @@ What maps today: every material input Orrun Render's Principled BSDF has (``orru
 subsurface (weight, Radius x Scale), emission (colour x strength), the working space (ACEScg colours are
 converted to linear Rec.709, the renderer's space), a constant or gradient world and the lamps (sun, point, spot,
 area, as ``orrunrender.scene.Lamp``: Blender's units, with temperature, exposure, normalize, shape and spread), HDRI
-worlds (a file or an image made in memory, e.g. the physical sky's bake) and the studio sweep (``backdrop``, already
-placed in world metres: ``orrunfx.look.Look.resolve``). ``apply_look`` lists what it skipped.
+worlds (a file or an image made in memory, e.g. the physical sky's bake), the studio sweep (``backdrop``, already
+placed in world metres) and fog (``atmosphere``, a box in world metres: ``orrunrender.fog``, the scene's one
+volume). ``apply_look`` lists what it skipped.
 """
 
 from __future__ import annotations
@@ -229,6 +230,23 @@ def apply_look(scene: Scene, look, names: list[str] | None = None) -> tuple[dict
             notes.append(f"light {lamp.name!r}: only one sun is drawn; this one is left out")
             continue
         scene.lamps.append(lamp)
+    a = d.get("atmosphere")
+    if a:
+        a = _as_dict(a)
+        if not a.get("enabled", True):
+            pass
+        elif not a.get("lo") or not a.get("hi"):
+            notes.append("fog: it needs a box (lo, hi); left out")
+        elif scene.volumes:
+            notes.append("fog: the scene already has a volume (smoke); one volume a scene, so the fog is left out")
+        else:
+            from .fog import fog_volume
+
+            scene.add_volume(fog_volume(a["lo"], a["hi"], float(a.get("visibility", 30.0)),
+                                        tuple(a.get("color", (0.9, 0.9, 0.9))), float(a.get("anisotropy", 0.5)),
+                                        float(a.get("height", 0.0)), float(a.get("base", 0.0)),
+                                        float(a.get("noise", 0.0)), float(a.get("noise_scale", 1.0)),
+                                        int(a.get("seed", 0))))
     if float(d.get("exposure", 0.0)) != 0.0:
         notes.append("exposure: apply it when viewing (the renderer outputs scene-linear radiance)")
     return index, notes

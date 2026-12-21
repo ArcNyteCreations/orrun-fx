@@ -7,7 +7,7 @@ lookup in Cycles' ``kernel/svm/sky.h`` (``sky_radiance_nishita``), so a sky made
 with the same settings give the same light. Every constant below is Blender's.
 
 ``sky_map`` bakes the sky (no sun disc) into an equirectangular image in the film renderer's convention
-(orrunrender.envmap: u = atan2(y, -x) / 2pi + 0.5, v = 1 at the top); ``sun_light`` gives the disc as a sun lamp with
+(orrunrender.envmap: u = atan2(-y, x) / 2pi + 0.5, v = 1 at the top); ``sun_light`` gives the disc as a sun lamp with
 the same power (the limb-darkened disc averages 0.8 of its centre radiance). Pure numpy, no renderer imports.
 """
 
@@ -263,14 +263,14 @@ def _bilinear(tex, x, y):
 
 def sky_map(s: SkySettings, width: int = 1024) -> np.ndarray:
     """The sky without its sun disc as an equirect map (width x width/2, Rec.709 linear, row 0 at the top) in the
-    film renderer's convention: u = atan2(y, -x) / 2pi + 0.5, v = atan2(z, hypot(x, y)) / pi + 0.5."""
+    film renderer's convention (Cycles'): u = atan2(-y, x) / 2pi + 0.5, v = atan2(z, hypot(x, y)) / pi + 0.5."""
     h = width // 2
     u = (np.arange(width) + 0.5) / width
     v = 1.0 - (np.arange(h) + 0.5) / h
     phi = (u - 0.5) * 2 * math.pi
     el = (v - 0.5) * math.pi
     ph, ee = np.meshgrid(phi, el)
-    d = np.stack([-np.cos(ee) * np.cos(ph), np.cos(ee) * np.sin(ph), np.sin(ee)], -1).reshape(-1, 3)
+    d = np.stack([np.cos(ee) * np.cos(ph), -np.cos(ee) * np.sin(ph), np.sin(ee)], -1).reshape(-1, 3)
     return radiance(s, d, sky_texture(s), disc=False).reshape(h, width, 3).astype(np.float32)
 
 

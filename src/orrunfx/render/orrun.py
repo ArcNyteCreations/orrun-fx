@@ -504,6 +504,9 @@ def _gas(b: _Builder) -> None:
     ambient = float(meta.get("orrunfx_ambient", vol.get("ambient", domains[0].ambient) if vol else domains[0].ambient))
     look = getattr(domains[0], "look", look) or look
     g = {k: v for k, v in grids.items() if k in ("density", "temperature", "flame")}
+    if b.sc.volumes:  # one volume a scene: the simulated smoke wins over the shot's fog
+        b.sc.volumes.clear()
+        b.notes.append("fog left out: the smoke is the scene's one volume")
     b.sc.add_volume(pyro_volume(g, ambient, look=look))
     for d in domains:
         b._grow([d.lo, d.hi])
