@@ -99,9 +99,19 @@ def test_light_verb_preset_lamps_and_undo(app, window):
     p.world_kind.setCurrentIndex(p.world_kind.findData("sky"))
     wait(app, lambda: w.engine.get_lighting()["world"]["kind"] == "sky",
          what=lambda: f"{p.world_kind.currentData()} {w.notice_label.text()} {w.engine.get_lighting()['world']}")
+    p.world_kind.setCurrentIndex(p.world_kind.findData("hdri"))  # switching to HDRI takes the one the combo shows
+    wait(app, lambda: w.engine.get_lighting()["world"]["kind"] == "hdri"
+         and w.engine.get_lighting()["world"]["hdri"] == p.hdri_combo.currentText())
     # remove, then undo back
     p.findChild(QPushButton, "lightingRemove").click()
     wait(app, lambda: len(w.engine.get_lighting()["lights"]) == 3)
     w.undo()
     wait(app, lambda: len(w.engine.get_lighting()["lights"]) == 4 and p.lamp_list.count() == 4, 20,
          what=lambda: f"{w.engine.get_history()} {p.lamp_list.count()}")
+
+
+def test_lighting_edits_keep_the_simulated_frames():
+    """Light never touches the simulation: the live sim is kept when only lighting or render settings change."""
+    from orrunfx.app.worker import _sans_render
+
+    assert _sans_render({"render": {"spp": 4}, "lighting": {"exposure": 1.0}, "objects": [1]}) == {"objects": [1]}

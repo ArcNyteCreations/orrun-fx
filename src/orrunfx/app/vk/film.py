@@ -63,6 +63,7 @@ class FilmPass:
         self.R = raster
         self.dev = raster.dev
         self.look = studio_look()
+        self.key_point = (0.0, 0.0, 1.0)  # where the key is judged: the lit stage's centre, set each frame
         self.software = software_device(self.dev)
         self.size = (0, 0)
         self.shadow_n = 0
@@ -78,7 +79,7 @@ class FilmPass:
 
     def _key(self):
         """Lit's shadowed key: the brightest lamp at the stage centre, or a physical sky's sun when brighter."""
-        key = self.look.key_light()
+        key = self.look.key_light(self.key_point)
         w = self.look.world
         if w.kind == "sky":
             from ...look import lighting as LG
@@ -190,6 +191,7 @@ class FilmPass:
                 centre, radius = light_radius(*b, 1.0)
             else:
                 centre = np.asarray(cam.target, float)
+        self.key_point = tuple(float(x) for x in np.asarray(centre, float))
         L = np.asarray(self.key_dir(), float)
         L /= np.linalg.norm(L)
         up = (0.0, 0.0, 1.0) if abs(L[2]) < 0.99 else (0.0, 1.0, 0.0)

@@ -65,3 +65,22 @@ def test_lighting_saves_and_loads(e, tmp_path):
     f = Engine()
     f.load_scene(p)
     assert f.get_lighting() == before
+
+
+def test_bad_boxes_and_colours_are_refused(e):
+    """Values that would crash a render later are refused when set (code review)."""
+    e.apply_light_preset(name="portrait", subject="box")
+    for bad in ({"atmosphere": {"lo": [0, 0, 0], "hi": [0, 0, 0]}}, {"atmosphere": {"lo": [0, 0], "hi": [1, 1, 1]}},
+                {"backdrop": {"centre": [0, 0]}}, {"backdrop": {"width": -1.0}}, {"world": {"zenith": [0.1, 0.2]}}):
+        with pytest.raises(CommandError):
+            e.set_lighting(**bad)
+
+
+def test_preset_view_change_is_one_undo_step(e):
+    e.apply_light_preset(name="rembrandt", subject="box")
+    assert e.scene.render.view == "Standard"
+    e.set_render_settings(view="AgX")
+    e.apply_light_preset(name="rembrandt", subject="box")  # same light, view back to Standard: still undoable
+    assert e.scene.render.view == "Standard"
+    e.undo()
+    assert e.scene.render.view == "AgX"

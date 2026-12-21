@@ -596,10 +596,12 @@ def render_dict(look: Look) -> tuple[dict, list[str]]:
         from . import sky as S  # noqa: PLC0415
 
         s = sky_settings(look.world)
-        if s not in _SKY_MAPS:
-            _SKY_MAPS.clear()  # one at a time: a 1024 x 512 map is 6 MB
-            _SKY_MAPS[s] = S.sky_map(replace(s, strength=1.0), SKY_MAP_WIDTH)
-        d["world"] = {"kind": "hdri", "image": _SKY_MAPS[s], "strength": s.strength, "rotation": 0.0,
+        img = _SKY_MAPS.get(s)
+        if img is None:  # render threads bake too: work on a local, the cache only keeps the last one (6 MB each)
+            img = S.sky_map(replace(s, strength=1.0), SKY_MAP_WIDTH)
+            _SKY_MAPS.clear()
+            _SKY_MAPS[s] = img
+        d["world"] = {"kind": "hdri", "image": img, "strength": s.strength, "rotation": 0.0,
                       "source": f"physical sky, sun {s.sun_elevation:g} deg up"}
         sun = S.sun_light(s)
         if sun is not None:

@@ -308,7 +308,7 @@ class LightingPanel(QWidget):
         self.world_kind.setObjectName("lightingWorld")
         for k in WORLD_KINDS:
             self.world_kind.addItem(WORLD_NAMES[k], k)
-        self.world_kind.currentIndexChanged.connect(lambda _i: self._world(kind=self.world_kind.currentData()))
+        self.world_kind.currentIndexChanged.connect(lambda _i: self._world_kind())
         form.addRow("World", self.world_kind)
         self.world_strength = _spin(0.0, 1.0e6, 0.1, 3, "", "How bright the world is")
         self.world_strength.valueChanged.connect(lambda v: self._world(strength=float(v)))
@@ -370,6 +370,13 @@ class LightingPanel(QWidget):
         if self._loading or not self.fog_box.isChecked():
             return
         self._send("set_lighting", atmosphere=values)
+
+    def _world_kind(self) -> None:
+        kind = self.world_kind.currentData()
+        if kind == "hdri" and not self.lighting().get("world", {}).get("hdri"):
+            self._world(kind=kind, hdri=self.hdri_combo.currentText())  # the HDRI the combo shows, not none
+        else:
+            self._world(kind=kind)
 
     def _world(self, **values) -> None:
         if self._loading:

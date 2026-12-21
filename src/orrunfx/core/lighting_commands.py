@@ -23,6 +23,8 @@ WORLD_LIMITS = {"strength": (0.0, 1.0e6), "rotation": (-3600.0, 3600.0), "sun_el
                 "sun_rotation": (-3600.0, 3600.0), "sun_size": (0.0, 90.0), "sun_intensity": (0.0, 1.0e3),
                 "altitude": (0.0, 60000.0), "air": (0.0, 10.0), "aerosol": (0.0, 10.0), "ozone": (0.0, 10.0)}
 
+BACKDROP_LIMITS = {"width": (0.01, 1.0e4), "height": (0.01, 1.0e4), "distance": (0.0, 1.0e4), "radius": (0.0, 1.0e4),
+                   "front": (0.0, 1.0e4), "yaw": (-3600.0, 3600.0)}
 FOG_LIMITS = {"visibility": (0.01, 1.0e6), "anisotropy": (-0.95, 0.95), "height": (0.0, 1.0e5),
               "base": (-1.0e5, 1.0e5), "noise": (0.0, 1.0), "noise_scale": (0.001, 1.0e5)}
 
@@ -54,18 +56,36 @@ def check_lighting(d: dict) -> None:
         _check_light(li)
     for k, (lo, hi) in WORLD_LIMITS.items():
         _num(getattr(look.world, k), f"world {k}", lo, hi)
+    for k in ("color", "zenith", "horizon", "ground"):
+        _three(getattr(look.world, k), f"world {k}", 0.0, 1.0e6)
+    b = look.backdrop
+    if b is not None:
+        for k, (lo, hi) in BACKDROP_LIMITS.items():
+            _num(getattr(b, k), f"sweep {k}", lo, hi)
+        _three(b.centre, "sweep centre", -1.0e6, 1.0e6)
     _num(look.exposure, "exposure", -32.0, 32.0)
     a = look.atmosphere
     if a is not None:
         for k, (lo, hi) in FOG_LIMITS.items():
             _num(getattr(a, k), f"fog {k}", lo, hi)
-        for v in (*a.color, *a.lo, *a.hi):
-            _num(v, "fog colour and box", -1.0e5, 1.0e5)
+        _three(a.color, "fog color", 0.0, 1.0)
+        if a.lo or a.hi:
+            _three(a.lo, "fog box lo", -1.0e6, 1.0e6)
+            _three(a.hi, "fog box hi", -1.0e6, 1.0e6)
+            if not all(x < y for x, y in zip(a.lo, a.hi, strict=True)):
+                raise ValueError("fog box: lo must be under hi on every axis")
 
 
 def _num(v, what: str, lo: float, hi: float) -> None:
     if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not lo <= float(v) <= hi:
         raise ValueError(f"{what} is a number from {lo:g} to {hi:g}, not {v!r}")
+
+
+def _three(v, what: str, lo: float, hi: float) -> None:
+    if not isinstance(v, (tuple, list)) or len(v) != 3:
+        raise ValueError(f"{what} is three numbers, not {v!r}")
+    for x in v:
+        _num(x, what, lo, hi)
 
 
 def _check_light(li) -> None:
@@ -92,7 +112,7 @@ class LightingCommands:
         def _checkpoint(self, label: str) -> None: ...
         def _map_proxies(self) -> Any: ...
 
-    def _set_look(self, look, label: str) -> dict:
+    def _set_look(self, look, label: str, view: str | None = None) -> dict:
         from .commands import CommandError
 
         import json
@@ -103,10 +123,13 @@ class LightingCommands:
             check_lighting(d)
         except ValueError as e:
             raise CommandError(str(e)) from None
-        if d == self.scene.lighting:
+        new_view = view is not None and view != self.scene.render.view
+        if d == self.scene.lighting and not new_view:
             return self.get_lighting()
-        self._checkpoint(label)
+        self._checkpoint(label)  # one undo step for the lighting and the view it suggests
         self.scene.lighting = d
+        if new_view:
+            self.scene.render = replace(self.scene.render, view=view)
         return self.get_lighting()
 
     def _subject(self, subject: str = ""):
@@ -156,10 +179,7 @@ class LightingCommands:
         if s_lo is not None and any(a > b for a, b in zip(s_lo, s_hi, strict=True)):
             raise CommandError("lo must be under hi on every axis")
         look = LT.build(name, s_lo, s_hi, eye)
-        out = self._set_look(look, f"lighting preset {name}")
-        if set_view and look.view != self.scene.render.view:
-            self.scene.render = replace(self.scene.render, view=look.view)
-        return out
+        return self._set_look(look, f"lighting preset {name}", look.view if set_view else None)
 
     def get_lighting(self) -> dict:
         """The shot's lighting: preset, exposure (stops), view, lights (Blender's light settings: kind sun/point/
