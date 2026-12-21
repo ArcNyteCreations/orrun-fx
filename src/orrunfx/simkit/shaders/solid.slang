@@ -8,7 +8,7 @@
 // One substep: sd_begin (inertia target, initial guess), sd_detect + sd_detect_edges + sd_sort (contact lists and
 // bounds), then per iteration one sd_solve dispatch per colour (every energy of a vertex fused into that one
 // dispatch, then the vertex is truncated to its bound), sd_cheb (Chebyshev), sd_duals (AVBD); sd_end (velocity,
-// coupling impulses). Rigid bodies: solid_rigid.slang. Every kernel reaches the model through one pointer
+// coupling impulses). Rigid pieces: host side, orrunfx/solid/rigid.py. Every kernel reaches the model through one pointer
 // (push constants hold scalars and addresses only, so a recorded frame replays with simkit.vkreplay).
 import bvh;
 import scatter;

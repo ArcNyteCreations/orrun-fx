@@ -20,6 +20,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
+from orrunfx.solid.checks import crossings  # noqa: E402
+
 FRAMES = int(os.environ.get("FRAMES", "48"))
 SNAP = 6  # frames between the snapshots the distance to ZOZO is averaged over
 CASE_LIMIT = float(os.environ.get("CASE_LIMIT", "900"))  # seconds per case and backend, build included
@@ -73,36 +75,6 @@ def layers_scene():
 
 
 CASES = {"tunic": tunic_scene, "drape": drape_scene, "layers": layers_scene}
-
-
-def crossings(x: np.ndarray, tris: np.ndarray) -> int:
-    """Edges that pass through a triangle they do not share a corner with (static test at the end)."""
-    from scipy.spatial import cKDTree
-
-    e = np.unique(np.sort(np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]]), axis=1), axis=0)
-    cen = x[tris].mean(1)
-    size = np.linalg.norm(x[tris[:, 0]] - x[tris[:, 1]], axis=1).max() * 1.5
-    tree = cKDTree(cen)
-    mid = 0.5 * (x[e[:, 0]] + x[e[:, 1]])
-    hits = 0
-    for i, near in enumerate(tree.query_ball_point(mid, size)):
-        a, b = x[e[i, 0]], x[e[i, 1]]
-        for t in near:
-            tri = tris[t]
-            if e[i, 0] in tri or e[i, 1] in tri:
-                continue
-            p0, p1, p2 = x[tri]
-            n = np.cross(p1 - p0, p2 - p0)
-            da, db = np.dot(a - p0, n), np.dot(b - p0, n)
-            if da * db >= 0:
-                continue
-            q = a + (b - a) * (da / (da - db))
-            c0 = np.dot(np.cross(p1 - p0, q - p0), n)
-            c1 = np.dot(np.cross(p2 - p1, q - p1), n)
-            c2 = np.dot(np.cross(p0 - p2, q - p2), n)
-            if (c0 >= 0 and c1 >= 0 and c2 >= 0) or (c0 <= 0 and c1 <= 0 and c2 <= 0):
-                hits += 1
-    return hits
 
 
 def penetrations(sim, x: np.ndarray) -> int:
@@ -171,7 +143,8 @@ def main() -> int:
     from orrunfx.solvers import cloth_zozo
 
     OUT.mkdir(exist_ok=True)
-    if not cloth_zozo.available()[0]:  # the runner has none set up: install our release next to the checkout
+    want_zozo = "zozo" in os.environ.get("SBS_BACKENDS", "zozo").split(",")
+    if want_zozo and not cloth_zozo.available()[0]:  # the runner has none set up: install our release next to the checkout
         try:
             import subprocess
             import tomllib
@@ -188,9 +161,11 @@ def main() -> int:
         except Exception as exc:  # noqa: BLE001 - compare without it and say why
             print("zozo install failed:", exc, flush=True)
     backends = ["unified", "vbd"] + (["zozo"] if cloth_zozo.available()[0] else [])
+    if os.environ.get("SBS_BACKENDS"):  # a subset, e.g. a timing re-check of one backend
+        backends = [b for b in backends if b in os.environ["SBS_BACKENDS"].split(",")]
     print("backends:", backends, "" if "zozo" in backends else f"(zozo: {cloth_zozo.available()[1]})", flush=True)
     rows = []
-    for case in CASES:
+    for case in [c for c in CASES if not os.environ.get("SBS_CASES") or c in os.environ["SBS_CASES"].split(",")]:
         res = {}
         for b in backends:
             try:
