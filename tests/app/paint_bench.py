@@ -20,8 +20,10 @@ import os
 import sys
 import time
 
-os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-os.environ.setdefault("ORRUNFX_VIEWPORT", "software")
+GPU = os.environ.get("ORRUNFX_PAINT_GPU") == "1"  # paint_mode_shots.py: the real window and viewport, in Rendered
+if not GPU:
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    os.environ.setdefault("ORRUNFX_VIEWPORT", "software")
 
 import numpy as np  # noqa: E402
 from PySide6.QtCore import QEvent, QPointF, Qt  # noqa: E402
@@ -58,7 +60,10 @@ def shot(w, name):
         app.processEvents()
         time.sleep(0.05)
     os.makedirs(SHOTS, exist_ok=True)
-    w.grab().save(os.path.join(SHOTS, name))
+    # the GPU viewport draws the Stage's glass itself: its own picture has both, a widget grab would miss the shot
+    img = w.viewport.render_to_image(chrome=True) if GPU else w.grab().toImage()
+    if not img.save(os.path.join(SHOTS, name)):
+        raise SystemExit(f"could not save {name}")
 
 
 def _mouse(vp, kind, p, buttons, mod=Qt.NoModifier):
@@ -105,6 +110,9 @@ def main() -> dict:
     for _ in range(5):
         app.processEvents()
     vp = w.viewport
+    if GPU:
+        vp.set_textures("full", 2048 << 20)
+        vp.set_shading("rendered")
     out: dict = {}
 
     # 1. a crate, shown, then Paint mode from the mode row
