@@ -99,7 +99,7 @@ instances move a view after it is made; the Field Views node). The solvers don't
 
 ## Language split
 
-Python for the graph, nodes, coupling, UI and MCP server; Warp kernels for all heavy GPU math; a small Rust core (`native/orrunfx-core`, [NATIVE_CORE.md](NATIVE_CORE.md)) for measured CPU hot loops and binary file readers, each with a numpy twin. Rust, not C++, for new native code; a C++ library that is needed (OpenVDB, OpenSubdiv) is wrapped inside that core. The Rust judging round (Dec 13, 2026) kept this split: no move of the UI, graph or commands to Rust.
+Python for the graph, nodes, coupling, UI and MCP server; Slang compute for rendering and the new sim kit, Warp kernels for the sims not yet moved (docs/plans/sims-off-warp, see repo-cleanup.md); a small Rust core (`native/orrunfx-core`, [NATIVE_CORE.md](NATIVE_CORE.md)) for measured CPU hot loops and binary file readers, each with a numpy twin. Rust, not C++, for new native code; a C++ library that is needed (OpenVDB, OpenSubdiv) is wrapped inside that core. The Rust judging round (Dec 13, 2026) kept this split: no move of the UI, graph or commands to Rust.
 
 
 ## Node graph in practice

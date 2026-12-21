@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "orrunfx"
 dynamic = ["version"]  # src/orrunfx/__init__.py __version__ (docs/RELEASES.md)
-description = "Node-based simulation and VFX engine built on NVIDIA Warp and Newton"
+description = "Node-based simulation and VFX engine with a Slang/Vulkan renderer; sims on NVIDIA Warp and Newton (moving to Slang compute)"
 readme = "README.md"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE", "LICENSE-CUDA-EXCEPTION.txt"]  # GPLv3 section 7 permission (docs/LICENSING.md)
@@ -110,7 +110,7 @@ invalid-type-form = "ignore"
 # packages/splatchar: anatomical characters (body field, skin and fat sim, splats), imported with its
 # history from ToraEch/Anatomical-splat-character. The app starts depending on it in phase M2
 # (docs/characters/orrun-fx-merge-plan.md); until then it is tested on its own by char-ci.
-# experimental/orrun-render: Orrun Render (the Slang renderer, orrunrender.slang, and the Warp one), which the
+# experimental/orrun-render: Orrun Render (the Slang/Vulkan renderer, orrunrender.slang), which the
 # Vulkan viewport and render_picture use; frozen into orrunfx.exe when installed (packaging/orrunfx.spec).
 members = ["packages/splatchar", "experimental/orrun-render"]
 
