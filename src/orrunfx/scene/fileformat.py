@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 18
+FORMAT_VERSION = 19
 
 
 class FormatError(ValueError):
@@ -182,6 +182,12 @@ def _v17_to_v18(d: dict) -> dict:
     return d
 
 
+def _v18_to_v19(d: dict) -> dict:
+    """Format 19: ``lighting``, the shot's lights, world, sweep and exposure (docs/plans/lighting.md). Older files have
+    none: they keep the viewport studio they were made with. Nothing is written."""
+    return d
+
+
 MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     0: ("node type versions", _v0_to_v1),
     1: ("sleeping parts off for older shots", _v1_to_v2),
@@ -201,6 +207,7 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     15: ("adaptive sampling, time limit and clamping off for older files", _v15_to_v16),
     16: ("object settings at their defaults (none stored in older files)", _v16_to_v17),
     17: ("cloth solver per contact group off for older files (the scene-wide setting stays)", _v17_to_v18),
+    18: ("lighting: older files keep the viewport studio (nothing stored)", _v18_to_v19),
 }
 
 

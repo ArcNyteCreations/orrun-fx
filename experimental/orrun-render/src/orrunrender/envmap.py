@@ -7,9 +7,11 @@ A.5): the sampling density over the image (u, v) is the texel's luminance times 
 marginal CDF over rows and a conditional CDF per row; a sampled (u, v) has solid-angle pdf
 p(u, v) / (2 pi^2 sin theta). Light samples and BSDF rays that escape are combined with the power heuristic.
 
-Direction convention (Cycles ``direction_to_equirectangular``, world Z up): u = atan2(d.y, -d.x) / 2pi + 0.5,
-v = atan2(d.z, hypot(d.x, d.y)) / pi + 0.5, v = 1 at the image's top row. ``rotation_deg`` turns the map about Z
-(a Mapping node's Z rotation in front of the texture).
+Direction convention (Cycles ``direction_to_equirectangular``: u = (atan2(d.y, d.x) - pi) / -2pi, world Z up):
+u = atan2(-d.y, d.x) / 2pi + 0.5, v = atan2(d.z, hypot(d.x, d.y)) / pi + 0.5, v = 1 at the image's top row: +X looks
+at the image's centre, +Y a quarter to the left (measured in Blender 5.0 Cycles, tests/test_envmap_dof.py).
+``rotation_deg`` is a Mapping node's Z rotation in front of the texture: the direction is turned by +rotation about Z
+before the lookup.
 """
 
 from __future__ import annotations
@@ -105,9 +107,9 @@ def directions_to_uv(d, rotation_deg: float = 0.0) -> np.ndarray:
     """(n, 3) unit world directions -> (n, 2) equirectangular (u, v) in [0, 1] (Cycles' convention, v up)."""
     d = np.asarray(d, np.float64).reshape(-1, 3)
     a = math.radians(rotation_deg)
-    x = d[:, 0] * math.cos(a) + d[:, 1] * math.sin(a)  # rotate the direction by -rotation about Z
-    y = -d[:, 0] * math.sin(a) + d[:, 1] * math.cos(a)
-    u = np.arctan2(y, -x) / (2 * math.pi) + 0.5
+    x = d[:, 0] * math.cos(a) - d[:, 1] * math.sin(a)  # turn the direction by +rotation about Z (Mapping node)
+    y = d[:, 0] * math.sin(a) + d[:, 1] * math.cos(a)
+    u = np.arctan2(-y, x) / (2 * math.pi) + 0.5
     v = np.arctan2(d[:, 2], np.hypot(x, y)) / math.pi + 0.5
     return np.stack([u, v], 1)
 
@@ -116,9 +118,9 @@ def uv_to_directions(uv, rotation_deg: float = 0.0) -> np.ndarray:
     uv = np.asarray(uv, np.float64).reshape(-1, 2)
     phi = (uv[:, 0] - 0.5) * 2 * math.pi
     lat = (uv[:, 1] - 0.5) * math.pi
-    x, y, z = -np.cos(lat) * np.cos(phi), np.cos(lat) * np.sin(phi), np.sin(lat)
-    a = math.radians(rotation_deg)
-    return np.stack([x * math.cos(a) - y * math.sin(a), x * math.sin(a) + y * math.cos(a), z], 1)
+    x, y, z = np.cos(lat) * np.cos(phi), -np.cos(lat) * np.sin(phi), np.sin(lat)
+    a = math.radians(rotation_deg)  # undo the +rotation: turn by -rotation
+    return np.stack([x * math.cos(a) + y * math.sin(a), -x * math.sin(a) + y * math.cos(a), z], 1)
 
 
 def distribution(img: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:

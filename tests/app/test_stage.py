@@ -98,10 +98,14 @@ def test_verb_acts_on_press_and_opens_its_tools(stage, app):
     QTest.qWait(300)
     assert w.workspace == "Cloth" and w.stage.drawers["Pattern"].is_open
     assert w.stage.drawers["Pattern"].body.isAncestorOf(w.pattern)
-    QTest.mousePress(w.stage.verb_buttons["Light"], Qt.LeftButton)  # not ready: says so, changes nothing
+    QTest.mousePress(w.stage.verb_buttons["Paint"], Qt.LeftButton)  # not ready: says so, changes nothing
     assert w.workspace == "Cloth" and w.stage.hint.isVisible()
     assert "not ready" in w.stage.hint_label.text()
-    assert not w.stage.verb_buttons["Light"].isChecked()
+    assert not w.stage.verb_buttons["Paint"].isChecked()
+    QTest.mousePress(w.stage.verb_buttons["Light"], Qt.LeftButton)  # the Light verb: its Lighting card opens
+    QTest.qWait(300)
+    assert w.stage.verb_buttons["Light"].isChecked() and "Lighting" in w.stage_open
+    assert w.lighting_panel.isVisible()
 
 
 def test_add_button_and_messages_in_stage(stage, app):
@@ -162,7 +166,8 @@ def test_drawers_are_glass_slots_on_fixed_sides_one_per_side(stage, app):
         QTest.qWait(50)
     assert not d["Graph"].isVisible()
     # Map: the scene map (its button is on the bottom arm); Spreadsheet, Curves, Agent: tabs of a pinned frame (benches)
-    assert set(DRAWERS) == {"Find", "Pattern", "Lens", "Timeline", "Graph", "Map", "Spreadsheet", "Curves", "Agent", "Render", "Build"}
+    assert set(DRAWERS) == {"Find", "Pattern", "Lens", "Timeline", "Graph", "Map", "Spreadsheet", "Curves", "Agent", "Render",
+                            "Build", "Lighting"}
 
 
 def test_frame_parts_never_move_when_the_selection_changes(stage, app):
@@ -373,8 +378,8 @@ def test_folded_soon_verbs_are_named(stage, app):
     stage.resize(1920, 1080)
     QApplication.processEvents()
     chrome = stage.stage
-    assert chrome.more_btn.toolTip().count(",") >= 1
     soon = [n for n, b in chrome.verb_buttons.items() if not b.ready]
+    assert all(n in chrome.more_btn.toolTip() for n in soon)
     assert soon and all(n in chrome.soon_label.text() for n in soon)
     assert not chrome.soon_label.isHidden()
     chrome.show_soon(True)

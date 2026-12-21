@@ -82,6 +82,8 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "map": ("scene_map", "map_select", "map_fly_to"),  # the scene map: list/plot objects, select, fly the view
     "terrain": ("terrain_info", "terrain_preview", "terrain_build", "terrain_export"),  # the terrain generator
     "render": ("get_render_settings", "set_render_settings", "render_final"),
+    "lighting": ("list_light_presets", "apply_light_preset", "get_lighting", "set_lighting", "add_light", "set_light",
+                 "remove_light"),  # presets, lamps, sky/HDRI world, sweep, exposure (docs/plans/lighting.md)
     "markers": ("add_marker", "remove_marker", "list_markers"),
     "sound": ("list_sound_materials", "object_modes", "render_sound", "panel_modes", "strike_panel", "crumple_sound"),
     "acoustics": ("acoustics_status", "acoustics_fetch_steam_audio", "acoustics_load", "acoustics_export_blend",
