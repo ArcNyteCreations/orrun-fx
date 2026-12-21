@@ -178,7 +178,7 @@ class VkWeather(VkGasSolver):
 
     # -- tiles ----------------------------------------------------------------------------------------------------
     def wanted_tiles(self) -> np.ndarray:
-        s, g = self.w, self.grid
+        s = self.w
         boxes = []
         if self.steps == 0:
             boxes += [(np.subtract(b.centre, b.radius), np.add(b.centre, b.radius)) for b in s.bubbles]

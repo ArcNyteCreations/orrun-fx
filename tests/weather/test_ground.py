@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Wet ground and lying snow (weather/ground.py, docs/plans/sims-weather.md gates C1 and C2)."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from orrunfx.weather import ground as G
+
+
+def _bumpy(n=64, cell=0.1, seed=3):
+    from scipy.ndimage import gaussian_filter
+
+    h = gaussian_filter(np.random.default_rng(seed).standard_normal((n, n)), 5)
+    return 0.15 * h / h.std() + 0.02 * np.arange(n)[None] * cell
+
+
+def _total(b):
+    return b["film"] + b["puddles"] + b["snow"] + b["dried"] + b["ran_off"]
+
+
+def test_puddles_stand_level_and_only_in_hollows():
+    g = G.Ground(_bumpy(), G.GroundSettings())
+    for _ in range(60):
+        g.step(10.0, 30.0 / 3600.0, 0.0, 15.0, (0.0, 0.0), 9.0, 1.5)
+    d = g.puddles()
+    assert d.max() > 0.005 and (d > 0).mean() < 0.6
+    assert not (d[g.hollows.label == 0] > 0).any()
+    for k in np.unique(g.hollows.label[d > 1e-6]):
+        top = (g.height + d)[(g.hollows.label == k) & (d > 1e-6)]
+        assert np.ptp(top) < 1e-3
+    b = g.budget()
+    assert abs(_total(b) / b["fell"] - 1.0) < 1e-6
+
+
+def test_a_tilted_plane_holds_no_puddle_and_dries():
+    h = np.repeat(0.05 * np.arange(32)[None] * 0.1, 32, axis=0)
+    g = G.Ground(h, G.GroundSettings(drying=1.0))
+    g.step(600.0, 10.0 / 3600.0, 0.0, 15.0, (0.0, 0.0), 9.0, 1.5)
+    assert g.puddles().max() == 0.0 and g.wetness().min() == 1.0
+    for _ in range(4):
+        g.step(900.0, 0.0, 0.0, 15.0, (0.0, 0.0), 9.0, 1.5)
+    assert g.wetness().max() == 0.0
+
+
+def test_snow_keeps_its_mass_and_sheds_steep_slopes():
+    n, cell = 80, 0.1
+    x = np.arange(n) * cell
+    h = np.repeat(np.maximum(0.0, 2.0 - 2.0 * np.abs(x - 4.0))[None], n, axis=0)  # a ridge of 63 degree slopes
+    g = G.Ground(h, G.GroundSettings())
+    for _ in range(20):
+        g.step(600.0, 0.0, 5.0 / 3600.0, -5.0, (0.0, 0.0), 9.0, 1.5)
+    b = g.budget()
+    assert abs(b["snow"] / b["fell"] - 1.0) < 0.01
+    d = g.depth()
+    steep = d[:, 34:37].mean()  # half way up the slope
+    flat = d[:, 5:15].mean()
+    assert flat > 0.1 and steep < 0.35 * flat
+    foot = d[:, 28:31].max()
+    assert foot > 1.2 * flat  # what slid off lies at the foot
+
+
+def test_snow_does_not_reach_behind_a_wall_in_the_wind():
+    h = np.zeros((40, 80))
+    h[:, 30:33] = 2.0
+    r = G.reach(h, 0.1, (1.0, 0.0))  # blown towards +x, 45 degrees
+    assert r[20, 10] > 0.95 and r[20, 70] > 0.95
+    assert r[20, 36] < 0.05  # just behind it
+    still = G.reach(h, 0.1, (0.0, 0.0))
+    assert still[20, 60] > 0.95
+
+
+def test_snow_melts_into_water():
+    g = G.Ground(_bumpy(), G.GroundSettings())
+    g.start(snow=0.05)
+    before = g.budget()["snow"]
+    for _ in range(24):
+        g.step(3600.0, 0.0, 0.0, 6.0, (0.0, 0.0), 9.0, 1.5)
+    b = g.budget()
+    assert b["snow"] < before and b["puddles"] + b["ran_off"] + b["film"] > 0.0
+    assert abs(_total(b) / b["fell"] - 1.0) < 1e-6
+
+
+def test_layers_are_field_surfaces():
+    g = G.Ground(_bumpy(), G.GroundSettings())
+    g.start(wet=8.0)
+    st = G.puddle_store(g, (0.0, 0.0))
+    d = g.puddles()
+    j, i = np.unravel_index(np.argmax(d), d.shape)
+    z = (g.height + d)[j, i]
+    p = np.array([[(i + 0.5) * 0.1, (j + 0.5) * 0.1, z + e] for e in (-0.02, 0.0, 0.05)])
+    v = st.distance(p)
+    assert v[0] < 0 < v[2] and abs(v[1]) < 0.006
+    g.start(snow=0.2)
+    s = G.snow_store(g, (0.0, 0.0))
+    p = np.array([[3.05, 3.05, g.height[30, 30] + g.depth()[30, 30]]])
+    assert abs(s.distance(p)[0]) < 0.03
+    assert G.snow_store(G.Ground(_bumpy(), G.GroundSettings()), (0.0, 0.0)) is None

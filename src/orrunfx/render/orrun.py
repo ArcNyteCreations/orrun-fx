@@ -689,6 +689,10 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
     view = settings.view if view is None else view  # the scene's colour management (format 14)
     display = settings.display if display is None else display
     scene.max_bounces = int(settings.max_bounces)
+    if any(getattr(v, "look", "") == "cloud" for v in scene.volumes):
+        from orrunrender.volume import CLOUD_BOUNCES
+
+        scene.max_bounces = max(scene.max_bounces, CLOUD_BOUNCES)
     spectral = bool(settings.spectral)
     layers_wanted = exr is not None and not spectral
     if exr is not None and spectral:

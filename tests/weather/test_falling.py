@@ -1,0 +1,65 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The drops and flakes near the camera (weather/falling.py, docs/plans/sims-weather.md gate B2)."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from orrunfx.weather import falling as F
+
+
+@pytest.mark.parametrize("kind,rate", [("rain", 2.0), ("rain", 25.0), ("snow", 2.0)])
+def test_the_drops_drawn_carry_the_asked_rate(kind, rate):
+    near = 1.0 if kind == "rain" else 0.5
+    d = F.falling(kind, rate, (0.0, 0.0), 3.0, (5.0, -2.0, 1.7), cap=3_000_000, seed=2, reach=near)
+    m = F.drop_mass(d.size * 1e3) if kind == "rain" else F.flake_mass(d.size * 1e3)
+    # each size is drawn in its own ball round the camera: its share of the rate is mass x speed over that ball
+    ball = 4.0 / 3.0 * np.pi * (near * F.REACH[kind] * d.size) ** 3
+    got = float((m * -d.vel[:, 2] / ball).sum() * 3600.0)
+    D, n, mass, v = F.spectrum(kind, rate)
+    seen = (D >= F.SIZES[kind][0]) & (D <= F.SIZES[kind][-1])
+    share = np.trapezoid(np.where(seen, n * mass * v, 0.0), D) / np.trapezoid(n * mass * v, D)
+    assert share > 0.9  # sizes too small to draw are haze
+    assert abs(got / (rate * share) - 1.0) < 0.05
+    count = np.trapezoid(np.where(seen, n * 4.0 / 3.0 * np.pi * (near * F.REACH[kind] * D * 1e-3) ** 3, 0.0), D)
+    assert abs(len(d.pos) / count - 1.0) < 0.05
+
+
+def test_a_frame_always_has_the_same_drops_and_they_move_at_their_speed():
+    a = F.falling("rain", 10.0, (2.0, 0.0), 1.0, (0, 0, 1.7), (0, 1, 0), 0.5)
+    b = F.falling("rain", 10.0, (2.0, 0.0), 1.0, (0, 0, 1.7), (0, 1, 0), 0.5)
+    np.testing.assert_array_equal(a.pos, b.pos)
+    c = F.falling("rain", 10.0, (2.0, 0.0), 1.002, (0, 0, 1.7), (0, 1, 0), 0.5)
+    _, i, j = np.intersect1d(a.index, c.index, return_indices=True)
+    assert len(i) > 0.9 * len(a.pos)
+    step = c.pos[j] - a.pos[i]
+    same = np.linalg.norm(step, axis=1) < 0.1  # (not wrapped to the other side of the box)
+    np.testing.assert_allclose(step[same], a.vel[i][same] * 0.002, atol=1e-9)
+    assert np.all((a.pos[:, 1]) > -0.5)
+
+
+def test_no_rain_under_a_roof():
+    h = np.zeros((40, 40))
+    h[10:30, 10:30] = 3.0  # a roof 2 m square
+    d = F.falling("rain", 50.0, (0.0, 0.0), 0.0, (0.0, 0.0, 1.0), reach=1.0)
+    hid = F.under_cover(d, h, (-2.0, -2.0), 0.1, 9.0)
+    under = (np.abs(d.pos[:, :2]) < 0.95).all(1) & (d.pos[:, 2] < 2.9)
+    out = (np.abs(d.pos[:, :2]) > 1.05).any(1) & (np.abs(d.pos[:, :2]) < 1.9).all(1) & (d.pos[:, 2] > 0.01)
+    assert under.any() and hid[under].all()
+    assert out.any() and not hid[out].any()
+
+
+def test_haze_matches_measured_visibility():
+    """Visibility 3.9 / extinction: steady rain of 10 mm/h leaves a few kilometres, 2 mm/h of snow about one."""
+    assert 1500.0 < 3.912 / F.extinction("rain", 10.0) < 6000.0
+    assert 300.0 < 3.912 / F.extinction("snow", 2.0) < 1500.0
+
+
+def test_shapes():
+    for kind in ("rain", "snow"):
+        d = F.falling(kind, 5.0, (0.0, 0.0), 0.5, (0, 0, 2.0), (0, 1, 0), 0.4, cap=500)
+        p, t, v = F.mesh(d)
+        assert len(p) == len(v) and t.max() == len(p) - 1
+        n = len(p) // len(d.pos)
+        assert (np.linalg.norm(p - np.repeat(d.pos, n, 0), axis=1) <= 0.5 * np.repeat(d.size, n) * 1.001).all()

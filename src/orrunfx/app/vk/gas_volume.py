@@ -25,6 +25,8 @@ STEP_VOXELS = 0.75  # march step; software Vulkan (lavapipe) takes whole voxels
 GAS_COLOR_FLAT = 1.6  # the flat views have no exposure: key and sky as plain lights of this strength
 FLOOR_ALBEDO = 0.5  # the flat views' floor, for the light it bounces up into the smoke
 
+CLOUD_SWEEPS = 96  # most over-relaxation sweeps of a cloud's scattered light (gas_many)
+
 log = logging.getLogger(__name__)
 
 
@@ -38,6 +40,13 @@ def look_colours(name: str):
     kab = tuple(max(1.0 - a ** 0.5, 0.0) for a in absorption)
     ext = [c + max(1.0 - c, 0.0) * k for c, k in zip(col, kab, strict=True)]
     return tuple(col), kab, float(np.mean([c / e for c, e in zip(col, ext, strict=True)]))
+
+
+def look_medium(name: str) -> tuple[float, float]:
+    """(extinction per unit density [1/m], anisotropy) of a gas look, as ``orrunrender.volume.pyro_volume`` draws it."""
+    from .rendered import gas_media
+
+    return gas_media().get(name, (DENSITY_SCALE, ANISOTROPY))
 
 
 def ground_radiance(floor_rgb, key_col, key_dir, sky):
@@ -136,10 +145,14 @@ class GasVolumePass:
             temp=sbuf(rows("temperature"), np.float32), flame=sbuf(rows("flame"), np.float32),
             light=dev.create_buffer(size=n * 512 * 16, struct_size=16, usage=U.shader_resource | U.unordered_access),
             glow=dev.create_buffer(size=n * 512 * 16, struct_size=16, usage=U.shader_resource | U.unordered_access),
+            many=dev.create_buffer(size=(n * 512 if vol.get("look") == "cloud" else 1) * 16, struct_size=16,
+                                   usage=U.shader_resource | U.unordered_access),
             bb=sbuf(_bb_table(), np.float32))
         self.info = SimpleNamespace(
             rows=n, lo=lo, dim=dim, org=tuple(map(float, vol["translation"])), vs=float(vol["voxel_size"]),
             ambient=float(vol.get("ambient", 293.15)), look=look_colours(str(vol.get("look", "soot"))),
+            medium=look_medium(str(vol.get("look", "soot"))),
+            cloud=int(vol.get("look") == "cloud"),
             flags=(1 if vol.get("temperature") is not None else 0) | (2 if vol.get("flame") is not None else 0))
         self._vol = vol
         self._light_key = None
@@ -150,22 +163,38 @@ class GasVolumePass:
         b, i = self.buf, self.info
         assert b is not None  # _upload ran
         col, kab, albedo = i.look
+        scale, aniso = i.medium
         v = cur["V"]
         vals = {
             "leaf": b.leaf, "tiles": b.tiles, "dens": b.dens, "temp": b.temp, "flame": b.flame, "light": b.light, "glow": b.glow,
             "bb": b.bb, "org": spy.float4(*i.org, i.vs), "lo": spy.int4(*map(int, i.lo), i.rows),
             "dim": spy.int4(*map(int, i.dim), i.flags), "key_dir": spy.float4(*key_dir, 0.0),
-            "key_col": spy.float4(*key_col, 0.0), "sky": spy.float4(*sky, 0.0), "col": spy.float4(*col, ANISOTROPY),
+            "key_col": spy.float4(*key_col, 0.0), "sky": spy.float4(*sky, 0.0), "col": spy.float4(*col, aniso),
             "kab": spy.float4(*kab, FLAME_SCALE if i.flags & 2 else 0.0),
             "ground": spy.float4(*ground, shadow),
             # octaves: contribution a = min(albedo, 1/2) each (energy bounded), 4 of them for bright smoke
-            "oct": spy.float4(min(albedo, 0.5), 4.0 if albedo > 0.8 else 3.0, 1.0 if i.flags & 2 else 0.0, 0.0),
-            "misc": spy.float4(DENSITY_SCALE, i.ambient, 1.0 if self.software else STEP_VOXELS, 0.0),
-            "mode": 0, "pad0": 0, "pad1": 0, "pad2": 0,
+            "oct": spy.float4(min(albedo, 0.5), 4.0 if albedo > 0.8 else 3.0,
+                              1.0 if i.flags & 2 and not i.cloud else 0.0, 0.0),
+            "misc": spy.float4(scale, i.ambient, 1.0 if self.software else STEP_VOXELS, 0.0),
+            "mode": 0, "cloud": i.cloud, "parity": 0, "relax": 1.0, "many": b.many,
         }
         vals.update(extra)
         for k, x in vals.items():
             v[k] = x
+
+    def _scatter(self, enc, L, key_col, sky, dummy) -> None:
+        """The light that bounces on inside a cloud: sweeps of gas_many until it has crossed the cloud."""
+        import slangpy as spy
+
+        span = float(np.sort(self.info.dim)[1]) * 8.0  # voxels across
+        sweeps = int(min(max(1.5 * span, 24), CLOUD_SWEEPS))
+        relax = 2.0 / (1.0 + np.sin(np.pi / max(span, 4.0)))
+        k = self._kernel("gas_many")
+        for n in range(2 * sweeps):
+            with enc.begin_compute_pass() as cp:
+                cur = spy.ShaderCursor(cp.bind_pipeline(k.pipeline))
+                self._block(cur, L, key_col, sky, {**dummy, "parity": n & 1, "relax": relax if n > 1 else 1.0})
+                cp.dispatch([self.info.rows * 256, 1, 1])
 
     def draw(self, enc, vol: dict | None, dst, depth, view_rect, inv_view_proj, eye, key_dir, key_col, sky,
              linear: bool, frame: int = 0, floor=(FLOOR_ALBEDO,) * 3) -> bool:
@@ -189,6 +218,8 @@ class GasVolumePass:
                 cur = spy.ShaderCursor(cp.bind_pipeline(k.pipeline))
                 self._block(cur, L, key_col, sky, dummy)
                 cp.dispatch([self.info.rows * 512, 1, 1])
+            if self.info.cloud:
+                self._scatter(enc, L, key_col, sky, dummy)
             self._light_key = lkey
         x0, y0, w, h = map(int, view_rect)
         ground, share = ground_radiance(floor, key_col, L, sky)
@@ -199,7 +230,7 @@ class GasVolumePass:
                 "depth": depth, "dst": dst, "inv_view_proj": spy.float4x4(np.asarray(inv_view_proj, np.float32)),
                 "eye": spy.float4(*map(float, eye), 0.0), "view": spy.int4(x0, y0, w, h),
                 "mode": 0 if linear else 1,
-                "misc": spy.float4(DENSITY_SCALE, self.info.ambient, 1.0 if self.software else STEP_VOXELS,
+                "misc": spy.float4(self.info.medium[0], self.info.ambient, 1.0 if self.software else STEP_VOXELS,
                                    float(frame % 64))}, ground=ground, shadow=share)
             cp.dispatch([w, h, 1])
         return True

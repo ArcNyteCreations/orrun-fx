@@ -1,0 +1,151 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Clouds as a volume to draw (docs/WEATHER.md): how much light each voxel's water stops, and detail finer than the
+simulation's voxels.
+
+- Extinction = 3 q rho / (2 rho_w r): the cross-section of droplets of effective radius r (about 10 um in clouds,
+  0.5 mm in rain; falling snow stops light like 40 um drops of the same water).
+- Water does not absorb visible light (albedo 1) and scatters it sharply forwards (g = 0.85). Drawn with g' = 0.6 and
+  the extinction scaled by (1 - g) / (1 - g'), which leaves how deep light gets unchanged (similarity theory, van de
+  Hulst 1980) and needs far fewer bounces. ``SIMILARITY`` is that factor; ``anisotropy`` in ``GAS_LOOKS`` is g'.
+- Detail: every voxel is split in two (or four) a side, and noise that drifts with the wind breaks its water up; the
+  water of each simulated voxel stays what it was.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+G_WATER, G_DRAWN = 0.85, 0.6
+SIMILARITY = (1.0 - G_WATER) / (1.0 - G_DRAWN)
+RAIN_RADIUS, SNOW_RADIUS = 0.5e-3, 40.0e-6  # [m]
+THIN = 2.0e-5  # 1/m drawn: less than this is clear air (200 km of it halve the light by less than a tenth)
+MAX_FINE = 40_000_000  # voxels of the refined box; past it the detail drops a step
+NOISE_N = 64
+
+_noise: dict[int, np.ndarray] = {}
+
+
+def _tile_noise(seed: int) -> np.ndarray:
+    """A 64^3 tile of billowy noise that repeats: three octaves of |n|, turned over (round lumps with sharp clefts),
+    mean 0, spread 1."""
+    if seed not in _noise:
+        rng = np.random.default_rng(seed + 401)
+        f = np.fft.fftfreq(NOISE_N) * NOISE_N
+        k = np.sqrt(f[:, None, None] ** 2 + f[None, :, None] ** 2 + (np.fft.rfftfreq(NOISE_N) * NOISE_N)[None, None] ** 2)
+        out = np.zeros((NOISE_N,) * 3)
+        for freq, amp in ((5.0, 1.0), (10.0, 0.6), (20.0, 0.36)):
+            band = np.exp(-(((k - freq) / (0.35 * freq)) ** 2))
+            n = np.fft.irfftn(np.fft.rfftn(rng.standard_normal((NOISE_N,) * 3)) * band, (NOISE_N,) * 3, axes=(0, 1, 2))
+            out -= amp * np.abs(n / n.std())
+        _noise[seed] = ((out - out.mean()) / out.std()).astype(np.float32)
+    return _noise[seed]
+
+
+def split(a: np.ndarray) -> np.ndarray:
+    """Every voxel in two along each axis, smooth between voxel centres."""
+    for ax in range(3):
+        p = np.moveaxis(a, ax, 0)
+        e = np.concatenate([p[:1], p, p[-1:]])
+        out = np.empty((2 * len(p), *p.shape[1:]), np.float32)
+        out[0::2] = 0.75 * p + 0.25 * e[:-2]
+        out[1::2] = 0.75 * p + 0.25 * e[2:]
+        a = np.moveaxis(out, 0, ax)
+    return a
+
+
+def _means(a: np.ndarray) -> np.ndarray:
+    x, y, z = (n // 2 for n in a.shape)
+    return a.reshape(x, 2, y, 2, z, 2).mean(axis=(1, 3, 5))
+
+
+def refine(a: np.ndarray, detail: float, origin_voxel, seed: int, drift, level: int = 0) -> np.ndarray:
+    """``a`` with every voxel split in 8, broken up by noise (``detail`` 0..1), each parent keeping its mean.
+    ``origin_voxel``: the parent grid's index of ``a[0, 0, 0]``; ``drift``: how far the air has moved, in parents."""
+    f = split(a)
+    if detail > 0.0:
+        N = _tile_noise(seed + level)
+        ix = [np.arange(n) + 2 * int(o) - 2.0 * float(d) for n, o, d in zip(f.shape, origin_voxel, drift, strict=True)]
+        lo = [np.floor(i).astype(np.int64) for i in ix]
+        t = [(i - np.floor(i)).astype(np.float32) for i in ix]
+        n = np.zeros(f.shape, np.float32)
+        for c in range(8):
+            w = np.float32(1.0)
+            idx = []
+            for ax in range(3):
+                o = (c >> ax) & 1
+                idx.append((lo[ax] + o) % NOISE_N)
+                wa = t[ax] if o else 1.0 - t[ax]
+                w = w * wa.reshape([-1 if q == ax else 1 for q in range(3)])
+            if np.ndim(w) and w.max() > 0.0:
+                n += w * N[np.ix_(*idx)]
+        # the noise eats into thin edges more than into the dense middle
+        top = split(_grow(a))
+        thick = np.clip(f / np.maximum(top, 1e-12), 0.0, 1.0)
+        f = f * np.clip(1.0 + detail * (1.6 - thick) * n, 0.02, 4.0)
+    m = _means(f)
+    k = np.where(m > 0.0, a / np.maximum(m, 1e-30), 0.0).astype(np.float32)
+    return f * np.repeat(np.repeat(np.repeat(k, 2, 0), 2, 1), 2, 2)
+
+
+def _grow(a: np.ndarray) -> np.ndarray:
+    from scipy.ndimage import maximum_filter
+
+    return maximum_filter(a, 3)
+
+
+def extinction(qc: np.ndarray, qr: np.ndarray, qs: np.ndarray, rho: np.ndarray, droplet: float) -> np.ndarray:
+    """Physical extinction [1/m] of cloud, rain and snow water [kg/kg] in air of density ``rho``; ``droplet``: the
+    cloud droplets' effective radius [m]."""
+    return 1.5e-3 * rho * (qc / droplet + qr / RAIN_RADIUS + qs / SNOW_RADIUS)
+
+
+def volume(w, droplet: float = 10e-6, detail: float = 0.6, splits: int = 1) -> dict | None:
+    """This moment's clouds and rain shafts as a volume in the renderers' sparse layout (the same dict as
+    ``solvers.gas.GasDomainSolver.volume``): ``density`` is the extinction to draw [1/m], look ``cloud``."""
+    from .sounding import rain_share
+    from .vk import QC, RHO
+
+    g = w.grid
+    if not g.n_active:
+        return None
+    c = g.voxel_coords()
+    rho = w.level_values(RHO).astype(np.float32)
+    qc = np.maximum(w.level_values(QC) + g.values("qc"), 0.0)
+    qp = g.values("qp")
+    wet = rain_share(w.temperature())
+    s = extinction(qc, qp * wet, qp * (1.0 - wet), rho, droplet) * SIMILARITY
+    s[~((c >= 0) & (c < np.array(g.shape))).all(axis=1)] = 0.0
+    keep = s > THIN
+    if not keep.any():
+        return None
+    lo, hi = c[keep].min(0) - 1, c[keep].max(0) + 2
+    box = np.zeros(hi - lo, np.float32)
+    k = c[keep] - lo
+    box[k[:, 0], k[:, 1], k[:, 2]] = s[keep]
+    dx, origin = float(g.dx), np.asarray(g.origin, float)
+    drift = np.zeros(3)
+    if w.time:
+        mid = int(np.clip(np.median(c[keep][:, 2]), 0, w.nz - 1)) + 1
+        drift[:2] = w.base[mid, 6:8] * w.time / dx  # the wind where the clouds are carries the detail with them
+    for level in range(splits):
+        if box.size * 8 > MAX_FINE:
+            break
+        box = refine(box, detail, lo, w.w.seed, drift, level)
+        lo, dx, drift = lo * 2, dx * 0.5, drift * 2.0
+    return sparse(box, lo, dx, origin)
+
+
+def sparse(box: np.ndarray, lo, dx: float, origin) -> dict | None:
+    """A dense box of extinctions whose voxel (0, 0, 0) is voxel ``lo`` of the lattice, as 8^3 leaves."""
+    t0 = np.floor_divide(np.asarray(lo, np.int64), 8)
+    pad = np.asarray(lo, np.int64) - t0 * 8
+    n = -(-(pad + box.shape) // 8)
+    full = np.zeros(n * 8, np.float32)
+    full[tuple(slice(p, p + s) for p, s in zip(pad, box.shape, strict=True))] = box
+    blocks = full.reshape(n[0], 8, n[1], 8, n[2], 8).transpose(0, 2, 4, 1, 3, 5)
+    live = blocks.max(axis=(3, 4, 5)) > THIN
+    if not live.any():
+        return None
+    return {"tiles": (np.argwhere(live) + t0).astype(np.int32), "voxel_size": float(dx),
+            "translation": tuple(float(v) for v in np.asarray(origin, float) + 0.5 * dx), "ambient": 293.15,
+            "look": "cloud", "density": blocks[live]}

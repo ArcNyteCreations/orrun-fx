@@ -1,0 +1,217 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The raindrops and snowflakes near the camera, one by one (docs/WEATHER.md). They keep no state: every drop is a pure
+function of the shot's time, so any frame can be drawn first and always gives the same drops.
+
+- Raindrop sizes: Marshall and Palmer 1948, N(D) = N0 exp(-L D), L = 4.1 R^-0.21 per mm; speeds: Atlas, Srivastava
+  and Sekhon 1973, v = 9.65 - 10.3 exp(-0.6 D). Snowflakes: Gunn and Marshall 1958 sizes (of the melted drop), flake
+  size and mass from Locatelli and Hobbs 1974 (aggregates: m = 0.037 D^1.9 mg), about 1 m/s with a flutter.
+- N0 is scaled so that the drops of every size together carry exactly the asked rate.
+- A drop is drawn while it is big enough on screen to be seen (its distance under ``REACH`` times its size); all
+  the rest, and all that is further off, is the haze ``extinction`` gives.
+
+The air is tiled with one box of drops, B metres a side, that falls and drifts with the wind: drop i is at
+``(home + velocity t) mod B`` in the copy of the box round the camera. Different sizes use different boxes.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+import numpy as np
+
+REACH = {"rain": 4000.0, "snow": 1500.0}  # a drop is drawn this many of its sizes away (1 mm: 4 m)
+SIZES = {"rain": np.array([0.4, 0.7, 1.0, 1.4, 1.9, 2.6, 3.5, 5.0]),
+         "snow": np.array([0.8, 1.5, 2.5, 4.0, 6.0, 9.0, 14.0, 20.0, 30.0])}  # edges of the size classes [mm]
+MAX_DROPS = 60_000
+
+
+def rain_speed(D):
+    """Fall speed [m/s] of a raindrop of diameter D [mm] (Atlas et al. 1973)."""
+    return np.maximum(9.65 - 10.3 * np.exp(-0.6 * np.asarray(D, np.float64)), 0.1)
+
+
+def snow_speed(D):
+    """Fall speed [m/s] of an unrimed aggregate of diameter D [mm] (Locatelli and Hobbs 1974: 0.8 D^0.16)."""
+    return 0.8 * np.asarray(D, np.float64) ** 0.16
+
+
+def flake_mass(D):
+    """Mass [kg] of an aggregate of diameter D [mm] (Locatelli and Hobbs 1974)."""
+    return 0.037e-6 * np.asarray(D, np.float64) ** 1.9
+
+
+def drop_mass(D):
+    return math.pi / 6.0 * 1000.0 * (np.asarray(D, np.float64) * 1e-3) ** 3
+
+
+def spectrum(kind: str, rate: float):
+    """(diameters [mm], number per m^3 per mm, mass [kg], speed [m/s]) for ``rate`` mm of water an hour, scaled so the
+    whole spectrum carries that rate."""
+    D = np.linspace(0.1, 8.0 if kind == "rain" else 40.0, 1600)
+    if kind == "rain":
+        n = np.exp(-4.1 * rate**-0.21 * D)
+        m, v = drop_mass(D), rain_speed(D)
+    else:
+        m, v = flake_mass(D), snow_speed(D)
+        melted = (6.0 * m / (math.pi * 1000.0)) ** (1.0 / 3.0) * 1e3
+        n = np.exp(-2.55 * rate**-0.48 * melted) * np.gradient(melted, D)
+    flux = float(np.trapezoid(n * m * v, D))  # kg/m^2/s
+    return D, n * (rate / 3600.0) / flux, m, v
+
+
+def extinction(kind: str, rate: float) -> float:
+    """How fast light is lost through the falling drops [1/m] (geometric optics: twice their cross-section)."""
+    if rate <= 0.0:
+        return 0.0
+    D, n, _, _ = spectrum(kind, rate)
+    fill = 1.0 if kind == "rain" else 0.35  # an aggregate's branches cover about a third of its disc
+    return float(np.trapezoid(n * 2.0 * fill * math.pi / 4.0 * (D * 1e-3) ** 2, D))
+
+
+@dataclass
+class Drops:
+    kind: str
+    pos: np.ndarray  # (n, 3) at the frame's time
+    vel: np.ndarray  # (n, 3) m/s
+    size: np.ndarray  # diameter [m]
+    index: np.ndarray  # stable id
+
+
+def falling(kind: str, rate: float, wind: tuple[float, float], t: float, eye, forward=None, half_angle: float = math.pi,
+            seed: int = 0, cap: int = MAX_DROPS, reach: float = 1.0) -> Drops:
+    """The drops in sight at time ``t``. ``forward`` and ``half_angle``: only those in that cone round the view.
+    ``reach`` scales how far they are drawn; past ``cap`` it shrinks for all of them alike."""
+    empty = Drops(kind, np.zeros((0, 3)), np.zeros((0, 3)), np.zeros(0), np.zeros(0, np.int64))
+    if rate <= 0.0:
+        return empty
+    eye = np.asarray(eye, np.float64)
+    D, n, _, _ = spectrum(kind, rate)
+    edges = SIZES[kind]
+    parts = []
+    cone = 1.0 if forward is None else 0.5 * (1.0 - math.cos(min(half_angle, math.pi)))
+    f = None if forward is None else np.asarray(forward, np.float64) / np.linalg.norm(forward)
+
+    def reach_of(b):
+        return REACH[kind] * edges[b + 1] * 1e-3 * reach
+
+    def between(a, e):
+        g = np.linspace(a, e, 65)
+        return float(np.trapezoid(np.interp(g, D, n), g))
+
+    dens = [between(edges[b], edges[b + 1]) for b in range(len(edges) - 1)]
+    expect = sum(d * 4.0 / 3.0 * math.pi * reach_of(b) ** 3 * cone for b, d in enumerate(dens))
+    if expect > cap:
+        reach *= (cap / expect) ** (1.0 / 3.0)
+    for b, d in enumerate(dens):
+        R = reach_of(b)
+        B = 2.0 * R
+        count = d * B**3
+        rng = np.random.default_rng((seed, b, 77))
+        N = int(count) + int(rng.random() < count - int(count))
+        if N <= 0:
+            continue
+        home = rng.random((N, 3)) * B
+        lo, hi = edges[b], edges[b + 1]
+        # sizes inside the class follow the spectrum
+        g = np.linspace(lo, hi, 33)
+        w = np.interp(g, D, n)
+        c = np.concatenate([[0.0], np.cumsum(0.5 * (w[1:] + w[:-1]))])
+        size = np.interp(rng.random(N) * c[-1], c, g)
+        fall = rain_speed(size) if kind == "rain" else snow_speed(size) * (0.8 + 0.4 * rng.random(N))
+        vel = np.stack([np.full(N, float(wind[0])), np.full(N, float(wind[1])), -fall], 1)
+        p = home + vel * t
+        if kind == "snow":  # flakes swing as they fall
+            a, k, ph = 0.02 + 0.05 * rng.random(N), 2.0 + 4.0 * rng.random(N), rng.random((N, 2)) * 2.0 * math.pi
+            p[:, 0] += a * np.sin(k * t + ph[:, 0])
+            p[:, 1] += a * np.sin(1.13 * k * t + ph[:, 1])
+            vel[:, 0] += a * k * np.cos(k * t + ph[:, 0])
+            vel[:, 1] += 1.13 * a * k * np.cos(1.13 * k * t + ph[:, 1])
+        q = np.mod(p - eye + R, B) - R  # the copy of the box round the camera
+        r = np.linalg.norm(q, axis=1)
+        keep = (r < REACH[kind] * size * 1e-3 * reach) & (r > 0.12)
+        if f is not None:
+            keep &= (q @ f) > r * math.cos(min(half_angle, math.pi)) - 0.25
+        parts.append((q[keep] + eye, vel[keep], size[keep] * 1e-3, np.flatnonzero(keep) + (b << 40)))
+    if not parts:
+        return empty
+    return Drops(kind, *(np.concatenate([x[k] for x in parts]) for k in range(4)))
+
+
+def under_cover(d: Drops, height: np.ndarray, lo_xy, cell: float, fall_speed: float) -> np.ndarray:
+    """Which drops could not be there: under the ground, or with something above them in the way they came."""
+    ny, nx = height.shape
+    top = float(height.max())
+    n = len(d.pos)
+    hidden = np.zeros(n, bool)
+    if not n:
+        return hidden
+
+    def read(x, y):
+        i, j = np.floor((x - lo_xy[0]) / cell).astype(np.int64), np.floor((y - lo_xy[1]) / cell).astype(np.int64)
+        ok = (i >= 0) & (j >= 0) & (i < nx) & (j < ny)
+        return np.where(ok, height[np.clip(j, 0, ny - 1), np.clip(i, 0, nx - 1)], -np.inf)
+
+    z = d.pos[:, 2]
+    hidden |= z < read(d.pos[:, 0], d.pos[:, 1])
+    lean = d.vel[:, :2] / np.maximum(-d.vel[:, 2:3], 0.1)
+    steps = 24
+    for s in np.linspace(0.0, 1.0, steps + 1)[1:]:
+        up = np.maximum(top - z, 0.0) * s
+        x = d.pos[:, :2] - lean * up[:, None]
+        hidden |= (up > 0.0) & (z + up < read(x[:, 0], x[:, 1]) - 1e-3)
+    return hidden
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# shapes for renders
+def _ball():
+    t = (1.0 + 5.0**0.5) / 2.0
+    v = np.array([[-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0], [0, -1, t], [0, 1, t], [0, -1, -t], [0, 1, -t],
+                  [t, 0, -1], [t, 0, 1], [-t, 0, -1], [-t, 0, 1]], np.float64)
+    f = np.array([[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2],
+                  [10, 7, 6], [7, 1, 8], [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11],
+                  [6, 2, 10], [8, 6, 7], [9, 8, 1]], np.int64)
+    return v / np.linalg.norm(v[0]), f
+
+
+def _flake(seed: int):
+    """An aggregate of a few flat six-armed crystals at odd angles, in a ball of radius 1."""
+    rng = np.random.default_rng(seed)
+    V, F = [], []
+    for k in range(4):
+        q = np.linalg.qr(rng.standard_normal((3, 3)))[0]
+        r = 0.45 + 0.35 * rng.random()
+        a = np.arange(12) * math.pi / 6.0
+        rad = np.where(np.arange(12) % 2 == 0, 1.0, 0.42) * r
+        ring = np.stack([rad * np.cos(a), rad * np.sin(a), np.zeros(12)], 1)
+        pts = np.concatenate([[[0.0, 0.0, 0.0]], ring]) @ q.T + (rng.random(3) - 0.5) * 0.9 * (k > 0)
+        n = 13 * k
+        F += [[n, n + 1 + i, n + 1 + (i + 1) % 12] for i in range(12)]
+        V.append(pts)
+    v = np.concatenate(V)
+    return v / np.linalg.norm(v, axis=1).max(), np.array(F, np.int64)
+
+
+def mesh(d: Drops, seed: int = 0):
+    """(points, triangles, velocity per point) of the drops as shapes: rain as drops flattened by the air they fall
+    through (Pruppacher and Beard 1970), snow as small aggregates of crystals."""
+    if not len(d.pos):
+        return np.zeros((0, 3)), np.zeros((0, 3), np.int64), np.zeros((0, 3))
+    if d.kind == "rain":
+        v, f = _ball()
+        flat = np.clip(1.03 - 62.0 * d.size, 0.5, 1.0)[:, None, None]
+        shape = np.repeat(v[None], len(d.pos), 0) * np.concatenate([np.ones((1, 1, 2)), np.ones((1, 1, 1))], 2)
+        shape[..., 2:] *= flat
+        P = d.pos[:, None] + 0.5 * d.size[:, None, None] * shape
+        n, F = len(v), f
+        T = (F[None] + (np.arange(len(d.pos)) * n)[:, None, None]).reshape(-1, 3)
+    else:
+        kinds = [_flake(seed + k) for k in range(8)]
+        n = len(kinds[0][0])
+        which = (d.index % 8).astype(int)
+        base = np.stack([k[0] for k in kinds])[which]
+        tri = np.stack([k[1] for k in kinds])[which]
+        P = d.pos[:, None] + 0.5 * d.size[:, None, None] * base
+        T = (tri + (np.arange(len(d.pos)) * n)[:, None, None]).reshape(-1, 3)
+    return P.reshape(-1, 3), T, np.repeat(d.vel, n, axis=0)

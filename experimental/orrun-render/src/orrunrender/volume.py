@@ -78,6 +78,7 @@ class Volume:
     temperature_scale: float = 1.0
     name: str = ""
     meta: dict = field(default_factory=dict)
+    look: str = ""  # the GAS_LOOKS name it was made with
 
     def __post_init__(self):
         self.density = Grid.of(self.density)
@@ -98,16 +99,21 @@ class Volume:
 # orrunfx.render.blender_pyro (single-scatter albedo 0.5, oil or wreckage smoke); "smoke" is pale wood smoke or
 # steam, albedo ~0.92, with Houdini Pyro's suggested warm absorption tint (sidefx.com/docs/houdini/pyro/shading).
 GAS_LOOKS = {"soot": ((0.46, 0.43, 0.40), (0.02, 0.02, 0.02)),
-             "smoke": ((0.86, 0.85, 0.83), (0.425, 0.36, 0.30))}
+             "smoke": ((0.86, 0.85, 0.83), (0.425, 0.36, 0.30)),
+             "cloud": ((1.0, 1.0, 1.0), (0.0, 0.0, 0.0))}  # water droplets: all of the light is scattered
+# a look whose density grid is not smoke: (extinction per unit density [1/m], anisotropy)
+LOOK_MEDIUM = {"cloud": (1.0, 0.6)}  # weather/look.py: the grid is the extinction itself
+CLOUD_BOUNCES = 96  # light leaves a cloud after tens of scatterings; fewer and its sunlit side goes grey
 
 
 def pyro_volume(grids: dict, ambient: float, density: float = 6.0, flame: float = 6.0, look: str = "soot") -> Volume:
     """The pyro look (``GAS_LOOKS[look]`` scatters, fire is a blackbody at temperature + ambient, brightness from
     flame) over a gas cache's grids (``read_vdb`` output)."""
     color, absorption = GAS_LOOKS[look]
+    density, anisotropy = LOOK_MEDIUM.get(look, (density, 0.3))
     return Volume(grids["density"], grids.get("temperature"), grids.get("flame"), density_scale=density,
-                  color=color, absorption_color=absorption, anisotropy=0.3,
-                  blackbody=flame if "flame" in grids else 0.0, temperature=float(ambient), name="pyro")
+                  color=color, absorption_color=absorption, anisotropy=anisotropy,
+                  blackbody=flame if "flame" in grids else 0.0, temperature=float(ambient), name="pyro", look=look)
 
 
 def _bb_table() -> np.ndarray:
