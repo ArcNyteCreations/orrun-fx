@@ -53,11 +53,20 @@ def one(scene, attrs: dict) -> dict:
         reads.append(t3 - t2)
         convs.append(t4 - t3)
         logs.append([(m, round(1e3 * dt, 2)) for _, _, m, dt in r.slice_log])
+    import slangpy as spy  # noqa: PLC0415
+
+    tiny = r.dev.create_buffer(size=16, usage=spy.BufferUsage.shader_resource | spy.BufferUsage.copy_source)
+    tiny.to_numpy()
+    tinys = []
+    for _ in range(REPS):  # a 16-byte read-back: a size-independent cost is a wait, not the copy
+        t0 = time.perf_counter()
+        tiny.to_numpy()
+        tinys.append(time.perf_counter() - t0)
     t0 = time.perf_counter()  # steady state: the same samples with the learnt slice kept (no reset between)
     r.render(HI, seed=99, _image=False)
     steady = time.perf_counter() - t0
     med = lambda x: round(1e3 * sorted(x)[len(x) // 2], 1)  # noqa: E731
-    return {"render_ms": med(walls), "image_ms": med(imgs), "read_ms": med(reads), "conv_ms": med(convs),
+    return {"render_ms": med(walls), "image_ms": med(imgs), "read_ms": med(reads), "conv_ms": med(convs), "tiny_read_ms": med(tinys),
             "steady_ms": round(1e3 * steady, 1), "slices_first": logs[0], "slices_last": logs[-1],
             "slice_s": r.slice_s}
 
@@ -65,15 +74,25 @@ def one(scene, attrs: dict) -> dict:
 def main() -> int:
     if not G.LOCAL:
         G.install()
-    variants = [""] + [v for v in os.environ.get("FIXED_VARIANTS", "slice_fast=1").split(";") if v]
+    if os.name == "nt" and os.environ.get("FIXED_TIMER1") == "1":  # Windows timer at 1 ms (waits that sleep)
+        import ctypes  # noqa: PLC0415
+
+        ctypes.windll.winmm.timeBeginPeriod(1)
+    variants = [""] + [v for v in os.environ.get("FIXED_VARIANTS", "lean_image=0").split(";") if v]
     from orrunrender.slang.film import FilmRenderer  # noqa: PLC0415
 
+    if os.name == "nt" and "FIXED_TIMER1" not in os.environ:  # the same rows again with the 1 ms timer
+        import subprocess  # noqa: PLC0415
+
+        subprocess.run([sys.executable, __file__], env={**os.environ, "FIXED_TIMER1": "1",
+                                                        "FIXED_VARIANTS": ""}, check=False)
+    tag = "timer1" if os.environ.get("FIXED_TIMER1") == "1" else ""
     for name in os.environ.get("V2_SCENES", "head,body").split(","):
         scene = G.make_scene(name)
         for spec in variants:
             attrs = {k: G._attr(getattr(FilmRenderer, k), v) for k, v in (kv.split("=") for kv in spec.split(","))} \
                 if spec else {}
-            row = {"scene": name, "spp": HI, "variant": spec or "default", **one(scene, attrs)}
+            row = {"scene": name, "spp": HI, "variant": (spec or "default") + (" " + tag if tag else ""), **one(scene, attrs)}
             print("FIXED " + json.dumps(row), flush=True)
     return 0
 
