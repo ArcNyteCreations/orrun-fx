@@ -32,6 +32,9 @@ pads = json.loads(sys.argv[2])
 def timed(step, warm=10, n=20):
     for _ in range(warm):
         step()
+    t_end = time.perf_counter() + 2.0
+    while time.perf_counter() < t_end:  # keep the GPU busy until its clocks settle
+        step()
     ts = []
     for _ in range(n):
         t = time.perf_counter()
@@ -76,9 +79,9 @@ def main() -> int:
     subprocess.run(["git", "-C", str(REPO), "worktree", "add", "--detach", str(base), "FETCH_HEAD"], check=True)
     try:
         runs = {"main": [], "branch": []}
-        for _ in range(3):
+        for _ in range(3):  # one margin per process: the first sim in a process can run slow (clock ramp-up)
             runs["main"].append(_bench(base / "src", [1]))
-            runs["branch"].append(_bench(REPO / "src", [1, 2]))
+            runs["branch"].append({**_bench(REPO / "src", [1]), **_bench(REPO / "src", [2])})
         print("RUNS " + json.dumps(runs, indent=1))
         best = {k: {n: min(r[n] for r in v) for n in v[0]} for k, v in runs.items()}
         bad = []
