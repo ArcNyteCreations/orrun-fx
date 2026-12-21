@@ -25,7 +25,6 @@ from __future__ import annotations
 import math
 import sys
 import time
-from typing import Any
 
 import numpy as np
 
@@ -293,6 +292,16 @@ def warm_main(argv: list[str]) -> int:
 WARM_TIMEOUT_S = 900.0  # a first compile that takes longer than this is given up on (Rendered then says so)
 
 
+class _WarmRun:
+    """One helper's run: ``done`` is set when it ended, ``error`` says why it failed (None: compiled)."""
+
+    def __init__(self):
+        import threading
+
+        self.done = threading.Event()
+        self.error: str | None = None
+
+
 class ProgramWarmer:
     """Has the real-time view's GPU programs compiled in a helper process, once a session for each kind of scene
     (texel or neural textures) and colour view, before the window binds them. A first compile takes the driver
@@ -305,7 +314,7 @@ class ProgramWarmer:
         import threading
 
         self._lock = threading.Lock()
-        self._runs: dict[tuple, dict[str, Any]] = {}
+        self._runs: dict[tuple, _WarmRun] = {}
         self._procs: list = []
         self.started = 0  # helper processes started (tests)
         atexit.register(self.stop)  # a compile never outlives the app
@@ -313,28 +322,25 @@ class ProgramWarmer:
     def ready(self, key: tuple) -> bool:
         with self._lock:
             r = self._runs.get(key)
-        return r is not None and r["done"].is_set() and r["error"] is None
+        return r is not None and r.done.is_set() and r.error is None
 
     def run(self, key: tuple) -> str | None:
         """Wait (on a worker thread, never the window's) until ``key``'s programs are compiled; None, or why they
         could not be. Views asking for the same programs share one helper; a failed one is tried again next time."""
-        import threading
-
         with self._lock:
             r = self._runs.get(key)
-            mine = r is None or (r["done"].is_set() and r["error"] is not None)
-            if mine:
-                r = self._runs[key] = {"done": threading.Event(), "error": None}
-        assert r is not None
+            mine = r is None or (r.done.is_set() and r.error is not None)
+            if r is None or mine:
+                r = self._runs[key] = _WarmRun()
         if mine:
             try:
-                r["error"] = self._compile(key)
+                r.error = self._compile(key)
             except Exception as e:  # noqa: BLE001 - the window says why and stays Solid
-                r["error"] = f"{type(e).__name__}: {e}"
+                r.error = f"{type(e).__name__}: {e}"
             finally:
-                r["done"].set()
-        r["done"].wait()
-        return r["error"]
+                r.done.set()
+        r.done.wait()
+        return r.error
 
     def _compile(self, key: tuple) -> str | None:
         import subprocess
