@@ -141,11 +141,20 @@ class Simulation:
         if scene.fluids:
             solvers["fluid"] = SPHFluidSolver(substeps=substeps)
         if scene.garments or scene.straps or scene.hardware:
-            asked = cloth_backend or scene.settings.cloth_backend
-            cloth_backend = resolve_cloth_backend(scene, cloth_backend, preview)
-            # "auto" chose NeDO: if the build shows it cannot run this scene after all, auto chooses again without it
-            auto_nedo = asked == "auto" and cloth_backend == "nedo"
-            solvers["cloth"] = _cloth_solver(cloth_backend, cloth_substeps)
+            from ..cloth.groups import plan as cloth_plan
+
+            cplan = cloth_plan(scene, cloth_backend, preview)
+            if len(cplan.backends) > 1:  # contact groups on different solvers behind the one name "cloth"
+                from ..solvers.cloth_groups import ClothGroups
+
+                parts = {b: _cloth_solver(b, cloth_substeps) for b in cplan.backends}
+                solvers["cloth"] = ClothGroups(cplan, parts)
+            else:
+                cloth_backend = cplan.backends[0]
+                # "auto" chose NeDO: if the build shows it cannot run this scene after all, auto chooses again without it
+                auto_nedo = cloth_backend == "nedo" and not any(g.pinned for g in cplan.groups)
+                solvers["cloth"] = _cloth_solver(cloth_backend, cloth_substeps)
+            self.cloth_plan = cplan
         if getattr(scene, "characters", None):
             from ..solvers.character import CharacterSolver
 
