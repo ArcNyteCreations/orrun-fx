@@ -11,9 +11,9 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from orrunfx.character import skin_optics as so
 
 from splatchar.family import Family
-from orrunfx.character import skin_optics as so
 from splatchar.family.tree import FORMAT
 
 DATA = Path(__file__).parent / "data"
