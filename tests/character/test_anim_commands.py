@@ -132,7 +132,7 @@ Frame Time: 0.0416667
     for clip in (read_bvh(text), read_bvh(write_bvh(read_bvh(text)))):
         sk = S.from_bvh(clip)
         assert [j.side for j in sk.joints] == ["C", "L", "L", "R", "R"]  # End Sites are joints too
-        Rw, tw = _bvh_world(clip, R)
+        Rw, tw = clip.world()
         # the clip as channels in one store: each joint's local turn as XYZ Euler keys, the root's travel
         chans = {}
         for j, (cols, names) in enumerate(zip(clip._columns(), clip.channels, strict=True)):
@@ -154,30 +154,6 @@ Frame Time: 0.0416667
         for f in range(len(clip.frames)):
             W = anim.owner_pose(store, "clip", float(f), sk, velocity=False).world
             assert np.allclose(W[:, :3, 3], tw[f], atol=1e-9) and np.allclose(W[:, :3, :3], Rw[f], atol=1e-9)
-
-
-def _bvh_world(clip, R):
-    """``Clip.world()`` with right-handed axis turns. splatchar's ``_axis_rotation`` turns Y the other way (its
-    Y matrix is the transpose of the standard one), so the reference is rebuilt here with standard turns."""
-    F = len(clip.frames)
-    Rw = np.empty((F, len(clip.names), 3, 3))
-    tw = np.empty((F, len(clip.names), 3))
-    for j, (cols, ch) in enumerate(zip(clip._columns(), clip.channels, strict=True)):
-        Rl = np.broadcast_to(np.eye(3), (F, 3, 3)).copy()
-        tl = np.broadcast_to(clip.offsets[j], (F, 3)).copy()
-        for k, nm in enumerate(ch):
-            ax = "xyz".index(nm[0].lower())
-            if nm.lower().endswith("position"):
-                tl[:, ax] += clip.frames[:, cols][:, k]
-            else:
-                Rl = Rl @ R.rodrigues(np.eye(3)[ax], np.radians(clip.frames[:, cols][:, k]))
-        p = clip.parents[j]
-        if p < 0:
-            Rw[:, j], tw[:, j] = Rl, tl
-        else:
-            Rw[:, j] = Rw[:, p] @ Rl
-            tw[:, j] = tw[:, p] + np.einsum("fab,fb->fa", Rw[:, p], tl)
-    return Rw, tw
 
 
 # -- review regressions ---------------------------------------------------------------------------------------------
