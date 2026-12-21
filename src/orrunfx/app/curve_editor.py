@@ -21,6 +21,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QMenu, QWidget
 
+from ..anim import keys as _K
 from ..core.animation import INTERPOLATIONS
 from .theme import TOKENS
 
@@ -269,7 +270,7 @@ class CurveEditor(QWidget):
         self.selected = hit
         if hit:
             chan, i = hit
-            self._drag = (chan, i, pos, [list(k) for k in self.channels[chan]["keys"]], e.modifiers())
+            self._drag = (chan, i, pos, [_K.copy(k) for k in self.channels[chan]["keys"]], e.modifiers())
         self.update()
 
     def mouseMoveEvent(self, e):
@@ -288,13 +289,13 @@ class CurveEditor(QWidget):
         chan, i, start, orig, mods = self._drag
         f0, v0 = self.from_px(start, chan)
         f1, v1 = self.from_px(pos, chan)
-        keys = [list(k) for k in orig]
+        keys = [_K.copy(k) for k in orig]
         df = 0.0 if mods & Qt.ShiftModifier else round(f1 - f0)
         dv = 0.0 if mods & Qt.ControlModifier else v1 - v0
         new_f = orig[i][0] + df
         if any(k[0] == new_f for j, k in enumerate(orig) if j != i):
             return  # never drop a key onto another
-        keys[i] = [new_f, orig[i][1] + dv, orig[i][2]]
+        keys[i] = _K.make(new_f, orig[i][1] + dv, orig[i][2], **_K.extras(orig[i]))
         self.channels[chan] = {**self.channels[chan], "keys": sorted(keys, key=lambda k: k[0])}
         self.selected = (chan, self.channels[chan]["keys"].index(keys[i]))
         self.update()
@@ -308,7 +309,7 @@ class CurveEditor(QWidget):
             self._drag = None
             keys = self.channels[chan]["keys"]
             if keys != orig and self.node:
-                self.keysEdited.emit(self.node, chan, [list(k) for k in keys])
+                self.keysEdited.emit(self.node, chan, [_K.copy(k) for k in keys])
 
     def mouseDoubleClickEvent(self, e):
         if e.button() != Qt.LeftButton or not self.node:
@@ -367,14 +368,14 @@ class CurveEditor(QWidget):
         b = after[0] if after else min(s, key=lambda fv: abs(fv[0] - frame))
         return 0.0 if b[0] == a[0] else (b[1] - a[1]) / (b[0] - a[0])
 
-    def baked(self, chan: str) -> list[list]:
+    def baked(self, chan: str) -> list:
         """A key on every whole frame from the first key to the last, the curve's own value there (evaluated from
         its keys, not the drawn samples): Bake, for a curve that has to leave the app as plain per-frame values."""
         from ..core.animation import evaluate_keys
 
         keys = self.channels.get(chan, {}).get("keys", [])
         if len(keys) < 2:
-            return [list(k) for k in keys]
+            return [_K.copy(k) for k in keys]
         f, last = math.ceil(keys[0][0]), math.floor(keys[-1][0])
         return [[float(g), float(evaluate_keys(keys, float(g))), "linear"] for g in range(int(f), int(last) + 1)]
 
@@ -397,7 +398,7 @@ class CurveEditor(QWidget):
         return m
 
     def _set_interp(self, chan: str, i: int, interp: str) -> None:
-        keys = [list(k) for k in self.channels[chan]["keys"]]
+        keys = [_K.copy(k) for k in self.channels[chan]["keys"]]
         keys[i][2] = interp
         if self.node:
             self.keysEdited.emit(self.node, chan, keys)

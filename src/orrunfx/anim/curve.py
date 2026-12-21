@@ -1,0 +1,386 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Curve evaluation: a channel's value and its rate (per frame) at any time, sub-frame times included.
+
+Pure functions of (keys, extrapolation, modifiers, t); no state, no caches that change results.
+
+Interpolation from a key to the next (the key's ``i``):
+
+* ``constant``, ``linear``;
+* ``smooth``: Hermite with Catmull-Rom slopes clamped so a segment never overshoots its keys (flat at the ends and
+  at peaks and dips), exactly as scene formats up to 19 evaluated it;
+* ``ease``: Hermite flat at both keys (= smoothstep between the two values, the old character in-between);
+* ``bezier``: cubic Bezier through the keys' handles (``hr`` of this key, ``hl`` of the next; computed from the
+  neighbours when a key has none or its handle type is ``auto``/``auto_clamped``/``vector``);
+* an easing family (``sine`` ... ``bounce``) with direction ``e`` (in, out, in_out; Blender's automatic choice when
+  unset: out for back/elastic/bounce, in for the rest).
+
+Outside the keys the channel extrapolates: ``hold`` (default), ``linear`` (the end slope), ``cycle``,
+``cycle_offset`` (each repeat continues from the last value), ``bounce`` (ping-pong). Modifiers then apply in order:
+``{"type": "noise", "strength", "scale", "phase", "seed"}``, ``{"type": "stepped", "step", "offset"}``,
+``{"type": "limits", "min", "max"}``, ``{"type": "cycles"}`` (cycle extrapolation on both sides).
+"""
+
+from __future__ import annotations
+
+import bisect
+import math
+
+import numpy as np
+
+from . import keys as K
+
+EXTRAPOLATIONS = ("hold", "linear", "cycle", "cycle_offset", "bounce")
+MODIFIERS = ("noise", "stepped", "limits", "cycles")
+_OUT_FIRST = ("back", "elastic", "bounce")
+_C1 = 1.70158
+_C3 = _C1 + 1.0
+_C4 = 2.0 * math.pi / 3.0
+
+
+class CurveError(ValueError):
+    """A channel that cannot be evaluated; the message says why."""
+
+
+# ------------------------------------------------------------------ channel spec
+def channel_parts(ch) -> tuple[list, str, list]:
+    """(keys, extrapolation, modifiers) of a channel given as a key list or a channel dict."""
+    if isinstance(ch, dict):
+        ks = ch.get("keys", [])
+        ex = ch.get("extrapolation", "hold")
+        mods = list(ch.get("modifiers", []) or [])
+    else:
+        ks, ex, mods = ch, "hold", []
+    if ex not in EXTRAPOLATIONS:
+        raise CurveError(f"extrapolation must be one of {', '.join(EXTRAPOLATIONS)}; got {ex!r}")
+    for m in mods:
+        if not isinstance(m, dict) or m.get("type") not in MODIFIERS:
+            raise CurveError(f"a modifier is a dict with type one of {', '.join(MODIFIERS)}; got {m!r}")
+    if any(m["type"] == "cycles" for m in mods):
+        ex = "cycle" if ex not in ("cycle", "cycle_offset", "bounce") else ex
+    return ks, ex, mods
+
+
+def check_channel(ch) -> dict | list:
+    """A checked copy of a channel (keys sorted and checked, extrapolation and modifiers validated)."""
+    ks, ex, mods = channel_parts(ch)
+    ks = K.check(ks)
+    if isinstance(ch, dict):
+        out = {"keys": ks}
+        if ch.get("extrapolation", "hold") != "hold":
+            out["extrapolation"] = ch["extrapolation"]
+        if mods:
+            out["modifiers"] = [dict(m) for m in mods]
+        return out
+    return ks
+
+
+# ------------------------------------------------------------------ segments
+def _arr(v):
+    return np.asarray(v, np.float64) if isinstance(v, (list, tuple, np.ndarray)) else float(v)
+
+
+def _slope(ks, i):
+    """Clamped Catmull-Rom slope at key i (value per frame), the old ``smooth`` rule; elementwise for vectors."""
+    if i == 0 or i == len(ks) - 1:
+        return 0.0 * _arr(K.value(ks[i]))
+    fa, va, _ = K.parts(ks[i - 1])
+    fb, vb, _ = K.parts(ks[i])
+    fc, vc, _ = K.parts(ks[i + 1])
+    va, vb, vc = _arr(va), _arr(vb), _arr(vc)
+    d0, d1 = (vb - va) / (fb - fa), (vc - vb) / (fc - fb)
+    m = (vc - va) / (fc - fa)
+    if isinstance(m, float):
+        if d0 * d1 <= 0:
+            return 0.0
+        return math.copysign(min(abs(m), 3 * abs(d0), 3 * abs(d1)), m)
+    out = np.copysign(np.minimum(np.minimum(np.abs(m), 3 * np.abs(d0)), 3 * np.abs(d1)), m)
+    return np.where(d0 * d1 <= 0, 0.0, out)
+
+
+def _auto_slope(ks, i):
+    """Unclamped Catmull-Rom slope (Blender "auto" handles); flat at the ends."""
+    if i == 0 or i == len(ks) - 1:
+        return 0.0 * _arr(K.value(ks[i]))
+    fa, va, _ = K.parts(ks[i - 1])
+    fc, vc, _ = K.parts(ks[i + 1])
+    return (_arr(vc) - _arr(va)) / (fc - fa)
+
+
+def _handle(ks, i, side: str):
+    """[dx, dy] of key i's left (``"hl"``) or right (``"hr"``) handle, stored or computed."""
+    k = ks[i]
+    ht = k.get("ht", "auto_clamped") if isinstance(k, dict) else "auto_clamped"
+    if isinstance(k, dict) and side in k and ht in ("aligned", "free"):
+        dx, dy = k[side]
+        return float(dx), _arr(dy)
+    f = K.frame(k)
+    if side == "hr":
+        if i == len(ks) - 1:
+            return 0.0, 0.0 * _arr(K.value(k))
+        h = K.frame(ks[i + 1]) - f
+    else:
+        if i == 0:
+            return 0.0, 0.0 * _arr(K.value(k))
+        h = f - K.frame(ks[i - 1])
+    if ht == "vector":
+        j = i + 1 if side == "hr" else i - 1
+        m = (_arr(K.value(ks[j])) - _arr(K.value(k))) / (K.frame(ks[j]) - f)
+    elif ht == "auto":
+        m = _auto_slope(ks, i)
+    else:  # auto_clamped (default), or aligned/free without a stored handle
+        m = _slope(ks, i)
+    dx = h / 3.0 if side == "hr" else -h / 3.0
+    return dx, m * dx
+
+
+def _bezier(ks, i, t):
+    """Value and slope on the Bezier segment from key i to key i + 1 at frame t."""
+    f0, v0, _ = K.parts(ks[i])
+    f1, v1, _ = K.parts(ks[i + 1])
+    v0, v1 = _arr(v0), _arr(v1)
+    h = f1 - f0
+    ax, ay = _handle(ks, i, "hr")
+    bx, by = _handle(ks, i + 1, "hl")
+    ax, bx = max(ax, 0.0), min(bx, 0.0)
+    span = ax - bx
+    if span > h:  # handles reaching past each other: scale both down (Blender's correction), x stays monotone
+        s = h / span
+        ax, ay, bx, by = ax * s, ay * s, bx * s, by * s
+    x0, x1, x2, x3 = f0, f0 + ax, f1 + bx, f1
+    y0, y1, y2, y3 = v0, v0 + ay, v1 + by, v1
+    # solve x(s) = t, x monotone in s
+    lo, hi, s = 0.0, 1.0, (t - f0) / h
+    for _ in range(60):
+        u = 1.0 - s
+        x = u * u * u * x0 + 3 * u * u * s * x1 + 3 * u * s * s * x2 + s * s * s * x3
+        dx = 3 * u * u * (x1 - x0) + 6 * u * s * (x2 - x1) + 3 * s * s * (x3 - x2)
+        err = x - t
+        if abs(err) < 1e-13 * max(1.0, abs(h)):
+            break
+        if err > 0:
+            hi = s
+        else:
+            lo = s
+        s_new = s - err / dx if dx > 1e-15 else 0.5 * (lo + hi)
+        s = s_new if lo < s_new < hi else 0.5 * (lo + hi)
+    u = 1.0 - s
+    y = u * u * u * y0 + 3 * u * u * s * y1 + 3 * u * s * s * y2 + s * s * s * y3
+    dy = 3 * u * u * (y1 - y0) + 6 * u * s * (y2 - y1) + 3 * s * s * (y3 - y2)
+    dx = 3 * u * u * (x1 - x0) + 6 * u * s * (x2 - x1) + 3 * s * s * (x3 - x2)
+    if dx < 1e-12:  # a zero-length handle at an end: the slope's limit is the chord to the next control point
+        dx = max(dx, 1e-12)
+    return y, dy / dx
+
+
+def _ease_in(name: str, t: float) -> float:
+    if name == "sine":
+        return 1.0 - math.cos(t * math.pi / 2.0)
+    if name == "quad":
+        return t * t
+    if name == "cubic":
+        return t * t * t
+    if name == "quart":
+        return t**4
+    if name == "quint":
+        return t**5
+    if name == "expo":
+        return 0.0 if t <= 0.0 else 2.0 ** (10.0 * t - 10.0)
+    if name == "circ":
+        return 1.0 - math.sqrt(max(0.0, 1.0 - t * t))
+    if name == "back":
+        return _C3 * t * t * t - _C1 * t * t
+    if name == "elastic":
+        if t <= 0.0:
+            return 0.0
+        if t >= 1.0:
+            return 1.0
+        return -(2.0 ** (10.0 * t - 10.0)) * math.sin((t * 10.0 - 10.75) * _C4)
+    if name == "bounce":
+        return 1.0 - _bounce_out(1.0 - t)
+    raise CurveError(f"unknown easing {name!r}")
+
+
+def _bounce_out(t: float) -> float:
+    n1, d1 = 7.5625, 2.75
+    if t < 1.0 / d1:
+        return n1 * t * t
+    if t < 2.0 / d1:
+        t -= 1.5 / d1
+        return n1 * t * t + 0.75
+    if t < 2.5 / d1:
+        t -= 2.25 / d1
+        return n1 * t * t + 0.9375
+    t -= 2.625 / d1
+    return n1 * t * t + 0.984375
+
+
+def ease(name: str, mode: str | None, t: float) -> float:
+    """Easing curve 0..1 -> 0..1 (Penner's), in the given direction."""
+    mode = mode or ("out" if name in _OUT_FIRST else "in")
+    if mode == "in":
+        return _ease_in(name, t)
+    if mode == "out":
+        return 1.0 - _ease_in(name, 1.0 - t)
+    if t < 0.5:
+        return 0.5 * _ease_in(name, 2.0 * t)
+    return 1.0 - 0.5 * _ease_in(name, 2.0 - 2.0 * t)
+
+
+def _ease_rate(name: str, mode, t: float) -> float:
+    e = 1e-6
+    a, b = max(0.0, t - e), min(1.0, t + e)
+    return (ease(name, mode, b) - ease(name, mode, a)) / (b - a)
+
+
+def _segment(ks, i, t):
+    """(value, slope per frame) on the segment that starts at key i, t inside [f_i, f_i+1)."""
+    f0, v0, it = K.parts(ks[i])
+    f1, v1, _ = K.parts(ks[i + 1])
+    v0, v1 = _arr(v0), _arr(v1)
+    if t == f0:
+        val = v0
+        if it == "constant":
+            return val, 0.0 * v0
+    h = f1 - f0
+    u = (t - f0) / h
+    if it == "constant":
+        return v0, 0.0 * v0
+    if it == "linear":
+        return v0 + (v1 - v0) * u, (v1 - v0) / h
+    if it in ("smooth", "ease"):
+        if it == "ease":
+            m0 = m1 = 0.0
+        else:
+            m0, m1 = _slope(ks, i), _slope(ks, i + 1)
+        u2, u3 = u * u, u * u * u
+        val = ((2 * u3 - 3 * u2 + 1) * v0 + (u3 - 2 * u2 + u) * h * m0
+               + (-2 * u3 + 3 * u2) * v1 + (u3 - u2) * h * m1)  # fmt: skip
+        der = ((6 * u2 - 6 * u) * v0 + (3 * u2 - 4 * u + 1) * h * m0
+               + (-6 * u2 + 6 * u) * v1 + (3 * u2 - 2 * u) * h * m1) / h  # fmt: skip
+        return val, der
+    if it == "bezier":
+        return _bezier(ks, i, t)
+    mode = ks[i].get("e") if isinstance(ks[i], dict) else None
+    return v0 + (v1 - v0) * ease(it, mode, u), (v1 - v0) * _ease_rate(it, mode, u) / h
+
+
+def _end_slope(ks, i):
+    """Slope at an end key for linear extrapolation: the first/last segment's slope at that key."""
+    if len(ks) < 2:
+        return 0.0 * _arr(K.value(ks[0]))
+    if i == 0:
+        return _segment(ks, 0, K.frame(ks[0]))[1]
+    f_prev = K.frame(ks[-2])
+    f_last = K.frame(ks[-1])
+    return _segment(ks, len(ks) - 2, f_last - 1e-9 * max(1.0, f_last - f_prev))[1]
+
+
+def _inside(ks, t):
+    frames = [K.frame(k) for k in ks]
+    if t >= frames[-1]:
+        return _arr(K.value(ks[-1])), 0.0 * _arr(K.value(ks[-1]))
+    i = bisect.bisect_right(frames, t) - 1
+    return _segment(ks, i, t)
+
+
+def _keyed(ks, ex, t):
+    """Value and slope from the keys and the extrapolation (no modifiers)."""
+    f0, fl = K.frame(ks[0]), K.frame(ks[-1])
+    v_first, v_last = _arr(K.value(ks[0])), _arr(K.value(ks[-1]))
+    if f0 <= t <= fl or len(ks) == 1:
+        if t <= f0:
+            return v_first, 0.0 * v_first
+        return _inside(ks, t)
+    if ex == "hold":
+        v = v_first if t < f0 else v_last
+        return v, 0.0 * v
+    if ex == "linear":
+        if t < f0:
+            m = _end_slope(ks, 0)
+            return v_first + m * (t - f0), m
+        m = _end_slope(ks, len(ks) - 1)
+        return v_last + m * (t - fl), m
+    span = fl - f0
+    n = math.floor((t - f0) / span)
+    local = t - f0 - n * span
+    if ex == "bounce" and n % 2:
+        v, d = _inside(ks, fl - local)
+        return v, -d
+    v, d = _inside(ks, f0 + local)
+    if ex == "cycle_offset":
+        v = v + (v_last - v_first) * n
+    return v, d
+
+
+# ------------------------------------------------------------------ public
+def sample(ch, t: float):
+    """(value, rate per frame) of a channel (key list or channel dict) at frame ``t``. Scalars come back as float,
+    vector channels as numpy arrays."""
+    ks, ex, mods = channel_parts(ch)
+    if not ks:
+        raise CurveError("a channel without keyframes has no keyed value")
+    t = float(t)
+    stepped = [m for m in mods if m["type"] == "stepped"]
+    for m in stepped:
+        step = float(m.get("step", 2.0))
+        off = float(m.get("offset", 0.0))
+        if step <= 0:
+            raise CurveError("a stepped modifier's step must be > 0 frames")
+        t = off + math.floor((t - off) / step + 1e-9) * step
+    v, d = _keyed(ks, ex, t)
+    if stepped:
+        d = 0.0 * d
+    for m in mods:
+        if m["type"] == "noise":
+            s = float(m.get("strength", 1.0))
+            sc = max(float(m.get("scale", 1.0)), 1e-9)
+            x = t / sc + float(m.get("phase", 0.0))
+            n, dn = _noise(x, int(m.get("seed", 0)))
+            v = v + s * n
+            if not stepped:
+                d = d + s * dn / sc
+        elif m["type"] == "limits":
+            lo = m.get("min", -math.inf)
+            hi = m.get("max", math.inf)
+            clipped = np.clip(v, lo, hi)
+            d = np.where(clipped != v, 0.0, d) if isinstance(v, np.ndarray) else (0.0 if clipped != v else d)
+            v = float(clipped) if isinstance(clipped, float) or np.ndim(clipped) == 0 else clipped
+    if isinstance(v, np.ndarray) and v.ndim == 0:
+        v, d = float(v), float(d)
+    elif not isinstance(v, np.ndarray):
+        v, d = float(v), float(d)
+    return v, d
+
+
+def value_at(ch, t: float):
+    return sample(ch, t)[0]
+
+
+def rate_at(ch, t: float):
+    return sample(ch, t)[1]
+
+
+def _hash01(i: int, seed: int) -> float:
+    x = (int(i) * 0x9E3779B97F4A7C15 + int(seed) * 0xBF58476D1CE4E5B9) & 0xFFFFFFFFFFFFFFFF
+    x ^= x >> 30
+    x = (x * 0xBF58476D1CE4E5B9) & 0xFFFFFFFFFFFFFFFF
+    x ^= x >> 27
+    x = (x * 0x94D049BB133111EB) & 0xFFFFFFFFFFFFFFFF
+    x ^= x >> 31
+    return (x >> 11) / float(1 << 53)
+
+
+def _noise(x: float, seed: int) -> tuple[float, float]:
+    """Smooth 1D value noise in [-1, 1] and its slope (same as expressions' ``noise``)."""
+    i = math.floor(x)
+    u = x - i
+    a, b = _hash01(i, seed) * 2 - 1, _hash01(i + 1, seed) * 2 - 1
+    s = u * u * (3 - 2 * u)
+    return a + (b - a) * s, (b - a) * 6 * u * (1 - u)
+
+
+def key_span(ch) -> tuple[float, float] | None:
+    ks, _, _ = channel_parts(ch)
+    if not ks:
+        return None
+    return K.frame(ks[0]), K.frame(ks[-1])

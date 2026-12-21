@@ -12,6 +12,7 @@ docs/NATIVE_CORE.md explains when a loop belongs here.
 from __future__ import annotations
 
 import os
+import sys
 
 import numpy as np
 
@@ -41,10 +42,38 @@ def has(name: str) -> bool:
     return available() and hasattr(_core, name)
 
 
+def twins_allowed() -> bool:
+    """Whether the numpy twins may stand in for a missing compiled core. They are the reference the tests check the
+    kernels against, so tests may run them (pytest loaded, or ``ORRUNFX_ALLOW_TWINS=1``, which tests/conftest.py sets
+    so the worker processes a test starts inherit it), and ``ORRUNFX_NATIVE=0`` asks for them by name. Anywhere else
+    a missing core is a broken setup: running the twins there only makes the work about 10x slower without a word."""
+    return ("pytest" in sys.modules or os.environ.get("ORRUNFX_ALLOW_TWINS") == "1"
+            or os.environ.get("ORRUNFX_NATIVE", "1") == "0")
+
+
+class NativeCoreMissing(RuntimeError):
+    """The compiled core (orrunfx_core) is needed outside tests and is not installed."""
+
+
+def _refuse_twin(name: str) -> None:
+    raise NativeCoreMissing(
+        f"compiled kernel {name!r} is not available (orrunfx_core {'is too old' if available() else 'is not installed'}), "
+        "and the numpy twins run only in tests. Install the prebuilt wheel (release core-wheel-<tree hash of "
+        "native/orrunfx-core>, docs/NATIVE_CORE.md), build it with `maturin develop -m native/orrunfx-core/Cargo.toml "
+        "--release`, or set ORRUNFX_NATIVE=0 to run the twins on purpose")
+
+
 def wants(name: str, use_native: bool | None = None) -> bool:
     """Whether a wrapper runs compiled kernel ``name``: ``use_native`` when given (tests), else ``has(name)``.
-    Every wrapper decides through this, so a missing kernel always falls back to its twin (TWINS below)."""
-    return has(name) if use_native is None else bool(use_native)
+    Every wrapper decides through this. Without the kernel its twin (TWINS below) runs only where
+    ``twins_allowed()``; elsewhere this raises NativeCoreMissing instead of a silent slow fallback."""
+    if use_native is not None:
+        return bool(use_native)
+    if has(name):
+        return True
+    if not twins_allowed():
+        _refuse_twin(name)
+    return False
 
 
 def version() -> str | None:

@@ -149,6 +149,27 @@ def test_curve_editor_drag_add_delete(app):
     assert ed.key_at(QPointF(-100, -100)) is None
 
 
+def test_curve_editor_drag_keeps_handles_and_easing(app):
+    from orrunfx.anim import keys as K
+
+    ed = CurveEditor()
+    ed.resize(600, 300)
+    ed.show()
+    keys = [K.make(0.0, 0.0, "bezier", hr=[3.0, 0.5], ht="free"), K.make(10.0, 1.0, "back", e="in_out")]
+    ed.set_channels("n", {"density": {"keys": keys, "expression": None, "samples": [(f, f / 10) for f in range(11)]}},
+                    (0, 10))  # fmt: skip
+    got = []
+    ed.keysEdited.connect(lambda n, c, k: got.append(k))
+    for i, (f, v) in enumerate(((10.0, 1.0), (0.0, 0.0))):
+        p = ed.to_px(f, v, "density").toPoint()
+        QTest.mousePress(ed, Qt.LeftButton, pos=p)
+        QTest.mouseMove(ed, p + QPoint(0, 30))
+        QTest.mouseRelease(ed, Qt.LeftButton, pos=p + QPoint(0, 30))
+        assert got, i
+    moved = {K.frame(k): k for k in got[-1]}
+    assert K.extras(moved[0.0]) == {"hr": [3.0, 0.5], "ht": "free"} and K.interp(moved[0.0]) == "bezier"
+
+
 def test_curve_editor_normalizes_several_channels(app):
     ed = CurveEditor()
     ed.resize(600, 300)

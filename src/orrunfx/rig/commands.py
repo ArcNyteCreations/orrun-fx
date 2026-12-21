@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from ..anim import keys as _K
 from . import solve as K
 from . import spec as S
 
@@ -54,6 +55,16 @@ def story(rig: dict, rows: list[dict] | None = None) -> str:
     if trouble:
         text += f" ({len(trouble)} {'needs' if len(trouble) == 1 else 'need'} a look)"
     return text[0].upper() + text[1:]
+
+
+
+def _set_rig_key(keys: list, frame: float, value, interp: str) -> list:
+    """A rig channel's keys with one set, through the one key helper (orrunfx.anim.keys): scalar or vector values,
+    an older key without interpolation reads as "smooth", and a key's handles and easing survive the edit."""
+    from ..anim import keys as K
+
+    keys = K.check(keys)
+    return K.set_key(keys, frame, value, K.legacy_interp(keys, frame, interp))
 
 
 class RigCommands:
@@ -328,14 +339,8 @@ class RigCommands:
         ch = self._channels(p)
         c = dict(ch.get(joint) or {})
         if key or (key is None and c.get("keys")):
-            from ..core import animation as A
-
             keys = c.get("keys") or []
-            if isinstance(v, list):
-                keys = [k for k in keys if k[0] != float(frame)] + [[float(frame), v, "smooth"]]
-                keys.sort(key=lambda k: k[0])
-            else:
-                keys = A.set_key([[k[0], k[1], k[2] if len(k) > 2 else "smooth"] for k in keys], float(frame), v)
+            keys = _set_rig_key(keys, float(frame), v, "smooth")
             c["keys"] = keys
         else:
             c["value"] = v
@@ -358,7 +363,6 @@ class RigCommands:
         if bad:
             raise _err(f"{bad} can't be keyed here (set by another joint, or not a joint that moves)")
         ch = self._channels(p)
-        from ..core import animation as A
 
         for jid in names:
             v = info["values"].get(jid)
@@ -366,12 +370,7 @@ class RigCommands:
                 continue
             c = dict(ch.get(jid) or {})
             keys = c.get("keys") or []
-            if isinstance(v, list):
-                keys = sorted(
-                    [k for k in keys if k[0] != float(frame)] + [[float(frame), v, "smooth"]], key=lambda k: k[0]
-                )
-            else:
-                keys = A.set_key([[k[0], k[1], k[2] if len(k) > 2 else "smooth"] for k in keys], float(frame), float(v))
+            keys = _set_rig_key(keys, float(frame), v if isinstance(v, list) else float(v), "smooth")
             c["keys"] = keys
             c.pop("value", None)
             ch[jid] = c
@@ -673,19 +672,13 @@ class RigCommands:
         def put(jid: str, v) -> None:
             c = dict(ch.get(jid) or {})
             if keyed:
-                from ..core import animation as A
-
-                keys = [k for k in (c.get("keys") or []) if k[0] != float(frame)]
+                keys = [k for k in (c.get("keys") or []) if _K.frame(k) != float(frame)]
                 if not keys and jid.endswith(".fk"):  # hold the old state up to here: key it at the chain's first key
-                    first = min((k[0] for x in [chain, *j["chain"]] for k in (ch.get(x) or {}).get("keys") or []),
+                    first = min((_K.frame(k) for x in [chain, *j["chain"]] for k in (ch.get(x) or {}).get("keys") or []),
                                 default=float(frame))  # fmt: skip
                     if first < float(frame):
                         keys = [[float(first), float(c.get("value", 1.0 if j.get("fk") else 0.0)), "constant"]]
-                if isinstance(v, list):
-                    keys = sorted(keys + [[float(frame), v, "smooth"]], key=lambda k: k[0])
-                else:
-                    keys = A.set_key([[k[0], k[1], k[2] if len(k) > 2 else "smooth"] for k in keys], float(frame),
-                                     v, "constant" if jid.endswith(".fk") else "smooth")  # fmt: skip
+                keys = _set_rig_key(keys, float(frame), v, "constant" if jid.endswith(".fk") else "smooth")
                 c["keys"] = keys
                 c.pop("value", None)
             else:
