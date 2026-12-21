@@ -81,7 +81,7 @@ class UnifiedClothSolver(ClothSolver):
     """The cloth solver interface (SolverAdapter) over solid.core.SolidCore."""
 
     def __init__(self, name: str = "cloth", substeps: int = SUBSTEPS, newton_steps: int = 2, cg_iterations: int = 60,
-                 self_contact: bool = False, air_drag: float = 1.0):
+                 self_contact: bool = True, air_drag: float = 1.0):
         super().__init__(name, substeps=substeps, iterations=1, backend="vbd", self_contact=False, air_drag=air_drag)
         self.backend = "unified"
         self.newton_steps = newton_steps
