@@ -24,9 +24,13 @@ same picture: only unbiased changes (owner 2026-12-20: no approximate skin metho
    window (a fixed ~30 ms a call counted). Now both: (REF - HI) / (t(REF) - t(HI)) from clean starts, 2 s GPU
    warm-up, median of 3 pairs; the old window rate and film's fixed cost per call are logged.
 2. **Fixed cost per render() call.** film_v4_fixed.py splits a call: dispatches vs image(). Found: image()'s
-   read-back of the running sum (to_numpy on the device-local buffer) 31-43 ms at 512 px; the dispatches themselves
-   carry no ramp cost (the learnt slice survives reset()). Fix: one reusable host-visible read-back buffer, a GPU
-   copy into it (same bytes). Matters most for the progressive preview (one read-back a frame).
+   read-back of the running sum 26-39 ms at 512 px; the dispatches themselves carry no ramp cost (the learnt slice
+   survives reset()). Split (run 50787925200): to_numpy of the 4 MB sum 16-24 ms, a 16-byte read-back 0.3 ms (so
+   it is slangpy's copy path, ~190 MB/s on Windows, not a wait), numpy conversions 2-3 ms. Kept: lean image()
+   (same float32 values, no float64 frame copies, ~2-5 ms). Tried, no gain, removed: a reusable host-visible
+   read-back buffer (its to_numpy is as slow), a faster slice ramp, the 1 ms Windows timer. Follow-up (not this
+   PR): the Rendered view reads the frame back every update (film_preview.py), ~3.5x the bytes at 720p; it should
+   present from a GPU texture or read through a faster path.
 3. **Idle lanes (body).** Next, from the profile; to be planned here once 1-2 are measured.
 
 ## Out of scope
@@ -38,7 +42,7 @@ measured (film-v2.md), SER/TraceRay variants (film-v3.md).
 
 - The fair gate on the 4090 reports both renderers' rates the same way (done: run 50777622887 head 1.08x,
   hand 1.22x, body 0.82x Cycles at equal error; the old gate read 0.78 / 0.70 / 0.59).
-- image() at 512 px well under 10 ms on the 4090, bit-identical to the plain read-back (lavapipe check).
+- image() bit-identical to before (lavapipe check). Its read-back time is slangpy's, out of reach here (see above).
 - Film tests on lavapipe pass.
 
 ## Results
