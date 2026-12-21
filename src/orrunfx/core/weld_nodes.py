@@ -23,7 +23,7 @@ _SEAMS: dict = {}  # (a key, b key, cell, near) -> seam points: finding a seam i
                                    help="mig, tig or stick: ripple spacing and height, spatter"),
               "leg": _len("Leg", "Fillet leg: how far the weld reaches up each part (throat = 0.707 leg)", 1e-4,
                           (0.002, 0.02)),
-              "convexity": ParamSpec("Crown", "m", 0.0, 0.01, 0.0, 0.004, 0.0001, 4,
+              "convexity": ParamSpec("Crown", "m", -1.0, 0.01, 0.0, 0.004, 0.0001, 4,
                                      help="Bulge above the flat 45 degree face (AWS D1.1 allows 2 mm up to an 8 mm "
                                           "face, 3 mm to 25 mm, 5 mm past); -1 uses the process's share of the leg"),
               "pitch": ParamSpec("Ripple pitch", "m", 0.0, 0.02, 0.0, 0.005, 0.0001, 4,

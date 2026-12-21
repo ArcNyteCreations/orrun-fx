@@ -112,8 +112,8 @@ class SculptPanel(GlassFrame):
         self.extract_btn.setObjectName("sculptExtractMenu")
         em = QMenu(self)
         em.addAction("Extract a Shell", lambda: mode.extract("extract"))
-        em.addAction("Slice Out (a new part)", lambda: mode.extract("slice_out"))
-        em.addAction("Slice (cut it away)", lambda: mode.extract("slice"))
+        em.addAction("Slice Out As a New Part", lambda: mode.extract("slice_out"))
+        em.addAction("Slice and Cut It Away", lambda: mode.extract("slice"))
         self.extract_btn.setMenu(em)
         row.addWidget(self.mask_btn, 1)
         row.addWidget(self.gesture_btn, 1)
@@ -316,7 +316,7 @@ class SculptPanel(GlassFrame):
         from .sculpt_mode import GESTURES
 
         m = QMenu(self)
-        m.addAction("Brush (no gesture)", lambda: self.mode.set_tool(None))
+        m.addAction("Brush, No Gesture", lambda: self.mode.set_tool(None))
         m.addSeparator()
         for k, (_shape, word) in GESTURES.items():
             m.addAction(word, lambda k=k: self.mode.set_tool(k))
