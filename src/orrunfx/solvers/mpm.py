@@ -250,6 +250,8 @@ class MpmSolver:
             self.c.set_parts(t.simbricks, parts)
         t.pushed = True
 
+    takes_mixture = "material"  # what a grid it shares (Coupler, mode "mixture") reads it as
+
     def set_fluid_listener(self, exchange) -> None:
         """What the material is coupled to through the grid (coupling/sediment.py): told how long each call ran."""
         self._listener = exchange
@@ -432,6 +434,8 @@ def default_rules(solvers: dict, rules: list) -> list[dict]:
     """Coupling the scene gets unless it names its own for the MPM solver (see the module docstring)."""
     have = {(r.source, r.target) for r in rules}
     out = []
+    if ("mpm", "gas") not in have and getattr(solvers.get("gas"), "mixes", False):
+        out.append({"source": "mpm", "target": "gas", "mode": "mixture"})
     if not any(r.target == "mpm" for r in rules):
         for src, mode in (("rigid", "lagged"), ("anim", "one_way"), ("field", "one_way"), ("character", "one_way"),
                           ("cloth", "lagged")):

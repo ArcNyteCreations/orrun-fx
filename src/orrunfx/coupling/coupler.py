@@ -73,7 +73,7 @@ class Coupler:
                 raise NotImplementedError("strong two-way coupling is planned for a later phase")
             src, dst = self._get(r.source), self._get(r.target)
             if r.mode is CouplingMode.MIXTURE:
-                if not (hasattr(dst, "set_mixture") and hasattr(src, "set_fluid_listener")):
+                if not (hasattr(dst, "set_mixture") and hasattr(src, "takes_mixture")):
                     raise TypeError(f"{r.source} -> {r.target}: solvers do not share a grid")
                 dst.set_mixture(r.source, src)
                 continue

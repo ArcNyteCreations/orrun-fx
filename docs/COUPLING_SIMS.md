@@ -7,6 +7,7 @@ clock (`coupling/scheduler.py`) and the pairs below are connected by default. A 
 | Pair | How | Where |
 |---|---|---|
 | Sand, snow, mud, jelly and water | both ways, on the water's grid (below) | `coupling/sediment.py`, `flip.slang` `fls_*` |
+| Water, sand, snow, mud, jelly and smoke, fire, air | both ways, on the gas's grid (below) | `gas/mixture.py`, `gas_mix.slang` |
 
 ## Material in water
 Two velocities on the same grid faces, one pressure (mixture theory: Gao et al. 2018, Tampubolon et al. 2017).
@@ -33,3 +34,22 @@ Two velocities on the same grid faces, one pressure (mixture theory: Gao et al. 
 | A bed under water lies still | 2 cm/s RMS |
 | A block at half the water's density floats half under; at twice, it sinks | 7 % of its height |
 | Runs repeat | bit for bit |
+
+## Water and material in air
+On the gas's own steps, in the tiles the gas has awake (`gas/mixture.py`; the simkit gas engine only).
+
+- A voxel at least half full of water or material is a wall that moves with it: smoke flows round and over it, and a
+  splash pushes the air. The gas does not press back on it (air at these speeds weighs too little to matter).
+- Loose grains, flakes, lumps and spray droplets feel drag towards the air (Schiller and Naumann; 0.44 at speed) and
+  the air gets the opposite impulse. Both velocities are solved together, so falling sand drags the air down with it.
+- Outside the gas's awake tiles, loose material feels the domain's wind. It does not wake tiles there: a splash far
+  from any smoke stirs nothing.
+
+### Gates (`tests/coupling/test_material_in_air.py`)
+| Gate | Limit |
+|---|---|
+| Momentum kept between grains and air | 0.1 % of what was exchanged |
+| 0.5 mm quartz falls through still air at 4 m/s | 10 % |
+| Wind moves loose sand, not the inside of a bed | 0 inside |
+| Smoke blown at a pool from 12 cm stays out | under 1 % (without the coupling: over 30 %) |
+| A resumed run equals a straight one | bit for bit |

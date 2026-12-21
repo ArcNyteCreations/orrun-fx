@@ -267,6 +267,8 @@ class LiquidSolver:
             return False
         return exchange.active or exchange.near(mpm.c, self.c, 2.0 * mpm.c.dx + mpm.c.max_speed * SLEEP_CHECK)
 
+    takes_mixture = "water"  # what a gas it shares cells with (Coupler, mode "mixture") reads it as
+
     def set_mixture(self, source: str, mpm) -> None:
         """Couple with an MPM solver's material through the grid (Coupler, mode "mixture")."""
         from ..coupling.sediment import Sediment
@@ -511,6 +513,8 @@ def default_rules(solvers: dict, rules: list) -> list[dict]:
     """Coupling the scene gets unless it names its own for the liquid solver (see the module docstring)."""
     have = {(r.source, r.target) for r in rules}
     out = []
+    if ("liquid", "gas") not in have and getattr(solvers.get("gas"), "mixes", False):
+        out.append({"source": "liquid", "target": "gas", "mode": "mixture"})
     if not any(r.target == "liquid" for r in rules):
         for src, mode in (("rigid", "lagged"), ("anim", "one_way"), ("field", "one_way"), ("character", "one_way")):
             if src in solvers and (src, "liquid") not in have:

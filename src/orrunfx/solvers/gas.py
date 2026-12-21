@@ -140,7 +140,23 @@ class GasDomainSolver:
 
             self.cloth_push = PointImpulses()
             self.gas.forces.append(self.cloth_push)
+        self.mixture = None  # gas.mixture.Mixture when water or MPM material shares the gas's cells
+        # format 21+: smoke and air meet water and MPM material, both ways (the simkit engine only)
+        self.mixes = self.vk and bool(getattr(scene.settings, "sims_together", False))
         self.reset()
+
+    def set_mixture(self, source: str, src) -> None:
+        """Couple with a solver whose particles share the gas's cells (Coupler, mode "mixture")."""
+        from ..gas.mixture import Mixture
+
+        if not self.vk:
+            return  # the Warp engine (no Vulkan device) has no such kernels, nor do the sims that would share it
+        if self.mixture is None:
+            self.mixture = Mixture()
+            self.gas.forces.append(self.mixture.force)
+            self.gas.colliders.append(self.mixture.walls)
+        add = self.mixture.add_water if src.takes_mixture == "water" else self.mixture.add_material
+        add(source, src)
 
     def set_air_impulses(self, source: str, points, impulses) -> None:
         """Cloth ``source`` pushed the air: impulses [N s] at points, put in at the next gas step (lagged)."""
@@ -166,6 +182,8 @@ class GasDomainSolver:
         self.gas.reset()
         if getattr(self, "cloth_push", None) is not None:
             self.cloth_push._take()
+        if getattr(self, "mixture", None) is not None:
+            self.mixture.reset()
         if self.burner is not None:
             self.burner.reset()
         self._calls = 0
@@ -225,6 +243,8 @@ class GasDomainSolver:
         elif due and not self._skip:
             self._ride()
             self.gas.step(self._acc)
+            if self.mixture is not None:
+                self.mixture.finish()
             self._acc = 0.0
             self._steps_this_frame += 1
             self.proxy_steps += int(self.proxy)
@@ -292,6 +312,8 @@ class GasDomainSolver:
         for _ in range(n):
             self._ride()
             self.gas.step(t / n)
+            if self.mixture is not None:
+                self.mixture.finish()
         self.catch_up_steps += n
         self.missed = max(0.0, self.missed - t)
         self._plan_frame()
@@ -450,6 +472,8 @@ class GasDomainSolver:
             "smoke": self.gas.total("density"),
             **({"fuel": self.gas.total("fuel"), "flame": self.gas.total("flame"),
                 "max_temperature": self.max_value("temperature")} if self.burns else {}),
+            **({"material": {"impulse": self.mixture.impulse, "walls": self.mixture.packed}}
+               if self.mixture is not None else {}),
             **({"burning": self.burner.stats()} if self.burner is not None else {}),
         }
 
