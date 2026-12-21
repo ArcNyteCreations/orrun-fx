@@ -848,8 +848,8 @@ def a_benches(r, w):
     st = getattr(w, "stage", None)
     if st is None:
         return
-    op = r.choice(["group", "pin", "float", "close", "tab", "share", "split", "verb", "resize", "map", "window",
-                   "jobs", "render", "light"])
+    op = r.choice(["group", "pin", "float", "close", "tab", "share", "split", "verb", "resize", "map", "terrain",
+                   "window", "jobs", "render", "light"])
     if op == "window":  # the frame's "Send to a window", its tabs, and back to the shot
         bw = getattr(w, "bench_window", None)
         if bw is None:
@@ -908,13 +908,22 @@ def a_benches(r, w):
         w._stage_verb(r.choice(["Simulate", "Animate", "Terrain", "Layout", "Model", "Render"]))
     elif op == "resize" and not w.isMaximized():
         w.resize(r.choice([1366, 1599, 1600, 1920]), r.choice([768, 900, 1080]))
-    elif op == "map":  # the Terrain bench's map card: its modes (HEIGHT and FLOW stay off) and expand
+    elif op == "map":  # the Terrain bench's map card: its modes (HEIGHT and FLOW on once a terrain exists) and expand
         card = getattr(w, "map_card", None)
         if card is not None and card.isVisible():
             if r.random() < 0.2:
                 card.expand_btn.click()
             else:
                 card.set_mode(r.choice(["plan", "side", "height", "flow"]))
+    elif op == "terrain":  # the Terrain board's Build panel: start from a preset, then build a small tile
+        tp = w.terrain_panel
+        tp.preset_box.setCurrentIndex(r.randrange(tp.preset_box.count()))
+        tp.tile_box.setCurrentIndex(0)  # the smallest tile and the coarsest cell: the monkey stays quick
+        tp.detail_box.setCurrentIndex(tp.detail_box.count() - 1)
+        if w.terrain_watch.terrain is None or r.random() < 0.2:
+            tp.preset_btn.click()
+        else:
+            tp.build_btn.click()
 
 
 def a_panels(r, w):

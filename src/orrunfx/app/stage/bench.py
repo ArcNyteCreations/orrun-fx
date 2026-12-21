@@ -163,7 +163,7 @@ class Bench:
 DEFAULT_BENCHES: dict[str, Bench] = {
     "Simulate": Bench("right", PIN_DEFAULT["right"], [["Graph", "Spreadsheet", "Curves"], ["Lens", "Find", "Render", "Agent"]],
                       ["Graph", "Lens"], [0.62]),
-    "Terrain": Bench("bottom", PIN_DEFAULT["bottom"], [["Graph", "Spreadsheet"], ["Lens"]], ["Graph", "Lens"],
+    "Terrain": Bench("bottom", PIN_DEFAULT["bottom"], [["Graph", "Spreadsheet"], ["Lens", "Build"]], ["Graph", "Build"],
                      [0.78], map_card=True),
     "Animate": Bench("bottom", PIN_DEFAULT["bottom"], [["Timeline"], ["Curves"]], ["Timeline", "Curves"], [0.58]),
     "Layout": Bench("right", 0.26, [["Find", "Lens", "Render"]], ["Find"], []),

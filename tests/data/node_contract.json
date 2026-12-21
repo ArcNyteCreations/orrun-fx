@@ -2359,6 +2359,238 @@
    ]
   }
  },
+ "terrain_amplify@1": {
+  "inputs": [
+   "terrain",
+   "mask"
+  ],
+  "outputs": [
+   "terrain"
+  ],
+  "params": {
+   "amplitude": 5.0,
+   "angle": 0.0,
+   "octaves": 3,
+   "orientation": "flow",
+   "ratio": 3.0,
+   "roughness": 0.8,
+   "sharpness": 2.0,
+   "wavelength": 90.0
+  }
+ },
+ "terrain_climate@1": {
+  "inputs": [
+   "terrain"
+  ],
+  "outputs": [
+   "terrain"
+  ],
+  "params": {
+   "shadow": 600.0,
+   "snow_blend": 150.0,
+   "snow_line": 2200.0,
+   "snow_slope": 45.0,
+   "wind": 270.0
+  }
+ },
+ "terrain_detail@1": {
+  "inputs": [
+   "terrain",
+   "mask"
+  ],
+  "outputs": [
+   "terrain"
+  ],
+  "params": {
+   "cell": 3.75,
+   "erodibility": 1.0,
+   "iterations": 8,
+   "talus": 40.0,
+   "years": 20000.0
+  }
+ },
+ "terrain_macro@1": {
+  "inputs": [
+   "features"
+  ],
+  "outputs": [
+   "terrain"
+  ],
+  "params": {
+   "base_relief": 120.0,
+   "cell": 30.0,
+   "diffusion": 0.005,
+   "erodibility": 1.0,
+   "levels": 3,
+   "m": 0.4,
+   "seed": 1,
+   "size": 256,
+   "steps": 60,
+   "talus": 38.0,
+   "thermal_iterations": 20,
+   "uplift": 1.0,
+   "uplift_scale": 4000.0,
+   "uplift_variation": 0.8,
+   "years": 2000000.0
+  }
+ },
+ "terrain_mask@1": {
+  "inputs": [],
+  "outputs": [
+   "feature"
+  ],
+  "params": {
+   "gain": 2.0,
+   "hi": 90.0,
+   "invert": false,
+   "lo": 25.0,
+   "path": "",
+   "scale": 500.0,
+   "seed": 1,
+   "soft": 5.0,
+   "source": "slope",
+   "strength": 1.0,
+   "strokes": "",
+   "use": "strength"
+  }
+ },
+ "terrain_material@1": {
+  "inputs": [
+   "terrain"
+  ],
+  "outputs": [
+   "terrain"
+  ],
+  "params": {
+   "grass": 1.0,
+   "grass_line": 1900.0,
+   "rock_slope": 32.0,
+   "sand": 1.0
+  }
+ },
+ "terrain_noise@1": {
+  "inputs": [
+   "terrain",
+   "mask"
+  ],
+  "outputs": [
+   "terrain"
+  ],
+  "params": {
+   "amplitude": 1.0,
+   "octaves": 4,
+   "scale": 30.0,
+   "type": "fbm"
+  }
+ },
+ "terrain_preset@1": {
+  "inputs": [
+   "features"
+  ],
+  "outputs": [
+   "terrain"
+  ],
+  "params": {
+   "preset": "alpine",
+   "seed": 1
+  }
+ },
+ "terrain_scatter@1": {
+  "inputs": [
+   "terrain",
+   "mask"
+  ],
+  "outputs": [
+   "terrain"
+  ],
+  "params": {
+   "align": 0.5,
+   "assets": 4,
+   "density": 0.5,
+   "material": "any",
+   "scale_max": 1.4,
+   "scale_min": 0.6,
+   "sink": 0.1,
+   "slope_max": 60.0,
+   "spacing": 8.0
+  }
+ },
+ "terrain_shape@1": {
+  "inputs": [],
+  "outputs": [
+   "feature"
+  ],
+  "params": {
+   "caldera": 0.15,
+   "center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "edge": 0.1,
+   "gain": 2.0,
+   "height": 800.0,
+   "mode": "stamp",
+   "radius": 1500.0,
+   "shape": "volcano",
+   "strength": 0.5
+  }
+ },
+ "terrain_spline@1": {
+  "inputs": [],
+  "outputs": [
+   "feature"
+  ],
+  "params": {
+   "depth": 10.0,
+   "gain": 1.5,
+   "grade": 0.004,
+   "height": 150.0,
+   "points": "-2000 0; 0 300; 2000 0",
+   "smooth": 200.0,
+   "soft": 150.0,
+   "spline": "river",
+   "strength": 1.0,
+   "width": 120.0
+  }
+ },
+ "terrain_strata@1": {
+  "inputs": [
+   "terrain",
+   "mask"
+  ],
+  "outputs": [
+   "terrain"
+  ],
+  "params": {
+   "amount": 0.6,
+   "min_slope": 0.08,
+   "sharpness": 4.0,
+   "spacing": 25.0,
+   "tilt": 0.0,
+   "tilt_direction": 0.0,
+   "warp": 8.0,
+   "warp_scale": 400.0
+  }
+ },
+ "terrain_to_field@1": {
+  "inputs": [
+   "terrain"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "cell": 2.0,
+   "center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "channels": true,
+   "size": 512.0
+  }
+ },
  "transform@1": {
   "inputs": [
    "objects"
