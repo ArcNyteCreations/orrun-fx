@@ -22,8 +22,8 @@ from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
-from ..sculpt.brushes import BRUSH_WORDS, BRUSHES, FALLOFFS, STAMPS
-from ..sculpt.commands import SCULPT_COMMANDS, SCULPT_READS, dab_positions
+from ..sculpt.brushes import BRUSH_WORDS, BRUSHES, FALLOFFS, STAMPS, WHOLE_STROKE
+from ..sculpt.commands import SCULPT_COMMANDS, SCULPT_READS, dab_positions, jitter, stabilize
 from .theme import TOKENS
 
 TISSUE_KEYS = {Qt.Key.Key_1: "bone", Qt.Key.Key_2: "muscle", Qt.Key.Key_3: "fat", Qt.Key.Key_4: "skin",
@@ -115,6 +115,12 @@ class SculptMode(QObject):
         self.falloff = "smooth"
         self.stamp = "none"
         self.symmetry = "x"
+        self.spacing = SPACING  # dab spacing, in radii
+        self.stabilize = 0.0  # lazy-mouse rope, in radii (0 = off)
+        self.jitter = 0.0  # dabs moved across the stroke by up to this many radii
+        self.tile_count = 1  # tiling symmetry: copies along tile_offset
+        self.tile_offset = (0.0, 0.0, 0.0)
+        self.angle = 60.0  # multiplane scrape
         self.tissue = "surface"
         self._hover_queued = False
         self._own_strokes = 0  # sculpt_stroke commands this mode sent that have not come back
@@ -346,7 +352,7 @@ class SculptMode(QObject):
         s = self.stroke
         if s is None:
             return
-        if s["brush"] in ("grab", "elastic_grab", "snake_hook"):
+        if s["brush"] in ("grab", "elastic_grab", "snake_hook", "rotate", "pose"):
             p = self._on_plane(pos, s["points"][-1] if s["brush"] == "snake_hook" else s["start"])
         else:
             p = self._hit(pos)
@@ -371,11 +377,17 @@ class SculptMode(QObject):
         its last cook is the cook the finished stroke makes)."""
         pts = np.array(s["points"])
         r = s["radius"]
-        if s["brush"] in ("grab", "elastic_grab"):
+        if s["brush"] in WHOLE_STROKE:
             dabs = np.array([pts[0], pts[-1]])
             prs = np.array([s["pressures"][0], s["pressures"][-1]])
         else:
-            dabs = dab_positions(pts, r, SPACING) if len(pts) > 1 else pts
+            if self.stabilize > 0 and len(pts) > 1:
+                pts = stabilize(pts, self.stabilize * r)
+                s = dict(s, pressures=list(np.interp(np.linspace(0, 1, len(pts)), np.linspace(0, 1, len(s["pressures"])),
+                                                     s["pressures"])))
+            dabs = dab_positions(pts, r, self.spacing) if len(pts) > 1 else pts
+            if self.jitter > 0:
+                dabs = jitter(dabs, r, self.jitter, seed=len(dabs))
             sp = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(pts, axis=0), axis=1))] if len(pts) > 1 else np.zeros(1)
             sd = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(dabs, axis=0), axis=1))] if len(dabs) > 1 else np.zeros(1)
             prs = np.interp(sd, sp, np.asarray(s["pressures"])) if len(pts) > 1 else np.asarray(s["pressures"][:1])
@@ -383,6 +395,11 @@ class SculptMode(QObject):
                   "dabs": [[round(float(v), 6) for v in q] + [round(float(pr), 3)] for q, pr in zip(dabs, prs,
                                                                                                     strict=True)],
                   "falloff": self.falloff, "stamp": self.stamp, "symmetry": self.symmetry}  # fmt: skip
+        if s["brush"] == "multiplane_scrape" and self.angle != 60.0:
+            stroke["angle"] = round(float(self.angle), 2)
+        if self.tile_count > 1 and any(self.tile_offset):
+            stroke["tile_count"] = int(self.tile_count)
+            stroke["tile_offset"] = [round(float(v), 6) for v in self.tile_offset]
         if s["invert"]:
             stroke["invert"] = True
         if self.symmetry:

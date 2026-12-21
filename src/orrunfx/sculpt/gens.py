@@ -20,7 +20,7 @@ from typing import Any, cast
 
 import numpy as np
 
-from .brushes import WHOLE_STROKE, Stroke, StrokeError, mirrors
+from .brushes import WHOLE_STROKE, Stroke, StrokeError, copies
 from .canvas import Canvas, Lazy
 
 BAND = 8.0  # cells either side of the surface an 8-bit page holds (1/16 cell steps)
@@ -190,11 +190,11 @@ def replay(lg: LayerGens, key, st: Stroke, base_fn, gate: Lazy | None = None, to
     core = _core()
     params = st.to_dict()
     params.pop("dabs", None)
-    maps = mirrors(st)
+    maps = copies(st)
     o = np.asarray(st.origin, np.float64)
     built = None
-    for i, M in enumerate(maps):
-        pts = (st.dabs[:, :3] - o) @ M.T + o
+    for i, (M, off) in enumerate(maps):
+        pts = (st.dabs[:, :3] - o) @ M.T + o + off
         if to_canvas is not None:
             pts = np.asarray(to_canvas(pts), np.float64)
         if i and st.brush not in WHOLE_STROKE:

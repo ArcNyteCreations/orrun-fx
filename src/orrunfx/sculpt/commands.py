@@ -302,3 +302,37 @@ def dab_positions(points: np.ndarray, radius: float, spacing: float = 0.1) -> np
     step = max(radius * max(spacing, 0.01), 1e-9)
     t = np.arange(0.0, s[-1] + 1e-12, step)
     return np.stack([np.interp(t, s, p[:, k]) for k in range(3)], 1)
+
+
+def stabilize(points: np.ndarray, rope: float) -> np.ndarray:
+    """Lazy mouse: the stroke follows the pointer on a rope ``rope`` metres long, so hand jitter shorter than the
+    rope never reaches the surface and corners round off (Blender's stabilize stroke). 0 = off."""
+    p = np.asarray(points, np.float64).reshape(-1, 3)
+    if rope <= 0 or len(p) < 2:
+        return p
+    out = [p[0]]
+    cur = p[0].copy()
+    for q in p[1:]:
+        d = q - cur
+        n = float(np.linalg.norm(d))
+        if n > rope:
+            cur = cur + d * (1.0 - rope / n)
+            out.append(cur.copy())
+    if len(out) == 1:
+        out.append(cur.copy())
+    return np.asarray(out)
+
+
+def jitter(dabs: np.ndarray, radius: float, amount: float, seed: int = 0) -> np.ndarray:
+    """Dabs moved at random by up to ``amount`` radii across the stroke (the same every replay: seeded)."""
+    d = np.asarray(dabs, np.float64).reshape(-1, 3)
+    if amount <= 0 or len(d) == 0:
+        return d
+    rng = np.random.default_rng(seed)
+    off = rng.uniform(-1.0, 1.0, d.shape)
+    if len(d) > 1:  # only across the stroke: take out the part along it
+        t = np.gradient(d, axis=0)
+        t /= np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-12)
+        off -= (off * t).sum(1, keepdims=True) * t
+    return d + off * (amount * radius)
+
