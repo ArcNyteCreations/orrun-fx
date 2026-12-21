@@ -352,8 +352,24 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 return tuple(dim * x for x in c)
         return rgb
 
+    def _model_heat(self, key: str, verts) -> tuple[np.ndarray, tuple[float, float]] | None:
+        """Heatmap's temperature per vertex of a model (world-space ``verts``) and the scale, or None."""
+        if self.shading != "heatmap" or self.heat_quantity != "temperature" or self.snapshot is None:
+            return None
+        got = getattr(self.snapshot, "thermal", {}).get(key)
+        vals, rng = self.heat()
+        if got is None or rng is None or "model:" + key not in vals:
+            return None
+        from ... import thermal as T
+
+        return T.vertex_values(np.asarray(verts), got[0], vals["model:" + key]).astype(np.float32), rng
+
     def _mesh(self, pos, nrm, idx=None, *, base, state=None, veil=None, keep=None, rough=None, metallic=None,
-              linear=False, **kw):
+              linear=False, thermal=None, **kw):
+        if thermal is not None and self._film is None:  # (key, world vertices): Heatmap > Temperature per vertex
+            h = self._model_heat(*thermal)
+            if h is not None:
+                kw["inside"], kw["heat"] = h[0], h[1]
         if self._film is not None:  # Lit: the film's program (shadow depth or PBR) with this surface's material
             prog, st, r0, m0 = self._film
             kw.pop("inside", None)
@@ -435,7 +451,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             return
         v, n = self._cube
         for name, m in self._boxes():
-            self._mesh(v, n, base=self._colour(base, "rigid", name), model=m, keep=("cube", (v, n)))
+            self._mesh(v, n, base=self._colour(base, "rigid", name), model=m, keep=("cube", (v, n)),
+                       thermal=("rigid:" + name, np.asarray(v) @ m[:3, :3].T + m[:3, 3]) if self.shading == "heatmap" else None)
 
     def _piece_meshes(self, b):
         """A breakable's pieces as one vertex list (each piece's outside then inside faces), once per fracture."""
@@ -538,7 +555,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                     base = tuple(0.5 * b for b in base)
                 elif name == self.selected:
                     base = tuple(0.75 * b + 0.25 * a for b, a in zip(base, _rgb("active"), strict=True))
-                self._mesh(pts, nrm, tris, keep=("char:" + name, (pts, tris)), **self._film_material("clay"),
+                self._mesh(pts, nrm, tris, keep=("char:" + name, (pts, tris)), thermal=("character:" + name, pts),
+                           **self._film_material("clay"),
                            base=self._colour(base, "character", name, selected=name == self.selected,
                                              dim=0.5 if name in ghosts else 1.0))
         if "surfels" in what and surfels:
@@ -581,7 +599,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                     rgb = self._colour(base, "cloth", name, selected=True)
                 else:
                     rgb = self._colour(base, "cloth", name)
-                self._mesh(pts, nrm, tris, base=rgb, state=st, **self._film_material(fabric, "cotton"))
+                self._mesh(pts, nrm, tris, base=rgb, state=st, thermal=("cloth:" + name, pts),
+                           **self._film_material(fabric, "cotton"))
             for fpts, ftris, frgb in c.get("fasteners", ()):
                 if not len(ftris):
                     continue

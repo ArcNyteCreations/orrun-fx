@@ -61,6 +61,11 @@ def test_heat_values_and_range_come_from_the_frame():
     assert lo == 0 and 2 <= hi < 50  # the 99th percentile: one outlier does not flatten the ramp
     assert set(VM.heat_values(snap, "heat")) == {"gas"} and set(VM.heat_values(snap, "smoke")) == {"gas"}
     assert VM.heat_range(VM.heat_values(Snapshot(0, 0.0), "heat")) is None
+    hot = Snapshot(0, 0.0, temps=np.array([800.0, 300.0]), gas_temp=np.array([1000.0]),
+                   thermal={"rigid:a": (np.zeros((2, 3)), np.array([293.15, 573.15]))})
+    t = VM.heat_values(hot, "temperature")
+    assert set(t) == {"particles", "gas", "model:rigid:a"} and np.allclose(t["model:rigid:a"], [20.0, 300.0])
+    assert VM.heat_range(VM.heat_values(Snapshot(0, 0.0), "temperature")) is None
 
 
 def test_software_viewport_draws_every_mode_and_keeps_options(app):

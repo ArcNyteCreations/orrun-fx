@@ -49,6 +49,11 @@ class Snapshot:
     mpm_grains: dict = field(default_factory=dict)
     # water (the FLIP liquid solver): its surface as a brick store, spray as droplets in it ({first body: store})
     liquid_surfaces: dict = field(default_factory=dict)
+    # Heatmap's temperature [K]: fluid particle temperatures (N,) when the liquid carries heat, gas voxel temperatures
+    # (G,), and every model's surface samples name -> (points (S, 3), K (S,)) (thermal.py)
+    temps: np.ndarray | None = None
+    gas_temp: np.ndarray | None = None
+    thermal: dict = field(default_factory=dict)
 
 
 # The most fluid particles a frame carries to the viewport (B19). Past it, every k-th particle is gathered on the
@@ -135,4 +140,38 @@ def snapshot(engine: Engine, step_ms: float = 0.0, full: bool = False) -> Snapsh
         s.gas_points, s.gas_density, s.gas_heat = gas.preview()
         s.gas_voxel = float(gas.gas.grid.dx)
         s.gas_volume = gas.volume()  # ty: ignore[missing-union-attribute]
+    _thermal(engine, s, sim, full)
     return s
+
+
+def _thermal(engine: Engine, s: Snapshot, sim, full: bool) -> None:
+    """Fill the temperature data of the frame: only when something in the scene can heat or cool a model (gas, or a
+    liquid that carries heat); a scene without either has nothing to show and costs nothing."""
+    from .. import thermal as T
+
+    fluid = sim.solvers.get("fluid")
+    hot_liquid = fluid is not None and getattr(fluid, "heat", False)
+    gas = T.GasLookup.from_volume(s.gas_volume)
+    if not hot_liquid and gas is None:
+        engine.__dict__.pop("_thermal_state", None)
+        return
+    liquid = None
+    if hot_liquid:
+        k = max(1, -(-len(fluid.x) // (len(fluid.x) if full else VIEW_POINTS)))  # the stride fluid_view took
+        s.temps = np.asarray(fluid.temperatures()[::k], np.float32)[: len(s.points)]
+        liquid = (s.points, s.temps, 2.0 * float(getattr(fluid, "spacing", 0.04)))
+    if gas is not None and s.gas_points is not None and len(s.gas_points):
+        s.gas_temp = (gas.ambient + gas.at(s.gas_points)).astype(np.float32)
+    models: dict = {}
+    if s.bodies is not None:
+        for i, b in enumerate(engine.scene.rigid_boxes):
+            if i < len(s.bodies):
+                models["rigid:" + b.name] = ("rigid", T.box_samples(s.bodies[i][:3], s.bodies[i][3:], b.half_extents))
+    for name, c in s.cloth.items():
+        models["cloth:" + name] = ("cloth", T.thin(np.asarray(c["points"], np.float32)))
+    for name, c in s.characters.items():
+        mesh = c.get("mesh")
+        if mesh is not None:
+            models["character:" + name] = ("character", T.thin(np.asarray(mesh["points"], np.float32)))
+    state = engine.__dict__.setdefault("_thermal_state", T.ThermalState())
+    s.thermal = state.step(float(s.time), models, gas, liquid)
