@@ -21,6 +21,7 @@ import time
 
 LIMIT_S = 2.0
 WAIT_S = 900.0
+SCENE_S = 300.0
 
 
 def main() -> int:
@@ -43,17 +44,18 @@ def main() -> int:
 
     if a.no_helper:
         RD.can_warm = lambda: False
-    e = Engine()
-    if a.scene:
-        e.load_scene(a.scene)
-    else:
-        e.new_scene()
-        e.create_object("rigid_box", "subject", position=[0.0, 0.0, 0.9], half_extents=[0.2, 0.15, 0.9])
-    win = MainWindow(engine=e, layout="stage")
+    win = MainWindow(engine=Engine(), layout="stage")
     win.resize(1600, 900)
     win.show()
-    win._refresh_scene()
     vp = win.viewport
+    # through the window's own commands, as a person does: only they bring the view a picture of the shot (a scene
+    # put straight into the engine leaves the view with nothing to draw)
+    if a.scene:
+        win.send("load_scene", path=a.scene)
+    else:
+        win.send("new_scene")
+        win.send("create_object", kind="rigid_box", name="subject", position=[0.0, 0.0, 0.9],
+                 half_extents=[0.2, 0.15, 0.9])
     beats: list[float] = []
     says: list[str] = []
 
@@ -69,7 +71,10 @@ def main() -> int:
             time.sleep(0.002)
         return False
 
-    pump(lambda: not win.pending and vp.snapshot is not None, 300.0)
+    if not pump(lambda: not win.pending and vp.snapshot is not None, SCENE_S):
+        print("COLD_CHECK " + json.dumps({"error": f"the view got no shot in {SCENE_S:.0f} s"}), flush=True)
+        win.close()
+        return 1
     pump(lambda: False, 2.0)
     vp.frame_all()
     timer = QTimer()
