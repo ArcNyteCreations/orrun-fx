@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""G1 / M4: scene format 20 moves character keys into frame channels and plays exactly as before.
+"""G1 / M4: scene format 21 moves character keys into frame channels and plays exactly as before.
 
 Reference: ``tests/data/anim/golden_character_poses_format19.json``, poses, roots and muscle activations computed by
 the code before the rigging foundation (main 7639d9f) from ``tests/data/scenes/format19-character-animation.orrun``
@@ -67,12 +67,12 @@ def test_g1_format19_characters_play_identically_after_migration(lim):
     _check(Scene.from_dict(out), lim)
 
 
-def test_g1_saved_format20_reopens_identically(lim, tmp_path):
+def test_g1_saved_format21_reopens_identically(lim, tmp_path):
     sc = Scene.load(SCENE)
     p = tmp_path / "v20.orrun"
     sc.save(p)
     saved = json.loads(p.read_text())
-    assert saved["format"]["version"] == fileformat.FORMAT_VERSION >= 20
+    assert saved["format"]["version"] == fileformat.FORMAT_VERSION >= 21
     assert all("keys" not in c and c["channels"] for c in saved["characters"])  # frames are the file's truth
     _check(Scene.load(p), lim)
 

@@ -1897,13 +1897,14 @@ def field_import(path: str, name: str = '', scale: float = 1.0, detail: float = 
     [group: edit; changes the scene (undoable)]
     """
 
-def field_export(node: str, path: str, faces: int = 5000, size: int = 2048, formats: list | None = None, frame: float = 0.0) -> dict:
+def field_export(node: str, path: str, faces: int = 5000, size: int = 2048, formats: list | None = None, frame: float = 0.0, seams: list | None = None) -> dict:
     """
     Export ``node``'s field as a textured mesh: clean quads with UVs (Field Quad Remesh's F6 remesher) and the
     surface tiles baked onto them as texture maps (base colour + opacity, ORM, normal, emission, coat weight,
     height), written as glTF 2.0 (KHR_materials_*), OpenUSD and MaterialX OpenPBR. ``path``: a folder, or a file
     whose stem names the files (``prop.gltf``). A field that is not an import with tiles exports its shape with
-    plain maps. ``size``: texture side in texels. Changes nothing in the scene.
+    plain maps. ``size``: texture side in texels. ``seams``: your UV seams, lines on the surface [[[x, y, z],
+    ...], ...] (as marked with uv_seam_add). Changes nothing in the scene.
 
     [group: edit; reads only]
     """
@@ -1930,6 +1931,16 @@ def field_skin_adjust(node: str, tan: float = 0.0, flush: float = 0.0, age: floa
     0..2 (scale of the scan's stubble and brows). One undo step.
 
     [group: edit; changes the scene (undoable)]
+    """
+
+def field_health(node: str, cell: float = 0.0, frame: float = 0.0) -> dict:
+    """
+    Field health of ``node``: volume, surface area and how true its distance is (|grad| near the surface:
+    max, mean, share within 5 % of 1, and the Lipschitz excess, which must stay at most 0.05 so tracing never
+    steps through the surface). ``cell`` is the sampling grid (0: the part's size / 96). Fix a poor one with
+    Field Filter: redistance.
+
+    [group: edit; reads only]
     """
 
 
@@ -1978,6 +1989,149 @@ def sculpt_body(node: str) -> dict:
     and whether it is a body at all (a plain field sculpts on its surface only).
 
     [group: sculpt; reads only]
+    """
+
+def sculpt_op(node: str, op: dict, layer: str | None = None, new_layer: bool = False) -> dict:
+    """
+    Add one mask, face set or hide op to a Sculpt Layer (one undo step; it replays like a stroke):
+    ``op`` is {"op": "mask_filter", "mode": grow|shrink|smooth|sharpen|contrast|invert|clear, "amount": cells},
+    {"op": "mask_from", "source": cavity|slope|set, "amount" | "direction" + "angle" | "set", "combine"},
+    {"op": "expand", "seed": [x, y, z], "distance": m, "target": mask|set, "set"},
+    {"op": "gesture", "shape": box|lasso|line|polyline, "points": [[x, y], ...] in the view's NDC (-1..1),
+    "matrix": the view's 4x4 world-to-clip matrix (16 numbers, rows first), "target": mask|unmask|set|hide,
+    "set", "combine"}, or {"op": "hide" | "show", "sets": [ids]} (empty = all). The box the op works in
+    (``lo``, ``hi``) defaults to the field's bounds. docs/SCULPT_MODE.md "Masks, face sets and gestures".
+
+    [group: sculpt; changes the scene (undoable)]
+    """
+
+def sculpt_marks(node: str, limit: int = 20000) -> dict:
+    """
+    Where a Sculpt Layer's mask and face sets are, for the view to draw: up to ``limit`` points on the
+    surface {"points": [[x, y, z], ...], "mask": [0..1], "set": [ids], "hidden": [ids]}.
+
+    [group: sculpt; reads only]
+    """
+
+def sculpt_trim(node: str, shape: str, points: list, matrix: list, mode: str = 'cut', depth: float = 0.0) -> dict:
+    """
+    Trim the shown field with a screen gesture (one undo step): ``shape`` box, lasso, polyline or line,
+    ``points`` in the view's NDC (-1..1), ``matrix`` the view's 4x4 world-to-clip matrix (rows first). ``mode``:
+    cut (remove what is inside, through the whole field), add (join a slab ``depth`` thick, centred on the
+    field), intersect (keep only what is inside); a line always cuts away the side to its left (Line Project).
+    The gesture becomes a Field Outline (or Field Half Space) node and a Field Boolean after ``node``; the next
+    sculpt stroke starts a new layer above it, so the trim keeps its place in the history.
+
+    [group: sculpt; changes the scene (undoable)]
+    """
+
+def sculpt_extract(node: str, mode: str = 'extract', face_set: int = 0, thickness: float = 0.004, depth: float = 0.0) -> dict:
+    """
+    A new part from a Sculpt Layer's mask (``face_set`` 0) or one face set: ``mode`` extract (a shell
+    ``thickness`` thick over the area, outward, a new branch beside the layer), slice_out (the part under the
+    area, ``depth`` deep along the surface's normals, 0 = half the field's size, as a new part) or slice (that
+    part cut out of the layer's field, and also made a new part). One undo step.
+
+    [group: sculpt; changes the scene (undoable)]
+    """
+
+
+# --- curves ----------------------------------------------------------------------------------------------
+
+def curve_new(name: str = 'curve', points: list | None = None, profile: str = 'circle', radius: float = 0.01) -> dict:
+    """
+    Add a Field Spline (shown in the viewport) through ``points`` ([[x, y, z], ...], at least two; auto
+    handles), swept with a ``profile`` (circle, rect, custom) of ``radius``. One undo step.
+
+    [group: curves; changes the scene (undoable)]
+    """
+
+def curve_edit(node: str, op: str, indices: list | None = None, co: list | None = None, left: list | None = None, right: list | None = None, handle: str = '', end: int = -1, target: str = '', offset: float = 0.0, samples: list | None = None, tolerance: float = 0.005, radius: float | None = None, tilt: float | None = None, at: int | None = None, kind: str = '') -> dict:
+    """
+    One Curve mode edit of a Field Spline (one undo step). ``op``:
+    add (Pen click: a point at ``co``, before index ``at`` or at the end), extrude (a new point at ``co`` after
+    ``end`` -1 or before ``end`` 0), move (point ``indices[0]`` to ``co``, or its ``left`` / ``right``
+    handle), subdivide (split the segments between the selected ``indices``, shape kept), delete, cyclic
+    (toggle closed), handle (set ``handle`` auto, vector, aligned or free on ``indices``), reverse (switch
+    direction), snap (put ``indices``, or all, on ``target``'s surface, ``offset`` above it), draw (replace the
+    points with a freehand stroke ``samples`` fitted within ``tolerance`` m), set (``radius`` and/or ``tilt``
+    on ``indices``), type (``kind`` bezier or poly).
+
+    [group: curves; changes the scene (undoable)]
+    """
+
+def curve_points(node: str) -> dict:
+    """
+    A Field Spline's control points (co, left and right handles, handle type, radius, tilt), its type,
+    whether it is closed, and its length in metres.
+
+    [group: curves; reads only]
+    """
+
+
+# --- welding ---------------------------------------------------------------------------------------------
+
+def weld_heat_tint(node: str, seam: str, width: float = 0.025, opacity: float = 0.85) -> dict:
+    """
+    Paint a stainless heat tint beside a weld: five fill layers in the British Stainless Steel Association
+    order (light yellow 290 C, brown 390, magenta 450, blue 540, dark blue 600), each masked by the seam's named
+    edge (``seam``, e.g. "floor.+z|wall.+x" from field_features) reaching out a shrinking share of ``width``
+    metres, so the hottest colours sit nearest the seam. The RGB values are estimates (no measured colours were
+    found). One undo step.
+
+    [group: welding; changes the scene (undoable)]
+    """
+
+
+# --- retopo ----------------------------------------------------------------------------------------------
+
+def retopo_new(source: str, name: str = 'retopo', show: bool = True) -> dict:
+    """
+    Add a Field Retopo node on field node ``source`` to draw quads on; ``show`` shows the cage in the viewport
+    (Retopo mode keeps the field shown and draws the cage over it). One undo step.
+
+    [group: retopo; changes the scene (undoable)]
+    """
+
+def retopo_edit(node: str, op: str, points: list | None = None, edge: list | None = None, index: int = -1, co: list | None = None, faces: list | None = None, iters: int = 5, distance: float = 0.0, axis: str = 'none', snap: float = 0.0) -> dict:
+    """
+    One Retopo mode edit of a Field Retopo (one undo step; points are put on the surface). ``op``: quad (a
+    face through 3 or 4 ``points``, reusing vertices within ``snap`` m), extend (pull ``edge`` [i, j] out to the
+    two ``points``), move (vertex ``index`` to ``co``), delete (``faces``), relax (``iters`` passes), merge
+    (weld vertices closer than ``distance``), mirror (``axis`` none, x, y or z), clear.
+
+    [group: retopo; changes the scene (undoable)]
+    """
+
+def retopo_export(node: str, path: str) -> dict:
+    """
+    Write a Field Retopo's cage (mirror included, on the surface) as OBJ (quads kept) or glTF (``.gltf``,
+    triangles).
+
+    [group: retopo; reads only]
+    """
+
+def uv_seam_add(node: str, points: list) -> dict:
+    """
+    Mark a UV seam on a Field Quad Remesh's surface: a line through ``points`` ([[x, y, z], ...], two or
+    more) that the unwrap cuts along. One undo step.
+
+    [group: retopo; changes the scene (undoable)]
+    """
+
+def uv_seams_clear(node: str) -> dict:
+    """
+    Remove every seam you marked on a Field Quad Remesh (the sharp-edge seams stay). One undo step.
+
+    [group: retopo; changes the scene (undoable)]
+    """
+
+def uv_report(node: str, res: int = 512) -> dict:
+    """
+    How good a Field Quad Remesh's UVs are: share of the area within the stretch limit, chart count, fill
+    of the unit square, and the overlap (share of texels two charts both cover; must be 0).
+
+    [group: retopo; reads only]
     """
 
 

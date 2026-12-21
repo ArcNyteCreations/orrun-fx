@@ -146,7 +146,58 @@ def lattice(p: np.ndarray, pattern: str, cell: float, thickness: float) -> np.nd
 # ---------------------------------------------------------------- booleans with seam treatments
 
 
-def union(a, b, blend: str = "sharp", r: float = 0.0):
+BLENDS = ("sharp", "smooth", "round", "chamfer", "columns", "stairs", "pipe", "engrave", "groove", "tongue")
+"""Seam treatments of a boolean (hg_sdf's combine operators, as in SDF Modeler and ForgedThoughts): columns and
+stairs follow the boolean (union, intersect, subtract) with ``steps`` columns or steps across the radius; pipe puts a
+tube of the radius along the seam (union) or cuts a round channel along it (intersect, subtract); engrave, groove
+and tongue use B's surface only as a guide line on A: a V cut, a square channel, or a raised tongue."""
+
+
+def _mod(x, m):
+    return x - m * np.floor(x / m)
+
+
+def _union_stairs(a, b, r, n):
+    s = r / n
+    u = b - r
+    return np.minimum(np.minimum(a, b), 0.5 * (u + a + np.abs(_mod(u - a + s, 2 * s) - s)))
+
+
+def _union_columns(a, b, r, n):
+    if n < 2:
+        return _union_stairs(a, b, r, 1)
+    cr = r * np.sqrt(2.0) / ((n - 1) * 2 + np.sqrt(2.0))
+    px = (a + b) * SQRT_HALF - np.sqrt(2.0) / 2 * r + cr * np.sqrt(2.0)
+    py = (b - a) * SQRT_HALF + (cr if n % 2 == 1 else 0.0)
+    py = _mod(py + cr, 2 * cr) - cr
+    col = np.minimum(np.hypot(px, py) - cr, px) * SQRT_HALF  # scaled: 1-Lipschitz
+    # hg_sdf switches to min(a, b) outside a, b < r (a jump); clamping by max(a, b) - r keeps it continuous
+    return np.minimum(np.minimum(a, b), np.maximum(col, np.maximum(a, b) - r))
+
+
+def _diff_columns(a, b, r, n):
+    """a minus b with columns (hg_sdf fOpDifferenceColumns)."""
+    if n < 2:
+        return -_union_stairs(-a, b, r, 1)
+    a = -a
+    cr = r * np.sqrt(2.0) / ((n - 1) * 2 + np.sqrt(2.0))
+    px = (a + b) * SQRT_HALF - np.sqrt(2.0) / 2 * r - cr * np.sqrt(2.0) / 2
+    py = (b - a) * SQRT_HALF + cr + (cr if n % 2 == 1 else 0.0)
+    py = _mod(py + cr, 2 * cr) - cr
+    col = np.maximum(-np.hypot(px, py) + cr, px) * SQRT_HALF
+    return -np.minimum(np.minimum(a, b), np.maximum(col, np.maximum(a, b) - r))
+
+
+def _guide(a, b, blend, r):
+    """The guide-line seams (B's surface marks A, B itself is not added or cut)."""
+    if blend == "engrave":
+        return np.maximum(a, (a + r - np.abs(b)) * 0.5)  # 0.5, not hg_sdf's sqrt(1/2): stays 1-Lipschitz
+    if blend == "groove":
+        return np.maximum(a, np.minimum(a + r, r - np.abs(b)))
+    return np.minimum(a, np.maximum(a - r, np.abs(b) - r))  # tongue
+
+
+def union(a, b, blend: str = "sharp", r: float = 0.0, steps: int = 4):
     if blend == "sharp" or r <= 0:
         return np.minimum(a, b)
     if blend == "smooth":
@@ -157,10 +208,18 @@ def union(a, b, blend: str = "sharp", r: float = 0.0):
         return np.maximum(r, np.minimum(a, b)) - _len(u)
     if blend == "chamfer":
         return np.minimum(np.minimum(a, b), (a - r + b) * SQRT_HALF)
+    if blend == "columns":
+        return _union_columns(a, b, r, int(steps))
+    if blend == "stairs":
+        return _union_stairs(a, b, r, max(int(steps), 1))
+    if blend == "pipe":
+        return np.minimum(np.minimum(a, b), np.hypot(a, b) - r)
+    if blend in ("engrave", "groove", "tongue"):
+        return _guide(a, b, blend, r)
     raise ValueError(f"unknown blend {blend!r}")
 
 
-def intersect(a, b, blend: str = "sharp", r: float = 0.0):
+def intersect(a, b, blend: str = "sharp", r: float = 0.0, steps: int = 4):
     if blend == "sharp" or r <= 0:
         return np.maximum(a, b)
     if blend == "smooth":
@@ -171,12 +230,20 @@ def intersect(a, b, blend: str = "sharp", r: float = 0.0):
         return np.minimum(-r, np.maximum(a, b)) + _len(u)
     if blend == "chamfer":
         return np.maximum(np.maximum(a, b), (a + r + b) * SQRT_HALF)
+    if blend == "columns":
+        return _diff_columns(a, -b, r, int(steps))
+    if blend == "stairs":
+        return -_union_stairs(-a, -b, r, max(int(steps), 1))
+    if blend == "pipe":
+        return np.maximum(np.maximum(a, b), r - np.hypot(a, b))
+    if blend in ("engrave", "groove", "tongue"):
+        return _guide(a, b, blend, r)
     raise ValueError(f"unknown blend {blend!r}")
 
 
-def subtract(a, b, blend: str = "sharp", r: float = 0.0):
+def subtract(a, b, blend: str = "sharp", r: float = 0.0, steps: int = 4):
     """a minus b (b is the cutter)."""
-    return intersect(a, -b, blend, r)
+    return intersect(a, -b, blend, r, steps)
 
 
 def groove(a, b, depth: float, width: float):

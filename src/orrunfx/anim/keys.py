@@ -5,7 +5,7 @@ A key is stored in one of two forms, both read everywhere:
 
 * the old list ``[frame, value, interp]`` (scene formats up to 19, and any key without handles or easing), and
 * a dict ``{"f": frame, "v": value, "i": interp, "hl": [dx, dy], "hr": [dx, dy], "ht": handle type, "e": easing}``
-  for keys that carry Bezier handles or an easing direction (scene format 20 on).
+  for keys that carry Bezier handles or an easing direction (scene format 21 on).
 
 ``value`` is a number or a list of numbers (a vector channel). ``interp`` is how the curve goes from this key to
 the next one. Handles are offsets from the key in (frames, value) space: ``hl`` points back, ``hr`` forward.

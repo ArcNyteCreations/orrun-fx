@@ -82,6 +82,10 @@ def _cloth_solver(backend: str, substeps: int):
         from ..solvers.cloth_zozo import ZozoClothSolver
 
         return ZozoClothSolver(substeps=substeps)
+    if backend == "unified":
+        from ..solvers.cloth_unified import SUBSTEPS, UnifiedClothSolver
+
+        return UnifiedClothSolver(substeps=min(substeps, SUBSTEPS))
     if backend == "nedo":  # VBD takes over inside it for whatever NeDO cannot solve
         from ..solvers.cloth_nedo import NedoClothSolver
 
@@ -106,6 +110,19 @@ class Simulation:
         other.build(scene, self.device)
         return other
 
+    def _build_auto_unified(self, s, scene: Scene, substeps: int):
+        """Build the unified cloth "auto" picked; if its build finds something it can't take yet (a collider kind,
+        a body mesh), VBD takes the scene, as in files before format 20."""
+        try:
+            s.build(scene, self.device)
+            return s
+        except (ValueError, TypeError, NotImplementedError) as exc:
+            s.close()
+            self.cloth_plan.notes.append(f"unified solver could not build ({exc}); VBD took the cloth")
+        other = _cloth_solver("vbd", substeps)
+        other.build(scene, self.device)
+        return other
+
     def __init__(
         self,
         scene: Scene,
@@ -124,7 +141,7 @@ class Simulation:
         self.scene = scene
         self.device = default_device(scene.settings.device)
         solvers = {}
-        auto_nedo = False
+        auto_nedo = auto_unified = False
         if scene.animated_boxes:
             from ..solvers.animated import AnimatedSolver
 
@@ -153,6 +170,7 @@ class Simulation:
                 cloth_backend = cplan.backends[0]
                 # "auto" chose NeDO: if the build shows it cannot run this scene after all, auto chooses again without it
                 auto_nedo = cloth_backend == "nedo" and not any(g.pinned for g in cplan.groups)
+                auto_unified = cloth_backend == "unified" and not any(g.pinned == "unified" for g in cplan.groups)
                 solvers["cloth"] = _cloth_solver(cloth_backend, cloth_substeps)
             self.cloth_plan = cplan
         if getattr(scene, "characters", None):
@@ -202,6 +220,8 @@ class Simulation:
         for name, s in list(solvers.items()):
             if name == "cloth" and auto_nedo:
                 solvers[name] = self._build_auto_nedo(s, scene, cloth_substeps)
+            elif name == "cloth" and auto_unified:
+                solvers[name] = self._build_auto_unified(s, scene, cloth_substeps)
             else:
                 s.build(scene, self.device)
         rules = [CouplingRule.from_dict(r) for r in scene.coupling if r["source"] in solvers and r["target"] in solvers]

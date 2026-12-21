@@ -68,18 +68,34 @@ SHAPES = {
     "halfspace",
     "edge",
     "polyline",
+    "sweep",
     "lattice",
     "external",
 }
 BOOLEANS = {"union", "intersect", "subtract"}
 BLENDS = {"morph"}
-MODIFIERS = {"groove", "shell", "offset", "mirror", "array", "radial", "displace", "scatter", "damage", "band", "skin"}
+MODIFIERS = {
+    "groove",
+    "shell",
+    "offset",
+    "mirror",
+    "array",
+    "radial",
+    "displace",
+    "scatter",
+    "damage",
+    "band",
+    "skin",
+    "deform",
+    "weld",
+}
 MAX_INSTANCES = 100_000
 MAX_DAMAGE = 200_000  # cuts, dents or marks in one damage node
 DENT_LIP = 0.15  # the raised lip around a dent, as a fraction of its depth
 DENT_REACH = 1.6  # a dent (its lip included) reaches this many radii
 LATTICES = ("gyroid", "schwarz_p", "cubic")
 KINDS = SHAPES | BOOLEANS | BLENDS | MODIFIERS
+UNCULLED = ("columns", "stairs", "pipe", "engrave", "groove", "tongue")  # boolean seams the value culling can't skip
 FORMAT = "splatchar.model/0.1"
 
 
@@ -287,8 +303,11 @@ class Recipe:
             ch = n["children"]
             cur = list(self._eval(ch[0], p, ids, track))
             blend, r = n.get("blend", "sharp"), float(n.get("radius", 0.0))
+            steps = int(n.get("steps", 4))
             cull, bound, skip_margin = None, None, None
-            if kind == "subtract" and len(ch) > 2 and len(p) >= 256:
+            if blend in UNCULLED:  # these seams can move the value far from both children: evaluate everywhere
+                skip_margin = np.inf
+            elif kind == "subtract" and len(ch) > 2 and len(p) >= 256:
                 blo, bhi = self._bounds_cached(ch[0])
                 # exact for 0.5% of the part's size below the surface too, so gradients there stay clean
                 cull, bound = self._culler(ch[1:], p, 2.0 * r + 0.005 * float(np.max(bhi - blo)) + 1e-5, kind)
@@ -308,9 +327,9 @@ class Recipe:
                         part = [a[near] for a in cur]
                         d, d2 = part[0], sub[0]
                         if kind == "union":
-                            nd, take = sdf.union(d, d2, blend, r), d2 < d
+                            nd, take = sdf.union(d, d2, blend, r, steps), d2 < d
                         else:
-                            nd, take = sdf.subtract(d, d2, blend, r), -d2 > d
+                            nd, take = sdf.subtract(d, d2, blend, r, steps), -d2 > d
                         res = pick(take, part, sub)
                         res[0] = nd
                         merged = []
@@ -335,11 +354,11 @@ class Recipe:
                         part = [a[live] for a in cur]
                         d, d2 = part[0], nxt[0]
                         if kind == "union":
-                            nd, take = sdf.union(d, d2, blend, r), d2 < d
+                            nd, take = sdf.union(d, d2, blend, r, steps), d2 < d
                         elif kind == "intersect":
-                            nd, take = sdf.intersect(d, d2, blend, r), d2 > d
+                            nd, take = sdf.intersect(d, d2, blend, r, steps), d2 > d
                         else:
-                            nd, take = sdf.subtract(d, d2, blend, r), -d2 > d
+                            nd, take = sdf.subtract(d, d2, blend, r, steps), -d2 > d
                         res = pick(take, part, nxt)
                         res[0] = nd
                         merged = []
@@ -352,11 +371,11 @@ class Recipe:
                 nxt = list(self._eval(c, p, ids, track))
                 d, d2 = cur[0], nxt[0]
                 if kind == "union":
-                    nd, take = sdf.union(d, d2, blend, r), d2 < d
+                    nd, take = sdf.union(d, d2, blend, r, steps), d2 < d
                 elif kind == "intersect":
-                    nd, take = sdf.intersect(d, d2, blend, r), d2 > d
+                    nd, take = sdf.intersect(d, d2, blend, r, steps), d2 > d
                 else:
-                    nd, take = sdf.subtract(d, d2, blend, r), -d2 > d
+                    nd, take = sdf.subtract(d, d2, blend, r, steps), -d2 > d
                 cur = pick(take, cur, nxt)
                 cur[0] = nd
             return tuple(cur)
@@ -373,6 +392,18 @@ class Recipe:
             d = sdf.groove(A[0], B[0], float(n["depth"]), float(n["width"]))
             cur = pick(d > A[0] + 1e-12, A, B)
             cur[0] = d
+            return tuple(cur)
+        if kind == "weld":
+            from . import weld as W
+
+            key = ("weld", nid, json.dumps(n, sort_keys=True))
+            if key not in self._cache:
+                self._cache[key] = W.Seam(n)
+            a_id, b_id = n["children"]
+            cur = list(self._eval(a_id, p, ids, track))
+            cur[0] = W.distance(
+                self._cache[key], p, lambda q: self._eval(a_id, q, ids)[0], lambda q: self._eval(b_id, q, ids)[0]
+            )
             return tuple(cur)
         child = n["child"]
         if kind == "damage":
@@ -391,6 +422,8 @@ class Recipe:
             return tuple(cur)
         if kind == "skin":
             return self._skin(n, child, p, ids, track)
+        if kind == "deform":
+            return self._deform(n, child, p, ids, track)
         if kind in ("shell", "offset", "displace"):
             cur = list(self._eval(child, p, ids, track))
             if kind == "shell":
@@ -430,6 +463,27 @@ class Recipe:
                 best = cur if best is None else pick(cur[0] < best[0], best, cur)
             return tuple(best)
         raise RecipeError(f"unknown kind {kind!r}")
+
+    def _deform(self, n: dict, child: str, p: np.ndarray, ids: dict[str, int], track: bool):
+        """A domain warp (splatchar.model.deform): the child read at the inverse-mapped point, its distance
+        divided by the warp's local stretch so it stays a distance bound."""
+        from . import deform as DF
+
+        cb = self._bounds_cached(child)
+        q, stretch = DF.inverse(n, p, cb)
+        cur = list(self._eval(child, q, ids, track))
+        cur[0] = cur[0] / stretch
+        if n["op"] in ("noise", "image"):
+            cur[0] = DF.displace(n, p, cur[0])
+        if track:  # normals follow the warp: n_world ~ J^T n_child, J = dq/dp by central differences
+            h = 1e-5 * max(1.0, float(np.max(np.abs(p))) if len(p) else 1.0)
+            J = np.empty((len(p), 3, 3))
+            for a in range(3):
+                e = np.zeros(3)
+                e[a] = h
+                J[:, :, a] = (DF.inverse(n, p + e, cb)[0] - DF.inverse(n, p - e, cb)[0]) / (2 * h)
+            cur[3] = np.einsum("nji,njk->nik", J, cur[3])
+        return tuple(cur)
 
     def _damage(self, n: dict, p: np.ndarray, ids: dict[str, int], track: bool):
         """The child with dents pressed in (the points are moved, so the child is read where the surface came
@@ -631,6 +685,14 @@ class Recipe:
         self._cache[ck] = g
         return g
 
+    def _sweep(self, nid: str, n: dict):
+        from .sweep import Sweep
+
+        key = ("sweep", nid, json.dumps(n, sort_keys=True))
+        if key not in self._cache:
+            self._cache[key] = Sweep(n)
+        return self._cache[key]
+
     def _shape(self, nid: str, n: dict, q: np.ndarray) -> np.ndarray:
         k = n["kind"]
         if k == "box":
@@ -652,6 +714,8 @@ class Recipe:
             return self._edge_field(n, q)
         if k == "polyline":
             return sdf.polyline(q, n["points"], float(n["radius"]), bool(n.get("closed", False)))
+        if k == "sweep":
+            return self._sweep(nid, n).distance(q)
         if k == "lattice":
             return sdf.lattice(q, n.get("pattern", "gyroid"), float(n["cell"]), float(n["thickness"]))
         if k == "profile":
@@ -923,6 +987,10 @@ class Recipe:
             return np.max([b[0] for b in bs], 0), np.min([b[1] for b in bs], 0)
         if k in ("subtract", "groove"):
             return self._node_bounds(n["children"][0])
+        if k == "weld":
+            from . import weld as W
+
+            return W.bounds(n)
         if k == "morph":  # outside both parts' boxes both are positive, so the in-between is too
             bs = [self._node_bounds(c) for c in n["children"]]
             a = max(float(n.get("shift", 0.0)), 0.0)
@@ -945,6 +1013,10 @@ class Recipe:
         if k == "band":  # a correction can move the surface out by at most its reach
             a = max(float(n.get("reach", 0.0)), 0.0)
             return lo - a, hi + a
+        if k == "deform":
+            from . import deform as DF
+
+            return DF.bounds(n, lo, hi)
         if k == "damage":
             # cuts only take away; a dent's lip can rise by DENT_LIP of its depth (and a thin wall dented
             # through bulges out the far side by the depth)
@@ -1000,14 +1072,17 @@ def check_node(node_id: str, n: dict, existing: dict) -> None:
         "displace": ["child", "amplitude", "scale"], "halfspace": ["normal"], "edge": ["faces", "radius"],
         "polyline": ["points", "radius"], "lattice": ["cell", "thickness"], "scatter": ["child", "instances"],
         "damage": ["child"], "band": ["child", "band"], "morph": ["children"], "skin": ["child", "skin"],
+        "deform": ["child", "op"], "sweep": ["points"], "weld": ["children", "seam", "leg"],
     }[kind]  # fmt: skip
     missing = [r for r in req if r not in n]
     if missing:
         raise RecipeError(f"{node_id}: {kind} needs {missing}")
     if kind == "profile" and n.get("mode", "extrude") == "extrude" and "depth" not in n:
         raise RecipeError(f"{node_id}: extruded profile needs depth")
-    if kind in BOOLEANS and n.get("blend", "sharp") not in ("sharp", "smooth", "round", "chamfer"):
-        raise RecipeError(f"{node_id}: blend must be sharp, smooth, round or chamfer")
+    if kind in BOOLEANS and n.get("blend", "sharp") not in sdf.BLENDS:
+        raise RecipeError(f"{node_id}: blend must be one of {', '.join(sdf.BLENDS)}")
+    if kind in BOOLEANS and "steps" in n and (not isinstance(n["steps"], int) or not 1 <= n["steps"] <= 64):
+        raise RecipeError(f"{node_id}: steps must be a whole number from 1 to 64")
     if kind == "band" and n.get("owner") and (existing.get(n["owner"]) or {}).get("kind") not in SHAPES:
         raise RecipeError(f"{node_id}: owner must be a shape node")
     if kind == "morph":
@@ -1091,6 +1166,18 @@ def _check_params(node_id: str, n: dict) -> None:
         raise RecipeError(f"{node_id}: axis must be 0 (x), 1 (y) or 2 (z), got {n['axis']!r}")
     if kind in ("array", "radial") and (not isinstance(n["count"], int) or isinstance(n["count"], bool)):
         raise RecipeError(f"{node_id}: count must be a whole number, got {n['count']!r}")
+    if kind == "deform":
+        from . import deform as DF
+
+        DF.check(n)
+    if kind == "sweep":
+        from . import sweep as SW
+
+        SW.check(n)
+    if kind == "weld":
+        from . import weld as W
+
+        W.check(n)
     if kind == "polyline":
         pts = n["points"]
         if not (
@@ -1261,6 +1348,11 @@ def _local_corners(n: dict) -> np.ndarray:
         return np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
     elif k in ("halfspace", "lattice"):  # unbounded: only meaningful under an intersect (or as a cutter)
         h = np.full(3, 1.0e3)
+    elif k == "sweep":
+        from .sweep import Sweep
+
+        lo, hi = Sweep(n).bounds()
+        return np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
     elif k == "polyline":
         v, r = np.asarray(n["points"], np.float64), float(n["radius"])
         lo, hi = v.min(0) - r, v.max(0) + r

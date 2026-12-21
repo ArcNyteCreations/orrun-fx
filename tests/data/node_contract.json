@@ -243,7 +243,8 @@
   "params": {
    "mode": "union",
    "radius": 0.0,
-   "seam": "sharp"
+   "seam": "sharp",
+   "steps": 4
   }
  },
  "field_box@1": {
@@ -354,6 +355,18 @@
    "radius": 0.005
   }
  },
+ "field_curve_deform@1": {
+  "inputs": [
+   "field",
+   "curve"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "axis": "x"
+  }
+ },
  "field_cylinder@1": {
   "inputs": [],
   "outputs": [
@@ -434,6 +447,20 @@
    "cell": 0.002,
    "jets": "[]",
    "material": ""
+  }
+ },
+ "field_filter@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "cell": 0.0,
+   "filter": "fillet",
+   "radius": 0.01,
+   "steps": 8
   }
  },
  "field_groove@1": {
@@ -569,6 +596,23 @@
     0.0
    ],
    "thickness": 0.004
+  }
+ },
+ "field_lattice_deform@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "counts": [
+    3,
+    3,
+    3
+   ],
+   "margin": 0.01,
+   "offsets": ""
   }
  },
  "field_material@1": {
@@ -717,6 +761,7 @@
    "faces": 5000,
    "layout": "auto",
    "resolution": 0,
+   "seams": "",
    "uvs": true
   }
  },
@@ -732,6 +777,18 @@
    "count": 6
   }
  },
+ "field_retopo@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "cage": "",
+   "mirror": "none"
+  }
+ },
  "field_shell@1": {
   "inputs": [
    "field"
@@ -741,6 +798,34 @@
   ],
   "params": {
    "thickness": 0.01
+  }
+ },
+ "field_shrinkwrap@1": {
+  "inputs": [
+   "field",
+   "target"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "offset": 0.0,
+   "thickness": 0.002
+  }
+ },
+ "field_simple_deform@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "angle": 45.0,
+   "axis": "x",
+   "factor": 0.5,
+   "mode": "bend",
+   "toward": "z"
   }
  },
  "field_sphere@1": {
@@ -760,6 +845,58 @@
     0.0,
     0.0
    ]
+  }
+ },
+ "field_spline@1": {
+  "inputs": [],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "caps": "round",
+   "cyclic": false,
+   "height": 0.01,
+   "points": "[{\"co\":[-0.15,0.0,0.0],\"left\":[-0.19999999999999998,0.0,-0.02666666666666667],\"right\":[-0.1,0.0,0.02666666666666667],\"handle\":\"auto\",\"radius\":1.0,\"tilt\":0.0},{\"co\":[0.0,0.0,0.08],\"left\":[-0.056666666666666664,0.0,0.08],\"right\":[0.056666666666666664,0.0,0.08],\"handle\":\"auto\",\"radius\":1.0,\"tilt\":0.0},{\"co\":[0.15,0.0,0.0],\"left\":[0.1,0.0,0.02666666666666667],\"right\":[0.19999999999999998,0.0,-0.02666666666666667],\"handle\":\"auto\",\"radius\":1.0,\"tilt\":0.0}]",
+   "profile": "circle",
+   "radius": 0.01,
+   "resolution": 12,
+   "round": 0.0,
+   "shape": "",
+   "taper": 1.0,
+   "twist": 0.0,
+   "type": "bezier",
+   "width": 0.02
+  }
+ },
+ "field_spot_weld@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "depth": 0.1,
+   "diameter": 0.0,
+   "points": "",
+   "thickness": 0.001
+  }
+ },
+ "field_texture_displace@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "amplitude": 0.002,
+   "axis": "z",
+   "image": "",
+   "octaves": 3,
+   "scale": 0.05,
+   "seed": 0,
+   "source": "noise"
   }
  },
  "field_to_mesh@1": {
@@ -845,6 +982,21 @@
    "view": "mesh"
   }
  },
+ "field_wave@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "amplitude": 0.02,
+   "axis": "x",
+   "phase": 0.0,
+   "toward": "z",
+   "wavelength": 0.2
+  }
+ },
  "field_weld@1": {
   "inputs": [
    "a",
@@ -860,6 +1012,31 @@
    "start": 0.0,
    "temperature_a": 1500.0,
    "temperature_b": 1500.0
+  }
+ },
+ "field_weld_bead@1": {
+  "inputs": [
+   "a",
+   "b"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "convexity": -1.0,
+   "crater": 0.0005,
+   "join": true,
+   "leg": 0.006,
+   "near": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "pitch": 0.0,
+   "process": "mig",
+   "ripple": 0.0,
+   "seed": 0,
+   "spatter": -1
   }
  },
  "fluid_block@1": {
@@ -2242,6 +2419,20 @@
    "count": 100,
    "group": "",
    "seed": 0
+  }
+ },
+ "sculpt_extract@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "mode": "extract",
+   "region": "[]",
+   "spacing": 0.004,
+   "thickness": 0.004
   }
  },
  "sculpt_layer@1": {

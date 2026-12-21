@@ -42,6 +42,9 @@ class Settings:
     # cloth solver per contact group (cloth/groups.py): a pin on an item or this scene-wide setting forces a tier,
     # "auto" picks per group. False in files saved before format 18: the scene-wide setting alone decides, as saved.
     cloth_groups: bool = True
+    # the unified Slang cloth solver (solvers/cloth_unified.py) takes the groups "auto" gives the Fast tier (VBD).
+    # False in files saved before format 20: those groups stay on VBD, as saved.
+    cloth_unified: bool = True
     # repeatable: bit-identical re-runs (for caches, renders and tests); fast: up to several times quicker
     # on the GPU while working. See core/determinism.py.
     repeatable: bool = False
@@ -625,7 +628,7 @@ class Character:
     muscles: dict[str, list[list]] = field(default_factory=dict)  # hand-keyed activation channels (seconds)
     activation: str = "keys"  # "keys" (only the keyed channels) or "motion" (A3 from the motion, keys kept)
     solver: str = "character"
-    # format 20 (docs/plans/rig-foundation.md D9): the animation itself, as store channels in frames at ``fps``:
+    # format 21 (docs/plans/rig-foundation.md D9): the animation itself, as store channels in frames at ``fps``:
     # ``<joint>.rx|ry|rz``, ``root.x|y|z|yaw``, ``muscle:<name>`` (anim/character.py). ``keys`` and ``muscles`` are its
     # view in seconds; setting either side updates the other (handles and easing on channels survive key edits).
     channels: dict[str, Any] = field(default_factory=dict)
@@ -679,7 +682,7 @@ class Character:
         object.__setattr__(self, "muscles", muscles)
 
 
-POSE_BLENDS = ("channels", "limits", "euler", "curves")  # curves (format 20): each channel on its own curve
+POSE_BLENDS = ("channels", "limits", "euler", "curves")  # curves (format 21): each channel on its own curve
 ACTIVATION_SOURCES = ("keys", "motion")
 
 CLOTH_KINDS = ("garments", "straps", "hardware", "animated_boxes", "mesh_colliders", "snaps")
@@ -951,7 +954,7 @@ class Scene:
     # The procedural node graph this scene is cooked from (see core/nodegraph.py), as plain data.
     # When present it is the source of truth: tank, objects and coupling above are its cooked result.
     graph: dict[str, Any] | None = None
-    # The scene's own animation store (format 20, docs/plans/rig-foundation.md): animation layers over any owner's
+    # The scene's own animation store (format 21, docs/plans/rig-foundation.md): animation layers over any owner's
     # channels and channels of owners that keep none themselves, frames at settings.fps. None: nothing (older files).
     # Every owner's channels are read together through orrunfx.scene.anim_store.scene_store.
     anim: dict[str, Any] | None = None
@@ -1071,7 +1074,7 @@ class Scene:
         data = self.to_dict()
         from ..anim import character as AC
 
-        for c in data.get("characters", []):  # format 20: channels (frames) are the animation; keys are their view
+        for c in data.get("characters", []):  # format 21: channels (frames) are the animation; keys are their view
             # (kept in the file only when the channels can't say them all, e.g. a rest key with no joints)
             if c.get("channels") and AC.same_view(c.get("keys"), c.get("muscles"), c["channels"], c.get("fps", 24.0)):
                 c.pop("keys", None)

@@ -532,6 +532,8 @@ MODE_ROW = (
     ("sculpt", "Sculpt", "Sculpt mode: brushes on any field, tissues on a Character Body  (F radius, Shift+F strength, "
                          "Ctrl inverts, Shift smooths)"),
     ("rig", "Rig", "Rig mode: hinges, pistons and gears on the parts; drag to pose, I to key, P for physical"),
+    ("curve", "Curve", "Curve mode: click points of a Field Spline, drag points and handles; E extrude, C close"),
+    ("retopo", "Retopo", "Retopo mode: four clicks on the surface make a quad; R relax, M mirror, U UV layout"),
 )
 
 
@@ -563,6 +565,7 @@ class StageChrome(QObject):
         self.compact = False  # legs as icons (below COMPACT_W)
         self.groups_short = False  # short of height: the folded group buttons as icons, the open group in words
         self.full: set[str] = set()  # drawers in full view (the Graph: the stage is the network, N3)
+        self._wide_need = 0  # arm width with full words, measured while not tight
         self.tight = False  # the toolbar arm drops words for icons (very narrow windows, 200 % zoom)
         self._words: dict[StageButton, tuple[str, str | None]] = {}  # leg button -> (word, icon) for folding
         # -- the main L: toolbar arm and verb leg ----------------------------------------------------
@@ -1237,17 +1240,21 @@ class StageChrome(QObject):
         if not tight:
             self.saved_label.setVisible(True)
 
+    def _arm_need(self) -> int:
+        """Width the arm's buttons really take: a fresh size hint, never less than the layout's minimum (with some
+        system fonts the cached hint runs a few px short of what the buttons are then laid out at)."""
+        self._arm_lay.invalidate()
+        return max(self._arm_lay.sizeHint().width(), self._arm_lay.minimumSize().width())
+
     def _squeeze(self, avail: int) -> None:
         """Still too wide when tight (wide system fonts, 200% zoom): the scene name gives up width first, then the
         saved word goes, so every button on the arm stays whole."""
         self.scene_label.setMaximumWidth(140)
         self.saved_label.setVisible(True)
-        self._arm_lay.invalidate()
-        over = self._arm_lay.sizeHint().width() - avail
+        over = self._arm_need() - avail
         if over > 0:
             self.scene_label.setMaximumWidth(max(48, 140 - over))
-            self._arm_lay.invalidate()
-            over = self._arm_lay.sizeHint().width() - avail
+            over = self._arm_need() - avail
         if over > 0:
             self.saved_label.setVisible(False)
             self._arm_lay.invalidate()
@@ -1530,13 +1537,16 @@ class StageChrome(QObject):
         """Shape the main L; returns the bottom of its leg (in host coordinates)."""
         arm_h, leg_w, cut = _n("l.arm"), self.leg_width(), _n("chamfer.l")
         room = W - 2 * MARGIN
-        if self.tight != (leg_w + PAD + self._arm_lay.sizeHint().width() + cut > room):
-            self._tighten(not self.tight)
-        if self.tight and leg_w + PAD + self._arm_lay.sizeHint().width() + cut <= room - 200:
-            self._tighten(False)  # room came back
+        slack = 16  # size hints run a few px short with some system fonts (Windows CI: Graph 2 px past the arm)
+        if self.tight and leg_w + PAD + self._wide_need + cut + slack <= room:
+            self._tighten(False)  # room came back for the full words (judged on their width, not the icons')
+        if not self.tight:
+            self._wide_need = self._arm_need()  # what the full words take; tight ends only once that fits again
+            if leg_w + PAD + self._wide_need + cut + slack > room:
+                self._tighten(True)
         if self.tight:
             self._squeeze(room - leg_w - PAD - cut)
-        arm_w = min(self._arm_lay.sizeHint().width(), room - leg_w - PAD - cut)
+        arm_w = min(self._arm_need(), room - leg_w - PAD - cut)
         lw = leg_w + PAD + arm_w + cut
         leg = self._leg_lay.sizeHint()
         lh = arm_h + PAD + leg.height() + cut + PAD

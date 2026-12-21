@@ -228,3 +228,54 @@ def _body_layer(who, body, spec, p, opacity):
     grids = {k: g for k, g in state.grids().items() if not g.empty()}
     reach = max((g.extent() for g in grids.values()), default=0.0)
     return BodyLayer(who, tissue, grids, frames, opacity, str(p["driver"]), LY.support(spec, cell, reach))
+
+
+EXTRACT_MODES = ("extract", "slice_out", "slice_rest")
+
+
+@node("sculpt_extract", "Sculpt Extract", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
+      params={"mode": ParamSpec("Mode", choices=EXTRACT_MODES,
+                                help="extract: a shell over the region, Thickness thick, outward; slice_out: the part "
+                                     "of the field inside the region; slice_rest: the field with the region cut away"),
+              "region": ParamSpec("Region", text=True, max_len=4_000_000,
+                                  help="The masked or face set area as [[x, y, z], ...] surface points (Sculpt mode "
+                                       "fills it in from the mask or a face set)"),
+              "spacing": ParamSpec("Spacing", "m", 1e-5, 1.0, 0.0005, 0.02, 0.0001, 5,
+                                   help="Distance between region points; the region reaches 1.5 spacings around each"),
+              "thickness": ParamSpec("Thickness", "m", 1e-5, 1.0, 0.0005, 0.05, 0.0001, 5,
+                                     help="Extract: how thick the new shell is")},
+      defaults={"mode": "extract", "region": "[]", "spacing": 0.004, "thickness": 0.004},
+      summary="{mode} of a masked region")  # fmt: skip
+def _sculpt_extract(ctx, inputs, p):
+    """A new part from a masked area or face set (Sculpt mode's Extract and Slice): a shell over the area, the area
+    on its own, or the field with the area cut away. The region is a union of balls round the area's surface
+    points, so its rim is as smooth as the spacing."""
+    f = _need(ctx, inputs)
+    who = ctx.node_id
+    try:
+        pts = np.asarray(json.loads(p["region"] or "[]"), np.float64).reshape(-1, 3)
+    except (json.JSONDecodeError, ValueError):
+        raise GraphError(f"node {who!r}: Region is not a list of [x, y, z] points") from None
+    if not len(pts) or not np.isfinite(pts).all():
+        raise GraphError(f"node {who!r}: the region is empty (mask an area first)")
+    if len(pts) > 100_000:
+        raise GraphError(f"node {who!r}: the region holds at most 100000 points; use a larger spacing")
+    rad = 1.5 * float(p["spacing"])
+    ball, region = f"{who}:ball", f"{who}:region"
+    parts = {ball: {"kind": "sphere", "radius": 1.0},
+             region: {"kind": "scatter", "child": ball,
+                      "instances": [[float(x), float(y), float(z), rad, 0.0, 0.0, 0.0] for x, y, z in pts]}}
+    mode = p["mode"]
+    if mode == "extract":
+        t = float(p["thickness"])
+        parts[f"{who}:out"] = {"kind": "offset", "child": f.root, "amount": t}
+        parts[f"{who}:shell"] = {"kind": "subtract", "children": [f"{who}:out", f.root]}
+        root = {"kind": "intersect", "children": [f"{who}:shell", region]}
+    elif mode == "slice_out":
+        root = {"kind": "intersect", "children": [f.root, region]}
+    else:
+        root = {"kind": "subtract", "children": [f.root, region]}
+    try:
+        return {"field": FieldModel.build(who, root, [f], parts)}
+    except FieldError as e:
+        raise GraphError(f"node {who!r}: {e}") from None

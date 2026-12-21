@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 20
+FORMAT_VERSION = 21
 
 
 class FormatError(ValueError):
@@ -189,7 +189,18 @@ def _v18_to_v19(d: dict) -> dict:
 
 
 def _v19_to_v20(d: dict) -> dict:
-    """Format 20 (docs/plans/rig-foundation.md D9): a character's animation is ``channels`` in frames at ``fps`` (the
+    """Format 20: the unified cloth solver (``settings.cloth_unified``) takes the groups "auto" gave the Fast (VBD)
+    solver. Older files keep VBD for them, so their shots replay as they were."""
+    st = d.get("settings")
+    if isinstance(st, dict):
+        st.setdefault("cloth_unified", False)
+    elif st is None:
+        d["settings"] = {"cloth_unified": False}
+    return d
+
+
+def _v20_to_v21(d: dict) -> dict:
+    """Format 21 (docs/plans/rig-foundation.md D9): a character's animation is ``channels`` in frames at ``fps`` (the
     scene's): each joint a pose key names gets keys on ``<joint>.rx|ry|rz`` at ``time * fps`` (interpolation "ease",
     the old smoothstep in-between), a key's root on ``root.x|y|z|yaw`` ("linear"), each muscle key on
     ``muscle:<name>`` (its interpolation kept). Nothing else changes: the blend mode is kept, so a shot plays exactly
@@ -249,7 +260,8 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     16: ("object settings at their defaults (none stored in older files)", _v16_to_v17),
     17: ("cloth solver per contact group off for older files (the scene-wide setting stays)", _v17_to_v18),
     18: ("lighting: older files keep the viewport studio (nothing stored)", _v18_to_v19),
-    19: ("character keys become frame channels (same playback)", _v19_to_v20),
+    19: ("unified cloth solver off for older files (their Fast groups stay on VBD)", _v19_to_v20),
+    20: ("character keys become frame channels (same playback)", _v20_to_v21),
 }
 
 

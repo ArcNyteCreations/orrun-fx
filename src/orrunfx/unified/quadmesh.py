@@ -1907,14 +1907,16 @@ def _pieces(faces: np.ndarray, adj: np.ndarray, lab: np.ndarray) -> list:
     return [faces[comp == c] for c in np.unique(comp)]
 
 
-def unwrap(qm: QuadMesh, max_charts: int = 4096, pad: float = 0.004, crease_angle: float = CREASE_ANGLE) -> None:
+def unwrap(qm: QuadMesh, max_charts: int = 4096, pad: float = 0.004, crease_angle: float = CREASE_ANGLE,
+           extra_seams: set | None = None) -> None:
     """UVs per face corner (``qm.uv``) and the chart per face (``qm.chart``). Seams on the sharp edges and the
     boundaries between shapes; a chart that is not a disc, holds a seam that ends inside it, or stretches more than
     ``UV_STRETCH`` over more than 2% of its area is split (by facing, then in halves) and flattened again (least-squares conformal, then
     as-rigid-as-possible). Edges where the faces fold more than ``crease_angle`` are seams too (where a coarse
-    mesh cuts across a crease instead of following it). Charts are packed into the unit square at one texel density."""
+    mesh cuts across a crease instead of following it). Charts are packed into the unit square at one texel density.
+    ``extra_seams``: more seam edges (``_ekey`` pairs), the user's seams marked on the field (unified.uv)."""
     V, F = qm.V, qm.F
-    seam = {_ekey(int(a), int(b)) for a, b in qm.sharp}
+    seam = {_ekey(int(a), int(b)) for a, b in qm.sharp} | set(extra_seams or ())
     normals = np.stack([_face_normal(V, f[f >= 0]) for f in F]) if len(F) else np.zeros((0, 3))
     cos_c = np.cos(np.radians(crease_angle))
     _, ef = _face_adjacency(F, set())

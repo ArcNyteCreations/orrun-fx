@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Character pose keys <-> animation channels (plan D9).
 
-From scene format 20 a character's animation lives in its ``channels`` (store channels in frames, without the
+From scene format 21 a character's animation lives in its ``channels`` (store channels in frames, without the
 owner prefix): ``<joint>.rx|ry|rz`` (XYZ Euler degrees), ``root.x|y|z|yaw`` and ``muscle:<name>`` (activation).
 ``Character.keys`` (whole-pose :class:`PoseKey` in seconds) and ``Character.muscles`` (seconds) stay as the view the
 ``char_rig_*`` commands, the solver and the UI read and write; the two are kept in step both ways:

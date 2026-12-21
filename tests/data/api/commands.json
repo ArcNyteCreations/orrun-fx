@@ -1215,6 +1215,33 @@
    "tail": "optional",
    "thickness": "optional"
   },
+  "curve_edit": {
+   "at": "optional",
+   "co": "optional",
+   "end": "optional",
+   "handle": "optional",
+   "indices": "optional",
+   "kind": "optional",
+   "left": "optional",
+   "node": "required",
+   "offset": "optional",
+   "op": "required",
+   "radius": "optional",
+   "right": "optional",
+   "samples": "optional",
+   "target": "optional",
+   "tilt": "optional",
+   "tolerance": "optional"
+  },
+  "curve_new": {
+   "name": "optional",
+   "points": "optional",
+   "profile": "optional",
+   "radius": "optional"
+  },
+  "curve_points": {
+   "node": "required"
+  },
   "delete_keyframe": {
    "component": "optional",
    "frame": "required",
@@ -1490,6 +1517,7 @@
    "frame": "optional",
    "node": "required",
    "path": "required",
+   "seams": "optional",
    "size": "optional"
   },
   "field_features": {
@@ -1516,6 +1544,11 @@
    "node": "optional",
    "seconds": "optional",
    "write": "optional"
+  },
+  "field_health": {
+   "cell": "optional",
+   "frame": "optional",
+   "node": "required"
   },
   "field_heat_from_sim": {
    "every": "optional",
@@ -2070,6 +2103,28 @@
    "seed": "optional"
   },
   "reset": {},
+  "retopo_edit": {
+   "axis": "optional",
+   "co": "optional",
+   "distance": "optional",
+   "edge": "optional",
+   "faces": "optional",
+   "index": "optional",
+   "iters": "optional",
+   "node": "required",
+   "op": "required",
+   "points": "optional",
+   "snap": "optional"
+  },
+  "retopo_export": {
+   "node": "required",
+   "path": "required"
+  },
+  "retopo_new": {
+   "name": "optional",
+   "show": "optional",
+   "source": "required"
+  },
   "rig_add": {
    "node": "required"
   },
@@ -2282,6 +2337,13 @@
   "sculpt_body": {
    "node": "required"
   },
+  "sculpt_extract": {
+   "depth": "optional",
+   "face_set": "optional",
+   "mode": "optional",
+   "node": "required",
+   "thickness": "optional"
+  },
   "sculpt_layer_add": {
    "name": "optional",
    "node": "required",
@@ -2294,6 +2356,16 @@
   "sculpt_layers": {
    "node": "required"
   },
+  "sculpt_marks": {
+   "limit": "optional",
+   "node": "required"
+  },
+  "sculpt_op": {
+   "layer": "optional",
+   "new_layer": "optional",
+   "node": "required",
+   "op": "required"
+  },
   "sculpt_stroke": {
    "driver": "optional",
    "layer": "optional",
@@ -2301,6 +2373,14 @@
    "node": "required",
    "stroke": "required",
    "tissue": "optional"
+  },
+  "sculpt_trim": {
+   "depth": "optional",
+   "matrix": "required",
+   "mode": "optional",
+   "node": "required",
+   "points": "required",
+   "shape": "required"
   },
   "search_api": {
    "detail": "optional",
@@ -2586,6 +2666,17 @@
   "upgrade_node": {
    "node": "required"
   },
+  "uv_report": {
+   "node": "required",
+   "res": "optional"
+  },
+  "uv_seam_add": {
+   "node": "required",
+   "points": "required"
+  },
+  "uv_seams_clear": {
+   "node": "required"
+  },
   "voice_a2f_importer": {},
   "voice_clean": {
    "deess": "optional",
@@ -2614,6 +2705,12 @@
   },
   "voice_profiles": {
    "folder": "required"
+  },
+  "weld_heat_tint": {
+   "node": "required",
+   "opacity": "optional",
+   "seam": "required",
+   "width": "optional"
   }
  }
 }

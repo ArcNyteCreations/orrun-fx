@@ -150,8 +150,12 @@ class Scheduler:
             for s in self.stepped:
                 n = self.solver_steps(s, sync_dt)
                 dt = sync_dt / n
-                for _ in range(n):
-                    s.step(dt)
+                many = getattr(s, "step_many", None)
+                if many is not None:  # one submit for all its substeps (the unified solid solver)
+                    many(dt, n)
+                else:
+                    for _ in range(n):
+                        s.step(dt)
             self.coupler.pull_forces()
             self.time += sync_dt
         # time-driven solvers end the frame at its end time too, so their results (a character's skin)

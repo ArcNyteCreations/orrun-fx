@@ -27,11 +27,43 @@ driver joint and bend. On a body the joints show as handles.
 
 ## Brushes
 
-Draw, Inflate, Clay, Clay Strips, Layer, Flatten, Smooth, Pinch, Crease, Grab, Snake Hook, Elastic Grab, Mask,
-Cloth, Boolean and Thickness (`sculpt/brushes.py`). Falloffs: smooth, sphere, root, sharp, linear, constant and a
-curve. Stamps: noise, pores, scales, ridges. Grab and Elastic Grab move the area under the press by the whole
-drag; Snake Hook follows the mouse. Mirror copies a stroke across the X, Y or Z plane through the model's centre
-(through the world origin on a body). A copy that lands on nothing (one arm, no other side) is skipped.
+32 brushes in four groups (`sculpt/brushes.py` GROUPS; the box shows one group's grid under its tab):
+
+- **Add**: Draw, Draw Sharp, Clay, Clay Strips, Clay Thumb, Layer, Inflate, Blob, Crease.
+- **Shape**: Smooth, Relax, Flatten, Fill (only raises), Scrape (only lowers), Multiplane Scrape, Pinch, Edge,
+  Fillet (rounds inside corners only).
+- **Move**: Grab, Elastic Grab, Snake Hook, Thumb, Nudge, Rotate, Twist, Pose, Cloth.
+- **Other**: Boolean, Thickness, Randomize, Erase (takes the layer's correction back to 0), Mask.
+
+Falloffs: smooth, sphere, root, sharp, linear, constant and a curve. Stamps: noise, pores, scales, ridges. Grab and
+Elastic Grab move the area under the press by the whole drag; Snake Hook follows the mouse. Mirror copies a stroke
+across the X, Y or Z plane through the model's centre (through the world origin on a body). A copy that lands on
+nothing (one arm, no other side) is skipped.
+
+**Stroke**: Stabilize (a lazy rope, in brush radii), Jitter (dabs moved across the stroke by up to that many radii)
+and Tiles (tiling symmetry: copies of every stroke side by side along X). Every compiled brush has a numpy twin in
+`tests/sculpt/reference_brushes.py`; `tests/sculpt/test_brushes_new.py` holds them within one 8-bit step.
+
+## Masks, face sets and gestures
+
+Ops are plain data kept in the Sculpt Layer's stroke list (`{"op": ...}`, `sculpt/ops.py`), so they replay, undo
+and save like strokes:
+
+- `mask_filter`: grow, shrink, smooth, sharpen, contrast, invert, clear (by cells).
+- `mask_from`: cavity, slope (faces turned toward a direction, e.g. the view) or a face set.
+- `expand`: mask or a face set grown from a seed point by surface distance.
+- `gesture`: box, lasso, line or polyline in the view's NDC with its world-to-clip matrix; target mask, unmask,
+  a face set, or hide.
+- `hide` / `show`: face sets.
+
+In the app: the **Mask** menu (filters, Mask from Cavity, Mask Faces Toward the View, Show All), the **Gesture** menu
+(Box Mask, Lasso Mask, Box Hide, Box Trim, Lasso Trim, Line Project; drag on the view) and **Extract** (Extract a
+Shell, Slice Out, Slice).
+
+**Trim** (`sculpt_trim`) turns a box, lasso or line gesture into a Field Outline (or Field Half Space for Line
+Project) and a Field Boolean after the layer: cut, add or intersect; the next stroke starts a new layer above it, so
+the trim keeps its place in the history. **Extract** (`sculpt_extract`) makes a new part from the masked area (or a
+face set): a shell of a thickness, slice out (the part cut out, also a new part) or slice (cut away).
 
 ## Layers and tissues
 
@@ -92,7 +124,7 @@ level 0) that changed since the last preview (`Engine._sculpt_dirty`, `sculpt_ch
 ## For agents
 
 Group `sculpt` (docs/AGENTS.md): `sculpt_stroke`, `sculpt_layers`, `sculpt_layer_add`, `sculpt_layer_set`,
-`sculpt_body`. A stroke's dabs are world points on the surface as the body is now; the command maps them to rest.
+`sculpt_body`, `sculpt_op`, `sculpt_marks`, `sculpt_trim`, `sculpt_extract`. A stroke's dabs are world points on the surface as the body is now; the command maps them to rest.
 
 ## Speed
 
@@ -108,7 +140,9 @@ the Rust brick core next (thread "Modeling: Sculpt on Rust bricks").
 lists, undo, saves and the live preview without replays) and
 `tests/app/test_sculpt_mode.py`, which runs `tests/app/sculpt_bench.py` in the app: Muscle strokes on the
 biceps, the elbow flexed, a 120° corrective, the upper arm made 30 % longer, undo back to the start. With
-`ORRUNFX_SCULPT_SHOTS=<dir>` the bench saves a picture after each step.
+`ORRUNFX_SCULPT_SHOTS=<dir>` the bench saves a picture after each step. `tests/sculpt/test_masks_sets.py` covers
+the ops, trims and extracts; `tests/app/test_modeling_modes.py` (bench `modeling_bench.py`) drives the brush tabs,
+a Box Mask, Grow Mask and a Lasso Trim in the app.
 
 ## Decisions
 

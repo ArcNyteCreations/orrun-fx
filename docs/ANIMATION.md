@@ -23,7 +23,7 @@ A number parameter is one channel (`density`); a vector parameter has one channe
 
 Before the first key and after the last, the value holds. Whole-number parameters round.
 
-### Keys with handles and easing (format 20)
+### Keys with handles and easing (format 21)
 
 A key can also be a dict: `{"f": frame, "v": value, "i": interpolation, "hl": [dx, dy], "hr": [dx, dy],
 "ht": handle type, "e": easing mode}`. Lists stay lists when a key has no extras, so old files save byte-identical,
