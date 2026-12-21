@@ -128,12 +128,11 @@ PLAY_MIN_MS = 4  # "as fast as possible" playback: a 0 ms timer fired ~67k times
 
 
 def make_viewport():
-    """The Vulkan viewport (Slang; a GPU, or Mesa's lavapipe in software), else the OpenGL one, else the dots view.
+    """The Vulkan viewport (Slang; a GPU, or Mesa's lavapipe in software), else the dots view.
 
-    ORRUNFX_VIEWPORT=vulkan|gl|software picks one (falling back down the same list when it can't start).
+    ORRUNFX_VIEWPORT=vulkan|software picks one (falling back down the same list when it can't start).
     """
     import os
-    import sys
 
     want = os.environ.get("ORRUNFX_VIEWPORT", "").lower()
     if want in ("", "vulkan", "vk"):
@@ -149,18 +148,6 @@ def make_viewport():
                 return vp
         except Exception:  # noqa: BLE001 - no SlangPy or no Vulkan device: the next viewport down
             pass
-    if want != "software":
-        try:
-            from .gl_viewport import GLViewport, gl_available
-
-            if gl_available():
-                return GLViewport()
-        except Exception:
-            pass
-        if sys.platform == "win32":  # the driver passed the OpenGL probe once but fails now: probe at next start
-            from .soft_gl import forget
-
-            forget()
     return Viewport()
 
 
@@ -6469,7 +6456,7 @@ class MainWindow(QMainWindow):
         full one with ``fine``). Safe on the geometry thread (no widget is touched)."""
         if not node:
             return None, None, False
-        from .gl_field import live_field
+        from .field_store import live_field
 
         try:
             f = engine.field(node, frame=frame, graph=graph)
@@ -6483,7 +6470,7 @@ class MainWindow(QMainWindow):
                 from ..fields.shapes import view
 
                 f = view(f, hidden, solo)
-            from .gl_field import shown_live
+            from .field_store import shown_live
 
             return (shown_live(f, node) if not fine else None) or live_field(node, f, fine), None, True
         except Exception as e:  # noqa: BLE001 - shown as an error; a field is never meshed for the view
@@ -6494,7 +6481,7 @@ class MainWindow(QMainWindow):
         it in if the view still shows that field."""
         if live is None or live.fine or self.brick_jobs is None:
             return
-        from .gl_field import live_field
+        from .field_store import live_field
 
         def apply(fine):
             cur = self.viewport.overlay_field

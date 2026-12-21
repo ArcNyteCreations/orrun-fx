@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The field view on Vulkan: a field node traced from its brick store in every view mode, drawn over the store's
-// box like a mesh, writing its true depth (the GL field pass, gl_field.py, ported to Slang; same packed data:
-// gl_field.pack). Solid (and Heatmap, Color, Debug), Wire (brick-grid lines, creases, outlines on every layer),
+// box like a mesh, writing its true depth (the GL field pass, field_store.py, ported to Slang; same packed data:
+// field_store.pack). Solid (and Heatmap, Color, Debug), Wire (brick-grid lines, creases, outlines on every layer),
 // X-ray (every layer, see through). Lit and Rendered trace the store with the path tracer instead.
 
 import raster;

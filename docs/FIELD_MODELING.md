@@ -456,7 +456,7 @@ full QuadriFlow-style min-cost flow only if those stall. Hot spots: knob cap cen
 hull bores and flat sides, hatch panel-line crossing.
 
 **F4 (built so far, in Solid shading):**
-- **Field view** (`app/gl_field.py`; was the live recipe trace, replaced Dec 14 so no field is ever meshed for
+- **Field view** (`app/field_store.py`; was the live recipe trace, replaced Dec 14 so no field is ever meshed for
   the view). The displayed field node, and every template-flagged one, is baked into a U1 brick store (a quick
   bake of 96 cells across without edge planes at once and on every handle-drag frame, then the full bake of 256
   cells with sharp-edge planes on its own thread) and the store is packed into three textures: every brick of

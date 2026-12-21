@@ -223,7 +223,7 @@ class ViewportControls:
         self.shader_check = False  # a rack of library-material spheres in front of the scene (shader_check.py)
         # display and template flags: what the displayed node and template nodes look like (geo_overlay)
         self.overlay_display = None  # OverlayMesh | None
-        # the displayed field node as its brick store (gl_field.LiveField): traced on the GPU in every view mode,
+        # the displayed field node as its brick store (field_store.LiveField): traced on the GPU in every view mode,
         # picked on the CPU from the same bricks. Fields are never meshed for the view (the mesher is for export)
         self.overlay_field = None
         self.overlay_templates: list = []
@@ -904,7 +904,7 @@ class ViewportControls:
             self.update()
             return
         if self.tool == "field":  # a field modeling tool: start on the traced field's surface
-            from .gl_field import pick as pick_field
+            from .field_store import pick as pick_field
 
             live = self.overlay_field
             if live is None:
@@ -935,7 +935,7 @@ class ViewportControls:
                 near = next((ray_obb(o, d, c, R, h) for n, c, R, h in object_boxes(self.scene, self.snapshot,
                                                                                     self.hidden) if n == name), None)
             if self.overlay_field is not None:  # the field's bricks, as drawn
-                from .gl_field import pick as pick_field
+                from .field_store import pick as pick_field
 
                 node = pick_field(self.overlay_field, o, d, near)[0]
             else:
@@ -1158,7 +1158,7 @@ class ViewportControls:
         for live in [*self.overlay_template_fields, self.overlay_field]:  # fields: their bricks, as drawn
             if live is None:
                 continue
-            from .gl_field import ray_hit
+            from .field_store import ray_hit
 
             dn = np.asarray(d, float) / np.linalg.norm(d)
             t = ray_hit(live, o, dn)

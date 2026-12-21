@@ -276,7 +276,7 @@ at least 0.12 apart from both in OKLab; Color's fluid is periwinkle `vp.color.fl
 
 | Mode | For | How |
 | --- | --- | --- |
-| **Lit** (default) | judging a shot | `app/gl_film.py`: HDR float targets, AgX view transform (Troy Sobotka's, fitted by Benjamin Wrensch) with FXAA, vignette and dither; a 2048² directional shadow map with rotated Poisson PCF; a sky gradient with a softbox that the floor melts into; screen-space fluid (van der Laan, Green and Sainz, I3D 2009): sphere depths, three bilateral passes, normals, refraction with Beer-Lambert absorption, Fresnel sky reflection, key-light specular; glass walls with Fresnel |
+| **Lit** (default) | judging a shot | `app/vk/film.py` (was `gl_film.py`): HDR float targets, AgX view transform (Troy Sobotka's, fitted by Benjamin Wrensch) with FXAA, vignette and dither; a 2048² directional shadow map with rotated Poisson PCF; a sky gradient with a softbox that the floor melts into; screen-space fluid (van der Laan, Green and Sainz, I3D 2009): sphere depths, three bilateral passes, normals, refraction with Beer-Lambert absorption, Fresnel sky reflection, key-light specular; glass walls with Fresnel |
 | **Solid** | working fast | the forward renderer: a fixed studio light, fluid as particles in one colour |
 | **Debug** | checking the solver | fluid particles coloured by speed, as before |
 | **Wire** | dense scenes, topology | `app/view_modes.py`: edges only over the empty studio: mesh edges as lines, particles and splats as points, colliders as their twelve edges |
@@ -288,7 +288,7 @@ at least 0.12 apart from both in OKLab; Color's fluid is periwinkle `vp.color.fl
 Lit needs float render targets; where a GPU lacks them the viewport says so in the log and uses Solid. Lights, sky,
 floor, exposure and material roughness come from the shared look (`orrunfx.look`, see [LOOK.md](LOOK.md)), the same
 data the Cycles export (`orrunfx-blender --look studio`) and Orrun Render read; only water colour and the shadow
-map size stay in `gl_film.LOOK`.
+map size stay in the Vulkan view's `film_look`.
 
 ![Lit viewport](screenshots/app-lit-layout.png)
 

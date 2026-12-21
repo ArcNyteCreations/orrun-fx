@@ -1,5 +1,7 @@
 # Plan: data-fitted humans (stop tuning looks by eye)
 
+> **SUPERSEDED 2026-12-20.** The grown-body direction (tissue/fat layers, MHR identity, grown skeleton/skin) stopped; the body direction is now: import a base mesh and wrap our rig, MHR kept only for skeleton and weights (see docs/plans/repo-cleanup.md). Kept as history; do not build on it.
+
 Thread "Characters: plan data-fitted look pipeline" (2026-12-18). Plan only; no code in this phase.
 Asked by the owner after the coordinator's estimate: grown hand ~50-60% likely to reach the photoreal bar on
 the current process, full human ~25-35%. Owner: "yes, especially if it would speed up development".
