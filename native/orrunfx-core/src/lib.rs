@@ -27,8 +27,10 @@ mod gen;
 mod lodsel;
 mod mesh;
 mod meshq;
+mod quadfield;
 mod sculpt;
 mod sdf;
+mod solidmesh;
 mod splatlod;
 mod splats;
 mod tiles;
@@ -451,6 +453,9 @@ fn orrunfx_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(sculpt::sculpt_correction, m)?)?;
     m.add_function(wrap_pyfunction!(sculpt::sculpt_correction_stats, m)?)?;
     m.add_function(wrap_pyfunction!(sculpt::sculpt_changed, m)?)?;
+    m.add_function(wrap_pyfunction!(solidmesh::winding_inside, m)?)?;
+    m.add_function(wrap_pyfunction!(solidmesh::voxel_fill, m)?)?;
+    m.add_function(wrap_pyfunction!(quadfield::quad_positions, m)?)?;
     m.add_class::<cache::CacheWriter>()?;
     m.add_class::<cache::CacheReader>()?;
     Ok(())

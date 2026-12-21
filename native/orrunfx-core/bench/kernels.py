@@ -88,6 +88,7 @@ def _cases(scale: float):
                                                                              1.0, 200_000, use_native=u),
         "mesh_levels (2M triangles)": lambda u: native.mesh_levels(*mesh, use_native=u),
         **_brick_cases(scale),
+        **_solid_cases(scale),
     }
 
 
@@ -193,6 +194,48 @@ def _brick_cases(scale: float) -> dict:
         "bc7_decode (1M texels)": lambda u: BC.bc7_decode(bc7_data(), use_native=u),
         "bc4_decode (1M texels)": lambda u: BC.bc4_decode(bc4_data(), use_native=u),
         "brick_rows (1M finds, hard object, 256 cells)": lambda u: hard()[3].levels[0].find(finds(), use_native=u),
+    }
+
+
+def _solid_cases(scale: float) -> dict:
+    """Closed-mesh fills and retopology's sweeps, on a lumpy ball of 40k triangles (scaled)."""
+    from orrunfx.audio.modal import tetmesh
+    from orrunfx.destruction import fracture
+    from orrunfx.unified import quadmesh as QM
+
+    g = np.random.default_rng(0)
+    n = max(int(100 * scale**0.5), 4)
+    m = 2 * n
+    th, ph = np.meshgrid(np.linspace(0, np.pi, n + 1)[1:-1], np.arange(m) * np.pi / n, indexing="ij")
+    r = 1.0 + 0.2 * np.sin(3 * ph) * np.sin(th)
+    v = np.stack([r * np.sin(th) * np.cos(ph), r * np.sin(th) * np.sin(ph), r * np.cos(th)], -1).reshape(-1, 3)
+    a = (np.arange(n - 2)[:, None] * m + np.arange(m)).ravel()
+    b = (np.arange(n - 2)[:, None] * m + (np.arange(m) + 1) % m).ravel()
+    j, k, last = np.arange(m), (np.arange(m) + 1) % m, len(v)
+    f = np.concatenate([np.stack([a, a + m, b], 1), np.stack([b, a + m, b + m], 1),
+                        np.stack([np.full(m, last), j, k], 1), np.stack([np.full(m, last + 1), last - m + k, last - m + j], 1)])
+    v = np.concatenate([v, [[0, 0, 1.0], [0, 0, -1.0]]])
+    pts = g.uniform(-1.3, 1.3, (max(int(500 * scale), 4), 3))
+    grid = np.full(3, max(int(40 * scale ** (1 / 3)), 2))
+    lo = v.min(0)
+    h = (v.max(0) - lo) / grid
+    # a level for the sweeps: the ball's vertices and edges as they are, no creases
+    E = np.unique(np.sort(np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), 1), axis=0)
+    N, off = v / np.linalg.norm(v, axis=1, keepdims=True), np.zeros(len(v), bool)
+    lv = QM.Level(v, N, np.ones(len(v)), E, np.ones(len(E)), off, off, np.zeros_like(v), np.arange(len(v)), 0.03)
+    graph = QM._Graph(lv)
+    Q = QM._unit(QM._tangent(g.normal(size=v.shape), N))
+    S = np.full(len(v), 0.05)
+
+    def sweeps(u):
+        O = v.copy()
+        QM._pos_sweeps(lv, graph, Q, O, S, 10, use_native=u)
+        return O
+
+    return {
+        "winding_inside (500 points, 40k triangles)": lambda u: fracture.winding_inside(pts, v, f, use_native=u),
+        "voxel_fill (40^3 cells, 40k triangles)": lambda u: tetmesh.inside_cells(v, f, lo, h, grid, use_native=u),
+        "quad_positions (20k vertices, 10 sweeps)": sweeps,
     }
 
 

@@ -40,6 +40,7 @@ import numpy as np
 
 import warp as wp
 
+from ...core.tri_edges import paired_sides
 from .materials import AcousticMaterial
 from .model import SAMPLE_RATE, ModalModel
 from .shell import ShellMesh
@@ -69,20 +70,8 @@ class CrumpleSettings:
 
 def interior_edges(faces: np.ndarray):
     """Edges shared by two triangles: (e, 2) end vertices, (e, 2) the two opposite vertices."""
-    faces = np.asarray(faces, dtype=np.int64)
-    seen: dict[tuple[int, int], tuple[int, int, int]] = {}
-    ends, opposite = [], []
-    for tri in faces:
-        for k in range(3):
-            i, j, o = int(tri[k]), int(tri[(k + 1) % 3]), int(tri[(k + 2) % 3])
-            key = (min(i, j), max(i, j))
-            if key in seen:
-                pi, pj, po = seen.pop(key)
-                ends.append((pi, pj))
-                opposite.append((po, o))
-            else:
-                seen[key] = (i, j, o)
-    return np.array(ends, dtype=np.int64).reshape(-1, 2), np.array(opposite, dtype=np.int64).reshape(-1, 2)
+    one, two = paired_sides(faces)
+    return one[:, :2].copy(), np.stack([one[:, 2], two[:, 2]], 1)
 
 
 def fold_angles(vertices: np.ndarray, ends: np.ndarray, opposite: np.ndarray) -> np.ndarray:
