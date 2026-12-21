@@ -75,7 +75,26 @@ def test_g7_presets_write_what_each_app_wants(painted, tmp_path):
     gb, gu = green(tmp_path / "bl" / "crate_paint_Normal.png"), green(tmp_path / "ue1" / "T_crate_paint_N.png")
     m = gb != 0
     assert np.abs((gb + gu)[m] - 255).max() <= 1
-    assert any(n.startswith("crate_paint_Height") for n in b["maps"])
+    # the height map: 16 bits, its range in the scales file, a soft stroke's slope kept (not two flat values)
+    from orrunfx.unified.texture_export import read_png16
+
+    lo, hi = json.loads((tmp_path / "bl" / "crate_paint.scales.json").read_text())["height_mm"]
+    h = lo + read_png16(tmp_path / "bl" / "crate_paint_Height.png") / 65535 * (hi - lo)
+    assert abs(hi - 0.5) < 0.01 and abs(lo) < 0.01 and len(np.unique(h.round(3))) > 20
+    # the other presets write their own maps and meshes
+    un = e.paint_export("crate", str(tmp_path / "un"), preset="unity", size=256, faces=600)
+    assert {"crate_paint_Albedo.png", "crate_paint_MetallicSmoothness.png", "crate_paint_Normal.png"} <= set(un["maps"])
+    q = QImage(str(tmp_path / "un" / "crate_paint_MetallicSmoothness.png")).convertToFormat(
+        QImage.Format.Format_RGBA8888)
+    ms = np.frombuffer(q.constBits(), np.uint8).reshape(q.height(), q.width(), 4) / 255.0
+    sm = ms[..., 3][ms[..., 3] > 0.01]  # A smoothness = 1 - roughness (0.3 fill, 0.8 stroke; uncovered reads 0)
+    assert np.abs(ms[..., 0][ms[..., 3] > 0.01] - 1.0).max() < 0.01 and sm.size > 5000  # R metal
+    assert (near(sm, 0.7) | near(sm, 0.2)).mean() > 0.9
+    g = e.paint_export("crate", str(tmp_path / "gl"), preset="gltf", size=256, faces=600)
+    assert g["mesh"] and all((tmp_path / "gl" / n).is_file() for n in g["mesh"])
+    pytest.importorskip("pxr")
+    us = e.paint_export("crate", str(tmp_path / "us"), preset="usd", size=256, faces=600)
+    assert len(us["mesh"]) == 2 and all((tmp_path / "us" / n).is_file() for n in us["mesh"])
     for bad in (lambda: e.paint_export("crate", str(tmp_path), preset="maya"),
                 lambda: e.paint_export("crate", str(tmp_path), preset="gltf", udim=2),
                 lambda: e.paint_export("crate", str(tmp_path), size=300)):

@@ -149,55 +149,77 @@ def test_g3_mirror_paints_the_mirror_image(sphere):
     assert iou >= 0.97, iou
 
 
-def test_g4_painted_tiles_meet_across_facings(sphere):
-    """G4: where tiles of two facings touch, the written (BC7) colour agrees within 2/255."""
+def test_g4_painted_tiles_meet_across_facings_and_bricks(sphere):
+    """G4: inside a flat stroke, written (BC7) texels closer than 1.5 texels across a facing or brick border agree
+    within 2/255."""
     from scipy.spatial import cKDTree
 
+    from orrunfx.paint import node as PN
     from orrunfx.paint import stack as S
     from orrunfx.paint.strokes import rasterise
     from orrunfx.paint.surface import BrickSamples
 
     _st, s = sphere
-    st = _stroke([[-0.04, -0.02, 0.0], [0.04, -0.02, 0.0]], 0.02, hardness=0.0,
-                 channels={"albedo": [0.8, 0.4, 0.1]})
-    from orrunfx.paint import node as PN
-
+    a, b, rad = [-0.04, -0.02, 0.0], [0.04, -0.02, 0.0], 0.04
+    st = _stroke([a, b], rad, hardness=0.9, channels={"albedo": [0.8, 0.4, 0.1]})
     ch = S.evaluate(s, PN.parse(json.dumps([{"kind": "paint", "strokes": [st]}])),
                     strokes=lambda ly: rasterise(s, ly.meta["strokes"]))
     back = BrickSamples([(s.write(ch)[0], np.eye(3, 4))])
-    a, f = back.base()["albedo"], np.concatenate([np.repeat(pt.f, pt.r * pt.r) for pt in back.parts])
-    read = np.argmax(np.abs(back.normals), 1) == f // 2  # texels a renderer reads
-    P, A, F = back.positions[read], a[read], f[read]
-    tree = cKDTree(P)
-    pairs = np.array(sorted(tree.query_pairs(0.15 * back.radius.min())))
-    pairs = pairs[F[pairs[:, 0]] != F[pairs[:, 1]]]
-    assert len(pairs) > 100
+    col = back.base()["albedo"]
+    f = np.concatenate([np.repeat(pt.f, pt.r * pt.r) for pt in back.parts])
+    brick = np.concatenate([np.repeat(pt.bi, pt.r * pt.r) for pt in back.parts])
+    read = (np.argmax(np.abs(back.normals), 1) == f // 2) & (_seg_dist(back.positions, a, b) < 0.6 * rad)
+    # (0.6: a BC7 block is 4 texels, 12 mm here, and one that holds the soft rim is not flat)
+    P, A, F, B = back.positions[read], col[read], f[read], brick[read]
+    texel = float(np.median(cKDTree(P).query(P, k=2)[0][:, 1]))
+    pairs = np.array(sorted(cKDTree(P).query_pairs(1.5 * texel)))
     srgb = lambda x: np.clip(x, 0, 1) ** (1 / 2.2)  # noqa: E731 - display-referred compare
-    diff = np.abs(srgb(A[pairs[:, 0]]) - srgb(A[pairs[:, 1]])).max(1)
-    assert np.percentile(diff, 99) < 2 / 255 * 4, np.percentile(diff, 99)  # 99%: BC7 endpoints differ per block
+    for what, key in (("facing", F), ("brick", B)):
+        q = pairs[key[pairs[:, 0]] != key[pairs[:, 1]]]
+        assert len(q) > 20, what
+        assert np.abs(srgb(A[q[:, 0]]) - srgb(A[q[:, 1]])).max() < 2 / 255, what
+
+
+def test_faint_old_paint_counts_faintly(sphere):
+    """A stroke over another's faint rim: the new colour wins by coverage ("over"), no half-and-half fringe."""
+    from orrunfx.paint.strokes import rasterise
+
+    _st, s = sphere
+    seg = [[-0.02, -R, 0], [0.02, -R, 0]]
+    red = _stroke(seg, 0.01, hardness=0.9, flow=0.01, channels={"albedo": [1.0, 0.0, 0.0]})
+    green = _stroke(seg, 0.01, hardness=0.9, flow=0.5, channels={"albedo": [0.0, 1.0, 0.0]})
+    p, al = rasterise(s, [red, green])
+    core = _seg_dist(s.positions, *seg) < 0.005
+    assert p["albedo"][core, 0].max() < 0.05 and p["albedo"][core, 1].min() > 0.95
+    assert al["albedo"][core].min() > 0.45
 
 
 def test_g6_detail_32_paints_a_sharper_edge_than_detail_8(vk):
+    """A hard stroke's edge lies on the texel grid: how far it strays from the brush's true rim (its staircase, which
+    a filter shows as blur of the same width) is at least 3 times less at detail 32 than at 8."""
     from orrunfx.core.commands import Engine
     from orrunfx.core.import_nodes import store_of
 
-    widths = {}
+    off = {}
     for detail in (8, 32):
         e = Engine()
-        e.create_node("field_sphere", "ball", {"radius": 0.05})
-        e.paint_add_layer("ball", {"channels": {"albedo": {"value": [0.0, 0.0, 0.0]}}})
-        e.paint_add_layer("ball", {"channels": {"albedo": {"value": [0.9, 0.9, 0.9]}},
-                                   "masks": [{"kind": "region", "params": {"min": [0, -1, -1], "max": [1, 1, 1],
-                                                                           "falloff": 0.0}}]})
-        e.paint_detail("ball", detail)
-        st = store_of(e.field("ball_paint"))
-        x = np.linspace(-0.01, 0.01, 801)  # across the edge, on the surface, as a renderer reads the tiles
-        v = np.asarray(st.sample("colour", np.stack([x, -np.sqrt(R * R - x * x), 0 * x], 1)), np.float64)[:, 0]
-        lo, hi = v.min(), v.max()
-        assert hi - lo > 0.5 * max(hi, 1e-6), detail
-        band = (v > lo + 0.1 * (hi - lo)) & (v < lo + 0.9 * (hi - lo))
-        widths[detail] = np.ptp(x[band]) if band.any() else 0.0
-    assert widths[32] * 3 <= widths[8] + 1e-9, widths
+        e.create_node("field_box", "slab", {"size": [0.1, 0.1, 0.02]})
+        e.paint_add_layer("slab", {"channels": {"albedo": {"value": [0.0, 0.0, 0.0]}}})
+        a, b = np.array([-0.03, -0.011, 0.01]), np.array([0.03, 0.013, 0.01])  # not along the texels
+        e.paint_stroke("slab", [a.tolist(), b.tolist()], 0.01, color=[1, 1, 1], hardness=1.0, spacing=0.0005)
+        e.paint_detail("slab", detail)
+        st = store_of(e.field("slab_paint"))
+        d = (b - a) / np.linalg.norm(b - a)
+        n = np.array([-d[1], d[0], 0.0])
+        t = np.linspace(-0.004, 0.004, 401)  # metres past the rim, across it
+        rows = []
+        for u in np.linspace(0.2, 0.8, 60):
+            P = a + (b - a) * u + n * (0.01 + t)[:, None]
+            v = np.asarray(st.sample("colour", P), np.float64)[:, 0]
+            v = v / v.max()
+            rows.append(t[v > 0.5].max())
+        off[detail] = float(np.percentile(rows, 90) - np.percentile(rows, 10))
+    assert off[8] > 0 and off[32] * 3 <= off[8], off
 
 
 def test_g8_generators_smart_materials_and_fills(sphere, tmp_path):
@@ -206,17 +228,8 @@ def test_g8_generators_smart_materials_and_fills(sphere, tmp_path):
     from orrunfx.paint import node as PN
     from orrunfx.paint import stack as S
     from orrunfx.paint import fills as F
-    from orrunfx.paint.generators import GENERATORS
-    from orrunfx.paint.smart import builtin_names, material_layers
 
     _st, s = sphere
-    for t in GENERATORS:
-        p = {"type": t, **({"name": "x"} if t == "id" else {})}
-        if t == "id":
-            continue  # needs a named feature: tests/paint/test_paint_bricks feature masks
-        layers = PN.parse(json.dumps([{"channels": {"roughness": {"value": 1.0}},
-                                       "masks": [{"kind": "generator", "params": p}]}]))
-        S.evaluate(s, layers)  # compiles and runs
     # position generator: the top half only
     layers = PN.parse(json.dumps([{"channels": {"metal": {"value": 1.0}},
                                    "masks": [{"kind": "generator", "params": {"type": "position", "start": 0.0,
@@ -224,9 +237,6 @@ def test_g8_generators_smart_materials_and_fills(sphere, tmp_path):
     m = S.evaluate(s, layers)["metal"]
     z = s.positions[:, 2]
     assert m[z > 0.002].min() > 0.99 and m[z < -0.002].max() < 0.01
-    # every smart material builds
-    for name in builtin_names():
-        S.evaluate(s, PN.parse(json.dumps(material_layers(name))))
     # triplanar image fill: a red image paints red everywhere; a planar one only the side it faces
     q = QImage(4, 4, QImage.Format.Format_RGBA8888)
     q.fill(QColor(255, 0, 0, 255))
@@ -244,6 +254,156 @@ def test_g8_generators_smart_materials_and_fills(sphere, tmp_path):
             front = (s.positions[:, 1] < -0.03) & (np.abs(s.positions[:, 0]) < 0.04) & (np.abs(s.positions[:, 2]) < 0.04)
             back = s.positions[:, 1] > 0.01
             assert (a[front, 0] > 0.5).mean() > 0.95 and a[back, 0].max() < 0.01
+
+
+def test_g8_every_generator_masks_where_it_should(vk):
+    """On an L of two boxes (convex edges, one inner corner, a thin fin): each generator lays paint somewhere and
+    leaves some alone, and where it paints is the right place."""
+    from orrunfx.core.commands import Engine
+    from orrunfx.core.import_nodes import store_of
+    from orrunfx.paint.generators import GENERATORS
+    from orrunfx.paint.surface import BrickSamples
+
+    e = Engine()
+    e.create_node("field_box", "base", {"size": [0.10, 0.06, 0.02]})
+    e.create_node("field_box", "fin", {"size": [0.003, 0.06, 0.06]})
+    e.create_node("field_transform", "up", {"translate": [0.0, 0.0, 0.035]})
+    e.connect("fin", "field", "up", "field")
+    e.create_node("field_boolean", "ell", {})
+    e.connect("base", "field", "ell", "a")
+    e.connect("up", "field", "ell", "b")
+    e.paint_add_layer("ell", {"channels": {"roughness": {"value": 0.0}}})
+    e.paint_add_layer("ell", {"name": "g", "channels": {"roughness": {"value": 1.0}}})
+    names = [x["name"] for x in e.field_features("ell")["features"]]
+    settings = {"id": {"name": next(n for n in names if n.endswith("+z")), "width": 0.002}}
+    got = {}
+    for t in GENERATORS:
+        p = {"type": t, **settings.get(t, {}), **({"breakup": 0.0} if "breakup" in GENERATORS[t][1] else {})}
+        e.paint_set_layer("ell", 1, {"masks": [{"kind": "generator", "params": p}]})
+        s = BrickSamples([(store_of(e.field(e.paint_layers("ell")["node"])), np.eye(3, 4))])
+        r = s.base()["roughness"]
+        assert r.max() > 0.3 and r.min() < 0.1 and 0.0005 < (r > 0.3).mean() < 0.9995, (t, r.min(), r.max())
+        got[t] = (s.positions, s.normals, r)
+    # the 20 built-in smart materials change it too (dirt needs the corner a ball lacks)
+    from orrunfx.paint import node as PN
+    from orrunfx.paint import stack as S
+    from orrunfx.paint.smart import builtin_names, material_layers
+
+    assert len(builtin_names()) >= 20
+    plain = S.evaluate(s, [])
+    for name in builtin_names():
+        out = S.evaluate(s, PN.parse(json.dumps(material_layers(name))))
+        assert any(np.abs(np.asarray(out[c]) - np.asarray(plain[c])).max() > 0.02
+                   for c in ("albedo", "roughness", "metal", "normal")), name
+    P, N, r = got["world_normal"]
+    assert r[N[:, 2] > 0.95].mean() > 0.9 and r[N[:, 2] < -0.95].max() < 0.05
+    P, N, r = got["dirt"]  # the inner corner, where the fin meets the base, is dirtier than the open base top
+    top = (N[:, 2] > 0.9) & (np.abs(P[:, 2] - 0.01) < 0.002) & (np.abs(P[:, 1]) < 0.02)
+    near, far = top & (np.abs(P[:, 0]) < 0.006), top & (np.abs(np.abs(P[:, 0]) - 0.03) < 0.005)
+    assert r[near].mean() > r[far].mean() + 0.1
+    P, N, r = got["thickness"]  # the fin's sides are thin, the base's top is not
+    fin = (np.abs(N[:, 0]) > 0.9) & (P[:, 2] > 0.03) & (P[:, 2] < 0.05)
+    assert r[fin].mean() > r[top].mean() + 0.1
+
+
+def test_g8_cylindrical_text_and_material_folder_fills(vk, tmp_path, monkeypatch):
+    from PySide6.QtGui import QColor, QImage
+
+    from orrunfx.core.commands import CommandError, Engine
+    from orrunfx.core.import_nodes import store_of
+    from orrunfx.paint.surface import BrickSamples
+
+    monkeypatch.setenv("ORRUNFX_PAINT_CACHE_DIR", str(tmp_path / "cache"))
+    monkeypatch.setenv("ORRUNFX_PAINT_SHELF", str(tmp_path / "shelf"))
+
+    def image(name, rgb):
+        q = QImage(8, 8, QImage.Format.Format_RGBA8888)
+        q.fill(QColor(*rgb))
+        assert q.save(str(tmp_path / name))
+        return str(tmp_path / name)
+
+    def read(e):
+        s = BrickSamples([(store_of(e.field(e.paint_layers("ball")["node"])), np.eye(3, 4))])
+        return s.positions, s.base()
+
+    e = Engine()
+    e.create_node("field_sphere", "ball", {"radius": R})
+    e.paint_add_layer("ball", {"channels": {"albedo": {"value": [0.0, 0.0, 1.0]}, "roughness": {"value": 0.9}}})
+    # a cylindrical band: red between z = -1 and 1 cm, blue outside
+    e.paint_fill_image("ball", image("red.png", (255, 0, 0)), "cylindrical",
+                       settings={"axis": [0, 0, 1], "height": 0.02, "tile": False})
+    P, b = read(e)
+    band = np.abs(P[:, 2])
+    assert (b["albedo"][band < 0.008, 0] > 0.4).mean() > 0.95 and b["albedo"][band > 0.013, 0].max() < 0.05
+    e.undo()
+    # words on the front only: some letters, not a filled box, nothing at the back
+    e.paint_text("ball", "ORRUN", [-0.03, -0.06, -0.01], [0.06, 0, 0], [0, 0, 0.02], color=[1, 1, 1])
+    P, b = read(e)
+    white = b["albedo"][:, 1] > 0.3
+    front = (P[:, 1] < -0.03) & (np.abs(P[:, 0]) < 0.028) & (np.abs(P[:, 2]) < 0.009)
+    assert 0.05 < white[front].mean() < 0.8 and not white[P[:, 1] > 0].any()
+    e.undo()
+    # a folder of PBR maps: one layer, each map in its channel
+    (tmp_path / "Metal01").mkdir()
+    image("Metal01/Metal01_Color.png", (0, 255, 0))
+    image("Metal01/Metal01_Roughness.png", (51, 51, 51))
+    image("Metal01/Metal01_Metalness.png", (255, 255, 255))
+    e.paint_material_folder("ball", str(tmp_path / "Metal01"), scale=0.05)
+    _P, b = read(e)
+    assert np.median(b["albedo"][:, 1]) > 0.4 and abs(np.median(b["roughness"]) - 0.2) < 0.02
+    assert np.median(b["metal"]) > 0.95
+    with pytest.raises(CommandError):
+        e.paint_material_folder("ball", str(tmp_path / "nowhere"))
+
+
+def test_g13_mask_edits_and_the_shelf(vk, tmp_path, monkeypatch):
+    from orrunfx.core.commands import CommandError, Engine
+
+    monkeypatch.setenv("ORRUNFX_PAINT_SHELF", str(tmp_path))
+    e = Engine()
+    e.create_node("field_sphere", "ball", {"radius": R})
+    e.paint_add_layer("ball", {"name": "Rusty", "channels": {"roughness": {"value": 0.9}}})
+    e.paint_add_mask("ball", 0, {"kind": "generator", "params": {"type": "dirt", "amount": 0.3}})
+    e.paint_set_mask("ball", 0, 0, {"params": {"amount": 0.8}, "invert": True})
+    m = e.paint_layers("ball")["layers"][0]["masks"][0]
+    assert m["params"] == {"type": "dirt", "amount": 0.8} and m["invert"] is True
+    with pytest.raises(CommandError):
+        e.paint_set_mask("ball", 0, 3, {"invert": True})
+    e.paint_save_smart("ball", "my-rust")
+    e.paint_save_smart("ball", "my-dirt", mask_of=0)
+    shelf = e.paint_shelf()
+    assert {"my-rust", "my-dirt"} <= set(shelf["shelf"]) and "edge_wear" in shelf["generators"]
+    e.paint_remove_mask("ball", 0, 0)
+    assert not e.paint_layers("ball")["layers"][0]["masks"]
+    e.paint_smart_material("ball", "my-rust")
+    e.paint_add_mask("ball", 0, "my-dirt")
+    lay = e.paint_layers("ball")["layers"]
+    assert lay[1]["name"] == "Rusty" and lay[0]["masks"][0]["params"]["amount"] == 0.8
+
+
+def test_a_folder_of_existing_layers_stays_where_they_were(vk):
+    from orrunfx.core.commands import Engine
+
+    e = Engine()
+    e.create_node("field_sphere", "ball", {"radius": R})
+    for n in "abcd":
+        e.paint_add_layer("ball", {"name": n, "channels": {"roughness": {"value": 0.5}}})
+    r = e.paint_add_folder("ball", "F", layers=[1, 2])
+    lay = e.paint_layers("ball")["layers"]
+    assert r["index"] == 1 and [x["name"] for x in lay] == ["a", "F", "d"]
+    assert [x["name"] for x in lay[1]["layers"]] == ["b", "c"]
+
+
+def test_text_fill_works_without_a_qt_application(tmp_path):
+    """A headless engine (an agent's server) has no Qt application: drawing words must not end the process."""
+    import os
+    import subprocess
+    import sys
+
+    code = "from orrunfx.paint.fills import text_image; print(text_image({'text': 'A1'}))"
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120,
+                       env={**os.environ, "ORRUNFX_PAINT_CACHE_DIR": str(tmp_path)})
+    assert r.returncode == 0 and r.stdout.strip().endswith(".png"), r.stderr[-500:]
 
 
 def test_g11_a_stroke_recook_is_fast(vk):

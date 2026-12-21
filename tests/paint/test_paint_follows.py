@@ -40,6 +40,34 @@ def _iou(P_want, P, hit, cell):
     return (want & hit).sum() / max((want | hit).sum(), 1)
 
 
+def _region_iou(P_want, P, hit, cell):
+    """IoU when the texel layouts differ (the same area at another texel density): a texel is wanted when a wanted
+    point lies within the wanted cloud's own spacing of it."""
+    from scipy.spatial import cKDTree
+
+    tree = cKDTree(P_want)
+    gap = np.percentile(tree.query(P_want, k=2)[0][:, 1], 95)
+    want = tree.query(P)[0] <= max(0.75 * gap, 0.1 * cell)
+    return (want & hit).sum() / max((want | hit).sum(), 1)
+
+
+def test_mirrored_strokes_follow_a_moved_part(vk):
+    """Both copies of a mirrored stroke go with the part (the mirror plane belongs to the shape)."""
+    from orrunfx.core.commands import Engine
+
+    e = Engine()
+    e.create_node("field_box", "hull", {"size": [0.08, 0.06, 0.04]})
+    e.create_node("field_transform", "place", {})
+    e.connect("hull", "field", "place", "field")
+    e.paint_stroke("place", [[0.02, -0.01, 0.02], [0.02, 0.01, 0.02]], 0.006, color=[0.9, 0.02, 0.02], mirror="x")
+    paint = e.paint_layers("place")["node"]
+    P0, hit0 = _painted(e, paint)
+    assert (P0[hit0][:, 0] < 0).sum() > 30 and (P0[hit0][:, 0] > 0).sum() > 30
+    e.set_node_param("place", "translate", [0.05, 0.0, 0.0])
+    P1, hit1 = _painted(e, paint)
+    assert _iou(P0[hit0] + [0.05, 0.0, 0.0], P1, hit1, 0.002) >= 0.95
+
+
 def test_paint_follows_a_moved_turned_and_resized_part(vk):
     from orrunfx.core.commands import Engine
 
@@ -62,6 +90,13 @@ def test_paint_follows_a_moved_turned_and_resized_part(vk):
     Rz = sdf.rotation_matrix([0.0, 0.0, 30.0])
     want = P0[hit0] @ Rz.T + [0.05, 0.0, 0.01]
     assert _iou(want, P1, hit1, cell) >= 0.95
+    # scale it: the paint grows with it
+    e.set_node_param("place", "translate", [0.0, 0.0, 0.0])
+    e.set_node_param("place", "rotate", [0.0, 0.0, 0.0])
+    e.set_node_param("place", "scale", 1.5)
+    P3, hit3 = _painted(e, paint)
+    assert _region_iou(P0[hit0] * 1.5, P3, hit3, 1.5 * cell) >= 0.95
+    e.set_node_param("place", "scale", 1.0)
     # resize the box (twice as long in x): the stroke's layout stretches with it
     e.set_node_param("place", "translate", [0.0, 0.0, 0.0])
     e.set_node_param("place", "rotate", [0.0, 0.0, 0.0])

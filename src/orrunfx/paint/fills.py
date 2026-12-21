@@ -83,6 +83,20 @@ def _vec(x, what: str, default=None) -> np.ndarray:
     return v
 
 
+_APP = None
+
+
+def _qt_app() -> None:
+    """An offscreen Qt application for a headless engine (a script, an agent's server); the app has its own."""
+    global _APP
+    from PySide6.QtGui import QGuiApplication
+
+    if QGuiApplication.instance() is None:
+        from PySide6.QtWidgets import QApplication  # a QApplication, so later widget code can share it
+
+        _APP = QApplication(["orrunfx", "-platform", "offscreen"])
+
+
 def text_image(t: dict) -> str:
     """The words of a text fill drawn by Qt into a PNG in the cache (white letters, alpha where they are); the
     colour is applied when read. Returns its path."""
@@ -95,6 +109,7 @@ def text_image(t: dict) -> str:
     size = int(t.get("size_px", 128))
     if not 8 <= size <= 1024:
         raise ValueError("size_px must be 8 to 1024")
+    _qt_app()  # fonts need one: without it Qt ends the process
     font = QFont(str(t.get("font", "Rajdhani")))
     font.setPixelSize(size)
     fm = QFontMetrics(font)

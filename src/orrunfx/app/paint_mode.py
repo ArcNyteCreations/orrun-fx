@@ -33,6 +33,23 @@ OTHER_EDITS = ("undo", "redo", "set_node_param", "set_node_flag", "delete_node",
 TRAIL_MAX = 2000  # screen points kept for the wet-paint trail
 
 
+def layer_key(items: list, path: str) -> tuple | None:
+    """What tells a layer apart from the others wherever it moves to: kind, name, its first stroke or its
+    channels. None when ``path`` names no layer."""
+    ly = None
+    for k in path.split("."):
+        i = int(k)
+        if not 0 <= i < len(items):
+            return None
+        ly = items[i]
+        items = ly.get("layers") or []
+    if ly is None:
+        return None
+    first = (ly.get("strokes") or [{}])[0]
+    return (ly.get("kind", "fill"), ly.get("name"), first.get("d64") or str(first.get("dabs")),
+            str(sorted((ly.get("channels") or {}).items())))
+
+
 def flat_rows(items: list, prefix: str = "", depth: int = 0) -> list[dict]:
     """paint_layers' tree as rows, top of the stack first (as the box lists them): path, depth, kind, name,
     opacity, enabled, and a colour chip (the layer's albedo value, if it has one)."""
@@ -85,6 +102,7 @@ class PaintMode(DrawMode):
         self.node: str | None = None  # the node Paint mode paints (the shown one)
         self.host: str | None = None  # its Field Paint node, once there is one
         self.items: list = []  # paint_layers' tree
+        self._key: tuple | None = None  # which layer self.layer points at
         self.rows: list[dict] = []
         self.detail = 0
         self.stroke: dict | None = None  # {points, pressures, screen, radius}
@@ -118,13 +136,22 @@ class PaintMode(DrawMode):
             except Exception:  # noqa: BLE001 - a node that does not paint now: the box says so
                 self.host, self.items = None, []
             self.rows = flat_rows(self.items)
-            paths = {r["path"] for r in self.rows}
-            if self.layer is not None and self.layer not in paths:
-                self.layer = None
+            self._follow_layer()
             self.detail = 0
             if self.host:
                 self.detail = int(self.engine.scene.graph["nodes"][self.host]["params"].get("detail", 0) or 0)
         super().refresh()
+
+    def _follow_layer(self) -> None:
+        """Keep the active layer the same layer after a move, a remove, a folder or an undo shifted the paths."""
+        if self.layer is None:
+            self._key = None
+            return
+        if self._key is not None and layer_key(self.items, self.layer) != self._key:
+            self.layer = next((r["path"] for r in self.rows if layer_key(self.items, r["path"]) == self._key), None)
+        elif layer_key(self.items, self.layer) is None:
+            self.layer = None
+        self._key = None if self.layer is None else layer_key(self.items, self.layer)
 
     def summary(self) -> str:
         if self.tool == "pick":
@@ -166,6 +193,7 @@ class PaintMode(DrawMode):
 
     def pick_layer(self, path: str | None) -> None:
         self.layer = path
+        self._key = None
         self.refresh()
 
     def set_color(self, rgb) -> None:
@@ -300,8 +328,11 @@ class PaintMode(DrawMode):
             self._own -= 1
             if isinstance(result, dict) and result.get("index") is not None:
                 self.layer = str(result["index"])
+                self._key = None
         if not self.active:
             return
+        if name == "paint_set_layer":  # its content changed in place: the path still says which layer it is
+            self._key = None
         if name in PAINT_COMMANDS and name not in PAINT_READS or name in OTHER_EDITS:
             if self.shown() is None:
                 self.win.edit_mode.set_mode("object")

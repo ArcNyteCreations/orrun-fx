@@ -375,7 +375,7 @@ class PaintPanel(GlassFrame):
         self.mode.send("paint_add_mask", layer=self.mode.layer, mask={"kind": "generator", "params": {"type": kind}})
 
     def _image_fill(self, mapping: str) -> None:
-        f, _ = QFileDialog.getOpenFileName(self, "Image to fill with", "", "Images (*.png *.jpg *.jpeg *.exr)")
+        f, _ = QFileDialog.getOpenFileName(self, "Image to fill with", "", "Images (*.png *.jpg *.jpeg)")
         if f:
             self.mode.send("paint_fill_image", image=f, mapping=mapping)
 
@@ -489,6 +489,7 @@ class AISetup(QDialog):
         self.key_env = QLineEdit(cur.get("key_env", ""))
         self.send_ok = QCheckBox("Send views of my object to this service (it is not on this computer)")
         self.send_ok.setChecked(bool(cur.get("send_ok")))
+        self.url.textEdited.connect(lambda _=None: self.send_ok.setChecked(False))  # consent is for one address
         form.addRow("Name", self.name)
         form.addRow("Kind", self.kind)
         form.addRow("URL", self.url)

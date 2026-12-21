@@ -56,3 +56,25 @@ def test_folders_and_generators_from_the_box(run):
 def test_tab_leaves_and_undo_walks_back(run):
     assert run["object_after_tab"]
     assert run["steps"] == 6 and run["back"]
+
+
+def test_the_active_layer_stays_the_same_layer_when_paths_shift():
+    """A move, a new folder or an undo changes every layer's path: the active one is followed by what it is, so the
+    next stroke never lands in another layer."""
+    from types import SimpleNamespace
+
+    from orrunfx.app.paint_mode import PaintMode, flat_rows
+
+    a = {"kind": "paint", "name": "Paint", "strokes": [{"d64": "aa", "channels": {"roughness": 0.1}}]}
+    b = {"kind": "paint", "name": "Paint", "strokes": [{"d64": "bb", "channels": {"roughness": 0.1}}]}
+
+    def see(m, items):
+        m.items, m.rows = items, flat_rows(items)
+        PaintMode._follow_layer(m)
+        return m.layer
+
+    m = SimpleNamespace(layer="1", _key=None)
+    assert see(m, [a, b]) == "1"
+    assert see(m, [b, a]) == "0"
+    assert see(m, [a, {"kind": "folder", "name": "F", "layers": [{**b, "opacity": 0.5}]}]) == "1.0"
+    assert see(m, [a]) is None

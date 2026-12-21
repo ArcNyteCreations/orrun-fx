@@ -13,11 +13,13 @@ with UVs, every tile channel read at the covered texels) written the way each ta
 ``exr``: the linear maps (roughness, metal, height in mm, emission, coat; base colour as linear Rec.709) are written
 as half-float EXR (splatchar's writer, no outside library); 8-bit PNG otherwise (colour sRGB). ``udim`` k: the atlas
 is baked k x k times larger and cut into tiles ``<map>.1001.png`` ... (u across, v up: 1001 + i + 10 j), the
-mesh's UVs scaled by k (OBJ and USD carry them; glTF has no UDIM).
+mesh's UVs scaled by k (OBJ and USD carry them; glTF has no UDIM). A PNG height map is 16-bit, 0..1 standing for
+the range in ``<name>.scales.json`` (also the result's ``scales``), as is the largest emission a PNG was divided by.
 """
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import numpy as np
@@ -85,7 +87,7 @@ def _write(folder: Path, stem: str, arr, exr: bool, linear: bool, udim: int, siz
         else:
             f = f"{stem}{suffix}.png"
             x = np.asarray(img)
-            if x.dtype != np.uint8:
+            if x.dtype not in (np.uint8, np.uint16):  # uint16: the height map, kept at 16 bits
                 x = np.round(np.clip(x, 0, 1) * 255).astype(np.uint8)
             save_png(folder / f, np.ascontiguousarray(x))
         written.append(f)
@@ -140,6 +142,7 @@ def export(tiles, qm, folder, name: str, preset: str = "gltf", size: int = 2048,
             nrm[..., 1] = 1.0 - nrm[..., 1]  # DirectX: green down
     col = _srgb_to_linear(rgb) if exr else m.base_color[..., :3]
     names: dict[str, str] = {}
+    scales: dict = {}  # what a PNG map's 0..1 stands for (EXR maps hold the real numbers)
 
     def put(role, stem, arr, linear=True):
         names[role] = _write(folder, stem, arr, exr and linear, linear, udim, size, w)
@@ -176,6 +179,8 @@ def export(tiles, qm, folder, name: str, preset: str = "gltf", size: int = 2048,
     if m.emission is not None:
         e = m.emission
         k = float(e.max()) if e.size else 0.0
+        if not exr and k > 0:
+            scales["emission_max"] = k
         put("emission", f"{name}_Emission", e if exr else (e / k if k > 0 else e) ** (1 / 2.2), linear=True)
     if m.height_mm is not None and np.abs(m.height_mm).max() > 0:
         if exr:
@@ -183,7 +188,10 @@ def export(tiles, qm, folder, name: str, preset: str = "gltf", size: int = 2048,
         else:
             lo, hi = float(m.height_mm.min()), float(m.height_mm.max())
             h16 = np.round((m.height_mm - lo) / max(hi - lo, 1e-9) * 65535).astype(np.uint16)
+            scales["height_mm"] = [lo, hi]
             names["height"] = _write(folder, f"{name}_Height", h16, False, True, udim, size, w)
+    if scales:
+        (folder / f"{name}.scales.json").write_text(json.dumps(scales), encoding="utf-8")
     mesh: list[str] = []
     _obj(folder / f"{name}.obj", em, udim)
     mesh.append(f"{name}.obj")
@@ -194,7 +202,7 @@ def export(tiles, qm, folder, name: str, preset: str = "gltf", size: int = 2048,
         except ImportError:  # OpenUSD is optional for the OBJ presets
             pass
     return {"preset": preset, "folder": str(folder), "maps": sorted(w), "mesh": mesh, "udim": int(udim),
-            "normal": "directx" if dx else "opengl", "exr": bool(exr),
+            "normal": "directx" if dx else "opengl", "exr": bool(exr), "scales": scales,
             "stats": {"texels": int(m.covered.sum()), "size": int(size), "atlas": int(atlas)}}
 
 

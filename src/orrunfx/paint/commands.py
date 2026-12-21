@@ -282,13 +282,21 @@ class PaintCommands:
 
         def edit(stack):
             moved = []
-            for p in sorted((_path(x) for x in layers or []), reverse=True):
+            paths = sorted((_path(x) for x in layers or []), reverse=True)
+            for p in paths:
                 items, i = _get(stack, ".".join(map(str, p)))
                 moved.insert(0, items.pop(i))
             f = {"kind": "folder", "name": str(name), "opacity": opacity, "masks": list(masks or []), "layers": moved}
-            i = len(stack) if index is None or int(index) < 0 else min(int(index), len(stack))
-            stack.insert(i, f)
-            return {"index": i, "moved": len(moved)}
+            dest, at, pre = stack, len(stack), []
+            if index is not None and int(index) >= 0:
+                at = min(int(index), len(stack))
+            elif paths and len({tuple(p[:-1]) for p in paths}) == 1:  # where the lowest of them was
+                pre = paths[-1][:-1]
+                dest = _items_at(stack, paths[-1])
+                low = paths[-1][-1]
+                at = max(0, min(low + len(dest) + len(paths) if low < 0 else low, len(dest)))
+            dest.insert(at, f)
+            return {"index": ".".join(map(str, [*pre, at])) if pre else at, "moved": len(moved)}
 
         return self._set_paint_stack(node, f"paint folder {name}", edit)
 
@@ -572,6 +580,10 @@ class PaintCommands:
                 body = body_of(f)
             except Exception:  # noqa: BLE001 - a field the sculpt core can't read
                 body = None
+            if body is not None and mirror and origin is None:  # a body mirrors across its own rest centre
+                _names, a, b, _r = body.state.bone_rows(posed=False)
+                ends = np.concatenate([a, b])
+                stroke["origin"] = [float(v) for v in (ends.min(0) + ends.max(0)) / 2]
             if body is None:
                 a = anchor_for(f, D[:, :3])
                 if a is not None:
@@ -781,7 +793,7 @@ class PaintCommands:
     # -- AI texturing (opt-in plug-in) ---------------------------------------------------------------------------
     def paint_ai_views(self, node: str, folder: str, views: int = 4, size: int = 768) -> dict:
         """The pictures an image model needs to texture ``node``: from ``views`` cameras round it, a depth, a
-        normal and an ID image each (PNG in ``folder``), plus the cameras as JSON. Nothing leaves the machine;
+        normal and an object-mask image each (PNG in ``folder``), plus the cameras as JSON. Nothing leaves the machine;
         an agent or a script can send them to any model and bring the answers back with paint_ai_texture
         (images=...). Changes nothing in the scene."""
         from . import ai

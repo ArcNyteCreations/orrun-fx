@@ -114,4 +114,29 @@ reported in the PR.
 
 ## As built
 
-(filled in at the end)
+Everything in decisions 1-10 is in, except where this list says otherwise.
+
+- **Paint over paint** is an "over" composite (old value weighted by its own alpha), not the plain lerp first planned:
+  a faint old rim no longer bleeds into new paint.
+- **Mirror** happens in the space a stroke is stored in (the shape as it was, or a body's rest pose), then every copy
+  moves with the shape or the pose.
+- **Generators**: `edge_wear`, `dirt`, `dust`, `cavity_grime`, `position`, `world_normal`, `id`, `thickness`. `drips`
+  is not built (needs a flow direction over the surface); `thickness` was added.
+- **Detail** is per object, as planned. An import with highlight-direction (`aniso`) tiles keeps its own texel size,
+  because directions do not resample.
+- **PNG height** is 16-bit; its range and the emission maximum are in `<name>.scales.json`.
+- **Rail**: Paint was the last verb still marked "not ready"; the folding of unbuilt verbs is now tested with a stand-in.
+  At 200 % zoom the toolbar hides the scene name before any button drops under 32 px.
+- **Tests**: G7 and G9 are both in `tests/paint/test_paint_export_ai.py`; G13 is in `test_paint_workflow.py`.
+
+Gates that measure something other than the table says:
+
+- G4: the largest step inside a flat stroke is under 2/255, away from the stroke's soft rim by one BC7 block.
+- G5: move, turn and scale are IoU >= 0.95. Resize is the median distance (under 2 cells) and the reach. The posed body
+  is the spot's centre (within 15 % of the brush radius) and its reach (within 20 %), not IoU 0.9: a posed body gets new
+  tiles, so texels have no one-to-one partner.
+- G6: how far a hard stroke's edge strays from the brush's true rim (the staircase), 3 times less at 32 than at 8.
+- G11: a 5 cm ball at resolution 256 within 4 s on the software device.
+- G12: the UI monkey step is added; the monkey itself runs in CI only.
+
+Known, not from this change: `ps_surface` crashes now and then on the software Vulkan driver (issue 530, on main).

@@ -84,7 +84,8 @@ class BrickSamples:
         for store, m in instances:
             m = np.asarray(m, np.float64).reshape(3, 4)
             source = None
-            if r is not None and int(r) != tile_r(store) and store.levels[0].ntiles:
+            if (r is not None and int(r) != tile_r(store) and store.levels[0].ntiles
+                    and "aniso" not in store.tile_channels):  # highlight directions don't resample: kept as is
                 source, store = store, relaid(store)
             bi, f = store.tile_layout()
             r_ = int(r) if r is not None else tile_r(store)

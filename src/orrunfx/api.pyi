@@ -2633,7 +2633,7 @@ def paint_export(node: str, path: str, preset: str = 'gltf', size: int = 2048, e
 def paint_ai_views(node: str, folder: str, views: int = 4, size: int = 768) -> dict:
     """
     The pictures an image model needs to texture ``node``: from ``views`` cameras round it, a depth, a
-    normal and an ID image each (PNG in ``folder``), plus the cameras as JSON. Nothing leaves the machine;
+    normal and an object-mask image each (PNG in ``folder``), plus the cameras as JSON. Nothing leaves the machine;
     an agent or a script can send them to any model and bring the answers back with paint_ai_texture
     (images=...). Changes nothing in the scene.
 

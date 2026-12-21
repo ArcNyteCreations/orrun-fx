@@ -7,8 +7,8 @@ flow]``, world metres, or rest space on a Character Body), the channel values it
 tip, mirror planes). The cook turns the strokes into per-texel values and alpha (``rasterise``), stroke by stroke,
 each stroke one coat (its dabs keep the most coverage, as ``splatchar.paint.layers.stroke_coverage``):
 
-- paint: ``value = lerp(value, stroke value, coverage)`` (the stroke's value where nothing was painted yet) and
-  ``alpha = alpha + coverage * (1 - alpha)``;
+- paint: the stroke laid *over* the paint so far, ``alpha' = alpha + coverage * (1 - alpha)`` and
+  ``value' = (value * alpha * (1 - coverage) + stroke value * coverage) / alpha'`` (faint old paint counts faintly);
 - erase: ``alpha *= 1 - coverage`` on the stroke's channels (every channel when it names none).
 
 Strokes are resolution free, seam free across facings and bricks (they live in 3D) and move with the shape
@@ -104,9 +104,10 @@ def rasterise(samples, strokes: list, dab_map=None) -> tuple[dict, dict]:
         d = dabs_of(s)
         if not len(d):
             continue
+        # mirror in the space the stroke is stored in (rest on a body, the shape as it was), then move every copy
+        d = mirrored(d, s.get("mirror", ""), s.get("origin"))
         if dab_map is not None:
             d = dab_map(s, d)
-        d = mirrored(d, s.get("mirror", ""), s.get("origin"))
         rows = np.zeros((len(d), 8))
         rows[:, :6] = d
         rows[:, 6] = TIPS.index(s.get("tip", "round"))
@@ -128,11 +129,12 @@ def rasterise(samples, strokes: list, dab_map=None) -> tuple[dict, dict]:
                 painted[c] = np.zeros((n, w)) if w == 3 else np.zeros(n)
                 alpha[c] = np.zeros(n)
             a = alpha[c]
-            cw = cov[:, None] if w == 3 else cov
-            fresh = (a <= 0.0)[:, None] if w == 3 else a <= 0.0
-            p = painted[c]
-            painted[c] = np.where(fresh, val, p + cw * (val - p))
-            alpha[c] = a + cov * (1.0 - a)
+            new = a + cov * (1.0 - a)
+            old, add, div = a * (1.0 - cov), cov, np.where(new > 0.0, new, 1.0)
+            if w == 3:
+                old, add, div = old[:, None], add[:, None], div[:, None]
+            painted[c] = np.where(div > 0.0, (painted[c] * old + val * add) / div, 0.0)
+            alpha[c] = new
     return painted, alpha
 
 
