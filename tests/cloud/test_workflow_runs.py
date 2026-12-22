@@ -101,7 +101,7 @@ def test_every_workflow_has_a_name(path):
 def test_pull_requests_get_a_quick_windows_check():
     path = next(p for p in WORKFLOWS if p.name == "tests.yml")
     data, on = _load(path)
-    assert "schedule" in on  # nightly full run
+    assert "workflow_dispatch" in on  # nightly full run (nightly.yml)
     win = data["jobs"]["test-windows"]
     assert win["strategy"]["matrix"]["python"] == (
         "${{ fromJSON((github.event_name == 'pull_request' || github.event_name == 'merge_group') && '[\"3.13\"]'"

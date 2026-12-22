@@ -17,11 +17,10 @@
 name: gpu-tests
 
 on:
-  # main is tested once a night (the schedule below runs every test), not after every merge (owner 2026-12-20)
+  # main is tested once a night (nightly.yml starts it with every test), not after every merge (owner 2026-12-20)
   pull_request:
     types: [labeled, synchronize, opened, reopened]
-  schedule:
-    - cron: "0 9 * * *"  # nightly extreme tests, 09:00 UTC
+  # nightly: started by nightly.yml between 03:00 and 09:00 Pacific (no schedule of its own)
   workflow_dispatch:
     inputs:
       nightly:

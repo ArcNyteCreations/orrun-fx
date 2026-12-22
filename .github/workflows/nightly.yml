@@ -1,0 +1,55 @@
+name: nightly
+
+# Starts every nightly run between 03:00 and 09:00 Pacific, summer and winter, and cancels what is still going at
+# 08:50 (src/orrunfx/cloud/nightly.py has the list, the order and the times; owner 2026-12-22). The nightly
+# workflows have no schedule of their own: GitHub starts cron lines here 5 to 10 hours late.
+on:
+  schedule:
+    # Early on purpose. The first one to arrive waits for 03:00 Pacific; the others find the work done and stop.
+    # Two for the usual delay, two for a day when GitHub is on time.
+    - cron: "17 0 * * *"
+    - cron: "17 2 * * *"
+    - cron: "17 7 * * *"
+    - cron: "17 9 * * *"
+  workflow_dispatch:  # the CI doctor, when no cron line arrived; outside the hours above a hand start does nothing
+
+permissions:
+  contents: read
+  actions: write  # start the nightly workflows, cancel them at the end of the window
+
+concurrency:
+  group: nightly  # one at a time; the next one looks at what already ran tonight
+  cancel-in-progress: false
+
+jobs:
+  wait:
+    if: github.repository == 'ArcNyteCreations/orrun-fx' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    outputs:
+      go: ${{ steps.wait.outputs.go }}
+    env:
+      PYTHONPATH: src
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          sparse-checkout: src/orrunfx/cloud
+      - name: Wait for 03:00 Pacific
+        id: wait
+        run: python3 -m orrunfx.cloud.nightly wait --repo "${{ github.repository }}"
+
+  # its own job: a job lasts 6 hours at most, and the wait can use most of that
+  run:
+    needs: wait
+    if: needs.wait.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
+      PYTHONPATH: src
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          sparse-checkout: src/orrunfx/cloud
+      - name: Run tonight's workflows
+        run: python3 -m orrunfx.cloud.nightly run --repo "${{ github.repository }}"

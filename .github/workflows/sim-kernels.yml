@@ -7,8 +7,7 @@
 name: sim-kernels
 
 on:
-  schedule:
-    - cron: "40 3 * * *"  # nightly, before the day's first main push
+  # nightly: started by nightly.yml between 03:00 and 09:00 Pacific (no schedule of its own)
   workflow_dispatch:
 
 permissions:

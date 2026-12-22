@@ -201,11 +201,16 @@ CI should not need a person, or a Claude thread, to nurse it. What does the nurs
     main is red: failing tests, a failed build or install step, or a workflow file so invalid it never started
     (it then shows up under its path instead of its name). The issue lists each red workflow and why, and is
     closed when all of them are green again;
-  - starts a nightly workflow by hand (`tests`, `gpu-tests` with `nightly`, `ui-stress`, `mutation`) when its
-    last nightly run is over 26 hours old, so a schedule that doesn't fire can't silently skip the nightly
-    tests;
+  - starts `nightly.yml` when its hours are open and no run of it is going or done, so a schedule that doesn't
+    fire can't silently skip the nightly tests. It never re-runs a nightly outside those hours;
   - once a day writes a short report (green first try, green after retry, failures by cause, stuck jobs,
     queue wait, PR run time, quarantined tests) to the `CI health` issue.
+- **Nightly runs stay between 03:00 and 09:00 Pacific**, summer and winter (owner 2026-12-22: Arc uses the PC the
+  rest of the day). `nightly.yml` (`src/orrunfx/cloud/nightly.py`) starts them all: the ones on GitHub's runners at
+  once, the ones on Obelisk one after another while they still fit, most important first. At 08:50 it cancels what
+  is still going. The nightly and Monday workflows have no `schedule` of their own, because GitHub starts cron
+  lines here 5 to 10 hours late. A new nightly workflow goes on the lists in `nightly.py`, with its usual minutes
+  if it needs Obelisk; the lists hold more than fits in six hours, and the run's log says what was left out.
 - **A running check on main always finishes.** On a pull request a newer commit cancels the older run; on main
   only a run still *waiting* is replaced by the newer merge (one at a time per workflow). Cancelling running
   main runs at every merge left main with no finished `tests` or `gpu-tests` result for hours.

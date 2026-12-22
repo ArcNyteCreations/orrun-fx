@@ -10,10 +10,8 @@ on:
   pull_request:
   # the merge queue: the full suite (sharded) on the merge candidate before it reaches main
   merge_group:
-  schedule:
-    - cron: "37 10 * * *"  # nightly full run
-  # A hand-started run is a nightly run. The CI doctor starts one when the schedule missed a night
-  # (GitHub's cron never fired in this repo until December 2026).
+  # nightly: started by nightly.yml between 03:00 and 09:00 Pacific (no schedule of its own). Any hand-started run
+  # is a full nightly run too.
   workflow_dispatch:
 
 # One run per PR, per queue candidate and per nightly ref. On a PR a newer commit cancels the older run still
