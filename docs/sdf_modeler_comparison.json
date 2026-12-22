@@ -1,0 +1,106 @@
+{
+ "cell": 0.004,
+ "orrun": {
+  "cut": {
+   "surface_p99": 0.2843,
+   "surface_max": 0.4275,
+   "crease_p99": 0.017,
+   "crease_max": 0.0211,
+   "slope_p1": 0.9273,
+   "slope_p99": 1.004,
+   "seconds": 0.249,
+   "recipe": {
+    "surface_p99": 0.0,
+    "surface_max": 0.0,
+    "crease_p99": 0.0,
+    "crease_max": 0.0,
+    "slope_p1": 0.9992,
+    "slope_p99": 1.0
+   }
+  },
+  "offset": {
+   "surface_p99": 0.0355,
+   "surface_max": 0.0542,
+   "slope_p1": 0.9882,
+   "slope_p99": 1.0201,
+   "seconds": 0.041,
+   "recipe": {
+    "surface_p99": 0.0,
+    "surface_max": 0.0,
+    "slope_p1": 0.9995,
+    "slope_p99": 1.0008
+   }
+  },
+  "twenty cuts": {
+   "surface_p99": 0.2843,
+   "surface_max": 0.4359,
+   "slope_p1": 0.9125,
+   "slope_p99": 1.0039,
+   "seconds": 3.277,
+   "recipe": {
+    "surface_p99": 0.0,
+    "surface_max": 0.0,
+    "slope_p1": 0.9997,
+    "slope_p99": 1.0
+   }
+  },
+  "fillet": {
+   "surface_p99": 0.095,
+   "surface_max": 0.0958,
+   "seconds": 6.204,
+   "recipe": {
+    "surface_p99": 0.1568,
+    "surface_max": 0.1966
+   }
+  },
+  "smooth": {
+   "surface_p99": 0.2654,
+   "surface_max": 0.2699,
+   "radius_change": -0.2543,
+   "seconds": 0.883,
+   "recipe": {
+    "surface_p99": 0.249,
+    "surface_max": 0.2493,
+    "radius_change": -0.2465
+   }
+  }
+ },
+ "blender": {
+  "cut": {
+   "surface_p99": 0.25,
+   "surface_max": 0.4268,
+   "crease_p99": 0.2389,
+   "crease_max": 0.2394,
+   "slope_p1": 0.9226,
+   "slope_p99": 1.0008,
+   "seconds": 0.139
+  },
+  "offset": {
+   "surface_p99": 0.1199,
+   "surface_max": 0.213,
+   "slope_p1": 0.9983,
+   "slope_p99": 1.0007,
+   "seconds": 1.225
+  },
+  "twenty cuts": {
+   "surface_p99": 0.3018,
+   "surface_max": 0.4471,
+   "slope_p1": 0.9091,
+   "slope_p99": 1.0002,
+   "seconds": 0.638
+  },
+  "smooth": {
+   "surface_p99": 0.2827,
+   "surface_max": 0.2832,
+   "radius_change": -0.2793,
+   "seconds": 0.785
+  },
+  "fillet": {
+   "surface_p99": 0.298,
+   "surface_max": 0.2987,
+   "seconds": 2.002,
+   "steps": 20
+  },
+  "version": "5.3.1"
+ }
+}

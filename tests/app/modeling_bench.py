@@ -261,7 +261,7 @@ def retopo(w, out):
     key(w.viewport, Qt.Key_O, "O")
     wait(w)
     out["retopo_radial"] = rm.describe()
-    out["radial_faces"] = len(w.engine.geometry(rm.node).counts)
+    out["radial_faces"] = w.engine.geometry(rm.node).counts()["prim"]
     shot(w, "14-retopo-radial.png")
     w.send("create_node", type="field_quad_remesh", name="quads", params={"faces": 600, "layout": "regular"})
     w.send("connect", source="ball", output="field", target="quads", input="field")

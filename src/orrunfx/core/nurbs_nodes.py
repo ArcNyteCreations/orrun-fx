@@ -23,7 +23,7 @@ def surface_of(node_id: str, params: dict) -> dict:
     p = {**DEFAULTS, **params}
     try:
         if p["shape"] != "custom":
-            return NS.preset(p["shape"], float(p["width"]), float(p["depth"]), float(p["radius"]), float(p["minor"]),
+            return NS.preset(str(p["shape"]), float(p["width"]), float(p["depth"]), float(p["radius"]), float(p["minor"]),
                              int(p["rows"]), int(p["columns"]))  # fmt: skip
         text = str(p["net"]).strip()
         s = json.loads(text) if text else {}

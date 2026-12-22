@@ -111,8 +111,8 @@ def test_what_cannot_be_done_is_said():
     e = Engine()
     n = e.nurbs_new("s", "sheet")["node"]
     e.set_node_param(n, "thickness", 0.0)
-    with pytest.raises(Exception, match="open edges"):
-        e.field(n)
+    assert e.field(n) is None
+    assert "open edges" in str(e.node_status()["nodes"][n])
     with pytest.raises(CommandError, match="indices"):
         e.nurbs_edit(n, "move", [99], by=[0, 0, 1])
     c = e.curve_new("c", [[0, 0, 0], [0.1, 0, 0], [0.1, 0.1, 0], [0, 0.1, 0]])["node"]

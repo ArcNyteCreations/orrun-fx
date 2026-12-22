@@ -57,10 +57,10 @@ def test_radial_after_mirror_and_through_the_node():
     e.retopo_edit(node, "mirror", axis="y")
     assert e.retopo_edit(node, "radial", count=3, axis="z")["radial"] == 3
     g = e.geometry(node)
-    P = np.asarray(g.points)
+    P = np.asarray(g.P)
     assert len(P) == 6 * 3
     assert np.abs(np.linalg.norm(P, axis=1) - 0.1).max() < 1e-6
     with pytest.raises(CommandError, match="radial needs"):
         e.retopo_edit(node, "radial", count=99, axis="z")
     e.undo()
-    assert len(np.asarray(e.geometry(node).points)) == 6
+    assert len(np.asarray(e.geometry(node).P)) == 6

@@ -346,9 +346,16 @@ class CurveMode(DrawMode):
                 pass
         elif self.curve is not None:
             self.curve, self.data = None, _no_curve()
+        self._drop_missing()
+        super().refresh()
+
+    def _drop_missing(self) -> None:
+        """Forget picked and dragged points the curve does not have (an undo took them, or the point just added
+        has not arrived yet)."""
         n = len(self.data["points"])
         self.picked = [i for i in self.picked if i < n]
-        super().refresh()
+        if self.drag is not None and self.drag["index"] >= n:
+            self.drag = None
 
     def summary(self) -> str:
         if self.curve is None:
@@ -396,6 +403,7 @@ class CurveMode(DrawMode):
 
     # -- events --------------------------------------------------------------------------------------------------
     def press(self, pos: QPointF) -> bool:
+        self._drop_missing()
         h = self.handle_at(pos)
         if h is not None:
             self.drag = {"index": h[0], "side": h[1], "moved": False}
@@ -457,6 +465,7 @@ class CurveMode(DrawMode):
         return True
 
     def key(self, k, shift: bool) -> None:
+        self._drop_missing()
         n = len(self.data["points"])
         if k == Qt.Key.Key_Escape:
             self.picked, self.pending = [], None

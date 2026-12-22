@@ -1557,14 +1557,19 @@ def a_sculpt_mode(r, w):
         box = w.sculpt_panel
         if box is not None:
             btns = [*box.brush_buttons.values(), box.falloff_btn, box.stamp_btn, *box.sym_buttons.values(),
-                    *box.tissue_buttons.values(), box.new_layer_btn, box.driver_btn, *box.group_buttons.values()]
+                    *box.tissue_buttons.values(), box.new_layer_btn, box.driver_btn, *box.group_buttons.values(),
+                    box.health_btn, box.radial_axis]
             shown = [b for b in btns if b.isVisible() and b.isEnabled()]
             menus = [box.mask_btn.menu(), box.gesture_btn.menu(), box.extract_btn.menu()]
+            if box.onto_btn.isVisible():  # the Project brush's targets, filled as the menu opens
+                box.onto_menu.aboutToShow.emit()
+                menus.append(box.onto_btn.menu())
             if r.random() < 0.3:  # the Mask, Gesture and Extract menus
                 acts = [a for a in r.choice(menus).actions() if not a.isSeparator()]
-                r.choice(acts).trigger()
+                if acts:
+                    r.choice(acts).trigger()
             elif r.random() < 0.15:  # the stroke fields
-                f = r.choice([box.stabilize, box.jitter, box.tiles])
+                f = r.choice([box.stabilize, box.jitter, box.tiles, box.radial])
                 f.committed.emit(r.uniform(f.spec.min, min(f.spec.max, 4)))
             elif shown:
                 r.choice(shown).click()
