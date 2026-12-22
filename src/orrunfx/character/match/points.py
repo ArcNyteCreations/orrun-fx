@@ -31,17 +31,17 @@ def _both(key: str, label: str, role: str, hint: str) -> list[Spot]:
 # The chest list. Checks sit where a wrong match shows: the fold's two ends move with the breast, the collarbones do
 # not. No fit, region or setting may read them (tests/character/test_match.py holds that).
 CHEST = [
-    Spot("neck_notch", "Neck notch", ANCHOR, "The hollow between the collarbones"),
-    *_both("shoulder", "shoulder tip", ANCHOR, "The bony outer end on top of the shoulder"),
-    *_both("armpit", "armpit crease", ANCHOR, "The top end of the front armpit crease"),
+    Spot("neck_notch", "Neck notch", ANCHOR, "The soft dip at the base of the throat, between the inner ends of the collarbones"),
+    *_both("shoulder", "shoulder tip", ANCHOR, "On top of the shoulder at its outer end, just before it rounds down into the arm"),
+    *_both("armpit", "armpit crease", ANCHOR, "The top end of the front crease where the arm meets the chest"),
     *_both("nipple", "nipple", ANCHOR, "The centre of the tip"),
-    *_both("fold_low", "breast fold, lowest point", ANCHOR, "The lowest point of the crease under the breast"),
-    *_both("side", "breast, outer edge", ANCHOR, "Where the breast meets the ribs, level with the nipple"),
-    Spot("breastbone", "Bottom of the breastbone", ANCHOR, "On the midline, where the ribs meet"),
-    Spot("navel", "Navel", ANCHOR, "The centre of the navel"),
-    *_both("collarbone", "collarbone, middle", CHECK, "On top of the bone, halfway along it"),
-    *_both("fold_inner", "breast fold, inner end", CHECK, "Where the crease ends beside the breastbone"),
-    *_both("fold_outer", "breast fold, outer end", CHECK, "Where the crease ends below the armpit"),
+    *_both("fold_low", "breast fold, lowest point", ANCHOR, "The lowest point of the crease where the underside of the breast meets the ribs; the Below view helps"),
+    *_both("side", "breast, outer edge", ANCHOR, "Level with the nipple, on the side, where the breast ends and the ribs begin; turn the body to see it"),
+    Spot("breastbone", "Bottom of the breastbone", ANCHOR, "On the centre line below the breasts, where the ribs meet in an upside-down V"),
+    Spot("navel", "Navel", ANCHOR, "The centre of the belly button"),
+    *_both("collarbone", "collarbone, middle", CHECK, "On top of the collarbone, halfway between the neck notch and the shoulder tip"),
+    *_both("fold_inner", "breast fold, inner end", CHECK, "Follow the crease under the breast towards the centre, to where it fades out"),
+    *_both("fold_outer", "breast fold, outer end", CHECK, "Follow the crease under the breast outwards, to where it fades out below the armpit"),
 ]  # fmt: skip
 LISTS = {"chest": CHEST}
 LIST_LABELS = {"chest": "Chest"}

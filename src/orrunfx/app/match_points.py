@@ -492,7 +492,8 @@ class MatchPoints(QWidget):
         s, have = spots[i], m["points"].get(now, {})
         missing = [SIDE_NAMES[x].lower() for x in PT.SIDES if x not in have]
         where = f"Click it on the {missing[0]}" if missing else "Placed on both; drag its dot to move it"
-        return f"{i + 1} of {len(spots)}: {s.label}. {s.hint}. {where}."
+        whose = " Left and right are the body's own." if now.startswith(("left_", "right_")) else ""
+        return f"{i + 1} of {len(spots)}: {s.label}. {s.hint}. {where}.{whose}"
 
     def _load(self, side: str, at: dict) -> None:
         key = (at["path"], at["sha256"])
