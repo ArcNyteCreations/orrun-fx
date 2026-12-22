@@ -44,6 +44,20 @@ def measure(v, f, hands=True):
         rig_fit.fit, rig._hand_gaps = own, gaps
 
 
+class Spline:
+    """A smooth 3D field through given shifts (biharmonic, with a little give for points that disagree)."""
+
+    def __init__(self, c, shift, give=1e-3):
+        n, self.c = len(c), c
+        K = np.linalg.norm(c[:, None] - c[None], axis=2) - give * np.eye(n)
+        P = np.c_[np.ones(n), c]
+        self.w = np.linalg.solve(np.block([[K, P], [P.T, np.zeros((4, 4))]]), np.r_[shift, np.zeros((4, 3))])
+
+    def __call__(self, p):
+        return np.concatenate([np.linalg.norm(q[:, None] - self.c[None], axis=2) @ self.w[:-4] + np.c_[np.ones(len(q)), q] @ self.w[-4:]
+                               for q in np.array_split(p, len(p) // 4000 + 1)])
+
+
 class Warp:
     def __init__(self, a, b, centres=2500):
         t = template()
@@ -61,12 +75,8 @@ class Warp:
         posed = self.pose(a.skin[self.use])
         pick = trimesh.points.remove_close(posed, 0.012)[1]
         pick = np.random.default_rng(0).permutation(np.nonzero(pick)[0])[:centres] if pick.dtype == bool else pick[:centres]
-        self.c = posed[pick]
-        gap = b.skin[self.use][pick] - self.c
-        n = len(self.c)
-        K = np.linalg.norm(self.c[:, None] - self.c[None], axis=2) - 1e-3 * np.eye(n)
-        P = np.c_[np.ones(n), self.c]
-        self.w = np.linalg.solve(np.block([[K, P], [P.T, np.zeros((4, 4))]]), np.r_[gap, np.zeros((4, 3))])
+        self.shift = Spline(posed[pick], b.skin[self.use][pick] - posed[pick])
+        self.skin = b.skin[self.use][pick]
         self.gap = np.linalg.norm(b.skin[self.use] - posed, axis=1)
         self.left = np.linalg.norm(b.skin[self.use] - self(a.skin[self.use]), axis=1)
 
@@ -79,8 +89,7 @@ class Warp:
 
     def __call__(self, p, part="both"):
         q = self.pose(p, part)
-        out = [np.linalg.norm(c[:, None] - self.c[None], axis=2) @ self.w[:-4] + np.c_[np.ones(len(c)), c] @ self.w[-4:] for c in np.array_split(q, len(q) // 4000 + 1)]
-        return q + np.concatenate(out)
+        return q + self.shift(q)
 
 
 def whole(p, q):
@@ -103,17 +112,23 @@ def main(zip_, atlas, who, out):
     print("skin gap mm after posing (median, 95 %%) %.1f %.1f, after the warp %.2f %.2f" % (*np.quantile(1e3 * w.gap, [0.5, 0.95]), *np.quantile(1e3 * w.left, [0.5, 0.95])))
     parts = load(zip_, [*BONES, *NAMES])
     skin, data = (body * 1e3, faces), {"skin": body, "faces": faces}
+    pairs = []  # where the warp put a bone's points, and where the whole bone has them
     for name in [*BONES, *NAMES]:
         t = trimesh.Trimesh(*parts[name], process=True)
         if len(t.faces) > 6000:
             t = t.simplify_quadric_decimation(face_count=6000)
         p = np.asarray(t.vertices) * 1e-3 - [0, 0, float(d["floor"])]
         q = w(p, "arm" if any(k in name for k in ARM) else "both" if any(k in name for k in BOTH) else "trunk")
-        line = ""
         if name in BONES:
-            q, s, off = whole(p, q)
+            r, s, off = whole(p, q)
+            pick = trimesh.points.remove_close(q, 0.008)[1]
+            pairs.append((q[pick], r[pick] - q[pick]))
+            q = r
             line = f"scale {s:.2f}, off the warp {1e3 * np.quantile(off, 0.95):.1f} mm"
         else:
+            if isinstance(pairs, list):  # the muscles follow the whole bones; the skin stays where it is
+                pairs = Spline(np.concatenate([w.skin, *[k for k, _ in pairs]]), np.concatenate([0 * w.skin, *[k for _, k in pairs]]))
+            q = q + pairs(q)
             va, vb = (abs(trimesh.Trimesh(k, t.faces, process=False).volume) for k in (p, q))
             line = f"volume x{vb / va:.2f}"
         print(f"{name}: {100 * inside(skin, q * 1e3).mean():.1f} % inside, {line}")
