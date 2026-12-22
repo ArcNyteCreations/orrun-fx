@@ -109,6 +109,20 @@ def test_window_autosaves_and_offers_recovery(app, tmp_path):
     assert not path.exists()  # clean exit: nothing to recover next time
 
 
+def test_a_window_opened_on_a_scene_is_not_stopped_by_the_question(app, tmp_path):
+    from orrunfx.app.main_window import MainWindow
+
+    _crashed_session(tmp_path)
+    w = MainWindow(settings=None)
+    said = []
+    w.notice = lambda text, ms=0: said.append(text)
+    assert w.recovery_at_start(True, tmp_path, ask=lambda t: pytest.fail("asked in front of the scene")) == "kept"
+    assert len(said) == 1 and "kept" in said[0]
+    assert len(R.leftovers(tmp_path)) == 1  # still there for the next start without a scene
+    assert w.recovery_at_start(False, tmp_path, ask=lambda t: "later") == "later"
+    w.close()
+
+
 def test_discard_and_nothing_to_offer(app, tmp_path):
     from orrunfx.app.main_window import MainWindow
 

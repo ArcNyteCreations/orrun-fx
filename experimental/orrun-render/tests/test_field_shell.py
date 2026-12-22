@@ -142,3 +142,17 @@ def test_layers_thin_where_a_tight_bend_would_fold_them(finger):
     want = np.einsum("nk,nki->ni", w, sh.posed[sh.tris[f]])
     edge = np.linalg.norm(sh.rest[sh.tris[:, 1]] - sh.rest[sh.tris[:, 0]], axis=1).mean()
     assert np.linalg.norm(on - want, axis=1).max() < 1e-9 * edge
+
+
+def test_loop_step_keeps_odd_spots_in_place():
+    """Weights add up to one everywhere, also where three faces share an edge or two openings meet at a point."""
+    from orrunrender.shell import loop_subdivide
+
+    fin = np.array([[0, 1, 2], [1, 0, 3], [0, 1, 4]])  # three faces on one edge
+    bow = np.array([[0, 1, 2], [0, 3, 4]])  # two faces that meet in point 0 only
+    for t, n in ((fin, 5), (bow, 5)):
+        _t, S = loop_subdivide(t, n)
+        at = np.random.default_rng(0).normal(size=(n, 3))
+        assert np.allclose(S @ np.ones((n, 1)), 1.0)
+        if t is bow:
+            assert np.allclose((S @ at)[0], at[0])

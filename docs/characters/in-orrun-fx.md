@@ -42,6 +42,26 @@ output="mesh")` adds an `orrunfx.scene.scene.Character`:
   `far` (plain skinning): splatchar's `FleshSettings.preset` levels. `flesh` overrides single settings.
 - `output`: the final look, `mesh` or `surfels`. Both stay available.
 
+### A finished body mesh as a character
+
+**File > Import Body...** or `import_body(path, name, height_m, up)` takes an OBJ, glTF or USD body that has no
+skeleton and makes a posable character package of it, in about 20 seconds on the CPU. The shape is not touched (only
+turned upright and brought to metres). Our joints, limits, bones and muscles are placed from the body's own shape and
+its skin gets weights, fingers included. How it works and what was measured:
+[the plan](../plans/import-body-rig.md).
+
+- The body must stand in an A-pose or T-pose with open hands, fingers apart, arms clear of the trunk. Anything else is
+  refused with the reason. Eyes, teeth and lashes may be pieces of their own; head, trunk, arms and legs may be split
+  along texture seams but must meet.
+- The result reports the fit: `fit_p90_mm` and `hand_fit_p90_mm` (gap between our measuring body and the skin).
+- The file's textures and materials come along (`look=False` leaves them out), in one to three minutes more. Skin
+  becomes our own skin (melanin, blood and so on), baked at 1 mm; `skin_mm` goes down to 0.3 for close-ups, at a much
+  higher cost in memory and time. Eyes, teeth, nails and clothes keep their colour, roughness and normal maps.
+  See-through parts (cornea, tear line, lashes, hair cards) are left out and named in the result.
+- The look is kept in the package's `look` folder and follows every pose. Renders and the Rendered view draw it in
+  full; the other views show one colour per mesh point. How it was checked:
+  [the plan](../plans/import-body-textures.md).
+
 `orrunfx.solvers.character.CharacterSolver` runs one `FleshSolver` per character, one flesh frame per
 scene frame. It is time-driven (`advance_to`), so it never slows the other solvers' substeps, and it is
 also advanced at each frame's end so a cached frame holds that frame's skin. Results:

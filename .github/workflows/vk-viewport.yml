@@ -7,8 +7,7 @@ name: vk-viewport
 on:
   # main is checked once a night, not after every merge: the gate takes the PC's screen for real clicks
   # (owner 2026-12-20). PRs with the gpu label and hand dispatches run as before.
-  schedule:
-    - cron: "0 12 * * *"  # nightly, 12:00 UTC (04:00 on the PC), after slang-render's 11:00
+  # nightly: started by nightly.yml between 03:00 and 09:00 Pacific (no schedule of its own)
   pull_request:  # same-repo PRs with the gpu label only (self-hosted runner, one 4090), see the job's if
     types: [labeled, synchronize, opened, reopened]
     paths:
@@ -17,6 +16,7 @@ on:
       - src/orrunfx/app/glass_tokens.py
       - experimental/orrun-render/src/orrunrender/slang/**
       - tests/app/vk_gate.py
+      - tests/app/rendered_cold_check.py
       - .github/workflows/vk-viewport.yml
   workflow_dispatch:
     inputs:
@@ -80,6 +80,10 @@ jobs:
         if: ${{ (inputs.script || 'vk_gate') == 'vk_gate' }}
         timeout-minutes: 15
         run: '"$VPY" tests/app/vk_gate.py "$GITHUB_WORKSPACE/vk-out"'
+      - name: Rendered on a machine that never compiled it (the window keeps answering)
+        if: ${{ !cancelled() && (inputs.script || 'vk_gate') == 'vk_gate' }}
+        timeout-minutes: 20
+        run: '"$VPY" tests/app/rendered_cold_check.py --light portrait'
       - name: Surface textures in the real window (TEX_GATE, review sheet as VK_SHOT lines)
         if: ${{ inputs.script == 'textures' }}
         timeout-minutes: 60

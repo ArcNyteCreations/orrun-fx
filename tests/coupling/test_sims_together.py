@@ -56,7 +56,7 @@ def test_a_shot_from_before_keeps_its_solvers(vulkan):
     from orrunfx.core.commands import Engine
 
     e = Engine()
-    e.load_scene(str(SCENES / "format21-water-crate-air.orrun"))
+    e.load_scene(str(SCENES / "format22-water-crate-air.orrun"))
     st, water = e.scene.settings, e.scene.liquid_bodies[0]
     assert (st.sims_together, st.rigid_engine) == (False, "newton")
     assert st.hair_engine == "warp"

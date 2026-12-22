@@ -29,8 +29,9 @@ tests/cloud/test_runner_security.py). Standard library only. Each tick it:
               install step, or a workflow file so invalid that it never started), opens or updates one
               ``ci-broken`` issue listing every red workflow, so exactly one thread owns the fix (CLAUDE.md).
               Closes it when all of them are green again.
-``nightly``   starts by hand (workflow_dispatch) a nightly workflow whose last nightly run is over 26 hours old,
-              because GitHub's schedule can silently never fire (it never did here until December 2026).
+``nightly``   starts nightly.yml (orrunfx.cloud.nightly) when its window, 03:00 to 09:00 Pacific, is open and no
+              run of it is going or done, because GitHub's schedule can silently never fire. A nightly run is
+              re-run only if it still fits in that window.
 ``report``    a short CI health report for the last N hours, in the job summary and in the pinned
               "CI health" issue (updated in place, once a day).
 
@@ -57,6 +58,8 @@ import urllib.request
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable
+
+from . import nightly
 
 GITHUB_API = "https://api.github.com"
 # Workflows the doctor looks after. sound-reference and look-test are long by design and started by hand.
@@ -94,18 +97,9 @@ QUEUE_WINDOW_H = 6.0  # merge-queue failures this recent count towards "shared b
 QUEUE_MIN_PRS = 2  # different pull requests dropped by the same test before it is quarantined
 QUEUE_BRANCH = re.compile(r"^gh-readonly-queue/[^/]+/pr-(\d+)-")
 # Main runs that count for "is main green": merges and nightlies (hand-started runs are experiments, except
-# the nightlies the doctor itself starts).
+# the ones nightly.yml starts: nightly.started_by_nightly).
 MAIN_EVENTS = ("push", "schedule")
 RED = ("failure", "startup_failure", "timed_out")
-# Nightly workflows: name -> (file, inputs for a hand-started nightly). The doctor starts one when GitHub's
-# schedule missed it (see ``missed_nightlies``).
-NIGHTLIES = {
-    "tests": ("tests.yml", {}),
-    "gpu-tests": ("gpu-tests.yml", {"nightly": "true"}),
-    "ui-stress": ("ui-stress.yml", {}),
-    "mutation": ("mutation.yml", {}),
-}
-NIGHTLY_MAX_AGE_H = 26.0
 HEALTH_ISSUE = "CI health"
 CRASH_EXIT = re.compile(r"exit code (137|139|134|143|-1073741819|3221225477)\b")
 LOST_RUNNER = re.compile(r"runner has received a shutdown signal|lost communication with the server|"
@@ -289,8 +283,8 @@ def obelisk_state(runners: Iterable[dict], label: str = LOCAL_GPU_LABEL) -> str:
 def red_on_main(runs: Iterable[dict], skip_ids: Iterable[int] = ()) -> list[dict]:
     """The newest finished main run of every workflow, where that run is red. `runs` are newest first.
 
-    Cancelled and skipped runs say nothing about main and are passed over. Hand-started runs count only for
-    the nightly workflows (the doctor starts those itself when the schedule misses). Runs in `skip_ids` (just
+    Cancelled and skipped runs say nothing about main and are passed over. Hand-started runs count only when
+    nightly.yml started them, or when they are green. Runs in `skip_ids` (just
     re-run by the doctor for an outside cause) are passed over too."""
     skip = set(skip_ids)
     newest: dict = {}
@@ -299,7 +293,7 @@ def red_on_main(runs: Iterable[dict], skip_ids: Iterable[int] = ()) -> list[dict
             continue
         # a green hand-started run on main also clears a workflow (e.g. one that only runs weekly after a fix)
         ok_event = (r.get("event") in MAIN_EVENTS
-                    or (r.get("event") == "workflow_dispatch" and (r.get("name") in NIGHTLIES or r.get("conclusion") == "success")))
+                    or (r.get("event") == "workflow_dispatch" and (nightly.started_by_nightly(r) or r.get("conclusion") == "success")))
         if not ok_event or r.get("conclusion") in ("cancelled", "skipped", "neutral", None):
             continue
         newest.setdefault(r.get("workflow_id") or r.get("path") or r["name"], r)
@@ -322,15 +316,6 @@ def red_summary(run: dict, jobs: list[dict], logs: dict[int, str]) -> str:
     if not bad:
         lines.append(f"  - concluded `{run.get('conclusion')}` without a failed job")
     return "\n".join(lines) + "\n"
-
-
-def missed_nightlies(last_nightly: dict[str, str | None], now: _dt.datetime) -> list[str]:
-    """Nightly workflows whose newest nightly run (scheduled or started by the doctor) is too old or missing."""
-    out = []
-    for name, created in last_nightly.items():
-        if created is None or (now - _parse(created)).total_seconds() / 3600 > NIGHTLY_MAX_AGE_H:
-            out.append(name)
-    return out
 
 
 # ---------------------------------------------------------------------------------------------- report
@@ -537,6 +522,9 @@ def tick(gh: GitHub, now: _dt.datetime | None = None, wait_cancel_s: float = 180
                 if r.get("run_attempt", 1) > 1:
                     notes[-1] = notes[-1].replace("cancelled and re-run", "cancelled (already a retry, not re-run)")
                     break
+                if not nightly.may_rerun(r, now):
+                    notes[-1] = notes[-1].replace("cancelled and re-run", "cancelled (a nightly: no time left in its hours)")
+                    break
                 if not gh.dry_run:
                     end = time.time() + wait_cancel_s
                     while time.time() < end and gh.call("GET", f"actions/runs/{r['id']}")["status"] != "completed":
@@ -586,6 +574,8 @@ def tick(gh: GitHub, now: _dt.datetime | None = None, wait_cancel_s: float = 180
     for r in recent:
         if r.get("run_attempt", 1) > 1 or _newer_exists(r, runs):
             continue
+        if not nightly.may_rerun(r, now):
+            continue  # the PC is Arc's outside the nightly hours
         jobs = gh.jobs(r["id"])
         logs = {j["id"]: gh.log_tail(j["id"], 4000) for j in jobs if j.get("conclusion") == "failure"}
         if should_retry(r, jobs, logs, newer_run_exists=False):
@@ -689,23 +679,13 @@ def tick(gh: GitHub, now: _dt.datetime | None = None, wait_cancel_s: float = 180
                 {"body": "Every workflow's newest finished run on main is green again."})
         gh.call("PATCH", f"issues/{broken_open[0]['number']}", {"state": "closed"})
 
-    # nightlies GitHub's schedule missed -> start them by hand (once a day at most: the new run counts)
-    last = {}
-    for name, (file, _) in NIGHTLIES.items():
-        got = []
-        for ev in ("schedule", "workflow_dispatch"):
-            try:
-                ans = gh.call("GET", f"actions/workflows/{file}/runs?branch=main&event={ev}&per_page=5")
-            except RuntimeError:  # workflow file gone or renamed: nothing to start
-                ans = {"workflow_runs": [{"created_at": now.isoformat()}]}
-            got += ans.get("workflow_runs", []) if isinstance(ans, dict) else []
-        # (any hand-started run counts as that night's run: a gpu-tests run started for another reason
-        # delays its nightly by a day at most)
-        last[name] = max((r["created_at"] for r in got), default=None)
-    for name in missed_nightlies(last, now):
-        file, inputs = NIGHTLIES[name]
-        notes.append(f"nightly: {name} has had no nightly run for {NIGHTLY_MAX_AGE_H:.0f} h; started one by hand")
-        gh.call("POST", f"actions/workflows/{file}/dispatches", {"ref": "main", "inputs": inputs})
+    # no nightly run arrived by itself: start it (it waits for nothing, skips what already ran tonight)
+    try:
+        if nightly.needs_start(gh, now):
+            notes.append("nightly: none is running in tonight's window; started one")
+            gh.call("POST", f"actions/workflows/{nightly.WORKFLOW}/dispatches", {"ref": "main"})
+    except RuntimeError as exc:
+        notes.append(f"nightly: could not check or start it ({exc})")
     return notes
 
 

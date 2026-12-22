@@ -45,13 +45,14 @@ class Plume:
 
 
 def run_plume(q=6.0, dx=0.025, spin=2.0, t=6.0, subgrid="deardorff", turbulence=0.3, radius=0.06, half=0.6,
-              top=1.6, seed=1, dt=1 / 48, near=4.0, far=15.0, velocity_advection="maccormack") -> Plume:
+              top=1.6, seed=1, dt=1 / 48, near=4.0, far=15.0, velocity_advection="maccormack",
+              max_tiles=100_000) -> Plume:
     """Run the plume and measure it at stations between ``near`` and ``far`` plume diameters D* above the source."""
     from orrunfx.gas import vk
     from orrunfx.gas.settings import SPHERE, Channel, GasSettings, Source
 
     st = GasSettings(lo=(-half, -half, 0.0), hi=(half, half, top), dx=dx, closed=16, scalar_advection="conservative",
-                     vorticity=0.0, subgrid=subgrid, seed=seed, velocity_advection=velocity_advection)
+                     vorticity=0.0, subgrid=subgrid, seed=seed, velocity_advection=velocity_advection, max_tiles=max_tiles)
     s = vk.VkGasSolver(st, [Channel("temperature", threshold=0.05)])
     t0 = time.time()
     try:

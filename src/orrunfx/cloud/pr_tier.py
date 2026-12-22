@@ -44,15 +44,33 @@ def module_of(nodeid: str) -> str:
     return nodeid.split("::", 1)[0] + "::"
 
 
-def build(inputs: Path) -> dict:
-    """Merge the per-worker files ({nodeid: {"setup": s, "call": s}}) into one map; the larger time wins."""
+# the slowest tests' times from the merge queue's logs (2026-12-22): what the map falls back to when the Actions cache
+# has lost it, so the parts stay balanced until main's next run. Not kept up to date: main's times go over it.
+SEED = Path(__file__).resolve().parents[3] / "tests" / "test-times-seed.json"
+
+
+def read_map(path: Path | None, seed: Path = SEED) -> dict:
+    """The map at ``path`` over the ``seed``; a file that is missing or damaged counts as empty."""
+    tests: dict = {}
+    for f in (seed, path):
+        try:
+            tests.update(json.loads(f.read_text(encoding="utf-8"))["tests"] if f else {})
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+    return {"version": 1, "tests": tests}
+
+
+def build(inputs: Path, base: dict | None = None) -> dict:
+    """Merge the per-worker files ({nodeid: {"setup": s, "call": s}}) into one map; the larger time wins. A test
+    this run did not time keeps its time from ``base`` (the map before), so a cancelled run never empties the map."""
     tests: dict[str, dict[str, float]] = defaultdict(lambda: {"setup": 0.0, "call": 0.0})
     for f in sorted(inputs.glob("*.json")):
         for nodeid, t in json.loads(f.read_text(encoding="utf-8")).items():
             row = tests[nodeid]
             for when in ("setup", "call"):
                 row[when] = max(row[when], float(t.get(when, 0.0)))
-    return {"version": 1, "tests": {k: {w: round(v, 3) for w, v in t.items()} for k, t in sorted(tests.items())}}
+    new = {k: {w: round(v, 3) for w, v in t.items()} for k, t in tests.items()}
+    return {"version": 1, "tests": dict(sorted({**(base or {}).get("tests", {}), **new}.items()))}
 
 
 def heavy(durations: dict, limit: float = LIMIT_S) -> list[str]:
@@ -111,26 +129,31 @@ def shards(seconds: dict[str, float], total: int) -> dict[str, int]:
     return out
 
 
+def longest_first(nodeids: list[str], seconds: dict[str, float]) -> list[int]:
+    """Order (indices into ``nodeids``) that starts the longest modules first, each module's tests kept together and
+    in their own order: a long test picked up last would hold the whole shard while the other workers sit idle."""
+    return sorted(range(len(nodeids)), key=lambda i: (-seconds.get(module_of(nodeids[i]), 0.0), module_of(nodeids[i]), i))
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m orrunfx.cloud.pr_tier")
     sub = ap.add_subparsers(dest="cmd", required=True)
     b = sub.add_parser("build")
     b.add_argument("--inputs", type=Path, required=True)
     b.add_argument("--out", type=Path, required=True)
+    b.add_argument("--base", type=Path, help="the map before: its times stay for tests this run did not time")
     h = sub.add_parser("heavy")
     h.add_argument("--map", type=Path, required=True)
     h.add_argument("--limit", type=float, default=LIMIT_S)
     a = ap.parse_args(argv)
     if a.cmd == "build":
-        data = build(a.inputs)
-        a.out.write_text(json.dumps(data, indent=0), encoding="utf-8")
-        print(f"{len(data['tests'])} tests timed -> {a.out}")
+        timed = len(build(a.inputs)["tests"])
+        data = build(a.inputs, read_map(a.base))
+        print(f"{timed} tests timed, {len(data['tests'])} in the map -> {a.out}")
+        if data["tests"]:
+            a.out.write_text(json.dumps(data, indent=0), encoding="utf-8")
         return 0
-    try:
-        data = json.loads(a.map.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return 0  # no map yet: only the static rules apply
-    for nodeid in heavy(data, a.limit):
+    for nodeid in heavy(read_map(a.map), a.limit):  # no map yet: only the static rules apply
         print(nodeid)
     return 0
 

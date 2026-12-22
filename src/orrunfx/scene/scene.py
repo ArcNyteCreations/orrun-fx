@@ -46,13 +46,13 @@ class Settings:
     # False in files saved before format 20: those groups stay on VBD, as saved.
     cloth_unified: bool = True
     # sand, snow, mud, jelly, water, smoke and fire act on each other wherever they meet (docs/COUPLING_SIMS.md).
-    # False in files saved before format 22: there they pass through each other, as saved.
+    # False in files saved before format 23: there they pass through each other, as saved.
     sims_together: bool = True
     # rigid bodies and breakables: "slang" (solvers/rigid_slang.py, the sims' own GPU device) or "newton" (Newton's
-    # XPBD on Warp). "newton" in files saved before format 22, whose shots were made with it.
+    # XPBD on Warp). "newton" in files saved before format 23, whose shots were made with it.
     rigid_engine: str = "slang"
     # Hair Objects' fibres: "slang" or "warp", the same method on either (hair/solver.py). "warp" in files saved
-    # before format 22. A machine without a Vulkan device for the sims always takes "warp".
+    # before format 23. A machine without a Vulkan device for the sims always takes "warp".
     hair_engine: str = "slang"
     # repeatable: bit-identical re-runs (for caches, renders and tests); fast: up to several times quicker
     # on the GPU while working. See core/determinism.py.
@@ -987,6 +987,9 @@ class Scene:
     # Lighting (format 19, docs/plans/lighting.md): an orrunfx.look.Look as a dict (lights, world, backdrop, floor,
     # exposure, the preset it came from) in world metres. None: the viewport studio (look.studio_look), as before.
     lighting: dict | None = None
+    # Matched points between two body files (format 22, docs/plans/match-points.md): {"name", "list", "a", "b",
+    # "points"}. The files are named by path and content hash, never copied in.
+    matches: list[dict] = field(default_factory=list)
     # Composition arcs (format 13, docs/COMPOSITION.md): {"sublayers": [path], "references": [{name, asset, payload,
     # loaded, translate, scale}], "flat": true}, paths absolute while the app holds the scene. The objects, graph
     # and bricks above are the composed (flat) result; saving writes only this scene's own opinions.
@@ -1100,6 +1103,7 @@ class Scene:
             node_layout={k: list(v) for k, v in data.get("node_layout", {}).items()},
             bricks=[dict(b) if isinstance(b, dict) else b for b in data.get("bricks", [])],
             render=render_settings_from_dict(data.get("render") or {}),
+            matches=json.loads(json.dumps(data["matches"])) if data.get("matches") else [],
             lighting=json.loads(json.dumps(data["lighting"])) if data.get("lighting") else None,
             compose=json.loads(json.dumps(data["compose"])) if data.get("compose") else None,
             graph=json.loads(json.dumps(data["graph"])) if data.get("graph") else None,

@@ -29,7 +29,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtGui import QMouseEvent, QWheelEvent  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QApplication, QDockWidget, QPushButton  # noqa: E402
+from PySide6.QtWidgets import QApplication, QDockWidget, QPushButton, QToolButton  # noqa: E402
 
 from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app.main_window import WORKSPACE_DOCKS, MainWindow  # noqa: E402
@@ -775,8 +775,10 @@ def a_stage_bits(r, w):
 def a_lens_trays(r, w):
     """The Lens's tabbed trays: switch trays, filter across them, Changed only, set or reset a setting, add and
     remove a custom property."""
+    import shiboken6
+
     t = getattr(w, "lens_trays", None)
-    if t is None or not t.isVisible():
+    if t is None or not shiboken6.isValid(t) or not t.isVisible():  # Qt deletes it when the Lens shows something else
         return
     op = r.choice(["tab", "filter", "changed", "set", "reset", "custom"])
     if op == "tab":
@@ -867,6 +869,12 @@ def a_benches(r, w):
         if p is not None and p.isVisible():
             p.spp_box.setValue(r.randint(1, 256))
             (p.apply_btn if r.random() < 0.5 else p.revert_btn).click()
+    elif op == "light" and r.random() < 0.3:  # a preset from the view that shows the light (the arm's Light button)
+        from orrunfx.look import lighting as LT
+
+        if st.light_btn.isVisible():
+            assert w.light_menu().actions()
+        w.light_preset(r.choice([LT.STUDIO, *LT.PRESETS]))
     elif op == "light":  # the Light verb's card: a preset, a new lamp, its power, fog, or Remove (one undo step each)
         w._stage_verb("Light")
         p = getattr(w, "lighting_panel", None)
@@ -1633,6 +1641,73 @@ def a_draw_modes(r, w):
         QTest.keyClick(vp, Qt.Key_Tab)
 
 
+def a_paint_mode(r, w):
+    """Paint mode: the Paint button in the mode row on a shown field, then drags (strokes), the keys (E eraser,
+    I pick colour, F radius, X mirror, N new layer), the Paint box (tools, channels, scrub fields, tip, mirror, layer
+    rows, the Add, Layer, Detail and Export menus' first entries), undo and Tab out. Refusals (eraser with no
+    paint layer, a pick on bare tiles) are expected."""
+    pm = getattr(w, "paint_mode", None)
+    stage = getattr(w, "stage", None)
+    if pm is None or stage is None:
+        return
+    g = w.engine.scene.graph
+    if not pm.active:
+        fields = [k for k, n in g["nodes"].items() if n["type"] in ("field_sphere", "field_box", "field_paint")]
+        if not fields:
+            w._graph_edit("create_node", type="field_sphere", name="pt_ball", params={"radius": 0.2})
+            return
+        if g.get("display") not in fields:
+            w._graph_edit("set_node_flag", node=r.choice(fields), flag="display")
+            return
+        stage.mode_buttons["paint"].click()
+        return
+    vp = w.viewport
+    vp.setFocus()
+    box = pm.panel
+    step = r.choice(["drag", "drag", "key", "box", "box", "menu", "undo", "out"])
+    q = QPoint(r.randrange(vp.width() // 3, max(vp.width() // 3 + 1, 2 * vp.width() // 3)),
+               r.randrange(vp.height() // 3, max(vp.height() // 3 + 1, 2 * vp.height() // 3)))  # fmt: skip
+    if step == "drag":
+        q1 = q + QPoint(r.randint(-60, 60), r.randint(-60, 60))
+        QTest.mousePress(vp, Qt.LeftButton, Qt.NoModifier, q)
+        QApplication.sendEvent(vp, QMouseEvent(QEvent.MouseMove, QPointF(q1), QPointF(vp.mapToGlobal(q1)),
+                                               Qt.NoButton, Qt.LeftButton, Qt.NoModifier))  # fmt: skip
+        QTest.mouseRelease(vp, Qt.LeftButton, Qt.NoModifier, q1)
+    elif step == "key":
+        QTest.mouseMove(vp, q)
+        k = r.choice([Qt.Key_E, Qt.Key_I, Qt.Key_F, Qt.Key_X, Qt.Key_N, Qt.Key_Escape])
+        QTest.keyClick(vp, k)
+        if k == Qt.Key_F:  # the radius drag: a move, then a click keeps it
+            QTest.mouseMove(vp, q + QPoint(20, 0))
+            QTest.mouseClick(vp, Qt.LeftButton, Qt.NoModifier, q + QPoint(20, 0))
+    elif step == "box" and box is not None and box.isVisible():
+        pick = r.random()
+        if pick < 0.2:
+            f = r.choice([*box.fields.values(), box.radius, box.opacity])
+            f.committed.emit(r.uniform(f.spec.min, min(f.spec.max, 2)))
+        else:
+            btns = [*box.tool_buttons.values(), *box.chan_buttons.values(), *box.mirror_buttons.values(), box.tip_btn,
+                    *box.rows.findChildren(QToolButton)]
+            shown = [b for b in btns if b.isVisible() and b.isEnabled()]
+            if shown:
+                r.choice(shown).click()
+    elif step == "menu" and box is not None and box.isVisible():
+        menu = r.choice([box.add_btn.menu(), box.detail_btn.menu()])
+        acts = [a for a in menu.actions() if a.isEnabled() and not a.isSeparator() and a.menu() is None
+                and not a.text().endswith("…")]  # no file dialogs
+        if acts:
+            r.choice(acts).trigger()
+        if pm.layer is not None:
+            box._fill_layer_menu()
+            la = [a for a in box.layer_btn.menu().actions() if not a.text().endswith("…") and a.text()]
+            if la and r.random() < 0.5:
+                r.choice(la).trigger()
+    elif step == "undo":
+        QTest.keyClick(vp, Qt.Key_Z, Qt.ControlModifier)
+    else:
+        QTest.keyClick(vp, Qt.Key_Tab)
+
+
 def a_rig_mode(r, w):
     """Rig mode (R1, R2a, R2b): the Rig button in the mode row, then the Rig box buttons and keys (bind, joint
     placing, key, kinematic/physical, rocks, pose keys, the Build/Pose/Weights sub-tools, bones, chains, IK/FK,
@@ -1962,6 +2037,77 @@ def a_scene_map(r, w):
     mp.minimap_btn.isVisible() and r.random() < 0.1 and mp.minimap_btn.click()
 
 
+_BODIES: list[tuple[str, str]] = []
+
+
+def _test_bodies() -> tuple[str, str]:
+    """Two small made-up torsos (orrunfx_match_bodies), written once per run."""
+    if not _BODIES:
+        import orrunfx_match_bodies as B
+
+        d = Path(tempfile.mkdtemp(prefix="monkey-match-"))
+        _BODIES.append((str(B.write(d / "keep.obj", *B.torso(0.03, **B.KEEP))),
+                        str(B.write(d / "take.obj", *B.torso(0.025, **B.TAKE)))))
+    return _BODIES[0]
+
+
+def a_match_points(r, w):
+    """File > Match Points: start a match by path (no dialogs), then place, drag, remove and pick points, turn and
+    zoom the bodies, undo, set a height, check, and close, while the rest of the app goes on."""
+    if w.match_window is None or not w.match_window.isVisible():
+        w.act_match_points.trigger()
+    mw = w.match_window
+    if mw.match() is None:
+        mw.new_match(*_test_bodies())
+        return
+    v = mw.views[r.choice("ab")]
+    op = r.choice(["click", "click", "drag", "remove", "wheel", "view", "pick", "undo", "redo", "colour", "height",
+                   "all", "check", "move", "picker", "close"])
+    if op in ("click", "drag", "wheel") and v.isVisible():
+        a, b = rand_point(r, v), rand_point(r, v)
+        if op == "click":
+            QTest.mouseClick(v, r.choice([Qt.LeftButton, Qt.RightButton]), pos=a)
+        elif op == "drag":
+            if v.dots and r.random() < 0.5:
+                a = QPoint(*(round(c) for c in v.pixel(r.choice(list(v.dots.values()))[2])))
+            button = r.choice([Qt.LeftButton, Qt.RightButton])
+            QTest.mousePress(v, button, pos=a)
+            for t in (0.4, 1.0):
+                QTest.mouseMove(v, a + (b - a) * t)
+            QTest.mouseRelease(v, button, pos=b)
+        else:
+            QApplication.sendEvent(v, QWheelEvent(QPointF(a), v.mapToGlobal(QPointF(a)), QPoint(0, 0),
+                                                  QPoint(0, r.choice([-240, 120])), Qt.NoButton, Qt.NoModifier,
+                                                  Qt.NoScrollPhase, False))
+    elif op == "remove" and v.dots:
+        v.removed.emit(r.choice(list(v.dots)))
+    elif op == "view":
+        r.choice(list(mw.view_buttons.values())).click()
+    elif op == "pick" and mw.spots.count():
+        mw.spots.itemClicked.emit(mw.spots.item(r.randrange(mw.spots.count())))
+    elif op in ("undo", "redo", "colour"):
+        {"undo": mw.match_undo_btn, "redo": mw.match_redo_btn, "colour": mw.colour_btn}[op].click()
+    elif op == "height":
+        mw.heights[v.side].setValue(r.uniform(1.4, 2.0))
+    elif op == "all":  # every point where it belongs, so Check can run
+        import orrunfx_match_bodies as B
+
+        for side, shape in (("a", B.KEEP), ("b", B.TAKE)):
+            for k, p in B.places(**shape).items():
+                w.send("match_set_point", match=mw.name, point=k, side=side, position=p.tolist())
+    elif op == "check":
+        mw.check_btn.click()
+    elif op == "move" and mw.move_btn.isEnabled():  # the button opens a file dialog; the path is given here
+        mw.part.setCurrentIndex(r.randrange(mw.part.count()))
+        mw.nipple_size.setValue(r.randrange(40, 126))
+        mw.smooth.setChecked(r.random() < 0.3)
+        mw.move_shape(str(Path(_test_bodies()[0]).with_name(f"out{r.randrange(10**6)}.obj")))
+    elif op == "picker" and mw.picker.count():
+        mw.picker.activated.emit(mw.picker.currentIndex())
+    elif op == "close":
+        mw.close()
+
+
 def a_menu_action(r, w):
     getattr(w, r.choice(MENU_ACTIONS)).trigger()
 
@@ -1975,7 +2121,9 @@ ACTIONS = [
     (a_pyro, 1), (a_mpm, 1), (a_water, 1), (a_ocean, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_sim_parts, 2), (a_edit_mode, 4), (a_rig_mode, 3),
     (a_sculpt_mode, 3), (a_draw_modes, 3), (a_scene_map, 3), (a_benches, 3), (a_scene_dope, 2), (a_lens_trays, 2),
 ]  # fmt: skip
+ACTIONS.append((a_match_points, 3))
 ACTIONS.append((a_late_results, 2))  # issue 388's pattern (own line: the list above changes often)
+ACTIONS.append((a_paint_mode, 3))  # Paint mode (docs/plans/field-painter.md)
 
 
 # -- invariants -------------------------------------------------------------------------------------

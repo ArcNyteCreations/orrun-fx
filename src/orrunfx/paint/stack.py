@@ -18,19 +18,25 @@ Brick paint adds to the stack:
 from __future__ import annotations
 
 import copy
+import dataclasses
+from dataclasses import dataclass, field
 
 import numpy as np
 
 from .surface import BAKES, NB0
 
 INS = 32
-CHANNELS = ("albedo", "roughness", "specular", "metal", "normal", "anisotropy", "tangent")
-WIDTH = {"albedo": 3, "normal": 3, "tangent": 3}
-SLOT = {"albedo": 0, "roughness": 3, "specular": 4, "metal": 5, "normal": 6, "anisotropy": 9, "tangent": 10}
-CH = 13
+CHANNELS = ("albedo", "roughness", "specular", "metal", "normal", "anisotropy", "tangent", "emission", "height",
+            "opacity", "coat")
+WIDTH = {"albedo": 3, "normal": 3, "tangent": 3, "emission": 3}
+SLOT = {"albedo": 0, "roughness": 3, "specular": 4, "metal": 5, "normal": 6, "anisotropy": 9, "tangent": 10,
+        "emission": 13, "height": 16, "opacity": 17, "coat": 18}
+CH = 19
+DEPTH = 4  # paint.slang DEPTH: folders inside folders
 BLEND = ("normal", "multiply", "add", "subtract", "screen", "overlay", "detail")
 MASK_OP = ("multiply", "add", "subtract", "max", "min", "replace")
 PATTERNS = ("linear", "turned", "milled", "weld")
+CPU_SOURCES = ("triplanar", "planar", "cylindrical", "text")  # paint.fills: images read on the CPU
 PROFILES = ("noise", "periodic")
 
 
@@ -38,10 +44,35 @@ class StackError(ValueError):
     """A stack this path can't evaluate (the message says what and why)."""
 
 
+@dataclass
+class Folder:
+    """A group of layers (Substance's folder): its children are composited over what lies below, then the result
+    is mixed back over it by the folder's opacity times its masks."""
+
+    name: str = "Folder"
+    enabled: bool = True
+    opacity: float = 1.0
+    masks: list = field(default_factory=list)  # splatchar Masks
+    children: list = field(default_factory=list)  # Layers and Folders, bottom first
+    meta: dict = field(default_factory=dict)
+    kind: str = "folder"
+
+
+def flat_layers(items: list) -> list:
+    """Every layer in a tree of layers and folders, bottom first."""
+    out = []
+    for it in items:
+        out += flat_layers(it.children) if isinstance(it, Folder) else [it]
+    return out
+
+
 def with_metal(layers: list) -> list:
-    """Copies of ``layers`` where a fill that sets specular but not metal also sets metal from it."""
+    """Copies of ``layers`` where a fill that sets specular but not metal also sets metal from it (folders too)."""
     out = []
     for ly in layers:
+        if isinstance(ly, Folder):
+            out.append(dataclasses.replace(ly, children=with_metal(ly.children)))
+            continue
         ly = copy.copy(ly)
         if ly.kind == "fill" and "specular" in ly.channels and "metal" not in ly.channels:
             sp = ly.channels["specular"]
@@ -79,8 +110,10 @@ DATA_ALIGN = 256  # paint.slang DATA_ALIGN
 class Compiled:
     """A stack as instructions (``code``, (k, 32) float32) and the per-sample arrays they read (``data``)."""
 
-    def __init__(self, samples, layers: list, features=None, projections=None):
+    def __init__(self, samples, layers: list, features=None, projections=None, strokes=None, fills=None):
         self.s = samples
+        self.strokes = strokes  # paint layer -> (painted, alpha) per sample (paint.strokes.rasterise), or None
+        self.fills = fills  # (channel, source spec) -> (values, alpha) for the CPU fill sources (paint.fills)
         self.rows: list[list[float]] = []
         self.data: list[np.ndarray] = []
         self.size = 0
@@ -93,8 +126,24 @@ class Compiled:
         self.base = base
         self._row([5, self._put(np.concatenate([np.asarray(base[c], np.float64).reshape(len(samples), -1)
                                                 for c in CHANNELS], 1))])
-        for ly in with_metal(layers):
+        self._emit(with_metal(layers), 0)
+
+    def _emit(self, items: list, depth: int) -> None:
+        for ly in items:
             if not ly.enabled or ly.opacity <= 0:
+                continue
+            if isinstance(ly, Folder):
+                if depth >= DEPTH:
+                    raise StackError(f"folders go at most {DEPTH} deep")
+                if not ly.children:
+                    continue
+                self._row([6])
+                self._emit(ly.children, depth + 1)
+                self._row([1, float(ly.opacity)])
+                for mk in ly.masks:
+                    if mk.enabled:
+                        self._mask(mk)
+                self._row([7])
                 continue
             self._row([1, float(ly.opacity)])
             for mk in ly.masks:
@@ -104,9 +153,13 @@ class Compiled:
                 for ch, spec in ly.channels.items():
                     self._fill(ch, spec, ly.blend_mode(ch))
             else:
+                if "strokes" in ly.meta and not ly.painted:
+                    if self.strokes is None:
+                        raise StackError("a paint layer's strokes need the field's samples (a Field Paint node)")
+                    ly.painted, ly.alpha = self.strokes(ly)
                 for ch, vals in ly.painted.items():
                     self._check_channel(ch)
-                    v = np.asarray(vals, np.float64).reshape(len(samples), -1)
+                    v = np.asarray(vals, np.float64).reshape(len(self.s), -1)
                     a = ly.alpha.get(ch)
                     self._row([4, CHANNELS.index(ch), BLEND.index(ly.blend_mode(ch)), self._put(v), v.shape[1],
                                self._put(np.asarray(a, np.float64)) if a is not None else -1.0])
@@ -141,6 +194,10 @@ class Compiled:
     def _mask(self, mk) -> None:
         head = [2, 0, MASK_OP.index(mk.op), mk.lo, mk.hi, mk.contrast, 1.0 if mk.invert else 0.0, mk.opacity]
         p, k = mk.params, mk.kind
+        if k == "constant" and p.get("group") == "start":
+            return self._row([8])
+        if k == "constant" and p.get("group") == "end":
+            return self._row([9, MASK_OP.index(mk.op), 1.0 if mk.invert else 0.0, mk.opacity])
         if k == "paint":
             if mk.values is None:
                 q = [0.0]
@@ -251,9 +308,16 @@ class Compiled:
 
             col = srgb_to_acescg(rgba[:, :3]) if ch == "albedo" else rgba[:, :1].repeat(3, 1)
             self._row([4, CHANNELS.index(ch), BLEND.index(mode), self._put(col), 3, -1.0])
+        elif any(k in spec for k in CPU_SOURCES):
+            if self.fills is None:
+                raise StackError("image fills need the field's samples (a Field Paint node)")
+            v, a = self.fills(ch, spec)
+            v = np.asarray(v, np.float64).reshape(len(self.s), -1)
+            self._row([4, CHANNELS.index(ch), BLEND.index(mode), self._put(v), v.shape[1],
+                       self._put(np.asarray(a, np.float64)) if a is not None else -1.0])
         else:
             raise StackError(f"channel {ch!r}: {sorted(spec)} isn't a source brick paint has (value, noise, bump, "
-                             "grooves, projection)")
+                             f"grooves, projection, {', '.join(CPU_SOURCES)})")
 
     # -- running -------------------------------------------------------------------------------------------------
     def run(self) -> dict[str, np.ndarray]:
@@ -286,22 +350,66 @@ def _pkey(p: dict) -> str:
     return json.dumps({k: p[k] for k in sorted(p) if k != "rgba"}, sort_keys=True, default=str)
 
 
-def evaluate(samples, layers: list, features=None, projections=None) -> dict[str, np.ndarray]:
-    """The stack's channels per sample, on the GPU."""
-    return Compiled(samples, layers, features, projections).run()
+def evaluate(samples, layers: list, features=None, projections=None, strokes=None, fills=None
+             ) -> dict[str, np.ndarray]:
+    """The stack's channels per sample, on the GPU (``layers``: Layers and Folders, bottom first)."""
+    return Compiled(samples, layers, features, projections, strokes, fills).run()
 
 
 def evaluate_reference(samples, layers: list) -> dict[str, np.ndarray]:
-    """splatchar's numpy ``evaluate`` on the same samples (bakes from the same SDF bakes): the GPU's reference."""
+    """splatchar's numpy ``evaluate`` on the same samples (bakes from the same SDF bakes): the GPU's reference.
+    Folders: the children evaluated over what lies below, mixed back by the folder's opacity x its masks."""
     from splatchar.paint.layers import evaluate as np_evaluate
+    from splatchar.paint.layers import mask_stack
 
     sc = reference_scene(samples)
-    sc.layers = with_metal(layers)
-    need = {m.kind if m.kind != "bake" else m.params.get("name") for ly in layers for m in ly.masks}
+    every = flat_layers(layers)
+    folders = _folders(layers)
+    need = {m.kind if m.kind != "bake" else m.params.get("name") for ly in every + folders for m in ly.masks}
     for b in BAKES:
         if b in need:
             sc.bakes[b] = samples.bakes([b])[b]
-    return np_evaluate(sc)
+
+    def run(base: dict, items: list) -> dict:
+        cur, seg = base, []
+
+        def flush(cur):
+            if not seg:
+                return cur
+            sc.base, sc.layers = cur, list(seg)
+            seg.clear()
+            return np_evaluate(sc)
+
+        for it in with_metal(items):
+            if not isinstance(it, Folder):
+                seg.append(it)
+                continue
+            if not it.enabled or it.opacity <= 0 or not it.children:
+                continue
+            cur = flush(cur)
+            inner = run(cur, it.children)
+            m = mask_stack(sc, [mk for mk in it.masks if mk.enabled])
+            w = it.opacity * (np.ones(len(samples)) if m is None else np.asarray(m, np.float64))
+            out = {}
+            for c, v in cur.items():
+                v, iv = np.asarray(v, np.float64), np.asarray(inner[c], np.float64)
+                ww = w[:, None] if v.ndim == 2 else w
+                o = v + ww * (iv - v)
+                if c in ("normal", "tangent"):
+                    o = o / np.maximum(np.linalg.norm(o, axis=1, keepdims=True), 1e-12)
+                out[c] = o
+            cur = out
+        return flush(cur)
+
+    return run({k: np.asarray(v, np.float64).copy() for k, v in sc.base.items()}, layers)
+
+
+def _folders(items: list) -> list:
+    out = []
+    for it in items:
+        if isinstance(it, Folder):
+            out += [it, *_folders(it.children)]
+    return out
 
 
 def reference_scene(samples):

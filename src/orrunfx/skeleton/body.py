@@ -8,9 +8,9 @@ joint: offsets stay in the joint's bind frame, so nothing is regenerated or resh
 never written: the result holds the very same bytes (gate G5/M5).
 
 Skin weights: the body's own (per vertex, up to 8) remapped onto template joint indices through ``joint_map``.
-A better weight copy for bodies without weights belongs to skinning quality (RESEARCH row 9) and import-base
-phase 2; this module only checks a posed result (``mesh_volume``, ``edge_stretch``, ``inside``, over the poses
-in ``OWNER_JOINT_TEST``).
+A body with neither skeleton nor weights gets both from its own shape first (``splatchar.bodyrig.rig_mesh``, plan
+docs/plans/import-body-rig.md) and comes here with ``joint_frames`` and ``joint_sizes`` as well. This module checks a
+posed result (``mesh_volume``, ``edge_stretch``, ``inside``, over the poses in ``OWNER_JOINT_TEST``).
 """
 
 from __future__ import annotations
@@ -57,13 +57,20 @@ class AttachedBody:
 
 
 def attach_to_body(template: Skeleton, body: BodyMesh, joint_positions: dict[str, np.ndarray] | None = None,
-                   joint_map: dict[str, str] | None = None) -> AttachedBody:  # fmt: skip
+                   joint_map: dict[str, str] | None = None, joint_frames: dict[str, np.ndarray] | None = None,
+                   joint_sizes: dict[str, float] | None = None) -> AttachedBody:  # fmt: skip
     """Bind our joints (with their DOFs and limits), bones, muscles, ligaments and organs to ``body``.
 
     ``joint_positions``: ``{template joint: (3,) rest position in the body}``. ``joint_map``: ``{template joint:
     body weight-joint name}`` (identity names when None) for remapping the body's weights. A template joint with no
     position moves with its nearest positioned ancestor (it keeps its offset from it). The body's points are not
-    copied or changed."""
+    copied or changed.
+
+    ``joint_frames``: ``{template joint: (3, 3) world rotation of its bind frame in the body}``. A body standing in
+    another rest pose (a T-pose) needs them: hinges, bones and muscles turn with their joint, and each limit is
+    shifted so the same anatomical angle stops it (:func:`shift_limits`). ``joint_sizes``: ``{template joint: length
+    of its bone in the body / in the template}``; the offsets and radii riding the joint are scaled by it as a whole,
+    so a bone keeps its shape and still reaches the next joint."""
     sk = template.copy()
     pos = {k: np.asarray(v, np.float64) for k, v in (joint_positions or {}).items()}
     for k in pos:
@@ -81,9 +88,15 @@ def attach_to_body(template: Skeleton, body: BodyMesh, joint_positions: dict[str
         else:
             unmatched.append(j.name)
         moved[i, :3, 3] = B[i, :3, 3] + delta[i]
+    if joint_frames:
+        for k, R in joint_frames.items():
+            moved[sk.index(k), :3, :3] = np.asarray(R, np.float64)
+        shift_limits(sk, B, moved)
     for i, j in enumerate(sk.joints):
         j.bind = moved[i]
     sk._reindex()
+    if joint_sizes:
+        _resize_attachments(sk, joint_sizes)
     ji = jw = None
     if body.joint_indices is not None and body.joint_weights is not None:
         jm = joint_map or {}
@@ -102,6 +115,53 @@ def attach_to_body(template: Skeleton, body: BodyMesh, joint_positions: dict[str
             raise SkeletonError(f"body weights name joints with no template joint: {names[:8]} (give joint_map)")
         ji = np.where(ji < 0, 0, ji)
     return AttachedBody(sk, body, ji, jw, unmatched)
+
+
+def shift_limits(sk: Skeleton, before: np.ndarray, after: np.ndarray) -> None:
+    """Limits of ``sk`` (relative to the rest pose ``before``, (J, 4, 4)) made relative to the rest pose ``after``.
+
+    The new rest is the old one with each joint turned by some angles of its own hinges against the next joint above
+    that has hinges; those angles are taken off min and max and added to ``rest``. The rest pose itself always stays
+    allowed. A joint held in a pose outside its limits keeps that as its end stop."""
+    for i, j in enumerate(sk.joints):
+        dofs = [d for d in j.dofs if d.kind == "rot"]
+        if not dofs:
+            continue
+        p = j.parent
+        while p >= 0 and not sk.joints[p].dofs and sk.joints[p].parent >= 0:
+            p = sk.joints[p].parent
+        A0, A1 = (np.eye(3), np.eye(3)) if p < 0 else (before[p, :3, :3], after[p, :3, :3])
+        turn = (A0.T @ before[i, :3, :3]).T @ (A1.T @ after[i, :3, :3])
+        q = _hinge_angles([d.axis for d in dofs], turn)
+        for d, a in zip(dofs, q, strict=True):
+            d.min, d.max, d.rest = min(d.min - float(a), 0.0), max(d.max - float(a), 0.0), d.rest + float(a)
+
+
+def _hinge_angles(axes, R: np.ndarray, hold: float = 0.03) -> np.ndarray:
+    """Hinge angles (degrees) that come closest to rotation ``R``, preferring small ones: with an arm raised sideways
+    two shoulder hinges line up, and without ``hold`` they would take large turns that cancel each other."""
+    q = np.zeros(len(axes))
+    for _ in range(60):
+        r = (rot.dof_matrix(axes, q) - R).ravel()
+        J = np.stack([(rot.dof_matrix(axes, q + e) - rot.dof_matrix(axes, q - e)).ravel() / 2e-3
+                      for e in np.eye(len(axes)) * 1e-3], 1)  # fmt: skip
+        k = np.radians(hold)
+        step = -np.linalg.solve(J.T @ J + k**2 * np.eye(len(axes)), J.T @ r + k**2 * q)
+        q = q + step * min(1.0, 30.0 / max(np.abs(step).max(), 1e-12))
+        if np.abs(step).max() < 1e-7:
+            break
+    return q
+
+
+def _resize_attachments(sk: Skeleton, sizes: dict[str, float]) -> None:
+    for k in sizes:
+        sk.index(k)
+    for a in sk.attachments:
+        ks = [np.full(len(an.points), float(sizes.get(an.joint, 1.0))) for an in a.anchors]
+        for an, k in zip(a.anchors, ks, strict=True):
+            an.points = an.points * k[:, None]
+        if a.radii is not None:
+            a.radii = a.radii * np.concatenate(ks)
 
 
 # ------------------------------------------------------------------ skinning and checks

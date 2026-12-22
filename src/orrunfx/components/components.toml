@@ -268,6 +268,31 @@ dest = "{components}/stable-audio-3"
 env = { ORRUNFX_SA3_PYTHON = "{venv_python}", HF_HOME = "{hf_home}" }
 modules = ["orrunfx.audio.foley.render"]
 
+[[component]]
+id = "paint-ai-sdxl"
+name = "AI texturing (SDXL + depth ControlNet)"
+purpose = "Optional. Paints an object from a text prompt on your own GPU (Paint > AI texture, local backend). Not needed for a hosted API or your own ComfyUI server."
+group = "Materials"
+product = "orrun-fx"
+required = false
+version = "sdxl-base-1.0 + controlnet-depth-sdxl-1.0"
+licence = "CreativeML Open RAIL++-M (use rules; VAE fix MIT)"
+licence_url = "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/blob/main/LICENSE.md"
+homepage = "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0"
+redistribute = false
+bundle = false
+accept_licence = true
+source = "python-tool"
+python = "3.12"
+packages = ["diffusers==0.43.0", "transformers==5.27.1", "accelerate==1.16.0", "torch", "pillow"]
+torch_backend = "cu128"
+hf = [{ repo = "stabilityai/stable-diffusion-xl-base-1.0", allow = ["model_index.json", "scheduler/*", "text_encoder/*.json", "text_encoder/model.fp16.safetensors", "text_encoder_2/*.json", "text_encoder_2/model.fp16.safetensors", "tokenizer/*", "tokenizer_2/*", "unet/*.json", "unet/diffusion_pytorch_model.fp16.safetensors", "vae/*.json", "LICENSE.md"] }, { repo = "diffusers/controlnet-depth-sdxl-1.0", allow = ["config.json", "diffusion_pytorch_model.fp16.safetensors"] }, { repo = "madebyollin/sdxl-vae-fp16-fix", allow = ["config.json", "diffusion_pytorch_model.safetensors"] }]
+approx_size = 13_000_000_000
+dest = "{components}/paint-ai-sdxl"
+env = { ORRUNFX_PAINTAI_PYTHON = "{venv_python}", HF_HOME = "{hf_home}" }
+modules = ["orrunfx.paint.ai_local"]
+pins = { "orrunfx.paint.ai_local:BASE_MODEL" = "stabilityai/stable-diffusion-xl-base-1.0", "orrunfx.paint.ai_local:CONTROLNET" = "diffusers/controlnet-depth-sdxl-1.0", "orrunfx.paint.ai_local:VAE" = "madebyollin/sdxl-vae-fp16-fix" }
+
 # ---------------------------------------------------------------------------------------------------
 # Code that talks to the network without downloading a component. The drift test accepts these
 # modules; anything else that downloads must be listed under a component's `modules`.
@@ -281,6 +306,7 @@ modules = ["orrunfx.audio.foley.render"]
 "orrunfx.components.fetch" = "the component downloader itself"
 "orrunfx.components.hf" = "the component downloader's Hugging Face side (file lists and model files)"
 "orrunfx.components.store" = "resolves GitHub release assets for components"
+"orrunfx.paint.ai" = "Paint > AI texture: sends depth/normal pictures only to the image backend the person set up (their ComfyUI or local server, or a hosted API they ticked consent for); downloads no component"
 "orrunfx.updates" = "Help > Check for Updates: reads this repository's GitHub release list to say whether a newer Orrun FX is out; downloads nothing"
 
 # ---------------------------------------------------------------------------------------------------

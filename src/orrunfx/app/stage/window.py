@@ -56,7 +56,8 @@ VERBS: tuple[Verb, ...] = (
     Verb("Model", "Layout", "Build the scene: Add puts objects in; select one to see its settings (Lens)"),
     Verb("Sculpt", "Layout", "Sculpt mode: brushes on any field, tissues on a Character Body  (F radius, Shift+F "
                              "strength, Ctrl inverts, Shift smooths)", mode="sculpt"),
-    Verb("Paint", None, "Paint is not ready yet: painting on fields works from code mode; its brushes are being built"),
+    Verb("Paint", "Layout", "Paint mode: brushes, layers, folders and smart materials on any field  (E eraser, "
+                            "I pick colour, F radius, X mirror)", mode="paint"),
     Verb("Dress", "Cloth", "The pattern window: draw panels, sew seams, pick fabrics", ("Pattern",), "CHARACTER"),
     Verb("Groom", "Groom", "Groom hair and fur: brushes on the shelf, drag on the skin. Shift smooths, Ctrl inverts",
          group="CHARACTER"),
@@ -531,6 +532,8 @@ MODE_ROW = (
     ("edit", "Edit", "Edit mode: faces, edges, corners and parts of a field model  (Tab)"),
     ("sculpt", "Sculpt", "Sculpt mode: brushes on any field, tissues on a Character Body  (F radius, Shift+F strength, "
                          "Ctrl inverts, Shift smooths)"),
+    ("paint", "Paint", "Paint mode: brushes, layers, folders and smart materials on any field  (E eraser, I pick "
+                       "colour, F radius, X mirror)"),
     ("rig", "Rig", "Rig mode: hinges, pistons and gears on the parts; drag to pose, I to key, P for physical"),
     ("curve", "Curve", "Curve mode: click points of a Field Spline, drag points and handles; E extrude, C close"),
     ("retopo", "Retopo", "Retopo mode: four clicks on the surface make a quad; R relax, M mirror, U UV layout"),
@@ -746,6 +749,16 @@ class StageChrome(QObject):
         self.heat_scale.clicked.connect(lambda: self.on_heat is not None and self.on_heat())
         self.heat_scale.setVisible(False)
         bl.addWidget(self.heat_scale)
+        # the shot's light: only while Lit or Rendered shows it; a click picks a lighting preset (on_light)
+        self.on_light = None
+        self.light_btn = StageButton("Light", "The shot's lighting. Click to pick a preset: portrait, studio, "
+                                     "real world, epic, magical")
+        self.light_btn.setObjectName("stageLight")
+        self._light_on = False  # the view draws the shot's light (_place_view shows the button, room allowing)
+        self._light_full = "Light"  # its whole text; a short arm shows only "Light" (_place_view)
+        self.light_btn.clicked.connect(lambda: self.on_light is not None and self.on_light())
+        self.light_btn.setVisible(False)
+        bl.addWidget(self.light_btn)
         self.ruler = MiniRuler()
         self.ruler.scrubbed.connect(self._scrub)
         bl.addWidget(self.ruler, 1)
@@ -936,6 +949,17 @@ class StageChrome(QObject):
             self.ruler.setMinimumWidth(140 if shown else 48)
         self._replace()
 
+    def set_light(self, label: str, shown: bool) -> None:
+        """The lighting button in the bottom arm: the preset in use, shown while the view draws the shot's light."""
+        text = f"Light: {label}"
+        if self._light_full != text:
+            self._light_full = text
+            self.light_btn.setText(text)
+            self.light_btn.setAccessibleName(text)
+            self.light_btn.updateGeometry()
+        self._light_on = shown
+        self._replace()
+
     def set_camera(self, text: str) -> None:
         """The view's camera, as the bottom arm shows it (e.g. "persp 33mm")."""
         self.cam_label.setText(f"<span style='color:{TOKENS['text.tertiary']}'>CAM</span> {text.upper()}")
@@ -1085,6 +1109,15 @@ class StageChrome(QObject):
         self._playing = on
         self._play_face(self._play_icon_only)
         self._replace()
+
+    def _light_face(self, face: int) -> None:
+        """The lighting button's face: 0 "Light: <preset>", 1 "Light", 2 its icon. The accessible name
+        always says the whole of it."""
+        text = (self._light_full, "Light", "")[face]
+        if self.light_btn.text() != text:
+            self.light_btn.setText(text)
+            self.light_btn.setIcon(QIcon() if text else icon(VERB_ICONS["Light"], size=16))
+            self.light_btn.updateGeometry()
 
     def _play_face(self, icon_only: bool) -> None:
         """Play shows its word, or (bottom arm short of room) only its icon; its name stays for tooltips and focus."""
@@ -1238,6 +1271,7 @@ class StageChrome(QObject):
             b.updateGeometry()
         self.scene_label.setMaximumWidth(140 if tight else 16777215)
         if not tight:
+            self.scene_label.setVisible(True)
             self.saved_label.setVisible(True)
 
     def _arm_need(self) -> int:
@@ -1248,8 +1282,10 @@ class StageChrome(QObject):
 
     def _squeeze(self, avail: int) -> None:
         """Still too wide when tight (wide system fonts, 200% zoom): the scene name gives up width first, then the
-        saved word goes, so every button on the arm stays whole."""
+        saved word goes, then the name itself (the window title keeps it), so every button on the arm stays
+        whole."""
         self.scene_label.setMaximumWidth(140)
+        self.scene_label.setVisible(True)
         self.saved_label.setVisible(True)
         over = self._arm_need() - avail
         if over > 0:
@@ -1257,6 +1293,9 @@ class StageChrome(QObject):
             over = self._arm_need() - avail
         if over > 0:
             self.saved_label.setVisible(False)
+            over = self._arm_need() - avail
+        if over > 0:
+            self.scene_label.setVisible(False)
             self._arm_lay.invalidate()
 
     # -- placement -----------------------------------------------------------------------------------
@@ -1564,15 +1603,27 @@ class StageChrome(QObject):
         # the verb leg's end (or, narrow, right next to it) when its readouts need the room
         start = int(W * 0.2)
         least = MARGIN + leg_w + MARGIN if main_bottom > top - MARGIN else MARGIN
-        for w in (self.cam_label, self.cache_label):
+        for w in (self.cam_label, self.cache_label, self.cook_label):
             w.setVisible(True)
         if self.chip.text() != self._chip_full:
             self.chip.setText(self._chip_full)
             self.chip.updateGeometry()
+        self._light_face(0)
+        if self.light_btn.isHidden() == self._light_on:
+            self.light_btn.setVisible(self._light_on)
         if self._play_icon_only:
             self._play_face(False)
         if self._frame_short:
             self._frame_face(False)
+        # the light's name goes before the arm reaches further left: "Light", then its icon; the word comes back
+        # where the arm has to reach further anyway
+        for face in (0, 1, 2) if self._light_on else ():
+            self._light_face(face)
+            lay.invalidate()
+            if W - MARGIN - start >= cut + 2 * PAD + lay.minimumSize().width() + leg_w:
+                break
+        else:
+            self._light_face(1)
         for drop in (None, self.cam_label, self.cache_label):  # shed the least needed readouts first
             if drop is not None:
                 drop.setVisible(False)
@@ -1587,14 +1638,24 @@ class StageChrome(QObject):
             lay.invalidate()
             return cut + 2 * PAD + lay.minimumSize().width() + leg_w - (W - MARGIN - start)
 
-        # still short (wide system fonts at 200% zoom): the selection name shortens, then Play keeps only its icon,
-        # then the frame shows only the current frame; no button is ever cut
+        # still short (wide system fonts at 200% zoom): the light keeps only its icon, the selection name shortens,
+        # then Play keeps only its icon, then the frame shows only the current frame, and last the light goes (the Z menu and the Light tool
+        # keep its presets), then the cook state in words; no button is ever cut
         fm = self.chip.fontMetrics()
         floor = fm.horizontalAdvance("Wwww…")
-        for step in ("name", "name", "play", "frame", "name", "name"):
+        for step in ("light", "name", "name", "play", "frame", "name", "name", "no light", "no cook"):
             over = short()
             if over <= 0:
                 break
+            if step == "light":
+                self._light_face(2)
+                continue
+            if step == "no light":
+                self.light_btn.setVisible(False)
+                continue
+            if step == "no cook":
+                self.cook_label.setVisible(False)
+                continue
             if step == "play":
                 self._play_face(True)
                 continue
@@ -1627,7 +1688,7 @@ class StageChrome(QObject):
         lays = (self._arm_lay, self._leg_lay, self._bottom_lay, self._view_lay)
         return (self.host.width(), self.host.height(), tuple(lay.sizeHint().toTuple() for lay in lays),
                 self._bottom_lay.minimumSize().width(), self.hint.isVisible(), self.hint.sizeHint().width(),
-                tuple(getattr(self, "open", [])), int(getattr(self, "timeline_extra", 0)),
+                self._light_on, self._light_full, tuple(getattr(self, "open", [])), int(getattr(self, "timeline_extra", 0)),
                 tuple(self.drawers[n].fit_height() for n in getattr(self, "open", [])), self.bench.to_json())
 
     def _replace(self) -> None:
@@ -1697,7 +1758,8 @@ class StageChrome(QObject):
                 leg.append(self.group_buttons[v.group])
             leg.append(self.verb_buttons[v.name])
         leg += [self.more_btn, self.tool_btn]
-        bottom = [self.map_btn, self.prev_btn, self.chip, self.next_btn, self.heat_scale, self.ruler, self.frame_btn, self.jobs_btn, self.cancel_btn,
+        bottom = [self.map_btn, self.prev_btn, self.chip, self.next_btn, self.heat_scale, self.light_btn,
+                  self.ruler, self.frame_btn, self.jobs_btn, self.cancel_btn,
                   self.play_btn]
         modes = [*self.view_buttons.values(), self.view_more]
         return [w for w in (*arm, *leg, *bottom, *modes) if not w.isHidden()]

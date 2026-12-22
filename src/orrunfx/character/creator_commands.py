@@ -25,7 +25,8 @@ import numpy as np
 
 CREATE_READS = ("character_sliders", "character_presets", "character_tiers")
 CREATE_EDITS = ("new_character", "set_character_sliders", "apply_character_preset", "set_character_outputs",
-                "create_character_batch", "reroll_character", "promote_character", "publish_character")  # fmt: skip
+                "create_character_batch", "reroll_character", "promote_character", "publish_character",
+                "import_body")  # fmt: skip
 CREATE_COMMANDS = CREATE_READS + CREATE_EDITS
 TIERS = ("hero", "background", "crowd", "far")
 OUTPUTS = ("mesh", "surfels")
@@ -195,6 +196,42 @@ class CreatorCommands:
                            position=list(position or [0.0, 0.0, 0.0]))
         self._creator_label(f"new character {name}")
         return self._creator_state(name, g)
+
+    def import_body(self, path: str, name: str = "", height_m: float = 0.0, up: str = "auto", tier: str = "background",
+                    position: list | None = None, look: bool = True, skin_mm: float = 0.0) -> dict[str, Any]:  # fmt: skip
+        """Make a posable character from a finished body mesh (OBJ, glTF/GLB or USD) that has no skeleton. Its shape
+        is kept exactly as it is; our skeleton, joint limits, bones and muscles are placed from the body's own shape
+        and its skin gets weights, fingers included. The body must stand in an A-pose or T-pose with open hands,
+        fingers apart, and hands and arms clear of the body. height_m: the person's height in metres (0: the file's own
+        size, in m, cm or mm). up: z, y or auto. The result says how closely our body fitted (fit_p90_mm,
+        hand_fit_p90_mm). look also brings the file's textures and materials: skin becomes our skin, eyes, teeth and
+        clothes keep their maps, see-through parts (cornea, lashes, hair cards) are left out and named under "look".
+        skin_mm: the skin's detail size, 0.3 to 4 (0: 1 mm; finer needs far more memory and time). About 20 s, and one
+        to three minutes more for the textures. One undo step."""
+        from splatchar.bodyrig import NotABody
+
+        from .body_look import SKIN_MM_RANGE
+        from .import_body import import_package
+
+        if tier not in TIERS:
+            raise _err(f"tier must be one of {TIERS}")
+        name = name or Path(path).stem
+        if name in self.scene.object_names():
+            raise _err(f"object {name!r} already exists")
+        lo, hi = SKIN_MM_RANGE
+        if skin_mm and not lo <= skin_mm <= hi:
+            raise _err(f"skin_mm must be {lo} to {hi}, or 0")
+        try:
+            package, report = import_package(path, name, characters_dir(), up, float(height_m), bool(look),
+                                             float(skin_mm))
+        except NotABody as e:
+            raise _err(f"{Path(path).name}: {e}") from None
+        except (ValueError, OSError) as e:
+            raise _err(f"{Path(path).name}: {e}") from None
+        self.create_object("character", name, package=package, tier=tier, output="mesh",
+                           position=list(position or [0.0, 0.0, 0.0]))  # fmt: skip
+        self._creator_label(f"import body {name}")
+        return {"name": name, "package": package, **report}
 
     def set_character_sliders(self, name: str, values: dict, final: bool = True) -> dict[str, Any]:
         """Move sliders ({id: SDs}); the rest hold (height scales the body as the population does; torso and leg

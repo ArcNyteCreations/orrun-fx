@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 22
+FORMAT_VERSION = 23
 
 
 class FormatError(ValueError):
@@ -241,7 +241,13 @@ def _character_channels(c: dict, fps: float) -> None:
 
 
 def _v21_to_v22(d: dict) -> dict:
-    """Format 22: sand, water and smoke act on each other (``settings.sims_together``). In older files they passed
+    """Format 22: ``matches``, matched points between two body files (docs/plans/match-points.md). Older files have
+    none. Nothing is written."""
+    return d
+
+
+def _v22_to_v23(d: dict) -> dict:
+    """Format 23: sand, water and smoke act on each other (``settings.sims_together``). In older files they passed
     through each other; those keep doing so. Their rigid bodies and hair stay on the solvers the shot was made with
     (``settings.rigid_engine``, ``settings.hair_engine``)."""
     st = d.setdefault("settings", {}) if d.get("settings") is None else d["settings"]
@@ -276,7 +282,8 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     18: ("lighting: older files keep the viewport studio (nothing stored)", _v18_to_v19),
     19: ("unified cloth solver off for older files (their Fast groups stay on VBD)", _v19_to_v20),
     20: ("character keys become frame channels (same playback)", _v20_to_v21),
-    21: ("sand, water and smoke pass through each other, rigid bodies stay on Newton in older files", _v21_to_v22),
+    21: ("matched points between bodies (none in older files)", _v21_to_v22),
+    22: ("sand, water and smoke pass through each other, rigid bodies stay on Newton in older files", _v22_to_v23),
 }
 
 

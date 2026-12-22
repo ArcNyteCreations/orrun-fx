@@ -126,7 +126,7 @@ class FlipCore:
         self.n_tris = self.n_verts = 0
         self.n_sheet = 0
         self.sheet_scale = 1.0
-        self.sheet_by_mass = True  # cloth's push spreads by the water there; False: scenes before format 22
+        self.sheet_by_mass = True  # cloth's push spreads by the water there; False: scenes before format 23
         self.sed = None  # MPM material in the water: (MpmCore, solid share, 1 / grain size, porous) per material
         self.n_sed = 0
         self._sed_solid = False

@@ -60,8 +60,11 @@ GROUPS: dict[str, tuple[str, ...]] = {
                "field_panel_line", "field_torch", "field_melt_report", "field_jet", "field_acid",
                "field_pour", "field_heat_from_sim", "field_harden_from_sim", "field_collider", "field_grow"),
     "bricks": ("bricks_from_field", "brick_edit", "brick_stroke", "brick_info", "list_bricks", "remove_bricks"),
-    "paint": ("paint_layers", "paint_add_layer", "paint_set_layer", "paint_remove_layer", "paint_add_mask",
-              "paint_smart_material", "paint_stroke", "paint_project_image"),
+    "paint": ("paint_layers", "paint_describe", "paint_shelf", "paint_add_layer", "paint_add_folder", "paint_set_layer",
+              "paint_move_layer", "paint_remove_layer", "paint_add_mask", "paint_set_mask", "paint_remove_mask",
+              "paint_smart_material", "paint_save_smart", "paint_stroke", "paint_erase", "paint_project_image",
+              "paint_fill_image", "paint_text", "paint_material_folder", "paint_detail", "paint_export", "paint_ai_views",
+              "paint_ai_texture"),
     "compose": ("describe_composition", "add_sublayer", "remove_sublayer", "add_reference", "set_reference",
                 "remove_reference", "set_brick_frames", "bake_brick_frames", "export_usd_layers"),
     "edit": ("field_pick", "field_select", "field_features", "field_edit_op", "field_edit_ops", "field_edit_set",
@@ -92,6 +95,9 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "render": ("get_render_settings", "set_render_settings", "render_final"),
     "lighting": ("list_light_presets", "apply_light_preset", "get_lighting", "set_lighting", "add_light", "set_light",
                  "remove_light"),  # presets, lamps, sky/HDRI world, sweep, exposure (docs/plans/lighting.md)
+    # matched points on two bodies, their check and moving a region across (docs/plans/match-points.md)
+    "match": ("match_start", "match_set_point", "match_remove_point", "match_remove", "match_set_height", "get_match",
+              "match_check", "match_transfer"),
     "markers": ("add_marker", "remove_marker", "list_markers"),
     "sound": ("list_sound_materials", "object_modes", "render_sound", "panel_modes", "strike_panel", "crumple_sound"),
     "acoustics": ("acoustics_status", "acoustics_fetch_steam_audio", "acoustics_load", "acoustics_export_blend",

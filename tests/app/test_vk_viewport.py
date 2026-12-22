@@ -392,3 +392,40 @@ def test_heatmap_temperature_colours_a_box_per_vertex(vk_app):
     left, right = ends(hot)
     assert np.abs(left - right).sum() > 60  # cold (purple) one side, hot (yellow) the other
     assert np.abs(hot.astype(float) - flat).mean() > 2  # without thermal data the box stays the no-data grey
+
+
+def test_character_shows_its_files_colours(vk_app):
+    """An imported body's look: a colour per point in Solid and Lit, its see-through triangles left out, Wire and
+    Color as before."""
+    from types import SimpleNamespace
+
+    from orrunfx.app.worker import Snapshot
+
+    pts = np.array([[-0.5, 0, 0], [0, 0, 0], [0.5, 0, 0], [-0.5, 0, 1], [0, 0, 1], [0.5, 0, 1]], np.float32)
+    pts = np.concatenate([pts, pts[:, :] - np.float32([0, 0.05, 0])])  # a second sheet in front: see-through
+    quad = lambda a, b, c, d: [(a, b, c), (a, c, d)]  # noqa: E731
+    tris = np.array(quad(0, 1, 4, 3) + quad(1, 2, 5, 4) + quad(6, 8, 11, 9), np.int32)
+    rgb = np.array([[200, 40, 40]] * 12, np.uint8)
+    rgb[[2, 5]] = 40, 40, 200
+    look = SimpleNamespace(rgb=rgb, live=lambda t: t[:4])
+    vp = _view(size=(400, 300))
+    vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], fluids=[]))
+    vp.character_show = "mesh"
+    vp.set_snapshot(Snapshot(0, 0.0, characters={"K": {"mesh": {"points": pts, "triangles": tris}, "surfels": None,
+                                                        "source": "core", "look": look}}))
+    vp.camera.yaw, vp.camera.pitch = -np.pi / 2, 0.0
+    vp.frame_all()
+    got = {}
+    for mode in ("solid", "lit", "color"):
+        vp.set_shading(mode)
+        a = _rgb(vp.render_to_image(400, 300))
+        got[mode] = a
+    # by hue: Lit is darker than Solid
+    reds = {m: int(((a[..., 0] > 2 * a[..., 1]) & (a[..., 0] > 2 * a[..., 2]) & (a[..., 0] > 30)).sum())
+            for m, a in got.items()}  # fmt: skip
+    blues = {m: int(((a[..., 2] > 2 * a[..., 1]) & (a[..., 2] > 1.5 * a[..., 0]) & (a[..., 2] > 30)).sum())
+             for m, a in got.items()}  # fmt: skip
+    print(reds, blues)
+    assert min(reds["solid"], reds["lit"]) > 2000 and min(blues["solid"], blues["lit"]) > 300
+    assert reds["color"] < 500
+    vp.close()

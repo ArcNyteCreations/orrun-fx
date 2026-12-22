@@ -1,0 +1,288 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Paint in the real app on a PC GPU, in the Rendered view (not collected by pytest): a machined housing painted by
+an agent's scripts (``scripted``, code mode, no mouse or keys), one Rendered rebuild a stroke, timed. With ``--ui``
+also the same housing painted from the Paint box and with the mouse (``showcase``) and paint_bench.py's steps.
+Pictures are printed as ``VK_SHOT`` lines. slang-render.yml with cmd=tests/app/paint_mode_shots.py, app=true,
+target=obelisk or moonhome.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+import traceback
+import weakref
+from concurrent.futures import Future
+from pathlib import Path
+
+PROFILE = "--profile" in sys.argv or bool(os.environ.get("ORRUNFX_PAINT_PROFILE"))  # where a stroke's time goes
+UI = "--ui" in sys.argv  # also the parts that send mouse and key events (not while someone uses the PC)
+OUT = Path(next((a for a in sys.argv[1:] if not a.startswith("-")), "paint-mode-out")).resolve()
+os.environ.update(ORRUNFX_PAINT_GPU="1", ORRUNFX_PAINT_SHOTS=str(OUT))
+os.environ.setdefault("ORRUNFX_PAINT_SETTLE", "4")
+os.environ.setdefault("ORRUNFX_PAINT_QUIET", "1")
+
+
+def housing(w) -> str:
+    """A machined pump housing (base plate with bolts, a body with a recessed panel, a flanged boss, ribs): edges for
+    wear, corners for dirt. Returns the shown node."""
+    send = w.send
+
+    def shape(kind, name, **params):
+        send("create_node", type=kind, name=name, params=params)
+        return name
+
+    def join(name, mode, a, bs, **params):
+        send("create_node", type="field_boolean", name=name, params={"mode": mode, **params})
+        send("connect", source=a, output="field", target=name, input="a")
+        for b in bs:
+            send("connect", source=b, output="field", target=name, input="b")
+        return name
+
+    base = shape("field_box", "base", size=[0.34, 0.24, 0.024], center=[0, 0, 0.012], corner_radius=0.004)
+    body = shape("field_box", "body", size=[0.22, 0.16, 0.13], center=[0, 0, 0.085], corner_radius=0.012)
+    solids = join("casting", "union", base, [body], seam="round", radius=0.008)
+    panel = shape("field_box", "panel", size=[0.16, 0.012, 0.08], center=[0, -0.08, 0.09], corner_radius=0.005)
+    cut = join("recessed", "subtract", solids, [panel])
+    more = [shape("field_cylinder", "boss", radius=0.05, height=0.05, edge_radius=0.003, center=[0, 0, 0.17]),
+            shape("field_cylinder", "flange", radius=0.066, height=0.012, edge_radius=0.002, center=[0, 0, 0.19])]
+    bolts = [shape("field_cylinder", f"bolt{i}", radius=0.011, height=0.014, edge_radius=0.0015,
+                   center=[x, y, 0.029]) for i, (x, y) in enumerate(
+                       [(-0.145, -0.095), (0.145, -0.095), (-0.145, 0.095), (0.145, 0.095)])]
+    ribs = [shape("field_box", f"rib{i}", size=[0.05, 0.012, 0.07], center=[x, y, 0.055], corner_radius=0.002)
+            for i, (x, y) in enumerate([(-0.125, -0.045), (-0.125, 0.045), (0.125, -0.045), (0.125, 0.045)])]
+    full = join("joined", "union", cut, [*more, *bolts, *ribs])
+    bore = shape("field_cylinder", "bore", radius=0.036, height=0.08, center=[0, 0, 0.18])
+    join("housing", "subtract", full, [bore])
+    send("set_node_flag", node="housing", flag="display")
+    return "housing"
+
+
+def showcase() -> dict:
+    """The housing painted from the Paint box and with the mouse: chipped paint, hazard stripes, a label, dirt, dust."""
+    import math
+
+    import numpy as np
+    import paint_bench as B
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+
+    w = B.MainWindow(layout="stage")
+    B.show(w)
+    vp = w.viewport
+    vp.set_textures("full", 2048 << 20)
+    w.set_shading("lit")  # Paint mode itself goes to Rendered, on a real GPU
+    housing(w)
+    B.wait(w)
+    w.stage.mode_buttons["paint"].click()
+    B.wait(w)
+    view = vp.shading
+    pm, cam = w.paint_mode, vp.camera
+    if not pm.active:
+        raise RuntimeError(f"Paint mode did not start: {w.engine.get_node_status()}")
+    cam.yaw, cam.pitch = math.radians(90.0 + 28.0), math.radians(24.0)
+    cam.frame(np.array([-0.17, -0.12, 0.0]), np.array([0.17, 0.12, 0.2]))
+    vp.update()
+    B.app.processEvents()
+
+    def smart(name):
+        menu = next(a for a in pm.panel.add_btn.menu().actions() if a.menu() is not None and "Smart" in a.text())
+        next(a for a in menu.menu().actions() if a.text() == name).trigger()
+        B.wait(w)
+
+    smart("Chipped Paint")
+    if B.VIEW == "rendered":  # 16 times the texels: a PC GPU only
+        pm.send("paint_detail", detail=32)
+        B.wait(w)
+    B.shot(w, "06-housing-chipped.png")
+    pm.set_color([0.93, 0.68, 0.05])
+    pm.radius_px, pm.hardness, pm.tip = 9.0, 0.9, "round"
+    pm.pick_layer(None)
+    y = -0.074  # the recess's floor
+    stroke_s = []
+    for x in (-0.055, -0.025, 0.005, 0.035):
+        B.drag(w, [[x, y, 0.062], [x + 0.022, y, 0.084]], "stripe")
+        t0 = time.perf_counter()  # the mouse is up: the paint cook, then the first Rendered frame that shows it
+        B.wait(w)
+        t1 = time.perf_counter()
+        vp.render_to_image()
+        stroke_s.append([round(t1 - t0, 3), round(time.perf_counter() - t1, 3)])
+    pm.send("paint_text", text="ORRUN 07", origin=[-0.06, y, 0.1], u=[0.12, 0, 0], v=[0, 0, 0.022],
+            color=[0.95, 0.95, 0.9])
+    B.wait(w)
+    B.shot(w, "07-housing-strokes-label.png")
+    smart("Dirt Cavities")
+    smart("Dust")
+    row = pm.rows[0]
+    pm.send("paint_set_layer", index=row["path"], changes={"opacity": 0.5})
+    B.wait(w)
+    B.shot(w, "08-housing-dirt-dust.png")
+    QTest.keyClick(vp, Qt.Key.Key_Tab)
+    B.wait(w)
+    B.shot(w, "09-housing-object-mode.png")
+    return {"rows": [[r["kind"], r["name"], r["strokes"]] for r in pm.rows], "exposed": B.exposed, "view": view,
+            "stroke_cook_and_frame_s": stroke_s}
+
+
+class Sampler:
+    """Where every thread is, 100 times a second while ``on``: seconds per stack of this repo's functions."""
+
+    def __init__(self):
+        import collections
+        import threading
+
+        self.on, self.stacks, self.ticks = False, collections.Counter(), 0
+        threading.Thread(target=self._run, name="paint-sampler", daemon=True).start()
+
+    def _run(self) -> None:
+        import threading
+
+        me = threading.get_ident()
+        while True:
+            time.sleep(0.01)
+            if not self.on:
+                continue
+            self.ticks += 1
+            names = {t.ident: t.name for t in threading.enumerate()}
+            for ident, f in sys._current_frames().items():
+                if ident == me:
+                    continue
+                rows = []
+                while f is not None:
+                    c = f.f_code
+                    if ("orrunfx" in c.co_filename or "orrunrender" in c.co_filename) and c.co_name != "_run":
+                        rows.append(f"{os.path.basename(c.co_filename)}:{f.f_lineno}:{c.co_name}")
+                    f = f.f_back
+                if rows:
+                    self.stacks[names.get(ident, "?") + " | " + " < ".join(rows[:10])] += 1
+
+    def report(self, strokes: int) -> None:
+        print(f"PAINT_PROFILE {self.ticks} ticks over {strokes} strokes; share of all ticks per stack", flush=True)
+        for k, v in self.stacks.most_common(40):
+            print(f"PAINT_PROFILE {v / max(self.ticks, 1):6.1%} {k[:600]}", flush=True)
+
+
+def scripted() -> dict:
+    """The same housing painted by an agent's script (code mode's run_script) with no mouse or keys: each script is a
+    stroke, and each makes the Rendered view remake its renderer. Seconds of each script and its first frame."""
+    import math
+
+    import numpy as np
+    import paint_bench as B
+
+    w = B.MainWindow(layout="stage")
+    B.show(w)
+    vp = w.viewport
+    vp.set_textures("full", 2048 << 20)
+    housing(w)
+    B.wait(w)
+    w.set_shading(B.VIEW)
+    cam = vp.camera
+    cam.yaw, cam.pitch = math.radians(90.0 + 28.0), math.radians(24.0)
+    cam.frame(np.array([-0.17, -0.12, 0.0]), np.array([0.17, 0.12, 0.2]))
+
+    def rendered(t=1200):
+        """Frames until the Rendered view draws (its first compile runs in a helper; Solid shows meanwhile)."""
+        end = time.monotonic() + t
+        while B.VIEW == "rendered" and (vp._rendered is None or vp._rendered.sv is None):
+            B.app.processEvents()
+            vp.render_to_image()
+            if vp._rendered is not None and vp._rendered.failed is not None:
+                raise RuntimeError(f"Rendered did not start: {vp._rendered.status}")
+            if time.monotonic() > end:
+                raise RuntimeError(f"Rendered still not drawing after {t} s: {vp._rendered and vp._rendered.status}")
+            time.sleep(0.05)
+
+    def run(code):
+        was = weakref.ref(vp._rendered.sv) if B.VIEW == "rendered" else None
+        t0 = time.perf_counter()
+        answer: Future = Future()
+        w.agent_link.request.emit("run_script", {"code": code, "label": "paint"}, answer)  # as a connected agent's
+        while not answer.done():
+            B.app.processEvents()
+            time.sleep(0.001)
+        answer.result()  # a script that failed raises here
+        B.wait(w)
+        t1 = time.perf_counter()
+        vp.render_to_image()
+        seconds.append([round(t1 - t0, 3), round(time.perf_counter() - t1, 3)])
+        if was is not None and vp._rendered.sv is not None and vp._rendered.sv is not was():
+            rebuilt.append(len(seconds))
+            sv = vp._rendered.sv
+            parts.append({"load_s": round(sv.load_s, 3), **{k: round(v, 3) for k, v in sv.r.timings.items()}})
+
+    rebuilt: list = []  # the scripts after which Rendered drew with a new renderer
+    parts: list = []  # where each new renderer's time went
+    seconds: list = []
+    t0 = time.perf_counter()
+    rendered()
+    start_s = round(time.perf_counter() - t0, 1)
+    run('paint_smart_material("housing", "chipped_paint")')
+    sampler = Sampler() if PROFILE else None
+    if sampler is not None:
+        sampler.on = True
+    for i in range(10):
+        x, z = -0.06 + 0.024 * (i % 5), 0.062 + 0.03 * (i // 5)
+        run(f'paint_stroke("housing", [[{x}, -0.074, {z}], [{x + 0.014}, -0.074, {z + 0.02}]], 0.004, '
+            f"color=[0.93, 0.68, {0.05 + 0.08 * i}], hardness=0.9)")
+    if sampler is not None:
+        sampler.on = False
+        sampler.report(10)
+    B.shot(w, "10-housing-by-script.png")
+    layers = w.engine.paint_layers(w.engine.scene.graph["display"])["layers"]
+    return {"view": vp.shading, "start_s": start_s, "seconds": seconds, "rebuilt": len(rebuilt), "parts": parts[-3:], "strokes": sum(len(r.get("strokes") or []) if isinstance(
+        r.get("strokes"), list) else int(r.get("strokes") or 0) for r in layers)}
+
+
+def part(name: str) -> int:
+    """One part's steps in this process, its report and pictures printed."""
+    import faulthandler
+
+    faulthandler.enable()
+    code = 1
+    try:
+        if name == "bench":
+            import paint_bench  # same folder (run as a script)
+
+            rep = paint_bench.main()
+            print("PAINT " + json.dumps(rep), flush=True)
+            code = 0 if rep["entered"] and rep["box"] and rep["back"] and not rep["cooks_on_the_mouse"] else 1
+        elif name == "script":
+            rep = scripted()
+            print("PAINT_SCRIPT " + json.dumps(rep), flush=True)
+            drew = rep["view"] != "rendered" or rep["rebuilt"] == len(rep["seconds"])  # every script's paint was drawn
+            code = 0 if rep["strokes"] == 10 and drew else 1
+        else:
+            rep = showcase()
+            print("PAINT_HOUSING " + json.dumps(rep), flush=True)
+            code = 0 if rep["view"] == "rendered" else 1
+    except BaseException:  # noqa: BLE001 - print it here: the app's hooks may swallow it
+        traceback.print_exc(file=sys.stdout)
+    sys.stdout.flush()
+    sys.stderr.flush()
+    return code
+
+
+if __name__ == "__main__":
+    if os.environ.get("ORRUNFX_PAINT_PART"):
+        os._exit(part(os.environ["ORRUNFX_PAINT_PART"]))  # as textures_shots.py: skip teardown after a real swapchain
+    import subprocess
+
+    from PySide6.QtGui import QImage
+    from textures_shots import _log_shot
+
+    code = 0
+    for name in ("script", "housing", "bench") if UI else ("script",):  # a process each: a second app window after a real swapchain's crashed
+        rc = subprocess.run([sys.executable, __file__, str(OUT)], env={**os.environ, "ORRUNFX_PAINT_PART": name,
+                                                                          **({"ORRUNFX_PAINT_PROFILE": "1"} if PROFILE else {})},
+                            timeout=2400).returncode  # fmt: skip
+        print(f"PAINT_PART {name} exit {rc}", flush=True)
+        code = code or rc
+    for f in sorted(OUT.glob("*.png")):
+        jpg = f.with_suffix(".jpg")
+        QImage(str(f)).save(str(jpg), quality=88)
+        _log_shot(f.stem, jpg)
+    sys.stdout.flush()
+    os._exit(1 if code else 0)
