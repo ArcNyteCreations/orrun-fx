@@ -2,6 +2,8 @@
 """Whole cooks in batches of tiles (docs/plans/painter-whole-cook.md): the same bytes as all of the object at once."""
 
 import copy
+import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -361,3 +363,61 @@ def test_changing_the_detail_keeps_the_bricks(monkeypatch):
         PN._SAMPLES.clear()
         _same(PN.paint_field(f, PN.parse(stack), 48, r), want[r])
     assert len(made) == 1
+
+
+_GUARD = r"""
+import ctypes, mmap, sys
+from types import SimpleNamespace
+import numpy as np
+from orrunfx.paint import stack as ST
+from orrunfx.paint.gpu import gpu
+
+try:
+    g = gpu()
+except Exception as e:  # no Vulkan driver at all
+    print("skip: no Vulkan device:", e)
+    sys.exit(0)
+if "llvmpipe" not in g.dev.info.adapter_name:
+    print("skip: a hardware GPU's addresses are not host pointers")
+    sys.exit(0)
+libc = ctypes.CDLL(None)
+libc.mmap.restype = ctypes.c_void_p
+libc.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_long]
+libc.mprotect.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int]
+page = mmap.PAGESIZE
+
+
+def ends_at_a_hole(a):  # a buffer whose next byte always faults
+    at = libc.mmap(None, 2 * page, mmap.PROT_READ | mmap.PROT_WRITE, mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS, -1, 0)
+    assert libc.mprotect(at + page, page, 0) == 0
+    raw = np.ascontiguousarray(a, np.float32).tobytes()
+    ctypes.memmove(at + page - len(raw), raw, len(raw))
+    return SimpleNamespace(device_address=at + page - len(raw))
+
+
+n = 256
+smp = np.zeros((n, 8), np.float32)
+smp[:, 6] = 1.0
+code = np.zeros((3, ST.INS), np.float32)
+code[:, 0] = 1.0  # a layer's start, three times
+out = g.buffer(nbytes=4 * ST.CH * n)
+g.run("ps_stack", n, None, [g.buffer(smp), g.buffer(smp), ends_at_a_hole(code), g.buffer(smp), out], [3, 8])
+g.read(out, np.float32, (n, ST.CH))
+print("stack")
+dabs = np.tile(np.float32([0, 0, 0, 1, 0.5, 1, 0, 0]), (3, 1))
+cov = g.buffer(nbytes=4 * n)
+g.run("ps_dabs", n, None, [g.buffer(smp), ends_at_a_hole(dabs), cov], [3])
+assert (g.read(cov, np.float32, (n,)) == 1.0).all()
+print("ok")
+"""
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="needs mmap/mprotect and lavapipe")
+def test_the_kernels_read_nothing_past_their_lists():
+    """lavapipe ran one load past the last instruction with no lane left: a stack of exactly 32 instructions (one
+    page) crashed now and then. Here the byte after the instructions, and after a stroke's dabs, always faults."""
+    r = subprocess.run([sys.executable, "-c", _GUARD], capture_output=True, text=True, timeout=300)
+    assert r.returncode == 0, (r.returncode, r.stdout[-500:], r.stderr[-1500:])
+    if r.stdout.startswith("skip"):
+        pytest.skip(r.stdout.strip())
+    assert r.stdout.strip().endswith("ok")
