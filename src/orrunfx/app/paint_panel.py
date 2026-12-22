@@ -1,0 +1,536 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Paint mode's box (docs/plans/field-painter.md, UI bible v3): a glass box on the Stage's right edge, as the
+Sculpt box. The brush (tool, colour, the channels it lays down, radius, flow, hardness, tip, mirror), the layer
+stack with folders (top first; each row says its kind, opacity and whether it shows), Add (paint layer, fill,
+folder, smart material, generator mask, image fill, material folder), detail, Export with presets and AI texture.
+
+Words, never colour alone: a layer's chip is beside its name and kind; latched buttons are amber-marked. Every
+control sends a command (one undo step), the same thing an agent can do.
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from PySide6.QtCore import QPoint, QRect, QTimer
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QColorDialog,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QFileDialog,
+    QFormLayout,
+    QGridLayout,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QLineEdit,
+    QMenu,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ..core.params import ParamSpec
+from .paint_mode import CHANNEL_WORDS, TIP_WORDS, _srgb_chip
+from .sculpt_mode import col
+from .stage.components import GlassFrame, StageButton, ui_font
+from .stage.editbox import BOX_W, ScrubField
+from .theme import TOKENS
+
+RADIUS = ParamSpec("Radius", "px", 2, 600, 2, 200, 1, 0)
+UNIT = ParamSpec("Value", "", 0, 1, 0, 1, 0.01, 2)
+HEIGHT = ParamSpec("Height", "mm", -20, 20, -2, 2, 0.05, 2)
+GLOW = ParamSpec("Glow", "", 0, 1000, 0, 50, 0.5, 1)
+OPACITY = ParamSpec("Opacity", "", 0, 1, 0, 1, 0.01, 2)
+KIND_WORDS = {"fill": "Fill", "paint": "Paint", "folder": "Folder"}
+DETAIL_WORDS = {0: "Detail: Field's own", -1: "Detail: Auto", 8: "Detail: 8", 16: "Detail: 16", 32: "Detail: 32"}
+EXPORT_DIR = Path.home() / "Orrun FX" / "exports"
+
+
+def _label(text: str, name: str, size: str = "size.xs") -> QLabel:
+    lb = QLabel(text)
+    lb.setObjectName(name)
+    lb.setFont(ui_font(size))
+    lb.setWordWrap(True)
+    return lb
+
+
+class ChipButton(StageButton):
+    """A StageButton with a colour chip at its right end (a layer's colour, the brush colour): the words say
+    what it is, the chip only adds the colour."""
+
+    def __init__(self, text: str = "", tip: str = "", checkable: bool = False):
+        super().__init__(text, tip, checkable=checkable)
+        self.chip: QColor | None = None
+        self.setProperty("lead", True)
+
+    def set_chip(self, c: QColor | None) -> None:
+        self.chip = c
+        self.update()
+
+    def paintEvent(self, _event) -> None:
+        super().paintEvent(_event)
+        if self.chip is None:
+            return
+        from PySide6.QtGui import QPainter, QPen
+
+        p = QPainter(self)
+        s = 14
+        r = self.rect()
+        p.setPen(QPen(col("edit.keyline", 0.7), 1))
+        p.setBrush(self.chip)
+        p.drawRect(r.right() - s - 8, r.center().y() - s // 2, s, s)
+        p.end()
+
+
+class PaintPanel(GlassFrame):
+    """The Paint mode box. ``sync()`` re-reads the mode and places the box."""
+
+    def __init__(self, viewport: QWidget, mode, stage=None):
+        super().__init__("chrome", viewport)
+        self.setObjectName("stagePaintBox")
+        self.setFixedWidth(BOX_W + 130)
+        self.viewport, self.mode, self.stage = viewport, mode, stage
+        if stage is not None:
+            self.backdrop = stage.backdrop
+            stage.backdrop.panels.append(self)
+        lay = QVBoxLayout(self)
+        rim = int(TOKENS["rim.width"]) + 3
+        lay.setContentsMargins(rim + 4, rim, rim + 4, rim)
+        lay.setSpacing(int(TOKENS["space.1"]))
+        head = QHBoxLayout()
+        self.title = _label("", "paintBoxTitle", "size.md")
+        self.title.setFont(ui_font("size.md", bold=True))
+        head.addWidget(self.title, 1)
+        head.addWidget(_label("Paint", "paintBoxKind"))
+        lay.addLayout(head)
+        # tool
+        row = QHBoxLayout()
+        row.setSpacing(2)
+        self.tool_buttons: dict[str, StageButton] = {}
+        for k, word, tip in (("paint", "Brush", "Paint the lit channels along a drag"),
+                             ("erase", "Eraser", "Take the active paint layer's paint away along a drag  (E)"),
+                             ("pick", "Pick", "Pick the colour under the cursor  (I)")):  # fmt: skip
+            b = StageButton(word, tip, checkable=True)
+            b.setObjectName(f"paintTool_{k}")
+            b.clicked.connect(lambda _=False, t=k: mode.set_tool(t))
+            row.addWidget(b, 1)
+            self.tool_buttons[k] = b
+        lay.addLayout(row)
+        # colour and the channels the brush lays down
+        row = QHBoxLayout()
+        row.setSpacing(2)
+        self.swatch = ChipButton("", "The brush colour: click to choose")
+        self.swatch.setObjectName("paintSwatch")
+        self.swatch.clicked.connect(self._choose_colour)
+        row.addWidget(self.swatch, 1)
+        lay.addLayout(row)
+        lay.addWidget(_label("The brush paints (lit):", "editBoxLabel"))
+        crow = QGridLayout()
+        crow.setSpacing(2)
+        self.chan_buttons: dict[str, StageButton] = {}
+        for i, (ch, word) in enumerate(CHANNEL_WORDS.items()):
+            b = StageButton(word, f"Paint {word.lower()} with this brush (lit) or leave it as it is", checkable=True)
+            b.setObjectName(f"paintChannel_{ch}")
+            b.clicked.connect(lambda _=False, c=ch: mode.toggle_channel(c))
+            crow.addWidget(b, i // 3, i % 3)
+            self.chan_buttons[ch] = b
+        lay.addLayout(crow)
+        g = QGridLayout()
+        g.setHorizontalSpacing(int(TOKENS["space.1"]))
+        self.fields: dict[str, ScrubField] = {}
+        specs = (("roughness", "Roughness", UNIT), ("metal", "Metal", UNIT), ("height", "Height mm", HEIGHT),
+                 ("glow", "Glow", GLOW), ("flow", "Flow", UNIT), ("hardness", "Hardness", UNIT))  # fmt: skip
+        for i, (k, word, spec) in enumerate(specs):
+            g.addWidget(_label(word, "editBoxLabel"), (i // 3) * 2, i % 3)
+            f = ScrubField(spec, float(getattr(mode, k)), f"Brush {word.lower()}")
+            f.setObjectName(f"paintField_{k}")
+            f.committed.connect(lambda v, key=k: self._set(key, float(v)))
+            g.addWidget(f, (i // 3) * 2 + 1, i % 3)
+            self.fields[k] = f
+        lay.addLayout(g)
+        row = QHBoxLayout()
+        row.setSpacing(2)
+        row.addWidget(_label("Radius px (F)", "editBoxLabel"))
+        self.radius = ScrubField(RADIUS, mode.radius_px, "Brush radius")
+        self.radius.setObjectName("paintField_radius")
+        self.radius.committed.connect(lambda v: self._set("radius_px", float(v)))
+        row.addWidget(self.radius, 1)
+        self.tip_btn = StageButton("", "Brush tip: round, square, spatter, grain, chalk (click to cycle)")
+        self.tip_btn.setObjectName("paintTip")
+        self.tip_btn.clicked.connect(mode.cycle_tip)
+        row.addWidget(self.tip_btn, 1)
+        lay.addLayout(row)
+        row = QHBoxLayout()
+        row.setSpacing(2)
+        row.addWidget(_label("Mirror", "editBoxLabel"))
+        self.mirror_buttons: dict[str, StageButton] = {}
+        for a in "xyz":
+            b = StageButton(a.upper(), f"Paint the mirror image across the {a.upper()} plane too"
+                            + ("  (X)" if a == "x" else ""), checkable=True)  # fmt: skip
+            b.setObjectName(f"paintMirror_{a}")
+            b.clicked.connect(lambda _=False, k=a: mode.toggle_mirror(k))
+            row.addWidget(b)
+            self.mirror_buttons[a] = b
+        lay.addLayout(row)
+        # layers
+        lay.addWidget(_label("Layers (top first; folders indent theirs)", "editBoxLabel"))
+        self.rows = QWidget(self)
+        self.rows_lay = QVBoxLayout(self.rows)
+        self.rows_lay.setContentsMargins(0, 0, 0, 0)
+        self.rows_lay.setSpacing(2)
+        lay.addWidget(self.rows)
+        row = QHBoxLayout()
+        row.setSpacing(2)
+        self.add_btn = StageButton("Add", "Add a paint layer, fill, folder, smart material, mask or image")
+        self.add_btn.setObjectName("paintAddMenu")
+        self.add_btn.setMenu(self.add_menu())
+        self.layer_btn = StageButton("Layer", "The active layer: show or hide, move, put in a folder, remove")
+        self.layer_btn.setObjectName("paintLayerMenu")
+        self.layer_btn.setMenu(QMenu(self))
+        self.layer_btn.menu().aboutToShow.connect(self._fill_layer_menu)
+        row.addWidget(self.add_btn, 1)
+        row.addWidget(self.layer_btn, 1)
+        row.addWidget(_label("Opacity", "editBoxLabel"))
+        self.opacity = ScrubField(OPACITY, 1.0, "Active layer opacity")
+        self.opacity.setObjectName("paintField_opacity")
+        self.opacity.committed.connect(self._opacity)
+        row.addWidget(self.opacity)
+        lay.addLayout(row)
+        row = QHBoxLayout()
+        row.setSpacing(2)
+        self.detail_btn = StageButton("", "Texel detail of this object's paint: finer for small marks (more memory)")
+        self.detail_btn.setObjectName("paintDetailMenu")
+        dm = QMenu(self)
+        for k, word in DETAIL_WORDS.items():
+            dm.addAction(word.split(": ")[1], lambda k=k: mode.send("paint_detail", detail=k))
+        self.detail_btn.setMenu(dm)
+        self.export_btn = StageButton("Export", "Bake and write the painted object for another app")
+        self.export_btn.setObjectName("paintExportMenu")
+        self.export_btn.setMenu(self.export_menu())
+        self.ai_btn = StageButton("AI", "AI texture: an image model you set up paints a layer (off until set up)")
+        self.ai_btn.setObjectName("paintAIMenu")
+        am = QMenu(self)
+        am.addAction("AI Texture from a Prompt…", self.ai_texture)
+        am.addAction("Set Up AI Texturing…", self.ai_setup)
+        self.ai_btn.setMenu(am)
+        row.addWidget(self.detail_btn, 1)
+        row.addWidget(self.export_btn, 1)
+        row.addWidget(self.ai_btn, 1)
+        lay.addLayout(row)
+        for b in self.findChildren(StageButton):  # buttons fill their row: the latch mark never covers a word
+            b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.hide()
+
+    # -- reading -------------------------------------------------------------------------------------------------
+    def sync(self) -> None:
+        m = self.mode
+        if not m.active:
+            self.hide()
+            return
+        self.title.setText(m.host or m.node or "")
+        for k, b in self.tool_buttons.items():
+            b.setChecked(k == m.tool)
+        hexc = "#" + "".join(f"{round(v * 255):02X}" for v in m.color)
+        self.swatch.set_chip(QColor.fromRgbF(*m.color))
+        self.swatch.setText(f"Colour {hexc}")
+        for ch, b in self.chan_buttons.items():
+            b.setChecked(ch in m.channels)
+        for k, f in self.fields.items():
+            f.set_value(float(getattr(m, k)))
+        self.radius.set_value(m.radius_px)
+        self.tip_btn.setText(f"Tip: {TIP_WORDS[m.tip]}")
+        for a, b in self.mirror_buttons.items():
+            b.setChecked(a in m.mirror)
+        self._fill_rows()
+        row = m.active_row()
+        self.opacity.setEnabled(row is not None)
+        self.layer_btn.setEnabled(row is not None)
+        if row is not None:
+            self.opacity.set_value(row["opacity"])
+        self.detail_btn.setText(DETAIL_WORDS.get(m.detail, f"Detail: {m.detail}"))
+        self.show()
+        self._fit()
+        QTimer.singleShot(0, self, self._fit)
+
+    def _fill_rows(self) -> None:
+        while self.rows_lay.count():
+            it = self.rows_lay.takeAt(0)
+            w = it.widget() if it is not None else None
+            if w is not None:
+                w.hide()
+                w.deleteLater()
+        rows = self.mode.rows
+        new = StageButton("New paint layer (next stroke)", "The next stroke starts a new paint layer on top  (N)",
+                          checkable=True)  # fmt: skip
+        new.setObjectName("paintLayerNew")
+        new.setChecked(self.mode.layer is None)
+        new.clicked.connect(lambda: self.mode.pick_layer(None))
+        self._row(new, 0)
+        for r in rows[:24]:
+            extra = f" · {r['strokes']} stroke{'' if r['strokes'] == 1 else 's'}" if r["kind"] == "paint" else ""
+            text = (f"{r['name']} · {'AI ' if r['ai'] else ''}{KIND_WORDS[r['kind']].lower()}"
+                    f" · {round(r['opacity'] * 100)}%{extra}{'' if r['enabled'] else ' · hidden'}")
+            b = ChipButton(text, "Make this the active layer (strokes go into a paint layer)", checkable=True)
+            b.setObjectName("paintLayerRow")
+            b.set_chip(_srgb_chip(r["chip"]))
+            b.setChecked(r["path"] == self.mode.layer)
+            b.clicked.connect(lambda _=False, p=r["path"]: self.mode.pick_layer(p))
+            self._row(b, r["depth"])
+        if len(rows) > 24:
+            self.rows_lay.addWidget(_label(f"and {len(rows) - 24} more (paint_layers lists them all)",
+                                           "editBoxLabel"))  # fmt: skip
+
+    def _row(self, b: StageButton, depth: int) -> None:
+        """A layer row across the box, a folder's layers indented under it."""
+        b.setProperty("lead", True)
+        b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        h = QHBoxLayout()
+        h.setContentsMargins(16 * depth, 0, 0, 0)
+        h.addWidget(b)
+        w = QWidget(self.rows)
+        w.setLayout(h)
+        h.setSpacing(0)
+        self.rows_lay.addWidget(w)
+
+    def _fit(self) -> None:
+        if not self.isVisible():
+            return
+        lay = self.layout()
+        h = lay.totalHeightForWidth(self.width()) if lay is not None else 0
+        if h > 0 and h != self.height():
+            self.setFixedHeight(h)
+        self.place()
+
+    def place(self) -> None:
+        st, v = self.stage, self.viewport
+        if st is not None:
+            free = QRect(QPoint(st.left_x(), st.top_y()), QPoint(st.right_x(), st.floor_y()))
+        else:
+            free = v.rect().adjusted(8, 8, -8, -8)
+        x, y = free.right() - self.width() - 8, free.top() + 8
+        if self.pos() != QPoint(x, y):
+            self.move(x, y)
+        self.raise_()
+
+    # -- acting --------------------------------------------------------------------------------------------------
+    def _set(self, key: str, v: float) -> None:
+        setattr(self.mode, key, v)
+        self.mode.refresh()
+
+    def _choose_colour(self) -> None:
+        c = QColorDialog.getColor(QColor.fromRgbF(*self.mode.color), self, "Brush colour")
+        if c.isValid():
+            self.mode.set_color([c.redF(), c.greenF(), c.blueF()])
+
+    def _opacity(self, v: float) -> None:
+        if self.mode.layer is not None:
+            self.mode.send("paint_set_layer", index=self.mode.layer, changes={"opacity": round(float(v), 3)})
+
+    def add_menu(self) -> QMenu:
+        from ..paint.generators import GENERATORS
+        from ..paint.smart import builtin_names, shelf_items
+
+        m, mode = QMenu(self), self.mode
+        m.addAction("Paint Layer (Next Stroke)", lambda: mode.pick_layer(None))
+        m.addAction("Fill Layer (Brush Colour)", lambda: mode.send(
+            "paint_add_layer", layer={"name": "Fill", "channels": {"albedo": {"value": self._acescg()}}}))
+        m.addAction("Folder", lambda: mode.send("paint_add_folder", name="Folder"))
+        sm = m.addMenu("Smart Material")
+        names = dict(builtin_names())
+
+        def fill_smart() -> None:  # as it opens: a material saved a moment ago is there
+            sm.clear()
+            for k in sorted(names):
+                sm.addAction(k.replace("_", " ").title(), lambda k=k: mode.send("paint_smart_material", name=k))
+            mine = sorted(k for k, v in shelf_items().items() if v["kind"] == "material")
+            if mine:
+                sm.addSeparator()
+            for k in mine:
+                sm.addAction(f"{k} (my shelf)", lambda k=k: mode.send("paint_smart_material", name=k))
+
+        fill_smart()
+        sm.aboutToShow.connect(fill_smart)
+        gm = m.addMenu("Generator Mask on the Active Layer")
+        for k, (about, _d) in GENERATORS.items():
+            if k == "id":
+                continue
+            a = gm.addAction(k.replace("_", " ").title(), lambda k=k: self._generator(k))
+            a.setToolTip(about)
+        m.addSeparator()
+        m.addAction("Image Fill (Triplanar)…", lambda: self._image_fill("triplanar"))
+        m.addAction("Material Folder (PBR Maps)…", self._material_folder)
+        m.addAction("Save Active As Smart Material…", self._save_smart)
+        return m
+
+    def _acescg(self) -> list:
+        from splatchar.paint.colors import srgb_to_acescg
+
+        import numpy as np
+
+        return [round(float(v), 4) for v in srgb_to_acescg(np.asarray([self.mode.color]))[0]]
+
+    def _generator(self, kind: str) -> None:
+        if self.mode.layer is None:
+            self.mode.win.notice("Pick a layer first: the generator masks it", 4000)
+            return
+        self.mode.send("paint_add_mask", layer=self.mode.layer, mask={"kind": "generator", "params": {"type": kind}})
+
+    def _image_fill(self, mapping: str) -> None:
+        f, _ = QFileDialog.getOpenFileName(self, "Image to fill with", "", "Images (*.png *.jpg *.jpeg)")
+        if f:
+            self.mode.send("paint_fill_image", image=f, mapping=mapping)
+
+    def _material_folder(self) -> None:
+        d = QFileDialog.getExistingDirectory(self, "Folder of PBR maps (Color, Roughness, Normal…)")
+        if d:
+            self.mode.send("paint_material_folder", folder=d)
+
+    def _save_smart(self) -> None:
+        if self.mode.layer is None:
+            self.mode.win.notice("Pick the layer or folder to save first", 4000)
+            return
+        name, ok = QInputDialog.getText(self, "Save smart material", "Name on your shelf:")
+        if ok and name.strip():
+            self.mode.send("paint_save_smart", name=name.strip(), layers=[self.mode.layer])
+
+    def _fill_layer_menu(self) -> None:
+        m, mode = self.layer_btn.menu(), self.mode
+        m.clear()
+        row = mode.active_row()
+        if row is None:
+            return
+        p = row["path"]
+        m.addAction("Hide" if row["enabled"] else "Show",
+                    lambda: mode.send("paint_set_layer", index=p, changes={"enabled": not row["enabled"]}))
+        m.addAction("Move Up", lambda: self._move(p, +1))
+        m.addAction("Move Down", lambda: self._move(p, -1))
+        m.addAction("Put in a New Folder", lambda: mode.send("paint_add_folder", name="Folder", layers=[p]))
+        m.addAction("Rename…", lambda: self._rename(p, row["name"]))
+        m.addSeparator()
+        m.addAction("Remove", lambda: mode.send("paint_remove_layer", index=p))
+
+    def _move(self, path: str, step: int) -> None:
+        parts = path.split(".")
+        to = int(parts[-1]) + step
+        if to < 0:
+            return
+        self.mode.send("paint_move_layer", index=path, to=".".join([*parts[:-1], str(to)]))
+
+    def _rename(self, path: str, old: str) -> None:
+        name, ok = QInputDialog.getText(self, "Rename layer", "Name:", text=old)
+        if ok and name.strip():
+            self.mode.send("paint_set_layer", index=path, changes={"name": name.strip()})
+
+    def export_menu(self) -> QMenu:
+        from ..paint.export import PRESETS
+
+        m = QMenu(self)
+        for k, p in PRESETS.items():
+            a = m.addAction(k.upper() if k in ("usd", "gltf") else k.capitalize(),
+                            lambda k=k: self.export(k))  # fmt: skip
+            a.setToolTip(str(p["about"]))
+        m.addSeparator()
+        self.exr_box = m.addAction("Linear Maps As EXR")
+        self.exr_box.setCheckable(True)
+        self.udim_box = m.addAction("UDIM Tiles (2 × 2)")
+        self.udim_box.setCheckable(True)
+        return m
+
+    def export(self, preset: str) -> None:
+        node = self.mode.host or self.mode.node
+        if not node:
+            return
+        udim = 2 if self.udim_box.isChecked() and preset != "gltf" else 1
+        folder = EXPORT_DIR / f"{node}_{preset}"
+        self.mode.win.send_args("paint_export", {"node": node, "path": str(folder), "preset": preset,
+                                                 "exr": self.exr_box.isChecked() and preset != "gltf", "udim": udim})  # fmt: skip
+        self.mode.win.notice(f"Exporting to {folder}", 5000)
+
+    # -- AI ------------------------------------------------------------------------------------------------------
+    def ai_texture(self) -> None:
+        from ..paint import ai
+
+        try:
+            ai.backend()
+        except ai.AIError:
+            self.mode.win.notice("AI texturing is off: set up a backend first (AI > Set Up AI Texturing)", 6000)
+            self.ai_setup()
+            return
+        prompt, ok = QInputDialog.getText(self, "AI texture", "What to paint (\"rusty green steel, scratched\"):")
+        if ok and prompt.strip():
+            self.mode.send("paint_ai_texture", prompt=prompt.strip())
+
+    def ai_setup(self) -> None:
+        AISetup(self).open()
+
+
+class AISetup(QDialog):
+    """Preferences > AI texturing: one backend (a ComfyUI server, an HTTP image endpoint or the optional local
+    model). Keys stay in an environment variable; a service on another machine needs the consent tick."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        from ..paint import ai
+
+        self.setObjectName("paintAISetup")
+        self.setWindowTitle("AI texturing")
+        cfg = ai.load_config()
+        cur = (cfg.get("backends") or {}).get(cfg.get("default", ""), {})
+        lay = QVBoxLayout(self)
+        lay.addWidget(QLabel("Off until you set it up. Orrun FX sends depth and normal pictures of the object "
+                             "(never the scene file) to the backend you pick, and paints what comes back as an "
+                             "ordinary layer you can edit."))  # fmt: skip
+        form = QFormLayout()
+        self.name = QLineEdit(cfg.get("default", "") or "my-backend")
+        self.kind = QComboBox()
+        self.kind.addItems(["comfyui", "http", "local"])
+        self.kind.setCurrentText(cur.get("kind", "comfyui"))
+        self.url = QLineEdit(cur.get("url", "http://127.0.0.1:8188"))
+        self.workflow = QLineEdit(cur.get("workflow", ""))
+        self.key_env = QLineEdit(cur.get("key_env", ""))
+        self.send_ok = QCheckBox("Send views of my object to this service (it is not on this computer)")
+        self.send_ok.setChecked(bool(cur.get("send_ok")))
+        self.url.textEdited.connect(lambda _=None: self.send_ok.setChecked(False))  # consent is for one address
+        form.addRow("Name", self.name)
+        form.addRow("Kind", self.kind)
+        form.addRow("URL", self.url)
+        form.addRow("ComfyUI workflow (API JSON)", self.workflow)
+        form.addRow("Key variable (env)", self.key_env)
+        lay.addLayout(form)
+        lay.addWidget(self.send_ok)
+        lay.addWidget(QLabel("Local: install \"AI texturing (SDXL + depth ControlNet)\" in Help > Components "
+                             "(optional, about 13 GB, licence with use rules you accept there)."))  # fmt: skip
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        bb.accepted.connect(self.save)
+        bb.rejected.connect(self.reject)
+        lay.addWidget(bb)
+
+    def spec(self) -> dict:
+        s: dict = {"kind": self.kind.currentText()}
+        if s["kind"] != "local":
+            s["url"] = self.url.text().strip()
+        if s["kind"] == "comfyui" and self.workflow.text().strip():
+            s["workflow"] = os.path.expanduser(self.workflow.text().strip())
+        if self.key_env.text().strip():
+            s["key_env"] = self.key_env.text().strip()
+        if self.send_ok.isChecked():
+            s["send_ok"] = True
+        return s
+
+    def save(self) -> None:
+        from ..paint import ai
+
+        try:
+            ai.save_backend(self.name.text().strip() or "my-backend", self.spec())
+        except ai.AIError as e:
+            parent = self.parent()
+            win = getattr(getattr(parent, "mode", None), "win", None)
+            if win is not None:
+                win.notice(str(e), 6000)
+            return
+        self.accept()

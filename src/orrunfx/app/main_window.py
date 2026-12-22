@@ -614,6 +614,10 @@ class MainWindow(QMainWindow):
         self.curve_mode.attach()
         self.retopo_mode = RetopoMode(self)  # Retopo mode: a quad cage drawn on the shown field
         self.retopo_mode.attach()
+        from .paint_mode import PaintMode
+
+        self.paint_mode = PaintMode(self)  # Paint mode: brushes, layers and folders on the shown field
+        self.paint_mode.attach()
         self._update_undo_buttons()
         self._show_pipeline()
         self._fill_create()
@@ -4617,6 +4621,8 @@ class MainWindow(QMainWindow):
 
     def _on_done(self, name: str, result, origin: str = "UI") -> None:
         self.pending = max(0, self.pending - 1)
+        if self.stage is not None and self.stage._note.startswith("Empty scene"):
+            self.stage.set_note(self.stage_note())  # the command may have made the first object
         if self.pending == 0:
             self.node_view.set_cooking(())
         from .export import done_text
@@ -4776,6 +4782,16 @@ class MainWindow(QMainWindow):
         if name in draws or name in ("undo", "redo", "set_node_param", "delete_node", "load_scene", "new_scene"):
             self.curve_mode.on_done(name, result)
             self.retopo_mode.on_done(name, result)
+        from ..paint.commands import PAINT_COMMANDS, PAINT_READS
+
+        if name in PAINT_COMMANDS and name not in PAINT_READS:  # Paint mode's strokes and layers changed the field
+            self._refresh_scene()
+            self._refresh_markers()
+            self._update_undo_buttons()
+            self._scene_changed(self.slider.value())
+        if name in PAINT_COMMANDS or name in ("undo", "redo", "set_node_param", "set_node_flag", "delete_node",
+                                              "load_scene", "new_scene", "connect", "disconnect"):
+            self.paint_mode.on_done(name, result)
         if name == "step" and self.cooking is not None and not (result or {}).get("cancelled"):
             self._end_cook()
 
@@ -4829,6 +4845,10 @@ class MainWindow(QMainWindow):
             self.curve_mode.on_failed(message)
         if message.split(":", 1)[0] in RETOPO_COMMANDS:
             self.retopo_mode.on_failed(message)
+        from ..paint.commands import PAINT_COMMANDS
+
+        if message.split(":", 1)[0] in PAINT_COMMANDS:
+            self.paint_mode.on_failed(message)
         if message.split(":", 1)[0] in RIG_COMMANDS:  # Rig mode too
             self.rig_mode.on_failed(message)
             if origin == "UI":
@@ -7461,6 +7481,9 @@ class MainWindow(QMainWindow):
 
             self.curve_mode.panel = curve_panel(self.viewport, self.curve_mode, self.stage)
             self.retopo_mode.panel = retopo_panel(self.viewport, self.retopo_mode, self.stage)
+            from .paint_panel import PaintPanel
+
+            self.paint_mode.panel = PaintPanel(self.viewport, self.paint_mode, self.stage)
             self.stage.on_mode = self.edit_mode.set_mode
             self.viewport.on_hover = self._stage_hover
         # the panels move into the drawers (docked glass slots over the shot)
@@ -7613,11 +7636,16 @@ class MainWindow(QMainWindow):
         verb = getattr(self._verb_for(self.workspace), "name", None)
         self.stage.set_verb(verb)
         # short verb lines, never sentences in the chrome (glass-look judges, 2026-12-15)
-        self.stage.set_note("Render preview · film look"
-                            if verb == "Render" else
-                            "Empty scene · Add  Shift+A · Search  Ctrl K"
-                            if verb == "Model" and not self.stage_open and not self.engine.scene.object_names()
-                            else "")  # a view always says what it is, and an empty Model says where to start
+        self.stage.set_note(self.stage_note())
+
+    def stage_note(self) -> str:
+        """The Stage's one-line note now: a view always says what it is, and an empty Model says where to start."""
+        verb = getattr(self._verb_for(self.workspace), "name", None)
+        if verb == "Render":
+            return "Render preview · film look"
+        if verb == "Model" and not self.stage_open and not self.engine.scene.graph["nodes"]:
+            return "Empty scene · Add  Shift+A · Search  Ctrl K"
+        return ""
 
     def _stage_verb(self, name: str) -> None:
         """A verb opens its workspace AND its tools: the drawers it names, docked at their edges."""

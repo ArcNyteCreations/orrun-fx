@@ -128,10 +128,11 @@ def test_sculpting_needs_the_compiled_core_and_refuses_far_brushes():
 # -- undo and saves keep the generations: no replay -----------------------------------------------------------------
 @pytest.fixture
 def counted(monkeypatch):
-    """Counts stroke replays (every cook that replays goes through gens.replay)."""
+    """Counts stroke replays (every cook that replays goes through gens.replay). Starts with no replay remembered:
+    another test in this process may have made the same strokes on the same ball, and those are rightly reused."""
     from orrunfx.sculpt import layer as LY
 
-    _clear_cache()  # another file's test may have cooked the same stroke in this process
+    _clear_cache()
     calls = []
     real = LY.replay
 

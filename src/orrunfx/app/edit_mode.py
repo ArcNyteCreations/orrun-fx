@@ -26,9 +26,10 @@ from PySide6.QtWidgets import QWidget
 
 from .theme import TOKENS
 
-MODES = ("object", "edit", "sculpt", "rig", "curve", "retopo")
-MODE_WORDS = {"object": "Object", "edit": "Edit", "sculpt": "Sculpt", "rig": "Rig", "curve": "Curve", "retopo": "Retopo"}
-DRAW_MODES = ("curve", "retopo")  # app/draw_modes.py: win.curve_mode, win.retopo_mode
+MODES = ("object", "edit", "sculpt", "paint", "rig", "curve", "retopo")
+MODE_WORDS = {"object": "Object", "edit": "Edit", "sculpt": "Sculpt", "paint": "Paint", "rig": "Rig", "curve": "Curve",
+              "retopo": "Retopo"}
+DRAW_MODES = ("curve", "retopo", "paint")  # win.curve_mode, win.retopo_mode (draw_modes.py), win.paint_mode
 NOT_READY: dict[str, str] = {}  # modes still being built (none now: Sculpt M3 and Rig R1 are live)
 SELECT_KEYS = {Qt.Key.Key_1: "vertex", Qt.Key.Key_2: "edge", Qt.Key.Key_3: "face", Qt.Key.Key_4: "part"}
 DRAG_TOOLS = ("box", "lasso", "paint")
@@ -1609,7 +1610,7 @@ class EditMode(QObject):
                 self._noted = False
         sel = getattr(w, "sel_layer", None)
         if sel is not None:  # the object edit box and marks step aside while Edit mode has its own
-            on = self.mode not in ("edit", "sculpt", "rig")
+            on = self.mode not in ("edit", "sculpt", "rig", "paint")
             if sel.enabled != on:
                 sel.enabled = on
                 sel.sync() if on else sel.hide()
