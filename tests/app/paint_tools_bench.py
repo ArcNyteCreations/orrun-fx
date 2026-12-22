@@ -29,6 +29,7 @@ def click(w, p, mod=Qt.NoModifier):
 def main() -> dict:
     from orrunfx.paint import library as L
 
+    B.need_vulkan()
     w = B.MainWindow(layout="stage")
     B.show(w)
     vp, out, sent = w.viewport, {}, []
