@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Weather on a hardware GPU (slang-render.yml: target=moonhome, app=true, cmd=src/orrunfx/weather/gate_gpu.py): the
+"""Weather on a hardware GPU (slang-render.yml: target=moonhome, app=true, cmd=src/orrunfx/app/weather_shot_gpu.py): the
 published bubble tests at 104 m and 52 m, the time a grown storm takes per frame, and look shots of the real app (Lit
 as the window shows it, and the film render of the same view). Docs: docs/plans/sims-weather.md, docs/WEATHER.md.
 
-Pictures go to the log as base64 JPEG lines ("WEATHER_SHOT <name> <part>/<parts> <data>"). ``python gate_gpu.py`` runs
+Pictures go to the log as base64 JPEG lines ("WEATHER_SHOT <name> <part>/<parts> <data>"). ``python weather_shot_gpu.py`` runs
 everything, each part in its own process; ``--part NAME`` one part (bubbles, storm_time, or a name in ``SHOTS``).
 ``ORRUNFX_SHOT_DIR`` also writes files, ``ORRUNFX_SHOT_SIZE`` and ``ORRUNFX_SHOT_SPP`` set the film render (spp 0: none),
 ``ORRUNFX_SHOT_PARTS`` picks parts."""

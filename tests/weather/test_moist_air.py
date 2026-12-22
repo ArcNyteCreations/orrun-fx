@@ -76,7 +76,7 @@ def test_saturation_keeps_water_and_energy():
 def test_rising_bubble(moist):
     from orrunfx.weather.benchmark import run
 
-    # 208 m cells: the band is 20 % here, 15 % on the published 100 m grid (gate_gpu.py)
+    # 208 m cells: the band is 20 % here, 15 % on the published 100 m grid (app/weather_shot_gpu.py)
     r = run(moist, levels=48, dt=6.0)
     assert abs(r["w"] / r["paper"]["w"] - 1.0) < 0.20, r
     if not moist:  # the paper has 2.07 K: the plan's recorded miss, which must not grow
