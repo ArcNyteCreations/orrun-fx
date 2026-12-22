@@ -160,6 +160,9 @@ jobs:
           $key = "HKLM:\SOFTWARE\Khronos\Vulkan\Drivers"
           New-Item -Path $key -Force | Out-Null
           New-ItemProperty -Path $key -Name $icd -Value 0 -PropertyType DWord -Force | Out-Null
+          # The picture below takes either 4-10 or 44-51 minutes with the same code (27 runs, 2026-12-21): log the machine
+          Get-CimInstance Win32_Processor | Select-Object Name, NumberOfCores, NumberOfLogicalProcessors, MaxClockSpeed | Format-List
+          Get-CimInstance Win32_OperatingSystem | Select-Object FreePhysicalMemory, FreeVirtualMemory | Format-List
           try {
             Start-Process -Wait -FilePath dist\orrunfx\orrunfx.exe -ArgumentList "--self-test","$pwd\selftest-lavapipe.json"
             $r = Get-Content selftest-lavapipe.json | ConvertFrom-Json

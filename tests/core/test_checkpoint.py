@@ -51,7 +51,8 @@ def test_gas_with_rigid_bodies_resumes_bit_identical():
     """Gas tiles grow between frames: the restored sim takes the saved tile layout, not its own."""
     def make():
         sc = Scene(settings=Settings(device="cpu"), tank=Tank((-0.4, -0.4, 0.0), (0.4, 0.4, 0.02)))
-        sc.add(GasDomain("air", lo=(-0.4, -0.4, 0.0), hi=(0.4, 0.4, 1.6), voxel_size=0.05, closed=()))
+        sc.add(GasDomain("air", lo=(-0.4, -0.4, 0.0), hi=(0.4, 0.4, 1.6), voxel_size=0.05, closed=(),
+                         pad=1, max_tiles=64))  # open sides: the jet would leave the old box and grow for minutes
         sc.add(GasSource("jet", center=(0.0, 0.0, 0.15), size=(0.15, 0.15, 0.15), velocity=(0.0, 0.0, 12.0),
                          temperature=0.0))
         sc.add(RigidBox("chip", position=(0.0, 0.0, 0.5), half_extents=(0.04, 0.04, 0.005), density=30.0))
