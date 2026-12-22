@@ -125,6 +125,8 @@ def test_cloth_blows_in_the_gas_wind(unified):
         sc.attachments.append(Attachment("flag", "start", "world"))
         if rule:
             sc.coupling = [{"source": "gas", "target": "cloth", "mode": "field"}]
+        else:
+            sc.settings.sims_together = False  # else cloth feels the scene's gas without a rule
         sim = Simulation(sc, cloth_backend="auto")
         assert type(sim.solvers["cloth"]).__name__ == ("UnifiedClothSolver" if unified else "ClothSolver")
         sim.step(10)

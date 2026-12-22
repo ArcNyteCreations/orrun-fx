@@ -31,6 +31,7 @@ VIEW_FUR = 60_000  # fur fibres the viewport shows per Hair Object (an even pick
 
 class HairSolver:
     offscreen_policies = ("catch_up",)  # besides freeze (core/activity.py)
+    samples_gas = False  # takes a gas solver itself as its field (coupling/coupler.py)
 
     def __init__(self, name: str = "hair"):
         self.name = name
@@ -64,6 +65,7 @@ class HairSolver:
                             damping=float(h.damping), hold=float(h.hold), youngs_scale=float(h.stiffness),
                             substeps=1, hair_contact=hc if hc.on else None)
             self.solvers[h.name] = FibreSolver(got[0], p, body=got[1], device=device)
+        self.samples_gas = any(hasattr(s, "sim") for s in self.solvers.values())
         for h in self.objects:  # bind any fur now, not on the first viewport frame
             self.fur(h.name, shown=0)
         self._calls = 0
@@ -280,7 +282,11 @@ class HairSolver:
         return np.ascontiguousarray(seg), rgb
 
     def state_arrays(self) -> list:
-        return [a for s in self.solvers.values() for a in (s.x, s.v)]
+        return []  # core/simulation.py reads nonfinite() instead
+
+    def nonfinite(self) -> int:
+        """NaN or infinite numbers in the fibres' state (core/simulation.py asks every solver)."""
+        return int(sum((~np.isfinite(a.numpy())).sum() for s in self.solvers.values() for a in (s.x, s.v)))
 
     @staticmethod
     def _wet_stats(s) -> dict:
