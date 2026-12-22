@@ -159,6 +159,8 @@ def test_hair_in_water_smoke_and_cloth_resumes_bit_for_bit():
     a.step(2)
     checkpoint.resume(b.sim, *saved)
     b.step(2)
+    mane = b.sim.solvers["hair"].solvers["mane"]  # its recordings hold the cloth's tree they were made for
+    assert mane.sim.made_for[0] is mane.cloth.mesh.bvh
     for read in (lambda s: s["hair"].solvers["mane"].points(), lambda s: s["liquid"].c.read("x"),
                  lambda s: s["cloth"].positions("hood")):
         assert np.array_equal(read(a.sim.solvers), read(b.sim.solvers))

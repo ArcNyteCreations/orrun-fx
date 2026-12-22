@@ -195,7 +195,7 @@ class SlangFibreSolver(FibreSolver):
         dev = simdev.sim_device()
         rp = Replay(dev)
         self.sim = SimpleNamespace(dev=dev, rp=rp, k=Kernels.get(rp, "hair.slang", ENTRIES), info=buffer(dev, INFO.size),
-                                   recs={}, dummy=buffer(dev, 64, np.zeros(16, np.float32)), liquid=None)
+                                   recs={}, dummy=buffer(dev, 64, np.zeros(16, np.float32)), liquid=None, made_for=None)
         super().__init__(*args, **kw)
         self.sim.band = buffer(dev, 24 * self.S * self.n)
 
@@ -277,6 +277,7 @@ class SlangFibreSolver(FibreSolver):
             return rec
         for k in [k for k in self.sim.recs if k[0] == what and k[3:] != key[3:]]:  # made for buffers that are gone
             self.sim.recs.pop(k).free()
+        self.sim.made_for = (c.mesh.bvh if on else None, lq)  # held, so that no later one gets the same id in its place
         rec = self.sim.rp.record()
         n, k, at = self.S * self.n, self.sim.k, self.sim.info.device_address
 

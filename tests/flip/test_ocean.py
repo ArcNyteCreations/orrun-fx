@@ -103,6 +103,11 @@ def test_a_tank_moves_as_the_sea_round_it(vulkan):
     assert math.sqrt(np.mean(err)) < 0.05 * o.wave_height(), math.sqrt(np.mean(err)) / o.wave_height()
 
 
+def _rim(tris) -> int:
+    """How many points the sheet's hanging rim has (it comes last: its top row, then its low one)."""
+    return int(tris[-1, 2] - tris[-1, 0])
+
+
 def test_an_ocean_in_a_scene(vulkan):
     """Water with Ocean wind in the app's scene: it does not sleep, the sea is drawn round it, and it refuses a tank."""
     from orrunfx.core.commands import Engine
@@ -121,6 +126,13 @@ def test_an_ocean_in_a_scene(vulkan):
     mid = pts[tris].mean(1)
     # the simulated piece is left out, but for the cells at its edge that the sea is drawn over
     assert not ((np.abs(mid[:, 0]) < 1.2) & (np.abs(mid[:, 1]) < 1.2)).any()
+    # the drawn sea crosses the tank's drawn surface within the overlap: over it at the tank's edge, under it further in
+    used = np.unique(tris[(tris < len(pts) - 2 * _rim(tris)).all(1)])  # (without the rim that hangs down)
+    p = pts[used]
+    gap = s.liquid_surfaces["bay"].sample_sdf(p)
+    d = 2.0 - np.abs(p[:, :2]).max(1)
+    assert d.max() == pytest.approx(0.75) and gap[np.abs(d) < 0.07].min() > 0
+    assert (gap[d > 0.74] < 0).mean() > 0.95
     assert e.sim.solvers["liquid"].stats()["asleep"] is False
     assert set(s.liquid_surfaces) >= {"bay"}
     sc = e.scene

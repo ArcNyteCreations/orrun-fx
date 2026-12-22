@@ -379,8 +379,9 @@ class ContactRecorder:
             raise RuntimeError("build the solver before attaching a contact recorder")
         if hasattr(s, "core"):  # the Slang solver: its contacts are read back and recorded here
             self._host = _HostRecords(s, self.capacity, self.touch_tol)
-            self._orig_step = s.step
-            s.step = self._step
+            self._orig_step, many = s.step, s.step_many
+            self._advance = lambda dt: many(dt, 1)
+            s.step, s.step_many = self._step, self._steps_one_by_one
             return self
         dev = s.device
         self._bufs = {n: wp.zeros(self.capacity, dtype=t, device=dev) for n, t in _FIELDS}
@@ -396,6 +397,12 @@ class ContactRecorder:
         if self._orig_step is not None:
             self.solver.step = self._orig_step
             self._orig_step = None
+            if self._host is not None:
+                del self.solver.step_many  # the class's own again
+
+    def _steps_one_by_one(self, dt: float, n: int) -> None:
+        for _ in range(n):  # (the frame clock hands the Slang solver many substeps at once)
+            self._step(dt)
 
     def _step(self, dt: float) -> None:
         s = self.solver
@@ -405,7 +412,7 @@ class ContactRecorder:
         elif abs(self._dt - dt) > 1e-12:
             raise ValueError("the contact recorder needs a fixed substep")
         if self._host is not None:
-            self._host.step(self._orig_step, float(dt))
+            self._host.step(self._advance, float(dt))
             return
         if n:
             wp.launch(_copy_qd, n, [s.state_0.body_qd, self._qd_prev], device=s.device)

@@ -82,6 +82,8 @@ def group_speed(k, depth: float = 0.0):
 
 
 OVERLAP = 3  # cells the drawn sea reaches into the tank: at its edge the particles' surface rounds down
+SINK = 0.42  # cells the drawn tank's surface lies under the sea it stands for (measured: 0.3 at first, 0.45 later)
+EASE = 10.0  # cells round the tank over which the drawn sea comes down to it
 RIM = 3.0  # cells: how far the drawn sea's inner rim hangs down
 
 
@@ -431,6 +433,10 @@ class OceanTank:
         (gx, nx, mx), (gy, ny, my) = axes
         xy = np.stack(np.meshgrid(gx, gy, indexing="ij"), -1).reshape(-1, 2)
         z = self.sampler(self.ocean, self.time, self.deep)(xy, True)
+        # it comes down to the tank's drawn surface outside, and dives under it over the overlap: no lip where they meet
+        out = np.maximum(self.lo[:2] - xy, xy - self.hi[:2])  # metres outside the tank, by axis (inside: below 0)
+        q = np.clip(1.0 - np.hypot(*np.maximum(out, 0.0).T) / (EASE * dx), 0.0, 1.0)
+        z = z - SINK * dx * (q * q * (3.0 - 2.0 * q) + np.clip(-out.max(1) / over, 0.0, 1.0))
         i, j = (g.ravel() for g in np.meshgrid(np.arange(len(gx) - 1), np.arange(len(gy) - 1), indexing="ij"))
         out = ~((i >= nx) & (i < nx + mx) & (j >= ny) & (j < ny + my))
         a = (i * len(gy) + j)[out]

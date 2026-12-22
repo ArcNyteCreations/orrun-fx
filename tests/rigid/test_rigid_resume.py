@@ -38,7 +38,7 @@ def test_a_body_frozen_at_the_checkpoint_falls_on_after_a_resume():
     assert r.body_transforms()[0, 2] < z - 0.1  # at the speed it had, not from rest
 
 
-def test_many_substeps_in_one_submit_equal_single_ones():
+def test_many_substeps_in_one_submit_equal_single_ones(vulkan):
     """Batches, the recorded number of colours and one dispatch for a whole solve (rb_sweep) change what the GPU is sent,
     not what comes out."""
     from orrunfx.rigid.core import LATE, Part, Plane, RigidCore

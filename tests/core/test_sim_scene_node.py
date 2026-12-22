@@ -76,6 +76,7 @@ def test_handovers_split_the_frame():
 
     class Quiet:
         pushes = 0
+        rules = ()
 
         def push_colliders(self):
             self.pushes += 1

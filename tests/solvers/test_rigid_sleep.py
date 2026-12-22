@@ -145,12 +145,11 @@ def test_a_settled_pile_costs_far_less_asleep():
     check_speed(asleep * 3 < awake, f"settled pile: {asleep * 1e3:.1f} ms a frame asleep vs {awake * 1e3:.1f} ms awake")
 
 
-def test_a_sleeping_pile_takes_no_steps_until_something_pushes_it():
+def test_a_sleeping_pile_takes_no_steps_until_something_pushes_it(vulkan):
     from orrunfx.coupling.interfaces import ForceBatch
 
     s = pile(True, n=2)
     assert s.settings.rigid_engine == "slang"
-    pytest.importorskip("slangpy")
     a = Simulation(s)
     a.step(40)
     r = a.solvers["rigid"]

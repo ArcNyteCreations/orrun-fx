@@ -25,6 +25,8 @@ SOLVERS = {"newton": NewtonRigidSolver, "slang": SlangRigidSolver}
 @pytest.fixture(scope="module", params=list(SOLVERS))
 def engine(request):
     """Both rigid solvers make the same sounds."""
+    if request.param == "slang":
+        request.getfixturevalue("vulkan")
     ENGINE[0] = request.param
     return request.param
 

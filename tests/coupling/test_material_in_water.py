@@ -16,6 +16,8 @@ from orrunfx.mpm import materials as M  # noqa: E402
 from orrunfx.mpm.core import MpmCore  # noqa: E402
 from orrunfx.solvers.mpm import tank_boxes as mpm_tank  # noqa: E402
 
+pytestmark = pytest.mark.usefixtures("vulkan")
+
 G = 9.81
 H = 1.0 / 60.0
 
