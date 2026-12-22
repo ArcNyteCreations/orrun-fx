@@ -22,13 +22,13 @@ MOVES = {
     "elbow": ("Elbows bent", (("l_lowarm", "hinge", 110), ("r_lowarm", "hinge", 110))),
     "squat": ("Squat", (("l_upleg", (1, 0, 0), -95), ("r_upleg", (1, 0, 0), -95), ("l_lowleg", (1, 0, 0), 110), ("r_lowleg", (1, 0, 0), 110))),
     "back": ("Lying on the back", (("root", (1, 0, 0), -90),)),
-    "lying": ("Lying on one side", (("l_uparm", (1, 0, 0), -90), ("root", (0, 1, 0), 90))),
+    "lying": ("Lying on one side", (("l_uparm", (0, 1, 0), 50), ("l_uparm", (1, 0, 0), -90), ("l_upleg", (0, 1, 0), 10), ("root", (0, 1, 0), 90))),
 }
 FLEX = {"side": ("acromial_part_of_deltoid", "supraspinatus"),
         "front": ("clavicular_part_of_deltoid", "coracobrachialis"),
         "elbow": ("long_head_of_biceps_brachii", "short_head_of_biceps_brachii", "brachialis__s1", "brachialis__s2", "brachioradialis"),
         "squat": ("rectus_femoris", "vastus_lateralis", "vastus_medialis", "vastus_intermedius")}  # fmt: skip
-LIES = {"back": 0.02, "lying": 0.02}  # [m] how deep these lie in the floor: what the flesh has to give
+LIES = {"back": 0.02, "lying": 0.03}  # [m] how deep these lie in the floor: what the flesh has to give
 SHOWS = 5.0e-5  # [m^3] a smaller muscle is a piece or two thick: its volume is told but not judged, as it does not show in the skin
 MARKS = {"inside_out_pct": 0.5, "crossed_pct": 0.5, "stretch_p99": 2.0, "volume_pct": 2.0, "muscle_pct": 5.0}
 

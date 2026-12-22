@@ -135,7 +135,7 @@ class TissueSolver:
                 w = (k + 1) / RAMP
                 w = w * w * (3 - 2 * w)
                 self._size = w
-                self._advance(c, blend(a, np.linalg.inv(self._root) @ self.goal, w), (1 - w) * e + w * self.goal_effort)
+                self._advance(c, bend(a, np.linalg.inv(self._root) @ self.goal, w, self.character.skeleton.parents), (1 - w) * e + w * self.goal_effort)
             self._size = 1.0
             if far or self.model.grown:  # a muscle of another size: let the body take its new shape
                 for _ in range(RAMP // 2):
@@ -224,6 +224,19 @@ class TissueSolver:
         J = self.model.J(self.nodes)
         return {"frame": self.frame, "particles": len(self.nodes), "pieces": len(self.model.tet), "inside_out": int((J <= 0).sum()),
                 "max_slide_m": 0.0, "kinetic_energy": 0.5 * float(self.model.m.mass @ (self.core.velocities().astype(float) ** 2).sum(1)) if self.core else 0.0}
+
+
+def bend(a, b, w: float, parents) -> np.ndarray:
+    """Joint matrices on the way from one pose to another a long way off: every joint turns on its parent, so a hand swings
+    round the shoulder as in life. ``blend`` would take it straight through the chest."""
+    out = np.empty_like(np.asarray(b, float))
+    local = []
+    for world in (np.asarray(a, float), np.asarray(b, float)):
+        local.append(np.array([m if p < 0 else np.linalg.inv(world[p]) @ m for m, p in zip(world, parents, strict=True)]))
+    mix = blend(*local, w)
+    for k, p in enumerate(parents):
+        out[k] = mix[k] if p < 0 else out[p] @ mix[k]
+    return out
 
 
 def blend(a, b, w: float) -> np.ndarray:

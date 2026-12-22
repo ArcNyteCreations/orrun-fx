@@ -129,3 +129,14 @@ def test_gravity_is_only_what_changed_since_the_body_was_made(chest):
     np.testing.assert_allclose(f[w] / m.m.mass[w][:, None], np.tile(want, (w.sum(), 1)), atol=1e-2)
     assert not f[~w].any()
     np.testing.assert_allclose(m.lean(np.eye(3), (0, 0, 0))[w][:, 2] / m.m.mass[w], 9.81, atol=1e-2)  # no gravity: it lifts
+
+
+def test_the_way_to_a_far_pose_goes_round_the_joints():
+    from orrunfx.flesh.solver import bend
+
+    arm = np.tile(np.eye(4), (3, 1, 1))  # shoulder, elbow, wrist: hanging down
+    arm[1, 2, 3], arm[2, 2, 3] = -0.3, -0.6
+    T = np.diag([-1.0, 1.0, -1.0, 1.0])  # half a turn: straight up
+    way = bend(arm, T @ arm, 0.5, [-1, 0, 1])
+    np.testing.assert_allclose(np.linalg.norm(way[:, :3, 3], axis=1), [0, 0.3, 0.6], atol=1e-9)
+    np.testing.assert_allclose(bend(arm, T @ arm, 1.0, [-1, 0, 1]), T @ arm, atol=1e-9)
