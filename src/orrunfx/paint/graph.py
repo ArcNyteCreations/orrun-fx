@@ -103,6 +103,11 @@ class _Reader:
         return out
 
 
+def upstream(data: dict, host: str) -> set[str]:
+    """The paint nodes that feed Field Paint ``host``."""
+    return _Reader(data).upstream(host)
+
+
 def read(data: dict, host: str) -> list:
     """The layers of Field Paint ``host`` in graph ``data``, bottom first (a fresh copy)."""
     n = data["nodes"][host]

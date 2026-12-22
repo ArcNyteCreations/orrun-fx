@@ -319,3 +319,158 @@ def test_every_paint_command_is_a_command():
     made = {k for k in vars(C.PaintCommands) if k.startswith("paint_")}
     assert made == set(C.PAINT_COMMANDS)
     assert set(C.PAINT_READS) <= made
+
+
+def test_t2_a_path_drawn_on_a_bent_arm_lies_where_it_was_drawn():
+    e = Engine()
+    e.create_node("character_body", "arm", {"template": "arm", "pose": '{"lowerarm01.L": [0, 60, 0]}'})
+    n = e.paint_add_layer("arm", {"name": "base", "channels": {"roughness": {"value": 0.2}}})["node"]
+    from orrunfx.core.sculpt_nodes import body_of
+
+    names, a, b, _rad = body_of(e.field("arm")).state.bone_rows(posed=True)
+    k = list(names).index("lowerarm01.L")
+    p, nn, _r = _look(e, n)
+    i = int(np.argmin(((p - (a[k] + b[k]) / 2) ** 2).sum(1)))
+    t = np.cross(nn[i], [0.3, 0.8, 0.5])
+    t *= 0.02 / np.linalg.norm(t)
+    e.paint_path("arm", [(p[i] - t).tolist(), (p[i] + t).tolist()], 0.006, channels={"roughness": 0.9})
+    for _ in range(2):
+        q, _m, r = _look(e, n)
+        on = q[r > 0.55]
+        assert len(on) > 20 and np.linalg.norm(on - p[i], axis=1).max() < 0.035
+        e.paint_set_path("arm", -1, {"points": [(p[i] - t).tolist(), (p[i] + t).tolist()]})
+
+
+def test_t1_clone_lays_down_no_more_than_its_strength():
+    from orrunfx.paint.pickup import play
+
+    x, y = (v.ravel() for v in np.meshgrid(np.linspace(-0.1, 0.1, 101), np.linspace(-0.1, 0.1, 101)))
+
+    class Flat:
+        positions, normals = np.stack([x, y, 0 * x], 1), np.tile([0.0, 0.0, 1.0], (len(x), 1))
+        median_radius = 0.001
+
+        def __len__(self):
+            return len(x)
+
+    s = Flat()
+    look = {"roughness": (s.positions[:, 0] > 0).astype(float)[:, None]}
+    d = np.array([[-0.05 + 0.002 * k, 0.0, 0.0, 0.01, 1.0, 1.0] for k in range(10)])
+    src = d.copy()
+    src[:, 0] += 0.1
+    _c, out = play(s, "clone", d, src, 0.3, look)
+    assert abs(out["roughness"].max() - 1.0) < 1e-9
+    at = np.linalg.norm(s.positions - [-0.04, 0.0, 0.0], axis=1).argmin()
+    assert abs(out["roughness"][at, 0] - 0.3) < 0.02
+
+
+def test_t2_painting_again_after_a_smudge_uses_the_last_paint():
+    e = Engine()
+    e.create_node("field_box", "it", {"size": [0.1, 0.1, 0.1]})
+    a, b = [0.0, 0.0, 0.05], [0.01, 0.0, 0.05]
+    e.paint_stroke("it", [a], 0.01, color=[1.0, 0.0, 0.0])
+    e.paint_stroke("it", [a, b], 0.01, brush="smudge", layer=0)
+    e.paint_stroke("it", [b], 0.01, layer=0)
+    st = e.paint_layers("it")["layers"][0]["strokes"]
+    assert st[-1]["channels"] == st[0]["channels"]
+
+
+def test_t2_a_stroke_does_not_turn_a_path_into_strokes():
+    e = Engine()
+    e.create_node("field_box", "it", {"size": [0.1, 0.1, 0.1]})
+    e.paint_path("it", [[0.0, 0.0, 0.05], [0.01, 0.0, 0.05]], 0.004, channels={"roughness": 1.0})
+    for kw in ({"color": [1.0, 0.0, 0.0]}, {"erase": True}, {"brush": "smudge"}):
+        with pytest.raises(CommandError, match="is a path"):
+            e.paint_stroke("it", [[0.0, 0.0, 0.05], [0.01, 0.0, 0.05]], 0.01, layer=0, **kw)
+    e.paint_set_path("it", 0, {"radius": 0.01})
+
+
+def _as_new(e, node):
+    """The painted texels now, and those of a cook with nothing kept from before."""
+    from orrunfx.core.import_nodes import textured_parts
+    from orrunfx.paint import node as PN
+    from orrunfx.paint.surface import BrickSamples
+
+    def texels():
+        b = BrickSamples([(textured_parts(e.field(node))[0][0], np.eye(3, 4))]).base()
+        return np.concatenate([b["albedo"], b["roughness"].reshape(-1, 1)], 1)
+
+    now, keep = texels(), (PN._DONE[:], PN._SAMPLES[:])
+    PN._DONE.clear()
+    PN._SAMPLES.clear()
+    e.set_node_param(node, "detail", 8)  # another key: cooked again, from nothing
+    want = texels()
+    e.undo()
+    PN._DONE[:], PN._SAMPLES[:] = keep
+    return now, want
+
+
+def _line(r):
+    a = r.uniform(-0.04, 0.04, 2)
+    return [[float(a[0]), float(a[1]), 0.05], [float(a[0]) + 0.008, float(a[1]), 0.05]]
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_nothing_of_a_layer_stays_when_layers_come_go_and_move(seed):
+    """Strokes with layers added, removed, moved and undone under them, and a filter on top: always as a clean cook."""
+    r = np.random.default_rng(seed)
+    e, n = _scene()
+    e.paint_add_layer("it", {"kind": "paint", "name": "a", "strokes": []})
+    if seed % 2:
+        e.paint_add_filter("it", "blur", {"size": 0.002})
+    for _ in range(5):
+        e.paint_stroke("it", _line(r), 0.006, roughness=float(r.random()), layer=2)
+    _look(e, n)
+    for _step in range(12):
+        ls = e.paint_layers("it")["layers"]
+        paint = [i for i, d in enumerate(ls) if d.get("kind") == "paint"]
+        k = int(r.integers(6))
+        if k == 0 or not paint:
+            e.paint_add_layer("it", {"kind": "paint", "name": "a", "strokes": []}, index=int(r.integers(len(ls) + 1)))
+        elif k == 1 and len(paint) > 1:
+            e.paint_remove_layer("it", int(r.choice(paint)))
+        elif k == 2:
+            e.paint_move_layer("it", int(r.choice(paint)), int(r.integers(len(ls))))
+        elif k == 3:
+            e.undo()
+        else:
+            e.paint_stroke("it", _line(r), 0.006, roughness=float(r.random()), layer=int(r.choice(paint)))
+        now, want = _as_new(e, n)
+        assert np.abs(now - want).max() < 1.5 / 255, k
+
+
+def test_a_removed_layer_leaves_nothing_in_the_one_that_took_its_place():
+    e = Engine()
+    e.create_node("field_sphere", "it", {"radius": 0.05})
+    up = [[0.0, 0.0, 0.05], [0.004, 0.0, 0.05]]
+    n = e.paint_stroke("it", up, 0.01, roughness=0.9)["node"]
+    e.set_node_param(n, "resolution", 64)
+    for k in range(4):
+        e.paint_stroke("it", up, 0.01, roughness=0.1 * k, layer=0)
+    _look(e, n)
+    e.paint_add_layer("it", {"kind": "paint", "name": "new", "strokes": []}, index=0)
+    _look(e, n)
+    e.paint_stroke("it", [[0.0, 0.0, -0.05]], 0.01, roughness=0.7, layer=0)
+    _look(e, n)
+    e.paint_remove_layer("it", 1)
+    now, want = _as_new(e, n)
+    assert np.abs(now - want).max() < 1.5 / 255
+
+
+def test_an_image_put_in_and_taken_out_leaves_nothing_under_a_filter(tmp_path):
+    from PIL import Image
+
+    f = tmp_path / "a.png"
+    Image.fromarray(np.random.default_rng(0).integers(0, 255, (64, 64, 3), np.uint8)).save(f)
+    e, n = _scene()
+    e.paint_add_filter("it", "blur", {"size": 0.003})
+    e.paint_stroke("it", [[0.0, 0.0, 0.05]], 0.006, roughness=0.9)
+    e.paint_move_layer("it", 3, 2)
+    _look(e, n)
+    e.paint_set_layer("it", 1, {"channels": {"roughness": {"triplanar": {"image": str(f), "scale": 0.05}}}})
+    _look(e, n)
+    e.undo()
+    _look(e, n)
+    e.paint_stroke("it", [[0.02, 0.01, 0.05]], 0.006, roughness=0.1, layer=2)
+    now, want = _as_new(e, n)
+    assert np.abs(now - want).max() < 1.5 / 255

@@ -46,8 +46,8 @@ TRAIL_MAX = 2000  # screen points kept for the wet-paint trail
 
 def layer_key(items: list, path: str) -> tuple | None:
     """What tells a layer apart from the others wherever it moves to: kind, name, its first stroke or its
-    channels. None when ``path`` names no layer."""
-    ly = None
+    channels; a layer that is a node, by that node. None when ``path`` names no layer."""
+    ly: dict | None = None
     for k in path.split("."):
         i = int(k)
         if not 0 <= i < len(items):
@@ -56,7 +56,9 @@ def layer_key(items: list, path: str) -> tuple | None:
         items = ly.get("layers") or []
     if ly is None:
         return None
-    first = (ly.get("strokes") or [{}])[0]
+    if ly.get("node"):
+        return ("node", ly["node"])
+    first = (ly.get("strokes") or [{}])[0]  # an older scene's: data, with no node to go by
     return (ly.get("kind", "fill"), ly.get("name"), first.get("d64") or str(first.get("dabs")),
             str(sorted((ly.get("channels") or {}).items())))
 
@@ -173,7 +175,8 @@ class PaintMode(DrawMode):
     def refresh(self) -> None:
         if self.active:
             n = self.shown()
-            if n is not None:
+            if n is not None and n != self.node:  # what was clicked on the other object is not on this one
+                self.path, self.source, self.last = [], None, None
                 self.node = n
             try:
                 r: dict = self.engine.paint_layers(self.node) if self.node else {"node": None, "layers": []}
@@ -224,7 +227,7 @@ class PaintMode(DrawMode):
     def paint_layer(self) -> str | None:
         """The active layer when strokes can go into it (a paint layer), else None (a new one)."""
         row = self.active_row()
-        return row["path"] if row is not None and row["kind"] == "paint" else None
+        return row["path"] if row is not None and row["kind"] == "paint" and not row["path_layer"] else None
 
     # -- settings ------------------------------------------------------------------------------------------------
     def set_tool(self, tool: str) -> None:

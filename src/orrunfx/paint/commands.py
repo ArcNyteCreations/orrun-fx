@@ -659,9 +659,11 @@ class PaintCommands:
                     items[i] = {**ly, "masks": masks}
                     return {"index": layer, "dabs": len(D)}
                 if ly.get("kind") != "paint":
-                    raise _err(f"layer {layer} is a folder: strokes go into a paint layer")
+                    raise _err(f"layer {layer} is a {ly.get('kind')}: strokes go into a paint layer")
+                if ly.get("path"):
+                    raise _err(f"layer {layer} is a path: change it with paint_set_path, or paint into another paint layer")
                 if not chans and not erase and not moving:  # no channels given: the layer's last brush again
-                    last = next((x for x in reversed(ly.get("strokes", [])) if not x.get("erase")), None)
+                    last = next((x for x in reversed(ly.get("strokes", [])) if not x.get("erase") and not x.get("op")), None)
                     if last is None:
                         raise _err("give color, roughness, metal, emission or channels for a paint stroke")
                     stroke["channels"] = copy.deepcopy(last["channels"])
@@ -756,14 +758,17 @@ class PaintCommands:
         if body is not None:
             from ..sculpt.body import Frames
 
-            d["frames"] = json.dumps(Frames.capture(body.state, "skin").to_dict(), separators=(",", ":"))
+            frames = Frames.capture(body.state, "skin")
+            d["frames"] = json.dumps(frames.to_dict(), separators=(",", ":"))
+            st["path"]["points"] = frames.map(body.state, pts, to_rest=True).tolist()
         elif f is not None and (a := anchor_for(f, pts)) is not None:
             st["anchor"] = a
         return self.paint_add_layer(node, {**d, "strokes": [st]}, folder=layer)
 
     def paint_set_path(self, node: str, layer, changes: dict) -> dict:
         """Change path layer ``layer`` of ``node``: any of points (the whole list), closed, smooth, radius, hardness,
-        flow, spacing, tip and channels {channel: value, or null to stop painting it}. One undo step."""
+        flow, spacing, tip and channels {channel: value, or null to stop painting it}. Points are where they lie now (a
+        Character Body's: as it is posed). One undo step."""
         if not isinstance(changes, dict):
             raise _err("changes is a dict of path settings")
         keys = ("points", "closed", "smooth", "radius", "hardness", "flow", "spacing")
@@ -780,6 +785,12 @@ class PaintCommands:
             if "points" in changes:
                 st["path"]["points"] = [_vec3(p, "each point") for p in changes["points"]]
                 f = self._paint_under(node)
+                body = self._paint_body(f)
+                if ly.get("frames") and body is not None:
+                    from ..sculpt.body import Frames
+
+                    frames = Frames.from_dict(json.loads(ly["frames"]))
+                    st["path"]["points"] = frames.map(body.state, np.array(st["path"]["points"]), to_rest=True).tolist()
                 if "anchor" in st and f is not None:
                     from .anchors import anchor_for
 

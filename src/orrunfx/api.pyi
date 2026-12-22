@@ -2738,7 +2738,8 @@ def paint_path(node: str, points: list, radius: float = 0.005, color: list | Non
 def paint_set_path(node: str, layer, changes: dict) -> dict:
     """
     Change path layer ``layer`` of ``node``: any of points (the whole list), closed, smooth, radius, hardness,
-    flow, spacing, tip and channels {channel: value, or null to stop painting it}. One undo step.
+    flow, spacing, tip and channels {channel: value, or null to stop painting it}. Points are where they lie now (a
+    Character Body's: as it is posed). One undo step.
 
     [group: other; changes the scene (undoable)]
     """

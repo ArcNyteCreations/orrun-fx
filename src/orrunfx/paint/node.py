@@ -411,10 +411,14 @@ def paint_field(field, layers: list, resolution: int = 256, detail: int = 0, sta
     inst, s, cell = _samples_for(field, resolution, detail, layers)
     images = _stamps(stack) if stack is not None else None
     stores = None
-    replay = Replay(s, stack, images) if stack is not None else None
-    if replay is not None and stack is not None:
-        was = next((d for d in _DONE if d[0] is s and d[2] == images), None)
-        dirty = changed_strokes(was[1], stack) if was is not None else None
+    replay = None
+    if stack is not None:
+        # what is kept per layer is of the last cook on these samples: only that one can be brought up to date
+        was = next((d for d in _DONE if d[0] is s), None)
+        dirty = changed_strokes(was[1], stack) if was is not None and was[2] == images else None
+        if was is not None and dirty is not None:
+            _move_kept(s, _aligned(was[1], stack))
+        replay = Replay(s, stack, images)
         if was is not None and dirty is not None:
             mapper = dab_mapper(field)
             tiles = _with_pickups(s, replay.pending(), s.tiles_near(_reach(dirty, mapper)), mapper, _filter_reach(s, layers))
@@ -541,6 +545,37 @@ def changed_strokes(old: list, new: list) -> list | None:
         if x.get("kind") != "paint":
             return None
         out += [(s, x.get("frames", "")) for s in x.get("strokes", [])]
+    return out
+
+
+def _move_kept(s, places: list[tuple[str, str]]) -> None:
+    """What is kept of each layer goes where the layer went; what is kept of one that is gone goes."""
+    for name in ("kept", "under"):
+        have, now = getattr(s, name), {}
+        for was, at in places:
+            for k in [k for k in have if k == was or k.startswith(was + ".")]:
+                now[at + k[len(was):]] = have.pop(k)
+        have.clear()
+        have.update(now)
+
+
+def _aligned(old: list, new: list, a: str = "", b: str = "") -> list[tuple[str, str]]:
+    """(where a layer was, where it is now) as ``changed_strokes`` matches the layers of the two stacks; a folder's
+    stands for all in it. A layer that is not here has nothing of its own from before."""
+    p = 0
+    while p < min(len(old), len(new)) and old[p] == new[p]:
+        p += 1
+    q = 0
+    while q < min(len(old), len(new)) - p and old[-1 - q] == new[-1 - q]:
+        q += 1
+    out = [(f"{a}{i}", f"{b}{i}") for i in range(p)]
+    out += [(f"{a}{len(old) - 1 - i}", f"{b}{len(new) - 1 - i}") for i in range(q)]
+    if len(old) == len(new):
+        for i in range(p, len(old) - q):
+            if old[i].get("kind") == new[i].get("kind") == "folder":
+                out += _aligned(old[i].get("layers", []), new[i].get("layers", []), f"{a}{i}.", f"{b}{i}.")
+            else:
+                out.append((f"{a}{i}", f"{b}{i}"))
     return out
 
 

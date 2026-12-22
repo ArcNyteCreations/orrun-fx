@@ -162,7 +162,7 @@ class Sampler:
 
     def report(self, strokes: int) -> None:
         print(f"PAINT_PROFILE {self.ticks} ticks over {strokes} strokes; share of all ticks per stack", flush=True)
-        for k, v in self.stacks.most_common(40):
+        for k, v in self.stacks.most_common(30):
             print(f"PAINT_PROFILE {v / max(self.ticks, 1):6.1%} {k[:600]}", flush=True)
 
 
@@ -235,22 +235,24 @@ def scripted() -> dict:
     start_s = round(time.perf_counter() - t0, 1)
     run('paint_smart_material("housing", "chipped_paint")')
     sampler = Sampler() if PROFILE else None
-    if sampler is not None:
-        sampler.on = True
     rounds = {}  # per detail: 10 strokes from the script's start to the Rendered picture that shows them
     for detail in (8, 32):
         run(f'paint_detail("housing", {detail})')
         first = len(seconds)
+        if sampler is not None:
+            sampler.stacks.clear()
+            sampler.ticks, sampler.on = 0, True
         for i in range(10):
             x, z = -0.06 + 0.024 * (i % 5), 0.062 + 0.03 * (i // 5)
             run(f'paint_stroke("housing", [[{x}, -0.074, {z}], [{x + 0.014}, -0.074, {z + 0.02}]], 0.004, '
                 f"color=[0.93, 0.68, {0.05 + 0.08 * i}], hardness=0.9)")
+        if sampler is not None:
+            sampler.on = False
+            print(f"PAINT_PROFILE detail {detail}", flush=True)
+            sampler.report(10)
         mine = [sum(x) for x in seconds[first:]]
         rounds[detail] = {"stroke_s": round(float(np.median(mine)), 3), "worst_s": round(max(mine), 3),
                           "window_stop_s": max(a for a, _b in stops[first:])}
-    if sampler is not None:
-        sampler.on = False
-        sampler.report(20)
     B.shot(w, "10-housing-by-script.png")
     drawn = len(rebuilt) + len(retiled) == len(seconds)
     layers = w.engine.paint_layers(w.engine.scene.graph["display"])["layers"]

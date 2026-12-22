@@ -133,7 +133,7 @@ def play(samples, op: str, dabs: np.ndarray, src: np.ndarray | None, strength: f
             at = np.array(near.tree.query_ball_point(d[:3], d[3]), np.int64)
             if not len(at):
                 continue
-            a = _fall(((p[at] - d[:3]) ** 2).sum(1), d[3], d[4]) * d[5]
+            a = _fall(((p[at] - d[:3]) ** 2).sum(1), d[3], d[4]) * d[5] * strength
             if first is not None and src is not None:
                 a = np.maximum(a - c[at], 0.0) / np.maximum(1.0 - c[at], 1e-12)  # one coat: the most any dab gives
                 i, w = near.at(p[at] + (src[k, :3] - d[:3]), nn[at])
@@ -141,7 +141,6 @@ def play(samples, op: str, dabs: np.ndarray, src: np.ndarray | None, strength: f
             else:
                 i, w = near.at(p[at] - (d[:3] - dabs[k - 1, :3]), nn[at])
                 got = (C[i] * w[:, :, None]).sum(1)
-            a = a * strength
             C[at] += a[:, None] * (got - C[at])
             c[at] = np.maximum(c[at], a) if op == "smudge" else c[at] + a * (1.0 - c[at])
         if op == "smudge":  # C already holds the mix: what the stroke touched is laid down whole

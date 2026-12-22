@@ -418,3 +418,20 @@ def test_every_paint_node_cooks_wired_into_a_field(name, vk):
     assert "it" in e.scene.graph["nodes"]
     before[0]["opacity"] = 0.5
     _same(e.paint_layers("crate")["layers"], before)
+
+
+def test_a_copied_object_keeps_its_paint():
+    e = _engine()
+    e.paint_smart_material("crate", "rust")
+    e.paint_path("crate", [[0.05, -0.02, 0.0], [0.05, 0.02, 0.01]], 0.004, [0.1, 0.2, 0.9])
+    host = e.paint_layers("crate")["node"]
+    got = e.paste_nodes(e.copy_nodes(["crate", host]))["pasted"]
+    a, b = e.paint_layers("crate")["layers"], e.paint_layers(got[host])["layers"]
+    assert len(b) == len(a) > 1
+    _same(a, b)
+    ours, theirs = _upstream(e, host), _upstream(e, got[host])
+    assert not ours & theirs
+    nets = {e.scene.graph["nodes"][k].get("net") for k in theirs}
+    assert len(nets) == 1 and None not in nets and nets != {e.scene.graph["nodes"][k]["net"] for k in ours}
+    e.paint_set_layer(got[host], -1, {"opacity": 0.25})  # a copy: the first object's paint stays
+    assert e.paint_layers("crate")["layers"][-1].get("opacity", 1.0) == 1.0

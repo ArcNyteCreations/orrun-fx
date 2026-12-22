@@ -89,6 +89,7 @@ def main() -> dict:
     out["smudge"] = {k: last("paint_stroke").get(k) for k in ("brush", "strength")}
     out["smudged"] = B.albedo_at(w, [[0.0, y, 0.055]]).round(2).tolist()
     box.tool_buttons["clone"].click()
+    pm.strength = 1.0  # a whole copy
     n = len(sent)
     click(w, [-0.05, y, 0.08])
     out["clone_first_click_paints"] = len(sent) > n
