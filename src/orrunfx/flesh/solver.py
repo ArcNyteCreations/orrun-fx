@@ -33,7 +33,7 @@ class TissueSolver:
             np.add.at(self.W, (np.arange(len(self.rest)), np.asarray(body.joint_indices)[:, c]), np.asarray(body.joint_weights, float)[:, c])
         self.W /= np.maximum(self.W.sum(1, keepdims=True), 1e-12)
         self.inv = np.linalg.inv(np.asarray(ch.skeleton.bind, float))
-        self.bind = Bind(self.rest, model.x, model.tet)
+        self.bind = Bind(self.rest, model.born, model.tet)
         self.faces = triangles(ch)
         self.relax = Relax(self.rest, self.faces, reach=0.015)
         self.rig_names = [m.name for m in ch.muscles]
@@ -63,6 +63,8 @@ class TissueSolver:
         c.rest_min, c.contact_k = REST_MIN, CONTACT_K
         self.placed = self.model.pose(self.world)
         self._solid_set = False
+        if self.model.bust:
+            self.model.bust.start()
         return c
 
     def close(self) -> None:
@@ -119,14 +121,19 @@ class TissueSolver:
 
     def _advance(self, c, world, effort) -> None:
         s, old, e0 = self.model.settings, self.world, self.effort
+        bust, push = self.model.bust, None
         if self.pushed.any() or self._pushing:
             self._pushing = bool(self.pushed.any())
-            c.set_external_forces(self._push_nodes())
+            push = self._push_nodes()
+            c.set_external_forces(push)
         for k in range(PARTS):
             nxt = self.model.pose(world if k == PARTS - 1 else blend(old, world, (k + 1) / PARTS))
             w = (k + 0.5) / PARTS
             c.set_activation(((1 - w) * e0 + w * effort)[: self.model.groups].astype(np.float32))
             c.set_kinematic(self.placed[0], nxt[0])
+            if bust:
+                f = bust.carry(c, self.nodes, self.placed[0], nxt[0], 1 / self.fps / PARTS, self._root[:3, :3], self.model.chest)
+                c.set_external_forces(f if push is None else f + push)
             if len(nxt[1]):
                 rate = self.fps * PARTS
                 c.set_collider_mesh(0.5 * (self.placed[1] + nxt[1]), None if self._solid_set else self.model.bone_tris, (nxt[1] - self.placed[1]) * rate)

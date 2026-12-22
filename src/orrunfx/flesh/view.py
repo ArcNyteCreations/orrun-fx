@@ -1,15 +1,21 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The anatomy under a character's skin, for the FLESH screen's layers: real bones where the rig puts them, and muscles as
-the bones carry them. How muscles bulge shows in the simulated skin, not here."""
+"""The anatomy under a character's skin, for the FLESH screen's layers: real bones where the rig puts them, muscles as the
+bones carry them, and the fat, which follows the simulated skin. How muscles bulge shows in the skin, not here."""
 
 from __future__ import annotations
 
 import numpy as np
 
 from . import setup
+from .breast import Chest
+from .model import skinned
 from .pose import BonePose, carried
 from .shapes import BONES, MUSCLES, PARTS, PASSIVE, of_bone
 from .tissue import ball_of
+
+UNDER = 0.003  # [m] fat starts this far under the skin
+SINK = 0.03  # [m] a breast's edge dives this deep, so it ends in the chest and not in the air
+BARE = ("head", "jaw", "eye", "neck", "wrist", "thumb", "index", "middle", "ring", "pinky", "foot", "talocrural", "subtalar", "transverse", "ball")
 
 
 def _join(shapes: dict, names) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -25,7 +31,8 @@ def _join(shapes: dict, names) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 
 class Anatomy:
-    """``at(world)`` gives {"bones" | "muscles": points}; ``tris`` the triangles, ``names`` and ``of`` what was picked."""
+    """``at(world)`` gives {"bones" | "muscles" | "fat" | "breasts": points}; ``tris`` the triangles, ``names`` and ``of``
+    what was picked."""
 
     def __init__(self, ch, package: str):
         from scipy.spatial import cKDTree
@@ -47,14 +54,58 @@ class Anatomy:
         w = 1 / np.maximum(d, 2e-3) ** 2
         W = np.einsum("pk,pkg->pg", w, self.carry["bones"][i])
         self.carry["muscles"] = W / W.sum(1, keepdims=True)
+        self._fat(ch, shapes)
 
-    def at(self, world, offset=(0.0, 0.0, 0.0)) -> dict[str, np.ndarray]:
-        B = self.pose(world)
-        return {k: (carried(p, self.carry[k], B) + np.asarray(offset, float)).astype(np.float32) for k, p in self.rest.items()}
+    def _fat(self, ch, shapes) -> None:
+        import scipy.sparse as sp
+
+        b = ch.body
+        self.skin, self.faces = np.asarray(b.points, float), setup.triangles(ch)
+        n = len(self.skin)
+        self.W = np.zeros((n, len(ch.skeleton.joints)))
+        for c in range(np.shape(b.joint_indices)[1]):
+            np.add.at(self.W, (np.arange(n), np.asarray(b.joint_indices)[:, c]), np.asarray(b.joint_weights, float)[:, c])
+        self.W /= np.maximum(self.W.sum(1, keepdims=True), 1e-12)
+        self.inv = np.linalg.inv(np.asarray(ch.skeleton.bind, float))
+        f = self.faces
+        e = np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]])
+        A = sp.coo_matrix((np.ones(2 * len(e)), (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), shape=(n, n)).tocsr()
+        self.smooth = 0.5 * sp.eye(n) + sp.diags(0.5 / np.maximum(np.asarray(A.sum(1)).ravel(), 1)) @ A
+        bare = np.array([any(k in j.lower() for k in BARE) for j in ch.skeleton.joints])
+        on = self.W[:, bare].sum(1) < 0.5
+        self.tris["fat"] = f[on[f].all(1)]
+        self.breasts = Chest(shapes, self.skin, f).breasts
+        front = -self._normals(self.skin)[:, 1] > -0.2
+        near = np.array([q.near(self.skin) * front for q in self.breasts]).reshape(-1, n)
+        self.over = near.max(0) if len(near) else np.zeros(n)
+        self.tris["breasts"] = f[(self.over[f] > 0).any(1)]
+        self.names |= {"fat": ["Body fat"], "breasts": [f"{q.side.title()} breast" for q in self.breasts]}
+        self.of |= {"fat": np.zeros(n, int), "breasts": near.argmax(0) if len(near) else np.zeros(n, int)}
+
+    def _normals(self, p) -> np.ndarray:
+        f = self.faces
+        fn = np.cross(p[f[:, 1]] - p[f[:, 0]], p[f[:, 2]] - p[f[:, 0]])
+        n = np.stack([np.bincount(f.ravel(), np.repeat(fn[:, k], 3), len(p)) for k in range(3)], 1)
+        return n / np.maximum(np.linalg.norm(n, axis=1), 1e-20)[:, None]
+
+    def at(self, world, offset=(0.0, 0.0, 0.0), skin=None, want=("bones", "muscles", "fat", "breasts")) -> dict[str, np.ndarray]:
+        """``skin``: the simulated skin's points as shown, when there are any; else the fat follows the rig."""
+        B, o = self.pose(world), np.asarray(offset, float)
+        out = {k: (carried(p, self.carry[k], B) + o).astype(np.float32) for k, p in self.rest.items() if k in want}
+        if "fat" in want or "breasts" in want:
+            p = np.asarray(skin, float) if skin is not None and len(skin) == len(self.skin) else skinned(self.skin, self.W, np.asarray(world, float) @ self.inv) + o
+            for _ in range(6):  # fat has none of the skin's fine detail
+                p = self.smooth @ p
+            n = self._normals(p)
+            for k, deep in (("fat", 0.0), ("breasts", SINK * (1 - self.over))):
+                if k in want:
+                    out[k] = (p - (UNDER + deep)[:, None] * n if k == "breasts" else p - UNDER * n).astype(np.float32)
+        return out
 
 
-def anatomy_at(engine_scene, name: str, t: float, held: dict) -> tuple[Anatomy, dict] | None:
-    """The anatomy of character ``name`` at time ``t``; None while it is not fitted. ``held`` keeps built ones between calls."""
+def anatomy_at(engine_scene, name: str, t: float, held: dict, skin=None, want=("bones", "muscles", "fat", "breasts")) -> tuple[Anatomy, dict] | None:
+    """The anatomy of character ``name`` at time ``t``; None while it is not fitted. ``held`` keeps built ones between calls;
+    ``skin`` and ``want`` as in ``Anatomy.at``."""
     from splatchar.flesh.pose import world_from_spec
 
     from ..solvers.character import load_character, pose_at, root_at, root_matrix
@@ -74,4 +125,4 @@ def anatomy_at(engine_scene, name: str, t: float, held: dict) -> tuple[Anatomy, 
     root = root_at(c, t)
     if root is not None:
         world = np.einsum("ab,jbc->jac", root_matrix(root), world)
-    return a, a.at(world, c.position)
+    return a, a.at(world, c.position, skin, want)

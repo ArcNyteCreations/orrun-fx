@@ -14,6 +14,7 @@ import scipy.sparse as sp
 from scipy.spatial import cKDTree
 
 from .atlas import Atlas, atlas
+from .breast import Chest
 from .geom import inside, thin, volume
 from .shapes import ARM_END, BONES, MUSCLES, WHOLE, follows
 
@@ -143,6 +144,9 @@ def fit(points, faces, rigged=None, log=None) -> Fitted:
         new[n] = new[n] + Spline(at[near], by[near])(new[n])
         f = a.shapes[n][1]
         scale[n] = float(volume(new[n], f) / volume(a.shapes[n][0], f))
+    for n, q in Chest({n: (q, a.shapes[n][1]) for n, q in new.items()}, points, faces).flatten().items():
+        new[n] = q
+        scale[n] = float(volume(q, a.shapes[n][1]) / volume(a.shapes[n][0], a.shapes[n][1]))
     for n, q in new.items():
         report[n] = (float(inside((points, faces), q).mean()), scale[n])
     return Fitted({n: (q, a.shapes[n][1]) for n, q in new.items()}, rigged.skin, rigged.bind, report, 1e3 * float(np.median(w.left)))

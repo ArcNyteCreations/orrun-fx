@@ -10,10 +10,11 @@ from pathlib import Path
 
 import numpy as np
 
+from .breast import Chest
 from .model import TissueModel, TissueSettings, joint_weights
 from .pose import DRIVER
 
-VERSION = 1  # of the fit and the tissue builder: raise it when either gives other numbers
+VERSION = 2  # of the fit and the tissue builder: raise it when either gives other numbers
 
 
 def folder(package: str) -> Path:
@@ -100,6 +101,7 @@ def prepare(ch, package: str, settings: TissueSettings, log=None) -> TissueModel
         bind = np.asarray(ch.skeleton.bind, float)
         t = tissue.build(shapes, b.points, triangles(ch), joints, bind, ji, jw, settings.cell, settings.region, log)
         t["rim_w"] = joint_weights(np.asarray(b.points, float), ji, jw, len(joints), t["x"][t["rim"]])
+        t["breast"] = Chest(shapes, b.points, triangles(ch)).tissue(t)
         _save(path, **t)
         t = _load(path)
     return TissueModel(t, shapes, ch.skeleton.joints, ch.skeleton.bind, t["rim_w"], settings)

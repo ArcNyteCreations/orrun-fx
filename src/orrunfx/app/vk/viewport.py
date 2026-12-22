@@ -585,7 +585,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
     def _draw_flesh(self) -> None:
         """Muscles and bones of the characters the Flesh panel looks into, where the rig and the pose put them."""
         for name, layers in self.flesh_layers.items():
-            for k in ("bones", "muscles"):
+            for k in ("bones", "muscles", "breasts", "fat"):
                 if name not in self.hidden and k in layers:
                     pts, tris = layers[k]
                     self._mesh(pts, self._vertex_normals(f"flesh:{k}:{name}", pts, tris), tris, base=_rgb(f"flesh.{k}"),

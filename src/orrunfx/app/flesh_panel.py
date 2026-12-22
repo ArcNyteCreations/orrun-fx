@@ -31,6 +31,8 @@ def _head(text: str) -> QLabel:
     h.setObjectName("sectionHead")
     return h
 
+UNDER_SKIN = ("fat", "breasts", "muscles", "bones")  # the layers, from the outside in
+
 
 class FleshPanel(QWidget):
     """``window``: the main window (``engine``, ``send``, ``bake``, ``viewport``)."""
@@ -98,6 +100,8 @@ class FleshPanel(QWidget):
         row = QHBoxLayout()
         self.layers: dict[str, QCheckBox] = {}
         for k, label, tip in (("skin", "Skin", "The character's own skin, the final surface"),
+                              ("fat", "Fat", "The fat under the skin"),
+                              ("breasts", "Breasts", "The breast tissue alone, on the chest muscles"),
                               ("muscles", "Muscles", "The fitted muscles, as the bones carry them"),
                               ("bones", "Bones", "The fitted bones, where the rig puts them")):
             b = self.layers[k] = QCheckBox(label)
@@ -212,7 +216,7 @@ class FleshPanel(QWidget):
                 b.setEnabled(can)
             self.remove_btn.setEnabled(idle and on)
             fitted = bool(d.get("fitted"))
-            for k in ("muscles", "bones"):
+            for k in UNDER_SKIN:
                 self.layers[k].setEnabled(fitted)
                 if not fitted:
                     self.layers[k].setChecked(False)
@@ -303,12 +307,14 @@ class FleshPanel(QWidget):
             snap = view.snapshot  # the frame the skin is drawn at
             t = snap.time if snap is not None else self.win.slider.value() / float(self.win.engine.scene.settings.fps)
             try:
-                got = anatomy_at(self.win.engine.scene, self.name, t, self._held)
+                mesh = view.characters().get(self.name, {}).get("mesh") if snap is not None else None
+                want = {"bones"} | (on & set(UNDER_SKIN))  # the bones also say where the body is
+                got = anatomy_at(self.win.engine.scene, self.name, t, self._held, mesh["points"] if mesh else None, want)
             except Exception:  # noqa: BLE001 - a package being rewritten: no layers this time
                 got = None
             if got is not None:
                 a, pts = got
-                view.flesh_layers = {self.name: {"skin": "skin" in on, **{k: (pts[k], a.tris[k]) for k in ("muscles", "bones") if k in on}}}
+                view.flesh_layers = {self.name: {"skin": "skin" in on, **{k: (pts[k], a.tris[k]) for k in UNDER_SKIN if k in on}}}
                 shown = view.characters().get(self.name, {}).get("mesh") if view.snapshot is not None else None
                 if not shown and self.name != self._framed and len(view.flesh_layers[self.name]) > 1:
                     self._framed = self.name  # nothing cooked, so nothing to look at yet: bring the body into the shot, once

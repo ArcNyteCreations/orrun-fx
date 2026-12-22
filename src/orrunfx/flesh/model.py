@@ -4,11 +4,12 @@ of itself, and bones that carry it all."""
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 
 import numpy as np
 
 from ..solid.model import SolidModel
+from .bust import Bust, part_of
 from .pose import BonePose, carried
 from .shapes import PARTS
 from .tissue import EDGE
@@ -36,6 +37,7 @@ class TissueSettings:
     substeps: int = 8  # per frame
     newton: int = 2
     cg: int = 50
+    parts: dict = field(default_factory=dict)  # name of a breast -> its own settings (bust.LIMITS), where not the usual ones
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -48,6 +50,7 @@ class TissueSettings:
         for k, (lo, hi) in limits.items():
             if not lo <= getattr(s, k) <= hi:
                 raise ValueError(f"flesh setting {k} must be between {lo:g} and {hi:g}, not {getattr(s, k)!r}")
+        s.parts = {k: part_of(k, v) for k, v in s.parts.items()}
         return s
 
 
@@ -76,6 +79,7 @@ class TissueModel:
         d = tissue
         self.names = [str(n) for n in d["names"]]
         self.x = x = d["x"].astype(np.float64) + GAP * d["apart"]
+        self.born = x  # before any change of size
         self.carry, self.hold = d["carry"].astype(np.float64), d["hold"].astype(int)
         self.rim, self.rim_w = d["rim"].astype(int), np.asarray(rim_w, float)
         self.inv = np.linalg.inv(np.asarray(bind, float))
@@ -84,8 +88,13 @@ class TissueModel:
         # joint space: a piece held by two bones slides in life, so it is left out instead of being crushed between them
         live = ~held & (np.where(h > 0, h, 999).min(1) >= h.max(1))
         self.tet, self.muscle, fill = d["tet"][live], d["muscle"][live].astype(int), d["fill"][live].astype(np.float64)
+        self.bust = Bust(d, live, self, s.parts) if "breast" in d and np.any(d["breast"]) else None
+        soft, keep, damping = s.fat + fill * (s.muscle - s.fat), s.volume, 0.0
+        if self.bust:
+            self.x = x = self.bust.sized
+            soft, keep, damping = self.bust.soften(soft, s.volume)
         m = self.m = SolidModel(np.zeros((0, 3)), np.zeros(0))
-        m.add_tets(x, self.tet, 1050.0, s.fat + fill * (s.muscle - s.fat), s.volume)
+        m.add_tets(x, self.tet, 1050.0, soft, keep, damping)
         fibre = d["fibre"][live].astype(np.float64)
         w = np.nonzero((self.muscle >= 0) & (np.linalg.norm(fibre, axis=1) > 0.5))[0]
         a = d["along"][live][w].astype(np.float64)
@@ -102,6 +111,8 @@ class TissueModel:
         tri = d["tri"]
         self.tri = tri[(self.hold[tri] == 0).any(1) & used[tri].all(1)]
         m.tri, m.tri_p = self.tri.astype(np.int32), _sheet(x[self.tri], s.skin)
+        if self.bust:
+            self.bust.hang(m, self.tri)
         self.bones = BonePose(shapes, joints, bind, {k[5:]: d[k] for k in d if k.startswith("ball ")})
         self._solid(shapes)
 
@@ -127,6 +138,7 @@ class TissueModel:
     def pose(self, world) -> tuple[np.ndarray, np.ndarray]:
         """(every node as the bones carry it, the solid bones' points) for the rig's joint matrices."""
         B = self.bones(world)
+        self.chest = B["chest"][0]
         x = carried(self.x, self.carry, B)
         if len(self.rim):
             D = np.asarray(world, float) @ self.inv
