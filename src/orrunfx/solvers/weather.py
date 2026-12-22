@@ -79,7 +79,7 @@ class WeatherSolver:
         self.rate = np.zeros(2)  # rain and snow falling now over the ground patch [mm/h]
         self._landed = np.zeros((1, 1, 2), np.float32)
         self._drawn.made = {}  # which layer -> (its depths when it was made, its store)
-        if self.w.ground:
+        if self.w.ground and self.height is not None:
             self.g = Ground(self.height, GroundSettings(cell=self.cell, hollows=self.w.hollows, seed=self.w.seed))
             self.g.start(self.w.start_wet, self.w.start_snow)
         if self.air is not None:
@@ -112,6 +112,7 @@ class WeatherSolver:
         """Weather over ``seconds`` in steps of at most ``cfl`` voxels; no more than ``most`` steps (returns the time
         that got simulated)."""
         air = self.air
+        assert air is not None
         left, n = seconds, 0
         longest = 0.5 * self.w.cell / 5.0  # growing clouds: never blind to a 5 m/s updraught that starts mid-step
         while left > 1e-6 * seconds and (most is None or n < most):

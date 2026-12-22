@@ -144,11 +144,12 @@ def land_height(surfaces: list, w: Weather) -> np.ndarray | None:
     """The surface's height [m] above the sky box's floor in every column of the simulated air."""
     if not w.land or not surfaces:
         return None
-    shape = tuple(math.ceil((w.hi[a] - w.lo[a]) / w.cell - 1e-6) for a in (1, 0))
+    ny, nx = (math.ceil((w.hi[a] - w.lo[a]) / w.cell - 1e-6) for a in (1, 0))
+    shape = (ny, nx)
     h = np.zeros(shape)
     for dist, bounds in surfaces:
         h = np.maximum(h, height_map(dist, bounds, w.lo[:2], w.cell, shape, w.lo[2]) - w.lo[2])
-    return h if h.max() > 0.0 else None
+    return h if np.max(h) > 0.0 else None
 
 
 def fit_ground(scene: Scene, params: dict, centre: bool, size: bool) -> None:

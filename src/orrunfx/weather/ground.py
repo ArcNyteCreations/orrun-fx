@@ -58,7 +58,7 @@ def reach(height: np.ndarray, cell: float, lean: tuple[float, float], spread: fl
     h = np.asarray(height, np.float64)
     if h.size < 9 or float(np.ptp(h)) < 1e-6:
         return np.ones_like(h)
-    top = float(h.max())
+    top, bottom = float(np.max(h)), float(np.min(h))
     out = np.zeros_like(h)
     dirs = [(0.0, 0.0)] + [(spread * math.cos(a), spread * math.sin(a)) for a in np.arange(6) * math.pi / 3]
     for ox, oy in dirs:
@@ -68,7 +68,7 @@ def reach(height: np.ndarray, cell: float, lean: tuple[float, float], spread: fl
             out += 1.0
             continue
         # up the falling direction: 1 / slope metres of height gained per metre sideways
-        reach_cells = min((top - float(h.min())) * slope / cell, 1.5 * max(h.shape))
+        reach_cells = min((top - bottom) * slope / cell, 1.5 * max(h.shape))
         clear = np.ones_like(h)
         s = 1.0
         while s <= reach_cells + 1.0:
@@ -133,7 +133,9 @@ class Hollows:
                 drains[c] = up
         self.drains, self.spill, self.n = drains.reshape(h.shape), spill, n
         self.order = [int(k) for k in dict.fromkeys(lab1[np.array(order[::-1], np.int64)]) if k]  # upstream first
-        self.cells, self.heights, self.capacity = [None], [None], np.zeros(n + 1)
+        self.cells: list[np.ndarray] = [np.zeros(0, np.int64)]
+        self.heights: list[np.ndarray] = [np.zeros(0)]
+        self.capacity = np.zeros(n + 1)
         flat = h.ravel()
         idx = np.argsort(lab1, kind="stable")
         cut = np.searchsorted(lab1[idx], np.arange(1, n + 2))
@@ -254,7 +256,7 @@ class Ground:
         if snow.max() > 0.0:
             self._snowfall(np.broadcast_to(snow * dt, self.height.shape),
                            (wind[0] / snow_speed, wind[1] / snow_speed), math.hypot(*wind))
-        if self.snow.max() > 0.0:
+        if np.max(self.snow) > 0.0:
             if temperature > 0.0:
                 melted = np.minimum(self.snow, MELT * temperature * dt)
                 self.snow -= melted

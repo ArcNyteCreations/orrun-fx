@@ -93,7 +93,7 @@ def shot(name: str) -> int:
     w.worker.failed.connect(failures.append)
     _wait(app, 3.0)
     surface = {"yard": yard, "range": mountains, "plain": lambda send: ""}[place](w.send)
-    extra = {"yard": {"center": [0.4, 0.0, 0.0], "size": 9.0}}.get(place, {})
+    extra: dict = {"yard": {"center": [0.4, 0.0, 0.0], "size": 9.0}}.get(place, {})
     w.send("create_weather", preset=preset, surface=surface, **extra)
     for k, v in change.items():
         w.send("set_param", name="weather", param=k, value=v)
