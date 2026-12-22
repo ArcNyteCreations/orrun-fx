@@ -53,7 +53,9 @@ ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity", *_
                 # no box (Dec 21): every domain is open, old ones too (owner: nothing made needs the box kept)
                 "gas_domain": ("pad", "max_tiles"), "mpm_domain": ("kill_below", "max_blocks"),
                 "scan_skin_import": ("parts", "normal_map", "recipe"), "field_boolean": ("steps",),
-                "field_quad_remesh": ("seams",), "field_paint": ("detail",)}  # added with a default that keeps old
+                "field_quad_remesh": ("seams",), "field_spline": ("order", "knots", "knot_vector"),
+                "field_retopo": ("radial", "radial_axis"),
+                "field_paint": ("detail",)}  # added with a default that keeps old
 # files behaving as before (docs/SCENE_FORMAT.md); a change of behaviour needs a new node version instead
 SOLVER_KINDS = ("rigid", "fluid", "gas", "hair", "mpm")
 
@@ -1951,6 +1953,7 @@ from . import particle_nodes  # noqa: E402,F401  (forces and particle operators:
 from . import brick_nodes  # noqa: E402,F401  (registers Field Views and Field Quad Remesh: from brick stores)
 from . import sculpt_nodes  # noqa: E402,F401  (registers Character Body and Sculpt Layer)
 from . import deform_nodes  # noqa: E402,F401  (registers the deform nodes)
+from . import nurbs_nodes  # noqa: E402,F401  (registers Field NURBS Surface)
 from . import curve_nodes  # noqa: E402,F401  (registers Field Spline and Field Curve Deform)
 from . import weld_nodes  # noqa: E402,F401  (registers Field Weld Bead and Field Spot Weld)
 from . import retopo_nodes  # noqa: E402,F401  (registers Field Retopo)

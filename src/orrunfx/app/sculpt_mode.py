@@ -121,6 +121,10 @@ class SculptMode(QObject):
         self.falloff = "smooth"
         self.stamp = "none"
         self.symmetry = "x"
+        self.radial = 1  # copies of each stroke turned round the radial axis (1: off)
+        self.radial_axis = "z"
+        self.onto: list[str] = []  # the nodes the Project brush goes to
+        self.health: dict | None = None  # the active layer's field health (sculpt_health), None: not read yet
         self.spacing = SPACING  # dab spacing, in radii
         self.stabilize = 0.0  # lazy-mouse rope, in radii (0 = off)
         self.jitter = 0.0  # dabs moved across the stroke by up to this many radii
@@ -356,6 +360,10 @@ class SculptMode(QObject):
         self._preview_gen = None
         if mods & Qt.KeyboardModifier.ShiftModifier and brush != "mask":
             brush = "smooth"
+        if brush == "project" and not self.targets():
+            self.win.notice("The Project brush needs another field to go to: pick one under Project Onto in the "
+                            "Sculpt box", 6000)  # fmt: skip
+            return False
         self.stroke = {"points": [p], "pressures": [pressure], "screen": [pos], "brush": brush,
                        "invert": bool(mods & Qt.KeyboardModifier.ControlModifier), "start": p,
                        "radius": self._world_radius(p)}  # fmt: skip
@@ -383,6 +391,7 @@ class SculptMode(QObject):
             return
         args = self._stroke_args(s)
         self._own_strokes += 1
+        self.health = None  # about the layer as it was
         self.win.send_args("sculpt_stroke", args)
 
     def _stroke_args(self, s: dict) -> dict:
@@ -415,10 +424,13 @@ class SculptMode(QObject):
             stroke["tile_offset"] = [round(float(v), 6) for v in self.tile_offset]
         if s["invert"]:
             stroke["invert"] = True
-        if self.symmetry:
-            lo, hi = self._base_bounds()
-            stroke["origin"] = [0.0, 0.0, 0.0] if self.info.get("body") else [round(float(v), 6) for v in (lo + hi) / 2]
+        if self.radial > 1:
+            stroke["radial"], stroke["radial_axis"] = int(self.radial), self.radial_axis
+        if self.symmetry or self.radial > 1:
+            stroke["origin"] = [round(float(v), 6) for v in self._centre()]
         args = {"node": self.node(), "stroke": stroke}
+        if s["brush"] == "project" and self.onto:
+            args["project_onto"] = [n for n in self.onto if n in self.engine.scene.graph["nodes"]]
         if self.layer:
             args["layer"] = self.layer
         else:
@@ -427,6 +439,105 @@ class SculptMode(QObject):
             if self.driver and self.info.get("body"):
                 args["driver"] = self.driver
         return args
+
+    def _centre(self) -> np.ndarray:
+        """What mirrored and radial strokes repeat about: the middle of the field, or a body's own origin."""
+        if self.info.get("body"):
+            return np.zeros(3)
+        lo, hi = self._base_bounds()
+        return (np.asarray(lo, float) + np.asarray(hi, float)) / 2
+
+    def ghosts(self, at) -> np.ndarray:
+        """Where the brush's copies land for a point under the cursor: every mirror and radial copy but its own."""
+        from ..sculpt.brushes import Stroke, mirrors
+
+        st = Stroke("draw", 1.0, symmetry=self.symmetry, radial=self.radial, radial_axis=self.radial_axis)
+        o, p = self._centre(), np.asarray(at, float)
+        return np.array([o + M @ (p - o) for M in mirrors(st)[1:]]).reshape(-1, 3)
+
+    def set_radial(self, count: int, axis: str | None = None) -> None:
+        self.radial = max(1, min(int(count), 64))
+        if axis in ("x", "y", "z"):
+            self.radial_axis = axis
+        self.win.notice(f"Radial: {self.radial} copies round {self.radial_axis.upper()}" if self.radial > 1
+                        else "Radial off", 2500)  # fmt: skip
+        self.refresh()
+
+    # -- the Project brush's targets ---------------------------------------------------------------------------
+    def onto_choices(self) -> list[str]:
+        """The nodes the Project brush could go to: every field in the graph that this one does not feed or read."""
+        from ..core.nodegraph import type_for
+
+        g, here = self.engine.scene.graph, self.node()
+        links = [lk for lk in g.get("links", []) if lk["in"] != "project onto"]
+
+        def reach(a: str, b: str) -> set:
+            seen, todo = {here}, [here]
+            while todo:
+                n = todo.pop()
+                for lk in links:
+                    if lk[a] == n and lk[b] not in seen:
+                        seen.add(lk[b])
+                        todo.append(lk[b])
+            return seen
+
+        ours = reach("to", "from") | reach("from", "to")
+        out = []
+        for n in g["nodes"]:
+            if n in ours:
+                continue
+            try:
+                if any(s.type == "field" for s in type_for(g["nodes"][n]).outputs):
+                    out.append(n)
+            except Exception:  # noqa: BLE001 - a node of a type this install does not know
+                continue
+        return out
+
+    def targets(self) -> list[str]:
+        """What a Project stroke goes to now: the picked nodes and those already wired into the layer."""
+        g = self.engine.scene.graph
+        wired = [lk["from"] for lk in g.get("links", []) if lk["to"] == self.layer and lk["in"] == "project onto"]
+        return list(dict.fromkeys([*wired, *(n for n in self.onto if n in g["nodes"])]))
+
+    def set_onto(self, node: str) -> None:
+        """Turn a Project target on or off. One this layer's strokes already went to stays: they still follow it."""
+        links = self.engine.scene.graph.get("links", [])
+        if any(lk["from"] == node and lk["to"] == self.layer and lk["in"] == "project onto" for lk in links):
+            self.win.notice(f"This layer's strokes already follow {node}: start a New Layer (N) to project onto "
+                            "something else only", 5000)  # fmt: skip
+            self.refresh()
+            return
+        self.onto = [n for n in self.onto if n != node] if node in self.onto else [*self.onto, node]
+        self.refresh()
+
+    # -- field health ----------------------------------------------------------------------------------------
+    def check_health(self) -> None:
+        """Read the active layer's field health for the box."""
+        if not self.layer:
+            self.win.notice("Sculpt a stroke first: health is about a layer's strokes", 4000)
+            return
+        try:
+            self.health = {**self.engine.sculpt_health(self.layer, 4000), "layer": self.layer}
+        except Exception as e:  # noqa: BLE001 - a layer mid-edit: say why
+            self.win.notice(f"Could not check the field: {e}", 5000)
+            self.health = None
+        self.refresh()
+
+    def health_word(self) -> str:
+        h = self.health
+        if not h or h.get("layer") != self.layer:
+            return "Check Health"
+        if h["old_strokes"]:
+            return f"Re-measure {h['old_strokes']} Old Strokes"
+        return f"Health: {'Good' if h['healthy'] else 'Stretched'} ({h['within'] * 100:.0f}%)"
+
+    def health_click(self) -> None:
+        h = self.health
+        if h and h.get("layer") == self.layer and h["old_strokes"]:
+            self.health = None
+            self.win.send_args("sculpt_remeasure", {"layer": self.layer})
+        else:
+            self.check_health()
 
     # -- gestures, masks and parts ----------------------------------------------------------------------------
     def load_marks(self) -> None:
@@ -754,16 +865,13 @@ class SculptMode(QObject):
                 word = (f"Radius {self.radius_px:.0f} px" if self.adjust["what"] == "radius"
                         else f"Strength {self.strength:.2f}")  # fmt: skip
             self._label(p, word, at + QPointF(r * 0.72, r * 0.72))
-        if self.symmetry and self.hover_world is not None:
-            lo, hi = self._base_bounds()
-            o = np.zeros(3) if self.info.get("body") else (lo + hi) / 2
-            if "x" in self.symmetry:
-                q = self.hover_world.copy()
-                q[0] = 2 * o[0] - q[0]
-                xy, z = self._project(q[None])
-                if z[0] > 0:
-                    p.setPen(QPen(col("text.hi", 0.45), 1.0, Qt.PenStyle.DashLine))
-                    p.drawEllipse(QPointF(xy[0, 0], xy[0, 1]), self.radius_px * 0.6, self.radius_px * 0.6)
+        if (self.symmetry or self.radial > 1) and self.hover_world is not None:
+            xy, z = self._project(self.ghosts(self.hover_world))
+            p.setBrush(Qt.BrushStyle.NoBrush)  # the label above leaves its fill set
+            p.setPen(QPen(col("text.hi", 0.45), 1.0, Qt.PenStyle.DashLine))
+            for (x, y), depth in zip(xy, z, strict=True):  # where the stroke's copies will land
+                if depth > 0:
+                    p.drawEllipse(QPointF(x, y), self.radius_px * 0.6, self.radius_px * 0.6)
 
     def _label(self, p: QPainter, text: str, at: QPointF) -> None:
         from .stage.components import ui_font
@@ -919,7 +1027,7 @@ class SculptMode(QObject):
 
     def _hover_world(self) -> None:
         self._hover_queued = False
-        if self.hover is not None and self.symmetry and self.active:
+        if self.hover is not None and (self.symmetry or self.radial > 1) and self.active:
             self.hover_world = self._hit(self.hover)
             if self.overlay is not None:
                 self.overlay.update()
@@ -942,6 +1050,7 @@ class SculptMode(QObject):
     def describe(self) -> dict:
         return {"active": self.active, "brush": self.brush, "tool": self.tool, "radius_px": self.radius_px,
                 "strength": self.strength, "stabilize": self.stabilize, "jitter": self.jitter,
-                "tile_count": self.tile_count,
+                "tile_count": self.tile_count, "radial": self.radial, "radial_axis": self.radial_axis,
+                "project_onto": self.targets(), "health": self.health,
                 "tissue": self.tissue, "layer": self.layer, "symmetry": self.symmetry, "layers": self.layers,
                 "body": bool(self.info.get("body"))}  # fmt: skip

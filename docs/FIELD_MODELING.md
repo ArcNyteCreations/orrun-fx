@@ -607,8 +607,8 @@ local stretch, so it stays a bound. Nodes (`core/deform_nodes.py`):
 | Field Shrinkwrap | pull onto a target field, with an offset |
 | Field Curve Deform | bend a field along a Field Spline (docs/CURVES.md) |
 
-numpy only for now: the Warp and Rust evaluators fall back to numpy for `deform`, `sweep` and `weld` (a port is
-follow-up work).
+The compiled core evaluates these, sweeps, welds and NURBS surfaces (docs/NATIVE_CORE.md); numpy stays the reference.
+The Warp evaluator still falls back to numpy for them.
 
 ### Field Filter and field health
 

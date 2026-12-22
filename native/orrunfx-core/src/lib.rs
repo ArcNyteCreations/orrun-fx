@@ -34,6 +34,7 @@ mod solidmesh;
 mod splatlod;
 mod splats;
 mod tiles;
+mod warp;
 
 /// Below this many points a parallel loop costs more than it saves.
 const PAR_MIN: usize = 16_384;
@@ -433,6 +434,7 @@ fn orrunfx_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(concat::concat_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(bricks::brick_build, m)?)?;
     m.add_function(wrap_pyfunction!(bricks::sdf_eval, m)?)?;
+    m.add_class::<bricks::SdfProgram>()?;
     m.add_function(wrap_pyfunction!(bricks::brick_index, m)?)?;
     m.add_function(wrap_pyfunction!(bricks::brick_apron, m)?)?;
     m.add_function(wrap_pyfunction!(bricks::brick_find, m)?)?;
@@ -452,6 +454,7 @@ fn orrunfx_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<sculpt::SculptStroke>()?;
     m.add_function(wrap_pyfunction!(sculpt::sculpt_correction, m)?)?;
     m.add_function(wrap_pyfunction!(sculpt::sculpt_correction_stats, m)?)?;
+    m.add_function(wrap_pyfunction!(sculpt::sculpt_layer_distance, m)?)?;
     m.add_function(wrap_pyfunction!(sculpt::sculpt_changed, m)?)?;
     m.add_function(wrap_pyfunction!(solidmesh::winding_inside, m)?)?;
     m.add_function(wrap_pyfunction!(solidmesh::voxel_fill, m)?)?;

@@ -143,12 +143,15 @@ float crossing(float3 o, float3 d, float t, float far, inout int steps, out floa
     tclose = t;
     float lip = V.hi.w;
     float fp = sdf(o + t * d);
-    while (steps < STEPS) {
+    int cap = lip > 1.05 ? 4 * STEPS : STEPS;  // steep fields take shorter steps, so they get more of them
+    while (steps < cap) {
         steps += 1;
         float tol = V.pixel * (V.ortho != 0 ? 1.0 : max(t, 1e-3));
         float af = abs(fp);
         if (af / tol < closest) { closest = af / tol; tclose = t; }
-        float tn = t + max(0.9 * af / lip, 0.5 * tol);
+        // A slope bound over 1 comes from a few steep cells; dividing every step by it would use the steps up before a
+        // ray gets past a surface it only skims (a hole). Half a cell is always safe: no sheet in the bricks is thinner.
+        float tn = t + max(max(0.9 * af / lip, min(0.9 * af, 0.5 * V.origin.w)), 0.5 * tol);
         if (tn > far) return -1.0;
         float f = sdf(o + tn * d);
         if ((f < 0.0) != (fp < 0.0)) {

@@ -51,21 +51,36 @@ class BandStore:
         local = g - t * SPAN  # 0 .. 7
         i0 = np.clip(np.floor(local).astype(np.int64), 0, SPAN - 1)
         f = local - i0
-        uniq, inv = np.unique(t, axis=0, return_inverse=True)
-        inv = inv.reshape(-1)
-        for u, key in enumerate(uniq):
-            tile = self.tiles.get(tuple(int(v) for v in key))
-            if tile is None:
-                continue
-            sel = np.flatnonzero(inv == u)
-            a, b = i0[sel], f[sel]
-            x, y, z = a[:, 0], a[:, 1], a[:, 2]
-            fx, fy, fz = b[:, 0], b[:, 1], b[:, 2]
-            c00 = tile[x, y, z] * (1 - fx) + tile[x + 1, y, z] * fx
-            c10 = tile[x, y + 1, z] * (1 - fx) + tile[x + 1, y + 1, z] * fx
-            c01 = tile[x, y, z + 1] * (1 - fx) + tile[x + 1, y, z + 1] * fx
-            c11 = tile[x, y + 1, z + 1] * (1 - fx) + tile[x + 1, y + 1, z + 1] * fx
-            out[sel] = (c00 * (1 - fy) + c10 * fy) * (1 - fz) + (c01 * (1 - fy) + c11 * fy) * fz
+        # which tile each point is in: a table over the tiles' own box (a sorted list when that box is huge)
+        keys = np.array(list(self.tiles), np.int64).reshape(-1, 3)
+        lo, dims = keys.min(0), np.ptp(keys, axis=0) + 1
+        sel = np.flatnonzero(((t >= lo) & (t < lo + dims)).all(1))
+        mul = np.array([int(dims[1]) * int(dims[2]), int(dims[2]), 1], np.int64)
+        at, own = (t[sel] - lo) @ mul, (keys - lo) @ mul
+        if int(dims.prod()) <= max(1 << 22, 8 * len(keys)):
+            table = np.full(int(dims.prod()), -1, np.int64)
+            table[own] = np.arange(len(keys))
+            which = table[at]
+        else:
+            order = np.argsort(own)
+            j = np.minimum(np.searchsorted(own[order], at), len(own) - 1)
+            which = np.where(own[order][j] == at, order[j], -1)
+        sel, which = sel[which >= 0], which[which >= 0]
+        if not len(sel):
+            return out
+        used, which = np.unique(which, return_inverse=True)
+        tiles = list(self.tiles.values())
+        T = np.stack([tiles[i] for i in used]).reshape(len(used), -1)
+        x, y, z = i0[sel].T
+        fx, fy, fz = f[sel].T
+        c = which * TILE**3 + (x * TILE + y) * TILE + z
+        T = T.reshape(-1)
+
+        def edge(dy, dz):
+            a = c + dy * TILE + dz
+            return T[a] * (1 - fx) + T[a + TILE * TILE] * fx
+
+        out[sel] = (edge(0, 0) * (1 - fy) + edge(1, 0) * fy) * (1 - fz) + (edge(0, 1) * (1 - fy) + edge(1, 1) * fy) * fz
         return out
 
     def slope(self) -> float:

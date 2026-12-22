@@ -7,7 +7,8 @@ field is deterministic, so a layer keeps only its strokes and re-applies them on
 
 Each dab reads a dense box of the field around it (the field under the layer plus the layer so far), changes the
 distance inside the brush's reach by the brush's rule and writes it back. Distances are negative inside: building
-material up lowers them. The rules run in the compiled core (native/orrunfx-core src/sculpt.rs) on the layer's brick
+material up lowers them. A rule moves the surface but leaves the numbers around it stretched, so a stroke with
+``remeasure`` ends by measuring the vertices it changed again (``SculptStroke.remeasure``). The rules run in the compiled core (native/orrunfx-core src/sculpt.rs) on the layer's brick
 generations; this module holds the stroke data, falloffs and symmetry. The old numpy kernel is the tests' reference
 (tests/sculpt/reference_brushes.py).
 
@@ -59,7 +60,7 @@ import numpy as np
 BRUSHES = ("draw", "inflate", "clay", "clay_strips", "layer", "flatten", "smooth", "pinch", "crease", "grab",
            "elastic_grab", "snake_hook", "cloth", "boolean", "thickness", "mask", "draw_sharp", "blob", "fill",
            "scrape", "multiplane_scrape", "thumb", "clay_thumb", "nudge", "rotate", "twist", "pose", "edge", "relax",
-           "fillet", "erase", "randomize")  # fmt: skip
+           "fillet", "erase", "randomize", "project")  # fmt: skip
 BRUSH_WORDS = {"draw": "Draw", "inflate": "Inflate", "clay": "Clay", "clay_strips": "Clay Strips", "layer": "Layer",
                "flatten": "Flatten", "smooth": "Smooth", "pinch": "Pinch", "crease": "Crease", "grab": "Grab",
                "elastic_grab": "Elastic Grab", "snake_hook": "Snake Hook", "cloth": "Cloth", "boolean": "Boolean",
@@ -67,10 +68,10 @@ BRUSH_WORDS = {"draw": "Draw", "inflate": "Inflate", "clay": "Clay", "clay_strip
                "scrape": "Scrape", "multiplane_scrape": "Multiplane Scrape", "thumb": "Thumb",
                "clay_thumb": "Clay Thumb", "nudge": "Nudge", "rotate": "Rotate", "twist": "Twist", "pose": "Pose",
                "edge": "Edge", "relax": "Relax", "fillet": "Fillet", "erase": "Erase",
-               "randomize": "Randomize"}  # fmt: skip
+               "randomize": "Randomize", "project": "Project"}  # fmt: skip
 GROUPS = (  # the Sculpt box shows brushes in these groups (and the brush pie per group)
     ("Add", ("draw", "draw_sharp", "clay", "clay_strips", "clay_thumb", "layer", "inflate", "blob", "crease")),
-    ("Shape", ("smooth", "relax", "flatten", "fill", "scrape", "multiplane_scrape", "pinch", "edge", "fillet")),
+    ("Shape", ("smooth", "relax", "flatten", "fill", "scrape", "multiplane_scrape", "pinch", "edge", "fillet", "project")),
     ("Move", ("grab", "elastic_grab", "snake_hook", "thumb", "nudge", "rotate", "twist", "pose", "cloth")),
     ("Other", ("boolean", "thickness", "randomize", "erase", "mask")),
 )
@@ -108,6 +109,9 @@ class Stroke:
     tile_count: int = 1  # tiling symmetry: copies of the stroke, each ``tile_offset`` further on
     tile_offset: tuple = (0.0, 0.0, 0.0)
     face_set: int = 0  # the mask brush paints this face set instead of the mask (invert clears it)
+    remeasure: bool = False  # give the field its true distances back after the stroke (every stroke made since
+    # 2026-12-22; one saved without it replays as it always did)
+    old_pull: bool = False  # a Snake Hook stroke from before then, re-measured later: it pulls as it was made
 
     @staticmethod
     def from_dict(d: dict) -> Stroke:
@@ -146,14 +150,16 @@ class Stroke:
                       float(np.clip(float(d.get("angle", 60.0)), 1.0, 179.0)),
                       max(1, min(int(d.get("tile_count", 1)), 64)),
                       _vec3(d.get("tile_offset", (0.0, 0.0, 0.0)), "tile_offset"),
-                      max(0, min(int(d.get("face_set", 0)), 255)))
+                      max(0, min(int(d.get("face_set", 0)), 255)), bool(d.get("remeasure", False)),
+                      bool(d.get("old_pull", False)))
 
     def to_dict(self) -> dict:
         out = {"brush": self.brush, "radius": round(self.radius, 7), "strength": round(self.strength, 4),
                "dabs": [[round(float(v), 6) for v in row[:3]] + [round(float(row[3]), 3)] for row in self.dabs]}
         defaults = Stroke(self.brush, self.radius)
         for k in ("invert", "falloff", "curve", "symmetry", "radial", "radial_axis", "origin", "stamp", "stamp_scale",
-                  "height", "shape", "cavity", "pressure_radius", "angle", "tile_count", "tile_offset", "face_set"):
+                  "height", "shape", "cavity", "pressure_radius", "angle", "tile_count", "tile_offset", "face_set",
+                  "remeasure", "old_pull"):
             v = getattr(self, k)
             if v != getattr(defaults, k):
                 out[k] = list(v) if isinstance(v, tuple) else v

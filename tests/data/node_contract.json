@@ -674,6 +674,33 @@
    "keep_volume": true
   }
  },
+ "field_nurbs_surface@1": {
+  "inputs": [],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "center": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "columns": 4,
+   "depth": 0.3,
+   "minor": 0.03,
+   "net": "",
+   "radius": 0.1,
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "rows": 4,
+   "shape": "sheet",
+   "thickness": 0.01,
+   "width": 0.3
+  }
+ },
  "field_offset@1": {
   "inputs": [
    "field"
@@ -787,7 +814,9 @@
   ],
   "params": {
    "cage": "",
-   "mirror": "none"
+   "mirror": "none",
+   "radial": 1,
+   "radial_axis": "z"
   }
  },
  "field_shell@1": {
@@ -857,6 +886,9 @@
    "caps": "round",
    "cyclic": false,
    "height": 0.01,
+   "knot_vector": "",
+   "knots": "endpoint",
+   "order": 4,
    "points": "[{\"co\":[-0.15,0.0,0.0],\"left\":[-0.19999999999999998,0.0,-0.02666666666666667],\"right\":[-0.1,0.0,0.02666666666666667],\"handle\":\"auto\",\"radius\":1.0,\"tilt\":0.0},{\"co\":[0.0,0.0,0.08],\"left\":[-0.056666666666666664,0.0,0.08],\"right\":[0.056666666666666664,0.0,0.08],\"handle\":\"auto\",\"radius\":1.0,\"tilt\":0.0},{\"co\":[0.15,0.0,0.0],\"left\":[0.1,0.0,0.02666666666666667],\"right\":[0.19999999999999998,0.0,-0.02666666666666667],\"handle\":\"auto\",\"radius\":1.0,\"tilt\":0.0}]",
    "profile": "circle",
    "radius": 0.01,
