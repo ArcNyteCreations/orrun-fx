@@ -11,25 +11,32 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 
 import pytest
 
-from orrunfx.cloud.pr_tier import deselected, longest_first, module_of, module_seconds, shards
+from orrunfx.cloud.pr_tier import deselected, longest_first, module_of, module_seconds, read_map, shards
 
 
 def _on(name: str) -> bool:
     return os.environ.get(name, "") not in ("", "0")
 
 
+SAVE_EVERY_S = 60.0  # a run cancelled at its time limit keeps the times it has (2026-12-21: two kept none)
+
+
 class TierPlugin:
     def __init__(self) -> None:
+        self.config: pytest.Config | None = None
         self.left: list[str] = []
         self.shard = ""
         self.times: dict[str, dict[str, float]] = {}
+        self.saved = time.monotonic()
 
     @pytest.hookimpl(trylast=True)
     def pytest_collection_modifyitems(self, config, items):
+        self.config = config
         self._tier(config, items)
         self._shard(config, items)
 
@@ -38,10 +45,7 @@ class TierPlugin:
         spec, path = os.environ.get("ORRUNFX_SHARD", ""), os.environ.get("ORRUNFX_DURATIONS_MAP", "")
         if not spec and not path:
             return
-        try:
-            durations = json.loads(Path(path).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            durations = {}
+        durations = read_map(Path(path) if path else None)
         seconds = module_seconds([i.nodeid for i in items], durations)
         if spec:
             k, n = (int(x) for x in spec.split("/"))
@@ -51,7 +55,7 @@ class TierPlugin:
                 config.hook.pytest_deselected(items=drop)
                 items[:] = [i for i in items if plan.get(module_of(i.nodeid)) == k]
             self.shard = f"shard {k}/{n}: {len(items)} tests"
-        if durations:
+        if durations["tests"]:
             items[:] = [items[i] for i in longest_first([i.nodeid for i in items], seconds)]
 
     def _tier(self, config, items):
@@ -69,14 +73,23 @@ class TierPlugin:
     def pytest_runtest_logreport(self, report):
         if report.when in ("setup", "call") and report.outcome != "rerun":
             self.times.setdefault(report.nodeid, {})[report.when] = round(report.duration, 3)
+            if self.config is not None and time.monotonic() - self.saved > SAVE_EVERY_S:
+                self._save_times(self.config)
 
     def pytest_sessionfinish(self, session):
+        self._save_times(session.config)
+
+    def _save_times(self, config):
         out = os.environ.get("ORRUNFX_DURATIONS_OUT")
         if not out or not self.times:
             return
-        worker = getattr(session.config, "workerinput", {}).get("workerid", "main")
+        self.saved = time.monotonic()
+        worker = getattr(config, "workerinput", {}).get("workerid", "main")
         Path(out).mkdir(parents=True, exist_ok=True)
-        (Path(out) / f"{worker}-{os.getpid()}.json").write_text(json.dumps(self.times), encoding="utf-8")
+        file = Path(out) / f"{worker}-{os.getpid()}.json"
+        part = file.with_suffix(".part")
+        part.write_text(json.dumps(self.times), encoding="utf-8")
+        part.replace(file)  # whole or not at all: the run can be cancelled at any moment
 
     def pytest_terminal_summary(self, terminalreporter):
         if self.shard:

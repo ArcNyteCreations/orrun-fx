@@ -32,3 +32,11 @@ crash scene, cloth gate): the snow solver itself is only ~10 % slower per step.
 | Installer picture, first run | 471 s, 6.2 GB | 25 s, 1.3 GB |
 | Compiled core tests (GitHub) | over 25 min (cancelled) | 11-13 min |
 | Plume heat gate, one run | 31 s in the old box | 70 s; heat 5.88-5.94 kW both, spread 0.0461 against 0.0459 |
+
+## Found after PR 610
+The first merge queue run with the change was still uneven: every part held exactly 1,438 tests. A main run cancelled
+on 2026-12-21 at 21:18 UTC had saved a test-times map of no tests, and the newest map wins, so parts were split by test
+count, the longest could not go first, and PRs no longer left the tests over 8 s to main. Now a run writes its times
+every minute, new times go on top of the map before, and a map of no tests is never saved. The last
+good map had gone from the Actions cache, so `tests/test-times-seed.json` holds the slowest tests' times (medians from
+about 60 queue logs) for when there is no map.

@@ -26,6 +26,49 @@ def test_map_merges_workers_and_keeps_the_larger_time(tmp_path):
     assert m["tests"]["tests/b.py::u"] == {"setup": 20.0, "call": 0.0}
 
 
+def test_without_a_map_the_seed_balances_the_parts(tmp_path):
+    seed = pr_tier.read_map(tmp_path / "none.json")
+    assert len(seed["tests"]) > 50 and all(pr_tier.module_of(n).startswith("tests/") for n in seed["tests"])
+    m = tmp_path / "map.json"
+    name = next(iter(seed["tests"]))
+    m.write_text(json.dumps({"version": 1, "tests": {name: {"setup": 0, "call": 0.5}}}))
+    assert pr_tier.read_map(m)["tests"][name]["call"] == 0.5  # main's own times go over it
+
+
+def test_a_cancelled_run_never_empties_the_map(tmp_path, monkeypatch):
+    monkeypatch.setattr(pr_tier.read_map, "__defaults__", (None,))  # no seed: only the maps below
+    """2026-12-21: a cancelled run saved a map of no tests; every part was then split by test count for a day."""
+    old, out, parts = tmp_path / "old.json", tmp_path / "new.json", tmp_path / "parts"
+    parts.mkdir()
+    build = ["build", "--inputs", str(parts), "--out", str(out)]
+    assert pr_tier.main(build) == 0 and not out.exists()  # nothing timed, no map before: nothing to save
+    old.write_text(json.dumps({"version": 1, "tests": {"tests/a.py::t": {"setup": 0, "call": 9},
+                                                       "tests/b.py::t": {"setup": 0, "call": 5}}}))
+    assert pr_tier.main([*build, "--base", str(old)]) == 0
+    assert set(json.loads(out.read_text())["tests"]) == {"tests/a.py::t", "tests/b.py::t"}
+    (parts / "gw0.json").write_text(json.dumps({"tests/a.py::t": {"call": 2.0}}))
+    pr_tier.main([*build, "--base", str(old)])
+    got = json.loads(out.read_text())["tests"]
+    assert got["tests/a.py::t"]["call"] == 2.0 and got["tests/b.py::t"]["call"] == 5  # the newer time, else the old
+
+
+def test_times_are_kept_when_the_run_is_killed(tmp_path):
+    t = tmp_path / "tests"
+    t.mkdir()
+    (t / "conftest.py").write_text(
+        "import orrunfx_tier\n"
+        "orrunfx_tier.SAVE_EVERY_S = -1.0\n"
+        "def pytest_configure(config):\n"
+        "    config.pluginmanager.register(orrunfx_tier.TierPlugin(), 'orrunfx-tier')\n")
+    (t / "test_a.py").write_text("import os\n\ndef test_one():\n    pass\n\ndef test_killed():\n    os._exit(3)\n")
+    env = {**_job_free_env(), "PYTHONPATH": os.pathsep.join([str(ROOT / "src"), str(ROOT / "tests")]),
+           "ORRUNFX_DURATIONS_OUT": str(tmp_path / "out")}
+    rc = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:randomly", "tests"],
+                        capture_output=True, cwd=tmp_path, env=env).returncode
+    assert rc == 3
+    assert "tests/test_a.py::test_one" in pr_tier.build(tmp_path / "out")["tests"]
+
+
 def test_heavy_lists_slow_calls_and_whole_modules_with_a_slow_fixture():
     m = {"tests": {
         "tests/gate.py::first": {"setup": 120, "call": 1},  # module fixture: the whole module goes
@@ -48,10 +91,10 @@ def test_deselect_rules():
     assert not pr_tier.deselected("tests/components/test_x.py::t", {"tests/components/test_x.py::"})
 
 
-def test_no_map_means_static_rules_only(tmp_path):
+def test_no_map_means_the_seeds_heavy_tests(tmp_path):
     out = subprocess.run([sys.executable, "-m", "orrunfx.cloud.pr_tier", "heavy", "--map", str(tmp_path / "none.json")],
                          capture_output=True, text=True, check=True, cwd=ROOT, env={**os.environ, "PYTHONPATH": str(ROOT / "src")})
-    assert out.stdout == ""
+    assert out.stdout.split("\n")[:-1] == pr_tier.heavy(pr_tier.read_map(None)) != []
 
 
 def test_plugin_deselects_and_records_times(tmp_path):
