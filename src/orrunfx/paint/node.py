@@ -458,7 +458,7 @@ def paint_field(field, layers: list, resolution: int = 256, detail: int = 0, sta
     return _placed(stores, inst, cell)
 
 
-BATCH = 1 << 18  # texels cooked at a time
+BATCH = 1 << 19  # texels cooked at a time (every step of a batch may wait for the window's thread: not too small)
 
 
 def reads_past(d) -> bool:

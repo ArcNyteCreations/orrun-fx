@@ -216,6 +216,7 @@ class Freezes:
 WHOLE = {
     "fill": 'paint_fill_region("housing", point=[0.05, 0.0, 0.196], by="flat", color=[0.80, 0.55, 0.22])',
     "smart material": 'paint_smart_material("housing", "dirt_cavities")',
+    "library material": 'paint_library_add("housing", "polyhaven", "rusty_metal_02", resolution="2k", scale=0.35)',
     "filter": 'paint_add_filter("housing", "hue", {"hue": 150.0, "saturation": 1.1})',
     "a value of it": 'paint_set_layer("housing", 0, {"opacity": 0.8})',
 }

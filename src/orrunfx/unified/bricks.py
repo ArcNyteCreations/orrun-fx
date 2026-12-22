@@ -800,12 +800,12 @@ class BrickStore:
         blk = np.asarray(img, np.float32).reshape(-1, k, 4, k, 4, 3).transpose(0, 1, 3, 2, 4, 5).reshape(-1, 16, 3)
         return BC.CODECS[ch.codec][2](blk).reshape(-1, k * k, BC.CODECS[ch.codec][0])
 
-    def put_blocks(self, ch: TileChannel, blocks: np.ndarray, batch: int = 1024) -> None:
+    def put_blocks(self, ch: TileChannel, blocks: np.ndarray, batch: int = 2048) -> None:
         """A tile channel from the encoded blocks of every level-0 tile, in tile order: the same bytes on every level
         as ``put_texels`` of all the texels gives, with only a few runs of ``batch`` tiles decoded at a time."""
         self.put_all_blocks([(ch, blocks)], batch)
 
-    def put_all_blocks(self, put: list, batch: int = 1024) -> None:
+    def put_all_blocks(self, put: list, batch: int = 2048) -> None:
         """``put_blocks`` of several (channel, blocks), their coarser levels worked out side by side."""
         from concurrent.futures import ThreadPoolExecutor
 

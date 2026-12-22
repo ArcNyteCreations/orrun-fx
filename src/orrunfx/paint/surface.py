@@ -84,7 +84,7 @@ def ensure_layout(store, model=None, r: int = DEFAULT_R, mesh: tuple | None = No
 REACH = 1.7321  # a dab reaches at most this many radii (the square tip's corners)
 
 
-LINKS = 1 << 16  # places whose neighbours are looked up at a time (BrickSamples.flood)
+LINKS = 1 << 17  # places whose neighbours are looked up at a time (BrickSamples.flood)
 COVER_BYTES = 1 << 28  # how much of brush strokes' coverage is worked out ahead
 
 
@@ -277,7 +277,7 @@ class BrickSamples:
         of[real] = spot.ravel()
         del first, spot, real
         P, N, R = P[keep], N[keep], self.radius[keep]
-        tree, m = cKDTree(P), len(keep)
+        tree, m = cKDTree(P, balanced_tree=False, compact_nodes=False), len(keep)  # (built three times as fast)
         if m and not whole.all():
             of[~whole] = tree.query(self.positions[~whole], workers=-1)[1]
         far = np.zeros(m)  # how far each place's last neighbour is
@@ -289,19 +289,14 @@ class BrickSamples:
             a = np.repeat(np.arange(lo, lo + len(d)), d.shape[1] - 1)
             b, d = i[:, 1:].ravel(), d[:, 1:].ravel()
             near = d < 5.0 * np.maximum(R[a], R[b])
-            # a pair found from both its ends is kept once: from the later place only when the earlier did not list it
+            # a pair both its ends found is kept once: from the later place only when the earlier did not list it (or
+            # is in another run, not worth the wait: a pair may come twice)
             near &= (a < b) | (b < lo) | (d >= far[b])
-            a, b, d = a[near], b[near], d[near]
-            late = np.nonzero(b < lo)[0]  # (the earlier place is another run's: looked at when all are done)
-            return [a.astype(np.int32), b.astype(np.int32), (N[a] * N[b]).sum(1), late, d[late]]
+            a, b = a[near], b[near]
+            return a.astype(np.int32), b.astype(np.int32), (N[a] * N[b]).sum(1)
 
         with ThreadPoolExecutor(min(16, os.cpu_count() or 1)) as pool:
             runs = list(pool.map(run, range(0, m, LINKS)))
-        for r in runs:
-            late, d = r.pop(3), r.pop(3)
-            drop = late[d < far[r[1][late]]]
-            if len(drop):
-                r[:] = [np.delete(v, drop) for v in r]
         a, b, dot = (np.concatenate([r[k] for r in runs]) if runs else np.zeros(0, t)
                      for k, t in enumerate((np.int32, np.int32, np.float64)))
         return tree, N, a, b, dot, of

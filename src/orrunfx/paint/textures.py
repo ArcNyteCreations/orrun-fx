@@ -146,20 +146,15 @@ def _mode(mode: str, a, b):
 
 
 def hue(v: np.ndarray, degrees: float, saturation: float, brightness: float) -> np.ndarray:
-    """Colours turned about the grey axis, their distance from it and their size scaled (bright colours don't clip)."""
-    a = np.radians(degrees)
-    c, s, k = np.cos(a), np.sin(a), 1.0 / np.sqrt(3.0)
-    out = np.empty((len(v), 3))
-    for at in range(0, len(v), 1 << 14):  # a slice that stays in the processor's cache at a time: four times as fast
-        w = v[at:at + (1 << 14)]
-        g = luma(w)[:, None]
-        d = w - g
-        x, y, z = d.T
-        across = np.stack([k * z - k * y, k * x - k * z, k * y - k * x], 1)  # np.cross(axis, d), which is slow
-        turned = d * c + across * s + (d @ np.array([k, k, k]))[:, None] * k * (1.0 - c)
-        turned -= luma(turned)[:, None]  # turning keeps the brightness
-        out[at:at + (1 << 14)] = np.maximum((g + turned * saturation) * brightness, 0.0)
-    return out
+    """Colours turned about the grey axis, their distance from it and their size scaled (bright colours don't clip).
+    All of it is one 3x3 matrix, so it is one step: in the app every numpy call may wait for the window's thread."""
+    a, one = np.radians(degrees), np.eye(3)
+    grey = np.outer(LUMA, np.ones(3))  # a row colour @ grey: its brightness three times
+    k = 1.0 / np.sqrt(3.0)
+    across = k * np.array([[0.0, 1.0, -1.0], [-1.0, 0.0, 1.0], [1.0, -1.0, 0.0]])  # np.cross(axis, colour)
+    turn = one * np.cos(a) + across * np.sin(a) + np.full((3, 3), k * k) * (1.0 - np.cos(a))
+    turn = (one - grey) @ turn @ (one - grey)  # turning keeps the brightness
+    return np.maximum(np.asarray(v, np.float64) @ ((grey + turn * saturation) * brightness), 0.0)
 
 
 def cells(samples, t: dict) -> np.ndarray:
