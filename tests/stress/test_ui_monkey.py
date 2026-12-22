@@ -867,6 +867,12 @@ def a_benches(r, w):
         if p is not None and p.isVisible():
             p.spp_box.setValue(r.randint(1, 256))
             (p.apply_btn if r.random() < 0.5 else p.revert_btn).click()
+    elif op == "light" and r.random() < 0.3:  # a preset from the view that shows the light (the arm's Light button)
+        from orrunfx.look import lighting as LT
+
+        if st.light_btn.isVisible():
+            assert w.light_menu().actions()
+        w.light_preset(r.choice([LT.STUDIO, *LT.PRESETS]))
     elif op == "light":  # the Light verb's card: a preset, a new lamp, its power, fog, or Remove (one undo step each)
         w._stage_verb("Light")
         p = getattr(w, "lighting_panel", None)
