@@ -180,6 +180,8 @@ def test_without_gas_export_is_refused(engine):
 def test_viewport_preview_shows_smoky_and_hot_voxels(engine):
     engine.create_pyro(preset="campfire", name="fire", scale=0.5, detail=0.5)
     engine.step(frames=4)
+    # half size: twice the glow, carried to the viewport and the renderers with the gas
+    assert engine.sim.solvers["gas"].volume()["flame_brightness"] == 2.0
     pts, dens, heat = engine.sim.solvers["gas"].preview(max_points=500)
     assert 0 < len(pts) <= 500 and len(pts) == len(dens) == len(heat)
     assert heat.max() > 0.1 and 0.0 <= heat.min() and heat.max() <= 1.0

@@ -200,9 +200,9 @@ def test_fire_lights_the_smoke_round_it():
     assert glow.mean() > 1e-3 and glow[..., 0].mean() > glow[..., 2].mean()  # warm
 
 
-def test_flame_brightness_scales_the_glow_in_every_renderer():
+def test_flame_brightness_scales_the_glow_in_the_viewport_and_finals():
     """The Gas Domain's flame brightness multiplies the fire's light, in the viewport's march and in the volume the
-    final renders and Rendered draw; a volume without one draws as it always did."""
+    final renders draw; a volume without one draws as it always did."""
     spy, dev = _device()
     vol = _slab(0.0)
     hot = {**vol, "temperature": np.full(vol["density"].shape, 1200.0, np.float16),
@@ -216,9 +216,18 @@ def test_flame_brightness_scales_the_glow_in_every_renderer():
     assert glow({**hot, "flame_brightness": 1.0}) == pytest.approx(one, rel=1e-6)
     assert glow({**hot, "flame_brightness": 40.0}) == pytest.approx(40.0 * one, rel=1e-3)
 
-    volume = pytest.importorskip("orrunrender.volume")
-    from orrunfx.render.orrun import volume_grids
+    pytest.importorskip("orrunrender.volume")
+    from types import SimpleNamespace
 
-    grids = volume_grids(hot)
-    assert volume.pyro_volume(grids, 293.15, brightness=40.0).blackbody \
-        == pytest.approx(40.0 * volume.pyro_volume(grids, 293.15).blackbody)
+    from orrunfx.render import orrun
+    from orrunfx.scene.scene import GasDomain, Scene
+
+    for brightness in (1.0, 40.0):
+        dom = GasDomain("fire", flame_brightness=brightness)
+        shot = SimpleNamespace(gas_grids=None, gas_volume=hot, gas_vdb=None, scene=Scene(gas_domains=[dom]), hidden=(),
+                               snap=None)
+        added = []
+        builder = SimpleNamespace(shot=shot, notes=[], _grow=lambda box: None,
+                                  sc=SimpleNamespace(volumes=[], add_volume=added.append))
+        orrun._gas(builder)  # what a final render draws
+        assert added[0].blackbody == pytest.approx(6.0 * brightness)
