@@ -723,7 +723,7 @@ class RenderedView:
 
         def run():
             try:
-                out = self._make(build, width, height, fits)
+                out = self._make(build, width, height, fits=fits)
                 if out[2] is None and out[0] is not None and can_warm():
                     out = self._warmed(out, job, colour)
             except Exception as e:  # noqa: BLE001 - the window says why and stays Solid

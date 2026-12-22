@@ -10,9 +10,11 @@ from __future__ import annotations
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
-from PySide6.QtCore import QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QSize, Qt, QTimer
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import QComboBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem, QProgressBar, QPushButton, QVBoxLayout
+
+from .ui_results import UiResults
 
 SHOWN = 60  # materials listed for one search
 ICON = 112
@@ -20,11 +22,6 @@ SITES = {"Both sites": "", "Poly Haven": "polyhaven", "ambientCG": "ambientcg"}
 
 
 class LibraryDialog(QDialog):
-    found = Signal(int, object, str)  # search number, result, error
-    pictured = Signal(int, int, str)  # search number, row, file
-    moved = Signal(float)
-    fetched = Signal(object, str)  # what fetch gave, error
-
     def __init__(self, mode, parent=None):
         super().__init__(parent)
         self.mode = mode
@@ -86,6 +83,7 @@ class LibraryDialog(QDialog):
         self.items: list[dict] = []
         self.busy = False
         self.stop = threading.Event()
+        self.results = UiResults(self, "paint-library-results")
         self.pool = ThreadPoolExecutor(4, thread_name_prefix="paint-library")
         self.later = QTimer(self)
         self.later.setSingleShot(True)
@@ -93,21 +91,9 @@ class LibraryDialog(QDialog):
         self.later.timeout.connect(self.search)
         self.words.textEdited.connect(lambda _t: self.later.start())
         self.site.currentIndexChanged.connect(lambda _i: self.search())
-        self.found.connect(self._found)
-        self.pictured.connect(self._pictured)
-        self.moved.connect(lambda x: self.bar.setValue(int(1000 * x)))
-        self.fetched.connect(self._fetched)
         self.finished.connect(self._shut)
         self._ready()
         self.search()
-
-    def _emit(self, signal, *args) -> None:
-        if self.stop.is_set():
-            return
-        try:
-            signal.emit(*args)
-        except RuntimeError:  # the window went away meanwhile
-            pass
 
     # -- looking ---------------------------------------------------------------------------------------------------
     def search(self) -> None:
@@ -119,9 +105,9 @@ class LibraryDialog(QDialog):
 
         def look():
             try:
-                self._emit(self.found, n, L.search(words, site, SHOWN), "")
+                self.results.post(self._found, n, L.search(words, site, SHOWN), "")
             except Exception as e:  # noqa: BLE001 - said in the window
-                self._emit(self.found, n, None, str(e))
+                self.results.post(self._found, n, None, str(e))
 
         self.pool.submit(look)
 
@@ -158,7 +144,7 @@ class LibraryDialog(QDialog):
         except Exception:  # noqa: BLE001 - a material without its picture is still listed
             return
         if f is not None:
-            self._emit(self.pictured, n, i, str(f))
+            self.results.post(self._pictured, n, i, str(f))
 
     def _pictured(self, n: int, i: int, file: str) -> None:
         it = self.list.item(i) if n == self.number else None
@@ -185,10 +171,10 @@ class LibraryDialog(QDialog):
 
         def get():
             try:
-                L.fetch(m["source"], m["id"], res, lambda d, t: self._emit(self.moved, d / t if t else 0.0), self.stop)
-                self._emit(self.fetched, {**m, "res": res}, "")
+                L.fetch(m["source"], m["id"], res, lambda d, t: self.results.post(self.bar.setValue, int(1000 * d / t) if t else 0), self.stop)
+                self.results.post(self._fetched, {**m, "res": res}, "")
             except Exception as e:  # noqa: BLE001 - said in the window
-                self._emit(self.fetched, None, str(e))
+                self.results.post(self._fetched, None, str(e))
 
         self.pool.submit(get)
 
@@ -204,6 +190,7 @@ class LibraryDialog(QDialog):
 
     def _shut(self, _r: int = 0) -> None:
         self.stop.set()
+        self.results.close()
         self.later.stop()
         self.pool.shutdown(wait=False, cancel_futures=True)
         self.deleteLater()

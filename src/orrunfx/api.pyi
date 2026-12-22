@@ -2639,6 +2639,43 @@ def paint_erase(node: str, points: list, radius: float, layer, hardness: float =
     [group: paint; changes the scene (undoable)]
     """
 
+def paint_path(node: str, points: list, radius: float = 0.005, color: list | None = None, channels: dict | None = None, closed: bool = False, smooth: bool = True, hardness: float = 0.8, flow: float = 1.0, spacing: float = 0.25, tip: str = 'round', mirror: str = '', origin: list | None = None, radial: dict | None = None, name: str = 'Path', layer=None) -> dict:
+    """
+    A brush line through ``points`` on ``node``'s surface (world metres) as a layer that stays a path: move its
+    points or change its brush later (paint_set_path) and it is laid down again. ``smooth`` curves through the
+    points, ``closed`` joins the ends, ``spacing`` in radii (over 2 leaves gaps: rivets, stitches). ``color`` (sRGB)
+    and ``channels`` {roughness, metal, specular, height (mm), opacity, coat, emission, anisotropy} are what it lays
+    down. ``mirror``, ``origin`` and ``radial`` as paint_stroke. It follows the shape under it as strokes do.
+
+    [group: paint; changes the scene (undoable)]
+    """
+
+def paint_set_path(node: str, layer, changes: dict) -> dict:
+    """
+    Change path layer ``layer`` of ``node``: any of points (the whole list), closed, smooth, radius, hardness,
+    flow, spacing, tip and channels {channel: value, or null to stop painting it}. Points are where they lie now (a
+    Character Body's: as it is posed). One undo step.
+
+    [group: paint; changes the scene (undoable)]
+    """
+
+def paint_fill_region(node: str, point: list | None = None, name: str = '', by: str = 'angle', angle: float = 30.0, color: list | None = None, channels: dict | None = None) -> dict:
+    """
+    A fill layer on one region of ``node``'s surface. By a ``point`` on it: the surface reached from there without
+    turning more than ``angle`` degrees (``by`` "angle"), also facing the same way as the start ("flat": one face),
+    or the whole connected piece ("connected"). Or by the ``name`` of a face, edge or part (field_features lists
+    them). ``color`` (sRGB) and ``channels`` {roughness, metal, ...} are what it lays down.
+
+    [group: paint; changes the scene (undoable)]
+    """
+
+def paint_duplicate_layer(node: str, index) -> dict:
+    """
+    Copy layer or folder ``index`` of ``node`` and put the copy just above it.
+
+    [group: paint; changes the scene (undoable)]
+    """
+
 def paint_project_image(node: str, image: str, camera: dict, channel: str = 'albedo', opacity: float = 1.0) -> dict:
     """
     Project an image file onto ``node``'s surface from a camera ({"position", "target", "up", "fov"
@@ -2686,6 +2723,51 @@ def paint_detail(node: str, detail: int) -> dict:
     [group: paint; changes the scene (undoable)]
     """
 
+def paint_to_nodes(node: str) -> dict:
+    """
+    Turn the paint of an older scene (its layers kept as data in Field Paint) into nodes: a node for every
+    layer, folder, mask and texture, with the same look. New paint is nodes from the start. One undo step.
+
+    [group: paint; changes the scene (undoable)]
+    """
+
+def paint_add_filter(node: str, op: str = 'blur', settings: dict | None = None, channels: list | None = None, opacity: float = 1.0, index: int = -1, mask_of=None) -> dict:
+    """
+    Add a filter: it changes all the paint under it, and stays a layer you can edit, mask, fade or hide. ``op``
+    and its ``settings``: blur (size, metres), sharpen (size, amount), warp (amount, metres; scale, octaves, seed), levels
+    (in_low, in_high, gamma, out_low, out_high) or hue (hue in degrees, saturation, brightness). ``channels``: what it
+    works on (default albedo, roughness, metal). ``mask_of``: a layer's index: the filter goes on that layer's mask
+    instead, after the masks it has (not hue). One undo step.
+
+    [group: paint; changes the scene (undoable)]
+    """
+
+def paint_show(node: str, show: str = 'picture', layer=None) -> dict:
+    """
+    Look at one layer of ``node``'s paint: ``layer`` shows layer (or folder) ``layer`` alone, ``mask`` where it
+    shows, white on black, ``picture`` everything again. It is for looking: paint_export takes the whole picture.
+
+    [group: paint; changes the scene (undoable)]
+    """
+
+def paint_library_search(words: str = '', source: str = '', limit: int = 40) -> dict:
+    """
+    Find free (CC0) materials to paint with, on Poly Haven and ambientCG: those whose name or tags hold every
+    word ("rusty metal"), or the most used ones. ``source``: polyhaven, ambientcg or both. Reads the sites' lists
+    (kept a week, so it works offline after); downloads no material. Changes nothing in the scene.
+
+    [group: paint; reads only]
+    """
+
+def paint_library_add(node: str, source: str, material: str, resolution: str = '2k', scale: float = 0.0, height_mm: float = 0.0, index: int = -1, folder: str | int | None = None) -> dict:
+    """
+    Paint ``node`` with a material from the free library (paint_library_search gives ``source`` and its id): a Fill
+    Layer node with an Image node for each map, laid on with no UVs. Downloads the maps the first time (1k, 2k, 4k or
+    8k) and keeps them. ``scale``: metres a tile (0: its real size); ``height_mm``: relief of its height map (0: none).
+
+    [group: paint; changes the scene (undoable)]
+    """
+
 def paint_export(node: str, path: str, preset: str = 'gltf', size: int = 2048, exr: bool = False, udim: int = 1, faces: int = 5000) -> dict:
     """
     Export the painted field as a textured mesh with a named preset: gltf (glTF 2.0 + KHR_materials,
@@ -2719,91 +2801,6 @@ def paint_ai_texture(node: str, prompt: str = '', backend: str = '', views: int 
     meta.made_by = "ai" and its recipe (prompt, backend, seed, views).
 
     [group: paint; changes the scene (undoable)]
-    """
-
-
-# --- other -----------------------------------------------------------------------------------------------
-
-def paint_path(node: str, points: list, radius: float = 0.005, color: list | None = None, channels: dict | None = None, closed: bool = False, smooth: bool = True, hardness: float = 0.8, flow: float = 1.0, spacing: float = 0.25, tip: str = 'round', mirror: str = '', origin: list | None = None, radial: dict | None = None, name: str = 'Path', layer=None) -> dict:
-    """
-    A brush line through ``points`` on ``node``'s surface (world metres) as a layer that stays a path: move its
-    points or change its brush later (paint_set_path) and it is laid down again. ``smooth`` curves through the
-    points, ``closed`` joins the ends, ``spacing`` in radii (over 2 leaves gaps: rivets, stitches). ``color`` (sRGB)
-    and ``channels`` {roughness, metal, specular, height (mm), opacity, coat, emission, anisotropy} are what it lays
-    down. ``mirror``, ``origin`` and ``radial`` as paint_stroke. It follows the shape under it as strokes do.
-
-    [group: other; changes the scene (undoable)]
-    """
-
-def paint_set_path(node: str, layer, changes: dict) -> dict:
-    """
-    Change path layer ``layer`` of ``node``: any of points (the whole list), closed, smooth, radius, hardness,
-    flow, spacing, tip and channels {channel: value, or null to stop painting it}. Points are where they lie now (a
-    Character Body's: as it is posed). One undo step.
-
-    [group: other; changes the scene (undoable)]
-    """
-
-def paint_fill_region(node: str, point: list | None = None, name: str = '', by: str = 'angle', angle: float = 30.0, color: list | None = None, channels: dict | None = None) -> dict:
-    """
-    A fill layer on one region of ``node``'s surface. By a ``point`` on it: the surface reached from there without
-    turning more than ``angle`` degrees (``by`` "angle"), also facing the same way as the start ("flat": one face),
-    or the whole connected piece ("connected"). Or by the ``name`` of a face, edge or part (field_features lists
-    them). ``color`` (sRGB) and ``channels`` {roughness, metal, ...} are what it lays down.
-
-    [group: other; changes the scene (undoable)]
-    """
-
-def paint_duplicate_layer(node: str, index) -> dict:
-    """
-    Copy layer or folder ``index`` of ``node`` and put the copy just above it.
-
-    [group: other; changes the scene (undoable)]
-    """
-
-def paint_to_nodes(node: str) -> dict:
-    """
-    Turn the paint of an older scene (its layers kept as data in Field Paint) into nodes: a node for every
-    layer, folder, mask and texture, with the same look. New paint is nodes from the start. One undo step.
-
-    [group: other; changes the scene (undoable)]
-    """
-
-def paint_add_filter(node: str, op: str = 'blur', settings: dict | None = None, channels: list | None = None, opacity: float = 1.0, index: int = -1, mask_of=None) -> dict:
-    """
-    Add a filter: it changes all the paint under it, and stays a layer you can edit, mask, fade or hide. ``op``
-    and its ``settings``: blur (size, metres), sharpen (size, amount), warp (amount, metres; scale, octaves, seed), levels
-    (in_low, in_high, gamma, out_low, out_high) or hue (hue in degrees, saturation, brightness). ``channels``: what it
-    works on (default albedo, roughness, metal). ``mask_of``: a layer's index: the filter goes on that layer's mask
-    instead, after the masks it has (not hue). One undo step.
-
-    [group: other; changes the scene (undoable)]
-    """
-
-def paint_show(node: str, show: str = 'picture', layer=None) -> dict:
-    """
-    Look at one layer of ``node``'s paint: ``layer`` shows layer (or folder) ``layer`` alone, ``mask`` where it
-    shows, white on black, ``picture`` everything again. It is for looking: paint_export takes the whole picture.
-
-    [group: other; changes the scene (undoable)]
-    """
-
-def paint_library_search(words: str = '', source: str = '', limit: int = 40) -> dict:
-    """
-    Find free (CC0) materials to paint with, on Poly Haven and ambientCG: those whose name or tags hold every
-    word ("rusty metal"), or the most used ones. ``source``: polyhaven, ambientcg or both. Reads the sites' lists
-    (kept a week, so it works offline after); downloads no material. Changes nothing in the scene.
-
-    [group: other; reads only]
-    """
-
-def paint_library_add(node: str, source: str, material: str, resolution: str = '2k', scale: float = 0.0, height_mm: float = 0.0, index: int = -1, folder: str | int | None = None) -> dict:
-    """
-    Paint ``node`` with a material from the free library (paint_library_search gives ``source`` and its id): a Fill
-    Layer node with an Image node for each map, laid on with no UVs. Downloads the maps the first time (1k, 2k, 4k or
-    8k) and keeps them. ``scale``: metres a tile (0: its real size); ``height_mm``: relief of its height map (0: none).
-
-    [group: other; changes the scene (undoable)]
     """
 
 
