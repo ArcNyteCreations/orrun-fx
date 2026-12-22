@@ -1,7 +1,7 @@
 {
   "format": {
     "name": "orrun-scene",
-    "version": 23,
+    "version": 25,
     "app": "0.1.0-rc.1"
   },
   "settings": {
@@ -16,6 +16,9 @@
     "cloth_backend": "auto",
     "cloth_groups": true,
     "cloth_unified": true,
+    "sims_together": true,
+    "rigid_engine": "slang",
+    "hair_engine": "slang",
     "repeatable": false,
     "sleep": true
   },
@@ -495,6 +498,7 @@
   "attachments": [],
   "joints": [],
   "coupling": [],
+  "sim_scene": null,
   "markers": [],
   "node_layout": {},
   "bricks": [],

@@ -18,3 +18,14 @@ class LiquidField:
     h: float  # smoothing radius (m)
     mass: float  # per particle (kg)
     density: float  # rest density (kg/m^3)
+
+
+@dataclass
+class CoreLiquid:
+    """The FLIP water (``flip.core.FlipCore``) for a reader on the sims' own device: it reads the core's buffers in
+    place. Each particle stands for an eighth of a cell; ``h`` is a cell, so it sees about 34 of them under water."""
+
+    core: object
+    h: float
+    mass: float
+    density: float

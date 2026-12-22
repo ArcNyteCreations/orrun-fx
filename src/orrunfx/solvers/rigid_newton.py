@@ -17,6 +17,8 @@ import warp as wp
 
 from ..core.limits import index32
 from ..coupling.interfaces import BoxColliders, ForceBatch
+from ..rigid.build import box_pairs as _box_pairs  # noqa: F401  (re-exported)
+from ..rigid.build import debris_table, overlapping_hulls
 from ..scene.scene import Scene
 from .statics import WALL, add_static_colliders  # noqa: F401  (WALL re-exported)
 
@@ -99,45 +101,10 @@ class _GluedXPBD(newton.solvers.SolverXPBD):
         return q, qd
 
 
-def _filter_overlapping_hulls(b, hulls: list, min_volume: float = 1.0e-9) -> None:
-    """Pieces of different solids whose collision hulls overlap from the start never collide with each other.
-
-    A piece is collided by its convex hull, which also covers any hollow in it: a grip's socket round the
-    guard fills in, and the guard's pieces start millimetres deep in the grip's. Contact then threw both apart
-    at tens of metres a second before anything happened (a sword dropped from rest). Such parts are modeled
-    touching, so they are joined or resting where they were built; pieces that only touch still collide."""
-    if len(hulls) < 2:
-        return
-    lo = np.array([h[2].min(axis=0) for h in hulls])
-    hi = np.array([h[2].max(axis=0) for h in hulls])
-    cand = _box_pairs(lo, hi, [h[0] for h in hulls])
-    if not cand:
-        return
-    import manifold3d as m3
-
-    solid = {}
-    for i, j in cand:
-        for k in (i, j):
-            if k not in solid:
-                solid[k] = m3.Manifold.hull_points(hulls[k][2].astype(float))
-        if (solid[i] ^ solid[j]).volume() > min_volume:
-            b.add_shape_collision_filter_pair(hulls[i][1], hulls[j][1])
-
-
-def _box_pairs(lo: np.ndarray, hi: np.ndarray, owner: list) -> list[tuple[int, int]]:
-    """Pairs (i, j), i < j, sorted, of boxes from different owners whose interiors overlap: sweep and prune on x
-    (each box meets only the boxes that start inside its x span), not every pair (B44: O(n^2) in pieces)."""
-    _, group = np.unique(np.asarray(owner, dtype=object).astype(str), return_inverse=True)
-    order = np.argsort(lo[:, 0], kind="stable")
-    starts = lo[order, 0]
-    out: list[tuple[int, int]] = []
-    for a, i in enumerate(order):
-        js = order[a + 1:np.searchsorted(starts, hi[i, 0], side="left")]
-        if not len(js):
-            continue
-        hit = js[(group[js] != group[i]) & (lo[js] < hi[i]).all(axis=1) & (lo[i] < hi[js]).all(axis=1)]
-        out += [(int(min(i, j)), int(max(i, j))) for j in hit]
-    return sorted(out)
+def _filter_overlapping_hulls(b, hulls: list) -> None:
+    """Pieces of different solids whose collision hulls overlap from the start never collide with each other."""
+    for i, j in overlapping_hulls(hulls):
+        b.add_shape_collision_filter_pair(i, j)
 
 
 class NewtonRigidSolver:
@@ -297,19 +264,9 @@ class NewtonRigidSolver:
         """Debris chunks and dust thrown out where a breakable's glue breaks (none for joints)."""
         if not n_bonds or not any(bb for bb in self.breakables):
             return None
-        from ..destruction.debris import CHUNKS_PER_BREAK, DUST_PER_BREAK, Debris, dust_share
+        from ..destruction.debris import Debris
 
-        chunks = np.zeros(n_bonds, np.int32)
-        dust = np.zeros(n_bonds, np.int32)
-        size = np.zeros(n_bonds, np.float32)
-        by_name = {br.name: br for br in scene.breakables}
-        for bb in self.breakables:
-            br = by_name[bb.name]
-            piece = (bb.fracture.volume / max(len(bb.fracture.pieces), 1)) ** (1 / 3)
-            r = slice(bb.bonds.start, bb.bonds.stop)
-            chunks[r] = int(round(CHUNKS_PER_BREAK * br.debris))
-            dust[r] = int(round(DUST_PER_BREAK * dust_share(bb.material.name) * br.dust))
-            size[r] = 0.08 * piece
+        chunks, dust, size = debris_table(scene, self.breakables, n_bonds)
         if not chunks.any() and not dust.any():
             return None
         return Debris(chunks, dust, size, device, D_floor(scene), scene.settings.gravity)

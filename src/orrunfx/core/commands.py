@@ -12,6 +12,7 @@ import copy
 import functools
 import inspect
 import json
+import logging
 import os
 import shutil
 import subprocess
@@ -51,6 +52,7 @@ from ..hair.commands import HAIR_COMMANDS, HairCommands
 from .network_commands import NETWORK_EDIT_COMMANDS, NETWORK_READS, NetworkEditCommands
 from ..character.commands import CHAR_COMMANDS, CharacterCommands
 from ..character.creator_commands import CREATE_COMMANDS, CREATE_READS, CreatorCommands
+from ..library.commands import LIBRARY_CHANGES, LIBRARY_COMMANDS, LibraryCommands
 from ..scene import presets
 from ..cloth import materials
 from ..cloth.pattern import check_path
@@ -133,14 +135,16 @@ OBJECT_KINDS = {**KINDS, "field_collider": FieldCollider, "hair": HairObject}
 def _drop_props(graph: dict, names) -> None:
     """A deleted object's small settings (graph["props"], scene/object_props.py) go with it, so a later object with
     the same name starts from the defaults."""
-    props = graph.get("props")
-    if not props:
-        return
+    props = graph.get("props") or {}
     gone = set(names)
     if gone & set(props):
         graph["props"] = {k: v for k, v in props.items() if k not in gone}
         if not graph["props"]:
             graph.pop("props")
+    if gone & set(graph.get("library") or ()):  # and the note of which library asset it came from
+        graph["library"] = {k: v for k, v in graph["library"].items() if k not in gone}
+        if not graph["library"]:
+            graph.pop("library")
 
 
 def _kind_of(obj) -> str:
@@ -289,6 +293,33 @@ def _is_device(value: Any) -> bool:
     except (OSError, ValueError):
         return False  # missing or unreadable: the command reports that itself
     return not (stat.S_ISREG(mode) or stat.S_ISDIR(mode))
+
+
+BAKE_LOG = logging.getLogger("orrunfx.bake")  # the app writes it to its log file (app/errors.py)
+
+
+def _log_bake(method):
+    """Write how a bake began and ended to the log: its message on screen is gone after a few seconds. A start with
+    no end means the app itself was closed or died while baking."""
+
+    @functools.wraps(method)
+    def run(self, end, *args, **kwargs):
+        t0 = time.monotonic()
+        BAKE_LOG.info("bake to frame %s started", end)
+        try:
+            r = method(self, end, *args, **kwargs)
+        except Exception as e:
+            BAKE_LOG.warning("bake to frame %s could not run: %s", end, e)
+            raise
+        why = r.get("reason") or r.get("error") or ""
+        if r["status"] == "crashed":
+            why = f"exit code {r['exit_code']}\n{r['log']}"
+        BAKE_LOG.log(logging.INFO if r["status"] in ("done", "cancelled") else logging.WARNING,
+                     "bake to frame %s %s after %.1f s: %d frames, last checkpoint %s, in %s%s", end, r["status"],
+                     time.monotonic() - t0, r["frames"], r["checkpoint"], r["path"], f": {why}" if why else "")
+        return r
+
+    return run
 
 
 def _guarded(mutates: bool):
@@ -468,7 +499,7 @@ def hardware_piece(hw, name: str, position=None):
                     render_triangles=tuple(map(tuple, hw.triangles.tolist())))  # fmt: skip
 
 
-class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
+class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
              FieldEditCommands, SculptCommands, CurveCommands, WeldCommands, RetopoCommands, RigCommands, AnimCommands, AnimTools,
              CharacterCommands, VisionCommands, MapCommands, TerrainCommands, RenderCommands, LightingCommands, MatchCommands,
              HealthCommands, NetworkEditCommands, ScriptCommands):
@@ -731,16 +762,23 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
             self.sim.scene = scene
         return result
 
+    @staticmethod
+    def _solver_ends(g: G.Graph) -> list[str]:
+        """Where a solver's state goes: the Sim Scene node when it reaches the Output, else the Output."""
+        ends = g.of_type("output")
+        return [n for n in g.of_type("sim_scene")
+                if any(e["from"] == n and e["to"] in ends for e in g.links)] or ends
+
     def _ensure_solver(self, g: G.Graph, kind: str) -> str:
         """The solver node of a kind, created and wired to the Output (and the tanks) when missing."""
         found = g.solver_node(kind)
         if found:
-            outs = g.of_type("output")
+            outs = self._solver_ends(g)
             if not any(e["from"] == found and e["out"] == "state" for e in g.links):
                 g.connect(found, "state", outs[0] if outs else g.add_node("output", g.unique_id("output")), "solvers")
             return found
         solver = g.add_node(f"{kind}_solver", g.unique_id(f"{kind}_solver"))
-        outs = g.of_type("output")
+        outs = self._solver_ends(g)
         g.connect(solver, "state", outs[0] if outs else g.add_node("output", g.unique_id("output")), "solvers")
         if kind in TANK_SOLVERS:
             for tank in g.of_type("tank"):
@@ -827,6 +865,8 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         except TypeError as e:
             raise CommandError(f"preset {preset!r} does not take those options: {e}") from None
         _check(V.validate_scene, scene)
+        if self.before_open is not None:
+            self.before_open()
         self._adopt(scene)
         self._checkpoint(f"new scene ({preset})" if preset else "new scene")
         self.scene = scene
@@ -872,6 +912,7 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
             raise CommandError("cloth_groups is true (a solver per contact group) or false (one solver for the scene)")
         if "cloth_backend" in values and values["cloth_backend"] not in ("auto", "vbd", "zozo", "nedo"):
             raise CommandError(f"cloth_backend must be auto, vbd, zozo or nedo, got {values['cloth_backend']!r}")
+        _check(V.check_engine_settings, values)
         self._checkpoint("change settings")
         scene = Scene.from_dict(self.scene.to_dict())  # publish a new object; never change the drawn one
         for k, v in values.items():
@@ -1041,6 +1082,7 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
             self._checkpoint(f"delete {name}")
             self.scene.remove(name)
             if self.scene.graph is not None:
+                self.scene.graph = dict(self.scene.graph)  # the undo step keeps the graph as it was
                 _drop_props(self.scene.graph, [name])  # its small settings go with it (object_props)
             self._invalidate()
             return {"deleted": name}
@@ -1617,7 +1659,8 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         """Couple two solvers. mode: one_way, lagged (two-way, one step late), field (source's moving air blows on
         the target, e.g. gas -> cloth) or strong (not yet). rigid or anim -> gas: bodies push the smoke (one_way),
         and the smoke pushes back on rigid bodies (lagged). Characters: character -> fluid and character -> cloth
-        (one_way) keep water and clothes outside the skin; rigid -> character (lagged) lets boxes land and rest on it."""
+        (one_way) keep water and clothes outside the skin; character -> cloth (lagged) also lets tight clothes press
+        into the skin and drag it along (unified cloth solver); rigid -> character (lagged) lets boxes land and rest on it."""
         _check(V.check_choice, mode, V.COUPLING_MODES, "coupling mode")
         known = (*G.SOLVER_KINDS, *SCENE_SOLVERS)
         for k in (source, target):
@@ -1625,8 +1668,9 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
                 raise CommandError(f"unknown solver {k!r}; choose from {list(known)}")
         if source == target:
             raise CommandError("a solver cannot be coupled to itself")
-        if source == "character" and mode != "one_way":
-            raise CommandError("characters are not pushed back yet: couple character -> fluid or cloth with mode one_way")
+        if source == "character" and mode != "one_way" and not (target == "cloth" and mode == "lagged"):
+            raise CommandError("only cloth presses on characters: couple character -> cloth with mode lagged or one_way, "
+                               "character -> fluid with mode one_way")
         if target == "character" and (source != "rigid" or mode != "lagged"):
             raise CommandError("only rigid bodies land on characters: couple rigid -> character with mode lagged "
                                "(the skin pushes the boxes; for fluid or cloth use character -> fluid / cloth)")
@@ -2526,6 +2570,19 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
                             "label": g.label, "reason": g.reason, "pinned": g.pinned} for g in p.groups]}
 
     @_guarded(mutates=False)
+    def sim_report(self) -> dict:
+        """Which sims act on each other in the built simulation: how often a frame they hand over, and per pair its
+        way of coupling, whether it goes both ways and the size of the last exchange. Switch a pair off, or set the
+        handover rate, on a Sim Scene node. ``scene``: every pair the scene's objects make, and whether it is on, also
+        before the sims are built (``built`` false: nothing exchanged yet)."""
+        from ..coupling import sim_scene
+
+        here = {"scene": sim_scene.pairs_in(self.scene)}
+        if self.sim is None:
+            return {"built": False, "handovers": 0, "pairs": [], **here}
+        return {"built": True, **sim_scene.report(self.sim), **here}
+
+    @_guarded(mutates=False)
     def describe_scene(self) -> dict:
         from ..scene import fileformat
 
@@ -2573,6 +2630,8 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
             data, comp = self._compose_file(data, p, notes)
         scene = _check(scene_from_data, data, notes)
         gens = self._load_bricks(scene, p, comp.store_folders if comp else None)
+        if self.before_open is not None:
+            self.before_open()
         self._adopt(scene)
         self._checkpoint(f"load {p.name}")
         self.scene = scene
@@ -2583,6 +2642,8 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         self._gens.update(gens)
         self._invalidate()
         out = self.describe_scene()
+        if self.after_open is not None:
+            out["baked"] = self.after_open()
         if comp is not None:
             out["layers"] = list(comp.layers)
         out["upgraded"] = notes  # format migrations run on this file ([] when it was already current)
@@ -2779,6 +2840,8 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         if self.sim:
             self.sim.reset()
         if self.recorder:
+            if self.recorder.path is not None:
+                BAKE_LOG.info("reset cleared the frames in %s", self.recorder.path)
             self.recorder.clear()
         return self.get_scene_stats()
 
@@ -2811,6 +2874,7 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         return {"recording": True, **({"path": str(p)} if p else {})}
 
     @_guarded(mutates=False)
+    @_log_bake
     def bake(self, end: int, path: str = "", fresh: bool = False, memory_limit_gb: float = 0.0) -> dict:
         """Simulate to frame ``end`` in a separate process, writing every frame to a crash-safe frame cache.
 
@@ -2823,11 +2887,7 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         _check(V.check_int, end, "end", 1, V.MAX_STEP_FRAMES)
         if not self.scene.object_names():
             raise CommandError("scene is empty")
-        p = _path(path) if path else (self.autosave_path.with_suffix(".orc") if self.autosave_path else
-                                      Path(tempfile.gettempdir()) / "orrunfx-bakes" / f"bake-{os.getpid()}-{id(self):x}.orc")
-        # With autosave on (the app) the bake sits beside this session's recovery file, so it resumes after a crash.
-        # Only with autosave off (tests, ORRUNFX_AUTOSAVE=0) is it a temp file, and that one is this engine's own:
-        # two windows or test workers sharing one bake.orc collided (WinError 32, ui-stress, issue 259).
+        p = _path(path) if path else self._bake_file()
         p.parent.mkdir(parents=True, exist_ok=True)
         if self.recorder is not None and self.recorder.path == p:
             self.recorder.close()  # the bake process writes this file now
@@ -2859,7 +2919,8 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=_worker_env())
         self._bake_proc, self._bake_cancelled = proc, False
         err_tail: list[str] = []
-        threading.Thread(target=lambda: err_tail.extend(proc.stderr), daemon=True).start()
+        errs = threading.Thread(target=lambda: err_tail.extend(proc.stderr), daemon=True)
+        errs.start()
         for line in proc.stdout:
             try:
                 msg = json.loads(line)
@@ -2869,6 +2930,7 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
             if "frame" in msg and "end" in msg:
                 progress.report(msg["frame"], msg["end"], f"baking frame {msg['frame']}")
         code = proc.wait()
+        errs.join(5.0)  # its last words, for the log
         self._bake_proc = None
         self.recorder = CacheRecorder(p, resume=True) if p.exists() else None
         self._resume_recording = self.recorder is not None
@@ -2890,6 +2952,20 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
             return {"status": "failed", "error": last["error"], **out}
         tail = "".join(err_tail[-20:]).strip()
         return {"status": "crashed", "exit_code": code, "log": tail[-2000:], **out}
+
+    # The app's hooks around opening another scene (app/worker.py): put the open scene's bake away while its file is
+    # still named by scene_path, and bring back the new one's
+    before_open: Callable[[], None] | None = None
+    after_open: Callable[[], dict] | None = None
+
+    def _bake_file(self) -> Path:
+        """Where ``bake`` writes without a path. With autosave on (the app) it sits beside this session's recovery
+        file, so it resumes after a crash. Only with autosave off (tests, ORRUNFX_AUTOSAVE=0) is it a temp file, and
+        that one is this engine's own: two windows or test workers sharing one bake.orc collided (WinError 32,
+        ui-stress, issue 259)."""
+        if self.autosave_path:
+            return self.autosave_path.with_suffix(".orc")
+        return Path(tempfile.gettempdir()) / "orrunfx-bakes" / f"bake-{os.getpid()}-{id(self):x}.orc"
 
     _bake_proc: subprocess.Popen | None = None
     _bake_cancelled = False
@@ -3184,7 +3260,7 @@ def _sim_changed(a: Scene, b: Scene) -> bool:
 
 _SIM_KEYS = ("settings", "tank", "rigid_boxes", "breakables", "metal_sheets", "fluids", "coupling", "garments", "straps",
              "hardware", "animated_boxes", "mesh_colliders", "snaps", "attachments", "joints", "gas_domains",
-             "gas_sources", "hair", "field_colliders", "mpm_domains", "mpm_bodies", "liquid_bodies")  # fmt: skip
+             "gas_sources", "hair", "field_colliders", "mpm_domains", "mpm_bodies", "liquid_bodies", "sim_scene")  # fmt: skip
 
 
 def _sim_part(d: dict) -> dict:
@@ -3393,6 +3469,8 @@ for _name in MATCH_COMMANDS:  # matched points: each one is an undo step; checki
     setattr(Engine, _name, _guarded(mutates=_name not in MATCH_READS)(getattr(Engine, _name)))
 for _name in CREATE_COMMANDS:  # the Create area: each final edit is one undo step (a live drag none); reads only read
     setattr(Engine, _name, _guarded(mutates=_name not in CREATE_READS)(getattr(Engine, _name)))
+for _name in LIBRARY_COMMANDS:  # the Library: placing is one undo step; saving and searching leave the scene alone
+    setattr(Engine, _name, _guarded(mutates=_name in LIBRARY_CHANGES)(getattr(Engine, _name)))
 for _name in SCRIPT_COMMANDS:  # code mode: a whole script is one undo step; searching the API only reads
     setattr(Engine, _name, _guarded(mutates=_name not in SCRIPT_READS)(getattr(Engine, _name)))
 for _name in RIG_COMMANDS:  # Rig mode: each change is one undo step; snapping, reports and exports only read
@@ -3403,7 +3481,7 @@ for _name in (*ANIM_COMMANDS, *SKEL_COMMANDS):  # the animation core: each key/c
     setattr(Engine, _name, _guarded(mutates=_name not in ANIM_READS)(getattr(Engine, _name)))
 
 COMMANDS = [
-    "api_info", "new_scene", "list_presets", "describe_presets", "set_settings", "cloth_plan", "set_tank", "create_object", "delete_object",
+    "api_info", "new_scene", "list_presets", "describe_presets", "set_settings", "cloth_plan", "sim_report", "set_tank", "create_object", "delete_object",
     "get_object", "set_param", "translate_object", "get_param", "attach", "drag", "detach", "list_materials", "import_character", "plan_outfit",
     "dress", "set_coupling", "describe_scene", "save_scene",
     "load_scene", "build", "step", "reset", "get_scene_stats", "start_recording", "bake", "export_cache",
@@ -3421,5 +3499,5 @@ COMMANDS = [
     *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *CURVE_COMMANDS, *WELD_COMMANDS, *RETOPO_COMMANDS, *RIG_COMMANDS, *ANIM_COMMANDS, *SKEL_COMMANDS, *TOOL_COMMANDS,
     *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
-    *VISION_COMMANDS, *MAP_COMMANDS, *TERRAIN_COMMANDS, *RENDER_COMMANDS, *LIGHTING_COMMANDS, *MATCH_COMMANDS, *HEALTH_COMMANDS, *SCRIPT_COMMANDS,
+    *VISION_COMMANDS, *MAP_COMMANDS, *TERRAIN_COMMANDS, *RENDER_COMMANDS, *LIGHTING_COMMANDS, *MATCH_COMMANDS, *HEALTH_COMMANDS, *LIBRARY_COMMANDS, *SCRIPT_COMMANDS,
 ]  # fmt: skip

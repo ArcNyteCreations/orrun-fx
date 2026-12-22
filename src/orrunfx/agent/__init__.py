@@ -23,7 +23,7 @@ DESCRIPTION = ("Drive the orrun-fx simulation engine through its MCP tools: buil
 # Tool groups for clients that want to load fewer tools at once (small context windows). This is a loading
 # option only: every group together is the full API, and the full API is the default.
 GROUPS: dict[str, tuple[str, ...]] = {
-    "scene": ("api_info", "new_scene", "list_presets", "describe_presets", "describe_scene", "set_settings", "cloth_plan", "set_tank",
+    "scene": ("api_info", "new_scene", "list_presets", "describe_presets", "describe_scene", "set_settings", "cloth_plan", "sim_report", "set_tank",
               "create_object", "delete_object", "get_object", "set_param", "get_param", "translate_object",
               "set_object_props", "get_object_props",
               "set_coupling", "remove_coupling", "describe_params", "save_scene", "load_scene"),
@@ -36,6 +36,8 @@ GROUPS: dict[str, tuple[str, ...]] = {
                 "move_network_items"),
     "assets": ("create_asset", "explode_asset", "list_assets", "describe_asset", "install_asset", "save_asset",
                "look_inside_asset", "edit_asset", "finish_asset_edit"),
+    "library": ("library_search", "library_info", "library_place", "library_save", "library_edit", "library_remove",
+                "library_restore", "library_export", "library_import", "library_folders", "library_uses"),
     "subnets": ("create_subnet", "explode_subnet", "set_subnet", "move_to_subnet", "promote_param", "set_promoted",
                 "unpromote_param", "describe_subnet", "node_help", "add_node_example"),
     "zones": ("create_zone", "describe_zone", "bake_node", "clear_node_bake"),

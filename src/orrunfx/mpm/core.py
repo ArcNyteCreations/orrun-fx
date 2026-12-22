@@ -22,6 +22,7 @@ import numpy as np
 
 from ..simkit import device as simdev
 from ..simkit.prims import Bvh, Kernels, Mesh, buffer
+from ..simkit.readback import fetch
 from ..simkit.vkreplay import MAX_GROUPS_X, Replay
 
 ENTRIES = ("mpm_reset", "mpm_mark", "mpm_args", "mpm_p2g", "mpm_grid", "mpm_g2p", "mpm_save", "mpm_load",
@@ -120,6 +121,8 @@ class MpmCore:
         # the particles' state in numpy for checkpoints (core/checkpoint.py): filled by before_checkpoint
         self.ckpt: dict[str, np.ndarray] = {name: np.zeros((self.n, w), np.float32) for name, w in STATE}
         self.ckpt["mat"] = np.ascontiguousarray(mat, np.uint32).reshape(-1).copy()  # GONE bits
+        self.pushed = False  # an acceleration per particle (set_push) is on
+        self.push = np.zeros((0, 3), np.float32)
         self.substeps_run = 0
         self.calls = 0
         self.grows = 0
@@ -143,6 +146,7 @@ class MpmCore:
                 self.bufs[name].copy_from_numpy(np.ascontiguousarray(arr).view(np.uint8).ravel())
         self.max_speed = float(np.max(np.linalg.norm(v, axis=1))) if len(v) else 0.0
         self.max_stiff = 1.0
+        self.pushed, self.push = False, np.zeros((0, 3), np.float32)
         want = len(blocks_of(x, self.origin, self.dx))
         self._alloc_pool(max(self.cap, 2 * want + 64))
         self._clear_table()
@@ -179,14 +183,14 @@ class MpmCore:
                 self.box_bvh.info if self.box_bvh is not None else None,
                 self.bricks.info if self.bricks is not None else None, b.get("parts"),
                 self.mesh.info if self.mesh is not None else None, b.get("mesh_vel"), b["saved"], b.get("tri_thick"),
-                b.get("mesh_imp")]
+                b.get("mesh_imp"), b.get("push")]
         g = self.ground
-        raw = struct.pack("<25Q8i8f8f4f", *[self._addr(p) for p in ptrs], self.n, self.cap, self._pool.hcap - 1,
+        raw = struct.pack("<26Q8i8f8f4f", *[self._addr(p) for p in ptrs], self.n, self.cap, self._pool.hcap - 1,
                           self.n_box, self.n_parts, 1 if self.n_tris else 0, self.feel_from, self.n_verts,
                           *[float(v) for v in self.origin], self.dx, 1.0 / self.dx, *self.gravity, self.mscale,
                           self.iscale, float(g) if g is not None else 0.0, self.ground_mu, self.wall_mu,
                           self.mesh_thick, self.mesh_mu, 1.0 if g is not None else 0.0,
-                          max(self.kill_z, -3.0e38), 0.0, 0.0, 0.0)
+                          max(self.kill_z, -3.0e38), 1.0 if self.pushed else 0.0, 0.0, 0.0)
         if "info" not in b:
             b["info"] = buffer(self.dev, 512)
         b["info"].copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
@@ -255,7 +259,7 @@ class MpmCore:
         call [N s, N m s]."""
         if not self.n_box:
             return np.zeros((0, 6))
-        raw = self.bufs["box_imp"].to_numpy().view(np.int64)[: 6 * self.n_box]
+        raw = fetch(self.dev, self.bufs["box_imp"]).view(np.int64)[: 6 * self.n_box]
         return (raw.astype(np.float64) / self.iscale).reshape(-1, 6)
 
     def set_parts(self, bricks, parts: np.ndarray) -> None:
@@ -274,11 +278,12 @@ class MpmCore:
         """One deforming mesh: points (V, 3), triangles (T, 3), point velocities (V, 3), contact skin per triangle
         (T,) or one for all [m]. Vertices from ``feel_from`` on take the impulses the material gives them
         (``mesh_impulses``: cloth, two way); the ones before only push (characters' skin)."""
-        points = np.ascontiguousarray(points, np.float32).reshape(-1, 3)
-        tris = np.ascontiguousarray(tris, np.int32).reshape(-1, 3)
-        vel = np.ascontiguousarray(vel, np.float32).reshape(-1, 3)
+        # writable copies: a solver may hand over a view, and the upload refuses read-only arrays
+        points = np.array(points, np.float32).reshape(-1, 3)
+        tris = np.array(tris, np.int32).reshape(-1, 3)
+        vel = np.array(vel, np.float32).reshape(-1, 3)
         nt, nv = len(tris), len(points)
-        thick = np.ascontiguousarray(np.broadcast_to(np.asarray(thickness, np.float32), (nt,)), np.float32)
+        thick = np.array(np.broadcast_to(np.asarray(thickness, np.float32), (nt,)), np.float32)
         self.feel_from = nv if feel_from is None else int(feel_from)
         if not nt:
             if self.n_tris:
@@ -309,10 +314,31 @@ class MpmCore:
         before it)."""
         if not self.n_tris:
             return np.zeros((0, 3))
-        raw = self.bufs["mesh_imp"].to_numpy().view(np.int64)[: 3 * self.n_verts]
+        raw = fetch(self.dev, self.bufs["mesh_imp"]).view(np.int64)[: 3 * self.n_verts]
         out = (raw.astype(np.float64) / self.iscale).reshape(-1, 3)
         out[: self.feel_from] = 0.0
         return out
+
+    # -- coupled fluids (docs/plans/sims-together.md) -------------------------------------------------------------------
+    def set_push(self, acc: np.ndarray | None) -> None:
+        """(n, 3) acceleration [m/s^2] the next calls give each particle on top of gravity (the water or air it is
+        in), or None."""
+        self.pushed = acc is not None and self.n > 0
+        self.push = np.zeros((0, 3), np.float32)
+        if self.pushed:
+            self.push = np.ascontiguousarray(acc, np.float32).reshape(self.n, 3).copy()
+            if "push" not in self.bufs:
+                self.bufs["push"] = buffer(self.dev, 12 * self.n)
+            self.bufs["push"].copy_from_numpy(self.push.view(np.uint8).ravel())
+        self._write_info()
+
+    def add_velocity(self, dv: np.ndarray) -> None:
+        """Give each particle a velocity change (what a coupled fluid did to it), between calls."""
+        v = self.read("v") + np.asarray(dv, np.float32).reshape(self.n, 3)
+        v[self.gone()] = 0.0
+        self.write("v", v)
+        if self.n:
+            self.max_speed = float(np.sqrt((v.astype(np.float64) ** 2).sum(1).max()))
 
     # -- stepping ---------------------------------------------------------------------------------------------------
     def substeps_for(self, dt: float) -> int:
@@ -321,6 +347,8 @@ class MpmCore:
         for w, h in zip(self.wave, self.hardens, strict=True):
             wave = max(wave, w * (math.sqrt(max(self.max_stiff, 1.0)) if h else 1.0))
         g = math.sqrt(sum(x * x for x in self.gravity))
+        if self.pushed:
+            g += float(np.max(np.linalg.norm(self.push.astype(np.float64), axis=1)))
         speed = self.max_speed + g * dt + max(self.box_speed, getattr(self, "_mesh_speed", 0.0) if self.n_tris else 0.0)
         limit = min(CFL_WAVE * self.dx / max(wave, 1e-9), CFL_MOVE * self.dx / max(speed, 1e-9))
         return max(1, math.ceil(dt / limit - 1e-9))
@@ -369,7 +397,7 @@ class MpmCore:
                 self._mesh_built = True
                 self._recs.pop((k, float(dt)), None)  # the next call refits the tree it built
                 rec.free()
-            c = self.bufs["counts"].to_numpy().view(np.uint32)[:8]
+            c = fetch(self.dev, self.bufs["counts"]).view(np.uint32)[:8]
             if not c[C_OVERFLOW]:
                 break
             self._undo_call()
@@ -398,7 +426,7 @@ class MpmCore:
     # -- results ----------------------------------------------------------------------------------------------------
     def read(self, name: str) -> np.ndarray:
         w = {"x": 3, "v": 3, "C": 9, "F": 9, "plast": 2}[name]
-        return self.bufs[name].to_numpy().view(np.float32)[: self.n * w].reshape(self.n, w).copy()
+        return fetch(self.dev, self.bufs[name]).view(np.float32)[: self.n * w].reshape(self.n, w).copy()
 
     def write(self, name: str, arr: np.ndarray) -> None:
         a = np.ascontiguousarray(arr, np.float32).reshape(self.n, -1)
@@ -415,6 +443,7 @@ class MpmCore:
             self.write(name, self.ckpt[name])
         if self.n:
             self.bufs["mat"].copy_from_numpy(np.ascontiguousarray(self.ckpt["mat"], np.uint32).view(np.uint8).ravel())
+        self.set_push(self.push if self.pushed else None)
         self._drop_recordings()
         self._mesh_built = False  # its tree is built again on this device by the next call
         self._alloc_pool(self.cap)
@@ -422,14 +451,14 @@ class MpmCore:
 
     def read_mat(self) -> np.ndarray:
         """Material slot of each particle, with the GONE bit of those that left the grid."""
-        return self.bufs["mat"].to_numpy().view(np.uint32)[: self.n].copy()
+        return fetch(self.dev, self.bufs["mat"]).view(np.uint32)[: self.n].copy()
 
     def gone(self) -> np.ndarray:
         """Which particles left the grid (fell past ``kill_z``): they stay where they crossed it, still."""
         return (self.read_mat() & GONE) != 0
 
     def active_blocks(self) -> int:
-        return int(min(self.bufs["counts"].to_numpy().view(np.uint32)[2], self.cap))
+        return int(min(fetch(self.dev, self.bufs["counts"]).view(np.uint32)[2], self.cap))
 
     def close(self) -> None:
         self._recs.clear()

@@ -21,6 +21,7 @@ from __future__ import annotations
 import math
 import threading
 from dataclasses import dataclass, field
+from typing import Any
 
 import numpy as np
 import warp as wp
@@ -127,7 +128,7 @@ def pose_at(c: Character, t: float, lim=None) -> dict[str, np.ndarray]:
     in-between that leaves the body's anatomical limits back inside (:meth:`JointLimits.project`); joints
     the rig gives no degrees of freedom blend their Euler angles. ``"euler"`` (older scenes) blends each
     Euler angle on its own, and keyed times give the key exactly. ``lim``: the package's joint limits,
-    when the caller has them. Live in-betweens and layers (format 23) are included."""
+    when the caller has them. Live in-betweens and layers (format 25) are included."""
     if not (getattr(c, "live", None) or getattr(c, "layers", None)):
         return base_pose_at(c, t, lim)
     from ..character.motion import played_pose
@@ -470,12 +471,13 @@ def _skin_count(ch) -> int:
 @dataclass
 class _Run:
     obj: Character
-    ch: object
-    flesh: object
+    ch: Any  # splatchar's Character
+    flesh: Any  # and its FleshSolver
     frame: int = 0
     offset: np.ndarray = field(default_factory=lambda: np.zeros(3))
     world: np.ndarray | None = None  # this frame's joint world matrices
-    triangles: np.ndarray | None = None  # (T, 3) body mesh triangles
+    world_before: np.ndarray | None = None  # the frame before's
+    triangles: Any = None  # (T, 3) body mesh triangles, set by build
     near: np.ndarray | None = None  # (V, K) sheet particles that carry each body vertex (sheet skins only)
     near_w: np.ndarray | None = None  # (V, K) their weights
     splat_order: np.ndarray | None = None  # Z-order of the posed splats (splat_store), found once
@@ -581,6 +583,7 @@ class CharacterSolver:
         self.mesh: wp.Mesh | None = None
         self._boxes: dict[str, BoxColliders] = {}
         self._out: dict[str, ForceBatch] = {}
+        self.pressed: dict = {}  # character -> coupling.flesh.SkinFlesh, for those cloth meets substep by substep
         self._activity_reset()
 
     def build(self, scene: Scene, device: str) -> None:
@@ -589,6 +592,7 @@ class CharacterSolver:
         self.fps = float(scene.settings.fps)
         self.device = device
         self.runs = []
+        self.pressed = {}
         for c in scene.characters:
             ch = load_character(c)
             settings = FleshSettings.preset(c.tier, **{**c.flesh, "fps": self.fps})
@@ -676,6 +680,7 @@ class CharacterSolver:
 
         world = world_from_spec(run.ch, pose_at(run.obj, t))
         root = root_at(run.obj, t)
+        run.world_before = run.world
         run.world = world if root is None else np.einsum("ab,jbc->jac", root_matrix(root), world)
         run.flesh.set_pose(run.world, activation_at(run.obj, t, self.fps) or None)
 
@@ -687,6 +692,15 @@ class CharacterSolver:
         for run in self.runs:
             if run.obj.name in self.frozen or run.obj.name in self._behind:
                 continue  # dormant off screen, or catching up between frames (catch_up)
+            live = self.pressed.get(run.obj.name)
+            if live is not None:
+                goal = math.floor(t * self.fps * live.substeps + FPS_TOLERANCE)
+                while run.frame * live.substeps + live.sub < goal:
+                    live.step()
+                    if live.sub == 0:
+                        run.frame = live.frame
+                        moved = True
+                continue
             while run.frame < target:
                 run.frame += 1
                 self._pose(run, run.frame / self.fps)
@@ -694,6 +708,42 @@ class CharacterSolver:
                 moved = True
         if moved:
             self._refit()
+
+    # -- cloth on the skin (coupling/flesh.py) ----------------------------------------------------------
+    def press_skins(self) -> list:
+        """Every character's flesh as a partner for tight cloth. From now on it steps by its own substeps, so the
+        cloth meets the skin on its way through a frame and the skin feels the cloth within it."""
+        from ..coupling.flesh import SkinFlesh
+
+        for run in self.runs:
+            if run.obj.name in self.pressed or run.flesh.settings.mode != "sim":
+                continue
+            self.pressed[run.obj.name] = SkinFlesh(
+                run.obj.name, run.flesh, lambda t, r=run: (self._skin_between(r, t), r.triangles),
+                lambda f, r=run: self._pose(r, f / self.fps), self.fps,
+                None if run.near is None else (run.near, run.near_w))
+        return list(self.pressed.values())
+
+    def _skin_between(self, run: _Run, t: float) -> np.ndarray:
+        """The skin mesh ``t`` of the way from the last frame's rig to this one's."""
+        if run.near is None:
+            return run.flesh.points() + run.offset
+        f = run.flesh
+        a0, a1 = f.anchor0.numpy().astype(float), f.anchor1.numpy().astype(float)
+        moved = f.points() - f.origin - ((1.0 - t) * a0 + t * a1)
+        base = self._skinned_body(run, run.world)
+        if t < 1.0 and run.world_before is not None:
+            base = (1.0 - t) * self._skinned_body(run, run.world_before) + t * base
+        return base + np.einsum("vk,vkc->vc", run.near_w, moved[run.near]) + run.offset
+
+    @staticmethod
+    def _skinned_body(run: _Run, world) -> np.ndarray:
+        from splatchar.skinning import lbs
+
+        body = run.ch.body
+        if body.joint_indices is None or world is None:
+            return np.asarray(body.points, float)
+        return lbs(body.points, run.ch.skeleton, body.joint_indices, body.joint_weights, world)
 
     def step(self, dt: float) -> None:  # pragma: no cover - time-driven, never stepped by substeps
         raise RuntimeError("the character solver is driven by advance_to")
@@ -745,10 +795,18 @@ class CharacterSolver:
                 run.frame = self._target
                 self._pose(run, run.frame / self.fps)
                 run.flesh.step_frame()
+                self._press_again(run)
                 moved = True
         if moved:
             self._refit()
         return False  # time-driven: never in a frame graph
+
+    def _press_again(self, run: _Run) -> None:
+        """A whole frame ran outside ``SkinFlesh``: it carries on from there, with nothing pressing."""
+        if self.pressed.pop(run.obj.name, None) is not None:
+            self.press_skins()
+            live = self.pressed[run.obj.name]
+            live.frame = live.aimed = run.frame
 
     def catch_up(self, budget: float) -> float:
         """Run up to ``budget`` seconds of missed frames for characters relevant again (catch_up)."""
@@ -762,6 +820,7 @@ class CharacterSolver:
                 self._pose(run, run.frame / self.fps)
                 run.flesh.step_frame()
                 self.catch_up_frames += 1
+                self._press_again(run)
                 moved = True
             if run.frame >= self._target:
                 self._behind.discard(run.obj.name)
@@ -776,6 +835,9 @@ class CharacterSolver:
             run.frame = 0
             self._pose(run, 0.0)
             run.flesh.step_frame()
+        if self.pressed:
+            self.pressed.clear()
+            self.press_skins()
         self._build_mesh()
 
     def graph_safe(self) -> bool:
@@ -810,13 +872,7 @@ class CharacterSolver:
         run = self._run(name)
         if run.near is None:
             return run.flesh.points() + run.offset, run.triangles
-        from splatchar.skinning import lbs
-
-        body = run.ch.body
-        if body.joint_indices is not None and run.world is not None:
-            base = lbs(body.points, run.ch.skeleton, body.joint_indices, body.joint_weights, run.world)
-        else:
-            base = np.asarray(body.points, float)
+        base = self._skinned_body(run, run.world)
         moved = run.flesh.points() - run.flesh.anchors()
         return base + np.einsum("vk,vkc->vc", run.near_w, moved[run.near]) + run.offset, run.triangles
 
@@ -895,6 +951,10 @@ class CharacterSolver:
                                "particles": s["particles"], "triangles": tris,
                                "surfels": len(r.ch.splats) if r.ch.splats is not None else 0,
                                "max_slide_m": s["max_slide_m"], "kinetic_energy": s["kinetic_energy"]}  # fmt: skip
+            live = self.pressed.get(r.obj.name)
+            if live is not None:
+                out[r.obj.name]["cloth_force_n"] = [float(a) for a in live.force]
+                out[r.obj.name]["cloth_pressure_capped"] = live.capped
         return {"characters": out, "frozen": sorted(self.frozen), "catching_up": sorted(self._behind)}
 
 

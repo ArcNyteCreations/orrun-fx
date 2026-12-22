@@ -62,7 +62,9 @@ def _items(v):
         return [(str(k), x) for k, x in v.items() if isinstance(k, (str, int))]
     if isinstance(v, (list, tuple)):
         return [(str(i), x) for i, x in enumerate(v)]
-    return [(k, x) for k, x in vars(v).items() if not k.startswith("__") and k != "_ctype"]
+    borrowed = getattr(type(v), "ckpt_borrowed", ())  # another solver, handed over again before every step: its own
+    # path has to reach it, or its state would sit too deep to be walked
+    return [(k, x) for k, x in vars(v).items() if not k.startswith("__") and k != "_ctype" and k not in borrowed]
 
 
 def _walk(root, visit) -> None:

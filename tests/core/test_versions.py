@@ -14,7 +14,8 @@ from orrunfx.scene import fileformat as F
 
 CORPUS = sorted((Path(__file__).parent.parent / "data" / "scenes").glob("*.orrun"))
 # corpus files saved on purpose with an older node version (that node keeps cooking with its old code)
-OUTDATED = {"format21-field-paint-v1.orrun": ["crate", "crate_paint"], "format2-hair-sim-v1.orrun": ["sim"], "format2-hair-sim-v2.orrun": ["sim"],
+OUTDATED = {"format21-field-paint-v1.orrun": ["crate", "crate_paint"],
+            "format22-before-library.orrun": ["post"], "format2-hair-sim-v1.orrun": ["sim"], "format2-hair-sim-v2.orrun": ["sim"],
             "format2-scatter-v1.orrun": ["pebbles"], "format5-gas-maccormack.orrun": ["box", "torch"],
             "format6-hair-object-v1.orrun": ["mane"], "format10-gas-domain-v2.orrun": ["box", "torch"],
             "format10-mpm-snow-v1.orrun": ["snowball"],
@@ -36,13 +37,15 @@ def test_saved_scenes_carry_the_format_version(tmp_path):
 
 
 @pytest.mark.parametrize("path", CORPUS, ids=[p.name for p in CORPUS])
-def test_every_scene_in_the_corpus_opens_and_builds(path):
+def test_every_scene_in_the_corpus_opens_and_builds(path, request):
     """Every format ever shipped keeps opening. Add a file here whenever FORMAT_VERSION goes up."""
     e = Engine()
     out = e.load_scene(str(path))
     v = json.loads(path.read_text()).get("format", {}).get("version", 0)
     assert len(out["upgraded"]) == F.FORMAT_VERSION - v
     assert out["outdated_nodes"] == OUTDATED.get(path.name, [])
+    if e.scene.liquid_bodies:
+        request.getfixturevalue("vulkan")  # liquids have no other engine
     if e.scene.rigid_boxes or e.scene.fluids:
         e.build()
 

@@ -710,6 +710,7 @@ TWINS: dict[str, tuple[str, str]] = {
     "tile_raster": ("orrunfx.unified.colour_quality.raster", BIT_EXACT),
     "tile_fit_prep": ("orrunfx.unified.colour_quality.Tiles", BIT_EXACT),
     "brick_rows": ("orrunfx.unified.bricks.Level", BIT_EXACT),
+    "triplanar_read": ("orrunfx.paint.fills._triplanar", BIT_EXACT),
     "tile_dilate": ("orrunfx.unified.colour._dilate", BIT_EXACT),
     "bc7_encode": ("orrunfx.unified.blocks.bc7_encode", BIT_EXACT),
     "bc7_decode": ("orrunfx.unified.blocks.bc7_decode", BIT_EXACT),

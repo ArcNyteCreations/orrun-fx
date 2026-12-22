@@ -99,6 +99,14 @@ def settle(app, w, timeout=600):
     pump(app)
 
 
+@pytest.fixture(autouse=True)
+def _no_sites(monkeypatch):
+    """The Library asks Poly Haven and ambientCG when Materials opens; stress runs never do."""
+    from orrunfx.library import sources
+
+    monkeypatch.setattr(sources, "web", lambda words, limit: ([], {}))
+
+
 @pytest.fixture
 def window(app):
     w = MainWindow(end_frame=24)
@@ -1161,6 +1169,15 @@ def a_water(r, w):
     w.add_water()
 
 
+def a_ocean(r, w):
+    """Add a piece of open sea (it says so and does nothing while the scene has a tank). Skipped as water is."""
+    import importlib.util
+
+    if importlib.util.find_spec("slangpy") is None:
+        return
+    w.add_ocean()
+
+
 def a_flags(r, w):
     """Toggle display, bypass and template flags by strip, hotkey and command, then scrub, as a TD would."""
     nodes = list(w.engine.scene.graph["nodes"])
@@ -1707,6 +1724,53 @@ def a_draw_modes(r, w):
         QTest.keyClick(vp, Qt.Key_Tab)
 
 
+def a_library(r, w):
+    """The Library drawer: open and close it, kinds, words, the picture size, picking, favourites, Add, a drop in the
+    shot, saving the selection, the item menu's Remove and its Undo. Nothing leaves the test's own library folder, and
+    the free material sites are not asked (see ``_no_sites``)."""
+    from orrunfx.app import library_panel as LP
+
+    p = getattr(w, "library_panel", None)
+    if p is None:
+        return
+    if not p.isVisible():
+        r.choice([w.act_library.trigger, w.stage.library_btn.click])()
+        return
+    step = r.choice(["kind", "kind", "words", "size", "pick", "like", "add", "drop", "save", "menu", "remove", "close"])
+    if step == "kind":
+        p.rail.setCurrentRow(r.randrange(p.rail.count()))
+    elif step == "words":
+        p.words.setText(r.choice(["", "fire", "soft light", "zzz", "a"]))
+        p.search()
+    elif step == "size":
+        p.size_slider.setValue(r.randint(*LP.SIZES))
+    elif step == "close":
+        w.stage.library_btn.click()
+    elif step == "save":
+        names = p.selection()
+        if names:
+            w.send("library_save", name=r.choice(["Monkey one", "Monkey two"]), objects=names, picture=p.view_picture())
+    elif step == "menu":
+        p.library_save_btn.menu().aboutToShow.emit()
+        p.library_more_btn.menu().aboutToShow.emit()
+        p.item_menu().deleteLater()
+    elif p.rows.rows:
+        p.grid.setCurrentIndex(p.rows.index(r.randrange(len(p.rows.rows))))
+        row = p.current()
+        if step == "like":
+            p.library_like_btn.click()
+        elif step == "remove" and row["saved"]:
+            p.remove()
+            if r.random() < 0.5:
+                p.library_back_btn.click()
+        elif step == "add" and row["kind"] not in ("effect", "scene", "terrain"):  # those build sims: other steps do
+            p.library_add_btn.click()
+        elif step == "drop" and row["kind"] in ("object", "lighting"):
+            vp = w.viewport
+            q = QPoint(r.randrange(max(1, vp.width())), r.randrange(max(1, vp.height())))
+            vp.on_library_drop(row["ref"], vp.surface_at(q))
+
+
 def a_paint_mode(r, w):
     """Paint mode: the Paint button in the mode row on a shown field, then drags (strokes), the keys (E eraser,
     I pick colour, F radius, X mirror, N new layer, S smudge, C clone source, Enter and Backspace for a path), the
@@ -1844,7 +1908,7 @@ def a_rig_mode(r, w):
 # menu and toolbar actions without a dialog, pressed through the QAction (what a menu click or a toolbar button does)
 MENU_ACTIONS = (
     "act_undo", "act_redo", "act_play", "act_next", "act_prev", "act_start", "act_end", "act_reset", "act_cancel",
-    "act_stop_render", "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_water", "act_add_fluid", "act_add_sheet", "act_add_wall",
+    "act_stop_render", "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_water", "act_add_ocean", "act_add_fluid", "act_add_sheet", "act_add_wall",
     "act_move", "act_delete", "act_hide", "act_show_all", "act_select_tool", "act_select_next", "act_select_prev",
     "act_props", "act_handles", "act_handle_next", "act_handle_prev",
 )
@@ -2190,11 +2254,12 @@ ACTIONS = [
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
     (a_pattern, 3),
     (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
-    (a_pyro, 1), (a_mpm, 1), (a_water, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_sim_parts, 2), (a_edit_mode, 4), (a_rig_mode, 3),
+    (a_pyro, 1), (a_mpm, 1), (a_water, 1), (a_ocean, 1), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_sim_parts, 2), (a_edit_mode, 4), (a_rig_mode, 3),
     (a_sculpt_mode, 3), (a_draw_modes, 3), (a_scene_map, 3), (a_benches, 3), (a_scene_dope, 2), (a_lens_trays, 2),
 ]  # fmt: skip
 ACTIONS.append((a_match_points, 3))
 ACTIONS.append((a_late_results, 2))  # issue 388's pattern (own line: the list above changes often)
+ACTIONS.append((a_library, 3))  # the Library (docs/plans/asset-browser.md)
 ACTIONS.append((a_paint_mode, 3))  # Paint mode (docs/plans/field-painter.md)
 
 

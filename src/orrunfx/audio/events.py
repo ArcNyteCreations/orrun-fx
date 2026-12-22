@@ -286,8 +286,78 @@ class Records:
         return Records(self.dt or other.dt, **{n: np.concatenate([getattr(self, n), getattr(other, n)]) for n, _ in _FIELDS})
 
 
+def _spin(q: np.ndarray, v: np.ndarray) -> np.ndarray:
+    t = 2.0 * np.cross(q[:, :3], v)
+    return v + q[:, 3:] * t + np.cross(q[:, :3], t)
+
+
+class _HostRecords:
+    """The contact records of ``_record`` made on the host from the Slang rigid solver's contact list."""
+
+    def __init__(self, solver, capacity: int, touch_tol: float):
+        self.s, self.capacity, self.tol = solver, capacity, touch_tol
+        self.g = np.asarray(solver.model.gravity.numpy(), float).reshape(-1, 3)[0]
+        self.reset()
+
+    def reset(self) -> None:
+        self.steps = self.held = self.lost = 0
+        self.rows: list[dict] = []
+        self.dt = 0.0
+
+    def step(self, advance, dt: float) -> None:
+        s, core = self.s, self.s.core
+        self.dt = dt
+        n = core.nb
+        if n:
+            before = core.read("v")[: 6 * n].reshape(n, 6).astype(float)
+        advance(dt)
+        k = self.steps
+        self.steps += 1
+        if not n:
+            return
+        c = core.contacts()
+        x, q = core.read("x").reshape(-1, 3).astype(float), core.read("q").reshape(-1, 4).astype(float)
+        a, b = c["a"], c["geom_b"]
+        pa, pb = x[a] + _spin(q[a], c["ra"]), x[b] + _spin(q[b], c["rb"])
+        on = ((pa - pb) * c["normal"]).sum(1) <= self.tol
+        if not on.any():
+            return
+        a, b, other, nrm = a[on], b[on], c["b"][on], c["normal"][on].astype(float)
+        p = 0.5 * (pa[on] + pb[on])
+        after = core.read("v")[: 6 * n].reshape(n, 6).astype(float)
+        force = core.read("force")[: 6 * n].reshape(n, 6)[:, :3].astype(float)
+        poses = s.body_transforms().astype(float)
+        fixed = np.array([[0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0]])
+        two = other >= 0
+        body, mate = np.concatenate([a, other[two]]), np.concatenate([other, a[two]])
+        point, normal = np.concatenate([p, p[two]]), np.concatenate([nrm, -nrm[two]])
+
+        def speed(v, i):
+            u = v[i, :3] + np.cross(v[i, 3:], point - x[i])
+            return np.where((i >= 0)[:, None], u, 0.0)
+
+        push = (after[:, :3] - before[:, :3] - self.g * dt) * core.mass[:, None] - force * dt
+        room = self.capacity - self.held
+        self.lost += max(len(body) - room, 0)
+        rows = {"step": np.full(len(body), k), "body": body, "other": mate, "point": point, "normal": normal,
+                "impulse": push[body], "vrel": speed(before, body) - speed(before, mate),
+                "vrel_after": speed(after, body) - speed(after, mate), "q": poses[body],
+                "q_other": np.concatenate([poses, fixed])[mate], "vcom": after[body, :3]}  # fmt: skip
+        self.held += min(len(body), max(room, 0))
+        self.rows.append({name: v[: max(room, 0)] for name, v in rows.items()})
+
+    def drain(self) -> tuple[Records, int]:
+        lost, rows = self.lost, self.rows
+        self.rows, self.held, self.lost = [], 0, 0
+        if not rows:
+            return Records.empty(self.dt), lost
+        new = {name: np.concatenate([r[name] for r in rows]) for name, _ in _FIELDS}
+        order = np.lexsort((new["other"], new["body"], new["step"]))
+        return Records(self.dt, **{name: v[order] for name, v in new.items()}), lost
+
+
 class ContactRecorder:
-    """Records touching contacts of a :class:`~orrunfx.solvers.rigid_newton.NewtonRigidSolver` every substep.
+    """Records touching contacts of a rigid solver (solvers/rigid_newton.py or rigid_slang.py) every substep.
 
     ``attach`` wraps the solver's ``step``; call ``drain`` after each frame (outside any capture).
     ``capacity`` bounds records held between drains; extra ones are counted in ``dropped``.
@@ -301,11 +371,18 @@ class ContactRecorder:
         self.records = Records.empty()
         self._dt = None
         self._orig_step = None
+        self._host: _HostRecords | None = None
 
     def attach(self) -> "ContactRecorder":
         s = self.solver
         if s.model is None:
             raise RuntimeError("build the solver before attaching a contact recorder")
+        if hasattr(s, "core"):  # the Slang solver: its contacts are read back and recorded here
+            self._host = _HostRecords(s, self.capacity, self.touch_tol)
+            self._orig_step, many = s.step, s.step_many
+            self._advance = lambda dt: many(dt, 1)
+            s.step, s.step_many = self._step, self._steps_one_by_one
+            return self
         dev = s.device
         self._bufs = {n: wp.zeros(self.capacity, dtype=t, device=dev) for n, t in _FIELDS}
         self._counter = wp.zeros(1, dtype=wp.int32, device=dev)
@@ -320,6 +397,12 @@ class ContactRecorder:
         if self._orig_step is not None:
             self.solver.step = self._orig_step
             self._orig_step = None
+            if self._host is not None:
+                del self.solver.step_many  # the class's own again
+
+    def _steps_one_by_one(self, dt: float, n: int) -> None:
+        for _ in range(n):  # (the frame clock hands the Slang solver many substeps at once)
+            self._step(dt)
 
     def _step(self, dt: float) -> None:
         s = self.solver
@@ -328,6 +411,9 @@ class ContactRecorder:
             self._dt = float(dt)
         elif abs(self._dt - dt) > 1e-12:
             raise ValueError("the contact recorder needs a fixed substep")
+        if self._host is not None:
+            self._host.step(self._advance, float(dt))
+            return
         if n:
             wp.launch(_copy_qd, n, [s.state_0.body_qd, self._qd_prev], device=s.device)
         self._orig_step(dt)
@@ -347,6 +433,11 @@ class ContactRecorder:
 
     def drain(self) -> Records:
         """Move records from the device into ``self.records``; returns the new ones."""
+        if self._host is not None:
+            new, lost = self._host.drain()
+            self.dropped += lost
+            self.records = self.records.concat(new)
+            return new
         k = int(self._counter.numpy()[0])
         if k > self.capacity:
             self.dropped += k - self.capacity
@@ -363,6 +454,10 @@ class ContactRecorder:
 
     def reset(self) -> None:
         self.records = Records.empty(self._dt or 0.0)
+        self.dropped = 0
+        if self._host is not None:
+            self._host.reset()
+            return
         self._counter.zero_()
         self._steps.zero_()
         self.dropped = 0

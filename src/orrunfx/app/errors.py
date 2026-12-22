@@ -202,6 +202,9 @@ class ErrorReporter:
                                                                 backupCount=5, encoding="utf-8")
             self.handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
             self.log.addHandler(self.handler)
+            self.bake_log = logging.getLogger("orrunfx.bake")  # core/commands.py: how each bake began and ended
+            self.bake_log.setLevel(logging.INFO)
+            self.bake_log.addHandler(self.handler)
         except OSError as e:  # a read-only home: still show toasts
             print(f"error log not opened: {e}", file=sys.stderr)
         self.toast = Toast(window) if window is not None else None
@@ -219,6 +222,7 @@ class ErrorReporter:
         qInstallMessageHandler(self._prev_qt)
         if self.handler is not None:
             self.log.removeHandler(self.handler)
+            self.bake_log.removeHandler(self.handler)
             self.handler.close()
         if self.toast is not None:
             self.toast.hide()

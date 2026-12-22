@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 23
+FORMAT_VERSION = 25
 
 
 class FormatError(ValueError):
@@ -247,7 +247,27 @@ def _v21_to_v22(d: dict) -> dict:
 
 
 def _v22_to_v23(d: dict) -> dict:
-    """Format 23: a character's ``layers``, ``contacts`` and ``live`` spans (docs/plans/animation-tools.md). Older files
+    """Format 23: ``graph.library``, which library asset and version a placed object came from (docs/LIBRARY.md).
+    Older files have none. Nothing is written."""
+    return d
+
+
+def _v23_to_v24(d: dict) -> dict:
+    """Format 24: sand, water and smoke act on each other (``settings.sims_together``). In older files they passed
+    through each other; those keep doing so. Their rigid bodies and hair stay on the solvers the shot was made with
+    (``settings.rigid_engine``, ``settings.hair_engine``)."""
+    st = d.setdefault("settings", {}) if d.get("settings") is None else d["settings"]
+    if st is None:
+        st = d["settings"] = {}
+    if isinstance(st, dict):
+        st.setdefault("sims_together", False)
+        st.setdefault("rigid_engine", "newton")
+        st.setdefault("hair_engine", "warp")
+    return d
+
+
+def _v24_to_v25(d: dict) -> dict:
+    """Format 25: a character's ``layers``, ``contacts`` and ``live`` spans (docs/plans/animation-tools.md). Older files
     have none, and scene-level layers that name a character's channels stay unplayed as before. Nothing is written."""
     return d
 
@@ -275,7 +295,9 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     19: ("unified cloth solver off for older files (their Fast groups stay on VBD)", _v19_to_v20),
     20: ("character keys become frame channels (same playback)", _v20_to_v21),
     21: ("matched points between bodies (none in older files)", _v21_to_v22),
-    22: ("character animation layers and live in-betweens (none in older files)", _v22_to_v23),
+    22: ("where placed library assets came from (none in older files)", _v22_to_v23),
+    23: ("sand, water and smoke pass through each other, rigid bodies stay on Newton in older files", _v23_to_v24),
+    24: ("character animation layers and live in-betweens (none in older files)", _v24_to_v25),
 }
 
 

@@ -49,6 +49,7 @@ class Snapshot:
     mpm_grains: dict = field(default_factory=dict)
     # water (the FLIP liquid solver): its surface as a brick store, spray as droplets in it ({first body: store})
     liquid_surfaces: dict = field(default_factory=dict)
+    seas: dict = field(default_factory=dict)  # the open sea round an ocean's simulated piece: name -> (points, triangles)
     # Heatmap's temperature [K]: fluid particle temperatures (N,) when the liquid carries heat, gas voxel temperatures
     # (G,), and every model's surface samples name -> (points (S, 3), K (S,)) (thermal.py)
     temps: np.ndarray | None = None
@@ -135,6 +136,7 @@ def snapshot(engine: Engine, step_ms: float = 0.0, full: bool = False) -> Snapsh
         s.mpm_grains = sim.solvers["mpm"].grain_view(GRAIN_POINTS)
     if "liquid" in sim.solvers:
         s.liquid_surfaces = {k: st for k, st in sim.solvers["liquid"].surface_stores().items() if st is not None}
+        s.seas = sim.solvers["liquid"].sea_meshes()
     if "gas" in sim.solvers and sim.solvers["gas"].gas is not None:
         gas = sim.solvers["gas"]
         s.gas_points, s.gas_density, s.gas_heat = gas.preview()

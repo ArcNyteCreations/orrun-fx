@@ -1,5 +1,5 @@
 {
- "api": "1.5",
+ "api": "1.7",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -1824,6 +1824,9 @@
   },
   "get_history": {},
   "get_lighting": {},
+  "get_match": {
+   "match": "optional"
+  },
   "get_node": {
    "name": "required"
   },
@@ -1861,9 +1864,11 @@
   },
   "import_body": {
    "height_m": "optional",
+   "look": "optional",
    "name": "optional",
    "path": "required",
    "position": "optional",
+   "skin_mm": "optional",
    "tier": "optional",
    "up": "optional"
   },
@@ -1898,6 +1903,73 @@
   "install_asset": {
    "path": "required"
   },
+  "library_edit": {
+   "about": "optional",
+   "favourite": "optional",
+   "licence": "optional",
+   "look_only": "optional",
+   "name": "optional",
+   "picture": "optional",
+   "ref": "required",
+   "source": "optional",
+   "tags": "optional"
+  },
+  "library_export": {
+   "all_versions": "optional",
+   "path": "required",
+   "refs": "required"
+  },
+  "library_folders": {
+   "add": "optional",
+   "remove": "optional",
+   "writable": "optional"
+  },
+  "library_import": {
+   "path": "required"
+  },
+  "library_info": {
+   "ref": "required"
+  },
+  "library_place": {
+   "position": "optional",
+   "ref": "required",
+   "resolution": "optional",
+   "target": "optional"
+  },
+  "library_remove": {
+   "ref": "required"
+  },
+  "library_restore": {
+   "ref": "optional"
+  },
+  "library_save": {
+   "about": "optional",
+   "file": "optional",
+   "kind": "optional",
+   "licence": "optional",
+   "look_only": "optional",
+   "name": "required",
+   "note": "optional",
+   "objects": "optional",
+   "picture": "optional",
+   "scale": "optional",
+   "source": "optional",
+   "tags": "optional"
+  },
+  "library_search": {
+   "favourites": "optional",
+   "kind": "optional",
+   "limit": "optional",
+   "mine": "optional",
+   "online": "optional",
+   "recent": "optional",
+   "tags": "optional",
+   "words": "optional"
+  },
+  "library_uses": {
+   "folder": "optional",
+   "ref": "optional"
+  },
   "list_assets": {},
   "list_bricks": {},
   "list_fastener_styles": {},
@@ -1922,6 +1994,42 @@
   },
   "map_select": {
    "name": "required"
+  },
+  "match_check": {
+   "match": "required"
+  },
+  "match_remove": {
+   "match": "required"
+  },
+  "match_remove_point": {
+   "match": "required",
+   "point": "required",
+   "side": "optional"
+  },
+  "match_set_height": {
+   "height": "required",
+   "match": "required",
+   "side": "required"
+  },
+  "match_set_point": {
+   "match": "required",
+   "point": "required",
+   "position": "required",
+   "side": "required"
+  },
+  "match_start": {
+   "keep": "required",
+   "name": "required",
+   "points": "optional",
+   "take": "required"
+  },
+  "match_transfer": {
+   "even_if_off": "optional",
+   "match": "required",
+   "out": "required",
+   "part": "optional",
+   "size": "optional",
+   "smooth": "optional"
   },
   "move_handle": {
    "by": "optional",
@@ -1986,6 +2094,15 @@
    "max_modes": "optional",
    "name": "required"
   },
+  "paint_add_filter": {
+   "channels": "optional",
+   "index": "optional",
+   "mask_of": "optional",
+   "node": "required",
+   "op": "optional",
+   "opacity": "optional",
+   "settings": "optional"
+  },
   "paint_add_folder": {
    "index": "optional",
    "layers": "optional",
@@ -2028,6 +2145,10 @@
    "detail": "required",
    "node": "required"
   },
+  "paint_duplicate_layer": {
+   "index": "required",
+   "node": "required"
+  },
   "paint_erase": {
    "channels": "optional",
    "flow": "optional",
@@ -2057,8 +2178,32 @@
    "opacity": "optional",
    "settings": "optional"
   },
+  "paint_fill_region": {
+   "angle": "optional",
+   "by": "optional",
+   "channels": "optional",
+   "color": "optional",
+   "name": "optional",
+   "node": "required",
+   "point": "optional"
+  },
   "paint_layers": {
    "node": "required"
+  },
+  "paint_library_add": {
+   "folder": "optional",
+   "height_mm": "optional",
+   "index": "optional",
+   "material": "required",
+   "node": "required",
+   "resolution": "optional",
+   "scale": "optional",
+   "source": "required"
+  },
+  "paint_library_search": {
+   "limit": "optional",
+   "source": "optional",
+   "words": "optional"
   },
   "paint_material_folder": {
    "folder": "required",
@@ -2070,6 +2215,24 @@
    "index": "required",
    "node": "required",
    "to": "required"
+  },
+  "paint_path": {
+   "channels": "optional",
+   "closed": "optional",
+   "color": "optional",
+   "flow": "optional",
+   "hardness": "optional",
+   "layer": "optional",
+   "mirror": "optional",
+   "name": "optional",
+   "node": "required",
+   "origin": "optional",
+   "points": "required",
+   "radial": "optional",
+   "radius": "optional",
+   "smooth": "optional",
+   "spacing": "optional",
+   "tip": "optional"
   },
   "paint_project_image": {
    "camera": "required",
@@ -2105,7 +2268,17 @@
    "mask": "required",
    "node": "required"
   },
+  "paint_set_path": {
+   "changes": "required",
+   "layer": "required",
+   "node": "required"
+  },
   "paint_shelf": {},
+  "paint_show": {
+   "layer": "optional",
+   "node": "required",
+   "show": "optional"
+  },
   "paint_smart_material": {
    "folder": "optional",
    "grooves": "optional",
@@ -2114,6 +2287,7 @@
    "opacity": "optional"
   },
   "paint_stroke": {
+   "brush": "optional",
    "channels": "optional",
    "color": "optional",
    "emission": "optional",
@@ -2128,11 +2302,15 @@
    "points": "required",
    "pressure": "optional",
    "pressure_to": "optional",
+   "radial": "optional",
    "radius": "required",
    "roughness": "optional",
    "seed": "optional",
+   "source": "optional",
    "spacing": "optional",
-   "tip": "optional"
+   "strength": "optional",
+   "tip": "optional",
+   "touch": "optional"
   },
   "paint_text": {
    "channel": "optional",
@@ -2145,6 +2323,9 @@
    "u": "required",
    "v": "required",
    "value": "optional"
+  },
+  "paint_to_nodes": {
+   "node": "required"
   },
   "panel_modes": {
    "edges": "optional",
@@ -2765,6 +2946,7 @@
    "target": "required"
   },
   "sim_health": {},
+  "sim_report": {},
   "skel_export": {
    "name": "required",
    "path": "required"
