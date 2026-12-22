@@ -135,6 +135,15 @@ class Column:
             _keep_in_budget(self)
         return self._buf
 
+    def rows(self):
+        """The buffer, or the values where they are not on the GPU yet."""
+        if self._job is not None:
+            self._job.run()
+        if self._buf is not None:
+            return self._buf
+        STATS["uploads"] += 1
+        return self.host()
+
     def __getitem__(self, i):
         return self.array()[i]
 
@@ -146,6 +155,7 @@ class Column:
 
 
 _on_gpu: OrderedDict[int, weakref.ref] = OrderedDict()
+_held = 0  # bytes on the card at most: what was there at the last count, and all that came since
 
 
 def _budget() -> int:
@@ -155,9 +165,13 @@ def _budget() -> int:
 
 
 def _keep_in_budget(new: Column) -> None:
-    """Frames of a simulation are kept: past ``ORRUNFX_POINTS_MB`` the oldest columns move to memory."""
+    """Frames of a simulation are kept: past ``ORRUNFX_POINTS_MB`` the oldest columns move to memory, some at a time."""
+    global _held
     _on_gpu[id(new)] = weakref.ref(new)
+    _held += new.nbytes
     budget = _budget()
+    if _held <= budget:
+        return
     live, total = [], 0
     for k, r in list(_on_gpu.items()):
         c = r()
@@ -166,14 +180,25 @@ def _keep_in_budget(new: Column) -> None:
         else:
             live.append((k, c))
             total += c.nbytes
-    for k, c in live:
-        if total <= budget or c is new:
-            break
-        if c._array is None:
-            c._host = c.host()
+    out = []
+    if total > budget:
+        for k, c in live:
+            if total <= budget - budget // 32 or c is new:
+                break
+            out.append((k, c))
+            total -= c.nbytes
+    read = [c for _k, c in out if c._array is None and c._host is None and c.n]
+    if read:
+        STATS["fetches"] += len(read)
+        got = _gpu.fetch_all([(c._buf, c.n * c.size, _HOST[c.kind]) for c in read])
+        for c, a in zip(read, got, strict=True):
+            c._host = a
+    for k, c in out:
+        if c._array is None and c._host is None:
+            c._host = np.zeros(0, _HOST[c.kind])
         c._buf = None
-        total -= c.nbytes
         del _on_gpu[k]
+    _held = total
 
 
 class Job:
@@ -412,7 +437,7 @@ def join(g, new):
                     return None
                 plan.append((where, k, ca, cb))
         try:
-            bufs = _gpu.join(na, nb, [(ca.buffer(), cb.buffer(), ca.size) for _w, _k, ca, cb in plan])
+            bufs = _gpu.join(na, nb, [(ca.buffer(), cb.rows(), ca.size) for _w, _k, ca, cb in plan])
             for (where, k, ca, _cb), buf in zip(plan, bufs, strict=True):
                 getattr(out, where)["point"][k] = Column(na + nb, ca.size, ca.kind, buf=buf)
         except Exception as e:  # noqa: BLE001 - Geometry.merge does the same

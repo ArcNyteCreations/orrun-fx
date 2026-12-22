@@ -147,6 +147,7 @@ def speed() -> int:
     count = int(os.environ.get("ORRUNFX_SPEED_POINTS", "1000000"))
     os.environ["ORRUNFX_POINTS"] = "gpu"
     row = {"budget_mb": None}
+    _speed.parts = _Parts()
     for what, mb in (("", None), ("full_", "512")):  # full: every new frame first moves an old one off the card
         if mb:
             os.environ["ORRUNFX_POINTS_MB"] = mb
@@ -155,6 +156,39 @@ def speed() -> int:
         row |= {what + k: v for k, v in _speed(count, seed=len(what)).items()}
     print("SPEED " + json.dumps({**row, "stats": dict(GP.STATS)}), flush=True)
     return int(row["median_ms"] > 33.0 or not GP.STATS["kernels"])
+
+
+class _Parts:
+    """Where a frame's time goes: seconds inside the named functions, and the card's own time from its timestamps."""
+
+    def __init__(self):
+        from orrunfx.core import nodegraph as G
+        from orrunfx.simkit import points, vkreplay
+
+        self.s: dict = {}
+        self._wrap(vkreplay.Recording, "wait", "wait")  # the card's time (below) is inside this
+        self._wrap(points, "buffer", "allocate_upload")
+        self._wrap(points, "fetch_all", "fetch")
+        self._wrap(G.NODE_TYPES["particle_source"], "cook", "source")
+        end = vkreplay.Recording.free
+
+        def free(rec):
+            self.s["gpu"] = self.s.get("gpu", 0.0) + rec.gpu_ms() * 1e-3
+            end(rec)
+
+        vkreplay.Recording.free = free
+
+    def _wrap(self, owner, name: str, key: str) -> None:
+        f = getattr(owner, name)
+
+        def timed(*a, **k):
+            t = time.perf_counter()
+            try:
+                return f(*a, **k)
+            finally:
+                self.s[key] = self.s.get(key, 0.0) + time.perf_counter() - t
+
+        object.__setattr__(owner, name, timed) if not isinstance(owner, type) else setattr(owner, name, timed)
 
 
 def _speed(count: int, seed: int) -> dict:
@@ -171,19 +205,23 @@ def _speed(count: int, seed: int) -> dict:
         e.connect(prev, "geometry", name, "geometry")
         prev = name
     e.connect(prev, "geometry", zone["end"], "geometry")
-    ms, geo = [], None
+    ms, geo, parts = [], None, _speed.parts
     for f in range(1, 61):
+        if f == 37:
+            parts.s.clear()
         t = time.perf_counter()
         geo = e.geometry(zone["end"], frame=float(f))
         P = GP.raw(geo, "P")
         if isinstance(P, GP.Column):
             P.buffer()  # (the kernels that are still waiting; each submit is waited for)
         ms.append(1000.0 * (time.perf_counter() - t))
+    split = {k: round(1000.0 * v / 24, 2) for k, v in parts.s.items()}  # ms a frame
     full = sorted(ms[-24:])
     t = time.perf_counter()
     np_points = geo.P  # what a node on the CPU, or a picture, would wait for
     read = 1000.0 * (time.perf_counter() - t)
-    return {"points": len(np_points), "median_ms": round(full[12], 2), "worst_ms": round(full[-1], 2), "read_back_ms": round(read, 2)}
+    return {"points": len(np_points), "median_ms": round(full[12], 2), "worst_ms": round(full[-1], 2), "read_back_ms": round(read, 2),
+            "split": split}
 
 
 def main() -> int:

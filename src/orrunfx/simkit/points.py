@@ -12,7 +12,7 @@ import numpy as np
 
 from ..core import pointprog as PP
 from .prims import Kernels, Scan, buffer
-from .readback import _MemProps, fetch
+from .readback import _MemProps, fetch_all
 from .vkreplay import _FUNC, _VP, Replay, _Api, _loader
 
 _PTR = {"f": "float", "i": "int", "b": "uint"}
@@ -26,10 +26,56 @@ def card_memory(device) -> int:
     return max((props.heaps[k].size for k in range(props.nh) if props.heaps[k].flags & 1), default=0)
 
 
+class Slice:
+    """A piece of a larger buffer, given back to its :class:`Pool` when nothing holds it any more."""
+
+    __slots__ = ("chunk", "offset", "size", "device_address", "_free")
+
+    def __init__(self, chunk, offset: int, size: int, free: list):
+        self.chunk, self.offset, self.size, self._free = chunk, offset, size, free
+        self.device_address = chunk.device_address + offset
+
+    def __del__(self):
+        self._free.append((self.chunk, self.offset))
+
+
+class Pool:
+    """Buffers for point columns. Asking a graphics driver for memory is slow, and a frame of particles needs some thirty
+    columns: they are cut from chunks, and used again. What a slice holds at first is whatever was there."""
+
+    CHUNK, IDLE = 64 << 20, 256 << 20  # bytes: a chunk at most (or one slice), and what may lie unused
+
+    def __init__(self, device):
+        self.device = device
+        self.free: dict[int, list] = {}  # by slice size: (chunk, offset)
+
+    def take(self, nbytes: int) -> Slice:
+        n = max(256, int(nbytes))
+        step = max(256, 1 << max(0, n.bit_length() - 4))  # sizes in steps of an eighth, so that they fit again
+        n = -(-n // step) * step
+        free = self.free.setdefault(n, [])
+        try:
+            chunk, offset = free.pop()
+        except IndexError:
+            self._trim()
+            chunk, offset = buffer(self.device, n * max(1, min(8, self.CHUNK // n))), 0
+            free.extend((chunk, o) for o in range(n, int(chunk.size) - n + 1, n))
+        return Slice(chunk, offset, n, free)
+
+    def _trim(self) -> None:
+        """Lets go of slices of other sizes past ``IDLE``; a chunk goes when its last slice does."""
+        idle = sum(n * len(f) for n, f in self.free.items())
+        for n, f in list(self.free.items()):  # sizes first asked for long ago first
+            while f and idle > self.IDLE:
+                f.pop(0)
+                idle -= n
+
+
 class PointGpu:
     def __init__(self, device):
         self.device = device
         self.memory = card_memory(device)
+        self.pool = Pool(device)
         self.rp = Replay(device)
         self.kernels: dict[str, object] = {}
         self.scan: Scan | None = None
@@ -39,10 +85,15 @@ class PointGpu:
         return buffer(self.device, a.nbytes, a)
 
     def blank(self, words: int):
-        return buffer(self.device, 4 * words)
+        return self.pool.take(4 * words)
 
     def fetch(self, buf, words: int, dtype) -> np.ndarray:
-        return fetch(self.device, buf, 4 * words).view(dtype)
+        return self.fetch_all([(buf, words, dtype)])[0]
+
+    def fetch_all(self, parts: list) -> list[np.ndarray]:
+        """The first ``words`` of each (buffer, words, dtype), with one wait."""
+        got = fetch_all(self.device, [(b.chunk, 4 * w, b.offset) if isinstance(b, Slice) else (b, 4 * w, 0) for b, w, _t in parts])
+        return [a.view(t) for a, (_b, _w, t) in zip(got, parts, strict=True)]
 
     def _run(self, record) -> None:
         rec = self.rp.record()
@@ -62,9 +113,9 @@ class PointGpu:
         if k is None:
             mod = self.device.load_module_from_source(f"points_{key[:16]}", src)
             k = self.kernels[key] = self.rp.kernel(mod, "run_points")
-        table = self.upload(np.array([b.device_address for b, _s, _k in (*cols_in.values(), *cols_out.values())], np.uint64))
-        u = self.upload(np.asarray([count, *uniforms], np.float32))
-        push = struct.pack("<2Q2I", table.device_address, u.device_address, n, 0)
+        table = np.array([b.device_address for b, _s, _k in (*cols_in.values(), *cols_out.values())], np.uint64).tobytes()
+        both = self.upload(np.frombuffer(table + np.asarray([count, *uniforms], np.float32).tobytes(), np.uint8))
+        push = struct.pack("<2Q2I", both.device_address, both.device_address + len(table), n, 0)
         self._run(lambda rec: rec.dispatch(k, n, push))
 
     # -- rows ---------------------------------------------------------------------------------------------------
@@ -74,7 +125,8 @@ class PointGpu:
             self.scan = Scan(self.rp, max(1 << 16, 1 << (n - 1).bit_length()))
         to = self.blank(n)
         self._run(lambda rec: self.scan.record(rec, flags, to, n))
-        left = sum(int(fetch(self.device, b, 4, 4 * (n - 1)).view(np.uint32)[0]) for b in (to, flags))
+        last = [(b.chunk, 4, b.offset + 4 * (n - 1)) if isinstance(b, Slice) else (b, 4, 4 * (n - 1)) for b in (to, flags)]
+        left = sum(int(a.view(np.uint32)[0]) for a in fetch_all(self.device, last))
         out = [self.blank(max(1, left) * s) for _b, s in cols]
         ks = Kernels.get(self.rp, "points.slang", ("pt_keep", "pt_copy"))
 
@@ -88,14 +140,26 @@ class PointGpu:
         return left, out
 
     def join(self, na: int, nb: int, cols: list) -> list:
-        """For each (a, b, size) in ``cols``: ``b``'s ``nb`` rows after ``a``'s ``na``."""
+        """For each (a, b, size) in ``cols``: ``b``'s ``nb`` rows after ``a``'s ``na``. ``b`` may be an array: those go to the
+        card together."""
+        at, arrays = 0, []
+        for _a, b, _size in cols:
+            if isinstance(b, np.ndarray):
+                arrays.append(b.reshape(-1).view(np.uint8))
+        packed = self.upload(np.concatenate(arrays)) if arrays else None
         out = [self.blank((na + nb) * size) for _a, _b, size in cols]
         ks = Kernels.get(self.rp, "points.slang", ("pt_keep", "pt_copy"))
 
         def record(rec):
+            nonlocal at
             for (a, b, size), o in zip(cols, out, strict=True):
-                for buf, n, first in ((a, na, 0), (b, nb, na)):
-                    rec.dispatch(ks["pt_copy"], n, struct.pack("<4Q4I", buf.device_address, o.device_address, 0, 0, n, size, first, 0),
+                if isinstance(b, np.ndarray):
+                    start = packed.device_address + at
+                    at += b.nbytes
+                else:
+                    start = b.device_address
+                for address, n, first in ((a.device_address, na, 0), (start, nb, na)):
+                    rec.dispatch(ks["pt_copy"], n, struct.pack("<4Q4I", address, o.device_address, 0, 0, n, size, first, 0),
                                  barrier=False)
 
         self._run(record)

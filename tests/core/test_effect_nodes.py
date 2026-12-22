@@ -360,3 +360,41 @@ def test_a_shell_goes_round_faces_curves_and_points():
     both = cook("shell", Geometry.merge([box, line, g]))
     assert both.count("point") > 100 and both.prim_closed.all()
     assert cook("shell", Geometry()).count("point") == 0
+
+
+def test_old_frames_leave_the_card_and_keep_their_values(monkeypatch, vulkan):
+    """Past the memory limit the oldest columns move to memory; buffers used again never show what they held before."""
+    monkeypatch.setattr(GP, "MIN_POINTS", 100)
+    monkeypatch.setattr(GP, "_budget", lambda: 400_000)  # about three frames of these particles
+    kept = {}
+    for mode in ("cpu", "gpu"):
+        monkeypatch.setenv("ORRUNFX_POINTS", mode)
+        g, frames = None, []
+        for f in range(1, 25):
+            g = cook("particle_source", g, frame=f, rate=48000.0, life=0.2, life_spread=0.0)
+            g = cook("particle_kill", cook("particle_step", cook("force_turbulence", g, frame=f), frame=f), frame=f)
+            frames.append(g)
+        kept[mode] = frames
+    assert GP._gpu
+    cols = [c for g in kept["gpu"] for c in dict.values(g.attribs["point"]) if isinstance(c, GP.Column)]
+    on = sum(c.nbytes for c in cols if c._buf is not None)
+    assert cols and on <= 400_000 + max(c.nbytes for c in cols) and any(c._buf is None for c in cols)
+    for a, b in zip(kept["cpu"], kept["gpu"], strict=True):
+        assert a.count("point") == b.count("point")
+        for k in ("P", "v", "age", "id"):
+            assert np.abs(np.asarray(a.read("point", k)) - np.asarray(b.read("point", k))).max() < 2e-3, k
+
+
+def test_buffers_are_cut_from_chunks_and_used_again(vulkan, monkeypatch):
+    monkeypatch.setenv("ORRUNFX_POINTS", "gpu")
+    pool = type(GP.gpu().pool)(GP.gpu().device)
+    a, b = pool.take(5000), pool.take(5000)
+    assert a.chunk is b.chunk and a.offset != b.offset and a.size >= 5000
+    where = (b.chunk, b.offset)
+    del b
+    c = pool.take(4990)
+    assert (c.chunk, c.offset) == where
+    monkeypatch.setattr(type(pool), "IDLE", 0)
+    del a, c
+    pool.take(1 << 20)
+    assert not pool.free[next(iter(pool.free))]  # what lay unused was let go
