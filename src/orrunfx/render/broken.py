@@ -38,7 +38,11 @@ def _parts(b, br) -> list[int] | None:
 def pieces(br, fr) -> list:
     """Every piece as drawn (``looks.RenderPiece``), kept with the fracture so a clip makes them once."""
     m = material_of(br)
-    grain = tuple(br.grain) if getattr(br, "grain", None) else None
+    grain = tuple(br.grain) if br.grain else None
+    if grain is None and fr.style == "wood":  # as the fracture has it: along the longest side
+        lo = np.min([(p.vertices + p.centre).min(0) for p in fr.pieces], 0)
+        hi = np.max([(p.vertices + p.centre).max(0) for p in fr.pieces], 0)
+        grain = tuple(np.eye(3)[int(np.argmax(hi - lo))])
     key = (fr.style, m.interior, grain, br.seed, repr(br.inside))
     kept = fr.__dict__.setdefault("_drawn", {})
     if key not in kept:

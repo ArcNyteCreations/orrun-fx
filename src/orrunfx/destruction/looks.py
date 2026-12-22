@@ -115,10 +115,10 @@ def relief(x: np.ndarray, style: str, size: float, grain=None, seed: int = 0) ->
 
 
 def _outside_normals(v: np.ndarray, f: np.ndarray, inside: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Up to three unit normals (V, 3, 3) of the outside faces at each point, and how many there are."""
+    """Up to six unit normals (V, 6, 3; flat faces give a point some near-copies) of the outside faces at each point, and how many there are."""
     n = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
     n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-30)
-    out, count = np.zeros((len(v), 3, 3)), np.zeros(len(v), np.int64)
+    out, count = np.zeros((len(v), 6, 3)), np.zeros(len(v), np.int64)
     fo, no = f[~inside], n[~inside]
     vid = fo.T.ravel()
     nn = np.tile(no, (3, 1))
@@ -128,7 +128,7 @@ def _outside_normals(v: np.ndarray, f: np.ndarray, inside: np.ndarray) -> tuple[
     vid, nn = vid[first], nn[first]
     start = np.searchsorted(vid, np.arange(len(v)))
     k = np.arange(len(vid)) - start[vid]
-    ok = k < 3
+    ok = k < 6
     out[vid[ok], k[ok]] = nn[ok]
     np.maximum.at(count, vid[ok], k[ok] + 1)
     return out, count
@@ -137,7 +137,7 @@ def _outside_normals(v: np.ndarray, f: np.ndarray, inside: np.ndarray) -> tuple[
 def _within(d: np.ndarray, normals: np.ndarray, count: np.ndarray) -> np.ndarray:
     """``d`` with its part along each point's outside normals taken out (they are made square to each other first)."""
     d, basis = d.copy(), np.zeros_like(normals)
-    for k in range(3):
+    for k in range(normals.shape[1]):
         n = normals[:, k].copy()
         for j in range(k):
             n -= np.einsum("ij,ij->i", n, basis[:, j])[:, None] * basis[:, j]
@@ -167,7 +167,7 @@ def render_piece(p: Piece, style: str, interior: str, size: float, edge: float, 
         return RenderPiece(np.asarray(p.vertices, float), np.asarray(p.faces, np.int64), np.full(len(p.faces), -1))
     v, f, (inside,) = refine(p.vertices, p.faces, (inside,), edge, coarse=3.0)
     rest = v + p.centre
-    part = np.where(inside, shade(rest[f].mean(1), interior, pattern, seed), -1)
+    part = np.where(inside, shade(rest[f].mean(1), interior, pattern, seed, grain), -1)
     d = relief(rest, style, size, grain, seed)
     if d.any():
         normals, count = _outside_normals(v, f, inside)
@@ -199,7 +199,7 @@ def render_piece(p: Piece, style: str, interior: str, size: float, edge: float, 
                 tree = cKDTree(v[skin])
                 for at in (v[c], v[c] + d[c]):  # nearest from where it was, then from where it went
                     src = skin[tree.query(at)[1]]
-                    for k in range(3):
+                    for k in range(normals.shape[1]):
                         n = normals[src, k]
                         was = np.einsum("ij,ij->i", v[c] - v[src], n)
                         now = was + np.einsum("ij,ij->i", d[c], n)
@@ -208,7 +208,7 @@ def render_piece(p: Piece, style: str, interior: str, size: float, edge: float, 
     return RenderPiece(v, f, part)
 
 
-def shade(x: np.ndarray, interior: str, pattern: dict | None = None, seed: int = 0) -> np.ndarray:
+def shade(x: np.ndarray, interior: str, pattern: dict | None = None, seed: int = 0, grain=None) -> np.ndarray:
     """Which of ``PARTS[interior]`` each rest point (N, 3) is."""
     parts = PARTS.get(interior)
     n = len(x)
@@ -220,7 +220,9 @@ def shade(x: np.ndarray, interior: str, pattern: dict | None = None, seed: int =
         u = pattern_value(pattern, x)
         return ((u - np.floor(u)) > 0.66).astype(np.int64)
     if interior == "oak_split":
-        return (gradient_noise(x * np.array([140.0, 140.0, 6.0]), seed + 3) > 0.15).astype(np.int64)
+        g = np.asarray(grain if grain is not None else (0.0, 0.0, 1.0), float)
+        along = np.outer(x @ g, g) / float(g @ g)
+        return (gradient_noise(140.0 * (x - along) + 6.0 * along, seed + 3) > 0.15).astype(np.int64)
     if interior == "stone":
         w = x[:, 2] / 0.03 + 0.8 * gradient_noise(x / 0.2, seed + 3)
         return ((w - np.floor(w)) > 0.7).astype(np.int64)
