@@ -45,7 +45,10 @@ def main(zip_, raw, out):
         near = np.argsort(cKDTree(v).query(at)[0])[:2500]
         c = by[near].mean(0)
         name = ("Left " if n.endswith(".l") else "Right ") + n[:-2].replace(" muscle", "").lower()
-        data[name + "|v"], data[name + "|f"] = (v + c + Spline(at[near], by[near] - c)(v)).astype(np.float32), d[n + "|f"]
+        v, f = v + c + Spline(at[near], by[near] - c)(v), d[n + "|f"]
+        if trimesh.Trimesh(v, f, process=False).volume < 0:  # mirrored in Z-Anatomy, so its faces point inwards
+            f = f[:, ::-1]
+        data[name + "|v"], data[name + "|f"] = v.astype(np.float32), f
         print(name, len(v), "points", data[name + "|v"].min(0).round(), data[name + "|v"].max(0).round())
     np.savez_compressed(out, **data)
 

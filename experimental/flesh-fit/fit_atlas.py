@@ -17,7 +17,7 @@ sys.path[:0] = [str(ROOT / "experimental" / "flesh-arm"), str(ROOT / "experiment
 import splatchar.bodyrig as rig  # noqa: E402
 import splatchar.bodyrig.fit as rig_fit  # noqa: E402
 from build_arm import inside  # noqa: E402
-from shapes import BONES, GROUPS, MUSCLES, atlas, follows  # noqa: E402
+from shapes import ARM_END, BONES, GROUPS, MUSCLES, atlas, follows  # noqa: E402
 from splatchar.bodyrig.template import template  # noqa: E402
 
 HANDS = ("wrist", "thumb", "index", "middle", "ring", "pinky")
@@ -122,6 +122,10 @@ def main(zip_, extra, skin_, who, out):
             t = t.simplify_quadric_decimation(face_count=6000)
         rest[name], mesh[name] = np.asarray(t.vertices) * 1e-3 - [0, 0, float(d["floor"])], np.asarray(t.faces, np.int32)
         new[name] = w(rest[name], follows(name))
+        if name in ARM_END:
+            bone, part, reach = ARM_END[name]
+            k = np.clip(1 - cKDTree(rest[bone]).query(rest[name])[0] / reach, 0, 1)
+            new[name] += (k * k * (3 - 2 * k))[:, None] * (w(rest[name], part) - new[name])
 
     # bones stay whole, and the muscles follow them there; the skin stays where it is
     grouped = {n for g in GROUPS.values() for n in g}

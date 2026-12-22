@@ -60,6 +60,10 @@ EXTRA = _sides(["Left latissimus dorsi", "Left rectus abdominis", "Left internal
 MUSCLES = [*TRUNK, *EXTRA, *SHOULDER, *ARM, *HIP, *LEG]
 
 
+# the broad back muscle lies on the trunk; only its end at the arm bone goes with the shoulder
+ARM_END = {f"{s} latissimus dorsi": (f"{s} humerus", f"{s.lower()} shoulder", 0.05) for s in ("Left", "Right")}  # bone, skin, reach [m]
+
+
 def atlas(zip_, extra):
     """name -> (vertices [mm], faces), both sources."""
     from build_arm import load
@@ -71,7 +75,7 @@ def atlas(zip_, extra):
 def follows(name):
     """Whose skin a shape goes with: its own limb's, the trunk's, or the trunk's and one limb's."""
     side = "right" if "right" in name.lower() else "left"
-    for part, names in (("arm", ARM_BONES + ARM), ("shoulder", [*SHOULDER, "Left latissimus dorsi", "Right latissimus dorsi"]), ("leg", LEG_BONES + LEG), ("hip", HIP)):
+    for part, names in (("arm", ARM_BONES + ARM), ("shoulder", SHOULDER), ("leg", LEG_BONES + LEG), ("hip", HIP)):
         if name in names:
             return f"{side} {part}"
     return "trunk"

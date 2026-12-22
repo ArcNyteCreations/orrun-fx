@@ -179,16 +179,14 @@ def main(path, out, mm, region):
 
     # a corner is shared by the cells round it that hold together there: one copy of the node for each such group
     corners = np.stack(np.meshgrid([0, 1], [0, 1], [0, 1], indexing="ij"), -1).reshape(-1, 3)
-    ci, cj, inner_faces = [], [], []
+    ci, cj = [], []
     code = np.array([4, 2, 1])
     for ax in range(3):
         step = np.eye(3, dtype=int)[ax]
         j = cid[tuple((cells + 1 + step).T)]
         i = np.nonzero(j >= 0)[0]
         j = j[i]
-        closed = wall[ax][i]
-        c = closed | cut(i, j)
-        inner_faces.append((i[~closed], j[~closed], ax))  # not skin, cut or not
+        c = wall[ax][i] | cut(i, j)
         i, j = i[~c], j[~c]
         for k, o in enumerate(corners):
             if o[ax] == 1:  # corner k of cell i is corner k - step of cell j
@@ -216,8 +214,7 @@ def main(path, out, mm, region):
     _, first, count = np.unique(np.sort(f, 1), axis=0, return_index=True, return_counts=True)
     first = first[count == 1]
     f, fc = f[first], fc[first]
-    v = np.round((x[f].mean(1) - cen[fc]) / h * 2).astype(int)  # the side of its cell a face is on
-    ax = np.argmax(np.abs((x[f].mean(1) - cen[fc])), 1)
+    ax = np.argmax(np.abs((x[f].mean(1) - cen[fc])), 1)  # the side of its cell a face is on
     v = np.where((x[f].mean(1) - cen[fc])[np.arange(len(f)), ax] > 0, 1, -1)
     a = cells[fc]
     b = a.copy()
@@ -231,6 +228,11 @@ def main(path, out, mm, region):
         w = (ax == k) & beyond
         shut[w] = walls[k][tuple(low[w].T)]
     is_skin = ~beyond | shut
+    # two skins closer than a cell share a face: which way each node's own tissue lies, to tell them apart
+    apart = np.zeros((len(x), 3))
+    for k in range(3):
+        np.add.at(apart, f[shut, k], -(v[shut, None] * np.eye(3)[ax[shut]]))
+    apart /= np.maximum(np.linalg.norm(apart, axis=1), 1e-9)[:, None]
     rim = np.zeros(len(x), bool)  # nodes on a face to tissue outside the region
     rim[f[beyond & ~shut & (cid[tuple((np.clip(b, 0, dims - 1) + 1).T)] < 0)].ravel()] = True
 
@@ -305,7 +307,7 @@ def main(path, out, mm, region):
         ln = np.linalg.norm(gu, axis=1)
         fib[w] = np.where(ln[:, None] > 1e-6, gu / np.maximum(ln, 1e-12)[:, None], gu.sum(0) / max(np.linalg.norm(gu.sum(0)), 1e-9))
         along[w] = np.clip(u[loc].mean(1), 0, 1)
-    data = dict(x=x, tet=tet.astype(np.int32), muscle=m_of.astype(np.int16), fill=fill[of], fibre=fib, along=along, hold=hold.astype(np.int16), carry=carry,
+    data = dict(x=x, tet=tet.astype(np.int32), muscle=m_of.astype(np.int16), fill=fill[of], fibre=fib, along=along, hold=hold.astype(np.int16), carry=carry, apart=apart,
                 tri=f[is_skin].astype(np.int32), names=np.array(names), pulls=pulls, groups=np.array(GROUPS), cell=h, bone_cell=solid_of[of].astype(np.int16),
                 **{f"ball {k}": np.r_[c, r] for k, (c, r) in balls.items()}, **{f"joint {k}": v for k, v in joint.items()})
     for m in names:
