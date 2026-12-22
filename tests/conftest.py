@@ -84,6 +84,9 @@ def pytest_configure(config):
     import orrunfx_trail  # ORRUNFX_TEST_TRAIL: which test each process was in when it died
 
     orrunfx_trail.register(config)
+    from orrunfx_gpu_guard import GpuGuard  # a test that kills the CUDA context fails alone, by name
+
+    config.pluginmanager.register(GpuGuard(), "orrunfx-gpu-guard")
     if _on(config, "--nightly", "ORRUNFX_NIGHTLY"):
         os.environ["ORRUNFX_STRICT_TIMING"] = "1"  # speed limits fail only nightly (orrunfx_testing.check_speed)
 
