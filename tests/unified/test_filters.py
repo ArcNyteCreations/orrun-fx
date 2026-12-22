@@ -4,6 +4,7 @@
 import numpy as np
 import pytest
 
+from orrunfx.core import native
 from orrunfx.core.commands import Engine
 from orrunfx.fields import filters as FL
 
@@ -63,6 +64,7 @@ def test_fillet_round_a_post_is_the_exact_arc():
     assert f.recipe().lipschitz() < 4  # no steps inside (the view marches by it)
 
 
+@pytest.mark.skipif(not native.has("FIELD_PROGRAM"), reason="orrunfx_core (compiled core) not installed")
 def test_the_compiled_core_reads_whole_bands_the_same():
     from orrunfx.unified import sdf_native
 
