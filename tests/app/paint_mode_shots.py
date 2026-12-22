@@ -14,6 +14,7 @@ import sys
 import time
 import traceback
 import weakref
+from concurrent.futures import Future
 from pathlib import Path
 
 UI = "--ui" in sys.argv  # also the parts that send mouse and key events (not while someone uses the PC)
@@ -158,7 +159,12 @@ def scripted() -> dict:
     def run(code):
         was = weakref.ref(vp._rendered.sv) if B.VIEW == "rendered" else None
         t0 = time.perf_counter()
-        w.send("run_script", code=code, label="paint")
+        answer: Future = Future()
+        w.agent_link.request.emit("run_script", {"code": code, "label": "paint"}, answer)  # as a connected agent's
+        while not answer.done():
+            B.app.processEvents()
+            time.sleep(0.001)
+        answer.result()  # a script that failed raises here
         B.wait(w)
         t1 = time.perf_counter()
         vp.render_to_image()
@@ -168,8 +174,6 @@ def scripted() -> dict:
 
     rebuilt: list = []  # the scripts after which Rendered drew with a new renderer
     seconds: list = []
-    failed: list = []
-    w.worker.failed.connect(failed.append)
     t0 = time.perf_counter()
     rendered()
     start_s = round(time.perf_counter() - t0, 1)
@@ -181,7 +185,7 @@ def scripted() -> dict:
     B.shot(w, "10-housing-by-script.png")
     layers = w.engine.paint_layers(w.engine.scene.graph["display"])["layers"]
     return {"view": vp.shading, "start_s": start_s, "seconds": seconds, "rebuilt": len(rebuilt), "strokes": sum(len(r.get("strokes") or []) if isinstance(
-        r.get("strokes"), list) else int(r.get("strokes") or 0) for r in layers), "failed": [str(f) for f in failed]}
+        r.get("strokes"), list) else int(r.get("strokes") or 0) for r in layers)}
 
 
 def part(name: str) -> int:
@@ -201,7 +205,7 @@ def part(name: str) -> int:
             rep = scripted()
             print("PAINT_SCRIPT " + json.dumps(rep), flush=True)
             drew = rep["view"] != "rendered" or rep["rebuilt"] == len(rep["seconds"])  # every script's paint was drawn
-            code = 0 if rep["strokes"] == 10 and drew and not rep["failed"] else 1
+            code = 0 if rep["strokes"] == 10 and drew else 1
         else:
             rep = showcase()
             print("PAINT_HOUSING " + json.dumps(rep), flush=True)
