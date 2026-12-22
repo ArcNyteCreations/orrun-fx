@@ -70,6 +70,11 @@ def empty_arrays() -> dict[str, np.ndarray]:
         "g_vol_dens": np.zeros(1, np.float32), "g_vol_temp": np.zeros(1, np.float32),
         "g_vol_flame": np.zeros(1, np.float32), "g_bb_tab": np.zeros((2, 4), np.float32),
         "g_wet_info": np.zeros((3, 4), np.float32), "g_wet": np.zeros((1, 2), np.float32),
+        "g_gl_a": f4, "g_gl_b": f4, "g_gl_va": f4, "g_gl_vb": f4, "g_gl_c": f4, "g_gl_e": f4,
+        "g_en_tri": np.zeros((1, 4), np.int32), "g_en_v": f4, "g_en_n": f4, "g_en_p": f4,
+        "g_en_s": np.zeros((6, 4), np.float32), "g_en_hit": np.zeros((2, 4), np.float32),
+        "g_vol_fx": np.zeros((4, 4), np.float32), "g_vol_glow": np.zeros(1, np.float32),
+        "g_hole": np.zeros((7, 4), np.float32), "g_stars": np.zeros((3, 4), np.float32),
         "g_cmf": np.zeros((2, 4), np.float32), "g_d65": np.zeros(2, np.float32),
         "g_mat_refl": f4, "g_mat_sss_rc": f4, "g_env_spec": np.zeros((4, 4), np.float32), "g_tex_coef": f4,
         "g_sp": np.zeros((6, 4), np.float32),
@@ -136,6 +141,7 @@ def light_arrays(r, scene, geo, a: dict) -> None:
     r.lamp_base = int(len(tris) - is_lamp.sum())
     if not is_lamp[r.lamp_base:].all():
         raise AssertionError("lamp triangles must come last")
+    r.proxy_base = int(len(tris) - np.isin(mats, sorted(geo.proxies)).sum()) if len(mats) else 0  # (the last ones)
     r._tri = (np.asarray(verts, np.float64), np.asarray(tris, np.int64))
     if len(tris):
         e1 = verts[tris[:, 1]] - verts[tris[:, 0]]
@@ -183,6 +189,7 @@ def light_arrays(r, scene, geo, a: dict) -> None:
     a["g_mat_emit"] = _f4([sp.emission_rgb(m) for m in ms])
     info = np.zeros((len(ms), 4), np.int32)
     info[:, 0] = [gidx.get(m.lightgroup, -1) for m in ms]
+    info[sorted(geo.proxies), 2] = 1
     a["g_mat_info"] = info
     sa = np.zeros((len(ms), 4), np.float32)
     sa[:, 3] = -2.0
@@ -218,7 +225,7 @@ def light_arrays(r, scene, geo, a: dict) -> None:
         lamps["sun_dir"] = (*map(float, sun["dir"]), float(sun["cos"]))
         lamps["sun_rgb"] = (*map(float, sun["rgb"]), float(sun["pdf"]))
         lamps["sun_lg"] = int(gidx.get(sun["lightgroup"], -1))
-    lamps["n_lamp_tris"] = int(is_lamp.sum())
+    lamps["n_lamp_tris"] = r.proxy_base - r.lamp_base  # (film: no ray meets a stand-in for glowing things)
     lamps["lamp_base"] = r.lamp_base
     lamps["n_lights"] = r.n_lights
     lamps["lt_depth"] = getattr(r, "lt_depth", 0)
@@ -250,6 +257,8 @@ def _moves(scene) -> bool:
     if any(getattr(st, "points_prev", None) is not None or getattr(st, "points_next", None) is not None
            for st in getattr(scene, "strands", [])):
         return True
+    if any(np.any(g.va) or np.any(g.vb) for g in getattr(scene, "glows", [])):
+        return True
     return any(getattr(m, "vertices_prev", None) is not None or getattr(m, "vertices_next", None) is not None
                for m in scene.meshes)
 
@@ -269,7 +278,10 @@ class FilmRenderer(SlangRenderer):
         # progressive preview wants); off for spectral renders
         # motion blur (motion.py): the guides then come from the film samples too, so they blur with the picture
         self.has_motion = _moves(scene)
-        self.use_guides = int((bool(guides) or self.has_motion) and not spectral)
+        # (and with a black hole, stars or glowing things: a separate first-hit pass sees none of them)
+        effects = getattr(scene, "hole", None) is not None or getattr(scene, "stars", None) is not None \
+            or bool(getattr(scene, "glows", None)) or bool(getattr(scene, "energy", None))
+        self.use_guides = int((bool(guides) or self.has_motion or effects) and not spectral)
         self._src = scene
         geo = scene.with_lamp_geometry()
         self._geo = geo
@@ -300,6 +312,8 @@ class FilmRenderer(SlangRenderer):
         self._motion(scene, arrays, a)
         self._volume(scene, a, us)
         self._wet(scene, a)
+        self._hole(scene, a)
+        self._glow(scene, a)
         if self.spectral:
             self._spectral(scene, a, arrays, sss)
         # passes
@@ -653,25 +667,90 @@ class FilmRenderer(SlangRenderer):
         self.vol_white = any(getattr(v, "look", "") in volume_mod.WHITE_LOOKS for v in vols)  # (absorbs nothing)
         if not vols:
             return
-        t = volume_mod.upload(vols[0], us)
-        v = np.zeros(1, VOL_DT)
-        if t.n:
-            v["org"] = (*t.org, t.inv_vs)
-            v["lo"] = (*t.lo, 1)
-            v["dim"] = (*t.dim, int(t.has_t) | (int(t.has_f) << 1))
-            v["col"] = (*t.col, t.g)
-            v["kab"] = (*t.kab, t.bb)
-            v["col_c"] = (*t.col_c, t.dscale)
-            v["sac_c"] = (*t.sac_c, t.t_scale)
-            v["tint"] = (*t.tint, t.t_off)
-            v["tint_c"] = (*t.tint_c, t.escale)
-            a["g_vol_leaf"] = t.leaf.astype(np.int32)
-            a["g_vol_maj"] = t.maj.astype(np.float32)
-            a["g_vol_dens"] = t.dens.astype(np.float32)
-            a["g_vol_temp"] = t.temp.astype(np.float32)
-            a["g_vol_flame"] = t.flame.astype(np.float32)
-            a["g_bb_tab"] = np.asarray(t.bb_tab, np.float32).reshape(-1, 4)
-        a["g_vol"] = v
+        ts = [t for t in (volume_mod.upload(x, us) for x in vols) if t.n]
+        self.vol_count, self.vol_glow = max(len(ts), 1), any(t.glow is not None for t in ts)
+        v = np.zeros(max(len(ts), 1), VOL_DT)
+        fx = np.zeros((4 * len(v), 4), np.float32)
+        cells = rows = 0
+        parts: dict[str, list] = {k: [] for k in ("leaf", "maj", "dens", "temp", "flame", "glow")}
+        for i, t in enumerate(ts):
+            n = len(t.dens)
+            parts["leaf"].append(np.where(t.leaf >= 0, t.leaf + rows, -1).astype(np.int32))
+            for k in ("maj", "dens"):
+                parts[k].append(getattr(t, k).astype(np.float32))
+            for k, on in (("temp", t.has_t), ("flame", t.has_f), ("glow", t.glow is not None)):
+                parts[k].append(getattr(t, k).astype(np.float32) if on else np.zeros(n, np.float32))
+            fx[4 * i:4 * i + 3] = ((*t.glow_colour, t.glow_strength), (*t.glow_colour2, 0.0), (cells, 0.0, 0.0, 0.0))
+            cells += len(t.leaf)
+            rows += n // 512
+            if cells > 1 << 24:
+                raise ValueError("the scene's volumes are too large together")
+            v[i]["org"] = (*t.org, t.inv_vs)
+            v[i]["lo"] = (*t.lo, 1)
+            v[i]["dim"] = (*t.dim, int(t.has_t) | (int(t.has_f) << 1))
+            v[i]["col"] = (*t.col, t.g)
+            v[i]["kab"] = (*t.kab, t.bb)
+            v[i]["col_c"] = (*t.col_c, t.dscale)
+            v[i]["sac_c"] = (*t.sac_c, t.t_scale)
+            v[i]["tint"] = (*t.tint, t.t_off)
+            v[i]["tint_c"] = (*t.tint_c, t.escale)
+        if ts:
+            for k, p in parts.items():
+                if any(np.any(x) for x in p) or k in ("leaf", "maj", "dens"):
+                    a[f"g_vol_{k}"] = np.concatenate(p)
+                else:
+                    a[f"g_vol_{k}"] = np.zeros(1, np.float32)
+            a["g_bb_tab"] = np.asarray(ts[0].bb_tab, np.float32).reshape(-1, 4)
+        a["g_vol"], a["g_vol_fx"] = v, fx
+
+    def _hole(self, scene, a: dict) -> None:
+        from .. import volume as volume_mod
+
+        hole, stars = getattr(scene, "hole", None), getattr(scene, "stars", None)
+        self.has_hole, self.has_stars = hole is not None, stars is not None and stars.brightness > 0.0
+        if self.has_hole:
+            group = self.light_groups.index(hole.lightgroup) if hole.lightgroup in self.light_groups else -1
+            a["g_hole"] = hole.rows(group)
+            a["g_bb_tab"] = volume_mod.bb_table()
+        if self.has_stars:
+            a["g_stars"] = stars.rows()
+
+    def _glow(self, scene, a: dict) -> None:
+        """Particles, curves and energy surfaces (glow.py)."""
+        glows = [g for g in getattr(scene, "glows", []) if len(g)]
+        energy = [e for e in getattr(scene, "energy", []) if len(e.triangles)]
+        self.has_glow, self.has_energy = bool(glows), bool(energy)
+        group = {g: i for i, g in enumerate(self.light_groups)}
+        if glows:
+            sh = float(getattr(scene, "shutter", 0.0) or 0.0)
+
+            def rows(xyz, w) -> np.ndarray:
+                out = np.empty((sum(map(len, glows)), 4), np.float32)
+                np.concatenate([xyz(g) for g in glows], out=out[:, :3])
+                out[:, 3] = np.concatenate([np.broadcast_to(np.float32(w(g)), len(g)) for g in glows])
+                return out
+
+            a["g_gl_a"] = rows(lambda g: g.a, lambda g: g.ra)
+            a["g_gl_b"] = rows(lambda g: g.b, lambda g: g.rb)
+            a["g_gl_va"] = rows(lambda g: g.va * np.float32(sh), lambda g: 0.0)
+            a["g_gl_vb"] = rows(lambda g: g.vb * np.float32(sh), lambda g: 0.0)
+            a["g_gl_c"] = rows(lambda g: g.colour, lambda g: self._geo.glow_material)
+            a["g_gl_e"] = rows(lambda g: g.emission, lambda g: group.get(g.lightgroup, -1))
+        if energy:
+            tri, hits, sheets, v0, h0 = [], [], [], 0, 0
+            for k, e in enumerate(energy):
+                tri.append(np.concatenate([e.triangles + v0, np.full((len(e.triangles), 1), k)], 1))
+                sheets.append(e.rows(group.get(e.lightgroup, -1), h0))
+                hits.append(np.concatenate([e.hits, np.zeros((len(e.hits), 2), np.float32)], 1).reshape(-1, 4))
+                v0 += len(e.vertices)
+                h0 += len(e.hits)
+            a["g_en_tri"] = np.concatenate(tri).astype(np.int32)
+            a["g_en_v"] = np.concatenate([np.column_stack([e.vertices, e.level]) for e in energy]).astype(np.float32)
+            a["g_en_n"] = _f4(np.concatenate([e.normals for e in energy]))
+            a["g_en_p"] = _f4(np.concatenate([e.rest for e in energy]))
+            a["g_en_s"] = np.concatenate(sheets)
+            if h0:
+                a["g_en_hit"] = np.concatenate(hits).astype(np.float32)
 
     def _wet(self, scene, a: dict) -> None:
         w = getattr(scene, "wet", None)
@@ -720,8 +799,8 @@ class FilmRenderer(SlangRenderer):
             inst_m.append(eye)
             masks.append(SCENE_MASK)
             self.keep += [b] + bufs
-        if self.lamp_base < len(tris):
-            b, bufs = _tri_blas(dev, verts, tris[self.lamp_base:])
+        if self.lamp_base < self.proxy_base:
+            b, bufs = _tri_blas(dev, verts, tris[self.lamp_base:self.proxy_base])
             inst_blas.append(b)
             inst_m.append(eye)
             masks.append(LAMP_MASK)
@@ -757,6 +836,8 @@ class FilmRenderer(SlangRenderer):
         return {"FEAT_SSS": int(self.has_sss), "FEAT_PASSES": int(bool(self.use_passes)), "FEAT_MAT": int(self.has_mat),
                 "FEAT_LAMPS": int(self.has_lamps), "FEAT_VOL": int(self.has_vol), "FEAT_SPEC": int(self.spectral),
                 "FEAT_HAIR": int(self.n_pieces > 0), "FEAT_WET": int(getattr(self, "has_wet", False)),
+                "FEAT_HOLE": int(getattr(self, "has_hole", False)), "FEAT_STARS": int(getattr(self, "has_stars", False)),
+                "FEAT_GLOW": int(getattr(self, "has_glow", False)), "FEAT_ENERGY": int(getattr(self, "has_energy", False)),
                 "FEAT_SKIN": int(getattr(self, "has_skin", True) or self.force_skin_code),
                 "VOL_EQUI": int(bool(self.has_vol and self.vol_equiangular))}
 
@@ -794,6 +875,9 @@ class FilmRenderer(SlangRenderer):
         if (int(self.rr_start), bool(self.rr_sqrt)) != (3, False):
             src += f"#define FILM_RR_START {int(self.rr_start)}\n#define FILM_RR_SQRT {int(bool(self.rr_sqrt))}\n"
             name += f"_rr{int(self.rr_start)}{int(bool(self.rr_sqrt))}"
+        if self.sharp_pdf != 10.0:
+            src += f"#define SHARP_PDF {float(self.sharp_pdf)!r}\n"
+            name += f"_sh{float(self.sharp_pdf)!r}"
         if getattr(self, "vol_white", False):
             src += "#define FILM_VOL_RR 0\n"
             name += "_vw"
@@ -827,6 +911,9 @@ class FilmRenderer(SlangRenderer):
     # Path Russian roulette (film.slang roulette): from this bounce on; rr_sqrt = Cycles' sqrt(throughput) chance
     rr_start = 3
     rr_sqrt = False
+    # scenes with a black hole, stars or glowing things: a surface sampled more sharply than this finds light by its own
+    # rays only (film.slang SHARP_SPLIT). -1: every surface does, a slow reference without stand-ins for what glows
+    sharp_pdf = 10.0
     film_stats = 0  # count rays a pixel (FILM_STATS, film_v2_profile.py): ray_stats() after a render
     def ray_stats(self) -> dict:
         """Mean rays a sample (walk steps, path rays, shadow rays) and walks a sample, over the frame (stats=True)."""
@@ -857,14 +944,16 @@ class FilmRenderer(SlangRenderer):
         fields = shells or len(self.scene.fields) > 0 or not self.mesh_only
         lobes = -1 if fields else self.prin_lobes()  # field tiles can paint metal, anisotropy, coat: keep every lobe
         sph = bool(self.light_spherical)
-        if not (hair or shells or sph) and fields:
+        vols, glow = int(getattr(self, "vol_count", 1)), bool(getattr(self, "vol_glow", False))
+        if not (hair or shells or sph or vols > 1 or glow) and fields:
             return None
         b = {True: "true", False: "false"}
         return self.dev.load_module_from_source(
-            f"film_scene_{int(hair)}{int(shells)}{int(fields)}{int(sph)}_{lobes & 0xFFFF}",
+            f"film_scene_{int(hair)}{int(shells)}{int(fields)}{int(sph)}_{lobes & 0xFFFF}_{vols}{int(glow)}",
             f"export static const bool SCENE_HAIR = {b[hair]};\nexport static const bool SCENE_SHELLS = {b[shells]};\n"
             f"export static const bool SCENE_FIELDS = {b[fields]};\nexport static const int PRIN_LOBES = {lobes};\n"
-            f"export static const bool LIGHT_SPHERICAL = {b[sph]};\n")
+            f"export static const bool LIGHT_SPHERICAL = {b[sph]};\n"
+            f"export static const int VOL_COUNT = {vols};\nexport static const bool VOL_GLOW = {b[glow]};\n")
 
     # Sample lamp triangles by solid angle (lights.slang LIGHT_SPHERICAL; ORRUNRENDER_LIGHT_SPHERICAL=1). Off: on the
     # 4090 gate (50630213535) it cut the noise a sample by only 1-2% and cost 6-16% speed with studio lamps.

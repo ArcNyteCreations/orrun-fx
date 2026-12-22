@@ -25,11 +25,12 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
 
+from .hole import BlackHole, Stars
 from .principled import Principled
 from .skin import SkinParams
 from .strands import Strands
@@ -361,6 +362,8 @@ class LampGeometry:
     spot: dict[int, tuple]              # material -> (direction, cos half angle, spot_smooth, centre)
     sun: dict | None                    # dir (towards the sun), cos, pdf, radiance rgb, lightgroup
     spread: dict[int, tuple] = field(default_factory=dict)  # area Spread: material -> (direction, tan half, norm)
+    proxies: set[int] = field(default_factory=set)  # materials of what stands in for glowing things (glow.py)
+    glow_material: int = 0  # what the glowing things themselves are made of
 
 
 @dataclass
@@ -455,6 +458,9 @@ class WetMap:
     rain: float = 0.0
 
 
+MAX_VOLUMES = 6  # a path walks through all of them at once (volume.slang vol_run_many)
+
+
 @dataclass
 class Scene:
     camera: Camera = field(default_factory=Camera)
@@ -471,13 +477,17 @@ class Scene:
     lamps: list[Lamp] = field(default_factory=list)
     fields: list[FieldInstance] = field(default_factory=list)
     strands: list[Strands] = field(default_factory=list)  # FR8: hair as curves
-    volumes: list = field(default_factory=list)  # FR6: volume.Volume (smoke, fire); one per scene for now
+    volumes: list = field(default_factory=list)  # FR6: volume.Volume (smoke, fire, fog)
     sky: Sky | None = None  # a ground/horizon/zenith gradient world in place of the constant ``environment``
     env_map: EnvMap | None = None  # an HDRI world in place of both (film mode; others see its average)
     # motion blur (film mode, motion.py): the shutter's open time as a fraction of a frame, centred on the frame
     # (0 = none). The motion comes from camera_prev/next, FieldInstance.matrix_prev/next and Mesh.vertices_prev/next.
     shutter: float = 0.0
     wet: WetMap | None = None  # rain on what the camera sees (film mode)
+    hole: BlackHole | None = None  # bends light round it (film mode, hole.py)
+    glows: list = field(default_factory=list)  # glow.Glows: particles and curves (film mode)
+    energy: list = field(default_factory=list)  # glow.EnergySurface: see-through sheets that add light (film mode)
+    stars: Stars | None = None  # added to the world where the camera or a sharp reflection sees it (film mode)
     # biophysical skin model (orrunrender.skin): "layered" (scattering epidermis, NIST-fitted) or "absorbing" (before
     # it; scenes saved without the key load as "absorbing" so they render as they did)
     skin_model: str = "layered"
@@ -487,6 +497,9 @@ class Scene:
         names = {m.lightgroup for m in self.materials if m.lightgroup and m.is_emissive}
         if self.environment_lightgroup and max(self.environment) > 0:
             names.add(self.environment_lightgroup)
+        if self.hole is not None and self.hole.lightgroup:
+            names.add(self.hole.lightgroup)
+        names |= {g.lightgroup for g in (*self.glows, *self.energy) if g.lightgroup}
         names |= {la.lightgroup for la in self.lamps if la.lightgroup and la.power > 0}
         return sorted(names)
 
@@ -511,13 +524,12 @@ class Scene:
     def with_lamp_geometry(self) -> LampGeometry:
         """A copy of the scene whose point, spot and area lamps are emissive meshes (spheres, rectangles,
         ellipses) that emit what the Cycles lamp emits, plus the sun's parameters."""
-        if not self.lamps:
+        if not self.lamps and not self.glows and not self.energy:
             return LampGeometry(self, set(), {}, None)
         spread: dict[int, tuple] = {}
-        sc = Scene(self.camera, list(self.materials), list(self.meshes), self.gaussians, self.environment,
-                   self.max_bounces, self.unit_scale, self.environment_lightgroup, self.camera_prev,
-                   self.camera_next, [la for la in self.lamps if la.kind == "sun"], list(self.fields),
-                   list(self.strands), list(self.volumes), self.sky, self.env_map, self.shutter, self.wet, self.skin_model)
+        sc = replace(self, materials=list(self.materials), meshes=list(self.meshes), fields=list(self.fields),
+                     strands=list(self.strands), volumes=list(self.volumes), glows=list(self.glows), energy=list(self.energy),
+                     lamps=[la for la in self.lamps if la.kind == "sun"])
         one_sided: set[int] = set()
         spot: dict[int, tuple] = {}
         sun = None
@@ -560,7 +572,21 @@ class Scene:
             if la.kind == "area" and la.spread < math.pi - 1e-6:
                 spread[mi] = (la.direction, *spread_terms(la.spread))
             sc.add_mesh(name, v, t, mi)
-        return LampGeometry(sc, one_sided, spot, sun, spread)
+        out = LampGeometry(sc, one_sided, spot, sun, spread)
+        if self.glows or self.energy:
+            from . import glow
+
+            out.glow_material = sc.add_material(albedo=(1.0, 1.0, 1.0), name="glow")
+            v, t = glow.ball()
+            for k, (centre, axes, power, group) in enumerate(glow.proxies(self.glows, self.energy)):
+                p = v @ axes  # (a mirrored set of axes would turn it inside out)
+                p = p if np.linalg.det(axes) > 0 else -p
+                mi = sc.add_material(albedo=(0.0, 0.0, 0.0), emission=tuple(power / (math.pi * _mesh_area(p, t))),
+                                     name=f"glow light {k}", lightgroup=group)
+                one_sided.add(mi)
+                out.proxies.add(mi)
+                sc.add_mesh(f"glow light {k}", centre + p, t, mi)
+        return out
 
     def material_name(self, i: int) -> str:
         return self.materials[i].name or f"material{i}"
@@ -644,15 +670,36 @@ class Scene:
             self.strands.append(st)
         return st
 
+    def add_points(self, positions, radius, colour=(0.8, 0.8, 0.8), emission=(0.0, 0.0, 0.0),
+                   velocity=(0.0, 0.0, 0.0), **kw):
+        """Particles as solid balls (``glow.Glows.points``): one value for all or one a particle. ``velocity`` is how far
+        each moves in a frame (motion blur). Those with ``emission`` light the scene."""
+        from .glow import Glows
+        self.glows.append(Glows.points(positions, radius, colour, emission, velocity, **kw))
+        return self.glows[-1]
+
+    def add_curves(self, points, counts, radius, colour=(0.8, 0.8, 0.8), emission=(0.0, 0.0, 0.0),
+                   velocity=(0.0, 0.0, 0.0), **kw):
+        """Polylines as solid round tubes (``glow.Glows.curves``), values per point."""
+        from .glow import Glows
+        self.glows.append(Glows.curves(points, counts, radius, colour, emission, velocity, **kw))
+        return self.glows[-1]
+
+    def add_energy(self, vertices, triangles, **kw):
+        """A see-through sheet that adds light (``glow.EnergySurface``)."""
+        from .glow import EnergySurface
+        self.energy.append(EnergySurface(vertices, triangles, **kw))
+        return self.energy[-1]
+
     def add_volume(self, vol) -> None:
         """FR6: a participating medium (``volume.Volume``: Cycles' Principled Volume over sparse grids, e.g.
         ``volume.pyro_volume(read_vdb(path), ambient)``). Grids are in scene units; density and emission are
-        per metre (``unit_scale``). One volume per scene: merge grids onto one lattice for more."""
+        per metre (``unit_scale``). Several may overlap; the real-time core draws none, film mode all."""
         from .volume import Volume
         if not isinstance(vol, Volume):
             raise TypeError("add_volume takes a volume.Volume")
-        if self.volumes:
-            raise ValueError("one volume per scene for now: put the grids on one lattice")
+        if len(self.volumes) >= MAX_VOLUMES:
+            raise ValueError(f"at most {MAX_VOLUMES} volumes in a scene")
         self.volumes.append(vol)
 
     def add_gaussians(self, g: Gaussians) -> None:
@@ -693,6 +740,8 @@ class Scene:
                       for la in self.lamps],
             "fields": [],
             "strands": [],
+            "hole": None if self.hole is None else asdict(self.hole),
+            "stars": None if self.stars is None else asdict(self.stars),
         }
         for i, st in enumerate(self.strands):
             arrays.update({f"strands{i}_p": st.points, f"strands{i}_c": st.counts, f"strands{i}_w": st.widths,
@@ -722,7 +771,7 @@ class Scene:
         meta["volumes"] = []
         for i, v in enumerate(self.volumes):
             grids = {}
-            for gname in ("density", "temperature_grid", "flame"):
+            for gname in ("density", "temperature_grid", "flame", "glow_grid"):
                 g = getattr(v, gname)
                 if g is not None:
                     arrays[f"vol{i}_{gname}_tiles"] = g.tiles
@@ -730,7 +779,17 @@ class Scene:
                     grids[gname] = {"voxel_size": g.voxel_size, "translation": list(g.translation)}
             meta["volumes"].append({"grids": grids, **{k: (list(x) if isinstance(x, tuple) else x)
                                     for k, x in v.__dict__.items()
-                                    if k not in ("density", "temperature_grid", "flame")}})
+                                    if k not in ("density", "temperature_grid", "flame", "glow_grid")}})
+        for key in ("glows", "energy"):
+            meta[key] = []
+            for i, g in enumerate(getattr(self, key)):
+                d = {}
+                for k, x in g.__dict__.items():
+                    if isinstance(x, np.ndarray):
+                        arrays[f"{key}{i}_{k}"] = x
+                    else:
+                        d[k] = list(x) if isinstance(x, tuple) else x
+                meta[key].append(d)
         for i, m in enumerate(self.meshes):
             arrays[f"mesh{i}_v"] = m.vertices
             arrays[f"mesh{i}_t"] = m.triangles
@@ -775,6 +834,16 @@ class Scene:
             max_bounces=int(meta["max_bounces"]),
             sky=Sky(**meta["sky"]) if meta.get("sky") else None,
         )
+        for key, cls in (("hole", BlackHole), ("stars", Stars)):
+            if meta.get(key):
+                setattr(scene, key, cls(**{k: tuple(v) if isinstance(v, list) else v for k, v in meta[key].items()}))
+        for key in ("glows", "energy"):
+            for i, d in enumerate(meta.get(key, [])):
+                from .glow import EnergySurface, Glows
+                pre = f"{key}{i}_"
+                getattr(scene, key).append((Glows if key == "glows" else EnergySurface)(
+                    **{k: tuple(v) if isinstance(v, list) else v for k, v in d.items()},
+                    **{n[len(pre):]: arrays[n] for n in arrays.files if n.startswith(pre)}))
         if meta.get("env_map"):
             scene.env_map = EnvMap(arrays["env_map"], **meta["env_map"])
         scene.lamps = [Lamp(**{k: tuple(v) if isinstance(v, list) else v for k, v in la.items()})
@@ -822,7 +891,8 @@ class Scene:
             gr = {k: Grid(arrays[f"vol{i}_{k}_tiles"], arrays[f"vol{i}_{k}_blocks"], float(g["voxel_size"]),
                           tuple(g["translation"])) for k, g in vm["grids"].items()}
             kw = {k: (tuple(x) if isinstance(x, list) else x) for k, x in vm.items() if k != "grids"}
-            scene.add_volume(Volume(gr["density"], gr.get("temperature_grid"), gr.get("flame"), **kw))
+            scene.add_volume(Volume(gr["density"], gr.get("temperature_grid"), gr.get("flame"),
+                                    glow_grid=gr.get("glow_grid"), **kw))
         if meta["gaussians"]:
             ior, rough = meta.get("gaussian_sss", [1.4, 1.0])
             arrays = {k: arrays[k] for k in arrays.files}

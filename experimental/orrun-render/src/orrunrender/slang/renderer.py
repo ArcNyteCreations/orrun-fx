@@ -665,6 +665,7 @@ class SlangRenderer:
         hb, hbuf = _aabb_blas(dev, st_lo, st_hi)
         self.hair_tlas, hil = _tlas(dev, [hb], [np.eye(4)[:3]], mask=0xFF if self.n_pieces else 0)
         self.keep += [hbuf, hb, hil]
+        self._fx_accel(arrays)
         # FR9: posed tets, one BLAS a shell, under their own TLAS (instance k = shell k)
         self.shell_blas: list = []
         for k in range(len(self.shells)):
@@ -686,7 +687,7 @@ class SlangRenderer:
         self.clear()
 
         # sun (Scene.with_lamp_geometry: the same parameters the Warp renderer uploads)
-        sun = scene.with_lamp_geometry().sun
+        sun = self._geo.sun
         self.sun = sun
         t0 = time.perf_counter()
         prog, self.kernel = self._main_kernel()
@@ -997,10 +998,43 @@ class SlangRenderer:
             f["p_sun"] = 0.5 if getattr(self, "n_lights", 0) > 0 else 1.0  # as film mode's LampInfo.p_sun
         return f
 
+    def _fx_accel(self, arrays: dict) -> None:
+        """The things that glow (glow.slang): the round cones' boxes over the shutter, the energy surfaces' triangles."""
+        from .film import _tri_blas
+
+        dev = self.dev
+        cones, sheets = getattr(self, "has_glow", False), getattr(self, "has_energy", False)
+        blases, masks = [], []
+        if cones:
+            lo = np.full((len(arrays["g_gl_a"]), 3), np.inf, np.float32)
+            hi = -lo
+            for e in "ab":
+                p, v = arrays[f"g_gl_{e}"], 0.5 * np.abs(arrays[f"g_gl_v{e}"][:, :3])
+                lo = np.minimum(lo, p[:, :3] - v - p[:, 3:])
+                hi = np.maximum(hi, p[:, :3] + v + p[:, 3:])
+            pad = 2e-7 * np.maximum(np.abs(lo), np.abs(hi))  # (positions are 32-bit)
+            b, buf = _aabb_blas(dev, lo - pad, hi + pad)
+            blases.append(b)
+            masks.append(0x01)
+            self.keep += [b, buf]
+        if sheets:
+            b, bufs = _tri_blas(dev, arrays["g_en_v"][:, :3], arrays["g_en_tri"][:, :3])
+            blases.append(b)
+            masks.append(0x02)
+            self.keep += [b, *bufs]
+        if not blases:  # (nothing: a box no ray sees. Never next to real things: lavapipe loses them beside it)
+            b, buf = _aabb_blas(dev, np.full((1, 3), 1e6, np.float32), np.full((1, 3), 1e6 + 1, np.float32))
+            blases.append(b)
+            masks.append(0)
+            self.keep += [b, buf]
+        self.fx_tlas, il = _tlas(dev, blases, [np.eye(4)[:3]] * len(blases), masks)
+        self.keep.append(il)
+
     def _fill(self, cur) -> None:
         cur["g_tlas"] = self.tlas
         cur["g_hair_tlas"] = self.hair_tlas
         cur["g_n_pieces"] = int(self.n_pieces)
+        cur["g_fx_tlas"] = self.fx_tlas
         cur["g_shell_tlas"] = self.shell_tlas
         cur["g_n_shells"] = len(self.shells)
         for k, v in self.bufs.items():

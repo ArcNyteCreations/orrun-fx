@@ -227,6 +227,9 @@ struct SceneRes
     // [2] time [s] and rain [mm/h] that rings the puddles
     StructuredBuffer<float4> g_wet_info;
     StructuredBuffer<float2> g_wet;       // per column: top height, wet 0..1, on to 2 in a puddle
+    // a black hole and the stars behind everything (orrunrender/hole.py BlackHole.rows, Stars.rows; hole.slang)
+    StructuredBuffer<float4> g_hole;
+    StructuredBuffer<float4> g_stars;
     // spectral tables: CIE 1931 per nm (xyz), D65 per nm
     StructuredBuffer<float4> g_cmf;
     StructuredBuffer<float> g_d65;
@@ -264,6 +267,22 @@ struct SceneRes
     StructuredBuffer<float4> g_st_hair; // per curve: absorption per unit radius (RGB), roughness
     StructuredBuffer<float4> g_st_hair2; // per curve: eumelanin, pheomelanin, cuticle tilt (degrees), 0
     StructuredBuffer<float> g_hair_e;   // hair energy table (2, 32, 32)
+    // things that glow (glow.slang): instance 0 the round cones' boxes, 1 the energy surfaces' triangles
+    RaytracingAccelerationStructure g_fx_tlas;
+    StructuredBuffer<float4> g_vol_fx;  // per volume 4 rows: glow colour, strength; second colour; first leaf cell; -
+    StructuredBuffer<float> g_vol_glow; // what the free glow follows, per voxel (as g_vol_dens)
+    StructuredBuffer<float4> g_gl_a;    // per cone: end a, radius there
+    StructuredBuffer<float4> g_gl_b;    // per cone: end b, radius
+    StructuredBuffer<float4> g_gl_va;   // per cone: how far end a moves while the shutter is open
+    StructuredBuffer<float4> g_gl_vb;
+    StructuredBuffer<float4> g_gl_c;    // per cone: reflectance, material
+    StructuredBuffer<float4> g_gl_e;    // per cone: radiance, light group
+    StructuredBuffer<int4> g_en_tri;    // per energy triangle: a, b, c, its surface
+    StructuredBuffer<float4> g_en_v;    // per energy vertex: position, brightness
+    StructuredBuffer<float4> g_en_n;    // normal
+    StructuredBuffer<float4> g_en_p;    // where the pattern has it
+    StructuredBuffer<float4> g_en_s;    // per surface 6 rows (glow.py EnergySurface.rows)
+    StructuredBuffer<float4> g_en_hit;  // per hit 2 rows: centre, ring radius; width, strength
     // FR9 shells (field.slang): instances carried by a posed prism-tet shell sit in g_tlas under MASK_SHELL in their
     // shell's rest world; the posed tets are procedural AABBs, one BLAS a shell, under g_shell_tlas (instance = shell)
     RaytracingAccelerationStructure g_shell_tlas;

@@ -1,0 +1,64 @@
+# Energy effects: black hole, glow, fast nodes, ready effects
+
+Asked for by the owner on 2026-12-22: film-quality magic and energy effects "with a node setup that's powerful and
+fast", an Interstellar-style black hole with bending light, all of it in one PR, and "make sure everything shows up in
+the renderer". Research: the doc "Energy effects, black hole and node gaps" (project files, `orrun-fx/effects/`).
+
+## Scope
+
+**E1 Black hole.** A Black Hole node: position, size, disk, motion colour shift (off by default). Path rays are stepped
+along their curved path through its region (Schwarzschild), and every step is tested against the scene, so stars, disk,
+gas and objects are all bent. The disk is a glowing volume with a thickness and moving streaks. No spin.
+
+**E2 Everything reaches final renders.** (The gaps in `RENDER-GAPS.md`.)
+- Points and curves from nodes: one round primitive (a swept sphere) with radius, colour, glow and speed (motion blur).
+- Glowing surfaces ("energy surfaces"): see-through sheets that add light, with an animated pattern, rim, hit ripples
+  and distortion of what is behind them.
+- Several volumes in one scene, each with its own look, and a free glow colour.
+- Gas built with nodes, simulated hair in headless renders, sparse sand grains.
+- Glow that lights the scene: points, curves and painted field glow are sampled as lights.
+- Glare on the finished picture (bloom and star streaks), off by default.
+- An **Effect Output** node: what is wired into it is drawn in the viewport and in finals, whatever node is displayed.
+
+**E3 Powerful, fast nodes.** Per-point maths, noise and vector nodes, an expression node, curve nodes (resample, trim,
+to points, tube, along a curve), turbulence. Chains of point nodes are fused into one GPU program; the same program
+runs on the CPU (NumPy) where there is no GPU, with the same result.
+
+**E4 Ready effects.** Force field, beam, lightning, portal, shockwave and spell as node setups with a few sliders each.
+
+## Out of scope
+
+Spin (Kerr), a full shader graph, compositing beyond glare, light sampling of glowing gas, Cycles export of the new
+primitives (Blender export keeps what it had).
+
+## Design
+
+- The owner of temperature-to-colour of fire is the fire thread (`project-thread-7c9v2w`); this work adds a separate
+  additive glow term. Solid debris belongs to the destruction thread (`project-thread-ule3m6`).
+- Effects travel as geometry attributes, so Merge, Transform and simulation zones work on them unchanged:
+  points `pscale` (radius, m), `Cd` (colour), `glow` (radiance), `v` (m/s); open polylines are curves; group
+  `black_hole` + point attribute `black_hole`; polygons with prim attribute `energy`.
+- Small glowing things are sampled by proxy lights. To count their light once, directions are split by the BSDF's
+  density at them: sharp reflections see the things themselves, everything else takes the proxies' light.
+- Light through the black hole's region: camera and sharp rays bend; diffuse rays and shadow rays go straight and are
+  stopped by the shadow. Both halves of the light sampling then agree, so the picture has no double light.
+- Shipped nodes keep their versions; GPU versions of the particle nodes are new versions.
+
+## Acceptance
+
+1. Shadow radius 2.598 horizon radii (within 1 %); far rays bend by 2 r_s / b (within 2 %, with the exact second-order
+   term); a flat-disk picture agrees with an independent reference (Bruneton's integral of the orbit equation).
+2. A scene holding one of each thing (points, curves, energy surface, node gas, two volumes, hair, grains, black hole)
+   rendered headless and through the app's shot builder: each thing changes the picture. Leaving one out fails.
+3. Existing film pictures are unchanged, bit for bit, in scenes without the new things (same programs).
+4. Proxy lighting agrees with brute-force path tracing within noise (2 %); two overlapping volumes agree with one volume
+   of their summed grid; a glowing volume's brightness matches the closed form.
+5. A beam and a spark burst beside Cycles versions of the same scene: mean brightness within 5 %.
+6. One million particles step (source, turbulence, drag, move, kill) under 33 ms on a 4090 or 4080; GPU and CPU results
+   agree to 1e-4 relative.
+7. Each ready effect builds in one step, animates, and renders in the app (shots for the owner before merging).
+8. Black hole film frame time measured and written here.
+
+## Status and results
+
+(filled in as the work goes)
