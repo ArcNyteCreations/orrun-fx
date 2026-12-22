@@ -102,6 +102,8 @@ What this says:
 - On the made-up torsos a 2 mm bump keeps its height within 0.3 mm, and skin outside the region is unchanged to the
   last bit.
 
-**The owner's two bodies** (their own clicks, run on their PC, before the finder took the middle of the turn and the
-chest's own upright): 14 guides, 12 spots checked, **3 of them over 5 mm (5.5, 5.6 and 6.0): a fail**. 136 of 1.36 M
-triangles turned over; edge slope 95th percentile 12.5 to 20.5 degrees. The owner has not judged the look yet.
+**The owner's two bodies** (their own clicks, run on their PC on the CPU, the tool's own code): 15 guides, **all 14 fold
+spots within 5 mm, worst 3.4: the check passes**. Two of the plan's lines are not met there: 212 of 1.3 M moved triangles
+turned over (gathered towards the fold and the region's edge), and the edge slope's 95th percentile grew from 12.5 to 20.3
+degrees. The owner has not judged the look yet. Reading, fitting and moving took 6 minutes and 28 GB with a source of 33 M
+triangles.

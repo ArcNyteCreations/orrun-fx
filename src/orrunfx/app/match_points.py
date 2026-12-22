@@ -400,7 +400,7 @@ class MatchPoints(QWidget):
         foot.addStretch(1)
         self.check_btn = QPushButton("Check")
         self.check_btn.setToolTip("Match the bodies from your points and measure how far off the fold under the breast lands")
-        self.check_btn.clicked.connect(lambda: self._work("match_check", "Matching the bodies (up to a minute or so)…"))
+        self.check_btn.clicked.connect(lambda: self._work("match_check", "Matching the bodies (about a minute, longer for a very dense sculpt)…"))
         self.move_btn = QPushButton("Move Shape…")
         self.move_btn.clicked.connect(lambda: self.move_shape())
         foot.addWidget(self.check_btn)

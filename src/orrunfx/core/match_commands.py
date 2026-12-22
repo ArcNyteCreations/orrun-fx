@@ -178,7 +178,7 @@ class MatchCommands:
         from the nipples), and say how many millimetres off the fold lands at spots held back from the fit (at the size
         of the body that stays). Over 5 mm at any of them fails, and so does a chest with no clear fold, where nothing
         can be checked. ``doubts`` names points that look misplaced on their own body. A pass covers the fold only;
-        smooth skin can still be matched to the side. Takes up to a minute or so."""
+        smooth skin can still be matched to the side. Takes about a minute, or several for a sculpt of many millions of triangles."""
         return copy.deepcopy(self._match_map(self._match(match))[2])
 
     def match_transfer(self, match: str, out: str, even_if_off: bool = False) -> dict:
