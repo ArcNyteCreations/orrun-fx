@@ -1557,8 +1557,8 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         prefix = f"{node}_" if prefix is None else str(prefix)
         if not isinstance(resolution, int) or not 16 <= resolution <= 600:
             raise CommandError("resolution must be a whole number from 16 to 600")
-        if not isinstance(pieces, int) or not 1 <= pieces <= 5000:
-            raise CommandError("pieces must be from 1 to 5000")
+        if not isinstance(pieces, int) or not 1 <= pieces <= 50000:
+            raise CommandError("pieces must be from 1 to 50000")
         if joint not in ("none", "fixed", "weld", "glue", "bolt", "nail", "ball", "hinge"):
             raise CommandError("joint must be none, fixed, weld, glue, bolt, nail, ball or hinge")
         try:

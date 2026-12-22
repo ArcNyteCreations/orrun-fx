@@ -156,9 +156,9 @@ class Tree:
         every = self.alive(had, ever=True)
         for c in reversed(had[len(cuts):]):
             mine = every[c.breakable]
-            kids = np.arange(c.first, c.first + c.count)
+            kids = list(range(c.first, c.first + c.count))
             size = np.array([mine[b][1].volume for b in kids])
-            q = out[kids[np.argmax(size)], 3:]
+            q = out[kids[int(np.argmax(size))], 3:]
             d = np.array([mine[b][1].centre for b in kids]) - mine[c.body][1].centre
             t = 2.0 * np.cross(q[:3], d)
             at = out[kids, :3] - (d + q[3] * t + np.cross(q[:3], t))

@@ -12,6 +12,8 @@ from types import SimpleNamespace
 
 import numpy as np
 
+from ..core.limits import index32
+
 
 ENTRIES = ("gas_dust_find", "gas_dust_add", "gas_dust_push", "gas_dust_clear")
 KG = 0.1  # kg/m^3 at density 1: ten-micron dust then dims light as the renderers draw density 1
@@ -207,7 +209,7 @@ class CrackDust:
                 wv.append(0.5 * m * v[:, a])
         faces, back = np.unique(np.concatenate(faces), axis=0, return_inverse=True)
         rows = np.stack([np.bincount(back.ravel(), np.concatenate(z), len(faces)) for z in (w, wv)], 1)
-        pl.add("gas_dust_push", len(faces), g.addr, p=(g["u"], g["v"], g["w"], r.buffer(0, faces.astype(np.int32)),
+        pl.add("gas_dust_push", len(faces), g.addr, p=(g["u"], g["v"], g["w"], r.buffer(0, index32(faces, "dust faces")),
                                                         r.buffer(0, rows.astype(np.float32))), i=(len(faces),))
 
 

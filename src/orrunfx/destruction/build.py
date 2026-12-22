@@ -129,8 +129,8 @@ def check(br: Breakable) -> None:
         raise ValueError(f"breakable {br.name!r}: style must be one of {list(F.STYLES)}")
     if br.shape not in SHAPES:
         raise ValueError(f"breakable {br.name!r}: shape must be one of {list(SHAPES)}")
-    if not 1 <= int(br.pieces) <= 5000:
-        raise ValueError(f"breakable {br.name!r}: pieces must be from 1 to 5000")
+    if not 1 <= int(br.pieces) <= 50000:
+        raise ValueError(f"breakable {br.name!r}: pieces must be from 1 to 50000")
     if br.shape == "box" and min(br.half_extents) <= 0:
         raise ValueError(f"breakable {br.name!r}: half_extents must be positive")
     if br.strength <= 0:
