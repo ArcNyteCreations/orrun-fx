@@ -1631,7 +1631,7 @@ class MainWindow(QMainWindow):
                 self.viewport.update()
                 if self.viewport.shading not in self.LIGHT_VIEWS:
                     self.set_shading("lit")
-            elif origin == "UI":
+            elif origin == "UI" and self.engine.scene.object_names():  # (nodes alone have nothing to simulate)
                 self._scene_changed(self.slider.value())
             made = next((n for n in result.get("objects", []) if n in self.engine.scene.object_names()), None)
             if made and origin == "UI":

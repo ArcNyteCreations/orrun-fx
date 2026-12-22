@@ -235,6 +235,8 @@ class LibraryCommands:
         r = SRC.lookup(f"effect:{key}")
         name = self._library_name(key)
         self.create_pyro(key, name, position=pos, attach_to=target)
+        if self.scene.rigid_boxes and not any(c["target"] == "gas" for c in self.scene.coupling):
+            self.set_coupling("rigid", "gas")  # the bodies push the smoke, as when it is added from the Add menu
         return r["name"], {"objects": [name]}
 
     def _place_terrain(self, key: str, pos, target: str, res: str) -> tuple[str, dict]:

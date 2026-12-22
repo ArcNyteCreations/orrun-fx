@@ -713,6 +713,7 @@ class StageChrome(QObject):
                                        "shot, and your own saved ones  (Ctrl+Shift+L)", checkable=True)
         self.library_btn.setObjectName("stageLibrary")
         self.library_btn.clicked.connect(lambda: self.on_drawer("Library"))
+        self.library_btn.setMinimumWidth(self.library_btn.sizeHint().width() + 6)  # its words clear the latch square
         bl.addWidget(self.library_btn)
         self.cam_label = QLabel("")
         self.cam_label.setObjectName("stageCam")

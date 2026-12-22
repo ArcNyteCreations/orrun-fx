@@ -85,6 +85,7 @@ def test_lighting_and_effects_by_the_button_are_one_undo_step(app, window):
     p.library_add_btn.click()
     idle(app, w)
     assert len(w.engine.get_history()["undo"]) == before + 1, "one step"
+    assert any(c["source"] == "rigid" and c["target"] == "gas" for c in w.engine.scene.coupling), "the crate pushes it"
     w.send("undo")
     idle(app, w)
     assert len(w.engine.get_history()["undo"]) == before

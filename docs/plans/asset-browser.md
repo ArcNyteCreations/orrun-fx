@@ -18,7 +18,8 @@ drag or a double-click. Code mode and MCP reach the same library.
 | Free materials, Poly Haven and ambientCG (`paint/library.py`, PR 625) | download cache | `paint_library_add` |
 | Node assets (`core/assets.py`) | `.orrunasset` folder | `install_asset` + `create_node` |
 | Skies: HDRIs (`look/lighting.py` HDRIS) | component folder | `set_lighting` |
-| Sky covers and weather (PR 609) | that PR | its command, listed here once it merges |
+| Sky covers (PR 609, `weather/cover.py`) | code | `set_sky_cover`, listed here once it merges |
+| Weather presets (PR 609, `weather/presets.py`) | code | `create_weather`, listed here once it merges |
 
 **Rule: one window, each part keeps its own store.** A part joins with one listing function in
 `library/sources.py`; nothing is copied into a second library. The painter's separate Free Materials window goes away:
@@ -43,7 +44,7 @@ its menu entry opens the Library on Materials.
 5. **Share**: `.orrunlib` bundles (zip, every file's SHA-256 listed and checked) and extra library folders,
    read-only unless opted in.
 6. **Licence**: every item carries a licence and a source. "Look reference only" items show a badge, cannot be
-   placed, and are left out of bundles unless asked for by name.
+   placed, and are never put in a bundle.
 7. **Agents**: `library_search`, `library_info`, `library_place`, `library_save`, ... each placement is one undo step.
 
 ## Out of scope

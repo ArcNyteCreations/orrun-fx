@@ -113,7 +113,7 @@ class Tile(QStyledItemDelegate):
         self.panel = panel
 
     def sizeHint(self, option, index) -> QSize:  # noqa: N802
-        w = self.panel.tile
+        w = self.panel.cell()
         return QSize(w, int(w * 0.68) + 24)
 
     def paint(self, p: QPainter, option, index) -> None:
@@ -272,12 +272,12 @@ class LibraryPanel(QWidget):
         self.rail = QListWidget()
         self.rail.setObjectName("libraryRail")
         self.rail.setAccessibleName("Kinds")
-        self.rail.setFixedWidth(108)
+        self.rail.setFixedWidth(118)
         self.rail.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         for label, key in VIEWS:
             self._rail_row(label, ("view", key))
         for key, (label, _s) in SRC.KINDS.items():
-            self._rail_row(label, ("kind", key))
+            self._rail_row("Smoke, fire" if key == "effect" else label, ("kind", key))
         self.rail.setCurrentRow(0)
         self.rail.currentRowChanged.connect(self._railed)
         mid.addWidget(self.rail)
@@ -292,6 +292,7 @@ class LibraryPanel(QWidget):
         self.grid.setMouseTracking(True)
         self.grid.setFrameShape(QFrame.Shape.NoFrame)
         self.grid.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        self.grid.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)  # its room never comes and goes
         self.grid.setDragEnabled(True)
         self.grid.setDragDropMode(QAbstractItemView.DragDropMode.DragOnly)
         self.grid.setItemDelegate(Tile(self))
@@ -525,6 +526,11 @@ class LibraryPanel(QWidget):
         while len(self.pictures) > KEPT:
             self.pictures.popitem(last=False)
         self.rows.pictured(ref)
+
+    def cell(self) -> int:
+        """A tile's width: the size asked for, stretched so that a row fills the grid."""
+        room = self.grid.viewport().width() - 4  # Qt keeps a little at the edge
+        return max(SIZES[0], room // max(1, room // self.tile))
 
     def _sized(self, px: int) -> None:
         self.tile = px
