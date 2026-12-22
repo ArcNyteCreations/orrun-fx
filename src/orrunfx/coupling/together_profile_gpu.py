@@ -163,23 +163,64 @@ say(ok=1)
 """
 
 
+FOAM = r"""
+from orrunfx.core.simulation import Simulation
+from orrunfx.scene.scene import LiquidBody, Scene, Settings, Tank
+from orrunfx.solvers import liquid
+sc = Scene(settings=Settings(fps=24.0), tank=Tank((0, 0, 0), (1.6, 0.6, 0.9)))
+sc.liquid_bodies.append(LiquidBody("water", lo=(0, 0, 0), hi=(0.5, 0.6, 0.6), cell=0.0125, foam=1.0, foam_life=4.0))
+sim = Simulation(sc)
+s, TOOK = sim.solvers["liquid"], {}
+old = liquid.LiquidSolver._surface
+
+
+def surface(self, attr, pts, *a, **k):
+    t = time.perf_counter()
+    out = old(self, attr, pts, *a, **k)
+    TOOK[attr] = [len(pts), round(1000 * (time.perf_counter() - t)), [len(v) for v in out.levels] if out is not None else 0]
+    return out
+
+
+liquid.LiquidSolver._surface = surface
+for f in range(40):
+    t = time.perf_counter()
+    sim.step(1)
+    s.c.read("flag")
+    step_ms = 1000 * (time.perf_counter() - t)
+    if f % 3 == 0 or f > 25:
+        TOOK.clear()
+        s.surface_stores()
+        print("RESULT-FRAME", f, json.dumps(dict(step=round(step_ms), substeps=s.c.last_substeps, iters=s.c.last_iters,
+              cells=s.c.liquid_cells, **TOOK)), file=sys.stderr, flush=True)
+say(ok=1)
+"""
+
+
 def mixed(tail: str) -> str:
     return gate.MIXED[: gate.MIXED.index("ts = []")] + "step = lambda: sim.step(1)\n" + tail
 
 
+def frames(name: str, code: str, *args) -> None:
+    p = subprocess.run([sys.executable, "-c", gate.COMMON + COUNT + code, *args], capture_output=True, text=True, timeout=1800)
+    for line in p.stderr.splitlines():
+        if line.startswith("RESULT-FRAME") or p.returncode:
+            print("PROFILE", name, *args, line, flush=True)
+
+
 def main() -> int:
+    frames("foam", FOAM)
     for mode in ("on", "off"):
-        p = subprocess.run([sys.executable, "-c", gate.COMMON + COUNT + MIXED, mode], capture_output=True, text=True, timeout=1200)
-        for line in p.stderr.splitlines():
-            if line.startswith("RESULT-FRAME") or p.returncode:
-                print("PROFILE mixed", mode, line, flush=True)
+        frames("mixed", MIXED, mode)
     detail("mixed", mixed("say("), """for s in sim.solvers.values():
         s.c._drop_recordings()""", "on")
     slang = gate.RIGID.replace("sys.argv[1]", '"slang"', 1)
-    for n in (8, 4):
-        run("rigid slang", scene(slang, f"""
-sim.solvers["rigid"].core.iterations = {n}
-profile(step, 12, 24, lambda: dict(iterations={n}, colours=sim.solvers["rigid"].core.colours))"""))
+    few = slang.replace("range(512)", "range(48)")
+    for code, sweeps in ((slang, False), (few, False), (few, True)):
+        run(f"rigid slang sweeps={sweeps} bodies={48 if code is few else 512}", scene(code, f"""
+c = sim.solvers["rigid"].core
+c.sweeps = {sweeps}
+c.touch()
+profile(step, 12, 24, lambda: dict(iterations=c.iterations, colours=c.colours))"""))
     detail("rigid", slang, 'sim.solvers["rigid"].core.touch()')
     run("rigid", scene(gate.RIGID, "profile(step, 12, 24)"), "newton")
     for engine in ("slang", "warp"):

@@ -177,6 +177,7 @@ class LiquidSolver:
         self.core = FlipCore(dx, x, v, density=float(first.density), gravity=scene.settings.gravity, ground=ground,
                              kill_z=kill, flip=float(first.flip), viscosity=float(first.viscosity),
                              tension=float(first.tension), contact_angle=float(first.contact_angle))
+        self.core.sheet_by_mass = bool(getattr(scene.settings, "sims_together", False))  # (older files keep their results)
         if sea is not None:
             from ..flip.ocean import OceanTank
 

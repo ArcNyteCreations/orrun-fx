@@ -93,6 +93,8 @@ def test_a_resumed_run_equals_a_straight_one(vulkan):
         assert np.array_equal(x, y)
 
 
+@pytest.mark.slow
+@pytest.mark.timeout(1500)  # (minutes on a CPU driver; CI's 600 s is for ordinary tests)
 def test_five_sims_in_one_scene_all_act_on_each_other(vulkan):
     """Gate S1: sand, water, smoke, a crate and a cloth sheet, nothing wired: 48 frames, and every pair that meets
     shows an exchange."""
@@ -113,6 +115,9 @@ def test_five_sims_in_one_scene_all_act_on_each_other(vulkan):
     seen: dict = {}
     for _ in range(12):
         e.step(4)
+        for k in ("liquid", "mpm"):  # nothing here falls more than 0.5 m (3.1 m/s): a splash is quicker, not 50 m/s
+            v = np.linalg.norm(e.sim.solvers[k].c.read("v").reshape(-1, 3), axis=1).max()
+            assert v < 10.0, (k, e.frame if hasattr(e, "frame") else "", v)
         for p in e.sim_report()["pairs"]:
             size = p["last"].get("force", 0.0) + p["last"].get("impulse", 0.0)
             seen[p["source"], p["target"]] = max(seen.get((p["source"], p["target"]), 0.0), size)

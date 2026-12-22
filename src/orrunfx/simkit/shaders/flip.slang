@@ -160,6 +160,7 @@ struct FlipSim
     OceanSim* ocean;     // open water round the tank, when has_ocean
     int has_ocean;
     float still_drag;    // 1/m: a droplet's drag in still air (``drag`` is 0 where a gas solver gives it)
+    int sheet_by_mass;   // cloth meets the water at a point as one mass (see fl_p2g_sheet); 0: scenes before format 22
 };
 
 extension FlipSim
@@ -628,9 +629,15 @@ void fl_p2g(uint3 t: SV_DispatchThreadID)
     }
 }
 
+// the water on face a of cell ci, in cells full
+float face_mass(FlipSim s, int ci, int a) { return float(double(s.acc[ACC * ci + 2 * a]) / double(s.mscale)) / s.rho_dx3; }
+
 // Cloth in the water (a porous sheet, solvers/liquid.py): each cloth point's drag impulse on the water, a share
 // per substep, onto the faces around it with the particles' own weights. Added after the particles' momentum
 // (fl_faces), so it is a force, as gravity is, and conserves what the cloth lost.
+// With sheet_by_mass the faces take shares by the water they carry as well, and the cloth reads the water's velocity
+// with the same shares: all of a point's water speeds up alike. By the weights alone a face at the surface with a
+// splash of water on it took as much as a full one and left at hundreds of m/s, which the cloth then followed.
 [shader("compute")][numthreads(64, 1, 1)]
 void fl_p2g_sheet(uint3 t: SV_DispatchThreadID)
 {
@@ -649,12 +656,26 @@ void fl_p2g_sheet(uint3 t: SV_DispatchThreadID)
         float3 fx = ga - float3(base);
         float3 w0, w1, w2;
         weights(fx, w0, w1, w2);
+        float share = 1.0;
+        if (s.sheet_by_mass != 0)
+        {
+            float m = 0.0;
+            for (int c = 0; c < 27; c++)
+            {
+                int3 o = int3(c % 3, (c / 3) % 3, c / 9);
+                int ci = st.cell(s, base + o);
+                if (ci >= 0) m += wsel(w0, w1, w2, o.x, 0) * wsel(w0, w1, w2, o.y, 1) * wsel(w0, w1, w2, o.z, 2) * face_mass(s, ci, a);
+            }
+            if (m <= 0.0) continue;
+            share = 1.0 / m;
+        }
         for (int c = 0; c < 27; c++)
         {
             int3 o = int3(c % 3, (c / 3) % 3, c / 9);
             int ci = st.cell(s, base + o);
             if (ci < 0) continue;
             float w = wsel(w0, w1, w2, o.x, 0) * wsel(w0, w1, w2, o.y, 1) * wsel(w0, w1, w2, o.z, 2);
+            if (s.sheet_by_mass != 0) w *= share * face_mass(s, ci, a);
             atomic_add_fixed((Atomic<int64_t>*)(s.acc + ACC * ci + 7 + a), w * J[a], s.mscale);
         }
     }
@@ -1696,8 +1717,9 @@ Sample sample_faces(FlipSim s, float3 x, bool affine)
 }
 
 // phase at x (trilinear over cell centres; unclaimed cells are air)
-// The water's own velocity at x: like sample_faces, over faces that carry water and are not a collider's.
-float3 water_velocity_at(FlipSim s, float3 x)
+// The water's own velocity at x: like sample_faces, over faces that carry water and are not a collider's. full: how much of
+// a cell of water is there (with sheet_by_mass).
+float3 water_velocity_at(FlipSim s, float3 x, out float full)
 {
     float3 v = float3(0.0), ws = float3(0.0);
     float3 g = (x - origin(s)) * s.inv_dx;
@@ -1717,11 +1739,13 @@ float3 water_velocity_at(FlipSim s, float3 x)
             uint ff = ci >= 0 ? s.fflag[ci] : 0u;
             if ((ff & (1u << (3 + a))) == 0u || (ff & (1u << a)) != 0u) continue;
             float w = wsel(w0, w1, w2, o.x, 0) * wsel(w0, w1, w2, o.y, 1) * wsel(w0, w1, w2, o.z, 2);
+            if (s.sheet_by_mass != 0) w *= face_mass(s, ci, a);
             v[a] += w * s.u[3 * ci + a];
             ws[a] += w;
         }
     }
     for (int a = 0; a < 3; a++) v[a] = ws[a] > 1.0e-6 ? v[a] / ws[a] : 0.0;
+    full = min(1.0, (ws.x + ws.y + ws.z) / 3.0);
     return v;
 }
 
@@ -1736,12 +1760,14 @@ void fl_sheet_water(uint3 t: SV_DispatchThreadID)
     float3 x = ld3(s.sheet_x, i);
     int ci = cell_index(s, int3(floor((x - origin(s)) * s.inv_dx)));
     if (!is_liquid(s, ci)) return;
-    float3 u = water_velocity_at(s, x);
+    float full;
+    float3 u = water_velocity_at(s, x, full);
+    if (s.sheet_by_mass == 0) full = 1.0;
     float* o = s.sheet_out + 4 * i;
-    o[0] += u.x;
-    o[1] += u.y;
-    o[2] += u.z;
-    o[3] += 1.0;
+    o[0] += u.x * full;
+    o[1] += u.y * full;
+    o[2] += u.z * full;
+    o[3] += full;
 }
 
 float phase_at(FlipSim s, float3 x)
@@ -1998,7 +2024,8 @@ void fw_move(uint3 t: SV_DispatchThreadID)
     }
     else
     {
-        float3 u = water_velocity_at(s, x);
+        float full;
+        float3 u = water_velocity_at(s, x, full);
         if (kind == 2) { v = u; life -= dt; }  // foam rides the surface and fades
         else  // a bubble is light: it takes on the water's speed at once, plus a steady rise against gravity
         {

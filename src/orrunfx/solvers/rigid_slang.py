@@ -23,6 +23,7 @@ from ..rigid.sleep import SlangRigidSleep, island_labels
 from ..scene.scene import Scene
 
 WALL = 0.1  # half-thickness of the tank's walls [m]
+LIKE_MASSES = 10.0  # heaviest over lightest body up to which a pile needs only half the iterations (a heavy body on a light one more)
 FROZEN = 2
 
 
@@ -119,7 +120,10 @@ class SlangRigidSolver:
             table = BondTable(bonds, np.array([p.position for p in parts]), np.array([p.rotation for p in parts]),
                               solver_stiffness(bonds, 1.0 / mass, self.max_dt))
         self._gravity = tuple(float(g) for g in scene.settings.gravity)
-        self.core = RigidCore(parts, tank_statics(scene), table, skip, self._gravity, self.iterations)
+        iterations = self.iterations
+        if table is None and n and mass.max() <= LIKE_MASSES * mass.min():
+            iterations = max(1, iterations // 2)  # loose bodies of like mass settle in half the rounds
+        self.core = RigidCore(parts, tank_statics(scene), table, skip, self._gravity, iterations)
         self._com = np.array(self._com, float).reshape(-1, 3)
         self._half = np.array(half, np.float32).reshape(-1, 3)
         self._radii = np.array([np.linalg.norm(p.hull.verts, axis=1).max() for p in parts])

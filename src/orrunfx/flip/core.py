@@ -46,7 +46,7 @@ SUBMIT = 4  # most substeps in one submit
 RHO_AIR = 1.2  # kg/m^3: spray drag
 CD_DROP = 0.47  # drag coefficient of a droplet
 STATE = (("x", 3), ("v", 3), ("C", 9), ("flag", 1))
-INFO_FMT = "<36Q10iQ26fQif"
+INFO_FMT = "<36Q10iQ26fQifi"
 VIS, TEN = 25, 6  # flip.slang: floats per cell for viscosity and surface tension
 SACC, SFL, SMAT = 14, 19, 4  # flip.slang: per cell and per material of the MPM material in the water
 WATER_VISCOSITY = 1.0e-3  # Pa s, 20 C: the drag on grains
@@ -126,6 +126,7 @@ class FlipCore:
         self.n_tris = self.n_verts = 0
         self.n_sheet = 0
         self.sheet_scale = 1.0
+        self.sheet_by_mass = True  # cloth's push spreads by the water there; False: scenes before format 22
         self.sed = None  # MPM material in the water: (MpmCore, solid share, 1 / grain size, porous) per material
         self.n_sed = 0
         self._sed_solid = False
@@ -207,7 +208,7 @@ class FlipCore:
                           self.kill_z, self.tol, self.drag, self.density, self.kappa, self.spray_phi, self.mesh_thick, self.relax,
                           self.sheet_scale, self.viscosity / self.density, self.tension / self.density,
                           math.cos(wall), math.sin(wall),
-                          self._addr(b.get("ocean_info")), 1 if self.ocean is not None else 0, self.still_drag)
+                          self._addr(b.get("ocean_info")), 1 if self.ocean is not None else 0, self.still_drag, int(self.sheet_by_mass))
         if "info" not in b:
             b["info"] = buffer(self.dev, 512)
         b["info"].copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
@@ -290,13 +291,13 @@ class FlipCore:
         self._write_info()
 
     def sheet_water(self) -> tuple[np.ndarray, np.ndarray]:
-        """Per sheet point over the last call: the share of its substeps it sat in water, and the water's mean
+        """Per sheet point over the last call: how full of water its place was on average (0 to 1), and the water's mean
         velocity there while it did."""
         if not self.n_sheet:
             return np.zeros(0), np.zeros((0, 3))
         raw = fetch(self.dev, self.bufs["sheet_out"]).view(np.float32)[: 4 * self.n_sheet].reshape(-1, 4).astype(np.float64)
         cnt = raw[:, 3]
-        u = np.where(cnt[:, None] > 0, raw[:, :3] / np.maximum(cnt, 1.0)[:, None], 0.0)
+        u = np.where(cnt[:, None] > 0, raw[:, :3] / np.maximum(cnt, 1e-9)[:, None], 0.0)
         return cnt / max(self.last_substeps, 1), u
 
     # -- sand, snow, mud, jelly in the water (docs/plans/sims-together.md) --------------------------------------------

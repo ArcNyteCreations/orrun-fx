@@ -23,7 +23,7 @@ from .hull import Hull
 PAIR = 80  # floats per pair (rigid.slang)
 LATE = 24  # colours solved in turn
 COLOUR_ROUNDS = 10
-SWEEP_BODIES = 512  # up to this many are solved by one group of threads (rb_sweep), more by a dispatch per colour
+SWEEP_BODIES = 64  # up to this many are solved by one group of threads (rb_sweep), more by a dispatch per colour
 BATCH = 12  # most substeps in one submit (even, so the pair lists end where they began)
 POINTERS = ("x q v xd lo q0 yx yq xt mass inertia force vprev slept quiet held island wake geom gsize verts faces loops loop edges "
             "aabb skip_at skip pair_n pair_at pair rev_n rev_at rev col args col_n order bond_at bond_of bond bdata blam "

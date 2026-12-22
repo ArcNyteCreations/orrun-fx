@@ -84,6 +84,11 @@ Liquid and gas:
   they stay colliders that animation moves.
 - Clothes pressing into flesh stays a rule a scene names (`character -> cloth`, lagged), since it picks the cloth solver.
 - Hair is one way with water and air; it does not touch loose rigid bodies or sand.
+- P1's exchange is timed inside the coupled frame (its kernels' share of the GPU's time, and the host's side). Timing the
+  scene with the coupling on and off compares two different scenes: sand that splashes the water makes it take up to
+  eight times the steps, exchange or not.
+- R3 needed the rigid solver to run a small scene's whole solve in one dispatch (`rb_sweep`), and all sims a fast way to
+  read results back (`simkit/readback.py`).
 - The rig hook (Design 6) calls `dirty_range` and `dirty_channels`, which `scene_dirty_range` wraps.
 
 ## Out of scope
