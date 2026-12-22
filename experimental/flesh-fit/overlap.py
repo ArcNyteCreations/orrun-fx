@@ -7,27 +7,33 @@ from pathlib import Path
 
 import numpy as np
 
-sys.path[:0] = [str(Path(__file__).resolve().parents[1] / k) for k in ("flesh-arm", "flesh-shoulder")]
+sys.path[:0] = [str(Path(__file__).resolve().parents[1] / k) for k in ("flesh-arm",)]
 from build_arm import inside, load  # noqa: E402
-from build_shoulder import BONES, NAMES  # noqa: E402
+from shapes import BONES, MUSCLES  # noqa: E402
 
 
 def shares(parts, step):
     """name -> (share inside another muscle, share inside a bone)"""
-    lo = np.min([v.min(0) for v, _ in parts.values()], 0)
-    dims = np.ceil((np.max([v.max(0) for v, _ in parts.values()], 0) - lo) / step).astype(int) + 1
-    p = lo + step * np.stack(np.meshgrid(*map(np.arange, dims), indexing="ij"), -1).reshape(-1, 3)
-    hit = {k: inside(m, p) for k, m in parts.items()}
-    muscles, bones = sum(hit[k].astype(int) for k in NAMES), np.any([hit[k] for k in BONES], 0)
-    return {k: (float((muscles[hit[k]] > 1).mean()), float(bones[hit[k]].mean())) for k in NAMES}
+    box = {k: (v.min(0), v.max(0)) for k, (v, _) in parts.items()}
+    out = {}
+    for k in MUSCLES:
+        lo, hi = box[k]
+        p = np.stack(np.meshgrid(*(np.arange(a, b + step, step) for a, b in zip(lo, hi)), indexing="ij"), -1).reshape(-1, 3)
+        p = p[inside(parts[k], p)]
+        hit = {True: np.zeros(len(p), bool), False: np.zeros(len(p), bool)}
+        for n in [*BONES, *MUSCLES]:
+            if n != k and (box[n][0] < hi).all() and (box[n][1] > lo).all():
+                hit[n in BONES] |= inside(parts[n], p)
+        out[k] = hit[False].mean(), hit[True].mean()
+    return out
 
 
 def main(zip_, fitted):
     d = np.load(fitted)
-    fit = {k: (d[k + "|v"].astype(float) * 1e3, d[k + "|f"]) for k in [*BONES, *NAMES]}
-    atlas = shares(load(zip_, [*BONES, *NAMES]), 3.0)
+    fit = {k: (d[k + "|v"].astype(float) * 1e3, d[k + "|f"]) for k in [*BONES, *MUSCLES]}
+    atlas = shares(load(zip_, [*BONES, *MUSCLES]), 3.0)
     new = shares(fit, 3.0 * 0.9)
-    for k in NAMES:
+    for k in MUSCLES:
         print(f"{k}: in a muscle {100 * atlas[k][0]:.0f} -> {100 * new[k][0]:.0f} %, in bone {100 * atlas[k][1]:.0f} -> {100 * new[k][1]:.0f} %")
 
 
