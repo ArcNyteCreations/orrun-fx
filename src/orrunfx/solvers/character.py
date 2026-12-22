@@ -41,6 +41,9 @@ def root_at(c: Character, t: float) -> tuple[float, float, float, float] | None:
     """Where the keys put the whole skeleton at time ``t``: ``(x, y, z, yaw degrees)`` on top of the character's
     position, in a straight line between the keys that have a root (held before the first and after the last);
     None when no key has one (format 5 on; an imported walk)."""
+    if getattr(c, "blend", "euler") == "curves":
+        got = _curves(c, t).root
+        return None if got is None else (float(got[0]), float(got[1]), float(got[2]), float(got[3]))
     pts = [(k.time, k.root) for k in c.keys if getattr(k, "root", None) is not None]
     if not pts:
         return None
@@ -75,6 +78,37 @@ def place_points(points: np.ndarray, position, root) -> np.ndarray:
     return ((np.asarray(points, float) - p) @ m[:3, :3].T + m[:3, 3] + p).astype(np.asarray(points).dtype)
 
 
+def character_store(c: Character) -> dict:
+    """The character's channels as an animation store (owner = its name, frames at ``c.fps``)."""
+    return {"channels": {f"{c.name}/{p}": ch for p, ch in (c.channels or {}).items()}, "layers": []}
+
+
+def _curves(c: Character, t: float):
+    from ..anim import owner_pose
+
+    return owner_pose(character_store(c), c.name, float(t) * float(getattr(c, "fps", 24.0)), velocity=False)
+
+
+def character_pose(c: Character, t: float, lim=None, skel=None, velocity: bool = True):
+    """The one evaluate-at-time call for a character (plan D5): an :class:`orrunfx.anim.OwnerPose` at time ``t``
+    (seconds) with rotations, root, muscle activations from keys, world matrices (with ``skel``, an
+    ``orrunfx.skeleton.Skeleton``) and velocities per frame. ``blend == "curves"`` evaluates each channel on its own
+    curve (handles, easing, modifiers); the older blends keep their exact in-betweens and anatomical projection as
+    the owner's post step (D5b), so a shot plays as it was saved."""
+    from ..anim import owner_pose
+
+    fps = float(getattr(c, "fps", 24.0))
+    post = None
+    if getattr(c, "blend", "euler") != "curves":
+        def post(p):
+            p.rotations = {j: np.asarray(v, float) for j, v in pose_at(c, p.t / fps, lim).items()}
+            r = root_at(c, p.t / fps)
+            p.root = None if r is None else np.asarray(r, float)
+            return p
+
+    return owner_pose(character_store(c), c.name, float(t) * fps, skel, post, velocity)
+
+
 def pose_at(c: Character, t: float, lim=None) -> dict[str, np.ndarray]:
     """The character's pose at time ``t``: ``{joint: [x, y, z] degrees}`` blended smoothly between keys.
 
@@ -86,6 +120,8 @@ def pose_at(c: Character, t: float, lim=None) -> dict[str, np.ndarray]:
     the rig gives no degrees of freedom blend their Euler angles. ``"euler"`` (older scenes) blends each
     Euler angle on its own, and keyed times give the key exactly. ``lim``: the package's joint limits,
     when the caller has them."""
+    if getattr(c, "blend", "euler") == "curves":
+        return {j: v.copy() for j, v in _curves(c, t).rotations.items()}
     if not c.keys:
         return {}
     keys = c.keys
@@ -267,7 +303,7 @@ def activation_at(c: Character, t: float, fps: float = 24.0, wait: bool = True) 
     ``wait=False`` (the UI thread) never starts that work: until it is done only the keyed channels come back."""
     from ..core.animation import evaluate_keys
 
-    keyed = {m: min(1.0, max(0.0, evaluate_keys(k, t))) for m, k in (c.muscles or {}).items() if k}
+    keyed = {m: min(1.0, max(0.0, _muscle_at(c, m, k, t, evaluate_keys))) for m, k in (c.muscles or {}).items() if k}
     if getattr(c, "activation", "keys") != "motion" or not c.keys:
         return keyed
     got = motion_activation(c, fps, wait)
@@ -278,6 +314,17 @@ def activation_at(c: Character, t: float, fps: float = 24.0, wait: bool = True) 
     return {**dict(zip(names, (float(x) for x in act[f]), strict=True)), **keyed}
 
 
+def _muscle_at(c: Character, m: str, keys, t: float, evaluate_keys) -> float:
+    """A keyed muscle channel at ``t`` s: from the character's channel (frames, handles and easing included) when it
+    has one, else from the seconds keys."""
+    ch = (getattr(c, "channels", None) or {}).get(f"muscle:{m}")
+    if ch is None:
+        return evaluate_keys(keys, t)
+    from ..anim.curve import value_at
+
+    return float(value_at(ch, float(t) * float(getattr(c, "fps", 24.0))))
+
+
 def motion_signature(c: Character, fps: float) -> tuple:
     """What the motion's effort depends on: the package file, every key, the muscle keys, fps and blend."""
     import os
@@ -285,7 +332,8 @@ def motion_signature(c: Character, fps: float) -> tuple:
     path = os.path.abspath(c.package)
     return ((path, os.path.getmtime(path)),
             tuple((k.time, tuple(sorted((j, tuple(v)) for j, v in k.pose.items()))) for k in c.keys),
-            repr(sorted((c.muscles or {}).items())), float(fps), getattr(c, "blend", "euler"))  # fmt: skip
+            repr(sorted((c.muscles or {}).items())), float(fps), getattr(c, "blend", "euler"),
+            repr(sorted((getattr(c, "channels", None) or {}).items())))  # fmt: skip
 
 
 def motion_activation(c: Character, fps: float, wait: bool = True) -> tuple[list[str], np.ndarray] | None:
@@ -315,7 +363,7 @@ def motion_activation(c: Character, fps: float, wait: bool = True) -> tuple[list
         lim = rig_limits(c.package)
         poses = control.dofs_of_many(act.lim, [{j: list(v) for j, v in pose_at(c, f / fps, lim).items()}
                                                for f in range(n + 1)])  # fmt: skip
-        keyed = {m: np.array([evaluate_keys(k, f / fps) for f in range(n + 1)]).clip(0.0, 1.0)
+        keyed = {m: np.array([_muscle_at(c, m, k, f / fps, evaluate_keys) for f in range(n + 1)]).clip(0.0, 1.0)
                  for m, k in (c.muscles or {}).items() if k and m in act.names}  # fmt: skip
         frames = act.solve(np.array(poses), fps=fps, keyed=keyed or None)
         if len(_MOTION) > 16:

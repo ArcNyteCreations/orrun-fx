@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 21
+FORMAT_VERSION = 22
 
 
 class FormatError(ValueError):
@@ -200,7 +200,48 @@ def _v19_to_v20(d: dict) -> dict:
 
 
 def _v20_to_v21(d: dict) -> dict:
-    """Format 21: sand, water and smoke act on each other (``settings.sims_together``). In older files they passed
+    """Format 21 (docs/plans/rig-foundation.md D9): a character's animation is ``channels`` in frames at ``fps`` (the
+    scene's): each joint a pose key names gets keys on ``<joint>.rx|ry|rz`` at ``time * fps`` (interpolation "ease",
+    the old smoothstep in-between), a key's root on ``root.x|y|z|yaw`` ("linear"), each muscle key on
+    ``muscle:<name>`` (its interpolation kept). Nothing else changes: the blend mode is kept, so a shot plays exactly
+    as saved (the old in-betweens and the anatomical projection stay the character's own post step). The seconds
+    keys stay too, as the view the char_rig_* commands read. A frozen copy of anim/character.py's conversion."""
+    st = d.get("settings")
+    try:
+        fps = float((st if isinstance(st, dict) else {}).get("fps", 24.0) or 24.0)
+    except (TypeError, ValueError):
+        return d  # a broken file: the scene check after migration says what is wrong
+    chars = d.get("characters")
+    for c in chars if isinstance(chars, list) else []:
+        if not isinstance(c, dict) or c.get("channels"):
+            continue
+        try:
+            _character_channels(c, fps)
+        except (TypeError, ValueError, KeyError, AttributeError, IndexError):
+            continue  # left as it was: the scene check refuses it with a message
+    return d
+
+
+def _character_channels(c: dict, fps: float) -> None:
+    """One character's channels from its keys and muscle keys (raises on malformed data)."""
+    ch: dict[str, list] = {}
+    for k in sorted(c.get("keys", []) or [], key=lambda k: float(k["time"])):
+        f = float(k["time"]) * fps
+        for j, v in dict(k.get("pose", {})).items():
+            for comp, x in zip(("rx", "ry", "rz"), v, strict=False):
+                ch.setdefault(f"{j}.{comp}", []).append([f, float(x), "ease"])
+        if k.get("root") is not None:
+            for comp, x in zip(("x", "y", "z", "yaw"), k["root"], strict=True):
+                ch.setdefault(f"root.{comp}", []).append([f, float(x), "linear"])
+    for m, ks in dict(c.get("muscles", {}) or {}).items():
+        ch[f"muscle:{m}"] = sorted(([float(k[0]) * fps, k[1], k[2] if len(k) > 2 else "smooth"] for k in ks),
+                                   key=lambda k: k[0])  # fmt: skip
+    c["channels"] = dict(sorted(ch.items()))
+    c["fps"] = fps
+
+
+def _v21_to_v22(d: dict) -> dict:
+    """Format 22: sand, water and smoke act on each other (``settings.sims_together``). In older files they passed
     through each other; those keep doing so. Their rigid bodies stay on the solver the shot was made with
     (``settings.rigid_engine``)."""
     st = d.setdefault("settings", {}) if d.get("settings") is None else d["settings"]
@@ -233,7 +274,8 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     17: ("cloth solver per contact group off for older files (the scene-wide setting stays)", _v17_to_v18),
     18: ("lighting: older files keep the viewport studio (nothing stored)", _v18_to_v19),
     19: ("unified cloth solver off for older files (their Fast groups stay on VBD)", _v19_to_v20),
-    20: ("sand, water and smoke pass through each other, rigid bodies stay on Newton in older files", _v20_to_v21),
+    20: ("character keys become frame channels (same playback)", _v20_to_v21),
+    21: ("sand, water and smoke pass through each other, rigid bodies stay on Newton in older files", _v21_to_v22),
 }
 
 

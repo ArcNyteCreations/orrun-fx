@@ -351,19 +351,25 @@ def _expand(lg, op: Op, f) -> None:
     G = np.rint(P[on] / cell).astype(np.int64)
     if not len(G):
         return
-    index = {tuple(g): i for i, g in enumerate(G)}
+    # each cell packed into one integer (its box padded by a cell, so a neighbour outside never aliases a cell)
+    g0 = G.min(0) - 1
+    ny, nz = (int(x) for x in (G.max(0) + 2 - g0)[1:])
+    key = ((G[:, 0] - g0[0]) * ny + (G[:, 1] - g0[1])) * nz + (G[:, 2] - g0[2])
+    order = np.argsort(key)  # the graph numbers the cells by their packed integer
+    key = key[order]
     rows, cols, w = [], [], []
-    for off in [(i, j, k) for i in (-1, 0, 1) for j in (-1, 0, 1) for k in (-1, 0, 1) if (i, j, k) != (0, 0, 0)]:
-        step = math.sqrt(sum(v * v for v in off)) * cell
-        for i, g in enumerate(G):
-            j = index.get((g[0] + off[0], g[1] + off[1], g[2] + off[2]))
-            if j is not None:
-                rows.append(i)
-                cols.append(j)
-                w.append(step)
-    graph = coo_matrix((w, (rows, cols)), shape=(len(G), len(G))).tocsr()
+    for i, j, k in [(i, j, k) for i in (0, 1) for j in (-1, 0, 1) for k in (-1, 0, 1) if (i, j, k) > (0, 0, 0)]:
+        want = key + (i * ny + j) * nz + k
+        at = np.minimum(np.searchsorted(key, want), len(key) - 1)
+        hit = np.nonzero(key[at] == want)[0]
+        rows += [hit, at[hit]]  # there and back
+        cols += [at[hit], hit]
+        w.append(np.full(2 * len(hit), math.sqrt(i * i + j * j + k * k) * cell))
+    n = len(key)
+    graph = coo_matrix((np.concatenate(w), (np.concatenate(rows), np.concatenate(cols))), shape=(n, n)).tocsr()
     start = int(np.argmin(np.linalg.norm(G * cell - seed, axis=1)))
-    geo = dijkstra(graph, indices=start)
+    geo = np.empty(n)
+    geo[order] = dijkstra(graph, indices=int(np.nonzero(order == start)[0][0]))
     val = np.clip((dist - geo) / (0.2 * dist), 0.0, 1.0)
     val[~np.isfinite(geo)] = 0.0
     full = np.zeros(len(P))

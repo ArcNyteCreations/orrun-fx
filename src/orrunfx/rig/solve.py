@@ -582,16 +582,14 @@ def _lerp(a, b, t: float):
 def channel_at(chan: dict, frame: float):
     """One channel of a Pose node at a frame: ``{"value": v, "keys": [[frame, v, interp], ...]}``; a vector
     channel (ball, IK target) keys each component."""
-    from ..core import animation as A
+    from ..anim import curve as C
 
     keys = chan.get("keys")
     if not keys:
         return chan.get("value")
-    if isinstance(keys[0][1], list):
-        n = len(keys[0][1])
-        return [A.evaluate_keys([[k[0], k[1][i], k[2] if len(k) > 2 else "smooth"] for k in keys], frame)
-                for i in range(n)]  # fmt: skip
-    return A.evaluate_keys([[k[0], k[1], k[2] if len(k) > 2 else "smooth"] for k in keys], frame)
+
+    v = C.value_at(keys, frame)
+    return [float(x) for x in v] if isinstance(v, np.ndarray) else float(v)
 
 
 def values_at(channels: dict, frame: float) -> dict:

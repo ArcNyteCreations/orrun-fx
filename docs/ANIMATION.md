@@ -23,6 +23,38 @@ A number parameter is one channel (`density`); a vector parameter has one channe
 
 Before the first key and after the last, the value holds. Whole-number parameters round.
 
+### Keys with handles and easing (format 21)
+
+A key can also be a dict: `{"f": frame, "v": value, "i": interpolation, "hl": [dx, dy], "hr": [dx, dy],
+"ht": handle type, "e": easing mode}`. Lists stay lists when a key has no extras, so old files save byte-identical,
+and old commands that edit a key keep its handles. More interpolations:
+
+| Interpolation | Curve to the next key |
+| --- | --- |
+| `bezier` | cubic Bezier through the key's right handle and the next key's left handle; handle types `auto`, `auto_clamped`, `vector`, `aligned`, `free` (Blender's rules) |
+| `sine` `quad` `cubic` `quart` `quint` `expo` `circ` `back` `elastic` `bounce` | Penner easings; `e` is `in`, `out`, `in_out` or `auto` (out for back, elastic, bounce) |
+
+A channel can also be a dict `{"keys": [...], "extrapolation": "hold" | "linear" | "cycle" | "cycle_offset" |
+"bounce", "modifiers": [...]}` with modifiers `noise`, `stepped`, `limits`, `cycles`.
+
+## One store, evaluated at any time (`orrunfx.anim`)
+
+Every animated thing reads through one store `{"channels": {"<owner>/<target>": channel}, "layers": [...]}`:
+node parameters (`crate/position.z`), Rig Pose channels, character joints (`hero/upperarm.L.rx`,
+`hero/root.yaw`, `hero/muscle:biceps_brachii.L`) and scene-level channels. Frames are the unit everywhere.
+
+- `anim.evaluate(store, t)` and `anim.velocity(store, t)`: pure, sub-frame exact; the velocity is the analytic
+  derivative (per frame) of the same curve.
+- `anim.owner_pose(store, owner, t, skel)`: an owner's pose: joint values, world matrices, linear and angular
+  velocity of every joint.
+- `anim.dirty_range(before, after)`: the frames whose value can differ between two versions of a store (infinite
+  ends mean "from the start" / "to the end"). Simulation caches drop only those frames.
+- Layers: `{"name", "mode": "replace" | "add", "weight", "mute", "channels"}`, applied in order over the base.
+
+The skeleton every rig shares is `orrunfx.skeleton` (joints with DOFs and limits, bones, muscles, ligaments and
+organs attached to joints, correctives); `attach_to_body` binds it to an imported mesh without touching its rest
+points ([plans/rig-foundation.md](plans/rig-foundation.md)).
+
 ## Expressions
 
 A small, safe subset of Python, evaluated every frame. Only numbers, arithmetic, comparisons, `a if c else b` and these names work, so a scene file can never run code:
@@ -60,5 +92,10 @@ set_keyframe(node="crate", param="position", component="z", frame=0, value=1.0)
 set_keyframe(node="crate", param="position", component="z", frame=24, value=0.2, interpolation="ease")
 set_expression(node="crate", param="density", expression="800 + 200 * sin(F / 8)")
 get_animation(node="crate")
+anim_channels("hero")                                   # every channel of a character, node or the scene
+anim_evaluate(36.0, owner="hero", velocity=True)        # values (and per-frame rates) at a sub-frame time
+anim_set_key("hero/upperarm.L.rx", 24, 40.0, interpolation="bezier", handle_right=[4, 2], handle_type="free")
+anim_set_channel("hero/upperarm.L.rx", extrapolation="cycle")
+skel_info("hero")                                       # the shared skeleton: joints, DOFs, limits, attachments
 sample_channel(node="crate", param="position", component="z", start=0, end=24, step=6)
 ```

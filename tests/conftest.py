@@ -23,6 +23,9 @@ if not any(os.environ.get(v, "") not in ("", "0") for v in ("ORRUNFX_STRICT_TIMI
     os.environ.setdefault("ORRUNFX_CHECK_FORKS", "1")
 # a worker result delivered off the GUI thread raises instead of touching widgets from a worker (app/ui_results.py)
 os.environ.setdefault("ORRUNFX_CHECK_THREADS", "1")
+# the numpy twins of the compiled core may run in tests (they are its reference); worker processes a test starts
+# inherit this, since they do not import pytest (orrunfx.core.native.twins_allowed)
+os.environ.setdefault("ORRUNFX_ALLOW_TWINS", "1")
 
 # the nightly sim-kernels run: every Warp module the tests load is also compiled ahead of time for the installer
 # (core/gpu_kernels.py), one folder per xdist worker, merged afterwards

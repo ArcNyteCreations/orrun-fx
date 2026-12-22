@@ -25,14 +25,19 @@ binding system.
     says what "close" means. `splat_levels` (sums in another order, Jacobi eigen solve; "Splat levels"
     below) and `sdf_eval` (field programs: the recipe rotates with a BLAS matmul and sums with einsum, whose
     order depends on the CPU, so no fixed order gives its bits; "Brick core" below). A new kernel joins this tier only when same bits would cost its speed, and says why here.
-  A twin is never only a test oracle: the app runs it whenever the wheel is missing or lacks the kernel.
+  Twins run only where `native.twins_allowed()`: in tests (pytest loaded, or `ORRUNFX_ALLOW_TWINS=1`, which
+  tests/conftest.py sets for the worker processes a test starts) or when `ORRUNFX_NATIVE=0` asks for them.
+  Anywhere else a missing or too-old wheel raises `NativeCoreMissing` at the first kernel call (owner 2026-12-21:
+  no silent 10x-slow fallback outside tests; a hand-made render venv without the wheel cost hours).
 - **Python reaches a kernel only through its wrapper**, which decides with `native.wants(name, use_native)`
-  (`has(name)` by default), so an older wheel without a new kernel runs the twin, not an AttributeError.
+  (`has(name)` by default), so an older wheel without a new kernel runs the twin (in tests) or raises
+  `NativeCoreMissing` (elsewhere), not an AttributeError.
   `tests/core/test_native_twins.py` checks that every `_core.<name>` in the source is in `TWINS`, that the
   type stub `native/orrunfx-core/orrunfx_core.pyi` names it, and that each wrapper still answers under a core
   missing that one kernel.
-- **The app works without the build.** `native.available()` is false when the wheel is missing, and
-  `ORRUNFX_NATIVE=0` forces the twins. The main CI jobs run without the wheel, so the twins stay tested; the
+- **Tests work without the build; the app does not.** `native.available()` is false when the wheel is missing, and
+  `ORRUNFX_NATIVE=0` forces the twins. A Windows venv gets the prebuilt wheel from release
+  `core-wheel-<git tree hash of native/orrunfx-core>` (`pip install` the `.whl`). The main CI jobs run without the wheel, so the twins stay tested; the
   `Compiled core` jobs build it on Linux and Windows and set `ORRUNFX_REQUIRE_NATIVE=1`. Until wheels are
   published for every platform (B50: abi3 wheels for manylinux and macOS arm64), source and pip installs run
   the twins, 2 to 30x slower for LOD and splat work, and without stdlib zstd (Python 3.13) the frame cache
@@ -135,6 +140,9 @@ cd native/orrunfx-core && cargo +nightly-2026-12-13 fuzz run cache_scan fuzz/see
 | `bc4_encode` / `bc4_decode` (1M texels; BC5 is two) | `blocks.bc4_*`, `bc5_*` (roughness + metal, occlusion, normals) | 18 vs 313 ms / 0.6 vs 45 ms |
 | `brick_rows` (1M finds, hard object, 256 cells) | `bricks.Level.find` (every brick lookup by coord) | 6.9 vs 87 ms |
 | `BrickGen` (hard object, 256 cells: a generation + 16 sculpt dabs) | `gen.new_gen`, `BrickGen.edit` (brick objects, docs/BRICK_EDITS.md) | 18 vs 154 ms |
+| `winding_inside` (500 points, 40k triangles) | `fracture.winding_inside` (fracture seeds); same answers off the surface | 66 vs 4762 ms |
+| `voxel_fill` (40^3 cells, 40k triangles) | `tetmesh.voxelize` (solids for modal sound) | 5.8 vs 1894 ms |
+| `quad_positions` (20k vertices, 10 sweeps) | `quadmesh.solve` (retopology's position field) | 49 vs 609 ms |
 
 Measured on a 4-core cloud machine, best of 5 runs. `python native/orrunfx-core/bench/kernels.py` prints
 this table again, with a single-thread column and the machine and its load (its first run, Dec 13: `pack_splats`

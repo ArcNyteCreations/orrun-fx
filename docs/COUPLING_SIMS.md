@@ -2,7 +2,7 @@
 
 Put sand, water and a crate in one scene and they push each other: nothing needs wiring. Every solver steps on one
 clock (`coupling/scheduler.py`) and the pairs below are connected by default. A scene can name its own rules in
-`coupling`. Files saved before format 21 keep `settings.sims_together` off.
+`coupling`. Files saved before format 22 keep `settings.sims_together` off.
 
 | Pair | How | Where |
 |---|---|---|

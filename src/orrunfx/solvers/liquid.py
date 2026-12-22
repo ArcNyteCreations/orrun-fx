@@ -6,7 +6,7 @@ There is no domain box: the grid follows the water. What holds it is colliders: 
 ground plane (z = 0, when a body asks for it and there is no tank), and the coupled solvers' colliders:
 - rigid -> liquid, lagged: boxes and fracture pieces are walls the water pushes back (buoyancy, splashes, a crate
   carried along), its pressure summed per body over the handover and handed back as forces;
-- mpm -> liquid, both ways ("mixture" rule, files of format 21 and newer): sand, snow, mud and jelly share the
+- mpm -> liquid, both ways ("mixture" rule, files of format 22 and newer): sand, snow, mud and jelly share the
   water's cells (coupling/sediment.py: drag, one pressure, buoyancy, displacement);
 - anim -> liquid, field -> liquid, character -> liquid, one way: animated boxes, field parts (as bricks) and
   characters' skin push the water.

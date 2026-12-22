@@ -21,7 +21,7 @@ Modeling for it: [SIM_READY_MODELING.md](SIM_READY_MODELING.md).
 **The rigid solver** (`rigid/`, `simkit/shaders/rigid.slang`) is augmented vertex block descent (Giles, Diaz and Yuksel
 2025), written from the paper: each body solves its own 6x6 system against its contacts, bonds and joints, colour by
 colour, and the forces that hold (multipliers) carry over from step to step. Results repeat bit for bit. Files saved
-before format 21, and machines without a Vulkan device, use Newton with the glue solve after it, as described under
+before format 22, and machines without a Vulkan device, use Newton with the glue solve after it, as described under
 "Newton" below (`settings.rigid_engine`: `slang` or `newton`).
 
 ### 1. Material fracture (`destruction/fracture.py`)

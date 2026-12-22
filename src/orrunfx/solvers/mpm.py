@@ -117,7 +117,7 @@ class MpmSolver:
 
         self.device = device
         self.scene = scene
-        self.in_fluids = bool(getattr(scene.settings, "sims_together", False))  # format 21+: couples to water and air
+        self.in_fluids = bool(getattr(scene.settings, "sims_together", False))  # format 22+: couples to water and air
         self._listener = None
         self.bodies: list[MpmBody] = [b for b in scene.mpm_bodies if b.solver == self.name]
         doms = [d for d in scene.mpm_domains if d.solver == self.name]

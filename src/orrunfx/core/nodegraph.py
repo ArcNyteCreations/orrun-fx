@@ -34,6 +34,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, fields, replace
 from typing import Any
 
+from ..anim import keys as _K
 from ..coupling.sim_scene import PAIRS
 from ..scene.scene import (Breakable, FluidBlock, GasDomain, GasSource, HairObject, LiquidBody, MpmBody, MpmDomain, RigidBox, Scene,
                            Tank)
@@ -1115,10 +1116,10 @@ class Graph:
         self._channel(node_id, channel)
         n = self._mut(node_id)
         keys = n.get("anim", {}).get(channel, [])
-        if not any(k[0] == frame for k in keys):
+        if not any(_K.frame(k) == frame for k in keys):
             raise GraphError(f"{node_id}.{channel} has no keyframe at frame {frame:g}; keys are at "
-                             f"{[k[0] for k in keys] or 'no frames'}")
-        keys = [k for k in keys if k[0] != frame]
+                             f"{[_K.frame(k) for k in keys] or 'no frames'}")
+        keys = [k for k in keys if _K.frame(k) != frame]
         self._store_keys(n, channel, keys)
         return keys
 
@@ -1126,11 +1127,11 @@ class Graph:
         """Replace a channel's keyframes (the curve editor's drag)."""
         spec, _ = self._channel(node_id, channel)
         try:
-            keys = A.check_keys([list(k) for k in keys])
+            keys = A.check_keys([k if isinstance(k, dict) else _K.copy(k) for k in keys])
         except A.AnimationError as e:
             raise GraphError(f"{node_id}.{channel}: {e}") from None
-        for f, v, _i in keys:
-            self._check_value(node_id, channel, spec, v, f)
+        for k in keys:
+            self._check_value(node_id, channel, spec, _K.value(k), _K.frame(k))
         self._store_keys(self._mut(node_id), channel, keys)
         return keys
 
@@ -1280,7 +1281,7 @@ class Graph:
             return True
         if t.timed is not None and t.timed(n.get("params", {})):
             return True
-        return any(len({k[1] for k in keys}) > 1 for keys in n.get("anim", {}).values())
+        return any(len({repr(_K.value(k)) for k in keys}) > 1 for keys in n.get("anim", {}).values())
 
     def connect(self, source: str, output: str, target: str, input: str, mode: str | None = None) -> dict:
         out, inp = self.type_of(source).output(output), self.type_of(target).input(input)
@@ -1376,8 +1377,8 @@ class Graph:
                     anim[chan] = A.check_keys(keys)
                 except A.AnimationError as e:
                     raise GraphError(f"node {k!r}, channel {chan!r}: {e}") from None
-                for f, v, _i in anim[chan]:
-                    self._check_value(k, chan, spec, v, f)
+                for key in anim[chan]:
+                    self._check_value(k, chan, spec, _K.value(key), _K.frame(key))
             for chan, text in expr.items():
                 self._channel(k, chan)
                 try:
