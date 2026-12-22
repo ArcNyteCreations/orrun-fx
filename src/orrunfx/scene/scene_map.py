@@ -30,7 +30,7 @@ import numpy as np
 MAX_BRICK_POINTS = 4096  # per brick object: the finest level with at most this many bricks
 NEAR_DEFAULT = 10.0  # metres for near:<name> with no distance
 POINT_SIZE = 0.05  # m: a proxy for an object that is only a point (a character before its body exists)
-VOLUME_KINDS = ("fluid_block", "gas_domain", "mpm_domain")  # boxes things sit inside: picked only when nothing else is
+VOLUME_KINDS = ("fluid_block", "gas_domain", "mpm_domain", "weather")  # boxes things sit inside: picked only when nothing else is
 _BOX = np.array([[i & 1, (i >> 1) & 1, (i >> 2) & 1] for i in range(8)], float)  # unit-cube corners, x fastest
 
 # short words for type: (a word matches every kind it lists; a full kind name always matches itself)
@@ -42,7 +42,7 @@ TYPE_WORDS = {
     "debris": ("breakable",), "breakable": ("breakable",), "metal": ("metal_sheet",), "sheet": ("metal_sheet",),
     "collider": ("mesh_collider", "field_collider", "animated_box"), "character": ("character",),
     "body": ("character",), "hair": ("hair",), "hardware": ("hardware",), "brick": ("brick",),
-    "field": ("brick",), "model": ("brick",), "domain": VOLUME_KINDS,
+    "field": ("brick",), "model": ("brick",), "domain": VOLUME_KINDS[:3],
 }
 
 
@@ -195,6 +195,9 @@ def _static_points(obj) -> np.ndarray | None:
 def _static_corners(obj) -> np.ndarray | None:
     """Corners from what the object's own data says (its start pose), or None when it has no place of its own."""
     g = lambda k: getattr(obj, k, None)  # noqa: E731
+    if g("ground_center") is not None:  # weather: its patch of ground (the sky is kilometres wide)
+        c, half = np.asarray(g("ground_center"), float), 0.5 * float(g("ground_size") or 0.0)
+        return box(c - (half, half, 0.0), c + (half, half, 0.0))
     if g("lo") is not None and g("hi") is not None:
         return box(g("lo"), g("hi"))
     p = _static_points(obj)

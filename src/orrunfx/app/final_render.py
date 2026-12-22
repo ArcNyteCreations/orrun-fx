@@ -83,7 +83,9 @@ def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None) ->
     """What ``viewport`` shows now, as a Shot (the frame it has, its displayed field and geometry, hidden objects,
     its Look and camera). ``engine``: for the frame's baked smoke (finals read the bake's grids)."""
     snap = getattr(viewport, "snapshot", None)
-    shot = O.Shot(scene=viewport.scene, snap=snap, look=render_look(viewport),
+    from ..weather.cover import adapted
+
+    shot = O.Shot(scene=viewport.scene, snap=snap, look=adapted(render_look(viewport), snap),
                   camera=camera if camera is not None else view_camera(viewport),
                   hidden=frozenset(getattr(viewport, "hidden", ()) or ()),
                   frame=int(getattr(snap, "frame", 0) or 0), tank=bool(getattr(viewport, "show_tank", True)))
@@ -113,6 +115,13 @@ def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None) ->
             shot.gas_vdb = str(baked[shot.frame])
     if shot.gas_vdb is None:
         shot.gas_volume = getattr(snap, "gas_volume", None)  # the live sim's smoke and fire, as the viewport draws it
+    shot.cloud_volume = getattr(snap, "cloud_volume", None)
+    items = [w for w in getattr(viewport.scene, "weathers", ()) if not w.clouds]
+    if snap is not None and shot.cloud_volume is not None and items:  # ready-made clouds: this very moment's, at full detail
+        from ..weather.cover import plain
+
+        q = snap.weather
+        shot.cloud_volume = plain(items[0], q["time"] * items[0].time_scale, q["wind"], q["rain"], q["snow"], True, {})
     return shot
 
 

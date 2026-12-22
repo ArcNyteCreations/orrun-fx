@@ -145,6 +145,46 @@ def effect(e: Engine, key: str) -> None:
     e.apply_light_preset("overcast" if key in SMOKE else "moonlit", lo=ground.tolist(), hi=hi.tolist())
 
 
+YARD = {  # what a weather preset shows from a yard: (its changes, light, eye, target, field of view, frame)
+    "rain": ({"fall_rate": 25.0, "start_wet": 10.0}, "overcast", (5.6, -6.4, 1.6), (0.3, 0.6, 1.1), 38.0, 6),
+    "snowfall": ({"start_snow": 0.12}, "overcast", (5.6, -6.4, 1.6), (0.3, 0.6, 1.1), 38.0, 6),
+    "after_rain": ({"start_wet": 14.0}, "golden_hour", (5.6, -6.4, 1.3), (0.3, 0.6, 0.9), 38.0, 1),
+    "downpour": ({"start_wet": 14.0}, "overcast", (5.6, -6.4, 1.6), (0.3, 0.6, 1.1), 38.0, 6),
+    "blizzard": ({"start_snow": 0.15}, "overcast", (5.6, -6.4, 1.6), (0.3, 0.6, 1.1), 38.0, 6),
+    "storm": ({"lightning": 20.0, "seed": 455, "lo": [-43_500.0, -22_400.0, 0.0], "hi": [20_500.0, 41_600.0, 16_000.0]},
+              "under_storm", (5.0, -9.5, 1.5), (-1.96, -1.2, 3.6), 55.0, 9),
+    "storm_sky": ({"lightning": 30.0, "seed": 312}, "under_storm", (5.6, -6.4, 1.6), (0.3, 0.6, 2.4), 50.0, 3)}
+
+
+def view(e: Engine, eye, target, fov: float) -> None:
+    e.set_render_settings(camera={"eye": list(eye), "target": list(target), "fov": fov})
+
+
+def weather(e: Engine, key: str) -> None:
+    from orrunfx.app.weather_shot_gpu import yard
+
+    e.apply_light_preset("clear_noon")
+    if key not in YARD:  # clouds alone, looked up at
+        e.create_weather(key)
+        view(e, (0.0, 0.0, 2.0), (0.0, 100.0, 45.0), 55.0)
+        e.step(1)
+        return
+    change, light, eye, target, fov, frame = YARD[key]
+    e.create_weather(key, surface=yard(lambda command, **kw: getattr(e, command)(**kw)), center=[0.4, 0.0, 0.0], size=9.0)
+    for k, v in change.items():
+        e.set_param("weather", k, v)
+    e.apply_light_preset(light)
+    view(e, eye, target, fov)
+    e.step(frame)
+
+
+def cover(e: Engine, key: str) -> None:
+    e.library_place(f"cover:{key}")
+    e.apply_light_preset("under_storm" if key in ("storm", "pouches", "grey") else "clear_noon")
+    view(e, (0.0, 0.0, 2.0), (0.0, 100.0, 45.0), 55.0)
+    e.step(1)
+
+
 def terrain(e: Engine, key: str) -> None:
     import numpy as np
 
@@ -163,7 +203,7 @@ def start(e: Engine, key: str) -> None:
 
 
 MAKE = {"light": light, "smart": smart, "terrain": terrain, "start": start, "effect": effect,
-        "hdri": hdri}  # the quick ones first
+        "hdri": hdri, "cover": cover, "weather": weather}  # the quick ones first
 
 
 def picture(ref: str, out: Path) -> None:

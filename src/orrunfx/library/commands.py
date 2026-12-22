@@ -252,6 +252,20 @@ class LibraryCommands:
             self.set_coupling("rigid", "gas")  # the bodies push the smoke, as when it is added from the Add menu
         return r["name"], {"objects": [name]}
 
+    def _place_weather(self, key: str, pos, target: str, res: str) -> tuple[str, dict]:
+        """Rain, snow and wet ground lie on ``target``, else on the shown field, else on flat ground."""
+        r = SRC.lookup(f"weather:{key}")
+        name, surface = self._library_name("weather"), target or self.scene.graph.get("display") or ""
+        if surface and not target and self.field(surface) is None:
+            surface = ""
+        self.create_weather(key, name, surface=surface)
+        return r["name"], {"objects": [name]}
+
+    def _place_cover(self, key: str, pos, target: str, res: str) -> tuple[str, dict]:
+        r = SRC.lookup(f"cover:{key}")
+        self.set_sky_cover(key, self._library_name("weather"))
+        return r["name"], {"objects": [self.scene.weathers[0].name]}
+
     def _place_terrain(self, key: str, pos, target: str, res: str) -> tuple[str, dict]:
         r = SRC.lookup(f"terrain:{key}")
         made: list[str] = []
