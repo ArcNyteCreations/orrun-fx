@@ -84,7 +84,7 @@ CASES = {  # fast: the air on voxels twice as large (GasSettings.split); dx is t
     "camp_fast_sooty": dict(**CAMP, dx=0.025, split=True, soot_rate=900.0, soot_burn=150.0),
     "camp_full": dict(**CAMP, dx=0.0125),
     "torch_fast": dict(q_kw=5.0, size=(0.035, 0.035, 0.02), dx=0.008, box=(0.3, 1.2), noise_size=0.02, split=True),
-    "candle": dict(q_kw=0.07, size=(0.003, 0.003, 0.004), dx=0.0005, box=(0.03, 0.12), shape=0, vorticity=0.0,
+    "candle": dict(q_kw=0.07, size=(0.004, 0.004, 0.004), dx=0.002, split=True, box=(0.03, 0.12), shape=0, vorticity=0.0,
                    noise=0.0, smoke=0.0, temperature=900.0),
 }
 SECONDS = {"candle": 0.8, "camp_full": 2.0, "torch_fast": 2.0}

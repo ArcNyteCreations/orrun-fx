@@ -57,6 +57,37 @@ renders and the Blender export (`pyro.json`). It never changes the sim. Pyro Pre
 candle and 30 for the torch, which brings both to the campfire's 0.4, divided by the preset's scale so a flame looks
 the same at any size, and never below 1, so larger fires draw as in version 3 (`gas/presets.py` `flame_brightness`).
 
+Pyro Preset version 5 leaves this behind for the campfire, torch, candle and wreckage fire: they burn with oxygen
+(next section), and their soot's own temperature and amount set the glow, so `flame_brightness` is 1.
+
+### Burning with oxygen
+
+`GasDomain.combustion: oxygen` (the Gas Domain v4 default; "simple" is every older scene) burns fuel only where it
+meets air and stops when the air runs out (`VkOxygenCombustion`, `gas_burn_air` in `gas.slang`). Nothing about oxygen
+is left to the artist: a fire is sized by its **power**. A Gas Source's `fire_power` (kW) makes it a fuel bed that gives
+off hot gas of wood's richness just fast enough to carry that power, and the height follows (Heskestad).
+
+- **Channels.** `fuel` (one unit heats its own gas by `heat` K), `burnt` (the share of the air used up; 0 is fresh air, so
+  empty tiles need no filling), `flame` (soot, parts per million by volume), `temperature`, `density` (smoke).
+  Temperature, fuel and burnt are shares of the gas: swelling does not thin them (`gas_undilute`).
+- **Burning.** `min(fuel, what the air can burn)` at FDS's mixing rate (the fastest of molecular mixing, subgrid eddies
+  and buoyancy across a voxel), out below 13.5 % oxygen when cool. The gas swells by its real temperature rise.
+- **Soot** forms in hot fuel short of air, burns off at the edge, and turns to smoke once it stops glowing. It radiates
+  its heat away, which is what keeps sooty fires at 1300 to 1600 K and a candle near 1800 K.
+- **Light.** Soot glows by Planck's law with its own absorption (8.75 per metre and ppm), at one exposure for every fire:
+  1850 K is 27 times as bright as 1480 K. The older look has a glow of T^4, 2.4 times, which flattened every flame.
+- **Gates** (`gas/fire_gate.py`, `fire_gpu.py` on a GPU): height `0.235 Q^0.4 - 1.02 D` (Heskestad), puffing
+  `1.5 / sqrt(D)` Hz, candle 2 to 4 cm and 1600 to 2100 K.
+- It runs on the simkit engine only. Without a Vulkan device the domain falls back to simple burning, with a note.
+
+### Fine fire over coarser air
+
+`GasDomain.air: fast` (Gas Domain v4 default) solves the air and its pressure on voxels twice `voxel_size`, and smoke,
+heat, fuel, air and soot on `voxel_size` (the split of Wētā's Kora, Stomakhin et al. 2026). The pressure solve is about four
+fifths of a step, and it has an eighth of the voxels. The swirls the coarse air cannot hold are put back as a
+divergence-free noise as strong as its subgrid energy says (`GasSettings.detail`, `gas_swirl`), carried along by the hot
+gas. In code: `solver.cg` is the grid the channels live on, `solver.grid` the air's; without a split they are one object.
+
 ### Turbulence and plume gates
 
 A grid-resolved hot column never mixes into the air: without a model only numerical diffusion spreads it, and

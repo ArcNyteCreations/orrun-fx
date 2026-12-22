@@ -130,8 +130,8 @@ REAL_FIRES: dict[str, tuple[dict, dict]] = {
                                             "noise": 0.3, "noise_size": 0.05}),
     "torch": (_real(voxel_size=0.004), {"shape": "box", "size": (0.035, 0.035, 0.02), "center": (0.0, 0.0, 0.05),
                                         "fire_power": 5.0, "temperature": 900.0, "noise": 0.3, "noise_size": 0.02}),
-    "candle": (_real(voxel_size=0.0005, vorticity=0.0, air="full", soot=0.0),
-               {"size": (0.003, 0.003, 0.003), "temperature": 900.0, "fire_power": 0.07, "noise": 0.0}),
+    "candle": (_real(voxel_size=0.001, vorticity=0.0, soot=0.0),
+               {"size": (0.004, 0.004, 0.004), "temperature": 900.0, "fire_power": 0.07, "noise": 0.0}),
     "wreckage_fire": (_real(voxel_size=0.05, soot=1.0), {"fire_power": 2000.0, "temperature": 900.0, "density": 0.0}),
 }
 

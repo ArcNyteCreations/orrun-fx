@@ -179,9 +179,10 @@ def test_without_gas_export_is_refused(engine):
 
 def test_viewport_preview_shows_smoky_and_hot_voxels(engine):
     engine.create_pyro(preset="campfire", name="fire", scale=0.5, detail=0.5)
-    engine.step(frames=4)
-    # half size: twice the glow, carried to the viewport and the renderers with the gas
-    assert engine.sim.solvers["gas"].volume()["flame_brightness"] == 2.0
+    engine.step(frames=10)
+    vol = engine.sim.solvers["gas"].volume()  # soot at its own temperature, for the viewport and the renderers
+    assert vol["fire"] == "soot" and vol["flame"].max() > 0.05 and vol["temperature"].max() > 900.0
+    assert vol["flame_brightness"] == engine.scene.gas_domains[0].flame_brightness
     pts, dens, heat = engine.sim.solvers["gas"].preview(max_points=500)
     assert 0 < len(pts) <= 500 and len(pts) == len(dens) == len(heat)
     assert heat.max() > 0.1 and 0.0 <= heat.min() and heat.max() <= 1.0
@@ -196,7 +197,7 @@ def test_gas_sequence_for_blender(engine, tmp_path):
     r = engine.export_gas_sequence(folder=str(tmp_path / "gas"), end=6, every=3)
     assert r["frames"] == [3, 6]
     man = json.loads((tmp_path / "gas" / "pyro.json").read_text())
-    assert man["flame_brightness"] == engine.scene.gas_domains[0].flame_brightness == 2.0  # half size: twice the glow
+    assert man["flame_brightness"] == engine.scene.gas_domains[0].flame_brightness and man["fire"] == "soot"
     assert man["format"] == "orrunfx-pyro-1" and man["burns"] and man["ambient"] == pytest.approx(293.15)
     assert {"flame", "temperature"} <= set(read_vdb(tmp_path / "gas" / "gas_0006.vdb"))
     with pytest.raises(CommandError, match="after the current frame"):
