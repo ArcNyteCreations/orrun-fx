@@ -123,6 +123,14 @@ def transfer(a: BodyMesh, m: BodyMap, match: dict, detail: float | None = None, 
     # one row per position from here on
     ids, first, inv = np.unique(W, return_index=True, return_inverse=True)
     X, G = P[first], inv.ravel()[F]
+    tips = np.array([match["points"][ROUND[match["list"]][side][0]]["a"] for side in ROUND[match["list"]]]) * sc
+    if patches:  # cut round on the fine triangles: whole coarse ones made the patch larger, and the nipple with it
+        from scipy.spatial import KDTree
+
+        use, H = np.unique(G[new], return_inverse=True)
+        d = np.full(len(X), np.inf)
+        d[use] = S.walk(X[use], H.reshape(-1, 3), KDTree(X[use]).query(tips)[1], NIPPLE * size)
+        reg &= np.isfinite(d[G]).all(1)
     free = np.zeros(len(ids), bool)
     free[G[reg]] = True
     free[G[~reg]] = False  # the region's edge stays A's
@@ -144,7 +152,6 @@ def transfer(a: BodyMesh, m: BodyMap, match: dict, detail: float | None = None, 
     x = X[use]
     if fr.all() or not fr.any():
         raise ValueError("the region has no surroundings to blend into")
-    tips = np.array([match["points"][ROUND[match["list"]][side][0]]["a"] for side in ROUND[match["list"]]]) * sc
     near = KDTree(tips).query(x)[1] if patches else np.zeros(len(x), int)
     look = x
     if size != 1.0:  # a patch at 80 % shows what B has at 1/0.8 of the distance from the tip

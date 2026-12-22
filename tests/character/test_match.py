@@ -187,6 +187,9 @@ def test_fine_triangles_grow_gradually_into_a_coarse_body(pair):
     thin = side**2 / (2 * area) > 8  # length over height
     assert area[ring & thin].sum() < 0.005 * area[ring].sum()  # 0.031 without the graded ring, now 0.001
     assert side[ring].max() < 0.006  # 33 mm without it, now 3.3
+    # the patch is as large as on a fine body: whole coarse triangles made it, and the nipple, larger
+    fine = TR.transfer(pair[0], pair[3], m, detail=0.001, part="nipples")[1]
+    assert rep["points_in_region"] == pytest.approx(fine["points_in_region"], rel=0.25)
     assert rep["open_edges_added"] == 0
 
 
