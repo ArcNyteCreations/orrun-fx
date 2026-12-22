@@ -31,11 +31,11 @@ def puffing(d: float) -> float:
 def fire(q_kw: float, size, dx: float, box, *, shape: int = 1, temperature: float = 900.0, buoyancy: float = 1.0,
          vorticity: float = 0.2, smoke: float = 0.2, turbulence: float = 0.0, noise: float = 0.3,
          noise_size: float = 0.05, split: bool = False, detail: float = 1.0,
-         **burning) -> VkGasSolver:
+         light_gas: bool = True,         **burning) -> VkGasSolver:
     ch = burning_channels()
     s = VkGasSolver(GasSettings(lo=(-box[0], -box[0], 0.0), hi=(box[0], box[0], box[1]), dx=dx, buoyancy=buoyancy,
                                 vorticity=vorticity, scalar_advection="conservative", subgrid="deardorff",
-                                molecular=True, pad=1, split=split, detail=detail), ch)
+                                molecular=True, pad=1, split=split, detail=detail, light_gas=light_gas), ch)
     s.reactions.append(VkOxygenCombustion(soot=smoke, **burning))
     if turbulence:
         s.forces.append(VkTurbulence(strength=turbulence, size=2.0 * noise_size))

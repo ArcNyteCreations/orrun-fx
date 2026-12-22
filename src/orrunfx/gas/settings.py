@@ -87,6 +87,7 @@ class GasSettings:
     # flames for about a quarter of the memory and a fraction of the time of solving it all finely
     split: bool = False
     detail: float = 1.0  # with ``split``: swirls between the two voxel sizes, 1 = as strong as the subgrid energy says
+    light_gas: bool = False  # hot gas weighs less, so pressure pushes it harder (simkit engine): what makes fires puff
     prandtl_t: float = 0.5  # turbulent Prandtl / Schmidt number for heat, smoke and fuel
     # velocity (simkit engine): "maccormack" (one back-trace a step) or "flow_map" (Leapfrog Flow Maps, Sun et al.
     # 2025: leapfrog midpoint steps, and every ``flow_map_steps`` steps the velocity is carried from the cycle's
@@ -100,6 +101,6 @@ def burning_channels(dissipation: float = 0.0, cooling: float = 0.0) -> list[Cha
     """What burning with oxygen carries: smoke, heat, fuel, soot ("flame", ppm) and the share of the air used up. Air
     that is only lukewarm and holds no smoke sleeps: it is most of a fire's plume and nothing in it shows."""
     return [Channel("density", decay=dissipation, threshold=5e-3),
-            Channel("temperature", decay=cooling, threshold=40.0, intensive=True),
+            Channel("temperature", decay=cooling, threshold=150.0, intensive=True),
             Channel("fuel", threshold=0.02, intensive=True), Channel("flame", threshold=0.01, diffuses=False),
-            Channel("burnt", threshold=0.1, intensive=True)]
+            Channel("burnt", threshold=0.3, intensive=True)]

@@ -392,6 +392,46 @@ ENTRY void gas_advect_flux(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     A.p[4][n] = x;
 }
 
+// what a face with Courant number c lets through of a field with values behind it (b2, b1) and ahead (a1, a2)
+float limited_flux(float c, float b2, float b1, float a1, float a2)
+{
+    if (c == 0.0) return 0.0;
+    float fu = c < 0.0 ? a1 : b1, fuu = c < 0.0 ? a2 : b2, fd = c < 0.0 ? b1 : a1;
+    return c * (fu + 0.5 * (1.0 - abs(c)) * mc_slope(fu - fuu, fd - fu));
+}
+
+ENTRY void gas_advect_flux_all(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // gas_advect_flux for up to 6 fields at once, sharing the face speeds and lookups that cost most of it.
+    // p0..2 u v w, p3..8 src, p9..14 dst; s0 dt; i0 fields, i1 bit per field: never below 0
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    float dt = A.s[0];
+    float cr[6];
+    int m[15];
+    for (int axis = 0; axis < 3; axis++)
+    {
+        int3 o = int3(step_of(axis, 0), step_of(axis, 1), step_of(axis, 2));
+        cr[2 * axis] = face_speed(g, A.p[axis], axis, i, j, k) * dt * g.inv_dx;
+        cr[2 * axis + 1] = face_speed(g, A.p[axis], axis, i + o.x, j + o.y, k + o.z) * dt * g.inv_dx;
+        for (int q = 0; q < 5; q++)
+            m[5 * axis + q] = index_n(g, i + (q - 2) * o.x, j + (q - 2) * o.y, k + (q - 2) * o.z);
+    }
+    for (int ch = 0; ch < A.i[0]; ch++)
+    {
+        float* src = A.p[3 + ch];
+        float x = src[n];
+        for (int axis = 0; axis < 3; axis++)
+        {
+            float v[5];
+            for (int q = 0; q < 5; q++) { int e = m[5 * axis + q]; v[q] = e < 0 ? 0.0 : src[e]; }
+            x = x + limited_flux(cr[2 * axis], v[0], v[1], v[2], v[3]) - limited_flux(cr[2 * axis + 1], v[1], v[2], v[3], v[4]);
+        }
+        if (((A.i[1] >> ch) & 1) != 0) x = max(x, 0.0);
+        A.p[9 + ch][n] = x;
+    }
+}
+
 float neighbour_or(Grid* g, float* f, int i, int j, int k, float own)
 {
     int m = index_n(g, i, j, k);
@@ -930,6 +970,41 @@ ENTRY void gas_subtract_gradient(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThread
     if (!face_solid(g, kind, 0, i, j, k)) A.p[2][n] = A.p[2][n] - (pcen - pressure_at(g, kind, p, i - 1, j, k)) * s;
     if (!face_solid(g, kind, 1, i, j, k)) A.p[3][n] = A.p[3][n] - (pcen - pressure_at(g, kind, p, i, j - 1, k)) * s;
     if (!face_solid(g, kind, 2, i, j, k)) A.p[4][n] = A.p[4][n] - (pcen - pressure_at(g, kind, p, i, j, k - 1)) * s;
+}
+
+// Hot gas is light: a pressure slope pushes it (ambient + T) / ambient times as hard as cold air, up to 8 times in a
+// flame. That is what rolls a fire's edge into puffs. The projection keeps its constant coefficients (Dodd and Ferrante
+// 2014): it solves with the lightest gas's push, and the difference is put in here from the last steps' pressure.
+ENTRY void gas_light_push(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0 kind, p1 pressure / ambient density, p2 the same a step earlier, p3 temperature, p4..6 u v w; s0 ambient, s1 the
+    // lightest gas's push, s2 dt, s3 dt / the last step's; s4..6 gravity x lift
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    int* kind = (int*)A.p[0];
+    float amb = A.s[0];
+    float ph = kind[n] != 1 ? 0.0 : A.p[1][n] + A.s[3] * (A.p[1][n] - A.p[2][n]);
+    float r0 = amb / (amb + max(value_n(g, A.p[3], i, j, k), 0.0));
+    for (int axis = 0; axis < 3; axis++)
+    {
+        int3 o = int3(step_of(axis, 0), step_of(axis, 1), step_of(axis, 2));
+        if (face_solid(g, kind, axis, i, j, k)) continue;
+        int a = i - o.x, b = j - o.y, cc = k - o.z;
+        float r1 = amb / (amb + max(value_n(g, A.p[3], a, b, cc), 0.0));
+        float light = 2.0 / (r0 + r1);
+        float pl = pressure_at(g, kind, A.p[1], a, b, cc);
+        pl += A.s[3] * (pl - pressure_at(g, kind, A.p[2], a, b, cc));
+        A.p[4 + axis][n] += A.s[2] * (A.s[4 + axis] * (1.0 - light) - (light - A.s[1]) * (ph - pl) * g.inv_dx);
+    }
+}
+
+ENTRY void gas_keep_pressure(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0 the solve's pressure, p1 pressure / ambient density, p2 the same a step earlier; s0 1 / (dt x lightest push)
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    A.p[2][n] = A.p[1][n];
+    A.p[1][n] = A.p[0][n] * A.s[0];
 }
 
 ENTRY void gas_centre_component(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)

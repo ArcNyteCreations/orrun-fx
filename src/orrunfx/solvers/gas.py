@@ -124,7 +124,7 @@ class GasDomainSolver:
         if self.split:
             st = replace(st, dx=2.0 * dom.voxel_size, split=True)
         if self.oxygen:
-            st = replace(st, molecular=True)
+            st = replace(st, molecular=True, light_gas=True)
             channels = burning_channels(dom.dissipation, dom.cooling)
         elif self.burns:
             channels += [Channel("fuel"), Channel("flame", decay=flame_decay(dom.flame_lifetime))]

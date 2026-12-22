@@ -26,7 +26,7 @@ from .tiles import TILE, TILE_VOXELS, HostTiles, dropped_slots, grow_tiles, leve
 
 ENTRIES = ("gas_put_ints", "gas_probe_index", "gas_zero_slots", "gas_copy", "gas_fill", "gas_scale", "gas_advect", "gas_maccormack", "gas_advect_flux",
            "gas_diffuse", "gas_buoyancy", "gas_add_velocity", "gas_curl", "gas_confine", "gas_mask", "gas_combust", "gas_burn_air", "gas_undilute", "gas_molecular",
-           "gas_prolong", "gas_restrict", "gas_swirl", "gas_swell",
+           "gas_advect_flux_all", "gas_light_push", "gas_keep_pressure", "gas_prolong", "gas_restrict", "gas_swirl", "gas_swell",
            "gas_turbulence", "gas_emit_scalar", "gas_emit_velocity", "gas_centre_velocity", "gas_sgs_viscosity",
            "gas_diffuse_var", "gas_inflow_turbulence", "gas_kinds", "gas_enforce_solid",
            "gas_divergence", "gas_subtract_gradient", "gas_centre_component", "gas_tile_reduce", "gas_reduce",
@@ -590,6 +590,8 @@ class VkGasSolver:
                              closed=settings.closed, wind=settings.wind)
             for name in ("u", "v", "w", "nu_t", "expansion", "tmp_c"):
                 self.cg.add_field(name)
+            if settings.subgrid != "none" or settings.molecular:
+                g.add_field("nu_sgs")
         self._carried = np.zeros(3)  # how far the fine swirls have been carried by the gas [m]
         self._turned = 0.0  # and how many times they have turned over
         self.channels: dict[str, Channel] = {}
@@ -615,6 +617,13 @@ class VkGasSolver:
                 for c in FM_PARTS:
                     g.add_field(f"fm{st}_{c}")
         g.add_field("kind", np.int32)
+        if settings.light_gas:
+            if self.flow_map:
+                raise ValueError("light_gas needs maccormack velocity")
+            for name in ("p_now", "p_last"):
+                g.add_field(name)
+        self._dt_last = 0.0
+        self._push = 1.0  # how much harder than ambient air the lightest gas is pushed (light_gas)
         for c in channels or [Channel("density"), Channel("temperature", threshold=0.5)]:
             self.add_channel(c)
         self.pressure = VkPressure(g, settings.pressure_tolerance, settings.pressure_iterations,
@@ -815,10 +824,20 @@ class VkGasSolver:
             self._coarse_copies(pl)
         self._forces(pl, dt)
         self._walls(pl)
+        if self.s.light_gas and "temperature" in self.channels:
+            pl.run()
+            amb = max(self.s.ambient, 1.0)
+            self._push = 1.0 + max(float(self._tile_values(0, [g["temperature"]]).max()), 0.0) / amb
+            back = dt / self._dt_last if self._dt_last > 0.0 else 0.0
+            pl.add("gas_light_push", n, g.addr, p=(g["kind"], g["p_now"], g["p_last"], g["temperature"], g["u"], g["v"], g["w"]),
+                   s=(amb, self._push, dt, back, *(self.s.buoyancy * float(x) for x in self.s.gravity)))
         pl.add("gas_divergence", n, g.addr, p=(g["kind"], g["u"], g["v"], g["w"], g["expansion"], g["rhs"]),
                i=(int(self.uses_expansion),))
         pl.run()
         info = self.pressure.solve(g["kind"], g["rhs"], g["pressure"], self._sealed())
+        if self.s.light_gas:
+            pl.add("gas_keep_pressure", n, g.addr, p=(g["pressure"], g["p_now"], g["p_last"]), s=(1.0 / (dt * self._push),))
+            self._dt_last = dt
         pl.add("gas_subtract_gradient", n, g.addr, p=(g["kind"], g["pressure"], g["u"], g["v"], g["w"]))
         pl.add("gas_enforce_solid", n, g.addr, p=(g["kind"], g["su"], g["sv"], g["sw"], g["u"], g["v"], g["w"]))
         for c in self.channels.values():
@@ -839,8 +858,8 @@ class VkGasSolver:
         g, f, s = self.grid, self.cg, self.s
         for axis, name in enumerate(("u", "v", "w")):
             pl.add("gas_prolong", f.threads, f.addr, p=(g[name], f[name]), s=(1.0,), i=(axis,), g2=g.addr)
-        if "nu_t" in g.fields:
-            pl.add("gas_prolong", f.threads, f.addr, p=(g["nu_t"], f["nu_t"]), s=(FINE_NU,), i=(3,), g2=g.addr)
+        if "nu_sgs" in g.fields:
+            pl.add("gas_prolong", f.threads, f.addr, p=(g["nu_sgs"], f["nu_t"]), s=(FINE_NU,), i=(3,), g2=g.addr)
         if s.detail > 0.0 and s.subgrid != "none":
             # u' = sqrt(2/3 (1 - 2^(-2/3)) k), sqrt(k) = nu / (C_v dx) on the coarse grid; a swirl is 2 coarse voxels
             size = 2.0 * g.dx
@@ -1076,11 +1095,19 @@ class VkGasSolver:
         g = self.cg
         h = dt / sub
         u, v, w = g["u"], g["v"], g["w"]
-        for c in self.channels.values():
+        names = list(self.channels)
+        for at in range(0, len(names), 6):
+            some = names[at:at + 6]
+            for q in range(len(some)):
+                g.add_field(f"flux_{q}")
+            below = sum(int(self.channels[c].nonneg) << q for q, c in enumerate(some))
             for _ in range(sub):
-                pl.add("gas_advect_flux", g.threads, g.addr, p=(u, v, w, g[c.name], g["tmp_c"]), s=(h,),
-                       i=(int(c.nonneg),))
-                self._swap(c.name, "tmp_c", g)
+                src = [g[c] for c in some]
+                dst = [g[f"flux_{q}"] for q in range(len(some))]
+                pad = [src[0]] * (6 - len(some))
+                pl.add("gas_advect_flux_all", g.threads, g.addr, p=(u, v, w, *src, *pad, *dst), s=(h,), i=(len(some), below))
+                for q, c in enumerate(some):
+                    self._swap(c, f"flux_{q}", g)
         self.last_flux_substeps = sub
 
     def _forces(self, pl: Plan, dt: float, scalar_dt: float | None = None) -> None:
@@ -1093,7 +1120,7 @@ class VkGasSolver:
             if "density" not in self.channels:
                 pl.add("gas_fill", n, g.addr, p=(dens,), s=(0.0,))
             pl.add("gas_buoyancy", n, g.addr, p=(temp, dens, g["u"], g["v"], g["w"]),
-                   s=(*s.gravity, max(s.ambient, 1.0), s.buoyancy, s.smoke_weight, dt))
+                   s=(*s.gravity, max(s.ambient, 1.0), 0.0 if s.light_gas else s.buoyancy, s.smoke_weight, dt))
         if s.vorticity > 0.0:
             names = [c for c in ("density", "temperature", "flame") if c in self.channels]
             if not names:
@@ -1131,6 +1158,8 @@ class VkGasSolver:
         pl.add("gas_centre_velocity", n, g.addr, p=(g["u"], g["v"], g["w"], g["cx"], g["cy"], g["cz"]))
         if s.subgrid != "none":
             pl.add("gas_sgs_viscosity", n, g.addr, p=(g["cx"], g["cy"], g["cz"], g["nu_t"]), s=(s.subgrid_cv, nu_max))
+        if self.cg is not g:  # the fine grid's share comes from the eddies alone
+            pl.add("gas_copy", n, g.addr, p=(g["nu_t"], g["nu_sgs"]))
         if s.molecular and "temperature" in self.channels:
             pl.add("gas_molecular", n, g.addr, p=(g["nu_t"], g["temperature"]), s=(s.ambient, nu_max, 1.0))
         k = dt / (g.dx * g.dx)
@@ -1154,7 +1183,7 @@ class VkGasSolver:
         g, f, s = self.grid, self.cg, self.s
         nu_max = 0.95 * f.dx * f.dx / (6.0 * dt * max(1.0, inv_pr))
         sub = min(DIFFUSE_STEPS, max(1, math.ceil(HOT_NU / nu_max))) if s.molecular else 1
-        pl.add("gas_prolong", f.threads, f.addr, p=(g["nu_t"], f["nu_t"]), s=(FINE_NU,), i=(3,), g2=g.addr)
+        pl.add("gas_prolong", f.threads, f.addr, p=(g["nu_sgs"], f["nu_t"]), s=(FINE_NU,), i=(3,), g2=g.addr)
         if s.molecular and "temperature" in self.channels:
             pl.add("gas_molecular", f.threads, f.addr, p=(f["nu_t"], f["temperature"]), s=(s.ambient, nu_max * sub, 1.0))
         for c in self.channels.values():

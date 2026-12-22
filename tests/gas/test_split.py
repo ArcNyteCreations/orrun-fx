@@ -67,7 +67,7 @@ def test_swirls_add_no_divergence_and_the_energy_they_should():
         s.cg.set_tiles(s.cg.tiles_in_box((-0.8, -0.8, 0.0), (0.79, 0.79, 1.59)))
         s.grid.set_tiles(s.grid.tiles_in_box((-0.8, -0.8, 0.0), (0.79, 0.79, 1.59)))
         k = 0.5
-        s.grid.set_field("nu_t", np.full(s.grid.capacity * 512, s.s.subgrid_cv * s.grid.dx * np.sqrt(k), np.float32))
+        s.grid.set_field("nu_sgs", np.full(s.grid.capacity * 512, s.s.subgrid_cv * s.grid.dx * np.sqrt(k), np.float32))
         pl = s.r.plan()
         s._fine_air(pl, 0.01)
         pl.run()

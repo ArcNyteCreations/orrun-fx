@@ -18,14 +18,19 @@ from orrunfx.gas import vk
 def shot(name: str, m: dict, dx: float) -> None:
     from PIL import Image
 
-    rows = []
-    for fr in sorted(m["frames"]):
-        d = m["frames"][fr]
-        c = d["flame"].shape[0] // 2
-        pans = [np.clip(d["light"] / max(m["light"], 1e-9), 0, 1) ** 0.45, d["temperature"][c] / 2200, d["fuel"][c] / 4, d["burnt"][c],
-                d["flame"][c] / 4, d["density"][c] / 2]
-        im = np.concatenate([np.pad(np.clip(p, 0, 1).T[::-1], 2, constant_values=0.5) for p in pans], 1)
-        rows.append(im)
+    def show(p):
+        return np.pad(np.clip(p, 0, 1).T[::-1], 2, constant_values=0.5)
+
+    def row(pans):
+        h = max(p.shape[0] for p in pans)
+        return np.concatenate([np.pad(p, ((h - p.shape[0], 0), (0, 0))) for p in pans], 1)
+
+    fr = sorted(m["frames"])
+    d = m["frames"][fr[-1]]
+    c = d["flame"].shape[0] // 2
+    rows = [row([show((m["frames"][f]["light"] / max(m["light"], 1e-9)) ** 0.45) for f in fr]),
+            row([show(p) for p in (d["temperature"][c] / 2200, d["fuel"][c] / 4, d["burnt"][c], d["flame"][c] / 4,
+                                   d["density"][c] / 2)])]
     w = max(r.shape[1] for r in rows)
     im = np.concatenate([np.pad(r, ((0, 0), (0, w - r.shape[1]))) for r in rows], 0)
     pic = Image.fromarray((im * 255).astype(np.uint8))
@@ -80,14 +85,12 @@ def profile(s, steps: int = 6) -> dict:
 CAMP = dict(q_kw=60.0, size=(0.15, 0.15, 0.04), box=(0.6, 2.0))
 CASES = {  # fast: the air on voxels twice as large (GasSettings.split); dx is the air's
     "camp_fast": dict(**CAMP, dx=0.025, split=True),
-    "camp_fast_plain": dict(**CAMP, dx=0.025, split=True, detail=0.0),
-    "camp_fast_sooty": dict(**CAMP, dx=0.025, split=True, soot_rate=900.0, soot_burn=150.0),
-    "camp_full": dict(**CAMP, dx=0.0125),
+    "camp_patchy": dict(**CAMP, dx=0.025, split=True, noise=1.0, noise_size=0.1),
     "torch_fast": dict(q_kw=5.0, size=(0.035, 0.035, 0.02), dx=0.008, box=(0.3, 1.2), noise_size=0.02, split=True),
     "candle": dict(q_kw=0.07, size=(0.004, 0.004, 0.004), dx=0.002, split=True, box=(0.03, 0.12), shape=0, vorticity=0.0,
                    noise=0.0, smoke=0.0, temperature=900.0),
 }
-SECONDS = {"candle": 0.8, "camp_full": 2.0, "torch_fast": 2.0}
+SECONDS = {"candle": 0.6, "torch_fast": 1.2}
 
 
 def old_campfire() -> None:
@@ -126,7 +129,7 @@ def main() -> int:
         t = time.perf_counter()
         s = fg.fire(**c)
         secs = SECONDS.get(name, 2.5)
-        m = fg.measure(s, secs, 0.5 * secs, keep=[int(48 * secs * f) - 1 for f in (0.4, 0.75, 1.0)])
+        m = fg.measure(s, secs, 0.5 * secs, keep=[int(48 * secs * f) - 1 for f in (0.3, 0.5, 0.65, 0.8, 0.9, 1.0)])
         d = 2.0 * c["size"][0] * (1.128 if c.get("shape", 1) else 1.0)
         report(name, s, time.perf_counter() - t,
                f"height {m['height']:.3f} m (Heskestad {fg.heskestad(c['q_kw'], d):.3f}), {m['hz']:.2f} Hz "
