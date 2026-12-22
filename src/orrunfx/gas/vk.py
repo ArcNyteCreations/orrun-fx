@@ -306,7 +306,13 @@ class Level:
 
 
 class VkPressure:
-    """MGPCG on a VkGrid (``gas.pressure.PressureSolver`` on the GPU)."""
+    """MGPCG on a VkGrid (``gas.pressure.PressureSolver`` on the GPU).
+
+    ``operator``: the kernels that apply the matrix and take its residual, and the buffers they read past the usual
+    ones (from p4 on). A solver whose matrix differs from the plain 7-point one on the diagonal (weather's air of
+    falling density, weather/vk.py) names its own; the multigrid preconditioner stays the plain one."""
+
+    operator: tuple = ("pg_apply", "pg_residual", ())
 
     def __init__(self, grid: VkGrid, tolerance: float = 1.0e-4, max_iterations: int = 200, smooth: int = 2,
                  coarse_iterations: int = 40, omega: float = 2.0 / 3.0, multigrid: bool = True):
@@ -322,6 +328,7 @@ class VkPressure:
         self.last_iterations = 0
         self.last_residual = 0.0
         self.pinned = 0
+        self.pockets = True  # look for sealed pockets every solve; False where the domain cannot have one
         for name in ("pcg_r", "pcg_z", "pcg_p", "pcg_ap", "mg_t", "mg_r"):
             grid.add_field(name)
         self._tiles = SimpleNamespace(buf=None, n=0)
@@ -443,7 +450,7 @@ class VkPressure:
         g = self.grid
         if g.threads == 0:
             return {"iterations": 0, "residual": 0.0}
-        kn = g.field_numpy("kind") if kind is g["kind"] else None
+        kn = g.field_numpy("kind") if self.pockets and kind is g["kind"] else None
         self.pinned = 0
         if kn is not None:
             pins = sealed_pockets(g, kn)
@@ -455,7 +462,8 @@ class VkPressure:
         self._build_levels(pl, kind)
         r, z, q, ap = g["pcg_r"], g["pcg_z"], g["pcg_p"], g["pcg_ap"]
         n = g.threads
-        pl.add("pg_residual", n, g.addr, p=(kind, p, rhs, r))
+        k_apply, k_residual, extra = self.operator
+        pl.add(k_residual, n, g.addr, p=(kind, p, rhs, r, *extra))
         self._reduce(pl, 4, rhs, rhs, BNORM, False)
         self._reduce(pl, 4, r, r, RES, False)
         pl.add("pg_scalar", 1, s=(self.tolerance,), i=(2, BNORM, RES, TARGET), guard=True)  # writes the flag
@@ -468,7 +476,7 @@ class VkPressure:
             if fl[0] != 0:
                 break
             for _ in range(CG_BLOCK):
-                pl.add("pg_apply", n, g.addr, p=(kind, q, ap), guard=True)
+                pl.add(k_apply, n, g.addr, p=(kind, q, ap, ap, *extra), guard=True)
                 self._reduce(pl, 3, q, ap, PAP, True)
                 pl.add("pg_scalar", 1, i=(0, RZ, PAP, ALPHA), guard=True)
                 pl.add("pg_axpy", n, g.addr, p=(q, p), s=(1.0,), i=(ALPHA,), guard=True)

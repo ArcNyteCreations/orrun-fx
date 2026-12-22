@@ -60,6 +60,7 @@ jobs:
       winshards: ${{ steps.parts.outputs.winlist }}
       nwinshards: ${{ steps.parts.outputs.winn }}
       durkey: ${{ steps.durations.outputs.cache-matched-key }}
+      windurkey: ${{ steps.windurations.outputs.cache-matched-key }}  # Windows' own times; empty: use Linux's
       quarantine: ${{ steps.quarantine.outputs.ids }}
       # PRs: only the test files the change can affect ("all" on main/nightly or when unsure; "none" = nothing)
       tests: ${{ steps.impact.outputs.tests || 'all' }}
@@ -140,7 +141,7 @@ jobs:
           want() { if [ -z "$files" ] || echo "$files" | grep -qE "$1|$shared"; then echo "$2=true"; else echo "$2=false"; fi >> "$GITHUB_OUTPUT"; }
           want '^(src/orrunfx|tests)/(audio|core|scene|agent|solvers|mcp|cloth|fields|rigid)/|^src/orrunfx/simkit/(shaders/rigid|shaders/bvh|prims|vkreplay|readback)' audio
           want '^(src/orrunfx|tests)/(cloth|solvers|core|scene|coupling|agent|fields)/|^src/orrunfx/hair/(hull|cloth_contact|gate)\.py$|zozo|^packages/splatchar/src/splatchar/rig/' zozo
-          want '^(src/orrunfx|tests)/(render|scene|look|hair|gas|core|coupling)/|blender' blender
+          want '^(src/orrunfx|tests)/(render|scene|look|hair|gas|weather|core|coupling)/|blender' blender
           want '^native/|^\.github/workflows/tests\.yml$' native
           want '^native/|^(src/orrunfx|tests)/(core|sculpt|unified)/|^tests/test_scene\.py$|^src/orrunfx/fields/|^src/orrunfx/app/(sculpt_|main_window\.py|geo_jobs\.py|field_store\.py)|^src/orrunfx/app/draw_modes\.py$|^tests/app/(test_sculpt_mode|sculpt_bench|test_modeling_modes|modeling_bench)\.py$' nativecore
           grep -E '^(audio|zozo|blender|native|nativecore)=' "$GITHUB_OUTPUT" || true
@@ -160,8 +161,18 @@ jobs:
         with:
           path: test-durations.json
           key: test-durations-none
-          # v2: a cancelled run saved an empty map under the old name (2026-12-21). None yet: tests/test-times-seed.json
-          restore-keys: test-durations-v2-
+          # v3: older maps hold a cancelled run's nothing (2026-12-21) or a broken run's zeros (2026-12-22).
+          # None yet: tests/test-times-seed.json
+          restore-keys: test-durations-v3-
+          enableCrossOsArchive: true
+      - name: Test times from main, Windows
+        # written by the `windows-times` job below; the Windows parts are balanced by these
+        id: windurations
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: test-durations-win.json
+          key: test-durations-win-none
+          restore-keys: test-durations-win-v1-
           enableCrossOsArchive: true
       - id: tier
         # The PR tier (src/orrunfx/cloud/pr_tier.py, docs/TESTING.md "What runs where"): tests over 8 s on main,
@@ -341,7 +352,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: test-durations.json
-          key: test-durations-v2-${{ github.sha }}-${{ github.run_id }}
+          key: test-durations-v3-${{ github.sha }}-${{ github.run_id }}
           enableCrossOsArchive: true  # the Windows shards read it too
       - name: Save test impact map
         if: always() && github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' && matrix.python == '3.13' && hashFiles('impact-map.json') != ''
@@ -382,7 +393,8 @@ jobs:
       # documented: until 2026-12-20 every event skipped them, so the 21 quarantined tests ran nowhere)
       ORRUNFX_QUARANTINE: ${{ contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) && needs.where.outputs.quarantine || '' }}
       ORRUNFX_SHARD: ${{ needs.where.outputs.nwinshards != '1' && format('{0}/{1}', matrix.shard, needs.where.outputs.nwinshards) || '' }}
-      ORRUNFX_DURATIONS_MAP: test-durations.json
+      # Windows' own times once main has measured them (some tests take three times as long as on Linux)
+      ORRUNFX_DURATIONS_MAP: ${{ needs.where.outputs.windurkey != '' && 'test-durations-win.json' || 'test-durations.json' }}
       ORRUNFX_STRICT_TIMING: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1' || '' }}
       PYTEST_CI: --reruns 1 --timeout=600 --timeout-method=thread
       SELECTED: ${{ needs.where.outputs.tests != 'all' && needs.where.outputs.tests != 'none' && needs.where.outputs.tests || '' }}
@@ -401,6 +413,13 @@ jobs:
         with:
           path: test-durations.json
           key: ${{ needs.where.outputs.durkey }}
+          enableCrossOsArchive: true
+      - name: Windows test times map (the exact one the plan job read)
+        if: needs.where.outputs.code == 'true' && needs.where.outputs.windurkey != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: test-durations-win.json
+          key: ${{ needs.where.outputs.windurkey }}
           enableCrossOsArchive: true
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         if: needs.where.outputs.code == 'true' && (runner.environment == 'github-hosted')
@@ -444,6 +463,7 @@ jobs:
         if: env.RUN_TESTS == 'true'
         env:
           WARP_CACHE_PATH: ${{ runner.temp }}/warp-cache
+          ORRUNFX_DURATIONS_OUT: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' && matrix.python == '3.13' && format('{0}/durations', runner.temp) || '' }}
           # CPU check: on the PC hide the RTX 4090, so xdist workers don't each open a CUDA context
           # beside the GPU runner's job, and the PC runs the same CPU paths as GitHub's Windows machines.
           CUDA_VISIBLE_DEVICES: ${{ runner.environment == 'self-hosted' && '-1' || '' }}
@@ -454,9 +474,18 @@ jobs:
         if: env.RUN_TESTS == 'true' && !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name)  # PRs, queue: limits only warn
         env:
           WARP_CACHE_PATH: ${{ runner.temp }}/warp-cache
+          ORRUNFX_DURATIONS_OUT: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' && matrix.python == '3.13' && format('{0}/durations', runner.temp) || '' }}
           CUDA_VISIBLE_DEVICES: ${{ runner.environment == 'self-hosted' && '-1' || '' }}
           QUICK: ${{ github.event_name == 'pull_request' && 'not slow and ' || '' }}
         run: python -m pytest -q $PYTEST_CI -m "${QUICK}serial" $SELECTED || { rc=$?; [ $rc = 5 ] || exit $rc; }
+      - name: Keep this part's test times
+        if: always() && github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' && matrix.python == '3.13'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: test-times-windows-${{ matrix.shard }}
+          path: ${{ runner.temp }}/durations/
+          if-no-files-found: ignore
+          retention-days: 1
       - name: Golden image differences
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
@@ -464,6 +493,46 @@ jobs:
           name: golden-diffs-windows-${{ matrix.python }}-${{ matrix.shard }}
           if-no-files-found: ignore
           path: tests/golden/_out/
+
+  windows-times:
+    # main and nightly: the Windows parts' test times in one map, which balances the Windows parts of PRs and the queue
+    needs: [where, test-windows]
+    if: always() && github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' && needs.where.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - name: The maps before (Windows' own, or Linux's the first time)
+        if: needs.where.outputs.durkey != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: test-durations.json
+          key: ${{ needs.where.outputs.durkey }}
+          enableCrossOsArchive: true
+      - if: needs.where.outputs.windurkey != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: test-durations-win.json
+          key: ${{ needs.where.outputs.windurkey }}
+          enableCrossOsArchive: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: test-times-windows-*
+          path: ${{ runner.temp }}/parts
+      - name: One map
+        run: |
+          mkdir -p "$RUNNER_TEMP/durations"
+          n=0  # two parts can hold a file of the same name
+          while IFS= read -r f; do n=$((n+1)); cp "$f" "$RUNNER_TEMP/durations/$n.json"; done < <(find "$RUNNER_TEMP/parts" -name '*.json')
+          [ "$n" -gt 0 ] || { echo "::warning::No Windows test times in this run"; rm -f test-durations-win.json; exit 0; }
+          base=test-durations-win.json; [ -f "$base" ] || base=test-durations.json
+          PYTHONPATH=src python3 -m orrunfx.cloud.pr_tier build --inputs "$RUNNER_TEMP/durations" --base "$base" --out test-durations-win.json
+      - if: hashFiles('test-durations-win.json') != ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: test-durations-win.json
+          key: test-durations-win-v1-${{ github.sha }}-${{ github.run_id }}
+          enableCrossOsArchive: true  # the Windows parts read it
 
   # The required checks keep their names: one result over every part of the split (branch protection and the
   # merge queue require "ubuntu-latest / Python 3.13" and "windows-latest / Python 3.13").
@@ -719,7 +788,7 @@ jobs:
     # every finished tests run also wakes it (watchdog, retries, flaky quarantine, the ci-broken issue).
     # A dispatch, not workflow_run (tests/cloud/test_runner_security.py). Fork PRs get a read-only token.
     name: wake the CI doctor
-    needs: [where, test, test-windows, linux-result, windows-result, zozo, blender, audio, native-core, rust]
+    needs: [where, test, test-windows, windows-times, linux-result, windows-result, zozo, blender, audio, native-core, rust]
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 5

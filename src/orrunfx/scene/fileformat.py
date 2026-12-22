@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 24
+FORMAT_VERSION = 25
 
 
 class FormatError(ValueError):
@@ -266,6 +266,13 @@ def _v23_to_v24(d: dict) -> dict:
     return d
 
 
+def _v24_to_v25(d: dict) -> dict:
+    """Format 25: ``weathers``, the shot's clouds, rain, snow and wet ground (docs/WEATHER.md). Older files have none."""
+    if "weathers" in d or "compose" not in d:
+        d.setdefault("weathers", [])
+    return d
+
+
 MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     0: ("node type versions", _v0_to_v1),
     1: ("sleeping parts off for older shots", _v1_to_v2),
@@ -291,6 +298,7 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     21: ("matched points between bodies (none in older files)", _v21_to_v22),
     22: ("where placed library assets came from (none in older files)", _v22_to_v23),
     23: ("sand, water and smoke pass through each other, rigid bodies stay on Newton in older files", _v23_to_v24),
+    24: ("weather: clouds, rain, snow, wet ground (none in older files)", _v24_to_v25),
 }
 
 

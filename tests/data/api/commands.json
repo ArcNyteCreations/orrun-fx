@@ -1,5 +1,5 @@
 {
- "api": "1.8",
+ "api": "1.9",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -1190,6 +1190,13 @@
    "nodes": "optional",
    "pos": "optional"
   },
+  "create_weather": {
+   "center": "optional",
+   "name": "optional",
+   "preset": "required",
+   "size": "optional",
+   "surface": "optional"
+  },
   "create_wired_node": {
    "input": "optional",
    "name": "optional",
@@ -1361,6 +1368,9 @@
   },
   "export_cache": {
    "hero": "optional",
+   "path": "required"
+  },
+  "export_clouds_vdb": {
    "path": "required"
   },
   "export_gas_sequence": {
@@ -1982,8 +1992,10 @@
   "list_materials": {},
   "list_presets": {},
   "list_pyro_presets": {},
+  "list_sky_covers": {},
   "list_sound_materials": {},
   "list_stitch_styles": {},
+  "list_weather_presets": {},
   "load_scene": {
    "path": "required"
   },
@@ -2922,6 +2934,10 @@
   "set_size": {
    "garment": "required",
    "name": "required"
+  },
+  "set_sky_cover": {
+   "cover": "required",
+   "name": "optional"
   },
   "set_sticky_note": {
    "colour": "optional",
