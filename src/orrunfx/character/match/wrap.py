@@ -29,6 +29,7 @@ TURN = 0.05  # m: how far a full unit of normal difference counts when looking f
 CREASE = 0.05  # m: the same for curvature (per unit of curvature times CREASE_SIZE)
 CREASE_SIZE = 0.015  # m, folds and rounds of about this size are what the fit lines up
 SLIDE = 1.0  # share of the pull that acts along the skin, towards the matching fold or round
+MIN_SPOTS = 3  # held-back spots of the fold a breast needs to count as checked
 FOLD_FROM = ("left_nipple", "right_nipple", "navel", "neck_notch")
 NONE: tuple = ([], np.zeros((0, 3)), np.zeros((0, 3)))
 FACING = 0.3  # least cosine between the two surfaces' normals for a pull
@@ -257,13 +258,14 @@ def lay_match(a: BodyMesh, b: BodyMesh, match: dict) -> BodyMap:
 def check(m: BodyMap, limit_mm: float = LIMIT_MM) -> dict:
     """How far each held-back spot of the fold lands from the same spot found on B, in millimetres at A's size.
     ``warp_mm`` is the same for the smooth warp alone, before the fit to the surface. Without a clear fold on both
-    bodies nothing was checked, and that does not pass."""
+    bodies nothing was checked, and that does not pass; nor does a breast with fewer than MIN_SPOTS (``unchecked``)."""
     names, pa, pb = m.held
+    unseen = [w for w in ("left", "right") if sum(n.startswith(w) for n in names) < MIN_SPOTS]
     if not len(names):
-        return {"points": [], "worst_mm": None, "limit_mm": limit_mm, "passed": False}
+        return {"points": [], "worst_mm": None, "limit_mm": limit_mm, "passed": False, "unchecked": unseen}
     err = 1e3 * np.linalg.norm(m(pa) - pb, axis=1) / m.scale
     plain = 1e3 * np.linalg.norm(m.b.closest(m.warp(pa))[0] - pb, axis=1) / m.scale
     rows = [{"name": n, "off_mm": round(float(e), 2), "warp_mm": round(float(w), 2), "passed": bool(e <= limit_mm)}
             for n, e, w in zip(names, err, plain, strict=True)]
     return {"points": rows, "worst_mm": round(float(err.max()), 2), "limit_mm": limit_mm,
-            "passed": bool((err <= limit_mm).all())}
+            "passed": bool((err <= limit_mm).all()) and not unseen, "unchecked": unseen}

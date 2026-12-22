@@ -117,6 +117,14 @@ def test_check_move_save_and_load(app, win, tmp_path):
     mw.move_shape(str(out))
     until(app, lambda: not win.pending)
     assert out.is_file() and "Wrote" in mw.said.text()
+    assert not mw.nipple_size.isEnabled()  # the whole breast keeps its size
+    mw.part.setCurrentIndex(mw.part.findData("nipples"))
+    assert mw.nipple_size.isEnabled()
+    mw.nipple_size.setValue(80)
+    small = tmp_path / "nipples.obj"
+    mw.move_shape(str(small))
+    until(app, lambda: not win.pending)
+    assert small.is_file() and small.stat().st_size != out.stat().st_size
     mw.move_shape(str(out))  # never over an existing file
     until(app, lambda: not win.pending)
     assert "already exists" in mw.said.text()

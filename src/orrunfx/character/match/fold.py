@@ -15,7 +15,9 @@ import numpy as np
 GUIDES = (-60, -45, -30, -15, 0, 15, 30, 45, 60)  # degrees from straight down, + is outwards; these guide the fit
 HELD = (-52, -37, -22, -7, 7, 22, 37, 52)  # these only check it
 CLEAR = 20.0  # degrees the skin must turn within 2 cm for the fold to count as found
-STEP, WINDOW, START, REACH = 0.001, 10, 0.02, 0.24  # m; the window and the start keep the tip itself out
+STEP, WINDOW, START, REACH = 0.001, 10, 0.035, 0.24  # m; the start keeps the tip and its foot out
+STRAY = 0.0006  # m the fold may come nearer or go further per degree round the nipple, before it counts against it
+PRICE = 2000.0  # degrees of turn that a metre beyond that costs
 ROOM = 0.32  # m round the nipple that a walk can need
 
 
@@ -39,19 +41,43 @@ def find(V: np.ndarray, F: np.ndarray, nipple: np.ndarray, outwards: np.ndarray,
          angles=GUIDES) -> list[Fold]:
     """The fold at each angle where it is clear. ``V`` welded, in metres. ``outwards`` is the side away from the middle."""
     F = F[(np.abs(V[F] - nipple) < ROOM).all((1, 2))]
-    out = []
-    for a in angles:
+    peaks: list[list[tuple[float, float, np.ndarray]]] = []  # per angle: (turn, way along the skin, place)
+    for a in sorted(angles):
+        peaks.append([])
         t = np.radians(a)
         way = np.sin(t) * outwards - np.cos(t) * up
         P = _walk(V, F, nipple, way, np.cross(way, ahead))
         if len(P) <= 2 * WINDOW + int(START / STEP):
             continue
         turn = _turn(P @ way, P @ ahead)
-        first = int(START / STEP)
-        i = first + int(np.argmax(turn[first:]))
-        if turn[i] >= CLEAR:
-            out.append(Fold(a, P[_middle(turn, i)], float(turn[i])))
-    return out
+        for i in range(int(START / STEP), len(turn)):
+            if turn[i] >= CLEAR and turn[i] == turn[max(i - WINDOW // 2, 0):i + WINDOW // 2 + 1].max() and turn[i] > turn[i - 1]:
+                k = _middle(turn, i)
+                peaks[-1].append((float(turn[i]), k * STEP, P[k]))
+    return _line(sorted(angles), peaks)
+
+
+def _line(angles: list[int], peaks: list) -> list[Fold]:
+    """One fold, not the sharpest spot at each angle: of all the turns found, the run that is sharp and keeps an even
+    distance from the nipple. A navel, a rib or the belly's fold is as sharp, but does not lie in line."""
+    spots = [(a, *p) for a, ps in zip(angles, peaks, strict=True) for p in ps]
+    best, back = [], []
+    for j, (a, turn, far, _) in enumerate(spots):
+        got, frm = 0.0, -1
+        for i in range(j):
+            b, _, near, _ = spots[i]
+            if b < a:
+                v = best[i] - PRICE * max(0.0, abs(far - near) - STRAY * (a - b))
+                if v > got:
+                    got, frm = v, i
+        best.append(turn + got)
+        back.append(frm)
+    out, j = [], int(np.argmax(best)) if best else -1
+    while j >= 0:
+        a, turn, _, at = spots[j]
+        out.append(Fold(a, at, turn))
+        j = back[j]
+    return out[::-1]
 
 
 def _walk(V, F, start, way, normal) -> np.ndarray:

@@ -69,6 +69,78 @@ def test_the_fold_is_found_from_the_nipple_alone():
     assert np.linalg.norm(got - true) < 0.004, (got, true)
 
 
+def _navel(V, at, y):
+    out = V.copy()
+    near = np.linalg.norm(V[:, :2] - [0.0, y], axis=1)
+    out[:, 2] -= np.where(V[:, 2] > 0, 0.012 / (1 + (near / 0.007) ** 6), 0)
+    return out
+
+
+@pytest.mark.parametrize("y", [1.03, 1.045])
+def test_a_deep_navel_is_not_taken_for_the_fold(y):
+    V, F = B.torso(0.004, **B.TAKE)
+    tip = B.places(**B.TAKE)["left_nipple"]
+    plain, pitted = (FO.find(v, F, tip, *np.eye(3), FO.GUIDES + FO.HELD) for v in (V, _navel(V, tip, y)))
+    assert [f.angle for f in plain] == [f.angle for f in pitted]
+    assert max(np.linalg.norm(p.at - q.at) for p, q in zip(plain, pitted, strict=True)) < 0.005
+
+
+def test_a_long_nipple_is_not_taken_for_the_fold():
+    V, F = B.torso(0.002, **B.TAKE)
+    tip = B.places(**B.TAKE)["left_nipple"]
+    near = np.linalg.norm((V - tip)[:, :2], axis=1)
+    long = V + np.where(V[:, 2] > 0, 0.015 / (1 + (near / 0.006) ** 8), 0)[:, None] * [0, 0, 1]
+    for f in FO.find(long, F, tip + [0, 0, 0.015], *np.eye(3)):
+        assert np.linalg.norm(f.at - tip) > 0.04, f
+
+
+def test_a_fold_on_one_side_only_does_not_pass(pair):
+    mp = pair[3]
+    right = [i for i, n in enumerate(mp.held[0]) if n.startswith("right")]
+    r = W.check(replace(mp, held=([mp.held[0][i] for i in right], mp.held[1][right], mp.held[2][right])))
+    assert r["worst_mm"] <= r["limit_mm"] and r["passed"] is False and r["unchecked"] == ["left"]
+
+
+def test_nipples_only_leaves_the_breast_alone(pair, moved):
+    a, _, m, mp = pair
+    got, rep = TR.transfer(a, mp, m, part="nipples")
+    n = len(a.V)
+    gone = np.linalg.norm(got.V[:n] - a.V, axis=1) > 0
+    tips = np.array([m["points"][f"{w}_nipple"]["a"] for w in ("left", "right")])
+    far = np.linalg.norm(a.V[:, None] - tips, axis=2).min(1)
+    long = S.edge_lengths(a.V, a.F).max()  # whole triangles of the body that stays
+    assert gone.any() and far[gone].max() < TR.NIPPLE + long and rep["points_in_region"] < moved[1]["points_in_region"]
+    assert rep["open_edges_added"] == 0
+    with pytest.raises(ValueError, match="part is one of"):
+        TR.transfer(a, mp, m, part="ears")
+
+
+def test_nipple_size_and_the_fade_at_the_edge(pair):
+    """At 70 % the nipple stands 70 % as far out, and B's relief is gone at the patch's edge."""
+    a, _, m, mp = pair
+    tip = np.array(m["points"]["left_nipple"]["a"])
+
+    def look(size):
+        got, rep = TR.transfer(a, mp, m, part="nipples", size=size)
+        V = got.V[len(a.V):]
+        r = np.linalg.norm(V - tip, axis=1)
+        return V, r, rep
+
+    def height(V, r, size):  # the tip above the ring of skin round it, in the patch's own direction
+        ring = V[np.abs(r - 0.5 * TR.NIPPLE * size) < 0.002]
+        n = np.linalg.svd(ring - ring.mean(0))[2][2]
+        return np.abs((V[r < 0.004 * size] - ring.mean(0)) @ n).max()
+
+    (V, r, _), (V7, r7, rep7) = look(1.0), look(0.7)
+    assert rep7["points_in_region"] > 0 and rep7["open_edges_added"] == 0 and rep7["turned_over"] <= 1
+    assert height(V7, r7, 0.7) / height(V, r, 1.0) == pytest.approx(0.7, abs=0.15)
+    assert rep7["edge_turn_after_deg"]["p95"] <= rep7["edge_turn_before_deg"]["p95"] + 1.0
+    with pytest.raises(ValueError, match="nipples only"):
+        TR.transfer(a, mp, m, size=0.7)
+    with pytest.raises(ValueError, match="size is"):
+        TR.transfer(a, mp, m, part="nipples", size=2.0)
+
+
 def test_the_fold_lands_within_the_limit(pair):
     r = W.check(pair[3])
     assert len(r["points"]) >= 6 and r["passed"] and r["limit_mm"] == 5.0, r
@@ -146,7 +218,7 @@ def test_a_source_finer_than_the_limit_moves_at_the_detail_that_fits(pair, monke
     assert len(asked) > 1 and rep["detail_mm"] == pytest.approx(1e3 * asked[-1], abs=0.01) and rep["detail_mm"] > 2.0
 
 
-def test_a_moved_body_in_another_folder_keeps_its_pictures(tmp_path):
+def test_a_moved_body_in_another_folder_keeps_its_pictures(tmp_path, monkeypatch):
     from orrunfx.unified.colour import write_image
 
     home, away = tmp_path / "home", tmp_path / "away"
@@ -156,6 +228,8 @@ def test_a_moved_body_in_another_folder_keeps_its_pictures(tmp_path):
     (home / "b.obj").write_text("mtllib b.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nusemtl skin\nf 1/1 2/2 3/3\n")
     MM.write_obj(away / "b2.obj", MM.load_body(home / "b.obj"), home)
     assert MM.load_body(away / "b2.obj").images[0] is not None
+    monkeypatch.chdir(tmp_path)
+    assert MM.load_body("home/b.obj").images[0] is not None  # named from where the program runs
 
 
 def test_too_few_anchors_is_refused(pair):

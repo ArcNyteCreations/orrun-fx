@@ -161,8 +161,9 @@ def plain(V: np.ndarray, F: np.ndarray) -> BodyMesh:
 def run(mh, seed: int, scatter: float, bad: str = "") -> dict:
     a, b, pts, A, B = make_pair(mh, seed, scatter)
     if bad == "moved":  # one anchor 30 mm off along the skin
-        q = pts["left_nipple"]["b"]
-        pts["left_nipple"]["b"] = S.query(b.V, b.F).closest(q[None] + [0.03, 0, 0])[0][0]
+        d = S.walk(b.V, b.F, np.array([np.argmin(np.linalg.norm(b.V - pts["left_nipple"]["b"], axis=1))]), 0.04)
+        ring = np.flatnonzero(abs(d - 0.03) < 0.002)
+        pts["left_nipple"]["b"] = b.V[np.random.default_rng(seed).choice(ring)]
     if bad == "swapped":
         pts["left_nipple"]["b"], pts["right_nipple"]["b"] = pts["right_nipple"]["b"], pts["left_nipple"]["b"]
     match = {"list": "chest", "a": {"scale": 1.0}, "b": {"scale": 1.0},

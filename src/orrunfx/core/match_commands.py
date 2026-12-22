@@ -176,20 +176,27 @@ class MatchCommands:
     def match_check(self, match: str) -> dict:
         """Fit the source body to the body that stays, from the clicked points and the fold under each breast (found
         from the nipples), and say how many millimetres off the fold lands at spots held back from the fit (at the size
-        of the body that stays). Over 5 mm at any of them fails, and so does a chest with no clear fold, where nothing
-        can be checked. ``doubts`` names points that look misplaced on their own body. A pass covers the fold only;
+        of the body that stays). Over 5 mm at any of them fails, and so does a breast with no clear fold, where nothing
+        can be checked (``unchecked``). ``doubts`` names points that look misplaced on their own body. A pass covers the fold only;
         smooth skin can still be matched to the side. Takes about a minute, or several for a sculpt of many millions of triangles."""
         return copy.deepcopy(self._match_map(self._match(match))[2])
 
-    def match_transfer(self, match: str, out: str, even_if_off: bool = False) -> dict:
+    def match_transfer(self, match: str, out: str, even_if_off: bool = False, part: str = "breasts",
+                       size: float = 1.0) -> dict:
         """Move the region's shape from the source onto the body that stays, and write that body to the new OBJ file
         ``out`` (never over an existing one). Its points, UVs, materials and polygons wholly outside the region stay
-        exactly the same; ``not_kept`` names what the new file leaves out (normals, groups, vertex colours). Colour is not moved. Refused when the check fails, unless ``even_if_off``."""
+        exactly the same; ``not_kept`` names what the new file leaves out (normals, groups, vertex colours). Colour is not moved.
+        ``part`` "nipples" moves only 4 cm of skin round each nipple, fading into the body's own breasts, and ``size``
+        (0.4 to 1.25) makes them smaller or larger. Refused when the check fails, unless ``even_if_off``."""
         from ..character.match import mesh as MM
         from ..character.match import transfer as TR
 
         m = self._match(match)
         p = Path(out)
+        if part not in TR.PARTS:
+            raise _err(f"part is one of {', '.join(TR.PARTS)}")
+        if not TR.SIZES[0] <= size <= TR.SIZES[1] or (part != "nipples" and size != 1.0):
+            raise _err(f"size is {TR.SIZES[0]:g} to {TR.SIZES[1]:g}, for part 'nipples' only")
         if p.suffix.lower() != ".obj":
             raise _err("out is a new .obj file")
         if p.exists():
@@ -198,9 +205,11 @@ class MatchCommands:
         if not answer["passed"] and not even_if_off:
             why = (f"the fold lands {answer['worst_mm']} mm off (limit {answer['limit_mm']:g} mm)" if answer["points"]
                    else "no clear fold was found on both bodies, so nothing could be checked")
+            if answer["points"] and answer["worst_mm"] <= answer["limit_mm"]:
+                why = f"no clear fold was found under the {' and '.join(answer['unchecked'])} breast"
             raise _err(f"the check failed: {why}. Fix the points, or use even_if_off to look at it anyway")
         try:
-            body, report = TR.transfer(a, mp, m)
+            body, report = TR.transfer(a, mp, m, part=part, size=size)
             MM.write_obj(p, body, Path(m["a"]["path"]).parent)
         except (OSError, ValueError) as e:
             raise _err(str(e)) from None

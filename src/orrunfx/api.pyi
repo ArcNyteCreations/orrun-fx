@@ -4344,18 +4344,20 @@ def match_check(match: str) -> dict:
     """
     Fit the source body to the body that stays, from the clicked points and the fold under each breast (found
     from the nipples), and say how many millimetres off the fold lands at spots held back from the fit (at the size
-    of the body that stays). Over 5 mm at any of them fails, and so does a chest with no clear fold, where nothing
-    can be checked. ``doubts`` names points that look misplaced on their own body. A pass covers the fold only;
+    of the body that stays). Over 5 mm at any of them fails, and so does a breast with no clear fold, where nothing
+    can be checked (``unchecked``). ``doubts`` names points that look misplaced on their own body. A pass covers the fold only;
     smooth skin can still be matched to the side. Takes about a minute, or several for a sculpt of many millions of triangles.
 
     [group: match; reads only]
     """
 
-def match_transfer(match: str, out: str, even_if_off: bool = False) -> dict:
+def match_transfer(match: str, out: str, even_if_off: bool = False, part: str = 'breasts', size: float = 1.0) -> dict:
     """
     Move the region's shape from the source onto the body that stays, and write that body to the new OBJ file
     ``out`` (never over an existing one). Its points, UVs, materials and polygons wholly outside the region stay
-    exactly the same; ``not_kept`` names what the new file leaves out (normals, groups, vertex colours). Colour is not moved. Refused when the check fails, unless ``even_if_off``.
+    exactly the same; ``not_kept`` names what the new file leaves out (normals, groups, vertex colours). Colour is not moved.
+    ``part`` "nipples" moves only 4 cm of skin round each nipple, fading into the body's own breasts, and ``size``
+    (0.4 to 1.25) makes them smaller or larger. Refused when the check fails, unless ``even_if_off``.
 
     [group: match; reads only]
     """

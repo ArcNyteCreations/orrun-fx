@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QSpinBox,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -401,9 +402,26 @@ class MatchPoints(QWidget):
         self.check_btn = QPushButton("Check")
         self.check_btn.setToolTip("Match the bodies from your points and measure how far off the fold under the breast lands")
         self.check_btn.clicked.connect(lambda: self._work("match_check", "Matching the bodies (about a minute, longer for a very dense sculpt)…"))
+        self.part = QComboBox()
+        self.part.addItem("Whole breasts", "breasts")
+        self.part.addItem("Nipples only", "nipples")
+        self.part.setAccessibleName("What to move")
+        self.part.setToolTip("Nipples only moves 4 cm of skin round each one; the body keeps its own breasts")
+        self.nipple_size = QSpinBox()
+        self.nipple_size.setRange(40, 125)
+        self.nipple_size.setValue(100)
+        self.nipple_size.setSingleStep(5)
+        self.nipple_size.setPrefix("Size ")
+        self.nipple_size.setSuffix(" %")
+        self.nipple_size.setAccessibleName("Nipple size")
+        self.nipple_size.setToolTip("How large the nipples come out, next to the source's own")
+        self.nipple_size.setEnabled(False)
+        self.part.currentIndexChanged.connect(lambda: self.nipple_size.setEnabled(self.part.currentData() == "nipples"))
         self.move_btn = QPushButton("Move Shape…")
         self.move_btn.clicked.connect(lambda: self.move_shape())
         foot.addWidget(self.check_btn)
+        foot.addWidget(self.part)
+        foot.addWidget(self.nipple_size)
         foot.addWidget(self.move_btn)
         lay.addLayout(foot)
         # the main window's own keys do not reach a second window
@@ -605,7 +623,8 @@ class MatchPoints(QWidget):
                                                   options=QFileDialog.Option.DontConfirmOverwrite)
         if path:
             path = path if path.lower().endswith(".obj") else f"{path}.obj"
-            self._work("match_transfer", "Moving the shape…", out=path, even_if_off=not self.answer["passed"])
+            self._work("match_transfer", "Moving the shape…", out=path, even_if_off=not self.answer["passed"],
+                       part=self.part.currentData(), size=self.nipple_size.value() / 100 if self.nipple_size.isEnabled() else 1.0)
 
     # -- the engine's answers ----------------------------------------------------------------------------
     def on_done(self, name: str, result) -> None:
@@ -636,6 +655,9 @@ class MatchPoints(QWidget):
         if not answer["points"]:
             return "Not checked: no clear fold under the breast was found on both bodies."
         rows = ", ".join(f"{r['name']} {r['off_mm']:.1f} mm" for r in answer["points"])
+        if answer["unchecked"] and answer["worst_mm"] <= answer["limit_mm"]:
+            return (f"Not fully checked: no clear fold was found under the {' and '.join(answer['unchecked'])} breast. "
+                    f"{rows}.")
         head = (f"Check passed: the fold is at most {answer['worst_mm']:.1f} mm off" if answer["passed"] else
                 f"Check failed: the fold is up to {answer['worst_mm']:.1f} mm off")
         return f"{head} (limit {answer['limit_mm']:g} mm). {rows}."

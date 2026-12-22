@@ -65,6 +65,9 @@ def test_height_sets_the_scale(engine):
     (lambda e: e.match_set_point("other", "navel", "a", [0, 0, 0]), "no match named"),
     (lambda e: e.match_check("m"), "not every point is placed"),
     (lambda e: e.match_transfer("m", "out.txt"), "obj"),
+    (lambda e: e.match_transfer("m", "out.obj", part="ears"), "part is one of"),
+    (lambda e: e.match_transfer("m", "out.obj", part="nipples", size=3.0), "size is"),
+    (lambda e: e.match_transfer("m", "out.obj", size=0.8), "size is"),
     (lambda e: e.match_set_height("m", "a", 0), "height"),
     (lambda e: e.match_start("m", "x.obj", "y.obj"), "already exists"),
     (lambda e: e.match_start("n", "missing.obj", "y.obj"), "could not read")])

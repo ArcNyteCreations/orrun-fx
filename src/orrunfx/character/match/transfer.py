@@ -5,6 +5,9 @@ Inside the region A's triangles are split to B's detail and every point takes B'
 sized to A. That surface does not meet A at the region's edge, so a correction is added: the smoothest field (least
 bending) that equals the mismatch on A's skin just outside. The edge then meets in position and in slope, and the
 source's relief rides on top unchanged. Outside the region nothing moves.
+
+"nipples" is a small patch that sits in the middle of A's own skin, so a sharp end of B's fine relief would show as a
+ring: there the relief fades to nothing over the patch's outer part, and ``size`` makes it smaller or larger.
 """
 
 from __future__ import annotations
@@ -24,13 +27,20 @@ FOLD = "fold"  # the found fold straight below that nipple
 ROUND = {"chest": {side: (f"{side}_nipple", {FOLD: 1.4, f"{side}_side": 1.35, f"{side}_armpit": 0.85,
                                             f"{other}_nipple": 0.6})
                    for side, other in (("left", "right"), ("right", "left"))}}
+NIPPLE = 0.040  # m of skin round the tip that goes with "nipples", at the size of the body that stays
+PARTS = ("breasts", "nipples")
+FADE = 0.6  # of the patch's radius: from here outwards the relief fades
+SIZES = (0.4, 1.25)
 FINEST = 0.0005  # m
 RINGS = 0.03  # m of A's skin outside the region that the correction is tied to
 
 
-def region(skin, match: dict, guides: tuple) -> np.ndarray:
+def region(skin, match: dict, guides: tuple, part: str = "breasts", size: float = 1.0) -> np.ndarray:
     """Which of the skin's vertices move: round each centre, as far as its anchors and the found fold (``guides``) say
-    in each direction, measured along the skin (so an arm hanging beside the chest stays out)."""
+    in each direction, measured along the skin (so an arm hanging beside the chest stays out). ``part`` "nipples" is a
+    small patch round each tip, times ``size``."""
+    if part not in PARTS:
+        raise ValueError(f"part is one of {', '.join(PARTS)}, not {part!r}")
     sc, pts = match["a"]["scale"], match["points"]
     out = np.zeros(len(skin.V), bool)
     for side, (centre, spokes) in ROUND[match["list"]].items():
@@ -39,6 +49,9 @@ def region(skin, match: dict, guides: tuple) -> np.ndarray:
         if missing:
             raise ValueError(f"these points are needed on both bodies first: {', '.join(missing)}")
         c = np.array(pts[centre]["a"], np.float64) * sc
+        if part == "nipples":
+            out |= _distance(skin, c[None], NIPPLE * size + 0.01) < NIPPLE * size
+            continue
         ends = np.array([c if n == FOLD else np.array(pts[n]["a"], np.float64) * sc for n in spokes])
         k, low = list(spokes).index(FOLD), FO.lowest(guides[0], side)
         if low is None:  # a chest without a clear fold: as far down as the breast's outer edge is out
@@ -64,12 +77,20 @@ def region(skin, match: dict, guides: tuple) -> np.ndarray:
     return out
 
 
-def transfer(a: BodyMesh, m: BodyMap, match: dict, detail: float | None = None) -> tuple[BodyMesh, dict]:
-    """(A's mesh with the region taken from B, report). ``detail``: edge length inside, metres; default B's own."""
+def transfer(a: BodyMesh, m: BodyMap, match: dict, detail: float | None = None, part: str = "breasts",
+             size: float = 1.0) -> tuple[BodyMesh, dict]:
+    """(A's mesh with the region taken from B, report). ``detail``: edge length inside, metres; default B's own.
+    ``part``: how much of it, one of PARTS. ``size``: nipples only, 0.8 makes them 80 % as large as B's."""
     from scipy.sparse.linalg import splu
 
+    if part != "nipples" and size != 1.0:
+        raise ValueError("size is for nipples only")
+    if not SIZES[0] <= size <= SIZES[1]:
+        raise ValueError(f"size is {SIZES[0]:g} to {SIZES[1]:g}")
     skin, sc = m.a, match["a"]["scale"]
-    inside = region(skin, match, m.guides)[skin.F].all(1)
+    patches = part == "nipples"
+    hold = region(skin, match, m.guides, part, size)[skin.F]
+    inside = hold.any(1) if patches else hold.all(1)  # a patch fades out inside whole triangles: no ragged edge
     if inside.sum() < 4:
         raise ValueError("the region holds no skin: the points are too close together for this mesh")
     pick = np.zeros(len(a.F), bool)
@@ -77,7 +98,7 @@ def transfer(a: BodyMesh, m: BodyMap, match: dict, detail: float | None = None) 
 
     if detail is None:  # B's own spacing where the region lands
         hit = np.unique(m.b.query.closest(m(skin.V[skin.F[inside]].mean(1)))[1])
-        detail = float(np.median(S.edge_lengths(m.b.V, m.b.F[hit]))) / m.scale
+        detail = float(np.median(S.edge_lengths(m.b.V, m.b.F[hit]))) / m.scale * size
     detail = max(detail, FINEST)
     while True:  # a very dense source: the finest detail that fits, which the report names
         try:
@@ -107,29 +128,45 @@ def transfer(a: BodyMesh, m: BodyMap, match: dict, detail: float | None = None) 
     H = H.reshape(-1, 3)
     fr = free[use]
     x = X[use]
-    y = _settle(m, m(x), H, fr)
-    s, R, t = similarity(x[~fr], y[~fr])  # B's pose at the region's surroundings
-    q = (y - t) @ R / s
     if fr.all() or not fr.any():
         raise ValueError("the region has no surroundings to blend into")
+    tips = np.array([match["points"][ROUND[match["list"]][side][0]]["a"] for side in ROUND[match["list"]]]) * sc
+    near = KDTree(tips).query(x)[1] if patches else np.zeros(len(x), int)
+    look = x
+    if size != 1.0:  # a patch at 80 % shows what B has at 1/0.8 of the distance from the tip
+        look = skin.query.closest(tips[near] + (x - tips[near]) / size)[0]
+    y = _settle(m, m(look), H, fr)
+    q, turn = np.empty_like(x), np.empty((len(x), 3, 3))
+    for k in np.unique(near):
+        g = near == k
+        s, R, t = similarity(x[g & ~fr], y[g & ~fr])  # B's pose (and with ``size``, its scale) at the region's surroundings
+        q[g], turn[g] = (y[g] - t) @ R / s, R
     B = S.smoothness(x, H)
+    solve, rest = splu(B[fr][:, fr].tocsc()).solve, B[fr][:, ~fr]
     c = np.empty_like(x)
     c[~fr] = (x - q)[~fr]
-    c[fr] = splu(B[fr][:, fr].tocsc()).solve(-(B[fr][:, ~fr] @ c[~fr]))
+    c[fr] = solve(-(rest @ c[~fr]))
+    x2 = x.copy()
+    x2[fr] = q[fr] + c[fr]
+    if patches:  # A's own skin drawn smoothly across the patch, and B's relief above it fading out
+        base = solve(-(rest @ x[~fr]))
+        start = KDTree(x).query(tips)[1]
+        far = np.clip((S.walk(x, H, start, NIPPLE * size)[fr] / (NIPPLE * size) - FADE) / (1 - FADE), 0, 1)
+        x2[fr] = base + (1 - far * far * (3 - 2 * far))[:, None] * (x2[fr] - base)
     X2 = X.copy()
-    X2[use[fr]] = q[fr] + c[fr]
+    X2[use[fr]] = x2[fr]
     V = np.concatenate([a.V, P[len(a.V):] / sc])
     moved = free[inv.ravel()]
     V[moved] = X2[inv.ravel()[moved]] / sc
     poly = None if a.poly is None else np.where(order >= 0, a.poly[order], -1)
     out = replace(a, V=V, F=F, poly=poly, VT=a.VT if VT is None else VT, FT=a.FT if FT is None else FT, M=a.M if M is None else M)
     n0, n1 = S.face_normals(X, G), S.face_normals(X2, G)
-    report = {"detail_mm": round(1e3 * detail, 2),
+    report = {"detail_mm": round(1e3 * detail, 2), "size": size,
               "triangles": [len(a.F), len(F)], "points_in_region": int(free.sum()),
               "edge_turn_before_deg": _edge_turn(G, reg, n0), "edge_turn_after_deg": _edge_turn(G, reg, n1),
               "moved_max_mm": round(1e3 * float(np.linalg.norm(X2 - X, axis=1).max()), 2),
               "correction_max_mm": round(1e3 * float(np.linalg.norm(c[fr], axis=1).max()), 2),
-              "turned_over": _turned_over(m, y, H, (X2[use] @ R.T), fr),
+              "turned_over": _turned_over(m, y, H, np.einsum("ij,ikj->ik", X2[use], turn), fr),
               "open_edges_added": _open_edges(G) - _open_edges(skin.weld[a.F])}
     return out, report
 
