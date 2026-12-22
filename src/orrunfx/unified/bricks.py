@@ -1586,7 +1586,7 @@ def find_edges(store: BrickStore, distance, angle: float = EDGE_ANGLE, batch: in
     store.edge_angle = float(angle)
     if len(L) >= 1 << 23:
         raise ValueError("edge cells need fewer than 2**23 level-0 bricks (32-bit cell ids)")
-    if native.wants("brick_edges", use_native) and (program is not None or native.has("SdfProgram")):
+    if native.wants("brick_edges", use_native) and (program is not None or native.has("FIELD_PROGRAM")):
         from .layout import _top_grid
 
         core = native._core

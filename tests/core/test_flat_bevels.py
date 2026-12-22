@@ -140,3 +140,32 @@ def test_a_wide_bevel_costs_no_more_than_a_narrow_one():
     u = np.linspace(0, 0.1, 50)
     assert np.abs(f.distance(np.stack([0.2 - u, 0 * u, 0.025 + u], 1))).max() < 5e-5
     assert tiles < 20_000
+
+
+def test_an_offset_or_shell_after_the_bevel_follows_it():
+    """The bevel's own plane is the nearest face for 2.4 widths into a right-angled edge, so that much is stored."""
+    size = [0.4, 0.3, 0.1]
+    _, own = make("field_box", {"size": size, "corner_radius": W, "corner_style": "flat"})
+    _, f = make("field_box", {"size": size}, "chamfer")
+    u = np.random.default_rng(3).uniform([0.0, -0.1, 0.0], [0.045, 0.1, 0.045], (4000, 3))
+    p = np.stack([0.2 - u[:, 0], u[:, 1], 0.05 - u[:, 2]], 1)
+    assert np.abs(f.distance(p) - own.distance(p))[own.distance(p) < 0].max() < 1e-4
+
+
+def test_an_older_compiled_core_never_reads_a_flat_bevel_as_round(monkeypatch):
+    from orrunfx.core import native
+    from orrunfx.unified import sdf_native
+
+    _, f = make("field_box", {"size": [0.4, 0.3, 0.1], "corner_radius": W, "corner_style": "flat"})
+    had = native.has
+    monkeypatch.setattr(native, "has", lambda name: name != "FIELD_PROGRAM" and had(name))
+    assert sdf_native.compile_model(f) is None and sdf_native.compiled(f) is None
+
+
+@pytest.mark.parametrize("node", [{"kind": "box", "size": [1, 1, 1]}, {"kind": "cylinder", "radius": 1, "height": 1}])
+def test_a_flat_bevel_is_not_turned_round_by_a_cage(node):
+    from splatchar.model import cage_edit as CE
+
+    with pytest.raises(CE.CageError, match="flat bevels"):
+        CE.primitive({**node, "round": 0.1, "flat": True})
+    CE.primitive({**node, "round": 0.1})

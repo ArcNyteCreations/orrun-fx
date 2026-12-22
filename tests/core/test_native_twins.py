@@ -44,7 +44,7 @@ def test_every_twin_entry_names_a_real_wrapper():
 
 @needs_native
 def test_the_wheel_has_nothing_unlisted():
-    public = {n for n in dir(native._core) if not n.startswith("_") and n != "orrunfx_core"}
+    public = {n for n in dir(native._core) if not n.startswith("_") and callable(getattr(native._core, n))}
     listed = set(native.TWINS) | set(native.COMPILED_ONLY)
     assert public == listed, (public ^ listed)
     assert not set(native.TWINS) & set(native.COMPILED_ONLY)

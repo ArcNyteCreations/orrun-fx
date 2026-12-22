@@ -439,6 +439,9 @@ fn orrunfx_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(bricks::brick_apron, m)?)?;
     m.add_function(wrap_pyfunction!(bricks::brick_find, m)?)?;
     m.add_function(wrap_pyfunction!(edges::brick_edges, m)?)?;
+    // what `SdfProgram` and `brick_edges` read, for a newer app on an older wheel: 2 = flat bevels on boxes and
+    // cylinders, bands that join by min or max with ends, edge cells from a `distance` callback
+    m.add("FIELD_PROGRAM", 2)?;
     m.add_function(wrap_pyfunction!(tiles::tile_lsq, m)?)?;
     m.add_function(wrap_pyfunction!(bake::tile_raster, m)?)?;
     m.add_function(wrap_pyfunction!(bake::tile_fit_prep, m)?)?;

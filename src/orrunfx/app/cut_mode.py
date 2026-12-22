@@ -5,6 +5,7 @@ its keys; this file gives it the mouse, shows the real cut while it moves, and c
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import numpy as np
 from PySide6.QtCore import QEvent, QObject, Qt
@@ -25,7 +26,7 @@ class CutMode(QObject):
     def __init__(self, win):
         super().__init__(win)
         self.win = win
-        self.cut: LC.LiveCut | None = None
+        self.cut: Any = None  # the LC.LiveCut while one is live
         self.paused = False
         self.moved = False  # the mouse has set something since the shape was drawn
         self.custom: list | None = None  # the custom shape: an outline taken from a cutter (Y)
@@ -312,8 +313,9 @@ class CutMode(QObject):
         width, style = self._bevel_now(fd)
         win._field_dims(fd, f"{b.what}\n{style.title()} {1000 * width:.1f} mm" if width else f"{b.what}\nNo bevel")
         try:
-            win._preview_handle(b.node, BE.values(win.engine.scene.graph, b, width, fd.get("style")),
-                                float(win.slider.value()))
+            new = BE.values(win.engine.scene.graph, b, width, fd.get("style"))
+            frame, fps = float(win.slider.value()), win.engine.scene.settings.fps
+            win._preview_change(lambda g: BE.write(g, b.node, new, frame, fps), frame)
         except (FieldError, KeyError) as e:
             win.notice(str(e), 2500)
 

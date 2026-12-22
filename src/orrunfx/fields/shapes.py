@@ -24,7 +24,11 @@ def rows(f: FieldModel, graph: dict) -> list[dict]:
             parent[c] = (nid, i)
         if "child" in n:
             parent[n["child"]] = (nid, 0)
-    for sid in r.shape_ids():
+    seen = set()
+    for sid in _whole(r, graph):
+        if sid in seen:
+            continue
+        seen.add(sid)
         adds, owner, side = True, None, None
         cur = sid
         while cur in parent:
@@ -37,6 +41,32 @@ def rows(f: FieldModel, graph: dict) -> list[dict]:
         node = graph["nodes"].get(sid)
         out.append({"name": sid, "type": node["type"] if node else r.nodes[sid]["kind"], "adds": adds,
                     "boolean": owner, "input": side})
+    return out
+
+
+def _whole(r, graph: dict) -> list[str]:
+    """The recipe's shapes, with those a node is made of (a drawn cutter's ``cut:0``, ``cut:1`` ...) as that one node.
+    A node that also holds other nodes' shapes (a weld, a coat) can't stand for its pieces: they stay as they are."""
+    ids = r.shape_ids()
+    own: dict[str, bool] = {}
+
+    def all_its(name: str) -> bool:
+        if name not in own:
+            todo, own[name] = [name], True
+            while todo:
+                k = todo.pop()
+                n = r.nodes[k]
+                if n["kind"] in ("band", "external") or not (k == name or k.startswith(name + ":")):
+                    own[name] = False
+                    break
+                todo += list(n.get("children") or ()) + ([n["child"]] if "child" in n else [])
+        return own[name]
+
+    out = []
+    for sid in ids:
+        name = sid.split(":", 1)[0]
+        out.append(name if sid not in graph["nodes"] and name in graph["nodes"] and name in r.nodes and all_its(name)
+                   else sid)
     return out
 
 

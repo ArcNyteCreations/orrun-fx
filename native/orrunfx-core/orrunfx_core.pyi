@@ -12,6 +12,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 __version__: str
+FIELD_PROGRAM: int  # which field programs this core reads (lib.rs)
 
 F64: TypeAlias = NDArray[np.float64]
 F32: TypeAlias = NDArray[np.float32]

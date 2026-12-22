@@ -33,6 +33,11 @@ def _gesture():
         raise FieldError("field gestures need the splatchar package") from e
 
 
+def node_of(graph: dict, shape: str) -> str:
+    """The graph node a recipe shape belongs to: itself, or the node whose helper piece it is (``cut:3`` of ``cut``)."""
+    return shape if shape in graph["nodes"] else shape.split(":", 1)[0]
+
+
 def hit(f: FieldModel, origin, direction) -> tuple[np.ndarray, str]:
     """Where the ray meets the field first, and the shape node that made the surface there."""
     from .damage import ray_through
@@ -70,6 +75,8 @@ def pull(f: FieldModel, graph: dict, origin, direction, distance: float) -> tupl
     G = _gesture()
     p_hit, shape = hit(f, origin, direction)
     node = graph["nodes"].get(shape)
+    if node is None and graph["nodes"].get(node_of(graph, shape), {}).get("type") == "field_outline":
+        raise FieldError(f"{node_of(graph, shape)} is a drawn cutter: open it again (L) to change its size")
     if node is None or node["type"] not in SHAPES:
         raise FieldError(f"{shape!r} is not a shape node that pull can resize (it is made by "
                          f"{node['type'] if node else 'nothing in the graph'})")
@@ -160,22 +167,32 @@ def bevel(f: FieldModel, graph: dict, origin, direction, radius: float, mode: st
         e = G.edge_at(f.recipe(), p_hit, reach)
     except Exception as ex:  # noqa: BLE001 - RecipeError: no edge there
         raise FieldError(str(ex)) from None
-    owners = [o for o in e.get("owners", []) if o in graph["nodes"]]
+    owners: dict[str, str] = {}  # each graph node there, by the piece of it that is nearest
+    for o in e.get("owners", []):
+        if node_of(graph, o) in graph["nodes"]:
+            owners.setdefault(node_of(graph, o), o)
     if len(owners) >= 2:
-        b = _boolean_joining(graph, f, owners[0], owners[1])
+        (na, a), (nb, b_), *_ = owners.items()
+        b = _boolean_joining(graph, f, a, b_)
         if b is not None:
-            return b, {"seam": mode, "radius": float(radius)}, f"seam {owners[0]} / {owners[1]}"
-    own = owners[0] if owners else shape
+            return b, {"seam": mode, "radius": float(radius)}, f"seam {na} / {nb}"
+    own = next(iter(owners), node_of(graph, shape))
     t = graph["nodes"][own]["type"] if own in graph["nodes"] else None
     if mode == "smooth":
         raise FieldError("smooth blends only seams between two shapes; use round or chamfer on a shape's edge")
-    style = {"field_box": "corner_style", "field_cylinder": "edge_style"}.get(t or "")
-    if mode == "chamfer" and style and style not in graph["nodes"][own]["params"]:
+    style = {"field_box": "corner_style", "field_cylinder": "edge_style"}.get(t or "", "")
+    if mode == "chamfer" and t and style and style not in graph["nodes"][own]["params"]:
         raise EdgeOnly(f"a {t[6:]}'s own edges only round; chamfering just this edge")
     if t == "field_box":
         return own, {"corner_radius": float(radius), **_style(graph, own, style, mode)}, "every edge of the box"
     if t == "field_cylinder":
         return own, {"edge_radius": float(radius), **_style(graph, own, style, mode)}, "both rims of the cylinder"
+    if t == "field_outline" and "cap" in graph["nodes"][own]["params"]:  # an edge inside a pocket, or on top of a boss
+        p = graph["nodes"][own]["params"]
+        up = "n0" in e and abs(np.cross(e["n0"], e["n1"]) @ _frame(p)[:, 2]) > 0.7 * np.linalg.norm(
+            np.cross(e["n0"], e["n1"]))  # fmt: skip
+        name, word = ("corner", "the cutter's corners") if up and p["shape"] != "circle" else ("cap", "the cutter's floor")
+        return own, {name: float(radius), f"{name}_style": "flat" if mode == "chamfer" else "round"}, word
     raise FieldError(f"no edge to bevel there ({own} is a {t or 'shape outside the graph'}); click next to a seam")
 
 
@@ -261,7 +278,7 @@ def face_frame(f: FieldModel, graph: dict, origin, direction) -> dict:
     p0, shape = hit(f, origin, direction)
     n = f.gradient(p0[None])[0]
     n /= np.linalg.norm(n)
-    node = graph["nodes"].get(shape)
+    node = graph["nodes"].get(node_of(graph, shape))
     R = _frame(node["params"]) if node is not None and "rotation" in node["params"] else np.eye(3)
     ax = min(range(3), key=lambda i: abs(R[:, i] @ n))  # the shape axis lying most in the face
     x = R[:, ax] - (R[:, ax] @ n) * n

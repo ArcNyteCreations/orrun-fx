@@ -8,6 +8,8 @@ by frame; each command is one undo step. The viewport tools and the simulations 
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any
+
 import numpy as np
 
 FIELD_COMMANDS = ("field_shoot", "field_cut", "field_dent", "field_scorch", "field_damage_list",
@@ -38,6 +40,11 @@ def _frame(frame) -> float | None:
 
 
 class FieldCommands:
+    if TYPE_CHECKING:  # the Engine these are mixed into
+        scene: Any
+        _edit: Any
+        field: Any
+
     def _damage_node(self, node: str) -> list[dict]:
         from . import damage as D
         from .model import FieldError
@@ -803,7 +810,8 @@ class FieldGestureCommands:
             raise _err("points must be a list of [x, y, z] world points")
         try:
             f = self._gesture_field(node, frame)
-            got = GS.draw_cut(f, self.scene.graph, *self._ray(origin, direction), shape, points, float(depth), mode,
+            o, d = self._ray(origin, direction)
+            got = GS.draw_cut(f, self.scene.graph, o, d, shape, points, float(depth), mode,
                               int(sides), float(grid), float(corner_radius))
             style = style or {}
             bad = sorted(set(style) - set(LC.STYLE))
@@ -1015,13 +1023,8 @@ class FieldGestureCommands:
         except FieldError as e:
             raise _err(str(e)) from None
 
-        def change(g):
-            if set(new) - set(g.nodes[b.node]["params"]):  # from an older scene, where it could only be round
-                g.upgrade_node(b.node)
-            for k, v in new.items():
-                g.set_param(b.node, k, v)
-
-        self._edit(f"{'remove' if width == 0 else 'change'} the bevel on {b.node}", change)
+        self._edit(f"{'remove' if width == 0 else 'change'} the bevel on {b.node}",
+                   lambda g: BE.write(g, b.node, new, float(frame), self.scene.settings.fps))
         return {"node": b.node, "what": b.what, "width": b.width if width is None else float(width),
                 "style": style or b.style}
 
@@ -1030,7 +1033,7 @@ class FieldGestureCommands:
         from . import gestures as GS
         from .model import FieldError
 
-        graph = self.scene.graph
+        graph = BE.at_frame(self.scene.graph, node, float(frame), self.scene.settings.fps)
         try:
             at, _ = GS.hit(self._gesture_field(node, frame), *self._ray(origin, direction))
             return BE.find(graph, node, lambda g: self.field(node, frame=float(frame), graph=g), at), graph

@@ -746,7 +746,8 @@ class ViewportControls:
             fd, self.field_drag = self.field_drag, None
             self.field_label = None
             self.update()
-            if self.on_field_gesture and (fd["kind"] == "plug" or fd["end"] is not None or abs(fd["amount"]) > 0):
+            if self.on_field_gesture and (fd["kind"] == "plug" or fd["end"] is not None or abs(fd["amount"]) > 0
+                                          or fd.get("style")):
                 self.on_field_gesture(fd["kind"], fd)
             return
         if self.groom_stroke is not None:

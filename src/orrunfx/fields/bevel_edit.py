@@ -11,12 +11,14 @@ import copy
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 
 from .model import FieldError
 
 FLAT = {"round": "flat", "flat": "round"}
+HOLDERS = ("field_boolean", "field_box", "field_cylinder", "field_outline", "field_filter", "field_edge_bevel")
 SEAMS = {"round": "round", "chamfer": "flat", "smooth": "smooth"}
 
 
@@ -117,7 +119,30 @@ def values(graph: dict, b: Bevel, width: float | None = None, style: str | None 
     return {"edits": json.dumps(edits)}
 
 
-def find(graph: dict, node: str, cook: Callable[[dict], object], p) -> Bevel:
+def at_frame(graph: dict, node: str, frame: float, fps: float) -> dict:
+    """The graph with the bevels that feed ``node`` as wide as they are at ``frame``, free of keyframes and expressions,
+    so a trial copy can set them."""
+    from ..core.nodegraph import Graph
+
+    g = {**graph, "nodes": dict(graph["nodes"])}
+    for k in upstream(graph, node):
+        n = graph["nodes"][k]
+        if n["type"] in HOLDERS and (n.get("anim") or n.get("expr")):
+            still = {key: v for key, v in n.items() if key not in ("anim", "expr")}
+            g["nodes"][k] = {**still, "params": copy.deepcopy(Graph(graph).params_at(k, frame, fps))}
+    return g
+
+
+def write(g, node: str, new: dict, frame: float = 0.0, fps: float = 24.0) -> None:
+    """Set what ``values`` answered on the graph ``g`` (a ``Graph``): a keyed width gets a key at ``frame``, and a node
+    from an older scene, which could only be round, takes its new version first."""
+    known = g.type_of(node).params
+    if any(k not in known or (known[k].choices and v not in known[k].choices) for k, v in new.items()):
+        g.upgrade_node(node)
+    g.set_values_at(node, new, frame, fps)
+
+
+def find(graph: dict, node: str, cook: Callable[[dict], Any], p) -> Bevel:
     """The bevel that made the surface of ``node``'s field at the point ``p``. ``cook`` gives the field of a graph."""
     every = bevels_of(graph, node)
     if not every:
@@ -130,7 +155,7 @@ def find(graph: dict, node: str, cook: Callable[[dict], object], p) -> Bevel:
             g["nodes"][b.node] = copy.deepcopy(g["nodes"][b.node])
             g["nodes"][b.node]["params"].update(values(g, b, 0.0))
         f = cook(g)
-        return float(f.distance(p)[0]) if f is not None else 0.0  # ty: ignore[unresolved-attribute]
+        return float(f.distance(p)[0]) if f is not None else 0.0
 
     # filters bake the whole part, so they are set aside while the quick ones are tried
     slow = [b for b in every if b.at[0] == "filter"]
@@ -139,7 +164,7 @@ def find(graph: dict, node: str, cook: Callable[[dict], object], p) -> Bevel:
     moves = [(abs(without([*slow, b]) - now), b) for b in quick]
     if slow:
         f = cook(graph)
-        real = float(f.distance(p)[0])  # ty: ignore[unresolved-attribute]
+        real = float(f.distance(p)[0])
         moves += [(abs(real - without([b])) if len(slow) > 1 else abs(real - now), b) for b in slow]
     far, best = max(moves, key=lambda m: m[0])
     if far < max(1e-6, 1e-3 * best.width):
@@ -147,4 +172,4 @@ def find(graph: dict, node: str, cook: Callable[[dict], object], p) -> Bevel:
     return best
 
 
-__all__ = ["Bevel", "bevels_of", "find", "values"]
+__all__ = ["Bevel", "at_frame", "bevels_of", "find", "values", "write"]

@@ -8,6 +8,7 @@ what you see while dragging is what you get."""
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import numpy as np
 
@@ -46,9 +47,15 @@ class LiveCut:
                  inset_width: float = 0.0015, cutter: str | None = None):
         self.node, self.cutter = node, cutter
         self.at, self.R = _v3(at).copy(), np.asarray(R, np.float64)
-        self.p = {**{k: params[k] for k in OUTLINE if k in params}, "size": [float(v) for v in params["size"]],
+        self.p: dict[str, Any] = {**{k: params[k] for k in OUTLINE if k in params}, "size": [float(v) for v in params["size"]],
                   "corner_radius": float(params.get("corner_radius", 0.0)),
                   **{k: params.get(k, CT.DEFAULTS[k]) for k in STYLE}}  # fmt: skip
+        r = self.p["corner_radius"]
+        if r > 0:  # version 1's one size for every edge: from here on it is the corners' and the floor's
+            for k in ("corner", "cap"):
+                if not self.p[k]:
+                    self.p[k], self.p[f"{k}_style"] = r, "round"
+            self.p["corner_radius"] = 0.0
         self.depth, self.mode, self.lift, self.inset_width = float(depth), mode, float(lift), float(inset_width)
         self.drive = "depth"
         self._from: dict = {}
@@ -78,7 +85,7 @@ class LiveCut:
             raise FieldError(f"{cutter!r} is not a drawn cutter (a Field Outline node)")
         if n.get("anim") or n.get("expr"):
             raise FieldError(f"{cutter!r} has keyframes or expressions: change those in the Lens")
-        p = {**CT.DEFAULTS, **n["params"]}
+        p: dict[str, Any] = {**CT.DEFAULTS, **n["params"]}
         user, mode = _use(graph, cutter)
         t, proud = float(p["size"][2]), float(p["proud"])
         if mode == "inset":  # its wall goes twice as deep as the line
@@ -310,7 +317,8 @@ class LiveCut:
 
 def _use(graph: dict, cutter: str) -> tuple[str, str]:
     """(the node a cutter works in, its mode)."""
-    links = [lk for lk in graph["links"] if lk["from"] == cutter]
+    # only where it is used as a cutter: a made part that is cut itself goes into a boolean's A
+    links = [lk for lk in graph["links"] if lk["from"] == cutter and lk["in"] in ("b", "guide")]
     modes = {lk["to"]: graph["nodes"][lk["to"]] for lk in links}
     grooves = [k for k, n in modes.items() if n["type"] == "field_groove"]
     if grooves:

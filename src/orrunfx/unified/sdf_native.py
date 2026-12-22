@@ -25,7 +25,7 @@ SUPPORTED = {"box", "sphere", "cylinder", "torus", "capsule", "cone", "halfspace
              "union", "intersect", "subtract", "morph", "groove", "shell", "offset", "displace", "mirror", "array",
              "radial", "cage", "external", "deform", "sweep", "weld", "nurbs",
              "band"}
-NEWER = {"deform", "sweep", "weld", "nurbs", "band"}  # kinds a compiled core from before SdfProgram lacks
+NEWER = {"deform", "sweep", "weld", "nurbs", "band"}  # kinds a compiled core from before FIELD_PROGRAM lacks
 WARPS = {"deform", "sweep", "weld", "nurbs"}  # kinds whose numpy code is slow enough that every reader compiles them
 MAX_TILES = 8192  # and a band with more tiles
 MAX_IMAGE = 512 * 512  # an image deform with more pixels than this stays with the recipe (the program is text)
@@ -34,6 +34,11 @@ MAX_IMAGE = 512 * 512  # an image deform with more pixels than this stays with t
 BAKE_CELL: ContextVar[float | None] = ContextVar("bake_cell", default=None)
 """The cell size a brick store is being baked at (set by ``BrickStore.from_field``): shapes whose look depends on
 it read it (an open imported mesh is a shell some cells thick, so every bake sees it)."""
+
+
+def _current() -> bool:
+    """Whether the compiled core reads all of today's programs (an older wheel may lack parts)."""
+    return native.has("SdfProgram") and native.has("FIELD_PROGRAM")
 
 
 def _recipe(model):
@@ -187,8 +192,8 @@ def compile_model(model, meshes: list | None = None) -> str | None:
     nodes = r.nodes
     if r.root is None or any(n["kind"] not in SUPPORTED or not _fits(n) for n in nodes.values()):
         return None
-    if any(n["kind"] in NEWER for n in nodes.values()) and not native.has("SdfProgram"):
-        return None  # an older compiled core, from before it knew them
+    if any(n["kind"] in NEWER or n.get("flat") for n in nodes.values()) and not _current():
+        return None  # an older compiled core, from before it knew them (it would read a flat bevel as a round one)
     if meshes is None and any(n["kind"] in ("cage", "external") for n in nodes.values()):
         return None
     if any(n["kind"] == "external" and not _external_meshes(n) for n in nodes.values()):
@@ -334,7 +339,7 @@ def warped(model):
     """``distance(p)`` through the compiled program for a field with a deform, sweep, weld or NURBS surface in it, or
     None (nothing slow in it, no compiled core, or a node the core doesn't know). FieldModel.distance reads big
     batches with it, so picking, sculpting and the health check are as quick as the bake."""
-    if not any(n["kind"] in WARPS for n in _recipe(model).nodes.values()) or not native.has("SdfProgram"):
+    if not any(n["kind"] in WARPS for n in _recipe(model).nodes.values()) or not _current():
         return None
     return compiled(model)
 
@@ -344,7 +349,7 @@ def compiled(model):
     and fillet filters); None when the core cannot run the field."""
     from splatchar.model.recipe import EXTERNALS
 
-    if not native.has("SdfProgram"):
+    if not _current():
         return None
     for n in _recipe(model).nodes.values():
         if n["kind"] == "external" and any(getattr(EXTERNALS.get(n["ref"]), "open", None) or ()):

@@ -40,3 +40,18 @@ nodes keep every state), and BoxCutter's knife and HOPS marks (they only add top
 | 11 | A sci-fi panel through the live cutter by keys | fewer actions than the F4b gate's 12 |
 
 Click tests on Obelisk wait until Arc is off the PC; here the real window is driven off screen by events.
+
+## As built (2026-12-22)
+
+All 11 gates hold (tests/core/test_flat_bevels.py, test_live_cut.py, test_cutter_node.py, tests/app/test_cut_mode.py),
+checked once more by an independent reader, whose nine findings and the code review's eleven are fixed.
+
+- Gate 7: the cook of a depth move takes 2 to 3 ms; with the quick bricks the view needs, 27 to 50 ms on 4 CPUs.
+  Not measured on a real graphics card yet.
+- Gate 11 counts order of size, not a race: the F4b panel has other parts.
+- A flat bevel's own plane is kept as deep into the part as it is the nearest face (2.4 widths at a right angle, at most
+  4), so an inward offset or a shell after it is right. An outward offset of more than about a third of the bevel's
+  width gives the sharp edge back: put the offset first.
+- A flat-bevelled box or cylinder can't become a cage: cages keep only round edges, so it says so.
+- Left: the crisp view after a Lasso Trim and on a NURBS surface comes late (48 s and 29 s on 4 CPUs); real clicks on
+  Obelisk.

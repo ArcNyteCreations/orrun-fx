@@ -317,3 +317,98 @@ def test_a_bevel_from_an_older_scene_switches_to_flat():
     assert e.get_node("plate")["params"]["corner_style"] == "flat"
     e.undo()
     assert e.scene.graph["nodes"]["plate"]["version"] == 1
+
+
+def _styled_pocket(e, **more):
+    return e.field_draw_cut("plate", [0, 0, 1.0], DOWN, "box", [[-0.06, -0.05, TOP], [0.06, 0.05, TOP]], 0.02,
+                            style={"corner": 0.01, **more})
+
+
+def test_the_bevel_tool_reads_a_styled_pocket_as_one_cutter():
+    e = engine()
+    out = _styled_pocket(e)
+    f, g = e.field(out["boolean"]), e.scene.graph
+    o, d = _ray([-0.0605, 0.0, TOP], [0, 0, 1])  # the rim: the seam with the plate, not every edge of the plate
+    assert GS.bevel(f, g, o, d, 0.003, "chamfer")[:2] == (out["boolean"], {"seam": "chamfer", "radius": 0.003})
+    o, d = [-0.03, 0.0, 0.3], np.array([-0.0299, 0.0, -0.3])  # where the floor meets the wall
+    node, new, _ = GS.bevel(f, g, o, (d / np.linalg.norm(d)).tolist(), 0.003, "chamfer")
+    assert (node, new) == (out["outline"], {"cap": 0.003, "cap_style": "flat"})
+    with pytest.raises(CommandError, match="drawn cutter"):
+        e.field_pull(out["boolean"], [0.0, 0.0, 1.0], DOWN, 0.001)
+
+
+def test_a_made_part_that_is_cut_itself_is_no_cutter():
+    e = engine()
+    part = e.field_draw_cut("plate", [0, 0, 1.0], DOWN, "box", [[-0.06, -0.05, TOP], [0.06, 0.05, TOP]], 0.02, "make")["outline"]
+    hole = e.field_draw_cut(part, [0, 0, 1.0], DOWN, "circle", [[0, 0, 0.04], [0.02, 0, 0.04]], 0.01)
+    got = e.field_cut_open(part)
+    assert got["mode"] == "make" and got["node"] == part and got["depth"] == pytest.approx(0.02)
+    e.field_cut_edit(part, depth=0.03)
+    assert e.scene.graph["nodes"][hole["boolean"]]["params"]["mode"] == "subtract"
+    d = at(e.field(part), [0.05, 0.04, 0.0499], [0.05, 0.04, 0.0501])
+    assert d[0] < 0 < d[1]
+
+
+@pytest.mark.parametrize("shape, pts", [("ngon", [[0, 0, TOP], [0.05, 0.01, TOP]]), ("box", [[-0.05, -0.05, TOP], [0.05, 0.05, TOP]])])
+def test_one_corner_radius_rounds_a_styled_cutter_too(shape, pts):
+    e = engine()
+    style = {"turn": 10.0}
+    sharp = e.field_draw_cut("plate", [0, 0, 1.0], DOWN, shape, pts, 0.01, style=style)
+    a = e.field(sharp["boolean"])
+    e.undo()
+    b = e.field(e.field_draw_cut("plate", [0, 0, 1.0], DOWN, shape, pts, 0.01, corner_radius=0.004, style=style)["boolean"])
+    q = np.random.default_rng(0).uniform([-0.06, -0.06, 0.009], [0.06, 0.06, 0.02], (60000, 3))
+    filled = (a.distance(q) > 0) & (b.distance(q) < 0)
+    assert filled.any() and not ((a.distance(q) < -1e-9) & (b.distance(q) > 1e-9)).any()
+    # the same sizes set by hand on the node, as the Lens does
+    e.create_node("field_outline", "o", {"shape": "box", "size": [0.1, 0.1, 0.02], "corner_radius": 0.01, "turn": 45.0})
+    assert at(e.field("o"), [0, 0.0705, 0])[0] > 1e-3
+
+
+def test_a_filter_from_an_older_scene_switches_to_flat():
+    e = engine()
+    n = e.field_bevel_all("plate", 0.006, "round")["node"]
+    e.set_node_param(n, "cell", 0.003)
+    e.scene.graph["nodes"][n]["version"] = 1
+    s = 0.006 * (1 - np.sqrt(0.5))
+    o, d = _ray([0.2 - s, 0, TOP - s], [1, 0, 1])
+    e.field_bevel_edit(n, o, d, style="switch")
+    assert e.get_node(n)["params"]["filter"] == "chamfer"
+
+
+def test_edit_bevel_on_a_keyed_width():
+    e = engine()
+    e.set_node_param("plate", "corner_style", "flat")
+    e.set_keyframe("plate", "corner_radius", 0, 0.004)
+    e.set_keyframe("plate", "corner_radius", 10, 0.012)
+    s = 0.5 * 0.012
+    o, d = _ray([0.2 - s, 0, TOP - s], [1, 0, 1])
+    b = e.field_bevel_at("plate", o, d, frame=10)
+    assert b["node"] == "plate" and b["width"] == pytest.approx(0.012)
+    e.field_bevel_edit("plate", o, d, width=0.008, frame=10)
+    g = Graph(e.scene.graph)
+    assert g.params_at("plate", 10)["corner_radius"] == pytest.approx(0.008)
+    assert g.params_at("plate", 0)["corner_radius"] == pytest.approx(0.004)
+
+
+def test_a_drag_can_change_a_choice():
+    """What every live preview goes through: sizes and choices together."""
+    e = engine()
+    g = Graph(copy.deepcopy(e.scene.graph))
+    assert g.set_values_at("plate", {"corner_radius": 0.01, "corner_style": "flat"}) == []
+    assert g.nodes["plate"]["params"]["corner_style"] == "flat" and g.nodes["plate"]["params"]["corner_radius"] == 0.01
+
+
+def test_the_shapes_list_shows_a_cutter_as_one_shape():
+    from orrunfx.fields import shapes as SH
+
+    e = engine()
+    out = _styled_pocket(e, wall=0.004, copies="line", count=2, step=[0.13, 0, 0])
+    f = e.field(out["boolean"])
+    rows = {r["name"]: r for r in SH.rows(f, e.scene.graph)}
+    assert set(rows) == {"plate", out["outline"]}
+    assert rows[out["outline"]] == {"name": out["outline"], "type": "field_outline", "adds": False,
+                                    "boolean": out["boolean"], "input": "b"}
+    q = np.random.default_rng(0).uniform([-0.2, -0.15, -0.02], [0.2, 0.15, 0.03], (3000, 3))
+    np.testing.assert_allclose(SH.view(f, {out["outline"]}).distance(q), e.field("plate").distance(q))
+    np.testing.assert_allclose(SH.view(f, solo=out["outline"]).distance(q), e.field(out["outline"]).distance(q))

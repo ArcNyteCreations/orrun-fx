@@ -15,6 +15,7 @@ import numpy as np
 from .filters import _CREASE, _normals, creases, grid
 
 MAX_STORES = 8  # runs that share a tile need stores of their own; past this many they share (soft mitres)
+FADE = 4.0  # the deepest a cut is stored, in bevel widths (a right angle needs 2.42)
 
 
 class _Flipped:
@@ -107,17 +108,31 @@ def _ends(f, run: dict, cell: float) -> list[tuple[np.ndarray, np.ndarray]]:
     return out
 
 
-def _cut(run: dict, tree, width: float, slack: float, q: np.ndarray) -> np.ndarray:
+def _cut(run: dict, tree, width: float, slack: float, q: np.ndarray) -> tuple:
     """The distance to the flat cut along a run at ``q``: positive in the sliver the bevel takes away. It stops
-    ``slack`` past the faces, so nothing else of the part is touched."""
-    i = tree.query(q, workers=-1)[1]
+    ``slack`` past the faces, so nothing else of the part is touched. Also the distance to the two faces alone."""
+    if _alike(run["n0"], run["n1"], run["n0"][0], run["n1"][0]).min() > 2 - 1e-10:
+        i = np.zeros(1, np.int64)  # a straight edge: any of its points tells the same
+    else:
+        i = tree.query(q, workers=-1)[1]
     n0, n1, v = run["n0"][i], run["n1"][i], q - run["x"][i]
     v = v - (v * run["t"][i]).sum(1)[:, None] * run["t"][i]
     m = n0 + n1
     m /= np.maximum(np.linalg.norm(m, axis=1), 1e-12)[:, None]
     half = 0.5 * np.linalg.norm(n0 - n1, axis=1)  # the sine of half the turn: ``width`` is measured along each face
     d = (v * m).sum(1) + width * half
-    return np.minimum(d, slack - np.maximum((v * n0).sum(1), (v * n1).sum(1)))
+    f = np.maximum((v * n0).sum(1), (v * n1).sum(1))  # the two faces, without the cut
+    deep = _deep(run, width)
+    if deep >= FADE * width:  # a shallow edge: past here the cut sinks below the faces with no step
+        d = d - np.maximum(-(v * m).sum(1) - 0.75 * deep, 0.0) * 1.2 * half
+    return np.minimum(d, slack - f), f
+
+
+def _deep(run: dict, width: float) -> float:
+    """How far from the edge, into the part, the cut is still nearer than both faces: an offset or a shell made
+    after the bevel reads the field that far in."""
+    half = float(np.max(0.5 * np.linalg.norm(run["n0"] + run["n1"], axis=1)))  # the cosine of half the turn
+    return width * min(np.sqrt((1.0 + half) / max(1.0 - half, 1e-9)), FADE)
 
 
 def _stops(f, run: dict, cell: float, slack: float) -> list[tuple[np.ndarray, np.ndarray]]:
@@ -176,7 +191,7 @@ def chamfered(f, inside: bool, cell: float, width: float) -> tuple[list, str]:
     # edges that run the same way rarely meet: taken together they fill the fewest stores (three for a box)
     runs.sort(key=lambda r: (int(np.argmax(np.abs(r["t"]).mean(0))), -len(r["x"])))
     _mitres(runs, cell)
-    fine = max(0.5 * cell, width / 16)  # a bevel is flat across: a wide one needs no finer grid
+    fine = max(0.5 * cell, width / 8)  # a bevel is flat across: a wide one needs no finer grid
     size = SPAN * fine
     loc = np.stack(np.meshgrid(*[np.arange(TILE)] * 3, indexing="ij"), -1).reshape(-1, 3)
     stores: list = []
@@ -184,16 +199,20 @@ def chamfered(f, inside: bool, cell: float, width: float) -> tuple[list, str]:
     for run in runs:
         x = run["x"]
         tree = cKDTree(x)
-        far = max([1.2, *(1.1 * m[1] for m in run["mitres"].values())]) * width + 2 * fine
+        far = max([1.02 * _deep(run, width), *(1.1 * m[1] * width for m in run["mitres"].values())]) + 2 * fine
         lo, hi = (np.floor(v / size).astype(np.int64) for v in (x.min(0) - far, x.max(0) + far))
         t = np.stack(np.meshgrid(*[np.arange(lo[a], hi[a] + 1) for a in range(3)], indexing="ij"), -1).reshape(-1, 3)
         t = t[tree.query((t.astype(np.float64) + 0.5) * size, distance_upper_bound=far + 0.87 * size, workers=-1)[0]
               < np.inf]
+        # most of those hold nothing nearer than the faces: one look at each tile's middle tells (3 is above the
+        # steepest the two can part)
+        d, f_ = _cut(run, tree, width, 2 * fine, (t + 0.5) * size)
+        t = t[(d > np.minimum(f_, -2 * fine) - 3 * 0.87 * size)]
         if not len(t):
             continue
         v = ((t[:, None] * SPAN + loc[None]).reshape(-1, 3)) * fine
-        vals = _cut(run, tree, width, 2 * fine, v).reshape(len(t), -1)
-        some = vals.max(1) > -2 * fine
+        vals, faces = (a.reshape(len(t), -1) for a in _cut(run, tree, width, 2 * fine, v))
+        some = (vals > faces).any(1) | (vals.max(1) > -2 * fine)
         t, vals, v = t[some], vals[some], v.reshape(len(t), -1, 3)[some]
         stop = np.full(vals.shape, np.inf)
         for at, n in _stops(g, run, cell, 2 * fine):

@@ -1182,6 +1182,9 @@ class Graph:
             for i, v in comps:
                 chan = A.channel_name(param, i)
                 old = now[i] if spec.vector else now
+                if isinstance(v, str):  # a choice or a text: nothing to key
+                    plain = v
+                    continue
                 if math.isclose(float(v), float(old), rel_tol=0, abs_tol=1e-12):
                     continue
                 if chan in n.get("expr", {}):

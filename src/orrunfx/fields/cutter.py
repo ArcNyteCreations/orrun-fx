@@ -123,6 +123,10 @@ def recipe(p: dict, name: str, lasso) -> tuple[dict, dict]:
     t = float(p["size"][2])
     pts = base_points(p, lasso)
     long = 4.0 * (t + float(np.max(p["size"][:2])))  # endless, for everything the cut to length leaves
+    p = dict(p)
+    for k in ("corner", "cap"):  # one size for every edge, where these have none of their own
+        if not p[k] and float(p["corner_radius"]) > 0:
+            p[k], p[f"{k}_style"] = float(p["corner_radius"]), "round"
     corner, cap, wall = float(p["corner"]), float(p["cap"]), float(p["wall"])
     parts: dict = {}
 

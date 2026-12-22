@@ -11,6 +11,8 @@ The maths is the character core's field modeler (``splatchar.model``); these nod
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 
 from ..fields.mesh import mesh_field, split_quads
@@ -26,7 +28,7 @@ PREVIEW_RESOLUTION = 96  # cells across a field's quick brick store (the viewpor
 PREVIEW_BRICKS = 1024  # a terrain tile's preview reads the finest level with at most this many bricks
 MAX_EXTENT = 500.0  # metres; past this the bounds are endless (a half space) and must be set by hand
 
-_V = dict(unit="m", soft_min=-2.0, soft_max=2.0, step=0.01, vector=True)
+_V: dict[str, Any] = dict(unit="m", soft_min=-2.0, soft_max=2.0, step=0.01, vector=True)
 _CENTER = ParamSpec("Center", **_V, help="Where the shape sits")
 _ROT = ParamSpec("Rotation", "°", -3600.0, 3600.0, -180.0, 180.0, 1.0, 1, vector=True,
                  help="Turns the shape, in degrees about X, then Y, then Z")
