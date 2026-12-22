@@ -308,27 +308,129 @@ def dab_mapper(field):
     return mapper
 
 
-def paint_field(field, layers: list, resolution: int = 256, detail: int = 0):
+def paint_field(field, layers: list, resolution: int = 256, detail: int = 0, stack=None):
     """The painted store of ``field`` (a FieldModel): one store, or an assembly of the import's painted parts
-    placed as before. ``detail``: texels a tile side (0 the store's own, 8, 16, 32, -1 auto)."""
-    from ..unified.bricks import BrickStore
+    placed as before. ``detail``: texels a tile side (0 the store's own, 8, 16, 32, -1 auto). ``stack``: the layers
+    as data (the node's JSON list); with it, a stack that differs from the last one on this field only in brush
+    strokes repaints only the tiles those strokes reach."""
+    from .surface import TileSamples
+
+    inst, s, cell = _samples_for(field, resolution, detail, layers)
+    images = _stamps(stack) if stack is not None else None
+    stores = None
+    if stack is not None:
+        was = next((d for d in _DONE if d[0] is s and d[2] == images), None)
+        dirty = changed_strokes(was[1], stack) if was is not None else None
+        if was is not None and dirty is not None:
+            mapper = dab_mapper(field)
+            tiles = s.tiles_near(_reach(dirty, mapper))
+            if not len(tiles):
+                stores = was[3]
+            elif len(tiles) <= PARTIAL * len(s.tile_starts()):
+                part = TileSamples(s, tiles)
+                stores = s.patch(was[3], tiles, _evaluate(field, part, layers, cell, mapper))
+    if stores is None:
+        stores = s.write(_evaluate(field, s, layers, cell, dab_mapper(field)))
+    if stack is not None:
+        _DONE.insert(0, (s, stack, images, stores))
+        del _DONE[_KEEP:]
+    return _placed(stores, inst, cell)
+
+
+PARTIAL = 0.5  # more of the tiles than this: the whole stack is as quick
+_DONE: list = []  # the last results: (samples, stack as data, image stamps, stores), newest first
+
+
+def _evaluate(field, s, layers: list, cell: float, mapper) -> dict:
     from . import fills as F
     from .features import resolver
     from .stack import evaluate
     from .strokes import rasterise
 
-    inst, s, cell = _samples_for(field, resolution, detail, layers)
-    mapper = dab_mapper(field)
-    ch = evaluate(s, layers, resolver(field, s.positions, cell), projections_of(s, layers),
-                  strokes=lambda ly: rasterise(s, ly.meta.get("strokes", []), mapper(ly.meta.get("frames", ""))),
-                  fills=lambda c, spec: F.evaluate(s, c, spec))
-    stores = s.write(ch)
+    return evaluate(s, layers, resolver(field, s.positions, cell), projections_of(s, layers),
+                    strokes=lambda ly: rasterise(s, ly.meta.get("strokes", []), mapper(ly.meta.get("frames", ""))),
+                    fills=lambda c, spec: F.evaluate(s, c, spec))
+
+
+def _placed(stores: list, inst: list, cell: float):
+    from ..unified.bricks import BrickStore
+
     if len(stores) == 1 and np.allclose(inst[0][1], np.eye(3, 4)):
         return stores[0]
     asm = BrickStore(np.zeros(3), cell, dense_top=False, name="painted")
     for st, (_, m) in zip(stores, inst, strict=True):
         asm.instance(st, np.asarray(m, np.float64).reshape(1, 3, 4))
     return asm
+
+
+def _stamps(stack) -> list:
+    """Every image the stack reads with its time and size: one edited on disk repaints everything."""
+    out = []
+    for img in sorted(set(_images(stack))):
+        try:
+            stt = os.stat(img)
+            out.append((img, stt.st_mtime_ns, stt.st_size))
+        except OSError:
+            out.append((img, None, None))
+    return out
+
+
+def changed_strokes(old: list, new: list) -> list | None:
+    """The strokes that make stack ``new`` (data, bottom first) differ from ``old``, as (stroke, the layer's frames):
+    outside their reach both paint the same. None when more than brush strokes changed (a fill, a mask on a folder)."""
+    if old == new:
+        return []
+    a = 0
+    while a < min(len(old), len(new)) and old[a] == new[a]:
+        a += 1
+    b = 0
+    while b < min(len(old), len(new)) - a and old[-1 - b] == new[-1 - b]:
+        b += 1
+    o, n = old[a:len(old) - b], new[a:len(new) - b]
+    out: list = []
+    if len(o) == len(n):
+        for x, y in zip(o, n, strict=True):
+            got = _changed_item(x, y)
+            if got is None:
+                return None
+            out += got
+        return out
+    for x in o + n:
+        if x.get("kind") != "paint":
+            return None
+        out += [(s, x.get("frames", "")) for s in x.get("strokes", [])]
+    return out
+
+
+def _changed_item(x: dict, y: dict) -> list | None:
+    names = ("name", "meta")  # what no texel depends on
+    kind = x.get("kind", "fill")
+    if kind != y.get("kind", "fill"):
+        return None
+    inner = {"paint": "strokes", "folder": "layers"}.get(kind)
+    rest = [{k: v for k, v in d.items() if k not in (*names, inner)} for d in (x, y)]
+    if kind == "folder":
+        return changed_strokes(x.get("layers", []), y.get("layers", [])) if rest[0] == rest[1] else None
+    if kind != "paint":
+        return [] if rest[0] == rest[1] else None
+    p, q = x.get("strokes", []), y.get("strokes", [])
+    k = 0
+    if rest[0] == rest[1]:  # else its opacity or a mask changed: everywhere it is painted
+        while k < min(len(p), len(q)) and p[k] == q[k]:
+            k += 1
+    return [(s, x.get("frames", "")) for s in p[k:]] + [(s, y.get("frames", "")) for s in q[k:]]
+
+
+def _reach(strokes: list, mapper) -> np.ndarray:
+    """[x, y, z, reach] of every dab of (stroke, frames) pairs where the paint lands now: mirrored, then moved."""
+    from .strokes import dabs_of, mirrored
+    from .surface import REACH
+
+    out = []
+    for s, frames in strokes:
+        d = mapper(frames)(s, mirrored(dabs_of(s), s.get("mirror", ""), s.get("origin")))
+        out.append(np.concatenate([d[:, :3], d[:, 3:4] * REACH], 1))
+    return np.concatenate(out) if out else np.zeros((0, 4))
 
 
 def content_key(field, stack: str, resolution: int, detail: int = 0) -> str:

@@ -121,7 +121,7 @@ class Compiled:
         self.want: set[str] = set()
         self.features = features  # name -> feature mask spec (paint.features), resolved by the caller
         self.projections = projections or {}  # id(spec) -> (n, 4) rgba per sample
-        self.radius = float(np.median(samples.radius)) if len(samples) else 0.0
+        self.radius = samples.median_radius
         base = samples.base()
         self.base = base
         self._row([5, self._put(np.concatenate([np.asarray(base[c], np.float64).reshape(len(samples), -1)
@@ -231,11 +231,10 @@ class Compiled:
             q = [scale, _octaves(self.radius, scale, int(p.get("octaves", 4))), float(p.get("roughness", 0.5)),
                  int(p.get("seed", 0)), _fade(self.radius, scale)]
         elif k == "height":
-            s = self.s
             axis = np.asarray(p.get("axis", (0, 0, 1)), np.float64)
             axis = axis / max(np.linalg.norm(axis), 1e-12)
-            h = s.positions @ axis if len(s) else np.zeros(1)
-            head[1], q = 7, [*axis, float(p.get("start", np.min(h))), float(p.get("end", np.max(h)))]
+            lo, hi = self.s.heights(axis)
+            head[1], q = 7, [*axis, float(p.get("start", lo)), float(p.get("end", hi))]
         elif k == "facing":
             d = np.asarray(p.get("direction", (0, 0, 1)), np.float64)
             d = d / max(np.linalg.norm(d), 1e-12)

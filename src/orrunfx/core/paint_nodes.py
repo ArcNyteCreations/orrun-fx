@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import json
+
 from ..fields.model import FieldError, FieldModel
 from .field_nodes import FIELD_IN, FIELD_OUT, _need
 from .nodegraph import GraphError, node
@@ -51,7 +53,7 @@ def _field_paint(ctx, inputs, p):
         from ..paint.stack import StackError
 
         try:
-            st = PN.paint_field(f, layers, int(p["resolution"]), detail)
+            st = PN.paint_field(f, layers, int(p["resolution"]), detail, json.loads(p["stack"] or "[]"))
         except (StackError, ValueError, TypeError, KeyError, RuntimeError) as e:
             raise GraphError(f"node {ctx.node_id!r}: {e}") from None
         root = f.nodes[f.root]
