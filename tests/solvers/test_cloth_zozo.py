@@ -257,3 +257,26 @@ def test_stitches_get_stronger_with_stiffer_cloth():
     assert k["cotton"] == k["silk"] == 1.0  # soft fabrics keep ZOZO's default
     assert 1.0 < k["denim"] < k["canvas"] <= 10.0
     assert k["leather"] == 10.0
+
+
+def test_first_free_vertex_is_the_plain_loops():
+    from scipy.spatial import cKDTree
+
+    rng = np.random.default_rng(0)
+    want = rng.uniform(0, 2, (400, 3))
+    want[300:] = want[:100]  # seams: two or three vertices in one place, each to be used once
+    want[350:] = want[:50]
+    raw = want[rng.permutation(400)].astype(np.float32)
+    ids = np.arange(1000, 1400)
+    for m in (want[:300], want):
+        r = raw if len(m) == 400 else m[::-1].astype(np.float32)
+        cand = cKDTree(r).query(m, k=8)[1]
+        used, loop = set(), []
+        for row, x in zip(cand.tolist(), m, strict=True):
+            loop.append(next(c for c in row if c not in used and np.allclose(r[c], x, atol=1e-6)))
+            used.add(loop[-1])
+        assert Z._first_free(r, m, cand, ids).tolist() == loop
+    moved = want.copy()
+    moved[7] += 0.01
+    with pytest.raises(RuntimeError, match="vertex 1007 not found"):
+        Z._first_free(raw, moved, cKDTree(raw).query(moved, k=8)[1], ids)

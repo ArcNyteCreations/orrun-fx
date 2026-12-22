@@ -690,10 +690,14 @@ CLOTH_KINDS = ("garments", "straps", "hardware", "animated_boxes", "mesh_collide
 
 @dataclass
 class GasDomain:
-    """A box of air the gas solver simulates smoke, heat and fire in (sparse: only busy parts cost memory).
+    """The air the gas solver simulates smoke, heat and fire in. It has no box: it grows 8^3-voxel tiles wherever
+    smoke, heat or fuel goes, so only busy parts cost memory (docs/plans/sims-cache-boxless.md).
 
-    ``voxel_size`` sets the detail. ``closed`` lists the sides that are solid walls ("-z" is the ground);
-    open sides let smoke leave. Temperatures are kelvin above ``ambient`` air: hot gas rises by the ideal
+    ``lo`` and ``hi`` place the voxel grid and the walls: ``closed`` lists the sides that are solid walls there
+    ("-z" is the ground); open sides have no end, smoke spreads past them as far as it goes. ``voxel_size`` sets
+    the detail. ``pad`` tiles of still air stay awake round the gas (2 keeps the edge of the awake air from pulling
+    on a plume; 1 bends it by ~3 %), and ``max_tiles`` caps the awake tiles (~40 KB each): past it the smoke stops
+    spreading, with a warning. Temperatures are kelvin above ``ambient`` air: hot gas rises by the ideal
     gas law (its exact density deficit), times ``buoyancy``. ``vorticity`` adds back small swirls, ``dissipation`` [1/s]
     thins smoke, ``cooling`` [1/s] brings heat back to ambient. ``wind`` blows through the domain [m/s].
     """
@@ -710,6 +714,8 @@ class GasDomain:
     dissipation: float = 0.0
     cooling: float = 0.6
     wind: Vec3 = (0.0, 0.0, 0.0)
+    pad: int = 2
+    max_tiles: int = 100_000
     cfl: float = 1.0  # most voxels gas may travel per step; the solver adds steps to keep it
     max_steps: int = 8  # most gas steps per frame
     # combustion (used when a source emits fuel): fuel burns above ``ignition`` K over ambient at up to
@@ -786,10 +792,12 @@ MPM_SHAPES = ("box", "sphere")
 
 @dataclass
 class MpmDomain:
-    """The box the MPM solver (sand, snow, mud) works in (docs/MPM.md). ``cell`` is the grid's cell [m]; bodies
-    get 2 x 2 x 2 particles a cell. Its sides are walls with ``friction``; ``ground`` puts the ground (z = 0)
-    under the material when there is no tank. Only the cells material is in cost memory, so a big domain is
-    cheap until the material spreads through it."""
+    """Where the MPM solver (sand, snow, mud) works (docs/MPM.md). It has no box: the grid grows 4^3-cell blocks
+    wherever the material goes, so only the cells material is in cost memory. ``lo`` and ``hi`` say where the
+    grid's blocks are counted from (and where the ground may be); they are not walls. ``cell`` is the grid's cell
+    [m]; bodies get 2 x 2 x 2 particles a cell. ``ground`` puts the ground (z = 0) under the material when there is
+    no tank, with ``friction``. Particles that fall below ``kill_below`` [m] leave the grid; ``max_blocks`` caps the
+    grid (~3 KB a block): past it the frame stops with an error that names it."""
 
     name: str
     lo: Vec3 = (-1.0, -1.0, 0.0)
@@ -797,6 +805,8 @@ class MpmDomain:
     cell: float = 0.02
     ground: bool = True
     friction: float = 0.5
+    kill_below: float = -10.0
+    max_blocks: int = 1_000_000
     solver: str = "mpm"
 
 

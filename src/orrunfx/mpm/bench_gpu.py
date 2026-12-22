@@ -26,9 +26,7 @@ def speed(n_target: int) -> dict:
     g = np.stack(np.meshgrid(*[np.arange(round(side / sp))] * 3, indexing="ij"), -1).reshape(-1, 3)
     x = ((g + 0.5) * sp + [0.3, 0.3, 0.05]).astype(np.float32)
     m = M.resolve("sand")
-    size = np.array([1.0, 1.0, 0.6])
-    nb = np.ceil((size + 6 * dx) / (4 * dx)).astype(int)
-    core = MpmCore(np.full(3, -3 * dx), dx, nb, M.record(m, sp ** 3)[None], x, np.zeros_like(x),
+    core = MpmCore(np.full(3, -3 * dx), dx, M.record(m, sp ** 3)[None], x, np.zeros_like(x),
                    np.zeros(len(x), np.uint32), np.zeros((len(x), 2), np.float32), [M.wave_speed(m)],
                    ground=0.0, ground_mu=0.6, wall_mu=0.3)
     core.run(1 / 24)  # records and warms up

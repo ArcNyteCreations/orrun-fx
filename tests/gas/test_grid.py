@@ -22,7 +22,11 @@ def test_shape_and_tiles():
     assert g.n_active == 0
     t = g.tiles_in_box((0.3, 0.1, 0.1), (0.35, 0.12, 0.2))
     assert {tuple(x) for x in t} == {(1, 0, 0)}
-    assert len(g.tiles_in_box((5, 5, 5), (6, 6, 6))) == 0
+    # open sides have no end: a box far outside the nominal domain still has tiles, to negative coordinates too
+    assert len(g.tiles_in_box((5, 5, 5), (6, 6, 6))) == 125
+    assert {tuple(x) for x in g.tiles_in_box((-0.3, 0.1, 0.1), (-0.26, 0.12, 0.2))} == {(-2, 0, 0)}
+    # behind closed sides nothing is: those are walls
+    assert len(grid(closed=63).tiles_in_box((5, 5, 5), (6, 6, 6))) == 0
 
 
 def test_values_survive_and_new_tiles_start_empty():
@@ -110,9 +114,9 @@ def test_empty_blocks_are_released_and_reused():
     g.set_tiles(np.array([[0, 0, 0], [100, 100, 100]]))
     blocks = len(g._leaf)
     g.set_tiles(np.array([[0, 0, 0]]))
-    assert g.slot_at(100, 100, 100) == -1 and (g._top >= 0).sum() == 1
+    assert g.slot_at(100, 100, 100) == -1 and len(g._top) == 1
     g.set_tiles(np.array([[0, 0, 0], [50, 50, 50]]))
-    assert len(g._leaf) == blocks and (g._top >= 0).sum() == 2
+    assert len(g._leaf) == blocks and len(g._top) == 2
 
 
 def test_kernel_lookup_matches_host_lookup():

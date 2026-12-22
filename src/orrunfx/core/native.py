@@ -717,6 +717,10 @@ TWINS: dict[str, tuple[str, str]] = {
     # mesh closest points and rays (skin, prop baking, hair growth; replaced Warp's wp.Mesh): same answers up to
     # which of two equally near triangles is picked and the last bits of the barycentrics
     "MeshBvh": ("orrunfx.unified.meshquery.MeshQuery", CLOSE),
+    # the same answer for every point that is not on the surface (the sum of angles is rounded differently)
+    "winding_inside": ("orrunfx.destruction.fracture.winding_inside", CLOSE),
+    "voxel_fill": ("orrunfx.audio.modal.tetmesh.inside_cells", BIT_EXACT),
+    "quad_positions": ("orrunfx.unified.quadmesh._pos_sweeps", BIT_EXACT),
 }
 # Kernels with no numpy twin: features built on them need the compiled core and say so without it (owner rule
 # 2026-12-15: no new numpy brick code; docs/NATIVE_CORE.md "Compiled only"). Kernel -> the module that uses it,

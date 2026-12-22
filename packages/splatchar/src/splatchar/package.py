@@ -80,8 +80,10 @@ class Character:
 
 
 def slug(name: str) -> str:
+    """The file name of a character. Never empty: a name with no Latin letter or digit ("日本", "?") is "character"
+    (USD refuses to make a layer called just ".usda")."""
     root = prim_name(name)
-    return re.sub(r"_+", "_", re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", root)).lower().strip("_")
+    return re.sub(r"_+", "_", re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", root)).lower().strip("_") or "character"
 
 
 # ---------------------------------------------------------------- fingerprint

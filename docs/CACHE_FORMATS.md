@@ -17,3 +17,12 @@ nobody should keep or ship it. **Experimental** means: works, but the layout may
 
 `tests/test_cache_formats.py` checks that the version marks in the code are the ones this page lists, so a
 format change cannot slip in without this page (and a reader for the old version) changing with it.
+
+## Re-sim from the edited frame (Dec 2026)
+
+An edit keeps the frames before the first frame it changes (`core/simcache.py`). The cache is cut after the last
+COMMIT record of the newest checkpoint before that frame (`truncate_after`; duplicate frames from an earlier carry-on
+are cut too), and the run carries on from that checkpoint. The checkpoint holds only sim state: tables built from the
+scene are rebuilt, and a META record `build` holds their digests so an edit can tell which ones it changed. An edit at
+frame 0, a different scene, or a cache with no checkpoint before the edit (ZOZO and NeDO cloth write none) starts
+over; a bake says which in `resim_from` and `resim_reason`. The layout of the file does not change.

@@ -18,7 +18,7 @@ import numpy as np
 import warp as wp
 
 from .grid import TILE, GridView, TileGrid, index, kind_at, voxel_of
-from .tiles import sealed_pockets
+from .tiles import level_span, sealed_pockets
 
 
 @wp.func
@@ -207,7 +207,7 @@ class PressureSolver:
             tiles = g.active_tiles()
             shape = np.array(g.shape)
             dx = g.dx
-            while self.multigrid and len(tiles) > 1 and max(shape) > 2 * TILE:
+            while self.multigrid and len(tiles) > 1 and level_span(tiles, shape) > 2 * TILE:
                 tiles = np.unique(tiles >> 1, axis=0)
                 shape = (shape + 1) // 2
                 dx *= 2.0

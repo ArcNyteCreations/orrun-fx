@@ -75,7 +75,7 @@ class GasDomainSolver:
                          gravity=tuple(scene.settings.gravity), ambient=dom.ambient, buoyancy=dom.buoyancy,
                          smoke_weight=dom.smoke_weight, vorticity=dom.vorticity, wind=tuple(dom.wind),
                          scalar_advection=dom.advection, seed=scene.settings.seed, subgrid=dom.subgrid,
-                         velocity_advection=dom.velocity_advection)
+                         velocity_advection=dom.velocity_advection, pad=dom.pad, max_tiles=dom.max_tiles)
         if dom.velocity_advection not in VELOCITY_ADVECTION:
             raise ValueError(f"gas domain {dom.name!r}: velocity_advection must be one of "
                              f"{', '.join(VELOCITY_ADVECTION)}")
