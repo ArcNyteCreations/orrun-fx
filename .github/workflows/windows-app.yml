@@ -150,9 +150,9 @@ jobs:
         # app's VK_ADD_DRIVER_FILES in elevated processes, so the step above skips "simkit". Here the same bundled
         # lavapipe and Vulkan loader are named in the registry (the loader's system list, read even when elevated),
         # and the kit must run on them. Users start the app without admin rights, where the app's own setting works.
-        # Its picture check is slow by nature: lavapipe compiles the whole path tracer with LLVM on the CPU before
-        # the first sample (one thread, ~4 GB; 3 to 45 min on these runners, 2026-12-19; "first_sample_s" in the
-        # report). That is the real first-picture wait on a PC with no GPU, not a hang; the limit is for a real one.
+        # Its picture check waits for lavapipe to compile the path tracer with LLVM on one CPU thread before the first
+        # sample ("first_sample_s" in the report). The whole tracer took 3 to 51 min on these runners; since
+        # 2026-12-22 a still picture's program leaves out what its scene has none of (orrun-render still_switches).
         timeout-minutes: 80  # 2026-12-20 merge queue: over 60 with two renders (one now); branch run 19 min
         shell: pwsh
         run: |
@@ -160,6 +160,9 @@ jobs:
           $key = "HKLM:\SOFTWARE\Khronos\Vulkan\Drivers"
           New-Item -Path $key -Force | Out-Null
           New-ItemProperty -Path $key -Name $icd -Value 0 -PropertyType DWord -Force | Out-Null
+          # The picture below takes either 4-10 or 44-51 minutes with the same code (27 runs, 2026-12-21): log the machine
+          Get-CimInstance Win32_Processor | Select-Object Name, NumberOfCores, NumberOfLogicalProcessors, MaxClockSpeed | Format-List
+          Get-CimInstance Win32_OperatingSystem | Select-Object FreePhysicalMemory, FreeVirtualMemory | Format-List
           try {
             Start-Process -Wait -FilePath dist\orrunfx\orrunfx.exe -ArgumentList "--self-test","$pwd\selftest-lavapipe.json"
             $r = Get-Content selftest-lavapipe.json | ConvertFrom-Json

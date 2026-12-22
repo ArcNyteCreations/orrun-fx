@@ -159,16 +159,23 @@ def device_kernels(dev) -> dict:
     return made
 
 
-def shared_kernel(dev, file: str, entries: list, ntc_mode: int = 0):
+def shared_kernel(dev, file: str, entries: list, ntc_mode: int = 0, switches: dict[str, bool] | None = None):
     """(program, compute kernel) of ``load_program``, made once a device: a second renderer on it (a changed light or
     shot in the app's Rendered view) binds the pipeline the first one made. A kernel of its own would have the driver
-    compile it again, a minute for the path tracer, with the window stopped."""
+    compile it again, a minute for the path tracer, with the window stopped. ``switches``: pt.slang's link-time
+    switches (``SlangRenderer.still_switches``); each set of them is a program of its own."""
     made = device_kernels(dev)
     if VIEW_FILES not in made:
         made[VIEW_FILES] = [dev.load_module(f) for f in VIEW_FILES]
-    key = (file, tuple(entries), int(ntc_mode))
+    key = (file, tuple(entries), int(ntc_mode)) + ((tuple(switches.items()),) if switches else ())
     if key not in made:
-        prog = load_program(dev, file, list(entries), ntc_mode)
+        if switches:
+            mod = dev.load_module_from_source(
+                "pt_still_" + "".join(str(int(v)) for v in switches.values()),
+                "".join(f"export static const bool {k} = {'true' if v else 'false'};\n" for k, v in switches.items()))
+            prog = link_program(dev, [dev.load_module(file), mod], list(entries), ntc_mode)
+        else:
+            prog = load_program(dev, file, list(entries), ntc_mode)
         made[key] = (prog, dev.create_compute_kernel(prog))
     return made[key]
 
@@ -376,13 +383,16 @@ class SlangRenderer:
     def __init__(self, scene, api: str = "vulkan", device=None, field_normals: str = "smooth",
                  field_seam: float | None = None, field_ao: bool = False, field_filter: str | None = None,
                  field_lod: bool = False, field_lod_px: float = 1.0, textures: str = "full",
-                 texture_budget: int | None = None, ntc_settings=None, log=lambda _s: None):
+                 texture_budget: int | None = None, ntc_settings=None, log=lambda _s: None, still: bool = False):
         """``textures``: the surface tiles' memory tier. "full" (the default): texel tiles, 14 bytes a texel.
         "neural": every store's colour, roughness/metal, occlusion and normal tiles as neural texture compression
         (ntc.py; ~0.9 bytes a texel), baked now where the cache has no model (minutes a store). "auto": full unless
         the texel tiles pass ``texture_budget`` bytes (default ``ORRUN_TEXTURE_BUDGET_MB``, else 2048 MB); then the
         largest stores that have a cached neural model go neural until under it. Stores still over it without a
-        model are listed in ``ntc_wanted`` (the app bakes them in the background, ntc.model_for)."""
+        model are listed in ``ntc_wanted`` (the app bakes them in the background, ntc.model_for).
+
+        ``still``: this renderer only ever draws ``scene`` as given, off screen, so its program leaves out what the
+        scene has none of (still_switches). The picture is the same; the driver compiles far less."""
         from orrunrender import field as F
         from orrunrender import field_layout as G
         from orrunrender import field_tiles as FT
@@ -390,6 +400,7 @@ class SlangRenderer:
         from orrunrender.lights import SOBOL_DIRECTIONS
 
         self._check(scene)
+        self._still = still
         if not hasattr(self, "_geo"):  # FilmRenderer converted its scene already
             self._geo = scene.with_lamp_geometry()  # point/spot/area lamps as one-sided emissive meshes
             scene = self._geo.scene
@@ -790,8 +801,17 @@ class SlangRenderer:
         self.keep += blases + [il]
 
     def _main_kernel(self) -> tuple:
-        """(program, compute kernel) this renderer draws with."""
-        return self.shared_kernel("pt.slang", ["pt_main"])
+        """(program, compute kernel) this renderer draws with. ``still``: the full one when a view on this device has
+        made it already (nothing left to compile), else one without the code the scene has no use for."""
+        if not self._still or ("pt.slang", ("pt_main",), int(self.ntc_mode)) in device_kernels(self.dev):
+            return self.shared_kernel("pt.slang", ["pt_main"])
+        return shared_kernel(self.dev, "pt.slang", ["pt_main"], self.ntc_mode, self.still_switches())
+
+    def still_switches(self) -> dict[str, bool]:
+        """pt.slang's link-time switches for this scene (``still``): False for what it has none of."""
+        return {"PT_LIVE": False, "PT_STRANDS": self.n_pieces > 0,
+                "PT_PRINCIPLED": any(m.bsdf is not None for m in self.scene.materials),
+                "PT_SSS": bool(self.has_sss), "PT_THIN": bool(self.flags["g_thin"])}
 
     # -- programs: every program that reads tiles links the neural tier's mode (field.slang NTC_MODE) ---------------
     def ntc_constants(self):
@@ -1105,6 +1125,7 @@ def render_picture(scene, spp: int = 64, seed: int = 0, api: str | None = None, 
     try:  # the FR1 core when it covers the scene (smaller kernel), else film mode
         SlangRenderer._check(None, scene)
         cls = SlangRenderer
+        kw = {**kw, "still": True}
     except ValueError:
         cls = FilmRenderer
     for attempt in range(retries + 1):

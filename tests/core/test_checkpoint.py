@@ -51,13 +51,21 @@ def test_gas_with_rigid_bodies_resumes_bit_identical():
     """Gas tiles grow between frames: the restored sim takes the saved tile layout, not its own."""
     def make():
         sc = Scene(settings=Settings(device="cpu"), tank=Tank((-0.4, -0.4, 0.0), (0.4, 0.4, 0.02)))
-        sc.add(GasDomain("air", lo=(-0.4, -0.4, 0.0), hi=(0.4, 0.4, 1.6), voxel_size=0.05, closed=()))
+        sc.add(GasDomain("air", lo=(-0.4, -0.4, 0.0), hi=(0.4, 0.4, 1.6), voxel_size=0.05, closed=(),
+                         pad=1, max_tiles=256))  # open sides: a wider pad wakes far more still air (minutes)
         sc.add(GasSource("jet", center=(0.0, 0.0, 0.15), size=(0.15, 0.15, 0.15), velocity=(0.0, 0.0, 12.0),
                          temperature=0.0))
         sc.add(RigidBox("chip", position=(0.0, 0.0, 0.5), half_extents=(0.04, 0.04, 0.005), density=30.0))
         sc.coupling = [{"source": "rigid", "target": "gas", "mode": "lagged"}]
-        return Simulation(sc)
+        sims.append(Simulation(sc))
+        return sims[-1]
+    sims = []
     _check_resume(make, 4, 3)
+    sim = make()
+    sim.step(4)
+    before = len(sim.solvers["gas"].gas.grid.active_tiles())
+    gas = sims[0].solvers["gas"].gas
+    assert len(gas.grid.active_tiles()) > before and not gas.budget_hit, "the test needs tiles that wake after the resume"
 
 
 def test_sleeping_pile_resumes_with_its_sleep_state():

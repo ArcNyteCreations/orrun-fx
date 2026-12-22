@@ -202,3 +202,30 @@ def test_plugin_shards_run_every_test_exactly_once(tmp_path):
                              capture_output=True, text=True, cwd=tmp_path, env=env).stdout
         ran += int(out.split(" passed")[0].split()[-1]) if " passed" in out else 0
     assert ran == 10
+
+
+def test_longest_modules_start_first_and_stay_together():
+    ids = ["tests/a.py::x", "tests/b.py::x", "tests/b.py::y", "tests/c.py::x"]
+    order = pr_tier.longest_first(ids, {"tests/a.py::": 1.0, "tests/b.py::": 9.0, "tests/c.py::": 60.0})
+    assert [ids[i] for i in order] == ["tests/c.py::x", "tests/b.py::x", "tests/b.py::y", "tests/a.py::x"]
+
+
+def test_plugin_starts_the_longest_module_first(tmp_path):
+    t = tmp_path / "tests"
+    t.mkdir()
+    (t / "conftest.py").write_text(
+        "def pytest_configure(config):\n"
+        "    from orrunfx_tier import TierPlugin\n"
+        "    config.pluginmanager.register(TierPlugin(), 'orrunfx-tier')\n")
+    for name in ("a", "b", "c"):
+        (t / f"test_{name}.py").write_text("def test_one():\n    pass\n\ndef test_two():\n    pass\n")
+    (tmp_path / "map.json").write_text(json.dumps({"version": 1, "tests": {
+        "tests/test_a.py::test_one": {"call": 1}, "tests/test_a.py::test_two": {"call": 1},
+        "tests/test_b.py::test_one": {"call": 5}, "tests/test_b.py::test_two": {"call": 5},
+        "tests/test_c.py::test_one": {"call": 0}, "tests/test_c.py::test_two": {"call": 300}}}))
+    env = {**_job_free_env(), "PYTHONPATH": os.pathsep.join([str(ROOT / "src"), str(ROOT / "tests")]),
+           "ORRUNFX_SHARD": "1/1", "ORRUNFX_DURATIONS_MAP": str(tmp_path / "map.json")}
+    out = subprocess.run([sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", "-p",
+                          "no:randomly", "tests"], capture_output=True, text=True, cwd=tmp_path, env=env).stdout
+    ran = [ln.split("/")[-1] for ln in out.splitlines() if "::" in ln]
+    assert ran == [f"test_{m}.py::test_{k}" for m in ("c", "b", "a") for k in ("one", "two")], out

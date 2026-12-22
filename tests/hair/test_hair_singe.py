@@ -25,7 +25,7 @@ def _torch(temperature: float) -> Engine:
     e.connect("groom", "fibres", "mane", "fibres")
     e.connect("body", "geometry", "mane", "body")
     e.create_node("gas_domain", "air", {"lo": [-0.4, -0.4, 0.6], "hi": [0.4, 0.4, 1.3], "voxel_size": 0.025,
-                                         "sides": "open"})
+                                         "sides": "open", "pad": 1, "max_tiles": 64})  # (a budget: open air is slow)
     e.set_coupling("gas", "hair", "field")
     e.connect("air", "objects", _solver(e, "gas"), "objects")
     e.create_node("gas_source", "torch", {"center": [0.12, 0.0, 0.82], "size": [0.08, 0.08, 0.06],
