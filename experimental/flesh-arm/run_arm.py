@@ -71,7 +71,8 @@ def run(mesh="arm-5.npz", cases="bend,relaxed,swing", pull=1.5e5, tag=""):
     cases = ENV("FLESH_CASES", cases).split(",")
     frames = int(ENV("FLESH_FRAMES", "30"))
     OUT.mkdir(parents=True, exist_ok=True)
-    arm = Arm(HERE / mesh, contact=ENV("FLESH_CONTACT", "1") == "1", bulk=float(ENV("FLESH_BULK", "5e5")), pull=float(ENV("FLESH_PULL", str(pull))))
+    arm = Arm(HERE / mesh, contact=ENV("FLESH_CONTACT", "1") == "1", bulk=float(ENV("FLESH_BULK", "5e5")), pull=float(ENV("FLESH_PULL", str(pull))),
+              slide=float(ENV("FLESH_SLIDE", "0")), skin=float(ENV("FLESH_SKIN", "20")))
     say(mesh=mesh, tag=tag, nodes=arm.m.n, free=int((arm.m.mass > 0).sum()), tets=len(arm.tet), contact_tris=len(arm.m.tri), sub=sub, newton=newton, cg=cg,
         girth_rest_mm=round(1e3 * arm.girth(arm.x), 1))
     move = frames * 0.8
@@ -82,7 +83,8 @@ def run(mesh="arm-5.npz", cases="bend,relaxed,swing", pull=1.5e5, tag=""):
     for case in cases:
         if case in ("bend", "relaxed"):
             on = 1.0 if case == "bend" else 0.0
-            x, _, tm = play(arm, bend, lambda t: on * smooth(t / move), frames, sub, newton, cg)
+            solid = (lambda t: arm.bone(FULL * smooth(t / move))) if arm.bone_pts is not None else None
+            x, _, tm = play(arm, bend, lambda t: on * smooth(t / move), frames, sub, newton, cg, bone=solid)
             np.savez_compressed(OUT / f"flesh-{case}{tag}.npz", x=x.astype(np.float32))
             say(case=case, **tm, **arm.report(x))
             say(case=case, girth_mm=round(1e3 * arm.girth(x), 1), pct=round(100 * (arm.girth(x) / arm.girth(arm.x) - 1), 1))

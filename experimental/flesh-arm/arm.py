@@ -16,11 +16,13 @@ PASSIVE = 3.0e4
 FLEXORS = (0, 1, 2, 6)  # biceps x2, brachialis, brachioradialis
 JOINT = 0.012  # bone nodes this close to the hinge line are let go: the joint space is soft
 SKIN = 20.0  # skin as a thin sheet round the outside [N/m]
+SHRINK = 0.002  # [m] the solid bones sit this far inside the real ones
 FPS = 24
 
 
 class Arm:
-    def __init__(self, path, contact=True, bulk=BULK, pull=PULL):
+    def __init__(self, path, contact=True, bulk=BULK, pull=PULL, slide=0.0, skin=SKIN):
+        """``slide``: within this far of the elbow [m], fat and skin slide over the bones instead of being fixed to them."""
         self.d = d = dict(np.load(path))
         self.x = x = d["x"].astype(np.float64)
         self.axis = d["axis"] / np.linalg.norm(d["axis"])
@@ -31,6 +33,11 @@ class Arm:
         ends = (x[:, 2] > x[:, 2].max() - 0.015) | (x[:, 2] < x[:, 2].min() + 0.015)
         hold[near & ~ends] = 0
         self.hold = hold
+        self.bone_pts = self.bone_tris = None
+        outside = boundary(d["tet"][(hold[d["tet"]] == 0).any(1)])  # before any sliding cut: the cut's walls are not skin
+        if slide:
+            self._slide(slide)
+            x, hold = self.x, self.hold
         live = (hold[d["tet"]] == 0).any(1)  # tets inside bone never change
         self.tet, self.muscle, fill = d["tet"][live], d["muscle"][live], d["fill"][live].astype(np.float64)
         self.names = [str(n) for n in d["names"]]
@@ -48,6 +55,9 @@ class Arm:
         if contact:  # the grid's outside: a thin skin sheet, and skin on skin in the elbow crease
             tri = boundary(self.tet)
             tri = tri[(hold[tri] == 0).any(1)]
+            if slide:
+                key = lambda f: np.sort(f, 1) @ np.array([len(x) ** 2, len(x), 1])  # noqa: E731
+                tri = tri[np.isin(key(tri.astype(np.int64)), key(outside.astype(np.int64)))]
             z = m.x[tri].astype(np.float64)
             e1, e2 = z[:, 1] - z[:, 0], z[:, 2] - z[:, 0]
             n = np.cross(e1, e2)
@@ -56,9 +66,59 @@ class Arm:
             v = np.cross(n / ln[:, None], u)
             Dm = np.stack([(e1 * u).sum(1), (e2 * u).sum(1), (e1 * v).sum(1), (e2 * v).sum(1)], 1).reshape(-1, 2, 2)
             m.tri = tri.astype(np.int32)
-            m.tri_p = np.concatenate([np.linalg.inv(Dm).reshape(-1, 4), 0.5 * ln[:, None], np.tile([SKIN, SKIN, 0.0], (len(tri), 1))], 1).astype(np.float32)
+            m.tri_p = np.concatenate([np.linalg.inv(Dm).reshape(-1, 4), 0.5 * ln[:, None], np.tile([skin, skin, 0.0], (len(tri), 1))], 1).astype(np.float32)
         self.m = m
         self.groups = int(self.muscle.max()) + 1
+
+    def _slide(self, reach):
+        """Fat round the elbow gets its own free copy of every bone node it touches, moved out to the bone's surface;
+        the bones (SHRINK in from their surface) are solid to it (``bone``). Muscles keep their hold."""
+        import trimesh
+        from scipy.spatial import cKDTree
+
+        d, x, hold, tet = self.d, self.x, self.hold, self.d["tet"].copy()
+        live = (hold[tet] == 0).any(1)
+        near = np.linalg.norm(x - self.centre, axis=1) < reach
+        ends = (x[:, 2] > x[:, 2].max() - 0.015) | (x[:, 2] < x[:, 2].min() + 0.015)
+        fat = live & (d["muscle"] < 0)
+        pick = fat[:, None] & ((hold > 0) & near & ~ends)[tet]
+        old = np.unique(tet[pick])
+        new = np.full(len(x), -1)
+        new[old] = len(x) + np.arange(len(old))
+        tet[pick] = new[tet[pick]]
+        pts, tris, of, n = [], [], [], 0
+        for i in range(3):
+            v, f = d[f"b{i}_v"].astype(np.float64), d[f"b{i}_f"]
+            m, vn = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]]), np.zeros_like(v)
+            for k in range(3):
+                np.add.at(vn, f[:, k], m)
+            vn /= np.maximum(np.linalg.norm(vn, axis=1), 1e-12)[:, None]
+            pts.append(v - SHRINK * vn)
+            tris.append(f + n)
+            of.append(np.full(len(v), 1 if i == 0 else 2))
+            n += len(v)
+        self.bone_pts, self.bone_tris, self.bone_of = np.concatenate(pts), np.concatenate(tris).astype(np.int32), np.concatenate(of)
+        surf = np.concatenate([trimesh.Trimesh(d[f"b{i}_v"], d[f"b{i}_f"], process=False).sample(60000, seed=0) for i in range(3)])
+        to = surf[cKDTree(surf).query(x[old])[1]] - x[old]
+        y, k = np.concatenate([x, x[old] + to]), np.ones(len(old))
+        t = tet[fat]
+        vol = lambda p: np.linalg.det(np.stack([p[t[:, c]] - p[t[:, 0]] for c in (1, 2, 3)], 2))  # noqa: E731
+        full = vol(np.concatenate([x, x[old]]))
+        for _ in range(12):  # back off where that would flatten a piece
+            bad = np.unique(t[vol(y) < 0.25 * full])
+            bad = bad[bad >= len(x)] - len(x)
+            if not len(bad):
+                break
+            k[bad] *= 0.6
+            y[len(x) :] = x[old] + k[:, None] * to
+        self.x, self.hold = y, np.concatenate([hold, np.zeros(len(old), hold.dtype)])
+        d["tet"] = tet
+        self.copies = len(old)
+
+    def bone(self, bend=0.0):
+        """The solid bones' points with the forearm bent."""
+        r, R = self.bone_pts - self.centre, rot(self.axis, -bend)
+        return np.where((self.bone_of == 2)[:, None], r @ R.T, r) + self.centre
 
     def posed(self, bend=0.0, swing=0.0):
         """Every node as the bones carry it: forearm bent by ``bend`` about the elbow, then the whole arm swung by

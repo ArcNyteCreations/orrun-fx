@@ -78,3 +78,17 @@ bulk 1 MPa, skin 300 N/m, contact 4000 N/m, contact skips pairs under 12 mm at r
 | S6 | armpit opens, no web, no hole | same | owner's eye |
 
 Left over: a few grid points still sit inside the arm bone (19 of them deeper than 2 mm, one 14 mm).
+
+## Sliding skin, first try at the elbow (2026-12-22, 8 mm arm, CPU, 110 degrees, FLESH_SLIDE=0.05)
+
+Fat within 50 mm of the elbow gets its own free copy of the bone nodes it touches, and the bones are solid to it.
+
+| | Fixed to the bone | Sliding |
+| --- | --- | --- |
+| Skin triangles crossed | 0.05 % | 0 |
+| Pieces inside out | 0.005 % | 0 |
+| Whole volume | -0.29 % | -0.26 % |
+
+By eye the crease is a little cleaner and the elbow tip hardly changes: most of its sharpness is in the atlas skin itself,
+which also has tears there. So the look is judged on an imported body (step 3), not on the atlas skin. Not yet run at 5 mm
+with the final skin surface. Lesson: the walls of a sliding cut must not count as skin for contact.
