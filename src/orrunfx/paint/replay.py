@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from typing import Any
 
 import numpy as np
 
@@ -37,23 +38,31 @@ def _digest(h, v) -> None:
 
 def keys(stack: list, images) -> dict[str, tuple[str, dict]]:
     """Every paint layer's path -> (what its strokes' result depends on besides themselves, the layer)."""
+    from .node import _images
+
     out: dict[str, tuple[str, dict]] = {}
     under = hashlib.sha256()
-    _digest(under, images)
+
+    def lies_under(d: dict, all_of: dict) -> None:
+        _digest(under, d)
+        if images:  # (an image edited on disk changes what lies on it)
+            reads = set(_images([all_of]))
+            if on := [x for x in images if x[0] in reads]:
+                _digest(under, on)
 
     def walk(items, pre):
         for i, d in enumerate(items):
             at = f"{pre}{i}"
             if d.get("kind") == "folder":
                 walk(d.get("layers", []), at + ".")
-                _digest(under, {k: v for k, v in d.items() if k != "layers"})  # how the folder mixes in, for what is above
+                lies_under({k: v for k, v in d.items() if k != "layers"}, d)  # how the folder mixes in, for what is above
                 continue
             if d.get("kind") == "paint":
                 moving = any(s.get("op") for s in d.get("strokes", []))
                 own = under.copy() if moving else hashlib.sha256()
                 _digest(own, [moving, d.get("frames", "")])
                 out[at] = (own.hexdigest(), d)
-            _digest(under, d)
+            lies_under(d, d)
 
     walk(stack, "")
     return out
@@ -67,7 +76,10 @@ class Replay:
         self.layers = keys(stack, images)
         self.filters: set[str] = set()  # filter layers this cook ran
         self.met: set[str] = set()  # layers this cook laid down
-        self.index = None  # the rows of the part being cooked; None: all
+        self.index: Any = None  # the rows of the part being cooked (numbers, or a slice of a whole cook in batches); None: all
+        self.made: dict[str, State | None] = {}  # what a cook in batches has laid down so far (None: too much to keep)
+        self.ahead: dict[str, tuple[dict, dict]] | None = None  # what ``play_ahead`` made (None: not doing that)
+        self.rows: np.ndarray | None = None  # the samples it was made on, in order
         for at in [k for k in self.kept if k not in self.layers]:
             del self.kept[at]
 
@@ -108,8 +120,32 @@ class Replay:
         while len(st.strokes) > n:
             self._take_back(st)
         ix = self.index
-        pick = (lambda v: v.copy()) if ix is None else (lambda v: v[ix])
+        pick = (lambda v: v.copy()) if ix is None else (lambda v: np.array(v[ix]))
         return ({c: pick(v) for c, v in st.painted.items()}, {c: pick(v) for c, v in st.alpha.items()}), strokes[n:]
+
+    def play_ahead(self, rows: np.ndarray, cook) -> None:
+        """Before a cook in batches: ``cook()`` the samples ``rows`` that hold all the strokes still to play that move
+        paint. Such a stroke reads past a batch; the batches then take its layer from here (``join``)."""
+        self.index, self.ahead = rows, {}
+        cook()
+        self.index, self.rows = None, rows
+
+    def alone(self, at: str, strokes: list) -> list:
+        """Of the strokes layer ``at`` has to play, the ones a batch can play by itself."""
+        return strokes if self.rows is None or at not in (self.ahead or {}) else [s for s in strokes if not s.get("op")]
+
+    def join(self, at: str, painted: dict, alpha: dict, n: int) -> None:
+        """Lay what ``play_ahead`` made of layer ``at`` into a batch of ``n`` samples."""
+        if self.rows is None or self.ahead is None or at not in self.ahead:
+            return
+        a, b = np.searchsorted(self.rows, [self.index.start, self.index.stop])
+        if a == b:
+            return
+        here, (values, amount) = self.rows[a:b] - self.index.start, self.ahead[at]
+        for c, v in values.items():
+            if c not in painted:
+                painted[c], alpha[c] = np.zeros((n, *v.shape[1:])), np.zeros(n)
+            painted[c][here], alpha[c][here] = v[a:b], amount[c][a:b]
 
     def finish(self) -> None:
         """Forget layers this cook passed over (hidden ones): what lies under them may have changed unseen."""
@@ -120,6 +156,7 @@ class Replay:
 
     def forget(self) -> None:
         """Nothing kept can be trusted (a cook stopped half way)."""
+        self.made.clear()
         self.kept.clear()
         self.whole.under.clear()
 
@@ -149,12 +186,45 @@ class Replay:
             else:
                 st.painted[c][rows], st.alpha[c][rows] = was
 
+    def _collect(self, at: str, new: State, painted: dict, alpha: dict) -> None:
+        """One batch of layer ``at``."""
+        if at not in self.made:
+            self.made[at] = new if len(new.strokes) >= WORTH or any(s.get("op") for s in new.strokes) else None
+        st = self.made[at]
+        if st is None:
+            return
+        size = len(self.whole)
+        for c in painted:
+            if c not in st.painted:
+                st.painted[c] = np.zeros((size, 3)) if painted[c].ndim == 2 else np.zeros(size)
+                st.alpha[c] = np.zeros(size)
+            st.painted[c][self.index], st.alpha[c][self.index] = painted[c], alpha[c]
+        if sum(x.bytes() for x in self.made.values() if x is not None) > BUDGET:
+            self.made[at] = None
+
+    def collected(self) -> None:
+        """A cook in batches got to its end: keep what it laid down."""
+        for at in self.made:
+            self.kept.pop(at, None)
+        for at, st in self.made.items():
+            if st is not None and st.bytes() + sum(x.bytes() for x in self.kept.values()) <= BUDGET:
+                self.kept[at] = st
+        self.made = {}
+
     def done(self, at: str, painted: dict, alpha: dict) -> None:
         """Keep what layer ``at`` made."""
         key, d = self.layers[at]
         strokes = list(d.get("strokes", []))
         ix = self.index
+        if self.ahead is not None and self.rows is None:
+            if any(s.get("op") for s in self.todo(at)):
+                self.ahead[at] = painted, alpha
+            return
         st, n = self.left(at)
+        if isinstance(ix, slice):
+            if st is None or st.strokes != strokes:
+                self._collect(at, State(key, strokes, {}, {}), painted, alpha)
+            return
         if ix is None:
             if st is not None and st.strokes == strokes:
                 return

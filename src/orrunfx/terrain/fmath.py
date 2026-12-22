@@ -85,7 +85,7 @@ def fexp(x) -> np.ndarray:
     for c in (1.0 / 39916800.0, 1.0 / 3628800.0, 1.0 / 362880.0, 1.0 / 40320.0, 1.0 / 5040.0, 1.0 / 720.0,
               1.0 / 120.0, 1.0 / 24.0, 1.0 / 6.0, 0.5, 1.0, 1.0):
         p = p * r + c
-    return np.ldexp(p, k.astype(np.int64))
+    return np.ldexp(p, k.astype(np.int32))  # int32: numpy 1.x on Windows refuses int64 here
 
 
 def flog(x) -> np.ndarray:
