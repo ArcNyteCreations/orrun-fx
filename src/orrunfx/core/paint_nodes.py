@@ -57,6 +57,7 @@ def _field_paint(ctx, inputs, p):
         root = f.nodes[f.root]
         src = EXTERNALS.get(root.get("ref")) if root.get("kind") == "external" else None
         shape = StoreShape(st, key, getattr(src, "meshes", None)).register()  # an import keeps its exact shape
+        shape.unpainted = f  # paint never moves the surface: the view draws this field's bricks (view_bricks)
     try:
         return {"field": FieldModel({ctx.node_id: {"kind": "external", "ref": shape.ref}}, ctx.node_id)}
     except FieldError as e:

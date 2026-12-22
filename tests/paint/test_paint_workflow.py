@@ -517,3 +517,27 @@ def test_paint_commands_cover_layers_folders_and_erase(vk):
                 lambda: e.paint_detail("ball", 12)):
         with pytest.raises(CommandError):
             bad()
+
+
+def test_a_stroke_does_not_rebuild_the_shape_for_the_view(vk, monkeypatch):
+    """Paint never moves the surface, so the view's bricks are the unpainted field's: a stroke must not bake the shape
+    again (that took 8 s a stroke in the app), and an edit of the shape under the paint must."""
+    from orrunfx.core.commands import Engine
+    from orrunfx.core.field_nodes import view_bricks
+    from orrunfx.unified.bricks import BrickStore
+
+    e = Engine()
+    e.create_node("field_box", name="b", params={"size": [0.1, 0.1, 0.1]})
+    e.set_node_flag("b", "display")
+    e.paint_stroke("b", [[-0.02, 0, 0.05], [0.02, 0, 0.05]], 0.01, color=[1, 0, 0])
+    shown = e.scene.graph["display"]
+    assert shown != "b"
+    first = view_bricks(e.field(shown), 48, False)
+    bakes = []
+    plain = BrickStore.from_field.__func__
+    monkeypatch.setattr(BrickStore, "from_field", classmethod(lambda cls, *a, **k: (bakes.append(1), plain(cls, *a, **k))[1]))
+    e.paint_stroke("b", [[0, -0.02, 0.05], [0, 0.02, 0.05]], 0.01, color=[0, 1, 0])
+    assert view_bricks(e.field(shown), 48, False) is first and not bakes
+    e.set_node_param("b", "size", [0.1, 0.1, 0.2])
+    taller = view_bricks(e.field(shown), 48, False)
+    assert bakes and np.ptp(np.asarray(taller.bounds()), axis=0)[2] > 0.18

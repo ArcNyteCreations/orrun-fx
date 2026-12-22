@@ -171,8 +171,11 @@ def scripted() -> dict:
         seconds.append([round(t1 - t0, 3), round(time.perf_counter() - t1, 3)])
         if was is not None and vp._rendered.sv is not None and vp._rendered.sv is not was():
             rebuilt.append(len(seconds))
+            sv = vp._rendered.sv
+            parts.append({"load_s": round(sv.load_s, 3), **{k: round(v, 3) for k, v in sv.r.timings.items()}})
 
     rebuilt: list = []  # the scripts after which Rendered drew with a new renderer
+    parts: list = []  # where each new renderer's time went
     seconds: list = []
     t0 = time.perf_counter()
     rendered()
@@ -184,7 +187,7 @@ def scripted() -> dict:
             f"color=[0.93, 0.68, {0.05 + 0.08 * i}], hardness=0.9)")
     B.shot(w, "10-housing-by-script.png")
     layers = w.engine.paint_layers(w.engine.scene.graph["display"])["layers"]
-    return {"view": vp.shading, "start_s": start_s, "seconds": seconds, "rebuilt": len(rebuilt), "strokes": sum(len(r.get("strokes") or []) if isinstance(
+    return {"view": vp.shading, "start_s": start_s, "seconds": seconds, "rebuilt": len(rebuilt), "parts": parts[-3:], "strokes": sum(len(r.get("strokes") or []) if isinstance(
         r.get("strokes"), list) else int(r.get("strokes") or 0) for r in layers)}
 
 
