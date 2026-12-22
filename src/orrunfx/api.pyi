@@ -2534,6 +2534,105 @@ def skel_export(name: str, path: str) -> dict:
     [group: anim; reads only]
     """
 
+def pose_drag(name: str, joint: str, to: list[float], frame: float = 0.0, pins: Any = None, relative: bool = False, balance: bool = True, key: bool = True) -> dict[str, Any]:
+    """
+    Pull ``joint`` of character ``name`` to world point ``to`` ([x, y, z] metres; ``relative``: by that much)
+    at ``frame``, the whole body following inside its anatomical limits, and key the pose. ``pins``: joints that
+    stay put, a list or {joint: [x, y, z]}; default the feet standing on the ground ([] lets go of everything).
+    ``balance`` keeps the weight over the feet as far as the reach allows. Out of reach, the body leans as far as
+    it can and the pins hold. ``key`` False only answers the pose. Answers the distance left (m), how far a pin
+    moved (m), the pose, the root and what was held. One undo step.
+
+    [group: anim; changes the scene (undoable)]
+    """
+
+def pose_pin(name: str, joint: str, start: float, end: float, state: str = 'hold') -> dict[str, Any]:
+    """
+    Say what ``joint`` of character ``name`` does from frame ``start`` to ``end``: "hold" (planted: a foot, a
+    hand on a table), "free" (in the air even if it looks planted) or "auto" (forget what was said there). Drags,
+    live in-betweens, the physics ghost and the scores follow it. One undo step.
+
+    [group: anim; changes the scene (undoable)]
+    """
+
+def anim_tween(name: str, frame: float, amount: float = 0.5, mode: str = 'tween', joints: list[str] | None = None) -> dict[str, Any]:
+    """
+    Key character ``name`` at ``frame`` between its neighbouring keys. ``mode``: "tween" puts the pose
+    ``amount`` of the way from the key before to the key after (0..1, past either end overshoots, e.g. -0.1 or
+    1.1), "ease" the same with a soft start and stop, "blend_previous" / "blend_next" move the pose there now
+    toward that key by ``amount``, "push_pull" exaggerates (above 0) or calms (below 0) how far it is from the
+    straight in-between. ``joints``: only these. Poses stay inside the limits. One undo step.
+
+    [group: anim; changes the scene (undoable)]
+    """
+
+def anim_inbetween(name: str, start: float | None = None, end: float | None = None, on: bool = True) -> dict[str, Any]:
+    """
+    Make the frames between character ``name``'s keys from ``start`` to ``end`` live (default all of them), or
+    with ``on`` False give them back to the keys' own curves. Live frames are worked out from the keys and follow
+    every change of them: feet that stand at both keys stay put, feet that move take a step, poses stay inside
+    the limits. The keys themselves are never changed; anim_bake turns the frames into keys. One undo step.
+
+    [group: anim; changes the scene (undoable)]
+    """
+
+def anim_bake(name: str, start: float | None = None, end: float | None = None, every: int = 1) -> dict[str, Any]:
+    """
+    Turn what plays on character ``name`` from ``start`` to ``end`` (default the first to the last key) into
+    ordinary pose keys, one every ``every`` frames: live in-betweens and layers go into the keys, so they can be
+    changed by hand. Layers that reach outside the range stay for the rest of the shot. One undo step.
+
+    [group: anim; changes the scene (undoable)]
+    """
+
+def anim_layer(name: str, layer: str, weight: float | None = None, mute: bool | None = None, mode: str | None = None, channels: dict | None = None, remove: bool = False) -> dict[str, Any]:
+    """
+    Make, change or ``remove`` animation layer ``layer`` of character ``name``. A layer plays on top of the
+    keys without changing them: ``mode`` "add" or "replace", ``weight`` fades it, ``mute`` turns it off.
+    ``channels`` {"upperarm.L.rx": [[frame, value, interpolation], ...], "root.z": ...} replaces what it holds.
+    Answers all the character's layers. One undo step.
+
+    [group: anim; changes the scene (undoable)]
+    """
+
+def physics_ghost(name: str, start: float | None = None, end: float | None = None) -> dict[str, Any]:
+    """
+    Where character ``name``'s weight would really go, without changing anything. In the air the centre of mass
+    can only follow a ballistic path between take-off and landing; on the ground the push has to come from under
+    the feet. Answers ``spans`` ({start, end, kind "air" | "ground", state "ok" | "off" | "open", off metres};
+    "open" = take-off or landing is outside the range), per frame the motion's and the ghost's centre of mass
+    (world), and which feet stand when. physics_accept puts the ghost's motion on a layer.
+
+    [group: anim; reads only]
+    """
+
+def physics_accept(name: str, start: float | None = None, end: float | None = None, weight: float = 1.0) -> dict[str, Any]:
+    """
+    Put the physics ghost's correction on character ``name``'s layer "physics" (replacing the last one), at
+    ``weight`` 0..1. The keys stay as they are: fade, mute or remove the layer with anim_layer. Nothing to
+    correct: nothing changes (``accepted`` False). One undo step.
+
+    [group: anim; changes the scene (undoable)]
+    """
+
+def anim_contacts(name: str, start: float | None = None, end: float | None = None) -> dict[str, Any]:
+    """
+    When each foot of character ``name`` (and each joint held with pose_pin) stands: {joint: [[first, last
+    frame], ...]}, and what the animator has said about it.
+
+    [group: anim; reads only]
+    """
+
+def anim_score(name: str, start: float | None = None, end: float | None = None) -> dict[str, Any]:
+    """
+    Numbers to check character ``name``'s motion by, lower is better: ``foot_slide_mm`` per foot while it
+    stands, ``flight_error_cm`` (how far the weight strays from a ballistic path in the air), ``balance_error_cm``
+    (how far outside the feet the push would have to come from), ``limit_breaks`` (frames with a joint past its
+    limit) and ``jerk`` (m/s^3 of the weight: jitter and pops). Also the contacts and the physics spans.
+
+    [group: anim; reads only]
+    """
+
 
 # --- bricks ----------------------------------------------------------------------------------------------
 

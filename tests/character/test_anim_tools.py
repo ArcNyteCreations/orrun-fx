@@ -1,0 +1,320 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The animator's tools as commands (docs/plans/animation-tools.md A4-A6, A8, A9)."""
+
+from __future__ import annotations
+
+import copy
+import time
+
+import numpy as np
+import pytest
+
+pytest.importorskip("splatchar")
+
+from orrunfx.character import motion as M
+from orrunfx.core.commands import CommandError, Engine
+from orrunfx.solvers.character import pose_at, rig_limits, root_at
+
+G, FPS = 9.81, 24.0
+
+
+@pytest.fixture(scope="module")
+def biped(tmp_path_factory):
+    from splatchar.package import publish
+    from splatchar.rig import build_plan
+
+    return str(publish(build_plan("biped").character, str(tmp_path_factory.mktemp("biped")), note="biped").path)
+
+
+@pytest.fixture
+def engine(biped):
+    e = Engine()
+    e.new_scene()
+    e.create_object("character", "hero", package=biped, tier="far")
+    return e
+
+
+def hero(e):
+    return e.scene.find("hero")
+
+
+def where(e, joint, frame):
+    c = hero(e)
+    lim = rig_limits(c.package)
+    return M.sample(c, [frame, frame + 1.0], lim).joints[0, lim.sk.index(joint)]
+
+
+def jump(e, slow=1.0, air=10, dist=0.5):
+    """A stiff body thrown along an exact ballistic path between two stands; ``slow`` stretches its time."""
+    T = air / FPS
+    keys = [{"time": 0.0, "pose": {}, "root": [0, 0, 0, 0]}]
+    for i in range(air + 1):
+        t = i / FPS
+        keys.append({"time": (6 / FPS + t) * slow, "pose": {}, "root": [0, -dist * t / T, 0.5 * G * t * (T - t), 0]})
+    keys.append({"time": (6 / FPS + T + 6 / FPS) * slow, "pose": {}, "root": [0, -dist, 0, 0]})
+    e.set_param("hero", "keys", keys)
+
+
+# ------------------------------------------------------------------ drag
+def test_drag_keys_the_whole_body_and_holds_the_feet(engine):
+    e = engine
+    feet = {j: where(e, j, 0) for j in ("foot.L", "foot.R", "toe.L", "toe.R")}
+    r = e.pose_drag("hero", "hand.R", [0.0, -0.35, -0.45], frame=12, relative=True)
+    assert r["left"] < 0.02 and r["allowed"] and r["keys"] == 1
+    assert abs(r["root"][2]) > 0.02  # the hips came along
+    assert len(r["held"]) == 2
+    for j in r["held"]:  # flat feet, or their balls once the heels had to lift
+        assert np.linalg.norm(where(e, j, 12) - feet[j]) < 2e-3
+    e.undo()
+    assert not hero(e).keys
+
+
+def test_first_key_that_moves_the_body_leaves_the_others_standing(engine):
+    e = engine
+    e.char_rig_key("hero", 0.0, {"upperarm.L": {"flex": 30.0}})
+    before = where(e, "head", 0)
+    e.pose_drag("hero", "hand.R", [0.0, -0.3, -0.5], frame=24, relative=True)
+    assert np.allclose(where(e, "head", 0), before, atol=1e-9)
+
+
+def test_drag_in_world_space_on_a_turned_travelled_body(engine):
+    e = engine
+    e.set_param("hero", "position", [1.0, 2.0, 0.0])
+    e.set_param("hero", "keys", [{"time": 0.0, "pose": {}, "root": [0.5, 0.0, 0.0, 90.0]}])
+    at = where(e, "hand.L", 0) + [1.0, 2.0, 0.0]
+    r = e.pose_drag("hero", "hand.L", (at + [0.05, 0.05, 0.1]).tolist(), frame=0)
+    assert r["left"] < 1e-2
+    assert np.linalg.norm(where(e, "hand.L", 0) + [1.0, 2.0, 0.0] - at - [0.05, 0.05, 0.1]) < 1e-2
+
+
+def test_drag_says_what_is_wrong(engine):
+    with pytest.raises(CommandError, match="no joint"):
+        engine.pose_drag("hero", "tentacle", [0, 0, 1])
+    with pytest.raises(CommandError, match="metres"):
+        engine.pose_drag("hero", "hand.R", [0, 1])
+
+
+# ------------------------------------------------------------------ live in-betweens
+@pytest.fixture
+def shift(engine):
+    """Two keys, both feet down in both: the body goes from a stand to a low reach."""
+    engine.char_rig_key("hero", 0.0, {})
+    engine.pose_drag("hero", "hand.R", [0.1, -0.35, -0.5], frame=20, relative=True)
+    return engine
+
+
+def test_planted_feet_do_not_slide(shift):
+    e = shift
+    loose = e.anim_score("hero")["worst_slide_mm"]
+    keys = copy.deepcopy(hero(e).channels)
+    e.anim_inbetween("hero")
+    c = hero(e)
+    lim = rig_limits(c.package)
+    tr = M.sample(c, np.arange(0, 20.01, 0.5), lim)
+    for j in ("toe.L", "toe.R"):  # the low reach lifts the heels: the balls of the feet stay
+        p = tr.joints[:, lim.sk.index(j)]
+        assert np.linalg.norm(p - p[0], axis=1).max() < 2e-3, f"loose was {loose} mm"
+    assert all(lim.allowed(q) for q in tr.q)
+    assert c.channels == keys  # never written into the keys
+
+
+def test_live_is_repeatable_and_follows_its_keys(shift):
+    e = shift
+    e.anim_inbetween("hero")
+    c = hero(e)
+    a = pose_at(c, 10.3 / FPS)
+    M._LIVE.clear()
+    b = pose_at(c, 10.3 / FPS)
+    assert all(np.array_equal(a[j], b[j]) for j in a)
+    from orrunfx.scene.anim_store import scene_dirty_range
+
+    before = copy.deepcopy(e.scene)
+    e.pose_drag("hero", "hand.R", [0.0, 0.0, 0.2], frame=20, relative=True)
+    after = pose_at(hero(e), 10.3 / FPS)
+    assert max(np.abs(after[j] - a[j]).max() for j in a) > 0.5
+    lo, hi = scene_dirty_range(before, e.scene)
+    assert lo <= 0.0 and hi >= 20.0
+
+
+def test_a_change_outside_a_live_span_leaves_it_alone(shift):
+    e = shift
+    e.anim_inbetween("hero")
+    e.char_rig_key("hero", 40 / FPS, {"upperarm.L": {"flex": 30.0}})
+    a = pose_at(hero(e), 10 / FPS)
+    e.char_rig_key("hero", 40 / FPS, {"upperarm.L": {"flex": 60.0}})
+    b = pose_at(hero(e), 10 / FPS)
+    assert all(np.array_equal(a[j], b[j]) for j in a)
+
+
+def test_a_moving_foot_steps_through_the_air(engine):
+    e = engine
+    e.set_param("hero", "keys", [{"time": 0.0, "pose": {}, "root": [0, 0, 0, 0]},
+                                 {"time": 1.0, "pose": {}, "root": [0, -0.4, 0, 0]}])
+    e.anim_inbetween("hero")
+    c, lim = hero(e), rig_limits(hero(e).package)
+    tr = M.sample(c, np.arange(25.0), lim)
+    z = np.stack([tr.joints[:, lim.sk.index(j), 2] for j in ("foot.L", "foot.R")])
+    up = z - z[:, :1] > 0.01
+    assert up.any(1).all() and not up.all(0).any()  # both step, never both at once
+    assert e.anim_score("hero")["worst_slide_mm"] < 5.0
+
+
+def test_bake_gives_the_same_motion_as_keys(shift):
+    e = shift
+    e.anim_inbetween("hero")
+    c, lim = hero(e), rig_limits(hero(e).package)
+    fr = np.arange(0, 21.0)
+    a = M.sample(c, fr, lim)
+    r = e.anim_bake("hero")
+    assert r["baked"] == 21 and not hero(e).live
+    b = M.sample(hero(e), fr, lim)
+    assert np.abs(a.q - b.q).max() < 0.1 and np.abs(a.root - b.root).max() < 1e-5
+
+
+# ------------------------------------------------------------------ sliders
+def test_tween_sliders(engine):
+    e = engine
+    e.char_rig_key("hero", 0.0, {"upperarm.L": {"flex": 10.0}})
+    e.char_rig_key("hero", 1.0, {"upperarm.L": {"flex": 50.0}})
+    flex = lambda: e.char_rig_pose("hero", 0.5)["pose"]["upperarm.L"]["flex"]  # noqa: E731
+    e.anim_tween("hero", 12, 0.25)
+    assert flex() == pytest.approx(20.0, abs=0.01)
+    e.anim_tween("hero", 12, 0.5, "blend_next")
+    assert flex() == pytest.approx(35.0, abs=0.01)
+    e.anim_tween("hero", 12, 1.0, "push_pull")  # 5 past the middle becomes 10
+    assert flex() == pytest.approx(40.0, abs=0.01)
+    with pytest.raises(CommandError, match="before it"):
+        e.anim_tween("hero", 0, 0.5)
+
+
+# ------------------------------------------------------------------ layers
+def test_layers_play_and_edits_go_through_them(engine):
+    e = engine
+    e.char_rig_key("hero", 0.0, {"upperarm.L": {"flex": 20.0}})
+    c = hero(e)
+    base = pose_at(c, 0.0)["upperarm.L"].copy()
+    e.anim_layer("hero", "nudge", channels={"root.z": [[0, 0.1, "linear"]], "lowerarm.L.rx": [[0, 0.0, "linear"]]})
+    assert root_at(c, 0.0) == pytest.approx((0, 0, 0.1, 0))
+    assert np.allclose(pose_at(c, 0.0)["upperarm.L"], base, atol=1e-6)
+    e.anim_layer("hero", "nudge", weight=0.5)
+    assert root_at(c, 0.0)[2] == pytest.approx(0.05)
+    r = e.pose_drag("hero", "hand.R", [0.0, -0.1, 0.0], frame=0, relative=True)
+    assert root_at(c, 0.0) == pytest.approx(r["root"], abs=1e-6)  # what plays is what was asked for
+    e.anim_layer("hero", "nudge", mute=True)
+    assert root_at(c, 0.0)[2] == pytest.approx(r["root"][2] - 0.05, abs=1e-6)
+    e.anim_layer("hero", "nudge", remove=True)
+    assert not c.layers
+
+
+def test_layers_survive_save_and_fps(engine, tmp_path):
+    e = engine
+    jump(e)
+    e.anim_layer("hero", "lift", channels={"root.z": [[0, 0.0, "linear"], [12, 0.2, "linear"]]})
+    e.pose_pin("hero", "foot.L", 2, 4)
+    e.anim_inbetween("hero", 0, 6)
+    from orrunfx.scene.scene import character_from_dict
+
+    import dataclasses
+
+    c = hero(e)
+    d = character_from_dict(dataclasses.asdict(c))
+    assert (d.layers, d.contacts, d.live) == (c.layers, c.contacts, c.live)
+    z = root_at(c, 0.4)
+    c.fps = 48.0
+    assert root_at(c, 0.4) == pytest.approx(z, abs=1e-6)
+    assert c.contacts[0]["start"] == 4.0
+
+
+# ------------------------------------------------------------------ the physics ghost
+def test_a_ballistic_jump_is_ok(engine):
+    jump(engine)
+    before = copy.deepcopy(hero(engine).channels)
+    g = engine.physics_ghost("hero")
+    air = [s for s in g["spans"] if s["kind"] == "air"]
+    assert len(air) == 1 and air[0]["state"] == "ok" and air[0]["off"] < 5e-3
+    assert hero(engine).channels == before
+
+
+def test_a_slow_jump_is_off_and_accepting_brings_back_gravity(engine):
+    e = engine
+    jump(e, slow=1 / 0.7)
+    before = copy.deepcopy(hero(e).channels)
+    air = [s for s in e.physics_ghost("hero")["spans"] if s["kind"] == "air"]
+    assert air[0]["state"] == "off"
+    r = e.physics_accept("hero")
+    assert r["accepted"] and hero(e).channels == before
+    c = hero(e)
+    g = M.ghost(c)
+    a, b = next((s["start"], s["end"]) for s in g.spans if s["kind"] == "air")
+    tr = M.sample(c, np.arange(a, b + 1))
+    acc = np.diff(tr.com[:, 2], 2) * FPS**2
+    assert np.abs(acc / -G - 1.0).max() < 0.02
+    assert next(s for s in g.spans if s["kind"] == "air")["state"] == "ok"
+    e.anim_layer("hero", "physics", weight=0.0)
+    assert np.allclose(M.sample(c, [15.0, 16.0]).com, M.sample(c, [15.0, 16.0], base=True).com, atol=1e-6)
+
+
+def test_leaning_past_the_feet_is_off_balance(engine):
+    e = engine
+    keys = [{"time": t, "pose": {}, "root": [0, 0, 0, 0]} for t in (0.0, 1.0)]
+    e.set_param("hero", "keys", keys)
+    assert all(s["state"] == "ok" for s in e.physics_ghost("hero")["spans"])
+    r = e.pose_drag("hero", "head", [0.0, -0.45, -0.1], frame=24, relative=True, balance=False)
+    assert r["pin_moved"] < 2e-3
+    e.char_rig_copy_key("hero", 1.0, 2.0)
+    e.anim_inbetween("hero")  # feet that stay put to begin with: the correction must not move them
+    was = e.anim_score("hero")["balance_error_cm"]
+    assert was > 4.0
+    e.physics_accept("hero")
+    now = e.anim_score("hero")
+    assert now["balance_error_cm"] < 0.6 * was and now["worst_slide_mm"] < 5.0
+
+
+def test_pins_overrule_what_the_feet_look_like(engine):
+    e = engine
+    jump(e)
+    assert len(e.anim_contacts("hero")["contacts"]["foot.L"]) == 2
+    e.pose_pin("hero", "foot.L", 0, 30, "free")
+    assert not e.anim_contacts("hero")["contacts"]["foot.L"]
+    e.pose_pin("hero", "foot.L", 10, 12, "auto")
+    assert [(x["start"], x["end"]) for x in hero(e).contacts] == [(0.0, 10.0), (12.0, 30.0)]
+
+
+# ------------------------------------------------------------------ code mode, speed
+def test_one_script_is_one_undo_step(engine):
+    e = engine
+    e.run_script("""
+char_rig_key(name="hero", time=0.0, pose={})
+pose_drag(name="hero", joint="hand.R", to=[0.0, -0.3, -0.4], frame=20, relative=True)
+pose_pin(name="hero", joint="foot.L", start=0, end=20)
+anim_inbetween(name="hero")
+physics_accept(name="hero")
+s = anim_score(name="hero")
+s["worst_slide_mm"]
+""")
+    c = hero(e)
+    assert c.keys and c.live and c.contacts
+    e.undo()
+    c = hero(e)
+    assert not (c.keys or c.live or c.contacts or c.layers)
+
+
+def test_a_stock_rig_plays_above_24_fps(engine):
+    from orrunfx_testing import check_speed
+
+    e = engine
+    jump(e)
+    e.pose_drag("hero", "hand.R", [0.0, -0.3, -0.2], frame=6, relative=True)
+    e.anim_inbetween("hero", 0, 6)
+    e.physics_accept("hero")
+    c, lim = hero(e), rig_limits(hero(e).package)
+    M.sample(c, np.arange(23.0), lim)  # live spans and key poses worked out once, as on the first play
+    ts = []
+    for f in np.arange(0.25, 22.0, 0.5):
+        t0 = time.perf_counter()
+        q = M._dofs(lim, pose_at(c, f / FPS, lim))
+        lim.world(q[None])
+        root_at(c, f / FPS)
+        ts.append(time.perf_counter() - t0)
+    ms = 1e3 * float(np.median(ts))
+    check_speed(ms < 1000.0 / 24.0, f"the stock rig: {ms:.1f} ms a frame, over the 24 fps bar")

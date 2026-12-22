@@ -1,0 +1,509 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""What plays on top of a character's keys, and what its motion does (docs/plans/animation-tools.md T3-T5).
+
+* live in-betweens: a span between keys whose frames are worked out from them: the keys' own curves, with feet that
+  stand at both ends held, feet that move stepping through the air, and every pose inside the body's limits;
+* layers: applied last, on the pose the keys and live spans give, then brought back inside the limits;
+* contacts: which feet stand when, from height and speed, or as the animator says;
+* the physics ghost: where the weight would go. In the air the centre of mass can only follow a ballistic path; on
+  the ground the push has to come from under the feet;
+* scores: numbers an agent can check a motion by.
+
+Everything is a pure function of the character: the same keys give the same frames, at any sub-frame time. Frames are
+the character's own (``c.fps``). World positions leave out the character's ``position``.
+"""
+
+from __future__ import annotations
+
+import copy
+import dataclasses
+import math
+import os
+import threading
+from collections import OrderedDict
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from ..anim import layers as AL
+
+G = 9.81
+SAME_SPOT = 0.03  # metres: a foot whose two keys are this close stays; farther, it takes a step
+STEP_LIFT = 0.2  # a step's height as a share of its length
+STEP_LIFT_MIN, STEP_LIFT_MAX = 0.05, 0.18  # metres
+STEP_CLEAR = 0.15  # share of a step's time the foot goes straight up before it travels (and down at the end)
+CONTACT_HEIGHT = 0.015  # a standing foot is this close to the floor, as a share of the body's height
+CONTACT_SPEED = 0.45  # leg lengths a second: a foot moving faster is not standing (as in retarget.contacts)
+FLIGHT_MIN = 2  # frames without a contact before it counts as leaving the ground
+OFF_FLIGHT = 0.02  # metres the centre of mass may stray from its ballistic path
+OFF_BALANCE = 0.04  # metres the push may come from outside the feet
+TOUCH = 2e-3  # metres: a smaller correction leaves the pose alone
+LIVE_KEPT = 64  # spans kept worked out
+PHYSICS = "physics"  # the layer an accepted ghost goes to
+ROOT = ("x", "y", "z", "yaw")
+EULER = ("rx", "ry", "rz")
+
+
+def _limits(c):
+    from ..solvers.character import rig_limits
+
+    lim = rig_limits(c.package)
+    if lim is None:
+        raise ValueError(f"{c.name!r}: its package cannot be read ({c.package})")
+    return lim
+
+
+def _dofs(lim, euler: dict) -> np.ndarray:
+    from ..solvers.character import pose_dofs
+
+    return pose_dofs(lim, euler)
+
+
+def turn(yaw: float) -> np.ndarray:
+    a = math.radians(yaw)
+    return np.array([[math.cos(a), -math.sin(a), 0.0], [math.sin(a), math.cos(a), 0.0], [0.0, 0.0, 1.0]])
+
+
+# ------------------------------------------------------------------ what plays
+_LIVE: OrderedDict = OrderedDict()
+_LIVE_LOCK = threading.RLock()
+
+
+def _span_at(c, f: float) -> dict | None:
+    return next((s for s in c.live if s["start"] <= f <= s["end"]), None)
+
+
+def _live_span(c, span: dict, lim) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """(frames, q (N, D), root (N, 4)) of a live span, worked out once per version of the keys."""
+    path = os.path.abspath(c.package)
+    key = (path, os.path.getmtime(path), span["start"], span["end"], float(c.fps), c.blend)
+    now = (c.channels, c.contacts, [k.time for k in c.keys])
+    with _LIVE_LOCK:
+        for was, out in _LIVE.get(key, ()):
+            if was == now:
+                _LIVE.move_to_end(key)
+                return out
+        out = inbetween(c, span, lim)
+        _LIVE[key] = [(copy.deepcopy(now), out), *_LIVE.get(key, [])[:3]]
+        _LIVE.move_to_end(key)
+        while len(_LIVE) > LIVE_KEPT:
+            _LIVE.popitem(last=False)
+        return out
+
+
+def _live_at(c, f: float, lim) -> tuple[np.ndarray, np.ndarray] | None:
+    span = _span_at(c, f)
+    if span is None:
+        return None
+    fr, Q, R = _live_span(c, span, lim)
+    i = min(max(int(np.searchsorted(fr, f, side="right")) - 1, 0), len(fr) - 2)
+    w = (f - fr[i]) / (fr[i + 1] - fr[i])
+    return (1.0 - w) * Q[i] + w * Q[i + 1], (1.0 - w) * R[i] + w * R[i + 1]
+
+
+def played_pose(c, t: float, lim=None) -> dict[str, np.ndarray]:
+    """The pose that plays at ``t`` seconds: keys, live in-betweens, then layers."""
+    from splatchar.rig import control
+
+    from ..solvers.character import _dof_joint_names, base_pose_at
+
+    f = float(t) * float(c.fps)
+    out = base_pose_at(c, t, lim)
+    span = _span_at(c, f)
+    heads = {p.rpartition(".")[0] for p in AL.targets(c.layers) if p.rpartition(".")[2] in EULER}
+    if span is None and not heads:
+        return out
+    lim = _limits(c) if lim is None else lim
+    if span is not None:
+        got = _live_at(c, f, lim)
+        assert got is not None
+        e = control.euler_of(lim, got[0])
+        out = {**out, **{j: np.asarray(e.get(j, (0.0, 0.0, 0.0)), float) for j in _dof_joint_names(lim)}}
+    if heads:
+        for j in sorted(heads):
+            v = np.array(out.get(j, np.zeros(3)), float)
+            for i, comp in enumerate(EULER):
+                a, b = AL.affine(c.layers, f"{j}.{comp}", f)
+                v[i] = a * v[i] + b
+            out[j] = v
+        q = _dofs(lim, out)
+        if not lim.allowed(q):
+            e = control.euler_of(lim, np.asarray(lim.project(q), float).reshape(-1))
+            out = {**out, **{j: np.asarray(e.get(j, (0.0, 0.0, 0.0)), float) for j in _dof_joint_names(lim)}}
+    return out
+
+
+def played_root(c, t: float, lim=None) -> tuple[float, float, float, float] | None:
+    from ..solvers.character import base_root_at
+
+    f = float(t) * float(c.fps)
+    root = base_root_at(c, t)
+    if _span_at(c, f) is not None:
+        got = _live_at(c, f, _limits(c) if lim is None else lim)
+        assert got is not None
+        if root is not None or got[1].any():
+            root = tuple(float(x) for x in got[1])
+    moved = [p for p in AL.targets(c.layers) if p.startswith("root.")]
+    if moved:
+        r = list(root or (0.0,) * 4)
+        for i, comp in enumerate(ROOT):
+            a, b = AL.affine(c.layers, f"root.{comp}", f)
+            r[i] = a * r[i] + b
+        root = (r[0], r[1], r[2], r[3])
+    return root
+
+
+def under_layers(c, f: float, euler: dict, root) -> tuple[dict, list | None]:
+    """The keys that play as ``euler`` and ``root`` at frame ``f`` through the character's layers: an edit made on the
+    pose on screen is stored without counting the layers twice. Raises when a layer covers the keys completely."""
+    if not c.layers:
+        return euler, None if root is None else list(root)
+
+    def back(target, v):
+        a, b = AL.affine(c.layers, target, f)
+        if abs(a) < AL.LOCKED:
+            raise ValueError(f"a replacing layer covers {target} here: lower its weight or mute it to edit the keys")
+        return (v - b) / a
+
+    e = {j: [back(f"{j}.{x}", float(v)) for x, v in zip(EULER, vs, strict=True)] for j, vs in euler.items()}
+    if root is None and not any(p.startswith("root.") for p in AL.targets(c.layers)):
+        return e, None
+    return e, [back(f"root.{x}", float(v)) for x, v in zip(ROOT, (0.0,) * 4 if root is None else root, strict=True)]
+
+
+# ------------------------------------------------------------------ sampling
+@dataclass
+class Track:
+    """A motion sampled at ``frames``: poses, roots, and where every joint and the centre of mass are."""
+
+    frames: np.ndarray
+    fps: float
+    q: np.ndarray  # (N, D) degrees
+    root: np.ndarray  # (N, 4)
+    joints: np.ndarray  # (N, J, 3) world
+    turns: np.ndarray  # (N, J, 3, 3) world
+    com: np.ndarray  # (N, 3) world
+
+
+def track(lim, frames, fps: float, Q, root) -> Track:
+    from splatchar.rig import fullbody as FB
+
+    Q, root = np.asarray(Q, float), np.asarray(root, float)
+    R, t = lim.world(Q)
+    com = FB.body_mass(lim).centre(R, t)
+    Y = np.stack([turn(a) for a in root[:, 3]])
+    return Track(np.asarray(frames, float), float(fps), Q, root,
+                 np.einsum("nab,njb->nja", Y, t) + root[:, None, :3], np.einsum("nab,njbc->njac", Y, R),
+                 np.einsum("nab,nb->na", Y, com) + root[:, :3])  # fmt: skip
+
+
+def frame_range(c, start=None, end=None) -> np.ndarray:
+    """Whole frames from ``start`` to ``end`` (default the first and last key)."""
+    ks = [k.time * c.fps for k in c.keys]
+    a = (min(ks) if ks else 0.0) if start is None else float(start)
+    b = (max(ks) if ks else a) if end is None else float(end)
+    n = round(b - a)
+    if n < 1:
+        raise ValueError("the motion needs at least two keys, or a start and a later end")
+    return a + np.arange(n + 1) * ((b - a) / n)
+
+
+def whole_frames(c, start=None, end=None) -> np.ndarray:
+    """The scene frames that cover ``start`` to ``end`` (default the keys): evenly spaced, for speeds and forces."""
+    fr = frame_range(c, start, end)
+    return np.arange(math.floor(fr[0] + 1e-6), math.ceil(fr[-1] - 1e-6) + 1, dtype=float)
+
+
+def sample(c, frames, lim=None, base: bool = False) -> Track:
+    """The motion as it plays (``base``: the keys alone)."""
+    from ..solvers.character import base_pose_at, base_root_at, pose_at, root_at
+
+    lim = _limits(c) if lim is None else lim
+    pose, root = (base_pose_at, base_root_at) if base else (pose_at, root_at)
+    Q = [_dofs(lim, pose(c, f / c.fps, lim)) for f in frames]
+    R = [root(c, f / c.fps) or (0.0,) * 4 for f in frames]
+    return track(lim, frames, c.fps, Q, R)
+
+
+# ------------------------------------------------------------------ contacts
+@dataclass
+class Foot:
+    joint: str
+    ids: list[int]  # the ankle and what is below it, to the tip
+    leg: float  # metres
+
+
+def feet(lim) -> list[Foot]:
+    from splatchar.rig import fullbody as FB
+
+    return [Foot(lim.sk.joints[b.effector], [*b.joints[b.joints.index(b.effector) :]], b.length)
+            for b in FB.limbs(lim) if b.kind == "leg"]  # fmt: skip
+
+
+def _clearance(lim, tr: Track, foot: Foot) -> np.ndarray:
+    """(N, K) each of the foot's joints above where it is when the body stands."""
+    return tr.joints[:, foot.ids, 2] - lim.bind[foot.ids, 2, 3]
+
+
+def floor_of(lim, tr: Track) -> float:
+    fs = feet(lim)
+    return float(min(_clearance(lim, tr, f).min() for f in fs)) if fs else 0.0
+
+
+def contacts_of(c, lim, tr: Track) -> dict[str, np.ndarray]:
+    """{joint: (N,) standing}: each foot low and slow (its heel may be up), then the animator's own word."""
+    floor = floor_of(lim, tr)
+    height = float(np.ptp(lim.bind[:, 2, 3])) or 1.0
+    out = {}
+    for f in feet(lim):
+        low = _clearance(lim, tr, f) - floor <= CONTACT_HEIGHT * height
+        p = tr.joints[:, f.ids]
+        v = np.linalg.norm(np.diff(p, axis=0), axis=2) / np.diff(tr.frames)[:, None] * tr.fps
+        speed = np.minimum(np.concatenate([v[:1], v]), np.concatenate([v, v[-1:]])) if len(v) else np.zeros(low.shape)
+        out[f.joint] = (low & (speed < CONTACT_SPEED * f.leg)).any(1)
+    for x in c.contacts:
+        on = (tr.frames >= x["start"] - 1e-6) & (tr.frames <= x["end"] + 1e-6)
+        out.setdefault(x["joint"], np.zeros(len(tr.frames), bool))[on] = x["state"] == "hold"
+    return out
+
+
+def runs(mask) -> list[tuple[int, int]]:
+    """(first, last) of each run of True."""
+    m = np.concatenate([[False], np.asarray(mask, bool), [False]])
+    d = np.flatnonzero(m[1:] != m[:-1])
+    return [(int(a), int(b) - 1) for a, b in zip(d[::2], d[1::2], strict=True)]
+
+
+# ------------------------------------------------------------------ live in-betweens
+def _slerp(A: np.ndarray, B: np.ndarray, w: float) -> np.ndarray:
+    D = A.T @ B
+    ang = math.acos(min(1.0, max(-1.0, (np.trace(D) - 1.0) / 2.0)))
+    if ang < 1e-9:
+        return A
+    ax = np.array([D[2, 1] - D[1, 2], D[0, 2] - D[2, 0], D[1, 0] - D[0, 1]])
+    n = np.linalg.norm(ax)
+    if n < 1e-9:  # half a turn: no single way round, switch in the middle
+        return A if w < 0.5 else B
+    x, y, z = ax / n
+    K = np.array([[0.0, -z, y], [z, 0.0, -x], [-y, x, 0.0]])
+    a = w * ang
+    return A @ (np.eye(3) + math.sin(a) * K + (1.0 - math.cos(a)) * K @ K)
+
+
+def _ease(w: float) -> float:
+    w = min(1.0, max(0.0, w))
+    return w * w * (3.0 - 2.0 * w)
+
+
+def inbetween(c, span: dict, lim) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The frames of a live span: (frames, q, root). Its two ends are exactly the keys' own pose."""
+    from splatchar.rig import fullbody as FB
+
+    fr = frame_range(c, span["start"], span["end"])
+    tr = sample(c, fr, lim, base=True)
+    Q, R = tr.q.copy(), tr.root.copy()
+    ends = track(lim, fr[[0, -1]], c.fps, Q[[0, -1]], R[[0, -1]])
+    floor = floor_of(lim, ends)
+    height = float(np.ptp(lim.bind[:, 2, 3])) or 1.0
+    said = {x["joint"]: x["state"] for x in c.contacts if x["start"] <= span["start"] and x["end"] >= span["end"]}
+    standing = {f.joint for f in feet(lim) if (_clearance(lim, ends, f).min(1) - floor <= 0.03 * height).all()}
+    held = sorted((standing | {j for j, s in said.items() if s == "hold"}) - {j for j, s in said.items() if s == "free"},
+                  key=lim.sk.index)  # fmt: skip
+    if not held or len(fr) < 3:
+        return fr, Q, R
+    ball = {f.joint: f.ids[1] for f in feet(lim) if len(f.ids) > 2}
+    move = np.linalg.norm(ends.joints[1] - ends.joints[0], axis=1)
+    # a heel that lifts between the keys is no step: the ball of that foot is what stays
+    held = [lim.sk.joints[ball[j]] if j in ball and move[ball[j]] < 0.5 * move[lim.sk.index(j)] else j for j in held]
+    at = {j: (ends.joints[0, lim.sk.index(j)], ends.joints[1, lim.sk.index(j)],
+              ends.turns[0, lim.sk.index(j)], ends.turns[1, lim.sk.index(j)]) for j in held}  # fmt: skip
+    movers = [j for j in held if np.linalg.norm(at[j][1] - at[j][0]) > SAME_SPOT]
+    # feet take their steps in turn; four or more go in pairs, opposite corners together
+    groups = [movers] if len(movers) < 2 else [movers[::2], movers[1::2]]
+    window = {j: (i / len(groups), (i + 1) / len(groups)) for i, g in enumerate(groups) for j in g}
+    for n in range(1, len(fr) - 1):
+        w = (fr[n] - fr[0]) / (fr[-1] - fr[0])
+        back = turn(-R[n, 3])
+        pins = []
+        for j in held:
+            pa, pb, Ra, Rb = at[j]
+            a, b = window.get(j, (0.0, 1.0))
+            u = min(1.0, max(0.0, (w - a) / (b - a)))
+            s = _ease((u - STEP_CLEAR) / (1.0 - 2.0 * STEP_CLEAR)) if j in window else _ease(u)
+            p = pa + s * (pb - pa)
+            if j in window:
+                d = float(np.linalg.norm(pb - pa))
+                p = p + [0.0, 0.0, min(max(STEP_LIFT * d, STEP_LIFT_MIN), STEP_LIFT_MAX) * math.sin(math.pi * u) ** 0.75]
+            pins.append(FB.Pin(j, tuple(back @ (p - R[n, :3])), back @ _slerp(Ra, Rb, s)))
+        r = FB.drag(lim, Q[n], None, pins=pins, balance=False)
+        if r.pin_error > FB.PIN_TOL:  # a joint in the way: let the heels up before letting the feet slide
+            free = FB._heels_free(lim, Q[n], pins)
+            r2 = FB.drag(lim, Q[n], None, pins=free, balance=False) if free else r
+            r = r2 if r2.pin_error < r.pin_error else r
+        Q[n] = r.q
+        R[n, :3] += turn(R[n, 3]) @ r.shift
+    return fr, Q, R
+
+
+# ------------------------------------------------------------------ the physics ghost
+@dataclass
+class Ghost:
+    track: Track  # the motion as it plays
+    q: np.ndarray  # (N, D) the ghost's poses
+    root: np.ndarray  # (N, 4)
+    com: np.ndarray  # (N, 3) where its centre of mass goes
+    off: np.ndarray  # (N,) metres between the motion and the ghost
+    spans: list[dict] = field(default_factory=list)  # {start, end, kind "air" | "ground", state "ok" | "off" | "open"}
+    contacts: dict[str, np.ndarray] = field(default_factory=dict)
+
+
+def ghost(c, start=None, end=None, lim=None, poses: bool = True) -> Ghost:
+    """Where the weight would go. ``poses`` False works out only the paths and the states (quick, for the bar)."""
+    from splatchar.rig import fullbody as FB
+
+    lim = _limits(c) if lim is None else lim
+    tr = sample(c, whole_frames(c, start, end), lim)
+    stand = contacts_of(c, lim, tr)
+    any_ = np.any(list(stand.values()), 0) if stand else np.zeros(len(tr.frames), bool)
+    air = [(a, b) for a, b in runs(~any_) if b - a + 1 >= FLIGHT_MIN]
+    N, dt = len(tr.frames), float(tr.frames[1] - tr.frames[0]) / tr.fps
+    shift = np.zeros((N, 3))
+    spans = []
+    flying = np.zeros(N, bool)
+    for a, b in air:
+        flying[a : b + 1] = True
+        i, j = a - 1, b + 1
+        d = {"start": float(tr.frames[a]), "end": float(tr.frames[b]), "kind": "air"}
+        if i < 0 or j >= N:  # the take-off or the landing is outside: no path to hold it to
+            spans.append({**d, "state": "open", "off": 0.0})
+            continue
+        s = (np.arange(i, j + 1) - i) * dt
+        T = s[-1]
+        path = tr.com[i] + (tr.com[j] - tr.com[i]) * (s / T)[:, None]
+        path[:, 2] += 0.5 * G * s * (T - s)
+        shift[i : j + 1] = path - tr.com[i : j + 1]
+        worst = float(np.linalg.norm(shift[i : j + 1], axis=1).max())
+        spans.append({**d, "state": "off" if worst > OFF_FLIGHT else "ok", "off": worst})
+    floor = floor_of(lim, tr)
+    for a, b in runs(~flying):
+        e = _balance(lim, tr, stand, a, b, floor, dt)
+        worst = float(np.linalg.norm(e, axis=1).max())
+        fixed = _carried(e, tr.com[a : b + 1, 2] - floor, dt, a > 0, b < N - 1) if worst > OFF_BALANCE else 0.0 * e
+        shift[a : b + 1, :2] += fixed
+        spans.append({"start": float(tr.frames[a]), "end": float(tr.frames[b]), "kind": "ground",
+                      "state": "off" if worst > OFF_BALANCE else "ok", "off": worst})  # fmt: skip
+    spans.sort(key=lambda x: x["start"])
+    Q, R = tr.q.copy(), tr.root.copy()
+    off = np.linalg.norm(shift, axis=1)
+    if poses:
+        for n in np.flatnonzero(off > TOUCH):
+            on = [j for j, m in stand.items() if m[n]]
+            if not on:
+                R[n, :3] += shift[n]
+                continue
+            back = turn(-R[n, 3])
+            pins = [FB.pin_here(lim, Q[n], j) for j in on]
+            r = FB.drag(lim, Q[n], None, pins=pins, com=back @ (tr.com[n] + shift[n] - R[n, :3]))
+            Q[n] = r.q
+            R[n, :3] += turn(R[n, 3]) @ r.shift
+    return Ghost(tr, Q, R, tr.com + shift, off, spans, stand)
+
+
+def _balance(lim, tr: Track, stand: dict, a: int, b: int, floor: float, dt: float) -> np.ndarray:
+    """(n, 2) how far outside the standing feet the ground's push would have to come from, per frame."""
+    from splatchar.rig import fullbody as FB
+
+    com = tr.com[a : b + 1]
+    n = len(com)
+    acc = np.zeros((n, 3))
+    if n >= 3:
+        acc[1:-1] = (com[2:] - 2.0 * com[1:-1] + com[:-2]) / dt**2
+        acc[0], acc[-1] = acc[1], acc[-2]
+    if n >= 5:  # the push the body feels, not the noise of single frames
+        pad = np.concatenate([acc[:1], acc, acc[-1:]])
+        acc = 0.25 * pad[:-2] + 0.5 * pad[1:-1] + 0.25 * pad[2:]
+    out = np.zeros((n, 2))
+    by = {f.joint: f.ids for f in feet(lim)}
+    for i in range(n):
+        ids = [k for j, m in stand.items() if m[a + i] for k in by.get(j, [lim.sk.index(j)])]
+        if not ids:
+            continue
+        poly = FB.hull(tr.joints[a + i, ids, :2])
+        push = com[i, :2] - (com[i, 2] - floor) * acc[i, :2] / max(G + acc[i, 2], 0.3 * G)
+        out[i] = FB.nearest_support(poly, push) - push
+    return out
+
+
+def _carried(e: np.ndarray, height: np.ndarray, dt: float, before: bool, after: bool) -> np.ndarray:
+    """How far the centre of mass has to move for the push to move by ``e``: the push leads the weight by
+    ``height / g`` times its acceleration, so the shift ``d`` solves ``d - height / g * d'' = e``. Moving the weight by
+    ``e`` itself would only add new accelerations. Nothing moves at a take-off or a landing (``before``, ``after``);
+    at the ends of the motion the shift is held."""
+    n = len(e)
+    k = np.maximum(height, 0.05) / (G * dt * dt)
+    A = np.diag(1.0 + 2.0 * k)
+    i = np.arange(n - 1)
+    A[i, i + 1] = -k[:-1]
+    A[i + 1, i] = -k[1:]
+    rhs = e.copy()
+    for end, fixed in ((0, before), (n - 1, after)):
+        if fixed:
+            A[end] = 0.0
+            A[end, end], rhs[end] = 1.0, 0.0
+        else:
+            A[end, end] -= k[end]
+    return np.linalg.solve(A, rhs)
+
+
+def ghost_layer(c, start=None, end=None, weight: float = 1.0, lim=None) -> tuple[dict | None, Ghost]:
+    """The ghost as an additive layer over everything else that plays (None: nothing to correct)."""
+    from splatchar.rig import control
+
+    lim = _limits(c) if lim is None else lim
+    under = dataclasses.replace(c, layers=[ly for ly in c.layers if ly["name"] != PHYSICS])
+    g = ghost(under, start, end, lim)
+    ch: dict[str, np.ndarray] = {}
+    moved = g.root[:, :3] - g.track.root[:, :3]
+    for i in range(3):
+        if np.abs(moved[:, i]).max() > 1e-7:
+            ch[f"root.{ROOT[i]}"] = moved[:, i]
+    ea, eb = control.euler_of_many(lim, g.track.q), control.euler_of_many(lim, g.q)
+    zero = [0.0, 0.0, 0.0]
+    for j in sorted({j for e in (*ea, *eb) for j in e}):
+        d = np.array([np.subtract(y.get(j, zero), x.get(j, zero)) for x, y in zip(ea, eb, strict=True)])
+        d = (d + 180.0) % 360.0 - 180.0
+        for i in range(3):
+            if np.abs(d[:, i]).max() > 1e-6:
+                ch[f"{j}.{EULER[i]}"] = d[:, i]
+    if not ch:
+        return None, g
+    fr = g.track.frames
+    channels = {p: [[float(f), float(v), "linear"] for f, v in zip(fr, vs, strict=True)] for p, vs in ch.items()}
+    return {"name": PHYSICS, "mode": "add", "weight": float(weight), "mute": False, "channels": channels}, g
+
+
+# ------------------------------------------------------------------ scores
+def score(c, start=None, end=None, lim=None) -> dict:
+    """Numbers to judge a motion by; lower is better for all of them."""
+    lim = _limits(c) if lim is None else lim
+    g = ghost(c, start, end, lim, poses=False)
+    tr = g.track
+    slide = {}
+    for f in feet(lim):
+        worst = 0.0
+        for a, b in runs(g.contacts[f.joint]):
+            # the part of the foot that moves least is the part it stands on (a heel may lift)
+            p = tr.joints[a : b + 1][:, f.ids, :2]
+            worst = max(worst, float(np.linalg.norm(p - p[:1], axis=2).max(0).min()))
+        slide[f.joint] = round(worst * 1000.0, 2)
+    dt = float(tr.frames[1] - tr.frames[0]) / tr.fps
+    jerk = np.diff(tr.com, 3, axis=0) / dt**3 if len(tr.com) > 3 else np.zeros((1, 3))
+    over = np.asarray(lim.values(tr.q)).max(1)
+    worst = {k: max((s["off"] for s in g.spans if s["kind"] == k and s["state"] != "open"), default=0.0)
+             for k in ("air", "ground")}  # fmt: skip
+    return {"frames": [float(tr.frames[0]), float(tr.frames[-1])], "foot_slide_mm": slide,
+            "worst_slide_mm": max(slide.values(), default=0.0), "flight_error_cm": round(worst["air"] * 100.0, 2),
+            "balance_error_cm": round(worst["ground"] * 100.0, 2), "limit_breaks": int((over > 1.0 + 1e-4).sum()),
+            "jerk": round(float(np.sqrt((jerk**2).sum(1).mean())), 2),
+            "contacts": {j: [[float(tr.frames[a]), float(tr.frames[b])] for a, b in runs(m)] for j, m in
+                         g.contacts.items()}, "spans": g.spans}  # fmt: skip

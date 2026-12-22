@@ -1,0 +1,417 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""``pose_*``, ``physics_*`` and the character part of ``anim_*``: the animator's tools as commands
+(docs/plans/animation-tools.md). Mixed into the Engine (core/commands.py); the app's Pose tool calls the same ones.
+
+Frames are the scene's everywhere (sub-frames allowed); positions are world metres, as the view shows them. Every edit
+is one undo step, and inside ``run_script`` the whole script is.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import math
+from typing import TYPE_CHECKING, Any
+
+import numpy as np
+
+TOOL_COMMANDS = ("pose_drag", "pose_pin", "anim_tween", "anim_inbetween", "anim_bake", "anim_layer", "physics_ghost",
+                 "physics_accept", "anim_contacts", "anim_score")  # fmt: skip
+TOOL_READS = ("physics_ghost", "anim_contacts", "anim_score")
+TWEEN_MODES = ("tween", "blend_previous", "blend_next", "push_pull", "ease")
+SNAP = 1e-3  # frames: a key this close is the same key
+
+
+def _err(msg: str):
+    from ..core.commands import CommandError
+
+    return CommandError(msg)
+
+
+def _finite(name: str, v) -> float:
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v):
+        raise _err(f"{name}: a finite number, got {v!r}")
+    return float(v)
+
+
+def _point(name: str, v) -> np.ndarray:
+    try:
+        p = np.asarray(v, float).reshape(-1)
+    except (TypeError, ValueError):
+        p = np.zeros(0)
+    if p.shape != (3,) or not np.isfinite(p).all():
+        raise _err(f"{name}: [x, y, z] in metres, got {v!r}")
+    return p
+
+
+class AnimTools:
+    """Whole-body posing, in-betweens, layers, the physics ghost and motion scores."""
+
+    if TYPE_CHECKING:
+        scene: Any
+
+        def _find(self, name: str) -> Any: ...
+        def _checkpoint(self, label: str) -> None: ...
+        def _invalidate(self) -> None: ...
+        def _rig_character(self, name: str) -> Any: ...
+
+    # ------------------------------------------------------------------ helpers
+    def _tools_on(self, name: str):
+        """(character, limits, character frames per scene frame)."""
+        from .commands import _rig_limits
+
+        lim = _rig_limits(self._rig_character(name)["package"])
+        c = self._find(name)
+        return c, lim, float(c.fps) / float(self.scene.settings.fps)
+
+    def _tools_span(self, c, start, end, s: float) -> tuple[float | None, float | None]:
+        a = None if start is None else _finite("start", start) * s
+        b = None if end is None else _finite("end", end) * s
+        ks = [k.time * c.fps for k in c.keys]
+        lo, hi = (a if a is not None else min(ks, default=0.0)), (b if b is not None else max(ks, default=0.0))
+        if hi - lo < 1.0:
+            raise _err(f"{c.name}: needs two keys, or a start and a later end (got frames {lo / s:g} to {hi / s:g})")
+        return a, b
+
+    def _tools_write(self, label: str, c, **fields) -> None:
+        """Set fields of a character as one undo step, checked first."""
+        from ..scene.scene import character_from_dict
+
+        try:
+            fresh = character_from_dict({**{f.name: getattr(c, f.name) for f in dataclasses.fields(c)}, **fields})
+        except (KeyError, TypeError, ValueError) as e:
+            raise _err(f"{c.name}: {e}") from None
+        self._checkpoint(label)
+        for n in ("keys", "layers", "contacts", "live"):
+            if n in fields:
+                setattr(c, n, getattr(fresh, n))
+        self._invalidate()
+
+    def _tools_key(self, label: str, c, lim, frame: float, q, root, **fields) -> int:
+        """Key the whole pose ``q`` and ``root`` (as they should play) at character frame ``frame``."""
+        from splatchar.rig import control
+
+        from ..scene.scene import PoseKey
+        from .commands import _key_pose
+        from .motion import under_layers
+
+        t = frame / c.fps
+        euler = _key_pose(lim, q, c.blend == "channels")
+        if c.layers:
+            euler = {**{j: [0.0, 0.0, 0.0] for ly in c.layers for p in ly["channels"] if not p.startswith("root.")
+                        and (j := p.rpartition(".")[0]) in lim.sk.joints}, **control.euler_of(lim, q), **euler}  # fmt: skip
+        try:
+            euler, root = under_layers(c, frame, euler, root)
+        except ValueError as e:
+            raise _err(str(e)) from None
+        keys = [k for k in c.keys if abs(k.time - t) * c.fps > SNAP]
+        if root is not None and any(abs(x) > 1e-9 for x in root) and not any(k.root is not None for k in c.keys):
+            # the first key that moves the body: the others say it stood where it was
+            keys = [dataclasses.replace(k, root=(0.0, 0.0, 0.0, 0.0)) for k in keys]
+        elif root is not None and not any(k.root is not None for k in c.keys):
+            root = None
+        new = PoseKey(t, {j: tuple(float(x) for x in v) for j, v in euler.items()}, None if root is None else tuple(root))
+        keys = sorted([*keys, new], key=lambda k: k.time)
+        self._tools_write(label, c, keys=keys, **fields)
+        return len(keys)
+
+    def _tools_state(self, c, lim, f: float):
+        """(q, root (4,)) that play at character frame ``f``."""
+        from ..solvers.character import pose_at, pose_dofs, root_at
+
+        t = f / c.fps
+        return pose_dofs(lim, pose_at(c, t, lim)), np.array(root_at(c, t) or (0.0,) * 4, float)
+
+    def _tools_pins(self, c, lim, f: float, q, root, pins):
+        """The pins of a drag, in the skeleton's frame: named joints where they are, or the planted feet; and what the
+        animator holds at this frame."""
+        from splatchar.rig import fullbody as FB
+
+        names: dict[str, np.ndarray | None] = {}
+        if pins is None:
+            names.update(dict.fromkeys(FB.planted(lim, q)))
+        else:
+            items = pins.items() if isinstance(pins, dict) else ((j, None) for j in pins)
+            for j, p in items:
+                names[str(j)] = None if p is None else _point(f"pins[{j!r}]", p)
+        for x in c.contacts:
+            if x["start"] - SNAP <= f <= x["end"] + SNAP:
+                if x["state"] == "hold":
+                    names.setdefault(x["joint"], None)
+                elif pins is None:
+                    names.pop(x["joint"], None)
+        out = []
+        for j, p in names.items():
+            if j not in lim.sk.joints:
+                raise _err(f"pins: no joint {j!r}; joints: {', '.join(lim.sk.joints)}")
+            pin = FB.pin_here(lim, q, j)
+            if p is not None:
+                pin = FB.Pin(j, tuple(self._tools_in(c, root, p)), pin.facing)
+            out.append(pin)
+        return out
+
+    @staticmethod
+    def _tools_in(c, root, p) -> np.ndarray:
+        """A world point in the skeleton's frame."""
+        from .motion import turn
+
+        return turn(root[3]).T @ (np.asarray(p, float) - np.asarray(c.position, float) - root[:3])
+
+    # ------------------------------------------------------------------ posing
+    def pose_drag(self, name: str, joint: str, to: list[float], frame: float = 0.0, pins: Any = None,
+                  relative: bool = False, balance: bool = True, key: bool = True) -> dict[str, Any]:  # fmt: skip
+        """Pull ``joint`` of character ``name`` to world point ``to`` ([x, y, z] metres; ``relative``: by that much)
+        at ``frame``, the whole body following inside its anatomical limits, and key the pose. ``pins``: joints that
+        stay put, a list or {joint: [x, y, z]}; default the feet standing on the ground ([] lets go of everything).
+        ``balance`` keeps the weight over the feet as far as the reach allows. Out of reach, the body leans as far as
+        it can and the pins hold. ``key`` False only answers the pose. Answers the distance left (m), how far a pin
+        moved (m), the pose, the root and what was held. One undo step."""
+        from splatchar.rig import fullbody as FB
+
+        from .motion import turn
+
+        c, lim, s = self._tools_on(name)
+        f = _finite("frame", frame) * s
+        if f < 0:
+            raise _err("frame: 0 or later")
+        if joint not in lim.sk.joints:
+            raise _err(f"no joint {joint!r}; joints: {', '.join(lim.sk.joints)}")
+        q, root = self._tools_state(c, lim, f)
+        held = [p for p in self._tools_pins(c, lim, f, q, root, pins) if p.joint != joint]
+        target = _point("to", to)
+        if relative:
+            _, t = lim.world(q[None])
+            here = turn(root[3]) @ t[0, lim.sk.index(joint)] + root[:3] + np.asarray(c.position, float)
+            target = target + here
+        r = FB.pull(lim, q, joint, self._tools_in(c, root, target), held, balance=bool(balance))
+        root = root + [*(turn(root[3]) @ r.shift), 0.0]
+        out = {"name": name, "frame": float(frame), "joint": joint, "left": round(r.error, 5),
+               "pin_moved": round(r.pin_error, 5), "pose": lim.as_pose(r.q), "root": [round(float(x), 6) for x in root],
+               "held": [p.joint for p in r.pins], "allowed": r.allowed}  # fmt: skip
+        if key:
+            out["keys"] = self._tools_key(f"drag {name} {joint}", c, lim, f, r.q, root)
+        return out
+
+    def pose_pin(self, name: str, joint: str, start: float, end: float, state: str = "hold") -> dict[str, Any]:
+        """Say what ``joint`` of character ``name`` does from frame ``start`` to ``end``: "hold" (planted: a foot, a
+        hand on a table), "free" (in the air even if it looks planted) or "auto" (forget what was said there). Drags,
+        live in-betweens, the physics ghost and the scores follow it. One undo step."""
+        c, lim, s = self._tools_on(name)
+        if joint not in lim.sk.joints:
+            raise _err(f"no joint {joint!r}; joints: {', '.join(lim.sk.joints)}")
+        if state not in ("hold", "free", "auto"):
+            raise _err("state: 'hold', 'free' or 'auto'")
+        a, b = _finite("start", start) * s, _finite("end", end) * s
+        if b <= a:
+            raise _err("end: after start")
+        out = []
+        for x in c.contacts:  # what was said there before gives way, the rest of its span stays
+            if x["joint"] != joint or x["end"] <= a or x["start"] >= b:
+                out.append(x)
+                continue
+            if x["start"] < a:
+                out.append({**x, "end": a})
+            if x["end"] > b:
+                out.append({**x, "start": b})
+        if state != "auto":
+            out.append({"joint": joint, "start": a, "end": b, "state": state})
+        self._tools_write(f"{state} {name} {joint}", c, contacts=out)
+        return {"name": name, "contacts": [{**x, "start": x["start"] / s, "end": x["end"] / s} for x in c.contacts]}
+
+    # ------------------------------------------------------------------ in-betweens
+    def anim_tween(self, name: str, frame: float, amount: float = 0.5, mode: str = "tween",
+                   joints: list[str] | None = None) -> dict[str, Any]:  # fmt: skip
+        """Key character ``name`` at ``frame`` between its neighbouring keys. ``mode``: "tween" puts the pose
+        ``amount`` of the way from the key before to the key after (0..1, past either end overshoots, e.g. -0.1 or
+        1.1), "ease" the same with a soft start and stop, "blend_previous" / "blend_next" move the pose there now
+        toward that key by ``amount``, "push_pull" exaggerates (above 0) or calms (below 0) how far it is from the
+        straight in-between. ``joints``: only these. Poses stay inside the limits. One undo step."""
+        c, lim, s = self._tools_on(name)
+        f, w = _finite("frame", frame) * s, _finite("amount", amount)
+        if mode not in TWEEN_MODES:
+            raise _err(f"mode: one of {', '.join(TWEEN_MODES)}")
+        before = [k.time * c.fps for k in c.keys if k.time * c.fps < f - SNAP]
+        after = [k.time * c.fps for k in c.keys if k.time * c.fps > f + SNAP]
+        if not before or not after:
+            raise _err(f"frame {float(frame):g} needs a key before it and one after it")
+        q, r = self._tools_state(c, lim, f)
+        (qa, ra), (qb, rb) = self._tools_state(c, lim, before[-1]), self._tools_state(c, lim, after[0])
+        x = (f - before[-1]) / (after[0] - before[-1])
+        if mode in ("tween", "ease"):
+            u = w * w * (3.0 - 2.0 * w) if mode == "ease" and 0.0 <= w <= 1.0 else w
+            q1, r1 = qa + u * (qb - qa), ra + u * (rb - ra)
+        elif mode == "push_pull":
+            qm, rm = qa + x * (qb - qa), ra + x * (rb - ra)
+            q1, r1 = qm + (1.0 + w) * (q - qm), rm + (1.0 + w) * (r - rm)
+        else:
+            qt, rt = (qa, ra) if mode == "blend_previous" else (qb, rb)
+            q1, r1 = q + w * (qt - q), r + w * (rt - r)
+        if joints is not None:
+            unknown = [j for j in joints if j not in lim.sk.joints]
+            if unknown:
+                raise _err(f"no joint {unknown[0]!r}; joints: {', '.join(lim.sk.joints)}")
+            keep = ~np.isin(lim._dof_joint, [lim.sk.index(j) for j in joints])
+            q1[keep], r1 = q[keep], r
+        q1 = np.clip(q1, lim.range_lo, lim.range_hi)
+        if not lim.allowed(q1):
+            q1 = np.asarray(lim.project(q1), float).reshape(-1)
+        n = self._tools_key(f"{mode} {name} @ {float(frame):g}", c, lim, f, q1, r1)
+        return {"name": name, "frame": float(frame), "mode": mode, "amount": w, "keys": n, "pose": lim.as_pose(q1)}
+
+    def anim_inbetween(self, name: str, start: float | None = None, end: float | None = None, on: bool = True) -> dict[str, Any]:
+        """Make the frames between character ``name``'s keys from ``start`` to ``end`` live (default all of them), or
+        with ``on`` False give them back to the keys' own curves. Live frames are worked out from the keys and follow
+        every change of them: feet that stand at both keys stay put, feet that move take a step, poses stay inside
+        the limits. The keys themselves are never changed; anim_bake turns the frames into keys. One undo step."""
+        c, lim, s = self._tools_on(name)
+        a, b = self._tools_span(c, start, end, s)
+        ks = sorted(k.time * c.fps for k in c.keys)
+        lo, hi = ks[0] if a is None else a, ks[-1] if b is None else b
+        pairs = [(x, y) for x, y in zip(ks, ks[1:], strict=False) if x >= lo - SNAP and y <= hi + SNAP and y - x >= 2.0]
+        if on and not pairs:
+            raise _err("no two neighbouring keys at least 2 frames apart in that range")
+        live = [x for x in c.live if x["end"] <= lo + SNAP or x["start"] >= hi - SNAP]
+        if on:
+            live += [{"start": x, "end": y} for x, y in pairs]
+        self._tools_write(f"{'live' if on else 'keyed'} in-betweens {name}", c, live=live)
+        return {"name": name, "live": [[x["start"] / s, x["end"] / s] for x in c.live]}
+
+    def anim_bake(self, name: str, start: float | None = None, end: float | None = None, every: int = 1) -> dict[str, Any]:
+        """Turn what plays on character ``name`` from ``start`` to ``end`` (default the first to the last key) into
+        ordinary pose keys, one every ``every`` frames: live in-betweens and layers go into the keys, so they can be
+        changed by hand. Layers that reach outside the range stay for the rest of the shot. One undo step."""
+        from ..scene.scene import PoseKey
+        from .commands import _key_poses
+        from .motion import frame_range, sample
+
+        c, lim, s = self._tools_on(name)
+        if int(every) < 1:
+            raise _err("every: 1 or more frames")
+        a, b = self._tools_span(c, start, end, s)
+        fr = frame_range(c, a, b)
+        whole = (a is None or a <= min(k.time for k in c.keys) * c.fps + SNAP) and (
+            b is None or b >= max(k.time for k in c.keys) * c.fps - SNAP)  # fmt: skip
+        if c.layers and not whole:
+            raise _err("layers bake over the whole motion only: leave start and end out, or remove the layers first")
+        inner = np.arange(math.ceil(fr[0] / s - 1e-6), math.floor(fr[-1] / s + 1e-6) + 1, int(every)) * s
+        fr = np.array([fr[0], *(f for f in inner if fr[0] + SNAP < f < fr[-1] - SNAP), fr[-1]])
+        tr = sample(c, fr, lim)
+        moves = bool(tr.root.any()) or any(k.root is not None for k in c.keys)
+        eulers = _key_poses(lim, tr.q, c.blend == "channels")
+        keys = [k for k in c.keys if not fr[0] - SNAP <= k.time * c.fps <= fr[-1] + SNAP]
+        keys += [PoseKey(float(f) / c.fps, {j: tuple(v) for j, v in e.items()}, tuple(float(x) for x in r) if moves else None)
+                 for f, e, r in zip(fr, eulers, tr.root, strict=True)]  # fmt: skip
+        live = [x for x in c.live if x["end"] <= fr[0] + SNAP or x["start"] >= fr[-1] - SNAP]
+        self._tools_write(f"bake {name}", c, keys=sorted(keys, key=lambda k: k.time), live=live,
+                          layers=[] if whole else c.layers)  # fmt: skip
+        return {"name": name, "keys": len(c.keys), "baked": len(fr)}
+
+    # ------------------------------------------------------------------ layers
+    def anim_layer(self, name: str, layer: str, weight: float | None = None, mute: bool | None = None,
+                   mode: str | None = None, channels: dict | None = None, remove: bool = False) -> dict[str, Any]:  # fmt: skip
+        """Make, change or ``remove`` animation layer ``layer`` of character ``name``. A layer plays on top of the
+        keys without changing them: ``mode`` "add" or "replace", ``weight`` fades it, ``mute`` turns it off.
+        ``channels`` {"upperarm.L.rx": [[frame, value, interpolation], ...], "root.z": ...} replaces what it holds.
+        Answers all the character's layers. One undo step."""
+        from ..anim import store as AS
+
+        c, lim, s = self._tools_on(name)
+        layers = [dict(ly) for ly in c.layers]
+        ly = next((x for x in layers if x["name"] == layer), None)
+        if remove:
+            if ly is None:
+                raise _err(f"{name} has no layer {layer!r}; layers: {[x['name'] for x in layers]}")
+            layers.remove(ly)
+        else:
+            if ly is None:
+                ly = {"name": str(layer), "mode": "add", "weight": 1.0, "mute": False, "channels": {}}
+                layers.append(ly)
+            if weight is not None:
+                ly["weight"] = _finite("weight", weight)
+            if mute is not None:
+                ly["mute"] = bool(mute)
+            if mode is not None:
+                ly["mode"] = mode
+            if channels is not None:
+                for p in channels:
+                    head, _, comp = str(p).rpartition(".")
+                    if not ((head in lim.sk.joints and comp in ("rx", "ry", "rz"))
+                            or (head == "root" and comp in ("x", "y", "z", "yaw"))):  # fmt: skip
+                        raise _err(f"channels: {p!r} is not <joint>.rx|ry|rz or root.x|y|z|yaw")
+                try:
+                    st = AS.check({"channels": {f"c/{p}": ch for p, ch in channels.items()}, "layers": []})
+                    st = AS.rescale_fps(st, 1.0, s)
+                except (TypeError, ValueError, KeyError) as e:
+                    raise _err(f"channels: {e}") from None
+                ly["channels"] = {p[2:]: ch for p, ch in st["channels"].items()}
+        self._tools_write(f"layer {layer} {name}", c, layers=layers)
+        return {"name": name, "layers": [{k: v for k, v in x.items() if k != "channels"} | {"channels": sorted(x["channels"])}
+                                         for x in c.layers]}  # fmt: skip
+
+    # ------------------------------------------------------------------ physics and scores
+    def physics_ghost(self, name: str, start: float | None = None, end: float | None = None) -> dict[str, Any]:
+        """Where character ``name``'s weight would really go, without changing anything. In the air the centre of mass
+        can only follow a ballistic path between take-off and landing; on the ground the push has to come from under
+        the feet. Answers ``spans`` ({start, end, kind "air" | "ground", state "ok" | "off" | "open", off metres};
+        "open" = take-off or landing is outside the range), per frame the motion's and the ghost's centre of mass
+        (world), and which feet stand when. physics_accept puts the ghost's motion on a layer."""
+        from .motion import ghost, runs
+
+        c, lim, s = self._tools_on(name)
+        a, b = self._tools_span(c, start, end, s)
+        g = ghost(c, a, b, lim, poses=False)
+        at = np.asarray(c.position, float)
+        fr = g.track.frames / s
+        return {"name": name, "frames": fr.tolist(), "com": (g.track.com + at).round(5).tolist(),
+                "ghost_com": (g.com + at).round(5).tolist(),
+                "spans": [{**x, "start": x["start"] / s, "end": x["end"] / s, "off": round(x["off"], 5)} for x in g.spans],
+                "contacts": {j: [[float(fr[i]), float(fr[k])] for i, k in runs(m)] for j, m in g.contacts.items()}}  # fmt: skip
+
+    def physics_accept(self, name: str, start: float | None = None, end: float | None = None,
+                       weight: float = 1.0) -> dict[str, Any]:  # fmt: skip
+        """Put the physics ghost's correction on character ``name``'s layer "physics" (replacing the last one), at
+        ``weight`` 0..1. The keys stay as they are: fade, mute or remove the layer with anim_layer. Nothing to
+        correct: nothing changes (``accepted`` False). One undo step."""
+        from .motion import PHYSICS, ghost_layer
+
+        c, lim, s = self._tools_on(name)
+        w = _finite("weight", weight)
+        if not 0.0 <= w <= 1.0:
+            raise _err("weight: 0 to 1")
+        a, b = self._tools_span(c, start, end, s)
+        ly, g = ghost_layer(c, a, b, w, lim)
+        spans = [{**x, "start": x["start"] / s, "end": x["end"] / s, "off": round(x["off"], 5)} for x in g.spans]
+        if ly is not None:
+            self._tools_write(f"accept physics {name}", c, layers=[*(x for x in c.layers if x["name"] != PHYSICS), ly])
+        return {"name": name, "accepted": ly is not None, "weight": w, "spans": spans,
+                "moved": round(float(g.off.max()), 5)}  # fmt: skip
+
+    def anim_contacts(self, name: str, start: float | None = None, end: float | None = None) -> dict[str, Any]:
+        """When each foot of character ``name`` (and each joint held with pose_pin) stands: {joint: [[first, last
+        frame], ...]}, and what the animator has said about it."""
+        from .motion import contacts_of, runs, sample, whole_frames
+
+        c, lim, s = self._tools_on(name)
+        a, b = self._tools_span(c, start, end, s)
+        tr = sample(c, whole_frames(c, a, b), lim)
+        fr = tr.frames / s
+        return {"name": name, "contacts": {j: [[float(fr[i]), float(fr[k])] for i, k in runs(m)]
+                                           for j, m in contacts_of(c, lim, tr).items()},
+                "said": [{**x, "start": x["start"] / s, "end": x["end"] / s} for x in c.contacts]}  # fmt: skip
+
+    def anim_score(self, name: str, start: float | None = None, end: float | None = None) -> dict[str, Any]:
+        """Numbers to check character ``name``'s motion by, lower is better: ``foot_slide_mm`` per foot while it
+        stands, ``flight_error_cm`` (how far the weight strays from a ballistic path in the air), ``balance_error_cm``
+        (how far outside the feet the push would have to come from), ``limit_breaks`` (frames with a joint past its
+        limit) and ``jerk`` (m/s^3 of the weight: jitter and pops). Also the contacts and the physics spans."""
+        from .motion import score
+
+        c, lim, s = self._tools_on(name)
+        a, b = self._tools_span(c, start, end, s)
+        out = score(c, a, b, lim)
+        out["frames"] = [x / s for x in out["frames"]]
+        out["contacts"] = {j: [[x / s, y / s] for x, y in v] for j, v in out["contacts"].items()}
+        out["spans"] = [{**x, "start": x["start"] / s, "end": x["end"] / s} for x in out["spans"]]
+        return {"name": name, **out}
+
+
+__all__ = ["TOOL_COMMANDS", "TOOL_READS", "TWEEN_MODES", "AnimTools"]

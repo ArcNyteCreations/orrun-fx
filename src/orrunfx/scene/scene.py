@@ -632,6 +632,13 @@ class Character:
     # ``<joint>.rx|ry|rz``, ``root.x|y|z|yaw``, ``muscle:<name>`` (anim/character.py). ``keys`` and ``muscles`` are its
     # view in seconds; setting either side updates the other (handles and easing on channels survive key edits).
     channels: dict[str, Any] = field(default_factory=dict)
+    # format 23 (docs/plans/animation-tools.md), all in frames at ``fps`` and applied on top of ``channels``:
+    # ``layers`` [{name, mode, weight, mute, channels}] as the store's, channel names without the character's;
+    # ``contacts`` [{joint, start, end, state "hold" | "free"}] what the animator says is planted or not;
+    # ``live`` [{start, end}] spans whose in-betweens are worked out from the keys (feet held, inside the limits)
+    layers: list[dict] = field(default_factory=list)
+    contacts: list[dict] = field(default_factory=list)
+    live: list[dict] = field(default_factory=list)
     fps: float = 24.0
 
     def __post_init__(self) -> None:
@@ -655,6 +662,14 @@ class Character:
             if old != float(value) and self.channels:
                 st = AS.rescale_fps({"channels": {f"c/{p}": c for p, c in self.channels.items()}}, old, float(value))
                 object.__setattr__(self, "channels", {p[2:]: c for p, c in st["channels"].items()})
+            if old != float(value):
+                from ..anim import layers as AL
+
+                f = float(value) / old
+                object.__setattr__(self, "layers", AL.rescale(self.layers, f))
+                for n in ("contacts", "live"):
+                    object.__setattr__(self, n, [dict(x, start=x["start"] * f, end=x["end"] * f)
+                                                 for x in getattr(self, n)])  # fmt: skip
             return
         object.__setattr__(self, name, value)
         if name in ("keys", "muscles"):
@@ -1351,6 +1366,11 @@ def character_from_dict(d: dict[str, Any]) -> Character:
         from ..anim.curve import check_channel
 
         d["channels"] = {str(p): check_channel(c) for p, c in dict(d["channels"]).items()}
+    from ..anim import layers as AL
+
+    d["layers"] = AL.check(d.get("layers") or [])
+    d["contacts"] = AL.check_spans(d.get("contacts") or [], contact=True)
+    d["live"] = AL.check_spans(d.get("live") or [])
     if "fps" in d:
         d["fps"] = float(d["fps"])
         if not (0 < d["fps"] < 1e6):

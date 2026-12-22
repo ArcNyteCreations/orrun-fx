@@ -39,7 +39,16 @@ def _smooth(t: float) -> float:
 def root_at(c: Character, t: float) -> tuple[float, float, float, float] | None:
     """Where the keys put the whole skeleton at time ``t``: ``(x, y, z, yaw degrees)`` on top of the character's
     position, in a straight line between the keys that have a root (held before the first and after the last);
-    None when no key has one (format 5 on; an imported walk)."""
+    None when no key has one (format 5 on; an imported walk). Live in-betweens and layers included."""
+    if not (getattr(c, "live", None) or getattr(c, "layers", None)):
+        return base_root_at(c, t)
+    from ..character.motion import played_root
+
+    return played_root(c, t)
+
+
+def base_root_at(c: Character, t: float) -> tuple[float, float, float, float] | None:
+    """``root_at`` from the keys alone, without live in-betweens and layers."""
     if getattr(c, "blend", "euler") == "curves":
         got = _curves(c, t).root
         return None if got is None else (float(got[0]), float(got[1]), float(got[2]), float(got[3]))
@@ -98,7 +107,7 @@ def character_pose(c: Character, t: float, lim=None, skel=None, velocity: bool =
 
     fps = float(getattr(c, "fps", 24.0))
     post = None
-    if getattr(c, "blend", "euler") != "curves":
+    if getattr(c, "blend", "euler") != "curves" or getattr(c, "live", None) or getattr(c, "layers", None):
         def post(p):
             p.rotations = {j: np.asarray(v, float) for j, v in pose_at(c, p.t / fps, lim).items()}
             r = root_at(c, p.t / fps)
@@ -118,7 +127,16 @@ def pose_at(c: Character, t: float, lim=None) -> dict[str, np.ndarray]:
     in-between that leaves the body's anatomical limits back inside (:meth:`JointLimits.project`); joints
     the rig gives no degrees of freedom blend their Euler angles. ``"euler"`` (older scenes) blends each
     Euler angle on its own, and keyed times give the key exactly. ``lim``: the package's joint limits,
-    when the caller has them."""
+    when the caller has them. Live in-betweens and layers (format 23) are included."""
+    if not (getattr(c, "live", None) or getattr(c, "layers", None)):
+        return base_pose_at(c, t, lim)
+    from ..character.motion import played_pose
+
+    return played_pose(c, t, lim)
+
+
+def base_pose_at(c: Character, t: float, lim=None) -> dict[str, np.ndarray]:
+    """``pose_at`` from the keys alone, without live in-betweens and layers."""
     if getattr(c, "blend", "euler") == "curves":
         return {j: v.copy() for j, v in _curves(c, t).rotations.items()}
     if not c.keys:
@@ -332,7 +350,8 @@ def motion_signature(c: Character, fps: float) -> tuple:
     return ((path, os.path.getmtime(path)),
             tuple((k.time, tuple(sorted((j, tuple(v)) for j, v in k.pose.items()))) for k in c.keys),
             repr(sorted((c.muscles or {}).items())), float(fps), getattr(c, "blend", "euler"),
-            repr(sorted((getattr(c, "channels", None) or {}).items())))  # fmt: skip
+            repr(sorted((getattr(c, "channels", None) or {}).items())),
+            repr([getattr(c, n, None) or [] for n in ("layers", "contacts", "live")]))  # fmt: skip
 
 
 def motion_activation(c: Character, fps: float, wait: bool = True) -> tuple[list[str], np.ndarray] | None:
