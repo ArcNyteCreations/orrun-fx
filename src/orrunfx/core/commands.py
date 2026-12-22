@@ -2853,11 +2853,7 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         _check(V.check_int, end, "end", 1, V.MAX_STEP_FRAMES)
         if not self.scene.object_names():
             raise CommandError("scene is empty")
-        p = _path(path) if path else (self.autosave_path.with_suffix(".orc") if self.autosave_path else
-                                      Path(tempfile.gettempdir()) / "orrunfx-bakes" / f"bake-{os.getpid()}-{id(self):x}.orc")
-        # With autosave on (the app) the bake sits beside this session's recovery file, so it resumes after a crash.
-        # Only with autosave off (tests, ORRUNFX_AUTOSAVE=0) is it a temp file, and that one is this engine's own:
-        # two windows or test workers sharing one bake.orc collided (WinError 32, ui-stress, issue 259).
+        p = _path(path) if path else self._bake_file()
         p.parent.mkdir(parents=True, exist_ok=True)
         if self.recorder is not None and self.recorder.path == p:
             self.recorder.close()  # the bake process writes this file now
@@ -2920,6 +2916,15 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
             return {"status": "failed", "error": last["error"], **out}
         tail = "".join(err_tail[-20:]).strip()
         return {"status": "crashed", "exit_code": code, "log": tail[-2000:], **out}
+
+    def _bake_file(self) -> Path:
+        """Where ``bake`` writes without a path. With autosave on (the app) it sits beside this session's recovery
+        file, so it resumes after a crash. Only with autosave off (tests, ORRUNFX_AUTOSAVE=0) is it a temp file, and
+        that one is this engine's own: two windows or test workers sharing one bake.orc collided (WinError 32,
+        ui-stress, issue 259)."""
+        if self.autosave_path:
+            return self.autosave_path.with_suffix(".orc")
+        return Path(tempfile.gettempdir()) / "orrunfx-bakes" / f"bake-{os.getpid()}-{id(self):x}.orc"
 
     _bake_proc: subprocess.Popen | None = None
     _bake_cancelled = False

@@ -286,6 +286,38 @@ class SimWorker(QObject):
             return self._run_live(name, args)
         if self.sim_process and self._borrowed is not None and name in RECORDER_COMMANDS:
             self.shutdown()  # the cache's frames and last checkpoint go back to the engine first
+        if name in ("load_scene", "new_scene"):
+            return self._run_open(name, args)
+        return self._run_here(name, args)
+
+    def _run_open(self, name: str, args: dict):
+        """Open another scene: a saved scene's bake is put away before and brought back after (app/recovery.py)."""
+        from . import recovery as R
+
+        e = self.engine
+        if self._borrowed is not None:
+            self.shutdown()  # the cache's frames and last checkpoint go back to the engine first
+        left = e.scene_path if R.keep_frames(e, e.autosave_path, e.scene_path) else None
+        try:
+            result = self._run_here(name, args)
+        except Exception:
+            if left is not None:  # refused: the old scene stays open, with its bake
+                self._restore_bake(left)
+            raise
+        if name == "load_scene":
+            result = {**result, "baked": self._restore_bake(e.scene_path)}
+        return result
+
+    def _restore_bake(self, scene_path) -> dict:
+        from . import recovery as R
+
+        got = R.restore_frames(self.engine, self.engine.autosave_path, scene_path)
+        # play in its own process starts from frame 0 beside the bake; in this process it must carry the bake on, since
+        # a fresh start would empty its file
+        self.engine._resume_recording = bool(got) and not self.sim_process
+        return got
+
+    def _run_here(self, name: str, args: dict):
         if name == "step":
             # one snapshot per frame, so every frame is cached for scrubbing (and the viewport moves live)
             cook, frames = args.get("cook", 0), args.get("frames", 1)
