@@ -203,14 +203,15 @@ def transfer(a: BodyMesh, m: MouthMap, match: dict, detail: float | None = None,
     if detail is None:
         detail = float(np.median(S.edge_lengths(B.V, B.F[rows]))) / m.scale
     detail = max(detail, FINEST)
-    away = S.query(A.V, A.F[shown])
+    dots = TR._dots(A.V, A.F[shown])
     ids = weld(a.V)[1]
     while True:
         wide = np.zeros(len(a.F), bool)
         wide[A.rows[lips]] = True
-        wide |= _around(A, away, detail, len(a.F))
+        sizes = TR._sizes(dots, detail)
+        wide |= _around(A, sizes, len(a.F))
         try:
-            P, W, F, new, VT, FT, M = S.split_long(a.V * sc, ids, a.F, wide, TR._sizes(away, detail), a.VT, a.FT, a.M)
+            P, W, F, new, VT, FT, M = S.split_long(a.V * sc, ids, a.F, wide, sizes, a.VT, a.FT, a.M)
             break
         except S.TooFine:
             detail *= 1.1
@@ -288,10 +289,10 @@ def _flipped(A: Front, a: BodyMesh, sc: float) -> bool:
     return float(np.median(np.einsum("ij,ij->i", n, S.face_normals(A.V, A.F[:200])))) < 0
 
 
-def _around(A: Front, away, detail: float, count: int) -> np.ndarray:
+def _around(A: Front, sizes, count: int) -> np.ndarray:
     e, te = S.edges_of(A.F)
     p, q = A.V[e[:, 0]], A.V[e[:, 1]]
-    long = np.linalg.norm(p - q, axis=1) > TR._sizes(away, detail)(0.5 * (p + q))
+    long = np.linalg.norm(p - q, axis=1) > sizes(0.5 * (p + q))
     out = np.zeros(count, bool)
     out[A.rows[long[te].any(1)]] = True
     return out
@@ -303,7 +304,7 @@ def _through(X: np.ndarray, F: np.ndarray) -> dict:
     d = X[e[:, 1]] - X[e[:, 0]]
     long = np.linalg.norm(d, axis=1)
     e, d, long = e[long > 1e-7], d[long > 1e-7], long[long > 1e-7]
-    t, f, _ = S.query(X, F).ray(X[e[:, 0]] + 0.02 * d, d / long[:, None], float(long.max()))
+    t, f, _ = S.query(X, F).ray(X[e[:, 0]] + 0.02 * d, d / long[:, None], long)
     hit = np.flatnonzero((f >= 0) & (t < 0.96 * long))
     hit = hit[~(F[f[hit]][:, :, None] == e[hit][:, None, :]).any((1, 2))]
     if not len(hit):
