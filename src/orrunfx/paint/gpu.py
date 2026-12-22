@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import struct
-import threading
 import time
 from pathlib import Path
 
@@ -28,7 +27,7 @@ class PaintGpu:
 
         self.dev = device.sim_device()
         self.rp = Replay(self.dev)
-        self._here = threading.local()  # each thread's buffer to read through
+        self._backs: list = []  # what nobody reads through at the moment
         self._made = 0  # bytes of buffers made since ``settle``
         mod = self.dev.load_module(str(SHADER))
         self.k = {e: self.rp.kernel(mod, e) for e in ENTRIES}
@@ -104,20 +103,18 @@ class PaintGpu:
             time.sleep(0.0003)
 
     def read(self, buf, dtype, shape) -> np.ndarray:
-        import slangpy as spy
+        from ..simkit.vkreplay import ReadBack
 
-        n = int(np.prod(shape))
-        size = n * np.dtype(dtype).itemsize
+        size = int(np.prod(shape)) * np.dtype(dtype).itemsize
         if not size:
             return np.empty(shape, dtype)
-        back = getattr(self._here, "back", None)  # (the next read is most often as long)
-        if back is None or back.size != size:
-            back = self._here.back = self.dev.create_buffer(size=size, usage=spy.BufferUsage.copy_destination,
-                                                            memory_type=spy.MemoryType.read_back)
-        enc = self.dev.create_command_encoder()
-        enc.copy_buffer(back, 0, buf, 0, size)
-        self._sleep_until(self.dev.submit_command_buffer(enc.finish()))
-        return back.to_numpy().view(dtype).reshape(shape).copy()
+        try:
+            back = self._backs.pop()
+        except IndexError:
+            back = ReadBack(self.dev)
+        out = back.read(buf, size)
+        self._backs.append(back)  # (not after an error: its copy may still be on the way)
+        return out.view(dtype).reshape(shape)
 
 
 def gpu() -> PaintGpu:

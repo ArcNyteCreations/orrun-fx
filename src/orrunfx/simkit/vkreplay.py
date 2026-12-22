@@ -68,6 +68,16 @@ _QpCI = _st("VkQueryPoolCreateInfo", [("sType", _U32), ("pNext", _VP), ("flags",
 _QFamily = _st("VkQueueFamilyProperties", [("flags", _U32), ("count", _U32), ("ts_bits", _U32), ("w", _U32),
                                            ("h", _U32), ("d", _U32)])
 
+_BufferCI = _st("VkBufferCreateInfo", [("sType", _U32), ("pNext", _VP), ("flags", _U32), ("size", _U64),
+                                       ("usage", _U32), ("sharing", _U32), ("nfam", _U32), ("fams", _VP)])
+_MemReq = _st("VkMemoryRequirements", [("size", _U64), ("alignment", _U64), ("types", _U32)])
+_MemAI = _st("VkMemoryAllocateInfo", [("sType", _U32), ("pNext", _VP), ("size", _U64), ("type", _U32)])
+_MemType = _st("VkMemoryType", [("flags", _U32), ("heap", _U32)])
+_MemHeap = _st("VkMemoryHeap", [("size", _U64), ("flags", _U32)])
+_MemProps = _st("VkPhysicalDeviceMemoryProperties", [("ntypes", _U32), ("types", _MemType * 32), ("nheaps", _U32),
+                                                    ("heaps", _MemHeap * 16)])
+_Copy = _st("VkBufferCopy", [("src", _U64), ("dst", _U64), ("size", _U64)])
+
 _LIB = None
 
 
@@ -158,6 +168,100 @@ class _Api:
         q = _VP()
         self.GetDeviceQueue(self.dev, self.family, 0, C.byref(q))
         self.queue = q
+
+
+class ReadBack:
+    """Reads SlangPy buffers through memory of our own that the CPU caches.
+
+    SlangPy's read_back memory is not cached on NVIDIA under Windows: 24 MB took 0.12 s to copy out (0.2 GB/s, a cached
+    copy 0.005 s), all of it with Python's lock held, so the window stood still. Here the wait and the copy both leave
+    the lock free. One thread at a time may use one of these."""
+
+    def __init__(self, device, size: int = 32 << 20):
+        self.device, self.size = device, int(size)  # (longer reads go piece by piece)
+        a = self.api = _Api(device)
+        lib, i = _loader(), C.c_int
+
+        def gd(name, res, *args):
+            return _FUNC(res, *args)(lib.vkGetDeviceProcAddr(a.dev, name))
+
+        self._copy = gd(b"vkCmdCopyBuffer", None, _VP, _U64, _U64, _U32, C.POINTER(_Copy))
+        self._destroy = gd(b"vkDestroyBuffer", None, _VP, _U64, _VP)
+        self._free = gd(b"vkFreeMemory", None, _VP, _U64, _VP)
+        # Python's lock is kept for the submit alone: SlangPy submits to the same queue from other threads with it held
+        self._submit = C.PYFUNCTYPE(i, _VP, _U32, C.POINTER(_SubmitI), _U64)(lib.vkGetDeviceProcAddr(a.dev, b"vkQueueSubmit"))
+        self._pool = self._fence = self._buf = self._mem = 0
+        try:
+            self._make(gd, i)
+        except Exception:
+            self.close()
+            raise
+
+    def _make(self, gd, i) -> None:
+        a, out = self.api, _U64()
+        _ok("vkCreateCommandPool", a.CreateCommandPool(a.dev, C.byref(_PoolCI(39, None, 0x2, a.family)), None, C.byref(out)))
+        self._pool = out.value
+        self._cb = _VP()
+        _ok("vkAllocateCommandBuffers", a.AllocateCommandBuffers(a.dev, C.byref(_CbAI(40, None, self._pool, 0, 1)),
+                                                                 C.byref(self._cb)))
+        _ok("vkCreateFence", a.CreateFence(a.dev, C.byref(_FenceCI(8, None, 0)), None, C.byref(out)))
+        self._fence = out.value
+        make = gd(b"vkCreateBuffer", i, _VP, C.POINTER(_BufferCI), _VP, C.POINTER(_U64))
+        _ok("vkCreateBuffer", make(a.dev, C.byref(_BufferCI(12, None, 0, self.size, 0x2, 0, 0, None)), None, C.byref(out)))
+        self._buf = out.value
+        need = _MemReq()
+        gd(b"vkGetBufferMemoryRequirements", None, _VP, _U64, C.POINTER(_MemReq))(a.dev, self._buf, C.byref(need))
+        have = _MemProps()
+        _FUNC(None, _VP, C.POINTER(_MemProps))(_loader().vkGetInstanceProcAddr(
+            a.instance, b"vkGetPhysicalDeviceMemoryProperties"))(a.phys, C.byref(have))
+        # visible to the CPU + coherent, and cached where there is such memory
+        ok = [k for want in (0x2 | 0x4 | 0x8, 0x2 | 0x4) for k in range(have.ntypes)
+              if need.types >> k & 1 and have.types[k].flags & want == want]
+        if not ok:
+            raise RuntimeError("no GPU memory the CPU can read")
+        allocate = gd(b"vkAllocateMemory", i, _VP, C.POINTER(_MemAI), _VP, C.POINTER(_U64))
+        _ok("vkAllocateMemory", allocate(a.dev, C.byref(_MemAI(5, None, need.size, ok[0])), None, C.byref(out)))
+        self._mem = out.value
+        _ok("vkBindBufferMemory", gd(b"vkBindBufferMemory", i, _VP, _U64, _U64, _U64)(a.dev, self._buf, self._mem, 0))
+        at = _VP()
+        _ok("vkMapMemory", gd(b"vkMapMemory", i, _VP, _U64, _U64, _U64, _U32, C.POINTER(_VP))(
+            a.dev, self._mem, 0, 2**64 - 1, 0, C.byref(at)))
+        self._at = np.ctypeslib.as_array(C.cast(at, C.POINTER(C.c_uint8)), (self.size,))
+
+    def read(self, buf, size: int) -> np.ndarray:
+        """The first ``size`` bytes of ``buf`` (a SlangPy buffer), once the work submitted so far is done."""
+        a, src = self.api, int(buf.native_handle.value)
+        out = np.empty(int(size), np.uint8)
+        for lo in range(0, len(out), self.size):
+            n = min(self.size, len(out) - lo)
+            _ok("vkBeginCommandBuffer", a.BeginCommandBuffer(self._cb, C.byref(_CbBI(42, None, 0x1, None))))
+            b = _MemBar(46, None, _SHADER_RW | _MEM_RW, _SHADER_RW | _MEM_RW)
+            a.CmdPipelineBarrier(self._cb, _ALL_COMMANDS, _ALL_COMMANDS, 0, 1, C.byref(b), 0, None, 0, None)
+            self._copy(self._cb, src, self._buf, 1, C.byref(_Copy(lo, 0, n)))
+            b = _MemBar(46, None, 0x1000, 0x2000)  # the copy's write -> the CPU's read
+            a.CmdPipelineBarrier(self._cb, 0x1000, 0x4000, 0, 1, C.byref(b), 0, None, 0, None)
+            _ok("vkEndCommandBuffer", a.EndCommandBuffer(self._cb))
+            cbs = (_VP * 1)(self._cb)
+            _ok("vkQueueSubmit", self._submit(a.queue, 1, C.byref(_SubmitI(4, None, 0, None, None, 1, cbs, 0, None)),
+                                              self._fence))
+            fence = _U64(self._fence)
+            _ok("vkWaitForFences", a.WaitForFences(a.dev, 1, C.byref(fence), 1, 2**63 - 1))
+            _ok("vkResetFences", a.ResetFences(a.dev, 1, C.byref(fence)))
+            np.copyto(out[lo:lo + n], self._at[:n])
+        return out
+
+    def close(self) -> None:
+        a = self.api
+        self._at = None
+        if self._buf:
+            self._destroy(a.dev, self._buf, None)
+        if self._mem:
+            self._free(a.dev, self._mem, None)
+        if self._fence:
+            a.DestroyFence(a.dev, self._fence, None)
+        if self._pool:
+            a.DestroyCommandPool(a.dev, self._pool, None)
+        self._pool = self._fence = self._buf = self._mem = 0
 
 
 @dataclass
