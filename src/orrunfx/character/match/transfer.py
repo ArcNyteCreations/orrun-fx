@@ -107,7 +107,8 @@ def transfer(a: BodyMesh, m: BodyMap, match: dict, detail: float | None = None) 
     V = np.concatenate([a.V, P[len(a.V):] / sc])
     moved = free[inv.ravel()]
     V[moved] = X2[inv.ravel()[moved]] / sc
-    out = replace(a, V=V, F=F, VT=a.VT if VT is None else VT, FT=a.FT if FT is None else FT, M=a.M if M is None else M)
+    poly = None if a.poly is None else np.where(order >= 0, a.poly[order], -1)
+    out = replace(a, V=V, F=F, poly=poly, VT=a.VT if VT is None else VT, FT=a.FT if FT is None else FT, M=a.M if M is None else M)
     n0, n1 = S.face_normals(X, G), S.face_normals(X2, G)
     report = {"detail_mm": round(1e3 * detail, 2),
               "triangles": [len(a.F), len(F)], "points_in_region": int(free.sum()),

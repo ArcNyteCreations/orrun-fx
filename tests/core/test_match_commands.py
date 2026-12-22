@@ -100,3 +100,7 @@ def test_a_failed_check_blocks_the_transfer_unless_asked(engine, tmp_path):
     assert not out.exists()
     got = engine.match_transfer("m", str(out), even_if_off=True)
     assert out.is_file() and got["check"]["passed"] is False
+    keep = Path(engine.scene.matches[0]["a"]["path"])
+    keep.write_text(keep.read_text() + "# edited after the check\n")
+    with pytest.raises(CommandError, match="has changed"):
+        engine.match_transfer("m", str(tmp_path / "again.obj"), even_if_off=True)

@@ -128,8 +128,9 @@ jobs:
           # (drop that pattern once the app depends on the package, phase M2). experimental/ (Orrun Render)
           # likewise has its own renderer-* workflows and nothing imports it.
           # Exception: the character solver and the Pose tool play keys through splatchar.rig (in-betweens kept
-          # inside the body's limits), so a rig change runs the app's tests too.
-          if [ -n "$files" ] && ! echo "$files" | grep -qE '^packages/splatchar/src/splatchar/rig/' && ! echo "$files" | grep -qvE '(\.md$|^docs/|^LICENSE|^packages/splatchar/|^\.github/workflows/char-|^experimental/|^\.github/workflows/renderer-)'; then
+          # inside the body's limits), and Import Body fits its skeleton with splatchar.bodyrig (tested in
+          # tests/character), so a change to either runs the app's tests too.
+          if [ -n "$files" ] && ! echo "$files" | grep -qE '^packages/splatchar/src/splatchar/((rig|bodyrig)/|data/mhr_lod1)' && ! echo "$files" | grep -qvE '(\.md$|^docs/|^LICENSE|^packages/splatchar/|^\.github/workflows/char-|^experimental/|^\.github/workflows/renderer-)'; then
             echo "code=false" >> "$GITHUB_OUTPUT"; echo "::notice::Docs-only, character-only or experimental-only change: Orrun FX tests skipped."
           else
             echo "code=true" >> "$GITHUB_OUTPUT"

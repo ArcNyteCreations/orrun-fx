@@ -125,7 +125,8 @@ class MatchCommands:
                 "doubts": PT.doubts(m), "next": None if nxt is None else {"name": nxt[0], "side": nxt[1]}}
 
     # -- the work ------------------------------------------------------------------------------------------
-    def _match_body(self, m: dict, side: str, images: bool = False):
+    def _match_file(self, m: dict, side: str) -> Path:
+        """The body's file, which must still be the one its points were placed on."""
         from ..character.match import mesh as MM
 
         at = m[side]
@@ -134,6 +135,12 @@ class MatchCommands:
             raise _err(f"{p.name} is not at {p.parent} any more; put it back, or start the match again")
         if MM.file_hash(p) != at["sha256"]:
             raise _err(f"{p.name} has changed since its points were placed; start the match again")
+        return p
+
+    def _match_body(self, m: dict, side: str, images: bool = False):
+        from ..character.match import mesh as MM
+
+        p = self._match_file(m, side)
         try:
             return MM.load_body(p, images=images)
         except (OSError, ValueError) as e:
@@ -147,6 +154,8 @@ class MatchCommands:
         key = json.dumps(m, sort_keys=True)
         kept = self.__dict__.get("_match_kept")
         if kept is not None and kept[0] == key:
+            for side in PT.SIDES:
+                self._match_file(m, side)  # still the files the map was made from
             return kept[1]
         nxt = PT.next_point(m)
         if nxt is not None:
@@ -173,8 +182,8 @@ class MatchCommands:
 
     def match_transfer(self, match: str, out: str, even_if_off: bool = False) -> dict:
         """Move the region's shape from the source onto the body that stays, and write that body to the new OBJ file
-        ``out`` (never over an existing one). Its mesh and UVs outside the region stay exactly the same; colour is not
-        moved. Refused when the check fails, unless ``even_if_off``."""
+        ``out`` (never over an existing one). Its points, polygons, UVs and materials outside the region stay exactly the
+        same; ``not_kept`` names what the new file leaves out (normals, groups). Colour is not moved. Refused when the check fails, unless ``even_if_off``."""
         from ..character.match import mesh as MM
         from ..character.match import transfer as TR
 
@@ -193,4 +202,4 @@ class MatchCommands:
             MM.write_obj(p, body, Path(m["a"]["path"]).parent)
         except (OSError, ValueError) as e:
             raise _err(str(e)) from None
-        return {"path": str(p.resolve()), "check": copy.deepcopy(answer), "report": report}
+        return {"path": str(p.resolve()), "check": copy.deepcopy(answer), "report": report, "not_kept": list(a.not_kept)}

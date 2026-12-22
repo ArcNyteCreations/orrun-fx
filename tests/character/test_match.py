@@ -155,6 +155,82 @@ def test_write_never_overwrites_and_reads_back(tmp_path, moved):
         MM.write_obj(p, got)
 
 
+def test_an_inside_out_source_gives_the_same_map(pair):
+    a, b, m, mp = pair
+    other = W.lay(a, body(b.V, b.F[:, ::-1]), 1.0, 1.0, *PT.pairs(m, PT.ANCHOR)[1:])
+    p = a.V[::7]
+    assert np.allclose(other(p), mp(p), atol=1e-6)
+
+
+def test_polygons_and_materials_come_through(tmp_path):
+    """A pentagon, a quad and a triangle without a material, then named ones: written as they were read."""
+    text = ["v 0 0 0", "v 1 0 0", "v 1 1 0", "v 0 1 0", "v -1 0.5 0", "v 2 0 0", "v 2 1 0", "vn 0 0 1", "g front",
+            "vt 0 0", "vt 1 0", "vt 1 1", "vt 0 1", "f 1 2 3 4 5", "usemtl skin", "f 2/1 6/2 7/3 3/4", "f 1 2 6"]
+    (tmp_path / "in.obj").write_text("\n".join(text) + "\n")
+    b = MM.load_body(tmp_path / "in.obj")
+    assert len(b.F) == 6 and b.not_kept == ["groups", "normals"]
+    faces = [ln for ln in MM.write_obj(tmp_path / "out.obj", b).read_text().splitlines() if ln[:2] in ("f ", "us")]
+    assert faces == [ln for ln in text if ln[:2] in ("f ", "us")]
+    b.M = b.M[::-1].copy()  # a face without a material after one with: it must not take that one's
+    out = MM.write_obj(tmp_path / "back.obj", MM.BodyMesh("", b.V, b.VT, b.F, b.FT, b.M, b.mats)).read_text()
+    assert out.index("usemtl skin") < out.index(f"usemtl {MM.NO_MATERIAL}")
+
+
+def test_moved_body_keeps_its_quads_outside_the_region(pair):
+    a, _, m, mp = pair
+    from dataclasses import replace
+
+    n = int(np.flatnonzero((a.F[:, 0] == len(a.V) - 2) | (a.F[:, 2] == len(a.V) - 2))[0])  # the walls come first
+    half = n // 2
+    order = np.stack([np.arange(half), np.arange(half) + half], 1).ravel()
+    F = a.F.copy()
+    F[:n] = a.F[order]
+    poly = np.r_[np.repeat(np.arange(half), 2), half + np.arange(len(a.F) - n)]
+    got, _ = TR.transfer(replace(a, F=F, poly=poly), W.BodyMap(W.Skin(replace(a, F=F, poly=poly), 1.0, PT.pairs(m, PT.ANCHOR)[1]),
+                                                                mp.b, mp.V, mp.F, mp.laid, mp.scale, mp.warp, mp.stats), m)
+    sizes = [k for _, k in MM._polygons(got)]
+    assert sizes.count(2) > 0.5 * half and set(sizes) == {1, 2}
+
+
+def test_a_gltf_without_textures_or_materials_is_whole(tmp_path):
+    import json
+
+    V = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0]], np.float32)
+    uri = "data.bin"
+    (tmp_path / uri).write_bytes(V.tobytes())
+    prim = {"attributes": {"POSITION": 0}}
+    g = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0, 1]}],
+         "nodes": [{"mesh": 0}, {"mesh": 1, "scale": [-1, 1, 1]}],
+         "meshes": [{"primitives": [prim]}, {"primitives": [prim | {"material": 0}]}],
+         "materials": [{"name": "plain skin", "pbrMetallicRoughness": {"baseColorFactor": [1, 0, 0, 1]}}],
+         "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"}],
+         "bufferViews": [{"buffer": 0, "byteLength": V.nbytes}], "buffers": [{"byteLength": V.nbytes, "uri": uri}]}
+    (tmp_path / "b.gltf").write_text(json.dumps(g))
+    b = MM.load_body(tmp_path / "b.gltf")
+    assert len(b.F) == 2 and b.M.tolist() == [-1, 0] and b.mats == ["plain_skin"] and (b.FT == -1).all()
+    assert np.allclose(S.face_normals(b.V, b.F), [[0, 0, 1], [0, 0, 1]])  # the mirrored one still faces forward
+
+
+def test_an_unreadable_colour_map_shows_grey(tmp_path):
+    (tmp_path / "bad.png").write_bytes(b"not a picture")
+    (tmp_path / "m.mtl").write_text("newmtl skin\nmap_Kd bad.png\n")
+    (tmp_path / "b.obj").write_text("mtllib m.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl skin\nf 1 2 3\n")
+    assert MM.load_body(tmp_path / "b.obj").images == [None]
+
+
+def test_a_failed_write_leaves_nothing(tmp_path, monkeypatch, moved):
+    from pathlib import Path
+
+    def full(self, *a, **k):
+        self.touch()
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Path, "write_text", full)
+    with pytest.raises(OSError, match="disk full"):
+        MM.write_obj(tmp_path / "out.obj", moved[0])
+    assert not list(tmp_path.iterdir())
+
+
 @pytest.mark.parametrize("spoil", [
     lambda m: m.pop("a"), lambda m: m.update(list="legs"), lambda m: m["points"].update(tail={"a": [0, 0, 0]}),
     lambda m: m["points"].update(navel={"a": [0, float("nan"), 0]}), lambda m: m["a"].update(scale=0),

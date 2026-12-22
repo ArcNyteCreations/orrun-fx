@@ -78,6 +78,11 @@ class Skin:
         self.query = S.query(V, self.F)
         self.N = S.vertex_normals(V, self.F)
 
+    def turn_round(self) -> None:
+        """Face the other way: some files wind their triangles inside out."""
+        self.F = self.F[:, ::-1]
+        self.query, self.N = S.query(self.V, self.F), -self.N
+
     def closest(self, p: np.ndarray, normals: np.ndarray | None = None):
         """(closest points, smooth normals there, distances). With ``normals``, a point whose nearest skin faces the
         other way (the far side of a fold) looks along its own normal too and takes the nearer match."""
@@ -187,6 +192,9 @@ def lay(a: BodyMesh, b: BodyMesh, scale_a: float, scale_b: float, pa: np.ndarray
 
     x0 = warp(V)
     x = x0.copy()
+    _, pn, _ = B.closest(x0)
+    if np.median(np.einsum("ij,ij->i", pn, S.vertex_normals(x0, F))) < 0:  # one of the two files is inside out
+        B.turn_round()
     n, k = len(V), len(pa)
     H = coo_matrix((bary.ravel(), (np.repeat(np.arange(k), 3), F[face].ravel())), shape=(k, n)).tocsr()
     want = pb - s * (pa - cl) @ R.T  # the thinned copy passes a little under the click

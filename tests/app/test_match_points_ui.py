@@ -136,3 +136,37 @@ def test_check_move_save_and_load(app, win, tmp_path):
     win.send("match_remove_point", match="match1", point="navel", side="b")
     until(app, lambda: not win.pending)
     assert mw.answer is None and not mw.move_btn.isEnabled()
+
+
+def test_an_undo_while_dragging_and_a_file_that_comes_back(app, win, files):
+    mw = win.match_window
+    v = mw.views["a"]
+    p = B.places(**B.KEEP)["neck_notch"]
+    click(app, win, "a", p)
+    assert win.act_undo.isEnabled()  # the main window's own buttons follow
+    at = QPoint(*(round(c) for c in v.pixel(p)))
+    QTest.mousePress(v, Qt.MouseButton.LeftButton, pos=at)
+    QTest.mouseMove(v, at + QPoint(0, 15))
+    win.act_undo.trigger()
+    until(app, lambda: not win.pending)
+    QTest.mouseRelease(v, Qt.MouseButton.LeftButton, pos=at + QPoint(0, 15))
+    app.processEvents()
+    assert not v.dots and not win.pending
+    away = files[0].with_suffix(".away")
+    files[0].rename(away)
+    try:
+        mw._loaded.clear()
+        mw.reload()
+        until(app, lambda: "Could not show" in v.message)
+    finally:
+        away.rename(files[0])
+    win.act_match_points.trigger()
+    until(app, lambda: v.body is not None)
+
+
+def test_a_script_that_moves_a_point_drops_the_old_check(app, win):
+    mw = win.match_window
+    mw.answer = {"passed": False, "worst_mm": 9.0, "limit_mm": 5.0, "points": []}
+    win.send("run_script", code="match_set_point(match='match1', point='navel', side='a', position=[0, 1, 0.1])")
+    until(app, lambda: not win.pending)
+    assert mw.answer is None and "navel" in mw.views["a"].dots

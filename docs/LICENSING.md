@@ -65,7 +65,8 @@ bootloader and Qt. All pass the policy except one licence accepted with a note (
 6. **Packages with no licence metadata or no licence file** (scipy, manifold3d, PySide6, pedalboard and a few
    classifier-only ones) are pinned by hand in `licences.toml` with the reason. A package with no licence text
    at all gets the standard text of its SPDX licence.
-7. **Data inside splatchar** (`packages/splatchar/src/splatchar/data/NOTICE.md`): MHR neutral (Apache-2.0),
+7. **Data inside splatchar** (`packages/splatchar/src/splatchar/data/NOTICE.md`): MHR neutral and the LOD 1
+   cut that measures imported bodies (Apache-2.0),
    Anny skeleton (CC0-1.0), Z-Anatomy-derived chains (CC-BY-SA-4.0, attribution kept). CC-BY-SA-4.0 is one-way
    compatible with GPLv3. The NOTICE ships in the app.
 

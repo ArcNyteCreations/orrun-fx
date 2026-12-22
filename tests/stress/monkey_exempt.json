@@ -11,6 +11,7 @@
   "main_window:act_import_prop": "opens a modal file dialog (the monkey's 'prop' step imports a test prop by path)",
   "match_points:new_btn": "opens modal file dialogs (the monkey's 'a_match_points' step starts a match by path)",
   "main_window:act_import_scan": "opens a modal file dialog (the monkey's 'scan' step imports a test scan by path)",
+  "main_window:act_import_body": "opens a modal file dialog (tests/character/test_import_body.py imports a body by path)",
   "main_window:act_new_character": "opens a modal dialog",
   "main_window:act_rename_marker": "opens a modal text prompt",
   "main_window:act_save_image": "opens a modal file dialog",

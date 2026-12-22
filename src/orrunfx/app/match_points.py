@@ -271,7 +271,7 @@ class BodyView(QWidget):
         drag, at, moving = self._drag, self._drag_at, self._moving
         self._press = self._drag = self._drag_at = None
         if moving:
-            if drag is not None and at is not None:
+            if drag is not None and at is not None and drag in self.dots:  # an undo may have taken it meanwhile
                 number, role, _ = self.dots[drag]
                 self.dots[drag] = (number, role, at)  # stays put until the scene answers
                 self.moved.emit(drag, at)
@@ -317,6 +317,7 @@ class MatchPoints(QWidget):
         self.name: str | None = None
         self.chosen: str | None = None  # a point picked in the list instead of the next one
         self.answer: dict | None = None  # the last check, while the points are still the ones it checked
+        self._unread: set[str] = set()  # sides whose file could not be read: opening the window tries again
         self._loaded: dict[str, tuple] = {}  # side -> (path, sha256) shown or on its way
         self._starting = ""
         lay = QVBoxLayout(self)
@@ -423,6 +424,13 @@ class MatchPoints(QWidget):
         self.name = name
         self.reload()
 
+    def retry(self) -> None:
+        """Read again the files that could not be read (they may be back)."""
+        for side in self._unread:
+            self._loaded.pop(side, None)
+        self._unread.clear()
+        self.reload()
+
     def reload(self) -> None:
         """Show what the scene holds now (after any command, undo, or another scene)."""
         names = [m["name"] for m in self.win.engine.scene.matches]
@@ -509,6 +517,8 @@ class MatchPoints(QWidget):
 
     def _body_ready(self, side: str, body: Body | None, why: str) -> None:
         self.views[side].set_body(body, why)
+        if body is None:
+            self._unread.add(side)
         m = self.match()
         if m is not None:
             self._show_height(side, m)
@@ -601,7 +611,9 @@ class MatchPoints(QWidget):
         elif name == "match_transfer":
             folded = result["report"]["turned_over"]
             warn = f" {folded} triangles folded over: look at the edge of the moved part." if folded else ""
-            self.said.setText(f"Wrote {result['path']}.{warn} {self.verdict(result['check'])}")
+            lost = result["not_kept"]
+            left = f" The file's {' and '.join(lost)} are not in it." if lost else ""
+            self.said.setText(f"Wrote {result['path']}.{warn}{left} {self.verdict(result['check'])}")
         elif name not in ("get_match",):
             self.answer = None  # the points may have changed: check again
         self.reload()
