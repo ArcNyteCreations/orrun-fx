@@ -229,14 +229,14 @@ def rasterise(samples, strokes: list, dab_map=None, below=None, start=None) -> t
             if cov.any():
                 pickup.lay(painted, alpha, under, cov, new)
             continue
-        cov = samples.coverage(_rows(s, sets))
-        if not cov.any():
+        at, cov = samples.covered(_rows(s, sets))  # (only there does anything change)
+        if not len(at):
             continue
         chans = s.get("channels", {})
         if s.get("erase"):
             for c in (chans or list(alpha)):
                 if c in alpha:
-                    alpha[c] = alpha[c] * (1.0 - cov)
+                    alpha[c][at] *= 1.0 - cov
             continue
         for c, v in chans.items():
             w = 3 if c in WIDTH3 else 1
@@ -245,13 +245,13 @@ def rasterise(samples, strokes: list, dab_map=None, below=None, start=None) -> t
             if c not in painted:
                 painted[c] = np.zeros((n, w)) if w == 3 else np.zeros(n)
                 alpha[c] = np.zeros(n)
-            a = alpha[c]
+            a = alpha[c][at]
             new = a + cov * (1.0 - a)
             old, add, div = a * (1.0 - cov), cov, np.where(new > 0.0, new, 1.0)
             if w == 3:
                 old, add, div = old[:, None], add[:, None], div[:, None]
-            painted[c] = np.where(div > 0.0, (painted[c] * old + val * add) / div, 0.0)
-            alpha[c] = new
+            painted[c][at] = (painted[c][at] * old + val * add) / div
+            alpha[c][at] = new
     return painted, alpha
 
 
