@@ -42,6 +42,19 @@ inputs: list[str] = []
 exposed: list[bool] = []  # GPU shots: whether the window was on screen at each
 
 
+def show(w):
+    """Show the window. ORRUNFX_PAINT_QUIET=1: off the screen and never focused, so a run on a PC someone is using
+    stays out of their way (all input here is sent inside the app; the real mouse is not used)."""
+    if os.environ.get("ORRUNFX_PAINT_QUIET") == "1":
+        w.setAttribute(Qt.WA_ShowWithoutActivating)
+        w.setWindowFlag(Qt.WindowDoesNotAcceptFocus)
+        w.move(-20000, -20000)
+    w.show()
+    app.processEvents()
+    w.resize(1600, 1000)
+    app.processEvents()
+
+
 def wait(w, t=600):
     end = time.monotonic() + t
     while w.busy or w.pending or w.geo_jobs._busy:
@@ -147,9 +160,7 @@ def main() -> dict:
     said = []
     plain = w.notice
     w.notice = lambda text, ms=5000: (said.append(text), plain(text, ms))
-    w.show()
-    app.processEvents()
-    w.resize(1600, 1000)
+    show(w)
     for _ in range(5):
         app.processEvents()
     vp = w.viewport

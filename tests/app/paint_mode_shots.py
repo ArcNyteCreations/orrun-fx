@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Paint mode in the real app on a PC GPU, for the owner's review (not collected by pytest), in the Rendered view:
-a machined housing painted from the Paint box and with the mouse (``showcase``), then paint_bench.py's steps, one
-picture a step, printed as ``VK_SHOT`` lines. slang-render.yml with cmd=tests/app/paint_mode_shots.py, app=true,
-target=obelisk, gpu=4090.
+"""Paint in the real app on a PC GPU, in the Rendered view (not collected by pytest): a machined housing painted by
+an agent's scripts (``scripted``, code mode, no mouse or keys), one Rendered rebuild a stroke, timed. With ``--ui``
+also the same housing painted from the Paint box and with the mouse (``showcase``) and paint_bench.py's steps.
+Pictures are printed as ``VK_SHOT`` lines. slang-render.yml with cmd=tests/app/paint_mode_shots.py, app=true,
+target=obelisk or moonhome.
 """
 
 from __future__ import annotations
@@ -14,9 +15,11 @@ import time
 import traceback
 from pathlib import Path
 
-OUT = Path(sys.argv[1] if len(sys.argv) > 1 else "paint-mode-out").resolve()
+UI = "--ui" in sys.argv  # also the parts that send mouse and key events (not while someone uses the PC)
+OUT = Path(next((a for a in sys.argv[1:] if not a.startswith("-")), "paint-mode-out")).resolve()
 os.environ.update(ORRUNFX_PAINT_GPU="1", ORRUNFX_PAINT_SHOTS=str(OUT))
 os.environ.setdefault("ORRUNFX_PAINT_SETTLE", "4")
+os.environ.setdefault("ORRUNFX_PAINT_QUIET", "1")
 
 
 def housing(w) -> str:
@@ -64,9 +67,7 @@ def showcase() -> dict:
     from PySide6.QtTest import QTest
 
     w = B.MainWindow(layout="stage")
-    w.show()
-    B.app.processEvents()
-    w.resize(1600, 1000)
+    B.show(w)
     vp = w.viewport
     vp.set_textures("full", 2048 << 20)
     w.set_shading("lit")  # Paint mode itself goes to Rendered, on a real GPU
@@ -122,6 +123,47 @@ def showcase() -> dict:
             "stroke_cook_and_frame_s": stroke_s}
 
 
+def scripted() -> dict:
+    """The same housing painted by an agent's script (code mode's run_script) with no mouse or keys: each script is a
+    stroke, and each makes the Rendered view remake its renderer. Seconds of each script and its first frame."""
+    import math
+
+    import numpy as np
+    import paint_bench as B
+
+    w = B.MainWindow(layout="stage")
+    B.show(w)
+    vp = w.viewport
+    vp.set_textures("full", 2048 << 20)
+    housing(w)
+    B.wait(w)
+    w.set_shading(B.VIEW)
+    cam = vp.camera
+    cam.yaw, cam.pitch = math.radians(90.0 + 28.0), math.radians(24.0)
+    cam.frame(np.array([-0.17, -0.12, 0.0]), np.array([0.17, 0.12, 0.2]))
+
+    def run(code):
+        t0 = time.perf_counter()
+        w.send("run_script", code=code, label="paint")
+        B.wait(w)
+        t1 = time.perf_counter()
+        vp.render_to_image()
+        seconds.append([round(t1 - t0, 3), round(time.perf_counter() - t1, 3)])
+
+    seconds: list = []
+    failed: list = []
+    w.worker.failed.connect(failed.append)
+    run('paint_smart_material("housing", "chipped_paint")')
+    for i in range(10):
+        x, z = -0.06 + 0.024 * (i % 5), 0.062 + 0.03 * (i // 5)
+        run(f'paint_stroke("housing", [[{x}, -0.074, {z}], [{x + 0.014}, -0.074, {z + 0.02}]], 0.004, '
+            f"color=[0.93, 0.68, {0.05 + 0.08 * i}], hardness=0.9)")
+    B.shot(w, "10-housing-by-script.png")
+    layers = w.engine.paint_layers(w.engine.scene.graph["display"])["layers"]
+    return {"view": vp.shading, "seconds": seconds, "strokes": sum(len(r.get("strokes") or []) if isinstance(
+        r.get("strokes"), list) else int(r.get("strokes") or 0) for r in layers), "failed": [str(f) for f in failed]}
+
+
 def part(name: str) -> int:
     """One part's steps in this process, its report and pictures printed."""
     import faulthandler
@@ -135,6 +177,10 @@ def part(name: str) -> int:
             rep = paint_bench.main()
             print("PAINT " + json.dumps(rep), flush=True)
             code = 0 if rep["entered"] and rep["box"] and rep["back"] and not rep["cooks_on_the_mouse"] else 1
+        elif name == "script":
+            rep = scripted()
+            print("PAINT_SCRIPT " + json.dumps(rep), flush=True)
+            code = 0 if rep["strokes"] == 10 and not rep["failed"] else 1
         else:
             rep = showcase()
             print("PAINT_HOUSING " + json.dumps(rep), flush=True)
@@ -155,7 +201,7 @@ if __name__ == "__main__":
     from textures_shots import _log_shot
 
     code = 0
-    for name in ("housing", "bench"):  # a process each: a second app window after a real swapchain's crashed
+    for name in ("script", "housing", "bench") if UI else ("script",):  # a process each: a second app window after a real swapchain's crashed
         rc = subprocess.run([sys.executable, __file__, str(OUT)], env={**os.environ, "ORRUNFX_PAINT_PART": name},
                             timeout=2400).returncode  # fmt: skip
         print(f"PAINT_PART {name} exit {rc}", flush=True)
