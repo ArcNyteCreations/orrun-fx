@@ -161,3 +161,16 @@ def test_the_solvers_import_neither_newton_nor_warp_kernels():
             "print(bad)\nsys.exit(bool(bad))")
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300)
     assert r.returncode == 0, r.stdout + r.stderr[-800:]
+
+
+def test_more_room_for_pairs_changes_nothing():
+    """The pair list grows between two frames: the steps after it find the last step's forces, as with room to spare."""
+    parts = [part((0.21 * (i % 4), 0.21 * (i // 4 % 2), 0.0995 + 0.199 * (i // 8))) for i in range(24)]
+    roomy = run(RigidCore(list(parts), [Plane()], pairs=1000), 4 * H)
+    need = int(roomy.read("counters", np.int32)[2])
+    tight = run(RigidCore(list(parts), [Plane()], pairs=need + 2), 4 * H)
+    assert not roomy.grow() and tight.grow()
+    at = roomy.read("pair_at", np.uint32)
+    assert (tight.read("pair_at", np.uint32) == at).all() and at.max() >= need
+    for a, b in zip(state(run(roomy, 6 * H)), state(run(tight, 6 * H)), strict=True):
+        assert np.array_equal(a, b)
