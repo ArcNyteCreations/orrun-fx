@@ -29,7 +29,7 @@ FIELDS = (
     ("x", "p"), ("xs", "p"), ("v", "p"), ("vprev", "p"), ("y", "p"), ("xd", "p"), ("xc1", "p"), ("xc2", "p"),
     ("mass", "p"), ("fext", "p"), ("kin_a", "p"), ("kin_b", "p"), ("sub", "p"), ("vadj_ptr", "p"), ("vadj", "p"),
     ("vadj_kind", "p"), ("tri", "p"), ("tri_p", "p"), ("hinge", "p"), ("hinge_p", "p"), ("hinge_q", "p"), ("tet", "p"), ("tet_p", "p"),
-    ("tet_f", "p"), ("act", "p"),
+    ("tet_f", "p"), ("act", "p"), ("rest", "p"),
     ("spring", "p"), ("spring_p", "p"), ("spring_d", "p"), ("pin_of", "p"), ("pin_p", "p"), ("pin_d", "p"),
     ("colour", "p"), ("shape", "p"), ("cmesh", "p"), ("cmesh_vel", "p"), ("smesh", "p"), ("edge", "p"),
     ("vedge_ptr", "p"), ("vedge", "p"), ("vt_n", "p"), ("vt", "p"), ("tv_n", "p"), ("tv", "p"), ("ee_n", "p"),
@@ -42,7 +42,7 @@ FIELDS = (
     ("gx", "f"), ("gy", "f"), ("gz", "f"), ("h", "f"), ("ox", "f"), ("oy", "f"), ("oz", "f"), ("grid_dx", "f"),
     ("radius", "f"), ("query", "f"), ("contact_k", "f"), ("contact_kd", "f"), ("mu", "f"), ("eps_u", "f"),
     ("gamma", "f"), ("grid_drag", "f"), ("cheb_rho", "f"), ("avbd_beta", "f"), ("avbd_alpha", "f"),
-    ("avbd_gamma", "f"), ("rho_max", "f"), ("fx_scale", "f"), ("gx_scale", "f"), ("cmesh_mu", "f"),
+    ("avbd_gamma", "f"), ("rho_max", "f"), ("fx_scale", "f"), ("gx_scale", "f"), ("rest_min", "f"), ("cmesh_mu", "f"),
 )
 _FMT = "<" + "".join({"p": "Q", "i": "i", "f": "f"}[t] for _, t in FIELDS)
 _PUSH = struct.Struct("<Qfiiiif")
@@ -98,6 +98,7 @@ class SolidCore:
         self.gravity_on = 1.0
         self.friction_scale = 1.0
         self.carry = False  # set_kinematic rows of free vertices say where their bones carry them (flesh on a rig)
+        self.rest_min = 0.0  # self contact ignores pairs closer than this at rest [m]
         self.redetect = False  # with carry: find contacts again before every Newton step after the first
         self._recs: dict = {}
         self._dirty = True
@@ -117,6 +118,7 @@ class SolidCore:
         x = m.x.astype(np.float32)
         for k in ("x", "xs", "y", "xd", "xc1", "xc2", "kin_a", "kin_b"):
             self._buf(k, x, np.float32)
+        self._buf("rest", x, np.float32)
         self._buf("v", m.v, np.float32)
         self._buf("vprev", m.v, np.float32)
         self._fresh = True  # first step: vprev one gravity step behind, so the first guess falls with gravity
@@ -224,7 +226,7 @@ class SolidCore:
                 "eps_u": self.eps_u, "gamma": self.gamma, "grid_drag": self.grid_drag if g else 0.0,
                 "cheb_rho": self.cheb_rho, "avbd_beta": self.avbd_beta, "avbd_alpha": self.avbd_alpha,
                 "avbd_gamma": self.avbd_gamma, "rho_max": self.rho_max, "fx_scale": FX_SCALE, "gx_scale": GX_SCALE,
-                "cmesh_mu": self.cmesh_mu,
+                "rest_min": self.rest_min, "cmesh_mu": self.cmesh_mu,
             }[name])
         raw = struct.pack(_FMT, *vals)
         self.info.copy_from_numpy(np.frombuffer(raw, np.uint8).copy())

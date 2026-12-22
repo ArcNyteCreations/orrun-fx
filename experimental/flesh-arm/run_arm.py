@@ -31,8 +31,9 @@ def play(arm, pose, act, frames, sub, newton, cg, watch=()):
     c = SolidCore(arm.m)
     c.newton_steps, c.cg_iterations = newton, cg
     c.carry = True
-    c.redetect = ENV("FLESH_REDETECT", "1") == "1"
-    c.contact_k = float(ENV("FLESH_CONTACT_K", "1e4"))  # [N/m]
+    c.rest_min = float(ENV("FLESH_REST_MIN", "0.02"))
+    c.redetect = ENV("FLESH_REDETECT", "0") == "1"
+    c.contact_k = float(ENV("FLESH_CONTACT_K", "1000"))  # [N/m]
     prev, ms, keep, gpu = pose(0), [], {}, []
     for f in range(frames):
         t = time.perf_counter()
@@ -118,7 +119,7 @@ if __name__ == "__main__":
         run()
     else:  # the GPU run: contact settings on the relaxed bend first, then the cases with each
         run("arm-8.npz", "bend,relaxed,reference", tag="-coarse")
-        for tag, env in (("-plain", {"FLESH_REDETECT": "0"}), ("-redetect", {}), ("-soft", {"FLESH_CONTACT_K": "1000"}),
+        for tag, env in (("", {}), ("-redetect", {"FLESH_REDETECT": "1"}), 
                          ("-sub24", {"FLESH_SUB": "24"}), ("-newton4", {"FLESH_NEWTON": "4"})):
             os.environ.update(env)
             run(cases="bend,relaxed", tag=tag)

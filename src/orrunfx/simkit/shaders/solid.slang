@@ -60,6 +60,7 @@ struct Solid
     float* tet_f;      // 8 per tet: rest fibre direction (3), active stiffness [Pa], fully shortened stretch, passive
                        // stiffness [Pa], muscle, pad. All stiffness 0 = no fibre (fat, skin, plain tissue)
     float* act;        // per muscle: activation 0..1
+    float* rest;       // rest positions (used only with rest_min > 0)
     int* spring;       // 2 per spring
     float* spring_p;   // 4 per spring: rest, stiffness, damping, hard (1 = AVBD constraint)
     float* spring_d;   // 2 per spring: lambda, rho (AVBD)
@@ -135,6 +136,7 @@ struct Solid
     float rho_max;     // largest penalty a hard constraint reaches
     float fx_scale;    // fixed-point scale of the reaction accumulators
     float gx_scale;    // fixed-point scale of the grid impulses
+    float rest_min;    // self contact skips pairs closer than this at rest (neighbours on one patch of skin); 0 = none
     float cmesh_mu;    // friction against the collider mesh
 };
 
@@ -804,6 +806,13 @@ float query_radius(Solid* s, int v)
     return 2.0 * s.radius + s.query + 3.0 * sp;
 }
 
+bool rest_near(Solid* s, int a, int b)
+{
+    if (s.rest_min <= 0.0) return false;
+    float3 d = ld(s.rest, a) - ld(s.rest, b);
+    return dot(d, d) < s.rest_min * s.rest_min;
+}
+
 bool shares(int a, int b, int c, int p) { return p == a || p == b || p == c; }
 
 [shader("compute")][numthreads(64, 1, 1)]
@@ -823,7 +832,7 @@ void sd_detect(uint3 tid: SV_DispatchThreadID)
         while (q.next(t))
         {
             int a = s.tri[3 * t], b = s.tri[3 * t + 1], c = s.tri[3 * t + 2];
-            if (shares(a, b, c, v)) continue;
+            if (shares(a, b, c, v) || rest_near(s, a, v)) continue;
             float3 xa = ld(s.xd, a), xb = ld(s.xd, b), xc = ld(s.xd, c);
             float2 bc = closest_point_to_triangle(xa, xb, xc, x);
             float d = length(x - (bc.x * xa + bc.y * xb + (1.0 - bc.x - bc.y) * xc));
@@ -881,7 +890,7 @@ void sd_detect_edges(uint3 tid: SV_DispatchThreadID)
         for (int k = 0; k < 3; k++)
         {
             int c = s.tri[3 * t + k], d2 = s.tri[3 * t + (k + 1) % 3];
-            if (c == a || c == b || d2 == a || d2 == b) continue;
+            if (c == a || c == b || d2 == a || d2 == b || rest_near(s, min(a, b), min(c, d2))) continue;
             // each unique edge once: the edge list stores (min, max) pairs; find e2 by its vertices later
             int lo = min(c, d2), hi = max(c, d2);
             float3 sc = closest_point_edge_edge(xa, xb, ld(s.xd, lo), ld(s.xd, hi), 1e-12);

@@ -37,3 +37,8 @@ bodies, the FLESH bench, the scene format. Pictures are of the atlas arm only.
 - A whole muscle pulling evenly between two fixed ends cannot get thicker (its volume and length are both fixed): in the
   first version flexing made the arm thinner. Pull now fades out towards both ends, which stand in for tendon.
 - Contact in the elbow crease: contact is looked for where the bones carry the skin, and again before each Newton step.
+- On the 5 mm arm that was not enough: pieces of the crease still turned inside out, because skin patches that are
+  neighbours at rest were pushed apart as if they were two bodies touching. Self contact now skips pairs closer than
+  20 mm at rest (`rest_min`), and the contact push is softer (1000 N/m, was 10 000). Inside out at full bend is then the
+  same as with contact off (32 of 175,032 pieces, all at the joint). Cost: skin within that distance can overlap a
+  little; 56 skin crossings are left at full bend. Finding contacts again each Newton step is now off by default.
