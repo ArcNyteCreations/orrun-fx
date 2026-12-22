@@ -21,7 +21,7 @@ def _take_off(light: bool, hot: float = 1200.0, radius: float = 0.2) -> float:
     """Mean acceleration of a hot ball let go in still air, in g."""
     from orrunfx.gas.vk import VkGasSolver
 
-    s = VkGasSolver(GasSettings(lo=(-0.8,) * 3, hi=(0.8,) * 3, dx=0.05, ambient=300.0, light_gas=light,
+    s = VkGasSolver(GasSettings(lo=(-0.8,) * 3, hi=(0.8,) * 3, dx=0.05, ambient=300.0, light_gas=light, scalar_advection="conservative",
                                 vorticity=0.0, pressure_tolerance=1e-5), [Channel("temperature", threshold=0.5)])
     g = s.grid
     g.set_tiles(g.tiles_in_box((-0.8,) * 3, (0.79,) * 3))

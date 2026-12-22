@@ -1111,7 +1111,8 @@ class VkGasSolver:
     @property
     def by_mass(self) -> bool:
         """Channels move and mix by mass, not volume (GasSettings.light_gas; all of them fit one dispatch)."""
-        return self.s.light_gas and "temperature" in self.channels and len(self.channels) <= 5
+        return (self.s.light_gas and self.s.scalar_advection == "conservative" and "temperature" in self.channels
+                and len(self.channels) <= 5)
 
     @property
     def shares(self) -> set:
