@@ -28,7 +28,7 @@ TREE_BODIES = 512  # from this many on, pairs come from a bounding volume hierar
 BATCH = 12  # most substeps in one submit (even, so the pair lists end where they began)
 POINTERS = ("x q v xd lo q0 yx yq xt mass inertia force vprev slept quiet held island wake geom gsize verts faces loops loop edges "
             "aabb skip_at skip pair_n pair_at pair rev_n rev_at rev col args col_n order bond_at bond_of bond bdata blam "
-            "broken broke_step load bforce peak events pair_mask bvh_lo bvh_hi counters crush hits").split()  # fmt: skip
+            "broken broke_step load bforce peak events pair_mask bvh_lo bvh_hi counters crush hits cue_bond cue_body clock").split()  # fmt: skip
 INFO = struct.Struct(f"<{len(POINTERS) + 3}Q4i4f4f4f2i2f2i")
 PUSH = struct.Struct("<Qf3i")
 ENTRIES = ("rb_aabb", "rb_alert", "rb_pair_mask", "rb_pair_count", "rb_pair_write", "rb_tree_count", "rb_tree_write", "rb_collide", "rb_wake_mark", "rb_wake_apply", "rb_predict",
@@ -36,10 +36,11 @@ ENTRIES = ("rb_aabb", "rb_alert", "rb_pair_mask", "rb_pair_count", "rb_pair_writ
            "rb_order_args", "rb_order_fill", "rb_sweep", "rb_solve", "rb_late", "rb_dual_pair", "rb_dual_bond", "rb_break", "rb_end",
            "rb_debris_place", "rb_debris_emit", "rb_debris_move")
 STATE = ("x", "lo", "q", "v", "force", "vprev", "slept", "quiet", "held", "island", "wake", "pair_at", "col", "blam", "broken",
-         "broke_step", "load", "bforce", "peak", "counters")  # what a checkpoint has to hold
+         "broke_step", "load", "bforce", "peak", "clock", "counters")  # what a checkpoint has to hold
 MAX_EVENTS = 65536
 MAX_HITS = 512  # told in one step (rigid_crush.slang)
 GONE = 4  # held: not there, broken up or room for a part
+WAITS = 8  # held: still until its cue
 
 
 @dataclass
@@ -90,6 +91,7 @@ class RigidCore:
         self.ng = self.nb + len(statics)
         self.nbond = (len(bonds) if bonds is not None else 0) + (int(bond_room) if bodies else 0)
         self.breaker: Any = None  # rigid.breaker.Breaker
+        self.cues: Any = None  # the kernels of rigid_cues.slang, once something waits (set_cues)
         self.iterations = int(iterations)
         self.break_rounds = 2
         self.gravity = tuple(float(g) for g in gravity)
@@ -177,6 +179,22 @@ class RigidCore:
                self._set("loop", np.concatenate(loop) if loop else [0], np.int32)]  # fmt: skip
         return any(new)
 
+    def set_cues(self, body: np.ndarray, kick: np.ndarray, bond: np.ndarray) -> None:
+        """Seconds at which bodies are let go (nan: they do not wait; inf: they never move) and the velocity (N, 6) each
+        then gets; seconds at which bonds let go (inf: only when they break)."""
+        waits = ~np.isnan(body)
+        self.cue_body = np.where(waits, body, np.inf)
+        self.held0[: len(body)] = np.where(waits, WAITS, self.held0[: len(body)])
+        rows = np.zeros((self.nb, 7), np.float32)
+        rows[: len(body), 0], rows[: len(body), 1:] = self.cue_body, kick
+        self.write("cue_body", rows)
+        b = np.full(self.b["cue_bond"].size // 4, np.inf, np.float32)
+        b[: len(bond)] = bond
+        self.write("cue_bond", b)
+        self.write("held", self.held0, np.int32)
+        self.cues = Kernels.get(self.rp, "rigid_cues.slang", ("rb_cue_bond", "rb_cue_body", "rb_clock"))
+        self.touch()
+
     def set_skip(self, skip) -> bool:
         rows = sorted((min(i, j), max(i, j), b) for i, j, b in skip)
         at = np.searchsorted([r[0] for r in rows], np.arange(self.nb + 1)) if rows else np.zeros(self.nb + 1)
@@ -241,6 +259,9 @@ class RigidCore:
         self._buf("bvh_hi", np.zeros(3 * nb), np.float32)
         self._buf("counters", np.zeros(8), np.int32)
         self._buf("hits", np.zeros(8 * MAX_HITS), np.float32)
+        self._buf("cue_bond", np.full(max(m, 1), np.inf), np.float32)
+        self._buf("cue_body", np.zeros(7 * max(nb, 1)), np.float32)
+        self._buf("clock", np.zeros(4), np.float32)
         self.scan = Scan(self.rp, nb + 1)
 
     def _pair_buffers(self) -> None:
@@ -290,6 +311,13 @@ class RigidCore:
         def go(name: str, n: int, a: int = 0, b: int = 0, barrier: bool = True) -> None:
             rec.dispatch(k[name], n, PUSH.pack(address, h, par, a, b), barrier=barrier)
 
+        def cue(name: str, n: int) -> None:
+            rec.dispatch(self.cues[name], n, PUSH.pack(address, h, par, 0, 0))
+
+        if self.cues is not None:
+            if m:
+                cue("rb_cue_bond", m)
+            cue("rb_cue_body", nb)
         go("rb_aabb", ng)
         if self.bvh is not None:
             self.bvh.record_build(rec, self.b["bvh_lo"], self.b["bvh_hi"], nb)
@@ -338,6 +366,8 @@ class RigidCore:
         if self.breaker is not None:
             rec.dispatch(self.breaker.k["rb_crush"], cap, PUSH.pack(address, h, par, 0, 0))
         go("rb_end", max(nb, 1))
+        if self.cues is not None:
+            cue("rb_clock", 1)
         if self.debris is not None:
             go("rb_debris_place", 1)
             go("rb_debris_emit", m)
@@ -448,7 +478,7 @@ class RigidCore:
                            ("blam", self.lam0, np.float32), ("broke_step", -np.ones(m), np.int32),
                            ("held", self.held0, np.int32), ("broken", self.broken0, np.int32)):  # fmt: skip
             self.write(name, a, t)
-        for name in ("lo", "force", "vprev", "slept", "quiet", "wake", "pair_at", "load", "bforce", "peak", "events", "counters"):
+        for name in ("lo", "force", "vprev", "slept", "quiet", "wake", "pair_at", "load", "bforce", "peak", "events", "counters", "clock"):
             self.write(name, np.zeros(0))
         self.parity = 0
         self.fit_colours()

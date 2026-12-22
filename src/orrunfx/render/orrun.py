@@ -600,7 +600,15 @@ def _floor(b: _Builder) -> None:
     c = 0.5 * (b.lo + b.hi) if np.isfinite(b.lo).all() else np.zeros(3)
     z, r = float(b.shot.ground), FLOOR_REACH
     v = np.array([[c[0] - r, c[1] - r, z], [c[0] + r, c[1] - r, z], [c[0] + r, c[1] + r, z], [c[0] - r, c[1] + r, z]])
-    b.sc.add_mesh("floor", v, np.array([[0, 1, 2], [0, 2, 3]]), len(b.sc.materials) - 1)
+    f = np.array([[0, 1, 2], [0, 2, 3]])
+    from ..destruction.build import pit_of
+
+    pit = pit_of(b.shot.scene) if getattr(b.shot.scene, "breakables", None) else None
+    if pit is not None:  # ground of the scene's own lies there: the floor goes round it
+        (x0, y0, _), (x1, y1, _), _ = pit
+        v = np.concatenate([v, [[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]]])
+        f = np.array([t for i in range(4) for t in ((i, (i + 1) % 4, 4 + (i + 1) % 4), (i, 4 + (i + 1) % 4, 4 + i))])
+    b.sc.add_mesh("floor", v, f, len(b.sc.materials) - 1)
 
 
 def _look(b: _Builder) -> None:

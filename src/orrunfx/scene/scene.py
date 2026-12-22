@@ -174,6 +174,7 @@ class Breakable:
     rebar_size: float = 0.012  # m, their diameter
     active_from: int = 0  # frame from which it moves; held still before
     spots: str = ""  # weak and strong places (JSON): [{"at": [x, y, z], "radius", "strength", "pieces"}], world, metres
+    fissure: str = ""  # a crack that runs along a path (JSON, destruction/fissure.py); it then decides the pieces
 
 
 @dataclass

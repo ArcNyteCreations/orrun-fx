@@ -60,9 +60,11 @@ class FractureSettings:
     # wood growth rings (world): pith point, pith direction, ring width [m]. Pieces then split along rays from
     # the pith and along ring boundaries, as logs check and split (FS5)
     rings: tuple[float, ...] | None = None
+    seeds: tuple | None = None  # centres of the pieces (world), in place of ``pieces`` of the style's own
+    more: tuple | None = None  # centres of further pieces (world)
 
     def key(self) -> str:
-        d = {k: v for k, v in self.__dict__.items() if not (k == "rings" and v is None)}  # older keys stay
+        d = {k: v for k, v in self.__dict__.items() if not (k in ("rings", "seeds", "more") and v is None)}  # older keys stay
         return json.dumps(d, sort_keys=True, default=list)
 
 
@@ -515,7 +517,14 @@ def fracture(vertices, faces, material_style: str, s: FractureSettings) -> Fract
         m = _stretch_matrix(axis, 1.0 / k if style == "wood" else k)
     minv = np.linalg.inv(m)
 
-    seeds = seed_points(v, f, s, style, rng) if s.pieces > 1 else np.mean(v, axis=0, keepdims=True)
+    if s.seeds is not None:
+        seeds = np.asarray(s.seeds, float)
+        seeds = seeds[winding_inside(seeds, v, f)]
+    else:
+        seeds = seed_points(v, f, s, style, rng) if s.pieces > 1 else np.mean(v, axis=0, keepdims=True)
+    if s.more is not None:
+        extra = np.asarray(s.more, float)
+        seeds = np.concatenate([seeds, extra[winding_inside(extra, v, f)]])
     vm = v @ m.T
     seeds_m = seeds @ m.T
     solid = _manifold(vm, f)

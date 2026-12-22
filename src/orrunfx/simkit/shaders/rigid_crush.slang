@@ -29,7 +29,7 @@ void rb_crush(uint3 tid: SV_DispatchThreadID)
     for (int side = 0; side < 2; ++side)
     {
         int i = asint(p[side]);
-        if (i >= s.nb || (s.held[i] & 6) != 0 || s.crush[2 * i] <= 0.0) continue;
+        if (i >= s.nb || (s.held[i] & 14) != 0 || s.crush[2 * i] <= 0.0) continue;
         // a blow is over sooner than a step: what is new in this one was that much higher at its peak
         float peak = f + fresh * (s.crush[2 * i + 1] - 1.0);
         if (peak <= s.crush[2 * i]) continue;

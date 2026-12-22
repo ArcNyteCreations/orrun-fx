@@ -50,7 +50,7 @@ ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity", *_
                 "fluid_emitter": _HEAT_PARAMS, "hair_roots": ("even",),
                 "hair_sim": ("hair_friction", "hair_volume", "hair_squash"), "hair_object": ("represents", "dry_time", "fur"),
                 "field_melt": ("liquid_until",), "breakable": ("inside", "shards", "dust_cloud", "breaks", "max_pieces", "bend", "rebar", "rebar_size",
-                                                             "active_from", "spots"), "sculpt_layer": ("gens",),
+                                                             "active_from", "spots", "fissure"), "sculpt_layer": ("gens",),
                 "gas_source": ("heat_release", "inflow_turbulence"),
                 # no box (Dec 21): every domain is open, old ones too (owner: nothing made needs the box kept)
                 "liquid_body": ("viscosity", "tension", "contact_angle", "foam", "foam_life", "ocean_wind",
@@ -361,9 +361,10 @@ _BREAKABLE_DEFAULTS = {
     "impact": (0.0, 0.0, 0.5), "impact_focus": 0.0, "grain": (0.0, 0.0, 0.0), "detail": 0.05, "strength": 1.0,
     "debris": 1.0, "dust": 1.0, "glue": "on", "anchored": "on", "sound_material": "auto", "inside": "",
     "shards": 0.0, "dust_cloud": 0.0, "breaks": 0, "max_pieces": 0, "bend": 0.0, "rebar": 0.0, "rebar_size": 0.012,
-    "active_from": 0, "spots": "",
+    "active_from": 0, "spots": "", "fissure": "",
 }  # fmt: skip
-_BREAKING = ("shards", "dust_cloud", "breaks", "max_pieces", "bend", "rebar", "rebar_size", "active_from", "spots")
+_BREAKING = ("shards", "dust_cloud", "breaks", "max_pieces", "bend", "rebar", "rebar_size", "active_from", "spots",
+             "fissure")
 
 
 def breakable_from_params(name: str, p: dict) -> Breakable:

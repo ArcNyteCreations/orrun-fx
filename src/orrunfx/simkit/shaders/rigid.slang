@@ -60,7 +60,8 @@ struct Rigid
     float* vprev;    // 3 per body: velocity a step earlier, for the first guess
     float* slept;    // 6 per body: the same when it fell asleep
     float* quiet;
-    int* held;       // bit 0 asleep, bit 1 frozen out of view, bit 2 not there (broken up, or room for a part)
+    int* held;       // bit 0 asleep, bit 1 frozen out of view, bit 2 not there (broken up, or room for a part),
+                     // bit 3 waiting to be let go (cue_body)
     int* island;
     int* wake;
     int* geom;       // 8 per geom: vertex start, count, face start, count, edge start, count, kind (1 = plane), 0
@@ -101,6 +102,9 @@ struct Rigid
                      // 5 colours in use lately, 6 hits, 7 the step of the first one + 1
     float* crush;    // 2 per body: the push [N] it breaks again under, 0 none does; steps a blow's peak is hidden in (rigid_crush.slang)
     float* hits;
+    float* cue_bond; // per bond: s, when its glue goes whatever holds it (rigid_cues.slang)
+    float* cue_body; // 7 per body that waits: s, when it is let go, and the velocity it then gets
+    float* clock;    // s
     Debris* debris;  // null: none
     Bvh* bvh;        // over the bodies' boxes; null: none is built
     void* shards;    // rigid_shards.slang; null: none

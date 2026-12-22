@@ -3,11 +3,13 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 
 import numpy as np
 
 from ..scene.scene import Breakable
+from . import fissure
 from . import fracture as F
 from .bonds import Bond, KIND_GLUE
 from .materials import StructuralMaterial, structural
@@ -61,11 +63,57 @@ def inside_of(br: Breakable) -> dict | None:
     return moved(parse(br.inside), _rotation(br.rotation), np.asarray(br.position, float))
 
 
+def spots_of(br: Breakable) -> list[dict]:
+    """The breakable's weak and strong places (``Breakable.spots``), checked."""
+    if not br.spots:
+        return []
+    try:
+        rows = json.loads(br.spots)
+        out = [{"at": tuple(float(c) for c in r["at"]), "radius": float(r["radius"]), "strength": float(r.get("strength", 1.0)),
+                "pieces": int(r.get("pieces", 0))} for r in rows]
+    except (KeyError, TypeError, ValueError) as e:
+        raise ValueError(f'spots is a list like [{{"at": [x, y, z], "radius": 0.2, "strength": 0.3, "pieces": 10}}]: {e}') from None
+    for r in out:
+        if len(r["at"]) != 3 or not r["radius"] > 0 or not r["strength"] > 0 or not 0 <= r["pieces"] <= 2000:
+            raise ValueError("spots: at is a point, radius and strength are above 0, pieces from 0 to 2000")
+    return out
+
+
+def _spot_seeds(br: Breakable) -> tuple | None:
+    """Centres of the further pieces the spots ask for, crowded towards each one's middle."""
+    rng = np.random.default_rng((int(br.seed), 0x5207))
+    out = []
+    for r in spots_of(br):
+        d = rng.normal(size=(r["pieces"], 3))
+        d /= np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-12)
+        out += (np.array(r["at"]) + d * r["radius"] * rng.random((r["pieces"], 1)) ** 0.5).tolist()
+    return tuple(map(tuple, out)) or None
+
+
+def _spot_strength(spots: list, p) -> float:
+    """What the spots make of the strength at ``p``: a spot's own number in its middle, fading to 1 at its radius."""
+    k = 1.0
+    for r in spots:
+        d = float(np.linalg.norm(np.asarray(p) - r["at"])) / r["radius"]
+        if d < 1.0:
+            t = min(1.0, 2.0 * (1.0 - d))
+            k *= r["strength"] ** (t * t * (3.0 - 2.0 * t))
+    return k
+
+
+def _path_seeds(br: Breakable) -> tuple | None:
+    f = fissure.parse(br.fissure)
+    if f is None:
+        return None
+    v, _ = world_mesh(br)
+    return tuple(map(tuple, fissure.seeds(f, br.seed, v.min(0), v.max(0)).tolist()))
+
+
 def settings_of(br: Breakable) -> F.FractureSettings:
     m = material_of(br)
     spec = inside_of(br)
     rings = tuple([*spec["origin"], *spec["axis"], spec["spacing"]]) if spec and spec["kind"] == "rings" else None
-    return F.FractureSettings(rings=rings, pieces=int(br.pieces), style=br.style, seed=int(br.seed),
+    return F.FractureSettings(rings=rings, seeds=_path_seeds(br), more=_spot_seeds(br), pieces=int(br.pieces), style=br.style, seed=int(br.seed),
                               anisotropy=m.fibre, fibre=m.fibre,
                               impact=None if br.impact is None else tuple(float(x) for x in br.impact),
                               impact_focus=float(br.impact_focus),
@@ -90,6 +138,11 @@ def check(br: Breakable) -> None:
         raise ValueError(f"breakable {br.name!r}: detail must be from 0 to 0.5")
     if br.shape == "mesh":
         local_mesh(br)
+    try:
+        spots_of(br)
+        fissure.parse(br.fissure)
+    except ValueError as e:
+        raise ValueError(f"breakable {br.name!r}: {e}") from None
     if br.inside:
         from ..fields.inside import parse
         from ..fields.model import FieldError
@@ -155,8 +208,11 @@ def bonds_for(br: Breakable, fr: F.Fracture, first_body: int, floor_z: float | N
         grain = np.asarray(br.grain, float) / np.linalg.norm(br.grain)
     spec = inside_of(br)
     rings = spec if spec is not None and spec["kind"] == "rings" and m.cross_grain < 1.0 else None
+    spots = spots_of(br)
+    whole = k
     for fc in fr.facets:
         a = fc.area
+        k = whole * _spot_strength(spots, fc.centre) if spots else whole
         pull, slide = 1.0, 1.0
         if rings is not None:
             pull = _ring_weakness(rings, fc)
@@ -171,7 +227,7 @@ def bonds_for(br: Breakable, fr: F.Fracture, first_body: int, floor_z: float | N
                         tension=m.tensile * a * k * pull, compression=m.compressive * a * k,
                         shear=m.shear * a * k * slide, torque=m.tensile * a ** 1.5 / 6.0 * k * pull,
                         kind=KIND_GLUE, group=br.name, material_stiffness=m.youngs * a / size, area=a))
-    if br.anchored and floor_z is not None:
+    if br.anchored and floor_z is not None and not br.fissure:
         tol = 1e-3 + 1e-4 * fr.volume ** (1 / 3)
         for p in fr.pieces:
             v = p.vertices + p.centre
@@ -183,11 +239,30 @@ def bonds_for(br: Breakable, fr: F.Fracture, first_body: int, floor_z: float | N
                 continue
             a = float(0.5 * area2[down].sum())
             cen = (v[f[down]].mean(axis=1) * (0.5 * area2[down])[:, None]).sum(axis=0) / max(a, 1e-30)
+            k = whole * _spot_strength(spots, cen) if spots else whole
             out.append(Bond(first_body + p.index, -1, cen, np.array([0.0, 0.0, -1.0]),
                             tension=m.tensile * a * k, compression=m.compressive * a * k, shear=m.shear * a * k,
                             torque=m.tensile * a ** 1.5 / 6.0 * k, kind=KIND_GLUE, group=br.name,
                             material_stiffness=m.youngs * a / (0.5 * size), area=a))
     return out
+
+
+def pit_of(scene) -> tuple[np.ndarray, np.ndarray, float] | None:
+    """The hole in the floor under ground that a crack runs through: (lowest and highest corner, the floor's height)."""
+    if scene.tank is not None:
+        return None
+    los, his = [], []
+    for br in scene.breakables:
+        f = fissure.parse(br.fissure)
+        if f is None or br.solver != "rigid":
+            continue
+        v, _ = world_mesh(br)
+        los.append(v.min(0) - [0.0, 0.0, f.pit])
+        his.append(v.max(0))
+    if not los:
+        return None
+    lo, hi, floor = np.min(los, 0), np.max(his, 0), floor_height(scene)
+    return (lo, hi, floor) if lo[2] < floor else None
 
 
 def floor_height(scene) -> float:

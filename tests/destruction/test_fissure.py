@@ -1,0 +1,152 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""A crack that runs through the ground along a path (destruction/fissure.py; docs/plans/destruction-film.md F1-F5)."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+
+import numpy as np
+import pytest
+
+from orrunfx.destruction import build, fissure
+from orrunfx.scene.scene import Breakable, RigidBox, Scene
+
+FPS = 24.0
+F = fissure.Fissure(((-1.6, 0.0, 0.0), (0.0, 0.35, 0.0), (1.6, -0.2, 0.0)), start=2, speed=16.0, ease=0.05, width=0.3, branches=2)
+
+
+def ground(f=F, **kw) -> Breakable:
+    return Breakable("ground", (0.0, 0.0, -0.15), (2.2, 1.6, 0.15), pieces=1, seed=4, detail=0.0, fissure=fissure.text(f), **kw)
+
+
+def test_the_text_reads_back_and_bad_ones_say_why():
+    assert fissure.parse(fissure.text(F)) == F and fissure.parse("") is None
+    for bad, why in (('{"path": [[0,0,0]]}', "two"), ("{", "JSON"), ('{"path": [[0,0,0],[1,0,0]], "speed": 0}', "speed"),
+                     ('{"path": [[0,0,0],[1,0,0]], "wide": 1}', "only"), ('{"path": [[0,0,0],[0,0,1]]}', "same place"),
+                     ('{"path": [[0,0,0],[1,0,0]], "lift": -1}', "lift")):
+        with pytest.raises(ValueError, match=why):
+            fissure.parse(bad)
+
+
+def test_the_crack_starts_at_the_foot_and_ends_on_the_target():
+    for seed in range(5):
+        main = fissure.lines(F, seed)[0]
+        assert main.at[0] == pytest.approx(F.path[0][:2], abs=1e-9)
+        assert main.at[-1] == pytest.approx(F.path[-1][:2], abs=1e-9)
+        c = fissure.curve(F.path, 0.02)[:, :2]
+        off = [np.linalg.norm(c - p, axis=1).min() for p in main.at]
+        assert max(off) <= F.jag * F.width + 0.01
+        for p in F.path:  # the drawn curve goes through every point
+            assert np.linalg.norm(c - p[:2], axis=1).min() < 0.02
+
+
+def test_the_front_keeps_to_its_speed():
+    s = np.linspace(0, 5, 501)
+    t = fissure.travel(F, 5.0, s)
+    assert (np.diff(t) > 0).all()
+    v = np.diff(s) / np.diff(t)
+    assert v[250] == pytest.approx(F.speed, rel=1e-6) and v[0] < 0.5 * F.speed and v[-1] < 0.5 * F.speed
+    assert t[-1] == pytest.approx(5.0 / F.speed + F.ease, rel=1e-9)
+    short = fissure.travel(F, 0.1, np.linspace(0, 0.1, 11))
+    assert (np.diff(short) > 0).all() and np.isfinite(short).all()
+
+
+@pytest.mark.usefixtures("vulkan")
+def test_ground_opens_where_the_front_has_been_and_nowhere_else():
+    from orrunfx.solvers.rigid_slang import SlangRigidSolver
+
+    s = Scene()
+    br = ground(shards=200.0)
+    build.check(br)
+    s.breakables.append(br)
+    s.rigid_boxes.append(RigidBox("far", (4.0, 0.0, 0.1), (0.1, 0.1, 0.1)))  # on the floor beside the ground
+    r = SlangRigidSolver()
+    r.build(s, "cpu")
+    fr = r.breakables[0].fracture
+    c = np.array([p.centre for p in fr.pieces])
+    cue = fissure.cues(F, br.seed, fr, FPS)
+    h, per = 1 / 1152, 48
+    core, first = r.core, r.breakables[0].first_body
+    x0 = core.read("x").reshape(-1, 3)[first:first + len(c)]
+    r.step_many(h, 2 * per - 2)
+    held = lambda: core.read("held", np.int32)[first:first + len(c)] & 8  # noqa: E731
+    assert held().all() and not r.glue.broken_mask().any()  # F4: nothing before its frame
+    r.step_many(h, 2 + 4)
+    foot = np.linalg.norm(c[:, :2] - F.path[0][:2], axis=1)
+    assert not held()[np.argmin(foot)]  # and the ground there cracks on it
+    for _ in range(4):
+        r.step_many(h, 24)
+        now = float(core.read("clock")[0])
+        assert np.array_equal(held() == 0, cue.piece < now + 1e-5)  # F1: as far as the front is, to a piece
+    r.step_many(h, 10 * per)
+    x = core.read("x").reshape(-1, 3)[first:first + len(c)]
+    never = ~np.isfinite(cue.piece)
+    assert never.any() and np.array_equal(x[never], x0[never])  # F3
+    main = fissure.lines(F, br.seed)[0]
+    away = np.linalg.norm(c[:, None, :2] - main.at[None], axis=2).min(1)
+    assert away[never].min() > 0.3 * F.width
+    # it opened: the middle fell below the ground's underside, along all of the path up to the target
+    fell = c[(x0[:, 2] - x[:, 2]) > 0.15]
+    assert len(fell) > 8
+    u = (fell[:, 0] - F.path[0][0]) / (F.path[-1][0] - F.path[0][0])
+    assert u.min() < 0.15 and u.max() > 0.8
+    assert x[:, 2].min() > -0.3 - F.pit - 0.2 and np.isfinite(x).all()
+    far = core.read("x").reshape(-1, 3)[0]
+    assert far == pytest.approx([4.0, 0.0, 0.1], abs=5e-3)  # the floor round it still holds
+    assert r.shards.counts()["chunks"] > 100
+
+
+@pytest.mark.usefixtures("vulkan")
+def test_let_go_there_is_only_physics():
+    """F5: once let go a piece flies as anything does."""
+    from orrunfx.solvers.rigid_slang import SlangRigidSolver
+
+    s = Scene()
+    s.breakables.append(ground(replace(F, branches=0)))
+    r = SlangRigidSolver()
+    r.build(s, "cpu")
+    cue = fissure.cues(replace(F, branches=0), 4, r.breakables[0].fracture, FPS)
+    r.core.statics, late = r.core.statics, np.flatnonzero(np.isfinite(cue.piece))
+    lone = late[np.argmax(cue.kick[late, 2])]
+    core = r.core
+    keep = core.read("held", np.int32)
+    keep[:] = 4
+    keep[lone] = 8  # that piece alone
+    core.write("held", keep, np.int32)
+    core.write("broken", np.ones(core.nbond), np.int32)
+    core.held0 = keep
+    n = int(np.ceil(cue.piece[lone] * 1152)) + 20
+    r.step_many(1 / 1152, n)
+    t = float(core.read("clock")[0]) - np.floor(cue.piece[lone] * 1152) / 1152
+    v = core.read("v").reshape(-1, 6)[lone]
+    assert v[:3] == pytest.approx(cue.kick[lone, :3] - [0, 0, 9.81 * t], abs=0.02)
+
+
+def test_spots_weaken_and_add_pieces():
+    b = Breakable("w", (0, 0, 0.5), (0.5, 0.1, 0.5), pieces=10, anchored=False, detail=0.0)
+    w = replace(b, spots='[{"at": [0.3, 0, 0.5], "radius": 0.3, "strength": 0.1, "pieces": 20}]')
+    fb, fw = build.break_up(b), build.break_up(w)
+    assert len(fw.pieces) > len(fb.pieces) + 10
+    for bond, fc in zip(build.bonds_for(w, fw, 0, 0.0), fw.facets, strict=True):
+        d = np.linalg.norm(fc.centre - [0.3, 0, 0.5]) / 0.3
+        got = bond.tension / (build.material_of(w).tensile * fc.area)
+        assert got == pytest.approx(0.1) if d < 0.5 else 0.1 <= got <= 1.0
+        if d > 1:
+            assert got == pytest.approx(1.0)
+    with pytest.raises(ValueError, match="radius"):
+        build.check(replace(b, spots='[{"at": [0, 0, 0], "radius": 0}]'))
+
+
+@pytest.mark.usefixtures("vulkan")
+def test_active_from_holds_it_still_until_then():
+    from orrunfx.solvers.rigid_slang import SlangRigidSolver
+
+    s = Scene()
+    s.breakables.append(Breakable("b", (0, 0, 1.0), (0.2, 0.2, 0.2), pieces=5, anchored=False, active_from=3))
+    r = SlangRigidSolver()
+    r.build(s, "cpu")
+    x0 = r.core.read("x").copy()
+    r.step_many(1 / 1152, 3 * 48 - 1)
+    assert np.array_equal(r.core.read("x"), x0)
+    r.step_many(1 / 1152, 48)
+    assert (r.core.read("x").reshape(-1, 3)[:5, 2] < x0.reshape(-1, 3)[:5, 2] - 1e-3).all()

@@ -236,7 +236,7 @@ PANELS = {
                   ("Material", ("material", "density", "velocity")),
                   ("Fracture", ("pieces", "style", "seed", "impact", "impact_focus", "grain", "detail")),
                   ("Breaks Again", ("breaks", "max_pieces")),
-                  ("Glue", ("glue", "strength", "bend", "anchored", "active_from", "spots")),
+                  ("Glue", ("glue", "strength", "bend", "anchored", "active_from", "spots", "fissure")),
                   ("Rebar", ("rebar", "rebar_size")), ("Debris", ("shards", "dust_cloud", "debris", "dust")),
                   ("Sound", ("sound_material",))),
     "mesh_collider": (("Transform", ("position",)), ("Collision", ("friction", "hold"))),

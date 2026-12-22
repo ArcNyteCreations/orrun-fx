@@ -9,6 +9,7 @@ from __future__ import annotations
 import numpy as np
 
 ASLEEP = 1
+STILL = 4 | 8  # held: not there, or waiting for its cue (rigid/core.py)
 
 
 def island_labels(solver, extra=()) -> np.ndarray:
@@ -25,6 +26,9 @@ def island_labels(solver, extra=()) -> np.ndarray:
         a, b = solver.glue.body_a, solver.glue.body_b
         ok = (a >= 0) & (b >= 0) & ~solver.glue.broken_mask()
         pairs.append(np.stack([a[ok], b[ok]], 1))
+    still = (solver.core.read("held", np.int32)[:n] & STILL) != 0
+    if still.any():  # what is held in place joins nothing, as a fixed shape does not
+        pairs = [p[~still[p].any(1)] for p in pairs]
     pairs.append(np.stack([np.arange(n), np.arange(n)], 1))
     e = np.concatenate(pairs).astype(np.int64)
     return connected_components(coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(n, n)), directed=False)[1]
@@ -76,7 +80,8 @@ class SlangRigidSleep:
             still &= np.linalg.norm(x - self._last_x, axis=1) < self.linear * frame_dt
         self._last_x = x
         quiet = np.where(asleep, quiet, np.where(still, quiet + frame_dt, 0.0))
-        frozen = s.frozen_mask()  # held off screen (core/activity.py): not still, just not stepped
+        put = (held & STILL) != 0
+        frozen = s.frozen_mask() | put  # held off screen (core/activity.py): not still, just not stepped
         quiet[frozen] = 0.0
         label = island_labels(s, [np.stack([np.arange(n), island], 1)])
         k = int(label.max()) + 1
@@ -92,7 +97,8 @@ class SlangRigidSleep:
             core.write("island", new, np.int32)
         self._was_asleep = asleep | now
         if not now.any():
-            return bool(asleep.all())
+            due = np.isfinite(core.cue_body) if core.cues is not None else np.zeros(n, bool)
+            return bool((asleep | (put & ~(due & ((held & 8) != 0)))).all())
         core.write("held", np.where(now, held | ASLEEP, held), np.int32)
         v[now] = 0.0
         core.write("v", v)
@@ -103,4 +109,5 @@ class SlangRigidSleep:
 
     def stats(self) -> dict:
         asleep = int(self.asleep.numpy().sum())
-        return {"asleep": asleep, "awake": self.n - asleep, "body_frames_asleep": self.frames_asleep, "woken": self.wakes}
+        there = self.n - int(((self.solver.core.read("held", np.int32)[: self.n] & STILL) != 0).sum())
+        return {"asleep": asleep, "awake": there - asleep, "body_frames_asleep": self.frames_asleep, "woken": self.wakes}

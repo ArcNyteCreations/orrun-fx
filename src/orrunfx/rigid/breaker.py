@@ -32,7 +32,7 @@ MOST_PARTS = 8
 BONDS_PER_BODY = 6  # room
 WIDTH = C.COLUMNS + 1  # numbers per cut in the log: the cut and the step it was made in
 SAVED = ("x lo q v force vprev slept quiet held island wake pair_at col blam broken broke_step load bforce peak counters pair "
-         "events").split()  # fmt: skip
+         "events clock").split()  # fmt: skip
 
 
 def _turn(q: np.ndarray, v: np.ndarray) -> np.ndarray:

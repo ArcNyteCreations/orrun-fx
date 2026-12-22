@@ -69,6 +69,23 @@ def tank_statics(scene, mu: float = 0.5) -> list:
     return [Part(box(he), np.array(p, float), friction=mu) for p, he in walls]
 
 
+def ground_statics(scene) -> list:
+    """``tank_statics``, with a pit under ground that a crack runs through (Breakable.fissure): the floor stays all
+    round it."""
+    from ..destruction.build import pit_of
+
+    pit = pit_of(scene)
+    if pit is None:
+        return tank_statics(scene)
+    lo, hi, floor = pit
+    far, mid, h = 60.0, 0.5 * (floor + lo[2]), 0.5 * (floor - lo[2])
+    rim = [((lo[0] - far, 0.5 * (lo[1] + hi[1]), mid), (far, 0.5 * (hi[1] - lo[1]) + 2 * far, h)),
+           ((hi[0] + far, 0.5 * (lo[1] + hi[1]), mid), (far, 0.5 * (hi[1] - lo[1]) + 2 * far, h)),
+           ((0.5 * (lo[0] + hi[0]), lo[1] - far, mid), (0.5 * (hi[0] - lo[0]), far, h)),
+           ((0.5 * (lo[0] + hi[0]), hi[1] + far, mid), (0.5 * (hi[0] - lo[0]), far, h))]
+    return [Plane(point=(0.0, 0.0, float(lo[2]))), *(Part(box(he), np.array(p, float)) for p, he in rim)]
+
+
 def _rotate(q: np.ndarray, v: np.ndarray) -> np.ndarray:
     t = 2.0 * np.cross(q[:, :3], v)
     return v + q[:, 3:] * t + np.cross(q[:, :3], t)
@@ -128,7 +145,7 @@ class SlangRigidSolver:
 
         by_name = {b.name: b for b in scene.breakables}
         room = sum(room_of(by_name[bb.name], len(bb.fracture.pieces)) for bb in self.breakables if by_name[bb.name].breaks > 0)
-        self.core = RigidCore(parts, tank_statics(scene), table, skip, self._gravity, iterations, room=room,
+        self.core = RigidCore(parts, ground_statics(scene), table, skip, self._gravity, iterations, room=room,
                               bond_room=BONDS_PER_BODY * room)
         self._com = np.array(self._com, float).reshape(-1, 3)
         self._half = np.array(half, np.float32).reshape(-1, 3)
@@ -140,6 +157,7 @@ class SlangRigidSolver:
         self._mirrored = False  # the boxes handed out are where the bodies are now
         self._scene = scene
         self.breaker = None
+        self._set_cues(scene, table)
         self._pad()
         self._burn = self._burn_table(self.core.nb)
         self.sleep = SlangRigidSleep(self) if getattr(scene.settings, "sleep", False) and n else None
@@ -150,6 +168,31 @@ class SlangRigidSolver:
             self.breaker = self.core.breaker = Breaker(self.core, [(by_name[bb.name], bb) for bb in self.breakables], skip, self.max_dt,
                                                        self._broke_up)
         self.reset()
+
+    def _set_cues(self, scene: Scene, table) -> None:
+        """What waits, and for when: breakables with a first frame, ground a crack runs through."""
+        from ..destruction import fissure
+
+        by_name = {b.name: b for b in scene.breakables}
+        mine = [(by_name[bb.name], bb) for bb in self.breakables]
+        if not any(br.active_from > 0 or br.fissure for br, _ in mine):
+            return
+        fps = float(scene.settings.fps)
+        n = self.core.made
+        body, kick, bond = np.full(n, np.nan), np.zeros((n, 6)), np.full(len(table) if table is not None else 0, np.inf)
+        for br, bb in mine:
+            r = slice(bb.first_body, bb.first_body + len(bb.fracture.pieces))
+            f = fissure.parse(br.fissure)
+            if f is not None:
+                c = fissure.cues(f, br.seed, bb.fracture, fps, float(np.linalg.norm(self._gravity)) or 9.81)
+                body[r], kick[r] = c.piece, c.kick
+                # (pieces start turned as they are, about their own centres: the kick is the centre's)
+                if len(bb.bonds):
+                    bond[bb.bonds.start:bb.bonds.start + len(c.facet)] = c.facet
+            if br.active_from > 0:
+                t = br.active_from / fps
+                body[r] = np.where(np.isnan(body[r]), t, np.maximum(body[r], t))
+        self.core.set_cues(body, kick, bond)
 
     def _pad(self) -> None:
         """The per-body tables with a row for every body there may be: those not there are specks where they last were."""

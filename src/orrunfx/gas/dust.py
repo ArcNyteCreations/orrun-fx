@@ -34,15 +34,26 @@ def _share(b) -> float:
 
 def domain(scene):
     """The air a scene's dust flies in when it has no gas domain of its own (None: it has one, or needs none)."""
-    from ..destruction.build import floor_height, world_mesh
+    from ..destruction import fissure
+    from ..destruction.build import floor_height, pit_of, world_mesh
     from ..scene.scene import GasDomain
 
     if scene.gas_domains or not wanted(scene):
         return None
-    pts = np.concatenate([world_mesh(b)[0] for b in scene.breakables if b.solver == "rigid" and b.dust_cloud > 0])
+    pts, sizes = [], []
+    for b in scene.breakables:
+        if b.solver != "rigid" or not b.dust_cloud > 0:
+            continue
+        v, f = world_mesh(b)[0], fissure.parse(b.fissure)
+        if f is not None:  # the crack, not all the ground round it
+            p = fissure.curve(f.path, f.width)
+            v = np.concatenate([p - 2 * f.far, p + 2 * f.far, p - [0, 0, v[:, 2].max() - v[:, 2].min() + f.pit]])
+        pts.append(v)
+        sizes.append(float(np.ptp(v, axis=0).max()) if f is None else 6.0 * f.width)
+    pts, size = np.concatenate(pts), max(sizes)
     lo, hi = pts.min(0), pts.max(0)
-    size = float((hi - lo).max())
-    floor = floor_height(scene)
+    pit = pit_of(scene)
+    floor = floor_height(scene) if pit is None else float(pit[0][2])
     lo, hi = lo - 1.5 * size, hi + 1.5 * size
     closed = ()
     if floor is not None and floor > lo[2]:

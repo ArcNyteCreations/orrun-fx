@@ -389,7 +389,11 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                                  help="Frame from which it can move and break; it is held still before"),
         "spots": ParamSpec("Spots", text=True, max_len=16384,
                            help="Weak and strong places (JSON list; each: at, radius in metres, strength times the "
-                                "usual, pieces times as many)"),
+                                "usual, pieces: how many more to cut there)"),
+        "fissure": ParamSpec("Fissure", text=True, max_len=65536,
+                             help="A crack that runs through this ground along a path (JSON: path, a list of points "
+                                  "whose last is the target; start frame, speed, width, branches...). Pieces are then "
+                                  "cut to suit it"),
         "glue": ParamSpec("Glue", choices=("on", "off"), help="on: pieces hold together until forces break them; "
                                                               "off: they fall apart at once"),
         "anchored": ParamSpec("Anchored", choices=("on", "off"),

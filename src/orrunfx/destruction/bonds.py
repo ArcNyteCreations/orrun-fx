@@ -37,7 +37,7 @@ class Bond:
     area: float = 0.0  # bonded area [m^2]: sets the bending stiffness, k * area / 6 (0: rigid in rotation)
 
 
-FAILURES = {1: "tension", 2: "compression", 3: "shear", 4: "torque"}
+FAILURES = {1: "tension", 2: "compression", 3: "shear", 4: "torque", 5: "cue"}
 STIFFNESS_CAP = 30.0  # bonds may be this many times stiffer than their bodies' mass over dt^2
 
 
