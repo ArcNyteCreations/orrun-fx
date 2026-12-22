@@ -41,10 +41,11 @@ def _same(snaps, ref, start=0) -> None:
         assert (b is None and s.bodies is None) or np.array_equal(s.bodies, b)
 
 
+# reserve=0: on a runner short of memory the guard would stop a run before its last frame
 def test_frames_match_the_same_run_in_process(reference, monkeypatch):
     monkeypatch.setenv("ORRUNFX_LIVESIM_INLINE", "0")  # every array through shared memory, as in big scenes
     seen = []
-    with SimProcess(_engine().scene) as sim:
+    with SimProcess(_engine().scene, reserve=0) as sim:
         assert sim.snapshot.frame == 0 and sim.snapshot.points is not None
         snaps = sim.step(END, on_frame=seen.append)
         assert [s.frame for s in snaps] == list(range(1, END + 1)) and len(seen) == END
@@ -56,7 +57,7 @@ def test_frames_match_the_same_run_in_process(reference, monkeypatch):
 def test_a_solver_crash_leaves_the_app_up_and_a_restart_carries_on(tmp_path, monkeypatch, reference):
     monkeypatch.setenv("ORRUNFX_TEST_CRASH_AT", "3")  # the process aborts, like a segfault in a solver
     e = _engine()
-    sim = SimProcess(e.scene, cache=tmp_path / "play.orc", checkpoint_seconds=0)  # a checkpoint every frame
+    sim = SimProcess(e.scene, cache=tmp_path / "play.orc", checkpoint_seconds=0, reserve=0)  # a checkpoint every frame
     try:
         with pytest.raises(SimCrashed) as crash:
             sim.step(END)
@@ -72,7 +73,7 @@ def test_a_solver_crash_leaves_the_app_up_and_a_restart_carries_on(tmp_path, mon
 
 
 def test_a_refused_request_keeps_the_process(tmp_path):
-    with SimProcess(_engine().scene) as sim:
+    with SimProcess(_engine().scene, reserve=0) as sim:
         with pytest.raises(SimError, match="no_such_command"):
             sim.call("no_such_command")
         assert sim.alive and len(sim.step(1)) == 1
@@ -85,7 +86,7 @@ def test_another_scene_loads_into_the_same_process(tmp_path, reference):
     from orrunfx.scene.scene import Scene
 
     cache = tmp_path / "play.orc"
-    with SimProcess(_engine().scene, cache=cache, checkpoint_seconds=0) as sim:
+    with SimProcess(_engine().scene, cache=cache, checkpoint_seconds=0, reserve=0) as sim:
         pid = sim.proc.pid
         sim.step(2)
         with pytest.raises(SimError):
@@ -102,7 +103,7 @@ def test_another_scene_loads_into_the_same_process(tmp_path, reference):
 
 
 def test_the_memory_guard_stops_play_after_a_checkpoint(tmp_path):
-    with SimProcess(_engine().scene, cache=tmp_path / "m.orc", rss_limit=1) as sim:  # any use is over 1 byte
+    with SimProcess(_engine().scene, cache=tmp_path / "m.orc", rss_limit=1, reserve=0) as sim:  # any use is over 1 byte
         snaps = sim.step(4)
         assert len(snaps) == 1 and "limit" in sim.stopped
         assert sim.alive
