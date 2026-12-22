@@ -220,7 +220,8 @@ def test_nipple_height_follows_size_and_not_the_skin_at_the_edge(monkeypatch):
     changes when the patch's edge falls a few millimetres elsewhere. The hard rim this guards against failed only on the
     owner's real bodies: these made-up ones pass either way."""
     V, F = B.torso(0.002, **B.TAKE)
-    wave = np.sin(2 * np.pi * V[:, 0] / 0.007 + 1) * np.sin(2 * np.pi * V[:, 1] / 0.006)
+    # the same texture on both sides, or the source's own two nipples would differ by a tenth
+    wave = np.sin(2 * np.pi * np.abs(V[:, 0]) / 0.007 + 1) * np.sin(2 * np.pi * V[:, 1] / 0.006)
     V = V + S.vertex_normals(V, F) * (0.0003 * wave * (V[:, 2] > 0))[:, None]
     a, m = body(*B.torso(0.009, **B.KEEP)), B.match(B.places(**B.KEEP), B.places(**B.TAKE))
     mp = W.lay_match(a, body(V, F), m)
