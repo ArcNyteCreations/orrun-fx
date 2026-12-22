@@ -1127,8 +1127,7 @@ def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_
 
 def geometry_items(shot: Shot, name: str, geo) -> None:
     """A node's geometry into ``shot``: its surfaces by material, its hair, and its particles, curves and effects."""
-    from ..app.geo_overlay import fibre_segments  # (no Qt in it)
-    from ..core.effects import surface_triangles
+    from ..core.effects import fibre_segments, surface_triangles
 
     if geo is None or not geo.count("point"):
         return

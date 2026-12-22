@@ -1,0 +1,88 @@
+# Energy effects
+
+Shields, portals, beams, lightning, magic, shock waves and black holes, built from nodes and drawn by our own renderer:
+in the still Rendered view and in final renders. Lit and Solid views show their points, curves and outlines.
+
+## Ready effects
+
+**Add > Energy effects** (or the palette, or `create_effect` from a script) adds one as a subnet: ordinary nodes with
+the main settings on the subnet itself. Open it to change how it works.
+
+| Effect | What it is | Main settings |
+|---|---|---|
+| Black hole | Bends the light of everything round it; glowing disk, stars | size, disk axis, temperature, streaks, motion shift |
+| Force field | See-through shield whose pattern ripples where it is hit | size, colour, pattern, rim, hits a second |
+| Portal | A round opening that shows another place, with a burning edge | both places, size, edge colour and brightness, sparks |
+| Energy beam | Glowing core, arcs round it, sparks where it lands | from, to, colour, thickness, arcs, sparks |
+| Lightning | Branching bolts that strike again and again | from, to, branches, strikes a second |
+| Shockwave | A blast that spreads, bends the view and throws dust | size, start, duration, strength |
+| Magic spell | A turning circle of light with sparks winding up from it | size, colours, brightness, wildness |
+
+```python
+fx = create_effect(kind="portal", position=[0, 0, 1], size=1.0)
+fx["params"]                                   # setting -> the node.param behind it
+set_node_param(name=fx["nodes"]["edge_glow"], param="strength", value=30)
+```
+
+## Building your own
+
+**Effect Output** is always drawn, in the viewport and in renders, whatever node is displayed. End each effect with one.
+
+- **Black Hole, Star Sky.** One black hole a scene. It does not spin, and light bends exactly as around a real one that
+  does not. *Motion colour shift* is off by default, as in the film: on, the side of the disk that comes toward the
+  camera turns bright and blue. Light that falls on objects (diffuse light and shadows) goes straight; only what the
+  camera, mirrors and glass see is bent.
+- **Portal.** Place the opening and the place it shows. What is seen has real depth, and light passes through. The node
+  has no look of its own: wire its **Edge** (a closed curve) or **Surface** (a disc just in front) into any other
+  nodes for a rim or a film over it, or leave them off for a clean opening. *Both ways* makes the far end an opening too.
+- **Energy Surface.** Turns any faces into a sheet of light: pattern, rim, a bright line where it touches things,
+  distortion of what is behind it. Points wired into **Hits** send out rings.
+- **Glow.** Makes points and curves shine, and light what is near. **Gas Glow** does it for simulated smoke and fire,
+  **Gas Glow (Nodes)** for gas built with nodes.
+- **Curves.** Curve Shape, Lightning, Curve Resample, Curve Trim (animate *To* and it draws itself), Curve to Points,
+  Curve Tube.
+- **Particles.** Particle Source, forces, Step Particles and Particle Kill inside a simulation zone. **Turbulence** gives
+  the look of sparks and embers, **Follow Curve** winds them round a path, **Particle Streaks** draws their flight.
+- **Glare** (Render settings): bloom and star streaks on the finished picture. Off by default.
+
+Effects are plain geometry, so Merge, Transform, groups and zones work on them: `pscale` (radius, m), `Cd` (colour),
+`glow` (light given off), `v` (m/s, for motion blur), and the prim attribute `effect` for sheets, holes and portals.
+
+## Point code
+
+**Point Code** runs small code on every point. **Point Noise**, **Point Math** and **Point Remap** are the same thing
+with sliders.
+
+```python
+d = length(@P)
+@P += normalize(@P) * 0.2 * sin(8 * d - 5 * time)     # ripple
+if @age > 0.5 * @life:
+    @Cd = mix(@Cd, vec(1, 0.2, 0), 0.1)
+@pscale = $a * (0.5 + rand(@id))
+```
+
+- `@name` is a point attribute, made when first assigned. `$a $b $c $d` are the node's own sliders (keys and expressions
+  work on them). A plain name is a local value.
+- `time frame dt index count pi tau e` are given. Vectors have 2 to 4 numbers: `vec(1, 2, 3)`, `.x .y .z`, `.r .g .b`.
+- Functions: `sin cos tan asin acos atan atan2 exp log sqrt pow abs sign floor ceil round fract mod min max clamp mix step
+  smoothstep fit length distance dot cross normalize rotate rand rand3 noise noise3 fbm curl temperature where`.
+- Give `rand` something fixed for the point, like `@id` or `index`: a computed number can differ in its last digit
+  between the graphics card and the processor, and then `rand` differs completely.
+- The code can only do arithmetic; it cannot open files or run anything else.
+
+## How point nodes run
+
+A chain of point nodes becomes one program on the graphics card, and the points stay there between nodes. They are read
+back only when a node that needs them on the processor asks. Without a Vulkan device, or with fewer than 2,000 points, the same
+code runs in NumPy. Both use 32-bit numbers and agree to about one part in a million.
+
+`ORRUNFX_POINTS=cpu` or `gpu` forces one; `ORRUNFX_POINTS_MB` (1024) limits the graphics memory kept for them.
+
+The particle nodes that existed before (Step Particles, Point Force, Vortex, Drag, Particle Source, Particle Kill) have a
+new version that runs this way. Scenes saved earlier keep the old one until **Upgrade node**. Points that share their
+geometry with gas always use the old code.
+
+## Limits
+
+One black hole a scene, without spin. Up to 6 volumes, counting smoke, node gas and fog. Glowing gas lights the scene only by chance hits,
+so a small bright one is noisy. Blender export does not carry energy surfaces, portals or black holes.

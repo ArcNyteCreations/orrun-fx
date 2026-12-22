@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ..core import native
-from ..core.effects import effect_prims, surface_triangles
+from ..core.effects import effect_prims, fibre_segments, surface_triangles
 from ..core.geometry import Geometry
 
 MAX_DRAW_POINTS = 2_000_000
@@ -368,26 +368,6 @@ def _apply(m: OverlayMesh, key, fields: dict, error_px: float) -> None:
     m.stream_key, m.stream_error_px = key, error_px
 
 
-HAIR_RGB = (0.35, 0.22, 0.12)  # a fibre with no Cd: mid brown
-
-
-def fibre_segments(geo: Geometry, npts: int) -> tuple[np.ndarray, np.ndarray]:
-    """Each fibre's segments as pairs of positions, and a colour per segment (its first point's Cd)."""
-    vp = geo.vertex_point
-    ends = geo.prim_start[1:]
-    a = np.arange(len(vp) - 1)
-    last = np.zeros(len(vp), dtype=bool)
-    last[ends - 1] = True
-    a = a[~last[:-1]]
-    pa, pb = vp[a], vp[a + 1]
-    ok = (pa < npts) & (pb < npts)
-    pa, pb = pa[ok], pb[ok]
-    seg = np.ascontiguousarray(np.stack([geo.P[pa], geo.P[pb]], 1).reshape(-1, 3), np.float32)
-    if geo.has_attrib("point", "Cd") and geo.attrib("point", "Cd").shape[1:] == (3,):
-        rgb = np.asarray(geo.attrib("point", "Cd")[pa], np.float32)
-    else:
-        rgb = np.tile(np.asarray(HAIR_RGB, np.float32), (len(pa), 1))
-    return seg, rgb
 
 
 def shade_fibres(seg: np.ndarray, rgb: np.ndarray, eye: np.ndarray, light: np.ndarray, levels: int = 10):

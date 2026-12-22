@@ -141,7 +141,7 @@ def _shockwave(at, size) -> Recipe:
     r.add("ring", "curve_shape", {"points": 200, "position": tuple(at + [0, 0, 0.02 * size])}, radius=grow, **same("ball", "center", "position"))
     r.add("ring_wobble", "point_noise", {"strength": 0.06 * size, "size": 0.3 * size, "octaves": 4, "speed": 3.0}, "ring")
     r.add("ring_glow", "glow_look", {"radius": 0.012 * size}, "ring_wobble", strength=f"60 * {fade}", **same("wave", "colour"))
-    burst = f'ch("{{timing}}.strength") * 12000 * max(0, sign(2.5 - abs(F - ch("{{timing}}.start") - 1)))'
+    burst = 'ch("{timing}.strength") * 12000 * max(0, sign(2.5 - abs(F - ch("{timing}.start") - 1)))'
     end = r.particles("dust", {"radius": 0.05 * size, "life": 0.9, "velocity": (0.0, 0.0, 0.5 * size), "normal_speed": 7.0 * size,
                                "spread": 5.0 * size, "size": 0.004 * size},
                       ("air", "force_turbulence", {"strength": 2.0 * size, "size": 0.8 * size, "grip": 0.8}, (), {}),

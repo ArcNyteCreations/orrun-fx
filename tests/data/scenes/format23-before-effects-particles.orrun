@@ -1,0 +1,281 @@
+{
+  "format": {
+    "name": "orrun-scene",
+    "version": 23,
+    "app": "0.1.0-rc.1"
+  },
+  "settings": {
+    "fps": 24.0,
+    "gravity": [
+      0.0,
+      0.0,
+      -9.81
+    ],
+    "seed": 0,
+    "device": null,
+    "cloth_backend": "auto",
+    "cloth_groups": true,
+    "cloth_unified": true,
+    "repeatable": false,
+    "sleep": true
+  },
+  "tank": null,
+  "rigid_boxes": [],
+  "breakables": [],
+  "metal_sheets": [],
+  "fluids": [],
+  "garments": [],
+  "straps": [],
+  "hardware": [],
+  "animated_boxes": [],
+  "mesh_colliders": [],
+  "field_colliders": [],
+  "snaps": [],
+  "gas_domains": [],
+  "gas_sources": [],
+  "mpm_domains": [],
+  "mpm_bodies": [],
+  "liquid_bodies": [],
+  "weathers": [],
+  "characters": [],
+  "hair": [],
+  "attachments": [],
+  "joints": [],
+  "coupling": [],
+  "markers": [],
+  "node_layout": {},
+  "bricks": [],
+  "render": {
+    "width": 1920,
+    "height": 1080,
+    "spp": 256,
+    "denoise": true,
+    "spectral": false,
+    "max_bounces": 8,
+    "seed": 0,
+    "output": "renders/shot_####.exr",
+    "camera": null,
+    "motion_blur": false,
+    "shutter": 0.5,
+    "view": "AgX",
+    "display": "sRGB",
+    "noise_threshold": 0.0,
+    "min_samples": 0,
+    "time_limit": 0.0,
+    "clamp_direct": 0.0,
+    "clamp_indirect": 0.0
+  },
+  "lighting": null,
+  "matches": [],
+  "compose": null,
+  "graph": {
+    "nodes": {
+      "simulation1": {
+        "type": "sim_begin",
+        "version": 1,
+        "params": {
+          "start": 1,
+          "substeps": 1
+        },
+        "pos": [
+          130.0,
+          0.0
+        ]
+      },
+      "simulation1_end": {
+        "type": "sim_end",
+        "version": 1,
+        "params": {},
+        "pos": [
+          130.0,
+          62.0
+        ]
+      },
+      "particle_source": {
+        "type": "particle_source",
+        "version": 1,
+        "params": {
+          "rate": 200.0,
+          "center": [
+            0.0,
+            0.0,
+            0.5
+          ],
+          "radius": 0.1,
+          "velocity": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "normal_speed": 0.0,
+          "spread": 1.0,
+          "life": 0.5,
+          "life_spread": 0.5,
+          "size": 0.01,
+          "seed": 0
+        },
+        "pos": [
+          130.0,
+          124.0
+        ]
+      },
+      "force_vortex": {
+        "type": "force_vortex",
+        "version": 1,
+        "params": {
+          "position": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "axis": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "swirl": 4.0,
+          "pull": 2.0,
+          "lift": 0.0,
+          "radius": 2.0,
+          "drag": 2.0,
+          "group": "",
+          "gas": true
+        },
+        "pos": [
+          130.0,
+          186.0
+        ]
+      },
+      "force_point": {
+        "type": "force_point",
+        "version": 1,
+        "params": {
+          "position": [
+            0.0,
+            0.0,
+            1.0
+          ],
+          "strength": 10.0,
+          "radius": 0.0,
+          "group": "",
+          "gas": true
+        },
+        "pos": [
+          130.0,
+          248.0
+        ]
+      },
+      "force_drag": {
+        "type": "force_drag",
+        "version": 1,
+        "params": {
+          "rate": 0.5,
+          "air": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "group": "",
+          "gas": false
+        },
+        "pos": [
+          130.0,
+          310.0
+        ]
+      },
+      "particle_step": {
+        "type": "particle_step",
+        "version": 1,
+        "params": {
+          "gravity": [
+            0.0,
+            0.0,
+            -9.81
+          ],
+          "drag": 0.0
+        },
+        "pos": [
+          130.0,
+          372.0
+        ]
+      },
+      "particle_kill": {
+        "type": "particle_kill",
+        "version": 1,
+        "params": {
+          "old": true,
+          "on_hit": false,
+          "outside": false,
+          "center": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "size": [
+            20.0,
+            20.0,
+            20.0
+          ],
+          "chance": 0.0,
+          "seed": 0,
+          "group": ""
+        },
+        "pos": [
+          130.0,
+          434.0
+        ]
+      }
+    },
+    "links": [
+      {
+        "from": "simulation1",
+        "out": "zone",
+        "to": "simulation1_end",
+        "in": "zone"
+      },
+      {
+        "from": "simulation1",
+        "out": "geometry",
+        "to": "particle_source",
+        "in": "geometry"
+      },
+      {
+        "from": "particle_source",
+        "out": "geometry",
+        "to": "force_vortex",
+        "in": "geometry"
+      },
+      {
+        "from": "force_vortex",
+        "out": "geometry",
+        "to": "force_point",
+        "in": "geometry"
+      },
+      {
+        "from": "force_point",
+        "out": "geometry",
+        "to": "force_drag",
+        "in": "geometry"
+      },
+      {
+        "from": "force_drag",
+        "out": "geometry",
+        "to": "particle_step",
+        "in": "geometry"
+      },
+      {
+        "from": "particle_step",
+        "out": "geometry",
+        "to": "particle_kill",
+        "in": "geometry"
+      },
+      {
+        "from": "particle_kill",
+        "out": "geometry",
+        "to": "simulation1_end",
+        "in": "geometry"
+      }
+    ]
+  },
+  "anim": null
+}

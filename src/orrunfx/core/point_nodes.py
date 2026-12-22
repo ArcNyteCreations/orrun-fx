@@ -192,13 +192,11 @@ def _again(name: str):
                 time_dependent=t.time_dependent, version=v + 1, upgrade=dict)
 
 
-def _pushes_gas(p, g) -> bool:
-    return bool(p.get("gas")) and GN.has_gas(g)
-
-
 @_again("particle_step")
 def _particle_step(ctx, inputs, p):
     g = _need(ctx, inputs)
+    if GN.has_gas(g):
+        return NODE_VERSIONS["particle_step"][1].cook(ctx, inputs, p)
     age = "\n@age += dt" if g.has_attrib("point", "age") else ""
     return {"geometry": run(ctx, g, "@v = (@v + $gravity * dt) * exp(-$drag * dt)\n@P += @v * dt" + age, gravity=p["gravity"], drag=p["drag"])}
 
@@ -206,7 +204,7 @@ def _particle_step(ctx, inputs, p):
 @_again("force_drag")
 def _force_drag(ctx, inputs, p):
     g = _need(ctx, inputs)
-    if _pushes_gas(p, g):
+    if GN.has_gas(g):
         return PN._force_drag(ctx, inputs, p)
     return {"geometry": run(ctx, g, "@v = $air + (@v - $air) * exp(-$rate * dt)", p["group"], air=p["air"], rate=p["rate"])}
 
@@ -217,7 +215,7 @@ _FALL = "f = where($radius > 0, (1 - min(d / $radius, 1) ** 2) ** 2, 1)\n"
 @_again("force_point")
 def _force_point(ctx, inputs, p):
     g = _need(ctx, inputs)
-    if _pushes_gas(p, g):
+    if GN.has_gas(g):
         return PN._force_point(ctx, inputs, p)
     code = "r = $position - @P\nd = length(r)\n" + _FALL + "@v += normalize(r) * (f * $strength * dt)"
     return {"geometry": run(ctx, g, code, p["group"], **{k: p[k] for k in ("position", "strength", "radius")})}
@@ -226,7 +224,7 @@ def _force_point(ctx, inputs, p):
 @_again("force_vortex")
 def _force_vortex(ctx, inputs, p):
     g = _need(ctx, inputs)
-    if _pushes_gas(p, g):
+    if GN.has_gas(g):
         return PN._force_vortex(ctx, inputs, p)
     ax = np.asarray(p["axis"], float)
     if np.linalg.norm(ax) < 1e-9:
@@ -263,11 +261,14 @@ def _particle_kill(ctx, inputs, p):
     g = _need(ctx, inputs)
     if not g.count("point"):
         return {"geometry": g}
+    if GN.has_gas(g):
+        return PN._particle_kill(ctx, inputs, p)
     has = g.attribs["point"]
     why = ["@dead_ = 0"]
     kw = {}
     if p["old"] and "age" in has and "life" in has:
-        why.append("if @life > 0 and @age >= @life: @dead_ = 1")
+        # ages add up in 32 bits, so a hundredth of a step early counts as reached
+        why.append("if @life > 0 and @age + 0.01 * dt >= @life: @dead_ = 1")
     if p["on_hit"] and "hit" in has:
         why.append("if @hit != 0: @dead_ = 1")
     if p["outside"]:

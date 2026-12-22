@@ -26,7 +26,9 @@ runs on the CPU (NumPy) where there is no GPU, with the same result.
 
 **E4b See-through portal** (asked for by the owner on 2026-12-22: "make a circle in a scene that showed an area different
 than what's behind it"). Two placed discs (position, direction, size). A ray that enters one goes on from the other, moved,
-turned and scaled with it, so what is seen has true parallax and light carries through; the rim effect sits around it.
+turned and scaled with it, so what is seen has true parallax and light carries through. The portal is its own node with no look; what goes on its edge
+or surface is made with other nodes and can be swapped or left off ("It doesn't have to have a glowing, sparkling rim ...
+That would all be node-based"). A burning rim is one preset.
 
 **E4 Ready effects.** Force field, beam, lightning, portal, shockwave and spell as node setups with a few sliders each.
 
@@ -40,8 +42,11 @@ primitives (Blender export keeps what it had).
 - The owner of temperature-to-colour of fire is the fire thread (`project-thread-7c9v2w`); this work adds a separate
   additive glow term. Solid debris belongs to the destruction thread (`project-thread-ule3m6`).
 - Effects travel as geometry attributes, so Merge, Transform and simulation zones work on them unchanged:
-  points `pscale` (radius, m), `Cd` (colour), `glow` (radiance), `v` (m/s); open polylines are curves; group
-  `black_hole` + point attribute `black_hole`; polygons with prim attribute `energy`.
+  points `pscale` (radius, m), `Cd` (colour), `glow` (radiance), `v` (m/s); open polylines are curves; prims
+  with the string attribute `effect` (JSON: energy, black_hole, portal, stars) are the rest (`core/effects.py`).
+- Point nodes build one typed program (`core/pointprog.py`) that is written as Slang or run by NumPy. Attributes stay on
+  the GPU as lazy columns (`core/gpupoints.py`) until something on the CPU reads them.
+- Old particle nodes keep running on geometry that also holds gas.
 - Small glowing things are sampled by proxy lights. To count their light once, directions are split by the BSDF's
   density at them: sharp reflections see the things themselves, everything else takes the proxies' light.
 - Light through the black hole's region: camera and sharp rays bend; diffuse rays and shadow rays go straight and are
