@@ -328,6 +328,7 @@ class VkPressure:
         self.last_iterations = 0
         self.last_residual = 0.0
         self.pinned = 0
+        self.pockets = True  # look for sealed pockets every solve; False where the domain cannot have one
         for name in ("pcg_r", "pcg_z", "pcg_p", "pcg_ap", "mg_t", "mg_r"):
             grid.add_field(name)
         self._tiles = SimpleNamespace(buf=None, n=0)
@@ -449,7 +450,7 @@ class VkPressure:
         g = self.grid
         if g.threads == 0:
             return {"iterations": 0, "residual": 0.0}
-        kn = g.field_numpy("kind") if kind is g["kind"] else None
+        kn = g.field_numpy("kind") if self.pockets and kind is g["kind"] else None
         self.pinned = 0
         if kn is not None:
             pins = sealed_pockets(g, kn)

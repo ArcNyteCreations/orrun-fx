@@ -318,3 +318,27 @@ def test_clouds_past_the_box_are_drawn_and_far_dry_air_sleeps():
     assert east > 1600.0
     kept = np.unique(w._near(tiles)[:, 0])
     assert set(range(6)) <= set(kept.tolist()) and kept.max() == 5 + s.pad + 2  # the box, and 1600 m past the cloud
+
+
+def test_air_over_land_has_no_sealed_pockets_to_look_for():
+    """The search for sealed pockets is skipped over any land that stays under the lid: it would find none."""
+    from orrunfx.gas.tiles import sealed_pockets
+
+    land = np.random.default_rng(3).uniform(0.0, 1390.0, (16, 32)).astype(np.float32)  # pits one column wide
+    bubble = [vk.Bubble((0.0, 800.0, 900.0), (600.0, 600.0, 500.0), 2.0)]
+    runs = []
+    for look in (False, True):
+        w = _solver(ny=16, land=land, awake=False, bubbles=bubble)
+        assert not w.pressure.pockets
+        w.pressure.pockets = look
+        for _ in range(3):
+            w.step(10.0)
+        assert w.pressure.pinned == 0 and not sealed_pockets(w.grid, w.grid.field_numpy("kind"))
+        runs.append(w.grid.field_numpy("w"))
+        w.close()
+    assert np.abs(runs[0]).max() > 0.01
+    np.testing.assert_array_equal(*runs)
+    land[:, 5] = 1600.0  # a ridge up to the lid can wall air in
+    w = _solver(ny=16, land=land, awake=False)
+    assert w.pressure.pockets
+    w.close()

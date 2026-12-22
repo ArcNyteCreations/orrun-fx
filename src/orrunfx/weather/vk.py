@@ -133,6 +133,9 @@ class VkWeather(VkGasSolver):
 
     def set_land(self, land) -> None:
         self.land = None if land is None else np.asarray(land, np.float32).reshape(self.ny, self.nx).copy()
+        # Air over a height field always reaches sleeping air or an open side, unless the land touches the lid: no
+        # sealed pockets to look for (the search was a fifth of a storm's step)
+        self.pressure.pockets = self.land is not None and float(self.land.max()) >= (self.nz - 1) * self.grid.dx
         self._upload_ground()
 
     def _upload_ground(self) -> None:
