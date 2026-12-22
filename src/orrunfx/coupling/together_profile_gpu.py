@@ -44,8 +44,8 @@ def clock():
 
 
 def names():
-    from orrunfx.simkit.prims import Kernels
-    return {k.handle: e for _, ks in Kernels._cache.values() for e, k in ks.items()}
+    import gc
+    return {k.handle: e for r in gc.get_objects() if type(r) is vkreplay.Replay for ks in r.modules.values() for e, k in ks.items()}
 
 
 def by_kernel(drop, step, n=2, top=22):

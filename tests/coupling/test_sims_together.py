@@ -105,6 +105,7 @@ def test_five_sims_in_one_scene_all_act_on_each_other(vulkan):
     e = Engine()
     e.set_tank([0, 0, 0], [0.8, 0.4, 0.8])
     e.create_object("liquid_body", "water", lo=[0, 0, 0], hi=[0.8, 0.4, 0.2], cell=0.05)
+    e.create_object("liquid_body", "drip", lo=[0.68, 0.28, 0.6], hi=[0.72, 0.32, 0.64], cell=0.05)  # spray, for the air
     e.create_object("mpm_body", "sand", lo=[0.2, 0.1, 0.34], hi=[0.4, 0.3, 0.42])  # half over the cloth, half past it
     e.create_object("rigid_box", "brick", position=[0.26, 0.2, 0.48], half_extents=[0.04, 0.04, 0.04], density=1500.0)
     e.create_object("rigid_box", "crate", position=[0.6, 0.2, 0.3], half_extents=[0.05, 0.05, 0.05], density=500.0)

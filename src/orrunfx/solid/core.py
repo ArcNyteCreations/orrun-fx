@@ -503,5 +503,4 @@ class SolidCore:
 
     def close(self) -> None:
         self._drop_recordings()
-        Kernels.drop(self.rp)
         self.rp.close()
