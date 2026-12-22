@@ -8,6 +8,7 @@ target=obelisk or moonhome.
 
 from __future__ import annotations
 
+import gc
 import json
 import os
 import sys
@@ -235,6 +236,16 @@ def scripted() -> dict:
     start_s = round(time.perf_counter() - t0, 1)
     run('paint_smart_material("housing", "chipped_paint")')
     sampler = Sampler() if PROFILE else None
+    pauses: list = []  # Python's own collections over 50 ms: [after how many scripts, generation, seconds]
+    began = [0.0]
+
+    def collected(phase, info):
+        if phase == "start":
+            began[0] = time.perf_counter()
+        elif time.perf_counter() - began[0] > 0.05:
+            pauses.append([len(seconds), info["generation"], round(time.perf_counter() - began[0], 3)])
+
+    gc.callbacks.append(collected)
     rounds = {}  # per detail: 10 strokes from the script's start to the Rendered picture that shows them
     for detail in (8, 32):
         run(f'paint_detail("housing", {detail})')
@@ -273,7 +284,7 @@ paint_add_filter("housing", "hue", {"hue": 150.0, "saturation": 1.1})''')
         run('''paint_library_add("housing", "polyhaven", "rusty_metal_02", resolution="2k", scale=0.35)''')
         B.shot(w, "14-housing-library-rust.png")
     return {"view": vp.shading, "start_s": start_s, "seconds": seconds, "rebuilt": len(rebuilt), "retiled": len(retiled),
-            "rounds": rounds, "stops": stops,
+            "rounds": rounds, "stops": stops, "gc_pauses": pauses,
             "parts": parts[-3:], "drawn": drawn, "strokes": sum(len(r.get("strokes") or []) if isinstance(
         r.get("strokes"), list) else int(r.get("strokes") or 0) for r in layers)}
 

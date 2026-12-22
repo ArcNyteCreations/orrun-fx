@@ -156,10 +156,15 @@ class BrickSamples:
                 r.append(np.sqrt(((q - m[:, None]) ** 2).sum(2).max(1)) if len(q) else np.zeros(0))
             self._balls = (np.concatenate(c), np.concatenate(r))
         c, r = self._balls
-        hit = np.zeros(len(c), bool)
-        for d in np.asarray(dabs, np.float64).reshape(-1, 4):
+        dabs = np.asarray(dabs, np.float64).reshape(-1, 4)
+        if not len(dabs) or not len(c):
+            return np.zeros(0, np.int64)
+        far = dabs[:, 3:] + r.max() + 1e-6  # only the tiles in the stroke's box are looked at one dab at a time
+        near = np.nonzero(((c >= (dabs[:, :3] - far).min(0)) & (c <= (dabs[:, :3] + far).max(0))).all(1))[0]
+        c, r, hit = c[near], r[near], np.zeros(len(near), bool)
+        for d in dabs:
             hit |= ((c - d[:3]) ** 2).sum(1) <= (r + d[3] + 1e-6) ** 2
-        return np.nonzero(hit)[0]
+        return near[hit]
 
     def tiles_within(self, tiles: np.ndarray, far: float) -> np.ndarray:
         """``tiles`` and every tile that comes within ``far`` metres of one of them."""
