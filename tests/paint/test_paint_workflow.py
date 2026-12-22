@@ -541,3 +541,31 @@ def test_a_stroke_does_not_rebuild_the_shape_for_the_view(vk, monkeypatch):
     e.set_node_param("b", "size", [0.1, 0.1, 0.2])
     taller = view_bricks(e.field(shown), 48, False)
     assert bakes and np.ptp(np.asarray(taller.bounds()), axis=0)[2] > 0.18
+
+
+def test_rendered_sees_every_stroke(vk):
+    """A stroke keeps the shape's bricks (above), so the Rendered view's key must change with the paint: else the view
+    keeps drawing the old paint whenever the full bake is already made. The same paint keeps the same key."""
+    from types import SimpleNamespace
+
+    from orrunfx.app.field_store import live_field
+    from orrunfx.app.vk import rendered as R
+    from orrunfx.core.commands import Engine
+
+    e = Engine()
+    e.create_node("field_box", name="b", params={"size": [0.1, 0.1, 0.1]})
+    e.set_node_flag("b", "display")
+    look = object()
+
+    def key():
+        node = e.scene.graph["display"]
+        live = live_field(node, e.field(node), fine=False)
+        view = SimpleNamespace(snapshot=None, traced_field=lambda: live, render_look=lambda: look)
+        return R.RenderedView.scene_spec(SimpleNamespace(), view, 64, 64)[0]
+
+    plain = key()
+    e.paint_stroke("b", [[-0.02, 0, 0.05], [0.02, 0, 0.05]], 0.01, color=[1, 0, 0])
+    one = key()
+    assert not R._same_key(plain, one) and R._same_key(one, key())
+    e.paint_stroke("b", [[0, -0.02, 0.05], [0, 0.02, 0.05]], 0.01, color=[0, 1, 0])
+    assert not R._same_key(one, key())
