@@ -378,7 +378,7 @@ def paint_field(field, layers: list, resolution: int = 256, detail: int = 0, sta
     images = _stamps(stack) if stack is not None else None
     stores = None
     replay = Replay(s, stack, images) if stack is not None else None
-    if replay is not None:
+    if replay is not None and stack is not None:
         was = next((d for d in _DONE if d[0] is s and d[2] == images), None)
         dirty = changed_strokes(was[1], stack) if was is not None else None
         if was is not None and dirty is not None:
@@ -429,7 +429,7 @@ def _evaluate(field, s, layers: list, cell: float, mapper, replay=None) -> dict:
 
     def strokes(ly, below):
         move = mapper(ly.meta.get("frames", ""))
-        if id(ly.meta) not in at:
+        if replay is None or id(ly.meta) not in at:
             return rasterise(s, ly.meta.get("strokes", []), move, below)
         begin, rest = replay.start(at[id(ly.meta)])
         painted, alpha = rasterise(s, rest, move, below, begin)

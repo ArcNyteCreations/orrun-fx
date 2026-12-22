@@ -26,7 +26,7 @@ FRESH = 7 * 86400.0  # seconds a site's list is good for
 MAX_BYTES = 2_000_000_000  # a material bigger than this is refused
 _POLY = "https://api.polyhaven.com"
 _AMBIENT = "https://ambientcg.com/api/v2/full_json"
-_HOSTS = ("polyhaven.com", "polyhaven.org", "ambientcg.com")  # and what is under them
+_HOSTS = ("polyhaven.com", "polyhaven.org", "ambientcg.com", "struffelproductions.com")  # and under them (the last: ambientCG's files)
 _MAPS = {"Diffuse": "color", "Rough": "roughness", "Metal": "metalness", "nor_gl": "normalgl", "Displacement": "displacement",
          "diffuse": "color", "rough": "roughness", "metal": "metalness"}
 PICTURES = (".png", ".jpg", ".jpeg")

@@ -17,6 +17,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from typing import Any
+
 import numpy as np
 
 from .pickup import WALL, Near, Spread
@@ -64,7 +66,7 @@ def check(spec, mask: bool = False) -> dict:
     extra = set(spec) - {"op", "channels", *d}
     if extra:
         raise ValueError(f"{spec['op']} has no setting {', '.join(sorted(extra))} (it has {', '.join(d)})")
-    out = {"op": spec["op"], **d, **{k: v for k, v in spec.items() if k in d}}
+    out: dict[str, Any] = {"op": spec["op"], **d, **{k: v for k, v in spec.items() if k in d}}
     for k in d:
         if isinstance(out[k], bool) or not isinstance(out[k], (int, float)) or not np.isfinite(out[k]):
             raise ValueError(f"filter setting {k} must be a number")
@@ -95,7 +97,7 @@ class _Clumps:
     K = 14
 
     def __init__(self, P: np.ndarray, N: np.ndarray, sigma: float, size: float):
-        from scipy.spatial import cKDTree
+        from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
 
         face = 2 * np.abs(N).argmax(1)
         face += N[np.arange(len(N)), face // 2] < 0

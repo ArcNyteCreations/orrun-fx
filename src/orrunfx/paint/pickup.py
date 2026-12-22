@@ -30,7 +30,7 @@ class Near:
     K = 6
 
     def __init__(self, positions: np.ndarray, normals: np.ndarray, spacing: float):
-        from scipy.spatial import cKDTree
+        from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
 
         self.p, self.n, self.h = positions, normals, max(float(spacing), 1e-12)
         self.tree = cKDTree(positions, balanced_tree=False, compact_nodes=False)  # built for one stroke: quick to build
@@ -53,7 +53,7 @@ class Spread:
 
     def __init__(self, positions: np.ndarray, normals: np.ndarray, spacing: float, count: np.ndarray | None = None):
         """``count``: how much each one stands for (clumps of samples); None: the same."""
-        from scipy.spatial import cKDTree
+        from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
 
         k = min(self.K, len(positions))
         h = max(float(spacing), 1e-12)

@@ -361,10 +361,10 @@ class _Writer:
         have = self.was.into.get((nid, name))
         if have == ((src, out) if src else None):
             return
-        if src is None:
-            self.g.disconnect(have[0], have[1], nid, name)
-        else:
+        if src is not None:
             self.g.connect(src, out, nid, name)
+        elif have is not None:
+            self.g.disconnect(have[0], have[1], nid, name)
 
     # -- the parts of a stack
     def layers(self, items: list) -> str | None:
@@ -466,7 +466,7 @@ class _Writer:
             if kind == "mask_texture":
                 src = (m.get("params") or {}).get("source")
                 blank = src == {"value": 1.0}
-                self.wire(nid, "texture", None if blank else self.texture(src), "texture")
+                self.wire(nid, "texture", None if blank or src is None else self.texture(src), "texture")
             self.wire(nid, "mask", prev, "mask")
             prev = nid
         return prev

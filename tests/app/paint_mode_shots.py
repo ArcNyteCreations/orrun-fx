@@ -18,6 +18,7 @@ from concurrent.futures import Future
 from pathlib import Path
 
 PROFILE = "--profile" in sys.argv or bool(os.environ.get("ORRUNFX_PAINT_PROFILE"))  # where a stroke's time goes
+MORE = not PROFILE  # also the later tools' pictures
 UI = "--ui" in sys.argv  # also the parts that send mouse and key events (not while someone uses the PC)
 OUT = Path(next((a for a in sys.argv[1:] if not a.startswith("-")), "paint-mode-out")).resolve()
 os.environ.update(ORRUNFX_PAINT_GPU="1", ORRUNFX_PAINT_SHOTS=str(OUT))
@@ -235,10 +236,28 @@ def scripted() -> dict:
         sampler.on = False
         sampler.report(10)
     B.shot(w, "10-housing-by-script.png")
+    drawn = len(rebuilt) + len(retiled) == len(seconds)
     layers = w.engine.paint_layers(w.engine.scene.graph["display"])["layers"]
+    if MORE:  # the later tools (docs/plans/painter-2.md), one script a picture
+        y = -0.074
+        run(f'''paint_stroke("housing", [[-0.07, {y}, 0.072], [0.07, {y}, 0.072]], 0.007, brush="smudge", strength=0.8)
+paint_stroke("housing", [[-0.07, {y}, 0.102], [0.07, {y}, 0.102]], 0.007, brush="soften", strength=0.9)''')
+        B.shot(w, "11-housing-smudge-soften.png")
+        run('''paint_fill_region("housing", point=[0.05, 0.0, 0.196], by="flat", color=[0.80, 0.55, 0.22],
+                  channels={"metal": 1.0, "roughness": 0.25})
+paint_path("housing", [[-0.095, -0.08, 0.035], [0.095, -0.08, 0.035], [0.095, -0.08, 0.142], [-0.095, -0.08, 0.142]],
+           0.0025, color=[0.75, 0.76, 0.78], channels={"metal": 1.0, "roughness": 0.3, "height": 0.8}, closed=True,
+           smooth=False, spacing=4.0, hardness=0.9, name="Rivets")''')
+        B.shot(w, "12-housing-fill-rivets.png")
+        run('''g = paint_smart_material("housing", "dirt_cavities")
+paint_add_filter("housing", "hue", {"hue": 150.0, "saturation": 1.1})''')
+        B.shot(w, "13-housing-dirt-hue-filter.png")
+        run('''paint_library_add("housing", "polyhaven", "rusty_metal_02", resolution="2k", scale=0.35)''')
+        B.shot(w, "14-housing-library-rust.png")
     return {"view": vp.shading, "start_s": start_s, "seconds": seconds, "rebuilt": len(rebuilt), "retiled": len(retiled),
-            "stroke_s": round(float(np.median([sum(x) for x in seconds[1:]])), 3), "worst_s": round(max(sum(x) for x in seconds[1:]), 3),
-            "parts": parts[-3:], "strokes": sum(len(r.get("strokes") or []) if isinstance(
+            "stroke_s": round(float(np.median([sum(x) for x in seconds[1:11]])), 3),
+            "worst_s": round(max(sum(x) for x in seconds[1:11]), 3),
+            "parts": parts[-3:], "drawn": drawn, "strokes": sum(len(r.get("strokes") or []) if isinstance(
         r.get("strokes"), list) else int(r.get("strokes") or 0) for r in layers)}
 
 
@@ -258,7 +277,7 @@ def part(name: str) -> int:
         elif name == "script":
             rep = scripted()
             print("PAINT_SCRIPT " + json.dumps(rep), flush=True)
-            drew = rep["view"] != "rendered" or rep["rebuilt"] + rep["retiled"] == len(rep["seconds"])  # every script's paint was drawn
+            drew = rep["view"] != "rendered" or rep["drawn"]  # every script's paint was drawn
             code = 0 if rep["strokes"] == 10 and drew else 1
         else:
             rep = showcase()

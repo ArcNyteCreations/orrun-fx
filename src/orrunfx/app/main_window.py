@@ -7382,6 +7382,25 @@ class MainWindow(QMainWindow):
         self.stage.place()
         QTimer.singleShot(0, self, self._frame_graph)
 
+    def show_node(self, node: str) -> None:
+        """Open the Graph on ``node``: its network, with the node picked and in the middle."""
+        from ..core import nets as NETS
+
+        graph = self.engine.scene.graph
+        if node not in graph["nodes"]:
+            return
+        if self.stage is not None:
+            self.toggle_drawer("Graph", True)
+        else:
+            self.node_dock.show()
+        v = self.node_view
+        level = NETS.level_of(graph, node)
+        if v.current_net != level:
+            v.enter(level)
+        v.select_node(node)
+        v.user_view = True  # keep this spot when the graph refreshes
+        QTimer.singleShot(0, v, v.frame_selected)
+
     def _frame_graph(self) -> None:
         self.node_view.user_view = False
         self.node_view.frame_all()

@@ -235,3 +235,12 @@ def test_kept_strokes_give_what_a_replay_from_the_start_gives():
             e.undo()
             PN._DONE[:], PN._SAMPLES[:] = keep
             assert all(np.array_equal(got[c], whole[c]) for c in whole), k
+
+
+def test_every_paint_command_is_a_command():
+    """A method that is not in PAINT_COMMANDS is not an undo step, and neither agents nor the window hear of it."""
+    from orrunfx.paint import commands as C
+
+    made = {k for k in vars(C.PaintCommands) if k.startswith("paint_")}
+    assert made == set(C.PAINT_COMMANDS)
+    assert set(C.PAINT_READS) <= made

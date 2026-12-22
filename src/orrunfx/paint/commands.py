@@ -16,8 +16,10 @@ PAINT_COMMANDS = ("paint_layers", "paint_describe", "paint_shelf", "paint_add_la
                   "paint_remove_mask", "paint_smart_material", "paint_save_smart", "paint_stroke", "paint_erase",
                   "paint_path", "paint_set_path", "paint_fill_region", "paint_duplicate_layer",
                   "paint_project_image", "paint_fill_image", "paint_text", "paint_material_folder", "paint_detail",
-                  "paint_to_nodes", "paint_export", "paint_ai_views", "paint_ai_texture")  # fmt: skip
-PAINT_READS = ("paint_layers", "paint_describe", "paint_shelf", "paint_export", "paint_ai_views")
+                  "paint_to_nodes", "paint_add_filter", "paint_show", "paint_library_search",
+                  "paint_library_add", "paint_export", "paint_ai_views", "paint_ai_texture")  # fmt: skip
+PAINT_READS = ("paint_layers", "paint_describe", "paint_shelf", "paint_export", "paint_ai_views",
+               "paint_library_search")  # fmt: skip
 MAX_DABS = 4096
 CHANNEL_ARGS = ("roughness", "metal", "specular", "anisotropy", "height", "opacity", "coat")
 

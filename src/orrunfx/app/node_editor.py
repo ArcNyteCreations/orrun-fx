@@ -2674,7 +2674,7 @@ class NodeView(QGraphicsView):
         groups, hits = [], []
         for category, cat in (("source", "Objects"), ("modify", "Modify"), ("geometry", "Geometry"),
                                 ("attribute", "Attributes and groups"), ("hair", "Hair and fur"),
-                                ("field", "Fields (hard surface)"), ("terrain", "Terrain"),
+                                ("field", "Fields (hard surface)"), ("paint", "Paint"), ("terrain", "Terrain"),
                                 ("asset", "Subnets and assets"),
                                 ("simulation", "Loops and simulation"), ("particles", "Particles and forces"),
                                 ("gas", "Gas"), ("solver", "Solvers"), ("output", "Output")):

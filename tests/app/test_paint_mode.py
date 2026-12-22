@@ -3,7 +3,8 @@
 row's Paint button enters it with the Paint box showing; the box's Add menu lays a smart material; two drags
 with the mirror on paint red into one paint layer (red on both sides); the eraser takes the first stroke away
 where it crosses it; the box puts the layer in a folder with a Dirt generator; Tab leaves; undo walks back to
-the start. Runs tests/app/paint_bench.py in its own process."""
+the start. Runs tests/app/paint_bench.py in its own process, and
+tests/app/paint_tools_bench.py for the later tools (docs/plans/painter-2.md)."""
 
 import json
 import os
@@ -19,16 +20,25 @@ pytest.importorskip("slangpy")
 HERE = Path(__file__).resolve().parent
 
 
-@pytest.fixture(scope="module")
-def run():
+def bench(script: str) -> dict:
     env = {**os.environ, "QT_QPA_PLATFORM": "offscreen", "ORRUNFX_VIEWPORT": "software"}
-    p = subprocess.run([sys.executable, str(HERE / "paint_bench.py")], env=env, capture_output=True, text=True,
+    p = subprocess.run([sys.executable, str(HERE / script)], env=env, capture_output=True, text=True,
                        timeout=500)  # fmt: skip
     line = next((ln for ln in p.stdout.splitlines() if ln.startswith("PAINT ")), None)
     if line is None and "Vulkan" in p.stderr and "device" in p.stderr.lower():
         pytest.skip("no Vulkan device for the paint kernels")
     assert line, p.stdout[-2000:] + p.stderr[-4000:]
     return json.loads(line[len("PAINT "):])
+
+
+@pytest.fixture(scope="module")
+def run():
+    return bench("paint_bench.py")
+
+
+@pytest.fixture(scope="module")
+def tools():
+    return bench("paint_tools_bench.py")
 
 
 def test_paint_mode_enters_with_its_box(run):
@@ -63,6 +73,55 @@ def test_the_mouse_never_starts_a_paint_cook(run):
     """The brush cursor and the picking read the shape under the paint: cooking the paint on the window's thread
     froze the app (for good, on a machine where it can't cook)."""
     assert run["cooks_on_the_mouse"] == []
+
+
+RED = [0.85, 0.05, 0.04]
+
+
+def test_fill_paints_the_face_under_the_click(tools):
+    front, top = tools["front_top"]
+    assert tools["fill_btn"] and front == pytest.approx([0.1, 0.2, 0.8], abs=0.03)
+    assert top == pytest.approx([0.5, 0.5, 0.5], abs=0.03), "the face round the edge keeps its colour"
+
+
+def test_shift_click_steady_and_copies(tools):
+    assert all(c == pytest.approx(RED, abs=0.03) for c in tools["line"])
+    assert tools["steady_px"] == pytest.approx(40.0, abs=2.0), "the brush trails the cursor"
+    assert tools["radial"] == {"count": 4, "axis": "z"}
+    assert tools["round_back"][0] == pytest.approx(RED, abs=0.03), "the copy on the other side"
+
+
+def test_smudge_and_clone(tools):
+    assert tools["smudge"] == {"brush": "smudge", "strength": 0.7}
+    r, _g, b = tools["smudged"][0]
+    assert 0.2 < r < 0.8 and b > 0.15, "red dragged down into the blue"
+    assert not tools["clone_first_click_paints"]
+    assert tools["cloned"][0] == pytest.approx(RED, abs=0.05)
+
+
+def test_a_path_is_clicked_ended_and_its_point_moved(tools):
+    assert tools["path_points"] == 3 and tools["path_row"] == ["paint", 3]
+    assert tools["path_moved"] == pytest.approx([0.0, -0.15, -0.04], abs=0.011)
+
+
+def test_layer_menu_filters_and_the_node_behind_a_layer(tools):
+    assert tools["duplicated"] == 1
+    assert tools["mask_shown"] == ["mask", True] and tools["all_shown"] == ["picture", False]
+    assert tools["kinds"] == ["fill", "filter", "paint"]
+    assert not tools["data_layers"], "new paint is nodes"
+    node, picked, graph_open = tools["node"]
+    assert node and picked == [node] and graph_open
+    assert tools["node_menu"], "the paint nodes are in the node editor's Add menu"
+
+
+def test_free_materials_window(tools):
+    name, says = tools["library"]
+    assert name == "Oak" and says == "1 material. ambientCG could not be reached."
+    assert tools["library_add"] == {"source": "polyhaven", "material": "oak", "resolution": "2k"}
+
+
+def test_the_new_tools_never_cook_on_the_mouse(tools):
+    assert tools["cooks_on_the_mouse"] == []
 
 
 def test_layer_swatches_look_like_the_paint():

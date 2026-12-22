@@ -403,7 +403,7 @@ class Compiled:
         elif any(k in spec for k in CPU_SOURCES):
             if self.fills is None and "tex" not in spec:
                 raise StackError("image fills need the field's samples (a Field Paint node)")
-            v, a = self._texture(ch, spec) if "tex" in spec else self.fills(ch, spec)
+            v, a = self._texture(ch, spec) if "tex" in spec else self.fills(ch, spec)  # ty: ignore[not-callable]
             v = np.asarray(v, np.float64).reshape(len(self.s), -1)
             if v.shape[1] == 3 and WIDTH.get(ch, 1) == 1:
                 v = v[:, :1]

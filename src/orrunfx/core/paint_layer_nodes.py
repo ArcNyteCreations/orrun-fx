@@ -240,10 +240,10 @@ _LEVELS = {"lo": ParamSpec("Low", "", -100.0, 100.0, 0.0, 1.0, 0.01, 3, help="At
            "contrast": ParamSpec("Contrast", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2)}
 _MASKD = {"op": "multiply", "invert": False, "strength": 1.0, "enabled": True}
 _LEVELSD = {"lo": 0.0, "hi": 1.0, "contrast": 0.0}
-_01 = dict(min=0.0, max=1.0, soft_min=0.0, soft_max=1.0, step=0.01, decimals=2)
-_DIR = dict(min=-1.0, max=1.0, step=0.01, vector=True)
-_M = dict(unit="m", min=-10_000.0, max=10_000.0, soft_min=-1.0, soft_max=1.0, step=0.001, decimals=4)
-_SIZE = dict(unit="m", min=1e-6, max=10_000.0, soft_min=0.0005, soft_max=0.5, step=0.001, decimals=4)
+_01: dict[str, Any] = dict(min=0.0, max=1.0, soft_min=0.0, soft_max=1.0, step=0.01, decimals=2)
+_DIR: dict[str, Any] = dict(min=-1.0, max=1.0, step=0.01, vector=True)
+_M: dict[str, Any] = dict(unit="m", min=-10_000.0, max=10_000.0, soft_min=-1.0, soft_max=1.0, step=0.001, decimals=4)
+_SIZE: dict[str, Any] = dict(unit="m", min=1e-6, max=10_000.0, soft_min=0.0005, soft_max=0.5, step=0.001, decimals=4)
 _SEED = ParamSpec("Seed", "", 0, 2**31 - 1, 0, 100, 1, 0, integer=True)
 _OCT = ParamSpec("Octaves", "", 1, 12, 1, 8, 1, 0, integer=True, help="How many finer copies are added")
 

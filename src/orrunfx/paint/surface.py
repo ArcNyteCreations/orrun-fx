@@ -168,7 +168,7 @@ class BrickSamples:
         self.tiles_near(np.zeros((0, 4)))  # makes the balls
         assert self._balls is not None
         c, r = self._balls
-        from scipy.spatial import cKDTree
+        from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
 
         hit = np.zeros(len(c), bool)
         hit[tiles] = True
@@ -185,7 +185,7 @@ class BrickSamples:
             return np.zeros(0)
         from scipy.sparse import coo_matrix
         from scipy.sparse.csgraph import connected_components
-        from scipy.spatial import cKDTree
+        from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
 
         if self._links is None:
             tree = cKDTree(self.positions)

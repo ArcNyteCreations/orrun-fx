@@ -2768,6 +2768,43 @@ def paint_to_nodes(node: str) -> dict:
     [group: other; changes the scene (undoable)]
     """
 
+def paint_add_filter(node: str, op: str = 'blur', settings: dict | None = None, channels: list | None = None, opacity: float = 1.0, index: int = -1, mask_of=None) -> dict:
+    """
+    Add a filter: it changes all the paint under it, and stays a layer you can edit, mask, fade or hide. ``op``
+    and its ``settings``: blur (size, metres), sharpen (size, amount), warp (amount, metres; scale, octaves, seed), levels
+    (in_low, in_high, gamma, out_low, out_high) or hue (hue in degrees, saturation, brightness). ``channels``: what it
+    works on (default albedo, roughness, metal). ``mask_of``: a layer's index: the filter goes on that layer's mask
+    instead, after the masks it has (not hue). One undo step.
+
+    [group: other; changes the scene (undoable)]
+    """
+
+def paint_show(node: str, show: str = 'picture', layer=None) -> dict:
+    """
+    Look at one layer of ``node``'s paint: ``layer`` shows layer (or folder) ``layer`` alone, ``mask`` where it
+    shows, white on black, ``picture`` everything again. It is for looking: paint_export takes the whole picture.
+
+    [group: other; changes the scene (undoable)]
+    """
+
+def paint_library_search(words: str = '', source: str = '', limit: int = 40) -> dict:
+    """
+    Find free (CC0) materials to paint with, on Poly Haven and ambientCG: those whose name or tags hold every
+    word ("rusty metal"), or the most used ones. ``source``: polyhaven, ambientcg or both. Reads the sites' lists
+    (kept a week, so it works offline after); downloads no material. Changes nothing in the scene.
+
+    [group: other; reads only]
+    """
+
+def paint_library_add(node: str, source: str, material: str, resolution: str = '2k', scale: float = 0.0, height_mm: float = 0.0, index: int = -1, folder: str | int | None = None) -> dict:
+    """
+    Paint ``node`` with a material from the free library (paint_library_search gives ``source`` and its id): a Fill
+    Layer node with an Image node for each map, laid on with no UVs. Downloads the maps the first time (1k, 2k, 4k or
+    8k) and keeps them. ``scale``: metres a tile (0: its real size); ``height_mm``: relief of its height map (0: none).
+
+    [group: other; changes the scene (undoable)]
+    """
+
 
 # --- compose ---------------------------------------------------------------------------------------------
 
