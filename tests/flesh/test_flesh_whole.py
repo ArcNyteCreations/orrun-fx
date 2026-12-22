@@ -9,6 +9,7 @@ import pytest
 
 from orrunfx.core import checkpoint
 from orrunfx.core.commands import Engine
+from orrunfx.scene.scene import AnimatedBox, Keyframe
 
 BODIES = Path(__file__).resolve().parents[1] / "data" / "bodies" / "makehuman.npz"
 
@@ -36,6 +37,9 @@ def test_the_elbow_bends(engine):
 
 
 def test_a_shot_carries_on_from_a_checkpoint(engine):
+    """With a box that moves past the arm: the flesh is told where it is."""
+    engine.scene.animated_boxes = [AnimatedBox("block", (0.1, 0.1, 0.1), [Keyframe(0.0, (2.0, 0.0, 1.0)), Keyframe(1.0, (2.0, 0.0, 3.4))])]
+
     def sim():
         engine.build()
         return engine.sim
@@ -48,6 +52,7 @@ def test_a_shot_carries_on_from_a_checkpoint(engine):
     b = sim()
     checkpoint.resume(b, arrays, scalars)
     b.step(2)
+    np.testing.assert_allclose(b.solvers["character"].runs[0].flesh.boxes[0, :3], (2.0, 0.0, 1.0 + 2.4 * 4 / engine.scene.settings.fps), atol=0.11)
     got, _ = checkpoint.snapshot(b)
     assert [k for k in want if k not in got or not np.array_equal(want[k], got[k], equal_nan=want[k].dtype.kind in "fc")] == []
 
