@@ -1,5 +1,5 @@
 {
- "api": "1.4",
+ "api": "1.5",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -1219,6 +1219,7 @@
    "at": "optional",
    "co": "optional",
    "end": "optional",
+   "factor": "optional",
    "handle": "optional",
    "indices": "optional",
    "kind": "optional",
@@ -1231,7 +1232,8 @@
    "samples": "optional",
    "target": "optional",
    "tilt": "optional",
-   "tolerance": "optional"
+   "tolerance": "optional",
+   "weight": "optional"
   },
   "curve_new": {
    "name": "optional",
@@ -1406,6 +1408,17 @@
    "origin": "required",
    "radius": "required"
   },
+  "field_bevel_all": {
+   "kind": "optional",
+   "node": "required",
+   "width": "required"
+  },
+  "field_bevel_at": {
+   "direction": "required",
+   "frame": "optional",
+   "node": "required",
+   "origin": "required"
+  },
   "field_bevel_edge": {
    "direction": "required",
    "frame": "optional",
@@ -1413,6 +1426,14 @@
    "node": "required",
    "origin": "required",
    "radius": "required"
+  },
+  "field_bevel_edit": {
+   "direction": "required",
+   "frame": "optional",
+   "node": "required",
+   "origin": "required",
+   "style": "optional",
+   "width": "optional"
   },
   "field_cage_import": {
    "levels": "optional",
@@ -1436,6 +1457,23 @@
    "points": "required",
    "tool": "optional",
    "width": "optional"
+  },
+  "field_cut_edit": {
+   "cutter": "required",
+   "depth": "optional",
+   "mode": "optional",
+   "move": "optional",
+   "style": "optional"
+  },
+  "field_cut_live": {
+   "depth": "required",
+   "inset_width": "optional",
+   "mode": "required",
+   "node": "required",
+   "params": "required"
+  },
+  "field_cut_open": {
+   "cutter": "optional"
   },
   "field_damage_from_sim": {
    "node": "required",
@@ -1470,7 +1508,9 @@
    "origin": "required",
    "points": "required",
    "shape": "required",
-   "sides": "optional"
+   "sides": "optional",
+   "style": "optional",
+   "through": "optional"
   },
   "field_edit_collapse": {
    "node": "required"
@@ -1819,6 +1859,14 @@
    "radius": "optional",
    "strength": "optional"
   },
+  "import_body": {
+   "height_m": "optional",
+   "name": "optional",
+   "path": "required",
+   "position": "optional",
+   "tier": "optional",
+   "up": "optional"
+  },
   "import_character": {
    "friction": "optional",
    "name": "optional",
@@ -1916,12 +1964,38 @@
   "node_help": {
    "type": "required"
   },
+  "nurbs_edit": {
+   "along": "optional",
+   "by": "optional",
+   "co": "optional",
+   "factor": "optional",
+   "indices": "optional",
+   "node": "required",
+   "op": "required",
+   "weight": "optional"
+  },
+  "nurbs_new": {
+   "name": "optional",
+   "shape": "optional"
+  },
+  "nurbs_points": {
+   "node": "required"
+  },
   "object_modes": {
    "material": "optional",
    "max_modes": "optional",
    "name": "required"
   },
+  "paint_add_folder": {
+   "index": "optional",
+   "layers": "optional",
+   "masks": "optional",
+   "name": "optional",
+   "node": "required",
+   "opacity": "optional"
+  },
   "paint_add_layer": {
+   "folder": "optional",
    "index": "optional",
    "layer": "required",
    "node": "required"
@@ -1931,8 +2005,71 @@
    "mask": "required",
    "node": "required"
   },
+  "paint_ai_texture": {
+   "backend": "optional",
+   "cameras": "optional",
+   "images": "optional",
+   "node": "required",
+   "prompt": "optional",
+   "seed": "optional",
+   "size": "optional",
+   "views": "optional"
+  },
+  "paint_ai_views": {
+   "folder": "required",
+   "node": "required",
+   "size": "optional",
+   "views": "optional"
+  },
+  "paint_describe": {
+   "node": "required"
+  },
+  "paint_detail": {
+   "detail": "required",
+   "node": "required"
+  },
+  "paint_erase": {
+   "channels": "optional",
+   "flow": "optional",
+   "hardness": "optional",
+   "layer": "required",
+   "mirror": "optional",
+   "node": "required",
+   "points": "required",
+   "radius": "required",
+   "tip": "optional"
+  },
+  "paint_export": {
+   "exr": "optional",
+   "faces": "optional",
+   "node": "required",
+   "path": "required",
+   "preset": "optional",
+   "size": "optional",
+   "udim": "optional"
+  },
+  "paint_fill_image": {
+   "channels": "optional",
+   "image": "required",
+   "mapping": "optional",
+   "name": "optional",
+   "node": "required",
+   "opacity": "optional",
+   "settings": "optional"
+  },
   "paint_layers": {
    "node": "required"
+  },
+  "paint_material_folder": {
+   "folder": "required",
+   "height_mm": "optional",
+   "node": "required",
+   "scale": "optional"
+  },
+  "paint_move_layer": {
+   "index": "required",
+   "node": "required",
+   "to": "required"
   },
   "paint_project_image": {
    "camera": "required",
@@ -1945,28 +2082,69 @@
    "index": "required",
    "node": "required"
   },
+  "paint_remove_mask": {
+   "layer": "required",
+   "mask": "required",
+   "node": "required"
+  },
+  "paint_save_smart": {
+   "description": "optional",
+   "layers": "optional",
+   "mask_of": "optional",
+   "name": "required",
+   "node": "required"
+  },
   "paint_set_layer": {
    "changes": "required",
    "index": "required",
    "node": "required"
   },
+  "paint_set_mask": {
+   "changes": "required",
+   "layer": "required",
+   "mask": "required",
+   "node": "required"
+  },
+  "paint_shelf": {},
   "paint_smart_material": {
+   "folder": "optional",
    "grooves": "optional",
    "name": "required",
    "node": "required",
    "opacity": "optional"
   },
   "paint_stroke": {
+   "channels": "optional",
    "color": "optional",
+   "emission": "optional",
+   "erase": "optional",
    "flow": "optional",
    "hardness": "optional",
    "layer": "optional",
    "metal": "optional",
+   "mirror": "optional",
    "node": "required",
+   "origin": "optional",
    "points": "required",
+   "pressure": "optional",
+   "pressure_to": "optional",
    "radius": "required",
    "roughness": "optional",
-   "spacing": "optional"
+   "seed": "optional",
+   "spacing": "optional",
+   "tip": "optional"
+  },
+  "paint_text": {
+   "channel": "optional",
+   "color": "optional",
+   "font": "optional",
+   "node": "required",
+   "origin": "required",
+   "size_px": "optional",
+   "text": "required",
+   "u": "required",
+   "v": "required",
+   "value": "optional"
   },
   "panel_modes": {
    "edges": "optional",
@@ -2106,6 +2284,7 @@
   "retopo_edit": {
    "axis": "optional",
    "co": "optional",
+   "count": "optional",
    "distance": "optional",
    "edge": "optional",
    "faces": "optional",
@@ -2344,6 +2523,10 @@
    "node": "required",
    "thickness": "optional"
   },
+  "sculpt_health": {
+   "node": "required",
+   "samples": "optional"
+  },
   "sculpt_layer_add": {
    "name": "optional",
    "node": "required",
@@ -2366,11 +2549,15 @@
    "node": "required",
    "op": "required"
   },
+  "sculpt_remeasure": {
+   "layer": "required"
+  },
   "sculpt_stroke": {
    "driver": "optional",
    "layer": "optional",
    "new_layer": "optional",
    "node": "required",
+   "project_onto": "optional",
    "stroke": "required",
    "tissue": "optional"
   },

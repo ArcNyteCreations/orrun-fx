@@ -94,6 +94,18 @@ def test_the_packed_textures_read_like_the_brick_store():
         np.testing.assert_allclose(got[near], q[near], atol=0.02 * live.store.cell)
 
 
+def test_the_view_steps_by_the_slope_of_its_bricks_not_the_fields_worst_case():
+    """A filter's correction claims a slope of about 20; its bricks hold a few cells of up to 6."""
+    e = Engine()
+    e.create_node("field_sphere", name="ball", params={"radius": 0.1})
+    st = GF.live_field("ball", e.field("ball"), fine=False).store
+    st.lipschitz = 21.0
+    assert GF.pack(st)["lip"] < 1.2
+    a = np.full((1, 9, 9, 9), 128, np.uint8)
+    a[0, 4, 4, 4] = 255  # one cell apart, 127 of 255 steps over 2 x 8 cells, on all three axes
+    assert GF.steepest(a, 8.0) == pytest.approx(127 / 255 * 16 * 3**0.5)
+
+
 def test_the_brick_view_is_within_a_cell_of_the_exact_field():
     f = engine().field("cut")
     live = GF.live_field("cut", f)
