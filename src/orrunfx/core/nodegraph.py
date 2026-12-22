@@ -35,6 +35,7 @@ from dataclasses import dataclass, field, fields, replace
 from typing import Any
 
 from ..anim import keys as _K
+from ..coupling.sim_scene import PAIRS
 from ..scene.scene import (Breakable, FluidBlock, GasDomain, GasSource, HairObject, LiquidBody, MpmBody, MpmDomain, RigidBox, Scene,
                            Tank, Weather)
 from . import animation as A
@@ -51,9 +52,13 @@ ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity", *_
                 "field_melt": ("liquid_until",), "breakable": ("inside",), "sculpt_layer": ("gens",),
                 "gas_source": ("heat_release", "inflow_turbulence"),
                 # no box (Dec 21): every domain is open, old ones too (owner: nothing made needs the box kept)
+                "liquid_body": ("viscosity", "tension", "contact_angle", "foam", "foam_life", "ocean_wind",
+                                "ocean_fetch", "ocean_direction", "ocean_depth", "ocean_extent"),
                 "gas_domain": ("pad", "max_tiles"), "mpm_domain": ("kill_below", "max_blocks"),
                 "scan_skin_import": ("parts", "normal_map", "recipe"), "field_boolean": ("steps",),
-                "field_quad_remesh": ("seams",), "field_paint": ("detail",)}  # added with a default that keeps old
+                "field_quad_remesh": ("seams",), "field_spline": ("order", "knots", "knot_vector"),
+                "field_retopo": ("radial", "radial_axis"),
+                "field_paint": ("detail",)}  # added with a default that keeps old
 # files behaving as before (docs/SCENE_FORMAT.md); a change of behaviour needs a new node version instead
 SOLVER_KINDS = ("rigid", "fluid", "gas", "hair", "mpm")
 
@@ -812,6 +817,22 @@ node("weather_solver", "Weather Solver", "solver", "filter", inputs=_SOLVER_IN, 
      summary="Simulates the weather wired into it")(_solver("weather"))
 
 
+_SIM_SCENE_DEFAULTS = {**dict.fromkeys(PAIRS, True), "handovers": 0}
+
+
+@node("sim_scene", "Sim Scene", "solver", "output", inputs=[Socket("solvers", "solver", multi=True)],
+      outputs=[Socket("state", "solver")], params=P.SPECS["sim_scene"], defaults=_SIM_SCENE_DEFAULTS,
+      summary="All sims on one clock")
+def _sim_scene(ctx, inputs, p):
+    """The solvers wired into it as one simulation: which of them act on each other, and how often a frame they hand
+    over. Wire it between the solvers and the Output. Without it every pair is on and the rate is automatic."""
+    inner = list(inputs["solvers"])
+    if any(s["solver"] is None for s in inner):
+        raise GraphError(f"{ctx.node_id}: a Sim Scene cannot take another Sim Scene; use one")
+    return {"state": {"solver": None, "node": ctx.node_id, "solvers": inner, "handovers": int(p["handovers"]),
+                      "off": [k for k in PAIRS if not p[k]]}}
+
+
 @node("output", "Output", "output", "output", inputs=[Socket("solvers", "solver", multi=True)],
       summary="Sends the solvers to the simulation")
 def _output(ctx, inputs, p):
@@ -838,6 +859,7 @@ class Cooked:
     liquid_bodies: list[LiquidBody] = field(default_factory=list)
     weathers: list[Weather] = field(default_factory=list)
     coupling: list[dict[str, str]] = field(default_factory=list)
+    sim_scene: dict | None = None  # Scene.sim_scene, from a Sim Scene node
     makers: dict[str, str] = field(default_factory=dict)  # object name -> node that made it
     cooked: list[str] = field(default_factory=list)  # nodes that ran this time
     reused: list[str] = field(default_factory=list)  # nodes answered from the cache
@@ -846,6 +868,7 @@ class Cooked:
 
     def apply(self, scene: Scene) -> None:
         scene.tank = self.tank
+        scene.sim_scene = dict(self.sim_scene) if self.sim_scene else None
         scene.rigid_boxes = list(self.rigid_boxes)
         scene.fluids = list(self.fluids)
         scene.gas_domains = list(self.gas_domains)
@@ -1060,6 +1083,11 @@ class Graph:
             elif self.data.get("display") == node_id:
                 self.data.pop("display")
             return
+        if flag == "bypass" and t.category == "paint":  # one truth: the layer's or mask's own Shown switch
+            if "enabled" not in t.params:
+                raise GraphError(f"a {t.label} cannot be bypassed; disconnect it instead")
+            self.set_param(node_id, "enabled", not on)
+            return
         if flag == "bypass" and on and t.category in ("solver", "output", "zone"):
             raise GraphError(f"a {t.label} cannot be bypassed; disconnect it instead")
         if flag == "template" and on and not any(s.type in SHOWN_TYPES for s in t.outputs):
@@ -1075,7 +1103,10 @@ class Graph:
     def flag(self, node_id: str, flag: str) -> bool:
         if flag == "display":
             return self.data.get("display") == node_id
-        return bool(self._node(node_id).get("flags", {}).get(flag))
+        n = self._node(node_id)
+        if flag == "bypass" and self.type_of(node_id).category == "paint":
+            return n["params"].get("enabled") is False
+        return bool(n.get("flags", {}).get(flag))
 
     def display_node(self) -> str | None:
         d = self.data.get("display")
@@ -1211,6 +1242,9 @@ class Graph:
             for i, v in comps:
                 chan = A.channel_name(param, i)
                 old = now[i] if spec.vector else now
+                if isinstance(v, str):  # a choice or a text: nothing to key
+                    plain = v
+                    continue
                 if math.isclose(float(v), float(old), rel_tol=0, abs_tol=1e-12):
                     continue
                 if chan in n.get("expr", {}):
@@ -1359,6 +1393,9 @@ class Graph:
     def validate(self) -> None:
         """Check a graph that came from a file: unknown types, bad sockets, loops, parameter limits."""
         self.register_assets()
+        notes = self.data.get("library")
+        if notes is not None and not (isinstance(notes, dict) and all(isinstance(v, dict) for v in notes.values())):
+            raise GraphError("graph library is {name: {id, name, version}}")
         for k in list(self.nodes):
             n = self._mut(k)  # missing parameters and keys are filled in place
             if n.get("type") not in NODE_TYPES:
@@ -1546,6 +1583,15 @@ class Graph:
 
     def _assemble(self, solvers: list[dict], res: Cooked) -> None:
         by_kind: dict[str, dict] = {}
+        together = [s for s in solvers if s["solver"] is None]
+        if len(together) > 1:
+            raise GraphError(f"two Sim Scene nodes reach the Output ({together[0]['node']!r} and {together[1]['node']!r}); "
+                             "wire every solver into one")
+        for s in together:
+            direct = {x["node"] for x in solvers}  # a solver wired to both counts once
+            solvers = [x for x in solvers if x is not s] + [x for x in s["solvers"] if x["node"] not in direct]
+            if s["off"] or s["handovers"]:
+                res.sim_scene = {"off": list(s["off"]), "handovers": s["handovers"]}
         for s in solvers:
             if s["solver"] in by_kind:
                 raise GraphError(f"two {s['solver']} solvers reach the Output ({by_kind[s['solver']]['node']!r} and "
@@ -1634,7 +1680,7 @@ class Graph:
         t = type_for(n)
         d = {"id": k, "type": t.name, "version": t.version, "latest_version": NODE_TYPES[t.name].version, "kind": "collider" if t.name == "tank" else
              {"source": "object"}.get(t.category, t.category),
-             "title": k if t.category in ("source", "modify", "geometry", "attribute", "hair", "field", "asset", "terrain") else t.label, "class": t.cls,
+             "title": k if t.category in ("source", "modify", "geometry", "attribute", "hair", "field", "paint", "asset", "terrain") else t.label, "class": t.cls,
              "inputs": [s.name for s in t.inputs], "outputs": [s.name for s in t.outputs],
              "socket_types": {s.name: s.type for s in (*t.inputs, *t.outputs)},
              "multi": [s.name for s in t.inputs if s.multi],
@@ -1643,7 +1689,7 @@ class Graph:
         for extra in ("anim", "expr"):
             if n.get(extra):
                 d[extra] = copy.deepcopy(n[extra])
-        d["flags"] = {"display": self.data.get("display") == k, **{f: bool(n.get("flags", {}).get(f))
+        d["flags"] = {"display": self.data.get("display") == k, **{f: self.flag(k, f)
                                                                  for f in ("bypass", "template")}}
         if n.get("net"):
             d["net"] = n["net"]  # the subnet it lives in (core/nets.py)
@@ -1990,11 +2036,13 @@ from . import particle_nodes  # noqa: E402,F401  (forces and particle operators:
 from . import brick_nodes  # noqa: E402,F401  (registers Field Views and Field Quad Remesh: from brick stores)
 from . import sculpt_nodes  # noqa: E402,F401  (registers Character Body and Sculpt Layer)
 from . import deform_nodes  # noqa: E402,F401  (registers the deform nodes)
+from . import nurbs_nodes  # noqa: E402,F401  (registers Field NURBS Surface)
 from . import curve_nodes  # noqa: E402,F401  (registers Field Spline and Field Curve Deform)
 from . import weld_nodes  # noqa: E402,F401  (registers Field Weld Bead and Field Spot Weld)
 from . import retopo_nodes  # noqa: E402,F401  (registers Field Retopo)
 from . import import_nodes  # noqa: E402,F401  (registers Field Import: textured props as fields)
 from . import paint_nodes  # noqa: E402,F401  (registers Field Paint: layer stacks on surface tiles)
+from . import paint_layer_nodes  # noqa: E402,F401  (registers paint layers, masks and textures as nodes)
 from . import scan_skin_nodes  # noqa: E402,F401  (registers Scan Skin Import + Skin Adjust: scanned skin as editable maps)
 from . import terrain_nodes  # noqa: E402,F401  (registers the terrain generator nodes: docs/TERRAIN.md)
 from . import point_nodes  # noqa: E402,F401  (registers the point code nodes and v2 of the particle nodes: docs/EFFECTS.md)

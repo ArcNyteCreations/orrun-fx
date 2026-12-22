@@ -1418,55 +1418,59 @@ ENTRY void gas_fm_pull(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     }
 }
 
+[shader("compute")][numthreads(64, 1, 1)]
+void gas_fm_strain(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // per active tile (as gas_tile_reduce): p4[tile] = max over its voxels of |S| dx, S the strain rate of p0..2 at the
+    // voxel centre (Frobenius norm): how fast the air there pulls a flow map out of shape. Rotation does not count:
+    // it turns a map without stretching it.
+    Args* A = pc.a; Grid* g = pc.g;
+    uint t = group_flat(gid);
+    if (t >= uint(g.n_active)) return;
+    int slot = g.active[t];
+    int3 tc = int3(g.slot_coord[3 * slot], g.slot_coord[3 * slot + 1], g.slot_coord[3 * slot + 2]);
+    set_home(g, slot, tc);
+    float acc = 0.0;
+    for (int e = 0; e < 8; e++)
+    {
+        int q = int(lt.x) * 8 + e;
+        int3 c = int3(tc.x * 8 + (q >> 6), tc.y * 8 + ((q >> 3) & 7), tc.z * 8 + (q & 7));
+        float3x3 J;
+        for (int a = 0; a < 3; a++)
+        {
+            float* f = A.p[a];
+            int3 up = int3(a == 0 ? 1 : 0, a == 1 ? 1 : 0, a == 2 ? 1 : 0);
+            for (int d = 0; d < 3; d++)
+            {
+                int3 o = int3(d == 0 ? 1 : 0, d == 1 ? 1 : 0, d == 2 ? 1 : 0);
+                if (d == a)
+                    J[a][d] = value_in(g, f, c.x + o.x, c.y + o.y, c.z + o.z) - value_in(g, f, c.x, c.y, c.z);
+                else
+                {
+                    int3 h = c + o, l = c - o;
+                    J[a][d] = 0.25 * (value_in(g, f, h.x, h.y, h.z) + value_in(g, f, h.x + up.x, h.y + up.y, h.z + up.z)
+                                      - value_in(g, f, l.x, l.y, l.z)
+                                      - value_in(g, f, l.x + up.x, l.y + up.y, l.z + up.z));
+                }
+            }
+        }
+        float s2 = 0.0;
+        for (int a = 0; a < 3; a++)
+            for (int d = 0; d < 3; d++)
+            {
+                float x = 0.5 * (J[a][d] + J[d][a]);
+                s2 += x * x;
+            }
+        acc = max(acc, sqrt(s2));
+    }
+    float r = tree(lt.x, acc, 1);
+    if (lt.x == 0) A.p[4][t] = r;
+}
+
 ENTRY void gas_fm_change(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 {
     // p0..2 u v w now, p3..5 u v w before (overwritten: (now - before) / h); s0 1/h
     Args* A = pc.a; Grid* g = pc.g;
     VOXEL(g)
     for (int c = 0; c < 3; c++) A.p[3 + c][n] = (A.p[c][n] - A.p[3 + c][n]) * A.s[0];
-}
-
-// Cloth pushing the air (unified cloth in a gas, two way): each point's impulse J [N s] goes into the faces around it
-// with the trilinear weights `velocity` samples them with, as a velocity change J w / (rho dx^3). Faces in inactive
-// tiles drop their share (the gas solver activates the tiles round the cloth first). p0..2 u v w, p3 points (3 per),
-// p4 impulses (3 per); s0 1 / (rho dx^3); i0 count. Float atomic add as a compare-exchange loop on the bits (no
-// float atomics needed on the device).
-void atomic_add_f(float* f, int n, float x)
-{
-    Atomic<uint>* a = (Atomic<uint>*)(f + n);
-    uint old = a.load();
-    for (;;)  // a failed exchange means another thread's add went in: lock-free, every add lands
-    {
-        uint want = asuint(asfloat(old) + x);
-        uint seen = a.compareExchange(old, want);
-        if (seen == old) return;
-        old = seen;
-    }
-}
-
-ENTRY void gas_point_impulse(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
-{
-    Args* A = pc.a; Grid* g = pc.g;
-    int b = int(tid(gid, lt));
-    if (b >= A.i[0]) return;
-    float3 p = float3(A.p[3][3 * b], A.p[3][3 * b + 1], A.p[3][3 * b + 2]);
-    float3 J = float3(A.p[4][3 * b], A.p[4][3 * b + 1], A.p[4][3 * b + 2]) * A.s[0];
-    for (int a = 0; a < 3; a++)
-    {
-        if (J[a] == 0.0) continue;
-        float3 off = a == 0 ? FACE_X : (a == 1 ? FACE_Y : FACE_Z);
-        float* f = A.p[a];
-        float3 q = (p - origin(g)) * g.inv_dx - off;
-        float3 fl = floor(q);
-        float3 t = q - fl;
-        int3 c = int3(fl);
-        for (int k = 0; k < 8; k++)
-        {
-            int3 o = int3(k & 1, (k >> 1) & 1, (k >> 2) & 1);
-            int n = index(g, c + o);
-            if (n < 0) continue;
-            float w = (o.x == 1 ? t.x : 1.0 - t.x) * (o.y == 1 ? t.y : 1.0 - t.y) * (o.z == 1 ? t.z : 1.0 - t.z);
-            atomic_add_f(f, n, w * J[a]);
-        }
-    }
 }

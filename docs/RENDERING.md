@@ -16,7 +16,7 @@ needed for a final; it keeps compositing (it reads our multilayer EXRs) and Cycl
   default), *Min samples* (0 = automatic, 16 / threshold^0.3), *Time limit* (seconds a frame; stops early) and
   *Clamping* direct / indirect (the most light one light contribution adds at the first hit / after it, each light
   sample and each emitter hit clamped on its own rather than Cycles' whole sample; off by default).
-- **Glare** (Render Settings, scene format 24; off by default): the light a lens spreads round very bright things, put
+- **Glare** (Render Settings, scene format 26; off by default): the light a lens spreads round very bright things, put
   on the finished picture. *Glare* is the share of the light that is spread (0.1 a clear lens, 0.3 a misty one), *Size*
   the halo's radius as a share of the picture, *Glare star* the points an iris makes and their turn. It moves light
   and adds none, so there is no threshold to tune and an ordinary picture barely changes. The EXR's `Combined` has it

@@ -33,6 +33,11 @@ def _gesture():
         raise FieldError("field gestures need the splatchar package") from e
 
 
+def node_of(graph: dict, shape: str) -> str:
+    """The graph node a recipe shape belongs to: itself, or the node whose helper piece it is (``cut:3`` of ``cut``)."""
+    return shape if shape in graph["nodes"] else shape.split(":", 1)[0]
+
+
 def hit(f: FieldModel, origin, direction) -> tuple[np.ndarray, str]:
     """Where the ray meets the field first, and the shape node that made the surface there."""
     from .damage import ray_through
@@ -70,6 +75,8 @@ def pull(f: FieldModel, graph: dict, origin, direction, distance: float) -> tupl
     G = _gesture()
     p_hit, shape = hit(f, origin, direction)
     node = graph["nodes"].get(shape)
+    if node is None and graph["nodes"].get(node_of(graph, shape), {}).get("type") == "field_outline":
+        raise FieldError(f"{node_of(graph, shape)} is a drawn cutter: open it again (L) to change its size")
     if node is None or node["type"] not in SHAPES:
         raise FieldError(f"{shape!r} is not a shape node that pull can resize (it is made by "
                          f"{node['type'] if node else 'nothing in the graph'})")
@@ -135,15 +142,19 @@ def _boolean_joining(graph: dict, f: FieldModel, a: str, b: str) -> str | None:
 
 
 class EdgeOnly(FieldError):
-    """A chamfer aimed at a lone box's or cylinder's own edge: those shapes only round their corners, so the
+    """A chamfer aimed at the edge of a box or cylinder from before version 2: those only round their corners, so the
     caller chamfers just that one edge instead (a Field Edge Bevel, as the Bevel Edge tool makes)."""
+
+
+def _style(graph: dict, own: str, style: str, mode: str) -> dict:
+    return {style: "flat" if mode == "chamfer" else "round"} if style in graph["nodes"][own]["params"] else {}
 
 
 def bevel(f: FieldModel, graph: dict, origin, direction, radius: float, mode: str = "round") -> tuple[str, dict, str]:
     """Round or chamfer the edge under the ray: returns the node, its changed parameters and what was bevelled.
     A seam where two shapes meet sets that Field Boolean's seam (every cutter of it gets the same one); an
-    edge of a single box or cylinder sets its own corner or rim radius (all of its edges) when rounding, and
-    raises EdgeOnly when chamfering (a box's own corners are only ever round)."""
+    edge of a single box or cylinder sets its own corner or rim, round or flat (all of its edges; EdgeOnly when
+    chamfering one from before version 2, whose own corners are only ever round)."""
     if mode not in ("round", "chamfer", "smooth"):
         raise FieldError("mode must be round, chamfer or smooth")
     if not radius > 0:
@@ -156,21 +167,32 @@ def bevel(f: FieldModel, graph: dict, origin, direction, radius: float, mode: st
         e = G.edge_at(f.recipe(), p_hit, reach)
     except Exception as ex:  # noqa: BLE001 - RecipeError: no edge there
         raise FieldError(str(ex)) from None
-    owners = [o for o in e.get("owners", []) if o in graph["nodes"]]
+    owners: dict[str, str] = {}  # each graph node there, by the piece of it that is nearest
+    for o in e.get("owners", []):
+        if node_of(graph, o) in graph["nodes"]:
+            owners.setdefault(node_of(graph, o), o)
     if len(owners) >= 2:
-        b = _boolean_joining(graph, f, owners[0], owners[1])
+        (na, a), (nb, b_), *_ = owners.items()
+        b = _boolean_joining(graph, f, a, b_)
         if b is not None:
-            return b, {"seam": mode, "radius": float(radius)}, f"seam {owners[0]} / {owners[1]}"
-    own = owners[0] if owners else shape
+            return b, {"seam": mode, "radius": float(radius)}, f"seam {na} / {nb}"
+    own = next(iter(owners), node_of(graph, shape))
     t = graph["nodes"][own]["type"] if own in graph["nodes"] else None
     if mode == "smooth":
         raise FieldError("smooth blends only seams between two shapes; use round or chamfer on a shape's edge")
-    if mode == "chamfer" and t in ("field_box", "field_cylinder"):
+    style = {"field_box": "corner_style", "field_cylinder": "edge_style"}.get(t or "", "")
+    if mode == "chamfer" and t and style and style not in graph["nodes"][own]["params"]:
         raise EdgeOnly(f"a {t[6:]}'s own edges only round; chamfering just this edge")
     if t == "field_box":
-        return own, {"corner_radius": float(radius)}, "every edge of the box"
+        return own, {"corner_radius": float(radius), **_style(graph, own, style, mode)}, "every edge of the box"
     if t == "field_cylinder":
-        return own, {"edge_radius": float(radius)}, "both rims of the cylinder"
+        return own, {"edge_radius": float(radius), **_style(graph, own, style, mode)}, "both rims of the cylinder"
+    if t == "field_outline" and "cap" in graph["nodes"][own]["params"]:  # an edge inside a pocket, or on top of a boss
+        p = graph["nodes"][own]["params"]
+        up = "n0" in e and abs(np.cross(e["n0"], e["n1"]) @ _frame(p)[:, 2]) > 0.7 * np.linalg.norm(
+            np.cross(e["n0"], e["n1"]))  # fmt: skip
+        name, word = ("corner", "the cutter's corners") if up and p["shape"] != "circle" else ("cap", "the cutter's floor")
+        return own, {name: float(radius), f"{name}_style": "flat" if mode == "chamfer" else "round"}, word
     raise FieldError(f"no edge to bevel there ({own} is a {t or 'shape outside the graph'}); click next to a seam")
 
 
@@ -256,7 +278,7 @@ def face_frame(f: FieldModel, graph: dict, origin, direction) -> dict:
     p0, shape = hit(f, origin, direction)
     n = f.gradient(p0[None])[0]
     n /= np.linalg.norm(n)
-    node = graph["nodes"].get(shape)
+    node = graph["nodes"].get(node_of(graph, shape))
     R = _frame(node["params"]) if node is not None and "rotation" in node["params"] else np.eye(3)
     ax = min(range(3), key=lambda i: abs(R[:, i] @ n))  # the shape axis lying most in the face
     x = R[:, ax] - (R[:, ax] @ n) * n
@@ -277,26 +299,33 @@ def _uv(fr: dict, pts, grid: float) -> np.ndarray:
 
 
 def draw_cut(f: FieldModel, graph: dict, origin, direction, shape: str, points, depth: float, mode: str = "cut",
-             sides: int = 6, grid: float = 0.0, corner_radius: float = 0.0) -> dict:
+             sides: int = 6, grid: float = 0.0, corner_radius: float = 0.0, custom: list | None = None,
+             frame: dict | None = None) -> dict:
     """The Field Outline that a draw-cut makes: the drawing plane from the ray, the outline from ``points``
     (world points on that face: box = two corners, circle and n-gon = centre and a point on the rim, lasso =
     the drawn path), snapped to ``grid`` metres on the face, as thick as the mode needs. Returns the outline's
-    parameters, its size on the face and the mode's placement."""
-    if shape not in DRAW_SHAPES:
-        raise FieldError(f"shape must be one of {', '.join(DRAW_SHAPES)}")
+    parameters, its size on the face and the mode's placement. ``custom``: an outline to stretch into the drawn box, as
+    points in a box one wide and one high (shape custom). ``frame``: the drawing plane, when it is known already."""
+    if shape not in (*DRAW_SHAPES, "custom"):
+        raise FieldError(f"shape must be one of {', '.join(DRAW_SHAPES)}, custom")
+    if shape == "custom" and not custom:
+        raise FieldError("no custom shape yet: take one from a cutter first")
     if mode not in DRAW_MODES:
         raise FieldError(f"mode must be one of {', '.join(DRAW_MODES)}")
     if not 0 < depth <= 100:
         raise FieldError("depth must be from 0 to 100 m")
-    fr = face_frame(f, graph, origin, direction)
+    fr = frame or face_frame(f, graph, origin, direction)
     uv = _uv(fr, points, grid)
     spin = 0.0
-    if shape == "box":
+    if shape in ("box", "custom"):
         if len(uv) != 2:
             raise FieldError("a box is drawn from one corner to the other: two points")
         w, h = np.abs(uv[1] - uv[0])
         mid = uv.mean(0)
         extra = {}
+        if shape == "custom":
+            shape = "lasso"
+            extra = {"points": json.dumps([[round(float(a * w), 9), round(float(b * h), 9)] for a, b in custom or []])}
     elif shape in ("circle", "ngon"):
         if len(uv) != 2:
             raise FieldError(f"a {shape} is drawn from its centre to its rim: two points")
@@ -313,6 +342,8 @@ def draw_cut(f: FieldModel, graph: dict, origin, direction, shape: str, points, 
         loop = uv - mid
         keep = np.r_[True, np.linalg.norm(np.diff(loop, axis=0), axis=1) > 1e-9]  # snapping can stack points
         loop = loop[keep]
+        while len(loop) > 1 and np.linalg.norm(loop[-1] - loop[0]) <= 1e-9:  # drawn back to where it began
+            loop = loop[:-1]
         if len(loop) < 3:
             raise FieldError("the lasso is too small for the grid")
         w, h = np.ptp(loop, axis=0)
@@ -326,11 +357,9 @@ def draw_cut(f: FieldModel, graph: dict, origin, direction, shape: str, points, 
     n, x, y = fr["normal"], fr["x"], fr["y"]
     c = fr["grid_origin"] + mid[0] * x + mid[1] * y + 0.5 * (z0 + z1) * n
     R = np.stack([x, y, n], 1)
-    if spin:
-        a = np.radians(spin)
-        R = R @ np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
     params = {"shape": shape, "size": [float(w), float(h), float(z1 - z0)], "corner_radius": float(corner_radius),
-              "center": [float(v) for v in c], "rotation": _gesture()._euler_xyz(R), **extra}
+              "center": [float(v) for v in c], "rotation": _gesture()._euler_xyz(R), "turn": spin,
+              "proud": 0.0 if mode == "make" else lift, "cap_end": "top" if mode in ("join", "make") else "bottom", **extra}
     # the outline on the face, in world space, for the viewport to draw while the shape is dragged out
     if shape == "box":
         loop = np.array([[-w, -h], [w, -h], [w, h], [-w, h]]) * 0.5
@@ -343,9 +372,11 @@ def draw_cut(f: FieldModel, graph: dict, origin, direction, shape: str, points, 
     else:
         loop = np.asarray(json.loads(extra["points"]))
     at = fr["grid_origin"] + mid[0] * x + mid[1] * y
+    c_, s_ = np.cos(np.radians(spin)), np.sin(np.radians(spin))
+    loop = loop @ np.array([[c_, s_], [-s_, c_]])
     world = at + loop[:, :1] * R[:, 0] + loop[:, 1:] * R[:, 1]
     return {"params": params, "face": fr["shape"], "width": float(w), "height": float(h), "depth": float(depth),
-            "outline": world}
+            "outline": world, "at": at, "frame": fr, "lift": lift, "mode": mode}
 
 
 # ---------------------------------------------------------------- F4b: plugs

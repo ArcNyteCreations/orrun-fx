@@ -41,7 +41,9 @@ class Scheduler:
         fps: float,
         sync_steps: int | None = None,
         graphs: bool = False,
+        handovers: int = 0,
     ):
+        """``handovers``: the fewest sync steps a frame (0: as the solvers' substeps give)."""
         self.solvers = solvers  # insertion-ordered
         self.coupler = coupler
         self.fps = fps
@@ -50,12 +52,17 @@ class Scheduler:
         if not stepped and not self.timed:
             raise ValueError("no solver to step")
         self.sync_steps = sync_steps or (min(s.substeps for s in stepped) if stepped else 1)
+        self.handovers = int(handovers)
         self.stepped = stepped
         for s in stepped:
             if s.substeps % self.sync_steps:
                 raise ValueError(
                     f"solver {s.name!r}: substeps ({s.substeps}) must be a multiple of sync_steps ({self.sync_steps})"
                 )
+        for s in solvers.values():
+            tell = getattr(s, "set_splits", None)
+            if tell is not None:
+                tell(self.frame_splits())
         self.frame = 0
         self.time = 0.0
         self.graphs = bool(graphs) and self.can_graph()
@@ -78,7 +85,7 @@ class Scheduler:
 
         Lagged coupling hands forces over once per sync step, so the handover rate must not drop below
         what 24 fps gives (at 1 fps a whole second of lag makes coupled bodies blow up)."""
-        return max(1, math.ceil(self.frame_dt * MIN_SYNC_FPS - 1e-9))
+        return max(1, math.ceil(self.frame_dt * MIN_SYNC_FPS - 1e-9), math.ceil(self.handovers / self.sync_steps))
 
     def solver_steps(self, s, sync_dt: float) -> int:
         """Substeps of solver ``s`` in one sync step: its own count, or more where its ``max_dt``
@@ -143,9 +150,18 @@ class Scheduler:
     def _run_frame(self) -> None:
         syncs = self.sync_steps * self.frame_splits()
         sync_dt = self.frame_dt / syncs
+        if len(self.stepped) == 1 and not self.timed and not self.coupler.rules and getattr(self.stepped[0], "joins_syncs", False):
+            # nobody to hand anything to: the same substeps, all in one call
+            s = self.stepped[0]
+            n = self.solver_steps(s, sync_dt)
+            s.step_many(sync_dt / n, n * syncs)
+            s.after_steps()
+            self._advance_clock()
+            return
         for _ in range(syncs):
             for s in self.timed:
                 s.advance_to(self.time)
+            self.coupler.time = self.time
             self.coupler.push_colliders()
             for s in self.stepped:
                 n = self.solver_steps(s, sync_dt)
@@ -156,6 +172,8 @@ class Scheduler:
                 else:
                     for _ in range(n):
                         s.step(dt)
+                if hasattr(s, "after_steps"):
+                    s.after_steps()
             self.coupler.pull_forces()
             self.time += sync_dt
         # time-driven solvers end the frame at its end time too, so their results (a character's skin)

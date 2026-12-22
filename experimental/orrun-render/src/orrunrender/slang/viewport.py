@@ -35,6 +35,8 @@ from ..ocio import VIEWS as OCIO_VIEWS, view_name
 
 VIEWS = ("agx", "standard", *OCIO_VIEWS)  # any OCIO view (orrunrender.ocio)
 FILM_AFTER = 8  # still frames before the film preview starts (film_preview.py)
+FILM_SETTLE_S = 1.5  # ... and seconds after a new scene. The worker loads it onto the same GPU, and while a painted
+# object's gigabytes go up every other program's calls wait (0.6 s on an RTX 4090): not between two brush strokes
 
 
 @dataclass
@@ -59,7 +61,7 @@ class SlangViewport:
 
     def __init__(self, scene, api: str | None = None, device=None, target_fps: float = TARGET_FPS, lod: bool = True,
                  view: str = "agx", exposure: float = 0.0, warm: int = WARM_FRAMES, renderer_kw: dict | None = None,
-                 film_preview: bool | dict = False, film_scene=None, display: str = "sRGB", wait: bool = True):
+                 film_preview=False, film_scene=None, display: str = "sRGB", wait: bool = True):
         view_name(view)  # refuses an unknown view
         self._display = display
         if target_fps <= 0:
@@ -75,11 +77,15 @@ class SlangViewport:
         self._wait = bool(wait)  # False: warm frames are submitted, not waited for (an app's window must not block)
         self._core(scene, view, exposure, warm)
         # film_preview: a still view is handed to film mode (subsurface, relief, lamps: the final look) in a worker
-        # process with its own device, and its denoised pictures replace the real-time frames as they come (a dict:
-        # FilmPreview's keywords, e.g. the app's worker ``command``)
+        # process with its own device, and its denoised pictures replace the real-time frames as they come (True, a
+        # dict: FilmPreview's keywords, e.g. the app's worker ``command``, or another view's ``take_film``)
         self.film = None
         self._film_shown = None
-        if film_preview:
+        self._film_due = None  # when a new scene may go to the preview, until it does
+        if film_preview and not isinstance(film_preview, (bool, dict)):
+            self.film = film_preview
+            self._film_scene(film_scene if film_scene is not None else self.scene)
+        elif film_preview:
             from .film_preview import FilmPreview
 
             kw = {k: v for k, v in (renderer_kw or {}).items() if k in ("textures", "texture_budget", "ntc_settings")}
@@ -110,6 +116,33 @@ class SlangViewport:
             if self._wait:  # else the queue runs them before the first frame
                 self.dev.wait()
         self.load_s = time.perf_counter() - t0
+
+    def retile(self, scene, warm: int = WARM_FRAMES) -> bool:
+        """Draw ``scene`` from now on when only its fields' surface tiles changed (a brush stroke): the painted tiles go
+        into the renderer that is up, and the light cache starts over as a new renderer's does. False, with nothing
+        changed, when more changed (``set_scene``, or a new viewport)."""
+        t0 = time.perf_counter()
+        sc = copy.copy(scene)
+        sc.camera = self.scene.camera
+        rt_scene, cut = core_scene(sc)
+        enc = self.dev.create_command_encoder()
+        if not self.r.retile(rt_scene, enc):
+            return False
+        self.scene, self._rt_scene, self.cut = sc, rt_scene, cut
+        self.r.scene = self._rt_scene
+        self.rf.forget(enc)
+        self._seed = self._still = 0
+        self._moved = True
+        self.info = None
+        if len(self.rf.layout.sites):
+            for k in range(int(warm)):
+                self._encode_update(enc, k)
+        self.dev.submit_command_buffer(enc.finish())
+        if self._wait:
+            self.dev.wait()
+        self._film_scene(scene)
+        self.load_s = time.perf_counter() - t0
+        return True
 
     def set_scene(self, scene, warm: int = WARM_FRAMES) -> None:
         """Draw ``scene`` from now on (a new shot: other meshes, lamps, characters), at this view's size, view
@@ -196,7 +229,9 @@ class SlangViewport:
         else:
             self._still += 1
             shown = None
-            if self.film is not None and self._still >= FILM_AFTER:
+            if self.film is not None and self._still >= FILM_AFTER and (
+                    self._film_due is None or time.perf_counter() >= self._film_due):
+                self._film_due = None
                 self.film.want(self.scene.camera)
                 shown = self.film.latest(self.scene.camera)
             if shown is not None:  # the same picture again needs no upload
@@ -215,19 +250,45 @@ class SlangViewport:
     def set_film_scene(self, scene) -> None:
         """The film preview draws ``scene`` from now on (the whole shot: meshes, lamps, skin, volumes), while the
         real-time frames keep drawing what this core can. No film preview: nothing happens."""
+        self._film_scene(scene)
+
+    def _film_scene(self, scene) -> None:
         if self.film is not None:
             self.film.set_scene(scene)
             self._film_shown = None
+            self._film_due = time.perf_counter() + FILM_SETTLE_S
+
+    def take_film(self):
+        """The film preview, for the view that replaces this one (its worker is warm: starting another takes seconds of
+        the GPU). None when there is none or it stopped."""
+        film = self.film if self.film is not None and self.film.alive else None
+        if film is not None:
+            self.film = None
+        return film
 
     def film_busy(self) -> bool:
-        """The film preview is still refining the still view (keep asking for frames to show its pictures)."""
-        return self.film is not None and self.film.busy
+        """The film preview is still refining the still view, or about to (keep asking for frames to show its
+        pictures)."""
+        return self.film is not None and (self._film_due is not None or self.film.busy)
 
     def close(self) -> None:
         """Stop the film preview's worker process."""
         if self.film is not None:
             self.film.close()
             self.film = None
+
+    def release(self) -> None:
+        """Close, and give the GPU memory back now; nothing of this view can be used after. Dropped references do not:
+        whatever still holds the view keeps it until Python's next collection, and SlangPy then frees it inside
+        some later device call, with Python's lock held (a painted object is gigabytes)."""
+        self.close()
+        dev, r, rf = self.dev, self.r, self.rf
+        self.__dict__.clear()
+        self.film = None  # closing again does nothing
+        r.close()
+        r.__dict__.clear()
+        rf.__dict__.clear()
+        dev.wait()
 
     def frame(self) -> FrameInfo:
         """Record, submit and wait for the next frame; adjusts the budget from its wall time."""

@@ -129,6 +129,22 @@ merges (more steps per map or no BFECC clamp don't change it; finer grids help a
 up at fine grids even with steps under Courant 1.5 (`FM_COURANT` splits longer ones; at Courant ~3.5 it blew up
 on the CPU too). Flow maps stay opt-in until both pass.
 
+**Stretch limit (2026-12-22).** A map also ends once the gas has stretched too far under it: when the sum over its steps
+of dt times the largest strain rate reaches `GasSettings.flow_map_strain` (1.0; 0 = no limit). RTX 4080, MoonHome run
+50942493633 (`src/orrunfx/gas/flow_map_stability_gpu.py`), swirls in a closed box for 200 steps, energy above its start
+at worst (want under 1 %) and energy left at the end:
+
+| Box | No limit | Limit 1.0 | Limit 2.0 | MacCormack |
+|---|---|---|---|---|
+| 64, Courant 1.5 | 0.98 %, left 0.62 | 0.01 %, left 0.36 | 0.36 %, left 0.41 | 0 %, left 0.32 |
+| 128, Courant 1.5 | 0.08 %, left 0.82 | 0.08 %, left 0.88 | 0.08 %, left 0.78 | - |
+| 64, Courant 1.5, no BFECC clamp | 2.7 %, left 0.69 | 0.12 %, left 0.40 | 0.61 %, left 0.46 | - |
+
+The plume at dx 0.012 ran its 4 s with the limit and its median speed was within 5 % of MacCormack's. It did not blow up
+without the limit in this run either (3.8 s), so the run does not show that the limit is what cured the earlier
+blow-up. The limit costs detail on coarse grids at long steps, where it ends the map almost every step. The ring keeps
+its speed (0.996 of the target). Leapfrogging rings still merge: flow maps stay opt-in.
+
 ## How it works
 
 | Part | What it does | File |

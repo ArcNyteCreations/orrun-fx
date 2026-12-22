@@ -495,7 +495,7 @@ class Raster:
              "index": t_idx, "rest": t_rs,
              "atlas": t_at,
              "ranges": t_rg, "recs": t_rc}
-        st = State(blend=state.blend or mode in (1, 2, 3), depth_test=state.depth_test,
+        st = State(blend=state.blend or mode != 4, depth_test=state.depth_test,
                    depth_write=state.depth_write, cull="none" if ortho_dir is not None else "front",
                    normals=state.normals, bias=state.bias)
         self._draw("field", st, 36, {"base": (*base[:3], 1.0)}, {"V": v})

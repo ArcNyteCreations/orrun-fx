@@ -24,10 +24,15 @@ def _len(v: np.ndarray) -> np.ndarray:
 # ---------------------------------------------------------------- primitives (local frame)
 
 
-def box(p: np.ndarray, size, round_: float = 0.0) -> np.ndarray:
-    """Box centred at the origin with full edge lengths ``size``; ``round_`` rounds every edge."""
+def box(p: np.ndarray, size, round_: float = 0.0, flat: bool = False) -> np.ndarray:
+    """Box centred at the origin with full edge lengths ``size``; ``round_`` rounds every edge, or bevels it flat that
+    far back along both faces (``flat``)."""
     half = 0.5 * np.asarray(size, np.float64)
     r = min(float(round_), float(half.min()))
+    if flat:
+        x, y, z = (np.abs(p) - half).T
+        cut = (np.maximum(np.maximum(x + y, y + z), x + z) + r) * SQRT_HALF
+        return np.maximum(np.maximum(np.maximum(x, y), z), cut) if r > 0 else box(p, size)
     q = np.abs(p) - (half - r)
     return _len(np.maximum(q, 0.0)) + np.minimum(q.max(axis=1), 0.0) - r
 
@@ -36,9 +41,12 @@ def sphere(p: np.ndarray, radius: float) -> np.ndarray:
     return _len(p) - radius
 
 
-def cylinder(p: np.ndarray, radius: float, height: float, round_: float = 0.0) -> np.ndarray:
-    """Capped cylinder along local z, centred at the origin."""
+def cylinder(p: np.ndarray, radius: float, height: float, round_: float = 0.0, flat: bool = False) -> np.ndarray:
+    """Capped cylinder along local z, centred at the origin; ``round_`` rounds both rims, or bevels them (``flat``)."""
     r = min(float(round_), radius, 0.5 * height)
+    if flat and r > 0:
+        a, b = _len(p[:, :2]) - radius, np.abs(p[:, 2]) - 0.5 * height
+        return np.maximum(np.maximum(a, b), (a + b + r) * SQRT_HALF)
     d = np.stack([_len(p[:, :2]) - (radius - r), np.abs(p[:, 2]) - (0.5 * height - r)], 1)
     return np.minimum(d.max(axis=1), 0.0) + _len(np.maximum(d, 0.0)) - r
 

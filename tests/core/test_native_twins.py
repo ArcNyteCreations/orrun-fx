@@ -44,7 +44,7 @@ def test_every_twin_entry_names_a_real_wrapper():
 
 @needs_native
 def test_the_wheel_has_nothing_unlisted():
-    public = {n for n in dir(native._core) if not n.startswith("_") and n != "orrunfx_core"}
+    public = {n for n in dir(native._core) if not n.startswith("_") and callable(getattr(native._core, n))}
     listed = set(native.TWINS) | set(native.COMPILED_ONLY)
     assert public == listed, (public ^ listed)
     assert not set(native.TWINS) & set(native.COMPILED_ONLY)
@@ -131,6 +131,17 @@ def _sdf_eval():
     from orrunfx.unified import sdf_native
 
     return sdf_native.distance(_field())(P64 * 0.3)
+
+
+def _sdf_program():
+    """Batches of a field with a deform go through a kept program."""
+    from orrunfx.core.commands import Engine
+
+    e = Engine()
+    e.create_node("field_box", name="bar", params={"size": [0.6, 0.6, 1.0]})
+    e.create_node("field_simple_deform", name="twist", params={"mode": "twist", "angle": 90.0})
+    e.connect("bar", "field", "twist", "field")
+    return e.field("twist").distance(np.tile(P64 * 0.3, (2, 1)))
 
 
 def _store():
@@ -308,6 +319,18 @@ def _quad_positions():
     return [q.V, q.F]
 
 
+def _triplanar_read():
+    from orrunfx.paint.fills import _triplanar
+
+    g = np.random.default_rng(3)
+    img, w = g.random((7, 9, 4)), g.random((300, 3)) ** 4
+    w[:100] = np.eye(3)[g.integers(0, 3, 100)]  # square to an axis
+    w[100:120] = 0.0
+    q = P64 * 3.0
+    q[:4] = [[0.0, 1.0, -1.0], [-1e-18, 0.5, 2.0], [1.0, 1.0, 1.0], [-7.25, 1e6, 0.0]]  # on the seams, and far out
+    return [*_triplanar(img, q, w, (0.7, -0.7)), _triplanar(img, q, w)[0]]
+
+
 CALLS = {
     "transform_points": lambda t: native.transform_points(P64, np.diag([2.0, 1.0, 0.5]), translate=(1, 2, 3)),
     "unit_rows": lambda t: native.unit_rows(P64.copy()),
@@ -334,6 +357,7 @@ CALLS = {
     "CacheReader": _cache,
     "brick_build": lambda t: _bricks(),
     "sdf_eval": lambda t: _sdf_eval(),
+    "SdfProgram": lambda t: _sdf_program(),
     "brick_index": lambda t: _layout_index(),
     "brick_find": lambda t: _layout_find(),
     "brick_apron": lambda t: _apron(),
@@ -352,6 +376,7 @@ CALLS = {
     "winding_inside": lambda t: _winding_inside(),
     "voxel_fill": lambda t: _voxel_fill(),
     "quad_positions": lambda t: _quad_positions(),
+    "triplanar_read": lambda t: _triplanar_read(),
 }
 
 

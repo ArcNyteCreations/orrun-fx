@@ -45,8 +45,10 @@ Every `.orrun` file starts with its format:
 | 20 | `settings.cloth_unified`: the unified cloth solver takes the contact groups "auto" gave VBD ([CLOTH.md](CLOTH.md)). Older files get it off: those groups stay on VBD, as saved |
 | 21 | Character animation is frame channels: `characters[].channels` (`{"<joint>.rx": keys, "root.x": keys, "muscle:<name>": keys}`, frames at `characters[].fps`) and an optional scene-level `anim` store ([ANIMATION.md](ANIMATION.md), [plans/rig-foundation.md](plans/rig-foundation.md)). Older files' `keys` (seconds) and `muscles` become channels at the scene fps; every pose plays back the same |
 | 22 | `matches`: matched points between two body files ([plans/match-points.md](plans/match-points.md)). Older files have none |
-| 23 | `weathers[]`: clouds, rain, snow and wet ground, at most one per scene ([WEATHER.md](WEATHER.md)). Older files get none |
-| 24 | `render.glare`, `glare_size`, `glare_streaks`, `glare_angle`: glare on the finished picture ([RENDERING.md](RENDERING.md)). Older files have it off |
+| 23 | `graph.library`: which library asset and version each placed object came from ([LIBRARY.md](LIBRARY.md)): `{node or object name: {id, name, version}}`. Older files have none |
+| 24 | `settings.sims_together`: sand, snow, mud, jelly, water, smoke, bodies and cloth act on each other both ways; `sim_scene` holds a Sim Scene node's switches ([COUPLING_SIMS.md](COUPLING_SIMS.md)). Older files get it off: there they pass through each other, as saved. `settings.rigid_engine`: `slang` (the default) or `newton`, the solver older files were made with and keep ([DESTRUCTION.md](DESTRUCTION.md)). `settings.hair_engine`: `slang` or `warp`, likewise. Sand in a tank lies on sealed walls in new scenes only |
+| 25 | `weathers[]`: clouds, rain, snow and wet ground, at most one per scene ([WEATHER.md](WEATHER.md)). Older files get none |
+| 26 | `render.glare`, `glare_size`, `glare_streaks`, `glare_angle`: glare on the finished picture ([RENDERING.md](RENDERING.md)). Older files have it off |
 
 ## Node versions
 

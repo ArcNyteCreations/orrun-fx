@@ -143,6 +143,7 @@ cd native/orrunfx-core && cargo +nightly-2026-12-13 fuzz run cache_scan fuzz/see
 | `winding_inside` (500 points, 40k triangles) | `fracture.winding_inside` (fracture seeds); same answers off the surface | 66 vs 4762 ms |
 | `voxel_fill` (40^3 cells, 40k triangles) | `tetmesh.voxelize` (solids for modal sound) | 5.8 vs 1894 ms |
 | `quad_positions` (20k vertices, 10 sweeps) | `quadmesh.solve` (retopology's position field) | 49 vs 609 ms |
+| `triplanar_read` (1M texels, a 2048 px image on 3 axes) | `paint.fills._triplanar` (images and library materials on painted objects) | 97 vs 1687 ms |
 
 Measured on a 4-core cloud machine, best of 5 runs. `python native/orrunfx-core/bench/kernels.py` prints
 this table again, with a single-thread column and the machine and its load (its first run, Dec 13: `pack_splats`
@@ -522,9 +523,16 @@ The unified field's brick build and reads (stack judge round 2026-12-15: the bri
 stays the twin). `bricks.rs`, `sdf.rs`, `mesh.rs`:
 
 - `sdf_eval`: a field recipe compiled to a program (`orrunfx.unified.sdf_native.compile_model`: shapes,
-  booleans with every blend, morph, groove, shell, offset, displace, mirror, array, radial, transforms) and
-  evaluated the way the recipe's numpy code is, batch for batch, including where it culls. Recipes with cage,
-  edge, damage, band or scatter nodes give None and use the recipe. Within rounding of the recipe (above).
+  booleans with every blend, morph, groove, shell, offset, displace, mirror, array, radial, transforms, and in `warp.rs` every
+  deform, curve sweep, weld bead, NURBS surface and plain band correction) and
+  evaluated the way the recipe's numpy code is, batch for batch, including where it culls. Recipes with
+  edge, damage or scatter nodes, a sculpt layer's band, a band of over 8192 tiles or an image over 512 x 512 give None
+  and use the recipe. `tests/unified/test_native_warps.py` holds `warp.rs` within 1e-9 m of numpy (1e-7 for the
+  iterated lattice and NURBS maps) (but where two bends of a curve deform are equally near, either answer
+  is right). A million points: lattice, curve and noise deforms, sweeps, weld beads and NURBS surfaces 7 to 150 times
+  as fast; bend, stretch, taper, twist and wave, cheap in numpy already, 2 to 3.5 times. Within rounding of the recipe (above).
+- `SdfProgram`: a program kept parsed, `eval(points)`. `FieldModel.distance` reads fields with a deform, sweep, weld
+  or NURBS surface through it from 512 points up, so picks and sculpting on them are as quick as the bake.
 - `brick_build`: `BrickStore.from_distance` for a program (or a mesh): same bits as the numpy loop sampling
   the same program in the same batches. Also builds from an exact triangle-mesh distance (`meshsdf`: BVH,
   angle-weighted pseudonormal sign; same bits as the brute-force numpy twin). Without the core, meshes over

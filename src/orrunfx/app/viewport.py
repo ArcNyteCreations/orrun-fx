@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 from PySide6.QtCore import QLineF, QObject, QPointF, QRectF, Qt
-from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QBrush, QColor, QImage, QLinearGradient, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QApplication, QLabel, QWidget
 
 from . import character_view as CV
@@ -184,6 +184,7 @@ class ViewportControls:
         # live dimensions: (text, (x, y) widget pixels) drawn beside the cursor while a field tool drags, or None
         self.field_label = None
         self.on_field_drag = self.on_field_gesture = None
+        self.on_library_drop = None  # on_library_drop(ref, point): a library item dragged in
         self.on_drop = None  # on_drop(tool key, floor position xyz | None): a shelf tool dragged in
         self.on_groom = None  # on_groom(points [[x, y, z], ...], invert): a Groom brush stroke drawn on the skin
         self.on_cloth = None  # on_cloth({garment, tri, bary, point}): a click on the cloth with a 3D cloth tool
@@ -748,8 +749,10 @@ class ViewportControls:
             if e.button() != Qt.LeftButton:
                 return
             fd, self.field_drag = self.field_drag, None
+            self.field_label = None
             self.update()
-            if self.on_field_gesture and (fd["kind"] == "plug" or fd["end"] is not None or abs(fd["amount"]) > 0):
+            if self.on_field_gesture and (fd["kind"] == "plug" or fd["end"] is not None or abs(fd["amount"]) > 0
+                                          or fd.get("style")):
                 self.on_field_gesture(fd["kind"], fd)
             return
         if self.groom_stroke is not None:
@@ -881,17 +884,45 @@ class ViewportControls:
         top = self.scene.tank.hi[2] if self.scene.tank is not None else floor + 1.0
         return [float(hit[0]), float(hit[1]), float(floor + 0.85 * (top - floor))]
 
+    def surface_at(self, pos) -> list[float] | None:
+        """The world point under a screen point: on the shown field, an object's box, else the ground."""
+        from .field_store import surface_point
+        from .picking import object_boxes, ray_obb, ray_plane_z
+
+        if self.scene is None:
+            return None
+        o, d = self._ray(pos)
+        d = np.asarray(d, float) / np.linalg.norm(d)
+        hits = [t for _n, c, R, h in object_boxes(self.scene, self.snapshot, self.hidden)
+                if (t := ray_obb(o, d, c, R, h)) is not None and np.isfinite(t) and t > 0]
+        if self.overlay_field is not None and (p := surface_point(self.overlay_field, o, d)) is not None:
+            hits.append(float((p - o) @ d))
+        if (g := ray_plane_z(o, d, max(0.0, self.ground_height()))) is not None:
+            hits.append(float((np.asarray(g, float) - o) @ d))
+        return None if not hits else [float(x) for x in np.asarray(o, float) + min(hits) * d]
+
+    def middle_point(self) -> list[float]:
+        """Where something added without a place goes: on the ground under what the camera looks at."""
+        t = self.camera.target
+        return [float(t[0]), float(t[1]), max(0.0, self.ground_height())]
+
     def dragEnterEvent(self, e):
+        from .library_panel import MIME as LIBRARY
         from .shelf import MIME
 
-        if e.mimeData().hasFormat(MIME):
+        if e.mimeData().hasFormat(MIME) or e.mimeData().hasFormat(LIBRARY):
             e.acceptProposedAction()
 
     dragMoveEvent = dragEnterEvent
 
     def dropEvent(self, e):
+        from .library_panel import MIME as LIBRARY
         from .shelf import MIME
 
+        if e.mimeData().hasFormat(LIBRARY) and self.on_library_drop is not None:
+            self.on_library_drop(bytes(e.mimeData().data(LIBRARY)).decode(), self.surface_at(e.position()))
+            e.acceptProposedAction()
+            return
         if not e.mimeData().hasFormat(MIME) or self.on_drop is None:
             return
         key = bytes(e.mimeData().data(MIME)).decode()
@@ -995,7 +1026,7 @@ class ViewportControls:
     def paint_field_label(self, p) -> None:
         """The live dimensions of a field tool drag (BoxCutter-style): a small glass tag beside the cursor."""
         lab = self.field_label
-        if not lab or self.field_drag is None:
+        if not lab:
             return
         text, (x, y) = lab
         from PySide6.QtGui import QFont, QFontMetricsF
@@ -1052,6 +1083,8 @@ class ViewportControls:
             fd["end"] = fd["points"][-1]
         elif fd["kind"] == "pull":
             fd["amount"] = -dy * unit * fine
+        elif fd["kind"] == "editbevel":  # right or up: wider
+            fd["amount"] = (dx - dy) * unit * 0.5 * fine
         elif fd["kind"] in ("bevel", "edgebevel"):
             fd["amount"] = math.hypot(dx, dy) * unit * 0.5 * fine
         else:
@@ -1418,6 +1451,8 @@ class ViewportControls:
 
 
 class Viewport(ViewportControls, QWidget):
+    fallback = ""  # why the renderer's own view isn't here instead ("": this one was asked for)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setMinimumSize(320, 240)
@@ -1486,30 +1521,24 @@ class Viewport(ViewportControls, QWidget):
         p.setPen(QPen(colour, width, Qt.SolidLine, Qt.SquareCap))
         p.drawLines([QLineF(*a[i], *b[i]) for i in range(len(a))])
 
-    def _draw_field_points(self, p, w, h, live, colour: QColor) -> None:
-        """A field in the software view: one dot per surface cell of its bricks (U2's surface view), shaded by its
-        normal, nearest last. The GPU view traces the same bricks; neither meshes the field."""
+    def _draw_field(self, p, w, h, live, colour: QColor) -> None:
+        """A field in the software view: the surface cells of its bricks (U2's surface view) splatted into a closed,
+        shaded surface (soft_field.py). The GPU view traces the same bricks; neither meshes the field."""
         from ..unified.views import surface
+        from . import soft_field as SF
 
         pts = live.field.cached(("soft_view", id(live.store)), lambda: surface(live.store))
-        if not len(pts.P):
+        if not len(pts.P) or w < 1 or h < 1:
             return
-        sel = np.arange(len(pts.P))[:: max(1, len(pts.P) // 60_000)]
-        P, N = pts.P[sel], pts.N[sel].astype(float)
-        xy, z = self.camera.project(P, w, h)
-        f, _, _ = self.camera.basis()
-        front = (z > 0.01) & ((N @ np.asarray(f, float)) < 0.2)
-        order = np.argsort(-z[front])
-        xy, shade = xy[front][order], self.solid_shade(N[front][order], 0.35, 1.0)
-        r0, g0, b0 = colour.redF(), colour.greenF(), colour.blueF()
-        for k in range(8):  # eight shade bands: one pen each
-            band = (np.clip(shade, 0, 1.0) * 7.999).astype(int) == k
-            if not band.any():
-                continue
-            s = 0.35 + 0.65 * (k + 0.5) / 8
-            c = QColor.fromRgbF(min(r0 * s, 1.0), min(g0 * s, 1.0), min(b0 * s, 1.0), colour.alphaF())
-            p.setPen(QPen(c, 2.0, Qt.SolidLine, Qt.RoundCap))
-            p.drawPoints([QPointF(*q) for q in xy[band]])
+        some, bigger = SF.thinned(len(pts.P))
+        N = pts.N[some].astype(float)
+        shade, on = SF.splat(self.camera, pts.P[some], N, self.solid_shade(N, 0.35, 1.0), pts.cell * bigger, w, h)
+        rgba = np.zeros((h, w, 4), np.uint8)
+        rgb = np.array([colour.redF(), colour.greenF(), colour.blueF()])
+        lit = np.clip(0.35 + 0.65 * np.clip(shade, 0.0, 1.0), 0.0, 1.0)[..., None] * rgb
+        rgba[..., :3] = np.round(lit * 255)
+        rgba[..., 3] = np.where(on, round(colour.alphaF() * 255), 0)
+        p.drawImage(0, 0, QImage(rgba.data, w, h, 4 * w, QImage.Format.Format_RGBA8888))
 
     def _draw_overlay(self, p, w, h) -> None:
         from . import geo_overlay as O
@@ -1523,9 +1552,9 @@ class Viewport(ViewportControls, QWidget):
                 self._segments(p, pts, w, h, tc, 1.0)
             self._segments(p, t.lines, w, h, tc, 1.0)
         for live in self.overlay_template_fields:
-            self._draw_field_points(p, w, h, live, tc)
+            self._draw_field(p, w, h, live, tc)
         if self.overlay_field is not None:
-            self._draw_field_points(p, w, h, self.overlay_field, QColor(TOKENS["geo.display"]))
+            self._draw_field(p, w, h, self.overlay_field, QColor(TOKENS["geo.display"]))
         snap = self.snapshot
         for seg, rgb in (snap.hair.values() if snap is not None and getattr(snap, "hair", None) else ()):
             eye = self.camera.eye()  # simulated hair in the shot (Hair Solver), drawn like groomed hair

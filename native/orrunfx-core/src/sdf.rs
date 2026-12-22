@@ -18,6 +18,7 @@ use rayon::prelude::*;
 use serde_json::Value;
 
 use crate::mesh::Mesh;
+use crate::warp::{Band, Deform, Nurbs, Sweep, Weld};
 
 /// Below this many points a parallel loop costs more than it saves.
 const PAR_MIN: usize = 8_192;
@@ -57,9 +58,13 @@ pub struct Xf {
 pub enum Shape {
     /// a welded triangle mesh (mesh.rs), given beside the program
     Mesh(Arc<Mesh>),
+    Sweep(std::boxed::Box<Sweep>),
+    Nurbs(Box<Nurbs>),
     Box {
         half: [f64; 3],
         r: f64,
+        /// r bevels the edges instead of rounding them.
+        flat: bool,
     },
     Sphere {
         radius: f64,
@@ -68,6 +73,7 @@ pub enum Shape {
         radius: f64,
         height: f64,
         r: f64,
+        flat: bool,
     },
     Torus {
         major: f64,
@@ -161,6 +167,19 @@ pub enum Node {
     Radial {
         child: usize,
         mats: Vec<[[f64; 3]; 3]>,
+    },
+    Deform {
+        child: usize,
+        warp: Box<Deform>,
+    },
+    Band {
+        child: usize,
+        band: Box<Band>,
+    },
+    Weld {
+        a: usize,
+        b: usize,
+        bead: Box<Weld>,
     },
 }
 
@@ -258,6 +277,11 @@ fn pattern(s: &str) -> Result<u8, String> {
     })
 }
 
+/// Whether a box's or cylinder's edges are bevelled flat instead of rounded.
+fn flat(n: &Value) -> bool {
+    n.get("flat").and_then(Value::as_bool).unwrap_or(false)
+}
+
 impl Program {
     /// Parse the JSON program `orrunfx.unified.sdf_native.compile_model` writes. Children come before their
     /// parents, so a program can't loop.
@@ -285,6 +309,7 @@ impl Program {
                 "box" => Node::Shape(Shape::Box {
                     half: fv::<3>(&n["half"])?,
                     r: f(n, "r")?,
+                    flat: flat(n),
                 }),
                 "sphere" => Node::Shape(Shape::Sphere {
                     radius: f(n, "radius")?,
@@ -303,6 +328,7 @@ impl Program {
                     radius: f(n, "radius")?,
                     height: f(n, "height")?,
                     r: f(n, "r")?,
+                    flat: flat(n),
                 }),
                 "torus" => Node::Shape(Shape::Torus {
                     major: f(n, "major")?,
@@ -418,6 +444,21 @@ impl Program {
                         boxes,
                     }
                 }
+                "sweep" => Node::Shape(Shape::Sweep(Box::new(Sweep::parse(n)?))),
+                "nurbs" => Node::Shape(Shape::Nurbs(Box::new(Nurbs::parse(n)?))),
+                "deform" => Node::Deform {
+                    child: idx(n, "child", i)?,
+                    warp: Box::new(Deform::parse(n)?),
+                },
+                "band" => Node::Band {
+                    child: idx(n, "child", i)?,
+                    band: Box::new(Band::parse(n)?),
+                },
+                "weld" => Node::Weld {
+                    a: idx(n, "a", i)?,
+                    b: idx(n, "b", i)?,
+                    bead: Box::new(Weld::parse(n)?),
+                },
                 "morph" | "groove" => {
                     let k = list(n, "children", |c| {
                         c.as_u64().map(|x| x as usize).ok_or_else(|| err("child"))
@@ -625,6 +666,60 @@ impl Program {
                     });
                 }
                 best.unwrap_or_else(|| vec![f64::INFINITY; p.len()])
+            }
+            Node::Deform { child, warp } => {
+                if warp.displaces() {
+                    let mut d = self.node(*child, p);
+                    let out = |(v, q): (&mut f64, &[f64; 3])| *v = warp.displace(*q, *v);
+                    if p.len() >= PAR_MIN {
+                        d.par_iter_mut().zip(p).for_each(out);
+                    } else {
+                        d.iter_mut().zip(p).for_each(out);
+                    }
+                    return d;
+                }
+                let (q, by): (Vec<[f64; 3]>, Vec<f64>) =
+                    par_map(p, |q| warp.inverse(*q)).into_iter().unzip();
+                let mut d = self.node(*child, &q);
+                d.iter_mut().zip(by).for_each(|(v, s)| *v /= s);
+                d
+            }
+            Node::Band { child, band } => {
+                let mut d = self.node(*child, p);
+                let add = |(v, q): (&mut f64, &[f64; 3])| *v = band.apply(*v, *q);
+                if p.len() >= PAR_MIN {
+                    d.par_iter_mut().zip(p).for_each(add);
+                } else {
+                    d.iter_mut().zip(p).for_each(add);
+                }
+                d
+            }
+            Node::Weld { a, b, bead } => {
+                let along = par_map(p, |q| bead.param(*q));
+                let mut d: Vec<f64> = along.iter().map(|x| x.1).collect();
+                let near: Vec<usize> = (0..p.len()).filter(|i| bead.near(d[*i])).collect();
+                if near.is_empty() {
+                    return d;
+                }
+                // each point with its six neighbours, for the parts' gradients
+                let (h, m) = (bead.step(), near.len());
+                let mut q = Vec::with_capacity(7 * m);
+                for e in 0..7usize {
+                    let s = if e < 4 { h } else { -h };
+                    q.extend(near.iter().map(|i| {
+                        let mut x = p[*i];
+                        if e > 0 {
+                            x[(e - 1) % 3] += s;
+                        }
+                        x
+                    }));
+                }
+                let (da, db) = (self.node(*a, &q), self.node(*b, &q));
+                for (j, i) in near.iter().enumerate() {
+                    let at = |v: &[f64]| std::array::from_fn(|e| v[e * m + j]);
+                    d[*i] = bead.bead(along[*i].0, d[*i], at(&da), at(&db));
+                }
+                d
             }
             Node::Radial { child, mats } => {
                 let mut best: Option<Vec<f64>> = None;
@@ -856,7 +951,20 @@ fn polygon2d(q: [f64; 2], v: &[[f64; 2]]) -> f64 {
 fn shape(s: &Shape, p: &[f64; 3]) -> f64 {
     match s {
         Shape::Mesh(m) => m.distance(*p),
-        Shape::Box { half, r } => {
+        Shape::Sweep(s) => s.distance(*p),
+        Shape::Nurbs(s) => s.distance(*p),
+        Shape::Box {
+            half,
+            r,
+            flat: true,
+        } if *r > 0.0 => {
+            let q = [0, 1, 2].map(|a| p[a].abs() - half[a]);
+            let cut = (q[0] + q[1]).max(q[1] + q[2]).max(q[0] + q[2]) + r;
+            q[0].max(q[1])
+                .max(q[2])
+                .max(cut * std::f64::consts::FRAC_1_SQRT_2)
+        }
+        Shape::Box { half, r, .. } => {
             let q = [
                 p[0].abs() - (half[0] - r),
                 p[1].abs() - (half[1] - r),
@@ -866,7 +974,18 @@ fn shape(s: &Shape, p: &[f64; 3]) -> f64 {
                 - r
         }
         Shape::Sphere { radius } => len3(*p) - radius,
-        Shape::Cylinder { radius, height, r } => {
+        Shape::Cylinder {
+            radius,
+            height,
+            r,
+            flat: true,
+        } if *r > 0.0 => {
+            let (a, b) = (len2(p[0], p[1]) - radius, p[2].abs() - 0.5 * height);
+            a.max(b).max((a + b + r) * std::f64::consts::FRAC_1_SQRT_2)
+        }
+        Shape::Cylinder {
+            radius, height, r, ..
+        } => {
             let d = [
                 len2(p[0], p[1]) - (radius - r),
                 p[2].abs() - (0.5 * height - r),

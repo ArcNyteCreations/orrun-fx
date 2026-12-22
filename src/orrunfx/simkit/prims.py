@@ -41,22 +41,14 @@ def buffer(dev, nbytes: int, data=None):
 class Kernels:
     """The replay kernels of one shader module, loaded once per Replay."""
 
-    _cache: dict = {}
-
-    @classmethod
-    def get(cls, rp, module: str, entries: tuple[str, ...]):
-        key = (id(rp), module)
-        hit = cls._cache.get(key)  # the entry holds its Replay, so an id is reused only after close() drops it
-        if hit is None or hit[0] is not rp:
+    @staticmethod
+    def get(rp, module: str, entries: tuple[str, ...]):
+        have = rp.modules.setdefault(module, {})  # kept by the Replay, so they go when it goes
+        new = [e for e in entries if e not in have]
+        if new:  # (a module's optional parts ask for their own kernels later)
             mod = rp.device.load_module(str(SHADERS / module))
-            cls._cache[key] = (rp, {e: rp.kernel(mod, e) for e in entries})
-        return cls._cache[key][1]
-
-    @classmethod
-    def drop(cls, rp) -> None:
-        """Forget a Replay's kernels (Replay.close: their pipeline layouts are destroyed)."""
-        for key in [k for k, v in cls._cache.items() if v[0] is rp]:
-            del cls._cache[key]
+            have.update({e: rp.kernel(mod, e) for e in new})
+        return have
 
 
 class Scan:

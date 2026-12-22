@@ -11,7 +11,7 @@
 //! Cramer's rule (`_solve3`). The GIL is released.
 
 use numpy::ndarray::Array2;
-use numpy::{IntoPyArray, PyReadonlyArray2};
+use numpy::{IntoPyArray, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use rayon::prelude::*;
@@ -286,8 +286,51 @@ pub fn edge_distance(pl: &[u8], rel: F3, cell: f64) -> f32 {
     }
 }
 
+/// Where distances come from: a compiled program, or the field's own Python function (a sculpted layer, a scan) in
+/// the same batches. The first Python error is kept and raised at the end; until then the distances read far.
+pub enum Source {
+    Program(Program),
+    Call(Py<PyAny>, std::sync::Mutex<Option<PyErr>>),
+}
+
+impl Source {
+    fn dist(&self, p: &[V3], batch: usize) -> Vec<f64> {
+        let (call, failed) = match self {
+            Source::Program(prog) => return eval_batched(prog, p, batch),
+            Source::Call(call, failed) => (call, failed),
+        };
+        let mut out = Vec::with_capacity(p.len());
+        for s in p.chunks(batch.max(1)) {
+            if failed.lock().is_ok_and(|e| e.is_some()) {
+                break;
+            }
+            let got = Python::attach(|py| -> PyResult<Vec<f64>> {
+                let q = Array2::from_shape_fn((s.len(), 3), |(i, k)| s[i][k]).into_pyarray(py);
+                let d = call.call1(py, (q,))?;
+                let d = d.extract::<PyReadonlyArray1<'_, f64>>(py)?;
+                if d.len() != s.len() {
+                    return Err(PyValueError::new_err(
+                        "brick_edges: distance gave another number of values than points",
+                    ));
+                }
+                Ok(d.as_array().to_vec())
+            });
+            match got {
+                Ok(d) => out.extend(d),
+                Err(e) => {
+                    if let Ok(mut f) = failed.lock() {
+                        *f = Some(e);
+                    }
+                }
+            }
+        }
+        out.resize(p.len(), 1e30);
+        out
+    }
+}
+
 struct Ctx<'a> {
-    prog: &'a Program,
+    source: &'a Source,
     origin: V3,
     cell: f64,
     h: f64,
@@ -296,7 +339,7 @@ struct Ctx<'a> {
 
 impl Ctx<'_> {
     fn dist(&self, p: &[V3]) -> Vec<f64> {
-        eval_batched(self.prog, p, self.batch)
+        self.source.dist(p, self.batch)
     }
 
     /// find_edges.grad: unit normals and |grad| by central differences, the 6 offset sets in one call.
@@ -432,7 +475,7 @@ pub struct EdgeArgs {
 
 /// find_edges after the reset: sorted cell ids and their planes.
 pub fn find(
-    prog: &Program,
+    source: &Source,
     st: &Shape<'_>,
     l0: &[[i64; 3]],
     a: &EdgeArgs,
@@ -440,7 +483,7 @@ pub fn find(
 ) -> (Vec<u32>, Vec<u8>) {
     let cell = st.cell;
     let cx = Ctx {
-        prog,
+        source,
         origin: st.origin,
         cell,
         h: 0.01 * cell,
@@ -1321,9 +1364,9 @@ type EdgesOut<'py> = (
 
 /// The sharp-edge cells of a built store (bricks.find_edges with a field program): sorted level-0 cell ids
 /// (brick row * 512 + z*64 + y*8 + x) and their planes (k, 10). numpy twin: find_edges sampling the program
-/// through sdf_eval (same bits).
+/// through sdf_eval (same bits). With ``distance`` (points (n, 3) -> (n,) float64) that is asked instead of a program.
 #[pyfunction]
-#[pyo3(signature = (program, coords, sdf, origin, cell, band, dense_top, top0, dims, far, cos_t, cos10, batch, per, meshes=None))]
+#[pyo3(signature = (program, coords, sdf, origin, cell, band, dense_top, top0, dims, far, cos_t, cos10, batch, per, meshes=None, distance=None))]
 #[allow(clippy::too_many_arguments)]
 pub fn brick_edges<'py>(
     py: Python<'py>,
@@ -1342,10 +1385,16 @@ pub fn brick_edges<'py>(
     batch: usize,
     per: usize,
     meshes: MeshArgs<'py>,
+    distance: Option<Py<PyAny>>,
 ) -> PyResult<EdgesOut<'py>> {
     guard("brick_edges", || {
-        let ms = take_meshes(py, meshes)?;
-        let prog = Program::parse(program, &ms).map_err(PyValueError::new_err)?;
+        let source = match distance {
+            Some(call) => Source::Call(call, std::sync::Mutex::new(None)),
+            None => {
+                let ms = take_meshes(py, meshes)?;
+                Source::Program(Program::parse(program, &ms).map_err(PyValueError::new_err)?)
+            }
+        };
         if !(cell > 0.0 && cell.is_finite() && band > 0.0) {
             return Err(PyValueError::new_err(
                 "brick_edges: cell and band must be positive",
@@ -1405,9 +1454,14 @@ pub fn brick_edges<'py>(
                     sdf: sl,
                     ix,
                 };
-                Ok(find(&prog, &st, &cs[0], &args, batch.max(1)))
+                Ok(find(&source, &st, &cs[0], &args, batch.max(1)))
             })
             .map_err(PyValueError::new_err)?;
+        if let Source::Call(_, failed) = source {
+            if let Some(e) = failed.into_inner().ok().flatten() {
+                return Err(e);
+            }
+        }
         let k = cid.len();
         Ok((
             numpy::ndarray::Array1::from(cid).into_pyarray(py),

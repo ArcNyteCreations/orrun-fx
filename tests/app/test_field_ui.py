@@ -187,7 +187,7 @@ def test_the_lens_lists_a_field_nodes_shapes_with_hide_solo_and_reorder(app, win
 
 def test_the_draw_cut_tool_drags_a_box_out_and_cuts_it(app, window):
     """F4b: Draw Cut, box mode cut: drag corner to corner on the top face; the outline and its size show while
-    dragging, and release cuts the pocket (one command)."""
+    dragging, the cut is live after release, and a click confirms it (one command)."""
     from PySide6.QtCore import QPoint, Qt
     from PySide6.QtTest import QTest
 
@@ -207,7 +207,9 @@ def test_the_draw_cut_tool_drags_a_box_out_and_cuts_it(app, window):
     assert v.field_label[0].startswith("Cut box\n")
     v.grab()  # the tag paints without error
     QTest.mouseRelease(v, Qt.LeftButton, Qt.NoModifier, c + QPoint(40, 30))
-    assert v.field_preview is None
+    assert window.cut_mode.cut is not None and len(window.engine.scene.graph["nodes"]) == n
+    QTest.mouseClick(v, Qt.LeftButton, Qt.NoModifier, c + QPoint(40, 30))
+    assert v.field_preview is None and v.field_label is None and window.cut_mode.cut is None
     wait(app, lambda: len(window.engine.scene.graph["nodes"]) == n + 1)  # the outline, cut by "cut" itself
     new = (set(window.engine.scene.graph["nodes"]) - {"hull", "port", "cut", "hull_mesh"}).pop()
     assert window.engine.get_node(new)["type"] == "field_outline"

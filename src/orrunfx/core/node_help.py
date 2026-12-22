@@ -12,10 +12,11 @@ from __future__ import annotations
 from . import nodegraph as G
 
 SHAPES = {"geometry": "circle", "objects": "square", "field": "diamond", "solver": "hexagon", "coupling": "ring",
-          "terrain": "triangle", "terrain_feature": "pentagon"}
+          "terrain": "triangle", "terrain_feature": "pentagon", "layers": "square", "mask": "circle", "texture": "diamond"}
 # the zone socket pairs a zone's start with its end: the card lists it apart (``zone``), the editor draws the zone
 # what feeds an input of each kind in an example network (a node with no inputs, or one already fed here)
-FEEDER = {"geometry": "grid", "objects": "rigid_box", "field": "field_box"}
+FEEDER = {"geometry": "grid", "objects": "rigid_box", "field": "field_box",
+          "layers": "paint_fill", "mask": "mask_noise", "texture": "tex_noise"}
 # example networks where the generic one would not show the node well: [(id, type, params)], [(a, out, b, in)]
 EXAMPLES: dict[str, dict] = {
     "fluid_solver": {"nodes": [("water", "fluid_block", {}), ("fluid_solver", "fluid_solver", {}),
@@ -28,6 +29,12 @@ EXAMPLES: dict[str, dict] = {
                                ("output", "output", {})],
                      "links": [("crate", "objects", "rigid_solver", "objects"),
                                ("rigid_solver", "state", "output", "solvers")]},
+    "sim_scene": {"nodes": [("water", "liquid_body", {}), ("liquid_solver", "liquid_solver", {}),
+                            ("sand", "mpm_body", {}), ("mpm_solver", "mpm_solver", {}), ("sim_scene", "sim_scene", {}),
+                            ("output", "output", {})],
+                  "links": [("water", "objects", "liquid_solver", "objects"), ("sand", "objects", "mpm_solver", "objects"),
+                            ("liquid_solver", "state", "sim_scene", "solvers"),
+                            ("mpm_solver", "state", "sim_scene", "solvers"), ("sim_scene", "state", "output", "solvers")]},
     "output": {"nodes": [("crate", "rigid_box", {}), ("rigid_solver", "rigid_solver", {}), ("output", "output", {})],
                "links": [("crate", "objects", "rigid_solver", "objects"), ("rigid_solver", "state", "output", "solvers")]},
     "hair_roots": {"nodes": [("head", "sphere_mesh", {}), ("hair_roots", "hair_roots", {})],

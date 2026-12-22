@@ -54,7 +54,7 @@ def test_render_menu_and_settings_dialog(app, tmp_path):
     d.min_box.setValue(32)
     d.time_box.setValue(90.0)
     d.clamp_i_box.setValue(10.0)
-    assert d.glare_box.text() == "Off"  # format 24
+    assert d.glare_box.text() == "Off"  # format 26
     d.glare_box.setValue(0.2)
     d.streak_box.setValue(6)
     d.apply()
