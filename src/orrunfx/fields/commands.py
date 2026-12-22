@@ -372,7 +372,7 @@ class FieldCommands:
         acc: dict = {}
         for fr in range(1, frames + 1):
             sim.step()
-            g = gas.gas.grid
+            g = getattr(gas.gas, "cg", gas.gas.grid)
             if g.n_active and "temperature" in gas.gas.channels:
                 dx = float(g.dx)
                 ijk = g.voxel_coords()

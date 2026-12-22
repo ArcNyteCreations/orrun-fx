@@ -27,6 +27,7 @@ from ..gas.sources import BOX, SPHERE
 from ..scene.scene import GasDomain, GasSource, Scene
 
 ENGINES = ("simkit", "warp")
+FIRE_FPS = 96  # fewest steps a second for burning with oxygen
 COMBUSTION = ("simple", "oxygen")
 
 MIN_SYNC_FPS = 24.0
@@ -82,6 +83,7 @@ class GasDomainSolver:
                              f"{', '.join(VELOCITY_ADVECTION)}")
         if dom.combustion not in COMBUSTION:
             raise ValueError(f"gas domain {dom.name!r}: combustion must be one of {', '.join(COMBUSTION)}")
+        self.split = False  # the air on voxels twice the size of the gas's (GasDomain.air "fast")
         self.oxygen = False  # burning with oxygen (gas/vk.py VkOxygenCombustion): set below once the engine is known
         channels = [Channel("density", decay=dom.dissipation), Channel("temperature", decay=dom.cooling, threshold=0.5)]
         self.scene_sources: list[GasSource] = [s for s in scene.gas_sources if s.solver == self.name]
@@ -117,6 +119,10 @@ class GasDomainSolver:
             self.burns = True
             self.burner = (vk.VkBurning if self.vk else BurningSolids)(heat=dom.heat, ambient=dom.ambient)
         self.oxygen = self.vk and self.burns and dom.combustion == "oxygen"
+        self.split = (self.vk and dom.air == "fast" and dom.advection == "conservative"
+                      and dom.velocity_advection == "maccormack")
+        if self.split:
+            st = replace(st, dx=2.0 * dom.voxel_size, split=True)
         if self.oxygen:
             st = replace(st, molecular=True)
             channels = [channels[0], replace(channels[1], intensive=True), Channel("fuel", intensive=True),
@@ -214,9 +220,10 @@ class GasDomainSolver:
         frame, so the scheduler sees ``max_dt`` before the frame starts."""
         frame_dt = 1.0 / self.fps
         speed = self.gas.max_speed() + float(np.linalg.norm(self.domain.wind))
-        reach = self.domain.cfl * self.domain.voxel_size * (self.PROXY_CFL if self.proxy else 1.0)
+        reach = self._reach() * (self.PROXY_CFL if self.proxy else 1.0)
         n = math.ceil(speed * frame_dt / max(reach, 1e-9) - 1e-9)
-        n = min(max(n, 1), max(1, self.domain.max_steps))
+        least = math.ceil(frame_dt * FIRE_FPS - 1e-9) if self.oxygen and not self.proxy else 1  # soot forms in 20 ms
+        n = min(max(n, least), max(1, self.domain.max_steps))
         self._stride = 1
         if self.proxy and n == 1:  # slow: one step every few frames, still within the reach
             self._stride = int(min(self.PROXY_STRIDE, max(1, reach // max(speed * frame_dt, 1e-9))))
@@ -267,7 +274,7 @@ class GasDomainSolver:
         domain is one pressure solve, so it runs or freezes whole."""
         from ..core.activity import Regions
 
-        g = self.gas.grid
+        g = self._cells
         boxes = []
         if g.n_active:
             t = g.active_tiles()
@@ -305,7 +312,7 @@ class GasDomainSolver:
         if t <= 0.0 or self.frozen:
             return self.missed
         speed = self.gas.max_speed() + float(np.linalg.norm(self.domain.wind))
-        n = math.ceil(speed * t / max(self.domain.cfl * self.domain.voxel_size, 1e-9) - 1e-9)
+        n = math.ceil(speed * t / max(self._reach(), 1e-9) - 1e-9)
         n = min(max(n, 1), max(1, self.domain.max_steps * math.ceil(t * self.fps - 1e-9)))
         for _ in range(n):
             self._ride()
@@ -323,6 +330,15 @@ class GasDomainSolver:
         self._colliders[source] = colliders
         if self.burner is not None:
             self.burner.watch(source, colliders)
+
+    @property
+    def _cells(self):
+        """The grid smoke, heat and fire live on (finer than the air's with a split)."""
+        return self.gas.cg if self.vk else self.gas.grid
+
+    def _reach(self) -> float:
+        """How far the air may move in a step: cfl voxels of the grid it is solved on."""
+        return self.domain.cfl * self.domain.voxel_size * (2.0 if self.split else 1.0)
 
     def _rasterize(self, gas: GasSolver) -> None:
         g = gas.grid
@@ -453,7 +469,7 @@ class GasDomainSolver:
 
     # -- read-out --------------------------------------------------------------
     def stats(self) -> dict:
-        g = self.gas.grid
+        g = self._cells
         last = self.gas.last
         return {
             "active_tiles": g.n_active,
@@ -472,13 +488,13 @@ class GasDomainSolver:
         }
 
     def max_value(self, channel: str) -> float:
-        v = self.gas.grid.values(channel)
+        v = self._cells.values(channel)
         return float(v.max()) if v.size else 0.0
 
     def preview(self, max_points: int = 40_000, threshold: float = 0.02):
         """Voxels worth drawing in the viewport: centres (N, 3), smoke density (N,) and heat 0..1 (N,), where
         heat is the flame (or, without fire, temperature over 600 K). Thinned evenly past ``max_points``."""
-        g = self.gas.grid
+        g = self._cells
         if not g.n_active:
             return np.zeros((0, 3), np.float32), np.zeros(0, np.float32), np.zeros(0, np.float32)
         dens = g.values("density")
@@ -495,7 +511,7 @@ class GasDomainSolver:
         (``orrunrender.volume.Grid``: leaf coordinates, (n, 8, 8, 8) blocks indexed [x, y, z], voxel size, the
         centre of voxel 0): density, temperature above ambient and flame (when it burns) on the leaves that hold
         smoke or heat, as float16 (it crosses to the viewport's process). None when there is nothing to draw."""
-        g = self.gas.grid
+        g = self._cells
         if not g.n_active:
             return None
         dens = g.tile_values("density")
@@ -536,8 +552,12 @@ class GasDomainSolver:
         from ..gas.vdb import grids_from_tilegrid, write_vdb
 
         names = {c: c for c in self.gas.channels}
-        names["velocity"] = "velocity"
-        grids = grids_from_tilegrid(self.gas.grid, names)
+        if self.split:
+            grids = grids_from_tilegrid(self._cells, names)
+            grids += grids_from_tilegrid(self.gas.grid, {"velocity": "velocity"})
+        else:
+            names["velocity"] = "velocity"
+            grids = grids_from_tilegrid(self.gas.grid, names)
         for gr in grids:
             gr.metadata["orrunfx_ambient"] = float(self.domain.ambient)
             gr.metadata["orrunfx_fire"] = "soot" if self.oxygen else "flame"

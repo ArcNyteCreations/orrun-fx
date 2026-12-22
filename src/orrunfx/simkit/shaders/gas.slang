@@ -684,6 +684,79 @@ ENTRY void gas_molecular(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     A.p[0][n] = min(A.p[0][n] * A.s[2] + m, A.s[1]);
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// fine gas over coarser air (GasSettings.split; Stomakhin et al. 2026): heat, fuel, oxygen and soot live on voxels half
+// the size of the ones the air and its pressure are solved on
+ENTRY void gas_prolong(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // over the fine grid; p0 coarse field, p1 fine out; s0 scale; i0 location (0..2 face, 3 cell); g2 = coarse grid
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    A.p[1][n] = A.s[0] * sample(A.g2, A.p[0], point_of(g, A.i[0], i, j, k), offset_of(A.i[0]));
+}
+
+ENTRY void gas_restrict(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // over the coarse grid; p0 fine field, p1 coarse out, p2 child table; s0 ambient [K]: above 0 the field is a
+    // temperature and the mean keeps its lift, not its kelvins; g2 = fine grid
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    Grid* f = A.g2;
+    int* child = (int*)A.p[2];
+    float s = 0.0, amb = A.s[0];
+    for (int q = 0; q < 8; q++)
+    {
+        int m = child_index(f, child, n >> 9, home_tile, 2 * i + (q >> 2), 2 * j + ((q >> 1) & 1), 2 * k + (q & 1));
+        if (m < 0) continue;
+        float x = A.p[0][m];
+        s += amb > 0.0 ? x / (amb + max(x, 0.0)) : x;
+    }
+    s *= 0.125;
+    A.p[1][n] = amb > 0.0 ? amb * s / max(1.0 - s, 0.01) : s;
+}
+
+// Swirls the coarse air cannot hold, as strong as its subgrid energy says: the curl of a noise potential kept on the
+// voxel edges, so the added air is free of divergence to rounding. nu (already scaled to this grid) gives the energy.
+float swirl_edge(Grid* g, float* nu, uint state, int axis, int i, int j, int k, float freq, float3 shift, float time)
+{
+    float3 p = origin(g) + float3(float(i), float(j), float(k)) * g.dx;
+    p[axis] += 0.5 * g.dx;
+    int a = axis == 0 ? 0 : 1, b = axis == 1 ? 0 : 1, c = axis == 2 ? 0 : 1;
+    float e = 0.25 * (value_n(g, nu, i, j, k) + value_n(g, nu, i - a, j - b, k - c)
+            + (axis == 0 ? value_n(g, nu, i, j - 1, k) + value_n(g, nu, i, j, k - 1)
+             : axis == 1 ? value_n(g, nu, i - 1, j, k) + value_n(g, nu, i, j, k - 1)
+                         : value_n(g, nu, i - 1, j, k) + value_n(g, nu, i, j - 1, k)));
+    if (e <= 0.0) return 0.0;
+    return e * noise(state + uint(axis) * 7919u, float4((p - shift) * freq, time));
+}
+
+ENTRY void gas_swirl(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0..2 fine u v w (added to), p3 fine nu; s0 potential per nu, s1 1 / swirl size, s2 time in turnovers, s3..5 how
+    // far the noise has been carried; i0 seed
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    uint st = rand_init(A.i[0]);
+    float* nu = A.p[3];
+    float f = A.s[1], t = A.s[2], q = A.s[0] * g.inv_dx;
+    float3 h = float3(A.s[3], A.s[4], A.s[5]);
+    float x0 = swirl_edge(g, nu, st, 0, i, j, k, f, h, t), y0 = swirl_edge(g, nu, st, 1, i, j, k, f, h, t),
+          z0 = swirl_edge(g, nu, st, 2, i, j, k, f, h, t);
+    A.p[0][n] += q * (swirl_edge(g, nu, st, 2, i, j + 1, k, f, h, t) - z0 - swirl_edge(g, nu, st, 1, i, j, k + 1, f, h, t) + y0);
+    A.p[1][n] += q * (swirl_edge(g, nu, st, 0, i, j, k + 1, f, h, t) - x0 - swirl_edge(g, nu, st, 2, i + 1, j, k, f, h, t) + z0);
+    A.p[2][n] += q * (swirl_edge(g, nu, st, 1, i + 1, j, k, f, h, t) - y0 - swirl_edge(g, nu, st, 0, i, j + 1, k, f, h, t) + x0);
+}
+
+ENTRY void gas_swell(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // p0..2 u v w, p3 out: how fast the gas in a voxel swells [1/s] with the very faces the fluxes use
+    Args* A = pc.a; Grid* g = pc.g;
+    VOXEL(g)
+    A.p[3][n] = g.inv_dx * (face_speed(g, A.p[0], 0, i + 1, j, k) - face_speed(g, A.p[0], 0, i, j, k)
+                          + face_speed(g, A.p[1], 1, i, j + 1, k) - face_speed(g, A.p[1], 1, i, j, k)
+                          + face_speed(g, A.p[2], 2, i, j, k + 1) - face_speed(g, A.p[2], 2, i, j, k));
+}
+
 float heat_mask(Grid* g, float* temp, float* flame, int has_flame, float heat_scale, int i, int j, int k)
 {
     if (heat_scale <= 0.0) return 1.0;

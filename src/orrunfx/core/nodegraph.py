@@ -32,6 +32,7 @@ import random
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, fields, replace
+from functools import partial
 from typing import Any
 
 from ..anim import keys as _K
@@ -568,7 +569,7 @@ _SIDES = {"ground": ("-z",), "open": (), "walls": ("-x", "+x", "-y", "+y", "-z")
 # Measured flame temperatures of fires are 1300-1500 K (McCaffrey 1979; the 2200 K before is a premixed flame's)
 SOOT_PRESETS = {"wreckage_fire": "soot", "thruster": "soot", "explosion": "soot"}  # fuel-rich: black smoke
 FLAME_RISE = 1200.0  # K above ambient, new nodes from Gas Domain v3 / Pyro Preset v3
-_DOMAIN_PARAMS = {**{k: v for k, v in P.SPECS["gas_domain"].items() if k not in ("advection", "subgrid", "look", "combustion")},  # v1
+_DOMAIN_PARAMS = {**{k: v for k, v in P.SPECS["gas_domain"].items() if k not in ("advection", "subgrid", "look", "combustion", "air")},  # v1
                   "sides": ParamSpec("Closed sides", choices=tuple(_SIDES),
                                      help="ground: solid floor, open elsewhere; open: gas leaves on every side; "
                                           "walls: floor and four walls, open top")}
@@ -618,12 +619,12 @@ AIR_FLAME_RISE = 2250.0  # K above ambient: fuel and air in perfect proportion, 
 
 
 @node("gas_domain", "Gas Domain", "source", "geometry", outputs=[OBJ_OUT], makes="gas_domain", version=4,
-      upgrade=lambda p: {**p, "combustion": "simple"},
+      upgrade=lambda p: {**p, "combustion": "simple", "air": "full"},
       params={**_DOMAIN_PARAMS, "advection": P.SPECS["gas_domain"]["advection"],
               "subgrid": P.SPECS["gas_domain"]["subgrid"], "look": P.SPECS["gas_domain"]["look"],
-              "combustion": P.SPECS["gas_domain"]["combustion"]},
+              "combustion": P.SPECS["gas_domain"]["combustion"], "air": P.SPECS["gas_domain"]["air"]},
       defaults={**_DOMAIN_DEFAULTS, "sides": "ground", "advection": "conservative", "subgrid": "deardorff",
-                "max_temperature": AIR_FLAME_RISE, "look": "smoke", "combustion": "oxygen", "expansion": 1.0,
+                "max_temperature": AIR_FLAME_RISE, "look": "smoke", "combustion": "oxygen", "air": "fast", "expansion": 1.0,
                 "soot": 0.2, "cooling": 0.2})
 def _gas_domain_v4(ctx, inputs, p):
     """The air the gas solver fills with smoke, heat and fire (only busy parts cost memory). Fuel burns where it meets
@@ -667,13 +668,13 @@ _PYRO_DEFAULTS = {"preset": "campfire", "position": (0.0, 0.0, 0.0), "scale": 1.
       defaults=_PYRO_DEFAULTS,
       summary="A {preset} at {position:pos}, {scale}× size")
 def _pyro_preset(ctx, inputs, p, advection: str = "maccormack", engine: str = "warp", subgrid: str = "none",
-                 max_temperature: float | None = None, look: str = "soot"):
+                 max_temperature: float | None = None, look: str = "soot", build=None):
     """A ready-made smoke or fire setup: a gas domain named after the node and its sources (node.fire...).
     Wire it into a Gas Solver; tweak it by changing the preset's values or replacing it with Gas Domain and
     Gas Source nodes."""
-    from ..gas.presets import build
+    from ..gas import presets
 
-    dom, sources = build(p["preset"], ctx.node_id, p["position"], p["scale"], p["detail"])
+    dom, sources = (build or presets.build)(p["preset"], ctx.node_id, p["position"], p["scale"], p["detail"])
     dom = replace(dom, advection=advection, engine=engine, subgrid=subgrid,
                   max_temperature=dom.max_temperature if max_temperature is None else max_temperature,
                   look=SOOT_PRESETS.get(p["preset"], look))
@@ -717,6 +718,22 @@ def _pyro_preset_v4(ctx, inputs, p):
     out = _pyro_preset_v3(ctx, inputs, p)["objects"]
     b = flame_brightness(p["preset"], p["scale"])
     return {"objects": replace(out, gas_domains=tuple(replace(d, flame_brightness=b) for d in out.gas_domains))}
+
+
+@node("pyro_preset", "Pyro Preset", "source", "geometry", outputs=[OBJ_OUT], params=_PYRO_PARAMS,
+      defaults=_PYRO_DEFAULTS, version=5, upgrade=dict)
+def _pyro_preset_v5(ctx, inputs, p):
+    """A ready-made smoke or fire setup: a gas domain named after the node and its sources (node.fire...).
+    Wire it into a Gas Solver; tweak it by changing the preset's values or replacing it with Gas Domain and
+    Gas Source nodes. Campfire, torch, candle and wreckage fire burn with the oxygen they meet and glow as hot soot
+    does (version 4 burned fuel wherever it was hot)."""
+    from ..gas.presets import REAL_FIRES, build
+
+    if p["preset"] not in REAL_FIRES:
+        return _pyro_preset_v4(ctx, inputs, p)
+    out = _pyro_preset(ctx, inputs, p, advection="conservative", engine="simkit", subgrid="deardorff",
+                       max_temperature=AIR_FLAME_RISE, look="smoke", build=partial(build, real=True))["objects"]
+    return {"objects": out}
 
 
 # -- MPM: sand, snow, mud (docs/MPM.md) -----------------------------------------------------------

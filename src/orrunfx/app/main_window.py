@@ -245,7 +245,7 @@ PANELS = {
                     ("Welds", ("welded", "weld_strength")), ("Sound", ("sound_material",))),
     "gas_domain": (("Domain", ("lo", "hi", "voxel_size")),
                    ("Air", ("ambient", "wind", "buoyancy", "smoke_weight", "vorticity", "dissipation", "cooling")),
-                   ("Fire", ("combustion", "ignition", "burn_rate", "heat", "max_temperature", "soot", "flame_lifetime",
+                   ("Fire", ("combustion", "air", "ignition", "burn_rate", "heat", "max_temperature", "soot", "flame_lifetime",
                              "expansion", "flame_brightness")),
                    ("Detail", ("turbulence", "turbulence_size", "drag", "cfl", "max_steps", "pad", "max_tiles"))),
     "gas_source": (("Emitter", ("center", "size", "shape", "attach_to", "start", "end")),

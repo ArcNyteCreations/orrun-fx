@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Fine gas over coarser air (GasSettings.split): the fine grid keeps what the coarse one promises."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from orrunfx.gas.settings import Channel, GasSettings, Source
+
+
+@pytest.fixture(autouse=True)
+def _device():
+    from orrunfx.core import vulkan_backend
+
+    if not vulkan_backend.pick().usable:
+        pytest.skip("no Vulkan device (hardware or lavapipe)")
+
+
+def _solver(detail=0.0, **kw):
+    from orrunfx.gas.vk import VkGasSolver
+
+    s = VkGasSolver(GasSettings(lo=(-0.8, -0.8, 0.0), hi=(0.8, 0.8, 1.6), dx=0.1, scalar_advection="conservative",
+                                subgrid="deardorff", split=True, detail=detail, **kw),
+                    [Channel("density", threshold=1e-6), Channel("temperature", threshold=0.5),
+                     Channel("share", threshold=1e-3, intensive=True)])
+    return s
+
+
+def test_smoke_is_kept_and_shares_stay_shares():
+    """Smoke let go in rising air keeps its mass; a share that is 1 inside a blob never passes 1, swirls or not."""
+    s = _solver(detail=1.0)
+    s.sources = [Source(transform=(0, 0, 0.4, 0, 0, 0, 1), size=(0.25,) * 3,
+                        values={"density": 1.0, "temperature": 300.0, "share": 1.0})]
+    s.step(1 / 48)
+    s.sources = []
+    m0 = s.total("density")
+    for _ in range(12):
+        s.step(1 / 48)
+    assert s.cg.dx == pytest.approx(0.05) and s.cg.n_active > 0
+    assert s.total("density") + s.lost["density"] == pytest.approx(m0, rel=2e-3)
+    assert s.cg.values("share").max() < 1.02
+    assert s.nonfinite() == 0
+    s.close()
+
+
+def test_coarse_copies_and_lift():
+    """The air's copy of smoke is the mean of its 8 fine voxels; of heat, the mean that lifts as much."""
+    s = _solver()
+    s.sources = [Source(transform=(0, 0, 0.4, 0, 0, 0, 1), size=(0.25,) * 3,
+                        values={"density": 1.0, "temperature": 900.0})]
+    s.step(1 / 48)
+    g, f = s.grid, s.cg
+    for name in ("density", "temperature"):
+        coarse, fine = g.values(name), f.values(name)
+        lift = (lambda x: x / (s.s.ambient + x)) if name == "temperature" else (lambda x: x)
+        assert lift(coarse).astype(np.float64).sum() == pytest.approx(lift(fine).astype(np.float64).sum() / 8, rel=2e-2)
+    s.close()
+
+
+def test_swirls_add_no_divergence_and_the_energy_they_should():
+    from orrunfx.gas.vk import FINE_NU
+
+    out = {}
+    for detail in (0.0, 1.0):
+        s = _solver(detail=detail)
+        s.cg.set_tiles(s.cg.tiles_in_box((-0.8, -0.8, 0.0), (0.79, 0.79, 1.59)))
+        s.grid.set_tiles(s.grid.tiles_in_box((-0.8, -0.8, 0.0), (0.79, 0.79, 1.59)))
+        k = 0.5
+        s.grid.set_field("nu_t", np.full(s.grid.capacity * 512, s.s.subgrid_cv * s.grid.dx * np.sqrt(k), np.float32))
+        pl = s.r.plan()
+        s._fine_air(pl, 0.01)
+        pl.run()
+        f = s.cg
+        ijk = f.voxel_coords()
+        inner = ((ijk > 4) & (ijk < np.array(f.shape) - 5)).all(1)
+        out[detail] = ([f.values(c)[inner] for c in "uvw"], f.values("expansion")[inner])
+        s.close()
+    assert all(np.abs(v).max() < 1e-6 for v in out[0.0][0])
+    vel, div = out[1.0]
+    rms = np.sqrt(np.mean([np.mean(v.astype(np.float64)**2) for v in vel]))
+    want = np.sqrt(2 / 3 * (1 - 0.5 ** (2 / 3)) * 0.5)
+    print("swirl rms", rms, "want", want)
+    assert np.abs(div).max() * 0.05 < 1e-4 * rms * 10
+    assert rms == pytest.approx(want, rel=0.15)
+    assert FINE_NU < 0.5

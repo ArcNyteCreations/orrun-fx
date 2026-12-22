@@ -30,12 +30,13 @@ def puffing(d: float) -> float:
 
 def fire(q_kw: float, size, dx: float, box, *, shape: int = 1, temperature: float = 700.0, buoyancy: float = 1.0,
          vorticity: float = 0.2, smoke: float = 0.2, turbulence: float = 0.0, noise: float = 0.3,
-         noise_size: float = 0.05, **burning) -> VkGasSolver:
+         noise_size: float = 0.05, split: bool = False, detail: float = 1.0,
+         **burning) -> VkGasSolver:
     ch = [Channel("density"), Channel("temperature", threshold=0.5, intensive=True), Channel("fuel", intensive=True),
           Channel("flame", diffuses=False), Channel("burnt", intensive=True)]
     s = VkGasSolver(GasSettings(lo=(-box[0], -box[0], 0.0), hi=(box[0], box[0], box[1]), dx=dx, buoyancy=buoyancy,
                                 vorticity=vorticity, scalar_advection="conservative", subgrid="deardorff",
-                                molecular=True, pad=1), ch)
+                                molecular=True, pad=1, split=split, detail=detail), ch)
     s.reactions.append(VkOxygenCombustion(soot=smoke, **burning))
     if turbulence:
         s.forces.append(VkTurbulence(strength=turbulence, size=2.0 * noise_size))
@@ -45,7 +46,7 @@ def fire(q_kw: float, size, dx: float, box, *, shape: int = 1, temperature: floa
 
 
 def dense(s, names) -> tuple[dict, np.ndarray]:
-    g = s.grid
+    g = s.cg
     t = g.active_tiles()
     lo = t.min(0)
     dim = (t.max(0) - lo + 1) * 8
@@ -85,10 +86,10 @@ def measure(s, seconds: float, settle: float, fps: float = 48.0, bright: float =
         nonlocal peak, steps
         steps += n
         d, o = dense(s, ("flame", "temperature"))
-        im = picture(d["flame"], d["temperature"] + s.s.ambient, s.grid.dx)
+        im = picture(d["flame"], d["temperature"] + s.s.ambient, s.cg.dx)
         rows = np.nonzero(im.max(0) > bright)[0]
         if fr >= settle * fps:
-            tops.append(o[2] + (rows[-1] + 1) * s.grid.dx if len(rows) else 0.0)
+            tops.append(o[2] + (rows[-1] + 1) * s.cg.dx if len(rows) else 0.0)
             light.append(float(im.sum()))
             peak = max(peak, float(d["temperature"].max()) + s.s.ambient)
         if fr in keep:

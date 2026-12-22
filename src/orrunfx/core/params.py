@@ -267,6 +267,9 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
         "combustion": ParamSpec("Burning", choices=("oxygen", "simple"),
                                 help="oxygen: fuel burns only where it meets air, as real fire does, with soot that "
                                      "glows by its temperature; simple: fuel burns wherever it is hot (older shots)"),
+        "air": ParamSpec("Air motion", choices=("fast", "full"),
+                         help="fast: the air moves on voxels twice the size, smoke and fire keep theirs, so a step costs "
+                              "far less; full: the air is solved as finely as the fire"),
         "subgrid": ParamSpec("Subgrid turbulence", choices=("deardorff", "none"),
                              help="deardorff: heat and smoke mix into the air as in real turbulent plumes; "
                                   "none: only the grid mixes (hot columns rise without spreading)"),

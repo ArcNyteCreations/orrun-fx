@@ -350,6 +350,7 @@ def _check_gas(scene, seen: set) -> None:
             if getattr(d, name) < 0:
                 raise ValueError(f"gas domain {d.name!r}: {name} cannot be negative")
         check_choice(d.combustion, ("simple", "oxygen"), "gas combustion")
+        check_choice(d.air, ("full", "fast"), "gas air motion")
         check_choice(d.solver, SOLVERS, "solver")
     for g in getattr(scene, "gas_sources", []):
         check_name(g.name)

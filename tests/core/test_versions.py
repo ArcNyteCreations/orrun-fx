@@ -18,7 +18,8 @@ OUTDATED = {"format21-field-paint-v1.orrun": ["crate_paint"], "format2-hair-sim-
             "format2-scatter-v1.orrun": ["pebbles"], "format5-gas-maccormack.orrun": ["box", "torch"],
             "format6-hair-object-v1.orrun": ["mane"], "format10-gas-domain-v2.orrun": ["box", "torch"],
             "format19-open-smoke-and-sand.orrun": ["air"],
-            "format10-mpm-snow-v1.orrun": ["snowball"], "format22-pyro-preset-v3.orrun": ["candle"]}
+            "format10-mpm-snow-v1.orrun": ["snowball"], "format22-pyro-preset-v3.orrun": ["candle"],
+            "format22-pyro-preset-v4.orrun": ["candle"]}
 
 
 # -- the scene file format ---------------------------------------------------------------------------
@@ -54,14 +55,17 @@ def test_mpm_body_v1_snow_keeps_the_first_snow():
     assert [b.material for b in e.scene.mpm_bodies] == ["packed_snow"]
 
 
-def test_pyro_preset_v3_candle_keeps_its_glow():
-    """A candle saved with Pyro Preset version 3 draws as it did; upgrading makes its flame bright (version 4)."""
+@pytest.mark.parametrize(("version", "glow"), [(3, 1.0), (4, 300.0)])
+def test_old_pyro_preset_candles_burn_as_they_did(version, glow):
+    """A candle saved with Pyro Preset version 3 or 4 keeps its fire and glow; upgraded, it burns with oxygen."""
     e = Engine()
-    e.load_scene(str(Path(__file__).parent.parent / "data" / "scenes" / "format22-pyro-preset-v3.orrun"))
-    assert e.scene.gas_domains[0].flame_brightness == 1.0
+    e.load_scene(str(Path(__file__).parent.parent / "data" / "scenes" / f"format22-pyro-preset-v{version}.orrun"))
+    d = e.scene.gas_domains[0]
+    assert (d.flame_brightness, d.combustion, d.air) == (glow, "simple", "full")
     up = e.upgrade_node("candle")
-    assert (up["from_version"], up["version"]) == (3, 4)
-    assert e.scene.gas_domains[0].flame_brightness > 1.0
+    assert (up["from_version"], up["version"]) == (version, 5)
+    d = e.scene.gas_domains[0]
+    assert (d.flame_brightness, d.combustion) == (1.0, "oxygen") and e.scene.gas_sources[0].fire_power > 0
 
 
 def test_migration_from_format_0_marks_nodes_version_1():

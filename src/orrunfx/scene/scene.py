@@ -752,6 +752,9 @@ class GasDomain:
     # or "oxygen" (only where it meets air, until the air is used up: thin sheets round a dark core, soot that glows by
     # its real temperature and burns off at the edge; docs/PYRO.md "Burning with oxygen"). Simkit engine only.
     combustion: str = "simple"
+    # the voxels the air and its pressure are solved on: "full" (``voxel_size``) or "fast" (twice that, with smoke,
+    # heat and fire still on ``voxel_size`` and small swirls put back; docs/PYRO.md "Fine fire over coarser air")
+    air: str = "full"
     # how the air's own motion is carried: "maccormack" (one back-trace a step: swirls and vortex rings fade within
     # a few voxels' travel) or "flow_map" (Leapfrog Flow Maps, Sun et al. 2025: swirls keep their strength, rings
     # travel; experimental, not a node parameter yet: docs/PYRO.md). Simkit engine only.

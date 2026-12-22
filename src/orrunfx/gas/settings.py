@@ -83,6 +83,10 @@ class GasSettings:
     subgrid: str = "none"
     subgrid_cv: float = 0.1
     molecular: bool = False  # air's own mixing too, which rules flames a few centimetres across (simkit engine)
+    # heat, fuel, oxygen and smoke on voxels of half ``dx``, the air and its pressure on ``dx`` (simkit engine): fine
+    # flames for about a quarter of the memory and a fraction of the time of solving it all finely
+    split: bool = False
+    detail: float = 1.0  # with ``split``: swirls between the two voxel sizes, 1 = as strong as the subgrid energy says
     prandtl_t: float = 0.5  # turbulent Prandtl / Schmidt number for heat, smoke and fuel
     # velocity (simkit engine): "maccormack" (one back-trace a step) or "flow_map" (Leapfrog Flow Maps, Sun et al.
     # 2025: leapfrog midpoint steps, and every ``flow_map_steps`` steps the velocity is carried from the cycle's
