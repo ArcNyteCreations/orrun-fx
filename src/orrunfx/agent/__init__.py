@@ -95,6 +95,8 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "render": ("get_render_settings", "set_render_settings", "render_final"),
     "lighting": ("list_light_presets", "apply_light_preset", "get_lighting", "set_lighting", "add_light", "set_light",
                  "remove_light"),  # presets, lamps, sky/HDRI world, sweep, exposure (docs/plans/lighting.md)
+    # simulated muscle, fat and skin of a character: set-up, feel, test poses (docs/plans/flesh-sim.md)
+    "flesh": ("flesh_info", "flesh_setup", "flesh_set", "flesh_test", "flesh_remove"),
     # matched points on two bodies, their check and moving a region across (docs/plans/match-points.md)
     "match": ("match_start", "match_set_point", "match_remove_point", "match_remove", "match_set_height", "get_match",
               "match_check", "match_transfer"),

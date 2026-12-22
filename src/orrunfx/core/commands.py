@@ -98,6 +98,7 @@ from .health import HEALTH_COMMANDS, HealthCommands
 from .net_commands import NET_COMMANDS, NET_READS, NetCommands
 from .zone_commands import ZONE_COMMANDS, ZONE_READS, ZoneCommands
 from .match_commands import MATCH_COMMANDS, MATCH_READS, MatchCommands
+from ..flesh.commands import FLESH_COMMANDS, FLESH_READS, FleshCommands
 from .lighting_commands import LIGHTING_COMMANDS, LIGHTING_READS, LightingCommands
 from .render_commands import RENDER_COMMANDS, RenderCommands
 from .vision import VISION_COMMANDS, VisionCommands
@@ -469,7 +470,7 @@ def hardware_piece(hw, name: str, position=None):
 
 class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FieldCommands, FieldGestureCommands,
              FieldEditCommands, SculptCommands, CurveCommands, WeldCommands, RetopoCommands, RigCommands, AnimCommands,
-             CharacterCommands, VisionCommands, MapCommands, TerrainCommands, RenderCommands, LightingCommands, MatchCommands,
+             CharacterCommands, VisionCommands, MapCommands, TerrainCommands, RenderCommands, LightingCommands, MatchCommands, FleshCommands,
              HealthCommands, NetworkEditCommands, ScriptCommands):
     """Holds one scene and, once built, its running simulation.
 
@@ -3390,6 +3391,8 @@ for _name in LIGHTING_COMMANDS:  # lights, world, sweep, exposure: each change i
     setattr(Engine, _name, _guarded(mutates=_name not in LIGHTING_READS)(getattr(Engine, _name)))
 for _name in MATCH_COMMANDS:  # matched points: each one is an undo step; checking and moving a shape write no scene
     setattr(Engine, _name, _guarded(mutates=_name not in MATCH_READS)(getattr(Engine, _name)))
+for _name in FLESH_COMMANDS:  # simulated muscle, fat and skin: setup and sliders are one undo step; tests only read
+    setattr(Engine, _name, _guarded(mutates=_name not in FLESH_READS)(getattr(Engine, _name)))
 for _name in CREATE_COMMANDS:  # the Create area: each final edit is one undo step (a live drag none); reads only read
     setattr(Engine, _name, _guarded(mutates=_name not in CREATE_READS)(getattr(Engine, _name)))
 for _name in SCRIPT_COMMANDS:  # code mode: a whole script is one undo step; searching the API only reads
@@ -3418,5 +3421,5 @@ COMMANDS = [
     *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *CURVE_COMMANDS, *WELD_COMMANDS, *RETOPO_COMMANDS, *RIG_COMMANDS, *ANIM_COMMANDS, *SKEL_COMMANDS,
     *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,
     *SOUND_COMMANDS, *ACOUSTICS_COMMANDS, *FOLEY_COMMANDS, *VOICE_COMMANDS, *ASSEMBLY_COMMANDS, *CHAR_COMMANDS,
-    *VISION_COMMANDS, *MAP_COMMANDS, *TERRAIN_COMMANDS, *RENDER_COMMANDS, *LIGHTING_COMMANDS, *MATCH_COMMANDS, *HEALTH_COMMANDS, *SCRIPT_COMMANDS,
+    *VISION_COMMANDS, *MAP_COMMANDS, *TERRAIN_COMMANDS, *RENDER_COMMANDS, *LIGHTING_COMMANDS, *MATCH_COMMANDS, *FLESH_COMMANDS, *HEALTH_COMMANDS, *SCRIPT_COMMANDS,
 ]  # fmt: skip

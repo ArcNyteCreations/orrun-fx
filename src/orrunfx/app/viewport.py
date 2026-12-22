@@ -216,6 +216,8 @@ class ViewportControls:
         self.show_tank = True
         self.show_particles = True
         self.show_bodies = True
+        # the Flesh panel's layers, per character: {"skin": shown?, "muscles" | "bones": (points, triangles)}
+        self.flesh_layers: dict[str, dict] = {}
         self.hidden: set[str] = set()  # object names hidden from the outliner's eye toggle
         self.cloth_highlight: tuple[str, str] | None = None  # (garment, panel) picked in the pattern window
         self.nav = dict(NAV)  # Preferences > Navigation (speeds are factors of the defaults)

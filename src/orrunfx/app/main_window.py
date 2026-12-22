@@ -112,6 +112,7 @@ from .stage.components import StageButton
 from .stage.window import DRAWERS as STAGE_DRAWERS
 from ..core.lighting_commands import LIGHTING_COMMANDS
 from ..core.match_commands import MATCH_COMMANDS, MATCH_READS
+from ..flesh.commands import FLESH_COMMANDS, FLESH_READS
 from .stage.window import VERBS as STAGE_VERBS
 from .stage.window import StageChrome
 from .theme import TOKENS, apply_app_theme, stylesheet, use_theme
@@ -1255,6 +1256,13 @@ class MainWindow(QMainWindow):
         self.lighting_dock = self._dock("Lighting", "radiobut_on", self.lighting_panel, Qt.RightDockWidgetArea)
         self.tabifyDockWidget(self.outliner_dock, self.lighting_dock)
         self.lighting_dock.hide()
+        # flesh: the Flesh verb's set-up, layers, sliders and test poses (docs/plans/flesh-sim.md)
+        from .flesh_panel import FleshPanel
+
+        self.flesh_panel = FleshPanel(self)
+        self.flesh_dock = self._dock("Flesh", "meta_data", self.flesh_panel, Qt.RightDockWidgetArea)
+        self.tabifyDockWidget(self.outliner_dock, self.flesh_dock)
+        self.flesh_dock.hide()
         self.outliner_dock.raise_()
         # node editor: the scene as a graph, along the bottom (Blender's Geometry Nodes workspace)
         self.setCorner(Qt.BottomRightCorner, Qt.RightDockWidgetArea)
@@ -2863,6 +2871,7 @@ class MainWindow(QMainWindow):
         self.dope = DopeSheet(self.slider, self._graph_edit, self.slider.setValue)
         self.dope.resized = self._dope_resized
         self.slider.valueChanged.connect(lambda _v: self.dope.update())
+        self.slider.valueChanged.connect(lambda _v: self.flesh_panel.moved())
         self.slider.valueChanged.connect(lambda _v: self.rig_mode.on_done("frame", None))
         self._dope_seen = None
         bl.addWidget(self.dope)
@@ -3072,6 +3081,8 @@ class MainWindow(QMainWindow):
 
     def _on_progress(self, name: str, done: int, total: int, message: str) -> None:
         """A long command's progress (bake): the status names the frame, the timeline bar fills."""
+        if name in FLESH_COMMANDS and getattr(self, "flesh_panel", None) is not None:
+            self.flesh_panel.progress(name, message)
         if name != "bake" or getattr(self, "_baking", None) is None:
             return
         self._baking["done"] = done
@@ -3085,6 +3096,12 @@ class MainWindow(QMainWindow):
         for w in (self.cook_label, self.cook_bar, self.cancel_btn):
             w.setVisible(True)
         self._stage_sync()
+
+    def _flesh_done(self, name: str) -> None:
+        """The Flesh panel follows its commands, and the scene while it is open."""
+        p = getattr(self, "flesh_panel", None)
+        if p is not None and (p.busy or p.isVisible()):
+            p.on_done(name)
 
     def _bake_finished(self, result) -> None:
         self._baking = None
@@ -4681,6 +4698,9 @@ class MainWindow(QMainWindow):
                 self._refresh_handles()  # the picked lamp's handle where the lamp now is
                 self.viewport.update()  # Lit and Rendered follow the scene's lighting
                 self._show_light()
+        if name in FLESH_COMMANDS or name in ("undo", "redo", "new_scene", "load_scene", "create_object", "delete_object",
+                                              "set_param", "run_script"):
+            self._flesh_done(name)
         if origin == "UI" and isinstance(result, dict) and result.get("broken"):  # kept, and the node turned red
             b = result["broken"]
             self.notice(f"Kept. {b.get('node') or 'A node'} does not cook now: {b['error']}", 8000)
@@ -4691,7 +4711,7 @@ class MainWindow(QMainWindow):
                     "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in NETWORK_EDIT_COMMANDS:
             self._refresh_markers()
             self._update_undo_buttons()
-        elif name in MATCH_COMMANDS and name not in MATCH_READS:
+        elif (name in MATCH_COMMANDS and name not in MATCH_READS) or (name in FLESH_COMMANDS and name not in FLESH_READS):
             self._update_undo_buttons()
         if name in ("undo", "redo") and origin == "UI":
             q = getattr(self, "_history_queued", None)
@@ -4860,6 +4880,8 @@ class MainWindow(QMainWindow):
             self.sculpt_mode.on_failed(message)
         if message.split(":", 1)[0] in MATCH_COMMANDS and self.match_window is not None:
             self.match_window.on_failed(*(x.strip() for x in message.split(":", 1)))
+        if message.split(":", 1)[0] in FLESH_COMMANDS:
+            self._flesh_done(message.split(":", 1)[0])
         if message.split(":", 1)[0] in CURVE_COMMANDS:
             self.curve_mode.on_failed(message)
         if message.split(":", 1)[0] in RETOPO_COMMANDS:

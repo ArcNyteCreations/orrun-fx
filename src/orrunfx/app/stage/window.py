@@ -63,6 +63,8 @@ VERBS: tuple[Verb, ...] = (
          group="CHARACTER"),
     Verb("Rig", "Layout", "Rig mode: hinges, pistons and gears on the parts; drag to pose, I to key, P for physical",
          group="CHARACTER", mode="rig"),
+    Verb("Flesh", "Layout", "Give a character real muscle, fat and skin: set up, look under the skin, test the hard "
+                            "poses, bake", ("Flesh",), "CHARACTER"),
     Verb("Animate", "Animate", "Pose characters on the body and edit their keys in the Dope Sheet (Timeline)",
          ("Timeline",), "MOTION"),
     Verb("Simulate", "FX", "Solvers and the node network (Graph); a selected node's settings show in the Lens",
@@ -96,11 +98,12 @@ DRAWERS = {
     "Render": ("right", "The scene's render settings: size, samples, light paths, colour and output"),
     "Build": ("right", "The terrain's build and export: tile size, near detail, Build into a field model, Export"),
     "Lighting": ("right", "The shot's light: presets, lamps, sky or HDRI, sweep and exposure"),
+    "Flesh": ("right", "Simulated muscle, fat and skin of the selected character: set-up, layers, feel and test poses"),
 }
 
 # panels with no button of their own on the toolbar arm: they open as tabs of a pinned frame (benches), from the
 # Window menu or the palette (the arm has no room left at 1366)
-TAB_DRAWERS = ("Spreadsheet", "Curves", "Agent", "Render", "Build", "Lighting")
+TAB_DRAWERS = ("Spreadsheet", "Curves", "Agent", "Render", "Build", "Lighting", "Flesh")
 
 # drawers whose button sits on the bottom arm, not in the top strip: the Map, beside the camera readout (it is
 # about where the camera is in the scene; the top arm has no room left at 1366)
@@ -120,7 +123,8 @@ PAD = 6  # px from the L's outline to its controls: the rim (3 px) and a little 
 # leg icons at small widths (Blender's GPL set, icons.py); every icon button keeps its word as its name
 VERB_ICONS = {"Model": "mesh_cube", "Sculpt": "sculptmode_hlt", "Dress": "mod_cloth", "Groom": "outliner_data_curve",
               "Rig": "armature_data", "Animate": "keyframe_hlt", "Simulate": "physics", "Paint": "tpaint_hlt",
-              "Light": "radiobut_on", "Render": "render_animation", "Terrain": "mesh_grid", "Layout": "outliner"}
+              "Light": "radiobut_on", "Render": "render_animation", "Terrain": "mesh_grid", "Layout": "outliner",
+              "Flesh": "meta_data"}
 
 
 def _strip(lay: QHBoxLayout, buttons: list) -> None:

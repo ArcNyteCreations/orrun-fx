@@ -1,0 +1,205 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Flesh commands: simulated muscle, fat and skin for a character (docs/plans/flesh-sim.md). The FLESH screen sends these;
+scripts and agents can too.
+
+``flesh_setup`` does all of it by itself; ``flesh_set`` moves the sliders; ``flesh_test`` plays the test poses and says what
+to look at. A character with flesh is baked, dressed and rendered like any other."""
+
+from __future__ import annotations
+
+import json
+from typing import TYPE_CHECKING, Any
+
+FLESH_COMMANDS = ("flesh_info", "flesh_setup", "flesh_set", "flesh_test", "flesh_remove")
+FLESH_READS = ("flesh_info", "flesh_test")
+QUALITY = {"draft": 0.012, "final": 0.008}  # [m] size of a piece of tissue
+# name -> (label, setting, low, high, what the ends mean); a slider goes 0..1 in even steps of ratio
+SLIDERS = {
+    "flex": ("Flex strength", "flex", None, 1.5, "How much muscles tighten and bulge with the motion"),
+    "firmness": ("Muscle firmness", "muscle", 2.0e3, 3.2e4, "Relaxed to rock hard"),
+    "softness": ("Fat softness", "fat", 8.0e3, 5.0e2, "Lean and tight to very soft"),
+    "skin": ("Skin tension", "skin", 75.0, 1200.0, "Loose to tight"),
+    "smooth": ("Fold smoothing", "smooth", None, 1.0, "Off keeps every crease the simulation makes"),
+}
+FIXES = {"inside_out_pct": ("Some tissue turned inside out", {"substeps": 16}, "Take smaller steps"),
+         "crossed_pct": ("Skin passes through itself", {"substeps": 16, "newton": 3}, "Take smaller steps"),
+         "stretch_p99": ("Skin stretched to more than twice its size", {"fat": 1.0e3}, "Soften the fat"),
+         "volume_pct": ("The body changes volume", {"volume": 4.0e6}, "Keep volume harder"),
+         "muscle_pct": ("A muscle loses its volume", {"volume": 4.0e6}, "Keep volume harder")}  # fmt: skip
+
+
+def slider_value(key: str, t: float) -> float:
+    """The setting a slider at ``t`` (0..1) means."""
+    _, _, lo, hi, _ = SLIDERS[key]
+    return hi * t if lo is None else lo * (hi / lo) ** t
+
+
+def slider_at(key: str, value: float) -> float:
+    import math
+
+    _, _, lo, hi, _ = SLIDERS[key]
+    t = value / hi if lo is None else math.log(value / lo) / math.log(hi / lo)
+    return min(1.0, max(0.0, t))
+
+
+def _err(msg: str):
+    from ..core.commands import CommandError
+
+    return CommandError(msg)
+
+
+class FleshCommands:
+    """Mixed into Engine."""
+
+    if TYPE_CHECKING:
+        scene: Any
+        _undo: list
+
+        def set_param(self, name: str, param: str, value: Any) -> Any: ...
+
+    def _flesh_character(self, name: str):
+        for c in self.scene.characters:
+            if c.name == name:
+                return c
+        names = ", ".join(c.name for c in self.scene.characters) or "none yet"
+        raise _err(f"no character named {name!r} (there are: {names})")
+
+    def _flesh_put(self, name: str, tier: str, flesh: dict) -> None:
+        """Tier and settings together, one undo step."""
+        c = self._flesh_character(name)
+        if c.tier != tier and (c.flesh or flesh):
+            self._flesh_swap(name, tier, flesh)
+        elif c.tier != tier:
+            self.set_param(name, "tier", tier)
+        elif c.flesh != flesh:
+            self.set_param(name, "flesh", flesh)
+
+    def _flesh_swap(self, name: str, tier: str, flesh: dict) -> None:
+        """Between tiers whose settings have other names: through no settings at all."""
+        at = len(self._undo)
+        if self._flesh_character(name).flesh:
+            self.set_param(name, "flesh", {})
+        self.set_param(name, "tier", tier)
+        if flesh:
+            self.set_param(name, "flesh", flesh)
+        del self._undo[at + 1:]
+
+    def flesh_info(self, name: str) -> dict[str, Any]:
+        """How far a character's flesh is set up: on or off, why it can't be (``refusal``), whether its anatomy is fitted and
+        its tissue built, the settings and sliders (0..1), and the last test poses' findings."""
+        from ..solvers.character import load_character
+        from . import setup
+        from .model import TissueSettings
+
+        c = self._flesh_character(name)
+        ch = load_character(c)
+        on = c.tier == "tissue"
+        s = TissueSettings.of(c.flesh if on else {})
+        out: dict[str, Any] = {"name": name, "on": on, "refusal": setup.refusal(ch), "settings": s.to_dict(),
+                               "quality": next((q for q, cell in QUALITY.items() if abs(cell - s.cell) < 1e-6), "custom"),
+                               "sliders": {k: round(slider_at(k, getattr(s, v[1])), 3) for k, v in SLIDERS.items()}}
+        fit = setup.folder(c.package) / f"fit-{setup._key(ch)}.npz"
+        out["fitted"] = fit.exists()
+        out["built"] = setup.tissue_path(ch, c.package, s.cell, s.region).exists()
+        out["tests"] = self._flesh_results(ch, c, s) if out["built"] else {}
+        return out
+
+    @staticmethod
+    def _flesh_test_file(ch, c, s):
+        from . import setup
+
+        return setup.folder(c.package) / f"tests-{setup._key(ch)}.json"
+
+    def _flesh_results(self, ch, c, s) -> dict:
+        """The test poses' findings that still hold for these settings."""
+        try:
+            d = json.loads(self._flesh_test_file(ch, c, s).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        return d.get("moves", {}) if d.get("settings") == s.to_dict() else {}
+
+    def flesh_setup(self, name: str, quality: str = "draft") -> dict[str, Any]:
+        """Give a character simulated muscle, fat and skin: fits real bones and muscles inside its body, fills it with tissue
+        and switches it on. Nothing to place by hand. ``quality``: draft (quick looks) or final. The first time takes a few
+        minutes; it is kept beside the character's package. One undo step."""
+        from ..solvers.character import load_character
+        from . import setup
+        from .model import TissueSettings
+
+        if quality not in QUALITY:
+            raise _err(f"quality is one of {', '.join(QUALITY)}")
+        c = self._flesh_character(name)
+        ch = load_character(c)
+        why = setup.refusal(ch)
+        if why:
+            raise _err(f"{name} can't have simulated muscle and skin: {why}")
+        flesh = {**(c.flesh if c.tier == "tissue" else {}), "cell": QUALITY[quality]}
+        try:
+            setup.prepare(ch, c.package, TissueSettings.of(flesh))
+        except ValueError as e:  # not a body the rig can measure, or a bad setting
+            raise _err(f"could not set up the flesh of {name}: {e}") from None
+        self._flesh_put(name, "tissue", flesh)
+        return self.flesh_info(name)
+
+    def flesh_set(self, name: str, sliders: dict | None = None, settings: dict | None = None) -> dict[str, Any]:
+        """Change how a character's flesh feels: ``sliders`` 0..1 (flex, firmness, softness, skin, smooth) and/or solver
+        ``settings`` by name (see flesh_info). One undo step."""
+        from .model import TissueSettings
+
+        c = self._flesh_character(name)
+        if c.tier != "tissue":
+            raise _err(f"set up the flesh of {name} first (flesh_setup)")
+        new = dict(c.flesh)
+        for k, t in (sliders or {}).items():
+            if k not in SLIDERS:
+                raise _err(f"no slider {k!r} (there are: {', '.join(SLIDERS)})")
+            if not isinstance(t, (int, float)) or not 0 <= t <= 1:
+                raise _err(f"slider {k} goes from 0 to 1")
+            new[SLIDERS[k][1]] = slider_value(k, float(t))
+        new.update(settings or {})
+        try:
+            TissueSettings.of(new)
+        except (TypeError, ValueError) as e:
+            raise _err(str(e)) from None
+        self._flesh_put(name, "tissue", new)
+        return self.flesh_info(name)
+
+    def flesh_test(self, name: str, moves: list | None = None, frames: int = 12) -> dict[str, Any]:
+        """Play the test poses on a character's flesh (side, front, down, elbow, squat, or some of them) and measure them.
+        Each says what it ``misses`` and how to fix it. Changes nothing in the scene."""
+        from ..simkit.awake import awake
+        from ..solvers.character import load_character
+        from . import check, setup
+        from .model import TissueSettings
+        from .solver import TissueSolver
+
+        c = self._flesh_character(name)
+        if c.tier != "tissue":
+            raise _err(f"set up the flesh of {name} first (flesh_setup)")
+        unknown = [m for m in moves or [] if m not in check.MOVES]
+        if unknown:
+            raise _err(f"no test pose {unknown[0]!r} (there are: {', '.join(check.MOVES)})")
+        if not 4 <= int(frames) <= 240:
+            raise _err("frames is 4..240")
+        ch, s = load_character(c), TissueSettings.of(c.flesh)
+        got = self._flesh_results(ch, c, s)
+        solver = TissueSolver(setup.prepare(ch, c.package, s), ch, float(self.scene.settings.fps))
+        try:
+            with awake():
+                for m in moves or list(check.MOVES):
+                    r = check.run(solver, m, int(frames))
+                    r["findings"] = [{"what": FIXES[k][0], "fix": FIXES[k][2], "settings": FIXES[k][1]} for k in r["misses"]]
+                    got[m] = r
+        finally:
+            solver.close()
+        path = self._flesh_test_file(ch, c, s)
+        path.write_text(json.dumps({"settings": s.to_dict(), "moves": got}), encoding="utf-8")
+        return {"name": name, "tests": got}
+
+    def flesh_remove(self, name: str) -> dict[str, Any]:
+        """Switch a character's simulated flesh off (it keeps its body, rig and keys; the fitted anatomy stays on disk).
+        One undo step."""
+        c = self._flesh_character(name)
+        if c.tier == "tissue":
+            self._flesh_put(name, "hero", {})
+        return self.flesh_info(name)

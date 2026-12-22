@@ -22,7 +22,7 @@ from ..core.validate import MAX_STEP_FRAMES
 from .snapshot import Snapshot, snapshot  # noqa: F401 - Snapshot is imported from here by the app and tests
 
 
-REPORTS = ("bake",)  # commands whose progress the window shows (progress.report from the engine)
+REPORTS = ("bake", "flesh_setup", "flesh_test")  # commands whose progress the window shows (progress.report from the engine)
 
 
 # edits after which an unsimulated scene is drawn again, so the 3D view shows the change at once

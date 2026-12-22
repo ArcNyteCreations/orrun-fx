@@ -71,6 +71,8 @@ TOKENS = {
     "pipe.splat": "#f59ac8",
     "pipe.poly.soft": "rgba(95, 212, 180, 0.10)",
     "pipe.splat.soft": "rgba(245, 154, 200, 0.10)",
+    "flesh.muscles": "#a8463f",  # the Flesh verb's layers: muscle and bone under a character's skin
+    "flesh.bones": "#e6dcc4",
     "char.clay": "#c9bcb1",  # orrun-fx: a character's posed mesh in the viewport (neutral sculpting clay)
     "solver.gas": "#ff9f5a",
     # viewport (space_view3d)
