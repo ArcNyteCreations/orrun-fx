@@ -201,12 +201,14 @@ def _v19_to_v20(d: dict) -> dict:
 
 def _v20_to_v21(d: dict) -> dict:
     """Format 21: sand, water and smoke act on each other (``settings.sims_together``). In older files they passed
-    through each other; those keep doing so."""
-    st = d.get("settings")
+    through each other; those keep doing so. Their rigid bodies stay on the solver the shot was made with
+    (``settings.rigid_engine``)."""
+    st = d.setdefault("settings", {}) if d.get("settings") is None else d["settings"]
+    if st is None:
+        st = d["settings"] = {}
     if isinstance(st, dict):
         st.setdefault("sims_together", False)
-    elif st is None:
-        d["settings"] = {"sims_together": False}
+        st.setdefault("rigid_engine", "newton")
     return d
 
 
@@ -231,7 +233,7 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     17: ("cloth solver per contact group off for older files (the scene-wide setting stays)", _v17_to_v18),
     18: ("lighting: older files keep the viewport studio (nothing stored)", _v18_to_v19),
     19: ("unified cloth solver off for older files (their Fast groups stay on VBD)", _v19_to_v20),
-    20: ("sand, water and smoke pass through each other in older files", _v20_to_v21),
+    20: ("sand, water and smoke pass through each other, rigid bodies stay on Newton in older files", _v20_to_v21),
 }
 
 

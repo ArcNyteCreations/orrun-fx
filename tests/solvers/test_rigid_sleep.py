@@ -96,9 +96,11 @@ def test_glued_wall_sleeps_whole_and_breaks_when_hit():
 
 
 def test_frame_graph_replay_matches_direct_steps():
-    """Sleeping decisions sit between frames, so recorded frames replay them exactly."""
-    a = Simulation(pile(True))
-    b = Simulation(pile(True))
+    """Sleeping decisions sit between frames, so recorded frames replay them exactly (Newton's solver: a Warp graph)."""
+    scene = pile(True)
+    scene.settings.rigid_engine = "newton"
+    a = Simulation(scene)
+    b = Simulation(scene)
     b.scheduler.graphs = False
     a.step(30)
     b.step(30)

@@ -261,8 +261,9 @@ class MpmSolver:
         if self._t.pushed is None:
             self._push()
         self.c.run(dt)
-        if getattr(self, "_listener", None) is not None:
-            self._listener.material_ran(dt)
+        listener = getattr(self, "_listener", None)
+        if listener is not None:
+            listener.material_ran(dt)
         for g in (getattr(self._t, "grains", None) or {}).values():
             g.update(dt)
         self._t.dt = dt

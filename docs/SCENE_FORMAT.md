@@ -43,7 +43,7 @@ Every `.orrun` file starts with its format:
 | 18 | `settings.cloth_groups` (the cloth solver is picked per contact group, [CLOTH.md](CLOTH.md)), `pin` and `group` on garments, straps and hardware. Older files get `cloth_groups` off: the scene-wide `cloth_backend` decides, as saved |
 | 19 | `lighting`: the shot's lights, world, sweep, fog and exposure as a Look dict ([plans/lighting.md](plans/lighting.md)). Older files have none: they render with the viewport studio, as saved |
 | 20 | `settings.cloth_unified`: the unified cloth solver takes the contact groups "auto" gave VBD ([CLOTH.md](CLOTH.md)). Older files get it off: those groups stay on VBD, as saved |
-| 21 | `settings.sims_together`: sand, snow, mud, jelly, water, smoke, bodies and cloth act on each other both ways; `sim_scene` holds a Sim Scene node's switches ([COUPLING_SIMS.md](COUPLING_SIMS.md)). Older files get it off: there they pass through each other, as saved |
+| 21 | `settings.sims_together`: sand, snow, mud, jelly, water, smoke, bodies and cloth act on each other both ways; `sim_scene` holds a Sim Scene node's switches ([COUPLING_SIMS.md](COUPLING_SIMS.md)). Older files get it off: there they pass through each other, as saved. `settings.rigid_engine`: `slang` (the default) or `newton`, the solver older files were made with and keep ([DESTRUCTION.md](DESTRUCTION.md)) |
 
 ## Node versions
 

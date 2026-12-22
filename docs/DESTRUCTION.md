@@ -2,8 +2,8 @@
 
 Solids that break, bend and crumple: concrete walls that crack and fall in chunks, glass that shatters
 from the point of impact, timber that splinters, stone that splits into slabs, welded and bolted parts that
-tear loose, and ship hull plating that dents and folds. Everything here is free and open (our own code on
-NVIDIA Warp and Newton, plus manifold3d, Apache-2.0), runs on the CPU and on an RTX card, and is driven
+tear loose, and ship hull plating that dents and folds. Everything here is free and open (our own code in
+Slang on Vulkan, plus manifold3d, Apache-2.0), runs on the CPU and on an RTX card, and is driven
 from the node graph, the command API and MCP like every other effect.
 
 Roadmap: phase 2 "Rigid destruction" and the destruction rows of [FEATURE_PARITY.md](FEATURE_PARITY.md).
@@ -15,8 +15,14 @@ Modeling for it: [SIM_READY_MODELING.md](SIM_READY_MODELING.md).
  solid (box or closed mesh) ──fracture──▶ pieces + facets ──▶ rigid bodies (convex proxies)
                                                    │
                                                    └──▶ glue bonds (strength = material x facet area)
- every rigid substep:  Newton step (contacts) ──▶ glue solve (XPBD, colour by colour) ──▶ break check
+ every rigid substep:  contacts, glue and joints in one solve (colour by colour) ──▶ break check
 ```
+
+**The rigid solver** (`rigid/`, `simkit/shaders/rigid.slang`) is augmented vertex block descent (Giles, Diaz and Yuksel
+2025), written from the paper: each body solves its own 6x6 system against its contacts, bonds and joints, colour by
+colour, and the forces that hold (multipliers) carry over from step to step. Results repeat bit for bit. Files saved
+before format 21, and machines without a Vulkan device, use Newton with the glue solve after it, as described under
+"Newton" below (`settings.rigid_engine`: `slang` or `newton`).
 
 ### 1. Material fracture (`destruction/fracture.py`)
 
@@ -48,12 +54,11 @@ before they break. Broken faces are flagged, so renders give them the material's
 ### 2. Breakable glue (`destruction/glue.py`)
 
 Touching pieces are glued at their shared facet; pieces resting on the ground or the tank floor are glued
-to it (`anchored`). Each bond is an XPBD constraint (Müller et al. 2020) that locks position and rotation,
-solved right after Newton's rigid step. Bonds are split into colour groups that share no body, so a colour
-is one kernel launch with no races, and a run gives the same result every time.
+to it (`anchored`). Each bond locks position and rotation, solved together with the contacts. Bodies are split into
+colour groups that share no bond or contact, so a colour is one kernel launch with no races, and a run gives the same
+result every time. Scenes with bonds take steps of at most 1/1152 s.
 
-Because XPBD keeps each bond's Lagrange multiplier, the force a bond carries is known exactly
-(`F = lambda / dt^2`). A test hangs two cubes and reads both weights and the lever-arm torque to within 3 %.
+Each bond keeps its Lagrange multiplier, so the force it carries is known. A test hangs two cubes and reads both weights and the lever-arm torque to within 3 %.
 A bond breaks when it is pulled apart past `tensile x area`, crushed past `compressive x area`, sheared past
 `shear x area` or bent past `tensile x area^1.5 / 6`. Loads spread through the network by themselves, so
 cracks run: the bonds near a hit break, their neighbours take the load, and the break travels until the
@@ -88,6 +93,9 @@ strength of one that cuts across them, so wood cracks open along the grain first
 A bond never pushes harder than it can hold: inside the solve its impulse is capped at its strength, and a bond
 that reaches the cap breaks. Without the cap the substep in which a bond fails would still apply the full,
 too-large force and fling its pieces.
+
+**Newton (`rigid_engine: newton`).** There a bond is an XPBD constraint (Müller et al. 2020) solved right after
+Newton's own rigid step, and its force is `lambda / dt^2`.
 
 **Energy.** Newton's XPBD averages contact corrections over each body's contacts (Jacobi). With few iterations
 that hands energy and momentum to small pieces squeezed between a heavy body and their glued neighbours: a
@@ -140,7 +148,7 @@ the break, with the broken pieces' velocity there plus a burst that grows with h
 Chunks fly, bounce off the ground (restitution 0.3) and come to rest by friction; dust is slowed by air, barely
 falls, and fades over 4 s. A breakable's `debris` and `dust` scale the amounts (3 chunks and 24 dust points
 per break, times the material's dustiness: plaster 2, brick 1.2, concrete 1, stone 0.6, timber 0.25, glass 0).
-They run in Warp kernels on fixed pools (deterministic, graph-capture safe) and do not push the pieces back.
+They run on the GPU in fixed pools (deterministic) and do not push the pieces back.
 The viewport draws them; caches write them as animated `Points` prims `breakDebris` (with each chunk's width)
 and `breakDust`, which pyro will take as a smoke source.
 

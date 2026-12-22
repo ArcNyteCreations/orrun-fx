@@ -48,6 +48,9 @@ class Settings:
     # sand, snow, mud, jelly, water, smoke and fire act on each other wherever they meet (docs/COUPLING_SIMS.md).
     # False in files saved before format 21: there they pass through each other, as saved.
     sims_together: bool = True
+    # rigid bodies and breakables: "slang" (solvers/rigid_slang.py, the sims' own GPU device) or "newton" (Newton's
+    # XPBD on Warp). "newton" in files saved before format 21, whose shots were made with it.
+    rigid_engine: str = "slang"
     # repeatable: bit-identical re-runs (for caches, renders and tests); fast: up to several times quicker
     # on the GPU while working. See core/determinism.py.
     repeatable: bool = False

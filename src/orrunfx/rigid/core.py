@@ -1,0 +1,350 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Rigid bodies and breakable bonds on the sims' Vulkan device (shaders/rigid.slang has the method).
+
+``RigidCore(bodies, statics, bonds, ...)`` uploads the scene; ``step(dt)`` advances one substep. A substep is recorded
+once per step length and resubmitted. Results repeat bit for bit: pairs come out sorted, the lists that threads fill
+in any order are sorted before use, and bodies that touch are never solved at the same time.
+"""
+
+from __future__ import annotations
+
+import struct
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+
+from ..simkit import device as simdev
+from ..simkit.prims import Kernels, Scan, buffer
+from .hull import Hull
+
+PAIR = 80  # floats per pair (rigid.slang)
+LATE = 24  # colours solved in turn
+COLOUR_ROUNDS = 10
+POINTERS = ("x q v xd lo q0 yx yq xt mass inertia force vprev slept quiet held island wake geom gsize verts faces loops loop edges "
+            "aabb skip_at skip pair_n pair_at pair rev_n rev_at rev col args col_n order bond_at bond_of bond bdata blam "
+            "broken broke_step load bforce peak events counters").split()  # fmt: skip
+INFO = struct.Struct(f"<{len(POINTERS) + 1}Q4i4f4f4f2i2f")
+PUSH = struct.Struct("<Qf3i")
+ENTRIES = ("rb_aabb", "rb_alert", "rb_pair_count", "rb_pair_write", "rb_collide", "rb_wake_mark", "rb_wake_apply", "rb_predict",
+           "rb_adj_clear", "rb_adj_count", "rb_adj_fill", "rb_adj_sort", "rb_colour", "rb_order_clear", "rb_order_count",
+           "rb_order_args", "rb_order_fill", "rb_solve", "rb_late", "rb_dual_pair", "rb_dual_bond", "rb_break", "rb_end",
+           "rb_debris_place", "rb_debris_emit", "rb_debris_move")
+STATE = ("x", "lo", "q", "v", "force", "vprev", "slept", "quiet", "held", "island", "wake", "pair_at", "col", "blam", "broken",
+         "broke_step", "load", "bforce", "peak", "counters")  # what a checkpoint has to hold
+MAX_EVENTS = 65536
+
+
+@dataclass
+class Part:
+    """One body or fixed shape: a convex solid, where its centre of mass is and how it moves."""
+
+    hull: Hull
+    position: np.ndarray  # of the centre of mass
+    density: float = 1000.0
+    rotation: np.ndarray = field(default_factory=lambda: np.array([0.0, 0.0, 0.0, 1.0]))
+    velocity: tuple = (0.0, 0.0, 0.0)
+    friction: float = 0.5
+
+
+@dataclass
+class Plane:
+    """A fixed plane: everything on the side ``normal`` points to is free."""
+
+    point: tuple = (0.0, 0.0, 0.0)
+    normal: tuple = (0.0, 0.0, 1.0)
+    friction: float = 0.5
+
+
+def _from_z(n) -> np.ndarray:
+    n = np.asarray(n, float) / np.linalg.norm(n)
+    if n[2] < -0.999999:
+        return np.array([1.0, 0.0, 0.0, 0.0])
+    q = np.array([-n[1], n[0], 0.0, 1.0 + n[2]])
+    return q / np.linalg.norm(q)
+
+
+class RigidCore:
+    def __init__(self, bodies: list[Part], statics: list, bonds: Any = None, skip=(), gravity=(0.0, 0.0, -9.81), iterations: int = 8,
+                 pairs: int | None = None, device=None):
+        """``bonds``: a ``rigid.bonds.BondTable`` or None. ``skip``: (body, other geom, bond) triples whose shapes
+        do not collide, for good (bond -1) or while that bond holds."""
+        from ..simkit.vkreplay import Replay
+
+        self.dev = device or simdev.sim_device()
+        self.rp = Replay(self.dev)
+        self.k = Kernels.get(self.rp, "rigid.slang", ENTRIES)
+        self.bodies, self.statics = bodies, statics
+        self.bonds: Any = bonds
+        self.nb, self.ng = len(bodies), len(bodies) + len(statics)
+        self.nbond = len(bonds) if bonds is not None else 0
+        self.iterations = int(iterations)
+        self.break_rounds = 2
+        self.gravity = tuple(float(g) for g in gravity)
+        self.margin = 1.0e-3
+        self.alpha, self.gamma, self.rho0, self.ramp, self.rho_max = 0.9, 1.0, 2.0, 1.0, 200.0
+        self.slip_rho, self.near = 1.0, 2.0e-3
+        self.max_spin, self.force_share = 500.0, 0.1
+        self.cap = int(pairs or max(64, 16 * self.nb + 4 * len(statics)))
+        self.ckpt, self.ckpt_sizes = np.zeros(0, np.uint8), []
+        self.debris = None  # rigid.debris.RigidDebris
+        self.parity = 0
+        self._recs: dict = {}
+        self.b: dict = {}
+        self._upload(skip)
+        self.info = buffer(self.dev, INFO.size)
+        self._write_info()
+
+    # -- buffers ---------------------------------------------------------------------------------------------------
+    def _buf(self, name: str, arr, dtype) -> None:
+        a = np.ascontiguousarray(np.asarray(arr, dtype)).ravel()
+        self.b[name] = buffer(self.dev, max(16, a.nbytes), a if a.size else None)
+
+    def _upload(self, skip) -> None:
+        nb, ng, m = self.nb, self.ng, self.nbond
+        x, q = np.zeros((ng, 3), np.float32), np.tile(np.array([0, 0, 0, 1], np.float32), (ng, 1))
+        geom, gsize = np.zeros((ng, 8), np.int32), np.zeros((ng, 8), np.float32)
+        verts, faces, loops, loop, edges = [], [], [], [], []
+        nv = nf = nl = ne = 0
+        self.mass = np.zeros(nb)
+        self.inertia = np.zeros((nb, 3, 3))
+        self.v0 = np.zeros((nb, 6), np.float32)
+        for i, g in enumerate([*self.bodies, *self.statics]):
+            gsize[i, 6] = g.friction
+            if isinstance(g, Plane):
+                x[i], q[i], geom[i, 6] = g.point, _from_z(g.normal), 1
+                continue
+            h = g.hull
+            x[i], q[i] = g.position, g.rotation
+            geom[i, :6] = nv, len(h.verts), nf, len(h.planes), ne, len(h.edges)
+            lo, hi = h.verts.min(0), h.verts.max(0)
+            gsize[i, :3], gsize[i, 3:6], gsize[i, 7] = (lo + hi) / 2, (hi - lo) / 2, np.linalg.norm(h.verts, axis=1).max()
+            verts.append(h.verts)
+            faces.append(h.planes)
+            edges.append(h.edges)
+            for lp in h.loops:
+                loops.append((nl, len(lp)))
+                loop.append(lp)
+                nl += len(lp)
+            nv, nf, ne = nv + len(h.verts), nf + len(h.planes), ne + len(h.edges)
+            if i < nb:
+                self.mass[i] = g.density * h.volume
+                self.inertia[i] = g.density * h.inertia
+                self.v0[i, :3] = g.velocity
+        self.x0, self.q0 = x, q
+        self.n_loop = nl
+        cat = lambda a, w: np.concatenate(a) if a else np.zeros((1, w))  # noqa: E731
+        self._buf("x", x, np.float32)
+        self._buf("q", q, np.float32)
+        self._buf("v", self.v0, np.float32)
+        self._buf("xd", np.zeros((ng, 3)), np.float32)
+        self._buf("lo", np.zeros((ng, 3)), np.float32)
+        for name, w in (("q0", 4), ("yx", 3), ("yq", 4), ("xt", 7), ("force", 6), ("vprev", 3), ("slept", 6), ("quiet", 1)):
+            self._buf(name, np.zeros(max(nb, 1) * w), np.float32)
+        self._buf("mass", self.mass, np.float32)
+        t = self.inertia
+        self._buf("inertia", np.stack([t[:, 0, 0], t[:, 1, 1], t[:, 2, 2], t[:, 0, 1], t[:, 0, 2], t[:, 1, 2]], 1), np.float32)
+        self._buf("held", np.zeros(nb), np.int32)
+        self._buf("island", np.arange(nb), np.int32)
+        self._buf("wake", np.zeros(nb), np.int32)
+        self._buf("geom", geom, np.int32)
+        self._buf("gsize", gsize, np.float32)
+        self._buf("verts", cat(verts, 3), np.float32)
+        self._buf("faces", cat(faces, 4), np.float32)
+        self._buf("edges", cat(edges, 4), np.int32)
+        self._buf("loops", loops or [(0, 0)], np.int32)
+        self._buf("loop", np.concatenate(loop) if loop else [0], np.int32)
+        self._buf("aabb", np.zeros(6 * ng), np.float32)
+        rows = sorted((min(i, j), max(i, j), b) for i, j, b in skip)
+        at = np.searchsorted([r[0] for r in rows], np.arange(nb + 1)) if rows else np.zeros(nb + 1)
+        self._buf("skip_at", at, np.int32)
+        self._buf("skip", [r[1:] for r in rows] or [(0, 0)], np.int32)
+        for name in ("pair_n", "rev_n", "rev_at"):
+            self._buf(name, np.zeros(nb + 1), np.uint32)
+        self._pair_buffers()
+        self._buf("col", -np.ones(2 * nb), np.int32)
+        self._buf("args", np.zeros(4 * (LATE + 1)), np.uint32)
+        self._buf("col_n", np.zeros(LATE + 1), np.uint32)
+        self._buf("order", np.zeros(nb), np.int32)
+        if m:
+            self._buf("bond", np.stack([self.bonds.a, self.bonds.b, self.bonds.kind, np.zeros(m)], 1), np.int32)
+            data, self.lam0 = self.bonds.rows(self.mass, self.inertia)
+        else:
+            data, self.lam0 = np.zeros((1, 36)), np.zeros((1, 8), np.float32)
+            self._buf("bond", np.zeros(4), np.int32)
+        ends = [(int(e), c << 1 | side) for side, arr in enumerate((self.bonds.a, self.bonds.b)) for c, e in enumerate(arr)
+                if e >= 0] if m else []  # fmt: skip
+        ends.sort()
+        self._buf("bond_at", np.searchsorted([e[0] for e in ends], np.arange(nb + 1)) if ends else np.zeros(nb + 1), np.int32)
+        self._buf("bond_of", [e[1] for e in ends] or [0], np.int32)
+        self._buf("bdata", data, np.float32)
+        self._buf("blam", self.lam0, np.float32)
+        self._buf("broken", np.zeros(m), np.int32)
+        self._buf("broke_step", -np.ones(m), np.int32)
+        for name, w in (("load", 1), ("bforce", 3), ("peak", 1)):
+            self._buf(name, np.zeros(max(m, 1) * w), np.float32)
+        self._buf("events", np.zeros(4 * (MAX_EVENTS if m else 1)), np.int32)
+        self._buf("counters", np.zeros(8), np.int32)
+        self.scan = Scan(self.rp, nb + 1)
+
+    def _pair_buffers(self) -> None:
+        self._buf("pair_at", np.zeros(2 * (self.nb + 1)), np.uint32)
+        self._buf("pair", np.zeros(2 * self.cap * PAIR), np.float32)
+        self._buf("rev", np.zeros(self.cap), np.int32)
+
+    def _write_info(self) -> None:
+        g = self.gravity
+        raw = INFO.pack(*[self.b[n].device_address for n in POINTERS], self.debris.info.device_address if self.debris is not None else 0, self.nb, self.ng, self.nbond, self.cap, *g, self.margin,
+                        self.alpha, self.gamma, self.rho0, self.ramp, self.rho_max, self.max_spin, self.force_share,
+                        float(np.linalg.norm(g)) or 9.81, MAX_EVENTS if self.nbond else 0, self.n_loop, self.slip_rho, self.near)  # fmt: skip
+        self.info.copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
+
+    def touch(self) -> None:
+        """Settings changed (or buffers were replaced): write them before the next step."""
+        for r in self._recs.values():
+            r.free()
+        self._recs.clear()
+        self._write_info()
+
+    # -- stepping ---------------------------------------------------------------------------------------------------
+    def _recording(self, h: float):
+        key = (h, self.parity, self.iterations, self.break_rounds)
+        rec = self._recs.get(key)
+        if rec is not None:
+            return rec
+        k, nb, ng, m, cap, par = self.k, self.nb, self.ng, self.nbond, self.cap, self.parity
+        address = self.info.device_address
+        rec = self.rp.record()
+
+        def go(name: str, n: int, a: int = 0, b: int = 0, barrier: bool = True) -> None:
+            rec.dispatch(k[name], n, PUSH.pack(address, h, par, a, b), barrier=barrier)
+
+        go("rb_aabb", ng)
+        go("rb_alert", nb)
+        go("rb_pair_count", nb + 1)
+        self.scan.record(rec, self.b["pair_n"], self.b["pair_n"], nb + 1)
+        go("rb_pair_write", nb + 1)
+        go("rb_collide", cap)
+        go("rb_wake_mark", max(cap, nb))
+        go("rb_wake_apply", nb)
+        go("rb_predict", max(nb, m))
+        go("rb_adj_clear", nb + 1)
+        go("rb_adj_count", cap)
+        self.scan.record(rec, self.b["rev_n"], self.b["rev_at"], nb + 1)
+        go("rb_adj_clear", nb + 1)
+        go("rb_adj_fill", cap)
+        go("rb_adj_sort", nb)
+        for r in range(COLOUR_ROUNDS):
+            go("rb_colour", nb, r, r & 1)
+        half = COLOUR_ROUNDS & 1
+        go("rb_order_clear", LATE + 1)
+        go("rb_order_count", nb, 0, half)
+        go("rb_order_args", 1)
+        go("rb_order_fill", nb, 0, half)
+        # a crack crosses a piece in microseconds: bonds that fail let go inside the step, and the rest is solved again
+        # with their neighbours taking the load (a bond held at its strength for a whole step would pass on far more
+        # momentum than it can)
+        for _ in range(self.break_rounds if m else 1):
+            for _ in range(self.iterations):
+                for c in range(LATE + 1):
+                    rec.dispatch_indirect(k["rb_solve"], self.b["args"], 16 * c, PUSH.pack(address, h, par, c, 0))
+                rec.dispatch_indirect(k["rb_late"], self.b["args"], 16 * LATE, PUSH.pack(address, h, par, LATE, 0))
+                go("rb_dual_pair", cap, barrier=not m)
+                if m:
+                    go("rb_dual_bond", m)
+            if m:
+                go("rb_break", m)
+        go("rb_end", max(nb, 1))
+        if self.debris is not None:
+            go("rb_debris_place", 1)
+            go("rb_debris_emit", m)
+            go("rb_debris_move", max(self.debris.chunk_capacity, self.debris.dust_capacity))
+        rec.end()
+        self._recs[key] = rec
+        return rec
+
+    def step(self, dt: float) -> None:
+        if not self.nb:
+            return
+        self._recording(float(dt)).submit()
+        self.parity ^= 1
+
+    def grow(self) -> bool:
+        """More room for pairs when the last steps came close to filling it (once a frame). True if it grew."""
+        need = int(self.read("counters", np.int32)[2])
+        if need <= 0.7 * self.cap:
+            return False
+        old_at, old, cap = self.read("pair_at", np.uint32), self.read("pair"), self.cap
+        self.cap = 2 * max(need, self.cap)
+        self._pair_buffers()
+        new = np.zeros((2, self.cap * PAIR), np.float32)
+        new[:, : cap * PAIR] = old.reshape(2, cap * PAIR)
+        self.write("pair", new)
+        self.write("pair_at", old_at)
+        self.touch()
+        return True
+
+    def before_checkpoint(self) -> None:
+        """Copy what carries from step to step into numpy arrays the checkpoint keeps (its walk skips GPU buffers). Of the
+        pairs and break events only the part in use, so a long shot's checkpoints stay small."""
+        last = 1 - self.parity
+        pairs = int(self.read("pair_at", np.uint32)[(last + 1) * (self.nb + 1) - 1])
+        breaks = min(int(self.read("counters", np.int32)[0]), MAX_EVENTS)
+        raws = [self.read(n, np.uint8) for n in STATE]
+        raws.append(self.read("pair").reshape(2, -1)[last, : pairs * PAIR].copy().view(np.uint8))
+        raws.append(self.read("events", np.int32)[: 4 * breaks].copy().view(np.uint8))
+        self.ckpt = np.concatenate(raws)
+        self.ckpt_sizes = [int(r.nbytes) for r in raws]
+
+    def after_restore(self) -> None:
+        if not self.ckpt_sizes:
+            return
+        parts = np.split(np.ascontiguousarray(self.ckpt, np.uint8).ravel(), np.cumsum(self.ckpt_sizes)[:-1])
+        if len(self.b["pair"].to_numpy()) != 2 * self.cap * PAIR * 4:  # the saved run had grown its pair list
+            self._pair_buffers()
+        for name, raw in zip(STATE, parts, strict=False):
+            self.write(name, raw, np.uint8)
+        both = np.zeros((2, self.cap * PAIR), np.float32)
+        used = parts[-2].copy().view(np.float32)
+        both[1 - self.parity, : len(used)] = used
+        self.write("pair", both)
+        if self.nbond:
+            self.write("events", parts[-1], np.uint8)
+        self.touch()
+
+    # -- state ------------------------------------------------------------------------------------------------------
+    def read(self, name: str, dtype=np.float32) -> np.ndarray:
+        return np.asarray(self.b[name].to_numpy(), np.uint8).ravel().view(dtype).copy()
+
+    def write(self, name: str, a: np.ndarray, dtype=np.float32) -> None:
+        raw = np.ascontiguousarray(np.asarray(a, dtype)).ravel().view(np.uint8)
+        size = self.b[name].size
+        if raw.nbytes < size:
+            raw = np.concatenate([raw, np.zeros(size - raw.nbytes, np.uint8)])
+        self.b[name].copy_from_numpy(raw.copy())
+
+    def reset(self) -> None:
+        nb, m = self.nb, self.nbond
+        for name, a, t in (("x", self.x0, np.float32), ("q", self.q0, np.float32), ("v", self.v0, np.float32),
+                           ("island", np.arange(nb), np.int32), ("col", -np.ones(2 * nb), np.int32),
+                           ("blam", self.lam0, np.float32), ("broke_step", -np.ones(m), np.int32)):  # fmt: skip
+            self.write(name, a, t)
+        for name in ("lo", "force", "vprev", "slept", "quiet", "held", "wake", "pair_at", "broken", "load", "bforce", "peak", "events", "counters"):
+            self.write(name, np.zeros(0))
+        self.parity = 0
+
+    def contacts(self) -> dict:
+        """The last step's contact points: bodies ``a`` and ``b`` (-1: a fixed shape), the point in each one's own frame
+        (``ra``, ``rb``), the ``normal`` from b to a, the ``gap`` at the start of the step and ``lam``, the force on a along
+        the normal and two tangents times h^2 (0 = not touching)."""
+        par = 1 - self.parity
+        n = int(self.read("pair_at", np.uint32)[(par + 1) * (self.nb + 1) - 1])
+        p = self.read("pair").reshape(2, self.cap, PAIR)[par, :n]
+        ids = p[:, :4].view(np.int32)
+        k, c = np.nonzero(np.arange(4)[None] < ids[:, 2:3])
+        d = p[k, 16:].reshape(-1, 4, 16)[np.arange(len(k)), c] if len(k) else np.zeros((0, 16), np.float32)
+        return {"a": ids[k, 0], "b": np.where(ids[k, 1] < self.nb, ids[k, 1], -1), "ra": d[:, 0:3], "rb": d[:, 3:6], "geom_b": ids[k, 1],
+                "normal": p[k, 4:7], "gap": d[:, 6], "lam": d[:, 9:12]}
+
+    def close(self) -> None:
+        self.rp.close()

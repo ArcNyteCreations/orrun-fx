@@ -347,7 +347,7 @@ class MpmCore:
             wave = max(wave, w * (math.sqrt(max(self.max_stiff, 1.0)) if h else 1.0))
         g = math.sqrt(sum(x * x for x in self.gravity))
         if self.pushed:
-            g += float(np.sqrt((self.push.astype(np.float64) ** 2).sum(1).max()))
+            g += float(np.max(np.linalg.norm(self.push.astype(np.float64), axis=1)))
         speed = self.max_speed + g * dt + max(self.box_speed, getattr(self, "_mesh_speed", 0.0) if self.n_tris else 0.0)
         limit = min(CFL_WAVE * self.dx / max(wave, 1e-9), CFL_MOVE * self.dx / max(speed, 1e-9))
         return max(1, math.ceil(dt / limit - 1e-9))

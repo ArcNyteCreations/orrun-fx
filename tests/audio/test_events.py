@@ -11,6 +11,7 @@ import warp as wp
 from orrunfx.audio.events import ContactRecorder, EventList, EventSettings, SoundEvent, events_from_records
 from orrunfx.scene.scene import RigidBox, Scene, Settings
 from orrunfx.solvers.rigid_newton import NewtonRigidSolver
+from orrunfx.solvers.rigid_slang import SlangRigidSolver
 
 DEVICES = ["cpu"] + (["cuda:0"] if wp.is_cuda_available() else [])
 SUB = 48
@@ -18,10 +19,23 @@ DT = 1 / 24 / SUB
 G = 9.81
 
 
+SOLVERS = {"newton": NewtonRigidSolver, "slang": SlangRigidSolver}
+
+
+@pytest.fixture(scope="module", params=list(SOLVERS))
+def engine(request):
+    """Both rigid solvers make the same sounds."""
+    ENGINE[0] = request.param
+    return request.param
+
+
+ENGINE = ["newton"]
+
+
 def run(boxes, seconds, device="cpu", capacity=1 << 16):
     s = Scene(settings=Settings(device=device))
     s.rigid_boxes += boxes
-    r = NewtonRigidSolver(substeps=SUB)
+    r = SOLVERS[ENGINE[0]](substeps=SUB)
     r.build(s, device)
     rec = ContactRecorder(r, capacity=capacity).attach()
     with wp.ScopedDevice(device):
@@ -33,7 +47,7 @@ def run(boxes, seconds, device="cpu", capacity=1 << 16):
 
 
 @pytest.fixture(scope="module")
-def drop():
+def drop(engine):
     """A 0.1 m steel cube dropped from 0.45 m (bottom face) onto the ground."""
     r, rec = run([RigidBox("cube", (0, 0, 0.5), (0.05, 0.05, 0.05), density=7850.0)], 1.0)
     return r, rec, events_from_records(rec.records, r.names, {"cube": "steel"})
@@ -61,14 +75,14 @@ def test_drop_gives_one_main_impact_with_the_right_time_speed_and_impulse(drop):
     assert all(e.time < first.time + 0.3 for e in impacts)
 
 
-def test_resting_box_makes_no_sound():
+def test_resting_box_makes_no_sound(engine):
     r, rec = run([RigidBox("rest", (0, 0, 0.05), (0.05, 0.05, 0.05), density=1000.0)], 0.5)
     ev = events_from_records(rec.records, r.names, {})
     assert len(ev) == 0
     assert len(rec.records) > 0  # it is touching, just quietly
 
 
-def test_sliding_box_gives_one_slide_lasting_until_friction_stops_it():
+def test_sliding_box_gives_one_slide_lasting_until_friction_stops_it(engine):
     v0, mu = 2.0, 0.5
     r, rec = run([RigidBox("slider", (0, 0, 0.05), (0.05, 0.05, 0.05), density=1000.0, velocity=(v0, 0, 0))], 0.8)
     ev = events_from_records(rec.records, r.names, {"slider": "wood"})
@@ -80,7 +94,7 @@ def test_sliding_box_gives_one_slide_lasting_until_friction_stops_it():
     assert not ev.of_kind("impact")
 
 
-def test_box_dropped_on_a_resting_box_reports_the_full_impulse():
+def test_box_dropped_on_a_resting_box_reports_the_full_impulse(engine):
     """The lower box also feels the ground, so the impulse is read from the upper box."""
     boxes = [RigidBox("low", (0, 0, 0.05), (0.05, 0.05, 0.05), density=7850.0),
              RigidBox("high", (0, 0, 0.6), (0.05, 0.05, 0.05), density=2700.0)]  # fmt: skip
@@ -97,7 +111,7 @@ def test_box_dropped_on_a_resting_box_reports_the_full_impulse():
 
 
 @pytest.mark.parametrize("device", DEVICES)
-def test_recorder_runs_on_every_device_and_counts_overflow(device):
+def test_recorder_runs_on_every_device_and_counts_overflow(engine, device):
     r, rec = run([RigidBox("rest", (0, 0, 0.05), (0.05, 0.05, 0.05))], 2 / 24, device, capacity=8)
     assert len(rec.records) == 16 and rec.dropped > 0
     rec.reset()
@@ -107,7 +121,7 @@ def test_recorder_runs_on_every_device_and_counts_overflow(device):
     r.step(DT)  # still works without the recorder
 
 
-def test_recorder_needs_a_built_solver_and_a_fixed_substep():
+def test_recorder_needs_a_built_solver_and_a_fixed_substep(engine):
     with pytest.raises(RuntimeError):
         ContactRecorder(NewtonRigidSolver()).attach()
     r, rec = run([RigidBox("b", (0, 0, 0.05), (0.05, 0.05, 0.05))], 1 / 24)

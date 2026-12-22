@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 
 import numpy as np
@@ -13,6 +14,8 @@ from ..coupling.coupler import Coupler, CouplingRule
 from . import determinism
 from ..coupling.scheduler import Scheduler
 from ..scene.scene import AnimatedBox, Scene
+
+log = logging.getLogger(__name__)
 
 
 def default_device(requested: str | None = None) -> str:
@@ -96,6 +99,27 @@ def _cloth_solver(backend: str, substeps: int):
     return ClothSolver(substeps=substeps, backend=backend)
 
 
+def _rigid_solver(scene, substeps: int):
+    """The rigid solver the scene asks for. Without a Vulkan device for the sims, Newton takes the bodies."""
+    engine = getattr(scene.settings, "rigid_engine", "newton")
+    if engine not in ("slang", "newton"):
+        raise ValueError(f"settings.rigid_engine must be 'slang' or 'newton', not {engine!r}")
+    if engine == "slang":
+        from ..simkit.device import sim_device
+
+        try:
+            sim_device()
+        except Exception as exc:  # noqa: BLE001 - no usable GPU driver, whatever it says
+            log.warning("no Vulkan device for the rigid solver (%s); Newton takes the bodies", exc)
+        else:
+            from ..solvers.rigid_slang import SlangRigidSolver
+
+            return SlangRigidSolver(substeps=substeps)
+    from ..solvers.rigid_newton import NewtonRigidSolver
+
+    return NewtonRigidSolver(substeps=substeps)
+
+
 class Simulation:
     def _build_auto_nedo(self, s, scene: Scene, substeps: int):
         """Build the NeDO cloth "auto" picked; if the scene turns out to need something NeDO lacks (a moving body
@@ -136,7 +160,6 @@ class Simulation:
     ):
         """``preview``: a live view while working (the app), where "auto" may pick the fast NeDO cloth backend;
         False for film frames, caches and tests (see ``resolve_cloth_backend``)."""
-        from ..solvers.rigid_newton import NewtonRigidSolver
         from ..solvers.sph_fluid import SPHFluidSolver
 
         self.scene = scene
@@ -155,7 +178,7 @@ class Simulation:
                 # boxes under ~2 cm need the fluid's full step and handover rate, or lagged contact
                 # forces can spin them up (found by the extreme-settings test)
                 rs = max(rs, substeps)
-            solvers["rigid"] = NewtonRigidSolver(substeps=rs)
+            solvers["rigid"] = _rigid_solver(scene, rs)
         if scene.fluids:
             solvers["fluid"] = SPHFluidSolver(substeps=substeps)
         if scene.garments or scene.straps or scene.hardware:
