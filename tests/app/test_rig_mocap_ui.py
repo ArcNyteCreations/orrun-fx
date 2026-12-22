@@ -126,7 +126,8 @@ def test_pose_tool_follows_the_walk(app, window):
 
     wait(app, placed)
     paw = "forepaw.L"
-    target = w.rig.positions[paw] + np.array([0.0, -0.05, 0.05])
+    a = np.radians(root[3])  # forward and up for the dog as it stands now (it has turned): a way this leg can go
+    target = w.rig.positions[paw] + np.array([0.05 * np.sin(a), -0.05 * np.cos(a), 0.05])
     g = w.viewport.handles[0]
     w._on_handle(g, paw, {"to": list(target)}, True)
     # the paw ends a planted stride near its limits, so it gets most of the way (a wrong frame would miss by metres)

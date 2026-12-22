@@ -151,11 +151,8 @@ class LightingPanel(QWidget):
             b.setChecked(n == name)
 
     def apply_preset(self, name: str) -> None:
-        subject = getattr(self.win, "selected", None)
-        args = {"name": name, "set_view": self.preset_view.isChecked()}
-        if isinstance(subject, str) and subject:
-            args["subject"] = subject
-        self._send("apply_light_preset", **args)
+        if not self._loading:
+            self.win.light_preset(name, self.preset_view.isChecked())
 
     # -- Lamps ---------------------------------------------------------------------------------------------------
     def _lamps_tab(self) -> QWidget:

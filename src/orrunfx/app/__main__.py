@@ -436,6 +436,12 @@ def main(argv: list[str] | None = None) -> int:
 
         activate()
         return rendered.film_worker_main()
+    if raw[:1] == ["--warmrender"]:  # ... and compiles Rendered's GPU programs ahead of the window (vk/rendered.py)
+        from ..components import activate
+        from .vk import rendered
+
+        activate()
+        return rendered.warm_main(raw[1:])
     if raw[:1] == ["--liveflesh"]:  # ... and the Pose tool's live flesh, so it never waits on the window
         from ..components import activate
         from ..core import liveflesh

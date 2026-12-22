@@ -129,7 +129,9 @@ class FilmPreview:
         # starting) would block the caller, which is the app's window
         self._out: list = []
         self._out_cv = threading.Condition()
-        env = dict(os.environ, ORRUNRENDER_FILM_API=api)
+        from .renderer import worker_env
+
+        env = worker_env(ORRUNRENDER_FILM_API=api)
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         self._proc = subprocess.Popen(command or worker_command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                       env=env, creationflags=flags)

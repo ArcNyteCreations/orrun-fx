@@ -55,7 +55,9 @@ class StallLog(QObject):
             size = os.fstat(self._f.fileno()).st_size
         except (OSError, ValueError):
             return
-        if size > self._size:  # the watchdog wrote while the window was stuck
+        # the watchdog wrote while this window was stuck. Every open app writes to the same file: one that answered
+        # all along must not claim another's stall (2026-12-21: "answered again" under a window that never did)
+        if size > self._size and now - self._last >= self.stall_s:
             self.stalls += 1
             self._f.write(f"--- the window answered again at {time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(now))}"
                           f" after about {now - self._last:.0f} s without answering (pid {os.getpid()})\n\n")

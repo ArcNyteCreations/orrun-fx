@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QApplication, QPushButton
 from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app.main_window import MainWindow
 from orrunfx.core.commands import Engine
+from orrunfx.look import lighting as LT
 
 
 @pytest.fixture(scope="module")
@@ -115,3 +116,45 @@ def test_lighting_edits_keep_the_simulated_frames():
     from orrunfx.app.worker import _sans_render
 
     assert _sans_render({"render": {"spp": 4}, "lighting": {"exposure": 1.0}, "objects": [1]}) == {"objects": [1]}
+
+
+def test_presets_from_the_view_that_shows_the_light(app, window):
+    """Owner, 2026-12-21: no lighting presets in sight in Rendered. The bottom arm names the light while Lit or
+    Rendered shows it, and its menu lights the shot in one undo step, facing this view."""
+    w = window
+    st = w.stage
+    assert st._light_full == "Light: Default studio", "a window that opens in Lit shows it without a mode change"
+    w.set_shading("solid")
+    assert st.light_btn.isHidden()
+    w.set_shading("lit")
+    assert st.light_btn.isVisible() and st.light_btn.accessibleName() == "Light: Default studio"
+    assert st.light_btn in st.focus_order()
+    m = w.light_menu()
+    acts = {a.text(): a for a in m.actions()}
+    assert m.actions()[0].text() == "Three-point portrait" and {"Studio", "Real world", "Epic", "Magical"} <= set(acts)
+    assert sum(len(a.menu().actions()) for a in m.actions() if a.menu() is not None) == len(LT.PRESETS)
+    assert acts["Default studio"].isChecked()
+    w.selected = "a node with no place in the scene"  # lights everything instead of refusing
+    w.viewport.camera.yaw += 2.0  # not the front a scene has by default
+    eye = w.viewport.camera.eye()
+    acts["Three-point portrait"].trigger()
+    wait(app, lambda: st._light_full == "Light: Three-point portrait")
+    drop = w.engine.scene.lighting["backdrop"]
+    yaw = LT.frame(*w.engine._subject("")[:2], [float(x) for x in eye]).yaw()
+    assert drop["yaw"] == pytest.approx(yaw), "the sweep stands behind the subject as this view sees it"
+    w.undo()
+    wait(app, lambda: st._light_full == "Light: Default studio")
+    w.set_shading("solid")
+    assert st.light_btn.isHidden()
+    w.light_preset("candle")  # from the Z menu in Solid: the view changes to one that shows it
+    wait(app, lambda: st.light_btn.isVisible() and st._light_full == "Light: Candle")
+    assert w.viewport.shading == "lit"
+    w.resize(760, 700)  # a short arm keeps the button and sheds the preset's name
+    app.processEvents()
+    assert st.light_btn.text() in ("Light", "")
+    if st.light_btn.isVisible():  # a far wider fallback font leaves no room for it at this size
+        assert st.light_btn.width() >= st.light_btn.sizeHint().width() - 2
+    wait(app, lambda: st.view_l.arm.rect().contains(st.play_btn.geometry()))
+    w.resize(2560, 1200)  # room for the name in any font (the Windows CI machines' fallback is far wider)
+    app.processEvents()
+    assert st.light_btn.text() == "Light: Candle"

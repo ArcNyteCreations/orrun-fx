@@ -99,9 +99,10 @@ class Clip:
 
 
 def _axis_rotation(axis: int, a: np.ndarray) -> np.ndarray:
+    """(N, 3, 3) right-handed turns by ``a`` radians about x, y or z (0, 1, 2)."""
     c, s = np.cos(a), np.sin(a)
     R = np.zeros((len(a), 3, 3))
-    i, j = [k for k in range(3) if k != axis]
+    i, j = (axis + 1) % 3, (axis + 2) % 3  # cyclic (y: z then x), so all three axes turn the same way
     R[:, axis, axis] = 1.0
     R[:, i, i], R[:, j, j] = c, c
     R[:, i, j], R[:, j, i] = -s, s

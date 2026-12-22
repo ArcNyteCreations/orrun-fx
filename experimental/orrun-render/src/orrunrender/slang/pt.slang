@@ -22,7 +22,7 @@ import diffusion;
 
 static const float RAY_EPS = 1.0e-4;
 
-// Link-time switches for one still picture (SlangRenderer(still=True), renderer.py still_constants): false leaves the
+// Link-time switches for one still picture (SlangRenderer(still=True), renderer.py still_switches): false leaves the
 // code out of the program. The driver inlines every call site, and on a PC without a GPU (lavapipe) one thread then
 // compiles all of it before the first sample. Each guards a run-time test that is false for the same scene, so the
 // picture is the same. Default true: the viewport's program covers any scene.

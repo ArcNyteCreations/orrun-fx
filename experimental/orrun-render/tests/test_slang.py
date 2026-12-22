@@ -100,7 +100,12 @@ def test_a_still_draws_the_same_picture_with_the_unused_code_left_out(name):
     import orrunrender.slang as SR
 
     scene, _uses = _still_scenes()[name]
-    assert np.array_equal(SR.SlangRenderer(scene).render(4, seed=3), SR.SlangRenderer(scene, still=True).render(4, seed=3))
+    SR.drop_device("vulkan")  # a device where a view made the full program: a still would draw with that one
+    _, dev = SR.shared_device("vulkan")
+    still, full = SR.SlangRenderer(scene, device=dev, still=True), SR.SlangRenderer(scene, device=dev)
+    assert still.kernel is not full.kernel
+    assert np.array_equal(still.render(4, seed=3), full.render(4, seed=3))
+    assert SR.SlangRenderer(scene, device=dev, still=True).kernel is full.kernel  # made already: nothing more to compile
 
 
 # -- FR8 strands (hair) ----------------------------------------------------------------------------------------

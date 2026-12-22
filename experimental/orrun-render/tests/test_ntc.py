@@ -153,13 +153,17 @@ def test_neural_tier_frees_texels_and_renders_close(scene, baked):
 def test_auto_takes_cached_models_only(scene, baked, tmp_path, monkeypatch):
     from orrunrender.slang import SlangRenderer
     from orrunrender.slang import ntc as N
+    from orrunrender.slang.warm import wants_neural  # the helper process must compile the tier the view will use
 
     s = N.TrainSettings(**SMALL)
+    assert wants_neural(scene, "neural") and not wants_neural(scene, "full") and not wants_neural(scene)
+    assert wants_neural(scene, "auto", 0, s)
     with SlangRenderer(scene, "vulkan", textures="auto", texture_budget=0, ntc_settings=s) as r:
         assert len(r.ntc_models) == 1 and not r.ntc_wanted
     with SlangRenderer(scene, "vulkan", textures="auto", ntc_settings=s) as r:  # under the 2 GB default
         assert not r.ntc_models and not r.ntc_wanted and r.ntc_mode == 0
     monkeypatch.setenv("ORRUN_NTC_CACHE", str(tmp_path))  # nothing cached: full tiles, the store wants a bake
+    assert not wants_neural(scene, "auto", 0, s)
     with SlangRenderer(scene, "vulkan", textures="auto", texture_budget=0, ntc_settings=s) as r:
         assert not r.ntc_models and len(r.ntc_wanted) == 1
 
