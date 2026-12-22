@@ -3,7 +3,8 @@
 
 The window asks for each point by name, first on the body that stays, then on the source. Left-click places it,
 dragging a dot moves it, right-clicking a dot removes it; every one is an undo step of the scene. Dragging the body
-turns it, the middle or right button moves the view, the wheel zooms. Check measures the match at the check points;
+turns it, the middle or right button moves the view, the wheel zooms. Check finds the fold under
+each breast and measures the match there;
 Move Shape writes the changed body to a new OBJ.
 
 Both views are ray cast on the CPU, so the picture needs no GPU and a click is the exact point of skin under it.
@@ -40,7 +41,7 @@ SIDE_NAMES = {"a": "Body that stays", "b": "Source body"}
 CLICK_SLOP = 4  # px a press may move and still be a click
 DOT = 9  # px, a dot's radius
 COARSE = 4  # one ray per this many pixels while the view moves
-DOT_TOKENS = {PT.ANCHOR: "state.cooking", PT.CHECK: "state.warning"}
+DOT_TOKENS = {PT.ANCHOR: "state.cooking"}
 VIEWS = {"Front": (0.0, 0.0), "Left": (90.0, 0.0), "Right": (-90.0, 0.0), "Below": (0.0, -50.0)}
 
 
@@ -398,7 +399,7 @@ class MatchPoints(QWidget):
         foot = QHBoxLayout()
         foot.addStretch(1)
         self.check_btn = QPushButton("Check")
-        self.check_btn.setToolTip("Match the bodies from the anchors and measure how far off the check points land")
+        self.check_btn.setToolTip("Match the bodies from your points and measure how far off the fold under the breast lands")
         self.check_btn.clicked.connect(lambda: self._work("match_check", "Matching the bodies (up to a minute or so)…"))
         self.move_btn = QPushButton("Move Shape…")
         self.move_btn.clicked.connect(lambda: self.move_shape())
@@ -476,7 +477,7 @@ class MatchPoints(QWidget):
             state = "✓" if len(have) == 2 else "½" if have else "○"
             if any((side, s.key) in doubt for side in PT.SIDES):
                 state = "?"
-            it = QListWidgetItem(f"{state}  {i + 1}. {s.label}" + ("  (check)" if s.role == PT.CHECK else ""))
+            it = QListWidgetItem(f"{state}  {i + 1}. {s.label}")
             it.setData(Qt.ItemDataRole.UserRole, s.key)
             it.setToolTip(s.hint)
             self.spots.addItem(it)
@@ -632,10 +633,11 @@ class MatchPoints(QWidget):
 
     @staticmethod
     def verdict(answer: dict) -> str:
-        label = {s.key: s.label for spots in PT.LISTS.values() for s in spots}
-        rows = ", ".join(f"{label.get(r['name'], r['name'])} {r['off_mm']:.1f} mm" for r in answer["points"])
-        head = (f"Check passed: the worst check point is {answer['worst_mm']:.1f} mm off" if answer["passed"] else
-                f"Check failed: a check point is {answer['worst_mm']:.1f} mm off")
+        if not answer["points"]:
+            return "Not checked: no clear fold under the breast was found on both bodies."
+        rows = ", ".join(f"{r['name']} {r['off_mm']:.1f} mm" for r in answer["points"])
+        head = (f"Check passed: the fold is at most {answer['worst_mm']:.1f} mm off" if answer["passed"] else
+                f"Check failed: the fold is up to {answer['worst_mm']:.1f} mm off")
         return f"{head} (limit {answer['limit_mm']:g} mm). {rows}."
 
     def closeEvent(self, e):

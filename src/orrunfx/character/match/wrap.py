@@ -6,7 +6,7 @@ plate), then a non-rigid fit to B's surface (in the spirit of Amberg et al. 2007
 kept low. The laid-on copy is only a lookup: a point of A goes to where its copy sits, dropped onto B's surface.
 
 A close fit does not prove the match is right: a copy can lie tight on B with its points slid sideways. So ``check``
-measures it at clicked points the fit never saw.
+measures it on the fold under each breast, at angles the fit was not guided by.
 """
 
 from __future__ import annotations
@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from . import fold as FO
 from . import points as PT
 from . import surface as S
 from .mesh import BodyMesh, parts_under, weld
@@ -28,6 +29,8 @@ TURN = 0.05  # m: how far a full unit of normal difference counts when looking f
 CREASE = 0.05  # m: the same for curvature (per unit of curvature times CREASE_SIZE)
 CREASE_SIZE = 0.015  # m, folds and rounds of about this size are what the fit lines up
 SLIDE = 1.0  # share of the pull that acts along the skin, towards the matching fold or round
+FOLD_FROM = ("left_nipple", "right_nipple", "navel", "neck_notch")
+NONE: tuple = ([], np.zeros((0, 3)), np.zeros((0, 3)))
 FACING = 0.3  # least cosine between the two surfaces' normals for a pull
 
 
@@ -146,6 +149,8 @@ class BodyMap:
     scale: float  # B's size over A's (from the anchors)
     warp: Callable[[np.ndarray], np.ndarray]
     stats: dict = field(default_factory=dict)
+    guides: tuple = NONE  # (names, A's points, B's points) of the found fold that held the fit
+    held: tuple = NONE  # the same at angles between, which nothing but ``check`` reads
 
     def __post_init__(self):
         self._q = S.query(self.V, self.F)
@@ -164,8 +169,10 @@ class BodyMap:
 
 
 def lay(a: BodyMesh, b: BodyMesh, scale_a: float, scale_b: float, pa: np.ndarray, pb: np.ndarray,
-        edge: float = FIT_EDGE, log: Callable[[str], None] = lambda _s: None) -> BodyMap:
-    """Fit A onto B from the anchor pairs ``pa`` -> ``pb`` (metres). Only anchors come in here, never checks."""
+        fold: list[int] | None = None, edge: float = FIT_EDGE,
+        log: Callable[[str], None] = lambda _s: None) -> BodyMap:
+    """Fit A onto B from the anchor pairs ``pa`` -> ``pb`` (metres). ``fold``: the rows of FOLD_FROM, from
+    which the fold under each breast is found and held too."""
     from scipy.sparse import coo_matrix, diags
     from scipy.sparse.linalg import splu
     from scipy.spatial import KDTree
@@ -173,6 +180,11 @@ def lay(a: BodyMesh, b: BodyMesh, scale_a: float, scale_b: float, pa: np.ndarray
     if len(pa) < PT.MIN_ANCHORS or len(pa) != len(pb):
         raise ValueError(f"at least {PT.MIN_ANCHORS} finished anchor pairs are needed, there are {len(pa)}")
     A, B = Skin(a, scale_a, pa), Skin(b, scale_b, pb)
+    guides, held = NONE, NONE
+    if fold is not None:
+        sides = [(k.V, k.F, *p[fold]) for k, p in ((A, pa), (B, pb))]
+        guides, held = FO.pairs(*sides), FO.pairs(*sides, FO.HELD)
+        pa, pb = np.r_[pa, guides[1]], np.r_[pb, guides[2]]
     s, R, t = similarity(pa, pb)
     if s <= 0:
         raise ValueError("the anchors on the two bodies do not match at all")
@@ -232,12 +244,21 @@ def lay(a: BodyMesh, b: BodyMesh, scale_a: float, scale_b: float, pa: np.ndarray
     stats = {"turn": s * R, "vertices": n, "gap_median_mm": 1e3 * float(np.median(gap)) / s,
              "gap_p95_mm": 1e3 * float(np.percentile(gap, 95)) / s,
              "turned_over": int((np.einsum("ij,ij->i", fn0, fn) < 0).sum()), "scale": s}
-    return BodyMap(A, B, V, F, x, s, warp, stats)
+    return BodyMap(A, B, V, F, x, s, warp, stats, guides, held)
 
 
-def check(m: BodyMap, names: list[str], pa: np.ndarray, pb: np.ndarray, limit_mm: float = LIMIT_MM) -> dict:
-    """How far each check point lands from its click on B, in millimetres at A's size. ``warp_mm`` is the same for
-    the anchors' smooth warp alone, before the fit to the surface."""
+def lay_match(a: BodyMesh, b: BodyMesh, match: dict) -> BodyMap:
+    """``lay`` with a match's own points."""
+    names, pa, pb = PT.pairs(match)
+    return lay(a, b, match["a"]["scale"], match["b"]["scale"], pa, pb,
+               [names.index(t) for t in FOLD_FROM] if set(FOLD_FROM) <= set(names) else None)
+
+
+def check(m: BodyMap, limit_mm: float = LIMIT_MM) -> dict:
+    """How far each held-back spot of the fold lands from the same spot found on B, in millimetres at A's size.
+    ``warp_mm`` is the same for the smooth warp alone, before the fit to the surface. Without a clear fold on both
+    bodies nothing was checked, and that does not pass."""
+    names, pa, pb = m.held
     if not len(names):
         return {"points": [], "worst_mm": None, "limit_mm": limit_mm, "passed": False}
     err = 1e3 * np.linalg.norm(m(pa) - pb, axis=1) / m.scale

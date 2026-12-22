@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-ANCHOR, CHECK = "anchor", "check"
+ANCHOR, SPARE = "anchor", "spare"
 SIDES = ("a", "b")
 
 
@@ -28,41 +28,48 @@ def _both(key: str, label: str, role: str, hint: str) -> list[Spot]:
     return [Spot(f"left_{key}", f"Left {label}", role, hint), Spot(f"right_{key}", f"Right {label}", role, hint)]
 
 
-# The chest list. Checks sit where a wrong match shows: the fold's two ends move with the breast, the collarbones do
-# not. No fit, region or setting may read them (tests/character/test_match.py holds that).
+# The chest list. Only the nipples need care: the fold under each breast is found from them (fold.py), which gives
+# both the guides that place the shape and the spots that check it. The others steady the fit and may be 5 mm off.
+# Spare points are never asked for or used; files that hold them still open.
 CHEST = [
     Spot("neck_notch", "Neck notch", ANCHOR, "The soft dip at the base of the throat, between the inner ends of the collarbones"),
     *_both("shoulder", "shoulder tip", ANCHOR, "On top of the shoulder at its outer end, just before it rounds down into the arm"),
     *_both("armpit", "armpit crease", ANCHOR, "The top end of the front crease where the arm meets the chest"),
-    *_both("nipple", "nipple", ANCHOR, "The centre of the tip"),
-    *_both("fold_low", "breast fold, lowest point", ANCHOR, "The lowest point of the crease where the underside of the breast meets the ribs; the Below view helps"),
+    *_both("nipple", "nipple", ANCHOR, "The centre of the tip. Place these two with care: the fold under the breast is found from them"),
     *_both("side", "breast, outer edge", ANCHOR, "Level with the nipple, on the side, where the breast ends and the ribs begin; turn the body to see it"),
-    Spot("breastbone", "Bottom of the breastbone", ANCHOR, "On the centre line below the breasts, where the ribs meet in an upside-down V"),
     Spot("navel", "Navel", ANCHOR, "The centre of the belly button"),
-    *_both("collarbone", "collarbone, middle", CHECK, "On top of the collarbone, halfway between the neck notch and the shoulder tip"),
-    *_both("fold_inner", "breast fold, inner end", CHECK, "Follow the crease under the breast towards the centre, to where it fades out"),
-    *_both("fold_outer", "breast fold, outer end", CHECK, "Follow the crease under the breast outwards, to where it fades out below the armpit"),
+    *_both("fold_low", "breast fold, lowest point", SPARE, ""),
+    *_both("fold_inner", "breast fold, inner end", SPARE, ""),
+    *_both("fold_outer", "breast fold, outer end", SPARE, ""),
+    *_both("collarbone", "collarbone, middle", SPARE, ""),
+    Spot("breastbone", "Bottom of the breastbone", SPARE, ""),
 ]  # fmt: skip
 LISTS = {"chest": CHEST}
 LIST_LABELS = {"chest": "Chest"}
 MIN_ANCHORS = 6  # fewer cannot hold the smooth warp
 
 
-def spots(kind: str) -> list[Spot]:
+def known(kind: str) -> list[Spot]:
+    """Every point a file may hold for this list, spare ones too."""
     if kind not in LISTS:
         raise ValueError(f"point list is one of {', '.join(LISTS)}, not {kind!r}")
     return LISTS[kind]
 
 
-def placed(match: dict, role: str) -> list[str]:
-    """Names of the points with this role that are placed on both bodies, in the list's order."""
+def spots(kind: str) -> list[Spot]:
+    """The points this list asks for, in order."""
+    return [s for s in known(kind) if s.role != SPARE]
+
+
+def placed(match: dict) -> list[str]:
+    """Names of the asked points that are placed on both bodies, in the list's order."""
     pts = match.get("points", {})
-    return [s.key for s in spots(match["list"]) if s.role == role and {"a", "b"} <= set(pts.get(s.key, {}))]
+    return [s.key for s in spots(match["list"]) if {"a", "b"} <= set(pts.get(s.key, {}))]
 
 
-def pairs(match: dict, role: str) -> tuple[list[str], np.ndarray, np.ndarray]:
-    """(names, a points, b points) of the finished pairs with this role, in metres."""
-    names = placed(match, role)
+def pairs(match: dict) -> tuple[list[str], np.ndarray, np.ndarray]:
+    """(names, a points, b points) of the finished pairs, in metres."""
+    names = placed(match)
     at = {side: np.array([match["points"][n][side] for n in names], np.float64).reshape(-1, 3) * match[side]["scale"]
           for side in ("a", "b")}
     return names, at["a"], at["b"]
@@ -83,8 +90,8 @@ MIRROR_MM = 15.0  # a pair that is this far from mirroring gets a second look
 
 def doubts(match: dict) -> list[dict]:
     """Points that look misplaced on their own body: left and right do not mirror each other, a midline point is off
-    the middle, or left and right are swapped. The check points alone miss some of these (a nipple 30 mm off can
-    leave all six fine), and a real body is not perfectly even, so this asks for a look and decides nothing."""
+    the middle, or left and right are swapped. The fold check alone misses some of these, and a real body is not
+    perfectly even, so this asks for a look and decides nothing."""
     out: list[dict] = []
     keys = [s.key for s in spots(match["list"])]
     label = {s.key: s.label for s in spots(match["list"])}
@@ -141,7 +148,7 @@ def check_matches(matches) -> None:
         seen.add(m["name"])
         if not isinstance(m["list"], str):
             raise ValueError("a match's point list is named by text")
-        known = {s.key for s in spots(m["list"])}
+        names = {s.key for s in known(m["list"])}
         for side in SIDES:
             b = m[side]
             if not isinstance(b, dict) or set(b) != {"path", "sha256", "scale"} or not isinstance(b["path"], str) \
@@ -149,7 +156,7 @@ def check_matches(matches) -> None:
                 raise ValueError(f"match {m['name']!r}: body {side} holds path, sha256 and scale")
             if not _number(b["scale"]) or not 1e-6 <= b["scale"] <= 1e4:
                 raise ValueError(f"match {m['name']!r}: body {side}'s scale is a number from 1e-6 to 1e4")
-        if not isinstance(m["points"], dict) or not set(m["points"]) <= known:
+        if not isinstance(m["points"], dict) or not set(m["points"]) <= names:
             raise ValueError(f"match {m['name']!r}: points not on the {m['list']} list")
         for key, at in m["points"].items():
             if not isinstance(at, dict) or not at or not set(at) <= set(SIDES):

@@ -38,6 +38,10 @@ def vertex_normals(V: np.ndarray, F: np.ndarray) -> np.ndarray:
     return vn / np.maximum(np.linalg.norm(vn, axis=1, keepdims=True), 1e-300)
 
 
+class TooFine(ValueError):
+    """The asked detail needs more triangles than allowed."""
+
+
 def split_long(P: np.ndarray, W: np.ndarray, F: np.ndarray, region: np.ndarray, h: float, VT: np.ndarray | None = None,
                FT: np.ndarray | None = None, M: np.ndarray | None = None, limit: int = 1_500_000):
     """Split every edge longer than ``h`` inside ``region`` (triangle mask) until none is left. ``W`` is each
@@ -69,7 +73,7 @@ def split_long(P: np.ndarray, W: np.ndarray, F: np.ndarray, region: np.ndarray, 
         if not mark.any():
             break
         if len(F) + 2 * int(mark.sum()) > limit + given:  # a dense scan may well start above the limit
-            raise ValueError(f"the region would need over {limit + given:,} triangles; use a coarser detail size")
+            raise TooFine(f"the region would need over {limit + given:,} triangles; use a coarser detail size")
         new_w = np.full(len(ew), -1, np.int64)
         new_w[mark] = big + np.arange(int(mark.sum()))
         big += int(mark.sum())

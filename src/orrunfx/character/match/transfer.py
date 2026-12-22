@@ -13,31 +13,40 @@ from dataclasses import replace
 
 import numpy as np
 
+from . import fold as FO
 from . import surface as S
 from .mesh import BodyMesh
 from .wrap import BodyMap, similarity
 
+FOLD = "fold"  # the found fold straight below that nipple
 # the region goes out from each centre by these shares of the distance to the anchors round it: past the fold and the
 # outer edge, short of the armpit, just over the midline
-ROUND = {"chest": {side: (f"{side}_nipple", {f"{side}_fold_low": 1.4, f"{side}_side": 1.35, f"{side}_armpit": 0.85,
+ROUND = {"chest": {side: (f"{side}_nipple", {FOLD: 1.4, f"{side}_side": 1.35, f"{side}_armpit": 0.85,
                                             f"{other}_nipple": 0.6})
                    for side, other in (("left", "right"), ("right", "left"))}}
 FINEST = 0.0005  # m
 RINGS = 0.03  # m of A's skin outside the region that the correction is tied to
 
 
-def region(skin, match: dict) -> np.ndarray:
-    """Which of the skin's vertices move: round each centre, as far as its anchors say in each direction, measured
-    along the skin (so an arm hanging beside the chest stays out)."""
+def region(skin, match: dict, guides: tuple) -> np.ndarray:
+    """Which of the skin's vertices move: round each centre, as far as its anchors and the found fold (``guides``) say
+    in each direction, measured along the skin (so an arm hanging beside the chest stays out)."""
     sc, pts = match["a"]["scale"], match["points"]
     out = np.zeros(len(skin.V), bool)
-    for centre, spokes in ROUND[match["list"]].values():
-        need = [centre, *spokes]
+    for side, (centre, spokes) in ROUND[match["list"]].items():
+        need = [centre, *(n for n in spokes if n != FOLD)]
         missing = [n for n in need if "a" not in pts.get(n, {}) or "b" not in pts.get(n, {})]
         if missing:
             raise ValueError(f"these points are needed on both bodies first: {', '.join(missing)}")
         c = np.array(pts[centre]["a"], np.float64) * sc
-        ends = np.array([pts[n]["a"] for n in spokes], np.float64) * sc
+        ends = np.array([c if n == FOLD else np.array(pts[n]["a"], np.float64) * sc for n in spokes])
+        k, low = list(spokes).index(FOLD), FO.lowest(guides[0], side)
+        if low is None:  # a chest without a clear fold: as far down as the breast's outer edge is out
+            up = np.eye(3)[skin.body.height_axis]
+            edge = np.array(pts[f"{side}_side"]["a"], np.float64) * sc
+            ends[k] = skin.query.closest((c - up * np.linalg.norm(edge - c))[None])[0][0]
+        else:
+            ends[k] = guides[1][low]
         share = np.array(list(spokes.values()))
         d = _distance(skin, c[None], 3.0 * float(np.linalg.norm(ends - c, axis=1).max()))
         far = d[skin.near(ends)] * share
@@ -60,7 +69,7 @@ def transfer(a: BodyMesh, m: BodyMap, match: dict, detail: float | None = None) 
     from scipy.sparse.linalg import splu
 
     skin, sc = m.a, match["a"]["scale"]
-    inside = region(skin, match)[skin.F].all(1)
+    inside = region(skin, match, m.guides)[skin.F].all(1)
     if inside.sum() < 4:
         raise ValueError("the region holds no skin: the points are too close together for this mesh")
     pick = np.zeros(len(a.F), bool)
@@ -70,7 +79,12 @@ def transfer(a: BodyMesh, m: BodyMap, match: dict, detail: float | None = None) 
         hit = np.unique(m.b.query.closest(m(skin.V[skin.F[inside]].mean(1)))[1])
         detail = float(np.median(S.edge_lengths(m.b.V, m.b.F[hit]))) / m.scale
     detail = max(detail, FINEST)
-    P, W, F, reg, VT, FT, M = S.split_long(a.V * sc, skin.weld, a.F, pick, detail, a.VT, a.FT, a.M)
+    while True:  # a very dense source: the finest detail that fits, which the report names
+        try:
+            P, W, F, reg, VT, FT, M = S.split_long(a.V * sc, skin.weld, a.F, pick, detail, a.VT, a.FT, a.M)
+            break
+        except S.TooFine:
+            detail *= 1.1
     # one row per position from here on
     ids, first, inv = np.unique(W, return_index=True, return_inverse=True)
     X, G = P[first], inv.ravel()[F]

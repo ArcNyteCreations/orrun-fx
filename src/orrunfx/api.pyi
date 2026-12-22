@@ -4334,7 +4334,7 @@ def match_set_height(match: str, side: str, height: float) -> dict:
 
 def get_match(match: str = '') -> dict:
     """
-    A match: its bodies, every spot on its list (name, what to click, anchor or check, where it is placed) and
+    A match: its bodies, every spot on its list (name, what to click, where it is placed) and
     the next one to place. Without a name, the names of all matches.
 
     [group: match; reads only]
@@ -4342,10 +4342,11 @@ def get_match(match: str = '') -> dict:
 
 def match_check(match: str) -> dict:
     """
-    Fit the source body to the body that stays, using the anchors only, and say how many millimetres off each
-    check point lands (at the size of the body that stays). Over 5 mm at any of them fails. ``doubts`` names points
-    that look misplaced on their own body. A pass covers the spots checked; smooth skin between them can still be
-    matched to the side. Takes up to a minute or so.
+    Fit the source body to the body that stays, from the clicked points and the fold under each breast (found
+    from the nipples), and say how many millimetres off the fold lands at spots held back from the fit (at the size
+    of the body that stays). Over 5 mm at any of them fails, and so does a chest with no clear fold, where nothing
+    can be checked. ``doubts`` names points that look misplaced on their own body. A pass covers the fold only;
+    smooth skin can still be matched to the side. Takes up to a minute or so.
 
     [group: match; reads only]
     """

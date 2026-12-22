@@ -13,29 +13,36 @@ the other, says how far off it is at points it never saw, and moves one region's
    dot per point, drag to move, undo/redo, right-click removes. Views are ray cast on the CPU core (no GPU needed), so
    a click is the exact surface point. Colour maps are drawn when the file has them.
 2. **Points in the scene** (`scene.matches`, next free scene format): per match the two files with a content hash, units
-   scale, and points `{name, a, b}` in the file's own coordinates. Which points are anchors and which are checks comes
-   from the list ("chest": 13 anchors, 6 checks). Meshes are never stored in the scene.
+   scale, and points `{name, a, b}` in the file's own coordinates. The "chest" list asks for 10 points per body. Meshes are never stored in the scene.
 3. **Map** (`character/match/wrap.py`): body A is laid onto body B: similarity and smooth warp from the anchors, then a
    non-rigid fit to B's surface with the anchors held. The result is only a map A -> B; both meshes stay.
-4. **Check** (`match_check`): each check point of A through the map against the click on B, in mm. Over 5 mm anywhere
-   fails. Check points never enter the fit, the region or any setting. ``doubts`` is a second look at each body alone:
+4. **Fold finder** (`character/match/fold.py`): from each nipple the skin is followed along plane cuts to where it turns
+   forward again, every 15 degrees from 60 inwards to 60 outwards. Where that turn is clear (20 degrees within 2 cm) on
+   both bodies it guides the fit.
+5. **Check** (`match_check`): the fold found at eight angles between the guides, A's through the map against B's, in mm.
+   Over 5 mm anywhere fails; no clear fold fails too. These spots never enter the fit, the region or any setting. ``doubts`` is a second look at each body alone:
    left and right that do not mirror, a midline point off the middle, swapped sides. It only asks for a look.
-5. **Transfer** (`character/match/transfer.py`): inside a region round chosen points, the target's mesh is refined to
+6. **Transfer** (`character/match/transfer.py`): inside a region round chosen points, the target's mesh is refined to
    the source's detail and takes the source's surface plus a smooth correction that meets the target in position and
    slope. Outside the region every vertex, UV and material, and every polygon wholly outside, stays exactly as it was. Writes a new OBJ; never
    overwrites. The file's normals, groups, vertex colours and loose lines are not written (the command and the window say so).
-6. **Commands** for code mode: `match_start`, `match_set_point`, `match_remove_point`, `match_set_height`, `get_match`, `match_remove`,
+7. **Commands** for code mode: `match_start`, `match_set_point`, `match_remove_point`, `match_set_height`, `get_match`, `match_remove`,
    `match_check`, `match_transfer`.
-7. **Obelisk test**: Arc clicks the points on the CC4 body and the FemFatal sculpt; check and transfer run there on the
+8. **Obelisk test**: Arc clicks the points on the CC4 body and the FemFatal sculpt; check and transfer run there on the
    CPU. Those files never leave Obelisk.
 
 ## Out of scope
 Colour transfer (the target keeps its own map, so the colour of moved skin is not matched), matching whole-body poses,
-a shared template or body library, sliders, automatic point finding, rendering.
+a shared template or body library, sliders, rendering.
 
 ## Differences from the approved sketch
 The sketch wrapped a template onto both bodies. Here one body is wrapped straight onto the other: one fit instead of
 two, so one source of matching error instead of two. A template is worth adding only for a library of many bodies.
+
+The first version asked for 19 clicks per body, 6 of them checks. The owner could not place them with any confidence
+(2026-12-22), and 5 mm of click error passed 0 of 12 free pairs. So the fold clicks, the bottom of the breastbone and the
+collarbone checks are gone: the app finds the fold, and checks itself there. **The price: no check is clicked any more, and
+nothing checks the match above the breast.** Files with the old points still open.
 
 ## Acceptance
 - Free bodies with a known true map (pairs of MakeHuman CC0 adults, cut into different triangles): check points <= 5 mm, and the
@@ -49,48 +56,52 @@ two, so one source of matching error instead of two. A template is worth adding 
 - Ends with a fresh check against this plan, reported in the PR.
 
 ## Results (2026-12-22)
-`scripts/match_points_check.py`: 12 pairs of free bodies (seeds 200-211) nobody had looked at before the settings were
-frozen, 1.5 mm of click scatter, the true partner of every vertex known.
+**A correction first.** Until this version the free-body test held its "breast fold" marks 7 to 9 cm from the real fold,
+on the side of the ribs. Its pass rates (6 of 12) said nothing about the fold and are withdrawn.
+
+`scripts/match_points_check.py --first 500 --pairs 12 --scatter 3`: 12 pairs of free bodies not used before, every
+click 3 mm off on average, the source leaning and turned.
 
 | | |
 |---|---|
-| **Every check point within 5 mm** | **6 of 12 pairs. The acceptance above is NOT met on free bodies** |
-| Worst check point per pair | 3.0 to 12.8 mm |
-| Collarbone checks over 5 mm | 7 of 24 (median 3.6 mm) |
-| Fold checks over 5 mm | 7 of 48 (median 2.5 mm, worst 11.7 mm) |
-| Region round the nipples (110 mm of skin) | median 1.0 to 9.3 mm per pair, 95th percentile 2.2 to 17.6 mm |
-| Slope change at the region's edge (95th percentile) | larger after than before in 4 of 12 pairs, by up to 1.7 degrees. **Acceptance NOT met in every case** |
+| **Fold within 5 mm at every spot checked** | **11 of 12 pairs** (worst 1.3 to 3.5 mm; pair 508 fails at 7.3 mm) |
+| Collarbones (known on these bodies, never asked for) | 9 of 24 over 5 mm, worst 9.0 mm |
+| Skin round the nipples (110 mm) against "the same vertex" | median 2.3 to 14.2 mm per pair |
+| Slope change at the region's edge (95th percentile) | larger after than before in 5 of 12 pairs, by up to 2.0 degrees. **Acceptance NOT met in every case** |
 | Open edges added | 0 in every pair |
-| Triangles turned over | 0 in 7 pairs, 2 to 10 in 4, 433 in one (seed 205). **Acceptance NOT met in every case** |
+| Triangles turned over | 0 in 10 pairs, 1 in one, 827 in pair 508. **Acceptance NOT met in every case** |
 
-| Pair | Worst check, mm | Region median / 95th / worst, mm | Edge slope before / after, degrees | Turned over |
-|---|---|---|---|---|
-| 200 | 3.77 | 5.48 / 9.84 / 12.02 | 10.73 / 8.78 | 0 |
-| 201 | 3.03 | 1.88 / 6.66 / 8.6 | 9.68 / 9.39 | 2 |
-| 202 | 4.93 | 1.7 / 4.91 / 6.5 | 8.58 / 7.98 | 10 |
-| 203 | 6.0 | 3.44 / 7.81 / 9.28 | 9.48 / 7.03 | 0 |
-| 204 | 12.8 | 4.36 / 13.1 / 22.03 | 12.22 / 9.49 | 0 |
-| 205 | 11.66 | 6.18 / 14.52 / 19.41 | 8.82 / 9.56 | 433 |
-| 206 | 5.48 | 2.12 / 5.3 / 10.88 | 8.32 / 10.04 | 0 |
-| 207 | 5.58 | 4.78 / 12.34 / 22.28 | 8.23 / 8.62 | 0 |
-| 208 | 4.27 | 9.25 / 17.61 / 20.18 | 8.77 / 7.86 | 2 |
-| 209 | 4.79 | 0.99 / 2.56 / 4.3 | 8.77 / 8.53 | 5 |
-| 210 | 3.64 | 1.14 / 2.2 / 4.01 | 10.09 / 9.03 | 0 |
-| 211 | 6.49 | 5.38 / 13.36 / 15.63 | 9.25 / 10.2 | 0 |
+| Pair | Worst fold spot, mm | Worst collarbone, mm | Region median / 95th / worst, mm | Edge slope before / after, degrees | Turned over |
+|---|---|---|---|---|---|
+| 500 | 2.41 | 3.6 | 4.64 / 13.11 / 23.3 | 11.11 / 10.61 | 0 |
+| 501 | 1.51 | 3.7 | 14.15 / 26.4 / 37.23 | 10.78 / 10.78 | 0 |
+| 502 | 1.4 | 2.4 | 2.3 / 5.83 / 11.55 | 8.17 / 6.97 | 0 |
+| 503 | 3.5 | 5.1 | 4.06 / 12.39 / 17.21 | 8.36 / 9.79 | 0 |
+| 504 | 1.57 | 9.0 | 5.44 / 12.1 / 17.16 | 8.31 / 10.03 | 0 |
+| 505 | 2.72 | 5.5 | 5.75 / 12.69 / 17.03 | 9.15 / 11.1 | 0 |
+| 506 | 1.33 | 4.8 | 3.76 / 8.93 / 11.14 | 8.81 / 7.93 | 0 |
+| 507 | 2.11 | 5.5 | 5.76 / 13.66 / 18.45 | 7.68 / 6.51 | 0 |
+| 508 | 7.33 | 8.6 | 9.5 / 22.05 / 27.85 | 7.52 / 9.55 | 827 |
+| 509 | 2.24 | 7.2 | 4.46 / 7.95 / 16.27 | 10.67 / 10.49 | 1 |
+| 510 | 2.86 | 4.0 | 10.59 / 18.8 / 22.87 | 10.76 / 11.56 | 0 |
+| 511 | 2.87 | 4.4 | 5.21 / 11.47 / 15.02 | 11.09 / 10.74 | 0 |
 
 What this says:
-- **A pass covers the six spots, not the skin between them.** Pair 208 passes at 4.3 mm with a region median of 9.3 mm.
-  Points on smooth skin can slide sideways and nothing on the surface shows it. Part of that number is the free bodies'
-  own doing: their sliders move vertices along the skin, so "the same vertex" is not always "the same spot".
-- **A misplaced anchor is not always caught** (acceptance not met). The six checks alone passed with a nipple anchor
-  30 mm off on 2 of 4 pairs; swapped nipples always failed. ``doubts`` adds the mirror test: on 80 random bodies with
-  3 mm of scatter it caught every 30 mm sideways move of a nipple, navel, side or fold point and every left/right swap,
-  and wrongly flagged 5 good bodies (a throwaway script, not in the repo). **Neither catches a midline point moved up
-  or down:** the end check moved a navel 29 mm and a neck notch 28 mm that way and the match still passed.
-- Changed while testing: the chin anchor became two shoulder tips, and two marks on the free bodies were put where
-  their names say (the "neck notch" had been on the throat and the "collarbone" 65 mm below it). Both came after a
-  first set of 8 pairs of which 1 passed, so the 12 pairs above are new ones.
-- On the made-up torsos in the tests a 2 mm bump keeps its height within 0.3 mm, and skin outside the region is
-  unchanged to the last bit.
-- Not shown yet: anything about the owner's two bodies, colour at the region's edge, and moving onto a chest of a very
-  different shape.
+- **A pass covers the fold, not the skin between it and the nipple, and nothing above the breast.** Points on smooth
+  skin can slide sideways and nothing on the surface shows it. Part of the region number is the free bodies' own doing:
+  their sliders move vertices along the skin, so "the same vertex" is not always "the same spot".
+- The spots checked lie between the guides and come from the same finder, so this check is easier than one with
+  clicked points would be. It shows that the map is right along the fold, not that the finder is.
+- The finder against an independent measure: on made-up torsos it is within 4 mm of the fold read off their formula
+  (tests), and on the owner's two bodies the hand-clicked fold points lie 5 to 34 mm from it.
+- Only the nipples and the fold are not enough: without rough points at the neck, shoulders and armpits, the skin
+  above the breast went up to 17 cm astray on 2 of 8 pairs. Those points may be 5 mm off.
+- A nipple clicked in the wrong place moves the fold's angles with it, on that body only. ``doubts`` (the mirror test)
+  is what catches that; a midline point moved up or down is still caught by nothing.
+- On a chest without a clear fold the match runs but says "Not checked".
+- On the made-up torsos a 2 mm bump keeps its height within 0.3 mm, and skin outside the region is unchanged to the
+  last bit.
+
+**The owner's two bodies** (their own clicks, run on their PC, before the finder took the middle of the turn and the
+chest's own upright): 14 guides, 12 spots checked, **3 of them over 5 mm (5.5, 5.6 and 6.0): a fail**. 136 of 1.36 M
+triangles turned over; edge slope 95th percentile 12.5 to 20.5 degrees. The owner has not judged the look yet.

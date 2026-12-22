@@ -7,7 +7,6 @@ from pathlib import Path
 import orrunfx_match_bodies as B
 import pytest
 
-from orrunfx.character.match import points as PT
 from orrunfx.core.commands import CommandError, Engine
 
 OLD = Path(__file__).resolve().parents[1] / "data" / "scenes" / "format21-before-matches.orrun"
@@ -87,13 +86,13 @@ def test_a_changed_body_file_is_refused(engine, files):
 
 def test_a_failed_check_blocks_the_transfer_unless_asked(engine, tmp_path):
     a, b = B.places(**B.KEEP), B.places(**B.TAKE)
-    b["left_fold_inner"] = b["left_fold_inner"] + [0, 0.02, 0]
+    b["left_nipple"] = b["left_nipple"] + [0.03, 0, 0]
     for k in a:
         engine.match_set_point("m", k, "a", a[k].tolist())
         engine.match_set_point("m", k, "b", b[k].tolist())
     r = engine.match_check("m")
-    assert not r["passed"] and [x["name"] for x in r["points"] if not x["passed"]] == ["left_fold_inner"]
-    assert len(r["points"]) == sum(s.role == PT.CHECK for s in PT.CHEST)
+    assert not r["passed"] and r["fold_guides"] >= 6
+    assert any(x["name"].startswith("left") for x in r["points"] if not x["passed"]) and r["doubts"]
     out = tmp_path / "out.obj"
     with pytest.raises(CommandError, match="check failed"):
         engine.match_transfer("m", str(out))

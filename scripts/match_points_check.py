@@ -99,11 +99,7 @@ class Makehuman:
             return best(chest & (Z < back) & (X > x0) & (X < x1) & (Y > y0) & (Y < y1), bend)
 
         mid = (N[:, 2] > 0) & (abs(V[:, 0]) < 0.004)
-        low = crease(-0.015, 0.015, -0.075, -0.03)
-        side = crease(0.0, 0.06, -0.015, 0.015)
-        halfway = np.linalg.norm(V - (V[low] + V[side]) / 2, axis=1)
-        out = {"nipple": nip, "fold_low": low, "side": side, "fold_outer": best(halfway < 0.02, bend), "fold_inner": crease(-0.1, -0.055, -0.1, -0.04, -0.03),
-               "breastbone": best(mid, abs(V[:, 1] - V[low, 1])),
+        out = {"nipple": nip, "side": crease(0.0, 0.06, -0.015, 0.015),
                "navel": best(mid & (y > 0.55) & (y < 0.66), bend),
                "shoulder": best((N[:, 1] > 0.5) & (y > 0.76) & (y < 0.86) & (V[:, 0] > V[nip, 0] + 0.03), -bend),
                "armpit": best((Z > -0.17) & (X > 0.01) & (X < 0.09) & (Y > 0.04) & (Y < 0.12), bend)}
@@ -115,7 +111,7 @@ class Makehuman:
             raise RuntimeError(f"two spots share a vertex, a check would be an anchor: {out}")
         tree: dict[str, int] = {}
         for k, i in out.items():
-            if k in ("neck_notch", "breastbone", "navel"):
+            if k in ("neck_notch", "navel"):
                 tree[k] = i
             else:
                 tree[f"left_{k}"], tree[f"right_{k}"] = i, int(
@@ -172,11 +168,14 @@ def run(mh, seed: int, scatter: float, bad: str = "") -> dict:
     match = {"list": "chest", "a": {"scale": 1.0}, "b": {"scale": 1.0},
              "points": {k: {s: list(map(float, p)) for s, p in v.items()} for k, v in pts.items()}}
     t0 = time.perf_counter()
-    m = W.lay(a, b, 1.0, 1.0, *PT.pairs(match, PT.ANCHOR)[1:])
-    ck = W.check(m, *PT.pairs(match, PT.CHECK))
+    m = W.lay_match(a, b, match)
+    ck = W.check(m)
+    collar = [mh.marks[f"{w}_collarbone"] for w in ("left", "right")]  # never asked for: a look above the breast
+    above = 1e3 * np.linalg.norm(m(A[collar]) - B[collar], axis=1) / m.scale
     out = {"seed": seed, "doubts": [f"{d['side']}: {d['why']}" for d in PT.doubts(match)], "worst_check_mm": ck["worst_mm"], "passed": ck["passed"],
            "checks_mm": {r["name"]: r["off_mm"] for r in ck["points"]},
-           "warp_only_mm": max(r["warp_mm"] for r in ck["points"]), "gap_mm": round(m.stats["gap_median_mm"], 3),
+           "warp_only_mm": max((r["warp_mm"] for r in ck["points"]), default=None), "guides": len(m.guides[0]), "collarbones_mm": above.round(1).tolist(),
+           "gap_mm": round(m.stats["gap_median_mm"], 3),
            "seconds": round(time.perf_counter() - t0, 1)}
     # the whole region against the true map
     start = [int(np.argmin(np.linalg.norm(A - pts[k]["a"], axis=1))) for k in ("left_nipple", "right_nipple")]

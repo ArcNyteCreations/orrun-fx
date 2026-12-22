@@ -26,7 +26,7 @@ def app():
 @pytest.fixture(scope="module")
 def files(tmp_path_factory):
     d = tmp_path_factory.mktemp("bodies")
-    return (B.write(d / "keep.obj", *B.torso(0.012, **B.KEEP)), B.write(d / "take.obj", *B.torso(0.010, **B.TAKE)))
+    return (B.write(d / "keep.obj", *B.torso(0.008, **B.KEEP)), B.write(d / "take.obj", *B.torso(0.006, **B.TAKE)))
 
 
 def until(app, ok, seconds=60.0):
@@ -105,7 +105,7 @@ def test_turning_and_zooming_keep_dots_on_their_skin(app, win):
 def test_check_move_save_and_load(app, win, tmp_path):
     mw = win.match_window
     at = {"a": B.places(**B.KEEP), "b": B.places(**B.TAKE)}
-    for s in PT.CHEST:
+    for s in PT.spots("chest"):
         for side in PT.SIDES:
             win.send("match_set_point", match="match1", point=s.key, side=side, position=at[side][s.key].tolist())
     until(app, lambda: not win.pending)

@@ -111,7 +111,7 @@ class MatchCommands:
         return {"matches": [x["name"] for x in self.scene.matches]}
 
     def get_match(self, match: str = "") -> dict:
-        """A match: its bodies, every spot on its list (name, what to click, anchor or check, where it is placed) and
+        """A match: its bodies, every spot on its list (name, what to click, where it is placed) and
         the next one to place. Without a name, the names of all matches."""
         from ..character.match import points as PT
 
@@ -164,20 +164,21 @@ class MatchCommands:
                        f"{'the body that stays' if nxt[1] == 'a' else 'the source body'}")
         a, b = self._match_body(m, "a"), self._match_body(m, "b")
         try:
-            mp = W.lay(a, b, m["a"]["scale"], m["b"]["scale"], *PT.pairs(m, PT.ANCHOR)[1:])
-            answer = W.check(mp, *PT.pairs(m, PT.CHECK))
+            mp = W.lay_match(a, b, m)
+            answer = W.check(mp)
         except ValueError as e:
             raise _err(str(e)) from None
         answer |= {"match": m["name"], "size_ratio": round(mp.scale, 4),
-                   "surface_gap_mm": round(mp.stats["gap_median_mm"], 2), "doubts": PT.doubts(m)}
+                   "fold_guides": len(mp.guides[0]), "surface_gap_mm": round(mp.stats["gap_median_mm"], 2), "doubts": PT.doubts(m)}
         self.__dict__["_match_kept"] = (key, (a, mp, answer))
         return a, mp, answer
 
     def match_check(self, match: str) -> dict:
-        """Fit the source body to the body that stays, using the anchors only, and say how many millimetres off each
-        check point lands (at the size of the body that stays). Over 5 mm at any of them fails. ``doubts`` names points
-        that look misplaced on their own body. A pass covers the spots checked; smooth skin between them can still be
-        matched to the side. Takes up to a minute or so."""
+        """Fit the source body to the body that stays, from the clicked points and the fold under each breast (found
+        from the nipples), and say how many millimetres off the fold lands at spots held back from the fit (at the size
+        of the body that stays). Over 5 mm at any of them fails, and so does a chest with no clear fold, where nothing
+        can be checked. ``doubts`` names points that look misplaced on their own body. A pass covers the fold only;
+        smooth skin can still be matched to the side. Takes up to a minute or so."""
         return copy.deepcopy(self._match_map(self._match(match))[2])
 
     def match_transfer(self, match: str, out: str, even_if_off: bool = False) -> dict:
@@ -195,8 +196,9 @@ class MatchCommands:
             raise _err(f"{p.name} already exists; pick a new name")
         a, mp, answer = self._match_map(m)
         if not answer["passed"] and not even_if_off:
-            raise _err(f"the check failed: a check point is {answer['worst_mm']} mm off (limit "
-                       f"{answer['limit_mm']:g} mm). Fix the points, or use even_if_off to look at it anyway")
+            why = (f"the fold lands {answer['worst_mm']} mm off (limit {answer['limit_mm']:g} mm)" if answer["points"]
+                   else "no clear fold was found on both bodies, so nothing could be checked")
+            raise _err(f"the check failed: {why}. Fix the points, or use even_if_off to look at it anyway")
         try:
             body, report = TR.transfer(a, mp, m)
             MM.write_obj(p, body, Path(m["a"]["path"]).parent)

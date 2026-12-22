@@ -91,7 +91,8 @@ def _load_obj(path: Path, images: bool) -> BodyMesh:
     table: dict[str, dict[str, str]] = {}
     for n in libs:
         if (path.parent / n).is_file():
-            table.update(read_mtl(path.parent / n))
+            at = (path.parent / n).parent  # pictures are named from the material file's own folder
+            table.update({k: {w: str(at / f) for w, f in v.items()} for k, v in read_mtl(path.parent / n).items()})
     maps: list[np.ndarray | None] = []
     for name in mats:
         f = path.parent / table.get(name, {}).get("colour", "")

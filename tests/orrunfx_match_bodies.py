@@ -13,9 +13,8 @@ TAKE = {"mound": 0.055, "wide": 0.160, "deep": 0.112, "twist": 0.4}
 NIPPLE = (0.62, 1.20)  # (angle, height)
 # (angle, height) of every point on the chest list, left side
 PLACES = {"neck_notch": (0.0, 1.38), "shoulder": (1.45, 1.40), "armpit": (1.35, 1.27), "nipple": NIPPLE,
-          "fold_low": (0.62, 1.135), "side": (1.15, 1.19), "breastbone": (0.0, 1.11), "navel": (0.0, 0.98),
-          "collarbone": (0.70, 1.36), "fold_inner": (0.28, 1.15), "fold_outer": (0.98, 1.145)}
-MIDDLE = ("neck_notch", "breastbone", "navel")
+          "side": (1.15, 1.19), "navel": (0.0, 0.98)}
+MIDDLE = ("neck_notch", "navel")
 
 
 def surface(angle, y, mound=0.03, wide=0.15, deep=0.105, twist=0.0, lump=0.0) -> np.ndarray:
@@ -28,7 +27,8 @@ def surface(angle, y, mound=0.03, wide=0.15, deep=0.105, twist=0.0, lump=0.0) ->
     for sign in (1.0, -1.0):
         across, over = (angle - sign * NIPPLE[0]) * 0.13, y - NIPPLE[1]
         r2 = (across / 0.050) ** 2 + (over / np.where(over < 0, 0.036, 0.060)) ** 2
-        rise = rise + mound * np.exp(-r2) + 0.004 * np.exp(-((across / 0.006) ** 2) - (over / 0.006) ** 2)
+        foot = 1 + np.clip(-over / 0.03, 0, 1.5)  # the underside ends in a fold
+        rise = rise + mound * np.exp(-r2**foot) + 0.004 * np.exp(-((across / 0.006) ** 2) - (over / 0.006) ** 2)
     rise = rise - 0.004 * np.exp(-((angle / 0.05) ** 2) - ((y - PLACES["navel"][1]) / 0.008) ** 2)
     rise = rise + lump * np.exp(-((((angle - NIPPLE[0]) * 0.15) / 0.006) ** 2) - ((y - NIPPLE[1] - 0.03) / 0.006) ** 2)
     return np.stack([(wide * waist * end + rise) * np.sin(angle), y, (deep * waist * end + rise) * np.cos(angle)], -1)
