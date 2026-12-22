@@ -375,6 +375,7 @@
     0.0,
     0.1
    ],
+   "lens": 0.0,
    "opacity": 0.0,
    "pattern": "plasma",
    "rim": 3.0,
@@ -3054,6 +3055,19 @@
   ],
   "params": {
    "density": 1000.0
+  }
+ },
+ "shell@1": {
+  "inputs": [
+   "geometry"
+  ],
+  "outputs": [
+   "geometry"
+  ],
+  "params": {
+   "detail": 12,
+   "distance": 0.1,
+   "fade": true
   }
  },
  "sim_begin@1": {

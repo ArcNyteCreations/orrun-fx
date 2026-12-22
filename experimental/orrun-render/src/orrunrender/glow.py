@@ -123,6 +123,7 @@ class EnergySurface:
     rim_width: float = 3.0  # (exponent: larger is thinner)
     contact: float = 0.0  # glow where something is just behind it, within this distance
     distortion: float = 0.0  # bend of what is seen through it [radians]
+    lens: float = 0.0  # smooth bend towards the middle of a tube or ball (below 0: away from it), at its strongest [radians]
     hits: np.ndarray | None = None  # (n, 6): centre, the ring's radius, its width, its strength
     level: np.ndarray | None = None  # brightness per vertex (None: 1)
     rest: np.ndarray | None = None  # where the pattern sits, per vertex (None: the vertices)
@@ -164,7 +165,8 @@ class EnergySurface:
                           min(max(self.amount, 0.0), 1.0)],
                          [*self.offset, max(self.rim, 0.0)],
                          [max(self.rim_width, 0.1), self.distortion, group, float(self.seed % 4096)],
-                         [len(self.hits), hit0, max(self.contact, 0.0), self.change]], np.float32)
+                         [len(self.hits), hit0, max(self.contact, 0.0), self.change],
+                         [self.lens, 0.0, 0.0, 0.0]], np.float32)
 
 
 # -- the pattern (glow.slang energy_pattern) ----------------------------------------------------------------------------

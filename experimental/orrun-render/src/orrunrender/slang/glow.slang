@@ -176,7 +176,7 @@ EnergyShade energy_shade(EnergyHit h, float3 o, float3 d, float behind)
     float level = b.x * va.w + b.y * vb.w + b.z * vc.w;
     float3 n = normalize(b.x * R.g_en_n[t.x].xyz + b.y * R.g_en_n[t.y].xyz + b.z * R.g_en_n[t.z].xyz + float3(1.0e-12));
     float3 p = b.x * R.g_en_p[t.x].xyz + b.y * R.g_en_p[t.y].xyz + b.z * R.g_en_p[t.z].xyz;
-    int s = t.w * 6;
+    int s = t.w * 7;
     float4 c0 = R.g_en_s[s], c1 = R.g_en_s[s + 1], pt = R.g_en_s[s + 2], fl = R.g_en_s[s + 3], mo = R.g_en_s[s + 4], ht = R.g_en_s[s + 5];
     float3 q = (p + fl.xyz) * pt.y;
     uint seed = uint(mo.w);
@@ -204,6 +204,14 @@ EnergyShade energy_shade(EnergyHit h, float3 o, float3 d, float behind)
         // a wobble that follows the pattern, and a pull outwards at the rim, as a thick lens has
         g = 2.0 * g + n * (dot(n, d) > 0.0 ? -1.0 : 1.0) * (1.0 - cv) * 0.7;
         r.bend = (g - d * dot(g, d)) * (mo.y * min(level, 1.0));
+    }
+    float lens = R.g_en_s[s + 6].x;
+    if (lens != 0.0)
+    {
+        // towards the axis of a tube or the middle of a ball: m points out from it and is 0 there and 1 at the outline.
+        // m (1 - m^2) is 0 at both, so the picture has no seam where the lens ends; both walls do half each (0.385: its peak)
+        float3 m = n - d * dot(n, d);
+        r.bend -= m * ((1.0 - min(dot(m, m), 1.0)) * (0.5 / 0.3849) * lens * min(level, 1.0));
     }
     return r;
 }

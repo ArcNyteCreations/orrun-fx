@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Curve nodes (docs/EFFECTS.md): Curve Shape, Curve Resample, Curve Trim, Curve to Points, Curve Tube, Lightning and Follow
+"""Curve nodes (docs/EFFECTS.md): Curve Shape, Curve Resample, Curve Trim, Curve to Points, Curve Tube, Shell, Lightning and Follow
 Curve. A curve is an open polyline of a geometry, so every point node works on it too; renders draw it round."""
 
 from __future__ import annotations
@@ -10,12 +10,13 @@ import numpy as np
 
 from . import particle_nodes as PN
 from .geometry import Geometry, GeometryError
-from .nodegraph import GraphError, Socket, node
+from .nodegraph import NODE_TYPES, GraphError, Socket, node
 from .params import ParamSpec
 
 GEO_IN = Socket("geometry", "geometry")
 GEO_OUT = Socket("geometry", "geometry")
 MAX_POINTS = 20_000_000
+MAX_SHELL = 2_000_000  # corners of the balls round points
 _SEED = ParamSpec("Seed", "", 0, 1_000_000, 0, 100, 1, 0, integer=True, help="Another random set")
 
 
@@ -412,3 +413,82 @@ def _register_parallel() -> None:
 
 
 _register_parallel()
+
+
+@node("shell", "Shell", "effects", "geometry", inputs=[GEO_IN], outputs=[GEO_OUT],
+      params={"distance": ParamSpec("Distance", "m", 0.0, 1e6, 0.0, 1.0, 0.005, 4, help="How far outside it the skin lies"),
+              "detail": ParamSpec("Detail", "", 3, 128, 4, 32, 1, 0, integer=True, help="Segments round each ball and tube"),
+              "fade": ParamSpec("Fade with age", toggle=True, help="Particles with a life: what the shell does fades out with them")},
+      defaults={"distance": 0.1, "detail": 12, "fade": True},
+      summary="A skin {distance} around it")  # fmt: skip
+def _shell(ctx, inputs, p):
+    """A closed skin round anything: a surface pushed out from an object's faces, a tube round each curve, a ball round each
+    loose point (as thick as its pscale and the distance). Wire it into Energy Surface to bend light round the thing, or to
+    make it glow. A field goes through Field to Mesh first."""
+    g = PN._in(inputs, ctx)
+    far, m = float(p["distance"]), int(p["detail"])
+    n = g.count("point")
+    if not n:
+        return {"geometry": g}
+    size = np.asarray(g.read("point", "pscale"), float) if g.has_attrib("point", "pscale") else np.zeros(n)
+    level = np.asarray(g.read("point", "energy"), float) if g.has_attrib("point", "energy") else np.ones(n)
+    if p["fade"] and g.has_attrib("point", "age") and g.has_attrib("point", "life"):
+        life = np.asarray(g.read("point", "life"), float)
+        level = level * np.where(life > 0.0, np.clip(1.0 - np.asarray(g.read("point", "age"), float) / np.maximum(life, 1e-9), 0.0, 1.0), 1.0)
+    parts = []
+    used = np.zeros(n, bool)
+    used[g.vertex_point] = True
+    loose = np.flatnonzero(~used)
+    if len(loose):
+        parts.append(_balls(np.asarray(g.P)[loose], size[loose] + far, level[loose], m))
+    if g.count("prim") and g.prim_closed.any():
+        parts.append(_skin(g, far, level))
+    if g.count("prim") and not g.prim_closed.all():
+        c = g.copy()
+        c.set_attrib("point", "pscale", size + far)
+        c.set_attrib("point", "energy", level)
+        c = c.delete("prim", np.asarray(g.prim_closed))
+        parts.append(_curve_tube(ctx, {"geometry": c}, {"radius": 1.0, "sides": max(m, 3), "twist": 0.0})["geometry"])
+    return {"geometry": parts[0] if len(parts) == 1 else Geometry.merge(parts)}
+
+
+def _balls(P: np.ndarray, r: np.ndarray, level: np.ndarray, m: int) -> Geometry:
+    """A ball round each point."""
+    keep = (r > 0.0) & (level > 0.0)
+    P, r, level = P[keep], r[keep], level[keep]
+    ball = NODE_TYPES["sphere_mesh"].cook(None, {}, {"rows": max(3, m // 2), "columns": m, "radius": 1.0, "center": (0.0, 0.0, 0.0)})["geometry"]
+    N, tris = np.asarray(ball.P), ball.triangles()[0]
+    k = len(N)
+    if len(P) * k > MAX_SHELL:
+        raise GeometryError(f"a shell round {len(P):,} points is too much; use a lower Detail, or fewer points (Blast, a lower rate)")
+    if not len(P):
+        return Geometry()
+    out = Geometry.from_polys((P[:, None] + r[:, None, None] * N).reshape(-1, 3), (tris[None] + k * np.arange(len(P))[:, None, None]).reshape(-1, 3))
+    out.set_attrib("point", "N", np.tile(N, (len(P), 1)))
+    out.set_attrib("point", "energy", np.repeat(level, k))
+    return out
+
+
+def _skin(g: Geometry, far: float, level: np.ndarray) -> Geometry:
+    """The closed faces pushed out along their normals. Corners in one place move together, so hard edges don't open."""
+    tris, _ = g.triangles()
+    idx, inv = np.unique(tris, return_inverse=True)
+    P = np.asarray(g.P, float)[idx]
+    fine = max(float(np.ptp(P, axis=0).max()), 1e-9) * 1e-6
+    _, first, same = np.unique(np.round(P / fine).astype(np.int64), axis=0, return_index=True, return_inverse=True)
+    t = same.reshape(-1)[inv.reshape(-1)].reshape(-1, 3)
+    C = P[first]
+    fn = np.cross(C[t[:, 1]] - C[t[:, 0]], C[t[:, 2]] - C[t[:, 0]])
+    fn /= np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-30)
+    # (each face counts by its angle at the corner, however it is cut into triangles)
+    N = np.zeros_like(C)
+    for k in range(3):
+        a, b = C[t[:, (k + 1) % 3]] - C[t[:, k]], C[t[:, (k + 2) % 3]] - C[t[:, k]]
+        np.add.at(N, t[:, k], fn * np.arctan2(np.linalg.norm(np.cross(a, b), axis=1), (a * b).sum(1))[:, None])
+    N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-30)
+    lean = np.ones(len(C))  # at an edge the point goes further, so that the faces beside it lie at the distance (2 x at most)
+    np.minimum.at(lean, t.ravel(), (N[t] * fn[:, None]).sum(2).ravel())
+    out = Geometry.from_polys(C + (far / np.maximum(lean, 0.5))[:, None] * N, t)
+    out.set_attrib("point", "N", N)
+    out.set_attrib("point", "energy", level[idx][first])
+    return out

@@ -72,7 +72,7 @@ def empty_arrays() -> dict[str, np.ndarray]:
         "g_wet_info": np.zeros((3, 4), np.float32), "g_wet": np.zeros((1, 2), np.float32),
         "g_gl_a": f4, "g_gl_b": f4, "g_gl_va": f4, "g_gl_vb": f4, "g_gl_c": f4, "g_gl_e": f4,
         "g_en_tri": np.zeros((1, 4), np.int32), "g_en_v": f4, "g_en_n": f4, "g_en_p": f4,
-        "g_en_s": np.zeros((6, 4), np.float32), "g_en_hit": np.zeros((2, 4), np.float32),
+        "g_en_s": np.zeros((7, 4), np.float32), "g_en_hit": np.zeros((2, 4), np.float32),
         "g_vol_fx": np.zeros((4, 4), np.float32), "g_vol_glow": np.zeros(1, np.float32),
         "g_hole": np.zeros((7, 4), np.float32), "g_stars": np.zeros((3, 4), np.float32),
         "g_portal": np.zeros((1, 4), np.float32),

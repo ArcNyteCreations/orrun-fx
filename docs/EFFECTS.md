@@ -38,7 +38,10 @@ goes on into an output is drawn once.
   has no look of its own: wire its **Edge** (a closed curve) or **Surface** (a disc just in front) into any other
   nodes for a rim or a film over it, or leave them off for a clean opening. *Both ways* makes the far end an opening too.
 - **Energy Surface.** Turns any faces into a sheet of light: pattern, rim, a bright line where it touches things,
-  distortion of what is behind it. Points wired into **Hits** send out rings.
+  distortion of what is behind it. *Distortion* shimmers like hot air; *Lens* bends light smoothly towards the middle of a
+  tube or ball. For a bent-light frame wire a portal's **Edge** into Curve Tube, then Energy Surface with Brightness 0 and a Lens.
+  **Shell** makes the shape to wire in for anything else: a skin round an object (a field goes through Field to Mesh first), a
+  ball round each particle, a tube round each curve. Points wired into **Hits** send out rings.
 - **Glow.** Makes points and curves shine, and light what is near. **Gas Glow** does it for simulated smoke and fire (all gas domains share the first one's),
   **Gas Glow (Nodes)** for gas built with nodes.
 - **Curves.** Curve Shape, Lightning, Curve Resample, Curve Trim (animate *To* and it draws itself), Curve to Points,

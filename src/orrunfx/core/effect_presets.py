@@ -122,10 +122,13 @@ def _portal(at, size) -> Recipe:
                       step={"gravity": (0.0, 0.0, -2.0)}, emitter=("edge", "geometry"))
     r.add("sparks_streaks", "particle_streaks", {"length": 0.03, "points": 3}, end)
     r.add("sparks_glow", "glow_look", {"strength": 45.0, "radius": 0.0}, "sparks_streaks", **same("edge_glow", "colour"))
-    r.show("door", "edge_glow", "sparks_glow")
+    r.add("frame", "curve_tube", {"radius": 0.45 * size, "sides": 32}, "door", "edge")
+    r.add("frame_lens", "energy_surface", {"brightness": 0.0, "rim": 0.0, "lens": 16.0, "scale": 0.2 * size, "change": 1.0}, "frame")
+    r.show("door", "edge_glow", "sparks_glow", "frame_lens")
     r.sliders = [("door.position", "Position"), ("door.direction", "Faces"), ("door.size", "Size"), ("door.to_position", "Shows position"),
                  ("door.to_direction", "Shows direction"), ("edge_glow.colour", "Edge colour"), ("edge_glow.strength", "Edge brightness"),
-                 ("edge_wobble.strength", "Edge wobble"), ("sparks_source.rate", "Sparks a second")]
+                 ("edge_wobble.strength", "Edge wobble"), ("frame_lens.lens", "Frame bends light"), ("frame_lens.distortion", "Frame shimmer"),
+                 ("sparks_source.rate", "Sparks a second")]
     return r
 
 

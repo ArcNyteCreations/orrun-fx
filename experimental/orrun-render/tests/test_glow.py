@@ -179,3 +179,27 @@ def test_the_first_hit_passes_see_them():
     assert ly.passes["DiffCol"][0][8, 8] == pytest.approx([0.2, 0.5, 0.7], abs=0.01)
     assert ly.passes["Depth"][0][0, 0, 0] > 1e5  # (nothing there)
     assert ly.passes["Emit"][0][8, 8] == pytest.approx([3.0, 2.0, 1.0], rel=0.01)
+
+
+def test_a_lens_pulls_the_picture_towards_its_middle_without_a_seam():
+    """A ball in front of a far spot of light: bent by the stated angle at its strongest, by nothing in the middle and at the outline."""
+    ball = uv_sphere((0.0, 0.0, 0.0), 1.0, 96, 192)
+
+    def spot(x, z, lens):
+        """How far aside (in x) the light at depth z beside the ball shows, seen square on."""
+        sc = _scene(96, floor=False, position=(0.0, -400.0, 0.0), target=(0.0, 0.0, 0.0), fov_deg=math.degrees(2 * math.atan(1.2 / 400)))
+        sc.add_points([[x, z, 0.0]], 0.06, emission=(1.0, 1.0, 1.0))
+        if lens:
+            sc.add_energy(*ball, pattern="even", rim=0.0, brightness=0.0, lens=lens)
+        img = _film(sc, 16)[..., 0]
+        cols = ((np.arange(96) + 0.5) / 96 * 2 - 1) * 1.2 * (400 + z) / 400
+        return float((img.sum(0) * cols).sum() / max(img.sum(), 1e-9)), float(img.sum())
+
+    assert spot(0.0, 3.0, 0.05)[0] == pytest.approx(0.0, abs=0.02)
+    s = 3 ** -0.5  # a ray this far out is bent the most, half at each wall
+    z = 4.0
+    c = (1 - s * s) ** 0.5
+    way = 0.025 * 2 * c + 0.05 * (z - c)  # inside the ball by the first half, after it by both
+    x, light = spot(s - way, z, 0.05)  # (weak enough that the light shows once, not as a ring)
+    assert light > 0 and x == pytest.approx(s, abs=0.03)
+    assert spot(1.1, z, 0.2)[0] == pytest.approx(spot(1.1, z, 0.0)[0], abs=1e-3)  # past the outline: untouched

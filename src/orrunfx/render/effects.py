@@ -28,7 +28,7 @@ def add_effects(b, name: str, geo) -> None:
     for s in p.sheets:
         d = s.settings
         kw = {k: d[k] for k in ("brightness", "opacity", "pattern", "scale", "amount", "sharpness", "change", "rim",
-                                "rim_width", "contact", "distortion", "seed") if k in d}
+                                "rim_width", "contact", "distortion", "lens", "seed") if k in d}
         for k in ("colour", "colour2", "offset"):
             if k in d:
                 kw[k] = tuple(d[k])

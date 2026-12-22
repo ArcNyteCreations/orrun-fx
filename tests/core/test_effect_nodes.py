@@ -33,12 +33,13 @@ def cloud(n=3000, seed=0):
 
 
 @pytest.fixture
-def vulkan():
+def vulkan(monkeypatch):
     from orrunfx.core import vulkan_backend
 
     pytest.importorskip("slangpy")
     if not vulkan_backend.pick().usable:
         pytest.skip("no Vulkan here")
+    monkeypatch.setattr(GP, "_gpu", GP._gpu or None)  # (an earlier test may have found no card and kept that)
 
 
 @pytest.fixture(params=["cpu", "gpu"], ids=["numpy", "kernels"])
@@ -339,3 +340,23 @@ def test_sparks_that_have_all_faded_are_not_an_error():
     g.set_attrib("point", "age", np.full(20, 5.0))
     out = cook("glow_look", g, radius=0.01, shrink=1.0)
     assert np.allclose(out.read("point", "pscale"), 0) and np.allclose(out.read("point", "glow"), 0)
+
+
+def test_a_shell_goes_round_faces_curves_and_points():
+    box = N.NODE_TYPES["box_mesh"].cook(ctx(), {}, {**N.NODE_TYPES["box_mesh"].defaults, "size": (1.0, 1.0, 1.0), "center": (0.0, 0.0, 0.0)})["geometry"]
+    s = cook("shell", box, distance=0.1)
+    d = np.asarray(s.P)
+    assert np.allclose(np.abs(d), 0.6) and (np.sign(d) == np.sign(np.asarray(s.read("point", "N")))).all()
+    line = cook("curve_shape", points=65, position=(0.0, 0.0, 0.0))
+    t = np.asarray(cook("shell", line, distance=0.1).P)
+    assert np.allclose(np.hypot(np.hypot(t[:, 0], t[:, 1]) - 1.0, t[:, 2]), 0.1, atol=2e-3)
+    g = Geometry.from_points(np.array([[0.0, 0, 0], [5.0, 0, 0], [9.0, 0, 0]]))
+    for k, v in (("pscale", [0.1, 0.2, 0.3]), ("age", [0.0, 0.5, 3.0]), ("life", [1.0, 1.0, 1.0])):
+        g.set_attrib("point", k, np.array(v))
+    b = cook("shell", g, distance=0.1)
+    P = np.asarray(b.P)
+    assert np.allclose(np.linalg.norm(P[P[:, 0] < 2], axis=1), 0.2) and P[:, 0].max() < 6  # the dead one has none
+    assert np.allclose(np.unique(np.asarray(b.read("point", "energy"))), (0.5, 1.0))
+    both = cook("shell", Geometry.merge([box, line, g]))
+    assert both.count("point") > 100 and both.prim_closed.all()
+    assert cook("shell", Geometry()).count("point") == 0

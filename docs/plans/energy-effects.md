@@ -30,6 +30,11 @@ turned and scaled with it, so what is seen has true parallax and light carries t
 or surface is made with other nodes and can be swapped or left off ("It doesn't have to have a glowing, sparkling rim ...
 That would all be node-based"). A burning rim is one preset.
 
+**E4c Bent light round anything** (asked for by the owner on 2026-12-22: "bend the light around the frame of the portal", then
+"around the field of a shield or any other object or any other particle"). A Lens setting on Energy Surface: a smooth bend towards
+the middle, with no seam at the outline. A Shell node makes the shape to put it on: a skin round faces, balls round points,
+tubes round curves. The portal preset has a bent-light frame that can be turned down or removed.
+
 **E4 Ready effects.** Force field, beam, lightning, portal, shockwave and spell as node setups with a few sliders each.
 
 ## Out of scope

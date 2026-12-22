@@ -180,7 +180,9 @@ _PATTERNS = ("even", "plasma", "cells", "hexagons")
               "rim_width": ParamSpec("Rim thinness", "", 0.1, 100.0, 0.5, 8.0, 0.1, 1, help="Higher: a thinner rim"),
               "contact": ParamSpec("Contact glow", "m", 0.0, 1e6, 0.0, 0.5, 0.005, 3,
                                    help="Glows where something is this close behind it (0: off)"),
-              "distortion": ParamSpec("Distortion", "°", 0.0, 60.0, 0.0, 10.0, 0.1, 2, help="Bends what is seen through it"),
+              "distortion": ParamSpec("Distortion", "°", 0.0, 60.0, 0.0, 10.0, 0.1, 2, help="Shimmers what is seen through it, as hot air does"),
+              "lens": ParamSpec("Lens", "°", -60.0, 60.0, -20.0, 20.0, 0.1, 2,
+                                help="Bends light smoothly towards the middle of a tube or ball, as gravity does (below 0: away from it)"),
               "seed": _SEED,
               "ring_speed": ParamSpec("Hit ring speed", "m/s", 0.0, 1e5, 0.0, 5.0, 0.05, 2,
                                       help="How fast rings spread from the points wired into Hits"),
@@ -189,7 +191,7 @@ _PATTERNS = ("even", "plasma", "cells", "hexagons")
               "ring_strength": ParamSpec("Hit ring brightness", "", 0.0, 1e4, 0.0, 20.0, 0.1, 2, help="Beside the pattern's 1")},
       defaults={"colour": (0.15, 0.45, 1.0), "colour2": (0.7, 0.9, 1.0), "brightness": 0.5, "opacity": 0.0,
                 "pattern": "plasma", "scale": 0.5, "amount": 0.9, "sharpness": 4.0, "flow": (0.0, 0.0, 0.1), "change": 0.3,
-                "rim": 3.0, "rim_width": 3.0, "contact": 0.0, "distortion": 0.0, "seed": 0, "ring_speed": 1.5,
+                "rim": 3.0, "rim_width": 3.0, "contact": 0.0, "distortion": 0.0, "lens": 0.0, "seed": 0, "ring_speed": 1.5,
                 "ring_width": 0.05, "ring_life": 1.0, "ring_strength": 4.0},
       time_dependent=True, summary="A see-through {pattern} glow")  # fmt: skip
 def _energy_surface(ctx, inputs, p):
@@ -202,7 +204,7 @@ def _energy_surface(ctx, inputs, p):
     s = max(float(p["scale"]), 1e-9)
     d: dict = {"kind": "energy", "pattern": str(p["pattern"]), "scale": s, "seed": int(p["seed"]),
                "offset": [round(-float(v) * ctx.time, 9) for v in p["flow"]], "change": round(float(p["change"]) * ctx.time, 6),
-               "distortion": math.radians(float(p["distortion"]))}
+               "distortion": math.radians(float(p["distortion"])), "lens": math.radians(float(p["lens"]))}
     d.update({k: [float(c) for c in p[k]] for k in ("colour", "colour2")})
     d.update({k: float(p[k]) for k in ("brightness", "opacity", "amount", "sharpness", "rim", "rim_width", "contact")})
     h = inputs.get("hits")
