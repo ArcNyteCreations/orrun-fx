@@ -2490,7 +2490,8 @@ def remove_bricks(name: str) -> list[dict]:
 
 def paint_layers(node: str) -> dict:
     """
-    The paint layers on field node ``node`` (or of Field Paint node ``node``), bottom first: fill layers
+    The paint layers on field node ``node`` (or of Field Paint node ``node``), bottom first. Each layer, mask and
+    texture is a node in the graph and says which (``node``); change it here or there. They are fill layers
     (channels with their sources), paint layers (their brush strokes) and folders (their own ``layers``), each
     with its masks and generators, as data paint_set_layer takes back. A layer in a folder is named by a path:
     "2.0" is layer 0 inside the folder at 2.
@@ -2568,7 +2569,7 @@ def paint_add_mask(node: str, layer, mask: dict | str) -> dict:
     "invert", "opacity"}. Kinds: curvature {side}, ao, cavity, thickness, noise {scale, octaves, seed}, height
     {axis, start, end}, facing {direction, power}, region {center, radius | min, max, falloff}, constant,
     feature {name: a named face, edge, corner or part from field_features, width}, strokes {dabs} and
-    generator {type: edge_wear, dirt, dust, cavity_grime, position, world_normal, id, thickness, and its
+    generator {type: edge_wear, dirt, dust, cavity_grime, position, world_normal, id, thickness, drips, and its
     settings (paint_shelf lists them)}. A shelf smart mask by its name (a string) adds its masks.
 
     [group: paint; changes the scene (undoable)]
@@ -2609,7 +2610,7 @@ def paint_save_smart(node: str, name: str, layers: list | None = None, mask_of=N
     [group: paint; changes the scene (undoable)]
     """
 
-def paint_stroke(node: str, points: list, radius: float, color: list | None = None, roughness: float | None = None, metal: float | None = None, hardness: float = 0.5, flow: float = 1.0, spacing: float | None = None, layer=None, channels: dict | None = None, emission: list | None = None, erase: bool = False, tip: str = 'round', seed: int = 0, mirror: str = '', origin: list | None = None, pressure: list | None = None, pressure_to: str = 'radius') -> dict:
+def paint_stroke(node: str, points: list, radius: float, color: list | None = None, roughness: float | None = None, metal: float | None = None, hardness: float = 0.5, flow: float = 1.0, spacing: float | None = None, layer=None, channels: dict | None = None, emission: list | None = None, erase: bool = False, tip: str = 'round', seed: int = 0, mirror: str = '', origin: list | None = None, pressure: list | None = None, pressure_to: str = 'radius', brush: str = 'paint', strength: float = 1.0, source: list | None = None, touch: list | None = None, radial: dict | None = None) -> dict:
     """
     A brush stroke on ``node``'s surface along the 3D polyline ``points`` (metres, world; points off the
     surface paint what lies within ``radius`` of them). It lays down ``color`` (sRGB 0..1), ``roughness``,
@@ -2620,7 +2621,10 @@ def paint_stroke(node: str, points: list, radius: float, color: list | None = No
     it names, or all). Dabs every ``spacing`` (default a quarter of the radius), each full out to ``hardness``
     of the radius and soft to its rim, at ``flow``. ``tip``: round, square, spatter, grain, chalk.
     ``mirror``: "x", "xz", ... paints the mirror images too, across planes through ``origin`` (default the
-    object's centre). ``pressure``: one 0..1 per point (a pen) scales the ``pressure_to`` radius, flow or both.
+    object's centre). ``radial`` {"count", "axis"} repeats it turned about that point. ``brush``: "smudge" drags the
+    paint already there along the stroke, "soften" blurs it, "clone" copies it from ``source`` (the point to copy
+    from when the brush is at the stroke's first point); each by ``strength`` 0..1 on the channels ``touch`` (default
+    albedo, roughness, metal), over what lies below; they take no colour. ``pressure``: one 0..1 per point (a pen) scales the ``pressure_to`` radius, flow or both.
     On a Character Body the stroke is kept in the body's rest pose, so it stays put when the body is posed;
     on other fields it is anchored to the shape under it and moves when that shape is moved or resized.
 
@@ -2631,6 +2635,43 @@ def paint_erase(node: str, points: list, radius: float, layer, hardness: float =
     """
     Erase paint layer ``layer``'s paint along the polyline ``points`` (all its channels, or those named in
     ``channels``), as paint_stroke with erase=True.
+
+    [group: paint; changes the scene (undoable)]
+    """
+
+def paint_path(node: str, points: list, radius: float = 0.005, color: list | None = None, channels: dict | None = None, closed: bool = False, smooth: bool = True, hardness: float = 0.8, flow: float = 1.0, spacing: float = 0.25, tip: str = 'round', mirror: str = '', origin: list | None = None, radial: dict | None = None, name: str = 'Path', layer=None) -> dict:
+    """
+    A brush line through ``points`` on ``node``'s surface (world metres) as a layer that stays a path: move its
+    points or change its brush later (paint_set_path) and it is laid down again. ``smooth`` curves through the
+    points, ``closed`` joins the ends, ``spacing`` in radii (over 2 leaves gaps: rivets, stitches). ``color`` (sRGB)
+    and ``channels`` {roughness, metal, specular, height (mm), opacity, coat, emission, anisotropy} are what it lays
+    down. ``mirror``, ``origin`` and ``radial`` as paint_stroke. It follows the shape under it as strokes do.
+
+    [group: paint; changes the scene (undoable)]
+    """
+
+def paint_set_path(node: str, layer, changes: dict) -> dict:
+    """
+    Change path layer ``layer`` of ``node``: any of points (the whole list), closed, smooth, radius, hardness,
+    flow, spacing, tip and channels {channel: value, or null to stop painting it}. Points are where they lie now (a
+    Character Body's: as it is posed). One undo step.
+
+    [group: paint; changes the scene (undoable)]
+    """
+
+def paint_fill_region(node: str, point: list | None = None, name: str = '', by: str = 'angle', angle: float = 30.0, color: list | None = None, channels: dict | None = None) -> dict:
+    """
+    A fill layer on one region of ``node``'s surface. By a ``point`` on it: the surface reached from there without
+    turning more than ``angle`` degrees (``by`` "angle"), also facing the same way as the start ("flat": one face),
+    or the whole connected piece ("connected"). Or by the ``name`` of a face, edge or part (field_features lists
+    them). ``color`` (sRGB) and ``channels`` {roughness, metal, ...} are what it lays down.
+
+    [group: paint; changes the scene (undoable)]
+    """
+
+def paint_duplicate_layer(node: str, index) -> dict:
+    """
+    Copy layer or folder ``index`` of ``node`` and put the copy just above it.
 
     [group: paint; changes the scene (undoable)]
     """
@@ -2678,6 +2719,51 @@ def paint_detail(node: str, detail: int) -> dict:
     """
     Texels a tile side the paint is laid down at: 0 the surface's own (8 on a new field), 8, 16 or 32 (4x
     and 16x the texels and memory of 8), -1 picks from the finest brush stroke. One undo step.
+
+    [group: paint; changes the scene (undoable)]
+    """
+
+def paint_to_nodes(node: str) -> dict:
+    """
+    Turn the paint of an older scene (its layers kept as data in Field Paint) into nodes: a node for every
+    layer, folder, mask and texture, with the same look. New paint is nodes from the start. One undo step.
+
+    [group: paint; changes the scene (undoable)]
+    """
+
+def paint_add_filter(node: str, op: str = 'blur', settings: dict | None = None, channels: list | None = None, opacity: float = 1.0, index: int = -1, mask_of=None) -> dict:
+    """
+    Add a filter: it changes all the paint under it, and stays a layer you can edit, mask, fade or hide. ``op``
+    and its ``settings``: blur (size, metres), sharpen (size, amount), warp (amount, metres; scale, octaves, seed), levels
+    (in_low, in_high, gamma, out_low, out_high) or hue (hue in degrees, saturation, brightness). ``channels``: what it
+    works on (default albedo, roughness, metal). ``mask_of``: a layer's index: the filter goes on that layer's mask
+    instead, after the masks it has (not hue). One undo step.
+
+    [group: paint; changes the scene (undoable)]
+    """
+
+def paint_show(node: str, show: str = 'picture', layer=None) -> dict:
+    """
+    Look at one layer of ``node``'s paint: ``layer`` shows layer (or folder) ``layer`` alone, ``mask`` where it
+    shows, white on black, ``picture`` everything again. It is for looking: paint_export takes the whole picture.
+
+    [group: paint; changes the scene (undoable)]
+    """
+
+def paint_library_search(words: str = '', source: str = '', limit: int = 40) -> dict:
+    """
+    Find free (CC0) materials to paint with, on Poly Haven and ambientCG: those whose name or tags hold every
+    word ("rusty metal"), or the most used ones. ``source``: polyhaven, ambientcg or both. Reads the sites' lists
+    (kept a week, so it works offline after); downloads no material. Changes nothing in the scene.
+
+    [group: paint; reads only]
+    """
+
+def paint_library_add(node: str, source: str, material: str, resolution: str = '2k', scale: float = 0.0, height_mm: float = 0.0, index: int = -1, folder: str | int | None = None) -> dict:
+    """
+    Paint ``node`` with a material from the free library (paint_library_search gives ``source`` and its id): a Fill
+    Layer node with an Image node for each map, laid on with no UVs. Downloads the maps the first time (1k, 2k, 4k or
+    8k) and keeps them. ``scale``: metres a tile (0: its real size); ``height_mm``: relief of its height map (0: none).
 
     [group: paint; changes the scene (undoable)]
     """

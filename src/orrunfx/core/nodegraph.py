@@ -1029,6 +1029,11 @@ class Graph:
             elif self.data.get("display") == node_id:
                 self.data.pop("display")
             return
+        if flag == "bypass" and t.category == "paint":  # one truth: the layer's or mask's own Shown switch
+            if "enabled" not in t.params:
+                raise GraphError(f"a {t.label} cannot be bypassed; disconnect it instead")
+            self.set_param(node_id, "enabled", not on)
+            return
         if flag == "bypass" and on and t.category in ("solver", "output", "zone"):
             raise GraphError(f"a {t.label} cannot be bypassed; disconnect it instead")
         if flag == "template" and on and not any(s.type in SHOWN_TYPES for s in t.outputs):
@@ -1044,7 +1049,10 @@ class Graph:
     def flag(self, node_id: str, flag: str) -> bool:
         if flag == "display":
             return self.data.get("display") == node_id
-        return bool(self._node(node_id).get("flags", {}).get(flag))
+        n = self._node(node_id)
+        if flag == "bypass" and self.type_of(node_id).category == "paint":
+            return n["params"].get("enabled") is False
+        return bool(n.get("flags", {}).get(flag))
 
     def display_node(self) -> str | None:
         d = self.data.get("display")
@@ -1598,7 +1606,7 @@ class Graph:
         t = type_for(n)
         d = {"id": k, "type": t.name, "version": t.version, "latest_version": NODE_TYPES[t.name].version, "kind": "collider" if t.name == "tank" else
              {"source": "object"}.get(t.category, t.category),
-             "title": k if t.category in ("source", "modify", "geometry", "attribute", "hair", "field", "asset", "terrain") else t.label, "class": t.cls,
+             "title": k if t.category in ("source", "modify", "geometry", "attribute", "hair", "field", "paint", "asset", "terrain") else t.label, "class": t.cls,
              "inputs": [s.name for s in t.inputs], "outputs": [s.name for s in t.outputs],
              "socket_types": {s.name: s.type for s in (*t.inputs, *t.outputs)},
              "multi": [s.name for s in t.inputs if s.multi],
@@ -1607,7 +1615,7 @@ class Graph:
         for extra in ("anim", "expr"):
             if n.get(extra):
                 d[extra] = copy.deepcopy(n[extra])
-        d["flags"] = {"display": self.data.get("display") == k, **{f: bool(n.get("flags", {}).get(f))
+        d["flags"] = {"display": self.data.get("display") == k, **{f: self.flag(k, f)
                                                                  for f in ("bypass", "template")}}
         if n.get("net"):
             d["net"] = n["net"]  # the subnet it lives in (core/nets.py)
@@ -1956,6 +1964,7 @@ from . import weld_nodes  # noqa: E402,F401  (registers Field Weld Bead and Fiel
 from . import retopo_nodes  # noqa: E402,F401  (registers Field Retopo)
 from . import import_nodes  # noqa: E402,F401  (registers Field Import: textured props as fields)
 from . import paint_nodes  # noqa: E402,F401  (registers Field Paint: layer stacks on surface tiles)
+from . import paint_layer_nodes  # noqa: E402,F401  (registers paint layers, masks and textures as nodes)
 from . import scan_skin_nodes  # noqa: E402,F401  (registers Scan Skin Import + Skin Adjust: scanned skin as editable maps)
 from . import terrain_nodes  # noqa: E402,F401  (registers the terrain generator nodes: docs/TERRAIN.md)
 from ..rig import nodes as _rig_nodes  # noqa: E402,F401  (registers the Rig and Pose node types)

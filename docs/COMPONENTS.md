@@ -83,6 +83,11 @@ ComfyUI and the SDXL painting set (RealVisXL, ControlNet Union, IP-Adapter Plus,
 before 0.1 (owner decision): the AI character painter will run its chosen model inside Orrun FX
 ([handoff/ROADMAP_FULL.md](handoff/ROADMAP_FULL.md) 2.13) and gets its entry when that code lands.
 
+**Free paint materials** are content, not a component: Paint > Free materials reads the public lists of
+Poly Haven and ambientCG (both CC0) and downloads a material's maps only when someone picks it, into
+`~/.orrunfx/paint/library` (`ORRUNFX_PAINT_LIBRARY` overrides). Nothing is fetched before that. The code is
+`orrunfx.paint.library`, under `[network]` in `components.toml`.
+
 ## Where things go
 
 | What | Where |

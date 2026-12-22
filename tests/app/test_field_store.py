@@ -164,3 +164,25 @@ def test_cages_and_melt_bands_bake_to_bricks(no_mesher):
     assert np.abs(m.store.distance(p[near]) - exact[near]).max() < m.store.cell
 
 
+
+
+def test_a_brush_stroke_packs_nothing():
+    """Paint never moves the surface: a painted field is viewed with the bricks and textures of the field under it."""
+    from orrunfx.core.commands import Engine
+    from orrunfx.core.import_nodes import StoreShape
+    from orrunfx.fields.model import FieldModel
+
+    e = Engine()
+    e.create_node("field_box", "b", {"size": [0.1, 0.1, 0.1]})
+    f = e.field("b")
+    painted = []
+    for k in range(2):  # what Field Paint hands on (paint_nodes.py), without cooking paint
+        shape = StoreShape(GF.bake(f, 32, False), f"stroke{k}", None).register()
+        shape.unpainted = f
+        painted.append((shape, FieldModel({"p": {"kind": "external", "ref": shape.ref}}, "p")))
+    a, b = (GF.live_field("p", q, False) for _s, q in painted)
+    assert a.packed is b.packed and a.store is b.store and b.field is painted[1][1]
+    assert GF.shown_live(painted[1][1], "p") is None
+    fine = GF.live_field("p", painted[0][1], True)
+    got = GF.shown_live(painted[1][1], "p")  # the next stroke goes straight to the full bake
+    assert got.fine and got.packed is fine.packed and got.field is painted[1][1] and got.node == "p"

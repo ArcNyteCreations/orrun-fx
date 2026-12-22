@@ -281,7 +281,11 @@ class FieldEditCommands:
         fm = list(EXPORT_FORMATS) if formats is None else formats
         if not isinstance(fm, list) or not fm or any(x not in EXPORT_FORMATS for x in fm):
             raise _err(f"formats must be a list from {list(EXPORT_FORMATS)}")
-        f = self._edit_field(node, frame)
+        from ..paint.export import whole_picture
+
+        f = self.field(node, frame=float(frame), graph=whole_picture(self.scene.graph))
+        if f is None:
+            raise _err(f"node {node!r} does not output a field (or cannot cook)")
         path = os.path.abspath(os.path.expanduser(path.strip()))
         stem, ext = os.path.splitext(os.path.basename(path))
         if ext.lower() in (".gltf", ".usda", ".usd", ".mtlx"):

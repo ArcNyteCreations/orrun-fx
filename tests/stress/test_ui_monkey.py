@@ -1634,7 +1634,8 @@ def a_draw_modes(r, w):
 
 def a_paint_mode(r, w):
     """Paint mode: the Paint button in the mode row on a shown field, then drags (strokes), the keys (E eraser,
-    I pick colour, F radius, X mirror, N new layer), the Paint box (tools, channels, scrub fields, tip, mirror, layer
+    I pick colour, F radius, X mirror, N new layer, S smudge, C clone source, Enter and Backspace for a path), the
+    Paint box (tools, channels, scrub fields, tip, mirror, layer
     rows, the Add, Layer, Detail and Export menus' first entries), undo and Tab out. Refusals (eraser with no
     paint layer, a pick on bare tiles) are expected."""
     pm = getattr(w, "paint_mode", None)
@@ -1666,7 +1667,8 @@ def a_paint_mode(r, w):
         QTest.mouseRelease(vp, Qt.LeftButton, Qt.NoModifier, q1)
     elif step == "key":
         QTest.mouseMove(vp, q)
-        k = r.choice([Qt.Key_E, Qt.Key_I, Qt.Key_F, Qt.Key_X, Qt.Key_N, Qt.Key_Escape])
+        k = r.choice([Qt.Key_E, Qt.Key_I, Qt.Key_F, Qt.Key_X, Qt.Key_N, Qt.Key_Escape,
+                      Qt.Key_S, Qt.Key_C, Qt.Key_Return, Qt.Key_Backspace])  # fmt: skip
         QTest.keyClick(vp, k)
         if k == Qt.Key_F:  # the radius drag: a move, then a click keeps it
             QTest.mouseMove(vp, q + QPoint(20, 0))
@@ -1678,12 +1680,16 @@ def a_paint_mode(r, w):
             f.committed.emit(r.uniform(f.spec.min, min(f.spec.max, 2)))
         else:
             btns = [*box.tool_buttons.values(), *box.chan_buttons.values(), *box.mirror_buttons.values(), box.tip_btn,
+                    box.fill_btn, box.back_btn, box.nodes_btn,
                     *box.rows.findChildren(QToolButton)]
             shown = [b for b in btns if b.isVisible() and b.isEnabled()]
             if shown:
                 r.choice(shown).click()
     elif step == "menu" and box is not None and box.isVisible():
         menu = r.choice([box.add_btn.menu(), box.detail_btn.menu()])
+        subs = [a.menu() for a in menu.actions() if a.menu() is not None]  # smart materials, generators, filters
+        if subs and r.random() < 0.6:
+            menu = r.choice(subs)
         acts = [a for a in menu.actions() if a.isEnabled() and not a.isSeparator() and a.menu() is None
                 and not a.text().endswith("…")]  # no file dialogs
         if acts:
