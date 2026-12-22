@@ -315,8 +315,12 @@ def scripted() -> dict:
 
     gc.callbacks.append(collected)
     rounds = {}  # per detail: 10 strokes from the script's start to the Rendered picture that shows them
-    for detail in (8, 32):
-        run(f'paint_detail("housing", {detail})')
+    for detail in (8, 32, *(("32 without the film preview",) if PROFILE else ())):
+        if isinstance(detail, str):  # is a freeze the preview's worker, a second process on the same GPU?
+            vp.set_film_preview(False)
+            rendered()
+        else:
+            run(f'paint_detail("housing", {detail})')
         first = len(seconds)
         if sampler is not None:
             sampler.on = True
@@ -324,10 +328,13 @@ def scripted() -> dict:
         for i in range(10):
             x, z = -0.06 + 0.024 * (i % 5), 0.062 + 0.03 * (i // 5)
             run(f'paint_stroke("housing", [[{x}, -0.074, {z}], [{x + 0.014}, -0.074, {z + 0.02}]], 0.004, '
-                f"color=[0.93, 0.68, {0.05 + 0.08 * i}], hardness=0.9)")
+                f"color=[0.93, {0.4 if isinstance(detail, str) else 0.68}, {0.05 + 0.08 * i}], hardness=0.9)")
         if sampler is not None:
             print(f"PAINT_PROFILE detail {detail}", flush=True)
             sampler.report()
+        film = getattr(vp._rendered.sv, "film", None) if B.VIEW == "rendered" else None
+        print(f"PAINT_FILM {detail}: strokes took {stops[first:]}; "
+              f"the preview's worker {film and (film.status, film.timings)}", flush=True)
         freezes.report()
         freezes = None
         mine = [x[0] for x in seconds[first:]]
