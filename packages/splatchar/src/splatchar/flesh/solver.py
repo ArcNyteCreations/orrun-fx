@@ -88,6 +88,7 @@ class FleshSettings:
     # rest point, the skinned anchor pushed out to its fat depth on the posed field.
     # "lbs": plain linear blend skinning, no field at all (far crowds; no muscle bulge)
     mode: str = "sim"
+    fill_folds: bool = True  # "skinned" on a body mesh: skin in a fold moves with the skin around it (.folds)
     # spare skin over elbows, knees and knuckles (see .slack): edges there may lengthen up
     # to max_slack before they resist, so bending unfolds skin instead of stretching it.
     # 0 = from skin_age (more with age, never past 2: folds, not flaps); 1 = off
@@ -752,6 +753,12 @@ class FleshSolver:
         self.depth0 = depth0
         self.rest_normals = n0.numpy().astype(np.float64)
         self.normal = v3(self.rest_normals)
+        self.folds = None
+        if s.mode == "skinned" and s.fill_folds and sheet is None and not self.implants:
+            from ..muscles import triangles
+            from .folds import FoldFill
+
+            self.folds = FoldFill(rest, triangles(body), self.rest_normals)
         self.tgt0, self.tgt1 = v3(local), v3(local)
         self.n0, self.n1 = v3(self.rest_normals), v3(self.rest_normals)
         self.rest_n_w = v3(self.rest_normals)
@@ -1024,6 +1031,10 @@ class FleshSolver:
         if self.settings.mode in ("skinned", "lbs"):
             wp.copy(self.x, self.tgt1)
             wp.copy(self.normal, self.n1)
+            if self.folds is not None:
+                x, n = self.folds(*(a.numpy().astype(np.float64) for a in (self.anchor1, self.tgt1, self.n1)))
+                self.x.assign(x.astype(np.float32))
+                self.normal.assign(n.astype(np.float32))
             self.v.zero_()
             self.frame += 1
             self.last_substeps = 0
