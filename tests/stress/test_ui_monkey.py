@@ -2250,6 +2250,28 @@ def test_rapid_undo_redo_does_not_desync(app, window, errors):
     check_consistent(w)
 
 
+def test_every_effect_added_scrubbed_and_undone(app, window, errors):
+    from orrunfx.core.effect_presets import EFFECTS
+
+    w = window
+    for kind in EFFECTS:
+        w.add_effect(kind)
+        settle(app, w)
+        for f in (6, 2, 10):
+            w.slider.setValue(f)
+        w.undo()
+        settle(app, w)  # (Redo looks at what is undone already)
+        w.redo()
+        settle(app, w)
+    assert len(w.engine.effect_outputs()) == len(EFFECTS)
+    check_consistent(w)
+    for _ in EFFECTS:
+        w.undo()
+        settle(app, w)
+    assert not w.engine.effect_outputs()
+    check_consistent(w)
+
+
 def test_late_worker_results_never_reach_what_is_gone(app, window, errors):
     """Issue 388's pattern as a burst: live flesh and geometry jobs overtaken by the tool turning off, the selection
     moving and scrubbing, again and again, with the character imported (a_late_results)."""
