@@ -22,7 +22,7 @@ import time
 from typing import TYPE_CHECKING
 
 import numpy as np
-from PySide6.QtCore import QRectF, Qt
+from PySide6.QtCore import QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QFont
 
 from .. import character_view as CV
@@ -935,10 +935,13 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         """Rendered draws no more of its still view for so long, unless something moves: what is coming needs the GPU."""
         if self._rendered is not None:
             self._rendered.rest_until = time.monotonic() + seconds
+            if seconds > 0:
+                QTimer.singleShot(int(seconds * 1000) + 20, self, self.update)  # it goes on, whatever became of it
 
     def wants_frames(self) -> bool:
         r = self._rendered
-        return self.shading == "rendered" and r is not None and r.sv is not None and r.converging()
+        return (self.shading == "rendered" and r is not None and r.sv is not None and r.converging()
+                and time.monotonic() >= r.rest_until)
 
     def _paint_rendered(self, enc, width: int, height: int) -> bool:
         """Rendered: the path-traced frame (rendered.py) under the wires and handles. False when the renderer

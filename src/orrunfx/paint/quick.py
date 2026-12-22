@@ -8,6 +8,7 @@ newer stack is its own but for brush strokes, which are patched in afterwards, a
 
 from __future__ import annotations
 
+import sys
 import threading
 import time
 from collections.abc import Callable
@@ -46,6 +47,8 @@ _DONE: list = []  # as node._DONE, of the quick samples
 # cooks right now; a fine cook hands it to a quick one of another thread between two of its steps.
 _WHOLE = threading.RLock()
 _STEP = threading.RLock()
+_brisk_lock = threading.Lock()
+_brisk_in, _usual = 0, 0.005
 _queue: list = []  # the quick cooks that wait for _STEP
 
 
@@ -94,9 +97,28 @@ def to_the_end():
 
 
 @contextmanager
+def _brisk():
+    """Python hands its lock over sooner in here. A cook is hundreds of numpy and GPU calls that each let go of it, and a
+    busy window kept it for the usual 5 ms every time: over a second of a quick picture was waiting."""
+    global _brisk_in, _usual
+    with _brisk_lock:
+        if not _brisk_in:
+            _usual = sys.getswitchinterval()
+            sys.setswitchinterval(min(_usual, 0.0002))
+        _brisk_in += 1
+    try:
+        yield
+    finally:
+        with _brisk_lock:
+            _brisk_in -= 1
+            if not _brisk_in:
+                sys.setswitchinterval(_usual)
+
+
+@contextmanager
 def alone():
     """A fine cook runs in here."""
-    with _WHOLE, _STEP:
+    with _brisk(), _WHOLE, _STEP:
         t = _FINE.set(True)
         try:
             yield
@@ -160,7 +182,7 @@ def breathe(stop: bool = True) -> None:
 
 def picture(field, layers: list, resolution: int, detail: int, stack: list):
     """``_picture``, one cook at a time."""
-    with _between():
+    with _brisk(), _between():
         return _picture(field, layers, resolution, detail, stack)
 
 
