@@ -51,7 +51,7 @@ ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity", *_
                 "field_melt": ("liquid_until",), "breakable": ("inside",), "sculpt_layer": ("gens",),
                 "gas_source": ("heat_release", "inflow_turbulence"),
                 # no box (Dec 21): every domain is open, old ones too (owner: nothing made needs the box kept)
-                "gas_domain": ("pad", "max_tiles"), "mpm_domain": ("kill_below", "max_blocks"),
+                "gas_domain": ("pad", "max_tiles", "flame_brightness"), "mpm_domain": ("kill_below", "max_blocks"),
                 "scan_skin_import": ("parts", "normal_map", "recipe"), "field_boolean": ("steps",),
                 "field_quad_remesh": ("seams",), "field_paint": ("detail",)}  # added with a default that keeps old
 # files behaving as before (docs/SCENE_FORMAT.md); a change of behaviour needs a new node version instead
@@ -685,6 +685,20 @@ def _pyro_preset_v3(ctx, inputs, p):
     turbulence so smoke mixes into the air as it rises."""
     return _pyro_preset(ctx, inputs, p, advection="conservative", engine="simkit", subgrid="deardorff",
                         max_temperature=FLAME_RISE, look="smoke")
+
+
+@node("pyro_preset", "Pyro Preset", "source", "geometry", outputs=[OBJ_OUT], params=_PYRO_PARAMS,
+      defaults=_PYRO_DEFAULTS, version=4, upgrade=dict)
+def _pyro_preset_v4(ctx, inputs, p):
+    """A ready-made smoke or fire setup: a gas domain named after the node and its sources (node.fire...).
+    Wire it into a Gas Solver; tweak it by changing the preset's values or replacing it with Gas Domain and
+    Gas Source nodes. Small flames (candle, torch, any fire scaled down) glow as brightly as large ones; in
+    version 3 they were too thin to see in a render."""
+    from ..gas.presets import flame_brightness
+
+    out = _pyro_preset_v3(ctx, inputs, p)["objects"]
+    b = flame_brightness(p["preset"], p["scale"])
+    return {"objects": replace(out, gas_domains=tuple(replace(d, flame_brightness=b) for d in out.gas_domains))}
 
 
 # -- MPM: sand, snow, mud (docs/MPM.md) -----------------------------------------------------------

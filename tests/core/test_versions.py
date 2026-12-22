@@ -17,7 +17,7 @@ CORPUS = sorted((Path(__file__).parent.parent / "data" / "scenes").glob("*.orrun
 OUTDATED = {"format21-field-paint-v1.orrun": ["crate_paint"], "format2-hair-sim-v1.orrun": ["sim"], "format2-hair-sim-v2.orrun": ["sim"],
             "format2-scatter-v1.orrun": ["pebbles"], "format5-gas-maccormack.orrun": ["box", "torch"],
             "format6-hair-object-v1.orrun": ["mane"], "format10-gas-domain-v2.orrun": ["box", "torch"],
-            "format10-mpm-snow-v1.orrun": ["snowball"]}
+            "format10-mpm-snow-v1.orrun": ["snowball"], "format22-pyro-preset-v3.orrun": ["candle"]}
 
 
 # -- the scene file format ---------------------------------------------------------------------------
@@ -51,6 +51,16 @@ def test_mpm_body_v1_snow_keeps_the_first_snow():
     up = e.upgrade_node("snowball")
     assert (up["from_version"], up["version"]) == (1, 2) and up["params"]["material"] == "packed_snow"
     assert [b.material for b in e.scene.mpm_bodies] == ["packed_snow"]
+
+
+def test_pyro_preset_v3_candle_keeps_its_glow():
+    """A candle saved with Pyro Preset version 3 draws as it did; upgrading makes its flame bright (version 4)."""
+    e = Engine()
+    e.load_scene(str(Path(__file__).parent.parent / "data" / "scenes" / "format22-pyro-preset-v3.orrun"))
+    assert e.scene.gas_domains[0].flame_brightness == 1.0
+    up = e.upgrade_node("candle")
+    assert (up["from_version"], up["version"]) == (3, 4)
+    assert e.scene.gas_domains[0].flame_brightness > 1.0
 
 
 def test_migration_from_format_0_marks_nodes_version_1():

@@ -101,13 +101,14 @@ GAS_LOOKS = {"soot": ((0.46, 0.43, 0.40), (0.02, 0.02, 0.02)),
              "smoke": ((0.86, 0.85, 0.83), (0.425, 0.36, 0.30))}
 
 
-def pyro_volume(grids: dict, ambient: float, density: float = 6.0, flame: float = 6.0, look: str = "soot") -> Volume:
+def pyro_volume(grids: dict, ambient: float, density: float = 6.0, flame: float = 6.0, look: str = "soot",
+                brightness: float = 1.0) -> Volume:
     """The pyro look (``GAS_LOOKS[look]`` scatters, fire is a blackbody at temperature + ambient, brightness from
-    flame) over a gas cache's grids (``read_vdb`` output)."""
+    flame times ``brightness``, the Gas Domain's) over a gas cache's grids (``read_vdb`` output)."""
     color, absorption = GAS_LOOKS[look]
     return Volume(grids["density"], grids.get("temperature"), grids.get("flame"), density_scale=density,
                   color=color, absorption_color=absorption, anisotropy=0.3,
-                  blackbody=flame if "flame" in grids else 0.0, temperature=float(ambient), name="pyro")
+                  blackbody=flame * brightness if "flame" in grids else 0.0, temperature=float(ambient), name="pyro")
 
 
 def _bb_table() -> np.ndarray:

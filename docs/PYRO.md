@@ -45,6 +45,18 @@ sky): soot 5% brighter, smoke 4% brighter. Gates in `tests/app/test_vk_gas_volum
 floor's radiance and 1.5x soot, the shadow takes the key's share off behind thick smoke, fire lights smoke it
 cannot be seen through. The Blender export (`blender_pyro.py`) still draws soot only.
 
+### Small flames
+
+A flame's light adds up through its depth, and the look has one glow per metre for every fire, tuned on fires about a
+metre deep. Measured along the brightest sight line (renderer's units, no smoke in front), the campfire reaches 0.43,
+the torch (10 cm deep) 0.014 and the candle (7.5 mm) 0.0013: hot, the right shape, and invisible beside a moonlit
+floor. Real flames get no dimmer that way: a small luminous flame is dense with glowing soot.
+
+`GasDomain.flame_brightness` (1 = the look as it was) multiplies the flame's glow in the viewport, Rendered, final
+renders and the Blender export (`pyro.json`). It never changes the sim. Pyro Preset version 4 sets it: 300 for the
+candle and 30 for the torch, which brings both to the campfire's 0.4, divided by the preset's scale so a flame looks
+the same at any size, and never below 1, so larger fires draw as in version 3 (`gas/presets.py` `flame_brightness`).
+
 ### Turbulence and plume gates
 
 A grid-resolved hot column never mixes into the air: without a model only numerical diffusion spreads it, and
@@ -186,7 +198,7 @@ reaction and a large-scale wind force; nothing in the grid, advection or pressur
   and what culling puts to sleep is summed per channel in the solver's `lost`. Also: voxel size, ambient
   temperature, buoyancy,
   smoke weight, vorticity, dissipation, cooling, wind, CFL and the most steps per frame; combustion
-  (ignition, burn rate, heat, max temperature, soot, flame lifetime, expansion) and turbulence (strength, size).
+  (ignition, burn rate, heat, max temperature, soot, flame lifetime, flame brightness, expansion) and turbulence (strength, size).
 - `GasSource`: shape, centre, size, density, temperature (kelvin above ambient), fuel, velocity, mode,
   noise, start and end frames, and `attach_to` (a rigid or animated box it rides on).
 

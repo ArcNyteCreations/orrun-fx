@@ -565,7 +565,7 @@ def _gas(b: _Builder) -> None:
     if b.sc.volumes:  # one volume a scene: the simulated smoke wins over the shot's fog
         b.sc.volumes.clear()
         b.notes.append("fog left out: the smoke is the scene's one volume")
-    b.sc.add_volume(pyro_volume(g, ambient, look=look))
+    b.sc.add_volume(pyro_volume(g, ambient, look=look, brightness=float(getattr(domains[0], "flame_brightness", 1.0))))
     for d in domains:
         b._grow([d.lo, d.hi])
 
