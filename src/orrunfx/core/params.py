@@ -443,6 +443,12 @@ SCENE_SPECS: dict[str, dict[str, ParamSpec]] = {
                                    help="Force per metre of seam that tears a weld; 0 never lets go"),
         "velocity": ParamSpec("Velocity", "m/s", -1000.0, 1000.0, -20.0, 20.0, 0.1, vector=True,
                               help="Initial velocity of the whole plate"),
+        "tear": ParamSpec("Tear", "", 0.0, 100.0, 0.0, 3.0, 0.05, 2,
+                          help="How far the metal stretches before it rips, times its material's own (1: as real metal; lower "
+                               "rips sooner); 0 never rips"),
+        "tear_size": ParamSpec("Tear detail", "m", 0.0, 1.0, 0.0, 0.05, 0.001, 4,
+                               help="Smallest triangle a rip is cut with: smaller tears finer, slower (0: a quarter of the "
+                                    "resolution)"),
         "sound_material": ParamSpec("Sound material", choices=SOUND_MATERIALS,
                                     help="What its folds sound like; auto follows the material"),
     },

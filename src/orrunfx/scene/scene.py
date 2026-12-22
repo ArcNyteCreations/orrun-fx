@@ -930,6 +930,10 @@ class MetalSheet:
     points: tuple[Vec3, ...] = ()
     triangles: tuple[tuple[int, int, int], ...] = ()
     weld_points: tuple[int, ...] = ()
+    # tearing (destruction/tear.py): times the material's stretch at which the sheet itself rips; 0: it only dents.
+    # Triangles split down to tear_size where it is about to (m; 0: a quarter of the resolution)
+    tear: float = 0.0
+    tear_size: float = 0.0
 
 
 @dataclass

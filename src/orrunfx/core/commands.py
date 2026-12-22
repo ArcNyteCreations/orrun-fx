@@ -946,7 +946,8 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         come within distance; release_time opens it again; zozo);
         metal_sheet (thin plating that dents, folds and tears out of its welds: position, size [w, h], rotation,
         thickness in m, material sheet_steel|aluminium|titanium, resolution in m, welded all|none|left,right,
-        top,bottom, weld_strength in N per metre of seam (0 = never lets go), velocity; rigid boxes hit it).
+        top,bottom, weld_strength in N per metre of seam (0 = never lets go), tear (0 = never rips; 1 = rips where real metal does), tear_size
+        in m, velocity; rigid boxes hit it).
         gas_domain (lo, hi, voxel_size, sides: ground|open|walls, ambient, buoyancy, vorticity, cooling, wind,
         combustion: ignition, burn_rate, heat, soot, flame_lifetime, expansion, turbulence; see describe_params);
         gas_source (center, size, shape sphere|box, density, temperature in K above the air, fuel, velocity,

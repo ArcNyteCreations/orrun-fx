@@ -243,7 +243,7 @@ PANELS = {
     "character": (("Transform", ("position",)),),  # its pose keys live in the Pose section (rig_lens)
     "metal_sheet": (("Transform", ("position", "size", "rotation")),
                     ("Metal", ("material", "thickness", "resolution", "velocity")),
-                    ("Welds", ("welded", "weld_strength")), ("Sound", ("sound_material",))),
+                    ("Welds", ("welded", "weld_strength")), ("Tearing", ("tear", "tear_size")), ("Sound", ("sound_material",))),
     "gas_domain": (("Domain", ("lo", "hi", "voxel_size")),
                    ("Air", ("ambient", "wind", "buoyancy", "smoke_weight", "vorticity", "dissipation", "cooling")),
                    ("Fire", ("ignition", "burn_rate", "heat", "max_temperature", "soot", "flame_lifetime",

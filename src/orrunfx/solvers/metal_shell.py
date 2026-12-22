@@ -27,6 +27,7 @@ ITERATIONS = 16
 ADDED_MASS = True  # holders carry the sheets they hold (CrumpleSheets.reaction)
 MESH_SUBSTEPS = 6144
 MESH_ITERATIONS = 1
+TEAR_SUBSTEPS, TEAR_ITERATIONS = 768, 4  # plates that tear: the same work in smaller steps, so a crack can run
 EDGES = ("left", "right", "top", "bottom")
 MAX_VERTICES = 40_000
 
@@ -47,6 +48,8 @@ def welded_edges(spec: str) -> set[str]:
 
 
 def check_sheet(m: MetalSheet) -> None:
+    if not 0 <= m.tear <= 100 or not 0 <= m.tear_size <= 1:
+        raise ValueError(f"metal sheet {m.name!r}: tear must be from 0 to 100 and tear_size from 0 to 1 m")
     if m.material not in SHEETS:
         raise ValueError(f"metal sheet {m.name!r}: material must be one of {sorted(SHEETS)}")
     if m.shape not in ("plate", "mesh"):
@@ -134,16 +137,28 @@ class MetalSheetSolver:
         self.sheets = [m for m in scene.metal_sheets if m.solver == self.name]
         if any(m.shape == "mesh" for m in self.sheets) and (self.substeps, self.iterations) == (SUBSTEPS, ITERATIONS):
             self.substeps, self.iterations = MESH_SUBSTEPS, MESH_ITERATIONS
+        tears = any(m.tear > 0 for m in self.sheets)
+        if tears and (self.substeps, self.iterations) == (SUBSTEPS, ITERATIONS):
+            self.substeps, self.iterations = TEAR_SUBSTEPS, TEAR_ITERATIONS
         specs = []
         for m in self.sheets:
             check_sheet(m)
             v, f, welds = sheet_mesh(m)
             specs.append({"name": m.name, "vertices": v, "faces": f, "thickness": m.thickness,
                           "material": sheet_material(m.material), "welds": welds, "weld_strength": m.weld_strength,
-                          "weld_spacing": m.resolution, "velocity": m.velocity})
-        self.core = CrumpleSheets(specs, device, floor_height(scene), scene.settings.gravity,
-                                  iterations=self.iterations,
-                                  sub_coupled=any(m.shape == "mesh" for m in self.sheets))
+                          "weld_spacing": m.resolution, "velocity": m.velocity, "tear": m.tear,
+                          "tear_size": m.tear_size or 0.25 * m.resolution})
+        mesh = any(m.shape == "mesh" for m in self.sheets)
+        if tears:
+            from ..destruction.tear import TearingSheets as Sheets
+        else:
+            Sheets = CrumpleSheets
+        # what tears a sheet comes at it fast: the two trade pushes inside the sheet's small steps, as for modeled sheets
+        self.core = Sheets(specs, device, floor_height(scene), scene.settings.gravity, iterations=self.iterations,
+                           sub_coupled=mesh or tears)
+        self.core.held_by_solids = mesh
+        if tears:
+            self.core.every = max(1, self.substeps // TEAR_SUBSTEPS)
         self.frame_dt = 1.0 / scene.settings.fps
         self.sleep_on = bool(getattr(scene.settings, "sleep", False))
         self.asleep = False
@@ -258,6 +273,20 @@ class MetalSheetSolver:
 
     def triangles(self, name: str) -> np.ndarray:
         return self.core.triangles(name)
+
+    def made_points(self, name: str) -> np.ndarray:
+        """Where the corners the sheet was made with are now (a sheet that tears gets more: they come after)."""
+        home = getattr(self.core, "_home", None)
+        x = self.core.positions(name)
+        return x if home is None else x[: home["ranges"][name][1]]
+
+    def made_triangles(self, name: str) -> np.ndarray:
+        """The triangles the sheet was made with."""
+        home = getattr(self.core, "_home", None)
+        if home is None:
+            return self.core.triangles(name)
+        a, _, f0, nf = home["ranges"][name]
+        return home["faces"][f0 : f0 + nf] - a
 
     def stats(self) -> dict:
         out = {"sheets": {m.name: self.core.dent(m.name) for m in self.sheets},

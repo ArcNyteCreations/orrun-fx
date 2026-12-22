@@ -169,3 +169,36 @@ def dust(b, brk: list) -> None:
     if keep.any():
         b.sc.add_volume(pyro_volume({"density": Grid(t[keep].astype(np.int64), blocks[keep], h, tuple(map(float, lo)))},
                                     0.0, look="dust"))
+
+
+def solid_sheet(pts, tris, thickness: float) -> tuple[np.ndarray, np.ndarray]:
+    """A sheet's middle surface given its thickness: both faces, and a wall along every open edge."""
+    p, t = np.asarray(pts, float), np.asarray(tris, np.int64)
+    fn = np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]])
+    n = np.zeros_like(p)
+    for k in range(3):
+        np.add.at(n, t[:, k], fn)
+    n *= 0.5 * thickness / np.maximum(np.linalg.norm(n, axis=1), 1e-20)[:, None]
+    side = np.concatenate([t, t[:, [1, 2, 0]], t[:, [2, 0, 1]]])[:, :2]
+    key = np.sort(side, 1) @ np.array([len(p), 1])
+    _, first, count = np.unique(key, return_index=True, return_counts=True)
+    a, b = side[first[count == 1]].T
+    m = len(p)
+    # the walls have corners of their own, so the rim stays a sharp edge
+    ends = np.stack([a, b, b + m, a + m], 1)
+    v = np.concatenate([p + n, p - n])
+    i = 2 * m + 4 * np.arange(len(a))
+    walls = np.concatenate([np.stack([i + 1, i, i + 3], 1), np.stack([i + 1, i + 3, i + 2], 1)])
+    return np.concatenate([v, v[ends.ravel()]]), np.concatenate([t, t[:, ::-1] + m, walls])
+
+
+def torn_sheet(b, name: str, pts, tris, velocity, mat: int) -> None:
+    sheet = next(s for s in b.shot.scene.metal_sheets if s.name == name)
+    if not len(tris):
+        return
+    d = np.asarray(velocity, float) / b.shot.scene.settings.fps
+    now, prev, nxt = (solid_sheet(np.asarray(pts, float) + k * d, tris, sheet.thickness) for k in (0, -1, 1))
+    if not hasattr(b.sc, "own_motion"):
+        b.sc.own_motion = {}
+    b.sc.own_motion[len(b.sc.meshes)] = {"prev": prev[0], "next": nxt[0]}
+    b.mesh(name, *now, mat)

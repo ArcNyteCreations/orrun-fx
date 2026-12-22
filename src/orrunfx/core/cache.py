@@ -151,6 +151,8 @@ class CacheRecorder:
             m = sim.solvers["metal"]
             f["sheets"] = {sh.name: m.positions(sh.name).astype(np.float32) for sh in m.sheets}
             self.sheet_faces = {sh.name: m.triangles(sh.name) for sh in m.sheets}
+            if any(sh.tear > 0 for sh in m.sheets):  # their triangles change as they tear
+                f["sheet_tris"] = {sh.name: self.sheet_faces[sh.name].astype(np.int32) for sh in m.sheets if sh.tear > 0}
         if "cloth" in sim.solvers:
             c = sim.solvers["cloth"]
             names = [g.name for g in sim.scene.garments if g.solver == "cloth"]
@@ -270,7 +272,13 @@ class CacheRecorder:
         thick = {m.name: m.thickness for m in scene.metal_sheets}
         for ident, name in zip(idents, names, strict=True):
             m = w.prim(f"/World/{ident}", "Mesh", custom(orrunfx="metal_sheet"))
-            _topology(w, m, faces[name])
+            tris = [(f["frame"], f["sheet_tris"][name]) for f in self.frames if name in f.get("sheet_tris", {})]
+            if tris:  # it can tear: new triangles only on the frames they change
+                new = [t for i, t in enumerate(tris) if not i or not np.array_equal(t[1], tris[i - 1][1])]
+                w.attr(m, "faceVertexCounts", "int[]", samples=[(k, np.full(len(t), 3)) for k, t in new])
+                w.attr(m, "faceVertexIndices", "int[]", samples=new)
+            else:
+                _topology(w, m, faces[name])
             w.attr(m, "doubleSided", "uniform bool", True)
             w.attr(m, "primvars:orrunfx:thickness", "float", thick[name])
             w.attr(m, "points", "point3f[]", samples=[(f["frame"], f["sheets"][name]) for f in self.frames
@@ -640,7 +648,7 @@ __all__ = ["CacheRecorder", "np"]
 
 # -- frame dicts <-> named arrays in the frame cache ---------------------------------------------------------
 STATIC_FRAME = -1  # topology (faces) lives in this frame of the file
-_GROUPS = ("chunks", "skins", "joints", "sheets", "cloth", "hardware")
+_GROUPS = ("chunks", "skins", "joints", "sheets", "sheet_tris", "cloth", "hardware")
 
 
 def _flatten(f: dict) -> dict[str, np.ndarray]:

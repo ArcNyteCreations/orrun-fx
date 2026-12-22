@@ -45,6 +45,7 @@ class Snapshot:
     bars: dict | None = None  # steel bars in broken things, as drawn (solvers/rigid_slang.py bar_lines)
     dust_age: np.ndarray | None = None  # each dust point's age, 0 new to 1 gone (D,)
     sheets: dict = field(default_factory=dict)  # metal sheet name -> (points (V, 3), triangles (F, 3))
+    sheet_v: dict = field(default_factory=dict)  # of the sheets that can tear: the points' velocities [m/s]
     # MPM body name -> (positions (N, 3), speeds (N,), material colour (3,)); every k-th past VIEW_POINTS in all
     mpm: dict = field(default_factory=dict)
     mpm_radius: float = 0.0
@@ -160,6 +161,7 @@ def snapshot(engine: Engine, step_ms: float = 0.0, full: bool = False) -> Snapsh
     if "metal" in sim.solvers:
         m = sim.solvers["metal"]
         s.sheets = {sh.name: (m.positions(sh.name), m.triangles(sh.name)) for sh in m.sheets}
+        s.sheet_v = {sh.name: m.core.velocities(sh.name) for sh in m.sheets if sh.tear > 0}
     s.characters = character_view.gather(engine)
     s.cloth = cloth_view.gather(engine)
     if "hair" in sim.solvers:

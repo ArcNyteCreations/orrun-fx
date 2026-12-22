@@ -86,7 +86,7 @@ def destruction_sound(scene, seconds: float, out_dir: str | Path, sound_settings
         raise ValueError("the scene has no rigid boxes, breakables or metal sheets to make sound")
     frames = [r.body_transforms().copy()] if r is not None else []
     cuts = [cuts_of(r)]
-    sheets = {sh.name: [m.positions(sh.name)] for sh in m.sheets} if m is not None else {}
+    sheets = {sh.name: [m.made_points(sh.name)] for sh in m.sheets} if m is not None else {}
     n = max(1, int(round(seconds * scene.settings.fps)))
     for _ in range(n):
         sim.step()
@@ -94,7 +94,7 @@ def destruction_sound(scene, seconds: float, out_dir: str | Path, sound_settings
             frames.append(r.body_transforms().copy())
             cuts.append(cuts_of(r))
         for name in sheets:
-            sheets[name].append(m.positions(name))
+            sheets[name].append(m.made_points(name))
     report: dict = {"files": []}
     if r is not None:
         baked = bake(scene, frames, scene.settings.fps, floor, floor_material, materials, cuts)
@@ -123,7 +123,7 @@ def metal_sound(scene, solver, frames: dict, out_dir: str | Path, max_modes: int
             out[sh.name] = {"files": [], "silent": True}
             continue
         mat = sh.sound_material if sh.sound_material != "auto" else SHEET_SOUND.get(sh.material, "steel")
-        rep = crumple_sheet(np.stack(frames[sh.name]), solver.triangles(sh.name), scene.settings.fps, mat,
+        rep = crumple_sheet(np.stack(frames[sh.name]), solver.made_triangles(sh.name), scene.settings.fps, mat,
                             sh.thickness, Path(out_dir) / f"sheet_{sh.name}", max_modes=max_modes)
         out[sh.name] = rep
     return out

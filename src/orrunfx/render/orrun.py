@@ -302,9 +302,17 @@ def _pieces(b: _Builder) -> None:
 def _sheets(b: _Builder) -> None:
     sheets = getattr(b.shot.snap, "sheets", None) or {}
     mats = {s.name: s.material for s in getattr(b.shot.scene, "metal_sheets", ())}
+    vels = getattr(b.shot.snap, "sheet_v", None) or {}
     for name, (pts, tris) in sheets.items():
-        if name not in b.shot.hidden:
-            b.mesh(name, pts, tris, b.material(mats.get(name, "sheet_steel")))
+        if name in b.shot.hidden:
+            continue
+        mat = b.material(mats.get(name, "sheet_steel"))
+        if name in vels:  # it can tear: drawn with its thickness, or a rip would have paper edges
+            from .broken import torn_sheet
+
+            torn_sheet(b, name, pts, tris, vels[name], mat)
+        else:
+            b.mesh(name, pts, tris, mat)
 
 
 def _cloth(b: _Builder) -> None:
