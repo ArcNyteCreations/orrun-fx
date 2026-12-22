@@ -181,6 +181,7 @@ def test_smoothing_leaves_thin_parts_alone():
     assert out.sum() > 30 and corners(P, F[out]) <= corners(got.V, got.F)
     low = P[F].mean(1)[:, 2] < 0
     assert (got.V[got.F].mean(1)[:, 2] < 0).sum() > 15 * low.sum()
+    np.testing.assert_array_equal(MM.thin_parts(P, F, 1.0), MM.thin_parts(100 * P, F[:, ::-1], 100.0))
     assert TR._open_edges(MM.weld(got.V)[1][got.F]) == 0
 
 

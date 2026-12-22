@@ -82,7 +82,10 @@ def test_another_unit_and_winding_and_a_smoothed_face(pair):
     mp2 = MO.lay_mouth(cm, b, m2)
     assert MO.check(mp2)["worst_mm"] == pytest.approx(MO.check(mp)["worst_mm"], abs=0.02)
     got, rep = MO.transfer(cm, mp2, m2, detail=0.0015, smooth=1)
-    assert rep["open_edges_added"] == 0 and rep["turned_over"] <= 40 and len(got.F) > 4 * len(a.F)
+    assert rep["open_edges_added"] == 0 and rep["turned_over"] <= 40 and len(got.F) > 2 * len(a.F)
+    plain = MM.smoother(a, 1)  # thin parts are found by their size in metres, whatever the unit and winding
+    assert abs(len(MM.smoother(cm, 1, 100.0).F) - len(plain.F)) < 0.01 * len(plain.F)
+    assert abs(rep["triangles"][1] - len(MO.transfer(a, mp, m, detail=0.0015, smooth=1)[0].F)) < 0.02 * len(got.F)
     assert front(MM.BodyMesh("", got.V / 100, got.VT, got.F, got.FT, got.M, [], []), 0.0031, B.LINE + 0.0045) > front(
         a, 0.0031, B.LINE + 0.0045) + 0.0008
 

@@ -188,7 +188,7 @@ def transfer(a: BodyMesh, m: MouthMap, match: dict, detail: float | None = None,
         raise ValueError(f"smooth is 0 to {TR.SMOOTHEST}")
     A, B, sc, given = m.a, m.b, match["a"]["scale"], len(a.F)
     if smooth:
-        a = smoother(a, smooth)
+        a = smoother(a, smooth, 1 / sc)
         A = Front(a, sc, {k: p["a"] for k, p in match["points"].items() if "a" in p})
     mid, n = A.V[A.F].mean(1), S.face_normals(A.V, A.F)
     lips = A.out(mid) < 1
