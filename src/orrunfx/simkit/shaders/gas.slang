@@ -1418,6 +1418,55 @@ ENTRY void gas_fm_pull(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     }
 }
 
+[shader("compute")][numthreads(64, 1, 1)]
+void gas_fm_strain(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
+{
+    // per active tile (as gas_tile_reduce): p4[tile] = max over its voxels of |S| dx, S the strain rate of p0..2 at the
+    // voxel centre (Frobenius norm): how fast the air there pulls a flow map out of shape. Rotation does not count:
+    // it turns a map without stretching it.
+    Args* A = pc.a; Grid* g = pc.g;
+    uint t = group_flat(gid);
+    if (t >= uint(g.n_active)) return;
+    int slot = g.active[t];
+    int3 tc = int3(g.slot_coord[3 * slot], g.slot_coord[3 * slot + 1], g.slot_coord[3 * slot + 2]);
+    set_home(g, slot, tc);
+    float acc = 0.0;
+    for (int e = 0; e < 8; e++)
+    {
+        int q = int(lt.x) * 8 + e;
+        int3 c = int3(tc.x * 8 + (q >> 6), tc.y * 8 + ((q >> 3) & 7), tc.z * 8 + (q & 7));
+        float3x3 J;
+        for (int a = 0; a < 3; a++)
+        {
+            float* f = A.p[a];
+            int3 up = int3(a == 0 ? 1 : 0, a == 1 ? 1 : 0, a == 2 ? 1 : 0);
+            for (int d = 0; d < 3; d++)
+            {
+                int3 o = int3(d == 0 ? 1 : 0, d == 1 ? 1 : 0, d == 2 ? 1 : 0);
+                if (d == a)
+                    J[a][d] = value_in(g, f, c.x + o.x, c.y + o.y, c.z + o.z) - value_in(g, f, c.x, c.y, c.z);
+                else
+                {
+                    int3 h = c + o, l = c - o;
+                    J[a][d] = 0.25 * (value_in(g, f, h.x, h.y, h.z) + value_in(g, f, h.x + up.x, h.y + up.y, h.z + up.z)
+                                      - value_in(g, f, l.x, l.y, l.z)
+                                      - value_in(g, f, l.x + up.x, l.y + up.y, l.z + up.z));
+                }
+            }
+        }
+        float s2 = 0.0;
+        for (int a = 0; a < 3; a++)
+            for (int d = 0; d < 3; d++)
+            {
+                float x = 0.5 * (J[a][d] + J[d][a]);
+                s2 += x * x;
+            }
+        acc = max(acc, sqrt(s2));
+    }
+    float r = tree(lt.x, acc, 1);
+    if (lt.x == 0) A.p[4][t] = r;
+}
+
 ENTRY void gas_fm_change(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
 {
     // p0..2 u v w now, p3..5 u v w before (overwritten: (now - before) / h); s0 1/h
