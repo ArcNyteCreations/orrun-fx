@@ -1,0 +1,262 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Make the pictures of the built-in presets the Library shows (``src/orrunfx/library/pictures/<prefix>/<key>.jpg``).
+
+    python scripts/library_pictures.py [light:portrait effect: ...]
+
+Every picture is a small final render (``render_final``) of the preset put in a scene by the command a person's click
+sends. It wants a GPU. Without arguments, every preset that has no picture yet; ``effect:`` makes a whole kind again. Run
+it after adding a preset; tests/library checks that none is missing. ORRUNFX_PICTURE_SPP=4 makes quick rough ones.
+"""
+
+from __future__ import annotations
+
+import base64
+import math
+import os
+import sys
+import tempfile
+import time
+import traceback
+from pathlib import Path
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+TMP = Path(tempfile.mkdtemp(prefix="orrun-pictures-"))
+os.environ["ORRUNFX_LIBRARY_DIR"] = str(TMP / "library")  # never the person's own
+
+from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtGui import QImage  # noqa: E402
+
+from orrunfx.core.commands import Engine  # noqa: E402
+from orrunfx.library import sources as SRC  # noqa: E402
+
+W, H = 480, 320
+SPP = int(os.environ.get("ORRUNFX_PICTURE_SPP", "128"))
+SMOKE = ("smoke_column", "smoke_trail", "dust_puff", "steam_vent")  # seen by daylight; fire and spells by night
+FRAMES = {"explosion": 8, "spell_burst": 4, "dust_puff": 10, "candle": 24, "torch": 30, "thruster": 24}  # else 48
+FINE = ("candle", "torch", "spell_burst", "spell_wisp", "explosion")  # small or quick flames, lost at half the detail
+STARTS = {  # the frame a start scene is seen at, and where the camera looks from how far
+    "fluid_tank_gate": (14, [0.6, 0.3, 0.35], 2.4), "dam_break": (12, [0.8, 0.25, 0.3], 2.7),
+    "heavy_splash": (10, [0.6, 0.3, 0.35], 2.4), "destruction_gate": (4, [0.8, 0.1, 0.5], 4.2)}
+
+
+def shape(e: Engine, kind: str, name: str, **params) -> str:
+    e.create_node(kind, name, params=params)
+    return name
+
+
+def join(e: Engine, name: str, a: str, bs: list[str], **params) -> str:
+    def change(g):  # a boolean refuses to stand without its shapes: wired in the same step
+        g.add_node("field_boolean", name, params)
+        g.connect(a, "field", name, "a")
+        for b in bs:
+            g.connect(b, "field", name, "b")
+
+    e._edit(f"join {name}", change)
+    return name
+
+
+def look(e: Engine, target, distance: float, yaw: float, pitch: float, fov: float = 30.0) -> list[float]:
+    """Put the shot camera ``distance`` from ``target``, seen from ``yaw`` (0 = the front, -Y) and ``pitch`` degrees up."""
+    y, p = math.radians(yaw), math.radians(pitch)
+    eye = [target[0] + distance * math.cos(p) * math.sin(y), target[1] - distance * math.cos(p) * math.cos(y),
+           target[2] + distance * math.sin(p)]
+    e.set_render_settings(camera={"eye": eye, "target": list(target), "fov": fov})
+    return eye
+
+
+def forms(e: Engine) -> None:
+    """The plaster forms of a drawing class, a ball, a cone and a block: they show key, fill, rim and shadow."""
+    ball = shape(e, "field_sphere", "ball", radius=0.3, center=[-0.12, -0.28, 0.3])
+    cone = shape(e, "field_cone", "cone", bottom_radius=0.27, top_radius=0.0, height=1.0, center=[0.42, 0.18, 0.5])
+    block = shape(e, "field_box", "block", size=[0.5, 0.5, 0.72], center=[-0.42, 0.3, 0.36], corner_radius=0.015,
+                  rotation=[0, 0, 24])
+    e.set_node_flag(join(e, "forms", ball, [cone, block], mode="union"), "display")
+    look(e, [0.0, 0.0, 0.44], 3.1, 8.0, 10.0)
+
+
+def light(e: Engine, key: str) -> None:
+    if key == "enchanted_glow":  # aimed up at a face: the low forms sit under its light, a ball on a plinth is in it
+        plinth = shape(e, "field_box", "plinth", size=[0.3, 0.3, 0.6], center=[0, 0, 0.3], corner_radius=0.015,
+                       rotation=[0, 0, 24])
+        ball = shape(e, "field_sphere", "ball", radius=0.21, center=[0, 0, 0.8])
+        e.set_node_flag(join(e, "forms", plinth, [ball], mode="union"), "display")
+        look(e, [0.0, 0.0, 0.62], 2.4, 8.0, 6.0)
+    else:
+        forms(e)
+    e.library_place(f"light:{key}")
+
+
+def hdri(e: Engine, key: str) -> None:
+    from orrunfx.look.lighting import hdri_mean
+
+    forms(e)
+    e.apply_light_preset("overcast")
+    level = e.scene.lighting["exposure"] + math.log2(hdri_mean("overcast") / hdri_mean(key))  # every sky as bright
+    e.library_place(f"hdri:{key}")
+    e.set_lighting(exposure=level)
+
+
+def smart(e: Engine, key: str) -> None:
+    """A machined block with a bore and bolts: edges for wear, corners for dirt."""
+    base = shape(e, "field_box", "base", size=[0.34, 0.24, 0.03], center=[0, 0, 0.015], corner_radius=0.005)
+    body = shape(e, "field_box", "body", size=[0.22, 0.16, 0.13], center=[0, 0, 0.085], corner_radius=0.014)
+    boss = shape(e, "field_cylinder", "boss", radius=0.06, height=0.05, edge_radius=0.004, center=[0, 0, 0.17])
+    bolts = [shape(e, "field_cylinder", f"bolt{i}", radius=0.013, height=0.016, edge_radius=0.002, center=[x, y, 0.036])
+             for i, (x, y) in enumerate([(-0.142, -0.092), (0.142, -0.092), (-0.142, 0.092), (0.142, 0.092)])]
+    join(e, "casting", base, [body, boss, *bolts], mode="union", seam="round", radius=0.006)
+    bore = shape(e, "field_cylinder", "bore", radius=0.036, height=0.09, center=[0, 0, 0.19])
+    e.set_node_flag(join(e, "housing", "casting", [bore], mode="subtract"), "display")
+    e.library_place(f"smart:{key}", target="housing")
+    look(e, [0.0, 0.0, 0.085], 0.72, 28.0, 26.0)
+    e.apply_light_preset("product")
+
+
+def gas_box(e: Engine):
+    """The box round the smoke and flame there is now; None before there is any."""
+    import numpy as np
+
+    v = e.sim.solvers["gas"].volume()
+    if v is None:
+        return None
+    seen = v["density"] > 0.05
+    if v.get("flame") is not None:
+        seen |= v["flame"] > 0.1
+    t, *cell = np.nonzero(seen)
+    if not len(t):
+        return None
+    p = (v["tiles"][t] * 8 + np.stack(cell, 1)) * v["voxel_size"] + np.array(v["translation"])
+    return np.percentile(p, 1, axis=0), np.percentile(p, 99, axis=0)
+
+
+def effect(e: Engine, key: str) -> None:
+    import numpy as np
+
+    # half the detail is more than a small picture shows. A flame glows by its thickness: a candle's, a centimetre
+    # across, is too faint to see in a final render, so its picture is of one twelve times the size
+    e.create_pyro(key, key, detail=1.0 if key in FINE else 0.5, scale=12.0 if key == "candle" else 1.0)
+    e.step(FRAMES.get(key, 48))
+    box = gas_box(e)
+    if box is None:
+        raise RuntimeError(f"{key} has no smoke or flame at frame {FRAMES.get(key, 48)}")
+    lo, hi = box
+    wide, tall = float(max(hi[:2] - lo[:2])), float(hi[2] - lo[2])
+    look(e, (0.5 * (lo + hi)).tolist(), 2.4 * max(tall, wide / 1.4), 20.0, 6.0)
+    ground = np.array([lo[0], lo[1], 0.0])
+    e.apply_light_preset("overcast" if key in SMOKE else "moonlit", lo=ground.tolist(), hi=hi.tolist())
+
+
+YARD = {  # what a weather preset shows from a yard: (its changes, light, eye, target, field of view, frame)
+    "rain": ({"fall_rate": 25.0, "start_wet": 10.0}, "overcast", (5.6, -6.4, 1.6), (0.3, 0.6, 1.1), 38.0, 6),
+    "snowfall": ({"start_snow": 0.12}, "overcast", (5.6, -6.4, 1.6), (0.3, 0.6, 1.1), 38.0, 6),
+    "after_rain": ({"start_wet": 14.0}, "golden_hour", (5.6, -6.4, 1.3), (0.3, 0.6, 0.9), 38.0, 1),
+    "downpour": ({"start_wet": 14.0}, "under_storm", (5.6, -6.4, 1.6), (0.3, 0.6, 1.1), 38.0, 6),
+    "blizzard": ({"start_snow": 0.15}, "overcast", (5.6, -6.4, 1.6), (0.3, 0.6, 1.1), 38.0, 6),
+    "storm": ({"lightning": 20.0, "seed": 455, "lo": [-43_500.0, -22_400.0, 0.0], "hi": [20_500.0, 41_600.0, 16_000.0]},
+              "under_storm", (5.0, -9.5, 1.5), (-1.96, -1.2, 3.6), 55.0, 9),
+    "storm_sky": ({"lightning": 30.0, "seed": 312}, "under_storm", (5.6, -6.4, 1.6), (0.3, 0.6, 2.4), 50.0, 3)}
+
+
+def view(e: Engine, eye, target, fov: float) -> None:
+    e.set_render_settings(camera={"eye": list(eye), "target": list(target), "fov": fov})
+
+
+def weather(e: Engine, key: str) -> None:
+    from orrunfx.app.weather_shot_gpu import yard
+
+    e.apply_light_preset("clear_noon")
+    if key not in YARD:  # clouds alone, looked up at
+        e.create_weather(key)
+        view(e, (0.0, 0.0, 2.0), (0.0, 100.0, 45.0), 55.0)
+        e.step(1)
+        return
+    change, light, eye, target, fov, frame = YARD[key]
+    e.create_weather(key, surface=yard(lambda command, **kw: getattr(e, command)(**kw)), center=[0.4, 0.0, 0.0], size=9.0)
+    for k, v in change.items():
+        e.set_param("weather", k, v)
+    e.apply_light_preset(light)
+    view(e, eye, target, fov)
+    e.step(frame)
+
+
+def cover(e: Engine, key: str) -> None:
+    e.library_place(f"cover:{key}")
+    e.apply_light_preset("under_storm" if key in ("storm", "pouches", "grey") else "clear_noon")
+    view(e, (0.0, 0.0, 2.0), (0.0, 100.0, 45.0), 55.0)
+    e.step(1)
+
+
+def terrain(e: Engine, key: str) -> None:
+    import numpy as np
+
+    e.library_place(f"terrain:{key}")
+    lo, hi = (np.asarray(v, float) for v in e.field(e.scene.graph["display"]).bounds())
+    look(e, (0.5 * (lo + hi)).tolist(), 1.35 * float(np.linalg.norm(hi - lo)), 32.0, 30.0)
+    e.apply_light_preset("golden_hour")
+
+
+def start(e: Engine, key: str) -> None:
+    e.library_place(f"start:{key}")
+    frame, target, distance = STARTS.get(key, (30, None, 0.0))
+    e.step(frame)
+    if target is not None:
+        look(e, target, distance, 28.0, 16.0)
+
+
+MAKE = {"light": light, "smart": smart, "terrain": terrain, "start": start, "effect": effect,
+        "hdri": hdri, "cover": cover, "weather": weather}  # the quick ones first
+
+
+def picture(ref: str, out: Path) -> None:
+    prefix, _, key = ref.partition(":")
+    e = Engine()
+    MAKE[prefix](e, key)
+    png = e.render_final(output=str(TMP / f"{prefix}-{key}.png"), spp=SPP, width=2 * W, height=2 * H)["image"]
+    img = QImage(str(png)).convertToFormat(QImage.Format.Format_RGB888).scaled(
+        W, H, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.SmoothTransformation)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if img.isNull() or not img.save(str(out), "JPG", 88):
+        raise RuntimeError(f"no picture at {png}")
+
+
+def skies() -> None:
+    """The photographed skies some lights use, put where the app keeps them; without them a sky is plain grey."""
+    from orrunfx.components import manifest, store
+    from orrunfx.look.lighting import HDRIS, hdri_path
+
+    store.activate()
+    if any(hdri_path(k) is None for k in HDRIS):
+        for name, why in store.install_many([manifest.load().get(i) for i in ("hdri-overcast", "hdri-set")]).items():
+            if why:
+                raise SystemExit(f"{name} did not download: {why}")
+        store.activate()
+
+
+def main(want: list[str]) -> int:
+    skies()
+    rows = [r["ref"] for p in MAKE for r in SRC.find() if r["ref"].startswith(f"{p}:")]
+    if want:
+        rows = [r for r in rows if any(r == x or (x.endswith(":") and r.startswith(x)) for x in want)]
+    else:
+        rows = [r for r in rows if not SRC.lookup(r)["picture"]]
+    bad = 0
+    for ref in rows:
+        t0 = time.monotonic()
+        out = SRC.PICTURES / ref.replace(":", "/", 1)
+        out = out.with_name(out.name + ".jpg")
+        try:
+            picture(ref, out)
+        except Exception:  # noqa: BLE001 - said, and the others are still made
+            traceback.print_exc()
+            bad += 1
+            continue
+        if os.environ.get("GITHUB_ACTIONS"):  # made on a PC runner: the job log carries the picture out
+            sys.stdout.write(f"VK_SHOT {out.parent.name}/{out.name} {base64.b64encode(out.read_bytes()).decode()}\n")
+        sys.stdout.write(f"{ref}: saved in {time.monotonic() - t0:.0f} s\n")
+        sys.stdout.flush()
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    code = main(sys.argv[1:])
+    sys.stdout.flush()
+    os._exit(code)  # the GPU's worker threads are not waited for

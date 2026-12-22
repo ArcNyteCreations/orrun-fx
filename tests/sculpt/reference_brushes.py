@@ -524,6 +524,12 @@ def dab(layer: Canvas, base: Lazy, st: Stroke, c: np.ndarray, pressure: float, c
             Dn = Dn + 0.5 * pt.cell * w * k
     elif br == "erase":
         Dn = D - min(1.0, 2.0 * s) * w * pt.C  # back toward the field under the layer
+    elif br == "project":  # to the target's surface; inverted: only outward
+        lim = 8.0 * pt.cell
+        T = np.clip(np.asarray(ctx.target(pt.P.reshape(-1, 3)), np.float64).reshape(D.shape), -lim, lim)
+        Dn = D + min(1.0, s) * w * (T - D)
+        if sign < 0:
+            Dn = np.minimum(Dn, D)
     elif br == "randomize":
         q = pt.P / max(r * 0.25 * max(st.stamp_scale, 1e-3), 1e-9)
         Dn = D - sign * h * w * (2.0 * _value_noise(q) - 1.0)
@@ -541,7 +547,8 @@ def _touches(base: Lazy, layer: Canvas, pts: np.ndarray, r: float) -> bool:
     return bool((np.abs(np.asarray(base.fn(pts), np.float64)) < 2.0 * r + built).any())
 
 
-def replay(layer: Canvas, base: Lazy, st: Stroke, mask: Canvas | None = None, gate=None, to_canvas=None) -> None:
+def replay(layer: Canvas, base: Lazy, st: Stroke, mask: Canvas | None = None, gate=None, to_canvas=None,
+           target=None) -> None:
     """Every dab of a stroke, through its symmetry copies. ``to_canvas``: optional map of world dab centres and
     moves into the layer's own space (a body's rest pose); identity when left out."""
     if not len(st.dabs):
@@ -555,6 +562,7 @@ def replay(layer: Canvas, base: Lazy, st: Stroke, mask: Canvas | None = None, ga
         if i and st.brush not in WHOLE_STROKE and not _touches(base, layer, pts, st.radius):
             continue  # a mirror copy that lands on nothing (one arm, no other side): nothing to do
         ctx = DabContext(start=layer.copy() if st.brush in WHOLE_STROKE or st.brush == "layer" else None)
+        ctx.target = target
         if st.brush in WHOLE_STROKE:
             if len(pts) > 1:
                 dab(layer, base, st, pts[0], float(st.dabs[-1, 3]), ctx, mask, gate, delta=pts[-1] - pts[0])

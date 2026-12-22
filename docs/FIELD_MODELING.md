@@ -484,8 +484,8 @@ hull bores and flat sides, hatch panel-line crossing.
     shrinks.
   - Bevel sets the seam of the Field Boolean that joins two shapes, or a box's or cylinder's own corner
     radius. Its profile (round, chamfer or smooth; Ctrl K "Bevel profile", or C while Bevel or Bevel Edge
-    is on) goes with every drag. A box's own corners only round, so a chamfer on a lone box's or cylinder's
-    edge chamfers just that edge (a Field Edge Bevel, as Bevel Edge makes).
+    is on) goes with every drag. A box or a cylinder bevels all its own edges, round or flat; one from an older scene can
+    only round them all, so there a chamfer takes just that edge (a Field Edge Bevel, as Bevel Edge makes).
   - Slot adds a cutter shaped like a ball end mill's cut (a box with round ends and a round bottom) to the
     subtract, or a new subtract after the node.
   - Loop Cut splits a sharp box into two joined boxes.
@@ -496,7 +496,8 @@ stashes, normal transfer, symmetrize (the Mirror node is exact) and edge flow. E
 live number, so there is nothing to repair. The scope:
 - **Draw Cut** (built): `field_draw_cut` and the Draw Cut tool. Drag a box (corner to corner), a circle or
   n-gon (centre to rim), or a lasso on a face. The drawing plane lines up with the axes of the shape that made
-  the face, and the outline snaps to a grid on the face. On release the outline is used in one of these modes:
+  the face, and the outline snaps to a grid on the face. In the view the cut then stays live (see "Live cutter"
+  below); the command makes it in one go. The outline is used in one of these modes:
   - cut: a pocket, exactly the depth deep;
   - join: a boss;
   - slice: cut, and keep the piece as its own node;
@@ -505,6 +506,30 @@ live number, so there is nothing to repair. The scope:
 
   The outline is a new Field Outline node, so it stays editable, and its size shows while you drag. BoxCutter's
   knife mode is left out: it only adds topology, and fields have none.
+- **Live cutter** (built, `app/cut_mode.py` over `fields/live_cut.py`; plan and gates in docs/plans/live-cutter.md).
+  After the drag the real cut shows and follows the mouse, with its sharp edges as soon as the mouse rests. One undo
+  step on confirm. One Field Outline node (version 2) holds the whole cutter.
+
+  | Key | While the cut is live |
+  |---|---|
+  | mouse | what was picked last: the depth, or a size, place or turn (Shift fine, Ctrl whole millimetres) |
+  | X, J, A | cut / slice / inset, join, make |
+  | B, Q, C | corners, floor bevel, round or flat |
+  | T, V, wheel | wall only, copies in a line or a ring, how many |
+  | 1, 2 | mirror across the part's middle |
+  | R, G, E | turn, move, depth again |
+  | Tab | pause, to look round |
+  | click, Enter, Space | done; Space before any depth is set cuts right through |
+  | Esc, right click | give up |
+
+  While dragging the shape: C the next shape, X J A the mode, Alt from the centre, Shift square. With Draw Cut on, L
+  makes the picked (or last) cutter live again and Y takes its outline as the custom shape. Agents have
+  `field_draw_cut` with `style` and `through`, `field_cut_open` and `field_cut_edit`.
+- **Edit Bevel** (built): point at any bevel or fillet we made. Drag changes its width, C switches round and flat,
+  Delete takes it away (`field_bevel_at`, `field_bevel_edit`; `fields/bevel_edit.py` finds the owner by asking which
+  bevel, taken away, moves the surface there).
+- **Bevel every edge** (built): Ctrl K, or `field_bevel_all`. A Field Filter with flat or round bevels on every outside
+  edge or inside corner. The flat ones are kept as planes, so their rims are sharp (`fields/bevels.py`).
 - **Plugs** (built): `field_plug`, `field_plugs` and the Plug tool. Click a face to drop a detail part from
   the library (vent, bolt, rivet, hole, panel, handle). It is sized in metres, lined up with the face and
   snapped to the grid, and its parts become ordinary shape nodes joined to or cut from the part.
@@ -607,14 +632,18 @@ local stretch, so it stays a bound. Nodes (`core/deform_nodes.py`):
 | Field Shrinkwrap | pull onto a target field, with an offset |
 | Field Curve Deform | bend a field along a Field Spline (docs/CURVES.md) |
 
-numpy only for now: the Warp and Rust evaluators fall back to numpy for `deform`, `sweep` and `weld` (a port is
-follow-up work).
+The compiled core evaluates these, sweeps, welds and NURBS surfaces (docs/NATIVE_CORE.md); numpy stays the reference.
+The Warp evaluator still falls back to numpy for them.
 
 ### Field Filter and field health
 
-**Field Filter** (`fields/filters.py`): fillet (rounds inside corners only), round, smooth (MBO steps: gaussian and
+**Field Filter** (`fields/filters.py`): fillet (rounds inside corners only), round, chamfer and chamfer_inside (flat
+bevels with sharp rims, `fields/bevels.py`), smooth (MBO steps: gaussian and
 redistance), laplacian, gaussian, median and redistance, over a band of the field on a grid of `cell` (0 picks one),
-written back as a band store. **`field_health(node, cell, frame)`** reports volume, area, |grad| statistics and the
+written back as a band store. Version 2 (new nodes; Upgrade an old one) stores fillet, round and the blurs as the new
+surface's own distances, joined with the field by min, max or set (`band` with `op`): a correction to a field with a
+crease carries the crease's kink through the fillet. A fillet round a post is within 0.07 mm of the exact arc at 4 mm
+cells (version 1: 1.1 mm), and every corner it does not round stays exactly the field's. **`field_health(node, cell, frame)`** reports volume, area, |grad| statistics and the
 Lipschitz excess, the field health check that replaces Blender's mesh-repair tools (BLENDER_PARITY section 7).
 
 ## Parity

@@ -832,6 +832,14 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             light = np.asarray(eye, float) + np.array([0.6, -0.4, 1.0]) * max(self.camera.distance, 0.1)
             for pts, col in O.shade_fibres(seg, rgb, eye, light):
                 self._thick(pts, (*col, 1.0), 1.0)
+        r, g, b = _rgb("select")  # what a field tool is drawing: a field is shown with no display mesh
+        fp = getattr(self, "field_preview", None)
+        for loop in (fp if isinstance(fp, list) else [fp] if fp is not None else []):  # one a copy of a live cutter
+            loop = np.asarray(loop, np.float32)
+            if len(loop) < 2:
+                continue
+            self._thick(np.stack([loop, np.roll(loop, -1, axis=0)], 1).reshape(-1, 3), (r, g, b, 1.0), 2.0,
+                        depth=False)
         m = self.overlay_display
         if m is None or not len(m.edges) or self.traced_field() is not None:
             self._drop_cached("overlay_wires")
@@ -846,11 +854,6 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         if self.traced_field() is None:
             self._thick(m.edges, (r, g, b, 0.9), 1.0, keep=("overlay_wires", (m.edges,)))
         r, g, b = _rgb("select")
-        fp = getattr(self, "field_preview", None)
-        if fp is not None and len(fp) >= 2:
-            loop = np.asarray(fp, np.float32)
-            self._thick(np.stack([loop, np.roll(loop, -1, axis=0)], 1).reshape(-1, 3), (r, g, b, 1.0), 2.0,
-                        depth=False)
         self._thick(self.groom_preview(), (r, g, b, 1.0), 2.5, depth=False)
         self._thick(self.cloth_preview(), (r, g, b, 1.0), 2.0, depth=False)
         r, g, b = _rgb("vp.cursor")
@@ -1194,7 +1197,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
     # -- the 2D layer ------------------------------------------------------------------------------------------
     def _overlay_2d(self) -> bool:
-        return bool(len(self.views()) > 1 or self.shader_check or (self.field_label and self.field_drag is not None)
+        return bool(len(self.views()) > 1 or self.shader_check or self.field_label
                     or self.rendered_status())
 
     def rendered_status(self) -> str | None:
@@ -1226,7 +1229,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             self._paint_compare(p, views)
         if self.shader_check:
             self._label_shader_check(p, self.height())
-        if self.field_label and self.field_drag is not None:
+        if self.field_label:
             self.paint_field_label(p)
         status = self.rendered_status()
         if status:

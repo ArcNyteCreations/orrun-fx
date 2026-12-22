@@ -4,7 +4,8 @@
 Node kinds
 ----------
 Shapes (leaves), each with an optional ``transform`` {translate, rotate (degrees XYZ), scale}:
-    box {size, round}, sphere {radius}, cylinder {radius, height, round}, torus {major, minor},
+    box {size, round, flat}, sphere {radius}, cylinder {radius, height, round, flat} (flat: round is a bevel),
+    torus {major, minor},
     capsule {a, b, radius}, cone {radius1, radius2, height},
     profile {points (2D), mode: extrude {depth} | revolve, round},
     cage {cage: Cage dict, levels, round}: Catmull-Clark of a poly cage; round (optional) grows it that much
@@ -29,9 +30,10 @@ Operations:
     external {ref: id}: a shape whose distance lives outside the recipe (``EXTERNALS``), such as a sculpted
             character body: any object with ``distance(p)``, ``bounds()`` and ``lipschitz()``; CPU only
 
-    band {child, band: store id, reach, owner}: a free-form correction in thin sparse tiles (``band.BandStore``,
+    band {child, band: store id, reach, owner, op}: a free-form correction in thin sparse tiles (``band.BandStore``,
             melting, erosion, growth) added to the child's distance; reach is the most it moves the surface (bounds);
-            owner (optional): a shape node, not in the tree, that the band's faces belong to (a coat of ice)
+            owner (optional): a shape node, not in the tree, that the band's faces belong to (a coat of ice);
+            op (optional) min, max or set: the store holds whole distances, joined with the child's (``band.join``)
     skin {child, skin: store id}: the child bent by weighted bones (``skin.SkinStore``, a rig's soft parts): the
             child's distance at each posed point's rest point. Approximate where weights blend; ``lipschitz``
             reports the bound
@@ -69,6 +71,7 @@ SHAPES = {
     "edge",
     "polyline",
     "sweep",
+    "nurbs",
     "lattice",
     "external",
 }
@@ -412,7 +415,12 @@ class Recipe:
             from . import band as B
 
             cur = list(self._eval(child, p, ids, track))
-            cur[0] = cur[0] + B.get(n["band"]).sample(p)
+            st = B.get(n["band"])
+            # a store that measured its own surface needs the distance under it (Orrun FX's sculpt layers)
+            if n.get("op", "add") != "add":
+                cur[0] = B.join(n["op"], cur[0], st, p)
+            else:
+                cur[0] = cur[0] + (st.sample(p, cur[0]) if getattr(st, "wants_child", False) else st.sample(p))
             if n.get("owner"):  # a layer of its own (an ice coat): its faces belong to the owner shape
                 cur[1] = np.full(N, ids[n["owner"]], np.int64)
                 if track:  # in the owner's frame (a speck at its centre, unturned)
@@ -693,14 +701,22 @@ class Recipe:
             self._cache[key] = Sweep(n)
         return self._cache[key]
 
+    def _nurbs(self, nid: str, n: dict):
+        from .nurbs import Surface
+
+        key = ("nurbs", nid, json.dumps(n, sort_keys=True))
+        if key not in self._cache:
+            self._cache[key] = Surface(n)
+        return self._cache[key]
+
     def _shape(self, nid: str, n: dict, q: np.ndarray) -> np.ndarray:
         k = n["kind"]
         if k == "box":
-            return sdf.box(q, n["size"], n.get("round", 0.0))
+            return sdf.box(q, n["size"], n.get("round", 0.0), bool(n.get("flat")))
         if k == "sphere":
             return sdf.sphere(q, n["radius"])
         if k == "cylinder":
-            return sdf.cylinder(q, n["radius"], n["height"], n.get("round", 0.0))
+            return sdf.cylinder(q, n["radius"], n["height"], n.get("round", 0.0), bool(n.get("flat")))
         if k == "torus":
             return sdf.torus(q, n["major"], n["minor"])
         if k == "capsule":
@@ -716,6 +732,8 @@ class Recipe:
             return sdf.polyline(q, n["points"], float(n["radius"]), bool(n.get("closed", False)))
         if k == "sweep":
             return self._sweep(nid, n).distance(q)
+        if k == "nurbs":
+            return self._nurbs(nid, n).distance(q)
         if k == "lattice":
             return sdf.lattice(q, n.get("pattern", "gyroid"), float(n["cell"]), float(n["thickness"]))
         if k == "profile":
@@ -854,7 +872,8 @@ class Recipe:
             elif k == "band":
                 from . import band as B
 
-                L = max(L, 1.0 + B.get(n["band"]).slope())
+                st = B.get(n["band"])
+                L = max(L, 1.0 + st.slope() if n.get("op", "add") == "add" else st.steepest())
             elif k == "external":
                 L = max(L, float(external(n["ref"]).lipschitz()))
             elif k == "skin":
@@ -1012,7 +1031,11 @@ class Recipe:
             return lo - a, hi + a
         if k == "band":  # a correction can move the surface out by at most its reach
             a = max(float(n.get("reach", 0.0)), 0.0)
-            return lo - a, hi + a
+            lo, hi = lo - a, hi + a
+            if n.get("box") is not None:  # and one built farther than its pages hold says where it is
+                b = np.asarray(n["box"], np.float64)
+                lo, hi = np.minimum(lo, b[0]), np.maximum(hi, b[1])
+            return lo, hi
         if k == "deform":
             from . import deform as DF
 
@@ -1072,7 +1095,8 @@ def check_node(node_id: str, n: dict, existing: dict) -> None:
         "displace": ["child", "amplitude", "scale"], "halfspace": ["normal"], "edge": ["faces", "radius"],
         "polyline": ["points", "radius"], "lattice": ["cell", "thickness"], "scatter": ["child", "instances"],
         "damage": ["child"], "band": ["child", "band"], "morph": ["children"], "skin": ["child", "skin"],
-        "deform": ["child", "op"], "sweep": ["points"], "weld": ["children", "seam", "leg"],
+        "deform": ["child", "op"], "sweep": ["points"], "nurbs": ["points", "nu", "nv"],
+        "weld": ["children", "seam", "leg"],
     }[kind]  # fmt: skip
     missing = [r for r in req if r not in n]
     if missing:
@@ -1085,6 +1109,8 @@ def check_node(node_id: str, n: dict, existing: dict) -> None:
         raise RecipeError(f"{node_id}: steps must be a whole number from 1 to 64")
     if kind == "band" and n.get("owner") and (existing.get(n["owner"]) or {}).get("kind") not in SHAPES:
         raise RecipeError(f"{node_id}: owner must be a shape node")
+    if kind == "band" and n.get("op", "add") not in ("add", "min", "max", "set"):
+        raise RecipeError(f"{node_id}: a band's op must be add, min, max or set")
     if kind == "morph":
         if len(n["children"]) != 2:
             raise RecipeError(f"{node_id}: a morph goes between exactly two fields")
@@ -1174,6 +1200,10 @@ def _check_params(node_id: str, n: dict) -> None:
         from . import sweep as SW
 
         SW.check(n)
+    if kind == "nurbs":
+        from . import nurbs as NB
+
+        NB.check(n)
     if kind == "weld":
         from . import weld as W
 
@@ -1346,12 +1376,26 @@ def _local_corners(n: dict) -> np.ndarray:
     elif k == "external":
         lo, hi = (np.asarray(v, np.float64) for v in external(n["ref"]).bounds())
         return np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
+    elif k == "halfspace" and np.count_nonzero(n["normal"]) == 1:  # square to an axis: it ends there
+        lo, hi = np.full(3, -1.0e3), np.full(3, 1.0e3)
+        ax = int(np.flatnonzero(n["normal"])[0])
+        end = float(n.get("offset", 0.0))
+        if n["normal"][ax] > 0:
+            hi[ax] = min(end, 1.0e3)
+        else:
+            lo[ax] = max(-end, -1.0e3)
+        return np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
     elif k in ("halfspace", "lattice"):  # unbounded: only meaningful under an intersect (or as a cutter)
         h = np.full(3, 1.0e3)
     elif k == "sweep":
         from .sweep import Sweep
 
         lo, hi = Sweep(n).bounds()
+        return np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
+    elif k == "nurbs":
+        P = np.asarray(n["points"], np.float64)[:, :3]
+        h = 0.5 * float(n.get("thickness", 0.0))
+        lo, hi = P.min(0) - h, P.max(0) + h
         return np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
     elif k == "polyline":
         v, r = np.asarray(n["points"], np.float64), float(n["radius"])

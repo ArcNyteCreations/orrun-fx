@@ -17,7 +17,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 23
+FORMAT_VERSION = 24
 
 
 class FormatError(ValueError):
@@ -222,13 +222,6 @@ def _v20_to_v21(d: dict) -> dict:
     return d
 
 
-def _v22_to_v23(d: dict) -> dict:
-    """Format 23: ``weathers``, the shot's clouds, rain, snow and wet ground (docs/WEATHER.md). Older files have none."""
-    if "weathers" in d or "compose" not in d:
-        d.setdefault("weathers", [])
-    return d
-
-
 def _character_channels(c: dict, fps: float) -> None:
     """One character's channels from its keys and muscle keys (raises on malformed data)."""
     ch: dict[str, list] = {}
@@ -250,6 +243,19 @@ def _character_channels(c: dict, fps: float) -> None:
 def _v21_to_v22(d: dict) -> dict:
     """Format 22: ``matches``, matched points between two body files (docs/plans/match-points.md). Older files have
     none. Nothing is written."""
+    return d
+
+
+def _v22_to_v23(d: dict) -> dict:
+    """Format 23: ``graph.library``, which library asset and version a placed object came from (docs/LIBRARY.md).
+    Older files have none. Nothing is written."""
+    return d
+
+
+def _v23_to_v24(d: dict) -> dict:
+    """Format 24: ``weathers``, the shot's clouds, rain, snow and wet ground (docs/WEATHER.md). Older files have none."""
+    if "weathers" in d or "compose" not in d:
+        d.setdefault("weathers", [])
     return d
 
 
@@ -276,7 +282,8 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     19: ("unified cloth solver off for older files (their Fast groups stay on VBD)", _v19_to_v20),
     20: ("character keys become frame channels (same playback)", _v20_to_v21),
     21: ("matched points between bodies (none in older files)", _v21_to_v22),
-    22: ("weather: clouds, rain, snow, wet ground (none in older files)", _v22_to_v23),
+    22: ("where placed library assets came from (none in older files)", _v22_to_v23),
+    23: ("weather: clouds, rain, snow, wet ground (none in older files)", _v23_to_v24),
 }
 
 

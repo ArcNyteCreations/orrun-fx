@@ -379,6 +379,8 @@ class EditMode(QObject):
     def set_mode(self, mode: str) -> bool:
         if mode not in MODES:
             raise ValueError(f"unknown mode {mode!r}")
+        if mode != "object" and mode not in NOT_READY:
+            self.win.cut_mode.cancel()  # a live cutter does not follow into another mode
         if mode in NOT_READY:
             self.win.notice(NOT_READY[mode], 5000)
             return False

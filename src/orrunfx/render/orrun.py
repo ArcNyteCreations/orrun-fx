@@ -1027,6 +1027,7 @@ def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_
     from ..core.lighting_commands import scene_look
     from ..weather.cover import adapted
     from ..core.snapshot import snapshot
+    from ..paint.export import whole_picture
 
     sim = engine.sim
     snap = snapshot(engine, full=True)
@@ -1043,7 +1044,7 @@ def shot_from_engine(engine, camera: ShotCamera | None = None, look=None, field_
     if disp:
         f = None
         try:
-            f = engine.field(disp, frame=shot.frame)
+            f = engine.field(disp, frame=shot.frame, graph=whole_picture(engine.scene.graph))  # paint_show is for looking
         except Exception:  # noqa: BLE001 - not a field node
             f = None
         if f is not None:

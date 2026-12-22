@@ -32,6 +32,7 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 app = QApplication.instance() or QApplication([])
 
 from orrunfx.app.main_window import MainWindow  # noqa: E402
+from orrunfx.fields import curves as CV  # noqa: E402
 
 inputs: list[str] = []
 T0 = time.monotonic()
@@ -56,8 +57,12 @@ def shot(w, name):
     if w.viewport.shading != "solid":
         w.viewport.set_shading("solid")  # the surface itself, for the owner's review
     wait(w)
-    end = time.monotonic() + 2.0  # the view's bricks fill in
-    while time.monotonic() < end:
+    t = time.monotonic()  # the full view, not the quick one shown while it is made (no crisp edges, coarse cells)
+    while (live := w.viewport.traced_field()) is not None and not live.fine and time.monotonic() < t + 120:
+        app.processEvents()
+        time.sleep(0.25)
+    sys.stderr.write(f"  full view after {time.monotonic() - t:.1f}s, fine: {getattr(live, 'fine', None)}\n")
+    for _ in range(10):
         app.processEvents()
         time.sleep(0.03)
     os.makedirs(SHOTS, exist_ok=True)
@@ -167,6 +172,42 @@ def sculpt(w, out):
     w.edit_mode.set_mode("object")
 
 
+def sculpt_together(w):
+    """Radial copies and the Project brush, for the owner's review only."""
+    w.send("create_node", type="field_sphere", name="dome", params={"radius": 0.15})
+    show(w, "dome")
+    view(w, "dome", 20.0, 50.0, 1.2)
+    assert w.edit_mode.set_mode("sculpt")
+    wait(w)
+    sm = w.sculpt_mode
+    for b in w.sculpt_panel.sym_buttons.values():  # radial alone
+        if b.isChecked():
+            b.click()
+    sm.set_radial(8, "z")
+    w.sculpt_panel.group_buttons["Add"].click()
+    w.sculpt_panel.brush_buttons["clay"].click()
+    drag(w, [frac(w, 0.5, 0.48), frac(w, 0.52, 0.56), frac(w, 0.5, 0.66)], "drag: Clay, 8 radial copies")
+    wait(w)
+    shot(w, "15-sculpt-radial.png")
+    sm.set_radial(1, "z")
+    w.edit_mode.set_mode("object")
+    w.send("create_node", type="field_box", name="plate", params={"size": [0.4, 0.4, 0.05]})
+    w.send("create_node", type="field_sphere", name="button", params={"radius": 0.09, "center": [0.0, 0.0, -0.03]})
+    show(w, "plate")
+    view(w, "plate", 30.0, 40.0, 1.1)
+    assert w.edit_mode.set_mode("sculpt")
+    wait(w)
+    w.sculpt_panel.group_buttons["Shape"].click()
+    w.sculpt_panel.brush_buttons["project"].click()
+    sm.set_onto("button")
+    sm.strength = 1.0
+    for y in (0.43, 0.48, 0.53):
+        drag(w, [frac(w, 0.42, y), frac(w, 0.58, y)], "drag: Project onto the hidden ball")
+        wait(w)
+    shot(w, "16-sculpt-project.png")
+    w.edit_mode.set_mode("object")
+
+
 def curve(w, out):
     w.send("create_node", type="field_sphere", name="ball", params={"radius": 0.15})
     show(w, "ball")
@@ -187,6 +228,53 @@ def curve(w, out):
     out["curve_closed"] = cm.describe()["cyclic"]
     out["sweep"] = w.engine.field(cm.curve) is not None
     shot(w, "04-curve-mode.png")
+    # NURBS (round two): V steps an auto point's handles on twice; T T makes the curve a NURBS; W pulls it closer
+    key(w.viewport, Qt.Key_C, "C")
+    wait(w)
+    cm.picked = [1]
+    types = []
+    for _ in range(3):
+        key(w.viewport, Qt.Key_V, "V")
+        wait(w)
+        types.append(cm.data["points"][1]["handle"])
+    out["handle_steps"] = types
+    for _ in range(2):
+        key(w.viewport, Qt.Key_T, "T")
+        wait(w)
+    cm.picked = [1]
+    before = np.asarray(cm.data["points"][1]["co"])
+    line = CV.sample(cm.data["points"], False, "nurbs", 40)[0]
+    for _ in range(4):
+        key(w.viewport, Qt.Key_W, "W")
+        wait(w)
+    after = CV.sample(cm.data["points"], False, "nurbs", 40)[0]
+    out["nurbs"] = {**cm.describe(), "weight": cm.data["points"][1]["weight"],
+                    "closer": [float(np.linalg.norm(x - before, axis=1).min()) for x in (line, after)]}  # fmt: skip
+    shot(w, "12-nurbs-curve.png")
+    w.edit_mode.set_mode("object")
+
+
+def surface(w, out):
+    w.send("nurbs_new", name="leaf", shape="sheet")
+    wait(w)
+    view(w, "leaf", 20.0, 40.0, 1.3)
+    assert w.edit_mode.set_mode("curve"), "Curve mode refused"
+    inputs.append("mode row: Curve")
+    cm = w.curve_mode
+    xy, _z = cm.project(cm.cos())
+    at = QPointF(*xy[5])
+    drag(w, [at, at + QPointF(0, -120)], "drag: a surface point")
+    wait(w)
+    key(w.viewport, Qt.Key_W, "W")
+    wait(w)
+    out["surface"] = {**cm.describe(), "weight": cm.data["points"][5]["weight"],
+                      "lifted": float(cm.cos()[5, 2]), "others": float(np.abs(np.delete(cm.cos(), 5, 0)[:, 2]).max())}  # fmt: skip
+    n = w.engine.scene.graph["nodes"]
+    out["surface_field"] = w.engine.field(cm.curve) is not None and n[cm.curve]["params"]["shape"] == "custom"
+    shot(w, "13-nurbs-surface.png")
+    key(w.viewport, Qt.Key_S, "S")
+    wait(w)
+    out["surface_rows"] = [cm.data["nu"], cm.data["nv"]]
     w.edit_mode.set_mode("object")
 
 
@@ -208,6 +296,13 @@ def retopo(w, out):
     wait(w)
     out["retopo_after"] = rm.describe()
     shot(w, "05-retopo-mode.png")
+    key(w.viewport, Qt.Key_O, "O")
+    wait(w)
+    key(w.viewport, Qt.Key_O, "O")
+    wait(w)
+    out["retopo_radial"] = rm.describe()
+    out["radial_faces"] = w.engine.geometry(rm.node).counts()["prim"]
+    shot(w, "14-retopo-radial.png")
     w.send("create_node", type="field_quad_remesh", name="quads", params={"faces": 600, "layout": "regular"})
     w.send("connect", source="ball", output="field", target="quads", input="field")
     wait(w)
@@ -273,9 +368,11 @@ def main() -> dict:
     curve(w, out)
     out["t_curve"] = round(time.monotonic() - t, 1)
     t = time.monotonic()
+    surface(w, out)
     retopo(w, out)
     out["t_retopo"] = round(time.monotonic() - t, 1)
     if SHOTS:
+        sculpt_together(w)
         field_tools(w)
     out["notices"] = said
     out["inputs"] = inputs
