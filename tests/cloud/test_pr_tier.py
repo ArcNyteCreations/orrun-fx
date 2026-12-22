@@ -22,8 +22,8 @@ def test_map_merges_workers_and_keeps_the_larger_time(tmp_path):
     (tmp_path / "gw0.json").write_text(json.dumps({"tests/a.py::t": {"setup": 0.1, "call": 3.0}}))
     (tmp_path / "gw1.json").write_text(json.dumps({"tests/a.py::t": {"call": 9.5}, "tests/b.py::u": {"setup": 20}}))
     m = pr_tier.build(tmp_path)
-    assert m["tests"]["tests/a.py::t"] == {"setup": 0.1, "call": 9.5}
-    assert m["tests"]["tests/b.py::u"] == {"setup": 20.0, "call": 0.0}
+    assert m["tests"]["tests/a.py::t"] == {"setup": 0.1, "call": 9.5, "teardown": 0.0}
+    assert m["tests"]["tests/b.py::u"] == {"setup": 20.0, "call": 0.0, "teardown": 0.0}
 
 
 def test_without_a_map_the_seed_balances_the_parts(tmp_path):
@@ -67,6 +67,24 @@ def test_times_are_kept_when_the_run_is_killed(tmp_path):
                         capture_output=True, cwd=tmp_path, env=env).returncode
     assert rc == 3
     assert "tests/test_a.py::test_one" in pr_tier.build(tmp_path / "out")["tests"]
+
+
+def test_a_failed_tests_time_is_not_kept(tmp_path):
+    """2026-12-22: one broken nightly put 7,200 tests in the map at 0 s, and a part ran past its 60 minutes."""
+    t = tmp_path / "tests"
+    t.mkdir()
+    (t / "conftest.py").write_text(
+        "from orrunfx_tier import TierPlugin\n"
+        "def pytest_configure(config):\n"
+        "    config.pluginmanager.register(TierPlugin(), 'orrunfx-tier')\n")
+    (t / "test_a.py").write_text("import pytest\n\n@pytest.fixture\ndef broken():\n    raise OSError\n\n"
+                                 "def test_ok():\n    pass\n\ndef test_fails():\n    assert 0\n\n"
+                                 "def test_errors(broken):\n    pass\n")
+    env = {**_job_free_env(), "PYTHONPATH": os.pathsep.join([str(ROOT / "src"), str(ROOT / "tests")]),
+           "ORRUNFX_DURATIONS_OUT": str(tmp_path / "out")}
+    subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests"],
+                   capture_output=True, cwd=tmp_path, env=env)
+    assert list(pr_tier.build(tmp_path / "out")["tests"]) == ["tests/test_a.py::test_ok"]
 
 
 def test_heavy_lists_slow_calls_and_whole_modules_with_a_slow_fixture():
@@ -226,6 +244,24 @@ def test_shards_cover_every_module_once_and_balance():
     load = {k: sum(s for mod, s in sec.items() if plan[mod] == k) for k in (1, 2)}
     assert abs(load[1] - load[2]) <= 50
     assert pr_tier.shards(sec, 2) == plan  # every shard job computes the same split
+
+
+def test_teardown_time_counts_in_the_split(tmp_path):
+    (tmp_path / "gw0.json").write_text(json.dumps({"tests/a.py::x": {"setup": 1, "call": 2, "teardown": 100}}))
+    m = pr_tier.build(tmp_path)
+    assert pr_tier.module_seconds(["tests/a.py::x"], m) == {"tests/a.py::": 103}
+    assert pr_tier.heavy(m) == []  # what a PR leaves out still goes by the setup and the call
+
+
+def test_windows_parts_are_split_by_windows_times():
+    jobs = yaml.safe_load((ROOT / ".github/workflows/tests.yml").read_text(encoding="utf-8"))["jobs"]
+    win = jobs["test-windows"]
+    assert "test-durations-win.json" in win["env"]["ORRUNFX_DURATIONS_MAP"]
+    restore = [s for s in win["steps"] if s.get("with", {}).get("path") == "test-durations-win.json"]
+    assert restore[0]["with"]["key"] == "${{ needs.where.outputs.windurkey }}"  # every part reads the same map
+    saved = [s["with"]["key"] for s in jobs["windows-times"]["steps"] if "cache/save" in s.get("uses", "")]
+    plan = next(s for s in jobs["where"]["steps"] if s.get("id") == "windurations")
+    assert saved[0].startswith(plan["with"]["restore-keys"])
 
 
 def test_plugin_shards_run_every_test_exactly_once(tmp_path):
