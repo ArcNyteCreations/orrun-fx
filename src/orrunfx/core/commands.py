@@ -12,6 +12,7 @@ import copy
 import functools
 import inspect
 import json
+import logging
 import os
 import shutil
 import subprocess
@@ -288,6 +289,33 @@ def _is_device(value: Any) -> bool:
     except (OSError, ValueError):
         return False  # missing or unreadable: the command reports that itself
     return not (stat.S_ISREG(mode) or stat.S_ISDIR(mode))
+
+
+BAKE_LOG = logging.getLogger("orrunfx.bake")  # the app writes it to its log file (app/errors.py)
+
+
+def _log_bake(method):
+    """Write how a bake began and ended to the log: its message on screen is gone after a few seconds. A start with
+    no end means the app itself was closed or died while baking."""
+
+    @functools.wraps(method)
+    def run(self, end, *args, **kwargs):
+        t0 = time.monotonic()
+        BAKE_LOG.info("bake to frame %s started", end)
+        try:
+            r = method(self, end, *args, **kwargs)
+        except Exception as e:
+            BAKE_LOG.warning("bake to frame %s could not run: %s", end, e)
+            raise
+        why = r.get("reason") or r.get("error") or ""
+        if r["status"] == "crashed":
+            why = f"exit code {r['exit_code']}\n{r['log']}"
+        BAKE_LOG.log(logging.INFO if r["status"] in ("done", "cancelled") else logging.WARNING,
+                     "bake to frame %s %s after %.1f s: %d frames, last checkpoint %s, in %s%s", end, r["status"],
+                     time.monotonic() - t0, r["frames"], r["checkpoint"], r["path"], f": {why}" if why else "")
+        return r
+
+    return run
 
 
 def _guarded(mutates: bool):
@@ -2778,6 +2806,8 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         if self.sim:
             self.sim.reset()
         if self.recorder:
+            if self.recorder.path is not None and (n := len(self.recorder.frames)):
+                BAKE_LOG.info("reset cleared %d frames from %s", n, self.recorder.path)
             self.recorder.clear()
         return self.get_scene_stats()
 
@@ -2810,6 +2840,7 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         return {"recording": True, **({"path": str(p)} if p else {})}
 
     @_guarded(mutates=False)
+    @_log_bake
     def bake(self, end: int, path: str = "", fresh: bool = False, memory_limit_gb: float = 0.0) -> dict:
         """Simulate to frame ``end`` in a separate process, writing every frame to a crash-safe frame cache.
 

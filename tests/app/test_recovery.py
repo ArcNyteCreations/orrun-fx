@@ -135,3 +135,55 @@ def test_discard_and_nothing_to_offer(app, tmp_path):
     assert w.offer_recovery(tmp_path, ask=lambda t: "discard") == "discard"
     assert not R.leftovers(tmp_path)
     w.close()
+
+
+def test_a_clean_exit_deletes_this_sessions_frames_and_nothing_else(app, tmp_path):
+    from orrunfx.app.main_window import MainWindow
+
+    # another session's crash, with its bake
+    _crashed_session(tmp_path)
+    other = R.leftovers(tmp_path)[0].path.with_suffix(".orc")
+    other.write_bytes(b"frames")
+    w = MainWindow(settings=None)
+    path = w.start_autosave(tmp_path)
+    w.engine.create_object(kind="rigid_box", name="box1", position=[0.0, 0.0, 0.5], half_extents=[0.1, 0.1, 0.1])
+    assert w.engine.bake(end=2)["status"] == "done"
+    orc, scene, gas = R.cache_files(path)
+    gas.mkdir()
+    (gas / "gas_0001.vdb").write_bytes(b"smoke")
+    assert orc.exists() and scene.exists()
+    w.close()
+    assert not path.exists() and not orc.exists() and not gas.exists()
+    assert scene.exists()  # small, and the only copy of a scene that was never saved
+    assert other.exists() and len(R.leftovers(tmp_path)) == 1  # a crashed session can still carry on from its bake
+
+
+def test_a_clean_exit_keeps_a_cache_the_user_named(app, tmp_path):
+    from orrunfx.app.main_window import MainWindow
+
+    w = MainWindow(settings=None)
+    w.start_autosave(tmp_path / "autosave")
+    w.engine.create_object(kind="rigid_box", name="box1", position=[0.0, 0.0, 0.5], half_extents=[0.1, 0.1, 0.1])
+    mine = tmp_path / "shot.orc"
+    assert w.engine.bake(end=2, path=str(mine))["status"] == "done"
+    w.close()
+    assert mine.exists()
+
+
+def test_frames_go_too_after_the_autosave_folder_changed_or_autosave_is_off(tmp_path):
+    from orrunfx.core.commands import Engine
+
+    e = Engine()
+    e.create_object(kind="rigid_box", name="box1", position=[0.0, 0.0, 0.5], half_extents=[0.1, 0.1, 0.1])
+    from pathlib import Path
+
+    off = Path(e.bake(end=2)["path"])  # autosave off: a temp file of this process
+    assert off.exists()
+    R.drop_frames(e, None)
+    assert not off.exists() and e.recorder is None
+    e.enable_autosave(R.session_file(tmp_path / "old"))
+    moved = Path(e.bake(end=2)["path"])
+    e.disable_autosave()
+    e.enable_autosave(R.session_file(tmp_path / "new"))
+    R.drop_frames(e, e.autosave_path)
+    assert not moved.exists()

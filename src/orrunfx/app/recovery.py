@@ -5,8 +5,8 @@ The engine already keeps an atomic recovery copy of the scene (Engine.enable_aut
 every change, and every few seconds of simulation with the cooked frame); this module turns it on for every
 app session and offers the copy back after a crash.
 
-Each running app writes ``session-<pid>.json`` in the autosave folder and deletes it on a clean exit. A file
-whose process is no longer running is therefore what a crash (or a kill, or a power cut) left behind: the
+Each running app writes ``session-<pid>.json`` in the autosave folder and deletes it on a clean exit, with the
+frames it baked (``drop_frames``). A file whose process is no longer running is therefore what a crash (or a kill, or a power cut) left behind: the
 next launch asks once whether to recover it. Recovering writes it out as a normal ``.orrun`` scene beside
 it (kept, newest ten) and opens that, untitled, so Ctrl+S asks where to save it.
 """
@@ -181,6 +181,34 @@ def adopt_cache(left: Path, autosave: Path) -> bool:
                 pass
         return False
     return bool(done)
+
+
+def drop_frames(engine, autosave: Path | None) -> None:
+    """On a clean exit: delete the frames this session baked or recorded for itself, which can be gigabytes and
+    which nothing can open again (a new session has its own names, a saved scene never points at them). Only the
+    ``.orc`` and ``.gas`` of this session's own names go: a cache written to a path the user gave stays, and so do
+    other sessions' files and the small ``.scene.json`` copy of the scene that was baked."""
+    import shutil
+    import tempfile
+
+    own = {autosave.with_suffix(".orc")} if autosave is not None else set()
+    rec = engine.recorder
+    path = getattr(rec, "path", None)
+    if path is not None:
+        temp = Path(tempfile.gettempdir()) / "orrunfx-bakes"  # Engine.bake with autosave off
+        if path.parent == temp and path.name.startswith(f"bake-{os.getpid()}-"):
+            own.add(path)
+        elif path.name == f"session-{os.getpid()}.orc":  # the autosave folder was changed after the bake
+            own.add(path)
+        if path in own:
+            rec.close()  # Windows cannot delete an open file
+            engine.recorder = None
+    for orc in own:
+        try:
+            orc.unlink(missing_ok=True)
+        except OSError:
+            pass  # still open somewhere: a leftover file must not stop the app from closing
+        shutil.rmtree(orc.with_suffix(".gas"), ignore_errors=True)
 
 
 def discard(left: Leftover) -> None:

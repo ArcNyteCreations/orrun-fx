@@ -8274,6 +8274,8 @@ class MainWindow(QMainWindow):
         self.geo_jobs.close()
         if self.brick_jobs is not None:
             self.brick_jobs.close()
+        from .recovery import drop_frames
+
         worker, engine, autosave = self.worker, self.engine, self.autosave_path
         self.autosave_path = None
 
@@ -8281,6 +8283,7 @@ class MainWindow(QMainWindow):
             worker.shutdown()  # the sim process, when sims play in their own (worker.sim_process)
             if autosave is not None:
                 engine.disable_autosave(delete=True)  # a clean exit: nothing to recover next time
+            drop_frames(engine, autosave)
 
         if self.thread.wait(5000):
             wind_down()

@@ -94,3 +94,30 @@ def test_undo_words_never_show_code_keys():
     assert "_" not in plain_step("unkey box1.half_extents.x @ 12") and plain_step(
         "unkey box1.half_extents.x @ 12").endswith("x at frame 12")
     assert plain_step("load shot.orrun") == "load shot.orrun"  # file names are not params
+
+
+def test_the_log_says_how_each_bake_ended(app, tmp_path, monkeypatch):
+    """A bake's message is on screen for seconds: the log file keeps it."""
+    from orrunfx.app import errors
+    from orrunfx.core import commands
+
+    r = errors.ErrorReporter(None, tmp_path)
+    log = tmp_path / errors.LOG_NAME
+    try:
+        e = Engine()
+        with pytest.raises(commands.CommandError):
+            e.bake(end=2)  # an empty scene
+        e.create_object(kind="rigid_box", name="box1", position=[0.0, 0.0, 0.5], half_extents=[0.1, 0.1, 0.1])
+        e.bake(end=2, path=str(tmp_path / "shot.orc"))
+        e.reset()
+        real = commands.subprocess.Popen
+        dies = [commands.sys.executable, "-c", "import sys; sys.stderr.write('solver fell over'); sys.exit(7)"]
+        monkeypatch.setattr(commands.subprocess, "Popen", lambda cmd, **k: real(dies, **k))
+        e.bake(end=2, path=str(tmp_path / "shot.orc"))
+    finally:
+        r.uninstall()
+    text = log.read_text("utf-8")
+    assert "could not run: scene is empty" in text
+    assert "bake to frame 2 started" in text and "bake to frame 2 done after" in text
+    assert "reset cleared 2 frames" in text or "reset cleared 3 frames" in text, text
+    assert "bake to frame 2 crashed" in text and "exit code 7" in text and "solver fell over" in text

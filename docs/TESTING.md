@@ -344,7 +344,7 @@ pytest tests/golden --update-goldens
   monkey test.
   The app turns autosave on for every session (`app/recovery.py`: one
   `session-<pid>.json` in `%LOCALAPPDATA%\orrun-fx\autosave`, deleted on a clean
-  exit; `ORRUNFX_AUTOSAVE=0` turns it off) and, after a crash, offers the newest
+  exit together with the session's baked frames; `ORRUNFX_AUTOSAVE=0` turns it off) and, after a crash, offers the newest
   leftover back on launch (`tests/app/test_recovery.py`). The autosave's scene carries
   the format header, so recovering never re-runs migrations meant for older files.
 * Undo restores exactly the previous scene; save then load is identical.
