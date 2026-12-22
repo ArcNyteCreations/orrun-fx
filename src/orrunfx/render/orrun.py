@@ -618,6 +618,9 @@ def _floor(b: _Builder) -> None:
         v = np.concatenate([v, [[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]]])
         f = np.array([t for i in range(4) for t in ((i, (i + 1) % 4, 4 + (i + 1) % 4), (i, 4 + (i + 1) % 4, 4 + i))])
     b.sc.add_mesh("floor", v, f, len(b.sc.materials) - 1)
+    # it is laid round what there is to see, so a frame on it may lie elsewhere: that is no motion of its own
+    own = b.sc.own_motion = getattr(b.sc, "own_motion", {})
+    own[len(b.sc.meshes) - 1] = {"prev": None, "next": None}
 
 
 def _look(b: _Builder) -> None:
@@ -704,7 +707,7 @@ def add_motion(scene, prev, nxt, shutter: float) -> list[str]:
             o = sp.get(i)
             if o is not None:
                 setattr(st, f"points_{side}", np.asarray(o.points, np.float64))
-    stays = [m.name for m in scene.meshes if m.vertices_prev is None and m.vertices_next is None
+    stays = [m.name for m in scene.meshes if m.vertices_prev is None and m.vertices_next is None and m.name != "floor"
              and any(o is not None and m.name in {x.name for x in o.meshes} for o in (prev, nxt))]
     if stays:
         notes.append("motion blur: " + ", ".join(sorted(set(stays))[:4]) + " changed shape between frames, drawn sharp")

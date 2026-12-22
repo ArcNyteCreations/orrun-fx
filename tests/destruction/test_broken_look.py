@@ -74,3 +74,65 @@ def test_shards_are_closed_shapes_about_the_size_they_collide_at(style):
         e = np.sort(f[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2), 1)
         assert (np.unique(e, axis=0, return_counts=True)[1] == 2).all()
         assert 0.4 < np.linalg.norm(v, axis=1).max() < 5.0
+
+
+def _hit_wall(**kw):
+    from orrunfx.core.commands import Engine
+
+    e = Engine()
+    e.create_object("breakable", "wall", position=[0, 0, 0.5], half_extents=[0.5, 0.06, 0.5], material="concrete", pieces=12, breaks=1,
+                    max_pieces=60, impact=[0, 0, 0.5], anchored="on", shards=1500, **kw)  # fmt: skip
+    e.create_object("rigid_box", "ram", position=[0, -0.3, 0.5], half_extents=[0.12] * 3, density=7800, velocity=[0, 14, 0])
+    e.build()
+    return e
+
+
+def test_a_render_has_shards_and_the_inside_of_the_wall(vulkan):
+    """P1 of docs/plans/destruction-film.md, by the pixels each object covers (Cryptomatte's ids)."""
+    from orrunfx.render import orrun as O
+    from orrunrender.slang.aov import render_layers
+
+    e = _hit_wall()
+    e.step(5)
+    shot = O.shot_from_engine(e, camera=O.ShotCamera((-1.2, 2.2, 0.9), (0.0, 0.2, 0.45)))
+    sc, _ = O.build_scene(shot, 96, 72)
+    out = render_layers(sc, 4)
+    ranks, names = out.crypto["CryptoObject"]
+    ids, share = ranks[..., 0].view(np.uint32), ranks[..., 1]
+
+    def pixels(part: str) -> int:
+        mine = [int(h, 16) for n, h in names.items() if n.startswith(part)]
+        return int(((np.isin(ids, mine)) & (share > 0)).any(-1).sum())
+
+    assert pixels("wall.inside") > 40 and pixels("wall.shards") > 40
+    # the same frame without its dust is another picture
+    assert len(shot.snap.dust)
+    shot.snap.dust, shot.snap.dust_age = shot.snap.dust[:0], shot.snap.dust_age[:0]
+    clean = render_layers(O.build_scene(shot, 96, 72)[0], 4)
+    assert np.abs(clean.passes["Combined"][0] - out.passes["Combined"][0]).max() > 0.01
+
+
+def test_blur_knows_shards_and_what_broke_in_the_shutter(vulkan):
+    """P3 of docs/plans/destruction-film.md."""
+    from orrunfx.core.snapshot import snapshot
+    from orrunfx.render import orrun as O
+
+    e = _hit_wall()
+    snaps = [snapshot(e, full=True)]
+    while snaps[-1].cuts is None:
+        assert len(snaps) < 8
+        e.step(1)
+        snaps.append(snapshot(e, full=True))
+    shot = O.shot_from_engine(e)  # the frame it broke on; its pieces weren't there a frame ago
+    e.step(1)
+    sc, notes = O.build_motion_scene(shot, 64, 48, 0.5, snaps[-2], snapshot(e, full=True))
+    by = {m.name: m for m in sc.meshes}
+    assert not notes  # nothing had to be drawn sharp
+
+    def goes(m) -> float:
+        return float(np.linalg.norm(m.vertices_next - m.vertices_prev, axis=1).max())
+
+    assert goes(by["wall"]) > 0.02 and goes(by["wall.inside"]) > 0.02 and goes(by["wall.shards"]) > 0.02
+    old = goes(by["ram"])
+    assert 0.1 < old < 2 * 14 / 24 * 1.1
+    assert by["floor"].vertices_prev is None and by["floor"].vertices_next is None

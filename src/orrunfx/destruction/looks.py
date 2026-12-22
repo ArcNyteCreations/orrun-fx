@@ -177,13 +177,13 @@ def render_piece(p: Piece, style: str, interior: str, size: float, edge: float, 
         crack[f[inside]] = True
         flat = _within(d, normals, count)
         if out.any():
-            from scipy.spatial import cKDTree
+            from scipy.spatial import KDTree
 
             reach = 0.5 * RELIEF[style].wave * size
             rim = out & crack
             far = np.full(len(v), np.inf)
             if rim.any():
-                far, near = cKDTree(v[rim]).query(v, distance_upper_bound=reach)
+                far, near = KDTree(v[rim]).query(v, distance_upper_bound=reach)
                 hit = np.isfinite(far)
                 # behind the rim a crack may not come out through the outside: that part of the push grows from nothing
                 src = np.flatnonzero(rim)[near[hit]]
@@ -196,7 +196,7 @@ def render_piece(p: Piece, style: str, interior: str, size: float, edge: float, 
             d[out] = (flat * t)[out]
             if rim.any():  # and no crack point may end up in front of the outside plane nearest to it
                 c, skin = np.flatnonzero(crack & ~out), np.flatnonzero(out)
-                tree = cKDTree(v[skin])
+                tree = KDTree(v[skin])
                 for at in (v[c], v[c] + d[c]):  # nearest from where it was, then from where it went
                     src = skin[tree.query(at)[1]]
                     for k in range(normals.shape[1]):

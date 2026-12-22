@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 
@@ -69,7 +70,7 @@ def spots_of(br: Breakable) -> list[dict]:
         return []
     try:
         rows = json.loads(br.spots)
-        out = [{"at": tuple(float(c) for c in r["at"]), "radius": float(r["radius"]), "strength": float(r.get("strength", 1.0)),
+        out: list[dict[str, Any]] = [{"at": tuple(float(c) for c in r["at"]), "radius": float(r["radius"]), "strength": float(r.get("strength", 1.0)),
                 "pieces": int(r.get("pieces", 0))} for r in rows]
     except (KeyError, TypeError, ValueError) as e:
         raise ValueError(f'spots is a list like [{{"at": [x, y, z], "radius": 0.2, "strength": 0.3, "pieces": 10}}]: {e}') from None

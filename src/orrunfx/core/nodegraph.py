@@ -600,7 +600,7 @@ def _fissure(ctx, inputs, p):
     from ..destruction import fissure as F
     from ..destruction.build import check
 
-    c = _need(inputs, "curve", ctx)
+    c: Any = _need(inputs, "curve", ctx)
     sweep = c.nodes[c.root]
     if sweep.get("kind") != "sweep":
         raise GraphError(f"node {ctx.node_id!r}: wire a Field Spline straight into Curve")

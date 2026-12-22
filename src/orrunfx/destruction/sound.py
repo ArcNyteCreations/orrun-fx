@@ -10,6 +10,7 @@ grinding to a stop all sound. The ground is a static slab that rings too."""
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -86,7 +87,8 @@ def destruction_sound(scene, seconds: float, out_dir: str | Path, sound_settings
         raise ValueError("the scene has no rigid boxes, breakables or metal sheets to make sound")
     frames = [r.body_transforms().copy()] if r is not None else []
     cuts = [cuts_of(r)]
-    sheets = {sh.name: [m.made_points(sh.name)] for sh in m.sheets} if m is not None else {}
+    made: Any = m
+    sheets = {sh.name: [made.made_points(sh.name)] for sh in m.sheets} if m is not None else {}
     n = max(1, int(round(seconds * scene.settings.fps)))
     for _ in range(n):
         sim.step()
@@ -94,7 +96,7 @@ def destruction_sound(scene, seconds: float, out_dir: str | Path, sound_settings
             frames.append(r.body_transforms().copy())
             cuts.append(cuts_of(r))
         for name in sheets:
-            sheets[name].append(m.made_points(name))
+            sheets[name].append(made.made_points(name))
     report: dict = {"files": []}
     if r is not None:
         baked = bake(scene, frames, scene.settings.fps, floor, floor_material, materials, cuts)

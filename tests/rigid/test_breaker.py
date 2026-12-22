@@ -152,3 +152,19 @@ def test_the_engine_records_draws_and_exports_what_broke(tmp_path):
     st = Usd.Stage.Open(str(path))
     first = st.GetPrimAtPath("/World/slab/piece_0000")
     assert first and len(list(st.GetPrimAtPath("/World/slab").GetChildren())) == len(b.pieces)
+
+
+@pytest.mark.parametrize("breaks,through", [(0, False), (1, True)])
+def test_a_slug_goes_through_the_pane_it_used_to_bounce_off(breaks, through):
+    s = Scene()
+    s.breakables.append(Breakable("pane", (0, 0, 0.8), (0.6, 0.005, 0.8), material="glass", pieces=160, impact=(0.05, 0, 0.95),
+                                  impact_focus=1.6, breaks=breaks, max_pieces=700))  # fmt: skip
+    s.rigid_boxes.append(RigidBox("slug", (0.05, -0.2, 0.95), (0.04, 0.04, 0.04), density=7800.0, velocity=(0, 20.0, 0)))
+    r = solver(s)
+    r.step_many(H, 48)
+    y = float(r.body_transforms()[0, 1])
+    v = float(r.core.read("v").reshape(-1, 6)[0, 1])
+    assert (y > 0.1 and 5.0 < v < 20.0) if through else v < 0.0
+    if through:  # shattered where it was hit, not knocked out whole
+        broken = r.glue.broken_mask()
+        assert 0.1 * len(broken) < broken.sum() < 0.9 * len(broken)

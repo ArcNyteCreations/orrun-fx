@@ -121,7 +121,7 @@ def rubble(rigid) -> tuple[dict, np.ndarray, np.ndarray] | None:
     for d in pools:
         x, r, v = d.chunks()
         n = len(x)
-        q, kind = d.turns() if hasattr(d, "turns") else (np.tile(np.float32([0, 0, 0, 1]), (n, 1)), np.zeros(n, np.int32))
+        q, kind = d.turns() if hasattr(d, "turns") else (np.tile(np.array([0, 0, 0, 1], np.float32), (n, 1)), np.zeros(n, np.int32))
         ids = d.ids() if hasattr(d, "ids") else np.arange(n)
         parts.append({"x": x, "r": r, "v": v, "q": q, "kind": kind, "id": ids + base})
         base += 1 << 24

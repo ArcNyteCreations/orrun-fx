@@ -68,7 +68,8 @@ def domain(scene):
     closed = ()
     if floor is not None and floor > lo[2]:
         lo[2], closed = floor, ("-z",)
-    return GasDomain("dust", tuple(map(float, lo)), tuple(map(float, hi)), voxel_size=float(np.clip(size / ACROSS, 0.01, 0.12)),
+    return GasDomain("dust", (float(lo[0]), float(lo[1]), float(lo[2])), (float(hi[0]), float(hi[1]), float(hi[2])),
+                     voxel_size=float(np.clip(size / ACROSS, 0.01, 0.12)),
                      closed=closed, smoke_weight=KG / AIR, vorticity=0.4, dissipation=0.02, cooling=0.6, look="dust",
                      subgrid="deardorff", max_tiles=30_000)
 

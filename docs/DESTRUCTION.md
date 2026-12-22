@@ -213,6 +213,49 @@ and stops the block, the rigid bodies gain no energy, nothing goes NaN, and the 
 CPU (1.5 s simulated): 40 of 100 glass bonds broken with 15 pieces still standing, 23 shards through, the
 curtain pushed back 60 cm, a 19 cm dent, no energy gained, about 3 s a frame.
 
+### 7. The film layer (`docs/plans/destruction-film.md`)
+
+What a shot needs on top of the first break. Every setting below is off in older files and on version 1 nodes; a
+**Breakable v2** node (what the app adds now) starts with `shards` 400 and `breaks` 1.
+
+| Setting | What it does |
+| --- | --- |
+| `shards` | small shards per square metre of crack. They are spheres to the solver (`rigid/shards.py`), hit the pieces' real hulls and each other, pile up, and are drawn as chips of the material. They take the place of `debris` |
+| `dust_cloud` | dust from the same cracks as real smoke (`gas/dust.py`): it goes into the scene's gas domain, or one is made for it. It takes the place of `dust` |
+| `breaks`, `max_pieces` | how often a piece may break again where it is hit, and the room kept for the parts |
+| `bend` | how far glue gives, as a share of a piece's size, before it lets go |
+| `rebar`, `rebar_size` | a grid of steel bars inside. They yield, bend and hold chunks to the wall |
+| `spots` | weak and strong places: `[{"at": [x, y, z], "radius": 0.2, "strength": 0.3, "pieces": 10}]` |
+| `active_from` | held still until this frame |
+| `fissure` | a crack that runs along a path (below) |
+| `tear`, `tear_size` (metal sheets) | how far the metal stretches before it rips, times its own; the smallest triangle a rip is cut with |
+
+**The dust cloud is off by default** because it is a gas simulation: on a CPU a frame takes about 1 s without it and over
+12 s with it. The slab a fissure makes has it on.
+
+**Breaking again** (`rigid/breaker.py`, `destruction/cuts.py`). When a contact presses a piece harder than a lump of its
+size bears (Hiramatsu and Oka's point load: tensile strength = 0.9 F / d²), the substeps are undone, the piece is cut
+round the hit, its parts take over its motion, and the substep is taken again. So what hits a wall meets breaking pieces.
+A blow on something small and stiff is over in a fraction of a substep, and glue only feels the substep's average: the
+glue of a piece the blow cracked is weakened by average over peak. That is why a steel slug goes through a pane it used to
+bounce off; a slow press or a hit on big blocks hardly changes. The list of cuts is all a checkpoint, cache or render
+needs to make the same parts.
+
+**Fissures** (`destruction/fissure.py`). Simulate > Ground Fissure from This Frame, the Ground Fissure node, or
+`create_fissure(target=..., start=...)`. The crack starts on a frame you set (animate the stomp, and give the frame the
+foot lands on) and runs along a curve you can edit to its last point. The front frees glue and pieces as it passes and
+gives each one push; from then on it is only physics. Ground further from the path than `reach` stays held.
+
+**Tearing metal** (`destruction/tear.py`, after Pfaff et al. 2014, written from the paper). Where a sheet is stretched
+near what the metal bears and still pulled, its triangles are split; past it the sheet opens along the edge nearest to
+square with the pull. A 40 m/s slug rips through a 2 mm plate and leaves slower; at 6 m/s it only dents it. Sheets that
+can tear take 768 small steps a frame, so they cost more than ones that cannot.
+
+**In renders** broken faces have the material's inside (stones in concrete, rings in wood, layers in stone), and shards,
+dust, bars and torn sheets are drawn with motion blur, also for a piece that broke while the shutter was open.
+
+**In USD** pieces that broke again, shards, bars (`/World/breakRebar`) and torn sheets are written per frame.
+
 ### In the app, the graph and the API
 
 - **Nodes:** Breakable (a box-shaped solid with all its settings), Fracture (sets piece count, style, impact and
@@ -250,18 +293,21 @@ One pull request per finished phase.
 - The ZOZO cloth backend still takes only scripted colliders (no rigid pieces yet); the VBD backend has them.
 - Fast, small bodies can still pass through thin parts between rigid substeps (24 a frame): keep a part
   thicker than a body's travel in one substep (speed / 576 s at 24 fps).
-- Debris chunks only meet the ground, not the pieces; they make no sound of their own yet.
+- `debris` chunks only meet the ground, not the pieces; `shards` meet both and each other. Neither makes a sound of its
+  own yet, and neither pushes the pieces back.
+- Shards, breaking again, bending, bars, spots with a fissure and the dust cloud need the Slang solver (a Vulkan device).
+- Cloth meets the pieces there were at the start, not parts that broke off later.
 - Pieces are convex hulls of their cells for collision; a piece of a hollow solid that is not convex collides as its
   hull.
-- Pieces exist from frame 0 (pre-fracture). Fracture computed at the moment of impact (dynamic fracture) is a
-  later step; `impact` gives the same look when the hit point is known.
+- The first pieces exist from frame 0; `breaks` cuts further where a hit lands. `impact` crowds the first ones round a
+  hit point that is known.
 - Glue is swept inside the rigid solver's iterations, between its contact passes (otherwise a fast body pushed
   one small glued piece aside every substep and went through a pane unbroken). Bonds between parts that also
   touch then hold against that contact too, so their force readings run 5 to 20 % over the load they carry and
   they break a little early. Filtering contact between bonded parts until they break is the fix to come.
-- Glue bonds break; they do not bend for good. Bending for good is the metal sheets' (D4).
-- Metal sheets tear out of their welds but not through the plate: a hard hit stretches the plate (plastic
-  stretch is reported) instead of ripping it. They do not hit each other or themselves yet, and sheet parts
+- Glue snaps unless `bend` is above 0.
+- Metal sheets rip only with `tear` above 0. Torn flaps meet solids at their corners, and sheets do not hit each other or
+  themselves yet; a torn sheet's USD has no velocities. Sheet parts
   in a sim-ready USD are still skipped on import. The metal solver runs on the host's step loop (no frame graph).
 - Hinges and sliders have no angle or end-stop limits yet, and joints are added by command or USD import; a
   joint tool in the viewport (pick two parts) comes with the UI pass.

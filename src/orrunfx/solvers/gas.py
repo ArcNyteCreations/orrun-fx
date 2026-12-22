@@ -205,8 +205,9 @@ class GasDomainSolver:
             self.mixture.reset()
         if self.burner is not None:
             self.burner.reset()
-        if getattr(self, "dust", None) is not None:
-            self.dust.reset()
+        dust = getattr(self, "dust", None)
+        if dust is not None:
+            dust.reset()
         self._calls = 0
         self._acc = 0.0
         self.frame = 0

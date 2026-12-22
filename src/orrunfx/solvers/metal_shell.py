@@ -158,7 +158,7 @@ class MetalSheetSolver:
                            sub_coupled=mesh or tears)
         self.core.held_by_solids = mesh
         if tears:
-            self.core.every = max(1, self.substeps // TEAR_SUBSTEPS)
+            setattr(self.core, "every", max(1, self.substeps // TEAR_SUBSTEPS))  # noqa: B010 - only the tearing ones have it
         self.frame_dt = 1.0 / scene.settings.fps
         self.sleep_on = bool(getattr(scene.settings, "sleep", False))
         self.asleep = False

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 import os
+from typing import Any
 
 import numpy as np
 import warp as wp
@@ -263,7 +264,8 @@ class Simulation:
             # (where sims act on each other the gas's default rules below give it both ways)
             rules.append(CouplingRule.from_dict({"source": "rigid", "target": "gas", "mode": "one_way"}))
         if "gas" in solvers and "rigid" in solvers and crack_dust.wanted(scene):
-            solvers["gas"].set_dust(solvers["rigid"])
+            air: Any = solvers["gas"]
+            air.set_dust(solvers["rigid"])
             if not any(r.source == "rigid" and r.target == "gas" for r in rules) and (
                     gas_named or not getattr(solvers["gas"], "together", False)):  # falling pieces stir their dust
                 rules.append(CouplingRule.from_dict({"source": "rigid", "target": "gas", "mode": "one_way"}))

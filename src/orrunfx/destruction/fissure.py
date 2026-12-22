@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict, dataclass, field, fields
+from typing import Any
 
 import numpy as np
 
@@ -58,7 +59,7 @@ def parse(text: str) -> Fissure | None:
         raise ValueError(f"fissure takes only {sorted(names)}")
     try:
         path = tuple(tuple(float(c) for c in p) for p in d.get("path", ()))
-        rest = {k: int(v) if k == "branches" else float(v) for k, v in d.items() if k != "path"}
+        rest: dict[str, Any] = {k: int(v) if k == "branches" else float(v) for k, v in d.items() if k != "path"}
     except (TypeError, ValueError):
         raise ValueError("fissure: path is a list of [x, y, z] points, everything else a number") from None
     if len(path) < 2 or any(len(p) != 3 for p in path) or not np.isfinite(path).all():
@@ -208,7 +209,7 @@ def seeds(f: Fissure, seed: int, lo, hi) -> np.ndarray:
         put(c + np.stack([np.cos(a), np.sin(a)], 1) * r * f.shock, 0.45 * f.shock)
     far = max(2.5 * f.width, float((hi - lo)[:2].max()) / 14)
     g = [np.arange(lo[k] + 0.5 * far, hi[k] + 0.499 * far, far) for k in (0, 1)]
-    grid = np.stack(np.meshgrid(*g, indexing="ij"), -1).reshape(-1, 2)
+    grid = np.asarray(np.stack(np.meshgrid(*g, indexing="ij"), -1).reshape(-1, 2), float)
     put(grid + rng.uniform(-0.3, 0.3, grid.shape) * far, far)
     p, w = np.concatenate(rows), np.concatenate(gap)
     ok = ((p > lo[:2]) & (p < hi[:2])).all(1)

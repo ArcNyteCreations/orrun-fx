@@ -8,6 +8,7 @@ kept as a ``Cut``, a few numbers: whoever draws, bakes or sounds the pieces make
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from typing import Any
 
 import numpy as np
 
@@ -65,7 +66,7 @@ def _planes(v, f) -> tuple[np.ndarray, np.ndarray]:
 
 def _keep_inside(p: F.Piece, fr: F.Fracture) -> None:
     """A part's face that was a face of ``p`` is inside or outside as that one was: found by its plane, then its place."""
-    from scipy.spatial import cKDTree
+    from scipy.spatial import KDTree
 
     old_v = p.vertices + p.centre
     n, d = _planes(old_v, p.faces)
@@ -73,7 +74,7 @@ def _keep_inside(p: F.Piece, fr: F.Fracture) -> None:
     mid = old_v[p.faces].mean(1)
     d = d - n @ p.centre  # near zero at the piece, so one scale does
     # the plane decides; the place only between faces of one plane
-    tree = cKDTree(np.concatenate([n, d[:, None] / size, 0.02 * (mid - p.centre) / size], 1))
+    tree = KDTree(np.concatenate([n, d[:, None] / size, 0.02 * (mid - p.centre) / size], 1))
     inside = np.asarray(p.interior, bool)
     for q in fr.pieces:
         mine = np.flatnonzero(~np.asarray(q.interior, bool))
@@ -167,8 +168,8 @@ class Tree:
 _TREES: dict[tuple, Tree] = {}
 
 
-def tree_of(scene) -> Tree | None:
-    """The scene's rigid breakables with their pieces, kept from call to call while they stay as they are."""
+def tree_of(scene) -> Any:
+    """(Tree, or None without any.) The scene's rigid breakables with their pieces, kept from call to call while they stay as they are."""
     from .build import break_up
 
     brk = [b for b in getattr(scene, "breakables", ()) if b.solver == "rigid"]
