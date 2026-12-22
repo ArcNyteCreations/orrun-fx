@@ -24,7 +24,7 @@ evaporates under the cloud and lands on the ground.
 - **Miniatures.** Weather is simulated at full size. For a cloud the size of a room, simulate it at its real size and
   scale what you export: a cloud `s` times smaller has to move `sqrt(s)` times slower to look the same.
 - The box `lo`..`hi` says where clouds may be and where rain is counted; it is not a wall sideways. Its floor and top are.
-  A storm sails on with the wind and is still drawn; past the box, dry air is only simulated within 4 km of a cloud.
+  A storm sails on with the wind and is still drawn; past the box, dry air is only simulated within 1.5 km of a cloud.
 - **`land`** makes the surface part of the ground the wind flows over. Moist wind over a ridge rains mostly on the near
   side; behind a narrow ridge real rain spills over, and so does this.
 - `export_clouds_vdb` writes the clouds as a fog volume: `density` in 1/m; draw it with density 1, white scattering, no

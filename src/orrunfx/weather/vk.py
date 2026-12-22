@@ -67,7 +67,7 @@ class WeatherSettings:
     evaporate: float = 1.0
     subgrid_cv: float = 0.1
     pad: int = 2
-    reach: float = 4000.0  # past the box's open sides, dry air stirs only this near to a cloud or its rain [m]
+    reach: float = 1500.0  # past the box's open sides, dry air stirs only this near to a cloud or its rain [m]
     max_tiles: int = 60_000
     pressure_tolerance: float = 1.0e-4
     pressure_iterations: int = 200
@@ -207,14 +207,14 @@ class VkWeather(VkGasSolver):
         keep = ((tiles[:, :2] >= 0) & (tiles[:, :2] < np.array(g.tiles_shape)[:2])).all(1)
         if keep.all():
             return tiles
-        wet = np.zeros((0, 2), np.int64)
+        wet = np.zeros((0, 3), np.int32)
         if g.n_active:
             v = np.maximum(self._tile_values(0, [g["qc"]]) / self.channels["qc"].threshold,
                            self._tile_values(0, [g["qp"]]) / self.channels["qp"].threshold)
-            wet = np.unique(g.active_tiles()[v > 1.0][:, :2], axis=0)
+            wet = g.active_tiles()[v > 1.0]
         if len(wet):
             r = s.pad + s.reach / (TILE * s.dx)
-            far, _ = KDTree(wet).query(tiles[~keep][:, :2], distance_upper_bound=r + 1e-6)
+            far, _ = KDTree(wet).query(tiles[~keep], distance_upper_bound=r + 1e-6)
             keep[~keep] = np.isfinite(far)
         return tiles[keep]
 
