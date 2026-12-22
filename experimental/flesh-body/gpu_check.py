@@ -18,11 +18,12 @@ def call(*args) -> None:
 
 
 bust = [ROOT / "experimental/flesh-body/bust_check.py", "full", "--cell", "0.008", "--substeps", "16", "--keep", OUT / "flesh-keep"]
-for more in ([], ["LOSS=12"], ["LOSS=12", "SKIN=5"], ["LOSS=12", "TISSUE=100"], ["LOSS=12", "TRAVEL=0.024,0.006"], ["VOLUME=18000"]):
+SOFT = ["LOSS=12", "SKIN=2", "TISSUE=60", "TRAVEL=0.012,0.006"]
+for more in (["LOSS=12", "SKIN=3", "TISSUE=100", "TRAVEL=0.012,0.006"], SOFT, ["LOSS=16", *SOFT[1:]], ["LOSS=16", "SKIN=3", "TISSUE=100", "TRAVEL=0.010,0.006"]):
     call(*bust, "--tune", *more)
 for support in (0.5, 1.0):
-    call(*bust, "--set", f"support={support}")
+    call(*bust, "--tune", *SOFT, "--set", f"support={support}")
 for who in ("woman", "heavy"):
     print("BODY", who, flush=True)
     call("-m", "orrunfx.flesh.check", ROOT / "tests/data/bodies/makehuman.npz", f"{who}_points", "faces", "--keep", OUT / "flesh-keep" / who,
-         "--set", "substeps=16", "--out", OUT / f"flesh-{who}.npz")
+         "--moves", "down,elbow,squat", "--set", "substeps=16", "volume=3e6")

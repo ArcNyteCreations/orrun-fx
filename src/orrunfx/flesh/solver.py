@@ -52,6 +52,7 @@ class TissueSolver:
         self.pushed, self._pushing = np.zeros_like(self.rest), False  # what cloth presses on the skin [N]
         self.nodes = self.model.x.copy()
         self.frame, self._started = 0, False
+        self.chest_v = np.zeros((0, 3))  # the breasts' hold's speed at the last checkpoint
 
     def _open(self):
         from ..solid.core import SolidCore
@@ -66,6 +67,15 @@ class TissueSolver:
         if self.model.bust:
             self.model.bust.start()
         return c
+
+    # -- checkpoints (core/checkpoint.py): what lies deeper than the walk goes --------------------------------------------
+    def before_checkpoint(self) -> None:
+        v = self.model.bust.v if self.model.bust else None
+        self.chest_v = np.zeros((0, 3)) if v is None else np.asarray(v, float).copy()
+
+    def after_restore(self) -> None:
+        if self.model.bust:
+            self.model.bust.v = self.chest_v.copy() if len(self.chest_v) else None
 
     def close(self) -> None:
         if getattr(self, "core", None) is not None:
