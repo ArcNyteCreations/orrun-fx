@@ -66,6 +66,7 @@ from ..scene.scene import (
     FluidBlock,
     Garment,
     LiquidBody,
+    Weather,
     MpmBody,
     MpmDomain,
     Hardware,
@@ -125,6 +126,7 @@ KINDS = {
     "mpm_domain": MpmDomain,
     "mpm_body": MpmBody,
     "liquid_body": LiquidBody,
+    "weather": Weather,
 }
 # Every kind of object a scene can hold, for naming the kind of one found by name. Field colliders and hair are
 # made by graph nodes only (field_collider command, Hair Object node), so create_object does not offer them;
@@ -152,7 +154,7 @@ def _kind_of(obj) -> str:
 
 
 GRAPH_SOLVER = {"rigid_box": "rigid", "fluid_block": "fluid", "gas_domain": "gas", "gas_source": "gas", "mpm_domain": "mpm",
-                "mpm_body": "mpm", "liquid_body": "liquid"}
+                "mpm_body": "mpm", "liquid_body": "liquid", "weather": "weather"}
 # kinds whose parameters hold nested objects (panels, seams, keyframes)
 SCENE_SOLVERS = ("cloth", "anim", "character", "metal", "liquid")  # solvers whose coupling rules live in the scene, not the graph
 CLOTH_KINDS = ("garment", "strap", "hardware", "animated_box", "mesh_collider", "snap", "character", "metal_sheet")  # scene objects outside the node graph (for now)
@@ -1034,7 +1036,7 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         def verify(cooked: G.Cooked):
             if name not in [o.name for o in (*cooked.rigid_boxes, *cooked.breakables, *cooked.fluids,
                                              *cooked.gas_domains, *cooked.gas_sources, *cooked.mpm_domains,
-                                             *cooked.mpm_bodies, *cooked.liquid_bodies)]:
+                                             *cooked.mpm_bodies, *cooked.liquid_bodies, *cooked.weathers)]:
                 raise G.GraphError(f"{name!r} would not reach the Output; check the solver's wiring")
 
         self._edit(f"create {name}", change, verify)
@@ -1225,7 +1227,8 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
                 setattr(obj, k, v)
             self._invalidate()
             return self.get_object(name)
-        keys = {"rigid_box": ("position",), "breakable": ("position",), "gas_source": ("center",)}.get(kind, ("lo", "hi"))
+        keys = {"rigid_box": ("position",), "breakable": ("position",), "gas_source": ("center",),
+                "weather": ("lo", "hi", "ground_center")}.get(kind, ("lo", "hi"))
         if not all(hasattr(obj, k) for k in keys):  # field colliders and hair objects follow their own inputs
             raise CommandError(f"{kind} objects cannot be moved this way yet")
         moved = {k: tuple(a + b for a, b in zip(getattr(obj, k), offset, strict=True)) for k in keys}
@@ -1722,6 +1725,108 @@ class Engine(LibraryCommands, CreatorCommands, BrickCommands, PaintCommands, Com
         self._edit(f"add {preset} {name}", change)
         return {"domain": self.get_object(name),
                 "sources": [self.get_object(s.name) for s in self.scene.gas_sources if s.name.startswith(name + ".")]}
+
+    @_guarded(mutates=False)
+    def list_weather_presets(self) -> list[dict]:
+        """Ready-made weather for create_weather: clouds, rain, snow, wet ground."""
+        from ..weather.presets import describe
+
+        return describe()
+
+    @_guarded(mutates=False)
+    def list_sky_covers(self) -> list[dict]:
+        """The ready-made moving clouds for set_sky_cover: name, label and what each is."""
+        from ..weather.cover import describe
+
+        return describe()
+
+    @_guarded(mutates=True)
+    def set_sky_cover(self, cover: str, name: str = "weather") -> dict:
+        """Cover the whole sky with ready-made moving clouds (see list_sky_covers; "none" takes them away). They cost no
+        simulation time, and simulated clouds stand among them. Goes onto the scene's weather, or makes one called name
+        that is only this sky. Amount, thickness, height and lightning are values of the weather node."""
+        from ..weather.cover import names
+        from ..weather.presets import build
+
+        _check(V.check_choice, cover, names(), "sky cover")
+        own = {"cover": cover, "cover_amount": 1.0, "cover_thickness": 1.0, "cover_height": 1.0}
+        have = self.scene.weathers[0].name if self.scene.weathers else None
+        if have is not None and have not in self.scene.graph["nodes"]:
+            raise CommandError(f"weather {have!r} has no node of its own to change")
+        if have is None:
+            _check(V.check_name, name)
+            if name in self.scene.object_names() or name in self.scene.graph["nodes"]:
+                raise CommandError(f"object {name!r} already exists")
+
+        def change(g: G.Graph):
+            if have is not None:
+                for k, v in own.items():
+                    g.set_param(have, k, v)
+                return
+            w = build("clouds", name)
+            g.add_node("weather", name, {**{k: getattr(w, k) for k in G.NODE_TYPES["weather"].params}, **own})
+            g.connect(name, "objects", self._ensure_solver(g, "weather"), "objects")
+
+        self._edit(f"sky cover {cover}", change)
+        return self.get_object(have or name)
+
+    @_guarded(mutates=True)
+    def create_weather(self, preset: str, name: str = "weather", surface: str = "", center: list[float] | None = None,
+                       size: float = 0.0) -> dict:
+        """Give the scene weather from a preset (see list_weather_presets): a Weather node wired into a Weather
+        Solver; change any of its values with set_param afterwards. surface names the graph node of the field model
+        (terrain, street, set) that gets wet or snowed on (empty: field colliders, else flat ground); center and size
+        [m] place that patch of ground (size 0: all of the surface, else the preset's). One per scene."""
+        from ..weather.presets import WEATHER_PRESETS, build
+        from ..weather.scene import fit_ground
+
+        _check(V.check_choice, preset, tuple(WEATHER_PRESETS), "weather preset")
+        _check(V.check_name, name)
+        if name in self.scene.object_names() or name in self.scene.graph["nodes"]:
+            raise CommandError(f"object {name!r} already exists")
+        if self.scene.weathers:
+            raise CommandError(f"the scene already has weather ({self.scene.weathers[0].name!r}): change its values, or "
+                               "delete it first")
+        spec = G.NODE_TYPES["weather"].params
+        _check(spec["surface"].check, "surface", surface)
+        w = build(preset, name)
+        params = {k: getattr(w, k) for k in spec}
+        params["surface"] = surface
+        if center is not None:
+            _check(spec["ground_center"].check, "center", center)
+            params["ground_center"] = [float(v) for v in center]
+        if size:
+            _check(spec["ground_size"].check, "size", size)
+            params["ground_size"] = float(size)
+            params["ground_cell"] = float(size) / 256
+        if surface:
+            _check(fit_ground, self.scene, params, center is None, not size)
+
+        def change(g: G.Graph):
+            g.add_node("weather", name, params)
+            g.connect(name, "objects", self._ensure_solver(g, "weather"), "objects")
+
+        self._edit(f"add {preset} weather", change)
+        return self.get_object(name)
+
+    @_guarded(mutates=False)
+    def export_clouds_vdb(self, path: str) -> dict:
+        """Write the simulated clouds at the current frame as one OpenVDB file: a fog grid "density" [1/m] to render
+        with density 1, white scattering, no absorption and anisotropy 0.6. Step first."""
+        sim = self._ensure_sim()
+        w = sim.solvers.get("weather")
+        if w is None or w.air is None:
+            raise CommandError("the scene has no simulated clouds")
+        p = _path(path)
+        if p.suffix.lower() != ".vdb":
+            raise CommandError("the file name must end in .vdb")
+        try:
+            out = w.write_vdb(p)
+        except ValueError as e:
+            raise CommandError(str(e)) from None
+        except OSError as e:
+            raise CommandError(f"could not write {p}: {e.strerror or e}") from None
+        return {"path": str(out), "frame": sim.frame, "grids": ["density"], "bytes": out.stat().st_size}
 
     @_guarded(mutates=False)
     def export_gas_vdb(self, path: str) -> dict:
@@ -3254,20 +3359,21 @@ _GENS_KEY = "\x00gens"  # the brick generations an autosave document carries to 
 
 def _sim_changed(a: Scene, b: Scene) -> bool:
     """Whether the simulation depends on anything that differs between scenes ``a`` and ``b`` (see _sim_part)."""
-    keys = _SIM_KEYS + (("graph",) if a.field_colliders or b.field_colliders else ())
+    reads = any(s.field_colliders or any(w.surface for w in s.weathers) for s in (a, b))
+    keys = _SIM_KEYS + (("graph",) if reads else ())
     return not all(_same(getattr(a, k), getattr(b, k)) for k in keys)
 
 
 _SIM_KEYS = ("settings", "tank", "rigid_boxes", "breakables", "metal_sheets", "fluids", "coupling", "garments", "straps",
              "hardware", "animated_boxes", "mesh_colliders", "snaps", "attachments", "joints", "gas_domains",
-             "gas_sources", "hair", "field_colliders", "mpm_domains", "mpm_bodies", "liquid_bodies", "sim_scene")  # fmt: skip
+             "gas_sources", "hair", "field_colliders", "mpm_domains", "mpm_bodies", "liquid_bodies", "sim_scene", "weathers")  # fmt: skip
 
 
 def _sim_part(d: dict) -> dict:
     """The part of a scene that the simulation depends on (not markers, layout or the graph's shape)."""
     keys = _SIM_KEYS
-    if d.get("field_colliders"):
-        keys += ("graph",)  # field colliders read their fields from the graph at every frame
+    if d.get("field_colliders") or any(w.get("surface") for w in d.get("weathers") or ()):
+        keys += ("graph",)  # these read their fields from the graph
     return {k: d.get(k) for k in keys}
 
 
@@ -3494,7 +3600,7 @@ COMMANDS = [
     *NET_COMMANDS, *ZONE_COMMANDS,
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
     *PATTERN_COMMANDS, *HAIR_COMMANDS, *NETWORK_EDIT_COMMANDS,
-    "list_pyro_presets", "create_pyro", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",
+    "list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "list_sky_covers", "set_sky_cover", "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",
     "add_joint", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware", "destruction_sound",
     *FIELD_COMMANDS, *EDIT_COMMANDS, *SCULPT_COMMANDS, *CURVE_COMMANDS, *WELD_COMMANDS, *RETOPO_COMMANDS, *RIG_COMMANDS, *ANIM_COMMANDS, *SKEL_COMMANDS, *TOOL_COMMANDS,
     *BRICK_COMMANDS, *PAINT_COMMANDS, *COMPOSE_COMMANDS,

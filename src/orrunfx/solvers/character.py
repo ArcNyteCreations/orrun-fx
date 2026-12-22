@@ -128,7 +128,7 @@ def pose_at(c: Character, t: float, lim=None) -> dict[str, np.ndarray]:
     in-between that leaves the body's anatomical limits back inside (:meth:`JointLimits.project`); joints
     the rig gives no degrees of freedom blend their Euler angles. ``"euler"`` (older scenes) blends each
     Euler angle on its own, and keyed times give the key exactly. ``lim``: the package's joint limits,
-    when the caller has them. Live in-betweens and layers (format 25) are included."""
+    when the caller has them. Live in-betweens and layers (format 26) are included."""
     if not (getattr(c, "live", None) or getattr(c, "layers", None)):
         return base_pose_at(c, t, lim)
     from ..character.motion import played_pose

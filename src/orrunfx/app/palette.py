@@ -71,6 +71,7 @@ SYNONYMS = {
     **dict.fromkeys(("garment", "garments", "clothes", "clothing", "shirt", "dress", "tunic", "sew", "sewing",
                      "tailor", "fabric", "textile", "outfit", "costume"), ("cloth", "pattern", "seam", "tunic", "dress")),
     **dict.fromkeys(("water", "liquid", "ocean", "splash", "wave"), ("fluid", "splash", "dam")),
+    **dict.fromkeys(("cloud", "clouds", "sky", "fog", "storm", "puddle", "puddles", "wet"), ("weather",)),
     **dict.fromkeys(("cube", "crate", "block"), ("box",)),
     **dict.fromkeys(("explode", "blast", "boom"), ("explosion", "breakable")),
     **dict.fromkeys(("flame", "burn", "candle"), ("fire", "candle", "torch")),

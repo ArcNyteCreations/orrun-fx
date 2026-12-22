@@ -641,7 +641,7 @@ class Character:
     # ``<joint>.rx|ry|rz``, ``root.x|y|z|yaw``, ``muscle:<name>`` (anim/character.py). ``keys`` and ``muscles`` are its
     # view in seconds; setting either side updates the other (handles and easing on channels survive key edits).
     channels: dict[str, Any] = field(default_factory=dict)
-    # format 25 (docs/plans/animation-tools.md), all in frames at ``fps`` and applied on top of ``channels``:
+    # format 26 (docs/plans/animation-tools.md), all in frames at ``fps`` and applied on top of ``channels``:
     # ``layers`` [{name, mode, weight, mute, channels}] as the store's, channel names without the character's;
     # ``contacts`` [{joint, start, end, state "hold" | "free"}] what the animator says is planted or not;
     # ``live`` [{start, end}] spans whose in-betweens are worked out from the keys (feet held, inside the limits)
@@ -913,6 +913,82 @@ class LiquidBody:
     ocean_extent: float = 50.0
 
 
+WEATHER_FALL = ("none", "rain", "snow", "clouds")
+
+
+@dataclass
+class Weather:
+    """The shot's weather (docs/WEATHER.md): clouds simulated in moist air, rain or snow falling round the camera, and
+    what both do to the ground. Distances are metres, times weather time (``time_scale`` seconds of it a second).
+
+    *Air* (``clouds``): the box ``lo``..``hi`` of sky in ``cell`` voxels, open at its sides, starting from the still
+    sky ``sky`` (fair, storm, rain, snow, clear), ``warmer`` degrees off its usual temperature with ``humidity`` times
+    its vapour. The ground gives it ``ground_heat`` and ``ground_moisture`` [W/m^2] in patches; ``lift`` [m/s] is a
+    front pushing the layer up; ``trigger_warm`` [K] a warm lump of air to start a storm. ``head_start`` minutes pass
+    before frame 0. ``land`` lets ``surface`` shape the wind.
+
+    *Fall*: ``rain`` or ``snow`` at ``fall_rate`` mm of water an hour, or whatever the simulated ``clouds`` drop.
+
+    *Ground* (``ground``): a patch ``ground_size`` metres wide round ``ground_center`` gets wet and snowed on, in
+    columns ``ground_cell`` wide. ``surface`` names the graph node of the field model (a terrain tile, a street) the
+    weather lies on, seen from above; empty: the scene's field colliders, else flat ground with shallow ``hollows``.
+
+    *The whole sky* (``cover``): ready-made moving clouds (weather.cover.COVERS) to the horizon, which open round the
+    simulated ones; amount, thickness and height are times the cover's own. ``lightning``: flashes a minute."""
+
+    name: str
+    clouds: bool = True
+    sky: str = "fair"
+    lo: Vec3 = (-3200.0, -3200.0, 0.0)
+    hi: Vec3 = (3200.0, 3200.0, 4800.0)
+    cell: float = 100.0
+    warmer: float = 0.0
+    humidity: float = 1.0
+    wind: float = 4.0
+    wind_direction: float = 0.0
+    wind_shear: float = 2.0
+    altitude: float = 0.0
+    ground_heat: float = 150.0
+    ground_moisture: float = 300.0
+    patch_size: float = 1500.0
+    patchiness: float = 0.8
+    lift: float = 0.0
+    trigger_warm: float = 0.0
+    trigger_radius: float = 2000.0
+    trigger_height: float = 1500.0
+    trigger_count: int = 1
+    head_start: float = 30.0
+    time_scale: float = 1.0
+    land: bool = False
+    fall: str = "none"
+    fall_rate: float = 5.0
+    ground: bool = True
+    surface: str = ""
+    ground_center: Vec3 = (0.0, 0.0, 0.0)
+    ground_size: float = 20.0
+    ground_cell: float = 0.1
+    hollows: float = 0.01
+    start_wet: float = 0.0
+    start_snow: float = 0.0
+    droplet_size: float = 10.0
+    detail: float = 0.6
+    darkness: float = 0.0
+    streaks: float = 1.5
+    cover: str = "none"
+    cover_amount: float = 1.0
+    cover_thickness: float = 1.0
+    cover_height: float = 1.0
+    cover_gap: float = 1.0
+    eye_adjusts: bool = True
+    lightning: float = 0.0
+    lightning_power: float = 1.0
+    max_tiles: int = 60_000
+    cfl: float = 1.0
+    max_steps: int = 40
+    seed: int = 0
+    solver: str = "weather"
+
+
 @dataclass
 class MetalSheet:
     """A thin metal plate that dents, folds and tears out of its welds (hull plating; docs/DESTRUCTION.md, D4).
@@ -988,6 +1064,7 @@ class Scene:
     mpm_domains: list[MpmDomain] = field(default_factory=list)
     mpm_bodies: list[MpmBody] = field(default_factory=list)
     liquid_bodies: list[LiquidBody] = field(default_factory=list)
+    weathers: list[Weather] = field(default_factory=list)
     characters: list[Character] = field(default_factory=list)
     hair: list[HairObject] = field(default_factory=list)
     attachments: list[Attachment] = field(default_factory=list)
@@ -1043,6 +1120,7 @@ class Scene:
             MpmDomain: self.mpm_domains,
             MpmBody: self.mpm_bodies,
             LiquidBody: self.liquid_bodies,
+            Weather: self.weathers,
             Character: self.characters,
             HairObject: self.hair,
         }
@@ -1116,6 +1194,7 @@ class Scene:
             mpm_domains=[MpmDomain(**fix(x)) for x in data.get("mpm_domains", [])],
             mpm_bodies=[MpmBody(**fix(x)) for x in data.get("mpm_bodies", [])],
             liquid_bodies=[LiquidBody(**fix(x)) for x in data.get("liquid_bodies", [])],
+            weathers=[Weather(**fix(x)) for x in data.get("weathers", [])],
             characters=[character_from_dict(x) for x in data.get("characters", [])],
             hair=[HairObject(**fix(x)) for x in data.get("hair", [])],
             attachments=[attachment_from_dict(x) for x in data.get("attachments", [])],

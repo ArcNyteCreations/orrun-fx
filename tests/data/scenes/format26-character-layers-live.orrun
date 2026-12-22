@@ -1,7 +1,7 @@
 {
   "format": {
     "name": "orrun-scene",
-    "version": 25,
+    "version": 26,
     "app": "0.1.0-rc.1"
   },
   "settings": {
@@ -526,5 +526,6 @@
   "matches": [],
   "compose": null,
   "graph": null,
-  "anim": null
+  "anim": null,
+  "weathers": []
 }
