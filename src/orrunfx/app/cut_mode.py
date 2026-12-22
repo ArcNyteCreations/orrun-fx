@@ -13,8 +13,8 @@ from PySide6.QtCore import QEvent, QObject, Qt
 from ..fields import live_cut as LC
 from ..fields.model import FieldError
 
-HINT = ("Move: depth (Shift fine, Ctrl whole mm)  X cut/slice/inset  J join  B corners  Q floor  C round/flat  T wall  "
-        "V copies  1 2 mirror  R turn  G move  Space or click: done  Esc: give up")  # fmt: skip
+HINT = ("Move: depth, up for a block  X cut/slice/inset  J join  B corners  Q floor  C round/flat  T wall  V copies  "
+        "1 2 mirror  R turn  G move  Z raise  O top  Space: done")
 SHIFT, CTRL, ALT = (Qt.KeyboardModifier.ShiftModifier, Qt.KeyboardModifier.ControlModifier,
                     Qt.KeyboardModifier.AltModifier)  # fmt: skip
 CLICK_PX = 4  # a hand that moved less than this has not set a depth yet
@@ -30,6 +30,7 @@ class CutMode(QObject):
         self.paused = False
         self.moved = False  # the mouse has set something since the shape was drawn
         self.custom: list | None = None  # the custom shape: an outline taken from a cutter (Y)
+        self.last: Any = None  # the last cut put in, to repeat (Ctrl+double-click)
         self.pos = (0.0, 0.0)  # the mouse, in the view's pixels
         self._anchor = (0.0, 0.0)
         self._mods = None
@@ -83,14 +84,56 @@ class CutMode(QObject):
         self.go_live(cut, fd.get("cursor", self.pos))
 
     def reopen(self) -> bool:
-        """L: the picked cutter, or the last one put in, live again."""
+        """L: the cutter whose cut is under the mouse, else the picked one, else the last one put in, live again. L once
+        more goes back to the one before it."""
         g = self.win.engine.scene.graph
         node = self.win.handle_target()
-        name = node if node in g["nodes"] and g["nodes"][node]["type"] == "field_outline" else ""
+        if self.cut is not None:
+            if self.cut.cutter is None or self.moved:
+                return True  # a new or a changed one: confirm or give it up first
+            every = LC.cutters(g)
+            name = every[(every.index(self.cut.cutter) + 1) % len(every)] if self.cut.cutter in every else ""
+            self.cancel()
+        else:
+            name = self._under_mouse(g) or (node if node in g["nodes"] and g["nodes"][node]["type"] == "field_outline" else "")
         try:
             self.go_live(self.win.engine._live_cut(name), self.pos)
         except FieldError as e:
             self.win.notice(str(e), 3000)
+        return True
+
+    def _under_mouse(self, g: dict) -> str:
+        """The drawn cutter that made the surface under the mouse ("" for none)."""
+        from PySide6.QtCore import QPointF
+
+        from ..fields import gestures as GS
+
+        live = self.view.overlay_field
+        if live is None or not self.view.rect().contains(int(self.pos[0]), int(self.pos[1])):
+            return ""
+        try:
+            _, shape = GS.hit(live.field, *self.view._ray(QPointF(*self.pos)))
+        except FieldError:
+            return ""
+        name = GS.node_of(g, shape)
+        return name if name in LC.cutters(g) else ""
+
+    def repeat(self, pos) -> bool:
+        """Ctrl+double-click: the last cut once more, live, with its middle where the mouse is."""
+        from PySide6.QtCore import QPointF
+
+        from ..fields import gestures as GS
+
+        live, last = self.view.overlay_field, self.last
+        if last is None or live is None:
+            self.win.notice("No cut to repeat yet: draw one first", 3000)
+            return True
+        try:
+            fr = GS.face_frame(live.field, self.win.engine.scene.graph, *self.view._ray(QPointF(*pos)))
+        except FieldError as e:
+            self.win.notice(str(e), 3000)
+            return True
+        self.go_live(last.again(live.node, fr["point"], fr), pos)
         return True
 
     def take_shape(self) -> bool:
@@ -154,7 +197,7 @@ class CutMode(QObject):
         if not self.moved and np.hypot(*go) < CLICK_PX:
             return
         along, across = 0.0, (0.0, 0.0)
-        if cut.drive == "depth":
+        if cut.drive in ("depth", "top", "raise"):
             # along the face's normal as it runs on screen; where it points at you, down is into the part
             at = cut._from["at"]
             unit = 2.0 * math.tan(0.5 * self.view.camera.fov) / max(1, self.view.height()) \
@@ -163,7 +206,7 @@ class CutMode(QObject):
             run = (self._pixels(at + step * cut.R[:, 2]) - self._pixels(at)) / 20.0
             size = float(np.hypot(*run))
             out = float(go @ run) / size / max(size, 0.5) if size > 0.25 else -float(go[1])
-            along = out * unit * (1.0 if cut.mode in ("join", "make") else -1.0)
+            along = out * unit * (1.0 if cut.drive != "depth" or cut._from["mode"] in ("join", "make") else -1.0)
         else:
             a, b = self._on_face(self._anchor), self._on_face(pos)
             if a is None or b is None:
@@ -193,8 +236,8 @@ class CutMode(QObject):
 
     def key(self, letter: str) -> None:
         """One of the live cutter's letters."""
-        if letter == "Y":
-            self.take_shape()
+        if letter in "LY":
+            self.reopen() if letter == "L" else self.take_shape()
             return
         try:
             if not self.cut.key(letter):
@@ -215,11 +258,11 @@ class CutMode(QObject):
 
     def confirm(self, through: bool = False) -> None:
         """One undo step with what the view shows."""
-        cut = self.cut
+        cut = self.last = self.cut
         self._end()
         st = self.win.field_tool_settings
         if cut.cutter is None:
-            st["mode"] = cut.mode
+            st["mode"] = cut.chosen
             if not through:
                 st["cut_depth"] = cut.depth  # the next cut starts as deep
             args = {"node": cut.node, "params": cut.params(), "mode": cut.mode, "depth": cut.depth,
@@ -227,10 +270,10 @@ class CutMode(QObject):
             self.win.send_args("field_cut_live", args)
         else:
             was = self.win.engine._live_cut(cut.cutter)
-            move = (cut.at - was.at) @ was.R[:, :2]
+            move = (cut.at - was.at) @ was.R
             style = {k: v for k, v in cut.p.items() if k in (*LC.STYLE, *LC.OUTLINE, "size")}
             self.win.send_args("field_cut_edit", {"cutter": cut.cutter, "depth": cut.depth, "mode": cut.mode,
-                                                  "style": style, "move": [float(v) for v in move]})  # fmt: skip
+                                                  "style": style, "move": [float(v) for v in move], "top": cut.lift})  # fmt: skip
         self.win.notice("Cut done: draw the next one, or L to change this one (Ctrl+Z undoes it)", 4000)
 
     def confirm_through(self) -> None:
@@ -357,6 +400,9 @@ class CutMode(QObject):
         return True
 
     # -- events ----------------------------------------------------------------------------------------------------
+    def _draw_tool(self) -> bool:
+        return self.view.tool == "field" and self.view.field_kind == "draw"
+
     def _drawing(self) -> bool:
         fd = self.view.field_drag
         return fd is not None and fd["kind"] == "draw"
@@ -375,6 +421,11 @@ class CutMode(QObject):
             return True
         if t == QEvent.Type.Wheel:
             return self._wheel(e)
+        if (t == QEvent.Type.MouseButtonDblClick and self.cut is None and self.last is not None
+                and e.button() == Qt.MouseButton.LeftButton and e.modifiers() & CTRL and self._draw_tool()):
+            self._swallow = True
+            p = e.position()
+            return self.repeat((p.x(), p.y()))
         if t in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick) and self.cut is not None:
             if e.button() == Qt.MouseButton.RightButton:
                 self._swallow = True

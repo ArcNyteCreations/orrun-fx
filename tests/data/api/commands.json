@@ -1,5 +1,5 @@
 {
- "api": "1.5",
+ "api": "1.6",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -1463,7 +1463,8 @@
    "depth": "optional",
    "mode": "optional",
    "move": "optional",
-   "style": "optional"
+   "style": "optional",
+   "top": "optional"
   },
   "field_cut_live": {
    "depth": "required",

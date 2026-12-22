@@ -55,3 +55,19 @@ checked once more by an independent reader, whose nine findings and the code rev
 - A flat-bevelled box or cylinder can't become a cage: cages keep only round edges, so it says so.
 - Left: the crisp view after a Lasso Trim and on a NURBS surface comes late (48 s and 29 s on 4 CPUs); real clicks on
   Obelisk.
+
+## Second step: pull cutters back up, raise a drawn box (asked 2026-12-22)
+
+Checked against BoxCutter's manual (hotkeys, modes, operations, FAQ at boxcutter-manual.readthedocs.io). Its E extrudes
+and, pressed again, takes the other face; O moves only the top; G moves; Shift+confirm keeps a cutter for later (ours
+always stay); Ctrl+double-click repeats the last cut. The manual does not say what an extrusion past the face does.
+
+| # | Gate | Pass |
+|---|---|---|
+| 12 | A box pulled up past the face is a block that high; pushed back in, a pocket that deep | <= 1e-6 m |
+| 13 | L takes the cutter under the mouse, L again the one before, and changes nothing by itself | exact |
+| 14 | O raises only the top: what stands above the face goes, the floor stays | floor <= 1e-6 m |
+| 15 | Z moves the whole cutter along the face's normal, and it reopens where it was | <= 1e-9 m |
+| 16 | Ctrl+double-click puts in the last cut again, in the middle of where the mouse is | same style and depth |
+
+As built: gates 12 to 16 hold (tests/core/test_live_cut.py, tests/app/test_cut_mode.py). Real clicks wait with the others.

@@ -4369,7 +4369,7 @@ class MainWindow(QMainWindow):
                     hint="Bevel and Bevel Edge: round (a fillet), chamfer (a 45° cut) or smooth (blends a seam); "
                          "C switches round and chamfer while either tool is on")
               for m in self.BEVEL_MODES],
-            Entry("Draw cut: change the last cutter", "Tool", self.reopen_cutter, "L",
+            Entry("Draw cut: pull a cutter back up", "Tool", self.reopen_cutter, "L",
                   hint="The picked cutter, or the last one put in, live again: move, keys, click to confirm"),
             *[Entry(label, "Action", lambda k=k: self.bevel_every_edge(k), hint=hp) for k, label, hp in (
                 ("chamfer", "Bevel every edge: flat", "A flat, sharp-rimmed bevel on every outside edge of the shown field"),
