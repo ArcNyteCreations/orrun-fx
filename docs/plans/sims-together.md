@@ -45,7 +45,8 @@ blended in; flow-map length limited by measured distortion.
 
 ## Format
 Pair coupling changes results, so it is a scene setting: new scenes on, older files migrate to off, with an old
-file added to `tests/data/scenes/`. Number: 22 (594 took 21; the weather PR and this one agreed that whoever merges second takes 23).
+file added to `tests/data/scenes/`. Number: 23 (rigging
+took 21 and matched points 22; the weather PR and this one agreed that whoever merges second takes the next one).
 
 ## Acceptance (automated; lavapipe unless marked)
 Water and MPM:
@@ -89,7 +90,18 @@ Liquid and gas:
   eight times the steps, exchange or not.
 - R3 needed the rigid solver to run a small scene's whole solve in one dispatch (`rb_sweep`), and all sims a fast way to
   read results back (`simkit/readback.py`).
+- R3's rigid half is missed: 1.37x, see Results.
 - The rig hook (Design 6) calls `dirty_range` and `dirty_channels`, which `scene_dirty_range` wraps.
+
+## Results on MoonHome (4080, 2026-12-22)
+| Gate | Result | Limit |
+| --- | --- | --- |
+| P1 water alone, sand alone, against main | 0.92x, 0.98x | 1.03x |
+| P1 sand and water exchange, share of a coupled frame | 13.6 % | 25 % |
+| R3 hair against Warp | 0.87x | 1.25x |
+| R3 rigid, 512 boxes, against Newton | 7.7 against 5.6 ms a frame, 1.37x: **missed** | 1.25x |
+| L5 tank in open sea | passes (docs/LIQUID.md) | 8 cm |
+| L4 Kleefsman, P1 while the water piles up | 1.26x the measured: **missed** | 1.25x |
 
 ## Out of scope
 Cloth as field models, weather, heat on models, neural warm start, wedging, film renders for look.
