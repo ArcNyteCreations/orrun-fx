@@ -81,11 +81,11 @@ def test_quiet_frame_at_rest(stage):
 
 
 def test_rail_has_ten_verbs_in_fixed_order_and_tells_the_truth(stage):
-    # bible v3 (Stage with benches): twelve verbs in five groups; Terrain and Layout join WORLD
+    # bible v3 (Stage with benches): twelve verbs in five groups; Terrain and Layout join WORLD; Flesh came later
     names = list(stage.stage.verb_buttons)
-    assert names == ["Model", "Sculpt", "Paint", "Dress", "Groom", "Rig", "Animate", "Simulate", "Terrain", "Layout",
-                     "Light", "Render"]
-    assert [v.group for v in VERBS] == ["BUILD"] * 3 + ["CHARACTER"] * 3 + ["MOTION"] * 2 + ["WORLD"] * 2 + ["SHOT"] * 2
+    assert names == ["Model", "Sculpt", "Paint", "Dress", "Groom", "Rig", "Flesh", "Animate", "Simulate",
+                     "Terrain", "Layout", "Light", "Render"]
+    assert [v.group for v in VERBS] == ["BUILD"] * 3 + ["CHARACTER"] * 4 + ["MOTION"] * 2 + ["WORLD"] * 2 + ["SHOT"] * 2
     assert [v.name for v in VERBS] == names
     for v in VERBS:
         b = stage.stage.verb_buttons[v.name]
@@ -188,7 +188,7 @@ def test_drawers_are_glass_slots_on_fixed_sides_one_per_side(stage, app):
     assert not d["Graph"].isVisible()
     # Map: the scene map (its button is on the bottom arm); Spreadsheet, Curves, Agent: tabs of a pinned frame (benches)
     assert set(DRAWERS) == {"Find", "Pattern", "Lens", "Timeline", "Graph", "Map", "Spreadsheet", "Curves", "Agent", "Render",
-                            "Build", "Lighting"}
+                            "Build", "Lighting", "Flesh"}
 
 
 def test_frame_parts_never_move_when_the_selection_changes(stage, app):

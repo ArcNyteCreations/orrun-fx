@@ -10,7 +10,10 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any
 
+from ..core import progress
+
 FLESH_COMMANDS = ("flesh_info", "flesh_setup", "flesh_set", "flesh_test", "flesh_remove")
+SETUP_STEPS = 10  # the words flesh/fit.py and flesh/tissue.py say on the way
 FLESH_READS = ("flesh_info", "flesh_test")
 QUALITY = {"draft": 0.012, "final": 0.008}  # [m] size of a piece of tissue
 # name -> (label, setting, low, high, what the ends mean); a slider goes 0..1 in even steps of ratio
@@ -46,6 +49,17 @@ def _err(msg: str):
     from ..core.commands import CommandError
 
     return CommandError(msg)
+
+
+def _steps():
+    """A set-up step's words, passed on as this command's progress."""
+    n = [0]
+
+    def say(text: str) -> None:
+        n[0] += 1
+        progress.report(min(n[0], SETUP_STEPS), SETUP_STEPS, text)
+
+    return say
 
 
 class FleshCommands:
@@ -135,7 +149,7 @@ class FleshCommands:
             raise _err(f"{name} can't have simulated muscle and skin: {why}")
         flesh = {**(c.flesh if c.tier == "tissue" else {}), "cell": QUALITY[quality]}
         try:
-            setup.prepare(ch, c.package, TissueSettings.of(flesh))
+            setup.prepare(ch, c.package, TissueSettings.of(flesh), _steps())
         except ValueError as e:  # not a body the rig can measure, or a bad setting
             raise _err(f"could not set up the flesh of {name}: {e}") from None
         self._flesh_put(name, "tissue", flesh)
@@ -183,11 +197,15 @@ class FleshCommands:
             raise _err("frames is 4..240")
         ch, s = load_character(c), TissueSettings.of(c.flesh)
         got = self._flesh_results(ch, c, s)
-        solver = TissueSolver(setup.prepare(ch, c.package, s), ch, float(self.scene.settings.fps))
+        solver = TissueSolver(setup.prepare(ch, c.package, s, _steps()), ch, float(self.scene.settings.fps))
+        moves = moves or list(check.MOVES)
         try:
             with awake():
-                for m in moves or list(check.MOVES):
-                    r = check.run(solver, m, int(frames))
+                for i, m in enumerate(moves):
+                    def say(k, n, i=i, m=m):
+                        progress.report(i * n + k, len(moves) * n, f"{check.MOVES[m][0]}: {k} of {n}")
+
+                    r = check.run(solver, m, int(frames), say)
                     r["findings"] = [{"what": FIXES[k][0], "fix": FIXES[k][2], "settings": FIXES[k][1]} for k in r["misses"]]
                     got[m] = r
         finally:

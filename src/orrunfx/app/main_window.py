@@ -1260,7 +1260,7 @@ class MainWindow(QMainWindow):
         from .flesh_panel import FleshPanel
 
         self.flesh_panel = FleshPanel(self)
-        self.flesh_dock = self._dock("Flesh", "meta_data", self.flesh_panel, Qt.RightDockWidgetArea)
+        self.flesh_dock = self._dock("Flesh", "mod_simpledeform", self.flesh_panel, Qt.RightDockWidgetArea)
         self.tabifyDockWidget(self.outliner_dock, self.flesh_dock)
         self.flesh_dock.hide()
         self.outliner_dock.raise_()
@@ -7442,7 +7442,8 @@ class MainWindow(QMainWindow):
         return {"Find": self.outliner_dock, "Lens": self.params_dock, "Graph": self.node_dock,
                 "Pattern": self.pattern_dock, "Map": self.map_dock, "Spreadsheet": self.spreadsheet_dock,
                 "Curves": self.curves_dock, "Agent": self.agent_dock, "Render": self.render_dock,
-                "Build": self.build_dock, "Lighting": getattr(self, "lighting_dock", None)}.get(name)
+                "Build": self.build_dock, "Lighting": getattr(self, "lighting_dock", None),
+                "Flesh": getattr(self, "flesh_dock", None)}.get(name)
 
     def _enter_stage(self) -> None:
         if self.maximized is not None:

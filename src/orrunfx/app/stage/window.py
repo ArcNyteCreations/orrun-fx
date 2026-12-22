@@ -124,7 +124,7 @@ PAD = 6  # px from the L's outline to its controls: the rim (3 px) and a little 
 VERB_ICONS = {"Model": "mesh_cube", "Sculpt": "sculptmode_hlt", "Dress": "mod_cloth", "Groom": "outliner_data_curve",
               "Rig": "armature_data", "Animate": "keyframe_hlt", "Simulate": "physics", "Paint": "tpaint_hlt",
               "Light": "radiobut_on", "Render": "render_animation", "Terrain": "mesh_grid", "Layout": "outliner",
-              "Flesh": "meta_data"}
+              "Flesh": "mod_simpledeform"}
 
 
 def _strip(lay: QHBoxLayout, buttons: list) -> None:

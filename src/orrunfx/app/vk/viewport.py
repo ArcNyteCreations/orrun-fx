@@ -546,7 +546,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
     def _draw_characters(self, what, surfels=True, meshes=True):
         chars = self.characters()
-        if self.flesh_layers and self._film is None:  # the Flesh verb: under the skin
+        if self.flesh_layers:  # the Flesh verb: under the skin
             if meshes:
                 self._draw_flesh()
             chars = {n: c for n, c in chars.items() if self.flesh_layers.get(n, {}).get("skin", True)}
