@@ -178,22 +178,14 @@ def test_the_tree_finds_the_same_pairs():
         assert np.array_equal(a.read("x"), b.read("x")) and np.array_equal(a.read("v"), b.read("v"))
 
 
-def test_a_step_after_the_pair_list_grew_is_the_step_it_would_have_been():
-    """More room for contacts keeps the last step's: its offsets once came back as floats, and the next step read past
-    the end of the list (a lost device on a real GPU)."""
-    def pile(room):
-        bodies = [part((0.2 * i, 0.2 * j, 0.1 + 0.2 * k)) for i in range(3) for j in range(3) for k in range(2)]
-        return RigidCore(bodies, [Plane()], pairs=room)
-
-    large = pile(4096)
-    large.step(H, 4)
-    need = int(large.read("counters", np.int32)[2])
-    small = pile(need + 4)  # just enough, and near enough to full to grow
-    small.step(H, 4)
-    before = small.read("pair_at", np.uint32)
-    assert small.grow()
-    assert not large.grow()
-    assert np.array_equal(small.read("pair_at", np.uint32), before)
-    for c in (small, large):
-        c.step(H, 4)
-    assert all(np.array_equal(a, b) for a, b in zip(state(small), state(large), strict=True))
+def test_more_room_for_pairs_changes_nothing():
+    """The pair list grows between two frames: the steps after it find the last step's forces, as with room to spare."""
+    parts = [part((0.21 * (i % 4), 0.21 * (i // 4 % 2), 0.0995 + 0.199 * (i // 8))) for i in range(24)]
+    roomy = run(RigidCore(list(parts), [Plane()], pairs=1000), 4 * H)
+    need = int(roomy.read("counters", np.int32)[2])
+    tight = run(RigidCore(list(parts), [Plane()], pairs=need + 2), 4 * H)
+    assert not roomy.grow() and tight.grow()
+    at = roomy.read("pair_at", np.uint32)
+    assert (tight.read("pair_at", np.uint32) == at).all() and at.max() >= need
+    for a, b in zip(state(run(roomy, 6 * H)), state(run(tight, 6 * H)), strict=True):
+        assert np.array_equal(a, b)

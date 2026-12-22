@@ -51,12 +51,12 @@ def test_sand_and_water_meet_only_in_new_scenes(vulkan):
 
 
 def test_a_shot_from_before_keeps_its_solvers(vulkan):
-    """Format 21 (water, a crate and air, saved by the version before this one): the crate stays on Newton, the water
+    """Format 23 (water, a crate and air, saved by the version before this one): the crate stays on Newton, the water
     is plain, and air and water pass through each other."""
     from orrunfx.core.commands import Engine
 
     e = Engine()
-    e.load_scene(str(SCENES / "format22-water-crate-air.orrun"))
+    e.load_scene(str(SCENES / "format23-water-crate-air.orrun"))
     st, water = e.scene.settings, e.scene.liquid_bodies[0]
     assert (st.sims_together, st.rigid_engine) == (False, "newton")
     assert st.hair_engine == "warp"

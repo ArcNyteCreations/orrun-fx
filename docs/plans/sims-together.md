@@ -45,8 +45,8 @@ blended in; flow-map length limited by measured distortion.
 
 ## Format
 Pair coupling changes results, so it is a scene setting: new scenes on, older files migrate to off, with an old
-file added to `tests/data/scenes/`. Number: 23 (rigging
-took 21 and matched points 22; the weather PR and this one agreed that whoever merges second takes the next one).
+file added to `tests/data/scenes/`. Number: 24 (rigging
+took 21, matched points 22 and the library 23; the weather PR and this one agreed that whoever merges second takes the next one).
 
 ## Acceptance (automated; lavapipe unless marked)
 Water and MPM:

@@ -26,9 +26,15 @@ is drawn over it) and you draw quads on the surface:
 | X / Delete | delete the face under the cursor |
 | R | relax the cage on the surface |
 | M | mirror across X (on / off) |
+| O / Shift+O | radial copies: off, 3, 4, 5, 6, 8, 12, 16 / the axis they turn round |
 | U | the UV layout box |
 | Backspace / Esc | drop the last corner / all pending corners |
 | Tab | back to Object mode |
+
+**Radial** draws one wedge and repeats it round an axis through the origin (after the mirror). Where a wedge's open
+border comes within 1 % of the object of the next copy's border, the two are brought together, so the whole cage is
+closed there; draw the wedge's two borders one step of the turn apart. `retopo_edit(op="radial", count=, axis=)` takes any
+count up to 64.
 
 The Retopo box adds Merge (corners closer than 1 % of the object), Clear and Export OBJ. The cage stays on the
 surface when the field changes upstream (the node projects it when it cooks).
@@ -36,4 +42,4 @@ surface when the field changes upstream (the node projects it when it cooks).
 ## For agents
 
 Group `retopo` (docs/AGENTS.md): `retopo_new`, `retopo_edit` (ops quad, extend, move, delete, relax, merge, mirror,
-clear), `retopo_export` (.obj keeps quads, .gltf triangles), `uv_seam_add`, `uv_seams_clear`, `uv_report`.
+radial, clear), `retopo_export` (.obj keeps quads, .gltf triangles), `uv_seam_add`, `uv_seams_clear`, `uv_report`.

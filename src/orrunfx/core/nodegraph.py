@@ -57,7 +57,9 @@ ADDED_PARAMS = {"rigid_box": ("sound_material",), "fluid_block": ("velocity", *_
                                 "ocean_fetch", "ocean_direction", "ocean_depth", "ocean_extent"),
                 "gas_domain": ("pad", "max_tiles"), "mpm_domain": ("kill_below", "max_blocks"),
                 "scan_skin_import": ("parts", "normal_map", "recipe"), "field_boolean": ("steps",),
-                "field_quad_remesh": ("seams",), "field_paint": ("detail",)}  # added with a default that keeps old
+                "field_quad_remesh": ("seams",), "field_spline": ("order", "knots", "knot_vector"),
+                "field_retopo": ("radial", "radial_axis"),
+                "field_paint": ("detail",)}  # added with a default that keeps old
 # files behaving as before (docs/SCENE_FORMAT.md); a change of behaviour needs a new node version instead
 SOLVER_KINDS = ("rigid", "fluid", "gas", "hair", "mpm")
 
@@ -1125,6 +1127,11 @@ class Graph:
             elif self.data.get("display") == node_id:
                 self.data.pop("display")
             return
+        if flag == "bypass" and t.category == "paint":  # one truth: the layer's or mask's own Shown switch
+            if "enabled" not in t.params:
+                raise GraphError(f"a {t.label} cannot be bypassed; disconnect it instead")
+            self.set_param(node_id, "enabled", not on)
+            return
         if flag == "bypass" and on and t.category in ("solver", "output", "zone"):
             raise GraphError(f"a {t.label} cannot be bypassed; disconnect it instead")
         if flag == "template" and on and not any(s.type in SHOWN_TYPES for s in t.outputs):
@@ -1140,7 +1147,10 @@ class Graph:
     def flag(self, node_id: str, flag: str) -> bool:
         if flag == "display":
             return self.data.get("display") == node_id
-        return bool(self._node(node_id).get("flags", {}).get(flag))
+        n = self._node(node_id)
+        if flag == "bypass" and self.type_of(node_id).category == "paint":
+            return n["params"].get("enabled") is False
+        return bool(n.get("flags", {}).get(flag))
 
     def display_node(self) -> str | None:
         d = self.data.get("display")
@@ -1276,6 +1286,9 @@ class Graph:
             for i, v in comps:
                 chan = A.channel_name(param, i)
                 old = now[i] if spec.vector else now
+                if isinstance(v, str):  # a choice or a text: nothing to key
+                    plain = v
+                    continue
                 if math.isclose(float(v), float(old), rel_tol=0, abs_tol=1e-12):
                     continue
                 if chan in n.get("expr", {}):
@@ -1424,6 +1437,9 @@ class Graph:
     def validate(self) -> None:
         """Check a graph that came from a file: unknown types, bad sockets, loops, parameter limits."""
         self.register_assets()
+        notes = self.data.get("library")
+        if notes is not None and not (isinstance(notes, dict) and all(isinstance(v, dict) for v in notes.values())):
+            raise GraphError("graph library is {name: {id, name, version}}")
         for k in list(self.nodes):
             n = self._mut(k)  # missing parameters and keys are filled in place
             if n.get("type") not in NODE_TYPES:
@@ -1703,7 +1719,7 @@ class Graph:
         t = type_for(n)
         d = {"id": k, "type": t.name, "version": t.version, "latest_version": NODE_TYPES[t.name].version, "kind": "collider" if t.name == "tank" else
              {"source": "object"}.get(t.category, t.category),
-             "title": k if t.category in ("source", "modify", "geometry", "attribute", "hair", "field", "asset", "terrain") else t.label, "class": t.cls,
+             "title": k if t.category in ("source", "modify", "geometry", "attribute", "hair", "field", "paint", "asset", "terrain") else t.label, "class": t.cls,
              "inputs": [s.name for s in t.inputs], "outputs": [s.name for s in t.outputs],
              "socket_types": {s.name: s.type for s in (*t.inputs, *t.outputs)},
              "multi": [s.name for s in t.inputs if s.multi],
@@ -1712,7 +1728,7 @@ class Graph:
         for extra in ("anim", "expr"):
             if n.get(extra):
                 d[extra] = copy.deepcopy(n[extra])
-        d["flags"] = {"display": self.data.get("display") == k, **{f: bool(n.get("flags", {}).get(f))
+        d["flags"] = {"display": self.data.get("display") == k, **{f: self.flag(k, f)
                                                                  for f in ("bypass", "template")}}
         if n.get("net"):
             d["net"] = n["net"]  # the subnet it lives in (core/nets.py)
@@ -2056,11 +2072,13 @@ from . import particle_nodes  # noqa: E402,F401  (forces and particle operators:
 from . import brick_nodes  # noqa: E402,F401  (registers Field Views and Field Quad Remesh: from brick stores)
 from . import sculpt_nodes  # noqa: E402,F401  (registers Character Body and Sculpt Layer)
 from . import deform_nodes  # noqa: E402,F401  (registers the deform nodes)
+from . import nurbs_nodes  # noqa: E402,F401  (registers Field NURBS Surface)
 from . import curve_nodes  # noqa: E402,F401  (registers Field Spline and Field Curve Deform)
 from . import weld_nodes  # noqa: E402,F401  (registers Field Weld Bead and Field Spot Weld)
 from . import retopo_nodes  # noqa: E402,F401  (registers Field Retopo)
 from . import import_nodes  # noqa: E402,F401  (registers Field Import: textured props as fields)
 from . import paint_nodes  # noqa: E402,F401  (registers Field Paint: layer stacks on surface tiles)
+from . import paint_layer_nodes  # noqa: E402,F401  (registers paint layers, masks and textures as nodes)
 from . import scan_skin_nodes  # noqa: E402,F401  (registers Scan Skin Import + Skin Adjust: scanned skin as editable maps)
 from . import terrain_nodes  # noqa: E402,F401  (registers the terrain generator nodes: docs/TERRAIN.md)
 from ..rig import nodes as _rig_nodes  # noqa: E402,F401  (registers the Rig and Pose node types)

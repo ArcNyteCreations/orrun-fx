@@ -72,7 +72,7 @@ def pack(store) -> dict:
     index = np.full((z, iy, ix), -1, np.int32)  # z, y, x (texture order)
     a = _slot_grid(total)
     atlas = np.zeros((a[2] * 9, a[1] * 9, a[0] * 9), np.uint8)
-    slot = 0
+    slot, steep = 0, 1.0
     for li, lv in enumerate(L):
         c = lv.coord.astype(np.int64) - los[li]
         s = np.arange(slot, slot + len(lv))
@@ -83,6 +83,7 @@ def pack(store) -> dict:
         atlas[(sz * 9)[:, None, None, None] + k[None, :, None, None],
               (sy * 9)[:, None, None, None] + k[None, None, :, None],
               (sx * 9)[:, None, None, None] + k[None, None, None, :]] = apron
+        steep = max(steep, steepest(apron, store.band))
         slot += len(lv)
     # sharp edges (level 0): per slot (first record, count); records as 4 RGBA texels (3 planes + header)
     L0 = L[0]
@@ -117,8 +118,26 @@ def pack(store) -> dict:
     return {"index": index, "atlas": atlas, "slots": a, "rest": rest, "lo": [tuple(int(v) for v in x) for x in los],
             "dims": [tuple(int(v) for v in x) for x in dims], "zoff": zoff, "levels": len(L),
             "origin": tuple(float(v) for v in store.origin), "cell": float(store.cell), "band": float(store.band),
-            "lip": float(max(store.lipschitz, 1.0)), "ranges": _rows(ranges.astype(np.float32), 2),
+            "lip": float(max(min(store.lipschitz, steep), 1.0)), "ranges": _rows(ranges.astype(np.float32), 2),
             "records": _rows(recs.reshape(-1, 4), 4), "edges": int(len(ec))}
+
+
+def steepest(apron: np.ndarray, band: float) -> float:
+    """The largest slope inside any cell of these bricks ((n, 9, 9, 9) 8-bit corners): what a march through them
+    must divide its steps by. A field's own bound can be many times higher (it adds up the worst of every node)."""
+    top = 0.0
+    for s in range(0, len(apron), 2048):
+        v = apron[s:s + 2048].astype(np.int16)
+        g = np.zeros((len(v), 8, 8, 8), np.int32)
+        for ax in (1, 2, 3):
+            d = np.abs(np.diff(v, axis=ax)).astype(np.int32)
+            for other in (1, 2, 3):  # each cell's steepest of its four edges along this axis
+                if other != ax:
+                    n = d.shape[other] - 1
+                    d = np.maximum(np.take(d, range(n), other), np.take(d, range(1, n + 1), other))
+            g += d * d
+        top = max(top, float(g.max(initial=0)))
+    return float(np.sqrt(top)) * 2.0 * band / 255.0
 
 
 def _rows(a: np.ndarray, width: int) -> np.ndarray:
@@ -211,11 +230,14 @@ def live_field(node: str, field, fine: bool = True) -> LiveField | None:
     bakes coarser until it fits. None for no field, or one with no surface (nothing to draw)."""
     if field is None:
         return None
+    from ..core.field_nodes import unpainted
+
+    shape = unpainted(field)  # paint never moves the surface: a brush stroke packs nothing
     cells = VIEW_CELLS if fine else QUICK_CELLS
     while True:
         store = bake(field, cells, fine)
         try:
-            packed = field.cached(("bricks_gl", int(cells), bool(fine)), lambda s=store: pack(s))
+            packed = shape.cached(("bricks_gl", int(cells), bool(fine)), lambda s=store: pack(s))
         except NoSurface:
             return None
         except TooBig:
@@ -225,17 +247,19 @@ def live_field(node: str, field, fine: bool = True) -> LiveField | None:
             continue
         live = LiveField(node, field, store, packed, fine)
         if fine:
-            field.cached(("live_fine",), lambda: live)
+            shape.cached(("live_fine",), lambda: live)
         return live
 
 
 def shown_live(field, node: str) -> LiveField | None:
     """The full bake of ``field`` if one was made already (a refresh keeps it instead of the quick one), for
     ``node``: two nodes can yield the same field object, and the bake names the node a modeling drag edits."""
-    live = getattr(field, "_cache", {}).get(("live_fine",))
-    if live is None or live.node == node:
+    from ..core.field_nodes import unpainted
+
+    live = getattr(unpainted(field), "_cache", {}).get(("live_fine",)) if field is not None else None
+    if live is None or (live.node == node and live.field is field):
         return live
-    return LiveField(node, live.field, live.store, live.packed, live.fine)
+    return LiveField(node, field, live.store, live.packed, live.fine)
 
 
 def ray_hit(live: LiveField, o, d) -> float | None:

@@ -312,6 +312,14 @@ class HostTiles:
         self._upload(True)
         return {"added": int(len(added)), "removed": int(len(removed)), "active": self.n_active}
 
+    def find_blocks(self) -> None:
+        """The block map again from the tiles: a checkpoint brings back the arrays, not a map keyed by places."""
+        self._top = {}
+        for k in np.flatnonzero((self._leaf >= 0).any(1)):
+            slot = int(self._leaf[k].max())
+            x, y, z = (self._coord[slot] // BLOCK).tolist()
+            self._top[x, y, z] = int(k)
+
     def _leaf_get(self, c: np.ndarray) -> np.ndarray:
         if not len(c):
             return np.zeros(0, np.int32)

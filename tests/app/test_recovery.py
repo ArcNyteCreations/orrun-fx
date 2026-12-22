@@ -3,6 +3,7 @@
 
 import json
 import os
+import shutil
 
 import pytest
 from PySide6.QtWidgets import QApplication
@@ -135,3 +136,234 @@ def test_discard_and_nothing_to_offer(app, tmp_path):
     assert w.offer_recovery(tmp_path, ask=lambda t: "discard") == "discard"
     assert not R.leftovers(tmp_path)
     w.close()
+
+
+def test_a_clean_exit_deletes_this_sessions_frames_and_nothing_else(app, tmp_path):
+    from orrunfx.app.main_window import MainWindow
+
+    # another session's crash, with its bake
+    _crashed_session(tmp_path)
+    other = R.leftovers(tmp_path)[0].path.with_suffix(".orc")
+    other.write_bytes(b"frames")
+    w = MainWindow(settings=None)
+    path = w.start_autosave(tmp_path)
+    w.engine.create_object(kind="rigid_box", name="box1", position=[0.0, 0.0, 0.5], half_extents=[0.1, 0.1, 0.1])
+    assert w.engine.bake(end=2)["status"] == "done"
+    orc, scene, gas = R.cache_files(path)
+    gas.mkdir()
+    (gas / "gas_0001.vdb").write_bytes(b"smoke")
+    assert orc.exists() and scene.exists()
+    w.close()
+    assert not path.exists() and not orc.exists() and not gas.exists()
+    assert scene.exists()  # small, and the only copy of a scene that was never saved
+    assert other.exists() and len(R.leftovers(tmp_path)) == 1  # a crashed session can still carry on from its bake
+
+
+def test_a_clean_exit_keeps_a_cache_the_user_named(app, tmp_path):
+    from orrunfx.app.main_window import MainWindow
+
+    w = MainWindow(settings=None)
+    w.start_autosave(tmp_path / "autosave")
+    w.engine.create_object(kind="rigid_box", name="box1", position=[0.0, 0.0, 0.5], half_extents=[0.1, 0.1, 0.1])
+    mine = tmp_path / "shot.orc"
+    assert w.engine.bake(end=2, path=str(mine))["status"] == "done"
+    w.close()
+    assert mine.exists()
+
+
+def test_frames_go_too_after_the_autosave_folder_changed_or_autosave_is_off(tmp_path):
+    from orrunfx.core.commands import Engine
+
+    e = Engine()
+    e.create_object(kind="rigid_box", name="box1", position=[0.0, 0.0, 0.5], half_extents=[0.1, 0.1, 0.1])
+    from pathlib import Path
+
+    off = Path(e.bake(end=2)["path"])  # autosave off: a temp file of this process
+    assert off.exists()
+    R.drop_frames(e, None)
+    assert not off.exists() and e.recorder is None
+    e.enable_autosave(R.session_file(tmp_path / "old"))
+    moved = Path(e.bake(end=2)["path"])
+    e.disable_autosave()
+    e.enable_autosave(R.session_file(tmp_path / "new"))
+    R.drop_frames(e, e.autosave_path)
+    assert not moved.exists()
+
+
+def _box_window(folder, app):
+    from orrunfx.app.main_window import MainWindow
+
+    w = MainWindow(settings=None)
+    w.start_autosave(folder)
+    return w
+
+
+def _settle(w, app):
+    from orrunfx_testing import wait_until
+
+    wait_until(lambda: not w.pending, 120, pump=app.processEvents, what="the window never settled")
+
+
+def _baked_and_saved(folder, scene, app, process=False):
+    w = _box_window(folder, app)
+    w.worker.sim_process = process
+    w.engine.create_object(kind="rigid_box", name="box1", position=[0.0, 0.0, 0.5], half_extents=[0.1, 0.1, 0.1])
+    assert w.engine.bake(end=4)["frames"] == 5
+    w._save_to(str(scene))
+    _settle(w, app)
+    return w
+
+
+@pytest.mark.parametrize("process", [False, True])
+def test_a_saved_scenes_bake_is_there_when_it_is_opened_again(app, tmp_path, process):
+    auto, scene = tmp_path / "autosave", tmp_path / "shot.orrun"
+    _baked_and_saved(auto, scene, app, process).close()
+    assert R.kept_file(scene, auto).with_suffix(".orc").exists()
+    w = _box_window(auto, app)
+    w.worker.sim_process = process
+    w.open_path(str(scene))
+    _settle(w, app)
+    assert w._baked_frames == 5
+    assert w.engine.export_cache(str(tmp_path / "out.usda")) and (tmp_path / "out.usda").exists()
+    w.send("step", frames=1)  # playing must not empty the bake
+    _settle(w, app)
+    w.new_scene()  # leaving the scene puts it away again
+    _settle(w, app)
+    assert R.kept_file(scene, auto).with_suffix(".orc").exists()
+    w.open_path(str(scene))
+    _settle(w, app)
+    assert w._baked_frames >= 5
+    w.close()
+    assert R.kept_file(scene, auto).with_suffix(".orc").exists()
+
+
+def test_a_bake_the_saved_file_no_longer_matches_is_deleted_on_close(app, tmp_path):
+    auto, scene = tmp_path / "autosave", tmp_path / "shot.orrun"
+    w = _baked_and_saved(auto, scene, app)
+    w.engine.set_param(name="box1", param="position", value=[0.0, 0.0, 1.0])
+    w._save_to(str(scene))
+    _settle(w, app)
+    w.close()
+    assert not list(auto.glob("*.orc"))
+
+
+def test_unsaved_edits_do_not_cost_the_saved_scene_its_bake(app, tmp_path):
+    auto, scene = tmp_path / "autosave", tmp_path / "shot.orrun"
+    w = _baked_and_saved(auto, scene, app)
+    w.engine.set_param(name="box1", param="position", value=[0.0, 0.0, 1.0])
+    w.close()  # not saved: the file still matches the bake
+    assert R.kept_file(scene, auto).with_suffix(".orc").exists()
+
+
+def test_a_scene_that_cannot_be_opened_leaves_the_open_one_its_bake(app, tmp_path):
+    auto, scene, bad = tmp_path / "autosave", tmp_path / "shot.orrun", tmp_path / "bad.orrun"
+    bad.write_text("not json")
+    w = _baked_and_saved(auto, scene, app)
+    with pytest.raises(Exception, match="not a valid scene"):
+        w.worker._run("load_scene", {"path": str(bad)})
+    assert len(w.engine.recorder.frames) == 5
+    w.close()
+
+
+def test_kept_bakes_go_with_their_scene_file(app, tmp_path):
+    auto, scene = tmp_path / "autosave", tmp_path / "shot.orrun"
+    _baked_and_saved(auto, scene, app).close()
+    R.prune_kept(auto)
+    assert list(auto.glob("kept-*.orc"))
+    scene.unlink()
+    R.prune_kept(auto)
+    assert not list(auto.glob("kept-*"))
+
+
+def test_closing_with_changes_asks_to_save(app, tmp_path, monkeypatch):
+    from orrunfx_testing import wait_until
+
+    scene = tmp_path / "shot.orrun"
+    w = _box_window(tmp_path / "autosave", app)
+    w.ask_to_save = True
+    asked = []
+    answer = ["cancel"]
+    monkeypatch.setattr(w, "_ask_save", lambda: asked.append(1) or answer[0])
+    w.show()
+    w.send("create_object", kind="rigid_box", name="box1", position=[0.0, 0.0, 0.5], half_extents=[0.1, 0.1, 0.1])
+    _settle(w, app)
+    assert w.unsaved() and not w.close() and w.isVisible()  # Cancel: still open
+    monkeypatch.setattr(w, "save_scene", lambda: None)
+    answer[0] = "save"
+    assert not w.close() and not w._close_when_saved  # Save, then no file picked: still open
+    w._close_when_saved = True
+    w.worker.failed.emit("save_scene: could not save shot.orrun: disk full")
+    _settle(w, app)
+    assert w.isVisible() and not w._close_when_saved  # nothing was written: still open
+    w.scene_path = str(scene)
+    assert not w.close()  # Save: closes once the file is written
+    wait_until(lambda: not w.isVisible(), 60, pump=app.processEvents, what="the window never closed after saving")
+    assert scene.exists() and len(asked) == 3
+
+
+def test_an_edit_still_waiting_counts_as_unsaved(app, tmp_path):
+    w = _box_window(tmp_path, app)
+    w.send("create_object", kind="rigid_box", name="box1", position=[0.0, 0.0, 0.5], half_extents=[0.1, 0.1, 0.1])
+    assert w.unsaved()  # the worker has not run it yet
+    _settle(w, app)
+    w._save_to(str(tmp_path / "shot.orrun"))
+    _settle(w, app)
+    assert not w.unsaved()
+    w.close()
+
+
+@pytest.mark.parametrize("answer", ["discard", "recover"])
+def test_a_crash_with_a_saved_scenes_bake_open_does_not_lose_it(app, tmp_path, answer):
+    auto, scene = tmp_path / "autosave", tmp_path / "shot.orrun"
+    _baked_and_saved(auto, scene, app).close()
+    w = _box_window(auto, app)
+    w.open_path(str(scene))
+    _settle(w, app)
+    w.engine.recorder.close()  # as if it died here: its files, under a process that is gone
+    dead = _dead_pid()
+    for f in list(auto.glob(f"session-{os.getpid()}.*")):
+        shutil.copy(f, f.with_name(f.name.replace(str(os.getpid()), str(dead))))
+    w.engine.recorder = None
+    for f in auto.glob(f"session-{os.getpid()}.*"):
+        f.unlink()
+    w.autosave_path = None
+    w.close()
+    assert not list(auto.glob("kept-*.orc"))
+    w = _box_window(auto, app)
+    assert w.offer_recovery(auto, ask=lambda t: answer) == answer
+    _settle(w, app)
+    assert R.kept_file(scene, auto).with_suffix(".orc").exists()
+    w.open_path(str(scene))
+    _settle(w, app)
+    assert w._baked_frames == 5
+    w.close()
+
+
+def test_a_script_that_starts_another_scene_keeps_the_bake(app, tmp_path):
+    auto, scene = tmp_path / "autosave", tmp_path / "shot.orrun"
+    w = _baked_and_saved(auto, scene, app)
+    w.engine.new_scene()  # as a script calls it: on the engine, not through the window's command
+    w.close()
+    assert R.kept_file(scene, auto).with_suffix(".orc").exists()
+
+
+def test_building_the_sim_in_the_app_keeps_a_restored_bake(app, tmp_path):
+    auto, scene = tmp_path / "autosave", tmp_path / "shot.orrun"
+    _baked_and_saved(auto, scene, app, process=True).close()
+    w = _box_window(auto, app)
+    w.worker.sim_process = True
+    w.open_path(str(scene))
+    _settle(w, app)
+    assert w.worker.sim_frame == 0  # an opened scene shows its start
+    w.engine._ensure_sim()  # what a contact sheet does
+    assert len(w.engine.recorder.frames) == 5
+    w.close()
+
+
+def test_an_untouched_scene_closes_without_a_question(app, tmp_path, monkeypatch):
+    w = _box_window(tmp_path, app)
+    w.ask_to_save = True
+    monkeypatch.setattr(w, "_ask_save", lambda: pytest.fail("asked with nothing to save"))
+    w.load_preset("destruction_gate")
+    _settle(w, app)
+    assert w.close()

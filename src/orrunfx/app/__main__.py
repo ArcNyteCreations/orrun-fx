@@ -493,6 +493,7 @@ def main(argv: list[str] | None = None) -> int:
     if not prefs.path.exists():
         prefs.import_qsettings(qs)  # shading, Solid options and the start screen choice from before Preferences
     w = MainWindow(settings=qs, prefs=prefs)  # Stage: the only layout
+    w.ask_to_save = True
     from . import errors
     from .prefs_apply import folder
 

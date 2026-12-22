@@ -143,7 +143,7 @@ class GasDomainSolver:
             self.gas.forces.append(self.cloth_push)
         self.dust = None  # gas.dust.CrackDust when things that break give it dust
         self.mixture = None  # gas.mixture.Mixture when water or MPM material shares the gas's cells
-        # format 23+: smoke and air meet water and MPM material, both ways (the simkit engine only)
+        # format 24+: smoke and air meet water and MPM material, both ways (the simkit engine only)
         self.together = bool(getattr(scene.settings, "sims_together", False))
         self.mixes = self.vk and self.together
         self.reset()
@@ -578,7 +578,7 @@ class GasDomainSolver:
 
 
 def default_rules(solvers: dict, rules: list, named: bool = False) -> list[dict]:
-    """Coupling the scene gets for its gas unless it names its own (files of format 23 and newer): bodies stir the
+    """Coupling the scene gets for its gas unless it names its own (files of format 24 and newer): bodies stir the
     smoke and feel it, cloth blows in it and pushes it. ``rules``: those there already, ``named``: the scene itself
     says what goes into its gas."""
     if not getattr(solvers.get("gas"), "together", False):
