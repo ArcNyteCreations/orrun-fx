@@ -66,6 +66,7 @@ def test_bad_arguments_are_refused():
 
 @pytest.mark.parametrize("kind", EFFECTS)
 def test_it_reaches_the_render_scene(kind):
+    pytest.importorskip("orrunrender")  # not in the main CI environment
     from orrunfx.render import orrun as O
 
     e = Engine()
