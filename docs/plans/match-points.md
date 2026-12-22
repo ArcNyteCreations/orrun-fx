@@ -22,9 +22,9 @@ the other, says how far off it is at points it never saw, and moves one region's
    left and right that do not mirror, a midline point off the middle, swapped sides. It only asks for a look.
 5. **Transfer** (`character/match/transfer.py`): inside a region round chosen points, the target's mesh is refined to
    the source's detail and takes the source's surface plus a smooth correction that meets the target in position and
-   slope. Outside the region every vertex, polygon, UV and material stays exactly as it was. Writes a new OBJ; never
-   overwrites. The file's normals and groups are not written (the command and the window say so).
-6. **Commands** for code mode: `match_start`, `match_set_point`, `match_remove_point`, `get_match`, `match_remove`,
+   slope. Outside the region every vertex, UV and material, and every polygon wholly outside, stays exactly as it was. Writes a new OBJ; never
+   overwrites. The file's normals, groups, vertex colours and loose lines are not written (the command and the window say so).
+6. **Commands** for code mode: `match_start`, `match_set_point`, `match_remove_point`, `match_set_height`, `get_match`, `match_remove`,
    `match_check`, `match_transfer`.
 7. **Obelisk test**: Arc clicks the points on the CC4 body and the FemFatal sculpt; check and transfer run there on the
    CPU. Those files never leave Obelisk.
@@ -59,17 +59,34 @@ frozen, 1.5 mm of click scatter, the true partner of every vertex known.
 | Collarbone checks over 5 mm | 7 of 24 (median 3.6 mm) |
 | Fold checks over 5 mm | 7 of 48 (median 2.5 mm, worst 11.7 mm) |
 | Region round the nipples (110 mm of skin) | median 1.0 to 9.3 mm per pair, 95th percentile 2.2 to 17.6 mm |
-| Slope change at the region's edge (95th percentile) | before 8.2 to 12.2 degrees, after 7.0 to 10.2 |
+| Slope change at the region's edge (95th percentile) | larger after than before in 4 of 12 pairs, by up to 1.7 degrees. **Acceptance NOT met in every case** |
 | Open edges added | 0 in every pair |
-| Triangles turned over | 0 in 7 pairs, 2 to 10 in 4, 433 in one (seed 205, which fails the check) |
+| Triangles turned over | 0 in 7 pairs, 2 to 10 in 4, 433 in one (seed 205). **Acceptance NOT met in every case** |
+
+| Pair | Worst check, mm | Region median / 95th / worst, mm | Edge slope before / after, degrees | Turned over |
+|---|---|---|---|---|
+| 200 | 3.77 | 5.48 / 9.84 / 12.02 | 10.73 / 8.78 | 0 |
+| 201 | 3.03 | 1.88 / 6.66 / 8.6 | 9.68 / 9.39 | 2 |
+| 202 | 4.93 | 1.7 / 4.91 / 6.5 | 8.58 / 7.98 | 10 |
+| 203 | 6.0 | 3.44 / 7.81 / 9.28 | 9.48 / 7.03 | 0 |
+| 204 | 12.8 | 4.36 / 13.1 / 22.03 | 12.22 / 9.49 | 0 |
+| 205 | 11.66 | 6.18 / 14.52 / 19.41 | 8.82 / 9.56 | 433 |
+| 206 | 5.48 | 2.12 / 5.3 / 10.88 | 8.32 / 10.04 | 0 |
+| 207 | 5.58 | 4.78 / 12.34 / 22.28 | 8.23 / 8.62 | 0 |
+| 208 | 4.27 | 9.25 / 17.61 / 20.18 | 8.77 / 7.86 | 2 |
+| 209 | 4.79 | 0.99 / 2.56 / 4.3 | 8.77 / 8.53 | 5 |
+| 210 | 3.64 | 1.14 / 2.2 / 4.01 | 10.09 / 9.03 | 0 |
+| 211 | 6.49 | 5.38 / 13.36 / 15.63 | 9.25 / 10.2 | 0 |
 
 What this says:
 - **A pass covers the six spots, not the skin between them.** Pair 208 passes at 4.3 mm with a region median of 9.3 mm.
   Points on smooth skin can slide sideways and nothing on the surface shows it. Part of that number is the free bodies'
   own doing: their sliders move vertices along the skin, so "the same vertex" is not always "the same spot".
-- **The six checks alone miss some misplaced anchors.** A nipple anchor 30 mm off still passed them on 2 of 4 pairs;
-  swapped nipples always failed. That is why ``doubts`` exists: on 80 random bodies with 3 mm of scatter it caught a
-  30 mm move of a nipple, navel, side or fold point and swapped sides in every case, and wrongly flagged 5 good ones.
+- **A misplaced anchor is not always caught** (acceptance not met). The six checks alone passed with a nipple anchor
+  30 mm off on 2 of 4 pairs; swapped nipples always failed. ``doubts`` adds the mirror test: on 80 random bodies with
+  3 mm of scatter it caught every 30 mm sideways move of a nipple, navel, side or fold point and every left/right swap,
+  and wrongly flagged 5 good bodies (a throwaway script, not in the repo). **Neither catches a midline point moved up
+  or down:** the end check moved a navel 29 mm and a neck notch 28 mm that way and the match still passed.
 - Changed while testing: the chin anchor became two shoulder tips, and two marks on the free bodies were put where
   their names say (the "neck notch" had been on the throat and the "collarbone" 65 mm below it). Both came after a
   first set of 8 pairs of which 1 passed, so the 12 pairs above are new ones.

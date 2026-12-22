@@ -81,6 +81,10 @@ def _load_obj(path: Path, images: bool) -> BodyMesh:
                 libs.append(ln.split(None, 1)[1].strip())
             elif ln.startswith("f "):
                 corners.append(max(len(ln.split()) - 3, 0))  # triangles this polygon is read as
+            elif ln[:2] == "l ":
+                seen.add("loose lines")
+            elif ln[:2] == "v " and len(ln.split()) >= 7:
+                seen.add("vertex colours")
             elif ln[:2] in ("vn", "g ", "o ", "s "):
                 seen.add("normals" if ln[:2] == "vn" else "groups")
     poly = np.repeat(np.arange(len(corners)), corners)

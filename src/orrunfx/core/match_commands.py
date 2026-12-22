@@ -182,8 +182,8 @@ class MatchCommands:
 
     def match_transfer(self, match: str, out: str, even_if_off: bool = False) -> dict:
         """Move the region's shape from the source onto the body that stays, and write that body to the new OBJ file
-        ``out`` (never over an existing one). Its points, polygons, UVs and materials outside the region stay exactly the
-        same; ``not_kept`` names what the new file leaves out (normals, groups). Colour is not moved. Refused when the check fails, unless ``even_if_off``."""
+        ``out`` (never over an existing one). Its points, UVs, materials and polygons wholly outside the region stay
+        exactly the same; ``not_kept`` names what the new file leaves out (normals, groups, vertex colours). Colour is not moved. Refused when the check fails, unless ``even_if_off``."""
         from ..character.match import mesh as MM
         from ..character.match import transfer as TR
 
