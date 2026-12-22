@@ -858,7 +858,11 @@ class LiquidBody:
     thin as the grid allows), ``tension`` [N/m] pulls its surface tight (water 0.072; it only shows on drops and
     ripples a few cells across), and ``contact_angle`` [degrees] is how it then meets walls: under 90 it wets them,
     over 90 it beads. ``foam`` scales how much foam, bubbles and fine spray the water makes where it breaks (0 none,
-    1 a rough sea's share), which then last about ``foam_life`` seconds."""
+    1 a rough sea's share), which then last about ``foam_life`` seconds. ``ocean_wind`` [m/s] over 0 cuts the body out
+    of a wind-blown sea (flip/ocean.py): its box is the piece simulated, its top still water's level, and the sides and
+    floor move as the waves do; the wind blew over ``ocean_fetch`` [km] towards ``ocean_direction`` [degrees from +x],
+    the sea is ``ocean_depth`` [m] deep (0: deeper than its waves reach), and ``ocean_extent`` [m] of it is drawn round
+    the box."""
 
     name: str
     shape: str = "box"
@@ -877,6 +881,11 @@ class LiquidBody:
     contact_angle: float = 90.0
     foam: float = 0.0
     foam_life: float = 3.0
+    ocean_wind: float = 0.0
+    ocean_fetch: float = 50.0
+    ocean_direction: float = 0.0
+    ocean_depth: float = 0.0
+    ocean_extent: float = 50.0
 
 
 @dataclass

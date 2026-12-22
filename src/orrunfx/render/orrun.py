@@ -447,6 +447,9 @@ def _liquid(b: _Builder) -> None:
         if body_of(name) not in b.shot.hidden and store is not None:  # (a body's spray and foam go with it)
             white = name.endswith(FOAM)
             b.field(name, store, b.material("stone", colour=FOAM_COLOUR, roughness=0.9) if white else b.material(WATER))
+    for name, (pts, tris) in (getattr(snap, "seas", None) or {}).items():
+        if body_of(name) not in b.shot.hidden:
+            b.mesh(name, pts, tris, b.material(WATER))
     pts = getattr(snap, "points", None)
     fluids = getattr(sc, "fluids", ())
     if pts is None or not len(pts) or not fluids or any(f.name in b.shot.hidden for f in fluids):

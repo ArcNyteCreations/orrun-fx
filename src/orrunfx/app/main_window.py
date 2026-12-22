@@ -747,6 +747,9 @@ class MainWindow(QMainWindow):
         self.act_add_water = A("Water", self.add_water, None, "mod_fluidsim",
                                tip="Water (FLIP): a column in the tank that breaks and splashes, or a pool on the "
                                    "ground; no domain box needed")
+        self.act_add_ocean = A("Ocean", self.add_ocean, None, "mod_fluidsim",
+                               tip="A piece of open sea with a fresh wind's waves, simulated as water that things can "
+                                   "float and splash in, and the sea drawn round it")
         self.act_add_fluid = A("Fluid Block", lambda: self.add_object("fluid_block"), None, "matfluid",
                                tip="A block of the older particle fluid (SPH) in the tank")
         self.add_node_menu = QMenu("Node")
@@ -773,9 +776,11 @@ class MainWindow(QMainWindow):
         if importlib.util.find_spec("slangpy") is None:  # MPM and water run on the sims' Vulkan kit (SlangPy)
             self.act_add_water.setEnabled(False)
             self.act_add_water.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
+            self.act_add_ocean.setEnabled(False)
+            self.act_add_ocean.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
             self.add_mpm_menu.setEnabled(False)
             self.add_mpm_menu.setToolTip("Needs the GPU sim kit (SlangPy), which this install does not have")
-        self.add_menu = menu("Add", [self.act_add_box, self.act_add_water, self.act_add_fluid, self.act_add_sheet,
+        self.add_menu = menu("Add", [self.act_add_box, self.act_add_water, self.act_add_ocean, self.act_add_fluid, self.act_add_sheet,
                                      self.act_add_wall,
                                      self.add_pyro_menu, self.add_mpm_menu, None, self.add_node_menu, None,
                                      self.act_import_character, self.act_import_prop, self.act_import_scan, self.act_marker])
@@ -2610,6 +2615,21 @@ class MainWindow(QMainWindow):
         self.send("create_object", kind="liquid_body", name=name, lo=lo_w, hi=hi_w, cell=cell, foam=1.0)
         if tank is not None and n == 0:
             self.send("set_tank", lo=list(tank.lo), hi=list(tank.hi))  # wires the tank into the new Liquid Solver
+        self._select_after = name
+        self._scene_changed(target)
+
+    def add_ocean(self) -> None:
+        """An 8 m piece of open sea, 2 m deep, still water at z = 0, under a fresh wind: the FLIP liquid with the sea's
+        waves at its sides, and the sea drawn round it. Not in a scene with a tank, whose walls would cut it."""
+        if self.engine.scene.tank is not None:
+            self.notice("The sea needs a scene without a tank: delete the tank first", 8000)
+            return
+        name = self._new_name("ocean")
+        target = self.slider.value()
+        self.cancel_cook()
+        self.stop()
+        self.send("create_object", kind="liquid_body", name=name, lo=[-4.0, -4.0, -2.0], hi=[4.0, 4.0, 0.0], cell=0.2,
+                  foam=1.0, foam_life=8.0, density=1025.0, ground=False, ocean_wind=8.0, ocean_fetch=3.0)
         self._select_after = name
         self._scene_changed(target)
 

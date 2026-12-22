@@ -1959,6 +1959,11 @@
     -0.2,
     0.0
    ],
+   "ocean_depth": 0.0,
+   "ocean_direction": 0.0,
+   "ocean_extent": 50.0,
+   "ocean_fetch": 50.0,
+   "ocean_wind": 0.0,
    "seed": 0,
    "shape": "box",
    "tension": 0.0,

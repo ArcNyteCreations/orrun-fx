@@ -44,7 +44,7 @@ MAX_RECORDINGS = 4
 RHO_AIR = 1.2  # kg/m^3: spray drag
 CD_DROP = 0.47  # drag coefficient of a droplet
 STATE = (("x", 3), ("v", 3), ("C", 9), ("flag", 1))
-INFO_FMT = "<36Q10iQ26f"
+INFO_FMT = "<36Q10iQ26fQ2i"
 VIS, TEN = 25, 6  # flip.slang: floats per cell for viscosity and surface tension
 SACC, SFL, SMAT = 14, 19, 4  # flip.slang: per cell and per material of the MPM material in the water
 WATER_VISCOSITY = 1.0e-3  # Pa s, 20 C: the drag on grains
@@ -126,6 +126,7 @@ class FlipCore:
         self.sed = None  # MPM material in the water: (MpmCore, solid share, 1 / grain size, porous) per material
         self.n_sed = 0
         self._sed_solid = False
+        self.ocean = None  # flip/ocean.py's OceanTank: open water round this one
         self.box_speed = 0.0
         self._mesh_speed = 0.0
         self._recs: dict = {}
@@ -202,7 +203,8 @@ class FlipCore:
                           self.mscale, self.iscale, float(g) if g is not None else 0.0, self.rho_dx3, self.flip,
                           self.kill_z, self.tol, self.drag, self.density, self.kappa, self.spray_phi, self.mesh_thick, self.relax,
                           self.sheet_scale, self.viscosity / self.density, self.tension / self.density,
-                          math.cos(wall), math.sin(wall))
+                          math.cos(wall), math.sin(wall),
+                          self._addr(b.get("ocean_info")), 1 if self.ocean is not None else 0, 0)
         if "info" not in b:
             b["info"] = buffer(self.dev, 512)
         b["info"].copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
@@ -384,7 +386,8 @@ class FlipCore:
     def substeps_for(self, dt: float) -> int:
         """Substeps a call of ``dt`` takes: no particle or collider crosses more than ``cfl`` cells per substep."""
         g = math.sqrt(sum(x * x for x in self.gravity))
-        speed = self.max_speed + g * dt + max(self.box_speed, self._mesh_speed if self.n_tris else 0.0)
+        speed = self.max_speed + g * dt + max(self.box_speed, self._mesh_speed if self.n_tris else 0.0,
+                                              self.ocean.speed if self.ocean is not None else 0.0)
         return max(1, math.ceil(max(dt * speed / (self.cfl * self.dx), dt / self.tension_dt()) - 1e-9))
 
     def tension_dt(self) -> float:
@@ -452,6 +455,8 @@ class FlipCore:
         self._per_particle(rec, "fl_save", 0.0, max(self.n, 6 * self.n_box, 4 * self.n_sheet, 3 * self.n_sed))
         h = dt / k
         for _ in range(k):
+            if self.ocean is not None:
+                self.ocean.record(rec)
             self._cells(rec, "fl_reset", h, C_RESET)
             self._per_particle(rec, "fl_mark", h)
             if self.n_sed and self._sed_solid:
@@ -491,6 +496,8 @@ class FlipCore:
         """Advance ``dt`` seconds; returns the substeps taken."""
         if self.n == 0:
             return 0
+        if self.ocean is not None:
+            self.ocean.begin(dt)
         k = self.substeps_for(dt)
         if self.n_sheet and self.sheet_scale != 1.0 / k:
             self.sheet_scale = 1.0 / k
@@ -521,6 +528,8 @@ class FlipCore:
         self.last_substeps = k
         self._last_dt = float(dt)
         self.calls += 1
+        if self.ocean is not None:
+            self.ocean.end(dt)
         return k
 
     def _undo_call(self) -> None:
@@ -530,6 +539,8 @@ class FlipCore:
         rec.submit()
         rec.free()
         self._clear_table()
+        if self.ocean is not None:
+            self.ocean.rewind()
 
     # -- results ----------------------------------------------------------------------------------------------------
     def read(self, name: str) -> np.ndarray:

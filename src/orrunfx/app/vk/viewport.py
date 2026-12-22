@@ -317,6 +317,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             self._draw_pieces()
             self._draw_joints()
             self._draw_sheets()
+            self._draw_seas()
         self._draw_characters(what, surfels=False)
         self._draw_cloth()
         self._draw_shader_check()
@@ -539,6 +540,15 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             steel = self._film_material("sheet_steel")
             self._mesh(pts, CV.vertex_normals(np.ascontiguousarray(pts, np.float32), tris), tris,
                        base=self._colour(base, "metal", name, selected=name == self.selected), **steel)
+
+    def _draw_seas(self):
+        """The open sea round an ocean's simulated piece, in the water's look."""
+        from ...solvers.liquid import body_of
+
+        for name, (pts, tris) in (getattr(self.snapshot, "seas", None) or {}).items():
+            if body_of(name) not in self.hidden:
+                self._mesh(pts, CV.vertex_normals(np.ascontiguousarray(pts, np.float32), tris), tris,
+                           base=self._colour(WATER_LOOK[0], "water", name), rough=WATER_LOOK[2], metallic=0.0)
 
     def _draw_characters(self, what, surfels=True, meshes=True):
         chars = self.characters()
@@ -1004,6 +1014,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 self._draw_boxes()
                 self._draw_pieces()
                 self._draw_sheets()
+                self._draw_seas()
             self._film = (prog, state, look.material("clay").roughness if look is not None else 0.5, 0.0)
             self._draw_characters(what, surfels=prog == "lit")
             self._draw_cloth()

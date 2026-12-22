@@ -87,6 +87,27 @@ struct FoamSim
     float rate, life, slow, fast, still, quick;  // rate: per second and water particle; the shear's and speed's ranges
     float rise, pad;
 };
+// Open water round a tank (flip/ocean.py OceanTank): past the tank's sides and floor the water moves as the ocean does
+struct OceanSim
+{
+    float* eta;      // per patch, n x n: height over still water
+    float* vel;      // per patch, levels x n x n x 3: velocity at depth deep (level / (levels - 1))^2 under the surface
+    uint* spare;     // per particle: free to be used again, then its prefix sum
+    uint* spare_sum;
+    uint* want;      // per place in the layer round the tank: water belongs there, then its prefix sum
+    uint* want_sum;
+    uint* place;     // the wanted places, close together
+    int* cells;      // 3 per cell of that layer (8 places each)
+    uint* count;     // substep number, places left empty (no spare particle), particles in the tank
+    int n, patches, levels, places;
+    float s0, s1, s2;                  // the patches' sizes [m]
+    float lx, ly, lz, hx, hy;          // the tank: its sides and floor
+    float still, deep, depth;          // still water's height, how deep the table goes, the sea's depth (0: deep water)
+    float ease_width, ease_rate;       // near the sides the tank's water is eased towards the ocean's
+    float inflow;                      // m/s through every side (and the floor, when floor_open): keeps the tank's volume
+    int floor_open;
+};
+
 struct FlipSim
 {
     float* x;            // 3 per particle
@@ -136,6 +157,8 @@ struct FlipSim
     float nu;            // m^2/s: kinematic viscosity
     float sigma;         // m^3/s^2: surface tension / density
     float cos_wall, sin_wall;  // of the angle the surface meets a wall at, measured through the liquid
+    OceanSim* ocean;     // open water round the tank, when has_ocean
+    int has_ocean, pad0;
 };
 
 extension FlipSim
@@ -378,6 +401,107 @@ SolidHit solid_at(FlipSim s, float3 p, float pad, bool meshes)
     return r;
 }
 
+// --- open water round the tank (flip/ocean.py) -----------------------------------------------------------------------
+
+struct OceanAt
+{
+    int4 at[3];    // each patch's four table cells
+    float2 f[3];
+};
+
+OceanAt ocean_at(OceanSim o, float2 p)
+{
+    OceanAt r = {};
+    float size[3] = { o.s0, o.s1, o.s2 };
+    for (int c = 0; c < o.patches; c++)
+    {
+        float2 q = p / size[c];
+        q = (q - floor(q)) * float(o.n);
+        int2 i = int2(floor(q));
+        r.f[c] = q - float2(i);
+        i = int2(i.x % o.n, i.y % o.n);
+        int2 j = int2((i.x + 1) % o.n, (i.y + 1) % o.n);
+        r.at[c] = int4(i.x * o.n + i.y, i.x * o.n + j.y, j.x * o.n + i.y, j.x * o.n + j.y);
+    }
+    return r;
+}
+
+float4 ocean_w(float2 f) { return float4((1.0 - f.x) * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * (1.0 - f.y), f.x * f.y); }
+
+// height of the ocean's surface (a z, still water's included)
+float ocean_top(OceanSim o, OceanAt q)
+{
+    float h = o.still;
+    for (int c = 0; c < o.patches; c++)
+    {
+        float4 w = ocean_w(q.f[c]);
+        for (int e = 0; e < 4; e++) h += w[e] * o.eta[c * o.n * o.n + q.at[c][e]];
+    }
+    return h;
+}
+
+// the ocean's velocity at p (over the surface: the surface's)
+float3 ocean_vel(OceanSim o, OceanAt q, float3 p, float top)
+{
+    float d = max(top - p.z, 0.0);
+    if (o.depth > 0.0) d *= o.depth / max(o.depth + top - o.still, 0.1 * o.depth);
+    float l = sqrt(min(d / o.deep, 1.0)) * float(o.levels - 1);
+    int l0 = min(int(l), o.levels - 2);
+    // linear in depth between the two levels, which lie at deep (l / (levels - 1))^2
+    float d0 = float(l0 * l0), d1 = float((l0 + 1) * (l0 + 1));
+    float fl = clamp((l * l - d0) / (d1 - d0), 0.0, 1.0);
+    float3 v = float3(0.0);
+    for (int c = 0; c < o.patches; c++)
+    {
+        float4 w = ocean_w(q.f[c]);
+        for (int k = 0; k < 2; k++)
+        {
+            float wk = k == 0 ? 1.0 - fl : fl;
+            int base = (c * o.levels + l0 + k) * o.n * o.n;
+            for (int e = 0; e < 4; e++) v += wk * w[e] * ld3(o.vel, base + q.at[c][e]);
+        }
+    }
+    return v;
+}
+
+bool outside_tank(OceanSim o, float3 p, float pad)
+{
+    return p.x < o.lx + pad || p.x > o.hx - pad || p.y < o.ly + pad || p.y > o.hy - pad || p.z < o.lz + pad;
+}
+
+// the steady flow in through the tank's sides, on top of the waves'
+float3 ocean_inflow(OceanSim o, float3 p)
+{
+    float3 v = float3(0.0);
+    if (p.z < o.lz) { v.z = o.floor_open != 0 ? o.inflow : 0.0; return v; }
+    v.x = p.x < o.lx ? o.inflow : (p.x > o.hx ? -o.inflow : 0.0);
+    v.y = p.y < o.ly ? o.inflow : (p.y > o.hy ? -o.inflow : 0.0);
+    return v;
+}
+
+// what a face or centre at p meets: the ocean's own water past the tank's sides and floor (it moves as the ocean does;
+// over its surface there is air, so what splashes out is gone), else the first collider
+SolidHit wall_at(FlipSim s, float3 p, float pad)
+{
+    if (s.has_ocean != 0)
+    {
+        OceanSim o = *s.ocean;
+        if (outside_tank(o, p, pad))
+        {
+            OceanAt q = ocean_at(o, p.xy);
+            float top = ocean_top(o, q);
+            if (p.z < top + 0.5 * s.dx)
+            {
+                SolidHit r;
+                r.hit = true; r.depth = 0.0; r.n = float3(0, 0, 1); r.box = -1;
+                r.vel = ocean_vel(o, q, p, top) + ocean_inflow(o, p);
+                return r;
+            }
+        }
+    }
+    return solid_at(s, p, pad, true);
+}
+
 // --- the substep ---------------------------------------------------------------------------------------------------
 
 [shader("compute")][numthreads(64, 1, 1)]
@@ -545,7 +669,7 @@ void fl_faces(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
     float dt = pc.dt;
     int3 cc = cell_coord_of(s, ci);
     uint ff = 0u;
-    SolidHit own = solid_at(s, origin(s) + (float3(cc) + 0.5) * s.dx, 0.0, true);
+    SolidHit own = wall_at(s, origin(s) + (float3(cc) + 0.5) * s.dx, 0.0);
     for (int a = 0; a < 3; a++)
     {
         int64_t m = s.acc[ACC * ci + 2 * a];
@@ -560,13 +684,13 @@ void fl_faces(uint3 gid: SV_GroupID, uint3 lt: SV_GroupThreadID)
         // solid if the face, or the centre of either cell it parts, is in a collider (walls between faces)
         float3 fp = origin(s) + (float3(cc) + 0.5) * s.dx;
         fp[a] -= 0.5 * s.dx;
-        SolidHit h = solid_at(s, fp, 1.0e-4 * s.dx, true);
+        SolidHit h = wall_at(s, fp, 1.0e-4 * s.dx);
         if (!h.hit && own.hit) h = own;
         if (!h.hit)
         {
             float3 lp = fp;
             lp[a] -= 0.5 * s.dx;
-            h = solid_at(s, lp, 0.0, true);
+            h = wall_at(s, lp, 0.0);
         }
         if (h.hit)
         {
@@ -1711,6 +1835,17 @@ void fl_g2p(uint3 t: SV_DispatchThreadID)
         Sample m = sample_faces(s, x + 0.5 * dt * a.v, false);
         x += dt * m.v;
         v = vn;
+        if (s.has_ocean != 0)
+        {
+            OceanSim o = *s.ocean;
+            float in_ = min(min(x.x - o.lx, o.hx - x.x), min(x.y - o.ly, o.hy - x.y));
+            float w = 1.0 - in_ / o.ease_width;
+            if (w > 0.0)
+            {
+                OceanAt q = ocean_at(o, x.xy);
+                v += (1.0 - exp(-dt * o.ease_rate * min(w, 1.0) * min(w, 1.0))) * (ocean_vel(o, q, x, ocean_top(o, q)) - v);
+            }
+        }
         push_out(s, x, v);
         for (int r = 0; r < 3; r++)
         {
@@ -1809,6 +1944,7 @@ void fw_emit(uint3 t: SV_DispatchThreadID)
     f.born[i] = 0u;
     if (s.flag[i] != LIQUID) return;
     float3 x = ld3(s.x, i), v = ld3(s.v, i);
+    if (s.has_ocean != 0 && outside_tank(*s.ocean, x, 2.0 * s.dx)) return;  // fresh from the sea round the tank
     float quick = ramp(length(v), f.still, f.quick);
     if (!(quick > 0.0)) return;
     bool landed = asuint(s.saved[SAVED * i + 15]) == SPRAY;
@@ -1924,4 +2060,76 @@ void fw_count(uint3 t: SV_DispatchThreadID)
     f.count[0] = min(live + made, uint(f.cap));
     f.count[4] = live + made - f.count[0];
     f.count[5] = made;
+}
+
+// --- water in and out of an ocean tank (flip/ocean.py), at the start of each substep ----------------------------------
+// What has left the tank is spare; the layer round the tank is filled again up to the ocean's surface with spare
+// particles that move as the ocean does, and those near the sides flow in by themselves.
+
+[shader("compute")][numthreads(1, 1, 1)]
+void fo_tick(uint3 t: SV_DispatchThreadID)
+{
+    OceanSim o = *pc.s.ocean;
+    o.count[0] = o.count[0] + 1u;
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void fo_spare(uint3 t: SV_DispatchThreadID)
+{
+    FlipSim s = *pc.s;
+    int i = int(t.x) + pc.off;
+    if (i >= s.n) return;
+    if (s.flag[i] != DEAD && outside_tank(*s.ocean, ld3(s.x, i), 0.0)) s.flag[i] = DEAD;
+    s.ocean->spare[i] = s.flag[i] == DEAD ? 1u : 0u;
+}
+
+float3 place_at(FlipSim s, OceanSim o, int j)
+{
+    int c = j >> 3;
+    float3 corner = float3(float(o.cells[3 * c]), float(o.cells[3 * c + 1]), float(o.cells[3 * c + 2]));
+    float3 half_ = float3(float(j & 1), float((j >> 1) & 1), float((j >> 2) & 1));
+    float3 r = float3(rnd(uint(j), o.count[0], 11u), rnd(uint(j), o.count[0], 12u), rnd(uint(j), o.count[0], 13u));
+    return origin(s) + (corner + 0.5 * (half_ + r)) * s.dx;
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void fo_want(uint3 t: SV_DispatchThreadID)
+{
+    FlipSim s = *pc.s;
+    OceanSim o = *s.ocean;
+    int j = int(t.x) + pc.off;
+    if (j >= o.places) return;
+    float3 p = place_at(s, o, j);
+    o.want[j] = p.z < ocean_top(o, ocean_at(o, p.xy)) ? 1u : 0u;
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void fo_place(uint3 t: SV_DispatchThreadID)
+{
+    OceanSim o = *pc.s.ocean;
+    int j = int(t.x) + pc.off;
+    if (j < o.places && o.want[j] != 0u) o.place[o.want_sum[j]] = uint(j);
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void fo_fill(uint3 t: SV_DispatchThreadID)
+{
+    FlipSim s = *pc.s;
+    OceanSim o = *s.ocean;
+    int i = int(t.x) + pc.off;
+    if (i >= s.n) return;
+    uint total = o.want_sum[o.places - 1] + o.want[o.places - 1];
+    if (i == 0)
+    {
+        uint have = o.spare_sum[s.n - 1] + o.spare[s.n - 1];
+        o.count[2] = uint(s.n) - have;
+        if (total > have) o.count[1] = o.count[1] + total - have;
+    }
+    if (o.spare[i] == 0u || o.spare_sum[i] >= total) return;
+    float3 p = place_at(s, o, int(o.place[o.spare_sum[i]]));
+    OceanAt q = ocean_at(o, p.xy);
+    st3(s.x, i, p);
+    st3(s.v, i, ocean_vel(o, q, p, ocean_top(o, q)) + ocean_inflow(o, p));
+    for (int k = 0; k < 9; k++) s.C[9 * i + k] = 0.0;
+    s.flag[i] = LIQUID;
 }
