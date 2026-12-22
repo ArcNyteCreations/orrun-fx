@@ -676,7 +676,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
     def mpm_lives(self) -> list:
         """[(LiveField, colour)] of each shown MPM body's surface (sand, snow, mud as bricks), packed once per frame."""
-        from ...solvers.liquid import SPRAY
+        from ...solvers.liquid import body_of
         from ..field_store import LiveField, NoSurface, TooBig, pack
 
         snap = self.snapshot
@@ -688,7 +688,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         kept = getattr(self, "_mpm_lives", {})
         out, now = [], {}
         for name, store in surf.items():
-            if name in self.hidden or (name in water and name.removesuffix(SPRAY) in self.hidden):
+            if name in self.hidden or (name in water and body_of(name) in self.hidden):
                 continue
             live = kept.get(name)
             if live is None or live.store is not store:
@@ -704,7 +704,9 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
     def _mpm_look(self, name: str) -> tuple:
         """(colour, second colour, roughness) of an MPM body's material (linear RGB)."""
         if name in (getattr(self.snapshot, "liquid_surfaces", None) or {}):
-            return WATER_LOOK
+            from ...solvers.liquid import FOAM, FOAM_COLOUR
+
+            return (FOAM_COLOUR, FOAM_COLOUR, 0.9) if name.endswith(FOAM) else WATER_LOOK
         rec = getattr(self.snapshot, "mpm", {}).get(name)
         if rec is None or len(rec) < 5:
             return (0.7, 0.6, 0.45), (0.5, 0.4, 0.3), 0.5

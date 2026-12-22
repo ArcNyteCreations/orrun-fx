@@ -14,6 +14,9 @@ The older particle fluid (SPH, `solvers/sph_fluid.py`, the Fluid Block node) sta
   the ground plane (Ground, when there is no tank), rigid boxes, field parts, characters' meshes. Two limits stop
   runaway water: the **kill height** (particles below it are gone) and the particle pool (it grows as needed).
 - **Splash** is the FLIP share (0.9: lively; 0 is APIC, calmer).
+- **Thickness** (viscosity, Pa s) makes oil (0.1), honey (10) or tar (100 and more); water stays at 0. **Surface
+  tension** (N/m, water 0.072) pulls drops round, with a **contact angle** at walls (under 90 degrees wets, over 90
+  beads). It only shows on drops and ripples a few cells across; at a 1 cm cell leave it 0.
 - **Cell size** sets the detail: 1 cm for close shots, 2-4 cm to block a shot out. Particles: 8 a cell.
 - Still water **sleeps** after a second at rest (no work at all) and wakes when anything moves in it; off screen it
   freezes (activity regions, [SPARSE_SOLVERS.md](SPARSE_SOLVERS.md)).
@@ -37,6 +40,30 @@ bit and resumes from a checkpoint bit for bit.
 - The coupler hands over at the rigid bodies' rate (24 a frame); the water steps only when its own CFL limit is
   due (at most every 1/60 s), and its forces hold in between.
 
+## Foam, bubbles and fine spray
+
+**Foam** on the Water node (0 none, 1 plenty) adds a layer the water carries but does not feel
+(`src/orrunfx/flip/foam.py`, after Ihmsen et al. 2012). Air goes in where the flow shears hard next to the surface
+(0.3 to 1.5 m/s across a cell, in water moving faster than 0.6 m/s) and where droplets land. What it makes is spray in
+the air, foam at the surface (it rides the water and fades over **Foam lasts** seconds) or bubbles inside (they rise at
+0.25 m/s and do not fade until they reach the top), decided each step by the water round it. Slots are handed out by
+prefix sums, so it repeats bit for bit and resumes from a checkpoint. At most 200,000 at a time. It is drawn as white
+specks (`<name> foam`); hiding the water hides them.
+
+## Thick liquids and surface tension
+
+- **Viscosity** is implicit, so honey takes no smaller steps: pressure, then the full viscous stress on the faces in
+  Batty and Bridson's (2008) variational form (coiling and folding need the full stress, not a blur of the velocity),
+  then pressure again. Liquid grips walls (no slip). Particles beside a wall spread a sixth of their volume into it;
+  the solve counts that share back, without which the grip was a sixth too weak at any resolution. Its stop test
+  weighs each face by the liquid it carries (nearly empty faces settle last and move nothing).
+- **Surface tension** is a pressure on the free surface, sigma times the curvature of the smoothed phase field, in the
+  same ghost-fluid boundary the pressure uses; steps are held to the grid's shortest capillary wave. The contact angle
+  turns the surface's normal at walls.
+- Both are off at 0: no memory, no work, and the same result bit for bit as before they existed.
+- Limits: a wall that cuts through cells grips up to 9 % off (1 % on the grid); a drop needs 6 cells a radius, and at
+  that size its period is 9 % long and a 60 degree contact angle settles nearer 45.
+
 ## Look
 
 The surface is Zhu and Bridson's particle surface built as bricks on the GPU (the MPM surface code), in two stores
@@ -46,8 +73,7 @@ grain-sized lumps on moving water: FLIP's surface particles are noisier than a s
 spray`) as small droplets 0.2 cells across, so a splash reads as mist, not marbles. Hiding a water hides its spray.
 Lit shows it glossy blue-green; film renders (F12) trace it as water (IOR 1.333) with Beer-Lambert absorption at
 pure water's measured coefficients (Pope and Fry 1997: 0.26, 0.057, 0.009 per metre at 610, 550, 450 nm): clear in a
-glass, blue-green when deep. (The live Rendered view shows it opaque until its film preview takes over.) Foam,
-bubbles and whitewater are phase L2.
+glass, blue-green when deep. (The live Rendered view shows it opaque until its film preview takes over.)
 
 ## Gates
 
@@ -61,6 +87,11 @@ CI on lavapipe (`tests/flip`, simkit-tests workflow, about 2 minutes):
 | No box | water off a 2 m ledge runs past 10 m; the grid leaves nothing behind | - |
 | Far puddles | two puddles 1 km apart vs side by side: blocks and time | 5 %, 10 % |
 | Sleep, resume | sleeps at rest, wakes when stirred; checkpoint resume bit-identical | exact |
+| Honey spreading (Huppert 1982) | radius of a round heap | 15 % (2 % now) |
+| Thick flow between walls | mean speed against Poiseuille's, walls on / between grid planes | 3 %, 15 % |
+| Swinging drop | Rayleigh's period, 6 cells a radius | 10 % (8.6 % now) |
+| Foam | made against the energy the water loses (Lamarre and Melville 1991): correlation, amount per joule between a 0.3 m and a 0.8 m dam; gone when calm | 0.93, 40 %, under 10 % of the peak |
+| Contact angle | half ball settling at 60 and 120 degrees, no gravity | 20 degrees |
 
 The maximum particle speed never reaches 1 % of sqrt(g h) at rest: FLIP keeps a few cm/s of jitter in the top
 layer, so the still-water gate is on the RMS speed.

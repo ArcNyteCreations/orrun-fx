@@ -29,21 +29,23 @@ from ..simkit.vkreplay import MAX_GROUPS_X, Replay
 ENTRIES = ("fl_reset", "fl_mark", "fl_args", "fl_nbr", "fl_p2g", "fl_faces", "fl_cells", "fl_sum", "fl_cg_init",
            "fl_cg_q", "fl_cg_a", "fl_cg_x", "fl_cg_b", "fl_cg_d", "fl_cg_end", "fl_project", "fl_box_force", "fl_g2p", "fl_save",
            "fl_p2g_sheet", "fl_sheet_water", "fls_mark", "fls_p2g", "fls_faces", "fls_g2p",
-           "fl_load", "fl_clear_table")
+           "fl_load", "fl_clear_table", "fl_rearm", "fl_vis_fill", "fl_vis_w", "fl_vis_s", "fl_vis_init", "fl_vis_start",
+           "fl_vis_q", "fl_vis_x", "fl_vis_b", "fl_vis_d", "fl_vis_end", "fl_vis_wall", "fl_ten_blur", "fl_ten_n", "fl_ten_k", "fl_ten_skin")
 SAVED = 16
 BOX, PART = 24, 24
 CHUNK = MAX_GROUPS_X * 64
 ACC = 10
 LIQUID, SPRAY, DEAD = 0, 1, 2
 C_ACTIVE, C_OVERFLOW, C_PREV, C_ITERS, C_SPEED = 0, 1, 2, 3, 4
-C_LIQ, C_RESET, C_CG, C_CGT, C_ONE, C_UNCONV, C_SPRAY, C_DEAD = 7, 12, 16, 20, 24, 28, 29, 30
+C_LIQ, C_RESET, C_CG, C_CGT, C_ONE, C_UNCONV, C_SPRAY, C_DEAD, C_VITERS = 7, 12, 16, 20, 24, 28, 29, 30, 31
 C_GRID = 8
 N_COUNTS = 32
 MAX_RECORDINGS = 4
 RHO_AIR = 1.2  # kg/m^3: spray drag
 CD_DROP = 0.47  # drag coefficient of a droplet
 STATE = (("x", 3), ("v", 3), ("C", 9), ("flag", 1))
-INFO_FMT = "<34Q12i22f"
+INFO_FMT = "<36Q10iQ26f"
+VIS, TEN = 25, 6  # flip.slang: floats per cell for viscosity and surface tension
 SACC, SFL, SMAT = 14, 19, 4  # flip.slang: per cell and per material of the MPM material in the water
 WATER_VISCOSITY = 1.0e-3  # Pa s, 20 C: the drag on grains
 
@@ -69,11 +71,14 @@ class FlipCore:
     ``ground``: z of a ground plane, or None. ``kill_z``: particles below it stop for good (water that fell off
     the world). ``flip``: share of FLIP in the PIC/FLIP blend. ``tol``: the pressure solve stops when no cell's
     volume changes by more than ``tol`` per substep. ``max_iter``: most CG iterations a substep records.
+    ``viscosity`` [Pa s] (0: none, water slips along walls), ``tension`` [N/m] (0: none) and the ``contact_angle``
+    [degrees, through the liquid] its surface meets walls at.
     """
 
     def __init__(self, dx: float, x, v, density: float = 1000.0, gravity=(0, 0, -9.81), ground=None,
                  kill_z: float | None = None, flip: float = 0.9, tol: float = 1e-4, max_iter: int = 300,
-                 cfl: float = 1.0, kappa: float = 0.5, spray_phi: float = 0.3, origin=None, dev=None):
+                 cfl: float = 1.0, kappa: float = 0.5, spray_phi: float = 0.3, origin=None, dev=None,
+                 viscosity: float = 0.0, tension: float = 0.0, contact_angle: float = 90.0):
         self.dev = dev if dev is not None else simdev.sim_device()
         self.rp = Replay(self.dev)
         self.k = Kernels.get(self.rp, "flip.slang", ENTRIES)
@@ -92,6 +97,9 @@ class FlipCore:
         self.flip, self.tol, self.max_iter, self.cfl = float(flip), float(tol), int(max_iter), float(cfl)
         self.kappa, self.spray_phi = float(kappa), float(spray_phi)
         g = math.sqrt(sum(a * a for a in self.gravity)) or 9.81
+        self.viscosity, self.tension = float(viscosity), float(tension)
+        self.contact_angle = float(contact_angle)
+        self.ten_passes = (0,)
         self.relax = 2.0 * math.sqrt(self.dx / g)  # s: packed cells spread back over this
         self.rho_dx3 = self.density * self.dx ** 3
         pmass = self.rho_dx3 / 8.0
@@ -126,7 +134,7 @@ class FlipCore:
         self._pool = SimpleNamespace(cap=0, box=0, hcap=0)
         self.ckpt = {name: np.zeros((self.n, w), np.float32) for name, w in STATE}
         self.substeps_run = self.calls = self.grows = self.last_substeps = 0
-        self.last_iters = self.unconverged = self.spray = self.dead = 0
+        self.last_vis_iters = self.last_iters = self.unconverged = self.spray = self.dead = 0
         self.liquid_cells = 0
         self._last_dt = 0.0
         self.max_speed = 0.0
@@ -158,6 +166,10 @@ class FlipCore:
                              ("u", 12 * 64), ("uold", 12 * 64), ("fflag", 4 * 64), ("phi", 4 * 64),
                              ("cflag", 4 * 64), ("cg", 24 * 64)):
                 b[name] = buffer(dev, nb * cap)
+            if self.viscosity > 0:
+                b["vis"] = buffer(dev, 4 * VIS * 64 * cap)
+            if self.tension > 0:
+                b["ten"] = buffer(dev, 4 * TEN * 64 * cap)
             for name in ("sed_acc", "sed_f"):
                 b.pop(name, None)  # made again, at this size, when there is material in the water
             self._drop_recordings()
@@ -180,14 +192,17 @@ class FlipCore:
                 self.box_bvh.info if self.box_bvh is not None else None,
                 self.bricks.info if self.bricks is not None else None, b.get("parts"),
                 self.mesh.info if self.mesh is not None else None, b.get("mesh_vel"), b["saved"], b.get("tri_thick"),
-                b.get("sheet_x"), b.get("sheet_j"), b.get("sed_info"), b.get("sheet_out")]
+                b.get("sheet_x"), b.get("sheet_j"), b.get("sed_info"), b.get("sheet_out"), b.get("vis"), b.get("ten")]
+        wall = math.radians(self.contact_angle)
         g = self.ground
         raw = struct.pack(INFO_FMT, *[self._addr(p) for p in ptrs], self.n, self.cap, self._pool.hcap - 1,
                           self.n_box, self.n_parts, 1 if self.n_tris else 0, 1 if g is not None else 0,
-                          self._pool.hcap, self.n_sheet, self.n_sed, 0, 0, *[float(v) for v in self.origin], self.dx, 1.0 / self.dx, *self.gravity,
+                          self._pool.hcap, self.n_sheet, self.n_sed, self._addr(b.get("foam_info")),
+                          *[float(v) for v in self.origin], self.dx, 1.0 / self.dx, *self.gravity,
                           self.mscale, self.iscale, float(g) if g is not None else 0.0, self.rho_dx3, self.flip,
                           self.kill_z, self.tol, self.drag, self.density, self.kappa, self.spray_phi, self.mesh_thick, self.relax,
-                          self.sheet_scale)
+                          self.sheet_scale, self.viscosity / self.density, self.tension / self.density,
+                          math.cos(wall), math.sin(wall))
         if "info" not in b:
             b["info"] = buffer(self.dev, 512)
         b["info"].copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
@@ -370,7 +385,49 @@ class FlipCore:
         """Substeps a call of ``dt`` takes: no particle or collider crosses more than ``cfl`` cells per substep."""
         g = math.sqrt(sum(x * x for x in self.gravity))
         speed = self.max_speed + g * dt + max(self.box_speed, self._mesh_speed if self.n_tris else 0.0)
-        return max(1, math.ceil(dt * speed / (self.cfl * self.dx) - 1e-9))
+        return max(1, math.ceil(max(dt * speed / (self.cfl * self.dx), dt / self.tension_dt()) - 1e-9))
+
+    def tension_dt(self) -> float:
+        """Longest step the shortest capillary wave on the grid allows (Brackbill et al. 1992)."""
+        return math.sqrt(self.density * self.dx ** 3 / (4.0 * math.pi * self.tension)) if self.tension > 0 else math.inf
+
+    def _record_pressure(self, rec, h: float) -> None:
+        self._cells(rec, "fl_cells", h, C_GRID)
+        self._cells(rec, "fl_sum", h, C_CGT)
+        self._cells(rec, "fl_cg_init", h, C_ONE)
+        for _ in range(self.max_iter):
+            self._cells(rec, "fl_cg_q", h, C_CG)
+            self._cells(rec, "fl_sum", h, C_CGT)
+            self._cells(rec, "fl_cg_a", h, C_ONE)
+            self._cells(rec, "fl_cg_x", h, C_CG)
+            self._cells(rec, "fl_sum", h, C_CGT)
+            self._cells(rec, "fl_cg_b", h, C_ONE)
+            self._cells(rec, "fl_cg_d", h, C_CG)
+        rec.dispatch(self.k["fl_cg_end"], 1, self._push(h))
+        self._cells(rec, "fl_project", h, C_GRID)
+        if self.n_box:
+            self._per_particle(rec, "fl_box_force", h, self.n_box * 6 * 1024)
+
+    def _record_viscosity(self, rec, h: float) -> None:
+        rec.dispatch(self.k["fl_rearm"], 1, self._push(h))
+        self._cells(rec, "fl_vis_fill", h, C_GRID)
+        self._cells(rec, "fl_vis_w", h, C_GRID)
+        self._cells(rec, "fl_vis_s", h, C_GRID)
+        self._cells(rec, "fl_vis_init", h, C_GRID)
+        self._cells(rec, "fl_sum", h, C_CGT)
+        self._cells(rec, "fl_vis_start", h, C_ONE)
+        for _ in range(self.max_iter):
+            self._cells(rec, "fl_vis_s", h, C_CG, 1)
+            self._cells(rec, "fl_vis_q", h, C_CG)
+            self._cells(rec, "fl_sum", h, C_CGT)
+            self._cells(rec, "fl_cg_a", h, C_ONE)
+            self._cells(rec, "fl_vis_x", h, C_CG)
+            self._cells(rec, "fl_sum", h, C_CGT)
+            self._cells(rec, "fl_vis_b", h, C_ONE)
+            self._cells(rec, "fl_vis_d", h, C_CG)
+        rec.dispatch(self.k["fl_cg_end"], 1, self._push(h))
+        self._cells(rec, "fl_vis_end", h, C_GRID)
+        rec.dispatch(self.k["fl_rearm"], 1, self._push(h))
 
     def _cells(self, rec, kernel: str, h: float, args: int, off: int = 0) -> None:
         rec.dispatch_indirect(self.k[kernel], self.bufs["counts"], 4 * args, self._push(h, off))
@@ -409,21 +466,18 @@ class FlipCore:
             self._cells(rec, "fl_faces", h, C_GRID)
             if self.n_sed:
                 self._cells(rec, "fls_faces", h, C_GRID)
-            self._cells(rec, "fl_cells", h, C_GRID)
-            self._cells(rec, "fl_sum", h, C_CGT)
-            self._cells(rec, "fl_cg_init", h, C_ONE)
-            for _ in range(self.max_iter):
-                self._cells(rec, "fl_cg_q", h, C_CG)
-                self._cells(rec, "fl_sum", h, C_CGT)
-                self._cells(rec, "fl_cg_a", h, C_ONE)
-                self._cells(rec, "fl_cg_x", h, C_CG)
-                self._cells(rec, "fl_sum", h, C_CGT)
-                self._cells(rec, "fl_cg_b", h, C_ONE)
-                self._cells(rec, "fl_cg_d", h, C_CG)
-            rec.dispatch(self.k["fl_cg_end"], 1, self._push(h))
-            self._cells(rec, "fl_project", h, C_GRID)
-            if self.n_box:
-                self._per_particle(rec, "fl_box_force", h, self.n_box * 6 * 1024)
+            if self.tension > 0:
+                for off in self.ten_passes:
+                    self._cells(rec, "fl_ten_blur", h, C_GRID, off)
+                self._cells(rec, "fl_ten_n", h, C_GRID)
+                self._cells(rec, "fl_ten_k", h, C_GRID)
+            self._record_pressure(rec, h)
+            if self.viscosity > 0:
+                self._record_viscosity(rec, h)
+                self._record_pressure(rec, h)
+                self._cells(rec, "fl_vis_wall", h, C_GRID)
+            if self.tension > 0:
+                self._cells(rec, "fl_ten_skin", h, C_GRID)
             if self.n_sheet:
                 self._per_particle(rec, "fl_sheet_water", h, self.n_sheet)
             if self.n_sed:
@@ -458,6 +512,7 @@ class FlipCore:
         self.max_speed = key_float(c[C_SPEED])
         self.last_iters = int(c[C_ITERS])
         self.unconverged = int(c[C_UNCONV])
+        self.last_vis_iters = int(c[C_VITERS])
         self.spray = int(c[C_SPRAY])
         self.dead += int(c[C_DEAD])
         self.liquid_cells = int(c[C_LIQ])

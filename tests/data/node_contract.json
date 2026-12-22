@@ -1942,8 +1942,11 @@
   ],
   "params": {
    "cell": 0.02,
+   "contact_angle": 90.0,
    "density": 1000.0,
    "flip": 0.9,
+   "foam": 0.0,
+   "foam_life": 3.0,
    "ground": true,
    "hi": [
     0.2,
@@ -1958,11 +1961,13 @@
    ],
    "seed": 0,
    "shape": "box",
+   "tension": 0.0,
    "velocity": [
     0.0,
     0.0,
     0.0
-   ]
+   ],
+   "viscosity": 0.0
   }
  },
  "liquid_solver@1": {

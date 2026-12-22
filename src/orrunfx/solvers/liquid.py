@@ -32,11 +32,18 @@ SLEEP_AFTER = 1.0  # seconds at rest before the water sleeps
 SLEEP_CHECK = 0.25  # seconds between rest checks (each reads the velocities back)
 MAX_HOLD = 1.0 / 60.0  # longest step between handovers of the water's forces [s]
 SPRAY = " spray"  # surface_stores' key of a body's spray droplets: its name and this
+FOAM = " foam"  # and of its foam and bubbles
+FOAM_COLOUR = (0.86, 0.9, 0.92)
 SURFACE_KERNEL = 4.0  # spacings: a wide, well-smoothed kernel (FLIP's surface particles are noisier than MPM's;
 SURFACE_SMOOTH = 0.9  # 2 spacings left grain-sized lumps on moving water, docs/LIQUID.md "Look")
 SURFACE_RADIUS = 1.2  # spacings: the wide kernel's smoothing pulls the surface in; this keeps still water's level
 MAX_SURFACE_LEVELS = 8  # levels of a water's stores (the film reads 9 at most; spray across 10 m made 10)
 SPRAY_RADIUS = 0.4  # spacings: a droplet's radius (0.2 cells: millimetres at a 1 cm cell)
+
+
+def body_of(name: str) -> str:
+    """The water a surface store belongs to (its own name, or its spray's or foam's)."""
+    return name.removesuffix(SPRAY).removesuffix(FOAM)
 
 
 class _Points:
@@ -77,6 +84,7 @@ class _Handover:
         self.surface_key = None
         self.surface_maker = None  # orrunfx.mpm.surface.ParticleSurface over the water's particles (not spray)
         self.spray_maker = None  # and one over the spray droplets
+        self.foam_maker = None  # and one over the foam and bubbles
         self.surface_stores: dict = {}
         self.simbricks = None  # field parts as simkit bricks (rebuilt when the fields' version changes)
         self.field_version = None
@@ -143,7 +151,13 @@ class LiquidSolver:
         ground = 0.0 if (scene.tank is None and any(b.ground for b in self.bodies)) else None
         kill = min((float(b.kill_height) for b in self.bodies), default=-100.0)
         self.core = FlipCore(dx, x, v, density=float(first.density), gravity=scene.settings.gravity, ground=ground,
-                             kill_z=kill, flip=float(first.flip))
+                             kill_z=kill, flip=float(first.flip), viscosity=float(first.viscosity),
+                             tension=float(first.tension), contact_angle=float(first.contact_angle))
+        self.foam = None
+        if first.foam > 0 and len(x):
+            from ..flip.foam import Foam
+
+            self.foam = Foam(self.core, amount=float(first.foam), life=float(first.foam_life))
         self.static_boxes = np.zeros((0, 24), np.float32)
         if scene.tank is not None:  # walls reach down through the floor: no seam for water to be pushed into
             from ..flip.gates import tank_boxes
@@ -155,6 +169,8 @@ class LiquidSolver:
 
     def reset(self) -> None:
         self.c.reset()
+        if self.foam is not None:
+            self.foam.reset()
         if self.mixture is not None:
             self.mixture[0].reset()
             self.c.set_sediment(None)
@@ -303,6 +319,8 @@ class LiquidSolver:
         self._t.dt = 0.0  # no new reaction forces unless the water steps now
         if self.asleep or self.frozen:
             self.slept_calls += 1
+            if self.foam is not None and self.foam.n and not self.frozen:
+                self.foam.step(dt)  # still water, but its foam goes on fading
             return
         self._acc += dt
         if self._acc < self._due() * (1.0 - 1e-6):
@@ -322,6 +340,8 @@ class LiquidSolver:
             exchange.step(mpm.c, self.c, h)
         else:
             self.c.run(h)
+        if self.foam is not None:
+            self.foam.step(h)
         self._t.dt = h
         self._t.pushed = None
         self.steps += 1
@@ -424,7 +444,7 @@ class LiquidSolver:
     def surface_stores(self) -> dict:
         """The water's surface now as brick stores built on the GPU (orrunfx.mpm.surface's particle surface), made
         once per call: {first body's name: the water (its particles in the water, a wide smoothed kernel), that name
-        + SPRAY: the spray as small droplets}. Their grids grow (rebuilt with room to spare) when the water leaves
+        + SPRAY: the spray as small droplets, + FOAM: its foam and bubbles as smaller specks}. Their grids grow (rebuilt with room to spare) when the water leaves
         them: there is no domain box."""
         t = self._t
         if t.surface_key == self.frame_calls:
@@ -437,10 +457,13 @@ class LiquidSolver:
                 pts = x[f == kind]
                 if len(pts):
                     out[key] = self._surface(attr, pts, key, spray=kind == 1)
+            if self.foam is not None and self.foam.n:
+                out[name + FOAM] = self._surface("foam_maker", self.foam.positions(), name + FOAM, spray=True,
+                                                 cap=self.foam.cap)
         t.surface_stores, t.surface_key = out, self.frame_calls
         return out
 
-    def _surface(self, attr: str, pts: np.ndarray, name: str, spray: bool):
+    def _surface(self, attr: str, pts: np.ndarray, name: str, spray: bool, cap: int = 0):
         from ..mpm.surface import ParticleSurface
         from ..unified.bricks import BRICK
 
@@ -453,7 +476,7 @@ class LiquidSolver:
             room = min(max(0.5 * span, 0.25), 2.0)
             # the store's finest cell, coarser when spray has spread far: its levels stay within what the film reads
             cell = max(0.25 * self.c.dx, (span + 2.0 * room) / (BRICK * 2.0 ** MAX_SURFACE_LEVELS))
-            points = _Points(self.c, max(len(pts), self.c.n))
+            points = _Points(self.c, max(len(pts), cap or self.c.n))
             if spray:
                 mk = ParticleSurface(points, lo - room, hi + room, 0.5 * self.c.dx, cell=cell, aniso=False,
                                      radius=SPRAY_RADIUS)
@@ -496,7 +519,8 @@ class LiquidSolver:
         return {"particles": int(c.n), "bodies": len(self.bodies), "cell": c.dx, "blocks": c.active_blocks(),
                 "pool": int(c.cap), "substeps": int(c.last_substeps), "max_speed": float(c.max_speed),
                 "pool_grows": int(c.grows), "pressure_iterations": int(c.last_iters),
-                "unconverged": int(c.unconverged), "spray": int(c.spray), "gone": int(c.dead),
+                "viscosity_iterations": int(c.last_vis_iters),
+                "unconverged": int(c.unconverged), "spray": int(c.spray), "foam": dict(self.foam.kinds) if self.foam is not None else {}, "gone": int(c.dead),
                 "liquid_cells": int(getattr(c, "liquid_cells", 0)), "asleep": bool(self.asleep),
                 "slept_calls": int(self.slept_calls), "steps": int(self.steps), "frozen": bool(self.frozen)}
 
@@ -542,7 +566,9 @@ def check_scene(scene: Scene) -> None:
     for b in scene.liquid_bodies:
         if b.shape not in LIQUID_SHAPES:
             raise ValueError(f"water {b.name!r}: shape {b.shape!r} (one of {', '.join(LIQUID_SHAPES)})")
-        if any(not math.isfinite(v) for v in (*b.lo, *b.hi, *b.velocity, b.cell, b.density, b.flip, b.kill_height)):
+        if any(not math.isfinite(v) for v in (*b.lo, *b.hi, *b.velocity, b.cell, b.density, b.flip, b.kill_height,
+                                         b.viscosity, b.tension, b.contact_angle,
+                                         b.foam, b.foam_life)):
             raise ValueError(f"water {b.name!r}: box, velocity and values must be finite")
         if not b.cell > 0:
             raise ValueError(f"water {b.name!r}: cell must be more than 0")
@@ -550,11 +576,18 @@ def check_scene(scene: Scene) -> None:
             raise ValueError(f"water {b.name!r}: density must be more than 0")
         if not 0.0 <= b.flip <= 1.0:
             raise ValueError(f"water {b.name!r}: splash (flip) must be 0 to 1")
+        if b.viscosity < 0 or b.tension < 0:
+            raise ValueError(f"water {b.name!r}: thickness and surface tension cannot be negative")
+        if b.foam < 0 or not b.foam_life > 0:
+            raise ValueError(f"water {b.name!r}: foam cannot be negative and has to last more than 0 seconds")
+        if not 0.0 < b.contact_angle < 180.0:
+            raise ValueError(f"water {b.name!r}: contact angle must be between 0 and 180 degrees")
         # every body is seeded at its solver's finest cell (build), not its own
         cell = min(float(o.cell) for o in scene.liquid_bodies if o.solver == b.solver)
         first = next(o for o in scene.liquid_bodies if o.solver == b.solver)
-        if (b.density, b.flip) != (first.density, first.flip):
-            raise ValueError(f"water {b.name!r}: density and splash must match {first.name!r} (one liquid solver "
+        if any(getattr(b, k) != getattr(first, k) for k in ("density", "flip", "viscosity", "tension", "contact_angle", "foam", "foam_life")):
+            raise ValueError(f"water {b.name!r}: density, splash, thickness, surface tension, contact angle and foam "
+                             f"must match {first.name!r} (one liquid solver "
                              "simulates one water; give other water its own Liquid Solver)")
         n = int(np.prod(np.maximum(np.floor((np.asarray(b.hi, float) - np.asarray(b.lo, float)) / (cell / 2)), 1)))
         total[b.solver] = total.get(b.solver, 0) + n

@@ -48,9 +48,12 @@ class Kernels:
         key = (id(rp), module)
         hit = cls._cache.get(key)  # the entry holds its Replay, so an id is reused only after close() drops it
         if hit is None or hit[0] is not rp:
+            hit = cls._cache[key] = (rp, {})
+        new = [e for e in entries if e not in hit[1]]
+        if new:  # (a module's optional parts ask for their own kernels later)
             mod = rp.device.load_module(str(SHADERS / module))
-            cls._cache[key] = (rp, {e: rp.kernel(mod, e) for e in entries})
-        return cls._cache[key][1]
+            hit[1].update({e: rp.kernel(mod, e) for e in new})
+        return hit[1]
 
     @classmethod
     def drop(cls, rp) -> None:

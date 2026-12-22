@@ -802,7 +802,11 @@ class LiquidBody:
     boxes, field models, characters; ``ground`` adds the ground plane at z = 0 when there is no tank). ``cell`` is
     the grid's cell [m] (8 particles a cell; one solver takes its bodies' finest). ``flip`` is the share of FLIP
     in the PIC/FLIP blend (1 lively and splashy, 0 calm and smooth). Water that falls below ``kill_height`` [m]
-    stops for good. ``seed`` jitters the particles' places."""
+    stops for good. ``seed`` jitters the particles' places. ``viscosity`` [Pa s] thickens it (honey about 10; 0 as
+    thin as the grid allows), ``tension`` [N/m] pulls its surface tight (water 0.072; it only shows on drops and
+    ripples a few cells across), and ``contact_angle`` [degrees] is how it then meets walls: under 90 it wets them,
+    over 90 it beads. ``foam`` scales how much foam, bubbles and fine spray the water makes where it breaks (0 none,
+    1 a rough sea's share), which then last about ``foam_life`` seconds."""
 
     name: str
     shape: str = "box"
@@ -816,6 +820,11 @@ class LiquidBody:
     kill_height: float = -100.0
     seed: int = 0
     solver: str = "liquid"
+    viscosity: float = 0.0
+    tension: float = 0.0
+    contact_angle: float = 90.0
+    foam: float = 0.0
+    foam_life: float = 3.0
 
 
 @dataclass
