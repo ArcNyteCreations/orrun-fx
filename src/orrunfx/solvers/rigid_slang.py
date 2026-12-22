@@ -215,6 +215,7 @@ class SlangRigidSolver:
 
     def reset(self) -> None:
         self._mirrored = False
+        self._idle = None  # the forces every body sleeps under, once all of them do (step has nothing to do then)
         self._frozen = None
         self._frozen_qd = None
         self.frozen_frames = 0
@@ -288,15 +289,21 @@ class SlangRigidSolver:
     def end_frame(self, frame_dt: float) -> None:
         """Once a frame: put still islands to sleep, and make room for more contacts before they run out."""
         self._mirrored = False
+        if self._idle is not None:
+            assert self.sleep is not None
+            self.sleep.frames_asleep += self.core.nb
+            return
         self.core.grow()
         if self.sleep is not None:
-            self.sleep.end_frame(frame_dt)
+            if self.sleep.end_frame(frame_dt) and self.debris is None and self._frozen is None:
+                self._idle = self.core.read("force")[: 6 * self.core.nb].reshape(-1, 6)
         if self._frozen is not None:
             self.frozen_frames += int(self._frozen.sum())
 
     def step(self, dt: float) -> None:
         self._mirrored = False
-        self.core.step(dt)
+        if self._idle is None:  # with every body asleep and nothing new pushing, a step would change nothing
+            self.core.step(dt)
 
     def after_steps(self) -> None:
         """The boxes handed out follow the bodies to where the steps left them: whoever pushes back at the end of this
@@ -396,6 +403,10 @@ class SlangRigidSolver:
             w = np.where(ma > 0, m / (m + np.maximum(ma, 0.0)), 1.0)[:, None]
             f = w * f - (1.0 - w) * m[:, None] * np.asarray(self._gravity)
             t = w * t
+        if self._idle is not None:  # the GPU's own wake rule (rb_wake_mark), asked before the step is skipped
+            g = float(np.linalg.norm(self._gravity))
+            if (np.linalg.norm(f - self._idle[:, :3], axis=1) > self.core.force_share * self.core.mass[: len(f)] * g).any():
+                self._idle = None
         self.core.write("force", np.concatenate([f, t], 1))
 
     # -- data out ---------------------------------------------------------------
@@ -408,11 +419,11 @@ class SlangRigidSolver:
         return np.concatenate([x - _rotate(q, self._com), q], 1).astype(np.float32)
 
     def _set_qd(self, v) -> None:
-        self._mirrored = False
+        self._mirrored, self._idle = False, None
         self.core.write("v", v)
 
     def _set_q(self, a) -> None:
-        self._mirrored = False
+        self._mirrored, self._idle = False, None
         a = np.asarray(a, np.float64).reshape(-1, 7)
         self.core.write("x", a[:, :3] + _rotate(a[:, 3:], self._com))
         self.core.write("q", a[:, 3:])

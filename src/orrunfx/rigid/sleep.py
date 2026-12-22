@@ -59,10 +59,11 @@ class SlangRigidSleep:
         self._was_asleep = np.zeros(self.n, bool)
         self.frames_asleep = self.wakes = 0
 
-    def end_frame(self, frame_dt: float) -> None:
+    def end_frame(self, frame_dt: float) -> bool:
+        """Put still islands to sleep. True when every body was asleep through the frame already."""
         s, n, core = self.solver, self.n, self.solver.core
         if not n:
-            return
+            return False
         held = core.read("held", np.int32)[:n]
         asleep = (held & ASLEEP) != 0
         v = core.read("v")[: 6 * n].reshape(n, 6)
@@ -91,13 +92,14 @@ class SlangRigidSleep:
             core.write("island", new, np.int32)
         self._was_asleep = asleep | now
         if not now.any():
-            return
+            return bool(asleep.all())
         core.write("held", np.where(now, held | ASLEEP, held), np.int32)
         v[now] = 0.0
         core.write("v", v)
         slept = core.read("slept")[: 6 * n].reshape(n, 6)
         slept[now] = core.read("force")[: 6 * n].reshape(n, 6)[now]
         core.write("slept", slept)
+        return False
 
     def stats(self) -> dict:
         asleep = int(self.asleep.numpy().sum())
