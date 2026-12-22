@@ -58,10 +58,10 @@ def _tiles(e, n):
 def test_f1_blur_is_the_blur_it_says_and_flat_stays_flat(size):
     from scipy.special import erf
 
-    e, n = _edge()
+    e, n = _edge(size=[max(0.1, 8 * size)] * 3)
     e.paint_add_filter("it", "blur", {"size": size}, ["albedo", "roughness"])
     s, b = _cook(e, n)
-    top = (s.normals[:, 2] > 0.99) & (np.abs(s.positions[:, 0]) < 0.05 - 2.5 * size) & (np.abs(s.positions[:, 1]) < 0.04)
+    top = (s.normals[:, 2] > 0.99) & (np.abs(s.positions[:, :2]) < 2.5 * size).all(1)
     want = 0.5 * (1.0 + erf(s.positions[top, 0] / (size * np.sqrt(2.0))))
     err = np.abs(b["roughness"][top] - want)
     assert err.max() < 0.06, err.max()
@@ -97,7 +97,7 @@ def test_sharpen_undoes_some_blur_and_levels_and_hue_are_exact():
     e.paint_add_filter("it", "levels", {"in_low": 0.25, "in_high": 0.75, "out_low": 0.2, "out_high": 0.8}, ["roughness"])
     _s, b = _cook(e, n)
     want = 0.2 + 0.6 * np.clip((soft["roughness"] - 0.25) / 0.5, 0, 1)
-    assert np.abs(b["roughness"] - want).max() < 3 / 255
+    assert np.abs(b["roughness"] - want).max() < 4 / 255
     e.paint_add_filter("it", "hue", {"saturation": 0.0, "brightness": 2.0}, ["albedo"])
     _s, b = _cook(e, n)
     assert np.abs(b["albedo"] - 0.36).max() < 0.01

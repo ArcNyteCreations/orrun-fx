@@ -33,7 +33,7 @@ SPATIAL = ("blur", "sharpen", "warp")
 CHANNELS = ("albedo", "roughness", "metal")  # what a filter works on when it names none
 RANGE = {"roughness": (0.0, 1.0), "metal": (0.0, 1.0), "specular": (0.0, 1.0), "anisotropy": (0.0, 1.0), "opacity": (0.0, 1.0),
          "coat": (0.0, 1.0), "albedo": (0.0, np.inf), "emission": (0.0, np.inf)}
-FINE = 2.5  # a blur under this many sample spacings runs on the samples, a wider one on clumps
+FINE = 4.0  # a blur under this many sample spacings runs on the samples, a wider one on clumps
 
 
 class NeedsWhole(Exception):

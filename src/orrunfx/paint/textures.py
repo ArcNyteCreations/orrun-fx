@@ -101,7 +101,7 @@ def evaluate(samples, ch: str, spec: dict, call) -> tuple[np.ndarray, np.ndarray
         lo, hi = float(t["in_low"]), float(t["in_high"])
         span = hi - lo if abs(hi - lo) > 1e-9 else 1e-9
         x = np.clip((a - lo) / span, 0.0, 1.0) ** (1.0 / float(t["gamma"]))
-        return float(t["out_low"]) + (float(t["out_high"]) - float(t["out_low"])) * x, alpha
+        return float(t["walllow"]) + (float(t["wallhigh"]) - float(t["walllow"])) * x, alpha
     if op == "hue":
         return hue(a, float(t["hue"]), float(t["saturation"]), float(t["brightness"])), alpha
     if op == "ramp":
@@ -184,8 +184,8 @@ def drips(samples, t: dict) -> np.ndarray:
     """Runs down the surface, 0 to 1: strongest where each starts, thinning and fading as it goes, with a round end.
 
     Space across the way down is cut into cells of a few widths; each may hold a line of runs one under the other, that
-    starts at its own height. A run shows where the surface comes near its line, so it goes round corners, and only on
-    surfaces that something could run down."""
+    starts at its own height. A run is as wide as it is whichever way the wall faces, and shows only on surfaces that
+    something could run down."""
     from splatchar.paint.noise import _hash3
 
     down = np.asarray(t["direction"], np.float64)
@@ -196,11 +196,13 @@ def drips(samples, t: dict) -> np.ndarray:
     v = np.cross(down, u)
     width, length, seed = float(t["width"]), float(t["length"]), int(t["seed"])
     amount, wander = float(t["amount"]), float(t["wander"])
-    cell, pitch = 4.0 * width, 1.6 * length
+    cell, pitch = 3.0 * width, 1.6 * length
     out = np.zeros(len(samples))
     for at in range(0, len(samples), 1 << 18):
         p, n = samples.positions[at:at + (1 << 18)], samples.normals[at:at + (1 << 18)]
         z = p @ down
+        wall = np.stack([n @ u, n @ v], 1)  # which way the wall faces, seen from above
+        wall /= np.maximum(np.linalg.norm(wall, axis=1, keepdims=True), 1e-9)
         q = np.stack([p @ u, p @ v], 1)
         c = np.floor(q / cell).astype(np.int64)
         best = np.zeros(len(p))
@@ -213,11 +215,12 @@ def drips(samples, t: dict) -> np.ndarray:
             x = (s - run) * pitch / (length * (0.35 + 0.65 * hr[1]))  # 0 at its start, 1 at its end
             sway = wander * width * np.stack([np.sin(z / (6.0 * width) + 6.283 * h[3]), np.cos(z / (7.3 * width) + 6.283 * h[2])], 1)
             mid = (k + 0.2 + 0.6 * np.stack(h[:2], 1)) * cell + sway
-            d = np.linalg.norm(q - mid, axis=1)
+            away = np.abs(((q - mid) * wall).sum(1)) / cell  # a line well in front of the wall or behind it isn't on it
+            d = np.abs((q - mid) @ np.array([0.0, 1.0]) * wall[:, 0] - (q - mid) @ np.array([1.0, 0.0]) * wall[:, 1])
             r = 0.5 * width * (0.6 + 0.8 * hr[2]) * (1.0 - 0.45 * np.clip(x, 0.0, 1.0))
             end = np.maximum(x - 1.0, 0.0) * length * (0.35 + 0.65 * hr[1])  # past its end: a round tip
             edge = np.clip((r - np.hypot(d, end)) / (0.35 * width) + 0.5, 0.0, 1.0)
-            best = np.maximum(best, np.where(hr[0] < amount, edge * (1.0 - 0.6 * np.clip(x, 0.0, 1.0)), 0.0))
+            best = np.maximum(best, np.where(hr[0] < amount, np.clip(3.0 - 4.0 * away, 0.0, 1.0) * edge * (1.0 - 0.6 * np.clip(x, 0.0, 1.0)), 0.0))
         steep = np.clip((np.sqrt(np.maximum(1.0 - (n @ down) ** 2, 0.0)) - 0.3) / 0.4, 0.0, 1.0)
         out[at:at + (1 << 18)] = best * steep
     return out
