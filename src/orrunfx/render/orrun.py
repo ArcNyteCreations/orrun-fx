@@ -294,6 +294,7 @@ def _pieces(b: _Builder) -> None:
                 base += len(v)
             if verts:
                 broken.add(b, br, np.concatenate(verts), np.concatenate(tris), np.concatenate(parts))
+    broken.bars(b)
     broken.chunks(b, brk)
     broken.dust(b, brk)
 

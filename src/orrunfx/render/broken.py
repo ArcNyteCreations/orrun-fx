@@ -85,6 +85,25 @@ def _turn(q: np.ndarray, v: np.ndarray) -> np.ndarray:
     return v + w * t + np.cross(np.broadcast_to(u, v.shape), t)
 
 
+def bars(b) -> None:
+    """Steel bars, bent as the pieces they are cast in lie."""
+    from ..destruction.rebar import tube
+
+    c = getattr(b.shot.snap, "bars", None)
+    if not c or not len(c["n"]):
+        return
+    vs, fs, base, at = [], [], 0, 0
+    for n, r in zip(c["n"], c["r"], strict=True):
+        if n > 1:
+            v, f = tube(c["x"][at:at + n], float(r))
+            vs.append(v)
+            fs.append(f + base)
+            base += len(v)
+        at += n
+    if vs:
+        b.mesh("rebar", np.concatenate(vs), np.concatenate(fs), b.material("rust", colour=(0.16, 0.09, 0.06), roughness=0.75))
+
+
 def chunks(b, brk: list) -> None:
     """The shards of every breakable, as shapes of its material (``<name>.shards``), with their own motion."""
     c = getattr(b.shot.snap, "chunks", None)

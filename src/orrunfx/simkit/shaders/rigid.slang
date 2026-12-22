@@ -955,7 +955,8 @@ float3 contact_force(Rigid* s, float* p, float* d, float3 u, out float3x3 K, out
 }
 
 // bond data (36 floats): anchor a 3, anchor b 3, rest rotation 4, axis a 3, axis b 3, normal a 3, tension,
-// compression, shear, torque, stiffness (0 = rigid), angular stiffness (0 = rigid), rho, rho_ang, pad
+// compression, shear, torque, stiffness (0 = rigid), angular stiffness (0 = rigid), give (0 = snaps), how much of it is
+// used, lever, softens, pad
 struct BondF { float3 F, T, ra, rb; float3x3 K, Ka; };
 BondF bond_force(Rigid* s, int c, float h2)
 {
@@ -1154,6 +1155,49 @@ void rb_sweep(uint t: SV_GroupIndex)
 void rb_dual_bond(uint3 tid: SV_DispatchThreadID) { dual_bond(pc.s, int(tid.x)); }
 
 // ---- end of the step -----------------------------------------------------------------------------------------------
+// a bond at its strength gives way for good: its rest shape follows, so what is left of the strain is what its strength
+// holds. False: it has given all it had
+bool flow(Rigid* s, int c, bool pulled, bool turned)
+{
+    float* d = s.bdata + 36 * c;
+    float* l = s.blam + 8 * c;
+    float inv = 1.0 / (pc.h * pc.h);
+    int a = s.bond[4 * c], b = s.bond[4 * c + 1];
+    float4 qa = a >= 0 ? ld4(s.q, a) : float4(0, 0, 0, 1), qb = b >= 0 ? ld4(s.q, b) : float4(0, 0, 0, 1);
+    float went = 0.0;
+    if (pulled)
+    {
+        float3 u = between(s, a, b, qrot(qa, at3(d)), qrot(qb, at3(d + 3)));
+        float3 kept = d[23] > 0.0 ? -at3(l) * inv / d[23] : float3(0);
+        float3 du = u - kept;
+        if (dot(du, at3(l)) < 0.0)  // (against the force: the force does work on it)
+        {
+            put3(d + 3, at3(d + 3) + qrot(qinv(qb), du));
+            went += length(du);
+        }
+    }
+    if (turned)
+    {
+        float3 th = qlog(qmul(qb, qinv(qmul(qa, at4(d + 6)))));
+        float3 kept = d[24] > 0.0 ? at3(l + 3) * inv / d[24] : float3(0);
+        float3 dth = th - kept;
+        if (dot(dth, at3(l + 3)) > 0.0)
+        {
+            st4(d + 6, 0, normalize(qmul(qinv(qa), qmul(qexp(-kept), qb))));
+            went += length(dth) * d[27];
+        }
+    }
+    float was = d[26];
+    d[26] = was + went;
+    if (d[26] >= d[25]) return false;
+    if (d[28] > 0.0)
+    {
+        float left = (d[25] - d[26]) / (d[25] - was);
+        for (int k = 19; k < 23; ++k) d[k] *= left;
+    }
+    return true;
+}
+
 [shader("compute")][numthreads(64, 1, 1)]
 void rb_break(uint3 tid: SV_DispatchThreadID)
 {
@@ -1174,6 +1218,7 @@ void rb_break(uint3 tid: SV_DispatchThreadID)
     s.load[c] = use;
     st3(s.bforce, c, float3(fn, fs, t));
     s.peak[c] = max(s.peak[c], length(f));
+    if (use > 0.999 && d[25] > 0.0 && d[26] < d[25] && flow(s, c, max(max(u1, u2), u3) > 0.999, u4 > 0.999)) return;
     if (use > 0.999)
     {
         s.broken[c] = 1;

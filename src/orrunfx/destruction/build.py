@@ -226,7 +226,8 @@ def bonds_for(br: Breakable, fr: F.Fracture, first_body: int, floor_z: float | N
         out.append(Bond(first_body + fc.a, first_body + fc.b, fc.centre, fc.normal,
                         tension=m.tensile * a * k * pull, compression=m.compressive * a * k,
                         shear=m.shear * a * k * slide, torque=m.tensile * a ** 1.5 / 6.0 * k * pull,
-                        kind=KIND_GLUE, group=br.name, material_stiffness=m.youngs * a / size, area=a))
+                        kind=KIND_GLUE, group=br.name, material_stiffness=m.youngs * a / size, area=a,
+                        give=br.bend * size, lever=0.5 * a**0.5, softens=True))
     if br.anchored and floor_z is not None and not br.fissure:
         tol = 1e-3 + 1e-4 * fr.volume ** (1 / 3)
         for p in fr.pieces:
@@ -243,7 +244,8 @@ def bonds_for(br: Breakable, fr: F.Fracture, first_body: int, floor_z: float | N
             out.append(Bond(first_body + p.index, -1, cen, np.array([0.0, 0.0, -1.0]),
                             tension=m.tensile * a * k, compression=m.compressive * a * k, shear=m.shear * a * k,
                             torque=m.tensile * a ** 1.5 / 6.0 * k, kind=KIND_GLUE, group=br.name,
-                            material_stiffness=m.youngs * a / (0.5 * size), area=a))
+                            material_stiffness=m.youngs * a / (0.5 * size), area=a, give=br.bend * size,
+                            lever=0.5 * a**0.5, softens=True))
     return out
 
 

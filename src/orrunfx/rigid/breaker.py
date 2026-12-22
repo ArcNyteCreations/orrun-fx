@@ -19,6 +19,7 @@ import numpy as np
 
 from ..destruction import cuts as C
 from ..destruction.bonds import KIND_GLUE, Bond, solver_stiffness
+from ..destruction.rebar import GROUP as REBAR
 from ..simkit.prims import Kernels, buffer
 from .bonds import BondTable
 from .core import BATCH, GONE, MAX_HITS, Part
@@ -57,6 +58,7 @@ class Breaker:
         self.made, self.bonds0 = core.made, len(core.bonds) if core.bonds is not None else 0
         self._bodies0, self._skip0 = list(core.bodies), list(skip)
         self._bonds_first = list(core.bonds.bonds) if core.bonds is not None else []
+        self._built = np.array(core.data0)
         self._k0 = core.bonds.stiffness.copy() if core.bonds is not None else np.zeros(0)
         self.size = [max((bb.fracture.volume / max(len(bb.fracture.pieces), 1)) ** (1 / 3), 1e-6) for _, bb in solids]
         self.room = [room_of(br, len(bb.fracture.pieces)) for br, bb in solids]
@@ -101,6 +103,7 @@ class Breaker:
             self.arm()
             return
         self._start()
+        self._built = np.zeros((0, 36), np.float32)
         self._flags = (broken, broke_step)
         for c, s in zip(C.from_array(log[:, : C.COLUMNS]), log[:, -1], strict=True):
             self._build(c, int(s))
@@ -129,7 +132,8 @@ class Breaker:
     def arm(self) -> None:
         self.core.write("crush", self.crush())
 
-    def _upload(self) -> None:
+    def _upload(self, kept: np.ndarray | None = None) -> None:
+        """``kept``: the bonds' rows as they are now, to carry on from."""
         core = self.core
         new = [core.set_shapes(), core.set_skip(self.skip)]
         if self.bond_list:
@@ -138,6 +142,13 @@ class Breaker:
             t = BondTable(self.bond_list, x, np.array([p.rotation for p in core.bodies], float), self.stiffness)
             core.bonds = t
             data, lam = t.rows(core.mass[:n], core.inertia[:n])
+            built, self._built = self._built, data.copy()
+            if core.yields and kept is not None:  # what has given stays given
+                m = min(len(built), len(kept))
+                data[:m, 3:6] += kept[:m, 3:6] - built[:m, 3:6]
+                data[:m, 6:10], data[:m, 26] = kept[:m, 6:10], kept[:m, 26]
+                data[:m, 19:23] *= kept[:m, 19:23] / built[:m, 19:23]
+            core.data0 = self._built
             core.lam0[:] = 0.0
             core.lam0[: len(t)] = lam
             new.append(core.set_bonds(data))
@@ -186,7 +197,7 @@ class Breaker:
             first = i
             for n, (j, f, x) in enumerate(got):
                 mine = replace(b, **{side: c.first + j}, point=x, tension=b.tension * f, compression=b.compression * f,
-                               shear=b.shear * f, torque=b.torque * f**1.5, material_stiffness=b.material_stiffness * f,
+                               shear=b.shear * f, torque=b.torque * f**1.5, lever=b.lever * f**0.5, material_stiffness=b.material_stiffness * f,
                                area=b.area * f)
                 if n == 0:
                     self.bond_list[i], at = mine, i
@@ -199,7 +210,7 @@ class Breaker:
                 shares.append((i, i, got[0][1]))
             # parts that touch the neighbour without holding it start in it by its roughness: apart while the glue holds
             other = b.b if side == "a" else b.a
-            if other >= 0 and b.kind == KIND_GLUE:
+            if other >= 0 and b.kind == KIND_GLUE and not b.group.startswith(REBAR):
                 self.skip = [s for s in self.skip if s[2] != i]
                 self.skip += [(c.first + j, other, first) for j in range(len(parts))]
         self.skip += [(c.first + j, (y if x == c.body else x), -1) for x, y, b in self.skip if b < 0 and c.body in (x, y)
@@ -213,7 +224,8 @@ class Breaker:
             length = size / len(parts) ** (1 / 3)
             bond = Bond(c.first + fc.a, c.first + fc.b, fc.centre, fc.normal, tension=m.tensile * a * s, compression=m.compressive * a * s,
                         shear=m.shear * a * s, torque=m.tensile * a**1.5 / 6.0 * s, kind=KIND_GLUE, group=br.name,
-                        material_stiffness=m.youngs * a / length, area=a)
+                        material_stiffness=m.youngs * a / length, area=a, give=br.bend * length,
+                        lever=0.5 * a**0.5, softens=True)
             at = self._add_bond(bond, 0.0)
             inner.append(bond)
             for e in (bond.a, bond.b):
@@ -249,7 +261,7 @@ class Breaker:
     def _copy(self, back: bool) -> None:
         """Keep the solver's state, or bring the kept one back."""
         core = self.core
-        live = [core.b[n] for n in SAVED] + [p.b[n] for p in self._pools() for n in p.SAVED]
+        live = [core.b[n] for n in (*SAVED, *(("bdata",) if core.yields else ()))] + [p.b[n] for p in self._pools() for n in p.SAVED]
         key = tuple(int(b.device_address) for b in live)
         kept = self._saves.get("key") == key
         if not kept:
@@ -323,7 +335,7 @@ class Breaker:
             shares += self._build(c, step)
             done.append(c)
         if done:
-            self._upload()
+            self._upload(core.read("bdata").reshape(-1, 36) if core.yields else None)
             self._take_over(done, shares, had)
         crush = self.crush()
         crush[[b for b in self.keep if b not in self.dead], 0] = 0.0

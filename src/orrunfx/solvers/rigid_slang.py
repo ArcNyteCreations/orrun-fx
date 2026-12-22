@@ -16,6 +16,7 @@ import warp as wp
 
 from ..coupling.interfaces import BoxColliders, ForceBatch, box_planes, hull_planes
 from ..destruction.bonds import FAILURES, KIND_GLUE, Bond, solver_stiffness
+from ..destruction.rebar import GROUP as REBAR
 from ..rigid.bonds import BondTable
 from ..rigid.core import MAX_EVENTS, Part, Plane, RigidCore
 from ..rigid.hull import box, convex_hull
@@ -119,8 +120,9 @@ class SlangRigidSolver:
         skip: list = []
         bonds = self._add_breakables(scene, parts, half, skip)
         bonds += self._add_joints(scene, boxes, len(bonds))
+        bonds += self._add_rebar(scene, len(bonds))
         self._reported = len(bonds)  # welds come after: they never break and no report counts them
-        skip += [(b.a, b.b, k) for k, b in enumerate(bonds) if b.b >= 0 and b.kind == KIND_GLUE]
+        skip += [(b.a, b.b, k) for k, b in enumerate(bonds) if b.b >= 0 and b.kind == KIND_GLUE and not b.group.startswith(REBAR)]
         for i, o in enumerate(boxes):
             if getattr(o, "weld", ""):
                 j = index[o.weld]
@@ -291,6 +293,49 @@ class SlangRigidSolver:
             bonds += new
         skip += [(i, j, -1) for i, j in overlapping_hulls(hulls)]
         return bonds
+
+    def _add_rebar(self, scene: Scene, first_bond: int) -> list:
+        """Bonds of the steel bars in breakables that have them."""
+        from ..destruction import build as D
+        from ..destruction.rebar import cast
+
+        self.bars: list = []  # rebar.Cast
+        by_name = {b.name: b for b in scene.breakables}
+        bonds: list = []
+        for bb in self.breakables:
+            br = by_name[bb.name]
+            if br.rebar > 0:
+                got, new = cast(br, bb.fracture, D.world_mesh(br)[0], bb.first_body, first_bond + len(bonds))
+                self.bars += got
+                bonds += new
+        return bonds
+
+    def bar_lines(self) -> dict | None:
+        """The bars as they are now, for drawing: ``x`` (N, 3) points, ``n`` how many each run has, ``r`` its radius. A
+        snapped bar is two runs."""
+        if not self.bars:
+            return None
+        x, q = (a.astype(float) for a in self._poses())
+        broken = self.core.read("broken", np.int32) != 0
+        rest = self.core.x0
+        pts, count, radius = [], [], []
+        for c in self.bars:
+            body = np.array([self._part_at(b, p) for b, p in zip(c.body, c.at, strict=True)])
+            p = x[body] + _rotate(q[body], np.array(c.at) - rest[body])
+            cut = [0, *[k for k, i in enumerate(c.link) if i >= 0 and broken[i]], len(p)]
+            for a, b in zip(cut[:-1], cut[1:], strict=True):
+                pts.append(p[a:b])
+                count.append(b - a)
+                radius.append(c.radius)
+        return {"x": np.concatenate(pts).astype(np.float32), "n": np.array(count, np.int32), "r": np.array(radius, np.float32)}
+
+    def _part_at(self, body: int, at: np.ndarray) -> int:
+        """The body that now has the rest place ``at`` of a piece that may have broken again."""
+        br = self.breaker
+        while br is not None and body in br.dead:
+            c = next(c for c in br.cuts if c.body == body)
+            body = min(range(c.first, c.first + c.count), key=lambda b: float(np.linalg.norm(br.pieces[b].centre - at)))
+        return body
 
     def _add_joints(self, scene: Scene, boxes: list, first_bond: int) -> list:
         """Bonds of the scene's joints (constraint networks) between this solver's bodies."""

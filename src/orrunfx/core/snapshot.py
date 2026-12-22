@@ -42,6 +42,7 @@ class Snapshot:
     # a shot, and kind (K,), the index of the breakable among those the rigid solver has
     chunks: dict | None = None
     cuts: np.ndarray | None = None  # pieces that broke again so far (destruction.cuts.to_array), None: none can
+    bars: dict | None = None  # steel bars in broken things, as drawn (solvers/rigid_slang.py bar_lines)
     dust_age: np.ndarray | None = None  # each dust point's age, 0 new to 1 gone (D,)
     sheets: dict = field(default_factory=dict)  # metal sheet name -> (points (V, 3), triangles (F, 3))
     # MPM body name -> (positions (N, 3), speeds (N,), material colour (3,)); every k-th past VIEW_POINTS in all
@@ -149,6 +150,7 @@ def snapshot(engine: Engine, step_ms: float = 0.0, full: bool = False) -> Snapsh
     if "rigid" in sim.solvers:
         s.bodies = sim.solvers["rigid"].body_transforms().copy()
         s.cuts = cuts_of(sim.solvers["rigid"])
+        s.bars = sim.solvers["rigid"].bar_lines() if hasattr(sim.solvers["rigid"], "bar_lines") else None
         s.joints = sim.solvers["rigid"].joint_points()
         rub = rubble(sim.solvers["rigid"])
         if rub is not None:

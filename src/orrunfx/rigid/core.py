@@ -91,6 +91,7 @@ class RigidCore:
         self.ng = self.nb + len(statics)
         self.nbond = (len(bonds) if bonds is not None else 0) + (int(bond_room) if bodies else 0)
         self.breaker: Any = None  # rigid.breaker.Breaker
+        self.yields = self.bonds is not None and bool(self.bonds.give[:, 0].any())  # bonds that change as they give (bdata)
         self.cues: Any = None  # the kernels of rigid_cues.slang, once something waits (set_cues)
         self.iterations = int(iterations)
         self.break_rounds = 2
@@ -246,6 +247,7 @@ class RigidCore:
         n = len(self.bonds) if self.bonds is not None else 0
         if n:
             data, self.lam0[:n] = self.bonds.rows(self.mass, self.inertia)
+        self.data0 = data
         self.set_bonds(data)
         self.broken0 = (np.arange(m) >= n).astype(np.int32)
         self._buf("blam", self.lam0, np.float32)
@@ -422,13 +424,16 @@ class RigidCore:
         self.touch()
         return True
 
+    def state(self) -> tuple[str, ...]:
+        return (*STATE, "bdata") if self.yields else STATE
+
     def before_checkpoint(self) -> None:
         """Copy what carries from step to step into numpy arrays the checkpoint keeps (its walk skips GPU buffers). Of the
         pairs and break events only the part in use, so a long shot's checkpoints stay small."""
         last = 1 - self.parity
         pairs = int(self.read("pair_at", np.uint32)[(last + 1) * (self.nb + 1) - 1])
         breaks = min(int(self.read("counters", np.int32)[0]), MAX_EVENTS)
-        raws = [self.read(n, np.uint8) for n in STATE]
+        raws = [self.read(n, np.uint8) for n in self.state()]
         raws.append(self.read("pair").reshape(2, -1)[last, : pairs * PAIR].copy().view(np.uint8))
         raws.append(self.read("events", np.int32)[: 4 * breaks].copy().view(np.uint8))
         if self.breaker is not None:
@@ -441,11 +446,11 @@ class RigidCore:
             return
         parts = np.split(np.ascontiguousarray(self.ckpt, np.uint8).ravel(), np.cumsum(self.ckpt_sizes)[:-1])
         if self.breaker is not None:  # the bodies and bonds the state is of
-            log, of = parts.pop().copy().view(np.float64), dict(zip(STATE, parts, strict=False))
+            log, of = parts.pop().copy().view(np.float64), dict(zip(self.state(), parts, strict=False))
             self.breaker.follow(log, *(of[n].copy().view(np.int32) for n in ("broken", "broke_step")))
         if len(fetch(self.dev, self.b["pair"])) != 2 * self.cap * PAIR * 4:  # the saved run had grown its pair list
             self._pair_buffers()
-        for name, raw in zip(STATE, parts, strict=False):
+        for name, raw in zip(self.state(), parts, strict=False):
             self.write(name, raw, np.uint8)
         both = np.zeros((2, self.cap * PAIR), np.float32)
         used = parts[-2].copy().view(np.float32)
@@ -480,6 +485,8 @@ class RigidCore:
             self.write(name, a, t)
         for name in ("lo", "force", "vprev", "slept", "quiet", "wake", "pair_at", "load", "bforce", "peak", "events", "counters", "clock"):
             self.write(name, np.zeros(0))
+        if self.yields and self.bonds is not None:
+            self.set_bonds(self.data0)
         self.parity = 0
         self.fit_colours()
 

@@ -35,6 +35,11 @@ class Bond:
     # carries more than a sliver; with rigid bonds the split would follow the solve order instead).
     material_stiffness: float = 0.0
     area: float = 0.0  # bonded area [m^2]: sets the bending stiffness, k * area / 6 (0: rigid in rotation)
+    # a bond that yields (Slang rigid solver): past its strength it stretches and bends for good, holding on, until the
+    # way it has gone, plus ``lever`` times the angle, reaches ``give`` [m]. 0: it breaks at its strength
+    give: float = 0.0
+    lever: float = 0.0  # m
+    softens: bool = False  # its strength falls to nothing on the way (a tearing crack); else it stays (a steel bar)
 
 
 FAILURES = {1: "tension", 2: "compression", 3: "shear", 4: "torque", 5: "cue"}
