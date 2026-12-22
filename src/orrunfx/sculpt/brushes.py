@@ -211,7 +211,7 @@ def mirrors(st: Stroke) -> list[np.ndarray]:
     for a in st.symmetry:
         m = np.eye(3)
         m[_axis(a), _axis(a)] = -1.0
-        out += [m @ o for o in out]
+        out += [product(m, o) for o in out]
     if st.radial > 1:
         ax = _axis(st.radial_axis)
         i, j = [k for k in range(3) if k != ax]
@@ -221,12 +221,18 @@ def mirrors(st: Stroke) -> list[np.ndarray]:
             R = np.eye(3)
             R[i, i], R[i, j], R[j, i], R[j, j] = math.cos(a), -math.sin(a), math.sin(a), math.cos(a)
             rots.append(R)
-        out = [R @ o for R in rots for o in out]
+        out = [product(R, o) for R in rots for o in out]
     uniq = []
     for m in out:
         if not any(np.allclose(m, u) for u in uniq):
             uniq.append(m)
     return uniq
+
+
+def product(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """``a @ b`` (n x 3 by 3 x 3) in plain sums, so every machine rounds it the same. The matrix library picks its
+    code by CPU, and an old Snake Hook stroke grows a last-bit difference in its copies into centimetres."""
+    return a[:, :1] * b[0] + a[:, 1:2] * b[1] + a[:, 2:3] * b[2]
 
 
 def copies(st: Stroke) -> list[tuple[np.ndarray, np.ndarray]]:

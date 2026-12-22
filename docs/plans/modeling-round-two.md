@@ -97,7 +97,9 @@ Found and fixed on the way: Snake Hook pulled outward strokes inward (old stroke
 stuck on the second handle type; a crash when clicking in Curve mode right after extruding a point; mirror ghosts drawn
 as black discs instead of rings; and holes in the Vulkan view behind objects whose field has a high slope bound (a
 filleted post hid a piece of its plate): the view now steps by the slope of the bricks it traces
-(`tests/app/test_vk_viewport.py`).
+(`tests/app/test_vk_viewport.py`). Old Snake Hook strokes with mirror or radial copies replayed differently by CPU type,
+up to 28 mm apart (the matrix library rounds by CPU, and the old pull grew the last bit). They now replay the same
+everywhere, which can differ from what one PC showed before; strokes made now have no such loop.
 
 Left for later: finding sharp edges takes most of a full view bake (about 10 s after a stroke on a sharp-edged object at
 256 cells; main is the same), and it is why we trail Blender on long chains of cuts. A Fillet filter on a round seam is

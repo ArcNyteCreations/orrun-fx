@@ -366,7 +366,7 @@ class SculptPanel(GlassFrame):
             a.setCheckable(True)
             a.setChecked(n in self.mode.targets())
         if not names:
-            self.onto_menu.addAction("No other field in the scene").setEnabled(False)
+            self.onto_menu.addAction("No Other Field in the Scene").setEnabled(False)
 
     def _group(self, g: str) -> None:
         self.group = g

@@ -89,6 +89,20 @@ def test_saved_strokes_replay_as_they_did():
         assert (lg.works[None].hash(), lg.base.hash()) == (work, base), brush
 
 
+def test_a_snake_hook_does_not_grow_rounding():
+    """The older pull was measured between points on the surface it had just moved, so a last-bit difference (another
+    CPU's matrix code) in a mirror copy ended up centimetres away. The hand's own moves have no such loop."""
+    p = np.random.default_rng(1).uniform(-0.14, 0.14, (100_000, 3))
+    p = p[np.abs(T._bumpy(p)) < 0.02]
+
+    def run(nudge):
+        dabs = [[x + nudge, y + nudge, z + nudge, pr] for x, y, z, pr in T._arc()]
+        d = {"brush": "snake_hook", "radius": 0.03, "strength": 0.8, "dabs": dabs, "symmetry": "y", "remeasure": True}
+        return T._run(T._bumpy, [d, d]).field(None, T._bumpy)(p)
+
+    assert np.abs(run(0.0) - run(1e-15)).max() < 0.01 * C
+
+
 def test_a_tall_build_up_is_all_there():
     """A pull far past the 8 cells a page holds: the bounds reach its tip and the field finds it from outside."""
     pull = {"brush": "snake_hook", "radius": 0.03, "strength": 1.0, "remeasure": True,

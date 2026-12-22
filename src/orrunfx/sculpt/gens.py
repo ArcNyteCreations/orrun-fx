@@ -15,13 +15,14 @@ gate and the painted mask (a ``canvas.Canvas``, not distances), and the field ev
 
 from __future__ import annotations
 
+import math
 import hashlib
 import threading
 from typing import Any, cast
 
 import numpy as np
 
-from .brushes import WHOLE_STROKE, Stroke, StrokeError, copies
+from .brushes import WHOLE_STROKE, Stroke, StrokeError, copies, product
 from .canvas import Canvas, Lazy
 
 BAND = 8.0  # cells either side of the surface an 8-bit page holds (1/16 cell steps)
@@ -255,7 +256,7 @@ def replay(lg: LayerGens, key, st: Stroke, base_fn, gate: Lazy | None = None, to
     o = np.asarray(st.origin, np.float64)
     built = None
     for i, (M, off) in enumerate(maps):
-        pts = (st.dabs[:, :3] - o) @ M.T + o + off
+        pts = product(st.dabs[:, :3] - o, M.T) + o + off
         if to_canvas is not None:
             pts = np.asarray(to_canvas(pts), np.float64)
         if i and st.brush not in WHOLE_STROKE:
@@ -356,7 +357,7 @@ def _onto(lg: LayerGens, key, base_fn, c: np.ndarray, r: float) -> np.ndarray:
         e = np.eye(3) * h
         v = f(np.concatenate([c + e, c - e]))
         g = (v[:3] - v[3:]) / (2 * h)
-        n = float(np.linalg.norm(g))
+        n = math.sqrt(g[0] * g[0] + g[1] * g[1] + g[2] * g[2])  # not np.linalg.norm: see brushes.product
         if n < 1e-9:
             break
         c = c - float(np.clip(d, -r, r)) * g / n
