@@ -166,3 +166,15 @@ def structural(name: str, **overrides) -> StructuralMaterial:
 
 def library() -> dict:
     return {k: asdict(v) for k, v in STRUCTURAL.items()}
+
+
+# what a breaking bond throws out (destruction/debris.py)
+CHUNKS_PER_BREAK = 3
+DUST_PER_BREAK = 24
+# how dusty each material breaks, against concrete: glass shatters clean, plaster is all dust
+DUST = {"concrete": 1.0, "brick": 1.2, "stone": 0.6, "glass": 0.0, "cast_iron": 0.05, "timber": 0.25,
+        "plasterboard": 2.0, "sheet_steel": 0.0, "aluminium": 0.0, "titanium": 0.0}
+
+
+def dust_share(material: str) -> float:
+    return DUST.get(material, 0.5)

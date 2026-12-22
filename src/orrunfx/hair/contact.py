@@ -181,6 +181,11 @@ def _gather(x: wp.array(dtype=wp.vec3), v: wp.array(dtype=wp.vec3), mass: wp.arr
     v[p] = vi
 
 
+def _on(a, dtype, device) -> wp.array:
+    """A Warp array of ``a`` (another engine's array is copied, so only reading it makes sense)."""
+    return a if isinstance(a, wp.array) else wp.array(a.numpy(), dtype=dtype, device=device)
+
+
 class HairGrid:
     """The grid pass for one solver. ``apply`` runs after each substep."""
 
@@ -189,7 +194,7 @@ class HairGrid:
     def __init__(self, params: ContactParams, mass: wp.array, radius: np.ndarray, seg: np.ndarray, device: str):
         self.p = params
         self.device = device
-        self.mass = mass
+        self.mass = _on(mass, float, device)
         # each point stands for half of each segment it touches: its share of the hair's volume
         S, n = seg.shape[0], seg.shape[1] + 1
         share = np.zeros((S, n))
@@ -219,6 +224,7 @@ class HairGrid:
     def apply(self, x: wp.array, v: wp.array, dt: float, measure_only: bool = False) -> None:
         if not (self.p.on or measure_only):
             return
+        x, v = _on(x, wp.vec3, self.device), _on(v, wp.vec3, self.device)
         X = x.numpy()
         h = self.h
         lo = np.floor(X.min(0) / h) * h - 2 * h  # cells on a fixed lattice: the same cells every substep
@@ -258,11 +264,11 @@ class HairGrid:
     def measure(self, x: wp.array) -> None:
         """Remember the groom's packing now (call before the first step)."""
         self._measured = False
-        self.apply(x, wp.zeros_like(x), 0.0, measure_only=True)
+        self.apply(x, wp.zeros(x.shape[0], dtype=wp.vec3, device=self.device), 0.0, measure_only=True)
 
     def packing(self, x: wp.array) -> np.ndarray:
         """How packed hair is at each point now, against the groom (1 = as groomed; 0 for clamped points)."""
-        self.apply(x, wp.zeros_like(x), 0.0, measure_only=True)
+        self.apply(x, wp.zeros(x.shape[0], dtype=wp.vec3, device=self.device), 0.0, measure_only=True)
         out = self.ratio.numpy().astype(np.float64)
         out[self.mass.numpy() == 0.0] = 0.0
         return out

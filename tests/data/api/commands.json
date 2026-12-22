@@ -1,5 +1,5 @@
 {
- "api": "1.6",
+ "api": "1.7",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -2946,6 +2946,7 @@
    "target": "required"
   },
   "sim_health": {},
+  "sim_report": {},
   "skel_export": {
    "name": "required",
    "path": "required"

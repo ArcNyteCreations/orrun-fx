@@ -317,6 +317,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             self._draw_pieces()
             self._draw_joints()
             self._draw_sheets()
+            self._draw_seas()
         self._draw_characters(what, surfels=False)
         self._draw_cloth()
         self._draw_shader_check()
@@ -395,7 +396,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
     def _paint_grid(self):
         """The floor grid: blended over the opaque scene, depth-tested against it."""
         R, cam = self.raster, self.camera
-        if self.show_grid:
+        if self.show_grid and not self.shows_sea():
             R.grid(cam.target, max(4.0, cam.distance * 4), _rgb("vp.grid"), _rgb("vp.grid.major"),
                    max(1.5, cam.distance * 1.2))
 
@@ -544,6 +545,21 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             self._mesh(pts, CV.vertex_normals(np.ascontiguousarray(pts, np.float32), tris), tris,
                        base=self._colour(base, "metal", name, selected=name == self.selected), **steel)
 
+    def shows_sea(self) -> bool:
+        """An open sea is drawn: the floor at z = 0 would cut through its waves, so it is left out."""
+        from ...solvers.liquid import body_of
+
+        return any(body_of(n) not in self.hidden for n in (getattr(self.snapshot, "seas", None) or {}))
+
+    def _draw_seas(self):
+        """The open sea round an ocean's simulated piece, in the water's look."""
+        from ...solvers.liquid import body_of
+
+        for name, (pts, tris) in (getattr(self.snapshot, "seas", None) or {}).items():
+            if body_of(name) not in self.hidden:
+                self._mesh(pts, CV.vertex_normals(np.ascontiguousarray(pts, np.float32), tris), tris,
+                           base=self._colour(_gamma(WATER_LOOK[0]), "water", name), rough=WATER_LOOK[2], metallic=0.0)
+
     def _draw_characters(self, what, surfels=True, meshes=True):
         chars = self.characters()
         ghosts = {n for n, c in chars.items() if "surfels" in what and not c.get("surfels") and c.get("mesh")}
@@ -686,7 +702,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
     def mpm_lives(self) -> list:
         """[(LiveField, colour)] of each shown MPM body's surface (sand, snow, mud as bricks), packed once per frame."""
-        from ...solvers.liquid import SPRAY
+        from ...solvers.liquid import body_of
         from ..field_store import LiveField, NoSurface, TooBig, pack
 
         snap = self.snapshot
@@ -698,7 +714,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         kept = getattr(self, "_mpm_lives", {})
         out, now = [], {}
         for name, store in surf.items():
-            if name in self.hidden or (name in water and name.removesuffix(SPRAY) in self.hidden):
+            if name in self.hidden or (name in water and body_of(name) in self.hidden):
                 continue
             live = kept.get(name)
             if live is None or live.store is not store:
@@ -714,7 +730,9 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
     def _mpm_look(self, name: str) -> tuple:
         """(colour, second colour, roughness) of an MPM body's material (linear RGB)."""
         if name in (getattr(self.snapshot, "liquid_surfaces", None) or {}):
-            return WATER_LOOK
+            from ...solvers.liquid import FOAM, FOAM_COLOUR
+
+            return (FOAM_COLOUR, FOAM_COLOUR, 0.9) if name.endswith(FOAM) else WATER_LOOK
         rec = getattr(self.snapshot, "mpm", {}).get(name)
         if rec is None or len(rec) < 5:
             return (0.7, 0.6, 0.45), (0.5, 0.4, 0.3), 0.5
@@ -1015,6 +1033,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 self._draw_boxes()
                 self._draw_pieces()
                 self._draw_sheets()
+                self._draw_seas()
             self._film = (prog, state, look.material("clay").roughness if look is not None else 0.5, 0.0)
             self._draw_characters(what, surfels=prog == "lit")
             self._draw_cloth()

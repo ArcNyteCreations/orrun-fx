@@ -213,33 +213,27 @@ class PointImpulses:
     points active, so cloth moving through clear air stirs it."""
 
     def __init__(self):
-        self._p: list = []
-        self._j: list = []
+        import numpy as np
+
+        # arrays, not a list of them: a checkpoint keeps what waits here for the next gas step
+        self._p = np.zeros((0, 3), np.float32)
+        self._j = np.zeros((0, 3), np.float32)
 
     def add(self, points, impulses) -> None:
         import numpy as np
 
         if points is None or impulses is None or len(points) == 0:
             return
-        self._p.append(np.asarray(points, np.float32).reshape(-1, 3))
-        self._j.append(np.asarray(impulses, np.float32).reshape(-1, 3))
+        self._p = np.concatenate([self._p, np.asarray(points, np.float32).reshape(-1, 3)])
+        self._j = np.concatenate([self._j, np.asarray(impulses, np.float32).reshape(-1, 3)])
 
     def boxes(self, pad: float) -> list:
-        import numpy as np
-
-        if not self._p:
-            return []
-        p = np.concatenate(self._p)
-        return [(p.min(0) - pad, p.max(0) + pad)]
+        return [(self._p.min(0) - pad, self._p.max(0) + pad)] if len(self._p) else []
 
     def _take(self):
-        import numpy as np
-
-        if not self._p:
-            return None
-        p, j = np.concatenate(self._p), np.concatenate(self._j)
-        self._p, self._j = [], []
-        return p, j
+        p, j = self._p, self._j
+        self._p, self._j = p[:0].copy(), j[:0].copy()
+        return (p, j) if len(p) else None
 
     def __call__(self, solver, *args) -> None:
         got = self._take()
@@ -251,11 +245,26 @@ class PointImpulses:
         if len(args) == 2:  # simkit engine: (plan, dt)
             import numpy as np
 
-            pl = args[0]
-            r = solver.r
-            pl.add("gas_point_impulse", len(p), g.addr, p=(g["u"], g["v"], g["w"], r.buffer(0, np.ascontiguousarray(p)),
-                                                           r.buffer(0, np.ascontiguousarray(j))),
-                   s=(scale,), i=(len(p),))
+            from ..simkit.prims import Kernels
+            from .tiles import TILE_VOXELS
+
+            pl, r = args[0], solver.r
+            r.k.update(Kernels.get(r.rp, "gas_mix.slang", ("gas_push_mark", "gas_push_add", "gas_push_faces")))
+            pts, push = r.buffer(0, np.ascontiguousarray(p)), r.buffer(0, np.ascontiguousarray(j))
+            marks = r.buffer(0, np.zeros(g.capacity, np.uint32))
+            mark = r.plan()
+            mark.add("gas_push_mark", len(p), g.addr, p=(pts, push, pts, pts, pts, marks), i=(len(p),))
+            mark.run()
+            tiles = np.flatnonzero(marks.to_numpy().view(np.uint32)[: g.capacity]).astype(np.int32)
+            n = len(tiles)
+            if not n:
+                return
+            pmap = np.full(g.capacity, -1, np.int32)
+            pmap[tiles] = np.arange(n, dtype=np.int32)
+            at = (pts, push, pts, pts, r.buffer(0, pmap), r.buffer(0, np.zeros(3 * TILE_VOXELS * n, np.int64)),
+                  r.buffer(0, tiles), g["u"], g["v"], g["w"])
+            for kernel, count in (("gas_push_add", len(p)), ("gas_push_faces", n * TILE_VOXELS)):
+                pl.add(kernel, count, g.addr, p=at, s=(scale, 2.0**34), i=(len(p), 0, n))
             return
         d = solver.device
         wp.launch(k_point_impulse, len(p), [g.view, g["u"], g["v"], g["w"], wp.array(p, dtype=wp.vec3, device=d),

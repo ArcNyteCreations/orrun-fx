@@ -6,6 +6,7 @@ run of the edited scene byte for byte."""
 from __future__ import annotations
 
 import copy
+import json
 
 import numpy as np
 import pytest
@@ -372,3 +373,83 @@ def test_snow_and_mud_resume_bit_identical(material, vulkan):
     K.resume(b, arrays, scalars)
     b.step(9)
     assert not _diff(K.snapshot(a)[0], K.snapshot(b)[0])
+
+
+def _animated(blend: str, frames=(0, 12, 24, 36, 48, 60)) -> Scene:
+    from orrunfx.scene.scene import Character, PoseKey
+
+    rng = np.random.default_rng(3)
+    keys = [PoseKey(f / 24.0, {j: tuple(float(v) for v in rng.uniform(-40, 40, 3)) for j in ("arm", "leg", "head")
+                               if i == 0 or (i + len(j)) % 3}, root=(0.1 * i, 0.0, 0.0, 5.0 * i))
+            for i, f in enumerate(frames)]
+    s = Scene(settings=Settings(device="cpu", fps=FPS))
+    s.characters.append(Character("hero", "hero.usda", keys=keys, blend=blend, fps=24.0,
+                                  muscles={"biceps": [[0.0, 0.0], [1.0, 1.0], [2.0, 0.2]]}))
+    return s
+
+
+@pytest.mark.parametrize("blend", ["channels", "limits", "euler", "curves"])
+def test_a_rig_key_edit_keeps_the_frames_its_curves_do_not_touch(blend):
+    """The frame the rig's channels give (anim/store.py) is safe and useful: before it the pose, root and muscles are the
+    same at every sub-frame time, and for late edits it is not frame 0."""
+    from orrunfx.solvers.character import activation_at, pose_at, root_at
+
+    rng = np.random.default_rng(7)
+    late = []
+    for trial in range(40):
+        a = _animated(blend)
+        b = copy.deepcopy(a)
+        c = b.characters[0]
+        ch = copy.deepcopy(c.channels)
+        path = sorted(ch)[int(rng.integers(len(ch)))]
+        keys = [list(k) for k in ch[path]]
+        i = int(rng.integers(len(keys)))
+        what = trial % 3
+        if what == 0:
+            keys[i][1] = float(keys[i][1]) + 3.0
+        elif what == 1:
+            keys[i][0] = float(keys[i][0]) + 1.5
+        else:
+            keys.insert(i + 1, [float(keys[i][0]) + 5.0, 1.0, keys[i][2]])
+        ch[path] = keys
+        c.channels = ch
+        got = S.first_changed_frame(a, b, FPS)
+        assert got is not None
+        x = a.characters[0]
+        for t in np.arange(0.0, got, 0.25) / FPS:
+            pa, pb = pose_at(x, t), pose_at(c, t)
+            assert set(pa) == set(pb) and all(np.array_equal(pa[j], pb[j]) for j in pa), (path, i, what, got, t * FPS)
+            assert root_at(x, t) == root_at(c, t)
+            assert activation_at(x, t, fps=FPS) == activation_at(c, t, fps=FPS)
+        if i >= 4:
+            late.append(got)
+    assert late and min(late) > 0
+
+
+def test_scene_animation_and_rig_pose_nodes_say_where_they_change():
+    a = {"anim": {"channels": {"cam/fov": [[0, 1.0, "linear"], [10, 2.0, "linear"], [20, 3.0, "linear"]]}, "layers": []}}
+    b = copy.deepcopy(a)
+    b["anim"]["channels"]["cam/fov"][2][1] = 4.0
+    assert S.first_changed_frame(a, b, FPS) == 10
+    b = copy.deepcopy(a)
+    b["anim"]["layers"].append({"name": "l", "channels": {"cam/fov": [[0, 1.0, "linear"]]}})
+    assert S.first_changed_frame(a, b, FPS) == 0
+
+    def rig(v, still=0.0):
+        ch = {"arm": {"rest": still, "keys": [[0, 1.0, "linear"], [30, 2.0, "linear"], [60, v, "linear"]]}}
+        return {"graph": {"nodes": {"p": {"type": "rig_pose", "version": 1, "params": {"channels": json.dumps(ch)}}},
+                          "links": []}}
+
+    assert S.first_changed_frame(rig(3.0), rig(4.0), FPS) == 30
+    assert S.first_changed_frame(rig(3.0), rig(3.0, 1.0), FPS) == 0
+
+
+def test_a_character_at_its_own_frame_rate_counts_in_scene_frames():
+    a = _animated("channels")
+    b = copy.deepcopy(a)
+    ch = copy.deepcopy(b.characters[0].channels)
+    ch["muscle:biceps"][2][1] = 0.9
+    b.characters[0].channels = ch
+    at24 = S.first_changed_frame(a, b, FPS)
+    a.characters[0].fps = b.characters[0].fps = 48.0  # the same seconds, twice the frames
+    assert S.first_changed_frame(a, b, FPS) == at24
