@@ -1613,7 +1613,8 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         """Couple two solvers. mode: one_way, lagged (two-way, one step late), field (source's moving air blows on
         the target, e.g. gas -> cloth) or strong (not yet). rigid or anim -> gas: bodies push the smoke (one_way),
         and the smoke pushes back on rigid bodies (lagged). Characters: character -> fluid and character -> cloth
-        (one_way) keep water and clothes outside the skin; rigid -> character (lagged) lets boxes land and rest on it."""
+        (one_way) keep water and clothes outside the skin; character -> cloth (lagged) also lets tight clothes press
+        into the skin and drag it along (unified cloth solver); rigid -> character (lagged) lets boxes land and rest on it."""
         _check(V.check_choice, mode, V.COUPLING_MODES, "coupling mode")
         known = (*G.SOLVER_KINDS, *SCENE_SOLVERS)
         for k in (source, target):
@@ -1621,8 +1622,9 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
                 raise CommandError(f"unknown solver {k!r}; choose from {list(known)}")
         if source == target:
             raise CommandError("a solver cannot be coupled to itself")
-        if source == "character" and mode != "one_way":
-            raise CommandError("characters are not pushed back yet: couple character -> fluid or cloth with mode one_way")
+        if source == "character" and mode != "one_way" and not (target == "cloth" and mode == "lagged"):
+            raise CommandError("only cloth presses on characters: couple character -> cloth with mode lagged or one_way, "
+                               "character -> fluid with mode one_way")
         if target == "character" and (source != "rigid" or mode != "lagged"):
             raise CommandError("only rigid bodies land on characters: couple rigid -> character with mode lagged "
                                "(the skin pushes the boxes; for fluid or cloth use character -> fluid / cloth)")

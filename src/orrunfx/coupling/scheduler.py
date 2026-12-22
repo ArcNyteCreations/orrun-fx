@@ -149,6 +149,7 @@ class Scheduler:
         for _ in range(syncs):
             for s in self.timed:
                 s.advance_to(self.time)
+            self.coupler.time = self.time
             self.coupler.push_colliders()
             for s in self.stepped:
                 n = self.solver_steps(s, sync_dt)
@@ -159,6 +160,8 @@ class Scheduler:
                 else:
                     for _ in range(n):
                         s.step(dt)
+                if hasattr(s, "after_steps"):
+                    s.after_steps()
             self.coupler.pull_forces()
             self.time += sync_dt
         # time-driven solvers end the frame at its end time too, so their results (a character's skin)

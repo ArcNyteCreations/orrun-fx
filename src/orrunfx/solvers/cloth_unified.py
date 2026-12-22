@@ -227,6 +227,13 @@ class UnifiedClothSolver(ClothSolver):
             self._imp_acc = np.zeros_like(got)
         self._imp_acc += got
 
+    def _meets_live(self, character, two_way: bool) -> bool:
+        # no flesh to press on a crowd or far character, but its skin still moves only with its keys
+        from splatchar.flesh.solver import FleshSettings
+
+        sim = FleshSettings.preset(character.tier, **character.flesh).mode == "sim"
+        return sim and (two_way or len(character.keys) > 1)
+
     # -- bodies under the cloth (coupling/body.py) -----------------------------------------------------------------
     def _push_mesh(self, rebuild: bool, surf=None) -> None:
         pts0, tri0 = self._static_mesh

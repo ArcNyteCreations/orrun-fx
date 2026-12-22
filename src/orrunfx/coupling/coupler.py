@@ -62,10 +62,16 @@ def _surface_rule(r: CouplingRule, src, dst) -> bool:
     return r.mode in (CouplingMode.ONE_WAY, CouplingMode.LAGGED) and hasattr(src, "surface") and hasattr(dst, "set_surface")
 
 
+def _skin_rule(src, dst) -> bool:
+    """Characters whose skin the cloth meets within the frame (coupling/body.py), pushed back when the rule is lagged."""
+    return hasattr(src, "press_skins") and bool(getattr(dst, "live_skins", None))
+
+
 class Coupler:
     def __init__(self, solvers: dict, rules: list[CouplingRule]):
         self.solvers = solvers
         self.rules = list(rules)
+        self.time = 0.0  # s, where the handover stands (the scheduler sets it)
         self._sums: dict[str, ForceBatch] = {}  # per-source sum buffers, reused every sync step
         self._one_way: set[CouplingRule] = set()  # two-way surface rules the source could not take forces for
         for r in self.rules:
@@ -82,6 +88,11 @@ class Coupler:
                 liquid = hasattr(src, "liquid_field") and hasattr(dst, "set_liquid_field")
                 if not (gas or liquid):
                     raise TypeError(f"{r.source} -> {r.target}: no velocity field to share")
+                continue
+            if _skin_rule(src, dst):
+                for flesh in src.press_skins():
+                    if flesh.name in dst.live_skins:
+                        dst.set_body_surface(flesh.body_surface())
                 continue
             if _surface_rule(r, src, dst):
                 continue  # a mesh surface (cloth garments) the target keeps clear of (hair under a hood)
@@ -132,7 +143,8 @@ class Coupler:
                     if liquid is not None:
                         dst.set_liquid_field(r.source, liquid)
                     continue
-                field = src.velocity_field()
+                # a solver on the sims' own device samples the gas where it is; the others get it as Warp arrays
+                field = src if getattr(dst, "samples_gas", False) and getattr(src, "vk", False) else src.velocity_field()
                 if field is not None:
                     dst.set_velocity_field(r.source, field)
                 if hasattr(dst, "air_impulses") and hasattr(src, "set_air_impulses"):
@@ -149,6 +161,11 @@ class Coupler:
                     for name, (pts, vel) in dst.volume_hulls().items():
                         src.set_volume_collider(r.target, name, pts, vel)
                 continue
+            if _skin_rule(src, dst):
+                for flesh in src.pressed.values():
+                    if flesh.name in dst.live_skins:
+                        dst.set_body_surface(flesh.body_surface(max(self.time - flesh.time, 0.0)))
+                continue
             cols = self.solvers[r.source].colliders()
             if cols is not None:
                 self.solvers[r.target].set_colliders(r.source, cols)
@@ -164,6 +181,12 @@ class Coupler:
             if r.mode is CouplingMode.MIXTURE:
                 continue
             src, dst = self.solvers[r.source], self.solvers[r.target]
+            if _skin_rule(src, dst):
+                if r.mode is CouplingMode.LAGGED:
+                    for flesh in src.pressed.values():
+                        if flesh.name in dst.live_skins:
+                            flesh.apply_contact(dst.body_contact(flesh.name))
+                continue
             if r.mode is CouplingMode.LAGGED and _surface_rule(r, src, dst):
                 self._push_back(r, src, dst)
                 continue
