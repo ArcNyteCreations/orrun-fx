@@ -131,6 +131,7 @@ def counted(monkeypatch):
     """Counts stroke replays (every cook that replays goes through gens.replay)."""
     from orrunfx.sculpt import layer as LY
 
+    _clear_cache()  # another file's test may have cooked the same stroke in this process
     calls = []
     real = LY.replay
 
