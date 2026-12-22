@@ -1177,6 +1177,14 @@ def view_bricks(f: FieldModel, cells: int, edges: bool):
     node previews read its surface: a field is never meshed for viewing; the mesher is for export (Field to Mesh)."""
     from ..unified.bricks import EDGE_ANGLE, BrickStore
 
+    from splatchar.model.recipe import EXTERNALS
+
+    root = f.nodes[f.root]
+    if root.get("kind") == "external" and not root.get("transform"):
+        plain = getattr(EXTERNALS.get(root["ref"]), "unpainted", None)
+        if plain is not None:  # Field Paint: the same surface, whose bricks outlive every brush stroke
+            return view_bricks(plain, cells, edges)
+
     def make():
         from .import_nodes import store_of
 

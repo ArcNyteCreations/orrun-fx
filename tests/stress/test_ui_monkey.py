@@ -29,7 +29,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtGui import QMouseEvent, QWheelEvent  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QApplication, QDockWidget, QPushButton  # noqa: E402
+from PySide6.QtWidgets import QApplication, QDockWidget, QPushButton, QToolButton  # noqa: E402
 
 from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app.main_window import WORKSPACE_DOCKS, MainWindow  # noqa: E402
@@ -1630,6 +1630,73 @@ def a_draw_modes(r, w):
         QTest.keyClick(vp, Qt.Key_Tab)
 
 
+def a_paint_mode(r, w):
+    """Paint mode: the Paint button in the mode row on a shown field, then drags (strokes), the keys (E eraser,
+    I pick colour, F radius, X mirror, N new layer), the Paint box (tools, channels, scrub fields, tip, mirror, layer
+    rows, the Add, Layer, Detail and Export menus' first entries), undo and Tab out. Refusals (eraser with no
+    paint layer, a pick on bare tiles) are expected."""
+    pm = getattr(w, "paint_mode", None)
+    stage = getattr(w, "stage", None)
+    if pm is None or stage is None:
+        return
+    g = w.engine.scene.graph
+    if not pm.active:
+        fields = [k for k, n in g["nodes"].items() if n["type"] in ("field_sphere", "field_box", "field_paint")]
+        if not fields:
+            w._graph_edit("create_node", type="field_sphere", name="pt_ball", params={"radius": 0.2})
+            return
+        if g.get("display") not in fields:
+            w._graph_edit("set_node_flag", node=r.choice(fields), flag="display")
+            return
+        stage.mode_buttons["paint"].click()
+        return
+    vp = w.viewport
+    vp.setFocus()
+    box = pm.panel
+    step = r.choice(["drag", "drag", "key", "box", "box", "menu", "undo", "out"])
+    q = QPoint(r.randrange(vp.width() // 3, max(vp.width() // 3 + 1, 2 * vp.width() // 3)),
+               r.randrange(vp.height() // 3, max(vp.height() // 3 + 1, 2 * vp.height() // 3)))  # fmt: skip
+    if step == "drag":
+        q1 = q + QPoint(r.randint(-60, 60), r.randint(-60, 60))
+        QTest.mousePress(vp, Qt.LeftButton, Qt.NoModifier, q)
+        QApplication.sendEvent(vp, QMouseEvent(QEvent.MouseMove, QPointF(q1), QPointF(vp.mapToGlobal(q1)),
+                                               Qt.NoButton, Qt.LeftButton, Qt.NoModifier))  # fmt: skip
+        QTest.mouseRelease(vp, Qt.LeftButton, Qt.NoModifier, q1)
+    elif step == "key":
+        QTest.mouseMove(vp, q)
+        k = r.choice([Qt.Key_E, Qt.Key_I, Qt.Key_F, Qt.Key_X, Qt.Key_N, Qt.Key_Escape])
+        QTest.keyClick(vp, k)
+        if k == Qt.Key_F:  # the radius drag: a move, then a click keeps it
+            QTest.mouseMove(vp, q + QPoint(20, 0))
+            QTest.mouseClick(vp, Qt.LeftButton, Qt.NoModifier, q + QPoint(20, 0))
+    elif step == "box" and box is not None and box.isVisible():
+        pick = r.random()
+        if pick < 0.2:
+            f = r.choice([*box.fields.values(), box.radius, box.opacity])
+            f.committed.emit(r.uniform(f.spec.min, min(f.spec.max, 2)))
+        else:
+            btns = [*box.tool_buttons.values(), *box.chan_buttons.values(), *box.mirror_buttons.values(), box.tip_btn,
+                    *box.rows.findChildren(QToolButton)]
+            shown = [b for b in btns if b.isVisible() and b.isEnabled()]
+            if shown:
+                r.choice(shown).click()
+    elif step == "menu" and box is not None and box.isVisible():
+        menu = r.choice([box.add_btn.menu(), box.detail_btn.menu()])
+        acts = [a for a in menu.actions() if a.isEnabled() and not a.isSeparator() and a.menu() is None
+                and not a.text().endswith("…")]  # no file dialogs
+        if acts:
+            r.choice(acts).trigger()
+        if pm.layer is not None:
+            box._fill_layer_menu()
+            la = [a for a in box.layer_btn.menu().actions() if not a.text().endswith("…") and a.text()]
+            if la and r.random() < 0.5:
+                r.choice(la).trigger()
+    elif step == "undo":
+        QTest.keyClick(vp, Qt.Key_Z, Qt.ControlModifier)
+    else:
+        QTest.keyClick(vp, Qt.Key_Tab)
+
+
 def a_rig_mode(r, w):
     """Rig mode (R1, R2a, R2b): the Rig button in the mode row, then the Rig box buttons and keys (bind, joint
     placing, key, kinematic/physical, rocks, pose keys, the Build/Pose/Weights sub-tools, bones, chains, IK/FK,
@@ -1973,6 +2040,7 @@ ACTIONS = [
     (a_sculpt_mode, 3), (a_draw_modes, 3), (a_scene_map, 3), (a_benches, 3), (a_scene_dope, 2), (a_lens_trays, 2),
 ]  # fmt: skip
 ACTIONS.append((a_late_results, 2))  # issue 388's pattern (own line: the list above changes often)
+ACTIONS.append((a_paint_mode, 3))  # Paint mode (docs/plans/field-painter.md)
 
 
 # -- invariants -------------------------------------------------------------------------------------

@@ -56,7 +56,8 @@ VERBS: tuple[Verb, ...] = (
     Verb("Model", "Layout", "Build the scene: Add puts objects in; select one to see its settings (Lens)"),
     Verb("Sculpt", "Layout", "Sculpt mode: brushes on any field, tissues on a Character Body  (F radius, Shift+F "
                              "strength, Ctrl inverts, Shift smooths)", mode="sculpt"),
-    Verb("Paint", None, "Paint is not ready yet: painting on fields works from code mode; its brushes are being built"),
+    Verb("Paint", "Layout", "Paint mode: brushes, layers, folders and smart materials on any field  (E eraser, "
+                            "I pick colour, F radius, X mirror)", mode="paint"),
     Verb("Dress", "Cloth", "The pattern window: draw panels, sew seams, pick fabrics", ("Pattern",), "CHARACTER"),
     Verb("Groom", "Groom", "Groom hair and fur: brushes on the shelf, drag on the skin. Shift smooths, Ctrl inverts",
          group="CHARACTER"),
@@ -531,6 +532,8 @@ MODE_ROW = (
     ("edit", "Edit", "Edit mode: faces, edges, corners and parts of a field model  (Tab)"),
     ("sculpt", "Sculpt", "Sculpt mode: brushes on any field, tissues on a Character Body  (F radius, Shift+F strength, "
                          "Ctrl inverts, Shift smooths)"),
+    ("paint", "Paint", "Paint mode: brushes, layers, folders and smart materials on any field  (E eraser, I pick "
+                       "colour, F radius, X mirror)"),
     ("rig", "Rig", "Rig mode: hinges, pistons and gears on the parts; drag to pose, I to key, P for physical"),
     ("curve", "Curve", "Curve mode: click points of a Field Spline, drag points and handles; E extrude, C close"),
     ("retopo", "Retopo", "Retopo mode: four clicks on the surface make a quad; R relax, M mirror, U UV layout"),
@@ -1268,6 +1271,7 @@ class StageChrome(QObject):
             b.updateGeometry()
         self.scene_label.setMaximumWidth(140 if tight else 16777215)
         if not tight:
+            self.scene_label.setVisible(True)
             self.saved_label.setVisible(True)
 
     def _arm_need(self) -> int:
@@ -1278,8 +1282,10 @@ class StageChrome(QObject):
 
     def _squeeze(self, avail: int) -> None:
         """Still too wide when tight (wide system fonts, 200% zoom): the scene name gives up width first, then the
-        saved word goes, so every button on the arm stays whole."""
+        saved word goes, then the name itself (the window title keeps it), so every button on the arm stays
+        whole."""
         self.scene_label.setMaximumWidth(140)
+        self.scene_label.setVisible(True)
         self.saved_label.setVisible(True)
         over = self._arm_need() - avail
         if over > 0:
@@ -1287,6 +1293,9 @@ class StageChrome(QObject):
             over = self._arm_need() - avail
         if over > 0:
             self.saved_label.setVisible(False)
+            over = self._arm_need() - avail
+        if over > 0:
+            self.scene_label.setVisible(False)
             self._arm_lay.invalidate()
 
     # -- placement -----------------------------------------------------------------------------------

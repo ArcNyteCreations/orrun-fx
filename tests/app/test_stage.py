@@ -6,9 +6,11 @@ from PySide6.QtCore import QPropertyAnimation, QRectF, QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
+from orrunfx.app import main_window
 from orrunfx.app import theme as T
 from orrunfx.app.main_window import MainWindow, layout_from
 from orrunfx.app.stage.components import STATES, StageButton
+from orrunfx.app.stage import window as stage_window
 from orrunfx.app.stage.glass import chamfer_path, colour
 from orrunfx.app.stage.window import DRAWERS, VERBS
 
@@ -31,6 +33,22 @@ def app():
 
 @pytest.fixture
 def stage(app):
+    w = MainWindow(layout="stage")
+    w.resize(1366, 768)
+    w.show()
+    app.processEvents()
+    yield w
+    w.close()
+    T.use_theme("classic")
+
+
+@pytest.fixture
+def soon_stage(app, monkeypatch):
+    """A Stage with one verb that is not built yet ("Later"): every shipped verb is ready since Paint landed, so
+    the rail's honest "not ready" folding is tested with a stand-in."""
+    verbs = (*VERBS, stage_window.Verb("Later", None, "Later is not ready yet"))
+    monkeypatch.setattr(stage_window, "VERBS", verbs)
+    monkeypatch.setattr(main_window, "STAGE_VERBS", verbs)
     w = MainWindow(layout="stage")
     w.resize(1366, 768)
     w.show()
@@ -78,8 +96,8 @@ def test_rail_has_ten_verbs_in_fixed_order_and_tells_the_truth(stage):
     assert stage.stage.verb_buttons["Model"].isChecked()  # Layout workspace = Model
 
 
-def test_verb_acts_on_press_and_opens_its_tools(stage, app):
-    w = stage
+def test_verb_acts_on_press_and_opens_its_tools(soon_stage, app):
+    w = soon_stage
     w.toggle_drawer("Find", True)
     sim = w.stage.verb_buttons["Simulate"]
     QTest.mousePress(sim, Qt.LeftButton)  # acts on press, before release
@@ -98,10 +116,13 @@ def test_verb_acts_on_press_and_opens_its_tools(stage, app):
     QTest.qWait(300)
     assert w.workspace == "Cloth" and w.stage.drawers["Pattern"].is_open
     assert w.stage.drawers["Pattern"].body.isAncestorOf(w.pattern)
-    QTest.mousePress(w.stage.verb_buttons["Paint"], Qt.LeftButton)  # not ready: says so, changes nothing
+    w.stage.set_open_group("BUILD")
+    w.stage.show_soon(True)
+    app.processEvents()
+    QTest.mousePress(w.stage.verb_buttons["Later"], Qt.LeftButton)  # not ready: says so, changes nothing
     assert w.workspace == "Cloth" and w.stage.hint.isVisible()
     assert "not ready" in w.stage.hint_label.text()
-    assert not w.stage.verb_buttons["Paint"].isChecked()
+    assert not w.stage.verb_buttons["Later"].isChecked()
     QTest.mousePress(w.stage.verb_buttons["Light"], Qt.LeftButton)  # the Light verb: its Lighting card opens
     QTest.qWait(300)
     assert w.stage.verb_buttons["Light"].isChecked() and "Lighting" in w.stage_open
@@ -261,18 +282,18 @@ def test_undo_redo_on_the_title_pill(stage, app):
     assert w.stage.redo_btn.toolTip()
 
 
-def test_round3_fixes(stage, app):
+def test_round3_fixes(soon_stage, app):
     """Judge round 3: soon verbs fold away, the drawer X closes, Render says what the grey look is, the
     status names the running job, and the Add menu holds every object kind."""
-    w = stage
+    w = soon_stage
     st = w.stage
     soon = [n for n, b in st.verb_buttons.items() if not b.ready]
     assert soon and all(not st.verb_buttons[n].isVisible() for n in soon), "unbuilt verbs fold away at rest"
     assert st.more_btn.isVisible() and st.word(st.more_btn) == f"{len(soon)} more"
-    st.more_btn.click()  # they come back in the open rail group (Paint in BUILD)
-    assert st.verb_buttons["Paint"].isVisible() and st.word(st.more_btn) == "fewer"
+    st.more_btn.click()  # they come back in the open rail group (Later in BUILD)
+    assert st.verb_buttons["Later"].isVisible() and st.word(st.more_btn) == "fewer"
     st.more_btn.click()
-    assert not st.verb_buttons["Paint"].isVisible()
+    assert not st.verb_buttons["Later"].isVisible()
     st.animate = False
     w.toggle_drawer("Graph", True)
     st.drawers["Graph"].close_btn.click()
@@ -372,12 +393,12 @@ def test_round5_fixes(stage, app):
     assert st._note == ""
 
 
-def test_folded_soon_verbs_are_named(stage, app):
+def test_folded_soon_verbs_are_named(soon_stage, app):
     """Judge round 6: the folded "6 more" row says which verbs are coming, without opening it. At 1366 the leg is
     icons and the names are the button's tooltip; at 1920 they run sideways under it."""
-    stage.resize(1920, 1080)
+    soon_stage.resize(1920, 1080)
     QApplication.processEvents()
-    chrome = stage.stage
+    chrome = soon_stage.stage
     soon = [n for n, b in chrome.verb_buttons.items() if not b.ready]
     assert all(n in chrome.more_btn.toolTip() for n in soon)
     assert soon and all(n in chrome.soon_label.text() for n in soon)
