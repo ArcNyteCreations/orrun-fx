@@ -21,6 +21,10 @@ SHORTEST = 0.6  # a muscle pulls down to this share of its rest length
 PULL = 1.5e5  # [Pa] full effort at rest length pulls 0.4 x this
 
 
+LIMITS = {"cell": (0.004, 0.02), "fat": (100, 1e5), "muscle": (100, 1e6), "passive": (0, 1e6), "volume": (1e4, 1e8), "skin": (0, 1e4), "strength": (0, 4),
+          "flex": (0, 2), "smooth": (0, 1), "substeps": (4, 64), "newton": (1, 16), "cg": (5, 500)}
+
+
 @dataclass
 class TissueSettings:
     """What the FLESH screen's sliders set. The defaults pass the shoulder test."""
@@ -46,9 +50,7 @@ class TissueSettings:
     @classmethod
     def of(cls, values: dict) -> TissueSettings:
         s = cls(**values)
-        limits = {"cell": (0.004, 0.02), "fat": (100, 1e5), "muscle": (100, 1e6), "passive": (0, 1e6), "volume": (1e4, 1e8), "skin": (0, 1e4), "strength": (0, 4),
-                  "flex": (0, 2), "smooth": (0, 1), "substeps": (4, 64), "newton": (1, 16), "cg": (5, 500)}
-        for k, (lo, hi) in limits.items():
+        for k, (lo, hi) in LIMITS.items():
             if not lo <= getattr(s, k) <= hi:
                 raise ValueError(f"flesh setting {k} must be between {lo:g} and {hi:g}, not {getattr(s, k)!r}")
         s.parts = checked(s.parts)
@@ -128,13 +130,15 @@ class TissueModel:
         """Muscles made thicker or thinner: their pieces want another size across the fibre, and push the fat and skin out."""
         w = np.nonzero(grow != 1.0)[0]
         self.grown = bool(len(w))
+        self.wanted = np.ones(len(grow))  # a piece's volume against its shape in ``x``, once it has grown
         if not len(w):
             return
         d, g = fibre[w], grow[w][:, None, None]
         dd = np.einsum("ta,tb->tab", d, d)  # no fibre: it grows every way
         back = (np.eye(3) - dd) / g + dd
         m.tet_p[w, :9] = (m.tet_p[w, :9].reshape(-1, 3, 3).astype(float) @ back).reshape(-1, 9)
-        m.tet_p[w, 9] /= np.linalg.det(back)
+        self.wanted[w] = 1 / np.linalg.det(back)
+        m.tet_p[w, 9] *= self.wanted[w]
 
     def _solid(self, shapes) -> None:
         """Long bones whose round end lies among the tissue: solid to it, so muscles slide over them instead of sinking in."""

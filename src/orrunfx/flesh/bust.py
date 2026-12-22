@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from .breast import over
+
 NAMES = ("Left breast", "Right breast")
 LIMITS = {"size": (0.7, 1.3), "firmness": (0.4, 4.0), "support": (0.0, 1.0), "bounce": (0.0, 1.3)}
 USUAL = {"size": 1.0, "firmness": 1.0, "support": 0.0, "bounce": 1.0}  # a part that says nothing
@@ -34,19 +36,21 @@ class Bust:
         for k in range(4):
             np.maximum.at(self.near, self.tet[:, k], self.share)
         self.near *= free[:, None]
-        self.sized = x
+        self.sized, self.base = x, np.asarray(d["breast_at"], float)
+        self.deep = np.asarray(d["breast_deep"], float) * free
         self.volume = [0.0, 0.0]
         for i in range(2):
             if self.near[:, i].any():
                 self._size(i)
 
     def _size(self, i: int) -> None:
-        w, x = self.near[:, i], self.sized
-        c = np.average(x, axis=0, weights=w)
-        c[1] = np.quantile(x[w > 0.3, 1], 0.98)  # the back of it, on the chest
+        """Grows it out of the chest muscle: forward by how far each spot stands out already, and a little to the sides."""
+        x, at = self.sized, self.base[i]
+        w = over(x, at[:3], at[3])
+        way = np.stack([0.3 * (x[:, 0] - at[0]) * np.minimum(self.deep / 0.03, 1), -1.5 * self.deep, 0.3 * (x[:, 2] - at[2]) * np.minimum(self.deep / 0.03, 1)], 1) * w[:, None]
         s = self.of[i]["size"] - 1
         for _ in range(20):
-            y = x + w[:, None] * s * np.array([0.3, 1.5, 0.3]) * np.minimum(x - c, [np.inf, 0, np.inf])
+            y = x + s * way
             self.volume[i] = float(self._volumes(y) @ self.share[:, i])
             if s <= 0 or self.volume[i] <= LARGEST:
                 break

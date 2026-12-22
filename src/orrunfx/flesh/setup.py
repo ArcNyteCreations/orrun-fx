@@ -101,7 +101,7 @@ def prepare(ch, package: str, settings: TissueSettings, log=None) -> TissueModel
         bind = np.asarray(ch.skeleton.bind, float)
         t = tissue.build(shapes, b.points, triangles(ch), joints, bind, ji, jw, settings.cell, settings.region, log)
         t["rim_w"] = joint_weights(np.asarray(b.points, float), ji, jw, len(joints), t["x"][t["rim"]])
-        t["breast"] = Chest(shapes, b.points, triangles(ch)).tissue(t)
+        t |= Chest(shapes, b.points, triangles(ch)).tissue(t)
         _save(path, **t)
         t = _load(path)
     return TissueModel(t, shapes, ch.skeleton.joints, ch.skeleton.bind, t["rim_w"], settings)

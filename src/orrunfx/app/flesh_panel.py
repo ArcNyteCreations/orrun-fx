@@ -295,7 +295,7 @@ class FleshPanel(QWidget):
                 run.setEnabled(idle and on)
                 found = (r or {}).get("findings", [])
                 said.setText(f"{label}: " + ("not run" if r is None else "good" if not found else ". ".join(f["what"] for f in found)))
-                fix.setVisible(bool(found))
+                fix.setVisible(any(f["settings"] for f in found))
                 fix.setEnabled(idle and on)
                 fix.setToolTip(". ".join(f["fix"] for f in found))
             self._show_part(idle, on)
@@ -400,7 +400,7 @@ class FleshPanel(QWidget):
         settings = {}
         for f in found:
             for k, v in f["settings"].items():
-                settings[k] = max(v, settings.get(k, v))
+                settings[k] = max(v, settings.get(k, v)) if k != "fat" else v
         if settings:
             self._send("flesh_set", settings=settings)
 

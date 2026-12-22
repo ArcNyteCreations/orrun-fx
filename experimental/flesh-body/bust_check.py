@@ -28,7 +28,7 @@ def chest_only(t: dict, reach: float = 0.05) -> dict:
     used[t["tet"][keep]], other[t["tet"][~keep]] = True, True
     new = np.cumsum(used) - 1
     hold = np.where(other & (t["hold"] == 0), 100, t["hold"])
-    out |= {k: t[k][used] for k in ("x", "carry", "apart")} | {"hold": hold[used], "tet": new[out["tet"]], "rim": np.zeros(0, int)}
+    out |= {k: t[k][used] for k in ("x", "carry", "apart", "breast_deep")} | {"hold": hold[used], "tet": new[out["tet"]], "rim": np.zeros(0, int)}
     tri = t["tri"][used[t["tri"]].all(1)]
     return out | {"tri": new[tri], "rim_w": t["rim_w"][:0]}
 

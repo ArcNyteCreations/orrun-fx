@@ -24,6 +24,12 @@ def _smooth(t):
     return t * t * (3 - 2 * t)
 
 
+def over(p, apex, radius) -> np.ndarray:
+    """0..1: how much points lie over a round base, on its own side of the body, seen from the front."""
+    r = np.hypot(p[:, 0] - apex[0], p[:, 2] - apex[2])
+    return _smooth((np.sign(apex[0]) * p[:, 0] - 0.002) / 0.012) * _smooth((radius - r) / (0.4 * radius))
+
+
 @dataclass
 class Breast:
     side: str
@@ -33,9 +39,7 @@ class Breast:
 
     def near(self, p) -> np.ndarray:
         """0..1: how much a point lies over the breast's base, seen from the front."""
-        r = np.hypot(p[:, 0] - self.apex[0], p[:, 2] - self.apex[2])
-        inner = np.where(np.sign(self.apex[0]) * p[:, 0] > 0.004, 1.0, 0.0)
-        return self.sure * inner * _smooth((self.radius - r) / (0.4 * self.radius))
+        return self.sure * over(p, self.apex, self.radius)
 
 
 class Chest:
@@ -97,10 +101,15 @@ class Chest:
                     out[k] = p
         return out
 
-    def tissue(self, t: dict) -> np.ndarray:
-        """(pieces, 2): how much of each piece of tissue is the left and the right breast, 0..1. ``t``: tissue.build's arrays."""
+    def tissue(self, t: dict) -> dict:
+        """More arrays for tissue.build's ``t``: "breast" (pieces, 2), how much of each piece is the left and the right breast,
+        0..1; "breast_at" (2, 4), the foremost point and the radius of each;
+        "breast_deep" (nodes,), how far each node stands in front of the chest muscle [m]."""
+        at = np.zeros((2, 4), np.float32)
         p, out = t["x"][t["tet"]].mean(1).astype(float), np.zeros((len(t["tet"]), 2), np.float32)
         front = _smooth((self.height(p) - 0.5 * MUSCLE) / (0.5 * MUSCLE)) * (np.asarray(t["muscle"]) < 0) if self.breasts else 0
         for b in self.breasts:
-            out[:, ("left", "right").index(b.side)] = b.near(p) * front
-        return out
+            i = ("left", "right").index(b.side)
+            out[:, i], at[i] = b.near(p) * front, [*b.apex, b.radius]
+        return {"breast": out, "breast_at": at,
+                "breast_deep": np.maximum(self.height(t["x"].astype(float)) - MUSCLE, 0).astype(np.float32) if self.breasts else np.zeros(len(t["x"]), np.float32)}

@@ -15,7 +15,7 @@ from ..core import progress
 FLESH_COMMANDS = ("flesh_info", "flesh_setup", "flesh_set", "flesh_part", "flesh_test", "flesh_remove")
 SETUP_STEPS = 10  # the words flesh/fit.py and flesh/tissue.py say on the way
 FLESH_READS = ("flesh_info", "flesh_test")
-QUALITY = {"draft": 0.012, "final": 0.008}  # [m] size of a piece of tissue
+QUALITY = {"draft": {"cell": 0.012, "substeps": 8}, "final": {"cell": 0.008, "substeps": 16}}  # finer pieces need smaller steps
 # name -> (label, setting, low, high, what the ends mean); a slider goes 0..1 in even steps of ratio
 SLIDERS = {
     "flex": ("Flex strength", "flex", None, 1.5, "How much muscles tighten and bulge with the motion"),
@@ -24,11 +24,12 @@ SLIDERS = {
     "skin": ("Skin tension", "skin", 75.0, 1200.0, "Loose to tight"),
     "smooth": ("Fold smoothing", "smooth", None, 1.0, "Off keeps every crease the simulation makes"),
 }
-FIXES = {"inside_out_pct": ("Some tissue turned inside out", {"substeps": 16}, "Take smaller steps"),
-         "crossed_pct": ("Skin passes through itself", {"substeps": 16, "newton": 3}, "Take smaller steps"),
-         "stretch_p99": ("Skin stretched to more than twice its size", {"fat": 1.0e3}, "Soften the fat"),
-         "volume_pct": ("The body changes volume", {"volume": 4.0e6}, "Keep volume harder"),
-         "muscle_pct": ("A muscle loses its volume", {"volume": 4.0e6}, "Keep volume harder")}  # fmt: skip
+# what a test pose missed -> (words, settings times this, what that does)
+FIXES = {"inside_out_pct": ("Some tissue turned inside out", {"substeps": 2}, "Take smaller steps"),
+         "crossed_pct": ("Skin passes through itself", {"substeps": 2}, "Take smaller steps"),
+         "stretch_p99": ("Skin stretched to more than twice its size", {"fat": 0.5}, "Soften the fat"),
+         "volume_pct": ("The body changes volume", {"volume": 4}, "Keep volume harder"),
+         "muscle_pct": ("A muscle changes volume", {}, "No setting is known to help")}  # fmt: skip
 
 
 def slider_value(key: str, t: float) -> float:
@@ -43,6 +44,14 @@ def slider_at(key: str, value: float) -> float:
     _, _, lo, hi, _ = SLIDERS[key]
     t = value / hi if lo is None else math.log(value / lo) / math.log(hi / lo)
     return min(1.0, max(0.0, t))
+
+
+def _held(setting: str, value: float):
+    """A setting's value within what it may be."""
+    from .model import LIMITS
+
+    lo, hi = LIMITS[setting]
+    return min(max(type(lo)(value), lo), hi)
 
 
 def _err(msg: str):
@@ -110,7 +119,7 @@ class FleshCommands:
         on = c.tier == "tissue"
         s = TissueSettings.of(c.flesh if on else {})
         out: dict[str, Any] = {"name": name, "on": on, "refusal": setup.refusal(ch), "settings": s.to_dict(),
-                               "quality": next((q for q, cell in QUALITY.items() if abs(cell - s.cell) < 1e-6), "custom"),
+                               "quality": next((q for q, v in QUALITY.items() if abs(v["cell"] - s.cell) < 1e-6), "custom"),
                                "sliders": {k: round(slider_at(k, getattr(s, v[1])), 3) for k, v in SLIDERS.items()}}
         fit = setup.folder(c.package) / f"fit-{setup._key(ch)}.npz"
         out["fitted"] = fit.exists()
@@ -147,7 +156,7 @@ class FleshCommands:
         why = setup.refusal(ch)
         if why:
             raise _err(f"{name} can't have simulated muscle and skin: {why}")
-        flesh = {**(c.flesh if c.tier == "tissue" else {}), "cell": QUALITY[quality]}
+        flesh = {**(c.flesh if c.tier == "tissue" else {}), **QUALITY[quality]}
         try:
             setup.prepare(ch, c.package, TissueSettings.of(flesh), _steps())
         except ValueError as e:  # not a body the rig can measure, or a bad setting
@@ -230,7 +239,7 @@ class FleshCommands:
                     progress.report(i * n + k, len(moves) * n, f"{check.MOVES[m][0]}: {k} of {n}")
 
                 r = check.run(solver, m, int(frames), say)
-                r["findings"] = [{"what": FIXES[k][0], "fix": FIXES[k][2], "settings": FIXES[k][1]} for k in r["misses"]]
+                r["findings"] = [{"what": FIXES[k][0], "fix": FIXES[k][2], "settings": {q: _held(q, x * getattr(s, q)) for q, x in FIXES[k][1].items()}} for k in r["misses"]]
                 got[m] = r
         finally:
             solver.close()
