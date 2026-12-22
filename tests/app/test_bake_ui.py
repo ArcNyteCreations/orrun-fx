@@ -119,5 +119,5 @@ def test_the_log_says_how_each_bake_ended(app, tmp_path, monkeypatch):
     text = log.read_text("utf-8")
     assert "could not run: scene is empty" in text
     assert "bake to frame 2 started" in text and "bake to frame 2 done after" in text
-    assert "reset cleared 2 frames" in text or "reset cleared 3 frames" in text, text
+    assert "reset cleared the frames in" in text and "shot.orc" in text
     assert "bake to frame 2 crashed" in text and "exit code 7" in text and "solver fell over" in text

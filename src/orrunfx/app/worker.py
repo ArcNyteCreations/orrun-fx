@@ -16,7 +16,7 @@ from PySide6.QtCore import QObject, Signal, Slot
 
 from ..cloth.commands import PATTERN_COMMANDS
 from ..core import progress, simcache
-from ..core.commands import Engine, _same_scene
+from ..core.commands import BAKE_LOG, Engine, _same_scene
 from ..core.livesim import SimCrashed, SimError, SimProcess
 from ..core.validate import MAX_STEP_FRAMES
 from .snapshot import Snapshot, snapshot  # noqa: F401 - Snapshot is imported from here by the app and tests
@@ -256,6 +256,8 @@ class SimWorker(QObject):
                 self.frameReady.emit(live.snapshot)
                 return live.call("get_scene_stats")
             if name == "reset":
+                if self._borrowed is not None:  # the play process holds the baked frames: it has no log of its own
+                    BAKE_LOG.info("reset cleared the frames in %s", self._borrowed)
                 self.frameReady.emit(live.reset())
                 return live.call("get_scene_stats")
             cook, frames = args.get("cook", 0), args.get("frames", 1)

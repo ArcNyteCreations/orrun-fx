@@ -2806,8 +2806,8 @@ class Engine(CreatorCommands, BrickCommands, PaintCommands, ComposeCommands, Net
         if self.sim:
             self.sim.reset()
         if self.recorder:
-            if self.recorder.path is not None and (n := len(self.recorder.frames)):
-                BAKE_LOG.info("reset cleared %d frames from %s", n, self.recorder.path)
+            if self.recorder.path is not None:
+                BAKE_LOG.info("reset cleared the frames in %s", self.recorder.path)
             self.recorder.clear()
         return self.get_scene_stats()
 
