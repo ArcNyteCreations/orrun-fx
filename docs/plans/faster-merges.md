@@ -20,9 +20,10 @@ More test parts (the owner said no). The app's gas defaults. Tests that were as 
 crash scene, cloth gate): the snow solver itself is only ~10 % slower per step.
 
 ## Acceptance
-- Old and new still pictures are the same bits for plain, principled, glass, subsurface, skin, thin-glass, hair scenes.
+- Old and new still pictures are the same bits for plain, principled, glass, subsurface, skin, thin-glass, hair scenes (compared by hand on 2026-12-22, 48 px, 8 samples: all 7 identical; CI repeats principled and hair).
 - The installer check's picture takes under 5 minutes on GitHub, whichever machine it lands on.
 - No test is removed, skipped or given a weaker assertion.
+- Tests about how the gas spreads (resume, the jet and its block) assert that the budget never bound.
 - The bounded gas tests pass, and the plume's measured heat flux and spread match the run in the old box.
 
 ## Measured here (4 cores, no GPU)
