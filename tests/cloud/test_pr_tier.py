@@ -26,6 +26,39 @@ def test_map_merges_workers_and_keeps_the_larger_time(tmp_path):
     assert m["tests"]["tests/b.py::u"] == {"setup": 20.0, "call": 0.0}
 
 
+def test_a_cancelled_run_never_empties_the_map(tmp_path, capsys):
+    """2026-12-21: a cancelled run saved a map of no tests; every part was then split by test count for a day."""
+    old, out, parts = tmp_path / "old.json", tmp_path / "new.json", tmp_path / "parts"
+    parts.mkdir()
+    build = ["build", "--inputs", str(parts), "--out", str(out)]
+    assert pr_tier.main(build) == 0 and not out.exists()  # nothing timed, no map before: nothing to save
+    old.write_text(json.dumps({"version": 1, "tests": {"tests/a.py::t": {"setup": 0, "call": 9},
+                                                       "tests/b.py::t": {"setup": 0, "call": 5}}}))
+    assert pr_tier.main([*build, "--base", str(old)]) == 0
+    assert set(json.loads(out.read_text())["tests"]) == {"tests/a.py::t", "tests/b.py::t"}
+    (parts / "gw0.json").write_text(json.dumps({"tests/a.py::t": {"call": 2.0}}))
+    pr_tier.main([*build, "--base", str(old)])
+    got = json.loads(out.read_text())["tests"]
+    assert got["tests/a.py::t"]["call"] == 2.0 and got["tests/b.py::t"]["call"] == 5  # the newer time, else the old
+
+
+def test_times_are_kept_when_the_run_is_killed(tmp_path):
+    t = tmp_path / "tests"
+    t.mkdir()
+    (t / "conftest.py").write_text(
+        "import orrunfx_tier\n"
+        "orrunfx_tier.SAVE_EVERY_S = -1.0\n"
+        "def pytest_configure(config):\n"
+        "    config.pluginmanager.register(orrunfx_tier.TierPlugin(), 'orrunfx-tier')\n")
+    (t / "test_a.py").write_text("import os\n\ndef test_one():\n    pass\n\ndef test_killed():\n    os._exit(3)\n")
+    env = {**_job_free_env(), "PYTHONPATH": os.pathsep.join([str(ROOT / "src"), str(ROOT / "tests")]),
+           "ORRUNFX_DURATIONS_OUT": str(tmp_path / "out")}
+    rc = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:randomly", "tests"],
+                        capture_output=True, cwd=tmp_path, env=env).returncode
+    assert rc == 3
+    assert "tests/test_a.py::test_one" in pr_tier.build(tmp_path / "out")["tests"]
+
+
 def test_heavy_lists_slow_calls_and_whole_modules_with_a_slow_fixture():
     m = {"tests": {
         "tests/gate.py::first": {"setup": 120, "call": 1},  # module fixture: the whole module goes

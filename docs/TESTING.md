@@ -67,8 +67,8 @@ test files the queued change can reach (heavy tests included), the nightly runs 
 nightly: `slow` tests, the UI monkey sessions, `tests/soak` and `tests/huge`, every test whose call took over 8 s
 on main, and every module whose module or class fixture took over 8 s (all of it, since the fixture's cost moves
 to whichever of its tests runs first). Times come from the nightly's Linux 3.13 run on main, which writes each test's setup and
-call seconds (`ORRUNFX_DURATIONS_OUT`) to the Actions cache (`test-durations-*`); the `where` job reads the
-newest and passes the list as `ORRUNFX_PR_SKIP`. A test that gets slower drops out of the PR tier by itself.
+call seconds (`ORRUNFX_DURATIONS_OUT`) to the Actions cache (`test-durations-v2-*`), on top of the map before, so a cancelled run
+loses no test's time; the `where` job reads the newest and passes the list as `ORRUNFX_PR_SKIP`. A test that gets slower drops out of the PR tier by itself.
 `tests/cloud/` and `tests/components/` always run. Locally: `ORRUNFX_PR_TIER=1 pytest -m "not slow and not
 serial"` is the PR tier without the measured list.
 

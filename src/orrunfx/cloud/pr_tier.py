@@ -44,15 +44,26 @@ def module_of(nodeid: str) -> str:
     return nodeid.split("::", 1)[0] + "::"
 
 
-def build(inputs: Path) -> dict:
-    """Merge the per-worker files ({nodeid: {"setup": s, "call": s}}) into one map; the larger time wins."""
+def read_map(path: Path | None) -> dict:
+    """The map at ``path``; one with no tests when it is missing or damaged."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8")) if path else {}
+    except (OSError, ValueError):
+        data = {}
+    return data if isinstance(data.get("tests"), dict) else {"version": 1, "tests": {}}
+
+
+def build(inputs: Path, base: dict | None = None) -> dict:
+    """Merge the per-worker files ({nodeid: {"setup": s, "call": s}}) into one map; the larger time wins. A test
+    this run did not time keeps its time from ``base`` (the map before), so a cancelled run never empties the map."""
     tests: dict[str, dict[str, float]] = defaultdict(lambda: {"setup": 0.0, "call": 0.0})
     for f in sorted(inputs.glob("*.json")):
         for nodeid, t in json.loads(f.read_text(encoding="utf-8")).items():
             row = tests[nodeid]
             for when in ("setup", "call"):
                 row[when] = max(row[when], float(t.get(when, 0.0)))
-    return {"version": 1, "tests": {k: {w: round(v, 3) for w, v in t.items()} for k, t in sorted(tests.items())}}
+    new = {k: {w: round(v, 3) for w, v in t.items()} for k, t in tests.items()}
+    return {"version": 1, "tests": dict(sorted({**(base or {}).get("tests", {}), **new}.items()))}
 
 
 def heavy(durations: dict, limit: float = LIMIT_S) -> list[str]:
@@ -123,20 +134,19 @@ def main(argv: list[str] | None = None) -> int:
     b = sub.add_parser("build")
     b.add_argument("--inputs", type=Path, required=True)
     b.add_argument("--out", type=Path, required=True)
+    b.add_argument("--base", type=Path, help="the map before: its times stay for tests this run did not time")
     h = sub.add_parser("heavy")
     h.add_argument("--map", type=Path, required=True)
     h.add_argument("--limit", type=float, default=LIMIT_S)
     a = ap.parse_args(argv)
     if a.cmd == "build":
-        data = build(a.inputs)
-        a.out.write_text(json.dumps(data, indent=0), encoding="utf-8")
-        print(f"{len(data['tests'])} tests timed -> {a.out}")
+        timed = len(build(a.inputs)["tests"])
+        data = build(a.inputs, read_map(a.base))
+        print(f"{timed} tests timed, {len(data['tests'])} in the map -> {a.out}")
+        if data["tests"]:
+            a.out.write_text(json.dumps(data, indent=0), encoding="utf-8")
         return 0
-    try:
-        data = json.loads(a.map.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return 0  # no map yet: only the static rules apply
-    for nodeid in heavy(data, a.limit):
+    for nodeid in heavy(read_map(a.map), a.limit):  # no map yet: only the static rules apply
         print(nodeid)
     return 0
 

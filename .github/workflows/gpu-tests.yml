@@ -113,7 +113,10 @@ jobs:
         with:
           path: test-durations.json
           key: test-durations-none
-          restore-keys: test-durations-
+          # v2: a cancelled run saved an empty map under the old name (2026-12-21); the second is the last good one
+          restore-keys: |
+            test-durations-v2-
+            test-durations-43f56747251bc1d1ce6401463fb9913277133b9f-
           enableCrossOsArchive: true
       # handed to the parts as an artifact: the pod image has no zstd, so actions/cache on a pod looks for a
       # differently-compressed entry and misses (PR 472's first split run)

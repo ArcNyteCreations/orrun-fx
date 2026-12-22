@@ -162,7 +162,10 @@ jobs:
         with:
           path: test-durations.json
           key: test-durations-none
-          restore-keys: test-durations-
+          # v2: a cancelled run saved an empty map under the old name (2026-12-21); the second is the last good one
+          restore-keys: |
+            test-durations-v2-
+            test-durations-43f56747251bc1d1ce6401463fb9913277133b9f-
           enableCrossOsArchive: true
       - id: tier
         # The PR tier (src/orrunfx/cloud/pr_tier.py, docs/TESTING.md "What runs where"): tests over 8 s on main,
@@ -323,14 +326,14 @@ jobs:
         shell: bash
       - name: Test times map (setup and call seconds per test) for the PR tier
         if: always() && github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' && matrix.python == '3.13'
-        run: PYTHONPATH=src python -m orrunfx.cloud.pr_tier build --inputs "$RUNNER_TEMP/durations" --out test-durations.json
+        run: PYTHONPATH=src python -m orrunfx.cloud.pr_tier build --inputs "$RUNNER_TEMP/durations" --base test-durations.json --out test-durations.json
         shell: bash
       - name: Save test times map
         if: always() && github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' && matrix.python == '3.13' && hashFiles('test-durations.json') != ''
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: test-durations.json
-          key: test-durations-${{ github.sha }}-${{ github.run_id }}
+          key: test-durations-v2-${{ github.sha }}-${{ github.run_id }}
           enableCrossOsArchive: true  # the Windows shards read it too
       - name: Save test impact map
         if: always() && github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' && matrix.python == '3.13' && hashFiles('impact-map.json') != ''
