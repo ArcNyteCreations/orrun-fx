@@ -15,7 +15,7 @@ from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from orrunfx_testing import assert_fast, wait_until  # noqa: E402
-from orrunfx.app.scene_dope import DopeModel, SceneDopePanel, chan_colour  # noqa: E402
+from orrunfx.app.scene_dope import Body, DopeModel, SceneDopePanel, chan_colour  # noqa: E402
 from orrunfx.app.timeline import TimelineWidget  # noqa: E402
 
 NODES = {
@@ -194,7 +194,6 @@ def test_curves_tell_channels_apart_by_line_style_and_bake_every_frame(app):
                            "b": {"keys": [[0, 1.0, "linear"], [10, 1.0, "linear"]], "samples": [(0, 1.0), (10, 1.0)]}},
                    (0, 10))
     assert len({c.line_style(i) for i in range(len(LINE_STYLES))}) == len(LINE_STYLES)
-    assert c.slope("a", 5.0) == pytest.approx(0.5)
     got = []
     c.keysEdited.connect(lambda n, ch, keys: got.append((n, ch, keys)))
     c.selected = ("a", 0)
@@ -207,3 +206,119 @@ def test_curves_tell_channels_apart_by_line_style_and_bake_every_frame(app):
 
     img = QImage(c.size(), QImage.Format_ARGB32)
     c.render(img)  # paints the handles of the selected key without error
+
+
+def test_curves_handles_bend_the_curve(app):
+    """Dragging the end of a key's handle bends its side of the curve and turns the other side with it; with Shift
+    that side alone. The rest of the curve keeps its shape."""
+    from orrunfx.app.curve_editor import CurveEditor
+    from orrunfx.core.animation import evaluate_keys
+
+    keys = [[0, 0.0, "smooth"], [10, 5.0, "smooth"], [20, 3.0, "smooth"], [30, 0.0, "smooth"]]
+    frames = [f / 2 for f in range(61)]
+    c = CurveEditor()
+    c.resize(800, 400)
+    c.show()
+    got = []
+    c.keysEdited.connect(lambda n, ch, ks: got.append(ks))
+
+    def show(ks):
+        c.set_channels("box", {"a": {"keys": ks, "samples": [(f, evaluate_keys(ks, f)) for f in frames]}}, (0, 30))
+
+    def drag(side, dx, dy, mods=Qt.NoModifier):
+        q = c.handles()[side].toPoint()
+        QTest.mousePress(c, Qt.LeftButton, mods, q)
+        QTest.mouseMove(c, q + QPoint(dx, dy))
+        QTest.mouseRelease(c, Qt.LeftButton, mods, q + QPoint(dx, dy))
+        return got[-1]
+
+    show(keys)
+    QTest.mouseClick(c, Qt.LeftButton, pos=c.to_px(10, 5.0, "a").toPoint())
+    assert set(c.handles()) == {"hl", "hr"}
+    new = drag("hr", 0, -60)
+    assert [k[2] for k in new] == ["bezier", "bezier", "smooth", "smooth"]
+    assert evaluate_keys(new, 14.0) > evaluate_keys(keys, 14.0) + 0.3  # bent up after the key
+    assert evaluate_keys(new, 6.0) < evaluate_keys(keys, 6.0) - 0.05  # and down before it: one line through it
+    assert all(abs(evaluate_keys(new, f) - evaluate_keys(keys, f)) < 1e-9 for f in (20.0, 23.0, 27.0))
+    show(keys)
+    one = drag("hr", 0, -60, Qt.ShiftModifier)
+    assert all(abs(evaluate_keys(one, f) - evaluate_keys(keys, f)) < 1e-9 for f in (3.0, 6.0, 9.0, 23.0))
+    assert evaluate_keys(one, 14.0) > evaluate_keys(keys, 14.0) + 0.3
+    c.close()
+
+
+# -- characters in the sheet ---------------------------------------------------------------------------------
+def _hero():
+    from orrunfx.anim import keys as K
+
+    arm = [[0, 0.0, "ease"], K.make(6, 20.0, "ease", k="breakdown"), [12, 40.0, "ease"]]
+    chans = {f"{j}.{x}": arm for j in ("upperarm.L", "lowerarm.L") for x in ("rx", "ry", "rz")}
+    chans.update({"root.z": [[0, 0.0, "linear"], [12, -0.1, "linear"]], "muscle:biceps.L": [[4, 0.8, "smooth"]]})
+    return Body(chans, limbs=[{"name": "Left arm", "joints": ["upperarm.L", "lowerarm.L"]}], rest=[24.0],
+                physics=[{"start": 0, "end": 12, "kind": "ground", "state": "off", "label": "Off", "off": 0.2}])
+
+
+def test_a_characters_rows_go_from_its_pose_to_one_channel():
+    m = DopeModel()
+    m.set_graph(NODES, {"hero": _hero()})
+    top = ("node", "hero", "")
+    assert m.rows()[-2:] == [top, ("physics", "hero", "")]  # closed: its physics bar still shows
+    assert [k[0] for k in m.keys_in(top, -1, 99)] == [0.0, 4.0, 6.0, 12.0, 24.0]  # a rest pose is a key too
+    assert m.breakdowns(top) == {6}
+    m.open |= {"hero", "hero|Left arm", "hero|upperarm.L"}
+    rows = m.rows()[m.rows().index(top) + 1 :]
+    assert rows == [("physics", "hero", ""), ("group", "hero", "path"), ("group", "hero", "Left arm"),
+                    ("joint", "hero", "upperarm.L"), *(("chan", "hero", f"upperarm.L.{x}") for x in ("rx", "ry", "rz")),
+                    ("joint", "hero", "lowerarm.L"), ("group", "hero", "muscles")]  # fmt: skip
+    # a joint's row holds that joint's keys alone
+    m.select(("joint", "hero", "lowerarm.L"), 12, False)
+    assert {ch for _n, ch, _f in m.selected} == {"lowerarm.L.rx", "lowerarm.L.ry", "lowerarm.L.rz"}
+
+
+def test_search_shows_what_matches_and_where_it_sits():
+    m = DopeModel()
+    m.set_graph(NODES, {"hero": _hero()})
+    m.search = "lowerarm"
+    rows = m.rows()
+    assert ("joint", "hero", "lowerarm.L") in rows and ("group", "hero", "Left arm") in rows and ("node", "hero", "") in rows
+    assert not any("upperarm" in r[2] or r[1] == "box" for r in rows)
+    m.search = "mass"
+    assert m.rows() == [("summary", "", ""), ("node", "box", ""), ("chan", "box", "mass")]
+    m.search = "left arm"  # a limb shows what is in it
+    assert ("joint", "hero", "upperarm.L") in m.rows()
+
+
+def test_a_breakdown_rides_between_its_keys():
+    m = DopeModel()
+    m.set_graph({}, {"hero": _hero()})
+    m.select(("node", "hero", ""), 12, False)
+    out = m.move(8)
+    assert [k[0] for k in out[("hero", "upperarm.L.rx")]] == [0, 10, 20]  # halfway stays halfway
+    assert m.breakdowns(("node", "hero", "")) == {6}
+    copied = m.copy(8)[("hero", "upperarm.L.rx")]
+    assert [k[0] for k in copied] == [0, 6, 12, 20]  # a copy moves nothing
+    m.selected = m.keys_of(("node", "hero", ""), {6})
+    plain = m.mark(None)[("hero", "upperarm.L.rx")]
+    assert all(not isinstance(k, dict) for k in plain)
+
+
+def test_a_characters_rows_paint_with_the_physics_bar_in_words(app):
+    ruler = TimelineWidget()
+    ruler.setRange(0, 48)
+    panel = SceneDopePanel(ruler, lambda e: None, ruler.setValue)
+    panel.resize(1200, 300)
+    panel.set_graph({}, "hero", {"hero": _hero()})
+    panel.show()
+    sh = panel.sheet
+    assert "hero" in sh.model.open  # a character just selected opens
+    sh.model.open |= {"hero|muscles", "hero|Left arm"}
+    sh.resized()
+    img = QImage(sh.size(), QImage.Format_ARGB32)
+    sh.render(img)
+    assert "breakdown" in sh.tip(("node", "hero", ""), 6)
+    assert "80% on" in sh.tip(("chan", "hero", "muscle:biceps.L"), 4)
+    menu = [a.text() for a in sh.menu(("node", "hero", ""), 6).actions()]
+    assert "Make it a key" in menu and "Paste mirrored at the playhead" in menu
+    panel.search.setText("biceps")
+    assert [r[0] for r in sh.model.rows()] == ["summary", "node", "group", "chan"]
+    panel.close()

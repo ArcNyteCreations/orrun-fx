@@ -46,6 +46,7 @@ TOKENS = {
     "dope.key": "#e8e8e8", "dope.key.small": "#9aa0a6", "dope.key.edge": "rgba(0, 0, 0, 0.78)",
     "dope.dim": "rgba(0, 0, 0, 0.35)", "dope.marker": "rgba(255, 255, 255, 0.2)",
     "dope.row.alt": "rgba(255, 255, 255, 0.03)", "dope.hold": "rgba(255, 255, 255, 0.18)",
+    "dope.live": "rgba(95, 211, 138, 0.75)",  # frames that fill themselves in between two keys
     "dope.box.edge": "rgba(255, 255, 255, 0.63)", "dope.box.fill": "rgba(255, 255, 255, 0.08)",
     "dope.ruler": "rgba(0, 0, 0, 0.24)",
     "accent.soft": "rgba(71, 114, 179, 0.45)",  # outliner selected row

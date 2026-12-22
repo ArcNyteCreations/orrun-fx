@@ -115,6 +115,27 @@ RIG = {  # posing a character on the body (rig_controls, rig_lens, the shelf's R
                          "inside the body's limits (one undo step; keys already there are replaced)",
 }
 
+DOPE = {  # the Dope Sheet (scene_dope.py)
+    "summary": "Summary",
+    "physics": "Physics",
+    "physics_says": {"air": "in the air: {state}", "ground": "on the ground: {state}"},
+    "groups": {"path": "Body path", "muscles": "Muscles"},
+    "parts": {"rx": "X", "ry": "Y", "rz": "Z", "x": "X", "y": "Y", "z": "Z", "yaw": "Turn", "pose": "Rest pose"},
+    "empty": "No keys yet: pose the character and Key pose",
+    "search": "Search",
+    "search_tip": "Show only the objects, limbs, joints and channels whose name has this in it",
+    "breakdown": "breakdown",
+    "delete": "Delete key",
+    "delete_many": "Delete {n} keys",
+    "move_here": "Move to the playhead",
+    "copy_here": "Copy to the playhead",
+    "mirror_here": "Paste mirrored at the playhead",
+    "as_key": "Make it a key",
+    "as_breakdown": "Make it a breakdown",
+    "interp": "Interpolation",
+    "select_all": "Select all keys",
+}
+
 GROOM = {  # the Groom verb: the shelf's Groom tab (brushes), the Groom tool's notices
     "tab": "Groom",
     "verb_tip": "Groom hair and fur: pick a brush on the shelf and drag on the skin. Shift smooths, Ctrl inverts",

@@ -2534,24 +2534,26 @@ def skel_export(name: str, path: str) -> dict:
     [group: anim; reads only]
     """
 
-def pose_drag(name: str, joint: str, to: list[float], frame: float = 0.0, pins: Any = None, relative: bool = False, balance: bool = True, key: bool = True) -> dict[str, Any]:
+def pose_drag(name: str, joint: str, to: list[float], frame: float = 0.0, pins: Any = None, relative: bool = False, balance: bool = True, key: bool = True, live: bool = False) -> dict[str, Any]:
     """
     Pull ``joint`` of character ``name`` to world point ``to`` ([x, y, z] metres; ``relative``: by that much)
     at ``frame``, the whole body following inside its anatomical limits, and key the pose. ``pins``: joints that
     stay put, a list or {joint: [x, y, z]}; default the feet standing on the ground ([] lets go of everything).
     ``balance`` keeps the weight over the feet as far as the reach allows. Out of reach, the body leans as far as
-    it can and the pins hold. ``key`` False only answers the pose. Answers the distance left (m), how far a pin
+    it can and the pins hold. ``key`` False only answers the pose; ``live`` also makes the frames to the keys on
+    either side live (anim_inbetween). Answers the distance left (m), how far a pin
     moved (m), the pose, the root and what was held. One undo step.
 
     [group: anim; changes the scene (undoable)]
     """
 
-def pose_key(name: str, frame: float, pose: dict | None = None, root: list[float] | None = None) -> dict[str, Any]:
+def pose_key(name: str, frame: float, pose: dict | None = None, root: list[float] | None = None, live: bool = False) -> dict[str, Any]:
     """
     Key character ``name`` at ``frame`` so that ``pose`` plays there ({joint: {dof: degrees}}, as pose_drag
     answers; default the pose it already has) with the body at ``root`` ([x, y, z, yaw]: metres and degrees on top
     of its position; default where it is). Layers are allowed for: what plays is what was given. The pose is first
-    brought inside the body's limits. One undo step.
+    brought inside the body's limits. ``live`` also makes the frames to the keys on either side live
+    (anim_inbetween). One undo step.
 
     [group: anim; changes the scene (undoable)]
     """

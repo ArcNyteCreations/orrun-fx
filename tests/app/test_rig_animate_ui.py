@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
 
 from orrunfx_testing import wait_until
 from orrunfx.app.main_window import MainWindow
+from orrunfx.app.scene_dope import ROW_H, RULER_H
 from orrunfx.core.commands import Engine
 
 
@@ -46,7 +47,7 @@ def key_times_any():
 
 
 def wait(app, cond, timeout=90):
-    wait_until(cond, timeout, pump=app.processEvents, what=lambda: f"keys {key_times_any()}")
+    wait_until(cond, timeout, pump=app.processEvents, what=lambda: f"keys {key_times_any()}, sheet {frames(_W[-1].scene_dope.sheet)}")
 
 
 @pytest.fixture
@@ -61,6 +62,7 @@ def window(app, package):
     w.resize(1400, 900)
     w.show()
     w._refresh_scene()
+    w.toggle_drawer("Timeline", True)  # the Dope Sheet is in it
     app.processEvents()
     _W.append(w)
     yield w
@@ -74,52 +76,70 @@ def select(w, name):
     w.viewport.selected = name
     w._fill_props()
     w._refresh_handles()
+    QApplication.processEvents()  # the Dope Sheet takes its size
 
 
 def key_times(w):
     return [k["time"] for k in w.engine.get_object("hero")["keys"]]
 
 
+HERO = ("node", "hero", "")
+
+
+def y_of(d, row):
+    """The middle of a row on the Dope Sheet."""
+    return RULER_H + d.visible_rows().index(row) * ROW_H + ROW_H // 2
+
+
+def drag(d, row, a, b, mods=Qt.NoModifier):
+    """Drag the row's key at frame ``a`` to frame ``b``; the frame under the mouse where it let go."""
+    y, x = y_of(d, row), round(d.x_of(b))
+    QTest.mousePress(d, Qt.LeftButton, mods, QPoint(round(d.x_of(a)), y))
+    QTest.mouseMove(d, QPoint(x, y))
+    d.grab()  # paints where the keys land
+    QTest.mouseRelease(d, Qt.LeftButton, mods, QPoint(x, y))
+    return x
+
+
+def frames(d, row=HERO):
+    return [k[0] for k in d.model.keys_in(row, -1e9, 1e9)]
+
+
 def test_dope_sheet_shows_keys_and_drags_one(app, window):
     w = window
-    d = w.dope
-    assert not d.isVisible() or d.name is None
+    d = w.scene_dope.sheet
     select(w, "hero")
-    assert d.name == "hero" and [k["time"] for k in d.keys] == [0.5, 1.0]
-    assert d.rows() == [("pose", None), ("limb", d.limbs[0]["name"])]  # one control (the left arm), closed
-    d.toggle(0)
-    assert d.rows()[2:] == [("joint", "upperarm.L"), ("joint", "lowerarm.L")]
-    d.toggle(0)
+    assert w.scene_dope.isVisible() and frames(d) == [12.0, 24.0]
+    limb = d.model.bodies["hero"].limbs[0]["name"]
+    arm = ("group", "hero", limb)
+    assert d.model.rows() == [("summary", "", ""), HERO, arm]  # selected: open; one limb (the left arm), closed
+    QTest.mouseClick(d, Qt.LeftButton, Qt.NoModifier, QPoint(30, y_of(d, arm)))
+    assert d.model.rows()[3:] == [("joint", "hero", "upperarm.L"), ("joint", "hero", "lowerarm.L")]
+    QTest.mouseClick(d, Qt.LeftButton, Qt.NoModifier, QPoint(30, y_of(d, arm)))
     d.grab()  # paints without error
-    x12 = round(w.slider.x_of(12))
-    assert d.key_at(x12, 2 + 9)[0]["time"] == 0.5
-    # drag the first key from frame 12 to frame 6: one move command, playhead follows
-    QTest.mousePress(d, Qt.LeftButton, Qt.NoModifier, QPoint(x12, 11))
-    assert w.slider.value() == 12
-    x6 = round(w.slider.x_of(6))
-    f6 = w.slider.frame_at(x6)  # the frame under that pixel
-    QTest.mouseMove(d, QPoint(x6, 11))
-    QTest.mouseRelease(d, Qt.LeftButton, Qt.NoModifier, QPoint(x6, 11))
-    t6 = f6 / 24
-    wait(app, lambda: key_times(w) == [t6, 1.0])
-    wait(app, lambda: [k["time"] for k in d.keys] == [t6, 1.0])
-    assert w.slider.value() == f6
+    # drag the first key from frame 12 to frame 6: one edit, playhead follows
+    drag(d, HERO, 12, 6)
+    wait(app, lambda: key_times(w) == [0.25, 1.0])
+    wait(app, lambda: frames(d) == [6.0, 24.0])
+    assert w.slider.value() == 6
     # Delete removes the selected key; undo brings it back
-    d.selected = 1.0
+    QTest.mouseClick(d, Qt.LeftButton, Qt.NoModifier, QPoint(round(d.x_of(24)), y_of(d, HERO)))
+    assert w.slider.value() == 24
     d.setFocus()
     QTest.keyClick(d, Qt.Key_Delete)
-    wait(app, lambda: key_times(w) == [t6])
+    wait(app, lambda: key_times(w) == [0.25])
     w.send("undo")
-    wait(app, lambda: key_times(w) == [t6, 1.0])
-    wait(app, lambda: len(d.keys) == 2)
+    wait(app, lambda: key_times(w) == [0.25, 1.0])
+    wait(app, lambda: len(frames(d)) == 2)
     # copy to the playhead (the right-click menu's action)
     w.slider.setValue(36)
-    d.to_playhead(d.keys[1], copy=True)
-    wait(app, lambda: key_times(w) == [t6, 1.0, 1.5])
-    # a non-character hides it
-    w.selected = None
-    w._fill_props()
-    assert d.name is None and d.height() == 0
+    d.model.select(HERO, 24.0, False)
+    d.to_playhead(24.0, copy=True)
+    wait(app, lambda: key_times(w) == [0.25, 1.0, 1.5])
+    # and with Ctrl+drag
+    wait(app, lambda: len(frames(d)) == 3)
+    drag(d, HERO, 6, 12, Qt.ControlModifier)
+    wait(app, lambda: key_times(w) == [0.25, 0.5, 1.0, 1.5])
 
 
 def test_onion_skins_and_live_flesh(app, window):
@@ -173,39 +193,26 @@ def test_pose_library_in_the_lens(app, window):
 
 
 def test_dope_sheet_moves_and_stretches_many_keys(app, window):
-    """A7 part 3: Shift+click picks several keys; a drag moves them together and Alt+drag stretches their
-    timing around the playhead, each one undo step; Delete removes them all at once."""
+    """Shift+click picks several keys; a drag moves them together and Alt+drag stretches their timing around the
+    playhead, each one undo step; Delete removes them all at once."""
     w = window
-    d = w.dope
+    d = w.scene_dope.sheet
     select(w, "hero")
-    y = 11
-    x12, x24 = round(w.slider.x_of(12)), round(w.slider.x_of(24))
-    QTest.mouseClick(d, Qt.LeftButton, Qt.NoModifier, QPoint(x12, y))
-    QTest.mouseClick(d, Qt.LeftButton, Qt.ShiftModifier, QPoint(x24, y))
-    assert d.selection() == [0.5, 1.0]
+    y = y_of(d, HERO)
+    QTest.mouseClick(d, Qt.LeftButton, Qt.NoModifier, QPoint(round(d.x_of(12)), y))
+    QTest.mouseClick(d, Qt.LeftButton, Qt.ShiftModifier, QPoint(round(d.x_of(24)), y))
+    assert w.scene_dope.status.text() == "2 keys selected"
     # drag both six frames later
-    QTest.mousePress(d, Qt.LeftButton, Qt.NoModifier, QPoint(x24, y))
-    x30 = round(w.slider.x_of(30))
-    by = (w.slider.frame_at(x30) - 24) / 24
-    QTest.mouseMove(d, QPoint(x30, y))
-    d.grab()  # paints the landing keys
-    QTest.mouseRelease(d, Qt.LeftButton, Qt.NoModifier, QPoint(x30, y))
-    wait(app, lambda: key_times(w) == pytest.approx([0.5 + by, 1.0 + by]))
-    wait(app, lambda: len(d.keys) == 2 and d.keys[0]["time"] == pytest.approx(0.5 + by))
-    assert d.selection() == pytest.approx([0.5 + by, 1.0 + by])
-    # Alt+drag the later key: the timing stretches around the playhead (frame 0)
-    w.slider.setValue(0)
-    f0, f1 = d.frame_of(d.keys[0]), d.frame_of(d.keys[1])
-    QTest.mousePress(d, Qt.LeftButton, Qt.AltModifier, QPoint(round(w.slider.x_of(f1)), y))
-    xt = round(w.slider.x_of(2 * f1))
-    QTest.mouseMove(d, QPoint(xt, y))
-    QTest.mouseRelease(d, Qt.LeftButton, Qt.AltModifier, QPoint(xt, y))
-    s = w.slider.frame_at(xt) / f1
-    want = [round(s * f0) / 24, round(s * f1) / 24]  # whole frames
-    wait(app, lambda: key_times(w) == pytest.approx(want))
-    wait(app, lambda: [k["time"] for k in d.keys] == pytest.approx(want))
-    assert len(d.selection()) == 2
-    assert w.slider.value() == 0  # stretching does not move the playhead
+    drag(d, HERO, 24, 30)
+    wait(app, lambda: key_times(w) == pytest.approx([0.75, 1.25]))
+    wait(app, lambda: frames(d) == [18.0, 30.0])
+    assert w.scene_dope.status.text() == "2 keys selected"
+    # Alt+drag the later key: the timing stretches around the playhead
+    w.slider.setValue(6)
+    drag(d, HERO, 30, 42, Qt.AltModifier)
+    wait(app, lambda: key_times(w) == pytest.approx([1.0, 1.75]))  # 1.5 times as far from frame 6
+    wait(app, lambda: frames(d) == [24.0, 42.0])
+    assert w.slider.value() == 6  # stretching does not move the playhead
     # Delete: both keys, one undo step
     d.setFocus()
     QTest.keyClick(d, Qt.Key_Delete)
@@ -216,12 +223,13 @@ def test_dope_sheet_moves_and_stretches_many_keys(app, window):
 
 def test_paste_mirrored_flip_and_blend(app, window):
     w = window
-    d = w.dope
+    d = w.scene_dope.sheet
     select(w, "hero")
     w.rig.set_on(True)
     w._fill_props()
     w.slider.setValue(36)
-    d.to_playhead(d.keys[1], copy=True, mirror=True)  # the menu's "Paste mirrored at the playhead"
+    menu = d.menu(HERO, 24.0)
+    next(a for a in menu.actions() if a.text() == "Paste mirrored at the playhead").trigger()
     wait(app, lambda: 1.5 in key_times(w))
     p = w.engine.char_rig_pose("hero", 1.5)["pose"]
     assert set(p) == {"upperarm.R", "lowerarm.R"}
@@ -279,23 +287,43 @@ def test_flesh_settles_after_release(app, window):
 def test_limb_row_retimes_one_limb(app, window):
     """A7 part 4: in a limb's row a drag moves only that limb's part of the keys (per-joint keys)."""
     w = window
-    d = w.dope
+    d = w.scene_dope.sheet
     select(w, "hero")
-    d.toggle(0)  # open the arm: its joints' rows
-    rows = d.rows()
-    i = rows.index(("joint", "lowerarm.L"))
-    y = 2 + i * 18 + 9
-    x24, x36 = round(w.slider.x_of(24)), round(w.slider.x_of(36))
-    QTest.mousePress(d, Qt.LeftButton, Qt.NoModifier, QPoint(x24, y))
-    assert d.scope == ("joint", "lowerarm.L")
-    QTest.mouseMove(d, QPoint(x36, y))
-    QTest.mouseRelease(d, Qt.LeftButton, Qt.NoModifier, QPoint(x36, y))
-    f36 = w.slider.frame_at(x36)
+    row = ("joint", "hero", "lowerarm.L")
+    d.toggle(("group", "hero", d.model.bodies["hero"].limbs[0]["name"]))  # open the arm: its joints' rows
+    drag(d, row, 24, 36)
     wait(app, lambda: len(key_times(w)) == 3)
     keys = {k["time"]: set(k["pose"]) for k in w.engine.get_object("hero")["keys"]}
     assert "lowerarm.L" not in keys[1.0] and "upperarm.L" in keys[1.0]
-    assert keys[f36 / 24] == {"lowerarm.L"}
-    d.toggle(0)
+    assert keys[1.5] == {"lowerarm.L"}
+
+
+def test_curves_show_the_picked_joint_and_a_handle_changes_the_motion(app, window):
+    from orrunfx.character import motion as MO
+
+    w = window
+    select(w, "hero")
+    w.rig.set_on(True)
+    w.rig.joint = "upperarm.L"
+    w._fill_props()
+    c = w.curves
+    assert c.node == "hero" and set(c.channels) == {f"upperarm.L.{x}" for x in ("rx", "ry", "rz")}
+    hero = w.engine.scene.find("hero")
+    chan = max(c.channels, key=lambda ch: abs(c.channels[ch]["keys"][-1][1]))  # the way the arm lifts
+    i = "rx ry rz".split().index(chan[-2:])
+    for f in (6.0, 18.0):  # the curve is what plays
+        assert dict(c.channels[chan]["samples"])[f] == pytest.approx(
+            MO.played_pose(hero, f / 24)["upperarm.L"][i], abs=1e-6)
+    before = MO.played_pose(hero, 18 / 24)["upperarm.L"][i]
+    keys = c.channels[chan]["keys"]
+    j = next(n for n, k in enumerate(keys) if k[0] == 24.0)
+    from orrunfx.anim import curve as C
+
+    dx, dy = C.handles_at(keys, j)["hl"]
+    c.keysEdited.emit("hero", chan, C.with_handle(keys, j, "hl", dx, dy + 30.0))
+    wait(app, lambda: w.engine.scene.find("hero").blend == "curves")
+    after = MO.played_pose(w.engine.scene.find("hero"), 18 / 24)["upperarm.L"][i]
+    assert after == pytest.approx(before + 30.0 * 3 / 8, abs=1.5)  # a cubic's share of its handle halfway
 
 
 def test_muscle_channel_from_the_lens_shows_in_dope_sheet_and_curves(app, window):
@@ -315,8 +343,11 @@ def test_muscle_channel_from_the_lens_shows_in_dope_sheet_and_curves(app, window
     w.findChild(QPushButton, "rig_muscle_key").click()
     wait(app, lambda: muscle in w.engine.char_rig_muscles("hero")["keyed"])
     assert w.engine.char_rig_muscles("hero")["keyed"][muscle] == [[0.5, 0.8, "smooth"]]
-    wait(app, lambda: ("muscle", muscle) in w.dope.all_rows())
-    w.dope.grab()  # the channel's curve and dot paint
+    d = w.scene_dope.sheet
+    row = ("chan", "hero", "muscle:" + muscle)
+    d.model.open |= {"hero", "hero|muscles"}
+    wait(app, lambda: row in d.model.rows())
+    d.grab()  # the channel's curve and dot paint
     # Curves: the character's muscle channel, and an edit there keys the muscle
     w._refresh_anim()
     chan = "muscle:" + muscle
@@ -324,9 +355,8 @@ def test_muscle_channel_from_the_lens_shows_in_dope_sheet_and_curves(app, window
     w._anim_edit("set_keyframe", "hero", chan, frame=24.0, value=0.25)
     wait(app, lambda: len(w.engine.char_rig_muscles("hero")["keyed"][muscle]) == 2)
     # the Dope Sheet's muscle row: Delete removes its selected key
-    d = w.dope
-    wait(app, lambda: len(d.muscles.get(muscle, [])) == 2)
-    d.scope, d.selected, d.extra = ("muscle", muscle), 1.0, []
+    wait(app, lambda: frames(d, row) == [12.0, 24.0])
+    d.model.select(row, 24.0, False)
     d.delete_selected()
     wait(app, lambda: w.engine.char_rig_muscles("hero")["keyed"][muscle] == [[0.5, 0.8, "smooth"]])
     w.findChild(QPushButton, "rig_from_motion").click()

@@ -1221,7 +1221,8 @@ def a_pose(r, w):
     g = next((g for g in w.viewport.handles if getattr(g, "rig", False)), None)
     if g is None:
         return
-    op = r.choice(["drag", "drag", "look", "key", "rest", "mirror", "flip", "cancel"])
+    op = r.choice(["drag", "drag", "look", "key", "rest", "mirror", "flip", "cancel", "pin", "tween", "live", "bake",
+                   "hold", "ghost", "accept", "switch"])
     parts = [p for p in w.rig.controls if p in w.rig.positions]
     if op in ("drag", "look") and parts:
         part = r.choice(parts if op == "drag" else [p for p in parts if p not in w.rig.ends] or parts)
@@ -1232,7 +1233,27 @@ def a_pose(r, w):
             w._on_handle(g, part, {"by": [0.0, 0.0, 0.0]}, r.random() < 0.7) if r.random() < 0.5 else w._cancel_handle(g)
     elif op == "cancel":
         w._cancel_handle(g)
-    else:
+    elif op == "pin" and parts:  # click a joint: pin it, or let it go
+        w._on_handle(g, r.choice(parts), {"click": True}, True)
+        if r.random() < 0.3:
+            w.rig.clear_pins()
+    elif op == "switch":  # whole body or one limb; keys that fill their in-betweens
+        w.rig.whole, w.rig.live = r.random() < 0.7, r.random() < 0.5
+    elif op == "tween":
+        w.rig.show_tween(r.uniform(-0.2, 1.2))
+        if r.random() < 0.6:
+            w.rig.key_tween(r.uniform(0.0, 1.0))
+    elif op == "live":
+        w.rig.fill_all(r.random() < 0.7)
+    elif op == "bake":
+        w.rig.bake()
+    elif op == "hold":
+        w.rig.set_hold(r.choice(["auto", "hold", "free"]))
+    elif op == "ghost":
+        w.rig.set_ghost(not w.rig.ghost_on)
+    elif op == "accept":
+        w.rig.accept_ghost() if r.random() < 0.6 else w.rig.drop_ghost()
+    elif op in ("key", "rest", "mirror", "flip"):
         {"key": w.rig.key, "rest": w.rig.reset, "mirror": w.rig.mirror, "flip": w.rig.flip}[op]()
 
 
@@ -1284,34 +1305,64 @@ def a_dope(r, w):
         return
     w.selected = w.viewport.selected = r.choice(chars)
     w._fill_props()
-    d = w.dope
+    w._refresh_dope()
+    d, name = w.scene_dope.sheet, w.selected
+    m = d.model
+    top = ("node", name, "")
+
+    def pick(row):  # select one of the row's keys
+        ks = [k[0] for k in m.keys_in(row, -1e9, 1e9)]
+        f = r.choice(ks) if ks else None
+        if f is not None:
+            m.select(row, f, False)
+        return f
+
     op = r.choice(["move", "copy", "mirror", "delete", "many", "seek", "onion", "flesh", "save", "apply", "remove",
-                   "limb", "muscle", "motion", "ghosts", "playblast", "mocap"])
-    if op == "limb" and d.limbs:  # a limb's row: open it, and move or delete that limb's part of a key
-        i = r.randrange(len(d.limbs))
-        if len(d.limbs[i]["joints"]) > 1:
-            d.toggle(i)
-        row = ("joint", d.limbs[i]["joints"][0]) if len(d.limbs[i]["joints"]) == 1 else ("limb", d.limbs[i]["name"])
-        ks = d.row_keys(row)
-        if ks:
-            d._pick(r.choice(ks), row, False)
+                   "limb", "muscle", "motion", "ghosts", "playblast", "mocap", "mark", "search", "bend"])
+    limbs = m.bodies[name].limbs if name in m.bodies else []
+    if op == "limb" and limbs:  # a limb's row: open it, and move or delete that limb's part of a key
+        g = r.choice(limbs)
+        row = ("joint", name, g["joints"][0]) if len(g["joints"]) == 1 else ("group", name, g["name"])
+        d.toggle(row)
+        f = pick(row)
+        if f is not None:
             if r.random() < 0.3:
                 d.delete_selected()
             else:
                 w.slider.setValue(r.randint(0, w.slider.maximum()))
-                d.to_playhead(d.row_keys(row)[0] if d.row_keys(row) else ks[0], copy=r.random() < 0.5)
+                d.to_playhead(f, copy=r.random() < 0.5)
+        return
+    if op == "mark":  # a key becomes a breakdown, or a key again
+        if pick(top) is not None:
+            d.mark(r.choice(["breakdown", None]))
+        return
+    if op == "search":
+        w.scene_dope.search.setText(r.choice(["", "arm", "root", "zz"]))
+        d.grab()
+        return
+    if op == "bend":  # pull a handle in the Curves editor
+        from orrunfx.anim import curve as C
+
+        w.rig.joint = r.choice([*w.rig.controls, None]) if w.rig.controls else None
+        w._refresh_anim()
+        chans = [c for c, x in w.curves.channels.items() if x["keys"] and not x.get("expression")]
+        if chans and w.curves.node == name:
+            c = r.choice(chans)
+            ks = w.curves.channels[c]["keys"]
+            i = r.randrange(len(ks))
+            for side, (dx, dy) in C.handles_at(ks, i).items():
+                w.curves.keysEdited.emit(name, c, C.with_handle(ks, i, side, dx, dy + r.uniform(-5, 5), r.random() < 0.7))
+                break
         return
     if op == "muscle":  # key a muscle by hand (Lens), or edit its Dope Sheet row
         w.rig.joint = r.choice([*w.rig.controls, None]) if w.rig.controls else None
         ms = w.rig.muscles()[:8]
-        if ms and (r.random() < 0.6 or not d.muscles):
+        keyed = [ch for n, ch in m.channels if n == name and ch.startswith("muscle:")]
+        if ms and (r.random() < 0.6 or not keyed):
             w.rig.key_muscle(r.choice(ms), r.random())
-        elif d.muscles:
-            m = r.choice(list(d.muscles))
-            ks = d.row_keys(("muscle", m))
-            if ks:
-                d._pick(r.choice(ks), ("muscle", m), False)
-                d.delete_selected() if r.random() < 0.5 else d.to_playhead(ks[0], copy=True)
+        elif keyed:
+            f = pick(("chan", name, r.choice(keyed)))
+            d.delete_selected() if r.random() < 0.5 else d.to_playhead(f, copy=True)
         return
     if op == "motion":
         w.rig.set_from_motion(not w.rig.from_motion())
@@ -1350,24 +1401,26 @@ def a_dope(r, w):
         if r.random() < 0.3:
             pb.cancel()
         return
-    if op in ("move", "copy", "mirror", "delete") and d.keys:
-        k = r.choice(d.keys)
-        d.selected, d.extra = k["time"], []
+    if op in ("move", "copy", "mirror", "delete"):
+        f = pick(top)
+        if f is None:
+            return
         if op == "delete":
             d.delete_selected()
         else:
             w.slider.setValue(r.randint(0, w.slider.maximum()))
-            d.to_playhead(k, copy=op != "move", mirror=op == "mirror")
-    elif op == "many" and d.keys:
+            if op == "mirror":
+                d.on_mirror(name, f, float(w.slider.value()))
+            else:
+                d.to_playhead(f, copy=op == "copy")
+    elif op == "many":
         d.select_all()
-        times = d.selection()
         if r.random() < 0.2:
             d.delete_selected()
         elif r.random() < 0.5:
-            w._graph_edit("char_rig_move_keys", name=d.name, times=times, by=r.choice([-1, 1]) * r.randint(1, 12) / d.fps)
+            d.move_keys(r.choice([-1, 1]) * r.randint(1, 12))
         else:
-            w._graph_edit("char_rig_scale_keys", name=d.name, times=times, factor=r.uniform(0.3, 2.5),
-                          pivot=w.slider.value() / d.fps)
+            d.scale(r.uniform(0.3, 2.5))
     elif op == "seek":
         d.on_seek(r.randint(0, w.slider.maximum()))
     elif op == "onion":

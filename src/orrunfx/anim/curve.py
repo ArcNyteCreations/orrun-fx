@@ -172,6 +172,54 @@ def _bezier(ks, i, t):
     return y, dy / dx
 
 
+def handles_at(ks, i: int) -> dict[str, tuple[float, float]]:
+    """The handles key ``i`` of a number channel shows, {"hl": (frames, value), "hr": ...}: its own on a bezier
+    segment, else the ones that draw the segment as it is. A side with no segment, or a constant one, has none."""
+    out = {}
+    for side, a in (("hl", i - 1), ("hr", i)):
+        if not 0 <= a < len(ks) - 1 or K.interp(ks[a]) == "constant":
+            continue
+        if K.interp(ks[a]) == "bezier":
+            dx, dy = _handle(ks, i, side)
+            out[side] = (float(dx), float(dy))
+            continue
+        f0, f1 = K.frame(ks[a]), K.frame(ks[a + 1])
+        p0, p3 = float(K.value(ks[a])), float(K.value(ks[a + 1]))
+        p1, p2 = (float(_segment(ks, a, f0 + (f1 - f0) * u)[0]) for u in (1.0 / 3.0, 2.0 / 3.0))
+        # the cubic through four points of the segment (exact for linear, smooth and ease)
+        if side == "hr":
+            out[side] = ((f1 - f0) / 3.0, (-5.0 * p0 + 18.0 * p1 - 9.0 * p2 + 2.0 * p3) / 6.0 - p0)
+        else:
+            out[side] = (-(f1 - f0) / 3.0, (2.0 * p0 - 9.0 * p1 + 18.0 * p2 - 5.0 * p3) / 6.0 - p3)
+    return out
+
+
+def with_handle(ks, i: int, side: str, dx: float, dy: float, align: bool = True) -> list:
+    """The keys with key ``i``'s handle pulled to ``(dx, dy)`` from it. The segment becomes bezier and nothing else
+    changes shape; with ``align`` the key's other handle turns with it, so the curve stays smooth through the key."""
+    ks = [K.copy(k) for k in ks]
+    now = {j: handles_at(ks, j) for j in range(max(0, i - 1), min(len(ks), i + 2))}
+    if side not in now[i]:
+        raise CurveError("no handle on that side of the key")
+    h = abs(K.frame(ks[i + (1 if side == "hr" else -1)]) - K.frame(ks[i]))
+    dx = min(max(dx, 0.0), h) if side == "hr" else max(min(dx, 0.0), -h)
+    now[i][side] = (dx, dy)
+    other = "hl" if side == "hr" else "hr"
+    turned = align and other in now[i] and abs(dx) > 1e-6
+    if turned:
+        now[i][other] = (now[i][other][0], dy / dx * now[i][other][0])
+    touched = {i if side == "hr" else i - 1} | ({i if other == "hr" else i - 1} if turned else set())
+    for j, mine in now.items():
+        ends = ({j, j - 1} & touched)  # segments of key j that are bezier from now on
+        if not ends:
+            continue
+        ex = K.extras(ks[j])
+        ht = ("aligned" if align else "free") if j == i else ("aligned" if ex.get("ht") == "aligned" else "free")
+        ex.update({n: [float(v[0]), float(v[1])] for n, v in mine.items()}, ht=ht)
+        ks[j] = K.make(K.frame(ks[j]), K.value(ks[j]), "bezier" if j in touched else K.interp(ks[j]), **ex)
+    return ks
+
+
 def _ease_in(name: str, t: float) -> float:
     if name == "sine":
         return 1.0 - math.cos(t * math.pi / 2.0)
