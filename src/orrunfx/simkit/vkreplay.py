@@ -252,7 +252,7 @@ class ReadBack:
 
     def close(self) -> None:
         a = self.api
-        self._at = None
+        self._at = np.empty(0, np.uint8)  # (the mapped memory goes)
         if self._buf:
             self._destroy(a.dev, self._buf, None)
         if self._mem:
