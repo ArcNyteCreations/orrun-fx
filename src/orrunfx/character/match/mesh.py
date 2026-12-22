@@ -223,11 +223,35 @@ def write_obj(path: str | Path, body: BodyMesh, source_dir: str | Path | None = 
     return path
 
 
-def smoother(body: BodyMesh, steps: int) -> BodyMesh:
-    """The same body with every triangle cut into four, ``steps`` times, and rounded (Loop subdivision). Loop alone
-    shrinks a body a little, so the coarse points are first moved out until the smooth skin passes through them."""
-    from ..scan_skin import loop_subdivide
+THIN = 0.030  # m: skin with other skin this close behind it is a finger, a toe or an ear
+BESIDE = 0.012  # m round thin skin that counts as thin: a finger's tip looks down the length of the finger
 
+
+def thin_parts(V: np.ndarray, F: np.ndarray, metre: float) -> np.ndarray:
+    """Mask of the triangles on fingers, toes, ears and other thin parts. ``metre``: V's units in one metre."""
+    from scipy.spatial import KDTree
+
+    from . import surface as S
+
+    first, wid = weld(V)
+    P, G = V[first], wid[F]
+    n = S.vertex_normals(P, G)
+    t = S.query(P, G).ray(P - n * (0.0005 * metre), -n, THIN * metre)[0]
+    near = np.zeros(len(P), bool)
+    if (t >= 0).any():
+        near = KDTree(P[t >= 0]).query(P, distance_upper_bound=BESIDE * metre)[0] <= BESIDE * metre
+    return near[G].any(1)
+
+
+def smoother(body: BodyMesh, steps: int, metre: float = 1.0) -> BodyMesh:
+    """The same body with its triangles cut into four, ``steps`` times, and rounded (Loop subdivision). Loop alone
+    shrinks a body a little, so the coarse points are first moved out until the smooth skin passes through them.
+    ``thin_parts`` stay as they are: rounded finger skin crosses itself by the nails, and in a fist finer triangles
+    there stretch more. ``metre``: the body's units in one metre."""
+    from ..scan_skin import loop_subdivide
+    from . import surface as S
+
+    stay = thin_parts(body.V, body.F, metre) if steps else np.zeros(0, bool)
     for _ in range(steps):
         pairs, inv = np.unique(np.stack([body.F.ravel(), body.FT.ravel()], 1), axis=0, return_inverse=True)
         key = np.asarray(pairs, np.int64)
@@ -235,14 +259,29 @@ def smoother(body: BodyMesh, steps: int) -> BodyMesh:
         VT = body.VT if len(body.VT) else np.zeros((1, 2))
         want, uv, n = body.V[key[:, 0]], VT[key[:, 1]], len(key)
         size = float(np.ptp(want, axis=0).max()) or 1.0  # loop_subdivide welds at 1e-7, meant for metres
-        want = want / size
-        P = want
+        P = want / size
         for _ in range(4):
-            P = P + 0.8 * (want - loop_subdivide(P, T, uv)[0][:n])
-        V, F, U = loop_subdivide(P, T, uv)
-        plain = np.tile(body.FT.min(1) < 0, 4)
-        body = replace(body, V=V * size, VT=U if len(body.VT) else body.VT, F=F, FT=np.where(plain[:, None], -1, F),
-                       M=np.tile(body.M, 4), poly=None)
+            P = P + 0.8 * (want / size - loop_subdivide(P, T, uv)[0][:n])
+        V, _, U = loop_subdivide(P, T, uv)  # the old points, then one per edge in the order of ``edges_of``
+        V = V * size
+        _, wid = weld(want)
+        G = wid[T]
+        held = np.zeros(int(wid.max()) + 1, bool)
+        held[G[stay]] = True
+        V[:n][held[wid]] = want[held[wid]]
+        _, te = S.edges_of(G)
+        whole = np.zeros(int(te.max()) + 1, bool)
+        whole[te[stay]] = True  # no point on an edge of a triangle that stays, on either side of a UV seam
+        cut = ~whole[te]
+        mid = n + S.edges_of(T)[1]
+        (F,), src = S.split_triangles(cut, [(T, mid)])
+        used, F = np.unique(F, return_inverse=True)
+        F = F.reshape(-1, 3)
+        plain = (body.FT.min(1) < 0)[src]
+        # the next step leaves the triangles round these as they are too, so sizes change gradually
+        stay = (~cut.all(1) | held[G].any(1))[src]
+        body = replace(body, V=V[used], VT=U[used] if len(body.VT) else body.VT, F=F,
+                       FT=np.where(plain[:, None], -1, F), M=body.M[src], poly=None)
     return body
 
 

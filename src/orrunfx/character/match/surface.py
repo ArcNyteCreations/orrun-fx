@@ -100,7 +100,7 @@ def split_long(P: np.ndarray, W: np.ndarray, F: np.ndarray, region: np.ndarray,
                 MT[has] = len(VT) + tid
                 VT = np.concatenate([VT, 0.5 * (VT[te_ends[:, 0]] + VT[te_ends[:, 1]])])
             tables.append((FT, MT))
-        done, src = _templates(m, tables)
+        done, src = split_triangles(m, tables)
         F = done[0]
         if FT is not None:
             FT = done[1]
@@ -118,7 +118,7 @@ def _mids(F: np.ndarray, m: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return inv.ravel(), first
 
 
-def _templates(m: np.ndarray, tables):
+def split_triangles(m: np.ndarray, tables):
     """Triangles with 0 to 3 split edges cut into 1 to 4, the same way for every index table. (tables, source row)"""
     cnt = m.sum(1)
     src, parts = [np.flatnonzero(cnt == 0)], [[T[cnt == 0]] for T, _ in tables]

@@ -39,6 +39,8 @@ the other, says how far off it is at points it never saw, and moves one region's
    triangle of the body into four and rounds it (Loop subdivision, moved out so it still passes through the old points),
    once to three times; the window uses two. Then no old polygon is kept. On a free body of 26,756 triangles two steps
    leave the old points within 0.3 mm and take the 95th percentile angle between triangles from 39 to 11 degrees.
+   Fingers, toes, ears and other parts under 3 cm thick keep their own triangles: on the owner's body the rounded finger
+   skin crossed itself by the nails, and in a fist 12 edges stretched over 3 times where the original had none.
    Written files ask for smooth shading (``s 1``).
 7. **Commands** for code mode: `match_start`, `match_set_point`, `match_remove_point`, `match_set_height`, `get_match`, `match_remove`,
    `match_check`, `match_transfer`.

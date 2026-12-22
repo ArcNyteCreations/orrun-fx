@@ -87,7 +87,8 @@ def transfer(a: BodyMesh, m: BodyMap, match: dict, detail: float | None = None, 
              size: float = 1.0, smooth: int = 0) -> tuple[BodyMesh, dict]:
     """(A's mesh with the region taken from B, report). ``detail``: edge length inside, metres; default B's own.
     ``part``: how much of it, one of PARTS. ``size``: nipples only, 0.8 makes them 80 % as large as B's.
-    ``smooth``: A's own coarse triangles are first cut into four and rounded this many times, everywhere."""
+    ``smooth``: A's own coarse triangles are first cut into four and rounded this many times, except on
+    fingers, toes and other thin parts."""
     from scipy.sparse import diags
     from scipy.sparse.linalg import splu
 
@@ -100,7 +101,7 @@ def transfer(a: BodyMesh, m: BodyMap, match: dict, detail: float | None = None, 
     skin, sc = m.a, match["a"]["scale"]
     given = len(a.F)
     if smooth:
-        a = smoother(a, smooth)
+        a = smoother(a, smooth, 1 / sc)
         skin = Skin(a, sc, np.array([p["a"] for p in match["points"].values() if "a" in p]) * sc)
     patches = part == "nipples"
     hold = region(skin, match, m.guides, part, size)[skin.F]

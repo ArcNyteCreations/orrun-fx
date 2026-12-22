@@ -162,6 +162,28 @@ def test_a_smoothed_body_keeps_its_points_seams_and_materials():
     np.testing.assert_allclose(got.VT[got.FT][got.M == 1][..., 0].min(), VT[a.FT[right]][..., 0].min(), atol=1e-6)
 
 
+def test_smoothing_leaves_thin_parts_alone():
+    """A finger on a ball: the ball gets finer, the finger keeps its very triangles, and no crack opens between."""
+    V = np.r_[np.eye(3), -np.eye(3)]
+    F = np.array([[0, 1, 2], [1, 3, 2], [3, 4, 2], [4, 0, 2], [1, 0, 5], [3, 1, 5], [4, 3, 5], [0, 4, 5]])
+    for h in (1.0, 0.6, 0.35, 0.18, 0.1):
+        V, _, F, *_ = S.split_long(V, np.arange(len(V)), F, np.ones(len(F), bool), h)
+        V = V / np.linalg.norm(V, axis=1, keepdims=True)
+    V = V * 0.1
+    r = np.hypot(V[:, 0], V[:, 1])
+    tip = (V[:, 2] > 0) & (r < 0.012)  # pulled out into a finger 24 mm thick and 80 mm long
+    V[tip, 2] += 0.08 * np.sqrt(1 - (r[tip] / 0.0121) ** 2)
+    P, _, F, *_ = S.split_long(V, np.arange(len(V)), F, np.ones(len(F), bool), 0.012)
+    a = MM.BodyMesh("", P, np.zeros((0, 2)), F, np.full_like(F, -1), np.zeros(len(F), int), ["skin"], [])
+    got = MM.smoother(a, 2)
+    corners = lambda V, F: {tuple(sorted(map(tuple, np.round(t, 9)))) for t in V[F]}  # noqa: E731
+    out = P[F].mean(1)[:, 2] > 0.115
+    assert out.sum() > 30 and corners(P, F[out]) <= corners(got.V, got.F)
+    low = P[F].mean(1)[:, 2] < 0
+    assert (got.V[got.F].mean(1)[:, 2] < 0).sum() > 15 * low.sum()
+    assert TR._open_edges(MM.weld(got.V)[1][got.F]) == 0
+
+
 def test_nipples_on_a_smoothed_body(pair):
     a, _, m, mp = pair
     got, rep = TR.transfer(a, mp, m, part="nipples", size=0.7, smooth=1)

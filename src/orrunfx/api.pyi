@@ -4359,7 +4359,7 @@ def match_transfer(match: str, out: str, even_if_off: bool = False, part: str = 
     ``part`` "nipples" moves only 4 cm of skin round each nipple, fading into the body's own breasts, and ``size``
     (0.4 to 1.25) makes them smaller or larger.
     ``smooth`` (0 to 3) first rounds the whole body's coarse triangles, each step cutting every one into four, so its
-    skin matches the finer patch; then every point and polygon is new. Refused when the check fails, unless ``even_if_off``.
+    skin matches the finer patch; fingers, toes and ears keep their triangles. Then every point has a new number. Refused when the check fails, unless ``even_if_off``.
 
     [group: match; reads only]
     """

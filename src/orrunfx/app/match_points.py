@@ -419,7 +419,8 @@ class MatchPoints(QWidget):
         self.nipple_size.setEnabled(False)
         self.smooth = QCheckBox("Smooth the body")
         self.smooth.setToolTip("Rounds the whole body's coarse triangles, so its skin matches the moved part. "
-                               "The new file has 16 times as many")
+                               "Fingers, toes and ears stay as they are. "
+                               "The new file has up to 16 times as many")
         self.part.currentIndexChanged.connect(lambda: self.nipple_size.setEnabled(self.part.currentData() == "nipples"))
         self.move_btn = QPushButton("Move Shape…")
         self.move_btn.clicked.connect(lambda: self.move_shape())
